@@ -133,6 +133,19 @@ public class MarkFilter implements jakarta.servlet.Filter {
     }
 }
 """,
+    "com/example/shop/web/TagFilter.java": """package com.example.shop.web;
+public class TagFilter implements jakarta.servlet.Filter {
+    private String tag;
+    @Override
+    public void init(jakarta.servlet.FilterConfig config) { tag = config.getInitParameter("tag"); }
+    @Override
+    public void doFilter(jakarta.servlet.ServletRequest req, jakarta.servlet.ServletResponse res,
+                         jakarta.servlet.FilterChain chain) throws java.io.IOException, jakarta.servlet.ServletException {
+        Trace.CALLS.add(tag + ":" + ((jakarta.servlet.http.HttpServletRequest) req).getRequestURI());
+        chain.doFilter(req, res);
+    }
+}
+""",
     "com/example/shop/web/StartupListener.java": """package com.example.shop.web;
 public class StartupListener implements jakarta.servlet.ServletContextListener {
     @Override
@@ -322,7 +335,7 @@ def env(tmp_path_factory):
 
 PLANTED = "PLANTED_VALUE_77"
 SECRET_KEY = "web.init.alphaFilter.password"
-PROJECT = {"com.example.shop.web.ZetaFilter", "com.example.shop.web.AlphaFilter", "com.example.shop.web.MarkFilter",
+PROJECT = {"com.example.shop.web.TagFilter", "com.example.shop.web.ZetaFilter", "com.example.shop.web.AlphaFilter", "com.example.shop.web.MarkFilter",
            "com.example.shop.web.StartupListener", "com.example.shop.web.EchoServlet"}
 ROOT_CONTEXT = (BEANS + '  <bean id="greetingService" class="com.example.shop.service.GreetingService">\n'
                 '    <property name="greeting" value="${shop.greeting}"/>\n  </bean>\n'
@@ -336,7 +349,7 @@ PREFIX_WEB_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </web-app>
 """
 # the order matters on Boot: without it the mapping (LOWEST_PRECEDENCE) loses to Boot's resource mapping /**
-# (LOWEST_PRECEDENCE - 1) and /app/list.do answers 404 (measured; reported to the lead)
+# (LOWEST_PRECEDENCE - 1) and /app/list.do answers 404 (measured)
 PREFIX_DISPATCHER = ('<beans xmlns="http://www.springframework.org/schema/beans" '
                      'xmlns:mvc="http://www.springframework.org/schema/mvc" '
                      'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
@@ -539,3 +552,57 @@ def test_filter_mapped_by_dispatcher_name_runs_for_its_addresses_only(env, built
     calls = seen["calls"].split(",")
     assert "mark:/x.mvc" in calls, log
     assert "mark:/y.json" not in calls and "alpha:A" in calls[calls.index("mark:/x.mvc") + 1:], log
+
+
+def _tag(name: str) -> str:
+    return (f"  <filter><filter-name>{name}</filter-name><filter-class>com.example.shop.web.TagFilter</filter-class>"
+            f"<init-param><param-name>tag</param-name><param-value>{name}</param-value></init-param></filter>\n")
+
+
+# 'action' on / and 'shop' on *.do; filter a by servlet name to action (-> Spring Boot's dispatcherServlet),
+# m by servlet name to shop (-> *.do, ordered after the url-pattern filters), u by url-pattern /*, t with two
+# mappings of different dispatcher types (/a/* REQUEST, /b/* FORWARD) in front of the echo servlet.
+FILTERS_WEB_XML = ("""<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.0">
+""" + _tag("a") + _tag("m") + _tag("u") + _tag("t") + """
+  <filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name></filter-mapping>
+  <filter-mapping><filter-name>m</filter-name><servlet-name>shop</servlet-name></filter-mapping>
+  <filter-mapping><filter-name>u</filter-name><url-pattern>/*</url-pattern></filter-mapping>
+  <filter-mapping><filter-name>t</filter-name><url-pattern>/a/*</url-pattern></filter-mapping>
+  <filter-mapping><filter-name>t</filter-name><url-pattern>/b/*</url-pattern><dispatcher>FORWARD</dispatcher>
+  </filter-mapping>
+  <servlet><servlet-name>action</servlet-name>
+    <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>action</servlet-name><url-pattern>/</url-pattern></servlet-mapping>
+  <servlet><servlet-name>shop</servlet-name>
+    <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>shop</servlet-name><url-pattern>*.do</url-pattern></servlet-mapping>
+  <servlet><servlet-name>echo</servlet-name><servlet-class>com.example.shop.web.EchoServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>echo</servlet-name><url-pattern>/a/*</url-pattern>
+    <url-pattern>/b/*</url-pattern></servlet-mapping>
+</web-app>
+""")
+
+
+@pytest.fixture(scope="module")
+def filtered(env):
+    return _generate(env, "filters", FILTERS_WEB_XML, [], [])
+
+
+def _chain(seen: dict, uri: str) -> list[str]:
+    return [c.split(":", 1)[0] for c in seen["calls"].split(",") if c.endswith(":" + uri)]
+
+
+def test_filters_by_servlet_name_types_and_order_on_boot(env, filtered):
+    whats = [i.what for i in filtered["plan"].items]
+    assert "filter-scope-wider: a" in whats and "filter-dispatcher-types: t" in whats
+    code, seen, log = _run(env, filtered, "plain", requests="/hello,/hello.do,/a/x,/b/x", secret=None)
+    assert code == 0, log
+    # rule 2: a filter on the dispatcher of / runs on its addresses (classic: u, a)
+    assert _chain(seen, "/hello") == ["u", "a"], log
+    # rule 4: the remapped m runs after the url-pattern filter u, as the classic container ran them (u, m);
+    # a also runs here now: the merged dispatchers share Spring Boot's one servlet (item filter-scope-wider)
+    assert _chain(seen, "/hello.do") == ["u", "m", "a"], log
+    # rule 3: the REQUEST mapping /a/* is kept (classic: u, t); /b/x now runs t as well (union of the types)
+    assert _chain(seen, "/a/x") == ["u", "t"], log
+    assert _chain(seen, "/b/x") == ["u", "t"], log

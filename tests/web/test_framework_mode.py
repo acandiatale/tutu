@@ -4,7 +4,7 @@ control/request.json, "" = not chosen, old records load) → Job env `SBMIG_FRAM
 compared by the Worker with request.json) → `sbmig run --framework-mode` / the engine keyword → `status()` (`framework_mode` only when chosen or in report.json). A converted
 run's status carries `conversion` (report.json, before it the journal event `framework_converted`). `GET /api/configs`
 says whether the server can convert (`framework.convert_available`) and its default (`framework.mode`). The page has the
-choice on the upload card and the conversion sentence on the run / result cards. Contract: ROUND2.md section W."""
+choice on the upload card and the conversion sentence on the run / result cards. Contract: docs/INTERFACES.md "v2.1z-cm"."""
 from __future__ import annotations
 
 import json

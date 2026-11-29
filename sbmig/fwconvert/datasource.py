@@ -1,7 +1,7 @@
 """원본 프로젝트의 Spring XML과 properties 파일에서 DB 연결 정보를 읽는 모듈.
 비밀번호는 있었는지만 기록하고 값은 어디에도 옮기지 않는다.
 
-Contract: docs/FW-CONVERT.md section 2.6, out/scratch/fwconvert/ROUND2.md section P.
+Contract: docs/FW-CONVERT.md section 2.6, docs/INTERFACES.md "v2.1z-cm".
 
 What counts as a datasource, in file order (the ``db_config`` files as the inventory lists them, sorted), then in
 document order:

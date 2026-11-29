@@ -1,5 +1,5 @@
 """generate_skeleton / check_options: poms, the application class, the Web MVC configuration and application.yml
-(out/scratch/fwconvert/ROUND2.md section P)."""
+(docs/FW-CONVERT.md section 3)."""
 from __future__ import annotations
 
 import yaml

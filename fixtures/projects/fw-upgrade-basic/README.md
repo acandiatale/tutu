@@ -48,7 +48,7 @@ jakarta pair and adds the namespaces; one build passes; no LLM call (so no `repl
 `java -jar target/order-web.war`, `/order/list.mvc` (the JSTL page), `/order/find.json` and `css/shop.css` answer
 200.
 
-Pinned (fixed since fix round 1): the Spring versions the recipe raised (`spring.version`
+Pinned: the Spring versions the recipe raised (`spring.version`
 7.0.11) must not survive the upgrade as "pins above the Boot BOM" (`pom_dependency_unversioned` spring-webmvc /
 spring-jdbc, `pom.xml` without `<spring.version>`, `counts.newer_pins_kept` 0): kept, they put spring-webmvc and
 spring-jdbc 7.0.11 next to the rest of Spring at the BOM's 7.0.8.

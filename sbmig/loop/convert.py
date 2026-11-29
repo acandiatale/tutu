@@ -1,6 +1,6 @@
 """사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 전환하는 접수 단계의 도우미 함수를 모은 모듈.
 
-Used by `Orchestrator._intake_convert` (docs/INTERFACES.md "v2.1z-cl"; out/scratch/fwconvert/ROUND2.md section E).
+Used by `Orchestrator._intake_convert` (docs/INTERFACES.md "v2.1z-cl" and "v2.1z-cm").
 Pure helpers: the run value `framework_mode`, the names read from the as-is root pom, the working-tree swap and the
 summary records. Nothing here calls Maven or the network; the repository lookup is passed in.
 

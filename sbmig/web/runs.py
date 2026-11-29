@@ -793,9 +793,11 @@ def _conversion_entry(src: Any) -> dict[str, Any] | None:
 # 정했지만 그 단계까지 가지 않고 실행이 끝남
 UPGRADE_PLANNED, UPGRADE_DONE, UPGRADE_SKIPPED, UPGRADE_FAILED = "planned", "upgraded", "skipped", "failed"
 UPGRADE_NOT_APPLIED = "not_applied"
+UPGRADE_UNAVAILABLE = "unavailable"            # 이 설정으로는 업그레이드를 쓸 수 없어 실행을 멈춤
 # 저널 이벤트와 그 이벤트가 뜻하는 업그레이드 상태
 _UPGRADE_EVENTS = {"framework_upgrade_planned": UPGRADE_PLANNED, "framework_upgraded": UPGRADE_DONE,
-                   "framework_upgrade_skipped": UPGRADE_SKIPPED, "framework_upgrade_failed": UPGRADE_FAILED}
+                   "framework_upgrade_skipped": UPGRADE_SKIPPED, "framework_upgrade_failed": UPGRADE_FAILED,
+                   "framework_upgrade_unavailable": UPGRADE_UNAVAILABLE}
 # 끝난 실행이 어떻게 끝났는지. 사람이 중지, 지정한 단계까지만 실행, 중단, 결과 없이 끊김
 ENDED_USER_STOP, ENDED_STOP_AFTER, ENDED_ABORTED, ENDED_INTERRUPTED = (
     "user_stop", "stop_after", "aborted", "interrupted")
@@ -818,8 +820,8 @@ def _upgrade_kind(rec: dict[str, Any]) -> str:
     """report.json의 업그레이드 기록이 무엇을 바꿨는지 반환한다. 웹 모듈을 Spring Boot 애플리케이션으로 바꿨으면
     ``application``, 버전과 pom만 바꿨으면 ``versions``다. 기록이 없거나 모양이 이상하면 빈 문자열이다.
 
-    The report implementer's `sbmig.report.markdown.upgrade_kind(info)` is the rule (FIX3.md rule 6: a `web.xml`
-    among `removed` = application); without it (an older image) the same rule is applied here to the record."""
+    `sbmig.report.markdown.upgrade_kind(info)` is the rule (a `web.xml` among `removed` = application;
+    `docs/FW-UPGRADE.md` section 11); without it (an older image) the same rule is applied here to the record."""
     if not isinstance(rec, dict) or rec.get("upgraded", True) is not True:
         return ""
     try:
@@ -855,7 +857,8 @@ def _upgrade_view(src: dict[str, Any], state: str, *, reason: str = "", detail: 
                   interrupted: bool = False, kind: str = "") -> dict[str, Any]:
     """화면에 보낼 업그레이드 요약을 만든다. 모양이 맞지 않는 값은 빼고 서식 문자를 지우고 길이를 자른다.
 
-    Keys: state (planned | upgraded | skipped | failed | not_applied), reason (the skip code of
+    Keys: state (planned | upgraded | skipped | failed | not_applied | unavailable: the run stopped because the
+    configuration cannot upgrade, flag `aborted:upgrade-unavailable`), reason (the skip code of
     `sbmig.loop.upgrade.SKIP_REASONS`, else ""), detail (`recipes did not run`: time_budget | failed | ""),
     dry_run (planned in a dry run), interrupted / after_recipes / tree (a stop: at the step after the recipes, kept |
     restored | lost; interrupted = a stop request or a signal during the writes), framework, from_version
@@ -908,6 +911,8 @@ def _upgrade_from_journal(events: dict[str, dict[str, Any]]) -> dict[str, Any] |
     """저널에서 찾은 업그레이드 이벤트로 지금 상태의 요약을 만든다. 업그레이드 이벤트가 없으면 None이다.
     멈춤, 올림, 건너뜀, 예정 순으로 본다. 예정 이벤트의 버전은 뒤의 이벤트에 없는 값을 채운다."""
     planned = events.get("framework_upgrade_planned") or {}
+    if "framework_upgrade_unavailable" in events:
+        return _upgrade_view(planned, UPGRADE_UNAVAILABLE)
     failed = events.get("framework_upgrade_failed")
     if failed is not None:
         tree = failed.get("tree") if failed.get("tree") in ("kept", "restored", "lost") else ""
@@ -947,6 +952,8 @@ def _upgrade_from_report(data: dict[str, Any]) -> dict[str, Any] | None:
     prof = data.get("profile") if isinstance(data.get("profile"), dict) else {}
     fw = prof.get("framework") if isinstance(prof.get("framework"), dict) else {}
     named = {"framework": fw.get("name")} if isinstance(fw.get("name"), str) else {}
+    if getattr(up, "FLAG_UNAVAILABLE", None) in _report_list(data, "flags"):
+        return _upgrade_view(named, UPGRADE_UNAVAILABLE)
     if up.FLAG_FAILED in _report_list(data, "flags"):
         why = _abort_reason(data) or ""
         tree = ("lost" if "could not all be put back" in why else "restored" if "was put back" in why
@@ -961,29 +968,22 @@ def _upgrade_from_report(data: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-# 건너뛴 이유마다 인수인계 줄에 늘 들어 있는 말. 지금 엔진의 줄과 예전 보고서의 줄을 모두 알아본다
-# (sbmig.loop.upgrade의 *_LINE과 sbmig.report.i18n이 함께 지니는 예전 모양)
-_SKIP_LINE_MARKS = (("nothing to upgrade", "nothing to upgrade"),
-                    ("nothing to change", "nothing to change for the framework's spring boot line"),
-                    ("no root pom", "no root pom.xml"),
-                    ("not declared in a pom", "no pom of the project declares the framework"),
-                    ("recipes did not run", "recipes did not run on the project"))
-
-
 def _skip_reason_from_followups(followups: list[str], up: Any) -> str:
     """인수인계 줄에서 업그레이드를 건너뛴 이유 코드를 찾는다. 없으면 빈 문자열이다.
-    지금 엔진의 문장과 같으면 그 이유이고, 아니면 예전 문장에도 들어 있는 말로 찾는다."""
+    엔진의 ``skip_reason_of``가 지금 줄과 예전 보고서의 줄을 함께 알아본다.
+
+    An older image without `skip_reason_of` compares with the exact lines of `skipped_line`."""
+    of = getattr(up, "skip_reason_of", None)
+    if callable(of):
+        for text in followups:
+            code = of(text)
+            if code:
+                return code
+        return ""
     for code in up.SKIP_REASONS:
         line = up.skipped_line(code)
         if line and line in followups:
             return code
-    for text in followups:
-        low = text.lower()
-        if not low.startswith("framework upgrade "):
-            continue
-        for code, mark in _SKIP_LINE_MARKS:
-            if mark in low:
-                return code
     return ""
 
 

@@ -304,6 +304,9 @@ class PomFacts:
     # 올라온 그대로의 pom(경로 -> 바이트). 업그레이드는 레시피 뒤에 돌므로, BOM보다 높은 버전이
     # 프로젝트가 올린 것인지 이번 실행의 레시피가 쓴 것인지 여기서 가린다. None이면 지금 pom을 올라온 것으로 본다
     asis_poms: Optional[dict[str, bytes]] = None
+    # Boot BOM이 직접 가져오는 BOM과 그 버전(g:a -> 버전). 프로젝트가 같은 BOM을 따로 가져오면 명시 버전처럼 정리한다
+    # None이면 모른다는 뜻이고, 그때는 Boot BOM이 관리하는 그룹으로 추정한다
+    bom_imports: Optional[dict[str, str]] = None
 
 
 @dataclass

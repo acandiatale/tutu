@@ -340,7 +340,7 @@ def test_large_web_xml_is_planned_quickly(rules):
     assert len(plan.registrations.filters) == 2000
 
 
-# ---- fix round 1: nothing disappears, secrets, prefixes, item format -------------------------------------
+# ---- nothing web.xml declares disappears; secrets; prefix mappings; item format ---------------------------
 
 
 def run_web(rules, body: str, dispatchers=(), *, taken=(), lookup=no_class, raw: bytes | None = None):
@@ -395,7 +395,7 @@ def test_rich_web_xml_reaches_properties_or_items(rules):
     assert not any("session-timeout" in x for x in w)
 
 
-def test_engine_probe_context_params_and_env_entries(rules):
+def test_context_params_become_keys_and_env_entries_items(rules):
     body = ("<context-param><param-name>spring.profiles.active</param-name><param-value>prod</param-value>"
             "</context-param><context-param><param-name>appMode</param-name><param-value>batch-off</param-value>"
             "</context-param><env-entry><env-entry-name>shopName</env-entry-name>"
@@ -694,9 +694,9 @@ def test_no_order_needed_counts_zero(rules):
     assert run_web(rules, servlet("action", "*.mvc"), [mvc_file()]).counts["mapping_orders"] == 0
 
 
-# ---- fix round 2 -------------------------------------------------------------------------------------------
+# ---- secret names, context-param keys, default servlet, reason groups ------------------------------------
 
-REVIEW2_NAMES = ["password", "db-password", "secret", "token", "apikey", "api_key", "api-key", "x-api-key",
+SECRET_NAMES = ["password", "db-password", "secret", "token", "apikey", "api_key", "api-key", "x-api-key",
                  "access-key", "accessKey", "private-key", "passphrase", "pass", "pw", "jdbc.pass", "client-secret",
                  "credentials", "encryptKey", "encrypt-key", "aes.key", "signingKey", "hmac-key", "license-key",
                  "mail.smtp.pass"]
@@ -704,7 +704,7 @@ OTHER_SPELLINGS = ["API_KEY", "Api.Key", "X_API_KEY", "accessKeyId", "PRIVATE.KE
                    "signing_key", "HmacKey", "encrypt.key", "authHeader", "ClientCert", "salt_value", "user-pin"]
 
 
-@pytest.mark.parametrize("name", REVIEW2_NAMES + OTHER_SPELLINGS)
+@pytest.mark.parametrize("name", SECRET_NAMES + OTHER_SPELLINGS)
 def test_secret_names_are_withheld_in_any_spelling(rules, name):
     from sbmig.fwupgrade.skeleton import merge_properties, registrations_source
     value = "AKx9f2LmQ7"
@@ -862,7 +862,7 @@ def test_single_prefix_dispatcher_interceptors_cover_every_request(rules):
     assert keys(plan)["spring.mvc.servlet.path"] == "/admin"
 
 
-# ---- fix round 3 -------------------------------------------------------------------------------------------
+# ---- carried items, merge facts, filters mapped by servlet name --------------------------------------------
 
 
 def test_every_names_first_item_has_no_bare_reason(rules):
@@ -982,3 +982,187 @@ def test_near_miss_without_a_bean_names_the_servlet(rules):
     plan = run_web(rules, servlet("action", "*.mvc"), [d])
     [item] = [i for i in plan.items if i.code == "DISPATCHER_CARRIED"]
     assert item.what.split("; ")[-1] == "no-view-resolver: action"
+
+
+# ---- filters on /, dispatcher types, chain order, welcome files ---------------------------------------------
+
+
+def tag_filter(name: str) -> str:
+    return (f"<filter><filter-name>{name}</filter-name><filter-class>com.example.shop.web.TagFilter</filter-class>"
+            f"<init-param><param-name>tag</param-name><param-value>{name.upper()}</param-value></init-param></filter>")
+
+
+def project(_f):
+    return ClassInfo(path="x.java")
+
+
+def regs(plan):
+    return {f["name_lit"].strip('"'): f for f in plan.registrations.filters}
+
+
+def test_filter_on_a_root_dispatcher_goes_to_boots_dispatcher_by_name(rules):
+    body = (tag_filter("a") + "<filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name>"
+            "</filter-mapping>" + servlet("action", "/"))
+    plan = run_web(rules, body, [mvc_file()], lookup=project)
+    a = regs(plan)["a"]
+    assert a["patterns"] == [] and a["servlet_names"] == ['"dispatcherServlet"']
+    assert not any(w.startswith("filter-scope-wider") for w in whats(plan))
+
+
+def test_root_dispatcher_with_more_patterns_needs_only_the_name(rules):
+    body = (tag_filter("a") + "<filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name>"
+            "</filter-mapping>" + servlet("action", "/").replace(
+                "<url-pattern>/</url-pattern>", "<url-pattern>/</url-pattern><url-pattern>*.mvc</url-pattern>"))
+    a = regs(run_web(rules, body, [mvc_file()], lookup=project))["a"]
+    assert a["patterns"] == [] and a["servlet_names"] == ['"dispatcherServlet"']
+
+
+def test_root_dispatcher_with_other_dispatchers_widens_the_filter(rules):
+    body = (tag_filter("a") + "<filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name>"
+            "</filter-mapping>" + servlet("action", "/") + servlet("json", "*.json"))
+    plan = run_web(rules, body, [mvc_file(), json_file()], lookup=project)
+    assert "filter-scope-wider: a" in whats(plan)
+    from sbmig.fwupgrade.webplan import CHECK_REASONS
+    assert {"filter-scope-wider", "filter-dispatcher-types"} <= set(CHECK_REASONS)
+
+
+TYPES = (tag_filter("a")
+         + "<filter-mapping><filter-name>a</filter-name><url-pattern>/a/*</url-pattern></filter-mapping>"
+         + "<filter-mapping><filter-name>a</filter-name><url-pattern>/b/*</url-pattern>"
+           "<dispatcher>FORWARD</dispatcher></filter-mapping>")
+
+
+def test_mappings_with_different_dispatcher_types_get_the_union(rules):
+    plan = run_web(rules, TYPES + servlet("action", "*.mvc"), [mvc_file()], lookup=project)
+    a = regs(plan)["a"]
+    assert a["patterns"] == ['"/a/*"', '"/b/*"']
+    assert a["dispatchers"] == ["jakarta.servlet.DispatcherType.REQUEST", "jakarta.servlet.DispatcherType.FORWARD"]
+    assert "filter-dispatcher-types: a" in whats(plan)
+
+
+def test_agreeing_mappings_are_untouched(rules):
+    from sbmig.fwupgrade.skeleton import registrations_source
+    same = TYPES.replace("<url-pattern>/a/*</url-pattern></filter-mapping>",
+                         "<url-pattern>/a/*</url-pattern><dispatcher>FORWARD</dispatcher></filter-mapping>")
+    with_raw = run_web(rules, same + servlet("action", "*.mvc"), [mvc_file()], lookup=project)
+    text = web_xml(same + servlet("action", "*.mvc"))
+    without = plan_web(parse_web_xml(text, WEB_XML), [mvc_file()], rules, lookup=project, taken_ids=set())
+    assert registrations_source("a.boot", with_raw) == registrations_source("a.boot", without)
+    assert not any(w.startswith("filter-dispatcher-types") for w in whats(with_raw))
+
+
+def test_without_raw_bytes_mixed_types_cannot_be_seen(rules):
+    text = web_xml(TYPES + servlet("action", "*.mvc"))
+    plan = plan_web(parse_web_xml(text, WEB_XML), [mvc_file()], rules, lookup=project, taken_ids=set())
+    # the shared parser's merge stays as it is; the item says the file was not scanned
+    assert regs(plan)["a"]["dispatchers"] == ["jakarta.servlet.DispatcherType.FORWARD"]
+    assert "not-scanned" in whats(plan)
+
+
+def _orders(plan):
+    return [(f["name_lit"].strip('"'), f["order"]) for f in sorted(plan.registrations.filters,
+                                                                  key=lambda f: f["order"])]
+
+
+def test_remapped_filter_runs_after_url_pattern_filters(rules):
+    mix = (tag_filter("a") + tag_filter("b")
+           + "<filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name></filter-mapping>"
+           + "<filter-mapping><filter-name>b</filter-name><url-pattern>/*</url-pattern></filter-mapping>")
+    plan = run_web(rules, mix + servlet("action", "*.do"), [], lookup=project)
+    assert _orders(plan) == [("b", 1), ("a", 2)]
+
+
+def test_three_filters_keep_the_servlet_spec_order(rules):
+    body = (tag_filter("a") + tag_filter("b") + tag_filter("c") + tag_filter("d")
+            + "<filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name></filter-mapping>"
+            + "<filter-mapping><filter-name>b</filter-name><url-pattern>/*</url-pattern></filter-mapping>"
+            + "<filter-mapping><filter-name>c</filter-name><servlet-name>action</servlet-name>"
+              "<url-pattern>/c/*</url-pattern></filter-mapping>"
+            + "<filter-mapping><filter-name>d</filter-name><servlet-name>action</servlet-name></filter-mapping>")
+    plan = run_web(rules, body + servlet("action", "*.do"), [], lookup=project)
+    # b and c have url-patterns of their own (c keeps its place); a and d had only the servlet name
+    assert _orders(plan) == [("b", 1), ("c", 2), ("a", 3), ("d", 4)]
+
+
+def test_no_remap_leaves_the_order_alone(rules):
+    body = (tag_filter("z") + tag_filter("y")
+            + "<filter-mapping><filter-name>z</filter-name><url-pattern>/*</url-pattern></filter-mapping>"
+            + "<filter-mapping><filter-name>y</filter-name><url-pattern>/y</url-pattern></filter-mapping>")
+    assert _orders(run_web(rules, body, lookup=project)) == [("z", 1), ("y", 2)]
+
+
+def test_welcome_files_boot_does_not_serve_are_named(rules):
+    from sbmig.fwupgrade.webplan import NOT_CONVERTED_REASONS, welcome_names
+    m = model(servlet("action", "*.mvc"))
+    assert welcome_names(m, rules) == ["index.html", "index.htm", "index.jsp"]
+    text = web_xml(servlet("action", "*.mvc"))
+    plan = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), data=text.encode(),
+                    welcome=["index.html", "sub/index.html", "index.jsp", "a/b/index.htm"])
+    assert "welcome-file-not-served: a/b/index.htm, index.jsp, sub/index.html" in whats(plan)
+    assert "welcome-file-not-served" in NOT_CONVERTED_REASONS
+    only_root = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), data=text.encode(),
+                         welcome=["index.html"])
+    assert not any("welcome" in w for w in whats(only_root))
+
+
+def test_welcome_walk_over_budget_says_there_may_be_more(rules):
+    m = model(servlet("action", "*.mvc"))
+    plan = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(),
+                    welcome=["index.jsp"], welcome_truncated=True)
+    assert "welcome-file-not-served: index.jsp" in whats(plan)
+    assert "welcome-files-not-listed" in whats(plan)
+
+
+def test_declared_welcome_list_and_servlet_entries(rules):
+    from sbmig.fwupgrade.webplan import welcome_names
+    body = ("<welcome-file-list><welcome-file>home.jsp</welcome-file><welcome-file>start.do</welcome-file>"
+            "</welcome-file-list>")
+    m = model(body + servlet("action", "*.mvc"))
+    assert welcome_names(m, rules) == ["home.jsp", "start.do"]
+    plan = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), welcome=["home.jsp", "x/home.jsp"])
+    w = whats(plan)
+    assert "welcome-file-not-served: home.jsp, x/home.jsp" in w
+    # start.do is no file: a welcome address the container sent to a servlet
+    assert "welcome-file: start.do" in w
+
+
+@pytest.mark.parametrize("case,expected", [("interface", True), ("wildcard", True), ("generic-super", True),
+                                           ("none", False), ("cycle", False)])
+def test_servlet_config_aware_follows_interfaces_and_wildcards(case, expected):
+    from sbmig.fwupgrade.webplan import servlet_config_aware_from
+    p = b"package com.example.shop.web;\n"
+    sca = b"org.springframework.web.context.ServletConfigAware"
+    srcs = {
+        "interface": {"Bean1": p + b"public class Bean1 implements MyAware { }",
+                      "MyAware": p + b"public interface MyAware extends java.io.Serializable, " + sca + b" { }"},
+        "wildcard": {"Bean1": p + b"import org.springframework.web.context.*;\n"
+                              b"public class Bean1 implements ServletConfigAware { }"},
+        "generic-super": {"Bean1": p + b"public class Bean1 extends Base<String> { }",
+                          "Base": p + b"import " + sca + b";\npublic abstract class Base<T> implements "
+                                  b"ServletConfigAware { }"},
+        "none": {"Bean1": p + b"public class Bean1 { }"},
+        "cycle": {"Bean1": p + b"public class Bean1 extends Bean2 { }",
+                  "Bean2": p + b"public class Bean2 extends Bean1 { }"},
+    }[case]
+    table = {f"com.example.shop.web.{k}": v for k, v in srcs.items()}
+    assert servlet_config_aware_from(table.get)("com.example.shop.web.Bean1") is expected
+
+
+@pytest.mark.parametrize("n", [7500, 14000])
+def test_one_filter_naming_many_dispatchers_is_linear(rules, n):
+    """One filter-mapping names n servlets, each a DispatcherServlet on /dN/*: planned in linear time."""
+    names = "".join(f"<servlet-name>d{i}</servlet-name>" for i in range(n))
+    servlets = "".join(
+        f"<servlet><servlet-name>d{i}</servlet-name>"
+        "<servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>"
+        f"<servlet-mapping><servlet-name>d{i}</servlet-name><url-pattern>/d{i}/*</url-pattern></servlet-mapping>"
+        for i in range(n))
+    text = web_xml(tag_filter("a") + f"<filter-mapping><filter-name>a</filter-name>{names}</filter-mapping>"
+                   + servlets)
+    assert len(text) > (2_000_000 if n == 7500 else 3_600_000)
+    m = parse_web_xml(text, WEB_XML)
+    t = time.monotonic()
+    dispatcher_servlets(m, rules)
+    plan = plan_web(m, [], rules, lookup=project, taken_ids=set(), data=text.encode())
+    assert time.monotonic() - t < 6.0
+    assert len(plan.registrations.filters[0]["patterns"]) == n

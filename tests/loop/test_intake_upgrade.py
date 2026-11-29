@@ -1,4 +1,4 @@
-"""The framework upgrade at intake (out/scratch/fwupgrade/WAVE2.md design points 1, 2 and 4): a run in flow `full` with
+"""The framework upgrade at intake (docs/FW-UPGRADE.md section 11): a run in flow `full` with
 the framework mode `upgrade` raises the in-house framework to its Spring Boot line and turns the classic project into a
 Spring Boot project in place, right after the as-is snapshot and before the build-tool check, commits it as the second
 commit, and the run goes on as a framework run in the reduced scope.
@@ -70,14 +70,14 @@ def cfg(cfg, tmp_path):
     c.framework.mode = "upgrade"
     c.build.local_repo = str(tmp_path / "m2")
     c.upgrade.versions = {"org.jboss:jboss-vfs": "3.3.2.Final"}
-    c.upgrade.min_version = TARGET                # FIX1 B: the stand-in's Boot line starts at 2.0.0
+    c.upgrade.min_version = TARGET                # the stand-in's Boot line starts at 2.0.0 (docs/FW-UPGRADE.md section 1)
     return c
 
 
 def _project(tmp_path: Path, name: str = "shop-app", **kw) -> Path:
     src = tmp_path / "src" / name
     classic(src, **kw)
-    # FIX3 rule 10: an ignored existing file the upgrade would change stops the step, so the default project's
+    # an ignored existing file the upgrade would change stops the step, so the default project's
     # application.properties is tracked; its ignore rules still hide other files
     write(src, ".gitignore", "*.local.properties\nlocal/\n")
     write(src, "src/main/resources/application.properties", "own.key=own value\n")
@@ -176,7 +176,7 @@ def _refused(report, ws, before, *words: str) -> str:
     return reason
 
 
-# ---------------------------------------------------------------- mode plumbing (design point 4, FIX1 B)
+# ---------------------------------------------------------------- mode plumbing
 
 
 def test_other_modes_never_upgrade(cfg, tmp_path):
@@ -202,7 +202,7 @@ def test_an_unavailable_server_default_runs_as_reduced(cfg, tmp_path, change):
     if change == "disabled":
         cfg.upgrade.enabled = False
     elif change == "no_min_version":
-        cfg.upgrade.min_version = ""                 # FIX1 B: availability needs the first version of the Boot line
+        cfg.upgrade.min_version = ""                 # availability needs the first version of the Boot line
     else:
         cfg.framework.artifacts = []
         cfg.framework.name = ""
@@ -254,7 +254,7 @@ def test_cli_and_api_take_the_third_value(tmp_path, monkeypatch, repo_root):
     assert "upgrade" in CliRunner().invoke(app, ["run", "--help"]).output
 
 
-# ---------------------------------------------------------------- refusals at intake (design point 1)
+# ---------------------------------------------------------------- refusals at intake
 
 
 def test_refused_when_upgrade_is_switched_off(cfg, tmp_path):
@@ -290,13 +290,13 @@ def test_refused_when_the_rules_do_not_load(cfg, tmp_path, monkeypatch):
     _refused(_run_orch(cfg, ws).run(), ws, before, "rules could not be loaded")
 
 
-def test_u9_no_release_of_the_core(cfg, tmp_path):
+def test_no_release_of_the_core(cfg, tmp_path):
     ws = _ws(tmp_path)
     before = _snapshot(ws)
     _refused(_run_orch(cfg, ws, lookup=Lookup({})).run(), ws, before, f"{FW}:{CORE}", "upgrade.version")
 
 
-def test_u9_below_the_minimum_version(cfg, tmp_path):
+def test_below_the_minimum_version(cfg, tmp_path):
     cfg.upgrade.min_version = "3.0.0"
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -304,7 +304,7 @@ def test_u9_below_the_minimum_version(cfg, tmp_path):
 
 
 def test_finding4_the_newest_release_equal_to_the_current_version_stops(cfg, tmp_path):
-    """Reviewer finding 4 (run same1): the repository has only the classic line; the run must not convert the
+    """The repository has only the classic line; the run must not convert the
     project on it."""
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -312,7 +312,7 @@ def test_finding4_the_newest_release_equal_to_the_current_version_stops(cfg, tmp
              f"{FW}:{CORE} 1.0.0", "upgrade.min_version 2.0.0")
 
 
-def test_u9_configured_version_not_published(cfg, tmp_path):
+def test_configured_version_not_published(cfg, tmp_path):
     cfg.upgrade.version = "9.9.9"
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -331,7 +331,7 @@ def test_a_version_only_in_the_local_repository_counts_as_published(cfg, tmp_pat
 
 
 def test_finding10_a_failed_download_marker_is_not_a_release(cfg, tmp_path):
-    """Reviewer finding 10: a folder with only `*.lastUpdated` is what Maven leaves after a failed download."""
+    """A folder with only `*.lastUpdated` is what Maven leaves after a failed download."""
     cfg.upgrade.version = "2.5.0"
     d = tmp_path / "m2" / "com" / "example" / "fw" / CORE / "2.5.0"
     d.mkdir(parents=True)
@@ -352,7 +352,7 @@ def test_min_version_uses_maven_ordering(cfg, tmp_path):
 # ---------------------------------------------------------------- nothing to do
 
 
-def test_u10_not_a_framework_project_is_an_ordinary_run(cfg, tmp_path):
+def test_not_a_framework_project_is_an_ordinary_run(cfg, tmp_path):
     src = tmp_path / "src" / "plain"
     write(src, "pom.xml", pom(version=""))
     write(src, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
@@ -365,7 +365,7 @@ def test_u10_not_a_framework_project_is_an_ordinary_run(cfg, tmp_path):
 
 
 def test_finding7_a_tree_without_root_pom_gets_its_aggregator_first(cfg, tmp_path):
-    """Reviewer finding 7: sibling poms only. The intake generates the root aggregator, then decides."""
+    """Sibling poms only. The intake generates the root aggregator, then decides."""
     src = tmp_path / "src" / "siblings"
     classic(src / "web")
     ws = Workspace.from_input(src, tmp_path / "out", run_id="t-sib")
@@ -392,7 +392,7 @@ def test_a_tree_still_without_root_pom_says_so(cfg, tmp_path, monkeypatch):
     assert _events(ws, "framework_upgrade_skipped")[0]["reason"] == up.SKIP_NO_ROOT_POM
 
 
-def test_u11_already_on_the_boot_line_continues_as_reduced(cfg, tmp_path):
+def test_already_on_the_boot_line_continues_as_reduced(cfg, tmp_path):
     cfg.upgrade.version = TARGET
     src = tmp_path / "src" / "boot"
     write(src, "pom.xml", pom(version=TARGET))
@@ -414,10 +414,27 @@ def test_edits_that_come_out_empty_are_skipped_with_their_own_line(cfg, tmp_path
     monkeypatch.setattr(pipeline, "upgrade_project",
                         lambda *a, **k: UpgradeResult(upgraded=False, reason="nothing to change: x", framework="Example"))
     ws = _ws(tmp_path)
-    report = _run_orch(cfg, ws).run()
-    assert up.NOTHING_TO_CHANGE_LINE in report.manual_followups and SKIPPED_LINE not in report.manual_followups
+    orch = _run_orch(cfg, ws, rewrite=JakartaRewrite(ws))
+    report = orch.run()
+    assert SKIPPED_LINE not in report.manual_followups
     assert _events(ws, "framework_upgrade_skipped")[0]["reason"] == up.SKIP_NOTHING
     assert UPGRADE_COMMIT not in _subjects(ws) and "aborted" not in report.flags
+    # the line names the recipes the run applied (the full case's sets), never the reduced label
+    ran = [ev for ev in _events(ws, "rewrite") if ev["ok"]][0]["recipes"]
+    line = up.skipped_line(up.SKIP_NOTHING, ran)
+    assert line in report.manual_followups and up.skip_reason_of(line) == up.SKIP_NOTHING
+    assert line.startswith(up.NOTHING_TO_CHANGE_LINE + up.RECIPES_APPLIED_TAIL)
+    assert "JDK 21 and Jakarta only" not in line and "UpgradeToJava21" in line
+    ko = [ln for ln in report.manual_followups if "프레임워크는 올리지 않았습니다" in ln]
+    assert ko and "이번 실행에서 적용한 레시피: " in ko[0] and "JDK 21과 Jakarta만" not in " ".join(report.manual_followups)
+    use = orch.profile.framework
+    assert "framework upgrade planned" not in use.reason and use.way == ""
+    notes = orch.plan.notes
+    assert not any("(upgrade.fix_loop)" in n for n in notes)
+    assert any(n.startswith("scope: jdk-jakarta") and "framework upgrade not applied (nothing to change)" in n
+               and "UpgradeToJava21" in n and "(framework.fix_loop)" in n for n in notes)
+    saved = json.loads((ws.run_dir / "plan.json").read_text())
+    assert not any("(upgrade.fix_loop)" in n for n in saved["notes"])
 
 
 def test_dry_run_never_writes(cfg, tmp_path):
@@ -426,7 +443,7 @@ def test_dry_run_never_writes(cfg, tmp_path):
     lookup = Lookup()
     orch = _run_orch(cfg, ws, lookup=lookup)
     orch.run(dry_run=True)
-    # engine finding 7: a dry run gathers the facts and marks the profile, so its plan is the real run's
+    # a dry run gathers the facts and marks the profile, so its plan is the real run's
     assert _events(ws, "framework_upgrade_planned")[0]["dry_run"] is True and lookup.asked
     assert orch.profile.framework.way == "upgrade"
     assert "transform.framework_upgrade" in [s.id for s in orch.plan.steps]
@@ -441,7 +458,7 @@ def test_a_dry_run_reports_an_unavailable_upgrade(cfg, tmp_path):
     assert FLAG_UNAVAILABLE in report.flags
 
 
-# ---------------------------------------------------------------- FIX1 A: the step after the recipes
+# ---------------------------------------------------------------- the step after the recipes
 
 
 class JakartaRewrite:
@@ -587,7 +604,7 @@ def test_family_prefixes_reach_the_rules(cfg):
     assert over["upgrade"]["min_version"] == "2.0.0"
 
 
-def test_u3_the_literal_password_reaches_no_record(cfg, tmp_path):
+def test_the_literal_password_reaches_no_record(cfg, tmp_path):
     ws = _ws(tmp_path, ds=datasource(password=PASSWORD))
     report = _full_run(cfg, ws)
     assert any(i["code"] == "DATASOURCE_KEPT" for i in report.upgrade.items)
@@ -603,7 +620,7 @@ SECRET = "Zq9-Secr3t-77"
 
 
 def test_web_xml_values_that_look_like_secrets_reach_no_record(cfg, tmp_path):
-    """Reviewer probe 5: credential-looking values in web.xml (context-param, init-params, env-entry)."""
+    """Credential-looking values in web.xml (context-param, init-params, env-entry)."""
     body = (f"  <context-param><param-name>jdbcPassword</param-name><param-value>{SECRET}</param-value>"
             "</context-param>\n"
             "  <filter><filter-name>auth</filter-name><filter-class>com.example.shop.web.AuthFilter</filter-class>"
@@ -640,7 +657,7 @@ def _fail_after(n: int, exc: BaseException):
 
 
 @pytest.mark.parametrize("n", [0, 1, 3])
-def test_u12_a_write_failing_half_way_puts_the_tree_back(cfg, tmp_path, monkeypatch, n):
+def test_a_write_failing_half_way_puts_the_tree_back(cfg, tmp_path, monkeypatch, n):
     monkeypatch.setattr(EditApplier, "_one", _fail_after(n, OSError(28, "No space left on device")))
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -651,7 +668,7 @@ def test_u12_a_write_failing_half_way_puts_the_tree_back(cfg, tmp_path, monkeypa
     _untouched(ws, before)
 
 
-def test_u12_a_failing_commit_puts_the_tree_back(cfg, tmp_path, monkeypatch):
+def test_a_failing_commit_puts_the_tree_back(cfg, tmp_path, monkeypatch):
     ws = _ws(tmp_path)
     before = _snapshot(ws)
     real = ws.commit
@@ -669,7 +686,7 @@ def test_u12_a_failing_commit_puts_the_tree_back(cfg, tmp_path, monkeypatch):
     assert ws._git("diff", "--cached", "--quiet", check=False).returncode == 0
 
 
-def test_u12_keeps_the_recipes_commit(cfg, tmp_path, monkeypatch):
+def test_a_failed_upgrade_keeps_the_recipes_commit(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(EditApplier, "_one", _fail_after(2, OSError(28, "No space left on device")))
     ws = _ws(tmp_path)
     ws.git_init()
@@ -680,7 +697,7 @@ def test_u12_keeps_the_recipes_commit(cfg, tmp_path, monkeypatch):
     assert not ws.is_dirty() and (ws.root / "src/main/webapp/WEB-INF/web.xml").is_file()
 
 
-def test_u12_keyboard_interrupt_puts_back_and_reraises(cfg, tmp_path, monkeypatch):
+def test_keyboard_interrupt_puts_back_and_reraises(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(EditApplier, "_one", _fail_after(2, KeyboardInterrupt()))
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -690,7 +707,7 @@ def test_u12_keyboard_interrupt_puts_back_and_reraises(cfg, tmp_path, monkeypatc
     assert _bytes_tree(ws.root) == before
 
 
-def test_u12_a_failed_put_back_says_where_the_copies_are(cfg, tmp_path, monkeypatch):
+def test_a_failed_put_back_says_where_the_copies_are(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(EditApplier, "_one", _fail_after(2, OSError(5, "I/O error")))
     real_put, real_rollback = EditApplier._put, EditApplier.rollback
 
@@ -810,7 +827,7 @@ def test_upgrade_info_caps_items_and_carries_moved():
     assert info.removed == ["a.xml"] and info.moved == ["src/main/resources/b.xml"]
 
 
-# ---------------------------------------------------------------- the profile and the plan (design point 3, FIX1 A.2)
+# ---------------------------------------------------------------- the profile and the plan
 
 
 @pytest.mark.parametrize("fix_loop", [True, False])
@@ -831,7 +848,7 @@ def test_the_profile_of_an_upgraded_run_is_marked(cfg, tmp_path, fix_loop):
 
 @pytest.mark.parametrize("scope,evidence", [("full", True), ("jdk-jakarta", False), ("full", False)])
 def test_findings_2_3_an_upgraded_run_never_gets_a_restructure(cfg, tmp_path, scope, evidence):
-    """Reviewer findings 2 and 3 (runs rb1, full1): `framework.scope: full`, or no evidence of the analyzer's own."""
+    """`framework.scope: full`, or no evidence of the analyzer's own."""
     cfg.framework.scope = scope
     ws = _ws(tmp_path)
     orch = _run_orch(cfg, ws, profile=_fw_profile(scope=scope, evidence=evidence))
@@ -903,7 +920,7 @@ def _password_hits(cfg, tmp_path):
     return ws, sorted(hits)
 
 
-def test_u3_the_password_is_only_a_context_line_of_the_diffs(cfg, tmp_path):
+def test_the_password_is_only_a_context_line_of_the_diffs(cfg, tmp_path):
     """The password may appear only in the project's own tree, in result.zip and on unchanged context lines of the
     two diff artifacts (changes.patch, codediff/patch.bin). It must never appear anywhere else under the run dir, nor
     on any added or removed diff line."""
@@ -970,10 +987,10 @@ def test_a_pom_added_after_the_snapshot_is_absent(cfg, tmp_path):
     assert set(got) == {"pom.xml"}
 
 
-# ---------------------------------------------------------------- fix round 2 (engine reviewer reproductions)
+# ---------------------------------------------------------------- fallbacks, ignored files, skips and interrupts
 
 
-def test_engine10_the_fallback_names_the_real_cause(cfg, tmp_path, caplog):
+def test_the_fallback_names_the_real_cause(cfg, tmp_path, caplog):
     import logging
     cfg.upgrade.min_version = ""
     ws = _ws(tmp_path)
@@ -987,8 +1004,8 @@ def test_engine10_the_fallback_names_the_real_cause(cfg, tmp_path, caplog):
 IGNORED_SECRET = "Pw-7731-zeta"
 
 
-def test_engine3_an_ignored_existing_properties_file_stops_the_step_with_nothing_written(cfg, tmp_path):
-    """FIX3 rule 10 c (and the round-2 planted secret): the project's git-ignored application.properties (not in
+def test_an_ignored_existing_properties_file_stops_the_step_with_nothing_written(cfg, tmp_path):
+    """The project's git-ignored application.properties (not in
     the snapshot) would be extended. A later roll back could not restore it, and force-adding it would make its
     secret added lines of changes.patch. The step stops before writing; the secret reaches no file of the run."""
     src = _project(tmp_path)
@@ -1001,7 +1018,9 @@ def test_engine3_an_ignored_existing_properties_file_stops_the_step_with_nothing
     assert props == f"own.key=own value\nmail.password={IGNORED_SECRET}\n"          # nothing written
     assert up.FLAG_FAILED in report.flags and not report.success and run_exit_code(report) == 3
     assert "src/main/resources/application.properties" in reason
-    assert "ignore rules" in reason and "leave the files out of the upload" in reason
+    assert reason.split(" — ")[0].endswith(
+        "take these paths out of the ignore rules (.gitignore or .git/info/exclude) and upload again")
+    assert "leave the files out" not in reason
     assert UPGRADE_COMMIT not in _subjects(ws) and not ws.is_dirty()
     assert (ws.root / "src/main/webapp/WEB-INF/web.xml").is_file()                   # the tree as the recipes left it
     assert not (ws.run_dir / "upgrade" / "asis").exists() and not (ws.run_dir / "upgrade" / "apply.json").exists()
@@ -1014,7 +1033,7 @@ def test_engine3_an_ignored_existing_properties_file_stops_the_step_with_nothing
     assert ev and ev[0]["tree"] == "kept" and IGNORED_SECRET not in json.dumps(ev)
 
 
-def test_engine3_info_exclude_counts_as_an_ignore_rule(cfg, tmp_path):
+def test_info_exclude_counts_as_an_ignore_rule(cfg, tmp_path):
     src = _project(tmp_path)
     ws = Workspace.from_input(src, tmp_path / "out", run_id="t-excl")
     ws.git_init()
@@ -1027,14 +1046,14 @@ def test_engine3_info_exclude_counts_as_an_ignore_rule(cfg, tmp_path):
         == ["src/main/resources/application.properties"]
 
 
-def test_engine3_the_reason_names_three_safe_paths_or_a_count():
+def test_the_reason_names_three_safe_paths_or_a_count():
     r = up.hidden_reason(["a/b.properties", "c.xml", "d.xml", "e.xml"])
     assert "a/b.properties, c.xml, d.xml and 1 more" in r
     assert "2 files" in up.hidden_reason(["we ird/\u00e9.xml", "x y.xml"])
 
 
-def test_engine3_a_created_ignored_file_survives_a_rolled_back_attempt(cfg, tmp_path):
-    """FIX3 rule 10 a (reviewer's ign2): the upgrade CREATES application.properties under an ignored path; a fix
+def test_a_created_ignored_file_survives_a_rolled_back_attempt(cfg, tmp_path):
+    """The upgrade CREATES application.properties under an ignored path; a fix
     attempt that edits it and is rolled back (`reset --hard` to the attempt's base) must not delete it."""
     src = _project(tmp_path)
     write(src, ".gitignore", "*.properties\nlocal/\n")
@@ -1057,15 +1076,15 @@ def test_engine3_a_created_ignored_file_survives_a_rolled_back_attempt(cfg, tmp_
     assert "+spring.datasource.url=${db.url}" in patch
 
 
-def test_engine3_an_existing_ignored_file_is_never_force_added(cfg, tmp_path):
-    """FIX3 rule 10 b: an existing ignored file the upgrade does not touch stays out of the commit."""
+def test_an_existing_ignored_file_is_never_force_added(cfg, tmp_path):
+    """An existing ignored file the upgrade does not touch stays out of the commit."""
     ws = _ws(tmp_path)
     report = _full_run(cfg, ws)
     assert "dev.local.properties" not in ws._git("show", "--name-only", "--format=", report.upgrade.commit).stdout
     assert "dev.local.properties" not in ws._git("ls-files").stdout
 
 
-def test_engine4_a_framework_found_another_way_says_the_upgrade_was_not_applied(cfg, tmp_path):
+def test_a_framework_found_another_way_says_the_upgrade_was_not_applied(cfg, tmp_path):
     import re as _re
     src = tmp_path / "src" / "shop"
     classic(src)
@@ -1104,20 +1123,24 @@ class FailingRewrite:
                              error="rewrite-maven-plugin: project failed to compile")
 
 
-def test_engine6_a_failed_recipe_run_skips_the_step(cfg, tmp_path):
+def test_a_failed_recipe_run_skips_the_step(cfg, tmp_path):
     ws = _ws(tmp_path)
     report = _run_orch(cfg, ws, rewrite=FailingRewrite(ws)).run()
     assert "rewrite-failed" in report.flags and UPGRADE_COMMIT not in _subjects(ws)
     assert FLAG_UPGRADED not in report.flags and report.upgrade.upgraded is False
     assert _events(ws, "framework_upgrade_skipped")[0]["reason"] == up.SKIP_NO_RECIPES
-    assert up.NO_RECIPES_LINE in report.manual_followups
+    line = up.skipped_line(up.SKIP_NO_RECIPES)
+    assert line == up.NO_RECIPES_LINE + up.NO_RECIPES_TAIL and line in report.manual_followups
+    assert "JDK 21 and Jakarta only" not in line
+    ko = [ln for ln in report.manual_followups if "프레임워크는 올리지 않았습니다" in ln]
+    assert ko and ko[0].endswith("레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다.")
     assert report.manual_followups[0].startswith("the automatic conversion")  # the first line stays true
 
 
 @pytest.mark.parametrize("fw_loop", [False, True])
-def test_fix3_a_skipped_upgrade_runs_the_way_reduced(cfg, tmp_path, fw_loop):
-    """FIX3 point 6 (reviewer's twofam1): the recipes failed, the step was skipped, and the fix loop ran under
-    `upgrade.fix_loop`. A run whose upgrade was not applied behaves as the way `reduced` (`framework.fix_loop`)."""
+def test_a_skipped_upgrade_runs_the_way_reduced(cfg, tmp_path, fw_loop):
+    """The recipes failed and the step was skipped: the fix loop follows `framework.fix_loop`, not
+    `upgrade.fix_loop`. A run whose upgrade was not applied behaves as the way `reduced`."""
     cfg.upgrade.fix_loop = not fw_loop
     cfg.framework.fix_loop = fw_loop
     ws = _ws(tmp_path)
@@ -1135,7 +1158,7 @@ def test_fix3_a_skipped_upgrade_runs_the_way_reduced(cfg, tmp_path, fw_loop):
     assert not any("프레임워크 업그레이드 방식으로 진행하는" in ln for ln in report.manual_followups)
 
 
-def test_engine6_a_budget_skip_of_the_recipes_skips_the_step(cfg, tmp_path):
+def test_a_budget_skip_of_the_recipes_skips_the_step(cfg, tmp_path):
     ws = _ws(tmp_path)
     orch = _run_orch(cfg, ws)
     real = orch._step_rewrite
@@ -1150,7 +1173,7 @@ def test_engine6_a_budget_skip_of_the_recipes_skips_the_step(cfg, tmp_path):
     assert ev["reason"] == up.SKIP_NO_RECIPES and "time budget" in ev["detail"]
 
 
-def test_engine8_an_interrupt_rolls_back_once_and_is_journaled(cfg, tmp_path, monkeypatch):
+def test_an_interrupt_rolls_back_once_and_is_journaled(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(EditApplier, "_one", _fail_after(2, KeyboardInterrupt()))
     ws = _ws(tmp_path)
     before = _snapshot(ws)
@@ -1162,14 +1185,14 @@ def test_engine8_an_interrupt_rolls_back_once_and_is_journaled(cfg, tmp_path, mo
     assert ev and ev[0]["interrupted"] is True and ev[0]["tree"] == "restored"
 
 
-# ---------------------------------------------------------------- FIX3 rule 13: SIGTERM during the apply
+# ---------------------------------------------------------------- SIGTERM during the apply
 
 
 _TERM_DIR = "SBMIG_TEST_SIGTERM_DIR"
 
 
 @pytest.mark.skipif(not os.environ.get(_TERM_DIR), reason="the child half of the SIGTERM test")
-def test_fix3_sigterm_child(cfg, tmp_path, monkeypatch):
+def test_sigterm_child(cfg, tmp_path, monkeypatch):
     """Runs in a child process: the apply sleeps after three edits; the parent sends SIGTERM there."""
     import signal
     import time
@@ -1208,8 +1231,8 @@ def test_fix3_sigterm_child(cfg, tmp_path, monkeypatch):
     (out / "verdict").write_text(verdict)
 
 
-def test_fix3_sigterm_during_the_apply_puts_the_copies_back(tmp_path):
-    """FIX3 rule 13 (reviewer's `kill.sh kterm TERM`): a SIGTERM from outside between two edits takes the interrupt
+def test_sigterm_during_the_apply_puts_the_copies_back(tmp_path):
+    """A SIGTERM from outside between two edits takes the interrupt
     path: the copies go back, the journal says interrupted, the previous handler is restored."""
     import signal
     import subprocess
@@ -1218,7 +1241,7 @@ def test_fix3_sigterm_during_the_apply_puts_the_copies_back(tmp_path):
     out = tmp_path / "term"
     out.mkdir()
     env = dict(os.environ, **{_TERM_DIR: str(out)})
-    node = f"{Path(__file__).as_posix()}::test_fix3_sigterm_child"
+    node = f"{Path(__file__).as_posix()}::test_sigterm_child"
     child = subprocess.Popen([sys.executable, "-m", "pytest", "-n0", "-q", "-p", "no:cacheprovider", node],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              cwd=str(Path(__file__).resolve().parents[2]))
@@ -1236,7 +1259,7 @@ def test_fix3_sigterm_during_the_apply_puts_the_copies_back(tmp_path):
     assert (out / "verdict").read_text() == "OK", text[-3000:]
 
 
-def test_fix3_the_sigterm_window_restores_the_handler_and_does_nothing_off_the_main_thread():
+def test_the_sigterm_window_restores_the_handler_and_does_nothing_off_the_main_thread():
     import signal
     import threading
     mine = lambda s, f: None  # noqa: E731
@@ -1256,3 +1279,24 @@ def test_fix3_the_sigterm_window_restores_the_handler_and_does_nothing_off_the_m
         assert seen == {"installed": False} and signal.getsignal(signal.SIGTERM) is mine
     finally:
         signal.signal(signal.SIGTERM, previous)
+
+
+@pytest.mark.parametrize("code", list(up.SKIP_REASONS))
+def test_every_skip_line_and_its_stored_older_forms_give_their_reason_code(code):
+    if code == "dry_run":
+        assert up.skipped_line(code) == "" and up.skip_reason_of("") == ""
+        return
+    assert up.skip_reason_of(up.skipped_line(code, ["org.openrewrite.java.migrate.UpgradeToJava21"])) == code
+    assert up.skip_reason_of(up.skipped_line(code)) == code
+    for older in up.OLDER_SKIP_LINES.get(code, ()):
+        assert up.skip_reason_of(older) == code, older
+
+
+def test_the_two_earliest_stored_skip_lines_are_recognised():
+    assert up.skip_reason_of(
+        "framework upgrade found nothing to upgrade (the project is already on the framework's Spring Boot line): "
+        "the project was left as uploaded and migrated as with the way 'reduced'") == up.SKIP_BOOT_LINE
+    assert up.skip_reason_of(
+        "framework upgrade could not look at the project: it has no root pom.xml, so sbmig cannot tell whether it "
+        "uses the framework; the project was migrated as an ordinary project") == up.SKIP_NO_ROOT_POM
+    assert up.skip_reason_of("framework upgrade found nothing to upgrade, maybe") == ""

@@ -469,7 +469,7 @@ def test_unresolvable_declared_directory_scans_the_whole_module(tmp_path, rules)
     assert "spring.version" in _props_of(p, tmp_path)
 
 
-# --- fix round 1 -------------------------------------------------------------------------------------------------
+# --- pool library, kept parents, pins, filtering, timing (docs/FW-UPGRADE.md section 4) -------------------------
 import time
 
 BOM_VERSIONS = {"org.springframework:spring-webmvc": "7.0.5", "org.postgresql:postgresql": "42.7.11",
@@ -485,7 +485,7 @@ def facts_bom(**kw) -> PomFacts:
 
 
 def test_pool_dependency_for_a_renamed_pool_class(tmp_path, rules):
-    # all three reviewers: the kept dbcp bean got the dbcp2 class, the jar was missing at start
+    # a kept dbcp bean got the dbcp2 class: the jar must be on the classpath
     write(tmp_path, "pom.xml", pom("web", packaging="war", deps=dep(G, CORE, "1.0.0")
                                    + dep("commons-dbcp", "commons-dbcp", "1.4")))
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
@@ -505,7 +505,7 @@ CORP = ("<parent><groupId>com.example.corp</groupId><artifactId>corp-parent</art
 
 
 def test_kept_parent_gets_bom_versions_instead_of_removal(tmp_path, rules):
-    # parts reviewer finding 10: the outside parent manages spring-webmvc 5.3.39
+    # the outside parent manages spring-webmvc 5.3.39
     write(tmp_path, "pom.xml", pom("web", parent=CORP, props="<jackson.version>2.9.0</jackson.version>",
                                    deps=dep(G, CORE, "1.0.0") + dep("org.springframework", "spring-webmvc", "5.3.39")
                                    + dep("com.fasterxml.jackson.core", "jackson-databind", "${jackson.version}")))
@@ -519,7 +519,7 @@ def test_kept_parent_gets_bom_versions_instead_of_removal(tmp_path, rules):
 
 
 def test_newer_pins_stay(tmp_path, rules):
-    # parts reviewer finding 11
+    # pins above the BOM stay
     write(tmp_path, "pom.xml", pom("web", props="<logback.version>1.5.99</logback.version>"
                                                "<jackson.version>2.9.0</jackson.version>",
                                    deps=dep(G, CORE, "1.0.0") + dep("org.postgresql", "postgresql", "42.7.99")
@@ -535,7 +535,7 @@ def test_newer_pins_stay(tmp_path, rules):
 
 
 def test_child_override_of_the_framework_parent_property_is_raised(tmp_path):
-    # parts reviewer finding 12
+    # a child overriding the framework parent's version property
     rules = load_rules("Example", {"upgrade": {"family_prefixes": ["example-fw-"]}})
     par = ("<parent><groupId>com.example.fw</groupId><artifactId>example-fw-parent</artifactId>"
            "<version>1.0.0</version><relativePath/></parent>")
@@ -556,7 +556,7 @@ FILTERING = ("<build><resources><resource><directory>src/main/resources</directo
 
 
 def test_filtering_gets_the_default_delimiters_back_under_a_new_starter_parent(tmp_path, rules):
-    # parts reviewer finding 13
+    # the starter parent filters with @...@ only
     write(tmp_path, "pom.xml", pom("web", deps=dep(G, CORE, "1.0.0")).replace("</project>", FILTERING + "</project>"))
     _, p = plan(tmp_path, rules)
     out = p.files["pom.xml"]
@@ -607,8 +607,8 @@ def test_dependency_management_alone_is_not_planned(tmp_path, rules):
     assert not s.framework and p.files == {}
 
 
-def test_plan_is_linear_on_the_reviewer_pom(tmp_path, rules):
-    # parts reviewer finding 16 (hostile_pom.py 6000: 153 s before)
+def test_plan_is_linear_on_a_pom_with_thousands_of_shared_property_versions(tmp_path, rules):
+    # 6,000 family dependencies sharing one property in a 1 MB pom
     deps = "".join(f"<dependency><groupId>{G}</groupId><artifactId>{CORE}</artifactId>"
                    f"<classifier>c{i}</classifier><version>${{example-fw.version}}</version></dependency>\n"
                    for i in range(6000))
@@ -762,13 +762,13 @@ def test_family_lowering_rule_reads_the_uploaded_value(tmp_path, rules):
     assert xp(p.files["pom.xml"], "/m:project/m:properties/m:v") == [TARGET]
 
 
-# --- fix round 2 -------------------------------------------------------------------------------------------------
+# --- versions from an outside parent, names in items (docs/FW-UPGRADE.md sections 4, 10) ------------------------
 CORP_PARENT = ("<parent><groupId>com.example.corp</groupId><artifactId>corp-parent</artifactId>"
                "<version>3.0.0</version></parent>")
 
 
 def test_family_version_from_an_outside_parent_is_written_in_the_topmost_pom(tmp_path, rules):
-    # parts reviewer finding 2 (s11 / s11b): the framework stayed on the old line
+    # a version-less family dependency managed by an outside parent must reach the target
     write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=CORP_PARENT, modules=["a", "b"]))
     for m in ("a", "b"):
         write(tmp_path, f"{m}/pom.xml", pom(m, parent=PARENT, deps=dep(G, CORE) + dep(G, "example-fw-web")))
@@ -796,7 +796,7 @@ def test_unsafe_names_never_reach_an_item(tmp_path, rules):
 
 
 def test_version_less_bom_artifact_under_a_kept_parent_gets_the_bom_version(tmp_path, rules):
-    # parts reviewer s11b: corp-parent manages spring-webmvc 6.1.21, the project declares it without a version
+    # corp-parent manages spring-webmvc 6.1.21, the project declares it without a version
     write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=CORP_PARENT, modules=["a"],
                                    deps=dep(G, CORE, "1.0.0")))
     write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, deps=dep("org.springframework", "spring-webmvc")
@@ -809,3 +809,85 @@ def test_version_less_bom_artifact_under_a_kept_parent_gets_the_bom_version(tmp_
     write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a"], deps=dep(G, CORE, "1.0.0")))
     _, p = plan(tmp_path, rules, facts_bom())
     assert dep_version(p.files["pom.xml"], "spring-webmvc", managed=True) == []
+
+
+# --- own imports of a BOM the Boot BOM covers (docs/FW-UPGRADE.md section 4, P4) --------------------------------
+FW_BOM = ("<dependency><groupId>org.springframework</groupId><artifactId>spring-framework-bom</artifactId>"
+          "<version>{v}</version><type>pom</type><scope>import</scope></dependency>")
+CLOUD_BOM = ("<dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-dependencies</artifactId>"
+             "<version>2020.0.6</version><type>pom</type><scope>import</scope></dependency>")
+BOOT_IMPORTS = {"org.springframework:spring-framework-bom": "7.0.5"}
+
+
+def facts_imports(imports=BOOT_IMPORTS, **kw) -> PomFacts:
+    f = facts_bom(**kw)
+    f.bom_imports = None if imports is None else dict(imports)   # field asked for in the report
+    return f
+
+
+def _bom_project(root: Path, managed: str, parent: str = "", props: str = "", profiles: str = "") -> None:
+    write(root, "pom.xml", pom("web", parent=parent, managed=managed, props=props, profiles=profiles,
+                               deps=dep(G, CORE, "1.0.0") + dep("org.springframework", "spring-webmvc")))
+
+
+def _imports(data: bytes) -> list[tuple[str, str]]:
+    root = parse(data)
+    return [(d.findtext("m:artifactId", namespaces=NS), d.findtext("m:version", namespaces=NS))
+            for d in root.iter("{http://maven.apache.org/POM/4.0.0}dependency")
+            if d.findtext("m:scope", namespaces=NS) == "import"]
+
+
+def test_own_spring_framework_bom_import_is_removed_under_the_starter_parent(tmp_path, rules):
+    # an own spring-framework-bom 6.1 import would keep Spring 6.1 under Spring Boot 4.1
+    _bom_project(tmp_path, FW_BOM.format(v="6.1.21") + CLOUD_BOM)
+    _, p = plan(tmp_path, rules, facts_imports())
+    out = p.files["pom.xml"]
+    assert _imports(out) == [("spring-cloud-dependencies", "2020.0.6")]      # not covered by the Boot BOM: kept
+    assert dep_version(out, "spring-webmvc") == []
+    assert p.counts["managed_versions"] == 1 and p.counts["newer_pins_kept"] == 0
+
+
+def test_own_bom_import_in_a_property_profile_and_parent(tmp_path, rules):
+    prof = ("<profile><id>p</id><dependencyManagement><dependencies>" + FW_BOM.format(v="6.0.0")
+            + "</dependencies></dependencyManagement></profile>")
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a"], props="<spring-bom.v>6.1.21</spring-bom.v>",
+                                   managed=FW_BOM.format(v="${spring-bom.v}"), profiles=prof))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    _, p = plan(tmp_path, rules, facts_imports())
+    root = p.files["pom.xml"]
+    assert _imports(root) == []
+    assert xp(root, "/m:project/m:properties/m:spring-bom.v") == []           # only the entry used it
+
+
+def test_own_bom_import_above_boot_is_a_pin_only_when_uploaded(tmp_path, rules):
+    _bom_project(tmp_path, FW_BOM.format(v="7.9.9"))
+    uploaded = (tmp_path / "pom.xml").read_bytes()
+    _, p = plan(tmp_path, rules, facts_imports(asis_poms={"pom.xml": uploaded}))
+    assert _imports(p.files["pom.xml"]) == [("spring-framework-bom", "7.9.9")]
+    assert p.counts["newer_pins_kept"] == 1
+    # the uploaded pom had 6.1.21; 7.9.9 was written by this run's recipes: not a pin
+    _bom_project(tmp_path, FW_BOM.format(v="6.1.21"))
+    asis = (tmp_path / "pom.xml").read_bytes()
+    _bom_project(tmp_path, FW_BOM.format(v="7.9.9"))
+    _, p = plan(tmp_path, rules, facts_imports(asis_poms={"pom.xml": asis}))
+    assert _imports(p.files["pom.xml"]) == [] and p.counts["newer_pins_kept"] == 0
+
+
+def test_own_bom_import_under_a_kept_parent_gets_the_boot_version(tmp_path, rules):
+    _bom_project(tmp_path, FW_BOM.format(v="6.1.21"), parent=CORP_PARENT)
+    _, p = plan(tmp_path, rules, facts_imports())
+    assert ("spring-framework-bom", "7.0.5") in _imports(p.files["pom.xml"])
+    assert ("PARENT_KEPT", "com.example.corp:corp-parent") in [(i.code, i.what) for i in p.items]
+
+
+def test_bom_cover_falls_back_to_the_managed_group_without_bom_imports(tmp_path, rules):
+    _bom_project(tmp_path, FW_BOM.format(v="6.1.21") + CLOUD_BOM)
+    _, p = plan(tmp_path, rules, facts_imports(imports=None))
+    assert _imports(p.files["pom.xml"]) == [("spring-cloud-dependencies", "2020.0.6")]
+
+
+def test_plain_management_entry_under_a_kept_parent_gets_the_bom_version(tmp_path, rules):
+    # the plain (non-import) case of rule 1; the starter-parent case is test_boot_managed_versions_are_removed
+    _bom_project(tmp_path, dep("org.springframework", "spring-webmvc", "5.3.39"), parent=CORP_PARENT)
+    _, p = plan(tmp_path, rules, facts_imports())
+    assert dep_version(p.files["pom.xml"], "spring-webmvc", managed=True) == ["7.0.5"]

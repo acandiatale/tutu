@@ -40,7 +40,7 @@ import os
 import posixpath
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +96,7 @@ PIPELINE_REASONS = (
     "imported-as-written", # 읽지 못한 루트 컨텍스트 파일. 내용을 고치지 않고 그대로 가져왔다
     "boot-app-present",    # 이미 Boot 애플리케이션 클래스가 있는 모듈의 web.xml. Spring Boot는 읽지 않는다
     "placeholder-location",  # ${…}가 있는 contextConfigLocation 위치. 쓰인 그대로 가져왔다. 항목에는 매개변수 이름만 쓴다
+    "root-scan-controllers",  # 루트 컨텍스트의 component-scan. Spring Boot는 그 컨트롤러의 주소를 모두 연다
 )
 # 이 모듈이 UNREADABLE에 쓰는 코드. contextxml.UNREADABLE_REASONS와 위 코드에서 고른다
 _READ_REASON = {"symbolic link": "not-regular-file", "not a regular file": "not-regular-file",
@@ -162,6 +163,7 @@ class _State:
         self.deletes: set[str] = set()
         self.originals: dict[str, bytes] = {}
         self.items: list[Item] = []
+        self._item_keys: set[tuple[str, str, str]] = set()   # 같은 항목을 두 번 넣지 않으려고 키를 모은다
         self.errors: list[str] = []
         self.counts: dict[str, int] = {k: 0 for k in COUNT_KEYS}
         self.kept_xml: list[str] = []
@@ -171,9 +173,19 @@ class _State:
 
     # ---- 항목 ----
     def item(self, code: str, file: str, what: str) -> None:
-        it = Item(code, file, what)
-        if not any(x.code == it.code and x.file == it.file and x.what == it.what for x in self.items):
-            self.items.append(it)
+        self.add_items([Item(code, file, what)])
+
+    def add_items(self, items: Iterable[Item]) -> None:
+        """항목을 차례대로 넣는다. 코드, 파일, 글이 같은 항목은 한 번만 넣는다. 키 집합으로 찾으므로 항목 수에 비례한다."""
+        for it in items:
+            key = (it.code, it.file, it.what)
+            if key not in self._item_keys:
+                self._item_keys.add(key)
+                self.items.append(it)
+
+    def rekey(self) -> None:
+        """항목의 파일을 바꾼 뒤 키 집합을 다시 만든다."""
+        self._item_keys = {(x.code, x.file, x.what) for x in self.items}
 
     def count(self, key: str, n: int = 1) -> None:
         self.counts[key] = self.counts.get(key, 0) + int(n or 0)
@@ -633,41 +645,128 @@ def _context_files(st: _State, m: Module, roots: list[str], locations: list[str]
     return out
 
 
-def _merge_facts(st: _State, ctx: _Roots, cplan: Any, readable: set[str]) -> MergeFacts:
-    """남는 루트 컨텍스트 파일에서 빈 클래스와 프록시 요소를 모아 ``MergeFacts``를 만든다.
-    계획이 지우는 파일, 읽지 못해 그대로 가져온 파일, 패턴으로만 닿는 파일은 넣지 않는다.
+def _kept_root_files(ctx: _Roots, cplan: Any, readable: set[str]) -> list[ContextFile]:
+    """모듈 안에 남는 루트 컨텍스트 파일을 읽은 순서대로 반환한다. 패턴으로 찾은 모듈 안 파일도 넣는다.
+    계획이 지우는 파일과 읽지 못해 그대로 가져온 파일은 넣지 않는다.
 
-    Kept files = those reachable from `ctx.tops` (the root locations named exactly) through resolved imports,
-    readable and not deleted by the plan. Their PLANNED content is read (beans the plan removes do not count).
-    `mvc_view` / `servlet_config_aware` are the web planner's to fill (docs: FIX3 border contract)."""
-    kept: list[str] = []
-    todo = [p for p in ctx.tops]
-    seen: set[str] = set()
-    while todo:
-        p = todo.pop(0)
-        if p in seen:
-            continue
-        seen.add(p)
-        if p in readable and p not in ctx.unreadable and p not in cplan.deleted:
-            kept.append(p)
-        if p in ctx.unreadable:
-            continue                                  # 읽지 못한 파일의 import는 모른다
-        todo += [t for _r, t in ctx.imports.get(p, []) if t not in seen]
-    by_path = {f.path: f for f in ctx.files}
+    `ctx.files` holds only files inside the module (exact names, in-module pattern matches, their imports); files
+    of other modules and jars are never read, so they stay unknown (docs/FW-UPGRADE.md section 5.1)."""
+    return [f for f in ctx.files
+            if f.ok and f.path in readable and f.path not in ctx.unreadable and f.path not in cplan.deleted]
+
+
+def _planned_file(st: _State, f: ContextFile, cplan: Any) -> ContextFile:
+    data = cplan.files.get(f.path, f.data)
+    return f if data == f.data else contextxml.read_context(data, f.path, st.rules)
+
+
+def _merge_facts(st: _State, kept: list[ContextFile], cplan: Any) -> MergeFacts:
+    """남는 루트 컨텍스트 파일에서 빈 클래스와 프록시 요소를 모아 ``MergeFacts``를 만든다.
+    파일의 계획된 내용을 읽는다. 계획이 지우는 빈은 세지 않는다.
+
+    `contextxml.bean_classes` gives top-level beans only (an inner bean is no injection candidate). `mvc_view` / `servlet_config_aware` are
+    the web planner's to fill (docs/FW-UPGRADE.md section 5.1)."""
     classes: set[str] = set()
     proxying: list[str] = []
-    for p in kept:
-        f = by_path.get(p)
-        if f is None:
-            continue
-        data = cplan.files.get(p, f.data)
-        cf = f if data == f.data else contextxml.read_context(data, p, st.rules)
+    for f in kept:
+        cf = _planned_file(st, f, cplan)
         try:
             classes.update(contextxml.bean_classes(cf))
             proxying += [x for x in contextxml.proxying_elements(cf, st.rules) if x not in proxying]
         except Exception:  # noqa: BLE001 - 한 파일을 읽지 못해도 나머지 사실은 모은다
             continue
     return MergeFacts(root_classes=frozenset(classes), root_proxying=tuple(proxying))
+
+
+_SCAN_FILES = 20_000                     # 컨트롤러를 찾으며 볼 .java 파일 수 상한
+_SCAN_BYTES = 64 * 1024 * 1024           # 컨트롤러를 찾으며 읽을 바이트 수 상한
+_SCAN_FILE_CAP = 4 * 1024 * 1024
+
+
+def _controller_regex(rules: Any) -> re.Pattern[bytes]:
+    words = [w for w in (rules.strs("web.controller_annotations") or []) if re.fullmatch(r"[A-Za-z_]\w*", w)]
+    words = words or ["Controller", "RestController"]
+    alt = "|".join(re.escape(w) for w in words)
+    return re.compile(rb"@(?:[A-Za-z_][\w$]*\.)*(?:" + alt.encode() + rb")(?![\w$])")
+
+
+def _has_controller(st: _State, dirs: list[str]) -> bool:
+    """모듈의 main 소스에 컨트롤러 어노테이션(``web.controller_annotations``)이 붙은 클래스가 있으면 True다.
+    처음 찾으면 멈춘다. 파일 수나 바이트 수 상한을 넘거나 너무 큰 파일을 만나면 있다고 본다.
+
+    Same walls as `_class_source`: `_walk` (no link, regular files only, entry budget), `modules.safe_file`,
+    `read_capped`. A simple name or a fully qualified one matches; `@ControllerAdvice` does not."""
+    pat = _controller_regex(st.rules)
+    files_left, bytes_left = _SCAN_FILES, _SCAN_BYTES
+    for d in dirs:
+        budget = [_MAX_ENTRIES]
+        rels = [r for r in _walk(st.root, d, _skip(st.rules), budget, _ignored(st.rules)) if r.endswith(".java")]
+        if budget[0] < 0:
+            return True                                   # 다 보지 못했다. 있다고 본다
+        for rel in rels:
+            files_left -= 1
+            if files_left < 0:
+                return True
+            path, _why = modules.safe_file(st.root, rel)
+            if path is None:
+                continue
+            data = modules.read_capped(path, _SCAN_FILE_CAP)
+            if data is None:
+                return True                               # 너무 큰 파일은 읽지 않는다. 있다고 본다
+            bytes_left -= len(data)
+            if bytes_left < 0:
+                return True
+            if pat.search(data):
+                return True
+    return False
+
+
+def _root_scan_items(st: _State, kept: list[ContextFile], cplan: Any, dest: dict[str, str],
+                     own_sources: list[str]) -> None:
+    """남는 루트 컨텍스트 파일에 component-scan이 있고 모듈 소스에 컨트롤러가 있으면 파일마다 항목을 남긴다.
+
+    docs/FW-UPGRADE.md section 6: a classic dispatcher that declares its handler mapping never served the root context's
+    annotated controllers; Spring Boot serves every one. `WEB_FOLLOWUP` `root-scan-controllers: component-scan` on
+    the file (its path after the move). No controller in the sources = no item; the source scan runs once."""
+    scanning = []
+    for f in kept:
+        try:
+            if contextxml.scan_elements(_planned_file(st, f, cplan), st.rules):
+                scanning.append(f.path)
+        except Exception:  # noqa: BLE001 - 읽지 못한 파일은 넘어간다
+            continue
+    if scanning and _has_controller(st, own_sources):
+        for p in scanning:
+            st.item("WEB_FOLLOWUP", dest.get(p, p), _named("root-scan-controllers", "component-scan"))
+
+
+_WELCOME_ENTRIES = 50_000                # 환영 파일을 찾으며 볼 항목 수 상한
+
+
+def _welcome_files(st: _State, m: Module, names: list[str], budget: int = _WELCOME_ENTRIES) -> tuple[list[str], bool]:
+    """웹 루트와 그 아래 폴더에서 환영 파일 이름에 맞는 일반 파일의 웹 루트 기준 경로를 정렬해 반환한다.
+    ``WEB-INF``와 ``META-INF``는 보지 않는다. 항목 수 상한에서 멈추면 두 번째 값이 True다.
+
+    For `webplan.plan_web(welcome=, welcome_truncated=)` (docs/FW-UPGRADE.md section 5.2). A name of the list may hold a sub-path:
+    a file matches when its path equals the entry or ends with `/` + the entry. Walls of `_walk`: no link, regular
+    files only, `files.skip_dirs` and the workspace's ignored paths."""
+    if not m.webapp:
+        return [], False
+    wanted = [n.strip().strip("/") for n in names if n and n.strip().strip("/")]
+    if not wanted:
+        return [], False
+    left = [budget]
+    rels = _walk(st.root, m.webapp, _skip(st.rules) | {"WEB-INF", "META-INF"}, left, _ignored(st.rules))
+    truncated = left[0] < 0
+    out = []
+    for rel in rels:
+        under = rel[len(m.webapp) + 1:] if rel.startswith(m.webapp + "/") else rel
+        top = under.split("/", 1)[0].upper()
+        if top in ("WEB-INF", "META-INF"):
+            continue
+        if any(under == w or under.endswith("/" + w) for w in wanted):
+            out.append(under)
+    return sorted(out), truncated
 
 
 def _rewrite_imports(st: _State, data: bytes, path: str, new_path: str, imports: list[tuple[str, str]],
@@ -806,7 +905,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     st.handled.update(f.path for f in files)
     # 패턴이 다른 모듈에 닿거나 그대로 가져온 파일이 있으면 컨텍스트의 일부가 보이지 않는다
     cplan = contextxml.plan_context(files, rules, complete=not ctx.incomplete)
-    st.items.extend(i for i in cplan.items if i not in st.items)
+    st.add_items(cplan.items)
     if getattr(cplan, "pool_renamed", False):
         st.pool_renamed.add(m.dir)
     for k in ("context_files", "beans_removed", "beans_kept", "xml_fixes"):
@@ -850,17 +949,24 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
         rel = _resource_rel(roots, dest.get(p, p))
         if rel is not None:
             imports_of_app.append("classpath:" + rel)
+    # 남는 루트 컨텍스트 파일(패턴으로 찾은 모듈 안 파일 포함). 합칠 때의 사실과 component-scan 항목에 쓴다
+    kept = _kept_root_files(ctx, cplan, readable)
+    _root_scan_items(st, kept, cplan, dest, [_join(m.dir, _source_dir(tree.poms.get(m.pom)))])
     # 옮긴 파일을 가리키는 항목은 옮긴 뒤의 경로를 쓴다
     for it in st.items:
         if it.file in dest:
             it.file = dest[it.file]
+    st.rekey()
     # 모듈 안에 없는 classpath 위치는 쓰인 그대로 가져온다. 다른 모듈이나 jar에 있을 수 있다
     imports_of_app += [c for c in ctx.carried if c not in imports_of_app]
+    # 웹 루트의 환영 파일. Spring Boot는 웹 루트의 index.html만 환영 페이지로 내준다
+    welcome, welcome_cut = _welcome_files(st, m, webplan.welcome_names(model, rules))
     # dispatcher XML과 나머지 web.xml 선언. 옮기는 dispatcher가 합쳐질 루트 컨텍스트의 사실을 함께 넘긴다
     wplan = webplan.plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=set(cplan.bean_ids),
                              resources_dir=res_dir, facts=reg_facts, data=data,
-                             merge=_merge_facts(st, ctx, cplan, readable), source=_class_source(st, source_dirs))
-    st.items.extend(i for i in wplan.items if i not in st.items)
+                             merge=_merge_facts(st, kept, cplan), source=_class_source(st, source_dirs),
+                             welcome=welcome, welcome_truncated=welcome_cut)
+    st.add_items(wplan.items)
     # order를 넣은 핸들러 매핑 수는 항목과 같은 메모에서 센 웹 계획의 값을 쓴다
     for k in ("dispatcher_files", "dispatcher_carried", "registrations", "mapping_orders"):
         st.count(k, wplan.counts.get(k, 0))
@@ -874,9 +980,11 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             while st.taken(target):
                 target = posixpath.join(d, f"{stem}-{i}.xml")
                 i += 1
-            for it in st.items:
-                if it.code == "DISPATCHER_CARRIED" and it.file == carried_path:
-                    it.file = target
+            moved_items = [it for it in st.items if it.code == "DISPATCHER_CARRIED" and it.file == carried_path]
+            for it in moved_items:
+                it.file = target
+            if moved_items:
+                st.rekey()
         # 옮긴 dispatcher 파일은 지운 파일이 아니다. 새 자리로 옮기고 고친 내용을 쓴다
         src = next((x.path for x in dispatchers if content and content in (x.rest, x.whole)
                     and x.path not in carried_from and x.path in wplan.removed and x.path not in readable
@@ -1064,7 +1172,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     if any(m.web_xml for m in summary.modules):
         st.item("CONFIG_PATH", "", _safe_label(rules.text("files.properties_file", "")))
     if budget[0] < 0:
-        st.items.append(Item("UNREADABLE", "", "entry-limit"))
+        st.item("UNREADABLE", "", "entry-limit")
     moved = {d for d, state in st.web_datasource.items() if state == "moved"}
     kept = {d for d, state in st.web_datasource.items() if state == "kept"}
     pfacts = dataclasses.replace(facts, datasource_moved=set(facts.datasource_moved) | moved,
@@ -1076,7 +1184,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
             st.errors.append(f"{rel}: the pom plan and another part both edit this file")
             continue
         st.writes[rel] = data
-    st.items.extend(i for i in pplan.items if i not in st.items)
+    st.add_items(pplan.items)
     for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept"):
         st.count(k, pplan.counts.get(k, 0))
     _counts_finish(st)
@@ -1181,7 +1289,7 @@ def cap_item_names(what: str, cap: int) -> str:
     """확인 항목 글의 각 부분이 이름을 ``cap``개까지만 적도록 줄인다. 넘친 수는 마지막 이름 ``+<n>``으로 쓴다.
     부분은 ``; ``로, 이름은 ``, ``로 나뉜다. ``<사유>: <이름>`` 부분은 사유를 그대로 둔다.
 
-    FIX3 rule 14: `+<n>` is the only name that may start with `+`; an existing `+<n>` / `+<n> more` at the end of
+    docs/FW-UPGRADE.md section 10: `+<n>` is the only name that may start with `+`; an existing `+<n>` / `+<n> more` at the end of
     a part is added to the new count, so capping twice gives the same text."""
     if not what or ", " not in what:
         return what

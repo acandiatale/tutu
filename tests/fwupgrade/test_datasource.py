@@ -46,7 +46,7 @@ def everything_but_files(cf, plan) -> str:
     return "\n".join(parts)
 
 
-# ---- U3: a literal password stays where it is and goes nowhere -----------------------------------------------
+# ---- U3: a literal password stays where it is and goes nowhere ----------------------------------------------------
 
 PLANTS = {
     "attribute": f'<property name="password" value="{SECRET}"/>',
@@ -103,7 +103,7 @@ def test_password_property_is_withheld_from_the_public_record():
     assert pw.value == "${db.pw}"
 
 
-# ---- the move ------------------------------------------------------------------------------------------------
+# ---- the move -----------------------------------------------------------------------------------------------------
 
 
 def test_move_with_placeholders_and_options():
@@ -194,7 +194,7 @@ def test_datasource_with_constructor_or_other_attribute_stays():
     assert kept_reasons(plan) == ["bean-attributes: ds"]
 
 
-# ---- U14 -----------------------------------------------------------------------------------------------------
+# ---- U14 ----------------------------------------------------------------------------------------------------------
 
 
 def test_u14_dbcp_datasource_that_stays_is_renamed():
@@ -238,7 +238,7 @@ def test_a_bean_that_stays_gets_only_section_7_and_its_password_is_in_no_record(
     assert SECRET not in everything_but_files(cf, plan)
 
 
-# ---- fix round 1: proxies, references, pool differences, codes -----------------------------------------------
+# ---- proxies, references, pool differences, codes (docs/FW-UPGRADE.md section 6.3) --------------------------------
 
 from sbmig.fwupgrade.datasource import DATASOURCE_KEPT_REASONS, DATASOURCE_OPTION_REASONS
 
@@ -353,7 +353,7 @@ def test_each_part_of_a_kept_item_starts_with_a_code_of_the_tuple():
 
 
 
-# ---- fix round 2 -------------------------------------------------------------------------------------------
+# ---- names outside the bean, plain users, placeholder defaults (section 6.3) --------------------------------------
 
 
 @pytest.mark.parametrize("extra", [
@@ -368,7 +368,7 @@ def test_each_part_of_a_kept_item_starts_with_a_code_of_the_tuple():
     b'    <bean id="tx" class="org.springframework.jdbc.support.JdbcTransactionManager" p:dataSource-ref="ds"/>\n',
 ])
 def test_comments_longer_words_and_plain_users_do_not_keep_the_pool(extra):
-    # reviewer s1: a comment, ${ds.url} or a JdbcTemplate constructor argument kept the pool in the XML
+    # a comment, ${ds.url} or a JdbcTemplate constructor argument does not keep the pool in the XML
     _, _, plan = run(ds(*BASE), extra, DAO)
     assert plan.datasource == "moved", kept_reasons(plan)
 
@@ -378,7 +378,7 @@ def test_comments_longer_words_and_plain_users_do_not_keep_the_pool(extra):
     ('<property name="url" value="${db.url:jdbc:h2:mem:x}"/>', "placeholder-default: ds, url"),
 ])
 def test_a_placeholder_default_for_username_or_url_keeps_the_bean(prop, code):
-    # reviewer r1 test_secrets user-default: the default was written to application.properties
+    # the default would be written to application.properties
     base = [b for b in BASE if not (('"url"' in prop and '"url"' in b) or ('"username"' in prop and '"username"' in b))]
     data, cf, plan = run(ds(*base, prop), DAO)
     assert plan.datasource == "kept" and kept_reasons(plan) == [code]

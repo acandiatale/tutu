@@ -1,7 +1,6 @@
 """사내 프레임워크 업그레이드를 접수 단계에서 실행할 때 쓰는 상수와 도우미 함수를 모은 모듈.
 
-Used by `Orchestrator._intake_upgrade` (docs/FW-UPGRADE.md section 11, out/scratch/fwupgrade/WAVE2.md design points
-1 and 2). Pure helpers: the constants of the run (flags, folder, commit message, hand-over lines), the facts the pom
+Used by `Orchestrator._intake_upgrade` (docs/FW-UPGRADE.md section 11). Pure helpers: the constants of the run (flags, folder, commit message, hand-over lines), the facts the pom
 rules need (`build_facts`: target version, Boot BOM, published check, runtime versions), applying the pipeline's
 edits with a copy of every touched file kept aside (`apply_edits` / `EditApplier`) and the report record
 (`upgrade_info`). Nothing here calls Maven; the repository lookup is passed in.
@@ -56,7 +55,7 @@ SKIPPED_LINE = ("framework upgrade has nothing to upgrade: the project is alread
                 "and in Spring Boot style, so the framework keeps its version; this run is handled the way 'reduced' "
                 "(JDK 21 and Jakarta only)")
 NOTHING_TO_CHANGE_LINE = ("framework upgrade has nothing to change for the framework's Spring Boot line, so the "
-                          "project is not upgraded; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
+                          "framework keeps its version and nothing is restructured")
 NO_ROOT_POM_LINE = ("framework upgrade is not applied: the project has no root pom.xml, so sbmig cannot find the "
                     "framework's declaration to raise; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
 NOT_DECLARED_LINE = ("framework upgrade is not applied: no pom of the project declares the framework (the analysis "
@@ -65,16 +64,88 @@ NOT_DECLARED_LINE = ("framework upgrade is not applied: no pom of the project de
                      "(JDK 21 and Jakarta only)")
 NO_RECIPES_LINE = ("framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
                    "framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its "
-                   "version; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
+                   "version and nothing is restructured")
+# 단계에서 건너뛴 줄 뒤에 붙는 문장. 이번 실행이 실제로 적용한 레시피를 말한다
+RECIPES_APPLIED_TAIL = "; this run applied the recipes "
+NO_RECIPES_TAIL = "; no recipes ran in this run, so nothing was converted"
+# 저장된 지난 실행의 줄. 보고서와 화면이 이유 코드를 알아보도록 남긴다
+OLDER_SKIP_LINES = {
+    SKIP_NOTHING: (
+        "framework upgrade has nothing to change for the framework's Spring Boot line, so the project is not "
+        "upgraded; this run is handled the way 'reduced' (JDK 21 and Jakarta only)",
+        "framework upgrade found nothing to change for the framework's Spring Boot line: the project was left as the "
+        "recipes made it and migrated as with the way 'reduced'"),
+    SKIP_NO_RECIPES: (
+        "framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+        "framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its version; "
+        "this run is handled the way 'reduced' (JDK 21 and Jakarta only)",
+        "framework upgrade was not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+        "framework's Spring Boot line needs the project's sources on jakarta; the framework keeps its version and "
+        "the run was done the way 'reduced'"),
+    SKIP_BOOT_LINE: (
+        "framework upgrade found nothing to upgrade (the project is already on the framework's Spring Boot line and "
+        "in Spring Boot style): the project was left as uploaded and migrated as with the way 'reduced'",
+        "framework upgrade found nothing to upgrade (the project is already on the framework's Spring Boot line): "
+        "the project was left as uploaded and migrated as with the way 'reduced'"),
+    SKIP_NO_ROOT_POM: (
+        "framework upgrade was not applied: the project has no root pom.xml, so sbmig could not find the "
+        "framework's declaration to raise; the run was done the way 'reduced' (JDK 21 and Jakarta only)",
+        "framework upgrade could not look at the project: it has no root pom.xml, so sbmig cannot tell whether it "
+        "uses the framework; the project was migrated as an ordinary project"),
+    SKIP_NOT_DECLARED: (
+        "framework upgrade was not applied: no pom of the project declares the framework (the analysis found it "
+        "another way: a bundled jar, a parent pom outside the project or a transitive dependency), so there is no "
+        "framework version to raise; the run was done the way 'reduced' (JDK 21 and Jakarta only)",),
+}
 DEFAULT_ITEM_CAP = 200
 BOOT_GROUP = "org.springframework.boot"
 FALLBACK_WEB_STARTER = "spring-boot-starter-webmvc"
 
 
-def skipped_line(reason: str = "") -> str:
-    """올리지 않고 넘어간 실행의 인수인계 문장을 이유 코드에 맞게 반환한다. dry run이면 빈 문자열이다."""
-    return {SKIP_BOOT_LINE: SKIPPED_LINE, SKIP_NOTHING: NOTHING_TO_CHANGE_LINE, SKIP_NO_ROOT_POM: NO_ROOT_POM_LINE,
+_STEP_SKIPS = (SKIP_NOTHING, SKIP_NO_RECIPES)       # 레시피 다음 단계에서 정한 건너뜀. 줄 끝에 적용한 레시피를 쓴다
+
+
+def recipe_names(ids: Iterable[str], cap: int = 20) -> list[str]:
+    """레시피 id를 짧은 이름(마지막 점 뒤)으로 바꿔 한 번씩 반환한다. ``cap``개를 넘으면 ``+<n>``을 붙인다."""
+    out = list(dict.fromkeys(str(i).rsplit(".", 1)[-1] for i in ids if str(i).strip()))
+    out = [n for n in out if re.fullmatch(r"[A-Za-z0-9_$-]{1,120}", n)]
+    return out[:cap] + ([f"+{len(out) - cap}"] if len(out) > cap else [])
+
+
+def recipes_tail(ids: Iterable[str] | None) -> str:
+    """단계에서 건너뛴 줄 끝에 붙일 문장을 반환한다. 적용한 레시피가 없으면 변환하지 않았다고 쓴다."""
+    names = recipe_names(ids or [])
+    return f"{RECIPES_APPLIED_TAIL}{', '.join(names)}" if names else NO_RECIPES_TAIL
+
+
+def skipped_line(reason: str = "", recipes: Iterable[str] | None = None) -> str:
+    """올리지 않고 넘어간 실행의 인수인계 문장을 이유 코드에 맞게 반환한다. dry run이면 빈 문자열이다.
+    단계에서 건너뛴 경우(바꿀 것 없음, 레시피가 돌지 않음)는 이번 실행이 적용한 레시피를 끝에 쓴다.
+
+    docs/FW-UPGRADE.md section 11: a step skip names what ran (`recipes` = the ids of the successful rewrite results) and never
+    the label "JDK 21 and Jakarta only": a planned upgrade runs the recipe sets of a full run of the case.
+    `skip_reason_of(line)` gives the code back for every form, the stored older ones included."""
+    head = {SKIP_BOOT_LINE: SKIPPED_LINE, SKIP_NOTHING: NOTHING_TO_CHANGE_LINE, SKIP_NO_ROOT_POM: NO_ROOT_POM_LINE,
             SKIP_NOT_DECLARED: NOT_DECLARED_LINE, SKIP_NO_RECIPES: NO_RECIPES_LINE}.get(reason, "")
+    if head and reason in _STEP_SKIPS:
+        return head + recipes_tail(recipes)
+    return head
+
+
+def skip_reason_of(line: str) -> str:
+    """인수인계 줄이 업그레이드를 건너뛴 줄이면 그 이유 코드를, 아니면 빈 문자열을 반환한다. 지난 실행의 줄도 알아본다."""
+    text = str(line or "")
+    for code in (SKIP_BOOT_LINE, SKIP_NO_ROOT_POM, SKIP_NOT_DECLARED):
+        if text == skipped_line(code) or text in OLDER_SKIP_LINES.get(code, ()):
+            return code
+    for code in _STEP_SKIPS:
+        head = skipped_line(code, ["x"]).split(RECIPES_APPLIED_TAIL, 1)[0]
+        if text in OLDER_SKIP_LINES.get(code, ()):
+            return code
+        if text.startswith(head) and (text[len(head):] == NO_RECIPES_TAIL or
+                                      text[len(head):].startswith(RECIPES_APPLIED_TAIL)):
+            return code
+    return ""
 
 
 def failed_tail(tree: str, after_recipes: bool, where: str = "", left: list[str] | None = None) -> str:
@@ -130,7 +201,7 @@ def hidden_reason(paths: list[str]) -> str:
         what = f"{len(paths)} file{'s' if len(paths) != 1 else ''}"
     return ("the upgrade would change existing files that the project's git ignore rules hide and the as-is "
             f"snapshot does not hold, so a later roll-back could not restore them: {what}; take these paths out "
-            "of the ignore rules (.gitignore or .git/info/exclude) or leave the files out of the upload")
+            "of the ignore rules (.gitignore or .git/info/exclude) and upload again")
 
 
 class sigterm_as_interrupt:
@@ -138,7 +209,7 @@ class sigterm_as_interrupt:
     메인 스레드가 아니면 아무것도 하지 않는다.
 
     Used around the upgrade's apply from the first copy aside to the commit or the completed roll back, so a
-    Worker's SIGTERM puts the copies back like an interrupt (docs/FW-UPGRADE.md rule 13). Only the first SIGTERM
+    Worker's SIGTERM puts the copies back like an interrupt (docs/FW-UPGRADE.md section 11). Only the first SIGTERM
     raises; a later one inside the window is ignored so it cannot break the roll back it started. The previous
     handler is restored on exit even when it was `SIG_DFL` / `SIG_IGN` or a Python callable; the caller re-raises
     the interrupt after the roll back, and the Worker's own handling of the process end follows."""
@@ -342,13 +413,22 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
         if not v:
             out.notes.append(f"no version for {k} (upgrade.versions is empty and the repository set has no release)")
     out.bom_version, out.bom_managed = bom.version or boot, len(managed)
+    # Boot BOM이 import하는 BOM. 프로젝트가 직접 import한 같은 BOM을 정확한 규칙으로 판단하는 데 쓴다
+    bom_imports: dict[str, str] | None = None
+    if not bom.empty:
+        from sbmig.fwupgrade.pomplan import boot_bom_imports
+        bom_imports = boot_bom_imports(cfg, out.bom_version) or None
+        if bom_imports is None:
+            out.notes.append(f"the BOMs the Spring Boot BOM {out.bom_version or '?'} imports could not be read: an "
+                             "own BOM import is judged by its group id")
     out.pom = PomFacts(target_version=out.target, boot_version=boot, java_version=java, published=published,
                        managed=lambda group, artifact: f"{group}:{artifact}" in managed,
                        bom_properties={n for n in (bom.properties or {}) if n.endswith("version")},
                        runtime_versions=runtime, web_starter=web_starter(cfg),
                        managed_versions={str(k): str(v) for k, v in (bom.managed or {}).items()},
                        bom_property_values={str(k): str(v) for k, v in (bom.properties or {}).items()
-                                            if str(k).endswith("version")})
+                                            if str(k).endswith("version")},
+                       bom_imports=bom_imports)
     return out
 
 
@@ -679,7 +759,7 @@ def item_cap(rules: Any) -> int:
 __all__ = [
     "NOTHING_TO_CHANGE_LINE", "NO_ROOT_POM_LINE", "NOT_DECLARED_LINE", "NO_RECIPES_LINE", "SKIP_NOT_DECLARED",
     "SKIP_NO_RECIPES", "PendingUpgrade", "SKIP_BOOT_LINE", "SKIP_NOTHING",
-    "SKIP_NO_ROOT_POM", "SKIP_REASONS", "failed_tail", "family_prefixes", "rules_overlay",
+    "SKIP_NO_ROOT_POM", "SKIP_REASONS", "failed_tail", "recipe_names", "recipes_tail", "skip_reason_of", "family_prefixes", "rules_overlay",
     "ASIDE_DIR",
     "FAILED_PREFIX",
     "FLAG_FAILED",

@@ -298,7 +298,7 @@ def _versions(eff, artifact: str, managed: bool = False) -> list[str]:
 
 
 def test_outside_parent_keeps_its_management_but_loses_to_bom_versions(tmp_path, env):
-    # parts reviewer finding 10: corp-parent outside the tree manages spring-webmvc 5.3.39
+    # corp-parent outside the tree manages spring-webmvc 5.3.39
     cfg, bom = env
     _write(tmp_path, "corp-parent/pom.xml", """<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
@@ -320,7 +320,7 @@ def test_outside_parent_keeps_its_management_but_loses_to_bom_versions(tmp_path,
 
 
 def test_pins_newer_than_the_bom_survive(tmp_path, env):
-    # parts reviewer finding 11
+    # pins above the BOM stay
     cfg, bom = env
     _small(tmp_path, props="<logback.version>1.5.99</logback.version>",
            deps="<dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId>"
@@ -333,7 +333,7 @@ def test_pins_newer_than_the_bom_survive(tmp_path, env):
 
 
 def test_resource_filtering_still_replaces_dollar_tokens(tmp_path, env):
-    # parts reviewer finding 13: the starter parent filters with @...@ only
+    # the starter parent filters with @...@ only
     cfg, bom = env
     _small(tmp_path, build="<build><resources><resource><directory>src/main/resources</directory>"
                            "<filtering>true</filtering></resource></resources></build>")
@@ -350,7 +350,7 @@ def test_resource_filtering_still_replaces_dollar_tokens(tmp_path, env):
 
 
 def test_family_version_managed_by_an_outside_parent_reaches_the_target(tmp_path, env):
-    # parts reviewer, fix round 2 finding 2: the core declared without a version, the outside parent manages 1.0.0
+    # the core declared without a version, the outside parent manages 1.0.0
     cfg, bom = env
     _write(tmp_path, "corp-parent/pom.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
@@ -379,3 +379,37 @@ def test_family_version_managed_by_an_outside_parent_reaches_the_target(tmp_path
     _plan(root, _facts(bom))
     eff = _effective(cfg, root)
     assert _versions(eff, CORE) == [TARGET]
+
+
+def test_own_spring_framework_bom_import_gives_way_to_the_boot_bom(tmp_path, env):
+    # the project imports spring-framework-bom 6.1.21 itself
+    from sbmig.fwupgrade.pomplan import boot_bom_imports
+    cfg, bom = env
+    imports = boot_bom_imports(cfg, BOOT)
+    if "org.springframework:spring-framework-bom" not in imports:
+        pytest.skip(f"the Boot BOM {BOOT} pom does not list spring-framework-bom as an import here: {imports}")
+    _small(tmp_path, deps="<dependency><groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId>"
+                          "</dependency>")
+    text = (tmp_path / "pom.xml").read_text(encoding="utf-8").replace("<dependencies>", """<dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework</groupId>
+                <artifactId>spring-framework-bom</artifactId>
+                <version>6.1.21</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    <dependencies>""", 1)
+    (tmp_path / "pom.xml").write_text(text, encoding="utf-8")
+    facts = _facts(bom)
+    facts.bom_imports = imports
+    _plan(tmp_path, facts)
+    eff = _effective(cfg, tmp_path)
+    spring = {(d.findtext("m:artifactId", namespaces=NS), d.findtext("m:version", namespaces=NS))
+              for d in eff.xpath("/m:project/m:dependencyManagement/m:dependencies/m:dependency"
+                                 "[m:groupId='org.springframework']", namespaces=NS)}
+    versions = {v for a, v in spring if a.startswith("spring-") and a != "spring-framework-bom"}
+    assert versions == {imports["org.springframework:spring-framework-bom"]}, sorted(spring)
+    assert _versions(eff, "spring-webmvc") == [imports["org.springframework:spring-framework-bom"]]

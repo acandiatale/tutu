@@ -74,6 +74,7 @@ def settle_report(report: RunReport) -> RunReport:
     `manual_followups` and `handover.from_here` are assigned back, so a run that is not in the upgrade way is
     untouched and writes the same bytes."""
     try:
+        _settle_kind(report)
         from .markdown import settled_upgrade_report
         done = settled_upgrade_report(report)
     except Exception as e:  # noqa: BLE001 - 문장을 바꾸지 못해도 보고서는 쓴다
@@ -85,6 +86,36 @@ def settle_report(report: RunReport) -> RunReport:
     if report.handover is not None and done.handover is not None:
         report.handover.from_here = list(done.handover.from_here)
     return report
+
+
+def upgrade_raised(report: RunReport) -> bool:
+    """적용한 업그레이드가 프레임워크 버전을 바꿨으면 True를 반환한다. 올리기 전 버전을 모르면 바꾼 것으로 본다.
+
+    The same rule as the report's own (`markdown.version_kept`), so both settle to the same sentence."""
+    from .markdown import version_kept
+    u = getattr(report, "upgrade", None)
+    return u is None or not version_kept(u)
+
+
+def _settle_kind(report: RunReport) -> None:
+    """업그레이드를 적용한 실행이면 예정 줄을 업그레이드 종류와 버전 변화까지 맞춘 지난 문장으로 바꾼다.
+
+    `docs/FW-UPGRADE.md` section 11: `kind` = `markdown.upgrade_kind`, `raised` = `upgrade_raised`, `whole` =
+    `markdown.whole_project_made`; `built` / `reason` as
+    `markdown.settled_upgrade_report` decides them. Runs before that function, which then finds no planned line
+    left to settle (its own call stays the fallback for a report rendered without the writer)."""
+    from sbmig.analyze.framework import settle_upgrade_line
+
+    from .markdown import upgrade_end, upgrade_kind, upgraded, whole_project_made
+    use = getattr(getattr(report, "profile", None), "framework", None)
+    if use is None or not upgrade_end(report) or not upgraded(report):
+        return
+    facts = dict(built=report.final_build is not None, reason=upgrade_end(report) == "reason",
+                 kind=upgrade_kind(report.upgrade), raised=upgrade_raised(report),
+                 whole=whole_project_made(report.upgrade))
+    report.manual_followups = settle_upgrade_line(list(report.manual_followups or []), use, True, **facts)
+    if report.handover is not None:
+        report.handover.from_here = settle_upgrade_line(list(report.handover.from_here or []), use, True, **facts)
 
 
 def advisory_lines(report: RunReport) -> list[str]:

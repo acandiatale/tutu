@@ -120,9 +120,10 @@ def test_the_upgraded_system_prompt(cfg):
     assert ("after the recipes, the run raised the framework to version 2.0.0 on Spring Boot 4.1.0 and made the project "
             "a Spring Boot application that imports its XML bean definitions with `@ImportResource`") in flat
     assert "intake" not in flat
-    assert ("never move modules, never bring `web.xml` back, never change the `@ImportResource` list or delete or move "
-            "the XML files it imports, never replace the XML bean definitions imported with `@ImportResource` by Java "
-            "configuration, never downgrade Java or Spring Boot.") in flat
+    assert ("never move modules, never bring `web.xml` back, never change the `@ImportResource` list (commenting it out "
+            "included), never delete or move the XML files it imports or remove bean definitions from them, never "
+            "replace the XML bean definitions imported with `@ImportResource` by Java configuration, never downgrade "
+            "Java or Spring Boot.") in flat
     assert "on the Spring Boot 4.1.0 line the upgrade set" in flat
     assert "Dependencies change as in any Spring Boot project" in flat
     assert "`parent chain: manages g:a at v` (the parent chain after the upgrade)" in flat
@@ -201,8 +202,9 @@ def test_the_scope_facts_of_an_upgraded_run(cfg, tmp_path):
     assert may == ("a fix may: change project sources and JSPs, and change dependencies as in any Spring Boot project "
                    "(versions by rule 14)")
     assert must_not == ("a fix must not: change the framework's version, change any <parent>, move modules, bring "
-                        "web.xml back, change the @ImportResource list, delete or move the imported XML files, replace "
-                        "the XML bean definitions imported with @ImportResource by Java configuration")
+                        "web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
+                        "bean definitions from them, replace the XML bean definitions imported with @ImportResource by "
+                        "Java configuration")
     assert "add Spring Boot" not in " ".join(facts) and "sbmig did not restructure" not in " ".join(facts)
     from sbmig.loop.fixloop import SCOPE_FACTS_MAX_CHARS
     assert sum(len(f) + 3 for f in facts) <= SCOPE_FACTS_MAX_CHARS
@@ -253,7 +255,7 @@ def up_cfg(cfg, tmp_path):
     c.framework.mode = "upgrade"
     c.build.local_repo = str(tmp_path / "m2")
     c.upgrade.versions = {"org.jboss:jboss-vfs": "3.3.2.Final"}
-    c.upgrade.min_version = "2.0.0"           # the stand-in's Spring Boot line starts here (FIX1.md B)
+    c.upgrade.min_version = "2.0.0"           # the stand-in's Spring Boot line starts here (docs/FW-UPGRADE.md section 1)
     v = c.loop.phases.get("verify")
     if v is not None:
         v.max_iterations = 1
@@ -313,7 +315,7 @@ def test_an_upgraded_run_without_the_fix_loop_names_upgrade_fix_loop(up_cfg, tmp
     assert no_fix_loop_followup(len(report.unresolved), True) in report.manual_followups
     assert not any("framework.fix_loop" in f for f in report.manual_followups)
     from sbmig.analyze.framework import framework_followup, is_planned_upgrade_line, upgrade_outcome_line
-    # the planned line of the analysis is settled when the report is written (FIX3.md, words 6)
+    # the planned line of the analysis is settled when the report is written
     assert framework_followup(orch.profile.framework) not in report.manual_followups
     assert not any(is_planned_upgrade_line(f) for f in report.manual_followups)
     assert upgrade_outcome_line(orch.profile.framework, True) in report.manual_followups
@@ -636,7 +638,7 @@ def test_the_loop_passes_the_scope_only_for_an_applied_upgrade(cfg, tmp_path):
         assert loop.kb.calls == [want], (way, info)
 
 
-# ---------------------------------------------------------------- the guard protects what the upgrade made (rule 12)
+# ---------------------------------------------------------------- the guard protects what the upgrade made
 APP_JAVA = "src/main/java/com/example/shop/boot/OrderWebApplication.java"
 CTX_XML = "src/main/resources/applicationContext.xml"
 WEB_XML = "src/main/webapp/WEB-INF/web.xml"
@@ -651,7 +653,8 @@ def _fixed_foo() -> str:
     return f"    p.write({FOO!r}, 'class Foo {{ ok }}\\n')\n"
 
 
-# the reviewer's four probes (out/scratch/fwupgrade/fwu-review3-engine/scripts), on this tree
+# four fix attempts on an upgraded tree: delete the imported XML, add a dependency, add a property, fix the code and
+# strip @ImportResource
 A2_DELXML = f"def fix(p):\n    if p.exists({CTX_XML!r}):\n        p.delete({CTX_XML!r})\n"
 A3_DEP = ("def fix(p):\n    t = p.read('pom.xml')\n    if 'commons-lang3' not in t:\n"
           "        p.write('pom.xml', t.replace('<dependencies>', '<dependencies><dependency><groupId>org.apache.commons"
@@ -698,7 +701,7 @@ def _versions(store):
     return {s.version: s for s in (case.scripts if case else [])}
 
 
-def test_the_reviewers_four_probes_in_an_upgraded_run(cfg, tmp_path):
+def test_attempts_that_undo_the_upgrade_are_rolled_back_and_retired(cfg, tmp_path):
     from sbmig.errors import CaseStore
     from sbmig.loop.fixloop import UPGRADE_GUARD_MARK
     store = CaseStore(tmp_path / "kb", None)
@@ -804,13 +807,125 @@ def test_the_orchestrator_reset_is_read_by_fix_loop_key(cfg):
     events: list[dict] = []
     c = cfg.model_copy(deep=True)
     c.framework.fix_loop = False
-    stub = SimpleNamespace(profile=prof, cfg=c,
+    stub = SimpleNamespace(profile=prof, cfg=c, plan=None, _recipes_applied=[],
                            ws=SimpleNamespace(journal=events.append, save_model=lambda name, model: None))
     stub._fix_loop_key = lambda: Orchestrator._fix_loop_key(stub)
+    stub._skipped_framework_line = Orchestrator._skipped_framework_line
     report = RunReport.model_construct(manual_followups=[framework_followup(use)])
     assert stub._fix_loop_key() == "upgrade.fix_loop"
     Orchestrator._upgrade_back_to_reduced(stub, report)
     assert prof.framework.way == "" and prof.framework.fix_loop is False
     assert stub._fix_loop_key() == "framework.fix_loop" == fix_loop_key(prof.framework)
-    assert report.manual_followups == [framework_followup(prof.framework)]
-    assert events == [{"event": "framework_way", "way": "reduced", "fix_loop": False}]
+    # the engine's line for a skip at the step: the not-applied form with its reason pointer, then the recipes
+    [line] = report.manual_followups
+    assert "프레임워크는 올리지 않았습니다. 올리지 않은 이유는 아래 항목에 있습니다." in line
+    assert [e["event"] for e in events] == ["framework_way"] and events[0]["fix_loop"] is False
+
+
+# ---------------------------------------------------------------- commented-out annotations, the import set, the beans
+CTX4 = ('<beans xmlns="http://www.springframework.org/schema/beans">\n'
+        '    <import resource="classpath:dao.xml"/>\n    <bean id="clock" class="java.lang.Object"/>\n</beans>\n')
+DAO = "src/main/resources/dao.xml"
+DAO_TEXT = ('<beans xmlns="http://www.springframework.org/schema/beans">\n'
+            '    <import resource="sub/extra.xml"/>\n    <bean id="orderDao" class="java.lang.Object"/>\n</beans>\n')
+EXTRA = "src/main/resources/sub/extra.xml"
+EXTRA_TEXT = '<beans xmlns="http://www.springframework.org/schema/beans"><bean id="x" class="java.lang.Object"/></beans>\n'
+
+
+def _app_edit(expr: str) -> str:
+    return "def fix(p):\n" + _fixed_foo() + f"    t = p.read({APP_JAVA!r})\n    p.write({APP_JAVA!r}, {expr})\n"
+
+
+PROBES4 = {
+    "line-comment": (_app_edit("t.replace('@ImportResource', '// @ImportResource')"), "changed the @ImportResource list"),
+    "block-comment": (_app_edit("t.replace('@ImportResource({', '/* @ImportResource({').replace('})\\n', '}) */\\n', 1)"),
+                      "changed the @ImportResource list"),
+    "javadoc-comment": (_app_edit("t.replace('@ImportResource', '/** @ImportResource').replace('})\\n', '}) */\\n', 1)"),
+                        "changed the @ImportResource list"),
+    "commented-first-line": (_app_edit("'/*\\n' + t"), "(the annotation is gone or commented out)"),
+    "imported-file-deleted": ("def fix(p):\n" + _fixed_foo() + f"    p.delete({DAO!r})\n",
+                              f"deleted or moved the imported XML file {DAO}"),
+    "nested-import-deleted": ("def fix(p):\n" + _fixed_foo() + f"    p.delete({EXTRA!r})\n",
+                              f"deleted or moved the imported XML file {EXTRA}"),
+    "ctx-emptied": ("def fix(p):\n" + _fixed_foo() +
+                    f"    p.write({CTX_XML!r}, '<beans xmlns=\"http://www.springframework.org/schema/beans\"/>\\n')\n",
+                    f"removed 1 bean definition(s) and 1 <import> element(s) from the imported XML file {CTX_XML}"),
+    "ctx-unreadable": ("def fix(p):\n" + _fixed_foo() + f"    p.write({CTX_XML!r}, '<beans><bean')\n",
+                       f"removed bean definitions from the imported XML file {CTX_XML} (it can no longer be read)"),
+    "dao-bean-removed": ("def fix(p):\n" + _fixed_foo() + f"    t = p.read({DAO!r})\n"
+                         f"    p.write({DAO!r}, t.replace('<bean id=\"orderDao\" class=\"java.lang.Object\"/>', ''))\n",
+                         f"removed 1 bean definition(s) from the imported XML file {DAO}"),
+}
+LEGIT4 = {
+    "xml-edit-keeps-beans": "def fix(p):\n" + _fixed_foo() + f"    t = p.read({DAO!r})\n    if 'clock2' not in t:\n"
+                            f"        p.write({DAO!r}, t.replace('</beans>', '    <!-- one more -->\\n    "
+                            "<bean id=\"clock2\" class=\"java.lang.Object\" lazy-init=\"true\"/>\\n</beans>'))\n",
+    "comment-above-annotation": "def fix(p):\n" + _fixed_foo() + f"    t = p.read({APP_JAVA!r})\n"
+                                "    if '// imports the XML' not in t:\n"
+                                f"        p.write({APP_JAVA!r}, t.replace('@ImportResource', '// imports the XML "
+                                "@ImportResource(x)\\n/* see applicationContext.xml */\\n@ImportResource', 1))\n",
+}
+
+
+def _loop4(cfg, tmp_path, store, codes):
+    from tests.loop.test_v21l_versions import FOO
+    ws, loop = _guard_loop(cfg, tmp_path, store, codes)
+    ws.write(CTX_XML, CTX4)
+    ws.write(DAO, DAO_TEXT)
+    ws.write(EXTRA, EXTRA_TEXT)
+    ws.write(FOO, "class Foo { broken }\n")
+    ws.commit("test: the imported set")
+    return ws, loop
+
+
+@pytest.mark.parametrize("name", list(PROBES4))
+def test_commenting_out_or_emptying_the_imported_set_is_rolled_back_and_retired(cfg, tmp_path, name):
+    from sbmig.errors import CaseStore
+    from sbmig.loop.fixloop import UPGRADE_GUARD_MARK
+    code, words = PROBES4[name]
+    store = CaseStore(tmp_path / "kb", None)
+    ws, loop = _loop4(cfg, tmp_path / "p", store, [code])
+    pr = loop.run(Phase.VERIFY, "package", 2)
+    a = pr.attempts[0]
+    assert a.outcome == "apply_failed", (name, a.outcome, a.apply_errors)
+    assert any(words in e and UPGRADE_GUARD_MARK in e for e in a.apply_errors), a.apply_errors
+    assert _versions(store)[a.script_version].status == "retired"
+    assert '@ImportResource({"classpath:applicationContext.xml"})' in ws.read(APP_JAVA) and ws.exists(EXTRA)
+    assert ws.read(CTX_XML) == CTX4
+
+
+@pytest.mark.parametrize("name", list(LEGIT4))
+def test_edits_that_keep_the_annotation_and_the_beans_are_kept(cfg, tmp_path, name):
+    from sbmig.errors import CaseStore
+    store = CaseStore(tmp_path / "kb", None)
+    ws, loop = _loop4(cfg, tmp_path / "p", store, [LEGIT4[name]])
+    pr = loop.run(Phase.VERIFY, "package", 2)
+    a = pr.attempts[0]
+    assert pr.ok and a.outcome == "build_ok", (name, a.outcome, a.apply_errors)
+    assert _versions(store)[a.script_version].status != "retired"
+
+
+def test_a_commented_out_annotation_in_a_run_that_is_not_upgraded_is_judged_by_the_build(cfg, tmp_path):
+    from sbmig.errors import CaseStore
+    store = CaseStore(tmp_path / "kb", None)
+    ws, loop = _loop4(cfg, tmp_path / "p", store, [PROBES4["block-comment"][0]])
+    loop.profile.framework.way = ""
+    loop.upgrade = None
+    pr = loop.run(Phase.VERIFY, "package", 2)
+    assert pr.ok and pr.attempts[0].outcome == "build_ok"
+
+
+def test_the_code_view_on_hostile_input():
+    import time
+
+    from sbmig.loop.fixloop import _import_resource_args, _java_code_view, _xml_counts
+    text = 'class A { String s = "x\\"y"; char c = \'"\'; /* a */ // b\n String t = """\n  @ImportResource(z)\n"""; }'
+    view = _java_code_view(text)
+    assert len(view) == len(text) and view.count("\n") == text.count("\n") and "ImportResource" not in view
+    assert _import_resource_args(text) is None
+    t0 = time.monotonic()
+    for shape in ("/*" + "x" * 2_000_000, "//" + "x" * 2_000_000, '"' + "\\\\" * 1_000_000, "'" * 2_000_000,
+                  '"""' + "x" * 2_000_000, "@ImportResource(" + "(" * 2_000_000):
+        _import_resource_args(shape)
+    assert time.monotonic() - t0 < 6.0
+    assert _xml_counts(CTX4.encode()) == (1, 1) and _xml_counts(b"<beans><bean") is None and _xml_counts(None) is None

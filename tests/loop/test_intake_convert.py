@@ -1,4 +1,4 @@
-"""The conversion step at intake (out/scratch/fwconvert/ROUND2.md section E and its amendment): a run in flow `full`
+"""The conversion step at intake (docs/INTERFACES.md "v2.1z-cm"): a run in flow `full`
 with the framework mode `convert` replaces the working tree by the generated Spring Boot project right after the as-is
 snapshot and before the build-tool check, commits it as the second commit, and the run goes on as an ordinary project.
 

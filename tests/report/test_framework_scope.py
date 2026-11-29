@@ -33,13 +33,23 @@ def _report(use, *, scope="jdk-jakarta", **kw):
     prof.framework = use
     plan = MigrationPlan(profile_fingerprint="f", case_type=prof.case_type, steps=[], scope=scope)
     flags = ["tests-not-compiled"] + (["framework-project"] if use is not None and use.found else [])
-    # "Done in this run" names only what ran (FIX2.md rule 6): unless a test says otherwise, the run built
+    # "Done in this run" names only what ran: unless a test says otherwise, the run built
     if "final_build" not in kw:
         from sbmig.core.models import BuildResult
         ok = bool(kw.get("success", True))
         kw["final_build"] = BuildResult(ok=ok, goal="clean package", command=["mvn"], exit_code=0 if ok else 1,
                                         duration_s=1.0, log_path="")
-    return make_report(profile=prof, plan=plan, flags=flags, **kw)
+    r = make_report(profile=prof, plan=plan, flags=flags, **kw)
+    # "Done in this run" needs a successful recipe result: unless a test passes one, the
+    # recipes of a run that built ran and succeeded
+    if r.final_build is not None and not any(pr.rewrite_results for pr in r.phases):
+        r.phases.insert(0, _converted_phase())
+    return r
+
+
+def _converted_phase():
+    from sbmig.core.models import RewriteResult
+    return PhaseResult(phase=Phase.TRANSFORM, ok=True, rewrite_results=[RewriteResult(ok=True, recipes=["r"])])
 
 
 # ---------------------------------------------------------------------------------------------- result line
@@ -190,8 +200,10 @@ def test_failed_conversion_only_guide_does_not_claim_fixes(name):
     md = render_markdown(_failed_no_loop(name), "ko")
     who = f"{name or '사내'} 프레임워크 프로젝트"
     lead = md[md.index(f"## {who}"):md.index("## 확인해 주세요")]
-    assert (f"JDK 21과 Jakarta 변환 뒤 빌드가 통과하지 않았습니다. {who}라 빌드 오류는 자동으로 고치지 않았고, 남은 오류를 "
-            "아래 「변환 뒤 남은 빌드 오류」에 정리했습니다. 프로젝트 담당자와 프레임워크 담당자가 고쳐 주셔야 합니다.") in lead
+    # the recipes ran and succeeded, so the conversion reads as done
+    assert (f"JDK 21과 Jakarta 변환을 마쳤습니다. {who}는 변환까지가 이번 작업의 범위입니다. 변환 뒤 빌드는 통과하지 "
+            "않았고 빌드 오류는 자동으로 고치지 않았습니다. 남은 오류를 아래 「변환 뒤 남은 빌드 오류」에 정리했습니다. "
+            "프로젝트 담당자와 프레임워크 담당자가 고쳐 주셔야 합니다.") in lead
     assert "## 변환 뒤 남은 빌드 오류 — 1건" in md and "## 해결하지 못한 오류" not in md
     assert "해결하지 못한" not in md and "수정 시도" not in md
     # 확인해 주세요: the hand-over line first, no second pointer to the same errors
@@ -452,12 +464,12 @@ def test_reduced_boot2_project_keeps_its_own_line(tmp_path, cfg):
 def test_build_error_fixes_only_with_attempts():
     from sbmig.core.models import DecisionKind, FixAttempt, TriageDecision
     r = _report(_use(DIRECT))
-    r.phases = [PhaseResult(phase=Phase.VERIFY, ok=True, build_ok=True)]
+    r.phases = [_converted_phase(), PhaseResult(phase=Phase.VERIFY, ok=True, build_ok=True)]
     assert "Done in this run: JDK 21 and Jakarta conversion, one build" in framework_lines(r)
     assert "이번 실행에서 한 일: JDK 21과 Jakarta 변환, 빌드 1회" in framework_lines(r, "ko")
     att = FixAttempt(id="a1", phase=Phase.VERIFY, iteration=1, cluster_id="case:c1", outcome="build_ok",
                      decision=TriageDecision(cluster_id="case:c1", kind=DecisionKind.SCRIPT))
-    r.phases = [PhaseResult(phase=Phase.VERIFY, attempts=[att])]
+    r.phases = [_converted_phase(), PhaseResult(phase=Phase.VERIFY, attempts=[att])]
     assert "Done in this run: JDK 21 and Jakarta conversion, build error fixes" in framework_lines(r)
     assert "이번 실행에서 한 일: JDK 21과 Jakarta 변환, 빌드 오류 수정" in framework_lines(r, "ko")
     # attempts in the run: the loop ran, so automatic fixes are not listed as not done (an older report)

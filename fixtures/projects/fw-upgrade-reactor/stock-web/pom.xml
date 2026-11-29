@@ -11,6 +11,19 @@
     <artifactId>stock-web</artifactId>
     <packaging>war</packaging>
 
+    <!-- The Spring line of the web module, imported as a BOM (the same line as the parent's spring.version). -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework</groupId>
+                <artifactId>spring-framework-bom</artifactId>
+                <version>5.3.39</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>com.example.stock</groupId>

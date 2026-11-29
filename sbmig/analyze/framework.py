@@ -327,7 +327,7 @@ def is_upgraded(use: object) -> bool:
     """프레임워크 업그레이드 방식으로 정한 실행의 프레임워크 정보면 True를 반환한다. 업그레이드를 적용했는지는 보지 않는다.
 
     The same test as `Orchestrator._fix_loop_key`: `FrameworkUse.way == "upgrade"`, set when intake planned the
-    upgrade. Whether `transform.framework_upgrade` applied it is `report.upgrade.upgraded` (FIX1.md A)."""
+    upgrade. Whether `transform.framework_upgrade` applied it is `report.upgrade.upgraded` (`docs/FW-UPGRADE.md` section 11)."""
     return getattr(use, "way", "") == "upgrade"
 
 
@@ -383,6 +383,27 @@ UPGRADE_APPLIED_BODY = ("JDK 21과 Jakarta 레시피를 적용한 다음 프레�
 UPGRADE_NOT_APPLIED_BODY = ("프레임워크 업그레이드 방식으로 신청한 실행이지만 프레임워크는 올리지 않았습니다. 올리지 않은 이유는 아래 "
                             "항목에 있습니다. 프레임워크 버전과 부모 pom은 업로드한 그대로입니다. 구조 정리, 사내 부모 pom 적용, "
                             "구조 검토는 하지 않았습니다.")
+# 적용한 업그레이드의 문장을 종류(application, versions)와 버전을 올렸는지에 따라 고른다. 기본은 UPGRADE_APPLIED_BODY다
+UPGRADE_APPLIED_BODIES = {
+    ("application", True): UPGRADE_APPLIED_BODY,
+    ("application", False): ("JDK 21과 Jakarta 레시피를 적용한 다음 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다. "
+                             "프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았습니다. 구조 정리, 사내 부모 "
+                             "pom 적용, 구조 검토는 하지 않았습니다."),
+    ("versions", True): ("JDK 21과 Jakarta 레시피를 적용한 다음 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 pom과 설정을 "
+                         "그 버전에 맞췄습니다. 프로젝트 구조는 바꾸지 않았습니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 "
+                         "하지 않았습니다."),
+    ("versions", False): ("JDK 21과 Jakarta 레시피를 적용한 다음 pom과 설정을 Spring Boot를 지원하는 프레임워크 버전에 "
+                          "맞췄습니다. 프레임워크는 이미 그 버전이라 버전을 바꾸지 않았습니다. 프로젝트 구조는 바꾸지 "
+                          "않았습니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 않았습니다."),
+}
+# 여러 모듈 가운데 웹 모듈만 Spring Boot 애플리케이션으로 바꾼 경우(whole=False). 모듈 이름은 업그레이드 절이 쓴다
+UPGRADE_WEB_MODULE_BODIES = {
+    True: ("JDK 21과 Jakarta 레시피를 적용한 다음 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 프로젝트의 웹 모듈을 "
+           "Spring Boot 애플리케이션으로 바꿨습니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 않았습니다."),
+    False: ("JDK 21과 Jakarta 레시피를 적용한 다음 프로젝트의 웹 모듈을 Spring Boot 애플리케이션으로 바꿨습니다. 프레임워크는 "
+            "이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았습니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 "
+            "않았습니다."),
+}
 UPGRADE_NOT_RAISED_BODY = ("프레임워크 업그레이드 방식으로 신청한 실행이지만 이번 실행에서는 프레임워크를 올리지 않았습니다. "
                            "프레임워크 버전과 부모 pom은 업로드한 그대로입니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 "
                            "않았습니다.")
@@ -405,7 +426,7 @@ def is_planned_upgrade_line(line: str) -> bool:
     """분석 때 쓴 업그레이드 방식 실행의 프레임워크 인수인계 줄(``framework_followup``)이면 True를 반환한다.
 
     Exact: `<head>. <UPGRADE_PLANNED_BODY> <one of UPGRADE_LOOP_PLANNED>`, the head being the line's own
-    `<name> 프레임워크 프로젝트입니다(<evidence>).` (FIX2.md rule 6: the report replaces it once the outcome is known)."""
+    `<name> 프레임워크 프로젝트입니다(<evidence>).` (the report replaces it once the outcome is known: `docs/FW-UPGRADE.md` section 11)."""
     text = str(line or "")
     for tail in UPGRADE_LOOP_PLANNED:
         end = f" {UPGRADE_PLANNED_BODY} {tail}"
@@ -414,19 +435,27 @@ def is_planned_upgrade_line(line: str) -> bool:
     return False
 
 
-def upgrade_outcome_line(use: FrameworkUse, applied: bool, *, built: bool = True, reason: bool = True) -> str:
+def upgrade_outcome_line(use: FrameworkUse, applied: bool, *, built: bool = True, reason: bool = True,
+                         kind: str = "application", raised: bool = True, whole: bool = True) -> str:
     """업그레이드 방식 실행의 프레임워크 인수인계 줄을 결과를 안 뒤의 지난 문장으로 만든다. 근거가 없으면 빈 문자열이다.
     ``applied``면 올렸다고 쓰고, 아니면 올리지 않았다고 쓴다.
     ``reason``이 False면 이유를 가리키지 않는다. ``built``가 False면 수정 루프 문장을 쓰지 않는다.
+    적용한 업그레이드는 ``kind``(application, versions)와 ``raised``(버전을 올렸는지)에 맞는 문장을 쓴다.
+    ``whole``이 False면 프로젝트 전체가 아니라 웹 모듈을 Spring Boot 애플리케이션으로 바꿨다고 쓴다.
 
     Same head as `framework_followup`. `applied` = `report.upgrade.upgraded`; `built` = a final build ran;
-    `reason` = another hand-over line gives why the upgrade did not happen (skip / abort). FIX3.md rules 7 and 8:
-    no clause speaks of a stage the run did not reach and no pointer to an unwritten reason. The defaults give
-    the text of callers that pass nothing."""
+    `reason` = another hand-over line gives why the upgrade did not happen (skip / abort). No clause speaks of a
+    stage the run did not reach and no pointer to an unwritten reason (`docs/FW-UPGRADE.md` section 11).
+    `kind` = `sbmig.report.markdown.upgrade_kind(report.upgrade)`, `raised` = the framework's version changed; an
+    unknown kind reads as `versions` (nothing is claimed about the structure). `whole` =
+    `markdown.whole_project_made(report.upgrade)`; only read with kind `application` (module names stay in the
+    upgrade section). The defaults give the text of callers that pass nothing."""
     if not use.evidence:
         return ""
-    if applied:
-        body = UPGRADE_APPLIED_BODY
+    if applied and kind == "application" and not whole:
+        body = UPGRADE_WEB_MODULE_BODIES[bool(raised)]
+    elif applied:
+        body = UPGRADE_APPLIED_BODIES[("application" if kind == "application" else "versions", bool(raised))]
     elif reason:
         body = UPGRADE_NOT_APPLIED_BODY
     else:
@@ -436,14 +465,15 @@ def upgrade_outcome_line(use: FrameworkUse, applied: bool, *, built: bool = True
 
 
 def settle_upgrade_line(lines: list[str], use: FrameworkUse, applied: bool, *, built: bool = True,
-                        reason: bool = True) -> list[str]:
+                        reason: bool = True, kind: str = "application", raised: bool = True,
+                        whole: bool = True) -> list[str]:
     """인수인계 줄 목록에서 분석 때 쓴 업그레이드 예정 줄을 결과에 맞는 지난 문장으로 바꾼 새 목록을 반환한다.
     그런 줄이 없거나 업그레이드 방식 실행이 아니면 같은 내용의 목록을 반환한다. 이미 바꾼 목록에는 아무것도 바꾸지 않는다.
 
     Idempotent: a settled line is not a planned line (`is_planned_upgrade_line`)."""
     if not is_upgraded(use):
         return list(lines)
-    new = upgrade_outcome_line(use, applied, built=built, reason=reason)
+    new = upgrade_outcome_line(use, applied, built=built, reason=reason, kind=kind, raised=raised, whole=whole)
     return [new if new and is_planned_upgrade_line(x) else x for x in lines]
 
 

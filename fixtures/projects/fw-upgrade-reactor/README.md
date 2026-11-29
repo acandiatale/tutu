@@ -9,8 +9,9 @@ A classic reactor on the framework stand-in's classic line (`docs/FW-UPGRADE.md`
 * `stock-core`: a plain jar module without `web.xml` (U7: item `NOT_WEB`); `StockRule` uses the stand-in's `FwStrings`;
   `src/main/resources/context/stock-core-context.xml` defines `stockCatalog` (`StockCatalog`), the only bean of
   that file
-* `stock-web`: war; `javax.servlet-api` 3.1.0 `provided`, `commons-dbcp` 1.4, `h2` 1.4.200 `runtime`,
-  `maven-war-plugin` 2.6
+* `stock-web`: war; its own `<dependencyManagement>` imports `org.springframework:spring-framework-bom` 5.3.39 (the
+  line of the parent's `spring.version`); `javax.servlet-api` 3.1.0 `provided`, `commons-dbcp` 1.4, `h2` 1.4.200
+  `runtime`, `maven-war-plugin` 2.6
   * `WEB-INF/web.xml`: `contextConfigLocation` = the pattern `classpath*:context/stock-*.xml` (it matches
     `context/stock-web-context.xml` of this module AND `context/stock-core-context.xml` of the jar module) and
     `classpath:context/profile/stock-${stock.profile}.xml` (the profile given at start: `-Dstock.profile=local`
@@ -56,7 +57,11 @@ The recipes run on the tree as uploaded (forked run ok); `transform.framework_up
   core beans
 * carries `report-servlet.xml` (a move: `moved` 1) with `order` 10, without `<mvc:annotation-driven/>`, its
   interceptor wrapped into `<mvc:interceptor>` with `/**/*.do` (the report dispatcher's addresses only)
-* registers `MvcTraceFilter` on `*.mvc`, the url-pattern of the dispatcher it was mapped to by name
+* registers `MvcTraceFilter` on `*.mvc`, the url-pattern of the dispatcher it was mapped to by name, ordered after the url-pattern
+  filter (order 2 after `AuditFilter`'s 1), as the servlet specification runs servlet-name mappings
+* removes `stock-web`'s own `spring-framework-bom` import (the recipes had raised it to 7.0.11; the Boot BOM imports
+  that BOM itself) together with the `<dependencyManagement>` block it leaves empty: every Spring Framework jar in the
+  war is the Boot BOM's 7.0.8
 
 One build passes; no LLM call. Started with `java -jar stock-web/target/stock-web.war --stock.profile=local` (the
 value the classic container got as `-Dstock.profile=local`; without it the start stops on the unresolved

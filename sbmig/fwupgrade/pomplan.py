@@ -542,6 +542,7 @@ def _managed_versions(c: _Ctx) -> None:
                 _remove_dependency(ed, el)
                 c.counts["managed_versions"] += 1
     _pin_kept_parent_management(c)
+    _own_bom_imports(c)
     names = set(c.facts.bom_properties or ())
     if not names:
         return
@@ -570,6 +571,89 @@ def _managed_versions(c: _Ctx) -> None:
                 progress = True
         if not progress:
             break
+
+
+def boot_bom_imports(cfg: Any, version: str) -> dict[str, str]:
+    """Spring Boot BOM이 import하는 BOM과 그 버전(g:a -> 버전)을 반환한다. 읽지 못하면 빈 dict다.
+    ``PomFacts.bom_imports``를 채울 때 호출한다. 예외를 던지지 않는다.
+
+    Reads `spring-boot-dependencies:<version>` the way `sbmig.build.boot_bom.load_boot_bom_facts` does (local
+    repository first, then the repository lookup) and keeps the `<scope>import</scope>` `<type>pom</type>` rows
+    with their `${…}` resolved from the BOM's own properties."""
+    try:
+        from sbmig.build import boot_bom as bb
+        reader = bb.PomReader(cfg, bb.local_repository(cfg), limit=1)
+        text_, _where = reader.pom(bb.BOOT_GROUP, bb.BOOT_BOM, version)
+        bom = bb.parse_pom(text_) if text_ else None
+        if bom is None:
+            return {}
+        resolve = bb.make_resolver(bom.properties, bb.pom_builtins(bom))
+        out: dict[str, str] = {}
+        for g, a, v, typ, scope in bom.managed:
+            if scope != "import" or typ != "pom":
+                continue
+            rg, ra, rv = resolve(g), resolve(a), resolve(v)
+            if rg and ra and rv:
+                out.setdefault(f"{rg}:{ra}", rv)
+        return out
+    except Exception:  # noqa: BLE001 - 보조 정보라서 읽지 못하면 빈 값으로 둔다
+        return {}
+
+
+def _covered_bom(c: _Ctx, g: str, a: str) -> str:
+    """프로젝트가 import한 BOM을 Spring Boot BOM이 덮으면 Boot가 쓰는 그 BOM의 버전을 반환한다. 아니면 빈 문자열이다.
+    - ``PomFacts.bom_imports``가 있으면 Boot BOM이 같은 BOM을 import할 때만 덮는 것으로 본다
+    - 없으면 Boot BOM이 그 groupId(또는 그 아래 groupId)의 아티팩트를 관리할 때 덮는 것으로 보고 그 가운데 가장 높은 버전을 쓴다
+
+    The fallback exists only until the engine fills `bom_imports` (`boot_bom_imports`); a release train's BOM
+    carries the version of its artifacts, so the highest managed version of the group is the train's version."""
+    imports = getattr(c.facts, "bom_imports", None)
+    if imports is not None:
+        return str(imports.get(f"{g}:{a}", "") or "")
+    best = ""
+    for key, v in (c.facts.managed_versions or {}).items():
+        mg = key.split(":", 1)[0]
+        if (mg == g or mg.startswith(g + ".")) and v and (not best or parse_version(v) > parse_version(best)):
+            best = v
+    return best
+
+
+def _own_bom_imports(c: _Ctx) -> None:
+    """프로젝트가 직접 import한 BOM 가운데 Spring Boot BOM이 덮는 것을 명시 버전처럼 정리한다.
+    - starter parent 아래면 Boot가 쓰는 버전보다 높지 않을 때 import 항목을 지운다
+    - Boot보다 높고 올라온 pom에 같은 값으로 있던 버전은 프로젝트가 고정한 것으로 보고 둔다
+    - 프로젝트 밖의 부모를 그대로 둔 체인이면 지우지 않고 Boot가 쓰는 버전으로 바꾼다
+
+    The project's own management wins over the parent's (and over the starter parent's), so an own import of
+    `spring-framework-bom` 6.1 keeps every Spring jar on 6.1 under Spring Boot 4.1. Profiles and in-tree parent
+    poms are covered (every pom of the tree is visited); a property only the entry used goes with it (the orphan
+    rule, through `forget_version`). Counted in `managed_versions`; a kept pin in `newer_pins_kept`."""
+    bom = _coord(c.rules, "boot.bom")
+    for rel in sorted(c.eds):
+        ed = c.eds[rel]
+        kept = c.top(rel) in c.kept_parent
+        for el, managed in dependency_elements(ed.root):
+            if not managed or (ed.text_of(el, "scope") or "") != "import" or (ed.text_of(el, "type") or "") != "pom":
+                continue
+            g = c.tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            a = c.tree.resolve(rel, ed.text_of(el, "artifactId") or "")
+            if not g or not a or (g, a) == (bom["group_id"], bom["artifact_id"]) or c.fw.member(g, a):
+                continue
+            boot_v = _covered_bom(c, g, a)
+            version = ed.text_of(el, "version") or ""
+            if not boot_v or not version:
+                continue
+            resolved = c.tree.resolve(rel, version)
+            if resolved and parse_version(resolved) > parse_version(boot_v) and c.uploaded_pin(rel, ed, el, True):
+                c.counts["newer_pins_kept"] += 1      # 프로젝트가 Boot보다 높게 고정한 BOM은 그대로 둔다
+                continue
+            c.forget_version(ed, el)
+            if kept:
+                if _set_version(ed, el, boot_v):
+                    c.counts["managed_versions"] += 1
+                continue
+            _remove_dependency(ed, el)
+            c.counts["managed_versions"] += 1
 
 
 def _pin_kept_parent_management(c: _Ctx) -> None:
@@ -986,5 +1070,15 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomP
     return plan
 
 
-__all__ = ["COMPILER", "JSTL_SUPERSEDED", "RESOURCES_PLUGIN", "UNREADABLE_REASONS", "WAR_PLUGIN", "core_published",
-           "plan_poms", "pom_bytes", "referenced_outside_poms"]
+__all__ = [
+    "COMPILER",
+    "JSTL_SUPERSEDED",
+    "RESOURCES_PLUGIN",
+    "UNREADABLE_REASONS",
+    "WAR_PLUGIN",
+    "boot_bom_imports",
+    "core_published",
+    "plan_poms",
+    "pom_bytes",
+    "referenced_outside_poms",
+]

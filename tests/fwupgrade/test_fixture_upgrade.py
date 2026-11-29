@@ -67,8 +67,9 @@ def upgrade(name: str, dest: Path, *, spring: str = ""):
     if spring:                                        # the pom change the recipes make before the upgrade step
         for pom in root.rglob("pom.xml"):
             text = pom.read_text(encoding="utf-8")
-            pom.write_text(text.replace("<spring.version>5.3.39</spring.version>",
-                                        f"<spring.version>{spring}</spring.version>"), encoding="utf-8")
+            bom = "<artifactId>spring-framework-bom</artifactId>\n                <version>"
+            text = text.replace("<spring.version>5.3.39</spring.version>", f"<spring.version>{spring}</spring.version>")
+            pom.write_text(text.replace(bom + "5.3.39<", bom + spring + "<"), encoding="utf-8")
     asis = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     rules = load_rules("Example", overlay(name))
     summary = upgradable_summary(root, rules, core_match)
@@ -407,3 +408,14 @@ def test_reactor_a_placeholder_location_is_imported_as_written(reactor):
     assert (root / rel).read_bytes() == asis[rel]
     assert "placeholder-location: contextConfigLocation" in what(res, "WEB_FOLLOWUP")
     assert not any("local" in w for w in what(res, "WEB_FOLLOWUP"))
+
+
+def test_reactor_the_web_modules_own_spring_bom_import_is_left_to_the_boot_bom(tmp_path):
+    """stock-web imports spring-framework-bom 5.3.39 in its own dependencyManagement; the recipes raise it to
+    7.0.11 before the upgrade. The Boot BOM imports that BOM itself, so the project's import goes (with the block
+    it leaves empty) and every Spring Framework jar is the Boot BOM's version (measured in the war)."""
+    root, res, _asis, _s = upgrade(REACTOR, tmp_path, spring=RECIPE_SPRING)
+    web = root / WEB / "pom.xml"
+    text = web.read_text(encoding="utf-8")
+    assert "spring-framework-bom" not in text and "<dependencyManagement>" not in text
+    assert res.counts["newer_pins_kept"] == 0

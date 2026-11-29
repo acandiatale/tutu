@@ -354,13 +354,13 @@ def test_annotation_scan_is_linear_on_crafted_input(unit):
     assert time.monotonic() - t0 < 2, unit
 
 
-# --- fix round 1 -------------------------------------------------------------------------------------------------
+# --- framework detection, Boot style, item codes, timing (docs/FW-UPGRADE.md section 3) -------------------------
 FW_PARENT = ("<parent><groupId>com.example.fw</groupId><artifactId>example-fw-parent</artifactId>"
              "<version>1.0.0</version><relativePath/></parent>")
 
 
 def test_dependency_management_alone_is_not_a_framework_project(tmp_path, rules):
-    # engine reviewer, project rb: a company template that only manages the core
+    # a company template that only manages the core is not a framework project
     write(tmp_path, "pom.xml", pom("plain-web", packaging="war", managed=dep(G, CORE, "1.0.0"),
                                    deps=dep("org.springframework", "spring-webmvc", "5.3.39")))
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
@@ -375,7 +375,7 @@ def test_profile_dependency_counts_as_use(tmp_path, rules):
 
 
 def test_family_member_and_framework_parent_without_the_core(tmp_path):
-    # parts reviewer finding 18: example-fw-web declared, the core comes from the framework parent
+    # example-fw-web declared, the core comes from the framework parent
     write(tmp_path, "pom.xml", pom("classic-shop", packaging="war", parent=FW_PARENT,
                                    deps=dep(G, "example-fw-web", "1.0.0")))
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
@@ -396,7 +396,7 @@ def test_framework_parent_alone_is_a_framework_project(tmp_path):
 
 
 def test_boot_style_below_min_version_is_upgradable(tmp_path):
-    # words reviewer, project bootold: a Boot 2 application on the classic line of the framework
+    # a Boot 2 application on the classic line of the framework
     sp = ("<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>"
           "<version>2.7.18</version></parent>")
     write(tmp_path, "pom.xml", pom("app", parent=sp, deps=dep(G, CORE, "1.0.0")))
@@ -429,7 +429,7 @@ def _cpu(fn) -> float:
 
 
 def test_tree_walk_is_linear_on_a_crafted_one_megabyte_pom(tmp_path, rules):
-    # parts reviewer finding 16 shape: thousands of family dependencies sharing one property
+    # thousands of family dependencies sharing one property
     deps = "".join(f"<dependency><groupId>{G}</groupId><artifactId>{CORE}</artifactId>"
                    f"<classifier>c{i}</classifier><version>${{example-fw.version}}</version></dependency>\n"
                    for i in range(6000))
@@ -452,9 +452,9 @@ def test_property_expansion_bomb_is_bounded(tmp_path, rules):
     assert t < 2
 
 
-# --- fix round 2 -------------------------------------------------------------------------------------------------
+# --- module references, versions from an outside parent (docs/FW-UPGRADE.md sections 3, 4, 10) ------------------
 def test_placeholder_module_in_an_inactive_profile_is_neither_followed_nor_an_item(tmp_path, rules):
-    # words reviewer finding 4: an inactive profile's <module>${extra.module}</module> stopped the upgrade
+    # an inactive profile's <module>${extra.module}</module> is not a module and not an item
     prof = "<profile><id>x</id><modules><module>${extra.module}</module></modules></profile>"
     write(tmp_path, "pom.xml", pom("shop", deps=dep(G, CORE, "1.0.0"), profiles=prof))
     tree = read_tree(tmp_path, rules)
@@ -471,7 +471,7 @@ def test_placeholder_module_that_maven_would_read_is_a_code_only_item(tmp_path, 
 
 
 def test_crafted_module_reference_never_reaches_an_item(tmp_path, rules):
-    # words reviewer finding 10 (repro_names.py): the report re-read "a; b; c: x" as three findings
+    # a crafted reference such as "a; b; c: x" must not reach an item's text
     prof = "<profile><id>x</id><modules><module>../shared; empty; missing: \u200bzw</module></modules></profile>"
     write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["../ok-name"], deps=dep(G, CORE, "1.0.0"),
                                    profiles=prof))
@@ -489,7 +489,7 @@ CORP_POM = """<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4
 
 
 def test_version_from_a_parent_outside_the_tree(tmp_path, rules):
-    # parts reviewer finding 2 (s11): the core is declared without a version, the outside parent manages it
+    # the core is declared without a version, the outside parent manages it
     proj = tmp_path / "p"
     write(proj, "pom.xml", pom("shop", packaging="war", parent=CORP_PARENT, deps=dep(G, CORE)))
     write(proj, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
@@ -506,7 +506,7 @@ def test_version_from_a_parent_outside_the_tree(tmp_path, rules):
 
 
 def test_web_xml_and_boot_style_are_both_reported(tmp_path, rules):
-    # words reviewer suspicion: a module with web.xml and an existing @SpringBootApplication class
+    # a module with web.xml and an existing @SpringBootApplication class reports both facts
     write(tmp_path, "pom.xml", pom("web", packaging="war", deps=dep(G, CORE, "1.0.0")))
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
     write(tmp_path, "src/main/java/com/x/App.java", "@SpringBootApplication public class App {}")

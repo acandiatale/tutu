@@ -558,6 +558,14 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "Boot application and JDK 21 and Jakarta were applied.**":
         "**사내 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고, 프로젝트를 Spring Boot "
         "애플리케이션으로 바꾸고 JDK 21, Jakarta를 적용했습니다.**",
+    "**The {name} framework was already on its Spring Boot line and kept its version; its web modules became Spring "
+    "Boot applications and JDK 21 and Jakarta were applied.**":
+        "**{name} 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고, 웹 모듈을 Spring Boot "
+        "애플리케이션으로 바꾸고 JDK 21, Jakarta를 적용했습니다.**",
+    "**The in-house framework was already on its Spring Boot line and kept its version; its web modules became "
+    "Spring Boot applications and JDK 21 and Jakarta were applied.**":
+        "**사내 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고, 웹 모듈을 Spring Boot "
+        "애플리케이션으로 바꾸고 JDK 21, Jakarta를 적용했습니다.**",
     "framework upgrade and recipe / fix script": "프레임워크 업그레이드와 OpenRewrite 레시피 또는 빌드 오류 수정",
     "framework upgrade and recipe": "프레임워크 업그레이드와 OpenRewrite 레시피",
     "recipe or framework upgrade (see \"Framework upgraded\")":
@@ -584,10 +592,10 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "아티팩트는 적용하지 않았습니다.",
     "✅ UPGRADED AND CONVERTED (the build does not pass)":
         "✅ 프레임워크 업그레이드, JDK 21, Jakarta 변환 완료 (변환 뒤 빌드는 실패)",
-    "the in-house framework was upgraded after the recipes to its Spring Boot line and the project became a Spring "
-    "Boot project in place — see \"Framework upgraded\" at the top of the report":
-        "자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올리고, 프로젝트 구조는 "
-        "그대로 둔 채 Spring Boot 프로젝트로 바꿨습니다. 자세한 내용은 보고서 맨 위의 업그레이드 안내에 있습니다.",
+    "the in-house framework upgrade was applied after the recipes — what it changed is in \"Framework upgraded\" at "
+    "the top of the report":
+        "자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크 업그레이드를 적용했습니다. 바꾼 내용은 보고서 맨 위의 "
+        "업그레이드 안내에 있습니다.",
     "{artifact}: declared directly in `{where}`": "{artifact}: `{where}`에 직접 선언",
     "{artifact}: inherited from the parent pom `{parent}` (module `{where}`)":
         "{artifact}: 부모 pom `{parent}`에서 상속(모듈 `{where}`)",
@@ -917,6 +925,19 @@ def _more_ko(n: str | None) -> str:
     return f" 그 밖에 문제가 {n}건 더 있습니다." if n else ""
 
 
+def _recipes_tail_ko(tail: str) -> str:
+    """건너뛴 줄 끝의 레시피 문장을 한국어로 바꾼다. 적용한 레시피가 없으면 변환하지 않았다고 쓴다."""
+    head = "; this run applied the recipes "
+    if not tail:
+        return ""
+    if tail.startswith(head):
+        names = tail[len(head):]
+        m = re.fullmatch(r"(?P<names>.+), \+(?P<n>\d+)", names)
+        names = f"{m.group('names')} 외 {m.group('n')}개" if m else names
+        return f" 이번 실행에서 적용한 레시피: {names}."
+    return " 이번 실행에서는 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다."
+
+
 def _hidden_what_ko(what: str) -> str:
     """가려진 파일 목록(``a, b and 3 more`` 또는 ``4 files``)을 한국어로 바꾼다."""
     m = re.fullmatch(r"(?P<n>\d+) files?", what)
@@ -1155,14 +1176,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("dispatcher 설정 파일을 읽지 못해(" + m.group("p") + ", " + _upgrade_reason_ko(m.group("why"))
                 + ") 그 주소를 그대로 지킬 수 없으므로 프레임워크를 업그레이드하지 않고 멈췄습니다. "
                 + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
-    # 무시 규칙에 가려진 기존 파일 때문에 쓰기 전에 멈춘 경우(sbmig/loop/upgrade.py hidden_reason, FIX3.md 10번)
+    # 무시 규칙에 가려진 기존 파일 때문에 쓰기 전에 멈춘 경우(sbmig/loop/upgrade.py hidden_reason)
     (r"^framework upgrade failed: the upgrade would change existing files that the project's git ignore rules hide "
      r"and the as-is snapshot does not hold, so a later roll-back could not restore them: (?P<why>.+?); take these "
-     r"paths out of the ignore rules \(\.gitignore or \.git/info/exclude\) or leave the files out of the upload — "
-     r"the project was left as the recipes left it$",
+     r"paths out of the ignore rules[^—]* — the project was left as the recipes left it$",
      lambda m: "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다. 업그레이드가 고쳐야 할 기존 파일이 프로젝트의 git 무시 "
                "규칙(.gitignore, .git/info/exclude)에 가려져 있어, 나중에 되돌릴 때 그 파일을 원래대로 돌려놓을 수 "
-               f"없습니다({_hidden_what_ko(m.group('why'))}). 이 경로를 무시 규칙에서 빼거나 그 파일을 빼고 다시 올려 주세요. "
+               f"없습니다({_hidden_what_ko(m.group('why'))}). 이 경로를 .gitignore 등 무시 규칙에서 빼고 다시 올려 주세요. "
                "프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
     (r"^framework upgrade failed: (?P<e>.+) — the project was left as uploaded$",
      r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 업로드한 그대로입니다."),
@@ -1177,6 +1197,24 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"in (?P<d>.+?) \((?P<n>[^()]*)\)$",
      r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 바꾸던 파일을 모두 되돌리지 못했습니다. 되돌리지 못한 "
      r"파일(\g<n>)의 복사본은 \g<d>에 있습니다."),
+    # 단계에서 건너뛴 줄의 지금 모양. 끝에 이번 실행이 적용한 레시피를 쓴다(sbmig/loop/upgrade.py recipes_tail)
+    (r"^framework upgrade has nothing to change for the framework's Spring Boot line, so the framework keeps its "
+     r"version and nothing is restructured(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, so "
+     r"nothing was converted)?$",
+     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 없어서 "
+                "프레임워크 버전은 그대로 두고 구조도 바꾸지 않습니다." + _recipes_tail_ko(m.group("tail")))),
+    (r"^framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+     r"framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its version and "
+     r"nothing is restructured(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, so nothing "
+     r"was converted)?$",
+     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. JDK 21과 Jakarta 레시피가 프로젝트에 적용되지 않았는데, Spring "
+                "Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 프레임워크 버전은 그대로 "
+                "두고 구조도 바꾸지 않습니다." + _recipes_tail_ko(m.group("tail")))),
+    # 루트 pom이 없어 업그레이드하지 않은 실행의 예전 줄(저장된 보고서)
+    (r"^framework upgrade could not look at the project: it has no root pom\.xml, so sbmig cannot tell whether it "
+     r"uses the framework; the project was migrated as an ordinary project$",
+     r"프레임워크 업그레이드는 하지 않았습니다. 루트 pom.xml이 없어 프로젝트가 프레임워크를 쓰는지 알 수 없었습니다. 그래서 "
+     r"이 실행은 일반 프로젝트로 처리했습니다."),
     # 업그레이드를 하지 않은 실행의 인수인계 줄(sbmig/loop/upgrade.py SKIP_REASONS). 이 실행이 어떤 방법으로 진행하는지를 쓴다.
     # 앞의 모양은 지금 엔진의 줄이고, 뒤의 모양은 저장된 보고서의 예전 줄이다
     (r"^(?:framework upgrade has nothing to upgrade: the project is already on the framework's Spring Boot line and "
@@ -1813,6 +1851,21 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"전환 뒤에도 javax API jar \g<n>개가 클래스패스에 남아 있습니다(「클래스패스에 남은 javax API jar」 참고). 이 jar를 "
       r"가져오는 라이브러리에 Jakarta 빌드가 필요합니다: \g<libs>")),
 )]}
+
+# 업그레이드를 쓸 수 없어 멈춘 사유 앞에 붙이는 문장. 실행 카드를 읽는 요청자는 설정을 바꿀 수 없으니 누구에게 넘길지부터 쓴다
+UPGRADE_UNAVAILABLE_LEAD_KO = ("이 서버의 설정으로는 이 프로젝트의 프레임워크 업그레이드를 진행할 수 없습니다. 업로드한 "
+                               "프로젝트는 바꾸지 않았습니다. 다음 내용을 운영 담당자에게 전달해 주세요.")
+
+
+def _with_unavailable_lead(tmpl: Union[str, Callable[[re.Match[str]], str]]) -> Callable[[re.Match[str]], str]:
+    def ko(m: re.Match[str]) -> str:
+        detail = m.expand(tmpl) if isinstance(tmpl, str) else tmpl(m)
+        return f"{UPGRADE_UNAVAILABLE_LEAD_KO} {detail}"
+    return ko
+
+
+PATTERNS["ko"] = [(rx, _with_unavailable_lead(t) if rx.pattern.startswith("^framework upgrade is not available: ")
+                   else t) for rx, t in PATTERNS["ko"]]
 
 # tr이 채우는 값 가운데 tr_line으로 한 번 더 번역하는 값의 이름. 저장된 영어 줄(설정 값, 검토 메모)이 들어온다
 _LINE_FIELDS: dict[str, tuple[str, ...]] = {

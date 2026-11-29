@@ -243,7 +243,7 @@ def test_edits_that_come_out_empty_are_not_an_upgrade(tmp_path, rules, monkeypat
 # ---------------------------------------------------------------- U1, U2
 
 
-def test_u1_classic_war(tmp_path, rules):
+def test_a_classic_war_is_upgraded(tmp_path, rules):
     classic(tmp_path)
     res = run(tmp_path, rules)
     assert res.upgraded and res.errors == [] and check_result(tmp_path, res) == []
@@ -294,7 +294,7 @@ def test_many_kept_beans_end_with_a_count(tmp_path, rules):
     assert it.what.startswith("b00, b01, ") and it.what.endswith(", +5")
 
 
-def test_u2_only_mvc_switches_json_off(tmp_path, rules):
+def test_only_mvc_switches_json_off(tmp_path, rules):
     classic(tmp_path, json=False)
     p = props_of(run(tmp_path, rules))
     assert p["example.web.json.enabled"] == "false" and p["example.web.mvc.url-pattern"] == "*.mvc"
@@ -318,7 +318,7 @@ def test_no_datasource_excludes_the_autoconfiguration(tmp_path, rules):
 # ---------------------------------------------------------------- U3, U4, U14
 
 
-def test_u3_literal_password_stays_in_its_bean_and_nowhere_else(tmp_path, rules):
+def test_literal_password_stays_in_its_bean_and_nowhere_else(tmp_path, rules):
     ds = datasource(password=PASSWORD)
     classic(tmp_path, ds=ds)
     before = (tmp_path / "src/main/resources/applicationContext.xml").read_bytes()
@@ -337,7 +337,7 @@ def test_u3_literal_password_stays_in_its_bean_and_nowhere_else(tmp_path, rules)
     assert PASSWORD not in text
 
 
-def test_u4_core_bean_with_an_extra_property_is_kept(tmp_path, rules):
+def test_core_bean_with_an_extra_property_is_kept(tmp_path, rules):
     core = CORE_BEANS.replace('<bean id="cacheManager" class="com.example.fw.cache.ExampleEhCacheManager"/>',
                               '<bean id="cacheManager" class="com.example.fw.cache.ExampleEhCacheManager">'
                               '<property name="configLocation" value="cache/shop.xml"/></bean>')
@@ -347,7 +347,7 @@ def test_u4_core_bean_with_an_extra_property_is_kept(tmp_path, rules):
     assert b'id="cacheManager"' in data_of(res, "src/main/resources/applicationContext.xml")
 
 
-def test_u14_dbcp_that_stays_is_renamed(tmp_path, rules):
+def test_dbcp_that_stays_is_renamed(tmp_path, rules):
     classic(tmp_path, ds=datasource(password=PASSWORD,
                                     extra='    <property name="maxActive" value="20"/>\n'))
     ctx = data_of(run(tmp_path, rules), "src/main/resources/applicationContext.xml").decode()
@@ -358,7 +358,7 @@ def test_u14_dbcp_that_stays_is_renamed(tmp_path, rules):
 # ---------------------------------------------------------------- U5, U6, U7
 
 
-def test_u5_dispatcher_with_an_interceptor_is_carried_and_imported(tmp_path, rules):
+def test_dispatcher_with_an_interceptor_is_carried_and_imported(tmp_path, rules):
     classic(tmp_path)
     extra = MVC.replace("</beans>", '  <bean id="authInterceptor" class="com.example.shop.web.AuthInterceptor"/>\n'
                                     '  <bean id="adminController" class="com.example.shop.web.AdminController"/>\n'
@@ -388,7 +388,7 @@ def test_carried_dispatcher_does_not_overwrite_an_existing_file(tmp_path, rules)
     assert '"classpath:action-servlet-2.xml"' in data_of(res, APP).decode()
 
 
-def test_u6_filter_and_listener_are_registered_in_order(tmp_path, rules):
+def test_filter_and_listener_are_registered_in_order(tmp_path, rules):
     body = ("  <listener><listener-class>com.example.shop.web.StartupListener</listener-class></listener>\n"
             "  <filter><filter-name>audit</filter-name><filter-class>com.example.shop.web.AuditFilter</filter-class>"
             "</filter>\n  <filter-mapping><filter-name>audit</filter-name><url-pattern>/*</url-pattern>"
@@ -403,7 +403,7 @@ def test_u6_filter_and_listener_are_registered_in_order(tmp_path, rules):
     assert res.counts["registrations"] >= 3
 
 
-def test_u7_module_without_web_xml_gets_fixes_only(tmp_path, rules):
+def test_module_without_web_xml_gets_fixes_only(tmp_path, rules):
     parent = "<parent><groupId>com.example.shop</groupId><artifactId>shop</artifactId><version>1.0.0</version></parent>"
     write(tmp_path, "pom.xml", pom("shop", packaging="pom", version="",
                                    modules="<module>shop-web</module><module>shop-batch</module>"))
@@ -472,7 +472,7 @@ def test_an_unresolvable_location_is_an_item_never_a_guess(tmp_path, rules, loc,
     classic(tmp_path, web_body=LISTENER.format(loc=loc))
     res = run(tmp_path, rules)
     assert any(i.code == "WEB_FOLLOWUP" and i.file.endswith("web.xml") and i.what == want for i in res.items)
-    # FIX3 rule 11: a placeholder location is imported as written
+    # a placeholder location is imported as written
     assert res.kept_xml == ["classpath:applicationContext.xml"] + ([loc] if "${" in loc else [])
     assert check_result(tmp_path, res) == []
 
@@ -485,7 +485,7 @@ def _ds_unknown_project(root, loc):
 
 @pytest.mark.parametrize("loc", ["/WEB-INF/missing.xml", "classpath:elsewhere-context.xml"])
 def test_an_unresolved_root_location_makes_the_datasource_unknown(tmp_path, rules, loc):
-    """Finding 1: the datasource state is unknown, so no "no datasource" exclusion is written and the query beans
+    """The datasource state is unknown, so no "no datasource" exclusion is written and the query beans
     stay."""
     _ds_unknown_project(tmp_path, loc)
     res = run(tmp_path, rules)
@@ -506,7 +506,7 @@ def test_a_classpath_location_outside_the_module_is_imported_as_written(tmp_path
 
 
 def test_a_wildcard_root_location_reads_every_match(tmp_path, rules):
-    """Finding 1 and FIX2 rule 2: a classpath pattern goes into @ImportResource as written (it may match files of
+    """A classpath pattern goes into @ImportResource as written (it may match files of
     other modules and jars); the matches inside the module are read and edited in place, not imported by name; the
     datasource does not move and the query beans stay."""
     classic(tmp_path, web_body=LISTENER.format(loc="classpath*:spring/context-*.xml"))
@@ -553,7 +553,7 @@ def test_a_wildcard_dispatcher_location_reads_every_match(tmp_path, rules):
 
 
 def test_imports_that_cannot_be_resolved(tmp_path, rules):
-    """A classpath import outside the module is left as written without an item (finding 11); a relative one that
+    """A classpath import outside the module is left as written without an item; a relative one that
     names no file is an item."""
     classic(tmp_path)
     p = tmp_path / "src/main/resources/applicationContext.xml"
@@ -570,7 +570,7 @@ def test_imports_that_cannot_be_resolved(tmp_path, rules):
 
 
 def test_moved_files_are_not_in_removed(tmp_path, rules):
-    """Finding 11: `removed` holds only files that are gone, `moved` the new paths."""
+    """`removed` holds only files that are gone, `moved` the new paths."""
     classic(tmp_path, web_body=LISTENER.format(loc="/WEB-INF/root.xml"))
     write(tmp_path, "src/main/webapp/WEB-INF/root.xml",
           context('  <bean id="orderService" class="com.example.shop.web.OrderService"/>\n'))
@@ -766,7 +766,7 @@ def test_check_result_an_unknown_item_code_is_a_problem(tmp_path):
 
 
 @pytest.mark.parametrize("item,file,what", [
-    # FIX2 rule 8: a broken text is repaired (reason code kept, names dropped), never a reason to stop
+    # a broken text is repaired (reason code kept, names dropped), never a reason to stop
     (Item("WEB_FOLLOWUP", "", "value ${db.url} copied"), "", ""),
     (Item("WEB_FOLLOWUP", "", "no-key: password=secret"), "", "no-key"),
     (Item("WEB_FOLLOWUP", "", "unsafe-value: two\nlines"), "", "unsafe-value"),
@@ -806,11 +806,11 @@ def test_check_result_accepts_a_real_result_and_applying_it_keeps_it_honest(tmp_
         assert (tmp_path / "src/main/resources" / loc.split(":", 1)[1]).is_file()
 
 
-# ---------------------------------------------------------------- reviewer reproductions (fwu-review1-engine)
+# ---------------------------------------------------------------- web.xml declarations, carried files
 
 
 def test_review_context_params_and_env_entries_do_not_disappear(tmp_path, rules):
-    """Nothing web.xml declares may disappear without a property, a registration or an item (FIX1 principle)."""
+    """Nothing web.xml declares may disappear without a property, a registration or an item."""
     body = ("  <context-param><param-name>spring.profiles.active</param-name><param-value>prod</param-value>"
             "</context-param>\n"
             "  <context-param><param-name>appMode</param-name><param-value>batch-off</param-value></context-param>\n"
@@ -884,7 +884,7 @@ def test_a_file_that_must_not_get_a_namespace_is_counted_with_its_reason(tmp_pat
 
 
 def test_carried_mappings_that_got_an_order_are_counted(tmp_path, rules, monkeypatch):
-    """The count is the web plan's (the same notes as the item: FIX3, `wplan.counts["mapping_orders"]`)."""
+    """The count is the web plan's (the same notes as the item: `wplan.counts["mapping_orders"]`)."""
     from sbmig.fwupgrade import dispatcher
     real = dispatcher.carried_notes
 
@@ -899,10 +899,10 @@ def test_carried_mappings_that_got_an_order_are_counted(tmp_path, rules, monkeyp
     assert run(tmp_path, rules).counts["mapping_orders"] == 1
 
 
-# ---------------------------------------------------------------- fix round 2 (FIX2.md rules 1 to 4, 8)
+# ---------------------------------------------------------------- overriding, Boot-style modules, unreadable files, repaired items
 
 
-def test_rule1_an_application_that_imports_xml_keeps_classic_overriding(tmp_path, rules):
+def test_an_application_that_imports_xml_keeps_classic_overriding(tmp_path, rules):
     classic(tmp_path)
     assert props_of(run(tmp_path, rules))["spring.main.allow-bean-definition-overriding"] == "true"
 
@@ -919,8 +919,8 @@ BOOT_APP = ("package com.example.inv;\n\nimport org.springframework.boot.autocon
             "@SpringBootApplication\npublic class InventoryApplication {}\n")
 
 
-def test_rule4_a_boot_style_web_module_below_the_minimum_gets_the_switch_offs(tmp_path):
-    """Engine finding 2 (project bootlow): the framework's *.mvc / *.json handlers must not come on."""
+def test_a_boot_style_web_module_below_the_minimum_gets_the_switch_offs(tmp_path):
+    """A Boot app below the minimum: the framework's *.mvc / *.json handlers must not come on."""
     rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
     write(tmp_path, "pom.xml", BOOT_LOW_POM)
     write(tmp_path, "src/main/java/com/example/inv/InventoryApplication.java", BOOT_APP)
@@ -945,7 +945,7 @@ def test_a_boot_style_module_that_is_no_web_application_gets_no_switch_offs(tmp_
 
 
 def test_a_module_with_a_boot_application_and_a_web_xml_gets_no_second_class(tmp_path, rules):
-    """The words reviewer's suspicion: a second application class in .../boot2/."""
+    """No second application class in .../boot2/."""
     classic(tmp_path)
     write(tmp_path, "src/main/java/com/example/shop/ShopApp.java",
           BOOT_APP.replace("com.example.inv", "com.example.shop").replace("InventoryApplication", "ShopApp"))
@@ -958,8 +958,8 @@ def test_a_module_with_a_boot_application_and_a_web_xml_gets_no_second_class(tmp
     assert check_result(tmp_path, res) == []
 
 
-def test_rule3_an_unreadable_root_context_file_is_imported_as_written(tmp_path, rules):
-    """Parts finding 7: the unreadable file was dropped and every project bean with it."""
+def test_an_unreadable_root_context_file_is_imported_as_written(tmp_path, rules):
+    """An unreadable root file is imported as written, so no project bean is lost."""
     classic(tmp_path, web_body=LISTENER.format(loc="/WEB-INF/root.xml"))
     broken = DECL + BEANS + '  <bean id="orderService" class="com.example.shop.web.OrderService">\n</beans>\n'
     write(tmp_path, "src/main/webapp/WEB-INF/root.xml", broken)
@@ -973,8 +973,8 @@ def test_rule3_an_unreadable_root_context_file_is_imported_as_written(tmp_path, 
     assert check_result(tmp_path, res) == []
 
 
-def test_rule3_an_unreadable_dispatcher_file_stops_the_upgrade(tmp_path, rules):
-    """Parts finding 8."""
+def test_an_unreadable_dispatcher_file_stops_the_upgrade(tmp_path, rules):
+    """An unreadable dispatcher file stops the upgrade before anything is written."""
     classic(tmp_path)
     write(tmp_path, "src/main/webapp/WEB-INF/action-servlet.xml", DECL + BEANS + "  <bean id='x'>\n</beans>\n")
     res = run(tmp_path, rules)
@@ -994,8 +994,8 @@ def test_the_workspace_s_ignored_folders_are_not_edited(tmp_path):
     assert "src/main/resources/logback.xml" in by_path(res) and "boot/bin/src/main/resources/logback.xml" not in by_path(res)
 
 
-def test_rule8_an_item_with_project_text_does_not_stop_the_upgrade(tmp_path, rules, monkeypatch):
-    """Words finding 4: an item carrying `${extra.module}` stopped the whole upgrade."""
+def test_an_item_with_project_text_does_not_stop_the_upgrade(tmp_path, rules, monkeypatch):
+    """An item carrying `${extra.module}` is repaired; it does not stop the upgrade."""
     from sbmig.fwupgrade import pipeline
     real = pipeline.pomplan.plan_poms
 
@@ -1088,14 +1088,14 @@ def test_a_carried_dispatcher_file_is_moved_not_removed(tmp_path, rules):
     assert check_result(tmp_path, res) == []
 
 
-# ---------------------------------------------------------------- fix round 3
+# ---------------------------------------------------------------- placeholder locations, merge facts, the names cap
 
 
 PH_LOC = "classpath:conf/${app.env}/extra-context.xml"
 
 
-def test_fix3_a_placeholder_location_is_imported_as_written_and_named_by_its_parameter(tmp_path, rules):
-    """FIX3 rule 11 (reviewer's `ph`): classic Spring resolves `${app.env}`; the upgrade had dropped the entry."""
+def test_a_placeholder_location_is_imported_as_written_and_named_by_its_parameter(tmp_path, rules):
+    """Classic Spring resolves `${app.env}` in contextConfigLocation; the entry is imported as written (section 6)."""
     classic(tmp_path, web_body=LISTENER.format(loc=f"classpath:applicationContext.xml {PH_LOC}"))
     res = run(tmp_path, rules)
     app = data_of(res, APP).decode()
@@ -1110,7 +1110,7 @@ def test_fix3_a_placeholder_location_is_imported_as_written_and_named_by_its_par
 
 @pytest.mark.parametrize("loc", ["classpath:conf/${db.password}/x.xml", "classpath:u:p@${host}/x.xml",
                                  'classpath:a"${x}.xml'])
-def test_fix3_a_placeholder_location_that_fails_the_check_is_not_written(tmp_path, rules, loc):
+def test_a_placeholder_location_that_fails_the_check_is_not_written(tmp_path, rules, loc):
     classic(tmp_path, web_body=LISTENER.format(loc=f"classpath:applicationContext.xml {loc}"))
     res = run(tmp_path, rules)
     app = data_of(res, APP).decode()
@@ -1121,7 +1121,7 @@ def test_fix3_a_placeholder_location_that_fails_the_check_is_not_written(tmp_pat
     assert check_result(tmp_path, res) == []
 
 
-def test_fix3_the_placeholder_check_itself():
+def test_the_placeholder_check_itself():
     from sbmig.fwupgrade.pipeline import _placeholder_ok
     assert _placeholder_ok(PH_LOC) and _placeholder_ok("${ctx.location}")
     for bad in ("classpath:conf/${db.password}/x.xml", "classpath:u:p@${host}/x.xml", 'a"${x}', "a\\${x}",
@@ -1129,10 +1129,9 @@ def test_fix3_the_placeholder_check_itself():
         assert not _placeholder_ok(bad), bad
 
 
-def test_fix3_merge_facts_come_from_the_kept_root_files_only(tmp_path, rules, monkeypatch):
-    """FIX3 border contract: `MergeFacts(root_classes, root_proxying)` from the kept root context files (planned
-    content); a file the plan deletes, an unreadable root file imported as written and a file reached only through
-    a pattern contribute nothing."""
+def test_merge_facts_come_from_the_kept_root_files_only(tmp_path, rules, monkeypatch):
+    """`MergeFacts(root_classes, root_proxying)` from every kept root context file of the module (planned content),
+    the in-module matches of a pattern included; beans the plan removes do not count (section 5.1)."""
     from sbmig.fwupgrade import pipeline
     seen = []
     real = pipeline.webplan.plan_web
@@ -1153,12 +1152,12 @@ def test_fix3_merge_facts_come_from_the_kept_root_files_only(tmp_path, rules, mo
     run(tmp_path, rules)
     merge = [m for m in seen if m is not None][-1]
     assert "com.example.shop.web.OrderService" in merge.root_classes
-    assert "com.example.shop.web.PatternOnly" not in merge.root_classes
+    assert "com.example.shop.web.PatternOnly" in merge.root_classes           # a pattern match counts
     assert f"{FW}.service.ExampleServiceManagerImpl" not in merge.root_classes   # removed by the plan
     assert merge.root_proxying == ("aspectj-autoproxy",)
 
 
-def test_fix3_the_web_plan_gets_the_project_sources_and_the_order_count_is_its_own(tmp_path, rules, monkeypatch):
+def test_the_web_plan_gets_the_project_sources_and_the_order_count_is_its_own(tmp_path, rules, monkeypatch):
     from sbmig.fwupgrade import pipeline
     got = {}
     real = pipeline.webplan.plan_web
@@ -1177,7 +1176,7 @@ def test_fix3_the_web_plan_gets_the_project_sources_and_the_order_count_is_its_o
     assert res.counts.get("mapping_orders", 0) == got["counts"].get("mapping_orders", 0)
 
 
-def test_fix3_rule14_a_part_names_at_most_max_names(tmp_path, rules):
+def test_a_part_names_at_most_max_names(tmp_path, rules):
     from sbmig.fwupgrade.pipeline import cap_item_names, max_names
     assert max_names(rules) == 20 and max_names(None) == 20
     names = [f"i{k}" for k in range(21)]
@@ -1203,3 +1202,162 @@ def test_fix3_rule14_a_part_names_at_most_max_names(tmp_path, rules):
             return 3 if key == "report.max_names" else rules.get(key, default)
     check_result(tmp_path, res, Few())
     assert res.items[-1].what == "urlMapping; interceptors-scoped: interceptor0, interceptor1, interceptor2, +39997"
+
+
+# ---------------------------------------------------------------- item collection, root facts, root scans, welcome files
+
+
+def test_many_items_are_collected_in_linear_time(tmp_path, rules):
+    """One filter mapped by servlet name to 14,000
+    dispatchers in a 3.8 MB web.xml; items are collected through a set of keys, not a list scan."""
+    n = 14000
+    ds = ("<servlet><servlet-name>{n}</servlet-name>"
+          "<servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>"
+          "<servlet-mapping><servlet-name>{n}</servlet-name><url-pattern>{p}</url-pattern></servlet-mapping>\n")
+    body = "".join(ds.format(n=f"d{i}", p=f"/d{i}/*") for i in range(n))
+    body += ("<filter><filter-name>f</filter-name><filter-class>com.example.F</filter-class></filter>"
+             "<filter-mapping><filter-name>f</filter-name>"
+             + "".join(f"<servlet-name>d{i}</servlet-name>" for i in range(n)) + "</filter-mapping>\n")
+    classic(tmp_path, web_body=body)
+    assert (tmp_path / "src/main/webapp/WEB-INF/web.xml").stat().st_size > 3_000_000
+    t0 = time.monotonic()
+    res = run(tmp_path, rules)
+    assert time.monotonic() - t0 < 20
+    keys = [(i.code, i.file, i.what) for i in res.items]
+    assert len(keys) == len(set(keys))                                     # still one item per key
+
+
+CTX_NS = ' xmlns:context="http://www.springframework.org/schema/context"'
+
+
+def _scan_ctx(extra: str = "") -> str:
+    return (DECL + BEANS.replace("<beans ", "<beans" + CTX_NS + " ", 1)
+            + '  <context:component-scan base-package="com.example.shop.web"/>\n' + extra
+            + CORE_BEANS + datasource() + QUERY_BEANS + DAO_BEANS + "</beans>\n")
+
+
+SECRET_CONTROLLER = ("package com.example.shop.web;\n@org.springframework.stereotype.Controller\n"
+                     "public class SecretController {}\n")
+
+
+def test_a_pattern_matched_root_file_gives_its_facts(tmp_path, rules, monkeypatch):
+    """The root file is reached only by `classpath*:spring/context-*.xml`."""
+    from sbmig.fwupgrade import pipeline
+    seen = []
+    real = pipeline.webplan.plan_web
+
+    def plan(*a, **kw):
+        seen.append(kw.get("merge"))
+        return real(*a, **kw)
+    monkeypatch.setattr(pipeline.webplan, "plan_web", plan)
+    tx = ' xmlns:tx="http://www.springframework.org/schema/tx"'
+    classic(tmp_path, web_body=LISTENER.format(loc="classpath*:spring/context-*.xml"))
+    (tmp_path / "src/main/resources/applicationContext.xml").unlink()
+    write(tmp_path, "src/main/resources/spring/context-common.xml",
+          DECL + BEANS.replace("<beans ", "<beans" + tx + " ", 1) + CORE_BEANS
+          + '  <bean id="svc" class="com.example.shop.Svc"/>\n  <tx:annotation-driven/>\n'
+          + '  <bean id="holder" class="com.example.shop.Holder"><property name="x">'
+          + '<bean class="com.example.shop.Inner"/></property></bean>\n</beans>\n')
+    run(tmp_path, rules)
+    merge = [m for m in seen if m is not None][-1]
+    assert "com.example.shop.Svc" in merge.root_classes and merge.root_proxying == ("annotation-driven",)
+    assert "com.example.shop.Inner" not in merge.root_classes                  # top-level beans only
+
+
+def test_a_root_component_scan_with_a_controller_is_named(tmp_path, rules):
+    """A root component-scan reaches a @Controller the classic dispatcher never served (section 6)."""
+    classic(tmp_path)
+    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
+    write(tmp_path, "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
+    res = run(tmp_path, rules)
+    got = [(i.file, i.what) for i in res.items if i.code == "WEB_FOLLOWUP" and "root-scan" in i.what]
+    assert got == [("src/main/resources/applicationContext.xml", "root-scan-controllers: component-scan")]
+    assert check_result(tmp_path, res) == []
+
+
+@pytest.mark.parametrize("src", [
+    "package com.example.shop.web;\n@org.springframework.web.bind.annotation.RestController\npublic class R {}\n",
+    "package com.example.shop.web;\nimport org.springframework.stereotype.Controller;\n@Controller\npublic class R {}\n",
+])
+def test_simple_and_qualified_names_count(tmp_path, rules, src):
+    classic(tmp_path)
+    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
+    write(tmp_path, "src/main/java/com/example/shop/web/R.java", src)
+    res = run(tmp_path, rules)
+    assert any(i.what == "root-scan-controllers: component-scan" for i in res.items)
+
+
+def test_no_controller_no_item_and_no_scan_no_item(tmp_path, rules):
+    classic(tmp_path / "a")                                         # scans services only
+    write(tmp_path / "a", "src/main/resources/applicationContext.xml", _scan_ctx())
+    write(tmp_path / "a", "src/main/java/com/example/shop/web/Advice.java",
+          "package com.example.shop.web;\n@org.springframework.web.bind.annotation.ControllerAdvice\n"
+          "public class Advice {}\n")
+    assert not any("root-scan" in (i.what or "") for i in run(tmp_path / "a", rules).items)
+    classic(tmp_path / "b")                                         # a controller but no scan
+    write(tmp_path / "b", "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
+    assert not any("root-scan" in (i.what or "") for i in run(tmp_path / "b", rules).items)
+
+
+def test_over_the_budget_counts_as_yes(tmp_path, rules, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    monkeypatch.setattr(pipeline, "_SCAN_FILES", 1)
+    classic(tmp_path)
+    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
+    write(tmp_path, "src/main/java/com/example/shop/web/Other.java", "package com.example.shop.web;\nclass Other {}\n")
+    assert any(i.what == "root-scan-controllers: component-scan" for i in run(tmp_path, rules).items)
+
+
+def test_the_item_follows_a_moved_root_file(tmp_path, rules):
+    classic(tmp_path, web_body=LISTENER.format(loc="/WEB-INF/config/root-context.xml"))
+    (tmp_path / "src/main/resources/applicationContext.xml").unlink()
+    write(tmp_path, "src/main/webapp/WEB-INF/config/root-context.xml", _scan_ctx())
+    write(tmp_path, "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
+    res = run(tmp_path, rules)
+    files = [i.file for i in res.items if i.what == "root-scan-controllers: component-scan"]
+    assert len(files) == 1 and files[0].startswith("src/main/resources/")
+
+
+def test_welcome_files_spring_boot_does_not_serve_are_named(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/webapp/index.jsp", "<html/>\n")
+    write(tmp_path, "src/main/webapp/sub/index.html", "<html/>\n")
+    write(tmp_path, "src/main/webapp/index.html", "<html/>\n")
+    write(tmp_path, "src/main/webapp/WEB-INF/index.jsp", "<html/>\n")                 # never served: left out
+    res = run(tmp_path, rules)
+    got = [i.what for i in res.items if i.code == "WEB_FOLLOWUP" and i.what.startswith("welcome-file-not-served")]
+    assert got == ["welcome-file-not-served: index.jsp, sub/index.html"]
+    assert check_result(tmp_path, res) == []
+
+
+def test_a_root_index_html_alone_gives_no_item(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/webapp/index.html", "<html/>\n")
+    res = run(tmp_path, rules)
+    assert not [i for i in res.items if (i.what or "").startswith("welcome-file")]
+
+
+def test_a_declared_sub_path_and_the_budget(tmp_path, rules, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    from sbmig.fwupgrade.model import Module
+    classic(tmp_path)
+    write(tmp_path, "src/main/webapp/pages/home.jsp", "<html/>\n")
+    write(tmp_path, "src/main/webapp/other/pages/home.jsp", "<html/>\n")
+    write(tmp_path, "src/main/webapp/home.jsp", "<html/>\n")                          # not pages/home.jsp
+    st = pipeline._State(tmp_path, rules)
+    m = Module(dir=".", pom="pom.xml", webapp="src/main/webapp")
+    assert pipeline._welcome_files(st, m, ["pages/home.jsp"]) == (["other/pages/home.jsp", "pages/home.jsp"], False)
+    found, cut = pipeline._welcome_files(st, m, ["pages/home.jsp"], budget=2)
+    assert cut is True
+    seen = {}
+    real = pipeline.webplan.plan_web
+
+    def plan(*a, **kw):
+        if "welcome" in kw:
+            seen.update(welcome=kw["welcome"], cut=kw["welcome_truncated"])
+        return real(*a, **kw)
+    monkeypatch.setattr(pipeline.webplan, "plan_web", plan)
+    monkeypatch.setattr(pipeline._welcome_files, "__defaults__", (3,))
+    res = run(tmp_path, rules)
+    assert seen["cut"] is True
+    assert any(i.what == "welcome-files-not-listed" for i in res.items)

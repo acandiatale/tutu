@@ -1,4 +1,4 @@
-"""The third value of `framework_mode`, `upgrade` (docs/FW-UPGRADE.md, WAVE2 design points 4 and 5), on the web side:
+"""The third value of `framework_mode`, `upgrade` (docs/FW-UPGRADE.md section 11, docs/INTERFACES.md "v2.1z-cn"), on the web side:
 `GET /api/configs` says whether the server can upgrade (`framework.upgrade_available`) and reports the effective
 default (`mode`: a default that is not available reads `reduced`); a chosen `upgrade` the configs cannot run is
 refused with 400 and a Korean sentence before the body is read (and again by `start_file`); the value travels like
@@ -34,7 +34,8 @@ E2E = "artifacts.local-e2e.yml"
 FW_YML = 'framework:\n  artifacts: ["example-fw-core"]\n'
 CONFIGS = [E2E, "site.yml"]
 CFG_Q = "configs=" + ",".join(CONFIGS)
-# the upgrade is available only with upgrade.min_version (FIX1.md section B); the stand-in's Boot line starts at 2.0.0
+# the upgrade is available only with upgrade.min_version (docs/FW-UPGRADE.md section 1); the stand-in's Boot line
+# starts at 2.0.0
 MIN = 'upgrade:\n  min_version: "2.0.0"\n'
 FW_UP = FW_YML + MIN
 NO_UPGRADE = 'upgrade:\n  enabled: false\n  min_version: "2.0.0"\n'
@@ -363,6 +364,11 @@ _OLD_LINES = {
 def _skip_cases() -> list[tuple[str, str]]:
     from sbmig.loop import upgrade as up
     cases = [(up.skipped_line(code), code) for code in up.SKIP_REASONS if up.skipped_line(code)]
+    # the step skips end with the recipes the run applied, or with "no recipes ran"
+    for code in ("nothing to change", "recipes did not run"):
+        cases.append((up.skipped_line(code, ["org.openrewrite.java.migrate.UpgradeToJava21",
+                                             "org.openrewrite.java.spring.boot4.UpgradeSpringBoot_4_0"]), code))
+        cases.append((up.skipped_line(code, []), code))
     cases += [(line, code) for code, lines in _OLD_LINES.items() for line in lines]
     return cases + [("", "")]
 
@@ -378,14 +384,12 @@ def test_status_of_a_skipped_upgrade_from_the_report(tmp_path: Path, line: str, 
     assert st["framework_mode"] == "upgrade"
 
 
-@pytest.mark.parametrize("const,code", [("NO_ROOT_POM_LINE", "no root pom"),
-                                        ("NOT_DECLARED_LINE", "not declared in a pom"),
-                                        ("NO_RECIPES_LINE", "recipes did not run")])
-def test_status_of_a_skip_without_a_record_from_the_report(tmp_path: Path, const: str, code: str):
+@pytest.mark.parametrize("code", ["no root pom", "not declared in a pom", "recipes did not run"])
+def test_status_of_a_skip_without_a_record_from_the_report(tmp_path: Path, code: str):
     from sbmig.loop import upgrade as up
     mgr = _local(tmp_path)
     rd = _run_dir(tmp_path, "norec")
-    _report(rd, manual_followups=[getattr(up, const)])               # no report.upgrade for these skips
+    _report(rd, manual_followups=[up.skipped_line(code, [])])        # no report.upgrade for these skips
     assert mgr.status("norec")["upgrade"]["reason"] == code
 
 
@@ -444,7 +448,7 @@ def _planned_run(tmp_path: Path, rid: str, report: dict | None = None, web: dict
 
 
 def test_stop_after_before_the_step_is_not_applied(tmp_path: Path):
-    """Words review 2, finding 1 (`runs/sa-plan-en`): `--stop-after plan`; report.upgrade empty."""
+    """`--stop-after plan` with an upgrade planned and report.upgrade empty reads as not applied."""
     u = _planned_run(tmp_path, "sa", {"success": False, "flags": ["framework-project", "stopped-after-plan"],
                                       "profile": {"framework": FW}}, {"exit_code": 2})
     assert (u["state"], u["ended"], u["built"]) == ("not_applied", "stop_after", False)
@@ -480,7 +484,7 @@ def test_a_planned_upgrade_without_journal_events_reads_from_the_report(tmp_path
 
 
 def test_an_applied_upgrade_whose_run_ended_before_the_build(tmp_path: Path):
-    """Words review 2, finding 5 (`runs/sa-tr-*`): applied, `--stop-after transform`, no final build."""
+    """Applied, then `--stop-after transform`: no final build, `built` is false."""
     up_ev = {"event": "framework_upgraded", "framework": "Example", "from_version": "1.0.0", "to_version": "2.0.0",
              "boot_version": "4.1.0", "items_total": 4}
     u = _planned_run(tmp_path, "satr", {"success": False, "flags": ["framework-upgraded", "stopped-after-transform"],
@@ -519,7 +523,7 @@ def test_planned_in_a_dry_run_and_an_unknown_from_version(tmp_path: Path):
 
 
 def test_hostile_characters_are_stripped(tmp_path: Path):
-    """Words review 2, finding 11: format and control characters never reach the page."""
+    """Format and control characters (bidi overrides, zero-width) never reach the page."""
     mgr = _local(tmp_path)
     rd = _run_dir(tmp_path, "bidi")
     evil = {**UPGRADE, "framework": "Ex‮elpma​\x07", "to_version": "2.0‍.0⁦",
@@ -555,7 +559,7 @@ def test_upgrade_values_are_capped(tmp_path: Path):
     assert len(st["to_version"]) == 60 and len(st["modules"]) == 20
 
 
-# ---------------------------------------------------------------- refusal sentences follow the page (point 8)
+# ---------------------------------------------------------------- refusal sentences follow the page
 def test_convert_refusal_names_the_option_the_page_shows(tmp_path: Path):
     from sbmig.web.runs import FRAMEWORK_MODE_UNAVAILABLE_KO, FRAMEWORK_MODE_UNAVAILABLE_UPGRADE_KO
     no_upgrade = _cfg(tmp_path, FW_YML + NO_CONVERT)                  # the page shows 「JDK 21, Jakarta만 적용」
@@ -568,7 +572,7 @@ def test_convert_refusal_names_the_option_the_page_shows(tmp_path: Path):
 
 
 def test_unknown_value_lists_what_the_server_accepts(tmp_path: Path, monkeypatch):
-    """Words review 3, finding 7: a server without `upgrade.min_version` answers an unknown value exactly as before
+    """A server without `upgrade.min_version` answers an unknown value exactly as before
     the feature (`reduced, convert`); a chosen `upgrade` there still gets the "not available" refusal."""
     client = _client(tmp_path, monkeypatch, FW_YML)
     r = _post(client, f"name=p.zip&{CFG_Q}&framework_mode=fast")
@@ -597,7 +601,7 @@ def test_unknown_value_lists_upgrade_where_it_is_available(tmp_path: Path, monke
 @pytest.mark.parametrize("removed,kind", [(["src/main/webapp/WEB-INF/web.xml", "a/x-servlet.xml"], "application"),
                                           ([], "versions"), (["a/x-servlet.xml"], "versions")])
 def test_kind_of_an_applied_upgrade_from_the_report(tmp_path: Path, removed: list, kind: str):
-    """Words review 3, finding 1: `upgrade.kind` from the report's record (FIX3.md rule 6)."""
+    """`upgrade.kind` comes from the report's record (docs/FW-UPGRADE.md section 11)."""
     mgr = _local(tmp_path)
     rd = _run_dir(tmp_path, "kind")
     _report(rd, upgrade={**UPGRADE, "removed": removed}, final_build=BUILD)
@@ -605,7 +609,7 @@ def test_kind_of_an_applied_upgrade_from_the_report(tmp_path: Path, removed: lis
 
 
 def test_converted_says_whether_the_run_reached_the_conversion(tmp_path: Path):
-    """Words review 3, finding 3 (`runs/noroot`): skipped for no root pom, aborted at analysis: no rewrite result."""
+    """Skipped for no root pom, then aborted at analysis: no rewrite result, so `converted` is false."""
     from sbmig.loop import upgrade as up
     mgr = _local(tmp_path)
     rd = _run_dir(tmp_path, "noroot")
@@ -648,13 +652,13 @@ def test_page_wiring_of_the_upgrade_state():
                "chosenFwMode"):
         body = SCRIPT.split(f"function {fn}(", 1)[1].split("\n  }\n", 1)[0]
         assert "innerHTML" not in body and "insertAdjacentHTML" not in body, fn
-    # rule 9: "as uploaded" is 업로드한 그대로 in this feature's texts
+    # "as uploaded" is 업로드한 그대로 in this feature's texts (docs/FW-UPGRADE.md section 11)
     block = SCRIPT.split("// 프레임워크 업그레이드를 고른 실행의 상태다", 1)[1].split("function setFwEnd(", 1)[0]
     assert "올린 그대로" not in block and "업로드한 그대로" in block
 
 
 def test_page_title_of_a_failed_build_names_the_upgrade():
-    """Reviewer finding 7: the report says 프레임워크 업그레이드, JDK 21, Jakarta 변환 완료; the page title says the same."""
+    """The report says 프레임워크 업그레이드, JDK 21, Jakarta 변환 완료; the page title says the same."""
     assert ("const UP_DONE_TITLE = '프레임워크 업그레이드, JDK 21, Jakarta 변환을 마쳤습니다. "
             "변환 뒤 빌드는 통과하지 않았습니다';") in SCRIPT
     describe = SCRIPT.split("function describe(st) {", 1)[1].split("\n  }\n", 1)[0]
@@ -665,6 +669,7 @@ def test_page_title_of_a_failed_build_names_the_upgrade():
 # ---------------------------------------------------------------- the card's sentences, run in node
 _CARD = SCRIPT[SCRIPT.index("  // 프레임워크 업그레이드를 고른 실행의 상태다"):]
 _CARD = _CARD[:_CARD.index("\n  }\n", _CARD.index("function setFwEnd(")) + 4]
+assert "function setFwAbort(" in _CARD
 _STUBS = """
 let fwCfg = {upgrade_fix_loop: true}; let fwRemAlways = false; const FW_REM_ALWAYS = 'REM';
 let fwReduced = true; let fwInfo = {name: 'Example', fixLoop: FIX};
@@ -675,10 +680,11 @@ function fwCfgName() { return 'Example'; } function fwBody() { return 'REDUCED-B
 def _card(*steps: tuple, fix: bool = True) -> list[str]:
     """Feed status / journal values to the page's own functions and return the card [head, body]."""
     calls = []
+    fn = {"up": "setUpgrade", "end": "setFwEnd", "abort": "setFwAbort"}
     for kind, val in steps:
-        calls.append(f"set{'Upgrade' if kind == 'up' else 'FwEnd'}({json.dumps(val)});")
+        calls.append(f"{fn[kind]}({json.dumps(val)});")
     code = (_STUBS.replace("FIX", "true" if fix else "false") + _CARD + "\n" + "\n".join(calls)
-            + "\nconsole.log(JSON.stringify(upText(fwUp, fwInfo)));")
+            + "\nconsole.log(JSON.stringify(upText(fwUp, fwInfo).slice(0, 2)));")
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30, check=True).stdout
     return json.loads(out)
 
@@ -729,9 +735,9 @@ def test_card_when_the_version_stays_or_is_unknown():
     head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0", "kind": "application"}))
     assert head == "Example 프레임워크 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다."
     assert "프레임워크 버전은 그대로이고, 적용한 Spring Boot 버전은 4.1.0입니다." in body and "2.0.0" not in body
-    # words review 3, finding 1: a project whose upgrade changed versions and poms only (`runs/bootline`)
+    # a project whose upgrade changed versions and poms only (kind `versions`)
     head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0", "kind": "versions"}))
-    assert head == "Example 프레임워크 버전은 그대로 두고, pom을 Spring Boot에 맞게 고쳤습니다."
+    assert head == "Example 프레임워크 버전은 그대로 두고, pom과 설정 파일을 Spring Boot에 맞게 고쳤습니다."
     assert "프로젝트 구조는 바꾸지 않았습니다." in body and "애플리케이션" not in head + body
     # the kind is not known (journal only): a neutral sentence
     head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0"}))
@@ -750,7 +756,7 @@ def test_card_when_the_version_stays_or_is_unknown():
     ({"state": "skipped", "reason": "recipes did not run", "detail": "time_budget"},
      "Example 프레임워크는 올리지 않았습니다.", "실행 시간 한도에 걸려 진행되지 않았습니다."),
     ({"state": "skipped", "reason": "recipes did not run", "detail": "failed"},
-     "Example 프레임워크는 올리지 않았습니다.", "JDK 21, Jakarta 자동 변환이 실패했습니다."),
+     "Example 프레임워크는 올리지 않았습니다.", "자동 변환(OpenRewrite)이 실패했습니다."),
     ({"state": "skipped", "reason": "dry_run"}, "Example 프레임워크는 올리지 않았습니다.",
      "시험 실행(dry run)이라 프로젝트를 바꾸지 않았습니다."),
     ({"state": "planned", "dry_run": True}, "Example 프레임워크는 올리지 않습니다.",
@@ -763,14 +769,16 @@ def test_card_when_the_version_stays_or_is_unknown():
 def test_card_of_each_skip_and_stop(src: dict, head: str, part: str):
     got_head, body = _card(("up", {**_V, **src}))
     assert got_head == head and part in body
-    assert got_head != body                                           # words 14: no sentence twice
+    assert got_head != body                                           # no sentence twice
 
 
 @_needs_node
 def test_card_of_a_raised_upgrade_by_kind():
     _, body = _card(("up", {**_V, "state": "upgraded", "kind": "versions", "ended": "", "built": True}),
                     ("end", {"state": "finished", "success": True}))
-    assert "pom만 맞췄고 프로젝트 구조는 바꾸지 않았습니다." in body and "애플리케이션" not in body
+    # XML and properties can have been written too, so never "pom only"
+    assert "pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다." in body and "애플리케이션" not in body
+    assert "pom만" not in body
     _, body = _card(("up", {**_V, "state": "upgraded", "kind": "application", "ended": "", "built": True}),
                     ("end", {"state": "finished", "success": True}))
     assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다." in body
@@ -778,7 +786,7 @@ def test_card_of_a_raised_upgrade_by_kind():
 
 @_needs_node
 def test_card_of_a_skip_says_applied_only_after_the_conversion():
-    """Words review 3, finding 3: 「JDK 21, Jakarta만 적용했습니다.」 only for a run that reached the conversion."""
+    """「JDK 21, Jakarta만 적용했습니다.」 only for a run that reached the conversion."""
     skip = {**_V, "state": "skipped", "reason": "no root pom"}
     _, body = _card(("up", skip))                                     # still running
     assert "JDK 21, Jakarta만 적용하는 방법으로 진행합니다." in body and "적용했습니다" not in body
@@ -792,3 +800,90 @@ def test_card_of_a_skip_says_applied_only_after_the_conversion():
     _, body = _card(("up", {**skip, "ended": "", "built": True, "converted": True}),
                     ("end", {"state": "finished", "success": True}))
     assert "JDK 21, Jakarta만 적용했습니다." in body
+
+
+# ---------------------------------------------------------------- a stop the requester acts on (section 11)
+IGNORED = ("framework upgrade failed: the upgrade would change existing files that the project's git ignore rules "
+           "hide and the as-is snapshot does not hold, so a later roll-back could not restore them: "
+           "src/main/resources/applicationContext.xml, src/main/webapp/WEB-INF/web.xml; take these paths out of the "
+           "ignore rules (.gitignore or .git/info/exclude) or leave the files out of the upload — the project was "
+           "left as the recipes left it")
+
+
+def test_status_of_the_ignore_rule_stop_carries_the_korean_reason(tmp_path: Path):
+    """The ignore-rule stop: the status has the stop and its Korean reason, complete."""
+    mgr = _local(tmp_path)
+    rd = _run_dir(tmp_path, "ignored")
+    _journal(rd, PLANNED, {"event": "plan", "steps": []},
+             {"event": "framework_upgrade_failed", "reason": IGNORED, "tree": "kept", "after_recipes": True})
+    _report(rd, success=False, flags=["framework-project", "aborted:upgrade-failed", "aborted"],
+            profile={"framework": FW}, manual_followups=[f"run aborted: {IGNORED}"])
+    st = mgr.status("ignored")
+    assert st["upgrade"]["state"] == "failed"
+    ko = st["abort_reason_ko"]
+    assert "src/main/resources/applicationContext.xml" in ko and "src/main/webapp/WEB-INF/web.xml" in ko
+
+
+def test_status_of_a_run_the_upgrade_could_not_serve(tmp_path: Path):
+    """`aborted:upgrade-unavailable`: the journal event, else the report's flag."""
+    mgr = _local(tmp_path)
+    rd = _run_dir(tmp_path, "unav")
+    _journal(rd, {"event": "framework_upgrade_unavailable",
+                  "reason": "framework upgrade is not available: upgrade.min_version is empty"})
+    assert mgr.status("unav")["upgrade"]["state"] == "unavailable"
+    rd2 = _run_dir(tmp_path, "unav2")
+    _report(rd2, success=False, flags=["aborted:upgrade-unavailable", "aborted"],
+            manual_followups=["run aborted: framework upgrade is not available: x"])
+    assert mgr.status("unav2")["upgrade"]["state"] == "unavailable"
+
+
+_KO = ("프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다. 업그레이드가 고쳐야 할 기존 파일이 프로젝트의 git 무시 규칙"
+       "(.gitignore, .git/info/exclude)에 가려져 있습니다(src/main/resources/applicationContext.xml, "
+       "src/main/webapp/WEB-INF/web.xml). 이 경로를 무시 규칙에서 빼고 다시 올려 주세요.")
+
+
+@_needs_node
+def test_card_of_a_stopped_upgrade_shows_the_korean_reason_in_full():
+    failed = {**_V, "state": "failed", "tree": "kept", "after_recipes": True, "ended": "aborted", "built": False}
+    head, body = _card(("up", failed), ("end", {"state": "finished", "success": False}), ("abort", {"abort_reason_ko": _KO}))
+    assert head == "Example 프레임워크를 올리지 못해 실행을 멈췄습니다." and body == _KO
+    assert "보고서에 있습니다" not in body                             # no pointer when the reason is on the page
+    # no Korean reason: the pointer to the report stays
+    _, body = _card(("up", failed), ("end", {"state": "finished", "success": False}), ("abort", {}))
+    assert body.endswith("이유는 보고서에 있습니다.")
+    head, body = _card(("up", {"state": "unavailable", "framework": "Example"}), ("abort", {"abort_reason_ko": "사유"}))
+    assert head == "Example 프레임워크 업그레이드를 진행할 수 없어 실행을 멈췄습니다." and body == "사유"
+
+
+def test_page_wraps_the_reason_as_text():
+    assert ".fwnote .fwbody.why { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }" in PAGE
+    render = SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "$(id + '-body').classList.toggle('why', !!(up && up[2]));" in render
+    assert "setFwAbort(st);" in SCRIPT and "fwAbort = '';" in SCRIPT
+    body = SCRIPT.split("function setFwAbort(", 1)[1].split("\n  }\n", 1)[0]
+    assert "innerHTML" not in body and "insertAdjacentHTML" not in body
+
+
+def test_skip_lines_are_recognised_by_the_engines_reader():
+    """`sbmig.loop.upgrade.skip_reason_of` is the one reader of a skip line: the two step-skip endings and the
+    stored older forms (also the two that once needed a phrase search here)."""
+    from sbmig.loop import upgrade as up
+    from sbmig.web.runs import _skip_reason_from_followups
+    tails = [up.skipped_line("nothing to change", ["x.UpgradeToJava21"]), up.skipped_line("recipes did not run", [])]
+    assert [_skip_reason_from_followups([t], up) for t in tails] == ["nothing to change", "recipes did not run"]
+    older = [_OLD_LINES["nothing to upgrade"][1], _OLD_LINES["no root pom"][1]]
+    assert [_skip_reason_from_followups([t], up) for t in older] == ["nothing to upgrade", "no root pom"]
+    assert _skip_reason_from_followups(["framework project: something else"], up) == ""
+
+
+@_needs_node
+def test_card_of_a_step_skip_never_says_only_jdk_and_jakarta():
+    """A Boot-parent project gets the Spring Boot 4 recipes before the step finds nothing to change: the card says
+    the conversion was applied and the version kept."""
+    skip = {**_V, "state": "skipped", "reason": "nothing to change"}
+    _, body = _card(("up", skip))
+    assert "자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 둔 채 진행합니다." in body
+    _, body = _card(("up", {**skip, "ended": "", "built": True, "converted": True}),
+                    ("end", {"state": "finished", "success": True}))
+    assert "자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 두었습니다." in body
+    assert "JDK 21, Jakarta만" not in body

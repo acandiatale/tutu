@@ -8856,7 +8856,8 @@ framework's Spring Boot line looks and answers as before this way existed. `GET 
 `framework.upgrade_available`, `framework.upgrade_fix_loop` (false when unavailable), and `framework.mode` as the
 effective default (`runs.effective_default_mode`). `GET /api/runs/{id}` → for a run in this way `upgrade` with
 `state` (`planned`, `upgraded`, `skipped` with its `reason` and `detail`, `failed` with where the tree was left,
-`not_applied` for a run that ended before the step), `kind` for an applied upgrade (`application`: a web module
+`unavailable` for a run stopped because the upgrade cannot run on this server, `not_applied` for a run that ended
+before the step), `kind` for an applied upgrade (`application`: a web module
 was made a Spring Boot application; `versions`: only the framework's version, poms and XML fixes;
 `markdown.upgrade_kind`), `ended` (how the run ended: `user_stop`, `stop_after`,
 `aborted`, `interrupted`; null while it runs), `built` (whether a final build ran), `converted` (whether the
@@ -8959,10 +8960,17 @@ own addresses; otherwise `order-not-set`).
 rules hide; a file that existed is never force-added; and the step stops before writing when it would have to
 change an existing file those rules hide (such a file is in no commit, so no later roll-back could restore it).
 The framework guard of an applied upgrade also rolls back an attempt that changes the `@ImportResource` list of
-a generated application class, removes or moves an imported XML file or brings back a removed `web.xml`; the
-script of such an attempt is retired (journal `script_retired`) and never reused. A run skipped at the step is
-reset to a reduced run (`Orchestrator._upgrade_back_to_reduced`: profile `way=""`, `fix_loop =
-framework.fix_loop`, the reduced hand-over line, journal `framework_way`). `sbmig.analyze.framework` answers which setting governs the fix loop of a run
+a generated application class (read with comments and literals removed: a commented-out annotation is a removed
+one), deletes or moves a protected XML file, leaves one with fewer bean definitions or `<import>` elements, or
+brings back a removed `web.xml`; protected are the imported files and every file they reach through
+`<import resource>` in the tree. The script of such an attempt is retired (journal `script_retired`) and never
+reused. A run skipped at the step is
+reset to a reduced run for everything that follows (`Orchestrator._upgrade_back_to_reduced`: profile `way=""`
+and its `reason`, `fix_loop = framework.fix_loop`, the planner's scope note in `plan.json`, the hand-over line,
+journal `framework_way` with `recipes`). The recipes that ran before the skip were those planned for the upgrade
+(the sets of a full run of the project's case), so the step's two skip lines name them
+(`upgrade.skipped_line(code, recipes)`, read back by `upgrade.skip_reason_of`, which also knows the stored older
+forms). `sbmig.analyze.framework` answers which setting governs the fix loop of a run
 (`upgrade.fix_loop` only for an applied upgrade, else `framework.fix_loop`); a run whose upgrade was not applied
 is a `reduced` run in every respect.
 
@@ -8985,14 +8993,29 @@ planned, what was done after the step, the reason when skipped, where the tree w
 finished run that never reached the step that the framework was not raised and how the run ended; 재구성 /
 구조 검토 read 하지 않음. Operators: `agent-doc/16-framework-upgrade.md`.
 
+**Other things this increment changed, on purpose.** (1) The Korean guide of every run now translates the
+restructure's `web.xml` follow-ups for a welcome-file list, MIME mappings and a session timeout (new patterns in
+`report/i18n.py`; the English report is unchanged). (2) On a server without `upgrade.min_version` a request that
+names `framework_mode=upgrade` is refused with "not set up for the framework upgrade" instead of "unknown value";
+with `flow=remediation` the value is accepted and ignored like every other mode. (3) "Done in this run" lists the
+conversion only when a recipe result exists that succeeded, for every framework run. (4) Poms: under the Boot
+parent a project's own import of a BOM that the Boot BOM imports is removed like an explicit version
+(`PomFacts.bom_imports`). (5) `web.xml` filters in this way only: a servlet-name mapping to the dispatcher on `/`
+goes to Spring Boot's dispatcher by name, several mappings with different dispatcher types are registered with
+the union and an item, the order follows the servlet specification; the shared parser still merges such mappings,
+so the restructure of an ordinary project keeps the last mapping's dispatcher types (known, not changed here).
+
 **Verified.** Offline suite (the figure is in `docs/PLAN.md`). Real Maven 3.9.10 + JDK 21 with the stand-in
 framework (`fixtures/libs/example-fw/*/v2.0.0`): whole runs of `fw-upgrade-basic` and `fw-upgrade-reactor`
 (`exit=0 build=ok`, no LLM call), the built wars started and asked: the JSTL page, the json address and a static
 file answer 200, a missing address and a direct `WEB-INF` request 404; in the reactor a `classpath*:` pattern
 across two modules, a file imported twice and a carried dispatcher file with `mvc:annotation-driven` and an
-interceptor all start, the interceptor runs on the carried dispatcher's address and on no other, and every Spring
-Framework jar in the war is one version. The integration tests of `tests/fwupgrade` build and start about forty
-smaller projects, one per rule. Three review rounds by reviewers who had not written the code.
+interceptor all start, the interceptor and a filter mapped by servlet name run on their own dispatcher's
+addresses and on no other, a `${…}` context location resolves at start, and every Spring Framework jar in the war
+is one version. The integration tests of `tests/fwupgrade` build and start about fifty smaller projects, one per
+rule. Review rounds by reviewers who had not written the code (their number and findings are in
+`docs/PLAN.md`); from the third round on a reviewer ran the as-is web application in an embedded Tomcat next to
+the upgraded one and compared them address by address.
 
 **Not verified.** The real framework (bean names, conditions and keys of the stand-in follow the vendor's public
 javadoc and samples; its property file, config path, licence file and the REST, receiver, cache-clear and

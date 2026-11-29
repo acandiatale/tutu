@@ -1155,29 +1155,41 @@ def _upgrade_files(view: Any, report: RunReport) -> Optional[set[str]]:
     return {f.replace("\\", "/") for f in files if f}
 
 
-def _boot_properties_text(view: Any) -> str:
-    """HEAD의 ``application.properties`` 내용을 모두 이어서 반환한다. 읽지 못하면 빈 글이다."""
+_BOOT_PROPS = "src/main/resources/application.properties"
+
+
+def _boot_properties_text(view: Any) -> dict[str, str]:
+    """HEAD의 모듈별 ``application.properties`` 내용을 반환한다. 열쇠는 모듈 폴더(루트는 "")다. 읽지 못하면 빈 사전이다."""
     try:
         head = view.head()
-        paths = [p for p in view.tree_entries(head) if p.endswith("src/main/resources/application.properties")]
-        return "\n".join(view.file_at(head, p) or "" for p in paths)
+        paths = [p for p in view.tree_entries(head) if p == _BOOT_PROPS or p.endswith("/" + _BOOT_PROPS)]
+        return {p[: -len(_BOOT_PROPS)]: view.file_at(head, p) or "" for p in paths}
     except Exception:  # noqa: BLE001
-        return ""
+        return {}
 
 
-def mark_upgraded_refs(rows: list[str], touched: set[str], boot_props: str) -> list[str]:
+def _module_props(path: str, boot_props: dict[str, str]) -> str:
+    """파일이 든 모듈(가장 길게 맞는 모듈 폴더)의 ``application.properties`` 내용을 반환한다. 없으면 빈 글이다."""
+    owners = [m for m in boot_props if path.startswith(m)]
+    return boot_props[max(owners, key=len)] if owners else ""
+
+
+def mark_upgraded_refs(rows: list[str], touched: set[str], boot_props: Any) -> list[str]:
     """업그레이드가 고친 파일을 가리키는 참조 위치에서 줄 번호를 빼고 표시를 붙인다.
-    그 키를 이제 ``application.properties``가 읽으면 그렇게 적는다. 다른 칸은 그대로 둔다."""
+    그 위치가 든 모듈의 ``application.properties``가 그 키를 읽으면 그렇게 적는다. 다른 칸은 그대로 둔다.
+    ``boot_props``는 모듈 폴더별 내용이다(글 하나면 루트 모듈의 것으로 본다)."""
+    props = {"": boot_props} if isinstance(boot_props, str) else dict(boot_props or {})
     out = []
     for row in rows:
         cells = split_property_row(row)
         key = cells[0]
-        moved = bool(key) and ("${" + key + "}" in boot_props or "${" + key + ":" in boot_props)
         parts = []
         for part in [p.strip() for p in cells[2].split(", ")]:
             m = re.match(r"^(?P<f>.+?)(?::\d+)?(?P<more> \(\+\d+ more\))?$", part)
             f = m.group("f") if m else part
             if f in touched:
+                text = _module_props(f, props)
+                moved = bool(key) and ("${" + key + "}" in text or "${" + key + ":" in text)
                 part = f + (NOW_IN_PROPERTIES if moved else BEFORE_UPGRADE) + ((m.group("more") or "") if m else "")
             if part not in parts:
                 parts.append(part)

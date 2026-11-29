@@ -55,9 +55,9 @@ The orchestrator keeps a change when the case's errors disappear and rolls it ba
    {% if upgrade -%}
    Never change any `<parent>`, never
    change, remove or replace the framework artifact (its version included — see "Scope of this run"), never move
-   modules, never bring `web.xml` back, never change the `@ImportResource` list or delete or move the XML files it
-   imports, never replace the XML bean definitions imported with `@ImportResource` by Java configuration, never
-   downgrade Java or Spring Boot.
+   modules, never bring `web.xml` back, never change the `@ImportResource` list (commenting it out included), never
+   delete or move the XML files it imports or remove bean definitions from them, never replace the XML bean
+   definitions imported with `@ImportResource` by Java configuration, never downgrade Java or Spring Boot.
    {%- else -%}
    Never change any `<parent>`, never
    change, remove or replace the framework artifact (its version included — see "Scope of this run"), never add Spring

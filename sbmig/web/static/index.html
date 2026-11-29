@@ -172,6 +172,8 @@
   .fwnote .fwtext { min-width: 0; }
   .fwnote .fwhead { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.45; color: var(--blue-deep); }
   .fwnote .fwbody { margin: 3px 0 0; font-size: 13px; color: var(--ink); }
+  /* 업그레이드를 멈춘 사유 전문. 긴 경로도 카드 안에서 줄을 바꾼다 */
+  .fwnote .fwbody.why { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
   .intake .fwnote { margin: 0 0 14px; }
   .result .fwnote { margin: 0 0 16px; }
   /* 빌드 파드가 시작하지 못한 이유 안내. 파드 단계 아래에 두고 파드가 시작하면 숨긴다 */
@@ -1319,6 +1321,7 @@
     // 프레임워크를 업그레이드한 실행이면 서버가 보고서나 저널에서 찾은 업그레이드 요약으로 안내를 바꾼다
     if (st.upgrade && typeof st.upgrade === 'object') setUpgrade(st.upgrade);
     setFwEnd(st);                                     // 끝난 실행의 안내는 한 일로 쓴다
+    setFwAbort(st);                                   // 업그레이드를 멈춘 실행은 사유 전문을 안내에 쓴다
     const d = describe(st);
     const live = st.state === 'running' || st.state === 'queued';
     setTitle(d.cls, d.text, live);
@@ -1502,10 +1505,11 @@
   let fwUp = null;
   // 끝난 실행이면 { success }다. 끝난 실행의 안내는 할 일이 아니라 한 일로 쓴다
   let fwEnd = null;
-  const UP_STATES = ['planned', 'upgraded', 'skipped', 'failed', 'not_applied'];
+  const UP_STATES = ['planned', 'upgraded', 'skipped', 'failed', 'not_applied', 'unavailable'];
   // 저널 이벤트 이름과 그 이벤트가 뜻하는 상태
   const UP_EVENTS = { framework_upgrade_planned: 'planned', framework_upgraded: 'upgraded',
-                      framework_upgrade_skipped: 'skipped', framework_upgrade_failed: 'failed' };
+                      framework_upgrade_skipped: 'skipped', framework_upgrade_failed: 'failed',
+                      framework_upgrade_unavailable: 'unavailable' };
   function fwName(n) { return n ? `${n} 프레임워크` : '사내 프레임워크'; }
   // 버전이 바뀌지 않는 업그레이드다. 원래 버전을 모르면(빈 값) 바뀐 것으로 본다
   function upSame(u) { return !!(u.fromVersion && u.toVersion && u.fromVersion === u.toVersion); }
@@ -1551,9 +1555,9 @@
       // 무엇을 바꿨는지(kind)에 맞춰 쓴다. application: 웹 모듈을 Spring Boot 애플리케이션으로 바꿈, versions: 버전과 pom만
       const head = !upSame(u) ? `${who}를 Spring Boot를 지원하는 버전으로 올렸습니다.`
         : (u.kind === 'application' ? `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.`
-          : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom을 Spring Boot에 맞게 고쳤습니다.`
+          : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom과 설정 파일을 Spring Boot에 맞게 고쳤습니다.`
                                    : `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.`));
-      const what = u.kind === 'versions' ? (upSame(u) ? '프로젝트 구조는 바꾸지 않았습니다.' : 'pom만 맞췄고 프로젝트 구조는 바꾸지 않았습니다.')
+      const what = u.kind === 'versions' ? (upSame(u) ? '프로젝트 구조는 바꾸지 않았습니다.' : 'pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다.')
         : (u.kind === 'application' && !upSame(u) ? '프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.' : '');
       if (!done) {
         return [head, join(upVersions(u, '올린'), what, fix ? '빌드 오류는 자동으로 수정합니다.' : '빌드 오류 자동 수정은 하지 않습니다.',
@@ -1573,11 +1577,16 @@
       else if (u.converted === true) jak = 'JDK 21, Jakarta만 적용했습니다.';
       else if (u.converted === false) jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEndedBefore(u.ended || '', '자동 변환'));
       else jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEnded(u.ended || ''));
-      const recipes = { time_budget: 'JDK 21, Jakarta 자동 변환이 실행 시간 한도에 걸려 진행되지 않았습니다.',
-                        failed: 'JDK 21, Jakarta 자동 변환이 실패했습니다.' }[u.detail] || 'JDK 21, Jakarta 자동 변환이 진행되지 않았습니다.';
+      // 이 실행이 돌린 레시피 세트는 JDK 21, Jakarta만이 아닐 수 있다. 자동 변환이라고만 쓴다
+      const recipes = { time_budget: '자동 변환(OpenRewrite)이 실행 시간 한도에 걸려 진행되지 않았습니다.',
+                        failed: '자동 변환(OpenRewrite)이 실패했습니다.' }[u.detail] || '자동 변환(OpenRewrite)이 진행되지 않았습니다.';
       const why = {
         'nothing to upgrade': join('이미 Spring Boot를 지원하는 버전이고 Spring Boot 방식이라 올릴 것이 없었습니다.', jak),
-        'nothing to change': join('자동 변환 뒤에 살펴보니 바꿀 파일이 없었습니다.', jak),
+        // 레시피 다음 단계에서 정한 건너뜀이다. 그때까지 돈 레시피에는 JDK 21, Jakarta 말고 다른 세트도 있을 수 있다
+        // (Spring Boot 부모를 쓰는 프로젝트는 Spring Boot 4 레시피도 돈다). 그래서 무엇만 적용했다고 쓰지 않는다
+        'nothing to change': join('자동 변환 뒤에 살펴보니 프레임워크를 올리면서 바꿀 파일이 없었습니다.',
+                                  done ? '자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 두었습니다.'
+                                       : '자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 둔 채 진행합니다.'),
         'no root pom': join('루트 pom.xml이 없어 프레임워크 선언을 찾지 못했습니다.', jak),
         'not declared in a pom': join('프로젝트의 pom이 프레임워크를 직접 선언하지 않아 올릴 버전이 없습니다.', jak),
         'recipes did not run': join(recipes, '프레임워크는 Jakarta로 바뀐 소스가 있어야 올릴 수 있어서 버전을 그대로 두었습니다.'),
@@ -1585,11 +1594,26 @@
       }[u.reason] || '이번 실행에서는 프레임워크 버전을 바꾸지 않았습니다.';
       return [`${who}는 올리지 않았습니다.`, join(why, fwReduced && fwInfo && !done && u.reason !== 'dry_run' ? fwBody(fwInfo) : '')];
     }
-    // 올리지 못해 멈춘 실행
+    // 올리지 못해 멈춘 실행. 요청자가 할 일이 사유에 있으므로 서버가 옮긴 한국어 사유 전문을 보여 준다.
+    // 사유가 없을 때만 보고서를 가리킨다
+    if (state === 'unavailable') {
+      return [`${who} 업그레이드를 진행할 수 없어 실행을 멈췄습니다.`, fwAbort || '이유는 보고서에 있습니다.', !!fwAbort];
+    }
+    if (fwAbort) {
+      return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, fwAbort, true];
+    }
     const where = u.tree === 'lost' ? '바꾸던 파일을 모두 되돌리지 못했습니다. 남은 파일과 복사본의 위치는 보고서에 있습니다.'
       : (u.afterRecipes ? '프로젝트는 자동 변환(OpenRewrite)을 마친 상태로 남아 있습니다. 이유는 보고서에 있습니다.'
                         : '프로젝트는 업로드한 그대로입니다. 이유는 보고서에 있습니다.');
     return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, where];
+  }
+  // 멈춘 실행의 한국어 사유(상태의 abort_reason_ko). 업그레이드를 멈춘 실행의 안내에만 쓴다
+  let fwAbort = '';
+  function setFwAbort(st) {
+    const t = st && typeof st.abort_reason_ko === 'string' ? st.abort_reason_ko.trim().slice(0, 4000) : '';
+    if (t === fwAbort) return;
+    fwAbort = t;
+    renderFramework();
   }
   // 상태의 upgrade나 저널의 업그레이드 이벤트를 받는다. 모양이 맞지 않는 값은 뺀다
   // 앞서 받은 값에 없는 항목은 그대로 둔다. 예정보다 앞선 상태를 예정으로 되돌리지 않는다(저널을 다시 받을 때)
@@ -1636,6 +1660,7 @@
       const up = !fwConv && fwUp ? upText(fwUp, fwInfo) : null;
       setText(id + '-head', fwConv ? convHead(fwConv.name) : (up ? up[0] : (fwReduced ? fwHead(fwInfo) : '')));
       setText(id + '-body', fwConv ? convBody(fwConv) : (up ? up[1] : (fwReduced ? fwBody(fwInfo) : '')));
+      $(id + '-body').classList.toggle('why', !!(up && up[2]));   // 사유 전문이면 긴 경로도 줄을 바꾼다
     }
   }
   // 올리기 전 안내. /api/configs의 framework가 configured일 때만 보여 준다
@@ -3681,7 +3706,7 @@
     $('timeline').innerHTML = ''; $('log').replaceChildren(); closeReport(); rv.files = []; if (rp.run !== runId) remPreviewReset(); setReportText(''); $('logfull').hidden = true;
     setTitle('', resume ? '다시 연결하는 중…' : '연결하는 중…', false); statusKey = '';
     $('stop').disabled = true;                         // 이전 실행의 상태가 남지 않도록 이 실행의 status가 오기 전에는 비활성화한다
-    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; runRem = null; lastRunSt = null; remLlm = null;
+    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; fwAbort = ''; runRem = null; lastRunSt = null; remLlm = null;
     stopAsked = false; stopNoteKo = ''; $('stop').classList.remove('asked');
     try { history.replaceState(null, '', '#' + encodeURIComponent(runId)); } catch (e) {}
     const src = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);

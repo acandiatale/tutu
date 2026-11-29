@@ -1393,15 +1393,46 @@ SCHEMA_BASE = "http://www.springframework.org/schema/"
 
 
 def bean_classes(file: ContextFile) -> frozenset[str]:
-    """컨텍스트 파일이 정의하는 빈의 전체 클래스 이름을 반환한다. 빈 안의 빈과 profile 안의 빈도 넣는다.
-    읽지 못한 파일이면 빈 집합이다."""
-    if not file.ok or not file.data:
+    """컨텍스트 파일의 최상위 빈의 전체 클래스 이름을 반환한다. profile 안의 빈도 최상위로 본다.
+    속성이나 생성자 인수 안의 빈은 넣지 않는다. 타입으로 주입받을 후보가 아니기 때문이다.
+    읽지 못한 파일이면 빈 집합이다.
+
+    The pipeline fills ``MergeFacts.root_classes`` with it (``same-class-in-root``); ``all_bean_classes`` includes
+    inner beans for a caller that needs every class."""
+    doc = _context_doc(file)
+    if doc is None:
         return frozenset()
-    doc, _problem = parse_xml(file.data)
-    if doc is None or not beans_root(doc):
+    return frozenset(d.bean.cls for d in declarations(doc, file.path, None)
+                     if d.bean.element == "bean" and d.el.ns == doc.root.ns and d.bean.cls)
+
+
+def all_bean_classes(file: ContextFile) -> frozenset[str]:
+    """컨텍스트 파일의 모든 빈의 전체 클래스 이름을 반환한다. 빈 안의 빈과 profile 안의 빈도 넣는다."""
+    doc = _context_doc(file)
+    if doc is None:
         return frozenset()
     return frozenset(el.get("class").strip() for el in doc.elements
                      if el.ns == doc.root.ns and el.local == "bean" and el.get("class").strip())
+
+
+def _context_doc(file: ContextFile) -> XmlDoc | None:
+    if not file.ok or not file.data:
+        return None
+    doc, _problem = parse_xml(file.data)
+    return doc if doc is not None and beans_root(doc) else None
+
+
+CONTEXT_NS = SCHEMA_BASE + "context"
+
+
+def scan_elements(file: ContextFile, rules) -> tuple[str, ...]:
+    """컨텍스트 파일에 있는 ``dispatcher.scan_elements`` 요소의 이름을 한 번씩 반환한다. 읽지 못한 파일이면 빈 튜플이다.
+    접두사가 아니라 ``context`` 이름공간으로 맞춘다."""
+    doc = _context_doc(file)
+    if doc is None:
+        return ()
+    words = set(rules.strs("dispatcher.scan_elements") if rules is not None else []) or {"component-scan"}
+    return tuple(dict.fromkeys(el.local for el in doc.elements if el.ns == CONTEXT_NS and el.local in words))
 
 
 def proxying_namespaces(rules) -> dict[str, set[str]]:

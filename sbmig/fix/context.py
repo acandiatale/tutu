@@ -256,7 +256,7 @@ def plain_version(v: object) -> str:
 def upgrade_scope_head(to_version: object, boot_version: object, java: object) -> str:
     """업그레이드를 적용한 실행의 "Scope of this run" 첫 줄을 만든다. 두 버전은 ``plain_version``으로 거른다.
 
-    Order of the run (FIX1.md A): the recipes, then `transform.framework_upgrade`. `upgrade_of` reads the
+    Order of the run (`docs/FW-UPGRADE.md` section 11): the recipes, then `transform.framework_upgrade`. `upgrade_of` reads the
     versions back from this line, so the fixer needs no extra `FixContext` field."""
     return (UPGRADE_SCOPE_HEAD.format(java=java) + f"{plain_version(to_version)} on Spring Boot "
             f"{plain_version(boot_version)} and the project made a Spring Boot application that imports its XML bean "

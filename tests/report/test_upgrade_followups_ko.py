@@ -94,9 +94,10 @@ def test_upgrade_sentences_are_polite_and_never_say_kept_or_failed(key):
 
 
 def test_flag_help_in_korean():
+    # true for every kind of upgrade: what it changed is the section's business
     assert tr("ko", FLAG_HELP["framework-upgraded"]) == (
-        "자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올리고, 프로젝트 구조는 "
-        "그대로 둔 채 Spring Boot 프로젝트로 바꿨습니다. 자세한 내용은 보고서 맨 위의 업그레이드 안내에 있습니다.")
+        "자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크 업그레이드를 적용했습니다. 바꾼 내용은 보고서 맨 위의 "
+        "업그레이드 안내에 있습니다.")
 
 
 # ------------------------------------------------------------------------------------------- abort reasons, skip line
@@ -136,12 +137,21 @@ UNAVAILABLE = [
     ("no repository facts", "프레임워크 업그레이드를 진행할 수 없어 멈췄습니다(no repository facts)."),
 ]
 FAILED = [
+    # the older stored form still reads with the one instruction
+    ("the upgrade would change existing files that the project's git ignore rules hide and the as-is snapshot does "
+     "not hold, so a later roll-back could not restore them: 2 files; take these paths out of the ignore rules "
+     "(.gitignore or .git/info/exclude) or leave the files out of the upload — the project was left as the recipes "
+     "left it",
+     "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다. 업그레이드가 고쳐야 할 기존 파일이 프로젝트의 git 무시 "
+     "규칙(.gitignore, .git/info/exclude)에 가려져 있어, 나중에 되돌릴 때 그 파일을 원래대로 돌려놓을 수 "
+     "없습니다(파일 2개). 이 경로를 .gitignore 등 무시 규칙에서 빼고 다시 올려 주세요. 프로젝트는 자동 "
+     "변환(OpenRewrite)을 마친 상태 그대로입니다."),
     (up.hidden_reason(["src/main/resources/application.properties", "a.xml", "b.xml", "c.xml"]) + " — "
      + up.failed_tail("kept", True),
      "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다. 업그레이드가 고쳐야 할 기존 파일이 프로젝트의 git 무시 "
      "규칙(.gitignore, .git/info/exclude)에 가려져 있어, 나중에 되돌릴 때 그 파일을 원래대로 돌려놓을 수 "
-     "없습니다(src/main/resources/application.properties, a.xml, b.xml 외 1개). 이 경로를 무시 규칙에서 빼거나 그 "
-     "파일을 빼고 다시 올려 주세요. 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
+     "없습니다(src/main/resources/application.properties, a.xml, b.xml 외 1개). 이 경로를 .gitignore 등 무시 "
+     "규칙에서 빼고 다시 올려 주세요. 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
     ("RuntimeError: broke — the project was left as uploaded",
      "프레임워크 업그레이드 중 오류가 나서 멈췄습니다(RuntimeError: broke). 프로젝트는 업로드한 그대로입니다."),
     ("OSError: disk full — the project was put back as uploaded",
@@ -173,13 +183,15 @@ FAILED = [
      "프레임워크 업그레이드 중 오류가 나서 멈췄습니다(OSError: disk full). 바꾸던 파일은 자동 변환(OpenRewrite)을 마친 "
      "상태로 모두 되돌렸습니다."),
 ]
-CASES = [(up.UNAVAILABLE_PREFIX + en, ko) for en, ko in UNAVAILABLE] + [(up.FAILED_PREFIX + en, ko) for en, ko in FAILED]
+# a stop the requester cannot act on leads with who acts (the page shows it in full)
+LEAD = ("이 서버의 설정으로는 이 프로젝트의 프레임워크 업그레이드를 진행할 수 없습니다. 업로드한 프로젝트는 바꾸지 않았습니다. "
+        "다음 내용을 운영 담당자에게 전달해 주세요. ")
+CASES = [(up.UNAVAILABLE_PREFIX + en, LEAD + ko) for en, ko in UNAVAILABLE] + [(up.FAILED_PREFIX + en, ko) for en, ko in FAILED]
 SKIP_KO = {
     "SKIPPED_LINE": "프레임워크 업그레이드는 하지 않았습니다. 이 프로젝트는 이미 Spring Boot를 지원하는 프레임워크 버전을 쓰고 "
                     "있어서 프레임워크 버전을 바꾸지 않습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
     "NOTHING_TO_CHANGE_LINE": "프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 "
-                              "없어서 프로젝트는 업그레이드하지 않습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 "
-                              "진행하는 실행입니다.",
+                              "없어서 프레임워크 버전은 그대로 두고 구조도 바꾸지 않습니다.",
     "NO_ROOT_POM_LINE": "프레임워크 업그레이드는 하지 않았습니다. 루트 pom.xml이 없어 올릴 프레임워크 선언을 찾지 못했습니다. "
                         "그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
     "NOT_DECLARED_LINE": "프레임워크 업그레이드는 하지 않았습니다. 프로젝트의 어느 pom도 프레임워크를 선언하지 않아(포함된 "
@@ -187,14 +199,18 @@ SKIP_KO = {
                          "없습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
     "NO_RECIPES_LINE": "프레임워크 업그레이드는 하지 않았습니다. JDK 21과 Jakarta 레시피가 프로젝트에 적용되지 않았는데, "
                        "Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 프레임워크 버전은 "
-                       "그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
+                       "그대로 두고 구조도 바꾸지 않습니다.",
 }
 
 
 def lines() -> list[str]:
     """The engine's abort reasons, its hand-over line and the item sentences of web.xml follow-ups (also fed to
     tests/report/test_report_i18n.py)."""
-    return [en for en, _ in CASES] + [getattr(up, k) for k in SKIP_KO] + [en for en, _ in web_cases()]
+    older = [x for forms in up.OLDER_SKIP_LINES.values() for x in forms]     # stored reports of earlier rounds
+    tails = [up.skipped_line(c, r) for c in (up.SKIP_NOTHING, up.SKIP_NO_RECIPES)
+             for r in ([], ["org.openrewrite.java.migrate.UpgradeToJava21"])]
+    return [en for en, _ in CASES] + [getattr(up, k) for k in SKIP_KO] + older + tails + \
+        [en for en, _ in web_cases()]
 
 
 # ------------------------------------------------------------------------------------------- web.xml item sentences
@@ -263,10 +279,11 @@ def test_skip_lines(name):
 
 def test_skip_line_per_reason():
     assert up.skipped_line(up.SKIP_BOOT_LINE) == up.SKIPPED_LINE
-    assert up.skipped_line(up.SKIP_NOTHING) == up.NOTHING_TO_CHANGE_LINE
+    # a skip at the step names what ran
+    assert up.skipped_line(up.SKIP_NOTHING).startswith(up.NOTHING_TO_CHANGE_LINE)
     assert up.skipped_line(up.SKIP_NO_ROOT_POM) == up.NO_ROOT_POM_LINE
     assert up.skipped_line(up.SKIP_NOT_DECLARED) == up.NOT_DECLARED_LINE
-    assert up.skipped_line(up.SKIP_NO_RECIPES) == up.NO_RECIPES_LINE
+    assert up.skipped_line(up.SKIP_NO_RECIPES).startswith(up.NO_RECIPES_LINE)
     assert up.skipped_line("dry_run") == ""
 
 
@@ -283,7 +300,7 @@ def test_several_parts_render_for_every_item_code(code):
     it = {"code": code, "file": "ctx.xml",
           "what": "password-literal: mainDs; url-credentials: mainDs; value-form: mainDs, maxWait"}
     ko = _upgrade_item_ko(it, code)
-    # more than two parts: the file on one line, one sub-bullet per part (FIX3.md rule 9)
+    # more than two parts: the file on one line, one sub-bullet per part
     assert ko == ("- `ctx.xml`:\n  - 비밀번호가 값으로 적혀 있음 — `mainDs`\n  - DB 주소에 계정 정보가 포함될 수 있음 — "
                   "`mainDs`\n  - 값의 형태를 옮길 수 없음 — `mainDs, maxWait`")
     en = upgrade_item(it)
@@ -294,3 +311,16 @@ def test_a_configurer_named_by_its_class():
     it = {"code": "PLACEHOLDER_KEPT", "file": "ctx.xml", "what": "legacy-class: PropertySourcesPlaceholderConfigurer"}
     assert _upgrade_item_ko(it, "PLACEHOLDER_KEPT") == ("- `ctx.xml`: 예전 방식 클래스(PropertySourcesPlaceholderConfigurer로 "
                                                          "바꿈) — `PropertySourcesPlaceholderConfigurer`")
+
+
+@pytest.mark.parametrize("reason", ["SKIP_NOTHING", "SKIP_NO_RECIPES"])
+def test_a_skip_at_the_step_says_which_recipes_ran(reason):
+    code = getattr(up, reason)
+    ran = tr_line("ko", up.skipped_line(code, ["org.openrewrite.java.migrate.UpgradeToJava21",
+                                                  "org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta"]))
+    assert ran.endswith(" 이번 실행에서 적용한 레시피: UpgradeToJava21, JavaxMigrationToJakarta.")
+    assert "Jakarta만 적용하는 방법" not in ran
+    none = tr_line("ko", up.skipped_line(code, []))
+    assert none.endswith(" 이번 실행에서는 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다.")
+    for line in (ran, none):
+        assert not _wording_problems(line), line

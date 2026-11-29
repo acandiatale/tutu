@@ -289,3 +289,40 @@ def test_settle_leaves_the_reduced_line_of_a_run_reset_at_the_step():
     for applied in (True, False):
         assert settle_upgrade_line(lines, back, applied, built=True, reason=True) == lines
     assert lines[0].endswith(OLD_FW_TAIL)
+
+
+# ---------------------------------------------------------------- the applied line follows the kind and the version
+@pytest.mark.parametrize("built", [True, False], ids=["built", "not-built"])
+@pytest.mark.parametrize("kind, raised", [("application", True), ("application", False), ("versions", True),
+                                          ("versions", False)])
+def test_the_applied_line_follows_kind_and_raised(kind, raised, built):
+    from sbmig.analyze.framework import UPGRADE_APPLIED_BODY, upgrade_outcome_line
+    use = _use("upgrade", True)
+    line = upgrade_outcome_line(use, True, built=built, kind=kind, raised=raised)
+    assert ("Spring Boot 애플리케이션으로 바꿨습니다" in line) == (kind == "application")
+    assert ("프로젝트 구조는 바꾸지 않았습니다" in line) == (kind == "versions")
+    assert ("버전으로 올리고" in line) == raised
+    assert ("이미" in line and "버전을 바꾸지 않았습니다" in line) == (not raised)
+    assert line.endswith("빌드 오류는 자동으로 고치도록 했습니다.") == built
+    assert "구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 않았습니다." in line
+    assert not _wording_problems(line), _wording_problems(line)
+    if (kind, raised) == ("application", True):
+        assert UPGRADE_APPLIED_BODY in line and line == upgrade_outcome_line(use, True, built=built)   # the default
+
+
+@pytest.mark.parametrize("built", [True, False], ids=["built", "not-built"])
+@pytest.mark.parametrize("raised", [True, False], ids=["raised", "kept"])
+def test_the_web_module_form_when_not_the_whole_project_became_an_application(raised, built):
+    from sbmig.analyze.framework import UPGRADE_WEB_MODULE_BODIES, upgrade_outcome_line
+    use = _use("upgrade", True)
+    line = upgrade_outcome_line(use, True, built=built, kind="application", raised=raised, whole=False)
+    assert UPGRADE_WEB_MODULE_BODIES[raised] in line
+    assert "프로젝트의 웹 모듈을 Spring Boot 애플리케이션으로 바꿨습니다" in line and "프로젝트를 Spring Boot" not in line
+    assert ("버전으로 올리고" in line) == raised and ("이미 Spring Boot를 지원하는 버전이라" in line) == (not raised)
+    assert line.endswith("빌드 오류는 자동으로 고치도록 했습니다.") == built
+    assert not _wording_problems(line), _wording_problems(line)
+    # whole=True (the default) and kind "versions" are not affected
+    assert upgrade_outcome_line(use, True, built=built, raised=raised) == \
+        upgrade_outcome_line(use, True, built=built, raised=raised, whole=True)
+    assert upgrade_outcome_line(use, True, built=built, kind="versions", raised=raised, whole=False) == \
+        upgrade_outcome_line(use, True, built=built, kind="versions", raised=raised)

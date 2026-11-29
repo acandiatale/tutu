@@ -532,7 +532,8 @@
             "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
             "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
             "WEB-INF/lib/HikariCP-.*\\.jar",
-            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar",
+            "WEB-INF/lib/spring-(core|beans|context|web|webmvc|jdbc|tx|aop|expression)-(?!7\\.0\\.8\\.jar).*\\.jar"
           ]
         }
       },
@@ -686,6 +687,18 @@
         "file_contains": {
           "path": "../report.md",
           "contains": "- `classpath:context/profile/stock-${stock.profile}.xml`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/pom.xml",
+          "not_contains": "spring-framework-bom"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/pom.xml",
+          "not_contains": "<dependencyManagement>"
         }
       }
     ]

@@ -153,7 +153,7 @@ def upgrade(root: Path, tmp_path: Path):
     return res
 
 
-def test_u1_classic_war_builds_and_starts(tools, tmp_path):
+def test_classic_war_builds_and_starts(tools, tmp_path):
     root = write_classic(tmp_path / "shop")
     res = upgrade(root, tmp_path)
     assert res.counts["managed_versions"] >= 2                  # spring-webmvc and h2 versions left to the BOM
@@ -187,7 +187,7 @@ def test_u1_classic_war_builds_and_starts(tools, tmp_path):
     assert any(p.endswith("*.mvc") for p in patterns) and any(p.endswith("*.json") for p in patterns)
 
 
-def test_u4_a_kept_core_bean_wins_and_the_context_starts(tools, tmp_path):
+def test_a_kept_core_bean_wins_and_the_context_starts(tools, tmp_path):
     core = CORE_BEANS.replace(
         f'<bean id="cacheManager" class="{FW}.cache.ExampleEhCacheManager"/>',
         f'<bean id="cacheManager" class="{FW}.cache.ExampleJCSCacheManager">\n'
@@ -202,8 +202,8 @@ def test_u4_a_kept_core_bean_wins_and_the_context_starts(tools, tmp_path):
     assert out.ref("serviceManager", "cacheManager") == "cacheManager"
 
 
-def test_fix3_a_placeholder_location_is_resolved_by_boot(tools, tmp_path):
-    """FIX3 rule 11 (reviewer's `ph` probe): `classpath:conf/${app.env}/extra-context.xml` in contextConfigLocation
+def test_a_placeholder_location_is_resolved_by_boot(tools, tmp_path):
+    """`classpath:conf/${app.env}/extra-context.xml` in contextConfigLocation
     is imported as written; Spring Boot resolves the placeholder and the bean of that file exists."""
     from tests.fwupgrade.test_pipeline import LISTENER
     root = write_classic(tmp_path / "shop")
@@ -220,7 +220,53 @@ def test_fix3_a_placeholder_location_is_resolved_by_boot(tools, tmp_path):
     assert out.cls("serviceManager") == f"{FW}.service.ExampleServiceManagerImpl"
 
 
-def test_u3_the_literal_password_is_in_no_file_the_upgrade_wrote(tools, tmp_path):
+def test_an_own_spring_bom_import_gives_way_to_the_boot_bom(tools, tmp_path, monkeypatch):
+    """An own BOM import at pipeline level (docs/FW-UPGRADE.md section 4, P4): the pom imports `spring-framework-bom` 6.1.21 in
+    its own management and declares `spring-webmvc` without a version. With `PomFacts.bom_imports` filled by
+    `build_facts` the exact rule applies (not the group-id estimate): the import goes, every Spring Framework jar
+    on the built classpath has the Boot BOM's version, and the application starts."""
+    from sbmig.fwupgrade import pomplan
+    root = write_classic(tmp_path / "shop")
+    pom_text = classic_pom().replace(
+        "<artifactId>spring-webmvc</artifactId>\n            <version>6.1.21</version>",
+        "<artifactId>spring-webmvc</artifactId>").replace(
+        "    <dependencies>\n        <dependency>\n            <groupId>com.example.fw",
+        "    <dependencyManagement>\n        <dependencies>\n            <dependency>\n"
+        "                <groupId>org.springframework</groupId>\n"
+        "                <artifactId>spring-framework-bom</artifactId>\n"
+        "                <version>6.1.21</version>\n                <type>pom</type>\n"
+        "                <scope>import</scope>\n            </dependency>\n        </dependencies>\n"
+        "    </dependencyManagement>\n    <dependencies>\n        <dependency>\n            <groupId>com.example.fw", 1)
+    assert "spring-framework-bom" in pom_text and "<version>6.1.21</version>\n        </dependency>" not in pom_text
+    write(root, "pom.xml", pom_text)
+    cfg = _cfg(tmp_path)
+    rules = load_rules("Example", cfg.upgrade.overlay())
+    facts = build_facts(cfg, LocalLookup(), upgradable_summary(root, rules, core_match), rules, LOCAL_REPO)
+    if facts.problem or facts.bom_managed == 0:
+        pytest.skip(f"the upgrade facts are not available here: {facts.problem or 'no Boot BOM'}")
+    spring = (facts.pom.bom_imports or {}).get("org.springframework:spring-framework-bom")
+    assert spring, "bom_imports was not filled: the estimate would decide"
+    estimate = []
+    real_covered = pomplan._covered_bom
+
+    def covered(c, g, a):
+        estimate.append(getattr(c.facts, "bom_imports", None) is None)
+        return real_covered(c, g, a)
+    monkeypatch.setattr(pomplan, "_covered_bom", covered)
+    res = upgrade_project(root, rules, UpgradeOptions(framework="Example", core_match=core_match, facts=facts.pom))
+    assert res.upgraded and res.errors == [] and check_result(root, res) == []
+    assert estimate == [False]                                    # the exact rule, through bom_imports
+    apply_edits(root, res.edits, tmp_path / "aside", tmp_path / "apply.json").finish()
+    assert "spring-framework-bom" not in (root / "pom.xml").read_text()
+    built = build(root, tools=tools)
+    jars = sorted({p.rsplit("/", 1)[-1] for p in built.classpath
+                   if "/org/springframework/spring-" in p.replace("\\", "/") and "boot" not in p})
+    assert jars and all(j.endswith(f"-{spring}.jar") for j in jars), jars
+    out = start(built, H2)
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+
+
+def test_the_literal_password_is_in_no_file_the_upgrade_wrote(tools, tmp_path):
     root = write_classic(tmp_path / "shop", ds=datasource(password=PASSWORD))
     res = upgrade(root, tmp_path)
     assert any(i.code == "DATASOURCE_KEPT" for i in res.items)
@@ -236,7 +282,7 @@ def test_u3_the_literal_password_is_in_no_file_the_upgrade_wrote(tools, tmp_path
             assert PASSWORD.encode() not in f.read_bytes(), f
 
 
-# The reviewer's reactor project `ra` (out/scratch/fwupgrade/fwu-review1-engine/projects/ra): a war with the
+# A reactor project `ra`: a war with the
 # framework 1.0.0, javax sources (a filter and a listener), WEB-INF context files and an import of a jar module.
 RA = {
     ".gitignore": """local/
@@ -651,7 +697,7 @@ public class RequestLogFilter implements Filter {
 }
 
 
-# ---------------------------------------------------------------- a whole run of the reviewer's reactor (FIX1 A)
+# ---------------------------------------------------------------- a whole run of the reactor `ra`
 
 
 def _sbmig_run(project: Path, out: Path, run_id: str, extra_yml: Path, tools) -> tuple[int, str]:
@@ -669,8 +715,7 @@ def _sbmig_run(project: Path, out: Path, run_id: str, extra_yml: Path, tools) ->
 
 
 def test_ra_reactor_with_a_javax_filter_runs_builds_and_starts(tools, tmp_path):
-    """Reviewer finding 6: the upgrade at intake made the recipes fail on this reactor (`rewrite-failed`). Now the
-    recipes run on the tree as uploaded and the upgrade after them: exit 0, the war builds and starts, the filter and
+    """The recipes run on the tree as uploaded and the upgrade after them: exit 0, the war builds and starts, the filter and
     the listener are registered, the mvc page (a JSTL JSP) and the json call answer 200."""
     src = tmp_path / "ra"
     for rel, text in RA.items():
@@ -723,7 +768,7 @@ MVC_BEANS = ('<?xml version="1.0" encoding="UTF-8"?>\n<beans xmlns="http://www.s
 
 
 def test_ra_with_a_pattern_across_modules_a_diamond_and_mvc_elements_starts(tools, tmp_path):
-    """FIX2 rules 1 to 3 on a whole run: `classpath*:spring/context-*.xml` reaching a jar module's context file
+    """Patterns as written, classic overriding and unreadable files on a whole run (section 6): `classpath*:spring/context-*.xml` reaching a jar module's context file
     (imported as written), two root files importing one common file (classic overriding kept), and a carried
     dispatcher file with `<mvc:annotation-driven/>` (removed; Spring Boot does that job)."""
     src = tmp_path / "ra"

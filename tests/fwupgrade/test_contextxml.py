@@ -80,7 +80,7 @@ def u1_plan():
     return plan_of((CTX, ctx(PLACEHOLDER, CORE, DATASOURCE, DAO)))
 
 
-# ---- U1 (context part) -------------------------------------------------------------------------------------
+# ---- U1 (context part) --------------------------------------------------------------------------------------------
 
 
 def test_u1_keeps_dao_tx_and_an_alias():
@@ -118,7 +118,7 @@ def test_same_input_same_bytes():
     assert a.files == b.files and [p.key for p in a.props] == [p.key for p in b.props] and a.items == b.items
 
 
-# ---- 6.1 core beans ------------------------------------------------------------------------------------------
+# ---- 6.1 core beans -----------------------------------------------------------------------------------------------
 
 
 def test_u4_core_bean_with_extra_property_is_kept():
@@ -252,7 +252,7 @@ def test_core_bean_inside_a_profile_is_kept():
     assert "inside-profile: cacheManager" in [i.what for i in plan.items if i.code == "CORE_BEAN_KEPT"]
 
 
-# ---- 6.2 placeholder configurer ------------------------------------------------------------------------------
+# ---- 6.2 placeholder configurer -----------------------------------------------------------------------------------
 
 
 def test_namespace_placeholder_is_removed():
@@ -283,7 +283,7 @@ def test_placeholder_with_a_location_list():
     assert b"PlaceholderConfigurer" not in plan.files[CTX] and "PLACEHOLDER_KEPT" not in codes(plan)
 
 
-# ---- several files -------------------------------------------------------------------------------------------
+# ---- several files ------------------------------------------------------------------------------------------------
 
 
 def test_datasource_and_dao_in_different_files_and_empty_file_deleted():
@@ -348,7 +348,7 @@ def test_read_context_lists_imports_and_beans():
     assert cf.data[sm.start:sm.end].endswith(b"</bean>")
 
 
-# ---- span edits leave every other byte identical -------------------------------------------------------------
+# ---- span edits leave every other byte identical ------------------------------------------------------------------
 
 
 def test_span_edits_leave_every_other_byte_identical():
@@ -393,7 +393,7 @@ def test_parse_reports_offsets_of_attribute_values():
     assert a.value == "a&b" and data[a.vstart:a.vend] == b"a&amp;b"
 
 
-# ---- Spring's own XML reader --------------------------------------------------------------------------------
+# ---- Spring's own XML reader --------------------------------------------------------------------------------------
 
 M2 = Path.home() / ".m2" / "repository"
 SPRING = ["spring-beans", "spring-core", "spring-context", "spring-aop", "spring-expression", "spring-tx"]
@@ -497,7 +497,7 @@ def test_read_context_marks_nested_profile_declarations():
     assert [(b.id, b.nested) for b in cf.beans] == [("top", False), ("devBean", True)]
 
 
-# ---- fix round 1: parents, lenient configurers, pool rename, codes ---------------------------------------------
+# ---- parents, lenient configurers, pool rename, codes (docs/FW-UPGRADE.md sections 6.1, 6.2, 7) -------------------
 
 from sbmig.fwupgrade.contextxml import CORE_KEPT_REASONS, PLACEHOLDER_REASONS, UNREADABLE_REASONS
 
@@ -606,14 +606,14 @@ def test_a_bean_without_id_is_named_by_its_class_after_the_edits_in_every_item()
 
 
 
-# ---- fix round 2: attributes at their default value ---------------------------------------------------------
+# ---- core bean attributes at their default value (section 6.1) ----------------------------------------------------
 
 
 @pytest.mark.parametrize("attrs", ['scope="singleton"', 'singleton="true"', 'autowire="default"', 'autowire="no"',
                                    'abstract="false"', 'primary="false"', 'autowire-candidate="true"',
                                    'dependency-check="none"', 'scope="singleton" autowire="default" lazy-init="true"'])
 def test_core_bean_attribute_at_its_default_value_counts_as_absent(attrs):
-    # reviewer s12
+    # scope="singleton", autowire="default" and the like mean the bean is unchanged
     core = CORE.replace(b'ExampleEhCacheManager"/>', f'ExampleEhCacheManager" {attrs}/>'.encode())
     plan = plan_of((CTX, ctx(PLACEHOLDER, core, DATASOURCE, DAO)))
     assert b"ExampleEhCacheManager" not in plan.files[CTX]
@@ -670,7 +670,7 @@ def test_a_removed_bean_between_blank_lines_leaves_one_blank_line():
 
 
 def test_bean_classes_and_proxying_elements_helpers():
-    from sbmig.fwupgrade.contextxml import bean_classes, proxying_elements
+    from sbmig.fwupgrade.contextxml import all_bean_classes, bean_classes, proxying_elements
     xml = (HEAD.replace(b'xmlns:xsi=', b'xmlns:tx="http://www.springframework.org/schema/tx"\n'
                         b'       xmlns:x="http://www.springframework.org/schema/aop"\n       xmlns:xsi=')
            + b'    <bean id="a" class="com.example.shop.A"><property name="b"><bean class="com.example.shop.B"/>'
@@ -678,7 +678,21 @@ def test_bean_classes_and_proxying_elements_helpers():
            b'    <beans profile="dev"><bean id="c" class=" com.example.shop.C "/></beans>\n'
            b"    <tx:annotation-driven/>\n    <x:aspectj-autoproxy/>\n    <x:config/>\n" + TAIL)
     cf = read_context(xml, CTX, RULES)
-    assert bean_classes(cf) == frozenset({"com.example.shop.A", "com.example.shop.B", "com.example.shop.C"})
+    # top-level and profile beans only: an inner bean is no injection candidate
+    assert bean_classes(cf) == frozenset({"com.example.shop.A", "com.example.shop.C"})
+    assert all_bean_classes(cf) == frozenset({"com.example.shop.A", "com.example.shop.B", "com.example.shop.C"})
     assert proxying_elements(cf, RULES) == ("annotation-driven", "aspectj-autoproxy", "config")
     bad = read_context(b"<beans>", CTX, RULES)
     assert bean_classes(bad) == frozenset() and proxying_elements(bad, RULES) == ()
+
+
+
+def test_scan_elements_helper_matches_the_context_namespace():
+    from sbmig.fwupgrade.contextxml import scan_elements
+    xml = (HEAD.replace(b'xmlns:context="http://www.springframework.org/schema/context"',
+                        b'xmlns:c2="http://www.springframework.org/schema/context" xmlns:context="urn:other"')
+           + b'    <c2:component-scan base-package="a"/>\n    <beans profile="p"><c2:component-scan base-package="b"/>'
+           b'</beans>\n    <context:component-scan base-package="c"/>\n' + TAIL)
+    assert scan_elements(read_context(xml, CTX, RULES), RULES) == ("component-scan",)
+    assert scan_elements(read_context(ctx(CORE), CTX, RULES), RULES) == ()
+    assert scan_elements(read_context(b"<beans>", CTX, RULES), RULES) == ()

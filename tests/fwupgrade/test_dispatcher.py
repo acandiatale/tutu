@@ -157,7 +157,7 @@ def test_profile_beans_are_carried():
     assert d.shape == "other" and "simpleController" in d.rest_ids
 
 
-# ---- whole file ----------------------------------------------------------------------------------------------
+# ---- whole file ---------------------------------------------------------------------------------------------------
 
 
 def test_mvc_whole_keeps_the_recognised_beans_with_section_7_fixes():
@@ -196,7 +196,7 @@ def test_alias_to_a_recognised_controller_keeps_the_shape_off():
     assert d.shape == "other" and d.whole == d.rest and "ctl" in d.whole_ids
 
 
-# ---- fix round 1: names used anywhere else, view resolver rules -----------------------------------------------
+# ---- names used anywhere else, view resolver rules (docs/FW-UPGRADE.md section 5.1) -------------------------------
 
 from sbmig.fwupgrade.dispatcher import DISPATCHER_REASONS
 
@@ -252,7 +252,7 @@ def test_dispatcher_problem_codes_come_from_the_tuple():
     assert set(problems) <= set(DISPATCHER_REASONS)
 
 
-# ---- order of carried handler mappings ---------------------------------------------------------------------
+# ---- order of carried handler mappings ----------------------------------------------------------------------------
 
 
 def test_self_closing_mapping_becomes_an_open_close_pair_and_an_existing_order_is_kept():
@@ -292,13 +292,13 @@ def test_order_insert_uses_the_beans_prefix_and_line_ends():
     b'    <bean id="msg" class="java.lang.String"><constructor-arg value="mySimpleController"/></bean>\n',
 ])
 def test_comments_and_longer_words_do_not_count(elsewhere):
-    # reviewer s2: a comment or a longer word made the shape refused
+    # a comment or a longer word containing a recognised name does not refuse the shape
     d = read(MVC, elsewhere)
     assert d.shape == "mvc" and d.problem == ""
 
 
 
-# ---- fix round 2: order placement, profiles, mvc elements --------------------------------------------------
+# ---- order placement, profiles, mvc elements (section 5.1) --------------------------------------------------------
 
 MAPPING_DESC = (b'    <bean id="urlMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
                 b"        <description>URL map of the shop</description>\n"
@@ -366,7 +366,7 @@ def test_other_mvc_elements_stay_and_are_named(element, local):
     assert {"mvc-removed", "mvc-namespace"} <= set(DISPATCHER_CARRIED_REASONS)
 
 
-# ---- interceptor scope and declarations that now apply application-wide -------------------------------------
+# ---- interceptor scope and declarations that now apply application-wide -------------------------------------------
 
 INTERCEPTORS = (b"    <mvc:interceptors>\n"
                 b'        <bean id="audit" class="com.example.shop.web.AuditInterceptor"><property name="d">'
@@ -439,7 +439,7 @@ def test_removed_mvc_element_leaves_no_doubled_blank_line():
     assert b"\n\n\n" not in d.rest and d.rest == data.replace(b"    <mvc:annotation-driven/>\n\n", b"")
 
 
-# ---- fix round 3: order only where it cannot take over --------------------------------------------------------
+# ---- order only where it cannot take over other addresses (section 5.1) -------------------------------------------
 
 from sbmig.fwupgrade.model import MergeFacts  # noqa: E402
 
@@ -475,7 +475,7 @@ def test_order_is_set_when_every_key_stays_inside_the_dispatchers_addresses(keys
 
 
 @pytest.mark.parametrize("body,patterns", [
-    (mapping(props_keys("/**")), ["*.do"]),                                  # reviewer h 'star'
+    (mapping(props_keys("/**")), ["*.do"]),                                  # a catch-all key
     (mapping(props_keys("/*")), ["*.do"]),
     (mapping(props_keys("/hello.do", "/about")), ["*.do"]),                  # a key without the extension
     (mapping(props_keys("/hello.do"), b'        <property name="defaultHandler" ref="hello"/>\n'), ["*.do"]),
@@ -500,7 +500,7 @@ def test_order_condition_reads_maps_and_text():
     assert carried(mapping(bad), ["*.do"])[1].get("order-not-set") == ["doMapping"]
 
 
-# ---- fix round 3: hazards of merging a carried file ----------------------------------------------------------
+# ---- hazards of merging a carried file (section 5.1) --------------------------------------------------------------
 
 ADMIN_VIEW = (b'    <bean id="adminViewResolver" class="org.springframework.web.servlet.view.InternalResourceViewResolver">\n'
               b'        <property name="prefix" value="/WEB-INF/admin/"/>\n'
@@ -560,7 +560,7 @@ def test_same_class_in_root_and_servlet_config_aware():
      ["component-scan", "address-named-beans"]),
 ])
 def test_addresses_may_open(extra, names):
-    # reviewer o: the classic dispatcher served only its declared mapping
+    # the classic dispatcher served only its declared mapping
     assert carried(extra + mapping(props_keys("/h.do")), ["*.do"])[1]["addresses-may-open"] == names
     with_mvc = b"    <mvc:annotation-driven/>\n" + extra + mapping(props_keys("/h.do"))
     assert "addresses-may-open" not in carried(with_mvc, ["*.do"])[1]
@@ -592,7 +592,7 @@ def test_notes_follow_the_tuple_order_and_every_code_is_in_it():
         "root-proxying-applies", "servlet-config-aware")
 
 
-# ---- problem_ids: the beans a near-miss code is about ---------------------------------------------------------
+# ---- problem_ids: the beans a near-miss code is about -------------------------------------------------------------
 
 JSON_VIEW = b'<bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView"/>'
 
@@ -633,3 +633,90 @@ def test_problem_ids_are_empty_without_a_problem_and_hold_only_safe_names():
         b'value="/WEB-INF/jsp/"', b'value="${p}"')
     d = read(weird)
     assert d.problem == "view-value" and d.problem_ids == []
+
+
+# ---- inheritance, BeanNameUrlHandlerMapping, view resolver equivalence (section 5.1) ------------------------------
+
+SUHM = b"org.springframework.web.servlet.handler.SimpleUrlHandlerMapping"
+
+
+@pytest.mark.parametrize("body,refused", [
+    # an abstract parent with an order would hand it to a class-less child with the key '/**'
+    (b'    <bean id="base" class="' + SUHM + b'" abstract="true">\n' + props_keys("/a.do") + b"    </bean>\n"
+     b'    <bean id="m" parent="base">\n' + props_keys("/**") + b"    </bean>\n", ["base", "m"]),
+    # the parent holds the keys, the child holds nothing
+    (b'    <bean id="base" class="' + SUHM + b'" abstract="true">\n' + props_keys("/a.do")
+     + b'    </bean>\n    <bean id="m" parent="base"/>\n', ["base", "m"]),
+    # a parent that is not abstract but named as parent
+    (b'    <bean id="base" class="' + SUHM + b'">\n' + props_keys("/a.do") + b"    </bean>\n"
+     b'    <bean id="m" parent="base">\n' + props_keys("/b.do") + b"    </bean>\n", ["base", "m"]),
+    # a child with its own class and a class-less parent
+    (b'    <bean id="base" abstract="true"><property name="alwaysUseFullPath" value="true"/></bean>\n'
+     b'    <bean id="m" class="' + SUHM + b'" parent="base">\n' + props_keys("/**") + b"    </bean>\n", ["m"]),
+    # a parent chain of two links resolves the child's class
+    (b'    <bean id="a" class="' + SUHM + b'" abstract="true"/>\n    <bean id="b" parent="a" abstract="true"/>\n'
+     b'    <bean id="m" parent="b">\n' + props_keys("/a.do") + b"    </bean>\n", ["a", "b", "m"]),
+])
+def test_no_order_for_a_mapping_that_inherits_or_is_inherited(body, refused):
+    d, notes = carried(body + b'    <bean id="hello" class="com.example.shop.web.Hello"/>\n', ["*.do"])
+    assert ORDER not in d.rest and notes["order-not-set"] == refused and "order-set" not in notes
+
+
+def test_a_parent_chain_that_cannot_be_resolved_is_not_named():
+    body = (b'    <bean id="m" parent="elsewhere">\n' + props_keys("/a.do") + b"    </bean>\n"
+            b'    <bean id="x" parent="y"/>\n    <bean id="y" parent="x"/>\n')       # unknown parent, a cycle
+    d, notes = carried(body, ["*.do"])
+    assert ORDER not in d.rest and "order-not-set" not in notes and "order-set" not in notes
+
+
+def test_a_long_parent_chain_is_bounded():
+    links = b"".join(f'    <bean id="p{i}" parent="p{i + 1}"/>\n'.encode() for i in range(40))
+    body = links + b'    <bean id="p40" class="' + SUHM + b'" abstract="true"/>\n'
+    d, notes = carried(body, ["*.do"])
+    # within 16 links the class is found and the beans are named; beyond it they are not mappings we know
+    assert notes["order-not-set"][-1] == "p40" and "p0" not in notes["order-not-set"]
+
+
+@pytest.mark.parametrize("body", [
+    b'    <bean id="m" class="org.springframework.web.servlet.handler.BeanNameUrlHandlerMapping"/>\n'
+    b'    <bean name="/a.do" class="com.example.shop.web.Hello"/>\n',
+    b'    <bean class="org.springframework.web.servlet.handler.BeanNameUrlHandlerMapping" p:order="2"/>\n',
+])
+def test_a_bean_name_mapping_is_never_ordered_nor_named(body):
+    # its addresses answer through Spring Boot's own beanNameHandlerMapping
+    d, notes = carried(body, ["*.do"])
+    assert ORDER not in d.rest and "order-not-set" not in notes and "order-set" not in notes
+
+
+IRVR = b"org.springframework.web.servlet.view.InternalResourceViewResolver"
+UBVR = b"org.springframework.web.servlet.view.UrlBasedViewResolver"
+
+
+def resolver(cls: bytes, props: bytes, attrs: bytes = b"") -> bytes:
+    return b'    <bean id="vr" class="' + cls + b'"' + attrs + b">\n" + props + b"    </bean>\n"
+
+
+PS = (b'        <property name="prefix" value="/WEB-INF/jsp/"/>\n'
+      b'        <property name="suffix" value=".jsp"/>\n')
+
+
+@pytest.mark.parametrize("vr,conflict", [
+    (resolver(IRVR, PS), False),                                                        # equal prefix and suffix
+    (resolver(IRVR, PS + b'        <property name="order" value="2"/>\n'), False),      # view_ignored_props
+    (resolver(IRVR, PS + b'        <property name="viewClass" value="org.springframework.web.servlet.view.JstlView"/>'
+                       b"\n"), False),
+    (resolver(IRVR, b"", b' p:prefix="/WEB-INF/jsp/" p:suffix=".jsp"'), False),        # p: attributes, equal
+    (resolver(IRVR, PS.replace(b"/WEB-INF/jsp/", b"/WEB-INF/other/")), True),          # another prefix
+    (resolver(UBVR, PS.replace(b"/WEB-INF/jsp/", b"/WEB-INF/views/")
+              + b'        <property name="viewClass" value="org.springframework.web.servlet.view.JstlView"/>\n'),
+     True),                                                                             # a UrlBasedViewResolver with another prefix
+    (resolver(UBVR, PS + b'        <property name="viewClass" value="org.springframework.web.servlet.view.JstlView"/>'
+                       b"\n"), False),
+    (resolver(IRVR, PS + b'        <property name="viewNames" value="admin/*"/>\n'), True),
+    (resolver(IRVR, PS + b'        <property name="viewClass" value="com.example.shop.web.ShopView"/>\n'), True),
+    (resolver(IRVR, PS, b' p:exposeContextBeansAsAttributes="true"'), True),           # a p: attribute counts
+    (resolver(IRVR, PS + b'        <constructor-arg value="x"/>\n'), True),
+])
+def test_view_resolver_conflict_unless_it_behaves_like_the_written_view(vr, conflict):
+    notes = carried(mapping(props_keys("/p.do")) + vr, ["*.do"], MergeFacts(mvc_view=("/WEB-INF/jsp/", ".jsp")))[1]
+    assert (notes.get("view-resolver-conflict") == ["vr"]) is conflict

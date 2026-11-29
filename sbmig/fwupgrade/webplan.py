@@ -1,6 +1,6 @@
 """web.xml과 dispatcher XML을 Spring Boot 속성, 등록 빈, 가져올 XML 파일로 바꾸는 계획을 만드는 모듈.
 
-Contract: docs/FW-UPGRADE.md sections 5.1 and 5.2, out/scratch/fwupgrade/FIX1.md section C. Pure functions: the
+Contract: docs/FW-UPGRADE.md sections 5.1 and 5.2 (items: section 10). Pure functions: the
 caller parses ``web.xml`` (``sbmig.analyze.webxml.parse_web_xml``), reads the dispatcher files
 (``dispatcher.read_dispatcher``), passes the raw ``web.xml`` bytes as ``data`` and writes the result.
 
@@ -41,7 +41,7 @@ from typing import Any
 from lxml import etree
 
 from sbmig.core.models import WebXmlModel
-from sbmig.fwconvert.datasource import may_carry_credentials
+from sbmig.fwconvert.datasource import WALL_WORDS, may_carry_credentials
 from sbmig.fwupgrade.model import DispatcherFile, Item, MergeFacts, Prop, WebPlan
 from sbmig.restructure.webxml_registrations import (
     ERROR_STATUS_CODES,
@@ -76,6 +76,9 @@ _TRAILING_LITERAL = re.compile(r'("(?:[^"\\]|\\.)*")\)$')
 DEFAULT_SECRET_WORDS = ("pass", "pwd", "secret", "token", "key", "credential", "auth", "cert", "sign", "salt", "hmac",
                         "encrypt", "private", "pin")
 DEFAULT_SECRET_EXACT = ("pw",)
+DEFAULT_WELCOME = ("index.html", "index.htm", "index.jsp")
+MAX_ITEM_NAMES = 50
+_DISPATCHER_TYPES = ("REQUEST", "FORWARD", "INCLUDE", "ERROR", "ASYNC")
 _WALL: contextvars.ContextVar[tuple[tuple[str, ...], frozenset[str]]] = contextvars.ContextVar(
     "fwupgrade_secret_wall", default=(DEFAULT_SECRET_WORDS, frozenset(DEFAULT_SECRET_EXACT)))
 _PREFIX = re.compile(r"^/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*/\*$")
@@ -91,6 +94,7 @@ WEB_REASONS = (
     "context-location-refused", "context-location-unused",
     # 등록
     "not-registered", "boot-setting-needed", "jsp-file-servlet", "invalid-class", "filter-on-replaced-servlet",
+    "filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served", "welcome-files-not-listed",
     "error-page-status", "error-page-exception", "error-page-location",
     # 세션
     "session-no-expiry", "session-config",
@@ -111,7 +115,8 @@ ITEM_SEPARATOR = "; "
 
 # 원래 프로젝트에 선언돼 있었지만 옮기지 않은 것의 사유 코드. 담당자가 어떻게 할지 정해야 한다
 NOT_CONVERTED_REASONS = tuple(r for r in WEB_REASONS if r not in (
-    "second-dispatcher", "dispatcher-extension", "dispatcher-path", "secret-from-property"))
+    "second-dispatcher", "dispatcher-extension", "dispatcher-path", "secret-from-property", "filter-scope-wider",
+    "filter-dispatcher-types"))
 # 옮기거나 바꿨으니 확인만 하면 되는 사유 코드. WEB_REASONS는 이 둘로 빠짐없이 나뉜다
 CHECK_REASONS = tuple(r for r in WEB_REASONS if r not in NOT_CONVERTED_REASONS)
 
@@ -187,6 +192,7 @@ def dispatcher_servlets(model: WebXmlModel, rules) -> list[tuple[str, str]]:
     루트 밖을 가리키는 경로와 XML이 아닌 설정 클래스(``contextClass``)는 빼고 반환한다."""
     classes = _dispatcher_classes(rules)
     out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for s in model.servlets:
         if (s.servlet_class or "").strip() not in classes:
             continue
@@ -199,7 +205,8 @@ def dispatcher_servlets(model: WebXmlModel, rules) -> list[tuple[str, str]]:
             locs = [f"WEB-INF/{ns}.xml" if ns else f"WEB-INF/{s.name}-servlet.xml"]
         for loc in locs:
             rel = _webapp_relative(loc)
-            if rel is not None and (s.name, rel) not in out:
+            if rel is not None and (s.name, rel) not in seen:
+                seen.add((s.name, rel))
                 out.append((s.name, rel))
     return out
 
@@ -239,7 +246,11 @@ def safe_value(name: str, value: str) -> bool:
 def safe_name(text: str) -> bool:
     """확인 항목에 그대로 써도 되는 이름이면 True를 반환한다.
     영문자, 숫자, ``_ . - / * $``로만 된 80자 이하의 값이고 값 검사도 통과해야 한다."""
-    return bool(_NAME.match(text or "")) and safe_value("", text)
+    if not _NAME.match(text or ""):
+        return False
+    # 이름 문자에는 @, %, =, 공백이 없다. 그래서 값 검사는 비밀을 뜻하는 단어만 보면 같은 결과다
+    low = text.lower()
+    return not any(w in low for w in WALL_WORDS)
 
 
 def _item(code: str, file: str, reason: str, names: list[str] | tuple[str, ...] = (), *, keys: bool = False) -> Item:
@@ -417,16 +428,16 @@ def _session_extras(sc: Any, rules, props: _Props, items: list[Item], src: str) 
         items.append(_item("WEB_FOLLOWUP", src, "session-config", left))
 
 
-def _raw_pass(data: bytes | None, rules, props: _Props, items: list[Item], src: str) -> bool:
-    """모델이 다루지 않는 web.xml 요소를 바이트에서 찾아 속성이나 확인 항목으로 남긴다.
-    파일을 읽지 못하면 확인 항목 하나를 남기고 False를 반환한다."""
+def _raw_pass(data: bytes | None, rules, props: _Props, items: list[Item], src: str) -> Any:
+    """모델이 다루지 않는 web.xml 요소를 바이트에서 찾아 속성이나 확인 항목으로 남긴다. 읽은 루트 요소를 반환한다.
+    파일을 읽지 못하면 확인 항목 하나를 남기고 None을 반환한다."""
     if data is None:
         items.append(_item("WEB_FOLLOWUP", src, "not-scanned"))
-        return False
+        return None
     root, problem = _raw_root(data, rules)
     if root is None:
         items.append(_item("WEB_FOLLOWUP", src, problem))
-        return False
+        return None
     found: dict[str, list[str]] = {}
     for el in root:
         name = _local(el)
@@ -447,14 +458,14 @@ def _raw_pass(data: bytes | None, rules, props: _Props, items: list[Item], src: 
         found.setdefault(reason, []).extend(names)
     for reason, names in found.items():
         items.append(_item("WEB_FOLLOWUP", src, reason, names))
-    return True
+    return root
 
 
 # ---- 등록 계획에서 확인 항목 만들기 ----------------------------------------------------------------------------
 
 
 def _registration_items(model: WebXmlModel, reg, table: dict[str, SkipRule], facts: RegistrationFacts,
-                        items: list[Item], src: str, scanned: bool) -> None:
+                        items: list[Item], src: str, scanned: bool, welcome_known: bool = False) -> None:
     """``plan_registrations``가 옮기지 못한 것을 모델과 계획의 필드로 다시 찾아 확인 항목으로 남긴다."""
     def add(reason: str, names: list[str]) -> None:
         items.append(_item("WEB_FOLLOWUP", src, reason, names))
@@ -500,7 +511,7 @@ def _registration_items(model: WebXmlModel, reg, table: dict[str, SkipRule], fac
     if exception:
         add("error-page-exception", exception)
 
-    if any(w.strip("/") != "index.html" for w in model.welcome_files):
+    if not welcome_known and any(w.strip("/") != "index.html" for w in model.welcome_files):
         add("welcome-file", list(model.welcome_files))
     if model.mime_mappings:
         add("mime-mapping", sorted(model.mime_mappings))
@@ -518,42 +529,141 @@ def _registration_items(model: WebXmlModel, reg, table: dict[str, SkipRule], fac
         add("parse-warning", [])
 
 
-def _servlet_name_mappings(model: WebXmlModel, reg, items: list[Item], src: str) -> None:
-    """서블릿 이름으로 건 필터 매핑을 그 서블릿의 url-pattern으로 바꾼다. Boot가 대신한 서블릿은 이름이 없어진다.
-    web.xml에 쓴 패턴 그대로 쓴다. 이 모듈이 같은 이름으로 등록하는 서블릿은 이름 매핑을 그대로 둔다.
-    url-pattern이 없는 서블릿에만 걸린 필터는 등록하지 않는다. 등록하면 모든 주소에 걸리기 때문이다."""
+def _servlet_name_mappings(model: WebXmlModel, reg, rules, items: list[Item], src: str) -> None:
+    """서블릿 이름으로 건 필터 매핑을 Spring Boot에서 같은 요청을 받는 매핑으로 바꾼다.
+    - Boot가 대신한 서블릿은 그 서블릿의 url-pattern을 web.xml에 쓴 그대로 붙인다
+    - ``/``에 매핑된 DispatcherServlet은 Boot의 dispatcherServlet 이름으로 건다. 필터의 ``/``는 루트 주소 하나뿐이다
+    - 이 모듈이 같은 이름으로 등록하는 서블릿은 이름 매핑을 그대로 둔다
+    url-pattern이 없는 서블릿에만 걸린 필터는 등록하지 않는다. 등록하면 모든 주소에 걸리기 때문이다.
+    이름 매핑만 있다가 url-pattern을 얻은 필터는 자기 url-pattern이 있는 필터들 뒤로 순서를 옮긴다.
+
+    Servlet spec 6.2.4: url-pattern matches run before servlet-name matches, each group in web.xml order."""
     servlets = {s.name: s for s in model.servlets}
+    classes = _dispatcher_classes(rules)
+    dispatcher_names = {s.name for s in model.servlets if (s.servlet_class or "").strip() in classes}
+    boot_name = rules.text("web.boot_dispatcher_name", "dispatcherServlet")
     registered = {b["name_lit"] for b in reg.servlets}
     filters = {java_string(f.name): f for f in model.filters}
-    keep, dropped, partial = [], [], []
+    keep, dropped, partial, wider = [], [], [], []
+    moved: set[int] = set()
     for b in reg.filters:
         decl = filters.get(b["name_lit"])
         if decl is None or not decl.servlet_names:
             keep.append(b)
             continue
-        pats = list(decl.url_patterns)
-        names: list[str] = []
-        lost = False
+        # 목록 대신 dict로 모은다. 매핑이 많아도 한 번씩만 본다
+        pats = dict.fromkeys(decl.url_patterns)
+        names: dict[str, None] = {}
+        lost = widened = False
         for sn in decl.servlet_names:
             if sn == "*" or java_string(sn) in registered:
-                names.append(sn)
+                names[sn] = None
                 continue
             target = servlets.get(sn)
-            if target is not None and target.url_patterns:
-                pats += [p for p in target.url_patterns if p not in pats]
+            if target is not None and sn in dispatcher_names and "/" in target.url_patterns:
+                names[boot_name] = None
+                widened = widened or len(dispatcher_names) > 1
+            elif target is not None and target.url_patterns:
+                pats.update(dict.fromkeys(target.url_patterns))
             else:
                 lost = True
+        if widened:
+            wider.append(decl.name)
         if not pats and not names:
             dropped.append(decl.name)
             continue
         if lost:
             partial.append(decl.name)
+        if not decl.url_patterns and pats:
+            moved.add(id(b))
         b["patterns"] = [java_string(p) for p in pats]
         b["servlet_names"] = [java_string(n) for n in names]
         keep.append(b)
+    if moved:
+        # 자기 url-pattern이 있는 필터, 옮긴 필터, 이름 매핑만 남은 필터 순서다. 같은 묶음 안에서는 web.xml 순서다
+        def group(b: dict) -> int:
+            decl = filters.get(b["name_lit"])
+            if id(b) in moved:
+                return 1
+            return 0 if decl is None or decl.url_patterns or not decl.servlet_names else 2
+        keep = sorted(keep, key=lambda b: (group(b), b["order"]))
+        for n, b in enumerate(keep, 1):
+            b["order"] = n
     reg.filters = keep
     if dropped or partial:
         items.append(_item("WEB_FOLLOWUP", src, "filter-on-replaced-servlet", dropped + partial))
+    if wider:
+        items.append(_item("WEB_FOLLOWUP", src, "filter-scope-wider", wider))
+
+
+def _raw_filter_mappings(root: Any) -> dict[str, list[tuple[str, ...]]]:
+    """web.xml 바이트에서 필터마다 ``<filter-mapping>``의 dispatcher 종류를 매핑 하나씩 모아 반환한다.
+    ``<dispatcher>``가 없는 매핑은 ``REQUEST``로 센다."""
+    out: dict[str, list[tuple[str, ...]]] = {}
+    for el in root:
+        if _local(el) != "filter-mapping":
+            continue
+        name = _text(el, "filter-name")
+        if not name:
+            continue
+        types = [("".join(c.itertext()).strip().upper()) for c in el if _local(c) == "dispatcher"]
+        types = [t for t in types if t in _DISPATCHER_TYPES]
+        out.setdefault(name, []).append(tuple(sorted(set(types or ["REQUEST"]), key=_DISPATCHER_TYPES.index)))
+    return out
+
+
+def _filter_dispatcher_types(root: Any, model: WebXmlModel, reg, items: list[Item], src: str) -> None:
+    """매핑마다 dispatcher 종류가 다른 필터는 모든 매핑의 종류를 합쳐 등록한다. 예전보다 적은 요청에서 돌지 않는다.
+    모든 매핑이 같은 종류인 필터는 건드리지 않는다."""
+    if root is None:
+        return
+    raw = _raw_filter_mappings(root)
+    by_lit = {java_string(f.name): f for f in model.filters}
+    mixed = []
+    for b in reg.filters:
+        decl = by_lit.get(b["name_lit"])
+        sets = raw.get(decl.name, []) if decl is not None else []
+        if len(set(sets)) <= 1:
+            continue
+        union = sorted({t for st in sets for t in st}, key=_DISPATCHER_TYPES.index)
+        b["dispatchers"] = [f"jakarta.servlet.DispatcherType.{t}" for t in union]
+        mixed.append(decl.name)
+    if mixed:
+        items.append(_item("WEB_FOLLOWUP", src, "filter-dispatcher-types", mixed))
+
+
+def welcome_names(model: WebXmlModel, rules) -> list[str]:
+    """컨테이너가 환영 파일로 찾던 이름을 반환한다. web.xml에 목록이 있으면 그 목록, 없으면 ``web.welcome_defaults``다.
+    파이프라인이 웹앱 폴더에서 이 이름의 파일을 찾아 ``plan_web(welcome=...)``에 넘긴다."""
+    if model.welcome_files:
+        return [w.strip().lstrip("/") for w in model.welcome_files if w.strip()]
+    return [str(w) for w in (rules.strs("web.welcome_defaults") or DEFAULT_WELCOME)]
+
+
+def _welcome_items(model: WebXmlModel, rules, welcome: list[str] | None, truncated: bool, items: list[Item],
+                   src: str) -> bool:
+    """Spring Boot가 내주지 않는 환영 파일을 확인 항목으로 남긴다. ``welcome``이 없으면 False를 반환한다."""
+    if welcome is None:
+        return False
+    found = sorted({w.strip().lstrip("/") for w in welcome if w and w.strip()})
+    lost = [w for w in found if w != "index.html" and not _under_hidden(w)]
+    shown = [w for w in lost if safe_name(w)][:MAX_ITEM_NAMES]
+    if lost:
+        items.append(_item("WEB_FOLLOWUP", src, "welcome-file-not-served", shown))
+    if truncated or len([w for w in lost if safe_name(w)]) > MAX_ITEM_NAMES:
+        items.append(_item("WEB_FOLLOWUP", src, "welcome-files-not-listed"))
+    # 목록에 있는데 파일이 없는 이름은 서블릿 주소일 수 있다. Spring Boot는 그 주소를 환영 페이지로 쓰지 않는다
+    names = {posixpath.basename(w) for w in found} | set(found)
+    declared = [w.strip().lstrip("/") for w in model.welcome_files if w.strip()]
+    missing = [w for w in declared if w not in names and w != "index.html"]
+    if missing:
+        items.append(_item("WEB_FOLLOWUP", src, "welcome-file", missing))
+    return True
+
+
+def _under_hidden(path: str) -> bool:
+    top = path.split("/", 1)[0].upper()
+    return top in ("WEB-INF", "META-INF")
 
 
 def _withhold_secrets(model: WebXmlModel, reg, prefix: str, items: list[Item], src: str) -> None:
@@ -708,51 +818,74 @@ def _named_part(code: str, names: list[str]) -> str:
     return f"{code}: {', '.join(shown)}" if shown else ""
 
 
-_IMPORT = re.compile(rb"^[ \t]*import[ \t]+([\w.]+)[ \t]*;", re.MULTILINE)
+_IMPORT = re.compile(rb"^[ \t]*import[ \t]+([\w.]+(?:\.\*)?)[ \t]*;", re.MULTILINE)
 _PACKAGE = re.compile(rb"^[ \t]*package[ \t]+([\w.]+)[ \t]*;", re.MULTILINE)
 SERVLET_CONFIG_AWARE = "org.springframework.web.context.ServletConfigAware"
 MAX_SUPER_DEPTH = 8
+MAX_TYPE_VISITS = 64
 
 
 def servlet_config_aware_from(source: Callable[[str], bytes | None]) -> Callable[[str], bool]:
     """클래스가 ``ServletConfigAware``를 구현하는지 알려 주는 함수를 반환한다. 프로젝트 소스로 판단한다.
-    직접 구현하거나 소스가 보이는 상위 클래스가 구현하면 True다. 소스를 모르는 클래스는 False다."""
+    직접 구현하거나, 소스가 보이는 상위 클래스나 인터페이스가 구현하면 True다. 소스를 모르는 클래스는 False다.
+    ``org.springframework.web.context.*`` 같은 와일드카드 import도 따라간다.
+
+    Depth at most ``MAX_SUPER_DEPTH`` and at most ``MAX_TYPE_VISITS`` sources read per question."""
     cache: dict[str, bool] = {}
 
-    def resolve(name: str, pkg: str, imports: list[str]) -> str:
-        if "." in name:
+    def resolve(name: str, pkg: str, imports: list[str], wildcards: list[str]) -> str:
+        name = name.strip().split("<", 1)[0].strip()
+        if not name or "." in name:
             return name
         for imp in imports:
             if imp.rsplit(".", 1)[-1] == name:
                 return imp
-        return f"{pkg}.{name}" if pkg else name
+        for w in wildcards:
+            if f"{w}.{name}" == SERVLET_CONFIG_AWARE:
+                return SERVLET_CONFIG_AWARE
+        local = f"{pkg}.{name}" if pkg else name
+        if source(local):
+            return local
+        for w in wildcards:
+            if source(f"{w}.{name}"):
+                return f"{w}.{name}"
+        return local
 
-    def aware(fqcn: str, depth: int = 0) -> bool:
+    def aware(fqcn: str, depth: int, visits: list[int]) -> bool:
+        if fqcn == SERVLET_CONFIG_AWARE:
+            return True
         if fqcn in cache:
             return cache[fqcn]
         cache[fqcn] = False
-        data = source(fqcn) if depth <= MAX_SUPER_DEPTH else None
+        visits[0] += 1
+        data = source(fqcn) if depth <= MAX_SUPER_DEPTH and visits[0] <= MAX_TYPE_VISITS else None
         if not data:
             return False
         simple = fqcn.rsplit(".", 1)[-1].split("$")[-1]
         pm = _PACKAGE.search(data)
         pkg = pm.group(1).decode("ascii", "replace") if pm else ""
-        imports = [m.group(1).decode("ascii", "replace") for m in _IMPORT.finditer(data)]
+        imports, wildcards = [], []
+        for m in _IMPORT.finditer(data):
+            imp = m.group(1).decode("ascii", "replace")
+            (wildcards if imp.endswith(".*") else imports).append(imp.removesuffix(".*"))
         # 선언 한 곳만 찾는다. 같은 단어가 많은 파일에서도 한 번만 검사한다
-        decl = re.search(rb"\b(?:class|interface)\s+" + re.escape(simple.encode()) + rb"\b", data)
-        if decl is not None:
-            tail = data[decl.end():decl.end() + 4000]
-            head = tail.split(b"{", 1)[0].split(b";", 1)[0].decode("ascii", "replace")
-            sup = re.search(r"\bextends\s+([\w.$]+)", head)
-            impl = re.search(r"\bimplements\s+([\w.$\s,<>?]+)", head)
-            names = [x.strip().split("<", 1)[0] for x in impl.group(1).split(",")] if impl else []
-            if any(resolve(n, pkg, imports) == SERVLET_CONFIG_AWARE for n in names if n):
+        decl = re.search(rb"\b(class|interface)\s+" + re.escape(simple.encode()) + rb"\b", data)
+        if decl is None:
+            return False
+        tail = data[decl.end():decl.end() + 4000]
+        head = tail.split(b"{", 1)[0].split(b";", 1)[0].decode("ascii", "replace")
+        ext = re.search(r"\bextends\s+([\w.$\s,<>?]+?)(?:\bimplements\b|$)", head)
+        impl = re.search(r"\bimplements\s+([\w.$\s,<>?]+)", head)
+        supers = [x for x in (ext.group(1).split(",") if ext else [])]
+        supers += [x for x in (impl.group(1).split(",") if impl else [])]
+        for n in supers:
+            target = resolve(n, pkg, imports, wildcards)
+            if target and aware(target, depth + 1, visits):
                 cache[fqcn] = True
-            elif sup:
-                cache[fqcn] = aware(resolve(sup.group(1), pkg, imports), depth + 1)
+                break
         return cache[fqcn]
 
-    return aware
+    return lambda fqcn: aware(fqcn, 0, [0])
 
 
 def _merge_facts(merge: MergeFacts | None, ordered: list[DispatcherFile], rules,
@@ -791,7 +924,8 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
              lookup: Callable[[str], ClassInfo | None], taken_ids: set[str],
              resources_dir: str = "src/main/resources", facts: RegistrationFacts | None = None,
              data: bytes | None = None, merge: MergeFacts | None = None,
-             source: Callable[[str], bytes | None] | None = None) -> WebPlan:
+             source: Callable[[str], bytes | None] | None = None, welcome: list[str] | None = None,
+             welcome_truncated: bool = False) -> WebPlan:
     """web.xml 하나와 읽어 둔 dispatcher 파일로 웹 모듈의 편집 계획을 만든다.
     - 알아본 dispatcher 모양은 프레임워크 속성으로 옮긴다. 프로젝트에 없는 모양은 끈다
     - 그 밖의 dispatcher 빈은 ``resources_dir``로 옮겨 가져오게 한다. 빈 id가 겹치면 옮기지 않는다
@@ -800,20 +934,25 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
     ``taken_ids``는 가져오는 루트 컨텍스트 파일들이 정의한 빈 id다. 잘못된 입력에도 예외를 던지지 않는다.
 
     `lookup(fqcn)` finds a project class (as in a restructure). `facts` decides the skip rows' `requires:`.
-    `merge` (FIX3.md, the border contract) is copied with `mvc_view` and `servlet_config_aware` filled and handed to
+    `merge` (docs/FW-UPGRADE.md section 5.1, `MergeFacts`) is copied with `mvc_view` and `servlet_config_aware` filled and handed to
     `dispatcher.carried_notes`. `servlet_config_aware` comes from `source(fqcn) -> bytes | None` (the project
-    source of a class); without `source` it stays as given (None = unknown, the hazard is not reported)."""
+    source of a class); without `source` it stays as given (None = unknown, the hazard is not reported).
+    `welcome` are the webapp-relative paths of the files the pipeline found whose path is, or ends with `/` +, a
+    name of `welcome_names(model, rules)` (bounded walk, `WEB-INF` / `META-INF` left out); `welcome_truncated` =
+    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`)."""
     token = _WALL.set(_wall_from(rules))
     try:
         return _plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=taken_ids, resources_dir=resources_dir,
-                         facts=facts, data=data, merge=merge, source=source)
+                         facts=facts, data=data, merge=merge, source=source, welcome=welcome,
+                         welcome_truncated=welcome_truncated)
     finally:
         _WALL.reset(token)
 
 
 def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, lookup, taken_ids: set[str],
               resources_dir: str, facts: RegistrationFacts | None, data: bytes | None,
-              merge: MergeFacts | None, source: Callable[[str], bytes | None] | None) -> WebPlan:
+              merge: MergeFacts | None, source: Callable[[str], bytes | None] | None,
+              welcome: list[str] | None = None, welcome_truncated: bool = False) -> WebPlan:
     plan = WebPlan()
     props = _Props()
     src = model.path
@@ -948,9 +1087,12 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
         else:
             plan.items.append(_item("WEB_FOLLOWUP", src, "session-no-expiry"))
     _dispatcher_settings(model, rules, recognised, facts, props, plan.items, src)
-    scanned = _raw_pass(data, rules, props, plan.items, src)
-    _registration_items(model, reg, table, facts, plan.items, src, scanned)
-    _servlet_name_mappings(model, reg, plan.items, src)
+    raw = _raw_pass(data, rules, props, plan.items, src)
+    scanned = raw is not None
+    welcome_known = _welcome_items(model, rules, welcome, welcome_truncated, plan.items, src)
+    _registration_items(model, reg, table, facts, plan.items, src, scanned, welcome_known)
+    _filter_dispatcher_types(raw, model, reg, plan.items, src)
+    _servlet_name_mappings(model, reg, rules, plan.items, src)
     _withhold_secrets(model, reg, rules.text("web.init_param_key_prefix", "web.init."), plan.items, src)
 
     plan.registrations = reg if reg.has_beans else None

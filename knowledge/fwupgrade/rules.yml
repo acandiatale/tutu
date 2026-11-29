@@ -131,7 +131,8 @@ dispatcher:
     enabled_key: "{fw}.web.restful.enabled"
   # 옮겨서 불러오는 dispatcher 파일의 핸들러 매핑 빈에 order가 없으면 넣는 값.
   # Spring Boot는 정적 리소스 매핑(/**)을 먼저 두므로, order가 없는 매핑은 그 뒤로 밀려 주소가 404가 된다
-  carried_mapping_classes: [SimpleUrlHandlerMapping, BeanNameUrlHandlerMapping]
+  # BeanNameUrlHandlerMapping은 넣지 않는다. Spring Boot가 같은 매핑을 직접 두므로 order를 넣지도, 항목에 적지도 않는다
+  carried_mapping_classes: [SimpleUrlHandlerMapping]
   carried_mapping_order: 10
   # 옮기는 파일에서 속성도 자식도 없이 쓰인 mvc 네임스페이스 요소는 지운다. Spring Boot가 같은 일을 한다.
   # 그 밖의 mvc 요소는 남기고 확인 항목에 적는다

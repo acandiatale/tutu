@@ -552,6 +552,7 @@ class Orchestrator:
         self._upgrade_pending = None
         self._upgrade_not_planned = ""
         self._recipes_missing = ""                  # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
+        self._recipes_applied: list[str] = []       # 성공한 OpenRewrite 실행이 적용한 레시피 id. 건너뜀 문장이 쓴다
         t0 = self.clock()
         report = RunReport(run_id=self.ws.run_id, project_name=self.ws.root.name, case_type=CaseType.UNKNOWN,
                            started_at=utcnow())
@@ -1053,7 +1054,7 @@ class Orchestrator:
         Converted: commit `convert: generated Spring Boot project` (the second commit), flag `framework-converted`,
         journal `framework_converted`, `report.conversion`, `convert/queue.json` (excerpts scrubbed) +
         `convert/summary.json`, `ws.change_base_commit` = that commit (codediff / changes.patch base).
-        ROUND2.md section E, its amendment and the review follow-up."""
+        Contract: docs/INTERFACES.md "v2.1z-cm"."""
         if self._flow != FLOW_FULL or self._framework_mode != FRAMEWORK_MODE_CONVERT:
             return True
         from sbmig.loop import convert as cv
@@ -1436,7 +1437,7 @@ class Orchestrator:
         쓸 수 없는 설정이면 실행을 중단하고 False를 반환한다.
 
         Only flow `full` with mode `upgrade` (other runs: True at once), placed after `_intake_layout` (a tree
-        without a root pom gets its aggregator first). Order (FIX1.md section A.1):
+        without a root pom gets its aggregator first). Order (docs/FW-UPGRADE.md section 11):
         1. `upgrade.available()` (enabled and `upgrade.min_version`) and a framework name, else refuse;
         2. the rules (`load_rules(name, overlay)`; the overlay adds `upgrade.family_prefixes`), else refuse;
         3. `pipeline.upgradable_summary`: not a framework project -> True (a tree still without a root pom says so
@@ -1543,7 +1544,7 @@ class Orchestrator:
         """``transform.framework_upgrade`` 단계를 실행한다. 레시피가 남긴 트리에 업그레이드를 적용하고 커밋한다.
         실패하면 레시피가 남긴 상태로 되돌리고 실행을 중단한다.
 
-        FIX1.md section A.4: `pipeline.upgrade_project` on the tree the recipes left, `check_result`,
+        docs/FW-UPGRADE.md section 11: `pipeline.upgrade_project` on the tree the recipes left, `check_result`,
         `_upgrade_apply_and_commit` (copies aside, commit `upgrade: framework on Spring Boot`), then
         `_upgrade_done` (report, flag, journal `framework_upgraded`, files) and `_upgrade_refresh` (what later
         stages read as the project's own). A failure stops the run (`_RunAborted` after `_upgrade_failed`)."""
@@ -1630,7 +1631,7 @@ class Orchestrator:
         """업그레이드 커밋 뒤에 이후 단계가 "프로젝트 자신의 것"으로 읽는 정보를 업그레이드한 트리에서 다시 정한다.
         수정 루프에 업그레이드 기록을 주고, 버전 결정기를 업그레이드한 트리의 effective pom으로 다시 만든다. 예외를 던지지 않는다.
 
-        Readers (FIX1.md A.4): `BuildFixLoop.upgrade` (scope facts, the fixer's target text) = `report.upgrade`;
+        Readers (docs/FW-UPGRADE.md section 11): `BuildFixLoop.upgrade` (scope facts, the fixer's target text) = `report.upgrade`;
         `BuildFixLoop._version_resolver`: the as-is capture (`depmgmt.json`, taken at intake from the uploaded tree)
         stays `asis`, the capture of the upgraded tree (`depmgmt-after-restructure.json`, `_effective_pom_after`)
         becomes `after` (None when it cannot be taken: then the as-is build's versions only). The framework guard
@@ -1658,10 +1659,10 @@ class Orchestrator:
 
         `sbmig.loop.upgrade.EditApplier` copies to `<run dir>/upgrade/asis/`, writes `<run dir>/upgrade/apply.json`
         and then the edits; the commit stages the tree as usual plus the files the upgrade created, force-added
-        even when ignore rules hide them (rule 10). Before anything is written the step stops when an existing
+        even when ignore rules hide them (docs/FW-UPGRADE.md section 11). Before anything is written the step stops when an existing
         file it would change, move or remove is untracked at the commit before the step and hidden by the ignore
         rules (`upgrade.hidden_existing`). From the first copy aside to the commit or the completed roll back a
-        SIGTERM in the main thread is an interrupt (`upgrade.sigterm_as_interrupt`, rule 13). On a failure after
+        SIGTERM in the main thread is an interrupt (`upgrade.sigterm_as_interrupt`). On a failure after
         the writes (the commit) the applier rolls back and the index is reset to the commit before the step (the
         recipes' commits stay). The aside folder and the marker are removed after the commit (they
         hold copies of the project's own files) and after a complete roll back."""
@@ -1714,7 +1715,7 @@ class Orchestrator:
         """업그레이드가 새로 만든 파일을 무시 규칙과 상관없이 index에 넣는다. 그래야 나중의 되돌리기가 지우지 않는다.
 
         Only files the applier created (no copy aside: their content is the upgrade's own) are force-added; a
-        file that existed is staged by the commit's ordinary `add -A` and never forced (FW-UPGRADE rule 10)."""
+        file that existed is staged by the commit's ordinary `add -A` and never forced (docs/FW-UPGRADE.md section 11)."""
         present = [p for p in created if (self.ws.root / p).is_file()]
         for i in range(0, len(present), 200):
             chunk = present[i:i + 200]
@@ -1789,27 +1790,37 @@ class Orchestrator:
         self.ws.journal({"event": "framework_upgrade_skipped", "reason": reason, "framework": fw_name,
                          "detail": scrub_text(detail, self.cfg)[:300]})
         log.info("프레임워크 업그레이드 - 올리지 않고 프로젝트를 그대로 둠 (%s)", reason)
-        self._upgrade_back_to_reduced(report)
-        line = up.skipped_line(reason)
+        self._upgrade_back_to_reduced(report, reason)
+        line = up.skipped_line(reason, getattr(self, "_recipes_applied", []))
         if line and line not in report.manual_followups:
             report.manual_followups.append(line)
         return True
 
-    def _upgrade_back_to_reduced(self, report: RunReport) -> None:
+    def _upgrade_back_to_reduced(self, report: RunReport, why: str = "") -> None:
         """업그레이드를 적용하지 않은 실행의 프로필을 reduced 방식으로 되돌린다. 예외를 던지지 않는다.
-        ``way``를 비우고 수정 루프는 ``framework.fix_loop``를 따른다. 인수인계의 프레임워크 줄도 reduced 문장으로 바꾼다.
+        ``way``를 비우고 수정 루프는 ``framework.fix_loop``를 따른다. 프로필의 이유, 계획의 범위 노트, 인수인계의
+        프레임워크 줄도 이번 실행이 실제로 한 일로 바꾼다.
 
-        Rule (FIX3 point 6): a run whose upgrade was not applied behaves in every respect as the way `reduced`.
-        `_mark_upgraded` set `way="upgrade"` and `fix_loop=upgrade.fix_loop` at analyze; the step that skipped
-        undoes both (scope stays `jdk-jakarta`, the evidence stays). `profile.json` is saved again."""
+        docs/FW-UPGRADE.md section 11: everything AFTER the skip is the way `reduced` (fix loop setting and scope,
+        KB, guard, remediation); what the recipes already did is not rewritten. `_mark_upgraded` set
+        `way="upgrade"`, `fix_loop=upgrade.fix_loop` and `reason=upgrade_reason(...)`; the planner's scope note
+        said "(upgrade.fix_loop)". The swapped hand-over line names the recipes that ran (none = no conversion)
+        and never says "JDK 21 and Jakarta only". `profile.json` and `plan.json` are saved again."""
         prof = self.profile
         use = getattr(prof, "framework", None) if prof is not None else None
         if use is None or getattr(use, "way", "") != "upgrade":
             return
         try:
             from sbmig.analyze import framework as fw
-            back = use.model_copy(update={"way": "", "fix_loop": bool(getattr(self.cfg.framework, "fix_loop", False))})
-            old_line, new_line = fw.framework_followup(use), fw.framework_followup(back)
+            from sbmig.loop import upgrade as up
+            from sbmig.plan.planner import FRAMEWORK_UPGRADE, is_upgrade_scope_note, skipped_scope_note
+            names = up.recipe_names(getattr(self, "_recipes_applied", []))
+            back = use.model_copy(update={
+                "way": "", "fix_loop": bool(getattr(self.cfg.framework, "fix_loop", False)),
+                "reason": f"framework upgrade not applied ({why or 'skipped'}) at the step {FRAMEWORK_UPGRADE} → "
+                          "scope jdk-jakarta, the way 'reduced' from then on"})
+            old_line = fw.framework_followup(use)
+            new_line = self._skipped_framework_line(fw, use, names)
             prof.framework = back
             if old_line and old_line in report.manual_followups:
                 i = report.manual_followups.index(old_line)
@@ -1817,10 +1828,30 @@ class Orchestrator:
                     report.manual_followups[i] = new_line
                 else:
                     del report.manual_followups[i]
-            self.ws.journal({"event": "framework_way", "way": "reduced", "fix_loop": bool(back.fix_loop)})
+            plan = self.plan
+            if plan is not None:
+                for k, n in enumerate(plan.notes):
+                    if is_upgrade_scope_note(n):
+                        plan.notes[k] = skipped_scope_note(prof, names, why or "skipped")   # 같은 목록을 루프도 본다
+                try:
+                    self.ws.save_model("plan.json", plan)
+                except Exception as e:  # noqa: BLE001 - 계획 파일을 다시 쓰지 못해도 실행은 계속한다
+                    log.warning("plan.json not re-saved after the reset: %s", type(e).__name__)
+            self.ws.journal({"event": "framework_way", "way": "reduced", "fix_loop": bool(back.fix_loop),
+                             "recipes": names})
             self.ws.save_model("profile.json", prof)
         except Exception as e:  # noqa: BLE001 - 프로필을 되돌리지 못해도 실행은 계속한다
             log.warning("framework upgrade: the profile was not set back to the way 'reduced': %s", type(e).__name__)
+
+    @staticmethod
+    def _skipped_framework_line(fw: Any, use: Any, names: list[str]) -> str:
+        """업그레이드를 건너뛴 실행의 프레임워크 인수인계 줄을 만든다. 적용한 레시피를 쓰고, 없으면 변환하지 않았다고 쓴다."""
+        head = fw.upgrade_outcome_line(use, False, built=False, reason=True)
+        if not head:
+            return ""
+        if names:
+            return f"{head} 이번 실행에서 적용한 레시피: {', '.join(names)}."
+        return f"{head} 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다."
 
     def _upgrade_done(self, report: RunReport, result: Any, fw_name: str, sha: str, rules: Any) -> bool:
         """업그레이드한 결과를 기록한다. 플래그, 저널, ``report.upgrade``, upgrade/summary.json과 items.json을 남긴다.
@@ -1857,7 +1888,7 @@ class Orchestrator:
         ``way``는 ``upgrade``, 수정 루프는 ``upgrade.fix_loop``, 범위는 언제나 jdk-jakarta다(재구성하지 않는다).
         분석이 프레임워크 근거를 찾지 못했으면 접수에서 찾은 core 아티팩트를 근거로 넣는다. 예정이 없으면 그대로 반환한다.
 
-        FIX1.md A.2: forced whatever `framework.scope` says and whether or not the analyzer found evidence of its
+        docs/FW-UPGRADE.md section 11: forced whatever `framework.scope` says and whether or not the analyzer found evidence of its
         own. `reason` carries the planned versions for the planner's scope note (`sbmig.plan.planner.upgrade_reason`);
         the evidence stays the analysis of the uploaded tree."""
         p = getattr(self, "_upgrade_pending", None)
@@ -2964,6 +2995,8 @@ class Orchestrator:
         if not res.ok and not self._dry_run and not http_blocked and not self.reduced_scope:
             res = self._align_asis_parent_and_retry(pr, step, res, pre, clean_before)
         pr.rewrite_results.append(res)
+        if res.ok and not self._dry_run:
+            self._recipes_applied += [r for r in (res.recipes or []) if r not in self._recipes_applied]
         sha = None
         if not self._dry_run and self.ws.is_dirty():
             sha = self.ws.commit(f"rewrite: {step.id}")

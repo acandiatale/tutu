@@ -729,6 +729,30 @@ def _scope_note(profile: ProjectProfile, cfg: Optional[Config] = None) -> str:
             "the fix loop; no restructure, no structure review, the parent poms and the framework version are kept")
 
 
+SKIPPED_SCOPE_HEAD = "scope: jdk-jakarta — framework project ("
+
+
+def skipped_scope_note(profile: ProjectProfile, recipes: list[str], why: str) -> str:
+    """업그레이드 단계가 건너뛴 실행의 범위 노트를 만든다. 이번 실행이 실제로 적용한 레시피와 reduced 방식을 쓴다.
+
+    docs/FW-UPGRADE.md section 11: replaces `_scope_note`'s planned-upgrade note at the step skip (the orchestrator's
+    `_upgrade_back_to_reduced`). `recipes` are the short names the rewrite applied (none = nothing converted);
+    the fix loop is the one of the way `reduced` (`framework.fix_loop`)."""
+    from sbmig.analyze.framework import summary_text
+    fw = summary_text(profile.framework) if profile.framework is not None else "-"
+    ran = f"the recipes applied were {', '.join(recipes)}" if recipes else "no recipes ran, nothing was converted"
+    loop = "with" if bool(getattr(profile.framework, "fix_loop", False)) else "without"
+    return (f"{SKIPPED_SCOPE_HEAD}{fw}): framework upgrade not applied ({why}); {ran}; then the verify build {loop} "
+            "the fix loop (framework.fix_loop); no restructure, no structure review, the parent poms and the "
+            "framework version are kept")
+
+
+def is_upgrade_scope_note(note: str) -> bool:
+    """계획 노트가 업그레이드 예정 실행의 범위 노트(``_scope_note``)이면 True를 반환한다."""
+    t = str(note or "")
+    return t.startswith(SKIPPED_SCOPE_HEAD) and "framework upgrade planned to" in t and "(upgrade.fix_loop)" in t
+
+
 # 축소 계획에서 `framework.recipe_sets`의 세트 이름이 들어갈 묶음. 전체 계획과 같은 묶음을 쓴다
 _REDUCED_SET_BUCKET: dict[str, str] = {
     "jdk21": "jdk21", "jakarta": "jakarta", "servlet_jakarta_10": "jakarta", "spring_framework_7": "framework",

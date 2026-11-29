@@ -1,7 +1,7 @@
 """생성할 Spring Boot 프로젝트의 뼈대를 만드는 모듈.
 루트 pom, 네 모듈의 pom, 애플리케이션 클래스, Web MVC 설정 클래스, application.yml을 만든다.
 
-Contract: out/scratch/fwconvert/ROUND2.md section P and docs/FW-CONVERT.md section 3.1 / 3.7.
+Contract: docs/FW-CONVERT.md section 3.1 / 3.7 and docs/INTERFACES.md "v2.1z-cm".
 
 Artifact names were checked against the real ``spring-boot-dependencies`` 4.1.0 pom (and the jars it names) in
 ``~/.m2``: the web starter is ``spring-boot-starter-webmvc`` (``spring-boot-starter-web`` still exists and is marked

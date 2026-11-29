@@ -1,4 +1,4 @@
-"""The plan of a framework run whose framework was upgraded at intake (out/scratch/fwupgrade/WAVE2.md design point 3).
+"""The plan of a framework run whose framework was upgraded at intake (docs/FW-UPGRADE.md section 11).
 
 The scope stays jdk-jakarta (`decide_scope` is not changed): transform.rewrite, transform.jsp_jakarta, verify.build;
 no restructure, no company parents, no structure review. Two differences when the profile carries

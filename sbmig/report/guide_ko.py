@@ -77,7 +77,10 @@ from .markdown import (
     upgrade_end,
     upgrade_item_parts,
     MORE_KEY,
+    NEAR_TEMPLATE,
+    made_applications,
     module_made_application,
+    whole_project_made,
     upgrade_kind,
     version_kept,
     version_unknown,
@@ -724,9 +727,9 @@ UPGRADE_GROUPS_KO = (
      "읽는 파일이 실행 환경에 있는지 확인해 주세요."),
     ("DISPATCHER_CARRIED", "옮겨서 불러오는 dispatcher 설정",
      "Spring Boot 설정으로 바꿀 수 없는 Bean(인터셉터, 다른 컨트롤러 등)이 있어 dispatcher 설정 파일을 "
-     "`src/main/resources`로 옮겨 불러옵니다. 이 dispatcher는 예전에는 자기 컨텍스트를 따로 썼지만 이제 애플리케이션과 한 "
-     "컨텍스트를 쓰므로, 항목에 적은 내용 말고도 동작이 달라질 수 있습니다. 애플리케이션을 시작해 이 dispatcher가 받던 "
-     "주소를 하나씩 열어 확인해 주세요."),
+     "`src/main/resources`로 옮겨 불러옵니다. 예전에는 이 dispatcher의 Bean을 따로 관리했지만, 이제 애플리케이션의 다른 "
+     "Bean과 한곳에서 관리합니다. 그래서 항목에 적은 내용 말고도 동작이 달라질 수 있으니, 애플리케이션을 시작해 이 "
+     "dispatcher가 받던 주소를 하나씩 열어 확인해 주세요."),
     ("DISPATCHER_NOT_CARRIED", "불러오지 않은 dispatcher 설정",
      "이 dispatcher 설정 파일은 불러오지 않았으니, 항목마다 적은 이유를 보고 필요하면 겹치는 Bean을 정리한 뒤 "
      "애플리케이션 클래스에서 불러오도록 해 주세요."),
@@ -757,6 +760,18 @@ UPGRADE_GROUPS_KO = (
 # 확인 항목의 사유 코드(sbmig/fwupgrade의 *_REASONS)를 사람이 읽는 말로 바꾼다. 영어는 markdown.UPGRADE_REASONS_EN이다
 UPGRADE_REASONS_KO: dict[str, str] = {
     MORE_KEY: "외 {n}개",
+    NEAR_TEMPLATE: "Spring Boot 설정으로 바꾸지 못한 이유: {why}({names}). 설정 파일을 그대로 옮겨 불러옵니다.",
+    "near:several-mappings": "주소 매핑 Bean이 여럿",
+    "near:mapping-property": "주소 매핑 Bean에 옮길 수 없는 속성이 있음",
+    "near:controller-property": "컨트롤러 Bean에 옮길 수 없는 속성이 있음",
+    "near:pattern-value": "설정에 쓸 수 없는 주소 패턴이 있음",
+    "near:no-view-resolver": "뷰 설정(ViewResolver)이 없음",
+    "near:several-view-resolvers": "뷰 설정(ViewResolver)이 여럿",
+    "near:view-property": "뷰 설정에 옮길 수 없는 속성이 있음",
+    "near:view-class": "옮길 수 없는 종류의 뷰 설정",
+    "near:view-value": "설정에 쓸 수 없는 뷰 경로가 있음",
+    "near:no-json-view": "JSON 뷰 Bean이 없음",
+    "near:referenced-elsewhere": "다른 Bean이 이 Bean을 참조하고 있음",
     "name:component-scan": "컴포넌트 스캔",
     "name:address-named-beans": "이름이 주소인 Bean",
     UNREADABLE_PART: "내용은 파일에서 확인해 주세요",
@@ -770,8 +785,20 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "dispatcher-config-class": "dispatcher의 설정 클래스(contextClass)",
     "dispatcher-multipart": "dispatcher의 파일 업로드 설정(multipart-config)",
     "dispatcher-prefix": "경로 접두어가 붙은 dispatcher 주소(spring.mvc.servlet.path로 옮길 값)",
-    "dispatcher-extension": "프레임워크가 직접 처리하지 않는 확장자의 dispatcher입니다. 설정 파일을 옮겨 그대로 불러오니 그 "
-                            "확장자로 오는 요청이 예전처럼 처리되는지 확인해 주세요",
+    "dispatcher-extension": "이 dispatcher는 프레임워크가 받는 모양이 아니어서 설정 파일을 그대로 옮겨 불러옵니다. 이 "
+                            "dispatcher의 확장자로 오는 요청이 예전처럼 처리되는지 확인해 주세요",
+    "filter-scope-wider": "`/`의 dispatcher에 서블릿 이름으로 걸려 있던 필터를 Spring Boot의 dispatcher에 걸었습니다. 그 "
+                          "dispatcher는 이제 다른 dispatcher의 주소도 받으므로 이 필터가 더 많은 요청에서 실행됩니다. 그 "
+                          "요청에서도 필터가 맞게 동작하는지 확인해 주세요",
+    "filter-dispatcher-types": "이 필터는 매핑마다 dispatcher 종류(REQUEST, FORWARD 등)가 달라서 모든 종류를 합쳐 하나로 "
+                               "등록했습니다. 예전보다 더 많은 요청에서 실행될 수 있으니 확인해 주세요",
+    "welcome-file-not-served": "컨테이너가 폴더 주소에서 열어 주던 시작 페이지 파일이지만 Spring Boot는 열어 주지 않습니다. "
+                               "이제 `/`나 그 폴더 주소에서 이 파일이 열리지 않으니, 필요하면 redirect나 컨트롤러를 추가해 "
+                               "주세요",
+    "welcome-files-not-listed": "Spring Boot가 열어 주지 않는 시작 페이지 파일이 더 있지만 모두 적지 못했습니다. 웹앱 폴더에서 "
+                                "index.html이 아닌 시작 페이지 파일을 찾아 확인해 주세요",
+    "root-scan-controllers": "루트 컨텍스트의 컴포넌트 스캔이 어노테이션 컨트롤러를 찾습니다. 예전 dispatcher는 이 컨트롤러를 "
+                             "받지 않았지만 Spring Boot는 받으니, 예전에 열리지 않던 주소가 열리지 않는지 확인해 주세요",
     "dispatcher-path": "다른 경로에 매핑된 dispatcher 주소",
     "no-key": "대응하는 Spring Boot 설정이 없음",
     "unsafe-value": "설정 파일에 그대로 쓸 수 없는 값",
@@ -845,13 +872,14 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "mvc-removed": "Spring Boot가 같은 일을 하므로 지운 mvc: 설정",
     "order-not-set": "주소 패턴이 이 dispatcher가 받던 주소 밖까지 걸려 있어 순서(order)를 정하지 않았습니다. 이대로는 이 "
                      "매핑의 주소가 응답하지 않으니, 패턴을 dispatcher의 주소로 좁히고 order를 정해 주세요",
-    "view-resolver-conflict": "옮긴 JSP 뷰 설정이 Spring Boot의 뷰 설정과 겹칩니다. Spring Boot 쪽에 적은 접두어와 접미어는 "
-                              "적용되지 않고 이 설정으로 화면을 찾으니, 화면이 예전처럼 열리는지 확인해 주세요",
+    "view-resolver-conflict": "옮긴 JSP 뷰 설정이 Spring Boot의 뷰 설정과 겹칩니다. 프레임워크 화면을 찾으려고 적은 "
+                              "`spring.mvc.view.prefix`와 `spring.mvc.view.suffix`는 적용되지 않고 이 설정으로 화면을 "
+                              "찾으니, 프레임워크 화면이 예전처럼 열리는지 확인해 주세요",
     "placeholder-configurer": "옮긴 `${…}` 값 치환 설정이 이제 애플리케이션 전체의 Bean에 적용됩니다. 다른 설정 파일의 키를 "
                               "찾지 못하면 시작하지 않으니, 애플리케이션을 시작해 확인해 주세요",
     "same-class-in-root": "루트 컨텍스트에도 같은 클래스의 Bean이 있어 타입으로 주입받던 곳이 Bean을 둘 찾게 됩니다. 시작이 "
                           "멈추면 주입받는 쪽에 Bean 이름을 정해 주세요",
-    "addresses-may-open": "예전 dispatcher는 선언한 매핑만 받았지만 Spring Boot는 어노테이션 컨트롤러와 주소 이름의 Bean도 "
+    "addresses-may-open": "예전 dispatcher는 선언한 매핑만 받았지만 Spring Boot는 어노테이션 컨트롤러와 이름이 주소인 Bean도 "
                           "받습니다. 예전에 열리지 않던 주소가 열리지 않는지 확인해 주세요",
     "root-proxying-applies": "루트 컨텍스트의 프록시 설정(AOP, 트랜잭션)이 이제 옮긴 Bean에도 적용됩니다. 그 Bean의 동작을 "
                              "확인해 주세요",
@@ -925,7 +953,8 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "entry-limit": "항목이 너무 많아 보지 않은 나머지 파일",
     "pattern-as-written": "쓰인 그대로 불러오는 classpath 패턴",
     "imported-as-written": "읽지 못해 고치지 않고 그대로 불러오는 컨텍스트 파일",
-    "boot-app-present": "이미 Spring Boot 애플리케이션 클래스가 있는 모듈(web.xml은 그대로 둠)",
+    "boot-app-present": "이 모듈은 이미 Spring Boot 애플리케이션이라 Spring Boot가 `web.xml`을 읽지 않습니다. 애플리케이션이 "
+                        "실행될 때 `web.xml`의 필터, 서블릿, 주소는 없으니 Spring Boot 설정으로 직접 옮겨 주세요",
 }
 # 영어 낱말 네 개 이상이 이어지면 이름이 아니라 문장으로 본다
 _ENGLISH_RUN = re.compile(r"[A-Za-z][A-Za-z'-]*(?:[\s,;:()]+[A-Za-z][A-Za-z'-]*){3}")
@@ -980,8 +1009,10 @@ def _upgrade_paragraph(u: Any, fw: str) -> str:
         raised = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고" if kept else
                   f"{fw}를 Spring Boot를 지원하는 버전으로 올린 뒤")
         what = "`web.xml`과 dispatcher 설정은" if int(counts.get("dispatcher_files") or 0) else "`web.xml`은"
+        made = made_applications(u)
+        who = ("" if whole_project_made(u) else f"웹 모듈({md_span(', '.join(made), 200)})을 ")
         text = (f"프레임워크를 다른 것으로 바꾸지 않고, 자동 변환(OpenRewrite) 다음 단계에서 {raised} 프로젝트 구조는 그대로 "
-                f"둔 채 Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot 설정(`application.properties`, 새로 만든 "
+                f"둔 채 {who}Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot 설정(`application.properties`, 새로 만든 "
                 "애플리케이션 클래스)으로 옮겼습니다.")
         if u.kept_xml:
             text += " 애플리케이션 컨텍스트 XML은 그대로 두고 애플리케이션 클래스에서 불러옵니다."

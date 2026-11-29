@@ -1,4 +1,5 @@
-"""The context and dispatcher decisions of fix round 1, proved by starting the result with the framework stand-in.
+"""The context and dispatcher decisions of docs/FW-UPGRADE.md sections 5.1 and 6, proved by starting the result with
+the framework stand-in.
 
 Each test plans the classic XML with ``plan_context`` / ``read_dispatcher``, writes the result into a small war
 project on the stand-in's Boot line (``tests/fwupgrade/standin.py``), builds it offline and starts the context."""
@@ -198,7 +199,7 @@ def test_a_carried_mapping_answers_only_with_the_order_insert(tools, tmp_path, i
         assert got["status"] == 404
 
 
-# ---- fix round 2: order after <description>, mappings in a profile, bare mvc elements -------------------------
+# ---- order after <description>, mappings in a profile, bare mvc elements (section 5.1) ----------------------------
 
 MVC_BEANS_HEAD = HEAD.replace('xmlns:context=', 'xmlns:mvc="http://www.springframework.org/schema/mvc"\n'
                               '       xmlns:context=').replace(
@@ -224,7 +225,7 @@ def _serve(tools, tmp_path, dispatcher: str, props=None):
 
 
 def test_order_after_a_description_keeps_the_file_valid_and_the_address_answers(tools, tmp_path):
-    # reviewer s3 'desc': the order property before <description> made the XSD reject the bean
+    # an order property before <description> would make the XSD reject the bean
     disp = (HEAD + LEGACY_MAPPING.format(desc="    <description>URL map of the shop</description>\n") + OLD_BEAN
             + "</beans>\n")
     d, out = _serve(tools, tmp_path, disp)
@@ -234,7 +235,7 @@ def test_order_after_a_description_keeps_the_file_valid_and_the_address_answers(
 
 
 def test_mapping_in_a_profile_gets_an_order_and_answers(tools, tmp_path):
-    # reviewer s10: a mapping inside <beans profile="default"> got no order and answered 404
+    # a mapping inside <beans profile="default"> without an order would answer 404
     disp = (HEAD + OLD_BEAN + '  <beans profile="default">\n'
             + LEGACY_MAPPING.format(desc="").replace("  <", "    <") + "  </beans>\n</beans>\n")
     d, out = _serve(tools, tmp_path, disp)
@@ -244,7 +245,7 @@ def test_mapping_in_a_profile_gets_an_order_and_answers(tools, tmp_path):
 
 @pytest.mark.parametrize("element", ["<mvc:annotation-driven/>", "<mvc:default-servlet-handler/>"])
 def test_bare_mvc_element_is_removed_and_the_context_starts(tools, tmp_path, element):
-    # reviewer s13 / s13b: Spring Boot defines the same infrastructure beans and the start stopped
+    # Spring Boot defines the same infrastructure beans; kept, they would stop the start
     disp = MVC_BEANS_HEAD + f"  {element}\n" + LEGACY_MAPPING.format(desc="") + OLD_BEAN + "</beans>\n"
     d, out = _serve(tools, tmp_path, disp, {"spring.main.allow-bean-definition-overriding": "true"})
     assert element.encode() not in d.rest
@@ -252,7 +253,7 @@ def test_bare_mvc_element_is_removed_and_the_context_starts(tools, tmp_path, ele
     assert out.http["/legacy/old.do"]["status"] == 200
 
 
-# ---- interceptor scope (an interceptor of one dispatcher must not run on another dispatcher's addresses) ------
+# ---- interceptor scope (an interceptor of one dispatcher must not run on another dispatcher's addresses) ----------
 
 GATE = ("package com.example.shop.web;\n\n"
         "import jakarta.servlet.http.HttpServletRequest;\nimport jakarta.servlet.http.HttpServletResponse;\n"
@@ -299,7 +300,7 @@ def test_a_carried_interceptor_runs_only_on_its_dispatchers_addresses(tools, tmp
         assert out.http["/stock/find.json"]["body"].startswith("GATE")
 
 
-# ---- fix round 3: an order is set only where the mapping cannot take over other addresses --------------------
+# ---- an order is set only where the mapping cannot take over other addresses (section 5.1) ------------------------
 
 DO_MAPPING = ('  <bean id="doMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
               '{keys}  </bean>\n'
@@ -313,7 +314,7 @@ CATCH_ALL = {
 
 @pytest.mark.parametrize("variant", sorted(CATCH_ALL))
 def test_a_catch_all_mapping_gets_no_order_and_does_not_answer_static_files(tools, tmp_path, variant):
-    # reviewer h_catchall: with order 10 the carried '/**' (or defaultHandler) answered /css/site.css and every
+    # with order 10 the carried '/**' (or defaultHandler) would answer /css/site.css and every
     # unknown address with the project's controller
     disp = HEAD + DO_MAPPING.format(keys=CATCH_ALL[variant]) + "</beans>\n"
     d = read_dispatcher(disp.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES, patterns=["*.do"])
@@ -339,7 +340,7 @@ GREET = ("package com.example.shop.web;\n\n"
 
 
 def test_two_strict_placeholder_configurers_stop_the_start_and_the_item_names_it(tools, tmp_path):
-    # reviewer c_placeholders 'strict': each configurer now also processes the other context's beans
+    # each configurer now also processes the other context's beans
     root_conf = ('  <bean class="org.springframework.context.support.PropertySourcesPlaceholderConfigurer">\n'
                  '    <property name="location" value="classpath:root.properties"/>\n  </bean>\n'
                  '  <bean id="rootThing" class="java.lang.String"><constructor-arg value="${root.name}"/></bean>\n')
@@ -361,3 +362,32 @@ def test_two_strict_placeholder_configurers_stop_the_start_and_the_item_names_it
     out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
                                            "example.web.json.enabled": "false"})
     assert not out.ok and "Could not resolve placeholder" in out.error
+
+
+# ---- an order is never inserted into a mapping other beans inherit from (section 5.1) -----------------------------
+
+PARENT_STAR = (HEAD
+               + '  <bean id="base" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping" '
+               'abstract="true">\n    <property name="mappings"><props><prop key="/a.do">oldController</prop>'
+               "</props></property>\n  </bean>\n"
+               + '  <bean id="m" parent="base">\n    <property name="mappings"><props><prop key="/**">oldController'
+               "</prop></props></property>\n  </bean>\n" + OLD_BEAN + "</beans>\n")
+
+
+def test_an_inherited_order_does_not_let_a_child_take_over_static_files(tools, tmp_path):
+    # an inherited order would let /css/site.css, /nothing-here and /secret answer with the controller
+    d = read_dispatcher(PARENT_STAR.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES,
+                        patterns=["*.do"])
+    assert carried_notes(d, RULES, patterns=["*.do"])["order-not-set"] == ["base", "m"]
+    assert b'name="order"' not in d.rest
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:shop-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"shop-servlet.xml": d.rest.decode(),
+                                                   "static/css/site.css": "body{color:red}\n"},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"},
+                requests=["/css/site.css", "/nothing-here", "/secret"])
+    assert out.ok, out.error
+    # as in the classic application: the file, 404, 404
+    assert out.http["/css/site.css"]["status"] == 200 and out.http["/css/site.css"]["body"].startswith("body{")
+    assert out.http["/nothing-here"]["status"] == 404 and out.http["/secret"]["status"] == 404

@@ -65,33 +65,30 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 
 건너뛸 때마다 저널 `framework_upgrade_skipped` 와 인수인계 한 줄(reason 별 문장, `skipped_line`)이 남고 `reduced` 처럼 계속한다.
 
-### FIX2 의 규칙 (docs 와 코드가 지키는 것)
+### 지키는 규칙 (docs 와 코드가 같이 지킨다)
 
 1. classic 의 덮어쓰기를 지킨다: XML 을 불러오는 애플리케이션은 `spring.main.allow-bean-definition-overriding=true`(`boot.xml_import_props`).
 2. `classpath:` 패턴 위치는 쓰인 그대로 불러오고 좁히지 않는다. 볼 수 없는 파일이 있으면 데이터소스를 옮기지 않는다.
 3. 읽지 못한 것은 버리지 않는다: 읽지 못한 루트 컨텍스트는 그대로 불러오고, 읽지 못한 dispatcher 파일은 업그레이드를 멈춘다.
-4. 어느 모듈에서도 새 주소를 열지 않는다: 모양이 없는 모듈은 그 모양을 끈다.
+4. 어느 모듈에서도 새 주소를 열지 않는다: 모양이 없는 모듈은 그 모양을 끈다. 그래서 업그레이드한 실행의 `application.properties` 에 `{fw}.web.mvc.enabled=false` 같은 끄는 줄이 있다(프레임워크는 켜진 채로 시작하므로 끄지 않으면 프로젝트에 없던 주소가 열린다).
 5. 단계는 레시피가 필요하다: 레시피가 돌지 않았으면 단계를 건너뛴다.
 6. 순간마다 맞는 문장: 보고서는 도달한 순간보다 뒤를 말하지 않는다(4절).
 7. 이름의 비밀 검사는 넓게: 비밀로 보이는 매개변수는 설정 키로 읽고(`secret-from-property`), 업로드에 없는 파일은 커밋하지 않는다.
 8. 항목 글은 멈출 이유가 아니고 다른 것으로 다시 읽지 않는다(7절).
 9. 「올린 그대로」 가 아니라 「업로드한 그대로」, 「올리다」 는 프레임워크를 올리는 뜻으로만 쓴다.
-
-### FIX3: 합친 dispatcher 의 경계와 새 규칙
-
-- 옮겨 불러오는 dispatcher 파일은 예전에는 자기 컨텍스트였고 이제 애플리케이션 컨텍스트 하나에 합쳐진다. 같은 동작은 약속하지 않는다. 묶음 문장이 그 경계를 한 번 말하고, 파일에서 보이는 위험마다 `DISPATCHER_CARRIED` 항목에 사유와 할 일을 쓴다(`dispatcher.DISPATCHER_CARRIED_REASONS`: `order-not-set` 은 그 매핑 주소가 응답하지 않으니 패턴을 좁히고 order 를 정하라는 뜻, 그 밖에 `view-resolver-conflict`, `placeholder-configurer`, `same-class-in-root`, `addresses-may-open`, `root-proxying-applies`, `servlet-config-aware`, `application-wide`). 바꾸지 못한 모양은 같은 항목에 `<DISPATCHER_REASONS 코드>: <빈 id>` 로 들어온다.
-- 이름은 부분마다 20개까지, 마지막 `+<n>` 은 「외 n개」 다. 부분이 셋 이상인 항목은 파일 한 줄 아래 부분마다 하위 줄이다.
-- 무시 규칙(`.gitignore`, `.git/info/exclude`)에 가려진 기존 파일을 고치거나 옮기거나 지워야 하면 쓰기 전에 멈춘다(`aborted:upgrade-failed`, `upgrade.hidden_reason`). 업그레이드가 새로 만든 파일은 가려져 있어도 커밋한다. `${…}` 가 든 컨텍스트 위치는 쓰인 그대로 불러온다(`placeholder-location`).
-- `markdown.upgrade_kind(info)`: 없앤 파일에 `web.xml` 이 있으면 `application`, 아니면 `versions`(버전과 pom 만, 구조는 그대로). 업그레이드 절 첫 문단, 굵은 문장, 화면의 `upgrade.kind` 가 따른다. 수정 루프 설정 이름은 `analyze.framework.fix_loop_key`(건너뛴 실행은 `framework.fix_loop`). 외부 설정 표에서 업그레이드가 고친 파일의 위치는 줄 번호 없이 「업그레이드 전 위치」 다(`handover.mark_upgraded_refs`).
+10. 무시 규칙(`.gitignore`, `.git/info/exclude`)에 가려진 기존 파일을 고치거나 옮기거나 지워야 하면 쓰기 전에 멈춘다(`aborted:upgrade-failed`, `upgrade.hidden_reason`: 경로를 무시 규칙에서 빼고 다시 올린다). 업그레이드가 새로 만든 파일은 가려져 있어도 커밋한다. `${…}` 가 든 컨텍스트 위치는 쓰인 그대로 불러온다(`placeholder-location`).
 
 ## 4. 보고서가 순간을 따르는 곳
 
 - 분석은 업로드한 트리를 보고 인수인계는 그것과 최종 pom 을 비교한다. 「전환 내용」 에는 업그레이드가 바꾼 버전도 있고, 비고는 업그레이드 커밋이 바꾼 버전을 「프레임워크 업그레이드」 로 쓴다(`sbmig/report/handover.py` 의 `_upgrade_touches`).
-- 사내 프레임워크 절의 「한 일」 은 실제로 한 것만 쓴다(변환, 업그레이드, 빌드 1회나 빌드 오류 수정, 취약점 조치). 아무것도 못 했으면 「아직 없습니다」.
+- 사내 프레임워크 절의 「한 일」 은 실제로 한 것만 쓴다. 아무것도 못 했으면 「아직 없습니다」.
 - 분석 때 쓴 예정 문장(`framework_followup`)은 보고서를 만들 때 지난 문장으로 바뀐다(`sbmig/analyze/framework.py` 의 `settle_upgrade_line`).
-- 업그레이드를 골랐지만 올리지 않은 실행은 굵은 문장이 이유를 말한다: 이유 줄이 있으면 「확인해 주세요」 를 가리키고, dry run 이면 그렇다고, 아무 줄 없이 단계 전에 끝났으면 「업그레이드 단계 전에 실행이 끝나」(`markdown.upgrade_end`).
-- 빌드 전에 끝난 실행은 결과 칸이나 빌드 로그를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다.
+- 골랐지만 올리지 않은 실행은 굵은 문장이 이유를 말한다(이유 줄, dry run, 단계 전에 끝남: `markdown.upgrade_end`).
+- 빌드 전에 끝난 실행은 빌드 결과를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다.
 - 변환이 끝난 실행은 빌드가 실패해도 완료로 표시한다(`conversion_complete`, [13](13-framework-projects.md)).
+- 적용한 업그레이드를 말하는 모든 글(첫 문단, 굵은 문장, 인수인계 줄 `upgrade_outcome_line(..., kind=, raised=, whole=)`, 플래그 설명)은 `markdown.upgrade_kind`(없앤 파일에 `web.xml` 이 있으면 `application`, 아니면 `versions`), 버전이 움직였는지, 모든 모듈을 바꿨는지(`whole_project_made`, 일부면 웹 모듈 이름)를 따른다. 화면의 `upgrade.kind` 와 `converted` 도 같다. 「한 일」 의 변환은 성공한 OpenRewrite 결과가 있을 때만 쓴다(`conversion_ran`). 수정 루프 설정 이름은 `analyze.framework.fix_loop_key`(건너뛴 실행은 `framework.fix_loop`).
+- 외부 설정 표에서 업그레이드가 고친 파일의 위치는 줄 번호 없이 「업그레이드 전 위치」 이고, 그 위치가 든 모듈의 `application.properties` 가 키를 읽으면 그렇다고 쓴다(`handover.mark_upgraded_refs`).
+- 쓸 수 없어 멈춘 사유는 「이 서버의 설정으로는 … 운영 담당자에게 전달해 주세요.」 로 시작한다.
 - 중단·건너뛴 이유와 경계 검사 문장은 영어로 저장되고 보고서(ko)와 화면에서는 `sbmig/report/i18n.py` 패턴으로 한국어가 된다.
 
 ## 5. 업그레이드가 바꾸는 것 (FW 4 to 9절)
@@ -101,14 +98,16 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 
 | 대상 | 하는 일 | 모듈 |
 |---|---|---|
-| pom | 계열 아티팩트를 대상 버전으로(프로퍼티에 있으면 프로퍼티를). 대상 버전 릴리스가 없는 계열 모듈은 버전을 두고 `REMOVED_MODULE`. 부모가 없는 루트는 부모를 `spring-boot-starter-parent` 로, 부모가 있으면 `spring-boot-dependencies` import. Boot BOM 이 관리하는 버전과 그 버전 프로퍼티를 지운다. 웹 모듈에 MVC starter, 데이터소스를 옮겼으면 JDBC starter, JSP 가 있으면 Jasper(JSTL 을 쓰면 JSTL 두 개), `boot.runtime_dependencies`(버전을 못 찾으면 `RUNTIME_DEPENDENCY`), Boot 플러그인, `war`, tomcat starter `provided` | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`, `PomEditor` 로 서식 유지) |
+| pom | 계열 아티팩트를 대상 버전으로(프로퍼티에 있으면 프로퍼티를). 대상 버전 릴리스가 없는 계열 모듈은 버전을 두고 `REMOVED_MODULE`. 부모가 없는 루트는 부모를 `spring-boot-starter-parent` 로, 부모가 있으면 `spring-boot-dependencies` import. Boot BOM 이 관리하는 버전과 그 프로퍼티를 지운다. 웹 모듈에 필요한 starter(MVC, JDBC, Jasper, JSTL), `boot.runtime_dependencies`(못 찾으면 `RUNTIME_DEPENDENCY`), Boot 플러그인, `war`, tomcat starter `provided` | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`, `PomEditor` 로 서식 유지) |
 | `web.xml` | 읽지 못하면 업그레이드 전체가 멈춘다(`aborted:upgrade-failed`). `plan_registrations` 로 필터·서블릿·리스너를 등록 클래스로, 세션 시간을 `server.servlet.session.timeout` 으로, 프레임워크 필터·서블릿은 `{fw}.web.*` 키로. 대응 키가 없는 init-param 은 `WEB_INIT_PARAM`, 옮기지 못한 설정은 `WEB_FOLLOWUP`. 다 옮기면 파일을 지운다 | `sbmig/fwupgrade/webplan.py`(`dispatcher_servlets`, `plan_web`) |
 | dispatcher XML | mvc 모양은 `{fw}.web.mvc.url-pattern` 과 `spring.mvc.view.prefix` / `.suffix`, json 모양은 `{fw}.web.json.url-pattern`. 없는 모양은 끈다(`{fw}.web.json.enabled=false`: 프로젝트가 열지 않던 주소를 열지 않는다). 나머지 빈이 있으면 `src/main/resources/<서블릿>-servlet.xml` 로 옮겨 불러오고 `DISPATCHER_CARRIED`, 이미 있는 빈 id 와 겹치면 불러오지 않고 `DISPATCHER_NOT_CARRIED` | `sbmig/fwupgrade/dispatcher.py`(`read_dispatcher`), `webplan.py` |
-| 컨텍스트 XML | 자바로 다시 쓰지 않는다. 스스로 등록되는 core 빈(`serviceManager`, `serviceLoader`, `cacheManager`, `queryLoader`, `queryManager`)은 설정이 기본 모양일 때만 지우고 그 설정을 키로 남긴다(다른 설정이 있으면 남기고 `CORE_BEAN_KEPT`). 프레임워크 설정 파일 하나만 읽는 placeholder 빈은 지운다(아니면 `PLACEHOLDER_KEPT`). webapp 아래 파일은 리소스 루트로 옮기고 `WEB-INF` 아래의 하위 경로는 그대로 둔다(`WEB-INF/spring/a.xml` 은 `src/main/resources/spring/a.xml`, 이름이 겹치면 파일 이름 앞에 `webinf-`). 옮긴 뒤 풀리지 않을 `<import resource>` 는 `classpath:` 위치로 바꾼다. `contextConfigLocation` 의 위치를 모듈 안에서 찾지 못하면 추측하지 않고 `WEB_FOLLOWUP`. 남는 파일은 `XML_BEANS_KEPT` | `sbmig/fwupgrade/contextxml.py`(`read_context`, `plan_context`, `apply_spans`) |
-| 데이터소스 | dbcp `BasicDataSource` 하나만 있고, 비밀번호가 없거나 비었거나 `${…}` 이고, URL 에 계정 정보가 없을 수 있을 때만 `spring.datasource.*` 로 옮긴다. 다른 속성은 옮기지 않고 `DATASOURCE_OPTIONS`. 빈 id 가 `dataSource` 가 아니면 별칭을 남긴다. 못 옮기면 그대로 두고 `DATASOURCE_KEPT`(이유는 코드). 값으로 적힌 비밀번호는 어디에도 쓰지 않는다. 데이터소스가 없으면 데이터소스 자동 설정을 끈다 | `sbmig/fwupgrade/datasource.py`(`candidate`, `decide`) |
+| 컨텍스트 XML | 자바로 다시 쓰지 않는다. 스스로 등록되는 core 빈(`serviceManager`, `serviceLoader`, `cacheManager`, `queryLoader`, `queryManager`)은 설정이 기본 모양일 때만 지우고 그 설정을 키로 남긴다(다른 설정이 있으면 남기고 `CORE_BEAN_KEPT`). 프레임워크 설정 파일 하나만 읽는 placeholder 빈은 지운다(아니면 `PLACEHOLDER_KEPT`). webapp 아래 파일은 리소스 루트로 옮기고(하위 경로 유지, 이름이 겹치면 `webinf-`), 풀리지 않을 `<import resource>` 는 `classpath:` 위치로 바꾼다. `contextConfigLocation` 의 위치를 모듈 안에서 찾지 못하면 추측하지 않고 `WEB_FOLLOWUP`. 남는 파일은 `XML_BEANS_KEPT` | `sbmig/fwupgrade/contextxml.py`(`read_context`, `plan_context`, `apply_spans`) |
+| 데이터소스 | dbcp `BasicDataSource` 하나이고 비밀번호가 값으로 적혀 있지 않고 URL 에 계정이 없을 때만 `spring.datasource.*` 로 옮긴다(다른 속성은 `DATASOURCE_OPTIONS`, 못 옮기면 `DATASOURCE_KEPT`). 값으로 적힌 비밀번호는 어디에도 쓰지 않는다. 데이터소스가 없으면 자동 설정을 끈다 | `sbmig/fwupgrade/datasource.py`(`candidate`, `decide`) |
 | 남는 XML 고치기 | dbcp 를 dbcp2 로(`maxActive`, `maxWait` 이름도), JSON 뷰 클래스, quartz `*Bean` 을 `*FactoryBean` 으로, `<ref local>` 을 `<ref bean>` 으로, `mongo-ref` 를 `mongo-client-ref` 로. logback 의 `<level value>` 하나뿐인 logger 를 `level` 속성으로 | `sbmig/fwupgrade/xmlfix.py`(`fix_spring_xml`, `fix_logback`) |
 | 네임스페이스 | `upgrade.xmlns_base` 가 있으면 기본 네임스페이스가 없는 서비스 XML·SQL 파일의 루트에 `<base>/service`, `<base>/query` 를 넣는다. 없으면 `XMLNS` | `sbmig/fwupgrade/xmlns.py`(`missing_namespace`, `add_namespace`) |
 | 생성 파일 | `<package>/<Name>Application.java`(`@SpringBootApplication`, `@ImportResource` 는 다른 파일이 `<import>` 하지 않는 루트 컨텍스트 파일만, `SpringBootServletInitializer`, 패키지는 루트 groupId 에 `.boot`), 등록할 것이 있으면 `WebXmlRegistrations.java`, `application.properties`(있던 줄은 그대로, 없는 키만 덧붙인다) | `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
+
+옮겨 불러오는 dispatcher 파일은 예전에는 자기 컨텍스트였고 이제 애플리케이션 컨텍스트 하나에 합쳐진다. 같은 동작은 약속하지 않는다. 묶음 문장이 그 경계를 한 번 말하고, 파일에서 보이는 위험마다 `DISPATCHER_CARRIED` 항목에 사유와 할 일을 쓴다(`dispatcher.DISPATCHER_CARRIED_REASONS`, 예: `order-not-set` 은 그 매핑 주소가 응답하지 않으니 패턴을 좁히고 order 를 정하라는 뜻). 바꾸지 못한 모양은 같은 항목에 `<DISPATCHER_REASONS 코드>: <빈 id>` 로 들어온다.
 
 모든 규칙의 바탕: 근거가 다 갖춰지지 않으면 프로젝트의 정의를 그 자리에 두고 항목으로 남긴다. 선언된 것은 속성, 등록, 남긴 정의, 항목 가운데 하나 없이 사라지지 않는다.
 
@@ -138,14 +137,15 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | 플래그 | `framework-upgraded`(주의 코드가 아니다), `framework-project` |
 | 저널 | `framework_upgrade_planned`, `framework_upgraded`(버전, 모듈, 개수, `moved`, `commit`), `framework_upgrade_facts`. 건너뛰면 `framework_upgrade_skipped {reason, framework, detail}`(`sbmig/loop/upgrade.py` 의 `SKIP_REASONS`). 멈추면 `framework_upgrade_unavailable` 또는 `framework_upgrade_failed {reason, tree, after_recipes, interrupted}` |
 | 파일 | `out/<run id>/upgrade/summary.json`(`report.json` 의 `upgrade` 와 같다), `out/<run id>/upgrade/items.json`(확인 항목 전부). `asis/` 와 `apply.json` 은 편집을 쓰는 동안만 있고, 되돌리기가 다 끝나지 않았을 때만 남는다 |
-| 화면 | `GET /api/runs/{id}` 의 `upgrade`: `state`(`planned`, `upgraded`, `skipped`, `failed`, `not_applied`), `reason`(건너뛴 이유 코드), `detail`, `dry_run`, 멈춘 곳(`after_recipes`, `tree`: `kept` / `restored` / `lost`, `interrupted`), 버전, `modules`, `items_total`, 그리고 `ended`, `built`. 건너뛴 실행에도 있다 |
+| 화면 | `GET /api/runs/{id}` 의 `upgrade`: `state`(`planned`, `upgraded`, `skipped`, `failed`, `not_applied`, `unavailable`), `reason`, `detail`, `kind`, `dry_run`, 멈춘 곳(`after_recipes`, `tree`, `interrupted`), 버전, `modules`, `items_total`, `ended`, `built`, `converted`. 멈춘 실행의 카드는 한국어 사유 전체를 보여 준다 |
 | `report.json` | `upgrade`(`UpgradeInfo`): `upgraded`, 버전(`from_version` 이 `unknown` 이면 못 읽음), `modules`, `commit`, `counts`(`COUNT_KEYS`), `items`(상한까지), `items_total`, `kept_xml`, `moved`, `removed`(없앤 파일만), `errors` |
 | 보고서 | 머리 표 아래 「<이름> 프레임워크를 업그레이드했습니다」 / `## Framework upgraded`: 버전, 모듈, 개수(0 은 빼고), 불러오는 XML, 옮긴 파일, 없앤 파일, 「직접 확인해 주세요」(코드별 묶음, 묶음마다 할 일 한 문장). 「확인해 주세요」 의 첫 항목이 이 절을 가리킨다 |
 
 건너뛴 업그레이드는 업그레이드 절이 없다. 항목의 `what` 은 `<사유>`, `<사유>: <이름>` 이나 이름뿐이고 부분은 `; ` 로 잇는다.
 사유는 만든 모듈의 `*_REASONS` 코드이고(부분의 첫 `": "` 앞에서만 읽는다) 보고서가 말로 바꾼다(`UPGRADE_REASONS_KO`,
 `UPGRADE_REASONS_EN`, 테스트 `tests/report/test_upgrade_followups_ko.py` 가 모든 코드를 본다). `model.ITEM_NAMES_FIRST` 밖의 코드에서
-사유도 이름도 아닌 부분은 「내용은 파일에서 확인해 주세요」 다. 이름은 `md_span` / `md_text` 로만 쓴다.
+사유도 이름도 아닌 부분은 「내용은 파일에서 확인해 주세요」 다. 이름은 `md_span` / `md_text` 로만 쓴다. 이름은 부분마다 20개까지,
+마지막 `+<n>` 은 「외 n개」 다. 부분이 셋 이상인 항목은 파일 한 줄 아래 부분마다 하위 줄이다.
 
 ## 8. 확인 항목 코드 (FW 10절)
 
@@ -165,36 +165,36 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | `DISPATCHER_CARRIED` | 옮겨서 불러오는 dispatcher 설정 | 시작해서 그 dispatcher 의 주소를 열어 본다. 항목마다 사유의 할 일을 한다 |
 | `DISPATCHER_NOT_CARRIED` | 불러오지 않은 dispatcher 설정 | 겹치는 빈을 정리하고 필요하면 불러오게 한다 |
 | `WEB_INIT_PARAM` | 옮기지 않은 서블릿 초기 설정값 | 항목대로 값을 넣는다. 비밀 값 키는 없으면 시작하지 않는다 |
-| `WEB_FOLLOWUP` | 사유가 `webplan.NOT_CONVERTED_REASONS` 면 「`web.xml`에서 옮기지 않은 선언」, 그 밖(`CHECK_REASONS`, 파이프라인 코드)은 「`web.xml`과 dispatcher에서 확인할 설정」 | 앞은 필요하면 직접 옮기고, 뒤는 예전처럼 동작하는지 확인한다 |
+| `WEB_FOLLOWUP` | 사유가 `webplan.NOT_CONVERTED_REASONS` 면 「`web.xml`에서 옮기지 않은 선언」, 그 밖(`CHECK_REASONS`)은 「`web.xml`과 dispatcher에서 확인할 설정」. 파이프라인 코드의 묶음은 `markdown.PIPELINE_GROUPS` 한 표다(`boot-app-present` 는 옮기지 않은 선언) | 앞은 필요하면 직접 옮기고, 뒤는 예전처럼 동작하는지 확인한다 |
 | `RUNTIME_DEPENDENCY` | 추가하지 못한 실행용 라이브러리 | pom 에 직접 넣거나 `upgrade.versions` 에 버전을 적는다 |
 | `NOT_WEB` | 웹 애플리케이션이 아닌 모듈 | 배치·`main` 실행이 되는지 본다 |
 | `MONGO_OPTIONAL` | MongoDB 조회 결과의 형식 | 조회 결과가 `Optional` 이 된 것을 쓰는 코드를 본다(빌드로는 드러나지 않는다) |
 | `XMLNS` | 네임스페이스를 넣지 않은 프레임워크 파일 | `upgrade.xmlns_base` 를 설정하거나 파일에 직접 넣는다 |
 | `UNREADABLE` | 읽지 못한 파일 | 손대지 않은 파일에 업그레이드할 설정이 있는지 본다 |
 
+`WEB_FOLLOWUP` 의 필터와 시작 페이지 사유: `filter-scope-wider`(서블릿 이름으로 `/` 에 걸린 필터가 이제 합친 dispatcher 의 모든 주소에서 돈다), `filter-dispatcher-types`(종류가 다른 매핑을 모든 종류로 합쳐 등록), `welcome-file-not-served`(Spring Boot 가 열지 않는 시작 페이지 파일, 다 적지 못하면 `welcome-files-not-listed`), `root-scan-controllers`(루트 컨텍스트의 스캔이 찾는 컨트롤러를 이제 Spring Boot 가 받는다).
+
 ## 9. 멈추는 경우와 할 일
 
-`aborted:upgrade-unavailable` 은 접수에서, `aborted:upgrade-failed` 는 접수나 `transform.framework_upgrade` 단계에서 멈춘다. 종료 코드 3, 빌드는 하지 않는다. 중단 이유의 앞부분은 `framework upgrade is not available: ` / `framework upgrade failed: ` 이고 보고서와 화면에는 한국어로 나온다(`sbmig/report/i18n.py`).
+`aborted:upgrade-unavailable` 은 접수에서, `aborted:upgrade-failed` 는 접수나 `transform.framework_upgrade` 단계에서 멈춘다. 종료 코드 3, 빌드는 하지 않는다. 사유는 영어로 저장되고 보고서와 화면에는 한국어로 나온다(`sbmig/report/i18n.py`).
 
 | 플래그 | 언제 | 할 일 |
 |---|---|---|
-| `aborted:upgrade-unavailable` | 업그레이드를 쓸 수 없다(CLI 로 직접 골랐을 때: `upgrade.enabled` 꺼짐, `upgrade.min_version` 비어 있음, 이름 없음), 규칙을 읽지 못했다, 대상 버전을 못 찾았다, `upgrade.min_version` 보다 낮다, 대상 버전이 저장소에도 로컬 저장소에도 없다 | 사유에 적힌 아티팩트를 저장소에서 확인하고 `upgrade.version` 이나 `upgrade.min_version` 을 맞춘다. 아니면 `reduced` 로 다시 신청한다 |
-| `aborted:upgrade-failed` | 판단이나 사실 모으기가 예외로 끝났다, 파이프라인 오류, 경계 검사나 쓰기 전 검사(3절), 쓰거나 커밋하다 실패했다 | 사유 끝이 트리의 상태다. 접수에서 멈췄으면 `the project was left as uploaded`, 단계에서 멈췄으면 `the project was left as the recipes left it`(손대기 전) / `the project was put back as the recipes left it`(모두 되돌림), 다 되돌리지 못했으면 `the files could not all be put back; the copies are in <폴더> (<경로>)`. 마지막이면 작업 트리를 믿지 말고 복사본을 확인한 뒤 새로 실행한다. 원인은 `sbmig.log` 의 스택을 본다 |
+| `aborted:upgrade-unavailable` | 설정이 막는다(`upgrade.enabled`, `upgrade.min_version`, 이름), 규칙을 읽지 못했다, 대상 버전이 없거나 `upgrade.min_version` 보다 낮다 | 운영 담당자가 저장소의 아티팩트를 확인하고 `upgrade.version` / `upgrade.min_version` 을 맞춘다. 아니면 `reduced` 로 다시 신청한다 |
+| `aborted:upgrade-failed` | 판단이나 사실 모으기의 예외, 파이프라인 오류, 경계 검사나 쓰기 전 검사(3절), 쓰기나 커밋 실패, 무시 규칙에 가려진 기존 파일 | 사유 끝이 트리의 상태다(`left as uploaded`, `left as` / `put back as the recipes left it`, `could not all be put back; the copies are in <폴더>`). 마지막이면 복사본을 확인한 뒤 새로 실행한다. 원인은 `sbmig.log` 의 스택을 본다 |
 
 ## 10. 하지 않는 것, 확인하지 않은 것 (FW 12절)
 
-- Java 소스는 이 패키지가 고치지 않는다. 프레임워크 줄 사이의 API 변경, 그 아래 라이브러리(POI, HttpClient, Jackson) 변경, `Optional` 결과는 레시피, 수정 루프, 담당자의 몫이다.
-- `javax` API 아티팩트, compiler source / target, 테스트 라이브러리는 이 패키지가 아니라 transform 레시피가 바꾼다.
-- WebSocket dispatcher 파일은 옮겨 불러올 뿐 Boot 줄의 WebSocket 스위치로 바꾸지 않는다.
-- 실제 프레임워크로는 돌려 보지 않았다. 로컬 검사는 대역(`fixtures/libs/example-fw`, `tests/fwupgrade/standin.py`)으로 한다.
+- Java 소스, `javax` API 아티팩트, compiler 설정, 테스트 라이브러리는 고치지 않는다(레시피, 수정 루프, 담당자의 몫).
+- WebSocket dispatcher 파일은 옮겨 불러올 뿐 스위치로 바꾸지 않는다.
+- 실제 프레임워크로는 돌려 보지 않았다. 로컬 검사는 대역(`fixtures/libs/example-fw`, `tests/fwupgrade/standin.py`)이다.
 
 ## 11. 증상별로 볼 곳
 
 | 증상 | 먼저 볼 것 | 보통 원인 |
 |---|---|---|
-| `framework_mode=upgrade` 인데 업그레이드 커밋이 없다 | 저널 `framework_upgrade_skipped` 의 reason, `report.json` 의 `upgrade.upgraded` | 이미 Boot 방식이고 대상 버전 이상, 계열 아티팩트가 없음, dry run |
-| DataSource 설정 오류로 시작하지 않는다 | `DATASOURCE_KEPT` 의 이유, `application.properties` 의 `spring.datasource` 키 | 값으로 적힌 비밀번호, 계정이 든 URL, 데이터소스가 둘 이상 |
-| 주소가 404 다 | `{fw}.web.mvc.url-pattern` / `{fw}.web.json.enabled` | 프로젝트에 없던 모양은 일부러 껐다 |
+| 업그레이드 커밋이 없다 | 저널 `framework_upgrade_skipped` 의 reason | 이미 Boot 방식, 계열 아티팩트 없음, dry run |
+| 주소가 404 다 | `{fw}.web.mvc.url-pattern`, `{fw}.web.json.enabled`, `order-not-set` 항목 | 없던 모양은 껐다, 매핑에 순서가 없다 |
 | 빌드가 실패한다 | [03](03-run-debug-and-logs.md), [04](04-cases-scripts-kb.md), `upgrade.fix_loop` | 프레임워크 API 변경, 수정 루프 꺼짐 |
 
 ## 12. 고칠 자리

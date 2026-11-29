@@ -1,5 +1,5 @@
 """convert_project: the step order's results, the refusals, the screen check, the datasource hand-over items and the
-counts (out/scratch/fwconvert/ROUND2.md section P)."""
+counts (docs/FW-CONVERT.md sections 3 and 4)."""
 from __future__ import annotations
 
 import hashlib

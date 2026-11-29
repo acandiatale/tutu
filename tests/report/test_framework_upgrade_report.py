@@ -99,7 +99,7 @@ def test_every_item_code_has_a_group_in_both_languages():
 
 def test_every_korean_group_sentence_is_one_polite_sentence_saying_what_to_do():
     for _key, title, sentence in UPGRADE_GROUPS_KO:
-        # one short paragraph that ends with what the owner does (FIX3: a boundary sentence may come first)
+        # one short paragraph that ends with what the owner does (a boundary sentence may come first)
         assert title and sentence.endswith(("주세요.", "니다.")) and sentence.count(". ") <= 3, sentence
         assert not _wording_problems(sentence), (sentence, _wording_problems(sentence))
         assert not _wording_problems(title), title
@@ -254,7 +254,7 @@ def test_upgraded_run_that_builds():
 
 # ------------------------------------------------------------------------------------------- skipped upgrade
 def test_skipped_upgrade_gives_no_section_and_says_it_was_not_applied():
-    """An upgrade that was chosen and skipped is not described as the reduced way's policy (FIX2.md rule 6)."""
+    """An upgrade that was chosen and skipped is not described as the reduced way's policy."""
     from sbmig.loop import upgrade as up_mod
     r = report(up=info(upgraded=False, to_version="", items=[], items_total=0, kept_xml=[], removed=[], counts={}))
     r.manual_followups = [up_mod.NOTHING_TO_CHANGE_LINE]
@@ -298,9 +298,10 @@ def test_english_caps_and_total():
 
 def test_flag_help_for_the_upgraded_flag():
     en = render_markdown(report(), "en")
-    assert "- `framework-upgraded`: the in-house framework was upgraded after the recipes to its Spring Boot line" in en
+    assert "- `framework-upgraded`: the in-house framework upgrade was applied after the recipes" in en
+    assert "became a Spring Boot project" not in en
     ko = render_markdown(report(), "ko")
-    assert "플래그 `framework-upgraded`: 자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올리고" in ko
+    assert "플래그 `framework-upgraded`: 자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크 업그레이드를 적용했습니다." in ko
 
 
 # ------------------------------------------------------------------------------------------- project text is inert
@@ -410,7 +411,11 @@ def test_framework_line_of_an_upgraded_run_agrees_with_the_section(fix_loop):
     from sbmig.analyze.framework import upgrade_outcome_line
     planned = framework_followup(r.profile.framework)
     from sbmig.report.markdown import _settled_words
-    line = _settled_words(upgrade_outcome_line(r.profile.framework, True), r.final_build is not None)
+    # the default record: the web module `.` became an application, `batch` did not
+    whole = markdown.whole_project_made(r.upgrade)
+    assert not whole
+    line = _settled_words(upgrade_outcome_line(r.profile.framework, True, whole=whole), r.final_build is not None)
+    assert "프로젝트의 웹 모듈을 Spring Boot 애플리케이션으로 바꿨습니다" in line
     assert "바꿨습니다" in line
     assert ko.count(line) == 1 and planned not in ko      # the plan-time line reads in the past once the run ended
     for doc in (ko, en):
@@ -587,7 +592,7 @@ def test_an_upgrade_chosen_but_not_applied_says_so(up):
     assert KO_TITLE not in render_markdown(r, "ko")
 
 
-# ------------------------------------------------------------------------------------------- fix round 1
+# ------------------------------------------------------------------------------------------- reasons, groups, lines
 BIDI = "‮⁦‏"
 
 
@@ -665,7 +670,7 @@ def test_a_run_stopped_at_the_step_reads_as_stopped_not_as_upgraded():
 
 
 def test_every_item_line_of_every_reason_reads_in_korean():
-    """Every exported reason code, one item each (the words reviewer's check, in the current format)."""
+    """Every exported reason code, one item each (in the current item format)."""
     from tests.report.test_upgrade_followups_ko import _reason_codes
     from sbmig.report.guide_ko import _upgrade_item_ko
     for code in sorted(_reason_codes()):
@@ -731,7 +736,9 @@ def test_the_analysis_line_of_the_upgrade_way_agrees_with_every_outcome(outcome)
     ko = render_markdown(r, "ko")
     assert line not in ko                                       # the plan-time line is settled into the past
     from sbmig.report.markdown import _settled_words
-    settled = _settled_words(upgrade_outcome_line(r.profile.framework, outcome == "applied"), r.final_build is not None)
+    whole = markdown.whole_project_made(r.upgrade) if outcome == "applied" else True
+    settled = _settled_words(upgrade_outcome_line(r.profile.framework, outcome == "applied", whole=whole),
+                             r.final_build is not None)
     assert ko.count(settled) == 1 and "다른 항목에 있습니다" not in ko
     assert "설정(upgrade.fix_loop)에 따라 켜 두었습니다" not in ko
     notice = "업그레이드를 골랐지만 이번 실행에서는 업그레이드하지 않았습니다"
@@ -739,7 +746,7 @@ def test_the_analysis_line_of_the_upgrade_way_agrees_with_every_outcome(outcome)
     assert (KO_TITLE in ko) == (outcome == "applied")
 
 
-# ------------------------------------------------------------------------------------------- fix round 2
+# ------------------------------------------------------------------------------------------- ends of a run
 def test_done_line_names_only_what_ran_in_a_reduced_run_that_never_built():
     from sbmig.core.models import Phase, PhaseResult, RewriteResult
     r = converted()
@@ -779,8 +786,10 @@ def test_a_secret_init_param_names_the_required_key():
 
 def test_the_dispatcher_extension_words_say_the_same_in_both_languages():
     ko, en = guide_ko.UPGRADE_REASONS_KO["dispatcher-extension"], markdown.UPGRADE_REASONS_EN["dispatcher-extension"]
-    assert "옮겨 그대로 불러오니" in ko and "요청이 예전처럼 처리되는지 확인해 주세요" in ko and "맞지 않음" not in ko
-    assert "carried as it is" in en and "requests with that extension are handled as before" in en
+    # a near miss of the framework's own shapes, not "an extension the framework does not serve"
+    assert "프레임워크가 받는 모양이 아니어서" in ko and "요청이 예전처럼 처리되는지 확인해 주세요" in ko
+    assert "직접 처리하지 않는 확장자" not in ko
+    assert "not one of the framework's shapes" in en and "does not serve" not in en
 
 
 @pytest.mark.parametrize("code", ["XML_BEANS_KEPT", "MONGO_OPTIONAL", "NOT_WEB", "CONFIG_PATH"])
@@ -822,7 +831,7 @@ def test_an_unchanged_or_unknown_earlier_version_is_said_so():
 
 
 def test_upgrade_texts_say_uploaded_not_raised():
-    """In this feature "as uploaded" is 업로드한 그대로 (FIX2.md rule 9); 올리다 means raising the framework."""
+    """In this feature "as uploaded" is 업로드한 그대로 ; 올리다 means raising the framework."""
     from sbmig.report.i18n import tr_line
     from tests.report.test_upgrade_followups_ko import lines
     for line in lines():
@@ -845,7 +854,7 @@ def test_a_run_without_a_build_does_not_speak_of_build_results(flag):
     assert ("빌드 전 단계에서 멈췄습니다" in lead) == (flag != "dry-run")
 
 
-# ------------------------------------------------------------------------------------------- fix round 3
+# ------------------------------------------------------------------------------------------- kind, items, properties
 def test_upgrade_kind_comes_from_the_removed_web_xml():
     assert markdown.upgrade_kind(info()) == "application"
     versions = info(removed=[], kept_xml=[], counts={**COUNTS, "dispatcher_files": 0})
@@ -949,3 +958,94 @@ def test_a_run_that_was_not_upgraded_keeps_its_properties_section():
     r.upgrade = info(upgraded=False, items=[], items_total=0)
     ko = "\n".join(markdown.properties_lines(r.handover, r, "ko"))
     assert "contextConfigLocation" in ko and "legacy-config/ 사본" in ko
+
+
+# ------------------------------------------------------------------------------------------- pipeline groups, new reasons
+def test_every_pipeline_code_has_an_explicit_group():
+    from sbmig.fwupgrade.pipeline import PIPELINE_REASONS
+    assert sorted(markdown.PIPELINE_GROUPS) == sorted(PIPELINE_REASONS)
+    assert set(markdown.PIPELINE_GROUPS.values()) <= {"check", "not-converted"}
+
+
+def test_boot_app_present_is_not_converted_and_says_what_to_do():
+    u = info(items=[{"code": "WEB_FOLLOWUP", "file": "src/main/webapp/WEB-INF/web.xml",
+                     "what": "boot-app-present: web.xml"}], items_total=1)
+    assert list(markdown.upgrade_groups(u)) == ["WEB_FOLLOWUP"]
+    ko = guide_ko._upgrade_item_ko(u.items[0], "WEB_FOLLOWUP")
+    assert "Spring Boot가 `web.xml`을 읽지 않습니다" in ko and "직접 옮겨 주세요(`web.xml`)." in ko
+
+
+def test_now_read_from_application_properties_is_decided_per_module():
+    from sbmig.report.handover import PROPERTY_SEP, mark_upgraded_refs
+    rows = [PROPERTY_SEP.join(["db.url", "container", "shop-web/src/main/resources/ctx.xml:3, "
+                               "shop-batch/src/main/resources/ctx.xml:4", "-", "-"])]
+    touched = {"shop-web/src/main/resources/ctx.xml", "shop-batch/src/main/resources/ctx.xml"}
+    props = {"shop-web/": "spring.datasource.url=${db.url}\n", "shop-batch/": "x=1\n"}
+    cell = mark_upgraded_refs(rows, touched, props)[0].split(PROPERTY_SEP)[2]
+    assert "shop-web/src/main/resources/ctx.xml (now in application.properties)" in cell
+    assert "shop-batch/src/main/resources/ctx.xml (before the upgrade)" in cell
+
+
+def test_a_reactor_headline_names_the_modules_made_applications():
+    u = info(modules=[{"path": "web", "web": "true", "packaging": "war"},
+                      {"path": "core", "web": "false", "packaging": "jar"}],
+             removed=["web/src/main/webapp/WEB-INF/web.xml"])
+    assert markdown.made_applications(u) == ["web"] and not markdown.whole_project_made(u)
+    en = markdown.upgrade_paragraph_en(u, "the Example framework")
+    assert "the web module `web` became a Spring Boot application" in en and "the project became" not in en
+    ko = guide_ko._upgrade_paragraph(u, "Example 프레임워크")
+    assert "웹 모듈(`web`)을 Spring Boot 애플리케이션으로 바꿨습니다" in ko
+
+
+def test_the_near_miss_and_the_proxy_names_read_as_what_they_are():
+    it = {"code": "DISPATCHER_CARRIED", "file": "a-servlet.xml",
+          "what": "no-json-view: json; root-proxying-applies: annotation-driven, config; "
+                  "addresses-may-open: component-scan, address-named-beans"}
+    ko = guide_ko._upgrade_item_ko(it, "DISPATCHER_CARRIED")
+    assert "Spring Boot 설정으로 바꾸지 못한 이유: JSON 뷰 Bean이 없음(`json`). 설정 파일을 그대로 옮겨 불러옵니다." in ko
+    assert "`tx:annotation-driven, aop:config`" in ko and "확인해 주세요(`tx:annotation-driven, aop:config`)." in ko
+    assert "이름이 주소인 Bean도 받습니다" in ko and "(컴포넌트 스캔, 이름이 주소인 Bean)." in ko
+    en = markdown.upgrade_item(it)
+    assert "not turned into Spring Boot settings because of no JSON view bean (`json`)" in en
+    assert "`tx:annotation-driven, aop:config`" in en
+
+
+@pytest.mark.parametrize("code", ["filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served",
+                                  "welcome-files-not-listed", "root-scan-controllers", "boot-app-present",
+                                  "dispatcher-extension"])
+def test_filter_welcome_and_scan_sentences_say_what_changed_and_what_to_do(code):
+    ko, en = guide_ko.UPGRADE_REASONS_KO[code], markdown.UPGRADE_REASONS_EN[code]
+    assert ko.endswith("주세요") and ". " in ko, ko
+    assert not _wording_problems(ko), ko
+    assert ". " in en, en
+
+
+def test_done_in_this_run_needs_a_recipe_result_that_succeeded():
+    r = report()
+    assert markdown.conversion_ran(r)
+    r.phases = [p for p in r.phases if not p.rewrite_results]
+    assert not markdown.conversion_ran(r)
+    assert not any("JDK 21 and Jakarta conversion" in x for x in framework_lines(r, "en"))
+
+
+def test_the_settled_line_of_a_versions_upgrade_says_what_was_done():
+    u = info(removed=[], kept_xml=[], from_version="2.0.0", to_version="2.0.0")
+    r = report(up=u)
+    ko = render_markdown(r, "ko")
+    assert "pom과 설정을 Spring Boot를 지원하는 프레임워크 버전에 맞췄습니다" in ko
+    assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다" not in ko
+
+
+def test_an_unavailable_stop_leads_with_who_acts():
+    from sbmig.loop import upgrade as up_mod
+    from sbmig.report.i18n import tr_line
+    ko = tr_line("ko", "run aborted: " + up_mod.UNAVAILABLE_PREFIX + "upgrade.min_version is empty — set it")
+    assert ko.startswith("실행 중단: 이 서버의 설정으로는 이 프로젝트의 프레임워크 업그레이드를 진행할 수 없습니다. "
+                         "업로드한 프로젝트는 바꾸지 않았습니다. 다음 내용을 운영 담당자에게 전달해 주세요. ")
+
+
+def test_the_settled_line_of_a_single_module_upgrade_names_the_project():
+    u = info(modules=[{"path": ".", "web": "true", "packaging": "war"}])
+    assert markdown.whole_project_made(u)
+    ko = render_markdown(report(up=u), "ko")
+    assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다" in ko and "프로젝트의 웹 모듈을" not in ko

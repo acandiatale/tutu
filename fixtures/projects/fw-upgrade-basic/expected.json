@@ -574,7 +574,8 @@
             "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
             "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
             "WEB-INF/lib/jstl-1\\..*\\.jar",
-            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar",
+            "WEB-INF/lib/spring-(core|beans|context|web|webmvc|jdbc|tx|aop|expression)-(?!7\\.0\\.8\\.jar).*\\.jar"
           ]
         }
       },

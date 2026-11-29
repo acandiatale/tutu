@@ -159,8 +159,9 @@ FLAG_HELP = {
                          "block at the top of the report for where it was found and what this run did",
     "framework-converted": "the in-house framework project was converted at intake into a generated Spring Boot "
                            "project — see \"Framework conversion\" at the top of the report",
-    "framework-upgraded": "the in-house framework was upgraded after the recipes to its Spring Boot line and the "
-                          "project became a Spring Boot project in place — see \"Framework upgraded\" at the top of the report",
+    # 업그레이드의 종류(upgrade_kind)와 상관없이 맞는 말만 쓴다. 무엇을 했는지는 업그레이드 절이 말한다
+    "framework-upgraded": "the in-house framework upgrade was applied after the recipes — what it changed is in "
+                          "\"Framework upgraded\" at the top of the report",
 }
 FLAG_PREFIX_HELP = {
     "stopped-after-": "the run was stopped on purpose after this phase (--stop-after)",
@@ -382,7 +383,7 @@ def fix_loop_setting(use: Any) -> str:
     return "upgrade.fix_loop" if getattr(use, "way", "") == "upgrade" else "framework.fix_loop"
 
 
-# 업그레이드 방식 줄의 지난 문장 가운데 고쳐 쓰는 것(FIX3.md 7번). 분석 모듈이 같은 말로 바꾸면 아무것도 하지 않는다
+# 업그레이드 방식 줄의 지난 문장 가운데 고쳐 쓰는 것. 분석 모듈이 같은 말로 바꾸면 아무것도 하지 않는다
 _LOOP_PAST_OLD = "빌드 오류 자동 수정은 설정(upgrade.fix_loop)에 따라 켜 두었습니다."
 _LOOP_PAST_NEW = "빌드 오류는 자동으로 고치도록 했습니다."
 _REASON_ELSEWHERE = " 그 이유는 다른 항목에 있습니다."
@@ -408,13 +409,14 @@ def upgrade_end(r: RunReport) -> str:
         return "applied"
     from sbmig.loop import upgrade as up
     lines = list(r.manual_followups or []) + list(getattr(r.handover, "from_here", None) or [])
-    skip = {up.skipped_line(x) for x in up.SKIP_REASONS} - {""}
     prefixes = (ABORT_PREFIX + up.FAILED_PREFIX, ABORT_PREFIX + up.UNAVAILABLE_PREFIX, up.FAILED_PREFIX,
                 up.UNAVAILABLE_PREFIX)
     if "dry-run" in (r.flags or []):
         return "dry-run"
     # 건너뛴 기록이 있으면 엔진이 그 이유 줄도 남긴다
-    if getattr(r, "upgrade", None) is not None or any(x in skip or str(x).startswith(prefixes) for x in lines):
+    # 건너뛴 줄은 지금 모양(레시피 꼬리 포함)과 저장된 예전 모양 모두 skip_reason_of가 알아본다
+    if getattr(r, "upgrade", None) is not None or any(up.skip_reason_of(str(x)) or str(x).startswith(prefixes)
+                                                       for x in lines):
         return "reason"
     return "before-step"
 
@@ -424,13 +426,16 @@ def upgrade_ran_build(r: RunReport) -> bool:
     return r.final_build is not None
 
 
-def _conversion_ran(r: RunReport) -> bool:
-    """자동 변환 단계를 지났으면 True를 반환한다. 변환 결과가 있거나 최종 빌드가 있으면 지난 것이다.
-    빌드는 변환 단계 다음에만 돈다. dry run 결과는 세지 않는다."""
+def conversion_ran(r: RunReport) -> bool:
+    """자동 변환(OpenRewrite)이 실제로 돌아 성공했으면 True를 반환한다. dry run 결과는 세지 않는다.
+    결과가 없으면(시간 예산으로 건너뜀, 단계 전에 끝남) False다. 결과가 하나라도 실패면 False다.
+
+    A final build alone is no evidence that the recipes ran (docs/FW-UPGRADE.md section 11)."""
     results = [rw for pr in r.phases or [] for rw in pr.rewrite_results or [] if not getattr(rw, "dry_run", False)]
-    if results:
-        return all(getattr(rw, "ok", False) for rw in results)
-    return r.final_build is not None
+    return bool(results) and all(getattr(rw, "ok", False) for rw in results)
+
+
+_conversion_ran = conversion_ran
 
 
 def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
@@ -487,6 +492,12 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
                        "changed. JDK 21 and Jakarta were applied.**", name=name) if name else
               tr(lang, "**The in-house framework was raised to its Spring Boot line; the project's structure was not "
                        "changed. JDK 21 and Jakarta were applied.**"), ""]
+    elif up and version_kept(r.upgrade) and not whole_project_made(r.upgrade):
+        L += [tr(lang, "**The {name} framework was already on its Spring Boot line and kept its version; its web "
+                       "modules became Spring Boot applications and JDK 21 and Jakarta were applied.**", name=name)
+              if name else
+              tr(lang, "**The in-house framework was already on its Spring Boot line and kept its version; its web "
+                       "modules became Spring Boot applications and JDK 21 and Jakarta were applied.**"), ""]
     elif up and version_kept(r.upgrade):
         L += [tr(lang, "**The {name} framework was already on its Spring Boot line and kept its version; the project "
                        "became a Spring Boot application and JDK 21 and Jakarta were applied.**", name=name) if name else
@@ -726,10 +737,22 @@ UPGRADE_TITLE = "Framework upgraded"
 WEB_CHECK = "WEB_CHECK"                       # WEB_FOLLOWUP 가운데 옮기지 않은 선언이 아니라 확인할 것만 모은 묶음
 
 
+# 파이프라인 사유 코드(pipeline.PIPELINE_REASONS)가 들어갈 묶음. "not-converted"는 옮기지 않은 선언, "check"는 확인할 설정이다
+PIPELINE_GROUPS: dict[str, str] = {
+    "not-resolved": "check", "outside-module": "check", "two-values": "check", "already-set": "check",
+    "kept-as-context": "check", "yaml-overridden": "check", "missing": "check", "entry-limit": "check",
+    "pattern-as-written": "check", "imported-as-written": "check", "placeholder-location": "check",
+    "root-scan-controllers": "check",
+    # Spring Boot가 그 모듈의 web.xml을 읽지 않으니 선언이 하나도 옮겨지지 않은 것과 같다
+    "boot-app-present": "not-converted",
+}
+
+
 def _web_not_converted() -> frozenset[str]:
-    """선언을 옮기지 않았다는 뜻의 web.xml 사유 코드를 반환한다. 웹 계획(webplan.NOT_CONVERTED_REASONS)이 정한다."""
+    """선언을 옮기지 않았다는 뜻의 사유 코드를 반환한다. web.xml 사유는 웹 계획(webplan.NOT_CONVERTED_REASONS)이,
+    파이프라인 사유는 ``PIPELINE_GROUPS``가 정한다."""
     from sbmig.fwupgrade.webplan import NOT_CONVERTED_REASONS
-    return frozenset(NOT_CONVERTED_REASONS)
+    return frozenset(NOT_CONVERTED_REASONS) | {c for c, g in PIPELINE_GROUPS.items() if g == "not-converted"}
 UPGRADE_GROUP_MAX = 20                        # 확인 항목 코드마다 보여 줄 최대 항목 수
 UPGRADE_LIST_MAX = 20                         # 불러오는 XML, 없앤 파일, 남은 오류의 최대 줄 수
 UPGRADE_ITEMS_FILE = "upgrade/items.json"     # 실행 폴더 안의 전체 확인 항목 파일
@@ -761,9 +784,9 @@ UPGRADE_GROUPS_EN = (
      "reason is given per item) and were kept: check that the files they read exist where the application runs."),
     ("DISPATCHER_CARRIED", "Dispatcher files carried over",
      "These dispatcher files hold beans that have no Spring Boot setting (interceptors, other controllers): they were "
-     "moved to `src/main/resources` and are imported. The dispatcher had a context of its own and now shares one with "
-     "the rest of the application, so more than the items name may behave differently: start the application and "
-     "open the dispatcher's addresses."),
+     "moved to `src/main/resources` and are imported. The dispatcher's beans used to be managed on their own and are "
+     "now managed together with the application's other beans, so more than the items name may behave differently: "
+     "start the application and open the dispatcher's addresses."),
     ("DISPATCHER_NOT_CARRIED", "Dispatcher files not imported",
      "These dispatcher files are not imported (the reason is given per item): resolve the clash and import the file "
      "if it is needed."),
@@ -840,8 +863,40 @@ FIXED_NAMES = ("component-scan", "address-named-beans")
 _MORE = re.compile(r"^\+(?P<n>\d+)$")
 
 
+NEAR_TEMPLATE = "near-miss/template"         # 옮긴 dispatcher 안의 바꾸지 못한 모양 문장 열쇠(이유, 이름)
+# 프록시 설정을 이름으로 쓰는 사유. 그 이름은 tx:, aop: 접두어를 붙여 mvc: 설정과 헷갈리지 않게 한다
+PROXY_REASONS = ("root-proxying-applies", "application-wide")
+_PROXY_PREFIX = {"annotation-driven": "tx:annotation-driven", "config": "aop:config",
+                 "aspectj-autoproxy": "aop:aspectj-autoproxy"}
+_HANGUL = re.compile(r"[\uac00-\ud7a3]")
+
+
 UPGRADE_REASONS_EN: dict[str, str] = {
     MORE_KEY: "and {n} more",
+    NEAR_TEMPLATE: "not turned into Spring Boot settings because of {why} ({names}); the file is carried as it is.",
+    "near:several-mappings": "several handler mappings",
+    "near:mapping-property": "a handler mapping setting Spring Boot cannot take",
+    "near:controller-property": "a controller setting Spring Boot cannot take",
+    "near:pattern-value": "an url pattern the settings cannot hold",
+    "near:no-view-resolver": "no view resolver",
+    "near:several-view-resolvers": "several view resolvers",
+    "near:view-property": "a view resolver setting Spring Boot cannot take",
+    "near:view-class": "a view resolver of another kind",
+    "near:view-value": "a view path the settings cannot hold",
+    "near:no-json-view": "no JSON view bean",
+    "near:referenced-elsewhere": "other beans referencing it",
+    "filter-scope-wider": "a filter mapped by servlet name to the dispatcher on `/` is now mapped to Spring Boot's "
+                          "dispatcher, which also serves the other dispatchers' addresses: the filter runs on more "
+                          "requests. Check that it behaves right on them.",
+    "filter-dispatcher-types": "the filter's mappings had different dispatcher types and were registered as one with "
+                               "all of them: it may run on more requests than before. Check it.",
+    "welcome-file-not-served": "welcome files the container opened for a folder address that Spring Boot does not "
+                               "open: they no longer answer `/` or their folder. Add a redirect or a controller where "
+                               "needed.",
+    "welcome-files-not-listed": "more welcome files Spring Boot does not open than could be listed. Look for welcome "
+                                "files other than index.html in the web folder.",
+    "root-scan-controllers": "the root context's component scan finds annotated controllers; no classic dispatcher "
+                             "served them, Spring Boot does. Check that no address opens that was closed before.",
     "name:component-scan": "component scan",
     "name:address-named-beans": "beans named after addresses",
     UNREADABLE_PART: "see the file",
@@ -852,8 +907,8 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "(carried as a file)", "id-clash": "bean id already defined in an imported file",
     "dispatcher-init-param": "dispatcher init-param", "dispatcher-config-class": "dispatcher context class",
     "dispatcher-multipart": "dispatcher multipart-config", "dispatcher-prefix": "dispatcher path prefix "
-    "(spring.mvc.servlet.path)", "dispatcher-extension": "a dispatcher for an extension the framework does not "
-    "serve. Its file was carried as it is: check that requests with that extension are handled as before.",
+    "(spring.mvc.servlet.path)", "dispatcher-extension": "this dispatcher is not one of the framework's shapes, "
+    "so its file was carried as it is. Check that requests with its extension are handled as before.",
     "dispatcher-path": "dispatcher mapped to another path", "no-key": "no matching Spring Boot key",
     "unsafe-value": "value that cannot be written as it is", "secret-from-property": "secret value, not carried",
     "extra-url-pattern": "further url-patterns (only the first is written)",
@@ -902,15 +957,15 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "order-not-set": "a pattern reaches beyond this dispatcher's addresses, so no order was set. As it is, this "
                      "mapping's addresses do not answer: narrow the patterns to the dispatcher's addresses and set an "
                      "order.",
-    "view-resolver-conflict": "the carried JSP view resolver overlaps Spring Boot's: the prefix and suffix written for "
-                              "Spring Boot have no effect and pages are found through this resolver. Check that the "
-                              "pages open as before.",
+    "view-resolver-conflict": "the carried JSP view resolver overlaps Spring Boot's: `spring.mvc.view.prefix` and "
+                              "`.suffix`, written for the framework's pages, have no effect and those pages are found "
+                              "through this resolver. Check that the framework's pages open as before.",
     "placeholder-configurer": "the carried ${…} configurer now applies to every bean of the application; a key it "
                               "cannot find stops the start. Start the application and check.",
     "same-class-in-root": "a root context bean has the same class, so injection by type now finds two beans. If the "
                           "start stops, name the bean where it is injected.",
     "addresses-may-open": "the classic dispatcher served only its declared mapping; Spring Boot also serves annotated "
-                          "controllers and address-named beans. Check that no address opens that was closed before.",
+                          "controllers and beans named after addresses. Check that no address opens that was closed before.",
     "root-proxying-applies": "the root context's proxying (AOP, transactions) now reaches the carried beans too. "
                              "Check how they behave.",
     "servlet-config-aware": "a ServletConfigAware bean no longer gets the old servlet's config. Check the code that "
@@ -953,7 +1008,9 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "kept-as-context": "dispatcher file kept as a context file", "yaml-overridden": "application.yml in the same "
     "folder (the generated properties win)", "entry-limit": "files past the entry limit not looked at",
     "pattern-as-written": "classpath pattern imported as written", "imported-as-written": "unreadable context file "
-    "imported unchanged", "boot-app-present": "module already has a Spring Boot application class (web.xml left)",
+    "imported unchanged", "boot-app-present": "this module is already a Spring Boot application, so Spring "
+    "Boot does not read its web.xml: the filters, servlets and addresses of that web.xml do not exist when the "
+    "application runs. Move them to Spring Boot configuration by hand.",
 }
 
 
@@ -968,7 +1025,7 @@ def upgrade_item_parts(what: str, known: Any = None, code: str = "") -> list[tup
 
     Form (``sbmig/fwupgrade/model.py``): ``<reason>``, ``<reason>: <names>`` or names, parts joined by ``"; "``
     (``webplan.ITEM_SEPARATOR``). For the item codes of ``model.ITEM_NAMES_FIRST`` a part without ``": "`` is names
-    (never looked up as a reason, FIX2.md rule 8); for the other codes it must be a known reason. ``code`` empty =
+    (never looked up as a reason, docs/FW-UPGRADE.md section 10); for the other codes it must be a known reason. ``code`` empty =
     the item code is not known: a colon-less part that is a known reason is a reason, else names."""
     known = UPGRADE_REASONS_EN if known is None else known
     names_first = code in _names_first()
@@ -1028,9 +1085,15 @@ def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], ki
                 bean, param, key = names.split(", ")
                 parts.append(reasons[SECRET_TEMPLATE].format(key=span(key, 200), bean=span(bean, 200),
                                                              param=span(param, 200)))
-            elif reason and names and _is_sentence(reasons[reason]):
-                # 할 일까지 적은 문장이면 대상 이름은 문장 뒤 괄호에 쓴다
-                parts.append(f"{text(reasons[reason], 400)} ({name_list(names, reasons, span)})")
+            elif reason and names and code == "DISPATCHER_CARRIED" and f"near:{reason}" in reasons:
+                # 바꾸지 못한 모양: 이유와 대상, 그리고 그래서 어떻게 했는지
+                parts.append(reasons[NEAR_TEMPLATE].format(why=text(reasons[f"near:{reason}"], 200),
+                                                           names=name_list(names, reasons, span)))
+            elif reason and _is_sentence(reasons[reason]):
+                # 할 일까지 적은 문장이면 대상 이름은 문장 끝 괄호에 쓰고 마침표로 끝낸다
+                names = _proxy_names(names) if reason in PROXY_REASONS else names
+                parts.append(sentence_with_names(text(reasons[reason], 400),
+                                                 name_list(names, reasons, span) if names else ""))
             elif reason:
                 parts.append(text(reasons[reason], 400) + (f" — {name_list(names, reasons, span)}" if names else ""))
             elif names:
@@ -1043,6 +1106,19 @@ def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], ki
     body = "; ".join(parts)
     line = f"{span(f, 200)}: {body}" if f and body else (body or span(f, 300))
     return f"{tag}{line}"
+
+
+def _proxy_names(names: str) -> str:
+    return ", ".join(_PROXY_PREFIX.get(n.strip(), n.strip()) for n in names.split(", "))
+
+
+def sentence_with_names(phrase: str, names: str) -> str:
+    """할 일까지 적은 문장 끝에 대상 이름을 괄호로 붙이고 마침표로 끝낸다.
+    한국어 문장은 괄호 앞에 띄어 쓰지 않는다(「…확인해 주세요(`x`).」)."""
+    body = phrase.rstrip().rstrip(".")
+    if not names:
+        return body + "."
+    return f"{body}({names})." if _HANGUL.search(body[-3:] or "") else f"{body} ({names})."
 
 
 def name_list(names: str, words: dict[str, str], span: Any = None) -> str:
@@ -1085,7 +1161,7 @@ def upgrade_kind(info: Any) -> str:
     """업그레이드가 무엇을 했는지 반환한다. 웹 모듈 하나라도 Spring Boot 애플리케이션으로 바꿨으면 ``application``이다.
     그 표시는 없앤 파일 가운데 ``web.xml``이 있는 것이다. 그 밖은 ``versions``(프레임워크 버전, pom, XML 고침만)다.
 
-    Contract: out/scratch/fwupgrade/FIX3.md rule 6; the run status (`upgrade.kind`) uses it too."""
+    Contract: docs/FW-UPGRADE.md section 11; the run status (`upgrade.kind`) uses it too."""
     removed = [str(x) for x in (getattr(info, "removed", None) or [])]
     return "application" if any(x.replace("\\", "/").rsplit("/", 1)[-1] == "web.xml" for x in removed) else "versions"
 
@@ -1108,6 +1184,20 @@ def module_made_application(info: Any, module: dict) -> bool:
     return False
 
 
+def made_applications(info: Any) -> list[str]:
+    """Spring Boot 애플리케이션으로 바꾼 모듈의 경로를 반환한다(``module_made_application``)."""
+    mods = [m for m in getattr(info, "modules", None) or [] if isinstance(m, dict)]
+    return [str(m.get("path") or ".") for m in mods if module_made_application(info, m)]
+
+
+def whole_project_made(info: Any) -> bool:
+    """모든 모듈을 Spring Boot 애플리케이션으로 바꿨으면 True를 반환한다. 모듈 목록이 없으면 종류로 정한다."""
+    mods = [m for m in getattr(info, "modules", None) or [] if isinstance(m, dict)]
+    if not mods:
+        return upgrade_kind(info) == "application"
+    return len(made_applications(info)) == len(mods)
+
+
 def version_kept(u: Any) -> bool:
     """업그레이드에서 프레임워크 버전이 바뀌지 않았으면 True를 반환한다. 전 버전을 읽지 못했으면 False다."""
     from sbmig.fwupgrade.modules import UNKNOWN_VERSION
@@ -1128,8 +1218,12 @@ def upgrade_paragraph_en(u: Any, fw: str) -> str:
         raised = ("was already on its Spring Boot line and kept its version, and" if kept else
                   "was raised to its Spring Boot line and")
         dispatchers = " and the dispatcher XML" if int((u.counts or {}).get("dispatcher_files") or 0) else ""
-        text = (f"The project keeps {fw}: after the recipes (OpenRewrite) the framework {raised} the project became a "
-                f"Spring Boot application in place. `web.xml`{dispatchers} became Spring Boot configuration "
+        made = made_applications(u)
+        who = ("the project became a Spring Boot application" if whole_project_made(u) else
+               ("the web module " if len(made) == 1 else "the web modules ") + md_span(", ".join(made), 200)
+               + (" became a Spring Boot application" if len(made) == 1 else " became Spring Boot applications"))
+        text = (f"The project keeps {fw}: after the recipes (OpenRewrite) the framework {raised} {who} in place. "
+                f"`web.xml`{dispatchers} became Spring Boot configuration "
                 "(`application.properties`, a generated application class)")
         text += ("; the application context XML stays and is imported." if u.kept_xml else ".")
     else:
@@ -2324,8 +2418,14 @@ def settled_upgrade_report(r: RunReport) -> RunReport:
     applied = upgraded(r)
     # 결과를 아는 것은 보고서다. 빌드가 있었는지와 이유 줄이 있는지를 넘긴다(받는 함수가 받을 때만)
     params = inspect.signature(settle_upgrade_line).parameters
-    facts = {k: v for k, v in (("built", r.final_build is not None), ("reason", upgrade_end(r) == "reason"))
-             if k in params}
+    u = r.upgrade
+    known = (("built", r.final_build is not None), ("reason", upgrade_end(r) == "reason"),
+             # 업그레이드의 종류, 버전이 움직였는지, 프로젝트 전체를 바꿨는지
+             ("kind", upgrade_kind(u) if u is not None else "application"),
+             ("raised", not version_kept(u) if u is not None else True),
+             ("whole", whole_project_made(u) if u is not None else True),
+             ("converted", conversion_ran(r)))
+    facts = {k: v for k, v in known if k in params}
 
     built = r.final_build is not None
 

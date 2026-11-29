@@ -100,6 +100,7 @@ from sbmig.core.stage import stage
 from sbmig.analyze.bundled_jars import providers
 from sbmig.analyze.framework import is_upgraded, reduced_parent_reason
 from sbmig.fix.context import upgrade_scope_head
+from sbmig.fwupgrade.contextxml import max_xml_bytes, parse_xml, read_xml_bytes
 from sbmig.restructure.bundled_jars import repository_state_fn
 from sbmig.restructure.system_jars import WiredJar, bundled_jar_followup, wire_bundled_jar
 from sbmig.errors.cases import OUT_OF_SCOPE, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, UPGRADED_GUARD_NOTE
@@ -449,6 +450,9 @@ PRE_TRY_APPLY_FAILURES = VERSION_TRY_APPLY_FAILURES   # 모든 사전 시도에 
 # 프레임워크 프로젝트의 "Scope of this run" 절 길이 한도와, 되돌린 시도의 이유 문장 머리말
 SCOPE_FACTS_MAX_CHARS = 1200
 FRAMEWORK_GUARD_PREFIX = "framework project:"
+# 업그레이드 검사가 <import>를 따라가는 깊이와 파일 수의 한도
+IMPORT_WALK_DEPTH = 8
+IMPORT_WALK_FILES = 200
 # 업그레이드가 만든 것을 되돌린 시도의 이유 문장에만 있는 부분. 이 문장으로 되돌린 저장 버전은 다시 쓰지 않는다
 UPGRADE_GUARD_MARK = "This framework was upgraded to its Spring Boot line:"
 # 프레임워크 검사가 예외로 끝나 시도를 거부할 때 남기는 이유 문장이다. 예외 내용은 넣지 않는다
@@ -5025,7 +5029,7 @@ class BuildFixLoop:
 
         Applied = a reduced run whose `profile.framework.way` is `upgrade` (`is_upgraded`) AND `self.upgrade`
         (`report.upgrade`, set by `Orchestrator._upgrade_refresh` at `transform.framework_upgrade`) says
-        `upgraded`. A planned upgrade alone changes nothing (FIX1.md A)."""
+        `upgraded`. A planned upgrade alone changes nothing (`docs/FW-UPGRADE.md` section 11)."""
         if not self._reduced_scope() or not is_upgraded(getattr(self.profile, "framework", None)):
             return None
         u = self.upgrade
@@ -5051,8 +5055,9 @@ class BuildFixLoop:
             may = ("a fix may: change project sources and JSPs, and change dependencies as in any Spring Boot project "
                    "(versions by rule 14)")
             must_not = ("a fix must not: change the framework's version, change any <parent>, move modules, bring "
-                        "web.xml back, change the @ImportResource list, delete or move the imported XML files, replace "
-                        "the XML bean definitions imported with @ImportResource by Java configuration")
+                        "web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
+                        "bean definitions from them, replace the XML bean definitions imported with @ImportResource by "
+                        "Java configuration")
         else:
             head = (f"this run: Java {java} and javax.* to jakarta.* only; the parents, the module layout and the "
                     "Spring / Spring Boot line are the project's own, sbmig did not restructure anything")
@@ -5275,7 +5280,7 @@ class BuildFixLoop:
         """업그레이드를 적용한 실행에서 시도가 업그레이드가 만든 것을 되돌렸는지 확인한다. 그랬으면 이유 문장을 반환한다.
         ``@ImportResource`` 목록을 바꾸거나, 불러오는 XML 파일을 지우거나 옮기거나, 없앤 파일을 다시 만든 경우다.
 
-        FIX3.md rule 12. (a) a Java file that had `@ImportResource(...)` at `pre` whose argument text (white space
+        `docs/FW-UPGRADE.md` section 11 (the guard). (a) a Java file that had `@ImportResource(...)` at `pre` whose argument text (white space
         removed) differs now, or that is gone; (b) a file an imported location names (`kept_xml`, `moved`, the
         `classpath:` literals of those annotations, under `<module>/src/main/resources`; a pattern or a location
         that maps to no file at `pre` is skipped) that existed at `pre` and is gone now; (c) a path of
@@ -5314,7 +5319,8 @@ class BuildFixLoop:
             after = now(path)
             args1 = _import_resource_args(after) if after is not None else None
             if args1 is None or "".join(args0.split()) != "".join(args1.split()):
-                problems.append(f"changed the @ImportResource list of {path}")
+                gone = " (the annotation is gone or commented out)" if args1 is None else ""
+                problems.append(f"changed the @ImportResource list of {path}{gone}")
         protected: list[str] = []
         roots = [str(m.get("path") or ".") for m in list(getattr(u, "modules", None) or []) if isinstance(m, dict)]
         for item in [*list(getattr(u, "kept_xml", None) or []), *list(getattr(u, "moved", None) or [])]:
@@ -5324,13 +5330,25 @@ class BuildFixLoop:
             elif item and ":" not in item:
                 protected.append(_norm_path(item))
         for mod, loc in locations:
-            rel = loc.split(":", 1)[1].lstrip("/") if loc.startswith("classpath:") else ""
-            if not rel or any(ch in rel for ch in "*?{"):
-                continue                                    # 패턴이나 파일로 옮길 수 없는 위치는 건너뛴다
-            protected.append(_norm_path(f"{mod}src/main/resources/{rel}"))
-        for path in dict.fromkeys(protected):
-            if at_pre(path) is not None and not self.ws.exists(path):
+            rel = _classpath_rel(loc)
+            if rel:
+                protected.append(_norm_path(f"{mod}src/main/resources/{rel}"))
+        # 불러오는 XML이 <import>로 다시 불러오는 파일도 지킨다(시도 전 트리에서 따라간다)
+        for path, (data0, before) in self._imported_set(pre, list(dict.fromkeys(protected))).items():
+            if not self.ws.exists(path):
                 problems.append(f"deleted or moved the imported XML file {path}")
+                continue
+            if before is None or path not in changed:
+                continue                                    # 읽지 못한 파일은 지우기와 옮기기만 지킨다
+            data1, why = read_xml_bytes(self.ws.abs(path), None)
+            after = _xml_counts(data1) if data1 is not None else None
+            if after is None:
+                problems.append(f"removed bean definitions from the imported XML file {path} (it can no longer be "
+                                "read)")
+            elif after[0] < before[0] or after[1] < before[1]:
+                what = [f"{before[0] - after[0]} bean definition(s)" if after[0] < before[0] else "",
+                        f"{before[1] - after[1]} <import> element(s)" if after[1] < before[1] else ""]
+                problems.append(f"removed {' and '.join(x for x in what if x)} from the imported XML file {path}")
         for item in list(getattr(u, "removed", None) or []):
             path = _norm_path(str(item or ""))
             if path and at_pre(path) is None and self.ws.exists(path):
@@ -5340,9 +5358,63 @@ class BuildFixLoop:
         shown = "; ".join(problems[:4]) + (f"; … (+{len(problems) - 4})" if len(problems) > 4 else "")
         return self._guard_sentence(
             f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. {UPGRADE_GUARD_MARK} a fix must "
-            "not bring web.xml back, change the @ImportResource list, delete or move the imported XML files or "
-            "replace the XML bean definitions imported with @ImportResource by Java configuration; fix the code "
-            "instead")
+            "not bring web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
+            "bean definitions from them or replace the XML bean definitions imported with @ImportResource by Java "
+            "configuration; fix the code instead")
+
+    def _imported_set(self, pre: str, roots: list[str]) -> dict[str, tuple[Optional[bytes], Optional[tuple[int, int]]]]:
+        """시도 전 트리에서 불러오는 XML 파일과 그 파일들이 ``<import resource>``로 닿는 파일을 모은다.
+        파일마다 (시도 전 바이트, (빈 수, import 수))를 반환한다. 읽지 못한 파일은 둘 다 None이다.
+        시도 전에 없던 뿌리는 뺀다. 깊이와 개수에 한도가 있다.
+
+        `docs/FW-UPGRADE.md` section 11 (the guard). Resolution as the upgrade does it: `classpath:` under the importing module's
+        `src/main/resources`, a relative location beside the importing file, `/x` from the module's resource root;
+        patterns, `${…}`, `file:` and absolute URLs are skipped. `IMPORT_WALK_DEPTH` / `IMPORT_WALK_FILES`."""
+        out: dict[str, tuple[Optional[bytes], Optional[tuple[int, int]]]] = {}
+        todo = [(r, 0) for r in roots]
+        while todo and len(out) < IMPORT_WALK_FILES:
+            path, depth = todo.pop(0)
+            if path in out:
+                continue
+            exists, data = self._bytes_at(pre, path)
+            if not exists:
+                continue                                    # 시도 전에 없던 파일은 지킬 것이 없다
+            doc = _xml_doc(data) if data is not None else None
+            out[path] = (data, _xml_counts(data) if doc is not None else None)
+            if doc is None or depth >= IMPORT_WALK_DEPTH:
+                continue
+            res_root = path.split("src/main/resources/", 1)[0] + "src/main/resources/" \
+                if "src/main/resources/" in path else posixpath.dirname(path) + "/"
+            for el in doc.elements:
+                if el.local != "import":
+                    continue
+                loc = (el.get("resource") or "").strip()
+                rel = _classpath_rel(loc) if loc.startswith("classpath") else None
+                if rel:
+                    target = _norm_path(res_root + rel)
+                elif loc and ":" not in loc and not any(ch in loc for ch in "*?{$"):
+                    target = _norm_path(res_root + loc.lstrip("/")) if loc.startswith("/") else \
+                        _norm_path(posixpath.normpath(posixpath.join(posixpath.dirname(path), loc)))
+                else:
+                    continue                                # 파일로 옮길 수 없는 위치는 건너뛴다
+                if target and not target.startswith("../"):
+                    todo.append((target, depth + 1))
+        return out
+
+    def _bytes_at(self, pre: str, path: str) -> tuple[bool, Optional[bytes]]:
+        """커밋 ``pre``의 파일이 있는지와 그 바이트를 반환한다. ``files.max_xml_kb``보다 크면 바이트는 None이다."""
+        if not pre:
+            return False, None
+        try:
+            size = self.ws._git_bytes("cat-file", "-s", f"{pre}:{path}", check=False)   # noqa: SLF001 - 같은 패키지 계열
+            if size.returncode != 0:
+                return False, None
+            if int((size.stdout or b"0").strip() or 0) > max_xml_bytes(None):
+                return True, None
+            cp = self.ws._git_bytes("show", f"{pre}:{path}", check=False)              # noqa: SLF001
+            return (True, bytes(cp.stdout or b"")) if cp.returncode == 0 else (True, None)
+        except Exception:  # noqa: BLE001 - 읽지 못하면 있는 것으로 보고 지우기만 지킨다
+            return True, None
 
     def _retire_upgrade_breaker(self, att: FixAttempt) -> None:
         """업그레이드가 만든 것을 되돌려 검사에 걸린 저장 버전을 다시는 고르지 않게 한다. 예외를 던지지 않는다.
@@ -6643,36 +6715,71 @@ def _versions_line(rv: Any, key: str, current: str | None) -> str:
 
 
 
+def _java_code_view(text: str) -> str:
+    """Java 소스에서 주석과 문자열, 문자, 텍스트 블록 리터럴을 공백으로 바꾼 같은 길이의 글자열을 반환한다.
+    줄바꿈은 남긴다. 닫히지 않은 주석이나 리터럴은 끝까지를 그것으로 본다.
+
+    `docs/FW-UPGRADE.md` section 11: the guard searches code, not text. One pass of one regular expression whose alternatives
+    each move forward without backtracking into each other (linear on hostile input)."""
+    return _JAVA_SKIP_RE.sub(lambda m: _NOT_NEWLINE_RE.sub(" ", m.group(0)), text)
+
+
 def _import_resource_args(text: Optional[str]) -> Optional[str]:
-    """Java 소스에서 첫 ``@ImportResource(...)``의 괄호 안 글자를 반환한다. 없으면 None이다.
-    문자열 안의 괄호는 세지 않는다. 괄호가 닫히지 않으면 끝까지를 반환한다."""
+    """Java 소스에서 코드에 있는 첫 ``@ImportResource(...)``의 괄호 안 원래 글자를 반환한다. 없으면 None이다.
+    주석 안의 주석(주석 처리한 것)과 문자열 안의 글자는 찾지 않는다. 괄호가 닫히지 않으면 끝까지를 반환한다.
+
+    The search and the paren matching run on `_java_code_view`; the returned text is the original's at the
+    same positions, so the literals of the argument list compare as written."""
     if not text:
         return None
-    m = _IMPORT_RESOURCE_RE.search(text)
+    view = _java_code_view(text)
+    m = _IMPORT_RESOURCE_RE.search(view)
     if m is None:
         return None
-    i, depth, out, quote = m.end(), 1, [], ""
-    limit = min(len(text), i + 20000)                    # 한 주석의 인자는 길지 않다. 끝없는 입력에도 선형이다
-    while i < limit:
-        ch = text[i]
-        if quote:
-            if ch == "\\" and i + 1 < limit:
-                out.append(text[i:i + 2])
-                i += 2
-                continue
-            if ch == quote:
-                quote = ""
-        elif ch in "\"'":
-            quote = ch
-        elif ch == "(":
+    i, depth = m.end(), 1
+    while i < len(view):
+        ch = view[i]
+        if ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
             if depth == 0:
                 break
-        out.append(ch)
         i += 1
-    return "".join(out)
+    return text[m.end():i]
+
+
+def _classpath_rel(loc: str) -> str:
+    """``classpath:`` 위치에서 자원 폴더 안의 상대 경로를 반환한다. 패턴, ``${…}``, 다른 꼴이면 빈 문자열이다."""
+    loc = str(loc or "").strip()
+    if not loc.startswith("classpath:"):
+        return ""
+    rel = loc.split(":", 1)[1].lstrip("/")
+    return "" if not rel or any(ch in rel for ch in "*?{$") else rel
+
+
+def _xml_doc(data: Optional[bytes]) -> Any:
+    """업그레이드의 안전한 XML 읽기로 문서를 만든다. 읽지 못하면 None이다."""
+    if not data:
+        return None
+    try:
+        doc, _problem = parse_xml(data, None)
+    except Exception:  # noqa: BLE001 - 읽지 못하는 파일은 세지 않는다
+        return None
+    return doc
+
+
+def _xml_counts(data: Optional[bytes]) -> Optional[tuple[int, int]]:
+    """XML 바이트의 (``bean`` 요소 수, ``import`` 요소 수)를 반환한다. 깊이와 관계없이 센다. 읽지 못하면 None이다.
+
+    Elements by local name through `sbmig.fwupgrade.contextxml.parse_xml` (entities, DTD and network off, the
+    `files.max_xml_kb` cap). A file that does not parse counts as None: readable before and not after is
+    "emptied"."""
+    doc = _xml_doc(data)
+    if doc is None:
+        return None
+    return (sum(1 for el in doc.elements if el.local == "bean"),
+            sum(1 for el in doc.elements if el.local == "import"))
 
 
 def _string_literals(text: str) -> list[str]:
@@ -6680,7 +6787,11 @@ def _string_literals(text: str) -> list[str]:
     return [m.group(1) for m in _STRING_LITERAL_RE.finditer(text or "")]
 
 
-_IMPORT_RESOURCE_RE = re.compile(r"@(?:[\w.]+\.)?ImportResource\s*\(")
+# 텍스트 블록, 문자열, 문자, 줄 주석, 블록 주석. 닫히지 않으면 끝까지다
+_JAVA_SKIP_RE = re.compile(r'"""(?:\\.|[^\\])*?(?:"""|\Z)|"(?:\\.|[^"\\])*(?:"|\Z)|\'(?:\\.|[^\'\\])*(?:\'|\Z)'
+                           r"|//[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
+_NOT_NEWLINE_RE = re.compile(r"[^\n]")
+_IMPORT_RESOURCE_RE = re.compile(r"@(?:[\w$]+\.)*ImportResource\b\s*\(")
 _STRING_LITERAL_RE = re.compile(r'"((?:[^"\\\n]|\\.){0,400})"')
 
 

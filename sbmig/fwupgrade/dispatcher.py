@@ -28,9 +28,11 @@ import bisect
 import re
 
 from sbmig.fwupgrade.contextxml import (
+    CONTEXT_NS,
     Decl,
     SpanIndex,
     XmlDoc,
+    XmlElement,
     apply_spans,
     beans_root,
     cached,
@@ -46,6 +48,7 @@ from sbmig.fwupgrade.contextxml import (
     proxying_namespaces,
     removal_span,
     safe_names,
+    split_names,
 )
 from sbmig.fwupgrade.model import DispatcherFile, MergeFacts, Prop, SpanEdit
 from sbmig.fwupgrade.xmlfix import fix_edits
@@ -59,6 +62,10 @@ DISPATCHER_CARRIED_REASONS = ("order-set", "order-not-set", "mvc-removed", "mvc-
                               "application-wide", "view-resolver-conflict", "placeholder-configurer",
                               "same-class-in-root", "addresses-may-open", "root-proxying-applies",
                               "servlet-config-aware")
+# Spring Boot에 이미 있는 매핑 클래스. 옮긴 것에는 order를 넣지 않고 항목에도 쓰지 않는다
+BEAN_NAME_MAPPING = "BeanNameUrlHandlerMapping"
+# parent 사슬을 따라가는 최대 단계
+MAX_PARENT_DEPTH = 16
 # URL 키를 읽는 핸들러 매핑 클래스(단순 이름). 키가 없는 매핑은 order를 넣지 않는다
 MAPPING_KEY_CLASSES = ("SimpleUrlHandlerMapping",)
 # 규칙에 없을 때 쓰는 값. DispatcherServlet이 타입으로 찾아 쓰던 빈의 클래스 이름 끝과 mvc 요소 이름이다
@@ -331,14 +338,21 @@ def _order_inserts(doc: XmlDoc, decls: list[Decl], rules,
     edits: list[SpanEdit] = []
     ids: list[str] = []
     refused: list[str] = []
+    chain = _ParentChain(doc)
     for d in decls:
         el = d.el
-        if d.bean.element != "bean" or el.ns != root.ns or d.bean.simple not in classes:
+        if d.bean.element != "bean" or el.ns != root.ns:
+            continue
+        simple = chain.simple(d)
+        # Spring Boot에 같은 매핑이 있으므로 주소가 그대로 응답한다. order도 넣지 않고 항목에도 쓰지 않는다
+        if simple == BEAN_NAME_MAPPING or simple not in classes:
             continue
         if any(p.name == "order" for p in d.props):
             continue
-        if not _order_allowed(doc, d, patterns):
-            refused.append(d.bean.id or d.bean.simple)
+        # 다른 빈이 물려받는 빈이나 물려받는 빈에는 넣지 않는다. 물려받은 order가 다른 주소를 가져갈 수 있다
+        inherits = el.attr("parent") is not None or el.get("abstract").strip() == "true" or chain.is_parent(d)
+        if inherits or not _order_allowed(doc, d, patterns):
+            refused.append(d.bean.id or simple)
             continue
         indent = indentation(data, el.start)
         first = el.children[0] if el.children else None
@@ -355,6 +369,49 @@ def _order_inserts(doc: XmlDoc, decls: list[Decl], rules,
             edits.append(SpanEdit(at, at, nl + child + prop))
         ids.append(d.bean.id or d.bean.simple)
     return edits, ids, refused
+
+
+class _ParentChain:
+    """파일 안에서 ``parent`` 사슬을 따라 빈의 클래스를 찾는 클래스. 사슬은 ``MAX_PARENT_DEPTH``까지만 따라간다.
+
+    Bounded: each lookup follows at most ``MAX_PARENT_DEPTH`` links with a visited set (a cycle or a missing
+    parent ends it as "not known"); results are memoised per bean name, so a file costs O(beans * depth)."""
+
+    def __init__(self, doc: XmlDoc) -> None:
+        self.by_name: dict[str, XmlElement] = {}
+        self.parents: set[str] = set()
+        for el in doc.elements:
+            if el.ns != doc.root.ns or el.local != "bean":
+                continue
+            for n in [el.get("id"), *split_names(el.get("name"))]:
+                if n and n not in self.by_name:
+                    self.by_name[n] = el
+            if el.get("parent").strip():
+                self.parents.add(el.get("parent").strip())
+        self._memo: dict[int, str] = {}
+
+    def simple(self, d: Decl) -> str:
+        """빈 클래스의 단순 이름을 반환한다. 클래스가 없으면 parent 사슬에서 찾는다. 모르면 빈 문자열이다."""
+        el: XmlElement | None = d.el
+        seen: set[int] = set()
+        for _ in range(MAX_PARENT_DEPTH):
+            if el is None or id(el) in seen:
+                return ""
+            if id(el) in self._memo:
+                return self._memo[id(el)]
+            seen.add(id(el))
+            cls = el.get("class").strip()
+            if cls:
+                out = cls.rsplit(".", 1)[-1]
+                for x in seen:
+                    self._memo[x] = out
+                return out
+            el = self.by_name.get(el.get("parent").strip())
+        return ""
+
+    def is_parent(self, d: Decl) -> bool:
+        """다른 빈이 이 빈을 ``parent``로 쓰면 True를 반환한다."""
+        return bool(set(d.defines) & self.parents)
 
 
 def _leading(el, ns: str) -> list:
@@ -501,6 +558,33 @@ def _proxying(doc: XmlDoc, decls: list[Decl], rules) -> tuple[str, ...]:
     return tuple(dict.fromkeys(d.el.local for d in decls if d.el.local in spaces.get(d.el.ns, ())))
 
 
+def _same_view(d: Decl, want: tuple, ignored: set[str], standard: list[str]) -> bool:
+    """carried 뷰 리졸버가 mvc 모양에서 옮긴 것과 똑같이 동작하면 True를 반환한다.
+
+    All must hold: ``prefix`` and ``suffix`` are plain literals equal to ``want``; no other property (``p:``
+    attributes included) than those of ``view_ignored_props``; a ``viewClass`` only when its simple name is in
+    ``view_standard_classes``; no constructor argument or other child."""
+    if d.bean.ctor_args or d.extras:
+        return False
+    vals: dict[str, object] = {}
+    for p in d.props:
+        if p.name in vals:
+            return False
+        vals[p.name] = p
+    got = []
+    for n in ("prefix", "suffix"):
+        p = vals.pop(n, None)
+        if p is None or p.kind != "value" or not p.plain or not is_literal(p.value):
+            return False
+        got.append(p.value.strip())
+    if tuple(got) != want:
+        return False
+    vc = vals.pop("viewClass", None)
+    if vc is not None and not (vc.kind == "value" and vc.plain and vc.value.strip().rsplit(".", 1)[-1] in standard):
+        return False
+    return all(name in ignored for name in vals)
+
+
 def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) -> dict[str, list[str]]:
     """합치면서 달라질 수 있는 것을 이유 코드별 이름으로 반환한다. 필요한 정보가 없으면 그 이유는 쓰지 않는다."""
     out: dict[str, list[str]] = {}
@@ -512,16 +596,10 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
     jsp = set(rules.strs("dispatcher.jsp_view_resolver_classes") or ["InternalResourceViewResolver"])
     if merge is not None and merge.mvc_view is not None:
         want = tuple(str(x) for x in merge.mvc_view)
-        conflict = []
-        for d in beans:
-            if d.bean.simple not in jsp:
-                continue
-            vals = {p.name: p for p in d.props}
-            got = tuple(vals[n].value.strip() if n in vals and vals[n].kind == "value" and vals[n].plain
-                        and is_literal(vals[n].value) else None for n in ("prefix", "suffix"))
-            if got != want:
-                conflict.append(label(d))
-        out["view-resolver-conflict"] = conflict
+        ignored = set(rules.strs("dispatcher.shapes.mvc.view_ignored_props"))
+        standard = rules.strs("dispatcher.shapes.mvc.view_standard_classes")
+        out["view-resolver-conflict"] = [label(d) for d in beans
+                                         if d.bean.simple in jsp and not _same_view(d, want, ignored, standard)]
     ph_classes = set(rules.strs("placeholder.classes"))
     ph_element = rules.text("placeholder.namespace_element", "property-placeholder")
     out["placeholder-configurer"] = [label(d) for d in beans if d.bean.simple in ph_classes] + [
@@ -534,7 +612,7 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
     if mappings and not annotation_driven:
         scans = set(rules.strs("dispatcher.scan_elements") or ["component-scan"])
         opened = []
-        if any(d.el.ns != doc.root.ns and d.el.local in scans for d in decls):
+        if any(d.el.ns == CONTEXT_NS and d.el.local in scans for d in decls):
             opened.append("component-scan")
         if any(n.startswith("/") for d in beans for n in d.defines):
             opened.append("address-named-beans")

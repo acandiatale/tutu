@@ -1,7 +1,7 @@
 """사내 프레임워크 프로젝트 하나를 Spring Boot 프로젝트로 전환하는 모듈.
 변환 단계를 차례로 호출하고 생성한 프로젝트를 출력 폴더에 쓴 뒤 요약을 반환한다.
 
-Contract: out/scratch/fwconvert/ROUND2.md section P (the step order), docs/FW-CONVERT.md sections 3 and 4.
+Contract: docs/FW-CONVERT.md sections 3 and 4, docs/INTERFACES.md "v2.1z-cm" (the step order).
 
 ``convert_project`` never writes under ``src_root``. It refuses an ``out_root`` that is a file, is not empty, or
 lies inside ``src_root`` (an error, nothing written). Nothing to convert (``has_convertible``: no SQL file whose root is
