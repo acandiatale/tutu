@@ -1381,6 +1381,21 @@
   }
   // 엔진의 중단 사유(`중단: …`)는 끝까지 남긴다. 뒤에 오는 파드 안내(ending, api-back)가 덮어쓰면 중단 사유를 알 수 없게 된다
   let abortNote = '';
+  let abortKind = '', abortRaw = '';   // 레일 안내 줄의 중단 종류와 엔진의 사유 원문
+  // 레일 안내 줄의 중단 사유. 업그레이드 안내가 한국어 사유 전문을 보여 주면 그 첫 문장을 쓴다.
+  // 잘린 영어 경로가 한국어 설명 아래에 남지 않게 하기 위해서다. 다른 실행은 엔진의 사유 그대로다
+  function abortNoteText() {
+    const ko = upStopFirstSentence();
+    return (abortKind === 'refused' ? '처리 불가: ' : '오류: ') + (ko || abortRaw);
+  }
+  // 업그레이드 안내가 이미 보이는 상태에서 사유를 받으면 레일 안내 줄도 바꾼다. 다른 내용으로 바뀐 줄은 건드리지 않는다
+  function refreshAbortNote() {
+    if (!abortKind || abortKind === 'stopped') return;
+    const t = abortNoteText();
+    if ($('railnote').textContent === abortNote) $('railnote').textContent = t;
+    abortNote = t;
+    toneRailNote();
+  }
   // 이 실행에 중단을 요청했는지 여부다. 중단 뒤 파드가 정리되면 실패가 아니라 중단으로 그린다
   let stopAsked = false;
   const STOP_NOTE = '중단 요청으로 멈췄습니다. 마지막 빌드는 하지 않았습니다.';
@@ -1395,7 +1410,7 @@
   const REM_STEPS = ['intake', FLOW_REM, 'finalize'];
   let railFlow = FLOW_FULL;
   function resetRail(flow) {
-    const g = $('rail'); g.innerHTML = ''; abortNote = '';
+    const g = $('rail'); g.innerHTML = ''; abortNote = ''; abortKind = ''; abortRaw = '';
     convFailed = false; verifyFailed = false; convDone = null;
     railFlow = flow === FLOW_REM ? FLOW_REM : FLOW_FULL;
     if (railFlow === FLOW_REM) {
@@ -1519,6 +1534,13 @@
     return u.bootVersion ? `${verb} 버전은 프레임워크 ${u.toVersion}, Spring Boot ${u.bootVersion}입니다.`
                          : `${verb} 버전은 프레임워크 ${u.toVersion}입니다.`;
   }
+  // Spring Boot 애플리케이션으로 바꾼 대상을 목적어로 반환한다. 전체면 '프로젝트를', 웹 모듈 한두 개면 그 이름,
+  // 더 많으면 개수다. 기록이 없으면 빈 문자열이다
+  function upAppTarget(u) {
+    if (u.whole === true) return '프로젝트를';
+    if (u.whole !== false || !u.apps || !u.apps.length) return '';
+    return u.apps.length <= 2 ? `웹 모듈(${u.apps.join(', ')})을` : `웹 모듈 ${u.apps.length}개를`;
+  }
   // 빌드 오류 자동 수정 여부는 줄인 범위 정보(profile.framework.fix_loop = upgrade.fix_loop)를 따른다. 모르면 설정 값을 쓴다
   function upFix(fw) { return fw ? fw.fixLoop : !(fwCfg && fwCfg.upgrade_fix_loop === false); }
   // 끝난 방식에 맞춰 "어느 단계 전에 끝났는지"를 쓴다. where는 '업그레이드 단계' 또는 '빌드'다
@@ -1553,12 +1575,15 @@
     }
     if (state === 'upgraded') {
       // 무엇을 바꿨는지(kind)에 맞춰 쓴다. application: 웹 모듈을 Spring Boot 애플리케이션으로 바꿈, versions: 버전과 pom만
+      // 애플리케이션으로 바꾼 것이 프로젝트 전체인지, 일부 웹 모듈인지는 보고서의 기록(whole, applications)을 따른다.
+      // 기록이 없으면 무엇을 바꿨는지 모르는 것으로 보고 중립 문장을 쓴다
+      const target = u.kind !== 'application' ? '' : upAppTarget(u);
       const head = !upSame(u) ? `${who}를 Spring Boot를 지원하는 버전으로 올렸습니다.`
-        : (u.kind === 'application' ? `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.`
+        : (target ? `${who} 버전은 그대로 두고, ${target} Spring Boot 애플리케이션으로 바꿨습니다.`
           : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom과 설정 파일을 Spring Boot에 맞게 고쳤습니다.`
                                    : `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.`));
       const what = u.kind === 'versions' ? (upSame(u) ? '프로젝트 구조는 바꾸지 않았습니다.' : 'pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다.')
-        : (u.kind === 'application' && !upSame(u) ? '프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.' : '');
+        : (target && !upSame(u) ? `${target} Spring Boot 애플리케이션으로 바꿨습니다.` : '');
       if (!done) {
         return [head, join(upVersions(u, '올린'), what, fix ? '빌드 오류는 자동으로 수정합니다.' : '빌드 오류 자동 수정은 하지 않습니다.',
                            items, fwRemAlways ? FW_REM_ALWAYS : '')];
@@ -1574,6 +1599,8 @@
       // "적용했다"는 자동 변환까지 간 실행에만 쓴다. 진행 중이거나 그 전에 끝난 실행은 어떤 방법으로 진행하는지를 쓴다
       let jak;
       if (!done) jak = 'JDK 21, Jakarta만 적용하는 방법으로 진행합니다.';
+      // 시험 실행은 자동 변환 결과가 있어도 프로젝트를 바꾸지 않는다
+      else if (u.dryRun) jak = 'JDK 21, Jakarta만 적용하는 방법으로 진행했고, 시험 실행(dry run)이라 프로젝트는 바꾸지 않았습니다.';
       else if (u.converted === true) jak = 'JDK 21, Jakarta만 적용했습니다.';
       else if (u.converted === false) jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEndedBefore(u.ended || '', '자동 변환'));
       else jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEnded(u.ended || ''));
@@ -1609,6 +1636,12 @@
   }
   // 멈춘 실행의 한국어 사유(상태의 abort_reason_ko). 업그레이드를 멈춘 실행의 안내에만 쓴다
   let fwAbort = '';
+  // 업그레이드 안내가 한국어 사유를 보여 주는 실행이면 그 사유의 첫 문장을 반환한다. 아니면 빈 문자열이다
+  function upStopFirstSentence() {
+    if (fwConv || !fwUp || !fwAbort || (fwUp.state !== 'failed' && fwUp.state !== 'unavailable')) return '';
+    const m = fwAbort.match(/^.*?다\./s);
+    return (m ? m[0] : fwAbort).trim();
+  }
   function setFwAbort(st) {
     const t = st && typeof st.abort_reason_ko === 'string' ? st.abort_reason_ko.trim().slice(0, 4000) : '';
     if (t === fwAbort) return;
@@ -1640,6 +1673,11 @@
       if (typeof src.converted === 'boolean') u.converted = src.converted; else if (p.converted !== undefined && p.state === state) u.converted = p.converted;
       // 무엇을 바꿨는지는 보고서의 기록에만 있다. 저널 이벤트가 뒤에 와도 지우지 않는다
       if (src.kind === 'application' || src.kind === 'versions') u.kind = src.kind; else if (p.kind && p.state === state) u.kind = p.kind;
+      // 애플리케이션으로 바꾼 범위도 보고서의 기록에만 있다
+      if (typeof src.whole === 'boolean') {
+        u.whole = src.whole;
+        u.apps = Array.isArray(src.applications) ? src.applications.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 200)).slice(0, 20) : [];
+      } else if (p.whole !== undefined && p.state === state) { u.whole = p.whole; u.apps = p.apps; }
     }
     if (JSON.stringify(u) === JSON.stringify(fwUp)) return;
     fwUp = u;
@@ -1662,6 +1700,7 @@
       setText(id + '-body', fwConv ? convBody(fwConv) : (up ? up[1] : (fwReduced ? fwBody(fwInfo) : '')));
       $(id + '-body').classList.toggle('why', !!(up && up[2]));   // 사유 전문이면 긴 경로도 줄을 바꾼다
     }
+    refreshAbortNote();                               // 레일 안내 줄의 중단 사유도 같은 한국어 사유를 따른다
   }
   // 올리기 전 안내. /api/configs의 framework가 configured일 때만 보여 준다
   function setUploadFramework(f) {
@@ -1766,7 +1805,10 @@
     const kind = !u.aborted ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));
     el.classList.add(kind);
     if (u.aborted) {
-      abortNote = kind === 'stopped' ? STOP_NOTE : (kind === 'refused' ? `처리 불가: ${u.aborted}` : `오류: ${u.aborted}`);
+      abortKind = kind; abortRaw = String(u.aborted);
+      // 업그레이드 안내가 한국어 사유를 보여 주는 실행만 그 첫 문장을 쓴다. 다른 실행은 엔진의 사유 그대로다
+      abortNote = kind === 'stopped' ? STOP_NOTE : (upStopFirstSentence() ? abortNoteText()
+        : (kind === 'refused' ? `처리 불가: ${u.aborted}` : `오류: ${u.aborted}`));
       $('railnote').textContent = abortNote;
     }
     else if (u.stopped) $('railnote').textContent = '요청한 단계까지만 실행하고 멈췄습니다.';

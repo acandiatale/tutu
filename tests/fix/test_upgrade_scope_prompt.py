@@ -121,9 +121,9 @@ def test_the_upgraded_system_prompt(cfg):
             "a Spring Boot application that imports its XML bean definitions with `@ImportResource`") in flat
     assert "intake" not in flat
     assert ("never move modules, never bring `web.xml` back, never change the `@ImportResource` list (commenting it out "
-            "included), never delete or move the XML files it imports or remove bean definitions from them, never "
-            "replace the XML bean definitions imported with `@ImportResource` by Java configuration, never downgrade "
-            "Java or Spring Boot.") in flat
+            "included), never delete or move the XML files it imports, remove bean definitions from them or change "
+            "the `resource` of their `<import>` elements, never replace the XML bean definitions imported with "
+            "`@ImportResource` by Java configuration, never downgrade Java or Spring Boot.") in flat
     assert "on the Spring Boot 4.1.0 line the upgrade set" in flat
     assert "Dependencies change as in any Spring Boot project" in flat
     assert "`parent chain: manages g:a at v` (the parent chain after the upgrade)" in flat
@@ -203,8 +203,8 @@ def test_the_scope_facts_of_an_upgraded_run(cfg, tmp_path):
                    "(versions by rule 14)")
     assert must_not == ("a fix must not: change the framework's version, change any <parent>, move modules, bring "
                         "web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
-                        "bean definitions from them, replace the XML bean definitions imported with @ImportResource by "
-                        "Java configuration")
+                        "bean definitions from them, change the resource of their <import> elements, replace the XML "
+                        "bean definitions imported with @ImportResource by Java configuration")
     assert "add Spring Boot" not in " ".join(facts) and "sbmig did not restructure" not in " ".join(facts)
     from sbmig.loop.fixloop import SCOPE_FACTS_MAX_CHARS
     assert sum(len(f) + 3 for f in facts) <= SCOPE_FACTS_MAX_CHARS
@@ -929,3 +929,138 @@ def test_the_code_view_on_hostile_input():
         _import_resource_args(shape)
     assert time.monotonic() - t0 < 6.0
     assert _xml_counts(CTX4.encode()) == (1, 1) and _xml_counts(b"<beans><bean") is None and _xml_counts(None) is None
+
+
+# ---------------------------------------------------------------- the protected set from the upgrade's record
+R5 = "src/main/resources/"
+B5 = '<beans xmlns="http://www.springframework.org/schema/beans">\n{body}</beans>\n'
+APP5 = "web/src/main/java/com/x/boot/XApplication.java"
+APP5_TEXT = ('package com.x.boot;\n@org.springframework.context.annotation.ImportResource({"classpath:applicationContext.xml", '
+             '"classpath*:context/*-context.xml"})\npublic class XApplication {}\n')
+
+
+def _guard5(cfg, tmp_path, files, xml_files=None):
+    """A loop of an applied upgrade on `files`; `xml_files` is the upgrade's record of the XML it kept."""
+    from sbmig.core.models import UpgradeInfo
+    from sbmig.loop import BuildFixLoop, LoopBudget
+    from sbmig.triage import Triager
+    from tests.loop.fakes import FakeKB, FakeScriptRunner, answer, make_profile
+    ws = _ws(tmp_path, {"pom.xml": fw_pom(version="2.0.0"), APP5: APP5_TEXT, **files})
+    c = fw_cfg(cfg)
+    loop = BuildFixLoop(c, ws, FakeBuildRunner(ws), Triager(c), FakeFixer(scripts=[answer(code="")]), FakeKB(),
+                        make_profile(), budget=LoopBudget.from_config(c), script_runner=FakeScriptRunner())
+    reduce(loop, FrameworkEvidence(source="direct", artifact=FW, version="1.0.0", where="pom.xml"))
+    loop.profile.framework.way = "upgrade"
+    loop.upgrade = UpgradeInfo(upgraded=True, framework="Example", from_version="1.0.0", to_version="2.0.0",
+                               modules=[{"path": "web", "web": "true", "packaging": "war"},
+                                        {"path": "core", "web": "false", "packaging": "jar"}],
+                               kept_xml=["classpath:applicationContext.xml"],
+                               xml_files=sorted(files) if xml_files is None else xml_files)
+    return ws, loop
+
+
+def _reactor_files() -> dict[str, str]:
+    return {
+        "web/" + R5 + "applicationContext.xml": B5.format(body='  <import resource="classpath:core-context.xml"/>\n'
+                                                               '  <bean id="clock" class="java.lang.Object"/>\n'),
+        "web/" + R5 + "context/stock-web-context.xml": B5.format(body='  <bean id="web1" class="java.lang.Object"/>\n'),
+        "core/" + R5 + "core-context.xml": B5.format(body='  <bean id="dao" class="java.lang.Object"/>\n'
+                                                          '  <bean id="svc" class="java.lang.Object"/>\n'),
+        "core/" + R5 + "stock-core-context.xml": B5.format(body='  <bean id="core1" class="java.lang.Object"/>\n'),
+    }
+
+
+def _why(loop, ws, change) -> str:
+    pre = ws.head()
+    change(ws)
+    return loop._upgrade_guard_unsafe(pre, [])
+
+
+@pytest.mark.parametrize("name, change, words", [
+    ("pattern match emptied", lambda ws: ws.write("web/" + R5 + "context/stock-web-context.xml", B5.format(body="")),
+     "removed 1 bean definition(s) from the imported XML file web/src/main/resources/context/stock-web-context.xml"),
+    ("jar-module file deleted", lambda ws: ws.delete("core/" + R5 + "stock-core-context.xml"),
+     "deleted or moved the imported XML file core/src/main/resources/stock-core-context.xml"),
+    ("cross-module import, a bean removed", lambda ws: ws.write("core/" + R5 + "core-context.xml",
+                                                                B5.format(body='  <bean id="dao" class="java.lang.Object"/>\n')),
+     "removed 1 bean definition(s) from the imported XML file core/src/main/resources/core-context.xml"),
+    ("an import repointed", lambda ws: ws.write("web/" + R5 + "applicationContext.xml", B5.format(
+        body='  <import resource="classpath:empty-copy.xml"/>\n  <bean id="clock" class="java.lang.Object"/>\n')),
+     "changed the resource of an <import> in the imported XML file web/src/main/resources/applicationContext.xml "
+     "(was classpath:core-context.xml)"),
+    ("a bean replaced by a dummy", lambda ws: ws.write("core/" + R5 + "core-context.xml", B5.format(
+        body='  <bean id="dao" class="java.lang.Object"/>\n  <bean id="dummy" class="java.lang.Object"/>\n')),
+     "removed or replaced the bean definition(s) svc in the imported XML file core/src/main/resources/core-context.xml"),
+])
+def test_files_of_the_upgrade_record_are_protected(cfg, tmp_path, name, change, words):
+    ws, loop = _guard5(cfg, tmp_path, _reactor_files())
+    why = _why(loop, ws, change)
+    assert words in why, (name, why)
+
+
+def test_a_reformat_of_a_protected_file_is_kept(cfg, tmp_path):
+    ws, loop = _guard5(cfg, tmp_path, _reactor_files())
+    path = "core/" + R5 + "core-context.xml"
+    assert _why(loop, ws, lambda w: w.write(path, B5.format(
+        body='\n    <!-- data access -->\n    <bean id="dao"\n          class="java.lang.Object" />\n\n'
+             '    <bean id="svc" class="java.lang.Object"\n          lazy-init="true"/>\n'))) == ""
+
+
+def test_far_files_of_a_fan_out_and_a_chain_are_protected(cfg, tmp_path):
+    root = "web/" + R5 + "applicationContext.xml"
+    fan = {root: B5.format(body="".join(f'  <import resource="f{i}.xml"/>\n' for i in range(300)))}
+    fan.update({"web/" + R5 + f"f{i}.xml": B5.format(body=f'  <bean id="b{i}" class="java.lang.Object"/>\n')
+                for i in range(300)})
+    ws, loop = _guard5(cfg, tmp_path / "fan", fan)
+    assert "f250.xml" in _why(loop, ws, lambda w: w.write("web/" + R5 + "f250.xml", B5.format(body="")))
+    chain = {root: B5.format(body='  <import resource="c1.xml"/>\n')}
+    chain.update({"web/" + R5 + f"c{i}.xml": B5.format(
+        body=f'  <bean id="c{i}" class="java.lang.Object"/>\n  <import resource="c{i + 1}.xml"/>\n') for i in range(1, 13)})
+    ws, loop = _guard5(cfg, tmp_path / "chain", chain)
+    assert "c9.xml" in _why(loop, ws, lambda w: w.write("web/" + R5 + "c9.xml", B5.format(body="")))
+
+
+def test_an_attempt_over_the_read_budget_is_rolled_back(cfg, tmp_path, monkeypatch):
+    from sbmig.loop import fixloop
+    monkeypatch.setattr(fixloop, "GUARD_XML_READS", 2)
+    ws, loop = _guard5(cfg, tmp_path, _reactor_files())
+
+    def touch_three(w):
+        for p in sorted(_reactor_files())[:3]:
+            w.write(p, w.read(p).replace("<beans ", "<beans  ", 1))
+    assert "changed 3 imported XML files, more than the guard checks in one attempt (2)" in _why(loop, ws, touch_three)
+
+
+def test_a_record_without_the_list_walks_the_imports_as_before(cfg, tmp_path):
+    """An older run folder: no `xml_files`; the walk from the annotation's roots still protects what it reaches."""
+    ws, loop = _guard5(cfg, tmp_path, _reactor_files(), xml_files=[])
+    # the root sits in the war module, so the walk finds it through `kept_xml` on the module roots
+    assert "applicationContext.xml" in _why(loop, ws, lambda w: w.delete("web/" + R5 + "applicationContext.xml"))
+    ws2, loop2 = _guard5(cfg, tmp_path / "b", _reactor_files(), xml_files=[])
+    # a pattern import is outside the walk (the list closes that gap)
+    assert _why(loop2, ws2, lambda w: w.write("web/" + R5 + "context/stock-web-context.xml", B5.format(body=""))) == ""
+
+
+def test_a_protected_file_emptied_by_a_fix_attempt_is_rolled_back_and_retired(cfg, tmp_path):
+    from sbmig.errors import CaseStore
+    from sbmig.loop import BuildFixLoop, LoopBudget
+    from sbmig.triage import Triager
+    from tests.loop.fakes import FakeKB, FakeScriptRunner, answer, make_profile
+    from tests.loop.test_v21l_versions import FOO, PomApplier
+    target = "web/" + R5 + "context/stock-web-context.xml"
+    ws, _ = _guard5(cfg, tmp_path / "w", _reactor_files())
+    ws.write(FOO, "class Foo { broken }\n")
+    ws.commit("broken")
+    store = CaseStore(tmp_path / "kb", None)
+    c = fw_cfg(cfg)
+    code = "def fix(p):\n" + _fixed_foo() + f"    p.write({target!r}, {B5.format(body='')!r})\n"
+    loop = BuildFixLoop(c, ws, FakeBuildRunner(ws, fn=pom_build(broken_file=FOO)), Triager(c),
+                        FakeFixer(scripts=[answer(code=code)]), FakeKB(cases=store), make_profile(),
+                        budget=LoopBudget.from_config(c), edit_applier=PomApplier(), script_runner=FakeScriptRunner())
+    reduce(loop, FrameworkEvidence(source="direct", artifact=FW, version="1.0.0", where="pom.xml"))
+    loop.profile.framework.way = "upgrade"
+    loop.upgrade = _guard5(cfg, tmp_path / "x", _reactor_files())[1].upgrade
+    pr = loop.run(Phase.VERIFY, "package", 2)
+    a = pr.attempts[0]
+    assert a.outcome == "apply_failed" and _versions(store)[a.script_version].status == "retired"
+    assert "<bean id=\"web1\"" in ws.read(target)

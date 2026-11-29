@@ -312,7 +312,11 @@ def test_reactor_context_keeps_the_project_configurer_and_the_query_beans(reacto
     for gone in ('id="cacheManager"', 'id="serviceLoader"', 'id="serviceManager"'):
         assert gone not in text, gone
     assert '<import resource="classpath:stock-dao.xml"/>' in text
-    assert what(res, "PLACEHOLDER_KEPT") == ["other-location: PropertySourcesPlaceholderConfigurer"]
+    # the renamed configurer keeps the old class's precedence: its own file wins over the Environment (measured on
+    # the started war: stockRule.prefix stays STK- with --stock.code.prefix=CMD- and STOCK_CODE_PREFIX=ENV-)
+    assert '<property name="localOverride" value="true"/>' in text
+    assert what(res, "PLACEHOLDER_KEPT") == [("other-location: PropertySourcesPlaceholderConfigurer; "
+                                              "local-override-set: PropertySourcesPlaceholderConfigurer")]
     assert sorted(what(res, "CORE_BEAN_KEPT")) == ["context-not-complete: queryLoader",
                                                    "context-not-complete: queryManager"]
 
@@ -406,6 +410,11 @@ def test_reactor_a_placeholder_location_is_imported_as_written(reactor):
     root, res, asis, _s = reactor
     rel = f"{WRES}/context/profile/stock-local.xml"
     assert (root / rel).read_bytes() == asis[rel]
+    assert "stockProfile" in what(res, "XML_BEANS_KEPT")              # read inside the module, nothing to fix
+    assert sorted(res.xml_files) == sorted([
+        "stock-core/src/main/resources/context/stock-core-context.xml", f"{WRES}/applicationContext.xml",
+        rel, f"{WRES}/context/stock-web-context.xml", f"{WRES}/report-servlet.xml", f"{WRES}/stock-common.xml",
+        f"{WRES}/stock-dao.xml"])
     assert "placeholder-location: contextConfigLocation" in what(res, "WEB_FOLLOWUP")
     assert not any("local" in w for w in what(res, "WEB_FOLLOWUP"))
 

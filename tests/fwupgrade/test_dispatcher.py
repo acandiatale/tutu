@@ -589,7 +589,7 @@ def test_notes_follow_the_tuple_order_and_every_code_is_in_it():
     assert DISPATCHER_CARRIED_REASONS == (
         "order-set", "order-not-set", "mvc-removed", "mvc-namespace", "interceptors-scoped", "application-wide",
         "view-resolver-conflict", "placeholder-configurer", "same-class-in-root", "addresses-may-open",
-        "root-proxying-applies", "servlet-config-aware")
+        "root-proxying-applies", "servlet-config-aware", "local-override-set", "xml-fix-not-applied")
 
 
 # ---- problem_ids: the beans a near-miss code is about -------------------------------------------------------------
@@ -720,3 +720,65 @@ PS = (b'        <property name="prefix" value="/WEB-INF/jsp/"/>\n'
 def test_view_resolver_conflict_unless_it_behaves_like_the_written_view(vr, conflict):
     notes = carried(mapping(props_keys("/p.do")) + vr, ["*.do"], MergeFacts(mvc_view=("/WEB-INF/jsp/", ".jsp")))[1]
     assert (notes.get("view-resolver-conflict") == ["vr"]) is conflict
+
+
+
+def test_carried_renamed_configurer_gets_local_override_and_a_child_of_an_unseen_parent_is_named():
+    conf = (b'    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">\n'
+            b'        <property name="location" value="classpath:web.properties"/>\n    </bean>\n'
+            b'    <bean id="webPool" parent="rootPool"><property name="maxActive" value="3"/></bean>\n')
+    d, notes = carried(conf + mapping(props_keys("/h.do")), ["*.do"])
+    assert b'<property name="localOverride" value="true"/>' in d.rest
+    assert notes["local-override-set"] == ["PropertySourcesPlaceholderConfigurer"]
+    assert notes["xml-fix-not-applied"] == ["webPool"]
+
+
+
+@pytest.mark.parametrize("keys,patterns,set_", [
+    (["/home.do"], ["/"], True),                     # a literal key of the default-mapped dispatcher
+    (["/home.do", "/admin/list"], ["/", "*.do"], True),
+    (["/**"], ["/"], False),
+    (["/admin/*"], ["/"], False),
+    (["/a?.do"], ["/"], False),
+    (["/item/{id}"], ["/"], False),
+])
+def test_the_default_mapped_dispatcher_orders_only_literal_keys(keys, patterns, set_):
+    d, notes = carried(mapping(props_keys(*keys)), patterns)
+    assert (notes.get("order-set") == ["doMapping"]) is set_
+    assert (notes.get("order-not-set") == ["doMapping"]) is (not set_)
+
+
+def test_the_default_mapped_rule_keeps_the_other_conditions():
+    body = mapping(props_keys("/home.do"), b'        <property name="defaultHandler" ref="hello"/>\n')
+    assert carried(body, ["/"])[1]["order-not-set"] == ["doMapping"]
+
+
+def test_a_carried_child_of_a_root_pool_is_renamed_with_its_parent():
+    from sbmig.fwupgrade.contextxml import plan_context, read_context
+    root_xml = (PHEAD + b'    <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource">'
+                b'<property name="driverClassName" value="${d}"/></bean>\n' + TAIL)
+    root = read_context(root_xml, "src/main/resources/applicationContext.xml", RULES)
+    child = (b'    <bean id="webPool" parent="rootPool" p:maxWait="9"><property name="maxActive" value="3"/>'
+             b"</bean>\n" + mapping(props_keys("/h.do")))
+    data = PHEAD + child + TAIL
+    d = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"], root_files=[root])
+    assert b'name="maxTotal" value="3"' in d.rest and b'p:maxWaitMillis="9"' in d.rest and b"maxActive" not in d.rest
+    assert "xml-fix-not-applied" not in carried_notes(d, RULES, patterns=["*.do"], root_files=[root])
+    # the root plan, which sees only root files, renames the parent's class: the two sides agree
+    assert b"commons.dbcp2.BasicDataSource" in plan_context([root], RULES).files[root.path]
+    # without the root files the child cannot be judged: nothing is renamed and the child is named
+    alone = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"])
+    assert b"maxActive" in alone.rest
+    assert carried_notes(alone, RULES, patterns=["*.do"])["xml-fix-not-applied"] == ["webPool"]
+
+
+def test_the_carried_files_own_names_win_over_root_names():
+    # the other direction does not exist: a root bean never had a carried bean as parent (the root context did
+    # not see the dispatcher's beans); a carried bean with a root bean's name is the one its children resolve to
+    from sbmig.fwupgrade.contextxml import read_context
+    root = read_context(PHEAD + b'    <bean id="pool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource"/>\n'
+                        + TAIL, "src/main/resources/applicationContext.xml", RULES)
+    own = (b'    <bean id="pool" abstract="true" class="com.example.shop.db.OwnPool"/>\n'
+           b'    <bean id="webPool" parent="pool"><property name="maxActive" value="3"/></bean>\n')
+    d = read_dispatcher(PHEAD + own + TAIL, PATH, "shop", RULES, patterns=["*.do"], root_files=[root])
+    assert b'name="maxActive"' in d.rest

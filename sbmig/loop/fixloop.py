@@ -100,7 +100,7 @@ from sbmig.core.stage import stage
 from sbmig.analyze.bundled_jars import providers
 from sbmig.analyze.framework import is_upgraded, reduced_parent_reason
 from sbmig.fix.context import upgrade_scope_head
-from sbmig.fwupgrade.contextxml import max_xml_bytes, parse_xml, read_xml_bytes
+from sbmig.fwupgrade.contextxml import max_xml_bytes, parse_xml, read_xml_bytes, split_names
 from sbmig.restructure.bundled_jars import repository_state_fn
 from sbmig.restructure.system_jars import WiredJar, bundled_jar_followup, wire_bundled_jar
 from sbmig.errors.cases import OUT_OF_SCOPE, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, UPGRADED_GUARD_NOTE
@@ -450,6 +450,8 @@ PRE_TRY_APPLY_FAILURES = VERSION_TRY_APPLY_FAILURES   # 모든 사전 시도에 
 # 프레임워크 프로젝트의 "Scope of this run" 절 길이 한도와, 되돌린 시도의 이유 문장 머리말
 SCOPE_FACTS_MAX_CHARS = 1200
 FRAMEWORK_GUARD_PREFIX = "framework project:"
+# 업그레이드 검사가 한 시도에서 내용을 읽는 XML 파일 수의 한도. 넘게 바꾼 시도는 받지 않는다
+GUARD_XML_READS = 400
 # 업그레이드 검사가 <import>를 따라가는 깊이와 파일 수의 한도
 IMPORT_WALK_DEPTH = 8
 IMPORT_WALK_FILES = 200
@@ -5056,8 +5058,8 @@ class BuildFixLoop:
                    "(versions by rule 14)")
             must_not = ("a fix must not: change the framework's version, change any <parent>, move modules, bring "
                         "web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
-                        "bean definitions from them, replace the XML bean definitions imported with @ImportResource by "
-                        "Java configuration")
+                        "bean definitions from them, change the resource of their <import> elements, replace the XML "
+                        "bean definitions imported with @ImportResource by Java configuration")
         else:
             head = (f"this run: Java {java} and javax.* to jakarta.* only; the parents, the module layout and the "
                     "Spring / Spring Boot line are the project's own, sbmig did not restructure anything")
@@ -5333,22 +5335,32 @@ class BuildFixLoop:
             rel = _classpath_rel(loc)
             if rel:
                 protected.append(_norm_path(f"{mod}src/main/resources/{rel}"))
-        # 불러오는 XML이 <import>로 다시 불러오는 파일도 지킨다(시도 전 트리에서 따라간다)
-        for path, (data0, before) in self._imported_set(pre, list(dict.fromkeys(protected))).items():
-            if not self.ws.exists(path):
-                problems.append(f"deleted or moved the imported XML file {path}")
-                continue
-            if before is None or path not in changed:
+        listed = list(dict.fromkeys(_norm_path(str(x)) for x in list(getattr(u, "xml_files", None) or []) if x))
+        if listed:
+            # 업그레이드가 남긴 XML 목록이 지킬 파일이다. 내용은 이 시도가 바꾼 파일만 읽는다
+            for path in listed:
+                if not self.ws.exists(path) and self._bytes_at(pre, path)[0]:
+                    problems.append(f"deleted or moved the imported XML file {path}")
+            touched = [x for x in listed if x in set(changed) and self.ws.exists(x)]
+            if len(touched) > GUARD_XML_READS:
+                problems.append(f"changed {len(touched)} imported XML files, more than the guard checks in one attempt "
+                                f"({GUARD_XML_READS})")
+                touched = []
+            entries = {x: self._xml_entry(pre, x) for x in touched}
+        else:
+            # 이전 실행 기록에는 목록이 없다. 불러오는 XML과 그 <import>를 시도 전 트리에서 따라간다
+            entries = {}
+            for path, entry in self._imported_set(pre, list(dict.fromkeys(protected))).items():
+                if not self.ws.exists(path):
+                    problems.append(f"deleted or moved the imported XML file {path}")
+                elif path in changed:
+                    entries[path] = entry
+        for path, (_data0, before) in entries.items():
+            if before is None:
                 continue                                    # 읽지 못한 파일은 지우기와 옮기기만 지킨다
-            data1, why = read_xml_bytes(self.ws.abs(path), None)
-            after = _xml_counts(data1) if data1 is not None else None
-            if after is None:
-                problems.append(f"removed bean definitions from the imported XML file {path} (it can no longer be "
-                                "read)")
-            elif after[0] < before[0] or after[1] < before[1]:
-                what = [f"{before[0] - after[0]} bean definition(s)" if after[0] < before[0] else "",
-                        f"{before[1] - after[1]} <import> element(s)" if after[1] < before[1] else ""]
-                problems.append(f"removed {' and '.join(x for x in what if x)} from the imported XML file {path}")
+            data1, _why = read_xml_bytes(self.ws.abs(path), None)
+            after = _xml_facts(data1) if data1 is not None else None
+            problems += _xml_losses(path, before, after)
         for item in list(getattr(u, "removed", None) or []):
             path = _norm_path(str(item or ""))
             if path and at_pre(path) is None and self.ws.exists(path):
@@ -5359,8 +5371,13 @@ class BuildFixLoop:
         return self._guard_sentence(
             f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. {UPGRADE_GUARD_MARK} a fix must "
             "not bring web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
-            "bean definitions from them or replace the XML bean definitions imported with @ImportResource by Java "
-            "configuration; fix the code instead")
+            "bean definitions from them or change the resource of their <import> elements, or replace the XML bean "
+            "definitions imported with @ImportResource by Java configuration; fix the code instead")
+
+    def _xml_entry(self, pre: str, path: str) -> tuple[Optional[bytes], Optional[tuple]]:
+        """커밋 ``pre``의 XML 파일 바이트와 그 사실(``_xml_facts``)을 반환한다. 읽지 못하면 사실이 None이다."""
+        _exists, data = self._bytes_at(pre, path)
+        return data, (_xml_facts(data) if data is not None else None)
 
     def _imported_set(self, pre: str, roots: list[str]) -> dict[str, tuple[Optional[bytes], Optional[tuple[int, int]]]]:
         """시도 전 트리에서 불러오는 XML 파일과 그 파일들이 ``<import resource>``로 닿는 파일을 모은다.
@@ -5380,7 +5397,7 @@ class BuildFixLoop:
             if not exists:
                 continue                                    # 시도 전에 없던 파일은 지킬 것이 없다
             doc = _xml_doc(data) if data is not None else None
-            out[path] = (data, _xml_counts(data) if doc is not None else None)
+            out[path] = (data, _xml_facts(data) if doc is not None else None)
             if doc is None or depth >= IMPORT_WALK_DEPTH:
                 continue
             res_root = path.split("src/main/resources/", 1)[0] + "src/main/resources/" \
@@ -6780,6 +6797,46 @@ def _xml_counts(data: Optional[bytes]) -> Optional[tuple[int, int]]:
         return None
     return (sum(1 for el in doc.elements if el.local == "bean"),
             sum(1 for el in doc.elements if el.local == "import"))
+
+
+def _xml_facts(data: Optional[bytes]) -> Optional[tuple]:
+    """XML 바이트에서 검사가 비교할 사실을 반환한다. 읽지 못하면 None이다.
+    (빈 수, import 수, import ``resource`` 값의 개수표, 최상위 빈 이름의 개수표)다.
+
+    Top-level beans are the `bean` children of a `beans` element (nested `<beans profile>` included); a bean is
+    keyed by `id`, else its first `name`, else `class:<class>`. All from the one parse of `_xml_doc`."""
+    doc = _xml_doc(data)
+    if doc is None:
+        return None
+    beans = [el for el in doc.elements if el.local == "bean"]
+    imports = [el for el in doc.elements if el.local == "import"]
+    resources = Counter((el.get("resource") or "").strip() for el in imports)
+    top = Counter()
+    for el in beans:
+        if el.parent is None or el.parent.local != "beans":
+            continue
+        name = (el.get("id") or "").strip() or next(iter(split_names(el.get("name") or "")), "")
+        top[name or "class:" + (el.get("class") or "").strip()] += 1
+    return len(beans), len(imports), resources, top
+
+
+def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
+    """시도 전과 뒤의 XML 사실을 비교해 검사의 문장을 반환한다. 잃은 것이 없으면 빈 목록이다."""
+    if after is None:
+        return [f"removed bean definitions from the imported XML file {path} (it can no longer be read)"]
+    out: list[str] = []
+    what = [f"{before[0] - after[0]} bean definition(s)" if after[0] < before[0] else "",
+            f"{before[1] - after[1]} <import> element(s)" if after[1] < before[1] else ""]
+    if any(what):
+        out.append(f"removed {' and '.join(x for x in what if x)} from the imported XML file {path}")
+    elif before[2] - after[2]:
+        gone = ", ".join(sorted(before[2] - after[2])[:3])
+        out.append(f"changed the resource of an <import> in the imported XML file {path} (was {gone})")
+    missing = before[3] - after[3]
+    if missing and not any(what):
+        names = ", ".join(sorted(missing)[:3])
+        out.append(f"removed or replaced the bean definition(s) {names} in the imported XML file {path}")
+    return out
 
 
 def _string_literals(text: str) -> list[str]:

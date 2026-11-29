@@ -97,6 +97,8 @@ PIPELINE_REASONS = (
     "boot-app-present",    # 이미 Boot 애플리케이션 클래스가 있는 모듈의 web.xml. Spring Boot는 읽지 않는다
     "placeholder-location",  # ${…}가 있는 contextConfigLocation 위치. 쓰인 그대로 가져왔다. 항목에는 매개변수 이름만 쓴다
     "root-scan-controllers",  # 루트 컨텍스트의 component-scan. Spring Boot는 그 컨트롤러의 주소를 모두 연다
+    "root-scan-unchecked",  # 루트 컨텍스트의 component-scan. 소스가 많아 컨트롤러가 있는지 다 보지 못했다
+    "shape-switched-off",   # Boot 라인보다 낮던 Boot 방식 모듈. 프레임워크의 웹 처리기를 껐다
 )
 # 이 모듈이 UNREADABLE에 쓰는 코드. contextxml.UNREADABLE_REASONS와 위 코드에서 고른다
 _READ_REASON = {"symbolic link": "not-regular-file", "not a regular file": "not-regular-file",
@@ -170,6 +172,8 @@ class _State:
         self.handled: set[str] = set()          # 웹 모듈 단계가 이미 판단한 XML 파일
         self.web_datasource: dict[str, str] = {}  # 웹 모듈 폴더별 datasource 판단(moved, kept, none)
         self.pool_renamed: set[str] = set()     # 남는 XML의 풀 클래스를 dbcp2로 바꾼 모듈 폴더
+        self.from_version = ""                  # 업그레이드 전 프레임워크 버전
+        self.xml_kept: set[str] = set()         # 읽고 남긴 Spring XML 파일(업그레이드 뒤의 경로)
 
     # ---- 항목 ----
     def item(self, code: str, file: str, what: str) -> None:
@@ -548,6 +552,36 @@ def _dispatchers(st: _State, m: Module, roots: list[str], model: Any) -> list[Di
     return out
 
 
+def _names_keyword(fn: Callable[..., Any], name: str) -> bool:
+    """함수가 이 이름의 매개변수를 직접 받으면 True다. ``**kwargs``만 받는 함수는 False다."""
+    import inspect
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _with_root_files(st: _State, model: Any, dispatchers: list[DispatcherFile],
+                     files: list[ContextFile]) -> list[DispatcherFile]:
+    """읽은 dispatcher 파일을 루트 컨텍스트 파일(``root_files``)과 함께 다시 읽어 반환한다. 항목과 오류는 다시 남기지 않는다.
+
+    `dispatcher.read_dispatcher(..., root_files=)`: a carried bean whose parent is in a root file gets the
+    property renames of its parent's renamed class (docs/FW-UPGRADE.md section 7). The same list goes to the web
+    plan for `carried_notes`. Unreadable and missing dispatcher files are kept as they were read."""
+    if not files or not _names_keyword(dispatcher.read_dispatcher, "root_files"):
+        return dispatchers
+    by_name = webplan.boot_patterns(model, st.rules)
+    out = []
+    for d in dispatchers:
+        data, _why = st.read(d.path) if d.shape != "unreadable" else (None, "")
+        if not data:
+            out.append(d)
+            continue
+        out.append(dispatcher.read_dispatcher(data, d.path, d.servlet, st.rules,
+                                              patterns=by_name.get(d.servlet, []), root_files=files))
+    return out
+
+
 class _Roots:
     """웹 모듈 하나의 루트 컨텍스트 파일을 읽은 결과를 담는 클래스.
 
@@ -586,6 +620,11 @@ def _context_files(st: _State, m: Module, roots: list[str], locations: list[str]
             if _placeholder_ok(loc):
                 out.carried.append(loc.strip())
                 st.item("WEB_FOLLOWUP", m.web_xml, _named("placeholder-location", "contextConfigLocation"))
+                # 자리표시자를 *로 본 패턴에 맞는 모듈 안 파일은 패턴과 같이 읽고 그 자리에서 고친다
+                as_pattern = re.sub(r"\$\{[^}]*\}", "*", loc.strip())
+                if as_pattern.startswith("classpath") and "${" not in as_pattern:
+                    hits, _state = _resolve_all(st, m, roots, None, as_pattern)
+                    extra += [p for p in hits if st.taken(p) and p not in extra]
             else:
                 st.item("WEB_FOLLOWUP", m.web_xml, _named("not-resolved", "contextConfigLocation"))
             continue
@@ -690,9 +729,9 @@ def _controller_regex(rules: Any) -> re.Pattern[bytes]:
     return re.compile(rb"@(?:[A-Za-z_][\w$]*\.)*(?:" + alt.encode() + rb")(?![\w$])")
 
 
-def _has_controller(st: _State, dirs: list[str]) -> bool:
-    """모듈의 main 소스에 컨트롤러 어노테이션(``web.controller_annotations``)이 붙은 클래스가 있으면 True다.
-    처음 찾으면 멈춘다. 파일 수나 바이트 수 상한을 넘거나 너무 큰 파일을 만나면 있다고 본다.
+def _has_controller(st: _State, dirs: list[str]) -> str:
+    """모듈의 main 소스에 컨트롤러 어노테이션(``web.controller_annotations``)이 붙은 클래스가 있는지 본다.
+    찾으면 ``yes``, 없으면 ``no``다. 처음 찾으면 멈춘다. 상한에 걸리거나 너무 큰 파일을 만나면 ``unchecked``다.
 
     Same walls as `_class_source`: `_walk` (no link, regular files only, entry budget), `modules.safe_file`,
     `read_capped`. A simple name or a fully qualified one matches; `@ControllerAdvice` does not."""
@@ -702,23 +741,23 @@ def _has_controller(st: _State, dirs: list[str]) -> bool:
         budget = [_MAX_ENTRIES]
         rels = [r for r in _walk(st.root, d, _skip(st.rules), budget, _ignored(st.rules)) if r.endswith(".java")]
         if budget[0] < 0:
-            return True                                   # 다 보지 못했다. 있다고 본다
+            return "unchecked"                            # 다 보지 못했다
         for rel in rels:
             files_left -= 1
             if files_left < 0:
-                return True
+                return "unchecked"
             path, _why = modules.safe_file(st.root, rel)
             if path is None:
                 continue
             data = modules.read_capped(path, _SCAN_FILE_CAP)
             if data is None:
-                return True                               # 너무 큰 파일은 읽지 않는다. 있다고 본다
+                return "unchecked"                        # 너무 큰 파일은 읽지 않는다
             bytes_left -= len(data)
             if bytes_left < 0:
-                return True
+                return "unchecked"
             if pat.search(data):
-                return True
-    return False
+                return "yes"
+    return "no"
 
 
 def _root_scan_items(st: _State, kept: list[ContextFile], cplan: Any, dest: dict[str, str],
@@ -727,7 +766,8 @@ def _root_scan_items(st: _State, kept: list[ContextFile], cplan: Any, dest: dict
 
     docs/FW-UPGRADE.md section 6: a classic dispatcher that declares its handler mapping never served the root context's
     annotated controllers; Spring Boot serves every one. `WEB_FOLLOWUP` `root-scan-controllers: component-scan` on
-    the file (its path after the move). No controller in the sources = no item; the source scan runs once."""
+    the file (its path after the move). No controller in the sources = no item; a scan that stopped at its budget
+    gives `root-scan-unchecked` (a controller was not seen, so none is claimed). The source scan runs once."""
     scanning = []
     for f in kept:
         try:
@@ -735,9 +775,14 @@ def _root_scan_items(st: _State, kept: list[ContextFile], cplan: Any, dest: dict
                 scanning.append(f.path)
         except Exception:  # noqa: BLE001 - 읽지 못한 파일은 넘어간다
             continue
-    if scanning and _has_controller(st, own_sources):
-        for p in scanning:
-            st.item("WEB_FOLLOWUP", dest.get(p, p), _named("root-scan-controllers", "component-scan"))
+    if not scanning:
+        return
+    seen = _has_controller(st, own_sources)
+    if seen == "no":
+        return
+    code = "root-scan-controllers" if seen == "yes" else "root-scan-unchecked"   # 다 보지 못했으면 그렇게 쓴다
+    for p in scanning:
+        st.item("WEB_FOLLOWUP", dest.get(p, p), _named(code, "component-scan"))
 
 
 _WELCOME_ENTRIES = 50_000                # 환영 파일을 찾으며 볼 항목 수 상한
@@ -862,11 +907,49 @@ def _switch_offs(rules: Any, present: tuple[str, ...] = ()) -> list[Prop]:
     return out
 
 
+def _below_boot_line(st: _State) -> bool:
+    """업그레이드 전 프레임워크 버전이 ``upgrade.min_version``보다 낮으면 True다. 버전을 모르면 False다."""
+    from sbmig.build.repo_versions import parse_version
+    have = str(st.from_version or "").strip()
+    floor = st.rules.text("upgrade.min_version").strip()
+    if not have or not floor or "${" in have:
+        return False
+    try:
+        return parse_version(have) < parse_version(floor)
+    except Exception:  # noqa: BLE001 - 비교할 수 없으면 모르는 것으로 본다
+        return False
+
+
 def _boot_style_module(st: _State, m: Module, budget: list[int]) -> None:
-    """이미 Boot 방식인 모듈에 XML 고침을 적용하고, 프레임워크의 웹 처리기를 끄는 속성을 넣는다.
-    그런 모듈은 그 모양의 주소를 낸 적이 없다."""
+    """이미 Boot 방식인 모듈에 XML 고침을 적용한다. 업그레이드 전 버전이 Boot 라인보다 낮을 때만 웹 처리기를 끈다.
+    모듈의 설정 파일이 이미 정한 모양은 끄지 않는다. 끈 모양은 설정 파일의 항목으로 알린다.
+
+    docs/FW-UPGRADE.md section 5.1: on the framework's Boot line both shapes are on by default, so a Boot-style
+    module already on that line (or of unknown version) served them: no switch-off, no item. Below the line the
+    web auto-configuration did not exist for it, so raising the version would open the shapes: they are switched
+    off, except a shape with a key under its prefix in the module's `application.properties`. An
+    `application.yml` / `.yaml` beside it is not read: its presence counts as "configured" for every shape."""
     _other_module(st, m, budget)
-    _merge_props(st, _join(_resource_roots(st.rules, m)[0], "application.properties"), [_switch_offs(st.rules)])
+    if not _below_boot_line(st):
+        return
+    rel = _join(_resource_roots(st.rules, m)[0], "application.properties")
+    folder = posixpath.dirname(rel)
+    if any(st.taken(_join(folder, n)) for n in ("application.yml", "application.yaml")):
+        return
+    data, _why = st.read(rel)
+    have = skeleton.defined_keys(data) if data is not None else set()
+    configured = []
+    for shape in webplan.SHAPES:
+        key = st.rules.text(f"dispatcher.shapes.{shape}.enabled_key")
+        prefix = key.rsplit(".", 1)[0] + "." if "." in key else ""
+        if prefix and any(k.startswith(prefix) for k in have):
+            configured.append(shape)
+    offs = _switch_offs(st.rules, tuple(configured))
+    if not offs:
+        return
+    _merge_props(st, rel, [offs])
+    shapes = [sh for sh in webplan.SHAPES if sh not in configured and st.rules.text(f"dispatcher.shapes.{sh}.enabled_key")]
+    st.item("WEB_FOLLOWUP", rel, _named("shape-switched-off", ", ".join(shapes)))
 
 
 def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_packages: set[str],
@@ -902,6 +985,8 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
                            facts=reg_facts, data=data)
     ctx = _context_files(st, m, roots, pre.context_locations)
     files, tops, imports = ctx.files, ctx.tops, ctx.imports
+    # dispatcher 파일을 루트 컨텍스트 파일과 함께 다시 읽는다. 부모 빈이 루트 파일에 있으면 7절의 고침이 따라간다
+    dispatchers = _with_root_files(st, model, dispatchers, files)
     st.handled.update(f.path for f in files)
     # 패턴이 다른 모듈에 닿거나 그대로 가져온 파일이 있으면 컨텍스트의 일부가 보이지 않는다
     cplan = contextxml.plan_context(files, rules, complete=not ctx.incomplete)
@@ -936,6 +1021,10 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             st.move(f.path, dest[f.path], new)
         else:
             st.write(f.path, new)
+    # 남는 컨텍스트 파일(읽지 못해 그대로 옮긴 파일 포함)을 업그레이드 뒤의 경로로 기록한다
+    for f in files:
+        if (f.path in readable or f.path in raw) and f.path not in cplan.deleted:
+            st.xml_kept.add(dest.get(f.path, f.path))
     imports_of_app: list[str] = []
     for p in tops:
         if p in ctx.unreadable:
@@ -962,10 +1051,11 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     # 웹 루트의 환영 파일. Spring Boot는 웹 루트의 index.html만 환영 페이지로 내준다
     welcome, welcome_cut = _welcome_files(st, m, webplan.welcome_names(model, rules))
     # dispatcher XML과 나머지 web.xml 선언. 옮기는 dispatcher가 합쳐질 루트 컨텍스트의 사실을 함께 넘긴다
+    more: dict[str, Any] = {"root_files": files} if _names_keyword(webplan.plan_web, "root_files") else {}
     wplan = webplan.plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=set(cplan.bean_ids),
                              resources_dir=res_dir, facts=reg_facts, data=data,
                              merge=_merge_facts(st, kept, cplan), source=_class_source(st, source_dirs),
-                             welcome=welcome, welcome_truncated=welcome_cut)
+                             welcome=welcome, welcome_truncated=welcome_cut, **more)
     st.add_items(wplan.items)
     # order를 넣은 핸들러 매핑 수는 항목과 같은 메모에서 센 웹 계획의 값을 쓴다
     for k in ("dispatcher_files", "dispatcher_carried", "registrations", "mapping_orders"):
@@ -994,6 +1084,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             st.move(src, target, content)
         else:
             st.write(target, content)
+        st.xml_kept.add(target)                         # 옮긴 dispatcher 파일은 새 경로로 남는다
         rel = _resource_rel(roots, target)
         if rel is not None:
             imports_of_app.append("classpath:" + rel)
@@ -1034,6 +1125,15 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
 # ---------------------------------------------------------------------------
 # 트리 전체
 # ---------------------------------------------------------------------------
+def _fix_with_report(data: bytes, rules: Any) -> tuple[bytes, int, list[str]]:
+    """7절의 고침을 하고 상속 때문에 고치지 않은 빈 이름을 함께 반환한다. 그 함수가 없으면 이름 목록은 비어 있다."""
+    fn = getattr(xmlfix, "fix_spring_xml_report", None)
+    if callable(fn):
+        return fn(data, rules)
+    new, n = xmlfix.fix_spring_xml(data, rules)
+    return new, n, []
+
+
 def _other_module(st: _State, m: Module, budget: list[int]) -> None:
     """웹 모듈이 아닌 모듈의 리소스 폴더에 있는 Spring XML에 7절의 고침을 적용한다."""
     skip = _skip(st.rules)
@@ -1048,7 +1148,12 @@ def _other_module(st: _State, m: Module, budget: list[int]) -> None:
             doc, _problem = contextxml.parse_xml(data, st.rules)
             if doc is None or not contextxml.beans_root(doc):
                 continue
-            new, n = xmlfix.fix_spring_xml(data, st.rules)
+            st.xml_kept.add(p)                          # 읽고 남긴 Spring XML
+            new, n, not_applied = _fix_with_report(data, st.rules)
+            if not_applied:
+                # 상속 때문에 고치지 않은 빈은 남긴 빈 항목에 이름과 이유를 쓴다
+                ids = contextxml.item_what("", not_applied)
+                st.item("XML_BEANS_KEPT", p, f"{ids}; {contextxml.item_what('xml-fix-not-applied', not_applied)}")
             if n:
                 st.write(p, new)
                 st.count("xml_fixes", n)
@@ -1057,6 +1162,24 @@ def _other_module(st: _State, m: Module, budget: list[int]) -> None:
                 if any(c in new and c not in data for c in pools):
                     st.pool_renamed.add(m.dir)
             st.handled.add(p)
+
+
+def _list_spring_xml(st: _State, m: Module, budget: list[int]) -> None:
+    """웹 모듈의 리소스 폴더에 있는 Spring beans XML 가운데 아직 보지 않은 파일을 남는 파일로 기록한다. 고치지는 않는다.
+
+    With `_other_module` (every non-web module) and the web module's own context files this fills
+    `UpgradeResult.xml_files` with every Spring XML file of the tree the upgraded application can load
+    (docs/FW-UPGRADE.md section 11). Same walk and entry budget as the section-7 pass."""
+    for r in _resource_roots(st.rules, m):
+        for p in _walk(st.root, r, _skip(st.rules), budget, _ignored(st.rules)):
+            if not p.lower().endswith(".xml") or p in st.handled or p in st.deletes or p in st.moves:
+                continue
+            data, _why = st.read(p)
+            if data is None:
+                continue
+            doc, _problem = contextxml.parse_xml(data, st.rules)
+            if doc is not None and contextxml.beans_root(doc):
+                st.xml_kept.add(p)
 
 
 def _tree_fixes(st: _State, paths: list[str]) -> None:
@@ -1146,6 +1269,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         res.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
         return res
     st = _State(root, contextxml.cached(rules))
+    st.from_version = str(summary.current_version or "")
     tree = modules.read_tree(root, rules)
     root_tp = tree.poms.get("pom.xml")
     root_group = root_tp.group_id if root_tp is not None else ""
@@ -1168,6 +1292,9 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
                 _boot_style_module(st, m, budget)       # Boot 방식 웹 애플리케이션도 없던 주소를 열지 않는다
             else:
                 _other_module(st, m, budget)
+    for m in summary.modules:
+        if m.web_xml:
+            _list_spring_xml(st, m, budget)             # 웹 모듈의 다른 Spring XML도 남는 파일로 기록한다
     _tree_fixes(st, _walk(root, ".", _skip(rules), budget, _ignored(rules)))
     if any(m.web_xml for m in summary.modules):
         st.item("CONFIG_PATH", "", _safe_label(rules.text("files.properties_file", "")))
@@ -1192,6 +1319,8 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     res.items = st.items
     res.counts = dict(st.counts)
     res.kept_xml = list(st.kept_xml)
+    gone = set(st.deletes) | {src for src in st.moves}
+    res.xml_files = sorted(x for x in st.xml_kept if x not in gone or x in {d for d, _b in st.moves.values()})
     res.removed = sorted(st.deletes)
     res.moved = sorted(dest for dest, _data in st.moves.values())
     res.errors = st.errors
@@ -1239,6 +1368,20 @@ def _bad_text(text: str) -> bool:
     return "${" in text or "\n" in text or "\r" in text or bool(_VALUE_AFTER_EQ.search(text))
 
 
+def _names_with_reasons(what: str) -> bool:
+    """이름만 쓰는 항목의 글이 맞는 꼴이면 True다. 첫 부분은 이름 목록이고, ``; `` 뒤의 부분은 ``<사유>: <이름>``이다.
+
+    For example `shopDao, ds; xml-fix-not-applied: childDs` (`XML_BEANS_KEPT`, docs/FW-UPGRADE.md section 10)."""
+    parts = what.split("; ")
+    if not _NAME_LIST.match(parts[0]):
+        return False
+    for part in parts[1:]:
+        head, sep, rest = part.partition(": ")
+        if not (sep and _REASON_CODE.match(head) and rest and _NAME_LIST.match(rest)):
+            return False
+    return True
+
+
 def _repair_item(it: Item) -> None:
     """글의 형식이 맞지 않는 확인 항목을 고친다. 이유 코드는 남기고 이름은 버린다. 로그 한 줄을 남긴다.
 
@@ -1246,7 +1389,7 @@ def _repair_item(it: Item) -> None:
     so a broken text is dropped whole. Elsewhere the reason code before the first ``:`` stays."""
     bad_file = _bad_text(it.file or "")
     what = it.what or ""
-    bad_what = _bad_text(what) or (it.code in NAME_ONLY_CODES and not _NAME_LIST.match(what))
+    bad_what = _bad_text(what) or (it.code in NAME_ONLY_CODES and not _names_with_reasons(what))
     if not bad_file and not bad_what:
         return
     if bad_file:

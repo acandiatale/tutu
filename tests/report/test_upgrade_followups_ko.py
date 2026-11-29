@@ -121,14 +121,14 @@ UNAVAILABLE = [
     (f"{KEY} 1.5.0 (upgrade.version) is below upgrade.min_version 2.0.0 — publish {KEY} 2.0.0 or later, or set "
      "upgrade.version / upgrade.min_version",
      f"올릴 버전 1.5.0(upgrade.version에 지정한 값)이 upgrade.min_version 2.0.0보다 낮습니다({KEY}). {KEY} 2.0.0 이상을 "
-     "저장소에 올리거나 upgrade.version, upgrade.min_version을 맞춰 주세요."),
+     "저장소에 배포하거나 upgrade.version, upgrade.min_version을 맞춰 주세요."),
     (f"{KEY} 1.5.0 (the newest release in the repository set) is below upgrade.min_version 2.0.0 — publish {KEY} 2.0.0 "
      "or later, or set upgrade.version / upgrade.min_version",
      f"올릴 버전 1.5.0(저장소의 최신 릴리스)이 upgrade.min_version 2.0.0보다 낮습니다({KEY}). {KEY} 2.0.0 이상을 "
-     "저장소에 올리거나 upgrade.version, upgrade.min_version을 맞춰 주세요."),
+     "저장소에 배포하거나 upgrade.version, upgrade.min_version을 맞춰 주세요."),
     (f"{KEY} has no release 2.0.0 in the repository set or the local repository — publish it or set upgrade.version to "
      "a published version",
-     f"{KEY} 2.0.0 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 올리거나 upgrade.version을 저장소에 "
+     f"{KEY} 2.0.0 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 배포하거나 upgrade.version을 저장소에 "
      "있는 버전으로 지정해 주세요."),
     ("upgrade.min_version is empty — set upgrade.min_version to the first version of the framework's Spring Boot "
      "line",
@@ -178,7 +178,12 @@ FAILED = [
     ("the dispatcher file src/main/webapp/WEB-INF/action-servlet.xml could not be read (not-well-formed); its "
      "addresses cannot be kept, so the framework was not upgraded — the project was left as the recipes left it",
      "dispatcher 설정 파일을 읽지 못해(src/main/webapp/WEB-INF/action-servlet.xml, XML 형식 오류) 그 주소를 그대로 지킬 수 "
-     "없으므로 프레임워크를 업그레이드하지 않고 멈췄습니다. 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
+     "없으므로 프레임워크를 업그레이드하지 않고 멈췄습니다. 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다. "
+     "이 파일을 올바른 XML로 고친 뒤 다시 업로드해 주세요."),
+    ("src/main/webapp/WEB-INF/web.xml: web.xml could not be read (not-well-formed); the web module was not upgraded — "
+     "the project was left as the recipes left it",
+     "web.xml을 읽지 못해(src/main/webapp/WEB-INF/web.xml, XML 형식 오류) 프레임워크를 업그레이드하지 않고 멈췄습니다. "
+     "프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다. 이 파일을 올바른 XML로 고친 뒤 다시 업로드해 주세요."),
     ("OSError: disk full — the project was put back as the recipes left it",
      "프레임워크 업그레이드 중 오류가 나서 멈췄습니다(OSError: disk full). 바꾸던 파일은 자동 변환(OpenRewrite)을 마친 "
      "상태로 모두 되돌렸습니다."),
@@ -191,15 +196,15 @@ SKIP_KO = {
     "SKIPPED_LINE": "프레임워크 업그레이드는 하지 않았습니다. 이 프로젝트는 이미 Spring Boot를 지원하는 프레임워크 버전을 쓰고 "
                     "있어서 프레임워크 버전을 바꾸지 않습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
     "NOTHING_TO_CHANGE_LINE": "프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 "
-                              "없어서 프레임워크 버전은 그대로 두고 구조도 바꾸지 않습니다.",
+                              "없어서 프레임워크 버전은 그대로 두었고 구조도 바꾸지 않았습니다.",
     "NO_ROOT_POM_LINE": "프레임워크 업그레이드는 하지 않았습니다. 루트 pom.xml이 없어 올릴 프레임워크 선언을 찾지 못했습니다. "
                         "그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
     "NOT_DECLARED_LINE": "프레임워크 업그레이드는 하지 않았습니다. 프로젝트의 어느 pom도 프레임워크를 선언하지 않아(포함된 "
                          "jar, 프로젝트 밖의 부모 pom, 다른 라이브러리의 의존성으로 들어 있습니다) 올릴 프레임워크 버전이 "
                          "없습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다.",
-    "NO_RECIPES_LINE": "프레임워크 업그레이드는 하지 않았습니다. JDK 21과 Jakarta 레시피가 프로젝트에 적용되지 않았는데, "
-                       "Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 프레임워크 버전은 "
-                       "그대로 두고 구조도 바꾸지 않습니다.",
+    "NO_RECIPES_LINE": "프레임워크 업그레이드는 하지 않았습니다. 자동 변환(OpenRewrite)의 JDK 21, Jakarta 레시피가 프로젝트에 "
+                       "적용되지 않았는데, Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 "
+                       "프레임워크 버전은 그대로 두었고 구조도 바꾸지 않았습니다.",
 }
 
 
@@ -318,9 +323,10 @@ def test_a_skip_at_the_step_says_which_recipes_ran(reason):
     code = getattr(up, reason)
     ran = tr_line("ko", up.skipped_line(code, ["org.openrewrite.java.migrate.UpgradeToJava21",
                                                   "org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta"]))
-    assert ran.endswith(" 이번 실행에서 적용한 레시피: UpgradeToJava21, JavaxMigrationToJakarta.")
+    assert ran.endswith(" 이번 실행에서 적용한 자동 변환 레시피: UpgradeToJava21, JavaxMigrationToJakarta.")
     assert "Jakarta만 적용하는 방법" not in ran
     none = tr_line("ko", up.skipped_line(code, []))
-    assert none.endswith(" 이번 실행에서는 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다.")
+    assert none.endswith(" 이번 실행에서는 자동 변환(OpenRewrite)이 실행되지 않았거나 실패해 JDK 21, Jakarta 변환도 하지 "
+                         "않았습니다.")
     for line in (ran, none):
         assert not _wording_problems(line), line

@@ -891,3 +891,73 @@ def test_plain_management_entry_under_a_kept_parent_gets_the_bom_version(tmp_pat
     _bom_project(tmp_path, dep("org.springframework", "spring-webmvc", "5.3.39"), parent=CORP_PARENT)
     _, p = plan(tmp_path, rules, facts_imports())
     assert dep_version(p.files["pom.xml"], "spring-webmvc", managed=True) == ["7.0.5"]
+
+
+BOOT_DEPS = ("<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId>"
+             "<version>{v}</version><type>pom</type><scope>import</scope></dependency>")
+
+
+def _boot_deps_items(p) -> list[tuple[str, str]]:
+    return [(i.code, i.what) for i in p.items if i.what == "org.springframework.boot:spring-boot-dependencies"]
+
+
+def test_own_boot_bom_import_is_removed_under_an_added_starter_parent(tmp_path, rules):
+    # an old Boot line imported by the project would win over the new starter parent's management
+    _bom_project(tmp_path, BOOT_DEPS.format(v="2.7.18"))
+    _, p = plan(tmp_path, rules, facts_imports())
+    out = p.files["pom.xml"]
+    assert xp(out, "/m:project/m:parent/m:artifactId") == ["spring-boot-starter-parent"]
+    assert _imports(out) == [] and _boot_deps_items(p) == []
+
+
+def test_own_boot_bom_import_is_removed_under_an_existing_starter_parent(tmp_path, rules):
+    sp = ("<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>"
+          "<version>2.7.18</version></parent>")
+    _bom_project(tmp_path, BOOT_DEPS.format(v="2.7.18"), parent=sp)
+    _, p = plan(tmp_path, rules, facts_imports())
+    out = p.files["pom.xml"]
+    assert xp(out, "/m:project/m:parent/m:version") == [BOOT] and _imports(out) == []
+
+
+def test_own_boot_bom_import_in_a_tree_parent_and_a_profile_is_removed(tmp_path, rules):
+    prof = ("<profile><id>p</id><dependencyManagement><dependencies>" + BOOT_DEPS.format(v="2.5.0")
+            + "</dependencies></dependencyManagement></profile>")
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a"], props="<sb.v>2.7.18</sb.v>",
+                                   managed=BOOT_DEPS.format(v="${sb.v}"), profiles=prof))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    _, p = plan(tmp_path, rules, facts_imports())
+    root = p.files["pom.xml"]
+    assert _imports(root) == [] and xp(root, "/m:project/m:properties/m:sb.v") == []
+
+
+def test_own_boot_bom_import_above_the_target_is_a_pin_with_an_item(tmp_path, rules):
+    _bom_project(tmp_path, BOOT_DEPS.format(v="4.9.0"))
+    uploaded = (tmp_path / "pom.xml").read_bytes()
+    _, p = plan(tmp_path, rules, facts_imports(asis_poms={"pom.xml": uploaded}))
+    assert _imports(p.files["pom.xml"]) == [("spring-boot-dependencies", "4.9.0")]
+    assert p.counts["newer_pins_kept"] == 1 and len(_boot_deps_items(p)) == 1
+    # the same value written by this run's recipes is not a pin
+    _bom_project(tmp_path, BOOT_DEPS.format(v="2.7.18"))
+    asis = (tmp_path / "pom.xml").read_bytes()
+    _bom_project(tmp_path, BOOT_DEPS.format(v="4.9.0"))
+    _, p = plan(tmp_path, rules, facts_imports(asis_poms={"pom.xml": asis}))
+    assert _imports(p.files["pom.xml"]) == [] and _boot_deps_items(p) == []
+
+
+def test_own_boot_bom_import_under_a_kept_parent_is_set_to_the_target(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=CORP_PARENT, modules=["a"],
+                                   deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, managed=BOOT_DEPS.format(v="2.7.18")))
+    _, p = plan(tmp_path, rules, facts_imports())
+    assert _imports(p.files["a/pom.xml"]) == [("spring-boot-dependencies", BOOT)]
+
+
+def test_estimate_without_the_import_list_matches_equal_groups_only(tmp_path, rules):
+    gax = ("<dependency><groupId>com.google.api</groupId><artifactId>gax-bom</artifactId><version>2.0.0</version>"
+           "<type>pom</type><scope>import</scope></dependency>")
+    _bom_project(tmp_path, gax + FW_BOM.format(v="6.1.21"))
+    managed = {**BOM_VERSIONS, "com.google.api.grpc:proto-google-common-protos": "2.50.0"}
+    _, p = plan(tmp_path, rules, facts_imports(imports=None, managed_versions=managed,
+                                                managed=lambda g, a: f"{g}:{a}" in managed))
+    # a sub-group of Spring Boot's does not make gax-bom covered; spring-framework-bom's group is managed itself
+    assert _imports(p.files["pom.xml"]) == [("gax-bom", "2.0.0")]

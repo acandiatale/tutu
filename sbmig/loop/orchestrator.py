@@ -1508,10 +1508,19 @@ class Orchestrator:
         self.ws.journal({"event": "framework_upgrade_planned", "framework": fw_name,
                          "from_version": str(summary.current_version or ""), "to_version": facts.target,
                          "boot_version": facts.pom.boot_version, "source": facts.source,
+                         **({"notes": self._upgrade_safe_notes(facts.notes)} if facts.notes else {}),
                          **({"dry_run": True} if self._dry_run else {})})
         log.info("접수: 프레임워크 업그레이드 예정 (%s 프레임워크 %s -> %s, Spring Boot %s, 대상 버전 출처: %s). 레시피 다음에 적용",
                  fw_name, summary.current_version or "?", facts.target, facts.pom.boot_version or "?", facts.source)
         return True
+
+    def _upgrade_safe_notes(self, notes: list[str]) -> list[str]:
+        """사실을 모으며 남긴 메모를 저널에 쓸 수 있게 다듬는다. 비밀로 보이는 값은 지우고 길이를 줄인다.
+
+        The run folder then shows, for example, that the list of the Boot BOM's imports could not be read and an
+        own BOM import was judged by its group id (docs/FW-UPGRADE.md section 4)."""
+        from sbmig.loop.convert import scrub_text
+        return [" ".join(scrub_text(str(n), self.cfg).split())[:300] for n in list(notes)[:20]]
 
     def _upgrade_unavailable_cause(self) -> str:
         """업그레이드를 쓸 수 없는 진짜 이유를 설정 이름으로 반환한다. 쓸 수 있으면 빈 문자열이다."""
@@ -1850,8 +1859,8 @@ class Orchestrator:
         if not head:
             return ""
         if names:
-            return f"{head} 이번 실행에서 적용한 레시피: {', '.join(names)}."
-        return f"{head} 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다."
+            return f"{head} 이번 실행에서 적용한 자동 변환 레시피: {', '.join(names)}."
+        return f"{head} 이번 실행에서는 자동 변환(OpenRewrite)이 실행되지 않았거나 실패해 JDK 21, Jakarta 변환도 하지 않았습니다."
 
     def _upgrade_done(self, report: RunReport, result: Any, fw_name: str, sha: str, rules: Any) -> bool:
         """업그레이드한 결과를 기록한다. 플래그, 저널, ``report.upgrade``, upgrade/summary.json과 items.json을 남긴다.
@@ -1877,6 +1886,11 @@ class Orchestrator:
                          "boot_version": info.boot_version, "modules": list(info.modules), "counts": dict(info.counts),
                          "items_total": int(info.items_total), "items": int(info.items_total),
                          "errors": len(info.errors), "kept_xml": list(info.kept_xml), "removed": len(info.removed),
+                         "xml_files": len(info.xml_files),
+                         **({"notes": ["the tree has more entries than the walk's budget: xml_files holds only the "
+                                       "Spring XML files seen before the budget ended"]}
+                            if any(i.code == "UNREADABLE" and i.what == "entry-limit"
+                                   for i in getattr(result, "items", None) or []) else {}),
                          "moved": len(info.moved), "commit": sha})
         log.info("프레임워크 업그레이드 완료 - %s %s -> %s (Spring Boot %s), 모듈 %d개, 확인 항목 %d건",
                  info.framework, info.from_version or "?", info.to_version, info.boot_version or "?",
@@ -4451,8 +4465,10 @@ class Orchestrator:
         if not self.no_fix_loop or not any(not r.ok for r in self._verify_results):
             return
         # 업그레이드를 적용한 실행만 업그레이드 뒤라고 쓴다. 정했지만 적용하지 않은 실행은 설정 이름만 upgrade.fix_loop다
+        # 레시피가 실행되지 않았거나 실패한 실행은 변환 뒤라고 쓰지 않는다
+        from sbmig.report.markdown import conversion_ran
         line = no_fix_loop_followup(len(report.unresolved), bool(getattr(report.upgrade, "upgraded", False)),
-                                    self._fix_loop_key())
+                                    self._fix_loop_key(), converted=conversion_ran(report))
         if line not in report.manual_followups:
             report.manual_followups.insert(self._first_lines_end(report), line)
 

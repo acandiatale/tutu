@@ -563,8 +563,8 @@ def _loop_followup_lines() -> list[str]:
 
 
 def _upgraded_scope_lines() -> list[str]:
-    from tests.analyze.test_framework_upgrade_followup import UPGRADED_LINES
-    return list(UPGRADED_LINES)
+    from tests.analyze.test_framework_upgrade_followup import UNCONVERTED_LINES, UPGRADED_LINES
+    return [*UPGRADED_LINES, *UNCONVERTED_LINES]
 
 
 def _boot_split_lines(tmp_path, cfg) -> list[str]:
@@ -654,7 +654,7 @@ ALLOWED = ("차단 미러",)                  # Maven's own term (maven-default-
 GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역", "해결하지 못한 오류", "진행하지 않은 항목", "참고",
                   "운영자 확인 필요", "Ant 프로젝트의 pom.xml 생성", "ADF 규모", "프로젝트에 포함된 jar",
                   "클래스패스에 남은 javax API jar", "실행 전에 설정할 프로퍼티", "사내 프레임워크 프로젝트",
-                  "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류")
+                  "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already

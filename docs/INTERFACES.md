@@ -8993,7 +8993,10 @@ planned, what was done after the step, the reason when skipped, where the tree w
 finished run that never reached the step that the framework was not raised and how the run ended; 재구성 /
 구조 검토 read 하지 않음. Operators: `agent-doc/16-framework-upgrade.md`.
 
-**Other things this increment changed, on purpose.** (1) The Korean guide of every run now translates the
+**Other things this increment changed, on purpose.** (0) Fields that are empty when the way is not used:
+`GET /api/configs` → `framework.upgrade_available` / `framework.upgrade_fix_loop` (both false on a server without
+`upgrade.min_version`), `report.json` → `upgrade: null` and `profile.framework.way: ""`. (1) The Korean guide of
+every run now translates the
 restructure's `web.xml` follow-ups for a welcome-file list, MIME mappings and a session timeout (new patterns in
 `report/i18n.py`; the English report is unchanged). (2) On a server without `upgrade.min_version` a request that
 names `framework_mode=upgrade` is refused with "not set up for the framework upgrade" instead of "unknown value";
@@ -9003,7 +9006,10 @@ parent a project's own import of a BOM that the Boot BOM imports is removed like
 (`PomFacts.bom_imports`). (5) `web.xml` filters in this way only: a servlet-name mapping to the dispatcher on `/`
 goes to Spring Boot's dispatcher by name, several mappings with different dispatcher types are registered with
 the union and an item, the order follows the servlet specification; the shared parser still merges such mappings,
-so the restructure of an ordinary project keeps the last mapping's dispatcher types (known, not changed here).
+so the restructure of an ordinary project keeps the last mapping's dispatcher types (known, not changed here). (6) The
+sentences of a conversion-only run whose recipes did not run no longer say "after the JDK 21 and Jakarta
+conversion" (the no-fix-loop line, the Korean guide's head paragraph): the wording follows whether a recipe
+result succeeded, for every framework run.
 
 **Verified.** Offline suite (the figure is in `docs/PLAN.md`). Real Maven 3.9.10 + JDK 21 with the stand-in
 framework (`fixtures/libs/example-fw/*/v2.0.0`): whole runs of `fw-upgrade-basic` and `fw-upgrade-reactor`

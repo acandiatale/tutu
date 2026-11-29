@@ -39,6 +39,7 @@ ITEMS = [
     {"code": "WEB_FOLLOWUP", "file": "src/main/webapp/WEB-INF/web.xml", "what": "dispatcher-path: receiver"},
     {"code": "REMOVED_MODULE", "file": "pom.xml", "what": "com.example.fw:example-fw-ui"},
     {"code": "PARENT_KEPT", "file": "pom.xml", "what": "com.example.corp:corp-parent"},
+    {"code": "BOM_PIN_KEPT", "file": "pom.xml", "what": "org.springframework.boot:spring-boot-dependencies"},
     {"code": "RUNTIME_DEPENDENCY", "file": "pom.xml", "what": "org.jboss:jboss-vfs"},
     {"code": "XMLNS", "file": "", "what": "query: 4, service: 12"},
     {"code": "CONFIG_PATH", "file": "", "what": "example.properties"},
@@ -1012,7 +1013,9 @@ def test_the_near_miss_and_the_proxy_names_read_as_what_they_are():
 
 @pytest.mark.parametrize("code", ["filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served",
                                   "welcome-files-not-listed", "root-scan-controllers", "boot-app-present",
-                                  "dispatcher-extension"])
+                                  "dispatcher-extension", "filter-order-differs", "filter-without-mapping",
+                                  "xml-fix-not-applied", "root-scan-unchecked", "shape-switched-off",
+                                  "application-wide"])
 def test_filter_welcome_and_scan_sentences_say_what_changed_and_what_to_do(code):
     ko, en = guide_ko.UPGRADE_REASONS_KO[code], markdown.UPGRADE_REASONS_EN[code]
     assert ko.endswith("주세요") and ". " in ko, ko
@@ -1049,3 +1052,43 @@ def test_the_settled_line_of_a_single_module_upgrade_names_the_project():
     assert markdown.whole_project_made(u)
     ko = render_markdown(report(up=u), "ko")
     assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다" in ko and "프로젝트의 웹 모듈을" not in ko
+
+
+def test_english_items_keep_the_code_quotes_of_their_own_sentences():
+    it = {"code": "WEB_FOLLOWUP", "file": "web.xml", "what": "welcome-file-not-served: index.jsp"}
+    en = markdown.upgrade_item(it)
+    assert "\\`" not in en and "answer `/` or their folder" in en
+
+
+def test_a_failed_build_without_a_conversion_speaks_of_the_build_only():
+    from tests.report.test_framework_scope import _failed_no_loop
+    r = _failed_no_loop()
+    r.phases = [p for p in r.phases if not p.rewrite_results]
+    ko = render_markdown(r, "ko")
+    assert "빌드가 통과하지 않았습니다. 이번 실행에서는 자동 변환이 실행되지 않았습니다." in ko
+    assert "## 남은 빌드 오류 — 1건" in ko and "「남은 빌드 오류」" in ko
+    assert "변환 뒤" not in ko.split("## 코드 수정 내역")[0].split("## 확인해 주세요")[0]
+    r2 = _failed_no_loop()
+    assert "## 변환 뒤 남은 빌드 오류 — 1건" in render_markdown(r2, "ko")
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_the_upgrade_paragraph_keeps_one_subject_per_sentence(kept):
+    u = info(modules=[{"path": ".", "web": "true", "packaging": "war"}],
+             **({"from_version": "2.0.0"} if kept else {}))
+    ko = guide_ko._upgrade_paragraph(u, "Example 프레임워크")
+    first = ko.split(". ")[0]
+    assert ("버전은 그대로 두었습니다" in first) == kept
+    assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다" in ko and ko.count("바꾸") <= 1
+
+
+def test_the_no_fix_loop_line_without_a_conversion_points_at_the_build_errors():
+    from sbmig.analyze.framework import no_fix_loop_followup
+    from tests.report.test_framework_scope import _failed_no_loop
+    r = _failed_no_loop()
+    r.phases = [p for p in r.phases if not p.rewrite_results]
+    r.manual_followups = [no_fix_loop_followup(1, converted=False)]
+    ko = render_markdown(r, "ko")
+    check = ko[ko.index("## 확인해 주세요"):]
+    assert "**남은 빌드 오류 1건** — 자동으로 고치지 않았습니다. 아래 「남은 빌드 오류」를 봐 주세요." in check
+    assert "변환 뒤" not in check.split("## 코드 수정 내역")[0]

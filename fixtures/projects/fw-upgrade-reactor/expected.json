@@ -99,14 +99,15 @@
         "modules.2.path": "stock-web",
         "modules.2.web": "true",
         "modules.2.packaging": "war",
-        "counts.context_files": 4,
+        "counts.context_files": 5,
         "counts.dispatcher_files": 3,
         "counts.dispatcher_carried": 1,
         "counts.mapping_orders": 1,
         "counts.registrations": 3,
         "counts.namespaces": 2,
         "counts.files_removed": 3,
-        "counts.newer_pins_kept": 0
+        "counts.newer_pins_kept": 0,
+        "xml_files": 7
       },
       {
         "event": "framework_upgrade_facts",
@@ -699,6 +700,12 @@
         "file_contains": {
           "path": "stock-web/pom.xml",
           "not_contains": "<dependencyManagement>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<bean class=\"org.springframework.context.support.PropertySourcesPlaceholderConfigurer\">\n        <property name=\"localOverride\" value=\"true\"/>"
         }
       }
     ]

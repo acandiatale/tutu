@@ -147,8 +147,15 @@ _UNRESOLVED_PTR = re.compile(r"^(\d+) unresolved error\(s\) — see Error list$"
 # 수정 루프 없이 빌드가 실패한 프레임워크 프로젝트의 인수인계 줄(sbmig.analyze.framework.no_fix_loop_followup)
 # 프레임워크를 업그레이드한 실행의 줄은 앞에 upgraded가 붙고 upgrade.fix_loop를 든다
 _NO_FIX_PTR = re.compile(r"^(?:upgraded )?framework project: build errors are not fixed automatically "
-                         r"\((?:framework|upgrade)\.fix_loop: false\) — (\d+) error\(s\) remain after ")
+                         r"\((?:framework|upgrade)\.fix_loop: false\) — (\d+) error\(s\) remain (?:after |in the build)")
 NO_FIX_TITLE = "변환 뒤 남은 빌드 오류"
+NO_FIX_TITLE_UNCONVERTED = "남은 빌드 오류"     # 자동 변환이 실행되지 않은 실행의 같은 절
+
+
+def _no_fix_title(r: RunReport) -> str:
+    """수정 루프 없이 남은 빌드 오류 절의 제목을 반환한다. 자동 변환이 실행되지 않았으면 「변환 뒤」를 쓰지 않는다."""
+    from .markdown import conversion_ran
+    return NO_FIX_TITLE if conversion_ran(r) else NO_FIX_TITLE_UNCONVERTED
 _JAVAX_PTR = re.compile(r"^(\d+) javax API jar\(s\) still on the classpath — see that section$")
 _OPERATOR_PTR = re.compile(r"^operator checks: (\d+) major upgrade\(s\) — see \"Operator checks\" above$")
 _CAP_LINE = re.compile(r"^… and \d+ more — see Manual follow-ups / Blocked / Error list$")
@@ -329,7 +336,7 @@ def purpose_lines(r: RunReport) -> list[str]:
                 "범위입니다." if upgraded(r) else
                 f"JDK 21과 Jakarta 변환을 마쳤습니다. {_fw_who(r)}는 변환까지가 이번 작업의 범위입니다.")
         if no_fix_loop(r):
-            rest = (f"남은 오류를 아래 「{NO_FIX_TITLE}」에 정리했습니다." if open_errors(r)
+            rest = (f"남은 오류를 아래 「{_no_fix_title(r)}」에 정리했습니다." if open_errors(r)
                     else "「참고」의 마지막 빌드 로그를 봐 주세요.")
             L += [f"{head} 변환 뒤 빌드는 통과하지 않았고 빌드 오류는 자동으로 고치지 않았습니다. {rest} 프로젝트 "
                   "담당자와 프레임워크 담당자가 고쳐 주셔야 합니다.", ""]
@@ -343,9 +350,13 @@ def purpose_lines(r: RunReport) -> list[str]:
                     "확인하셔야 하는지 순서대로 적었습니다.", ""]
     if _build_failed(r) and no_fix_loop(r):
         # 고치려고 한 것이 없다. 그래서 남은 오류를 정리했다는 것과 고칠 사람만 쓴다
-        rest = (f"남은 오류를 아래 「{NO_FIX_TITLE}」에 정리했습니다." if open_errors(r)
+        from .markdown import conversion_ran
+        rest = (f"남은 오류를 아래 「{_no_fix_title(r)}」에 정리했습니다." if open_errors(r)
                 else "「참고」의 마지막 빌드 로그를 봐 주세요.")
-        L += [f"{_converted_what(r)} 뒤 빌드가 통과하지 않았습니다. {_fw_who(r)}라 빌드 오류는 자동으로 고치지 않았고, "
+        # 자동 변환이 실행되지 않았으면 변환 뒤라고 쓰지 않고 빌드만 말한다
+        lead = (f"{_converted_what(r)} 뒤 빌드가 통과하지 않았습니다." if conversion_ran(r) else
+                "빌드가 통과하지 않았습니다. 이번 실행에서는 자동 변환이 실행되지 않았습니다.")
+        L += [f"{lead} {_fw_who(r)}라 빌드 오류는 자동으로 고치지 않았고, "
               f"{rest} 프로젝트 담당자와 프레임워크 담당자가 고쳐 주셔야 합니다.", ""]
         return L + ["이 문서는 마이그레이션을 요청하신 담당자께 드리는 안내입니다. 무엇을 바꿨는지, 전환 후 무엇을 확인하셔야 "
                     "하는지 순서대로 적었습니다.", ""]
@@ -711,6 +722,9 @@ UPGRADE_GROUPS_KO = (
     ("PARENT_KEPT", "그대로 둔 프로젝트 밖의 부모 pom",
      "프로젝트 밖의 부모 pom을 Spring Boot 부모로 바꾸지 않고 Spring Boot BOM만 가져오게 했으니, 그 부모 pom이 예전 "
      "Spring이나 라이브러리 버전을 정하고 있지 않은지 부모 pom 담당자와 확인해 주세요."),
+    ("BOM_PIN_KEPT", "그대로 둔 Spring Boot BOM 버전",
+     "프로젝트가 Spring Boot BOM을 대상 버전보다 높은 버전으로 직접 가져오고 있어 그대로 두었습니다. 이제 부모 pom은 대상 "
+     "버전이니, 이 높은 버전이 의도한 것인지 확인해 주세요."),
     ("DATASOURCE_KEPT", "XML에 그대로 둔 DB 연결",
      "DB 연결 Bean을 `spring.datasource` 설정으로 옮기지 못해 XML에 그대로 두었으니, 항목마다 적은 이유를 보고 DB 연결이 "
      "예전처럼 되는지 확인해 주세요."),
@@ -798,7 +812,7 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "welcome-files-not-listed": "Spring Boot가 열어 주지 않는 시작 페이지 파일이 더 있지만 모두 적지 못했습니다. 웹앱 폴더에서 "
                                 "index.html이 아닌 시작 페이지 파일을 찾아 확인해 주세요",
     "root-scan-controllers": "루트 컨텍스트의 컴포넌트 스캔이 어노테이션 컨트롤러를 찾습니다. 예전 dispatcher는 이 컨트롤러를 "
-                             "받지 않았지만 Spring Boot는 받으니, 예전에 열리지 않던 주소가 열리지 않는지 확인해 주세요",
+                             "받지 않았지만 Spring Boot는 받으니, 예전에는 없던 주소가 새로 열리지 않았는지 확인해 주세요",
     "dispatcher-path": "다른 경로에 매핑된 dispatcher 주소",
     "no-key": "대응하는 Spring Boot 설정이 없음",
     "unsafe-value": "설정 파일에 그대로 쓸 수 없는 값",
@@ -867,7 +881,22 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "referenced-elsewhere": "다른 Bean이 참조해서 Spring Boot 설정으로 바꾸지 않은 Bean",
     "order-set": "순서(order)를 정해 준 주소 매핑 Bean",
     "interceptors-scoped": "dispatcher가 받던 주소에만 걸리도록 묶은 인터셉터",
-    "application-wide": "이제 모든 주소에 적용되는 Bean이나 설정입니다. 동작을 확인해 주세요",
+    "application-wide": "예전에는 이 dispatcher의 주소에만 적용되던 Bean이나 설정이 이제 애플리케이션의 모든 주소와 Bean에 "
+                        "적용됩니다. 다른 주소에서도 맞게 동작하는지 확인해 주세요",
+    "filter-order-differs": "url-pattern 매핑과 서블릿 이름 매핑이 모두 있는 필터라 순서는 그대로 두었습니다. 다만 서블릿 "
+                            "이름으로만 걸리던 요청에서는 예전에 뒤에 실행되던 필터보다 먼저 실행됩니다. 순서가 중요한 "
+                            "곳에서 확인해 주세요",
+    "filter-without-mapping": "filter-mapping이 하나도 없는 필터라 등록하지 않았습니다. 예전에도 어떤 요청에서도 실행되지 "
+                              "않았지만, 이제는 init도 실행되지 않으니 init에 기대는 코드가 있으면 확인해 주세요",
+    "xml-fix-not-applied": "판단할 수 없는 Bean을 상속하는 Bean이라 연결 풀 클래스 이름 변경 같은 XML 고침을 하지 "
+                           "않았습니다. 이 Bean이 새 클래스를 써야 한다면 직접 고쳐 주세요",
+    "local-override-set": "`${…}` 값 치환 Bean의 클래스를 지금 클래스로 바꾸고 `localOverride`를 true로 정했습니다. 그래서 "
+                          "예전처럼 이 Bean이 읽는 파일의 값이 시스템 속성과 환경 변수보다 먼저 쓰입니다",
+    "root-scan-unchecked": "소스가 너무 많아 어노테이션 컨트롤러가 있는지 확인하지 못했습니다. 루트 컨텍스트가 컴포넌트를 "
+                           "스캔하니, 예전에는 없던 주소가 새로 열리지 않았는지 확인해 주세요",
+    "shape-switched-off": "Spring Boot를 지원하기 전 프레임워크 버전을 쓰던 Spring Boot 방식 모듈입니다. 새 버전이 기본으로 "
+                          "여는 프레임워크의 `*.mvc`, `*.json` 주소를 `application.properties`에서 껐으니, 이 모듈이 그 "
+                          "주소를 받아야 한다면 그 줄을 지워 주세요",
     "context-not-complete": "컨텍스트 파일을 모두 볼 수 없어서 그대로 둠",
     "mvc-removed": "Spring Boot가 같은 일을 하므로 지운 mvc: 설정",
     "order-not-set": "주소 패턴이 이 dispatcher가 받던 주소 밖까지 걸려 있어 순서(order)를 정하지 않았습니다. 이대로는 이 "
@@ -880,7 +909,7 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "same-class-in-root": "루트 컨텍스트에도 같은 클래스의 Bean이 있어 타입으로 주입받던 곳이 Bean을 둘 찾게 됩니다. 시작이 "
                           "멈추면 주입받는 쪽에 Bean 이름을 정해 주세요",
     "addresses-may-open": "예전 dispatcher는 선언한 매핑만 받았지만 Spring Boot는 어노테이션 컨트롤러와 이름이 주소인 Bean도 "
-                          "받습니다. 예전에 열리지 않던 주소가 열리지 않는지 확인해 주세요",
+                          "받습니다. 예전에는 없던 주소가 새로 열리지 않았는지 확인해 주세요",
     "root-proxying-applies": "루트 컨텍스트의 프록시 설정(AOP, 트랜잭션)이 이제 옮긴 Bean에도 적용됩니다. 그 Bean의 동작을 "
                              "확인해 주세요",
     "servlet-config-aware": "ServletConfigAware를 구현한 Bean이라 예전 서블릿의 설정을 더는 받지 않습니다. 그 설정에 기대던 "
@@ -979,7 +1008,7 @@ UPGRADE_NAMES_KO = {
     "XML_BEANS_KEPT": "남긴 Bean", "CORE_BEAN_KEPT": "남긴 Bean", "PLACEHOLDER_KEPT": "남긴 Bean",
     "DATASOURCE_KEPT": "DB 연결 Bean", "DATASOURCE_OPTIONS": "DB 연결 Bean", "DISPATCHER_CARRIED": "옮긴 Bean",
     "DISPATCHER_NOT_CARRIED": "겹치는 Bean", "WEB_INIT_PARAM": "이름", "WEB_FOLLOWUP": "이름", "REMOVED_MODULE": "모듈",
-    "PARENT_KEPT": "부모 pom", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
+    "PARENT_KEPT": "부모 pom", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
     "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용",
 }
 XMLNS_KINDS_KO = {"service": "서비스 XML 파일", "query": "SQL 파일"}
@@ -1005,24 +1034,21 @@ def _upgrade_paragraph(u: Any, fw: str) -> str:
     """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``)."""
     kept = version_kept(u)
     counts = dict(u.counts or {})
+    # 첫 문장은 프레임워크 버전, 다음 문장은 프로젝트에 한 일이다. 주어를 문장 안에서 바꾸지 않는다
+    first = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 그대로 두었습니다. 자동 변환(OpenRewrite) 다음 단계에서"
+             if kept else f"자동 변환(OpenRewrite) 다음 단계에서 {fw}를 Spring Boot를 지원하는 버전으로 올렸습니다. 이어서")
     if upgrade_kind(u) == "application":
-        raised = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고" if kept else
-                  f"{fw}를 Spring Boot를 지원하는 버전으로 올린 뒤")
         what = "`web.xml`과 dispatcher 설정은" if int(counts.get("dispatcher_files") or 0) else "`web.xml`은"
         made = made_applications(u)
-        who = ("" if whole_project_made(u) else f"웹 모듈({md_span(', '.join(made), 200)})을 ")
-        text = (f"프레임워크를 다른 것으로 바꾸지 않고, 자동 변환(OpenRewrite) 다음 단계에서 {raised} 프로젝트 구조는 그대로 "
-                f"둔 채 {who}Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot 설정(`application.properties`, 새로 만든 "
-                "애플리케이션 클래스)으로 옮겼습니다.")
+        who = ("프로젝트를" if whole_project_made(u) else f"웹 모듈({md_span(', '.join(made), 200)})을")
+        text = (f"{first} 프로젝트 구조는 그대로 둔 채 {who} Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot "
+                "설정(`application.properties`, 새로 만든 애플리케이션 클래스)으로 옮겼습니다.")
         if u.kept_xml:
             text += " 애플리케이션 컨텍스트 XML은 그대로 두고 애플리케이션 클래스에서 불러옵니다."
     else:
         fixes = int(counts.get("xml_fixes") or 0) + int(counts.get("logback_fixes") or 0)
-        what = "pom과 XML 설정을 맞췄습니다" if fixes else "pom을 맞췄습니다"
-        raised = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고 {what}" if kept else
-                  f"{fw}를 Spring Boot를 지원하는 버전으로 올리고 {what}")
-        text = (f"프레임워크를 다른 것으로 바꾸지 않고, 자동 변환(OpenRewrite) 다음 단계에서 {raised}. 프로젝트 구조는 "
-                "바꾸지 않았습니다.")
+        what = "pom과 XML 설정을" if fixes else "pom을"
+        text = f"{first} {what} 그 버전에 맞췄고, 프로젝트 구조는 바꾸지 않았습니다."
     return text + " 사내 부모 pom과 필수 아티팩트는 적용하지 않았습니다."
 
 
@@ -1392,7 +1418,8 @@ def _pointer(line: str, r: RunReport) -> Optional[str]:
                 "아래 「진행하지 않은 항목」을 봐 주세요.")
     m = _UNRESOLVED_PTR.match(line) or _NO_FIX_PTR.match(line)
     if m and no_fix_loop(r):
-        return f"**{NO_FIX_TITLE} {m.group(1)}건** — 자동으로 고치지 않았습니다. 아래 「{NO_FIX_TITLE}」를 봐 주세요."
+        title = _no_fix_title(r)
+        return f"**{title} {m.group(1)}건** — 자동으로 고치지 않았습니다. 아래 「{title}」를 봐 주세요."
     if m and _UNRESOLVED_PTR.match(line):
         return f"**해결하지 못한 오류 {m.group(1)}건** — 최종 빌드에 남아 있습니다. 아래 「해결하지 못한 오류」를 봐 주세요."
     m = _JAVAX_PTR.match(line)
@@ -1745,8 +1772,11 @@ def open_error_lines(r: RunReport) -> list[str]:
     if r.final_build is not None and r.final_build.log_path:
         log = f" 마지막 빌드 로그는 {_code(_rel(r.final_build.log_path, r))}입니다."
     if no_fix_loop(r):
-        L = [f"## {NO_FIX_TITLE} — {len(rows)}건", "",
-             f"{_converted_what(r)} 뒤 최종 빌드에 남아 있는 오류입니다. {_fw_who(r)}라 자동으로 고치지 않았으므로 프로젝트 "
+        from .markdown import conversion_ran
+        what = (f"{_converted_what(r)} 뒤 최종 빌드에 남아 있는 오류입니다." if conversion_ran(r) else
+                "최종 빌드에 남아 있는 오류입니다. 이번 실행에서는 자동 변환이 실행되지 않았습니다.")
+        L = [f"## {_no_fix_title(r)} — {len(rows)}건", "",
+             f"{what} {_fw_who(r)}라 자동으로 고치지 않았으므로 프로젝트 "
              f"담당자와 프레임워크 담당자가 고쳐 주셔야 합니다. 파일별로 정리했습니다. 오류별 상세 기록은 `errors.md`에 "
              f"있습니다.{log}", ""]
     else:

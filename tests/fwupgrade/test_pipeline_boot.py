@@ -266,6 +266,38 @@ def test_an_own_spring_bom_import_gives_way_to_the_boot_bom(tools, tmp_path, mon
     assert out.ok, f"{out.error}\n{out.log[-4000:]}"
 
 
+def test_a_boot_style_module_on_the_boot_line_keeps_answering_its_mvc_pages(tools, tmp_path):
+    """A Spring Boot application already on the framework's Boot line meets a newer release: the pipeline writes
+    no switch-off (both shapes are on by default there, docs/FW-UPGRADE.md section 5.1), and the started
+    application still maps its `*.mvc` addresses to the framework's controller. Only 2.0.0 of the stand-in exists locally, so the pipeline plans 2.0.1 and
+    the pom is set back to 2.0.0 for the build: what is checked is the module's own configuration."""
+    from tests.fwupgrade.standin import write_war_project
+    root = write_war_project(tmp_path / "boot", app_properties={"example.web.mvc.url-pattern": "*.mvc"})
+    cfg = _cfg(tmp_path)
+    rules = load_rules("Example", {**cfg.upgrade.overlay(), "upgrade": {**cfg.upgrade.overlay().get("upgrade", {}),
+                                                                       "version": "2.0.1"}})
+    summary = upgradable_summary(root, rules, core_match)
+    assert summary.upgradable, summary.reason
+    facts = build_facts(cfg, LocalLookup(), summary, rules, LOCAL_REPO)
+    if facts.pom is None or facts.bom_managed == 0:
+        pytest.skip(f"the upgrade facts are not available here: {facts.problem or 'no Boot BOM'}")
+    import dataclasses
+    pf = dataclasses.replace(facts.pom, target_version="2.0.1", published=lambda g, a: True)
+    res = upgrade_project(root, rules, UpgradeOptions(framework="Example", core_match=core_match, facts=pf))
+    assert res.errors == [] and check_result(root, res) == []
+    assert not any((i.what or "").startswith("shape-switched-off") for i in res.items)
+    apply_edits(root, res.edits, tmp_path / "aside", tmp_path / "apply.json").finish()
+    props_text = (root / "src/main/resources/application.properties").read_text()
+    assert "example.web.mvc.enabled=false" not in props_text and "example.web.json.enabled=false" not in props_text
+    pom_path = root / "pom.xml"
+    pom_path.write_text(pom_path.read_text().replace("<version>2.0.1</version>", "<version>2.0.0</version>"))
+    out = start(build(root, tools=tools), {})
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    # the framework's handler mapping still maps the module's *.mvc addresses to its controller
+    mvc = {p: h for p, h in out.mappings.get("exampleHandlerMapping", {}).items() if p.endswith("*.mvc")}
+    assert mvc and set(mvc.values()) == {"exampleSimpleController"}, out.mappings
+
+
 def test_the_literal_password_is_in_no_file_the_upgrade_wrote(tools, tmp_path):
     root = write_classic(tmp_path / "shop", ds=datasource(password=PASSWORD))
     res = upgrade(root, tmp_path)

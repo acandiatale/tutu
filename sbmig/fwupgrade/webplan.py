@@ -31,6 +31,7 @@ caller parses ``web.xml`` (``sbmig.analyze.webxml.parse_web_xml``), reads the di
   recognised shape is served by the framework's own handler mapping and needs nothing."""
 from __future__ import annotations
 
+import bisect
 import contextvars
 import dataclasses
 import posixpath
@@ -42,7 +43,7 @@ from lxml import etree
 
 from sbmig.core.models import WebXmlModel
 from sbmig.fwconvert.datasource import WALL_WORDS, may_carry_credentials
-from sbmig.fwupgrade.model import DispatcherFile, Item, MergeFacts, Prop, WebPlan
+from sbmig.fwupgrade.model import ContextFile, DispatcherFile, Item, MergeFacts, Prop, WebPlan
 from sbmig.restructure.webxml_registrations import (
     ERROR_STATUS_CODES,
     ClassInfo,
@@ -95,6 +96,7 @@ WEB_REASONS = (
     # 등록
     "not-registered", "boot-setting-needed", "jsp-file-servlet", "invalid-class", "filter-on-replaced-servlet",
     "filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served", "welcome-files-not-listed",
+    "filter-order-differs", "filter-without-mapping",
     "error-page-status", "error-page-exception", "error-page-location",
     # 세션
     "session-no-expiry", "session-config",
@@ -116,7 +118,7 @@ ITEM_SEPARATOR = "; "
 # 원래 프로젝트에 선언돼 있었지만 옮기지 않은 것의 사유 코드. 담당자가 어떻게 할지 정해야 한다
 NOT_CONVERTED_REASONS = tuple(r for r in WEB_REASONS if r not in (
     "second-dispatcher", "dispatcher-extension", "dispatcher-path", "secret-from-property", "filter-scope-wider",
-    "filter-dispatcher-types"))
+    "filter-dispatcher-types", "filter-order-differs"))
 # 옮기거나 바꿨으니 확인만 하면 되는 사유 코드. WEB_REASONS는 이 둘로 빠짐없이 나뉜다
 CHECK_REASONS = tuple(r for r in WEB_REASONS if r not in NOT_CONVERTED_REASONS)
 
@@ -490,6 +492,10 @@ def _registration_items(model: WebXmlModel, reg, table: dict[str, SkipRule], fac
     if jsp:
         add("jsp-file-servlet", jsp)
     skipped_names = {s["name"] for s in reg.skipped}
+    unmapped = [f.name for f in model.filters if not f.order and f.name not in skipped_names]
+    if unmapped:
+        # 매핑이 없는 필터는 예전에도 돌지 않았다. 등록하면 모든 요청에 걸리므로 등록하지 않는다
+        add("filter-without-mapping", unmapped)
     invalid = [k for k, cls in ([("servlet", s.servlet_class) for s in model.servlets if s.servlet_class
                                  and s.name not in skipped_names]
                                 + [("filter", f.filter_class) for f in model.filters if f.name not in skipped_names]
@@ -544,8 +550,10 @@ def _servlet_name_mappings(model: WebXmlModel, reg, rules, items: list[Item], sr
     boot_name = rules.text("web.boot_dispatcher_name", "dispatcherServlet")
     registered = {b["name_lit"] for b in reg.servlets}
     filters = {java_string(f.name): f for f in model.filters}
-    keep, dropped, partial, wider = [], [], [], []
+    keep, dropped, partial, wider, early = [], [], [], [], []
     moved: set[int] = set()
+    overlaps = _overlap_check(model, registered)
+    last_url = max((f.order for f in model.filters if f.url_patterns and f.order), default=0)
     for b in reg.filters:
         decl = filters.get(b["name_lit"])
         if decl is None or not decl.servlet_names:
@@ -554,7 +562,7 @@ def _servlet_name_mappings(model: WebXmlModel, reg, rules, items: list[Item], sr
         # 목록 대신 dict로 모은다. 매핑이 많아도 한 번씩만 본다
         pats = dict.fromkeys(decl.url_patterns)
         names: dict[str, None] = {}
-        lost = widened = False
+        lost = widened = copied = False
         for sn in decl.servlet_names:
             if sn == "*" or java_string(sn) in registered:
                 names[sn] = None
@@ -565,8 +573,14 @@ def _servlet_name_mappings(model: WebXmlModel, reg, rules, items: list[Item], sr
                 widened = widened or len(dispatcher_names) > 1
             elif target is not None and target.url_patterns:
                 pats.update(dict.fromkeys(target.url_patterns))
+                copied = True
+                # 옮겨 붙인 패턴이 아직 등록되는 다른 서블릿의 주소와 겹치면 그 요청에서도 필터가 돈다
+                widened = widened or any(overlaps(p) for p in target.url_patterns)
             else:
                 lost = True
+        if copied and decl.url_patterns and decl.order and last_url > decl.order:
+            # 이름으로 맞던 요청에서는 예전보다 앞에서 돈다. 등록 하나는 순서 하나만 가진다
+            early.append(decl.name)
         if widened:
             wider.append(decl.name)
         if not pats and not names:
@@ -594,6 +608,45 @@ def _servlet_name_mappings(model: WebXmlModel, reg, rules, items: list[Item], sr
         items.append(_item("WEB_FOLLOWUP", src, "filter-on-replaced-servlet", dropped + partial))
     if wider:
         items.append(_item("WEB_FOLLOWUP", src, "filter-scope-wider", wider))
+    if early:
+        items.append(_item("WEB_FOLLOWUP", src, "filter-order-differs", early))
+
+
+def _overlap_check(model: WebXmlModel, registered: set[str]) -> Callable[[str], bool]:
+    """옮겨 붙일 패턴이 아직 등록되는 서블릿의 경로 패턴과 겹치는지 알려 주는 함수를 반환한다.
+    확장자 패턴은 접두어 서블릿이나 그 확장자로 끝나는 정확한 경로와 겹친다.
+    접두어 패턴은 그 안의 더 긴 접두어나 정확한 경로와 겹친다."""
+    prefixes: list[str] = []
+    exact: list[str] = []
+    for sv in model.servlets:
+        if java_string(sv.name) not in registered:
+            continue
+        for q in sv.url_patterns:
+            if q.endswith("/*"):
+                prefixes.append(q[:-1])
+            elif q.startswith("/") and q != "/":
+                exact.append(q)
+    prefixes.sort()
+    exact.sort()
+    exts = {posixpath.splitext(q)[1] for q in exact}
+
+    def starts_inside(sorted_list: list[str], head: str, longer_than: int) -> bool:
+        i = bisect.bisect_left(sorted_list, head)
+        while i < len(sorted_list) and sorted_list[i].startswith(head):
+            if len(sorted_list[i]) > longer_than:
+                return True
+            i += 1
+        return False
+
+    def overlaps(p: str) -> bool:
+        if p.startswith("*."):
+            return bool(prefixes) or p[1:] in exts
+        if p.endswith("/*") and len(p) > 2:
+            head = p[:-1]
+            return starts_inside(prefixes, head, len(head)) or starts_inside(exact, head, 0)
+        return False
+
+    return overlaps
 
 
 def _raw_filter_mappings(root: Any) -> dict[str, list[tuple[str, ...]]]:
@@ -642,15 +695,31 @@ def welcome_names(model: WebXmlModel, rules) -> list[str]:
 
 def _welcome_items(model: WebXmlModel, rules, welcome: list[str] | None, truncated: bool, items: list[Item],
                    src: str) -> bool:
-    """Spring Boot가 내주지 않는 환영 파일을 확인 항목으로 남긴다. ``welcome``이 없으면 False를 반환한다."""
+    """Spring Boot가 내주지 않는 환영 파일을 확인 항목으로 남긴다. ``welcome``이 없으면 False를 반환한다.
+    폴더마다 컨테이너가 내준 파일은 목록 순서로 처음 있는 이름 하나다. 그 파일만 본다.
+    웹앱 루트에서 내준 파일이 ``index.html``이면 Spring Boot도 내주므로 남기지 않는다."""
     if welcome is None:
         return False
+    order = {n: i for i, n in enumerate(welcome_names(model, rules))}
     found = sorted({w.strip().lstrip("/") for w in welcome if w and w.strip()})
-    lost = [w for w in found if w != "index.html" and not _under_hidden(w)]
-    shown = [w for w in lost if safe_name(w)][:MAX_ITEM_NAMES]
+    served: dict[str, tuple[int, str]] = {}
+    for path in found:
+        if _under_hidden(path):
+            continue
+        best = None
+        for name, rank in order.items():
+            if (path == name or path.endswith("/" + name)) and (best is None or rank < best[0]):
+                best = (rank, path[:len(path) - len(name)])
+        if best is None:
+            continue
+        rank, folder = best
+        if folder not in served or rank < served[folder][0]:
+            served[folder] = (rank, path)
+    lost = sorted(p for f, (_r, p) in served.items() if not (f == "" and p == "index.html"))
+    shown = [w for w in lost if safe_name(w)]
     if lost:
-        items.append(_item("WEB_FOLLOWUP", src, "welcome-file-not-served", shown))
-    if truncated or len([w for w in lost if safe_name(w)]) > MAX_ITEM_NAMES:
+        items.append(_item("WEB_FOLLOWUP", src, "welcome-file-not-served", shown[:MAX_ITEM_NAMES]))
+    if truncated or len(shown) > MAX_ITEM_NAMES:
         items.append(_item("WEB_FOLLOWUP", src, "welcome-files-not-listed"))
     # 목록에 있는데 파일이 없는 이름은 서블릿 주소일 수 있다. Spring Boot는 그 주소를 환영 페이지로 쓰지 않는다
     names = {posixpath.basename(w) for w in found} | set(found)
@@ -787,7 +856,8 @@ def boot_patterns(model: WebXmlModel, rules) -> dict[str, list[str]]:
 
 def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bool,
                   counts: dict[str, int], patterns: list[str] | None,
-                  merge: MergeFacts | None = None) -> tuple[Item, bool]:
+                  merge: MergeFacts | None = None,
+                  root_files: list[ContextFile] | None = None) -> tuple[Item, bool]:
     """옮긴 dispatcher 파일 하나의 ``DISPATCHER_CARRIED`` 항목을 만든다. 기본 서블릿이 필요한지도 함께 반환한다.
     빈 id 다음에 ``DISPATCHER_CARRIED_REASONS``의 이유를 그 순서대로, 마지막에 모양에 거의 맞았던 이유를 ``; ``로 잇는다.
     이유는 모두 ``<사유>: <이름>`` 꼴이다. 이름 없는 사유를 쓰지 않는다. 이 항목의 콜론 없는 부분은 빈 이름으로 읽힌다."""
@@ -796,6 +866,8 @@ def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bo
     kw: dict[str, Any] = {"whole": whole, "patterns": patterns}
     if merge is not None and takes_keyword(carried_notes, "merge"):
         kw["merge"] = merge
+    if root_files is not None and takes_keyword(carried_notes, "root_files"):
+        kw["root_files"] = root_files
     notes = carried_notes(d, rules, **kw)
     counts["mapping_orders"] = counts.get("mapping_orders", 0) + len(notes.get("order-set", []))
     parts = [", ".join(i for i in dict.fromkeys(ids) if safe_name(i))]
@@ -925,7 +997,7 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
              resources_dir: str = "src/main/resources", facts: RegistrationFacts | None = None,
              data: bytes | None = None, merge: MergeFacts | None = None,
              source: Callable[[str], bytes | None] | None = None, welcome: list[str] | None = None,
-             welcome_truncated: bool = False) -> WebPlan:
+             welcome_truncated: bool = False, root_files: list[ContextFile] | None = None) -> WebPlan:
     """web.xml 하나와 읽어 둔 dispatcher 파일로 웹 모듈의 편집 계획을 만든다.
     - 알아본 dispatcher 모양은 프레임워크 속성으로 옮긴다. 프로젝트에 없는 모양은 끈다
     - 그 밖의 dispatcher 빈은 ``resources_dir``로 옮겨 가져오게 한다. 빈 id가 겹치면 옮기지 않는다
@@ -939,12 +1011,14 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
     source of a class); without `source` it stays as given (None = unknown, the hazard is not reported).
     `welcome` are the webapp-relative paths of the files the pipeline found whose path is, or ends with `/` +, a
     name of `welcome_names(model, rules)` (bounded walk, `WEB-INF` / `META-INF` left out); `welcome_truncated` =
-    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`)."""
+    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`).
+    `root_files` are the kept root context files the dispatcher files were read with
+    (`dispatcher.read_dispatcher(..., root_files=)`); they go to every `carried_notes` call. None = not known."""
     token = _WALL.set(_wall_from(rules))
     try:
         return _plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=taken_ids, resources_dir=resources_dir,
                          facts=facts, data=data, merge=merge, source=source, welcome=welcome,
-                         welcome_truncated=welcome_truncated)
+                         welcome_truncated=welcome_truncated, root_files=root_files)
     finally:
         _WALL.reset(token)
 
@@ -952,7 +1026,8 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
 def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, lookup, taken_ids: set[str],
               resources_dir: str, facts: RegistrationFacts | None, data: bytes | None,
               merge: MergeFacts | None, source: Callable[[str], bytes | None] | None,
-              welcome: list[str] | None = None, welcome_truncated: bool = False) -> WebPlan:
+              welcome: list[str] | None = None, welcome_truncated: bool = False,
+              root_files: list[ContextFile] | None = None) -> WebPlan:
     plan = WebPlan()
     props = _Props()
     src = model.path
@@ -999,7 +1074,7 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
         plan.removed.append(d.path)
         plan.counts["dispatcher_carried"] = plan.counts.get("dispatcher_carried", 0) + 1
         item, needs_default = _carried_item(d, dest, rest_ids, rules, whole, plan.counts,
-                                            patterns.get(d.servlet), merged)
+                                            patterns.get(d.servlet), merged, root_files)
         plan.items.append(item)
         default_servlet = default_servlet or needs_default
 

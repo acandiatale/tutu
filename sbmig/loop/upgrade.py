@@ -744,6 +744,7 @@ def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> 
         kept_xml=[str(x) for x in getattr(result, "kept_xml", None) or []],
         removed=[str(x) for x in getattr(result, "removed", None) or []],
         moved=[str(x) for x in getattr(result, "moved", None) or []],
+        xml_files=[str(x) for x in getattr(result, "xml_files", None) or []],
         errors=[str(x) for x in getattr(result, "errors", None) or []])
 
 

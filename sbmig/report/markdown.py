@@ -742,7 +742,7 @@ PIPELINE_GROUPS: dict[str, str] = {
     "not-resolved": "check", "outside-module": "check", "two-values": "check", "already-set": "check",
     "kept-as-context": "check", "yaml-overridden": "check", "missing": "check", "entry-limit": "check",
     "pattern-as-written": "check", "imported-as-written": "check", "placeholder-location": "check",
-    "root-scan-controllers": "check",
+    "root-scan-controllers": "check", "root-scan-unchecked": "check", "shape-switched-off": "check",
     # Spring Boot가 그 모듈의 web.xml을 읽지 않으니 선언이 하나도 옮겨지지 않은 것과 같다
     "boot-app-present": "not-converted",
 }
@@ -767,6 +767,9 @@ UPGRADE_GROUPS_EN = (
     ("PARENT_KEPT", "Parents outside the project kept",
      "These poms keep their parent from outside the project and import the Spring Boot BOM instead: check with the "
      "parent's owners that it does not pin older Spring or library versions."),
+    ("BOM_PIN_KEPT", "Spring Boot BOM versions kept",
+     "These poms import Spring Boot's own BOM at a version above the target; the import was kept while the parent is "
+     "now the target version: check that this is intended."),
     ("DATASOURCE_KEPT", "Datasource left in the XML",
      "The datasource bean could not move to `spring.datasource.*` (the reason is given per item) and stays in the XML: check "
      "that the connection still works."),
@@ -896,7 +899,7 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "welcome-files-not-listed": "more welcome files Spring Boot does not open than could be listed. Look for welcome "
                                 "files other than index.html in the web folder.",
     "root-scan-controllers": "the root context's component scan finds annotated controllers; no classic dispatcher "
-                             "served them, Spring Boot does. Check that no address opens that was closed before.",
+                             "served them, Spring Boot does. Check that no address opens that did not exist before.",
     "name:component-scan": "component scan",
     "name:address-named-beans": "beans named after addresses",
     UNREADABLE_PART: "see the file",
@@ -951,7 +954,25 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "no-json-view": "a dispatcher without a JSON view bean",
     "referenced-elsewhere": "a bean not turned into settings because other beans reference it", "order-set": "handler mappings given an order",
     "interceptors-scoped": "interceptors limited to the dispatcher's addresses",
-    "application-wide": "beans or settings that now apply to every address. Check how they behave.",
+    "application-wide": "beans or settings that applied only to this dispatcher's addresses now apply to every "
+                        "address and bean of the application. Check that they behave right elsewhere too.",
+    "filter-order-differs": "a filter with both a url-pattern and a servlet-name mapping keeps its place; for "
+                            "requests it matched only by servlet name it now runs before filters it used to run "
+                            "after. Check the order where it matters.",
+    "filter-without-mapping": "a filter declared without any filter-mapping was not registered: it ran on no "
+                              "request before either, but its init no longer runs. Check code that relies on it.",
+    "xml-fix-not-applied": "beans that inherit from a bean that could not be judged, so an XML fix such as the pool "
+                           "class rename was not made for them. Make the change by hand if they should use the new "
+                           "class.",
+    "local-override-set": "the configurer's class was replaced by the current one and `localOverride` set to true, "
+                          "so the values of its own file still win over system properties and environment "
+                          "variables, as before.",
+    "root-scan-unchecked": "the sources were too many to check whether annotated controllers exist, and the root "
+                           "context scans components. Check that no address opens that did not exist before.",
+    "shape-switched-off": "a Spring Boot style module on a framework version from before its Spring Boot support: "
+                          "the framework's `*.mvc` / `*.json` addresses, which the new version opens by default, "
+                          "were switched off in `application.properties`. Remove the line if the module should "
+                          "serve them.",
     "context-not-complete": "kept because not every context file could be seen",
     "mvc-removed": "mvc: elements removed (Spring Boot does their work)",
     "order-not-set": "a pattern reaches beyond this dispatcher's addresses, so no order was set. As it is, this "
@@ -965,7 +986,7 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "same-class-in-root": "a root context bean has the same class, so injection by type now finds two beans. If the "
                           "start stops, name the bean where it is injected.",
     "addresses-may-open": "the classic dispatcher served only its declared mapping; Spring Boot also serves annotated "
-                          "controllers and beans named after addresses. Check that no address opens that was closed before.",
+                          "controllers and beans named after addresses. Check that no address opens that did not exist before.",
     "root-proxying-applies": "the root context's proxying (AOP, transactions) now reaches the carried beans too. "
                              "Check how they behave.",
     "servlet-config-aware": "a ServletConfigAware bean no longer gets the old servlet's config. Check the code that "
@@ -1050,7 +1071,7 @@ UPGRADE_NAMES_EN = {
     "XML_BEANS_KEPT": "beans kept", "CORE_BEAN_KEPT": "bean", "PLACEHOLDER_KEPT": "bean",
     "DATASOURCE_KEPT": "datasource bean", "DATASOURCE_OPTIONS": "datasource bean", "DISPATCHER_CARRIED": "beans carried",
     "DISPATCHER_NOT_CARRIED": "beans", "WEB_INIT_PARAM": "names", "WEB_FOLLOWUP": "names", "REMOVED_MODULE": "module",
-    "PARENT_KEPT": "parent", "RUNTIME_DEPENDENCY": "library", "XMLNS": "files", "CONFIG_PATH": "properties file",
+    "PARENT_KEPT": "parent", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "library", "XMLNS": "files", "CONFIG_PATH": "properties file",
     "NOT_WEB": "module", "MONGO_OPTIONAL": "activity", "UNREADABLE": "detail",
 }
 # 네임스페이스 항목의 파일 종류(rules의 xmlns.kinds 값)
@@ -1063,7 +1084,8 @@ def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], ki
     """확인 항목 한 줄을 ``reasons``(사유 코드의 말)와 ``names_words``(이름 앞의 말)로 만든다. 두 보고서가 같이 쓴다.
     사유가 있으면 사유의 말 뒤에 이름을, 이름뿐이면 이름 앞에 그 이름이 무엇인지를 쓴다. 네임스페이스 항목은 종류별 개수를 쓴다.
     부분이 셋 이상이면 첫 줄에 파일을 쓰고 부분마다 ``sub_indent``로 들여 쓴 하위 목록 줄을 붙인다(줄바꿈으로 잇는다)."""
-    text = text or md_text
+    # 사유의 말은 우리 문장이라 백틱(코드 구간)을 그대로 둔다. 프로젝트에서 온 이름만 span으로 정리한다
+    text = text or (lambda t, _n=0: t)
     span = span or md_span
     code = str(it.get("code", "") or "")
     f = str(it.get("file", "") or "").strip()

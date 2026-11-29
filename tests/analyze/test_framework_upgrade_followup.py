@@ -42,6 +42,9 @@ UPGRADED_SUGGESTION = (f"parent `{COORDS}` is not resolvable with settings `defa
                        "replace it")
 # a run planned as an upgrade whose step did not apply it (nothing to change, or the run ended before the step)
 PLANNED_LINES = [no_fix_loop_followup(2, key="upgrade.fix_loop"), no_fix_loop_followup(0, key="upgrade.fix_loop")]
+# a run whose recipes did not run or did not succeed: no "after the conversion"
+UNCONVERTED_LINES = [no_fix_loop_followup(4, converted=False), no_fix_loop_followup(0, converted=False),
+                     no_fix_loop_followup(4, key="upgrade.fix_loop", converted=False)]
 UPGRADED_LINES = [no_fix_loop_followup(3, True), no_fix_loop_followup(0, True),
                   reduced_parent_reason(COORDS, "default", True), UPGRADED_SUGGESTION, *PLANNED_LINES]
 
@@ -107,8 +110,11 @@ def _orch_stub(way: str, unresolved: int = 2, applied: bool = False):
                            _verify_results=[SimpleNamespace(ok=False)])
     stub._fix_loop_key = lambda: Orchestrator._fix_loop_key(stub)
     stub._first_lines_end = lambda report: 0
+    from sbmig.core.models import Phase, PhaseResult, RewriteResult
     report = SimpleNamespace(unresolved=[object()] * unresolved, manual_followups=["other line"],
-                             upgrade=SimpleNamespace(upgraded=applied) if way else None)
+                             upgrade=SimpleNamespace(upgraded=applied) if way else None,
+                             phases=[PhaseResult(phase=Phase.TRANSFORM, ok=True,
+                                                 rewrite_results=[RewriteResult(ok=True, recipes=[])])])
     Orchestrator._no_fix_loop_followup(stub, report)
     return report
 
@@ -326,3 +332,36 @@ def test_the_web_module_form_when_not_the_whole_project_became_an_application(ra
         upgrade_outcome_line(use, True, built=built, raised=raised, whole=True)
     assert upgrade_outcome_line(use, True, built=built, kind="versions", raised=raised, whole=False) == \
         upgrade_outcome_line(use, True, built=built, kind="versions", raised=raised)
+
+
+
+def test_the_no_fix_loop_line_without_a_conversion():
+    assert no_fix_loop_followup(3, converted=True) == OLD_FOLLOWUP_ERRORS      # a run whose recipes ran: unchanged
+    assert no_fix_loop_followup(0, converted=True) == OLD_FOLLOWUP_LOG
+    a, b, c = UNCONVERTED_LINES
+    assert a == ("framework project: build errors are not fixed automatically (framework.fix_loop: false) — 4 "
+                 "error(s) remain in the build; no conversion was applied in this run; see the error list")
+    assert b == ("framework project: build errors are not fixed automatically (framework.fix_loop: false) — the "
+                 "build failed; no conversion was applied in this run; see the build log")
+    assert "(upgrade.fix_loop: false)" in c
+    for line in UNCONVERTED_LINES:
+        assert "after the" not in line and "conversion;" not in line.split("no conversion")[0]
+        ko = tr_line("ko", line)
+        # the report's word for the recipes is 자동 변환, and the section it points at has no 「변환 뒤」
+        assert ko != line and "변환 뒤" not in ko and "이번 실행에서는 자동 변환이 실행되지 않았" in ko
+        assert not _wording_problems(ko), _wording_problems(ko)
+
+
+def test_the_orchestrator_passes_whether_the_recipes_ran():
+    from sbmig.core.models import Phase, PhaseResult, RewriteResult
+    from sbmig.loop.orchestrator import Orchestrator
+    for results, want in (([], False), ([RewriteResult(ok=False, recipes=[])], False), ([RewriteResult(ok=True, recipes=[])], True)):
+        use = FrameworkUse(scope="jdk-jakarta")
+        stub = SimpleNamespace(profile=SimpleNamespace(framework=use), no_fix_loop=True,
+                               _verify_results=[SimpleNamespace(ok=False)])
+        stub._fix_loop_key = lambda: Orchestrator._fix_loop_key(stub)
+        stub._first_lines_end = lambda report: 0
+        report = SimpleNamespace(unresolved=[object()], manual_followups=[], upgrade=None,
+                                 phases=[PhaseResult(phase=Phase.TRANSFORM, ok=True, rewrite_results=results)])
+        Orchestrator._no_fix_loop_followup(stub, report)
+        assert report.manual_followups == [no_fix_loop_followup(1, converted=want)]

@@ -2174,6 +2174,8 @@ class UpgradeInfo(BaseModel):
     kept_xml: list[str] = Field(default_factory=list)      # @ImportResource로 불러오는 XML 파일
     removed: list[str] = Field(default_factory=list)       # 없앤 파일(web.xml, dispatcher XML)
     moved: list[str] = Field(default_factory=list)         # 옮긴 파일의 새 경로(WEB-INF 밖으로 옮긴 컨텍스트 XML)
+    # 업그레이드가 읽고 남겨 둔 Spring XML 파일(업그레이드 뒤의 경로). 수정 루프가 이 파일들을 지키는 데 쓴다
+    xml_files: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
 
 

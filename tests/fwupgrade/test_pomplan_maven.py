@@ -413,3 +413,33 @@ def test_own_spring_framework_bom_import_gives_way_to_the_boot_bom(tmp_path, env
     versions = {v for a, v in spring if a.startswith("spring-") and a != "spring-framework-bom"}
     assert versions == {imports["org.springframework:spring-framework-bom"]}, sorted(spring)
     assert _versions(eff, "spring-webmvc") == [imports["org.springframework:spring-framework-bom"]]
+
+
+def test_own_old_boot_bom_import_gives_way_to_the_starter_parent(tmp_path, env):
+    # an own import of spring-boot-dependencies 2.7.18 would win over the starter parent's management
+    cfg, bom = env
+    if not (mvnmod.local_repo_path(cfg) / "org/springframework/boot/spring-boot-dependencies/2.7.18").is_dir():
+        pytest.skip("spring-boot-dependencies 2.7.18 is not in the local repository")
+    _small(tmp_path, deps="<dependency><groupId>org.springframework.boot</groupId>"
+                          "<artifactId>spring-boot-starter-web</artifactId></dependency>")
+    text = (tmp_path / "pom.xml").read_text(encoding="utf-8").replace("<dependencies>", """<dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>2.7.18</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    <dependencies>""", 1)
+    (tmp_path / "pom.xml").write_text(text, encoding="utf-8")
+    assert _versions(_effective(cfg, tmp_path), "spring-boot-starter-web") == ["2.7.18"]
+    _plan(tmp_path, _facts(bom))
+    eff = _effective(cfg, tmp_path)
+    boot = {(d.findtext("m:artifactId", namespaces=NS), d.findtext("m:version", namespaces=NS))
+            for d in eff.xpath("/m:project/m:dependencyManagement/m:dependencies/m:dependency"
+                               "[m:groupId='org.springframework.boot']", namespaces=NS)}
+    assert {v for _a, v in boot} == {BOOT}, sorted(boot)[:10]
+    assert _versions(eff, "spring-boot-starter-web") == [BOOT]

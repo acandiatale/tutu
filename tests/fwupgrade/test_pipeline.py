@@ -930,8 +930,10 @@ def test_a_boot_style_web_module_below_the_minimum_gets_the_switch_offs(tmp_path
     res = run(tmp_path, rules)
     props = data_of(res, "src/main/resources/application.properties").decode()
     assert props.startswith("server.port=0\n") and "example.web.mvc.enabled=false" in props
-    assert props.count("example.web.json.enabled") == 1                     # the project's own value stays
-    assert any(i.code == "WEB_FOLLOWUP" and i.what == "already-set: example.web.json.enabled" for i in res.items)
+    assert props.count("example.web.json") == 1                             # a configured shape is not switched off
+    assert ("WEB_FOLLOWUP", "src/main/resources/application.properties", "shape-switched-off: mvc") in \
+        [(i.code, i.file, i.what) for i in res.items]
+    assert not any((i.what or "").startswith("already-set") for i in res.items)
     assert not [e for e in res.edits if e.path.endswith("Application.java")]
     assert check_result(tmp_path, res) == []
 
@@ -944,8 +946,9 @@ def test_a_boot_style_module_that_is_no_web_application_gets_no_switch_offs(tmp_
     assert "src/main/resources/application.properties" not in by_path(res)
 
 
-def test_a_module_with_a_boot_application_and_a_web_xml_gets_no_second_class(tmp_path, rules):
-    """No second application class in .../boot2/."""
+def test_a_module_with_a_boot_application_and_a_web_xml_gets_no_second_class(tmp_path):
+    """No second application class in .../boot2/; below the Boot line both shapes are switched off and named."""
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
     classic(tmp_path)
     write(tmp_path, "src/main/java/com/example/shop/ShopApp.java",
           BOOT_APP.replace("com.example.inv", "com.example.shop").replace("InventoryApplication", "ShopApp"))
@@ -955,7 +958,52 @@ def test_a_module_with_a_boot_application_and_a_web_xml_gets_no_second_class(tmp
     assert any(i.code == "WEB_FOLLOWUP" and i.what == "boot-app-present: web.xml" for i in res.items)
     p = props_of(res)
     assert p["example.web.mvc.enabled"] == "false" and p["example.web.json.enabled"] == "false"
+    assert any(i.what == "shape-switched-off: mvc, json" for i in res.items)
     assert check_result(tmp_path, res) == []
+
+
+BOOT_LINE_PROPS = "server.port=0\nexample.web.mvc.url-pattern=*.mvc\n"
+
+
+@pytest.mark.parametrize("with_web_xml", [False, True])
+def test_a_boot_style_module_already_on_the_boot_line_keeps_its_shapes(tmp_path, with_web_xml):
+    """An upgraded project uploaded again (2.0.0 to 2.0.1): both shapes are on by default on the Boot line, so the
+    module served them; no switch-off and no item (docs/FW-UPGRADE.md section 5.1)."""
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET, "version": "2.0.1"}})
+    write(tmp_path, "pom.xml", BOOT_LOW_POM.replace("<version>1.0.0</version></dependency>",
+                                                    "<version>2.0.0</version></dependency>"))
+    write(tmp_path, "src/main/java/com/example/inv/InventoryApplication.java", BOOT_APP)
+    write(tmp_path, "src/main/resources/application.properties", BOOT_LINE_PROPS)
+    if with_web_xml:
+        write(tmp_path, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc")))
+    s = upgradable_summary(tmp_path, rules, core_match)
+    assert s.upgradable, s.reason
+    res = upgrade_project(tmp_path, rules, options(target_version="2.0.1", published=lambda g, a: True))
+    e = by_path(res).get("src/main/resources/application.properties")
+    after = e.data.decode() if e is not None else BOOT_LINE_PROPS
+    assert ".enabled=false" not in after
+    assert not any((i.what or "").startswith("shape-switched-off") for i in res.items)
+
+
+def test_a_boot_style_module_of_unknown_version_gets_no_switch_offs(tmp_path):
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
+    write(tmp_path, "pom.xml", BOOT_LOW_POM.replace("<version>1.0.0</version></dependency>",
+                                                    "<version>${fw.version}</version></dependency>"))
+    write(tmp_path, "src/main/java/com/example/inv/InventoryApplication.java", BOOT_APP)
+    res = run(tmp_path, rules)
+    e = by_path(res).get("src/main/resources/application.properties")
+    assert e is None or b".enabled=false" not in e.data
+
+
+def test_a_yml_beside_counts_as_configured(tmp_path):
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
+    write(tmp_path, "pom.xml", BOOT_LOW_POM)
+    write(tmp_path, "src/main/java/com/example/inv/InventoryApplication.java", BOOT_APP)
+    write(tmp_path, "src/main/resources/application.yml", "example:\n  web:\n    mvc:\n      url-pattern: '*.mvc'\n")
+    res = run(tmp_path, rules)
+    e = by_path(res).get("src/main/resources/application.properties")
+    assert e is None or b".enabled=false" not in e.data
+    assert not any((i.what or "").startswith("shape-switched-off") for i in res.items)
 
 
 def test_an_unreadable_root_context_file_is_imported_as_written(tmp_path, rules):
@@ -1299,13 +1347,17 @@ def test_no_controller_no_item_and_no_scan_no_item(tmp_path, rules):
     assert not any("root-scan" in (i.what or "") for i in run(tmp_path / "b", rules).items)
 
 
-def test_over_the_budget_counts_as_yes(tmp_path, rules, monkeypatch):
+@pytest.mark.parametrize("limit", ["_SCAN_FILES", "_SCAN_BYTES", "_SCAN_FILE_CAP"])
+def test_a_root_scan_over_the_budget_is_named_unchecked(tmp_path, rules, monkeypatch, limit):
+    """A scan that stopped at a limit saw no controller, so it never claims one (docs/FW-UPGRADE.md section 6)."""
     from sbmig.fwupgrade import pipeline
-    monkeypatch.setattr(pipeline, "_SCAN_FILES", 1)
+    monkeypatch.setattr(pipeline, limit, 1 if limit == "_SCAN_FILES" else 10)
     classic(tmp_path)
     write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
     write(tmp_path, "src/main/java/com/example/shop/web/Other.java", "package com.example.shop.web;\nclass Other {}\n")
-    assert any(i.what == "root-scan-controllers: component-scan" for i in run(tmp_path, rules).items)
+    whats = [i.what for i in run(tmp_path, rules).items]
+    assert "root-scan-unchecked: component-scan" in whats
+    assert "root-scan-controllers: component-scan" not in whats
 
 
 def test_the_item_follows_a_moved_root_file(tmp_path, rules):
@@ -1326,7 +1378,9 @@ def test_welcome_files_spring_boot_does_not_serve_are_named(tmp_path, rules):
     write(tmp_path, "src/main/webapp/WEB-INF/index.jsp", "<html/>\n")                 # never served: left out
     res = run(tmp_path, rules)
     got = [i.what for i in res.items if i.code == "WEB_FOLLOWUP" and i.what.startswith("welcome-file-not-served")]
-    assert got == ["welcome-file-not-served: index.jsp, sub/index.html"]
+    # per folder the container served the first listed name that exists: index.html in the root (Spring Boot
+    # serves it too), sub/index.html below; index.jsp was never served
+    assert got == ["welcome-file-not-served: sub/index.html"]
     assert check_result(tmp_path, res) == []
 
 
@@ -1361,3 +1415,98 @@ def test_a_declared_sub_path_and_the_budget(tmp_path, rules, monkeypatch):
     res = run(tmp_path, rules)
     assert seen["cut"] is True
     assert any(i.what == "welcome-files-not-listed" for i in res.items)
+
+
+def test_the_kept_xml_files_of_every_module_are_recorded(tmp_path):
+    """`UpgradeResult.xml_files` (docs/FW-UPGRADE.md section 11, what the fix loop's guard protects): every Spring
+    XML file the pipeline read and kept, in every module, at its path after the upgrade; deleted files are absent."""
+    from tests.fwupgrade.test_fixture_upgrade import upgrade as fixture_upgrade
+    root, res, _asis, _summary = fixture_upgrade("fw-upgrade-reactor", tmp_path)
+    got = res.xml_files
+    assert got == sorted(got) and len(got) == len(set(got))
+    web, core = "stock-web/src/main/resources", "stock-core/src/main/resources"
+    for rel in (f"{web}/context/stock-web-context.xml", f"{core}/context/stock-core-context.xml",
+                f"{web}/stock-dao.xml", f"{web}/stock-common.xml", f"{web}/context/profile/stock-local.xml",
+                f"{web}/report-servlet.xml"):
+        assert rel in got, (rel, got)
+        assert (root / rel).is_file(), rel
+    for rel in res.removed:
+        assert rel not in got
+    assert not any(r.endswith("web.xml") or "/webapp/" in r for r in got)
+    from sbmig.loop.upgrade import upgrade_info
+    assert upgrade_info(res).xml_files == got
+
+
+def test_a_root_index_jsp_alone_is_named(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/webapp/index.jsp", "<html/>\n")
+    res = run(tmp_path, rules)
+    assert "welcome-file-not-served: index.jsp" in [i.what for i in res.items if i.code == "WEB_FOLLOWUP"]
+
+
+JAR_POM = pom("shop-core", packaging="jar")
+
+
+def _reactor_with_a_jar_module(root: Path) -> Path:
+    classic(root / "shop-web")
+    write(root, "pom.xml", pom("shop-parent", packaging="pom", modules="<module>shop-core</module><module>shop-web</module>",
+                               version=""))
+    write(root, "shop-core/pom.xml", JAR_POM)
+    write(root, "shop-core/src/main/resources/core-beans.xml",
+          context('  <bean id="coreService" class="com.example.shop.web.OrderService"/>\n'))
+    write(root, "shop-core/src/main/resources/lonely-beans.xml",
+          context('  <bean id="lonely" class="com.example.shop.web.OrderService"/>\n'))
+    write(root, "shop-core/src/main/resources/not-spring.xml", DECL + "<config/>\n")
+    ctx = root / "shop-web/src/main/resources/applicationContext.xml"
+    ctx.write_text(ctx.read_text().replace(BEANS, BEANS + '  <import resource="classpath:core-beans.xml"/>\n', 1))
+    write(root, "shop-web/src/main/resources/spring/extra-beans.xml",
+          context('  <bean id="extra" class="com.example.shop.web.OrderService"/>\n'))
+    return root
+
+
+def test_xml_files_hold_the_spring_xml_of_every_module(tmp_path, rules):
+    """A jar module's `core-beans.xml` that the war module imports by `classpath:` and a jar module file nothing
+    names are both in `xml_files`; so is a Spring XML file of the war module that no context reaches. A file
+    that is not Spring XML is not."""
+    root = _reactor_with_a_jar_module(tmp_path)
+    res = run(root, rules)
+    assert res.upgraded and res.errors == [], res.errors
+    got = res.xml_files
+    for rel in ("shop-core/src/main/resources/core-beans.xml", "shop-core/src/main/resources/lonely-beans.xml",
+                "shop-web/src/main/resources/applicationContext.xml",
+                "shop-web/src/main/resources/spring/extra-beans.xml"):
+        assert rel in got, (rel, got)
+    assert "shop-core/src/main/resources/not-spring.xml" not in got
+    assert not any(r.endswith("web.xml") for r in got)
+
+
+def test_a_tree_over_the_entry_budget_names_the_limit(tmp_path, rules, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    root = _reactor_with_a_jar_module(tmp_path)
+    monkeypatch.setattr(pipeline, "_MAX_ENTRIES", 5)
+    res = run(root, rules)
+    assert any(i.code == "UNREADABLE" and i.what == "entry-limit" for i in res.items)
+
+
+def test_a_names_only_item_keeps_its_reason_parts():
+    from sbmig.fwupgrade.pipeline import _repair_item
+    it = Item("XML_BEANS_KEPT", "a.xml", "shopDao, ds; xml-fix-not-applied: childDs")
+    _repair_item(it)
+    assert it.what == "shopDao, ds; xml-fix-not-applied: childDs"
+    bad = Item("XML_BEANS_KEPT", "a.xml", "shopDao; not a reason")
+    _repair_item(bad)
+    assert bad.what == ""
+
+
+def test_a_fix_not_applied_because_of_inheritance_is_named_in_a_jar_module(tmp_path, rules):
+    """docs/FW-UPGRADE.md section 7: the pool rename follows `parent`; a child whose parent is not in the file is
+    not judged, so the family is not renamed and the bean is named under `xml-fix-not-applied`."""
+    root = _reactor_with_a_jar_module(tmp_path)
+    write(root, "shop-core/src/main/resources/pool-beans.xml", context(
+        '  <bean id="childPool" parent="poolBase">\n    <property name="maxActive" value="5"/>\n  </bean>\n'))
+    res = run(root, rules)
+    items = [(i.code, i.what) for i in res.items if i.file == "shop-core/src/main/resources/pool-beans.xml"]
+    assert ("XML_BEANS_KEPT", "childPool; xml-fix-not-applied: childPool") in items, res.items
+    assert check_result(root, res) == []
+    assert ("XML_BEANS_KEPT", "childPool; xml-fix-not-applied: childPool") in \
+        [(i.code, i.what) for i in res.items if i.file.endswith("pool-beans.xml")]

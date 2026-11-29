@@ -356,11 +356,17 @@ def reduced_parent_reason(coords: str, settings: str, upgraded: bool = False) ->
             f"repository must serve it (settings: {settings}). Make the repository serve it and rerun")
 
 
-def no_fix_loop_followup(errors: int, upgraded: bool = False, key: str = "framework.fix_loop") -> str:
+def no_fix_loop_followup(errors: int, upgraded: bool = False, key: str = "framework.fix_loop", *,
+                         converted: bool = True) -> str:
     """수정 루프 없이 빌드가 실패한 프레임워크 프로젝트의 인수인계 첫 줄을 영어로 만든다.
     ``errors``는 빌드가 남긴 오류 수다. 0이면 오류를 읽지 못한 실패로 보고, 빌드 로그를 보라고 안내한다.
     ``upgraded``면 프레임워크 업그레이드를 적용한 뒤의 실행이라고 쓰고 ``upgrade.fix_loop``를 이름으로 든다.
-    그 밖에는 ``key``를 수정 루프를 정한 설정 이름으로 쓴다."""
+    그 밖에는 ``key``를 수정 루프를 정한 설정 이름으로 쓴다.
+    ``converted``가 False면 변환 뒤라고 쓰지 않는다. 레시피가 실행되지 않았거나 성공하지 못한 실행이다.
+
+    `converted` = `sbmig.report.markdown.conversion_ran(report)` (a recipe result that succeeded, dry runs not
+    counted; `docs/FW-UPGRADE.md` section 11). An applied upgrade always follows a conversion. The default keeps
+    the text byte for byte."""
     if upgraded:
         if errors > 0:
             return (f"{UPGRADE_NO_FIX_LOOP_PREFIX} — {errors} error(s) remain after the JDK 21 + jakarta conversion "
@@ -368,6 +374,11 @@ def no_fix_loop_followup(errors: int, upgraded: bool = False, key: str = "framew
         return (f"{UPGRADE_NO_FIX_LOOP_PREFIX} — the build failed after the JDK 21 + jakarta conversion and the "
                 "framework upgrade; see the build log")
     prefix = NO_FIX_LOOP_PREFIX.replace("(framework.fix_loop: false)", f"({key}: false)")
+    if not converted:
+        if errors > 0:
+            return (f"{prefix} — {errors} error(s) remain in the build; no conversion was applied in this run; see the "
+                    "error list")
+        return f"{prefix} — the build failed; no conversion was applied in this run; see the build log"
     if errors > 0:
         return f"{prefix} — {errors} error(s) remain after the JDK 21 + jakarta conversion; see the error list"
     return f"{prefix} — the build failed after the JDK 21 + jakarta conversion; see the build log"

@@ -595,7 +595,8 @@ def _chain(seen: dict, uri: str) -> list[str]:
 
 def test_filters_by_servlet_name_types_and_order_on_boot(env, filtered):
     whats = [i.what for i in filtered["plan"].items]
-    assert "filter-scope-wider: a" in whats and "filter-dispatcher-types: t" in whats
+    # m: its copied *.do also matches the echo servlet's /a/* and /b/* addresses
+    assert "filter-scope-wider: a, m" in whats and "filter-dispatcher-types: t" in whats
     code, seen, log = _run(env, filtered, "plain", requests="/hello,/hello.do,/a/x,/b/x", secret=None)
     assert code == 0, log
     # rule 2: a filter on the dispatcher of / runs on its addresses (classic: u, a)
@@ -606,3 +607,41 @@ def test_filters_by_servlet_name_types_and_order_on_boot(env, filtered):
     # rule 3: the REQUEST mapping /a/* is kept (classic: u, t); /b/x now runs t as well (union of the types)
     assert _chain(seen, "/a/x") == ["u", "t"], log
     assert _chain(seen, "/b/x") == ["u", "t"], log
+
+
+# web.xml order a, c, d, b: a by /e/* AND by servlet name to the *.do dispatcher, c by name to echo (/e/*),
+# d by name to the dispatcher only, b by /*. The classic container ran: /hello.do b, a, d; /e/x a, b, c;
+# /e/hello.do a, b, c (the servlet on /e/* serves it).
+ORDER4_WEB_XML = ("""<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.0">
+""" + _tag("a") + _tag("c") + _tag("d") + _tag("b") + """
+  <filter-mapping><filter-name>a</filter-name><url-pattern>/e/*</url-pattern></filter-mapping>
+  <filter-mapping><filter-name>a</filter-name><servlet-name>action</servlet-name></filter-mapping>
+  <filter-mapping><filter-name>c</filter-name><servlet-name>echo</servlet-name></filter-mapping>
+  <filter-mapping><filter-name>d</filter-name><servlet-name>action</servlet-name></filter-mapping>
+  <filter-mapping><filter-name>b</filter-name><url-pattern>/*</url-pattern></filter-mapping>
+  <servlet><servlet-name>action</servlet-name>
+    <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>action</servlet-name><url-pattern>*.do</url-pattern></servlet-mapping>
+  <servlet><servlet-name>echo</servlet-name><servlet-class>com.example.shop.web.EchoServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>echo</servlet-name><url-pattern>/e/*</url-pattern></servlet-mapping>
+</web-app>
+""")
+
+
+@pytest.fixture(scope="module")
+def order4(env):
+    return _generate(env, "order4", ORDER4_WEB_XML, [], [])
+
+
+def test_filter_with_both_mapping_kinds_on_boot(env, order4):
+    whats = [i.what for i in order4["plan"].items]
+    assert "filter-order-differs: a" in whats and "filter-scope-wider: a, d" in whats
+    code, seen, log = _run(env, order4, "plain", requests="/hello.do,/e/x,/e/hello.do", secret=None)
+    assert code == 0, log
+    # a keeps its place: for the dispatcher's address it now runs before b (classic: b, a, d), as the item says
+    assert _chain(seen, "/hello.do") == ["a", "b", "d"], log
+    # the echo servlet's own address is unchanged
+    assert _chain(seen, "/e/x") == ["a", "b", "c"], log
+    # the copied *.do also matches /e/hello.do: d runs there now (classic: a, b, c), as filter-scope-wider says
+    assert _chain(seen, "/e/hello.do") == ["a", "b", "d", "c"], log

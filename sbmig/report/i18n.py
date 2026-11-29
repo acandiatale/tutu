@@ -925,6 +925,9 @@ def _more_ko(n: str | None) -> str:
     return f" 그 밖에 문제가 {n}건 더 있습니다." if n else ""
 
 
+_FIX_XML_KO = "이 파일을 올바른 XML로 고친 뒤 다시 업로드해 주세요."
+
+
 def _recipes_tail_ko(tail: str) -> str:
     """건너뛴 줄 끝의 레시피 문장을 한국어로 바꾼다. 적용한 레시피가 없으면 변환하지 않았다고 쓴다."""
     head = "; this run applied the recipes "
@@ -934,8 +937,8 @@ def _recipes_tail_ko(tail: str) -> str:
         names = tail[len(head):]
         m = re.fullmatch(r"(?P<names>.+), \+(?P<n>\d+)", names)
         names = f"{m.group('names')} 외 {m.group('n')}개" if m else names
-        return f" 이번 실행에서 적용한 레시피: {names}."
-    return " 이번 실행에서는 레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다."
+        return f" 이번 실행에서 적용한 자동 변환 레시피: {names}."
+    return " 이번 실행에서는 자동 변환(OpenRewrite)이 실행되지 않았거나 실패해 JDK 21, Jakarta 변환도 하지 않았습니다."
 
 
 def _hidden_what_ko(what: str) -> str:
@@ -1148,10 +1151,10 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("올릴 버전 " + m.group("v") + "("
                 + ("upgrade.version에 지정한 값" if m.group("w") == "upgrade.version" else "저장소의 최신 릴리스")
                 + ")이 upgrade.min_version " + m.group("m") + "보다 낮습니다(" + m.group("k") + "). " + m.group("k")
-                + " " + m.group("m") + " 이상을 저장소에 올리거나 upgrade.version, upgrade.min_version을 맞춰 주세요.")),
+                + " " + m.group("m") + " 이상을 저장소에 배포하거나 upgrade.version, upgrade.min_version을 맞춰 주세요.")),
     (r"^framework upgrade is not available: (?P<k>\S+) has no release (?P<v>\S+) in the repository set or the local "
      r"repository — .*$",
-     r"\g<k> \g<v> 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 올리거나 upgrade.version을 저장소에 "
+     r"\g<k> \g<v> 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 배포하거나 upgrade.version을 저장소에 "
      r"있는 버전으로 지정해 주세요."),
     (r"^framework upgrade is not available: upgrade\.min_version is empty — .*$",
      r"프레임워크 업그레이드에 쓸 첫 Spring Boot 버전이 설정되어 있지 않습니다(upgrade.min_version). upgrade.min_version에 "
@@ -1172,10 +1175,16 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
                 + ")을 불러오게 되어 업그레이드하지 않고 멈췄습니다." + _more_ko(m.group("k")) + " "
                 + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
     (r"^framework upgrade failed: the dispatcher file (?P<p>\S+) could not be read \((?P<why>[^)]*)\); its addresses "
-     r"cannot be kept, so the framework was not upgraded — (?P<tail>.+)$",
+     r"cannot be kept, so the framework was not upgraded(?:[;:,] [^—]*)? — (?P<tail>.+)$",
      lambda m: ("dispatcher 설정 파일을 읽지 못해(" + m.group("p") + ", " + _upgrade_reason_ko(m.group("why"))
                 + ") 그 주소를 그대로 지킬 수 없으므로 프레임워크를 업그레이드하지 않고 멈췄습니다. "
-                + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
+                + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")) + " " + _FIX_XML_KO)),
+    # 읽지 못한 web.xml 때문에 멈춘 경우(sbmig/fwupgrade/pipeline.py)
+    (r"^framework upgrade failed: (?P<p>\S+): web\.xml could not be read \((?P<why>[^)]*)\); the web module was not "
+     r"upgraded(?:[;:,] [^—]*)? — (?P<tail>.+)$",
+     lambda m: ("web.xml을 읽지 못해(" + m.group("p") + ", " + _upgrade_reason_ko(m.group("why"))
+                + ") 프레임워크를 업그레이드하지 않고 멈췄습니다. "
+                + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")) + " " + _FIX_XML_KO)),
     # 무시 규칙에 가려진 기존 파일 때문에 쓰기 전에 멈춘 경우(sbmig/loop/upgrade.py hidden_reason)
     (r"^framework upgrade failed: the upgrade would change existing files that the project's git ignore rules hide "
      r"and the as-is snapshot does not hold, so a later roll-back could not restore them: (?P<why>.+?); take these "
@@ -1202,14 +1211,14 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"version and nothing is restructured(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, so "
      r"nothing was converted)?$",
      lambda m: ("프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 없어서 "
-                "프레임워크 버전은 그대로 두고 구조도 바꾸지 않습니다." + _recipes_tail_ko(m.group("tail")))),
+                "프레임워크 버전은 그대로 두었고 구조도 바꾸지 않았습니다." + _recipes_tail_ko(m.group("tail")))),
     (r"^framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
      r"framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its version and "
      r"nothing is restructured(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, so nothing "
      r"was converted)?$",
-     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. JDK 21과 Jakarta 레시피가 프로젝트에 적용되지 않았는데, Spring "
-                "Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 프레임워크 버전은 그대로 "
-                "두고 구조도 바꾸지 않습니다." + _recipes_tail_ko(m.group("tail")))),
+     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. 자동 변환(OpenRewrite)의 JDK 21, Jakarta 레시피가 프로젝트에 "
+                "적용되지 않았는데, Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 "
+                "프레임워크 버전은 그대로 두었고 구조도 바꾸지 않았습니다." + _recipes_tail_ko(m.group("tail")))),
     # 루트 pom이 없어 업그레이드하지 않은 실행의 예전 줄(저장된 보고서)
     (r"^framework upgrade could not look at the project: it has no root pom\.xml, so sbmig cannot tell whether it "
      r"uses the framework; the project was migrated as an ordinary project$",
@@ -1819,6 +1828,16 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"failed after the JDK 21 \+ jakarta conversion and the framework upgrade; see the build log$",
      r"사내 프레임워크를 업그레이드한 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(upgrade.fix_loop: false). JDK 21, "
      r"Jakarta 변환과 프레임워크 업그레이드 뒤 빌드가 통과하지 않았습니다. 「참고」의 마지막 빌드 로그를 봐 주세요."),
+    # 레시피가 실행되지 않았거나 성공하지 못한 실행의 같은 줄(no_fix_loop_followup(..., converted=False))
+    (r"^framework project: build errors are not fixed automatically \((?P<k>framework|upgrade)\.fix_loop: false\) — "
+     r"(?P<n>\d+) error\(s\) remain in the build; no conversion was applied in this run; see the error list$",
+     r"사내 프레임워크 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(\g<k>.fix_loop: false). 이번 실행에서는 자동 "
+     r"변환이 실행되지 않았습니다. 빌드에 남은 오류 \g<n>건을 아래 「남은 빌드 오류」에 정리했습니다. 프로젝트 담당자와 "
+     r"프레임워크 담당자가 고쳐 주셔야 합니다."),
+    (r"^framework project: build errors are not fixed automatically \((?P<k>framework|upgrade)\.fix_loop: false\) — "
+     r"the build failed; no conversion was applied in this run; see the build log$",
+     r"사내 프레임워크 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(\g<k>.fix_loop: false). 이번 실행에서는 자동 "
+     r"변환이 실행되지 않았고 빌드가 통과하지 않았습니다. 「참고」의 마지막 빌드 로그를 봐 주세요."),
     # 업그레이드 방식으로 정했지만 업그레이드 단계가 적용하지 않은 실행의 같은 줄(no_fix_loop_followup(n, key=...))
     (r"^framework project: build errors are not fixed automatically \(upgrade\.fix_loop: false\) — (?P<n>\d+) "
      r"error\(s\) remain after the JDK 21 \+ jakarta conversion; see the error list$",

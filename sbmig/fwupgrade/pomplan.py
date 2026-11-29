@@ -54,7 +54,7 @@ from typing import Any
 
 from sbmig.build.repo_versions import parse_version
 from sbmig.core.models import GAV, PluginInfo
-from sbmig.fwupgrade.model import Item, Module, PomFacts, PomPlan, Summary
+from sbmig.fwupgrade.model import ITEM_CODES, Item, Module, PomFacts, PomPlan, Summary
 from sbmig.fwupgrade.modules import (
     UNREADABLE_REASONS,
     Framework,
@@ -603,17 +603,21 @@ def boot_bom_imports(cfg: Any, version: str) -> dict[str, str]:
 def _covered_bom(c: _Ctx, g: str, a: str) -> str:
     """프로젝트가 import한 BOM을 Spring Boot BOM이 덮으면 Boot가 쓰는 그 BOM의 버전을 반환한다. 아니면 빈 문자열이다.
     - ``PomFacts.bom_imports``가 있으면 Boot BOM이 같은 BOM을 import할 때만 덮는 것으로 본다
-    - 없으면 Boot BOM이 그 groupId(또는 그 아래 groupId)의 아티팩트를 관리할 때 덮는 것으로 보고 그 가운데 가장 높은 버전을 쓴다
+    - 없으면 Boot BOM이 같은 groupId의 아티팩트를 관리할 때만 덮는 것으로 보고 그 가운데 가장 높은 버전을 쓴다
 
-    The fallback exists only until the engine fills `bom_imports` (`boot_bom_imports`); a release train's BOM
-    carries the version of its artifacts, so the highest managed version of the group is the train's version."""
+    The estimate (no `bom_imports`, i.e. the Boot BOM was readable and its imports were not) is conservative:
+    group ids must be equal, no sub-group match, because a BOM wrongly taken as covered is removed and leaves its
+    artifacts without a version. A release train's BOM carries the version of its artifacts, so the highest
+    managed version of the group is the train's version. A BOM whose artifacts live in another group (Jackson's
+    `com.fasterxml.jackson:jackson-bom` manages `com.fasterxml.jackson.core:*`) is not recognised by the estimate
+    and stays."""
     imports = getattr(c.facts, "bom_imports", None)
     if imports is not None:
         return str(imports.get(f"{g}:{a}", "") or "")
     best = ""
     for key, v in (c.facts.managed_versions or {}).items():
         mg = key.split(":", 1)[0]
-        if (mg == g or mg.startswith(g + ".")) and v and (not best or parse_version(v) > parse_version(best)):
+        if mg == g and v and (not best or parse_version(v) > parse_version(best)):
             best = v
     return best
 
@@ -627,8 +631,14 @@ def _own_bom_imports(c: _Ctx) -> None:
     The project's own management wins over the parent's (and over the starter parent's), so an own import of
     `spring-framework-bom` 6.1 keeps every Spring jar on 6.1 under Spring Boot 4.1. Profiles and in-tree parent
     poms are covered (every pom of the tree is visited); a property only the entry used goes with it (the orphan
-    rule, through `forget_version`). Counted in `managed_versions`; a kept pin in `newer_pins_kept`."""
+    rule, through `forget_version`). Counted in `managed_versions`; a kept pin in `newer_pins_kept`.
+
+    The Boot BOM's own import (`spring-boot-dependencies`) is a covered BOM too, at the target Boot version: under
+    the starter parent (added by this plan or already there) it is removed, under a kept outside parent it is set
+    to the target. A pin of it above the target stays and also gets an item (`BOM_PIN_KEPT` when the contract
+    has that code, else `PARENT_KEPT`), because a Boot BOM above the parent's line is unusual."""
     bom = _coord(c.rules, "boot.bom")
+    pin_code = "BOM_PIN_KEPT" if "BOM_PIN_KEPT" in ITEM_CODES else "PARENT_KEPT"
     for rel in sorted(c.eds):
         ed = c.eds[rel]
         kept = c.top(rel) in c.kept_parent
@@ -637,15 +647,18 @@ def _own_bom_imports(c: _Ctx) -> None:
                 continue
             g = c.tree.resolve(rel, ed.text_of(el, "groupId") or "")
             a = c.tree.resolve(rel, ed.text_of(el, "artifactId") or "")
-            if not g or not a or (g, a) == (bom["group_id"], bom["artifact_id"]) or c.fw.member(g, a):
+            if not g or not a or c.fw.member(g, a):
                 continue
-            boot_v = _covered_bom(c, g, a)
+            boot_bom = (g, a) == (bom["group_id"], bom["artifact_id"])
+            boot_v = c.facts.boot_version if boot_bom else _covered_bom(c, g, a)
             version = ed.text_of(el, "version") or ""
             if not boot_v or not version:
                 continue
             resolved = c.tree.resolve(rel, version)
             if resolved and parse_version(resolved) > parse_version(boot_v) and c.uploaded_pin(rel, ed, el, True):
                 c.counts["newer_pins_kept"] += 1      # 프로젝트가 Boot보다 높게 고정한 BOM은 그대로 둔다
+                if boot_bom:
+                    c.item(pin_code, rel, f"{g}:{a}")
                 continue
             c.forget_version(ed, el)
             if kept:

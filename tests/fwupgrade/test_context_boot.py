@@ -391,3 +391,83 @@ def test_an_inherited_order_does_not_let_a_child_take_over_static_files(tools, t
     # as in the classic application: the file, 404, 404
     assert out.http["/css/site.css"]["status"] == 200 and out.http["/css/site.css"]["body"].startswith("body{")
     assert out.http["/nothing-here"]["status"] == 404 and out.http["/secret"]["status"] == 404
+
+
+# ---- section 7 follows bean inheritance; a renamed configurer keeps its own file winning -----------------------
+
+DBCP_FAMILY = ('  <bean id="basePool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" '
+               'destroy-method="close">\n    <property name="driverClassName" value="${db.driver}"/>\n  </bean>\n'
+               '  <bean id="shopDataSource" parent="basePool" p:maxWait="5000">\n'
+               '    <property name="url" value="${db.url}"/>\n    <property name="username" value="${db.user}"/>\n'
+               '    <property name="password" value="literal-pw"/>\n    <property name="maxActive" value="7"/>\n'
+               '  </bean>\n')
+P_HEAD = HEAD.replace('xmlns:context=', 'xmlns:p="http://www.springframework.org/schema/p"\n       xmlns:context=')
+
+
+def test_a_pool_defined_through_a_parent_bean_starts_after_the_rename(tools, tmp_path):
+    # the child's maxActive / p:maxWait must follow the parent's dbcp2 class, or the start stops
+    xml = P_HEAD + "".join([CORE, DBCP_FAMILY, QUERY, DAO]) + "</beans>\n"
+    plan, out_xml = planned(xml)
+    assert plan.datasource == "kept" and "maxActive" not in out_xml and 'p:maxWaitMillis="5000"' in out_xml
+    out = start(build(project(tmp_path, plan, out_xml, extra=DBCP2), tools=tools), H2)
+    assert out.ok, out.error
+    assert out.beans["shopDataSource"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"
+
+
+@pytest.mark.parametrize("mode", ["", '    <property name="systemPropertiesModeName" '
+                                      'value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>\n'], ids=["plain", "override"])
+def test_a_renamed_placeholder_configurer_keeps_the_value_of_its_own_file(tools, tmp_path, mode):
+    # PropertySourcesPlaceholderConfigurer asks the Environment first; HOME would replace the file's home
+    conf = ('  <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">\n'
+            '    <property name="location" value="classpath:app.properties"/>\n' + mode + "  </bean>\n")
+    show = '  <bean id="show" class="com.example.shop.web.Greeting"><property name="text" value="${home}"/></bean>\n'
+    plan, xml = planned(context(conf, CORE, pool(), QUERY, DAO, show))
+    assert ('localOverride' in xml) is (not mode)
+    # the kept legacy configurer (override variant) reads only its file and system properties, not the Environment
+    app = "home=/srv/shop\n" + "".join(f"{k}={v}\n" for k, v in H2.items())
+    # the configurer is not the standard one, so the pool stays in the XML and needs its library
+    root = project(tmp_path, plan, xml, extra=DBCP2, resources={"app.properties": app},
+                   java={"com/example/shop/web/Greeting.java": GREET})
+    out = start(build(root, tools=tools), H2)
+    assert out.ok, out.error
+    # plain: the renamed bean with localOverride; override: the bean kept as written. Both read the file, as before
+    assert out.beans["show"]["values"]["text"] == "/srv/shop"
+
+
+def test_a_literal_key_of_the_default_mapped_dispatcher_answers(tools, tmp_path):
+    # a dispatcher mapped to "/" received every request no other servlet took: a literal key was its own address
+    disp = (HEAD + DO_MAPPING.format(keys='    <property name="mappings"><props><prop key="/home.do">oldController'
+                                          '</prop></props></property>\n') + "</beans>\n")
+    d = read_dispatcher(disp.encode(), "src/main/webapp/WEB-INF/root-servlet.xml", "root", RULES, patterns=["/"])
+    assert carried_notes(d, RULES, patterns=["/"])["order-set"] == ["doMapping"]
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:root-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"root-servlet.xml": d.rest.decode()},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"}, requests=["/home.do"])
+    assert out.ok, out.error
+    assert out.http["/home.do"]["status"] == 200 and out.http["/home.do"]["body"].startswith("OLD")
+
+
+def test_a_carried_child_of_a_root_pool_starts_after_the_rename(tools, tmp_path):
+    root_pool = ('  <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" '
+                 'destroy-method="close">\n    <property name="driverClassName" value="${db.driver}"/>\n  </bean>\n')
+    root_xml = P_HEAD + "".join([CORE, root_pool, QUERY,
+                                 '  <import resource="classpath:shop-servlet.xml"/>\n']) + "</beans>\n"
+    carried = (P_HEAD + '  <bean id="webPool" parent="rootPool" p:maxWait="5000">\n'
+               '    <property name="url" value="${db.url}"/>\n    <property name="username" value="${db.user}"/>\n'
+               '    <property name="maxActive" value="4"/>\n  </bean>\n'
+               + DO_MAPPING.format(keys='    <property name="mappings"><props><prop key="/legacy/old.do">'
+                                        'oldController</prop></props></property>\n') + "</beans>\n")
+    root_cf = read_context(root_xml.encode(), CTX, RULES)
+    plan = plan_context([root_cf], RULES)
+    d = read_dispatcher(carried.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES,
+                        patterns=["*.do"], root_files=[root_cf])
+    assert "maxActive" not in d.rest.decode()
+    root = project(tmp_path, plan, plan.files[CTX].decode(), extra=DBCP2,
+                   resources={"shop-servlet.xml": d.rest.decode()},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"}, requests=["/legacy/old.do"])
+    assert out.ok, out.error
+    assert out.beans["webPool"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"

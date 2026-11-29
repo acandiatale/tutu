@@ -330,7 +330,9 @@ def test_status_of_an_upgraded_run_from_the_report(tmp_path: Path):
     rd = _run_dir(tmp_path, "up")
     _report(rd, upgrade=UPGRADE, profile={"framework": FW}, final_build=BUILD)
     st = mgr.status("up")
-    assert st["upgrade"] == {**SHOWN, "ended": "", "built": True, "converted": False} and st["framework_mode"] == "upgrade"
+    # the record's root module lost its web.xml, `shop-web` did not: one application, not the whole project
+    assert st["upgrade"] == {**SHOWN, "ended": "", "built": True, "converted": False, "whole": False,
+                             "applications": ["."]} and st["framework_mode"] == "upgrade"
     assert st["framework"]["scope"] == "jdk-jakarta"                  # still the reduced scope: no restructure
     assert "conversion" not in st
 
@@ -429,7 +431,8 @@ def test_status_follows_the_journal_through_the_new_order(tmp_path: Path):
                                              "ended": None, "built": None, "converted": None}
     _report(rd, success=False, upgrade=UPGRADE, final_build=BUILD,
             phases=[{"phase": "transform", "rewrite_results": [{"ok": True}]}])
-    assert mgr.status("live")["upgrade"] == {**SHOWN, "ended": "", "built": True,      # the report fills the details
+    assert mgr.status("live")["upgrade"] == {**SHOWN, "ended": "", "built": True, "whole": False,  # the report fills
+                                             "applications": ["."],                       # the details
                                              "converted": True}
 
 
@@ -732,7 +735,8 @@ def test_card_after_an_applied_upgrade():
 
 @_needs_node
 def test_card_when_the_version_stays_or_is_unknown():
-    head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0", "kind": "application"}))
+    head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0", "kind": "application",
+                               "whole": True, "applications": ["."]}))
     assert head == "Example 프레임워크 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다."
     assert "프레임워크 버전은 그대로이고, 적용한 Spring Boot 버전은 4.1.0입니다." in body and "2.0.0" not in body
     # a project whose upgrade changed versions and poms only (kind `versions`)
@@ -779,7 +783,8 @@ def test_card_of_a_raised_upgrade_by_kind():
     # XML and properties can have been written too, so never "pom only"
     assert "pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다." in body and "애플리케이션" not in body
     assert "pom만" not in body
-    _, body = _card(("up", {**_V, "state": "upgraded", "kind": "application", "ended": "", "built": True}),
+    _, body = _card(("up", {**_V, "state": "upgraded", "kind": "application", "whole": True, "applications": ["."],
+                            "ended": "", "built": True}),
                     ("end", {"state": "finished", "success": True}))
     assert "프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다." in body
 
@@ -887,3 +892,98 @@ def test_card_of_a_step_skip_never_says_only_jdk_and_jakarta():
                     ("end", {"state": "finished", "success": True}))
     assert "자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 두었습니다." in body
     assert "JDK 21, Jakarta만" not in body
+
+
+# ---------------------------------------------------------------- the page follows the same facts as the reports
+def test_a_dry_run_result_is_not_a_conversion(tmp_path: Path):
+    """`converted` follows `sbmig.report.markdown.conversion_ran`: a dry-run OpenRewrite result does not count."""
+    mgr = _local(tmp_path)
+    rd = _run_dir(tmp_path, "dry")
+    _journal(rd, {"event": "framework_upgrade_skipped", "reason": "not declared in a pom", "framework": "Example"},
+             {"event": "plan", "steps": []})
+    _report(rd, success=False, flags=["dry-run", "framework-project"],
+            phases=[{"phase": "transform", "rewrite_results": [{"ok": True, "dry_run": True, "recipes": ["x"]}]}])
+    u = mgr.status("dry")["upgrade"]
+    assert (u["state"], u["converted"], u["dry_run"]) == ("skipped", False, True)
+    # one real result that succeeded is a conversion; a failed one among them is not
+    rd2 = _run_dir(tmp_path, "real")
+    _journal(rd2, {"event": "framework_upgrade_skipped", "reason": "not declared in a pom"}, {"event": "plan"})
+    _report(rd2, phases=[{"phase": "transform", "rewrite_results": [{"ok": True}]}])
+    assert mgr.status("real")["upgrade"]["converted"] is True
+    rd3 = _run_dir(tmp_path, "mixed")
+    _journal(rd3, {"event": "framework_upgrade_skipped", "reason": "not declared in a pom"}, {"event": "plan"})
+    _report(rd3, phases=[{"phase": "transform", "rewrite_results": [{"ok": True}, {"ok": False}]}])
+    assert mgr.status("mixed")["upgrade"]["converted"] is False
+
+
+@pytest.mark.parametrize("modules,removed,whole,apps", [
+    ([{"path": "."}], ["src/main/webapp/WEB-INF/web.xml"], True, ["."]),
+    ([{"path": "."}, {"path": "stock-web"}, {"path": "stock-core"}],
+     ["stock-web/src/main/webapp/WEB-INF/web.xml"], False, ["stock-web"]),
+    ([{"path": "."}, {"path": "a-web‮"}, {"path": "b-web"}],
+     ["a-web‮/src/main/webapp/WEB-INF/web.xml", "b-web/src/main/webapp/WEB-INF/web.xml"], False,
+     ["a-web", "b-web"]),
+])
+def test_whole_and_applications_come_from_the_report_record(tmp_path: Path, modules, removed, whole, apps):
+    """`upgrade.whole` / `upgrade.applications` follow `markdown.whole_project_made` / `made_applications`; module
+    paths are cleaned like every other name."""
+    mgr = _local(tmp_path)
+    rd = _run_dir(tmp_path, "apps")
+    _report(rd, upgrade={**UPGRADE, "modules": modules, "removed": removed}, final_build=BUILD)
+    u = mgr.status("apps")["upgrade"]
+    assert (u["whole"], u["applications"]) == (whole, apps)
+
+
+def test_without_a_record_there_is_no_whole_field(tmp_path: Path):
+    mgr = _local(tmp_path)
+    rd = _run_dir(tmp_path, "live")
+    _journal(rd, LIVE, PLANNED, {"event": "plan", "steps": []},
+             {"event": "framework_upgraded", "framework": "Example", "to_version": "2.0.0", "removed": 2})
+    u = mgr.status("live")["upgrade"]
+    assert "whole" not in u and "applications" not in u
+
+
+@_needs_node
+@pytest.mark.parametrize("extra,head,what", [
+    ({"whole": True, "applications": ["."]}, "Example 프레임워크 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.", ""),
+    ({"whole": False, "applications": ["stock-web"]},
+     "Example 프레임워크 버전은 그대로 두고, 웹 모듈(stock-web)을 Spring Boot 애플리케이션으로 바꿨습니다.", ""),
+    ({"whole": False, "applications": ["a", "b", "c"]},
+     "Example 프레임워크 버전은 그대로 두고, 웹 모듈 3개를 Spring Boot 애플리케이션으로 바꿨습니다.", ""),
+    ({}, "Example 프레임워크 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.", ""),
+])
+def test_card_names_what_became_an_application(extra, head, what):
+    """In a reactor the card names the web module(s), as the reports do; no record = the neutral sentence."""
+    got, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0", "kind": "application", **extra}))
+    assert got == head
+    # a raised version: the body says it
+    _, body = _card(("up", {**_V, "state": "upgraded", "kind": "application", **extra}))
+    if extra.get("whole") is False and len(extra["applications"]) == 1:
+        assert "웹 모듈(stock-web)을 Spring Boot 애플리케이션으로 바꿨습니다." in body and "프로젝트를" not in body
+    if not extra:
+        assert "애플리케이션" not in body
+
+
+@_needs_node
+def test_card_of_a_dry_run_never_says_applied():
+    skip = {**_V, "state": "skipped", "reason": "not declared in a pom", "ended": "", "built": False,
+            "converted": False, "dry_run": True}
+    _, body = _card(("up", skip), ("end", {"state": "finished", "success": False}))
+    assert "JDK 21, Jakarta만 적용하는 방법으로 진행했고, 시험 실행(dry run)이라 프로젝트는 바꾸지 않았습니다." in body
+    assert "적용했습니다" not in body
+
+
+@_needs_node
+def test_the_rail_note_uses_the_first_sentence_of_the_korean_reason():
+    code = (_STUBS.replace("FIX", "true") + _CARD + "\n"
+            + f"setUpgrade({json.dumps({**_V, 'state': 'failed', 'tree': 'kept', 'after_recipes': True})});\n"
+            + f"setFwAbort({json.dumps({'abort_reason_ko': _KO})});\n"
+            + "const fwConv = null; console.log(JSON.stringify(upStopFirstSentence()));")
+    code = code.replace("let fwReduced = true;", "let fwConv = null; let fwReduced = true;").replace(
+        "const fwConv = null; ", "")
+    out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30,
+                                    check=True).stdout)
+    assert out == "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다."
+    text = SCRIPT.split("function abortNoteText() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "const ko = upStopFirstSentence();" in text and "(ko || abortRaw)" in text
+    assert "refreshAbortNote();" in SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]

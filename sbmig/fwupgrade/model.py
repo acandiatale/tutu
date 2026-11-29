@@ -28,6 +28,7 @@ ITEM_CODES = (
     "XML_BEANS_KEPT", "CORE_BEAN_KEPT", "PLACEHOLDER_KEPT", "DATASOURCE_KEPT", "DATASOURCE_OPTIONS",
     "DISPATCHER_CARRIED", "DISPATCHER_NOT_CARRIED", "WEB_INIT_PARAM", "WEB_FOLLOWUP", "REMOVED_MODULE",
     "RUNTIME_DEPENDENCY", "XMLNS", "CONFIG_PATH", "NOT_WEB", "MONGO_OPTIONAL", "UNREADABLE", "PARENT_KEPT",
+    "BOM_PIN_KEPT",
 )
 
 # UpgradeResult.counts와 보고서의 개수 표가 쓰는 키
@@ -41,7 +42,7 @@ COUNT_KEYS = (
 # (빈 이름이 missing, encoding 같은 낱말이어도 이유로 바뀌지 않게 한다)
 ITEM_NAMES_FIRST = (
     "XML_BEANS_KEPT", "DISPATCHER_CARRIED", "CONFIG_PATH", "REMOVED_MODULE", "RUNTIME_DEPENDENCY",
-    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB",
+    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB", "BOM_PIN_KEPT",
 )
 
 EDIT_WRITE = "write"
@@ -301,7 +302,7 @@ class PomFacts:
     managed_versions: dict[str, str] = field(default_factory=dict)
     # Boot BOM의 버전 속성 값(속성 이름 -> 버전). 프로젝트가 더 높게 덮어쓴 속성은 지우지 않는다
     bom_property_values: dict[str, str] = field(default_factory=dict)
-    # 올라온 그대로의 pom(경로 -> 바이트). 업그레이드는 레시피 뒤에 돌므로, BOM보다 높은 버전이
+    # 업로드한 그대로의 pom(경로 -> 바이트). 업그레이드는 레시피 뒤에 돌므로, BOM보다 높은 버전이
     # 프로젝트가 올린 것인지 이번 실행의 레시피가 쓴 것인지 여기서 가린다. None이면 지금 pom을 올라온 것으로 본다
     asis_poms: Optional[dict[str, bytes]] = None
     # Boot BOM이 직접 가져오는 BOM과 그 버전(g:a -> 버전). 프로젝트가 같은 BOM을 따로 가져오면 명시 버전처럼 정리한다
@@ -352,4 +353,6 @@ class UpgradeResult:
     kept_xml: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     moved: list[str] = field(default_factory=list)      # 옮긴 파일의 새 경로. removed에는 넣지 않는다
+    # 읽고 남겨 둔 Spring XML 파일의 업그레이드 뒤 경로(모든 모듈, 정렬). 패턴으로 닿은 파일과 옮긴 파일도 넣는다
+    xml_files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

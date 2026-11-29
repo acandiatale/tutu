@@ -847,7 +847,11 @@ CORE_KEPT_REASONS = ("attribute", "constructor-arg", "child-element", "property"
                      "other-id", "inside-profile", "parent-of-bean", "datasource-not-moved", "context-not-complete")
 # 플레이스홀더 설정을 남긴 이유 코드. 항목은 ``<reason>: <빈 id나 클래스 이름>`` 꼴이다
 PLACEHOLDER_REASONS = ("lenient", "other-location", "several-locations", "other-property", "attribute",
-                       "constructor-arg", "child-element", "inside-profile", "legacy-class")
+                       "constructor-arg", "child-element", "inside-profile", "legacy-class", "local-override-set")
+# XML_BEANS_KEPT 항목에 이름 다음으로 붙는 이유 코드
+XML_BEANS_KEPT_REASONS = ("xml-fix-not-applied",)
+# 한 항목에 여러 부분을 이을 때 쓰는 구분자. webplan.ITEM_SEPARATOR와 같은 값이다. 그 모듈은 가져오지 않는다
+ITEM_SEPARATOR = "; "
 # 남긴 이전 방식 설정 클래스를 바꿀 클래스. 이전 클래스가 남으면 Boot가 엄격한 설정을 하나 더 만든다
 DEFAULT_LEGACY_PLACEHOLDERS = {
     "PropertyPlaceholderConfigurer": "org.springframework.context.support.PropertySourcesPlaceholderConfigurer"}
@@ -1064,6 +1068,52 @@ def legacy_class_edit(doc: XmlDoc, d: Decl, rules) -> SpanEdit | None:
     return SpanEdit(ca.vstart, ca.vend, new.encode(doc.encoding))
 
 
+LOCAL_OVERRIDE_PROPS = ("localOverride", "systemPropertiesMode", "systemPropertiesModeName")
+
+
+def local_override_edit(doc: XmlDoc, d: Decl) -> SpanEdit | None:
+    """이름을 바꾼 설정 빈에 ``<property name="localOverride" value="true"/>``를 넣는 편집을 반환한다.
+    빈이 ``localOverride``나 ``systemPropertiesMode``를 직접 정하면 None이다.
+
+    ``PropertyPlaceholderConfigurer`` lets its own file win by default; ``PropertySourcesPlaceholderConfigurer``
+    asks the Environment first (an environment variable would replace the file's value): ``localOverride=true``
+    keeps the file winning. The element form is always used, after the leading ``description`` / ``meta``
+    children, indented like the bean's first child (else one level deeper); a self-closing bean becomes an open /
+    close pair."""
+    if any(p.name in LOCAL_OVERRIDE_PROPS for p in d.props):
+        return None
+    el, data, enc, root = d.el, doc.data, doc.encoding, doc.root
+    nl = line_ending(data)
+    tag = ((root.prefix + ":") if root.prefix else "") + "property"
+    prop = f'<{tag} name="localOverride" value="true"/>'.encode(enc)
+    indent = indentation(data, el.start)
+    first = el.children[0] if el.children else None
+    child = indentation(data, first.start) if first is not None else b""
+    if not child:
+        child = indent + (b"\t" if indent.startswith(b"\t") else b"    ")
+    if el.self_closing:
+        slash = data.rfind(b"/", el.start, el.tag_end)
+        close = b"</" + el.qname.encode(enc) + b">"
+        return SpanEdit(slash, el.tag_end, b">" + nl + child + prop + nl + indent + close)
+    lead = []
+    for c in el.children:
+        if c.ns != root.ns or c.local not in ("description", "meta"):
+            break
+        lead.append(c)
+    at = lead[-1].end if lead else el.tag_end
+    return SpanEdit(at, at, nl + child + prop)
+
+
+def legacy_edits(doc: XmlDoc, d: Decl, rules) -> tuple[list[SpanEdit], bool]:
+    """이전 방식 설정 빈의 클래스를 바꾸고 ``localOverride``를 넣는 편집을 반환한다. 둘째 값은 ``localOverride``를 넣었는지다.
+    클래스를 바꾸지 못하는 빈이면 빈 목록이다."""
+    cls = legacy_class_edit(doc, d, rules)
+    if cls is None:
+        return [], False
+    lo = local_override_edit(doc, d)
+    return ([cls, lo] if lo is not None else [cls]), lo is not None
+
+
 def _list_values(doc: XmlDoc, prop_el: XmlElement) -> list[str] | None:
     kids = [k for k in prop_el.children if k.local != "description"]
     if len(kids) != 1 or kids[0].local not in ("list", "array", "set"):
@@ -1169,7 +1219,7 @@ def plan_context(files: list[ContextFile], rules, *, complete: bool = True) -> C
 
 def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> ContextPlan:
     from sbmig.fwupgrade import datasource as dsmod
-    from sbmig.fwupgrade.xmlfix import fix_edits
+    from sbmig.fwupgrade.xmlfix import FixScope, fix_plan
 
     plan = ContextPlan()
     states: list[_FileState] = []
@@ -1213,16 +1263,20 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
             remove(st, d, _extra_aliases(st, d))
             continue
         blocking_placeholder = blocking_placeholder or not standard
-        legacy = legacy_class_edit(st.doc, d, rules)
+        legacy, override_set = legacy_edits(st.doc, d, rules)
         simple = d.bean.simple
-        if legacy is not None:
-            st.extra_fixes.append(legacy)
+        if legacy:
+            st.extra_fixes += legacy
             # 항목에는 편집한 뒤 파일에 남는 클래스 이름을 쓴다
-            simple = legacy.data.decode(st.doc.encoding, "replace").rsplit(".", 1)[-1]
+            simple = legacy[0].data.decode(st.doc.encoding, "replace").rsplit(".", 1)[-1]
         elif d.bean.simple in _legacy_placeholders(rules):
             reason = "legacy-class"
-        plan.items.append(Item("PLACEHOLDER_KEPT", st.cf.path,
-                               item_what(reason, [d.bean.id or simple or d.bean.element])))
+        name = [d.bean.id or simple or d.bean.element]
+        what = item_what(reason, name)
+        if override_set:
+            # 이름을 바꾼 설정 빈이 예전처럼 자기 파일 값을 쓰게 했다
+            what += ITEM_SEPARATOR + item_what("local-override-set", name)
+        plan.items.append(Item("PLACEHOLDER_KEPT", st.cf.path, what))
 
     # 6.3 데이터소스
     bean_name = rules.text("datasource.bean_name", "dataSource")
@@ -1317,6 +1371,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
                 remove(st, d, [])
 
     pool_classes = set(rules.strs("datasource.classes"))
+    # 7절의 고침은 함께 받은 파일 전체에서 상속을 따라간다. 못 본 파일이 있으면 물려주는 빈은 그대로 둔다
+    scope = FixScope([st.doc for st in states if st.doc is not None], complete=complete and not unreadable)
     fixes = 0
     beans_kept = 0
     for st in states:
@@ -1329,7 +1385,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
             continue
         # 7절의 고침은 원본에서 구한다. 지우거나 바꾸는 구간 안의 고침은 버린다
         cut = SpanIndex((e.start, e.end) for e in st.edits)
-        fix = [f for f in fix_edits(st.doc, rules) if not cut.inside(f.start)] + st.extra_fixes
+        planned_fix, not_applied = fix_plan(st.doc, rules, scope)
+        fix = [f for f in planned_fix if not cut.inside(f.start)] + st.extra_fixes
         fixes += len(fix)
         # 남는 빈의 클래스를 데이터소스 규칙의 풀 클래스로 바꿨으면 pom에 그 라이브러리가 있어야 한다
         if any(f.data.decode(st.doc.encoding, "replace") in pool_classes for f in fix):
@@ -1346,6 +1403,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
             new_class = {f.start: f.data for f in fix}
             ids = safe_names(d.bean.id or _simple_after(d, new_class, st.doc.encoding) for d in kept_beans)
             what = ", ".join(ids[:20]) + (f", +{len(ids) - 20}" if len(ids) > 20 else "")
+            if not_applied:
+                what += ITEM_SEPARATOR + item_what("xml-fix-not-applied", not_applied)
             plan.items.append(Item("XML_BEANS_KEPT", path, what))
 
     plan.props = _dedupe(decision.props + settings)

@@ -72,6 +72,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sbmig.core.config import PACKAGE_ROOT
@@ -843,13 +844,57 @@ def _upgrade_kind(rec: dict[str, Any]) -> str:
                                 for x in removed) else "versions"
 
 
+def _as_attrs(v: Any) -> Any:
+    # 보고서의 dict를 속성으로 읽는 객체로 바꾼다. 보고서 함수는 getattr로만 읽는다
+    if isinstance(v, dict):
+        return SimpleNamespace(**{str(k): _as_attrs(x) for k, x in v.items()})
+    if isinstance(v, list):
+        return [_as_attrs(x) for x in v]
+    return v
+
+
 def _rewrite_reached(data: dict[str, Any]) -> bool:
-    # report.json에 성공한 OpenRewrite 결과가 하나라도 있으면 자동 변환까지 간 실행이다
-    for ph in _report_list(data, "phases"):
-        results = ph.get("rewrite_results") if isinstance(ph, dict) else None
-        if isinstance(results, list) and any(isinstance(r, dict) and r.get("ok") is True for r in results):
-            return True
-    return False
+    """자동 변환(OpenRewrite)이 실제로 돌아 성공했으면 True를 반환한다. dry run 결과는 세지 않는다.
+
+    The rule is the reports' `sbmig.report.markdown.conversion_ran(report)` (docs/FW-UPGRADE.md section 11); it
+    reads the phases' `rewrite_results` by attribute, so the stored dicts are handed over as attribute objects (a
+    partial report.json is no reason to fail). Without that function (an older image): the same condition here."""
+    phases = [ph for ph in _report_list(data, "phases") if isinstance(ph, dict)]
+    try:
+        from sbmig.report.markdown import conversion_ran
+    except ImportError:
+        conversion_ran = None
+    if conversion_ran is not None:
+        try:
+            return bool(conversion_ran(SimpleNamespace(phases=[
+                SimpleNamespace(rewrite_results=[_as_attrs(r) for r in ph.get("rewrite_results") or []
+                                                 if isinstance(r, dict)]) for ph in phases])))
+        except Exception:  # noqa: BLE001 - 읽지 못한 결과는 아래 규칙으로 판단한다
+            log.debug("conversion_ran failed on the stored phases", exc_info=True)
+    results = [r for ph in phases for r in (ph.get("rewrite_results") or []) if isinstance(r, dict)
+               and r.get("dry_run") is not True]
+    return bool(results) and all(r.get("ok") is True for r in results)
+
+
+def _applications(rec: dict[str, Any]) -> tuple[bool | None, list[str]]:
+    """올린 기록에서 프로젝트 전체를 Spring Boot 애플리케이션으로 바꿨는지와 바꾼 모듈 경로를 반환한다.
+    보고서 함수를 쓸 수 없으면 (None, [])이다. 그때 화면은 중립 문장을 쓴다.
+
+    `markdown.whole_project_made(info)` / `made_applications(info)`, the reports' rule; module paths go through
+    `_plain` (at most 20)."""
+    try:
+        from sbmig.report.markdown import made_applications, whole_project_made
+    except ImportError:
+        return None, []
+    info = SimpleNamespace(modules=[m for m in rec.get("modules") or [] if isinstance(m, dict)],
+                           removed=[x for x in rec.get("removed") or [] if isinstance(x, str)])
+    try:
+        whole = bool(whole_project_made(info))
+        apps = [p for p in (_plain(x, 200) for x in made_applications(info)) if p][:20]
+    except Exception:  # noqa: BLE001 - 읽지 못한 기록은 중립 문장으로 둔다
+        log.debug("made_applications failed on the stored record", exc_info=True)
+        return None, []
+    return whole, apps
 
 
 def _upgrade_view(src: dict[str, Any], state: str, *, reason: str = "", detail: str = "",
@@ -864,7 +909,8 @@ def _upgrade_view(src: dict[str, Any], state: str, *, reason: str = "", detail: 
     restored | lost; interrupted = a stop request or a signal during the writes), framework, from_version
     ("" when unknown), to_version, boot_version, modules (paths, at most 20), items_total, kind (applied:
     application | versions, "" when the record does not tell: the journal event carries only a count of the
-    removed files). `status()` adds `ended`, `built` and `converted` (`_upgrade_end`)."""
+    removed files). An applied record from the report adds `whole` and `applications` (`_applications`).
+    `status()` adds `ended`, `built` and `converted` (`_upgrade_end`)."""
     total = src.get("items_total")
     items = src.get("items")
     if not (type(total) is int and total >= 0):
@@ -947,7 +993,11 @@ def _upgrade_from_report(data: dict[str, Any]) -> dict[str, Any] | None:
     rec = data.get("upgrade")
     if isinstance(rec, dict):
         if rec.get("upgraded", True) is True:
-            return _upgrade_view(rec, UPGRADE_DONE, kind=_upgrade_kind(rec))
+            out = _upgrade_view(rec, UPGRADE_DONE, kind=_upgrade_kind(rec))
+            whole, apps = _applications(rec)
+            if whole is not None:
+                out.update(whole=whole, applications=apps)
+            return out
         return _upgrade_view(rec, UPGRADE_SKIPPED, reason=reason)
     prof = data.get("profile") if isinstance(data.get("profile"), dict) else {}
     fw = prof.get("framework") if isinstance(prof.get("framework"), dict) else {}
@@ -997,6 +1047,10 @@ def _upgrade_merge(journal: dict[str, Any] | None, report: dict[str, Any] | None
         for k in ("framework", "from_version", "to_version", "boot_version", "modules", "items_total", "kind"):
             if report.get(k):
                 out[k] = report[k]
+        # 애플리케이션으로 바꾼 범위는 보고서의 기록에만 있다. 거짓도 그대로 옮긴다
+        for k in ("whole", "applications"):
+            if k in report:
+                out[k] = report[k]
     return out
 
 
@@ -1028,6 +1082,9 @@ def _upgrade_end(view: dict[str, Any], info: dict[str, Any], data: dict[str, Any
     out["built"] = bool(isinstance(data, dict) and data.get("final_build"))
     # 자동 변환(OpenRewrite)까지 갔는지. 보고서가 없으면 알 수 없다(None)
     out["converted"] = _rewrite_reached(data) if isinstance(data, dict) else None
+    # 시험 실행(dry run)이었는지. 그런 실행은 프로젝트를 바꾸지 않는다
+    if "dry-run" in flags:
+        out["dry_run"] = True
     if out["state"] == UPGRADE_PLANNED:
         out["state"] = UPGRADE_NOT_APPLIED
     return out

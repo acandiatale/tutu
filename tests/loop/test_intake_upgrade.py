@@ -426,7 +426,7 @@ def test_edits_that_come_out_empty_are_skipped_with_their_own_line(cfg, tmp_path
     assert line.startswith(up.NOTHING_TO_CHANGE_LINE + up.RECIPES_APPLIED_TAIL)
     assert "JDK 21 and Jakarta only" not in line and "UpgradeToJava21" in line
     ko = [ln for ln in report.manual_followups if "프레임워크는 올리지 않았습니다" in ln]
-    assert ko and "이번 실행에서 적용한 레시피: " in ko[0] and "JDK 21과 Jakarta만" not in " ".join(report.manual_followups)
+    assert ko and "이번 실행에서 적용한 자동 변환 레시피: " in ko[0] and "JDK 21과 Jakarta만" not in " ".join(report.manual_followups)
     use = orch.profile.framework
     assert "framework upgrade planned" not in use.reason and use.way == ""
     notes = orch.plan.notes
@@ -1133,7 +1133,7 @@ def test_a_failed_recipe_run_skips_the_step(cfg, tmp_path):
     assert line == up.NO_RECIPES_LINE + up.NO_RECIPES_TAIL and line in report.manual_followups
     assert "JDK 21 and Jakarta only" not in line
     ko = [ln for ln in report.manual_followups if "프레임워크는 올리지 않았습니다" in ln]
-    assert ko and ko[0].endswith("레시피가 실행되지 않아 JDK 21, Jakarta 변환도 하지 않았습니다.")
+    assert ko and ko[0].endswith("이번 실행에서는 자동 변환(OpenRewrite)이 실행되지 않았거나 실패해 JDK 21, Jakarta 변환도 하지 않았습니다.")
     assert report.manual_followups[0].startswith("the automatic conversion")  # the first line stays true
 
 
@@ -1300,3 +1300,39 @@ def test_the_two_earliest_stored_skip_lines_are_recognised():
         "framework upgrade could not look at the project: it has no root pom.xml, so sbmig cannot tell whether it "
         "uses the framework; the project was migrated as an ordinary project") == up.SKIP_NO_ROOT_POM
     assert up.skip_reason_of("framework upgrade found nothing to upgrade, maybe") == ""
+
+
+def test_an_unreadable_list_of_the_boot_bom_imports_is_noted_in_the_journal(cfg, tmp_path, monkeypatch):
+    from sbmig.fwupgrade import pomplan
+    monkeypatch.setattr(pomplan, "boot_bom_imports", lambda c, v: {})
+    ws = _ws(tmp_path)
+    _run_orch(cfg, ws).run(stop_after=Phase.INTAKE)
+    ev = _events(ws, "framework_upgrade_planned")[0]
+    assert any("could not be read: an own BOM import is judged by its group id" in n for n in ev["notes"]), ev
+
+
+def test_a_readable_list_of_the_boot_bom_imports_leaves_no_such_note(cfg, tmp_path, monkeypatch):
+    from sbmig.fwupgrade import pomplan
+    monkeypatch.setattr(pomplan, "boot_bom_imports",
+                        lambda c, v: {"org.springframework:spring-framework-bom": "7.0.1"})
+    ws = _ws(tmp_path)
+    _run_orch(cfg, ws).run(stop_after=Phase.INTAKE)
+    ev = _events(ws, "framework_upgrade_planned")[0]
+    assert not any("own BOM import" in n for n in ev.get("notes", []))
+
+
+def test_a_tree_over_the_walk_budget_says_the_xml_list_is_partial(cfg, tmp_path, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    monkeypatch.setattr(pipeline, "_MAX_ENTRIES", 3)
+    ws = _ws(tmp_path)
+    report = _full_run(cfg, ws)
+    ev = _events(ws, "framework_upgraded")[0]
+    assert any("xml_files holds only" in n for n in ev["notes"]) and ev["xml_files"] == len(report.upgrade.xml_files)
+    assert json.loads((ws.run_dir / "upgrade" / "summary.json").read_text())["xml_files"] == report.upgrade.xml_files
+
+
+def test_an_upgraded_run_records_its_kept_xml_files(cfg, tmp_path):
+    ws = _ws(tmp_path)
+    report = _full_run(cfg, ws)
+    assert "src/main/resources/applicationContext.xml" in report.upgrade.xml_files
+    assert "notes" not in _events(ws, "framework_upgraded")[0]

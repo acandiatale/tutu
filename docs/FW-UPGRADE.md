@@ -11,10 +11,13 @@ application context XML stays and is imported. This is the third way a framework
 | framework upgrade | `upgrade` | the same project on the framework's Boot line (this document) |
 
 `upgrade` is available only on a server that has set `upgrade.min_version` (the first version of the framework's
-Spring Boot line). There the page offers it in the place of `reduced`; `reduced` stays a valid value for a server
+Spring Boot line), with `upgrade.enabled` on (the default) and a framework configured (`framework.artifacts` or
+`framework.name`). There the page offers it in the place of `reduced`; `reduced` stays a valid value for a server
 default and for old records, and is what a run falls back to when there is nothing to upgrade. A server without
-that value looks and behaves as before this way existed; the one difference is that a request that names
-`upgrade` is refused with its own sentence ("not set up for the framework upgrade") instead of "unknown value".
+that value looks and behaves as before this way existed. What differs there is listed in `docs/INTERFACES.md`
+"v2.1z-cn" ("Other things this increment changed"): a request that names `upgrade` is refused with its own
+sentence instead of "unknown value", and a few fields that are empty for such a server appear in answers and in
+`report.json`.
 
 **State of the code.** Section 14.
 
@@ -105,8 +108,15 @@ exist when the application runs and have to be moved by hand.
 
 A module is a **web application** (`Module.web_app`) when it has a `web.xml`, war packaging, a webapp folder or a
 JSP, or when its pom or a parent pom in the tree declares one of `files.web_app_artifacts`; in doubt it is one.
-Every web application that ends on the Boot line gets the switch-offs of 5.1, also a Boot-style module that gets
-only the pom rules: a wrong "yes" costs two harmless properties, a wrong "no" leaves an address open.
+
+**A shape is switched off only where it was never served** (the switch-offs of 5.1). On the framework's Boot line
+both shapes are on by default, so:
+
+| module | switch-offs |
+|---|---|
+| a classic web module that is converted (its `web.xml` and dispatcher files say what it served) | for the shapes it does not have |
+| a Boot-style web application whose framework version before the upgrade is below `upgrade.min_version` (the framework's web auto-configuration did not exist for it; raising the version would open both shapes) | written, except for a shape its `application.properties` already configures; item `WEB_FOLLOWUP` (`shape-switched-off`) on the properties file |
+| a Boot-style module already on the Boot line (not below `upgrade.min_version`, or unknown) | none: it serves the shapes, and a switch-off would take its pages away |
 
 Folders the working tree ignores (`files.ignored_paths`, filled by the run: a stray copy of a module an IDE left)
 are neither read nor edited.
@@ -120,7 +130,7 @@ Edits go through `sbmig.restructure.pom_editor.PomEditor` (formatting kept).
 | P1 target version | `upgrade.version`, else the newest release of the core artifact in the repository (`sbmig.loop.convert.newest_release`). Nothing found, not published (listed by the lookup, or its pom or jar present in the local repository), or below `upgrade.min_version`: the run stops (`aborted:upgrade-unavailable`), naming the artifact. A project already above the target is not lowered |
 | P2 family version | every dependency and dependency-management entry with the framework's group id and a family artifact id gets the target version (also inside `<profiles>`, and a framework parent pom outside the tree). A version held in a property of the project is changed in the property when every use of that property is a family version being raised; otherwise the literal goes on the dependency. A version is **never lowered**; versions are compared in Maven's order (`sbmig.build.repo_versions.parse_version`: `-RELEASE` equals the plain release, a snapshot sorts below it). A family dependency **without a version in the tree** (it comes from a parent or BOM outside) gets an entry under the root pom's `<dependencyManagement>` at the target version, and its earlier version reads `unknown`. A family artifact that has **no release at the target version** keeps its version and becomes item `REMOVED_MODULE` |
 | P3 Boot management | every pom whose parent is not in the tree. Without a parent: parent `org.springframework.boot:spring-boot-starter-parent` at `target.spring_boot_version`, empty `relativePath`. With a parent outside the tree: the parent stays; `spring-boot-dependencies` is imported in dependency management, the Boot plugin gets that version, the compiler gets `parameters=true` and release `target.java_version` |
-| P4 versions Boot manages | an explicit `<version>` of a dependency that the Boot BOM manages (`sbmig.build.boot_bom.load_boot_bom_facts`) is removed; a project property that overrides one of the BOM's version properties is removed, and so is a version property that was referenced **only** by versions this plan removed (a leftover `spring.version` would otherwise be read as the project's Spring line). A property that a plugin configuration, another dependency or a file Maven can filter still refers to stays. **A pin of the project stays**: a version or property override above the BOM's that the **uploaded** pom already had at that place (often a security pin) is kept; a higher value this run's recipes wrote is not a pin (`PomFacts.asis_poms`). **Under a parent outside the tree** nothing is removed: an explicit version of an artifact the BOM manages is set to the BOM's version (removed, the parent's older management would win over the imported BOM), and item `PARENT_KEPT` names the parent. **An own import of a BOM that the Boot BOM itself imports** (`spring-framework-bom`, `jackson-bom`, …: `PomFacts.bom_imports`, read from the Boot BOM; when that list cannot be read, a BOM whose group the Boot BOM manages) is treated like an explicit version: removed, kept as a pin when the uploaded pom had it above Spring Boot's, set to Spring Boot's under a kept outside parent. Left in place, the project's own management wins over the parent's and the war gets the old Spring under the new Spring Boot. Counted for the report |
+| P4 versions Boot manages | an explicit `<version>` of a dependency that the Boot BOM manages (`sbmig.build.boot_bom.load_boot_bom_facts`) is removed; a project property that overrides one of the BOM's version properties is removed, and so is a version property that was referenced **only** by versions this plan removed (a leftover `spring.version` would otherwise be read as the project's Spring line). A property that a plugin configuration, another dependency or a file Maven can filter still refers to stays. **A pin of the project stays**: a version or property override above the BOM's that the **uploaded** pom already had at that place (often a security pin) is kept; a higher value this run's recipes wrote is not a pin (`PomFacts.asis_poms`). **Under a parent outside the tree** nothing is removed: an explicit version of an artifact the BOM manages is set to the BOM's version (removed, the parent's older management would win over the imported BOM), and item `PARENT_KEPT` names the parent. **An own import of a BOM that the Boot BOM itself imports** (`spring-framework-bom`, `jackson-bom`, …: `PomFacts.bom_imports`, read from the Boot BOM; when that list cannot be read, a BOM whose group the Boot BOM manages) is treated like an explicit version: removed, kept as a pin when the uploaded pom had it above Spring Boot's, set to Spring Boot's under a kept outside parent. The same for an own import of `spring-boot-dependencies` itself (a pin of it above the target stays and is item `BOM_PIN_KEPT`). The estimate used when the list cannot be read counts only a BOM whose group id equals a group the Boot BOM manages. Left in place, the project's own management wins over the parent's and the war gets the old Spring under the new Spring Boot. Counted for the report |
 | P5 web module | starter for Spring MVC (the one sbmig uses for a web application on the target line); `spring-boot-starter-jdbc` when a datasource moved to `spring.datasource.*` (6.3); with JSPs: `tomcat-embed-jasper`, and the two jakarta JSTL artifacts when a JSP uses a JSTL taglib — then the javax-era JSTL artifacts of `boot.jstl_superseded` are **removed** from the module's pom and its parents in the tree (left in place they win the tag library descriptor and the page fails at run time, while the build is green); the runtime artifacts of `boot.runtime_dependencies` in the rules file (versions: `upgrade.versions`, else looked up; not found = item `RUNTIME_DEPENDENCY`, not a stop); `spring-boot-maven-plugin` |
 | P7 what a kept definition needs | a module whose kept XML got the dbcp2 pool class (section 7) gets `boot.pool_dependency`; a web module whose datasource stays in the XML gets `boot.jdbc_library` (plain `spring-jdbc`, not the JDBC starter, which would switch on Boot's own datasource configuration). A pom that filters resources and gets the starter parent gets `useDefaultDelimiters=true` on the resources plugin, so `${…}` tokens are still replaced |
 | P6 packaging | a web module is `war` (it already is in the classic style; a different packaging is changed to `war`). `spring-boot-starter-tomcat` is `provided`. `maven-war-plugin`: an explicit version is removed under the starter parent, and `failOnMissingWebXml` is `false` (old plugin versions stop without a `web.xml`) |
@@ -147,9 +157,10 @@ The context file of a `DispatcherServlet` is its `contextConfigLocation`, else `
 | a bean of the framework's REST controller class | `{fw}.web.restful.enabled=true` |
 | anything else in the file | **carried**: the file is written to `src/main/resources/<servlet-name>-servlet.xml` without the recognised beans and imported after the root context; item `DISPATCHER_CARRIED` lists the bean ids and, for a file that almost matched a shape, why it did not. A bean id that already exists in an imported file: the file is not imported, item `DISPATCHER_NOT_CARRIED` |
 
-A carried handler mapping (`dispatcher.carried_mapping_classes`) that sets no `order` gets
-`dispatcher.carried_mapping_order`: Spring Boot puts its static-resource mapping for `/**` before a mapping without
-an order, so the carried addresses would answer 404. The item names the beans that got it (`order-set`).
+A carried handler mapping (`dispatcher.carried_mapping_classes`) that sets no `order` answers 404 on Spring Boot,
+whose static-resource mapping for `/**` comes before a mapping without an order. So it gets
+`dispatcher.carried_mapping_order`, but only under the conditions of the table below (an order on a mapping
+with a catch-all key would make it answer static files and unknown addresses).
 
 **A carried file used to be a context of its own; now it is part of the one application context, and equivalence
 is not promised.** The alternative was measured: the dispatcher kept as its own `DispatcherServlet` with a child
@@ -163,7 +174,7 @@ against the real framework. So the contract of a carried file is:
 
 | in the carried file | result | reason in the item |
 |---|---|---|
-| a handler mapping (`dispatcher.carried_mapping_classes`) without `order` whose every key lies inside the dispatcher's own addresses (extension patterns and keys that end with the extension, or the one prefix-mapped dispatcher of 5.2), that has no default or root handler, is not `abstract`, has no `parent` and is no other bean's `parent` | gets `dispatcher.carried_mapping_order` | `order-set` |
+| a handler mapping (`dispatcher.carried_mapping_classes`) without `order` whose every key lies inside the dispatcher's own addresses (extension patterns and keys that end with the extension; the one prefix-mapped dispatcher of 5.2; a dispatcher on `/` and keys that are literal paths without a wildcard), that has no default or root handler, is not `abstract`, has no `parent` and is no other bean's `parent` | gets `dispatcher.carried_mapping_order` | `order-set` |
 | any other such mapping without `order` (a key such as `/**`, a default handler, a prefix-mapped dispatcher that is not the one with the servlet path, a bean other beans inherit from: the order would be inherited by a child nobody judged) | **no order**: with it the mapping would answer static files and unknown addresses. Its addresses do not answer until the owner narrows the keys and sets an order; the item says so | `order-not-set` |
 | a `BeanNameUrlHandlerMapping` | untouched and not named: Spring Boot has its own, so the addresses answer | |
 | a bare `<mvc:annotation-driven/>` or `<mvc:default-servlet-handler/>` (`dispatcher.removable_mvc`) | removed: Spring Boot does the same job. A removed default-servlet-handler writes `server.servlet.register-default-servlet=true` | `mvc-removed` |
@@ -209,8 +220,10 @@ Goes through `sbmig.restructure.webxml_registrations.plan_registrations` with th
 | other filters, servlets, listeners, error pages | registration beans in a generated class, as in a restructure |
 | a filter mapped by `<servlet-name>` to a servlet nobody registers afterwards (a `DispatcherServlet`, a servlet Spring Boot or the framework replaces) | mapped to that servlet's url-patterns as `web.xml` wrote them: a mapping by servlet name applies to the requests the servlet got. Its own url-patterns and dispatcher types stay. **A dispatcher on `/`**: the filter is mapped by servlet name to Spring Boot's own dispatcher (`web.boot_dispatcher_name`), because for a filter the pattern `/` matches the root address only; when other dispatchers were merged into that servlet, item `filter-scope-wider` says the filter now also sees their requests. When the named servlet has no url-pattern and nothing else is left, the filter is not registered (without a mapping it would run for every address) and item `WEB_FOLLOWUP` says `filter-on-replaced-servlet` |
 | several `<filter-mapping>`s of one filter with different dispatcher types | one registration with the **union** of the patterns and of the dispatcher types (a mapping without types counts as `REQUEST`), read from the raw `web.xml`: the filter never runs on fewer requests than before; item `filter-dispatcher-types` says it may run on more. (The shared parser merges the mappings and keeps one set of types; the restructure's generator is unchanged) |
-| the order of the filters | as the servlet specification runs them: filters matched by url-pattern first, then those matched by servlet name. A filter that had only servlet-name mappings and is now mapped by url-pattern is ordered after every filter with a url-pattern mapping of its own |
-| welcome files | Spring Boot opens only `index.html` of the webapp root for `/`. Every other welcome file the container served (the declared list, else `web.welcome_defaults`, in the webapp root and its sub-folders) is named: `welcome-file-not-served` |
+| the order of the filters | as the servlet specification runs them: filters matched by url-pattern first, then those matched by servlet name. A filter that had only servlet-name mappings and is now mapped by url-pattern is ordered after every filter with a url-pattern mapping of its own. A filter that has both kinds keeps its place (one registration has one place, a second would be a second filter instance); when a url-pattern filter is declared after it, item `filter-order-differs` says that for the requests it matched only by servlet name it now runs earlier |
+| a pattern copied from a servlet-name mapping that another registered servlet's path pattern overlaps (`*.do` and a servlet on `/e/*`) | the filter now also runs on that servlet's requests: `filter-scope-wider` |
+| a filter declared without any `<filter-mapping>` | not registered (without a mapping Spring Boot would run it on every request): `filter-without-mapping` |
+| welcome files | Spring Boot opens only `index.html` of the webapp root for `/`. Per folder, the file the container served is the first name of the list (the declared list, else `web.welcome_defaults`) that exists there; when that is anything but the root's `index.html` it is named: `welcome-file-not-served` |
 | session timeout, cookie settings, tracking mode | `server.servlet.session.timeout`, `web.session_cookie`, `web.session_tracking_key` |
 | `context-param` | the key of `web.context_params.keys` (`spring.profiles.active`, …), else `server.servlet.context-parameters[<name>]` (the bracket form keeps a name with dots or upper case as it is) |
 | `DispatcherServlet` init-params | the key of `web.dispatcher_params`, else an item |
@@ -256,7 +269,8 @@ incomplete; it only keeps the "no datasource" exclusion from being written.
 handler mapping never served annotated controllers of the root context; Spring Boot serves every one in the
 context. When a kept root file has a `dispatcher.scan_elements` element and the module's main sources hold a class
 annotated with one of `web.controller_annotations`, item `WEB_FOLLOWUP` (`root-scan-controllers`) names the file.
-A project that scans only services and DAOs gets no item.
+A project that scans only services and DAOs gets no item; when the sources are too many to look at, the item says
+that it could not be checked (`root-scan-unchecked`).
 
 **Nothing of the project's own is rewritten into Java.** (*sbmig*; the guide registers DAO and transaction beans in
 a `@Configuration` class. Left in the imported XML they are the same definitions, with every property, serializer
@@ -292,7 +306,10 @@ A `PropertySourcesPlaceholderConfigurer` / `PropertyPlaceholderConfigurer` bean 
 Boot line loads that file itself. Any other one is kept, item `PLACEHOLDER_KEPT`; so is one on the standard
 location that sets `placeholder.lenient_props` (Spring Boot's own configurer stops on a `${…}` it cannot resolve).
 A kept configurer of a legacy class is renamed (`placeholder.legacy_classes`): next to the old class Spring Boot
-registers its own strict one and the start stops. A kept **standard** configurer does not block the datasource
+registers its own strict one and the start stops. The renamed bean also gets `localOverride` set to `true` when
+it does not set it (reason `local-override-set`): the old class let the values of its own file win over system
+properties, the new one asks the Environment first, and without this a key such as `home`, or `DB_URL` in a pod,
+would silently change its value. A kept **standard** configurer does not block the datasource
 move; any other kept one does.
 
 ### 6.3 Datasource
@@ -330,7 +347,11 @@ auto-configuration is excluded in `application.properties`.
 ## 7. Fixes in kept XML and in logging configuration
 
 Applied to every Spring XML file that stays (root context, carried dispatcher files, files they import) as span
-edits. Class names are matched as full names of public libraries.
+edits. Class names are matched as full names of public libraries. **A fix follows bean inheritance, or is not
+made**: the property renames of a renamed class apply to every bean whose class resolves to it through its
+`parent` chain; when a bean of that family cannot be judged (a parent outside what was read, a chain over the
+bound), the class is not renamed for it and the bean is named (`xml-fix-not-applied`). A renamed class on an
+abstract parent whose child kept the old property names stopped the start of an application that started before.
 
 | what | from | to |
 |---|---|---|
@@ -439,7 +460,7 @@ build without its `application.properties`). A file that **existed** is never fo
 does not hold it, so every line of it would be an added line of the code-change diff. And because such a file
 could not be restored by a later roll-back either, **the upgrade stops before writing anything when it would have
 to change, move or remove an existing file that the project's ignore rules hide** (`aborted:upgrade-failed`; the
-reason names the paths and says to take them out of the ignore rules or out of the upload).
+reason names the paths and says to take them out of the ignore rules and upload again).
 
 **The fix loop knows.** Once the step has applied the upgrade, the fix prompt says that the run raised the
 framework to `<version>` on Spring Boot `<version>` after the recipes and made the project a Spring Boot
@@ -450,8 +471,10 @@ stored script retired (journal `script_retired`) so that no later run reuses it,
 `@ImportResource` list of a generated application class (read from the code with comments and literals removed: a
 commented-out annotation is a removed one), deletes or moves a protected XML file, leaves a protected file with
 fewer bean definitions or fewer `<import>` elements than before (no build error is fixed by removing a bean
-definition: Maven does not read Spring XML), or creates a file at a path the upgrade removed. Protected are the
-files the application class imports and every file they reach through `<import resource>` inside the tree. A run that is not upgraded gets the same prompt bytes as before. A fix script learned in an applied
+definition: Maven does not read Spring XML) or with a changed `resource` of an `<import>`, or creates a file at
+a path the upgrade removed. Protected is the upgrade's own list of the Spring XML files it read and kept, in every
+module (`UpgradeInfo.xml_files`: the files a pattern matched and the files of other modules included); an attempt
+that changes more protected files than the guard can check is rolled back. A run that is not upgraded gets the same prompt bytes as before. A fix script learned in an applied
 upgrade is stored under the KB scope `fw-upgrade` (`sbmig.errors.cases.SCOPE_UPGRADED`), apart from the scripts of
 reduced runs (`jdk-jakarta`) and of full runs: the project it was written for is a Spring Boot application on
 another framework version.
@@ -511,6 +534,11 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is �
   registers such a filter with the last mapping's types only.
 - A carried handler mapping with a catch-all key could be narrowed mechanically to the dispatcher's extension;
   that rewrite is not made.
+- **The fix loop's guard is a net for mistakes, not a wall.** It checks what section 11 lists. An attempt that
+  undoes the upgrade another way passes and its script is stored: beans wrapped into a profile that is never
+  active, a bean's class changed, `abstract="true"` added, keys removed from `application.properties`, the
+  registrations class emptied, the application class's annotation replaced. The prompt forbids these; nothing
+  enforces it.
 - A comment above a removed bean stays in the file.
 
 ## 13. Acceptance scenarios
@@ -548,6 +576,11 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is �
 | U35 | a root context with a component scan and a project class annotated `@Controller` | the item `root-scan-controllers`; without such a class no item |
 | U36 | a fix attempt that comments out `@ImportResource`, deletes a file the imported context imports, or removes a bean definition from it | rolled back, the script retired |
 | U37 | the step finds nothing to change after the recipes of the upgrade plan ran | the hand-over line names the recipes that ran; the run continues with `framework.fix_loop` |
+| U38 | an abstract pool bean of the old class and a child bean that sets `maxActive` | the child's property is renamed with the parent's class; the application starts |
+| U39 | a kept legacy placeholder configurer whose file sets a key the environment also has | the file's value still wins |
+| U40 | a pom that imports `spring-boot-dependencies` of an old line | removed; the war is managed by the target's Spring Boot |
+| U41 | an upgraded project uploaded again; a Boot-style module on the Boot line raised to a newer version | no shape is switched off; the framework's pages still answer |
+| U42 | a fix attempt that empties a file the application class imports through a pattern, or one in another module | rolled back, the script retired |
 | U10 | not a framework project, mode `upgrade` | untouched, ordinary run |
 | U11 | already Boot style on the target version | untouched, continues as `reduced` |
 | U12 | a write fails half way | the tree equals the snapshot, ignored files included |

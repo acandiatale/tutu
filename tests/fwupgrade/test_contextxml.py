@@ -499,7 +499,7 @@ def test_read_context_marks_nested_profile_declarations():
 
 # ---- parents, lenient configurers, pool rename, codes (docs/FW-UPGRADE.md sections 6.1, 6.2, 7) -------------------
 
-from sbmig.fwupgrade.contextxml import CORE_KEPT_REASONS, PLACEHOLDER_REASONS, UNREADABLE_REASONS
+from sbmig.fwupgrade.contextxml import CORE_KEPT_REASONS, PLACEHOLDER_REASONS, UNREADABLE_REASONS, XML_BEANS_KEPT_REASONS
 
 
 def test_core_bean_named_as_parent_is_kept():
@@ -585,9 +585,11 @@ def test_kept_legacy_configurer_gets_the_class_spring_boot_recognises():
     plan = plan_of((CTX, ctx(legacy, CORE, DATASOURCE, DAO)))
     out = plan.files[CTX]
     renamed = legacy.replace(b"org.springframework.beans.factory.config.PropertyPlaceholderConfigurer",
-                             b"org.springframework.context.support.PropertySourcesPlaceholderConfigurer")
-    assert out.startswith(HEAD + renamed)                   # only the class of the configurer changes
-    assert [i.what for i in plan.items if i.code == "PLACEHOLDER_KEPT"] == ["other-location: PropertySourcesPlaceholderConfigurer"]
+                             b"org.springframework.context.support.PropertySourcesPlaceholderConfigurer").replace(
+        b'<property name="location"', b'<property name="localOverride" value="true"/>\n        <property name="location"')
+    assert out.startswith(HEAD + renamed)                   # the class and localOverride, nothing else
+    assert [i.what for i in plan.items if i.code == "PLACEHOLDER_KEPT"] == [
+        "other-location: PropertySourcesPlaceholderConfigurer; local-override-set: PropertySourcesPlaceholderConfigurer"]
     odd = legacy.replace(b"    </bean>", b'        <property name="systemPropertiesModeName" value="X"/>\n    </bean>')
     plan = plan_of((CTX, ctx(odd, CORE, DATASOURCE, DAO)))
     assert b"beans.factory.config.PropertyPlaceholderConfigurer" in plan.files[CTX]
@@ -600,7 +602,7 @@ def test_a_bean_without_id_is_named_by_its_class_after_the_edits_in_every_item()
     trigger = b'    <bean class="org.springframework.scheduling.quartz.CronTriggerBean"/>\n'
     plan = plan_of((CTX, ctx(legacy, trigger, CORE, DATASOURCE, DAO)))
     assert [i.what for i in plan.items if i.code == "PLACEHOLDER_KEPT"] == [
-        "other-location: PropertySourcesPlaceholderConfigurer"]
+        "other-location: PropertySourcesPlaceholderConfigurer; local-override-set: PropertySourcesPlaceholderConfigurer"]
     kept = next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
     assert kept.startswith("PropertySourcesPlaceholderConfigurer, CronTriggerFactoryBean, ")
 
@@ -696,3 +698,68 @@ def test_scan_elements_helper_matches_the_context_namespace():
     assert scan_elements(read_context(xml, CTX, RULES), RULES) == ("component-scan",)
     assert scan_elements(read_context(ctx(CORE), CTX, RULES), RULES) == ()
     assert scan_elements(read_context(b"<beans>", CTX, RULES), RULES) == ()
+
+
+
+# ---- section 7 follows bean inheritance; a renamed configurer keeps its own file winning ---------------------
+
+DBCP_FAMILY = (b'    <bean id="basePool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" '
+               b'destroy-method="close">\n        <property name="driverClassName" value="${db.driver}"/>\n    </bean>\n'
+               b'    <bean id="shopDataSource" parent="basePool" p:maxWait="5000">\n'
+               b'        <property name="url" value="${db.url}"/>\n        <property name="password" value="lit"/>\n'
+               b'        <property name="maxActive" value="7"/>\n    </bean>\n')
+PHEAD = HEAD                                            # it declares the p: namespace already
+
+
+def test_property_renames_follow_the_parent_chain():
+    # an abstract dbcp parent renamed to dbcp2 while its child kept maxActive would not start
+    plan = plan_of((CTX, PHEAD + DBCP_FAMILY + DAO.replace(b"mainDataSource", b"shopDataSource") + TAIL))
+    out = plan.files[CTX]
+    assert b'class="org.apache.commons.dbcp2.BasicDataSource"' in out
+    assert b'p:maxWaitMillis="5000"' in out and b'name="maxTotal" value="7"' in out and b"maxActive" not in out
+    assert not [i for i in plan.items if "xml-fix-not-applied" in i.what]
+
+
+def test_a_child_in_another_file_of_the_set_is_followed():
+    parent = PHEAD + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[0] + TAIL
+    child = PHEAD + b"    <bean id=\"shopDataSource\"" + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[1] + TAIL
+    plan = plan_of(("src/main/resources/a.xml", parent), ("src/main/resources/b.xml", child))
+    assert b'name="maxTotal"' in plan.files["src/main/resources/b.xml"]
+    assert b"dbcp2" in plan.files["src/main/resources/a.xml"]
+
+
+def test_an_incomplete_context_keeps_an_inherited_pool_class_and_names_the_family():
+    files = [read_context(PHEAD + DBCP_FAMILY + TAIL, CTX, RULES)]
+    plan = plan_context(files, RULES, complete=False)
+    out = plan.files[CTX]
+    assert b"commons.dbcp.BasicDataSource" in out and b"maxActive" in out and b"dbcp2" not in out
+    kept = next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
+    assert kept == "basePool, shopDataSource; xml-fix-not-applied: basePool, shopDataSource"
+    assert "xml-fix-not-applied" in XML_BEANS_KEPT_REASONS
+
+
+def test_a_child_whose_parent_is_not_seen_is_named():
+    child = PHEAD + b'    <bean id="pool" parent="elsewhere"><property name="maxActive" value="3"/></bean>\n' + TAIL
+    plan = plan_of((CTX, child))
+    assert next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT") == "pool; xml-fix-not-applied: pool"
+    plain = PHEAD + b'    <bean id="x" parent="elsewhere"><property name="url" value="u"/></bean>\n' + TAIL
+    assert "xml-fix-not-applied" not in next(i.what for i in plan_of((CTX, plain)).items if i.code == "XML_BEANS_KEPT")
+
+
+def test_a_renamed_configurer_gets_local_override_and_an_own_mode_is_kept():
+    legacy = (b'    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">\n'
+              b'        <property name="location" value="classpath:app.properties"/>\n    </bean>\n')
+    plan = plan_of((CTX, ctx(legacy, CORE, DATASOURCE, DAO)))
+    assert b'<property name="localOverride" value="true"/>' in plan.files[CTX]
+    assert "local-override-set" in PLACEHOLDER_REASONS
+    mode = legacy.replace(b"    </bean>", b'        <property name="systemPropertiesModeName" '
+                                          b'value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>\n    </bean>')
+    plan = plan_of((CTX, ctx(mode, CORE, DATASOURCE, DAO)))
+    assert b"beans.factory.config.PropertyPlaceholderConfigurer" in plan.files[CTX]
+    assert b"localOverride" not in plan.files[CTX]
+    self_closing = (b'    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer" '
+                    b'p:location="classpath:app.properties"/>\n')
+    out = plan_of((CTX, PHEAD + self_closing + TAIL)).files[CTX]
+    assert (b'p:location="classpath:app.properties">\n        <property name="localOverride" value="true"/>\n'
+            b"    </bean>") in out
+    etree.fromstring(out)

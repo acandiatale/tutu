@@ -53,8 +53,11 @@ The recipes run on the tree as uploaded (forked run ok); `transform.framework_up
   the second registration of `stockUnits` from the diamond)
 * keeps the pool in `stock-dao.xml` (`DATASOURCE_KEPT`: the pattern reaches beyond the module, the kept project
   configurer, the literal password; dbcp2 class, `maxTotal`, `maxWaitMillis`, `commons-dbcp2` added), keeps the
-  query beans with it, keeps the project's configurer as `PropertySourcesPlaceholderConfigurer`, removes the other
-  core beans
+  query beans with it, keeps the project's configurer as `PropertySourcesPlaceholderConfigurer` with `localOverride`
+  true (its own file still wins over system properties and environment variables, as with the old class),
+  removes the other core beans
+* reads every context file inside the module, the `${…}` location's match `context/profile/stock-local.xml`
+  included (unchanged, nothing to fix); `xml_files` lists the seven Spring XML files of both modules
 * carries `report-servlet.xml` (a move: `moved` 1) with `order` 10, without `<mvc:annotation-driven/>`, its
   interceptor wrapped into `<mvc:interceptor>` with `/**/*.do` (the report dispatcher's addresses only)
 * registers `MvcTraceFilter` on `*.mvc`, the url-pattern of the dispatcher it was mapped to by name, ordered after the url-pattern

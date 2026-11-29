@@ -41,7 +41,7 @@ from sbmig.fwupgrade.contextxml import (
     gc_paused,
     indentation,
     is_literal,
-    legacy_class_edit,
+    legacy_edits,
     line_ending,
     names_outside,
     parse_xml,
@@ -50,8 +50,8 @@ from sbmig.fwupgrade.contextxml import (
     safe_names,
     split_names,
 )
-from sbmig.fwupgrade.model import DispatcherFile, MergeFacts, Prop, SpanEdit
-from sbmig.fwupgrade.xmlfix import fix_edits
+from sbmig.fwupgrade.model import ContextFile, DispatcherFile, MergeFacts, Prop, SpanEdit
+from sbmig.fwupgrade.xmlfix import FixScope, fix_plan
 
 # 프레임워크 매핑이 있는데 모양을 알아보지 못한 이유 코드. ``DispatcherFile.problem``에 쓴다
 DISPATCHER_REASONS = ("several-mappings", "mapping-property", "controller-property", "pattern-value",
@@ -61,7 +61,7 @@ DISPATCHER_REASONS = ("several-mappings", "mapping-property", "controller-proper
 DISPATCHER_CARRIED_REASONS = ("order-set", "order-not-set", "mvc-removed", "mvc-namespace", "interceptors-scoped",
                               "application-wide", "view-resolver-conflict", "placeholder-configurer",
                               "same-class-in-root", "addresses-may-open", "root-proxying-applies",
-                              "servlet-config-aware")
+                              "servlet-config-aware", "local-override-set", "xml-fix-not-applied")
 # Spring Boot에 이미 있는 매핑 클래스. 옮긴 것에는 order를 넣지 않고 항목에도 쓰지 않는다
 BEAN_NAME_MAPPING = "BeanNameUrlHandlerMapping"
 # parent 사슬을 따라가는 최대 단계
@@ -261,15 +261,20 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
     return None, [], reason, safe_names(list(dict.fromkeys(names)))
 
 
-def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None) -> DispatcherFile:
+def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None,
+                    root_files: list[ContextFile] | None = None) -> DispatcherFile:
     """DispatcherServlet 하나의 컨텍스트 파일을 읽어 모양(mvc, json, other)과 Boot 설정 키를 알아낸다.
     알아본 빈을 뺀 나머지 파일은 ``rest``에 담는다. 파일이 없으면 ``missing``, 읽지 못하면 ``unreadable``이다.
     모양이 ``other``인데 프레임워크 매핑이 있었으면 알아보지 못한 이유 코드를 ``problem``에 담는다.
-    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다."""
+    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다.
+    ``root_files``는 함께 남는 루트 컨텍스트 파일이다. 주면 부모가 그 파일에 있는 빈에도 7절의 속성 고침을 한다.
+
+    The carried file is put first in the ``FixScope``, so its own names win, as in the classic child context; a root
+    bean cannot have a carried bean as parent (the root context never saw the dispatcher's beans)."""
     if not data:
         return DispatcherFile(servlet=servlet, path=path, shape="missing")
     with gc_paused():
-        return _read_dispatcher(data, path, servlet, cached(rules), patterns)
+        return _read_dispatcher(data, path, servlet, cached(rules), patterns, root_files)
 
 
 def _entries_of(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
@@ -297,8 +302,11 @@ def _order_allowed(doc: XmlDoc, d: Decl, patterns: list[str] | None) -> bool:
     """order를 넣어도 이 매핑이 dispatcher가 받던 주소 밖을 가져가지 않으면 True를 반환한다.
 
     True only when the mapping has no ``defaultHandler`` / ``rootHandler``, every key is readable literal text, and
-    either the patterns are the single-prefix case (``["/*"]``, the dispatcher that owns ``spring.mvc.servlet.path``)
-    or every pattern is an extension pattern and every key's last segment ends with one of those extensions."""
+    one of these holds:
+    - the patterns are the single-prefix case (``["/*"]``, the dispatcher that owns ``spring.mvc.servlet.path``);
+    - the patterns include the default mapping ``/`` and every key is a literal path (no ``*``, ``?`` or ``{``):
+      that dispatcher received every request no other servlet took, so a literal key was inside its addresses;
+    - every pattern is an extension pattern and every key's last segment ends with one of those extensions."""
     if not patterns or any(p.name in ("defaultHandler", "rootHandler") for p in d.props):
         return False
     keys = _mapping_keys(doc, d)
@@ -306,6 +314,9 @@ def _order_allowed(doc: XmlDoc, d: Decl, patterns: list[str] | None) -> bool:
         return False
     if [p.strip() for p in patterns] == ["/*"]:
         return True
+    # 기본 매핑(/)을 받던 dispatcher다. 다른 서블릿이 받지 않던 요청은 다 이 서블릿에 왔으므로 글자 그대로의 주소면 된다
+    if "/" in [p.strip() for p in patterns]:
+        return all(not any(c in k for c in "*?{") for k in keys)
     exts = []
     for p in patterns:
         p = p.strip()
@@ -338,18 +349,23 @@ def _order_inserts(doc: XmlDoc, decls: list[Decl], rules,
     edits: list[SpanEdit] = []
     ids: list[str] = []
     refused: list[str] = []
-    chain = _ParentChain(doc)
+    chain: _ParentChain | None = None
     for d in decls:
         el = d.el
         if d.bean.element != "bean" or el.ns != root.ns:
             continue
-        simple = chain.simple(d)
+        # 자기 클래스가 있으면 사슬을 따라가지 않는다
+        if not d.bean.cls and chain is None:
+            chain = _ParentChain(doc)
+        simple = d.bean.simple if d.bean.cls else chain.simple(d)
         # Spring Boot에 같은 매핑이 있으므로 주소가 그대로 응답한다. order도 넣지 않고 항목에도 쓰지 않는다
         if simple == BEAN_NAME_MAPPING or simple not in classes:
             continue
         if any(p.name == "order" for p in d.props):
             continue
         # 다른 빈이 물려받는 빈이나 물려받는 빈에는 넣지 않는다. 물려받은 order가 다른 주소를 가져갈 수 있다
+        if chain is None:
+            chain = _ParentChain(doc)
         inherits = el.attr("parent") is not None or el.get("abstract").strip() == "true" or chain.is_parent(d)
         if inherits or not _order_allowed(doc, d, patterns):
             refused.append(d.bean.id or simple)
@@ -523,12 +539,12 @@ def _scope_interceptors(doc: XmlDoc, decls: list[Decl], patterns: list[str] | No
 
 def _widening(doc: XmlDoc, decls: list[Decl], rules) -> list[str]:
     """DispatcherServlet이 타입으로 찾아 쓰던 선언의 이름을 반환한다. 합친 뒤에는 모든 주소에 적용된다."""
-    suffixes = rules.strs("dispatcher.widening_class_suffixes") or list(DEFAULT_WIDENING_SUFFIXES)
+    suffixes = tuple(rules.strs("dispatcher.widening_class_suffixes") or DEFAULT_WIDENING_SUFFIXES)
     elements = set(rules.strs("dispatcher.widening_mvc_elements") or DEFAULT_WIDENING_ELEMENTS)
     out: list[str] = []
     for d in decls:
         el = d.el
-        if d.bean.element == "bean" and el.ns == doc.root.ns and any(d.bean.simple.endswith(x) for x in suffixes):
+        if d.bean.element == "bean" and el.ns == doc.root.ns and d.bean.simple.endswith(suffixes):
             out.append(d.bean.id or d.bean.simple)
         elif el.ns == MVC_NS and el.local in elements:
             out.append(el.local)
@@ -544,13 +560,25 @@ def _carry(doc: XmlDoc, decls: list[Decl], rules, patterns: list[str] | None,
     fixes = [f for f in fixes if not gone.inside(f.start)]
     wraps, fixes, scoped, unscoped = _scope_interceptors(doc, decls, patterns, fixes)
     # 6.2절에서 남는 이전 방식 설정 클래스는 옮기는 파일에서도 바꾼다. 설정 빈을 지우지는 않는다
-    legacy = [e for e in (legacy_class_edit(doc, d, rules) for d in decls if d.bean.element == "bean") if e]
+    legacy: list[SpanEdit] = []
+    override_set: list[str] = []
+    for d in decls:
+        if d.bean.element != "bean":
+            continue
+        edits_d, lo = legacy_edits(doc, d, rules)
+        legacy += edits_d
+        if lo:
+            override_set.append(d.bean.id or _new_simple(edits_d[0], doc))
     wide = unscoped + _widening(doc, decls, rules) + list(_proxying(doc, decls, rules))
     notes = {"order-set": safe_names(order_ids), "order-not-set": safe_names(refused),
              "mvc-removed": safe_names(removed), "mvc-namespace": safe_names(kept),
-             "interceptors-scoped": safe_names(scoped),
+             "interceptors-scoped": safe_names(scoped), "local-override-set": safe_names(override_set),
              "application-wide": safe_names(list(dict.fromkeys(wide)))}
     return orders + mvc + wraps + fixes + legacy, {k: v for k, v in notes.items() if v}
+
+
+def _new_simple(edit: SpanEdit, doc: XmlDoc) -> str:
+    return edit.data.decode(doc.encoding, "replace").strip().rsplit(".", 1)[-1]
 
 
 def _proxying(doc: XmlDoc, decls: list[Decl], rules) -> tuple[str, ...]:
@@ -634,7 +662,8 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
 
 
 def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: list[str] | None = None,
-                  merge: MergeFacts | None = None) -> dict[str, list[str]]:
+                  merge: MergeFacts | None = None,
+                  root_files: list[ContextFile] | None = None) -> dict[str, list[str]]:
     """옮긴 파일에 한 일을 이유 코드별 이름 목록으로 반환한다. ``whole``이면 파일 전체 기준이다.
     ``patterns``는 ``read_dispatcher``에 준 서블릿 URL 패턴과 같아야 한다.
     - ``order-set``: order를 넣은 핸들러 매핑 빈 id
@@ -656,6 +685,14 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
         decls = [x for x in decls if id(x) not in gone]
     notes = _carry(doc, decls, rules, patterns, [])[1]
     notes.update(_hazards(doc, decls, rules, merge))
+    # 상속 때문에 7절의 고침을 하지 않은 빈. 루트 파일을 주지 않으면 그 파일의 부모는 모른다
+    names = {n for x in decls for n in x.defines}
+    # 고치지 못하는 빈은 parent를 가진 빈뿐이다. 없으면 고침 계획을 다시 세우지 않는다
+    has_parent = any(el.local == "bean" and el.attr("parent") is not None for el in doc.elements)
+    skipped = ([n for n in fix_plan(doc, rules, _fix_scope(doc, root_files, rules))[1] if n in names]
+               if has_parent else [])
+    if skipped:
+        notes["xml-fix-not-applied"] = skipped
     return {k: notes[k] for k in DISPATCHER_CARRIED_REASONS if notes.get(k)}
 
 
@@ -694,7 +731,19 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
     return removed, props, shape, restful, why, why_ids
 
 
-def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None) -> DispatcherFile:
+def _fix_scope(doc: XmlDoc, root_files: list[ContextFile] | None, rules) -> FixScope:
+    """옮기는 파일과 루트 컨텍스트 파일을 함께 보는 고침 범위를 만든다. 옮기는 파일의 이름이 먼저다."""
+    docs = [doc]
+    for cf in root_files or []:
+        if cf.ok and cf.data:
+            rd, _problem = parse_xml(cf.data, rules)
+            if rd is not None and beans_root(rd):
+                docs.append(rd)
+    return FixScope(docs)
+
+
+def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None,
+                     root_files: list[ContextFile] | None = None) -> DispatcherFile:
     doc, problem = parse_xml(data, rules)
     if doc is not None and not beans_root(doc):
         doc, problem = None, "not-beans-root"
@@ -703,7 +752,7 @@ def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list
     all_decls = declarations(doc, path, rules)
     removed, props, shape, restful, why, why_ids = _recognise(doc, all_decls, rules)
     # 7절의 고침은 원본에서 한 번 구한다. 지우는 빈 안의 고침은 나머지 파일에 넣지 않는다
-    fixes = fix_edits(doc, rules)
+    fixes = fix_plan(doc, rules, _fix_scope(doc, root_files, rules))[0]
     cuts = [SpanEdit(*removal_span(doc.data, d.el.start, d.el.end), b"") for d in removed]
     index = SpanIndex((c.start, c.end) for c in cuts)
     removed_ids = {id(d) for d in removed}

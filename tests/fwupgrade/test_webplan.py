@@ -1098,7 +1098,8 @@ def test_welcome_files_boot_does_not_serve_are_named(rules):
     text = web_xml(servlet("action", "*.mvc"))
     plan = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), data=text.encode(),
                     welcome=["index.html", "sub/index.html", "index.jsp", "a/b/index.htm"])
-    assert "welcome-file-not-served: a/b/index.htm, index.jsp, sub/index.html" in whats(plan)
+    # the root serves index.html first (as Spring Boot does): index.jsp beside it was never served
+    assert "welcome-file-not-served: a/b/index.htm, sub/index.html" in whats(plan)
     assert "welcome-file-not-served" in NOT_CONVERTED_REASONS
     only_root = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), data=text.encode(),
                          welcome=["index.html"])
@@ -1166,3 +1167,116 @@ def test_one_filter_naming_many_dispatchers_is_linear(rules, n):
     plan = plan_web(m, [], rules, lookup=project, taken_ids=set(), data=text.encode())
     assert time.monotonic() - t < 6.0
     assert len(plan.registrations.filters[0]["patterns"]) == n
+
+
+
+# ---- both kinds of mapping, overlapping copies, the served welcome file, filters without a mapping -------------
+
+
+def fmap(name: str, *, url=(), sn=(), types=()) -> str:
+    return ("<filter-mapping><filter-name>" + name + "</filter-name>"
+            + "".join(f"<url-pattern>{u}</url-pattern>" for u in url)
+            + "".join(f"<servlet-name>{n}</servlet-name>" for n in sn)
+            + "".join(f"<dispatcher>{t}</dispatcher>" for t in types) + "</filter-mapping>")
+
+
+ECHO_ON_E = ("<servlet><servlet-name>echo</servlet-name><servlet-class>com.example.shop.web.Echo</servlet-class>"
+             "</servlet><servlet-mapping><servlet-name>echo</servlet-name><url-pattern>/e/*</url-pattern>"
+             "</servlet-mapping>")
+ORDER4 = (tag_filter("a") + tag_filter("c") + tag_filter("d") + tag_filter("b")
+          + fmap("a", url=["/e/*"]) + fmap("a", sn=["action"]) + fmap("c", sn=["echo"]) + fmap("d", sn=["action"])
+          + fmap("b", url=["/*"]) + servlet("action", "*.do") + ECHO_ON_E)
+
+
+def test_filter_with_both_kinds_keeps_its_place_and_is_named(rules):
+    from sbmig.fwupgrade.webplan import CHECK_REASONS
+    plan = run_web(rules, ORDER4, lookup=project)
+    # a keeps its place (both kinds), b has a url-pattern, d is moved after it, c stays mapped by name
+    assert _orders(plan) == [("a", 1), ("b", 2), ("d", 3), ("c", 4)]
+    assert "filter-order-differs: a" in whats(plan)
+    assert "filter-order-differs" in CHECK_REASONS
+
+
+def test_no_order_item_when_no_url_filter_follows(rules):
+    body = (tag_filter("b") + tag_filter("a") + fmap("b", url=["/*"]) + fmap("a", url=["/e/*"], sn=["action"])
+            + servlet("action", "*.do"))
+    plan = run_web(rules, body, lookup=project)
+    assert not any(w.startswith("filter-order-differs") for w in whats(plan))
+
+
+def test_copied_extension_over_a_prefix_servlet_widens_the_filter(rules):
+    plan = run_web(rules, ORDER4, lookup=project)
+    w = [x for x in whats(plan) if x.startswith("filter-scope-wider")]
+    # *.do copied from action also matches /e/hello.do, which echo on /e/* serves: a and d now run there
+    assert w == ["filter-scope-wider: a, d"]
+
+
+@pytest.mark.parametrize("copied,other,wider", [
+    ("*.do", "/e/*", True), ("*.do", "/report.do", True), ("*.do", "/report.json", False),
+    ("/app/*", "/app/admin/*", True), ("/app/*", "/app/login", True), ("/app/*", "/other/*", False),
+    ("/app/*", "/application/*", False)])
+def test_overlap_rules(rules, copied, other, wider):
+    body = (tag_filter("f") + fmap("f", sn=["action"]) + servlet("action", copied)
+            + "<servlet><servlet-name>s</servlet-name><servlet-class>com.example.shop.S</servlet-class></servlet>"
+            + f"<servlet-mapping><servlet-name>s</servlet-name><url-pattern>{other}</url-pattern></servlet-mapping>"
+            + servlet("json", "*.json"))
+    plan = run_web(rules, body, lookup=project)
+    assert ("filter-scope-wider: f" in whats(plan)) is wider
+
+
+def test_only_the_served_welcome_file_is_judged(rules):
+    m = model(servlet("action", "*.mvc"))
+    both = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), welcome=["index.html", "index.jsp"])
+    assert not any("welcome" in w for w in whats(both))
+    jsp_first = plan_web(model("<welcome-file-list><welcome-file>index.jsp</welcome-file>"
+                               "<welcome-file>index.html</welcome-file></welcome-file-list>"
+                               + servlet("action", "*.mvc")), [mvc_file()], rules, lookup=no_class,
+                         taken_ids=set(), welcome=["index.html", "index.jsp"])
+    assert "welcome-file-not-served: index.jsp" in whats(jsp_first)
+
+
+def test_declared_start_page_beside_an_unlisted_index_html(rules):
+    m = model("<welcome-file-list><welcome-file>start.html</welcome-file></welcome-file-list>"
+              + servlet("action", "*.mvc"))
+    plan = plan_web(m, [mvc_file()], rules, lookup=no_class, taken_ids=set(), welcome=["start.html"])
+    assert "welcome-file-not-served: start.html" in whats(plan)
+
+
+def test_filter_without_a_mapping_is_named_and_not_registered(rules):
+    from sbmig.fwupgrade.webplan import NOT_CONVERTED_REASONS
+    body = tag_filter("n") + tag_filter("b") + fmap("b", url=["/*"]) + servlet("action", "*.do")
+    plan = run_web(rules, body, lookup=project)
+    assert list(regs(plan)) == ["b"]
+    assert "filter-without-mapping: n" in whats(plan)
+    assert "filter-without-mapping" in NOT_CONVERTED_REASONS
+
+
+ROOT_POOL = (b'<beans xmlns="http://www.springframework.org/schema/beans">\n'
+             b'  <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource">'
+             b'<property name="driverClassName" value="${d}"/></bean>\n</beans>\n')
+CHILD_OF_ROOT = (b'<beans xmlns="http://www.springframework.org/schema/beans">\n'
+                 b'  <bean id="webPool" parent="rootPool"><property name="maxActive" value="3"/></bean>\n'
+                 b'  <bean id="m" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">'
+                 b'<property name="mappings"><props><prop key="/h.do">c</prop></props></property></bean>\n'
+                 b'  <bean id="c" class="com.example.shop.web.C"/>\n</beans>\n')
+
+
+def test_root_files_reach_the_carried_notes(rules):
+    from sbmig.fwupgrade.contextxml import read_context
+    from sbmig.fwupgrade.dispatcher import read_dispatcher
+    root = read_context(ROOT_POOL, "src/main/resources/applicationContext.xml", rules)
+    body = servlet("shop", "*.do")
+    with_root = read_dispatcher(CHILD_OF_ROOT, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"],
+                                root_files=[root])
+    text = web_xml(body)
+    plan = plan_web(parse_web_xml(text, WEB_XML), [with_root], rules, lookup=no_class, taken_ids=set(),
+                    data=text.encode(), root_files=[root])
+    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    # the rename could be made with the root's parent in view: no xml-fix-not-applied part
+    assert "xml-fix-not-applied" not in item and b"maxTotal" in plan.carried[0][1]
+    # without the root files the child cannot be judged: the context module's part names it
+    alone = read_dispatcher(CHILD_OF_ROOT, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"])
+    plan = plan_web(parse_web_xml(text, WEB_XML), [alone], rules, lookup=no_class, taken_ids=set(),
+                    data=text.encode())
+    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    assert "xml-fix-not-applied: webPool" in item
