@@ -727,6 +727,7 @@ def _module_of(tree: Tree, rel: str, rules: Any, fw: Framework) -> Module:
             break
     m.family = family_deps(tree, rel, fw) if fw.group_id else []
     m.web_app = is_web_app(tree, rel, rules, m)
+    m.family_version = module_family_version(tree, rel, fw, rules)
     return m
 
 
@@ -807,6 +808,88 @@ def _outside_version(tree: Tree, rel: str, g: str, a: str, rules: Any) -> str:
     return ""
 
 
+def _profile_values(tree: Tree, rel: str, name: str) -> list[str]:
+    """체인의 pom 프로필이 속성 ``name``에 주는 값들을 반환한다. 어느 프로필이 켜지는지는 따지지 않는다."""
+    out: list[str] = []
+    for q in tree.chain(rel):
+        for prof in children(child(tree.poms[q].root, "profiles"), "profile"):
+            props = child(prof, "properties")
+            for el in props if props is not None else []:
+                if _local(el) == name:
+                    out.append((el.text or "").strip())
+    return out
+
+
+def _resolve_low(tree: Tree, rel: str, value: str) -> str:
+    """버전 값을 푼다. 기본 속성으로 풀리지 않는 ``${이름}`` 하나는 프로필이 주는 값 가운데 가장 낮은 값으로 푼다.
+    풀지 못하면 빈 문자열을 반환한다.
+
+    Which profile is active is never guessed: the lowest value any profile gives is the module's lowest possible
+    version, which is what the "is it below the target" decision needs."""
+    resolved = tree.resolve(rel, value)
+    if resolved:
+        return resolved
+    m = _PROP_RE.fullmatch((value or "").strip())
+    if not m:
+        return ""
+    cands = [v for v in (tree.resolve(rel, x) for x in _profile_values(tree, rel, m.group(1))) if v]
+    return _lowest(cands)
+
+
+def _managed_in_chain(tree: Tree, rel: str, g: str, a: str) -> tuple[str, str]:
+    """체인의 dependencyManagement에서 g:a의 (버전, 정의한 pom)을 찾는다. 없으면 빈 값이다."""
+    for q in tree.chain(rel):
+        for el, managed in dependency_elements(tree.poms[q].root):
+            if managed and (tree.resolve(q, text(el, "groupId")), tree.resolve(q, text(el, "artifactId"))) == (g, a):
+                v = text(el, "version")
+                if v:
+                    return v, q
+    return "", ""
+
+
+def module_family_version(tree: Tree, rel: str, fw: Framework, rules: Any) -> str:
+    """모듈 pom 자신이 선언한 계열 의존성과 계열 부모 가운데 가장 낮은 버전을 업그레이드 전 기준으로 반환한다.
+    - 계열을 직접 선언하지 않으면 빈 문자열이다
+    - 버전이 없는 의존성은 체인의 관리 항목, 그다음 프로젝트 밖 부모의 관리 항목으로 찾는다
+    - 하나라도 버전을 읽지 못하면 ``UNKNOWN_VERSION``이다. 모르는 버전은 대상보다 낮은 것으로 본다"""
+    if not fw.group_id or rel not in tree.poms:
+        return ""
+    tp = tree.poms[rel]
+    found: list[str] = []
+    unknown = False
+    for d in family_deps(tree, rel, fw):
+        if d.managed:
+            continue
+        if d.version:
+            v = _resolve_low(tree, rel, d.version)
+        else:
+            mv, where = _managed_in_chain(tree, rel, d.group_id, d.artifact_id)
+            v = _resolve_low(tree, where, mv) if mv else _outside_version(tree, rel, d.group_id, d.artifact_id,
+                                                                         rules)
+        if v:
+            found.append(v)
+        else:
+            unknown = True
+    if tp.parent_gav is not None and not tp.parent and fw.member(tree.resolve(rel, tp.parent_gav[0]),
+                                                                 tree.resolve(rel, tp.parent_gav[1])):
+        v = _resolve_low(tree, rel, tp.parent_gav[2])
+        if v:
+            found.append(v)
+        else:
+            unknown = True
+    if unknown:
+        return UNKNOWN_VERSION
+    return _lowest(found)
+
+
+def _lowest(versions: list[str]) -> str:
+    best = ""
+    for v in versions:
+        if v and v != UNKNOWN_VERSION and (not best or parse_version(v) < parse_version(best)):
+            best = v
+    return best
+
+
 def _newest(versions: list[str]) -> str:
     best = ""
     for v in versions:
@@ -829,11 +912,11 @@ def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch) -> Summary
 
     The target versions are `upgrade.min_version` (set whenever the upgrade runs) and `upgrade.version` (when
     pinned); below either = upgradable. When neither is known, a Boot-style project without `web.xml` counts as
-    already on the Boot line (the older lines support only the classic style). `current_version` is the
-    highest resolved version of the family dependencies and of a family `<parent>`, plus the version a parent
-    outside the tree manages for a family dependency written without one (read from `upgrade.local_repository`);
-    `UNKNOWN_VERSION` when only such dependencies exist and that version cannot be read (an unknown version counts
-    as below the target)."""
+    already on the Boot line (the older lines support only the classic style). Versions are per module
+    (`Module.family_version`, `module_family_version`): the tree is "already upgraded" only when every module
+    that declares the family is not below the target. `current_version` is the LOWEST known module version (the
+    report's "from"); `UNKNOWN_VERSION` when no version is known and some module's version cannot be read (an
+    unknown version counts as below the target)."""
     tree = read_tree(Path(root), rules)
     fw = find_framework(tree, core_match, rules)
     modules = _modules(tree, rules, fw)
@@ -844,23 +927,17 @@ def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch) -> Summary
         elif fw.group_id:
             why = "the framework appears only in dependencyManagement, no pom uses it"
         return Summary(framework=False, upgradable=False, reason=why, modules=modules)
-    deps = [d for rel in sorted(tree.poms) for d in family_deps(tree, rel, fw)]
-    parents = [tree.resolve(rel, tp.parent_gav[2]) for rel, tp in sorted(tree.poms.items())
-               if tp.parent_gav is not None and not tp.parent
-               and fw.member(tree.resolve(rel, tp.parent_gav[0]), tree.resolve(rel, tp.parent_gav[1]))]
-    current = _newest([d.resolved for d in deps] + parents)
-    unwritten = unwritten_family(tree, fw)
-    outside = [_outside_version(tree, rel, g, a, rules) for rel, g, a in unwritten]
-    current = _newest([current, *outside])
-    if not current and unwritten:
-        current = UNKNOWN_VERSION                     # 프로젝트 밖의 부모가 정한 버전을 읽지 못했다
+    versions = [m.family_version for m in modules if m.family_version]
+    current = _lowest(versions)
+    if not current and (UNKNOWN_VERSION in versions or unwritten_family(tree, fw)):
+        current = UNKNOWN_VERSION                     # 어느 모듈의 버전도 읽지 못했다
     s = Summary(framework=True, group_id=fw.group_id, core=fw.core, current_version=current, modules=modules)
     web = [m for m in modules if m.web_xml]
     if not web and any(m.boot_style for m in modules):
         refs = [v for v in (rules.text("upgrade.version").strip(), rules.text("upgrade.min_version").strip()) if v]
-        # 대상 버전을 알고 지금 버전이 그 가운데 하나보다 낮을 때만 올린다
-        below = current == UNKNOWN_VERSION or (
-            bool(current) and any(parse_version(current) < parse_version(r) for r in refs))
+        # 계열을 선언한 모듈 가운데 하나라도 대상보다 낮거나 버전을 모르면 올린다
+        below = any(v == UNKNOWN_VERSION or any(parse_version(v) < parse_version(r) for r in refs)
+                    for v in versions) or (current == UNKNOWN_VERSION)
         if not below:
             s.upgradable = False
             s.reason = "the project is already in Boot style" + (
@@ -889,6 +966,7 @@ __all__ = [
     "find_modules",
     "has_boot_annotation",
     "is_web_app",
+    "module_family_version",
     "parse_pom_bytes",
     "read_capped",
     "read_tree",

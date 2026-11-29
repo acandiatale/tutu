@@ -6801,23 +6801,28 @@ def _xml_counts(data: Optional[bytes]) -> Optional[tuple[int, int]]:
 
 def _xml_facts(data: Optional[bytes]) -> Optional[tuple]:
     """XML 바이트에서 검사가 비교할 사실을 반환한다. 읽지 못하면 None이다.
-    (빈 수, import 수, import ``resource`` 값의 개수표, 최상위 빈 이름의 개수표)다.
+    (빈 수, import 수, import ``resource`` 값의 개수표, 이름 있는 최상위 빈의 개수표, 이름 없는 최상위 빈 수)다.
 
-    Top-level beans are the `bean` children of a `beans` element (nested `<beans profile>` included); a bean is
-    keyed by `id`, else its first `name`, else `class:<class>`. All from the one parse of `_xml_doc`."""
+    Top-level beans are the `bean` children of a `beans` element (nested `<beans profile>` included). A bean with
+    an `id` (else its first `name`) is keyed by it and compared by name; a bean without either is only counted, so
+    a class rename inside it (javax to jakarta) is not a loss. All from the one parse of `_xml_doc`."""
     doc = _xml_doc(data)
     if doc is None:
         return None
     beans = [el for el in doc.elements if el.local == "bean"]
     imports = [el for el in doc.elements if el.local == "import"]
     resources = Counter((el.get("resource") or "").strip() for el in imports)
-    top = Counter()
+    top: Counter = Counter()
+    unnamed = 0
     for el in beans:
         if el.parent is None or el.parent.local != "beans":
             continue
         name = (el.get("id") or "").strip() or next(iter(split_names(el.get("name") or "")), "")
-        top[name or "class:" + (el.get("class") or "").strip()] += 1
-    return len(beans), len(imports), resources, top
+        if name:
+            top[name] += 1
+        else:
+            unnamed += 1                                    # 이름 없는 빈은 수만 센다
+    return len(beans), len(imports), resources, top, unnamed
 
 
 def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
@@ -6836,6 +6841,9 @@ def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
     if missing and not any(what):
         names = ", ".join(sorted(missing)[:3])
         out.append(f"removed or replaced the bean definition(s) {names} in the imported XML file {path}")
+    elif after[4] < before[4] and not any(what):
+        out.append(f"removed {before[4] - after[4]} bean definition(s) without an id from the imported XML file "
+                   f"{path}")
     return out
 
 

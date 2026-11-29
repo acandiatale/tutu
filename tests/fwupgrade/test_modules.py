@@ -276,12 +276,12 @@ def test_euc_kr_pom_is_read(tmp_path, rules):
     assert s.framework and s.current_version == "1.0.0"
 
 
-def test_highest_family_version_and_group_from_property(tmp_path, rules):
+def test_lowest_family_version_and_group_from_property(tmp_path, rules):
     write(tmp_path, "pom.xml", pom("shop", props="<fw.group>com.example.fw</fw.group>",
                                    deps=dep("${fw.group}", CORE, "1.2.0") + dep(G, "example-fw-web", "1.10.0")
                                    + dep("org.other", "example-fw-lookalike", "9.0")))
     s = upgradable_summary(tmp_path, rules, core_match)
-    assert s.group_id == G and s.current_version == "1.10.0"
+    assert s.group_id == G and s.current_version == "1.2.0"           # Maven order: 1.2.0 < 1.10.0
     assert sorted(d.artifact_id for d in s.modules[0].family) == [CORE, "example-fw-web"]
 
 
@@ -568,3 +568,77 @@ def test_web_app_list_comes_from_the_rule_word(tmp_path):
     assert not find_modules(tmp_path, load_rules("Example"), core_match)[0].web_app
     rules = load_rules("Example", {"files": {"web_app_artifacts": ["com.example.corp:"]}})
     assert find_modules(tmp_path, rules, core_match)[0].web_app
+
+
+# --- versions per module (docs/FW-UPGRADE.md section 3) ------------------------------------------------------------
+BOOT_PARENT = ("<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>"
+               "<version>2.7.18</version></parent>")
+
+
+def _boot_module(root: Path, mod: str, version: str, packaging: str = "jar") -> None:
+    write(root, f"{mod}/pom.xml", pom(mod, packaging=packaging, parent=PARENT, deps=dep(G, CORE, version)))
+    write(root, f"{mod}/src/main/java/com/example/{mod}/App.java", "@SpringBootApplication public class App {}")
+
+
+def _min_rules():
+    from sbmig.core.config import UpgradeConfig
+    return load_rules("Example", UpgradeConfig(min_version="2.0.0").overlay())
+
+
+def test_versions_are_per_module_and_from_is_the_lowest(tmp_path):
+    # modules on 1.0.0, 2.0.0 and none: "from" is 1.0.0, not the tree's highest
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["classic", "jarnew", "plain"]))
+    write(tmp_path, "classic/pom.xml", pom("classic", packaging="war", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "classic/src/main/webapp/WEB-INF/web.xml", "<web-app/>")
+    write(tmp_path, "jarnew/pom.xml", pom("jarnew", parent=PARENT, deps=dep(G, CORE, "2.0.0")))
+    write(tmp_path, "plain/pom.xml", pom("plain", parent=PARENT))
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert s.upgradable and s.current_version == "1.0.0"
+    assert {m.dir: m.family_version for m in s.modules} == {".": "", "classic": "1.0.0", "jarnew": "2.0.0",
+                                                            "plain": ""}
+
+
+def test_one_boot_style_module_below_the_target_makes_the_tree_upgradable(tmp_path):
+    # no web.xml anywhere: one Boot-style module on 1.0.0, one on 2.0.0
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["bootold", "bootnew"]))
+    _boot_module(tmp_path, "bootold", "1.0.0")
+    _boot_module(tmp_path, "bootnew", "2.0.0")
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert s.upgradable and s.current_version == "1.0.0"
+    # both on the line: nothing to upgrade
+    _boot_module(tmp_path, "bootold", "2.0.0")
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert not s.upgradable and s.current_version == "2.0.0"
+
+
+def test_module_version_inherited_from_a_tree_parent(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"],
+                                   props="<fwv>1.0.0</fwv>", managed=dep(G, CORE, "${fwv}")))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, deps=dep(G, CORE)))
+    write(tmp_path, "b/pom.xml", pom("b", parent=PARENT, deps=dep(G, CORE, "${fwv}")))
+    mods = {m.dir: m.family_version for m in find_modules(tmp_path, rules, core_match)}
+    assert mods == {".": "", "a": "1.0.0", "b": "1.0.0"}
+
+
+def test_unknown_module_version(tmp_path, rules):
+    from sbmig.fwupgrade.modules import UNKNOWN_VERSION
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"]))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, deps=dep(G, CORE, "${nowhere}")))
+    write(tmp_path, "b/pom.xml", pom("b", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    s = upgradable_summary(tmp_path, rules, core_match)
+    assert {m.dir: m.family_version for m in s.modules}["a"] == UNKNOWN_VERSION
+    assert s.current_version == "1.0.0"                           # the lowest KNOWN version
+    write(tmp_path, "b/pom.xml", pom("b", parent=PARENT, deps=dep(G, CORE, "${nowhere}")))
+    assert upgradable_summary(tmp_path, rules, core_match).current_version == UNKNOWN_VERSION
+
+
+def test_version_defined_only_in_a_profile_property(tmp_path):
+    # the version lives in a property of a profile only: the lowest value any profile gives is used
+    prof = ("<profile><id>dflt</id><activation><activeByDefault>true</activeByDefault></activation>"
+            "<properties><fwv>1.0.0</fwv></properties></profile>"
+            "<profile><id>new</id><properties><fwv>2.0.0</fwv></properties></profile>")
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["bootold"], profiles=prof))
+    _boot_module(tmp_path, "bootold", "${fwv}")
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert s.upgradable and s.current_version == "1.0.0"
+    assert s.modules[1].family_version == "1.0.0"

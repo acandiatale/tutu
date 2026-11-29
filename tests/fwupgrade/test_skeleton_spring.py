@@ -636,7 +636,7 @@ def order4(env):
 
 def test_filter_with_both_mapping_kinds_on_boot(env, order4):
     whats = [i.what for i in order4["plan"].items]
-    assert "filter-order-differs: a" in whats and "filter-scope-wider: a, d" in whats
+    assert "filter-order-differs: a, b" in whats and "filter-scope-wider: a, d" in whats
     code, seen, log = _run(env, order4, "plain", requests="/hello.do,/e/x,/e/hello.do", secret=None)
     assert code == 0, log
     # a keeps its place: for the dispatcher's address it now runs before b (classic: b, a, d), as the item says
@@ -645,3 +645,33 @@ def test_filter_with_both_mapping_kinds_on_boot(env, order4):
     assert _chain(seen, "/e/x") == ["a", "b", "c"], log
     # the copied *.do also matches /e/hello.do: d runs there now (classic: a, b, c), as filter-scope-wider says
     assert _chain(seen, "/e/hello.do") == ["a", "b", "d", "c"], log
+
+
+# the dispatcher on /*, filter f by servlet name to it, the echo servlet on /e/* and /status. The classic
+# container ran f on the dispatcher's requests only (/hello.do), not on /e/x or /status.
+SLASHSTAR_WEB_XML = ("""<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.0">
+""" + _tag("f") + """
+  <filter-mapping><filter-name>f</filter-name><servlet-name>action</servlet-name></filter-mapping>
+  <servlet><servlet-name>action</servlet-name>
+    <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>action</servlet-name><url-pattern>/*</url-pattern></servlet-mapping>
+  <servlet><servlet-name>echo</servlet-name><servlet-class>com.example.shop.web.EchoServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>echo</servlet-name><url-pattern>/e/*</url-pattern>
+    <url-pattern>/status</url-pattern></servlet-mapping>
+</web-app>
+""")
+
+
+@pytest.fixture(scope="module")
+def slashstar(env):
+    return _generate(env, "slashstar", SLASHSTAR_WEB_XML, [], [])
+
+
+def test_filter_on_a_slash_star_dispatcher_stays_on_the_dispatcher(env, slashstar):
+    [f] = slashstar["plan"].registrations.filters
+    assert f["servlet_names"] == ['"dispatcherServlet"'] and f["patterns"] == []
+    code, seen, log = _run(env, slashstar, "plain", requests="/hello.do,/e/x,/status", secret=None)
+    assert code == 0, log
+    assert _chain(seen, "/hello.do") == ["f"], log
+    assert _chain(seen, "/e/x") == [] and _chain(seen, "/status") == [], log

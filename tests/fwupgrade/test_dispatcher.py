@@ -753,32 +753,54 @@ def test_the_default_mapped_rule_keeps_the_other_conditions():
     assert carried(body, ["/"])[1]["order-not-set"] == ["doMapping"]
 
 
-def test_a_carried_child_of_a_root_pool_is_renamed_with_its_parent():
-    from sbmig.fwupgrade.contextxml import plan_context, read_context
+def test_a_carried_child_of_a_root_pool_is_left_alone_and_named():
+    # the root holds the parent back (the tree's set names it), so the carried child keeps its names too
+    from sbmig.fwupgrade.contextxml import parent_refs, plan_context, read_context
+    from sbmig.fwupgrade.xmlfix import FixScope
     root_xml = (PHEAD + b'    <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource">'
                 b'<property name="driverClassName" value="${d}"/></bean>\n' + TAIL)
     root = read_context(root_xml, "src/main/resources/applicationContext.xml", RULES)
-    child = (b'    <bean id="webPool" parent="rootPool" p:maxWait="9"><property name="maxActive" value="3"/>'
-             b"</bean>\n" + mapping(props_keys("/h.do")))
-    data = PHEAD + child + TAIL
-    d = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"], root_files=[root])
-    assert b'name="maxTotal" value="3"' in d.rest and b'p:maxWaitMillis="9"' in d.rest and b"maxActive" not in d.rest
-    assert "xml-fix-not-applied" not in carried_notes(d, RULES, patterns=["*.do"], root_files=[root])
-    # the root plan, which sees only root files, renames the parent's class: the two sides agree
-    assert b"commons.dbcp2.BasicDataSource" in plan_context([root], RULES).files[root.path]
-    # without the root files the child cannot be judged: nothing is renamed and the child is named
-    alone = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"])
-    assert b"maxActive" in alone.rest
-    assert carried_notes(alone, RULES, patterns=["*.do"])["xml-fix-not-applied"] == ["webPool"]
+    data = (PHEAD + b'    <bean id="webPool" parent="rootPool" p:maxWait="9"><property name="maxActive" value="3"/>'
+            b"</bean>\n" + mapping(props_keys("/h.do")) + TAIL)
+    carried_cf = read_context(data, PATH, RULES)
+    scope = FixScope(parent_refs(root) | parent_refs(carried_cf), True)
+    d = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"], fix_scope=scope)
+    assert b"maxActive" in d.rest and b'p:maxWait="9"' in d.rest
+    assert carried_notes(d, RULES, patterns=["*.do"], fix_scope=scope)["xml-fix-not-applied"] == ["webPool"]
+    assert b"commons.dbcp.BasicDataSource" in plan_context([root], RULES, fix_scope=scope).files[root.path]
+    # the other direction does not exist: a root bean never had a carried bean as parent
 
 
-def test_the_carried_files_own_names_win_over_root_names():
-    # the other direction does not exist: a root bean never had a carried bean as parent (the root context did
-    # not see the dispatcher's beans); a carried bean with a root bean's name is the one its children resolve to
-    from sbmig.fwupgrade.contextxml import read_context
-    root = read_context(PHEAD + b'    <bean id="pool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource"/>\n'
-                        + TAIL, "src/main/resources/applicationContext.xml", RULES)
-    own = (b'    <bean id="pool" abstract="true" class="com.example.shop.db.OwnPool"/>\n'
-           b'    <bean id="webPool" parent="pool"><property name="maxActive" value="3"/></bean>\n')
-    d = read_dispatcher(PHEAD + own + TAIL, PATH, "shop", RULES, patterns=["*.do"], root_files=[root])
-    assert b'name="maxActive"' in d.rest
+def test_a_carried_stand_alone_pool_is_renamed_and_says_so():
+    pool = (b'    <bean id="reportDs" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">'
+            b'<property name="maxActive" value="2"/></bean>\n')
+    d = read_dispatcher(PHEAD + pool + mapping(props_keys("/h.do")) + TAIL, PATH, "rep", RULES, patterns=["*.do"])
+    assert b"commons.dbcp2.BasicDataSource" in d.rest and b'name="maxTotal"' in d.rest
+    assert d.pool_renamed is True
+    none = read_dispatcher(PHEAD + pool + TAIL, PATH, "rep", RULES, patterns=["*.do"], fix_scope=None)
+    assert b"commons.dbcp.BasicDataSource" in none.rest
+    assert none.pool_renamed is False
+
+
+@pytest.mark.parametrize("view,renamed", [
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView"/>\n', True),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView">'
+     b'<property name="prettyPrint" value="true"/></bean>\n', False),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView">'
+     b'<property name="objectMapper"><bean class="com.fasterxml.jackson.databind.ObjectMapper"/></property>'
+     b"</bean>\n", False),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJacksonJsonView" '
+     b'p:prettyPrint="true"/>\n', False),
+    (b'    <bean id="jsonView" parent="baseView" class="org.springframework.web.servlet.view.json.'
+     b'MappingJackson2JsonView"/>\n', False),
+])
+def test_a_json_view_is_renamed_only_when_it_sets_nothing(view, renamed):
+    d = read_dispatcher(PHEAD + view + mapping(props_keys("/d.do")) + TAIL, PATH, "data", RULES, patterns=["*.do"])
+    assert (b"view.json.JacksonJsonView" in d.rest) is renamed
+    notes = carried_notes(d, RULES, patterns=["*.do"])
+    assert (notes.get("xml-fix-not-applied") == ["jsonView"]) is (not renamed)
+
+
+def test_the_recognised_json_shape_is_unaffected():
+    d = read(JSON, servlet="json")
+    assert d.shape == "json" and d.rest == b""

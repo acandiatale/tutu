@@ -60,6 +60,9 @@ def info(**kw) -> UpgradeInfo:
                 kept_xml=["src/main/resources/applicationContext.xml", "src/main/resources/admin-servlet.xml"],
                 removed=["src/main/webapp/WEB-INF/web.xml", "src/main/webapp/WEB-INF/shop-servlet.xml"], errors=[])
     base.update(kw)
+    if base["from_version"] == base["to_version"] and "counts" not in kw:
+        # a version that stayed raised no family version
+        base["counts"] = {**base["counts"], "family_versions": 0}
     return UpgradeInfo(**base)
 
 
@@ -796,7 +799,8 @@ def test_the_dispatcher_extension_words_say_the_same_in_both_languages():
 @pytest.mark.parametrize("code", ["XML_BEANS_KEPT", "MONGO_OPTIONAL", "NOT_WEB", "CONFIG_PATH"])
 def test_names_equal_to_reason_codes_stay_names(code):
     from tests.report.test_upgrade_followups_ko import _reason_codes
-    for reason in sorted(_reason_codes()):
+    # a code's own reason may come without names (an unsafe bean id left out): that one is a reason
+    for reason in sorted(_reason_codes() - set(markdown._own_bare_reasons(code))):
         line = guide_ko._upgrade_item_ko({"code": code, "file": "f.xml", "what": reason}, code)
         assert line.endswith(f"`{reason}`"), line
         assert guide_ko.UPGRADE_REASONS_KO[reason] not in line or guide_ko.UPGRADE_REASONS_KO[reason] in \
@@ -1014,7 +1018,7 @@ def test_the_near_miss_and_the_proxy_names_read_as_what_they_are():
 @pytest.mark.parametrize("code", ["filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served",
                                   "welcome-files-not-listed", "root-scan-controllers", "boot-app-present",
                                   "dispatcher-extension", "filter-order-differs", "filter-without-mapping",
-                                  "xml-fix-not-applied", "root-scan-unchecked", "shape-switched-off",
+                                  "xml-fix-not-applied", "root-scan-unchecked",
                                   "application-wide"])
 def test_filter_welcome_and_scan_sentences_say_what_changed_and_what_to_do(code):
     ko, en = guide_ko.UPGRADE_REASONS_KO[code], markdown.UPGRADE_REASONS_EN[code]
@@ -1092,3 +1096,60 @@ def test_the_no_fix_loop_line_without_a_conversion_points_at_the_build_errors():
     check = ko[ko.index("## 확인해 주세요"):]
     assert "**남은 빌드 오류 1건** — 자동으로 고치지 않았습니다. 아래 「남은 빌드 오류」를 봐 주세요." in check
     assert "변환 뒤" not in check.split("## 코드 수정 내역")[0]
+
+
+def _mixed_reactor():
+    return info(from_version="1.0.0", to_version="2.0.0",
+                modules=[{"path": "shop-core", "web": "false", "packaging": "jar", "from_version": "1.0.0"},
+                         {"path": "shop-web", "web": "true", "packaging": "war", "from_version": "2.0.0"},
+                         {"path": "shop-api", "web": "false", "packaging": "jar", "from_version": ""}],
+                removed=["shop-web/src/main/webapp/WEB-INF/web.xml"])
+
+
+def test_a_reactor_on_different_versions_is_not_kept_and_shows_each_modules_version():
+    u = _mixed_reactor()
+    assert markdown.versions_differ(u) and not markdown.version_kept(u)
+    ko = "\n".join(framework_upgrade_lines(report(up=u)))
+    assert "| 모듈 | 처리 | 패키징 | 올리기 전 버전 |" in ko
+    assert "| `shop-core` | 버전과 XML 설정만 고침 | `jar` | `1.0.0` |" in ko
+    assert "| `shop-api` | 버전과 XML 설정만 고침 | `jar` | - |" in ko
+    assert "`1.0.0` → `2.0.0`(모듈마다 올리기 전 버전이 달라 가장 낮은 버전을 적었습니다" in ko
+    assert "바뀌지 않았습니다" not in ko
+    en = "\n".join(en_lines(report(up=u)))
+    assert "`shop-core` (not web, jar, from `1.0.0`)" in en and "`shop-api` (not web, jar)" in en
+
+
+def test_a_single_version_project_keeps_its_module_table():
+    u = info(modules=[{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0"},
+                      {"path": "batch", "web": "false", "packaging": "jar", "from_version": "1.0.0"}])
+    ko = "\n".join(framework_upgrade_lines(report(up=u)))
+    assert "| 모듈 | 처리 | 패키징 |" in ko and "올리기 전 버전" not in ko
+
+
+def test_a_version_kept_needs_every_module_on_the_target():
+    u = info(from_version="2.0.0", to_version="2.0.0",
+             modules=[{"path": ".", "web": "true", "packaging": "war", "from_version": "2.0.0"}])
+    assert markdown.version_kept(u)
+    # an older record without module versions: a raised family version means it was not kept
+    old = info(from_version="2.0.0", to_version="2.0.0", counts={**COUNTS, "family_versions": 2})
+    assert not markdown.version_kept(old)
+
+
+def test_shape_may_open_names_the_keys_that_switch_each_shape_off():
+    it = {"code": "WEB_FOLLOWUP", "file": "shop-boot/pom.xml", "what": "shape-may-open: mvc, json"}
+    ko = guide_ko._upgrade_item_ko(it, "WEB_FOLLOWUP", "Example")
+    assert ko.endswith("설정에 다음 줄을 넣어 꺼 주세요: `example.web.mvc.enabled=false`, "
+                       "`example.web.json.enabled=false`.")
+    assert not _wording_problems(ko)
+    en = markdown.upgrade_item(it, fw="Example")
+    assert en.endswith("switch each off in its configuration: `example.web.mvc.enabled=false`, "
+                       "`example.web.json.enabled=false`.")
+    assert "<framework>.web.mvc.enabled=false" in guide_ko._upgrade_item_ko(it, "WEB_FOLLOWUP")
+
+
+def test_a_not_applied_xml_fix_reads_well_with_and_without_names():
+    for what, tail in (("shopDao; xml-fix-not-applied: dbcpParent", "직접 바꿔 주세요(`dbcpParent`)."),
+                       ("xml-fix-not-applied", "직접 바꿔 주세요.")):
+        ko = guide_ko._upgrade_item_ko({"code": "XML_BEANS_KEPT", "file": "ctx.xml", "what": what}, "XML_BEANS_KEPT")
+        assert ko.endswith(tail) and "예전 라이브러리가 클래스패스에 있는 동안은 그대로 동작하니" in ko, ko
+        assert "`xml-fix-not-applied`" not in ko

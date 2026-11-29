@@ -391,3 +391,30 @@ def test_an_empty_default_is_still_a_placeholder():
     _, _, plan = run(ds(BASE[0], BASE[1], '<property name="username" value="${db.user:}"/>'), DAO)
     assert plan.datasource == "moved"
     assert ("spring.datasource.username", "${db.user:}") in [(p.key, p.value) for p in plan.props]
+
+
+@pytest.mark.parametrize("other", [
+    b'    <bean id="dbInfo" class="java.lang.StringBuilder"><constructor-arg value="#{ds.url}"/></bean>\n',
+    b'    <bean id="poolMax" class="org.springframework.beans.factory.config.MethodInvokingFactoryBean">'
+    b'<property name="targetObject" ref="ds"/><property name="targetMethod" value="getMaxTotal"/></bean>\n',
+    b'    <bean id="dao" class="com.example.shop.Dao"><property name="dataSource" ref="ds"/></bean>\n',
+])
+def test_any_occurrence_in_another_kept_file_keeps_the_datasource(other):
+    other_cf = read_context(HEAD + other + TAIL, "src/main/resources/rep-servlet.xml", RULES)
+    data = HEAD + ds(*BASE) + DAO + TAIL
+    plan = plan_context([read_context(data, CTX, RULES)], RULES, other_files=[other_cf])
+    assert plan.datasource == "kept" and kept_reasons(plan) == ["referenced-otherwise: ds"]
+    assert plan_context([read_context(data, CTX, RULES)], RULES, other_files=[]).datasource == "moved"
+
+
+def test_other_files_without_the_name_or_with_it_in_a_comment_let_it_move():
+    other = read_context(HEAD + b"    <!-- ds is the shop pool -->\n    <bean id=\"x\" class=\"java.lang.Object\"/>\n"
+                         + TAIL, "src/main/resources/x.xml", RULES)
+    plan = plan_context([read_context(HEAD + ds(*BASE) + DAO + TAIL, CTX, RULES)], RULES, other_files=[other])
+    assert plan.datasource == "moved"
+
+
+def test_an_unreadable_other_file_keeps_the_datasource():
+    bad = read_context(b"<beans>", "src/main/resources/x.xml", RULES)
+    plan = plan_context([read_context(HEAD + ds(*BASE) + DAO + TAIL, CTX, RULES)], RULES, other_files=[bad])
+    assert plan.datasource == "kept"

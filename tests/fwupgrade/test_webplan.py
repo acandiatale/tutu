@@ -1193,7 +1193,7 @@ def test_filter_with_both_kinds_keeps_its_place_and_is_named(rules):
     plan = run_web(rules, ORDER4, lookup=project)
     # a keeps its place (both kinds), b has a url-pattern, d is moved after it, c stays mapped by name
     assert _orders(plan) == [("a", 1), ("b", 2), ("d", 3), ("c", 4)]
-    assert "filter-order-differs: a" in whats(plan)
+    assert "filter-order-differs: a, b" in whats(plan)
     assert "filter-order-differs" in CHECK_REASONS
 
 
@@ -1261,22 +1261,77 @@ CHILD_OF_ROOT = (b'<beans xmlns="http://www.springframework.org/schema/beans">\n
                  b'  <bean id="c" class="com.example.shop.web.C"/>\n</beans>\n')
 
 
-def test_root_files_reach_the_carried_notes(rules):
-    from sbmig.fwupgrade.contextxml import read_context
+def test_the_tree_scope_reaches_the_carried_notes(rules):
+    """A carried child of a root pool bean is not renamed and is named; a stand-alone pool bean is renamed."""
     from sbmig.fwupgrade.dispatcher import read_dispatcher
-    root = read_context(ROOT_POOL, "src/main/resources/applicationContext.xml", rules)
-    body = servlet("shop", "*.do")
-    with_root = read_dispatcher(CHILD_OF_ROOT, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"],
-                                root_files=[root])
-    text = web_xml(body)
-    plan = plan_web(parse_web_xml(text, WEB_XML), [with_root], rules, lookup=no_class, taken_ids=set(),
-                    data=text.encode(), root_files=[root])
+    from sbmig.fwupgrade.xmlfix import FixScope
+    scope = FixScope(parents_named=frozenset({"rootPool"}), complete=True)
+    data = CHILD_OF_ROOT.replace(b"  <bean id=\"m\"", b'  <bean id="ownPool" class="org.apache.commons.dbcp.'
+                                 b'BasicDataSource"><property name="maxActive" value="5"/></bean>\n  <bean id="m"')
+    d = read_dispatcher(data, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"], fix_scope=scope)
+    text = web_xml(servlet("shop", "*.do"))
+    plan = plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(),
+                    data=text.encode(), fix_scope=scope)
     [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
-    # the rename could be made with the root's parent in view: no xml-fix-not-applied part
-    assert "xml-fix-not-applied" not in item and b"maxTotal" in plan.carried[0][1]
-    # without the root files the child cannot be judged: the context module's part names it
-    alone = read_dispatcher(CHILD_OF_ROOT, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"])
-    plan = plan_web(parse_web_xml(text, WEB_XML), [alone], rules, lookup=no_class, taken_ids=set(),
-                    data=text.encode())
-    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    carried = plan.carried[0][1]
     assert "xml-fix-not-applied: webPool" in item
+    assert b'<property name="maxActive" value="3"/>' in carried          # the child keeps its names
+    assert b"commons.dbcp2.BasicDataSource" in carried and b'name="maxTotal" value="5"' in carried
+    # "cannot judge": nothing is renamed and the stand-alone bean is named too
+    none = plan_web(parse_web_xml(text, WEB_XML), [read_dispatcher(data, "w/shop-servlet.xml", "shop", rules,
+                                                                   patterns=["*.do"], fix_scope=None)],
+                    rules, lookup=no_class, taken_ids=set(), data=text.encode(), fix_scope=None)
+    [item] = [i.what for i in none.items if i.code == "DISPATCHER_CARRIED"]
+    assert "ownPool" in item.split("xml-fix-not-applied: ", 1)[1]
+
+
+# ---- order of every pair on the replaced dispatcher's requests; a dispatcher on /* ----------------------------
+
+
+def test_name_filter_declared_before_a_both_kind_filter_is_named(rules):
+    # classic /hello.do ran y, x (both matched by servlet name, web.xml order); x keeps its url place: x, y now
+    body = (tag_filter("y") + tag_filter("x") + fmap("y", sn=["action"]) + fmap("x", url=["/e/*"], sn=["action"])
+            + servlet("action", "*.do") + ECHO_ON_E)
+    plan = run_web(rules, body, lookup=project)
+    assert "filter-order-differs: y, x" in whats(plan)
+
+
+def test_both_kind_filter_after_the_url_filter_keeps_the_order(rules):
+    body = (tag_filter("b") + tag_filter("x") + fmap("b", url=["/*"]) + fmap("x", url=["/e/*"], sn=["action"])
+            + servlet("action", "*.do") + ECHO_ON_E)
+    plan = run_web(rules, body, lookup=project)
+    assert not any(w.startswith("filter-order-differs") for w in whats(plan))
+
+
+def test_only_the_filters_of_a_changed_pair_are_named(rules):
+    # u1 before x (both kinds), u2 after; classic on the dispatcher: u1, u2, x; now u1, x, u2: x and u2 change
+    body = (tag_filter("u1") + tag_filter("x") + tag_filter("u2")
+            + fmap("u1", url=["/*"]) + fmap("x", url=["/e/*"], sn=["action"]) + fmap("u2", url=["/*"])
+            + servlet("action", "*.do") + ECHO_ON_E)
+    plan = run_web(rules, body, lookup=project)
+    assert "filter-order-differs: x, u2" in whats(plan)
+
+
+def test_order_comparison_is_fast_for_many_filters(rules):
+    n = 6000
+    body = "".join(tag_filter(f"u{i}") + fmap(f"u{i}", url=[f"/u{i}/*"]) for i in range(n))
+    body += tag_filter("x") + fmap("x", url=["/e/*"], sn=["action"])
+    body = tag_filter("x0") + fmap("x0", url=["/e/*"], sn=["action"]) + body
+    text = web_xml(body + servlet("action", "*.do") + ECHO_ON_E)
+    m = parse_web_xml(text, WEB_XML)
+    t = time.monotonic()
+    plan = plan_web(m, [], rules, lookup=project, taken_ids=set(), data=text.encode())
+    assert time.monotonic() - t < 6.0
+    assert any(w.startswith("filter-order-differs: x0") for w in whats(plan))
+
+
+def test_dispatcher_on_slash_star_is_replaced_by_boots_dispatcher(rules):
+    body = (tag_filter("f") + fmap("f", sn=["action"]) + servlet("action", "/*")
+            + ECHO_ON_E.replace("<url-pattern>/e/*</url-pattern>",
+                                "<url-pattern>/e/*</url-pattern><url-pattern>/status</url-pattern>"))
+    plan = run_web(rules, body, lookup=project)
+    f = regs(plan)["f"]
+    assert f["patterns"] == [] and f["servlet_names"] == ['"dispatcherServlet"']
+    assert not any(w.startswith("filter-scope-wider") for w in whats(plan))
+    two = run_web(rules, body + servlet("json", "*.json"), lookup=project)
+    assert "filter-scope-wider: f" in whats(two)

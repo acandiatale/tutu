@@ -4,16 +4,19 @@
 Contract: docs/FW-UPGRADE.md section 7, table ``xml_fixes`` of the rules file. Every ``<bean>`` at any depth (inner
 beans too) in the namespace of the ``<beans>`` root is looked at:
 - ``class`` equal to a key of ``xml_fixes.classes`` gets the new name (full names only);
-- for a class of ``xml_fixes.properties`` (the name before the rename) the ``<property name>`` and ``p:``
-  attributes (``p:x`` and ``p:x-ref``) are renamed on every bean whose class resolves to it through ``parent``
-  (``FixScope``: the files seen together); beans that cannot be judged are named (``fix_plan``);
+- a rename whose new class differs in properties (the pool class of ``xml_fixes.properties`` with its property
+  renames, the JSON view classes of ``xml_fixes.bare_only``) only for a stand-alone bean (``fix_plan``, decided
+  with one tree-wide ``FixScope``); every other bean of such a class is named;
 - ``<ref local="x"/>`` (and ``<idref local>``, removed from the beans schema at the same time) becomes
   ``bean="x"`` when ``xml_fixes.ref_local`` is true;
 - an attribute of ``xml_fixes.attributes`` on an element of that local name (any namespace) is renamed.
 Each changed attribute counts as one fix. A file that cannot be parsed is returned unchanged with 0."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sbmig.fwupgrade.contextxml import (
+    C_NS,
     P_NS,
     XmlDoc,
     XmlElement,
@@ -25,6 +28,10 @@ from sbmig.fwupgrade.contextxml import (
 )
 from sbmig.fwupgrade.model import SpanEdit
 
+# 새 클래스에 없는 속성이 많아 속성을 하나도 정하지 않은 빈만 바꾸는 클래스(규칙에 없을 때 쓴다)
+DEFAULT_BARE_ONLY = ("org.springframework.web.servlet.view.json.MappingJacksonJsonView",
+                     "org.springframework.web.servlet.view.json.MappingJackson2JsonView")
+
 
 def _rename_attr_name(doc: XmlDoc, attr, new_local: str) -> SpanEdit:
     # 접두사가 있으면 그 뒤의 이름만 바꾼다
@@ -32,101 +39,81 @@ def _rename_attr_name(doc: XmlDoc, attr, new_local: str) -> SpanEdit:
     return SpanEdit(start, attr.name_end, new_local.encode(doc.encoding))
 
 
-def fix_spring_xml(data: bytes, rules) -> tuple[bytes, int]:
+def fix_spring_xml(data: bytes, rules, scope: FixScope | None = None) -> tuple[bytes, int]:
     """Spring XML 하나에 7절의 고침을 적용하고 (새 바이트, 고친 수)를 반환한다.
     읽지 못하는 파일과 ``<beans>``가 루트가 아닌 파일은 그대로 반환한다."""
-    new, n, _skipped = fix_spring_xml_report(data, rules)
+    new, n, _skipped = fix_spring_xml_report(data, rules, scope)
     return new, n
 
 
-def fix_spring_xml_report(data: bytes, rules) -> tuple[bytes, int, list[str]]:
-    """``fix_spring_xml``과 같고, 상속 때문에 고치지 못한 빈 이름(``xml-fix-not-applied``)을 함께 반환한다."""
+def fix_spring_xml_report(data: bytes, rules, scope: FixScope | None = None) -> tuple[bytes, int, list[str]]:
+    """``fix_spring_xml``과 같고, 고치지 않은 빈 이름(``xml-fix-not-applied``)을 함께 반환한다.
+    ``scope``가 없으면 이 파일만 보고 판단한다."""
     doc, _problem = parse_xml(data, rules)
     if doc is None or doc.root.local != "beans":
         return data, 0, []
-    edits, skipped = fix_plan(doc, rules, FixScope([doc]))
+    edits, skipped = fix_plan(doc, rules, scope if scope is not None else local_scope([doc]))
     if not edits:
         return data, 0, skipped
     return apply_spans(data, edits), len(edits), skipped
 
 
+@dataclass(frozen=True)
 class FixScope:
-    """함께 보는 파일들의 빈 이름과 ``parent`` 사슬을 담는 클래스. 7절의 속성 이름 바꾸기가 상속을 따라가게 한다.
+    """속성 이름이 바뀌는 클래스 이름 바꾸기를 판단하는 범위. 프로젝트 전체에서 한 번 만든다.
 
-    ``complete`` = every file of the context is in ``docs``. Resolution is memoised: every bean is walked once
-    (a chain stops at a bean with its own class, a missing parent or a cycle), so a scope costs O(beans)."""
+    ``parents_named`` = every name a kept Spring XML file of the tree uses as ``parent`` (inner beans included)
+    plus the target of every ``<alias>`` (an aliased bean counts as possibly inherited from); ``complete`` = every
+    one of those files could be read. Built by the pipeline from ``contextxml.parent_refs`` over the tree's kept
+    XML files and handed to every place that fixes XML."""
+    parents_named: frozenset = frozenset()
+    complete: bool = True
 
-    def __init__(self, docs: list[XmlDoc], *, complete: bool = True) -> None:
-        self.complete = complete
-        self.by_name: dict[str, XmlElement] = {}
-        self.parents: set[str] = set()
-        for doc in docs:
-            for el in doc.elements:
-                if el.ns != doc.root.ns or el.local != "bean":
-                    continue
-                for n in [el.get("id"), *split_names(el.get("name"))]:
-                    if n and n not in self.by_name:
-                        self.by_name[n] = el
-                if el.get("parent").strip():
-                    self.parents.add(el.get("parent").strip())
-        self._memo: dict[int, tuple[str, XmlElement | None]] = {}
 
-    def resolve(self, el: XmlElement) -> tuple[str, XmlElement | None]:
-        """빈의 클래스를 정하는 빈을 찾는다. (``class``, 그 빈) 또는 (``missing`` | ``cycle`` | ``none``, None)이다."""
-        path: list[XmlElement] = []
-        seen: set[int] = set()
-        cur = el
-        while True:
-            if id(cur) in self._memo:
-                res = self._memo[id(cur)]
-                break
-            if cur.get("class").strip():
-                res = ("class", cur)
-                break
-            seen.add(id(cur))
-            path.append(cur)
-            parent = cur.get("parent").strip()
-            if not parent:
-                res = ("none", None)
-                break
-            nxt = self.by_name.get(parent)
-            if nxt is None:
-                res = ("missing", None)
-                break
-            if id(nxt) in seen:
-                res = ("cycle", None)
-                break
-            cur = nxt
-        for x in path:
-            self._memo[id(x)] = res
-        self._memo.setdefault(id(cur), res)
-        return res
+def local_scope(docs: list[XmlDoc]) -> FixScope:
+    """주어진 문서만 보고 범위를 만든다. 프로젝트 전체 범위를 받지 못한 호출이 쓴다."""
+    names: set[str] = set()
+    for doc in docs:
+        names |= parent_refs_of(doc)
+    return FixScope(frozenset(names), True)
 
-    def inherited(self, el: XmlElement) -> bool:
-        """이 빈이 추상 빈이거나 다른 빈이 ``parent``로 쓰면 True를 반환한다."""
-        names = {el.get("id"), *split_names(el.get("name"))} - {""}
-        return el.get("abstract").strip() == "true" or bool(names & self.parents)
+
+def parent_refs_of(doc: XmlDoc) -> set[str]:
+    """문서에서 ``parent``로 쓰인 이름과 ``<alias>``가 가리키는 빈 이름을 반환한다. 빈 안의 빈도 본다."""
+    out: set[str] = set()
+    for el in doc.elements:
+        if el.ns != doc.root.ns:
+            continue
+        if el.local == "bean" and el.get("parent").strip():
+            out.add(el.get("parent").strip())
+        elif el.local == "alias" and el.get("name").strip():
+            out.add(el.get("name").strip())
+    return out
 
 
 def _label(el: XmlElement) -> str:
-    return el.get("id") or next(iter(split_names(el.get("name"))), "")
+    return el.get("id") or next(iter(split_names(el.get("name"))), "") or el.get("class").strip().rsplit(".", 1)[-1]
 
 
 def fix_edits(doc: XmlDoc, rules, scope: FixScope | None = None) -> list[SpanEdit]:
     """읽은 Spring XML에 적용할 7절의 고침을 구간 편집 목록으로 반환한다. 편집 하나가 고침 하나다.
-    루트가 ``<beans>``가 아니면 빈 목록이다. ``scope``가 없으면 이 파일만 보고 상속을 따라간다."""
-    return fix_plan(doc, rules, scope or FixScope([doc]))[0]
+    루트가 ``<beans>``가 아니면 빈 목록이다. ``scope``가 없으면 이 파일만 보고 판단한다."""
+    return fix_plan(doc, rules, scope if scope is not None else local_scope([doc]))[0]
 
 
-def fix_plan(doc: XmlDoc, rules, scope: FixScope) -> tuple[list[SpanEdit], list[str]]:
-    """7절의 고침과 상속 때문에 고치지 않은 빈 이름을 반환한다. 이름은 ``xml-fix-not-applied`` 항목에 쓴다.
+def fix_plan(doc: XmlDoc, rules, scope: FixScope | None) -> tuple[list[SpanEdit], list[str]]:
+    """7절의 고침과 고치지 않은 빈 이름을 반환한다. 이름은 ``xml-fix-not-applied`` 항목에 쓴다.
+    항목에 쓸 수 없는 이름의 빈은 빈 문자열로 한 번씩 들어 있다. 이름 없이 이유만 쓰라는 뜻이다.
+    ``scope``가 None이면 판단할 수 없는 것으로 보고 조심해야 하는 이름 바꾸기를 하지 않는다.
 
-    The property renames of a renamed class (``xml_fixes.properties``) apply to every bean whose class resolves to
-    it through its ``parent`` chain in ``scope`` (``p:`` attributes included). When the scope is not complete, a bean
-    of such a class that is abstract or named as ``parent`` keeps its class (unseen children may inherit it) and
-    the bean and its family in the scope are named. A bean whose ``parent`` is not in the scope (or is a cycle) and
-    that sets a property some rename would change is named too: its parent may be renamed where it is seen.
-    The other section 7 classes (JSON view, scheduler beans) only change the class: nothing to inherit wrongly."""
+    A rename whose new class differs in properties (every class of ``xml_fixes.properties``, and the JSON view
+    classes of ``xml_fixes.bare_only``) is made only for a stand-alone bean: its own ``class`` is the old class, it
+    has no ``parent`` attribute, is not ``abstract``, none of its id and names is in ``scope.parents_named``, and
+    ``scope.complete``. A JSON view must also set no property, ``p:`` / ``c:`` attribute or constructor argument.
+    Nothing follows a ``parent`` chain. Every bean of such an old class that is not renamed is named, and so is a
+    bean with a ``parent`` attribute that sets a property one of the renames would change (its parent may be one).
+    The scheduler classes, ``<ref local>`` and the mongo attribute are changed as before: their old forms no longer
+    exist, so the edit cannot make a start worse."""
     if doc.root.local != "beans":
         return [], []
     rules = cached(rules)
@@ -135,36 +122,27 @@ def fix_plan(doc: XmlDoc, rules, scope: FixScope) -> tuple[list[SpanEdit], list[
                     for k, v in (rules.get("xml_fixes.properties", {}) or {}).items() if isinstance(v, dict)}
     attr_renames = {str(k): {str(a): str(b) for a, b in (v or {}).items()}
                     for k, v in (rules.get("xml_fixes.attributes", {}) or {}).items() if isinstance(v, dict)}
+    bare_only = set(rules.strs("xml_fixes.bare_only") or DEFAULT_BARE_ONLY)
     ref_local = bool(rules.get("xml_fixes.ref_local", True))
     renamed_props = {name for m in prop_renames.values() for name in m}
     beans_ns = doc.root.ns
     edits: list[SpanEdit] = []
     skipped: list[str] = []
-
-    def held_back(root_el: XmlElement) -> bool:
-        # 보지 못한 파일의 자식이 물려받을 수 있는 빈은 바꾸지 않는다
-        return not scope.complete and scope.inherited(root_el)
-
     for el in doc.elements:
         if el.ns == beans_ns and el.local == "bean":
             ca = el.attr("class")
             cls = ca.value.strip() if ca is not None and ca.plain else ""
+            careful = cls in prop_renames or cls in bare_only
             if cls in classes and ca is not None:
-                if cls in prop_renames and held_back(el):
-                    skipped.append(_label(el))
-                else:
+                if not careful:
                     edits.append(SpanEdit(ca.vstart, ca.vend, classes[cls].encode(doc.encoding)))
-            kind, root_el = scope.resolve(el)
-            if kind == "class" and root_el is not None:
-                rc = root_el.attr("class")
-                root_cls = rc.value.strip() if rc is not None and rc.plain else ""
-                renames = prop_renames.get(root_cls, {})
-                if renames:
-                    if held_back(root_el):
-                        skipped.append(_label(el))
-                    else:
-                        edits += _property_renames(doc, el, renames)
-            elif kind in ("missing", "cycle") and renamed_props & _set_props(doc, el):
+                elif _stand_alone(doc, el, scope) and (cls not in bare_only or _bare(doc, el)):
+                    edits.append(SpanEdit(ca.vstart, ca.vend, classes[cls].encode(doc.encoding)))
+                    edits += _property_renames(doc, el, prop_renames.get(cls, {}))
+                else:
+                    skipped.append(_label(el))
+            elif el.attr("parent") is not None and renamed_props & _set_props(doc, el):
+                # 부모가 이름이 바뀌는 클래스일 수 있다. 사슬은 따라가지 않고 알린다
                 skipped.append(_label(el))
         elif ref_local and el.ns == beans_ns and el.local in ("ref", "idref"):
             a = el.attr("local")
@@ -176,7 +154,27 @@ def fix_plan(doc: XmlDoc, rules, scope: FixScope) -> tuple[list[SpanEdit], list[
                 new = attr_renames[el.local].get(a.qname)
                 if new and new not in names:
                     edits.append(SpanEdit(a.start, a.name_end, new.encode(doc.encoding)))
-    return edits, safe_names(list(dict.fromkeys(skipped)))
+    # 안전한 이름이 없는 빈도 하나씩 빈 문자열로 남긴다. 이름 없이 이유만이라도 쓰게 한다
+    unique = list(dict.fromkeys(skipped))
+    safe = safe_names(unique)
+    return edits, safe + [""] * (len(unique) - len(safe))
+
+
+def _stand_alone(doc: XmlDoc, el: XmlElement, scope: FixScope | None) -> bool:
+    """다른 빈과 상속으로 이어지지 않은 빈이면 True를 반환한다. 범위가 없거나 다 읽지 못했으면 False다."""
+    if scope is None or not scope.complete:
+        return False
+    if el.attr("parent") is not None or el.get("abstract").strip() == "true":
+        return False
+    names = {el.get("id"), *split_names(el.get("name"))} - {""}
+    return not (names & scope.parents_named)
+
+
+def _bare(doc: XmlDoc, el: XmlElement) -> bool:
+    """속성, ``p:`` / ``c:`` 속성, 생성자 인수가 하나도 없는 빈이면 True를 반환한다."""
+    if any(ch.local in ("property", "constructor-arg") for ch in el.children):
+        return False
+    return not any(a.ns in (P_NS, C_NS) for a in el.attrs)
 
 
 def _set_props(doc: XmlDoc, el) -> set[str]:

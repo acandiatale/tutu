@@ -395,24 +395,7 @@ def test_an_inherited_order_does_not_let_a_child_take_over_static_files(tools, t
 
 # ---- section 7 follows bean inheritance; a renamed configurer keeps its own file winning -----------------------
 
-DBCP_FAMILY = ('  <bean id="basePool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" '
-               'destroy-method="close">\n    <property name="driverClassName" value="${db.driver}"/>\n  </bean>\n'
-               '  <bean id="shopDataSource" parent="basePool" p:maxWait="5000">\n'
-               '    <property name="url" value="${db.url}"/>\n    <property name="username" value="${db.user}"/>\n'
-               '    <property name="password" value="literal-pw"/>\n    <property name="maxActive" value="7"/>\n'
-               '  </bean>\n')
 P_HEAD = HEAD.replace('xmlns:context=', 'xmlns:p="http://www.springframework.org/schema/p"\n       xmlns:context=')
-
-
-def test_a_pool_defined_through_a_parent_bean_starts_after_the_rename(tools, tmp_path):
-    # the child's maxActive / p:maxWait must follow the parent's dbcp2 class, or the start stops
-    xml = P_HEAD + "".join([CORE, DBCP_FAMILY, QUERY, DAO]) + "</beans>\n"
-    plan, out_xml = planned(xml)
-    assert plan.datasource == "kept" and "maxActive" not in out_xml and 'p:maxWaitMillis="5000"' in out_xml
-    out = start(build(project(tmp_path, plan, out_xml, extra=DBCP2), tools=tools), H2)
-    assert out.ok, out.error
-    assert out.beans["shopDataSource"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"
-
 
 @pytest.mark.parametrize("mode", ["", '    <property name="systemPropertiesModeName" '
                                       'value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>\n'], ids=["plain", "override"])
@@ -449,25 +432,105 @@ def test_a_literal_key_of_the_default_mapped_dispatcher_answers(tools, tmp_path)
     assert out.http["/home.do"]["status"] == 200 and out.http["/home.do"]["body"].startswith("OLD")
 
 
-def test_a_carried_child_of_a_root_pool_starts_after_the_rename(tools, tmp_path):
-    root_pool = ('  <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" '
-                 'destroy-method="close">\n    <property name="driverClassName" value="${db.driver}"/>\n  </bean>\n')
-    root_xml = P_HEAD + "".join([CORE, root_pool, QUERY,
-                                 '  <import resource="classpath:shop-servlet.xml"/>\n']) + "</beans>\n"
-    carried = (P_HEAD + '  <bean id="webPool" parent="rootPool" p:maxWait="5000">\n'
-               '    <property name="url" value="${db.url}"/>\n    <property name="username" value="${db.user}"/>\n'
-               '    <property name="maxActive" value="4"/>\n  </bean>\n'
-               + DO_MAPPING.format(keys='    <property name="mappings"><props><prop key="/legacy/old.do">'
-                                        'oldController</prop></props></property>\n') + "</beans>\n")
+# ---- section 7 renames only stand-alone beans; the datasource moves only when nothing else names it -----------
+
+from sbmig.fwupgrade.contextxml import parent_refs  # noqa: E402
+from sbmig.fwupgrade.xmlfix import FixScope  # noqa: E402
+
+DBCP1 = ("        <dependency>\n            <groupId>commons-dbcp</groupId>\n"
+         "            <artifactId>commons-dbcp</artifactId>\n            <version>1.4</version>\n        </dependency>\n")
+C_HEAD = P_HEAD.replace('xmlns:context=', 'xmlns:c="http://www.springframework.org/schema/c"\n       xmlns:context=')
+BASE_POOL = ('  <bean id="basePool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">\n'
+             '    <property name="driverClassName" value="${db.driver}"/>\n    <property name="url" value="${db.url}"/>\n'
+             '    <property name="maxActive" value="5"/>\n  </bean>\n')
+SAFE = ("package com.example.shop.db;\n"
+        "public class SafeDataSource extends org.apache.commons.dbcp.BasicDataSource {\n}\n")
+DAO_DS = f'  <bean id="shopDao" class="{FW}.dao.ExampleJdbcDao"><property name="dataSource" ref="shopDataSource"/></bean>\n'
+
+
+def _tree_scope(*files, complete=True):
+    return FixScope(frozenset().union(*(parent_refs(f) for f in files)), complete)
+
+
+def _start_family(tools, tmp_path, root_xml: str, carried: str | None = None, *, complete=True, java=None):
     root_cf = read_context(root_xml.encode(), CTX, RULES)
-    plan = plan_context([root_cf], RULES)
-    d = read_dispatcher(carried.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES,
-                        patterns=["*.do"], root_files=[root_cf])
-    assert "maxActive" not in d.rest.decode()
-    root = project(tmp_path, plan, plan.files[CTX].decode(), extra=DBCP2,
-                   resources={"shop-servlet.xml": d.rest.decode()},
-                   java={"com/example/shop/web/OldController.java": OLD})
-    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
-                                           "example.web.json.enabled": "false"}, requests=["/legacy/old.do"])
+    carried_cf = read_context(carried.encode(), "src/main/webapp/WEB-INF/rep-servlet.xml", RULES) if carried else None
+    scope = _tree_scope(root_cf, *([carried_cf] if carried_cf else []), complete=complete)
+    plan = plan_context([root_cf], RULES, complete=complete, fix_scope=scope)
+    resources = {}
+    if carried:
+        d = read_dispatcher(carried.encode(), "src/main/webapp/WEB-INF/rep-servlet.xml", "rep", RULES,
+                            patterns=["*.do"], fix_scope=scope)
+        assert b"dbcp2" not in d.rest and not d.pool_renamed
+        resources["rep-servlet.xml"] = d.rest.decode()
+    text = plan.files[CTX].decode()
+    assert "dbcp2" not in text and not plan.pool_renamed
+    root = project(tmp_path, plan, text, extra=DBCP1, resources=resources,
+                   java={"com/example/shop/web/OldController.java": OLD, **(java or {})})
+    return plan, start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                                  "example.web.json.enabled": "false"})
+
+
+def test_a_child_with_its_own_subclass_keeps_the_old_pool_and_starts(tools, tmp_path):
+    xml = (C_HEAD + CORE + BASE_POOL + '  <bean id="shopDataSource" class="com.example.shop.db.SafeDataSource" '
+           'parent="basePool">\n    <property name="username" value="${db.user}"/>\n  </bean>\n' + DAO_DS + "</beans>\n")
+    plan, out = _start_family(tools, tmp_path, xml, java={"com/example/shop/db/SafeDataSource.java": SAFE})
+    assert "xml-fix-not-applied: basePool" in next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
     assert out.ok, out.error
-    assert out.beans["webPool"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"
+    assert out.beans["shopDataSource"]["class"] == "com.example.shop.db.SafeDataSource"
+
+
+@pytest.mark.parametrize("complete", [True, False], ids=["carried", "pattern"])
+def test_a_carried_child_of_a_root_pool_keeps_the_old_pool_and_starts(tools, tmp_path, complete):
+    xml = (C_HEAD + CORE + BASE_POOL + '  <bean id="shopDataSource" parent="basePool"/>\n' + DAO_DS
+           + '  <import resource="classpath:rep-servlet.xml"/>\n</beans>\n')
+    carried = (P_HEAD + '  <bean id="reportDs" parent="basePool">\n    <property name="maxActive" value="3"/>\n'
+               "  </bean>\n" + DO_MAPPING.format(keys='    <property name="mappings"><props><prop key="/legacy/old.do">'
+                                                     'oldController</prop></props></property>\n') + "</beans>\n")
+    _plan, out = _start_family(tools, tmp_path, xml, carried, complete=complete)
+    assert out.ok, out.error
+    assert out.beans["reportDs"]["class"] == "org.apache.commons.dbcp.BasicDataSource"
+
+
+def test_grandchildren_and_inner_children_keep_the_old_pool_and_start(tools, tmp_path):
+    xml = (C_HEAD + CORE + BASE_POOL
+           + '  <bean id="middle" abstract="true" parent="basePool"><property name="maxActive" value="4"/></bean>\n'
+           + '  <bean id="shopDataSource" parent="middle" p:maxWait="5000"/>\n'
+           + f'  <bean id="holder" class="{FW}.dao.ExampleJdbcDao"><property name="dataSource">'
+           + '<bean parent="basePool" p:maxActive="2"/></property></bean>\n' + DAO_DS + "</beans>\n")
+    plan, out = _start_family(tools, tmp_path, xml)
+    kept = next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
+    assert "xml-fix-not-applied: basePool, middle, shopDataSource" in kept
+    assert out.ok, out.error
+
+
+def test_a_spel_reference_in_a_carried_file_keeps_the_datasource_and_the_context_starts(tools, tmp_path):
+    carried = (HEAD + '  <bean id="dbInfo" class="java.lang.StringBuilder"><constructor-arg value="#{shopDataSource.url}"/>'
+               "</bean>\n</beans>\n")
+    carried_cf = read_context(carried.encode(), "src/main/webapp/WEB-INF/rep-servlet.xml", RULES)
+    xml = context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:rep-servlet.xml"/>\n')
+    plan = plan_context([read_context(xml.encode(), CTX, RULES)], RULES, other_files=[carried_cf])
+    assert plan.datasource == "kept"
+    root = project(tmp_path, plan, plan.files[CTX].decode(), extra=DBCP2, resources={"rep-servlet.xml": carried})
+    out = start(build(root, tools=tools), H2)
+    assert out.ok, out.error
+
+
+def test_a_carried_stand_alone_pool_says_it_was_renamed_and_starts_with_the_library(tools, tmp_path):
+    carried = (HEAD + '  <bean id="reportDs" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">\n'
+               '    <property name="driverClassName" value="org.h2.Driver"/>\n'
+               '    <property name="url" value="jdbc:h2:mem:rep"/>\n    <property name="maxActive" value="2"/>\n'
+               "  </bean>\n</beans>\n")
+    carried_cf = read_context(carried.encode(), "src/main/webapp/WEB-INF/rep-servlet.xml", RULES)
+    xml = context(CORE, '  <import resource="classpath:rep-servlet.xml"/>\n')
+    root_cf = read_context(xml.encode(), CTX, RULES)
+    scope = _tree_scope(root_cf, carried_cf)
+    d = read_dispatcher(carried.encode(), "src/main/webapp/WEB-INF/rep-servlet.xml", "rep", RULES,
+                        patterns=["*.do"], fix_scope=scope)
+    # the pom plan reads this flag and adds commons-dbcp2 to the module
+    assert d.pool_renamed and b"commons.dbcp2.BasicDataSource" in d.rest
+    plan = plan_context([root_cf], RULES, fix_scope=scope)
+    root = project(tmp_path, plan, plan.files[CTX].decode(), extra=DBCP2, resources={"rep-servlet.xml": d.rest.decode()})
+    out = start(build(root, tools=tools), {"example.web.mvc.enabled": "false", "example.web.json.enabled": "false"})
+    assert out.ok, out.error
+    assert out.beans["reportDs"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"

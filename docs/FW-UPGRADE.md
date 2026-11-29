@@ -109,14 +109,23 @@ exist when the application runs and have to be moved by hand.
 A module is a **web application** (`Module.web_app`) when it has a `web.xml`, war packaging, a webapp folder or a
 JSP, or when its pom or a parent pom in the tree declares one of `files.web_app_artifacts`; in doubt it is one.
 
-**A shape is switched off only where it was never served** (the switch-offs of 5.1). On the framework's Boot line
-both shapes are on by default, so:
+**A shape is switched off only where the project says it was never served** (the switch-offs of 5.1). On the
+framework's Boot line both shapes are on by default, so:
 
-| module | switch-offs |
+| module | what happens |
 |---|---|
-| a classic web module that is converted (its `web.xml` and dispatcher files say what it served) | for the shapes it does not have |
-| a Boot-style web application whose framework version before the upgrade is below `upgrade.min_version` (the framework's web auto-configuration did not exist for it; raising the version would open both shapes) | written, except for a shape its `application.properties` already configures; item `WEB_FOLLOWUP` (`shape-switched-off`) on the properties file |
-| a Boot-style module already on the Boot line (not below `upgrade.min_version`, or unknown) | none: it serves the shapes, and a switch-off would take its pages away |
+| a classic web module that is converted (its `web.xml` and dispatcher files say exactly what it served) | the shapes it does not have are switched off in `application.properties` |
+| a Boot-style module (it has a Spring Boot application class; with or without a `web.xml`, web application or not) whose OWN framework version before the upgrade is below `upgrade.min_version`, unknown, or not declared in its own pom | **nothing is edited.** Item `WEB_FOLLOWUP` (`shape-may-open`) on the module's pom says that the new framework version serves `*.mvc` / `*.json` by default and names the key that switches each off |
+| a Boot-style module whose own version is known and not below `upgrade.min_version` | nothing: it already serves the shapes |
+
+(Writing the switch-offs into a Boot-style module took the pages of one that served them; making that
+conditional missed modules three ways. A module that is not edited cannot be broken by a wrong condition.)
+
+**Versions are per module.** `Module.family_version` is the lowest resolved version among the family
+dependencies of the module's own pom (profiles included; a version only profile properties define is the lowest
+value any profile gives). The project's "from" version (`Summary.current_version`, `UpgradeResult.from_version`)
+is the lowest of the tree: a tree with one module below the target is upgradable, and the reports show each
+module's own version when they differ.
 
 Folders the working tree ignores (`files.ignored_paths`, filled by the run: a stray copy of a module an IDE left)
 are neither read nor edited.
@@ -267,8 +276,9 @@ incomplete; it only keeps the "no datasource" exclusion from being written.
 
 **A component scan in a kept root context file can open addresses.** A classic dispatcher that declares its
 handler mapping never served annotated controllers of the root context; Spring Boot serves every one in the
-context. When a kept root file has a `dispatcher.scan_elements` element and the module's main sources hold a class
-annotated with one of `web.controller_annotations`, item `WEB_FOLLOWUP` (`root-scan-controllers`) names the file.
+context. When a kept root file has a `dispatcher.scan_elements` element and the main sources of any module of the
+tree hold a class annotated with one of `web.controller_annotations`, item `WEB_FOLLOWUP`
+(`root-scan-controllers`) names the file.
 A project that scans only services and DAOs gets no item; when the sources are too many to look at, the item says
 that it could not be checked (`root-scan-unchecked`).
 
@@ -321,9 +331,10 @@ configurer was kept (6.2); its password
 is absent, empty or a `${â€¦}` placeholder (a literal password is never written anywhere: the bean stays where it is);
 its URL is a placeholder or passes `sbmig.fwconvert.datasource.may_carry_credentials`; every value is a literal or a
 single placeholder (a placeholder with a literal default counts as a literal: a password default keeps the bean
-where it is); the context is complete (section 6) and every one of its files could be read. A reference from a
-class of `datasource.plain_users` (a JDBC template, a transaction manager) is not a wrapper and does not keep the
-bean. "A `DataSource` bean" is a class whose simple name ends with one of `datasource.other_datasource_words`, or
+where it is); the context is complete (section 6) and every one of its files could be read; and its id or names
+occur nowhere in the carried dispatcher files or the module's other kept Spring XML (a `#{shopDataSource.url}` or
+a `targetObject` there breaks on the new pool). A reference from a class of `datasource.plain_users` (a JDBC
+template, a transaction manager) is not a wrapper and does not keep the bean. "A `DataSource` bean" is a class whose simple name ends with one of `datasource.other_datasource_words`, or
 one of `datasource.namespace_elements`.
 
 | bean property | key |
@@ -347,11 +358,21 @@ auto-configuration is excluded in `application.properties`.
 ## 7. Fixes in kept XML and in logging configuration
 
 Applied to every Spring XML file that stays (root context, carried dispatcher files, files they import) as span
-edits. Class names are matched as full names of public libraries. **A fix follows bean inheritance, or is not
-made**: the property renames of a renamed class apply to every bean whose class resolves to it through its
-`parent` chain; when a bean of that family cannot be judged (a parent outside what was read, a chain over the
-bound), the class is not renamed for it and the bean is named (`xml-fix-not-applied`). A renamed class on an
-abstract parent whose child kept the old property names stopped the start of an application that started before.
+edits. Class names are matched as full names of public libraries.
+
+**A class rename whose new class lacks properties of the old one (the pool class, the JSON view classes) is made
+only for a stand-alone bean, and the whole tree decides once what that is.** A bean is stand-alone when its own
+`class` is the old class, it has no `parent` attribute, it is not `abstract`, and no bean in any Spring XML file
+of the tree names it (its id, a name, an alias) as `parent`. The pipeline collects those parent references once
+over every module (`xmlfix.FixScope(parents_named, complete)`, built from `contextxml.parent_refs`) and hands the
+same scope to the three places that fix XML (the root plan, the dispatcher reader, the pass over other modules);
+when a Spring XML file of the tree cannot be read, a child may hide in it, and no such rename is made anywhere.
+A JSON view bean is renamed only when it also sets no property, no `p:` / `c:` attribute and no constructor
+argument. Every bean that is not renamed keeps its class and its property names and is named
+(`xml-fix-not-applied`): it still works as long as the old library is on the classpath. Nothing follows a
+`parent` chain. (With these renames undone, every application of the review rounds started; renaming a parent
+and not its child, or a view that sets `prettyPrint`, did not.) Every place that writes the new pool class tells
+the pom plan (P7).
 
 | what | from | to |
 |---|---|---|
@@ -472,9 +493,12 @@ stored script retired (journal `script_retired`) so that no later run reuses it,
 commented-out annotation is a removed one), deletes or moves a protected XML file, leaves a protected file with
 fewer bean definitions or fewer `<import>` elements than before (no build error is fixed by removing a bean
 definition: Maven does not read Spring XML) or with a changed `resource` of an `<import>`, or creates a file at
-a path the upgrade removed. Protected is the upgrade's own list of the Spring XML files it read and kept, in every
-module (`UpgradeInfo.xml_files`: the files a pattern matched and the files of other modules included); an attempt
-that changes more protected files than the guard can check is rolled back. A run that is not upgraded gets the same prompt bytes as before. A fix script learned in an applied
+a path the upgrade removed. Protected is the upgrade's own list of the Spring XML files the upgraded application
+can load from the tree (`UpgradeInfo.xml_files`): each web module's context set, the carried dispatcher files,
+and every file under any module's resource roots (or the webapp root) that a location or an `<import resource>`
+of those files names, patterns and `${â€¦}` read as `*`. A stray Spring XML that nothing names is not protected. A
+bean with an id or a name may not disappear; beans without one are counted. An attempt that changes more
+protected files than the guard can check is rolled back. A run that is not upgraded gets the same prompt bytes as before. A fix script learned in an applied
 upgrade is stored under the KB scope `fw-upgrade` (`sbmig.errors.cases.SCOPE_UPGRADED`), apart from the scripts of
 reduced runs (`jdk-jakarta`) and of full runs: the project it was written for is a Spring Boot application on
 another framework version.
@@ -534,6 +558,12 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
   registers such a filter with the last mapping's types only.
 - A carried handler mapping with a catch-all key could be narrowed mechanically to the dispatcher's extension;
   that rewrite is not made.
+- A child bean in a jar outside the project that inherits from a project bean is not seen by the stand-alone
+  rule of section 7.
+- When the walk over a very large tree stops at its entry budget, the guard's list holds the files seen until
+  then (the journal says that the list is partial).
+- The Korean and English sentence of `shape-may-open` names the framework's keys as the shipped rules spell them;
+  a company overlay that renames them is not visible to the report.
 - **The fix loop's guard is a net for mistakes, not a wall.** It checks what section 11 lists. An attempt that
   undoes the upgrade another way passes and its script is stored: beans wrapped into a profile that is never
   active, a bean's class changed, `abstract="true"` added, keys removed from `application.properties`, the
@@ -576,10 +606,15 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 | U35 | a root context with a component scan and a project class annotated `@Controller` | the item `root-scan-controllers`; without such a class no item |
 | U36 | a fix attempt that comments out `@ImportResource`, deletes a file the imported context imports, or removes a bean definition from it | rolled back, the script retired |
 | U37 | the step finds nothing to change after the recipes of the upgrade plan ran | the hand-over line names the recipes that ran; the run continues with `framework.fix_loop` |
-| U38 | an abstract pool bean of the old class and a child bean that sets `maxActive` | the child's property is renamed with the parent's class; the application starts |
+| U38 | an abstract pool bean of the old class and a child bean that sets `maxActive` (in one file, in a carried dispatcher file, in another module); a child with its own subclass | nothing of the family is renamed, the beans are named, the application starts with the old class |
+| U43 | a stand-alone pool bean in a carried dispatcher file | renamed, the pool library is in the pom, the application starts |
+| U44 | a JSON view bean that sets `prettyPrint` | keeps its class, named |
+| U45 | a carried dispatcher file that reads `#{dataSource.url}` | the datasource stays in the XML |
 | U39 | a kept legacy placeholder configurer whose file sets a key the environment also has | the file's value still wins |
 | U40 | a pom that imports `spring-boot-dependencies` of an old line | removed; the war is managed by the target's Spring Boot |
-| U41 | an upgraded project uploaded again; a Boot-style module on the Boot line raised to a newer version | no shape is switched off; the framework's pages still answer |
+| U41 | an upgraded project uploaded again; a Boot-style module on the Boot line raised to a newer version | nothing is switched off, no item; the framework's pages still answer |
+| U46 | a reactor with a Boot-style module on a version below the Boot line beside a module on it; a Boot-style module with only an `application.yml` | the properties are untouched; the module below the line gets `shape-may-open`; the report's "from" is the lower version and the module table shows both |
+| U47 | a root component scan and a `@Controller` in a jar module of the tree | `root-scan-controllers` |
 | U42 | a fix attempt that empties a file the application class imports through a pattern, or one in another module | rolled back, the script retired |
 | U10 | not a framework project, mode `upgrade` | untouched, ordinary run |
 | U11 | already Boot style on the target version | untouched, continues as `reduced` |

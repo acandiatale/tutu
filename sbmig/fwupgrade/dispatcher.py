@@ -50,8 +50,8 @@ from sbmig.fwupgrade.contextxml import (
     safe_names,
     split_names,
 )
-from sbmig.fwupgrade.model import ContextFile, DispatcherFile, MergeFacts, Prop, SpanEdit
-from sbmig.fwupgrade.xmlfix import FixScope, fix_plan
+from sbmig.fwupgrade.model import DispatcherFile, MergeFacts, Prop, SpanEdit
+from sbmig.fwupgrade.xmlfix import FixScope, fix_plan, local_scope
 
 # 프레임워크 매핑이 있는데 모양을 알아보지 못한 이유 코드. ``DispatcherFile.problem``에 쓴다
 DISPATCHER_REASONS = ("several-mappings", "mapping-property", "controller-property", "pattern-value",
@@ -64,6 +64,8 @@ DISPATCHER_CARRIED_REASONS = ("order-set", "order-not-set", "mvc-removed", "mvc-
                               "servlet-config-aware", "local-override-set", "xml-fix-not-applied")
 # Spring Boot에 이미 있는 매핑 클래스. 옮긴 것에는 order를 넣지 않고 항목에도 쓰지 않는다
 BEAN_NAME_MAPPING = "BeanNameUrlHandlerMapping"
+# 범위를 주지 않은 호출을 알아보는 표시. 그때는 이 파일만 보고 판단한다
+LOCAL_SCOPE = object()
 # parent 사슬을 따라가는 최대 단계
 MAX_PARENT_DEPTH = 16
 # URL 키를 읽는 핸들러 매핑 클래스(단순 이름). 키가 없는 매핑은 order를 넣지 않는다
@@ -262,19 +264,18 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
 
 
 def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None,
-                    root_files: list[ContextFile] | None = None) -> DispatcherFile:
+                    fix_scope=LOCAL_SCOPE) -> DispatcherFile:
     """DispatcherServlet 하나의 컨텍스트 파일을 읽어 모양(mvc, json, other)과 Boot 설정 키를 알아낸다.
     알아본 빈을 뺀 나머지 파일은 ``rest``에 담는다. 파일이 없으면 ``missing``, 읽지 못하면 ``unreadable``이다.
     모양이 ``other``인데 프레임워크 매핑이 있었으면 알아보지 못한 이유 코드를 ``problem``에 담는다.
     ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다.
-    ``root_files``는 함께 남는 루트 컨텍스트 파일이다. 주면 부모가 그 파일에 있는 빈에도 7절의 속성 고침을 한다.
-
-    The carried file is put first in the ``FixScope``, so its own names win, as in the classic child context; a root
-    bean cannot have a carried bean as parent (the root context never saw the dispatcher's beans)."""
+    ``fix_scope``는 프로젝트 전체에서 한 번 만든 7절 고침 범위다. 주지 않으면 이 파일만 보고 판단한다.
+    None을 주면 판단할 수 없는 것으로 보고 속성이 달라지는 클래스 이름 바꾸기를 하지 않는다.
+    새 풀 클래스를 쓰면 ``pool_renamed``가 True다. pom에 그 라이브러리를 넣으라는 표시다."""
     if not data:
         return DispatcherFile(servlet=servlet, path=path, shape="missing")
     with gc_paused():
-        return _read_dispatcher(data, path, servlet, cached(rules), patterns, root_files)
+        return _read_dispatcher(data, path, servlet, cached(rules), patterns, fix_scope)
 
 
 def _entries_of(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
@@ -663,7 +664,7 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
 
 def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: list[str] | None = None,
                   merge: MergeFacts | None = None,
-                  root_files: list[ContextFile] | None = None) -> dict[str, list[str]]:
+                  fix_scope=LOCAL_SCOPE) -> dict[str, list[str]]:
     """옮긴 파일에 한 일을 이유 코드별 이름 목록으로 반환한다. ``whole``이면 파일 전체 기준이다.
     ``patterns``는 ``read_dispatcher``에 준 서블릿 URL 패턴과 같아야 한다.
     - ``order-set``: order를 넣은 핸들러 매핑 빈 id
@@ -672,7 +673,8 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
     - ``interceptors-scoped``: 서블릿 패턴으로 감싼 인터셉터 이름
     - ``application-wide``: 그 서블릿에만 적용되던 것이 이제 모든 주소에 적용되는 선언 이름
     - ``order-not-set``과 합치면서 생기는 차이(``merge`` 정보가 필요한 것도 있다)는 ``DISPATCHER_CARRIED_REASONS`` 순서다
-    항목에 써도 되는 이름만 담는다. 읽지 못한 파일이면 빈 dict다."""
+    항목에 써도 되는 이름만 담는다. ``xml-fix-not-applied``에는 이름을 쓸 수 없는 빈마다 빈 문자열이 들어 있다.
+    읽지 못한 파일이면 빈 dict다."""
     if d.shape in ("missing", "unreadable") or not d.data:
         return {}
     rules = cached(rules)
@@ -685,12 +687,9 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
         decls = [x for x in decls if id(x) not in gone]
     notes = _carry(doc, decls, rules, patterns, [])[1]
     notes.update(_hazards(doc, decls, rules, merge))
-    # 상속 때문에 7절의 고침을 하지 않은 빈. 루트 파일을 주지 않으면 그 파일의 부모는 모른다
-    names = {n for x in decls for n in x.defines}
-    # 고치지 못하는 빈은 parent를 가진 빈뿐이다. 없으면 고침 계획을 다시 세우지 않는다
-    has_parent = any(el.local == "bean" and el.attr("parent") is not None for el in doc.elements)
-    skipped = ([n for n in fix_plan(doc, rules, _fix_scope(doc, root_files, rules))[1] if n in names]
-               if has_parent else [])
+    # 7절의 고침을 하지 않은 빈. 상속에 걸리거나 판단할 수 없는 빈이다
+    names = {n for x in decls for n in x.defines} | {x.bean.simple for x in decls}
+    skipped = [n for n in fix_plan(doc, rules, _scope_of(doc, fix_scope))[1] if n in names or n == ""]
     if skipped:
         notes["xml-fix-not-applied"] = skipped
     return {k: notes[k] for k in DISPATCHER_CARRIED_REASONS if notes.get(k)}
@@ -731,19 +730,13 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
     return removed, props, shape, restful, why, why_ids
 
 
-def _fix_scope(doc: XmlDoc, root_files: list[ContextFile] | None, rules) -> FixScope:
-    """옮기는 파일과 루트 컨텍스트 파일을 함께 보는 고침 범위를 만든다. 옮기는 파일의 이름이 먼저다."""
-    docs = [doc]
-    for cf in root_files or []:
-        if cf.ok and cf.data:
-            rd, _problem = parse_xml(cf.data, rules)
-            if rd is not None and beans_root(rd):
-                docs.append(rd)
-    return FixScope(docs)
+def _scope_of(doc: XmlDoc, fix_scope) -> FixScope | None:
+    """받은 범위를 반환한다. 받지 않았으면 이 파일만 보고 만든다."""
+    return local_scope([doc]) if fix_scope is LOCAL_SCOPE else fix_scope
 
 
 def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None,
-                     root_files: list[ContextFile] | None = None) -> DispatcherFile:
+                     fix_scope=LOCAL_SCOPE) -> DispatcherFile:
     doc, problem = parse_xml(data, rules)
     if doc is not None and not beans_root(doc):
         doc, problem = None, "not-beans-root"
@@ -752,7 +745,7 @@ def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list
     all_decls = declarations(doc, path, rules)
     removed, props, shape, restful, why, why_ids = _recognise(doc, all_decls, rules)
     # 7절의 고침은 원본에서 한 번 구한다. 지우는 빈 안의 고침은 나머지 파일에 넣지 않는다
-    fixes = fix_plan(doc, rules, _fix_scope(doc, root_files, rules))[0]
+    fixes = fix_plan(doc, rules, _scope_of(doc, fix_scope))[0]
     cuts = [SpanEdit(*removal_span(doc.data, d.el.start, d.el.end), b"") for d in removed]
     index = SpanIndex((c.start, c.end) for c in cuts)
     removed_ids = {id(d) for d in removed}
@@ -762,7 +755,12 @@ def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list
     whole_edits, _ = _carry(doc, all_decls, rules, patterns, fixes)
     rest = apply_spans(doc.data, cuts + [e for e in whole_edits if not index.inside(e.start)])
     rest_ids = [n for d in left for n in d.defines]
-    return DispatcherFile(servlet=servlet, path=path, data=data, shape=shape, props=props, restful=restful,
+    out = DispatcherFile(servlet=servlet, path=path, data=data, shape=shape, props=props, restful=restful,
                           rest=rest if left else b"", rest_ids=rest_ids, whole=apply_spans(doc.data, whole_edits),
                           whole_ids=[n for d in all_decls for n in d.defines], problem=why,
                           problem_ids=why_ids if why else [])
+    # 옮기는 파일에 새 풀 클래스를 썼으면 pom에 그 라이브러리가 있어야 한다
+    pool_classes = set(rules.strs("datasource.classes"))
+    written = {e.data.decode(doc.encoding, "replace") for e in whole_edits}
+    out.pool_renamed = bool(written & pool_classes)
+    return out

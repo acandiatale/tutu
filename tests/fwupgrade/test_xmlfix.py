@@ -113,3 +113,20 @@ def test_logback_level_child_becomes_attribute():
 
 def test_logback_unreadable_is_unchanged():
     assert fix_logback(b"<configuration>") == (b"<configuration>", 0)
+
+
+def test_a_not_renamed_bean_without_a_safe_name_keeps_its_reason():
+    from sbmig.fwupgrade.contextxml import plan_context, read_context
+    from sbmig.fwupgrade.dispatcher import carried_notes, read_dispatcher
+    from sbmig.fwupgrade.xmlfix import fix_spring_xml_report
+    xml = (b'<beans xmlns="http://www.springframework.org/schema/beans"><bean id="ds:orders" parent="elsewherePool">'
+           b'<property name="maxActive" value="7"/></bean><bean id="ok" parent="p2"><property name="maxWait" value="1"/>'
+           b"</bean></beans>")
+    assert fix_spring_xml_report(xml, RULES)[1:] == (0, ["ok", ""])
+    plan = plan_context([read_context(xml, "a.xml", RULES)], RULES)
+    assert [i.what for i in plan.items if i.code == "XML_BEANS_KEPT"] == ["ok; xml-fix-not-applied: ok"]
+    alone = xml.replace(b'<bean id="ok" parent="p2"><property name="maxWait" value="1"/></bean>', b"")
+    plan = plan_context([read_context(alone, "a.xml", RULES)], RULES)
+    assert [i.what for i in plan.items if i.code == "XML_BEANS_KEPT"] == ["xml-fix-not-applied"]
+    d = read_dispatcher(alone, "a.xml", "s", RULES, patterns=["*.do"])
+    assert carried_notes(d, RULES, patterns=["*.do"])["xml-fix-not-applied"] == [""]

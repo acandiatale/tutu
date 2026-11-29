@@ -742,7 +742,7 @@ PIPELINE_GROUPS: dict[str, str] = {
     "not-resolved": "check", "outside-module": "check", "two-values": "check", "already-set": "check",
     "kept-as-context": "check", "yaml-overridden": "check", "missing": "check", "entry-limit": "check",
     "pattern-as-written": "check", "imported-as-written": "check", "placeholder-location": "check",
-    "root-scan-controllers": "check", "root-scan-unchecked": "check", "shape-switched-off": "check",
+    "root-scan-controllers": "check", "root-scan-unchecked": "check", "shape-may-open": "check",
     # Spring Boot가 그 모듈의 web.xml을 읽지 않으니 선언이 하나도 옮겨지지 않은 것과 같다
     "boot-app-present": "not-converted",
 }
@@ -961,18 +961,17 @@ UPGRADE_REASONS_EN: dict[str, str] = {
                             "after. Check the order where it matters.",
     "filter-without-mapping": "a filter declared without any filter-mapping was not registered: it ran on no "
                               "request before either, but its init no longer runs. Check code that relies on it.",
-    "xml-fix-not-applied": "beans that inherit from a bean that could not be judged, so an XML fix such as the pool "
-                           "class rename was not made for them. Make the change by hand if they should use the new "
-                           "class.",
     "local-override-set": "the configurer's class was replaced by the current one and `localOverride` set to true, "
                           "so the values of its own file still win over system properties and environment "
                           "variables, as before.",
     "root-scan-unchecked": "the sources were too many to check whether annotated controllers exist, and the root "
                            "context scans components. Check that no address opens that did not exist before.",
-    "shape-switched-off": "a Spring Boot style module on a framework version from before its Spring Boot support: "
-                          "the framework's `*.mvc` / `*.json` addresses, which the new version opens by default, "
-                          "were switched off in `application.properties`. Remove the line if the module should "
-                          "serve them.",
+    "shape-may-open": "the new framework version serves the framework's `*.mvc` and `*.json` addresses by default. "
+                      "If this application should not serve them, switch each off in its configuration: {keys}",
+    "xml-fix-not-applied": "beans of this file that take part in bean inheritance or set properties the new class "
+                           "lacks keep their class (the pool or JSON view class of the old library) and their "
+                           "properties. They still work as long as the old library is on the classpath; change them "
+                           "by hand if the project wants the new class.",
     "context-not-complete": "kept because not every context file could be seen",
     "mvc-removed": "mvc: elements removed (Spring Boot does their work)",
     "order-not-set": "a pattern reaches beyond this dispatcher's addresses, so no order was set. As it is, this "
@@ -1040,6 +1039,17 @@ def _names_first() -> tuple[str, ...]:
     return tuple(ITEM_NAMES_FIRST)
 
 
+def _own_bare_reasons(code: str) -> tuple[str, ...]:
+    """이름이 먼저 오는 항목 코드가 이름 없이 쓸 수 있는 자기 사유를 반환한다(``XML_BEANS_KEPT``의 사유)."""
+    if code != "XML_BEANS_KEPT":
+        return ()
+    try:
+        from sbmig.fwupgrade.contextxml import XML_BEANS_KEPT_REASONS
+        return tuple(XML_BEANS_KEPT_REASONS)
+    except ImportError:
+        return ()
+
+
 def upgrade_item_parts(what: str, known: Any = None, code: str = "") -> list[tuple[str, str]]:
     """확인 항목의 ``what``을 (사유 코드, 이름) 목록으로 나눈다. 이름만 있는 부분은 사유 코드가 빈 문자열이다.
     사유는 부분의 첫 ``": "`` 앞에서만 읽고 이름에서는 읽지 않는다. 사유도 이름도 아닌 부분은 ``("?", "")``이다.
@@ -1055,6 +1065,9 @@ def upgrade_item_parts(what: str, known: Any = None, code: str = "") -> list[tup
         head, sep, rest = part.partition(": ")
         if sep:
             out.append((head, rest.strip()) if head in known else (UNREADABLE_PART, ""))
+        elif names_first and part in _own_bare_reasons(code):
+            # 이 항목 코드가 이름 없이 쓰는 자기 사유다(이름이 안전하지 않아 뺀 경우)
+            out.append((part, ""))
         elif names_first:
             out.append(("", part))
         elif part in known:
@@ -1080,7 +1093,8 @@ _COUNT_PART = re.compile(r"^(?P<k>[a-z][a-z0-9-]{0,40}): (?P<n>\d+)$")
 
 
 def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], kinds: dict[str, str], *,
-              text: Any = None, span: Any = None, with_code: bool = False, sub_indent: str = "  ") -> str:
+              text: Any = None, span: Any = None, with_code: bool = False, sub_indent: str = "  ",
+              fw: str = "") -> str:
     """확인 항목 한 줄을 ``reasons``(사유 코드의 말)와 ``names_words``(이름 앞의 말)로 만든다. 두 보고서가 같이 쓴다.
     사유가 있으면 사유의 말 뒤에 이름을, 이름뿐이면 이름 앞에 그 이름이 무엇인지를 쓴다. 네임스페이스 항목은 종류별 개수를 쓴다.
     부분이 셋 이상이면 첫 줄에 파일을 쓰고 부분마다 ``sub_indent``로 들여 쓴 하위 목록 줄을 붙인다(줄바꿈으로 잇는다)."""
@@ -1114,7 +1128,11 @@ def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], ki
             elif reason and _is_sentence(reasons[reason]):
                 # 할 일까지 적은 문장이면 대상 이름은 문장 끝 괄호에 쓰고 마침표로 끝낸다
                 names = _proxy_names(names) if reason in PROXY_REASONS else names
-                parts.append(sentence_with_names(text(reasons[reason], 400),
+                phrase = reasons[reason]
+                if "{keys}" in phrase:
+                    # 끄는 설정 줄이 모양 이름을 말하므로 이름은 따로 쓰지 않는다
+                    phrase, names = phrase.replace("{keys}", shape_switch_keys(fw, names)), ""
+                parts.append(sentence_with_names(text(phrase, 400),
                                                  name_list(names, reasons, span) if names else ""))
             elif reason:
                 parts.append(text(reasons[reason], 400) + (f" — {name_list(names, reasons, span)}" if names else ""))
@@ -1128,6 +1146,28 @@ def item_line(it: dict, reasons: dict[str, str], names_words: dict[str, str], ki
     body = "; ".join(parts)
     line = f"{span(f, 200)}: {body}" if f and body else (body or span(f, 300))
     return f"{tag}{line}"
+
+
+def shape_switch_keys(fw: str, names: str) -> str:
+    """이름 붙은 모양(``mvc``, ``json``)마다 그 모양을 끄는 설정 줄을 코드 구간으로 이어 반환한다.
+    키는 규칙 파일의 ``dispatcher.shapes.<모양>.enabled_key``에서 프레임워크 이름을 채워 읽는다. 이름이 없거나
+    규칙을 읽지 못하면 ``<framework>`` 자리 표시로 쓴다.
+
+    The company overlay (`upgrade.rules`) is not at hand in the renderer: the keys are the shipped rules' keys."""
+    shapes = [n.strip() for n in str(names or "").split(", ") if n.strip() in ("mvc", "json")] or ["mvc", "json"]
+    keys = []
+    rules = None
+    if fw:
+        try:
+            from sbmig.fwupgrade.rules import load_rules
+            rules = load_rules(fw)
+        except Exception:  # noqa: BLE001 - 규칙을 읽지 못하면 자리 표시로 쓴다
+            rules = None
+    for sh in shapes:
+        key = (rules.text(f"dispatcher.shapes.{sh}.enabled_key") if rules is not None else "") or \
+            f"<framework>.web.{sh}.enabled"
+        keys.append(f"`{key}=false`")
+    return ", ".join(keys)
 
 
 def _proxy_names(names: str) -> str:
@@ -1163,10 +1203,10 @@ def _is_sentence(phrase: str) -> bool:
     return p.endswith(("주세요", "니다", ".")) or ". " in p
 
 
-def upgrade_item(it: dict, with_code: bool = False) -> str:
+def upgrade_item(it: dict, with_code: bool = False, fw: str = "") -> str:
     """확인 항목 한 줄(파일과 내용)을 영어로 만든다. 사유 코드는 말로 바꾸고 이름은 코드 구간으로 둔다.
-    ``with_code``면 항목 코드를 앞에 붙인다."""
-    return item_line(it, UPGRADE_REASONS_EN, UPGRADE_NAMES_EN, XMLNS_KINDS_EN, with_code=with_code)
+    ``with_code``면 항목 코드를 앞에 붙인다. ``fw``는 설정 키를 채울 프레임워크 이름이다."""
+    return item_line(it, UPGRADE_REASONS_EN, UPGRADE_NAMES_EN, XMLNS_KINDS_EN, with_code=with_code, fw=fw)
 
 
 def _upgrade_then(r: RunReport) -> str:
@@ -1220,10 +1260,30 @@ def whole_project_made(info: Any) -> bool:
     return len(made_applications(info)) == len(mods)
 
 
+def module_versions(u: Any) -> dict[str, str]:
+    """모듈마다 업그레이드 전 프레임워크 버전을 반환한다. 계열 아티팩트를 직접 선언하지 않은 모듈은 뺀다."""
+    out: dict[str, str] = {}
+    for m in getattr(u, "modules", None) or []:
+        if isinstance(m, dict) and str(m.get("from_version", "") or "").strip():
+            out[str(m.get("path") or ".")] = str(m.get("from_version")).strip()
+    return out
+
+
+def versions_differ(u: Any) -> bool:
+    """모듈들의 업그레이드 전 버전이 둘 이상으로 갈리면 True를 반환한다."""
+    return len(set(module_versions(u).values())) >= 2
+
+
 def version_kept(u: Any) -> bool:
-    """업그레이드에서 프레임워크 버전이 바뀌지 않았으면 True를 반환한다. 전 버전을 읽지 못했으면 False다."""
+    """업그레이드에서 프레임워크 버전이 바뀌지 않았으면 True를 반환한다. 전 버전을 읽지 못했으면 False다.
+    전 버전은 트리에서 가장 낮은 버전이다. 모듈 하나라도 대상 버전보다 아래였으면 바뀐 것이다."""
     from sbmig.fwupgrade.modules import UNKNOWN_VERSION
     before, after = str(getattr(u, "from_version", "") or ""), str(getattr(u, "to_version", "") or "")
+    if any(v != after for v in module_versions(u).values()):
+        return False
+    # 모듈별 버전이 없는 예전 기록이라도 올린 버전 개수가 있으면 바뀐 것이다
+    if int((getattr(u, "counts", None) or {}).get("family_versions") or 0) > 0:
+        return False
     return bool(before and after and before != UNKNOWN_VERSION and before == after)
 
 
@@ -1277,6 +1337,11 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
         L.append(f"- Framework version: {md_span(u.to_version, 60)} (unchanged)")
     elif u.to_version and version_unknown(u):
         L.append(f"- Framework version: {md_span(u.to_version, 60)} (the earlier version could not be read)")
+    elif u.to_version and versions_differ(u):
+        L.append(f"- Framework version: {md_span(u.from_version, 60)} → {md_span(u.to_version, 60)} (the lowest of "
+                 "the modules' versions; each module's is in the list below)")
+    elif u.to_version and u.from_version == u.to_version:
+        L.append(f"- Framework version: {md_span(u.to_version, 60)} (some modules were raised to it)")
     elif u.to_version:
         L.append(f"- Framework version: {md_span(u.from_version, 60)} → {md_span(u.to_version, 60)}")
     if u.boot_version:
@@ -1284,11 +1349,15 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     mods = [m for m in (u.modules or []) if isinstance(m, dict)]
     if mods:
         parts = []
+        own = module_versions(u) if versions_differ(u) else {}
         for m in mods[:UPGRADE_LIST_MAX]:
             kind = ("made a Spring Boot application" if module_made_application(u, m) else
                     "web, versions and XML only" if str(m.get("web", "")).lower() == "true" else "not web")
             pk = str(m.get("packaging", "") or "").strip()
-            parts.append(f"{md_span(m.get('path', '') or '.', 200)} ({kind}{', ' + md_text(pk, 20) if pk else ''})")
+            # 모듈마다 버전이 다르면 그 모듈이 올리기 전 쓰던 버전을 함께 쓴다
+            ver = own.get(str(m.get("path") or "."), "")
+            ver = f", from {md_span(ver, 40)}" if ver else ""
+            parts.append(f"{md_span(m.get('path', '') or '.', 200)} ({kind}{', ' + md_text(pk, 20) if pk else ''}{ver})")
         more = f", +{len(mods) - UPGRADE_LIST_MAX} more" if len(mods) > UPGRADE_LIST_MAX else ""
         L.append(f"- Modules: {', '.join(parts)}{more}")
     if u.commit:
@@ -1316,7 +1385,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
                 continue
             L.append(f"- {md_span(code, 40)} {title} ({len(items)}): {sentence}")
             L += ["  - " + item_line(it, UPGRADE_REASONS_EN, UPGRADE_NAMES_EN, XMLNS_KINDS_EN,
-                                     with_code=code == "(other)", sub_indent="    ")
+                                     with_code=code == "(other)", sub_indent="    ", fw=str(u.framework or ""))
                   for it in items[:UPGRADE_GROUP_MAX]]
             if len(items) > UPGRADE_GROUP_MAX:
                 L.append(f"  - (+{len(items) - UPGRADE_GROUP_MAX} more)")

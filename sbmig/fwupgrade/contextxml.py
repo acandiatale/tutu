@@ -749,6 +749,9 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.$/-]{1,64}$")
 # 이름으로 보는 문자. 이름은 이 문자들이 이어진 단어 전체가 같을 때만 쓰인 것으로 본다
 _NAME_TOKEN = re.compile(r"[\w.$/-]+")
 _NAME_ONLY = re.compile(r"^[\w.$/-]+$")
+# SpEL 식과 그 안의 단어. 식 안에서는 점에서 단어를 나눈다
+_SPEL = re.compile(r"#\{[^}]*\}")
+_SPEL_WORD = re.compile(r"[\w$-]+")
 # 단어 문자가 아닌 문자가 든 이름은 하나씩 찾는다. 이보다 많으면 모두 쓰인 것으로 본다
 _MAX_ODD_NAMES = 32
 
@@ -820,7 +823,8 @@ def names_outside(doc: XmlDoc, spans, names) -> set[str]:
 
     Linear: the bytes outside the spans are joined, comments dropped, decoded once (entities expanded) and split
     into words of ``_NAME_TOKEN`` (letters, digits, ``_ . $ / -``): ``${shopDataSource.url}`` and
-    ``urlMapping.title`` do not name ``shopDataSource`` / ``urlMapping``. A name that holds another character is
+    ``urlMapping.title`` do not name ``shopDataSource`` / ``urlMapping``. Inside a SpEL expression ``#{…}`` the
+    dot is property access, so ``#{shopDataSource.url}`` names ``shopDataSource``. A name that holds another character is
     searched as a substring, at most ``_MAX_ODD_NAMES`` of them (above that all count as found)."""
     wanted = [n for n in names if n]
     if not wanted:
@@ -834,6 +838,9 @@ def names_outside(doc: XmlDoc, spans, names) -> set[str]:
     parts.append(data[pos:])
     text, _plain = _expand_entities(_strip_comments(b" ".join(parts)).decode(doc.encoding, "replace"))
     tokens = set(_NAME_TOKEN.findall(text))
+    # SpEL 식 안의 점은 속성을 읽는 것이다. #{ds.url}의 ds는 빈 이름이다
+    for expr in _SPEL.findall(text):
+        tokens.update(_SPEL_WORD.findall(expr))
     odd = [n for n in wanted if not _NAME_ONLY.match(n)]
     found: set[str] = set(odd) if len(odd) > _MAX_ODD_NAMES else {n for n in odd if n in text}
     found.update(n for n in wanted if n in tokens)
@@ -1157,6 +1164,17 @@ def _refers(el: XmlElement, names: set[str]) -> bool:
     return bool(ref) and ref in names
 
 
+def _named_in_other_files(other_files: list[ContextFile] | None, d: Decl, rules) -> bool:
+    """루트가 아닌 다른 XML 파일에 데이터소스의 이름이 나오면 True를 반환한다. 어느 꼴이든 나오기만 하면 된다.
+    읽지 못한 파일이 있으면 이름이 그 안에 있을 수 있으므로 True다."""
+    names = set(d.defines)
+    for cf in other_files or []:
+        doc, _problem = parse_xml(cf.data, rules) if cf.ok and cf.data else (None, "")
+        if doc is None or names_outside(doc, [], names):
+            return True
+    return False
+
+
 def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: Decl, bean_name: str,
                                rules) -> bool:
     """데이터소스 빈의 이름이 ``dataSource`` 속성 참조가 아닌 곳에 나오면 True를 반환한다.
@@ -1197,7 +1215,11 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
     return False
 
 
-def plan_context(files: list[ContextFile], rules, *, complete: bool = True) -> ContextPlan:
+_LOCAL = object()
+
+
+def plan_context(files: list[ContextFile], rules, *, complete: bool = True,
+                 other_files: list[ContextFile] | None = None, fix_scope=_LOCAL) -> ContextPlan:
     """루트 컨텍스트 파일들과 그 파일들이 가져오는 파일을 함께 보고 편집 계획을 만든다.
     ``complete``가 False면 보지 못한 파일이 있다는 뜻이다. 그때는 데이터소스를 옮기지 않는다.
     Boot가 대신 등록하는 빈, 표준 위치만 읽는 플레이스홀더 설정, 옮길 수 있는 데이터소스를 지운다.
@@ -1214,12 +1236,13 @@ def plan_context(files: list[ContextFile], rules, *, complete: bool = True) -> C
       other modules): the datasource does not move and the query beans stay, reason ``context-not-complete``; no
       ``UNREADABLE`` item is made for that (``unreadable-file`` means a file that really could not be read)."""
     with gc_paused():
-        return _plan_context(files, cached(rules), complete)
+        return _plan_context(files, cached(rules), complete, other_files, fix_scope)
 
 
-def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> ContextPlan:
+def _plan_context(files: list[ContextFile], rules, complete: bool = True,
+                  other_files: list[ContextFile] | None = None, fix_scope=_LOCAL) -> ContextPlan:
     from sbmig.fwupgrade import datasource as dsmod
-    from sbmig.fwupgrade.xmlfix import FixScope, fix_plan
+    from sbmig.fwupgrade.xmlfix import FixScope, fix_plan, local_scope
 
     plan = ContextPlan()
     states: list[_FileState] = []
@@ -1292,7 +1315,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
     movable = [x for x in cands if x[2].kind == "movable"]
     if len(cands) == 1 and len(movable) == 1:
         st, d, c = movable[0]
-        c.referenced_otherwise = _datasource_refs_elsewhere(states, st, d, bean_name, rules)
+        c.referenced_otherwise = (_datasource_refs_elsewhere(states, st, d, bean_name, rules)
+                                  or _named_in_other_files(other_files, d, rules))
     decision = dsmod.decide([c for _, _, c in cands], complete=complete, nonstandard_placeholder=blocking_placeholder,
                             unreadable=unreadable, taken=taken, rules=rules)
     plan.datasource = decision.state
@@ -1371,8 +1395,12 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
                 remove(st, d, [])
 
     pool_classes = set(rules.strs("datasource.classes"))
-    # 7절의 고침은 함께 받은 파일 전체에서 상속을 따라간다. 못 본 파일이 있으면 물려주는 빈은 그대로 둔다
-    scope = FixScope([st.doc for st in states if st.doc is not None], complete=complete and not unreadable)
+    # 7절의 고침 범위는 프로젝트 전체에서 받는다. 받지 않았으면 이 파일들만 보고 만든다
+    if fix_scope is _LOCAL:
+        local = local_scope([st.doc for st in states if st.doc is not None])
+        scope = FixScope(local.parents_named, complete and not unreadable)
+    else:
+        scope = fix_scope
     fixes = 0
     beans_kept = 0
     for st in states:
@@ -1404,7 +1432,7 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True) -> Con
             ids = safe_names(d.bean.id or _simple_after(d, new_class, st.doc.encoding) for d in kept_beans)
             what = ", ".join(ids[:20]) + (f", +{len(ids) - 20}" if len(ids) > 20 else "")
             if not_applied:
-                what += ITEM_SEPARATOR + item_what("xml-fix-not-applied", not_applied)
+                what = ITEM_SEPARATOR.join(x for x in (what, item_what("xml-fix-not-applied", not_applied)) if x)
             plan.items.append(Item("XML_BEANS_KEPT", path, what))
 
     plan.props = _dedupe(decision.props + settings)
@@ -1449,6 +1477,17 @@ def _dedupe(props: list[Prop]) -> list[Prop]:
 # ---- 파이프라인용 도우미 ----------------------------------------------------------------------
 
 SCHEMA_BASE = "http://www.springframework.org/schema/"
+
+
+def parent_refs(file: ContextFile) -> frozenset[str]:
+    """파일에서 ``parent``로 쓰인 이름과 ``<alias>``가 가리키는 빈 이름을 반환한다. 빈 안의 빈도 본다.
+    읽지 못한 파일이면 빈 집합이다. 그런 파일이 있으면 범위를 만드는 쪽이 ``complete``를 False로 한다.
+
+    An ``<alias name="x" alias="y"/>`` adds ``x``: a bean that has an alias counts as possibly inherited from
+    (``parent="y"`` would name it), so it is never renamed with property renames."""
+    from sbmig.fwupgrade.xmlfix import parent_refs_of
+    doc = _context_doc(file)
+    return frozenset(parent_refs_of(doc)) if doc is not None else frozenset()
 
 
 def bean_classes(file: ContextFile) -> frozenset[str]:

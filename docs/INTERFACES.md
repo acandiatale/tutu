@@ -8956,6 +8956,15 @@ is exact and small (the bare `mvc:` removal, interceptors scoped to the dispatch
 it can make things worse (a handler mapping gets its `order` only when every key lies inside the dispatcher's
 own addresses; otherwise `order-not-set`).
 
+**Do less.** Two rules were narrowed after they kept breaking applications that start without them
+(`docs/FW-UPGRADE.md` sections 3 and 7): a section-7 class rename whose new class lacks properties (the pool
+class, the JSON views) is made only for a stand-alone bean, judged once for the whole tree
+(`xmlfix.FixScope(parents_named, complete)`, built by `pipeline._survey_xml` and handed to `plan_context`,
+`read_dispatcher`, `plan_web` / `carried_notes` and the other-module pass); and a Boot-style module's
+`application.properties` is never edited: a module raised across `upgrade.min_version` is named
+(`shape-may-open`). Versions are per module (`Module.family_version`; the rows of `UpgradeInfo.modules` carry
+`from_version`), and the project's "from" is the lowest.
+
 **Files and resets.** A file the upgrade creates is in the upgrade commit even under a path the project's ignore
 rules hide; a file that existed is never force-added; and the step stops before writing when it would have to
 change an existing file those rules hide (such a file is in no commit, so no later roll-back could restore it).

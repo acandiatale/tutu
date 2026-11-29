@@ -711,21 +711,59 @@ DBCP_FAMILY = (b'    <bean id="basePool" abstract="true" class="org.apache.commo
 PHEAD = HEAD                                            # it declares the p: namespace already
 
 
-def test_property_renames_follow_the_parent_chain():
-    # an abstract dbcp parent renamed to dbcp2 while its child kept maxActive would not start
-    plan = plan_of((CTX, PHEAD + DBCP_FAMILY + DAO.replace(b"mainDataSource", b"shopDataSource") + TAIL))
+def test_an_inherited_pool_family_is_not_touched_and_is_named():
+    # with the class renamed on the parent only, the child's maxActive would stop the start; untouched, it starts
+    data = PHEAD + DBCP_FAMILY + DAO.replace(b"mainDataSource", b"shopDataSource") + TAIL
+    plan = plan_of((CTX, data))
     out = plan.files[CTX]
-    assert b'class="org.apache.commons.dbcp2.BasicDataSource"' in out
-    assert b'p:maxWaitMillis="5000"' in out and b'name="maxTotal" value="7"' in out and b"maxActive" not in out
-    assert not [i for i in plan.items if "xml-fix-not-applied" in i.what]
+    assert b"commons.dbcp.BasicDataSource" in out and b"dbcp2" not in out
+    assert b'p:maxWait="5000"' in out and b'name="maxActive" value="7"' in out
+    assert next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT").endswith(
+        "; xml-fix-not-applied: basePool, shopDataSource")
+    assert plan.pool_renamed is False
 
 
-def test_a_child_in_another_file_of_the_set_is_followed():
+def test_a_child_in_another_file_keeps_the_parent_back():
+    # the tree-wide scope says basePool is named as parent: neither file is changed
+    from sbmig.fwupgrade.contextxml import parent_refs
+    from sbmig.fwupgrade.xmlfix import FixScope
     parent = PHEAD + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[0] + TAIL
     child = PHEAD + b"    <bean id=\"shopDataSource\"" + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[1] + TAIL
-    plan = plan_of(("src/main/resources/a.xml", parent), ("src/main/resources/b.xml", child))
-    assert b'name="maxTotal"' in plan.files["src/main/resources/b.xml"]
-    assert b"dbcp2" in plan.files["src/main/resources/a.xml"]
+    a, b = read_context(parent, "src/main/resources/a.xml", RULES), read_context(child, "src/main/resources/b.xml", RULES)
+    scope = FixScope(parent_refs(a) | parent_refs(b), True)
+    plan = plan_context([a, b], RULES, fix_scope=scope)
+    assert plan.files[a.path] == parent and plan.files[b.path] == child
+    # the same parent seen alone, with the tree's set, is held back too
+    alone = plan_context([a], RULES, fix_scope=scope)
+    assert alone.files[a.path] == parent
+
+
+def test_a_plain_stand_alone_pool_is_still_renamed_with_its_properties():
+    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"')
+    plan = plan_of((CTX, ctx(PLACEHOLDER, CORE, kept, DAO)))
+    assert b"dbcp2" in plan.files[CTX] and b'name="maxTotal"' in plan.files[CTX] and plan.pool_renamed
+
+
+@pytest.mark.parametrize("scope", [None, "incomplete", "named", "alias"])
+def test_a_stand_alone_pool_is_held_back_when_the_tree_says_so(scope):
+    from sbmig.fwupgrade.contextxml import parent_refs
+    from sbmig.fwupgrade.xmlfix import FixScope
+    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"')
+    data = ctx(PLACEHOLDER, CORE, kept, DAO)
+    fs = {None: None, "incomplete": FixScope(frozenset(), False), "named": FixScope(frozenset({"mainDataSource"}), True),
+          "alias": FixScope(parent_refs(read_context(ctx(b'    <alias name="mainDataSource" alias="db"/>\n'), CTX, RULES)),
+                            True)}[scope]
+    plan = plan_context([read_context(data, CTX, RULES)], RULES, fix_scope=fs)
+    assert b"commons.dbcp.BasicDataSource" in plan.files[CTX] and b"maxActive" in plan.files[CTX]
+    assert "xml-fix-not-applied: mainDataSource" in next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
+
+
+def test_parent_refs_counts_parents_of_inner_beans_and_alias_targets():
+    from sbmig.fwupgrade.contextxml import parent_refs
+    xml = ctx(b'    <bean id="a" class="x.A"><property name="p"><bean parent="inner"/></property></bean>\n'
+              b'    <bean id="b" parent="top"/>\n    <alias name="real" alias="other"/>\n')
+    assert parent_refs(read_context(xml, CTX, RULES)) == frozenset({"inner", "top", "real"})
+    assert parent_refs(read_context(b"<beans>", CTX, RULES)) == frozenset()
 
 
 def test_an_incomplete_context_keeps_an_inherited_pool_class_and_names_the_family():

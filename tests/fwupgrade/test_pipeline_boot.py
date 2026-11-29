@@ -28,9 +28,11 @@ from sbmig.fwupgrade.rules import load_rules
 from sbmig.loop.upgrade import apply_edits, build_facts
 from tests.fwupgrade.standin import LOCAL_REPO, build, ensure_installed, start
 from tests.fwupgrade.test_pipeline import (
+    BEANS,
     CORE,
     CORE_BEANS,
     DAO_BEANS,
+    DECL,
     FW,
     JSON,
     MVC,
@@ -285,7 +287,7 @@ def test_a_boot_style_module_on_the_boot_line_keeps_answering_its_mvc_pages(tool
     pf = dataclasses.replace(facts.pom, target_version="2.0.1", published=lambda g, a: True)
     res = upgrade_project(root, rules, UpgradeOptions(framework="Example", core_match=core_match, facts=pf))
     assert res.errors == [] and check_result(root, res) == []
-    assert not any((i.what or "").startswith("shape-switched-off") for i in res.items)
+    assert not any((i.what or "").startswith("shape-may-open") for i in res.items)
     apply_edits(root, res.edits, tmp_path / "aside", tmp_path / "apply.json").finish()
     props_text = (root / "src/main/resources/application.properties").read_text()
     assert "example.web.mvc.enabled=false" not in props_text and "example.web.json.enabled=false" not in props_text
@@ -296,6 +298,115 @@ def test_a_boot_style_module_on_the_boot_line_keeps_answering_its_mvc_pages(tool
     # the framework's handler mapping still maps the module's *.mvc addresses to its controller
     mvc = {p: h for p, h in out.mappings.get("exampleHandlerMapping", {}).items() if p.endswith("*.mvc")}
     assert mvc and set(mvc.values()) == {"exampleSimpleController"}, out.mappings
+
+
+DBCP1 = ('        <dependency>\n            <groupId>commons-dbcp</groupId>\n            <artifactId>commons-dbcp</artifactId>\n'
+         '            <version>1.4</version>\n        </dependency>\n')
+OLD_POOL = "org.apache.commons.dbcp.BasicDataSource"
+HELLO_JAVA = """package com.example.shop.web;
+import jakarta.servlet.http.*;
+import org.springframework.web.servlet.ModelAndView;
+public class HelloController implements org.springframework.web.servlet.mvc.Controller {
+    public ModelAndView handleRequest(HttpServletRequest q, HttpServletResponse r) throws Exception {
+        r.setContentType("text/plain"); r.getWriter().write("hello"); return null;
+    }
+}
+"""
+REP = (DECL + BEANS
+       + '  <bean id="urlMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+       + '    <property name="mappings"><props><prop key="/hello.do">helloController</prop></props></property>\n'
+       + "  </bean>\n  <bean id=\"helloController\" class=\"com.example.shop.web.HelloController\"/>\n</beans>\n")
+SHOP_DAO = f'  <bean id="shopDao" class="{FW}.dao.ExampleJdbcDao"><property name="dataSource" ref="shopDataSource"/></bean>\n'
+
+
+def _with_dbcp1(pom_text: str) -> str:
+    return pom_text.replace("    </dependencies>", DBCP1 + "    </dependencies>", 1)
+
+
+def test_a_pool_family_across_two_modules_is_left_alone_and_starts(tools, tmp_path):
+    """A jar module holds the abstract pool parent, the war's context imports it and defines the child: one
+    section-7 scope for the whole tree, so nothing of the family is renamed, the child is named, and the
+    application starts (docs/FW-UPGRADE.md section 7)."""
+    root = tmp_path / "xmod"
+    write(root, "pom.xml", '<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0'
+          "</modelVersion><groupId>com.example.shop</groupId><artifactId>shop-parent</artifactId><version>1.0.0"
+          "</version><packaging>pom</packaging><modules><module>common</module><module>web</module></modules>"
+          "</project>\n")
+    write(root, "common/pom.xml", '<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0">'
+          "<modelVersion>4.0.0</modelVersion><parent><groupId>com.example.shop</groupId><artifactId>shop-parent"
+          "</artifactId><version>1.0.0</version></parent><artifactId>shop-common</artifactId><packaging>jar"
+          f"</packaging><dependencies><dependency><groupId>{FW}</groupId><artifactId>{CORE}</artifactId>"
+          "<version>1.0.0</version></dependency><dependency><groupId>commons-dbcp</groupId><artifactId>commons-dbcp"
+          "</artifactId><version>1.4</version></dependency></dependencies></project>\n")
+    write(root, "common/src/main/resources/common-ds.xml", DECL + BEANS
+          + f'  <bean id="basePool" abstract="true" class="{OLD_POOL}" destroy-method="close">\n'
+          + '    <property name="driverClassName" value="${db.driver}"/>\n'
+          + '    <property name="url" value="${db.url}"/>\n    <property name="maxActive" value="5"/>\n  </bean>\n'
+          + "</beans>\n")
+    wpom = classic_pom().replace("<modelVersion>4.0.0</modelVersion>",
+                                 "<modelVersion>4.0.0</modelVersion>\n    <parent><groupId>com.example.shop</groupId>"
+                                 "<artifactId>shop-parent</artifactId><version>1.0.0</version></parent>", 1)
+    wpom = wpom.replace("<groupId>com.example.shop</groupId>\n    <artifactId>classic-shop</artifactId>\n"
+                        "    <version>1.0.0</version>", "<artifactId>shop-web</artifactId>", 1)
+    wpom = wpom.replace("    </dependencies>", "        <dependency><groupId>com.example.shop</groupId>"
+                        "<artifactId>shop-common</artifactId><version>1.0.0</version></dependency>\n"
+                        "    </dependencies>", 1)
+    write(root, "web/pom.xml", wpom)
+    write(root, "web/src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc")))
+    write(root, "web/src/main/webapp/WEB-INF/action-servlet.xml", MVC)
+    write(root, "web/src/main/resources/applicationContext.xml", DECL + BEANS
+          + '  <import resource="classpath:common-ds.xml"/>\n' + CORE_BEANS
+          + '  <bean id="shopDataSource" parent="basePool">\n    <property name="maxActive" value="9"/>\n  </bean>\n'
+          + SHOP_DAO + "</beans>\n")
+    res = upgrade(root, tmp_path)
+    assert OLD_POOL in (root / "common/src/main/resources/common-ds.xml").read_text()
+    ctx = (root / "web/src/main/resources/applicationContext.xml").read_text()
+    assert 'name="maxActive" value="9"' in ctx
+    assert any("xml-fix-not-applied" in (i.what or "") for i in res.items), res.items
+    out = start(build(root, module="web", tools=tools), H2)
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    assert out.cls("shopDataSource") == OLD_POOL
+
+
+def test_a_carried_stand_alone_pool_is_renamed_and_its_library_added(tools, tmp_path):
+    """The only pool bean is in a carried dispatcher file: it is renamed, the pom gets commons-dbcp2, the
+    application starts and the carried address answers (docs/FW-UPGRADE.md section 7, P7)."""
+    root = tmp_path / "ds7"
+    write(root, "pom.xml", _with_dbcp1(classic_pom()))
+    write(root, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc") + servlet("rep", "*.do")))
+    write(root, "src/main/webapp/WEB-INF/action-servlet.xml", MVC)
+    write(root, "src/main/webapp/WEB-INF/rep-servlet.xml", REP.replace("</beans>",
+          f'  <bean id="reportDs" class="{OLD_POOL}" destroy-method="close">\n'
+          '    <property name="driverClassName" value="org.h2.Driver"/>\n'
+          '    <property name="url" value="jdbc:h2:mem:rep"/>\n  </bean>\n</beans>'))
+    write(root, "src/main/java/com/example/shop/web/HelloController.java", HELLO_JAVA)
+    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + CORE_BEANS + "</beans>\n")
+    upgrade(root, tmp_path)
+    assert "org.apache.commons.dbcp2.BasicDataSource" in (root / "src/main/resources/rep-servlet.xml").read_text()
+    assert "<artifactId>commons-dbcp2</artifactId>" in (root / "pom.xml").read_text()
+    out = start(build(root, tools=tools), {}, requests=["/hello.do"])
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    assert out.http["/hello.do"]["status"] == 200, out.http
+
+
+def test_a_datasource_named_by_spel_in_a_carried_file_stays_and_starts(tools, tmp_path):
+    """`#{shopDataSource.url}` in a carried dispatcher file keeps the datasource in the XML (a Hikari pool has no
+    `url`), and the application starts (docs/FW-UPGRADE.md section 6.3)."""
+    root = tmp_path / "ds6"
+    write(root, "pom.xml", _with_dbcp1(classic_pom()))
+    write(root, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc") + servlet("rep", "*.do")))
+    write(root, "src/main/webapp/WEB-INF/action-servlet.xml", MVC)
+    write(root, "src/main/webapp/WEB-INF/rep-servlet.xml", REP.replace("</beans>",
+          '  <bean id="dbInfo" class="java.lang.StringBuilder"><constructor-arg value="#{shopDataSource.url}"/>'
+          "</bean>\n</beans>"))
+    write(root, "src/main/java/com/example/shop/web/HelloController.java", HELLO_JAVA)
+    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + CORE_BEANS
+          + datasource(extra='    <property name="maxActive" value="5"/>\n') + SHOP_DAO + "</beans>\n")
+    upgrade(root, tmp_path)
+    assert 'id="shopDataSource"' in (root / "src/main/resources/applicationContext.xml").read_text()
+    out = start(build(root, tools=tools), H2, requests=["/hello.do"])
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    assert out.http["/hello.do"]["status"] == 200, out.http
 
 
 def test_the_literal_password_is_in_no_file_the_upgrade_wrote(tools, tmp_path):

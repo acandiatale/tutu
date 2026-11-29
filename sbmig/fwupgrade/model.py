@@ -178,6 +178,7 @@ class DispatcherFile:
     whole_ids: list[str] = field(default_factory=list)
     problem: str = ""
     problem_ids: list[str] = field(default_factory=list)   # 모양을 알아보지 못하게 한 빈의 id(안전한 이름만)
+    pool_renamed: bool = False             # 옮기는 내용에 새 풀 클래스를 썼다. 그 모듈 pom에 풀 의존성을 넣는다
 
 
 @dataclass
@@ -257,6 +258,9 @@ class Module:
     uses_jstl: bool = False
     family: list[FamilyDep] = field(default_factory=list)
     packages: set[str] = field(default_factory=set)
+    # 업그레이드 전 이 모듈 자신의 프레임워크 버전(자기 pom의 계열 의존성 가운데 가장 낮은 것).
+    # 모듈이 계열을 직접 선언하지 않으면 빈 문자열, 읽지 못했으면 modules.UNKNOWN_VERSION이다
+    family_version: str = ""
 
 
 @dataclass
@@ -265,7 +269,8 @@ class Summary:
 
     `framework` = some pom declares the core artifact or a family member; `upgradable` = there is something to
     upgrade (section 3). `reason` is one English sentence. `group_id` / `core` are the framework's group id and
-    core artifact id as found in the project; `current_version` the highest resolved family version found."""
+    core artifact id as found in the project; `current_version` the LOWEST resolved family version found (the
+    version the upgrade raises from: a tree with one module below the target is upgradable)."""
     framework: bool = False
     upgradable: bool = False
     reason: str = ""

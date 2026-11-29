@@ -291,6 +291,8 @@ def test_u3_the_datasource_with_a_literal_password_stays_and_is_fixed(reactor):
             .replace('name="maxActive"', 'name="maxTotal"').replace('name="maxWait"', 'name="maxWaitMillis"')
             .replace('<ref local="stockDataSource"/>', '<ref bean="stockDataSource"/>'))
     assert dao == want                                                            # sections 6.3 and 7, nothing else
+    # the pool bean stands alone (no parent, not abstract, nobody's parent): the class rename applies
+    assert not any("xml-fix-not-applied" in i.what for i in res.items)
     # every condition that keeps the pool is named: the kept project configurer, the literal password and the
     # context pattern that reaches the jar module (the context cannot be seen completely from this module)
     assert what(res, "DATASOURCE_KEPT") == [("placeholder-configurer-kept: stockDataSource; "

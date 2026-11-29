@@ -70,7 +70,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 1. classic 의 덮어쓰기를 지킨다: XML 을 불러오는 애플리케이션은 `spring.main.allow-bean-definition-overriding=true`(`boot.xml_import_props`).
 2. `classpath:` 패턴 위치는 쓰인 그대로 불러오고 좁히지 않는다. 볼 수 없는 파일이 있으면 데이터소스를 옮기지 않는다.
 3. 읽지 못한 것은 버리지 않는다: 읽지 못한 루트 컨텍스트는 그대로 불러오고, 읽지 못한 dispatcher 파일은 업그레이드를 멈춘다.
-4. 어느 모듈에서도 새 주소를 열지 않는다. 모양은 그 모듈이 예전에 받지 않았던 곳에서만 끈다: 전환한 classic 웹 모듈은 없는 모양을 끄고, Spring Boot 방식인데 업그레이드 전 버전이 `upgrade.min_version` 보다 낮은 모듈은 `application.properties` 가 이미 설정하지 않은 모양을 끄고 `shape-switched-off` 항목을 남긴다. 이미 Boot 줄인 모듈은 끄지 않는다. 그래서 `application.properties` 에 `{fw}.web.mvc.enabled=false` 같은 줄이 있다(새 버전은 모양을 기본으로 켠다).
+4. 어느 모듈에서도 새 주소를 열지 않는다. 전환한 classic 웹 모듈은 `web.xml` 이 말하는 대로 없는 모양을 끈다(`application.properties` 의 `{fw}.web.mvc.enabled=false` 같은 줄: 새 버전은 모양을 기본으로 켠다). Spring Boot 방식 모듈은 고치지 않는다: 그 모듈의 버전이 Spring Boot 를 지원하는 첫 버전을 넘어 올라가면 `shape-may-open` 항목이 모양마다 끄는 키를 알려 준다.
 5. 단계는 레시피가 필요하다: 레시피가 돌지 않았으면 단계를 건너뛴다.
 6. 순간마다 맞는 문장: 보고서는 도달한 순간보다 뒤를 말하지 않는다(4절).
 7. 이름의 비밀 검사는 넓게: 비밀로 보이는 매개변수는 설정 키로 읽고(`secret-from-property`), 업로드에 없는 파일은 커밋하지 않는다.
@@ -85,7 +85,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 - 사내 프레임워크 절의 「한 일」 은 실제로 한 것만 쓴다. 아무것도 못 했으면 「아직 없습니다」.
 - 분석 때 쓴 예정 문장(`framework_followup`)은 보고서를 만들 때 지난 문장으로 바뀐다(`sbmig/analyze/framework.py` 의 `settle_upgrade_line`).
 - 골랐지만 올리지 않은 실행은 굵은 문장이 이유를 말한다(이유 줄, dry run, 단계 전에 끝남: `markdown.upgrade_end`).
-- 빌드 전에 끝난 실행은 빌드 결과를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다.
+- 빌드 전에 끝난 실행은 빌드 결과를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다. 전 버전은 트리에서 가장 낮은 버전이고, 모듈마다 다르면 모듈 표에 모듈별 버전(`modules[].from_version`)을 함께 쓴다.
 - 변환이 끝난 실행은 빌드가 실패해도 완료로 표시한다(`conversion_complete`, [13](13-framework-projects.md)).
 - 적용한 업그레이드를 말하는 모든 글(첫 문단, 굵은 문장, 인수인계 줄 `upgrade_outcome_line(..., kind=, raised=, whole=)`, 플래그 설명)은 `markdown.upgrade_kind`(없앤 파일에 `web.xml` 이 있으면 `application`, 아니면 `versions`), 버전이 움직였는지, 모든 모듈을 바꿨는지(`whole_project_made`, 일부면 웹 모듈 이름)를 따른다. 화면의 `upgrade.kind` 와 `converted` 도 같다. 「한 일」 의 변환은 성공한 OpenRewrite 결과가 있을 때만 쓴다(`conversion_ran`). 수정 루프 설정 이름은 `analyze.framework.fix_loop_key`(건너뛴 실행은 `framework.fix_loop`).
 - 외부 설정 표에서 업그레이드가 고친 파일의 위치는 줄 번호 없이 「업그레이드 전 위치」 이고, 그 위치가 든 모듈의 `application.properties` 가 키를 읽으면 그렇다고 쓴다(`handover.mark_upgraded_refs`).
@@ -160,7 +160,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | `BOM_PIN_KEPT` | 그대로 둔 Spring Boot BOM 버전 | 프로젝트가 대상보다 높은 Boot BOM 을 가져온다. 부모는 대상 버전이니 의도한 것인지 본다 |
 | `DATASOURCE_KEPT` | XML에 그대로 둔 DB 연결 | 항목의 이유를 보고 연결을 확인한다 |
 | `DATASOURCE_OPTIONS` | 확인할 DB 연결 옵션 | 옮기지 않았거나 기본값이 된 옵션을 `spring.datasource.hikari` 설정으로 넣는다 |
-| `XML_BEANS_KEPT` | XML 설정 파일에 남겨 둔 Bean | 불러오는 XML 의 빈이 예전처럼 동작하는지 본다. `xml-fix-not-applied` 는 판단할 수 없는 Bean 을 상속해 XML 고침(연결 풀 클래스 등)을 하지 않은 Bean 이다 |
+| `XML_BEANS_KEPT` | XML 설정 파일에 남겨 둔 Bean | 불러오는 XML 의 빈이 예전처럼 동작하는지 본다. `xml-fix-not-applied` 는 상속에 쓰이거나 새 클래스에 없는 속성이 있어 예전 클래스를 그대로 둔 Bean 이다 |
 | `CORE_BEAN_KEPT` | XML에 남긴 프레임워크 기본 Bean | 남긴 설정이 필요한지 본다. 이 빈에는 `{fw}.*` 키가 듣지 않는다 |
 | `PLACEHOLDER_KEPT` | 남겨 둔 설정값 치환 Bean | 읽는 파일이 실행 환경에 있는지 본다. `local-override-set` 은 클래스를 바꾸며 `localOverride=true` 로 파일 값이 이기게 한 것이다 |
 | `DISPATCHER_CARRIED` | 옮겨서 불러오는 dispatcher 설정 | 시작해서 그 dispatcher 의 주소를 열어 본다. 항목마다 사유의 할 일을 한다 |
@@ -173,7 +173,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | `XMLNS` | 네임스페이스를 넣지 않은 프레임워크 파일 | `upgrade.xmlns_base` 를 설정하거나 파일에 직접 넣는다 |
 | `UNREADABLE` | 읽지 못한 파일 | 손대지 않은 파일에 업그레이드할 설정이 있는지 본다 |
 
-`WEB_FOLLOWUP` 의 필터와 시작 페이지 사유: `filter-scope-wider`(서블릿 이름으로 `/` 에 걸린 필터가 이제 합친 dispatcher 의 모든 주소에서 돈다), `filter-dispatcher-types`(종류가 다른 매핑을 모든 종류로 합쳐 등록), `welcome-file-not-served`(Spring Boot 가 열지 않는 시작 페이지 파일, 다 적지 못하면 `welcome-files-not-listed`), `root-scan-controllers`(루트 컨텍스트의 스캔이 찾는 컨트롤러를 이제 Spring Boot 가 받는다, 소스가 많아 확인하지 못하면 `root-scan-unchecked`), `filter-order-differs`(두 가지 매핑이 있는 필터의 순서가 서블릿 이름 요청에서 달라짐), `filter-without-mapping`(매핑 없는 필터는 등록하지 않음, init 도 돌지 않는다), `shape-switched-off`(위 규칙 4).
+`WEB_FOLLOWUP` 의 필터와 시작 페이지 사유: `filter-scope-wider`(서블릿 이름으로 `/` 에 걸린 필터가 이제 합친 dispatcher 의 모든 주소에서 돈다), `filter-dispatcher-types`(종류가 다른 매핑을 모든 종류로 합쳐 등록), `welcome-file-not-served`(Spring Boot 가 열지 않는 시작 페이지 파일, 다 적지 못하면 `welcome-files-not-listed`), `root-scan-controllers`(루트 컨텍스트의 스캔이 찾는 컨트롤러를 이제 Spring Boot 가 받는다, 소스가 많아 확인하지 못하면 `root-scan-unchecked`), `filter-order-differs`(두 가지 매핑이 있는 필터의 순서가 서블릿 이름 요청에서 달라짐), `filter-without-mapping`(매핑 없는 필터는 등록하지 않음, init 도 돌지 않는다), `shape-may-open`(위 규칙 4).
 
 ## 9. 멈추는 경우와 할 일
 

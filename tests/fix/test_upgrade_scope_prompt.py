@@ -1064,3 +1064,44 @@ def test_a_protected_file_emptied_by_a_fix_attempt_is_rolled_back_and_retired(cf
     a = pr.attempts[0]
     assert a.outcome == "apply_failed" and _versions(store)[a.script_version].status == "retired"
     assert "<bean id=\"web1\"" in ws.read(target)
+
+
+# ---------------------------------------------------------------- beans without an id are counted, not named
+def _idless_files(body: str) -> dict[str, str]:
+    files = _reactor_files()
+    files["core/" + R5 + "core-context.xml"] = B5.format(body=body)
+    return files
+
+
+IDLESS = ('  <bean id="dao" class="java.lang.Object"/>\n'
+          '  <bean class="com.example.legacy.javax.Helper"/>\n  <bean class="com.example.legacy.javax.Other"/>\n')
+
+
+@pytest.mark.parametrize("after, words", [
+    (IDLESS.replace("legacy.javax.Helper", "legacy.jakarta.Helper"), ""),
+    ('  <bean id="dao" class="java.lang.Object"/>\n  <bean class="com.example.legacy.javax.Helper"/>\n',
+     "removed 1 bean definition(s) from the imported XML file"),
+    (IDLESS.replace('<bean class="com.example.legacy.javax.Other"/>', '<bean id="x" class="java.lang.Object"/>'),
+     "removed 1 bean definition(s) without an id from the imported XML file"),
+    (IDLESS.replace('id="dao"', 'id="dummy"'), "removed or replaced the bean definition(s) dao in the imported XML file"),
+], ids=["class-renamed-in-an-id-less-bean", "one-id-less-bean-removed", "id-less-bean-swapped-for-a-named-one",
+        "named-bean-swapped-for-a-dummy"])
+def test_named_beans_by_name_and_id_less_beans_by_number(cfg, tmp_path, after, words):
+    path = "core/" + R5 + "core-context.xml"
+    ws, loop = _guard5(cfg, tmp_path, _idless_files(IDLESS))
+    why = _why(loop, ws, lambda w: w.write(path, B5.format(body=after)))
+    assert (words in why) if words else why == "", why
+
+
+def test_an_unreadable_listed_file_is_only_protected_against_deletion(cfg, tmp_path, monkeypatch):
+    from sbmig.loop import fixloop
+    big = "web/" + R5 + "big-context.xml"
+    files = _reactor_files()
+    files[big] = B5.format(body="".join(f'  <bean id="b{i}" class="java.lang.Object"/>\n' for i in range(200)))
+    monkeypatch.setattr(fixloop, "max_xml_bytes", lambda rules: 2000)          # too large to read
+    ws, loop = _guard5(cfg, tmp_path, files)
+    # an unrelated attempt, and one that edits the unreadable file, are not rolled back for it
+    assert _why(loop, ws, lambda w: w.write("web/src/main/java/com/x/Other.java", "class Other {}\n")) == ""
+    assert _why(loop, ws, lambda w: w.write(big, w.read(big).replace('id="b1"', 'id="b1" lazy-init="true"'))) == ""
+    # deleting it is caught
+    assert f"deleted or moved the imported XML file {big}" in _why(loop, ws, lambda w: w.delete(big))
