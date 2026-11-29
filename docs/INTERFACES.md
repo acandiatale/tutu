@@ -8965,7 +8965,7 @@ versions for libraries the Boot BOM does not manage in `PomFacts.runtime_version
 exist on the target line are renamed (a Jackson 1 view without properties, with an item; the scheduler beans).
 Spring's classes are matched by full name where a same-named project class would otherwise be edited. A core
 bean is removed and the datasource moved only with the whole tree in view (`contextxml.TreeFacts(parents_named,
-overrides, complete)`, built once by the pipeline's survey of every module folder, and `other_files` = every
+overrides, complete, own_classes)`, built once by the pipeline's survey of every module folder, and `other_files` = every
 other Spring XML file of the tree), and the datasource only when every bean that takes it through a property is
 a Spring class of `datasource.plain_users` or a framework class. A Boot-style module's `application.properties`
 is never edited: a module raised across `upgrade.min_version` is named (`shape-may-open`). **Addresses**: every
@@ -8973,8 +8973,13 @@ web module that is made a Spring Boot application gets the standing item `single
 `/` serves what several dispatchers on their own patterns did not), with `root-files-open`,
 `annotated-controllers` and `addresses-may-open` where more is known. Versions are per module
 (`Module.family_version`, resolved where Maven resolves them; the rows of `UpgradeInfo.modules` carry
-`from_version`, `boot_style`, `changed`), the project's "from" is the lowest, Boot style is one of
-`files.boot_annotations`, and the framework family never includes an artifact the tree builds itself.
+`from_version`, `boot_style`, `changed`: "true" when an edit changes bytes inside the module or its framework
+version is raised by the run), the project's "from" is the lowest, Boot style is one of `files.boot_annotations`.
+What the tree builds itself is the project's: the framework family never includes an artifact a pom of the tree
+builds, and a class for which the tree holds a source or class file is never a framework class
+(`TreeFacts.own_classes`: bean classes of Spring XML and the classes `web.xml` names; filled by the survey, read
+by the datasource move, the core-bean and placeholder removals, the dispatcher shapes and the web plan's
+framework filters and servlets, `plan_web(..., own_classes=)`).
 
 **Files and resets.** A file the upgrade creates is in the upgrade commit even under a path the project's ignore
 rules hide; a file that existed is never force-added; and the step stops before writing when it would have to

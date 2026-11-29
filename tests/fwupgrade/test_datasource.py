@@ -447,3 +447,16 @@ def test_a_property_override_in_the_files_themselves_keeps_the_datasource():
             b'    <context:property-override location="classpath:o.properties"/>\n' + ds(*BASE) + DAO + TAIL)
     plan = plan_context([read_context(over, CTX, RULES)], RULES)
     assert plan.datasource == "kept" and kept_reasons(plan)[0].startswith("property-override: ds")
+
+
+def test_an_own_class_named_like_a_framework_class_keeps_the_pool():
+    from sbmig.fwupgrade.contextxml import TreeFacts
+    monitor = (b'    <bean id="poolMonitor" class="com.example.shop.db.ExamplePoolMonitor">'
+               b'<property name="dataSource" ref="ds"/></bean>\n')
+    data = HEAD + ds(*BASE) + DAO + monitor + TAIL
+    own = TreeFacts(own_classes=frozenset({"com.example.shop.db.ExamplePoolMonitor"}))
+    plan = plan_context([read_context(data, CTX, RULES)], RULES, tree=own)
+    assert plan.datasource == "kept" and kept_reasons(plan) == ["referenced-otherwise: ds"]
+    assert plan.files[CTX] == data
+    # the same name not built by the tree (a framework class of the stand-in) still lets the pool move
+    assert plan_context([read_context(data, CTX, RULES)], RULES, tree=TreeFacts()).datasource == "moved"

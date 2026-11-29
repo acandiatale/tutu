@@ -264,6 +264,11 @@ def test_reactor_modules_and_the_u7_jar_module(reactor):
     root, res, asis, summary = reactor
     assert {m.dir: bool(m.web_xml) for m in summary.modules} == {".": False, "stock-core": False, WEB: True}
     assert what(res, "NOT_WEB") == ["stock-core"]
+    # the jar module's framework version rises through the root's example-fw.version: it is changed, though its own
+    # pom is not edited
+    rows = {m["path"]: m for m in res.modules}
+    assert {p: rows[p]["changed"] for p in rows} == {".": "true", "stock-core": "true", WEB: "true"}
+    assert rows["stock-core"]["from_version"] == "1.0.0" and rows[WEB]["from_version"] == "1.0.0"
     assert (root / "stock-core/pom.xml").read_bytes() == asis["stock-core/pom.xml"]      # managed in the root
     pom = etree.parse(str(root / "pom.xml")).getroot()
     assert pom.findtext("m:parent/m:artifactId", namespaces=POM_NS) == "spring-boot-starter-parent"

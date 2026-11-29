@@ -129,7 +129,7 @@ def test_guide_section_sits_under_the_head_table_before_the_framework_block():
 def test_guide_section_holds_versions_modules_counts_and_files():
     s = section(render_markdown(report(), "ko"), KO_TITLE)
     for x in ("- 프레임워크 버전: `1.0.0` → `2.0.0`", "- Spring Boot 버전: `4.1.0`",
-              "| `.` | Spring Boot 애플리케이션으로 바꿈 | `war` |", "| `batch` | 버전과 XML 설정만 고침 | `jar` |",
+              "| `.` | Spring Boot 애플리케이션으로 바꿈 | `war` |", "| `batch` | 버전과 XML 설정에서 필요한 부분만 고침 | `jar` |",
               "| 바꾼 pom | 2 |", "| 올린 프레임워크 버전 | 3 |", "| `application.properties`에 쓴 설정 | 9 |",
               "### 애플리케이션 클래스가 불러오는 XML 설정 파일",
               "- `src/main/resources/admin-servlet.xml`", "### 없앤 파일", "- `src/main/webapp/WEB-INF/web.xml`",
@@ -1112,8 +1112,8 @@ def test_a_reactor_on_different_versions_is_not_kept_and_shows_each_modules_vers
     assert markdown.versions_differ(u) and not markdown.version_kept(u)
     ko = "\n".join(framework_upgrade_lines(report(up=u)))
     assert "| 모듈 | 처리 | 패키징 | 올리기 전 버전 |" in ko
-    assert "| `shop-core` | 버전과 XML 설정만 고침 | `jar` | `1.0.0` |" in ko
-    assert "| `shop-api` | 버전과 XML 설정만 고침 | `jar` | - |" in ko
+    assert "| `shop-core` | 버전과 XML 설정에서 필요한 부분만 고침 | `jar` | `1.0.0` |" in ko
+    assert "| `shop-api` | 버전과 XML 설정에서 필요한 부분만 고침 | `jar` | - |" in ko
     assert "`1.0.0` → `2.0.0`(모듈마다 올리기 전 버전이 달라 가장 낮은 버전을 적었습니다" in ko
     assert "바뀌지 않았습니다" not in ko
     en = "\n".join(en_lines(report(up=u)))
@@ -1168,3 +1168,21 @@ def test_module_rows_say_what_happened_to_each_module():
     en = "\n".join(en_lines(report(up=u)))
     assert "`bootold` (Spring Boot style module (framework version raised), war)" in en
     assert "`untouched` (not changed, jar)" in en and "not web" not in en.split("- Modules:")[1].split("\n")[0]
+
+
+def test_the_not_web_sentence_is_true_for_a_module_that_was_not_changed():
+    ko = dict((k, s) for k, _, s in UPGRADE_GROUPS_KO)["NOT_WEB"]
+    en = dict((k, s) for k, _, s in UPGRADE_GROUPS_EN)["NOT_WEB"]
+    assert ko == ("`web.xml`이 없는 모듈이라 Spring Boot 애플리케이션으로 바꾸지 않고 실행 방식을 그대로 두었습니다. 이 "
+                  "모듈을 실행하는 방법(배치, 직접 만든 `main` 등)이 새 버전에서도 동작하는지 확인해 주세요.")
+    assert en == ("These modules have no `web.xml`: they were not made Spring Boot applications and the way they are "
+                  "started was left as it is; check that it (batch, own `main`) still works on the new version.")
+    assert "버전과 XML 설정만" not in ko and "only their versions" not in en
+
+
+def test_a_boot_style_module_raised_through_its_parent_reads_as_raised():
+    u = info(modules=[{"path": ".", "web": "false", "packaging": "pom", "from_version": "", "changed": "true"},
+                      {"path": "app", "web": "false", "packaging": "war", "from_version": "1.0.0",
+                       "boot_style": "true", "changed": "true"}], removed=[])
+    ko = "\n".join(framework_upgrade_lines(report(up=u)))
+    assert "| `app` | Spring Boot 방식 모듈(프레임워크 버전만 올림) | `war` |" in ko

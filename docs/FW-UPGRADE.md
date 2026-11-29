@@ -105,7 +105,20 @@ still supports the classic style, and a standalone job has its own `main`. (*sbm
 `@EnableAutoConfiguration`) in the module's main sources. The framework family never includes an artifact that a
 pom of the tree builds itself, whatever its group and name, and a version is resolved where Maven resolves it (a
 management entry is matched with its type and classifier; a property is read in the module that uses the
-dependency, so a child's override counts, and P2 raises the property where that value is defined). A web module that already
+dependency, so a child's override counts, and P2 raises the property where that value is defined).
+
+**What the tree builds itself is the project's, whatever its name.** An artifact that a pom of the tree builds is
+never a framework artifact, and a class for which the tree holds a source or class file is never a framework
+class (`contextxml.TreeFacts.own_classes`: the bean classes of the tree's Spring XML and the filter, servlet and
+listener classes of its `web.xml` files for which the survey's walk found `<package as folders>/<Outer>.java`,
+`.kt`, `.groovy` or `.class` in any folder of the tree). The second half matters wherever a framework class is
+recognised by its simple name in order to edit something: a bean that takes the datasource (6.3), a core bean
+(6.1), the framework's placeholder configurer (6.2), the controller class of a dispatcher shape (5.1), a filter
+or servlet of the framework in `web.xml` (5.2). An own class there keeps the definition, with the reason the
+place already has (`referenced-otherwise`, `other-class`, `project-configurer`, the file is carried, the filter
+or servlet is registered like any other of the project).
+
+A web module that already
 has one gets no second application class: its `web.xml` stays, and item `WEB_FOLLOWUP` (`boot-app-present`, in
 the not-converted group) says that Spring Boot does not read it, so its filters, servlets and addresses do not
 exist when the application runs and have to be moved by hand.
@@ -341,7 +354,11 @@ alias occur in no other Spring XML file of the tree (a carried dispatcher file, 
 `PropertyOverrideConfigurer`; the survey of the tree is complete; **and every bean that refers to it through a
 property is a Spring class of `datasource.plain_users` (a JDBC template, a transaction manager) or a framework
 class**: the type a project class's setter takes cannot be judged from XML (one typed to the old pool class
-broke on the new pool), so a project DAO keeps the datasource in the XML. "A `DataSource` bean" is a class whose simple name ends with one of `datasource.other_datasource_words`, or
+broke on the new pool), so a project DAO keeps the datasource in the XML. A framework class here is a class
+outside `org.springframework.` whose simple name starts with the framework's name and which is not one of the
+tree's own classes (section 3).
+
+"A `DataSource` bean" is a class whose simple name ends with one of `datasource.other_datasource_words`, or
 one of `datasource.namespace_elements`.
 
 | bean property | key |
@@ -577,7 +594,11 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 - The datasource moves to `spring.datasource.*` only in the plain arrangement of 6.3; a project DAO class that
   takes the datasource keeps it in the XML.
 - The module rows of the record carry `boot_style` and `changed`; a row is "changed" when an edit changes bytes
-  in that module.
+  in that module or when the module's framework version is raised by the run, wherever the version text lives
+  (a property of the root pom, a managed version).
+- A class that comes from a jar which is not the framework's and whose simple name starts with the framework's
+  name is taken for a framework class (a project that keeps its own classes only as a jar inside the tree is the
+  same case): the tree's own classes are known from its files, a jar's are not looked at.
 - When the walk over a very large tree stops at its entry budget, the guard's list holds the files seen until
   then (the journal says that the list is partial).
 - The Korean and English sentence of `shape-may-open` names the framework's keys as the shipped rules spell them;
@@ -628,6 +649,8 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 | U44 | a `MappingJackson2JsonView` bean; a Jackson 1 view without properties; one that sets `prettyPrint` | the first is untouched; the second is renamed and named; the third keeps its class and is named |
 | U48 | a project class named `PropertyPlaceholderConfigurer` that decodes values | kept as it is, named; the decoded value reaches the beans |
 | U49 | a core bean or the datasource used as `parent` in another module's file; a `PropertyOverrideConfigurer` in the tree | the bean stays in the XML; the application starts |
+| U51 | a project class whose simple name starts with the framework's name takes the datasource through a setter typed to the old pool class; a project class named like a core bean's class; a project filter in `web.xml` named like one of the framework's (it is registered, no framework property is written) | the datasource and the bean stay in the XML; the application starts |
+| U52 | a module whose framework version rises through the root's version property and that has no edit of its own; a module already on the target | the first row says the version was raised, the second "not changed" |
 | U50 | any classic war | the standing item `single-dispatcher`; with a dispatcher on `/` also `root-files-open`; with a `@Controller` class in any module also `annotated-controllers` |
 | U45 | a carried dispatcher file that reads `#{dataSource.url}` | the datasource stays in the XML |
 | U39 | a kept legacy placeholder configurer whose file sets a key the environment also has | the file's value still wins |

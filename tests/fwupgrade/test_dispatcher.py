@@ -813,3 +813,18 @@ def test_a_project_class_named_like_a_spring_class_is_not_recognised_or_edited(c
     assert d.shape == "other" and cls in d.rest
     if b"Mapping" in cls:
         assert b'name="order"' not in d.rest                # no order into a project class
+
+
+def test_an_own_class_named_like_the_frameworks_controller_is_not_a_shape():
+    own = frozenset({"com.example.fw.web.ExampleSimpleController"})
+    d = read_dispatcher(HEAD + MVC + TAIL, PATH, "action", RULES, patterns=PATTERNS, own_classes=own)
+    assert d.shape == "other" and d.props == [] and b"ExampleSimpleController" in d.rest
+    assert "order-set" in carried_notes(d, RULES, patterns=PATTERNS, own_classes=own)
+    assert read(MVC).shape == "mvc"                           # without the fact: the framework's controller
+
+
+def test_an_own_class_named_like_the_rest_controller_is_carried():
+    rest = b'    <bean id="rest" class="com.example.shop.web.RestfulController"/>\n'
+    d = read_dispatcher(HEAD + rest + TAIL, PATH, "action", RULES, patterns=PATTERNS,
+                        own_classes=frozenset({"com.example.shop.web.RestfulController"}))
+    assert not d.restful and d.props == [] and rest in d.rest

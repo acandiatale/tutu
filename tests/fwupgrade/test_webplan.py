@@ -1340,3 +1340,87 @@ def test_a_dispatcher_on_the_root_opens_the_webapp_files(rules, pattern, named):
         plan = run_web(rules, servlet("action", pattern), shape_file)
         assert ("root-files-open: action" in whats(plan)) is named
     assert "root-files-open" in CHECK_REASONS
+
+
+OWN_MVC = ('<beans xmlns="http://www.springframework.org/schema/beans">\n'
+           '  <bean id="urlMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+           '    <property name="mappings"><props><prop key="/*.mvc">simpleController</prop></props></property>\n'
+           '  </bean>\n'
+           '  <bean id="simpleController" class="com.example.shop.web.ExampleSimpleController"/>\n'
+           '  <bean id="viewResolver" class="org.springframework.web.servlet.view.InternalResourceViewResolver">\n'
+           '    <property name="prefix" value="/WEB-INF/jsp/"/><property name="suffix" value=".jsp"/>\n'
+           '  </bean>\n</beans>\n')
+
+
+def test_a_controller_of_the_project_is_no_framework_shape(rules):
+    """A controller whose class the tree holds is the project's own: the file is carried, its notes are a
+    carried file's (the mapping and the view resolver are in them, not recognised away)."""
+    from sbmig.fwupgrade.dispatcher import read_dispatcher
+    own = frozenset({"com.example.shop.web.ExampleSimpleController"})
+    d = read_dispatcher(OWN_MVC.encode(), "w/action-servlet.xml", "action", rules, patterns=["*.mvc"],
+                        own_classes=own)
+    assert d.shape == "other"
+    text = web_xml(servlet("action", "*.mvc"))
+    plan = plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(),
+                    data=text.encode(), own_classes=own)
+    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    assert item.startswith("urlMapping, simpleController, viewResolver")
+    assert "order-set: urlMapping" in item and "application-wide: viewResolver" in item
+    assert "example.web.mvc.url-pattern" not in keys(plan)
+    # without the set the same file is the framework's mvc shape and nothing is carried
+    d = read_dispatcher(OWN_MVC.encode(), "w/action-servlet.xml", "action", rules, patterns=["*.mvc"])
+    plan = plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(), data=text.encode())
+    assert d.shape == "mvc" and plan.carried == []
+    assert keys(plan)["example.web.mvc.url-pattern"] == "*.mvc"
+
+
+def test_own_classes_reach_the_carried_notes(rules, monkeypatch):
+    import sbmig.fwupgrade.dispatcher as disp
+    seen = {}
+    real = disp.carried_notes
+
+    def spy(d, r, **kw):
+        seen.update(kw)
+        return real(d, r, **kw)
+    spy.__signature__ = __import__("inspect").signature(real)
+    monkeypatch.setattr(disp, "carried_notes", spy)
+    own = frozenset({"com.example.shop.web.ExampleSimpleController"})
+    d = disp.read_dispatcher(OWN_MVC.encode(), "w/action-servlet.xml", "action", rules, patterns=["*.mvc"],
+                             own_classes=own)
+    run_web(rules, servlet("action", "*.mvc"), [d])
+    assert "own_classes" not in seen               # empty default: called as before
+    text = web_xml(servlet("action", "*.mvc"))
+    plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(), data=text.encode(),
+             own_classes=own)
+    assert seen["own_classes"] == own
+
+
+OWN_LAZY = ("<filter><filter-name>lazy</filter-name>"
+            "<filter-class>com.example.shop.web.ExampleLazyTransactionReleaseFilter</filter-class></filter>"
+            "<filter-mapping><filter-name>lazy</filter-name><url-pattern>/show</url-pattern></filter-mapping>"
+            "<servlet><servlet-name>recv</servlet-name>"
+            "<servlet-class>com.example.shop.web.ExampleHttpReceiverAdapter</servlet-class></servlet>"
+            "<servlet-mapping><servlet-name>recv</servlet-name><url-pattern>/recv</url-pattern></servlet-mapping>")
+OWN_WEB_CLASSES = frozenset({"com.example.shop.web.ExampleLazyTransactionReleaseFilter",
+                             "com.example.shop.web.ExampleHttpReceiverAdapter"})
+
+
+def test_a_project_class_named_like_the_frameworks_keeps_its_registration(rules):
+    from sbmig.fwupgrade.skeleton import registrations_source
+    text = web_xml(OWN_LAZY + servlet("action", "*.mvc"))
+    plan = plan_web(parse_web_xml(text, WEB_XML), [mvc_file()], rules, lookup=project, taken_ids=set(),
+                    data=text.encode(), own_classes=OWN_WEB_CLASSES)
+    k = keys(plan)
+    assert not any(key.startswith(("example.web.filter.lazy-tx", "example.web.http-receiver")) for key in k)
+    java = registrations_source("com.example.shop.boot", plan)
+    assert "new com.example.shop.web.ExampleLazyTransactionReleaseFilter()" in java
+    assert 'bean.addUrlPatterns("/show");' in java
+    assert "new com.example.shop.web.ExampleHttpReceiverAdapter()" in java
+
+
+def test_the_same_names_outside_the_tree_are_the_frameworks(rules):
+    plan = run_web(rules, OWN_LAZY + servlet("action", "*.mvc"), [mvc_file()], lookup=no_class)
+    k = keys(plan)
+    assert k["example.web.filter.lazy-tx.enabled"] == "true"
+    assert k["example.web.http-receiver.enabled"] == "true"
+    assert plan.registrations is None

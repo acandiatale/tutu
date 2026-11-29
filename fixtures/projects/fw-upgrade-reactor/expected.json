@@ -107,7 +107,12 @@
         "counts.namespaces": 2,
         "counts.files_removed": 3,
         "counts.newer_pins_kept": 0,
-        "xml_files": 7
+        "xml_files": 7,
+        "modules.0.changed": "true",
+        "modules.1.changed": "true",
+        "modules.2.changed": "true",
+        "modules.1.from_version": "1.0.0",
+        "modules.2.from_version": "1.0.0"
       },
       {
         "event": "framework_upgrade_facts",

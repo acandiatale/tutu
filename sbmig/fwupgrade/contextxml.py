@@ -993,7 +993,7 @@ def _truthy(value: str) -> bool:
     return value.strip().lower() != "false"
 
 
-def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | None:
+def _placeholder_decision(doc: XmlDoc, d: Decl, rules, own: frozenset = frozenset()) -> tuple[str, bool] | None:
     """플레이스홀더 설정 빈이면 (남긴 이유 코드, 표준 위치 여부)를 반환한다. 그런 빈이 아니면 None이다.
     지울 수 있으면 이유 코드가 빈 문자열이다.
 
@@ -1005,7 +1005,7 @@ def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | Non
     lenient = rules.strs("placeholder.lenient_props")
     is_lenient = False
     locations: list[str] = []
-    kind = placeholder_kind(d, rules)
+    kind = placeholder_kind(d, rules, own)
     if kind == "project":
         # 이름만 같은 프로젝트 클래스다. 값을 바꿔 읽는 설정일 수 있어 지우지도 바꾸지도 않는다
         return "project-configurer", False
@@ -1059,15 +1059,18 @@ def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | Non
     return "", True
 
 
-def placeholder_kind(d: Decl, rules) -> str:
+def placeholder_kind(d: Decl, rules, own: frozenset = frozenset()) -> str:
     """빈이 6.2절의 플레이스홀더 설정이면 ``known``, 이름만 같은 프로젝트 클래스면 ``project``, 아니면 빈 문자열이다.
-    Spring의 클래스는 전체 이름(``placeholder.spring_classes``)으로, 프레임워크의 클래스는 단순 이름으로 알아본다."""
+    Spring의 클래스는 전체 이름(``placeholder.spring_classes``)으로, 프레임워크의 클래스는 단순 이름으로 알아본다.
+    프로젝트가 소스나 클래스 파일을 가진 클래스(``own``)는 이름이 같아도 프레임워크 것으로 보지 않는다."""
     if d.bean.element != "bean" or not d.bean.cls:
         return ""
     spring = set(rules.strs("placeholder.spring_classes"))
     framework = set(rules.strs("placeholder.framework_classes"))
-    if d.bean.cls in spring or d.bean.simple in framework:
+    if d.bean.cls in spring or (d.bean.simple in framework and d.bean.cls not in own):
         return "known"
+    if d.bean.simple in framework:
+        return "project"
     if d.bean.simple in {c.rsplit(".", 1)[-1] for c in spring}:
         return "project"
     return ""
@@ -1193,11 +1196,13 @@ def _plain_user(el: XmlElement, rules) -> bool:
     return cls.startswith(SPRING_PACKAGE) and cls.rsplit(".", 1)[-1] in set(rules.strs("datasource.plain_users"))
 
 
-def _framework_class(el: XmlElement, rules) -> bool:
-    """프레임워크 클래스(단순 이름이 프레임워크 이름으로 시작하고 Spring 패키지가 아닌 것)의 빈이면 True다."""
+def _framework_class(el: XmlElement, rules, own: frozenset = frozenset()) -> bool:
+    """프레임워크 클래스(단순 이름이 프레임워크 이름으로 시작하고 Spring 패키지가 아닌 것)의 빈이면 True다.
+    프로젝트가 소스나 클래스 파일을 가진 클래스는 이름이 그렇게 시작해도 프레임워크 것이 아니다."""
     cls = el.get("class").strip()
     fw = getattr(rules, "name", "") or ""
-    return bool(fw) and not cls.startswith(SPRING_PACKAGE) and cls.rsplit(".", 1)[-1].startswith(fw)
+    return (bool(fw) and cls not in own and not cls.startswith(SPRING_PACKAGE)
+            and cls.rsplit(".", 1)[-1].startswith(fw))
 
 
 def _named_in_other_files(other_files: list[ContextFile] | None, d: Decl, rules) -> bool:
@@ -1212,7 +1217,7 @@ def _named_in_other_files(other_files: list[ContextFile] | None, d: Decl, rules)
 
 
 def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: Decl, bean_name: str,
-                               rules) -> bool:
+                               rules, own: frozenset = frozenset()) -> bool:
     """데이터소스 빈의 이름이 ``dataSource`` 속성 참조가 아닌 곳에 나오면 True를 반환한다.
     빈 자신의 요소, ``<property name="dataSource" ref=…>``, ``p:dataSource-ref``는 빼고 모든 파일을 찾는다.
     ``datasource.plain_users`` 클래스 빈의 생성자 인수와 속성 참조도 뺀다."""
@@ -1236,7 +1241,7 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
             # dataSource 속성 참조도 받는 빈이 Spring의 사용자이거나 프레임워크 클래스일 때만 뺀다.
             # 프로젝트 클래스의 setter 타입은 XML로 알 수 없다
             if el.local == "property" and el.get("name") == bean_name and el.parent is not None and (
-                    _plain_user(el.parent, rules) or _framework_class(el.parent, rules)):
+                    _plain_user(el.parent, rules) or _framework_class(el.parent, rules, own)):
                 ref = el.get("ref")
                 kids = [k for k in el.children if k.local != "description"]
                 if not ref and len(kids) == 1 and kids[0].local == "ref" and not kids[0].children:
@@ -1247,7 +1252,7 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
                     spans.append((el.start, el.end))
             for a in el.attrs:
                 if (a.ns == P_NS and a.local == bean_name + "-ref" and a.value.strip() in names
-                        and (_plain_user(el, rules) or _framework_class(el, rules))):
+                        and (_plain_user(el, rules) or _framework_class(el, rules, own))):
                     spans.append((a.start, a.end))
         if names_outside(doc, spans, names):
             return True
@@ -1260,10 +1265,13 @@ class TreeFacts:
 
     ``parents_named``: every name used as ``parent`` in any kept Spring XML file of the tree, plus every ``<alias>``
     target (``parent_refs``); ``overrides``: some file has a property-override configurer
-    (``override_configurers``); ``complete``: every Spring XML file of the tree could be read."""
+    (``override_configurers``); ``complete``: every Spring XML file of the tree could be read; ``own_classes``: the
+    full bean class names for which the tree holds a source or class file. Such a class is the project's and is
+    never taken for a framework class by its simple name."""
     parents_named: frozenset = frozenset()
     overrides: bool = False
     complete: bool = True
+    own_classes: frozenset = frozenset()
 
 
 def plan_context(files: list[ContextFile], rules, *, complete: bool = True,
@@ -1293,6 +1301,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
     from sbmig.fwupgrade.xmlfix import fix_plan
 
     plan = ContextPlan()
+    # 프로젝트가 만드는 클래스. 이름이 프레임워크 것처럼 생겨도 프레임워크 클래스로 보지 않는다
+    own = tree.own_classes if tree is not None else frozenset()
     states: list[_FileState] = []
     unreadable = False
     for cf in sorted(files, key=lambda f: f.path):
@@ -1325,7 +1335,7 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
     placeholders: set[int] = set()
     for st, d in all_decls:
         assert st.doc is not None
-        res = _placeholder_decision(st.doc, d, rules)
+        res = _placeholder_decision(st.doc, d, rules, own)
         if res is None:
             continue
         placeholders.add(id(d))
@@ -1363,7 +1373,7 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
     movable = [x for x in cands if x[2].kind == "movable"]
     if len(cands) == 1 and len(movable) == 1:
         st, d, c = movable[0]
-        c.referenced_otherwise = (_datasource_refs_elsewhere(states, st, d, bean_name, rules)
+        c.referenced_otherwise = (_datasource_refs_elsewhere(states, st, d, bean_name, rules, own)
                                   or _named_in_other_files(other_files, d, rules)
                                   or bool(tree is not None and set(d.defines) & tree.parents_named))
     # 프로젝트 어디선가 빈 이름으로 속성을 덮어쓸 수 있으면 지우지도 옮기지도 않는다
@@ -1411,7 +1421,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             kept("other-id", [by_class[0]])
             continue
         spec = core[spec_id]
-        if d.bean.simple not in (spec.get("classes") or []):
+        # 이름만 프레임워크 것처럼 생긴 프로젝트 클래스는 기본 빈이 아니다
+        if d.bean.simple not in (spec.get("classes") or []) or d.bean.cls in own:
             kept("other-class", [d.bean.simple])
             continue
         if d.profile:

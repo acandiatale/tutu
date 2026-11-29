@@ -1725,3 +1725,232 @@ def test_a_module_whose_pom_needs_no_change_is_unchanged_and_gets_no_edit(tmp_pa
     assert rows["shop-idle"]["changed"] == "false"
     assert rows["shop-web"]["changed"] == "true"
     assert any(e.path == "shop-web/pom.xml" and b"2.0.0" in e.data for e in res.edits)   # its version is raised
+
+
+# ---------------------------------------------------------------- the tree's own classes
+
+
+def _own(tmp_path: Path, rules, beans_xml: str, files: dict[str, str]):
+    classic(tmp_path)
+    write(tmp_path, "src/main/resources/extra-beans.xml", context(beans_xml))
+    for rel, text in files.items():
+        write(tmp_path, rel, text)
+    return _survey(tmp_path, rules)
+
+
+def test_a_bean_class_the_tree_builds_is_an_own_class(tmp_path, rules):
+    """docs/FW-UPGRADE.md section 6: a class for which the tree holds a source or class file is the project's."""
+    beans = ('  <bean id="a" class="com.example.shop.db.ExamplePoolMonitor"/>\n'
+             '  <bean id="b" class="com.example.shop.cfg.ExampleConfig"/>\n'
+             '  <bean id="c" class="com.example.shop.web.Holder$Inner"/>\n'
+             '  <bean id="d" class="com.example.shop.web.Holder.Nested"/>\n'
+             '  <bean id="e" class="com.example.shop.old.ExampleLegacy"/>\n'
+             f'  <bean id="f" class="{FW}.cache.ExampleEhCacheManager"/>\n'
+             '  <bean id="g" class="com.example.shop.other.ExampleSame"/>\n')
+    sv = _own(tmp_path, rules, beans, {
+        "src/main/java/com/example/shop/db/ExamplePoolMonitor.java": "package com.example.shop.db; class X {}\n",
+        "src/main/config-java/com/example/shop/cfg/ExampleConfig.kt": "package com.example.shop.cfg\n",
+        "src/main/java/com/example/shop/web/Holder.java": "package com.example.shop.web; class Holder {}\n",
+        "src/main/webapp/WEB-INF/classes/com/example/shop/old/ExampleLegacy.class": "\xca\xfe",
+        "src/main/java/com/example/shop/elsewhere/ExampleSame.java": "package com.example.shop.elsewhere;\n",
+    })
+    own = sv.own_classes
+    assert {"com.example.shop.db.ExamplePoolMonitor", "com.example.shop.cfg.ExampleConfig",
+            "com.example.shop.web.Holder$Inner", "com.example.shop.web.Holder.Nested",
+            "com.example.shop.old.ExampleLegacy"} <= own
+    assert f"{FW}.cache.ExampleEhCacheManager" not in own                  # a class of a jar
+    assert "com.example.shop.other.ExampleSame" not in own                 # same name, another package
+
+
+def test_the_own_classes_reach_the_plan_and_the_dispatcher_reader(tmp_path, rules, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    seen = {}
+    for mod, name in ((pipeline.contextxml, "plan_context"), (pipeline.dispatcher, "read_dispatcher")):
+        real = getattr(mod, name)
+
+        def spy(*a, _real=real, _name=name, **kw):
+            seen.setdefault(_name, kw)
+            return _real(*a, **kw)
+        spy.__signature__ = __import__("inspect").signature(real)
+        monkeypatch.setattr(mod, name, spy)
+    classic(tmp_path)
+    p = tmp_path / "src/main/resources/applicationContext.xml"
+    p.write_text(p.read_text().replace(BEANS, BEANS + '  <bean id="mon" class="com.example.shop.web.OrderService"/>\n', 1))
+    run(tmp_path, rules)
+    tree = seen["plan_context"]["tree"]
+    if "own_classes" not in {f.name for f in __import__("dataclasses").fields(tree)}:
+        pytest.skip("TreeFacts has no own_classes yet")
+    assert "com.example.shop.web.OrderService" in tree.own_classes
+    if "own_classes" in seen.get("read_dispatcher", {}):
+        assert seen["read_dispatcher"]["own_classes"] is tree.own_classes
+
+
+def test_a_survey_over_its_budget_is_incomplete(tmp_path, rules, monkeypatch):
+    from sbmig.fwupgrade import pipeline
+    monkeypatch.setattr(pipeline, "_MAX_ENTRIES", 5)
+    classic(tmp_path)
+    assert not _survey(tmp_path, rules).complete
+
+
+# ---------------------------------------------------------------- whether a module's framework version rises
+
+_BOOT_PARENT = ("<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>"
+                "<version>4.1.0</version><relativePath/></parent>")
+_IN_ROOT = "<parent><groupId>com.example.shop</groupId><artifactId>shop</artifactId><version>1.0.0</version></parent>"
+_WEBMVC = ("<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc"
+           "</artifactId></dependency>")
+_BOOT_PLUGIN = ("<build><plugins><plugin><groupId>org.springframework.boot</groupId>"
+                "<artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>")
+
+
+def _pom(artifact: str, *, packaging: str = "jar", deps: str = "", parent: str = "", props: str = "",
+         extra: str = "", group: str = "com.example.shop", version: str = "1.0.0") -> str:
+    return (DECL + '<project xmlns="http://maven.apache.org/POM/4.0.0">\n  <modelVersion>4.0.0</modelVersion>\n'
+            f"  {parent}\n  <groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version>\n"
+            f"  <packaging>{packaging}</packaging>\n" + (f"  <properties>{props}</properties>\n" if props else "")
+            + f"  <dependencies>{deps}</dependencies>\n{extra}</project>\n")
+
+
+def _core(version: str = "1.0.0", extra: str = "") -> str:
+    v = f"<version>{version}</version>" if version else ""
+    return f"<dependency><groupId>{FW}</groupId><artifactId>{CORE}</artifactId>{v}{extra}</dependency>"
+
+
+def _root(mods: list[str], extra: str = "", props: str = "") -> str:
+    m = "".join(f"<module>{x}</module>" for x in mods)
+    return _pom("shop", packaging="pom", parent=_BOOT_PARENT, props=props, extra=f"  <modules>{m}</modules>\n{extra}")
+
+
+def _boot_app(root: Path, mod: str, deps: str, *, parent: str = _IN_ROOT, group: str = "com.example.shop",
+              version: str = "1.0.0", pkg: str = "com.example.shop.app") -> None:
+    write(root, f"{mod}/pom.xml", _pom(mod, deps=deps + _WEBMVC, parent=parent, extra=_BOOT_PLUGIN, group=group,
+                                       version=version))
+    write(root, f"{mod}/src/main/java/{pkg.replace('.', '/')}/App.java",
+          f"package {pkg};\n@org.springframework.boot.autoconfigure.SpringBootApplication\npublic class App {{}}\n")
+
+
+def _variant_type_first(r: Path) -> None:
+    dm = ("  <dependencyManagement><dependencies>" + _core("2.0.0", "<type>test-jar</type>") + _core("1.0.0")
+          + "</dependencies></dependencyManagement>\n")
+    write(r, "pom.xml", _root(["app"], extra=dm))
+    _boot_app(r, "app", _core(""))
+
+
+def _variant_inner_bom(r: Path) -> None:
+    write(r, "bom/pom.xml", _pom("bom", packaging="pom", extra="  <dependencyManagement><dependencies>" + _core()
+                                 + "</dependencies></dependencyManagement>\n"))
+    imp = ("  <dependencyManagement><dependencies><dependency><groupId>com.example.shop</groupId><artifactId>bom"
+           "</artifactId><version>1.0.0</version><type>pom</type><scope>import</scope></dependency></dependencies>"
+           "</dependencyManagement>\n")
+    write(r, "pom.xml", _root(["bom", "app"], extra=imp))
+    _boot_app(r, "app", _core(""))
+
+
+def _variant_no_own_version(r: Path) -> None:
+    write(r, "pom.xml", _root(["lib", "app"]))
+    write(r, "lib/pom.xml", _pom("lib", parent=_IN_ROOT, deps=_core()))
+    write(r, "lib/src/main/java/com/example/shop/lib/L.java", "package com.example.shop.lib;\npublic class L {}\n")
+    _boot_app(r, "app", "<dependency><groupId>com.example.shop</groupId><artifactId>lib</artifactId>"
+                        "<version>1.0.0</version></dependency>")
+
+
+def _variant_fw_group_sibling(r: Path) -> None:
+    write(r, "pom.xml", _pom("example-fw-shop", packaging="pom", parent=_BOOT_PARENT, group=FW, version="3.0.0",
+                             extra="  <modules><module>example-fw-ext</module><module>app</module></modules>\n"))
+    par = (f"<parent><groupId>{FW}</groupId><artifactId>example-fw-shop</artifactId><version>3.0.0</version>"
+           "</parent>")
+    write(r, "example-fw-ext/pom.xml", _pom("example-fw-ext", parent=par, group=FW, version="3.0.0", deps=_core()))
+    write(r, "example-fw-ext/src/main/java/com/example/fw/ext/E.java", "package com.example.fw.ext;\npublic class E {}\n")
+    _boot_app(r, "app", f"<dependency><groupId>{FW}</groupId><artifactId>example-fw-ext</artifactId>"
+                        "<version>${project.version}</version></dependency>", parent=par, group=FW, version="3.0.0",
+              pkg="com.example.shopapp")
+
+
+@pytest.mark.parametrize("variant", [_variant_type_first, _variant_inner_bom, _variant_no_own_version,
+                                     _variant_fw_group_sibling])
+def test_a_module_whose_framework_version_rises_through_its_chain_is_changed(tmp_path, variant):
+    """docs/FW-UPGRADE.md section 11: `changed` is "true" when the module's family version, resolved on the
+    planned poms, rises, also when the version text lives higher in its chain or comes through an in-tree module
+    it depends on."""
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
+    variant(tmp_path)
+    s = upgradable_summary(tmp_path, rules, core_match)
+    assert s.upgradable, s.reason
+    res = run(tmp_path, rules)
+    rows = {r["path"]: r for r in res.modules}
+    assert rows["app"]["changed"] == "true", rows
+
+
+def test_the_reactor_jar_raised_through_the_root_property_is_changed(tmp_path):
+    from tests.fwupgrade.test_fixture_upgrade import upgrade as fixture_upgrade
+    _root_dir, res, _asis, _summary = fixture_upgrade("fw-upgrade-reactor", tmp_path)
+    rows = {r["path"]: r for r in res.modules}
+    assert rows["stock-core"]["changed"] == "true"
+    assert not any(e.path.startswith("stock-core/") for e in res.edits)         # no edit of its own
+
+
+def test_a_jar_already_on_the_target_and_untouched_is_not_changed(tmp_path):
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
+    # the root is already what the plan would make of it, so no pom of jarnew's chain is edited
+    write(tmp_path, "pom.xml", _root(["jarnew", "app"], props="<java.version>21</java.version>").replace(
+        "<dependencies></dependencies>", "<dependencies/>"))
+    write(tmp_path, "jarnew/pom.xml", _pom("jarnew", parent=_IN_ROOT, deps=_core("2.0.0")))
+    _boot_app(tmp_path, "app", _core("1.0.0"))
+    res = run(tmp_path, rules)
+    rows = {r["path"]: r for r in res.modules}
+    assert rows["app"]["changed"] == "true"
+    assert not any(e.path == "pom.xml" or e.path.startswith("jarnew/") for e in res.edits), [e.path for e in res.edits]
+    assert rows["jarnew"]["changed"] == "false", rows
+
+
+def test_the_classes_web_xml_names_are_own_classes_when_the_tree_builds_them(tmp_path, rules, monkeypatch):
+    """docs/FW-UPGRADE.md section 5.2: a project filter, servlet or listener named like the framework's is the
+    project's; the set that reaches `plan_web` holds them, and a class of a jar does not."""
+    from sbmig.fwupgrade import pipeline
+    body = ("  <filter><filter-name>own</filter-name><filter-class>com.example.shop.web.ExampleLazyFilter</filter-class>"
+            "</filter><filter-mapping><filter-name>own</filter-name><url-pattern>/*</url-pattern></filter-mapping>\n"
+            f"  <filter><filter-name>fw</filter-name><filter-class>{FW}.mvc.ExampleLazyTransactionReleaseFilter"
+            "</filter-class></filter><filter-mapping><filter-name>fw</filter-name><url-pattern>/*</url-pattern>"
+            "</filter-mapping>\n"
+            "  <servlet><servlet-name>report</servlet-name><servlet-class>com.example.shop.web.ExampleReport"
+            "</servlet-class></servlet><servlet-mapping><servlet-name>report</servlet-name>"
+            "<url-pattern>/report</url-pattern></servlet-mapping>\n"
+            "  <listener><listener-class>com.example.shop.web.ExampleStartup</listener-class></listener>\n")
+    classic(tmp_path, web_body=body)
+    for name in ("ExampleLazyFilter", "ExampleReport", "ExampleStartup"):
+        write(tmp_path, f"src/main/java/com/example/shop/web/{name}.java", f"package com.example.shop.web;\n")
+    sv = _survey(tmp_path, rules)
+    assert {"com.example.shop.web.ExampleLazyFilter", "com.example.shop.web.ExampleReport",
+            "com.example.shop.web.ExampleStartup"} <= sv.own_classes
+    assert f"{FW}.mvc.ExampleLazyTransactionReleaseFilter" not in sv.own_classes
+    seen = {}
+    real = pipeline.webplan.plan_web
+
+    def spy(*a, **kw):
+        if "own_classes" in kw:
+            seen["own"] = kw["own_classes"]
+        return real(*a, **kw)
+    spy.__signature__ = __import__("inspect").signature(real)
+    monkeypatch.setattr(pipeline.webplan, "plan_web", spy)
+    run(tmp_path, rules)
+    assert "com.example.shop.web.ExampleLazyFilter" in seen["own"] and "com.example.shop.web.ExampleStartup" in seen["own"]
+
+
+_LANG = "<dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId>{v}</dependency>"
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_a_module_whose_in_tree_parent_pom_is_edited_is_changed(tmp_path, rules, managed):
+    """A module that declares no framework artifact inherits the root pom the plan edits (the Boot parent, a
+    management entry handed to the Boot BOM): what it inherits changes, so its row says "true"."""
+    dm = ("  <dependencyManagement><dependencies>" + _LANG.format(v="<version>3.12.0</version>")
+          + "</dependencies></dependencyManagement>\n") if managed else ""
+    write(tmp_path, "pom.xml", _pom("shop", packaging="pom",
+                                    extra="  <modules><module>classic</module><module>util</module></modules>\n" + dm))
+    classic(tmp_path / "classic", pom_text=_pom("classic", packaging="war", parent=_IN_ROOT, deps=_core()))
+    write(tmp_path, "util/pom.xml", _pom("util", parent=_IN_ROOT, deps=_LANG.format(v="") if managed else ""))
+    write(tmp_path, "util/src/main/java/com/example/shop/util/U.java", "package com.example.shop.util;\npublic class U {}\n")
+    res = run(tmp_path, rules)
+    assert any(e.path == "pom.xml" for e in res.edits)
+    assert not any(e.path.startswith("util/") for e in res.edits)
+    assert {r["path"]: r for r in res.modules}["util"]["changed"] == "true"

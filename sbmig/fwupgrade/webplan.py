@@ -276,18 +276,22 @@ class _Props:
         return True
 
 
-def _framework_rules(model: WebXmlModel, rules) -> dict[str, tuple[str, dict]]:
-    """모델에 나온 프레임워크 클래스를 찾아 ``{FQCN: (종류, 규칙 행)}``으로 반환한다. 단순 이름으로 맞춘다."""
+def _framework_rules(model: WebXmlModel, rules,
+                     own_classes: frozenset[str] = frozenset()) -> dict[str, tuple[str, dict]]:
+    """모델에 나온 프레임워크 클래스를 찾아 ``{FQCN: (종류, 규칙 행)}``으로 반환한다. 단순 이름으로 맞춘다.
+    프로젝트에 소스나 class 파일이 있는 클래스(``own_classes``)는 이름이 같아도 프레임워크 것으로 보지 않는다.
+
+    `own_classes` holds the web.xml class names as written (trimmed); the pipeline fills it."""
     filters = rules.get("web.filters", {}) or {}
     servlets = rules.get("web.servlets", {}) or {}
     found: dict[str, tuple[str, dict]] = {}
     for f in model.filters:
         row = filters.get(_simple(f.filter_class))
-        if isinstance(row, dict):
+        if isinstance(row, dict) and f.filter_class.strip() not in own_classes:
             found[f.filter_class] = ("filter", row)
     for s in model.servlets:
         row = servlets.get(_simple(s.servlet_class or ""))
-        if isinstance(row, dict) and s.servlet_class:
+        if isinstance(row, dict) and s.servlet_class and s.servlet_class.strip() not in own_classes:
             found[s.servlet_class] = ("servlet", row)
     return found
 
@@ -918,7 +922,8 @@ def boot_patterns(model: WebXmlModel, rules) -> dict[str, list[str]]:
 
 def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bool,
                   counts: dict[str, int], patterns: list[str] | None,
-                  merge: MergeFacts | None = None) -> tuple[Item, bool]:
+                  merge: MergeFacts | None = None,
+                  own_classes: frozenset[str] = frozenset()) -> tuple[Item, bool]:
     """옮긴 dispatcher 파일 하나의 ``DISPATCHER_CARRIED`` 항목을 만든다. 기본 서블릿이 필요한지도 함께 반환한다.
     빈 id 다음에 ``DISPATCHER_CARRIED_REASONS``의 이유를 그 순서대로, 마지막에 모양에 거의 맞았던 이유를 ``; ``로 잇는다.
     이유는 모두 ``<사유>: <이름>`` 꼴이다. 이름 없는 사유를 쓰지 않는다. 이 항목의 콜론 없는 부분은 빈 이름으로 읽힌다."""
@@ -927,6 +932,8 @@ def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bo
     kw: dict[str, Any] = {"whole": whole, "patterns": patterns}
     if merge is not None and takes_keyword(carried_notes, "merge"):
         kw["merge"] = merge
+    if own_classes and takes_keyword(carried_notes, "own_classes"):
+        kw["own_classes"] = own_classes
     notes = carried_notes(d, rules, **kw)
     counts["mapping_orders"] = counts.get("mapping_orders", 0) + len(notes.get("order-set", []))
     parts = [", ".join(i for i in dict.fromkeys(ids) if safe_name(i))]
@@ -1056,7 +1063,7 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
              resources_dir: str = "src/main/resources", facts: RegistrationFacts | None = None,
              data: bytes | None = None, merge: MergeFacts | None = None,
              source: Callable[[str], bytes | None] | None = None, welcome: list[str] | None = None,
-             welcome_truncated: bool = False) -> WebPlan:
+             welcome_truncated: bool = False, own_classes: frozenset[str] = frozenset()) -> WebPlan:
     """web.xml 하나와 읽어 둔 dispatcher 파일로 웹 모듈의 편집 계획을 만든다.
     - 알아본 dispatcher 모양은 프레임워크 속성으로 옮긴다. 프로젝트에 없는 모양은 끈다
     - 그 밖의 dispatcher 빈은 ``resources_dir``로 옮겨 가져오게 한다. 빈 id가 겹치면 옮기지 않는다
@@ -1070,12 +1077,14 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
     source of a class); without `source` it stays as given (None = unknown, the hazard is not reported).
     `welcome` are the webapp-relative paths of the files the pipeline found whose path is, or ends with `/` +, a
     name of `welcome_names(model, rules)` (bounded walk, `WEB-INF` / `META-INF` left out); `welcome_truncated` =
-    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`)."""
+    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`).
+    `own_classes` are the classes the tree holds a source or class file for (never framework classes); the same set
+    the dispatcher files were read with goes to every `carried_notes` call. Empty = not known."""
     token = _WALL.set(_wall_from(rules))
     try:
         return _plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=taken_ids, resources_dir=resources_dir,
                          facts=facts, data=data, merge=merge, source=source, welcome=welcome,
-                         welcome_truncated=welcome_truncated)
+                         welcome_truncated=welcome_truncated, own_classes=own_classes)
     finally:
         _WALL.reset(token)
 
@@ -1083,7 +1092,8 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
 def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, lookup, taken_ids: set[str],
               resources_dir: str, facts: RegistrationFacts | None, data: bytes | None,
               merge: MergeFacts | None, source: Callable[[str], bytes | None] | None,
-              welcome: list[str] | None = None, welcome_truncated: bool = False) -> WebPlan:
+              welcome: list[str] | None = None, welcome_truncated: bool = False,
+              own_classes: frozenset[str] = frozenset()) -> WebPlan:
     plan = WebPlan()
     props = _Props()
     src = model.path
@@ -1130,7 +1140,7 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
         plan.removed.append(d.path)
         plan.counts["dispatcher_carried"] = plan.counts.get("dispatcher_carried", 0) + 1
         item, needs_default = _carried_item(d, dest, rest_ids, rules, whole, plan.counts,
-                                            patterns.get(d.servlet), merged)
+                                            patterns.get(d.servlet), merged, own_classes)
         plan.items.append(item)
         default_servlet = default_servlet or needs_default
 
@@ -1196,7 +1206,7 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
             plan.items.append(_item("WEB_INIT_PARAM", src, "unsafe-value", ["display-name"]))
 
     # 나머지 web.xml 선언
-    fw = _framework_rules(model, rules)
+    fw = _framework_rules(model, rules, own_classes)
     table = _skip_table(fw)
     reg = plan_registrations(model, rules=table, lookup=lookup, component_scan=False, war=True, facts=facts)
     for s in model.servlets:

@@ -599,3 +599,29 @@ def test_a_core_bean_used_as_parent_by_a_carried_file_is_kept_and_the_context_st
     assert "parent-of-bean: serviceManager" in [i.what for i in plan.items if i.code == "CORE_BEAN_KEPT"]
     assert out.ok, out.error
     assert out.beans["svcChild"]["values"]["preloading"] == "true"
+
+
+MONITOR = ("package com.example.shop.db;\n"
+           "public class ExamplePoolMonitor {\n"
+           "    private org.apache.commons.dbcp.BasicDataSource dataSource;\n"
+           "    public void setDataSource(org.apache.commons.dbcp.BasicDataSource ds) { this.dataSource = ds; }\n"
+           "    public int getMaxActive() { return dataSource.getMaxActive(); }\n}\n")
+
+
+def test_an_own_class_named_with_the_frameworks_prefix_keeps_the_pool_and_the_context_starts(tools, tmp_path):
+    # its setter is typed to the old pool class: a moved (Hikari) pool would not fit it
+    pool_xml = OLD_POOL.replace("{pw}", "${db.password}")
+    monitor = ('  <bean id="poolMonitor" class="com.example.shop.db.ExamplePoolMonitor">'
+               '<property name="dataSource" ref="shopDataSource"/></bean>\n')
+    xml = P_HEAD + CORE + pool_xml + QUERY + DAO + monitor + "</beans>\n"
+    root_cf = read_context(xml.encode(), CTX, RULES)
+    tree = TreeFacts(parents_named=parent_refs(root_cf), own_classes=frozenset({"com.example.shop.db.ExamplePoolMonitor"}))
+    plan = plan_context([root_cf], RULES, tree=tree)
+    assert plan.datasource == "kept"
+    assert ["referenced-otherwise: shopDataSource"] == [i.what for i in plan.items if i.code == "DATASOURCE_KEPT"]
+    assert pool_xml in plan.files[CTX].decode()                # the pool bean is byte-identical
+    root = project(tmp_path, plan, plan.files[CTX].decode(), extra=DBCP1,
+                   java={"com/example/shop/db/ExamplePoolMonitor.java": MONITOR})
+    out = start(build(root, tools=tools), {**H2, **OFF})
+    assert out.ok, out.error
+    assert out.beans["poolMonitor"]["values"]["maxActive"] == "5"

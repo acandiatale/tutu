@@ -170,8 +170,8 @@ def _view_class_ok(vr: Decl, standard: list[str]) -> bool:
     return True
 
 
-def _shape(doc: XmlDoc, decls: list[Decl], rules,
-           which: str) -> tuple[list[Decl] | None, list[Prop], str, list[str]]:
+def _shape(doc: XmlDoc, decls: list[Decl], rules, which: str,
+           own: frozenset = frozenset()) -> tuple[list[Decl] | None, list[Prop], str, list[str]]:
     """한 모양(mvc, json)을 알아본다. (빈 목록, 설정, 이유 코드, 이유가 가리키는 빈 이름)을 반환한다.
     알아보면 이유 코드가 비어 있다. 매핑과 컨트롤러는 있는데 알아보지 못하면 빈 목록이 None이고 이유 코드가 있다.
     가리킬 빈이 없는 이유(view resolver가 없음 등)는 이름 목록이 비어 있다."""
@@ -200,7 +200,8 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
         if not entries:
             continue
         targets = [by_name.get(t) for _, t in entries]
-        if not any(t is not None and t.bean.simple == controller for t in targets):
+        # 프로젝트가 만드는 클래스는 이름이 같아도 프레임워크의 컨트롤러가 아니다
+        if not any(t is not None and t.bean.simple == controller and t.bean.cls not in own for t in targets):
             continue
         # 여기부터는 이 모양의 매핑이다. 알아보지 못하면 그 이유를 남긴다
         if len(entries) != 1:
@@ -269,15 +270,17 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
     return None, [], reason, safe_names(list(dict.fromkeys(names)))
 
 
-def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None) -> DispatcherFile:
+def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None,
+                    own_classes: frozenset = frozenset()) -> DispatcherFile:
     """DispatcherServlet 하나의 컨텍스트 파일을 읽어 모양(mvc, json, other)과 Boot 설정 키를 알아낸다.
     알아본 빈을 뺀 나머지 파일은 ``rest``에 담는다. 파일이 없으면 ``missing``, 읽지 못하면 ``unreadable``이다.
     모양이 ``other``인데 프레임워크 매핑이 있었으면 알아보지 못한 이유 코드를 ``problem``에 담는다.
-    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다."""
+    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다.
+    ``own_classes``는 프로젝트가 소스나 클래스 파일을 가진 클래스다. 그런 컨트롤러는 프레임워크 것으로 보지 않는다."""
     if not data:
         return DispatcherFile(servlet=servlet, path=path, shape="missing")
     with gc_paused():
-        return _read_dispatcher(data, path, servlet, cached(rules), patterns)
+        return _read_dispatcher(data, path, servlet, cached(rules), patterns, own_classes)
 
 
 def _entries_of(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
@@ -674,9 +677,9 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None,
 
 
 def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: list[str] | None = None,
-                  merge: MergeFacts | None = None) -> dict[str, list[str]]:
+                  merge: MergeFacts | None = None, own_classes: frozenset = frozenset()) -> dict[str, list[str]]:
     """옮긴 파일에 한 일을 이유 코드별 이름 목록으로 반환한다. ``whole``이면 파일 전체 기준이다.
-    ``patterns``는 ``read_dispatcher``에 준 서블릿 URL 패턴과 같아야 한다.
+    ``patterns``와 ``own_classes``는 ``read_dispatcher``에 준 값과 같아야 한다.
     - ``order-set``: order를 넣은 핸들러 매핑 빈 id
     - ``mvc-removed``: Spring Boot가 대신하므로 지운 ``mvc:`` 요소 이름
     - ``mvc-namespace``: 남긴 ``mvc:`` 요소 이름. Spring Boot의 MVC 설정과 함께 있게 된다
@@ -694,7 +697,7 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
         return {}
     decls = declarations(doc, d.path, rules)
     if not whole:
-        gone = {id(x) for x in _recognise(doc, decls, rules)[0]}
+        gone = {id(x) for x in _recognise(doc, decls, rules, own_classes)[0]}
         decls = [x for x in decls if id(x) not in gone]
     notes = _carry(doc, decls, rules, patterns, [])[1]
     notes.update(_hazards(doc, decls, rules, merge, patterns))
@@ -715,8 +718,8 @@ def ordered_ids(d: DispatcherFile, rules, *, whole: bool = False, patterns: list
     return carried_notes(d, rules, whole=whole, patterns=patterns).get("order-set", [])
 
 
-def _recognise(doc: XmlDoc, all_decls: list[Decl],
-               rules) -> tuple[list[Decl], list[Prop], str, bool, str, list[str]]:
+def _recognise(doc: XmlDoc, all_decls: list[Decl], rules,
+               own: frozenset = frozenset()) -> tuple[list[Decl], list[Prop], str, bool, str, list[str]]:
     """알아본 빈, 설정, 모양, REST 컨트롤러 여부, 알아보지 못한 이유 코드와 그 빈 이름을 반환한다."""
     decls = [d for d in all_decls if not d.profile and d.el.ns == doc.root.ns]
     removed: list[Decl] = []
@@ -725,7 +728,7 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
     why = ""
     why_ids: list[str] = []
     for which in ("mvc", "json"):
-        group, shape_props, reason, ids = _shape(doc, decls, rules, which)
+        group, shape_props, reason, ids = _shape(doc, decls, rules, which, own)
         if group is None:
             if not why:
                 why, why_ids = reason, ids
@@ -737,7 +740,8 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
         break
     restful = False
     rest_cls = rules.text("dispatcher.restful.controller")
-    rest_beans = [d for d in decls if rest_cls and d.bean.simple == rest_cls and _plain_bean(d)]
+    rest_beans = [d for d in decls if rest_cls and d.bean.simple == rest_cls and d.bean.cls not in own
+                  and _plain_bean(d)]
     if rest_beans and not _refs_left(doc, removed + rest_beans):
         removed += rest_beans
         restful = True
@@ -745,14 +749,15 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
     return removed, props, shape, restful, why, why_ids
 
 
-def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None) -> DispatcherFile:
+def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None,
+                     own: frozenset = frozenset()) -> DispatcherFile:
     doc, problem = parse_xml(data, rules)
     if doc is not None and not beans_root(doc):
         doc, problem = None, "not-beans-root"
     if doc is None:
         return DispatcherFile(servlet=servlet, path=path, data=data, shape="unreadable", problem=problem)
     all_decls = declarations(doc, path, rules)
-    removed, props, shape, restful, why, why_ids = _recognise(doc, all_decls, rules)
+    removed, props, shape, restful, why, why_ids = _recognise(doc, all_decls, rules, own)
     # 7절의 고침은 원본에서 한 번 구한다. 지우는 빈 안의 고침은 나머지 파일에 넣지 않는다
     fixes = fix_plan(doc, rules)[0]
     cuts = [SpanEdit(*removal_span(doc.data, d.el.start, d.el.end), b"") for d in removed]

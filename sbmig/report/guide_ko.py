@@ -762,8 +762,8 @@ UPGRADE_GROUPS_KO = (
      "실행할 때 필요한 라이브러리(남긴 XML 설정이 쓰는 클래스의 라이브러리 포함)인데 저장소에서 버전을 찾지 못해 추가하지 "
      "않았으니, pom.xml에 직접 추가해 주세요."),
     ("NOT_WEB", "웹 애플리케이션이 아닌 모듈",
-     "`web.xml`이 없는 모듈이라 버전과 XML 설정만 고치고 실행 방식은 그대로 두었으니, 이 모듈을 실행하는 방법(배치, "
-     "직접 만든 `main` 등)이 새 버전에서도 동작하는지 확인해 주세요."),
+     "`web.xml`이 없는 모듈이라 Spring Boot 애플리케이션으로 바꾸지 않고 실행 방식을 그대로 두었습니다. 이 모듈을 "
+     "실행하는 방법(배치, 직접 만든 `main` 등)이 새 버전에서도 동작하는지 확인해 주세요."),
     ("MONGO_OPTIONAL", "MongoDB 조회 결과의 형식",
      "새 버전에서는 프레임워크의 MongoDB 조회 activity가 결과를 `Optional`로 돌려주고 이 차이는 빌드로 드러나지 않으니, "
      "그 결과를 쓰는 코드를 확인해 주세요."),
@@ -1056,7 +1056,7 @@ def module_how_ko(u: Any, m: dict) -> str:
         return "Spring Boot 애플리케이션으로 바꿈"
     if row_flag(m, "boot_style") is True:
         return "Spring Boot 방식 모듈(프레임워크 버전만 올림)"
-    return "버전과 XML 설정만 고침"
+    return "버전과 XML 설정에서 필요한 부분만 고침"
 
 
 def _upgrade_paragraph(u: Any, fw: str) -> str:

@@ -170,13 +170,17 @@ class _Survey:
         self.complete = True
         self.files: dict[str, ContextFile] = {}
         self.by_module: dict[str, list[str]] = {}
+        self.own_classes: frozenset[str] = frozenset()   # 트리에 소스나 class 파일이 있는 빈 클래스
         self._tree: Any = None
 
     def tree(self) -> Any:
         """``plan_context(tree=)``에 넘길 트리 사실(``contextxml.TreeFacts``)을 한 번 만들어 반환한다."""
         if self._tree is None:
+            more: dict[str, Any] = {}
+            if "own_classes" in {f.name for f in dataclasses.fields(contextxml.TreeFacts)}:
+                more["own_classes"] = self.own_classes
             self._tree = contextxml.TreeFacts(parents_named=frozenset(self.parents), overrides=bool(self.overrides),
-                                              complete=bool(self.complete))
+                                              complete=bool(self.complete), **more)
         return self._tree
 
 
@@ -199,9 +203,14 @@ def _override_present(cf: ContextFile, rules: Any) -> bool:
     return bool(contextxml.override_configurers(cf, rules))
 
 
-def _survey_walk(st: Any, mods: list[Module], budget: list[int]) -> list[str]:
+_CLASS_FILE_EXTS = (".java", ".kt", ".groovy", ".class")
+
+
+def _survey_walk(st: Any, mods: list[Module], budget: list[int],
+                 class_files: list[str] | None = None) -> list[str]:
     """트리에서 모든 모듈의 ``.xml`` 파일을 찾는다. 빌드 산출물과 무시 폴더는 빼고 링크는 따라가지 않는다.
-    ``files.skip_dirs``의 이름은 모듈 폴더 바로 아래에서만 뺀다. ``src`` 안에서는 빼지 않는다."""
+    ``files.skip_dirs``의 이름은 모듈 폴더 바로 아래에서만 뺀다. ``src`` 안에서는 빼지 않는다.
+    ``class_files``를 주면 같은 걸음에서 소스와 class 파일(``.java`` 등)의 경로도 모은다. 파일은 열지 않는다."""
     from sbmig.core.workspace import is_build_output_path
     skip_names = set(st.rules.strs("files.skip_dirs"))
     ignored = _ignored(st.rules)
@@ -234,6 +243,8 @@ def _survey_walk(st: Any, mods: list[Module], budget: list[int]) -> list[str]:
                 stack.append(rel)
             elif stat.S_ISREG(info.st_mode) and e.name.lower().endswith(".xml") and e.name != "pom.xml":
                 out.append(rel)
+            elif class_files is not None and stat.S_ISREG(info.st_mode) and e.name.endswith(_CLASS_FILE_EXTS):
+                class_files.append(rel)
     return sorted(out)
 
 
@@ -247,12 +258,16 @@ def _survey_xml(st: Any, mods: list[Module]) -> _Survey:
     parsed here and once more where it is planned."""
     sv = _Survey()
     budget = [_MAX_ENTRIES]
-    for rel in _survey_walk(st, mods, budget):
+    class_files: list[str] = []
+    bean_classes: set[str] = set()
+    for rel in _survey_walk(st, mods, budget, class_files):
         data, why = st.read(rel)
         if data is None:
             if why != "missing":
                 sv.complete = False                       # 읽지 못한 XML 안에 자식 빈이 있을 수 있다
             continue
+        if posixpath.basename(rel) == "web.xml":
+            bean_classes |= _web_xml_classes(data, rel)   # web.xml이 이름으로 부르는 필터, 서블릿, 리스너 클래스
         cf = contextxml.read_context(_decoded_xml(data), rel, st.rules)
         if not cf.ok:
             if cf.problem != "not-beans-root":
@@ -262,11 +277,55 @@ def _survey_xml(st: Any, mods: list[Module]) -> _Survey:
         owner = _module_of(mods, rel)
         sv.by_module.setdefault(owner.dir if owner is not None else ".", []).append(rel)
         sv.parents |= set(contextxml.parent_refs(cf))
+        bean_classes |= set(contextxml.kept_classes(cf))
         if not sv.overrides and _override_present(cf, st.rules):
             sv.overrides = True
     if budget[0] < 0:
         sv.complete = False
+    sv.own_classes = _own_classes(bean_classes, class_files)
     return sv
+
+
+def _web_xml_classes(data: bytes, rel: str) -> set[str]:
+    """``web.xml``의 ``filter-class``, ``servlet-class``, ``listener-class`` 값을 모아 반환한다. 읽지 못하면 빈 집합이다.
+
+    Candidates for `own_classes` (docs/FW-UPGRADE.md section 5.2: a project filter or servlet named like the
+    framework's is the project's). Parsed with the same reader the web plan uses (`parse_web_xml`)."""
+    try:
+        model = parse_web_xml(_decoded(_decoded_xml(data)), rel)
+    except Exception:  # noqa: BLE001 - 읽지 못한 web.xml은 웹 계획이 따로 알린다
+        return set()
+    out = {str(f.filter_class or "").strip() for f in model.filters}
+    out |= {str(sv.servlet_class or "").strip() for sv in model.servlets}
+    out |= {str(c or "").strip() for c in model.listeners}
+    return {c for c in out if c}
+
+
+def _own_classes(classes: Iterable[str], class_files: list[str]) -> frozenset[str]:
+    """빈 클래스 가운데 트리에 그 클래스의 소스나 class 파일이 있는 것을 반환한다. 파일은 열지 않는다.
+
+    docs/FW-UPGRADE.md section 6: what the tree builds itself is the project's, whatever its name. A file matches
+    when its path without the extension ends, at a path-segment boundary, with `<package as folders>/<Outer>`
+    (`a.b.Outer$Inner` and `a.b.Outer.Inner` look for `a/b/Outer`; a class without a package looks for the bare
+    name). Files are indexed by their name once, so each class costs only the files of that name."""
+    by_stem: dict[str, list[str]] = {}
+    for rel in class_files:
+        stem = posixpath.splitext(rel)[0]
+        by_stem.setdefault(posixpath.basename(stem), []).append(stem)
+    own: set[str] = set()
+    for c in classes:
+        name = str(c or "").strip().split("$", 1)[0]
+        parts = [x for x in name.split(".") if x]
+        if not parts or not all(re.fullmatch(r"[A-Za-z_][\w]*", x) for x in parts):
+            continue
+        for k in range(len(parts), 0, -1):            # a.b.Outer.Inner: Outer may not be the last part
+            want = "/".join(parts[:k])
+            if any(stem == want or stem.endswith("/" + want) for stem in by_stem.get(parts[k - 1], [])):
+                own.add(str(c).strip())
+                break
+            if k < len(parts) and not parts[k - 1][:1].isupper():
+                break                                     # a lower-case part is a package, not an outer class
+    return frozenset(own)
 
 
 class _State:
@@ -649,7 +708,7 @@ def _dispatchers(st: _State, m: Module, roots: list[str], model: Any) -> list[Di
     def read(data: bytes, path: str, servlet: str) -> DispatcherFile:
         # 같은 서블릿의 파일은 모두 같은 패턴을 받는다
         return dispatcher.read_dispatcher(data, path, servlet, st.rules, patterns=by_name.get(servlet, []),
-                                          **_tree_kw(st, dispatcher.read_dispatcher))
+                                          **_tree_kw(st, dispatcher.read_dispatcher), **_own_kw(st))
     for servlet, loc in webplan.dispatcher_servlets(model, st.rules):
         paths, state = _resolve_all(st, m, roots, None, loc)
         if not paths:
@@ -695,6 +754,14 @@ def _context_extras(st: _State, m: Module, files: list[ContextFile],
         out["other_files"] = other
     out.update(_tree_kw(st, contextxml.plan_context))
     return out
+
+
+def _own_kw(st: _State) -> dict[str, Any]:
+    """dispatcher 읽기가 ``own_classes``를 받으면 트리의 프로젝트 클래스를 넘긴다."""
+    sv = st.survey
+    if sv is None or not _names_keyword(dispatcher.read_dispatcher, "own_classes"):
+        return {}
+    return {"own_classes": sv.own_classes}
 
 
 def _tree_kw(st: _State, fn: Callable[..., Any]) -> dict[str, Any]:
@@ -1163,6 +1230,8 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     welcome, welcome_cut = _welcome_files(st, m, webplan.welcome_names(model, rules))
     # dispatcher XML과 나머지 web.xml 선언. 옮기는 dispatcher가 합쳐질 루트 컨텍스트의 사실을 함께 넘긴다
     more: dict[str, Any] = _tree_kw(st, webplan.plan_web)       # 옮기는 파일의 메모도 트리 사실로 판단한다
+    if st.survey is not None and _names_keyword(webplan.plan_web, "own_classes"):
+        more["own_classes"] = st.survey.own_classes             # carried_notes가 같은 프로젝트 클래스를 본다
     wplan = webplan.plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=set(cplan.bean_ids),
                              resources_dir=res_dir, facts=reg_facts, data=data,
                              merge=_merge_facts(st, kept, cplan), source=_class_source(st, source_dirs),
@@ -1260,6 +1329,81 @@ def _other_module(st: _State, m: Module, budget: list[int]) -> None:
                 st.write(p, new)
                 st.count("xml_fixes", n)
             st.handled.add(p)
+
+
+def _raised_modules(root: Path, rules: Any, summary: Summary, tree: Any, st: _State,
+                    core_match: Callable[[str, str], bool]) -> set[str]:
+    """이번 계획으로 프레임워크 버전이 올라가는 모듈의 폴더를 반환한다. 계획한 pom으로 버전을 다시 계산해 정한다.
+
+    The module's family version is resolved on the PLANNED poms the way the summary resolves it on the uploaded
+    ones (`modules.module_family_version`: the module's own family declarations, versions through the chain's
+    properties and management): the poms of the tree are copied, with the planned bytes, into a temporary folder
+    and read there (only poms; a few KiB each). A module counts as raised when that version is known and differs
+    from its `family_version` before the upgrade, wherever the version text lives (the root's property included).
+    A failure to read the copy gives no raised module (the row then says what the edits alone say)."""
+    import tempfile
+    planned = {rel: data for rel, data in st.writes.items() if posixpath.basename(rel) == "pom.xml"}
+    if not planned:
+        return set()
+    out: set[str] = set()
+    try:
+        with tempfile.TemporaryDirectory(prefix="sbmig-poms-") as tmp:
+            base = Path(tmp)
+            for rel in tree.poms:
+                path, _why = modules.safe_file(root, rel)
+                data = planned.get(rel)
+                if data is None and path is not None:
+                    data = modules.read_capped(path, 4 * 1024 * 1024)
+                if data is None:
+                    continue
+                (base / rel).parent.mkdir(parents=True, exist_ok=True)
+                (base / rel).write_bytes(data)
+            after = modules.read_tree(base, rules)
+            fw = modules.find_framework(after, core_match, rules)
+            for m in summary.modules:
+                new = modules.module_family_version(after, m.pom, fw, rules)
+                before = str(getattr(m, "family_version", "") or "")
+                if new and new != modules.UNKNOWN_VERSION and new != before:
+                    out.add(m.dir)
+            # 올라간 모듈에 의존하는 모듈도 실행할 때의 프레임워크 버전이 올라간다
+            out |= _depending_modules(after, summary, out)
+    except Exception as e:  # noqa: BLE001 - 다시 계산하지 못하면 편집으로만 판단한다
+        log.debug("framework upgrade: the planned module versions could not be resolved: %s", type(e).__name__)
+        return set()
+    return out
+
+
+def _depending_modules(tree: Any, summary: Summary, raised: set[str]) -> set[str]:
+    """올라간 모듈에 프로젝트 안에서 의존하는(직접 또는 거쳐서) 모듈의 폴더를 반환한다.
+
+    A module that declares no family artifact itself but depends on an in-tree module whose family version rises
+    runs on the new framework version too. In-tree modules are matched by `groupId:artifactId` of their poms."""
+    by_ga: dict[str, str] = {}
+    for m in summary.modules:
+        tp = tree.poms.get(m.pom)
+        if tp is not None and tp.artifact_id:
+            by_ga[f"{tp.group_id}:{tp.artifact_id}"] = m.dir
+    uses: dict[str, set[str]] = {}
+    for m in summary.modules:
+        tp = tree.poms.get(m.pom)
+        if tp is None:
+            continue
+        for el, managed in modules.dependency_elements(tp.root):
+            if managed:
+                continue
+            g, a = modules.dep_key(tree, m.pom, el)[:2]
+            target = by_ga.get(f"{g}:{a}")
+            if target and target != m.dir:
+                uses.setdefault(m.dir, set()).add(target)
+    out: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for d, targets in uses.items():
+            if d not in raised and d not in out and targets & (raised | out):
+                out.add(d)
+                changed = True
+    return out
 
 
 def _same_bytes(st: _State, rel: str, data: bytes) -> bool:
@@ -1567,8 +1711,13 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
             owner = _module_of(list(summary.modules), rel) if rel else None
             if owner is not None:
                 touched.add(owner.dir)
+    raised = _raised_modules(root, rules, summary, tree, st, options.core_match)
+    # 프로젝트 안의 부모 pom이 바뀐 모듈도 바뀐 것이다. 상속한 설정과 관리 버전이 달라진다
+    edited = {e.path for e in res.edits}
+    inherits = {m.dir for m in summary.modules if any(p in edited for p in tree.chain(m.pom)[1:])}
     for row in res.modules:
-        row["changed"] = "true" if row.get("path") in touched else "false"
+        path = row.get("path")
+        row["changed"] = "true" if path in touched or path in raised or path in inherits else "false"
     res.removed = sorted(st.deletes)
     res.moved = sorted(dest for dest, _data in st.moves.values())
     res.errors = st.errors

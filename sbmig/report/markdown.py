@@ -807,8 +807,8 @@ UPGRADE_GROUPS_EN = (
      "The application needs these libraries at run time (the library of a class a kept XML file uses included), but no "
      "version was found in the repository: add them to the pom."),
     ("NOT_WEB", "Modules that are not web applications",
-     "These modules have no `web.xml`: only their versions and XML were updated; check that the way they are started "
-     "(batch, own `main`) still works."),
+     "These modules have no `web.xml`: they were not made Spring Boot applications and the way they are started was "
+     "left as it is; check that it (batch, own `main`) still works on the new version."),
     ("MONGO_OPTIONAL", "MongoDB find results",
      "The framework's MongoDB find activity returns an `Optional` on the new line, which no build shows: check the "
      "code that uses its result."),
@@ -1376,7 +1376,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
             kind = ("not changed" if row_flag(m, "changed") is False else
                     "made a Spring Boot application" if module_made_application(u, m) else
                     "Spring Boot style module (framework version raised)" if row_flag(m, "boot_style") is True else
-                    "web, versions and XML only" if str(m.get("web", "")).lower() == "true" else "not web")
+                    "web, versions and XML settings adjusted where needed" if str(m.get("web", "")).lower() == "true" else "not web")
             pk = str(m.get("packaging", "") or "").strip()
             # 모듈마다 버전이 다르면 그 모듈이 올리기 전 쓰던 버전을 함께 쓴다
             ver = own.get(str(m.get("path") or "."), "")

@@ -146,6 +146,16 @@ public class TagFilter implements jakarta.servlet.Filter {
     }
 }
 """,
+    "com/example/shop/web/ExampleLazyTransactionReleaseFilter.java": """package com.example.shop.web;
+public class ExampleLazyTransactionReleaseFilter implements jakarta.servlet.Filter {
+    @Override
+    public void doFilter(jakarta.servlet.ServletRequest req, jakarta.servlet.ServletResponse res,
+                         jakarta.servlet.FilterChain chain) throws java.io.IOException, jakarta.servlet.ServletException {
+        Trace.CALLS.add("own-filter:" + ((jakarta.servlet.http.HttpServletRequest) req).getRequestURI());
+        chain.doFilter(req, res);
+    }
+}
+""",
     "com/example/shop/web/StartupListener.java": """package com.example.shop.web;
 public class StartupListener implements jakarta.servlet.ServletContextListener {
     @Override
@@ -335,7 +345,7 @@ def env(tmp_path_factory):
 
 PLANTED = "PLANTED_VALUE_77"
 SECRET_KEY = "web.init.alphaFilter.password"
-PROJECT = {"com.example.shop.web.TagFilter", "com.example.shop.web.ZetaFilter", "com.example.shop.web.AlphaFilter", "com.example.shop.web.MarkFilter",
+PROJECT = {"com.example.shop.web.TagFilter", "com.example.shop.web.ExampleLazyTransactionReleaseFilter", "com.example.shop.web.ZetaFilter", "com.example.shop.web.AlphaFilter", "com.example.shop.web.MarkFilter",
            "com.example.shop.web.StartupListener", "com.example.shop.web.EchoServlet"}
 ROOT_CONTEXT = (BEANS + '  <bean id="greetingService" class="com.example.shop.service.GreetingService">\n'
                 '    <property name="greeting" value="${shop.greeting}"/>\n  </bean>\n'
@@ -365,13 +375,15 @@ PREFIX_DISPATCHER = ('<beans xmlns="http://www.springframework.org/schema/beans"
                      + '  <bean id="listController" class="com.example.shop.web.ListController"/>\n</beans>\n')
 
 
-def _generate(env, name: str, web_xml: str, dispatchers: list[DispatcherFile], extra: list[Prop]) -> dict:
+def _generate(env, name: str, web_xml: str, dispatchers: list[DispatcherFile], extra: list[Prop],
+              own_classes: frozenset = frozenset()) -> dict:
     """Plan, generate, write and compile one variant of the classic project under ``work/<name>``."""
     rules = load_rules("Example")
     work: Path = env["work"] / name
     model = parse_web_xml(web_xml, "src/main/webapp/WEB-INF/web.xml")
     plan = plan_web(model, dispatchers, rules, lookup=lambda f: ClassInfo(path=f) if f in PROJECT else None,
-                    taken_ids={"greetingService", "devOnly"}, data=web_xml.encode("utf-8"))
+                    taken_ids={"greetingService", "devOnly"}, data=web_xml.encode("utf-8"),
+                    own_classes=own_classes)
     pkg, cls = application_names("com.example.shop", "shop-web", {"com.example.shop.service",
                                                                   "com.example.shop.web"}, rules)
     imports = ["classpath:applicationContext.xml"] + [f"classpath:{Path(p).name}" for p, _ in plan.carried]
@@ -675,3 +687,27 @@ def test_filter_on_a_slash_star_dispatcher_stays_on_the_dispatcher(env, slashsta
     assert code == 0, log
     assert _chain(seen, "/hello.do") == ["f"], log
     assert _chain(seen, "/e/x") == [] and _chain(seen, "/status") == [], log
+
+
+# a project filter whose simple name is the framework's lazy-transaction filter, mapped to /show
+OWN_LAZY_WEB_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.0">
+  <filter><filter-name>lazy</filter-name>
+    <filter-class>com.example.shop.web.ExampleLazyTransactionReleaseFilter</filter-class></filter>
+  <filter-mapping><filter-name>lazy</filter-name><url-pattern>/show</url-pattern></filter-mapping>
+</web-app>
+"""
+
+
+@pytest.fixture(scope="module")
+def ownlazy(env):
+    return _generate(env, "ownlazy", OWN_LAZY_WEB_XML, [], [],
+                     own_classes=frozenset({"com.example.shop.web.ExampleLazyTransactionReleaseFilter"}))
+
+
+def test_a_project_filter_named_like_the_frameworks_still_runs(env, ownlazy):
+    assert not any(p.key.startswith("example.web.filter.lazy-tx") for p in ownlazy["plan"].props)
+    code, seen, log = _run(env, ownlazy, "plain", requests="/show", secret=None)
+    assert code == 0, log
+    # the classic container ran the project's own filter on /show
+    assert "own-filter:/show" in seen["calls"].split(","), log

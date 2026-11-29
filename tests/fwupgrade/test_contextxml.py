@@ -790,3 +790,30 @@ def test_override_configurers_and_kept_classes():
                              b'<bean class="com.example.shop.B"/></property></bean>\n'
                              b'    <beans profile="p"><bean class="com.example.shop.C"/></beans>\n'), CTX, RULES)
     assert kept_classes(inner) == frozenset({"com.example.shop.A", "com.example.shop.B", "com.example.shop.C"})
+
+
+# ---- a class the tree builds is never a framework class, whatever its name ---------------------------------------
+
+
+def test_an_own_class_named_like_a_core_bean_class_is_kept():
+    own = frozenset({"com.example.fw.cache.ExampleEhCacheManager"})
+    plan = plan_context([read_context(ctx(PLACEHOLDER, CORE, DATASOURCE, DAO), CTX, RULES)], RULES,
+                        tree=TreeFacts(own_classes=own))
+    assert "other-class: cacheManager, ExampleEhCacheManager" in [
+        i.what for i in plan.items if i.code == "CORE_BEAN_KEPT"]
+    assert b"ExampleEhCacheManager" in plan.files[CTX]
+    # without the tree's fact the same class is the framework's and the bean goes
+    assert b"ExampleEhCacheManager" not in plan_of((CTX, ctx(PLACEHOLDER, CORE, DATASOURCE, DAO))).files[CTX]
+
+
+def test_an_own_class_named_like_the_frameworks_configurer_is_a_project_configurer():
+    conf = (b'    <bean id="cfg" class="com.example.shop.cfg.ExamplePropertySourcesPlaceholderConfigurer">\n'
+            b'        <property name="location" value="file:${CONFIG_PATH}/example.properties"/>\n    </bean>\n')
+    own = frozenset({"com.example.shop.cfg.ExamplePropertySourcesPlaceholderConfigurer"})
+    plan = plan_context([read_context(ctx(conf, CORE, DATASOURCE, DAO), CTX, RULES)], RULES,
+                        tree=TreeFacts(own_classes=own))
+    assert conf in plan.files[CTX]
+    assert [i.what for i in plan.items if i.code == "PLACEHOLDER_KEPT"] == ["project-configurer: cfg"]
+    # the framework's own class (not in the tree) on the standard location is removed as before
+    plan = plan_of((CTX, ctx(conf, CORE, DATASOURCE, DAO)))
+    assert b"ExamplePropertySourcesPlaceholderConfigurer" not in plan.files[CTX]

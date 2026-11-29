@@ -832,6 +832,70 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   classes (the project's own utilities and entities are not in the result), the upgrade way (waits for its
   document). Not checked: a real framework project, the company's parents (the generated poms rely on the role
   parents managing what `spring-boot-starter-parent` manages), Job mode with the new value.
+- **Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).** The user sent the
+  vendor's upgrade guides and decided: go to the framework's Spring Boot line ("6까지 가자"), JDK 21, the way takes
+  the place of 「JDK 21, Jakarta만 적용」 on the page, the company parents are NOT applied here, a JSP project stays
+  a war, beans a project wrote into XML stay there and are imported ("임포트 리소스는 하고 가이드에 명시해서
+  확인하라구 해야지뭐!"), only the datasource options the guide maps move to Hikari. `framework_mode: upgrade`
+  (`sbmig/fwupgrade/`, `sbmig/loop/upgrade.py`, config section `upgrade`); rules `docs/FW-UPGRADE.md`, contract
+  `docs/INTERFACES.md` "v2.1z-cn", operators `agent-doc/16-framework-upgrade.md`, fixtures `fw-upgrade-basic` and
+  `fw-upgrade-reactor`, stand-in of the framework's Boot line `fixtures/libs/example-fw/*/v2.0.0`
+  (`tests/fwupgrade/standin.py` builds and STARTS an upgraded project). The way exists only on a server whose
+  config sets `upgrade.min_version` (the first version of the framework's Boot line, a company value like
+  `upgrade.xmlns_base`): without it nothing changes. Order of a run: intake decides and gathers facts, the recipes
+  run on the tree as uploaded, the plan step `transform.framework_upgrade` raises the framework and makes the
+  project a Spring Boot application (commit `upgrade: framework on Spring Boot`), then build, fix loop
+  (`upgrade.fix_loop`, default on: my choice) and remediation. Rules that are easy to break:
+  (1) The upgrade runs AFTER the recipes (raised first, `javax` sources do not compile against the framework's
+  jakarta line and the forked recipe run fails). A step that is skipped (`nothing to change`, `recipes did not
+  run`) makes the run a `reduced` run for what FOLLOWS, and its line names the recipes that already ran.
+  (2) On incomplete evidence the project's own definition stays and an item names it; nothing a `web.xml` or a
+  context file declares disappears silently; a location is imported as written when it cannot be resolved here.
+  (3) An application that imports XML keeps classic bean overriding
+  (`spring.main.allow-bean-definition-overriding=true`).
+  (4) **A dispatcher file that is not one of the framework's shapes is "carried": merged into the one application
+  context, and equivalence with the classic layout is not promised.** Every hazard that can be seen is named in
+  its item (`dispatcher.DISPATCHER_CARRIED_REASONS`); the alternative (its own servlet with a child context) was
+  measured and is not exact either. Read section 5.1 before "fixing" one more difference of that merge.
+  (5) **An edit that is not needed is not made.** The connection pool class and `MappingJackson2JsonView` are never
+  renamed and no fix renames a property, although the vendor's guide does: three review rounds each found another
+  application that the rename stopped (a child bean, `getMaxActive`, `#{pool.maxActive}`, a
+  `PropertyOverrideConfigurer`, a file the survey did not see), and every one started with the bean left alone.
+  The library of a kept class stays on the classpath instead (`boot.kept_class_libraries`). Only classes that no
+  longer exist on the target line are renamed. Spring's classes are matched by full name. A core bean is removed
+  and the datasource moved only with every Spring XML file of the tree in view (`contextxml.TreeFacts`), and the
+  datasource only when every bean that takes it is a Spring or framework class. A Boot-style module's
+  `application.properties` is never edited. What the tree builds itself is the project's, whatever its name: an
+  artifact a pom of the tree builds is never a framework artifact, and a class the tree holds a source or class
+  file for is never a framework class (`TreeFacts.own_classes`), in every place that recognises a framework
+  class by its simple name. **When the fix of an automatic edit needs one more condition, ask
+  first whether the edit is needed at all.**
+  (6) **Addresses are named, not solved.** Several classic dispatchers answered only their own url-patterns; one
+  dispatcher on `/` answers everything. Every web module that is made a Spring Boot application gets the standing
+  item `single-dispatcher`, with `root-files-open`, `annotated-controllers`, `addresses-may-open` and
+  `shape-may-open` where more is known. Do not try to detect every way an address can open.
+  (7) No value that can be a secret is written: a literal datasource password keeps the bean in the XML, item
+  texts hold names only.
+  (8) A file the upgrade creates is in its commit even under a path the project's ignore rules hide; an existing
+  ignored file is never force-added; the step stops before writing when it would have to change such a file.
+  (9) Every sentence about the upgrade is built from what the run did (`markdown.upgrade_kind`, the module rows'
+  `boot_style` / `changed`), and a setting is named only when it governed.
+  (10) The fix loop's guard (`fixloop._upgrade_guard_unsafe`) protects the upgrade's own list of XML
+  (`UpgradeInfo.xml_files`), every definition with an id and every alias. It is a net for mistakes, not a wall.
+  Framework and vendor names never enter the repository (tokens `{Fw}` / `{fw}`). Not built: XML beans to Java
+  configuration by the LLM (the user asked whether it would cause errors; I recommended against it as a default
+  because start-up-only errors pass the build gate; not decided). Not checked: the real framework, the company
+  repository and cluster, Job mode, MSA. Seven review rounds; the last three were narrow and still found serious
+  defects, all of two kinds (an edit of ours in a kept XML file stops an application; an address opens unnamed),
+  and each was answered by doing less. I then closed the reviewing with a round that only verified the fixes
+  (every reproduction of rounds 5 to 7 clean; two defects in what round 7 itself had added, fixed):
+  equivalence for arbitrary classic applications cannot be proven on a stand-in, and the next thing that tells
+  more is a real framework project at the company. Lessons: when a feature MERGES things that were separate
+  (contexts, dispatchers), list what each side could see of the other before building, measure the alternative
+  that keeps them apart, and write the boundary into the specification on day one; a classic application is only
+  compared honestly by running it beside the upgraded one (the round-3 reviewer did, in an embedded Tomcat, and
+  found eight differences that 12,000 green tests had not); an automatic edit that follows a vendor guide is still
+  ours to justify case by case.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a
