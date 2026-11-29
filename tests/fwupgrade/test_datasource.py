@@ -14,7 +14,8 @@ HEAD = (b'<?xml version="1.0" encoding="UTF-8"?>\n'
         b'<beans xmlns="http://www.springframework.org/schema/beans"\n'
         b'       xmlns:p="http://www.springframework.org/schema/p">\n')
 TAIL = b"</beans>\n"
-DAO = b'    <bean id="dao" class="com.example.shop.Dao"><property name="dataSource" ref="ds"/></bean>\n'
+# a framework DAO: its dataSource setter takes any DataSource, so the alias of a moved pool is enough
+DAO = b'    <bean id="dao" class="com.example.fw.dao.ExampleJdbcDao"><property name="dataSource" ref="ds"/></bean>\n'
 
 
 def ds(*props: str, cls: str = "org.apache.commons.dbcp2.BasicDataSource", attrs: str = "", bean_id: str = "ds") -> bytes:
@@ -77,13 +78,12 @@ def test_u3_password_in_a_p_attribute():
     assert plan.files[CTX] == data
 
 
-def test_u3_dbcp_bean_changes_only_by_section_7():
+def test_u3_dbcp_bean_is_left_byte_for_byte():
+    # the old pool class still exists on the target line: nothing of the kept bean is rewritten
     bean = ds(*BASE, f'<property name="password" value="{SECRET}"/>', '<property name="maxActive" value="8"/>',
               cls="org.apache.commons.dbcp.BasicDataSource")
     data, cf, plan = run(bean, DAO)
-    expected = (data.replace(b"org.apache.commons.dbcp.BasicDataSource", b"org.apache.commons.dbcp2.BasicDataSource")
-                .replace(b'name="maxActive"', b'name="maxTotal"'))
-    assert plan.files[CTX] == expected
+    assert plan.files[CTX] == data
     assert SECRET not in everything_but_files(cf, plan)
 
 
@@ -139,10 +139,10 @@ def test_move_of_literal_safe_values():
 
 def test_bean_named_datasource_is_removed_without_an_alias():
     _data, _, plan = run(ds(*BASE, bean_id="dataSource"),
-                        b'    <bean id="dao" class="com.example.shop.Dao" p:dataSource-ref="dataSource"/>\n')
+                        b'    <bean id="dao" class="com.example.fw.dao.ExampleJdbcDao" p:dataSource-ref="dataSource"/>\n')
     out = plan.files[CTX]
     assert b"<alias" not in out and b"BasicDataSource" not in out
-    assert out == HEAD + b'    <bean id="dao" class="com.example.shop.Dao" p:dataSource-ref="dataSource"/>\n' + TAIL
+    assert out == HEAD + b'    <bean id="dao" class="com.example.fw.dao.ExampleJdbcDao" p:dataSource-ref="dataSource"/>\n' + TAIL
 
 
 @pytest.mark.parametrize("prop,reason", [
@@ -197,15 +197,12 @@ def test_datasource_with_constructor_or_other_attribute_stays():
 # ---- U14 ----------------------------------------------------------------------------------------------------------
 
 
-def test_u14_dbcp_datasource_that_stays_is_renamed():
+def test_u14_dbcp_datasource_that_stays_keeps_its_class_and_properties():
     bean = ds(*BASE, f'<property name="password" value="{SECRET}"/>', '<property name="maxActive" value="8"/>',
               '<property name="maxWait" value="1000"/>', cls="org.apache.commons.dbcp.BasicDataSource")
-    _, _, plan = run(bean, DAO)
-    out = plan.files[CTX]
-    assert b'class="org.apache.commons.dbcp2.BasicDataSource"' in out
-    assert b'name="maxTotal" value="8"' in out and b'name="maxWaitMillis" value="1000"' in out
-    assert b"maxActive" not in out and plan.counts["xml_fixes"] == 3
-    etree.fromstring(out)
+    data, _, plan = run(bean, DAO)
+    assert plan.files[CTX] == data and plan.counts["xml_fixes"] == 0
+    etree.fromstring(plan.files[CTX])
 
 
 def test_embedded_database_from_the_rules_is_a_datasource():
@@ -220,16 +217,11 @@ def test_embedded_database_from_the_rules_is_a_datasource():
 
 
 @pytest.mark.parametrize("where", sorted(PLANTS))
-def test_a_bean_that_stays_gets_only_section_7_and_its_password_is_in_no_record(where):
-    # dbcp (not dbcp2) so that section 7 applies: the class and maxActive are the only bytes that change
+def test_a_bean_that_stays_is_unchanged_and_its_password_is_in_no_record(where):
     bean = ds(*BASE, PLANTS[where], '<property name="maxActive" value="8"/>',
               cls="org.apache.commons.dbcp.BasicDataSource")
     data, cf, plan = run(bean, DAO)
-    start = data.index(bean)
-    out = plan.files[CTX]
-    fixed = (bean.replace(b"org.apache.commons.dbcp.BasicDataSource", b"org.apache.commons.dbcp2.BasicDataSource")
-             .replace(b'name="maxActive"', b'name="maxTotal"'))
-    assert out == data[:start] + fixed + data[start + len(bean):]
+    assert plan.files[CTX] == data
     ds_bean = next(b for b in cf.beans if b.id == "ds")
     assert all(SECRET not in p.value and "Zq7" not in p.value for p in ds_bean.props)
     assert all(SECRET not in v for v in ds_bean.attrs.values())
@@ -280,11 +272,12 @@ def test_reference_from_another_file_counts():
 
 
 def test_datasource_property_references_in_every_form_allow_the_move():
-    users = (b'    <bean id="a" class="com.example.shop.A"><property name="dataSource" ref="ds"/></bean>\n'
-             b'    <bean id="b" class="com.example.shop.B"><property name="dataSource"><ref bean="ds"/></property>'
+    users = (b'    <bean id="a" class="com.example.fw.dao.ExampleJdbcDao"><property name="dataSource" ref="ds"/></bean>\n'
+             b'    <bean id="b" class="com.example.fw.dao.ExampleJdbcDao"><property name="dataSource"><ref bean="ds"/></property>'
              b'</bean>\n'
-             b'    <bean id="c" class="com.example.shop.C" p:dataSource-ref="ds"/>\n'
-             b'    <bean id="d" class="com.example.shop.D"><property name="dataSource"><ref local="ds"/></property>'
+             b'    <bean id="c" class="org.springframework.jdbc.core.JdbcTemplate" p:dataSource-ref="ds"/>\n'
+             b'    <bean id="d" class="com.example.fw.tx.ExampleDataSourceTransactionManager"><property name="dataSource">'
+             b'<ref local="ds"/></property>'
              b'</bean>\n')
     _, _, plan = run(ds(*BASE), users)
     assert plan.datasource == "moved"
@@ -418,3 +411,39 @@ def test_an_unreadable_other_file_keeps_the_datasource():
     bad = read_context(b"<beans>", "src/main/resources/x.xml", RULES)
     plan = plan_context([read_context(HEAD + ds(*BASE) + DAO + TAIL, CTX, RULES)], RULES, other_files=[bad])
     assert plan.datasource == "kept"
+
+
+
+@pytest.mark.parametrize("user", [
+    # a project bean takes the pool through a dataSource property: its setter may be typed to the old pool class
+    b'    <bean id="monitor" class="com.example.shop.db.PoolMonitor"><property name="dataSource" ref="ds"/></bean>\n',
+    b'    <bean id="monitor" class="com.example.shop.db.PoolMonitor" p:dataSource-ref="ds"/>\n',
+    # a project class named like a Spring JDBC user is not Spring's
+    b'    <bean id="tpl" class="com.example.shop.db.JdbcTemplate"><constructor-arg ref="ds"/></bean>\n',
+])
+def test_a_project_bean_that_takes_the_pool_keeps_it(user):
+    _, _, plan = run(ds(*BASE), DAO, user)
+    assert plan.datasource == "kept" and kept_reasons(plan) == ["referenced-otherwise: ds"]
+
+
+@pytest.mark.parametrize("tree,reason", [
+    ("override", "property-override: ds"), ("incomplete", "context-not-complete: ds"),
+    ("parent", "referenced-otherwise: ds"),
+])
+def test_the_tree_keeps_the_datasource(tree, reason):
+    from sbmig.fwupgrade.contextxml import TreeFacts
+    facts = {"override": TreeFacts(overrides=True), "incomplete": TreeFacts(complete=False),
+             "parent": TreeFacts(parents_named=frozenset({"ds"}))}[tree]
+    data = HEAD + ds(*BASE) + DAO + TAIL
+    plan = plan_context([read_context(data, CTX, RULES)], RULES, tree=facts)
+    assert plan.datasource == "kept" and kept_reasons(plan) == [reason]
+    assert plan.files[CTX] == data
+    assert "property-override" in DATASOURCE_KEPT_REASONS
+
+
+def test_a_property_override_in_the_files_themselves_keeps_the_datasource():
+    over = (b'<beans xmlns="http://www.springframework.org/schema/beans" '
+            b'xmlns:context="http://www.springframework.org/schema/context">\n'
+            b'    <context:property-override location="classpath:o.properties"/>\n' + ds(*BASE) + DAO + TAIL)
+    plan = plan_context([read_context(over, CTX, RULES)], RULES)
+    assert plan.datasource == "kept" and kept_reasons(plan)[0].startswith("property-override: ds")

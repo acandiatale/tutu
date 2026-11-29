@@ -3,7 +3,7 @@
 `sbmig.fwupgrade.pipeline` runs on a temp copy of each fixture with hand-filled facts (target 2.0.0, Spring Boot
 4.1.0, a BOM that manages the Spring, H2, dbcp2 and servlet versions, a looked-up `jboss-vfs` version), the edits are
 applied with `sbmig.loop.upgrade.apply_edits`, and the tree is checked against docs/FW-UPGRADE.md section 13: U1 for
-the war, U3 / U5 / U7 / U14 for the reactor, U13 and section 7 for both. In a run the step
+the war, U3 / U5 / U7 for the reactor (its pool keeps its class), U13 and section 7 for both. In a run the step
 `transform.framework_upgrade` sees the tree the recipes left; here the copy is the tree as uploaded, plus, where a
 test says so, the one pom change the recipes make that the upgrade must undo (`spring.version` raised to 7.0.11).
 Unit speed: no Maven, no JVM; the real runs are `scripts/e2e.py --only fw-upgrade-basic,fw-upgrade-reactor`, whose
@@ -148,7 +148,9 @@ def test_u1_the_context_keeps_the_dao_the_transaction_bean_and_an_alias(basic):
         assert gone not in text, gone
     assert '<property name="queryManager" ref="queryManager"/>' in text        # the auto-configured bean's name
     codes = {i.code for i in res.items}
-    assert codes == {"XML_BEANS_KEPT", "DATASOURCE_OPTIONS", "CONFIG_PATH"}
+    assert codes == {"XML_BEANS_KEPT", "DATASOURCE_OPTIONS", "CONFIG_PATH", "WEB_FOLLOWUP"}
+    # the standing item of every module made an application; no project class is an annotated controller
+    assert what(res, "WEB_FOLLOWUP") == ["single-dispatcher"]
     assert sorted(what(res, "DATASOURCE_OPTIONS")) == ["min-idle-default: shopDataSource",
                                                        "not-carried: validationQuery"]
     assert what(res, "XML_BEANS_KEPT") == ["shopDao, transactionManager, orderCodeFormatter"]
@@ -272,10 +274,11 @@ def test_reactor_modules_and_the_u7_jar_module(reactor):
                        "com.example.stock:stock-core": ("${project.version}", None)}
 
 
-def test_reactor_web_pom_gets_the_boot_parts_and_the_dbcp2_pool(reactor):
+def test_reactor_web_pom_gets_the_boot_parts_and_keeps_the_pool_library(reactor):
     root, _res, _asis, _s = reactor
     d = deps(root / WEB / "pom.xml")
-    assert d["org.apache.commons:commons-dbcp2"] == (None, None)                  # U14: the renamed pool class needs it
+    assert "org.apache.commons:commons-dbcp2" not in d                            # the pool class is not renamed
+    assert d["commons-dbcp:commons-dbcp"] == ("1.4", None)                       # the kept class's library stays
     assert "org.springframework.boot:spring-boot-starter-jdbc" not in d           # the datasource stayed in the XML
     for ga in ("org.springframework.boot:spring-boot-starter-webmvc", "org.springframework.boot:spring-boot-starter-tomcat",
                "org.apache.tomcat.embed:tomcat-embed-jasper"):
@@ -287,12 +290,10 @@ def test_u3_the_datasource_with_a_literal_password_stays_and_is_fixed(reactor):
     root, res, asis, _s = reactor
     dao = (root / WRES / "stock-dao.xml").read_text(encoding="utf-8")
     before = asis[f"{WRES}/stock-dao.xml"].decode("utf-8")
-    want = (before.replace("org.apache.commons.dbcp.BasicDataSource", "org.apache.commons.dbcp2.BasicDataSource")
-            .replace('name="maxActive"', 'name="maxTotal"').replace('name="maxWait"', 'name="maxWaitMillis"')
-            .replace('<ref local="stockDataSource"/>', '<ref bean="stockDataSource"/>'))
-    assert dao == want                                                            # sections 6.3 and 7, nothing else
-    # the pool bean stands alone (no parent, not abstract, nobody's parent): the class rename applies
-    assert not any("xml-fix-not-applied" in i.what for i in res.items)
+    # the pool keeps its class and its property names (the class library stays declared: commons-dbcp 1.4);
+    # the only section 7 fix in this file is <ref local> -> <ref bean>
+    want = before.replace('<ref local="stockDataSource"/>', '<ref bean="stockDataSource"/>')
+    assert dao == want
     # every condition that keeps the pool is named: the kept project configurer, the literal password and the
     # context pattern that reaches the jar module (the context cannot be seen completely from this module)
     assert what(res, "DATASOURCE_KEPT") == [("placeholder-configurer-kept: stockDataSource; "
@@ -351,7 +352,8 @@ def test_u5_the_report_dispatcher_is_carried_with_an_order_and_imported(reactor)
     assert "\n\n\n" not in carried
     assert what(res, "DISPATCHER_CARRIED") == [("reportMapping, stockReportController; order-set: reportMapping; "
                                                 "mvc-removed: annotation-driven; mvc-namespace: interceptors; "
-                                                "interceptors-scoped: StockAuditInterceptor")]
+                                                "interceptors-scoped: StockAuditInterceptor; "
+                                                "addresses-may-open: annotation-driven")]
     assert res.kept_xml == ["classpath:applicationContext.xml", "classpath*:context/stock-*.xml",
                             "classpath:context/profile/stock-${stock.profile}.xml", "classpath:report-servlet.xml"]
     assert res.counts["dispatcher_carried"] == 1 and res.counts["mapping_orders"] == 1
@@ -360,9 +362,9 @@ def test_u5_the_report_dispatcher_is_carried_with_an_order_and_imported(reactor)
         < app.index('"classpath:context/profile/stock-${stock.profile}.xml"') < app.index('"classpath:report-servlet.xml"')
     p = props(root / WRES / "application.properties")
     assert p["example.web.mvc.url-pattern"] == "*.mvc" and p["example.web.json.url-pattern"] == "*.json"
-    assert what(res, "WEB_FOLLOWUP") == ["pattern-as-written: classpath*:context/stock-*.xml",
-                                         "placeholder-location: contextConfigLocation",
-                                         "dispatcher-extension: report, *.do"]
+    assert sorted(what(res, "WEB_FOLLOWUP")) == sorted(["pattern-as-written: classpath*:context/stock-*.xml",
+                                                        "placeholder-location: contextConfigLocation",
+                                                        "single-dispatcher", "dispatcher-extension: report, *.do"])
     reg = (root / WEB / "src/main/java/com/example/stock/boot/WebXmlRegistrations.java").read_text(encoding="utf-8")
     assert "new com.example.stock.web.AuditFilter()" in reg and "new com.example.stock.web.StockStartupListener()" in reg
 

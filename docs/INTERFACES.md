@@ -8956,14 +8956,25 @@ is exact and small (the bare `mvc:` removal, interceptors scoped to the dispatch
 it can make things worse (a handler mapping gets its `order` only when every key lies inside the dispatcher's
 own addresses; otherwise `order-not-set`).
 
-**Do less.** Two rules were narrowed after they kept breaking applications that start without them
-(`docs/FW-UPGRADE.md` sections 3 and 7): a section-7 class rename whose new class lacks properties (the pool
-class, the JSON views) is made only for a stand-alone bean, judged once for the whole tree
-(`xmlfix.FixScope(parents_named, complete)`, built by `pipeline._survey_xml` and handed to `plan_context`,
-`read_dispatcher`, `plan_web` / `carried_notes` and the other-module pass); and a Boot-style module's
-`application.properties` is never edited: a module raised across `upgrade.min_version` is named
-(`shape-may-open`). Versions are per module (`Module.family_version`; the rows of `UpgradeInfo.modules` carry
-`from_version`), and the project's "from" is the lowest.
+**An edit that is not needed is not made.** Three review rounds each broke an automatic edit in a kept Spring
+XML file, and each time the application started with the edit undone (`docs/FW-UPGRADE.md` sections 3, 5.2, 6
+and 7 hold the rules). What follows from it: the connection pool class and `MappingJackson2JsonView` are never
+renamed and no fix renames a property; the library of a kept class stays on the classpath instead
+(`boot.kept_class_libraries` → `PomFacts.kept_libraries`, filled by the pipeline from `contextxml.kept_classes`,
+versions for libraries the Boot BOM does not manage in `PomFacts.runtime_versions`); only classes that no longer
+exist on the target line are renamed (a Jackson 1 view without properties, with an item; the scheduler beans).
+Spring's classes are matched by full name where a same-named project class would otherwise be edited. A core
+bean is removed and the datasource moved only with the whole tree in view (`contextxml.TreeFacts(parents_named,
+overrides, complete)`, built once by the pipeline's survey of every module folder, and `other_files` = every
+other Spring XML file of the tree), and the datasource only when every bean that takes it through a property is
+a Spring class of `datasource.plain_users` or a framework class. A Boot-style module's `application.properties`
+is never edited: a module raised across `upgrade.min_version` is named (`shape-may-open`). **Addresses**: every
+web module that is made a Spring Boot application gets the standing item `single-dispatcher` (one dispatcher on
+`/` serves what several dispatchers on their own patterns did not), with `root-files-open`,
+`annotated-controllers` and `addresses-may-open` where more is known. Versions are per module
+(`Module.family_version`, resolved where Maven resolves them; the rows of `UpgradeInfo.modules` carry
+`from_version`, `boot_style`, `changed`), the project's "from" is the lowest, Boot style is one of
+`files.boot_annotations`, and the framework family never includes an artifact the tree builds itself.
 
 **Files and resets.** A file the upgrade creates is in the upgrade commit even under a path the project's ignore
 rules hide; a file that existed is never force-added; and the step stops before writing when it would have to

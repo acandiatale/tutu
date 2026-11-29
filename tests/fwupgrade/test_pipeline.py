@@ -265,7 +265,8 @@ def test_a_classic_war_is_upgraded(tmp_path, rules):
     assert '"classpath:applicationContext.xml"' in app and "extends SpringBootServletInitializer" in app
     assert res.kept_xml == ["classpath:applicationContext.xml"]
     assert res.from_version == "1.0.0" and res.to_version == TARGET and res.boot_version == BOOT
-    assert res.modules == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0"}]
+    assert res.modules == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0",
+                            "boot_style": "false", "changed": "true"}]
     assert {"XML_BEANS_KEPT", "CONFIG_PATH"} <= set(codes(res))
     assert b"spring-boot-starter-jdbc" in data_of(res, "pom.xml")     # the datasource moved (P5)
     assert res.counts["files_removed"] == 3 and res.counts["beans_removed"] == 6
@@ -328,8 +329,8 @@ def test_literal_password_stays_in_its_bean_and_nowhere_else(tmp_path, rules):
     p = props_of(res)
     assert not any(k.startswith("spring.datasource.") for k in p)
     ctx = data_of(res, "src/main/resources/applicationContext.xml")
-    # the bean is unchanged apart from section 7 (the dbcp class)
-    assert ds.replace("commons.dbcp.", "commons.dbcp2.").encode() in ctx and PASSWORD.encode() in before
+    # the bean is unchanged: the pool class is never renamed (docs/FW-UPGRADE.md section 7)
+    assert ds.encode() in ctx and PASSWORD.encode() in before
     for e in res.edits:
         if e.path != "src/main/resources/applicationContext.xml":
             assert PASSWORD.encode() not in e.data, e.path
@@ -347,12 +348,12 @@ def test_core_bean_with_an_extra_property_is_kept(tmp_path, rules):
     assert b'id="cacheManager"' in data_of(res, "src/main/resources/applicationContext.xml")
 
 
-def test_dbcp_that_stays_is_renamed(tmp_path, rules):
+def test_a_dbcp_pool_that_stays_keeps_its_class_and_properties(tmp_path, rules):
     classic(tmp_path, ds=datasource(password=PASSWORD,
                                     extra='    <property name="maxActive" value="20"/>\n'))
     ctx = data_of(run(tmp_path, rules), "src/main/resources/applicationContext.xml").decode()
-    assert "org.apache.commons.dbcp2.BasicDataSource" in ctx and 'name="maxTotal"' in ctx
-    assert 'name="maxActive"' not in ctx
+    assert "org.apache.commons.dbcp.BasicDataSource" in ctx and 'name="maxActive"' in ctx
+    assert "dbcp2" not in ctx and "maxTotal" not in ctx
 
 
 # ---------------------------------------------------------------- U5, U6, U7
@@ -414,8 +415,7 @@ def test_module_without_web_xml_gets_fixes_only(tmp_path, rules):
                   '<property name="maxActive" value="5"/></bean>\n'))
     res = run(tmp_path, rules)
     assert any(i.code == "NOT_WEB" and i.file == "shop-batch/pom.xml" for i in res.items)
-    batch = data_of(res, "shop-batch/src/main/resources/batch-context.xml").decode()
-    assert "commons.dbcp2.BasicDataSource" in batch and 'name="maxTotal"' in batch
+    assert "shop-batch/src/main/resources/batch-context.xml" not in by_path(res)   # nothing to fix there
     assert not any(e.path.startswith("shop-batch/src/main/java") for e in res.edits)
     assert "shop-web/src/main/java/com/example/shop/boot/ShopWebApplication.java" in by_path(res)
     assert {m["path"]: m["web"] for m in res.modules} == {".": "false", "shop-web": "true", "shop-batch": "false"}
@@ -588,18 +588,25 @@ def test_an_application_yml_beside_the_properties_is_an_item(tmp_path, rules):
         ("src/main/resources/application.yml", "yaml-overridden: application.yml")]
 
 
-def test_a_pool_class_renamed_in_kept_xml_reaches_the_pom_facts(tmp_path, rules, monkeypatch):
+def _spy_pom_facts(monkeypatch) -> dict:
     from sbmig.fwupgrade import pipeline
-    seen = {}
+    seen: dict = {}
     real = pipeline.pomplan.plan_poms
 
     def spy(root, summary, rules_, facts):
-        seen["pool"] = set(facts.pool_renamed)
+        seen["kept"] = {k: set(v) for k, v in (getattr(facts, "kept_libraries", None) or {}).items()}
         return real(root, summary, rules_, facts)
     monkeypatch.setattr(pipeline.pomplan, "plan_poms", spy)
-    classic(tmp_path, ds=datasource(password=PASSWORD))            # stays: the dbcp class becomes dbcp2
+    return seen
+
+
+def test_the_libraries_of_kept_classes_reach_the_pom_facts(tmp_path, rules, monkeypatch):
+    """docs/FW-UPGRADE.md section 7 / P7: a kept pool bean keeps its class, so its library must stay on the
+    classpath; the module's kept XML names it through `boot.kept_class_libraries`."""
+    seen = _spy_pom_facts(monkeypatch)
+    classic(tmp_path, ds=datasource(password=PASSWORD))            # the datasource stays in the XML
     run(tmp_path, rules)
-    assert seen["pool"] == {"."}
+    assert seen["kept"] == {".": {"commons-dbcp:commons-dbcp"}}
 
 
 def test_a_symlinked_context_file_is_unreadable_and_left_alone(tmp_path, rules):
@@ -1036,7 +1043,7 @@ def test_an_unreadable_root_context_file_is_imported_as_written(tmp_path, rules)
     assert e.kind == EDIT_MOVE and e.dest == "src/main/resources/root.xml" and e.data == b""   # moved as bytes
     assert '"classpath:root.xml"' in data_of(res, APP).decode()
     assert any(i.code == "WEB_FOLLOWUP" and i.what == "imported-as-written" for i in res.items)
-    ctx = data_of(res, "src/main/resources/applicationContext.xml").decode()
+    ctx = _after(res, tmp_path, "src/main/resources/applicationContext.xml")
     assert 'id="shopDataSource"' in ctx and 'id="queryManager"' in ctx     # the datasource state is unknown
     assert check_result(tmp_path, res) == []
 
@@ -1332,14 +1339,19 @@ def test_a_pattern_matched_root_file_gives_its_facts(tmp_path, rules, monkeypatc
     assert "com.example.shop.Inner" not in merge.root_classes                  # top-level beans only
 
 
-def test_a_root_component_scan_with_a_controller_is_named(tmp_path, rules):
-    """A root component-scan reaches a @Controller the classic dispatcher never served (section 6)."""
+PROPS_REL = "src/main/resources/application.properties"
+
+
+def _web_items(res: UpgradeResult, file: str = PROPS_REL) -> list[str]:
+    return [i.what for i in res.items if i.code == "WEB_FOLLOWUP" and i.file == file]
+
+
+def test_every_converted_web_module_gets_the_single_dispatcher_item(tmp_path, rules):
+    """One dispatcher on `/` now serves everything (docs/FW-UPGRADE.md section 5.1): a standing item, no names."""
     classic(tmp_path)
-    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
-    write(tmp_path, "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
     res = run(tmp_path, rules)
-    got = [(i.file, i.what) for i in res.items if i.code == "WEB_FOLLOWUP" and "root-scan" in i.what]
-    assert got == [("src/main/resources/applicationContext.xml", "root-scan-controllers: component-scan")]
+    assert "single-dispatcher" in _web_items(res)
+    assert not any("annotated-controllers" in w for w in _web_items(res))
     assert check_result(tmp_path, res) == []
 
 
@@ -1347,47 +1359,32 @@ def test_a_root_component_scan_with_a_controller_is_named(tmp_path, rules):
     "package com.example.shop.web;\n@org.springframework.web.bind.annotation.RestController\npublic class R {}\n",
     "package com.example.shop.web;\nimport org.springframework.stereotype.Controller;\n@Controller\npublic class R {}\n",
 ])
-def test_simple_and_qualified_names_count(tmp_path, rules, src):
+def test_an_annotated_controller_is_named_without_any_scan_element(tmp_path, rules, src):
+    """A `@Configuration` + `@ComponentScan` class or a controller declared as a `<bean>` opens its addresses
+    too: the annotation alone decides (simple and qualified names)."""
     classic(tmp_path)
-    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
     write(tmp_path, "src/main/java/com/example/shop/web/R.java", src)
     res = run(tmp_path, rules)
-    assert any(i.what == "root-scan-controllers: component-scan" for i in res.items)
+    assert "annotated-controllers" in _web_items(res)
 
 
-def test_no_controller_no_item_and_no_scan_no_item(tmp_path, rules):
-    classic(tmp_path / "a")                                         # scans services only
-    write(tmp_path / "a", "src/main/resources/applicationContext.xml", _scan_ctx())
-    write(tmp_path / "a", "src/main/java/com/example/shop/web/Advice.java",
+def test_controller_advice_is_no_controller(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/java/com/example/shop/web/Advice.java",
           "package com.example.shop.web;\n@org.springframework.web.bind.annotation.ControllerAdvice\n"
           "public class Advice {}\n")
-    assert not any("root-scan" in (i.what or "") for i in run(tmp_path / "a", rules).items)
-    classic(tmp_path / "b")                                         # a controller but no scan
-    write(tmp_path / "b", "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
-    assert not any("root-scan" in (i.what or "") for i in run(tmp_path / "b", rules).items)
+    assert "annotated-controllers" not in _web_items(run(tmp_path, rules))
 
 
 @pytest.mark.parametrize("limit", ["_SCAN_FILES", "_SCAN_BYTES", "_SCAN_FILE_CAP"])
-def test_a_root_scan_over_the_budget_is_named_unchecked(tmp_path, rules, monkeypatch, limit):
-    """A scan that stopped at a limit saw no controller, so it never claims one (docs/FW-UPGRADE.md section 6)."""
+def test_a_controller_scan_over_the_budget_is_named_unchecked(tmp_path, rules, monkeypatch, limit):
+    """A scan that stopped at a limit saw no controller, so it never claims one."""
     from sbmig.fwupgrade import pipeline
     monkeypatch.setattr(pipeline, limit, 1 if limit == "_SCAN_FILES" else 10)
     classic(tmp_path)
-    write(tmp_path, "src/main/resources/applicationContext.xml", _scan_ctx())
     write(tmp_path, "src/main/java/com/example/shop/web/Other.java", "package com.example.shop.web;\nclass Other {}\n")
-    whats = [i.what for i in run(tmp_path, rules).items]
-    assert "root-scan-unchecked: component-scan" in whats
-    assert "root-scan-controllers: component-scan" not in whats
-
-
-def test_the_item_follows_a_moved_root_file(tmp_path, rules):
-    classic(tmp_path, web_body=LISTENER.format(loc="/WEB-INF/config/root-context.xml"))
-    (tmp_path / "src/main/resources/applicationContext.xml").unlink()
-    write(tmp_path, "src/main/webapp/WEB-INF/config/root-context.xml", _scan_ctx())
-    write(tmp_path, "src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
-    res = run(tmp_path, rules)
-    files = [i.file for i in res.items if i.what == "root-scan-controllers: component-scan"]
-    assert len(files) == 1 and files[0].startswith("src/main/resources/")
+    whats = _web_items(run(tmp_path, rules))
+    assert "annotated-controllers-unchecked" in whats and "annotated-controllers" not in whats
 
 
 def test_welcome_files_spring_boot_does_not_serve_are_named(tmp_path, rules):
@@ -1529,29 +1526,18 @@ def test_a_tree_over_the_entry_budget_names_the_limit(tmp_path, rules, monkeypat
 
 def test_a_names_only_item_keeps_its_reason_parts():
     from sbmig.fwupgrade.pipeline import _repair_item
-    it = Item("XML_BEANS_KEPT", "a.xml", "shopDao, ds; xml-fix-not-applied: childDs")
+    it = Item("XML_BEANS_KEPT", "a.xml", "shopDao, view; json-view-kept: view")
     _repair_item(it)
-    assert it.what == "shopDao, ds; xml-fix-not-applied: childDs"
+    assert it.what == "shopDao, view; json-view-kept: view"
+    bare = Item("XML_BEANS_KEPT", "a.xml", "; json-view-kept")
+    _repair_item(bare)
+    assert bare.what == "; json-view-kept"
     bad = Item("XML_BEANS_KEPT", "a.xml", "shopDao; not a reason")
     _repair_item(bad)
     assert bad.what == ""
 
 
-def test_a_fix_not_applied_because_of_inheritance_is_named_in_a_jar_module(tmp_path, rules):
-    """docs/FW-UPGRADE.md section 7: the pool rename follows `parent`; a child whose parent is not in the file is
-    not judged, so the family is not renamed and the bean is named under `xml-fix-not-applied`."""
-    root = _reactor_with_a_jar_module(tmp_path)
-    write(root, "shop-core/src/main/resources/pool-beans.xml", context(
-        '  <bean id="childPool" parent="poolBase">\n    <property name="maxActive" value="5"/>\n  </bean>\n'))
-    res = run(root, rules)
-    items = [(i.code, i.what) for i in res.items if i.file == "shop-core/src/main/resources/pool-beans.xml"]
-    assert ("XML_BEANS_KEPT", "childPool; xml-fix-not-applied: childPool") in items, res.items
-    assert check_result(root, res) == []
-    assert ("XML_BEANS_KEPT", "childPool; xml-fix-not-applied: childPool") in \
-        [(i.code, i.what) for i in res.items if i.file.endswith("pool-beans.xml")]
-
-
-# ---------------------------------------------------------------- one section-7 scope for the whole tree
+# ---------------------------------------------------------------- kept classes and the tree facts
 
 OLD_POOL = "org.apache.commons.dbcp.BasicDataSource"
 NEW_POOL = "org.apache.commons.dbcp2.BasicDataSource"
@@ -1583,9 +1569,11 @@ def _after(res: UpgradeResult, root: Path, rel: str) -> str:
     return (e.data if e is not None and e.data else (root / rel).read_bytes()).decode()
 
 
-def test_a_parent_in_another_module_keeps_the_whole_family_unrenamed(tmp_path, rules):
-    """The parent lives in a jar module's file, the child in the war's context: one scope for the tree, so
-    neither is renamed (docs/FW-UPGRADE.md section 7) and the child is named."""
+def test_a_pool_family_across_modules_keeps_its_classes_and_both_modules_keep_the_library(tmp_path, rules,
+                                                                                         monkeypatch):
+    """The parent lives in a jar module's file, the child in the war's context: nothing is renamed, and each
+    module whose kept XML uses the old pool class gets its library in the pom facts."""
+    seen = _spy_pom_facts(monkeypatch)
     root = _xmod(tmp_path)
     res = run(root, rules)
     assert res.errors == [], res.errors
@@ -1593,55 +1581,20 @@ def test_a_parent_in_another_module_keeps_the_whole_family_unrenamed(tmp_path, r
     war_ctx = _after(res, root, "shop-web/src/main/resources/applicationContext.xml")
     assert 'name="maxActive"' in war_ctx and "maxTotal" not in war_ctx
     assert NEW_POOL not in "".join(e.data.decode("utf-8", "replace") for e in res.edits if e.data)
-    assert any("xml-fix-not-applied" in (i.what or "") and "basePool" in i.what for i in res.items), res.items
+    assert seen["kept"].get("shop-core") == {"commons-dbcp:commons-dbcp"}
     assert check_result(root, res) == []
 
 
-def test_one_scope_object_reaches_every_place_that_fixes_xml(tmp_path, rules, monkeypatch):
-    from sbmig.fwupgrade import pipeline
-    seen = []
-    for mod, name in ((pipeline.contextxml, "plan_context"), (pipeline.dispatcher, "read_dispatcher"),
-                      (pipeline.xmlfix, "fix_spring_xml_report")):
-        real = getattr(mod, name)
-
-        def spy(*a, _real=real, _name=name, **kw):
-            seen.append((_name, kw.get("fix_scope", kw.get("scope"))))
-            return _real(*a, **kw)
-        spy.__signature__ = __import__("inspect").signature(real)
-        monkeypatch.setattr(mod, name, spy)
-    root = _xmod(tmp_path)
-    run(root, rules)
-    names = {n for n, _s in seen}
-    assert names == {"plan_context", "read_dispatcher", "fix_spring_xml_report"}, names
-    scopes = {id(s) for _n, s in seen}
-    assert len(scopes) == 1 and seen[0][1] is not None
-    assert "basePool" in seen[0][1].parents_named and seen[0][1].complete
-
-
-def test_an_unreadable_spring_xml_anywhere_stops_every_pool_rename(tmp_path, rules):
-    root = _reactor_with_a_jar_module(tmp_path)
-    write(root, "shop-core/src/main/resources/pool.xml", context(REP_POOL))
-    write(root, "shop-core/src/main/resources/broken-beans.xml", DECL + BEANS + '  <bean id="x" class="a.B">\n</beans>\n')
-    res = run(root, rules)
-    assert OLD_POOL in _after(res, root, "shop-core/src/main/resources/pool.xml")
-    assert any("xml-fix-not-applied" in (i.what or "") and "reportDs" in i.what for i in res.items), res.items
-    write(root, "shop-core/src/main/resources/broken-beans.xml", context())      # readable again: renamed
-    res = run(root, rules)
-    assert NEW_POOL in _after(res, root, "shop-core/src/main/resources/pool.xml")
-
-
-def test_a_carried_file_with_a_stand_alone_pool_gets_the_pool_library(tmp_path, rules):
-    """docs/FW-UPGRADE.md section 7 and P7: the carried dispatcher file is the only place with the old pool; its
-    rename reaches the pom plan like the root plan's."""
-    classic(tmp_path, ds="")
+def test_a_carried_file_with_the_old_pool_keeps_it_and_names_its_library(tmp_path, rules, monkeypatch):
+    seen = _spy_pom_facts(monkeypatch)
+    classic(tmp_path, ds="", json=False)
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc") + servlet("rep", "*.do")))
     write(tmp_path, "src/main/webapp/WEB-INF/rep-servlet.xml", REP_SERVLET.replace("</beans>", REP_POOL + "</beans>"))
-    ctx = tmp_path / "src/main/resources/applicationContext.xml"
-    ctx.write_text(context(CORE_BEANS))
-    res = run(tmp_path, rules, managed=lambda g, a: a in ("spring-webmvc", "commons-dbcp2"))
+    (tmp_path / "src/main/resources/applicationContext.xml").write_text(context(CORE_BEANS))
+    res = run(tmp_path, rules)
     carried = _after(res, tmp_path, "src/main/resources/rep-servlet.xml")
-    assert NEW_POOL in carried
-    assert "<artifactId>commons-dbcp2</artifactId>" in data_of(res, "pom.xml").decode()
+    assert OLD_POOL in carried and NEW_POOL not in carried
+    assert seen["kept"] == {".": {"commons-dbcp:commons-dbcp"}}
 
 
 def test_a_datasource_named_in_a_carried_file_stays(tmp_path, rules):
@@ -1656,22 +1609,119 @@ def test_a_datasource_named_in_a_carried_file_stays(tmp_path, rules):
     assert not any(k.startswith("spring.datasource.") for k in props_of(res))
 
 
-@pytest.mark.parametrize("bid", ["ds:orders", "ds#orders"])
-def test_a_not_renamed_bean_without_a_safe_name_keeps_its_reason(tmp_path, rules, bid):
+def test_a_controller_in_a_jar_module_is_named_on_the_war(tmp_path, rules):
+    """The @Controller lives in a jar module of the tree; the war module that became an application is named."""
     root = _reactor_with_a_jar_module(tmp_path)
-    write(root, "shop-core/src/main/resources/child.xml", context(
-        f'  <bean id="{bid}" parent="elsewherePool">\n    <property name="maxActive" value="7"/>\n  </bean>\n'))
-    res = run(root, rules)
-    assert check_result(root, res) == []
-    got = [i.what for i in res.items if i.code == "XML_BEANS_KEPT" and i.file.endswith("child.xml")]
-    assert got and "xml-fix-not-applied" in got[0] and bid not in got[0], got
-
-
-def test_a_controller_in_a_jar_module_counts_for_the_root_scan(tmp_path, rules):
-    """The war's root context scans a package whose @Controller lives in a jar module of the tree."""
-    root = _reactor_with_a_jar_module(tmp_path)
-    write(root, "shop-web/src/main/resources/applicationContext.xml", _scan_ctx())
     write(root, "shop-core/src/main/java/com/example/shop/web/SecretController.java", SECRET_CONTROLLER)
     res = run(root, rules)
-    assert ("shop-web/src/main/resources/applicationContext.xml", "root-scan-controllers: component-scan") in \
-        [(i.file, i.what) for i in res.items]
+    assert "annotated-controllers" in _web_items(res, "shop-web/src/main/resources/application.properties")
+    assert "single-dispatcher" in _web_items(res, "shop-web/src/main/resources/application.properties")
+
+
+
+
+# ---------------------------------------------------------------- the survey of the tree and the tree facts
+
+
+def _survey(root: Path, rules):
+    from sbmig.fwupgrade import pipeline
+    summary = upgradable_summary(root, rules, core_match)
+    st = pipeline._State(root, pipeline.contextxml.cached(rules))
+    return pipeline._survey_xml(st, list(summary.modules))
+
+
+def test_the_survey_sees_xml_in_a_folder_the_pom_adds_and_in_a_build_named_folder(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/config/child-ds.xml", context('  <bean id="c" parent="poolA"/>\n'))
+    write(tmp_path, "src/main/resources/build/child2.xml", context('  <bean id="d" parent="poolB"/>\n'))
+    write(tmp_path, "src/main/java/com/example/shop/beans.xml", context('  <bean id="e" parent="poolC"/>\n'))
+    write(tmp_path, "target/classes/old.xml", context('  <bean id="f" parent="poolOut"/>\n'))
+    sv = _survey(tmp_path, rules)
+    assert {"poolA", "poolB", "poolC"} <= sv.parents and "poolOut" not in sv.parents
+    assert sv.complete
+
+
+def test_a_utf16_spring_xml_is_read_and_an_unparsable_xml_makes_the_survey_incomplete(tmp_path, rules):
+    classic(tmp_path)
+    text = context('  <bean id="u" parent="poolU"/>\n').replace('encoding="UTF-8"', 'encoding="UTF-16"')
+    write(tmp_path, "src/main/resources/u16.xml", "﻿".encode("utf-16-le") + text.encode("utf-16-le"))
+    sv = _survey(tmp_path, rules)
+    assert "poolU" in sv.parents and sv.complete
+    write(tmp_path, "src/main/resources/broken.xml", DECL + BEANS + '  <bean id="x" class="a.B">\n</beans>\n')
+    assert not _survey(tmp_path, rules).complete
+
+
+def test_the_plan_gets_the_tree_facts_and_every_other_spring_xml_of_the_tree(tmp_path, rules, monkeypatch):
+    """docs/FW-UPGRADE.md sections 6.1 and 6.3: the two removals are judged with the whole tree in view."""
+    from sbmig.fwupgrade import pipeline
+    seen = {}
+    real = pipeline.contextxml.plan_context
+
+    def spy(files, rules_, **kw):
+        seen.update(kw)
+        return real(files, rules_, **kw)
+    spy.__signature__ = __import__("inspect").signature(real)
+    monkeypatch.setattr(pipeline.contextxml, "plan_context", spy)
+    root = _xmod(tmp_path)
+    write(root, "shop-core/src/main/resources/override.xml", context(
+        '  <bean class="org.springframework.beans.factory.config.PropertyOverrideConfigurer"/>\n'))
+    run(root, rules)
+    others = {f.path for f in seen["other_files"]}
+    assert "shop-core/src/main/resources/common-ds.xml" in others and "shop-core/src/main/resources/override.xml" in others
+    assert "shop-web/src/main/resources/applicationContext.xml" not in others
+    tree = seen["tree"]
+    assert "basePool" in tree.parents_named and tree.overrides is True and tree.complete is True
+
+
+BOOT_IMPORTING_APP = ("package com.example.inv;\n\nimport org.springframework.boot.autoconfigure.SpringBootApplication;\n"
+                      "import org.springframework.context.annotation.ImportResource;\n\n@SpringBootApplication\n"
+                      '@ImportResource({"classpath:legacy/beans.xml", "classpath*:extra/*-ctx.xml"})\n'
+                      '// @ImportResource("classpath:commented.xml")\npublic class InventoryApplication {}\n')
+
+
+def test_xml_a_boot_style_module_imports_through_its_application_class_is_listed(tmp_path):
+    rules = load_rules("Example", {"upgrade": {"min_version": TARGET}})
+    write(tmp_path, "pom.xml", BOOT_LOW_POM)
+    write(tmp_path, "src/main/java/com/example/inv/InventoryApplication.java", BOOT_IMPORTING_APP)
+    write(tmp_path, "src/main/resources/legacy/beans.xml", context())
+    write(tmp_path, "src/main/resources/extra/a-ctx.xml", context())
+    write(tmp_path, "src/main/resources/commented.xml", context())
+    write(tmp_path, "src/main/resources/stray.xml", context())
+    res = run(tmp_path, rules)
+    assert res.xml_files == ["src/main/resources/extra/a-ctx.xml", "src/main/resources/legacy/beans.xml"]
+
+
+def test_module_rows_say_boot_style_and_whether_the_plan_touched_the_module(tmp_path, rules):
+    root = _reactor_with_a_jar_module(tmp_path)
+    write(root, "shop-idle/pom.xml", pom("shop-idle", packaging="jar", version=""))
+    p = root / "pom.xml"
+    p.write_text(p.read_text().replace("<module>shop-web</module>", "<module>shop-web</module><module>shop-idle</module>"))
+    res = run(root, rules)
+    rows = {r["path"]: r for r in res.modules}
+    assert rows["shop-web"]["changed"] == "true" and rows["shop-web"]["boot_style"] == "false"
+    assert set(rows["shop-core"]) >= {"path", "web", "packaging", "from_version", "boot_style", "changed"}
+    for path, row in rows.items():
+        under = [e for e in res.edits if any(
+            r and (path == "." and not any(r.startswith(d + "/") for d in rows if d != ".") or r.startswith(path + "/"))
+            for r in (e.path, e.dest))]
+        assert row["changed"] == ("true" if under else "false"), (path, [e.path for e in under])
+
+
+
+def test_a_module_whose_pom_needs_no_change_is_unchanged_and_gets_no_edit(tmp_path, rules):
+    """`changed` means the module's bytes change: a pom the pom plan would write back byte for byte is no edit,
+    and its row says "false"; a module whose pom gets the family version raised says "true"."""
+    root = _reactor_with_a_jar_module(tmp_path)
+    write(root, "shop-idle/pom.xml", pom("shop-idle", packaging="jar", version=""))
+    p = root / "pom.xml"
+    p.write_text(p.read_text().replace("<module>shop-web</module>",
+                                       "<module>shop-web</module><module>shop-idle</module>"))
+    first = run(root, rules)
+    planned = next(e.data for e in first.edits if e.path == "shop-idle/pom.xml")
+    write(root, "shop-idle/pom.xml", planned)                       # already what the plan writes
+    res = run(root, rules)
+    assert "shop-idle/pom.xml" not in by_path(res)
+    rows = {r["path"]: r for r in res.modules}
+    assert rows["shop-idle"]["changed"] == "false"
+    assert rows["shop-web"]["changed"] == "true"
+    assert any(e.path == "shop-web/pom.xml" and b"2.0.0" in e.data for e in res.edits)   # its version is raised

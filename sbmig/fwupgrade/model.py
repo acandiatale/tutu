@@ -147,8 +147,6 @@ class ContextPlan:
     datasource: str = "none"
     bean_ids: set[str] = field(default_factory=set)
     counts: dict[str, int] = field(default_factory=dict)
-    # 남는 빈의 풀 클래스를 dbcp2로 바꿨으면 True다. pom에 그 라이브러리가 있어야 한다
-    pool_renamed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +176,6 @@ class DispatcherFile:
     whole_ids: list[str] = field(default_factory=list)
     problem: str = ""
     problem_ids: list[str] = field(default_factory=list)   # 모양을 알아보지 못하게 한 빈의 id(안전한 이름만)
-    pool_renamed: bool = False             # 옮기는 내용에 새 풀 클래스를 썼다. 그 모듈 pom에 풀 의존성을 넣는다
 
 
 @dataclass
@@ -298,8 +295,6 @@ class PomFacts:
     runtime_versions: dict[str, str] = field(default_factory=dict)
     web_starter: tuple[str, str] = ("org.springframework.boot", "spring-boot-starter-web")
     datasource_moved: set[str] = field(default_factory=set)
-    # 남는 XML의 풀 클래스를 dbcp2로 바꾼 모듈의 dir. 그 모듈 pom에 boot.pool_dependency를 넣는다
-    pool_renamed: set[str] = field(default_factory=set)
     # datasource가 XML에 남은 웹 모듈의 dir. 그 모듈 pom에 boot.jdbc_library를 넣는다
     datasource_kept: set[str] = field(default_factory=set)
     # Boot BOM이 관리하는 버전(g:a -> 버전). 프로젝트 밖의 부모를 그대로 둘 때 명시 버전을 이 값으로 맞춘다
@@ -310,6 +305,9 @@ class PomFacts:
     # 업로드한 그대로의 pom(경로 -> 바이트). 업그레이드는 레시피 뒤에 돌므로, BOM보다 높은 버전이
     # 프로젝트가 올린 것인지 이번 실행의 레시피가 쓴 것인지 여기서 가린다. None이면 지금 pom을 올라온 것으로 본다
     asis_poms: Optional[dict[str, bytes]] = None
+    # 남는 XML이 쓰는 클래스의 라이브러리(모듈 dir -> g:a 모음, boot.kept_class_libraries).
+    # 그 모듈의 pom에 선언돼 있지 않으면 넣는다. BOM이 관리하지 않는 것의 버전은 runtime_versions에 있다
+    kept_libraries: dict[str, set[str]] = field(default_factory=dict)
     # Boot BOM이 직접 가져오는 BOM과 그 버전(g:a -> 버전). 프로젝트가 같은 BOM을 따로 가져오면 명시 버전처럼 정리한다
     # None이면 모른다는 뜻이고, 그때는 Boot BOM이 관리하는 그룹으로 추정한다
     bom_imports: Optional[dict[str, str]] = None

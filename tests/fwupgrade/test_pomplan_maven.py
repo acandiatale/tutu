@@ -443,3 +443,68 @@ def test_own_old_boot_bom_import_gives_way_to_the_starter_parent(tmp_path, env):
                                "[m:groupId='org.springframework.boot']", namespaces=NS)}
     assert {v for _a, v in boot} == {BOOT}, sorted(boot)[:10]
     assert _versions(eff, "spring-boot-starter-web") == [BOOT]
+
+
+def test_child_override_of_a_managed_version_reaches_the_target(tmp_path, env):
+    # the root manages the core at ${fwv}=2.0.0, the module overrides fwv=1.0.0: Maven resolves 1.0.0 in the module
+    cfg, bom = env
+    _write(tmp_path, "pom.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>com.example.shop</groupId>
+    <artifactId>shop</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <modules><module>app</module></modules>
+    <properties><fwv>2.0.0</fwv></properties>
+    <dependencyManagement><dependencies>
+        <dependency><groupId>{G}</groupId><artifactId>{CORE}</artifactId><version>${{fwv}}</version></dependency>
+    </dependencies></dependencyManagement>
+</project>
+""")
+    _write(tmp_path, "app/pom.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <parent><groupId>com.example.shop</groupId><artifactId>shop</artifactId><version>1.0.0</version></parent>
+    <artifactId>app</artifactId>
+    <properties><fwv>1.0.0</fwv></properties>
+    <dependencies>
+        <dependency><groupId>{G}</groupId><artifactId>{CORE}</artifactId></dependency>
+    </dependencies>
+</project>
+""")
+    assert _versions(_effective(cfg, tmp_path / "app"), CORE) == ["1.0.0"]
+    _plan(tmp_path, _facts(bom))
+    assert _versions(_effective(cfg, tmp_path / "app"), CORE) == [TARGET]
+
+
+def test_library_of_a_kept_class_is_resolved_after_the_plan(tmp_path, env):
+    # the kept XML needs commons-dbcp, the pom does not declare it: the plan adds it and Maven resolves it
+    cfg, bom = env
+    if not (mvnmod.local_repo_path(cfg) / "commons-dbcp/commons-dbcp/1.4").is_dir():
+        pytest.skip("commons-dbcp 1.4 is not in the local repository")
+    # the core sits in an inactive profile only, so that Maven resolves nothing installed nowhere
+    _write(tmp_path, "pom.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>com.example.shop</groupId>
+    <artifactId>shop-lib</artifactId>
+    <version>1.0.0</version>
+    <profiles><profile><id>fw</id><dependencies>
+        <dependency><groupId>{G}</groupId><artifactId>{CORE}</artifactId><version>1.0.0</version></dependency>
+    </dependencies></profile></profiles>
+</project>
+""")
+    facts = _facts(bom, runtime_versions={"commons-dbcp:commons-dbcp": "1.4"})
+    facts.kept_libraries = {".": {"commons-dbcp:commons-dbcp"}}
+    _plan(tmp_path, facts)
+    eff = _effective(cfg, tmp_path)
+    assert _versions(eff, "commons-dbcp") == ["1.4"]
+    out = tmp_path / "deps.txt"
+    code, text, _cmd = _mvn(cfg, tmp_path, ["org.apache.maven.plugins:maven-dependency-plugin:3.8.1:list",
+                                           f"-DoutputFile={out}",
+                                           "-DexcludeTransitive=true"])
+    if code != 0 and any(w in text for w in OFFLINE_WORDS):
+        pytest.skip(f"Maven offline lacks something: {text[-1500:]}")
+    assert code == 0, text[-4000:]
+    assert "commons-dbcp:commons-dbcp:jar:1.4" in out.read_text(encoding="utf-8")

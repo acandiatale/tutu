@@ -484,20 +484,49 @@ def facts_bom(**kw) -> PomFacts:
     return facts(**base)
 
 
-def test_pool_dependency_for_a_renamed_pool_class(tmp_path, rules):
-    # a kept dbcp bean got the dbcp2 class: the jar must be on the classpath
-    write(tmp_path, "pom.xml", pom("web", packaging="war", deps=dep(G, CORE, "1.0.0")
-                                   + dep("commons-dbcp", "commons-dbcp", "1.4")))
+def _kept(f: PomFacts, libs: dict) -> PomFacts:
+    f.kept_libraries = libs                          # field asked for in the report
+    return f
+
+
+def test_library_of_a_kept_class_is_added_when_the_chain_does_not_declare_it(tmp_path, rules):
+    # a kept XML bean uses org.apache.commons.dbcp.BasicDataSource and nothing declares commons-dbcp
+    write(tmp_path, "pom.xml", pom("web", packaging="war", deps=dep(G, CORE, "1.0.0")))
     write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
-    _, p = plan(tmp_path, rules, facts_bom(pool_renamed={"."}))
+    libs = {".": {"commons-dbcp:commons-dbcp", "org.apache.commons:commons-dbcp2"}}
+    f = _kept(facts_bom(runtime_versions={"commons-dbcp:commons-dbcp": "1.4"}), libs)
+    _, p = plan(tmp_path, rules, f)
     out = p.files["pom.xml"]
-    assert dep_version(out, "commons-dbcp2") == [] and "commons-dbcp2" in xp(out, "//m:artifactId")
-    assert dep_version(out, "commons-dbcp") == ["1.4"]                       # the old library stays
-    _, p = plan(tmp_path, rules, facts_bom(pool_renamed={"."}, managed=lambda g, a: False))
-    assert "commons-dbcp2" not in xp(p.files["pom.xml"], "//m:artifactId")
-    assert ("RUNTIME_DEPENDENCY", "org.apache.commons:commons-dbcp2") in [(i.code, i.what) for i in p.items]
+    assert dep_version(out, "commons-dbcp") == ["1.4"]                     # not managed: the facts' version
+    assert "commons-dbcp2" in xp(out, "//m:artifactId") and dep_version(out, "commons-dbcp2") == []   # managed
+    # no version known: not added, item instead
+    _, p = plan(tmp_path, rules, _kept(facts_bom(runtime_versions={}), libs))
+    assert "commons-dbcp" not in xp(p.files["pom.xml"], "/m:project/m:dependencies/m:dependency/m:artifactId")
+    assert ("RUNTIME_DEPENDENCY", "commons-dbcp:commons-dbcp") in [(i.code, i.what) for i in p.items]
+    # nothing asked: nothing added
     _, p = plan(tmp_path, rules, facts_bom())
     assert "commons-dbcp2" not in xp(p.files["pom.xml"], "//m:artifactId")
+
+
+def test_declared_library_of_a_kept_class_is_left_alone(tmp_path, rules):
+    # declared in the tree parent's profile: counts; its version 1.4 stays
+    prof = "<profile><id>p</id><dependencies>" + dep("commons-dbcp", "commons-dbcp", "1.4") + "</dependencies></profile>"
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["web"], profiles=prof, deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "web/pom.xml", pom("web", packaging="war", parent=PARENT))
+    write(tmp_path, "web/src/main/webapp/WEB-INF/web.xml", "<web-app/>")
+    f = _kept(facts_bom(runtime_versions={"commons-dbcp:commons-dbcp": "1.4"}), {"web": {"commons-dbcp:commons-dbcp"}})
+    _, p = plan(tmp_path, rules, f)
+    assert "commons-dbcp" not in xp(p.files["web/pom.xml"], "//m:artifactId")
+    assert xp(p.files.get("pom.xml", (tmp_path / "pom.xml").read_bytes()), "//m:profile//m:version") == ["1.4"]
+
+
+def test_a_management_entry_alone_does_not_declare_a_kept_library(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("web", packaging="war", deps=dep(G, CORE, "1.0.0"),
+                                   managed=dep("commons-dbcp", "commons-dbcp", "1.4")))
+    write(tmp_path, "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
+    f = _kept(facts_bom(runtime_versions={"commons-dbcp:commons-dbcp": "1.4"}), {".": {"commons-dbcp:commons-dbcp"}})
+    _, p = plan(tmp_path, rules, f)
+    assert dep_version(p.files["pom.xml"], "commons-dbcp") == ["1.4"]
 
 
 CORP = ("<parent><groupId>com.example.corp</groupId><artifactId>corp-parent</artifactId><version>1</version>"
@@ -961,3 +990,44 @@ def test_estimate_without_the_import_list_matches_equal_groups_only(tmp_path, ru
                                                 managed=lambda g, a: f"{g}:{a}" in managed))
     # a sub-group of Spring Boot's does not make gax-bom covered; spring-framework-bom's group is managed itself
     assert _imports(p.files["pom.xml"]) == [("gax-bom", "2.0.0")]
+
+
+# --- a version raised where Maven resolves it (docs/FW-UPGRADE.md section 4, P2) ----------------------------------
+def test_child_override_of_a_managed_version_property_is_raised(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["app"], props="<fwv>2.0.0</fwv>",
+                                   managed=dep(G, CORE, "${fwv}")))
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, props="<fwv>1.0.0</fwv>", deps=dep(G, CORE)))
+    _, p = plan(tmp_path, rules)
+    assert xp(p.files["app/pom.xml"], "/m:project/m:properties/m:fwv") == [TARGET]
+    assert xp(p.files.get("pom.xml", (tmp_path / "pom.xml").read_bytes()), "/m:project/m:properties/m:fwv") == [TARGET]
+
+
+def test_child_override_of_an_inherited_dependency_version_is_raised(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["app"], props="<fwv>1.0.0</fwv>",
+                                   deps=dep(G, CORE, "${fwv}")))
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, props="<fwv>1.5.0</fwv>"))
+    _, p = plan(tmp_path, rules)
+    assert xp(p.files["app/pom.xml"], "/m:project/m:properties/m:fwv") == [TARGET]
+    assert xp(p.files["pom.xml"], "/m:project/m:properties/m:fwv") == [TARGET]
+
+
+def test_child_override_is_not_lowered_nor_raised_when_shared(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"], props="<fwv>1.0.0</fwv>",
+                                   managed=dep(G, CORE, "${fwv}")))
+    write(tmp_path, "a/pom.xml", pom("a", parent=PARENT, props="<fwv>3.0.0</fwv>", deps=dep(G, CORE)))
+    write(tmp_path, "b/pom.xml", pom("b", parent=PARENT, props="<fwv>1.0.0</fwv>",
+                                     deps=dep(G, CORE) + dep("org.other", "lib", "${fwv}")))
+    _, p = plan(tmp_path, rules)
+    assert "a/pom.xml" not in p.files or xp(p.files["a/pom.xml"], "/m:project/m:properties/m:fwv") == ["3.0.0"]
+    assert "b/pom.xml" not in p.files or xp(p.files["b/pom.xml"], "/m:project/m:properties/m:fwv") == ["1.0.0"]
+
+
+def test_the_projects_own_module_is_never_a_removed_family_module(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["example-fw-ext", "app"]))
+    write(tmp_path, "example-fw-ext/pom.xml",
+          pom("example-fw-ext", group=G, version="3.0.0", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, deps=dep(G, "example-fw-ext", "3.0.0")
+                                       + dep(G, CORE, "1.0.0")))
+    _, p = plan(tmp_path, rules, facts(published=lambda g, a: a == CORE))
+    assert [i for i in p.items if i.code == "REMOVED_MODULE"] == []
+    assert dep_version(p.files["app/pom.xml"], "example-fw-ext") == ["3.0.0"]

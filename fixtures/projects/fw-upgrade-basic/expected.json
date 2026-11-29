@@ -658,6 +658,12 @@
           "path": "src/main/resources/application.properties",
           "contains": "spring.main.allow-bean-definition-overriding=true"
         }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "now one dispatcher on `/` answers everything"
+        }
       }
     ]
   }

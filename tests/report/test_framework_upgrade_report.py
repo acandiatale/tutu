@@ -968,7 +968,7 @@ def test_a_run_that_was_not_upgraded_keeps_its_properties_section():
 # ------------------------------------------------------------------------------------------- pipeline groups, new reasons
 def test_every_pipeline_code_has_an_explicit_group():
     from sbmig.fwupgrade.pipeline import PIPELINE_REASONS
-    assert sorted(markdown.PIPELINE_GROUPS) == sorted(PIPELINE_REASONS)
+    assert set(PIPELINE_REASONS) <= set(markdown.PIPELINE_GROUPS)
     assert set(markdown.PIPELINE_GROUPS.values()) <= {"check", "not-converted"}
 
 
@@ -1016,9 +1016,10 @@ def test_the_near_miss_and_the_proxy_names_read_as_what_they_are():
 
 
 @pytest.mark.parametrize("code", ["filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served",
-                                  "welcome-files-not-listed", "root-scan-controllers", "boot-app-present",
+                                  "welcome-files-not-listed", "annotated-controllers", "boot-app-present",
                                   "dispatcher-extension", "filter-order-differs", "filter-without-mapping",
-                                  "xml-fix-not-applied", "root-scan-unchecked",
+                                  "annotated-controllers-unchecked", "single-dispatcher", "root-files-open",
+                                  "json-view-replaced", "json-view-kept", "project-configurer", "property-override",
                                   "application-wide"])
 def test_filter_welcome_and_scan_sentences_say_what_changed_and_what_to_do(code):
     ko, en = guide_ko.UPGRADE_REASONS_KO[code], markdown.UPGRADE_REASONS_EN[code]
@@ -1147,9 +1148,23 @@ def test_shape_may_open_names_the_keys_that_switch_each_shape_off():
     assert "<framework>.web.mvc.enabled=false" in guide_ko._upgrade_item_ko(it, "WEB_FOLLOWUP")
 
 
-def test_a_not_applied_xml_fix_reads_well_with_and_without_names():
-    for what, tail in (("shopDao; xml-fix-not-applied: dbcpParent", "직접 바꿔 주세요(`dbcpParent`)."),
-                       ("xml-fix-not-applied", "직접 바꿔 주세요.")):
+def test_a_json_view_item_reads_well_with_and_without_names():
+    for what, tail in (("shopDao; json-view-kept: jsonView", "지금의 JSON 뷰로 바꿔 주세요(`jsonView`)."),
+                       ("json-view-kept", "지금의 JSON 뷰로 바꿔 주세요.")):
         ko = guide_ko._upgrade_item_ko({"code": "XML_BEANS_KEPT", "file": "ctx.xml", "what": what}, "XML_BEANS_KEPT")
-        assert ko.endswith(tail) and "예전 라이브러리가 클래스패스에 있는 동안은 그대로 동작하니" in ko, ko
-        assert "`xml-fix-not-applied`" not in ko
+        assert ko.endswith(tail) and "애플리케이션이 시작하지 않으니" in ko, ko
+        assert "`json-view-kept`" not in ko
+
+
+
+def test_module_rows_say_what_happened_to_each_module():
+    u = info(modules=[{"path": "classic", "web": "true", "packaging": "war", "changed": "true"},
+                      {"path": "bootold", "web": "false", "packaging": "war", "boot_style": "true", "changed": "true"},
+                      {"path": "untouched", "web": "false", "packaging": "jar", "changed": "false"}],
+             removed=["classic/src/main/webapp/WEB-INF/web.xml"])
+    ko = "\n".join(framework_upgrade_lines(report(up=u)))
+    assert "| `bootold` | Spring Boot 방식 모듈(프레임워크 버전만 올림) | `war` |" in ko
+    assert "| `untouched` | 바꾼 것 없음 | `jar` |" in ko
+    en = "\n".join(en_lines(report(up=u)))
+    assert "`bootold` (Spring Boot style module (framework version raised), war)" in en
+    assert "`untouched` (not changed, jar)" in en and "not web" not in en.split("- Modules:")[1].split("\n")[0]

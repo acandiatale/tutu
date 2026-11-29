@@ -55,7 +55,7 @@ DATASOURCE = (b'    <bean id="mainDataSource" class="org.apache.commons.dbcp.Bas
               b'        <property name="maxActive" value="20"/>\n'
               b'    </bean>\n')
 DAO = (b'    <!-- the DAO -->\n'
-       b'    <bean id="exampleDao" class="com.example.shop.dao.ShopDao">\n'
+       b'    <bean id="exampleDao" class="com.example.fw.dao.ExampleJdbcDao">\n'
        b'        <property name="dataSource" ref="mainDataSource"/>\n'
        b'        <property name="queryManager" ref="queryManager"/>\n'
        b'    </bean>\n'
@@ -543,21 +543,6 @@ def test_lenient_false_is_removed():
     assert b"PlaceholderConfigurer" not in plan.files[CTX]
 
 
-def test_pool_renamed_only_for_a_kept_dbcp_bean():
-    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"')
-    assert plan_of((CTX, ctx(PLACEHOLDER, CORE, kept, DAO))).pool_renamed is True
-    assert plan_of((CTX, ctx(PLACEHOLDER, CORE, DATASOURCE, DAO))).pool_renamed is False
-    dbcp2 = kept.replace(b"commons.dbcp.", b"commons.dbcp2.")
-    assert plan_of((CTX, ctx(PLACEHOLDER, CORE, dbcp2, DAO))).pool_renamed is False
-
-
-def test_remove_abandoned_is_renamed_from_the_rules():
-    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"').replace(
-        b"    </bean>", b'        <property name="removeAbandoned" value="true"/>\n    </bean>')
-    out = plan_of((CTX, ctx(PLACEHOLDER, CORE, kept, DAO))).files[CTX]
-    assert b'name="removeAbandonedOnBorrow"' in out and b'name="removeAbandoned"' not in out
-
-
 def test_item_codes_come_from_the_exported_tuples():
     variants = [
         ctx(PLACEHOLDER, CORE.replace(b'ExampleEhCacheManager"/>', b'ExampleEhCacheManager" init-method="x"/>'),
@@ -711,77 +696,12 @@ DBCP_FAMILY = (b'    <bean id="basePool" abstract="true" class="org.apache.commo
 PHEAD = HEAD                                            # it declares the p: namespace already
 
 
-def test_an_inherited_pool_family_is_not_touched_and_is_named():
-    # with the class renamed on the parent only, the child's maxActive would stop the start; untouched, it starts
-    data = PHEAD + DBCP_FAMILY + DAO.replace(b"mainDataSource", b"shopDataSource") + TAIL
-    plan = plan_of((CTX, data))
-    out = plan.files[CTX]
-    assert b"commons.dbcp.BasicDataSource" in out and b"dbcp2" not in out
-    assert b'p:maxWait="5000"' in out and b'name="maxActive" value="7"' in out
-    assert next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT").endswith(
-        "; xml-fix-not-applied: basePool, shopDataSource")
-    assert plan.pool_renamed is False
-
-
-def test_a_child_in_another_file_keeps_the_parent_back():
-    # the tree-wide scope says basePool is named as parent: neither file is changed
-    from sbmig.fwupgrade.contextxml import parent_refs
-    from sbmig.fwupgrade.xmlfix import FixScope
-    parent = PHEAD + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[0] + TAIL
-    child = PHEAD + b"    <bean id=\"shopDataSource\"" + DBCP_FAMILY.split(b"    <bean id=\"shopDataSource\"")[1] + TAIL
-    a, b = read_context(parent, "src/main/resources/a.xml", RULES), read_context(child, "src/main/resources/b.xml", RULES)
-    scope = FixScope(parent_refs(a) | parent_refs(b), True)
-    plan = plan_context([a, b], RULES, fix_scope=scope)
-    assert plan.files[a.path] == parent and plan.files[b.path] == child
-    # the same parent seen alone, with the tree's set, is held back too
-    alone = plan_context([a], RULES, fix_scope=scope)
-    assert alone.files[a.path] == parent
-
-
-def test_a_plain_stand_alone_pool_is_still_renamed_with_its_properties():
-    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"')
-    plan = plan_of((CTX, ctx(PLACEHOLDER, CORE, kept, DAO)))
-    assert b"dbcp2" in plan.files[CTX] and b'name="maxTotal"' in plan.files[CTX] and plan.pool_renamed
-
-
-@pytest.mark.parametrize("scope", [None, "incomplete", "named", "alias"])
-def test_a_stand_alone_pool_is_held_back_when_the_tree_says_so(scope):
-    from sbmig.fwupgrade.contextxml import parent_refs
-    from sbmig.fwupgrade.xmlfix import FixScope
-    kept = DATASOURCE.replace(b'value="${db.password}"', b'value="lit"')
-    data = ctx(PLACEHOLDER, CORE, kept, DAO)
-    fs = {None: None, "incomplete": FixScope(frozenset(), False), "named": FixScope(frozenset({"mainDataSource"}), True),
-          "alias": FixScope(parent_refs(read_context(ctx(b'    <alias name="mainDataSource" alias="db"/>\n'), CTX, RULES)),
-                            True)}[scope]
-    plan = plan_context([read_context(data, CTX, RULES)], RULES, fix_scope=fs)
-    assert b"commons.dbcp.BasicDataSource" in plan.files[CTX] and b"maxActive" in plan.files[CTX]
-    assert "xml-fix-not-applied: mainDataSource" in next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
-
-
 def test_parent_refs_counts_parents_of_inner_beans_and_alias_targets():
     from sbmig.fwupgrade.contextxml import parent_refs
     xml = ctx(b'    <bean id="a" class="x.A"><property name="p"><bean parent="inner"/></property></bean>\n'
               b'    <bean id="b" parent="top"/>\n    <alias name="real" alias="other"/>\n')
     assert parent_refs(read_context(xml, CTX, RULES)) == frozenset({"inner", "top", "real"})
     assert parent_refs(read_context(b"<beans>", CTX, RULES)) == frozenset()
-
-
-def test_an_incomplete_context_keeps_an_inherited_pool_class_and_names_the_family():
-    files = [read_context(PHEAD + DBCP_FAMILY + TAIL, CTX, RULES)]
-    plan = plan_context(files, RULES, complete=False)
-    out = plan.files[CTX]
-    assert b"commons.dbcp.BasicDataSource" in out and b"maxActive" in out and b"dbcp2" not in out
-    kept = next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
-    assert kept == "basePool, shopDataSource; xml-fix-not-applied: basePool, shopDataSource"
-    assert "xml-fix-not-applied" in XML_BEANS_KEPT_REASONS
-
-
-def test_a_child_whose_parent_is_not_seen_is_named():
-    child = PHEAD + b'    <bean id="pool" parent="elsewhere"><property name="maxActive" value="3"/></bean>\n' + TAIL
-    plan = plan_of((CTX, child))
-    assert next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT") == "pool; xml-fix-not-applied: pool"
-    plain = PHEAD + b'    <bean id="x" parent="elsewhere"><property name="url" value="u"/></bean>\n' + TAIL
-    assert "xml-fix-not-applied" not in next(i.what for i in plan_of((CTX, plain)).items if i.code == "XML_BEANS_KEPT")
 
 
 def test_a_renamed_configurer_gets_local_override_and_an_own_mode_is_kept():
@@ -801,3 +721,72 @@ def test_a_renamed_configurer_gets_local_override_and_an_own_mode_is_kept():
     assert (b'p:location="classpath:app.properties">\n        <property name="localOverride" value="true"/>\n'
             b"    </bean>") in out
     etree.fromstring(out)
+
+
+
+# ---- the pool class is never renamed; removals are decided with the whole tree in view ------------------------
+
+from sbmig.fwupgrade.contextxml import TreeFacts, kept_classes, override_configurers  # noqa: E402
+
+
+def test_a_kept_pool_and_its_family_are_never_rewritten():
+    data = PHEAD + DBCP_FAMILY + DAO.replace(b"mainDataSource", b"shopDataSource") + TAIL
+    plan = plan_of((CTX, data))
+    assert plan.files[CTX] == data.replace(b"<ref local=", b"<ref bean=")
+    assert "json-view" not in next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
+
+
+@pytest.mark.parametrize("facts,reason", [
+    (TreeFacts(parents_named=frozenset({"serviceManager"})), "parent-of-bean"),
+    (TreeFacts(overrides=True), "property-override"),
+    (TreeFacts(complete=False), "context-not-complete"),
+])
+def test_the_tree_keeps_a_core_bean(facts, reason):
+    plan = plan_context([read_context(ctx(PLACEHOLDER, CORE, DATASOURCE, DAO), CTX, RULES)], RULES, tree=facts)
+    kept = [i.what for i in plan.items if i.code == "CORE_BEAN_KEPT"]
+    assert f"{reason}: serviceManager" in kept and b'id="serviceManager"' in plan.files[CTX]
+    assert reason in CORE_KEPT_REASONS
+
+
+def test_a_core_bean_named_as_parent_in_another_file_is_kept():
+    other = read_context(ctx(b'    <bean id="svcChild" parent="serviceManager"/>\n'), "src/main/resources/o.xml", RULES)
+    from sbmig.fwupgrade.contextxml import parent_refs
+    facts = TreeFacts(parents_named=parent_refs(other))
+    plan = plan_context([read_context(ctx(PLACEHOLDER, CORE, DATASOURCE, DAO), CTX, RULES)], RULES,
+                        other_files=[other], tree=facts)
+    assert "parent-of-bean: serviceManager" in [i.what for i in plan.items if i.code == "CORE_BEAN_KEPT"]
+
+
+def test_a_project_class_named_like_a_spring_configurer_is_neither_removed_nor_renamed():
+    # a project subclass that decodes ENC(...) values would be replaced by Spring's own class
+    pph = (b'    <bean id="config" class="com.example.shop.cfg.PropertyPlaceholderConfigurer">\n'
+           b'        <property name="location" value="file:${CONFIG_PATH}/example.properties"/>\n    </bean>\n')
+    plan = plan_of((CTX, ctx(pph, CORE, DATASOURCE, DAO)))
+    assert pph in plan.files[CTX] and b"localOverride" not in plan.files[CTX]
+    assert [i.what for i in plan.items if i.code == "PLACEHOLDER_KEPT"] == ["project-configurer: config"]
+    assert plan.datasource == "kept"                         # a kept non-standard configurer blocks the move
+    assert "project-configurer" in PLACEHOLDER_REASONS
+
+
+def test_jackson1_view_parts_go_into_the_kept_beans_item():
+    old = b"org.springframework.web.servlet.view.json.MappingJacksonJsonView"
+    views = (b'    <bean id="bare" class="' + old + b'"/>\n'
+             b'    <bean id="set" class="' + old + b'"><property name="prettyPrint" value="true"/></bean>\n')
+    plan = plan_of((CTX, ctx(PLACEHOLDER, CORE, DATASOURCE, DAO, views)))
+    kept = next(i.what for i in plan.items if i.code == "XML_BEANS_KEPT")
+    assert kept.endswith("; json-view-replaced: bare; json-view-kept: set")
+    assert XML_BEANS_KEPT_REASONS == ("json-view-replaced", "json-view-kept")
+
+
+def test_override_configurers_and_kept_classes():
+    over = read_context(ctx(b'    <bean class="org.springframework.beans.factory.config.PropertyOverrideConfigurer"/>\n'),
+                        CTX, RULES)
+    elem = read_context(ctx(b'    <context:property-override location="classpath:o.properties"/>\n'), CTX, RULES)
+    plain = read_context(ctx(CORE), CTX, RULES)
+    project = read_context(ctx(b'    <bean class="com.example.shop.PropertyOverrideConfigurer"/>\n'), CTX, RULES)
+    assert override_configurers(over, RULES) and override_configurers(elem, RULES)
+    assert not override_configurers(plain, RULES) and not override_configurers(project, RULES)
+    inner = read_context(ctx(b'    <bean id="a" class="com.example.shop.A"><property name="p">'
+                             b'<bean class="com.example.shop.B"/></property></bean>\n'
+                             b'    <beans profile="p"><bean class="com.example.shop.C"/></beans>\n'), CTX, RULES)
+    assert kept_classes(inner) == frozenset({"com.example.shop.A", "com.example.shop.B", "com.example.shop.C"})

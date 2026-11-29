@@ -851,17 +851,22 @@ def names_outside(doc: XmlDoc, spans, names) -> set[str]:
 
 # 기본 빈을 남긴 이유 코드. 항목은 ``<reason>: <빈 id>[, <속성이나 요소 이름>]`` 꼴이다
 CORE_KEPT_REASONS = ("attribute", "constructor-arg", "child-element", "property", "property-twice", "other-class",
-                     "other-id", "inside-profile", "parent-of-bean", "datasource-not-moved", "context-not-complete")
+                     "other-id", "inside-profile", "parent-of-bean", "datasource-not-moved", "context-not-complete",
+                     "property-override")
 # 플레이스홀더 설정을 남긴 이유 코드. 항목은 ``<reason>: <빈 id나 클래스 이름>`` 꼴이다
 PLACEHOLDER_REASONS = ("lenient", "other-location", "several-locations", "other-property", "attribute",
-                       "constructor-arg", "child-element", "inside-profile", "legacy-class", "local-override-set")
+                       "constructor-arg", "child-element", "inside-profile", "legacy-class", "local-override-set",
+                       "project-configurer")
 # XML_BEANS_KEPT 항목에 이름 다음으로 붙는 이유 코드
-XML_BEANS_KEPT_REASONS = ("xml-fix-not-applied",)
+XML_BEANS_KEPT_REASONS = ("json-view-replaced", "json-view-kept")
 # 한 항목에 여러 부분을 이을 때 쓰는 구분자. webplan.ITEM_SEPARATOR와 같은 값이다. 그 모듈은 가져오지 않는다
 ITEM_SEPARATOR = "; "
 # 남긴 이전 방식 설정 클래스를 바꿀 클래스. 이전 클래스가 남으면 Boot가 엄격한 설정을 하나 더 만든다
 DEFAULT_LEGACY_PLACEHOLDERS = {
-    "PropertyPlaceholderConfigurer": "org.springframework.context.support.PropertySourcesPlaceholderConfigurer"}
+    "org.springframework.beans.factory.config.PropertyPlaceholderConfigurer":
+        "org.springframework.context.support.PropertySourcesPlaceholderConfigurer"}
+# Spring의 클래스로 보는 패키지. 이름만 같은 프로젝트 클래스를 Spring 것으로 보지 않는다
+SPRING_PACKAGE = "org.springframework."
 # 규칙에 needs_datasource가 없을 때 DataSource 빈이 있어야 Boot가 등록하는 기본 빈
 DEFAULT_DATASOURCE_BOUND = ("queryLoader", "queryManager")
 
@@ -873,6 +878,7 @@ class CachedRules:
 
     def __init__(self, rules) -> None:
         self._rules = rules
+        self.name = str(getattr(rules, "name", "") or "")
         self._memo: dict[tuple[str, str], object] = {}
 
     def get(self, path: str, default=None):
@@ -993,14 +999,17 @@ def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | Non
 
     "Standard" = its only location is ``{fw}.properties`` under ``${CONFIG_PATH}`` and it sets nothing else that
     matters; a kept standard configurer (lenient, inside a profile) does not block the datasource move."""
-    classes = rules.strs("placeholder.classes")
     ns_el = rules.text("placeholder.namespace_element", "property-placeholder")
     loc_props = set(rules.strs("placeholder.location_props") or ["location", "locations"])
     ignored = set(rules.strs("placeholder.ignored_props"))
     lenient = rules.strs("placeholder.lenient_props")
     is_lenient = False
     locations: list[str] = []
-    if d.bean.element == "bean" and d.el.ns == doc.root.ns and d.bean.simple in classes:
+    kind = placeholder_kind(d, rules)
+    if kind == "project":
+        # 이름만 같은 프로젝트 클래스다. 값을 바꿔 읽는 설정일 수 있어 지우지도 바꾸지도 않는다
+        return "project-configurer", False
+    if kind == "known":
         if d.bean.ctor_args:
             return "constructor-arg", False
         if d.extras:
@@ -1025,7 +1034,7 @@ def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | Non
                 locations += vals
             else:
                 return "other-property", False
-    elif d.bean.element == ns_el and d.el.ns != doc.root.ns:
+    elif d.bean.element == ns_el and d.el.ns == CONTEXT_NS:
         allowed = {"location", "id", "ignore-resource-not-found", "order", "file-encoding"}
         if d.el.children:
             return "child-element", False
@@ -1050,6 +1059,20 @@ def _placeholder_decision(doc: XmlDoc, d: Decl, rules) -> tuple[str, bool] | Non
     return "", True
 
 
+def placeholder_kind(d: Decl, rules) -> str:
+    """빈이 6.2절의 플레이스홀더 설정이면 ``known``, 이름만 같은 프로젝트 클래스면 ``project``, 아니면 빈 문자열이다.
+    Spring의 클래스는 전체 이름(``placeholder.spring_classes``)으로, 프레임워크의 클래스는 단순 이름으로 알아본다."""
+    if d.bean.element != "bean" or not d.bean.cls:
+        return ""
+    spring = set(rules.strs("placeholder.spring_classes"))
+    framework = set(rules.strs("placeholder.framework_classes"))
+    if d.bean.cls in spring or d.bean.simple in framework:
+        return "known"
+    if d.bean.simple in {c.rsplit(".", 1)[-1] for c in spring}:
+        return "project"
+    return ""
+
+
 def _legacy_placeholders(rules) -> dict[str, str]:
     v = rules.get("placeholder.legacy_classes", None)
     return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else dict(DEFAULT_LEGACY_PLACEHOLDERS)
@@ -1062,7 +1085,7 @@ def legacy_class_edit(doc: XmlDoc, d: Decl, rules) -> SpanEdit | None:
     Measured with the stand-in: a kept ``PropertyPlaceholderConfigurer`` next to Boot's own strict
     ``PropertySourcesPlaceholderConfigurer`` stops the start on a ``${…}`` it was told to ignore; a kept
     ``PropertySourcesPlaceholderConfigurer`` makes Boot's one back off."""
-    new = _legacy_placeholders(rules).get(d.bean.simple)
+    new = _legacy_placeholders(rules).get(d.bean.cls)
     if not new or d.bean.element != "bean" or d.bean.ctor_args or d.extras:
         return None
     allowed = set(rules.strs("placeholder.location_props") or ["location", "locations"])
@@ -1164,6 +1187,19 @@ def _refers(el: XmlElement, names: set[str]) -> bool:
     return bool(ref) and ref in names
 
 
+def _plain_user(el: XmlElement, rules) -> bool:
+    """Spring의 JDBC 사용자 클래스(``datasource.plain_users``, ``org.springframework.`` 패키지)의 빈이면 True다."""
+    cls = el.get("class").strip()
+    return cls.startswith(SPRING_PACKAGE) and cls.rsplit(".", 1)[-1] in set(rules.strs("datasource.plain_users"))
+
+
+def _framework_class(el: XmlElement, rules) -> bool:
+    """프레임워크 클래스(단순 이름이 프레임워크 이름으로 시작하고 Spring 패키지가 아닌 것)의 빈이면 True다."""
+    cls = el.get("class").strip()
+    fw = getattr(rules, "name", "") or ""
+    return bool(fw) and not cls.startswith(SPRING_PACKAGE) and cls.rsplit(".", 1)[-1].startswith(fw)
+
+
 def _named_in_other_files(other_files: list[ContextFile] | None, d: Decl, rules) -> bool:
     """루트가 아닌 다른 XML 파일에 데이터소스의 이름이 나오면 True를 반환한다. 어느 꼴이든 나오기만 하면 된다.
     읽지 못한 파일이 있으면 이름이 그 안에 있을 수 있으므로 True다."""
@@ -1181,7 +1217,6 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
     빈 자신의 요소, ``<property name="dataSource" ref=…>``, ``p:dataSource-ref``는 빼고 모든 파일을 찾는다.
     ``datasource.plain_users`` 클래스 빈의 생성자 인수와 속성 참조도 뺀다."""
     names = set(d.defines)
-    plain_users = set(rules.strs("datasource.plain_users"))
     for st in states:
         if st.doc is None:
             continue
@@ -1191,14 +1226,17 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
             if el.ns != doc.root.ns:
                 continue
             # JdbcTemplate 같은 빈은 생성자 인수나 속성으로 받아도 별칭으로 찾으므로 문제가 없다
-            if el.local == "bean" and el.get("class").strip().rsplit(".", 1)[-1] in plain_users:
+            if el.local == "bean" and _plain_user(el, rules):
                 for ch in el.children:
                     if ch.ns == doc.root.ns and ch.local in ("constructor-arg", "property") and _refers(ch, names):
                         spans.append((ch.start, ch.end))
                 for a in el.attrs:
                     if a.ns in (P_NS, C_NS) and a.local.endswith("-ref") and a.value.strip() in names:
                         spans.append((a.start, a.end))
-            if el.local == "property" and el.get("name") == bean_name:
+            # dataSource 속성 참조도 받는 빈이 Spring의 사용자이거나 프레임워크 클래스일 때만 뺀다.
+            # 프로젝트 클래스의 setter 타입은 XML로 알 수 없다
+            if el.local == "property" and el.get("name") == bean_name and el.parent is not None and (
+                    _plain_user(el.parent, rules) or _framework_class(el.parent, rules)):
                 ref = el.get("ref")
                 kids = [k for k in el.children if k.local != "description"]
                 if not ref and len(kids) == 1 and kids[0].local == "ref" and not kids[0].children:
@@ -1208,18 +1246,28 @@ def _datasource_refs_elsewhere(states: list[_FileState], owner: _FileState, d: D
                 if ref and ref.strip() in names:
                     spans.append((el.start, el.end))
             for a in el.attrs:
-                if a.ns == P_NS and a.local == bean_name + "-ref" and a.value.strip() in names:
+                if (a.ns == P_NS and a.local == bean_name + "-ref" and a.value.strip() in names
+                        and (_plain_user(el, rules) or _framework_class(el, rules))):
                     spans.append((a.start, a.end))
         if names_outside(doc, spans, names):
             return True
     return False
 
 
-_LOCAL = object()
+@dataclass(frozen=True)
+class TreeFacts:
+    """프로젝트 전체의 Spring XML을 한 번 보고 모은 사실을 담는 클래스. 지우거나 옮기는 판단에 쓴다.
+
+    ``parents_named``: every name used as ``parent`` in any kept Spring XML file of the tree, plus every ``<alias>``
+    target (``parent_refs``); ``overrides``: some file has a property-override configurer
+    (``override_configurers``); ``complete``: every Spring XML file of the tree could be read."""
+    parents_named: frozenset = frozenset()
+    overrides: bool = False
+    complete: bool = True
 
 
 def plan_context(files: list[ContextFile], rules, *, complete: bool = True,
-                 other_files: list[ContextFile] | None = None, fix_scope=_LOCAL) -> ContextPlan:
+                 other_files: list[ContextFile] | None = None, tree: TreeFacts | None = None) -> ContextPlan:
     """루트 컨텍스트 파일들과 그 파일들이 가져오는 파일을 함께 보고 편집 계획을 만든다.
     ``complete``가 False면 보지 못한 파일이 있다는 뜻이다. 그때는 데이터소스를 옮기지 않는다.
     Boot가 대신 등록하는 빈, 표준 위치만 읽는 플레이스홀더 설정, 옮길 수 있는 데이터소스를 지운다.
@@ -1236,13 +1284,13 @@ def plan_context(files: list[ContextFile], rules, *, complete: bool = True,
       other modules): the datasource does not move and the query beans stay, reason ``context-not-complete``; no
       ``UNREADABLE`` item is made for that (``unreadable-file`` means a file that really could not be read)."""
     with gc_paused():
-        return _plan_context(files, cached(rules), complete, other_files, fix_scope)
+        return _plan_context(files, cached(rules), complete, other_files, tree)
 
 
 def _plan_context(files: list[ContextFile], rules, complete: bool = True,
-                  other_files: list[ContextFile] | None = None, fix_scope=_LOCAL) -> ContextPlan:
+                  other_files: list[ContextFile] | None = None, tree: TreeFacts | None = None) -> ContextPlan:
     from sbmig.fwupgrade import datasource as dsmod
-    from sbmig.fwupgrade.xmlfix import FixScope, fix_plan, local_scope
+    from sbmig.fwupgrade.xmlfix import fix_plan
 
     plan = ContextPlan()
     states: list[_FileState] = []
@@ -1292,7 +1340,7 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             st.extra_fixes += legacy
             # 항목에는 편집한 뒤 파일에 남는 클래스 이름을 쓴다
             simple = legacy[0].data.decode(st.doc.encoding, "replace").rsplit(".", 1)[-1]
-        elif d.bean.simple in _legacy_placeholders(rules):
+        elif d.bean.cls in _legacy_placeholders(rules):
             reason = "legacy-class"
         name = [d.bean.id or simple or d.bean.element]
         what = item_what(reason, name)
@@ -1316,9 +1364,15 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
     if len(cands) == 1 and len(movable) == 1:
         st, d, c = movable[0]
         c.referenced_otherwise = (_datasource_refs_elsewhere(states, st, d, bean_name, rules)
-                                  or _named_in_other_files(other_files, d, rules))
+                                  or _named_in_other_files(other_files, d, rules)
+                                  or bool(tree is not None and set(d.defines) & tree.parents_named))
+    # 프로젝트 어디선가 빈 이름으로 속성을 덮어쓸 수 있으면 지우지도 옮기지도 않는다
+    overrides = (tree is not None and tree.overrides) or any(
+        st.doc is not None and _has_override(st.doc, rules) for st in states)
+    tree_complete = tree is None or tree.complete
+    complete = complete and tree_complete
     decision = dsmod.decide([c for _, _, c in cands], complete=complete, nonstandard_placeholder=blocking_placeholder,
-                            unreadable=unreadable, taken=taken, rules=rules)
+                            unreadable=unreadable, taken=taken, rules=rules, overrides=overrides)
     plan.datasource = decision.state
     plan.items += decision.items
     if decision.moved is not None:
@@ -1336,6 +1390,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
     # 6.1 기본 빈. 다른 선언이 parent로 쓰는 빈은 정의가 있어야 하므로 남긴다
     parents = {el.get("parent").strip() for st in states if st.doc is not None for el in st.doc.elements
                if el.local == "bean" and el.attr("parent") is not None}
+    if tree is not None:
+        parents |= set(tree.parents_named)
     core = rules.get("core_beans", {}) or {}
     settings: list[Prop] = []
     for st, d in all_decls:
@@ -1363,6 +1419,12 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             continue
         if parents & set(d.defines):
             kept("parent-of-bean")
+            continue
+        if overrides:
+            kept("property-override")
+            continue
+        if not tree_complete:
+            kept("context-not-complete")
             continue
         reason, detail, props = _core_decision(d, spec, rules, datasource_moved, query_reason)
         if reason:
@@ -1394,13 +1456,6 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             if targets and all(t in deleted for t in targets):
                 remove(st, d, [])
 
-    pool_classes = set(rules.strs("datasource.classes"))
-    # 7절의 고침 범위는 프로젝트 전체에서 받는다. 받지 않았으면 이 파일들만 보고 만든다
-    if fix_scope is _LOCAL:
-        local = local_scope([st.doc for st in states if st.doc is not None])
-        scope = FixScope(local.parents_named, complete and not unreadable)
-    else:
-        scope = fix_scope
     fixes = 0
     beans_kept = 0
     for st in states:
@@ -1413,12 +1468,9 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             continue
         # 7절의 고침은 원본에서 구한다. 지우거나 바꾸는 구간 안의 고침은 버린다
         cut = SpanIndex((e.start, e.end) for e in st.edits)
-        planned_fix, not_applied = fix_plan(st.doc, rules, scope)
+        planned_fix, notes = fix_plan(st.doc, rules)
         fix = [f for f in planned_fix if not cut.inside(f.start)] + st.extra_fixes
         fixes += len(fix)
-        # 남는 빈의 클래스를 데이터소스 규칙의 풀 클래스로 바꿨으면 pom에 그 라이브러리가 있어야 한다
-        if any(f.data.decode(st.doc.encoding, "replace") in pool_classes for f in fix):
-            plan.pool_renamed = True
         plan.files[path] = apply_spans(st.doc.data, st.edits + fix)
         kept_beans = [d for d in st.decls if id(d) not in handled and d.bean.element == "bean"]
         beans_kept += len(kept_beans)
@@ -1431,8 +1483,9 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
             new_class = {f.start: f.data for f in fix}
             ids = safe_names(d.bean.id or _simple_after(d, new_class, st.doc.encoding) for d in kept_beans)
             what = ", ".join(ids[:20]) + (f", +{len(ids) - 20}" if len(ids) > 20 else "")
-            if not_applied:
-                what = ITEM_SEPARATOR.join(x for x in (what, item_what("xml-fix-not-applied", not_applied)) if x)
+            # 바꾼 JSON 뷰와 바꾸지 못한 JSON 뷰를 이유로 붙인다
+            parts = [what] + [item_what(code, notes[code]) for code in XML_BEANS_KEPT_REASONS if notes.get(code)]
+            what = ITEM_SEPARATOR.join(x for x in parts if x)
             plan.items.append(Item("XML_BEANS_KEPT", path, what))
 
     plan.props = _dedupe(decision.props + settings)
@@ -1502,6 +1555,26 @@ def bean_classes(file: ContextFile) -> frozenset[str]:
         return frozenset()
     return frozenset(d.bean.cls for d in declarations(doc, file.path, None)
                      if d.bean.element == "bean" and d.el.ns == doc.root.ns and d.bean.cls)
+
+
+def _has_override(doc: XmlDoc, rules) -> bool:
+    classes = set(rules.strs("placeholder.override_classes"))
+    element = rules.text("placeholder.override_element", "property-override")
+    return any((el.local == "bean" and el.ns == doc.root.ns and el.get("class").strip() in classes)
+               or (el.ns == CONTEXT_NS and el.local == element) for el in doc.elements)
+
+
+def override_configurers(file: ContextFile, rules) -> bool:
+    """파일에 빈 이름으로 속성을 덮어쓰는 설정(``PropertyOverrideConfigurer``, ``<context:property-override>``)이
+    있으면 True를 반환한다. 읽지 못한 파일이면 False다. 그런 파일은 범위를 만드는 쪽이 완전하지 않다고 본다."""
+    doc = _context_doc(file)
+    return doc is not None and _has_override(doc, cached(rules))
+
+
+def kept_classes(file: ContextFile) -> frozenset[str]:
+    """남는 파일의 모든 빈의 전체 클래스 이름을 반환한다. 빈 안의 빈과 profile 안의 빈도 넣는다.
+    pom 계획이 그 라이브러리가 클래스패스에 남는지 확인하는 데 쓴다. 읽지 못한 파일이면 빈 집합이다."""
+    return all_bean_classes(file)
 
 
 def all_bean_classes(file: ContextFile) -> frozenset[str]:

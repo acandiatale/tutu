@@ -990,7 +990,7 @@ def _why(loop, ws, change) -> str:
      "(was classpath:core-context.xml)"),
     ("a bean replaced by a dummy", lambda ws: ws.write("core/" + R5 + "core-context.xml", B5.format(
         body='  <bean id="dao" class="java.lang.Object"/>\n  <bean id="dummy" class="java.lang.Object"/>\n')),
-     "removed or replaced the bean definition(s) svc in the imported XML file core/src/main/resources/core-context.xml"),
+     "removed or replaced the definition(s) svc in the imported XML file core/src/main/resources/core-context.xml"),
 ])
 def test_files_of_the_upgrade_record_are_protected(cfg, tmp_path, name, change, words):
     ws, loop = _guard5(cfg, tmp_path, _reactor_files())
@@ -1083,7 +1083,7 @@ IDLESS = ('  <bean id="dao" class="java.lang.Object"/>\n'
      "removed 1 bean definition(s) from the imported XML file"),
     (IDLESS.replace('<bean class="com.example.legacy.javax.Other"/>', '<bean id="x" class="java.lang.Object"/>'),
      "removed 1 bean definition(s) without an id from the imported XML file"),
-    (IDLESS.replace('id="dao"', 'id="dummy"'), "removed or replaced the bean definition(s) dao in the imported XML file"),
+    (IDLESS.replace('id="dao"', 'id="dummy"'), "removed or replaced the definition(s) dao in the imported XML file"),
 ], ids=["class-renamed-in-an-id-less-bean", "one-id-less-bean-removed", "id-less-bean-swapped-for-a-named-one",
         "named-bean-swapped-for-a-dummy"])
 def test_named_beans_by_name_and_id_less_beans_by_number(cfg, tmp_path, after, words):
@@ -1105,3 +1105,29 @@ def test_an_unreadable_listed_file_is_only_protected_against_deletion(cfg, tmp_p
     assert _why(loop, ws, lambda w: w.write(big, w.read(big).replace('id="b1"', 'id="b1" lazy-init="true"'))) == ""
     # deleting it is caught
     assert f"deleted or moved the imported XML file {big}" in _why(loop, ws, lambda w: w.delete(big))
+
+
+
+# ---------------------------------------------------------------- named definitions that are not beans, and aliases
+UTIL_NS = ('<beans xmlns="http://www.springframework.org/schema/beans" '
+           'xmlns:util="http://www.springframework.org/schema/util">\n{body}</beans>\n')
+NAMED = ('  <bean id="aDao" class="java.lang.Object"/>\n  <alias name="aDao" alias="legacyDao"/>\n'
+         '  <util:list id="handlers"><value>x</value></util:list>\n  <context-scan-stand-in/>\n')
+
+
+@pytest.mark.parametrize("after, words", [
+    (NAMED.replace('  <util:list id="handlers"><value>x</value></util:list>\n', ""),
+     "removed or replaced the definition(s) handlers in the imported XML file"),
+    (NAMED.replace('  <alias name="aDao" alias="legacyDao"/>\n', ""),
+     "removed or replaced the definition(s) alias:legacyDao in the imported XML file"),
+    (NAMED.replace("<value>x</value>", "<value>x</value><value>y</value>"), ""),
+    (NAMED + '  <alias name="aDao" alias="otherDao"/>\n', ""),
+    (NAMED.replace("  <context-scan-stand-in/>\n", ""), ""),
+], ids=["util-list-removed", "alias-removed", "util-list-content-changed", "alias-added", "id-less-element-removed"])
+def test_named_definitions_and_aliases_are_protected(cfg, tmp_path, after, words):
+    path = "core/" + R5 + "core-context.xml"
+    files = _reactor_files()
+    files[path] = UTIL_NS.format(body=NAMED)
+    ws, loop = _guard5(cfg, tmp_path, files)
+    why = _why(loop, ws, lambda w: w.write(path, UTIL_NS.format(body=after)))
+    assert (words in why) if words else why == "", why

@@ -28,8 +28,9 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
   version, a version-less dependency of a BOM artifact gets a management entry at the BOM's version in the
   chain's top pom (the outside parent's management would beat the imported BOM), property overrides and
   orphaned properties stay (the parent may manage or read them);
-- a module in `PomFacts.pool_renamed` gets `boot.pool_dependency` (no version when the BOM manages it, else item
-  `RUNTIME_DEPENDENCY`); the old pool library stays; a module in `PomFacts.datasource_kept` gets
+- a module whose kept XML uses a class of `boot.kept_class_libraries` (`PomFacts.kept_libraries`) gets that
+  library unless its chain declares it (no version when the BOM manages it, else `runtime_versions`, else item
+  `RUNTIME_DEPENDENCY`); a declared one keeps its version; a module in `PomFacts.datasource_kept` gets
   `boot.jdbc_library` the same way unless it declares it, gets the JDBC starter or declares that starter;
 - P5 adds the Boot-managed artifacts of the rules (`boot.*`) without a version; only `boot.runtime_dependencies`
   take versions from `PomFacts.runtime_versions`;
@@ -63,6 +64,7 @@ from sbmig.fwupgrade.modules import (
     dependency_elements,
     family_prefix,
     family_prefixes,
+    own_artifacts,
     parse_pom_bytes,
     read_tree,
     safe_dir,
@@ -84,7 +86,6 @@ _DEFAULTS = {
                     "scope": "provided"},
     "boot.jdbc_starter": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-starter-jdbc"},
     "boot.jasper": {"group_id": "org.apache.tomcat.embed", "artifact_id": "tomcat-embed-jasper", "scope": "provided"},
-    "boot.pool_dependency": {"group_id": "org.apache.commons", "artifact_id": "commons-dbcp2"},
     "boot.jdbc_library": {"group_id": "org.springframework", "artifact_id": "spring-jdbc"},
 }
 RESOURCES_PLUGIN = ("org.apache.maven.plugins", "maven-resources-plugin")
@@ -358,6 +359,26 @@ def _family(c: _Ctx) -> None:
             continue
         c.forget_version(ed, el)
         if _set_version(ed, el, target):
+            c.counts["family_versions"] += 1
+    # 자식 pom이 덮어쓴 버전 속성도 올린다. Maven은 그 속성을 의존성을 쓰는 pom에서 풀기 때문이다
+    fam = Counter(n for _r, _e, g, a, v in rows if (n := property_ref(v)) and f"{g}:{a}" not in c.removed_modules)
+    pairs = sorted({(rel, n) for rel, _e, g, a, v in rows
+                    if (n := property_ref(v)) and f"{g}:{a}" not in c.removed_modules})
+    for rel, name in pairs:
+        if total.get(name, 0) != fam.get(name, 0):
+            continue                                  # 계열이 아닌 곳도 이 속성을 쓴다
+        for q in sorted(c.eds):
+            if q == rel or (q, name) in changed or rel not in tree.chain(q):
+                continue
+            value = tree.poms[q].properties.get(name)
+            if value is None:
+                continue
+            up = c.asis_props(q) if c.asis is not None else None
+            judged = (up or {}).get(name, value).strip()
+            if not VERSION_LIKE_RE.match(judged) or not _older(judged, target):
+                continue
+            c.eds[q].set_property(name, target)
+            changed.add((q, name))
             c.counts["family_versions"] += 1
     # 계열 이름의 버전 속성을 함께 올린다. 프로젝트 밖 부모의 관리 항목이 이 값을 읽을 수 있다
     stems = {p.rstrip("-_.") for p in (fw.prefix, *fw.prefixes) if p.rstrip("-_.")}
@@ -965,13 +986,46 @@ def _add_library(c: _Ctx, m: Module, d: dict[str, str]) -> None:
     ed.add_dependency(_gav(d))
 
 
-def _pool_dependency(c: _Ctx, modules: list[Module]) -> None:
-    """XML의 풀 클래스를 dbcp2로 바꾼 모듈에 ``boot.pool_dependency``를 넣는다. 예전 풀 라이브러리는 그대로 둔다.
-    Boot BOM이 관리하면 버전 없이 넣고, 아니면 넣지 않고 ``RUNTIME_DEPENDENCY`` 항목을 남긴다."""
-    d = _coord(c.rules, "boot.pool_dependency")
+def _declared_in_dependencies(c: _Ctx, rel: str, g: str, a: str) -> bool:
+    """체인의 pom 가운데 하나가 이 g:a를 ``<dependencies>``에 선언했으면 True를 반환한다. 프로필도 센다.
+    관리 항목만 있는 것은 선언으로 보지 않는다."""
+    for q in c.tree.chain(rel):
+        ed = c.eds.get(q)
+        if ed is None:
+            continue
+        for el, managed in dependency_elements(ed.root):
+            if not managed and (c.tree.resolve(q, ed.text_of(el, "groupId") or ""),
+                                c.tree.resolve(q, ed.text_of(el, "artifactId") or "")) == (g, a):
+                return True
+    return False
+
+
+def _kept_libraries(c: _Ctx, modules: list[Module]) -> None:
+    """남는 Spring XML이 쓰는 클래스의 라이브러리를 모듈 pom에 넣는다. 이미 선언한 것은 버전까지 그대로 둔다.
+    - Boot BOM이 관리하면 버전 없이 넣는다
+    - 아니면 ``PomFacts.runtime_versions``의 버전으로 넣는다
+    - 버전을 모르면 넣지 않고 ``RUNTIME_DEPENDENCY`` 항목을 남긴다
+
+    Input: `PomFacts.kept_libraries` (module dir -> set of `g:a`, filled by the pipeline from the classes of
+    `boot.kept_class_libraries` its kept XML uses). "Declared" = a `<dependencies>` entry (a profile counts) of the
+    module pom or a parent pom of the tree; a management entry alone is not."""
+    wanted = getattr(c.facts, "kept_libraries", None) or {}
     for m in modules:
-        if m.dir in (c.facts.pool_renamed or set()):
-            _add_library(c, m, d)
+        ed = c.eds.get(m.pom)
+        if ed is None:
+            continue
+        for key in sorted(wanted.get(m.dir, set()) or set()):
+            g, _, a = str(key).partition(":")
+            if not g or not a or _declared_in_dependencies(c, m.pom, g, a):
+                continue
+            if c.managed(g, a):
+                ed.add_dependency(GAV(group_id=g, artifact_id=a))
+                continue
+            version = (c.facts.runtime_versions or {}).get(key, "")
+            if not version:
+                c.item("RUNTIME_DEPENDENCY", m.pom, key)
+                continue
+            ed.add_dependency(GAV(group_id=g, artifact_id=a, version=version))
 
 
 def _jdbc_library(c: _Ctx, modules: list[Module]) -> None:
@@ -1042,7 +1096,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomP
         return plan
     tree = read_tree(Path(root), rules)
     fw = Framework(group_id=summary.group_id, core=summary.core, prefix=family_prefix(summary.core),
-                   prefixes=family_prefixes(rules))
+                   prefixes=family_prefixes(rules), own=own_artifacts(tree))
     c = _Ctx(tree, rules, facts, fw)
     c.items.extend(tree.problems)
     originals: dict[str, bytes] = {}
@@ -1067,7 +1121,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomP
         elif m.packaging != "pom" and not m.boot_style:
             c.item("NOT_WEB", rel, m.dir)
     in_tree = [by_pom[r] for r in tree.modules if r in by_pom]
-    _pool_dependency(c, in_tree)
+    _kept_libraries(c, in_tree)
     _jdbc_library(c, in_tree)
     _filter_delimiters(c)
     _boot_plugin_versions(c)

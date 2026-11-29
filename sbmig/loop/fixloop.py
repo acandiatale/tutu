@@ -6801,11 +6801,14 @@ def _xml_counts(data: Optional[bytes]) -> Optional[tuple[int, int]]:
 
 def _xml_facts(data: Optional[bytes]) -> Optional[tuple]:
     """XML 바이트에서 검사가 비교할 사실을 반환한다. 읽지 못하면 None이다.
-    (빈 수, import 수, import ``resource`` 값의 개수표, 이름 있는 최상위 빈의 개수표, 이름 없는 최상위 빈 수)다.
+    (빈 수, import 수, import ``resource`` 값의 개수표, 이름 있는 최상위 정의의 개수표, 이름 없는 최상위 빈 수)다.
 
-    Top-level beans are the `bean` children of a `beans` element (nested `<beans profile>` included). A bean with
-    an `id` (else its first `name`) is keyed by it and compared by name; a bean without either is only counted, so
-    a class rename inside it (javax to jakarta) is not a loss. All from the one parse of `_xml_doc`."""
+    Top level = a child of a `beans` element (nested `<beans profile>` included). A named definition is any such
+    element with an `id`, whatever its namespace (`bean`, `util:list`, `jee:jndi-lookup` …), a `<bean>` with only a
+    `name` (its first one), and every `<alias>` (keyed `alias:<value>`); they are compared by key. A `<bean>`
+    without either is only counted, so a class rename inside it (javax to jakarta) is not a loss. Other id-less
+    elements (`context:component-scan`, `tx:annotation-driven`, `mvc:…`) are not tracked: a fix may change them.
+    All from the one parse of `_xml_doc`."""
     doc = _xml_doc(data)
     if doc is None:
         return None
@@ -6814,13 +6817,18 @@ def _xml_facts(data: Optional[bytes]) -> Optional[tuple]:
     resources = Counter((el.get("resource") or "").strip() for el in imports)
     top: Counter = Counter()
     unnamed = 0
-    for el in beans:
+    for el in doc.elements:
         if el.parent is None or el.parent.local != "beans":
             continue
-        name = (el.get("id") or "").strip() or next(iter(split_names(el.get("name") or "")), "")
+        if el.local == "alias":
+            top["alias:" + (el.get("alias") or "").strip()] += 1
+            continue
+        name = (el.get("id") or "").strip()
+        if not name and el.local == "bean":
+            name = next(iter(split_names(el.get("name") or "")), "")
         if name:
             top[name] += 1
-        else:
+        elif el.local == "bean":
             unnamed += 1                                    # 이름 없는 빈은 수만 센다
     return len(beans), len(imports), resources, top, unnamed
 
@@ -6840,7 +6848,7 @@ def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
     missing = before[3] - after[3]
     if missing and not any(what):
         names = ", ".join(sorted(missing)[:3])
-        out.append(f"removed or replaced the bean definition(s) {names} in the imported XML file {path}")
+        out.append(f"removed or replaced the definition(s) {names} in the imported XML file {path}")
     elif after[4] < before[4] and not any(what):
         out.append(f"removed {before[4] - after[4]} bean definition(s) without an id from the imported XML file "
                    f"{path}")

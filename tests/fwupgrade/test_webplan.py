@@ -816,8 +816,9 @@ def test_carried_item_has_all_carried_notes_in_order(rules):
     [item] = [i for i in plan.items if i.code == "DISPATCHER_CARRIED"]
     parts = item.what.split("; ")
     # the plain interceptor bean is scoped to the servlet's addresses (/**/*.do)
+    # addresses-may-open: the removed annotation-driven lets Spring Boot serve annotated controllers too
     assert [p.split(":", 1)[0] for p in parts[1:]] == ["order-set", "mvc-removed", "mvc-namespace",
-                                                      "interceptors-scoped"]
+                                                      "interceptors-scoped", "addresses-may-open"]
     assert "default-servlet-handler" in parts[2] and "interceptors" in parts[3] and "Auth" in parts[4]
     assert b'path="/**/*.do"' in plan.carried[0][1]
     # the removed default-servlet-handler keeps unmatched requests on the container's default servlet
@@ -1261,28 +1262,20 @@ CHILD_OF_ROOT = (b'<beans xmlns="http://www.springframework.org/schema/beans">\n
                  b'  <bean id="c" class="com.example.shop.web.C"/>\n</beans>\n')
 
 
-def test_the_tree_scope_reaches_the_carried_notes(rules):
-    """A carried child of a root pool bean is not renamed and is named; a stand-alone pool bean is renamed."""
-    from sbmig.fwupgrade.dispatcher import read_dispatcher
-    from sbmig.fwupgrade.xmlfix import FixScope
-    scope = FixScope(parents_named=frozenset({"rootPool"}), complete=True)
+def test_a_pool_bean_in_a_carried_file_keeps_its_class(rules):
+    """No class of the carried file is renamed: the pool keeps its class and its property names, no fix reason."""
+    from sbmig.fwupgrade.dispatcher import DISPATCHER_CARRIED_REASONS, read_dispatcher
     data = CHILD_OF_ROOT.replace(b"  <bean id=\"m\"", b'  <bean id="ownPool" class="org.apache.commons.dbcp.'
                                  b'BasicDataSource"><property name="maxActive" value="5"/></bean>\n  <bean id="m"')
-    d = read_dispatcher(data, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"], fix_scope=scope)
+    d = read_dispatcher(data, "w/shop-servlet.xml", "shop", rules, patterns=["*.do"])
     text = web_xml(servlet("shop", "*.do"))
-    plan = plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(),
-                    data=text.encode(), fix_scope=scope)
-    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    plan = plan_web(parse_web_xml(text, WEB_XML), [d], rules, lookup=no_class, taken_ids=set(), data=text.encode())
     carried = plan.carried[0][1]
-    assert "xml-fix-not-applied: webPool" in item
-    assert b'<property name="maxActive" value="3"/>' in carried          # the child keeps its names
-    assert b"commons.dbcp2.BasicDataSource" in carried and b'name="maxTotal" value="5"' in carried
-    # "cannot judge": nothing is renamed and the stand-alone bean is named too
-    none = plan_web(parse_web_xml(text, WEB_XML), [read_dispatcher(data, "w/shop-servlet.xml", "shop", rules,
-                                                                   patterns=["*.do"], fix_scope=None)],
-                    rules, lookup=no_class, taken_ids=set(), data=text.encode(), fix_scope=None)
-    [item] = [i.what for i in none.items if i.code == "DISPATCHER_CARRIED"]
-    assert "ownPool" in item.split("xml-fix-not-applied: ", 1)[1]
+    assert b"org.apache.commons.dbcp.BasicDataSource" in carried and b"dbcp2" not in carried
+    assert b'<property name="maxActive" value="5"/>' in carried and b"maxTotal" not in carried
+    [item] = [i.what for i in plan.items if i.code == "DISPATCHER_CARRIED"]
+    assert "xml-fix" not in item
+    assert "xml-fix-not-applied" not in DISPATCHER_CARRIED_REASONS
 
 
 # ---- order of every pair on the replaced dispatcher's requests; a dispatcher on /* ----------------------------
@@ -1335,3 +1328,15 @@ def test_dispatcher_on_slash_star_is_replaced_by_boots_dispatcher(rules):
     assert not any(w.startswith("filter-scope-wider") for w in whats(plan))
     two = run_web(rules, body + servlet("json", "*.json"), lookup=project)
     assert "filter-scope-wider: f" in whats(two)
+
+
+
+@pytest.mark.parametrize("pattern,named", [("/", True), ("/*", True), ("*.do", False), ("/app/*", False)])
+def test_a_dispatcher_on_the_root_opens_the_webapp_files(rules, pattern, named):
+    from sbmig.fwupgrade.webplan import CHECK_REASONS
+    other = DispatcherFile(servlet="action", path="w/action-servlet.xml", shape="other",
+                           rest=b"<beans><bean id='x' class='a.B'/></beans>", rest_ids=["x"])
+    for shape_file in ([mvc_file()], [other]):
+        plan = run_web(rules, servlet("action", pattern), shape_file)
+        assert ("root-files-open: action" in whats(plan)) is named
+    assert "root-files-open" in CHECK_REASONS

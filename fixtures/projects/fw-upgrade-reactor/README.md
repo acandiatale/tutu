@@ -1,4 +1,4 @@
-# fw-upgrade-reactor fixture (framework project, the upgrade way, a reactor; scenarios U1, U3, U5, U7, U14)
+# fw-upgrade-reactor fixture (framework project, the upgrade way, a reactor; scenarios U1, U3, U5, U7)
 
 A classic reactor on the framework stand-in's classic line (`docs/FW-UPGRADE.md` sections 3 to 7):
 
@@ -32,7 +32,7 @@ A classic reactor on the framework stand-in's classic line (`docs/FW-UPGRADE.md`
     `<import resource="classpath:stock-common.xml"/>`; `context/stock-web-context.xml` imports `stock-common.xml`
     too (a diamond: two root files, one imported file defining `stockUnits`)
   * `stock-dao.xml`: `stockDataSource` (`org.apache.commons.dbcp.BasicDataSource`, **literal values and a literal
-    password**, `maxActive`, `maxWait`: U3, U14), `stockDao` and `transactionManager` (through `<ref local>`)
+    password**, `maxActive`, `maxWait`: U3), `stockDao` and `transactionManager` (through `<ref local>`)
   * `service/stock-service.xml` and `query/stock.example_sql` without a namespace; `WEB-INF/jsp/stock/list.jsp`
     (scriptlet reading the listener's attribute)
 * `sbmig.e2e.yml`: `framework.artifacts: ["example-fw-core"]`, `framework.mode: upgrade`,
@@ -52,7 +52,8 @@ The recipes run on the tree as uploaded (forked run ok); `transform.framework_up
   stay byte-identical; `spring.main.allow-bean-definition-overriding=true` (measured: without it the start fails on
   the second registration of `stockUnits` from the diamond)
 * keeps the pool in `stock-dao.xml` (`DATASOURCE_KEPT`: the pattern reaches beyond the module, the kept project
-  configurer, the literal password; dbcp2 class, `maxTotal`, `maxWaitMillis`, `commons-dbcp2` added), keeps the
+  configurer, the literal password; the bean keeps `org.apache.commons.dbcp.BasicDataSource`, `maxActive`,
+  `maxWait`, and `commons-dbcp` 1.4 stays declared, so its class is on the classpath), keeps the
   query beans with it, keeps the project's configurer as `PropertySourcesPlaceholderConfigurer` with `localOverride`
   true (its own file still wins over system properties and environment variables, as with the old class),
   removes the other core beans

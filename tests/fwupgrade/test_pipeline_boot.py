@@ -324,9 +324,9 @@ def _with_dbcp1(pom_text: str) -> str:
 
 
 def test_a_pool_family_across_two_modules_is_left_alone_and_starts(tools, tmp_path):
-    """A jar module holds the abstract pool parent, the war's context imports it and defines the child: one
-    section-7 scope for the whole tree, so nothing of the family is renamed, the child is named, and the
-    application starts (docs/FW-UPGRADE.md section 7)."""
+    """A jar module holds the abstract pool parent, the war's context imports it and defines the child: the pool
+    class is never renamed (docs/FW-UPGRADE.md section 7), so the family keeps its classes and properties and the
+    application starts."""
     root = tmp_path / "xmod"
     write(root, "pom.xml", '<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0'
           "</modelVersion><groupId>com.example.shop</groupId><artifactId>shop-parent</artifactId><version>1.0.0"
@@ -362,31 +362,81 @@ def test_a_pool_family_across_two_modules_is_left_alone_and_starts(tools, tmp_pa
     assert OLD_POOL in (root / "common/src/main/resources/common-ds.xml").read_text()
     ctx = (root / "web/src/main/resources/applicationContext.xml").read_text()
     assert 'name="maxActive" value="9"' in ctx
-    assert any("xml-fix-not-applied" in (i.what or "") for i in res.items), res.items
     out = start(build(root, module="web", tools=tools), H2)
     assert out.ok, f"{out.error}\n{out.log[-4000:]}"
     assert out.cls("shopDataSource") == OLD_POOL
 
 
-def test_a_carried_stand_alone_pool_is_renamed_and_its_library_added(tools, tmp_path):
-    """The only pool bean is in a carried dispatcher file: it is renamed, the pom gets commons-dbcp2, the
-    application starts and the carried address answers (docs/FW-UPGRADE.md section 7, P7)."""
-    root = tmp_path / "ds7"
+POOL_MAX = '    <property name="maxActive" value="5"/>\n'
+CTX_NS = (DECL + '<beans xmlns="http://www.springframework.org/schema/beans" '
+          'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+          'xsi:schemaLocation="http://www.springframework.org/schema/beans '
+          'https://www.springframework.org/schema/beans/spring-beans.xsd">\n')
+POOL_CHILD = CTX_NS + '  <bean id="reportDs" parent="shopDataSource">\n    <property name="maxActive" value="3"/>\n  </bean>\n</beans>\n'
+
+
+def test_a_carried_file_that_reads_the_pool_keeps_its_old_class_and_starts(tools, tmp_path):
+    """A carried dispatcher file reads the kept pool through `MethodInvokingFactoryBean` (`getMaxActive`): the
+    pool keeps its old class, its library is declared, the application starts and the carried address answers."""
+    root = tmp_path / "invoke"
     write(root, "pom.xml", _with_dbcp1(classic_pom()))
     write(root, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc") + servlet("rep", "*.do")))
     write(root, "src/main/webapp/WEB-INF/action-servlet.xml", MVC)
     write(root, "src/main/webapp/WEB-INF/rep-servlet.xml", REP.replace("</beans>",
-          f'  <bean id="reportDs" class="{OLD_POOL}" destroy-method="close">\n'
-          '    <property name="driverClassName" value="org.h2.Driver"/>\n'
-          '    <property name="url" value="jdbc:h2:mem:rep"/>\n  </bean>\n</beans>'))
+          '  <bean id="poolMax" class="org.springframework.beans.factory.config.MethodInvokingFactoryBean">\n'
+          '    <property name="targetObject" ref="shopDataSource"/><property name="targetMethod" value="getMaxActive"/>\n'
+          "  </bean>\n</beans>"))
     write(root, "src/main/java/com/example/shop/web/HelloController.java", HELLO_JAVA)
-    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + CORE_BEANS + "</beans>\n")
+    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + CORE_BEANS
+          + datasource(extra=POOL_MAX) + SHOP_DAO + "</beans>\n")
     upgrade(root, tmp_path)
-    assert "org.apache.commons.dbcp2.BasicDataSource" in (root / "src/main/resources/rep-servlet.xml").read_text()
-    assert "<artifactId>commons-dbcp2</artifactId>" in (root / "pom.xml").read_text()
-    out = start(build(root, tools=tools), {}, requests=["/hello.do"])
+    assert OLD_POOL in (root / "src/main/resources/applicationContext.xml").read_text()
+    assert "commons-dbcp2" not in (root / "pom.xml").read_text()
+    out = start(build(root, tools=tools), H2, requests=["/hello.do"])
     assert out.ok, f"{out.error}\n{out.log[-4000:]}"
-    assert out.http["/hello.do"]["status"] == 200, out.http
+    assert out.cls("shopDataSource") == OLD_POOL and out.http["/hello.do"]["status"] == 200, out.http
+
+
+def test_a_child_in_a_resource_folder_the_pom_adds_keeps_the_pool_and_starts(tools, tmp_path):
+    """The child bean (`parent=shopDataSource`, `maxActive`) lives in `src/main/config`, a resource folder the pom
+    adds; the datasource is kept (a literal password). Nothing is renamed and the application starts."""
+    root = tmp_path / "resdir"
+    pom_text = _with_dbcp1(classic_pom()).replace("</project>", "    <build><resources><resource><directory>"
+                                                  "src/main/resources</directory></resource><resource><directory>"
+                                                  "src/main/config</directory></resource></resources></build>\n"
+                                                  "</project>", 1)
+    write(root, "pom.xml", pom_text)
+    write(root, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc")))
+    write(root, "src/main/webapp/WEB-INF/action-servlet.xml", MVC)
+    write(root, "src/main/config/pool-child.xml", POOL_CHILD)
+    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + '  <import resource="classpath:pool-child.xml"/>\n'
+          + CORE_BEANS + datasource(password="pw", extra=POOL_MAX) + SHOP_DAO + "</beans>\n")
+    upgrade(root, tmp_path)
+    assert OLD_POOL in (root / "src/main/resources/applicationContext.xml").read_text()
+    assert 'name="maxActive"' in (root / "src/main/config/pool-child.xml").read_text()
+    out = start(build(root, tools=tools), H2)
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    assert out.cls("reportDs") == OLD_POOL
+
+
+def test_an_undeclared_old_pool_library_is_added_and_the_application_starts(tools, tmp_path):
+    """The XML uses the old pool class but no pom declares `commons-dbcp` (the old framework brought it): the pom
+    plan adds the library with a looked-up version (docs/FW-UPGRADE.md section 7, P7) and the application starts."""
+    root = tmp_path / "undeclared"
+    write(root, "pom.xml", classic_pom())
+    write(root, "src/main/webapp/WEB-INF/web.xml", web_xml(servlet("action", "*.mvc")))
+    write(root, "src/main/webapp/WEB-INF/action-servlet.xml", MVC)
+    write(root, "src/main/resources/applicationContext.xml", DECL + BEANS + CORE_BEANS
+          + datasource(password="pw", extra=POOL_MAX) + SHOP_DAO + "</beans>\n")
+    res = upgrade(root, tmp_path)
+    pom_after = (root / "pom.xml").read_text()
+    if "<artifactId>commons-dbcp</artifactId>" not in pom_after:
+        assert any(i.code == "RUNTIME_DEPENDENCY" and "commons-dbcp:commons-dbcp" in i.what for i in res.items)
+        pytest.skip("commons-dbcp has no release in the local repository here")
+    assert "<version>" in pom_after.split("<artifactId>commons-dbcp</artifactId>", 1)[1].split("</dependency>", 1)[0]
+    out = start(build(root, tools=tools), H2)
+    assert out.ok, f"{out.error}\n{out.log[-4000:]}"
+    assert out.cls("shopDataSource") == OLD_POOL
 
 
 def test_a_datasource_named_by_spel_in_a_carried_file_stays_and_starts(tools, tmp_path):

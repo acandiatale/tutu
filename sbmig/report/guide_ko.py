@@ -80,6 +80,7 @@ from .markdown import (
     NEAR_TEMPLATE,
     made_applications,
     module_made_application,
+    row_flag,
     whole_project_made,
     upgrade_kind,
     version_kept,
@@ -758,7 +759,8 @@ UPGRADE_GROUPS_KO = (
     (WEB_CHECK, "`web.xml`과 dispatcher에서 확인할 설정",
      "업그레이드하면서 달라졌거나 그대로 둔 설정이니, 항목마다 적은 이유를 보고 예전처럼 동작하는지 확인해 주세요."),
     ("RUNTIME_DEPENDENCY", "추가하지 못한 실행용 라이브러리",
-     "실행할 때 필요한 라이브러리인데 저장소에서 버전을 찾지 못해 추가하지 않았으니, pom.xml에 직접 추가해 주세요."),
+     "실행할 때 필요한 라이브러리(남긴 XML 설정이 쓰는 클래스의 라이브러리 포함)인데 저장소에서 버전을 찾지 못해 추가하지 "
+     "않았으니, pom.xml에 직접 추가해 주세요."),
     ("NOT_WEB", "웹 애플리케이션이 아닌 모듈",
      "`web.xml`이 없는 모듈이라 버전과 XML 설정만 고치고 실행 방식은 그대로 두었으니, 이 모듈을 실행하는 방법(배치, "
      "직접 만든 `main` 등)이 새 버전에서도 동작하는지 확인해 주세요."),
@@ -813,8 +815,6 @@ UPGRADE_REASONS_KO: dict[str, str] = {
                                "주세요",
     "welcome-files-not-listed": "Spring Boot가 열어 주지 않는 시작 페이지 파일이 더 있지만 모두 적지 못했습니다. 웹앱 폴더에서 "
                                 "index.html이 아닌 시작 페이지 파일을 찾아 확인해 주세요",
-    "root-scan-controllers": "루트 컨텍스트의 컴포넌트 스캔이 어노테이션 컨트롤러를 찾습니다. 예전 dispatcher는 이 컨트롤러를 "
-                             "받지 않았지만 Spring Boot는 받으니, 예전에는 없던 주소가 새로 열리지 않았는지 확인해 주세요",
     "dispatcher-path": "다른 경로에 매핑된 dispatcher 주소",
     "no-key": "대응하는 Spring Boot 설정이 없음",
     "unsafe-value": "설정 파일에 그대로 쓸 수 없는 값",
@@ -885,18 +885,34 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "interceptors-scoped": "dispatcher가 받던 주소에만 걸리도록 묶은 인터셉터",
     "application-wide": "예전에는 이 dispatcher의 주소에만 적용되던 Bean이나 설정이 이제 애플리케이션의 모든 주소와 Bean에 "
                         "적용됩니다. 다른 주소에서도 맞게 동작하는지 확인해 주세요",
+    "single-dispatcher": "예전에는 dispatcher마다 자기 url-pattern의 요청만 받았습니다. 이제는 `/`의 dispatcher 하나가 모든 "
+                         "요청을 받으므로, 웹앱 폴더와 classpath의 정적 파일, Bean으로 등록된 모든 어노테이션 컨트롤러, "
+                         "`WEB-INF` 밖의 JSP가 예전 패턴과 상관없이 자기 주소에서 열립니다. 열리면 안 되는 주소가 열리지 "
+                         "않는지 확인해 주세요",
+    "root-files-open": "이 dispatcher는 `/`나 `/*`에 걸려 모든 요청을 받았기 때문에 예전에는 웹앱 폴더의 파일(`/*`이면 "
+                       "`WEB-INF` 밖의 JSP도)이 열리지 않았습니다. 이제는 그 파일이 열리니, 열리면 안 되는 파일이 없는지 "
+                       "확인해 주세요",
+    "annotated-controllers": "프로젝트에 `@Controller`나 `@RestController`가 붙은 클래스가 있습니다. 이 가운데 Bean으로 "
+                             "등록되는 것은 이제 자기 매핑 주소에서 응답하니, 예전에는 없던 주소가 새로 열리지 않았는지 "
+                             "확인해 주세요",
+    "annotated-controllers-unchecked": "소스가 너무 많아 `@Controller`나 `@RestController`가 붙은 클래스가 있는지 확인하지 "
+                                       "못했습니다. 그런 클래스가 Bean으로 등록되면 이제 자기 매핑 주소에서 응답하니, 예전에는 "
+                                       "없던 주소가 새로 열리지 않았는지 확인해 주세요",
+    "json-view-replaced": "Jackson 1의 JSON 뷰 클래스는 새 버전에 없어서 지금의 JSON 뷰로 바꿨습니다. 날짜 형식처럼 내보내는 "
+                          "JSON이 달라질 수 있으니 응답을 확인해 주세요",
+    "json-view-kept": "속성을 정한 Jackson 1의 JSON 뷰라 그대로 두었습니다. 이 클래스는 새 버전에 없어서 이 Bean을 직접 바꾸기 "
+                      "전에는 애플리케이션이 시작하지 않으니, 지금의 JSON 뷰로 바꿔 주세요",
+    "project-configurer": "프로젝트 클래스로 만든 `${…}` 값 치환 Bean이라 그대로 두었습니다. Spring Boot가 자기 값 치환 Bean을 "
+                          "따로 등록할 수 있으니, 애플리케이션이 시작하는지 확인해 주세요",
+    "property-override": "프로젝트에 PropertyOverrideConfigurer가 있어 이 Bean을 XML에 그대로 두었습니다. 그 설정은 Bean "
+                         "이름으로 속성 값을 바꾸므로, 이 Bean의 값이 예전과 같은지 확인해 주세요",
     "filter-order-differs": "url-pattern 매핑과 서블릿 이름 매핑이 모두 있는 필터라 순서는 그대로 두었습니다. 다만 서블릿 "
                             "이름으로만 걸리던 요청에서는 예전에 뒤에 실행되던 필터보다 먼저 실행됩니다. 순서가 중요한 "
                             "곳에서 확인해 주세요",
     "filter-without-mapping": "filter-mapping이 하나도 없는 필터라 등록하지 않았습니다. 예전에도 어떤 요청에서도 실행되지 "
                               "않았지만, 이제는 init도 실행되지 않으니 init에 기대는 코드가 있으면 확인해 주세요",
-    "xml-fix-not-applied": "이 파일에서 Bean 상속에 쓰이거나 새 클래스에 없는 속성을 정한 Bean이라 예전 라이브러리의 클래스(연결 풀, JSON "
-                           "뷰)와 속성을 그대로 두었습니다. 예전 라이브러리가 클래스패스에 있는 동안은 그대로 동작하니, 새 "
-                           "클래스를 쓰려면 직접 바꿔 주세요",
     "local-override-set": "`${…}` 값 치환 Bean의 클래스를 지금 클래스로 바꾸고 `localOverride`를 true로 정했습니다. 그래서 "
                           "예전처럼 이 Bean이 읽는 파일의 값이 시스템 속성과 환경 변수보다 먼저 쓰입니다",
-    "root-scan-unchecked": "소스가 너무 많아 어노테이션 컨트롤러가 있는지 확인하지 못했습니다. 루트 컨텍스트가 컴포넌트를 "
-                           "스캔하니, 예전에는 없던 주소가 새로 열리지 않았는지 확인해 주세요",
     "shape-may-open": "새 프레임워크 버전은 프레임워크의 `*.mvc`, `*.json` 주소를 기본으로 받습니다. 이 애플리케이션이 그 "
                       "주소를 받지 않아야 한다면 설정에 다음 줄을 넣어 꺼 주세요: {keys}",
     "context-not-complete": "컨텍스트 파일을 모두 볼 수 없어서 그대로 둠",
@@ -1032,6 +1048,17 @@ def _upgrade_item_ko(it: dict, code: str, fw: str = "") -> str:
                             with_code=code == "(other)", fw=fw)
 
 
+def module_how_ko(u: Any, m: dict) -> str:
+    """모듈 표의 「처리」 칸을 만든다. 바꾸지 않은 모듈과 Spring Boot 방식 모듈은 그 사실대로 쓴다."""
+    if row_flag(m, "changed") is False:
+        return "바꾼 것 없음"
+    if module_made_application(u, m):
+        return "Spring Boot 애플리케이션으로 바꿈"
+    if row_flag(m, "boot_style") is True:
+        return "Spring Boot 방식 모듈(프레임워크 버전만 올림)"
+    return "버전과 XML 설정만 고침"
+
+
 def _upgrade_paragraph(u: Any, fw: str) -> str:
     """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``)."""
     kept = version_kept(u)
@@ -1128,7 +1155,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
               ["| 모듈 | 처리 | 패키징 |", "|---|---|---|"])
         for m in mods[:UPGRADE_LIST_MAX]:
             web = str(m.get("web", "")).lower() == "true"
-            how = "Spring Boot 애플리케이션으로 바꿈" if module_made_application(u, m) else "버전과 XML 설정만 고침"
+            how = module_how_ko(u, m)
             pk = str(m.get("packaging", "") or "").strip()
             # 표 칸 안에서는 코드 구간의 | 도 칸을 나눈다. 그래서 이스케이프한다
             path = md_span(m.get("path", "") or ".", 200).replace("|", "\\|")

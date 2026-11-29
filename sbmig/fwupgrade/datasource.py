@@ -37,7 +37,7 @@ DATASOURCE_KEPT_REASONS = ("inside-profile", "unreadable-file", "placeholder-con
                            "constructor-arguments", "child-elements", "no-id", "name-taken", "password-form",
                            "password-literal", "no-url", "url-credentials", "value-form", "jndi-lookup", "not-dbcp",
                            "not-only-datasource", "referenced-otherwise", "placeholder-default",
-                           "context-not-complete")
+                           "context-not-complete", "property-override")
 # 옮긴 데이터소스에서 사람이 확인할 차이의 코드
 DATASOURCE_OPTION_REASONS = ("not-carried", "pool-size-default", "pool-unlimited", "min-idle-default")
 # 기본값이 있는 플레이스홀더를 옮기지 않는 속성
@@ -234,11 +234,12 @@ def _pool_items(c: Candidate, keys: dict[str, str], written: dict[str, str], min
 
 
 def decide(cands: list[Candidate], *, nonstandard_placeholder: bool, unreadable: bool, taken: set[str],
-           rules, complete: bool = True) -> Decision:
+           rules, complete: bool = True, overrides: bool = False) -> Decision:
     """데이터소스 후보 전체를 보고 옮길지 판단한다.
     옮길 수 있는 빈이 컨텍스트의 유일한 데이터소스이고 모든 조건을 지킬 때만 옮긴다.
     옮기지 않는 데이터소스마다 이유 코드가 담긴 ``DATASOURCE_KEPT`` 항목을 남긴다.
-    옮긴 데이터소스에는 옮기지 않은 속성과 풀 기본값의 차이를 ``DATASOURCE_OPTIONS`` 항목으로 남긴다."""
+    옮긴 데이터소스에는 옮기지 않은 속성과 풀 기본값의 차이를 ``DATASOURCE_OPTIONS`` 항목으로 남긴다.
+    ``overrides``가 True면 빈 이름으로 속성을 덮어쓰는 설정이 있다는 뜻이다. 그때는 옮기지 않는다."""
     out = Decision()
     keys = {str(k): str(v) for k, v in (rules.get("datasource.keys", {}) or {}).items()}
     min_one = set(rules.strs("datasource.min_one"))
@@ -265,6 +266,9 @@ def decide(cands: list[Candidate], *, nonstandard_placeholder: bool, unreadable:
                    taken=taken, bean_name=bean_name)
     if not complete:
         why.insert(0, ("context-not-complete", []))
+    if overrides:
+        # 빈 이름으로 속성을 덮어쓰는 설정이 있으면 옮긴 풀에는 그 값이 들어가지 않는다
+        why.insert(0, ("property-override", []))
     if why:
         out.items.append(_kept(c, why))
         return out

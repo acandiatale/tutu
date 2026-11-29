@@ -43,7 +43,6 @@ from lxml import etree
 
 from sbmig.core.models import WebXmlModel
 from sbmig.fwconvert.datasource import WALL_WORDS, may_carry_credentials
-from sbmig.fwupgrade.dispatcher import LOCAL_SCOPE as _LOCAL
 from sbmig.fwupgrade.model import DispatcherFile, Item, MergeFacts, Prop, WebPlan
 from sbmig.restructure.webxml_registrations import (
     ERROR_STATUS_CODES,
@@ -97,7 +96,7 @@ WEB_REASONS = (
     # 등록
     "not-registered", "boot-setting-needed", "jsp-file-servlet", "invalid-class", "filter-on-replaced-servlet",
     "filter-scope-wider", "filter-dispatcher-types", "welcome-file-not-served", "welcome-files-not-listed",
-    "filter-order-differs", "filter-without-mapping",
+    "filter-order-differs", "filter-without-mapping", "root-files-open",
     "error-page-status", "error-page-exception", "error-page-location",
     # 세션
     "session-no-expiry", "session-config",
@@ -119,7 +118,7 @@ ITEM_SEPARATOR = "; "
 # 원래 프로젝트에 선언돼 있었지만 옮기지 않은 것의 사유 코드. 담당자가 어떻게 할지 정해야 한다
 NOT_CONVERTED_REASONS = tuple(r for r in WEB_REASONS if r not in (
     "second-dispatcher", "dispatcher-extension", "dispatcher-path", "secret-from-property", "filter-scope-wider",
-    "filter-dispatcher-types", "filter-order-differs"))
+    "filter-dispatcher-types", "filter-order-differs", "root-files-open"))
 # 옮기거나 바꿨으니 확인만 하면 되는 사유 코드. WEB_REASONS는 이 둘로 빠짐없이 나뉜다
 CHECK_REASONS = tuple(r for r in WEB_REASONS if r not in NOT_CONVERTED_REASONS)
 
@@ -876,6 +875,10 @@ def _dispatcher_settings(model: WebXmlModel, rules, recognised: set[str], facts:
         # 웹앱 루트의 정적 파일은 예전처럼 /에서 컨테이너의 기본 서블릿이 내준다
         props.add(rules.text("web.default_servlet_key", DEFAULT_SERVLET_KEY), "true", _C_SERVLET)
         return
+    # /나 /*의 DispatcherServlet은 예전에 모든 요청을 받았다. 이제 웹앱 루트의 파일을 Spring Boot가 내준다
+    root_open = [s.name for s in servlets if {"/", "/*"} & set(s.url_patterns)]
+    if root_open:
+        add("WEB_FOLLOWUP", "root-files-open", root_open)
     for s in servlets:
         for p in s.url_patterns:
             if p in ("/", "/*"):
@@ -915,8 +918,7 @@ def boot_patterns(model: WebXmlModel, rules) -> dict[str, list[str]]:
 
 def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bool,
                   counts: dict[str, int], patterns: list[str] | None,
-                  merge: MergeFacts | None = None,
-                  fix_scope: Any = _LOCAL) -> tuple[Item, bool]:
+                  merge: MergeFacts | None = None) -> tuple[Item, bool]:
     """옮긴 dispatcher 파일 하나의 ``DISPATCHER_CARRIED`` 항목을 만든다. 기본 서블릿이 필요한지도 함께 반환한다.
     빈 id 다음에 ``DISPATCHER_CARRIED_REASONS``의 이유를 그 순서대로, 마지막에 모양에 거의 맞았던 이유를 ``; ``로 잇는다.
     이유는 모두 ``<사유>: <이름>`` 꼴이다. 이름 없는 사유를 쓰지 않는다. 이 항목의 콜론 없는 부분은 빈 이름으로 읽힌다."""
@@ -925,8 +927,6 @@ def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bo
     kw: dict[str, Any] = {"whole": whole, "patterns": patterns}
     if merge is not None and takes_keyword(carried_notes, "merge"):
         kw["merge"] = merge
-    if fix_scope is not _LOCAL and takes_keyword(carried_notes, "fix_scope"):
-        kw["fix_scope"] = fix_scope
     notes = carried_notes(d, rules, **kw)
     counts["mapping_orders"] = counts.get("mapping_orders", 0) + len(notes.get("order-set", []))
     parts = [", ".join(i for i in dict.fromkeys(ids) if safe_name(i))]
@@ -1056,7 +1056,7 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
              resources_dir: str = "src/main/resources", facts: RegistrationFacts | None = None,
              data: bytes | None = None, merge: MergeFacts | None = None,
              source: Callable[[str], bytes | None] | None = None, welcome: list[str] | None = None,
-             welcome_truncated: bool = False, fix_scope: Any = _LOCAL) -> WebPlan:
+             welcome_truncated: bool = False) -> WebPlan:
     """web.xml 하나와 읽어 둔 dispatcher 파일로 웹 모듈의 편집 계획을 만든다.
     - 알아본 dispatcher 모양은 프레임워크 속성으로 옮긴다. 프로젝트에 없는 모양은 끈다
     - 그 밖의 dispatcher 빈은 ``resources_dir``로 옮겨 가져오게 한다. 빈 id가 겹치면 옮기지 않는다
@@ -1070,15 +1070,12 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
     source of a class); without `source` it stays as given (None = unknown, the hazard is not reported).
     `welcome` are the webapp-relative paths of the files the pipeline found whose path is, or ends with `/` +, a
     name of `welcome_names(model, rules)` (bounded walk, `WEB-INF` / `META-INF` left out); `welcome_truncated` =
-    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`).
-    `fix_scope` is the tree-wide `xmlfix.FixScope` the dispatcher files were read with
-    (`dispatcher.read_dispatcher(..., fix_scope=)`); it goes unchanged to every `carried_notes` call. Left out =
-    the file's own scope (`dispatcher.LOCAL_SCOPE`); an explicit None = cannot judge (no class rename)."""
+    the walk hit its budget. None = not looked for (the declared list is then named as `welcome-file`)."""
     token = _WALL.set(_wall_from(rules))
     try:
         return _plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=taken_ids, resources_dir=resources_dir,
                          facts=facts, data=data, merge=merge, source=source, welcome=welcome,
-                         welcome_truncated=welcome_truncated, fix_scope=fix_scope)
+                         welcome_truncated=welcome_truncated)
     finally:
         _WALL.reset(token)
 
@@ -1086,8 +1083,7 @@ def plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *,
 def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, lookup, taken_ids: set[str],
               resources_dir: str, facts: RegistrationFacts | None, data: bytes | None,
               merge: MergeFacts | None, source: Callable[[str], bytes | None] | None,
-              welcome: list[str] | None = None, welcome_truncated: bool = False,
-              fix_scope: Any = _LOCAL) -> WebPlan:
+              welcome: list[str] | None = None, welcome_truncated: bool = False) -> WebPlan:
     plan = WebPlan()
     props = _Props()
     src = model.path
@@ -1134,7 +1130,7 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
         plan.removed.append(d.path)
         plan.counts["dispatcher_carried"] = plan.counts.get("dispatcher_carried", 0) + 1
         item, needs_default = _carried_item(d, dest, rest_ids, rules, whole, plan.counts,
-                                            patterns.get(d.servlet), merged, fix_scope)
+                                            patterns.get(d.servlet), merged)
         plan.items.append(item)
         default_servlet = default_servlet or needs_default
 

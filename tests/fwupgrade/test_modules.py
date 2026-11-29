@@ -642,3 +642,60 @@ def test_version_defined_only_in_a_profile_property(tmp_path):
     s = upgradable_summary(tmp_path, _min_rules(), core_match)
     assert s.upgradable and s.current_version == "1.0.0"
     assert s.modules[1].family_version == "1.0.0"
+
+
+# --- Boot style annotations, own modules, management keys, where a version is resolved -----------------------------
+def test_enable_auto_configuration_counts_as_boot_style(tmp_path):
+    write(tmp_path, "pom.xml", pom("app", deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "src/main/java/com/x/App.java",
+          "@SpringBootConfiguration\n@EnableAutoConfiguration\n@ComponentScan\npublic class App {}")
+    m = find_modules(tmp_path, _min_rules(), core_match)[0]
+    assert m.boot_style
+    assert has_boot_annotation(b"@org.springframework.boot.autoconfigure.EnableAutoConfiguration class A {}")
+    assert not has_boot_annotation(b"// @EnableAutoConfiguration\\nclass A {}")
+    assert not has_boot_annotation(b"@EnableAutoConfiguration class A {}", ("SpringBootApplication",))
+
+
+def test_the_projects_own_modules_are_never_family(tmp_path):
+    # a module of the project in the framework's group with the family prefix
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["example-fw-ext", "app"]))
+    write(tmp_path, "example-fw-ext/pom.xml",
+          pom("example-fw-ext", group=G, version="3.0.0", parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    _boot_module(tmp_path, "app", "1.0.0")
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, deps=dep(G, "example-fw-ext", "${project.version}")
+                                       + dep(G, CORE, "1.0.0")))
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    mods = {m.dir: m for m in s.modules}
+    assert s.current_version == "1.0.0"
+    assert [d.artifact_id for d in mods["app"].family] == [CORE]
+    assert mods["app"].family_version == "1.0.0"
+
+
+def test_a_module_reaching_the_framework_only_through_a_sibling_has_no_version(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["example-fw-ext", "app"]))
+    write(tmp_path, "example-fw-ext/pom.xml",
+          pom("example-fw-ext", group=G, parent=PARENT, deps=dep(G, CORE, "1.0.0")))
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, deps=dep(G, "example-fw-ext", "1.0.0")))
+    mods = {m.dir: m.family_version for m in find_modules(tmp_path, rules, core_match)}
+    assert mods["app"] == "" and mods["example-fw-ext"] == "1.0.0"
+
+
+def test_management_entries_are_matched_with_type_and_classifier(tmp_path):
+    # a test-jar entry at 2.0.0 before the plain entry at 1.0.0: the module runs 1.0.0
+    managed = dep(G, CORE, "2.0.0", "<type>test-jar</type>") + dep(G, CORE, "1.0.0")
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["app"], managed=managed))
+    _boot_module(tmp_path, "app", "")
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, deps=dep(G, CORE)))
+    write(tmp_path, "app/src/main/java/com/example/app/App.java", "@SpringBootApplication public class App {}")
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert s.upgradable and s.modules[1].family_version == "1.0.0"
+
+
+def test_a_managed_version_property_is_resolved_in_the_using_module(tmp_path):
+    # the root manages the core at ${fwv}=2.0.0; the module overrides fwv=1.0.0: Maven gives 1.0.0
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", parent=BOOT_PARENT, modules=["app"],
+                                   props="<fwv>2.0.0</fwv>", managed=dep(G, CORE, "${fwv}")))
+    write(tmp_path, "app/pom.xml", pom("app", parent=PARENT, props="<fwv>1.0.0</fwv>", deps=dep(G, CORE)))
+    write(tmp_path, "app/src/main/java/com/example/app/App.java", "@SpringBootApplication public class App {}")
+    s = upgradable_summary(tmp_path, _min_rules(), core_match)
+    assert s.upgradable and s.current_version == "1.0.0" and s.modules[1].family_version == "1.0.0"

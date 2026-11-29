@@ -24,8 +24,6 @@ def fix(body: bytes) -> tuple[bytes, int]:
 @pytest.mark.parametrize("old,new", [
     ("org.springframework.web.servlet.view.json.MappingJacksonJsonView",
      "org.springframework.web.servlet.view.json.JacksonJsonView"),
-    ("org.springframework.web.servlet.view.json.MappingJackson2JsonView",
-     "org.springframework.web.servlet.view.json.JacksonJsonView"),
     ("org.springframework.scheduling.quartz.CronTriggerBean",
      "org.springframework.scheduling.quartz.CronTriggerFactoryBean"),
     ("org.springframework.scheduling.quartz.SimpleTriggerBean",
@@ -41,26 +39,6 @@ def test_class_renames(old, new):
 def test_simple_name_alone_is_not_renamed():
     body = b'  <bean id="x" class="com.example.shop.MappingJackson2JsonView"/>\n'
     assert fix(body) == (body, 0)
-
-
-def test_dbcp_class_and_properties_including_p_attributes_and_inner_beans():
-    body = (b'  <bean id="holder" class="com.example.shop.Holder">\n'
-            b'    <property name="ds"><bean class="org.apache.commons.dbcp.BasicDataSource" p:maxWait="5"\n'
-            b'        p:maxActive-ref="size"><property name="maxActive" value="3"/></bean></property>\n'
-            b'  </bean>\n')
-    out, n = fix(body)
-    assert out == (b'  <bean id="holder" class="com.example.shop.Holder">\n'
-                   b'    <property name="ds"><bean class="org.apache.commons.dbcp2.BasicDataSource" '
-                   b'p:maxWaitMillis="5"\n        p:maxTotal-ref="size"><property name="maxTotal" value="3"/></bean>'
-                   b'</property>\n  </bean>\n')
-    assert n == 4
-
-
-def test_property_rename_skipped_when_new_name_exists():
-    body = (b'  <bean class="org.apache.commons.dbcp.BasicDataSource">\n'
-            b'    <property name="maxActive" value="3"/><property name="maxTotal" value="4"/>\n  </bean>\n')
-    out, n = fix(body)
-    assert b'name="maxActive"' in out and n == 1
 
 
 def test_ref_local_and_idref_local():
@@ -115,18 +93,27 @@ def test_logback_unreadable_is_unchanged():
     assert fix_logback(b"<configuration>") == (b"<configuration>", 0)
 
 
-def test_a_not_renamed_bean_without_a_safe_name_keeps_its_reason():
-    from sbmig.fwupgrade.contextxml import plan_context, read_context
-    from sbmig.fwupgrade.dispatcher import carried_notes, read_dispatcher
-    from sbmig.fwupgrade.xmlfix import fix_spring_xml_report
-    xml = (b'<beans xmlns="http://www.springframework.org/schema/beans"><bean id="ds:orders" parent="elsewherePool">'
-           b'<property name="maxActive" value="7"/></bean><bean id="ok" parent="p2"><property name="maxWait" value="1"/>'
-           b"</bean></beans>")
-    assert fix_spring_xml_report(xml, RULES)[1:] == (0, ["ok", ""])
-    plan = plan_context([read_context(xml, "a.xml", RULES)], RULES)
-    assert [i.what for i in plan.items if i.code == "XML_BEANS_KEPT"] == ["ok; xml-fix-not-applied: ok"]
-    alone = xml.replace(b'<bean id="ok" parent="p2"><property name="maxWait" value="1"/></bean>', b"")
-    plan = plan_context([read_context(alone, "a.xml", RULES)], RULES)
-    assert [i.what for i in plan.items if i.code == "XML_BEANS_KEPT"] == ["xml-fix-not-applied"]
-    d = read_dispatcher(alone, "a.xml", "s", RULES, patterns=["*.do"])
-    assert carried_notes(d, RULES, patterns=["*.do"])["xml-fix-not-applied"] == [""]
+
+
+
+@pytest.mark.parametrize("cls", ["org.apache.commons.dbcp.BasicDataSource",
+                                 "org.springframework.web.servlet.view.json.MappingJackson2JsonView"])
+def test_classes_that_still_exist_are_never_renamed(cls):
+    # the old pool and the Jackson 2 view work on the target line: their libraries stay on the classpath instead
+    body = (f'  <bean id="x" class="{cls}" p:maxActive="3"><property name="maxWait" value="1"/></bean>\n'
+            f'  <bean id="y" parent="x"><property name="maxActive" value="2"/></bean>\n').encode()
+    assert fix(body) == (body, 0)
+
+
+def test_a_jackson1_view_is_replaced_only_when_it_sets_nothing_and_both_outcomes_are_named():
+    from sbmig.fwupgrade.xmlfix import FIX_NOTE_REASONS, fix_spring_xml_report
+    old = b"org.springframework.web.servlet.view.json.MappingJacksonJsonView"
+    body = (b'  <bean id="bare" class="' + old + b'"/>\n'
+            b'  <bean id="pretty" class="' + old + b'"><property name="prettyPrint" value="true"/></bean>\n'
+            b'  <bean id="v:1" class="' + old + b'" p:prettyPrint="true"/>\n'
+            b'  <bean id="ctor" class="' + old + b'"><constructor-arg value="x"/></bean>\n')
+    out, n, notes = fix_spring_xml_report(HEAD + body + TAIL, RULES)
+    assert n == 1 and out.count(b"view.json.JacksonJsonView") == 1
+    # a bean whose id is not a safe name keeps its reason through an empty entry
+    assert notes == {"json-view-replaced": ["bare"], "json-view-kept": ["pretty", "ctor", ""]}
+    assert set(notes) <= set(FIX_NOTE_REASONS)

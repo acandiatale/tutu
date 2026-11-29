@@ -35,6 +35,8 @@ files:
     - "org.eclipse.jetty:"
     - "io.undertow:"
   skip_dirs: [target, build, out, node_modules, .git, .idea, .settings]
+  # 메인 소스의 클래스에 이 가운데 하나가 붙어 있으면 Spring Boot 방식 모듈로 본다(단순 이름)
+  boot_annotations: [SpringBootApplication, EnableAutoConfiguration]
   ignored_paths: []                # 실행이 채운다. 작업 폴더가 무시하는 폴더(IDE가 남긴 복사본 등)는 읽지도 고치지도 않는다
 
 xmlns:
@@ -74,16 +76,25 @@ core_beans:
 
 # 6.2절. 표준 위치 하나만 가리키는 것만 지운다
 placeholder:
-  classes: [PropertySourcesPlaceholderConfigurer, PropertyPlaceholderConfigurer, "{Fw}PropertySourcesPlaceholderConfigurer"]
+  # Spring의 클래스는 전체 이름으로 알아본다. 이름만 같은 프로젝트 클래스를 Spring 것으로 보지 않기 위해서다.
+  # 프레임워크의 클래스는 패키지가 회사 값이라 단순 이름으로 알아본다
+  spring_classes:
+    - org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+    - org.springframework.beans.factory.config.PropertyPlaceholderConfigurer
+  framework_classes: ["{Fw}PropertySourcesPlaceholderConfigurer"]
   namespace_element: property-placeholder
   location_props: [location, locations]
   ignored_props: [ignoreResourceNotFound, order, fileEncoding]
   # 이 속성이 true면 표준 위치여도 남긴다. Spring Boot의 것은 풀리지 않는 ${…}에서 멈추기 때문이다
   lenient_props: [ignoreUnresolvablePlaceholders]
   # 남기는 예전 클래스는 이 클래스로 바꾼다. 예전 클래스가 남으면 Spring Boot가 제 것을 따로 등록해 기동이 멈춘다
-  # 키는 클래스의 단순 이름이고 값은 새 클래스의 전체 이름이다
+  # 키와 값 모두 클래스의 전체 이름이다. 이 클래스를 상속한 프로젝트 클래스는 바꾸지 않고 확인 항목에 적는다
   legacy_classes:
-    PropertyPlaceholderConfigurer: org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+    org.springframework.beans.factory.config.PropertyPlaceholderConfigurer: org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+  # 이 클래스의 빈이나 이 요소가 트리의 어느 XML에든 있으면 빈 이름으로 속성을 덮어쓸 수 있으므로
+  # 핵심 빈을 지우거나 datasource를 옮기지 않는다
+  override_classes: [org.springframework.beans.factory.config.PropertyOverrideConfigurer]
+  override_element: property-override
 
 # 6.3절
 datasource:
@@ -148,6 +159,8 @@ dispatcher:
   # 어떤 뷰 이름에든 답하는 뷰 리졸버 클래스. 옮긴 파일에 있으면 프레임워크 화면도 이 리졸버로 찾게 된다.
   # mvc 모양에서 옮긴 접두사, 접미사와 똑같고 다른 속성이 없을 때만 문제없다고 본다. 아니면 확인 항목에 적는다
   jsp_view_resolver_classes: [InternalResourceViewResolver, UrlBasedViewResolver]
+  # 옮긴 파일에 있으면 언제나 충돌로 적는 뷰 리졸버. Spring Boot가 같은 것을 직접 두어 옮긴 쪽의 기본 뷰가 응답하지 않는다
+  conflicting_view_resolver_classes: [ContentNegotiatingViewResolver]
   # 옮긴 파일에 핸들러 매핑 빈과 함께 있으면, 예전에는 응답하지 않던 주소가 열릴 수 있는 요소
   scan_elements: [component-scan]
 
@@ -204,18 +217,23 @@ web:
   # welcome-file-list가 없을 때 컨테이너가 찾던 파일. 웹 루트의 index.html 말고는 Spring Boot가 열어 주지 않는다
   welcome_defaults: [index.html, index.htm, index.jsp]
 
-# 7절. 남는 Spring XML에서 고치는 것. 공개 라이브러리의 전체 클래스 이름이다
+# 7절. 남는 Spring XML에서 고치는 것. 공개 라이브러리의 전체 클래스 이름이다.
+# 예전 클래스가 대상 버전에 더는 없는 것만 바꾼다. 예전 클래스가 아직 동작하는 것(연결 풀, Jackson 2 뷰)은
+# 바꾸지 않고, 그 라이브러리가 클래스패스에 남도록 pom만 맞춘다(boot.kept_class_libraries)
 xml_fixes:
   classes:
-    org.apache.commons.dbcp.BasicDataSource: org.apache.commons.dbcp2.BasicDataSource
     org.springframework.web.servlet.view.json.MappingJacksonJsonView: org.springframework.web.servlet.view.json.JacksonJsonView
-    org.springframework.web.servlet.view.json.MappingJackson2JsonView: org.springframework.web.servlet.view.json.JacksonJsonView
     org.springframework.scheduling.quartz.CronTriggerBean: org.springframework.scheduling.quartz.CronTriggerFactoryBean
     org.springframework.scheduling.quartz.SimpleTriggerBean: org.springframework.scheduling.quartz.SimpleTriggerFactoryBean
     org.springframework.scheduling.quartz.JobDetailBean: org.springframework.scheduling.quartz.JobDetailFactoryBean
-  # 클래스(바꾸기 전 이름): {속성 이름: 새 이름}
-  properties:
-    org.apache.commons.dbcp.BasicDataSource: {maxActive: maxTotal, maxWait: maxWaitMillis, removeAbandoned: removeAbandonedOnBorrow}
+  # 바꾸면 응답 모양이 달라질 수 있어 확인 항목에 적는 클래스(바꾸기 전 이름)
+  noted_classes:
+    - org.springframework.web.servlet.view.json.MappingJacksonJsonView
+  # 속성도 생성자 인수도 없는 빈일 때만 바꾸는 클래스. 새 클래스에 없는 속성이 있을 수 있다
+  bare_only:
+    - org.springframework.web.servlet.view.json.MappingJacksonJsonView
+  # 클래스(바꾸기 전 이름): {속성 이름: 새 이름}. 지금은 속성을 바꾸는 고침이 없다
+  properties: {}
   ref_local: true
   # 요소(접두사 없는 이름): {속성 이름: 새 이름}
   attributes:
@@ -249,8 +267,13 @@ boot:
   # 두었고(같은 파일을 두 곳에서 불러와도, mvc 네임스페이스가 등록하는 빈이 겹쳐도 괜찮았다) Spring Boot는 막는다
   xml_import_props:
     spring.main.allow-bean-definition-overriding: "true"
-  # 남는 XML의 풀 클래스를 dbcp2로 바꾼 모듈에 넣는 의존성
-  pool_dependency: {group_id: org.apache.commons, artifact_id: commons-dbcp2}
+  # 남는 XML이 이 클래스를 쓰면 그 라이브러리가 모듈의 pom에 선언돼 있어야 한다. 없으면 넣는다.
+  # 예전 프레임워크 버전이 끌어오던 라이브러리는 버전을 올리면 사라질 수 있어서다.
+  # Spring Boot가 버전을 관리하면 버전 없이 넣고, 아니면 upgrade.versions나 저장소의 최신 릴리스를 쓴다
+  kept_class_libraries:
+    org.apache.commons.dbcp.BasicDataSource: {group_id: commons-dbcp, artifact_id: commons-dbcp}
+    org.apache.commons.dbcp2.BasicDataSource: {group_id: org.apache.commons, artifact_id: commons-dbcp2}
+    org.springframework.web.servlet.view.json.MappingJackson2JsonView: {group_id: com.fasterxml.jackson.core, artifact_id: jackson-databind}
   # datasource가 XML에 남은 웹 모듈에 넣는 의존성. Boot의 JDBC 자동 설정은 켜지 않고 클래스만 준다
   jdbc_library: {group_id: org.springframework, artifact_id: spring-jdbc}
   jdbc_starter: {group_id: org.springframework.boot, artifact_id: spring-boot-starter-jdbc}

@@ -99,21 +99,22 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 
 | 대상 | 하는 일 | 모듈 |
 |---|---|---|
-| pom | 계열 아티팩트를 대상 버전으로(프로퍼티에 있으면 프로퍼티를). 대상 버전 릴리스가 없는 계열 모듈은 버전을 두고 `REMOVED_MODULE`. 부모가 없는 루트는 부모를 `spring-boot-starter-parent` 로, 부모가 있으면 `spring-boot-dependencies` import. Boot BOM 이 관리하는 버전과 그 프로퍼티를 지운다. 웹 모듈에 필요한 starter(MVC, JDBC, Jasper, JSTL), `boot.runtime_dependencies`(못 찾으면 `RUNTIME_DEPENDENCY`), Boot 플러그인, `war`, tomcat starter `provided` | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`, `PomEditor` 로 서식 유지) |
+| pom | 계열 아티팩트(프로젝트가 빌드하는 모듈은 아니다)를 대상 버전으로, 릴리스가 없으면 `REMOVED_MODULE`. 루트 부모는 `spring-boot-starter-parent`, 부모가 있으면 Boot BOM import. Boot BOM 이 관리하는 버전을 지우고 웹 모듈에 필요한 starter, `boot.runtime_dependencies`, Boot 플러그인을 넣는다 | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`, `PomEditor` 로 서식 유지) |
 | `web.xml` | 읽지 못하면 업그레이드 전체가 멈춘다(`aborted:upgrade-failed`). `plan_registrations` 로 필터·서블릿·리스너를 등록 클래스로, 세션 시간을 `server.servlet.session.timeout` 으로, 프레임워크 필터·서블릿은 `{fw}.web.*` 키로. 대응 키가 없는 init-param 은 `WEB_INIT_PARAM`, 옮기지 못한 설정은 `WEB_FOLLOWUP`. 다 옮기면 파일을 지운다 | `sbmig/fwupgrade/webplan.py`(`dispatcher_servlets`, `plan_web`) |
-| dispatcher XML | mvc 모양은 `{fw}.web.mvc.url-pattern` 과 `spring.mvc.view.prefix` / `.suffix`, json 모양은 `{fw}.web.json.url-pattern`. 없는 모양은 끈다(`{fw}.web.json.enabled=false`: 프로젝트가 열지 않던 주소를 열지 않는다). 나머지 빈이 있으면 `src/main/resources/<서블릿>-servlet.xml` 로 옮겨 불러오고 `DISPATCHER_CARRIED`, 이미 있는 빈 id 와 겹치면 불러오지 않고 `DISPATCHER_NOT_CARRIED` | `sbmig/fwupgrade/dispatcher.py`(`read_dispatcher`), `webplan.py` |
-| 컨텍스트 XML | 자바로 다시 쓰지 않는다. 스스로 등록되는 core 빈(`serviceManager`, `serviceLoader`, `cacheManager`, `queryLoader`, `queryManager`)은 설정이 기본 모양일 때만 지우고 그 설정을 키로 남긴다(다른 설정이 있으면 남기고 `CORE_BEAN_KEPT`). 프레임워크 설정 파일 하나만 읽는 placeholder 빈은 지운다(아니면 `PLACEHOLDER_KEPT`). webapp 아래 파일은 리소스 루트로 옮기고(하위 경로 유지, 이름이 겹치면 `webinf-`), 풀리지 않을 `<import resource>` 는 `classpath:` 위치로 바꾼다. `contextConfigLocation` 의 위치를 모듈 안에서 찾지 못하면 추측하지 않고 `WEB_FOLLOWUP`. 남는 파일은 `XML_BEANS_KEPT` | `sbmig/fwupgrade/contextxml.py`(`read_context`, `plan_context`, `apply_spans`) |
-| 데이터소스 | dbcp `BasicDataSource` 하나이고 비밀번호가 값으로 적혀 있지 않고 URL 에 계정이 없을 때만 `spring.datasource.*` 로 옮긴다(다른 속성은 `DATASOURCE_OPTIONS`, 못 옮기면 `DATASOURCE_KEPT`). 값으로 적힌 비밀번호는 어디에도 쓰지 않는다. 데이터소스가 없으면 자동 설정을 끈다 | `sbmig/fwupgrade/datasource.py`(`candidate`, `decide`) |
-| 남는 XML 고치기 | dbcp 를 dbcp2 로(`maxActive`, `maxWait` 이름도), JSON 뷰 클래스, quartz `*Bean` 을 `*FactoryBean` 으로, `<ref local>` 을 `<ref bean>` 으로, `mongo-ref` 를 `mongo-client-ref` 로. logback 의 `<level value>` 하나뿐인 logger 를 `level` 속성으로 | `sbmig/fwupgrade/xmlfix.py`(`fix_spring_xml`, `fix_logback`) |
-| 네임스페이스 | `upgrade.xmlns_base` 가 있으면 기본 네임스페이스가 없는 서비스 XML·SQL 파일의 루트에 `<base>/service`, `<base>/query` 를 넣는다. 없으면 `XMLNS` | `sbmig/fwupgrade/xmlns.py`(`missing_namespace`, `add_namespace`) |
-| 생성 파일 | `<package>/<Name>Application.java`(`@SpringBootApplication`, `@ImportResource` 는 다른 파일이 `<import>` 하지 않는 루트 컨텍스트 파일만, `SpringBootServletInitializer`, 패키지는 루트 groupId 에 `.boot`), 등록할 것이 있으면 `WebXmlRegistrations.java`, `application.properties`(있던 줄은 그대로, 없는 키만 덧붙인다) | `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
+| dispatcher XML | mvc 모양은 `{fw}.web.mvc.url-pattern` 과 `spring.mvc.view.prefix` / `.suffix`, json 모양은 `{fw}.web.json.url-pattern`. 없는 모양은 끈다(규칙 4). 나머지 빈이 있으면 `src/main/resources/<서블릿>-servlet.xml` 로 옮겨 불러오고 `DISPATCHER_CARRIED`, 이미 있는 빈 id 와 겹치면 불러오지 않고 `DISPATCHER_NOT_CARRIED` | `sbmig/fwupgrade/dispatcher.py`(`read_dispatcher`), `webplan.py` |
+| 컨텍스트 XML | 자바로 다시 쓰지 않는다. 스스로 등록되는 core 빈은 설정이 기본 모양이고 트리 어디에서도 참조하지 않을 때만 지우고 설정을 키로 남긴다(아니면 `CORE_BEAN_KEPT`, `PropertyOverrideConfigurer` 가 있으면 `property-override`). 프레임워크 설정 파일 하나만 읽는 placeholder 빈은 지운다(아니면 `PLACEHOLDER_KEPT`). webapp 아래 파일은 리소스 루트로 옮기고(하위 경로 유지, 이름이 겹치면 `webinf-`), 풀리지 않을 `<import resource>` 는 `classpath:` 위치로 바꾼다. `contextConfigLocation` 의 위치를 모듈 안에서 찾지 못하면 추측하지 않고 `WEB_FOLLOWUP`. 남는 파일은 `XML_BEANS_KEPT` | `sbmig/fwupgrade/contextxml.py`(`read_context`, `plan_context`, `apply_spans`) |
+| 데이터소스 | dbcp `BasicDataSource` 하나이고 비밀번호가 값으로 적혀 있지 않고 URL 에 계정이 없을 때만 `spring.datasource.*` 로 옮긴다(다른 속성은 `DATASOURCE_OPTIONS`, 못 옮기면 `DATASOURCE_KEPT`). 값으로 적힌 비밀번호는 쓰지 않는다 | `sbmig/fwupgrade/datasource.py`(`candidate`, `decide`) |
+| 남는 XML 고치기 | 필요 없는 고침은 하지 않는다: 새 버전에 없는 클래스만 바꾼다. Jackson 1 JSON 뷰는 속성이 없는 Bean 만 지금의 뷰로(`json-view-replaced`, 속성이 있으면 `json-view-kept`), quartz `*Bean` 을 `*FactoryBean` 으로, `<ref local>` 을 `<ref bean>` 으로, `mongo-ref` 를 `mongo-client-ref` 로. 연결 풀과 `MappingJackson2JsonView` 는 그대로 두고, 남긴 XML 이 쓰는 클래스의 라이브러리를 모듈이 선언하지 않으면 pom 에 넣는다(`boot.kept_class_libraries`, 못 찾으면 `RUNTIME_DEPENDENCY`). logback 의 `<level value>` 하나뿐인 logger 를 `level` 속성으로 | `sbmig/fwupgrade/xmlfix.py`(`fix_spring_xml`, `fix_logback`) |
+| 네임스페이스 | `upgrade.xmlns_base` 가 있으면 네임스페이스가 없는 서비스 XML·SQL 파일 루트에 넣는다. 없으면 `XMLNS` | `sbmig/fwupgrade/xmlns.py`(`missing_namespace`, `add_namespace`) |
+| 생성 파일 | `<Name>Application.java`(`@ImportResource` 는 다른 파일이 불러오지 않는 루트 컨텍스트 파일만, 패키지는 루트 groupId 에 `.boot`), `WebXmlRegistrations.java`, `application.properties`(없는 키만 덧붙인다) | `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
+
+Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항목 `single-dispatcher` 가 있다: 예전에는 dispatcher 마다 자기 url-pattern 만 받았고, 이제는 `/` 의 dispatcher 하나가 정적 파일, Bean 인 어노테이션 컨트롤러, `WEB-INF` 밖의 JSP 를 모두 자기 주소에서 낸다. 다른 주소 항목은 그 세부다.
 
 옮겨 불러오는 dispatcher 파일은 예전에는 자기 컨텍스트였고 이제 애플리케이션 컨텍스트 하나에 합쳐진다. 같은 동작은 약속하지 않는다. 묶음 문장이 그 경계를 한 번 말하고, 파일에서 보이는 위험마다 `DISPATCHER_CARRIED` 항목에 사유와 할 일을 쓴다(`dispatcher.DISPATCHER_CARRIED_REASONS`, 예: `order-not-set` 은 그 매핑 주소가 응답하지 않으니 패턴을 좁히고 order 를 정하라는 뜻). 바꾸지 못한 모양은 같은 항목에 `<DISPATCHER_REASONS 코드>: <빈 id>` 로 들어온다.
 
 모든 규칙의 바탕: 근거가 다 갖춰지지 않으면 프로젝트의 정의를 그 자리에 두고 항목으로 남긴다. 선언된 것은 속성, 등록, 남긴 정의, 항목 가운데 하나 없이 사라지지 않는다.
 
-`web.xml` 이 없는 모듈은 pom 규칙과 XML 고치기만 받고 `NOT_WEB` 이 된다(Boot 줄도 classic 방식을 지원한다). `{fw}.config.path` 는
-쓰지 않는다. 실행 환경의 일이라서 `CONFIG_PATH` 항목이 설정 경로와 라이선스 파일을 알린다.
+`web.xml` 이 없는 모듈은 pom 규칙과 XML 고치기만 받고 `NOT_WEB` 이 된다. 모듈 행의 `boot_style`, `changed` 가 표의 「처리」 칸을 정한다. `{fw}.config.path` 는 쓰지 않고 `CONFIG_PATH` 항목이 알린다.
 
 ## 6. 설정 키 (`upgrade`)
 
@@ -160,7 +161,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | `BOM_PIN_KEPT` | 그대로 둔 Spring Boot BOM 버전 | 프로젝트가 대상보다 높은 Boot BOM 을 가져온다. 부모는 대상 버전이니 의도한 것인지 본다 |
 | `DATASOURCE_KEPT` | XML에 그대로 둔 DB 연결 | 항목의 이유를 보고 연결을 확인한다 |
 | `DATASOURCE_OPTIONS` | 확인할 DB 연결 옵션 | 옮기지 않았거나 기본값이 된 옵션을 `spring.datasource.hikari` 설정으로 넣는다 |
-| `XML_BEANS_KEPT` | XML 설정 파일에 남겨 둔 Bean | 불러오는 XML 의 빈이 예전처럼 동작하는지 본다. `xml-fix-not-applied` 는 상속에 쓰이거나 새 클래스에 없는 속성이 있어 예전 클래스를 그대로 둔 Bean 이다 |
+| `XML_BEANS_KEPT` | XML 설정 파일에 남겨 둔 Bean | 불러오는 XML 의 빈이 예전처럼 동작하는지 본다 |
 | `CORE_BEAN_KEPT` | XML에 남긴 프레임워크 기본 Bean | 남긴 설정이 필요한지 본다. 이 빈에는 `{fw}.*` 키가 듣지 않는다 |
 | `PLACEHOLDER_KEPT` | 남겨 둔 설정값 치환 Bean | 읽는 파일이 실행 환경에 있는지 본다. `local-override-set` 은 클래스를 바꾸며 `localOverride=true` 로 파일 값이 이기게 한 것이다 |
 | `DISPATCHER_CARRIED` | 옮겨서 불러오는 dispatcher 설정 | 시작해서 그 dispatcher 의 주소를 열어 본다. 항목마다 사유의 할 일을 한다 |
@@ -173,7 +174,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | `XMLNS` | 네임스페이스를 넣지 않은 프레임워크 파일 | `upgrade.xmlns_base` 를 설정하거나 파일에 직접 넣는다 |
 | `UNREADABLE` | 읽지 못한 파일 | 손대지 않은 파일에 업그레이드할 설정이 있는지 본다 |
 
-`WEB_FOLLOWUP` 의 필터와 시작 페이지 사유: `filter-scope-wider`(서블릿 이름으로 `/` 에 걸린 필터가 이제 합친 dispatcher 의 모든 주소에서 돈다), `filter-dispatcher-types`(종류가 다른 매핑을 모든 종류로 합쳐 등록), `welcome-file-not-served`(Spring Boot 가 열지 않는 시작 페이지 파일, 다 적지 못하면 `welcome-files-not-listed`), `root-scan-controllers`(루트 컨텍스트의 스캔이 찾는 컨트롤러를 이제 Spring Boot 가 받는다, 소스가 많아 확인하지 못하면 `root-scan-unchecked`), `filter-order-differs`(두 가지 매핑이 있는 필터의 순서가 서블릿 이름 요청에서 달라짐), `filter-without-mapping`(매핑 없는 필터는 등록하지 않음, init 도 돌지 않는다), `shape-may-open`(위 규칙 4).
+`WEB_FOLLOWUP` 의 필터와 시작 페이지 사유: `filter-scope-wider`(`/` 에 걸린 필터가 이제 합친 dispatcher 의 모든 주소에서 돈다), `filter-dispatcher-types`(종류가 다른 매핑을 모든 종류로 합쳐 등록), `welcome-file-not-served`(Spring Boot 가 열지 않는 시작 페이지, `welcome-files-not-listed`), `annotated-controllers`(Bean 이 된 어노테이션 컨트롤러가 이제 자기 주소에서 응답한다, 소스가 많아 보지 못하면 `annotated-controllers-unchecked`), `root-files-open`(`/` 나 `/*` 의 dispatcher 뒤에 있던 웹앱 파일이 이제 열린다), `filter-order-differs`(두 매핑이 있는 필터의 순서가 달라짐), `filter-without-mapping`(매핑 없는 필터는 등록하지 않는다), `shape-may-open`(위 규칙 4).
 
 ## 9. 멈추는 경우와 할 일
 

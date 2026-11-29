@@ -742,7 +742,8 @@ PIPELINE_GROUPS: dict[str, str] = {
     "not-resolved": "check", "outside-module": "check", "two-values": "check", "already-set": "check",
     "kept-as-context": "check", "yaml-overridden": "check", "missing": "check", "entry-limit": "check",
     "pattern-as-written": "check", "imported-as-written": "check", "placeholder-location": "check",
-    "root-scan-controllers": "check", "root-scan-unchecked": "check", "shape-may-open": "check",
+    "annotated-controllers": "check", "annotated-controllers-unchecked": "check", "single-dispatcher": "check",
+    "shape-may-open": "check",
     # Spring Boot가 그 모듈의 web.xml을 읽지 않으니 선언이 하나도 옮겨지지 않은 것과 같다
     "boot-app-present": "not-converted",
 }
@@ -803,8 +804,8 @@ UPGRADE_GROUPS_EN = (
      "These settings changed or were left as they are during the upgrade (the reason is given per item): check that "
      "they still behave as before."),
     ("RUNTIME_DEPENDENCY", "Runtime libraries not added",
-     "The application needs these libraries at run time, but no version was found in the repository: add them to "
-     "the pom."),
+     "The application needs these libraries at run time (the library of a class a kept XML file uses included), but no "
+     "version was found in the repository: add them to the pom."),
     ("NOT_WEB", "Modules that are not web applications",
      "These modules have no `web.xml`: only their versions and XML were updated; check that the way they are started "
      "(batch, own `main`) still works."),
@@ -898,8 +899,6 @@ UPGRADE_REASONS_EN: dict[str, str] = {
                                "needed.",
     "welcome-files-not-listed": "more welcome files Spring Boot does not open than could be listed. Look for welcome "
                                 "files other than index.html in the web folder.",
-    "root-scan-controllers": "the root context's component scan finds annotated controllers; no classic dispatcher "
-                             "served them, Spring Boot does. Check that no address opens that did not exist before.",
     "name:component-scan": "component scan",
     "name:address-named-beans": "beans named after addresses",
     UNREADABLE_PART: "see the file",
@@ -956,6 +955,29 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "interceptors-scoped": "interceptors limited to the dispatcher's addresses",
     "application-wide": "beans or settings that applied only to this dispatcher's addresses now apply to every "
                         "address and bean of the application. Check that they behave right elsewhere too.",
+    "single-dispatcher": "before, each dispatcher servlet answered only its own url-patterns; now one dispatcher on "
+                         "`/` answers everything. The static files of the webapp root and of the classpath, every "
+                         "annotated controller that is a bean and JSPs outside `WEB-INF` answer at their own addresses "
+                         "whether or not the old patterns covered them. Check that nothing answers that had to stay "
+                         "closed.",
+    "root-files-open": "this dispatcher was mapped to `/` or `/*` and took every request, so the files of the webapp "
+                       "root (with `/*` also JSPs outside `WEB-INF`) were not served before; now they are. Check that "
+                       "none of them had to stay closed.",
+    "annotated-controllers": "the project has classes annotated `@Controller` or `@RestController`; every one that "
+                             "is registered as a bean now answers at its own mapping. Check that none opens an "
+                             "address that did not exist before.",
+    "annotated-controllers-unchecked": "the sources were too many to look for classes annotated `@Controller` or "
+                                       "`@RestController`; such a class that is registered as a bean now answers at "
+                                       "its own mapping. Check that no address opens that did not exist before.",
+    "json-view-replaced": "the Jackson 1 JSON view class no longer exists, so the bean now uses the current JSON "
+                          "view; the JSON it writes can differ (dates, for example). Check the answers.",
+    "json-view-kept": "a Jackson 1 JSON view that sets properties was left as it is; its class no longer exists, so "
+                      "the application does not start until the bean is changed. Replace it with the current JSON "
+                      "view.",
+    "project-configurer": "a placeholder configurer of a project class was left as it is; Spring Boot may register "
+                          "its own beside it. Check that the application starts.",
+    "property-override": "kept in the XML because the project has a PropertyOverrideConfigurer, which changes bean "
+                         "properties by bean name. Check that this bean's values are as before.",
     "filter-order-differs": "a filter with both a url-pattern and a servlet-name mapping keeps its place; for "
                             "requests it matched only by servlet name it now runs before filters it used to run "
                             "after. Check the order where it matters.",
@@ -964,14 +986,8 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "local-override-set": "the configurer's class was replaced by the current one and `localOverride` set to true, "
                           "so the values of its own file still win over system properties and environment "
                           "variables, as before.",
-    "root-scan-unchecked": "the sources were too many to check whether annotated controllers exist, and the root "
-                           "context scans components. Check that no address opens that did not exist before.",
     "shape-may-open": "the new framework version serves the framework's `*.mvc` and `*.json` addresses by default. "
                       "If this application should not serve them, switch each off in its configuration: {keys}",
-    "xml-fix-not-applied": "beans of this file that take part in bean inheritance or set properties the new class "
-                           "lacks keep their class (the pool or JSON view class of the old library) and their "
-                           "properties. They still work as long as the old library is on the classpath; change them "
-                           "by hand if the project wants the new class.",
     "context-not-complete": "kept because not every context file could be seen",
     "mvc-removed": "mvc: elements removed (Spring Boot does their work)",
     "order-not-set": "a pattern reaches beyond this dispatcher's addresses, so no order was set. As it is, this "
@@ -1246,6 +1262,12 @@ def module_made_application(info: Any, module: dict) -> bool:
     return False
 
 
+def row_flag(row: dict, key: str) -> Optional[bool]:
+    """모듈 행의 참/거짓 칸(``"true"`` / ``"false"``)을 읽는다. 없거나 다른 값이면 None이다."""
+    v = str(row.get(key, "") or "").strip().lower()
+    return True if v == "true" else False if v == "false" else None
+
+
 def made_applications(info: Any) -> list[str]:
     """Spring Boot 애플리케이션으로 바꾼 모듈의 경로를 반환한다(``module_made_application``)."""
     mods = [m for m in getattr(info, "modules", None) or [] if isinstance(m, dict)]
@@ -1351,7 +1373,9 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
         parts = []
         own = module_versions(u) if versions_differ(u) else {}
         for m in mods[:UPGRADE_LIST_MAX]:
-            kind = ("made a Spring Boot application" if module_made_application(u, m) else
+            kind = ("not changed" if row_flag(m, "changed") is False else
+                    "made a Spring Boot application" if module_made_application(u, m) else
+                    "Spring Boot style module (framework version raised)" if row_flag(m, "boot_style") is True else
                     "web, versions and XML only" if str(m.get("web", "")).lower() == "true" else "not web")
             pk = str(m.get("packaging", "") or "").strip()
             # 모듈마다 버전이 다르면 그 모듈이 올리기 전 쓰던 버전을 함께 쓴다

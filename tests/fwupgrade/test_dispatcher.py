@@ -119,11 +119,11 @@ def test_mvc_recognised_and_the_rest_carried_with_fixes():
     etree.fromstring(d.rest)
 
 
-def test_both_shapes_in_one_file_recognises_mvc_and_carries_json_with_the_view_fix():
+def test_both_shapes_in_one_file_recognises_mvc_and_carries_json_as_written():
+    # MappingJackson2JsonView still exists on the target line: the carried json beans keep it
     d = read(MVC, JSON)
     assert d.shape == "mvc"
-    assert b"jsonController" in d.rest and b"view.json.JacksonJsonView" in d.rest
-    assert b"MappingJackson2JsonView" not in d.rest
+    assert b"jsonController" in d.rest and b"MappingJackson2JsonView" in d.rest
 
 
 def test_controller_referred_to_by_a_carried_bean_is_not_recognised():
@@ -347,7 +347,10 @@ def test_bare_removable_mvc_element_is_removed_from_the_carried_bytes(element):
     assert element not in d.rest and element not in d.whole
     etree.fromstring(d.rest)
     local = element[5:].split(b"/")[0].split(b">")[0].decode()
-    assert carried_notes(d, RULES, patterns=PATTERNS) == {"order-set": ["urlMapping"], "mvc-removed": [local]}
+    notes = carried_notes(d, RULES, patterns=PATTERNS)
+    assert notes["order-set"] == ["urlMapping"] and notes["mvc-removed"] == [local]
+    # the element is gone from the carried bytes, but it was there: annotated controllers may now answer
+    assert notes.get("addresses-may-open") == (["annotation-driven"] if local == "annotation-driven" else None)
     assert carried_notes(d, RULES, whole=True, patterns=PATTERNS)["mvc-removed"] == [local]
 
 
@@ -560,12 +563,18 @@ def test_same_class_in_root_and_servlet_config_aware():
      ["component-scan", "address-named-beans"]),
 ])
 def test_addresses_may_open(extra, names):
-    # the classic dispatcher served only its declared mapping
+    # the dispatcher answered only its own patterns; now annotated controllers and address-named beans answer
+    # at their own addresses, with or without a handler mapping and with or without mvc:annotation-driven
     assert carried(extra + mapping(props_keys("/h.do")), ["*.do"])[1]["addresses-may-open"] == names
     with_mvc = b"    <mvc:annotation-driven/>\n" + extra + mapping(props_keys("/h.do"))
-    assert "addresses-may-open" not in carried(with_mvc, ["*.do"])[1]
+    want = (["component-scan"] if "component-scan" in names else []) + ["annotation-driven"] + [
+        n for n in names if n == "address-named-beans"]
+    assert carried(with_mvc, ["*.do"])[1]["addresses-may-open"] == want
     no_mapping = extra + b'    <bean id="x" class="com.example.shop.X"/>\n'
-    assert "addresses-may-open" not in carried(no_mapping, ["*.do"])[1]
+    assert carried(no_mapping, ["*.do"])[1]["addresses-may-open"] == names
+    # a dispatcher on / or /* had every address already, and unknown patterns say nothing
+    for patterns in (["/"], ["/*"], None):
+        assert "addresses-may-open" not in carried(extra + mapping(props_keys("/h.do")), patterns)[1]
 
 
 def test_proxying_elements_are_application_wide_and_root_proxying_applies():
@@ -589,7 +598,8 @@ def test_notes_follow_the_tuple_order_and_every_code_is_in_it():
     assert DISPATCHER_CARRIED_REASONS == (
         "order-set", "order-not-set", "mvc-removed", "mvc-namespace", "interceptors-scoped", "application-wide",
         "view-resolver-conflict", "placeholder-configurer", "same-class-in-root", "addresses-may-open",
-        "root-proxying-applies", "servlet-config-aware", "local-override-set", "xml-fix-not-applied")
+        "root-proxying-applies", "servlet-config-aware", "local-override-set", "json-view-replaced",
+        "json-view-kept")
 
 
 # ---- problem_ids: the beans a near-miss code is about -------------------------------------------------------------
@@ -730,7 +740,7 @@ def test_carried_renamed_configurer_gets_local_override_and_a_child_of_an_unseen
     d, notes = carried(conf + mapping(props_keys("/h.do")), ["*.do"])
     assert b'<property name="localOverride" value="true"/>' in d.rest
     assert notes["local-override-set"] == ["PropertySourcesPlaceholderConfigurer"]
-    assert notes["xml-fix-not-applied"] == ["webPool"]
+    assert b'name="maxActive"' in d.rest and "xml-fix-not-applied" not in notes
 
 
 
@@ -753,54 +763,53 @@ def test_the_default_mapped_rule_keeps_the_other_conditions():
     assert carried(body, ["/"])[1]["order-not-set"] == ["doMapping"]
 
 
-def test_a_carried_child_of_a_root_pool_is_left_alone_and_named():
-    # the root holds the parent back (the tree's set names it), so the carried child keeps its names too
-    from sbmig.fwupgrade.contextxml import parent_refs, plan_context, read_context
-    from sbmig.fwupgrade.xmlfix import FixScope
-    root_xml = (PHEAD + b'    <bean id="rootPool" abstract="true" class="org.apache.commons.dbcp.BasicDataSource">'
-                b'<property name="driverClassName" value="${d}"/></bean>\n' + TAIL)
-    root = read_context(root_xml, "src/main/resources/applicationContext.xml", RULES)
-    data = (PHEAD + b'    <bean id="webPool" parent="rootPool" p:maxWait="9"><property name="maxActive" value="3"/>'
-            b"</bean>\n" + mapping(props_keys("/h.do")) + TAIL)
-    carried_cf = read_context(data, PATH, RULES)
-    scope = FixScope(parent_refs(root) | parent_refs(carried_cf), True)
-    d = read_dispatcher(data, PATH, "shop", RULES, patterns=["*.do"], fix_scope=scope)
-    assert b"maxActive" in d.rest and b'p:maxWait="9"' in d.rest
-    assert carried_notes(d, RULES, patterns=["*.do"], fix_scope=scope)["xml-fix-not-applied"] == ["webPool"]
-    assert b"commons.dbcp.BasicDataSource" in plan_context([root], RULES, fix_scope=scope).files[root.path]
-    # the other direction does not exist: a root bean never had a carried bean as parent
-
-
-def test_a_carried_stand_alone_pool_is_renamed_and_says_so():
-    pool = (b'    <bean id="reportDs" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">'
-            b'<property name="maxActive" value="2"/></bean>\n')
-    d = read_dispatcher(PHEAD + pool + mapping(props_keys("/h.do")) + TAIL, PATH, "rep", RULES, patterns=["*.do"])
-    assert b"commons.dbcp2.BasicDataSource" in d.rest and b'name="maxTotal"' in d.rest
-    assert d.pool_renamed is True
-    none = read_dispatcher(PHEAD + pool + TAIL, PATH, "rep", RULES, patterns=["*.do"], fix_scope=None)
-    assert b"commons.dbcp.BasicDataSource" in none.rest
-    assert none.pool_renamed is False
-
-
-@pytest.mark.parametrize("view,renamed", [
-    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView"/>\n', True),
-    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView">'
-     b'<property name="prettyPrint" value="true"/></bean>\n', False),
-    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView">'
-     b'<property name="objectMapper"><bean class="com.fasterxml.jackson.databind.ObjectMapper"/></property>'
-     b"</bean>\n", False),
-    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJacksonJsonView" '
-     b'p:prettyPrint="true"/>\n', False),
-    (b'    <bean id="jsonView" parent="baseView" class="org.springframework.web.servlet.view.json.'
-     b'MappingJackson2JsonView"/>\n', False),
-])
-def test_a_json_view_is_renamed_only_when_it_sets_nothing(view, renamed):
-    d = read_dispatcher(PHEAD + view + mapping(props_keys("/d.do")) + TAIL, PATH, "data", RULES, patterns=["*.do"])
-    assert (b"view.json.JacksonJsonView" in d.rest) is renamed
-    notes = carried_notes(d, RULES, patterns=["*.do"])
-    assert (notes.get("xml-fix-not-applied") == ["jsonView"]) is (not renamed)
-
-
 def test_the_recognised_json_shape_is_unaffected():
     d = read(JSON, servlet="json")
     assert d.shape == "json" and d.rest == b""
+
+
+
+def test_a_carried_pool_keeps_the_old_class():
+    pool = (b'    <bean id="reportDs" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">'
+            b'<property name="maxActive" value="2"/></bean>\n')
+    data = PHEAD + pool + mapping(props_keys("/h.do")) + TAIL
+    d = read_dispatcher(data, PATH, "rep", RULES, patterns=["*.do"])
+    assert pool in d.rest and pool in d.whole
+
+
+@pytest.mark.parametrize("view,code", [
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJacksonJsonView"/>\n',
+     "json-view-replaced"),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJacksonJsonView" '
+     b'p:prettyPrint="true"/>\n', "json-view-kept"),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJacksonJsonView">'
+     b'<constructor-arg value="x"/></bean>\n', "json-view-kept"),
+    (b'    <bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView">'
+     b'<property name="prettyPrint" value="true"/></bean>\n', ""),
+])
+def test_a_carried_jackson1_view_is_replaced_only_when_it_sets_nothing(view, code):
+    d = read_dispatcher(PHEAD + view + mapping(props_keys("/d.do")) + TAIL, PATH, "data", RULES, patterns=["*.do"])
+    notes = carried_notes(d, RULES, patterns=["*.do"])
+    assert (b"view.json.JacksonJsonView" in d.rest) is (code == "json-view-replaced")
+    for c in ("json-view-replaced", "json-view-kept"):
+        assert (notes.get(c) == ["jsonView"]) is (c == code)
+
+
+def test_a_content_negotiating_resolver_is_always_a_conflict():
+    cnvr = (b'    <bean id="cnvr" class="org.springframework.web.servlet.view.ContentNegotiatingViewResolver">'
+            b'<property name="defaultViews"><list><bean class="org.springframework.web.servlet.view.json.'
+            b'MappingJackson2JsonView"/></list></property></bean>\n')
+    assert carried(cnvr + mapping(props_keys("/data.do")), ["*.do"])[1]["view-resolver-conflict"] == ["cnvr"]
+
+
+@pytest.mark.parametrize("cls", [b"com.example.shop.web.SimpleUrlHandlerMapping",
+                                 b"com.example.shop.web.InternalResourceViewResolver"])
+def test_a_project_class_named_like_a_spring_class_is_not_recognised_or_edited(cls):
+    if b"Mapping" in cls:
+        body = MVC.replace(b"org.springframework.web.servlet.handler.SimpleUrlHandlerMapping", cls)
+    else:
+        body = MVC.replace(b"org.springframework.web.servlet.view.InternalResourceViewResolver", cls)
+    d = read(body)
+    assert d.shape == "other" and cls in d.rest
+    if b"Mapping" in cls:
+        assert b'name="order"' not in d.rest                # no order into a project class

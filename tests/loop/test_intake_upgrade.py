@@ -579,7 +579,8 @@ def test_upgraded_run_commits_records_and_goes_on(cfg, tmp_path):
     assert "src/main/resources/application.properties" in names and "dev.local.properties" not in names
     ev = _events(ws, "framework_upgraded")[0]
     assert ev["to_version"] == TARGET and ev["commit"] == sha and ev["items_total"] == u.items_total
-    assert ev["modules"] == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0"}] and ev["moved"] == 0
+    assert ev["modules"] == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0",
+                              "boot_style": "false", "changed": "true"}] and ev["moved"] == 0
     udir = ws.run_dir / "upgrade"
     summary = json.loads((udir / "summary.json").read_text())
     assert summary["commit"] == sha and summary["upgraded"] is True
@@ -813,7 +814,9 @@ def test_build_facts(cfg, tmp_path):
     assert pf.bom_properties == {"spring-framework.version"}
     assert pf.managed_versions == {"org.springframework:spring-webmvc": "7.0.1"}
     assert pf.bom_property_values == {"spring-framework.version": "7.0.1"}
-    assert pf.runtime_versions == {"org.jboss:jboss-vfs": "3.3.2.Final"}
+    # the libraries of kept classes the Boot BOM does not manage get a looked-up version too ("" = none found)
+    assert pf.runtime_versions["org.jboss:jboss-vfs"] == "3.3.2.Final"
+    assert pf.runtime_versions["commons-dbcp:commons-dbcp"] == ""
     assert pf.web_starter == ("org.springframework.boot", cfg.layout.starter_by_case["spring_legacy"])
     assert pf.boot_version == cfg.target.spring_boot_version
 
@@ -1336,3 +1339,15 @@ def test_an_upgraded_run_records_its_kept_xml_files(cfg, tmp_path):
     report = _full_run(cfg, ws)
     assert "src/main/resources/applicationContext.xml" in report.upgrade.xml_files
     assert "notes" not in _events(ws, "framework_upgraded")[0]
+
+
+def test_a_kept_class_library_takes_the_pinned_or_the_newest_version(cfg, tmp_path):
+    from sbmig.fwupgrade.model import Summary
+    from sbmig.fwupgrade.rules import load_rules
+    s = Summary(framework=True, upgradable=True, group_id=FW, core=CORE, current_version="1.0.0")
+    cfg.upgrade.versions = {"org.jboss:jboss-vfs": "3.3.2.Final", "commons-dbcp:commons-dbcp": "1.4"}
+    lk = Lookup({f"{FW}:{CORE}": ["1.0.0", "2.0.0"], "org.apache.commons:commons-dbcp2": ["2.11.0", "2.12.0"]})
+    pf = up.build_facts(cfg, lk, s, load_rules("Example"), tmp_path / "m2").pom
+    assert pf.runtime_versions["commons-dbcp:commons-dbcp"] == "1.4"
+    assert pf.runtime_versions["org.apache.commons:commons-dbcp2"] == "2.12.0"
+    assert "org.springframework:spring-webmvc" not in pf.runtime_versions            # managed by the Boot BOM

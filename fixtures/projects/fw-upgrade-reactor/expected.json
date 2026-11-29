@@ -268,11 +268,11 @@
             "org.springframework.boot:spring-boot-starter-webmvc",
             "org.springframework.boot:spring-boot-starter-tomcat",
             "org.apache.tomcat.embed:tomcat-embed-jasper",
-            "org.apache.commons:commons-dbcp2",
             "org.jboss:jboss-vfs",
             "jakarta.servlet:jakarta.servlet-api",
             "com.example.stock:stock-core",
-            "com.example.fw:example-fw-core"
+            "com.example.fw:example-fw-core",
+            "commons-dbcp:commons-dbcp"
           ]
         }
       },
@@ -280,7 +280,6 @@
         "pom_dependency_unversioned": {
           "path": "stock-web/pom.xml",
           "artifacts": [
-            "org.apache.commons:commons-dbcp2",
             "com.h2database:h2",
             "jakarta.servlet:jakarta.servlet-api",
             "com.example.fw:example-fw-core"
@@ -293,7 +292,8 @@
           "artifacts": [
             "org.springframework.boot:spring-boot-starter-jdbc",
             "javax.servlet:javax.servlet-api",
-            "javax.servlet:jstl"
+            "javax.servlet:jstl",
+            "org.apache.commons:commons-dbcp2"
           ]
         }
       },
@@ -382,20 +382,22 @@
       {
         "file_contains": {
           "path": "stock-web/src/main/resources/stock-dao.xml",
-          "contains": "<bean id=\"stockDataSource\" class=\"org.apache.commons.dbcp2.BasicDataSource\" destroy-method=\"close\">"
+          "contains": "<bean id=\"stockDataSource\" class=\"org.apache.commons.dbcp.BasicDataSource\" destroy-method=\"close\">",
+          "not_contains": "dbcp2"
         }
       },
       {
         "file_contains": {
           "path": "stock-web/src/main/resources/stock-dao.xml",
-          "contains": "<property name=\"maxTotal\" value=\"8\"/>",
-          "not_contains": "maxActive"
+          "contains": "<property name=\"maxActive\" value=\"8\"/>",
+          "not_contains": "maxTotal"
         }
       },
       {
         "file_contains": {
           "path": "stock-web/src/main/resources/stock-dao.xml",
-          "contains": "<property name=\"maxWaitMillis\" value=\"3000\"/>"
+          "contains": "<property name=\"maxWait\" value=\"3000\"/>",
+          "not_contains": "maxWaitMillis"
         }
       },
       {
@@ -518,14 +520,15 @@
             "WEB-INF/jsp/stock/list\\.jsp",
             "WEB-INF/lib/stock-core-1\\.0\\.0\\.jar",
             "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar",
-            "WEB-INF/lib/commons-dbcp2-.*\\.jar",
             "WEB-INF/lib-provided/tomcat-embed-jasper-.*\\.jar",
             "org/springframework/boot/loader/launch/WarLauncher\\.class",
             "WEB-INF/classes/context/stock-web-context\\.xml",
             "WEB-INF/classes/stock-common\\.xml",
             "WEB-INF/classes/com/example/stock/web/StockAuditInterceptor\\.class",
             "WEB-INF/classes/context/profile/stock-local\\.xml",
-            "WEB-INF/classes/com/example/stock/web/MvcTraceFilter\\.class"
+            "WEB-INF/classes/com/example/stock/web/MvcTraceFilter\\.class",
+            "WEB-INF/lib/commons-dbcp-1\\.4\\.jar",
+            "WEB-INF/lib/commons-pool-.*\\.jar"
           ],
           "absent": [
             "WEB-INF/web\\.xml",
@@ -534,7 +537,8 @@
             "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
             "WEB-INF/lib/HikariCP-.*\\.jar",
             "WEB-INF/lib/spring-.*-5\\..*\\.jar",
-            "WEB-INF/lib/spring-(core|beans|context|web|webmvc|jdbc|tx|aop|expression)-(?!7\\.0\\.8\\.jar).*\\.jar"
+            "WEB-INF/lib/spring-(core|beans|context|web|webmvc|jdbc|tx|aop|expression)-(?!7\\.0\\.8\\.jar).*\\.jar",
+            "WEB-INF/lib/commons-dbcp2-.*\\.jar"
           ]
         }
       },
@@ -706,6 +710,12 @@
         "file_contains": {
           "path": "stock-web/src/main/resources/applicationContext.xml",
           "contains": "<bean class=\"org.springframework.context.support.PropertySourcesPlaceholderConfigurer\">\n        <property name=\"localOverride\" value=\"true\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "now one dispatcher on `/` answers everything"
         }
       }
     ]

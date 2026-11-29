@@ -45,8 +45,16 @@ _MAX_POMS = 2_000
 _PROP_RE = re.compile(r"\$\{([^${}]{1,200})\}")
 _PACKAGE_RE = re.compile(rb"^[ \t]*package[ \t]+([A-Za-z_][\w.]*)[ \t]*;", re.MULTILINE)
 _IDENT = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
-_BOOT_ANNOTATION = b"SpringBootApplication"
-_CODE_STOP = re.compile(rb"[/\"']|SpringBootApplication")
+_BOOT_ANNOTATIONS = ("SpringBootApplication", "EnableAutoConfiguration")
+_STOP_CACHE: dict[tuple[str, ...], Any] = {}
+
+
+def _code_stop(names: tuple[str, ...]) -> Any:
+    hit = _STOP_CACHE.get(names)
+    if hit is None:
+        alt = b"|".join(re.escape(n.encode("ascii", "ignore")) for n in names)
+        hit = _STOP_CACHE[names] = re.compile(rb"[/\"']|" + alt)
+    return hit
 _MAX_VALUE = 10_000                       # 속성을 풀어 이보다 길어지면 풀지 못한 것으로 본다
 
 # UNREADABLE 항목의 what에 쓰는 이유 코드
@@ -424,10 +432,15 @@ class Framework:
     core_match: CoreMatch | None = None
     prefixes: tuple[str, ...] = ()
     used: bool = False
+    # 프로젝트의 pom이 만드는 아티팩트(g, a). 이름이 계열처럼 보여도 계열이 아니다
+    own: frozenset[tuple[str, str]] = frozenset()
 
     def member(self, group_id: str, artifact_id: str) -> bool:
-        """g:a가 프레임워크 계열이면 True를 반환한다. groupId가 같고 이름이 접두어로 시작해야 한다."""
+        """g:a가 프레임워크 계열이면 True를 반환한다. groupId가 같고 이름이 접두어로 시작해야 한다.
+        프로젝트의 pom이 만드는 아티팩트는 계열이 아니다."""
         if not self.group_id or group_id != self.group_id or not artifact_id:
+            return False
+        if (group_id, artifact_id) in self.own:
             return False
         if any(p and artifact_id.startswith(p) for p in (self.prefix, *self.prefixes)):
             return True
@@ -448,12 +461,19 @@ def family_prefixes(rules: Any) -> tuple[str, ...]:
     return tuple(sorted({p.strip() for p in rules.strs("upgrade.family_prefixes") if p.strip()}))
 
 
+def own_artifacts(tree: Tree) -> frozenset[tuple[str, str]]:
+    """프로젝트의 pom들이 만드는 아티팩트(groupId, artifactId)를 반환한다."""
+    return frozenset((tree.resolve(rel, tp.group_id), tree.resolve(rel, tp.artifact_id))
+                     for rel, tp in tree.poms.items() if tp.artifact_id)
+
+
 def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Framework:
     """프로젝트 pom들에서 프레임워크를 찾는다. 없으면 빈 값을 반환한다.
     - ``<dependencies>``(프로필 안 포함)에 core나 계열 아티팩트가 있거나 ``<parent>``가 계열이면 쓰는 것으로 본다
     - dependencyManagement에만 있으면 쓰지 않는 것으로 본다
     - core가 프로젝트에 없으면 ``upgrade.family_prefixes``로 계열을 알아보고 groupId는 그 선언에서 읽는다"""
     extra = family_prefixes(rules)
+    own = own_artifacts(tree)
     core_used: list[tuple[str, str]] = []
     core_managed: list[tuple[str, str]] = []
     member_used: list[tuple[str, str]] = []
@@ -464,7 +484,7 @@ def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Fram
         if tp.parent_gav is not None:
             rows.append((tree.resolve(rel, tp.parent_gav[0]), tree.resolve(rel, tp.parent_gav[1]), False))
         for g, a, managed in rows:
-            if not g or not a:
+            if not g or not a or (g, a) in own:
                 continue
             if _safe_match(core_match, g, a):
                 (core_managed if managed else core_used).append((g, a))
@@ -472,14 +492,14 @@ def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Fram
                 member_used.append((g, a))
     if core_used or core_managed:
         g, a = _pick_core(core_used or core_managed)
-        fw = Framework(group_id=g, core=a, prefix=family_prefix(a), core_match=core_match, prefixes=extra)
+        fw = Framework(group_id=g, core=a, prefix=family_prefix(a), core_match=core_match, prefixes=extra, own=own)
     elif member_used:
         g, a = min(set(member_used))
         # core가 없으면 접두어와 core 이름을 이어 본다. 설정이 core로 인정하면 그 이름을 쓴다
         guess = next((p + "core" for p in sorted(p for p in extra if a.startswith(p))
                       if _safe_match(core_match, g, p + "core")), "")
         fw = Framework(group_id=g, core=guess or a, prefix=family_prefix(guess or a), core_match=core_match,
-                       prefixes=extra)
+                       prefixes=extra, own=own)
     else:
         return Framework(core_match=core_match, prefixes=extra)
     # 관리 항목이 아닌 선언이나 부모 가운데 계열이 하나라도 있어야 프레임워크 프로젝트다
@@ -556,8 +576,10 @@ def _head(path: Path, limit: int = _MAX_SCAN) -> bytes:
         return b""
 
 
-def has_boot_annotation(data: bytes) -> bool:
-    """자바 소스 바이트에 ``@SpringBootApplication`` 애너테이션이 있으면 True를 반환한다.
+def has_boot_annotation(data: bytes, names: tuple[str, ...] | None = None) -> bool:
+    """자바 소스 바이트에 Boot 애플리케이션 애너테이션이 있으면 True를 반환한다.
+    애너테이션 이름은 ``names``(규칙 ``files.boot_annotations``)이고 기본은 ``@SpringBootApplication``과
+    ``@EnableAutoConfiguration``이다.
     ``@org.springframework.boot.autoconfigure.SpringBootApplication``처럼 전체 이름으로 쓴 것도 센다.
     주석과 문자열, 문자 리터럴 안에 있는 것은 세지 않는다.
 
@@ -565,13 +587,15 @@ def has_boot_annotation(data: bytes) -> bool:
     every comment / literal is skipped with ``find`` from its start, so each byte is examined a bounded number
     of times. A text block (three quotes) ends at the next three quotes; a string or char literal ends at its
     unescaped quote or at the line end. Nothing is scanned after the last raw occurrence of the name."""
-    last = data.rfind(_BOOT_ANNOTATION)
+    keys = tuple(sorted({x for x in (names or _BOOT_ANNOTATIONS) if x and x.isidentifier()})) or _BOOT_ANNOTATIONS
+    stop = _code_stop(keys)
+    last = max(data.rfind(k.encode("ascii", "ignore")) for k in keys)
     if last < 0:
         return False
-    n, size, i = len(_BOOT_ANNOTATION), len(data), 0
+    size, i = len(data), 0
     nl = [-1]                                               # 다음 줄바꿈 위치. 지나갈 때만 다시 찾는다
     while i <= last:
-        m = _CODE_STOP.search(data, i)
+        m = stop.search(data, i)
         if m is None or m.start() > last:
             return False
         k = m.start()
@@ -592,6 +616,7 @@ def has_boot_annotation(data: bytes) -> bool:
         elif ch in (0x22, 0x27):                               # 문자열과 문자 리터럴
             i = _literal_end(data, k + 1, ch, nl)
         else:
+            n = m.end() - k
             if (k + n >= size or data[k + n] not in _IDENT) and _qualified_at(data, k):
                 return True
             i = k + n
@@ -696,11 +721,12 @@ def _module_of(tree: Tree, rel: str, rules: Any, fw: Framework) -> Module:
             m.webapp, m.web_xml = _join(tp.dir, r), cand
             break
     budget = _Budget(_MAX_ENTRIES)
+    boot_names = tuple(rules.strs("files.boot_annotations")) or _BOOT_ANNOTATIONS
     src = safe_dir(tree.root, _join(tp.dir, _source_dir(tp)))
     if src is not None:
         for f in _walk_files(src, skip, budget, (".java",)):
             data = _head(f)
-            if not m.boot_style and has_boot_annotation(data):
+            if not m.boot_style and has_boot_annotation(data, boot_names):
                 m.boot_style = True
             pm = _PACKAGE_RE.search(data[:65536])
             if pm:
@@ -750,21 +776,23 @@ def unwritten_family(tree: Tree, fw: Framework) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     if not fw.group_id:
         return out
-    managed: dict[str, set[tuple[str, str]]] = {}
-    for rel in tree.poms:
-        managed[rel] = {(d.group_id, d.artifact_id) for d in family_deps(tree, rel, fw) if d.managed and d.version}
+    managed: dict[str, set[tuple[str, str, str, str]]] = {}
+    for rel, tp in tree.poms.items():
+        managed[rel] = {dep_key(tree, rel, el) for el, m in dependency_elements(tp.root)
+                        if m and text(el, "version") and fw.member(*dep_key(tree, rel, el)[:2])}
     for rel in sorted(tree.poms):
         chain = tree.chain(rel)
         top = tree.poms[chain[-1]] if chain else tree.poms[rel]
         if top.parent_gav is not None and fw.member(tree.resolve(top.path, top.parent_gav[0]),
                                                     tree.resolve(top.path, top.parent_gav[1])):
             continue                                  # 계열 부모를 올리면 그 부모가 버전을 정한다
-        for d in family_deps(tree, rel, fw):
-            if d.managed or d.version:
+        for el, m in dependency_elements(tree.poms[rel].root):
+            key = dep_key(tree, rel, el)
+            if m or text(el, "version") or not fw.member(key[0], key[1]):
                 continue
-            if any((d.group_id, d.artifact_id) in managed.get(q, set()) for q in chain):
+            if any(key in managed.get(q, set()) for q in chain):
                 continue
-            out.append((rel, d.group_id, d.artifact_id))
+            out.append((rel, key[0], key[1]))
     return out
 
 
@@ -836,15 +864,22 @@ def _resolve_low(tree: Tree, rel: str, value: str) -> str:
     return _lowest(cands)
 
 
-def _managed_in_chain(tree: Tree, rel: str, g: str, a: str) -> tuple[str, str]:
-    """체인의 dependencyManagement에서 g:a의 (버전, 정의한 pom)을 찾는다. 없으면 빈 값이다."""
+def dep_key(tree: Tree, rel: str, el: Any) -> tuple[str, str, str, str]:
+    """의존성 요소의 Maven 관리 키(groupId, artifactId, type, classifier)를 반환한다. type 기본값은 jar다."""
+    return (tree.resolve(rel, text(el, "groupId")), tree.resolve(rel, text(el, "artifactId")),
+            tree.resolve(rel, text(el, "type")) or "jar", tree.resolve(rel, text(el, "classifier")))
+
+
+def _managed_in_chain(tree: Tree, rel: str, key: tuple[str, str, str, str]) -> str:
+    """체인의 dependencyManagement에서 같은 관리 키의 버전 텍스트를 찾는다. 없으면 빈 문자열이다.
+    가까운 pom의 항목이 이긴다. 버전의 속성은 호출하는 쪽이 쓰는 pom에서 푼다."""
     for q in tree.chain(rel):
         for el, managed in dependency_elements(tree.poms[q].root):
-            if managed and (tree.resolve(q, text(el, "groupId")), tree.resolve(q, text(el, "artifactId"))) == (g, a):
+            if managed and dep_key(tree, q, el) == key:
                 v = text(el, "version")
                 if v:
-                    return v, q
-    return "", ""
+                    return v
+    return ""
 
 
 def module_family_version(tree: Tree, rel: str, fw: Framework, rules: Any) -> str:
@@ -857,15 +892,19 @@ def module_family_version(tree: Tree, rel: str, fw: Framework, rules: Any) -> st
     tp = tree.poms[rel]
     found: list[str] = []
     unknown = False
-    for d in family_deps(tree, rel, fw):
-        if d.managed:
+    for el, managed in dependency_elements(tp.root):
+        if managed:
             continue
-        if d.version:
-            v = _resolve_low(tree, rel, d.version)
+        key = dep_key(tree, rel, el)
+        if not fw.member(key[0], key[1]):
+            continue
+        version = text(el, "version")
+        if version:
+            v = _resolve_low(tree, rel, version)
         else:
-            mv, where = _managed_in_chain(tree, rel, d.group_id, d.artifact_id)
-            v = _resolve_low(tree, where, mv) if mv else _outside_version(tree, rel, d.group_id, d.artifact_id,
-                                                                         rules)
+            # Maven은 관리 버전의 속성을 그 의존성을 쓰는 pom에서 푼다. 자식이 덮어쓴 값이 이긴다
+            mv = _managed_in_chain(tree, rel, key)
+            v = _resolve_low(tree, rel, mv) if mv else _outside_version(tree, rel, key[0], key[1], rules)
         if v:
             found.append(v)
         else:
@@ -958,6 +997,7 @@ __all__ = [
     "TreePom",
     "child",
     "children",
+    "dep_key",
     "dependency_elements",
     "family_deps",
     "family_prefix",
@@ -967,6 +1007,7 @@ __all__ = [
     "has_boot_annotation",
     "is_web_app",
     "module_family_version",
+    "own_artifacts",
     "parse_pom_bytes",
     "read_capped",
     "read_tree",

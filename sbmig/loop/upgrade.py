@@ -412,6 +412,15 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
         runtime[k] = v
         if not v:
             out.notes.append(f"no version for {k} (upgrade.versions is empty and the repository set has no release)")
+    # 남는 XML 클래스의 라이브러리(boot.kept_class_libraries)도 BOM이 관리하지 않으면 버전을 미리 찾아 둔다
+    table = rules.get("boot.kept_class_libraries", None) or {}
+    for lib in (table.values() if isinstance(table, dict) else []):
+        if not isinstance(lib, dict) or not lib.get("group_id") or not lib.get("artifact_id"):
+            continue
+        k = f"{lib['group_id']}:{lib['artifact_id']}"
+        if k in managed or k in runtime:
+            continue
+        runtime[k] = str(pinned.get(k) or "").strip() or newest_release(lookup, k)
     out.bom_version, out.bom_managed = bom.version or boot, len(managed)
     # Boot BOM이 import하는 BOM. 프로젝트가 직접 import한 같은 BOM을 정확한 규칙으로 판단하는 데 쓴다
     bom_imports: dict[str, str] | None = None

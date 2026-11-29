@@ -29,6 +29,7 @@ import re
 
 from sbmig.fwupgrade.contextxml import (
     CONTEXT_NS,
+    SPRING_PACKAGE,
     Decl,
     SpanIndex,
     XmlDoc,
@@ -51,7 +52,7 @@ from sbmig.fwupgrade.contextxml import (
     split_names,
 )
 from sbmig.fwupgrade.model import DispatcherFile, MergeFacts, Prop, SpanEdit
-from sbmig.fwupgrade.xmlfix import FixScope, fix_plan, local_scope
+from sbmig.fwupgrade.xmlfix import fix_plan
 
 # 프레임워크 매핑이 있는데 모양을 알아보지 못한 이유 코드. ``DispatcherFile.problem``에 쓴다
 DISPATCHER_REASONS = ("several-mappings", "mapping-property", "controller-property", "pattern-value",
@@ -61,11 +62,9 @@ DISPATCHER_REASONS = ("several-mappings", "mapping-property", "controller-proper
 DISPATCHER_CARRIED_REASONS = ("order-set", "order-not-set", "mvc-removed", "mvc-namespace", "interceptors-scoped",
                               "application-wide", "view-resolver-conflict", "placeholder-configurer",
                               "same-class-in-root", "addresses-may-open", "root-proxying-applies",
-                              "servlet-config-aware", "local-override-set", "xml-fix-not-applied")
+                              "servlet-config-aware", "local-override-set", "json-view-replaced", "json-view-kept")
 # Spring Boot에 이미 있는 매핑 클래스. 옮긴 것에는 order를 넣지 않고 항목에도 쓰지 않는다
 BEAN_NAME_MAPPING = "BeanNameUrlHandlerMapping"
-# 범위를 주지 않은 호출을 알아보는 표시. 그때는 이 파일만 보고 판단한다
-LOCAL_SCOPE = object()
 # parent 사슬을 따라가는 최대 단계
 MAX_PARENT_DEPTH = 16
 # URL 키를 읽는 핸들러 매핑 클래스(단순 이름). 키가 없는 매핑은 order를 넣지 않는다
@@ -157,10 +156,17 @@ def _refs_left(doc: XmlDoc, removed: list[Decl]) -> bool:
     return bool(names) and bool(names_outside(doc, [(d.el.start, d.el.end) for d in removed], names))
 
 
+def _spring_simple(cls: str) -> str:
+    """Spring 패키지의 클래스면 단순 이름을 반환한다. 아니면 빈 문자열이다.
+    이름만 같은 프로젝트 클래스를 Spring 것으로 알아보아 지우거나 고치지 않기 위해서다."""
+    cls = cls.strip()
+    return cls.rsplit(".", 1)[-1] if cls.startswith(SPRING_PACKAGE) else ""
+
+
 def _view_class_ok(vr: Decl, standard: list[str]) -> bool:
     for p in vr.props:
         if p.name == "viewClass":
-            return p.kind == "value" and p.plain and p.value.strip().rsplit(".", 1)[-1] in standard
+            return p.kind == "value" and p.plain and _spring_simple(p.value) in standard
     return True
 
 
@@ -174,9 +180,9 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
     controller = str(spec.get("controller", ""))
     by_name = {n: d for d in decls for n in d.defines if d.bean.element == "bean"}
     resolver_cls = str(spec.get("view_resolver", ""))
-    resolvers = [d for d in decls if d.bean.simple == resolver_cls]
+    resolvers = [d for d in decls if _spring_simple(d.bean.cls) == resolver_cls]
     view_classes = [str(x) for x in spec.get("view_classes") or []]
-    json_views = [d for d in decls if d.bean.simple in view_classes]
+    json_views = [d for d in decls if _spring_simple(d.bean.cls) in view_classes]
     ignored = tuple(str(x) for x in spec.get("controller_ignored_props") or [])
     reason = ""
     names: list[str] = []
@@ -188,7 +194,7 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
         if not reason:
             reason, names = code, [d.bean.id or d.bean.simple for d in beans]
     for m in decls:
-        if m.bean.simple not in mapping_classes:
+        if _spring_simple(m.bean.cls) not in mapping_classes:
             continue
         entries = _entries_of(doc, m)
         if not entries:
@@ -263,19 +269,15 @@ def _shape(doc: XmlDoc, decls: list[Decl], rules,
     return None, [], reason, safe_names(list(dict.fromkeys(names)))
 
 
-def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None,
-                    fix_scope=LOCAL_SCOPE) -> DispatcherFile:
+def read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None = None) -> DispatcherFile:
     """DispatcherServlet 하나의 컨텍스트 파일을 읽어 모양(mvc, json, other)과 Boot 설정 키를 알아낸다.
     알아본 빈을 뺀 나머지 파일은 ``rest``에 담는다. 파일이 없으면 ``missing``, 읽지 못하면 ``unreadable``이다.
     모양이 ``other``인데 프레임워크 매핑이 있었으면 알아보지 못한 이유 코드를 ``problem``에 담는다.
-    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다.
-    ``fix_scope``는 프로젝트 전체에서 한 번 만든 7절 고침 범위다. 주지 않으면 이 파일만 보고 판단한다.
-    None을 주면 판단할 수 없는 것으로 보고 속성이 달라지는 클래스 이름 바꾸기를 하지 않는다.
-    새 풀 클래스를 쓰면 ``pool_renamed``가 True다. pom에 그 라이브러리를 넣으라는 표시다."""
+    ``patterns``는 그 서블릿의 URL 패턴이다. 알면 옮기는 인터셉터를 그 주소로만 좁힌다. None은 모른다는 뜻이다."""
     if not data:
         return DispatcherFile(servlet=servlet, path=path, shape="missing")
     with gc_paused():
-        return _read_dispatcher(data, path, servlet, cached(rules), patterns, fix_scope)
+        return _read_dispatcher(data, path, servlet, cached(rules), patterns)
 
 
 def _entries_of(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
@@ -288,7 +290,7 @@ def _entries_of(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
 def _mapping_keys(doc: XmlDoc, d: Decl) -> list[str] | None:
     """핸들러 매핑 빈의 URL 키를 글자 그대로 반환한다. 읽을 수 없는 꼴이 하나라도 있으면 None이다.
     ``props``, ``map``/``entry``, ``key=value`` 글 꼴을 읽는다. 플레이스홀더나 SpEL이 든 키는 읽을 수 없는 것으로 본다."""
-    if d.bean.simple not in MAPPING_KEY_CLASSES:
+    if _spring_simple(d.bean.cls) not in MAPPING_KEY_CLASSES:
         return None
     entries = _entries_of(doc, d)
     if entries is None:
@@ -358,7 +360,7 @@ def _order_inserts(doc: XmlDoc, decls: list[Decl], rules,
         # 자기 클래스가 있으면 사슬을 따라가지 않는다
         if not d.bean.cls and chain is None:
             chain = _ParentChain(doc)
-        simple = d.bean.simple if d.bean.cls else chain.simple(d)
+        simple = _spring_simple(d.bean.cls) if d.bean.cls else chain.simple(d)
         # Spring Boot에 같은 매핑이 있으므로 주소가 그대로 응답한다. order도 넣지 않고 항목에도 쓰지 않는다
         if simple == BEAN_NAME_MAPPING or simple not in classes:
             continue
@@ -419,7 +421,7 @@ class _ParentChain:
             seen.add(id(el))
             cls = el.get("class").strip()
             if cls:
-                out = cls.rsplit(".", 1)[-1]
+                out = _spring_simple(cls)
                 for x in seen:
                     self._memo[x] = out
                 return out
@@ -614,7 +616,8 @@ def _same_view(d: Decl, want: tuple, ignored: set[str], standard: list[str]) -> 
     return all(name in ignored for name in vals)
 
 
-def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) -> dict[str, list[str]]:
+def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None,
+             patterns: list[str] | None = None) -> dict[str, list[str]]:
     """합치면서 달라질 수 있는 것을 이유 코드별 이름으로 반환한다. 필요한 정보가 없으면 그 이유는 쓰지 않는다."""
     out: dict[str, list[str]] = {}
     beans = [d for d in decls if d.bean.element == "bean" and d.el.ns == doc.root.ns]
@@ -629,20 +632,28 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
         standard = rules.strs("dispatcher.shapes.mvc.view_standard_classes")
         out["view-resolver-conflict"] = [label(d) for d in beans
                                          if d.bean.simple in jsp and not _same_view(d, want, ignored, standard)]
-    ph_classes = set(rules.strs("placeholder.classes"))
+    # Spring Boot가 같은 이름의 리졸버를 따로 만든다. 옮긴 리졸버의 기본 뷰가 더는 응답하지 않을 수 있다
+    conflicting = set(rules.strs("dispatcher.conflicting_view_resolver_classes"))
+    cnv = [label(d) for d in beans if d.bean.simple in conflicting]
+    if cnv:
+        out["view-resolver-conflict"] = list(dict.fromkeys(out.get("view-resolver-conflict", []) + cnv))
+    # 이름을 알리는 것뿐이므로 이름만 같은 프로젝트 클래스도 넣는다
+    ph_simple = {c.rsplit(".", 1)[-1] for c in rules.strs("placeholder.spring_classes")}
+    ph_simple |= set(rules.strs("placeholder.framework_classes"))
     ph_element = rules.text("placeholder.namespace_element", "property-placeholder")
-    out["placeholder-configurer"] = [label(d) for d in beans if d.bean.simple in ph_classes] + [
-        d.el.local for d in decls if d.el.ns != doc.root.ns and d.el.local == ph_element]
+    out["placeholder-configurer"] = [label(d) for d in beans if d.bean.simple in ph_simple] + [
+        d.el.local for d in decls if d.el.ns == CONTEXT_NS and d.el.local == ph_element]
     if merge is not None and merge.root_classes:
         out["same-class-in-root"] = [label(d) for d in beans if d.bean.cls in merge.root_classes]
-    # 매핑 빈만 쓰던 dispatcher였다. 이제 Spring Boot가 애너테이션 컨트롤러와 주소 이름 빈도 받는다
-    mappings = [d for d in beans if d.bean.simple.endswith("HandlerMapping")]
-    annotation_driven = any(el.ns == MVC_NS and el.local == "annotation-driven" for el in doc.elements)
-    if mappings and not annotation_driven:
+    # 그 dispatcher가 받던 주소 밖에서도 애너테이션 컨트롤러와 주소 이름 빈이 응답한다.
+    # dispatcher가 / 나 /* 를 받았으면 모든 주소가 이미 그 dispatcher의 것이었다
+    if patterns and not {p.strip() for p in patterns} & {"/", "/*"}:
         scans = set(rules.strs("dispatcher.scan_elements") or ["component-scan"])
         opened = []
-        if any(d.el.ns == CONTEXT_NS and d.el.local in scans for d in decls):
+        if any(el.ns == CONTEXT_NS and el.local in scans for el in doc.elements):
             opened.append("component-scan")
+        if any(el.ns == MVC_NS and el.local == "annotation-driven" for el in doc.elements):
+            opened.append("annotation-driven")
         if any(n.startswith("/") for d in beans for n in d.defines):
             opened.append("address-named-beans")
         out["addresses-may-open"] = opened
@@ -663,8 +674,7 @@ def _hazards(doc: XmlDoc, decls: list[Decl], rules, merge: MergeFacts | None) ->
 
 
 def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: list[str] | None = None,
-                  merge: MergeFacts | None = None,
-                  fix_scope=LOCAL_SCOPE) -> dict[str, list[str]]:
+                  merge: MergeFacts | None = None) -> dict[str, list[str]]:
     """옮긴 파일에 한 일을 이유 코드별 이름 목록으로 반환한다. ``whole``이면 파일 전체 기준이다.
     ``patterns``는 ``read_dispatcher``에 준 서블릿 URL 패턴과 같아야 한다.
     - ``order-set``: order를 넣은 핸들러 매핑 빈 id
@@ -673,7 +683,8 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
     - ``interceptors-scoped``: 서블릿 패턴으로 감싼 인터셉터 이름
     - ``application-wide``: 그 서블릿에만 적용되던 것이 이제 모든 주소에 적용되는 선언 이름
     - ``order-not-set``과 합치면서 생기는 차이(``merge`` 정보가 필요한 것도 있다)는 ``DISPATCHER_CARRIED_REASONS`` 순서다
-    항목에 써도 되는 이름만 담는다. ``xml-fix-not-applied``에는 이름을 쓸 수 없는 빈마다 빈 문자열이 들어 있다.
+    항목에 써도 되는 이름만 담는다. ``json-view-replaced``와 ``json-view-kept``에는 이름을 쓸 수 없는 빈마다
+    빈 문자열이 들어 있다.
     읽지 못한 파일이면 빈 dict다."""
     if d.shape in ("missing", "unreadable") or not d.data:
         return {}
@@ -686,12 +697,16 @@ def carried_notes(d: DispatcherFile, rules, *, whole: bool = False, patterns: li
         gone = {id(x) for x in _recognise(doc, decls, rules)[0]}
         decls = [x for x in decls if id(x) not in gone]
     notes = _carry(doc, decls, rules, patterns, [])[1]
-    notes.update(_hazards(doc, decls, rules, merge))
-    # 7절의 고침을 하지 않은 빈. 상속에 걸리거나 판단할 수 없는 빈이다
+    notes.update(_hazards(doc, decls, rules, merge, patterns))
+    # 7절에서 바꾼 JSON 뷰와 바꾸지 못한 JSON 뷰. 옮기는 부분의 빈만 쓴다
+    # 그런 클래스 이름이 파일에 없으면 고침 계획을 다시 세우지 않는다
+    noted = set(rules.strs("xml_fixes.bare_only")) | set(rules.strs("xml_fixes.noted_classes"))
+    planned = fix_plan(doc, rules)[1] if any(c.encode() in doc.data for c in noted) else {}
     names = {n for x in decls for n in x.defines} | {x.bean.simple for x in decls}
-    skipped = [n for n in fix_plan(doc, rules, _scope_of(doc, fix_scope))[1] if n in names or n == ""]
-    if skipped:
-        notes["xml-fix-not-applied"] = skipped
+    for code, ids in planned.items():
+        ids = [n for n in ids if n in names or n == ""]
+        if ids:
+            notes[code] = ids
     return {k: notes[k] for k in DISPATCHER_CARRIED_REASONS if notes.get(k)}
 
 
@@ -730,13 +745,7 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl],
     return removed, props, shape, restful, why, why_ids
 
 
-def _scope_of(doc: XmlDoc, fix_scope) -> FixScope | None:
-    """받은 범위를 반환한다. 받지 않았으면 이 파일만 보고 만든다."""
-    return local_scope([doc]) if fix_scope is LOCAL_SCOPE else fix_scope
-
-
-def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None,
-                     fix_scope=LOCAL_SCOPE) -> DispatcherFile:
+def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None) -> DispatcherFile:
     doc, problem = parse_xml(data, rules)
     if doc is not None and not beans_root(doc):
         doc, problem = None, "not-beans-root"
@@ -745,7 +754,7 @@ def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list
     all_decls = declarations(doc, path, rules)
     removed, props, shape, restful, why, why_ids = _recognise(doc, all_decls, rules)
     # 7절의 고침은 원본에서 한 번 구한다. 지우는 빈 안의 고침은 나머지 파일에 넣지 않는다
-    fixes = fix_plan(doc, rules, _scope_of(doc, fix_scope))[0]
+    fixes = fix_plan(doc, rules)[0]
     cuts = [SpanEdit(*removal_span(doc.data, d.el.start, d.el.end), b"") for d in removed]
     index = SpanIndex((c.start, c.end) for c in cuts)
     removed_ids = {id(d) for d in removed}
@@ -755,12 +764,7 @@ def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list
     whole_edits, _ = _carry(doc, all_decls, rules, patterns, fixes)
     rest = apply_spans(doc.data, cuts + [e for e in whole_edits if not index.inside(e.start)])
     rest_ids = [n for d in left for n in d.defines]
-    out = DispatcherFile(servlet=servlet, path=path, data=data, shape=shape, props=props, restful=restful,
+    return DispatcherFile(servlet=servlet, path=path, data=data, shape=shape, props=props, restful=restful,
                           rest=rest if left else b"", rest_ids=rest_ids, whole=apply_spans(doc.data, whole_edits),
                           whole_ids=[n for d in all_decls for n in d.defines], problem=why,
                           problem_ids=why_ids if why else [])
-    # 옮기는 파일에 새 풀 클래스를 썼으면 pom에 그 라이브러리가 있어야 한다
-    pool_classes = set(rules.strs("datasource.classes"))
-    written = {e.data.decode(doc.encoding, "replace") for e in whole_edits}
-    out.pool_renamed = bool(written & pool_classes)
-    return out
