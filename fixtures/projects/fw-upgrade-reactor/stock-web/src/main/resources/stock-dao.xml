@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd">
+
+    <!-- Connection pool with the account written in the file (fixture value, not a real account). -->
+    <bean id="stockDataSource" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">
+        <property name="driverClassName" value="org.h2.Driver"/>
+        <property name="url" value="jdbc:h2:mem:stock;DB_CLOSE_DELAY=-1"/>
+        <property name="username" value="sa"/>
+        <property name="password" value="Stk-Lit-9Q2w7x"/>
+        <property name="maxActive" value="8"/>
+        <property name="maxWait" value="3000"/>
+    </bean>
+
+    <bean id="stockDao" class="com.example.fw.dao.ExampleJdbcDao">
+        <property name="dataSource" ref="stockDataSource"/>
+        <property name="queryManager" ref="queryManager"/>
+    </bean>
+    <bean id="transactionManager" class="com.example.fw.tx.ExampleDataSourceTransactionManager">
+        <property name="dataSource">
+            <ref local="stockDataSource"/>
+        </property>
+    </bean>
+</beans>

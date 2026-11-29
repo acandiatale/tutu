@@ -24,8 +24,13 @@ import org.springframework.context.annotation.Configuration;
  * web.xml is not read by Spring Boot: the embedded Tomcat ({@code java -jar}) ignores it and the Boot WAR does not
  * package it. These beans
  * replace its {@code <servlet>} / {@code <filter>} / {@code <listener>} / {@code <error-page>} declarations
+{%- if component_scan is not defined or component_scan %}
  * ({@code @ServletComponentScan} on the Application still registers {@code @WebServlet} / {@code @WebFilter} /
  * {@code @WebListener} classes; those are not repeated here). Filter orders follow the web.xml
+{%- else %}
+ * (the Application has no {@code @ServletComponentScan}: a class is registered only when web.xml declared
+ * it). Filter orders follow the web.xml
+{%- endif %}
  * {@code <filter-mapping>} order (1, 2, ...); Spring Boot's own filters keep their own orders.
 {%- if skipped %}
  * <p>

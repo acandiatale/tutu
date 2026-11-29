@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<service name="stock">
+    <transaction id="ST1A10">
+        <activity name="findStock" class="query" key="stock.findStock"/>
+    </transaction>
+</service>

@@ -238,10 +238,13 @@ class PomEditor:
         ``path``를 주면 그 위치에 쓴다. 원래 파일에 쓴 경우에만 ``changed``의 기준을 갱신한다."""
         target = Path(path) if path else self.path
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = self._encoded(self.to_string())
-        target.write_bytes((b"\xef\xbb\xbf" if self._bom else b"") + data)
+        target.write_bytes(self.to_bytes())
         if path is None or target == self.path:
             self._original = self.to_string()
+
+    def to_bytes(self) -> bytes:
+        """현재 문서를 저장할 때와 같은 바이트로 반환한다. 원래 인코딩과 BOM을 그대로 쓴다. 파일은 쓰지 않는다."""
+        return (b"\xef\xbb\xbf" if self._bom else b"") + self._encoded(self.to_string())
 
     def _encoded(self, text: str) -> bytes:
         """저장할 바이트를 만든다. 선언된 인코딩이 내용을 담지 못하면 읽을 때 쓴 인코딩으로 만든다.

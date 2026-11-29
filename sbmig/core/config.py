@@ -889,7 +889,8 @@ class FrameworkConfig(BaseModel):
     fix_loop: bool = False
     # 올릴 때 처리 방법을 고르지 않은 실행에 쓰는 방법. reduced는 JDK와 jakarta만 올린다
     # convert는 사내 규정의 Spring Boot 프로젝트로 전환한다(convert 절의 값이 있어야 한다)
-    mode: Literal["reduced", "convert"] = "reduced"
+    # upgrade는 프레임워크를 Spring Boot를 지원하는 버전으로 올린다(upgrade 절)
+    mode: Literal["reduced", "convert", "upgrade"] = "reduced"
 
     @field_validator("recipe_sets")
     @classmethod
@@ -1135,6 +1136,48 @@ class ConvertConfig(BaseModel):
         return out
 
 
+def _default_upgrade_versions() -> dict[str, str]:
+    return {"org.jboss:jboss-vfs": ""}
+
+
+class UpgradeConfig(BaseModel):
+    """사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값을 담는 설정 클래스.
+    프레임워크의 groupId는 올라온 프로젝트의 pom에서 읽는다. 규칙은 docs/FW-UPGRADE.md에 있다."""
+    enabled: bool = True
+    # 올릴 프레임워크 버전. 비우면 저장소에서 core 아티팩트의 최신 릴리스를 찾는다
+    version: str = ""
+    # 회사 값. Spring Boot를 지원하는 첫 버전. 이 값이 있어야 업그레이드를 쓸 수 있다
+    # 찾은 버전이 이보다 낮으면 올리지 않고 멈춘다
+    min_version: str = ""
+    # 회사 값. 프레임워크 XML 네임스페이스의 앞부분. 비우면 네임스페이스를 넣지 않고 확인 항목으로 남긴다
+    xmlns_base: str = ""
+    # true면 올린 뒤의 빌드 오류를 다른 프로젝트처럼 고친다. framework.fix_loop와는 따로 둔 값이다
+    fix_loop: bool = True
+    # 프레임워크를 올리기 전에 실행할 레시피 세트. 비우면 그 프로젝트 종류의 전체 이관과 같은 세트를 쓴다
+    recipe_sets: list[str] = Field(default_factory=list)
+    # Boot가 버전을 관리하지 않아 pom에 버전을 써야 하는 의존성. 값을 비우면 저장소의 최신 릴리스를 찾는다
+    versions: dict[str, str] = Field(default_factory=_default_upgrade_versions)
+    # 규칙 파일(knowledge/fwupgrade/rules.yml)에 덧씌울 값
+    rules: dict[str, Any] = Field(default_factory=dict)
+
+    def available(self) -> bool:
+        """업그레이드를 쓸 수 있으면 True를 반환한다. ``enabled``이고 ``min_version``이 있어야 한다.
+
+        Without the first version of the Boot line a project would be raised to whatever release the repository
+        has and made a Spring Boot application on a line that does not support it."""
+        return bool(self.enabled and self.min_version.strip())
+
+    def overlay(self) -> dict[str, Any]:
+        """규칙 파일에 덧씌울 값을 반환한다. ``rules``에 네임스페이스 앞부분과 대상 버전을 더한 것이다."""
+        out = dict(self.rules or {})
+        if self.xmlns_base.strip():
+            out["xmlns"] = {**(out.get("xmlns") or {}), "base": self.xmlns_base.strip().rstrip("/")}
+        target = {k: v.strip() for k, v in (("version", self.version), ("min_version", self.min_version)) if v.strip()}
+        if target:
+            out["upgrade"] = {**(out.get("upgrade") or {}), **target}
+        return out
+
+
 class Config(BaseModel):
     """전체 설정을 담는 클래스. load_config가 default.yml, --config yml, SBMIG_* 환경 변수, overrides를 차례로 합친 결과다.
     회사 고유 값은 yml에 있다."""
@@ -1144,6 +1187,7 @@ class Config(BaseModel):
     intake: IntakeConfig = Field(default_factory=IntakeConfig)
     framework: FrameworkConfig = Field(default_factory=FrameworkConfig)   # 사내 프레임워크 프로젝트 판별
     convert: ConvertConfig = Field(default_factory=ConvertConfig)         # 프레임워크 프로젝트의 전환에 쓰는 값
+    upgrade: UpgradeConfig = Field(default_factory=UpgradeConfig)         # 프레임워크 업그레이드에 쓰는 값
     openrewrite: OpenRewriteConfig = Field(default_factory=OpenRewriteConfig)
     build: BuildConfig = Field(default_factory=BuildConfig)
     loop: LoopConfig = Field(default_factory=LoopConfig)

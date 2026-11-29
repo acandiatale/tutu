@@ -598,6 +598,8 @@ class FrameworkUse(BaseModel):
     name: str = ""
     # 이 실행에서 빌드 오류 수정 루프를 실행하는지(framework.fix_loop). 줄인 범위가 아니면 뜻이 없다
     fix_loop: bool = False
+    # 접수에서 프레임워크를 업그레이드한 실행이면 "upgrade"다. 그때는 레시피 세트와 수정 루프를 upgrade 절에서 정한다
+    way: str = ""
 
     @property
     def found(self) -> bool:
@@ -2124,10 +2126,12 @@ RUN_FLOWS = (FLOW_FULL, FLOW_REMEDIATION)
 
 # 사내 프레임워크 프로젝트를 처리하는 방법. reduced는 프레임워크를 그대로 두고 JDK와 jakarta만 올린다.
 # convert는 사내 규정의 Spring Boot 프로젝트로 전환한 뒤 일반 이관을 이어 간다. 프레임워크 프로젝트가 아니면 쓰지 않는다
+# upgrade는 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 프로젝트를 그 자리에서 Boot 방식으로 바꾼다
 # CLI `--framework-mode`, 웹 `POST /api/runs?framework_mode=`, 화면의 처리 방법 선택이 이 값이다
 FRAMEWORK_MODE_REDUCED = "reduced"
 FRAMEWORK_MODE_CONVERT = "convert"
-FRAMEWORK_MODES = (FRAMEWORK_MODE_REDUCED, FRAMEWORK_MODE_CONVERT)
+FRAMEWORK_MODE_UPGRADE = "upgrade"
+FRAMEWORK_MODES = (FRAMEWORK_MODE_REDUCED, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_UPGRADE)
 
 
 class ConversionInfo(BaseModel):
@@ -2149,6 +2153,30 @@ class ConversionInfo(BaseModel):
     errors: list[str] = Field(default_factory=list)        # 전환 중 남은 오류 문장
 
 
+class UpgradeInfo(BaseModel):
+    """사내 프레임워크를 Spring Boot를 지원하는 버전으로 올린 결과 요약을 담는 데이터 클래스.
+    업그레이드를 실행한 실행의 report.json에만 있다. 원본 파일의 줄이나 값은 넣지 않는다.
+
+    Contract: docs/FW-UPGRADE.md. `items` rows are `{code, file, what}` (section 10), capped; `items_total` is the
+    count before the cap."""
+    upgraded: bool = False                         # 올릴 것이 없어서 건너뛰었으면 False
+    framework: str = ""                            # 프레임워크 이름
+    from_version: str = ""                         # 올리기 전 프레임워크 버전. 읽지 못했으면 빈 문자열
+    to_version: str = ""                           # 올린 뒤 프레임워크 버전
+    boot_version: str = ""                         # 적용한 Spring Boot 버전
+    # 모듈마다 path(루트는 "."), web("true"/"false"), packaging을 둔다
+    modules: list[dict[str, str]] = Field(default_factory=list)
+    commit: str = ""                               # 업그레이드 결과를 담은 커밋
+    # 종류별 개수. 키는 sbmig.fwupgrade.model.COUNT_KEYS에 있다
+    counts: dict[str, int] = Field(default_factory=dict)
+    items: list[dict[str, str]] = Field(default_factory=list)   # 사람이 확인할 항목
+    items_total: int = 0
+    kept_xml: list[str] = Field(default_factory=list)      # @ImportResource로 불러오는 XML 파일
+    removed: list[str] = Field(default_factory=list)       # 없앤 파일(web.xml, dispatcher XML)
+    moved: list[str] = Field(default_factory=list)         # 옮긴 파일의 새 경로(WEB-INF 밖으로 옮긴 컨텍스트 XML)
+    errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
+
+
 class RunReport(BaseModel):
     """실행 한 번의 최종 보고서(report.json, report.md의 원본)를 담는 데이터 클래스.
     오케스트레이터가 단계마다 채우고, 마무리 단계에서 인수인계, 운영자 확인, 오류 목록을 붙인다.
@@ -2159,6 +2187,7 @@ class RunReport(BaseModel):
     # 사내 프레임워크 프로젝트의 처리 방법(FRAMEWORK_MODES). 고르지 않은 실행은 빈 문자열이다
     framework_mode: str = ""
     conversion: Optional[ConversionInfo] = None    # 전환을 실행했을 때만 채운다
+    upgrade: Optional[UpgradeInfo] = None          # 프레임워크 업그레이드를 실행했을 때만 채운다
     run_id: str
     project_name: str
     case_type: CaseType

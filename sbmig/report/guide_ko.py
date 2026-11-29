@@ -5,8 +5,8 @@ Rendered when `report.language: ko`; `en` stays in markdown.py byte for byte (`t
 Never raises on missing optional data. Contract: INTERFACES "v2.1z-as".
 
 Lines stored in English (hand-over steps, follow-ups, flag help) and the special sections' sentences go
-through ``i18n``. Section order: title, Ant notice, head table, framework conversion, in-house framework, guide
-sentence, 전환 내용, 확인해 주세요, 코드 수정 내역, 해결하지 못한 오류, 진행하지 않은 항목, special sections, 참고.
+through ``i18n``. Section order: title, Ant notice, head table, framework conversion, framework upgrade,
+in-house framework, guide sentence, 전환 내용, 확인해 주세요, 코드 수정 내역, 해결하지 못한 오류, 진행하지 않은 항목, special sections, 참고.
 An empty section is left out. A new section must be added to the English report (markdown.py) too."""
 from __future__ import annotations
 
@@ -26,6 +26,10 @@ from .handover import (
     REASON_OTHER,
     REASON_PARENT,
     REASON_RECIPE,
+    REASON_RECIPE_OR_UPGRADE,
+    REASON_UPGRADE,
+    REASON_UPGRADE_AND_OTHER,
+    REASON_UPGRADE_AND_RECIPE,
     is_jsp_jakarta_note,
     jsp_jakarta_counts,
     pom_synthesis_counts,
@@ -37,6 +41,10 @@ from .markdown import (
     ANT_DETAIL_PREFIX,
     ANT_FLAG,
     JAVAX_JARS_TITLE,
+    SECRET_TEMPLATE,
+    UNREADABLE_PART,
+    UPGRADE_GROUP_MAX,
+    UPGRADE_ITEMS_FILE,
     _cell,
     _dt,
     _duration,
@@ -63,7 +71,18 @@ from .markdown import (
     remediation_lines,
     result_label,
     review_summary,
+    WEB_CHECK,
+    item_line,
+    upgrade_groups,
+    upgrade_end,
+    upgrade_item_parts,
+    MORE_KEY,
+    module_made_application,
+    upgrade_kind,
+    version_kept,
+    version_unknown,
 )
+from .markdown import upgraded as md_upgraded
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
 
@@ -86,6 +105,10 @@ REASON_KO = {
     REASON_BOOT: "Spring Boot 4 전환",
     REASON_OTHER: "OpenRewrite 레시피 또는 빌드 오류 수정",
     REASON_RECIPE: "OpenRewrite 레시피",
+    REASON_UPGRADE: "프레임워크 업그레이드",
+    REASON_UPGRADE_AND_OTHER: "프레임워크 업그레이드와 OpenRewrite 레시피 또는 빌드 오류 수정",
+    REASON_UPGRADE_AND_RECIPE: "프레임워크 업그레이드와 OpenRewrite 레시피",
+    REASON_RECIPE_OR_UPGRADE: "OpenRewrite 레시피 또는 프레임워크 업그레이드(위의 업그레이드 절 참고)",
 }
 _TRIGGER_RE = re.compile(r"^optional \(trigger: (?P<m>.*)\)$")
 KIND_KO = {"dependency": "의존성", "plugin": "플러그인", "bom": "BOM", "property": "프로퍼티", "parent": "부모 pom"}
@@ -95,6 +118,7 @@ STEP_KO = {
     "transform.rewrite": "OpenRewrite 변환",
     "transform.compile": "변환 뒤 컴파일 확인",
     "transform.jsp_jakarta": "JSP javax → jakarta 변환",
+    "transform.framework_upgrade": "프레임워크 업그레이드",
     "restructure.apply": "구조 재구성",
     "restructure.msa_pom": "서비스별 pom 정리",
     "restructure.pom_only": "pom 정리",
@@ -118,8 +142,9 @@ _RESTRUCTURE_INTO_RE = re.compile(r"^restructure into (?P<mods>.+?) with ")
 _BLOCKED_PTR = re.compile(r"^(\d+) cluster\(s\) blocked — see Blocked$")
 _UNRESOLVED_PTR = re.compile(r"^(\d+) unresolved error\(s\) — see Error list$")
 # 수정 루프 없이 빌드가 실패한 프레임워크 프로젝트의 인수인계 줄(sbmig.analyze.framework.no_fix_loop_followup)
-_NO_FIX_PTR = re.compile(r"^framework project: build errors are not fixed automatically \(framework\.fix_loop: false\) "
-                         r"— (\d+) error\(s\) remain after ")
+# 프레임워크를 업그레이드한 실행의 줄은 앞에 upgraded가 붙고 upgrade.fix_loop를 든다
+_NO_FIX_PTR = re.compile(r"^(?:upgraded )?framework project: build errors are not fixed automatically "
+                         r"\((?:framework|upgrade)\.fix_loop: false\) — (\d+) error\(s\) remain after ")
 NO_FIX_TITLE = "변환 뒤 남은 빌드 오류"
 _JAVAX_PTR = re.compile(r"^(\d+) javax API jar\(s\) still on the classpath — see that section$")
 _OPERATOR_PTR = re.compile(r"^operator checks: (\d+) major upgrade\(s\) — see \"Operator checks\" above$")
@@ -166,6 +191,11 @@ def _converted_not_built(r: RunReport) -> bool:
     `conversion_complete` plus not `success` and not `_aborted` (which also reads the abort hand-over line).
     Contract: docs/INTERFACES.md "v2.1z-ck"."""
     return not r.success and not _aborted(r) and conversion_complete(r)
+
+
+def _converted_what(r: RunReport) -> str:
+    """프레임워크 실행에서 한 변환을 가리킬 말을 반환한다. 업그레이드한 실행이면 업그레이드도 넣는다."""
+    return "프레임워크 업그레이드와 JDK 21, Jakarta 변환" if upgraded(r) else "JDK 21과 Jakarta 변환"
 
 
 def _ant_refused(r: RunReport) -> bool:
@@ -283,9 +313,18 @@ def purpose_lines(r: RunReport) -> list[str]:
         L += ["자동 변환(OpenRewrite)이 실패해 Java 21, Jakarta, Spring 버전 변환 레시피가 적용되지 않았습니다. 그 뒤의 구조 "
               "정리와 빌드 오류 수정은 진행했지만, 레시피가 바꿨어야 할 코드는 바뀌지 않았을 수 있습니다. 실패 원인은 "
               "「확인해 주세요」의 첫 항목에 적었습니다.", ""]
+    if r.final_build is None and ("dry-run" in (r.flags or []) or any(str(f).startswith("stopped-after-")
+                                                                      for f in r.flags or [])):
+        # 빌드가 없었던 실행이다. 남은 오류나 빌드 로그를 말하지 않고 어디서 멈췄는지만 쓴다
+        head = ("이번 실행은 dry run이라 무엇을 할지만 정하고 프로젝트를 바꾸거나 빌드하지 않았습니다."
+                if "dry-run" in (r.flags or []) else "이번 실행은 설정에 따라 빌드 전 단계에서 멈췄습니다. 빌드는 하지 않았습니다.")
+        return L + [head, "", "이 문서는 마이그레이션을 요청하신 담당자께 드리는 안내입니다. 무엇을 바꿨는지, 전환 후 무엇을 "
+                              "확인하셔야 하는지 순서대로 적었습니다.", ""]
     if _converted_not_built(r):
         # 프레임워크 프로젝트는 변환이 이번 작업의 전부다. 그래서 변환을 마쳤다는 말을 먼저 쓰고 빌드 이야기를 잇는다
-        head = f"JDK 21과 Jakarta 변환을 마쳤습니다. {_fw_who(r)}는 변환까지가 이번 작업의 범위입니다."
+        head = (f"프레임워크 업그레이드와 JDK 21, Jakarta 변환을 마쳤습니다. {_fw_who(r)}는 여기까지가 이번 작업의 "
+                "범위입니다." if upgraded(r) else
+                f"JDK 21과 Jakarta 변환을 마쳤습니다. {_fw_who(r)}는 변환까지가 이번 작업의 범위입니다.")
         if no_fix_loop(r):
             rest = (f"남은 오류를 아래 「{NO_FIX_TITLE}」에 정리했습니다." if open_errors(r)
                     else "「참고」의 마지막 빌드 로그를 봐 주세요.")
@@ -303,7 +342,7 @@ def purpose_lines(r: RunReport) -> list[str]:
         # 고치려고 한 것이 없다. 그래서 남은 오류를 정리했다는 것과 고칠 사람만 쓴다
         rest = (f"남은 오류를 아래 「{NO_FIX_TITLE}」에 정리했습니다." if open_errors(r)
                 else "「참고」의 마지막 빌드 로그를 봐 주세요.")
-        L += [f"JDK 21과 Jakarta 변환 뒤 빌드가 통과하지 않았습니다. {_fw_who(r)}라 빌드 오류는 자동으로 고치지 않았고, "
+        L += [f"{_converted_what(r)} 뒤 빌드가 통과하지 않았습니다. {_fw_who(r)}라 빌드 오류는 자동으로 고치지 않았고, "
               f"{rest} 프로젝트 담당자와 프레임워크 담당자가 고쳐 주셔야 합니다.", ""]
         return L + ["이 문서는 마이그레이션을 요청하신 담당자께 드리는 안내입니다. 무엇을 바꿨는지, 전환 후 무엇을 확인하셔야 "
                     "하는지 순서대로 적었습니다.", ""]
@@ -642,6 +681,424 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     errors = [e for e in (c.errors or []) if not _DUPLICATE_ERROR_RE.search(str(e))]
     L += _plain_list("전환 중 남은 오류", "전환하면서 처리하지 못한 오류입니다. 원문 그대로 적었습니다.", errors)
     return L
+
+
+# ------------------------------------------------------------------------------------------------ 프레임워크 업그레이드
+UPGRADE_LIST_MAX = 20                         # 불러오는 XML, 없앤 파일, 남은 오류의 최대 줄 수
+# 업그레이드 결과의 개수 키(sbmig.fwupgrade.model.COUNT_KEYS)와 표에 쓸 이름. 이 순서대로 보여 준다
+UPGRADE_COUNTS_KO = (
+    ("poms", "바꾼 pom"), ("family_versions", "올린 프레임워크 버전"),
+    ("managed_versions", "Spring Boot BOM에 맡긴 버전"), ("context_files", "애플리케이션 컨텍스트 XML 파일"),
+    ("beans_removed", "프레임워크가 직접 등록하게 되어 없앤 Bean"), ("beans_kept", "XML에 남긴 Bean"),
+    ("dispatcher_files", "dispatcher 설정 파일"), ("dispatcher_carried", "옮겨서 불러오는 dispatcher 설정 파일"),
+    ("registrations", "등록한 필터, 서블릿, 리스너"), ("properties", "`application.properties`에 쓴 설정"),
+    ("xml_fixes", "남긴 XML에서 고친 곳"), ("namespaces", "네임스페이스를 넣은 파일"),
+    ("logback_fixes", "logback 설정에서 고친 곳"), ("files_written", "새로 쓰거나 고친 파일"),
+    ("files_removed", "없앤 파일"), ("newer_pins_kept", "Spring Boot BOM보다 높게 지정해 그대로 둔 버전"),
+    ("mapping_orders", "순서(order)를 정해 준 주소 매핑 Bean"),
+)
+# 확인 항목 묶음. (코드, 제목, 무슨 뜻이고 무엇을 하면 되는지 한 문장). 이 순서대로 보여 준다
+UPGRADE_GROUPS_KO = (
+    ("CONFIG_PATH", "실행 환경의 설정 경로와 라이선스",
+     "애플리케이션을 실행할 때 프레임워크 설정 파일이 있는 폴더(`-DCONFIG_PATH`)를 지정해야 하고 그 폴더에 라이선스 파일이 "
+     "있어야 하니(라이선스 파일이 없으면 교육용으로 동작합니다), 실행하는 모든 환경에 두 가지를 준비해 주세요."),
+    ("REMOVED_MODULE", "새 버전이 없는 프레임워크 모듈",
+     "Spring Boot를 지원하는 버전으로는 나오지 않은 프레임워크 모듈이라 버전을 그대로 두었으니, 대신 쓸 모듈을 프레임워크 "
+     "담당자에게 문의해 주세요."),
+    ("PARENT_KEPT", "그대로 둔 프로젝트 밖의 부모 pom",
+     "프로젝트 밖의 부모 pom을 Spring Boot 부모로 바꾸지 않고 Spring Boot BOM만 가져오게 했으니, 그 부모 pom이 예전 "
+     "Spring이나 라이브러리 버전을 정하고 있지 않은지 부모 pom 담당자와 확인해 주세요."),
+    ("DATASOURCE_KEPT", "XML에 그대로 둔 DB 연결",
+     "DB 연결 Bean을 `spring.datasource` 설정으로 옮기지 못해 XML에 그대로 두었으니, 항목마다 적은 이유를 보고 DB 연결이 "
+     "예전처럼 되는지 확인해 주세요."),
+    ("DATASOURCE_OPTIONS", "확인할 DB 연결 옵션",
+     "DB 연결은 `spring.datasource` 설정으로 옮겼지만 여기 적은 옵션은 옮기지 않았거나 연결 풀의 기본값으로 바뀌었으니, "
+     "필요한 값은 `spring.datasource.hikari` 설정으로 직접 넣어 주세요."),
+    ("XML_BEANS_KEPT", "XML 설정 파일에 남겨 둔 Bean",
+     "XML 설정 파일에 그대로 남겨 두고 애플리케이션 클래스에서 불러오는 Bean이니, 예전처럼 동작하는지 확인해 주세요."),
+    ("CORE_BEAN_KEPT", "XML에 남긴 프레임워크 기본 Bean",
+     "프레임워크가 직접 등록하는 Bean이지만 XML 정의를 남겼습니다. 남긴 이유는 항목마다 적었습니다. 이 Bean에는 "
+     "`application.properties`의 프레임워크 설정이 적용되지 않으니, 남긴 정의가 아직 필요한지 확인해 주세요."),
+    ("PLACEHOLDER_KEPT", "남겨 둔 설정값 치환 Bean",
+     "프레임워크 설정 파일 하나만 읽는 기본 모양이 아니어서 남겨 둔 `${…}` 값 치환 Bean이니, 항목마다 적은 이유를 보고 "
+     "읽는 파일이 실행 환경에 있는지 확인해 주세요."),
+    ("DISPATCHER_CARRIED", "옮겨서 불러오는 dispatcher 설정",
+     "Spring Boot 설정으로 바꿀 수 없는 Bean(인터셉터, 다른 컨트롤러 등)이 있어 dispatcher 설정 파일을 "
+     "`src/main/resources`로 옮겨 불러옵니다. 이 dispatcher는 예전에는 자기 컨텍스트를 따로 썼지만 이제 애플리케이션과 한 "
+     "컨텍스트를 쓰므로, 항목에 적은 내용 말고도 동작이 달라질 수 있습니다. 애플리케이션을 시작해 이 dispatcher가 받던 "
+     "주소를 하나씩 열어 확인해 주세요."),
+    ("DISPATCHER_NOT_CARRIED", "불러오지 않은 dispatcher 설정",
+     "이 dispatcher 설정 파일은 불러오지 않았으니, 항목마다 적은 이유를 보고 필요하면 겹치는 Bean을 정리한 뒤 "
+     "애플리케이션 클래스에서 불러오도록 해 주세요."),
+    ("WEB_INIT_PARAM", "옮기지 않은 서블릿 초기 설정값",
+     "`web.xml`의 초기 설정값(init-param) 가운데 그대로 옮기지 않은 것입니다. 항목에 적은 대로 값을 넣어 주세요. 비밀 "
+     "값은 넣지 않으면 애플리케이션이 시작하지 않습니다."),
+    ("WEB_FOLLOWUP", "`web.xml`에서 옮기지 않은 선언",
+     "`web.xml`에 선언되어 있었지만 Spring Boot 설정이나 등록으로 옮기지 않은 것이니, 이 기능이 아직 필요한지 확인하고 "
+     "필요하면 Spring Boot 설정이나 컨테이너 설정으로 직접 옮겨 주세요."),
+    (WEB_CHECK, "`web.xml`과 dispatcher에서 확인할 설정",
+     "업그레이드하면서 달라졌거나 그대로 둔 설정이니, 항목마다 적은 이유를 보고 예전처럼 동작하는지 확인해 주세요."),
+    ("RUNTIME_DEPENDENCY", "추가하지 못한 실행용 라이브러리",
+     "실행할 때 필요한 라이브러리인데 저장소에서 버전을 찾지 못해 추가하지 않았으니, pom.xml에 직접 추가해 주세요."),
+    ("NOT_WEB", "웹 애플리케이션이 아닌 모듈",
+     "`web.xml`이 없는 모듈이라 버전과 XML 설정만 고치고 실행 방식은 그대로 두었으니, 이 모듈을 실행하는 방법(배치, "
+     "직접 만든 `main` 등)이 새 버전에서도 동작하는지 확인해 주세요."),
+    ("MONGO_OPTIONAL", "MongoDB 조회 결과의 형식",
+     "새 버전에서는 프레임워크의 MongoDB 조회 activity가 결과를 `Optional`로 돌려주고 이 차이는 빌드로 드러나지 않으니, "
+     "그 결과를 쓰는 코드를 확인해 주세요."),
+    ("XMLNS", "네임스페이스를 넣지 않은 프레임워크 파일",
+     "서비스 XML과 SQL 파일 가운데 네임스페이스를 넣지 않은 파일이니(회사 설정 `upgrade.xmlns_base`가 비어 있거나 파일에 "
+     "DOCTYPE이나 스키마 선언이 있습니다), 운영 담당자에게 설정을 요청하거나 파일을 직접 고쳐 주세요."),
+    ("UNREADABLE", "읽지 못한 파일",
+     "읽지 못했거나 살펴보지 않아 손대지 않은 파일이니, 항목마다 적은 이유를 보고 업그레이드에 필요한 설정이 들어 있는지 "
+     "직접 확인해 주세요."),
+    ("(other)", "그 밖의 확인 항목", "위 종류에 들지 않는 항목이니, 항목마다 적힌 내용을 보고 확인해 주세요."),
+)
+# 확인 항목의 사유 코드(sbmig/fwupgrade의 *_REASONS)를 사람이 읽는 말로 바꾼다. 영어는 markdown.UPGRADE_REASONS_EN이다
+UPGRADE_REASONS_KO: dict[str, str] = {
+    MORE_KEY: "외 {n}개",
+    "name:component-scan": "컴포넌트 스캔",
+    "name:address-named-beans": "이름이 주소인 Bean",
+    UNREADABLE_PART: "내용은 파일에서 확인해 주세요",
+    SECRET_TEMPLATE: "비밀 값이라 소스에 쓰지 않았습니다. {key}에 값이 없으면 애플리케이션이 시작하지 않으니 실행 환경에서 "
+                     "넣어 주세요({bean}의 {param})",
+    # web.xml과 dispatcher
+    "dispatcher-file-missing": "dispatcher 설정 파일이 없음",
+    "second-dispatcher": "같은 모양의 두 번째 dispatcher(설정 파일을 그대로 옮겨 불러옴)",
+    "id-clash": "이미 불러오는 파일과 같은 id의 Bean",
+    "dispatcher-init-param": "dispatcher의 초기 설정값(init-param)",
+    "dispatcher-config-class": "dispatcher의 설정 클래스(contextClass)",
+    "dispatcher-multipart": "dispatcher의 파일 업로드 설정(multipart-config)",
+    "dispatcher-prefix": "경로 접두어가 붙은 dispatcher 주소(spring.mvc.servlet.path로 옮길 값)",
+    "dispatcher-extension": "프레임워크가 직접 처리하지 않는 확장자의 dispatcher입니다. 설정 파일을 옮겨 그대로 불러오니 그 "
+                            "확장자로 오는 요청이 예전처럼 처리되는지 확인해 주세요",
+    "dispatcher-path": "다른 경로에 매핑된 dispatcher 주소",
+    "no-key": "대응하는 Spring Boot 설정이 없음",
+    "unsafe-value": "설정 파일에 그대로 쓸 수 없는 값",
+    "secret-from-property": "비밀 값이라 옮기지 않은 설정",
+    "extra-url-pattern": "두 번째 이후의 주소 패턴(첫 패턴만 옮김)",
+    "context-location-refused": "읽을 수 없는 contextConfigLocation 위치",
+    "context-location-unused": "ContextLoaderListener가 없어 쓰이지 않는 contextConfigLocation",
+    "not-registered": "등록하지 않은 선언",
+    "boot-setting-needed": "Spring Boot 설정이 필요한 선언",
+    "jsp-file-servlet": "JSP 파일을 가리키는 서블릿",
+    "invalid-class": "Java 클래스 이름으로 쓸 수 없는 값",
+    "filter-on-replaced-servlet": "등록하지 않았거나, 걸려 있던 서블릿을 Spring Boot가 대신해서 대상을 잃은 필터",
+    "error-page-status": "만들지 못한 오류 페이지(상태 코드)",
+    "error-page-exception": "만들지 못한 오류 페이지(예외 클래스)",
+    "error-page-location": "만들지 못한 오류 페이지(위치)",
+    "session-no-expiry": "만료 없는 세션 시간(옮기지 않음)",
+    "session-config": "옮기지 않은 세션 설정",
+    "welcome-file": "시작 페이지 목록(Spring Boot는 정적 index.html만 보여 줌)",
+    "mime-mapping": "MIME 매핑",
+    "security-constraint": "보안 제약(security-constraint)",
+    "login-config": "로그인 설정(login-config)",
+    "security-role": "보안 역할(security-role)",
+    "deny-uncovered-http-methods": "지정하지 않은 HTTP 메서드를 거부하는 설정",
+    "distributable": "세션 복제 설정(distributable)",
+    "resource-ref": "JNDI 자원 참조(resource-ref)",
+    "resource-env-ref": "JNDI 환경 자원 참조(resource-env-ref)",
+    "env-entry": "JNDI 환경 값(env-entry)",
+    "ejb-ref": "EJB 참조(ejb-ref)",
+    "ejb-local-ref": "EJB 로컬 참조(ejb-local-ref)",
+    "service-ref": "웹 서비스 참조(service-ref)",
+    "message-destination-ref": "메시지 대상 참조(message-destination-ref)",
+    "message-destination": "메시지 대상(message-destination)",
+    "persistence-context-ref": "JPA 컨텍스트 참조(persistence-context-ref)",
+    "persistence-unit-ref": "JPA 단위 참조(persistence-unit-ref)",
+    "data-source": "web.xml의 DataSource 선언(data-source)",
+    "jms-connection-factory": "JMS 연결 팩토리(jms-connection-factory)",
+    "jms-destination": "JMS 대상(jms-destination)",
+    "mail-session": "메일 세션(mail-session)",
+    "connection-factory": "연결 팩토리(connection-factory)",
+    "administered-object": "관리 객체(administered-object)",
+    "post-construct": "초기화 메서드 선언(post-construct)",
+    "pre-destroy": "종료 메서드 선언(pre-destroy)",
+    "jsp-config": "JSP 설정(jsp-config)",
+    "taglib": "태그 라이브러리 선언(taglib)",
+    "locale-encoding-mapping-list": "로케일별 문자 인코딩(locale-encoding-mapping-list)",
+    "request-character-encoding": "요청 문자 인코딩",
+    "response-character-encoding": "응답 문자 인코딩",
+    "absolute-ordering": "web fragment 순서(absolute-ordering)",
+    "module-name": "모듈 이름(module-name)",
+    "unknown-element": "알 수 없는 web.xml 요소",
+    "parse-warning": "web.xml에서 이해하지 못한 부분",
+    "not-scanned": "나머지 요소를 확인하지 못한 web.xml",
+    "too-large": "너무 큰 파일",
+    "unparsed": "읽지 못한 파일",
+    # dispatcher 파일
+    "several-mappings": "주소 매핑 Bean이 여럿이라 Spring Boot 설정으로 바꾸지 않은 매핑",
+    "mapping-property": "Spring Boot 설정으로 옮길 수 없는 속성이 있는 주소 매핑 Bean",
+    "controller-property": "Spring Boot 설정으로 옮길 수 없는 속성이 있는 컨트롤러 Bean",
+    "pattern-value": "Spring Boot 설정에 쓸 수 없는 주소 패턴이 있는 매핑",
+    "no-view-resolver": "뷰 설정(ViewResolver)이 없는 dispatcher",
+    "several-view-resolvers": "뷰 설정(ViewResolver)이 여럿이라 Spring Boot 설정으로 바꾸지 않은 뷰 설정",
+    "view-property": "Spring Boot 설정으로 옮길 수 없는 속성이 있는 뷰 설정",
+    "view-class": "Spring Boot 설정으로 옮길 수 없는 종류의 뷰 설정",
+    "view-value": "Spring Boot 설정에 쓸 수 없는 뷰 경로가 있는 뷰 설정",
+    "no-json-view": "JSON 뷰 Bean이 없는 dispatcher",
+    "referenced-elsewhere": "다른 Bean이 참조해서 Spring Boot 설정으로 바꾸지 않은 Bean",
+    "order-set": "순서(order)를 정해 준 주소 매핑 Bean",
+    "interceptors-scoped": "dispatcher가 받던 주소에만 걸리도록 묶은 인터셉터",
+    "application-wide": "이제 모든 주소에 적용되는 Bean이나 설정입니다. 동작을 확인해 주세요",
+    "context-not-complete": "컨텍스트 파일을 모두 볼 수 없어서 그대로 둠",
+    "mvc-removed": "Spring Boot가 같은 일을 하므로 지운 mvc: 설정",
+    "order-not-set": "주소 패턴이 이 dispatcher가 받던 주소 밖까지 걸려 있어 순서(order)를 정하지 않았습니다. 이대로는 이 "
+                     "매핑의 주소가 응답하지 않으니, 패턴을 dispatcher의 주소로 좁히고 order를 정해 주세요",
+    "view-resolver-conflict": "옮긴 JSP 뷰 설정이 Spring Boot의 뷰 설정과 겹칩니다. Spring Boot 쪽에 적은 접두어와 접미어는 "
+                              "적용되지 않고 이 설정으로 화면을 찾으니, 화면이 예전처럼 열리는지 확인해 주세요",
+    "placeholder-configurer": "옮긴 `${…}` 값 치환 설정이 이제 애플리케이션 전체의 Bean에 적용됩니다. 다른 설정 파일의 키를 "
+                              "찾지 못하면 시작하지 않으니, 애플리케이션을 시작해 확인해 주세요",
+    "same-class-in-root": "루트 컨텍스트에도 같은 클래스의 Bean이 있어 타입으로 주입받던 곳이 Bean을 둘 찾게 됩니다. 시작이 "
+                          "멈추면 주입받는 쪽에 Bean 이름을 정해 주세요",
+    "addresses-may-open": "예전 dispatcher는 선언한 매핑만 받았지만 Spring Boot는 어노테이션 컨트롤러와 주소 이름의 Bean도 "
+                          "받습니다. 예전에 열리지 않던 주소가 열리지 않는지 확인해 주세요",
+    "root-proxying-applies": "루트 컨텍스트의 프록시 설정(AOP, 트랜잭션)이 이제 옮긴 Bean에도 적용됩니다. 그 Bean의 동작을 "
+                             "확인해 주세요",
+    "servlet-config-aware": "ServletConfigAware를 구현한 Bean이라 예전 서블릿의 설정을 더는 받지 않습니다. 그 설정에 기대던 "
+                            "코드를 확인해 주세요",
+    "placeholder-location": "`${…}` 형태가 든 컨텍스트 위치라 쓰인 그대로 불러옵니다. 실행 환경에서 그 값을 정해 주세요",
+    "mvc-namespace": "남겨 둔 mvc: 설정(Spring Boot의 MVC 설정과 함께 동작)",
+    # 읽지 못한 XML
+    "empty": "빈 파일",
+    "encoding": "알 수 없는 글자 인코딩",
+    "not-well-formed": "XML 형식 오류",
+    "structure": "이해하지 못한 XML 구조",
+    "not-beans-root": "Spring 설정 파일이 아님",
+    "not-regular-file": "일반 파일이 아님",
+    "cannot-read": "읽을 수 없는 파일",
+    # 남긴 기본 Bean과 설정값 치환 Bean
+    "attribute": "기본 모양에 없는 XML 속성이 있음",
+    "constructor-arg": "생성자 인수가 있음",
+    "child-element": "기본 모양에 없는 하위 요소가 있음",
+    "property": "다른 설정 값(property)이 있음",
+    "property-twice": "같은 설정 값(property)이 두 번 있음",
+    "other-class": "다른 클래스",
+    "other-id": "다른 id",
+    "inside-profile": "profile 안의 선언",
+    "parent-of-bean": "다른 Bean의 부모로 쓰이는 Bean",
+    "datasource-not-moved": "DB 연결이 XML에 남아 함께 남긴 Bean",
+    "lenient": "없는 값을 무시하는 설정",
+    "other-location": "프레임워크 설정 파일이 아닌 파일을 읽음",
+    "several-locations": "여러 파일을 읽음",
+    "other-property": "다른 설정 값(property)이 있음",
+    "legacy-class": "예전 방식 클래스(PropertySourcesPlaceholderConfigurer로 바꿈)",
+    # 데이터소스
+    "unreadable-file": "읽을 수 없는 파일",
+    "placeholder-configurer-kept": "남겨 둔 설정값 치환 Bean이 있음",
+    "bean-attributes": "옮길 수 없는 Bean 속성",
+    "constructor-arguments": "생성자 인수가 있음",
+    "child-elements": "옮길 수 없는 하위 요소",
+    "no-id": "Bean id가 없음",
+    "name-taken": "같은 이름을 다른 Bean이 씀",
+    "password-form": "비밀번호를 값이나 `${…}` 형태가 아닌 방식으로 지정",
+    "password-literal": "비밀번호가 값으로 적혀 있음",
+    "no-url": "DB 주소가 없음",
+    "url-credentials": "DB 주소에 계정 정보가 포함될 수 있음",
+    "value-form": "값의 형태를 옮길 수 없음",
+    "jndi-lookup": "JNDI 조회",
+    "not-dbcp": "dbcp가 아닌 연결 풀",
+    "not-only-datasource": "DB 연결 Bean이 둘 이상",
+    "referenced-otherwise": "다른 곳에서 이름으로 참조하는 Bean",
+    "not-carried": "옮기지 않은 옵션",
+    "pool-size-default": "최대 연결 수를 기본값으로 둠",
+    "pool-unlimited": "최대 연결 수 제한이 없음",
+    "min-idle-default": "최소 유휴 연결 수를 기본값으로 둠",
+    # pom과 모듈
+    "missing": "파일이 없음",
+    "symbolic-link": "심볼릭 링크",
+    "not-regular": "일반 파일이 아님",
+    "not-parsed": "해석하지 못한 파일",
+    "outside-project": "프로젝트 밖에 있음",
+    "placeholder": "속성으로 이름을 정한 모듈(따라가지 않음)",
+    "placeholder-default": "기본값이 붙은 `${…}` 형태(옮기지 않음)",
+    # 네임스페이스
+    "doctype": "DOCTYPE 선언이 있는 파일",
+    "no-namespace-schema": "네임스페이스 없는 스키마를 쓰는 파일",
+    # 파이프라인
+    "not-resolved": "모듈 안에서 찾지 못한 위치",
+    "outside-module": "모듈 밖의 classpath 위치",
+    "two-values": "두 곳에서 다른 값을 준 설정(처음 값을 씀)",
+    "already-set": "프로젝트가 이미 다른 값으로 정한 설정",
+    "kept-as-context": "컨텍스트 파일로 남긴 dispatcher 설정 파일",
+    "yaml-overridden": "같은 폴더의 application.yml(같은 설정은 생성한 properties가 이김)",
+    "entry-limit": "항목이 너무 많아 보지 않은 나머지 파일",
+    "pattern-as-written": "쓰인 그대로 불러오는 classpath 패턴",
+    "imported-as-written": "읽지 못해 고치지 않고 그대로 불러오는 컨텍스트 파일",
+    "boot-app-present": "이미 Spring Boot 애플리케이션 클래스가 있는 모듈(web.xml은 그대로 둠)",
+}
+# 영어 낱말 네 개 이상이 이어지면 이름이 아니라 문장으로 본다
+_ENGLISH_RUN = re.compile(r"[A-Za-z][A-Za-z'-]*(?:[\s,;:()]+[A-Za-z][A-Za-z'-]*){3}")
+
+
+def upgraded(r: RunReport) -> bool:
+    """이 실행이 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올렸으면 True를 반환한다."""
+    return md_upgraded(r)
+
+
+def _upgrade_fw(r: RunReport) -> str:
+    name = md_text(r.upgrade.framework, 80) if str(r.upgrade.framework or "").strip() else ""
+    return f"{name} 프레임워크" if name else "사내 프레임워크"
+
+
+def _upgrade_title(r: RunReport) -> str:
+    return f"{_upgrade_fw(r)}를 업그레이드했습니다"
+
+
+# 사유 없이 이름만 담은 항목에 붙일 말(항목 코드별)
+UPGRADE_NAMES_KO = {
+    "XML_BEANS_KEPT": "남긴 Bean", "CORE_BEAN_KEPT": "남긴 Bean", "PLACEHOLDER_KEPT": "남긴 Bean",
+    "DATASOURCE_KEPT": "DB 연결 Bean", "DATASOURCE_OPTIONS": "DB 연결 Bean", "DISPATCHER_CARRIED": "옮긴 Bean",
+    "DISPATCHER_NOT_CARRIED": "겹치는 Bean", "WEB_INIT_PARAM": "이름", "WEB_FOLLOWUP": "이름", "REMOVED_MODULE": "모듈",
+    "PARENT_KEPT": "부모 pom", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
+    "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용",
+}
+XMLNS_KINDS_KO = {"service": "서비스 XML 파일", "query": "SQL 파일"}
+
+
+def _upgrade_item_ko(it: dict, code: str) -> str:
+    """확인 항목 한 줄을 만든다. 사유 코드는 한국어로 바꾸고 이름은 코드 구간으로 둔다.
+    예전 보고서의 영어 문장은 인수인계 줄과 같은 번역을 쓴다."""
+    what = " ".join(str(it.get("what", "") or "").split())
+    if _ENGLISH_RUN.search(what) and not any(c for c, _ in upgrade_item_parts(what, UPGRADE_REASONS_KO, code)
+                                               if c != UNREADABLE_PART):
+        ko = tr_line(LANG, what)
+        if ko != what:
+            f = str(it.get("file", "") or "").strip()
+            head = f"{md_span(f, 200)}: " if f else ""
+            tag = f"{md_span(it.get('code', ''), 40)} " if code == "(other)" else ""
+            return f"- {tag}{head}{md_text(ko, 800)}"
+    return "- " + item_line(it, UPGRADE_REASONS_KO, UPGRADE_NAMES_KO, XMLNS_KINDS_KO, text=lambda t, _n=0: t,
+                            with_code=code == "(other)")
+
+
+def _upgrade_paragraph(u: Any, fw: str) -> str:
+    """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``)."""
+    kept = version_kept(u)
+    counts = dict(u.counts or {})
+    if upgrade_kind(u) == "application":
+        raised = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고" if kept else
+                  f"{fw}를 Spring Boot를 지원하는 버전으로 올린 뒤")
+        what = "`web.xml`과 dispatcher 설정은" if int(counts.get("dispatcher_files") or 0) else "`web.xml`은"
+        text = (f"프레임워크를 다른 것으로 바꾸지 않고, 자동 변환(OpenRewrite) 다음 단계에서 {raised} 프로젝트 구조는 그대로 "
+                f"둔 채 Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot 설정(`application.properties`, 새로 만든 "
+                "애플리케이션 클래스)으로 옮겼습니다.")
+        if u.kept_xml:
+            text += " 애플리케이션 컨텍스트 XML은 그대로 두고 애플리케이션 클래스에서 불러옵니다."
+    else:
+        fixes = int(counts.get("xml_fixes") or 0) + int(counts.get("logback_fixes") or 0)
+        what = "pom과 XML 설정을 맞췄습니다" if fixes else "pom을 맞췄습니다"
+        raised = (f"{fw}는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고 {what}" if kept else
+                  f"{fw}를 Spring Boot를 지원하는 버전으로 올리고 {what}")
+        text = (f"프레임워크를 다른 것으로 바꾸지 않고, 자동 변환(OpenRewrite) 다음 단계에서 {raised}. 프로젝트 구조는 "
+                "바꾸지 않았습니다.")
+    return text + " 사내 부모 pom과 필수 아티팩트는 적용하지 않았습니다."
+
+
+def _upgrade_after(r: RunReport) -> str:
+    """업그레이드 뒤에 실행한 단계를 한 문장으로 만든다. 빌드를 했으면 결과는 머리 표에 맡긴다."""
+    if r.final_build is not None and r.final_build.ok:
+        return "업그레이드한 프로젝트는 이어서 빌드했습니다."
+    if r.final_build is not None:
+        return "업그레이드한 프로젝트는 이어서 빌드했습니다. 그 결과는 맨 위 표의 결과 칸을 봐 주세요."
+    if _aborted(r):
+        return "업그레이드한 뒤 빌드 전에 실행이 끝났습니다. 멈춘 이유는 「확인해 주세요」에 있습니다."
+    return "업그레이드한 뒤 빌드 전에 실행이 끝났습니다."
+
+
+def upgrade_check_lines(r: RunReport) -> list[str]:
+    """업그레이드 절의 「직접 확인해 주세요」를 만든다. 확인 항목이 없으면 빈 목록을 반환한다.
+    항목은 코드별로 묶고, 묶음마다 뜻과 할 일을 한 문장으로 쓴 뒤 항목을 최대 20개까지 보여 준다."""
+    u = r.upgrade
+    groups = upgrade_groups(u)
+    if not groups:
+        return []
+    listed = sum(len(v) for v in groups.values())
+    total = max(int(u.items_total or 0), listed)
+    lead = (f"업그레이드하면서 사람이 확인해야 할 곳이 {total}건 있습니다. 종류별로 묶었고, 항목마다 파일과 이름을 "
+            f"적었습니다. 전체 목록은 실행 폴더의 {_code(UPGRADE_ITEMS_FILE)}에 있습니다(운영 담당자에게 요청해 주세요).")
+    if total > listed:
+        lead += f" 보고서에는 앞의 {listed}건만 담았습니다."
+    L = [f"### {CONVERT_CHECK_TITLE}", "", lead, ""]
+    for code, title, sentence in UPGRADE_GROUPS_KO:
+        items = groups.get(code)
+        if not items:
+            continue
+        L += [f"**{title} ({len(items)}건)**", "", sentence, ""]
+        L += [_upgrade_item_ko(it, code) for it in items[:UPGRADE_GROUP_MAX]]
+        if len(items) > UPGRADE_GROUP_MAX:
+            L.append(_more(len(items) - UPGRADE_GROUP_MAX))
+        L.append("")
+    return L
+
+
+def framework_upgrade_lines(r: RunReport) -> list[str]:
+    """사내 프레임워크를 업그레이드한 실행의 절을 만든다. 업그레이드하지 않은 실행이면 빈 목록을 반환한다.
+    머리 표 바로 아래, 사내 프레임워크 절 앞에 둔다. 버전, 모듈, 개수 표, 불러오는 XML, 확인 항목을 담는다.
+
+    Data: `RunReport.upgrade` (`sbmig.core.models.UpgradeInfo`). The English twin is
+    `markdown.framework_upgrade_lines`. `upgraded=False` gives no section (the run continued as a reduced one and
+    the framework block says so). Contract: docs/FW-UPGRADE.md sections 10, 11."""
+    if not upgraded(r):
+        return []
+    u = r.upgrade
+    fw = _upgrade_fw(r)
+    L = [f"## {_upgrade_title(r)}", ""]
+    L += [_upgrade_paragraph(u, fw), ""]
+    facts = []
+    if u.to_version and version_kept(u):
+        facts.append(f"- 프레임워크 버전: {md_span(u.to_version, 60)}(바뀌지 않았습니다)")
+    elif u.to_version and version_unknown(u):
+        facts.append(f"- 프레임워크 버전: {md_span(u.to_version, 60)}(올리기 전 버전은 읽지 못했습니다)")
+    elif u.to_version:
+        facts.append(f"- 프레임워크 버전: {md_span(u.from_version, 60)} → {md_span(u.to_version, 60)}")
+    if u.boot_version:
+        facts.append(f"- Spring Boot 버전: {md_span(u.boot_version, 60)}")
+    if facts:
+        L += facts + [""]
+    mods = [m for m in (u.modules or []) if isinstance(m, dict)]
+    if mods:
+        L += ["| 모듈 | 처리 | 패키징 |", "|---|---|---|"]
+        for m in mods[:UPGRADE_LIST_MAX]:
+            web = str(m.get("web", "")).lower() == "true"
+            how = "Spring Boot 애플리케이션으로 바꿈" if module_made_application(u, m) else "버전과 XML 설정만 고침"
+            pk = str(m.get("packaging", "") or "").strip()
+            # 표 칸 안에서는 코드 구간의 | 도 칸을 나눈다. 그래서 이스케이프한다
+            path = md_span(m.get("path", "") or ".", 200).replace("|", "\\|")
+            pack = md_span(pk, 20).replace("|", "\\|") if pk else "-"
+            L.append(f"| {path} | {how} | {pack} |")
+        if len(mods) > UPGRADE_LIST_MAX:
+            L += ["", f"그 밖에 모듈 {len(mods) - UPGRADE_LIST_MAX}개가 더 있습니다."]
+        L.append("")
+    counts = dict(u.counts or {})
+    # 0인 줄은 빼고 보여 준다. 하지 않은 일을 하나씩 세면 읽기만 어렵다
+    rows = [(label, counts[k]) for k, label in UPGRADE_COUNTS_KO if int(counts.get(k) or 0)]
+    if rows:
+        L += ["| 업그레이드한 것 | 개수 |", "|---|---|"] + [f"| {label} | {int(n)} |" for label, n in rows] + [""]
+    L += [_upgrade_after(r), ""]
+    L += _plain_list("애플리케이션 클래스가 불러오는 XML 설정 파일",
+                     "애플리케이션 클래스가 `@ImportResource`로 불러오는 파일입니다. 이 파일에 남은 Bean은 예전처럼 XML로 "
+                     "정의됩니다.", list(u.kept_xml or []), lambda x: f"- {md_span(x, 300)}", UPGRADE_LIST_MAX)
+    L += _plain_list("옮긴 파일", "리소스 폴더로 옮긴 설정 파일의 새 경로입니다.", list(u.moved or []),
+                     lambda x: f"- {md_span(x, 300)}", UPGRADE_LIST_MAX)
+    L += _plain_list("없앤 파일", "Spring Boot 설정으로 옮겨서 더는 필요 없는 파일입니다.", list(u.removed or []),
+                     lambda x: f"- {md_span(x, 300)}", UPGRADE_LIST_MAX)
+    L += upgrade_check_lines(r)
+    L += _plain_list("업그레이드 중 남은 오류", "업그레이드하면서 처리하지 못한 오류입니다. 원문 그대로 적었습니다.",
+                     [e for e in (u.errors or []) if str(e).strip()], None, UPGRADE_LIST_MAX)
+    return L
+
+
+def upgrade_pointer(r: RunReport) -> Optional[str]:
+    """업그레이드 절에 확인 항목이 있으면 「확인해 주세요」 앞쪽에 둘 안내를 반환한다. 없으면 None을 반환한다."""
+    if not upgraded(r):
+        return None
+    listed = sum(len(v) for v in upgrade_groups(r.upgrade).values())
+    total = max(int(r.upgrade.items_total or 0), listed)
+    if not total:
+        return None
+    return (f"**프레임워크 업그레이드에서 확인할 곳 {total}건** — 위 「{_upgrade_title(r)}」 절의 「{CONVERT_CHECK_TITLE}」를 "
+            "먼저 봐 주세요.")
 
 
 def _before_word(r: RunReport) -> str:
@@ -1070,7 +1527,7 @@ def check_items(r: RunReport) -> list[str]:
     items = failed + [x for x in items if x not in failed]
     # 사내 규정 전환의 확인 항목은 결과 프로젝트 전체에 걸린다. 그래서 자동 변환 실패 바로 뒤, 맨 앞에 둔다
     # 생성한 컨트롤러의 주소 중복은 애플리케이션이 시작하지 않는 문제라 그 바로 뒤에 둔다
-    conv = conversion_pointer(r)
+    conv = conversion_pointer(r) or upgrade_pointer(r)
     dups = [x for x in items if x.startswith("**겹치는 주소**")]
     if conv or dups:
         rest = [x for x in items[len(failed):] if x not in dups]
@@ -1162,6 +1619,8 @@ def auto_lines(r: RunReport) -> list[str]:
     if files:
         out.append(f"- JSP 파일 {files}개에서 javax 이름 {refs}곳을 jakarta로 바꿨습니다. OpenRewrite는 JSP를 읽지 않아 "
                    "sbmig가 따로 바꿨습니다.")
+    if upgraded(r):
+        out.append(f"- 이어서 {_upgrade_fw(r)}를 업그레이드했습니다. 바꾼 내용은 위의 업그레이드 절에 정리했습니다.")
     fixes = [ln for ln in pom_correction_lines(r, LANG) if ln.startswith("- ")]
     if fixes:
         out.append("- sbmig가 변환 단계에서 직접 고친 pom:")
@@ -1256,7 +1715,7 @@ def open_error_lines(r: RunReport) -> list[str]:
         log = f" 마지막 빌드 로그는 {_code(_rel(r.final_build.log_path, r))}입니다."
     if no_fix_loop(r):
         L = [f"## {NO_FIX_TITLE} — {len(rows)}건", "",
-             f"JDK 21과 Jakarta 변환 뒤 최종 빌드에 남아 있는 오류입니다. {_fw_who(r)}라 자동으로 고치지 않았으므로 프로젝트 "
+             f"{_converted_what(r)} 뒤 최종 빌드에 남아 있는 오류입니다. {_fw_who(r)}라 자동으로 고치지 않았으므로 프로젝트 "
              f"담당자와 프레임워크 담당자가 고쳐 주셔야 합니다. 파일별로 정리했습니다. 오류별 상세 기록은 `errors.md`에 "
              f"있습니다.{log}", ""]
     else:
@@ -1339,8 +1798,11 @@ def reference_lines(r: RunReport) -> list[str]:
         if p.spring_version:
             parts.append(f"Spring {p.spring_version}")
         parts.append(f"pom {len(p.poms)}개")
-        info.append(("- 생성한 프로젝트(전환 뒤 분석): " if converted(r) else "- 전환 전: ") + ", ".join(parts))
-    if run_scope(r) is not None:
+        lead = "- 생성한 프로젝트(전환 뒤 분석): " if converted(r) else "- 전환 전: "
+        info.append(lead + ", ".join(parts))
+    if run_scope(r) is not None and upgraded(r):
+        info.append("- 범위: 프레임워크 업그레이드, JDK 21과 jakarta 적용(사내 프레임워크 프로젝트)")
+    elif run_scope(r) is not None:
         info.append("- 범위: JDK 21과 jakarta만 적용(사내 프레임워크 프로젝트)")
     executed = [sid for pr in r.phases or [] for sid in pr.step_ids]
     if executed:
@@ -1404,6 +1866,7 @@ def render_guide_ko(report: RunReport, cfg: Any = None) -> str:
     L += intake_notice_lines(r, LANG)
     L += head_lines(r)
     L += framework_conversion_lines(r)
+    L += framework_upgrade_lines(r)
     L += framework_lines(r, LANG)
     L += purpose_lines(r)
     L += conversion_lines(r)

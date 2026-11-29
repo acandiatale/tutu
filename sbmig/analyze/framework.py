@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
+import re
 from typing import Any, Optional
 
 from sbmig.core.models import FrameworkEvidence, FrameworkUse
@@ -315,12 +316,149 @@ NO_FIX_LOOP_PREFIX = "framework project: build errors are not fixed automaticall
 NO_FIX_LOOP_NOTE = "not tried: framework project — build errors are not fixed automatically (framework.fix_loop: false)"
 
 
-def no_fix_loop_followup(errors: int) -> str:
+# 프레임워크 업그레이드를 적용한 실행의 같은 문장. 수정 루프는 upgrade.fix_loop가 정한다
+UPGRADE_NO_FIX_LOOP_PREFIX = ("upgraded framework project: build errors are not fixed automatically "
+                              "(upgrade.fix_loop: false)")
+UPGRADE_NO_FIX_LOOP_NOTE = ("not tried: upgraded framework project — build errors are not fixed automatically "
+                            "(upgrade.fix_loop: false)")
+
+
+def is_upgraded(use: object) -> bool:
+    """프레임워크 업그레이드 방식으로 정한 실행의 프레임워크 정보면 True를 반환한다. 업그레이드를 적용했는지는 보지 않는다.
+
+    The same test as `Orchestrator._fix_loop_key`: `FrameworkUse.way == "upgrade"`, set when intake planned the
+    upgrade. Whether `transform.framework_upgrade` applied it is `report.upgrade.upgraded` (FIX1.md A)."""
+    return getattr(use, "way", "") == "upgrade"
+
+
+def no_fix_loop_note(upgraded: bool = False, key: str = "framework.fix_loop") -> str:
+    """수정 루프 없이 남긴 오류 항목에 붙일 메모를 반환한다.
+    업그레이드를 적용한 실행이면 업그레이드 문장을 쓴다. 그 밖에는 ``key``를 수정 루프를 정한 설정 이름으로 쓴다.
+
+    `key` is `Orchestrator._fix_loop_key()`: `upgrade.fix_loop` for a run planned as an upgrade whose step did not
+    apply it (skipped or failed), else `framework.fix_loop` (the old text byte for byte)."""
+    if upgraded:
+        return UPGRADE_NO_FIX_LOOP_NOTE
+    return NO_FIX_LOOP_NOTE.replace("(framework.fix_loop: false)", f"({key}: false)")
+
+
+def reduced_parent_reason(coords: str, settings: str, upgraded: bool = False) -> str:
+    """범위를 줄인 실행에서 부모 pom을 받지 못해 멈출 때의 사유 문장을 영어로 만든다.
+    업그레이드를 적용한 뒤면 업그레이드가 남긴 부모 pom이라고 쓴다. 적용하기 전이면 프로젝트 자신의 부모 pom이다.
+
+    Shared by `Orchestrator._reduced_parent_abort` and `BuildFixLoop._framework_parent_abort`; the plain form is
+    the sentence both wrote before, byte for byte (`sbmig.report.i18n` translates both forms)."""
+    if upgraded:
+        return (f"Maven cannot resolve the parent pom {coords}; an upgraded framework project keeps the parent pom the "
+                f"upgrade left (the Spring Boot parent it set, or the project's own parent it kept), so the repository "
+                f"must serve it (settings: {settings}). Make the repository serve it and rerun")
+    return (f"Maven cannot resolve the parent pom {coords}; a framework project keeps its own parent pom, so the "
+            f"repository must serve it (settings: {settings}). Make the repository serve it and rerun")
+
+
+def no_fix_loop_followup(errors: int, upgraded: bool = False, key: str = "framework.fix_loop") -> str:
     """수정 루프 없이 빌드가 실패한 프레임워크 프로젝트의 인수인계 첫 줄을 영어로 만든다.
-    ``errors``는 빌드가 남긴 오류 수다. 0이면 오류를 읽지 못한 실패로 보고, 빌드 로그를 보라고 안내한다."""
+    ``errors``는 빌드가 남긴 오류 수다. 0이면 오류를 읽지 못한 실패로 보고, 빌드 로그를 보라고 안내한다.
+    ``upgraded``면 프레임워크 업그레이드를 적용한 뒤의 실행이라고 쓰고 ``upgrade.fix_loop``를 이름으로 든다.
+    그 밖에는 ``key``를 수정 루프를 정한 설정 이름으로 쓴다."""
+    if upgraded:
+        if errors > 0:
+            return (f"{UPGRADE_NO_FIX_LOOP_PREFIX} — {errors} error(s) remain after the JDK 21 + jakarta conversion "
+                    "and the framework upgrade; see the error list")
+        return (f"{UPGRADE_NO_FIX_LOOP_PREFIX} — the build failed after the JDK 21 + jakarta conversion and the "
+                "framework upgrade; see the build log")
+    prefix = NO_FIX_LOOP_PREFIX.replace("(framework.fix_loop: false)", f"({key}: false)")
     if errors > 0:
-        return f"{NO_FIX_LOOP_PREFIX} — {errors} error(s) remain after the JDK 21 + jakarta conversion; see the error list"
-    return f"{NO_FIX_LOOP_PREFIX} — the build failed after the JDK 21 + jakarta conversion; see the build log"
+        return f"{prefix} — {errors} error(s) remain after the JDK 21 + jakarta conversion; see the error list"
+    return f"{prefix} — the build failed after the JDK 21 + jakarta conversion; see the build log"
+
+
+# 업그레이드 방식 실행의 프레임워크 인수인계 줄. 분석 때 쓰는 예정 문장과, 결과를 안 뒤 바꿔 넣을 지난 문장이다
+UPGRADE_PLANNED_BODY = ("프레임워크 업그레이드 방식으로 진행하는 실행입니다. JDK 21과 Jakarta 레시피를 적용한 다음 프레임워크를 "
+                        "Spring Boot를 지원하는 버전으로 올리고 프로젝트를 Spring Boot 애플리케이션으로 바꾸는 단계를 둡니다. "
+                        "구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 않습니다.")
+UPGRADE_APPLIED_BODY = ("JDK 21과 Jakarta 레시피를 적용한 다음 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 프로젝트를 "
+                        "Spring Boot 애플리케이션으로 바꿨습니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 않았습니다.")
+# 이유 줄(건너뛴 줄이나 멈춘 줄)은 같은 인수인계 목록의 뒤쪽에 있다. 그래서 "아래 항목"이라고 쓴다
+UPGRADE_NOT_APPLIED_BODY = ("프레임워크 업그레이드 방식으로 신청한 실행이지만 프레임워크는 올리지 않았습니다. 올리지 않은 이유는 아래 "
+                            "항목에 있습니다. 프레임워크 버전과 부모 pom은 업로드한 그대로입니다. 구조 정리, 사내 부모 pom 적용, "
+                            "구조 검토는 하지 않았습니다.")
+UPGRADE_NOT_RAISED_BODY = ("프레임워크 업그레이드 방식으로 신청한 실행이지만 이번 실행에서는 프레임워크를 올리지 않았습니다. "
+                           "프레임워크 버전과 부모 pom은 업로드한 그대로입니다. 구조 정리, 사내 부모 pom 적용, 구조 검토는 하지 "
+                           "않았습니다.")
+# 수정 루프 문장. (켜짐, 꺼짐) 순서다
+UPGRADE_LOOP_PLANNED = ("빌드 오류가 남으면 자동으로 고칩니다.", "빌드 오류 자동 수정은 하지 않습니다(upgrade.fix_loop: false).")
+UPGRADE_LOOP_PAST = ("빌드 오류는 자동으로 고치도록 했습니다.", "빌드 오류는 자동으로 고치지 않았습니다.")
+_UPGRADE_HEAD_RE = re.compile(r"^.{1,200}? 프레임워크 프로젝트입니다\(.*\)\.$")
+
+
+def _upgrade_head(use: FrameworkUse) -> str:
+    who = f"{use.name} 프레임워크 프로젝트" if use.name else "사내 프레임워크 프로젝트"
+    return f"{who}입니다({_ko_desc(list(use.evidence))})."
+
+
+def _upgrade_loop(use: FrameworkUse, forms: tuple[str, str]) -> str:
+    return forms[0] if use.fix_loop else forms[1]
+
+
+def is_planned_upgrade_line(line: str) -> bool:
+    """분석 때 쓴 업그레이드 방식 실행의 프레임워크 인수인계 줄(``framework_followup``)이면 True를 반환한다.
+
+    Exact: `<head>. <UPGRADE_PLANNED_BODY> <one of UPGRADE_LOOP_PLANNED>`, the head being the line's own
+    `<name> 프레임워크 프로젝트입니다(<evidence>).` (FIX2.md rule 6: the report replaces it once the outcome is known)."""
+    text = str(line or "")
+    for tail in UPGRADE_LOOP_PLANNED:
+        end = f" {UPGRADE_PLANNED_BODY} {tail}"
+        if text.endswith(end) and _UPGRADE_HEAD_RE.match(text[:-len(end)]):
+            return True
+    return False
+
+
+def upgrade_outcome_line(use: FrameworkUse, applied: bool, *, built: bool = True, reason: bool = True) -> str:
+    """업그레이드 방식 실행의 프레임워크 인수인계 줄을 결과를 안 뒤의 지난 문장으로 만든다. 근거가 없으면 빈 문자열이다.
+    ``applied``면 올렸다고 쓰고, 아니면 올리지 않았다고 쓴다.
+    ``reason``이 False면 이유를 가리키지 않는다. ``built``가 False면 수정 루프 문장을 쓰지 않는다.
+
+    Same head as `framework_followup`. `applied` = `report.upgrade.upgraded`; `built` = a final build ran;
+    `reason` = another hand-over line gives why the upgrade did not happen (skip / abort). FIX3.md rules 7 and 8:
+    no clause speaks of a stage the run did not reach and no pointer to an unwritten reason. The defaults give
+    the text of callers that pass nothing."""
+    if not use.evidence:
+        return ""
+    if applied:
+        body = UPGRADE_APPLIED_BODY
+    elif reason:
+        body = UPGRADE_NOT_APPLIED_BODY
+    else:
+        body = UPGRADE_NOT_RAISED_BODY
+    tail = f" {_upgrade_loop(use, UPGRADE_LOOP_PAST)}" if built else ""
+    return f"{_upgrade_head(use)} {body}{tail}"
+
+
+def settle_upgrade_line(lines: list[str], use: FrameworkUse, applied: bool, *, built: bool = True,
+                        reason: bool = True) -> list[str]:
+    """인수인계 줄 목록에서 분석 때 쓴 업그레이드 예정 줄을 결과에 맞는 지난 문장으로 바꾼 새 목록을 반환한다.
+    그런 줄이 없거나 업그레이드 방식 실행이 아니면 같은 내용의 목록을 반환한다. 이미 바꾼 목록에는 아무것도 바꾸지 않는다.
+
+    Idempotent: a settled line is not a planned line (`is_planned_upgrade_line`)."""
+    if not is_upgraded(use):
+        return list(lines)
+    new = upgrade_outcome_line(use, applied, built=built, reason=reason)
+    return [new if new and is_planned_upgrade_line(x) else x for x in lines]
+
+
+def fix_loop_key(use: object) -> str:
+    """이 실행의 빌드 오류 수정 루프를 정한 설정 이름을 반환한다. 보고서와 화면은 이 함수로만 정한다.
+    업그레이드를 정했거나 적용한 실행은 ``upgrade.fix_loop``, 그 밖은 ``framework.fix_loop``다.
+    단계에서 건너뛴 실행은 프로필이 reduced로 돌아가 ``framework.fix_loop``다.
+
+    Read from the profile, which says the way of the run at the moment of asking: `Orchestrator._mark_upgraded`
+    marks it (`way="upgrade"`, `fix_loop=upgrade.fix_loop`) while the upgrade is planned and it stays marked once
+    applied. A skip at the step (nothing to change, the recipes did not run) resets it in
+    `Orchestrator._upgrade_back_to_reduced` (`way=""`, `fix_loop=framework.fix_loop`), so such a run reads
+    `framework.fix_loop`. A run stopped at the step is aborted and never reaches the loop. A run whose intake
+    found nothing to upgrade is never marked. `Orchestrator._fix_loop_key` calls this."""
+    return "upgrade.fix_loop" if is_upgraded(use) else "framework.fix_loop"
 
 
 def framework_followup(use: FrameworkUse) -> str:
@@ -328,6 +466,9 @@ def framework_followup(use: FrameworkUse) -> str:
     근거가 여럿이면 첫 근거만 쓰고 ``외 N곳``을 붙인다. 값 뒤에는 받침과 관계없는 조사만 붙인다."""
     if not use.evidence:
         return ""
+    if use.reduced and is_upgraded(use):
+        # 업그레이드는 분석 뒤의 변환 단계에서 적용한다. 이 줄은 분석 때 쓰므로 정한 방식만 쓰고 결과는 쓰지 않는다
+        return f"{_upgrade_head(use)} {UPGRADE_PLANNED_BODY} {_upgrade_loop(use, UPGRADE_LOOP_PLANNED)}"
     if use.reduced:
         who = f"{use.name} 프레임워크 프로젝트" if use.name else "사내 프레임워크 프로젝트"
         return (f"{who}입니다({_ko_desc(list(use.evidence))}). JDK 21과 Jakarta만 적용했고 구조 정리와 구조 검토는 "

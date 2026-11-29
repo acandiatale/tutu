@@ -26,6 +26,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
+| framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames) |
 
 ## Base contracts (in force; written before v2)
@@ -4238,7 +4239,7 @@ limits". Tests: `tests/web/test_admin.py`, `tests/web/test_admin_page.py`.
 
 **KB.** (K1) Full-migration and reduced-scope (`jdk-jakarta`) scripts of one case are told apart. `CaseScript.scope` =
 the scope of the run that wrote the version, `ScriptRun.scope` = the scope of each credited run (`full` /
-`jdk-jakarta`; `""` = written before scopes were recorded = `full`; an older-image pod's writes are such legacy records,
+`jdk-jakarta`, and `fw-upgrade` for a run whose framework upgrade was applied, "v2.1z-cn"; `""` = written before scopes were recorded = `full`; an older-image pod's writes are such legacy records,
 nothing is migrated). Reuse (`CaseStore.best(case_id, scope)`, `sbmig.triage.scripts.stored_next` / `plan_script_step`,
 the scope read from the fix loop's `CaseScripts.run_scope`) ranks **(same scope, proven, version)**: every version of
 the asking run's scope comes first; a version of the other scope is still tried when none of the run's own is left
@@ -8832,3 +8833,169 @@ boot module's WAR built; `tests/fwconvert/test_pipeline_maven.py`; `tests/loop/t
 real converter through the orchestrator, no Maven). **Not verified:** a real framework project, the company
 cluster and Job mode with this value, Windows.
 
+## v2.1z-cn — a framework project is upgraded in place: the framework on its Spring Boot line, the project a Spring Boot application
+
+**Decided by the user.** The way `reduced` could rarely build: the framework's first jakarta version is newer than
+what projects use, so sources moved to `jakarta` no longer compile against a kept framework. The third way,
+`upgrade`, keeps the framework and raises it to its Spring Boot line (the user: go to that line, JDK 21 is the
+target; the company parents are not applied here; a JSP project stays a war; beans a project wrote into XML stay
+there and are imported, and the report tells the owners to check them; only the datasource options the vendor's
+guide maps move, the rest is a check item). On the page it takes the place of `reduced`. The rules — what is
+recognised, what each file becomes, the hand-over items, the limits — are `docs/FW-UPGRADE.md`; this section is
+the wiring.
+
+**The run value.** `FRAMEWORK_MODES` has a third value, `upgrade` (`FRAMEWORK_MODE_UPGRADE`); every carrier of
+`framework_mode` listed in v2.1z-cm takes it unchanged (HTTP parameter, `Run`, `RequestRecord`, Job env
+`SBMIG_FRAMEWORK_MODE`, Worker command, CLI, `api.migrate`, `Orchestrator.run`, `stream_graph`). Not chosen = the
+server default `framework.mode`; a default that is unavailable (`upgrade` or `convert`) runs as `reduced` with a
+`fallback` sentence in the journal event `framework_mode`; a **chosen** way that is unavailable is refused (HTTP
+400 with `message_ko` before the body is read; `aborted:upgrade-unavailable` for a CLI run). **Available =
+`upgrade.enabled`, a non-empty `upgrade.min_version` and a framework name** (`UpgradeConfig.available()`,
+`runs.upgrade_available`, `Orchestrator.upgrade_available`): a server that has not set the first version of the
+framework's Spring Boot line looks and answers as before this way existed. `GET /api/configs` →
+`framework.upgrade_available`, `framework.upgrade_fix_loop` (false when unavailable), and `framework.mode` as the
+effective default (`runs.effective_default_mode`). `GET /api/runs/{id}` → for a run in this way `upgrade` with
+`state` (`planned`, `upgraded`, `skipped` with its `reason` and `detail`, `failed` with where the tree was left,
+`not_applied` for a run that ended before the step), `kind` for an applied upgrade (`application`: a web module
+was made a Spring Boot application; `versions`: only the framework's version, poms and XML fixes;
+`markdown.upgrade_kind`), `ended` (how the run ended: `user_stop`, `stop_after`,
+`aborted`, `interrupted`; null while it runs), `built` (whether a final build ran), `converted` (whether the
+conversion step ran and succeeded: "applied" is said only then), `framework`, the versions
+(`from_version` is empty when the engine recorded `unknown`), `modules` and the number of items. The object is
+read from the journal first, and where the journal has no upgrade event from the report's hand-over lines, the
+failure flag or a profile marked `way: upgrade`, so a skipped run and a run that died have it too. Names in it
+are stripped of control and format characters.
+
+**Config.** `framework.mode` accepts `upgrade`. Section `upgrade` (`UpgradeConfig`): `enabled`; `min_version`
+(company value, required); `version` (empty = the newest release of the core artifact in the repository set);
+`xmlns_base` (company value, optional); `fix_loop` (default true; separate from `framework.fix_loop`);
+`recipe_sets` (empty = the buckets a full run of the project's case uses); `versions` (artifacts Spring Boot does
+not manage, looked up when empty); `rules` (overlay on `knowledge/fwupgrade/rules.yml`). The rules overlay
+(`upgrade.rules_overlay(cfg)`) also carries `xmlns.base`, `upgrade.version`, `upgrade.min_version` and
+`upgrade.family_prefixes` (from `framework.artifacts`).
+
+**The order of a run.** The upgrade is applied **after the recipes**: raised first, a project whose sources are
+still on `javax` does not compile against the framework's jakarta line, OpenRewrite's forked run fails and a
+reactor ends `rewrite-failed`.
+1. **Intake** (`Orchestrator._intake_upgrade`, after `_intake_layout`, so a root pom exists; flow `full` and mode
+   `upgrade` only). Available, else `aborted:upgrade-unavailable`. `pipeline.upgradable_summary` decides by
+   content: no pom declares the framework → nothing recorded at intake, and when the analysis finds the
+   framework another way the run journals `framework_upgrade_skipped` (`not declared in a pom`, or `no root pom`)
+   with a hand-over line after analysis, else it is an ordinary run; already on the Boot line in Boot style →
+   `framework_upgrade_skipped` (`nothing to upgrade`) and a hand-over line, the run continues as `reduced`. A dry
+   run plans like a real run (`framework_upgrade_planned` carries `dry_run: true`) and skips at the step. Facts (`sbmig.loop.upgrade.build_facts`): the target version
+   (`upgrade.version`, else `convert.newest_release` on the core artifact), which must be published (listed by
+   the lookup, or its pom or jar present in the local repository) and not below `upgrade.min_version` (Maven's
+   order, `repo_versions.parse_version`), else `aborted:upgrade-unavailable` naming the artifact and the key to
+   set; the Boot BOM's managed versions and version properties; the runtime artifacts' versions; the web starter
+   from `layout.starter_by_case`. **No edit.** The decision is kept (`upgrade.PendingUpgrade`); journal
+   `framework_upgrade_planned {framework, from_version, to_version, boot_version, source}`.
+2. **Analysis and plan** of the uploaded tree. `Orchestrator._mark_upgraded` gives the profile
+   `framework.way = "upgrade"`, `fix_loop = upgrade.fix_loop` and the scope `jdk-jakarta`, whatever
+   `framework.scope` says and whether or not the analyzer found evidence of its own: an upgraded run never gets a
+   restructure. The planner (`upgraded_profile`): `transform.rewrite` → `transform.jsp_jakarta` (with JSPs) →
+   **`transform.framework_upgrade`** (kind `RESTRUCTURE`, phase transform, `{"mode": "framework_upgrade"}`, one
+   step for the whole tree) → `verify.build`; recipe buckets of a full run of the project's case, or
+   `upgrade.recipe_sets`.
+3. **The step** (`Orchestrator._step_framework_upgrade`): the poms as uploaded are read from the as-is snapshot
+   (`PomFacts.asis_poms`); `pipeline.upgrade_project(root, rules, options)` returns an `UpgradeResult` with
+   `Edit`s and writes nothing; `pipeline.check_result` is the border check; `upgrade.apply_edits` copies every
+   file an edit changes, moves or removes to `<run dir>/upgrade/asis/` first (marker `upgrade/apply.json`) and
+   puts the copies back on any failure, an interrupt included; commit `upgrade: framework on Spring Boot` with
+   the edited paths; `report.upgrade` (`UpgradeInfo`, with `moved` apart from `removed`), flag
+   `framework-upgraded` (not an attention flag), journal `framework_upgraded`, `upgrade/summary.json`,
+   `upgrade/items.json` (every item; the report holds at most `report.max_items`). Then
+   `_upgrade_refresh`: the effective pom of the upgraded tree is captured (journal `framework_upgrade_facts`), the
+   fix loop's version resolver takes it as its "after" state, and `BuildFixLoop.upgrade` gets the record. Nothing
+   to change → `framework_upgrade_skipped` (`nothing to change`), the run goes on as `reduced`. The recipes
+   skipped or failed → `framework_upgrade_skipped` (`recipes did not run`, with `detail`): the step never runs on
+   sources the recipes did not convert. A dry run → `framework_upgrade_skipped` (`dry_run`). A failure → journal
+   `framework_upgrade_failed` (`interrupted: true` for a stop during the apply), `aborted:upgrade-failed`; the
+   tree is then as the recipes left it, put back once. The commit adds the edited paths and never force-adds a
+   file the project's ignore rules hide. Reasons and hand-over lines: `sbmig.loop.upgrade.SKIP_REASONS`,
+   `skipped_line`.
+4. `verify.build` with the fix loop per `upgrade.fix_loop`; the chained remediation as for any framework run.
+
+The profile stays the analysis of the uploaded tree (the reports' "before" is the real as-is). **The code-change
+base stays the as-is snapshot** (unlike `convert`): `changes.patch` and the code-change view show the upgrade's
+edits together with the other stages'. The framework guard of the fix loop compares an attempt with the commit
+before it, so it protects the raised version and the parent the upgrade set; once the upgrade is applied, the
+version a fix may use for a family artifact is the new one. The fix prompt, the no-fix-loop hand-over line and
+note, the parent-abort sentence and the console label have forms for an applied upgrade
+(`sbmig.analyze.framework`), the framework hand-over line written at analysis names the way and the order without
+claiming a result, and it is settled for a finished run where the report is written (`settle_upgrade_line`:
+applied, or not applied; `report.json` and the console carry the settled line);
+a run that is not in this way gets the same bytes as before (pinned by hash in
+`tests/fix/test_upgrade_scope_prompt.py`). `result_line.conversion_complete` applies as for every framework run.
+
+**KB.** The run scope of an applied upgrade is `fw-upgrade` (`sbmig.errors.cases.SCOPE_UPGRADED`), a third value
+beside `full` and `jdk-jakarta` in every place v2.1z-ap names a scope (a stored version, each credited run, the
+reuse ranking, the per-scope counters, `out_of_scope` for a guard rollback of another scope's version). A run in
+this way whose upgrade was not applied keeps `jdk-jakarta`. `kb.match(..., scope=None)` takes the scope asked for;
+`kb.store.SOURCE_LABELS` has the label.
+
+**What the upgrade does to a project** is `docs/FW-UPGRADE.md`. The rules a contributor must not undo, each of
+them the fix of a project that built and then did not start or behaved differently: an application that imports
+XML keeps classic bean overriding (`spring.main.allow-bean-definition-overriding=true`); a `classpath` location
+with a pattern is imported as written and makes the context "not complete", which keeps the datasource and the
+query beans in the XML; an unreadable root context file is imported as written, an unreadable dispatcher file
+stops the upgrade; no address of a framework shape is opened in any web application, Boot-style modules included;
+a parameter whose name looks secret is read from a property and never written; an item's text is repaired, never
+a reason to stop, and never re-read as a reason code.
+
+**A carried dispatcher file is merged into the application context, and equivalence is not promised**
+(`docs/FW-UPGRADE.md` 5.1; an own `DispatcherServlet` with a child context was measured and is no exact
+alternative). The contract: the report says once that the dispatcher's addresses have to be started and looked
+at; every hazard class that can be seen is named in the item with what to do
+(`dispatcher.DISPATCHER_CARRIED_REASONS`; the facts about the rest of the application travel in
+`model.MergeFacts`: `pipeline` fills the root classes and proxying elements, `webplan` the converted view prefix
+and the class lookup, `dispatcher.carried_notes(..., merge=)` reads them); an edit of ours is made only when it
+is exact and small (the bare `mvc:` removal, interceptors scoped to the dispatcher's own url-patterns from
+`webplan.boot_patterns`, a filter mapped by servlet name re-mapped to that servlet's url-patterns) and never when
+it can make things worse (a handler mapping gets its `order` only when every key lies inside the dispatcher's
+own addresses; otherwise `order-not-set`).
+
+**Files and resets.** A file the upgrade creates is in the upgrade commit even under a path the project's ignore
+rules hide; a file that existed is never force-added; and the step stops before writing when it would have to
+change an existing file those rules hide (such a file is in no commit, so no later roll-back could restore it).
+The framework guard of an applied upgrade also rolls back an attempt that changes the `@ImportResource` list of
+a generated application class, removes or moves an imported XML file or brings back a removed `web.xml`; the
+script of such an attempt is retired (journal `script_retired`) and never reused. A run skipped at the step is
+reset to a reduced run (`Orchestrator._upgrade_back_to_reduced`: profile `way=""`, `fix_loop =
+framework.fix_loop`, the reduced hand-over line, journal `framework_way`). `sbmig.analyze.framework` answers which setting governs the fix loop of a run
+(`upgrade.fix_loop` only for an applied upgrade, else `framework.fix_loop`); a run whose upgrade was not applied
+is a `reduced` run in every respect.
+
+**Reports and page.** Both renderers have the section (Korean guide: 「<이름> 프레임워크를 업그레이드했습니다」:
+what was done, the versions, the module table, the counts, the imported XML files, the moved and the removed
+files, 「직접 확인해 주세요」 grouped by item code; English: `## Framework upgraded`), and a bold notice when the
+way was chosen but the upgrade was not applied, with one of three endings (a reason line exists; a dry run; the
+run ended before the step). "Done in this run" lists only what ran, in the run's order (conversion, framework
+upgrade, build), for every framework run. A version that did not change reads as unchanged, an earlier version
+the engine could not read (`unknown`) is said so. The `WEB_FOLLOWUP` items are shown in two groups taken from
+`webplan.NOT_CONVERTED_REASONS` and `CHECK_REASONS`. An item's `what` is `<reason>`, `<reason>: <names>` or names,
+parts joined by `"; "`; every reason code a module exports has a sentence in `markdown.UPGRADE_REASONS_EN` and
+`guide_ko.UPGRADE_REASONS_KO` (a test compares the tables with the modules' tuples). The version table of an
+upgraded run attributes a change to the upgrade, to the recipes, or to both, from the poms around the upgrade
+commit (`handover._upgrade_touches`). The upload card's choice 「<이름> 프레임워크 프로젝트 처리 방법」 is shown
+when the framework is configured and upgrade or convert is available: 「프레임워크 업그레이드」 when upgrade is
+available, else 「JDK 21, Jakarta만 적용」; then 「사내 규정으로 전환」 when convert is available; preselected is
+the server default if shown, else the first. The run card follows `upgrade.state`: what will be done while
+planned, what was done after the step, the reason when skipped, where the tree was left when stopped, and for a
+finished run that never reached the step that the framework was not raised and how the run ended; 재구성 /
+구조 검토 read 하지 않음. Operators: `agent-doc/16-framework-upgrade.md`.
+
+**Verified.** Offline suite (the figure is in `docs/PLAN.md`). Real Maven 3.9.10 + JDK 21 with the stand-in
+framework (`fixtures/libs/example-fw/*/v2.0.0`): whole runs of `fw-upgrade-basic` and `fw-upgrade-reactor`
+(`exit=0 build=ok`, no LLM call), the built wars started and asked: the JSTL page, the json address and a static
+file answer 200, a missing address and a direct `WEB-INF` request 404; in the reactor a `classpath*:` pattern
+across two modules, a file imported twice and a carried dispatcher file with `mvc:annotation-driven` and an
+interceptor all start, the interceptor runs on the carried dispatcher's address and on no other, and every Spring
+Framework jar in the war is one version. The integration tests of `tests/fwupgrade` build and start about forty
+smaller projects, one per rule. Three review rounds by reviewers who had not written the code.
+
+**Not verified.** The real framework (bean names, conditions and keys of the stand-in follow the vendor's public
+javadoc and samples; its property file, config path, licence file and the REST, receiver, cache-clear and
+WebSocket switches are not modelled). The company cluster and Job mode with this value. MSA layouts and an
+external servlet container. A real LLM in the fix loop of an upgraded run. Whether the company repository holds
+the framework's Spring Boot line and its family artifacts.

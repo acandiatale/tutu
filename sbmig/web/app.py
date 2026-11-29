@@ -15,8 +15,9 @@ Routes:
                                          artifacts.yml / artifacts.local-e2e.yml when present); "max_parallel"
                                          = how many migrations run at a time (Job modes, else 1); "framework"
                                          = {configured, name, fix_loop, remediation_always, convert_available,
-                                         mode} of those configs (`mode` = the effective default: framework.mode,
-                                         read as reduced while convert_available is false)
+                                         upgrade_available, upgrade_fix_loop, mode} of those configs (`mode` = the effective
+                                         default: framework.mode, read as reduced while that mode is not
+                                         available; `runs.effective_default_mode`)
     GET  /api/runs[?days=N][&keep=<id>]  known runs (newest first) with status ("runs"; a waiting run carries
                                          "queue", a Job run its "slot") and "parallel": {slots, running,
                                          waiting}; `days` = only runs started in the last N x 24 h (0 /
@@ -25,7 +26,7 @@ Routes:
                                          resumed, and `keep` are always listed; "days" and "hidden" (left
                                          out) beside "runs"
     POST /api/runs?name=<file.zip>&project=<name>[&configs=a.yml,b.yml][&stop_after=...][&llm_provider=...]
-                  [&flow=full|remediation][&framework_mode=reduced|convert]
+                  [&flow=full|remediation][&framework_mode=reduced|convert|upgrade]
          body = the zip bytes                                       -> 202 {"run_id", "status"}
          `project` is required and must match `runs.PROJECT_RE` (letters, digits, `_`, `-`, 1-30, first a
          letter or digit; not trimmed), else 400 {"error", "message_ko"} before any body byte is read; the run
@@ -34,8 +35,9 @@ Routes:
          `full` (migration, then the chained remediation), `remediation` = remediation only, another value
          -> 400; `stop_after` with `flow=remediation` -> 400.
          `framework_mode` omitted = not chosen (the engine uses the server's `framework.mode`); another value ->
-         400 {"error", "message_ko"}; `convert` while the configs cannot convert (`runs.convert_available`) -> 400
-         {"error", "message_ko"}, both before any body byte is read; ignored with `flow=remediation`
+         400 {"error", "message_ko"}; `convert` while the configs cannot convert (`runs.convert_available`) or
+         `upgrade` while they cannot upgrade (`runs.upgrade_available`) -> 400 {"error", "message_ko"}, all before
+         any body byte is read; ignored with `flow=remediation`
     GET  /api/runs/{id}                  status ("framework": {name, scope, fix_loop} for a run in the reduced
                                          scope jdk-jakarta, from report.json or the journal; "project" when
                                          the upload carried one; "zip_name", the name result.zip is received
@@ -43,7 +45,16 @@ Routes:
                                          when neither has one;
                                          "conversion" = {framework, project, package, modules, counts,
                                          queue_total, datasource} for a converted run, from report.json, before
-                                         it from the journal event framework_converted)
+                                         it from the journal event framework_converted;
+                                         "upgrade" = {state, reason, after_recipes, tree, framework,
+                                         from_version, to_version, boot_version, modules, items_total} for a
+                                         run in mode upgrade: state planned (intake decided, the step
+                                         transform.framework_upgrade has not run) | upgraded | skipped (reason
+                                         = the skip code) | failed (a stop; tree kept | restored | lost);
+                                         from report.json (`upgrade`, the flag aborted:upgrade-failed, the
+                                         hand-over lines), before it from the journal events
+                                         framework_upgrade_planned / framework_upgraded /
+                                         framework_upgrade_skipped / framework_upgrade_failed)
     GET  /api/runs/{id}/events           SSE: status | node | error | journal | log | report | ping | end
     POST /api/runs/{id}/stop             stop after the current graph node
     GET  /api/runs/{id}/files/{name}     report.md | report.json | result.zip | sbmig.log | journal.jsonl |
@@ -577,7 +588,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             project = check_project(project)
         except ProjectNameError as e:
             return JSONResponse({"error": str(e), "message_ko": e.message_ko}, status_code=400)
-        # 프레임워크 프로젝트의 처리 방법도 본문을 받기 전에 확인한다. 전환을 쓸 수 없는 서버면 여기서 거절한다
+        # 프레임워크 프로젝트의 처리 방법도 본문을 받기 전에 확인한다. 고른 방법을 쓸 수 없는 서버면 여기서 거절한다
         fw_problem = await run_in_threadpool(mgr.framework_mode_problem, framework_mode, flow,
                                              None if configs is None else [c for c in configs.split(",") if c])
         if fw_problem is not None:

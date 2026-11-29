@@ -29,7 +29,8 @@ from typing import Any, Iterable, Optional
 
 from sbmig.core.config import Config
 from sbmig.core.models import CaseAction, CaseHit, ErrorCluster, ErrorEntry, KBMatch, utcnow
-from sbmig.errors.cases import CASES_DIR, CASES_MD, KB_ERRORS, SCOPE_FULL, SCOPE_REDUCED, CaseStore, scope_of
+from sbmig.errors.cases import (CASES_DIR, CASES_MD, KB_ERRORS, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, CaseStore,
+                                scope_of)
 from sbmig.errors.common import atomic_write, case_id_of
 from sbmig.errors.resign import ResignReport, current_version
 
@@ -44,7 +45,8 @@ EXPORT_FILES = (KB_ERRORS, CASES_MD)
 __all__ = ["FileKnowledgeBase", "atomic_write"]
 
 # 힌트 줄에 쓸 범위 이름
-SOURCE_LABELS = {SCOPE_FULL: "full-migration", SCOPE_REDUCED: "jdk-jakarta (reduced-scope)"}
+SOURCE_LABELS = {SCOPE_FULL: "full-migration", SCOPE_REDUCED: "jdk-jakarta (reduced-scope)",
+                 SCOPE_UPGRADED: "fw-upgrade (framework-upgraded)"}
 
 
 def run_scope(profile: Any) -> str:
@@ -98,7 +100,8 @@ class FileKnowledgeBase:
         return self._cases
 
     # ------------------------------------------------------------------ 수정 루프
-    def match(self, cluster: ErrorCluster, ws: Any = None, profile: Any = None) -> KBMatch:
+    def match(self, cluster: ErrorCluster, ws: Any = None, profile: Any = None, *,
+              scope: Optional[str] = None) -> KBMatch:
         """이 빌드 오류를 고친 적이 있는지 KB에서 찾는다. 수정 루프가 라운드마다 호출한다.
         아는 케이스면 지난번 해결 내용을 힌트로 반환한다. 쓸 수 있는 저장 스크립트가 있으면 그 스크립트도 반환한다.
         처음 보는 오류면 빈 결과다.
@@ -109,9 +112,11 @@ class FileKnowledgeBase:
         ``CaseStore.best(case_id, scope)`` with the scope of :func:`run_scope`. A last solution written by a
         run of the other scope is kept but labelled (``last solution [from a full-migration run] — …``): most
         javax -> jakarta solutions hold in both scopes, and the label tells the LLM what it may not take over.
+        ``scope`` is the run's own scope when the caller knows better than the profile (the fix loop passes it
+        only for an applied framework upgrade, ``fw-upgrade``); None = :func:`run_scope` as before.
         Contract: ``docs/INTERFACES.md "v2.1z-ap"``."""
         out = KBMatch()
-        scope = run_scope(profile)
+        scope = scope_of(scope) if scope else run_scope(profile)
         self._first_match_check()
         try:
             if not self.cases.cases_dir.is_dir():

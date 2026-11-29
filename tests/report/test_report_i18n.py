@@ -522,6 +522,9 @@ def _loop_followup_lines() -> list[str]:
          "the in-house framework it must not be migrated in full — confirm before using the result"),
         # v2.1z-aw: a framework project built once without the fix loop (sbmig.analyze.framework.no_fix_loop_followup)
         no_fix_loop_followup(3), no_fix_loop_followup(0),
+        # the same line, the parent abort reason and the blocked suggestion of an upgraded framework run
+        # (tests/analyze/test_framework_upgrade_followup.py)
+        *_upgraded_scope_lines(),
         ("`com.example:lib:1.0` could not be downloaded: the repository did not answer (https://nexus.invalid/repo) "
          "(timeout, refused connection or server error) — not a project problem: check the repository and the network, "
          "then rerun"),
@@ -549,12 +552,19 @@ def _loop_followup_lines() -> list[str]:
         *_convert_abort_lines(),
         # the conversion step's hand-over lines: nothing to convert, duplicate request mappings (sbmig/loop/convert.py)
         *_convert_followup_lines(),
+        # the framework upgrade's abort reasons and hand-over line (sbmig/loop/upgrade.py, Orchestrator._intake_upgrade)
+        *_upgrade_lines(),
         # v2.1z-ax: libraries whose repository has the jar but no pom (sbmig.build.pomless.handover_line)
         handover_line(["com.example:pomless:1.0", "com.example:other:2.0"]),
         # v2.1z-ay: poms whose bytes did not match their declaration (sbmig.restructure.pom_charset), the error-list
         # entry of each, and a failed conversion (sbmig.rewrite.failure)
         *_pom_charset_lines(),
     ]
+
+
+def _upgraded_scope_lines() -> list[str]:
+    from tests.analyze.test_framework_upgrade_followup import UPGRADED_LINES
+    return list(UPGRADED_LINES)
 
 
 def _boot_split_lines(tmp_path, cfg) -> list[str]:
@@ -586,6 +596,11 @@ def _convert_abort_lines() -> list[str]:
 
 def _convert_followup_lines() -> list[str]:
     from tests.report.test_convert_followups_ko import lines
+    return lines()
+
+
+def _upgrade_lines() -> list[str]:
+    from tests.report.test_upgrade_followups_ko import lines
     return lines()
 
 

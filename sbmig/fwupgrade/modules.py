@@ -1,0 +1,902 @@
+"""올라온 Maven 프로젝트의 모듈을 찾고 프레임워크 업그레이드 대상인지 판단하는 모듈. 파일은 읽기만 한다.
+
+Contract: docs/FW-UPGRADE.md section 3 (and the module facts section 4 needs). Entry functions:
+``find_modules(root, rules, core_match)``, ``upgradable_summary(root, rules, core_match)``,
+``family_prefix(core_artifact)``; ``read_tree(root, rules)`` is the shared reader ``pomplan`` uses.
+
+Walls (the tree is untrusted):
+- modules are the poms reached from ``pom.xml`` through ``<modules>`` (top level and inside ``<profiles>``); a
+  directory that no ``<modules>`` lists is not a module. A path that leaves the root, passes a symlinked directory,
+  is not a regular file, lies under ``files.skip_dirs`` or is above ``files.max_xml_kb`` is not read;
+- poms are parsed by lxml with entities, DTD loading and network off and without ``huge_tree`` (libxml2's depth
+  limit stays on); a pom that does not parse is a ``problems`` item (``UNREADABLE``), never an exception;
+- content scans (``@SpringBootApplication``, JSTL markers) are byte searches over at most ``_MAX_SCAN`` bytes per
+  file and ``_MAX_ENTRIES`` directory entries per module; no regex runs over file content except the anchored
+  ``package`` line regex, whose classes are disjoint (linear).
+
+A parent "inside the tree" is the pom ``<parent><relativePath>`` (default ``../pom.xml``) points to when it is
+inside the root and its groupId:artifactId equal the ``<parent>`` coordinates; such a pom is read even when no
+``<modules>`` lists it (``TreePom.module`` False). Properties are inherited along that chain (child wins);
+profile properties are not part of the resolution."""
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+import stat
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lxml import etree
+
+from sbmig.analyze.pom_parser import pom_encoding, xml_without_declaration
+from sbmig.build.repo_versions import parse_version
+from sbmig.fwupgrade.model import FamilyDep, Item, Module, Summary
+
+CoreMatch = Callable[[str, str], bool]
+
+# 아티팩트 이름 끝에 붙는 역할 단어. 이 단어를 떼어 낸 앞부분이 프레임워크 계열의 공통 접두어다
+_ROLE_WORDS = frozenset({"core", "starter", "parent", "bom", "boot", "common", "base", "api"})
+_MAX_SCAN = 4 * 1024 * 1024
+_MAX_ENTRIES = 200_000
+_MAX_POMS = 2_000
+_PROP_RE = re.compile(r"\$\{([^${}]{1,200})\}")
+_PACKAGE_RE = re.compile(rb"^[ \t]*package[ \t]+([A-Za-z_][\w.]*)[ \t]*;", re.MULTILINE)
+_IDENT = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
+_BOOT_ANNOTATION = b"SpringBootApplication"
+_CODE_STOP = re.compile(rb"[/\"']|SpringBootApplication")
+_MAX_VALUE = 10_000                       # 속성을 풀어 이보다 길어지면 풀지 못한 것으로 본다
+
+# UNREADABLE 항목의 what에 쓰는 이유 코드
+UNREADABLE_REASONS = ("missing", "symbolic-link", "not-regular", "too-large", "not-parsed", "outside-project",
+                      "placeholder")
+# 확인 항목에 넣어도 되는 이름. 이 모양이 아니면 이름을 빼고 이유 코드만 남긴다
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9_.$/-]{1,200}$")
+# 올라온 버전을 찾지 못했을 때 Summary.current_version에 넣는 값
+UNKNOWN_VERSION = "unknown"
+
+
+def safe_name(name: str) -> bool:
+    """확인 항목에 그대로 넣어도 되는 이름이면 True를 반환한다. 영문자, 숫자, ``_ . $ / -``만 허용한다."""
+    return bool(name) and bool(_SAFE_NAME.match(name))
+
+
+def safe_coordinate(group_id: str, artifact_id: str) -> str:
+    """두 이름이 모두 안전하면 ``g:a``를 반환한다. 아니면 빈 문자열을 반환한다."""
+    return f"{group_id}:{artifact_id}" if safe_name(group_id) and safe_name(artifact_id) else ""
+
+
+@dataclass
+class TreePom:
+    """프로젝트 안의 pom 하나를 안전하게 읽은 결과를 담는 클래스.
+    ``module``이 False면 어떤 ``<modules>``에도 없고 자식 pom의 부모로만 읽은 pom이다.
+
+    `parent` is the path of the in-tree parent pom ("" when the parent is outside the tree or absent);
+    `parent_gav` the `<parent>` coordinates as written (None without `<parent>`)."""
+    path: str
+    dir: str
+    root: Any
+    module: bool = True
+    group_id: str = ""
+    artifact_id: str = ""
+    version: str = ""
+    packaging: str = "jar"
+    parent_gav: tuple[str, str, str] | None = None
+    relative_path: str | None = None
+    parent: str = ""
+    properties: dict[str, str] = field(default_factory=dict)
+    module_refs: list[str] = field(default_factory=list)
+    # 모듈 참조가 어디에 있는지. top(맨 위), active(기본으로 켜지는 프로필), inactive(그 밖의 프로필)
+    module_where: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Tree:
+    """프로젝트의 pom들을 읽은 결과를 담는 클래스. 읽지 못한 pom은 ``problems``에 확인 항목으로 남긴다.
+
+    `modules` keeps the reactor order (declaration order, depth first from the root pom)."""
+    root: Path
+    poms: dict[str, TreePom] = field(default_factory=dict)
+    modules: list[str] = field(default_factory=list)
+    problems: list[Item] = field(default_factory=list)
+    _props: dict[str, dict[str, str]] = field(default_factory=dict, repr=False, compare=False)
+
+    def chain(self, path: str) -> list[str]:
+        """``path``부터 프로젝트 안의 부모를 따라 올라간 pom 경로 목록을 반환한다. 첫 항목이 ``path``다."""
+        out: list[str] = []
+        cur = path
+        while cur and cur in self.poms and cur not in out:
+            out.append(cur)
+            cur = self.poms[cur].parent
+        return out
+
+    def props(self, path: str) -> dict[str, str]:
+        """``path`` pom에서 보이는 속성을 반환한다. 부모의 속성을 먼저 쌓고 자식 값으로 덮어쓴다.
+        트리는 읽은 뒤 바뀌지 않으므로 pom마다 한 번만 계산한다. 반환한 값을 고치면 안 된다."""
+        hit = self._props.get(path)
+        if hit is not None:
+            return hit
+        out: dict[str, str] = {}
+        for p in reversed(self.chain(path)):
+            out.update(self.poms[p].properties)
+        tp = self.poms.get(path)
+        if tp is not None:
+            version = tp.version or (tp.parent_gav[2] if tp.parent_gav else "")
+            group = tp.group_id
+            for k, v in (("project.version", version), ("project.groupId", group),
+                         ("project.artifactId", tp.artifact_id), ("version", version),
+                         ("project.parent.version", tp.parent_gav[2] if tp.parent_gav else ""),
+                         ("project.parent.groupId", tp.parent_gav[0] if tp.parent_gav else "")):
+                if v and k not in out:
+                    out[k] = v
+        self._props[path] = out
+        return out
+
+    def defining_pom(self, path: str, name: str) -> str:
+        """속성 ``name``을 정의한 가장 가까운 pom 경로를 반환한다. 프로젝트 안에 없으면 빈 문자열이다."""
+        for p in self.chain(path):
+            if name in self.poms[p].properties:
+                return p
+        return ""
+
+    def resolve(self, path: str, value: str) -> str:
+        """값의 ``${...}``를 ``path`` pom에서 보이는 속성으로 푼다. 다 풀지 못하면 빈 문자열을 반환한다."""
+        cur = (value or "").strip()
+        if "${" not in cur:
+            return cur
+        props = self.props(path)
+        for _ in range(10):
+            if "${" not in cur:
+                break
+            cur = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), cur)
+            if len(cur) > _MAX_VALUE:
+                return ""                          # 속성이 서로를 겹겹이 펼치는 값이다
+        return "" if "${" in cur else cur
+
+
+# ---------------------------------------------------------------------------
+# 파일 읽기 벽
+# ---------------------------------------------------------------------------
+def _local(el: Any) -> str:
+    return etree.QName(el).localname if isinstance(getattr(el, "tag", None), str) else ""
+
+
+def child(el: Any, name: str) -> Any:
+    """``el``의 자식 가운데 로컬 이름이 ``name``인 첫 요소를 반환한다. 없으면 None을 반환한다."""
+    if el is None:
+        return None
+    for c in el:
+        if _local(c) == name:
+            return c
+    return None
+
+
+def children(el: Any, name: str) -> list[Any]:
+    """``el``의 자식 가운데 로컬 이름이 ``name``인 요소 목록을 반환한다."""
+    return [c for c in el if _local(c) == name] if el is not None else []
+
+
+def text(el: Any, name: str) -> str:
+    """자식 요소 ``name``의 텍스트를 앞뒤 공백 없이 반환한다. 없으면 빈 문자열이다."""
+    c = child(el, name)
+    return (c.text or "").strip() if c is not None else ""
+
+
+def _rel_ok(rel: str, skip: set[str]) -> bool:
+    if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    return ".." not in parts and not any(p in skip for p in parts[:-1])
+
+
+def safe_file(root: Path, rel: str) -> tuple[Path | None, str]:
+    """프로젝트 안의 일반 파일이면 (경로, "")를 반환한다. 아니면 (None, 이유 코드)를 반환한다.
+    링크인 폴더나 파일, 이름 있는 파이프, 장치 파일은 따라가지 않는다.
+    이유 코드는 ``missing``, ``symbolic-link``, ``not-regular`` 가운데 하나다."""
+    cur = root
+    parts = [p for p in rel.split("/") if p and p != "."]
+    if not parts:
+        return None, "missing"
+    for i, part in enumerate(parts):
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return None, "missing"
+        last = i == len(parts) - 1
+        if stat.S_ISLNK(st.st_mode):
+            return None, "symbolic-link"
+        if last and not stat.S_ISREG(st.st_mode):
+            return None, "not-regular"
+        if not last and not stat.S_ISDIR(st.st_mode):
+            return None, "missing"
+    return cur, ""
+
+
+def safe_dir(root: Path, rel: str) -> Path | None:
+    """프로젝트 안의 폴더이고 가는 길에 링크가 없으면 그 경로를 반환한다. 아니면 None을 반환한다."""
+    cur = root
+    for part in [p for p in rel.split("/") if p and p != "."]:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return None
+        if not stat.S_ISDIR(st.st_mode):
+            return None
+    return cur
+
+
+def read_capped(path: Path, limit: int) -> bytes | None:
+    """파일을 ``limit`` 바이트까지만 읽어 반환한다. 더 크면 None을 반환한다."""
+    try:
+        if path.stat().st_size > limit:
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read(limit + 1)
+    except OSError:
+        return None
+    return None if len(data) > limit else data
+
+
+def parse_pom_bytes(raw: bytes) -> Any:
+    """pom 바이트를 안전한 설정으로 파싱해 루트 요소를 반환한다. ``<project>``가 아니거나 읽지 못하면 None이다.
+    엔티티 해석, DTD 읽기, 네트워크 접근을 막는다. 깊이 제한도 그대로 둔다."""
+    codec = pom_encoding(raw)
+    try:
+        txt = raw.decode(codec)
+    except (UnicodeDecodeError, LookupError):
+        txt = raw.decode("utf-8", errors="replace")
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False,
+                             huge_tree=False, remove_comments=True, remove_pis=True)
+    try:
+        root = etree.fromstring(xml_without_declaration(txt).encode("utf-8"), parser)
+    except (etree.XMLSyntaxError, ValueError):
+        return None
+    return root if root is not None and _local(root) == "project" else None
+
+
+def _max_xml(rules: Any) -> int:
+    try:
+        kb = int(rules.get("files.max_xml_kb", 4096) or 4096)
+    except (TypeError, ValueError):
+        kb = 4096
+    return max(1, kb) * 1024
+
+
+def _skip(rules: Any) -> set[str]:
+    return set(rules.strs("files.skip_dirs"))
+
+
+def _read_one(tree: Tree, rel: str, rules: Any, module: bool) -> TreePom | None:
+    path, why = safe_file(tree.root, rel)
+    if path is None:
+        if module or why != "missing":
+            tree.problems.append(Item("UNREADABLE", rel, why))
+        return None
+    raw = read_capped(path, _max_xml(rules))
+    if raw is None:
+        tree.problems.append(Item("UNREADABLE", rel, "too-large"))
+        return None
+    root = parse_pom_bytes(raw)
+    if root is None:
+        tree.problems.append(Item("UNREADABLE", rel, "not-parsed"))
+        return None
+    d = posixpath.dirname(rel) or "."
+    parent_el = child(root, "parent")
+    pg = (text(parent_el, "groupId"), text(parent_el, "artifactId"), text(parent_el, "version")) \
+        if parent_el is not None else None
+    rp_el = child(parent_el, "relativePath") if parent_el is not None else None
+    tp = TreePom(path=rel, dir=d, root=root, module=module,
+                 group_id=text(root, "groupId") or (pg[0] if pg else ""), artifact_id=text(root, "artifactId"),
+                 version=text(root, "version") or (pg[2] if pg else ""),
+                 packaging=text(root, "packaging") or "jar", parent_gav=pg,
+                 relative_path=None if rp_el is None else (rp_el.text or "").strip())
+    for p in child(root, "properties") if child(root, "properties") is not None else []:
+        name = _local(p)
+        if name:
+            tp.properties[name] = (p.text or "").strip()
+    refs = [((m.text or "").strip(), "top") for m in children(child(root, "modules"), "module")]
+    for prof in children(child(root, "profiles"), "profile"):
+        on = text(child(prof, "activation"), "activeByDefault").lower() == "true"
+        refs += [((m.text or "").strip(), "active" if on else "inactive")
+                 for m in children(child(prof, "modules"), "module")]
+    refs = [(r, w) for r, w in refs if r]
+    tp.module_refs = [r for r, _w in refs]
+    tp.module_where = [w for _r, w in refs]
+    return tp
+
+
+def _pom_path(base_dir: str, ref: str) -> str:
+    ref = ref.replace("\\", "/").strip()
+    joined = posixpath.normpath(posixpath.join("" if base_dir == "." else base_dir, ref))
+    if not joined.endswith(".xml"):
+        joined = posixpath.join(joined, "pom.xml")
+    return joined
+
+
+def read_tree(root: Path, rules: Any) -> Tree:
+    """루트 pom에서 ``<modules>``를 따라가며 프로젝트의 pom을 모두 읽는다. 파일은 바꾸지 않는다.
+    루트 pom이 없으면 빈 결과를 반환한다. 읽지 못한 pom은 ``problems``에 남기고 계속 진행한다."""
+    tree = Tree(root=Path(root))
+    skip = _skip(rules)
+    todo = ["pom.xml"]
+    queued = {"pom.xml"}
+    while todo and len(tree.poms) < _MAX_POMS:
+        rel = todo.pop()
+        if rel in tree.poms:
+            continue
+        tp = _read_one(tree, rel, rules, module=True)
+        if tp is None:
+            if rel == "pom.xml":
+                return tree
+            continue
+        tree.poms[rel] = tp
+        tree.modules.append(rel)
+        nxt: list[str] = []
+        for ref, where in zip(tp.module_refs, tp.module_where):
+            if "${" in ref:
+                # 속성으로 쓴 모듈은 따라가지 않는다. 기본으로 켜지는 곳에 있을 때만 이름 없이 항목을 남긴다
+                if where != "inactive":
+                    tree.problems.append(Item("UNREADABLE", rel, "placeholder"))
+                continue
+            p = _pom_path(tp.dir, ref)
+            if not _rel_ok(p, skip):
+                tree.problems.append(Item("UNREADABLE", rel, f"outside-project: {ref}" if safe_name(ref)
+                                          else "outside-project"))
+                continue
+            if p not in queued:
+                queued.add(p)
+                nxt.append(p)
+        # 깊이 우선으로 읽어서 Maven이 모듈을 나열하는 순서와 비슷하게 둔다. todo의 끝이 다음 차례다
+        todo.extend(reversed(nxt))
+    # 프로젝트 안의 부모 pom을 찾는다. 모듈 목록에 없는 부모도 읽는다
+    pending = list(tree.poms)
+    while pending:
+        rel = pending.pop(0)
+        tp = tree.poms[rel]
+        if tp.parent_gav is None or tp.relative_path == "":
+            continue
+        target = _pom_path(tp.dir, tp.relative_path or "../pom.xml")
+        if not _rel_ok(target, skip) or target == rel:
+            continue
+        par = tree.poms.get(target)
+        if par is None and len(tree.poms) < _MAX_POMS:
+            par = _read_one(tree, target, rules, module=False)
+            if par is not None:
+                tree.poms[target] = par
+                pending.append(target)
+        if par is not None and (par.group_id, par.artifact_id) == tp.parent_gav[:2]:
+            tp.parent = target
+    for tp in tree.poms.values():
+        if tp.parent and tp.parent in tree.chain(tp.parent)[1:]:
+            tp.parent = ""                     # 부모가 서로를 가리키는 고리는 끊는다
+    for tp in tree.poms.values():
+        if not tp.group_id and tp.parent:
+            tp.group_id = tree.poms[tp.parent].group_id
+    return tree
+
+
+# ---------------------------------------------------------------------------
+# 의존성과 프레임워크 계열
+# ---------------------------------------------------------------------------
+def dependency_elements(root: Any) -> list[tuple[Any, bool]]:
+    """pom의 ``<dependency>`` 요소를 (요소, dependencyManagement 여부) 목록으로 반환한다.
+    ``<profiles>`` 안의 선언도 포함한다."""
+    out: list[tuple[Any, bool]] = []
+    for base in [root, *children(child(root, "profiles"), "profile")]:
+        out += [(d, False) for d in children(child(base, "dependencies"), "dependency")]
+        out += [(d, True) for d in children(child(child(base, "dependencyManagement"), "dependencies"),
+                                            "dependency")]
+    return out
+
+
+def family_prefix(core_artifact: str) -> str:
+    """core 아티팩트 이름에서 끝의 역할 단어를 뗀 접두어를 반환한다. 예: ``example-fw-core``는 ``example-fw-``다.
+    역할 단어가 없으면 이름 뒤에 ``-``를 붙여 반환한다."""
+    name = (core_artifact or "").strip()
+    for i in range(len(name) - 1, 0, -1):
+        if name[i] in "-_.":
+            if name[i + 1:].lower() in _ROLE_WORDS:
+                return name[:i + 1]
+            break
+    return name + "-" if name else ""
+
+
+def _pick_core(found: list[tuple[str, str]]) -> tuple[str, str]:
+    """core로 볼 아티팩트를 고른다. 이름이 역할 단어 core로 끝나는 것을 먼저 고른다."""
+    found = sorted(set(found))
+    cores = [f for f in found if f[1].lower().endswith(("-core", "_core", ".core"))]
+    return (cores or found)[0]
+
+
+@dataclass
+class Framework:
+    """프로젝트에서 찾은 프레임워크의 groupId, core 아티팩트, 계열 접두어를 담는 클래스.
+    ``used``는 어떤 pom이 계열 아티팩트를 의존성이나 부모로 쓰는지다. 관리 항목만 있으면 False다.
+
+    `prefixes` = the core's `family_prefix` plus the rule word `upgrade.family_prefixes`."""
+    group_id: str = ""
+    core: str = ""
+    prefix: str = ""
+    core_match: CoreMatch | None = None
+    prefixes: tuple[str, ...] = ()
+    used: bool = False
+
+    def member(self, group_id: str, artifact_id: str) -> bool:
+        """g:a가 프레임워크 계열이면 True를 반환한다. groupId가 같고 이름이 접두어로 시작해야 한다."""
+        if not self.group_id or group_id != self.group_id or not artifact_id:
+            return False
+        if any(p and artifact_id.startswith(p) for p in (self.prefix, *self.prefixes)):
+            return True
+        return bool(self.core_match and _safe_match(self.core_match, group_id, artifact_id))
+
+
+def _safe_match(core_match: CoreMatch, g: str, a: str) -> bool:
+    try:
+        return bool(core_match(g, a))
+    except Exception:  # noqa: BLE001 - 설정 함수가 실패하면 맞지 않는 것으로 본다
+        return False
+
+
+def family_prefixes(rules: Any) -> tuple[str, ...]:
+    """규칙의 ``upgrade.family_prefixes``를 반환한다. 없으면 빈 값이다."""
+    if rules is None:
+        return ()
+    return tuple(sorted({p.strip() for p in rules.strs("upgrade.family_prefixes") if p.strip()}))
+
+
+def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Framework:
+    """프로젝트 pom들에서 프레임워크를 찾는다. 없으면 빈 값을 반환한다.
+    - ``<dependencies>``(프로필 안 포함)에 core나 계열 아티팩트가 있거나 ``<parent>``가 계열이면 쓰는 것으로 본다
+    - dependencyManagement에만 있으면 쓰지 않는 것으로 본다
+    - core가 프로젝트에 없으면 ``upgrade.family_prefixes``로 계열을 알아보고 groupId는 그 선언에서 읽는다"""
+    extra = family_prefixes(rules)
+    core_used: list[tuple[str, str]] = []
+    core_managed: list[tuple[str, str]] = []
+    member_used: list[tuple[str, str]] = []
+    for rel in sorted(tree.poms):
+        tp = tree.poms[rel]
+        rows = [(tree.resolve(rel, text(el, "groupId")), tree.resolve(rel, text(el, "artifactId")), managed)
+                for el, managed in dependency_elements(tp.root)]
+        if tp.parent_gav is not None:
+            rows.append((tree.resolve(rel, tp.parent_gav[0]), tree.resolve(rel, tp.parent_gav[1]), False))
+        for g, a, managed in rows:
+            if not g or not a:
+                continue
+            if _safe_match(core_match, g, a):
+                (core_managed if managed else core_used).append((g, a))
+            elif not managed and any(a.startswith(p) for p in extra):
+                member_used.append((g, a))
+    if core_used or core_managed:
+        g, a = _pick_core(core_used or core_managed)
+        fw = Framework(group_id=g, core=a, prefix=family_prefix(a), core_match=core_match, prefixes=extra)
+    elif member_used:
+        g, a = min(set(member_used))
+        # core가 없으면 접두어와 core 이름을 이어 본다. 설정이 core로 인정하면 그 이름을 쓴다
+        guess = next((p + "core" for p in sorted(p for p in extra if a.startswith(p))
+                      if _safe_match(core_match, g, p + "core")), "")
+        fw = Framework(group_id=g, core=guess or a, prefix=family_prefix(guess or a), core_match=core_match,
+                       prefixes=extra)
+    else:
+        return Framework(core_match=core_match, prefixes=extra)
+    # 관리 항목이 아닌 선언이나 부모 가운데 계열이 하나라도 있어야 프레임워크 프로젝트다
+    for rel in sorted(tree.poms):
+        tp = tree.poms[rel]
+        if any(not managed and fw.member(tree.resolve(rel, text(el, "groupId")),
+                                         tree.resolve(rel, text(el, "artifactId")))
+               for el, managed in dependency_elements(tp.root)):
+            fw.used = True
+            break
+        if tp.parent_gav is not None and fw.member(tree.resolve(rel, tp.parent_gav[0]),
+                                                   tree.resolve(rel, tp.parent_gav[1])):
+            fw.used = True
+            break
+    return fw
+
+
+def family_deps(tree: Tree, rel: str, fw: Framework) -> list[FamilyDep]:
+    """pom 하나가 선언한 프레임워크 계열 의존성 목록을 반환한다. 프로필 안의 선언도 포함한다."""
+    out: list[FamilyDep] = []
+    tp = tree.poms[rel]
+    for el, managed in dependency_elements(tp.root):
+        g, a = tree.resolve(rel, text(el, "groupId")), tree.resolve(rel, text(el, "artifactId"))
+        if not fw.member(g, a):
+            continue
+        version = text(el, "version")
+        m = _PROP_RE.fullmatch(version) if version else None
+        prop = m.group(1) if m else ""
+        prop_pom = tree.defining_pom(rel, prop) if prop else ""
+        out.append(FamilyDep(group_id=g, artifact_id=a, version=version, resolved=tree.resolve(rel, version),
+                             pom=rel, managed=managed, prop=prop if prop_pom else "", prop_pom=prop_pom))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 모듈 내용 검사
+# ---------------------------------------------------------------------------
+class _Budget:
+    def __init__(self, n: int):
+        self.n = n
+
+
+def _walk_files(base: Path, skip: set[str], budget: _Budget, exts: tuple[str, ...]):
+    """``base`` 아래의 일반 파일 가운데 확장자가 ``exts``인 것을 이름 순서로 내놓는다. 링크는 따라가지 않는다."""
+    stack = [base]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        dirs: list[Path] = []
+        for e in entries:
+            budget.n -= 1
+            if budget.n < 0:
+                return
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if e.name not in skip:
+                        dirs.append(Path(e.path))
+                elif e.is_file(follow_symlinks=False) and e.name.lower().endswith(exts):
+                    yield Path(e.path)
+            except OSError:
+                continue
+        stack.extend(reversed(dirs))
+
+
+def _head(path: Path, limit: int = _MAX_SCAN) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(limit)
+    except OSError:
+        return b""
+
+
+def has_boot_annotation(data: bytes) -> bool:
+    """자바 소스 바이트에 ``@SpringBootApplication`` 애너테이션이 있으면 True를 반환한다.
+    ``@org.springframework.boot.autoconfigure.SpringBootApplication``처럼 전체 이름으로 쓴 것도 센다.
+    주석과 문자열, 문자 리터럴 안에 있는 것은 세지 않는다.
+
+    One forward pass: the code state jumps with ``_CODE_STOP`` (a char class or a literal, no backtracking) and
+    every comment / literal is skipped with ``find`` from its start, so each byte is examined a bounded number
+    of times. A text block (three quotes) ends at the next three quotes; a string or char literal ends at its
+    unescaped quote or at the line end. Nothing is scanned after the last raw occurrence of the name."""
+    last = data.rfind(_BOOT_ANNOTATION)
+    if last < 0:
+        return False
+    n, size, i = len(_BOOT_ANNOTATION), len(data), 0
+    nl = [-1]                                               # 다음 줄바꿈 위치. 지나갈 때만 다시 찾는다
+    while i <= last:
+        m = _CODE_STOP.search(data, i)
+        if m is None or m.start() > last:
+            return False
+        k = m.start()
+        ch = data[k]
+        if ch == 0x2F:                                         # /
+            nxt = data[k + 1:k + 2]
+            if nxt == b"/":
+                e = data.find(b"\n", k + 2)
+                i = size if e < 0 else e + 1
+            elif nxt == b"*":
+                e = data.find(b"*/", k + 2)
+                i = size if e < 0 else e + 2
+            else:
+                i = k + 1
+        elif ch == 0x22 and data[k:k + 3] == b'"""':           # 텍스트 블록
+            e = data.find(b'"""', k + 3)
+            i = size if e < 0 else e + 3
+        elif ch in (0x22, 0x27):                               # 문자열과 문자 리터럴
+            i = _literal_end(data, k + 1, ch, nl)
+        else:
+            if (k + n >= size or data[k + n] not in _IDENT) and _qualified_at(data, k):
+                return True
+            i = k + n
+    return False
+
+
+def _literal_end(data: bytes, start: int, quote: int, nl: list[int]) -> int:
+    """문자열이 끝나는 다음 위치를 반환한다. 닫는 따옴표가 없으면 줄 끝에서 끝난다.
+    ``nl``은 호출 사이에 다음 줄바꿈 위치를 기억해 두는 칸이다."""
+    if nl[0] < start:
+        e = data.find(b"\n", start)
+        nl[0] = len(data) if e < 0 else e
+    stop = nl[0]
+    q = bytes([quote])
+    j = start
+    while True:
+        e = data.find(q, j, stop)
+        if e < 0:
+            return stop
+        # 따옴표 앞의 역슬래시가 홀수 개면 이스케이프된 따옴표다
+        b = e - 1
+        while b >= start and data[b] == 0x5C:
+            b -= 1
+        if (e - 1 - b) % 2 == 0:
+            return e + 1
+        j = e + 1
+
+
+def _qualified_at(data: bytes, i: int) -> bool:
+    """``i``의 이름 앞이 ``@`` 또는 ``@패키지.``이면 True를 반환한다. 앞쪽은 200바이트까지만 본다."""
+    if i > 0 and data[i - 1] == 0x40:
+        return True
+    if i == 0 or data[i - 1] != 0x2E:
+        return False
+    j, stop = i - 1, max(-1, i - 200)
+    while j > stop and (data[j] in _IDENT or data[j] == 0x2E):
+        j -= 1
+    return j >= 0 and data[j] == 0x40
+
+
+def _source_dir(tp: TreePom) -> str:
+    sd = text(child(tp.root, "build"), "sourceDirectory")
+    if sd and "${" not in sd and not sd.startswith("/") and ".." not in sd.split("/"):
+        return sd.strip("/")
+    return "src/main/java"
+
+
+def _join(d: str, rel: str) -> str:
+    return rel if d == "." else f"{d}/{rel}"
+
+
+# 웹 애플리케이션이라고 볼 아티팩트. g:a 또는 g: (그 groupId의 모든 아티팩트)
+WEB_APP_ARTIFACTS = (
+    "javax.servlet:javax.servlet-api", "javax.servlet:servlet-api", "jakarta.servlet:jakarta.servlet-api",
+    "javax.servlet.jsp:", "jakarta.servlet.jsp:", "org.springframework:spring-webmvc",
+    "org.springframework.boot:spring-boot-starter-web", "org.springframework.boot:spring-boot-starter-webmvc",
+    "org.springframework.boot:spring-boot-starter-tomcat", "org.springframework.boot:spring-boot-starter-jetty",
+    "org.springframework.boot:spring-boot-starter-undertow", "org.springframework.boot:spring-boot-starter-jersey",
+    "org.apache.tomcat.embed:", "org.eclipse.jetty:", "io.undertow:",
+)
+
+
+def _web_app_keys(rules: Any) -> tuple[set[str], tuple[str, ...]]:
+    keys = rules.strs("files.web_app_artifacts") or list(WEB_APP_ARTIFACTS)
+    exact = {k for k in keys if not k.endswith(":")}
+    groups = tuple(k for k in keys if k.endswith(":"))
+    return exact, groups
+
+
+def is_web_app(tree: Tree, rel: str, rules: Any, m: Module) -> bool:
+    """모듈이 웹 애플리케이션이면 True를 반환한다. 애매하면 True다.
+    - web.xml, war 패키징, 웹 루트 폴더, JSP가 있으면 웹 애플리케이션이다
+    - 모듈과 프로젝트 안 부모 pom의 의존성이나 관리 항목에 ``files.web_app_artifacts``가 있으면 웹 애플리케이션이다
+
+    A false "yes" costs two harmless properties (the shape switch-offs); a false "no" leaves addresses open, so
+    every doubt answers yes. Profiles count; resolution is static (no Maven)."""
+    if m.web_xml or m.packaging == "war" or m.has_jsp:
+        return True
+    tp = tree.poms[rel]
+    if any(safe_dir(tree.root, _join(tp.dir, r.strip("/"))) is not None for r in rules.strs("files.webapp_roots")):
+        return True
+    exact, groups = _web_app_keys(rules)
+    for q in tree.chain(rel):
+        for el, _managed in dependency_elements(tree.poms[q].root):
+            g, a = tree.resolve(q, text(el, "groupId")), tree.resolve(q, text(el, "artifactId"))
+            if f"{g}:{a}" in exact or any(f"{g}:" == k for k in groups):
+                return True
+    return False
+
+
+def _module_of(tree: Tree, rel: str, rules: Any, fw: Framework) -> Module:
+    tp = tree.poms[rel]
+    skip = _skip(rules)
+    m = Module(pom=rel, dir=tp.dir, group_id=tp.group_id, artifact_id=tp.artifact_id, packaging=tp.packaging,
+               parent=tp.parent, has_parent=tp.parent_gav is not None)
+    web_xml = rules.text("files.web_xml", "WEB-INF/web.xml").strip("/")
+    roots = [r.strip("/") for r in rules.strs("files.webapp_roots")]
+    for r in roots:
+        cand = _join(tp.dir, f"{r}/{web_xml}")
+        path, _ = safe_file(tree.root, cand)
+        if path is not None:
+            m.webapp, m.web_xml = _join(tp.dir, r), cand
+            break
+    budget = _Budget(_MAX_ENTRIES)
+    src = safe_dir(tree.root, _join(tp.dir, _source_dir(tp)))
+    if src is not None:
+        for f in _walk_files(src, skip, budget, (".java",)):
+            data = _head(f)
+            if not m.boot_style and has_boot_annotation(data):
+                m.boot_style = True
+            pm = _PACKAGE_RE.search(data[:65536])
+            if pm:
+                m.packages.add(pm.group(1).decode("ascii", "replace"))
+            else:
+                parent = f.parent.relative_to(src).as_posix()
+                if parent and parent != ".":
+                    m.packages.add(parent.replace("/", "."))
+    exts = tuple(e.lower() for e in rules.strs("files.jsp_extensions")) or (".jsp",)
+    markers = [x.encode("utf-8") for x in rules.strs("files.jstl_markers")]
+    for r in [*roots, "src/main/resources/META-INF/resources"]:
+        base = safe_dir(tree.root, _join(tp.dir, r))
+        if base is None:
+            continue
+        for f in _walk_files(base, skip, budget, exts):
+            m.has_jsp = True
+            if m.uses_jstl:
+                break
+            data = _head(f)
+            if any(mk in data for mk in markers):
+                m.uses_jstl = True
+                break
+        if m.uses_jstl:
+            break
+    m.family = family_deps(tree, rel, fw) if fw.group_id else []
+    m.web_app = is_web_app(tree, rel, rules, m)
+    return m
+
+
+def _modules(tree: Tree, rules: Any, fw: Framework) -> list[Module]:
+    return [_module_of(tree, rel, rules, fw) for rel in tree.modules]
+
+
+def find_modules(root: Path, rules: Any, core_match: CoreMatch) -> list[Module]:
+    """프로젝트의 Maven 모듈 목록을 반환한다. 루트 pom이 없으면 빈 목록이다.
+    ``<modules>``에 없는 폴더, 링크인 폴더, ``files.skip_dirs`` 아래 폴더는 모듈로 보지 않는다.
+    모듈마다 웹 모듈 여부, JSP, 프레임워크 계열 의존성을 채운다."""
+    tree = read_tree(Path(root), rules)
+    return _modules(tree, rules, find_framework(tree, core_match, rules))
+
+
+def unwritten_family(tree: Tree, fw: Framework) -> list[tuple[str, str, str]]:
+    """버전이 프로젝트 안 어디에도 적혀 있지 않은 계열 의존성을 (pom, g, a) 목록으로 반환한다.
+    버전이 없는 의존성인데 같은 체인에 버전 있는 관리 항목이 없고 프로젝트 밖의 부모가 계열이 아닌 경우다.
+    그 버전은 프로젝트 밖의 부모가 정한다."""
+    out: list[tuple[str, str, str]] = []
+    if not fw.group_id:
+        return out
+    managed: dict[str, set[tuple[str, str]]] = {}
+    for rel in tree.poms:
+        managed[rel] = {(d.group_id, d.artifact_id) for d in family_deps(tree, rel, fw) if d.managed and d.version}
+    for rel in sorted(tree.poms):
+        chain = tree.chain(rel)
+        top = tree.poms[chain[-1]] if chain else tree.poms[rel]
+        if top.parent_gav is not None and fw.member(tree.resolve(top.path, top.parent_gav[0]),
+                                                    tree.resolve(top.path, top.parent_gav[1])):
+            continue                                  # 계열 부모를 올리면 그 부모가 버전을 정한다
+        for d in family_deps(tree, rel, fw):
+            if d.managed or d.version:
+                continue
+            if any((d.group_id, d.artifact_id) in managed.get(q, set()) for q in chain):
+                continue
+            out.append((rel, d.group_id, d.artifact_id))
+    return out
+
+
+def _outside_version(tree: Tree, rel: str, g: str, a: str, rules: Any) -> str:
+    """프로젝트 밖 부모 pom을 로컬 저장소에서 읽어 g:a의 관리 버전을 반환한다. 찾지 못하면 빈 문자열이다.
+    저장소 위치는 규칙 ``upgrade.local_repository``다. 비어 있으면 찾지 않는다.
+
+    One level only: the parent's own `<dependencyManagement>`, `${…}` resolved with its own properties and
+    `project.version`. Read through the same walls as a project pom (regular file, `files.max_xml_kb`)."""
+    repo = rules.text("upgrade.local_repository").strip() if rules is not None else ""
+    chain = tree.chain(rel)
+    top = tree.poms[chain[-1]] if chain else None
+    if not repo or top is None or top.parent_gav is None:
+        return ""
+    pg, pa, pv = (tree.resolve(top.path, x) for x in top.parent_gav)
+    if not (safe_name(pg) and safe_name(pa) and safe_name(pv)):
+        return ""
+    path = Path(repo).joinpath(*pg.split("."), pa, pv, f"{pa}-{pv}.pom")
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return ""
+    except OSError:
+        return ""
+    raw = read_capped(path, _max_xml(rules))
+    proot = parse_pom_bytes(raw) if raw is not None else None
+    if proot is None:
+        return ""
+    props = {_local(p): (p.text or "").strip() for p in (child(proot, "properties") if child(proot, "properties")
+                                                         is not None else [])}
+    props.setdefault("project.version", text(proot, "version") or pv)
+    for el, managed in dependency_elements(proot):
+        if managed and (text(el, "groupId"), text(el, "artifactId")) == (g, a):
+            v = text(el, "version")
+            for _ in range(10):
+                if "${" not in v:
+                    break
+                v = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), v)
+                if len(v) > _MAX_VALUE:
+                    return ""
+            return "" if "${" in v else v
+    return ""
+
+
+def _newest(versions: list[str]) -> str:
+    best = ""
+    for v in versions:
+        if not v:
+            continue
+        if not best:
+            best = v
+            continue
+        if parse_version(v) > parse_version(best):
+            best = v
+    return best
+
+
+def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch) -> Summary:
+    """프로젝트가 프레임워크를 쓰는지, 올릴 것이 있는지 내용을 보고 판단한다. 파일은 읽기만 한다.
+    - 어떤 pom도 프레임워크 계열을 의존성이나 부모로 쓰지 않으면 프레임워크 프로젝트가 아니다
+    - dependencyManagement에만 있으면 프레임워크 프로젝트가 아니다
+    - web.xml이 없고 이미 Boot 방식이며 버전이 대상보다 낮지 않으면 올릴 것이 없다
+    - 그 밖에는 올린다
+
+    The target versions are `upgrade.min_version` (set whenever the upgrade runs) and `upgrade.version` (when
+    pinned); below either = upgradable. When neither is known, a Boot-style project without `web.xml` counts as
+    already on the Boot line (the older lines support only the classic style). `current_version` is the
+    highest resolved version of the family dependencies and of a family `<parent>`, plus the version a parent
+    outside the tree manages for a family dependency written without one (read from `upgrade.local_repository`);
+    `UNKNOWN_VERSION` when only such dependencies exist and that version cannot be read (an unknown version counts
+    as below the target)."""
+    tree = read_tree(Path(root), rules)
+    fw = find_framework(tree, core_match, rules)
+    modules = _modules(tree, rules, fw)
+    if not fw.group_id or not fw.used:
+        why = "no pom of the project declares an artifact of the framework family"
+        if "pom.xml" not in tree.poms:
+            why = "the project has no readable root pom"
+        elif fw.group_id:
+            why = "the framework appears only in dependencyManagement, no pom uses it"
+        return Summary(framework=False, upgradable=False, reason=why, modules=modules)
+    deps = [d for rel in sorted(tree.poms) for d in family_deps(tree, rel, fw)]
+    parents = [tree.resolve(rel, tp.parent_gav[2]) for rel, tp in sorted(tree.poms.items())
+               if tp.parent_gav is not None and not tp.parent
+               and fw.member(tree.resolve(rel, tp.parent_gav[0]), tree.resolve(rel, tp.parent_gav[1]))]
+    current = _newest([d.resolved for d in deps] + parents)
+    unwritten = unwritten_family(tree, fw)
+    outside = [_outside_version(tree, rel, g, a, rules) for rel, g, a in unwritten]
+    current = _newest([current, *outside])
+    if not current and unwritten:
+        current = UNKNOWN_VERSION                     # 프로젝트 밖의 부모가 정한 버전을 읽지 못했다
+    s = Summary(framework=True, group_id=fw.group_id, core=fw.core, current_version=current, modules=modules)
+    web = [m for m in modules if m.web_xml]
+    if not web and any(m.boot_style for m in modules):
+        refs = [v for v in (rules.text("upgrade.version").strip(), rules.text("upgrade.min_version").strip()) if v]
+        # 대상 버전을 알고 지금 버전이 그 가운데 하나보다 낮을 때만 올린다
+        below = current == UNKNOWN_VERSION or (
+            bool(current) and any(parse_version(current) < parse_version(r) for r in refs))
+        if not below:
+            s.upgradable = False
+            s.reason = "the project is already in Boot style" + (
+                f" on a version not below {max(refs, key=parse_version)}" if refs and current else "")
+            return s
+    s.upgradable = True
+    s.reason = (f"the project declares the framework {fw.core}; {len(web)} web module(s), "
+                f"{len(modules) - len(web)} other module(s)")
+    return s
+
+
+__all__ = [
+    "UNKNOWN_VERSION",
+    "UNREADABLE_REASONS",
+    "WEB_APP_ARTIFACTS",
+    "Framework",
+    "Tree",
+    "TreePom",
+    "child",
+    "children",
+    "dependency_elements",
+    "family_deps",
+    "family_prefix",
+    "family_prefixes",
+    "find_framework",
+    "find_modules",
+    "has_boot_annotation",
+    "is_web_app",
+    "parse_pom_bytes",
+    "read_capped",
+    "read_tree",
+    "safe_coordinate",
+    "safe_dir",
+    "safe_file",
+    "safe_name",
+    "text",
+    "unwritten_family",
+    "upgradable_summary",
+]

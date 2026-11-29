@@ -104,8 +104,12 @@ FAILURE_RESULTS = frozenset({"no_change", "regressed", "reverted", "apply_failed
 OUT_OF_SCOPE = "out_of_scope"
 SCOPE_FULL = "full"
 SCOPE_REDUCED = "jdk-jakarta"
+# 프레임워크 업그레이드를 적용한 실행의 범위. Spring Boot 위의 프로젝트라 jdk-jakarta와 다른 범위로 센다
+SCOPE_UPGRADED = "fw-upgrade"
 # 프레임워크 검사 문장의 시작 부분. sbmig.loop.fixloop.FRAMEWORK_GUARD_PREFIX와 같아야 한다
 GUARD_NOTE = "framework project:"
+# 업그레이드를 적용한 실행의 프레임워크 검사 문장 머리(sbmig.loop.fixloop의 검사 문장). GUARD_NOTE로 시작한다
+UPGRADED_GUARD_NOTE = "framework project: upgraded to its Spring Boot line;"
 TEXT_CHARS = 4000
 REASON_CHARS = 600                # ScriptRun.reason / CaseScript.reason / last_failure 길이 제한
 RUN_FILES = 50                    # ScriptRun.files에 남기는 파일 수
@@ -1493,6 +1497,7 @@ class CaseStore:
         저장소에 있던 기록과 합친다. errors.jsonl에서 만든 기록 수를 반환한다."""
         derived: dict[int, dict[tuple[str, int, int], ScriptRun]] = {}
         augments: dict[int, list[tuple[str, int, int]]] = {}
+        upgraded = self._upgraded_runs(case)
         for e in es:
             for t in e.tries:
                 result = self._ran(t)
@@ -1507,7 +1512,8 @@ class CaseStore:
                 per[key] = ScriptRun(run_id=e.run_id, project=e.project, round=int(t.round), n=int(t.n),
                                      result=result, reason=self._reason(run_reason(result, t.note, head)),
                                      files=self._run_files(t.files), at=e.at,
-                                     scope=SCOPE_REDUCED if result == OUT_OF_SCOPE else "")
+                                     scope=self._rollback_scope(e.run_id, t, upgraded) if result == OUT_OF_SCOPE
+                                     else "")
                 if t.source == "llm-augment":
                     augments.setdefault(v, []).append(key)
         n = 0
@@ -1537,6 +1543,25 @@ class CaseStore:
             if s.parent is None and s.version in augments:
                 self._lineage(s, augments[s.version], merged)
         return n
+
+    @staticmethod
+    def _upgraded_runs(case: CaseInfo) -> set[str]:
+        """케이스의 저장 기록에서 업그레이드를 적용한 실행(범위 fw-upgrade)으로 기록된 실행 ID를 모은다."""
+        out = {s.created_by for s in case.scripts if s.created_by and scope_of(s.scope) == SCOPE_UPGRADED}
+        out |= {r.run_id for s in case.scripts for r in s.runs if r.run_id and scope_of(r.scope) == SCOPE_UPGRADED}
+        return out
+
+    @staticmethod
+    def _rollback_scope(run_id: str, t: FixTry, upgraded: set[str]) -> str:
+        """errors.jsonl에서 다시 만든, 프레임워크 검사가 되돌린 실행의 범위를 정한다.
+        그 실행이 업그레이드를 적용한 실행으로 보이면 fw-upgrade, 아니면 jdk-jakarta다.
+
+        Upgraded = the try's note carries `UPGRADED_GUARD_NOTE` (the loop's guard sentence of an applied upgrade)
+        or the case's own records name the run with scope `fw-upgrade`. Everything else keeps `SCOPE_REDUCED`, the
+        value every rebuilt rollback had before, so the records of runs that are not upgraded stay byte-identical."""
+        if UPGRADED_GUARD_NOTE in (t.note or "") or (run_id and run_id in upgraded):
+            return SCOPE_UPGRADED
+        return SCOPE_REDUCED
 
     @staticmethod
     def _derived_scope(s: CaseScript, r: ScriptRun) -> ScriptRun:

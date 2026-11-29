@@ -1,0 +1,663 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "war",
+  "libraries": [
+    "logback",
+    "javax-servlet",
+    "jsp",
+    "spring-webmvc",
+    "dbcp1"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-upgraded",
+      "framework-project"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-converted",
+      "restructure-failed",
+      "hollow-reactor",
+      "rewrite-failed",
+      "rewrite-parse-problems",
+      "javax-api-on-classpath"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "upgrade"
+      },
+      {
+        "event": "framework_upgrade_planned",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0"
+      },
+      {
+        "event": "framework_project",
+        "scope": "jdk-jakarta",
+        "way": "upgrade",
+        "name": "Example",
+        "fix_loop": true,
+        "evidence.0.source": "direct",
+        "evidence.0.artifact": "com.example.fw:example-fw-core",
+        "evidence.0.version": "1.0.0"
+      },
+      {
+        "event": "plan",
+        "scope": "jdk-jakarta",
+        "steps": [
+          "transform.rewrite",
+          "transform.jsp_jakarta",
+          "transform.framework_upgrade",
+          "verify.build"
+        ],
+        "fix_loop": true
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true,
+        "recipes": [
+          "org.openrewrite.java.migrate.UpgradeToJava21",
+          "org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta",
+          "org.openrewrite.java.spring.framework.UpgradeSpringFramework_7_0"
+        ]
+      },
+      {
+        "event": "scopes_restored",
+        "step": "transform.rewrite"
+      },
+      {
+        "event": "framework_upgraded",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0",
+        "modules.0.path": ".",
+        "modules.0.web": "true",
+        "modules.0.packaging": "war",
+        "errors": 0,
+        "removed": 3,
+        "kept_xml": [
+          "classpath:applicationContext.xml"
+        ],
+        "counts.poms": 1,
+        "counts.family_versions": 1,
+        "counts.context_files": 1,
+        "counts.beans_removed": 7,
+        "counts.beans_kept": 3,
+        "counts.dispatcher_files": 2,
+        "counts.dispatcher_carried": 0,
+        "counts.registrations": 2,
+        "counts.xml_fixes": 1,
+        "counts.namespaces": 2,
+        "counts.logback_fixes": 2,
+        "counts.files_removed": 3,
+        "counts.newer_pins_kept": 0,
+        "moved": 0
+      },
+      {
+        "event": "framework_upgrade_facts",
+        "after_capture": true
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_upgrade_skipped"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "framework_upgrade_unavailable"
+      },
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "verify_loop_skipped"
+      },
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "asis_parent_aligned"
+      },
+      {
+        "event": "rewrite",
+        "ok": false
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_mode"
+      },
+      {
+        "event": "build_tool",
+        "ok": true
+      },
+      {
+        "event": "framework_upgrade_planned"
+      },
+      {
+        "event": "effective_pom",
+        "ok": true
+      },
+      {
+        "event": "framework_project"
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true
+      },
+      {
+        "event": "scopes_restored"
+      },
+      {
+        "event": "framework_upgraded"
+      },
+      {
+        "event": "framework_upgrade_facts"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      }
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-basic",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "pom_parent": {
+          "path": "pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": []
+        }
+      },
+      {
+        "pom_dependency_versioned": {
+          "path": "pom.xml",
+          "artifacts": [
+            "com.example.fw:example-fw-core"
+          ],
+          "version": "2.0.0"
+        }
+      },
+      {
+        "pom_dependency_unversioned": {
+          "path": "pom.xml",
+          "artifacts": [
+            "org.springframework:spring-webmvc",
+            "org.springframework:spring-jdbc",
+            "com.h2database:h2",
+            "jakarta.servlet:jakarta.servlet-api"
+          ]
+        }
+      },
+      {
+        "pom_dependency_present": {
+          "path": "pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-webmvc",
+            "org.springframework.boot:spring-boot-starter-jdbc",
+            "org.springframework.boot:spring-boot-starter-tomcat",
+            "org.apache.tomcat.embed:tomcat-embed-jasper",
+            "jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api",
+            "org.glassfish.web:jakarta.servlet.jsp.jstl",
+            "org.jboss:jboss-vfs",
+            "jakarta.servlet:jakarta.servlet-api"
+          ]
+        }
+      },
+      {
+        "pom_dependency_versioned": {
+          "path": "pom.xml",
+          "artifacts": [
+            "org.jboss:jboss-vfs"
+          ]
+        }
+      },
+      {
+        "pom_dependency_absent": {
+          "path": "pom.xml",
+          "artifacts": [
+            "javax.servlet:javax.servlet-api",
+            "javax.servlet:jstl"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<artifactId>spring-boot-maven-plugin</artifactId>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<failOnMissingWebXml>false</failOnMissingWebXml>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<scope>provided</scope>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "not_contains": "<version>2.6</version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "not_contains": "<version>1.0.0</version>\n        </dependency>"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "src/main/webapp/WEB-INF/web.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "src/main/webapp/WEB-INF/action-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "src/main/webapp/WEB-INF/json-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "**/*-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "*-boot"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "src/main/webapp/WEB-INF/jsp/order/list.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "src/main/webapp/css/shop.css"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<alias name=\"dataSource\" alias=\"shopDataSource\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"shopDao\" class=\"com.example.fw.dao.ExampleJdbcDao\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"transactionManager\" class=\"com.example.fw.tx.ExampleDataSourceTransactionManager\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<ref bean=\"shopDataSource\"/>",
+          "not_contains": "<ref local"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"orderCodeFormatter\" class=\"com.example.shop.order.OrderCodeFormatter\">",
+          "not_contains": "BasicDataSource"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "not_contains": "PropertyPlaceholderConfigurer"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "not_contains": "id=\"serviceManager\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "not_contains": "id=\"queryManager\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "not_contains": "${db."
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.url=${db.url}"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.driver-class-name=${db.driver}"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.username=${db.username}"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.password=${db.password}"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.hikari.maximum-pool-size=20"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "example.web.mvc.url-pattern=*.mvc"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "example.web.json.url-pattern=*.json"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.mvc.view.prefix=/WEB-INF/jsp/"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.mvc.view.suffix=.jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.servlet.encoding.charset=UTF-8"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "server.servlet.session.timeout=30m",
+          "not_contains": ".enabled="
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/service/order-service.xml",
+          "contains": "<service xmlns=\"http://www.example.invalid/examplefw/service\" name=\"order\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/query/order.example_sql",
+          "contains": "<queryMap xmlns=\"http://www.example.invalid/examplefw/query\" name=\"order\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/logback.xml",
+          "contains": "<logger name=\"com.example.shop\" level=\"DEBUG\"/>",
+          "not_contains": "<level value"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/boot/OrderWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/boot/OrderWebApplication.java",
+          "contains": "extends SpringBootServletInitializer"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.shop.web.RequestLogFilter()"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.shop.web.AppStartupListener()",
+          "not_contains": "new com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/web/RequestLogFilter.java",
+          "contains": "import jakarta.servlet.Filter;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/web/AppStartupListener.java",
+          "contains": "import jakarta.servlet.ServletContextListener;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/shop/order/OrderCodeFormatter.java",
+          "contains": "import com.example.fw.core.FwStrings;"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "target/order-web.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "target/order-web.war",
+          "present": [
+            "WEB-INF/classes/com/example/shop/boot/OrderWebApplication\\.class",
+            "WEB-INF/classes/com/example/shop/boot/WebXmlRegistrations\\.class",
+            "WEB-INF/classes/application\\.properties",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/service/order-service\\.xml",
+            "WEB-INF/classes/query/order\\.example_sql",
+            "WEB-INF/jsp/order/list\\.jsp",
+            "css/shop\\.css",
+            "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar",
+            "WEB-INF/lib/HikariCP-.*\\.jar",
+            "WEB-INF/lib/jakarta\\.servlet\\.jsp\\.jstl-.*\\.jar",
+            "WEB-INF/lib/jboss-vfs-.*\\.jar",
+            "WEB-INF/lib-provided/tomcat-embed-jasper-.*\\.jar",
+            "org/springframework/boot/loader/launch/WarLauncher\\.class"
+          ],
+          "absent": [
+            "WEB-INF/web\\.xml",
+            "WEB-INF/[^/]*-servlet\\.xml",
+            "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
+            "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
+            "WEB-INF/lib/jstl-1\\..*\\.jar",
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Framework upgraded"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Framework version: `1.0.0` → `2.0.0`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `classpath:applicationContext.xml`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`DATASOURCE_OPTIONS`",
+          "not_contains": "`DATASOURCE_KEPT`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "**The Example framework was upgraded to its Spring Boot line; JDK 21 and Jakarta were applied.**"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "not_contains": "the framework version is kept"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "not_contains": "부모 pom과 프레임워크 버전은 그대로"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| As-is | java 1.8, spring boot -, spring 5.3.39, 1 pom(s) |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "not_contains": "<spring.version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "after the recipes (OpenRewrite) the framework was raised to its Spring Boot line"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "not_contains": "접수 단계에서 프레임워크를"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`DATASOURCE_OPTIONS`",
+          "not_contains": "`WEB_FOLLOWUP`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.main.allow-bean-definition-overriding=true"
+        }
+      }
+    ]
+  }
+}

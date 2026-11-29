@@ -43,6 +43,12 @@ REASON_BOOT = "spring boot 4 upgrade"
 REASON_OTHER = "recipe / fix script"
 # 수정 시도 없이 레시피만 pom을 바꾼 축소 실행에서 쓰는 이유 문구
 REASON_RECIPE = "recipe"
+# 프레임워크를 업그레이드한 실행에서 그 단계의 커밋이 바꾼 버전, 그 단계와 다른 단계가 함께 바꾼 버전, 구분할 수 없는 버전
+REASON_UPGRADE = "framework upgrade"
+REASON_UPGRADE_AND_OTHER = "framework upgrade and recipe / fix script"
+# 적용한 수정 시도가 없는 실행에서는 다른 쪽이 레시피뿐이다
+REASON_UPGRADE_AND_RECIPE = "framework upgrade and recipe"
+REASON_RECIPE_OR_UPGRADE = "recipe or framework upgrade (see \"Framework upgraded\")"
 CARRIED_LIST_MAX = 5
 # "code rewritten by the LLM for <library>" 한 줄에 나열하는 파일 수
 LLM_FILES_MAX = 5
@@ -910,6 +916,67 @@ def merge_conflict_lines(report: RunReport) -> list[str]:
     return out
 
 
+def _version_marks(view: Any, sha: str) -> Optional[dict[str, tuple]]:
+    """커밋 sha의 pom들에서 키(``g:a``)마다 버전 표기를 모은다. 읽을 수 없으면 None을 반환한다.
+    표기는 pom 경로, 선언 위치, 버전 글, 그 글이 가리키는 속성의 값이다. 다른 pom의 속성도 이름으로 찾는다."""
+    from sbmig.analyze.pom_parser import is_skipped_path, parse_pom_text
+    try:
+        paths = sorted(p for p in view.tree_entries(sha) if p.rsplit("/", 1)[-1] == "pom.xml"
+                       and not is_skipped_path(p))
+    except Exception:  # noqa: BLE001 - git이 없거나 커밋이 없으면 구분하지 못한다
+        return None
+    raws = []
+    for p in paths:
+        text = view.file_at(sha, p)
+        if text is None:
+            return None
+        try:
+            raws.append(parse_pom_text(text, p))
+        except (ValueError, OSError, LookupError):
+            continue
+    props: dict[str, list[str]] = {}
+    for r in raws:
+        for k, v in r.properties.items():
+            props.setdefault(k, []).append(f"{r.path}={v}")
+
+    def resolved(version: Optional[str]) -> tuple:
+        names = re.findall(r"\$\{([^}]+)\}", version or "")
+        return tuple(sorted(x for n in names for x in props.get(n, [])))
+
+    marks: dict[str, list] = {}
+    for r in raws:
+        for where, items in (("dependency", r.deps), ("managed", r.managed), ("plugin", r.plugins)):
+            for d in items:
+                key = f"{d.group_id}:{d.artifact_id}"
+                marks.setdefault(key, []).append((r.path, where, d.version or "", resolved(d.version)))
+    return {k: tuple(sorted(v)) for k, v in marks.items()}
+
+
+def _upgrade_touches(view: Any, report: RunReport) -> Optional[tuple[set[str], set[str]]]:
+    """프레임워크를 업그레이드한 실행에서 업그레이드 커밋이 버전 표기를 바꾼 키와, 다른 커밋이 바꾼 키를 반환한다.
+    업그레이드한 실행이 아니면 None을, 커밋을 읽지 못하면 빈 집합 둘을 반환한다.
+
+    Snapshots: the first commit (as-is), the upgrade commit's parent, the upgrade commit, and HEAD. A key the upgrade
+    commit changed is `upgrade`; a key also changed before it or after it is `upgrade and other`."""
+    u = getattr(report, "upgrade", None)
+    sha = str(getattr(u, "commit", "") or "") if u is not None and getattr(u, "upgraded", False) else ""
+    if not sha:
+        return None
+    try:
+        first, head = view.first_commit(), view.head()
+    except Exception:  # noqa: BLE001 - git이 없는 보기에서는 구분하지 못한다
+        return set(), set()
+    snaps = [_version_marks(view, x) for x in (first, f"{sha}^", sha, head)]
+    if any(m is None for m in snaps):
+        return set(), set()
+    asis, pre, post, final = snaps
+
+    def changed(a: dict, b: dict) -> set[str]:
+        return {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
+
+    return changed(pre, post), changed(asis, pre) | changed(post, final)
+
+
 def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Optional[dict[str, Any]],
            cfg: Any) -> HandoverSummary:
     """인수인계 데이터를 실제로 만든다.
@@ -935,6 +1002,22 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
     tried = any(pr.attempts for pr in report.phases or [])
     other_reason = REASON_RECIPE if reduced and not tried else REASON_OTHER
     boot_reason = other_reason if reduced else REASON_BOOT
+    # 프레임워크를 업그레이드한 실행은 업그레이드 단계가 바꾼 버전을 그 단계의 몫으로 쓴다
+    touches = _upgrade_touches(view, report)
+    # 적용한 수정 시도가 있을 때만 업그레이드와 함께 바꾼 쪽에 빌드 오류 수정을 넣는다
+    fixed = any(getattr(a, "applied", False) for pr in report.phases or [] for a in pr.attempts or [])
+
+    def made_by(key: str, default: str) -> str:
+        if touches is None:
+            return default
+        by_upgrade, by_other = touches
+        if not by_upgrade and not by_other:
+            return REASON_RECIPE_OR_UPGRADE         # 커밋을 읽지 못했다. 어느 쪽인지 말하지 않는다
+        if key in by_upgrade:
+            if key not in by_other:
+                return REASON_UPGRADE
+            return REASON_UPGRADE_AND_OTHER if fixed else REASON_UPGRADE_AND_RECIPE
+        return default
 
     notes = _notes(report)
     optional, mandatory = _restructure_keys(notes)
@@ -967,7 +1050,8 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
         if k in bb and k in ba:
             if bb[k][0] != ba[k][0]:
                 changes.append(VersionChange(kind="bom", key=k, before=bb[k][0], after=ba[k][0],
-                                             reason=boot_reason if _is_spring(k) else other_reason, pom=ba[k][1]))
+                                             reason=made_by(k, boot_reason if _is_spring(k) else other_reason),
+                                             pom=ba[k][1]))
         elif k in bb:
             h.removed.append(f"bom {_coord(k, bb[k][0])}")
         else:
@@ -996,8 +1080,8 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
         if key in mandatory:
             return REASON_MANDATORY
         if _is_spring(key):
-            return boot_reason
-        return other_reason
+            return made_by(key, boot_reason)
+        return made_by(key, other_reason)
 
     for k in sorted(set(db) | set(da)):
         if k in db and k in da:
@@ -1037,22 +1121,103 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
     for k in sorted(set(plb) & set(pla)):
         if plb[k][0] != pla[k][0]:
             changes.append(VersionChange(kind="plugin", key=k, before=plb[k][0], after=pla[k][0],
-                                         reason=boot_reason if _is_spring(k) else other_reason, pom=pla[k][1]))
+                                         reason=made_by(k, boot_reason if _is_spring(k) else other_reason),
+                                         pom=pla[k][1]))
 
     order = {"parent": 0, "bom": 1, "dependency": 2, "plugin": 3, "property": 4}
     changes.sort(key=lambda c: (order.get(c.kind, 9), c.key))
     h.changes = changes
     h.carried_over = [c for c in changes if c.carried_over]
     h.merge_conflicts = merge_conflict_lines(report)
-    _fill_properties(h, report, cfg)
+    _fill_properties(h, report, cfg, view)
     h.from_here = _from_here(h, report, cfg, view)
     return h
 
 
-def _fill_properties(h: HandoverSummary, report: RunReport, cfg: Any) -> None:
-    """외부 설정 표와 안내 줄을 채운다. 표가 비면 안내도 비운다. 실패해도 인수인계는 계속 만든다."""
+# 업그레이드한 실행의 참조 위치 표시. 렌더러가 말로 바꾼다(markdown.upgraded_location)
+BEFORE_UPGRADE = " (before the upgrade)"
+NOW_IN_PROPERTIES = " (now in application.properties)"
+
+
+def _upgrade_files(view: Any, report: RunReport) -> Optional[set[str]]:
+    """업그레이드 커밋이 고치거나 옮기거나 없앤 파일을 반환한다. 업그레이드한 실행이 아니거나 읽지 못하면 None이다."""
+    u = getattr(report, "upgrade", None)
+    sha = str(getattr(u, "commit", "") or "") if u is not None and getattr(u, "upgraded", False) else ""
+    if not sha or view is None:
+        return None
+    try:
+        files = set(view.changed_between(f"{sha}^", sha))
+    except Exception:  # noqa: BLE001 - git이 없는 보기에서는 표시하지 않는다
+        return None
+    files |= {str(x) for x in (getattr(u, "removed", None) or [])}
+    for x in getattr(u, "moved", None) or []:
+        files.add(str(x.get("from", "")) if isinstance(x, dict) else str(x))
+    return {f.replace("\\", "/") for f in files if f}
+
+
+def _boot_properties_text(view: Any) -> str:
+    """HEAD의 ``application.properties`` 내용을 모두 이어서 반환한다. 읽지 못하면 빈 글이다."""
+    try:
+        head = view.head()
+        paths = [p for p in view.tree_entries(head) if p.endswith("src/main/resources/application.properties")]
+        return "\n".join(view.file_at(head, p) or "" for p in paths)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def mark_upgraded_refs(rows: list[str], touched: set[str], boot_props: str) -> list[str]:
+    """업그레이드가 고친 파일을 가리키는 참조 위치에서 줄 번호를 빼고 표시를 붙인다.
+    그 키를 이제 ``application.properties``가 읽으면 그렇게 적는다. 다른 칸은 그대로 둔다."""
+    out = []
+    for row in rows:
+        cells = split_property_row(row)
+        key = cells[0]
+        moved = bool(key) and ("${" + key + "}" in boot_props or "${" + key + ":" in boot_props)
+        parts = []
+        for part in [p.strip() for p in cells[2].split(", ")]:
+            m = re.match(r"^(?P<f>.+?)(?::\d+)?(?P<more> \(\+\d+ more\))?$", part)
+            f = m.group("f") if m else part
+            if f in touched:
+                part = f + (NOW_IN_PROPERTIES if moved else BEFORE_UPGRADE) + ((m.group("more") or "") if m else "")
+            if part not in parts:
+                parts.append(part)
+        cells[2] = ", ".join(parts)
+        out.append(PROPERTY_SEP.join(cells))
+    return out
+
+
+# 업그레이드한 실행의 JNDI 안내. 남긴 XML에 JNDI 조회가 있다고 업그레이드 항목이 말할 때만 쓴다
+UPGRADE_JNDI_GUIDE = ("A JNDI DataSource is not found in the embedded Tomcat: the upgrade kept the XML definition "
+                      "with the JNDI lookup (see \"Datasource left in the XML\" in the upgrade section); replace it "
+                      "with spring.datasource.url / username / password / driver-class-name.")
+# 재구성이 만든 사본(legacy-config/)을 말하는 줄과 키. 업그레이드한 실행에는 그 사본이 없다
+_RESTRUCTURE_COPY = "legacy-config/"
+_IMPORTED_CONTEXT_KEY = "contextConfigLocation"
+
+
+def upgraded_property_view(rows: list[str], guide: list[str], report: RunReport) -> tuple[list[str], list[str]]:
+    """업그레이드한 실행의 외부 설정 표와 안내를 그 실행에 맞게 고친다. 보고서를 그릴 때 쓴다(저장된 보고서에도 맞게).
+    컨텍스트 위치(``contextConfigLocation``, context-param) 줄은 뺀다: 업그레이드 절이 불러오는 XML을 적고, 넣을 값이 없다.
+    재구성 사본(``legacy-config/``)을 말하는 안내는 뺀다. 남긴 데이터소스에 JNDI 조회가 있으면 그 사실의 안내를 넣는다."""
+    rows = [r for r in rows if split_property_row(r)[:2] != [_IMPORTED_CONTEXT_KEY, "context-param"]]
+    guide = [g for g in guide if _RESTRUCTURE_COPY not in g]
+    u = report.upgrade
+    jndi = any(str(it.get("code", "")) == "DATASOURCE_KEPT" and
+               any(p.strip().split(": ", 1)[0] == "jndi-lookup" for p in str(it.get("what", "")).split("; "))
+               for it in (getattr(u, "items", None) or []) if isinstance(it, dict))
+    if jndi and rows:
+        guide.append(UPGRADE_JNDI_GUIDE)
+    return rows, guide
+
+
+def _fill_properties(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None) -> None:
+    """외부 설정 표와 안내 줄을 채운다. 표가 비면 안내도 비운다. 실패해도 인수인계는 계속 만든다.
+    업그레이드한 실행이면 업그레이드가 고친 파일의 참조 위치를 업그레이드 전 위치로 표시한다."""
     try:
         h.properties_to_set = property_rows(_inventory(report), cfg)
+        touched = _upgrade_files(view, report) if h.properties_to_set else None
+        if touched:
+            h.properties_to_set = mark_upgraded_refs(h.properties_to_set, touched, _boot_properties_text(view))
         h.properties_guide = property_guide(cfg) if h.properties_to_set else []
     except Exception as e:  # pragma: no cover
         log.debug("properties rows skipped: %s", e)

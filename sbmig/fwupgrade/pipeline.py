@@ -1,0 +1,1276 @@
+"""프레임워크 업그레이드의 부품을 이어 붙여 트리 전체의 편집 목록을 만드는 모듈. 파일에는 쓰지 않는다.
+
+Contract: docs/FW-UPGRADE.md sections 3 to 10, records in ``sbmig/fwupgrade/model.py``. Entry functions:
+``upgradable_summary`` (= ``modules.upgradable_summary``), ``upgrade_project`` (reads, returns ``UpgradeResult``)
+and ``check_result`` (the wall between the parts; empty list = fine). The caller applies the edits
+(``sbmig.loop.upgrade.apply_edits``).
+
+Order inside ``upgrade_project`` (each part reads the state the earlier ones left, so one path gets one edit):
+1. per web module: ``web.xml`` (``parse_web_xml``), its dispatcher files (``read_dispatcher``), the root context
+   files (``applicationContext.xml`` at a resource root, the ``contextConfigLocation`` files of a
+   ``ContextLoaderListener``) and every file they ``<import>``, resolved inside the module only (a location that
+   cannot be resolved is an item, never a guess); ``plan_context`` over all of them; files under the webapp root
+   move to the resource root keeping their path below ``WEB-INF`` (a taken name gets the prefix ``webinf-``);
+   ``<import resource>`` values that would no longer resolve after a move become ``classpath:`` locations;
+   ``plan_web`` with the context's bean ids; carried dispatcher files get a free name; the application class, the
+   registrations class and the merged ``application.properties``;
+2. per other module: section 7 on every Spring XML file of its resource roots (``NOT_WEB`` comes from pomplan);
+3. the whole tree: logback fixes, namespaces (section 8), ``MONGO_OPTIONAL``, one ``CONFIG_PATH`` item;
+4. the poms (``plan_poms``) with ``PomFacts.datasource_moved``.
+
+Decisions where the document is silent or would break the run (*sbmig*):
+- ``@ImportResource`` names only the root context files that no other file of the set imports: Spring loads an
+  imported file through its ``<import>``, and loading it twice registers every bean twice (Boot refuses bean
+  definition overriding by default);
+- an unreadable ``web.xml`` stops the upgrade (``errors``): half a web module (Boot starters without the
+  application class) would be worse than the project as uploaded;
+- the same property key from two parts with different values: the first is written, item ``WEB_FOLLOWUP``.
+
+Item texts (``what``): ``<reason>``, ``<reason>: <names>`` or names and counts, never a sentence; the report words
+one sentence per code. The reason codes of this module are ``PIPELINE_REASONS``.
+
+Walls: every project file is read through ``modules.safe_file`` (no symlinked directory, regular files) and
+``contextxml.read_xml_bytes`` (size cap); a refused file is item ``UNREADABLE`` and is left alone. Walks are
+sorted, bounded and never follow links. Item texts hold names and counts only."""
+from __future__ import annotations
+
+import dataclasses
+import logging
+import os
+import posixpath
+import re
+import stat
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from sbmig.analyze.pom_parser import pom_encoding
+from sbmig.analyze.webxml import parse_web_xml
+from sbmig.fwupgrade import contextxml, dispatcher, modules, pomplan, skeleton, webplan, xmlfix, xmlns
+from sbmig.fwupgrade import model as model_mod
+from sbmig.fwupgrade.model import (
+    COUNT_KEYS,
+    EDIT_DELETE,
+    EDIT_MOVE,
+    EDIT_WRITE,
+    ITEM_CODES,
+    ContextFile,
+    DispatcherFile,
+    Edit,
+    Item,
+    MergeFacts,
+    Module,
+    Prop,
+    SpanEdit,
+    Summary,
+    UpgradeOptions,
+    UpgradeResult,
+)
+from sbmig.restructure.webxml_registrations import CLASS_NAME, ClassInfo, RegistrationFacts
+
+log = logging.getLogger(__name__)
+
+_MAX_ENTRIES = 200_000
+_MAX_CONTEXT_FILES = 500
+_ALWAYS_SKIP = (".git", ".sbmig")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9_./*:\-]{1,200}$")
+_JAVA_PACKAGE = re.compile(rb"^[ \t]*package[ \t]+([A-Za-z_][\w.]*)[ \t]*;", re.MULTILINE)
+_ANNOTATED = re.compile(rb"@(?:[\w.]+\.)?Web(?:Servlet|Filter|Listener)\b")
+_HTTP_SERVLET = re.compile(rb"\bextends\s+(?:[\w.]+\.)?HttpServlet\b")
+_CLASSPATH_LITERAL = re.compile(rb'"classpath\*?:([^"\\\r\n]{1,300})"')
+_VALUE_AFTER_EQ = re.compile(r"=\S")
+# 이름만 담아야 하는 항목의 글. 쉼표로 나눈 이름, "이름: 개수", "+N more"만 된다
+_NAME_LIST = re.compile(r"^(?:(?:[^\s,]+(?:: \d+)?|\+\d+(?: more)?)(?:, (?:[^\s,]+(?:: \d+)?|\+\d+(?: more)?))*)?$")
+NAME_ONLY_CODES = ("XML_BEANS_KEPT", "CONFIG_PATH", "XMLNS", "MONGO_OPTIONAL")
+# 이 모듈이 만드는 확인 항목의 사유 코드. ``what``은 ``<사유>`` 또는 ``<사유>: <이름>``이다
+PIPELINE_REASONS = (
+    "not-resolved",        # 모듈 안에서 찾지 못한 위치(classpath가 아닌 것). 그대로 두었다
+    "outside-module",      # 모듈 안에 없는 classpath 위치. @ImportResource에 쓰인 그대로 넣었다
+    "two-values",          # 두 부분이 같은 키를 다른 값으로 주었다. 처음 값을 썼다
+    "already-set",         # 프로젝트의 application.properties가 이미 다른 값으로 정한 키
+    "kept-as-context",     # 루트 컨텍스트 파일이기도 한 dispatcher 파일. 컨텍스트 파일로 남겼다
+    "yaml-overridden",     # 같은 폴더의 application.yml / .yaml. 같은 키는 생성한 properties가 이긴다
+    "missing",             # 읽으려던 파일이 없다
+    "entry-limit",         # 트리의 항목이 너무 많아 뒤쪽은 보지 않았다
+    "pattern-as-written",  # classpath 패턴 위치. 다른 모듈과 jar에도 맞을 수 있어 쓰인 그대로 가져왔다
+    "imported-as-written", # 읽지 못한 루트 컨텍스트 파일. 내용을 고치지 않고 그대로 가져왔다
+    "boot-app-present",    # 이미 Boot 애플리케이션 클래스가 있는 모듈의 web.xml. Spring Boot는 읽지 않는다
+    "placeholder-location",  # ${…}가 있는 contextConfigLocation 위치. 쓰인 그대로 가져왔다. 항목에는 매개변수 이름만 쓴다
+)
+# 이 모듈이 UNREADABLE에 쓰는 코드. contextxml.UNREADABLE_REASONS와 위 코드에서 고른다
+_READ_REASON = {"symbolic link": "not-regular-file", "not a regular file": "not-regular-file",
+                "a parent of the path is not a folder": "not-regular-file", "missing": "missing"}
+
+
+def upgradable_summary(root: Path, rules: Any, core_match: Callable[[str, str], bool]) -> Summary:
+    """프로젝트가 프레임워크를 쓰는지, 올릴 것이 있는지 판단한다. ``modules.upgradable_summary``와 같다.
+    파일은 읽기만 한다."""
+    return modules.upgradable_summary(Path(root), rules, core_match)
+
+
+# ---------------------------------------------------------------------------
+# 상태
+# ---------------------------------------------------------------------------
+def _join(d: str, rel: str) -> str:
+    rel = rel.strip("/")
+    return rel if d in ("", ".") else (f"{d}/{rel}" if rel else d)
+
+
+def _read_reason(why: str) -> str:
+    """파일을 읽지 못한 이유를 사유 코드로 바꿔 반환한다. 모르는 이유는 ``cannot-read``다."""
+    w = (why or "").strip()
+    if w in contextxml.UNREADABLE_REASONS or w in PIPELINE_REASONS or w in modules.UNREADABLE_REASONS:
+        return w
+    return _READ_REASON.get(w, "cannot-read")
+
+
+def _named(reason: str, label: str = "") -> str:
+    """확인 항목의 글 ``<사유>: <이름>``을 만든다. 이름이 비어 있으면 사유만 반환한다."""
+    return f"{reason}: {label}" if label else reason
+
+
+def _placeholder_ok(loc: str) -> bool:
+    """자리표시자가 있는 위치를 생성 Java에 그대로 써도 되면 True를 반환한다.
+    줄바꿈과 제어 문자, 따옴표와 역슬래시가 없고 인증 정보로 보이는 것이 없어야 한다.
+
+    The credential wall is `sbmig.fwconvert.datasource.may_carry_credentials` (a word for password / token / key,
+    or an `@`), so `${db.password}` style names are never written."""
+    from sbmig.fwconvert.datasource import may_carry_credentials
+    t = (loc or "").strip()
+    if not t or len(t) > 300 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in t) or '"' in t or "\\" in t:
+        return False
+    try:
+        return not may_carry_credentials(t)
+    except Exception:  # noqa: BLE001 - 판단할 수 없으면 쓰지 않는다
+        return False
+
+
+def _safe_label(text: str) -> str:
+    """확인 항목에 넣어도 되는 경로 꼴이면 그대로, 아니면 빈 문자열을 반환한다."""
+    t = (text or "").strip()
+    return t if _SAFE_NAME.match(t) and "${" not in t else ""
+
+
+class _State:
+    """편집 한 번의 상태. 파일별 새 내용, 옮김, 지움, 항목, 개수를 모은다."""
+
+    def __init__(self, root: Path, rules: Any):
+        self.root = Path(root)
+        self.rules = rules
+        self.writes: dict[str, bytes] = {}
+        self.moves: dict[str, tuple[str, bytes]] = {}
+        self.deletes: set[str] = set()
+        self.originals: dict[str, bytes] = {}
+        self.items: list[Item] = []
+        self.errors: list[str] = []
+        self.counts: dict[str, int] = {k: 0 for k in COUNT_KEYS}
+        self.kept_xml: list[str] = []
+        self.handled: set[str] = set()          # 웹 모듈 단계가 이미 판단한 XML 파일
+        self.web_datasource: dict[str, str] = {}  # 웹 모듈 폴더별 datasource 판단(moved, kept, none)
+        self.pool_renamed: set[str] = set()     # 남는 XML의 풀 클래스를 dbcp2로 바꾼 모듈 폴더
+
+    # ---- 항목 ----
+    def item(self, code: str, file: str, what: str) -> None:
+        it = Item(code, file, what)
+        if not any(x.code == it.code and x.file == it.file and x.what == it.what for x in self.items):
+            self.items.append(it)
+
+    def count(self, key: str, n: int = 1) -> None:
+        self.counts[key] = self.counts.get(key, 0) + int(n or 0)
+
+    # ---- 읽기 ----
+    def read(self, rel: str) -> tuple[bytes | None, str]:
+        """프로젝트 파일을 읽어 (바이트, 문제)를 반환한다. 없으면 (None, "missing")이다.
+        이번 계획에서 이미 바꾼 파일이면 바뀐 내용을 반환한다."""
+        if rel in self.writes:
+            return self.writes[rel], ""
+        if rel in self.deletes or rel in self.moves:
+            return None, "missing"
+        path, why = modules.safe_file(self.root, rel)
+        if path is None:
+            return None, why
+        data, problem = contextxml.read_xml_bytes(path, self.rules)
+        if data is None:
+            return None, problem or "not read"
+        self.originals.setdefault(rel, data)
+        return data, ""
+
+    def on_disk(self, rel: str) -> bool:
+        """경로에 무엇이든 이미 있으면 True를 반환한다. 링크도 있는 것으로 본다."""
+        try:
+            os.lstat(self.root / rel)
+            return True
+        except OSError:
+            return False
+
+    def taken(self, rel: str) -> bool:
+        """편집이 끝난 뒤 그 경로에 파일이 있게 되면 True를 반환한다."""
+        if rel in self.writes or any(d == rel for d, _ in self.moves.values()):
+            return True
+        if rel in self.deletes or rel in self.moves:
+            return False
+        return self.on_disk(rel)
+
+    # ---- 쓰기 ----
+    def write(self, rel: str, data: bytes) -> None:
+        """파일 하나의 새 내용을 정한다. 원래 내용과 같으면 아무것도 하지 않는다."""
+        if rel in self.moves or rel in self.deletes:
+            raise ValueError(f"{rel}: written after it was moved or removed")
+        for src, (dest, _d) in self.moves.items():
+            if dest == rel:
+                self.moves[src] = (dest, data)
+                return
+        orig = self.originals.get(rel)
+        if orig is None and rel not in self.writes and self.on_disk(rel):
+            got, _why = self.read(rel)
+            orig = got
+        if orig is not None and data == orig and rel not in self.writes:
+            return
+        self.writes[rel] = data
+
+    def move(self, src: str, dest: str, data: bytes) -> None:
+        self.writes.pop(src, None)
+        self.moves[src] = (dest, data)
+
+    def delete(self, rel: str) -> None:
+        self.writes.pop(rel, None)
+        self.deletes.add(rel)
+
+    def edits(self) -> list[Edit]:
+        out = [Edit(EDIT_WRITE, p, d) for p, d in self.writes.items()]
+        out += [Edit(EDIT_MOVE, s, d, dest) for s, (dest, d) in self.moves.items()]
+        out += [Edit(EDIT_DELETE, p) for p in self.deletes]
+        return sorted(out, key=lambda e: (e.path, e.kind))
+
+
+# ---------------------------------------------------------------------------
+# 트리 훑기
+# ---------------------------------------------------------------------------
+def _walk(root: Path, base: str, skip: set[str], budget: list[int], ignored: tuple[str, ...] = ()) -> list[str]:
+    """``base`` 아래 일반 파일의 프로젝트 기준 경로를 이름 순서로 반환한다. 링크는 따라가지 않는다.
+    ``ignored``에 있는 폴더(프로젝트 기준 경로)와 그 아래는 보지 않는다."""
+    start = root / base if base not in ("", ".") else root
+    if base not in ("", ".") and modules.safe_dir(root, base) is None:
+        return []
+    out: list[str] = []
+    stack = [start]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        dirs: list[Path] = []
+        for e in entries:
+            budget[0] -= 1
+            if budget[0] < 0:
+                return out
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                rel_dir = Path(e.path).relative_to(root).as_posix()
+                if e.name not in skip and not any(rel_dir == d or rel_dir.startswith(d + "/") for d in ignored):
+                    dirs.append(Path(e.path))
+            elif stat.S_ISREG(st.st_mode):
+                out.append(Path(e.path).relative_to(root).as_posix())
+        stack.extend(reversed(dirs))
+    return out
+
+
+def _skip(rules: Any) -> set[str]:
+    return set(rules.strs("files.skip_dirs")) | set(_ALWAYS_SKIP)
+
+
+def _ignored(rules: Any) -> tuple[str, ...]:
+    """작업 공간이 이후 검사에서 빼는 폴더(``files.ignored_paths``, 엔진이 덧씌운다)를 반환한다."""
+    return tuple(p.strip("/") for p in rules.strs("files.ignored_paths") if p and p.strip("/"))
+
+
+def _resource_roots(rules: Any, m: Module) -> list[str]:
+    roots = [r.strip("/") for r in rules.strs("files.resource_roots")] or ["src/main/resources"]
+    return [_join(m.dir, r) for r in roots]
+
+
+def _source_dir(tp: Any) -> str:
+    """pom의 ``build/sourceDirectory``가 쓸 수 있는 값이면 그것을, 아니면 ``src/main/java``를 반환한다."""
+    sd = modules.text(modules.child(tp.root, "build"), "sourceDirectory") if tp is not None else ""
+    if sd and "${" not in sd and not sd.startswith("/") and ".." not in sd.split("/") and "\\" not in sd:
+        return sd.strip("/")
+    return "src/main/java"
+
+
+# ---------------------------------------------------------------------------
+# 웹 모듈
+# ---------------------------------------------------------------------------
+def _class_lookup(st: _State, source_dirs: list[str]) -> Callable[[str], ClassInfo | None]:
+    """web.xml에 나온 클래스를 프로젝트 소스에서 찾는 함수를 반환한다. 패키지 경로로 바로 찾는다."""
+    cache: dict[str, ClassInfo | None] = {}
+
+    def lookup(fqcn: str) -> ClassInfo | None:
+        if fqcn in cache:
+            return cache[fqcn]
+        outer = (fqcn or "").split("$", 1)[0]
+        pkg, _, simple = outer.rpartition(".")
+        found: ClassInfo | None = None
+        if simple and re.fullmatch(r"[A-Za-z_$][\w$]*", simple) and re.fullmatch(r"[\w.]*", pkg):
+            for sd in source_dirs:
+                rel = _join(sd, "/".join([*pkg.split("."), f"{simple}.java"]) if pkg else f"{simple}.java")
+                path, _why = modules.safe_file(st.root, rel)
+                data = modules.read_capped(path, 4 * 1024 * 1024) if path is not None else None
+                if data is None:
+                    continue
+                m = _JAVA_PACKAGE.search(data[:65536])
+                if (m.group(1).decode("ascii", "replace") if m else "") != pkg:
+                    continue
+                found = ClassInfo(path=rel, annotated=bool(_ANNOTATED.search(data)),
+                                  http_servlet="$" not in fqcn and bool(_HTTP_SERVLET.search(data)))
+                break
+        cache[fqcn] = found
+        return found
+    return lookup
+
+
+def _class_source(st: _State, source_dirs: list[str]) -> Callable[[str], bytes | None]:
+    """클래스 이름으로 프로젝트의 .java 파일 내용을 돌려주는 함수를 반환한다. 찾지 못하면 None이다.
+    모듈 안의 일반 파일만 읽고 크기는 4 MiB까지다. 패키지 선언이 다르면 그 파일이 아니다.
+
+    For `webplan.plan_web(source=)` (it fills `MergeFacts.servlet_config_aware`). The same walls as
+    `_class_lookup`: `modules.safe_file` (regular files under the project, no link) and `read_capped`."""
+    cache: dict[str, bytes | None] = {}
+
+    def source(fqcn: str) -> bytes | None:
+        if fqcn in cache:
+            return cache[fqcn]
+        outer = (fqcn or "").split("$", 1)[0]
+        pkg, _, simple = outer.rpartition(".")
+        found: bytes | None = None
+        if simple and re.fullmatch(r"[A-Za-z_$][\w$]*", simple) and re.fullmatch(r"[\w.]*", pkg):
+            for sd in source_dirs:
+                rel = _join(sd, "/".join([*pkg.split("."), f"{simple}.java"]) if pkg else f"{simple}.java")
+                path, _why = modules.safe_file(st.root, rel)
+                data = modules.read_capped(path, 4 * 1024 * 1024) if path is not None else None
+                if data is None:
+                    continue
+                m = _JAVA_PACKAGE.search(data[:65536])
+                if (m.group(1).decode("ascii", "replace") if m else "") != pkg:
+                    continue
+                found = data
+                break
+        cache[fqcn] = found
+        return found
+    return source
+
+
+def _find_in_roots(st: _State, roots: list[str], rel: str) -> str:
+    """리소스 폴더들에서 ``rel``을 찾아 프로젝트 기준 경로를 반환한다. 없으면 첫 폴더 기준 경로를 반환한다."""
+    rel = posixpath.normpath(rel.lstrip("/"))
+    for r in roots:
+        cand = _join(r, rel)
+        if st.taken(cand):
+            return cand
+    return _join(roots[0], rel)
+
+
+def _leaves(rel: str) -> bool:
+    return not rel or rel in (".", "..") or rel.startswith("../") or rel.startswith("/") or "\\" in rel \
+        or "\x00" in rel
+
+
+_WILDCARD = re.compile(r"[*?]")
+
+
+def _ant_regex(pattern: str) -> re.Pattern[str]:
+    """Spring의 경로 패턴(``*``, ``?``, ``**``)을 정규식으로 바꿔 반환한다. ``**``는 폴더 여러 단계다."""
+    out: list[str] = []
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:[^/]*/)*")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def _matches(st: _State, base: str, pattern: str) -> list[str]:
+    """``base`` 폴더 아래에서 패턴에 맞는 파일의 프로젝트 기준 경로를 이름 순서로 반환한다. 링크는 따라가지 않는다.
+    패턴의 앞쪽 고정된 폴더부터만 훑는다."""
+    parts = pattern.split("/")
+    fixed: list[str] = []
+    for part in parts[:-1]:
+        if _WILDCARD.search(part):
+            break
+        fixed.append(part)
+    start = _join(base, "/".join(fixed)) if fixed else base
+    rx = _ant_regex(pattern)
+    budget = [20_000]
+    found = []
+    for rel in _walk(st.root, start, _skip(st.rules), budget, _ignored(st.rules)):
+        under = rel[len(base) + 1:] if base not in ("", ".") else rel
+        if rx.match(under):
+            found.append(rel)
+    return sorted(found)
+
+
+def _resolve_all(st: _State, m: Module, roots: list[str], importer: str | None, loc: str) -> tuple[list[str], str]:
+    """컨텍스트 위치 하나를 모듈 안의 프로젝트 기준 경로 목록으로 바꾸고 (경로 목록, 결과)를 반환한다.
+    결과는 ``ok``, ``outside-module``(모듈 안에 없는 classpath 위치), ``not-resolved``(그 밖에 판단할 수 없는 위치)다.
+    ``importer``가 없으면 web.xml의 값이다. 이때 접두사 없는 경로는 webapp 루트 기준이다.
+    패턴이 아닌 경로는 파일이 없어도 그 경로를 반환한다. 패턴은 맞는 파일을 모두 반환한다."""
+    r = (loc or "").strip()
+    if not r or "${" in r or "#{" in r:
+        return [], "not-resolved"
+    for pre in ("classpath*:", "classpath:"):
+        if r.startswith(pre):
+            tail = posixpath.normpath(r[len(pre):].lstrip("/"))
+            if _leaves(tail):
+                return [], "not-resolved"
+            if _WILDCARD.search(tail):
+                hits = [h for root in roots for h in _matches(st, root, tail)]
+                return (sorted(dict.fromkeys(hits)), "ok") if hits else ([], "outside-module")
+            for root in roots:
+                cand = _join(root, tail)
+                if st.taken(cand):
+                    return [cand], "ok"
+            return [], "outside-module"
+    if ":" in r.split("/", 1)[0]:
+        return [], "not-resolved"                       # file:, http: 같은 다른 위치
+    in_webapp = bool(m.webapp) and (importer is None or importer.startswith(m.webapp + "/"))
+    if r.startswith("/") or importer is None:
+        tail = posixpath.normpath(r.lstrip("/"))
+        if _leaves(tail):
+            return [], "not-resolved"
+        base = m.webapp if in_webapp else roots[0]
+        if _WILDCARD.search(tail):
+            hits = _matches(st, base, tail)
+            return (hits, "ok") if hits else ([], "not-resolved")
+        if in_webapp:
+            return [_join(m.webapp, tail)], "ok"
+        for root in roots:
+            cand = _join(root, tail)
+            if st.taken(cand):
+                return [cand], "ok"
+        return [_join(roots[0], tail)], "ok"
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(importer), r))
+    mbase = m.dir if m.dir not in ("", ".") else ""
+    if _leaves(joined) or (mbase and not joined.startswith(mbase + "/")):
+        return [], "not-resolved"
+    if _WILDCARD.search(joined):
+        d = posixpath.dirname(importer)
+        hits = _matches(st, d, posixpath.normpath(r)) if d else []
+        return (hits, "ok") if hits else ([], "not-resolved")
+    return [joined], "ok"
+
+
+def _resource_rel(roots: list[str], path: str) -> str | None:
+    """리소스 폴더 안의 경로면 그 폴더 기준 경로를 반환한다. 아니면 None이다."""
+    for r in roots:
+        if path.startswith(r + "/"):
+            return path[len(r) + 1:]
+    return None
+
+
+def _moved_name(st: _State, roots: list[str], m: Module, path: str, used: set[str]) -> str:
+    """webapp 아래 컨텍스트 파일이 옮겨 갈 리소스 경로를 정한다. WEB-INF 아래의 경로는 그대로 둔다.
+    이미 있는 이름이면 파일 이름 앞에 ``webinf-``를 붙인다."""
+    under = path[len(m.webapp) + 1:] if m.webapp and path.startswith(m.webapp + "/") else posixpath.basename(path)
+    under = under.removeprefix("WEB-INF/")
+    base = roots[0]
+    cand = _join(base, under)
+    d, name = posixpath.split(under)
+    i = 1
+    while cand in used or st.taken(cand):
+        prefix = "webinf-" if i == 1 else f"webinf{i}-"
+        cand = _join(base, posixpath.join(d, prefix + name) if d else prefix + name)
+        i += 1
+    used.add(cand)
+    return cand
+
+
+def _decoded(data: bytes) -> str:
+    try:
+        return data.decode(pom_encoding(data))
+    except (UnicodeDecodeError, LookupError):
+        return data.decode("utf-8", "replace")
+
+
+def _dispatchers(st: _State, m: Module, roots: list[str], model: Any) -> list[DispatcherFile]:
+    out: list[DispatcherFile] = []
+    # Spring Boot에서 그 dispatcher가 받는 주소 패턴이다. 접두어 하나뿐인 dispatcher는 /*다(webplan과 같은 값)
+    by_name = webplan.boot_patterns(model, st.rules)
+
+    def read(data: bytes, path: str, servlet: str) -> DispatcherFile:
+        # 같은 서블릿의 파일은 모두 같은 패턴을 받는다
+        return dispatcher.read_dispatcher(data, path, servlet, st.rules, patterns=by_name.get(servlet, []))
+    for servlet, loc in webplan.dispatcher_servlets(model, st.rules):
+        paths, state = _resolve_all(st, m, roots, None, loc)
+        if not paths:
+            st.item("WEB_FOLLOWUP", m.web_xml, _named(state, _safe_label(loc) or _safe_label(servlet)))
+            continue
+        for path in paths:
+            data, why = st.read(path)
+            if data is None and why == "missing":
+                out.append(read(b"", path, servlet))
+                continue
+            d = (DispatcherFile(servlet=servlet, path=path, shape="unreadable", problem=_read_reason(why))
+                 if data is None else read(data, path, servlet))
+            if d.shape == "unreadable":
+                # 읽지 못한 dispatcher 파일의 주소는 모르는 채로 둘 수 없다. 업그레이드를 멈춘다
+                name = _safe_label(path) or "(dispatcher file)"
+                st.errors.append(f"the dispatcher file {name} could not be read ({_read_reason(d.problem)}); its "
+                                 "addresses cannot be kept, so the framework was not upgraded")
+            out.append(d)
+    return out
+
+
+class _Roots:
+    """웹 모듈 하나의 루트 컨텍스트 파일을 읽은 결과를 담는 클래스.
+
+    `files` are the context files looked at; `tops` the files no other file of the set imports; `imports` per file the `(resource as written, project path)` pairs resolved inside the module;
+    `carried` classpath root locations that match nothing inside the module (imported as written); `unknown` =
+    some root location or import could not be looked at, so the "no datasource" exclusion is not written;
+    `incomplete` = part of the context cannot be seen (a classpath pattern, an unresolved root location, an
+    unreadable root file imported as written): `plan_context(..., complete=False)`."""
+
+    def __init__(self) -> None:
+        self.files: list[ContextFile] = []
+        self.tops: list[str] = []
+        self.imports: dict[str, list[tuple[str, str]]] = {}
+        self.carried: list[str] = []
+        self.unknown = False
+        self.incomplete = False                 # 컨텍스트의 일부가 보이지 않는다(plan_context의 complete=False)
+        self.unreadable: dict[str, str] = {}    # 읽지 못한 파일과 그 이유 코드
+
+
+def _context_files(st: _State, m: Module, roots: list[str], locations: list[str]) -> _Roots:
+    """루트 컨텍스트 파일과 그 파일이 가져오는 파일을 모두 읽는다.
+    패턴은 모듈 안에서 맞는 파일을 모두 찾는다. 모듈 안에 없는 classpath 위치는 쓰인 그대로 가져오고 항목을 남긴다.
+    그 밖에 찾지 못한 위치는 항목으로 남기고 datasource 상태를 모르는 것으로 본다."""
+    out = _Roots()
+    tops: list[str] = []
+    for name in st.rules.strs("files.context_names") or ["applicationContext.xml"]:
+        for r in roots:
+            p = _join(r, name)
+            if st.taken(p) and p not in tops:
+                tops.append(p)
+    extra: list[str] = []                       # 패턴이 모듈 안에서 맞은 파일. 읽고 고치지만 이름으로 다시 가져오지 않는다
+    for k, loc in enumerate(locations):
+        if "${" in loc:
+            # 자리표시자가 있는 위치는 실행 때 정해진다. 검사를 통과하면 쓰인 그대로 가져오고 위치 글은 항목에 쓰지 않는다
+            out.unknown = out.incomplete = True
+            if _placeholder_ok(loc):
+                out.carried.append(loc.strip())
+                st.item("WEB_FOLLOWUP", m.web_xml, _named("placeholder-location", "contextConfigLocation"))
+            else:
+                st.item("WEB_FOLLOWUP", m.web_xml, _named("not-resolved", "contextConfigLocation"))
+            continue
+        paths, state = _resolve_all(st, m, roots, None, loc)
+        paths = [p for p in paths if st.taken(p)]
+        label = _safe_label(loc)
+        if loc.strip().startswith("classpath") and _WILDCARD.search(loc) and label:
+            # classpath 패턴은 다른 모듈과 jar에도 맞을 수 있다. 쓰인 그대로 가져오고 datasource 상태는 모른다
+            out.carried.append(label)
+            st.item("WEB_FOLLOWUP", m.web_xml, _named("pattern-as-written", label))
+            out.unknown = True
+            out.incomplete = True
+            extra += [p for p in paths if p not in extra]
+            continue
+        if not paths:
+            if state == "outside-module" and label and label.startswith("classpath"):
+                out.carried.append(label)
+            st.item("WEB_FOLLOWUP", m.web_xml, _named(state if state != "ok" else "not-resolved",
+                                                      label or "contextConfigLocation"))
+            out.unknown = True
+            out.incomplete = True
+            continue
+        tops += [p for p in paths if p not in tops]
+    seen: set[str] = set()
+    todo = list(tops) + [p for p in extra if p not in tops]
+    while todo and len(seen) < _MAX_CONTEXT_FILES:
+        p = todo.pop(0)
+        if p in seen:
+            continue
+        seen.add(p)
+        data, why = st.read(p)
+        if data is None:
+            out.files.append(ContextFile(path=p, ok=False, problem=_read_reason(why)))
+            out.unreadable[p] = _read_reason(why)
+            out.unknown = out.incomplete = True
+            continue
+        cf = contextxml.read_context(data, p, st.rules)
+        out.files.append(cf)
+        if not cf.ok:
+            out.unreadable[p] = "structure"
+            out.unknown = out.incomplete = True
+        out.imports[p] = []
+        for r in cf.imports:
+            targets, state = _resolve_all(st, m, roots, p, r)
+            targets = [t for t in targets if st.taken(t)]
+            if not targets:
+                out.unknown = True
+                if state != "outside-module":            # classpath의 다른 모듈 파일은 쓰인 그대로 둔다
+                    st.item("WEB_FOLLOWUP", p, _named("not-resolved", _safe_label(r)))
+                continue
+            for t in targets:
+                out.imports[p].append((r, t))
+                if t not in seen:
+                    todo.append(t)
+    imported = {t for lst in out.imports.values() for _r, t in lst}
+    out.tops = [p for p in tops if p not in imported]
+    return out
+
+
+def _merge_facts(st: _State, ctx: _Roots, cplan: Any, readable: set[str]) -> MergeFacts:
+    """남는 루트 컨텍스트 파일에서 빈 클래스와 프록시 요소를 모아 ``MergeFacts``를 만든다.
+    계획이 지우는 파일, 읽지 못해 그대로 가져온 파일, 패턴으로만 닿는 파일은 넣지 않는다.
+
+    Kept files = those reachable from `ctx.tops` (the root locations named exactly) through resolved imports,
+    readable and not deleted by the plan. Their PLANNED content is read (beans the plan removes do not count).
+    `mvc_view` / `servlet_config_aware` are the web planner's to fill (docs: FIX3 border contract)."""
+    kept: list[str] = []
+    todo = [p for p in ctx.tops]
+    seen: set[str] = set()
+    while todo:
+        p = todo.pop(0)
+        if p in seen:
+            continue
+        seen.add(p)
+        if p in readable and p not in ctx.unreadable and p not in cplan.deleted:
+            kept.append(p)
+        if p in ctx.unreadable:
+            continue                                  # 읽지 못한 파일의 import는 모른다
+        todo += [t for _r, t in ctx.imports.get(p, []) if t not in seen]
+    by_path = {f.path: f for f in ctx.files}
+    classes: set[str] = set()
+    proxying: list[str] = []
+    for p in kept:
+        f = by_path.get(p)
+        if f is None:
+            continue
+        data = cplan.files.get(p, f.data)
+        cf = f if data == f.data else contextxml.read_context(data, p, st.rules)
+        try:
+            classes.update(contextxml.bean_classes(cf))
+            proxying += [x for x in contextxml.proxying_elements(cf, st.rules) if x not in proxying]
+        except Exception:  # noqa: BLE001 - 한 파일을 읽지 못해도 나머지 사실은 모은다
+            continue
+    return MergeFacts(root_classes=frozenset(classes), root_proxying=tuple(proxying))
+
+
+def _rewrite_imports(st: _State, data: bytes, path: str, new_path: str, imports: list[tuple[str, str]],
+                     dest: dict[str, str], roots: list[str]) -> bytes:
+    """옮긴 파일이나 옮긴 파일을 가리키는 ``<import>``가 옮긴 뒤에도 같은 파일을 가리키도록 고친다.
+    고쳐야 할 import는 ``classpath:`` 위치로 바꾼다. 나머지 바이트는 그대로 둔다."""
+    if path == new_path and not any(t in dest for _r, t in imports):
+        return data
+    doc, _problem = contextxml.parse_xml(data, st.rules)
+    if doc is None or not contextxml.beans_root(doc):
+        return data
+    by_resource: dict[str, str] = {}
+    multi: set[str] = set()
+    for r, t in imports:
+        if r.strip() in by_resource and by_resource[r.strip()] != t:
+            multi.add(r.strip())
+        by_resource.setdefault(r.strip(), t)
+    for r in multi:
+        by_resource.pop(r, None)                        # 패턴이 여러 파일에 맞으면 고치지 않는다
+    edits = []
+    for d in contextxml.declarations(doc, path, st.rules):
+        if d.bean.element != "import" or d.el.ns != doc.root.ns:
+            continue
+        a = d.el.attr("resource")
+        if a is None:
+            continue
+        target = by_resource.get(a.value.strip())
+        if target is None:
+            continue
+        new_target = dest.get(target, target)
+        rel = _resource_rel(roots, new_target)
+        if rel is None:
+            continue                                    # 리소스 폴더 밖에 남는 파일은 classpath로 가리킬 수 없다
+        if path == new_path and target == new_target:
+            continue
+        edits.append(SpanEdit(a.vstart, a.vend, contextxml.xml_attr_bytes("classpath:" + rel,
+                                                                                     doc.encoding)))
+    return contextxml.apply_spans(data, edits) if edits else data
+
+
+def _merge_props(st: _State, rel: str, groups: list[list[Prop]]) -> None:
+    """속성을 합쳐 application.properties에 덧붙인다. 같은 키를 다른 값으로 두 번 주면 처음 것을 쓴다."""
+    props: list[Prop] = []
+    seen: dict[str, str] = {}
+    for g in groups:
+        for p in g:
+            if not p.key:
+                continue
+            if p.key in seen:
+                if seen[p.key] != p.value:
+                    st.item("WEB_FOLLOWUP", rel, _named("two-values", _safe_label(p.key)))
+                continue
+            seen[p.key] = p.value
+            props.append(p)
+    if not props:
+        return
+    existing, why = st.read(rel)
+    if existing is None and why != "missing":
+        st.errors.append(f"{rel}: cannot be read ({why}); the properties of the upgrade were not merged")
+        return
+    for key in skeleton.conflicting_keys(existing, props):
+        st.item("WEB_FOLLOWUP", rel, _named("already-set", _safe_label(key)))
+    have = skeleton.defined_keys(existing or b"")
+    new = skeleton.merge_properties(existing, props)
+    st.count("properties", sum(1 for p in props if p.key not in have))
+    if existing is None or new != existing:
+        st.write(rel, new)
+    # 같은 폴더의 YAML 설정은 같은 키에서 properties에 진다. 그 사실을 알린다
+    folder = posixpath.dirname(rel)
+    for name in ("application.yml", "application.yaml"):
+        yml = _join(folder, name)
+        if st.taken(yml):
+            st.item("WEB_FOLLOWUP", yml, _named("yaml-overridden", name))
+
+
+def _xml_import_props(rules: Any) -> list[Prop]:
+    """XML을 가져오는 애플리케이션에 넣을 속성(``boot.xml_import_props``)을 반환한다.
+    예전 Spring처럼 같은 이름의 빈 정의는 나중 것이 이긴다."""
+    table = rules.get("boot.xml_import_props", None) or {}
+    props = [Prop(str(k), str(v)) for k, v in table.items()] if isinstance(table, dict) else []
+    if props:
+        props[0].comment = "XML 빈 정의를 예전처럼 읽는다. 같은 이름의 빈은 나중 정의가 이긴다"
+    return props
+
+
+def _switch_offs(rules: Any, present: tuple[str, ...] = ()) -> list[Prop]:
+    """프레임워크의 웹 처리기 가운데 프로젝트에 없던 모양을 끄는 속성을 반환한다. ``present``는 있던 모양이다."""
+    out: list[Prop] = []
+    for shape in webplan.SHAPES:
+        key = rules.text(f"dispatcher.shapes.{shape}.enabled_key")
+        if key and shape not in present:
+            out.append(Prop(key, "false", "프로젝트에 없던 주소는 열지 않는다"))
+    return out
+
+
+def _boot_style_module(st: _State, m: Module, budget: list[int]) -> None:
+    """이미 Boot 방식인 모듈에 XML 고침을 적용하고, 프레임워크의 웹 처리기를 끄는 속성을 넣는다.
+    그런 모듈은 그 모양의 주소를 낸 적이 없다."""
+    _other_module(st, m, budget)
+    _merge_props(st, _join(_resource_roots(st.rules, m)[0], "application.properties"), [_switch_offs(st.rules)])
+
+
+def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_packages: set[str],
+                reg_facts: RegistrationFacts, source_dirs: list[str]) -> None:
+    rules = st.rules
+    roots = _resource_roots(rules, m)
+    res_dir = roots[0]
+    data, why = st.read(m.web_xml)
+    if data is None:
+        st.item("UNREADABLE", m.web_xml, _read_reason(why))
+        st.errors.append(f"{m.web_xml}: web.xml could not be read ({why}); the web module was not upgraded")
+        return
+    doc, problem = contextxml.parse_xml(data, rules)
+    if doc is None:
+        st.item("UNREADABLE", m.web_xml, _read_reason(problem))
+        st.errors.append(f"{m.web_xml}: web.xml could not be parsed ({problem}); the web module was not upgraded")
+        return
+    model = parse_web_xml(_decoded(data), m.web_xml)
+    if doc.root.local != "web-app" or any("could not be parsed" in w or "no <web-app>" in w for w in model.warnings):
+        st.item("UNREADABLE", m.web_xml, "structure")
+        st.errors.append(f"{m.web_xml}: web.xml could not be parsed; the web module was not upgraded")
+        return
+    st.handled.add(m.web_xml)
+    if m.boot_style:
+        # 이미 Boot 애플리케이션이다. 클래스를 하나 더 만들지 않는다. web.xml은 그대로 두고 항목으로 알린다
+        st.item("WEB_FOLLOWUP", m.web_xml, _named("boot-app-present", "web.xml"))
+        _boot_style_module(st, m, budget=[_MAX_ENTRIES])
+        return
+    lookup = _class_lookup(st, source_dirs)
+    dispatchers = _dispatchers(st, m, roots, model)
+    st.handled.update(d.path for d in dispatchers)
+    pre = webplan.plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=set(), resources_dir=res_dir,
+                           facts=reg_facts, data=data)
+    ctx = _context_files(st, m, roots, pre.context_locations)
+    files, tops, imports = ctx.files, ctx.tops, ctx.imports
+    st.handled.update(f.path for f in files)
+    # 패턴이 다른 모듈에 닿거나 그대로 가져온 파일이 있으면 컨텍스트의 일부가 보이지 않는다
+    cplan = contextxml.plan_context(files, rules, complete=not ctx.incomplete)
+    st.items.extend(i for i in cplan.items if i not in st.items)
+    if getattr(cplan, "pool_renamed", False):
+        st.pool_renamed.add(m.dir)
+    for k in ("context_files", "beans_removed", "beans_kept", "xml_fixes"):
+        st.count(k, cplan.counts.get(k, 0))
+    # 웹 루트 아래의 컨텍스트 파일은 리소스 폴더로 옮긴다
+    readable = {f.path for f in files if f.ok}
+    # 읽지 못한 루트 파일도 버리지 않는다. 일반 파일이면 그대로 옮기고 가져온다
+    raw = {p for p, why in ctx.unreadable.items() if why not in ("missing", "not-regular-file", "symbolic-link",
+                                                                 "not-regular", "cannot-read")}
+    dest: dict[str, str] = {}
+    used: set[str] = set()
+    for f in files:
+        if (f.path in readable or f.path in raw) and f.path not in cplan.deleted \
+                and _resource_rel(roots, f.path) is None:
+            dest[f.path] = _moved_name(st, roots, m, f.path, used)
+    for p in sorted(raw):
+        if p in dest:
+            st.moves[p] = (dest[p], b"")                # 내용은 건드리지 않고 자리만 옮긴다
+    for f in files:
+        if f.path not in readable:
+            continue
+        if f.path in cplan.deleted:
+            st.delete(f.path)
+            continue
+        new = cplan.files.get(f.path, f.data)
+        new = _rewrite_imports(st, new, f.path, dest.get(f.path, f.path), imports.get(f.path, []), dest, roots)
+        if f.path in dest:
+            st.move(f.path, dest[f.path], new)
+        else:
+            st.write(f.path, new)
+    imports_of_app: list[str] = []
+    for p in tops:
+        if p in ctx.unreadable:
+            rel = _resource_rel(roots, dest.get(p, p))
+            if rel is not None:
+                imports_of_app.append("classpath:" + rel)
+                st.item("WEB_FOLLOWUP", dest.get(p, p), "imported-as-written")
+            continue
+        if p not in readable or p in cplan.deleted:
+            continue
+        rel = _resource_rel(roots, dest.get(p, p))
+        if rel is not None:
+            imports_of_app.append("classpath:" + rel)
+    # 옮긴 파일을 가리키는 항목은 옮긴 뒤의 경로를 쓴다
+    for it in st.items:
+        if it.file in dest:
+            it.file = dest[it.file]
+    # 모듈 안에 없는 classpath 위치는 쓰인 그대로 가져온다. 다른 모듈이나 jar에 있을 수 있다
+    imports_of_app += [c for c in ctx.carried if c not in imports_of_app]
+    # dispatcher XML과 나머지 web.xml 선언. 옮기는 dispatcher가 합쳐질 루트 컨텍스트의 사실을 함께 넘긴다
+    wplan = webplan.plan_web(model, dispatchers, rules, lookup=lookup, taken_ids=set(cplan.bean_ids),
+                             resources_dir=res_dir, facts=reg_facts, data=data,
+                             merge=_merge_facts(st, ctx, cplan, readable), source=_class_source(st, source_dirs))
+    st.items.extend(i for i in wplan.items if i not in st.items)
+    # order를 넣은 핸들러 매핑 수는 항목과 같은 메모에서 센 웹 계획의 값을 쓴다
+    for k in ("dispatcher_files", "dispatcher_carried", "registrations", "mapping_orders"):
+        st.count(k, wplan.counts.get(k, 0))
+    carried_from: set[str] = set()
+    for carried_path, content in wplan.carried:
+        target = carried_path
+        if st.taken(target):
+            d, name = posixpath.split(carried_path)
+            stem = name.removesuffix(".xml")
+            i = 2
+            while st.taken(target):
+                target = posixpath.join(d, f"{stem}-{i}.xml")
+                i += 1
+            for it in st.items:
+                if it.code == "DISPATCHER_CARRIED" and it.file == carried_path:
+                    it.file = target
+        # 옮긴 dispatcher 파일은 지운 파일이 아니다. 새 자리로 옮기고 고친 내용을 쓴다
+        src = next((x.path for x in dispatchers if content and content in (x.rest, x.whole)
+                    and x.path not in carried_from and x.path in wplan.removed and x.path not in readable
+                    and x.path not in dest and x.path not in st.writes), "")
+        if src:
+            carried_from.add(src)
+            st.move(src, target, content)
+        else:
+            st.write(target, content)
+        rel = _resource_rel(roots, target)
+        if rel is not None:
+            imports_of_app.append("classpath:" + rel)
+    for p in wplan.removed:
+        if p in carried_from:
+            continue
+        if p in readable or p in dest or p in st.writes:
+            st.item("WEB_FOLLOWUP", p, _named("kept-as-context", posixpath.basename(p)))
+            continue
+        st.delete(p)
+    # 생성 파일
+    tp = tree.poms.get(m.pom)
+    src_dir = _join(m.dir, _source_dir(tp))
+    pkg, cls = skeleton.application_names(root_group or m.group_id, m.artifact_id, taken_packages, rules)
+    app_path = _join(src_dir, "/".join([*pkg.split("."), f"{cls}.java"]))
+    if st.taken(app_path):
+        st.errors.append(f"{app_path}: the application class would overwrite an existing file")
+        return
+    st.write(app_path, skeleton.application_source(pkg, cls, imports_of_app, war=True).encode("utf-8"))
+    reg = skeleton.registrations_source(pkg, wplan)
+    if reg:
+        reg_path = _join(src_dir, "/".join([*pkg.split("."), f"{CLASS_NAME}.java"]))
+        if st.taken(reg_path):
+            st.errors.append(f"{reg_path}: the registrations class would overwrite an existing file")
+            return
+        st.write(reg_path, reg.encode("utf-8"))
+    taken_packages.add(pkg)
+    for loc in imports_of_app:
+        if loc not in st.kept_xml:
+            st.kept_xml.append(loc)
+    # 읽지 못한 위치가 있으면 datasource가 있는지 모른다. 그때는 datasource 자동 설정을 끄지 않는다
+    extra = skeleton.no_datasource_props(rules) if cplan.datasource == "none" and not ctx.unknown else []
+    _merge_props(st, _join(res_dir, "application.properties"),
+                 [_xml_import_props(rules) if imports_of_app else [], cplan.props, wplan.props, extra])
+    st.web_datasource[m.dir] = cplan.datasource
+
+
+# ---------------------------------------------------------------------------
+# 트리 전체
+# ---------------------------------------------------------------------------
+def _other_module(st: _State, m: Module, budget: list[int]) -> None:
+    """웹 모듈이 아닌 모듈의 리소스 폴더에 있는 Spring XML에 7절의 고침을 적용한다."""
+    skip = _skip(st.rules)
+    for r in _resource_roots(st.rules, m):
+        for p in _walk(st.root, r, skip, budget, _ignored(st.rules)):
+            if not p.lower().endswith(".xml") or p in st.handled:
+                continue
+            data, why = st.read(p)
+            if data is None:
+                st.item("UNREADABLE", p, _read_reason(why))
+                continue
+            doc, _problem = contextxml.parse_xml(data, st.rules)
+            if doc is None or not contextxml.beans_root(doc):
+                continue
+            new, n = xmlfix.fix_spring_xml(data, st.rules)
+            if n:
+                st.write(p, new)
+                st.count("xml_fixes", n)
+                # 풀 클래스가 dbcp2로 바뀌었으면 그 모듈 pom에 라이브러리가 있어야 한다
+                pools = [c.encode("utf-8") for c in st.rules.strs("datasource.classes") if "dbcp2" in c]
+                if any(c in new and c not in data for c in pools):
+                    st.pool_renamed.add(m.dir)
+            st.handled.add(p)
+
+
+def _tree_fixes(st: _State, paths: list[str]) -> None:
+    rules = st.rules
+    logback = {n.lower() for n in rules.strs("files.logback_names")}
+    suffix = rules.text("files.service_xml_suffix", "-service.xml").lower()
+    sql_ext = rules.text("files.sql_extension", "").lower()
+    mongo = [n.encode("utf-8") for n in rules.strs("activities.mongo_find") if n]
+    base = rules.text("xmlns.base").strip()
+    missing: dict[str, int] = {}
+    skipped: dict[str, int] = {}
+    for p in paths:
+        if p in st.deletes or p in st.moves:
+            continue
+        name = posixpath.basename(p).lower()
+        if name in logback:
+            data, why = st.read(p)
+            if data is None:
+                st.item("UNREADABLE", p, _read_reason(why))
+                continue
+            new, n = xmlfix.fix_logback(data)
+            if n:
+                st.write(p, new)
+                st.count("logback_fixes", n)
+            continue
+        is_service = bool(suffix) and name.endswith(suffix)
+        is_sql = bool(sql_ext) and name.endswith(sql_ext)
+        if not (is_service or is_sql):
+            continue
+        data, why = st.read(p)
+        if data is None:
+            st.item("UNREADABLE", p, _read_reason(why))
+            continue
+        found = [x.decode("utf-8") for x in mongo if x in data] if is_service else []
+        if found:
+            st.item("MONGO_OPTIONAL", p, ", ".join(found))
+        skip_why = xmlns.namespace_skip(data, rules)
+        if skip_why:
+            skipped[skip_why] = skipped.get(skip_why, 0) + 1   # DOCTYPE나 스키마 위치가 있는 파일은 건드리지 않는다
+        elif base:
+            new, kind = xmlns.add_namespace(data, rules)
+            if kind:
+                st.write(p, new)
+                st.count("namespaces")
+        else:
+            kind = xmlns.missing_namespace(data, rules)
+            if kind:
+                missing[kind] = missing.get(kind, 0) + 1
+    if missing:
+        st.item("XMLNS", "", ", ".join(f"{k}: {n}" for k, n in sorted(missing.items())))
+    if skipped:
+        st.item("XMLNS", "", ", ".join(f"{k}: {n}" for k, n in sorted(skipped.items())))
+
+
+def _counts_finish(st: _State) -> None:
+    # 옮긴 파일은 새 자리에 쓴 파일이고 지운 파일이 아니다
+    st.counts["files_written"] = len(st.writes) + len(st.moves)
+    st.counts["files_removed"] = len(st.deletes)
+
+
+# ---------------------------------------------------------------------------
+# 진입점
+# ---------------------------------------------------------------------------
+def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeResult:
+    """프로젝트를 프레임워크의 Boot 라인으로 올리는 편집 목록을 만든다. 파일에는 쓰지 않는다.
+    - 프레임워크 프로젝트가 아니거나 올릴 것이 없으면 ``upgraded``가 False이고 ``reason``에 이유가 있다
+    - core 아티팩트에 대상 버전 릴리스가 없으면 아무것도 바꾸지 않는다
+    - 바꿀 것이 하나도 없으면 ``upgraded``가 False다
+    - 계속할 수 없는 문제는 ``errors``에 남긴다. 그때 편집은 쓰면 안 된다"""
+    root = Path(root)
+    summary = upgradable_summary(root, rules, options.core_match)
+    res = UpgradeResult(framework=options.framework, from_version=summary.current_version,
+                        modules=[{"path": m.dir, "web": "true" if m.web_xml else "false", "packaging": m.packaging}
+                                 for m in summary.modules])
+    if not summary.framework or not summary.upgradable:
+        res.reason = summary.reason
+        return res
+    facts = options.facts
+    if facts is None:
+        res.reason = "no repository facts were given"
+        res.errors.append(res.reason)
+        return res
+    res.to_version, res.boot_version = facts.target_version, facts.boot_version
+    if not pomplan.core_published(summary, facts):
+        res.reason = (f"{summary.group_id}:{summary.core} has no release at {facts.target_version}; nothing was "
+                      "changed")
+        res.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
+        return res
+    st = _State(root, contextxml.cached(rules))
+    tree = modules.read_tree(root, rules)
+    root_tp = tree.poms.get("pom.xml")
+    root_group = root_tp.group_id if root_tp is not None else ""
+    taken_packages = {p for m in summary.modules for p in m.packages}
+    source_dirs = [_join(m.dir, _source_dir(tree.poms.get(m.pom))) for m in summary.modules]
+    artifacts: set[str] = set()
+    for rel, tp in tree.poms.items():
+        for el, _managed in modules.dependency_elements(tp.root):
+            g, a = tree.resolve(rel, modules.text(el, "groupId")), tree.resolve(rel, modules.text(el, "artifactId"))
+            if g and a:
+                artifacts.add(f"{g}:{a}")
+    reg_facts = RegistrationFacts(artifacts=artifacts)
+    budget = [_MAX_ENTRIES]
+    for m in summary.modules:
+        if m.web_xml:
+            _web_module(st, m, tree, root_group, taken_packages, reg_facts, source_dirs)
+    for m in summary.modules:
+        if not m.web_xml and m.packaging != "pom":
+            if m.boot_style and getattr(m, "web_app", False):
+                _boot_style_module(st, m, budget)       # Boot 방식 웹 애플리케이션도 없던 주소를 열지 않는다
+            else:
+                _other_module(st, m, budget)
+    _tree_fixes(st, _walk(root, ".", _skip(rules), budget, _ignored(rules)))
+    if any(m.web_xml for m in summary.modules):
+        st.item("CONFIG_PATH", "", _safe_label(rules.text("files.properties_file", "")))
+    if budget[0] < 0:
+        st.items.append(Item("UNREADABLE", "", "entry-limit"))
+    moved = {d for d, state in st.web_datasource.items() if state == "moved"}
+    kept = {d for d, state in st.web_datasource.items() if state == "kept"}
+    pfacts = dataclasses.replace(facts, datasource_moved=set(facts.datasource_moved) | moved,
+                                 pool_renamed=set(getattr(facts, "pool_renamed", set()) or set()) | st.pool_renamed,
+                                 datasource_kept=set(getattr(facts, "datasource_kept", set()) or set()) | kept)
+    pplan = pomplan.plan_poms(root, summary, rules, pfacts)
+    for rel, data in sorted(pplan.files.items()):
+        if rel in st.writes or rel in st.moves or rel in st.deletes:
+            st.errors.append(f"{rel}: the pom plan and another part both edit this file")
+            continue
+        st.writes[rel] = data
+    st.items.extend(i for i in pplan.items if i not in st.items)
+    for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept"):
+        st.count(k, pplan.counts.get(k, 0))
+    _counts_finish(st)
+    res.edits = st.edits()
+    res.items = st.items
+    res.counts = dict(st.counts)
+    res.kept_xml = list(st.kept_xml)
+    res.removed = sorted(st.deletes)
+    res.moved = sorted(dest for dest, _data in st.moves.values())
+    res.errors = st.errors
+    if not res.edits:
+        res.reason = "nothing to change: the project needs no edit for the framework's Boot line"
+        return res
+    res.upgraded = True
+    res.reason = summary.reason
+    return res
+
+
+# ---------------------------------------------------------------------------
+# 경계 검사
+# ---------------------------------------------------------------------------
+def _path_problem(root: Path, rel: str, must_exist: bool) -> str:
+    """편집 경로 하나가 트리 안의 일반 파일 자리인지 본다. 문제가 없으면 빈 문자열을 반환한다."""
+    if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel or re.match(r"^[A-Za-z]:", rel):
+        return f"{rel or '(empty)'}: not a path inside the project"
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts) or parts[0] in _ALWAYS_SKIP:
+        return f"{rel}: not a path inside the project"
+    cur = Path(root)
+    for i, part in enumerate(parts):
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return f"{rel}: does not exist" if must_exist else ""
+        except OSError as e:
+            return f"{rel}: cannot be checked ({type(e).__name__})"
+        last = i == len(parts) - 1
+        if stat.S_ISLNK(st.st_mode):
+            return f"{rel}: goes through a symbolic link"
+        if last and not stat.S_ISREG(st.st_mode):
+            return f"{rel}: not a regular file"
+        if not last and not stat.S_ISDIR(st.st_mode):
+            return f"{rel}: a parent of the path is not a folder"
+    return ""
+
+
+_REASON_CODE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+
+
+def _bad_text(text: str) -> bool:
+    return "${" in text or "\n" in text or "\r" in text or bool(_VALUE_AFTER_EQ.search(text))
+
+
+def _repair_item(it: Item) -> None:
+    """글의 형식이 맞지 않는 확인 항목을 고친다. 이유 코드는 남기고 이름은 버린다. 로그 한 줄을 남긴다.
+
+    `model.ITEM_NAMES_FIRST` codes carry names first: a part without a colon there is names, never a reason code,
+    so a broken text is dropped whole. Elsewhere the reason code before the first ``:`` stays."""
+    bad_file = _bad_text(it.file or "")
+    what = it.what or ""
+    bad_what = _bad_text(what) or (it.code in NAME_ONLY_CODES and not _NAME_LIST.match(what))
+    if not bad_file and not bad_what:
+        return
+    if bad_file:
+        it.file = ""
+    if bad_what:
+        head = what.split(":", 1)[0].strip()
+        names_first = it.code in getattr(model_mod, "ITEM_NAMES_FIRST", ())
+        it.what = "" if names_first or not _REASON_CODE.match(head) else head
+    log.warning("framework upgrade: check item %s had a text that is not names or a reason code; it was shortened",
+                it.code)
+
+
+DEFAULT_MAX_NAMES = 20
+_MORE = re.compile(r"^\+(\d+)(?: more)?$")
+
+
+def max_names(rules: Any) -> int:
+    """확인 항목 한 부분에 적는 이름의 최대 개수(``report.max_names``)를 반환한다. 값이 잘못되면 20이다."""
+    try:
+        n = int(rules.get("report.max_names", DEFAULT_MAX_NAMES)) if rules is not None else DEFAULT_MAX_NAMES
+        return n if n >= 1 else DEFAULT_MAX_NAMES
+    except (TypeError, ValueError, AttributeError):
+        return DEFAULT_MAX_NAMES
+
+
+def _cap_names(names: list[str], cap: int) -> list[str]:
+    extra = 0
+    if names and _MORE.match(names[-1]):            # 이미 줄인 목록이면 그 수를 이어서 센다
+        extra = int(_MORE.match(names[-1]).group(1))
+        names = names[:-1]
+    if len(names) <= cap and not extra:
+        return names
+    if len(names) > cap:
+        extra += len(names) - cap
+        names = names[:cap]
+    return names + [f"+{extra}"]
+
+
+def cap_item_names(what: str, cap: int) -> str:
+    """확인 항목 글의 각 부분이 이름을 ``cap``개까지만 적도록 줄인다. 넘친 수는 마지막 이름 ``+<n>``으로 쓴다.
+    부분은 ``; ``로, 이름은 ``, ``로 나뉜다. ``<사유>: <이름>`` 부분은 사유를 그대로 둔다.
+
+    FIX3 rule 14: `+<n>` is the only name that may start with `+`; an existing `+<n>` / `+<n> more` at the end of
+    a part is added to the new count, so capping twice gives the same text."""
+    if not what or ", " not in what:
+        return what
+    parts = []
+    for part in what.split("; "):
+        head, sep, rest = part.partition(": ")
+        if sep and _REASON_CODE.match(head) and rest and not rest[0].isdigit():
+            parts.append(f"{head}: {', '.join(_cap_names(rest.split(', '), cap))}")
+        else:
+            parts.append(", ".join(_cap_names(part.split(", "), cap)))
+    return "; ".join(parts)
+
+
+def check_result(root: Path, result: UpgradeResult, rules: Any = None) -> list[str]:
+    """업그레이드 결과를 쓰기 전에 부품 사이의 약속을 확인하고 문제 문장 목록을 반환한다. 비어 있으면 괜찮다.
+    - 경로 하나에 편집은 하나이고, 모든 경로가 트리 안의 일반 파일 자리다
+    - 애플리케이션 클래스가 가져오는 ``classpath:`` 위치는 편집 뒤에 있어야 한다
+    - 다른 편집이 지우는 파일을 쓰는 편집이 없다
+    - 확인 항목의 코드는 아는 코드다. 글의 형식이 맞지 않는 항목은 멈추지 않고 고친다(``_repair_item``)
+    - 항목 한 부분의 이름은 ``report.max_names``개까지만 남긴다. ``rules``가 없으면 20개다"""
+    root = Path(root)
+    cap = max_names(rules)
+    problems: list[str] = []
+    seen: dict[str, int] = {}
+    written: set[str] = set()
+    removed: set[str] = set()
+    for e in result.edits:
+        if e.kind not in (EDIT_WRITE, EDIT_MOVE, EDIT_DELETE):
+            problems.append(f"{e.path}: unknown edit kind {e.kind!r}")
+            continue
+        targets = [e.path] + ([e.dest] if e.kind == EDIT_MOVE else [])
+        if e.kind == EDIT_MOVE and not e.dest:
+            problems.append(f"{e.path}: a move without a destination")
+            continue
+        for p in targets:
+            seen[p] = seen.get(p, 0) + 1
+        if e.kind == EDIT_WRITE:
+            written.add(e.path)
+            pr = _path_problem(root, e.path, must_exist=False)
+        elif e.kind == EDIT_DELETE:
+            removed.add(e.path)
+            pr = _path_problem(root, e.path, must_exist=True)
+        else:
+            removed.add(e.path)
+            written.add(e.dest)
+            pr = _path_problem(root, e.path, must_exist=True) or _path_problem(root, e.dest, must_exist=False)
+            if not pr and os.path.lexists(root / e.dest):
+                pr = f"{e.dest}: a move would overwrite an existing file"
+        if pr:
+            problems.append(pr)
+    for p, n in sorted(seen.items()):
+        if n > 1:
+            problems.append(f"the planned changes edit {p} {n} times")
+    for p in sorted(written & removed):
+        problems.append(f"the planned changes write {p} and remove it at the same time")
+
+    def exists_after(rel: str) -> bool:
+        if rel in written:
+            return True
+        if rel in removed:
+            return False
+        return not _path_problem(root, rel, must_exist=True)
+
+    for e in result.edits:
+        if e.kind != EDIT_WRITE or not e.path.endswith(".java") or b"@ImportResource" not in e.data:
+            continue
+        head, sep, _tail = e.path.partition("/src/main/java/")
+        mdir = head if sep else "."
+        if not sep and not e.path.startswith("src/main/java/"):
+            mdir = "."
+        for m in _CLASSPATH_LITERAL.finditer(e.data):
+            loc = m.group(1).decode("utf-8", "replace").lstrip("/")
+            as_written = m.group(0).decode("utf-8", "replace").strip('"')
+            if "${" in loc and any((it.what or "").startswith("placeholder-location")
+                                   for it in result.items if it.code == "WEB_FOLLOWUP"):
+                continue                                 # 자리표시자 위치는 실행 때 정해진다. 항목이 그 사실을 알린다
+            if _WILDCARD.search(loc) or not exists_after(_join(mdir, f"src/main/resources/{loc}")):
+                # 모듈 안에 없는 위치는 그 위치를 이름으로 든 항목이 있어야 한다(쓰인 그대로 가져온 것)
+                if any(as_written in (it.what or "") for it in result.items if it.code == "WEB_FOLLOWUP"):
+                    continue
+                problems.append(f"the generated {posixpath.basename(e.path)} would import classpath:{loc}, which does not "
+                                "exist after the upgrade")
+    for it in result.items:
+        if it.code not in ITEM_CODES:
+            problems.append(f"the upgrade made a check item of an unknown kind ({_safe_label(it.code) or '?'})")
+            continue
+        _repair_item(it)
+        it.what = cap_item_names(it.what or "", cap)
+    return problems
+
+
+__all__ = ["cap_item_names", "check_result", "max_names", "upgradable_summary", "upgrade_project"]

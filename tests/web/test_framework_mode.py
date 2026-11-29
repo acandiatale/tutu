@@ -312,7 +312,8 @@ def test_configs_say_whether_the_server_can_convert(tmp_path: Path):
     # no framework name: no conversion (a glob names no artifact, nothing configured at all)
     assert fw('framework:\n  artifacts: ["example-fw-*"]\n')["convert_available"] is False
     assert fw("x: 1\n") == {"configured": False, "name": "", "fix_loop": False, "remediation_always": False,
-                            "convert_available": False, "mode": "reduced"}
+                            "convert_available": False, "upgrade_available": False, "upgrade_fix_loop": False,
+                            "mode": "reduced"}
 
 
 CONVERSION = {"converted": True, "framework": "Example", "project": "myShop", "package": "com.example.myShop",
@@ -392,18 +393,18 @@ def test_page_offers_the_choice_like_the_flow_choice():
                  "Spring Boot 프로젝트로 다시 만들고 사내 부모 pom을 적용한 뒤 빌드 오류를 고칩니다.",
                  "프레임워크 프로젝트가 아니면 이 선택은 쓰이지 않습니다."):
         assert text in pick, text
-    assert pick.count('class="flowopt') == 2 and "<select" not in pick
+    assert pick.count('class="flowopt') == 3 and "<select" not in pick     # upgrade, reduced, convert
     # below the flow choice, below the notice
     assert intake.index('id="fwupload"') < intake.index('id="flowpick"') < intake.index('id="fwpick"')
 
 
 def test_page_choice_rules():
-    # shown only when the server names a framework and can convert, hidden for the remediation flow
-    assert "fwCfg.configured === true && fwCfg.convert_available === true" in SCRIPT
+    # shown only when the server names a framework and can upgrade or convert, hidden for the remediation flow
+    assert "fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())" in SCRIPT
     assert "$('fwpick').hidden = !fwChoiceOn() || chosenFlow() === FLOW_REM;" in SCRIPT
     assert "setDropLimit(); describeConfigs(); syncFwMode();" in SCRIPT
-    # preselected = the server default, also after a successful start
-    assert "function fwDefault() { return fwCfg && fwCfg.mode === FW_CONVERT ? FW_CONVERT : FW_REDUCED; }" in SCRIPT
+    # preselected = the server default when shown, else the first shown option, also after a successful start
+    assert "return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];" in SCRIPT
     assert SCRIPT.count("setFwChoice(fwDefault());") == 2
     # the title and the reduced sub-line follow the configuration
     assert "`${name} 프레임워크 프로젝트 처리 방법`" in SCRIPT
@@ -424,12 +425,12 @@ def test_page_notices_of_a_conversion():
     assert "'사내 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.'" in SCRIPT
     # the upload notice follows the choice
     upload = SCRIPT.split("function setUploadFramework(f) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (chosenFwMode() === FW_CONVERT) {" in upload and "setText('fwupload-head', convHead(name));" in upload
+    assert "if (mode === FW_CONVERT) {" in upload and "setText('fwupload-head', convHead(name));" in upload
     # the run and result cards: from the status and from the journal event
     assert "if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);" in SCRIPT
     assert "if (name === 'framework_converted') setConversion(ev);" in SCRIPT
     render = SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "$(id).hidden = !fwReduced && !fwConv;" in render
+    assert "$(id).hidden = !fwReduced && !fwConv && !fwUp;" in render
     assert "fwConv ? convHead(fwConv.name)" in render and "fwConv ? convBody(fwConv)" in render
     # a converted run runs 재구성 / 구조 검토: no reduced scope, so placeSkipped draws nothing
     conv = SCRIPT.split("function setConversion(src) {", 1)[1].split("\n  }\n", 1)[0]
@@ -470,7 +471,7 @@ def test_an_explicit_convert_is_still_refused_where_the_default_says_convert(tmp
 
 
 def test_page_preselects_from_the_reported_default():
-    assert "function fwDefault() { return fwCfg && fwCfg.mode === FW_CONVERT ? FW_CONVERT : FW_REDUCED; }" in SCRIPT
+    assert "return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];" in SCRIPT
 
 
 @pytest.mark.parametrize("changes,named", [({"framework_mode": "bogus"}, "framework_mode"),

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap name="stock">
+    <query id="findStock"><![CDATA[
+        SELECT ITEM_CODE, QUANTITY FROM STOCK WHERE ITEM_CODE = #itemCode#
+    ]]></query>
+</queryMap>

@@ -1,0 +1,363 @@
+"""The context and dispatcher decisions of fix round 1, proved by starting the result with the framework stand-in.
+
+Each test plans the classic XML with ``plan_context`` / ``read_dispatcher``, writes the result into a small war
+project on the stand-in's Boot line (``tests/fwupgrade/standin.py``), builds it offline and starts the context."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from sbmig.fwupgrade.contextxml import plan_context, read_context
+from sbmig.fwupgrade.dispatcher import carried_notes, ordered_ids, read_dispatcher
+from sbmig.fwupgrade.rules import load_rules
+from tests.fwupgrade.standin import build, ensure_installed, start, write_war_project
+
+pytestmark = pytest.mark.integration
+
+RULES = load_rules("Example")
+FW = "com.example.fw"
+CTX = "src/main/resources/applicationContext.xml"
+H2 = {"db.driver": "org.h2.Driver", "db.url": "jdbc:h2:mem:shop;DB_CLOSE_DELAY=-1", "db.user": "sa",
+      "db.password": ""}
+DBCP2 = ("        <dependency>\n            <groupId>org.apache.commons</groupId>\n"
+         "            <artifactId>commons-dbcp2</artifactId>\n        </dependency>\n")
+HEAD = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<beans xmlns="http://www.springframework.org/schema/beans"\n'
+        '       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\n'
+        '       xmlns:context="http://www.springframework.org/schema/context"\n'
+        '       xsi:schemaLocation="http://www.springframework.org/schema/beans '
+        'https://www.springframework.org/schema/beans/spring-beans.xsd '
+        'http://www.springframework.org/schema/context '
+        'https://www.springframework.org/schema/context/spring-context.xsd">\n')
+CORE = (f'  <bean id="cacheManager" class="{FW}.cache.ExampleEhCacheManager"/>\n'
+        f'  <bean id="serviceLoader" class="{FW}.service.ExampleServiceLoader"/>\n'
+        f'  <bean id="serviceManager" class="{FW}.service.ExampleServiceManagerImpl">\n'
+        '    <property name="cacheManager" ref="cacheManager"/>\n'
+        '    <property name="serviceLoader" ref="serviceLoader"/>\n  </bean>\n')
+QUERY = (f'  <bean id="queryLoader" class="{FW}.query.ExampleQueryLoader"/>\n'
+         f'  <bean id="queryManager" class="{FW}.query.ExampleQueryManagerImpl">\n'
+         '    <property name="cacheManager" ref="cacheManager"/>\n'
+         '    <property name="queryLoader" ref="queryLoader"/>\n  </bean>\n')
+DAO = (f'  <bean id="shopDao" class="{FW}.dao.ExampleJdbcDao">\n'
+       '    <property name="dataSource" ref="shopDataSource"/>\n'
+       '    <property name="queryManager" ref="queryManager"/>\n  </bean>\n'
+       f'  <bean id="transactionManager" class="{FW}.tx.ExampleDataSourceTransactionManager">\n'
+       '    <property name="dataSource" ref="shopDataSource"/>\n  </bean>\n')
+
+
+def pool(bean_id: str = "shopDataSource") -> str:
+    return (f'  <bean id="{bean_id}" class="org.apache.commons.dbcp2.BasicDataSource" destroy-method="close">\n'
+            '    <property name="driverClassName" value="${db.driver}"/>\n'
+            '    <property name="url" value="${db.url}"/>\n'
+            '    <property name="username" value="${db.user}"/>\n'
+            '    <property name="password" value="${db.password}"/>\n  </bean>\n')
+
+
+def context(*parts: str) -> str:
+    return HEAD + "".join(parts) + "</beans>\n"
+
+
+@pytest.fixture(scope="module")
+def tools():
+    return ensure_installed()
+
+
+def planned(xml: str):
+    plan = plan_context([read_context(xml.encode(), CTX, RULES)], RULES)
+    return plan, plan.files[CTX].decode()
+
+
+def project(tmp_path: Path, plan, xml: str, *, extra: str = "", resources=None, java=None) -> Path:
+    root = write_war_project(tmp_path / "p", context_xml=xml, jdbc=True, extra_dependencies=extra,
+                             app_properties={p.key: p.value for p in plan.props}, resources=resources)
+    for rel, text in (java or {}).items():
+        target = root / "src/main/java" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return root
+
+
+def test_proxy_wrapped_pool_stays_and_the_context_starts(tools, tmp_path):
+    proxy = ('  <bean id="shopDataSource" '
+             'class="org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy">\n'
+             '    <property name="targetDataSource" ref="dataSourceTarget"/>\n  </bean>\n')
+    plan, xml = planned(context(CORE, pool("dataSourceTarget"), proxy, QUERY, DAO))
+    assert plan.datasource == "kept" and "dataSourceTarget" in xml and "<alias" not in xml
+    out = start(build(project(tmp_path, plan, xml, extra=DBCP2), tools=tools), H2)
+    assert out.ok, out.error
+    assert out.beans["dataSourceTarget"]["class"] == "org.apache.commons.dbcp2.BasicDataSource"
+    assert out.beans["shopDao"]["refs"]["queryManager"] == "queryManager"
+
+
+def test_jndi_datasource_keeps_the_query_beans_and_the_context_starts(tools, tmp_path):
+    jndi = ('  <bean id="shopDataSource" class="org.springframework.jndi.JndiObjectFactoryBean">\n'
+            '    <property name="jndiName" value="java:comp/env/jdbc/shop"/>\n'
+            '    <property name="lookupOnStartup" value="false"/>\n'
+            '    <property name="proxyInterface" value="javax.sql.DataSource"/>\n  </bean>\n')
+    plan, xml = planned(context(CORE, jndi, QUERY, DAO))
+    assert plan.datasource == "kept" and 'id="queryManager"' in xml and 'id="queryLoader"' in xml
+    assert 'id="cacheManager"' not in xml
+    out = start(build(project(tmp_path, plan, xml), tools=tools), {})
+    assert out.ok, out.error
+    assert out.beans["queryManager"]["class"] == f"{FW}.query.ExampleQueryManagerImpl"
+
+
+def test_child_of_a_core_bean_keeps_its_parent_and_the_context_starts(tools, tmp_path):
+    child = ('  <bean id="batchServiceManager" parent="serviceManager">\n'
+             '    <property name="preloading" value="true"/>\n  </bean>\n')
+    plan, xml = planned(context(CORE, child, pool(), QUERY, DAO))
+    assert plan.datasource == "moved" and 'id="serviceManager"' in xml
+    out = start(build(project(tmp_path, plan, xml), tools=tools), H2)
+    assert out.ok, out.error
+    assert out.beans["batchServiceManager"]["values"]["preloading"] == "true"
+    assert out.beans["serviceManager"]["class"] == f"{FW}.service.ExampleServiceManagerImpl"
+
+
+NOTE = ("package com.example.shop;\n\npublic class Note {\n    private String text;\n"
+        "    public void setText(String t) { text = t; }\n    public String getText() { return text; }\n}\n")
+
+
+def test_lenient_placeholder_configurer_stays_and_an_unresolved_placeholder_does_not_stop_the_start(tools,
+                                                                                                    tmp_path):
+    ph = ('  <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">\n'
+          '    <property name="location" value="file:${CONFIG_PATH}/example.properties"/>\n'
+          '    <property name="ignoreUnresolvablePlaceholders" value="true"/>\n  </bean>\n')
+    note = ('  <bean id="note" class="com.example.shop.Note">\n'
+            '    <property name="text" value="${shop.optional.note}"/>\n  </bean>\n')
+    plan, xml = planned(context(ph, CORE, pool(), QUERY, DAO, note))
+    # kept, and on the class Spring Boot recognises: a legacy configurer next to Boot's own strict one fails
+    assert "context.support.PropertySourcesPlaceholderConfigurer" in xml and plan.datasource == "moved"
+    assert "ignoreUnresolvablePlaceholders" in xml
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "example.properties").write_text("x=1\n", encoding="utf-8")
+    out = start(build(project(tmp_path, plan, xml, java={"com/example/shop/Note.java": NOTE}), tools=tools),
+                {**H2, "CONFIG_PATH": str(cfg)})
+    assert out.ok, out.error
+    assert out.beans["note"]["values"]["text"] == "${shop.optional.note}"
+
+
+def test_second_mapping_by_text_carries_the_dispatcher_whole_and_the_context_starts(tools, tmp_path):
+    mvc = (HEAD
+           + '  <bean id="urlMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+           + '    <property name="mappings"><props><prop key="/*.mvc">simpleController</prop></props></property>\n'
+           + "  </bean>\n"
+           + '  <bean id="legacyMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+           + '    <property name="mappings"><props><prop key="/legacy/old.do">simpleController</prop></props>'
+           + "</property>\n  </bean>\n"
+           + f'  <bean id="simpleController" class="{FW}.mvc.ExampleSimpleController"/>\n'
+           + '  <bean id="viewResolver" class="org.springframework.web.servlet.view.InternalResourceViewResolver">\n'
+           + '    <property name="prefix" value="/WEB-INF/jsp/"/>\n    <property name="suffix" value=".jsp"/>\n'
+           + "  </bean>\n</beans>\n")
+    d = read_dispatcher(mvc.encode(), "src/main/webapp/WEB-INF/action-servlet.xml", "action", RULES,
+                        patterns=["*.mvc", "*.do"])
+    assert d.shape == "other" and d.problem == "referenced-elsewhere" and d.rest == d.whole
+    assert ordered_ids(d, RULES, patterns=["*.mvc", "*.do"]) == ["urlMapping", "legacyMapping"]
+    assert b"ExampleSimpleController" in d.rest
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:action-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"action-servlet.xml": d.rest.decode()})
+    # the shape is not present any more, so the framework's own mapping is switched off (5.1)
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false"})
+    assert out.ok, out.error
+    assert out.mappings["legacyMapping"] == {"/legacy/old.do": "simpleController"}
+    assert out.mappings["urlMapping"] == {"/*.mvc": "simpleController"}
+
+
+OLD = ("package com.example.shop.web;\n\n"
+       "import jakarta.servlet.http.HttpServletRequest;\nimport jakarta.servlet.http.HttpServletResponse;\n"
+       "import org.springframework.web.servlet.ModelAndView;\nimport org.springframework.web.servlet.mvc.Controller;\n\n"
+       "public class OldController implements Controller {\n"
+       "    @Override\n    public ModelAndView handleRequest(HttpServletRequest req, HttpServletResponse res)"
+       " throws Exception {\n        res.setContentType(\"text/plain\");\n"
+       "        res.getWriter().write(\"OLD\");\n        return null;\n    }\n}\n")
+LEGACY = (HEAD
+          + '  <bean id="legacyMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+          + '    <property name="mappings"><props><prop key="/legacy/old.do">oldController</prop></props>'
+          + "</property>\n  </bean>\n"
+          + '  <bean id="oldController" class="com.example.shop.web.OldController"/>\n</beans>\n')
+
+
+@pytest.mark.parametrize("insert", [True, False], ids=["with-order", "without-order"])
+def test_a_carried_mapping_answers_only_with_the_order_insert(tools, tmp_path, insert):
+    d = read_dispatcher(LEGACY.encode(), "src/main/webapp/WEB-INF/legacy-servlet.xml", "legacy", RULES,
+                        patterns=["*.do"])
+    assert d.shape == "other" and ordered_ids(d, RULES, patterns=["*.do"]) == ["legacyMapping"]
+    carried = d.rest.decode() if insert else LEGACY
+    assert ('<property name="order" value="10"/>' in carried) is insert
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:legacy-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"legacy-servlet.xml": carried},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"}, requests=["/legacy/old.do"])
+    assert out.ok, out.error
+    got = out.http["/legacy/old.do"]
+    if insert:
+        assert got["status"] == 200 and got["body"].startswith("OLD")
+    else:
+        assert got["status"] == 404
+
+
+# ---- fix round 2: order after <description>, mappings in a profile, bare mvc elements -------------------------
+
+MVC_BEANS_HEAD = HEAD.replace('xmlns:context=', 'xmlns:mvc="http://www.springframework.org/schema/mvc"\n'
+                              '       xmlns:context=').replace(
+    'https://www.springframework.org/schema/context/spring-context.xsd">',
+    'https://www.springframework.org/schema/context/spring-context.xsd '
+    'http://www.springframework.org/schema/mvc https://www.springframework.org/schema/mvc/spring-mvc.xsd">')
+LEGACY_MAPPING = ('  <bean id="legacyMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+                  '{desc}    <property name="mappings"><props><prop key="/legacy/old.do">oldController</prop></props>'
+                  '</property>\n  </bean>\n')
+OLD_BEAN = '  <bean id="oldController" class="com.example.shop.web.OldController"/>\n'
+
+
+def _serve(tools, tmp_path, dispatcher: str, props=None):
+    d = read_dispatcher(dispatcher.encode(), "src/main/webapp/WEB-INF/legacy-servlet.xml", "legacy", RULES,
+                        patterns=["*.do"])
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:legacy-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"legacy-servlet.xml": d.rest.decode()},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false", **(props or {})},
+                requests=["/legacy/old.do"])
+    return d, out
+
+
+def test_order_after_a_description_keeps_the_file_valid_and_the_address_answers(tools, tmp_path):
+    # reviewer s3 'desc': the order property before <description> made the XSD reject the bean
+    disp = (HEAD + LEGACY_MAPPING.format(desc="    <description>URL map of the shop</description>\n") + OLD_BEAN
+            + "</beans>\n")
+    d, out = _serve(tools, tmp_path, disp)
+    assert d.rest.index(b"</description>") < d.rest.index(b'name="order"')
+    assert out.ok, out.error
+    assert out.http["/legacy/old.do"]["status"] == 200
+
+
+def test_mapping_in_a_profile_gets_an_order_and_answers(tools, tmp_path):
+    # reviewer s10: a mapping inside <beans profile="default"> got no order and answered 404
+    disp = (HEAD + OLD_BEAN + '  <beans profile="default">\n'
+            + LEGACY_MAPPING.format(desc="").replace("  <", "    <") + "  </beans>\n</beans>\n")
+    d, out = _serve(tools, tmp_path, disp)
+    assert out.ok, out.error
+    assert out.http["/legacy/old.do"]["status"] == 200
+
+
+@pytest.mark.parametrize("element", ["<mvc:annotation-driven/>", "<mvc:default-servlet-handler/>"])
+def test_bare_mvc_element_is_removed_and_the_context_starts(tools, tmp_path, element):
+    # reviewer s13 / s13b: Spring Boot defines the same infrastructure beans and the start stopped
+    disp = MVC_BEANS_HEAD + f"  {element}\n" + LEGACY_MAPPING.format(desc="") + OLD_BEAN + "</beans>\n"
+    d, out = _serve(tools, tmp_path, disp, {"spring.main.allow-bean-definition-overriding": "true"})
+    assert element.encode() not in d.rest
+    assert out.ok, out.error
+    assert out.http["/legacy/old.do"]["status"] == 200
+
+
+# ---- interceptor scope (an interceptor of one dispatcher must not run on another dispatcher's addresses) ------
+
+GATE = ("package com.example.shop.web;\n\n"
+        "import jakarta.servlet.http.HttpServletRequest;\nimport jakarta.servlet.http.HttpServletResponse;\n"
+        "import org.springframework.web.servlet.HandlerInterceptor;\n\n"
+        "public class GateInterceptor implements HandlerInterceptor {\n"
+        "    @Override\n    public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object h)"
+        " throws Exception {\n        res.setContentType(\"text/plain\");\n"
+        "        res.getWriter().write(\"GATE\");\n        return false;\n    }\n}\n")
+REPORT = (MVC_BEANS_HEAD + "  <mvc:annotation-driven/>\n"
+          + '  <mvc:interceptors>\n    <bean class="com.example.shop.web.GateInterceptor"/>\n  </mvc:interceptors>\n'
+          + LEGACY_MAPPING.format(desc="") + OLD_BEAN + "</beans>\n")
+STOCK = (HEAD + '  <bean id="stockMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+         '    <property name="mappings"><props><prop key="/stock/find.json">stockController</prop></props>'
+         "</property>\n  </bean>\n"
+         '  <bean id="stockController" class="com.example.shop.web.OldController"/>\n</beans>\n')
+
+
+@pytest.mark.parametrize("patterns", [["*.do"], None], ids=["scoped", "patterns-unknown"])
+def test_a_carried_interceptor_runs_only_on_its_dispatchers_addresses(tools, tmp_path, patterns):
+    report = read_dispatcher(REPORT.encode(), "src/main/webapp/WEB-INF/report-servlet.xml", "report", RULES,
+                             patterns=patterns)
+    stock = read_dispatcher(STOCK.encode(), "src/main/webapp/WEB-INF/stock-servlet.xml", "stock", RULES,
+                            patterns=["*.json"])
+    notes = carried_notes(report, RULES, patterns=patterns)
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:report-servlet.xml"/>\n'
+                                '  <import resource="classpath:stock-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"report-servlet.xml": report.rest.decode(),
+                                                   "stock-servlet.xml": stock.rest.decode()},
+                   java={"com/example/shop/web/OldController.java": OLD,
+                         "com/example/shop/web/GateInterceptor.java": GATE})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false",
+                                           "spring.main.allow-bean-definition-overriding": "true"},
+                requests=["/legacy/old.do", "/stock/find.json"])
+    assert out.ok, out.error
+    assert out.http["/legacy/old.do"]["body"].startswith("GATE")
+    if patterns:
+        assert notes == {"order-set": ["legacyMapping"], "mvc-removed": ["annotation-driven"],
+                         "mvc-namespace": ["interceptors"], "interceptors-scoped": ["GateInterceptor"]}
+        assert out.http["/stock/find.json"]["body"].startswith("OLD")
+    else:
+        # unknown patterns: nothing is wrapped, the interceptor now runs everywhere and the item says so
+        assert notes["application-wide"] == ["GateInterceptor"]
+        assert out.http["/stock/find.json"]["body"].startswith("GATE")
+
+
+# ---- fix round 3: an order is set only where the mapping cannot take over other addresses --------------------
+
+DO_MAPPING = ('  <bean id="doMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">\n'
+              '{keys}  </bean>\n'
+              '  <bean id="oldController" class="com.example.shop.web.OldController"/>\n')
+CATCH_ALL = {
+    "star": '    <property name="mappings"><props><prop key="/**">oldController</prop></props></property>\n',
+    "default": ('    <property name="mappings"><props><prop key="/legacy/old.do">oldController</prop></props>'
+                '</property>\n    <property name="defaultHandler" ref="oldController"/>\n'),
+}
+
+
+@pytest.mark.parametrize("variant", sorted(CATCH_ALL))
+def test_a_catch_all_mapping_gets_no_order_and_does_not_answer_static_files(tools, tmp_path, variant):
+    # reviewer h_catchall: with order 10 the carried '/**' (or defaultHandler) answered /css/site.css and every
+    # unknown address with the project's controller
+    disp = HEAD + DO_MAPPING.format(keys=CATCH_ALL[variant]) + "</beans>\n"
+    d = read_dispatcher(disp.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES, patterns=["*.do"])
+    notes = carried_notes(d, RULES, patterns=["*.do"])
+    assert notes["order-not-set"] == ["doMapping"] and b'name="order"' not in d.rest
+    plan, xml = planned(context(CORE, pool(), QUERY, DAO, '  <import resource="classpath:shop-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"shop-servlet.xml": d.rest.decode(),
+                                                   "static/css/site.css": "body{color:red}\n"},
+                   java={"com/example/shop/web/OldController.java": OLD})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"},
+                requests=["/css/site.css", "/nothing-here", "/legacy/old.do"])
+    assert out.ok, out.error
+    assert out.http["/css/site.css"]["status"] == 200 and out.http["/css/site.css"]["body"].startswith("body{")
+    assert out.http["/nothing-here"]["status"] == 404
+    # the cost the item names: the mapping's own addresses do not answer until the owner narrows it
+    assert not out.http["/legacy/old.do"]["body"].startswith("OLD")
+
+
+GREET = ("package com.example.shop.web;\n\n"
+         "public class Greeting {\n    private String text;\n"
+         "    public void setText(String t) { text = t; }\n    public String getText() { return text; }\n}\n")
+
+
+def test_two_strict_placeholder_configurers_stop_the_start_and_the_item_names_it(tools, tmp_path):
+    # reviewer c_placeholders 'strict': each configurer now also processes the other context's beans
+    root_conf = ('  <bean class="org.springframework.context.support.PropertySourcesPlaceholderConfigurer">\n'
+                 '    <property name="location" value="classpath:root.properties"/>\n  </bean>\n'
+                 '  <bean id="rootThing" class="java.lang.String"><constructor-arg value="${root.name}"/></bean>\n')
+    disp = (HEAD + '  <context:property-placeholder location="classpath:web.properties"/>\n'
+            + DO_MAPPING.format(keys='    <property name="mappings"><props><prop key="/legacy/old.do">'
+                                     'oldController</prop></props></property>\n')
+            + '  <bean id="greeting" class="com.example.shop.web.Greeting"><property name="text" '
+              'value="${web.greeting}"/></bean>\n</beans>\n')
+    d = read_dispatcher(disp.encode(), "src/main/webapp/WEB-INF/shop-servlet.xml", "shop", RULES, patterns=["*.do"])
+    notes = carried_notes(d, RULES, patterns=["*.do"])
+    assert notes["placeholder-configurer"] == ["property-placeholder"] and notes["order-set"] == ["doMapping"]
+    plan, xml = planned(context(root_conf, CORE, pool(), QUERY, DAO,
+                                '  <import resource="classpath:shop-servlet.xml"/>\n'))
+    root = project(tmp_path, plan, xml, resources={"shop-servlet.xml": d.rest.decode(),
+                                                   "web.properties": "web.greeting=hi\n",
+                                                   "root.properties": "root.name=root-ok\n"},
+                   java={"com/example/shop/web/OldController.java": OLD,
+                         "com/example/shop/web/Greeting.java": GREET})
+    out = start(build(root, tools=tools), {**H2, "example.web.mvc.enabled": "false",
+                                           "example.web.json.enabled": "false"})
+    assert not out.ok and "Could not resolve placeholder" in out.error

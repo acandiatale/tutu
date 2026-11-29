@@ -25,7 +25,14 @@ from .errors import (
     where,
 )
 from .i18n import normalize
-from .markdown import BLOCKED_TITLE, blocked_count_line, converted_nothing, group_by_file, render_markdown
+from .markdown import (
+    BLOCKED_TITLE,
+    blocked_count_line,
+    converted_nothing,
+    group_by_file,
+    render_markdown,
+    upgraded,
+)
 from .result_line import conversion_complete
 
 log = logging.getLogger("sbmig.report")
@@ -51,11 +58,33 @@ def write_report(report: RunReport, ws: Any, cfg: Any = None, *, language: Optio
     mp = run_dir / "report.md"
     out["report_md"] = str(mp)
     report.outputs.update({k: v for k, v in out.items() if k not in report.outputs})
+    settle_report(report)         # 업그레이드 방식 실행의 예정 문장을 결과 문장으로 바꾼 뒤에 쓴다
     jp.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     mp.write_text(render_markdown(report, language=normalize(language) if language else report_language(cfg),
                                   cfg=cfg), encoding="utf-8")
     log.info("report written: %s", mp)
     return out
+
+
+def settle_report(report: RunReport) -> RunReport:
+    """업그레이드 방식 실행이면 분석 때 쓴 프레임워크 예정 줄을 결과에 맞는 지난 문장으로 보고서 안에서 바꾼다.
+    report.json, 콘솔, 보고서 렌더러가 모두 같은 줄을 읽게 한다. 다시 호출해도 바뀌지 않는다. 같은 보고서를 반환한다.
+
+    `markdown.settled_upgrade_report` decides (the facts `built` / `reason` come from the report); only
+    `manual_followups` and `handover.from_here` are assigned back, so a run that is not in the upgrade way is
+    untouched and writes the same bytes."""
+    try:
+        from .markdown import settled_upgrade_report
+        done = settled_upgrade_report(report)
+    except Exception as e:  # noqa: BLE001 - 문장을 바꾸지 못해도 보고서는 쓴다
+        log.warning("report: the framework upgrade line was not settled: %s", type(e).__name__)
+        return report
+    if done is report:
+        return report
+    report.manual_followups = list(done.manual_followups)
+    if report.handover is not None and done.handover is not None:
+        report.handover.from_here = list(done.handover.from_here)
+    return report
 
 
 def advisory_lines(report: RunReport) -> list[str]:
@@ -118,9 +147,13 @@ def console_summary(report: RunReport, console: Optional[Any] = None) -> None:
     from rich.table import Table
 
     console = console or Console()
+    settle_report(report)          # write_report가 이미 바꿨으면 그대로다
     ok = "[bold green]BUILD SUCCESS[/]" if report.success else "[bold red]NOT BUILDING[/]"
     if converted_nothing(report):        # 빌드는 통과했지만 변환이 실패한 프레임워크 실행
         ok = "[bold red]NOT CONVERTED (the build passed)[/]"
+    elif not report.success and conversion_complete(report) and upgraded(report):
+        # 프레임워크 업그레이드를 적용하고 변환을 마친 실행. 보고서 머리 표의 결과 칸과 같은 이름이다
+        ok = "[bold yellow]UPGRADED AND CONVERTED (the build does not pass)[/]"
     elif not report.success and conversion_complete(report):    # 변환을 마친 프레임워크 실행. 빌드가 실패해도 변환 완료다
         ok = "[bold yellow]CONVERTED (the build does not pass)[/]"
     # 콘솔 줄은 ASCII로 쓴다. cp949 콘솔(Windows, 리다이렉트, 작업 스케줄러)은 em dash나 체크 표시를 출력하지 못한다.

@@ -63,6 +63,7 @@ import re
 import shutil
 import threading
 import time
+import unicodedata
 import uuid
 from collections import deque
 from collections.abc import Iterator
@@ -74,7 +75,8 @@ from pathlib import Path
 from typing import Any
 
 from sbmig.core.config import PACKAGE_ROOT
-from sbmig.core.models import FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODES, RUN_FLOWS
+from sbmig.core.models import (FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_REDUCED,
+                               FRAMEWORK_MODE_UPGRADE, FRAMEWORK_MODES, RUN_FLOWS)
 from sbmig.core.scrub import output_scrubbing, scrub, scrub_json
 from sbmig.core.workspace import STOP_REQUEST_FILE, STOP_REQUEST_REASON
 from sbmig.web import contract
@@ -649,8 +651,16 @@ def check_flow(flow: str | None) -> str:
 FRAMEWORK_MODE_UNKNOWN_KO = "알 수 없는 처리 방법입니다. 화면을 새로 고친 뒤 다시 골라 주세요."
 FRAMEWORK_MODE_UNAVAILABLE = ("framework_mode=convert: this server is not set up for the conversion "
                               "(convert.enabled is off or no framework is configured)")
+# 전환을 쓸 수 없는 서버의 거절 문장. 둘째 문장은 화면에 보이는 다른 선택지를 말한다
 FRAMEWORK_MODE_UNAVAILABLE_KO = ("이 서버는 사내 규정으로 전환하도록 설정되어 있지 않습니다. "
                                  "JDK 21, Jakarta만 적용하는 방법을 골라 주세요.")
+FRAMEWORK_MODE_UNAVAILABLE_UPGRADE_KO = ("이 서버는 사내 규정으로 전환하도록 설정되어 있지 않습니다. "
+                                         "프레임워크 업그레이드를 골라 주세요.")
+FRAMEWORK_UPGRADE_UNAVAILABLE = ("framework_mode=upgrade: this server is not set up for the framework upgrade "
+                                 "(upgrade.enabled is off, upgrade.min_version is empty or no framework is "
+                                 "configured)")
+FRAMEWORK_UPGRADE_UNAVAILABLE_KO = ("이 서버는 프레임워크 업그레이드를 하도록 설정되어 있지 않습니다. "
+                                    "화면을 새로 고친 뒤 다른 처리 방법을 골라 주세요.")
 
 
 class FrameworkModeError(ValueError):
@@ -661,17 +671,19 @@ class FrameworkModeError(ValueError):
         self.message_ko = message_ko
 
 
-def check_framework_mode(value: str | None, flow: str = FLOW_FULL) -> str:
+def check_framework_mode(value: str | None, flow: str = FLOW_FULL, accepted: tuple[str, ...] | None = None) -> str:
     """프레임워크 프로젝트의 처리 방법 값을 검사해 반환한다. 없거나 비었으면 빈 문자열을 반환한다.
     - ``FRAMEWORK_MODES`` 밖의 값이면 FrameworkModeError를 던진다
     - 취약점 조치만 하는 실행(remediation)은 이 값을 쓰지 않는다. 빈 문자열을 반환한다
 
     `""` = not chosen: nothing is stored, the engine and the CLI then use `cfg.framework.mode`. A bad value is
-    refused in every flow (bad input stays bad input); a good one is dropped for `remediation`."""
+    refused in every flow (bad input stays bad input); a good one is dropped for `remediation`. `accepted` = the
+    values the error lists (`accepted_modes(cfg)`); None lists every value of `FRAMEWORK_MODES`."""
     if value is None or value == "":
         return ""
     if value not in FRAMEWORK_MODES:
-        raise FrameworkModeError(f"unknown framework_mode {value!r} — use one of: {', '.join(FRAMEWORK_MODES)}",
+        listed = accepted if accepted is not None else FRAMEWORK_MODES
+        raise FrameworkModeError(f"unknown framework_mode {value!r} — use one of: {', '.join(listed)}",
                                  FRAMEWORK_MODE_UNKNOWN_KO)
     return "" if flow == FLOW_REMEDIATION else value
 
@@ -683,6 +695,52 @@ def convert_available(cfg: Any) -> bool:
         return bool(cfg.convert.available() and cfg.framework.display_name())
     except Exception:  # noqa: BLE001 - 읽지 못한 설정은 전환할 수 없는 것으로 본다
         return False
+
+
+def upgrade_available(cfg: Any) -> bool:
+    """이 설정으로 프레임워크 업그레이드를 쓸 수 있으면 True를 반환한다.
+    ``upgrade.available()``이 참이고 프레임워크 이름을 알 수 있어야 한다. 설정 모양이 이상하면 False다.
+
+    The engine's rule (`Orchestrator._intake_upgrade`): `cfg.upgrade.available()` and a display name."""
+    try:
+        return bool(cfg.upgrade.available() and cfg.framework.display_name())
+    except Exception:  # noqa: BLE001 - 읽지 못한 설정은 업그레이드할 수 없는 것으로 본다
+        return False
+
+
+def accepted_modes(cfg: Any) -> tuple[str, ...]:
+    """모르는 값을 거절할 때 알려 줄 처리 방법 목록을 반환한다. ``upgrade``는 이 서버가 쓸 수 있을 때만 넣는다.
+
+    `reduced` and `convert` are always listed (as before the upgrade existed: a server that cannot convert
+    listed it too and refuses it with its own sentence); so a server without `upgrade.min_version` answers an
+    unknown value byte for byte as before."""
+    base = (FRAMEWORK_MODE_REDUCED, FRAMEWORK_MODE_CONVERT)
+    return (*base, FRAMEWORK_MODE_UPGRADE) if upgrade_available(cfg) else base
+
+
+def mode_unavailable(mode: str, cfg: Any) -> FrameworkModeError | None:
+    """고른 처리 방법을 이 설정으로 쓸 수 없으면 거절할 예외 객체를 반환한다. 쓸 수 있으면 None이다.
+    ``reduced``와 빈 값은 언제나 쓸 수 있다.
+
+    The unknown-value error keeps listing every value of `FRAMEWORK_MODES` (the shared constant; the smaller
+    change): a server that cannot upgrade answers a chosen `upgrade` with this "not available" refusal instead."""
+    if mode == FRAMEWORK_MODE_CONVERT and not convert_available(cfg):
+        # 업그레이드를 쓸 수 있는 서버의 화면에는 JDK 21, Jakarta만 적용 대신 업그레이드가 보인다
+        return FrameworkModeError(FRAMEWORK_MODE_UNAVAILABLE, FRAMEWORK_MODE_UNAVAILABLE_UPGRADE_KO
+                                  if upgrade_available(cfg) else FRAMEWORK_MODE_UNAVAILABLE_KO)
+    if mode == FRAMEWORK_MODE_UPGRADE and not upgrade_available(cfg):
+        return FrameworkModeError(FRAMEWORK_UPGRADE_UNAVAILABLE, FRAMEWORK_UPGRADE_UNAVAILABLE_KO)
+    return None
+
+
+def effective_default_mode(cfg: Any) -> str:
+    """처리 방법을 고르지 않은 업로드에 쓰일 값을 반환한다. 서버 기본값을 쓸 수 없으면 ``reduced``다.
+
+    Same fallback as the engine for a run where nothing was chosen (journal `framework_mode` with `fallback`)."""
+    mode = str(getattr(getattr(cfg, "framework", None), "mode", "") or FRAMEWORK_MODE_REDUCED)
+    if mode not in FRAMEWORK_MODES or mode_unavailable(mode, cfg) is not None:
+        return FRAMEWORK_MODE_REDUCED
+    return mode
 
 
 def _recorded_framework_mode(rd: Path, records: _RunRecords, chosen: str | None = None) -> str:
@@ -729,6 +787,250 @@ def _conversion_entry(src: Any) -> dict[str, Any] | None:
             "modules": [m for m in modules if isinstance(m, str)][:20] if isinstance(modules, list) else [],
             "counts": ({str(k): v for k, v in counts.items() if type(v) is int} if isinstance(counts, dict) else {}),
             "queue_total": total, "datasource": _str_of(src.get("datasource"))}
+
+
+# 화면에 보내는 업그레이드 상태. 접수에서 정함, 변환 단계에서 올림, 올리지 않음, 실패해서 멈춤,
+# 정했지만 그 단계까지 가지 않고 실행이 끝남
+UPGRADE_PLANNED, UPGRADE_DONE, UPGRADE_SKIPPED, UPGRADE_FAILED = "planned", "upgraded", "skipped", "failed"
+UPGRADE_NOT_APPLIED = "not_applied"
+# 저널 이벤트와 그 이벤트가 뜻하는 업그레이드 상태
+_UPGRADE_EVENTS = {"framework_upgrade_planned": UPGRADE_PLANNED, "framework_upgraded": UPGRADE_DONE,
+                   "framework_upgrade_skipped": UPGRADE_SKIPPED, "framework_upgrade_failed": UPGRADE_FAILED}
+# 끝난 실행이 어떻게 끝났는지. 사람이 중지, 지정한 단계까지만 실행, 중단, 결과 없이 끊김
+ENDED_USER_STOP, ENDED_STOP_AFTER, ENDED_ABORTED, ENDED_INTERRUPTED = (
+    "user_stop", "stop_after", "aborted", "interrupted")
+
+
+def _plain(v: Any, limit: int) -> str:
+    """화면에 보일 짧은 글을 만든다. 제어 문자와 서식 문자(방향 바꿈, 폭 없는 문자)를 빼고 길이를 자른다."""
+    if not isinstance(v, str):
+        return ""
+    return "".join(ch for ch in v if unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp", "Cs")).strip()[:limit]
+
+
+def _version(v: Any) -> str:
+    # 엔진이 읽지 못한 버전은 unknown으로 기록한다. 화면에는 버전으로 보이지 않게 비운다
+    text = _plain(v, 60)
+    return "" if text.lower() == "unknown" else text
+
+
+def _upgrade_kind(rec: dict[str, Any]) -> str:
+    """report.json의 업그레이드 기록이 무엇을 바꿨는지 반환한다. 웹 모듈을 Spring Boot 애플리케이션으로 바꿨으면
+    ``application``, 버전과 pom만 바꿨으면 ``versions``다. 기록이 없거나 모양이 이상하면 빈 문자열이다.
+
+    The report implementer's `sbmig.report.markdown.upgrade_kind(info)` is the rule (FIX3.md rule 6: a `web.xml`
+    among `removed` = application); without it (an older image) the same rule is applied here to the record."""
+    if not isinstance(rec, dict) or rec.get("upgraded", True) is not True:
+        return ""
+    try:
+        from sbmig.core.models import UpgradeInfo
+        from sbmig.report.markdown import upgrade_kind
+    except ImportError:
+        upgrade_kind = None
+    if upgrade_kind is not None:
+        try:
+            kind = upgrade_kind(UpgradeInfo.model_validate(rec))
+        except Exception:  # noqa: BLE001 - 읽지 못한 기록은 아래 규칙으로 판단한다
+            kind = ""
+        if kind in ("application", "versions"):
+            return kind
+    removed = rec.get("removed")
+    if not isinstance(removed, list):
+        return ""
+    return "application" if any(isinstance(x, str) and x.replace("\\", "/").rsplit("/", 1)[-1] == "web.xml"
+                                for x in removed) else "versions"
+
+
+def _rewrite_reached(data: dict[str, Any]) -> bool:
+    # report.json에 성공한 OpenRewrite 결과가 하나라도 있으면 자동 변환까지 간 실행이다
+    for ph in _report_list(data, "phases"):
+        results = ph.get("rewrite_results") if isinstance(ph, dict) else None
+        if isinstance(results, list) and any(isinstance(r, dict) and r.get("ok") is True for r in results):
+            return True
+    return False
+
+
+def _upgrade_view(src: dict[str, Any], state: str, *, reason: str = "", detail: str = "",
+                  after_recipes: bool = False, tree: str = "", dry_run: bool = False,
+                  interrupted: bool = False, kind: str = "") -> dict[str, Any]:
+    """화면에 보낼 업그레이드 요약을 만든다. 모양이 맞지 않는 값은 빼고 서식 문자를 지우고 길이를 자른다.
+
+    Keys: state (planned | upgraded | skipped | failed | not_applied), reason (the skip code of
+    `sbmig.loop.upgrade.SKIP_REASONS`, else ""), detail (`recipes did not run`: time_budget | failed | ""),
+    dry_run (planned in a dry run), interrupted / after_recipes / tree (a stop: at the step after the recipes, kept |
+    restored | lost; interrupted = a stop request or a signal during the writes), framework, from_version
+    ("" when unknown), to_version, boot_version, modules (paths, at most 20), items_total, kind (applied:
+    application | versions, "" when the record does not tell: the journal event carries only a count of the
+    removed files). `status()` adds `ended`, `built` and `converted` (`_upgrade_end`)."""
+    total = src.get("items_total")
+    items = src.get("items")
+    if not (type(total) is int and total >= 0):
+        total = len(items) if isinstance(items, list) else (items if type(items) is int and items >= 0 else 0)
+    modules: list[str] = []
+    for m in src.get("modules") if isinstance(src.get("modules"), list) else []:
+        path = _plain(m.get("path") if isinstance(m, dict) else m, 200)
+        if path:
+            modules.append(path)
+        if len(modules) >= 20:
+            break
+    return {"state": state, "reason": reason[:40], "detail": detail, "kind": kind, "dry_run": bool(dry_run),
+            "interrupted": bool(interrupted), "after_recipes": bool(after_recipes), "tree": tree,
+            "framework": _plain(src.get("framework"), 100), "from_version": _version(src.get("from_version")),
+            "to_version": _version(src.get("to_version")), "boot_version": _version(src.get("boot_version")),
+            "modules": modules, "items_total": total}
+
+
+def _upgrade_entry(src: Any) -> dict[str, Any] | None:
+    """올린 기록(report.json의 ``upgrade``나 저널의 ``framework_upgraded``)이면 올린 상태의 요약을 반환한다.
+    올리지 않았다고 적힌 기록이면 None이다."""
+    if not isinstance(src, dict) or src.get("upgraded", True) is not True:
+        return None
+    return _upgrade_view(src, UPGRADE_DONE)
+
+
+def _skip_code(text: str) -> str:
+    # 알 수 있는 건너뛴 이유 코드만 넘긴다. 화면이 코드마다 문장을 고른다
+    try:
+        from sbmig.loop.upgrade import SKIP_REASONS
+    except ImportError:
+        return ""
+    return text if text in SKIP_REASONS else ""
+
+
+def _skip_detail(reason: str, detail: Any) -> str:
+    # 레시피가 돌지 않은 이유를 화면이 고를 코드로 바꾼다. 실행 시간 한도, 실패, 모름
+    if reason != "recipes did not run" or not isinstance(detail, str):
+        return ""
+    return "time_budget" if "time budget" in detail else ("failed" if "fail" in detail else "")
+
+
+def _upgrade_from_journal(events: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """저널에서 찾은 업그레이드 이벤트로 지금 상태의 요약을 만든다. 업그레이드 이벤트가 없으면 None이다.
+    멈춤, 올림, 건너뜀, 예정 순으로 본다. 예정 이벤트의 버전은 뒤의 이벤트에 없는 값을 채운다."""
+    planned = events.get("framework_upgrade_planned") or {}
+    failed = events.get("framework_upgrade_failed")
+    if failed is not None:
+        tree = failed.get("tree") if failed.get("tree") in ("kept", "restored", "lost") else ""
+        return _upgrade_view(planned, UPGRADE_FAILED, after_recipes=failed.get("after_recipes") is True, tree=tree,
+                             interrupted=failed.get("interrupted") is True)
+    done = events.get("framework_upgraded")
+    if done is not None:
+        return _upgrade_view({**planned, **{k: v for k, v in done.items() if v not in (None, "")}}, UPGRADE_DONE)
+    skipped = events.get("framework_upgrade_skipped")
+    if skipped is not None:
+        src = {**planned, **({"framework": skipped["framework"]} if isinstance(skipped.get("framework"), str) else {})}
+        reason = _skip_code(_str_of(skipped.get("reason")))
+        return _upgrade_view(src, UPGRADE_SKIPPED, reason=reason, detail=_skip_detail(reason, skipped.get("detail")))
+    if planned:
+        return _upgrade_view(planned, UPGRADE_PLANNED, dry_run=planned.get("dry_run") is True)
+    return None
+
+
+def _upgrade_from_report(data: dict[str, Any]) -> dict[str, Any] | None:
+    """끝난 실행의 report.json에서 업그레이드 요약을 만든다. 업그레이드와 관계없는 실행이면 None이다.
+    저널에 업그레이드 이벤트가 없을 때 쓴다.
+    - ``upgrade.upgraded``가 참이면 올림, 거짓이면 건너뜀이다. 이유는 인수인계 문장으로 찾는다
+    - 기록 없이 ``aborted:upgrade-failed``가 붙었으면 멈춤이다. 상태는 중단 사유 문장으로 찾는다
+    - 기록 없이 건너뛴 실행(루트 pom 없음 등)은 인수인계 문장으로 찾는다
+    - 업그레이드하기로 표시한 프로필(``way: upgrade``)만 있으면 예정이다"""
+    try:
+        from sbmig.loop import upgrade as up
+    except ImportError:
+        return _upgrade_entry(data.get("upgrade"))
+    followups = [x for x in _report_list(data, "manual_followups") if isinstance(x, str)]
+    reason = _skip_reason_from_followups(followups, up)
+    rec = data.get("upgrade")
+    if isinstance(rec, dict):
+        if rec.get("upgraded", True) is True:
+            return _upgrade_view(rec, UPGRADE_DONE, kind=_upgrade_kind(rec))
+        return _upgrade_view(rec, UPGRADE_SKIPPED, reason=reason)
+    prof = data.get("profile") if isinstance(data.get("profile"), dict) else {}
+    fw = prof.get("framework") if isinstance(prof.get("framework"), dict) else {}
+    named = {"framework": fw.get("name")} if isinstance(fw.get("name"), str) else {}
+    if up.FLAG_FAILED in _report_list(data, "flags"):
+        why = _abort_reason(data) or ""
+        tree = ("lost" if "could not all be put back" in why else "restored" if "was put back" in why
+                else "kept" if "was left" in why else "")
+        return _upgrade_view(named, UPGRADE_FAILED, after_recipes="as the recipes left it" in why, tree=tree)
+    if data.get("framework_mode") != FRAMEWORK_MODE_UPGRADE:
+        return None
+    if reason:
+        return _upgrade_view(named, UPGRADE_SKIPPED, reason=reason)
+    if fw.get("way") == up.WAY:
+        return _upgrade_view(named, UPGRADE_PLANNED)
+    return None
+
+
+# 건너뛴 이유마다 인수인계 줄에 늘 들어 있는 말. 지금 엔진의 줄과 예전 보고서의 줄을 모두 알아본다
+# (sbmig.loop.upgrade의 *_LINE과 sbmig.report.i18n이 함께 지니는 예전 모양)
+_SKIP_LINE_MARKS = (("nothing to upgrade", "nothing to upgrade"),
+                    ("nothing to change", "nothing to change for the framework's spring boot line"),
+                    ("no root pom", "no root pom.xml"),
+                    ("not declared in a pom", "no pom of the project declares the framework"),
+                    ("recipes did not run", "recipes did not run on the project"))
+
+
+def _skip_reason_from_followups(followups: list[str], up: Any) -> str:
+    """인수인계 줄에서 업그레이드를 건너뛴 이유 코드를 찾는다. 없으면 빈 문자열이다.
+    지금 엔진의 문장과 같으면 그 이유이고, 아니면 예전 문장에도 들어 있는 말로 찾는다."""
+    for code in up.SKIP_REASONS:
+        line = up.skipped_line(code)
+        if line and line in followups:
+            return code
+    for text in followups:
+        low = text.lower()
+        if not low.startswith("framework upgrade "):
+            continue
+        for code, mark in _SKIP_LINE_MARKS:
+            if mark in low:
+                return code
+    return ""
+
+
+def _upgrade_merge(journal: dict[str, Any] | None, report: dict[str, Any] | None) -> dict[str, Any] | None:
+    """저널과 보고서에서 만든 업그레이드 요약을 합친다. 상태와 이유는 저널이 먼저다.
+    버전, 모듈, 확인 항목 수는 보고서에 값이 있으면 보고서 값을 쓴다."""
+    if journal is None or report is None:
+        return journal or report
+    out = dict(journal)
+    if report["state"] == journal["state"]:
+        for k in ("framework", "from_version", "to_version", "boot_version", "modules", "items_total", "kind"):
+            if report.get(k):
+                out[k] = report[k]
+    return out
+
+
+def _upgrade_end(view: dict[str, Any], info: dict[str, Any], data: dict[str, Any] | None) -> dict[str, Any]:
+    """끝난 실행이면 업그레이드 요약에 어떻게 끝났는지(``ended``)와 최종 빌드를 했는지(``built``)를 넣는다.
+    정했지만 그 단계까지 가지 않은 업그레이드는 ``not_applied``가 된다. 진행 중이면 두 값은 비어 있다.
+
+    `ended`: user_stop (a person stopped the run), stop_after (`--stop-after` / the flag `stopped-after-*`),
+    aborted (an abort reason or the flag `aborted`), interrupted (no report.json: the process ended without one),
+    "" (ended otherwise); None while the run is not over. `built`: report.json has a final build. `converted`:
+    report.json has an OpenRewrite result that is ok (None without a report). A folder whose state is `unknown` (no status
+    file, no report, no live Job) counts as ended."""
+    out = dict(view)
+    if info.get("state") not in ("finished", "unknown"):
+        out.update(ended=None, built=None, converted=None)
+        return out
+    flags = [f for f in _report_list(data, "flags") if isinstance(f, str)] if isinstance(data, dict) else []
+    if info.get("user_stop"):
+        ended = ENDED_USER_STOP
+    elif any(f.startswith("stopped-after-") for f in flags):
+        ended = ENDED_STOP_AFTER
+    elif info.get("abort_reason") or "aborted" in flags or any(f.startswith("aborted:") for f in flags):
+        ended = ENDED_ABORTED
+    elif not isinstance(data, dict):
+        ended = ENDED_INTERRUPTED
+    else:
+        ended = ""
+    out["ended"] = ended
+    out["built"] = bool(isinstance(data, dict) and data.get("final_build"))
+    # 자동 변환(OpenRewrite)까지 갔는지. 보고서가 없으면 알 수 없다(None)
+    out["converted"] = _rewrite_reached(data) if isinstance(data, dict) else None
+    if out["state"] == UPGRADE_PLANNED:
+        out["state"] = UPGRADE_NOT_APPLIED
+    return out
 
 
 def run_llm_calls(run_dir: Path, report: dict[str, Any]) -> dict[str, Any]:
@@ -848,6 +1150,9 @@ class _JournalScan:
     offset: int = 0
     raw: dict[str, Any] | None = None
     conversion: dict[str, Any] | None = None    # 접수에서 기록한 framework_converted 이벤트
+    # 업그레이드 이벤트(예정, 올림, 건너뜀, 멈춤). 이벤트 이름마다 마지막 것을 둔다
+    upgrade: dict[str, dict[str, Any]] = field(default_factory=dict)
+    plan_seen: bool = False            # plan 이벤트를 지났다
     done: bool = False                 # plan 이벤트를 지나면 범위가 정해진다. 더 읽지 않는다
 
 
@@ -1159,17 +1464,20 @@ class RunManager:
         return next(([c] for c in self.FALLBACK_CONFIGS if (d / c).is_file()), [])
 
     def framework_info(self) -> dict[str, Any]:
-        """기본 설정의 사내 프레임워크 정보 ``{configured, name, fix_loop, remediation_always}``를 반환한다.
+        """기본 설정의 사내 프레임워크 정보를 반환한다. 처리 방법 선택에 쓰는 값도 담는다.
         설정 파일이 바뀌지 않았으면 캐시한 값을 쓴다. 설정을 읽지 못하면 configured가 False다.
 
         `GET /api/configs`. `configured` = framework artifacts are listed AND `framework.scope` is
         `jdk-jakarta` (with `full` such a project gets the whole migration, so the page has nothing to
         announce). `remediation_always` = such a run chains the remediation whatever its build result
         (`remediation.after_migration` on, `remediation.after_failed_build: framework`), whether or not the
-        fix loop runs. Cached per (file, mtime) of the package default.yml + the default configs. Contract:
+        fix loop runs. `convert_available` / `upgrade_available` = the per-upload choice may name that mode
+        (`convert_available`, `upgrade_available` here); `upgrade_fix_loop` = `upgrade.fix_loop` (an upgraded
+        run's fix loop), false while the upgrade is not available (the page then reads as before the upgrade); `mode` = what a run that chose nothing gets (`effective_default_mode`). Cached per (file, mtime) of the package default.yml + the default configs. Contract:
         v2.1z-aw."""
         off: dict[str, Any] = {"configured": False, "name": "", "fix_loop": False, "remediation_always": False,
-                               "convert_available": False, "mode": "reduced"}
+                               "convert_available": False, "upgrade_available": False, "upgrade_fix_loop": False,
+                               "mode": FRAMEWORK_MODE_REDUCED}
         try:
             from sbmig.core.config import DEFAULT_CONFIG_PATH
             d = self.repo_root / "config"
@@ -1188,11 +1496,14 @@ class RunManager:
             from sbmig.core.config import load_config
             cfg = load_config(*files[1:], repo_root=self.repo_root)
             fw = cfg.framework
-            # 업로드에서 처리 방법을 고르지 않았을 때 쓰는 값과 사내 규정 전환을 쓸 수 있는지를 알린다
-            # 전환할 수 없는 서버면 기본값이 convert여도 reduced로 알린다. 엔진도 같은 규칙으로 실행한다
+            # 업로드에서 처리 방법을 고르지 않았을 때 쓰는 값과 전환, 업그레이드를 쓸 수 있는지를 알린다
+            # 기본값을 쓸 수 없는 서버면 reduced로 알린다. 엔진도 같은 규칙으로 실행한다
             out["convert_available"] = convert_available(cfg)
-            out["mode"] = (FRAMEWORK_MODE_CONVERT if out["convert_available"]
-                           and getattr(fw, "mode", "") == FRAMEWORK_MODE_CONVERT else "reduced")
+            out["upgrade_available"] = upgrade_available(cfg)
+            # 업그레이드한 실행은 framework.fix_loop 대신 upgrade.fix_loop로 빌드 오류 수정 여부를 정한다
+            out["upgrade_fix_loop"] = (out["upgrade_available"]
+                                       and bool(getattr(getattr(cfg, "upgrade", None), "fix_loop", False)))
+            out["mode"] = effective_default_mode(cfg)
             if fw.patterns() and fw.scope == FRAMEWORK_SCOPE:
                 rem = getattr(cfg, "remediation", None)
                 # 프레임워크 프로젝트는 빌드가 실패해도 취약점 조치를 이어서 한다. 수정 루프를 실행했는지와 상관없다
@@ -1217,12 +1528,20 @@ class RunManager:
         scan = self._scan_journal(run_id, rd)
         return _conversion_entry(scan.conversion)
 
+    def _journal_upgrade(self, run_id: str, rd: Path) -> dict[str, Any] | None:
+        """report.json이 아직 없는 실행의 업그레이드 상태를 저널의 업그레이드 이벤트에서 찾아 반환한다."""
+        scan = self._scan_journal(run_id, rd)
+        return _upgrade_from_journal(scan.upgrade)
+
     def _scan_journal(self, run_id: str, rd: Path) -> _JournalScan:
         """실행의 저널을 지난번에 읽은 곳부터 plan 이벤트까지 읽고 찾은 이벤트를 담아 반환한다.
+        접수에서 업그레이드를 정한 실행은 변환 단계의 결과 이벤트까지 읽는다.
 
         Incremental (offset per run, whole lines only) because `list_runs` asks for every run every 15 s.
         A later event's `name` / `fix_loop` fill in an earlier one's. `framework_converted` is written at intake,
-        before `plan`, so the same bounded scan sees it."""
+        before `plan`. The upgrade is decided at intake (`framework_upgrade_planned` or `_skipped`) but applied by
+        the step `transform.framework_upgrade` after `plan` (`framework_upgraded`, `_skipped`, `_failed`), so a
+        scan that saw `framework_upgrade_planned` goes on past `plan` until one of those arrives."""
         path = rd / "journal.jsonl"
         with self._fw_lock:
             scan = self._fw_scans.setdefault(run_id, _JournalScan())
@@ -1232,7 +1551,8 @@ class RunManager:
                 except OSError:
                     size = -1
                 if 0 <= size < scan.offset:        # 다시 만든 파일이면 처음부터 읽는다
-                    scan.offset, scan.raw, scan.conversion = 0, None, None
+                    scan.offset, scan.raw, scan.conversion, scan.upgrade = 0, None, None, {}
+                    scan.plan_seen = False
                 while 0 <= scan.offset < size and not scan.done:
                     with open(path, "rb") as fh:
                         fh.seek(scan.offset)
@@ -1246,7 +1566,7 @@ class RunManager:
                     scan.offset += end + 1
                     for line in chunk[:end].split(b"\n"):
                         if (b'"framework_project"' not in line and b'"plan"' not in line
-                                and b'"framework_converted"' not in line):
+                                and b'"framework_converted"' not in line and b'"framework_upgrade' not in line):
                             continue
                         try:
                             ev = json.loads(line)
@@ -1257,6 +1577,13 @@ class RunManager:
                         if ev.get("event") == "framework_converted":
                             scan.conversion = ev
                             continue
+                        if ev.get("event") in _UPGRADE_EVENTS:
+                            scan.upgrade[ev["event"]] = ev
+                            # 정한 업그레이드의 결과가 오면 더 읽지 않는다
+                            if scan.plan_seen and ev["event"] != "framework_upgrade_planned":
+                                scan.done = True
+                                break
+                            continue
                         if ev.get("event") not in ("framework_project", "plan"):
                             continue
                         if ev.get("scope") == FRAMEWORK_SCOPE:
@@ -1264,8 +1591,13 @@ class RunManager:
                             merged.update({k: ev[k] for k in ("scope", "name", "fix_loop") if k in ev})
                             scan.raw = merged
                         if ev.get("event") == "plan":
-                            scan.done = True
-                            break
+                            scan.plan_seen = True
+                            # 업그레이드를 정했고 아직 결과가 없으면 변환 단계의 결과까지 계속 읽는다
+                            pending = ("framework_upgrade_planned" in scan.upgrade
+                                       and len(scan.upgrade) == 1)
+                            if not pending:
+                                scan.done = True
+                                break
             return scan
 
     def framework_mode_problem(self, framework_mode: str | None, flow: str | None,
@@ -1273,25 +1605,29 @@ class RunManager:
         """업로드 본문을 받기 전에 처리 방법을 확인한다. 받을 수 없으면 예외 객체를, 받을 수 있으면 None을 반환한다.
         ``configs``가 None이면 서버 기본 설정으로 확인한다. 설정을 읽지 못하면 None이다. 본문을 받은 뒤에 한 번 더 확인한다."""
         try:
-            mode = check_framework_mode(framework_mode, check_flow(flow))
-        except FrameworkModeError as e:
-            return e
+            flow = check_flow(flow)
         except ValueError:
             return None                        # 실행 방식 오류는 라우트가 따로 알린다
-        if mode != FRAMEWORK_MODE_CONVERT:
-            return None
+        if framework_mode is None or framework_mode == "" or framework_mode == FRAMEWORK_MODE_REDUCED:
+            return None                        # 고르지 않았거나 reduced면 어느 서버에서나 받는다
+        cfg = None
         try:
             from sbmig.core.config import load_config
             names = self.default_configs() if configs is None else configs
             d = self.repo_root / "config"
-            if any(not RUN_ID_RE.match(c) or not (d / c).is_file() for c in names):
-                return None                    # 없는 설정 이름은 본문을 받은 뒤 start_file이 알린다
-            cfg = load_config(*[d / c for c in names], repo_root=self.repo_root)
+            # 없는 설정 이름은 본문을 받은 뒤 start_file이 알린다
+            if all(RUN_ID_RE.match(c) and (d / c).is_file() for c in names):
+                cfg = load_config(*[d / c for c in names], repo_root=self.repo_root)
         except Exception:  # noqa: BLE001 - 읽지 못한 설정은 start_file이 400으로 알린다
+            cfg = None
+        # 모르는 값의 거절 문장에는 이 서버가 받는 값만 쓴다. 설정을 읽지 못하면 업그레이드는 넣지 않는다
+        try:
+            mode = check_framework_mode(framework_mode, flow, accepted_modes(cfg))
+        except FrameworkModeError as e:
+            return e
+        if cfg is None or mode not in (FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_UPGRADE):
             return None
-        if convert_available(cfg):
-            return None
-        return FrameworkModeError(FRAMEWORK_MODE_UNAVAILABLE, FRAMEWORK_MODE_UNAVAILABLE_KO)
+        return mode_unavailable(mode, cfg)
 
     # ---- 실행 시작과 종료
     def incoming_path(self) -> Path:
@@ -1332,8 +1668,6 @@ class RunManager:
         phase = parse_stop_after(stop_after)                  # 잘못된 값이면 허용 값을 담은 ValueError를 던진다
         stop_after = phase.value if phase is not None else None
         flow = check_flow(flow)                               # 잘못된 값이면 허용 값을 담은 ValueError를 던진다
-        # 처리 방법도 같다. 취약점 조치만 하는 실행이면 값을 버린다
-        framework_mode = check_framework_mode(framework_mode, flow)
         if project is not None:                               # 라우트가 이미 검사했다. 다른 호출자도 같은 규칙을 따르게 한다
             project = check_project(project)
         if flow == FLOW_REMEDIATION and stop_after:
@@ -1344,9 +1678,12 @@ class RunManager:
             overrides["llm"] = {"provider": llm_provider}
         cfg = load_config(*[self.repo_root / "config" / c for c in configs], overrides=overrides or None,
                           repo_root=self.repo_root)        # pydantic ValidationError도 ValueError다
-        # 전환을 골랐는데 이 설정으로 전환할 수 없으면 실행을 만들지 않고 거절한다
-        if framework_mode == FRAMEWORK_MODE_CONVERT and not convert_available(cfg):
-            raise FrameworkModeError(FRAMEWORK_MODE_UNAVAILABLE, FRAMEWORK_MODE_UNAVAILABLE_KO)
+        # 처리 방법을 검사한다. 취약점 조치만 하는 실행이면 값을 버린다. 모르는 값의 거절 문장은 이 서버가 받는 값만 쓴다
+        framework_mode = check_framework_mode(framework_mode, flow, accepted_modes(cfg))
+        # 전환이나 업그레이드를 골랐는데 이 설정으로 쓸 수 없으면 실행을 만들지 않고 거절한다
+        refused = mode_unavailable(framework_mode, cfg)
+        if refused is not None:
+            raise refused
 
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or "project.zip").name) or "project.zip"
         shown = display_upload_name(name)                     # 화면에 보여 줄 원래 파일 이름
@@ -2584,6 +2921,7 @@ class RunManager:
             info["remediation_job"] = rjob
         framework: dict[str, Any] | None = None
         conversion: dict[str, Any] | None = None
+        upgrade: dict[str, Any] | None = None
         from_report = False
         # 실행 방식을 찾을 때 이미 읽은 보고서면 그 내용을 쓴다. 객체가 아닌 JSON은 읽지 못한 보고서로 본다
         data = records.report
@@ -2594,6 +2932,8 @@ class RunManager:
                 from_report = True
                 # 사내 규정으로 전환한 실행이면 전환 요약을 담는다
                 conversion = _conversion_entry(data.get("conversion"))
+                # 프레임워크를 업그레이드한 실행이면 업그레이드 요약을 담는다
+                upgrade = _upgrade_from_report(data)
                 info["success"] = data.get("success")
                 # 사내 프레임워크 실행이 JDK 21, Jakarta 변환을 마쳤으면 빌드가 실패해도 화면에 완료로 보여 준다.
                 # 보고서를 쓴 뒤 다른 종료 코드로 끝난 파드(137 등)는 완료로 보이지 않게 한다
@@ -2625,12 +2965,21 @@ class RunManager:
                 info["open"], info["resolved"] = entry_counts(_report_list(data, "error_entries"))
             except (OSError, ValueError):
                 pass
+        # 업그레이드 상태는 보고서가 있어도 저널이 먼저다. 저널에 없는 것만 보고서로 채운다
+        if info.get("flow") != FLOW_REMEDIATION:
+            try:
+                upgrade = _upgrade_merge(self._journal_upgrade(run_id, rd), upgrade)
+            except Exception:  # noqa: BLE001 - 상태 응답은 업그레이드 요약 때문에 실패하면 안 된다
+                log.debug("upgrade of %s not readable from the journal", run_id, exc_info=True)
         if from_report:
-            # 보고서가 있으면 저널을 어디까지 읽었는지는 필요 없다. 보고서가 없어지면 저널을 처음부터 다시 읽는다
+            # 보고서가 있으면 저널을 어디까지 읽었는지는 필요 없다. 업그레이드 이벤트가 있는 실행만 남겨 다시 읽지 않는다.
+            # 보고서가 없어지면 저널을 처음부터 다시 읽는다
             with self._fw_lock:
-                self._fw_scans.pop(run_id, None)
+                scan = self._fw_scans.get(run_id)
+                if scan is not None and not scan.upgrade:
+                    self._fw_scans.pop(run_id, None)
         # 보고서가 아직 없으면 저널의 framework_project, plan 이벤트에서 찾는다. 다른 실행에는 이 키가 없다
-        elif info.get("flow") != FLOW_REMEDIATION:
+        if not from_report and info.get("flow") != FLOW_REMEDIATION:
             try:
                 framework = self._journal_framework(run_id, rd)
             except Exception:  # noqa: BLE001 - 상태 응답은 프레임워크 정보 때문에 실패하면 안 된다
@@ -2651,6 +3000,9 @@ class RunManager:
                 or str(info.get("abort_reason") or "").startswith(USER_STOP_PREFIX)
                 or str(info.get("error") or "").startswith(STOP_BEFORE_START_ERROR)):
             info["user_stop"] = True
+        # 끝난 실행이면 업그레이드가 어디서 끝났는지와 빌드를 했는지를 함께 보낸다
+        if upgrade is not None and info.get("flow") != FLOW_REMEDIATION:
+            info["upgrade"] = _upgrade_end(upgrade, info, data if from_report else None)
         pending = self._final_pass_pending(run, control)       # 마지막 마스킹 전에는 기록할 때 마스킹되는 파일만 목록에 넣는다
         for name in SERVED_FILES:
             if (rd / name).is_file() and (not pending or name in LIVE_FILES):

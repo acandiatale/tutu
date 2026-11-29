@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd">
+
+    <!-- Chosen at start by the system property stock.profile (web.xml: context/profile/stock-${stock.profile}.xml). -->
+    <bean id="stockProfile" class="com.example.stock.core.StockCatalog">
+        <property name="name" value="profile-local"/>
+    </bean>
+</beans>

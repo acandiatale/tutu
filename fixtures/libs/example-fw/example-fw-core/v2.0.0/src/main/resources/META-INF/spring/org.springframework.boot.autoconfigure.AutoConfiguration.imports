@@ -1,0 +1,3 @@
+com.example.fw.boot.ExampleCoreAutoConfiguration
+com.example.fw.boot.ExampleJdbcAutoConfiguration
+com.example.fw.boot.ExampleWebAutoConfiguration

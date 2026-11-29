@@ -53,7 +53,9 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-build-error",                           # v2.1z-aw: framework project, the build fails after the conversion
              "fw-pom-ms949",                             # v2.1z-ay: framework project, pom saved as MS949 under a UTF-8 header
              "company-boot-wrap",                        # v2.1z-bf: single-module Boot app, boot_single_module: wrap
-             "fw-convert-basic"]                         # v2.1z-cl: framework project, framework.mode convert
+             "fw-convert-basic",                         # v2.1z-cl: framework project, framework.mode convert
+             "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
+             "fw-upgrade-reactor"]                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -121,10 +123,13 @@ BUILD_MATRIX = [
     ("fw-pom-ms949", ".", "8", "libs"),                # v2.1z-ay: Maven builds the MS949 pom under its UTF-8 header
     ("fw-convert-basic", ".", "8", "convert"),         # v2.1z-cl: the stand-in framework has no activity classes; the
                                                       # conversion never builds the as-is tree (no as-is build here)
+    ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
+    ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
-FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949"}
+FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
+                     "fw-upgrade-basic", "fw-upgrade-reactor"}   # v2.1z-cn: the reduced plan + transform.framework_upgrade
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -138,6 +143,14 @@ CONVERT_OVERRIDES = {"fw-convert-basic": {"framework": {"artifacts", "mode"},
                                                      "boot_as_is"},
                                           "artifacts": {"boot_parent", "comp_parent"}}}
 CONVERT_PROJECTS = {"fw-convert-basic": "shopApp"}   # the generated project's name (camelCase of the root artifactId)
+# v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
+# mode and the namespace base; post_checks may name the files the upgrade writes at intake
+UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
+                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor")}
+UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
+                                                    r"java/com/example/shop/boot/\w+\.java)"),
+                     "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
+                                                      r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)")}
 REQUIRED_KEYS = {
     "case_type": str, "java_version": (str, type(None)), "spring_boot_version": (str, type(None)),
     "spring_version": (str, type(None)), "packaging": str, "libraries": list,
@@ -636,6 +649,8 @@ def test_post_check_paths_exist_in_fixture(name: str):
                 continue
             if generated and generated.fullmatch(spec["path"]):
                 continue                  # v2.1z-cl: a file of the generated project, written at intake
+            if name in UPGRADE_GENERATED and UPGRADE_GENERATED[name].fullmatch(spec["path"]):
+                continue                  # v2.1z-cn: written by the framework upgrade at intake
             if kind == "file_same_as":
                 assert (FIXTURES / name / spec["source"]).is_file(), f"{name}: file_same_as source {spec['source']}"
             m = roles.fullmatch(spec["path"]) if roles and not (FIXTURES / name / spec["path"]).exists() else None
@@ -843,8 +858,18 @@ def test_fixture_config_override_keeps_8_optionals():
             assert getattr(cfg.layout, key) == getattr(company, key), (name, key)
         assert cfg.artifacts.role_parents and len(cfg.artifacts.optional) == 8, name
         assert cfg.artifacts.boot_parent.key == cfg.artifacts.comp_parent.key == cfg.artifacts.parent.key, name
+    for name, keys in UPGRADE_OVERRIDES.items():                    # v2.1z-cn: the upgrade way
+        raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
+        assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
+        cfg = _effective_cfg(name)
+        assert cfg.framework.mode == "upgrade" and cfg.upgrade.available(), name
+        assert cfg.framework.matches("com.example.fw", "example-fw-core") and cfg.framework.display_name() == "Example"
+        assert cfg.upgrade.version == "" and all(v == "" for v in cfg.upgrade.versions.values()), name
+        assert cfg.upgrade.min_version == "2.0.0", name                   # the stand-in's Boot line starts there
+        assert cfg.upgrade.xmlns_base.startswith("http://www.example.invalid/"), name
+        assert len(cfg.artifacts.optional) == 8, name
     plain = set(NAMES) - set(OVERRIDES) - set(COMPANY_OVERRIDES) - set(REWRITE_ONLY_OVERRIDES) - DISCOVERY_OFF_OVERRIDES \
-        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES)
+        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES) - set(UPGRADE_OVERRIDES)
     for name in plain:                                              # nothing but the replayed LLM and the own KB
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
         assert set(raw) == LLM_KB, name
@@ -1105,9 +1130,10 @@ def test_required_libs_exist_in_fixtures_libs():
         assert pom.parent.name == f"v{v}" and pom.parent.parent.name == a and g == "com.example.fw"
         assert f'install_lib "$LIBS/example-fw/{a}/v{v}"' in (LIBS / "install.sh").read_text(encoding="utf-8")
         versions[f"{g}:{a}:{v}"] = pom
+    # 1.0.0 = the classic line; 2.0.0 = the stand-in for the framework's Spring Boot line (docs/FW-UPGRADE.md)
     assert {k for k in versions if k.startswith("com.example.fw:")} == {
-        f"com.example.fw:example-fw-{x}:1.0.0" for x in ("core", "web", "parent")}
-    for src in LIBS.glob("example-fw/**/*.java"):                # no javax / jakarta in the framework's API
+        f"com.example.fw:example-fw-{x}:{v}" for x in ("core", "web", "parent") for v in ("1.0.0", "2.0.0")}
+    for src in LIBS.glob("example-fw/*/v1.0.0/**/*.java"):       # no javax / jakarta in the classic line's API
         assert not re.search(r"\b(javax|jakarta)\.", src.read_text(encoding="utf-8")), src
     for name in NAMES:
         for gav in _expected(name).get("requires_libs", []):

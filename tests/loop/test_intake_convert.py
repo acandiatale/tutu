@@ -200,7 +200,7 @@ def _events(ws, name):
 
 
 def test_parse_framework_mode():
-    assert FRAMEWORK_MODES == ("reduced", "convert")
+    assert FRAMEWORK_MODES == ("reduced", "convert", "upgrade")
     assert parse_framework_mode(None, "convert") == "convert"
     assert parse_framework_mode("", "reduced") == "reduced"
     assert parse_framework_mode(" Convert ", "reduced") == "convert"

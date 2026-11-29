@@ -33,6 +33,12 @@ def _report(use, *, scope="jdk-jakarta", **kw):
     prof.framework = use
     plan = MigrationPlan(profile_fingerprint="f", case_type=prof.case_type, steps=[], scope=scope)
     flags = ["tests-not-compiled"] + (["framework-project"] if use is not None and use.found else [])
+    # "Done in this run" names only what ran (FIX2.md rule 6): unless a test says otherwise, the run built
+    if "final_build" not in kw:
+        from sbmig.core.models import BuildResult
+        ok = bool(kw.get("success", True))
+        kw["final_build"] = BuildResult(ok=ok, goal="clean package", command=["mvn"], exit_code=0 if ok else 1,
+                                        duration_s=1.0, log_path="")
     return make_report(profile=prof, plan=plan, flags=flags, **kw)
 
 

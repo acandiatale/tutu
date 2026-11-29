@@ -464,7 +464,7 @@ def run_graph(orch: Orchestrator, stop_after: Phase | None = None, dry_run: bool
     """그래프로 이관을 실행한다(CLI 경로). 결과는 `orch.report`에 남는다.
     `orch.run()` 안에서는 모든 예외가 `run()`의 guard로 넘어간다. 직접 호출하면 같은 guard를 스스로 연다.
     ``flow="remediation"``을 ``stop_after``나 ``dry_run``과 함께 쓰면 ValueError를 던진다.
-    ``framework_mode``는 사내 프레임워크 처리 방법이다. 모르는 값이면 ValueError를 던진다."""
+    ``framework_mode``는 사내 프레임워크 처리 방법(reduced, convert, upgrade)이다. 모르는 값이면 ValueError를 던진다."""
     flow = _check(orch, stop_after, dry_run, flow)
     with _guard(orch, dry_run, flow, framework_mode):
         # 접수에서 거절한 작업 공간은 그 사유로 중단하고 노드를 실행하지 않는다
@@ -481,7 +481,7 @@ def stream_graph(orch: Orchestrator, stop_after: Phase | None = None,
     """그래프로 이관을 실행하면서 노드마다 (노드 이름, 상태 갱신)을 내보낸다. 웹 UI의 SSE `node` 이벤트가 된다.
     반복이 끝나거나 일찍 닫혀도 guard가 보고서를 마무리한다. 잘못된 ``flow`` 조합은 첫 ``next``에서 ValueError를 던진다.
     `full`에서 아무것도 하지 않은 remediation 노드는 내보내지 않는다.
-    ``framework_mode``는 사내 프레임워크 처리 방법이다. 모르는 값은 첫 ``next``에서 ValueError를 던진다.
+    ``framework_mode``는 사내 프레임워크 처리 방법(reduced, convert, upgrade)이다. 모르는 값은 첫 ``next``에서 ValueError를 던진다.
 
     LangGraph ``stream_mode="updates"``; the finalized report is `orch.report`. Inside `orch.run()` the run's
     own `framework_mode` stands and the keyword is ignored."""

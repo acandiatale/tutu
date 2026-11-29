@@ -614,14 +614,19 @@
         <span><span class="nm">취약점 해결</span><span class="ds">이미 이관된 프로젝트의 취약점만 조치합니다</span></span>
       </label>
     </fieldset>
-    <!-- 서버가 사내 규정 전환을 쓸 수 있을 때만 보인다. 취약점 해결을 고르면 숨긴다 -->
+    <!-- 서버가 프레임워크 업그레이드나 사내 규정 전환을 쓸 수 있을 때만 보인다. 취약점 해결을 고르면 숨긴다 -->
+    <!-- 업그레이드를 쓸 수 있으면 JDK 21, Jakarta만 적용 대신 업그레이드를 보여 준다 -->
     <fieldset class="flowpick" id="fwpick" hidden>
       <legend id="fwpick-title">사내 프레임워크 프로젝트 처리 방법</legend>
+      <label class="flowopt" for="fwmode-upgrade" hidden>
+        <input type="radio" name="framework_mode" id="fwmode-upgrade" value="upgrade">
+        <span><span class="nm">프레임워크 업그레이드</span><span class="ds" id="fwmode-upgrade-ds">프레임워크를 Spring Boot를 지원하는 버전으로 올리고 빌드 오류를 고칩니다.</span></span>
+      </label>
       <label class="flowopt on" for="fwmode-reduced">
         <input type="radio" name="framework_mode" id="fwmode-reduced" value="reduced" checked>
         <span><span class="nm">JDK 21, Jakarta만 적용</span><span class="ds" id="fwmode-reduced-ds">프레임워크는 그대로 둡니다. 빌드 오류는 고치지 않습니다.</span></span>
       </label>
-      <label class="flowopt" for="fwmode-convert">
+      <label class="flowopt" for="fwmode-convert" hidden>
         <input type="radio" name="framework_mode" id="fwmode-convert" value="convert">
         <span><span class="nm">사내 규정으로 전환</span><span class="ds">Spring Boot 프로젝트로 다시 만들고 사내 부모 pom을 적용한 뒤 빌드 오류를 고칩니다.</span></span>
       </label>
@@ -995,30 +1000,57 @@
   }
   for (const r of document.querySelectorAll('input[name="flow"]')) r.addEventListener('change', syncFlow);
 
-  // ---- 사내 프레임워크 프로젝트 처리 방법: JDK 21, Jakarta만 적용(reduced) / 사내 규정으로 전환(convert)
-  // 서버 설정(/api/configs의 framework)이 프레임워크를 지정하고 전환을 쓸 수 있을 때만 보여 준다
-  const FW_REDUCED = 'reduced', FW_CONVERT = 'convert';
+  // ---- 사내 프레임워크 프로젝트 처리 방법: 프레임워크 업그레이드(upgrade) 또는 JDK 21, Jakarta만 적용(reduced),
+  // 그리고 사내 규정으로 전환(convert). 서버 설정(/api/configs의 framework)이 프레임워크를 지정하고
+  // 업그레이드나 전환 가운데 하나라도 쓸 수 있을 때만 보여 준다. 업그레이드를 쓸 수 있으면 reduced 대신 보여 준다
+  const FW_REDUCED = 'reduced', FW_CONVERT = 'convert', FW_UPGRADE = 'upgrade';
   let fwCfg = null;
-  function fwChoiceOn() { return !!(fwCfg && fwCfg.configured === true && fwCfg.convert_available === true); }
-  function fwDefault() { return fwCfg && fwCfg.mode === FW_CONVERT ? FW_CONVERT : FW_REDUCED; }
+  function fwUpgradeOn() { return !!(fwCfg && fwCfg.upgrade_available === true); }
+  function fwConvertOn() { return !!(fwCfg && fwCfg.convert_available === true); }
+  function fwChoiceOn() { return !!(fwCfg && fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())); }
+  // 화면에 보이는 선택지를 순서대로 반환한다. 첫째는 업그레이드나 JDK 21, Jakarta만 적용이다
+  function fwShown() {
+    const out = [fwUpgradeOn() ? FW_UPGRADE : FW_REDUCED];
+    if (fwConvertOn()) out.push(FW_CONVERT);
+    return out;
+  }
+  // 미리 고를 값이다. 서버 기본값이 보이는 선택지면 그 값을, 아니면 첫째 선택지를 쓴다
+  function fwDefault() {
+    const shown = fwShown();
+    return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];
+  }
   function fwCfgName() { return fwCfg && typeof fwCfg.name === 'string' ? fwCfg.name.trim() : ''; }
   // 보낼 값이다. 선택이 보이지 않거나 취약점 해결이면 빈 문자열이고, 그때는 보내지 않는다
   function chosenFwMode() {
     if (!fwChoiceOn() || chosenFlow() === FLOW_REM) return '';
     const r = document.querySelector('input[name="framework_mode"]:checked');
-    return r && r.value === FW_CONVERT ? FW_CONVERT : FW_REDUCED;
+    const shown = fwShown();
+    return r && shown.includes(r.value) ? r.value : shown[0];
   }
   function setFwChoice(v) {
     for (const r of document.querySelectorAll('input[name="framework_mode"]')) r.checked = r.value === v;
     syncFwMode();
   }
   function syncFwMode() {
-    for (const r of document.querySelectorAll('input[name="framework_mode"]')) r.closest('.flowopt').classList.toggle('on', r.checked);
+    const shown = fwShown();
+    for (const r of document.querySelectorAll('input[name="framework_mode"]')) {
+      const opt = r.closest('.flowopt');
+      opt.hidden = !shown.includes(r.value);
+      if (opt.hidden && r.checked) r.checked = false;   // 숨긴 선택지가 골라진 채로 남지 않게 한다
+      opt.classList.toggle('on', r.checked);
+    }
+    if (!document.querySelector('input[name="framework_mode"]:checked')) {
+      const first = $('fwmode-' + fwDefault());
+      if (first) { first.checked = true; first.closest('.flowopt').classList.add('on'); }
+    }
     $('fwpick').hidden = !fwChoiceOn() || chosenFlow() === FLOW_REM;
     const name = fwCfgName();
     setText('fwpick-title', name ? `${name} 프레임워크 프로젝트 처리 방법` : '사내 프레임워크 프로젝트 처리 방법');
     setText('fwmode-reduced-ds', fwCfg && fwCfg.fix_loop === true ? '프레임워크는 그대로 둡니다. 빌드 오류도 고칩니다.'
                                                                   : '프레임워크는 그대로 둡니다. 빌드 오류는 고치지 않습니다.');
+    setText('fwmode-upgrade-ds', fwCfg && fwCfg.upgrade_fix_loop === false
+      ? '프레임워크를 Spring Boot를 지원하는 버전으로 올립니다. 빌드 오류는 고치지 않습니다.'
+      : '프레임워크를 Spring Boot를 지원하는 버전으로 올리고 빌드 오류를 고칩니다.');
     setUploadFramework(fwCfg);                        // 업로드 카드의 안내가 선택을 따른다
   }
   for (const r of document.querySelectorAll('input[name="framework_mode"]')) r.addEventListener('change', syncFwMode);
@@ -1101,7 +1133,7 @@
     q.set('project', projectValue());
     q.set('flow', flow);                                     // full | remediation
     const fwMode = chosenFwMode();
-    if (fwMode) q.set('framework_mode', fwMode);             // reduced | convert. 선택이 보일 때만 보낸다
+    if (fwMode) q.set('framework_mode', fwMode);             // upgrade | reduced | convert. 선택이 보일 때만 보낸다
     $('start').disabled = true; drop.classList.add('busy');
     uploading = true; $('flowpick').disabled = true; $('flowpick').classList.add('locked');
     $('fwpick').disabled = true; $('fwpick').classList.add('locked');
@@ -1113,7 +1145,7 @@
       // 서버 볼륨의 여유 공간이 하한(fleet.min_free_gb)보다 작아 거절된 업로드는 요청자가 할 일을 한국어로 알린다
       if (r.status === 507) { toast('서버의 저장 공간이 부족해 시작하지 못했습니다. 운영 담당자에게 알려 주세요.', true); return; }
       // 서버가 프로젝트명을 거절하면 입력란 옆에 그 문장을 그대로 보여 준다
-      // 처리 방법을 거절하면(전환을 쓸 수 없는 서버 등) 그 문장을 알림으로 보여 준다
+      // 처리 방법을 거절하면(전환이나 업그레이드를 쓸 수 없는 서버 등) 그 문장을 알림으로 보여 준다
       if (r.status === 400 && d.message_ko && d.field === 'framework_mode') { toast(String(d.message_ko), true); return; }
       if (r.status === 400 && d.message_ko) { showProjectMsg(String(d.message_ko)); $('project').focus(); return; }
       if (!r.ok) { toast('시작하지 못했습니다: ' + (d.error || r.status), true); return; }
@@ -1138,6 +1170,8 @@
   // ---------------------------------------------------------------- 2. 실행 카드
   // 변환을 마쳤고 그 뒤 빌드만 통과하지 않은 사내 프레임워크 실행의 제목과 레일 안내 줄이다
   const CONV_DONE_TITLE = 'JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다';
+  // 프레임워크를 올린 실행의 같은 제목이다. 보고서의 결과 칸(프레임워크 업그레이드, JDK 21, Jakarta 변환 완료)과 맞춘다
+  const UP_DONE_TITLE = '프레임워크 업그레이드, JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다';
   const CONV_DONE_NOTE = '변환 뒤 빌드는 통과하지 않았습니다. 남은 오류는 보고서에 있습니다.';
   // Job 모드의 Worker는 빌드가 실패해도 0으로 끝나므로 0, 2, 기록 없음만 변환 완료로 보고 파드가 죽은 137 같은 코드는 제외한다
   function convDoneOf(st) {
@@ -1172,7 +1206,10 @@
         if (st.exit_code === 3) return { cls: 'bad', text: '실행이 중간에 끊겼습니다' + (st.error ? '. ' + st.error : ''), short: '끊김' };
         const parts = []; if (open) parts.push(`남은 오류 ${open}건`); if (blocked) parts.push(`막힌 항목 ${blocked}건`);
         // 사내 프레임워크 프로젝트는 JDK 21, Jakarta 변환이 맡은 일 전부이므로 뒤의 빌드가 실패해도 완료로 쓴다
-        if (convDoneOf(st)) return { cls: 'ok', text: CONV_DONE_TITLE + (parts.length ? `. ${parts.join(', ')}` : ''), short: '완료' };
+        if (convDoneOf(st)) {
+          const upgraded = !!(st.upgrade && typeof st.upgrade === 'object' && (st.upgrade.state === 'upgraded' || st.upgrade.state === undefined));
+          return { cls: 'ok', text: (upgraded ? UP_DONE_TITLE : CONV_DONE_TITLE) + (parts.length ? `. ${parts.join(', ')}` : ''), short: '완료' };
+        }
         return { cls: 'warn', text: '빌드가 끝까지 가지 못했습니다' + (parts.length ? `. ${parts.join(', ')}` : ''), short: '미완료' };
       }
       if (st.exit_code === 0) return { cls: 'ok', text: '끝났습니다', short: '끝' };
@@ -1279,6 +1316,9 @@
     if (st.framework && typeof st.framework === 'object' && st.framework.scope === 'jdk-jakarta') setFramework(fwFrom(st.framework, fwInfo));
     // 사내 규정으로 전환한 실행이면 서버가 보고서나 저널에서 찾은 전환 요약으로 안내를 바꾼다
     if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);
+    // 프레임워크를 업그레이드한 실행이면 서버가 보고서나 저널에서 찾은 업그레이드 요약으로 안내를 바꾼다
+    if (st.upgrade && typeof st.upgrade === 'object') setUpgrade(st.upgrade);
+    setFwEnd(st);                                     // 끝난 실행의 안내는 한 일로 쓴다
     const d = describe(st);
     const live = st.state === 'running' || st.state === 'queued';
     setTitle(d.cls, d.text, live);
@@ -1452,12 +1492,150 @@
     placeSkipped();
     markVerify();
   }
+  // 프레임워크 업그레이드를 고른 실행의 상태다(GET /api/runs/{id}의 upgrade, 저널의 업그레이드 이벤트)
+  // state: planned(접수에서 정함) / upgraded(변환 단계에서 올림) / skipped(올리지 않음) / failed(올리지 못해 멈춤)
+  //        / not_applied(정했지만 그 단계까지 가지 않고 실행이 끝남)
+  // ended: 끝난 실행이 어떻게 끝났는지(user_stop, stop_after, aborted, interrupted, ''), built: 최종 빌드를 했는지,
+  // converted: 자동 변환(OpenRewrite)까지 갔는지(보고서가 없으면 null), kind: 올린 결과가 application(웹 모듈을
+  // Spring Boot 애플리케이션으로 바꿈)인지 versions(버전과 pom만 바꿈)인지. 모르면 빈 문자열이다
+  // 업그레이드한 실행도 재구성과 구조 검토는 하지 않는다. 그래서 줄인 범위 표시(fwReduced)는 그대로 둔다
+  let fwUp = null;
+  // 끝난 실행이면 { success }다. 끝난 실행의 안내는 할 일이 아니라 한 일로 쓴다
+  let fwEnd = null;
+  const UP_STATES = ['planned', 'upgraded', 'skipped', 'failed', 'not_applied'];
+  // 저널 이벤트 이름과 그 이벤트가 뜻하는 상태
+  const UP_EVENTS = { framework_upgrade_planned: 'planned', framework_upgraded: 'upgraded',
+                      framework_upgrade_skipped: 'skipped', framework_upgrade_failed: 'failed' };
+  function fwName(n) { return n ? `${n} 프레임워크` : '사내 프레임워크'; }
+  // 버전이 바뀌지 않는 업그레이드다. 원래 버전을 모르면(빈 값) 바뀐 것으로 본다
+  function upSame(u) { return !!(u.fromVersion && u.toVersion && u.fromVersion === u.toVersion); }
+  function upVersions(u, verb) {
+    if (upSame(u)) return u.bootVersion ? `프레임워크 버전은 그대로이고, 적용${verb === '올릴' ? '할' : '한'} Spring Boot 버전은 ${u.bootVersion}입니다.` : '';
+    if (!u.toVersion) return '';
+    return u.bootVersion ? `${verb} 버전은 프레임워크 ${u.toVersion}, Spring Boot ${u.bootVersion}입니다.`
+                         : `${verb} 버전은 프레임워크 ${u.toVersion}입니다.`;
+  }
+  // 빌드 오류 자동 수정 여부는 줄인 범위 정보(profile.framework.fix_loop = upgrade.fix_loop)를 따른다. 모르면 설정 값을 쓴다
+  function upFix(fw) { return fw ? fw.fixLoop : !(fwCfg && fwCfg.upgrade_fix_loop === false); }
+  // 끝난 방식에 맞춰 "어느 단계 전에 끝났는지"를 쓴다. where는 '업그레이드 단계' 또는 '빌드'다
+  function upEndedBefore(ended, where) {
+    return { user_stop: `${where} 전에 실행을 중단했습니다.`, stop_after: `지정한 단계까지만 실행해서 ${where}까지 가지 않았습니다.`,
+             aborted: `${where} 전에 실행이 멈췄습니다. 멈춘 이유는 보고서에 있습니다.`,
+             interrupted: `${where} 전에 실행이 끊겼습니다. 결과 보고서가 없습니다.` }[ended] || `${where} 전에 실행이 끝났습니다.`;
+  }
+  // 어느 단계에서 끝났는지 모를 때 끝난 방식만 쓴다
+  function upEnded(ended) {
+    return { user_stop: '실행을 중단했습니다.', stop_after: '지정한 단계까지만 실행했습니다.',
+             aborted: '실행이 멈췄습니다. 멈춘 이유는 보고서에 있습니다.', interrupted: '실행이 끊겼습니다. 결과 보고서가 없습니다.' }[ended] || '';
+  }
+  // 안내의 제목과 본문을 상태에 맞게 [제목, 본문]으로 반환한다. 끝난 실행은 한 일만, 진행 중인 실행은 할 일을 쓴다
+  function upText(u, fw) {
+    const who = fwName(u.name), fix = upFix(fw), done = !!fwEnd || u.ended !== undefined;
+    const items = u.itemsTotal > 0 ? `직접 확인할 항목 ${u.itemsTotal}건은 보고서에 있습니다.` : '';
+    const join = (...xs) => xs.filter(Boolean).join(' ');
+    const state = u.state === 'planned' && done ? 'not_applied' : u.state;
+    if (state === 'planned') {
+      if (u.dryRun) return [`${who}는 올리지 않습니다.`, '시험 실행(dry run)이라 프로젝트를 바꾸지 않습니다.'];
+      // 무엇을 바꿀지는 단계가 끝나야 안다. 버전이 그대로면 Spring Boot에 맞게 고친다고만 쓴다
+      return [upSame(u) ? `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고칩니다.`
+                        : `${who}를 Spring Boot를 지원하는 버전으로 올립니다.`,
+              join(upVersions(u, '올릴'), '자동 변환(OpenRewrite)을 마친 뒤에 진행합니다.',
+                   fix ? '사내 부모 pom 적용과 구조 검토는 하지 않고, 빌드 오류는 자동으로 수정합니다.'
+                       : '사내 부모 pom 적용, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다.',
+                   fwRemAlways ? FW_REM_ALWAYS : '')];
+    }
+    if (state === 'not_applied') {
+      return [`${who}는 올리지 않았습니다.`, join(upEndedBefore(u.ended || '', '업그레이드 단계'), '프레임워크 버전은 그대로입니다.')];
+    }
+    if (state === 'upgraded') {
+      // 무엇을 바꿨는지(kind)에 맞춰 쓴다. application: 웹 모듈을 Spring Boot 애플리케이션으로 바꿈, versions: 버전과 pom만
+      const head = !upSame(u) ? `${who}를 Spring Boot를 지원하는 버전으로 올렸습니다.`
+        : (u.kind === 'application' ? `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.`
+          : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom을 Spring Boot에 맞게 고쳤습니다.`
+                                   : `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.`));
+      const what = u.kind === 'versions' ? (upSame(u) ? '프로젝트 구조는 바꾸지 않았습니다.' : 'pom만 맞췄고 프로젝트 구조는 바꾸지 않았습니다.')
+        : (u.kind === 'application' && !upSame(u) ? '프로젝트를 Spring Boot 애플리케이션으로 바꿨습니다.' : '');
+      if (!done) {
+        return [head, join(upVersions(u, '올린'), what, fix ? '빌드 오류는 자동으로 수정합니다.' : '빌드 오류 자동 수정은 하지 않습니다.',
+                           items, fwRemAlways ? FW_REM_ALWAYS : '')];
+      }
+      // 끝난 실행: 한 일만 쓴다. 빌드를 하지 않았으면 빌드 결과를 말하지 않는다
+      let build;
+      if (u.built === false) build = upEndedBefore(u.ended || '', '빌드');
+      else if (fwEnd && fwEnd.success) build = '빌드가 통과했습니다.';
+      else build = join(fix ? '' : '빌드 오류 자동 수정은 하지 않았습니다.', '빌드는 통과하지 않았고, 남은 빌드 오류는 보고서에 있습니다.');
+      return [head, join(upVersions(u, '올린'), what, '사내 부모 pom 적용과 구조 검토는 하지 않았습니다.', build, items)];
+    }
+    if (state === 'skipped') {
+      // "적용했다"는 자동 변환까지 간 실행에만 쓴다. 진행 중이거나 그 전에 끝난 실행은 어떤 방법으로 진행하는지를 쓴다
+      let jak;
+      if (!done) jak = 'JDK 21, Jakarta만 적용하는 방법으로 진행합니다.';
+      else if (u.converted === true) jak = 'JDK 21, Jakarta만 적용했습니다.';
+      else if (u.converted === false) jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEndedBefore(u.ended || '', '자동 변환'));
+      else jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEnded(u.ended || ''));
+      const recipes = { time_budget: 'JDK 21, Jakarta 자동 변환이 실행 시간 한도에 걸려 진행되지 않았습니다.',
+                        failed: 'JDK 21, Jakarta 자동 변환이 실패했습니다.' }[u.detail] || 'JDK 21, Jakarta 자동 변환이 진행되지 않았습니다.';
+      const why = {
+        'nothing to upgrade': join('이미 Spring Boot를 지원하는 버전이고 Spring Boot 방식이라 올릴 것이 없었습니다.', jak),
+        'nothing to change': join('자동 변환 뒤에 살펴보니 바꿀 파일이 없었습니다.', jak),
+        'no root pom': join('루트 pom.xml이 없어 프레임워크 선언을 찾지 못했습니다.', jak),
+        'not declared in a pom': join('프로젝트의 pom이 프레임워크를 직접 선언하지 않아 올릴 버전이 없습니다.', jak),
+        'recipes did not run': join(recipes, '프레임워크는 Jakarta로 바뀐 소스가 있어야 올릴 수 있어서 버전을 그대로 두었습니다.'),
+        dry_run: '시험 실행(dry run)이라 프로젝트를 바꾸지 않았습니다.',
+      }[u.reason] || '이번 실행에서는 프레임워크 버전을 바꾸지 않았습니다.';
+      return [`${who}는 올리지 않았습니다.`, join(why, fwReduced && fwInfo && !done && u.reason !== 'dry_run' ? fwBody(fwInfo) : '')];
+    }
+    // 올리지 못해 멈춘 실행
+    const where = u.tree === 'lost' ? '바꾸던 파일을 모두 되돌리지 못했습니다. 남은 파일과 복사본의 위치는 보고서에 있습니다.'
+      : (u.afterRecipes ? '프로젝트는 자동 변환(OpenRewrite)을 마친 상태로 남아 있습니다. 이유는 보고서에 있습니다.'
+                        : '프로젝트는 업로드한 그대로입니다. 이유는 보고서에 있습니다.');
+    return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, where];
+  }
+  // 상태의 upgrade나 저널의 업그레이드 이벤트를 받는다. 모양이 맞지 않는 값은 뺀다
+  // 앞서 받은 값에 없는 항목은 그대로 둔다. 예정보다 앞선 상태를 예정으로 되돌리지 않는다(저널을 다시 받을 때)
+  function setUpgrade(src) {
+    let u = null;
+    if (src && typeof src === 'object') {
+      const str = (v) => (typeof v === 'string' ? v.trim().slice(0, 60) : '');
+      // 상태가 없는 값은 올린 기록이다. 올리지 않았다고 적힌 기록(upgraded: false)이면 건너뜀으로 본다
+      const state = UP_STATES.includes(src.state) ? src.state : (src.upgraded === false ? 'skipped' : 'upgraded');
+      if (fwUp && fwUp.state !== 'planned' && state === 'planned') return;
+      const p = fwUp || {};
+      const total = Number.isInteger(src.items_total) && src.items_total >= 0 ? src.items_total
+        : (Array.isArray(src.items) ? src.items.length : (Number.isInteger(src.items) && src.items >= 0 ? src.items : (p.itemsTotal || 0)));
+      const ver = (v) => { const t = str(v); return t.toLowerCase() === 'unknown' ? '' : t; };
+      u = { state, reason: str(src.reason), detail: str(src.detail), dryRun: src.dry_run === true || (state === 'planned' && !!p.dryRun),
+            interrupted: src.interrupted === true, afterRecipes: src.after_recipes === true,
+            tree: ['kept', 'restored', 'lost'].includes(src.tree) ? src.tree : '',
+            name: str(src.framework) || p.name || fwCfgName(), fromVersion: ver(src.from_version) || p.fromVersion || '',
+            toVersion: ver(src.to_version) || p.toVersion || '', bootVersion: ver(src.boot_version) || p.bootVersion || '',
+            itemsTotal: total };
+      // 끝난 방식과 빌드 여부는 상태에만 있다. 저널 이벤트가 뒤에 와도 지우지 않는다
+      if (typeof src.ended === 'string') u.ended = src.ended; else if (p.ended !== undefined && p.state === state) u.ended = p.ended;
+      if (typeof src.built === 'boolean') u.built = src.built; else if (p.built !== undefined && p.state === state) u.built = p.built;
+      if (typeof src.converted === 'boolean') u.converted = src.converted; else if (p.converted !== undefined && p.state === state) u.converted = p.converted;
+      // 무엇을 바꿨는지는 보고서의 기록에만 있다. 저널 이벤트가 뒤에 와도 지우지 않는다
+      if (src.kind === 'application' || src.kind === 'versions') u.kind = src.kind; else if (p.kind && p.state === state) u.kind = p.kind;
+    }
+    if (JSON.stringify(u) === JSON.stringify(fwUp)) return;
+    fwUp = u;
+    renderFramework();
+  }
+  // 상태가 끝났는지와 빌드 결과를 받아 둔다. 바뀌면 안내를 다시 쓴다
+  function setFwEnd(st) {
+    const e = st && st.state === 'finished' ? { success: st.success === true } : null;
+    if (JSON.stringify(e) === JSON.stringify(fwEnd)) return;
+    fwEnd = e;
+    renderFramework();
+  }
   // 실행 카드와 결과 카드의 안내 문장을 쓴다. 설정 정보가 늦게 오면 다시 호출한다
+  // 전환한 실행, 업그레이드한 실행, 줄인 범위로만 실행한 실행 순으로 본다
   function renderFramework() {
     for (const id of ['fwnote', 'fwresult']) {
-      $(id).hidden = !fwReduced && !fwConv;
-      setText(id + '-head', fwConv ? convHead(fwConv.name) : (fwReduced ? fwHead(fwInfo) : ''));
-      setText(id + '-body', fwConv ? convBody(fwConv) : (fwReduced ? fwBody(fwInfo) : ''));
+      $(id).hidden = !fwReduced && !fwConv && !fwUp;
+      const up = !fwConv && fwUp ? upText(fwUp, fwInfo) : null;
+      setText(id + '-head', fwConv ? convHead(fwConv.name) : (up ? up[0] : (fwReduced ? fwHead(fwInfo) : '')));
+      setText(id + '-body', fwConv ? convBody(fwConv) : (up ? up[1] : (fwReduced ? fwBody(fwInfo) : '')));
     }
   }
   // 올리기 전 안내. /api/configs의 framework가 configured일 때만 보여 준다
@@ -1466,9 +1644,19 @@
     $('fwupload').hidden = !on;
     if (!on) return;
     const name = typeof f.name === 'string' ? f.name.trim() : '';
-    if (chosenFwMode() === FW_CONVERT) {               // 사내 규정으로 전환을 골랐다
+    const mode = chosenFwMode();
+    if (mode === FW_CONVERT) {                         // 사내 규정으로 전환을 골랐다
       setText('fwupload-head', convHead(name));
       setText('fwupload-body', 'Spring Boot 프로젝트로 다시 만든 뒤 사내 부모 pom을 적용하고, 구조 검토와 빌드 오류 수정까지 진행합니다.');
+      return;
+    }
+    if (mode === FW_UPGRADE) {                         // 프레임워크 업그레이드를 골랐다
+      setText('fwupload-head', name ? `${name} 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.`
+                                    : '사내 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.');
+      setText('fwupload-body', (f.upgrade_fix_loop === false
+        ? '프로젝트를 그 자리에서 Spring Boot 방식으로 바꿉니다. 사내 부모 pom은 적용하지 않고, 빌드 오류 자동 수정도 하지 않습니다.'
+        : '프로젝트를 그 자리에서 Spring Boot 방식으로 바꾸고 빌드 오류를 고칩니다. 사내 부모 pom은 적용하지 않습니다.')
+                               + (fwRemAlways ? ` ${FW_REM_ALWAYS}` : ''));
       return;
     }
     setText('fwupload-head', name ? `${name} 프레임워크를 쓰는 프로젝트는 JDK 21, Jakarta만 적용합니다.` : '사내 프레임워크를 쓰는 프로젝트는 JDK 21, Jakarta만 적용합니다.');
@@ -1590,6 +1778,11 @@
     if ((name === 'framework_project' || name === 'plan') && ev.scope === 'jdk-jakarta') setFramework(fwFrom(ev, fwInfo));
     // 접수에서 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환했다
     if (name === 'framework_converted') setConversion(ev);
+    // 프레임워크 업그레이드: 접수에서 정함, 변환 단계에서 올림, 올리지 않음, 올리지 못해 멈춤
+    if (Object.hasOwn(UP_EVENTS, name)) {
+      const st = UP_EVENTS[name];
+      setUpgrade({ ...ev, state: st, reason: st === 'skipped' ? ev.reason : '' });
+    }
     if (name === 'phase_start' && ev.phase) $('railnote').textContent = `지금 단계: ${KO[ev.phase] || ev.phase}`;
     // 이관 뒤 빌드 파드가 취약점 조치 노드를 시작하면(graph_node … node=remediation) 레일 끝에 단계를 추가하고 현재 단계로 표시한다
     if (name === 'graph_node' && ev.node === 'remediation') {
@@ -3488,7 +3681,7 @@
     $('timeline').innerHTML = ''; $('log').replaceChildren(); closeReport(); rv.files = []; if (rp.run !== runId) remPreviewReset(); setReportText(''); $('logfull').hidden = true;
     setTitle('', resume ? '다시 연결하는 중…' : '연결하는 중…', false); statusKey = '';
     $('stop').disabled = true;                         // 이전 실행의 상태가 남지 않도록 이 실행의 status가 오기 전에는 비활성화한다
-    resetRail(runFlow); setFramework(null); setConversion(null); runRem = null; lastRunSt = null; remLlm = null;
+    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; runRem = null; lastRunSt = null; remLlm = null;
     stopAsked = false; stopNoteKo = ''; $('stop').classList.remove('asked');
     try { history.replaceState(null, '', '#' + encodeURIComponent(runId)); } catch (e) {}
     const src = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);

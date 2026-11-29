@@ -225,13 +225,52 @@ def target_text(cfg: Config | None = None) -> str:
     return f"JDK {t.java_version}, Spring Boot {t.spring_boot_version}"
 
 
-def scope_target_text(cfg: Config | None = None) -> str:
+def scope_target_text(cfg: Config | None = None, upgrade: Optional[tuple[str, str]] = None) -> str:
     """프레임워크 프로젝트(범위 jdk-jakarta) 프롬프트에 넣을 목표 문구를 만든다.
+    ``upgrade``가 있으면 접수에서 올린 프레임워크 버전과 Spring Boot 버전을 쓴다.
 
-    Java from `cfg.target`, jakarta.*, the project's own Spring line kept (v2.1z-ak)."""
+    Java from `cfg.target`, jakarta.*, the project's own Spring line kept (v2.1z-ak). `upgrade` is
+    `(to_version, boot_version)` of an upgraded run (`upgrade_of`); None keeps the text byte for byte."""
     t = getattr(cfg, "target", None) if cfg is not None else None
     t = t if t is not None else TargetConfig()
+    if upgrade is not None:
+        to, boot = (plain_version(v) for v in upgrade)
+        return (f"JDK {t.java_version} and jakarta.* on Spring Boot {boot} (framework project: the framework was "
+                f"upgraded to {to} on its Spring Boot line)")
     return f"JDK {t.java_version} and jakarta.* only (framework project: its own Spring / Spring Boot line is kept)"
+
+
+# 프레임워크 업그레이드를 적용한 실행의 "Scope of this run" 첫 줄. 수정기는 이 줄에서 두 버전을 읽는다
+UPGRADE_SCOPE_HEAD = "this run: Java {java} and javax.* to jakarta.* by the recipes, then the framework raised to version "
+_UPGRADE_HEAD_RE = re.compile(r"^this run: Java \S{1,16} and javax\.\* to jakarta\.\* by the recipes, then the framework "
+                              r"raised to version (\S{1,64}) on Spring Boot (\S{1,64}) and ")
+_PLAIN_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+
+
+def plain_version(v: object) -> str:
+    """프롬프트에 넣을 버전 문자열을 반환한다. 버전 모양이 아니거나 비어 있으면 ``?``를 반환한다."""
+    s = str(v or "").strip()
+    return s if _PLAIN_VERSION_RE.match(s) else "?"
+
+
+def upgrade_scope_head(to_version: object, boot_version: object, java: object) -> str:
+    """업그레이드를 적용한 실행의 "Scope of this run" 첫 줄을 만든다. 두 버전은 ``plain_version``으로 거른다.
+
+    Order of the run (FIX1.md A): the recipes, then `transform.framework_upgrade`. `upgrade_of` reads the
+    versions back from this line, so the fixer needs no extra `FixContext` field."""
+    return (UPGRADE_SCOPE_HEAD.format(java=java) + f"{plain_version(to_version)} on Spring Boot "
+            f"{plain_version(boot_version)} and the project made a Spring Boot application that imports its XML bean "
+            "definitions with @ImportResource")
+
+
+def upgrade_of(ctx: object) -> Optional[tuple[str, str]]:
+    """프레임워크 업그레이드를 적용한 실행의 수정 문맥이면 ``(올린 프레임워크 버전, Spring Boot 버전)``을 반환한다.
+    범위를 줄인 실행이 아니거나 업그레이드 줄이 없으면 None을 반환한다."""
+    if ctx is None or getattr(ctx, "scope", "full") != "jdk-jakarta":
+        return None
+    facts = list(getattr(ctx, "scope_facts", None) or [])
+    m = _UPGRADE_HEAD_RE.match(str(facts[0])) if facts else None
+    return (m.group(1), m.group(2)) if m else None
 
 
 def with_target(summary: str, cfg: Config | None = None) -> str:
@@ -733,7 +772,7 @@ class ContextPacker:
         summary = with_target(profile_summary or ctx.profile_summary, self.cfg)     # 목표 버전은 설정에서 가져온다
         reduced = getattr(ctx, "scope", "full") == "jdk-jakarta"
         if reduced and summary and TARGET_MARK in summary:   # 프레임워크 프로젝트는 Boot 목표가 없다
-            summary = summary.rsplit(TARGET_MARK, 1)[0] + TARGET_MARK + scope_target_text(self.cfg)
+            summary = summary.rsplit(TARGET_MARK, 1)[0] + TARGET_MARK + scope_target_text(self.cfg, upgrade_of(ctx))
         if case_type is None:
             m = re.search(r"case=(\w+)", summary or "")
             case_type = m.group(1) if m else None

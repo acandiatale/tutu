@@ -55,7 +55,7 @@ def migrate(
     """프로젝트 하나(디렉토리나 zip)를 `sbmig run`과 같은 파이프라인으로 이관하고 RunReport를 반환한다.
     - ``flow="remediation"``이면 이관 없이 취약점 조치만 한다
     - ``llm``에는 회사 게이트웨이 어댑터나 클라이언트를 줄 수 있다. ``fixer``에는 사내 수정기(propose_script)를 줄 수 있다
-    - ``framework_mode``는 사내 프레임워크 프로젝트의 처리 방법(reduced, convert)이다. None이면 ``framework.mode``를 쓴다
+    - ``framework_mode``는 사내 프레임워크 프로젝트의 처리 방법(reduced, convert, upgrade)이다. None이면 ``framework.mode``를 쓴다
     - ``stop_after``, ``flow``, ``framework_mode`` 값이 잘못되었으면 ValueError를 던진다
     - CLI 종료 코드는 ``exit_code(report)``로 얻는다
 
@@ -69,7 +69,8 @@ def migrate(
     components advanced: extra Orchestrator collaborators (build_runner, rewrite_runner, restructurer, …).
     flow       "full" (default: the migration) | "remediation" (no migration: the vulnerability remediation of the
                project as uploaded; not with stop_after / dry_run — ValueError).
-    framework_mode "reduced" | "convert" | None (= `framework.mode`); ignored by the remediation flow."""
+    framework_mode "reduced" | "convert" | "upgrade" | None (= `framework.mode`); ignored by the remediation
+               flow."""
     from sbmig.core.config import load_config
     from sbmig.core.workspace import Workspace
     from sbmig.loop import NullKnowledgeBase, Orchestrator, check_flow, parse_stop_after

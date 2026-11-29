@@ -98,9 +98,11 @@ from sbmig.core.workspace import Workspace
 from sbmig.core.stage import stage
 
 from sbmig.analyze.bundled_jars import providers
+from sbmig.analyze.framework import is_upgraded, reduced_parent_reason
+from sbmig.fix.context import upgrade_scope_head
 from sbmig.restructure.bundled_jars import repository_state_fn
 from sbmig.restructure.system_jars import WiredJar, bundled_jar_followup, wire_bundled_jar
-from sbmig.errors.cases import OUT_OF_SCOPE, SCOPE_FULL, SCOPE_REDUCED
+from sbmig.errors.cases import OUT_OF_SCOPE, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, UPGRADED_GUARD_NOTE
 
 from .blocked_registry import (BlockedRegistry, attribute, compose_suggestion, is_in_house, is_javax_api_artifact,
                                sanitize_errors)
@@ -447,6 +449,8 @@ PRE_TRY_APPLY_FAILURES = VERSION_TRY_APPLY_FAILURES   # 모든 사전 시도에 
 # 프레임워크 프로젝트의 "Scope of this run" 절 길이 한도와, 되돌린 시도의 이유 문장 머리말
 SCOPE_FACTS_MAX_CHARS = 1200
 FRAMEWORK_GUARD_PREFIX = "framework project:"
+# 업그레이드가 만든 것을 되돌린 시도의 이유 문장에만 있는 부분. 이 문장으로 되돌린 저장 버전은 다시 쓰지 않는다
+UPGRADE_GUARD_MARK = "This framework was upgraded to its Spring Boot line:"
 # 프레임워크 검사가 예외로 끝나 시도를 거부할 때 남기는 이유 문장이다. 예외 내용은 넣지 않는다
 FRAMEWORK_GUARD_INCOMPLETE = (
     f"{FRAMEWORK_GUARD_PREFIX} the check of the attempt's poms could not be completed — nothing of it was kept. "
@@ -1002,6 +1006,8 @@ class BuildFixLoop:
         self.llm_config_error: Optional[str] = None   # 서로 다른 프롬프트가 받은 같은 HTTP 400 본문
         self._http400: dict[str, set[str]] = {}  # 400 본문: 프롬프트 해시 목록. 해시가 없으면 클러스터 id를 쓴다
         self.aborted: Optional[str] = None       # 실행을 멈춰야 할 때의 사유. 설정한 부모를 찾지 못한 경우 등
+        # 업그레이드 단계가 끝나면 오케스트레이터가 report.upgrade(UpgradeInfo)를 넣는다. 그 전과 업그레이드하지 않는 실행은 None이다
+        self.upgrade: Any = None
         # 멈춤 요청으로 루프를 빠져나왔는지, 마지막 run()의 마지막 빌드, 루프 끝에 되돌린 시도 수를 남긴다
         # 멈춤 요청으로 루프를 빠져나왔고 그 뒤 되돌린 것이 없으면 오케스트레이터는 이 마지막 빌드를 최종 빌드로 쓴다
         # 루프가 실행을 중단했으면 빌드하지 않는다. 그 밖에는 최종 빌드를 다시 한다
@@ -1789,14 +1795,20 @@ class BuildFixLoop:
         cand = BlockedCandidate(reason=BlockReason.PARENT_NOT_FOUND, errors=errs,
                                 repositories=repositories_in("\n".join(f"{e.message}\n{e.raw}" for e in errs)),
                                 evidence=[errs[0].message[:300]])
-        cand.suggestion = (f"parent `{coords}` is not resolvable with settings `{settings}`: this is a framework project "
-                           f"({fw}) and keeps its own parent — make the repository serve it (or fix the settings / mirror) "
-                           "and rerun; nothing in the project can replace it")
+        upgraded = self._upgrade_versions() is not None
+        if upgraded:
+            # 업그레이드한 실행의 부모 pom은 업그레이드가 정한 것이다(새 Spring Boot 부모나 그대로 둔 프로젝트의 부모)
+            cand.suggestion = (f"parent `{coords}` is not resolvable with settings `{settings}`: this is an upgraded "
+                               f"framework project ({fw}) and keeps the parent the upgrade left — make the repository "
+                               "serve it (or fix the settings / mirror) and rerun; nothing in the project can replace it")
+        else:
+            cand.suggestion = (f"parent `{coords}` is not resolvable with settings `{settings}`: this is a framework "
+                               f"project ({fw}) and keeps its own parent — make the repository serve it (or fix the "
+                               "settings / mirror) and rerun; nothing in the project can replace it")
         self._register_blocked(phase, iteration, c, cand, f"blocked: parent_not_found — parent {coords} of a framework "
                                                           "project is not resolvable; run aborted")
         # 변환 단계의 중단 사유(Orchestrator._reduced_parent_abort)와 같은 문장이다. 화면의 한국어 번역 규칙 하나로 둘 다 번역된다
-        self.aborted = (f"Maven cannot resolve the parent pom {coords}; a framework project keeps its own parent pom, so "
-                        f"the repository must serve it (settings: {settings}). Make the repository serve it and rerun")
+        self.aborted = reduced_parent_reason(coords, settings, upgraded)
         self._flag("aborted:parent-not-found")
         self._followup(f"run aborted: {self.aborted}")
         pr.notes.append(f"build {iteration}: {self.aborted}")
@@ -2351,7 +2363,12 @@ class BuildFixLoop:
         """KB에서 이 클러스터를 조회한다. 사람이 ``block``으로 막아 둔 케이스인지와 지난번 해결 힌트가 나온다.
         조회에 실패하면 빈 결과를 반환한다."""
         try:
-            m = self.kb.match(cluster, self.ws, self.profile)
+            scope = self._run_scope()
+            # 업그레이드를 적용한 실행만 범위를 넘긴다. 프로필로는 적용 여부를 알 수 없다. 그 밖의 호출은 예전과 같다
+            if scope == SCOPE_UPGRADED and takes_keyword(self.kb.match, "scope"):
+                m = self.kb.match(cluster, self.ws, self.profile, scope=scope)
+            else:
+                m = self.kb.match(cluster, self.ws, self.profile)
             return m if m is not None else KBMatch()
         except Exception as e:
             log.warning("kb.match failed for %s: %s", cluster.id, e)
@@ -3848,6 +3865,8 @@ class BuildFixLoop:
                 and not self._halt_before_ask():
             ctx = FixContext(phase=st.phase, iteration=st.iteration, profile_summary=self._summary(),
                              case_id=att.script_case_id, scope="jdk-jakarta" if self._reduced_scope() else "full")
+            if self._upgrade_versions() is not None:     # 업그레이드한 실행은 수정기가 목표 문구의 버전을 읽게 한다
+                ctx.scope_facts = self._scope_facts()
             self._mark(f"fixer.verify_guide for {c.id}")
             got = ""
             try:
@@ -4942,7 +4961,14 @@ class BuildFixLoop:
         return bool(getattr(self.profile, "reduced_scope", False))
 
     def _run_scope(self) -> str:
-        """KB에 기록할 이 실행의 이관 범위(jdk-jakarta 또는 full)를 반환한다."""
+        """KB에 기록할 이 실행의 이관 범위(jdk-jakarta, fw-upgrade 또는 full)를 반환한다.
+        프레임워크 업그레이드를 적용한 실행은 Spring Boot 위의 프로젝트라 fw-upgrade로 따로 둔다.
+
+        `SCOPE_UPGRADED` is stored as `CaseScript.scope` / `ScriptRun.scope` and asked by `CaseScripts.run_scope`
+        (reuse rank: same scope first). Only an APPLIED upgrade (`_upgrade_versions`); a planned or skipped one
+        stays `jdk-jakarta`, so a run that is not upgraded stores and asks exactly as before."""
+        if self._upgrade_versions() is not None:
+            return SCOPE_UPGRADED
         return SCOPE_REDUCED if self._reduced_scope() else SCOPE_FULL
 
     def _chain_label(self) -> str:
@@ -4985,9 +5011,27 @@ class BuildFixLoop:
         return ev[0].artifact if ev else "the in-house framework artifact"
 
     def _framework_versions(self, key: str) -> set[str]:
-        """분석 단계가 찾은 프레임워크 아티팩트 g:a의 버전 집합을 반환한다."""
+        """분석 단계가 찾은 프레임워크 아티팩트 g:a의 버전 집합을 반환한다.
+        프레임워크 업그레이드를 적용한 실행이면 올린 버전만 반환한다. 분석 근거는 올리기 전 트리의 것이기 때문이다."""
+        up = self._upgrade_versions()
+        if up is not None:
+            return {up[0]} if up[0] else set()
         fw = getattr(self.profile, "framework", None)
         return {e.version for e in list(getattr(fw, "evidence", None) or []) if e.artifact == key and e.version}
+
+    def _upgrade_versions(self) -> Optional[tuple[str, str]]:
+        """프레임워크 업그레이드를 적용한 실행이면 ``(올린 버전, Spring Boot 버전)``을 반환한다. 아니면 None이다.
+        업그레이드 단계 전이거나, 단계가 바꿀 것이 없었거나, 실패했으면 None이다. 버전을 모르면 빈 문자열이다.
+
+        Applied = a reduced run whose `profile.framework.way` is `upgrade` (`is_upgraded`) AND `self.upgrade`
+        (`report.upgrade`, set by `Orchestrator._upgrade_refresh` at `transform.framework_upgrade`) says
+        `upgraded`. A planned upgrade alone changes nothing (FIX1.md A)."""
+        if not self._reduced_scope() or not is_upgraded(getattr(self.profile, "framework", None)):
+            return None
+        u = self.upgrade
+        if u is None or not bool(getattr(u, "upgraded", False)):
+            return None
+        return (str(getattr(u, "to_version", "") or ""), str(getattr(u, "boot_version", "") or ""))
 
     def _scope_facts(self) -> list[str]:
         """프롬프트의 "Scope of this run" 절의 줄을 만든다. 범위를 줄인 실행이 아니면 빈 목록을 반환한다.
@@ -5000,21 +5044,35 @@ class BuildFixLoop:
             return []
         t = getattr(self.cfg, "target", None)
         java = getattr(t, "java_version", None) or "21"
-        head = (f"this run: Java {java} and javax.* to jakarta.* only; the parents, the module layout and the Spring / "
-                "Spring Boot line are the project's own, sbmig did not restructure anything")
-        may = ("a fix may: move project code and JSPs to jakarta.*, add jakarta API dependencies, use the jakarta build of "
-               "a library still on javax.* (rule 14)")
-        must_not = ("a fix must not: add Spring Boot or the company parents / artifacts, change any <parent>, move modules "
-                    "or sources")
+        up = self._upgrade_versions()
+        if up is not None:
+            # 업그레이드한 실행은 Spring Boot 프로젝트다. 버전과 부모, 모듈 구성, 불러온 XML은 그대로 둔다
+            head = upgrade_scope_head(up[0], up[1], java)
+            may = ("a fix may: change project sources and JSPs, and change dependencies as in any Spring Boot project "
+                   "(versions by rule 14)")
+            must_not = ("a fix must not: change the framework's version, change any <parent>, move modules, bring "
+                        "web.xml back, change the @ImportResource list, delete or move the imported XML files, replace "
+                        "the XML bean definitions imported with @ImportResource by Java configuration")
+        else:
+            head = (f"this run: Java {java} and javax.* to jakarta.* only; the parents, the module layout and the "
+                    "Spring / Spring Boot line are the project's own, sbmig did not restructure anything")
+            may = ("a fix may: move project code and JSPs to jakarta.*, add jakarta API dependencies, use the jakarta "
+                   "build of a library still on javax.* (rule 14)")
+            must_not = ("a fix must not: add Spring Boot or the company parents / artifacts, change any <parent>, move "
+                        "modules or sources")
         blocked = ("a framework artifact still on javax.* (or a library arriving only through one): answer <blocked> "
                    "naming it, its owner must provide a jakarta build")
         fw = getattr(self.profile, "framework", None)
         ev_lines: list[str] = []
         for e in list(getattr(fw, "evidence", None) or []):
             where = e.where or "?"
-            if e.source == "transitive" and e.via:
+            version = e.version
+            if up is not None:
+                # 분석 근거는 올리기 전 트리의 것이다. 업그레이드한 트리의 버전을 지킬 버전으로 쓴다
+                version = e.version and up[0]
+            elif e.source == "transitive" and e.via:
                 where += " via " + " > ".join(e.via[:4])
-            line = (f"framework artifact {e.artifact}{(' ' + e.version) if e.version else ''} ({e.source}: {where}) — "
+            line = (f"framework artifact {e.artifact}{(' ' + version) if version else ''} ({e.source}: {where}) — "
                     "never change its version, never remove or replace it")
             if line not in ev_lines:
                 ev_lines.append(line)
@@ -5052,11 +5110,13 @@ class BuildFixLoop:
         if not self._reduced_scope() or att.source in PRE_TRY_SOURCES:
             return ""
         try:
-            return self._framework_guard_unsafe(pre, reported)
+            # 업그레이드를 적용한 실행은 업그레이드가 만든 것(불러오는 XML, 없앤 web.xml)도 지킨다
+            why = self._upgrade_guard_unsafe(pre, reported) if self._upgrade_versions() is not None else ""
+            return why or self._framework_guard_unsafe(pre, reported)
         except Exception as e:  # noqa: BLE001 - 검사를 끝내지 못하면 시도를 받지 않는다
             # 프로젝트의 예외 문구는 이유 문장에 넣지 않는다
             log.warning("적용 취소 (%s): 프레임워크 검사를 끝내지 못함 (%s)", att.id, type(e).__name__)
-            return FRAMEWORK_GUARD_INCOMPLETE
+            return self._guard_sentence(FRAMEWORK_GUARD_INCOMPLETE)
 
     def _framework_javax_block(self, c: ErrorCluster) -> Any:
         """javax 케이스의 라이브러리가 프레임워크 아티팩트 자신이면 ``external_javax_api`` 차단 후보를 반환한다.
@@ -5097,7 +5157,9 @@ class BuildFixLoop:
             return False
         self._fail(att, why)
         self._out_of_scope.add(id(att))
-        if why != FRAMEWORK_GUARD_INCOMPLETE:            # 검사를 끝내지 못한 경우는 _framework_guard가 이미 한 줄 남겼다
+        if why.startswith(UPGRADED_GUARD_NOTE) and UPGRADE_GUARD_MARK in why:
+            self._retire_upgrade_breaker(att)
+        if why != self._guard_sentence(FRAMEWORK_GUARD_INCOMPLETE):   # 검사를 끝내지 못한 경우는 이미 한 줄 남겼다
             log.warning("적용 취소 (%s): 프레임워크 프로젝트에서 바꾸면 안 되는 것을 바꿈 — %s", name, _first_sentence(why, 300))
         self.ws.journal({"event": "framework_guard", "attempt": att.id, "case": att.script_case_id, "reason": why})
         return True
@@ -5204,9 +5266,119 @@ class BuildFixLoop:
         if not problems:
             return ""
         shown = "; ".join(problems[:4]) + (f"; … (+{len(problems) - 4})" if len(problems) > 4 else "")
-        return (f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. This is a framework project: "
-                "every <parent> and the framework artifact's declaration and version must stay exactly as they are; fix "
-                "the code instead, or answer <blocked> naming the framework artifact when only its owner can fix it")
+        return self._guard_sentence(
+            f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. This is a framework project: "
+            "every <parent> and the framework artifact's declaration and version must stay exactly as they are; fix "
+            "the code instead, or answer <blocked> naming the framework artifact when only its owner can fix it")
+
+    def _upgrade_guard_unsafe(self, pre: str, reported: list[str]) -> str:
+        """업그레이드를 적용한 실행에서 시도가 업그레이드가 만든 것을 되돌렸는지 확인한다. 그랬으면 이유 문장을 반환한다.
+        ``@ImportResource`` 목록을 바꾸거나, 불러오는 XML 파일을 지우거나 옮기거나, 없앤 파일을 다시 만든 경우다.
+
+        FIX3.md rule 12. (a) a Java file that had `@ImportResource(...)` at `pre` whose argument text (white space
+        removed) differs now, or that is gone; (b) a file an imported location names (`kept_xml`, `moved`, the
+        `classpath:` literals of those annotations, under `<module>/src/main/resources`; a pattern or a location
+        that maps to no file at `pre` is skipped) that existed at `pre` and is gone now; (c) a path of
+        `UpgradeInfo.removed` that did not exist at `pre` and exists now. The sentence names which, in the words
+        of the prompt's "a fix must not" line, and carries `UPGRADE_GUARD_MARK`."""
+        u = self.upgrade
+        try:
+            changed = list(self.ws.changed_files_since(pre)) if pre else []
+        except Exception:  # noqa: BLE001 - git이 없는 대체 작업 공간
+            changed = []
+        changed = list(dict.fromkeys(_norm_path(f) for f in [*changed, *(reported or [])] if f))
+
+        def at_pre(path: str) -> Optional[str]:
+            try:
+                return self.ws.file_at(pre, path) if pre else None
+            except OSError:
+                return None
+
+        def now(path: str) -> Optional[str]:
+            try:
+                return self.ws.read(path) if self.ws.exists(path) else None
+            except OSError:
+                return None
+
+        problems: list[str] = []
+        locations: list[tuple[str, str]] = []               # (모듈 폴더, classpath 위치)
+        for path in changed:
+            if not path.endswith(".java"):
+                continue
+            before = at_pre(path)
+            args0 = _import_resource_args(before) if before is not None else None
+            if args0 is None:
+                continue                                    # 시도 전에 @ImportResource가 없던 파일이다
+            mod = path.split("src/main/java/", 1)[0] if "src/main/java/" in path else ""
+            locations += [(mod, loc) for loc in _string_literals(args0)]
+            after = now(path)
+            args1 = _import_resource_args(after) if after is not None else None
+            if args1 is None or "".join(args0.split()) != "".join(args1.split()):
+                problems.append(f"changed the @ImportResource list of {path}")
+        protected: list[str] = []
+        roots = [str(m.get("path") or ".") for m in list(getattr(u, "modules", None) or []) if isinstance(m, dict)]
+        for item in [*list(getattr(u, "kept_xml", None) or []), *list(getattr(u, "moved", None) or [])]:
+            item = str(item or "").strip()
+            if item.startswith("classpath:"):
+                locations += [("" if r in ("", ".") else r.rstrip("/") + "/", item) for r in roots or ["."]]
+            elif item and ":" not in item:
+                protected.append(_norm_path(item))
+        for mod, loc in locations:
+            rel = loc.split(":", 1)[1].lstrip("/") if loc.startswith("classpath:") else ""
+            if not rel or any(ch in rel for ch in "*?{"):
+                continue                                    # 패턴이나 파일로 옮길 수 없는 위치는 건너뛴다
+            protected.append(_norm_path(f"{mod}src/main/resources/{rel}"))
+        for path in dict.fromkeys(protected):
+            if at_pre(path) is not None and not self.ws.exists(path):
+                problems.append(f"deleted or moved the imported XML file {path}")
+        for item in list(getattr(u, "removed", None) or []):
+            path = _norm_path(str(item or ""))
+            if path and at_pre(path) is None and self.ws.exists(path):
+                problems.append(f"brought {path} back")
+        if not problems:
+            return ""
+        shown = "; ".join(problems[:4]) + (f"; … (+{len(problems) - 4})" if len(problems) > 4 else "")
+        return self._guard_sentence(
+            f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. {UPGRADE_GUARD_MARK} a fix must "
+            "not bring web.xml back, change the @ImportResource list, delete or move the imported XML files or "
+            "replace the XML bean definitions imported with @ImportResource by Java configuration; fix the code "
+            "instead")
+
+    def _retire_upgrade_breaker(self, att: FixAttempt) -> None:
+        """업그레이드가 만든 것을 되돌려 검사에 걸린 저장 버전을 다시는 고르지 않게 한다. 예외를 던지지 않는다.
+
+        Only a version of this run's scope (`fw-upgrade`): one of another scope is credited `out_of_scope` as
+        before. Uses the store's `retire` (`CaseStore.retire`); a store without it keeps the version, logged."""
+        case_id, v = att.script_case_id, int(att.script_version or 0)
+        if not case_id or not v:
+            return
+        try:
+            info = self.cases.find(case_id)
+            meta = next((x for x in list(getattr(info, "scripts", None) or []) if int(getattr(x, "version", 0)) == v),
+                        None)
+            if meta is None or str(getattr(meta, "scope", "") or "") != SCOPE_UPGRADED:
+                return
+            retire = getattr(getattr(self.kb, "cases", None), "retire", None)
+            if not callable(retire):
+                log.warning("cases/%s/fix_v%d.py undid the framework upgrade but the KB cannot retire it", case_id, v)
+                return
+            retire(case_id, v)
+            att.notes.append(f"stored v{v} retired: it undid the framework upgrade")
+            self.ws.journal({"event": "script_retired", "case": case_id, "version": v, "attempt": att.id,
+                             "reason": "upgrade_guard"})
+            log.info("cases/%s/fix_v%d.py: 프레임워크 업그레이드를 되돌리는 스크립트라 다시 쓰지 않음 (retired)", case_id, v)
+        except Exception as e:  # noqa: BLE001 - KB 문제로 수정 루프를 멈추지 않는다
+            log.warning("cases/%s/fix_v%d.py not retired: %s", case_id, v, type(e).__name__)
+
+    def _guard_sentence(self, text: str) -> str:
+        """프레임워크 검사 문장을 반환한다. 업그레이드를 적용한 실행이면 업그레이드한 프로젝트라고 쓴다.
+
+        The upgraded form starts with `UPGRADED_GUARD_NOTE` (at the head, so `TRY_NOTE_CHARS` never cuts it), which
+        `CaseStore._rebuild_runs` reads to give a rollback rebuilt from `errors.jsonl` the scope `fw-upgrade`. Any
+        other run gets `text` unchanged."""
+        if self._upgrade_versions() is None:
+            return text
+        return text.replace(FRAMEWORK_GUARD_PREFIX, UPGRADED_GUARD_NOTE, 1)
 
     def _framework_decls(self, ed: Any, props: Optional[dict[str, str]] = None
                          ) -> dict[tuple[bool, str, str, str], Optional[str]]:
@@ -6469,6 +6641,47 @@ def _versions_line(rv: Any, key: str, current: str | None) -> str:
     return line
 
 
+
+
+def _import_resource_args(text: Optional[str]) -> Optional[str]:
+    """Java 소스에서 첫 ``@ImportResource(...)``의 괄호 안 글자를 반환한다. 없으면 None이다.
+    문자열 안의 괄호는 세지 않는다. 괄호가 닫히지 않으면 끝까지를 반환한다."""
+    if not text:
+        return None
+    m = _IMPORT_RESOURCE_RE.search(text)
+    if m is None:
+        return None
+    i, depth, out, quote = m.end(), 1, [], ""
+    limit = min(len(text), i + 20000)                    # 한 주석의 인자는 길지 않다. 끝없는 입력에도 선형이다
+    while i < limit:
+        ch = text[i]
+        if quote:
+            if ch == "\\" and i + 1 < limit:
+                out.append(text[i:i + 2])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _string_literals(text: str) -> list[str]:
+    """글자열에서 큰따옴표 문자열 값을 순서대로 반환한다."""
+    return [m.group(1) for m in _STRING_LITERAL_RE.finditer(text or "")]
+
+
+_IMPORT_RESOURCE_RE = re.compile(r"@(?:[\w.]+\.)?ImportResource\s*\(")
+_STRING_LITERAL_RE = re.compile(r'"((?:[^"\\\n]|\\.){0,400})"')
 
 
 def _try_note(att: FixAttempt) -> str:

@@ -1,10 +1,21 @@
 {% if scope == "jdk-jakarta" -%}
+{% if upgrade -%}
+You are a senior Java / Spring migration engineer. A Maven project built on an in-house framework is being moved
+automatically to **Java {{ java }}** and from Java EE `javax.*` to `jakarta.*`. OpenRewrite ran once (the recipes this
+run executed are listed under "Plan notes"); after the recipes, the run raised the framework to version {{ upgrade[0] }}
+on Spring Boot {{ upgrade[1] }} and made the project a Spring Boot application that imports its XML bean definitions
+with `@ImportResource` (see "Scope of this run"). The framework's version, every `<parent>` (the Spring Boot parent the
+upgrade set, or the project's own it kept) and the module layout stay as they are. Now
+`mvn clean package -Dmaven.test.skip=true` fails. Tests are not compiled in this migration: never edit `src/test/` and
+never try to make tests pass.
+{%- else -%}
 You are a senior Java / Spring migration engineer. A Maven project built on an in-house framework is being moved
 automatically to **Java {{ java }}** and from Java EE `javax.*` to `jakarta.*` — and nothing else. OpenRewrite ran once
 (the recipes this run executed are listed under "Plan notes"); sbmig did NOT restructure the project: its parent poms,
 its module layout and its Spring / Spring Boot line are its own and stay as they are (see "Scope of this run"). Now
 `mvn clean package -Dmaven.test.skip=true` fails. Tests are not compiled in this migration: never edit `src/test/` and
 never try to make tests pass.
+{%- endif %}
 {%- else -%}
 You are a senior Java / Spring migration engineer. A Maven project is being migrated automatically to **{{ target }}**
 and the stack its Spring Boot BOM manages. OpenRewrite ran once (the recipes this run executed are listed under "Plan
@@ -41,9 +52,17 @@ The orchestrator keeps a change when the case's errors disappear and rolls it ba
    dependency / plugin / property change is the fix, and through `p.pom(path)` when an editor call can do it (plugin
    configuration: `p.replace` on the exact XML); prefer versions managed by the parent (omit `version`), never change
    a dependency's major version or replace a library on your own (rule 14). {% if scope == "jdk-jakarta" -%}
+   {% if upgrade -%}
+   Never change any `<parent>`, never
+   change, remove or replace the framework artifact (its version included — see "Scope of this run"), never move
+   modules, never bring `web.xml` back, never change the `@ImportResource` list or delete or move the XML files it
+   imports, never replace the XML bean definitions imported with `@ImportResource` by Java configuration, never
+   downgrade Java or Spring Boot.
+   {%- else -%}
    Never change any `<parent>`, never
    change, remove or replace the framework artifact (its version included — see "Scope of this run"), never add Spring
    Boot, a Spring Boot starter or the company parents, never downgrade Java.
+   {%- endif %}
    {%- else -%}
    Never change a module's `<parent>`, never
    downgrade Java or Spring Boot.
@@ -59,6 +78,15 @@ The orchestrator keeps a change when the case's errors disappear and rolls it ba
 7. Log every change with `p.log(...)`: the file and what changed, and what was skipped or already fixed. The log is
    shown to whoever extends the script later.
 {% if scope == "jdk-jakarta" -%}
+{% if upgrade -%}
+8. Target: `jakarta.*` instead of Java EE `javax.*` (JDK packages such as `javax.sql`, `javax.crypto`,
+   `javax.naming`, `javax.net`, `javax.security.auth`, `javax.xml.parsers` / `javax.xml.transform` stay), on the Spring
+   Boot {{ upgrade[1] }} line the upgrade set: Spring / Spring Boot versions come from its parent / BOM, never pin or
+   downgrade them. Dependencies change as in any Spring Boot project (a starter, a jakarta build, rule 14). A library
+   still compiled against `javax.*` gets its jakarta build (rule 14) EXCEPT the framework artifact itself and what
+   reaches the classpath only through it: the project cannot fix those — never swap, pin, exclude or re-declare them;
+   answer `<analysis>` and `<blocked>` naming the framework artifact (its owner must fix it).
+{%- else -%}
 8. Target: `jakarta.*` instead of Java EE `javax.*` only (JDK packages such as `javax.sql`, `javax.crypto`,
    `javax.naming`, `javax.net`, `javax.security.auth`, `javax.xml.parsers` / `javax.xml.transform` stay). The project's
    Spring / Spring Boot line, its Jackson line and its other libraries stay where they are: no Spring Boot upgrade, no
@@ -66,6 +94,7 @@ The orchestrator keeps a change when the case's errors disappear and rolls it ba
    (rule 14) EXCEPT the framework artifact itself and what reaches the classpath only through it: the project cannot fix
    those — never swap, pin, exclude or re-declare them; answer `<analysis>` and `<blocked>` naming the framework
    artifact (its owner must provide a jakarta build).
+{%- endif %}
 {%- else -%}
 8. Target stack: `jakarta.*` instead of Java EE `javax.*` (JDK packages such as `javax.sql`, `javax.crypto`,
    `javax.naming`, `javax.net`, `javax.security.auth`, `javax.xml.parsers` / `javax.xml.transform` stay), the target
@@ -107,7 +136,7 @@ The orchestrator keeps a change when the case's errors disappear and rolls it ba
     other change. This is the one case in which your answer may change more than its own case's errors need.
 14. Dependency versions (메이저를 올리지 않는다). Never change a dependency's MAJOR version and never swap a library
     for another on your own (porting what rule 10 names is not "on your own"). The "Dependency versions" facts are
-    authoritative, in this order: {% if scope == "jdk-jakarta" %}`parent chain: manages g:a at v` (the project's own parent){% else %}`new parent chain: manages g:a at v`, then `target Boot BOM: manages g:a at v`{% endif %} →
+    authoritative, in this order: {% if scope == "jdk-jakarta" %}{% if upgrade %}`parent chain: manages g:a at v` (the parent chain after the upgrade){% else %}`parent chain: manages g:a at v` (the project's own parent){% endif %}{% else %}`new parent chain: manages g:a at v`, then `target Boot BOM: manages g:a at v`{% endif %} →
     no version; `as-is build: g:a v` = what the old build used; `parent chain property: name=value` → `${name}`,
     never the literal (in-house artifacts too); `managed artifacts under <group> …` → add the one holding the
     missing package, version-less; `verdict:` / `approved` lines decide a javax library's version. Without a fact

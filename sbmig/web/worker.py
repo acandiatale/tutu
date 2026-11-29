@@ -626,7 +626,7 @@ def build_command(python: str, zip_path: str, configs: list[str], paths_yml: Pat
     ``--framework-mode``는 처리 방법을 고른 실행에만 붙인다. 고르지 않으면 CLI가 설정의 framework.mode를 쓴다.
 
     Shape: `python -m sbmig.cli run <zip> --config ... --config <worker-paths.yml> --out <out> --run-id <id>
-    [--stop-after X] [--llm-provider Y] [--flow remediation] [--framework-mode reduced|convert]` (run-job.sh's
+    [--stop-after X] [--llm-provider Y] [--flow remediation] [--framework-mode reduced|convert|upgrade]` (run-job.sh's
     shape). The remediation flow never gets `--framework-mode` (the web stores no mode for it)."""
     cmd = [python, "-m", "sbmig.cli", "run", zip_path]
     for c in configs:

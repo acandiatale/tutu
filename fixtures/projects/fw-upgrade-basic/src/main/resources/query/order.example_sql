@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap name="order">
+    <query id="findOrders"><![CDATA[
+        SELECT ORDER_NO, ITEM_NAME, AMOUNT FROM SHOP_ORDER WHERE STATUS = #status#
+    ]]></query>
+</queryMap>

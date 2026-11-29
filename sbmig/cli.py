@@ -311,7 +311,9 @@ def run(
                                   "(no migration: remediate the project as uploaded)"),
     framework_mode: Optional[str] = typer.Option(None, "--framework-mode",
                                                  help="reduced (in-house framework stays: JDK 21 + jakarta only) | "
-                                                      "convert (convert into the generated Spring Boot project); "
+                                                      "convert (convert into the generated Spring Boot project) | "
+                                                      "upgrade (raise the framework to its Spring Boot line, the "
+                                                      "project becomes a Spring Boot project in place); "
                                                       "default: framework.mode; ignored with --flow remediation"),
     llm_provider: Optional[str] = typer.Option(None, "--llm-provider",
                                                help="openai_compatible|anthropic|fake|plugin|<entry-point name>"),
@@ -330,6 +332,7 @@ def run(
     목록), 3은 중단(Maven 없음, Maven 프로젝트 아님, 사내 부모 pom 해석 불가, 내부 오류)이다.
     `--flow remediation`이면 이관 없이 취약점 조치만 한다.
     `--framework-mode convert`면 사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 전환한 뒤 이관한다.
+    `--framework-mode upgrade`면 사내 프레임워크를 Spring Boot 라인으로 올리고 그 자리에서 Boot 프로젝트로 바꾼 뒤 이관한다.
     운영자는 마지막 SBMIG-RESULT 줄로 결과를 확인한다.
 
     Migrate a project end to end.

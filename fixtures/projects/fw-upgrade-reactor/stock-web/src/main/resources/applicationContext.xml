@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd">
+
+    <!-- The project's own settings (stock.properties); unknown keys are left for other configurers. -->
+    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="location" value="classpath:stock.properties"/>
+        <property name="ignoreUnresolvablePlaceholders" value="true"/>
+    </bean>
+
+    <bean id="cacheManager" class="com.example.fw.cache.ExampleEhCacheManager"/>
+    <bean id="serviceLoader" class="com.example.fw.service.ExampleServiceLoader"/>
+    <bean id="serviceManager" class="com.example.fw.service.ExampleServiceManagerImpl">
+        <property name="cacheManager" ref="cacheManager"/>
+        <property name="serviceLoader" ref="serviceLoader"/>
+    </bean>
+    <bean id="queryLoader" class="com.example.fw.query.ExampleQueryLoader"/>
+    <bean id="queryManager" class="com.example.fw.query.ExampleQueryManagerImpl">
+        <property name="cacheManager" ref="cacheManager"/>
+        <property name="queryLoader" ref="queryLoader"/>
+    </bean>
+
+    <bean id="stockRule" class="com.example.stock.core.StockRule">
+        <property name="prefix" value="${stock.code.prefix}"/>
+    </bean>
+
+    <import resource="classpath:stock-dao.xml"/>
+    <import resource="classpath:stock-common.xml"/>
+</beans>

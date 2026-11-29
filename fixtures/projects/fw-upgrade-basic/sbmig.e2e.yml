@@ -1,0 +1,27 @@
+# Per-fixture config override (fw-upgrade-basic), appended after config/artifacts.local-e2e.yml.
+# A classic war on the framework stand-in's classic line (example-fw-core 1.0.0) handled the upgrade way:
+# intake plans the upgrade, the recipes run on the tree as uploaded, the step transform.framework_upgrade
+# raises the framework to its Boot line and turns web.xml and the dispatcher XML files into Spring Boot
+# configuration in place (commit `upgrade: framework on Spring Boot`); then the build and, when needed, the fix loop.
+framework:
+  artifacts: ["example-fw-core"]
+  mode: upgrade
+# Only the floor is pinned (min_version below). upgrade.version stays empty: the target is the newest release
+# of the core artifact in the repository set; Maven Central has no com.example.fw, so the lookup falls back to
+# the local repository, where fixtures/libs/install.sh put 1.0.0 and 2.0.0 (2.0.0 = the stand-in's Boot line).
+# upgrade.versions keeps the default empty value for org.jboss:jboss-vfs: its newest release is looked up on
+# Maven Central (network, like every other e2e fixture).
+upgrade:
+  # The first version of the stand-in's Boot line (required: without it the upgrade is not available and the run
+  # falls back to `reduced`).
+  min_version: "2.0.0"
+  # A placeholder base on a reserved host: the service XML and the SQL file get <base>/service and <base>/query.
+  xmlns_base: "http://www.example.invalid/examplefw"
+# v2 replayed LLM (llm.provider fake): a correct run needs no model call (no structure review is planned for a
+# framework run, and the build passes after the recipes); a fix-script request would get "no fix".
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-upgrade-basic/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-upgrade-basic

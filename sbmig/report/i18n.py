@@ -503,6 +503,91 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "**사내 프레임워크 프로젝트는 JDK 21, Jakarta만 적용합니다.**",
     "| Scope | JDK 21 and jakarta only (in-house framework project) |":
         "| 범위 | JDK 21과 jakarta만 적용 (사내 프레임워크 프로젝트) |",
+    # 프레임워크를 업그레이드한 실행(RunReport.upgrade)의 사내 프레임워크 절, 머리 표, 결과 칸
+    "| Scope | framework upgrade, JDK 21 and jakarta (in-house framework project) |":
+        "| 범위 | 프레임워크 업그레이드, JDK 21과 jakarta 적용 (사내 프레임워크 프로젝트) |",
+    "**The {name} framework was upgraded to its Spring Boot line; JDK 21 and Jakarta were applied.**":
+        "**{name} 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 JDK 21, Jakarta를 적용했습니다.**",
+    "**The in-house framework was upgraded to its Spring Boot line; JDK 21 and Jakarta were applied.**":
+        "**사내 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 JDK 21, Jakarta를 적용했습니다.**",
+    "framework upgrade": "프레임워크 업그레이드",
+    "**The {name} framework was raised to its Spring Boot line; the project's structure was not changed. JDK 21 and "
+    "Jakarta were applied.**":
+        "**{name} 프레임워크를 Spring Boot를 지원하는 버전으로 올렸습니다. 프로젝트 구조는 바꾸지 않았고 JDK 21, Jakarta를 "
+        "적용했습니다.**",
+    "**The in-house framework was raised to its Spring Boot line; the project's structure was not changed. JDK 21 "
+    "and Jakarta were applied.**":
+        "**사내 프레임워크를 Spring Boot를 지원하는 버전으로 올렸습니다. 프로젝트 구조는 바꾸지 않았고 JDK 21, Jakarta를 "
+        "적용했습니다.**",
+    "**The {name} framework was already on its Spring Boot line and kept its version; the project's structure was "
+    "not changed. JDK 21 and Jakarta were applied.**":
+        "**{name} 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았습니다. 프로젝트 구조도 바꾸지 않았고 "
+        "JDK 21, Jakarta를 적용했습니다.**",
+    "**The in-house framework was already on its Spring Boot line and kept its version; the project's structure was "
+    "not changed. JDK 21 and Jakarta were applied.**":
+        "**사내 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았습니다. 프로젝트 구조도 바꾸지 않았고 "
+        "JDK 21, Jakarta를 적용했습니다.**",
+    "{file} (before the upgrade)": "{file}(업그레이드 전 위치)",
+    "A JNDI DataSource is not found in the embedded Tomcat: the upgrade kept the XML definition with the JNDI lookup "
+    "(see \"Datasource left in the XML\" in the upgrade section); replace it with spring.datasource.url / username / "
+    "password / driver-class-name.":
+        "내장 Tomcat에서는 JNDI DataSource를 찾을 수 없습니다. 업그레이드는 JNDI 조회가 있는 XML 정의를 그대로 남겼으니"
+        "(업그레이드 절의 XML에 그대로 둔 DB 연결 항목), 그 정의를 spring.datasource.url / username / password / "
+        "driver-class-name 설정으로 바꿔 주세요.",
+    "{file} (before the upgrade; now read from application.properties)":
+        "{file}(업그레이드 전 위치, 이제 `application.properties`에서 읽음)",
+    "A place marked \"before the upgrade\" is in a file the upgrade changed, so its line number is left out; where "
+    "it says the key is now read from `application.properties`, the upgrade moved that definition there.":
+        "(업그레이드 전 위치)라고 적은 곳은 업그레이드가 고친 파일이라 줄 번호를 뺐습니다. `application.properties`에서 "
+        "읽는다고 적은 키는 업그레이드가 그 정의를 `application.properties`로 옮긴 것입니다.",
+    "Done in this run: nothing yet (the run ended before the conversion).":
+        "이번 실행에서 한 일: 아직 없습니다(변환 전에 실행이 끝났습니다).",
+    "**The {name} framework upgrade was chosen but not applied: this run was a dry run.**":
+        "**{name} 프레임워크 업그레이드를 골랐지만 이번 실행은 dry run이라 업그레이드하지 않았습니다.**",
+    "**The in-house framework upgrade was chosen but not applied: this run was a dry run.**":
+        "**사내 프레임워크 업그레이드를 골랐지만 이번 실행은 dry run이라 업그레이드하지 않았습니다.**",
+    "**The {name} framework upgrade was chosen but not applied: the run ended before the upgrade step.**":
+        "**{name} 프레임워크 업그레이드를 골랐지만 업그레이드 단계 전에 실행이 끝나 업그레이드하지 않았습니다.**",
+    "**The in-house framework upgrade was chosen but not applied: the run ended before the upgrade step.**":
+        "**사내 프레임워크 업그레이드를 골랐지만 업그레이드 단계 전에 실행이 끝나 업그레이드하지 않았습니다.**",
+    "**The {name} framework was already on its Spring Boot line and kept its version; the project became a Spring "
+    "Boot application and JDK 21 and Jakarta were applied.**":
+        "**{name} 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고, 프로젝트를 Spring Boot "
+        "애플리케이션으로 바꾸고 JDK 21, Jakarta를 적용했습니다.**",
+    "**The in-house framework was already on its Spring Boot line and kept its version; the project became a Spring "
+    "Boot application and JDK 21 and Jakarta were applied.**":
+        "**사내 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전은 바꾸지 않고, 프로젝트를 Spring Boot "
+        "애플리케이션으로 바꾸고 JDK 21, Jakarta를 적용했습니다.**",
+    "framework upgrade and recipe / fix script": "프레임워크 업그레이드와 OpenRewrite 레시피 또는 빌드 오류 수정",
+    "framework upgrade and recipe": "프레임워크 업그레이드와 OpenRewrite 레시피",
+    "recipe or framework upgrade (see \"Framework upgraded\")":
+        "OpenRewrite 레시피 또는 프레임워크 업그레이드(위의 업그레이드 절 참고)",
+    "The upgraded framework reads its own properties file from the configuration folder (`-DCONFIG_PATH`) at start: "
+    "a value that file defines needs nothing more; set only the others.":
+        "업그레이드한 프레임워크는 시작할 때 설정 폴더(`-DCONFIG_PATH`)의 프레임워크 설정 파일을 직접 읽습니다. 그 파일에 "
+        "있는 값은 따로 넣지 않아도 되니, 나머지 값만 넣어 주세요.",
+    "**The {name} framework upgrade was chosen but not applied in this run (see Manual follow-ups).**":
+        "**{name} 프레임워크 업그레이드를 골랐지만 이번 실행에서는 업그레이드하지 않았습니다. 이유는 「확인해 주세요」에 "
+        "있습니다.**",
+    "**The in-house framework upgrade was chosen but not applied in this run (see Manual follow-ups).**":
+        "**사내 프레임워크 업그레이드를 골랐지만 이번 실행에서는 업그레이드하지 않았습니다. 이유는 「확인해 주세요」에 "
+        "있습니다.**",
+    "Not done: restructure, structure review, automatic build error fixes (upgrade.fix_loop: false). The parent pom "
+    "and the framework version stay as they are.":
+        "하지 않은 일: 구조 정리, 구조 검토, 빌드 오류 자동 수정(upgrade.fix_loop: false). 부모 pom과 프레임워크 버전은 "
+        "그대로 둡니다.",
+    "Not done: restructure, structure review. The company parent pom and mandatory artifacts are not applied.":
+        "하지 않은 일: 구조 정리, 구조 검토. 사내 부모 pom과 필수 아티팩트는 적용하지 않았습니다.",
+    "Not done: restructure, structure review, automatic build error fixes (upgrade.fix_loop: false). The company "
+    "parent pom and mandatory artifacts are not applied.":
+        "하지 않은 일: 구조 정리, 구조 검토, 빌드 오류 자동 수정(upgrade.fix_loop: false). 사내 부모 pom과 필수 "
+        "아티팩트는 적용하지 않았습니다.",
+    "✅ UPGRADED AND CONVERTED (the build does not pass)":
+        "✅ 프레임워크 업그레이드, JDK 21, Jakarta 변환 완료 (변환 뒤 빌드는 실패)",
+    "the in-house framework was upgraded after the recipes to its Spring Boot line and the project became a Spring "
+    "Boot project in place — see \"Framework upgraded\" at the top of the report":
+        "자동 변환(OpenRewrite) 다음 단계에서 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올리고, 프로젝트 구조는 "
+        "그대로 둔 채 Spring Boot 프로젝트로 바꿨습니다. 자세한 내용은 보고서 맨 위의 업그레이드 안내에 있습니다.",
     "{artifact}: declared directly in `{where}`": "{artifact}: `{where}`에 직접 선언",
     "{artifact}: inherited from the parent pom `{parent}` (module `{where}`)":
         "{artifact}: 부모 pom `{parent}`에서 상속(모듈 `{where}`)",
@@ -817,6 +902,36 @@ def _duplicates_ko(tail: str) -> str:
 _W = r"(?:still takes `(?P<t>[^`]+)`|exposes an API this code no longer matches)"
 _OWNER = r"(?: \(class `(?P<o>[^`]+)`\))?"
 
+# 업그레이드 실패 사유의 끝 문장(sbmig/loop/upgrade.py failed_tail)을 한국어로 바꾼다. 복사본이 남은 경우는 따로 패턴이 있다
+_UPGRADE_TAIL_KO = {
+    "the project was left as uploaded": "프로젝트는 업로드한 그대로입니다.",
+    "the project was put back as uploaded": "바꾸던 파일은 업로드한 상태로 모두 되돌렸습니다.",
+    "the project was left as the recipes left it": "프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다.",
+    "the project was put back as the recipes left it": "바꾸던 파일은 자동 변환(OpenRewrite)을 마친 상태로 모두 "
+                                                       "되돌렸습니다.",
+}
+
+
+def _more_ko(n: str | None) -> str:
+    """같은 종류의 문제가 더 있으면 그 개수를 알리는 문장을 반환한다. 없으면 빈 문자열이다."""
+    return f" 그 밖에 문제가 {n}건 더 있습니다." if n else ""
+
+
+def _hidden_what_ko(what: str) -> str:
+    """가려진 파일 목록(``a, b and 3 more`` 또는 ``4 files``)을 한국어로 바꾼다."""
+    m = re.fullmatch(r"(?P<n>\d+) files?", what)
+    if m:
+        return f"파일 {m.group('n')}개"
+    m = re.fullmatch(r"(?P<names>.+) and (?P<n>\d+) more", what)
+    return f"{m.group('names')} 외 {m.group('n')}개" if m else what
+
+
+def _upgrade_reason_ko(code: str) -> str:
+    """업그레이드 확인 항목의 사유 코드를 한국어 말로 바꾼다. 모르는 코드는 그대로 반환한다."""
+    from .guide_ko import UPGRADE_REASONS_KO
+    return UPGRADE_REASONS_KO.get(code, code)
+
+
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
     (re.compile(p), t) for p, t in (
     # 접수나 조치 시작 단계에서 실행이 중단된 사유. 웹 화면도 저널 abort의 reason을 이 표로 번역한다
@@ -931,6 +1046,12 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"부모 pom을 저장소에서 받지 못했습니다(`\g<c>`, settings `\g<s>`). 사내 프레임워크 프로젝트(\g<fw>)는 부모 pom을 "
      r"바꾸지 않으므로 저장소가 이 pom을 제공해야 합니다. 저장소에 올리거나 settings 또는 미러 설정을 고친 뒤 다시 실행해 "
      r"주세요. 프로젝트 안에서 대신할 방법은 없습니다."),
+    # 업그레이드를 적용한 뒤의 같은 조치 문구(sbmig/loop/fixloop.py의 _framework_parent_abort)
+    (r"^parent `(?P<c>[^`]+)` is not resolvable with settings `(?P<s>[^`]+)`: this is an upgraded framework project "
+     r"\((?P<fw>.+?)\) and keeps the parent the upgrade left — .*nothing in the project can replace it$",
+     r"부모 pom을 저장소에서 받지 못했습니다(`\g<c>`, settings `\g<s>`). 프레임워크를 업그레이드한 프로젝트(\g<fw>)는 "
+     r"업그레이드가 정한 부모 pom을 바꾸지 않으므로 저장소가 이 pom을 제공해야 합니다. 저장소에 올리거나 settings 또는 미러 "
+     r"설정을 고친 뒤 다시 실행해 주세요. 프로젝트 안에서 대신할 방법은 없습니다."),
     (r"^`(?P<f>[^`]+)` is the in-house framework artifact of this project and is still compiled against javax\.\*"
      r"(?: \(it still takes `(?P<api>[^`]+)`\))?: it cannot be fixed in the project — the owner of the framework "
      r"artifact `[^`]+` must provide a jakarta build of it \(sbmig keeps the framework version as it is\)$",
@@ -948,6 +1069,12 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^Maven cannot resolve the parent (?:pom )?(?P<p>.+?)[;.] .*\bframework project keeps its (?:own )?parent\b.*$",
      r"부모 pom을 저장소에서 받지 못했습니다(\g<p>). 프레임워크 프로젝트는 부모 pom을 바꾸지 않으므로 저장소에서 받을 수 "
      r"있어야 합니다."),
+    # 업그레이드를 적용한 뒤의 같은 사유(sbmig.analyze.framework.reduced_parent_reason). 부모 pom은 업그레이드가 정한 것이다
+    (r"^Maven cannot resolve the parent pom (?P<p>.+?); an upgraded framework project keeps the parent pom the upgrade "
+     r"left \(the Spring Boot parent it set, or the project's own parent it kept\), so the repository must serve it "
+     r"\(settings: [^)]*\)\. Make the repository serve it and rerun$",
+     r"부모 pom을 저장소에서 받지 못했습니다(\g<p>). 프레임워크를 업그레이드한 프로젝트는 업그레이드가 정한 부모 pom(새로 "
+     r"지정한 Spring Boot 부모 또는 그대로 둔 프로젝트의 부모)을 바꾸지 않으므로 저장소에서 받을 수 있어야 합니다."),
     # 사내 규정 전환을 쓸 수 없거나 전환이 실패해서 멈춘 경우(sbmig/loop/orchestrator.py _intake_convert)
     (r"^framework conversion is not available: convert\.enabled is false — .*$",
      r"사내 규정 전환이 꺼져 있습니다(convert.enabled). 다른 처리 방법으로 다시 신청하거나 설정을 켜 주세요."),
@@ -983,6 +1110,123 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"\((?P<d>.*)\)$",
      r"사내 규정 전환 중 오류가 나서 멈췄습니다(\g<e>). 올린 파일은 모두 되돌렸지만 정리하지 못한 것이 있습니다: "
      r"\g<d>"),
+    # 프레임워크 업그레이드를 쓸 수 없거나 실패해서 멈춘 경우와 올릴 것이 없던 경우(sbmig/loop/upgrade.py, _intake_upgrade)
+    (r"^framework upgrade is not available: upgrade\.enabled is false — .*$",
+     r"프레임워크 업그레이드가 꺼져 있습니다(upgrade.enabled). 다른 처리 방법으로 다시 신청하거나 설정을 켜 주세요."),
+    (r"^framework upgrade is not available: the framework has no name \(.*$",
+     r"프레임워크 업그레이드에 쓸 프레임워크 이름이 없습니다. framework.name이나 framework.artifacts를 설정해 주세요."),
+    (r"^framework upgrade is not available: the upgrade rules could not be loaded \((?P<e>.+)\) — .*$",
+     r"프레임워크 업그레이드 규칙을 읽지 못했습니다(\g<e>). knowledge/fwupgrade/rules.yml과 upgrade.rules를 확인해 "
+     r"주세요."),
+    (r"^framework upgrade is not available: no release of (?P<k>\S+) was found in the repository set and "
+     r"upgrade\.version is empty — .*$",
+     r"저장소에서 \g<k>의 릴리스를 찾지 못했고 upgrade.version도 비어 있습니다. upgrade.version에 프레임워크의 첫 "
+     r"Spring Boot 버전을 지정해 주세요."),
+    (r"^framework upgrade is not available: (?P<k>\S+) (?P<v>\S+) \((?P<w>upgrade\.version|the newest release in the "
+     r"repository set)\) is below upgrade\.min_version (?P<m>\S+) — .*$",
+     lambda m: ("올릴 버전 " + m.group("v") + "("
+                + ("upgrade.version에 지정한 값" if m.group("w") == "upgrade.version" else "저장소의 최신 릴리스")
+                + ")이 upgrade.min_version " + m.group("m") + "보다 낮습니다(" + m.group("k") + "). " + m.group("k")
+                + " " + m.group("m") + " 이상을 저장소에 올리거나 upgrade.version, upgrade.min_version을 맞춰 주세요.")),
+    (r"^framework upgrade is not available: (?P<k>\S+) has no release (?P<v>\S+) in the repository set or the local "
+     r"repository — .*$",
+     r"\g<k> \g<v> 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 올리거나 upgrade.version을 저장소에 "
+     r"있는 버전으로 지정해 주세요."),
+    (r"^framework upgrade is not available: upgrade\.min_version is empty — .*$",
+     r"프레임워크 업그레이드에 쓸 첫 Spring Boot 버전이 설정되어 있지 않습니다(upgrade.min_version). upgrade.min_version에 "
+     r"Spring Boot를 지원하는 첫 프레임워크 버전을 지정해 주세요."),
+    (r"^framework upgrade is not available: (?P<w>.+)$",
+     r"프레임워크 업그레이드를 진행할 수 없어 멈췄습니다(\g<w>)."),
+    (r"^framework upgrade failed: the planned changes edit (?P<p>\S+) (?P<n>\d+) times(?: \(\+(?P<k>\d+) more\))? — "
+     r"(?P<tail>.+)$",
+     lambda m: ("업그레이드 계획이 한 파일을 " + m.group("n") + "번 고치게 되어 업그레이드하지 않고 멈췄습니다(" + m.group("p")
+                + ")." + _more_ko(m.group("k")) + " " + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
+    (r"^framework upgrade failed: the planned changes write (?P<p>\S+) and remove it at the same time"
+     r"(?: \(\+(?P<k>\d+) more\))? — (?P<tail>.+)$",
+     lambda m: ("업그레이드 계획이 한 파일을 쓰면서 지우게 되어 업그레이드하지 않고 멈췄습니다(" + m.group("p") + ")."
+                + _more_ko(m.group("k")) + " " + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
+    (r"^framework upgrade failed: the generated (?P<f>\S+) would import classpath:(?P<loc>\S+), which does not exist "
+     r"after the upgrade(?: \(\+(?P<k>\d+) more\))? — (?P<tail>.+)$",
+     lambda m: ("새로 만들 " + m.group("f") + "가 업그레이드 뒤에 없는 파일(classpath:" + m.group("loc")
+                + ")을 불러오게 되어 업그레이드하지 않고 멈췄습니다." + _more_ko(m.group("k")) + " "
+                + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
+    (r"^framework upgrade failed: the dispatcher file (?P<p>\S+) could not be read \((?P<why>[^)]*)\); its addresses "
+     r"cannot be kept, so the framework was not upgraded — (?P<tail>.+)$",
+     lambda m: ("dispatcher 설정 파일을 읽지 못해(" + m.group("p") + ", " + _upgrade_reason_ko(m.group("why"))
+                + ") 그 주소를 그대로 지킬 수 없으므로 프레임워크를 업그레이드하지 않고 멈췄습니다. "
+                + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
+    # 무시 규칙에 가려진 기존 파일 때문에 쓰기 전에 멈춘 경우(sbmig/loop/upgrade.py hidden_reason, FIX3.md 10번)
+    (r"^framework upgrade failed: the upgrade would change existing files that the project's git ignore rules hide "
+     r"and the as-is snapshot does not hold, so a later roll-back could not restore them: (?P<why>.+?); take these "
+     r"paths out of the ignore rules \(\.gitignore or \.git/info/exclude\) or leave the files out of the upload — "
+     r"the project was left as the recipes left it$",
+     lambda m: "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다. 업그레이드가 고쳐야 할 기존 파일이 프로젝트의 git 무시 "
+               "규칙(.gitignore, .git/info/exclude)에 가려져 있어, 나중에 되돌릴 때 그 파일을 원래대로 돌려놓을 수 "
+               f"없습니다({_hidden_what_ko(m.group('why'))}). 이 경로를 무시 규칙에서 빼거나 그 파일을 빼고 다시 올려 주세요. "
+               "프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
+    (r"^framework upgrade failed: (?P<e>.+) — the project was left as uploaded$",
+     r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 업로드한 그대로입니다."),
+    (r"^framework upgrade failed: (?P<e>.+) — the project was put back as uploaded$",
+     r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 바꾸던 파일은 업로드한 상태로 모두 되돌렸습니다."),
+    (r"^framework upgrade failed: (?P<e>.+) — the project was left as the recipes left it$",
+     r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
+    (r"^framework upgrade failed: (?P<e>.+) — the project was put back as the recipes left it$",
+     r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 바꾸던 파일은 자동 변환(OpenRewrite)을 마친 상태로 모두 "
+     r"되돌렸습니다."),
+    (r"^framework upgrade failed: (?P<e>.+) — (?:the as-is files|the files) could not all be put back; the copies are "
+     r"in (?P<d>.+?) \((?P<n>[^()]*)\)$",
+     r"프레임워크 업그레이드 중 오류가 나서 멈췄습니다(\g<e>). 바꾸던 파일을 모두 되돌리지 못했습니다. 되돌리지 못한 "
+     r"파일(\g<n>)의 복사본은 \g<d>에 있습니다."),
+    # 업그레이드를 하지 않은 실행의 인수인계 줄(sbmig/loop/upgrade.py SKIP_REASONS). 이 실행이 어떤 방법으로 진행하는지를 쓴다.
+    # 앞의 모양은 지금 엔진의 줄이고, 뒤의 모양은 저장된 보고서의 예전 줄이다
+    (r"^(?:framework upgrade has nothing to upgrade: the project is already on the framework's Spring Boot line and "
+     r"in Spring Boot style, so the framework keeps its version; this run is handled the way 'reduced' \(JDK 21 and Jakarta only\)|framework upgrade found nothing to upgrade "
+     r"\(the project is already on the framework's Spring Boot line(?: and in Spring Boot style)?\): the project was "
+     r"left as uploaded and migrated as with the way 'reduced')$",
+     r"프레임워크 업그레이드는 하지 않았습니다. 이 프로젝트는 이미 Spring Boot를 지원하는 프레임워크 버전을 쓰고 있어서 "
+     r"프레임워크 버전을 바꾸지 않습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다."),
+    (r"^(?:framework upgrade has nothing to change for the framework's Spring Boot line, so the project is not "
+     r"upgraded; this run is handled the way 'reduced' \(JDK 21 and Jakarta only\)|framework upgrade found nothing to change for the framework's Spring Boot line: the project "
+     r"was left as the recipes made it and migrated as with the way 'reduced')$",
+     r"프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 없어서 "
+     r"프로젝트는 업그레이드하지 않습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다."),
+    (r"^framework upgrade (?:is|was) not applied: the project has no root pom\.xml, so sbmig (?:cannot|could not) find "
+     r"the framework's declaration to raise; (?:this run is handled the way 'reduced' \(JDK 21 and Jakarta only\)|the run was done the way 'reduced' \(JDK 21 and Jakarta "
+     r"only\))$",
+     r"프레임워크 업그레이드는 하지 않았습니다. 루트 pom.xml이 없어 올릴 프레임워크 선언을 찾지 못했습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다."),
+    (r"^framework upgrade (?:is|was) not applied: no pom of the project declares the framework \(the analysis found "
+     r"it another way: a bundled jar, a parent pom outside the project or a transitive dependency\), so there is no "
+     r"framework version to raise; (?:this run is handled the way 'reduced' \(JDK 21 and Jakarta only\)|the run was done the way 'reduced' \(JDK 21 and Jakarta only\))$",
+     r"프레임워크 업그레이드는 하지 않았습니다. 프로젝트의 어느 pom도 프레임워크를 선언하지 않아(포함된 jar, 프로젝트 밖의 "
+     r"부모 pom, 다른 라이브러리의 의존성으로 들어 있습니다) 올릴 프레임워크 버전이 없습니다. 그래서 JDK 21, Jakarta만 적용하는 방법으로 진행하는 실행입니다."),
+    (r"^framework upgrade (?:is|was) not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+     r"framework's Spring Boot line needs the project's sources on jakarta(?:, so the framework keeps its version; "
+     r"this run is handled the way 'reduced' \(JDK 21 and Jakarta only\)|; the framework keeps its version and the run was done the way 'reduced'(?: \(JDK 21 and Jakarta "
+     r"only\))?)$",
+     r"프레임워크 업그레이드는 하지 않았습니다. JDK 21과 Jakarta 레시피가 프로젝트에 적용되지 않았는데, Spring Boot를 "
+     r"지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 프레임워크 버전은 그대로 두고 JDK 21, "
+     r"Jakarta만 적용하는 방법으로 진행하는 실행입니다."),
+    # web.xml에서 자동으로 옮기지 못한 설정(sbmig/restructure/webxml_registrations.py plan_registrations의 후속 문장)
+    (r"^session-timeout (?P<n>\d+) min \(web\.xml\) is written as server\.servlet\.session\.timeout, which applies "
+     r"when the WAR runs with java -jar \(embedded Tomcat\); deployed to an external Tomcat instead, set it in that "
+     r"Tomcat's conf/web\.xml <session-config> \(default 30\)$",
+     r"web.xml의 세션 시간 \g<n>분은 server.servlet.session.timeout으로 옮겼습니다. 이 값은 WAR를 java -jar로 실행할 "
+     r"때(내장 Tomcat)만 적용되니, 외부 Tomcat에 배포한다면 그 Tomcat의 conf/web.xml <session-config>에도 설정해 "
+     r"주세요(기본 30분)."),
+    (r"^web\.xml welcome-file-list \((?P<w>.+)\): Spring Boot serves a static index\.html only; for a JSP welcome page "
+     r"add a view controller / redirect for /$",
+     r"web.xml의 시작 페이지 목록(\g<w>)은 옮기지 않았습니다. Spring Boot는 정적 index.html만 시작 페이지로 보여 주니, "
+     r"JSP 시작 페이지가 필요하면 / 주소에 view controller나 redirect를 추가해 주세요."),
+    (r"^web\.xml mime-mapping \((?P<m>.+)\) is not applied by Spring Boot: add a "
+     r"WebServerFactoryCustomizer<ConfigurableServletWebServerFactory> that adds them to MimeMappings \(java -jar, "
+     r"embedded Tomcat\); an external Tomcat deployment reads them from its conf/web\.xml$",
+     r"web.xml의 MIME 매핑(\g<m>)은 Spring Boot가 적용하지 않습니다. java -jar(내장 Tomcat)로 실행한다면 MimeMappings에 "
+     r"추가하는 WebServerFactoryCustomizer<ConfigurableServletWebServerFactory>를 만들어 주세요. 외부 Tomcat은 "
+     r"conf/web.xml에서 읽습니다."),
+    (r"^web\.xml (?P<b>.+) are not applied by Spring Boot: re-create them with Spring Security \(SecurityFilterChain\) "
+     r"or the container's configuration$",
+     r"web.xml의 보안 설정(\g<b>)은 Spring Boot가 적용하지 않습니다. Spring Security(SecurityFilterChain)나 컨테이너 "
+     r"설정으로 다시 만들어 주세요."),
     # 이름은 프레임워크 파일 같은데 하나도 읽지 못해 전환하지 않은 경우(sbmig/loop/convert.py unreadable_line)
     (r"^framework conversion found (?P<n>\d+) files that look like framework files by name, but none could be read as "
      r"one: the project was handled without the conversion, as with the way 'reduced'$",
@@ -1527,6 +1771,26 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"after the JDK 21 \+ jakarta conversion; see the build log$",
      r"사내 프레임워크 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(framework.fix_loop: false). JDK 21과 Jakarta 변환 "
      r"뒤 빌드가 실패했습니다. 「참고」의 마지막 빌드 로그를 봐 주세요."),
+    # 프레임워크 업그레이드를 적용한 실행의 같은 줄(no_fix_loop_followup(n, upgraded=True)). 수정 루프는 upgrade.fix_loop가 정한다
+    (r"^upgraded framework project: build errors are not fixed automatically \(upgrade\.fix_loop: false\) — (?P<n>\d+) "
+     r"error\(s\) remain after the JDK 21 \+ jakarta conversion and the framework upgrade; see the error list$",
+     r"사내 프레임워크를 업그레이드한 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(upgrade.fix_loop: false). JDK 21, "
+     r"Jakarta 변환과 프레임워크 업그레이드 뒤 빌드에 남은 오류 \g<n>건을 아래 「변환 뒤 남은 빌드 오류」에 정리했습니다. "
+     r"프로젝트 담당자와 프레임워크 담당자가 고쳐 주셔야 합니다."),
+    (r"^upgraded framework project: build errors are not fixed automatically \(upgrade\.fix_loop: false\) — the build "
+     r"failed after the JDK 21 \+ jakarta conversion and the framework upgrade; see the build log$",
+     r"사내 프레임워크를 업그레이드한 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(upgrade.fix_loop: false). JDK 21, "
+     r"Jakarta 변환과 프레임워크 업그레이드 뒤 빌드가 통과하지 않았습니다. 「참고」의 마지막 빌드 로그를 봐 주세요."),
+    # 업그레이드 방식으로 정했지만 업그레이드 단계가 적용하지 않은 실행의 같은 줄(no_fix_loop_followup(n, key=...))
+    (r"^framework project: build errors are not fixed automatically \(upgrade\.fix_loop: false\) — (?P<n>\d+) "
+     r"error\(s\) remain after the JDK 21 \+ jakarta conversion; see the error list$",
+     r"사내 프레임워크 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(upgrade.fix_loop: false). JDK 21과 Jakarta 변환 "
+     r"뒤 빌드에 남은 오류 \g<n>건을 아래 「변환 뒤 남은 빌드 오류」에 정리했습니다. 프로젝트 담당자와 프레임워크 담당자가 "
+     r"고쳐 주셔야 합니다."),
+    (r"^framework project: build errors are not fixed automatically \(upgrade\.fix_loop: false\) — the build failed "
+     r"after the JDK 21 \+ jakarta conversion; see the build log$",
+     r"사내 프레임워크 프로젝트라 빌드 오류를 자동으로 고치지 않았습니다(upgrade.fix_loop: false). JDK 21과 Jakarta 변환 "
+     r"뒤 빌드가 통과하지 않았습니다. 「참고」의 마지막 빌드 로그를 봐 주세요."),
     (r"^framework check could not run \(the parent pom and the dependency tree could not be read\): if this project uses "
      r"the in-house framework it must not be migrated in full — confirm before using the result$",
      r"사내 프레임워크를 쓰는 프로젝트인지 확인하지 못했습니다(부모 pom과 의존성 트리를 읽지 못했습니다). 사내 프레임워크를 "

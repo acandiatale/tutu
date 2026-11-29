@@ -1,0 +1,990 @@
+"""프레임워크 업그레이드에서 바뀌는 pom들의 새 내용을 만드는 모듈. 파일에는 쓰지 않는다.
+
+Contract: docs/FW-UPGRADE.md section 4, rules P2 to P6 (P1, choosing the target, is the pipeline's: the target
+arrives in ``PomFacts``). Entry: ``plan_poms(root, summary, rules, facts)``; ``core_published(summary, facts)`` is
+the U9 check for the caller. Edits go through ``sbmig.restructure.pom_editor.PomEditor`` on every pom
+``modules.read_tree`` read (modules and in-tree parents); only changed poms are returned, in their own encoding.
+
+Decisions where the document is silent (*sbmig*, named in the hand-over report):
+- P2 also covers a `<parent>` that is a family artifact outside the tree, and family entries inside `<profiles>`;
+  a version is never lowered; a property is changed where it is defined (nearest pom of the chain, once) only when
+  every `${name}` use in the tree is a family version that is raised, else the literal goes on the dependency; a
+  family dependency whose version is written nowhere in the tree (a parent outside the tree manages it) gets
+  one `<dependencyManagement>` entry at the target in the topmost pom of its chain: the project's own management
+  wins over the outside parent's, covers every module of the chain at once and also the family artifacts that
+  arrive transitively, which an explicit version on each dependency would not; a
+  version property whose name starts with a family prefix and that only the family uses (or nobody in the tree)
+  is raised with it (a child overriding the framework parent's property);
+- P3 applies to every pom whose parent is not inside the tree (the reactor root and every other chain top). Under
+  the starter parent `java.version` is set to the target Java version; with a kept parent the compiler settings go
+  into an existing `maven-compiler-plugin` configuration of that pom, else into `maven.compiler.release` /
+  `maven.compiler.parameters` properties (no plugin is declared without a version);
+- P3 under a new starter parent: a pom that filters resources gets `useDefaultDelimiters=true` on
+  maven-resources-plugin (the starter parent filters `@…@` only);
+- P4 also removes a `dependencyManagement` entry of a Boot-managed artifact (own entries shadow the BOM) when the
+  entry carries nothing but coordinates, version, scope and a jar type; a removed BOM-property override is kept
+  while some pom still references it. A pin above the BOM's version stays (`newer_pins_kept`). In a chain whose
+  parent outside the tree is kept (item `PARENT_KEPT`) nothing is removed: explicit versions get the BOM's
+  version, a version-less dependency of a BOM artifact gets a management entry at the BOM's version in the
+  chain's top pom (the outside parent's management would beat the imported BOM), property overrides and
+  orphaned properties stay (the parent may manage or read them);
+- a module in `PomFacts.pool_renamed` gets `boot.pool_dependency` (no version when the BOM manages it, else item
+  `RUNTIME_DEPENDENCY`); the old pool library stays; a module in `PomFacts.datasource_kept` gets
+  `boot.jdbc_library` the same way unless it declares it, gets the JDBC starter or declares that starter;
+- P5 adds the Boot-managed artifacts of the rules (`boot.*`) without a version; only `boot.runtime_dependencies`
+  take versions from `PomFacts.runtime_versions`;
+- P6 sets `failOnMissingWebXml` in every `maven-war-plugin` of the web module's chain, or as the property of that
+  name when no such plugin is declared;
+- a web module that gets the jakarta JSTL pair loses the javax-era JSTL declarations (`boot.jstl_superseded`)
+  of its pom and its in-tree chain; a module whose JSPs use no JSTL keeps them;
+- after P2 / P4 a version property whose every pre-edit reference was a version this plan removed or replaced,
+  and that nothing references any more (poms, or other project files as Maven filtering would), is removed.
+  Neither removal is counted yet (no count key) and neither is an item: the diff shows them.
+
+Every step is linear in the size of the poms: reference counts come from one regex pass per text (`_refs`),
+version and property edits change elements directly instead of the editor's mutators (each of which serialises
+the whole document twice)."""
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from sbmig.build.repo_versions import parse_version
+from sbmig.core.models import GAV, PluginInfo
+from sbmig.fwupgrade.model import Item, Module, PomFacts, PomPlan, Summary
+from sbmig.fwupgrade.modules import (
+    UNREADABLE_REASONS,
+    Framework,
+    Tree,
+    child,
+    dependency_elements,
+    family_prefix,
+    family_prefixes,
+    parse_pom_bytes,
+    read_tree,
+    safe_dir,
+    safe_file,
+    safe_name,
+    text,
+    unwritten_family,
+)
+from sbmig.restructure.pom_editor import PomEditError, PomEditor, property_ref
+from sbmig.restructure.restructurer import VERSION_LIKE_RE
+
+COMPILER = ("org.apache.maven.plugins", "maven-compiler-plugin")
+WAR_PLUGIN = ("org.apache.maven.plugins", "maven-war-plugin")
+_DEFAULTS = {
+    "boot.parent": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-starter-parent"},
+    "boot.bom": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-dependencies"},
+    "boot.plugin": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-maven-plugin"},
+    "boot.tomcat": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-starter-tomcat",
+                    "scope": "provided"},
+    "boot.jdbc_starter": {"group_id": "org.springframework.boot", "artifact_id": "spring-boot-starter-jdbc"},
+    "boot.jasper": {"group_id": "org.apache.tomcat.embed", "artifact_id": "tomcat-embed-jasper", "scope": "provided"},
+    "boot.pool_dependency": {"group_id": "org.apache.commons", "artifact_id": "commons-dbcp2"},
+    "boot.jdbc_library": {"group_id": "org.springframework", "artifact_id": "spring-jdbc"},
+}
+RESOURCES_PLUGIN = ("org.apache.maven.plugins", "maven-resources-plugin")
+_REF_RE = re.compile(r"\$\{([^${}]{1,200})\}")
+
+
+def _max_xml_bytes(rules: Any) -> int:
+    try:
+        kb = int(rules.get("files.max_xml_kb", 4096) or 4096)
+    except (TypeError, ValueError):
+        kb = 4096
+    return max(1, kb) * 1024
+
+
+def _refs(texts: Any) -> Counter[str]:
+    """pom 텍스트들에서 ``${이름}`` 참조를 이름별로 센다."""
+    out: Counter[str] = Counter()
+    for t in texts:
+        out.update(_REF_RE.findall(t))
+    return out
+
+
+def _set_version(ed: PomEditor, el: Any, version: str) -> bool:
+    """요소의 ``<version>`` 텍스트를 바꾼다. 문서 전체를 다시 직렬화하지 않는다. 바뀌었으면 True다."""
+    v = ed.child(el, "version")
+    if v is None or ((v.text or "").strip() == version and len(v) == 0):
+        return False
+    for k in list(v):
+        v.remove(k)
+    v.text = version
+    return True
+
+
+def _drop_version(ed: PomEditor, el: Any) -> bool:
+    """요소의 ``<version>``을 지운다. 지웠으면 True다."""
+    v = ed.child(el, "version")
+    if v is None:
+        return False
+    ed.remove_node(v)
+    return True
+
+
+def _property_elements(ed: PomEditor) -> dict[str, list[Any]]:
+    """``<properties>``의 요소를 이름별로 반환한다."""
+    out: dict[str, list[Any]] = {}
+    for el in ed.children(ed.child(ed.root, "properties")):
+        out.setdefault(ed.local_name(el), []).append(el)
+    return out
+
+
+def _drop_property(ed: PomEditor, els: list[Any]) -> None:
+    """속성 요소들을 지우고 비게 된 ``<properties>``도 지운다."""
+    props = els[0].getparent() if els else None
+    for el in els:
+        ed.remove_node(el)
+    ed.remove_if_empty(props)
+
+
+def _coord(rules: Any, path: str) -> dict[str, str]:
+    v = rules.get(path, None)
+    return v if isinstance(v, dict) and v.get("group_id") and v.get("artifact_id") else dict(_DEFAULTS[path])
+
+
+def _coords(rules: Any, path: str) -> list[dict[str, str]]:
+    v = rules.get(path, None)
+    return [x for x in v if isinstance(x, dict) and x.get("group_id") and x.get("artifact_id")] \
+        if isinstance(v, list) else []
+
+
+def pom_bytes(ed: PomEditor) -> bytes:
+    """편집기의 현재 내용을 저장할 때와 같은 바이트로 반환한다. 인코딩과 BOM을 원래대로 둔다."""
+    return ed.to_bytes()
+
+
+def core_published(summary: Summary, facts: PomFacts) -> bool:
+    """core 아티팩트에 대상 버전 릴리스가 있으면 True를 반환한다. 없으면 업그레이드를 멈춰야 한다."""
+    if not summary.group_id or not summary.core:
+        return False
+    try:
+        return bool(facts.published(summary.group_id, summary.core))
+    except Exception:  # noqa: BLE001 - 조회 함수가 실패하면 릴리스가 없는 것으로 본다
+        return False
+
+
+class _Ctx:
+    """pom 편집 한 번의 상태. 편집기, 항목, 개수를 모은다."""
+
+    def __init__(self, tree: Tree, rules: Any, facts: PomFacts, fw: Framework):
+        self.tree, self.rules, self.facts, self.fw = tree, rules, facts, fw
+        self.eds: dict[str, PomEditor] = {}
+        self.items: list[Item] = []
+        self.counts = {"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0}
+        self._seen_items: set[tuple[str, str]] = set()
+        # starter parent를 새로 넣은 최상위 pom, 부모를 그대로 두고 BOM을 넣은 최상위 pom
+        self.new_starter: set[str] = set()
+        self.kept_parent: set[str] = set()
+        self.pins_seen: set[tuple[str, str]] = set()
+        # 올라온 그대로의 pom(경로 -> 루트 요소, 읽지 못하면 None). facts.asis_poms가 None이면 None이다
+        self.asis: dict[str, Any] | None = None
+        if facts.asis_poms is not None:
+            limit = _max_xml_bytes(rules)
+            self.asis = {rel: (parse_pom_bytes(data) if isinstance(data, bytes) and len(data) <= limit else None)
+                         for rel, data in facts.asis_poms.items()}
+        self._asis_props: dict[str, dict[str, str] | None] = {}
+        self.removed_modules: set[str] = set()
+        self.own_props: set[tuple[str, str]] = set()
+        # 지운 버전이 ``${이름}``으로 참조하던 속성 이름과 그 횟수
+        self.removed_refs: Counter[str] = Counter()
+        # 지운 javax JSTL 선언과 고아가 된 버전 속성. 개수 키가 정해지기 전까지 counts에 넣지 않는다
+        self.jstl_removed: list[str] = []
+        self.props_removed: list[str] = []
+        self.original_texts: dict[str, str] = {}
+
+    def asis_props(self, rel: str) -> dict[str, str] | None:
+        """올라온 pom의 ``<properties>``를 반환한다. 그 pom이 없거나 읽지 못하면 None이다."""
+        if rel in self._asis_props:
+            return self._asis_props[rel]
+        root = (self.asis or {}).get(rel)
+        out: dict[str, str] | None = None
+        if root is not None:
+            out = {}
+            props = child(root, "properties")
+            for el in props if props is not None else []:
+                name = _local_name(el)
+                if name:
+                    out[name] = (el.text or "").strip()
+        self._asis_props[rel] = out
+        return out
+
+    def asis_resolve(self, rel: str, value: str) -> str:
+        """값의 ``${...}``를 올라온 pom들의 속성으로 푼다. 체인의 pom이 하나라도 없거나 다 풀지 못하면 빈 문자열이다."""
+        cur = (value or "").strip()
+        if "${" not in cur:
+            return cur
+        merged: dict[str, str] = {}
+        for q in reversed(self.tree.chain(rel)):
+            props = self.asis_props(q)
+            if props is None:
+                return ""
+            merged.update(props)
+        builtins = self.tree.props(rel)
+        for _ in range(10):
+            if "${" not in cur:
+                break
+            cur = _REF_RE.sub(lambda m: merged.get(m.group(1), builtins.get(m.group(1), m.group(0))), cur)
+            if len(cur) > 10_000:
+                return ""
+        return "" if "${" in cur else cur
+
+    def uploaded_pin(self, rel: str, ed: PomEditor, el: Any, managed: bool) -> bool:
+        """BOM보다 높은 이 명시 버전이 올라온 pom에 같은 자리, 같은 값으로 있었으면 True를 반환한다.
+        올라온 pom을 모르면(``asis_poms``가 None) 지금 pom을 올라온 것으로 본다."""
+        if self.asis is None:
+            return True
+        root = self.asis.get(rel)
+        if root is None:
+            return False                              # 이번 실행이 만들었거나 옮긴 pom이다
+        key = tuple(ed.text_of(el, n) or "" for n in ("groupId", "artifactId", "version"))
+        if not any(managed == m and (text(e, "groupId"), text(e, "artifactId"), text(e, "version")) == key
+                   for e, m in dependency_elements(root)):
+            return False
+        return self.asis_resolve(rel, key[2]) == self.tree.resolve(rel, key[2])
+
+    def uploaded_property(self, rel: str, name: str, value: str) -> bool:
+        """이 속성 값이 올라온 pom에 같은 값으로 있었으면 True를 반환한다."""
+        if self.asis is None:
+            return True
+        props = self.asis_props(rel)
+        return props is not None and props.get(name) == value
+
+    def forget_version(self, ed: PomEditor, el: Any) -> None:
+        """지우는 요소의 버전이 속성 하나를 가리키면 그 이름을 기록한다."""
+        name = property_ref(ed.text_of(el, "version") or "")
+        if name:
+            self.removed_refs[name] += 1
+
+    def item(self, code: str, file: str, what: str) -> None:
+        # 이 모듈의 항목은 이름(g:a, 모듈 폴더)이거나 이유 코드다. 안전한 이름이 아니면 빼고 남긴다
+        if what and not all(safe_name(part.strip()) for part in what.split(":")):
+            what = ""
+        if not safe_name(file.replace(" ", "_")) and file:
+            file = ""
+        if (code, what) not in self._seen_items:
+            self._seen_items.add((code, what))
+            self.items.append(Item(code, file, what))
+
+    def published(self, g: str, a: str) -> bool:
+        try:
+            return bool(self.facts.published(g, a))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def managed(self, g: str, a: str) -> bool:
+        try:
+            return bool(self.facts.managed(g, a))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def top(self, rel: str) -> str:
+        chain = self.tree.chain(rel)
+        return chain[-1] if chain else rel
+
+    def under_starter(self, rel: str) -> bool:
+        ed = self.eds.get(self.top(rel))
+        par = ed.get_parent() if ed is not None else None
+        bp = _coord(self.rules, "boot.parent")
+        return par is not None and (par.group_id, par.artifact_id) == (bp["group_id"], bp["artifact_id"])
+
+
+def _older(a: str, b: str) -> bool:
+    """Maven 버전 순서로 ``a``가 ``b``보다 낮으면 True를 반환한다.
+
+    ``sbmig.build.repo_versions.parse_version``: trailing zeros ignored, ``RELEASE`` / ``Final`` / ``GA`` equal
+    to the plain release, SNAPSHOT / M / RC below it, unknown words lowest."""
+    return parse_version(a) < parse_version(b)
+
+
+# ---------------------------------------------------------------------------
+# P2 프레임워크 계열 버전
+# ---------------------------------------------------------------------------
+def _family(c: _Ctx) -> None:
+    """프레임워크 계열 버전을 대상 버전으로 올린다. 더 새 버전은 낮추지 않는다.
+    - 속성을 쓰는 곳이 모두 올릴 계열 버전이면 속성을 정의한 곳에서 한 번 바꾼다
+    - 다른 아티팩트도 그 속성을 쓰면 계열 의존성에 버전을 직접 쓰고 속성은 둔다
+    - 계열 이름으로 시작하는 버전 속성은 계열만 쓰거나 아무도 쓰지 않으면 함께 올린다
+
+    The last rule keeps the family on one line when a child pom overrides the version property of a framework
+    parent outside the tree (the parent's managed entries read the child's value). Every reference count comes
+    from one pass over the pre-edit texts (`_refs`), so the step is linear in the size of the tree."""
+    target = c.facts.target_version
+    tree, fw = c.tree, c.fw
+    rows: list[tuple[str, Any, str, str, str]] = []        # (pom, 요소, g, a, 쓰인 버전)
+    for rel in sorted(c.eds):
+        ed = c.eds[rel]
+        for el, _managed in dependency_elements(ed.root):
+            g = tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            a = tree.resolve(rel, ed.text_of(el, "artifactId") or "")
+            if fw.member(g, a):
+                rows.append((rel, el, g, a, ed.text_of(el, "version") or ""))
+    raise_rows: list[tuple[str, Any, str, str, str]] = []
+    for rel, el, g, a, version in rows:
+        if not version:
+            continue                                  # 버전은 관리 항목이 정한다
+        if not c.published(g, a):
+            c.removed_modules.add(f"{g}:{a}")
+            c.item("REMOVED_MODULE", rel, f"{g}:{a}")
+            continue
+        resolved = tree.resolve(rel, version)
+        if c.asis is not None:
+            # 레시피가 바꾼 값이면 올라온 값으로 판단한다. 낮추지 않는 규칙은 프로젝트가 쓴 버전을 지키는 것이다
+            resolved = c.asis_resolve(rel, version) or resolved
+        if resolved and not _older(resolved, target):
+            continue                                  # 이미 대상 버전이거나 더 새 버전이면 낮추지 않는다
+        raise_rows.append((rel, el, g, a, version))
+    total = _refs(c.original_texts.values())
+    raised = Counter(n for _r, _e, _g, _a, v in raise_rows if (n := property_ref(v)))
+    changed: set[tuple[str, str]] = set()
+
+    def family_only(name: str) -> bool:
+        return total.get(name, 0) == raised.get(name, 0)
+
+    for rel, el, _g, _a, version in raise_rows:
+        ed = c.eds[rel]
+        name = property_ref(version)
+        where = tree.defining_pom(rel, name) if name else ""
+        if name and where and where in c.eds and family_only(name):
+            if (where, name) not in changed:
+                c.eds[where].set_property(name, target)
+                changed.add((where, name))
+            c.counts["family_versions"] += 1
+            continue
+        c.forget_version(ed, el)
+        if _set_version(ed, el, target):
+            c.counts["family_versions"] += 1
+    # 계열 이름의 버전 속성을 함께 올린다. 프로젝트 밖 부모의 관리 항목이 이 값을 읽을 수 있다
+    stems = {p.rstrip("-_.") for p in (fw.prefix, *fw.prefixes) if p.rstrip("-_.")}
+    for rel in sorted(c.eds):
+        for name, value in tree.poms[rel].properties.items():
+            if (rel, name) in changed or not any(name.startswith(st) for st in stems):
+                continue
+            v = value.strip()
+            if not VERSION_LIKE_RE.match(v) or not _older(v, target) or not family_only(name):
+                continue
+            c.eds[rel].set_property(name, target)
+            changed.add((rel, name))
+    # 버전이 프로젝트 안에 없는 계열 의존성은 체인 맨 위 pom의 관리 항목에 대상 버전을 쓴다
+    written: set[tuple[str, str, str]] = set()
+    for rel, g, a in unwritten_family(tree, fw):
+        if not c.published(g, a):
+            c.removed_modules.add(f"{g}:{a}")
+            c.item("REMOVED_MODULE", rel, f"{g}:{a}")
+            continue
+        top = c.top(rel)
+        if (top, g, a) in written or top not in c.eds:
+            continue
+        written.add((top, g, a))
+        c.eds[top].add_managed_dependency(GAV(group_id=g, artifact_id=a, version=target))
+        c.counts["family_versions"] += 1
+    # 프로젝트 밖의 부모가 프레임워크 계열이면 그 버전도 올린다
+    for rel in sorted(c.eds):
+        tp = tree.poms[rel]
+        if tp.parent or tp.parent_gav is None:
+            continue
+        g, a, v = tp.parent_gav
+        if not fw.member(g, a) or not v:
+            continue
+        if not c.published(g, a):
+            c.removed_modules.add(f"{g}:{a}")
+            c.item("REMOVED_MODULE", rel, f"{g}:{a}")
+            continue
+        resolved = tree.resolve(rel, v)
+        if resolved and not _older(resolved, target):
+            continue
+        if c.eds[rel].set_parent_version(target):
+            c.counts["family_versions"] += 1
+
+
+# ---------------------------------------------------------------------------
+# P3 Boot 버전 관리
+# ---------------------------------------------------------------------------
+def _ensure_conf(ed: PomEditor, plugin: Any, values: dict[str, str]) -> None:
+    conf = ed.child(plugin, "configuration")
+    if conf is None:
+        ed.set_child_text(plugin, "configuration", "")
+        conf = ed.child(plugin, "configuration")
+    for k, v in values.items():
+        ed.set_child_text(conf, k, v)
+
+
+def _boot_management(c: _Ctx) -> None:
+    boot, java = c.facts.boot_version, c.facts.java_version
+    bp, bom = _coord(c.rules, "boot.parent"), _coord(c.rules, "boot.bom")
+    for rel in sorted(c.eds):
+        if c.tree.poms[rel].parent:
+            continue                                  # 프로젝트 안에 부모가 있으면 그 부모가 맡는다
+        ed = c.eds[rel]
+        par = ed.get_parent()
+        if par is None:
+            ed.set_parent(GAV(group_id=bp["group_id"], artifact_id=bp["artifact_id"], version=boot), "")
+            ed.set_property("java.version", java)
+            c.own_props.add((rel, "java.version"))
+            c.new_starter.add(rel)
+            continue
+        if (par.group_id, par.artifact_id) == (bp["group_id"], bp["artifact_id"]):
+            cur = c.tree.resolve(rel, par.version or "")
+            if not cur or _older(cur, boot):
+                ed.set_parent_version(boot)
+            ed.set_property("java.version", java)
+            c.own_props.add((rel, "java.version"))
+            continue
+        # 부모는 그대로 두고 Boot BOM을 dependencyManagement 맨 앞에 넣는다
+        # 그 부모가 Spring Boot보다 오래된 버전을 관리할 수 있다. 보고서가 알리도록 항목을 남긴다
+        c.kept_parent.add(rel)
+        c.item("PARENT_KEPT", rel, f"{par.group_id}:{par.artifact_id}")
+        existing = [e for e in ed.dependency_elements(True)
+                    if (ed.text_of(e, "groupId"), ed.text_of(e, "artifactId")) == (bom["group_id"], bom["artifact_id"])]
+        if existing:
+            for e in existing:
+                cur = c.tree.resolve(rel, ed.text_of(e, "version") or "")
+                if not cur or _older(cur, boot):
+                    ed.set_ref_version(e, boot)
+        else:
+            ed.add_managed_dependency(GAV(group_id=bom["group_id"], artifact_id=bom["artifact_id"], version=boot,
+                                          type="pom", scope="import"), first=True)
+        compilers = ed.find_plugins(*COMPILER, where="all")
+        if compilers:
+            for pl in compilers:
+                _ensure_conf(ed, pl, {"parameters": "true", "release": java})
+        else:
+            ed.set_property("maven.compiler.release", java)
+            ed.set_property("maven.compiler.parameters", "true")
+            c.own_props.update({(rel, "maven.compiler.release"), (rel, "maven.compiler.parameters")})
+
+
+def _boot_plugin_versions(c: _Ctx) -> None:
+    """프로젝트에 이미 있는 Spring Boot 플러그인의 버전을 맞춘다.
+    starter parent 아래면 버전을 지우고, 아니면 대상 Boot 버전을 쓴다."""
+    pl = _coord(c.rules, "boot.plugin")
+    for rel in sorted(c.eds):
+        ed = c.eds[rel]
+        for el in ed.find_plugins(pl["group_id"], pl["artifact_id"], where="all"):
+            if c.under_starter(rel):
+                ed.remove_version(el)
+            else:
+                ed.set_ref_version(el, c.facts.boot_version)
+
+
+# ---------------------------------------------------------------------------
+# P4 Boot가 관리하는 버전
+# ---------------------------------------------------------------------------
+def _remove_dependency(ed: PomEditor, el: Any) -> None:
+    """``<dependency>`` 하나를 지우고 비게 된 ``<dependencies>``와 ``<dependencyManagement>``도 지운다."""
+    parent = el.getparent()
+    grand = parent.getparent() if parent is not None else None
+    ed.remove_node(el)
+    ed.remove_if_empty(parent)
+    if grand is not None and ed.local_name(grand) == "dependencyManagement":
+        ed.remove_if_empty(grand)
+
+
+_PLAIN_MANAGED = {"groupId", "artifactId", "version", "scope", "type"}
+
+
+def _managed_versions(c: _Ctx) -> None:
+    """Boot BOM이 관리하는 아티팩트의 명시 버전을 정리한다.
+    - starter parent 아래면 명시 버전과 좌표뿐인 관리 항목을 지운다
+    - 프로젝트 밖의 부모를 그대로 둔 체인이면 지우지 않고 BOM의 버전으로 바꾼다. 부모의 오래된 관리 버전이 이기지 않게 한다
+    - BOM보다 높은 버전은 그대로 둔다
+    - BOM 버전 속성을 덮어쓴 값은 아무도 참조하지 않고 BOM보다 높지 않을 때만 지운다
+
+    Under a kept parent the property overrides are left alone. A pin above the BOM (Maven order,
+    `PomFacts.managed_versions` / `bom_property_values`) is counted in `newer_pins_kept`, and only when the
+    uploaded pom (`PomFacts.asis_poms`) had the same value at the same place: a value this run's recipes wrote
+    (the upgrade runs after them) is an ordinary managed version. A pom without an uploaded counterpart keeps no
+    pin. An artifact the BOM manages but whose BOM version is unknown keeps its explicit version under a kept
+    parent."""
+    bom = _coord(c.rules, "boot.bom")
+    known = c.facts.managed_versions or {}
+    for rel in sorted(c.eds):
+        ed = c.eds[rel]
+        kept = c.top(rel) in c.kept_parent
+        for el, managed in dependency_elements(ed.root):
+            g = c.tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            a = c.tree.resolve(rel, ed.text_of(el, "artifactId") or "")
+            if not g or not a or c.fw.member(g, a) or (g, a) == (bom["group_id"], bom["artifact_id"]):
+                continue
+            version = ed.text_of(el, "version") or ""
+            if not version or (ed.text_of(el, "scope") or "") in ("system", "import"):
+                continue
+            if (ed.text_of(el, "type") or "jar") != "jar" or ed.text_of(el, "classifier"):
+                continue
+            if not c.managed(g, a):
+                continue
+            bom_v = known.get(f"{g}:{a}", "")
+            resolved = c.tree.resolve(rel, version)
+            if bom_v and resolved and parse_version(resolved) > parse_version(bom_v) \
+                    and c.uploaded_pin(rel, ed, el, managed):
+                c.counts["newer_pins_kept"] += 1      # 프로젝트가 BOM보다 높게 고정한 버전은 그대로 둔다
+                continue
+            if kept:
+                if bom_v and resolved != bom_v:
+                    c.forget_version(ed, el)
+                    if _set_version(ed, el, bom_v):
+                        c.counts["managed_versions"] += 1
+                continue
+            if not managed:
+                c.forget_version(ed, el)
+                if _drop_version(ed, el):
+                    c.counts["managed_versions"] += 1
+                continue
+            # 관리 항목은 버전 없이 둘 수 없다. 좌표와 버전뿐인 항목만 통째로 지운다
+            names = {ed.local_name(x) for x in ed.children(el)}
+            if names <= _PLAIN_MANAGED:
+                c.forget_version(ed, el)
+                _remove_dependency(ed, el)
+                c.counts["managed_versions"] += 1
+    _pin_kept_parent_management(c)
+    names = set(c.facts.bom_properties or ())
+    if not names:
+        return
+    values = c.facts.bom_property_values or {}
+    for _ in range(10):
+        progress = False
+        refs = _refs(ed.to_string() for ed in c.eds.values())
+        for rel in sorted(c.eds):
+            if c.top(rel) in c.kept_parent:
+                continue                              # 부모를 그대로 둔 체인의 속성은 건드리지 않는다
+            ed = c.eds[rel]
+            index = _property_elements(ed)
+            for name in sorted(set(index) & names):
+                if (rel, name) in c.own_props or refs.get(name):
+                    continue                          # 아직 쓰는 곳이 있으면 지우지 않는다
+                value = (index[name][-1].text or "").strip()
+                bom_v = values.get(name, "")
+                if bom_v and value and parse_version(value) > parse_version(bom_v) \
+                        and c.uploaded_property(rel, name, value):
+                    if (rel, name) not in c.pins_seen:
+                        c.pins_seen.add((rel, name))
+                        c.counts["newer_pins_kept"] += 1
+                    continue
+                _drop_property(ed, index[name])
+                c.counts["managed_versions"] += 1
+                progress = True
+        if not progress:
+            break
+
+
+def _pin_kept_parent_management(c: _Ctx) -> None:
+    """부모를 그대로 둔 체인에서 버전 없는 의존성의 관리 버전을 BOM의 버전으로 체인 맨 위 pom에 쓴다.
+    프로젝트 밖의 부모가 관리하는 버전은 import한 BOM보다 우선한다. 그래서 그 부모의 오래된 버전이 쓰인다.
+
+    Only artifacts the BOM manages with a known version (`PomFacts.managed_versions`), jar type without classifier,
+    that no pom of the chain manages itself. The entry equals the BOM's version, so it changes nothing when the
+    outside parent does not manage the artifact. Counted in `managed_versions`."""
+    known = c.facts.managed_versions or {}
+    done: set[tuple[str, str, str]] = set()
+    for rel in sorted(c.eds):
+        top = c.top(rel)
+        if top not in c.kept_parent or top not in c.eds:
+            continue
+        chain = c.tree.chain(rel)
+        for el, managed in dependency_elements(c.eds[rel].root):
+            ed = c.eds[rel]
+            if managed or ed.text_of(el, "version"):
+                continue
+            if (ed.text_of(el, "type") or "jar") != "jar" or ed.text_of(el, "classifier"):
+                continue
+            g = c.tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            a = c.tree.resolve(rel, ed.text_of(el, "artifactId") or "")
+            bom_v = known.get(f"{g}:{a}", "")
+            if not g or not a or not bom_v or c.fw.member(g, a) or (top, g, a) in done:
+                continue
+            if any(q in c.eds and c.eds[q].has_managed_dependency(g, a) for q in chain):
+                continue
+            done.add((top, g, a))
+            c.eds[top].add_managed_dependency(GAV(group_id=g, artifact_id=a, version=bom_v))
+            c.counts["managed_versions"] += 1
+
+
+# ---------------------------------------------------------------------------
+# P5, P6 웹 모듈
+# ---------------------------------------------------------------------------
+def _gav(d: dict[str, str], version: str | None = None, scope: str | None = None) -> GAV:
+    return GAV(group_id=d["group_id"], artifact_id=d["artifact_id"], version=version,
+               scope=scope if scope is not None else (d.get("scope") or None))
+
+
+def _web_module(c: _Ctx, m: Module) -> None:
+    ed = c.eds.get(m.pom)
+    if ed is None:
+        return
+    rel = m.pom
+    starter = c.under_starter(rel)
+    g, a = c.facts.web_starter
+    ed.add_dependency(GAV(group_id=g, artifact_id=a))
+    if m.dir in c.facts.datasource_moved:
+        ed.add_dependency(_gav(_coord(c.rules, "boot.jdbc_starter")))
+    if m.has_jsp:
+        ed.add_dependency(_gav(_coord(c.rules, "boot.jasper")))
+        if m.uses_jstl:
+            for d in _coords(c.rules, "boot.jstl"):
+                ed.add_dependency(_gav(d))
+            _drop_javax_jstl(c, rel)
+    for d in _coords(c.rules, "boot.runtime_dependencies"):
+        key = f"{d['group_id']}:{d['artifact_id']}"
+        if ed.has_dependency(d["group_id"], d["artifact_id"]):
+            continue
+        version = (c.facts.runtime_versions or {}).get(key, "")
+        if not version:
+            c.item("RUNTIME_DEPENDENCY", rel, key)
+            continue
+        ed.add_dependency(_gav(d, version=version))
+    tomcat = _coord(c.rules, "boot.tomcat")
+    ed.add_dependency(_gav(tomcat, scope=tomcat.get("scope") or "provided"), if_absent=False)
+    pl = _coord(c.rules, "boot.plugin")
+    if not ed.has_plugin(pl["group_id"], pl["artifact_id"]):
+        if starter:
+            ed.add_plugin(PluginInfo(group_id=pl["group_id"], artifact_id=pl["artifact_id"]))
+        else:
+            ed.add_plugin(PluginInfo(group_id=pl["group_id"], artifact_id=pl["artifact_id"],
+                                     version=c.facts.boot_version), executions=[{"goals": ["repackage"]}])
+    if m.packaging != "war" or ed.packaging() != "war":
+        ed.set_packaging("war")
+    wars = [(q, el) for q in c.tree.chain(rel) if q in c.eds
+            for el in c.eds[q].find_plugins(*WAR_PLUGIN, where="all")]
+    for q, el in wars:
+        if starter:
+            c.eds[q].remove_version(el)
+        _ensure_conf(c.eds[q], el, {"failOnMissingWebXml": "false"})
+    if not wars:
+        ed.set_property("failOnMissingWebXml", "false")
+        c.own_props.add((rel, "failOnMissingWebXml"))
+
+
+JSTL_SUPERSEDED = (
+    "javax.servlet:jstl", "jstl:jstl", "javax.servlet.jsp.jstl:jstl", "javax.servlet.jsp.jstl:jstl-api",
+    "javax.servlet.jsp.jstl:javax.servlet.jsp.jstl-api", "org.glassfish.web:javax.servlet.jsp.jstl",
+    "taglibs:standard", "org.apache.taglibs:taglibs-standard-impl", "org.apache.taglibs:taglibs-standard-spec",
+    "org.apache.taglibs:taglibs-standard-jstlel",
+)
+
+
+def _drop_javax_jstl(c: _Ctx, rel: str) -> None:
+    """jakarta JSTL을 넣은 웹 모듈에서 javax 시절 JSTL 선언을 지운다. 프로젝트 안의 부모 pom도 본다.
+    javax JSTL jar가 남으면 JSTL core URI의 TLD를 가로채서 JSP가 실행 중에 실패한다.
+
+    List: rule word `boot.jstl_superseded` (`g:a`), default `JSTL_SUPERSEDED`. Dependencies and
+    dependency-management entries, top level and inside `<profiles>`, of the module pom and its in-tree chain."""
+    keys = set(c.rules.strs("boot.jstl_superseded") or JSTL_SUPERSEDED)
+    for q in c.tree.chain(rel):
+        ed = c.eds.get(q)
+        if ed is None:
+            continue
+        for el, _managed in dependency_elements(ed.root):
+            g = c.tree.resolve(q, ed.text_of(el, "groupId") or "")
+            a = c.tree.resolve(q, ed.text_of(el, "artifactId") or "")
+            if f"{g}:{a}" not in keys:
+                continue
+            c.forget_version(ed, el)
+            _remove_dependency(ed, el)
+            c.jstl_removed.append(f"{q}: {g}:{a}")
+
+
+# ---------------------------------------------------------------------------
+# 고아가 된 버전 속성
+# ---------------------------------------------------------------------------
+_SCAN_CHUNK = 1024 * 1024
+_SCAN_LIMIT = 256 * 1024 * 1024          # pom 밖 참조를 찾을 때 읽는 바이트 상한. 넘으면 모든 이름을 남긴다
+
+
+def referenced_outside_poms(root: Path, names: list[str], poms: set[str], skip_dirs: set[str],
+                            scan_roots: list[str]) -> set[str]:
+    """Maven이 필터링할 수 있는 프로젝트 파일이 ``${이름}``이나 ``@이름@``으로 참조하는 이름을 반환한다.
+    필터링되는 리소스는 Maven이 속성을 치환한다. 그래서 이런 속성은 지우면 안 된다.
+    ``scan_roots`` 아래의 파일만 본다. 링크는 따라가지 않는다. 다 읽지 못하면 모든 이름을 반환한다.
+
+    The match rule is `sbmig.restructure.restructurer.names_referenced_outside_poms` (every text file under
+    the roots counts; a NUL in the first 8 KiB = binary, skipped). Narrower than it in WHERE it looks: only
+    under `scan_roots` (`_filter_roots`: each module's `src/` plus every `<directory>` / `<filter>` /
+    `<descriptor>` a pom names, the whole module when such a path cannot be resolved); a README or a test
+    expectation file at a module root is no filtering input of a default build. Walls: no symlink, regular
+    files only, `files.skip_dirs` pruned below a root, at most `_SCAN_LIMIT` bytes in all."""
+    want = sorted({n for n in names if n})
+    if not want:
+        return set()
+    alt = b"|".join(re.escape(n.encode("utf-8")) for n in want)
+    pat = re.compile(rb"\$\{(" + alt + rb")\}|@(" + alt + rb")@")
+    keep = max(len(n.encode("utf-8")) for n in want) + 3
+    found: set[str] = set()
+    budget = [_SCAN_LIMIT]
+
+    def scan(path: str) -> bool:
+        """파일 하나를 읽어 참조를 모은다. 읽기 상한을 넘으면 False를 반환한다."""
+        with open(path, "rb") as fh:
+            tail, first = b"", True
+            while True:
+                chunk = fh.read(_SCAN_CHUNK)
+                if not chunk:
+                    return True
+                budget[0] -= len(chunk)
+                if budget[0] < 0:
+                    return False
+                if first and b"\x00" in chunk[:8192]:
+                    return True                        # 바이너리 파일은 치환 대상이 아니다
+                first = False
+                buf = tail + chunk
+                for m in pat.finditer(buf):
+                    found.add((m.group(1) or m.group(2)).decode("utf-8"))
+                tail = buf[-keep:]
+
+    stack: list[Path] = []
+    for rel in sorted(set(scan_roots), reverse=True):
+        f, _why = safe_file(root, rel)
+        if f is not None:
+            try:
+                if rel not in poms and not scan(str(f)):
+                    return set(want)
+            except OSError:
+                pass
+            continue
+        d = safe_dir(root, rel)
+        if d is not None:
+            stack.append(d)
+    seen: set[str] = set()
+    while stack:
+        d = stack.pop()
+        if str(d) in seen:
+            continue
+        seen.add(str(d))
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return set(want)
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if e.name not in skip_dirs:
+                        stack.append(Path(e.path))
+                    continue
+                if not e.is_file(follow_symlinks=False):
+                    continue
+                if Path(e.path).relative_to(root).as_posix() in poms:
+                    continue
+                if not scan(e.path):
+                    return set(want)
+            except OSError:
+                continue
+            if len(found) == len(want):
+                return found
+    return found
+
+
+_PATH_ELEMENTS = frozenset({"directory", "filter", "descriptor"})
+_BASEDIR_PREFIXES = ("${project.basedir}/", "${basedir}/")
+
+
+def _filter_roots(tree: Tree) -> list[str]:
+    """Maven이 필터링할 수 있는 파일이 있는 경로 목록을 반환한다. 모듈마다 ``src``와 pom이 적은 경로다.
+    풀 수 없는 경로가 있으면 그 모듈 폴더 전체를 넣는다."""
+    out: set[str] = set()
+    for rel, tp in tree.poms.items():
+        out.add(_join(tp.dir, "src"))
+        for el in tp.root.iter():
+            if _local_name(el) not in _PATH_ELEMENTS:
+                continue
+            raw = (el.text or "").strip().replace("\\", "/")
+            if not raw:
+                continue
+            for pre in _BASEDIR_PREFIXES:
+                raw = raw.removeprefix(pre)
+            value = tree.resolve(rel, raw)
+            parts = value.split("/") if value else []
+            if not value or value.startswith("/") or ".." in parts or ":" in value:
+                out.add(tp.dir)                        # 어디를 가리키는지 모르면 모듈 전체를 본다
+            else:
+                out.add(_join(tp.dir, value.strip("/")))
+    return sorted(out)
+
+
+def _join(d: str, rel: str) -> str:
+    return rel if d == "." else (d if rel in ("", ".") else f"{d}/{rel}")
+
+
+def _local_name(el: Any) -> str:
+    tag = getattr(el, "tag", None)
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _orphan_properties(c: _Ctx) -> None:
+    """지운 버전만 참조하던 버전 속성을 지운다. 다른 곳이 참조하던 속성은 남긴다.
+    - 편집 전에 그 속성의 참조가 모두 이번에 지운 버전이었어야 한다
+    - 편집 뒤 어느 pom도 참조하지 않아야 하고 값이 버전처럼 생겨야 한다
+    - pom이 아닌 파일이 참조하면 남긴다
+
+    At least as careful as `Restructurer._drop_orphan_version_properties`: same value shape
+    (`VERSION_LIKE_RE`), same outside-pom scan; narrower candidates (only names whose every pre-edit reference
+    was a version this plan removed). Properties this plan wrote are never candidates, nor any property of a
+    chain whose parent outside the tree is kept (that parent may read it)."""
+    before = _refs(c.original_texts.values())
+    after = _refs(ed.to_string() for ed in c.eds.values())
+    props = {rel: ed.properties() for rel, ed in c.eds.items()}
+    cands: list[tuple[str, str, str]] = []
+    for name, removed in sorted(c.removed_refs.items()):
+        if before.get(name, 0) != removed or after.get(name):
+            continue
+        for rel in sorted(c.eds):
+            value = props[rel].get(name)
+            if value is None or (rel, name) in c.own_props or not VERSION_LIKE_RE.match(value.strip()):
+                continue
+            if c.top(rel) in c.kept_parent:
+                continue                              # 프로젝트 밖의 부모가 이 속성을 읽을 수 있다
+            cands.append((rel, name, value.strip()))
+    if not cands:
+        return
+    used = referenced_outside_poms(c.tree.root, [n for _r, n, _v in cands], set(c.tree.poms),
+                                   set(c.rules.strs("files.skip_dirs")), _filter_roots(c.tree))
+    for rel, name, value in cands:
+        if name in used:
+            continue
+        ed = c.eds[rel]
+        els = _property_elements(ed).get(name, [])
+        if els:
+            _drop_property(ed, els)
+            c.props_removed.append(f"{rel}: {name}={value}")
+
+
+def _declared(c: _Ctx, rel: str, g: str, a: str) -> bool:
+    """모듈 pom이나 프로젝트 안의 부모 pom이 이 g:a를 직접 의존성으로 선언했으면 True를 반환한다."""
+    return any(q in c.eds and c.eds[q].has_dependency(g, a) for q in c.tree.chain(rel))
+
+
+def _add_library(c: _Ctx, m: Module, d: dict[str, str]) -> None:
+    """의존성 하나를 버전 없이 넣는다. Boot BOM이 관리하지 않으면 넣지 않고 ``RUNTIME_DEPENDENCY`` 항목을 남긴다."""
+    ed = c.eds.get(m.pom)
+    if ed is None or _declared(c, m.pom, d["group_id"], d["artifact_id"]):
+        return
+    if not c.managed(d["group_id"], d["artifact_id"]):
+        c.item("RUNTIME_DEPENDENCY", m.pom, f"{d['group_id']}:{d['artifact_id']}")
+        return
+    ed.add_dependency(_gav(d))
+
+
+def _pool_dependency(c: _Ctx, modules: list[Module]) -> None:
+    """XML의 풀 클래스를 dbcp2로 바꾼 모듈에 ``boot.pool_dependency``를 넣는다. 예전 풀 라이브러리는 그대로 둔다.
+    Boot BOM이 관리하면 버전 없이 넣고, 아니면 넣지 않고 ``RUNTIME_DEPENDENCY`` 항목을 남긴다."""
+    d = _coord(c.rules, "boot.pool_dependency")
+    for m in modules:
+        if m.dir in (c.facts.pool_renamed or set()):
+            _add_library(c, m, d)
+
+
+def _jdbc_library(c: _Ctx, modules: list[Module]) -> None:
+    """datasource가 XML에 남은 모듈에 ``boot.jdbc_library``(spring-jdbc)를 넣는다.
+    datasource를 옮겨 JDBC starter를 받는 모듈과 이미 선언한 모듈에는 넣지 않는다.
+
+    Plain spring-jdbc, never the Boot JDBC starter: the starter would switch on Boot's own datasource
+    auto-configuration next to the project's kept bean. "Already declared" also covers an in-tree parent's direct
+    dependency and the JDBC starter itself."""
+    d = _coord(c.rules, "boot.jdbc_library")
+    starter = _coord(c.rules, "boot.jdbc_starter")
+    for m in modules:
+        if m.dir not in (c.facts.datasource_kept or set()) or m.dir in (c.facts.datasource_moved or set()):
+            continue
+        if _declared(c, m.pom, starter["group_id"], starter["artifact_id"]):
+            continue
+        _add_library(c, m, d)
+
+
+def _filters_resources(root: Any) -> bool:
+    for el in root.iter():
+        if _local_name(el) == "filtering" and (el.text or "").strip().lower() == "true":
+            return True
+    return False
+
+
+def _filter_delimiters(c: _Ctx) -> None:
+    """새로 starter parent를 받은 체인에서 리소스를 필터링하는 pom에 Maven 기본 구분자를 다시 켠다.
+    starter parent는 구분자를 ``@...@``로만 바꾼다. 그대로 두면 ``${...}``가 치환되지 않는다.
+
+    `<useDefaultDelimiters>true</useDefaultDelimiters>` on maven-resources-plugin (build plugins of the pom
+    that declares `<filtering>true</filtering>`, no version: the Boot BOM's plugin management has it); both
+    `${…}` and `@…@` are then replaced, as before the upgrade. An explicit `useDefaultDelimiters` the project
+    wrote is left as it is."""
+    for rel in sorted(c.eds):
+        if c.top(rel) not in c.new_starter:
+            continue
+        ed = c.eds[rel]
+        if not _filters_resources(ed.root):
+            continue
+        plugins = ed.find_plugins(*RESOURCES_PLUGIN, where="build")
+        if not plugins:
+            ed.add_plugin(PluginInfo(group_id=RESOURCES_PLUGIN[0], artifact_id=RESOURCES_PLUGIN[1],
+                                     configuration={"useDefaultDelimiters": "true"}))
+            continue
+        for pl in plugins:
+            conf = ed.child(pl, "configuration")
+            if conf is not None and ed.child(conf, "useDefaultDelimiters") is not None:
+                continue
+            _ensure_conf(ed, pl, {"useDefaultDelimiters": "true"})
+
+
+# ---------------------------------------------------------------------------
+# 진입점
+# ---------------------------------------------------------------------------
+def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomPlan:
+    """업그레이드에서 바뀌는 pom의 새 바이트를 만든다. 바뀐 pom만 ``files``에 담는다. 파일에는 쓰지 않는다.
+    - 올릴 것이 없는 프로젝트면 빈 계획을 반환한다
+    - core 아티팩트에 대상 버전 릴리스가 없으면 아무 pom도 바꾸지 않고 ``REMOVED_MODULE`` 항목만 남긴다
+    - 대상 버전에 릴리스가 없는 계열 아티팩트는 버전을 그대로 두고 ``REMOVED_MODULE`` 항목을 남긴다
+    - 웹 모듈도 Boot 방식 모듈도 아닌 모듈마다 ``NOT_WEB`` 항목을 남긴다
+    - 프로젝트 밖의 부모를 그대로 둔 최상위 pom마다 ``PARENT_KEPT`` 항목을 남긴다"""
+    plan = PomPlan(counts={"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0})
+    if not summary.framework or not summary.upgradable or not summary.group_id:
+        return plan
+    if not core_published(summary, facts):
+        plan.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
+        return plan
+    tree = read_tree(Path(root), rules)
+    fw = Framework(group_id=summary.group_id, core=summary.core, prefix=family_prefix(summary.core),
+                   prefixes=family_prefixes(rules))
+    c = _Ctx(tree, rules, facts, fw)
+    c.items.extend(tree.problems)
+    originals: dict[str, bytes] = {}
+    for rel in sorted(tree.poms):
+        try:
+            ed = PomEditor(Path(root) / rel)
+        except PomEditError:
+            c.item("UNREADABLE", rel, "not-parsed")
+            continue
+        c.eds[rel] = ed
+        originals[rel] = pom_bytes(ed)
+        c.original_texts[rel] = ed.to_string()
+    _family(c)
+    _boot_management(c)
+    by_pom = {m.pom: m for m in summary.modules}
+    for rel in tree.modules:
+        m = by_pom.get(rel)
+        if m is None:
+            continue
+        if m.web_xml:
+            _web_module(c, m)
+        elif m.packaging != "pom" and not m.boot_style:
+            c.item("NOT_WEB", rel, m.dir)
+    in_tree = [by_pom[r] for r in tree.modules if r in by_pom]
+    _pool_dependency(c, in_tree)
+    _jdbc_library(c, in_tree)
+    _filter_delimiters(c)
+    _boot_plugin_versions(c)
+    _managed_versions(c)
+    _orphan_properties(c)
+    for rel in sorted(c.eds):
+        data = pom_bytes(c.eds[rel])
+        if data != originals[rel]:
+            plan.files[rel] = data
+    c.counts["poms"] = len(plan.files)
+    plan.items = c.items
+    plan.counts = c.counts
+    return plan
+
+
+__all__ = ["COMPILER", "JSTL_SUPERSEDED", "RESOURCES_PLUGIN", "UNREADABLE_REASONS", "WAR_PLUGIN", "core_published",
+           "plan_poms", "pom_bytes", "referenced_outside_poms"]

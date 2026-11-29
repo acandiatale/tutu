@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
+import re
 from typing import Any, Optional
 
 from sbmig.core.config import Config, RecipeSetConfig
@@ -656,7 +657,7 @@ def build_plan(profile: ProjectProfile, cfg: Config, kb: Any = None,
     reduced = profile.reduced_scope
     if reduced:
         # 사내 프레임워크 프로젝트는 JDK 21과 jakarta만 올린다. 범위 노트를 맨 앞에 둔다
-        notes.insert(0, _scope_note(profile))
+        notes.insert(0, _scope_note(profile, cfg))
         _settings_notes(cfg, notes, optional=False)
         steps += _reduced_steps(profile, cfg, notes)
     else:
@@ -681,10 +682,49 @@ def build_plan(profile: ProjectProfile, cfg: Config, kb: Any = None,
 JSP_JAKARTA = "transform.jsp_jakarta"
 
 
-def _scope_note(profile: ProjectProfile) -> str:
-    """축소 계획의 첫 노트를 만든다. 무엇을 실행하고 무엇을 하지 않는지 담는다."""
+UPGRADE_WAY = "upgrade"                     # 접수에서 프레임워크를 업그레이드한 실행의 FrameworkUse.way
+
+
+def upgraded_profile(profile: Optional[ProjectProfile]) -> bool:
+    """접수에서 프레임워크를 Spring Boot 라인으로 올린 실행의 프로필이면 True를 반환한다."""
+    fw = getattr(profile, "framework", None) if profile is not None else None
+    return getattr(fw, "way", "") == UPGRADE_WAY
+
+
+FRAMEWORK_UPGRADE = "transform.framework_upgrade"
+FRAMEWORK_UPGRADE_MODE = "framework_upgrade"
+_UPGRADE_REASON_HEAD = "framework upgrade planned: "
+_UPGRADE_REASON_RE = re.compile(r"^framework upgrade planned: (\S*) on Spring Boot (\S*)")
+
+
+def upgrade_reason(to_version: str, boot_version: str) -> str:
+    """업그레이드할 실행의 ``FrameworkUse.reason`` 문장을 만든다. 계획 노트가 이 문장에서 버전을 읽는다."""
+    return (f"{_UPGRADE_REASON_HEAD}{to_version or '?'} on Spring Boot {boot_version or '?'} → scope jdk-jakarta "
+            f"(the step {FRAMEWORK_UPGRADE} after the recipes)")
+
+
+def _upgraded_versions(profile: ProjectProfile, cfg: Optional[Config]) -> tuple[str, str]:
+    """업그레이드할 프레임워크 버전과 Spring Boot 버전을 ``FrameworkUse.reason``에서 읽는다. 모르면 ``?``다."""
+    m = _UPGRADE_REASON_RE.match(str(getattr(profile.framework, "reason", "") or ""))
+    boot = str(getattr(getattr(cfg, "target", None), "spring_boot_version", "") or "") or "?"
+    if not m:
+        return "?", boot
+    return (m.group(1) or "?"), (m.group(2) if m.group(2) and m.group(2) != "?" else boot)
+
+
+def _scope_note(profile: ProjectProfile, cfg: Optional[Config] = None) -> str:
+    """축소 계획의 첫 노트를 만든다. 무엇을 실행하고 무엇을 하지 않는지 담는다.
+    접수에서 프레임워크를 업그레이드한 실행이면 올린 버전을 쓴다."""
     from sbmig.analyze.framework import summary_text
     fw = summary_text(profile.framework) if profile.framework is not None else "-"
+    if upgraded_profile(profile):
+        to, boot = _upgraded_versions(profile, cfg)
+        sets = "upgrade.recipe_sets" if cfg is not None and list(getattr(cfg.upgrade, "recipe_sets", None) or []) \
+            else "the recipe sets of a full run"
+        loop = "with" if bool(getattr(profile.framework, "fix_loop", False)) else "without"
+        return (f"scope: jdk-jakarta — framework project ({fw}): framework upgrade planned to {to} on Spring Boot "
+                f"{boot}, applied by the step {FRAMEWORK_UPGRADE} after the recipes; {sets}, then the verify build "
+                f"{loop} the fix loop (upgrade.fix_loop); no restructure, no structure review, no company parents")
     return (f"scope: jdk-jakarta — framework project ({fw}): Java 21 + jakarta recipes, then the verify build with "
             "the fix loop; no restructure, no structure review, the parent poms and the framework version are kept")
 
@@ -697,8 +737,10 @@ _REDUCED_SET_BUCKET: dict[str, str] = {
 }
 
 
-def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = "") -> dict[str, list[str]]:
+def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = "",
+                     sets: Optional[list[str]] = None) -> dict[str, list[str]]:
     """축소 계획의 레시피 묶음을 ``framework.recipe_sets``에 있는 세트로 정한다. 기본은 jdk21과 jakarta다.
+    ``sets``를 주면 그 목록을 쓴다(업그레이드한 실행의 ``upgrade.recipe_sets``).
     - jakarta 세트는 EE javax import가 없는 pure_java / unknown에는 넣지 않는다
     - servlet_jakarta_10 세트는 jakarta 세트가 들어갈 때만 jakarta 뒤에 넣는다
     - 나머지 세트는 목록에 있으면 조건 없이 넣는다. extra는 쓰지 않는다
@@ -707,7 +749,9 @@ def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = 
     out: dict[str, list[str]] = {k: [] for k, _ in _BUCKETS}
     where = f" [{label}]" if label else ""
     fw = getattr(cfg, "framework", None)
-    sets = list(getattr(fw, "recipe_sets", None) or []) if fw is not None else ["jdk21", "jakarta"]
+    if sets is None:
+        sets = list(getattr(fw, "recipe_sets", None) or []) if fw is not None else ["jdk21", "jakarta"]
+    sets = list(sets)
     case = facts.case
     planned: list[str] = []
     left: list[str] = []
@@ -749,9 +793,24 @@ def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = 
     return out
 
 
+def _upgrade_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = "") -> dict[str, list[str]]:
+    """업그레이드한 실행의 레시피 묶음을 정한다. ``upgrade.recipe_sets``가 있으면 그 세트를 쓴다.
+    없으면 그 케이스의 전체 이관과 같은 묶음을 쓴다(``_case_buckets``)."""
+    where = f" [{label}]" if label else ""
+    sets = list(getattr(getattr(cfg, "upgrade", None), "recipe_sets", None) or [])
+    if sets:
+        notes.append(f"transform{where}: framework upgrade planned → upgrade.recipe_sets ({', '.join(sets)})")
+        return _reduced_buckets(facts, cfg, notes, label, sets=sets)
+    case = facts.case if facts.case != CaseType.MSA else CaseType.SPRING_BOOT
+    notes.append(f"transform{where}: framework upgrade planned → the recipe sets of a full {case.value} run")
+    return _case_buckets(_Facts(case, facts.libs, facts.javax), cfg, notes, label)
+
+
 def _reduced_transform_step(buckets: dict[str, list[str]], cfg: Config, notes: list[str], *,
-                            svc: Optional[str] = None, target: Optional[str] = None) -> Optional[PlanStep]:
-    """축소 계획의 ``transform.rewrite[@svc]`` 단계를 만든다. 적용할 레시피가 없으면 None을 반환한다."""
+                            svc: Optional[str] = None, target: Optional[str] = None,
+                            upgraded: bool = False) -> Optional[PlanStep]:
+    """축소 계획의 ``transform.rewrite[@svc]`` 단계를 만든다. 적용할 레시피가 없으면 None을 반환한다.
+    ``upgraded``면 단계 이유에 프레임워크를 올렸다고 쓴다."""
     where = f" [{svc}]" if svc else ""
     ids = _flatten(buckets)
     if not ids:
@@ -760,12 +819,16 @@ def _reduced_transform_step(buckets: dict[str, list[str]], cfg: Config, notes: l
     parts = [lbl for key, lbl in _BUCKETS if buckets.get(key)]
     notes.append(f"transform{where}: one OpenRewrite run ({_shorts(ids)}) on the as-is classpath, no restructure "
                  "(jdk-jakarta scope)")
+    reason = ("framework project (scope jdk-jakarta): Java 21 / jakarta recipes only, on the as-is classpath; the "
+              "parents, the module layout and the framework version stay as they are")
+    if upgraded:
+        reason = ("framework project with the framework upgrade planned: one OpenRewrite run on the tree as uploaded, "
+                  f"before the step {FRAMEWORK_UPGRADE}; no restructure, the module layout stays, no company parents")
     return PlanStep(
         id=TRANSFORM + _sfx(svc), kind=StepKind.OPENREWRITE, phase=Phase.TRANSFORM,
         title="OpenRewrite in one run: " + " + ".join(parts) + (f" ({svc})" if svc else ""),
         recipes=[recipe_ref(i, cfg) for i in ids], target=target, params={"service": svc} if svc else {},
-        reason="framework project (scope jdk-jakarta): Java 21 / jakarta recipes only, on the as-is classpath; the "
-               "parents, the module layout and the framework version stay as they are")
+        reason=reason)
 
 
 def _reduced_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> list[PlanStep]:
@@ -781,6 +844,9 @@ def _reduced_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> li
     steps: list[PlanStep] = []
     javax = profile.source.javax_imports
     no_sources = profile.source.java_files == 0
+    upgraded = upgraded_profile(profile)
+    # 업그레이드한 실행은 전체 이관의 레시피 묶음(또는 upgrade.recipe_sets)을 쓴다
+    buckets_of = _upgrade_buckets if upgraded else _reduced_buckets
     if cfg.plan.compile_after_rewrite:
         notes.append("compile: plan.compile_after_rewrite=true does not apply in the jdk-jakarta scope (no "
                      f"{COMPILE}); the verify build is the first build")
@@ -796,16 +862,16 @@ def _reduced_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> li
         if no_sources:
             notes.append("msa: no java sources → no transform step (verify only)")
         elif _aggregator_covers(profile, targets):
-            union = _union([_reduced_buckets(_Facts(t.case_type, _service_libs(profile, t), javax), cfg, notes, t.name)
+            union = _union([buckets_of(_Facts(t.case_type, _service_libs(profile, t), javax), cfg, notes, t.name)
                             for t in targets])
             notes.append(f"msa: {profile.root_pom.path if profile.root_pom else 'pom.xml'} aggregates every "
                          f"service/library → one {TRANSFORM} at the repo root")
-            st = _reduced_transform_step(union, cfg, notes)
+            st = _reduced_transform_step(union, cfg, notes, upgraded=upgraded)
             steps += [st] if st else []
         else:
             for t in targets:
-                b = _reduced_buckets(_Facts(t.case_type, _service_libs(profile, t), javax), cfg, notes, t.name)
-                st = _reduced_transform_step(b, cfg, notes, svc=t.name, target=_service_dir(t))
+                b = buckets_of(_Facts(t.case_type, _service_libs(profile, t), javax), cfg, notes, t.name)
+                st = _reduced_transform_step(b, cfg, notes, svc=t.name, target=_service_dir(t), upgraded=upgraded)
                 steps += [st] if st else []
     else:
         if case == CaseType.MSA:
@@ -813,10 +879,13 @@ def _reduced_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> li
         if no_sources:
             notes.append("no java sources → no transform step (verify only)")
         else:
-            b = _reduced_buckets(_Facts(case, {lib.name for lib in profile.libraries}, javax), cfg, notes)
-            st = _reduced_transform_step(b, cfg, notes)
+            b = buckets_of(_Facts(case, {lib.name for lib in profile.libraries}, javax), cfg, notes)
+            st = _reduced_transform_step(b, cfg, notes, upgraded=upgraded)
             steps += [st] if st else []
     jakarta_ids = set(cfg.openrewrite.recipes.jakarta)
+    if upgraded:
+        # Boot 4 세트도 javax를 jakarta로 바꾼다. JSP는 OpenRewrite가 읽지 않으니 따로 바꾼다
+        jakarta_ids |= set(cfg.openrewrite.recipes.spring_boot_4)
     jakarta_planned = bool(jakarta_ids) and any(r.id in jakarta_ids for st in steps for r in st.recipes)
     src = profile.source
     if jakarta_planned and (src.jsp_paths or src.jsp_count):
@@ -830,6 +899,15 @@ def _reduced_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> li
         else:
             notes.append("transform: JSPs keep their javax names (layout.jsp_jakarta_rename=false) → follow-up for "
                          "the owners")
+    if upgraded:
+        # 레시피가 javax를 jakarta로 옮긴 뒤에 프레임워크를 올린다. 트리 전체에 한 번이다
+        steps.append(PlanStep(
+            id=FRAMEWORK_UPGRADE, kind=StepKind.RESTRUCTURE, phase=Phase.TRANSFORM,
+            title="framework upgrade to its Spring Boot line (whole tree)", params={"mode": FRAMEWORK_UPGRADE_MODE},
+            reason="planned after the recipes, which run on the tree as uploaded: this step raises the framework and "
+                   "turns web.xml and the dispatcher XML into Spring Boot configuration (docs/FW-UPGRADE.md section 11)"))
+        notes.append(f"transform: {FRAMEWORK_UPGRADE} planned after the recipes — it raises the framework to its "
+                     "Spring Boot line; web.xml and the dispatcher XML become Spring Boot configuration")
     rp = profile.root_pom
     if msa and not (rp is not None and rp.is_aggregator):
         for t in targets:

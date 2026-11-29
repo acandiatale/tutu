@@ -1,0 +1,693 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "pom",
+  "libraries": [
+    "javax-servlet",
+    "jsp",
+    "spring-webmvc",
+    "dbcp1"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-upgraded",
+      "framework-project"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-converted",
+      "restructure-failed",
+      "hollow-reactor",
+      "rewrite-failed",
+      "rewrite-parse-problems",
+      "javax-api-on-classpath"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "upgrade"
+      },
+      {
+        "event": "framework_upgrade_planned",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0"
+      },
+      {
+        "event": "framework_project",
+        "scope": "jdk-jakarta",
+        "way": "upgrade",
+        "name": "Example",
+        "fix_loop": true
+      },
+      {
+        "event": "plan",
+        "scope": "jdk-jakarta",
+        "steps": [
+          "transform.rewrite",
+          "transform.jsp_jakarta",
+          "transform.framework_upgrade",
+          "verify.build"
+        ]
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true,
+        "recipes": [
+          "org.openrewrite.java.migrate.UpgradeToJava21",
+          "org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta",
+          "org.openrewrite.java.spring.framework.UpgradeSpringFramework_7_0"
+        ]
+      },
+      {
+        "event": "framework_upgraded",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0",
+        "errors": 0,
+        "moved": 1,
+        "removed": 3,
+        "kept_xml": [
+          "classpath:applicationContext.xml",
+          "classpath*:context/stock-*.xml",
+          "classpath:context/profile/stock-${stock.profile}.xml",
+          "classpath:report-servlet.xml"
+        ],
+        "modules.0.path": ".",
+        "modules.0.web": "false",
+        "modules.0.packaging": "pom",
+        "modules.1.path": "stock-core",
+        "modules.1.web": "false",
+        "modules.1.packaging": "jar",
+        "modules.2.path": "stock-web",
+        "modules.2.web": "true",
+        "modules.2.packaging": "war",
+        "counts.context_files": 4,
+        "counts.dispatcher_files": 3,
+        "counts.dispatcher_carried": 1,
+        "counts.mapping_orders": 1,
+        "counts.registrations": 3,
+        "counts.namespaces": 2,
+        "counts.files_removed": 3,
+        "counts.newer_pins_kept": 0
+      },
+      {
+        "event": "framework_upgrade_facts",
+        "after_capture": true
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_upgrade_skipped"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "framework_upgrade_unavailable"
+      },
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "verify_loop_skipped"
+      },
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "rewrite",
+        "ok": false
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_upgrade_planned"
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true
+      },
+      {
+        "event": "framework_upgraded"
+      },
+      {
+        "event": "framework_upgrade_facts"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      }
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-reactor",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "pom_parent": {
+          "path": "pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "pom.xml",
+          "packaging": "pom"
+        }
+      },
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "stock-core",
+            "stock-web"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<example-fw.version>2.0.0</example-fw.version>",
+          "not_contains": "<spring.version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<version>${example-fw.version}</version>"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "stock-core/pom.xml",
+          "group_id": "com.example.stock",
+          "artifact_id": "stock-parent",
+          "version": "1.0.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "stock-core/pom.xml",
+          "packaging": "jar"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-core/pom.xml",
+          "not_contains": "spring-boot"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "stock-web/pom.xml",
+          "group_id": "com.example.stock",
+          "artifact_id": "stock-parent",
+          "version": "1.0.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "stock-web/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "pom_dependency_present": {
+          "path": "stock-web/pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-webmvc",
+            "org.springframework.boot:spring-boot-starter-tomcat",
+            "org.apache.tomcat.embed:tomcat-embed-jasper",
+            "org.apache.commons:commons-dbcp2",
+            "org.jboss:jboss-vfs",
+            "jakarta.servlet:jakarta.servlet-api",
+            "com.example.stock:stock-core",
+            "com.example.fw:example-fw-core"
+          ]
+        }
+      },
+      {
+        "pom_dependency_unversioned": {
+          "path": "stock-web/pom.xml",
+          "artifacts": [
+            "org.apache.commons:commons-dbcp2",
+            "com.h2database:h2",
+            "jakarta.servlet:jakarta.servlet-api",
+            "com.example.fw:example-fw-core"
+          ]
+        }
+      },
+      {
+        "pom_dependency_absent": {
+          "path": "stock-web/pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-jdbc",
+            "javax.servlet:javax.servlet-api",
+            "javax.servlet:jstl"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/pom.xml",
+          "contains": "<failOnMissingWebXml>false</failOnMissingWebXml>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/pom.xml",
+          "contains": "<artifactId>spring-boot-maven-plugin</artifactId>"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "stock-web/src/main/webapp/WEB-INF/web.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "stock-web/src/main/webapp/WEB-INF/action-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "stock-web/src/main/webapp/WEB-INF/json-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "stock-web/src/main/webapp/WEB-INF/report-servlet.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "stock-web/src/main/webapp/WEB-INF/jsp/stock/list.jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "<property name=\"order\" value=\"10\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "<bean id=\"stockReportController\" class=\"com.example.stock.web.StockReportController\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<bean class=\"org.springframework.context.support.PropertySourcesPlaceholderConfigurer\">",
+          "not_contains": "PropertyPlaceholderConfigurer"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<property name=\"ignoreUnresolvablePlaceholders\" value=\"true\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"queryManager\" class=\"com.example.fw.query.ExampleQueryManagerImpl\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<import resource=\"classpath:stock-dao.xml\"/>",
+          "not_contains": "id=\"serviceManager\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<property name=\"prefix\" value=\"${stock.code.prefix}\"/>",
+          "not_contains": "id=\"cacheManager\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/stock-dao.xml",
+          "contains": "<bean id=\"stockDataSource\" class=\"org.apache.commons.dbcp2.BasicDataSource\" destroy-method=\"close\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/stock-dao.xml",
+          "contains": "<property name=\"maxTotal\" value=\"8\"/>",
+          "not_contains": "maxActive"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/stock-dao.xml",
+          "contains": "<property name=\"maxWaitMillis\" value=\"3000\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/stock-dao.xml",
+          "contains": "<ref bean=\"stockDataSource\"/>",
+          "not_contains": "<ref local"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/stock-dao.xml",
+          "contains": "<property name=\"password\" value=\"Stk-Lit-9Q2w7x\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/application.properties",
+          "contains": "example.web.mvc.url-pattern=*.mvc",
+          "not_contains": "spring.datasource"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/application.properties",
+          "contains": "example.web.json.url-pattern=*.json",
+          "not_contains": "Stk-Lit-9Q2w7x"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/application.properties",
+          "contains": "spring.mvc.view.prefix=/WEB-INF/jsp/",
+          "not_contains": "spring.autoconfigure.exclude"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/service/stock-service.xml",
+          "contains": "<service xmlns=\"http://www.example.invalid/examplefw/service\" name=\"stock\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/query/stock.example_sql",
+          "contains": "<queryMap xmlns=\"http://www.example.invalid/examplefw/query\" name=\"stock\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "contains": "\"classpath:report-servlet.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "contains": "extends SpringBootServletInitializer",
+          "not_contains": "Stk-Lit-9Q2w7x"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.stock.web.AuditFilter()"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.stock.web.StockStartupListener()"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/web/StockReportController.java",
+          "contains": "import jakarta.servlet.http.HttpServletRequest;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/web/AuditFilter.java",
+          "contains": "import jakarta.servlet.Filter;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-core/src/main/java/com/example/stock/core/StockRule.java",
+          "contains": "import com.example.fw.core.FwStrings;"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "stock-core/target/stock-core-1.0.0.jar"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "stock-web/target/stock-web.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "stock-web/target/stock-web.war",
+          "present": [
+            "WEB-INF/classes/com/example/stock/boot/StockWebApplication\\.class",
+            "WEB-INF/classes/com/example/stock/boot/WebXmlRegistrations\\.class",
+            "WEB-INF/classes/report-servlet\\.xml",
+            "WEB-INF/classes/stock-dao\\.xml",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/stock\\.properties",
+            "WEB-INF/jsp/stock/list\\.jsp",
+            "WEB-INF/lib/stock-core-1\\.0\\.0\\.jar",
+            "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar",
+            "WEB-INF/lib/commons-dbcp2-.*\\.jar",
+            "WEB-INF/lib-provided/tomcat-embed-jasper-.*\\.jar",
+            "org/springframework/boot/loader/launch/WarLauncher\\.class",
+            "WEB-INF/classes/context/stock-web-context\\.xml",
+            "WEB-INF/classes/stock-common\\.xml",
+            "WEB-INF/classes/com/example/stock/web/StockAuditInterceptor\\.class",
+            "WEB-INF/classes/context/profile/stock-local\\.xml",
+            "WEB-INF/classes/com/example/stock/web/MvcTraceFilter\\.class"
+          ],
+          "absent": [
+            "WEB-INF/web\\.xml",
+            "WEB-INF/[^/]*-servlet\\.xml",
+            "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
+            "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
+            "WEB-INF/lib/HikariCP-.*\\.jar",
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Framework upgraded"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Framework version: `1.0.0` → `2.0.0`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `classpath:report-servlet.xml`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`DATASOURCE_KEPT`",
+          "not_contains": "Stk-Lit-9Q2w7x"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`DISPATCHER_CARRIED`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`NOT_WEB`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`PLACEHOLDER_KEPT`",
+          "not_contains": "접수 단계에서 프레임워크를"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "contains": "\"classpath*:context/stock-*.xml\""
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "stock-core/src/main/resources/context/stock-core-context.xml",
+          "source": "stock-core/src/main/resources/context/stock-core-context.xml"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "stock-web/src/main/resources/context/stock-web-context.xml",
+          "source": "stock-web/src/main/resources/context/stock-web-context.xml"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "stock-web/src/main/resources/stock-common.xml",
+          "source": "stock-web/src/main/resources/stock-common.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/applicationContext.xml",
+          "contains": "<import resource=\"classpath:stock-common.xml\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "<mvc:interceptors>",
+          "not_contains": "annotation-driven"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "<property name=\"catalog\" ref=\"stockCatalog\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/application.properties",
+          "contains": "spring.main.allow-bean-definition-overriding=true"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "stock-core/target/stock-core-1.0.0.jar",
+          "present": [
+            "context/stock-core-context\\.xml",
+            "com/example/stock/core/StockCatalog\\.class"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `classpath*:context/stock-*.xml`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "        <mvc:interceptor>\n            <mvc:mapping path=\"/**/*.do\"/>\n            <bean class=\"com.example.stock.web.StockAuditInterceptor\"/>\n        </mvc:interceptor>",
+          "not_contains": "\n\n\n"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`StockAuditInterceptor`",
+          "not_contains": "file not readable"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "contains": "\"classpath:context/profile/stock-${stock.profile}.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/java/com/example/stock/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.stock.web.MvcTraceFilter());\n        bean.setName(\"mvcTraceFilter\");\n        bean.addUrlPatterns(\"*.mvc\");"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "stock-web/src/main/resources/context/profile/stock-local.xml",
+          "source": "stock-web/src/main/resources/context/profile/stock-local.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "stock-web/src/main/resources/report-servlet.xml",
+          "contains": "<property name=\"profile\" ref=\"stockProfile\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `classpath:context/profile/stock-${stock.profile}.xml`"
+        }
+      }
+    ]
+  }
+}

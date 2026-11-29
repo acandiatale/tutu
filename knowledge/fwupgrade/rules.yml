@@ -1,0 +1,269 @@
+# 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 낱말과 표.
+# {Fw}는 프레임워크 이름(framework.name, 없으면 아티팩트 이름에서 만든 이름)이고 {fw}는 그 소문자다.
+# 회사 고유 값은 여기에 쓰지 않는다. "회사 값"이라고 쓴 항목은 회사 설정(upgrade 절)에서 채운다.
+# 규칙 설명은 docs/FW-UPGRADE.md에 있다. 클래스는 패키지 없이 단순 이름으로 적는다.
+
+files:
+  webapp_roots: [src/main/webapp, WebContent, webapp]
+  resource_roots: [src/main/resources]
+  context_names: [applicationContext.xml]
+  web_xml: WEB-INF/web.xml
+  service_xml_suffix: "-service.xml"
+  sql_extension: ".{fw}_sql"
+  properties_file: "{fw}.properties"
+  config_path_var: CONFIG_PATH
+  logback_names: [logback.xml, logback-test.xml, logback-spring.xml]
+  jsp_extensions: [.jsp]
+  jstl_markers: ["java.sun.com/jsp/jstl", "java.sun.com/jstl", "jakarta.tags."]
+  max_xml_kb: 4096                 # 이보다 큰 XML 파일은 읽지 않고 그대로 둔다(확인 항목 UNREADABLE)
+  # 모듈의 pom이 이 가운데 하나를 선언하면 웹 애플리케이션으로 본다. g:a 또는 g:(그 groupId의 모든 아티팩트).
+  # web.xml, war 패키징, JSP, webapp 폴더가 있어도 웹 애플리케이션이다. 애매하면 웹으로 본다
+  web_app_artifacts:
+    - "javax.servlet:javax.servlet-api"
+    - "javax.servlet:servlet-api"
+    - "jakarta.servlet:jakarta.servlet-api"
+    - "javax.servlet.jsp:"
+    - "jakarta.servlet.jsp:"
+    - "org.springframework:spring-webmvc"
+    - "org.springframework.boot:spring-boot-starter-web"
+    - "org.springframework.boot:spring-boot-starter-webmvc"
+    - "org.springframework.boot:spring-boot-starter-tomcat"
+    - "org.springframework.boot:spring-boot-starter-jetty"
+    - "org.springframework.boot:spring-boot-starter-undertow"
+    - "org.springframework.boot:spring-boot-starter-jersey"
+    - "org.apache.tomcat.embed:"
+    - "org.eclipse.jetty:"
+    - "io.undertow:"
+  skip_dirs: [target, build, out, node_modules, .git, .idea, .settings]
+  ignored_paths: []                # 실행이 채운다. 작업 폴더가 무시하는 폴더(IDE가 남긴 복사본 등)는 읽지도 고치지도 않는다
+
+xmlns:
+  base: ""                         # 회사 값(upgrade.xmlns_base)
+  # 루트 요소 이름: 네임스페이스 끝에 붙는 낱말
+  kinds: {service: service, queryMap: query}
+
+# 6.1절. Boot가 같은 이름으로 직접 등록하는 빈. props는 있어도 지우는 속성 이름이다
+core_beans:
+  serviceManager:
+    classes: ["{Fw}ServiceManagerImpl"]
+    ref_props: [cacheManager, serviceLoader]
+    value_props: {preloading: "{fw}.service.preloading"}
+  serviceLoader:
+    classes: ["{Fw}ServiceLoader", "{Fw}ServiceDBLoader"]
+    settings: {"{Fw}ServiceDBLoader": ["{fw}.service.loader", "db"]}
+  cacheManager:
+    classes: ["{Fw}EhCacheManager", "{Fw}JCSCacheManager"]
+    settings: {"{Fw}JCSCacheManager": ["{fw}.cache.type", "jcs"]}
+  queryLoader:
+    classes: ["{Fw}QueryLoader"]
+    needs_datasource: true
+  queryManager:
+    classes: ["{Fw}QueryManagerImpl"]
+    ref_props: [cacheManager, queryLoader]
+    needs_datasource: true
+  ignored_attrs: [lazy-init, id, name, class]
+  # 기본값 그대로인 속성은 없는 것으로 본다(속성 이름: 기본값들)
+  default_attrs:
+    scope: [singleton]
+    singleton: ["true"]
+    abstract: ["false"]
+    autowire: [default, "no"]
+    autowire-candidate: [default, "true"]
+    primary: ["false"]
+    dependency-check: [default, none]
+
+# 6.2절. 표준 위치 하나만 가리키는 것만 지운다
+placeholder:
+  classes: [PropertySourcesPlaceholderConfigurer, PropertyPlaceholderConfigurer, "{Fw}PropertySourcesPlaceholderConfigurer"]
+  namespace_element: property-placeholder
+  location_props: [location, locations]
+  ignored_props: [ignoreResourceNotFound, order, fileEncoding]
+  # 이 속성이 true면 표준 위치여도 남긴다. Spring Boot의 것은 풀리지 않는 ${…}에서 멈추기 때문이다
+  lenient_props: [ignoreUnresolvablePlaceholders]
+  # 남기는 예전 클래스는 이 클래스로 바꾼다. 예전 클래스가 남으면 Spring Boot가 제 것을 따로 등록해 기동이 멈춘다
+  # 키는 클래스의 단순 이름이고 값은 새 클래스의 전체 이름이다
+  legacy_classes:
+    PropertyPlaceholderConfigurer: org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+
+# 6.3절
+datasource:
+  classes: [org.apache.commons.dbcp.BasicDataSource, org.apache.commons.dbcp2.BasicDataSource]
+  bean_name: dataSource
+  keys:
+    driverClassName: spring.datasource.driver-class-name
+    url: spring.datasource.url
+    username: spring.datasource.username
+    password: spring.datasource.password
+    minIdle: spring.datasource.hikari.minimum-idle
+    maxTotal: spring.datasource.hikari.maximum-pool-size
+    maxActive: spring.datasource.hikari.maximum-pool-size
+    defaultAutoCommit: spring.datasource.hikari.auto-commit
+  min_one: [spring.datasource.hikari.maximum-pool-size]
+  secret_props: [password]
+  other_datasource_words: [DataSource, JndiObjectFactoryBean]   # 클래스 단순 이름이 이 낱말로 끝나면 datasource로 센다
+  # 생성자 인수로 datasource를 받아도 감싸는 것이 아닌 클래스(단순 이름). 이 빈들의 참조는 옮기는 데 지장이 없다
+  plain_users: [JdbcTemplate, NamedParameterJdbcTemplate, SimpleJdbcTemplate, DataSourceTransactionManager, JdbcTransactionManager]
+  namespace_elements: [jndi-lookup, embedded-database]
+
+# 5.1절. dispatcher XML에서 알아보는 모양
+dispatcher:
+  servlet_classes: [org.springframework.web.servlet.DispatcherServlet]
+  mapping_classes: [SimpleUrlHandlerMapping]
+  shapes:
+    mvc:
+      controller: "{Fw}SimpleController"
+      pattern_key: "{fw}.web.mvc.url-pattern"
+      enabled_key: "{fw}.web.mvc.enabled"
+      view_resolver: InternalResourceViewResolver
+      view_keys: {prefix: spring.mvc.view.prefix, suffix: spring.mvc.view.suffix}
+      view_ignored_props: [order]
+      # viewClass가 이 가운데 하나일 때만 알아본다. 프로젝트의 뷰 클래스면 파일을 그대로 옮긴다
+      view_standard_classes: [JstlView, InternalResourceView]
+    json:
+      controller: "{Fw}JsonController"
+      pattern_key: "{fw}.web.json.url-pattern"
+      enabled_key: "{fw}.web.json.enabled"
+      controller_ignored_props: [viewPage]
+      view_resolver: BeanNameViewResolver
+      view_classes: [MappingJacksonJsonView, MappingJackson2JsonView, JacksonJsonView]
+  restful:
+    controller: RestfulController
+    enabled_key: "{fw}.web.restful.enabled"
+  # 옮겨서 불러오는 dispatcher 파일의 핸들러 매핑 빈에 order가 없으면 넣는 값.
+  # Spring Boot는 정적 리소스 매핑(/**)을 먼저 두므로, order가 없는 매핑은 그 뒤로 밀려 주소가 404가 된다
+  carried_mapping_classes: [SimpleUrlHandlerMapping, BeanNameUrlHandlerMapping]
+  carried_mapping_order: 10
+  # 옮기는 파일에서 속성도 자식도 없이 쓰인 mvc 네임스페이스 요소는 지운다. Spring Boot가 같은 일을 한다.
+  # 그 밖의 mvc 요소는 남기고 확인 항목에 적는다
+  removable_mvc: [annotation-driven, default-servlet-handler]
+  # 옮기는 파일에서, 예전에는 그 dispatcher 하나에만 적용되다가 이제 애플리케이션 전체에 적용되는 것.
+  # 클래스 단순 이름이 이 낱말로 끝나는 빈과 이 이름의 mvc 요소를 확인 항목에 적는다.
+  # 범위를 정확히 좁힐 수 있는 인터셉터는 그 dispatcher의 주소로 감싼다
+  widening_class_suffixes: [ExceptionResolver, ViewResolver, LocaleResolver, ThemeResolver, MultipartResolver, HandlerAdapter]
+  widening_mvc_elements: [view-controller, view-resolvers, resources]
+  # 프록시를 거는 요소(네임스페이스 접두사 없는 이름). 옮긴 파일에 있으면 애플리케이션 전체의 빈에 걸리고,
+  # 남는 루트 컨텍스트 파일에 있으면 옮긴 빈에도 걸린다. 확인 항목에 적는다
+  proxying_elements: {aop: [aspectj-autoproxy, config], tx: [annotation-driven]}
+  # 어떤 뷰 이름에든 답하는 뷰 리졸버 클래스. 옮긴 파일에 있으면 프레임워크 화면도 이 리졸버로 찾게 된다.
+  # mvc 모양에서 옮긴 접두사, 접미사와 똑같고 다른 속성이 없을 때만 문제없다고 본다. 아니면 확인 항목에 적는다
+  jsp_view_resolver_classes: [InternalResourceViewResolver, UrlBasedViewResolver]
+  # 옮긴 파일에 핸들러 매핑 빈과 함께 있으면, 예전에는 응답하지 않던 주소가 열릴 수 있는 요소
+  scan_elements: [component-scan]
+
+# 5.2절. web.xml 선언 가운데 프레임워크 것. 값은 Boot 속성이다. keys는 init-param을 맞춰 볼 속성의 끝 이름이다
+web:
+  filters:
+    "{Fw}CharacterEncodingFilter": {like: org.springframework.web.filter.CharacterEncodingFilter}
+    "{Fw}LazyTransactionReleaseFilter": {set: {"{fw}.web.filter.lazy-tx.enabled": "true"}}
+  servlets:
+    "{Fw}HttpReceiverAdapter":
+      prefix: "{fw}.web.http-receiver"
+      keys: [sc-success, sc-resend, sc-failure, tc-length, debug-enabled]
+    "{Fw}CacheClearServlet":
+      prefix: "{fw}.web.cache-clear"
+      keys: [success-code, failure-code]
+  context_listener: org.springframework.web.context.ContextLoaderListener
+  context_param: contextConfigLocation
+  session_key: server.servlet.session.timeout
+  # web.xml의 context-param. 표에 있으면 그 키로, 없으면 prefix에 이름을 붙인 키로 옮긴다
+  context_params:
+    keys: {"spring.profiles.active": spring.profiles.active, "spring.profiles.default": spring.profiles.default}
+    prefix: "server.servlet.context-parameters."
+    handled_elsewhere: [contextConfigLocation, contextClass, contextInitializerClasses]
+  # session-config의 cookie-config 자식 요소: Boot 키
+  session_cookie:
+    name: server.servlet.session.cookie.name
+    http-only: server.servlet.session.cookie.http-only
+    secure: server.servlet.session.cookie.secure
+    max-age: server.servlet.session.cookie.max-age
+    domain: server.servlet.session.cookie.domain
+    path: server.servlet.session.cookie.path
+  session_tracking_key: server.servlet.session.tracking-modes
+  # DispatcherServlet의 init-param 가운데 Boot 키가 있는 것
+  dispatcher_params: {dispatchOptionsRequest: spring.mvc.dispatch-options-request, dispatchTraceRequest: spring.mvc.dispatch-trace-request}
+  dispatcher_params_handled: [contextConfigLocation, contextClass, namespace]
+  # 값이 비밀일 수 있는 init-param은 소스에 쓰지 않고 이 접두사의 설정 키에서 읽게 한다
+  init_param_key_prefix: "web.init."
+  # 이름에서 글자와 숫자만 남기고 소문자로 바꾼 뒤 이 낱말이 들어 있으면 값을 쓰지 않는다.
+  # 비밀이 아닌 이름이 걸려도 괜찮다(값을 설정 키에서 읽게 될 뿐이다). 빠져나가는 쪽이 문제다
+  secret_words: [pass, pwd, secret, token, key, credential, auth, cert, sign, salt, hmac, encrypt, private, pin]
+  secret_exact: [pw]
+  # dispatcher를 경로 접두사로 옮길 때 웹앱 루트의 정적 파일이 예전 주소에 남도록 켜는 키
+  default_servlet_key: server.servlet.register-default-servlet
+  display_name_key: server.servlet.application-display-name
+  context_path_key: server.servlet.context-path
+  # DispatcherServlet이 하나뿐이고 경로 접두사(/x/*)로 매핑되어 있을 때 그 접두사를 쓰는 키
+  servlet_path_key: spring.mvc.servlet.path
+  # Spring Boot가 등록하는 DispatcherServlet의 서블릿 이름. /에 매핑돼 있던 dispatcher에 서블릿 이름으로
+  # 걸린 필터는 이 이름으로 건다(필터의 주소 패턴 /는 루트 주소 하나에만 맞기 때문이다)
+  boot_dispatcher_name: dispatcherServlet
+  # 남는 루트 컨텍스트 파일이 컴포넌트 스캔을 하고 소스에 이 어노테이션의 클래스가 있으면,
+  # 예전에는 어떤 dispatcher도 받지 않던 주소가 열릴 수 있다고 확인 항목에 적는다
+  controller_annotations: [Controller, RestController]
+  # welcome-file-list가 없을 때 컨테이너가 찾던 파일. 웹 루트의 index.html 말고는 Spring Boot가 열어 주지 않는다
+  welcome_defaults: [index.html, index.htm, index.jsp]
+
+# 7절. 남는 Spring XML에서 고치는 것. 공개 라이브러리의 전체 클래스 이름이다
+xml_fixes:
+  classes:
+    org.apache.commons.dbcp.BasicDataSource: org.apache.commons.dbcp2.BasicDataSource
+    org.springframework.web.servlet.view.json.MappingJacksonJsonView: org.springframework.web.servlet.view.json.JacksonJsonView
+    org.springframework.web.servlet.view.json.MappingJackson2JsonView: org.springframework.web.servlet.view.json.JacksonJsonView
+    org.springframework.scheduling.quartz.CronTriggerBean: org.springframework.scheduling.quartz.CronTriggerFactoryBean
+    org.springframework.scheduling.quartz.SimpleTriggerBean: org.springframework.scheduling.quartz.SimpleTriggerFactoryBean
+    org.springframework.scheduling.quartz.JobDetailBean: org.springframework.scheduling.quartz.JobDetailFactoryBean
+  # 클래스(바꾸기 전 이름): {속성 이름: 새 이름}
+  properties:
+    org.apache.commons.dbcp.BasicDataSource: {maxActive: maxTotal, maxWait: maxWaitMillis, removeAbandoned: removeAbandonedOnBorrow}
+  ref_local: true
+  # 요소(접두사 없는 이름): {속성 이름: 새 이름}
+  attributes:
+    db-factory: {mongo-ref: mongo-client-ref}
+
+# 4절 P5. Boot가 버전을 관리하지 않는 실행용 의존성. 버전은 upgrade.versions에서 온다
+boot:
+  application_suffix: Application
+  package_suffix: boot
+  registrations_class: WebXmlRegistrations
+  runtime_dependencies:
+    - {group_id: org.jboss, artifact_id: jboss-vfs, scope: runtime}
+  jasper: {group_id: org.apache.tomcat.embed, artifact_id: tomcat-embed-jasper, scope: provided}
+  jstl:
+    - {group_id: jakarta.servlet.jsp.jstl, artifact_id: jakarta.servlet.jsp.jstl-api}
+    - {group_id: org.glassfish.web, artifact_id: jakarta.servlet.jsp.jstl}
+  # jakarta JSTL을 넣는 웹 모듈에서 지우는 javax 시절 JSTL 아티팩트(g:a). 남겨 두면 실행할 때 JSP가 깨진다
+  jstl_superseded:
+    - "javax.servlet:jstl"
+    - "jstl:jstl"
+    - "javax.servlet.jsp.jstl:jstl"
+    - "javax.servlet.jsp.jstl:jstl-api"
+    - "javax.servlet.jsp.jstl:javax.servlet.jsp.jstl-api"
+    - "org.glassfish.web:javax.servlet.jsp.jstl"
+    - "taglibs:standard"
+    - "org.apache.taglibs:taglibs-standard-impl"
+    - "org.apache.taglibs:taglibs-standard-spec"
+    - "org.apache.taglibs:taglibs-standard-jstlel"
+  tomcat: {group_id: org.springframework.boot, artifact_id: spring-boot-starter-tomcat, scope: provided}
+  # XML을 불러오는 애플리케이션에 쓰는 설정. 예전 Spring은 같은 이름의 빈 정의가 겹치면 뒤의 것이 이기게
+  # 두었고(같은 파일을 두 곳에서 불러와도, mvc 네임스페이스가 등록하는 빈이 겹쳐도 괜찮았다) Spring Boot는 막는다
+  xml_import_props:
+    spring.main.allow-bean-definition-overriding: "true"
+  # 남는 XML의 풀 클래스를 dbcp2로 바꾼 모듈에 넣는 의존성
+  pool_dependency: {group_id: org.apache.commons, artifact_id: commons-dbcp2}
+  # datasource가 XML에 남은 웹 모듈에 넣는 의존성. Boot의 JDBC 자동 설정은 켜지 않고 클래스만 준다
+  jdbc_library: {group_id: org.springframework, artifact_id: spring-jdbc}
+  jdbc_starter: {group_id: org.springframework.boot, artifact_id: spring-boot-starter-jdbc}
+  plugin: {group_id: org.springframework.boot, artifact_id: spring-boot-maven-plugin}
+  parent: {group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent}
+  bom: {group_id: org.springframework.boot, artifact_id: spring-boot-dependencies}
+  # 업그레이드 뒤 DataSource 빈이 하나도 없을 때 끄는 자동 설정(단순 이름). 전체 이름은 대상 Boot에서 찾는다
+  no_datasource_excludes: [DataSourceAutoConfiguration, DataSourceTransactionManagerAutoConfiguration]
+
+# 10절. MONGO_OPTIONAL을 남기는 activity 클래스
+activities:
+  mongo_find: ["{Fw}MongoFind"]
+
+report:
+  max_items: 200
+  # 확인 항목 한 부분에 적는 이름의 최대 개수. 넘으면 앞의 것만 적고 마지막에 +<남은 개수>를 붙인다
+  max_names: 20

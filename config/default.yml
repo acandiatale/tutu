@@ -140,6 +140,7 @@ framework:
   # 올릴 때 처리 방법을 고르지 않은 프레임워크 프로젝트에 쓰는 방법.
   #   reduced: 프레임워크를 그대로 두고 JDK와 jakarta만 올린다.
   #   convert: 사내 규정의 Spring Boot 프로젝트로 전환한 뒤 다른 프로젝트처럼 이관을 이어 간다(아래 convert 절).
+  #   upgrade: 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 그 자리에서 Boot 방식으로 바꾼다(아래 upgrade 절).
   mode: reduced
   # jdk-jakarta 범위에서 실행할 레시피 세트. 아래 openrewrite.recipes의 세트 이름을 쓴다.
   # 기본은 JDK 21(jdk21)과 javax -> jakarta(jakarta) 두 가지다.
@@ -181,6 +182,37 @@ convert:
     h2: "com.h2database:h2"
   # 변환 규칙 파일(knowledge/fwconvert/rules.yml)에 덧씌울 값.
   # 프레임워크 이름이 붙지 않은 회사 클래스와 낱말을 여기에 지정한다(docs/FW-CONVERT.md 1절).
+  rules: {}
+
+# 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값.
+# 처리 방법이 upgrade인 실행에 쓴다(화면의 "프레임워크 업그레이드", --framework-mode upgrade, framework.mode: upgrade).
+# 규칙 설명은 docs/FW-UPGRADE.md에 있다. min_version을 적어야 켜진다. 적기 전에는 화면과 동작이 전과 같다.
+# 프레임워크의 groupId는 올라온 프로젝트의 pom에서 읽으므로 여기에 적지 않는다.
+upgrade:
+  # false면 업그레이드를 쓰지 않는다. 화면에는 "JDK 21, Jakarta만 적용"이 나온다.
+  # true여도 아래 min_version이 비어 있으면 쓰지 않는다.
+  enabled: true
+  # 올릴 프레임워크 버전. 비워 두면 저장소에서 core 아티팩트의 최신 릴리스를 찾아 쓴다.
+  version: ""
+  # 회사 값. 프레임워크가 Spring Boot를 지원하기 시작한 첫 버전. 이 값을 적어야 업그레이드가 켜진다.
+  # 찾은 버전이 이보다 낮으면 올리지 않고 멈춘다. 저장소에 새 버전이 아직 없을 때 Spring Boot를
+  # 지원하지 않는 버전으로 올리는 일을 막는다. 적은 뒤에는 화면의 "JDK 21, Jakarta만 적용" 자리에
+  # "프레임워크 업그레이드"가 나온다.
+  min_version: ""
+  # 회사 값. 프레임워크 XML 네임스페이스의 앞부분(예: http://www.example.invalid/examplefw).
+  # 서비스 XML에는 뒤에 /service, 쿼리 파일에는 /query를 붙여 루트 요소에 넣는다.
+  # 비워 두면 네임스페이스를 넣지 않고 보고서의 확인 항목으로 남긴다.
+  xmlns_base: ""
+  # true면 올린 뒤의 빌드 오류를 다른 프로젝트처럼 고친다. framework.fix_loop와는 따로 둔 값이다.
+  fix_loop: true
+  # 프레임워크를 올리기 전에 실행할 레시피 세트. 레시피는 올라온 그대로의 프로젝트에 먼저 적용한다.
+  # 비워 두면 그 프로젝트 종류의 전체 이관과 같은 세트를 쓴다(예: Spring 프로젝트면 jakarta와 Spring Framework 7).
+  recipe_sets: []
+  # Spring Boot가 버전을 관리하지 않아 pom에 버전을 써야 하는 의존성.
+  # 값을 비워 두면 저장소에서 최신 릴리스를 찾아 쓴다. 찾지 못하면 넣지 않고 확인 항목으로 남긴다.
+  versions:
+    "org.jboss:jboss-vfs": ""
+  # 규칙 파일(knowledge/fwupgrade/rules.yml)에 덧씌울 값.
   rules: {}
 
 # --------------------------------------------------------------------------------------

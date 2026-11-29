@@ -12,6 +12,7 @@
 #   legacy-parent   1.0.0 → JDK 21 (JAVA21_HOME)  the OLD in-house parent pom (manages commons-text / commons-csv), v2.1l
 #   grid8 1.0.6 / 1.1.15 → JDK 8   javax.servlet vendor grid stand-in (v2.1z-e); grid8 2.0.5-jakarta → JDK 21  jakarta build, silent pom
 #   example-fw-core / -web / -parent 1.0.0 → JDK 21 (release 8)  in-house framework stand-in (com.example.fw), v2.1z-ak
+#   example-fw-core / -web / -parent 2.0.0 → JDK 21 (release 21)  the stand-in's Spring Boot line (auto-configuration, Boot 4.1.0)
 set -euo pipefail
 LIBS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JVM_DIR=/Users/acandiatale/Library/Java/JavaVirtualMachines
@@ -53,4 +54,7 @@ install_lib "$LIBS/grid8/v2.0.5-jakarta" "$JAVA21_HOME" -Dsbmig.standin=1   # ja
 install_lib "$LIBS/example-fw/example-fw-core/v1.0.0" "$JAVA21_HOME"     # v2.1z-ak: framework stand-in (core first:
 install_lib "$LIBS/example-fw/example-fw-web/v1.0.0" "$JAVA21_HOME"      # -web depends on it)
 install_lib "$LIBS/example-fw/example-fw-parent/v1.0.0" "$JAVA21_HOME"   # pom packaging, inherits the core
+install_lib "$LIBS/example-fw/example-fw-core/v2.0.0" "$JAVA21_HOME"     # Boot line of the stand-in (FW-UPGRADE 2.1)
+install_lib "$LIBS/example-fw/example-fw-web/v2.0.0" "$JAVA21_HOME"
+install_lib "$LIBS/example-fw/example-fw-parent/v2.0.0" "$JAVA21_HOME"
 echo "fixtures/libs installed${1:+ into $1}"

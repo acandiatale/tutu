@@ -1,0 +1,708 @@
+"""사내 프레임워크 업그레이드를 접수 단계에서 실행할 때 쓰는 상수와 도우미 함수를 모은 모듈.
+
+Used by `Orchestrator._intake_upgrade` (docs/FW-UPGRADE.md section 11, out/scratch/fwupgrade/WAVE2.md design points
+1 and 2). Pure helpers: the constants of the run (flags, folder, commit message, hand-over lines), the facts the pom
+rules need (`build_facts`: target version, Boot BOM, published check, runtime versions), applying the pipeline's
+edits with a copy of every touched file kept aside (`apply_edits` / `EditApplier`) and the report record
+(`upgrade_info`). Nothing here calls Maven; the repository lookup is passed in.
+
+Applying (`EditApplier`): `check()` refuses, before anything is written, an edit whose path is absolute, has `..`,
+starts with `.git` / `.sbmig`, passes a symlinked directory, is a symlink or not a regular file, a move whose
+destination exists, a write over a directory, and two edits on one path. `apply()` copies every existing file an
+edit changes, moves or removes to `<aside>/<same path>` (`shutil.copy2`, read back and compared), writes the marker
+(`state: applying`, the paths, the files the edits create) and only then writes: a new file goes through a
+temporary file in its folder and `os.replace`. `rollback()` puts every copy back (bytes and mode), removes every
+file the edits created and the folders they created when empty, and says whether everything is back. Any
+exception inside `apply()` (BaseException too) rolls back before it leaves: `ApplyFailed` for an Exception, the
+original otherwise. Versions are compared with `sbmig.build.repo_versions.parse_version` (Maven ordering)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sbmig.core.models import UpgradeInfo, utcnow
+from sbmig.fwupgrade.model import EDIT_DELETE, EDIT_MOVE, EDIT_WRITE, Edit, PomFacts
+
+UPGRADE_COMMIT = "upgrade: framework on Spring Boot"
+FLAG_UPGRADED = "framework-upgraded"              # 주의 코드가 아니다
+FLAG_UNAVAILABLE = "aborted:upgrade-unavailable"
+FLAG_FAILED = "aborted:upgrade-failed"
+UPGRADE_DIR = "upgrade"                           # 실행 폴더 안에서 업그레이드 기록을 두는 폴더
+ASIDE_DIR = "asis"                                # 바꾸기 전 파일을 옮겨 두는 폴더(업그레이드 폴더 안)
+MARKER_FILE = "apply.json"                        # 쓰는 중임을 알리는 표시 파일
+SUMMARY_FILE = "summary.json"
+ITEMS_FILE = "items.json"
+WAY = "upgrade"                                   # FrameworkUse.way 값
+KEEP_NAMES = (".git", ".sbmig")
+UNAVAILABLE_PREFIX = "framework upgrade is not available: "
+FAILED_PREFIX = "framework upgrade failed: "
+# 올리지 않고 넘어간 이유 코드(저널 framework_upgrade_skipped의 reason)와 그 인수인계 문장
+SKIP_BOOT_LINE = "nothing to upgrade"           # 이미 Boot 라인의 버전이고 Boot 방식이다
+SKIP_NOTHING = "nothing to change"              # 올릴 대상이지만 바꿀 파일이 하나도 없다
+SKIP_NO_ROOT_POM = "no root pom"                # 루트 pom이 없어 선언을 찾지 못했다(분석은 프레임워크를 찾았다)
+SKIP_NOT_DECLARED = "not declared in a pom"     # 분석은 다른 근거로 찾았지만 pom이 선언하지 않았다
+SKIP_NO_RECIPES = "recipes did not run"         # 레시피가 건너뛰어졌거나 실패했다
+SKIP_REASONS = (SKIP_BOOT_LINE, SKIP_NOTHING, SKIP_NO_ROOT_POM, SKIP_NOT_DECLARED, SKIP_NO_RECIPES, "dry_run")
+# 건너뛴 이유의 인수인계 줄. 실행의 방식을 말하므로 나중의 어느 시점에 읽어도 맞는 문장이다
+SKIPPED_LINE = ("framework upgrade has nothing to upgrade: the project is already on the framework's Spring Boot line "
+                "and in Spring Boot style, so the framework keeps its version; this run is handled the way 'reduced' "
+                "(JDK 21 and Jakarta only)")
+NOTHING_TO_CHANGE_LINE = ("framework upgrade has nothing to change for the framework's Spring Boot line, so the "
+                          "project is not upgraded; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
+NO_ROOT_POM_LINE = ("framework upgrade is not applied: the project has no root pom.xml, so sbmig cannot find the "
+                    "framework's declaration to raise; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
+NOT_DECLARED_LINE = ("framework upgrade is not applied: no pom of the project declares the framework (the analysis "
+                     "found it another way: a bundled jar, a parent pom outside the project or a transitive "
+                     "dependency), so there is no framework version to raise; this run is handled the way 'reduced' "
+                     "(JDK 21 and Jakarta only)")
+NO_RECIPES_LINE = ("framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+                   "framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its "
+                   "version; this run is handled the way 'reduced' (JDK 21 and Jakarta only)")
+DEFAULT_ITEM_CAP = 200
+BOOT_GROUP = "org.springframework.boot"
+FALLBACK_WEB_STARTER = "spring-boot-starter-webmvc"
+
+
+def skipped_line(reason: str = "") -> str:
+    """올리지 않고 넘어간 실행의 인수인계 문장을 이유 코드에 맞게 반환한다. dry run이면 빈 문자열이다."""
+    return {SKIP_BOOT_LINE: SKIPPED_LINE, SKIP_NOTHING: NOTHING_TO_CHANGE_LINE, SKIP_NO_ROOT_POM: NO_ROOT_POM_LINE,
+            SKIP_NOT_DECLARED: NOT_DECLARED_LINE, SKIP_NO_RECIPES: NO_RECIPES_LINE}.get(reason, "")
+
+
+def failed_tail(tree: str, after_recipes: bool, where: str = "", left: list[str] | None = None) -> str:
+    """업그레이드 실패 사유의 끝 문장(지금 트리의 상태)을 반환한다.
+    ``after_recipes``면 되돌린 상태가 업로드한 그대로가 아니라 레시피가 남긴 트리다."""
+    state = "as the recipes left it" if after_recipes else "as uploaded"
+    if tree == "kept":
+        return f"the project was left {state}"
+    if tree == "restored":
+        return f"the project was put back {state}"
+    names = ", ".join((left or [])[:10]) + (f", +{len(left) - 10} more" if left and len(left) > 10 else "")
+    return f"the files could not all be put back; the copies are in {where} ({names})"
+
+
+_SAFE_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}")
+
+
+def hidden_existing(git: Callable[..., Any], base: str, paths: Iterable[str]) -> list[str]:
+    """바꿀 기존 파일 중 단계 전 커밋에 없고 git 무시 규칙에 걸리는 경로를 반환한다.
+    이런 파일은 나중의 되돌리기가 복구하지 못하므로 업그레이드가 쓰기 전에 멈춘다.
+
+    `git` is `Workspace._git`. Ignore rules are the standard ones (`.gitignore` files, the workspace's
+    `info/exclude`, the global excludes file), asked with `check-ignore --no-index` so the index state does not
+    matter. A git failure is treated as "not hidden" for that chunk (the commit then simply leaves it out)."""
+    wanted = [p for p in dict.fromkeys(str(x).replace("\\", "/").strip("/") for x in paths) if p]
+    if not wanted:
+        return []
+    tracked: set[str] = set()
+    for i in range(0, len(wanted), 200):
+        cp = git("ls-tree", "-r", "-z", "--name-only", base, "--", *wanted[i:i + 200], check=False)
+        tracked.update(x for x in (cp.stdout or "").split("\0") if x)
+    loose = [p for p in wanted if p not in tracked]
+    if not loose:
+        return []
+    cp = git("check-ignore", "-z", "--no-index", "--stdin", check=False,
+             input=("\0".join(loose) + "\0").encode("utf-8"))
+    if cp.returncode not in (0, 1):
+        return []
+    hit = {x for x in (cp.stdout or "").split("\0") if x}
+    return [p for p in loose if p in hit]
+
+
+def hidden_reason(paths: list[str]) -> str:
+    """무시 규칙에 가려진 기존 파일 때문에 멈출 때의 사유 문장을 만든다. 안전한 이름만 세 개까지 쓴다.
+
+    A path that does not look like a plain project path is never written; only the count says it is there."""
+    safe = [p for p in paths if _SAFE_PATH.fullmatch(p)]
+    shown = safe[:3]
+    rest = len(paths) - len(shown)
+    if shown:
+        what = ", ".join(shown) + (f" and {rest} more" if rest else "")
+    else:
+        what = f"{len(paths)} file{'s' if len(paths) != 1 else ''}"
+    return ("the upgrade would change existing files that the project's git ignore rules hide and the as-is "
+            f"snapshot does not hold, so a later roll-back could not restore them: {what}; take these paths out "
+            "of the ignore rules (.gitignore or .git/info/exclude) or leave the files out of the upload")
+
+
+class sigterm_as_interrupt:
+    """이 구간에서 받은 SIGTERM을 Ctrl-C처럼 ``KeyboardInterrupt``로 바꾼다. 끝나면 이전 처리기를 되돌린다.
+    메인 스레드가 아니면 아무것도 하지 않는다.
+
+    Used around the upgrade's apply from the first copy aside to the commit or the completed roll back, so a
+    Worker's SIGTERM puts the copies back like an interrupt (docs/FW-UPGRADE.md rule 13). Only the first SIGTERM
+    raises; a later one inside the window is ignored so it cannot break the roll back it started. The previous
+    handler is restored on exit even when it was `SIG_DFL` / `SIG_IGN` or a Python callable; the caller re-raises
+    the interrupt after the roll back, and the Worker's own handling of the process end follows."""
+
+    def __init__(self) -> None:
+        self.previous: Any = None
+        self.installed = False
+        self.fired = False
+
+    def __enter__(self) -> "sigterm_as_interrupt":
+        import signal
+        import threading
+        if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+            return self
+
+        def _raise(signum, frame):  # noqa: ARG001 - signal 처리기 형식
+            if self.fired:                      # 되돌리는 중에 온 두 번째 SIGTERM은 무시한다
+                return
+            self.fired = True
+            raise KeyboardInterrupt("SIGTERM")
+
+        try:
+            self.previous = signal.signal(signal.SIGTERM, _raise)
+            self.installed = True
+        except (ValueError, OSError):           # 처리기를 걸 수 없는 환경이면 그대로 둔다
+            self.installed = False
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        if self.installed:
+            import signal
+            try:
+                signal.signal(signal.SIGTERM, self.previous if self.previous is not None else signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+            self.installed = False
+
+
+@dataclass
+class PendingUpgrade:
+    """접수 단계가 정한 업그레이드를 변환 단계까지 들고 가는 클래스. 규칙, 사실, 판정을 담는다."""
+    framework: str
+    rules: Any
+    core_match: Any
+    facts: Any
+    summary: Any
+
+
+def family_prefixes(cfg: Any) -> list[str]:
+    """``framework.artifacts`` 패턴에서 프레임워크 계열 artifactId의 공통 접두어 목록을 만든다.
+    ``example-fw-core``는 ``example-fw-``가 된다. ``*``가 있으면 그 앞까지가 접두어다."""
+    from sbmig.fwupgrade.modules import family_prefix
+    out: list[str] = []
+    fw = getattr(cfg, "framework", None)
+    try:
+        patterns = list(fw.patterns()) if fw is not None else []
+    except Exception:  # noqa: BLE001 - 설정이 없으면 접두어도 없다
+        patterns = []
+    for p in patterns:
+        art = str(p).split(":")[-1].strip()
+        head = art.split("*", 1)[0]
+        if not head:
+            continue
+        pre = head if "*" in art else family_prefix(head)
+        if pre and pre not in out:
+            out.append(pre)
+    return out
+
+
+def rules_overlay(cfg: Any, ignored: Any = (), local_repo: Any = None) -> dict[str, Any]:
+    """업그레이드 규칙 파일에 덧씌울 값을 반환한다. ``upgrade.overlay()``에 ``upgrade.family_prefixes``를 더한다.
+    ``ignored``는 작업 공간이 검사에서 빼는 폴더다. ``files.ignored_paths``로 넣는다.
+    ``local_repo``는 로컬 Maven 저장소 경로다. ``upgrade.local_repository``로 넣는다."""
+    ucfg = getattr(cfg, "upgrade", None)
+    out = dict(ucfg.overlay()) if ucfg is not None else {}
+    if local_repo:
+        out["upgrade"] = {**(out.get("upgrade") or {}), "local_repository": str(local_repo)}
+    paths = sorted({str(p).strip("/") for p in ignored or () if str(p).strip("/")})
+    if paths:
+        out["files"] = {**(out.get("files") or {}), "ignored_paths": paths}
+    prefixes = family_prefixes(cfg)
+    if prefixes:
+        out["upgrade"] = {**(out.get("upgrade") or {}), "family_prefixes": prefixes}
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 저장소와 Boot BOM에서 얻는 사실
+# ---------------------------------------------------------------------------
+@dataclass
+class UpgradeFacts:
+    """업그레이드에 필요한 사실을 담는 클래스. ``problem``이 있으면 업그레이드할 수 없다.
+
+    `problem` is one English sentence naming the artifact and the config key to set; `pom` is the `PomFacts` for
+    the pipeline (None with a problem). `notes` are log lines (Boot BOM unreadable, a runtime version not found)."""
+    target: str = ""
+    source: str = ""                               # "upgrade.version" | "repository"
+    problem: str = ""
+    pom: PomFacts | None = None
+    bom_version: str = ""
+    bom_managed: int = 0
+    notes: list[str] = field(default_factory=list)
+
+
+def _versions(lookup: Any, g: str, a: str) -> list[str]:
+    if lookup is None:
+        return []
+    try:
+        return [str(v) for v in (lookup.versions(g, a) or []) if v]
+    except Exception:  # noqa: BLE001 - 조회 실패는 버전이 없는 것으로 본다
+        return []
+
+
+def local_has(local_repo: Path | None, g: str, a: str, v: str) -> bool:
+    """로컬 Maven 저장소의 그 버전 폴더에 pom이나 jar 파일이 있으면 True를 반환한다. 링크는 따라가지 않는다.
+    받기에 실패한 표시 파일(``*.lastUpdated``)만 있는 폴더는 릴리스로 보지 않는다."""
+    if local_repo is None or not g or not a or not v or "/" in v or ".." in v:
+        return False
+    d = Path(local_repo).joinpath(*g.split("."), a, v)
+    try:
+        if not stat.S_ISDIR(os.lstat(d).st_mode):
+            return False
+        for ext in ("pom", "jar"):
+            st = os.lstat(d / f"{a}-{v}.{ext}") if os.path.lexists(d / f"{a}-{v}.{ext}") else None
+            if st is not None and stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def web_starter(cfg: Any) -> tuple[str, str]:
+    """웹 애플리케이션에 넣을 Spring MVC starter를 ``layout.starter_by_case``에서 읽어 반환한다.
+    ``spring_legacy`` 행을 먼저 보고, 쓸 수 없으면 ``servlet_tomcat`` 행을 본다."""
+    table = dict(getattr(getattr(cfg, "layout", None), "starter_by_case", None) or {})
+    for case in ("spring_legacy", "servlet_tomcat"):
+        name = str(table.get(case) or "").strip()
+        if name and name != "auto" and ":" not in name:
+            return BOOT_GROUP, name
+    return BOOT_GROUP, FALLBACK_WEB_STARTER
+
+
+def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Path | None) -> UpgradeFacts:
+    """대상 버전과 Boot BOM, 릴리스 여부를 모아 ``UpgradeFacts``로 반환한다. 예외를 던지지 않는다.
+    - 대상 버전은 ``upgrade.version``이고, 비어 있으면 저장소에서 core 아티팩트의 최신 릴리스를 찾는다
+    - 찾지 못했거나 ``upgrade.min_version``보다 낮으면 ``problem``에 이유를 쓴다
+    - core 아티팩트에 그 버전 릴리스가 없으면 ``problem``에 이유를 쓴다
+    - 릴리스 여부는 조회기가 그 버전을 알려 주거나 로컬 저장소에 그 버전 폴더가 있으면 True다"""
+    from sbmig.build.boot_bom import load_boot_bom_facts
+    from sbmig.build.repo_versions import parse_version
+    from sbmig.loop.convert import newest_release
+
+    ucfg = getattr(cfg, "upgrade", None)
+    g, core = str(getattr(summary, "group_id", "") or ""), str(getattr(summary, "core", "") or "")
+    key = f"{g}:{core}"
+    out = UpgradeFacts()
+    configured = str(getattr(ucfg, "version", "") or "").strip()
+    if configured:
+        out.target, out.source = configured, "upgrade.version"
+    else:
+        out.target, out.source = newest_release(lookup, key), "repository"
+    if not out.target:
+        out.problem = (f"no release of {key} was found in the repository set and upgrade.version is empty — set "
+                       "upgrade.version to the framework's first Spring Boot version")
+        return out
+    floor = str(getattr(ucfg, "min_version", "") or "").strip()
+    if floor and parse_version(out.target) < parse_version(floor):
+        where = "upgrade.version" if configured else "the newest release in the repository set"
+        out.problem = (f"{key} {out.target} ({where}) is below upgrade.min_version {floor} — publish {key} {floor} "
+                       "or later, or set upgrade.version / upgrade.min_version")
+        return out
+    cache: dict[tuple[str, str], bool] = {}
+
+    def published(group: str, artifact: str) -> bool:
+        k = (group, artifact)
+        if k not in cache:
+            cache[k] = out.target in _versions(lookup, group, artifact) or local_has(local_repo, group, artifact,
+                                                                                    out.target)
+        return cache[k]
+
+    if not published(g, core):
+        out.problem = (f"{key} has no release {out.target} in the repository set or the local repository — publish "
+                       "it or set upgrade.version to a published version")
+        return out
+    target = getattr(cfg, "target", None)
+    boot = str(getattr(target, "spring_boot_version", "") or "").strip()
+    java = str(getattr(target, "java_version", "21") or "21").strip()
+    bom = load_boot_bom_facts(cfg, boot or None)
+    managed = {k for k in (bom.managed or {})}
+    if bom.empty:
+        out.notes.append(f"the Spring Boot BOM {boot or '?'} could not be read ({'; '.join(bom.sources)[:200]}): "
+                         "versions the BOM manages stay in the poms")
+    runtime: dict[str, str] = {}
+    pinned = dict(getattr(ucfg, "versions", None) or {})
+    for d in rules.get("boot.runtime_dependencies", None) or []:
+        if not isinstance(d, dict) or not d.get("group_id") or not d.get("artifact_id"):
+            continue
+        k = f"{d['group_id']}:{d['artifact_id']}"
+        v = str(pinned.get(k) or "").strip() or newest_release(lookup, k)
+        runtime[k] = v
+        if not v:
+            out.notes.append(f"no version for {k} (upgrade.versions is empty and the repository set has no release)")
+    out.bom_version, out.bom_managed = bom.version or boot, len(managed)
+    out.pom = PomFacts(target_version=out.target, boot_version=boot, java_version=java, published=published,
+                       managed=lambda group, artifact: f"{group}:{artifact}" in managed,
+                       bom_properties={n for n in (bom.properties or {}) if n.endswith("version")},
+                       runtime_versions=runtime, web_starter=web_starter(cfg),
+                       managed_versions={str(k): str(v) for k, v in (bom.managed or {}).items()},
+                       bom_property_values={str(k): str(v) for k, v in (bom.properties or {}).items()
+                                            if str(k).endswith("version")})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 편집 적용
+# ---------------------------------------------------------------------------
+class ApplyRefused(ValueError):
+    """편집을 쓰기 전에 거부했을 때 던지는 예외. 트리는 건드리지 않았다."""
+
+
+class ApplyFailed(RuntimeError):
+    """편집을 쓰다가 실패했을 때 던지는 예외. 되돌린 결과를 함께 담는다.
+
+    `restored` = every file is back as it was; `problem` / `left` say what is not (paths only)."""
+
+    def __init__(self, cause: BaseException, restored: bool, problem: str = "", left: list[str] | None = None):
+        super().__init__(f"{type(cause).__name__}: {cause}" if str(cause) else type(cause).__name__)
+        self.cause = cause
+        self.restored = restored
+        self.problem = problem
+        self.left = list(left or [])
+
+
+def _rel_problem(rel: str) -> str:
+    if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel or (len(rel) > 1 and rel[1] == ":"):
+        return f"{rel or '(empty)'}: not a path inside the project"
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts) or parts[0] in KEEP_NAMES:
+        return f"{rel}: not a path inside the project"
+    return ""
+
+
+def _disk_state(root: Path, rel: str) -> tuple[str, str]:
+    """경로의 상태를 ("file" | "missing" | "bad", 이유)로 반환한다. 가는 길의 링크나 파일은 "bad"다."""
+    cur = Path(root)
+    parts = rel.split("/")
+    for i, part in enumerate(parts):
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return "missing", ""
+        except OSError as e:
+            return "bad", f"{rel}: cannot be checked ({type(e).__name__})"
+        last = i == len(parts) - 1
+        if stat.S_ISLNK(st.st_mode):
+            return "bad", f"{rel}: goes through a symbolic link"
+        if last:
+            return ("file", "") if stat.S_ISREG(st.st_mode) else ("bad", f"{rel}: not a regular file")
+        if not stat.S_ISDIR(st.st_mode):
+            return "bad", f"{rel}: a parent of the path is not a folder"
+    return "missing", ""
+
+
+def write_marker(path: Path, data: dict[str, Any]) -> None:
+    """표시 파일을 원자적으로 쓴다. 실패하면 OSError를 던진다."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class EditApplier:
+    """파이프라인의 편집을 작업 트리에 쓰는 클래스. 쓰기 전에 바뀔 파일을 모두 따로 복사해 둔다.
+    실패하면 복사본을 제자리로 되돌리고 편집이 만든 파일을 지운다.
+
+    Lifecycle: `check()` → `apply()` → the caller commits → `finish()`; on a failure after `apply()` returned (the
+    commit), the caller calls `rollback()`. See the module docstring for the rules."""
+
+    def __init__(self, root: Path, edits: Iterable[Edit], aside: Path, marker: Path):
+        self.root, self.aside, self.marker = Path(root), Path(aside), Path(marker)
+        self.edits = list(edits)
+        self.touched: list[str] = []                # 바꾸기 전에 복사해 둔 기존 파일
+        self.created: list[str] = []                # 편집이 새로 만드는 파일
+        self.modes: dict[str, int] = {}
+        self.made_dirs: list[Path] = []
+        self.started = False
+        self.checked = False
+
+    # ---- 검사 ----
+    def check(self) -> None:
+        """쓰기 전에 편집을 모두 검사한다. 하나라도 문제가 있으면 아무것도 쓰지 않고 ``ApplyRefused``를 던진다."""
+        problems: list[str] = []
+        seen: set[str] = set()
+        touched: list[str] = []
+        created: list[str] = []
+        for e in self.edits:
+            if e.kind not in (EDIT_WRITE, EDIT_MOVE, EDIT_DELETE):
+                problems.append(f"{e.path}: unknown edit kind")
+                continue
+            paths = [e.path] + ([e.dest] if e.kind == EDIT_MOVE else [])
+            for p in paths:
+                pr = _rel_problem(p)
+                if pr:
+                    problems.append(pr)
+                elif p in seen:
+                    problems.append(f"{p}: two edits for one path")
+                seen.add(p)
+            if any(_rel_problem(p) for p in paths):
+                continue
+            state, why = _disk_state(self.root, e.path)
+            if state == "bad":
+                problems.append(why)
+                continue
+            if e.kind == EDIT_WRITE:
+                (touched if state == "file" else created).append(e.path)
+                continue
+            if state != "file":
+                problems.append(f"{e.path}: the file to {'move' if e.kind == EDIT_MOVE else 'remove'} does not exist")
+                continue
+            touched.append(e.path)
+            if e.kind == EDIT_MOVE:
+                dstate, dwhy = _disk_state(self.root, e.dest)
+                if dstate == "bad":
+                    problems.append(dwhy)
+                elif dstate == "file":
+                    problems.append(f"{e.dest}: a move would overwrite an existing file")
+                else:
+                    created.append(e.dest)
+        if problems:
+            raise ApplyRefused("; ".join(dict.fromkeys(problems))[:600])
+        self.touched, self.created = sorted(dict.fromkeys(touched)), sorted(dict.fromkeys(created))
+        self.checked = True
+
+    # ---- 쓰기 ----
+    def apply(self) -> None:
+        """편집을 쓴다. 쓰기 전에 바뀔 파일을 복사해 두고 표시 파일을 남긴다.
+        실패하면 되돌린 뒤 ``ApplyFailed``를 던진다. Ctrl-C 같은 중단은 되돌린 뒤 그대로 다시 던진다."""
+        if not self.checked:
+            self.check()
+        if os.path.lexists(self.aside):
+            raise ApplyRefused(f"{self.aside} exists already: nothing was written")
+        try:
+            self._copy_aside()
+            write_marker(self.marker, {"state": "applying", "project_dir": str(self.root), "asis_dir": str(self.aside),
+                                       "touched": self.touched, "created": self.created,
+                                       "started": utcnow().isoformat()})
+            self.started = True
+            for e in self.edits:
+                self._one(e)
+        except BaseException as err:
+            problem, left = self.rollback()
+            self.started = False                    # 이미 되돌렸다. 호출하는 쪽이 다시 되돌리지 않는다
+            self.rolled_back = (problem, left)
+            if not isinstance(err, Exception):
+                raise
+            raise ApplyFailed(err, restored=not problem and not left, problem=problem, left=left) from err
+
+    def _copy_aside(self) -> None:
+        for rel in self.touched:
+            src = self.root / rel
+            dst = self.aside / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            self.modes[rel] = stat.S_IMODE(os.lstat(src).st_mode)
+            shutil.copy2(src, dst, follow_symlinks=False)
+            if dst.read_bytes() != src.read_bytes():
+                raise OSError(f"the copy of {rel} differs from the file")
+
+    def _mkdirs(self, folder: Path) -> None:
+        missing: list[Path] = []
+        cur = folder
+        while not os.path.lexists(cur) and cur != self.root:
+            missing.append(cur)
+            cur = cur.parent
+        for d in reversed(missing):
+            os.mkdir(d)
+            self.made_dirs.append(d)
+
+    def _put(self, rel: str, data: bytes, mode: int | None) -> None:
+        target = self.root / rel
+        self._mkdirs(target.parent)
+        if not os.path.lexists(target):
+            # 새 파일은 바로 만든다. 권한은 umask를 따른다
+            with open(target, "xb") as fh:
+                fh.write(data)
+            if mode is not None:
+                os.chmod(target, mode)
+            return
+        fd, tmp = tempfile.mkstemp(prefix=".sbmig-", suffix=".tmp", dir=str(target.parent))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            if mode is not None:
+                os.chmod(tmp, mode)
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _one(self, e: Edit) -> None:
+        if e.kind == EDIT_WRITE:
+            self._put(e.path, e.data, self.modes.get(e.path))
+        elif e.kind == EDIT_MOVE and not e.data:
+            # 내용 없는 옮김은 파일을 그대로 옮긴다(읽지 못한 파일을 바이트 그대로 옮길 때)
+            target = self.root / e.dest
+            self._mkdirs(target.parent)
+            os.rename(self.root / e.path, target)
+        elif e.kind == EDIT_MOVE:
+            self._put(e.dest, e.data, self.modes.get(e.path))
+            os.unlink(self.root / e.path)
+        else:
+            os.unlink(self.root / e.path)
+
+    # ---- 되돌리기 ----
+    rolled_back: tuple[str, list[str]] | None = None
+
+    def rollback(self) -> tuple[str, list[str]]:
+        """복사해 둔 파일을 모두 제자리로 되돌리고 편집이 만든 파일을 지운다. 예외를 던지지 않는다.
+        (실패 내용, 되돌리지 못한 경로)를 반환한다. 둘 다 비어 있어야 모두 되돌린 것이다."""
+        if self.rolled_back is not None:
+            return self.rolled_back
+        problems: list[str] = []
+        left: list[str] = []
+        for rel in self.created:
+            p = self.root / rel
+            try:
+                if os.path.lexists(p):
+                    os.unlink(p)
+            except OSError as e:
+                problems.append(f"{rel}: {type(e).__name__}")
+                left.append(rel)
+        for rel in self.touched:
+            src = self.aside / rel
+            target = self.root / rel
+            try:
+                if not os.path.lexists(src):
+                    if not self.started:
+                        continue                    # 복사하다 실패했다. 아직 쓴 파일이 없어 원래 파일은 그대로다
+                    raise FileNotFoundError(str(src))
+                data = src.read_bytes()
+                if not (os.path.lexists(target) and stat.S_ISREG(os.lstat(target).st_mode)
+                        and target.read_bytes() == data):
+                    self._put(rel, data, self.modes.get(rel))
+                mode = self.modes.get(rel)
+                if mode is not None and stat.S_IMODE(os.lstat(target).st_mode) != mode:
+                    os.chmod(target, mode)
+            except OSError as e:
+                problems.append(f"{rel}: {type(e).__name__}")
+                left.append(rel)
+        for d in sorted(self.made_dirs, key=lambda x: len(x.parts), reverse=True):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        if not problems:
+            self._drop_aside()
+        else:
+            try:
+                write_marker(self.marker, {"state": "incomplete", "project_dir": str(self.root),
+                                           "asis_dir": str(self.aside), "left": left})
+            except OSError:
+                pass
+        return "; ".join(problems)[:500], left
+
+    def _drop_aside(self) -> None:
+        try:
+            if self.aside.exists():
+                shutil.rmtree(self.aside)
+            Path(self.marker).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def finish(self) -> None:
+        """커밋이 생긴 뒤 복사해 둔 파일과 표시 파일을 지운다. 실패하면 OSError를 던진다."""
+        if self.aside.exists():
+            shutil.rmtree(self.aside)
+        Path(self.marker).unlink(missing_ok=True)
+
+    def paths(self) -> list[str]:
+        """편집이 건드리는 경로(옮긴 곳 포함)를 반환한다. 커밋할 경로 목록이다."""
+        out: list[str] = []
+        for e in self.edits:
+            out.append(e.path)
+            if e.kind == EDIT_MOVE and e.dest:
+                out.append(e.dest)
+        return sorted(dict.fromkeys(out))
+
+
+def apply_edits(root: Path, edits: Iterable[Edit], aside: Path, marker: Path) -> EditApplier:
+    """편집을 검사하고 작업 트리에 쓴 뒤 그 적용기를 반환한다. 커밋이 실패하면 반환한 적용기로 되돌린다.
+    검사에 걸리면 아무것도 쓰지 않고 ``ApplyRefused``를 던진다. 쓰다 실패하면 되돌린 뒤 ``ApplyFailed``를 던진다."""
+    ap = EditApplier(root, edits, aside, marker)
+    ap.check()
+    ap.apply()
+    return ap
+
+
+# ---------------------------------------------------------------------------
+# 보고서 기록
+# ---------------------------------------------------------------------------
+def item_dicts(result: Any) -> list[dict[str, str]]:
+    """업그레이드 결과의 확인 항목을 ``{code, file, what}`` dict 목록으로 반환한다."""
+    return [{"code": str(i.code), "file": str(i.file or ""), "what": str(i.what or "")}
+            for i in list(getattr(result, "items", None) or [])]
+
+
+def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> UpgradeInfo:
+    """업그레이드 결과로 report.json의 ``upgrade``를 만든다. 확인 항목은 ``cap``개까지 넣는다."""
+    items = item_dicts(result)
+    counts = {str(k): int(v) for k, v in dict(getattr(result, "counts", None) or {}).items()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return UpgradeInfo(
+        upgraded=bool(getattr(result, "upgraded", False)), framework=str(getattr(result, "framework", "") or ""),
+        from_version=str(getattr(result, "from_version", "") or ""),
+        to_version=str(getattr(result, "to_version", "") or ""),
+        boot_version=str(getattr(result, "boot_version", "") or ""),
+        modules=[{str(k): str(v) for k, v in dict(m).items()} for m in getattr(result, "modules", None) or []],
+        commit=commit, counts=counts, items=items[:max(0, int(cap))], items_total=len(items),
+        kept_xml=[str(x) for x in getattr(result, "kept_xml", None) or []],
+        removed=[str(x) for x in getattr(result, "removed", None) or []],
+        moved=[str(x) for x in getattr(result, "moved", None) or []],
+        errors=[str(x) for x in getattr(result, "errors", None) or []])
+
+
+def item_cap(rules: Any) -> int:
+    """보고서에 넣는 확인 항목 수 상한(``report.max_items``)을 반환한다. 값이 잘못되면 기본값이다."""
+    try:
+        n = int(rules.get("report.max_items", DEFAULT_ITEM_CAP))
+        return n if n >= 0 else DEFAULT_ITEM_CAP
+    except (TypeError, ValueError, AttributeError):
+        return DEFAULT_ITEM_CAP
+
+
+__all__ = [
+    "NOTHING_TO_CHANGE_LINE", "NO_ROOT_POM_LINE", "NOT_DECLARED_LINE", "NO_RECIPES_LINE", "SKIP_NOT_DECLARED",
+    "SKIP_NO_RECIPES", "PendingUpgrade", "SKIP_BOOT_LINE", "SKIP_NOTHING",
+    "SKIP_NO_ROOT_POM", "SKIP_REASONS", "failed_tail", "family_prefixes", "rules_overlay",
+    "ASIDE_DIR",
+    "FAILED_PREFIX",
+    "FLAG_FAILED",
+    "FLAG_UNAVAILABLE",
+    "FLAG_UPGRADED",
+    "ITEMS_FILE",
+    "MARKER_FILE",
+    "SKIPPED_LINE",
+    "SUMMARY_FILE",
+    "UNAVAILABLE_PREFIX",
+    "UPGRADE_COMMIT",
+    "UPGRADE_DIR",
+    "WAY",
+    "ApplyFailed",
+    "ApplyRefused",
+    "EditApplier",
+    "UpgradeFacts",
+    "apply_edits",
+    "build_facts",
+    "item_cap",
+    "item_dicts",
+    "local_has",
+    "skipped_line",
+    "upgrade_info",
+    "web_starter",
+]

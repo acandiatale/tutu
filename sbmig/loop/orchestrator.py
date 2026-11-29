@@ -38,10 +38,11 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator, Optional
 
-from sbmig.analyze.framework import NO_FIX_LOOP_NOTE, no_fix_loop_followup
+from sbmig.analyze.framework import fix_loop_key, no_fix_loop_followup, no_fix_loop_note, reduced_parent_reason
 from sbmig.build.log_parser import BUILD_EXTENSION_RE
 from sbmig.core.config import Config
-from sbmig.core.models import (FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_REDUCED, GAV,
+from sbmig.core.models import (FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_REDUCED,
+                               FRAMEWORK_MODE_UPGRADE, GAV,
                                RUN_FLOWS, BlockedItem, BuildError, BuildResult, CaseType, DecisionKind, ErrorKind,
                                IterationRecord, LLMUsage, MigrationPlan, Phase,
                                PhaseResult, PlanStep, ProjectProfile, RunReport, StepKind, asked_model_name,
@@ -105,6 +106,7 @@ _INFRA_DISK_RE = re.compile(r"(?i)no space left on device|not enough space on th
 _DEFAULT_MODE = {StepKind.MSA_POM: "msa_pom", StepKind.RESTRUCTURE: "layout"}
 # 사내 프레임워크 프로젝트에서 재구성 없이 JSP 이름 변경만 실행하는 단계의 모드
 JSP_JAKARTA_MODE = "jsp_jakarta"
+FRAMEWORK_UPGRADE_MODE = "framework_upgrade"        # 레시피 다음에 프레임워크를 올리는 변환 단계(transform.framework_upgrade)
 REDUCED_SCOPE = "jdk-jakarta"
 COMPILE_GOAL = "clean compile"            # transform.compile에서 재구성 전에 한 번 컴파일할 때의 goal
 
@@ -335,7 +337,8 @@ class Orchestrator:
         self._verify_done: list[str] = []      # 최종 빌드 결과가 나온 verify 단계 id
         self._parse_problem_files: set[str] = set()   # 변환되지 않은 파일로 이미 알린 소스 파일
         self._flow = FLOW_FULL                 # 현재 실행 방식(full 또는 remediation). _run_guard가 정한다
-        self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert). _run_guard가 정한다
+        self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
+        self._upgrade_pending: Any = None      # 접수에서 정한 프레임워크 업그레이드(sbmig.loop.upgrade.PendingUpgrade)
         self._source = source                  # remediation 실행의 입력 ZIP이나 폴더. None이면 저널의 intake 줄에서 읽는다
         self._remediation_components = remediation_components
 
@@ -475,7 +478,7 @@ class Orchestrator:
 
     @property
     def framework_mode(self) -> str:
-        """현재 또는 마지막 실행의 사내 프레임워크 처리 방법(``reduced``, ``convert``)을 반환한다.
+        """현재 또는 마지막 실행의 사내 프레임워크 처리 방법(``reduced``, ``convert``, ``upgrade``)을 반환한다.
         remediation 실행은 이 값을 쓰지 않아서 빈 문자열이다."""
         return self._framework_mode
 
@@ -506,7 +509,8 @@ class Orchestrator:
         Used by `run()` for both engines and by `sbmig.graph.run_graph` / `stream_graph` when called directly.
         A second guard while one is open raises RuntimeError. `framework_mode` None or blank = not chosen:
         `framework.mode`, except that a `convert` default while the conversion is not available
-        (`convert_available`) runs as `reduced` (journal `framework_mode` with `fallback`); a chosen value stands.
+        (`convert_available`), or an `upgrade` default while the upgrade is not available (`upgrade_available`),
+        runs as `reduced` (journal `framework_mode` with `fallback`); a chosen value stands.
         An unknown value raises ValueError before the guard opens. Flow `remediation` ignores it (`""`)."""
         if self._running:
             raise RuntimeError("Orchestrator run already in progress")
@@ -518,6 +522,11 @@ class Orchestrator:
             mode = FRAMEWORK_MODE_REDUCED
             fallback = ("framework.mode is convert but the conversion is not available (convert.enabled or the "
                         "framework name): this run, which chose no way, runs as reduced")
+        elif not chosen and mode == FRAMEWORK_MODE_UPGRADE and not self.upgrade_available():
+            # 서버 기본값이 upgrade인데 업그레이드를 쓸 수 없으면, 고르지 않은 실행은 reduced로 실행한다
+            mode = FRAMEWORK_MODE_REDUCED
+            fallback = (f"framework.mode is upgrade but the framework upgrade is not available "
+                        f"({self._upgrade_unavailable_cause()}): this run, which chose no way, runs as reduced")
         self._running = True
         self._dry_run = dry_run
         self._flow = parse_flow(flow)
@@ -540,6 +549,9 @@ class Orchestrator:
         self.loop = None
         self.errors = RunErrors(None)
         self._change_base = ""
+        self._upgrade_pending = None
+        self._upgrade_not_planned = ""
+        self._recipes_missing = ""                  # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
         t0 = self.clock()
         report = RunReport(run_id=self.ws.run_id, project_name=self.ws.root.name, case_type=CaseType.UNKNOWN,
                            started_at=utcnow())
@@ -557,7 +569,9 @@ class Orchestrator:
             ev: dict[str, Any] = {"event": "framework_mode", "framework_mode": self._framework_mode, "chosen": chosen}
             if fallback:
                 ev["fallback"] = fallback
-                log.info("접수: 처리 방법 기본값 convert를 쓸 수 없어 reduced로 실행 (convert.enabled 또는 프레임워크 이름)")
+                which = "upgrade" if "is upgrade" in fallback else "convert"
+                cause = self._upgrade_unavailable_cause() if which == "upgrade" else "convert.enabled 또는 프레임워크 이름"
+                log.info("접수: 처리 방법 기본값 %s를 쓸 수 없어 reduced로 실행 (%s)", which, cause)
             self.ws.journal(ev)
         try:
             yield report
@@ -865,6 +879,10 @@ class Orchestrator:
             self._timed("intake", t)
             return True
         if not self._intake_layout(report):
+            self._timed("intake", t)
+            return False
+        # 프레임워크 업그레이드는 여기서 정하고 사실만 모은다. 루트 pom이 생긴 뒤에 본다. 적용은 변환 단계에서 한다
+        if not self._intake_upgrade(report):
             self._timed("intake", t)
             return False
         self._intake_parent_extensions(report)    # 아래 캡처가 첫 Maven 호출이므로 그 전에 확인한다
@@ -1411,6 +1429,477 @@ class Orchestrator:
             report.manual_followups.insert(0, line)
         return True
 
+    # ------------------------------------------------------------------ 프레임워크 업그레이드(접수에서 결정, 변환 단계에서 적용)
+    def _intake_upgrade(self, report: RunReport) -> bool:
+        """처리 방법이 ``upgrade``면 사내 프레임워크를 올릴지 정하고 필요한 사실을 모은다. 트리는 바꾸지 않는다.
+        올리는 일은 레시피 다음의 ``transform.framework_upgrade`` 단계가 한다.
+        쓸 수 없는 설정이면 실행을 중단하고 False를 반환한다.
+
+        Only flow `full` with mode `upgrade` (other runs: True at once), placed after `_intake_layout` (a tree
+        without a root pom gets its aggregator first). Order (FIX1.md section A.1):
+        1. `upgrade.available()` (enabled and `upgrade.min_version`) and a framework name, else refuse;
+        2. the rules (`load_rules(name, overlay)`; the overlay adds `upgrade.family_prefixes`), else refuse;
+        3. `pipeline.upgradable_summary`: not a framework project -> True (a tree still without a root pom says so
+           in one hand-over line); nothing to upgrade -> journal `framework_upgrade_skipped`, one hand-over line;
+        4. dry run: journal `framework_upgrade_skipped` reason `dry_run`;
+        5. facts (`build_facts`): no usable target -> refuse naming the artifact and the key;
+        6. planned: `self._upgrade_pending`, journal `framework_upgrade_planned`. The profile is marked at analyze
+           (`_mark_upgraded`) and the planner adds the step. Refusals: flag `aborted:upgrade-unavailable`."""
+        self._upgrade_pending = None
+        self._upgrade_not_planned = ""
+        if self._flow != FLOW_FULL or self._framework_mode != FRAMEWORK_MODE_UPGRADE:
+            return True
+        from sbmig.loop import upgrade as up
+        ucfg = getattr(self.cfg, "upgrade", None)
+        if ucfg is None or not bool(getattr(ucfg, "enabled", False)):
+            return self._upgrade_unavailable(report, "upgrade.enabled is false",
+                                             "choose the way 'reduced' or switch upgrade.enabled on")
+        if not ucfg.available():
+            return self._upgrade_unavailable(report, "upgrade.min_version is empty",
+                                             "set upgrade.min_version to the first version of the framework's "
+                                             "Spring Boot line")
+        fw_name = self._framework_name()
+        if not fw_name:
+            return self._upgrade_unavailable(report, "the framework has no name (framework.name and "
+                                                     "framework.artifacts are empty)",
+                                             "set framework.name or framework.artifacts")
+        try:
+            load_rules = importlib.import_module("sbmig.fwupgrade.rules").load_rules
+            from sbmig.build.boot_bom import local_repository
+            rules = load_rules(fw_name, up.rules_overlay(self.cfg, getattr(self.ws, "ignored_dirs", ()) or (),
+                                                         local_repository(self.cfg)))
+        except Exception as e:  # noqa: BLE001 - 규칙 파일 문제는 설정 문제로 보고 멈춘다
+            return self._upgrade_unavailable(report, f"the upgrade rules could not be loaded ({type(e).__name__})",
+                                             "check knowledge/fwupgrade/rules.yml and upgrade.rules")
+        fcfg = self.cfg.framework
+
+        def core_match(g: str, a: str) -> bool:
+            return bool(fcfg.matches_key(f"{g}:{a}"))
+        # 테스트가 sys.modules에 가짜 모듈을 넣을 수 있도록 호출할 때마다 importlib로 찾는다
+        try:
+            pipeline = importlib.import_module("sbmig.fwupgrade.pipeline")
+            summary = pipeline.upgradable_summary(self.ws.root, rules, core_match)
+        except Exception as e:  # noqa: BLE001 - 판단하지 못하면 업그레이드 실패로 멈춘다. 트리는 그대로다
+            log.error("framework upgrade: the upgradable check failed: %s", type(e).__name__)
+            return self._upgrade_failed(report, e, "kept")
+        if not getattr(summary, "framework", False):
+            # pom이 프레임워크를 선언하지 않았다. 분석이 다른 근거로 찾으면 그때 알린다(_upgrade_not_applied)
+            self._upgrade_not_planned = (up.SKIP_NO_ROOT_POM if not (self.ws.root / "pom.xml").is_file()
+                                         else up.SKIP_NOT_DECLARED)
+            log.info("접수: 프레임워크 업그레이드 - pom이 프레임워크를 선언하지 않아 올리지 않음 (%s)",
+                     self._upgrade_not_planned)
+            return True
+        if not getattr(summary, "upgradable", False):
+            return self._upgrade_skipped(report, fw_name, up.SKIP_BOOT_LINE, str(summary.reason or ""),
+                                         from_version=str(getattr(summary, "current_version", "") or ""))
+        try:
+            from sbmig.build.boot_bom import local_repository
+            facts = up.build_facts(self.cfg, self._upgrade_lookup(), summary, rules, local_repository(self.cfg))
+        except Exception as e:  # noqa: BLE001 - 사실을 모으지 못하면 트리를 건드리지 않고 멈춘다
+            log.error("framework upgrade: the repository facts could not be gathered: %s", type(e).__name__)
+            return self._upgrade_failed(report, e, "kept")
+        for n in facts.notes:
+            log.info("접수: 프레임워크 업그레이드 - %s", n)
+        if facts.problem or facts.pom is None:
+            return self._upgrade_unavailable(report, facts.problem or "no repository facts", "")
+        self._upgrade_pending = up.PendingUpgrade(framework=fw_name, rules=rules, core_match=core_match,
+                                                  facts=facts, summary=summary)
+        self.ws.journal({"event": "framework_upgrade_planned", "framework": fw_name,
+                         "from_version": str(summary.current_version or ""), "to_version": facts.target,
+                         "boot_version": facts.pom.boot_version, "source": facts.source,
+                         **({"dry_run": True} if self._dry_run else {})})
+        log.info("접수: 프레임워크 업그레이드 예정 (%s 프레임워크 %s -> %s, Spring Boot %s, 대상 버전 출처: %s). 레시피 다음에 적용",
+                 fw_name, summary.current_version or "?", facts.target, facts.pom.boot_version or "?", facts.source)
+        return True
+
+    def _upgrade_unavailable_cause(self) -> str:
+        """업그레이드를 쓸 수 없는 진짜 이유를 설정 이름으로 반환한다. 쓸 수 있으면 빈 문자열이다."""
+        ucfg = getattr(self.cfg, "upgrade", None)
+        if ucfg is None or not bool(getattr(ucfg, "enabled", False)):
+            return "upgrade.enabled is false"
+        if not str(getattr(ucfg, "min_version", "") or "").strip():
+            return "upgrade.min_version is empty"
+        if not self._framework_name():
+            return "the framework has no name"
+        return ""
+
+    def upgrade_available(self) -> bool:
+        """프레임워크 업그레이드를 쓸 수 있으면 True를 반환한다.
+        ``upgrade.enabled``, ``upgrade.min_version``, 프레임워크 이름이 모두 있어야 한다."""
+        ucfg = getattr(self.cfg, "upgrade", None)
+        return bool(ucfg is not None and ucfg.available() and self._framework_name())
+
+    @property
+    def upgrade_planned(self) -> bool:
+        """이 실행에서 프레임워크 업그레이드를 적용할 예정이면 True를 반환한다. 접수 단계가 정한다."""
+        return getattr(self, "_upgrade_pending", None) is not None
+
+    def _upgrade_lookup(self) -> Any:
+        """업그레이드의 대상 버전과 릴리스를 찾을 저장소 조회기를 반환한다. 전환과 같은 조회기다.
+        만들 수 없으면 None을 반환한다."""
+        return self._convert_version_lookup()
+
+    def _step_framework_upgrade(self, pr: PhaseResult, step: PlanStep) -> bool:
+        """``transform.framework_upgrade`` 단계를 실행한다. 레시피가 남긴 트리에 업그레이드를 적용하고 커밋한다.
+        실패하면 레시피가 남긴 상태로 되돌리고 실행을 중단한다.
+
+        FIX1.md section A.4: `pipeline.upgrade_project` on the tree the recipes left, `check_result`,
+        `_upgrade_apply_and_commit` (copies aside, commit `upgrade: framework on Spring Boot`), then
+        `_upgrade_done` (report, flag, journal `framework_upgraded`, files) and `_upgrade_refresh` (what later
+        stages read as the project's own). A failure stops the run (`_RunAborted` after `_upgrade_failed`)."""
+        self._flush_notes(pr)
+        p = getattr(self, "_upgrade_pending", None)
+        report = self.report
+        assert report is not None
+        if p is None:
+            pr.notes.append(f"{step.id}: no framework upgrade was planned at intake")
+            return True
+        from sbmig.loop import upgrade as up
+        if self._dry_run:
+            pr.notes.append(f"{step.id}: dry-run → framework upgrade not applied")
+            self.ws.journal({"event": "framework_upgrade_skipped", "reason": "dry_run", "framework": p.framework})
+            return True
+        if self._recipes_missing:
+            # 레시피가 돌지 않은 소스 위에 프레임워크의 jakarta 라인을 올리면 reduced보다 나쁘다. 올리지 않는다
+            pr.notes.append(f"{step.id}: skipped — the recipes did not run ({self._recipes_missing})")
+            self._upgrade_skipped(report, p.framework, up.SKIP_NO_RECIPES, self._recipes_missing,
+                                  from_version=str(getattr(p.summary, "current_version", "") or ""))
+            return True
+        try:
+            pipeline = importlib.import_module("sbmig.fwupgrade.pipeline")
+            model = importlib.import_module("sbmig.fwupgrade.model")
+            import dataclasses
+            pom_facts = dataclasses.replace(p.facts.pom, asis_poms=self._asis_poms(p.rules))
+            options = model.UpgradeOptions(framework=p.framework, core_match=p.core_match, facts=pom_facts)
+            result = pipeline.upgrade_project(self.ws.root, p.rules, options)
+            problems = list(getattr(result, "errors", None) or []) + list(pipeline.check_result(self.ws.root, result, p.rules))
+        except Exception as e:  # noqa: BLE001 - 파이프라인의 버그도 보고서를 남기고 깨끗하게 멈춘다
+            log.error("framework upgrade failed: %s", type(e).__name__, exc_info=True)
+            self._upgrade_failed(report, e, "kept", after_recipes=True)
+            raise _RunAborted(self.abort_reason or "framework upgrade failed") from None
+        if problems:
+            more = f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""
+            log.error("framework upgrade: %d problem(s) in the planned edits: %s", len(problems),
+                      "; ".join(problems[:5]))
+            self._upgrade_failed(report, f"{problems[0]}{more}", "kept", after_recipes=True)
+            raise _RunAborted(self.abort_reason or "framework upgrade failed")
+        if not getattr(result, "upgraded", False):
+            from sbmig.loop import upgrade as up
+            self._upgrade_skipped(report, p.framework, up.SKIP_NOTHING, str(result.reason or ""), result=result,
+                                  rules=p.rules)
+            pr.notes.append(f"{step.id}: nothing to change for the framework's Spring Boot line")
+            return True
+        if not self._upgrade_apply_and_commit(report, result, p.framework, p.rules):
+            raise _RunAborted(self.abort_reason or "framework upgrade failed")
+        info = report.upgrade
+        pr.notes.append(f"{step.id}: framework {info.from_version or '?'} → {info.to_version} on Spring Boot "
+                        f"{info.boot_version or '?'}, {len(result.edits)} file edit(s), {info.items_total} item(s)")
+        self._upgrade_refresh(report)
+        return True
+
+    def _asis_poms(self, rules: Any) -> Optional[dict[str, bytes]]:
+        """지금 트리에 있는 pom마다 as-is 스냅샷 커밋의 내용(올라온 그대로의 바이트)을 반환한다. 예외를 던지지 않는다.
+        스냅샷이 없으면 None이다. 스냅샷에 없던 pom과 읽지 못한 내용, 크기 제한을 넘은 내용은 넣지 않는다.
+
+        For the pom rules (`PomFacts.asis_poms`): a version the project pinned is told from one this run's recipes
+        wrote. One `git cat-file --batch` over the snapshot's blobs, capped at `files.max_xml_kb`."""
+        try:
+            base = self.ws.first_commit()
+            entries = self.ws.tree_entries(base)
+        except Exception as e:  # noqa: BLE001 - 스냅샷이 없으면 비교할 것이 없다
+            log.debug("framework upgrade: no as-is snapshot for the pom facts: %s", type(e).__name__)
+            return None
+        try:
+            from sbmig.fwupgrade.contextxml import max_xml_bytes
+            limit = max_xml_bytes(rules)
+            wanted = [p for p in self.ws.pom_files() if p in entries]
+            by_sha: dict[str, list[str]] = {}
+            for p in wanted:
+                by_sha.setdefault(entries[p][1], []).append(p)
+            out: dict[str, bytes] = {}
+            for sha, data, _size in self.ws._cat_blobs(list(by_sha), limit):   # noqa: SLF001 - 같은 패키지의 읽기 도구
+                if data is not None:
+                    for p in by_sha.get(sha, []):
+                        out[p] = data
+            return out
+        except Exception as e:  # noqa: BLE001 - 읽지 못하면 빈 dict다. 그때 pom 규칙은 지금 트리만 본다
+            log.warning("framework upgrade: the as-is poms could not be read: %s", type(e).__name__)
+            return {}
+
+    def _upgrade_refresh(self, report: RunReport) -> None:
+        """업그레이드 커밋 뒤에 이후 단계가 "프로젝트 자신의 것"으로 읽는 정보를 업그레이드한 트리에서 다시 정한다.
+        수정 루프에 업그레이드 기록을 주고, 버전 결정기를 업그레이드한 트리의 effective pom으로 다시 만든다. 예외를 던지지 않는다.
+
+        Readers (FIX1.md A.4): `BuildFixLoop.upgrade` (scope facts, the fixer's target text) = `report.upgrade`;
+        `BuildFixLoop._version_resolver`: the as-is capture (`depmgmt.json`, taken at intake from the uploaded tree)
+        stays `asis`, the capture of the upgraded tree (`depmgmt-after-restructure.json`, `_effective_pom_after`)
+        becomes `after` (None when it cannot be taken: then the as-is build's versions only). The framework guard
+        compares an attempt with its commit's parent (`pre`), which is at or after the upgrade commit."""
+        if self.loop is None:
+            return
+        self.loop.upgrade = report.upgrade
+        try:
+            from sbmig.build.effective import load_effective
+
+            from .fixloop import VersionResolver
+            try:
+                asis = load_effective(self.ws) or None
+            except Exception:  # noqa: BLE001 - as-is 캡처가 없으면 비워 둔다
+                asis = None
+            after = self._effective_pom_after()
+            self.loop._version_resolver = VersionResolver(asis, after, self.loop._repository)  # noqa: SLF001
+            self.ws.journal({"event": "framework_upgrade_facts", "after_capture": after is not None})
+        except Exception as e:  # noqa: BLE001 - 버전 결정기를 다시 만들지 못해도 실행은 계속한다
+            log.warning("framework upgrade: the fix loop's version facts were not refreshed: %s", type(e).__name__)
+
+    def _upgrade_apply_and_commit(self, report: RunReport, result: Any, fw_name: str, rules: Any) -> bool:
+        """편집을 쓰고 업그레이드 커밋을 만든다. 쓰기 전에 바뀔 파일을 모두 실행 폴더에 복사해 둔다.
+        중간에 실패하면 복사본을 되돌리고 False를 반환한다. Ctrl-C 같은 중단도 되돌린 뒤 다시 던진다.
+
+        `sbmig.loop.upgrade.EditApplier` copies to `<run dir>/upgrade/asis/`, writes `<run dir>/upgrade/apply.json`
+        and then the edits; the commit stages the tree as usual plus the files the upgrade created, force-added
+        even when ignore rules hide them (rule 10). Before anything is written the step stops when an existing
+        file it would change, move or remove is untracked at the commit before the step and hidden by the ignore
+        rules (`upgrade.hidden_existing`). From the first copy aside to the commit or the completed roll back a
+        SIGTERM in the main thread is an interrupt (`upgrade.sigterm_as_interrupt`, rule 13). On a failure after
+        the writes (the commit) the applier rolls back and the index is reset to the commit before the step (the
+        recipes' commits stay). The aside folder and the marker are removed after the commit (they
+        hold copies of the project's own files) and after a complete roll back."""
+        from sbmig.loop import upgrade as up
+        pre = self.ws.head()
+        udir = self.ws.run_dir / up.UPGRADE_DIR
+        aside, marker = udir / up.ASIDE_DIR, udir / up.MARKER_FILE
+        ap = up.EditApplier(self.ws.root, list(result.edits), aside, marker)
+        try:
+            ap.check()
+        except up.ApplyRefused as e:
+            log.error("framework upgrade: the edits were refused before writing: %s", e)
+            return self._upgrade_failed(report, str(e), "kept", after_recipes=True)
+        hidden = up.hidden_existing(self.ws._git, pre, ap.touched)
+        if hidden:
+            # 무시 규칙에 가려진 기존 파일은 나중의 되돌리기가 복구하지 못한다. 아무것도 쓰기 전에 멈춘다
+            log.error("framework upgrade: %d existing file(s) hidden by the ignore rules would change", len(hidden))
+            return self._upgrade_failed(report, up.hidden_reason(hidden), "kept", after_recipes=True, limit=700)
+        with up.sigterm_as_interrupt():
+            try:
+                ap.apply()
+                # 업그레이드가 새로 만든 파일은 무시 규칙에 걸려도 커밋에 넣는다. 기존 파일은 강제로 넣지 않는다
+                self._upgrade_add_created(ap.created)
+                sha = self.ws.commit(up.UPGRADE_COMMIT, allow_empty=True)
+                if sha == pre:
+                    raise RuntimeError("the upgrade commit was not made")
+            except up.ApplyRefused as e:
+                return self._upgrade_failed(report, str(e), "kept", after_recipes=True)
+            except up.ApplyFailed as e:
+                self._upgrade_git_back(pre)
+                return self._upgrade_failed(report, e, "restored" if e.restored else "lost", where=str(aside),
+                                            left=e.left, after_recipes=True)
+            except BaseException as e:  # noqa: BLE001 - 커밋이 실패해도 되돌린다. Ctrl-C는 되돌린 뒤 다시 던진다
+                # apply()가 이미 되돌렸으면 그 결과를 쓴다. 두 번 되돌리지 않는다
+                problem, left = ap.rollback() if ap.started else ("", [])
+                self._upgrade_git_back(pre)
+                tree = "restored" if not problem and not left else "lost"
+                if not isinstance(e, Exception):
+                    self._upgrade_failed(report, e, tree, where=str(aside), left=left, after_recipes=True,
+                                         interrupted=True)
+                    raise
+                return self._upgrade_failed(report, e, tree, where=str(aside), left=left, after_recipes=True)
+        try:
+            ap.finish()
+        except OSError as e:
+            log.warning("framework upgrade: the copies of the files were not removed from %s: %s", aside, e)
+        return self._upgrade_done(report, result, fw_name, sha, rules)
+
+    def _upgrade_add_created(self, created: list[str]) -> None:
+        """업그레이드가 새로 만든 파일을 무시 규칙과 상관없이 index에 넣는다. 그래야 나중의 되돌리기가 지우지 않는다.
+
+        Only files the applier created (no copy aside: their content is the upgrade's own) are force-added; a
+        file that existed is staged by the commit's ordinary `add -A` and never forced (FW-UPGRADE rule 10)."""
+        present = [p for p in created if (self.ws.root / p).is_file()]
+        for i in range(0, len(present), 200):
+            chunk = present[i:i + 200]
+            if self.ws._git("add", "-f", "--", *chunk, check=False).returncode != 0:
+                for one in chunk:
+                    self.ws._git("add", "-f", "--", one, check=False)
+
+    def _upgrade_git_back(self, base: str) -> None:
+        """실패한 업그레이드의 커밋과 index를 단계 전 커밋으로 되돌린다. 작업 트리는 건드리지 않는다. 예외를 던지지 않는다."""
+        try:
+            if self.ws.head() != base:
+                self.ws._git("reset", "-q", "--soft", base)
+            self.ws._git("reset", "-q", base, check=False)      # index만 단계 전 커밋으로 맞춘다
+        except Exception as e:  # noqa: BLE001 - git 정리 실패는 로그에만 남긴다
+            log.warning("framework upgrade: git could not be reset to the commit before the step: %s",
+                        type(e).__name__)
+
+    def _upgrade_unavailable(self, report: RunReport, what: str, fix: str) -> bool:
+        """프레임워크 업그레이드를 쓸 수 없어서 실행을 중단한다. 플래그 ``aborted:upgrade-unavailable``을 붙인다.
+        중단 사유는 빠진 설정이나 아티팩트를 이름으로 말한다. 항상 False를 반환한다."""
+        from sbmig.loop.upgrade import FLAG_UNAVAILABLE, UNAVAILABLE_PREFIX
+        self._flag(FLAG_UNAVAILABLE)
+        reason = f"{UNAVAILABLE_PREFIX}{what}" + (f" — {fix}" if fix else "")
+        self._abort(report, reason)
+        self.ws.journal({"event": "framework_upgrade_unavailable", "reason": reason})
+        return False
+
+    def _upgrade_failed(self, report: RunReport, err: BaseException | str, tree: str, *, where: str = "",
+                        left: Optional[list[str]] = None, after_recipes: bool = False,
+                        interrupted: bool = False, limit: int = 300) -> bool:
+        """업그레이드가 실패해서 실행을 중단한다. 플래그 ``aborted:upgrade-failed``를 붙이고 항상 False를 반환한다.
+        중단 사유는 프로젝트가 지금 어떤 상태인지 그대로 말한다.
+        - ``kept``: 작업 트리를 건드리기 전에 실패했다
+        - ``restored``: 쓰던 파일을 모두 되돌렸다
+        - ``lost``: 다 되돌리지 못했다. 사유에 복사본이 있는 곳(``where``)과 남은 경로(``left``)를 쓴다
+        ``after_recipes``면 변환 단계의 실패다. 되돌린 상태는 레시피가 남긴 트리다.
+
+        An exception's text goes through `sbmig.loop.convert.scrub_text` (it may quote a project path, never a
+        value: the pipeline keeps no value in its sentences)."""
+        from sbmig.loop.convert import scrub_text
+        from sbmig.loop.upgrade import FAILED_PREFIX, FLAG_FAILED, failed_tail
+        self._flag(FLAG_FAILED)
+        if isinstance(err, str):
+            text = err
+        else:
+            cause = getattr(err, "cause", None) or err
+            text = f"{type(cause).__name__}: {cause}" if str(cause) else type(cause).__name__
+        msg = " ".join(scrub_text(text, self.cfg).split())[:limit]
+        reason = f"{FAILED_PREFIX}{msg} — {failed_tail(tree, after_recipes, where, left)}"
+        self._abort(report, reason)
+        ev: dict[str, Any] = {"event": "framework_upgrade_failed", "reason": reason, "tree": tree,
+                              "after_recipes": bool(after_recipes), **({"interrupted": True} if interrupted else {})}
+        if where and tree == "lost":
+            ev.update(asis_dir=where, left=list(left or [])[:50])
+        self.ws.journal(ev)
+        return False
+
+    def _upgrade_skipped(self, report: RunReport, fw_name: str, reason: str, detail: str, *, from_version: str = "",
+                         result: Any = None, rules: Any = None, record: bool = True) -> bool:
+        """올릴 것이 없어 트리를 그대로 두고 reduced처럼 계속한다. 저널 한 줄과 인수인계 한 줄을 남긴다.
+        ``reason``은 ``sbmig.loop.upgrade``의 건너뛴 이유 코드다. ``record``가 False면 ``report.upgrade``를 채우지 않는다."""
+        from sbmig.loop import upgrade as up
+        from sbmig.loop.convert import scrub_text
+        if record:
+            if result is not None:
+                info = up.upgrade_info(result, "", up.item_cap(rules))
+            else:
+                from sbmig.core.models import UpgradeInfo
+                info = UpgradeInfo(upgraded=False, framework=fw_name, from_version=from_version)
+            info.upgraded = False
+            report.upgrade = info
+        self.ws.journal({"event": "framework_upgrade_skipped", "reason": reason, "framework": fw_name,
+                         "detail": scrub_text(detail, self.cfg)[:300]})
+        log.info("프레임워크 업그레이드 - 올리지 않고 프로젝트를 그대로 둠 (%s)", reason)
+        self._upgrade_back_to_reduced(report)
+        line = up.skipped_line(reason)
+        if line and line not in report.manual_followups:
+            report.manual_followups.append(line)
+        return True
+
+    def _upgrade_back_to_reduced(self, report: RunReport) -> None:
+        """업그레이드를 적용하지 않은 실행의 프로필을 reduced 방식으로 되돌린다. 예외를 던지지 않는다.
+        ``way``를 비우고 수정 루프는 ``framework.fix_loop``를 따른다. 인수인계의 프레임워크 줄도 reduced 문장으로 바꾼다.
+
+        Rule (FIX3 point 6): a run whose upgrade was not applied behaves in every respect as the way `reduced`.
+        `_mark_upgraded` set `way="upgrade"` and `fix_loop=upgrade.fix_loop` at analyze; the step that skipped
+        undoes both (scope stays `jdk-jakarta`, the evidence stays). `profile.json` is saved again."""
+        prof = self.profile
+        use = getattr(prof, "framework", None) if prof is not None else None
+        if use is None or getattr(use, "way", "") != "upgrade":
+            return
+        try:
+            from sbmig.analyze import framework as fw
+            back = use.model_copy(update={"way": "", "fix_loop": bool(getattr(self.cfg.framework, "fix_loop", False))})
+            old_line, new_line = fw.framework_followup(use), fw.framework_followup(back)
+            prof.framework = back
+            if old_line and old_line in report.manual_followups:
+                i = report.manual_followups.index(old_line)
+                if new_line and new_line not in report.manual_followups:
+                    report.manual_followups[i] = new_line
+                else:
+                    del report.manual_followups[i]
+            self.ws.journal({"event": "framework_way", "way": "reduced", "fix_loop": bool(back.fix_loop)})
+            self.ws.save_model("profile.json", prof)
+        except Exception as e:  # noqa: BLE001 - 프로필을 되돌리지 못해도 실행은 계속한다
+            log.warning("framework upgrade: the profile was not set back to the way 'reduced': %s", type(e).__name__)
+
+    def _upgrade_done(self, report: RunReport, result: Any, fw_name: str, sha: str, rules: Any) -> bool:
+        """업그레이드한 결과를 기록한다. 플래그, 저널, ``report.upgrade``, upgrade/summary.json과 items.json을 남긴다.
+        코드 변경 화면과 changes.patch의 기준 커밋은 바꾸지 않는다. as-is 스냅샷부터 보여 준다.
+
+        Unlike the conversion (`_convert_done`), `ws.change_base_commit` is left alone: the upgrade edits the
+        uploaded project in place, and the requester sees those edits with the recipes' in the code-change view."""
+        from sbmig.loop import upgrade as up
+        info = up.upgrade_info(result, sha, up.item_cap(rules))
+        report.upgrade = info
+        self._flag(up.FLAG_UPGRADED)
+        udir = self.ws.run_dir / up.UPGRADE_DIR
+        try:
+            udir.mkdir(parents=True, exist_ok=True)
+            (udir / up.SUMMARY_FILE).write_text(info.model_dump_json(indent=2), encoding="utf-8")
+            (udir / up.ITEMS_FILE).write_text(json.dumps(up.item_dicts(result), ensure_ascii=False, indent=2),
+                                              encoding="utf-8")
+        except OSError as e:
+            log.warning("framework upgrade: upgrade/summary.json or items.json not written: %s", e)
+        # 웹 화면이 report.json보다 먼저 읽는 줄이다. 확인 항목과 오류는 개수만 넣는다
+        self.ws.journal({"event": "framework_upgraded", "framework": info.framework,
+                         "from_version": info.from_version, "to_version": info.to_version,
+                         "boot_version": info.boot_version, "modules": list(info.modules), "counts": dict(info.counts),
+                         "items_total": int(info.items_total), "items": int(info.items_total),
+                         "errors": len(info.errors), "kept_xml": list(info.kept_xml), "removed": len(info.removed),
+                         "moved": len(info.moved), "commit": sha})
+        log.info("프레임워크 업그레이드 완료 - %s %s -> %s (Spring Boot %s), 모듈 %d개, 확인 항목 %d건",
+                 info.framework, info.from_version or "?", info.to_version, info.boot_version or "?",
+                 len(info.modules), info.items_total)
+        return True
+
+    def _mark_upgraded(self, report: RunReport, profile: ProjectProfile, use: Any) -> Any:
+        """프레임워크 업그레이드를 적용할 실행이면 프로필의 프레임워크 정보에 그 사실을 적는다.
+        ``way``는 ``upgrade``, 수정 루프는 ``upgrade.fix_loop``, 범위는 언제나 jdk-jakarta다(재구성하지 않는다).
+        분석이 프레임워크 근거를 찾지 못했으면 접수에서 찾은 core 아티팩트를 근거로 넣는다. 예정이 없으면 그대로 반환한다.
+
+        FIX1.md A.2: forced whatever `framework.scope` says and whether or not the analyzer found evidence of its
+        own. `reason` carries the planned versions for the planner's scope note (`sbmig.plan.planner.upgrade_reason`);
+        the evidence stays the analysis of the uploaded tree."""
+        p = getattr(self, "_upgrade_pending", None)
+        if p is None:
+            return use
+        from sbmig.core.models import FrameworkEvidence, FrameworkUse
+        from sbmig.loop.upgrade import WAY
+        from sbmig.plan.planner import upgrade_reason
+        ucfg = getattr(self.cfg, "upgrade", None)
+        if use is None:
+            use = FrameworkUse(patterns=list(self.cfg.framework.patterns()))
+        evidence = list(use.evidence)
+        if not evidence:
+            s = p.summary
+            where = next((d.pom for m in s.modules for d in m.family if d.artifact_id == s.core), "pom.xml")
+            evidence = [FrameworkEvidence(artifact=f"{s.group_id}:{s.core}", version=str(s.current_version or ""),
+                                          source="direct", where=where)]
+        use = use.model_copy(update={
+            "way": WAY, "fix_loop": bool(getattr(ucfg, "fix_loop", True)), "scope": "jdk-jakarta",
+            "evidence": evidence, "name": use.name or p.framework,
+            "reason": upgrade_reason(p.facts.target, p.facts.pom.boot_version if p.facts.pom else "")})
+        profile.framework = use
+        try:
+            self.ws.save_model("profile.json", profile)
+        except Exception as e:  # noqa: BLE001 - 프로필 파일을 다시 쓰지 못해도 실행은 계속한다
+            log.warning("profile.json not re-saved after the upgrade mark: %s", type(e).__name__)
+        return use
+
+    def _upgrade_not_applied(self, report: RunReport, use: Any) -> None:
+        """업그레이드를 골랐지만 접수에서 올리지 않기로 했는데 분석이 프레임워크 프로젝트로 보면 그 사실을 알린다.
+        저널 ``framework_upgrade_skipped``와 인수인계 한 줄이다. 이번 실행은 reduced 방식이다."""
+        why = getattr(self, "_upgrade_not_planned", "")
+        if not why or self.upgrade_planned or use is None or not getattr(use, "found", False):
+            return
+        from sbmig.loop import upgrade as up
+        self._upgrade_skipped(report, self._framework_name(), why, f"analysis found the framework ({use.reason})"[:300])
+        self._upgrade_not_planned = ""
+
+    def _fix_loop_key(self) -> str:
+        """수정 루프를 정하는 설정 이름을 반환한다. 업그레이드한 실행은 ``upgrade.fix_loop``다."""
+        return fix_loop_key(getattr(self.profile, "framework", None) if self.profile is not None else None)
+
     def _intake_layout(self, report: RunReport) -> bool:
         """접수 단계에서 pom 구성을 정리한다. 모두 effective-pom 캡처와 다른 Maven 호출보다 먼저 실행한다.
         - 다른 모듈을 복사해 둔 폴더는 이후 검사에서 뺀다
@@ -1815,7 +2304,7 @@ class Orchestrator:
         after an ADF / hollow-reactor first line. Journal `framework_project` / `framework_check`. Contract
         `v2.1z-ak`."""
         use = getattr(profile, "framework", None)
-        if use is None:
+        if use is None and not self.upgrade_planned:
             return
         try:
             fw = importlib.import_module("sbmig.analyze.framework")
@@ -1824,8 +2313,8 @@ class Orchestrator:
             return
         try:
             fcfg = getattr(self.cfg, "framework", None)
-            if not use.found and str(getattr(fcfg, "transitive", "apply")) != "off" and self._real_maven \
-                    and not self._dry_run:
+            if use is not None and not use.found and str(getattr(fcfg, "transitive", "apply")) != "off" \
+                    and self._real_maven and not self._dry_run and not self.upgrade_planned:
                 try:
                     evidence, why = fw.transitive_evidence(self.ws, self.cfg, profile)
                 except Exception as e:  # noqa: BLE001 - 예외를 던지지 않는 함수지만 방어적으로 받는다
@@ -1836,6 +2325,9 @@ class Orchestrator:
                 use = fw.decide_scope(use, self.cfg)
                 profile.framework = use
                 self.ws.save_model("profile.json", profile)
+            # 업그레이드할 실행은 근거와 범위를 여기서 정한다. 분석이 근거를 못 찾았어도 프레임워크 실행이다
+            use = self._mark_upgraded(report, profile, use)
+            self._upgrade_not_applied(report, use)
             if not use.found:
                 self.ws.journal({"event": "framework_check", "found": False, "unchecked": list(use.unchecked)})
                 # 부모 pom도 의존성 트리도 읽지 못했으면 사내 프레임워크인지 알 수 없다. 실행은 그대로 하고 그 사실만 알린다
@@ -1848,7 +2340,8 @@ class Orchestrator:
             self._flag(fw.FLAG)
             self.ws.journal({"event": "framework_project", "scope": use.scope, "artifacts": use.keys(),
                              "evidence": [e.model_dump() for e in use.evidence], "unchecked": list(use.unchecked),
-                             "reason": use.reason, "name": use.name, "fix_loop": bool(use.fix_loop)})
+                             "reason": use.reason, "name": use.name, "fix_loop": bool(use.fix_loop),
+                             **({"way": use.way} if getattr(use, "way", "") else {})})
             what = "JDK와 jakarta만 적용" if use.reduced else "설정에 따라 전체 이관"
             log.info("분석: 사내 프레임워크 프로젝트 (%s) - %s", fw.summary_text(use), what)
             line = fw.framework_followup(use)
@@ -2435,6 +2928,7 @@ class Orchestrator:
         if self.budget.time_exceeded():
             pr.notes.append(f"{step.id} skipped: run time budget exhausted")
             self._flag("time-budget-exhausted")
+            self._recipes_missing = self._recipes_missing or "time budget exhausted"
             return True
         # 선언한 인코딩과 실제 바이트가 다른 pom이 있으면 OpenRewrite 변환 전체가 실패한다. 레시피보다 먼저 바로잡는다
         self._correct_pom_encodings(pr, step)
@@ -2503,6 +2997,7 @@ class Orchestrator:
         Not for the aborting cases (missing recipe id, HTTP blocker, parent not found). Journal
         `rewrite_failed {step, sets, reason}`. A reduced run with this flag is not a success
         (`build_succeeded`). Contract `v2.1z-ay`."""
+        self._recipes_missing = self._recipes_missing or "the recipes failed"
         flags = list(self.report.flags if self.report is not None else []) + \
             (list(self.loop.flags) if self.loop is not None else [])
         if _aborted(flags):
@@ -2812,8 +3307,9 @@ class Orchestrator:
         assert lp is not None
         coords = ", ".join(dict.fromkeys(m.coordinates for m in misses))
         settings = self.cfg.build.settings_file or "default"
-        why = (f"Maven cannot resolve the parent pom {coords}; a framework project keeps its own parent pom, so the "
-               f"repository must serve it (settings: {settings}). Make the repository serve it and rerun")
+        # 업그레이드 단계 전이면 프로젝트 자신의 부모 pom이다. 적용한 뒤에만 업그레이드가 남긴 부모 pom이라고 쓴다
+        why = reduced_parent_reason(coords, settings, bool(getattr(getattr(self.report, "upgrade", None), "upgraded",
+                                                                   False)))
         errors = [BuildError(kind=ErrorKind.PARENT_RESOLUTION, message=err.splitlines()[0][:500], raw=err[:2000],
                              artifact=m.gav, signature=f"parent_resolution|{m.coordinates}", module=step.target)
                   for m in misses]
@@ -3007,6 +3503,8 @@ class Orchestrator:
         mode = self._step_mode(step)
         if mode == JSP_JAKARTA_MODE:
             return self._step_jsp_jakarta(pr, step)
+        if mode == FRAMEWORK_UPGRADE_MODE:
+            return self._step_framework_upgrade(pr, step)
         if self._dry_run:
             pr.notes.append(f"{step.id}: dry-run → restructure ({mode}) not applied")
             return True
@@ -3820,13 +4318,15 @@ class Orchestrator:
             return False
         if self.no_fix_loop:
             # 프레임워크 프로젝트는 변환 뒤 한 번만 빌드한다. 남은 오류는 그대로 담당자에게 넘긴다
-            n = self.errors.note_open(NO_FIX_LOOP_NOTE)
-            pr.notes.append(f"{step.id}: failed; no fix loop (framework project, framework.fix_loop: false) — "
+            key = self._fix_loop_key()
+            applied = bool(getattr(getattr(self.report, "upgrade", None), "upgraded", False))
+            n = self.errors.note_open(no_fix_loop_note(applied, key))
+            pr.notes.append(f"{step.id}: failed; no fix loop (framework project, {key}: false) — "
                             f"{first.error_count} error(s) stay for the owners")
             self.ws.journal({"event": "verify_loop_skipped", "step": step.id, "target": step.target,
-                             "reason": "framework.fix_loop: false", "errors": first.error_count, "entries": n})
-            log.info("final build failed with %d error(s); framework project (framework.fix_loop: false) → no fix "
-                     "loop, the converted tree is delivered as it is", first.error_count)
+                             "reason": f"{key}: false", "errors": first.error_count, "entries": n})
+            log.info("final build failed with %d error(s); framework project (%s: false) → no fix "
+                     "loop, the converted tree is delivered as it is", first.error_count, key)
             return False
         clusters = self.loop._cluster(list(first.errors), step.target)          # noqa: SLF001 - 같은 패키지
         covering = [self.blocked.covering(c) for c in clusters]
@@ -3917,7 +4417,9 @@ class Orchestrator:
         ADF 줄과 소스 없는 reactor 줄 바로 뒤에 들어간다."""
         if not self.no_fix_loop or not any(not r.ok for r in self._verify_results):
             return
-        line = no_fix_loop_followup(len(report.unresolved))
+        # 업그레이드를 적용한 실행만 업그레이드 뒤라고 쓴다. 정했지만 적용하지 않은 실행은 설정 이름만 upgrade.fix_loop다
+        line = no_fix_loop_followup(len(report.unresolved), bool(getattr(report.upgrade, "upgraded", False)),
+                                    self._fix_loop_key())
         if line not in report.manual_followups:
             report.manual_followups.insert(self._first_lines_end(report), line)
 

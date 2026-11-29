@@ -63,8 +63,10 @@ from .context import (
     fence_for,
     format_error_line,
     lang_for,
+    plain_version,
     scope_target_text,
     target_text,
+    upgrade_of,
     with_target,
 )
 from .script_protocol import (
@@ -148,14 +150,17 @@ def script_helper_api_doc(extra_imports: tuple[str, ...] = (), timeout_s: Option
 @lru_cache(maxsize=8)
 def load_script_prompts(version: str = "v1", extra_imports: tuple[str, ...] = (),
                         timeout_s: Optional[int] = None, target: str = "", scope: str = "full",
-                        java: str = "") -> tuple[str, jinja2.Template]:
+                        java: str = "", upgrade: Optional[tuple[str, str]] = None) -> tuple[str, jinja2.Template]:
     """수정 스크립트 요청의 system 프롬프트와 user 템플릿을 읽는다. 헬퍼 API 표와 허용 import도 채워 넣는다.
     목표 버전 `{{ target }}`은 프롬프트 파일에 쓰지 않고 `target` 인자로 채운다.
     ``scope``가 ``jdk-jakarta``이면 프레임워크 프로젝트용 소개와 규칙이 들어간다.
+    ``upgrade``가 있으면 프레임워크 업그레이드를 적용한 실행용 문장이 들어간다.
 
     The helper API block comes from `sbmig.script.helper_api_doc` when provided, else from the table in
     `script_system_<version>.md` (both mirror the INTERFACES.md "Script contract (S)" table).
     `target` "" = TargetConfig defaults; `{{ java }}` = target Java version ("" = TargetConfig default).
+    `upgrade` = `(to_version, boot_version)` of an upgraded run, only read with scope `jdk-jakarta` (None renders
+    the reduced text byte for byte as before).
     Raises FileNotFoundError when the prompt version is missing."""
     sys_path = PROMPTS_DIR / f"script_system_{version}.md"
     user_path = PROMPTS_DIR / f"script_user_{version}.md.j2"
@@ -166,7 +171,8 @@ def load_script_prompts(version: str = "v1", extra_imports: tuple[str, ...] = ()
         helper_api=script_helper_api_doc(extra_imports, timeout_s),
         allowed_imports=", ".join(f"`{m}`" for m in script_allowed_imports(extra_imports)),
         target=target or target_text(None), scope=scope or "full",
-        java=java or str(TargetConfig().java_version))
+        java=java or str(TargetConfig().java_version),
+        upgrade=tuple(plain_version(v) for v in upgrade) if upgrade and scope == "jdk-jakarta" else None)
     user_t = env.from_string(user_path.read_text(encoding="utf-8"))
     return system.strip() + "\n", user_t
 
@@ -384,6 +390,8 @@ class LLMFixer:
         self.script_checker = script_checker
         self._script_prompts: Optional[tuple[str, jinja2.Template]] = None
         self._reduced_prompts: Optional[tuple[str, jinja2.Template]] = None   # 범위 jdk-jakarta용 프롬프트
+        # 프레임워크를 업그레이드한 실행용 프롬프트. (올린 버전, Spring Boot 버전)마다 둔다
+        self._upgrade_prompts: dict[tuple[str, str], tuple[str, jinja2.Template]] = {}
         # verify_guide는 텍스트만 반환한다. 그래서 사용량을 여기 남긴다. 수정 루프가 이 값을 예산에 반영한다
         self.last_verify_usage = LLMUsage()
         self.verify_usage = LLMUsage()
@@ -425,8 +433,8 @@ class LLMFixer:
         packed: Optional[PackedContext] = None
         try:
             # 프레임워크 프로젝트(범위 jdk-jakarta)는 재구성과 Boot 목표가 없는 system 프롬프트를 쓴다
-            system, user_t = (self.script_prompts("jdk-jakarta") if getattr(ctx, "scope", "full") == "jdk-jakarta"
-                              else self.script_prompts())
+            system, user_t = (self.script_prompts("jdk-jakarta", upgrade_of(ctx))
+                              if getattr(ctx, "scope", "full") == "jdk-jakarta" else self.script_prompts())
             log.info("script prompt for %s (%s%s): packing %d error(s) (%d advisory hint(s), %d KB hint(s), %d "
                      "reference file(s)%s)", cluster.id, mode, f" of v{base.version}" if mode == "augment" and base
                      else "", len(cluster.errors), len(ctx.advisory_hints), len(ctx.kb_hints), len(ctx.reference_files),
@@ -658,7 +666,7 @@ class LLMFixer:
         lang = describe_language(self.cfg)
         # 프레임워크 프로젝트(범위 jdk-jakarta)에는 Boot 목표가 없다. Java와 jakarta만 목표로 쓴다
         reduced = ctx is not None and getattr(ctx, "scope", "full") == "jdk-jakarta"
-        target = scope_target_text(self.cfg) if reduced else target_text(self.cfg)
+        target = scope_target_text(self.cfg, upgrade_of(ctx)) if reduced else target_text(self.cfg)
         system = load_verify_prompt(self.cfg.llm.prompt_version, target).replace("{{ language }}", lang)
         # 이 안내는 수정을 적용한 직후, 재빌드 전에 만든다. 빌드가 통과했다고 쓰면 안 된다
         parts = [("A fix applied to this project raised a dependency's major version or replaced a library. The "
@@ -695,12 +703,28 @@ class LLMFixer:
         parts.append(f"Answer with the 운영자 확인 lines only, inside <verify>…</verify>, written in {lang}.")
         return [ChatMessage(role="system", content=system), ChatMessage(role="user", content="\n\n".join(parts) + "\n")]
 
-    def script_prompts(self, scope: str = "full") -> tuple[str, jinja2.Template]:
+    def script_prompts(self, scope: str = "full",
+                       upgrade: Optional[tuple[str, str]] = None) -> tuple[str, jinja2.Template]:
         """스크립트 요청의 system 프롬프트와 user 템플릿을 반환한다.
         처음 쓸 때 `llm.prompt_version`으로 읽고, 그 버전이 없으면 v1을 쓴다.
         ``scope``가 ``jdk-jakarta``이면 프레임워크 프로젝트용 프롬프트를 반환한다.
+        ``upgrade``가 있으면 프레임워크를 업그레이드한 실행용 프롬프트를 반환한다.
 
-        The reduced prompts are cached in `_reduced_prompts`, apart from `_script_prompts`."""
+        The reduced prompts are cached in `_reduced_prompts`, apart from `_script_prompts`; the upgraded ones per
+        `(to_version, boot_version)` in `_upgrade_prompts`."""
+        if scope == "jdk-jakarta" and upgrade is not None:
+            key = (str(upgrade[0]), str(upgrade[1]))
+            if key not in self._upgrade_prompts:
+                extra = tuple(self.cfg.script.extra_allowed_imports)
+                timeout = self.cfg.script.timeout_seconds
+                java = str(getattr(getattr(self.cfg, "target", None), "java_version", "") or "")
+                try:
+                    got = load_script_prompts(self.cfg.llm.prompt_version, extra, timeout, target_text(self.cfg),
+                                              "jdk-jakarta", java, key)
+                except FileNotFoundError:
+                    got = load_script_prompts("v1", extra, timeout, target_text(self.cfg), "jdk-jakarta", java, key)
+                self._upgrade_prompts[key] = got
+            return self._upgrade_prompts[key]
         if scope == "jdk-jakarta":
             if self._reduced_prompts is None:
                 extra = tuple(self.cfg.script.extra_allowed_imports)
