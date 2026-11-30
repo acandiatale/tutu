@@ -1,0 +1,23 @@
+# Per-fixture config override (fw-upgrade-rootless), appended after config/artifacts.local-e2e.yml.
+# The company shape handled the upgrade way: no pom.xml at the project root, APP/pom.xml is the parent and
+# aggregator of APP/BATCH (jar), APP/WEB (war) and APP/EAR (ear); DB/, STATIC/ and DEV/ hold no pom.
+# Intake generates a temporary root aggregator listing APP; the run uses it and removes it again before anything
+# is delivered (commit `finalize: generated root pom removed (APP)`, docs/INTERFACES.md "v2.1z-co").
+framework:
+  artifacts: ["example-fw-core"]
+  mode: upgrade
+# Only the floor is pinned (min_version below). upgrade.version stays empty: the target is the newest release
+# of the core artifact in the repository set (the local repository, where fixtures/libs/install.sh put 1.0.0 and
+# 2.0.0).
+upgrade:
+  # The first version of the stand-in's Boot line (required: without it the upgrade is not available).
+  min_version: "2.0.0"
+  # A placeholder base on a reserved host: the service XML and the SQL file get <base>/service and <base>/query.
+  xmlns_base: "http://www.example.invalid/examplefw"
+# v2 replayed LLM (llm.provider fake): a correct run needs no model call; a fix-script request would get "no fix".
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-upgrade-rootless/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-upgrade-rootless

@@ -1,0 +1,626 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "pom",
+  "libraries": [
+    "logback",
+    "javax-servlet",
+    "jsp",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-upgraded",
+      "framework-project",
+      "aggregator-generated",
+      "aggregator-removed"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-converted",
+      "restructure-failed",
+      "hollow-reactor",
+      "rewrite-failed",
+      "rewrite-parse-problems",
+      "javax-api-on-classpath",
+      "ear-module-dropped",
+      "reactor-duplicate-removed"
+    ],
+    "followups_contains": [
+      "no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it again; the result keeps the project's own structure, build it from APP as before"
+    ],
+    "handover": {
+      "from_here_contains": [
+        "no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it again; the result keeps the project's own structure, build it from APP as before"
+      ]
+    },
+    "journal_events": [
+      {
+        "event": "aggregator_generated",
+        "path": "pom.xml",
+        "modules": [
+          "APP"
+        ]
+      },
+      {
+        "event": "framework_mode",
+        "framework_mode": "upgrade"
+      },
+      {
+        "event": "framework_upgrade_planned",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0"
+      },
+      {
+        "event": "framework_project",
+        "scope": "jdk-jakarta",
+        "way": "upgrade",
+        "name": "Example"
+      },
+      {
+        "event": "plan",
+        "scope": "jdk-jakarta",
+        "steps": [
+          "transform.rewrite",
+          "transform.jsp_jakarta",
+          "transform.framework_upgrade",
+          "verify.build"
+        ]
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true
+      },
+      {
+        "event": "framework_upgraded",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0",
+        "errors": 0,
+        "removed": 3,
+        "kept_xml": [
+          "classpath:applicationContext.xml"
+        ],
+        "modules.0.path": "APP",
+        "modules.0.web": "false",
+        "modules.0.packaging": "pom",
+        "modules.0.changed": "true",
+        "modules.1.path": "APP/BATCH",
+        "modules.1.web": "false",
+        "modules.1.packaging": "jar",
+        "modules.1.changed": "true",
+        "modules.1.from_version": "1.0.0",
+        "modules.2.path": "APP/WEB",
+        "modules.2.web": "true",
+        "modules.2.packaging": "war",
+        "modules.2.changed": "true",
+        "modules.2.from_version": "1.0.0",
+        "modules.3.path": "APP/EAR",
+        "modules.3.web": "false",
+        "modules.3.packaging": "ear",
+        "modules.3.changed": "true",
+        "modules.-1.path": "APP/EAR",
+        "counts.poms": 2,
+        "counts.dispatcher_files": 2,
+        "counts.registrations": 2,
+        "counts.files_removed": 3,
+        "modules.0.edited": "true",
+        "modules.1.edited": "false",
+        "modules.2.edited": "true",
+        "modules.3.edited": "false"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "aggregator_removed",
+        "path": "pom.xml",
+        "modules": [
+          "APP"
+        ]
+      },
+      {
+        "event": "deptree",
+        "module": "APP/WEB",
+        "ok": true
+      },
+      {
+        "event": "javax_api_inventory",
+        "jars": []
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "aggregator_kept"
+      },
+      {
+        "event": "framework_upgraded",
+        "modules.4.path": "regex:.*"
+      },
+      {
+        "event": "framework_upgraded",
+        "modules.0.path": "."
+      },
+      {
+        "event": "framework_upgrade_skipped"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "framework_upgrade_unavailable"
+      },
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "rewrite",
+        "ok": false
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "aggregator_generated"
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite"
+      },
+      {
+        "event": "framework_upgraded"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "aggregator_removed"
+      }
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-rootless",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_absent": {
+          "path": "pom.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/deploy"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "../result.zip",
+          "present": [
+            "project/APP/pom\\.xml",
+            "project/APP/BATCH/pom\\.xml",
+            "project/APP/WEB/pom\\.xml",
+            "project/APP/EAR/pom\\.xml",
+            "project/DB/01-schema\\.sql",
+            "project/STATIC/index\\.html",
+            "project/DEV/run-batch\\.sh"
+          ],
+          "absent": [
+            "project/pom\\.xml",
+            "project/.*/target/.*"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../changes.patch",
+          "contains": "diff --git a/APP/pom.xml b/APP/pom.xml",
+          "not_contains": "diff --git a/pom.xml b/pom.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../codediff/index.json",
+          "contains": "\"path\": \"APP/pom.xml\"",
+          "not_contains": "\"pom.xml\""
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DB/01-schema.sql",
+          "source": "DB/01-schema.sql"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DB/02-seed.sql",
+          "source": "DB/02-seed.sql"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "STATIC/index.html",
+          "source": "STATIC/index.html"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "STATIC/css/common.css",
+          "source": "STATIC/css/common.css"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DEV/NOTES.txt",
+          "source": "DEV/NOTES.txt"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DEV/run-batch.sh",
+          "source": "DEV/run-batch.sh"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "APP/pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "APP/pom.xml",
+          "packaging": "pom"
+        }
+      },
+      {
+        "pom_module_list": {
+          "path": "APP/pom.xml",
+          "modules": [
+            "BATCH",
+            "WEB",
+            "EAR"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/pom.xml",
+          "contains": "<groupId>com.example.ledger</groupId>",
+          "not_contains": "<spring.version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/pom.xml",
+          "contains": "<example-fw.version>2.0.0</example-fw.version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/pom.xml",
+          "contains": "<java.version>21</java.version>"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "APP/BATCH/pom.xml",
+          "group_id": "com.example.ledger",
+          "artifact_id": "ledger-app",
+          "version": "1.0.0"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/BATCH/pom.xml",
+          "not_contains": "spring-boot"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "APP/WEB/pom.xml",
+          "group_id": "com.example.ledger",
+          "artifact_id": "ledger-app",
+          "version": "1.0.0"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "APP/WEB/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "pom_dependency_present": {
+          "path": "APP/WEB/pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-webmvc",
+            "org.springframework.boot:spring-boot-starter-tomcat",
+            "org.apache.tomcat.embed:tomcat-embed-jasper",
+            "jakarta.servlet:jakarta.servlet-api",
+            "com.example.ledger:ledger-batch",
+            "com.example.fw:example-fw-core"
+          ]
+        }
+      },
+      {
+        "pom_dependency_absent": {
+          "path": "APP/WEB/pom.xml",
+          "artifacts": [
+            "javax.servlet:javax.servlet-api",
+            "javax.servlet:jstl"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/pom.xml",
+          "contains": "<artifactId>spring-boot-maven-plugin</artifactId>"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "APP/EAR/pom.xml",
+          "group_id": "com.example.ledger",
+          "artifact_id": "ledger-app",
+          "version": "1.0.0"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/EAR/pom.xml",
+          "contains": "<packaging>ear</packaging>",
+          "not_contains": "spring-boot"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/web.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/action-servlet.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/json-servlet.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/jsp/ledger/list.jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "contains": "package com.example.ledger.boot;",
+          "not_contains": "deploy"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "contains": "extends SpringBootServletInitializer"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/boot/WebXmlRegistrations.java",
+          "contains": "new com.example.ledger.web.RequestLogFilter()"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/resources/application.properties",
+          "contains": "example.web.mvc.url-pattern=*.mvc"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"ledgerCodeFormatter\" class=\"com.example.ledger.core.LedgerCodeFormatter\">",
+          "not_contains": "id=\"serviceManager\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/ledger/web/RequestLogFilter.java",
+          "contains": "import jakarta.servlet.Filter;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/BATCH/src/main/java/com/example/ledger/batch/LedgerBatchMain.java",
+          "contains": "import com.example.fw.core.FwStrings;"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "APP/BATCH/target/ledger-batch-1.0.0.jar",
+          "present": [
+            "com/example/ledger/batch/LedgerBatchMain\\.class",
+            "com/example/ledger/core/LedgerCodeFormatter\\.class"
+          ],
+          "absent": [
+            "BOOT-INF/.*",
+            "org/springframework/boot/loader/.*"
+          ]
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "APP/WEB/target/ledger-web.war",
+          "present": [
+            "WEB-INF/classes/com/example/ledger/boot/LedgerWebApplication\\.class",
+            "WEB-INF/classes/com/example/ledger/boot/WebXmlRegistrations\\.class",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/jsp/ledger/list\\.jsp",
+            "css/ledger\\.css",
+            "WEB-INF/lib/ledger-batch-1\\.0\\.0\\.jar",
+            "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar",
+            "WEB-INF/lib-provided/tomcat-embed-jasper-.*\\.jar",
+            "org/springframework/boot/loader/launch/WarLauncher\\.class"
+          ],
+          "absent": [
+            "WEB-INF/web\\.xml",
+            "WEB-INF/[^/]*-servlet\\.xml",
+            "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
+            "WEB-INF/lib/(javax|jakarta)\\.servlet-api-.*\\.jar",
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+          ]
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "APP/EAR/target/ledger.ear",
+          "present": [
+            "META-INF/application\\.xml",
+            "com\\.example\\.ledger-ledger-web-1\\.0\\.0\\.war"
+          ],
+          "absent": [
+            "lib/.*",
+            ".*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Framework upgraded"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Framework version: `1.0.0` → `2.0.0`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Modules: `APP` (not web, pom), `APP/BATCH` (files untouched, the parent pom's changes apply, jar), `APP/WEB` (made a Spring Boot application, war), `APP/EAR` (files untouched, the parent pom's changes apply, ear)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it again; the result keeps the project's own structure, build it from APP as before",
+          "not_contains": "no aggregator pom: sbmig generated"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`aggregator-removed`: the generated root pom was used only while the run worked"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "# Migration report — ledger-app"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| As-is | java 1.8, spring boot -, spring 5.3.39, 4 pom(s) |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "  - `APP/EAR/pom.xml`: the WAR this EAR packages is now a Spring Boot application (Jakarta Servlet 6): check that the server the EAR is deployed to supports that line and whether the version of `application.xml` has to be raised (`APP/EAR`)."
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "  - `APP/BATCH/pom.xml`: module `APP/BATCH`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "kept because no datasource was moved to `spring.datasource.*` — `queryLoader`",
+          "not_contains": "kept because the datasource stays in the XML"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../errors.md",
+          "contains": "# Error list — ledger-app — ",
+          "not_contains": "# Error list — ledger — "
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../upgrade/items.json",
+          "contains": "\"what\": \"ear-packaging: APP/EAR\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "org.openrewrite.java.spring.framework.UpgradeSpringFramework_7_0 | 5 | yes |"
+        }
+      }
+    ]
+  }
+}

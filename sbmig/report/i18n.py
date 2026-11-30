@@ -642,10 +642,13 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "the project: fix the environment and run it again (a fleet re-queues the project)":
         "프로젝트 문제가 아니라 실행 환경(LLM 게이트웨이, Maven, JDK, 저장소 / Nexus, 디스크) 문제로 실행이 "
         "끝났습니다. 환경을 고친 뒤 다시 실행해 주세요(fleet에서는 이 프로젝트를 다시 대기열에 넣습니다).",
-    "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor and are merged into the company layout (layout.generate_aggregator)":
+    "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor (layout.generate_aggregator); in a full migration the restructure then merges them into the company layout":
         "프로젝트 루트에 pom.xml이 없고, 서로 의존하는 pom들(예: APP/BATCH, APP/WEB, APP/EAR)이나 루트 아래 집계 pom "
         "하나(예: ../DEV를 나열한 APP/pom.xml)만 있어서 sbmig가 루트 집계 pom을 만들었습니다. 한 reactor로 함께 "
-        "빌드하고 회사 표준 구조로 합쳤습니다(layout.generate_aggregator).",
+        "빌드합니다(layout.generate_aggregator). 전체 이관에서는 그 다음에 회사 표준 구조로 합칩니다.",
+    "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before":
+        "sbmig가 만든 루트 pom은 실행하는 동안에만 썼고 결과에는 넣지 않았습니다. 빌드는 예전처럼 최상위 pom이 있는 "
+        "폴더에서 하시면 됩니다.",
     "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module":
         "올린 프로젝트가 EAR pom인데 EAR에 묶인 모듈이 폴더에 없습니다(예: APP/EAR만 올린 경우). 모든 모듈이 들어 있는 "
         "상위 폴더로 다시 실행해 주세요.",
@@ -849,9 +852,67 @@ def _no_root_why_ko(why: str) -> str:
     return why
 
 
+def _left_out_poms_ko(m: "re.Match[str]") -> str:
+    """루트 pom이 묶지 않아 이관하지 않은 pom을 알리는 줄을 한국어로 바꾼다. 경로마다 백틱으로 감싼다."""
+    poms = ", ".join(f"`{x.strip()}`" for x in m.group("poms").split(","))
+    where = f"`{m.group('d')}/pom.xml`"
+    if m.group("gen"):
+        where += "이나 sbmig가 만든 루트 pom"
+    return (f"{poms} 파일은 어느 pom에도 나열되어 있지 않고 여기에 의존하는 모듈도 없어서 이관하지 않았습니다. "
+            f"애플리케이션에 필요한 pom이면 {where}의 `<modules>`에 추가한 뒤 마이그레이션을 다시 요청해 주세요.")
+
+
+# 루트 집계 pom을 만든 이유(sbmig.analyze.aggregator의 reason). 예전 문장의 "and the restructure"도 받는다
+_AGG_RUN = r" — a root aggregator pom listing (?P<list>.+?) lets Maven(?: and the restructure)? run from the project root"
+_AGG_WHY_TOP = re.compile(r"^no pom\.xml at the project root; (?P<top>\S+) (?:aggregates the project \((?P<n>\d+) poms"
+                          r"(?:, incl\. (?P<out>.+?) beside it)?\)|is the only top-level pom)" + _AGG_RUN + "$")
+_AGG_WHY_ONE = re.compile(r"^no pom\.xml at the project root; (?P<agg>\S+) is the only aggregator pom \((?P<n>\d+) poms\)"
+                          r"(?: and (?P<others>.+?) depend on it \((?P<edges>.+?)\))?" + _AGG_RUN +
+                          r"(?:; not listed by it and not linked: (?P<ex>.+?) \(left out — add them to its <modules> if "
+                          r"they belong to the application\))?$")
+_AGG_WHY_SIB = re.compile(r"^no pom\.xml at the project root; (?P<n>\d+) poms depend on each other \((?P<edges>.+)\) and "
+                          r"were built one by one — a root aggregator pom builds them in one reactor$")
+
+
+def _spans(text: str, sep: str = ", ") -> str:
+    """목록의 항목마다 백틱으로 감싸 쉼표로 잇는다."""
+    return ", ".join(f"`{x.strip()}`" for x in text.split(sep) if x.strip())
+
+
+def _aggregator_why_ko(why: str) -> str:
+    """루트 집계 pom을 만든 이유를 한국어 문장으로 반환한다. 모르는 모양이면 빈 문자열을 반환한다."""
+    run = "Maven을 프로젝트 루트에서 실행할 수 있게 했습니다."
+    m = _AGG_WHY_TOP.match(why)
+    if m:
+        if m.group("n"):
+            beside = f", 옆에 있는 {_spans(m.group('out'))} 포함" if m.group("out") else ""
+            head = f"프로젝트 전체를 묶는 pom은 `{m.group('top')}`입니다(pom {m.group('n')}개{beside})."
+        else:
+            head = f"최상위 pom은 `{m.group('top')}` 하나입니다."
+        return f"프로젝트 루트에 pom.xml이 없고 {head} 루트 집계 pom에 {_spans(m.group('list'))} 모듈을 나열해 {run}"
+    m = _AGG_WHY_ONE.match(why)
+    if m:
+        out = f"프로젝트 루트에 pom.xml이 없고 집계 pom은 `{m.group('agg')}` 하나입니다(pom {m.group('n')}개)."
+        if m.group("others"):
+            out += (f" {_spans(m.group('others'))} 모듈이 이 pom에 의존합니다(의존 관계: "
+                    f"{_spans(m.group('edges'), '; ')}).")
+        out += f" 루트 집계 pom에 {_spans(m.group('list'))} 모듈을 나열해 {run}"
+        if m.group("ex"):
+            out += (f" 이 pom이 나열하지 않았고 연결되지도 않은 pom({_spans(m.group('ex'))})은 넣지 않았습니다. "
+                    "애플리케이션에 필요한 pom이면 `<modules>`에 추가해 주세요.")
+        return out
+    m = _AGG_WHY_SIB.match(why)
+    if m:
+        return (f"프로젝트 루트에 pom.xml이 없고 서로 의존하는 pom {m.group('n')}개(의존 관계: "
+                f"{_spans(m.group('edges'), '; ')})를 하나씩 따로 빌드하고 있었습니다. 루트 집계 pom으로 이 pom들을 한 "
+                "reactor로 함께 빌드합니다.")
+    return ""
+
+
 def _aggregator_ko(m: "re.Match[str]") -> str:
+    why = _aggregator_why_ko(m.group("why"))
     out = (f"집계 pom이 없어 sbmig가 {m.group('p')} 파일을 만들었습니다({m.group('a')}, 모듈 {m.group('m')}). "
-           f"이유: {m.group('why')}. 각 모듈의 기존 빌드 설정은 그대로 두었습니다.")
+           + (f"{why} " if why else f"이유: {m.group('why')}. ") + "각 모듈의 기존 빌드 설정은 그대로 두었습니다.")
     if m.group("ex"):
         out += f" 서로 연결되지 않아 제외한 pom: {m.group('ex')}."
     return out
@@ -1801,6 +1862,20 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^no aggregator pom: sbmig generated (?P<p>\S+) \((?P<a>[^,]+), modules (?P<m>.+?)\) — (?P<why>.+?); the as-is "
      r"build of each module stays as it was(?:; not linked to them and left out: (?P<ex>.+))?$",
      _aggregator_ko),
+    # 실행 중에 모듈 목록이 바뀌어 결과에 남긴 생성 루트 pom
+    (r"^the generated root pom\.xml was changed during the run and now lists (?P<mods>.+): it stays in the result$",
+     lambda m: (f"sbmig가 만든 루트 pom.xml이 실행 중에 바뀌어 지금은 {_spans(m.group('mods'))} 모듈을 나열합니다. "
+                "그래서 결과에 그대로 두었습니다.")),
+    # 루트 pom이 묶지 않은 pom. 생성한 루트 pom을 결과에서 뺀 실행은 괄호 안 대안 없이 쓴다
+    (r"^poms left out of the (?:generated root|run) \((?P<poms>.+?)\): no aggregator lists them and no module depends "
+     r"on them — if they belong to the application, add them to the <modules> of (?P<d>.+?)/pom\.xml"
+     r"(?P<gen> \(or the generated root pom\.xml\))? and run sbmig again; they were not migrated$",
+     _left_out_poms_ko),
+    # 구조를 유지하는 실행이 결과에서 뺀 임시 루트 pom. 영어 문장은 엔진의 aggregator-removed 처리가 쓴다
+    (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) for this run and "
+     r"removed it again; the result keeps the project's own structure, build it from (?P<b>.+?) as before$",
+     r"프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "
+     r"빌드는 예전처럼 `\g<b>`에서 하시면 됩니다."),
     (r"^'(?P<mvn>[^']*)' is not runnable(?: \((?P<d>.*)\))?: install Maven or set build\.mvn; every build below will fail$",
      lambda m: (f"Maven({m.group('mvn')})을 실행할 수 없습니다" + (f"({m.group('d')})" if m.group("d") else "")
                 + ". Maven을 설치하거나 build.mvn을 설정해 주세요. 이대로는 이후 모든 빌드가 실패합니다.")),

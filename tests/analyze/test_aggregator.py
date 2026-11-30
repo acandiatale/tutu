@@ -223,3 +223,23 @@ def test_two_unlinked_aggregators_still_give_none_with_a_reason_naming_them(tmp_
     assert plan_aggregator(ws) is None
     why = no_root_pom_reason(ws)
     assert "2 aggregator poms (APP/pom.xml, DEV/pom.xml) that are not linked" in why and "independent applications" in why
+
+
+def test_reasons_claim_no_restructure(tmp_path):
+    """v2.1z-co: a run that keeps the project's structure has no restructure, so no reason variant names one."""
+    single = plan_aggregator(_tree(tmp_path / "single", {"x/pom.xml": _pom("g", "x")}))
+    lone = plan_aggregator(_rootless(tmp_path / "lone", {"APP/BATCH/pom.xml": _pom("com.acme.portal", "portal-batch")}))
+    shutil.copytree(SIBLING, tmp_path / "agg")
+    tree = plan_aggregator(PathView(tmp_path / "agg"))
+    for plan in (single, lone, tree):
+        assert plan is not None
+        assert "restructure" not in plan.reason, plan.reason
+        assert " lets Maven run from the project root" in plan.reason
+    assert single.reason == ("no pom.xml at the project root; x/pom.xml is the only top-level pom — a root aggregator "
+                             "pom listing x lets Maven run from the project root")
+    assert lone.reason.endswith(" lets Maven run from the project root; not listed by it and not linked: "
+                                "APP/BATCH/pom.xml (left out — add them to its <modules> if they belong to the "
+                                "application)")
+    text = aggregator_pom_text(single, restructure_follows=False)
+    assert "The restructure merges them" not in text and "x." in text
+    assert "The restructure merges them into the company layout." in aggregator_pom_text(single)

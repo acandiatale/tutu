@@ -12,7 +12,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | topic | sections |
 |---|---|
 | run directory & workspace | Base "Run directory and workspace"; v2.1z-h (`ignored_dirs`) |
-| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
+| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version) |
@@ -9053,3 +9053,83 @@ javadoc and samples; its property file, config path, licence file and the REST, 
 WebSocket switches are not modelled). The company cluster and Job mode with this value. MSA layouts and an
 external servlet container. A real LLM in the fix loop of an upgraded run. Whether the company repository holds
 the framework's Spring Boot line and its family artifacts.
+
+## v2.1z-co — a generated root pom is not delivered when the run keeps the project's structure
+
+Company framework projects are often `APP` / `DB` / `STATIC` / `DEV` at the top, with `APP/pom.xml` aggregating
+the modules and no `pom.xml` at the project root. Intake generates a root aggregator for such a tree (v2.1k)
+because Maven and sbmig's readers start at the upload root and the company layout of a full migration needs a
+root pom. Neither the vendor's guide nor Spring Boot asks for one, so a run that keeps the project's structure
+uses the file while it works and removes it before anything is delivered (the user, 2026-11-30).
+
+**The rule.** The root pom intake generated is removed again when all of these hold: this run generated it and
+its plan lists exactly ONE module (a single top pom, as `APP/pom.xml`); flow `full`, a plan exists and its scope
+is `jdk-jakarta` (framework modes `reduced` and `upgrade`, also an upgrade whose step was skipped), mode is not
+`convert`, not a dry run; the root `pom.xml` and the listed module's pom still exist; no pom of the tree names
+the root pom as its `<parent>` (by `relativePath` or by coordinates); the root pom's `<modules>` are still the
+list intake generated (properties the recipes add do not matter: no pom inherits the file; a module list changed
+during the run means the build covered more than the result would). Otherwise everything is as before: a full
+migration keeps it (the company layout needs it), and so does a tree with several top poms (the generated root
+is the only way to build them in one reactor).
+
+**When.** `Orchestrator` decides once per run, at the end of the last phase step (`step_finish`: the chained
+remediation runs before `_finalize` in the graph engine) and again at the top of `_finalize` for aborted or
+stopped runs; a failed final build does not keep the file. Removal = delete `pom.xml`, commit
+`finalize: generated root pom removed (<module dir>)`, journal
+`{"event": "aggregator_removed", "path": "pom.xml", "modules": [...]}`, flag `aggregator-removed` (the flag
+`aggregator-generated` stays), and `report.project_name` becomes the artifactId of the top pom the generated
+root listed (journal `project_renamed`; the made-up `<name>-aggregator` goes with the file; `report.json`'s
+profile stays the snapshot of analysis). When the first two conditions hold and the file cannot go: journal
+`{"event": "aggregator_kept", "why": …}`. An exception while removing leaves the file, logs one WARNING and never
+fails the run.
+
+**Maven after the removal.** Nothing the run still does may start Maven at a root without a pom: the javax
+inventory (`dependency:tree` at the project root) is taken once just before the file is deleted and its stored
+result is used at its usual place in `_finalize`; the chained remediation builds the verify steps' target; the
+other readers of `_finalize` use the final poms, the local repository, stored captures or git. A run that keeps
+the file and the same run that removes it give the same flags, `attn`, follow-ups and inventory. A run stopped
+before a plan exists keeps the file (its scope is not known).
+
+**Lines.** The intake's hand-over line is replaced by `no pom.xml at the project root: sbmig used a temporary
+root pom listing <dir> for this run and removed it again; the result keeps the project's own structure, build it
+from <dir> as before`; the line about poms left out of the generated root becomes `poms left out of the
+run (<list>): … add them to the <modules> of <dir>/pom.xml and run sbmig again; they were not migrated`. Both
+have Korean patterns (`sbmig/report/i18n.py`). The explanation of `aggregator-generated` no longer claims a merge
+that only a full migration does, the reason texts of a kept generated root say "lets Maven run from the project
+root" (no restructure claim) and are rendered in Korean, and the report's file lists (recipe results, operator
+checks) do not name the removed root pom. A root pom that is KEPT because its module list was changed during
+the run gets one more line (`the generated root pom.xml was changed during the run and now lists <modules>: it
+stays in the result`, with its Korean pattern), and the left-out line loses every pom the root now lists.
+
+**What follows from it.** `result.zip`, `changes.patch`, the project folder, `<run dir>/codediff/` and the
+code-change summary hold no root `pom.xml`. After a removal the final-build steps carry the module folder as
+their target, so the chained remediation builds from it (`Orchestrator._remediation_targets()` returns the
+folders of the top poms when there is no root pom; `intake.accept_zip` refuses such a ZIP for the target `.`).
+The upgrade is told through `UpgradeOptions.generated_root` (the generated pom's path, set only when the rule
+will remove it): `modules.read_tree(root, rules, generated_root=…)` reads that pom only for its `<modules>`; it
+is not in `Tree.poms`, never anyone's parent, never edited, has no row, item or count; `Tree.top_pom` (the one
+pom it lists) stands in wherever a name came from the root pom (the application class's package), and the
+project's own top pom gets what a root gets (the Spring Boot parent, Java 21). An edit that touches the
+generated root is an error of the plan. With the option empty every result is what it was.
+
+**Rows and words that came with it.** The report's profile after a removal lists only the project's own poms
+(`report.profile.poms` without the removed root, `root_pom` = the top pom's entry: the "As-is" row counts them;
+`profile.json` on disk stays the snapshot of analysis), and the error list is renamed with the report
+(`errors.md`, `errors.jsonl`, the KB record). Every row of `UpgradeInfo.modules` carries `edited`
+(`"true"` when an edit of the plan changes bytes inside the module) beside `changed` (also true when a pom of
+its in-tree parent chain is edited or its framework version is raised): a row that is changed and not edited
+reads "files untouched, the parent pom's changes apply" / 「파일은 그대로이고 부모 pom의 변경이 적용됨」; a row
+without `edited` (an older record) is rendered as before. The `NOT_WEB` item of a module whose packaging is
+`ear` is `ear-packaging: <dir>` (`pomplan.NOT_WEB_REASONS`): the WAR it packages is now a Spring Boot application
+on Jakarta Servlet 6, so the owners check the deployment server and the version of `application.xml`. The
+`CORE_BEAN_KEPT` reason `datasource-not-moved` is worded "no datasource was moved" (true for a project without
+a datasource in its XML too).
+
+**Verified.** Real Maven runs of a tree `APP/pom.xml` + two modules beside `DB`, `STATIC`, `DEV` in both modes:
+no root pom in the project folder or `result.zip`, the commits in order, the new hand-over line; the upgraded
+project builds from `APP/` alone and its application starts (integration test). The fixture
+`fixtures/projects/fw-upgrade-rootless` pins the shape with a batch jar, a war and an EAR module.
+**Not verified.** The company cluster and Job mode; a real IVAS run after a removal (the chain was checked with
+the fakes); a `DEV` folder that `APP/pom.xml` lists as a module and that holds a `web.xml` of its own (today
+every module with a `web.xml` is made an application and packaged as war: open, the facts of a real project are
+needed).

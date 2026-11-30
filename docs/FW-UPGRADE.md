@@ -457,7 +457,9 @@ two parts is rendered as one sub-bullet per part.
 `javax` does not compile against the jakarta line, OpenRewrite's forked run fails, and a reactor ends
 `rewrite-failed`. So the recipes run on the tree as uploaded, which compiles, as in the way `reduced`:
 
-1. **Intake** (`Orchestrator._intake_upgrade`, after the step that makes sure a root pom exists): availability,
+1. **Intake** (`Orchestrator._intake_upgrade`, after the step that makes sure a root pom exists; a root pom that
+   intake generated for a single top pom such as `APP/pom.xml` is only read for its modules and removed again
+   after the run's last build, `docs/INTERFACES.md` "v2.1z-co"): availability,
    rules, `pipeline.upgradable_summary`, the facts (target version). No edit, also in a dry run, which plans like
    a real run. Journal `framework_upgrade_planned`, or `framework_upgrade_skipped` /
    `framework_upgrade_unavailable`.
@@ -593,9 +595,19 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
   `spring.datasource.*` it still asks to rename the class in XML, where nothing names it any more.
 - The datasource moves to `spring.datasource.*` only in the plain arrangement of 6.3; a project DAO class that
   takes the datasource keeps it in the XML.
-- The module rows of the record carry `boot_style` and `changed`; a row is "changed" when an edit changes bytes
-  in that module or when the module's framework version is raised by the run, wherever the version text lives
-  (a property of the root pom, a managed version).
+- The module rows of the record carry `boot_style`, `changed` and `edited`. A row is "edited" when an edit
+  changes bytes in that module, and "changed" also when a pom of its parent chain inside the tree is edited or
+  when its framework version is raised by the run, wherever the version text lives (a property of the root pom,
+  a managed version). A module that is changed and not edited is worded as such (its files are untouched, its
+  parent pom's changes apply).
+- An EAR module is not converted: it packages the WAR, which is now a Spring Boot application on Jakarta
+  Servlet 6, and its `application.xml` keeps its version. Its `NOT_WEB` item (`ear-packaging`) asks the owners to
+  check the deployment server; no application server was tried.
+- A web module is found only where its own folder holds `web.xml` under one of `files.webapp_roots`. A project
+  whose web content is brought into the module at build time (an antrun copy from another top folder), or whose
+  `web.xml` exists in two modules, is not handled: in the first case only versions are raised, in the second both
+  modules are made applications. The vendor's guides describe one standard project and say nothing about such
+  layouts; rules for them need the facts of real projects.
 - A class that comes from a jar which is not the framework's and whose simple name starts with the framework's
   name is taken for a framework class (a project that keeps its own classes only as a jar inside the tree is the
   same case): the tree's own classes are known from its files, a jar's are not looked at.

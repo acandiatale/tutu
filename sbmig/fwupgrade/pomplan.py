@@ -1081,20 +1081,30 @@ def _filter_delimiters(c: _Ctx) -> None:
 # ---------------------------------------------------------------------------
 # 진입점
 # ---------------------------------------------------------------------------
-def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomPlan:
+# NOT_WEB 항목의 사유 코드. ``what``은 ``<사유>: <모듈 폴더>``이다. 사유가 없으면 모듈 폴더만 쓴다
+NOT_WEB_REASONS = (
+    "ear-packaging",        # packaging이 ear인 모듈. 안에 든 WAR가 Jakarta Servlet 6의 Spring Boot 애플리케이션이 된다
+)
+
+
+def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generated_root: str = "") -> PomPlan:
     """업그레이드에서 바뀌는 pom의 새 바이트를 만든다. 바뀐 pom만 ``files``에 담는다. 파일에는 쓰지 않는다.
     - 올릴 것이 없는 프로젝트면 빈 계획을 반환한다
     - core 아티팩트에 대상 버전 릴리스가 없으면 아무 pom도 바꾸지 않고 ``REMOVED_MODULE`` 항목만 남긴다
     - 대상 버전에 릴리스가 없는 계열 아티팩트는 버전을 그대로 두고 ``REMOVED_MODULE`` 항목을 남긴다
     - 웹 모듈도 Boot 방식 모듈도 아닌 모듈마다 ``NOT_WEB`` 항목을 남긴다
-    - 프로젝트 밖의 부모를 그대로 둔 최상위 pom마다 ``PARENT_KEPT`` 항목을 남긴다"""
+    - 프로젝트 밖의 부모를 그대로 둔 최상위 pom마다 ``PARENT_KEPT`` 항목을 남긴다
+    - ``generated_root``의 임시 루트 pom은 고치지 않는다. 그 pom이 나열한 pom이 루트 pom 자리에 선다
+
+    The generated root is not in the tree (``modules.read_tree``), so every rule that acts on "the pom whose
+    parent is not in the tree" acts on the top pom it lists (docs/INTERFACES.md "v2.1z-co")."""
     plan = PomPlan(counts={"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0})
     if not summary.framework or not summary.upgradable or not summary.group_id:
         return plan
     if not core_published(summary, facts):
         plan.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
         return plan
-    tree = read_tree(Path(root), rules)
+    tree = read_tree(Path(root), rules, generated_root)
     fw = Framework(group_id=summary.group_id, core=summary.core, prefix=family_prefix(summary.core),
                    prefixes=family_prefixes(rules), own=own_artifacts(tree))
     c = _Ctx(tree, rules, facts, fw)
@@ -1119,7 +1129,9 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomP
         if m.web_xml:
             _web_module(c, m)
         elif m.packaging != "pom" and not m.boot_style:
-            c.item("NOT_WEB", rel, m.dir)
+            # EAR 모듈은 사유를 앞에 붙인다. 안에 든 WAR가 Spring Boot 애플리케이션이 된다
+            ear = (m.packaging or "").strip().lower() == "ear"
+            c.item("NOT_WEB", rel, f"ear-packaging: {m.dir}" if ear else m.dir)
     in_tree = [by_pom[r] for r in tree.modules if r in by_pom]
     _kept_libraries(c, in_tree)
     _jdbc_library(c, in_tree)
@@ -1140,6 +1152,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts) -> PomP
 __all__ = [
     "COMPILER",
     "JSTL_SUPERSEDED",
+    "NOT_WEB_REASONS",
     "RESOURCES_PLUGIN",
     "UNREADABLE_REASONS",
     "WAR_PLUGIN",

@@ -39,7 +39,7 @@ as-is 담당팀의 몫이다 — sbmig 는 빌드와 패키징까지만 책임�
       v
  [intake 접수] ---- 풀기 한도 넘은 ZIP / Gradle / Ant / pom·build.xml 없음 / EAR 만 ----> 중단 (exit 3)
   - Maven 만. Ant(build.xml)는 "Maven 변환 후 신청 부탁드립니다." 로 거절(intake.ant_to_maven: true 면 pom 합성 후 계속)
-  - 루트 pom 없는 형제 pom -> 루트 aggregator 생성
+  - 루트 pom 없는 형제 pom -> 루트 aggregator 생성. 구조를 유지하는 실행은 최상위 pom 이 하나면 결과 전에 지움
   - pom 복사본(stray) 무시, reactor 중복 정리, 사전 점검(Maven, JDK 21, 부모 설정)
   - as-is effective dependencyManagement 캡처
       |
@@ -208,7 +208,7 @@ javax가 남은 JSP는 완료 표시를 막지 않고 「확인해 주세요」�
 | 떠도는 pom 복사본 | stray pom copy | `find_stray_pom_copies` (`sbmig/analyze/pom_parser.py`) | IDE 출력·백업 폴더 안의 모듈 통째 복사본 → 무시 |
 | ADF 프로젝트 | Oracle ADF (JDeveloper) | `sbmig/analyze/adf.py`, 플래그 `adf-project` | 근거 2계열 이상이면 변환하지 않고 중단 |
 | 합성 pom | Ant → Maven | `sbmig/analyze/ant.py` | build.xml 만 있는 프로젝트에 pom.xml 을 만들어 줌. `intake.ant_to_maven: true` 일 때만(기본은 거절) |
-| 생성 aggregator | generated aggregator | `sbmig/analyze/aggregator.py` | 루트 pom 없는 형제 pom 들을 묶는 루트 pom |
+| 생성 aggregator | generated aggregator | `sbmig/analyze/aggregator.py` | 루트 pom 없는 형제 pom 들을 묶는 루트 pom. 구조를 유지하는 실행(범위 `jdk-jakarta`)에서 최상위 pom 이 하나면 마지막 빌드 뒤, 보고서·`changes.patch`·`result.zip` 보다 먼저 지운다: 커밋 `finalize: generated root pom removed (…)`, 플래그 `aggregator-removed`, 저널 `aggregator_removed`(남길 때는 `aggregator_kept`). 이어지는 취약점 조치는 최상위 pom 의 폴더(예: `APP`)에서 빌드한다 |
 | 케이스 스레드 | case thread | `llm.case_thread` | 한 케이스의 보강 요청이 게이트웨이 세션을 이어 받는 방식(기본 꺼짐) |
 | 재생 / 가짜 LLM | replay / fake provider | `llm.provider: fake` | 오프라인 테스트용 LLM 응답 재생(`replay/llm-NNN.json`) |
 | 회사 LLM 게이트웨이 | company gateway | `sbmig/fix/company.py`, `llm.gateway` | `LLM_BASE_URL` 로 가는 `requests.post` 한 번 |

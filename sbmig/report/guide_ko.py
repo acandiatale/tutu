@@ -942,6 +942,9 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "not-beans-root": "Spring 설정 파일이 아님",
     "not-regular-file": "일반 파일이 아님",
     "cannot-read": "읽을 수 없는 파일",
+    # 웹 애플리케이션이 아닌 EAR 모듈
+    "ear-packaging": "이 EAR에 들어가는 WAR가 Spring Boot 애플리케이션으로 바뀌었습니다(Jakarta Servlet 6). EAR를 배포하는 "
+                     "서버가 이 버전을 지원하는지, `application.xml`의 버전을 올려야 하는지 확인해 주세요.",
     # 남긴 기본 Bean과 설정값 치환 Bean
     "attribute": "기본 모양에 없는 XML 속성이 있음",
     "constructor-arg": "생성자 인수가 있음",
@@ -952,7 +955,7 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "other-id": "다른 id",
     "inside-profile": "profile 안의 선언",
     "parent-of-bean": "다른 Bean의 부모로 쓰이는 Bean",
-    "datasource-not-moved": "DB 연결이 XML에 남아 함께 남긴 Bean",
+    "datasource-not-moved": "DB 연결을 설정 파일로 옮기지 않아 함께 남긴 Bean",
     "lenient": "없는 값을 무시하는 설정",
     "other-location": "프레임워크 설정 파일이 아닌 파일을 읽음",
     "several-locations": "여러 파일을 읽음",
@@ -1056,6 +1059,9 @@ def module_how_ko(u: Any, m: dict) -> str:
         return "Spring Boot 애플리케이션으로 바꿈"
     if row_flag(m, "boot_style") is True:
         return "Spring Boot 방식 모듈(프레임워크 버전만 올림)"
+    if row_flag(m, "changed") is True and row_flag(m, "edited") is False:
+        # 모듈 안의 파일은 그대로이고 부모 pom을 고친 것만 이 모듈에 적용된다. edited가 없는 예전 기록은 예전 말을 쓴다
+        return "파일은 그대로이고 부모 pom의 변경이 적용됨"
     return "버전과 XML 설정에서 필요한 부분만 고침"
 
 

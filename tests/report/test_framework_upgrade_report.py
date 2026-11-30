@@ -1186,3 +1186,46 @@ def test_a_boot_style_module_raised_through_its_parent_reads_as_raised():
                        "boot_style": "true", "changed": "true"}], removed=[])
     ko = "\n".join(framework_upgrade_lines(report(up=u)))
     assert "| `app` | Spring Boot 방식 모듈(프레임워크 버전만 올림) | `war` |" in ko
+
+
+# ------------------------------------------------------------------------------------------- rootless upgrade (v2.1z-co)
+def _rows_with_edited() -> UpgradeInfo:
+    return info(modules=[{"path": "APP/WEB", "web": "true", "packaging": "war"},
+                         {"path": "APP/BATCH", "web": "false", "packaging": "jar", "changed": "true", "edited": "false"},
+                         {"path": "APP/LIB", "web": "false", "packaging": "jar", "changed": "true", "edited": "true"},
+                         {"path": "APP/OLD", "web": "false", "packaging": "jar", "changed": "true"}])
+
+
+def test_module_row_says_when_only_the_parent_pom_changed():
+    ko = section(render_markdown(report(up=_rows_with_edited()), "ko"), KO_TITLE)
+    assert "| `APP/BATCH` | 파일은 그대로이고 부모 pom의 변경이 적용됨 | `jar` |" in ko
+    assert "| `APP/LIB` | 버전과 XML 설정에서 필요한 부분만 고침 | `jar` |" in ko
+    assert "| `APP/OLD` | 버전과 XML 설정에서 필요한 부분만 고침 | `jar` |" in ko        # older record: as before
+    en = section(render_markdown(report(up=_rows_with_edited()), "en"), EN_TITLE)
+    assert "`APP/BATCH` (files untouched, the parent pom's changes apply, jar)" in en
+    assert "`APP/LIB` (not web, jar)" in en and "`APP/OLD` (not web, jar)" in en
+
+
+def test_ear_module_item_in_both_languages_and_a_jar_module_as_before():
+    items = [{"code": "NOT_WEB", "file": "APP/EAR/pom.xml", "what": "ear-packaging: APP/EAR"},
+             {"code": "NOT_WEB", "file": "APP/BATCH/pom.xml", "what": "APP/BATCH"}]
+    up = info(items=items, items_total=2)
+    ko = section(render_markdown(report(up=up), "ko"), KO_TITLE)
+    assert ("- `APP/EAR/pom.xml`: 이 EAR에 들어가는 WAR가 Spring Boot 애플리케이션으로 바뀌었습니다(Jakarta Servlet 6). "
+            "EAR를 배포하는 서버가 이 버전을 지원하는지, `application.xml`의 버전을 올려야 하는지 확인해 주세요"
+            "(`APP/EAR`).") in ko
+    assert "- `APP/BATCH/pom.xml`: 모듈 `APP/BATCH`" in ko
+    en = section(render_markdown(report(up=up), "en"), EN_TITLE)
+    assert ("`APP/EAR/pom.xml`: the WAR this EAR packages is now a Spring Boot application (Jakarta Servlet 6): check "
+            "that the server the EAR is deployed to supports that line and whether the version of `application.xml` "
+            "has to be raised (`APP/EAR`).") in en
+    assert "`APP/BATCH/pom.xml`: module `APP/BATCH`" in en
+
+
+def test_core_bean_kept_without_a_moved_datasource_reads_true():
+    up = info(items=[{"code": "CORE_BEAN_KEPT", "file": "APP/WEB/src/main/resources/ctx.xml",
+                      "what": "datasource-not-moved: txManager"}], items_total=1)
+    ko = section(render_markdown(report(up=up), "ko"), KO_TITLE)
+    assert "- `APP/WEB/src/main/resources/ctx.xml`: DB 연결을 설정 파일로 옮기지 않아 함께 남긴 Bean — `txManager`" in ko
+    en = section(render_markdown(report(up=up), "en"), EN_TITLE)
+    assert "kept because no datasource was moved to `spring.datasource.*` — `txManager`" in en

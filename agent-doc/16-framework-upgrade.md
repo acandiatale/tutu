@@ -114,7 +114,7 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 
 모든 규칙의 바탕: 근거가 다 갖춰지지 않으면 프로젝트의 정의를 그 자리에 두고 항목으로 남긴다. 선언된 것은 속성, 등록, 남긴 정의, 항목 가운데 하나 없이 사라지지 않는다.
 
-`web.xml` 이 없는 모듈은 애플리케이션으로 바꾸지 않고 `NOT_WEB` 이 된다. 모듈 행의 `boot_style`, `changed` 가 표의 「처리」 칸을 정한다. `{fw}.config.path` 는 쓰지 않고 `CONFIG_PATH` 항목이 알린다.
+`web.xml` 이 없는 모듈은 애플리케이션으로 바꾸지 않고 `NOT_WEB` 이 된다. 모듈 행의 `boot_style`, `changed`, `edited` 가 「처리」 칸을 정한다. `{fw}.config.path` 는 안 쓰고 `CONFIG_PATH` 항목이 알린다.
 
 ## 6. 설정 키 (`upgrade`)
 

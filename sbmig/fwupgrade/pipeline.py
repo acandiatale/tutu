@@ -26,6 +26,10 @@ Decisions where the document is silent or would break the run (*sbmig*):
   application class) would be worse than the project as uploaded;
 - the same property key from two parts with different values: the first is written, item ``WEB_FOLLOWUP``.
 
+``UpgradeOptions.generated_root`` (docs/INTERFACES.md "v2.1z-co"): that root pom is read only to find the
+modules; it gets no edit (an edit touching it is an error), no module row, no item and no count, and the single
+top pom it lists stands in wherever "the root pom" gives a name (``Tree.top_pom``: the application package).
+
 Item texts (``what``): ``<reason>``, ``<reason>: <names>`` or names and counts, never a sentence; the report words
 one sentence per code. The reason codes of this module are ``PIPELINE_REASONS``.
 
@@ -106,10 +110,11 @@ _READ_REASON = {"symbolic link": "not-regular-file", "not a regular file": "not-
                 "a parent of the path is not a folder": "not-regular-file", "missing": "missing"}
 
 
-def upgradable_summary(root: Path, rules: Any, core_match: Callable[[str, str], bool]) -> Summary:
+def upgradable_summary(root: Path, rules: Any, core_match: Callable[[str, str], bool],
+                       generated_root: str = "") -> Summary:
     """프로젝트가 프레임워크를 쓰는지, 올릴 것이 있는지 판단한다. ``modules.upgradable_summary``와 같다.
-    파일은 읽기만 한다."""
-    return modules.upgradable_summary(Path(root), rules, core_match)
+    파일은 읽기만 한다. ``generated_root``의 임시 루트 pom은 모듈로 보지 않는다."""
+    return modules.upgradable_summary(Path(root), rules, core_match, generated_root)
 
 
 # ---------------------------------------------------------------------------
@@ -1345,11 +1350,13 @@ def _raised_modules(root: Path, rules: Any, summary: Summary, tree: Any, st: _St
     planned = {rel: data for rel, data in st.writes.items() if posixpath.basename(rel) == "pom.xml"}
     if not planned:
         return set()
+    # 임시 루트 pom도 복사해야 모듈 목록을 다시 따라갈 수 있다
+    copied = [*tree.poms, *([tree.generated] if tree.generated else [])]
     out: set[str] = set()
     try:
         with tempfile.TemporaryDirectory(prefix="sbmig-poms-") as tmp:
             base = Path(tmp)
-            for rel in tree.poms:
+            for rel in copied:
                 path, _why = modules.safe_file(root, rel)
                 data = planned.get(rel)
                 if data is None and path is not None:
@@ -1358,7 +1365,7 @@ def _raised_modules(root: Path, rules: Any, summary: Summary, tree: Any, st: _St
                     continue
                 (base / rel).parent.mkdir(parents=True, exist_ok=True)
                 (base / rel).write_bytes(data)
-            after = modules.read_tree(base, rules)
+            after = modules.read_tree(base, rules, tree.generated)
             fw = modules.find_framework(after, core_match, rules)
             for m in summary.modules:
                 new = modules.module_family_version(after, m.pom, fw, rules)
@@ -1626,11 +1633,13 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     - 바꿀 것이 하나도 없으면 ``upgraded``가 False다
     - 계속할 수 없는 문제는 ``errors``에 남긴다. 그때 편집은 쓰면 안 된다"""
     root = Path(root)
-    summary = upgradable_summary(root, rules, options.core_match)
+    generated = getattr(options, "generated_root", "") or ""
+    summary = upgradable_summary(root, rules, options.core_match, generated)
     res = UpgradeResult(framework=options.framework, from_version=summary.current_version,
                         modules=[{"path": m.dir, "web": "true" if m.web_xml else "false", "packaging": m.packaging,
                                   "from_version": str(getattr(m, "family_version", "") or ""),
-                                  "boot_style": "true" if m.boot_style else "false", "changed": "false"}
+                                  "boot_style": "true" if m.boot_style else "false", "changed": "false",
+                                  "edited": "false"}
                                  for m in summary.modules])
     if not summary.framework or not summary.upgradable:
         res.reason = summary.reason
@@ -1647,8 +1656,9 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         res.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
         return res
     st = _State(root, contextxml.cached(rules))
-    tree = modules.read_tree(root, rules)
-    root_tp = tree.poms.get("pom.xml")
+    tree = modules.read_tree(root, rules, generated)
+    # 임시 루트 pom이 있으면 그 pom이 나열한 최상위 pom이 루트 pom 자리에 선다
+    root_tp = tree.poms.get(tree.top_pom)
     root_group = root_tp.group_id if root_tp is not None else ""
     taken_packages = {p for m in summary.modules for p in m.packages}
     source_dirs = [_join(m.dir, _source_dir(tree.poms.get(m.pom))) for m in summary.modules]
@@ -1683,7 +1693,9 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         more_facts["kept_libraries"] = _kept_libraries(st, list(summary.modules))
     pfacts = dataclasses.replace(facts, **more_facts, datasource_moved=set(facts.datasource_moved) | moved,
                                  datasource_kept=set(getattr(facts, "datasource_kept", set()) or set()) | kept)
-    pplan = pomplan.plan_poms(root, summary, rules, pfacts)
+    # 임시 루트 pom이 있을 때만 넘긴다. 없으면 예전과 같은 호출이다
+    pplan = (pomplan.plan_poms(root, summary, rules, pfacts, generated_root=generated) if generated
+             else pomplan.plan_poms(root, summary, rules, pfacts))
     same = 0
     for rel, data in sorted(pplan.files.items()):
         if rel in st.writes or rel in st.moves or rel in st.deletes:
@@ -1700,6 +1712,11 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         st.count(k, pplan.counts.get(k, 0))
     _counts_finish(st)
     res.edits = st.edits()
+    if tree.generated:
+        # 임시 루트 pom은 결과에 남지 않으므로 어떤 편집도 그 파일에 닿으면 안 된다
+        for e in res.edits:
+            if tree.generated in (e.path, e.dest):
+                st.errors.append(f"{tree.generated}: an edit touches the generated root pom")
     res.items = st.items
     res.counts = dict(st.counts)
     res.kept_xml = list(st.kept_xml)
@@ -1718,6 +1735,8 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     for row in res.modules:
         path = row.get("path")
         row["changed"] = "true" if path in touched or path in raised or path in inherits else "false"
+        # 모듈 안의 파일을 실제로 바꾸는 편집이 있을 때만 true다. 부모 pom만 바뀐 모듈은 false다
+        row["edited"] = "true" if path in touched else "false"
     res.removed = sorted(st.deletes)
     res.moved = sorted(dest for dest, _data in st.moves.values())
     res.errors = st.errors

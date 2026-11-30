@@ -55,7 +55,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "company-boot-wrap",                        # v2.1z-bf: single-module Boot app, boot_single_module: wrap
              "fw-convert-basic",                         # v2.1z-cl: framework project, framework.mode convert
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
-             "fw-upgrade-reactor"]                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
+             "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
+             "fw-upgrade-rootless"]                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -125,11 +126,13 @@ BUILD_MATRIX = [
                                                       # conversion never builds the as-is tree (no as-is build here)
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
+    ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
-                     "fw-upgrade-basic", "fw-upgrade-reactor"}   # v2.1z-cn: the reduced plan + transform.framework_upgrade
+                     "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
+                     "fw-upgrade-rootless"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -146,11 +149,13 @@ CONVERT_PROJECTS = {"fw-convert-basic": "shopApp"}   # the generated project's n
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
-                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor")}
+                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless")}
 UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
                                                     r"java/com/example/shop/boot/\w+\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
-                                                      r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)")}
+                                                      r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)"),
+                     "fw-upgrade-rootless": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
+                                                       r"java/com/example/ledger/boot/\w+\.java)")}
 REQUIRED_KEYS = {
     "case_type": str, "java_version": (str, type(None)), "spring_boot_version": (str, type(None)),
     "spring_version": (str, type(None)), "packaging": str, "libraries": list,
@@ -666,8 +671,10 @@ def test_post_check_paths_exist_in_fixture(name: str):
                 continue                  # 2026-10-23: the root pom is generated at intake (sibling poms, no root);
                                           # v2.1j: synthesized from build.xml (Ant)
             if spec["path"].startswith("../"):
-                assert spec["path"] == "../report.md", spec["path"]
-                continue                  # the run directory's report.md (beside the migrated project/)
+                # the run directory's files beside the migrated project/ (v2.1z-co: the delivered patch and diff view)
+                assert spec["path"] in ("../report.md", "../errors.md", "../changes.patch", "../codediff/index.json",
+                                        "../upgrade/items.json"), spec["path"]
+                continue
             if re.fullmatch(r"module/(comp|boot)-jar/pom\.xml", spec["path"]):
                 assert (FIXTURES / name / "pom.xml").exists()
                 continue

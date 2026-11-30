@@ -394,6 +394,8 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines += _suggestion_lines(cfg)
     lines += _more_abort_lines(tmp_path / "abort")
     lines += _loop_followup_lines()
+    # v2.1z-co: the generated root's line for every reason variant of sbmig.analyze.aggregator
+    lines += [line for line, _ in _aggregator_lines(tmp_path / "agg")]
     # v2.1z-bf: the hand-over lines of a split single-module Spring Boot app (sbmig.restructure.restructurer)
     lines += _boot_split_lines(tmp_path, cfg)
     return lines
@@ -501,6 +503,13 @@ def _loop_followup_lines() -> list[str]:
          "other; the as-is build of each module stays as it was"),
         ("no aggregator pom: sbmig generated pom.xml (shop-aggregator, modules APP) — one aggregator below the root; the "
          "as-is build of each module stays as it was; not linked to them and left out: OLD/pom.xml"),
+        # the generated root pom of a single top, removed again by a run that keeps the structure (v2.1z-co)
+        ("no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it "
+         "again; the result keeps the project's own structure, build it from APP as before"),
+        # the poms no root lists, while the generated root stays and after it was removed (v2.1z-co)
+        LEFT_OUT_KEPT, LEFT_OUT_REMOVED,
+        # a generated root kept because its module list changed during the run (v2.1z-co)
+        ROOT_KEPT_CHANGED,
         "'mvn' is not runnable (exit 127): install Maven or set build.mvn; every build below will fail",
         "artifacts.parent is not configured: pass the company artifacts yml with --config",
         ("optional artifact bump step restructure.optional failed: KeyError: 'x' — bump the in-house optional artifacts "
@@ -656,7 +665,8 @@ GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역"
                   "클래스패스에 남은 javax API jar", "실행 전에 설정할 프로퍼티", "사내 프레임워크 프로젝트",
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
-REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path"}
+# "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
+REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p")}
 
@@ -727,3 +737,119 @@ def test_price_note_and_review_note_are_translated_through_the_line_rules():
     assert tr("en", "Prices: {note}.", note=note) == f"Prices: {note}."
     assert tr("ko", "skipped ({note})", note="review.enabled is off") == "실행하지 않음 (review.enabled 설정이 꺼져 있습니다)"
     assert tr("ko", "skipped ({note})", note="a free note") == "실행하지 않음 (a free note)"
+
+
+def test_removed_root_pom_line_reads_in_korean():
+    """The hand-over line of a generated root pom removed again (v2.1z-co) and the flag's explanation."""
+    line = ("no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it "
+            "again; the result keeps the project's own structure, build it from APP as before")
+    assert tr_line("ko", line) == ("프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 "
+                                   "넣지 않았습니다. 빌드는 예전처럼 `APP`에서 하시면 됩니다.")
+    assert tr_line("en", line) == line
+    assert markdown_mod.flag_help("aggregator-removed", "ko").startswith("sbmig가 만든 루트 pom은 실행하는 동안에만")
+
+
+LEFT_OUT_KEPT = ("poms left out of the generated root (OLD/pom.xml, TOOLS/pom.xml): no aggregator lists them and no module "
+                 "depends on them — if they belong to the application, add them to the <modules> of APP/pom.xml (or the "
+                 "generated root pom.xml) and run sbmig again; they were not migrated")
+LEFT_OUT_REMOVED = ("poms left out of the run (OLD/pom.xml): no aggregator lists them and no module depends on them — if "
+                    "they belong to the application, add them to the <modules> of APP/pom.xml and run sbmig again; they "
+                    "were not migrated")
+
+
+def test_left_out_poms_read_in_korean():
+    """The hand-over line about poms no root lists, in both forms (v2.1z-co)."""
+    assert tr_line("ko", LEFT_OUT_KEPT) == (
+        "`OLD/pom.xml`, `TOOLS/pom.xml` 파일은 어느 pom에도 나열되어 있지 않고 여기에 의존하는 모듈도 없어서 이관하지 "
+        "않았습니다. 애플리케이션에 필요한 pom이면 `APP/pom.xml`이나 sbmig가 만든 루트 pom의 `<modules>`에 추가한 뒤 "
+        "마이그레이션을 다시 요청해 주세요.")
+    assert tr_line("ko", LEFT_OUT_REMOVED) == (
+        "`OLD/pom.xml` 파일은 어느 pom에도 나열되어 있지 않고 여기에 의존하는 모듈도 없어서 이관하지 않았습니다. "
+        "애플리케이션에 필요한 pom이면 `APP/pom.xml`의 `<modules>`에 추가한 뒤 마이그레이션을 다시 요청해 주세요.")
+    assert tr_line("en", LEFT_OUT_KEPT) == LEFT_OUT_KEPT
+
+
+def _agg_pom(root: Path, rel: str, aid: str, modules=(), deps=()) -> None:
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    mods = "".join(f"<module>{m}</module>" for m in modules)
+    dep = "".join(f"<dependency><groupId>g</groupId><artifactId>{x}</artifactId><version>1</version></dependency>"
+                  for x in deps)
+    p.write_text(f'<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+                 f"<groupId>g</groupId><artifactId>{aid}</artifactId><version>1</version>"
+                 f"<packaging>{'pom' if modules else 'jar'}</packaging>"
+                 + (f"<modules>{mods}</modules>" if mods else "") + (f"<dependencies>{dep}</dependencies>" if dep else "")
+                 + "</project>", encoding="utf-8")
+
+
+# the Korean reason sentence of each tree shape (the line's head and tail are the same for all)
+AGG_KO = {
+    "top": ("프로젝트 루트에 pom.xml이 없고 프로젝트 전체를 묶는 pom은 `APP/pom.xml`입니다(pom 4개, 옆에 있는 `DEV` 포함). "
+            "루트 집계 pom에 `APP` 모듈을 나열해 Maven을 프로젝트 루트에서 실행할 수 있게 했습니다."),
+    "lone": ("프로젝트 루트에 pom.xml이 없고 최상위 pom은 `APP/pom.xml` 하나입니다. 루트 집계 pom에 `APP` 모듈을 나열해 "
+             "Maven을 프로젝트 루트에서 실행할 수 있게 했습니다."),
+    "one": ("프로젝트 루트에 pom.xml이 없고 집계 pom은 `APP/pom.xml` 하나입니다(pom 2개). `WEB` 모듈이 이 pom에 "
+            "의존합니다(의존 관계: `WEB → APP`). 루트 집계 pom에 `APP`, `WEB` 모듈을 나열해 Maven을 프로젝트 루트에서 실행할 "
+            "수 있게 했습니다. 이 pom이 나열하지 않았고 연결되지도 않은 pom(`OLD/pom.xml`)은 넣지 않았습니다. 애플리케이션에 "
+            "필요한 pom이면 `<modules>`에 추가해 주세요."),
+    "sib": ("프로젝트 루트에 pom.xml이 없고 서로 의존하는 pom 2개(의존 관계: `APP → BATCH`)를 하나씩 따로 빌드하고 "
+            "있었습니다. 루트 집계 pom으로 이 pom들을 한 reactor로 함께 빌드합니다."),
+}
+
+
+def _aggregator_lines(root: Path) -> list[tuple[str, str]]:
+    """The generated root's hand-over line for each reason variant, written the way Orchestrator._intake_aggregator
+    writes it from the real plan (sbmig/analyze/aggregator.py), with the Korean reason sentence it must read as."""
+    from sbmig.analyze.aggregator import plan_aggregator
+    from sbmig.analyze.analyzer import PathView
+    trees = {
+        "top": [("APP/pom.xml", "app", ["BATCH", "WEB", "../DEV"], []), ("APP/BATCH/pom.xml", "batch", [], []),
+                ("APP/WEB/pom.xml", "web", [], []), ("DEV/pom.xml", "dev", [], [])],
+        "lone": [("APP/pom.xml", "app", [], [])],
+        "one": [("APP/pom.xml", "app", ["A"], []), ("APP/A/pom.xml", "a", [], []), ("WEB/pom.xml", "web", [], ["a"]),
+                ("OLD/pom.xml", "old", [], [])],
+        "sib": [("APP/pom.xml", "app", [], ["batch"]), ("BATCH/pom.xml", "batch", [], [])],
+    }
+    out = []
+    for name, poms in trees.items():
+        for rel, aid, mods, deps in poms:
+            _agg_pom(root / name, rel, aid, mods, deps)
+        plan = plan_aggregator(PathView(root / name))
+        msg = (f"no aggregator pom: sbmig generated pom.xml ({plan.artifact_id}, modules {', '.join(plan.modules)}) — "
+               f"{plan.reason}; the as-is build of each module stays as it was")
+        if plan.excluded and "left out" not in plan.reason:
+            msg += f"; not linked to them and left out: {', '.join(plan.excluded)}"
+        out.append((msg, AGG_KO[name]))
+    return out
+
+
+def test_aggregator_reasons_read_in_korean(tmp_path):
+    """Every reason variant of the generated root's line is Korean after the head; an unknown reason stays as written."""
+    for line, why in _aggregator_lines(tmp_path):
+        ko = tr_line("ko", line)
+        assert ko.startswith("집계 pom이 없어 sbmig가 pom.xml 파일을 만들었습니다(") and "이유:" not in ko, ko
+        assert f"). {why} 각 모듈의 기존 빌드 설정은 그대로 두었습니다." in ko, ko
+        assert not _wording_problems(ko), (ko, _wording_problems(ko))
+    # the reason with the new wording (no restructure claim) reads the same
+    new = ("no aggregator pom: sbmig generated pom.xml (app-aggregator, modules APP) — no pom.xml at the project root; "
+           "APP/pom.xml is the only top-level pom — a root aggregator pom listing APP lets Maven run from the project root; "
+           "the as-is build of each module stays as it was")
+    assert AGG_KO["lone"] in tr_line("ko", new)
+    plain = ("no aggregator pom: sbmig generated pom.xml (app-aggregator, modules APP) — no pom.xml at the project root; "
+             "APP/pom.xml aggregates the project (3 poms) — a root aggregator pom listing APP lets Maven run from the "
+             "project root; the as-is build of each module stays as it was")
+    assert ("프로젝트 전체를 묶는 pom은 `APP/pom.xml`입니다(pom 3개). 루트 집계 pom에 `APP` 모듈을 나열해 Maven을 프로젝트 "
+            "루트에서 실행할 수 있게 했습니다.") in tr_line("ko", plain)
+    odd = ("no aggregator pom: sbmig generated pom.xml (shop-aggregator, modules APP) — one aggregator below the root; "
+           "the as-is build of each module stays as it was")
+    assert "이유: one aggregator below the root." in tr_line("ko", odd)
+
+
+ROOT_KEPT_CHANGED = "the generated root pom.xml was changed during the run and now lists APP, TOOL: it stays in the result"
+
+
+def test_root_kept_after_a_changed_module_list_reads_in_korean():
+    """The hand-over line of a generated root kept because its <modules> changed during the run (v2.1z-co)."""
+    assert tr_line("ko", ROOT_KEPT_CHANGED) == ("sbmig가 만든 루트 pom.xml이 실행 중에 바뀌어 지금은 `APP`, `TOOL` 모듈을 "
+                                                "나열합니다. 그래서 결과에 그대로 두었습니다.")
+    assert tr_line("en", ROOT_KEPT_CHANGED) == ROOT_KEPT_CHANGED

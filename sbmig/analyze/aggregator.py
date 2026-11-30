@@ -215,7 +215,7 @@ def _plan(ws: Any) -> Optional[AggregatorPlan]:
         reason = (f"no pom.xml at the project root; {agg.path} is the only aggregator pom ({len(trees[agg.path])} poms)"
                   + (f" and {', '.join(others)} depend on it ({edges})" if others else "")
                   + " — a root aggregator pom listing " + ", ".join(_dir(p) for p in order)
-                  + " lets Maven and the restructure run from the project root"
+                  + " lets Maven run from the project root"
                   + (f"; not listed by it and not linked: {', '.join(excluded)} (left out — add them to its <modules> "
                      "if they belong to the application)" if excluded else ""))
     else:
@@ -230,13 +230,13 @@ def _plan(ws: Any) -> Optional[AggregatorPlan]:
 
 def _single_top_plan(top: PomInfo, tree: list[PomInfo], poms: list[PomInfo]) -> AggregatorPlan:
     """최상위 pom이 하나뿐일 때 그 pom을 나열하는 집계 pom을 계획한다.
-    그래야 Maven과 재구성을 프로젝트 루트에서 실행할 수 있다."""
+    그래야 Maven을 프로젝트 루트에서 실행할 수 있다."""
     outside = sorted(_dir(p) for p in tree if p is not top and not (_dir(p) + "/").startswith(_dir(top) + "/"))
     what = (f"{top.path} aggregates the project ({len(tree)} poms" + (f", incl. {', '.join(outside)} beside it"
                                                                       if outside else "") + ")"
             if len(tree) > 1 else f"{top.path} is the only top-level pom")
-    reason = (f"no pom.xml at the project root; {what} — a root aggregator pom listing {_dir(top)} lets Maven and the "
-              "restructure run from the project root")
+    reason = (f"no pom.xml at the project root; {what} — a root aggregator pom listing {_dir(top)} lets Maven run from "
+              "the project root")
     return _make_plan([_dir(top)], tree, poms, reason, [])
 
 
@@ -263,13 +263,18 @@ def _xml(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def aggregator_pom_text(plan: AggregatorPlan) -> str:
+def aggregator_pom_text(plan: AggregatorPlan, restructure_follows: bool = True) -> str:
     """집계 pom의 XML 본문을 만든다.
-    packaging은 pom이다. ``<modules>``, ``sbmig.project-name`` 속성, 자동 생성 표시 주석을 넣는다."""
+    packaging은 pom이다. ``<modules>``, ``sbmig.project-name`` 속성, 자동 생성 표시 주석을 넣는다.
+    재구성이 뒤따른다고 알 수 없으면 주석에서 재구성 문장을 뺀다.
+
+    `restructure_follows=False` drops only the sentence "The restructure merges them into the company layout."
+    (docs/INTERFACES.md "v2.1z-co"); the rest of the comment and the pom are unchanged."""
     mods = "\n".join(f"        <module>{_xml(m)}</module>" for m in plan.modules)
+    tail = " The restructure merges them into the company layout." if restructure_follows else ""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!-- {AGGREGATOR_MARK}: the project had no aggregator pom at its root; built together in one reactor:
-     {_xml(", ".join(plan.modules)).replace("--", "- -")}. The restructure merges them into the company layout. -->
+     {_xml(", ".join(plan.modules)).replace("--", "- -")}.{tail} -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -290,10 +295,11 @@ def aggregator_pom_text(plan: AggregatorPlan) -> str:
 """
 
 
-def write_aggregator(ws: Any, plan: AggregatorPlan) -> str:
+def write_aggregator(ws: Any, plan: AggregatorPlan, restructure_follows: bool = True) -> str:
     """집계 pom을 ``<root>/pom.xml``에 기록한다. 커밋은 호출하는 쪽이 한다.
-    ``ws``는 Workspace나 읽기 전용 PathView다. PathView면 디렉토리에 직접 쓴다."""
-    text = aggregator_pom_text(plan)
+    ``ws``는 Workspace나 읽기 전용 PathView다. PathView면 디렉토리에 직접 쓴다.
+    ``restructure_follows``는 주석의 재구성 문장을 넣을지 정한다."""
+    text = aggregator_pom_text(plan, restructure_follows)
     if callable(getattr(ws, "write", None)):
         ws.write("pom.xml", text, encoding="utf-8")
     else:

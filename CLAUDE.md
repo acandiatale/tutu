@@ -896,6 +896,39 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   compared honestly by running it beside the upgraded one (the round-3 reviewer did, in an embedded Tomcat, and
   found eight differences that 12,000 green tests had not); an automatic edit that follows a vendor guide is still
   ours to justify case by case.
+- **A generated root pom is not delivered when the run keeps the project's structure (2026-11-30, v2.1z-co).**
+  Company framework projects are often `APP` / `DB` / `STATIC` / `DEV` at the top with `APP/pom.xml` aggregating
+  `APP/BATCH`, `APP/EAR`, `APP/WEB` and no root pom. The user saw the root pom intake generates (v2.1k) in an
+  upgrade's result and asked whether the guide or Spring Boot wants it. Neither does (it exists because Maven and
+  sbmig's readers start at the upload root and a full migration's company layout needs one), so: "업그레이드 같은
+  경우는 결과물에 안넣는게 좋겠어!" The rule (`docs/INTERFACES.md` "v2.1z-co"): a root pom generated for a SINGLE
+  top pom is used while the run works and removed before anything is delivered, when the plan's scope is
+  `jdk-jakarta` (modes `reduced` and `upgrade`: my reading of "업그레이드 같은 경우", told to the user). A full
+  migration, mode `convert`, a dry run, a tree with several top poms, a run stopped before a plan exists keep it;
+  so does a root that a pom names as `<parent>` or whose `<modules>` were changed during the run
+  (`aggregator_kept`). Commit `finalize: generated root pom removed (<dir>)`, flag `aggregator-removed`, journal
+  `aggregator_removed`; the report's name becomes the top pom's artifactId. Rules that are easy to break:
+  (1) the removal happens at the end of the last phase step, because the chained remediation runs BEFORE
+  `_finalize` in the graph engine; (2) nothing may start Maven at the root afterwards: the javax inventory is
+  taken just before the file goes (the first cut lost `javax-api-on-classpath` in every removed run), and a new
+  Maven call or root-pom reader in `_finalize` must be checked against a run that keeps the file; (3) what the
+  report lists and counts after a removal is the project's own (profile poms, recipe results, operator checks,
+  code changes, the error list's name), while `profile.json` and the journal stay as recorded; (4) the upgrade is
+  told through `UpgradeOptions.generated_root` and then never edits, lists or names that pom: the project's top
+  pom stands in. With it came: module rows carry `edited` beside `changed` (a module changed only through its
+  parent pom is worded as such), an EAR module's `NOT_WEB` item says that its WAR is now a Spring Boot application
+  on Jakarta Servlet 6 (`ear-packaging`; no application server was tried). Fixture
+  `fixtures/projects/fw-upgrade-rootless`. **Open, do not design before the user's facts arrive:** the vendor's
+  guides describe one standard project and say nothing about layouts (seven files searched: no modules, antrun,
+  packaging). At the company `WEB` sometimes has no pom, some projects copy `DEV`'s content into `WEB` with
+  antrun at build time, some list `DEV` as a module (with a `web.xml` of its own), `APP/pom.xml` may list only
+  `WEB` or only `DEV`. Today a web module is one whose own folder holds `web.xml` under `src/main/webapp`,
+  `WebContent` or `webapp`: an antrun project gets its versions raised only, and two modules with a `web.xml`
+  are both made applications (a jar `DEV` would become a war). The user will send the directory layouts in one
+  go. Lessons: when a step removes or renames something at the end of a run, list every reader and every tool
+  call that comes after it before writing the step (one independent reviewer found the lost inventory by
+  running the same tree with the file kept); a fixture's report read top to bottom by its author found five
+  false lines that 13,000 green tests had not.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

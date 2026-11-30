@@ -580,7 +580,7 @@ def test_upgraded_run_commits_records_and_goes_on(cfg, tmp_path):
     ev = _events(ws, "framework_upgraded")[0]
     assert ev["to_version"] == TARGET and ev["commit"] == sha and ev["items_total"] == u.items_total
     assert ev["modules"] == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0",
-                              "boot_style": "false", "changed": "true"}] and ev["moved"] == 0
+                              "boot_style": "false", "changed": "true", "edited": "true"}] and ev["moved"] == 0
     udir = ws.run_dir / "upgrade"
     summary = json.loads((udir / "summary.json").read_text())
     assert summary["commit"] == sha and summary["upgraded"] is True

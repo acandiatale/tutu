@@ -258,6 +258,20 @@ class PendingUpgrade:
     summary: Any
 
 
+def generated_root_option(record: Any, will_go: bool) -> str:
+    """접수가 만든 임시 루트 pom의 경로를 업그레이드 옵션 값으로 반환한다.
+    결과를 내기 전에 그 pom을 지울 실행일 때만 경로이고, 아니면 빈 문자열이다.
+
+    `record` is `Orchestrator._generated_root` ({path, modules, line} or None); `will_go` is
+    `Orchestrator.generated_root_will_go()` (a single top pom, a run that keeps the project's structure). The
+    value goes to `UpgradeOptions.generated_root` (docs/INTERFACES.md "v2.1z-co")."""
+    if not will_go or not isinstance(record, dict):
+        return ""
+    if len(record.get("modules") or []) != 1:
+        return ""
+    return str(record.get("path") or "")
+
+
 def family_prefixes(cfg: Any) -> list[str]:
     """``framework.artifacts`` 패턴에서 프레임워크 계열 artifactId의 공통 접두어 목록을 만든다.
     ``example-fw-core``는 ``example-fw-``가 된다. ``*``가 있으면 그 앞까지가 접두어다."""
@@ -789,6 +803,7 @@ __all__ = [
     "UpgradeFacts",
     "apply_edits",
     "build_facts",
+    "generated_root_option",
     "item_cap",
     "item_dicts",
     "local_has",

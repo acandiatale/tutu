@@ -266,7 +266,7 @@ def test_a_classic_war_is_upgraded(tmp_path, rules):
     assert res.kept_xml == ["classpath:applicationContext.xml"]
     assert res.from_version == "1.0.0" and res.to_version == TARGET and res.boot_version == BOOT
     assert res.modules == [{"path": ".", "web": "true", "packaging": "war", "from_version": "1.0.0",
-                            "boot_style": "false", "changed": "true"}]
+                            "boot_style": "false", "changed": "true", "edited": "true"}]
     assert {"XML_BEANS_KEPT", "CONFIG_PATH"} <= set(codes(res))
     assert b"spring-boot-starter-jdbc" in data_of(res, "pom.xml")     # the datasource moved (P5)
     assert res.counts["files_removed"] == 3 and res.counts["beans_removed"] == 6

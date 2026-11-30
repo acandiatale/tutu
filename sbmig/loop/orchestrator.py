@@ -108,6 +108,20 @@ _DEFAULT_MODE = {StepKind.MSA_POM: "msa_pom", StepKind.RESTRUCTURE: "layout"}
 JSP_JAKARTA_MODE = "jsp_jakarta"
 FRAMEWORK_UPGRADE_MODE = "framework_upgrade"        # 레시피 다음에 프레임워크를 올리는 변환 단계(transform.framework_upgrade)
 REDUCED_SCOPE = "jdk-jakarta"
+# 구조를 유지하는 실행에서 접수가 만든 임시 루트 pom을 지웠을 때의 플래그와 인수인계 줄(docs/INTERFACES.md "v2.1z-co")
+FLAG_AGGREGATOR_REMOVED = "aggregator-removed"
+ROOT_POM_REMOVED_LINE = ("no pom.xml at the project root: sbmig used a temporary root pom listing {module} for this "
+                         "run and removed it again; the result keeps the project's own structure, build it from "
+                         "{module} as before")
+LEFT_OUT_LINE = ("poms left out of the generated root ({poms}): no aggregator lists them and no module depends on "
+                 "them — if they belong to the application, add them to the <modules> of {module}/pom.xml (or the "
+                 "generated root pom.xml) and run sbmig again; they were not migrated")
+ROOT_MODULES_CHANGED = "the root pom's module list was changed during the run"
+# 실행 중에 모듈 목록이 바뀌어 남긴 임시 루트 pom의 인수인계 줄
+ROOT_POM_CHANGED_LINE = "the generated root pom.xml was changed during the run and now lists {modules}: it stays in the result"
+LEFT_OUT_AFTER_REMOVAL_LINE = ("poms left out of the run ({poms}): no aggregator lists them and no module depends on "
+                               "them — if they belong to the application, add them to the <modules> of "
+                               "{module}/pom.xml and run sbmig again; they were not migrated")
 COMPILE_GOAL = "clean compile"            # transform.compile에서 재구성 전에 한 번 컴파일할 때의 goal
 
 
@@ -339,7 +353,10 @@ class Orchestrator:
         self._flow = FLOW_FULL                 # 현재 실행 방식(full 또는 remediation). _run_guard가 정한다
         self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
         self._upgrade_pending: Any = None      # 접수에서 정한 프레임워크 업그레이드(sbmig.loop.upgrade.PendingUpgrade)
-        self._source = source                  # remediation 실행의 입력 ZIP이나 폴더. None이면 저널의 intake 줄에서 읽는다
+        self._generated_root: Optional[dict[str, Any]] = None   # 접수가 이번 실행에서 만든 루트 pom의 경로, 모듈, 인수인계 줄
+        self._root_removed = ""                # 마무리 전에 지운 임시 루트 pom이 나열하던 모듈 폴더. 지우지 않았으면 빈 값이다
+        self._root_removal_checked = False     # 임시 루트 pom을 지울지 이미 판단했는지
+        self._source = source                 # remediation 실행의 입력 ZIP이나 폴더. None이면 저널의 intake 줄에서 읽는다
         self._remediation_components = remediation_components
 
     # ------------------------------------------------------------------ 협력 객체(처음 쓸 때 생성)
@@ -551,7 +568,12 @@ class Orchestrator:
         self._change_base = ""
         self._upgrade_pending = None
         self._upgrade_not_planned = ""
-        self._recipes_missing = ""                  # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
+        self._generated_root = None
+        self._root_removed = ""
+        self._root_removal_checked = False
+        self._javax_prefetched = False
+        self._javax_prefetch = None
+        self._recipes_missing = ""                # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
         self._recipes_applied: list[str] = []       # 성공한 OpenRewrite 실행이 적용한 레시피 id. 건너뜀 문장이 쓴다
         t0 = self.clock()
         report = RunReport(run_id=self.ws.run_id, project_name=self.ws.root.name, case_type=CaseType.UNKNOWN,
@@ -636,13 +658,20 @@ class Orchestrator:
     def _verify_steps(self) -> list[PlanStep]:
         """이 실행의 최종 빌드 단계 목록을 반환한다. 루트 aggregator가 없는 MSA는 서비스마다 하나씩이다.
         계획에 빌드 단계가 없어도 ``loop.always_final_verify``가 켜져 있으면 ``verify.build`` 하나를 반환한다.
+        임시 루트 pom을 지운 뒤에는 루트를 빌드하던 단계의 대상이 그 pom이 나열하던 모듈 폴더다.
 
-        The synthesized `verify.build` matches what `step_plan` appends."""
+        The synthesized `verify.build` matches what `step_plan` appends. After `_remove_generated_root` the
+        steps are copies with `target` = the module dir (same ids), so the chained remediation
+        (`sbmig.graph.engine.migration_build_targets`) builds where the delivered tree has its pom
+        (docs/INTERFACES.md "v2.1z-co")."""
         steps = list(self._run_steps or (self.plan.steps if self.plan is not None else []))
         out = [s for s in steps if s.kind == StepKind.BUILD and s.phase == Phase.VERIFY]
         if not out and self.plan is not None and self.cfg.loop.always_final_verify:
             out = [PlanStep(id="verify.build", kind=StepKind.BUILD, phase=Phase.VERIFY, title="final mvn clean package",
                             build_goal="clean package", reason="always_final_verify")]
+        removed = getattr(self, "_root_removed", "")
+        if removed:
+            out = [s.model_copy(update={"target": removed}) if (s.target or ".") in (".", "") else s for s in out]
         return out
 
     def _verify_missing(self) -> list[PlanStep]:
@@ -1580,7 +1609,10 @@ class Orchestrator:
             model = importlib.import_module("sbmig.fwupgrade.model")
             import dataclasses
             pom_facts = dataclasses.replace(p.facts.pom, asis_poms=self._asis_poms(p.rules))
-            options = model.UpgradeOptions(framework=p.framework, core_match=p.core_match, facts=pom_facts)
+            # 결과를 내기 전에 지울 임시 루트 pom은 업그레이드가 고치지도 보고하지도 않는다
+            root_opt = up.generated_root_option(getattr(self, "_generated_root", None), self.generated_root_will_go())
+            options = model.UpgradeOptions(framework=p.framework, core_match=p.core_match, facts=pom_facts,
+                                           **({"generated_root": root_opt} if root_opt else {}))
             result = pipeline.upgrade_project(self.ws.root, p.rules, options)
             problems = list(getattr(result, "errors", None) or []) + list(pipeline.check_result(self.ws.root, result, p.rules))
         except Exception as e:  # noqa: BLE001 - 파이프라인의 버그도 보고서를 남기고 깨끗하게 멈춘다
@@ -2100,7 +2132,7 @@ class Orchestrator:
         if plan is None:
             return
         try:
-            path = write_aggregator(self.ws, plan)
+            path = write_aggregator(self.ws, plan, restructure_follows=self._restructure_follows())
             self.ws.commit(f"intake: generated root aggregator pom ({', '.join(plan.modules)})")
         except Exception as e:  # 실패하면 분석은 루트 pom이 없는 상태를 그대로 본다. 실행은 계속한다
             log.warning("could not write the aggregator pom: %s", e)
@@ -2113,15 +2145,249 @@ class Orchestrator:
         if plan.excluded and "left out" not in plan.reason:
             msg += f"; not linked to them and left out: {', '.join(plan.excluded)}"
         report.manual_followups.append(msg)
+        self._generated_root = {"path": path, "modules": list(plan.modules), "line": msg}
         if plan.excluded:
             # 빠진 pom은 <modules>에 넣고 다시 실행하면 함께 이관된다. 그래서 인수인계에 따로 남긴다
-            report.manual_followups.append(
-                f"poms left out of the generated root ({', '.join(plan.excluded)}): no aggregator lists them and no module "
-                f"depends on them — if they belong to the application, add them to the <modules> of "
-                f"{plan.modules[0]}/pom.xml (or the generated root pom.xml) and run sbmig again; they were not migrated")
+            left = LEFT_OUT_LINE.format(poms=", ".join(plan.excluded), module=plan.modules[0])
+            report.manual_followups.append(left)
+            self._generated_root["left_out_line"] = left
+            self._generated_root["excluded"] = list(plan.excluded)
         log.info("%s", msg)
         self.ws.journal({"event": "aggregator_generated", "path": path, "artifact_id": plan.artifact_id,
                          "name": plan.name, "modules": plan.modules, "excluded": plan.excluded})
+
+    def _restructure_follows(self) -> bool:
+        """접수 시점에 재구성이 뒤따른다고 알 수 있으면 True를 반환한다.
+        프레임워크 검사가 꺼져 있거나 프레임워크 프로젝트도 전체 이관하는 설정일 때만 그렇다.
+
+        Decides only the comment sentence of the generated root pom (`write_aggregator(restructure_follows=)`)."""
+        fw = getattr(self.cfg, "framework", None)
+        try:
+            checked = bool(fw is not None and fw.patterns())
+        except Exception:  # noqa: BLE001 - 설정을 읽지 못하면 모른다고 본다
+            return False
+        return not checked or getattr(fw, "scope", REDUCED_SCOPE) == "full"
+
+    def generated_root_will_go(self) -> bool:
+        """접수가 만든 임시 루트 pom을 결과를 내기 전에 지울 실행이면 True를 반환한다.
+        최상위 pom 하나를 나열한 pom이고, 프로젝트 구조를 유지하는 실행(범위 jdk-jakarta)일 때다.
+        파일이 남아 있는지와 부모로 쓰는 pom이 있는지는 지울 때 따로 확인한다.
+
+        Conditions 1 and 2 of docs/INTERFACES.md "v2.1z-co": this run generated the root pom and its plan lists
+        exactly one module; flow `full`, a plan exists, its scope is `jdk-jakarta`, not a dry run, mode not
+        `convert`. Read by the framework upgrade (`UpgradeOptions.generated_root`) and by `_remove_generated_root`."""
+        g = getattr(self, "_generated_root", None)
+        if not g or len(g.get("modules") or []) != 1:
+            return False
+        if self._flow != FLOW_FULL or self._dry_run or self.plan is None:
+            return False
+        if self._framework_mode == FRAMEWORK_MODE_CONVERT:
+            return False
+        return getattr(self.plan, "scope", "full") == REDUCED_SCOPE
+
+    def _root_keep_reason(self, module: str) -> str:
+        """임시 루트 pom을 남겨야 하는 이유를 짧게 반환한다. 지워도 되면 빈 문자열이다.
+        루트 pom이나 모듈 pom이 없거나, 트리의 pom이 루트 pom을 부모로 쓰면 남긴다.
+
+        Conditions 3 and 4 of "v2.1z-co", plus: the root pom's `<modules>` are still the list intake generated.
+        A parent names the root pom by coordinates (artifactId, and groupId
+        when both are known) or by an explicit `<relativePath>` that resolves to the root `pom.xml`. Raises when
+        the poms cannot be parsed (the caller keeps the file)."""
+        root = self.ws.root
+        if not (root / "pom.xml").is_file():
+            return "the root pom.xml no longer exists"
+        if not (root / module / "pom.xml").is_file():
+            return f"{module}/pom.xml no longer exists"
+        from sbmig.analyze.pom_parser import parse_poms
+        poms, _ = parse_poms(self.ws)
+        top = next((p for p in poms if p.path == "pom.xml"), None)
+        if top is None:
+            return "the root pom.xml could not be read"
+        generated = [str(m) for m in ((self._generated_root or {}).get("modules") or [])]
+        now = [posixpath.normpath(str(m).strip().replace("\\", "/").rstrip("/")) for m in (top.modules or [])]
+        if now != [posixpath.normpath(m) for m in generated]:
+            self._root_modules_now = [str(m).strip() for m in (top.modules or []) if str(m).strip()]
+            return ROOT_MODULES_CHANGED
+        for p in poms:
+            if p.path == "pom.xml" or p.parent is None:
+                continue
+            par = p.parent
+            same = par.artifact_id == top.artifact_id and (
+                not par.group_id or not top.group_id or par.group_id == top.group_id)
+            rel = (p.parent_relative_path or "").strip().replace("\\", "/")
+            by_path = False
+            if rel:
+                cand = posixpath.normpath(posixpath.join(posixpath.dirname(p.path) or ".", rel))
+                if not cand.endswith(".xml"):
+                    cand = posixpath.join(cand, "pom.xml")
+                by_path = posixpath.normpath(cand) == "pom.xml"
+            if same or by_path:
+                return f"{p.path} names the root pom as its <parent>"
+        return ""
+
+    def _changed_root_lines(self, report: RunReport, g: dict[str, Any], modules: list[str]) -> None:
+        """모듈 목록이 바뀌어 남긴 임시 루트 pom의 인수인계 줄을 결과에 맞춘다.
+        바뀐 목록을 말하는 줄을 하나 넣고, 빠진 pom 줄에서는 이제 루트가 나열하는 폴더의 pom을 뺀다.
+        다 빠지면 그 줄을 지운다. 접수의 첫 줄은 접수가 만든 것을 말하므로 그대로 둔다.
+
+        `ROOT_POM_CHANGED_LINE` with the module entries as delivered; the left-out line is rebuilt with
+        `LEFT_OUT_LINE` (docs/INTERFACES.md "v2.1z-co")."""
+        fus = report.manual_followups
+        line = ROOT_POM_CHANGED_LINE.format(modules=", ".join(modules))
+        if line not in fus:
+            pos = fus.index(g["line"]) + 1 if g.get("line") in fus else len(fus)
+            fus.insert(pos, line)
+        left = str(g.get("left_out_line") or "")
+        if not left or left not in fus:
+            return
+        listed = {posixpath.normpath(m) for m in modules}
+        rest = [p for p in (g.get("excluded") or []) if posixpath.normpath(posixpath.dirname(p) or ".") not in listed]
+        i = fus.index(left)
+        if rest:
+            fus[i] = LEFT_OUT_LINE.format(poms=", ".join(rest), module=g["modules"][0])
+        else:
+            del fus[i]
+
+    def _rename_after_removal(self, report: RunReport, module: str) -> None:
+        """임시 루트 pom을 지운 뒤 보고서의 프로젝트 이름을 그 pom이 나열하던 최상위 pom의 artifactId로 바꾼다.
+        그 pom을 읽지 못하면 이름을 그대로 둔다. 분석 결과(profile)는 바꾸지 않는다.
+
+        The analysis named the run after the generated root (`_step_analyze`: `profile.name`), a pom that is not
+        delivered; the report title, the KB record and every later reader of `report.project_name` take the top
+        pom's name instead (docs/INTERFACES.md "v2.1z-co"). Journal `project_renamed` {from, to}."""
+        try:
+            from sbmig.analyze.pom_parser import parse_poms
+            poms, _ = parse_poms(self.ws)
+            top = next((p for p in poms if p.path == f"{module}/pom.xml"), None)
+            name = str(getattr(top, "artifact_id", "") or "").strip() if top is not None else ""
+        except Exception as e:  # noqa: BLE001 - 읽지 못하면 이름을 그대로 둔다
+            log.debug("top pom name not read after the root pom removal: %s: %s", type(e).__name__, e)
+            return
+        if not name or "${" in name or name == report.project_name:
+            return
+        before = report.project_name
+        report.project_name = name
+        # 오류 목록(errors.md, errors.jsonl, KB 기록)도 같은 이름을 쓴다. 마무리가 파일을 다시 쓴다
+        target = getattr(self.errors, "_target", None)
+        if target is not None and hasattr(target, "project"):
+            try:
+                target.project = name
+                for e in list(getattr(target, "entries", None) or []):
+                    if getattr(e, "project", None) == before:
+                        e.project = name
+            except Exception as e:  # noqa: BLE001 - 이름 때문에 마무리가 실패하지 않게 한다
+                log.debug("error list not renamed: %s: %s", type(e).__name__, e)
+        self.ws.journal({"event": "project_renamed", "from": before, "to": name})
+
+    def _profile_without_root(self, report: RunReport, module: str) -> None:
+        """임시 루트 pom을 지운 뒤 보고서의 프로필에서 그 pom을 뺀다. 보고서는 프로젝트의 pom만 세고 보여 준다.
+        디스크의 profile.json과 실행 중의 분석 결과(``self.profile``)는 바꾸지 않는다.
+
+        `report.profile` becomes a copy: `poms` without `pom.xml`, `root_pom` = the listed top pom's entry (None
+        when the analysis did not see it). The renderers' "As-is" row reads `len(report.profile.poms)`
+        (docs/INTERFACES.md "v2.1z-co")."""
+        prof = report.profile
+        if prof is None:
+            return
+        try:
+            poms = [p for p in (prof.poms or []) if getattr(p, "path", "") != "pom.xml"]
+            top = next((p for p in poms if p.path == f"{module}/pom.xml"), None)
+            report.profile = prof.model_copy(update={"poms": poms, "root_pom": top})
+        except Exception as e:  # noqa: BLE001 - 보고서의 프로필은 분석 그대로 둔다
+            log.debug("report profile kept as analysed: %s: %s", type(e).__name__, e)
+
+    def _report_without_root_paths(self, report: RunReport) -> None:
+        """임시 루트 pom을 지운 실행이면 보고서의 파일 목록에서 그 pom을 뺀다. 보고서는 결과에 있는 파일만 세고 보여 준다.
+        저널과 실행 중에 쓴 파일은 바꾸지 않는다. 예외를 던지지 않는다.
+
+        Lists cleaned (docs/INTERFACES.md "v2.1z-co"): every phase's `rewrite_results` (`changed_files`,
+        `parse_problems`, `recipes_applied`; a recipe whose list becomes empty is dropped from that map) and
+        `operator_checks` (a check on `pom.xml` is dropped, `files` without it). `code_changes` is cleaned in
+        `_finalize_code_changes`, `profile` at the removal. Left as recorded: fix attempts (`phases[].attempts`),
+        error entries and unresolved errors: they are what the run's builds and tries did, not files of the
+        result. Called right before the report is written."""
+        if not getattr(self, "_root_removed", ""):
+            return
+        root = "pom.xml"
+        try:
+            for pr in report.phases:
+                for rr in pr.rewrite_results:
+                    rr.changed_files = [f for f in rr.changed_files if f != root]
+                    rr.parse_problems = [f for f in rr.parse_problems if f != root]
+                    applied = {k: [f for f in v if f != root] for k, v in (rr.recipes_applied or {}).items()}
+                    rr.recipes_applied = {k: v for k, v in applied.items() if v}
+            checks = []
+            for oc in report.operator_checks:
+                if getattr(oc.change, "path", "") == root:
+                    continue
+                oc.files = [f for f in oc.files if f != root]
+                checks.append(oc)
+            report.operator_checks = checks
+        except Exception as e:  # noqa: BLE001 - 보고서는 반드시 쓴다
+            log.warning("report file lists not cleaned of the removed root pom: %s: %s", type(e).__name__, e)
+
+    def _remove_generated_root(self, report: RunReport) -> None:
+        """구조를 유지하는 실행이면 마지막 빌드 뒤에 접수가 만든 임시 루트 pom을 지우고 커밋한다.
+        결과를 설명하거나 묶는 단계(보고서, changes.patch, result.zip, 이어지는 취약점 조치)보다 먼저 호출한다.
+        남겨야 하면 저널에 이유만 남긴다. 실패하면 파일을 그대로 두고 경고 한 줄을 남긴다. 예외를 던지지 않는다.
+
+        Runs once per run: at the end of `step_finish` (before the graph's remediation node) and at the top of
+        `_finalize` (aborted / stopped runs). Removed: commit `finalize: generated root pom removed (<module>)`,
+        journal `aggregator_removed` {path, modules}, flag `aggregator-removed` (`aggregator-generated` stays),
+        the intake's hand-over line replaced by `ROOT_POM_REMOVED_LINE`, its "poms left out of the generated root"
+        line by `LEFT_OUT_AFTER_REMOVAL_LINE`, `report.project_name` set to the top pom's artifactId
+        (`_rename_after_removal`). Kept although conditions 1 and 2 hold:
+        journal `aggregator_kept` {why}. Contract: docs/INTERFACES.md "v2.1z-co"."""
+        if getattr(self, "_root_removal_checked", False):
+            return
+        self._root_removal_checked = True
+        try:
+            if not self.generated_root_will_go():
+                return
+            g = self._generated_root or {}
+            module = str(g["modules"][0])
+            why = self._root_keep_reason(module)
+            if why:
+                log.info("마무리: 임시 루트 pom을 남김 (%s)", why)
+                self.ws.journal({"event": "aggregator_kept", "why": why})
+                if why == ROOT_MODULES_CHANGED:
+                    self._changed_root_lines(report, g, list(getattr(self, "_root_modules_now", []) or []))
+                return
+            # 루트에서 실행해야 하는 Maven 호출은 파일을 지우기 전에 결과를 받아 둔다
+            self._prefetch_before_removal(report)
+            data = (self.ws.root / "pom.xml").read_bytes()
+            try:
+                self.ws.delete("pom.xml")
+                self.ws.commit(f"finalize: generated root pom removed ({module})", paths=["pom.xml"])
+            except Exception:
+                # 커밋하지 못했으면 파일을 되돌린다. 결과에는 빌드에 쓴 트리가 그대로 나간다
+                (self.ws.root / "pom.xml").write_bytes(data)
+                try:
+                    self.ws._git("reset", "-q", "--", "pom.xml", check=False)
+                except Exception:  # noqa: BLE001 - 색인을 되돌리지 못해도 파일은 돌아왔다
+                    log.debug("index of pom.xml not reset", exc_info=True)
+                raise
+            self._root_removed = module
+            new = ROOT_POM_REMOVED_LINE.format(module=module)
+            fus = report.manual_followups
+            old = str(g.get("line") or "")
+            if old and old in fus:
+                fus[fus.index(old)] = new
+            elif new not in fus:
+                fus.append(new)
+            left = str(g.get("left_out_line") or "")
+            if left and left in fus:
+                # 지운 파일을 가리키지 않도록 빠진 pom 안내 줄도 바꾼다
+                fus[fus.index(left)] = LEFT_OUT_AFTER_REMOVAL_LINE.format(
+                    poms=", ".join(g.get("excluded") or []), module=module)
+            self._rename_after_removal(report, module)
+            self._profile_without_root(report, module)
+            if FLAG_AGGREGATOR_REMOVED not in report.flags:
+                report.flags.append(FLAG_AGGREGATOR_REMOVED)
+            log.info("마무리: 임시 루트 pom 제거, 빌드는 %s에서 (%s)", module, new)
+            self.ws.journal({"event": "aggregator_removed", "path": "pom.xml", "modules": [module]})
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다. 파일은 남는다
+            log.warning("the generated root pom was kept (could not be removed): %s: %s", type(e).__name__, e)
 
     def _intake_reactor_dedupe(self, report: RunReport) -> None:
         """reactor에 두 번 포함된 모듈의 중복 ``<module>``을 Maven 호출 전에 지운다.
@@ -2548,9 +2814,11 @@ class Orchestrator:
         return pr
 
     def step_finish(self, report: RunReport, stop_after: Phase | None) -> None:
-        """마지막 묶음까지 실행한 뒤 ``stopped-after-*`` 플래그를 남긴다. ``stop_after``가 없거나 verify면 남기지 않는다."""
+        """마지막 묶음까지 실행한 뒤 ``stopped-after-*`` 플래그를 남긴다. ``stop_after``가 없거나 verify면 남기지 않는다.
+        구조를 유지하는 실행이면 접수가 만든 임시 루트 pom을 여기서 지운다. 이어지는 취약점 조치보다 먼저다."""
         if stop_after is not None and stop_after != Phase.VERIFY:
             self._stop(stop_after, stop_after)
+        self._remove_generated_root(report)
 
     # ------------------------------------------------------------------ 취약점 조치만 하는 실행
     def step_remediation(self, report: RunReport) -> dict:
@@ -4672,24 +4940,44 @@ class Orchestrator:
         from sbmig.build.deptree import javax_api_inventory
         return javax_api_inventory
 
+    def _javax_jars(self, report: RunReport) -> Optional[list]:
+        """javax EE API jar 목록을 ``mvn dependency:tree``로 구한다. 건너뛰거나 실패하면 None을 반환한다.
+
+        Runs at the project root (`sbmig.build.deptree`). After `_prefetch_before_removal` the stored answer is
+        returned instead, because the root pom it needs is gone (docs/INTERFACES.md "v2.1z-co")."""
+        if getattr(self, "_javax_prefetched", False):
+            return self._javax_prefetch
+        if not getattr(self.cfg.report, "javax_api_inventory", True) or self._dry_run:
+            return None
+        if not any(pr.phase in (Phase.SPRING, Phase.TRANSFORM) for pr in report.phases):
+            return None                              # jakarta 변환을 하지 않았으면 찾을 것이 없다
+        fn = self._resolve_javax_inventory()
+        if fn is None:
+            return None
+        try:
+            return list(fn(self.ws, self.cfg, self.profile) or [])
+        except Exception as e:
+            log.warning("javax API inventory failed: %s: %s", type(e).__name__, e)
+            return None
+
+    def _prefetch_before_removal(self, report: RunReport) -> None:
+        """임시 루트 pom을 지우기 전에 루트에서 실행하는 Maven 호출의 결과를 받아 둔다. 지금은 javax jar 목록 하나다.
+        마무리가 나중에 이 결과를 쓴다. 예외를 던지지 않는다.
+
+        The only Maven call after the removal point that starts at the project root is the javax inventory
+        (`_finalize_javax_inventory`); the chained remediation builds the verify steps' targets (the module dir)."""
+        self._javax_prefetch = self._javax_jars(report)
+        self._javax_prefetched = True
+
     def _finalize_javax_inventory(self, report: RunReport) -> None:
         """최종 빌드 뒤 classpath에 남은 javax EE API jar를 ``mvn dependency:tree``로 찾는다.
         그 jar를 끌어오는 직접 의존성도 찾는다. 보고서 섹션, 플래그 ``javax-api-on-classpath``, 후속 조치를 남긴다.
         javax 관련 차단 항목에는 원인 의존성(via)과 그 라이브러리를 바꾸라는 제안을 붙인다. 실패해도 실행에는 영향이 없다.
 
         Skipped when no jakarta migration phase ran (`Phase.SPRING` / `Phase.TRANSFORM`) or
-        `report.javax_api_inventory` is off."""
-        if not getattr(self.cfg.report, "javax_api_inventory", True) or self._dry_run:
-            return
-        if not any(pr.phase in (Phase.SPRING, Phase.TRANSFORM) for pr in report.phases):
-            return                                   # jakarta 변환을 하지 않았으면 찾을 것이 없다
-        fn = self._resolve_javax_inventory()
-        if fn is None:
-            return
-        try:
-            jars = list(fn(self.ws, self.cfg, self.profile) or [])
-        except Exception as e:
-            log.warning("javax API inventory failed: %s: %s", type(e).__name__, e)
+        `report.javax_api_inventory` is off. The jars come from `_javax_jars` (taken before a root pom removal)."""
+        jars = self._javax_jars(report)
+        if jars is None:
             return
         report.javax_api_jars = jars
         try:
@@ -4882,6 +5170,11 @@ class Orchestrator:
             collect_code_changes(self.ws, report, base, self.cfg)
         except Exception as e:  # noqa: BLE001 - 이 목록 때문에 보고서를 잃으면 안 된다
             log.warning("code changes not collected: %s", e)
+        if getattr(self, "_root_removed", ""):
+            # 지운 임시 루트 pom은 프로젝트의 파일이 아니다. 삭제한 파일로 보여 주지 않는다
+            kept = [c for c in report.code_changes if not (c.path == "pom.xml" and c.status == "deleted")]
+            report.code_changes_total = max(0, report.code_changes_total - (len(report.code_changes) - len(kept)))
+            report.code_changes = kept
 
     def _finalize_code_diff(self) -> None:
         """웹 화면의 「코드 변경」 기록(``codediff/``)을 쓴다. dry-run이면 건너뛴다.
@@ -4906,6 +5199,8 @@ class Orchestrator:
         if self._flow == FLOW_REMEDIATION:
             self._finalize_remediation(report)
             return
+        # 중단되거나 멈춘 실행은 step_finish를 거치지 않는다. 마지막 빌드 뒤인 여기서 임시 루트 pom을 판단한다
+        self._remove_generated_root(report)
         report.finished_at = utcnow()
         usage = LLMUsage()
         for pr in report.phases:
@@ -5006,6 +5301,7 @@ class Orchestrator:
         self._finalize_advisories(report)
         self._finalize_errors(report)
         self._finalize_code_changes(report)
+        self._report_without_root_paths(report)
         writer = self._report_writer
         if writer is None:
             from sbmig.report import write_report

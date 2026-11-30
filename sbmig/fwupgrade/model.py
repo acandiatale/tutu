@@ -330,10 +330,14 @@ class UpgradeOptions:
     """파이프라인에 넘기는 실행 값. 접수 단계가 설정과 저장소 조회로 채운다.
 
     `core_match(group_id, artifact_id)` is `framework.artifacts` (`FrameworkConfig.matches_key` on `g:a`).
-    `facts` carries the target version and what the repository says (`PomFacts`)."""
+    `facts` carries the target version and what the repository says (`PomFacts`). `generated_root` is the root
+    pom intake generated for a tree without one, when the run will remove it again before anything is delivered
+    (docs/INTERFACES.md "v2.1z-co"): the pipeline reads it to find the modules and otherwise leaves it out."""
     framework: str
     core_match: Callable[[str, str], bool]
     facts: Optional[PomFacts] = None
+    # 접수가 이번 실행에서 만든 임시 루트 pom의 경로. 없으면 빈 문자열이다. 이 pom은 고치지도 보고하지도 않는다
+    generated_root: str = ""
 
 
 @dataclass

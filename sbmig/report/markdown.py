@@ -86,7 +86,8 @@ FLAG_HELP = {
     "web-xml-registered": "web.xml servlets / filters / listeners / error pages were turned into a generated "
                           "WebXmlRegistrations @Configuration in the boot module (web.xml itself is not read by "
                           "Spring Boot) — verify the mappings in the Handover",
-    "aggregator-generated": "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor and are merged into the company layout (layout.generate_aggregator)",
+    "aggregator-generated": "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor (layout.generate_aggregator); in a full migration the restructure then merges them into the company layout",
+    "aggregator-removed": "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before",
     "ear-without-modules": "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module",
     "ear-module-dropped": "an EAR module (application-server packaging) was dropped: its modules were merged and the boot module is deployed instead; descriptors are kept under asis-ear/ and the context root is a follow-up",
     "war-overlay-moved": "a WAR dependency (maven-war-plugin overlay) was moved from the jar modules to the boot WAR — the overlay WAR must be resolvable from your repositories",
@@ -1013,11 +1014,15 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "empty": "empty file", "encoding": "unknown encoding", "not-well-formed": "not well-formed XML",
     "structure": "XML structure not understood", "not-beans-root": "not a Spring beans file",
     "not-regular-file": "not a regular file", "cannot-read": "cannot be read",
+    # 웹 애플리케이션이 아닌 모듈(pomplan.NOT_WEB_REASONS)
+    "ear-packaging": "the WAR this EAR packages is now a Spring Boot application (Jakarta Servlet 6): check that the "
+                     "server the EAR is deployed to supports that line and whether the version of `application.xml` "
+                     "has to be raised.",
     # 남긴 기본 Bean과 설정값 치환 Bean(contextxml.CORE_KEPT_REASONS, PLACEHOLDER_REASONS)
     "attribute": "other attribute", "constructor-arg": "constructor argument", "child-element": "other child element",
     "property": "other property", "property-twice": "property set twice", "other-class": "other class",
     "other-id": "other id", "inside-profile": "inside a profile", "parent-of-bean": "parent of another bean",
-    "datasource-not-moved": "kept because the datasource stays in the XML",
+    "datasource-not-moved": "kept because no datasource was moved to `spring.datasource.*`",
     "lenient": "ignores missing values", "other-location": "reads another file", "several-locations": "reads several "
     "files", "other-property": "other property", "legacy-class": "legacy class (replaced by "
     "PropertySourcesPlaceholderConfigurer)",
@@ -1376,6 +1381,8 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
             kind = ("not changed" if row_flag(m, "changed") is False else
                     "made a Spring Boot application" if module_made_application(u, m) else
                     "Spring Boot style module (framework version raised)" if row_flag(m, "boot_style") is True else
+                    "files untouched, the parent pom's changes apply"
+                    if row_flag(m, "changed") is True and row_flag(m, "edited") is False else
                     "web, versions and XML settings adjusted where needed" if str(m.get("web", "")).lower() == "true" else "not web")
             pk = str(m.get("packaging", "") or "").strip()
             # 모듈마다 버전이 다르면 그 모듈이 올리기 전 쓰던 버전을 함께 쓴다

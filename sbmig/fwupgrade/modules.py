@@ -17,7 +17,12 @@ Walls (the tree is untrusted):
 A parent "inside the tree" is the pom ``<parent><relativePath>`` (default ``../pom.xml``) points to when it is
 inside the root and its groupId:artifactId equal the ``<parent>`` coordinates; such a pom is read even when no
 ``<modules>`` lists it (``TreePom.module`` False). Properties are inherited along that chain (child wins);
-profile properties are not part of the resolution."""
+profile properties are not part of the resolution.
+
+A root pom that intake generated for a single top pom (``generated_root``, docs/INTERFACES.md "v2.1z-co") is read
+only for its ``<modules>``: it is not in ``Tree.poms`` or ``Tree.modules``, never anybody's in-tree parent, and
+its problems are dropped. ``Tree.top_pom`` is the pom that stands for "the root pom" in names: the generated
+root's single listed pom, else ``pom.xml``."""
 from __future__ import annotations
 
 import os
@@ -109,7 +114,19 @@ class Tree:
     poms: dict[str, TreePom] = field(default_factory=dict)
     modules: list[str] = field(default_factory=list)
     problems: list[Item] = field(default_factory=list)
+    # 접수가 만든 임시 루트 pom의 경로. 모듈 목록을 찾을 때만 읽고 poms에는 넣지 않는다
+    generated: str = ""
+    # 임시 루트 pom이 나열한 단 하나의 pom. 이름을 정할 때 루트 pom 대신 쓴다
+    stand_in: str = ""
     _props: dict[str, dict[str, str]] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def top_pom(self) -> str:
+        """이름을 정할 때 루트 pom으로 보는 pom의 경로를 반환한다. 없으면 빈 문자열이다.
+        임시 루트 pom을 읽었으면 그 pom이 나열한 단 하나의 pom이다."""
+        if self.generated:
+            return self.stand_in
+        return "pom.xml" if "pom.xml" in self.poms else ""
 
     def chain(self, path: str) -> list[str]:
         """``path``부터 프로젝트 안의 부모를 따라 올라간 pom 경로 목록을 반환한다. 첫 항목이 ``path``다."""
@@ -325,10 +342,27 @@ def _pom_path(base_dir: str, ref: str) -> str:
     return joined
 
 
-def read_tree(root: Path, rules: Any) -> Tree:
+def generated_rel(root: Path, generated_root: str) -> str:
+    """임시 루트 pom의 경로를 프로젝트 안의 상대 경로로 바꿔 반환한다. 루트의 ``pom.xml``이 아니면 빈 문자열이다."""
+    value = (generated_root or "").strip().replace("\\", "/")
+    if not value:
+        return ""
+    if posixpath.isabs(value) or re.match(r"^[A-Za-z]:/", value):
+        try:
+            value = Path(value).resolve().relative_to(Path(root).resolve()).as_posix()
+        except (OSError, ValueError):
+            return ""
+    value = posixpath.normpath(value)
+    return value if value == "pom.xml" else ""
+
+
+def read_tree(root: Path, rules: Any, generated_root: str = "") -> Tree:
     """루트 pom에서 ``<modules>``를 따라가며 프로젝트의 pom을 모두 읽는다. 파일은 바꾸지 않는다.
-    루트 pom이 없으면 빈 결과를 반환한다. 읽지 못한 pom은 ``problems``에 남기고 계속 진행한다."""
+    루트 pom이 없으면 빈 결과를 반환한다. 읽지 못한 pom은 ``problems``에 남기고 계속 진행한다.
+    ``generated_root``가 있으면 그 pom은 모듈 목록만 읽고 결과에 넣지 않는다."""
     tree = Tree(root=Path(root))
+    gen = generated_rel(Path(root), generated_root)
+    gen_refs: list[str] = []
     skip = _skip(rules)
     todo = ["pom.xml"]
     queued = {"pom.xml"}
@@ -341,8 +375,11 @@ def read_tree(root: Path, rules: Any) -> Tree:
             if rel == "pom.xml":
                 return tree
             continue
-        tree.poms[rel] = tp
-        tree.modules.append(rel)
+        if rel == gen:
+            tree.generated = gen                       # 임시 루트 pom은 모듈 목록만 쓴다
+        else:
+            tree.poms[rel] = tp
+            tree.modules.append(rel)
         nxt: list[str] = []
         for ref, where in zip(tp.module_refs, tp.module_where):
             if "${" in ref:
@@ -355,6 +392,8 @@ def read_tree(root: Path, rules: Any) -> Tree:
                 tree.problems.append(Item("UNREADABLE", rel, f"outside-project: {ref}" if safe_name(ref)
                                           else "outside-project"))
                 continue
+            if rel == gen:
+                gen_refs.append(p)
             if p not in queued:
                 queued.add(p)
                 nxt.append(p)
@@ -368,7 +407,7 @@ def read_tree(root: Path, rules: Any) -> Tree:
         if tp.parent_gav is None or tp.relative_path == "":
             continue
         target = _pom_path(tp.dir, tp.relative_path or "../pom.xml")
-        if not _rel_ok(target, skip) or target == rel:
+        if not _rel_ok(target, skip) or target == rel or (gen and target == gen):
             continue
         par = tree.poms.get(target)
         if par is None and len(tree.poms) < _MAX_POMS:
@@ -384,6 +423,11 @@ def read_tree(root: Path, rules: Any) -> Tree:
     for tp in tree.poms.values():
         if not tp.group_id and tp.parent:
             tp.group_id = tree.poms[tp.parent].group_id
+    if tree.generated:
+        # 임시 루트 pom의 문제는 프로젝트의 것이 아니다
+        tree.problems = [p for p in tree.problems if p.file != gen]
+        listed = list(dict.fromkeys(r for r in gen_refs if r in tree.poms))
+        tree.stand_in = listed[0] if len(listed) == 1 else ""
     return tree
 
 
@@ -761,11 +805,11 @@ def _modules(tree: Tree, rules: Any, fw: Framework) -> list[Module]:
     return [_module_of(tree, rel, rules, fw) for rel in tree.modules]
 
 
-def find_modules(root: Path, rules: Any, core_match: CoreMatch) -> list[Module]:
+def find_modules(root: Path, rules: Any, core_match: CoreMatch, generated_root: str = "") -> list[Module]:
     """프로젝트의 Maven 모듈 목록을 반환한다. 루트 pom이 없으면 빈 목록이다.
     ``<modules>``에 없는 폴더, 링크인 폴더, ``files.skip_dirs`` 아래 폴더는 모듈로 보지 않는다.
-    모듈마다 웹 모듈 여부, JSP, 프레임워크 계열 의존성을 채운다."""
-    tree = read_tree(Path(root), rules)
+    모듈마다 웹 모듈 여부, JSP, 프레임워크 계열 의존성을 채운다. 임시 루트 pom은 모듈이 아니다."""
+    tree = read_tree(Path(root), rules, generated_root)
     return _modules(tree, rules, find_framework(tree, core_match, rules))
 
 
@@ -942,7 +986,7 @@ def _newest(versions: list[str]) -> str:
     return best
 
 
-def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch) -> Summary:
+def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch, generated_root: str = "") -> Summary:
     """프로젝트가 프레임워크를 쓰는지, 올릴 것이 있는지 내용을 보고 판단한다. 파일은 읽기만 한다.
     - 어떤 pom도 프레임워크 계열을 의존성이나 부모로 쓰지 않으면 프레임워크 프로젝트가 아니다
     - dependencyManagement에만 있으면 프레임워크 프로젝트가 아니다
@@ -955,13 +999,13 @@ def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch) -> Summary
     (`Module.family_version`, `module_family_version`): the tree is "already upgraded" only when every module
     that declares the family is not below the target. `current_version` is the LOWEST known module version (the
     report's "from"); `UNKNOWN_VERSION` when no version is known and some module's version cannot be read (an
-    unknown version counts as below the target)."""
-    tree = read_tree(Path(root), rules)
+    unknown version counts as below the target). With ``generated_root`` that pom is no module (``read_tree``)."""
+    tree = read_tree(Path(root), rules, generated_root)
     fw = find_framework(tree, core_match, rules)
     modules = _modules(tree, rules, fw)
     if not fw.group_id or not fw.used:
         why = "no pom of the project declares an artifact of the framework family"
-        if "pom.xml" not in tree.poms:
+        if "pom.xml" not in tree.poms and not tree.generated:
             why = "the project has no readable root pom"
         elif fw.group_id:
             why = "the framework appears only in dependencyManagement, no pom uses it"
@@ -1004,6 +1048,7 @@ __all__ = [
     "family_prefixes",
     "find_framework",
     "find_modules",
+    "generated_rel",
     "has_boot_annotation",
     "is_web_app",
     "module_family_version",
