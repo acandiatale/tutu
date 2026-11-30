@@ -2200,6 +2200,8 @@ class RunReport(BaseModel):
     plan: Optional[MigrationPlan] = None
     phases: list[PhaseResult] = Field(default_factory=list)
     final_build: Optional[BuildResult] = None
+    # 계획한 최종 빌드가 모두 실행되어 모두 통과했는지. 예전 보고서에는 없다(None)
+    build_passed: Optional[bool] = None
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량
     llm_cost: Optional[LLMCost] = None                                  # llm.pricing으로 계산한 비용

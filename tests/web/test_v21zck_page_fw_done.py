@@ -63,10 +63,11 @@ def _describe_js() -> str:
     parts = [
         "const FLOW_FULL = 'full', FLOW_REM = 'remediation';",
         _line("const CONV_DONE_TITLE"),
+        _const_block("  const VETO_TITLE = {", "'재구성 실패 (빌드 통과)'] };"),
         _line("const LEGACY_WAITING ="),
         _line("const LEGACY_WAITING_KO"),
         _const_block("  const REM_TITLE = {", "RUNNING: ['', '취약점 조치 진행 중', '진행 중'] };"),
-        _function("qpos"), _function("convDoneOf"), _function("describe"), _function("userStop"),
+        _function("qpos"), _function("convDoneOf"), _function("vetoOf"), _function("describe"), _function("userStop"),
         _function("isInternalReason"), _function("engineRefusal"), _function("abortText"), _function("remTitle"),
     ]
     return "\n".join(parts)
@@ -203,7 +204,7 @@ function setCurrent(el) { for (const n of railSteps()) n.classList.remove('curre
 function finished(st) { const d = {}; function showResult() {}
 __FINISHED__
 }
-function reset() { for (const s of order) for (const c of s.classes()) s.classList.remove(c); els.railnote.textContent = ''; convFailed = false; verifyFailed = false; convDone = null; }
+function reset() { for (const s of order) for (const c of s.classes()) s.classList.remove(c); els.railnote.textContent = ''; convFailed = false; verifyFailed = false; convDone = null; buildPassed = null; }
 function snap() { return { verify: steps.verify.classes(), note: els.railnote.textContent }; }
 const out = [];
 """
@@ -218,9 +219,11 @@ def _rail_js(body: str) -> str:
     assert len(fin) == 1
     consts = "\n".join([
         _line("const CONV_DONE_TITLE"), _line("const CONV_DONE_NOTE"),
-        _line("let convFailed"), _line("let verifyFailed"), _line("let convDone"), _line("const VERIFY_FAIL_NOTE"),
+        _line("let convFailed"), _line("let verifyFailed"), _line("let convDone"), _line("let buildPassed"),
+        _line("const VERIFY_FAIL_NOTE"),
+        _const_block("  const VETO_TITLE = {", "'재구성 실패 (빌드 통과)'] };"),
     ])
-    funcs = "\n".join(_function(n) for n in ("convDoneOf", "markVerify", "railSteps", "engineSeen", "isStopReason",
+    funcs = "\n".join(_function(n) for n in ("convDoneOf", "vetoOf", "markVerify", "railSteps", "engineSeen", "isStopReason",
                                               "isInternalReason", "onNode", "resetRail"))
     harness = (RAIL_HARNESS.replace("__CONSTS__", consts).replace("__FUNCS__", funcs)
                .replace("__JOURNAL__", j[start:end]).replace("__FINISHED__", fin[0]))

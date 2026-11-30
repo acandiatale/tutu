@@ -17,7 +17,7 @@ The fixture (root WAR pom, Java 8, `javax.servlet-api` provided):
 Expected: the as-is build and the migrated build both pass; the structure review says ok (replay); **`hollow-reactor`**
 (`sbmig/analyze/hollow.py`: inside java 0 / jsp 0 / web 0, outside java 1 / jsp 1 / web 1 — `DEV: java 1, jsp 1;
 STATIC: web 1`), journal `hollow_reactor`, the Handover opens with `the Maven reactor compiles no sources: …`, `success:
-false`, exit **2**, `SBMIG-RESULT … exit=2 build=FAIL … attn=hollow-reactor` (`build=` mirrors `success`). Nothing under `DEV/` or `STATIC/` is moved — mapping
+false`, exit **2**, `SBMIG-RESULT … exit=2 build=ok … attn=hollow-reactor` (`build=` says what the build did, `report.build_passed`; `exit=` / `attn=` say why the run is no success). Nothing under `DEV/` or `STATIC/` is moved — mapping
 those sources is the tree-profile increment.
 
 ## Build as-is

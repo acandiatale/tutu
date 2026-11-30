@@ -52,8 +52,9 @@ def test_hollow_reactor_is_flagged_first_and_fails_the_run(cfg, tmp_path):
     assert report.success is False                                           # … and still not a success
     assert report_exit_code(report) == 2
     line = report_result_line(report, 2)
-    # `build=` mirrors `success` (as for restructure-failed): mvn passed, the deliverable did not
-    assert "exit=2 build=FAIL" in line and "hollow-reactor" in line.split("attn=")[1]
+    # v2.1z-cp: `build=` says what the build did (it passed); `exit=` / `attn=` say why the run is no success
+    assert report.build_passed is True
+    assert "exit=2 build=ok" in line and "hollow-reactor" in line.split("attn=")[1]
     first = report.manual_followups[0]
     assert first.startswith("the Maven reactor compiles no sources: 1 java, 1 jsp, 1 web files lie outside its modules")
     assert "(DEV: java 1, jsp 1; STATIC: web 1)" in first and "unresolved" not in first

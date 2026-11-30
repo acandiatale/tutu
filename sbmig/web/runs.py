@@ -1201,6 +1201,76 @@ def _conversion_done(data: Any) -> bool:
         return False
 
 
+# 최종 빌드는 통과했는데 성공이 아닌 실행에서 그 이유가 되는 인수인계 문장의 시작
+_VETO_LINE_PREFIX = {"rewrite-failed": "the automatic conversion (OpenRewrite) failed",
+                     "hollow-reactor": "the Maven reactor compiles no sources:", "restructure-failed": "restructure step "}
+
+
+def converted_nothing_in(data: Any) -> bool:
+    """report.json으로 읽은 실행이 빌드는 통과했지만 자동 변환이 실패한 변환만 하는 실행인지 확인한다.
+    보고서 머리와 같은 규칙이다. 확인할 수 없으면 False다.
+
+    `sbmig.report.markdown.converted_nothing` reads attributes; this gives it a view of the dict with the fields it
+    and `report_build_ok` read. The page and the admin page word such a run as before v2.1z-cp, because the
+    reports' head (`result_label`) names it before the passed-build veto. Contract: docs/INTERFACES.md "v2.1z-cp"."""
+    if not isinstance(data, dict):
+        return False
+    from sbmig.report.markdown import converted_nothing
+
+    def ns(v: Any) -> Any:
+        return SimpleNamespace(**{str(k): v[k] for k in v}) if isinstance(v, dict) else None
+    try:
+        flags = data.get("flags")
+        view = SimpleNamespace(flags=flags if isinstance(flags, list) else [], flow=data.get("flow"),
+                               plan=ns(data.get("plan")), profile=ns(data.get("profile")),
+                               success=data.get("success"), build_passed=data.get("build_passed"),
+                               final_build=ns(data.get("final_build")))
+        return converted_nothing(view) is True
+    except Exception:  # noqa: BLE001 - 상태 응답은 이 표시 때문에 실패하면 안 된다
+        log.debug("converted_nothing not decidable from the report", exc_info=True)
+        return False
+
+
+def _build_veto(data: Any) -> dict[str, Any] | None:
+    """최종 빌드는 통과했는데 플래그 때문에 성공이 아닌 실행이면 ``{flag, reason, reason_ko}``를 반환한다. 아니면 None이다.
+    변환만 하는 실행의 변환 실패가 먼저이고, 그다음이 소스 없는 reactor와 재구성 실패다.
+    이유는 보고서의 인수인계 할 일 중 그 플래그의 문장이고, 없으면 첫 줄이다. 한국어는 보고서와 같은 번역표로 옮긴다.
+
+    Same order as the reports' head (`markdown.result_label`): `rewrite-failed` when `converted_nothing` holds, then
+    the flag of `sbmig.report.result_line.passed_build_veto`. A report without `build_passed` (an old run) gives
+    None. Contract: docs/INTERFACES.md "v2.1z-cp"."""
+    from sbmig.report.result_line import passed_build_veto
+    if not isinstance(data, dict):
+        return None
+    if data.get("build_passed") is not True:
+        return None
+    # 변환이 실패한 변환만 하는 실행은 보고서 머리처럼 변환 실패가 먼저다
+    if converted_nothing_in(data):
+        flag: str | None = "rewrite-failed"
+    else:
+        try:
+            flag = passed_build_veto(data)
+        except Exception:  # noqa: BLE001 - 상태 응답은 이 표시 때문에 실패하면 안 된다
+            log.debug("passed_build_veto not decidable from the report", exc_info=True)
+            return None
+    if not flag:
+        return None
+    hand =data.get("handover") if isinstance(data.get("handover"), dict) else {}
+    lines = [x for x in (hand.get("from_here") or []) if isinstance(x, str) and x.strip()] \
+        if isinstance(hand.get("from_here"), list) else []
+    if not lines:               # 인수인계가 없는 보고서는 수동 후속 작업에서 찾는다
+        lines = [x for x in _report_list(data, "manual_followups") if isinstance(x, str) and x.strip()]
+    prefix = _VETO_LINE_PREFIX.get(flag, "")
+    line = next((x for x in lines if prefix and x.startswith(prefix)), lines[0] if lines else "")
+    out: dict[str, Any] = {"flag": flag}
+    if line:
+        out["reason"] = scrub(line) if output_scrubbing() else line
+        ko = _abort_reason_ko(out["reason"])
+        if ko:
+            out["reason_ko"] = ko
+    return out
+
+
 @dataclass
 class _JournalScan:
     # 실행 하나의 저널을 어디까지 읽었는지와 찾은 프레임워크 이벤트를 담는다
@@ -2998,6 +3068,13 @@ class RunManager:
                 ec_ok = ec is None or (type(ec) is int and ec in _CONVERTED_EXIT_CODES)
                 if info.get("flow") != FLOW_REMEDIATION and ec_ok and _conversion_done(data):
                     info["conversion_complete"] = True
+                # 최종 빌드 결과를 성공 여부 옆에 둔다. build_passed가 없는 이전 보고서에는 이 키가 없다
+                if isinstance(data.get("build_passed"), bool):
+                    info["build_passed"] = data["build_passed"]
+                # 빌드는 통과했는데 빈 reactor나 재구성 실패로 성공이 아닌 실행이면 그 이유를 담는다
+                veto = _build_veto(data) if info.get("flow") != FLOW_REMEDIATION and ec_ok else None
+                if veto is not None:
+                    info["build_veto"] = veto
                 # 목록이 아닌 값은 없는 것으로 본다
                 info["blocked"] = len(_report_list(data, "blocked"))
                 info["unresolved"] = len(_report_list(data, "unresolved"))

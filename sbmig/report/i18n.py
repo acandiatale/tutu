@@ -128,6 +128,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "마이그레이션 빌드는 통과하지 않았지만, 프레임워크 프로젝트라 취약점 조치를 이어서 실행했습니다. 오픈소스 라이브러리 "
         "검사는 빌드와 따로 할 수 있습니다. 위의 마이그레이션 결과에는 영향이 없습니다. 자세한 결과는 아래 "
         "remediation-report.md 파일에 있습니다.",
+    "Chained after the migration although it is not a success (its build passed; a framework project: "
+    "remediation.after_failed_build); it does not change the migration result above.":
+        "마이그레이션 빌드는 통과했지만 마이그레이션이 성공한 것은 아닙니다. 프레임워크 프로젝트라 취약점 조치를 이어서 "
+        "실행했습니다. 오픈소스 라이브러리 검사는 빌드와 따로 할 수 있습니다. 위의 마이그레이션 결과에는 영향이 없습니다. "
+        "자세한 결과는 아래 remediation-report.md 파일에 있습니다.",
     "Chained after the migration although its final build still failed after the automatic build fix (a framework "
     "project: remediation.after_failed_build); it does not change the migration result above.":
         "빌드 오류 자동 수정을 거쳤지만 마이그레이션 빌드는 통과하지 않았습니다. 프레임워크 프로젝트라 취약점 조치를 이어서 "
@@ -416,6 +421,8 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "자동 변환(OpenRewrite)이 실패해 변환이 적용되지 않았습니다. 원인은 「확인해 주세요」의 첫 항목에 있습니다.",
     "❌ NOT CONVERTED (the build passed)": "❌ 변환 실패 (빌드는 통과)",
     "✅ CONVERTED (the build does not pass)": "✅ JDK 21, Jakarta 변환 완료 (변환 뒤 빌드는 실패)",
+    "❌ SOURCES NOT MIGRATED (the build passed)": "❌ 소스가 이관되지 않았습니다 (빌드는 통과했습니다)",
+    "❌ RESTRUCTURE FAILED (the build passed)": "❌ 재구성에 실패했습니다 (빌드는 통과했습니다)",
     "**The JDK 21 and Jakarta conversion failed: nothing was converted** (the reason is the first line of Manual "
     "follow-ups).":
         "**JDK 21과 Jakarta 변환이 실패해 아무것도 변환되지 않았습니다.** 원인은 「확인해 주세요」의 첫 항목에 있습니다.",

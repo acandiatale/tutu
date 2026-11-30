@@ -715,10 +715,19 @@ class Orchestrator:
         Shared by `_finalize` and the graph's `remediation` node."""
         flags = list(report.flags) + (list(self.loop.flags) if self.loop is not None else [])
         # 변환만 하는 실행(프레임워크 프로젝트)은 변환이 실패하면 빌드가 통과해도 성공이 아니다
-        return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
+        return self.final_builds_passed() \
             and "restructure-failed" not in flags and "hollow-reactor" not in flags \
             and not (self.reduced_scope and self.conversion_failed) \
-            and not _aborted(flags) and not self._verify_missing()
+            and not _aborted(flags)
+
+    def final_builds_passed(self) -> bool:
+        """계획한 최종 빌드가 모두 실행되어 모두 통과했는지 반환한다. ``report.build_passed``가 이 값이다.
+        플래그와 중단 여부는 보지 않는다. 그래서 성공이 아닌 실행도 True일 수 있다.
+
+        The build facts of `build_succeeded` without its vetoes; `_finalize` stores it for the `build=` token
+        (`sbmig.report.result_line.report_result_line`). Contract: docs/INTERFACES.md "v2.1z-cp"."""
+        return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
+            and not self._verify_missing()
 
     @property
     def conversion_failed(self) -> bool:
@@ -5247,6 +5256,8 @@ class Orchestrator:
         # 중단된 실행은 성공이 아니다. 계획한 최종 빌드가 모두 실행되어 모두 성공해야 성공이다
         # MSA에서 일부 서비스만 통과했거나 소스 없는 reactor면 빌드가 통과해도 성공이 아니다
         report.success = self.build_succeeded(report)
+        # 성공 판단과 별개로 최종 빌드가 실제로 어땠는지 남긴다. build= 값이 이것을 읽는다
+        report.build_passed = self.final_builds_passed()
         # 미해결 오류는 as-is 담당자가 봐야 하는 오류다
         unresolved: list[BuildError] = []
         for r in self._verify_results:
@@ -5332,7 +5343,7 @@ class Orchestrator:
 
             write()
         self._finalize_code_diff()
-        self.ws.journal({"event": "report", "success": report.success, "flags": report.flags,
-                         "unresolved": len(report.unresolved), "blocked": len(report.blocked),
+        self.ws.journal({"event": "report", "success": report.success, "build_passed": report.build_passed,
+                         "flags": report.flags, "unresolved": len(report.unresolved), "blocked": len(report.blocked),
                          "llm_calls": report.llm_usage.calls,
                          "outputs": out})

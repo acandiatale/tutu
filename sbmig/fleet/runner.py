@@ -53,7 +53,7 @@ from typing import Any, Callable, Optional
 from sbmig.core.config import Config, _apply_env_overrides, _expand_env, deep_merge
 from sbmig.core.models import CaseType, FleetProjectResult, FleetState, RunReport, utcnow
 from sbmig.report.errors import status_counts
-from sbmig.report.result_line import counts_open_resolved, infra_kind, result_attention, result_line
+from sbmig.report.result_line import counts_open_resolved, infra_kind, report_build_ok, result_attention, result_line
 
 from .manifest import FleetProject, input_key, load_manifest
 
@@ -640,7 +640,8 @@ class FleetRunner:
                 report = runner(proj, pcfg, self.out_dir, run_id)
                 code = exit_code_for(report)
                 self.fill_result(r, report, code)
-                build_ok, reported = bool(report.success), True
+                # build=는 sbmig run의 줄과 같은 규칙으로 정한다. 상태(r.status)는 종료 코드로 정한다
+                build_ok, reported = report_build_ok(report, code), True
                 run_llm = report.llm_usage.calls
                 kind = report_infra_kind(report, code) if r.status != "skipped" else None
             except KeyboardInterrupt:

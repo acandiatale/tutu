@@ -20,7 +20,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`) |
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
@@ -2089,8 +2089,9 @@ is `DEV/s10/public_html`. To Maven that module has no sources, so `clean package
   be mapped into the modules first (sbmig: tree profile, next increment)` (Korean through `i18n.PATTERNS`:
   `Maven 리액터가 컴파일하는 소스가 없다: 모듈 밖에 … 이관되지 않았다 — …`). The run goes on (review, builds, loop) but
   **`success` requires `hollow-reactor` ∉ flags** (beside `restructure-failed`, not aborted, every final build ok) → exit 2,
-  `SBMIG-RESULT … exit=2 build=FAIL … attn=hollow-reactor` (`build=` mirrors `success`, as for `restructure-failed`:
-  mvn passed, the deliverable did not; `ATTENTION_FLAGS`), flag help in the report. `sources_outside` → flag
+  `SBMIG-RESULT … exit=2 build=ok … attn=hollow-reactor` when the builds passed (`build=` says what the final build
+  did, "v2.1z-cp"; the exit code and `attn=` say that the deliverable is not a success; `ATTENTION_FLAGS`), flag
+  help in the report. `sources_outside` → flag
   `sources-outside-reactor` + follow-up `sources outside the Maven reactor: … check whether they belong to the application`,
   success untouched. The Handover's "from here on" list opens with the hollow line (before the Boot-BOM line).
 - Not done here (next increment, the tree profile): mapping those sources into `{name}-back` / `-front` / `-boot`.
@@ -9133,3 +9134,47 @@ project builds from `APP/` alone and its application starts (integration test). 
 the fakes); a `DEV` folder that `APP/pom.xml` lists as a module and that holds a `web.xml` of its own (today
 every module with a `web.xml` is made an application and packaged as war: open, the facts of a real project are
 needed).
+
+## v2.1z-cp — `build=` says what the final build did
+
+A company run (a project whose sources lie outside its Maven modules) ended with BUILD SUCCESS in the log and
+`SBMIG-RESULT … exit=2 build=FAIL`. That was the rule since v2.1z-c: the token mirrored `report.success`, and
+`success` is also false when a flag vetoes a run whose builds passed (`hollow-reactor`, `restructure-failed`).
+For a reader the token is called `build` and the log beside it says the build passed; the rule changes.
+
+**The rule.** `build=` says what the final build did; `exit=` and `attn=` say whether the run is a success and
+why not. `RunReport.build_passed: Optional[bool]` = every planned final build ran and passed
+(`Orchestrator.final_builds_passed()`: the facts `build_succeeded` reads, without the flag vetoes), set at
+finalize, also in the journal's `report` event; `None` in a report written before this change and in the
+remediation-only flow. `result_line.report_build_ok(report, exit_code)` is the one place that decides the token,
+in this order: the remediation-only flow keeps `remediation_build_ok`; a migration run that is not aborted and
+has `build_passed` prints it (`ok` for a hollow reactor or a failed restructure with passing builds, `FAIL` for a
+failed or missing final build, MSA included); an aborted run (exit 3) and a report without `build_passed` are
+computed as before (so the stored fact can be true beside `build=FAIL` for an aborted run whose best-effort build
+passed: the token of an aborted run does not speak for a build the plan did not get to in order). The fleet's own
+result line uses the same function. `exit=`, `attn=`, `success`, the fleet's
+status and every counter are unchanged: a hollow reactor is `exit=2 build=ok … attn=hollow-reactor`.
+
+**Words.** `result_line.passed_build_veto(report)` returns `hollow-reactor` or `restructure-failed` when the
+builds passed and the run is not a success for that reason (a `RunReport` or a `report.json` dict). A
+conversion-only run whose conversion failed with a passing build (`markdown.converted_nothing`) comes first, as
+in the reports' head: the status carries `build_veto: {flag, reason, reason_ko}` with the flag `rewrite-failed`,
+`hollow-reactor` or `restructure-failed` (the reason is the hand-over line of that flag), the page's title is
+「빌드는 통과했지만 자동 변환에 실패했습니다 / 소스가 이관되지 않았습니다 / 재구성에 실패했습니다」, the list
+line and the admin word (`not-converted`, `hollow-reactor`, `restructure-failed`) say the same. The sentence
+that says why a remediation was chained follows two facts (did the builds pass, is the run a success), with a
+third form for "the build passed and the run is not a success". Where a veto
+answers, nothing a person reads says that the build failed: the head label of both reports is
+"❌ SOURCES NOT MIGRATED (the build passed)" / "❌ RESTRUCTURE FAILED (the build passed)" (Korean in the guide),
+the sections that speak of a failed build do not claim one, the console summary of `sbmig run` uses the same
+labels, and the page (run card, the build step of the stage rail, 「지난 실행」, the admin page's result word)
+shows that the build passed and why the run is still not a success. An old run folder is shown as before.
+
+**Verified.** The real orchestrator driven into each end (hollow reactor and failed restructure with passing
+builds, an ordinary failed build, MSA with a failed or missing service build, an aborted run whose best-effort
+build passed, both framework cases, the remediation-only flow, an old report); a real Maven run of the fixture
+`hollow-reactor` (`exit=2 build=ok … attn=tests-not-compiled,hollow-reactor`).
+**Not changed, and open.** A hollow reactor still runs to the end (restructure, review, fix loop): the company
+run showed the fix loop switching off the project's own assembly step (antrun) to get a green build of modules
+that compile nothing. Whether such a project should stop at analysis (as ADF projects do) is the user's
+decision, asked 2026-11-30.

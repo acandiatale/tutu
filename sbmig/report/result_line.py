@@ -32,6 +32,10 @@ Optional fields:
   SUCCEEDED / INCOMPLETE / FAILED / AWAITING_CONFIRMATION / …) or `remediation.after_migration` was on and the
   chain was skipped (not ready, stop request, inline engine). It never changes `exit=` / `build=` / `attn=`. A
   conversion-only framework run whose build failed is chained too, so it can stand beside `exit=2 build=FAIL`.
+- `build=` says what the final build did (`report_build_ok`): `report.build_passed` for a migration run that is
+  not aborted, so a hollow reactor whose builds passed is `exit=2 build=ok … attn=hollow-reactor`; an aborted run
+  and a report without `build_passed` keep the older rule (mirrors `success`, conversion-only failure → the final
+  build). `exit=` and `attn=` say whether the run is a success.
 - `llm=` = the migration's calls + the remediation's build-fix-loop calls of every round (`report_llm_calls`).
 
 `attn` is a comma list of short codes that say why a human has to look (`-` = nothing): the same codes fill
@@ -222,11 +226,7 @@ def report_result_line(report: Any, exit_code: Optional[int] = None, run_id: Opt
     code = report_exit_code(report) if exit_code is None else exit_code
     o, r = entry_counts(getattr(report, "error_entries", None) or [])
     flow = getattr(report, "flow", None)
-    build_ok = remediation_build_ok(report) if flow == "remediation" else bool(getattr(report, "success", False))
-    # 변환이 실패해 성공이 아닌 프레임워크 실행도 빌드 자체는 통과했으면 build=ok로 쓴다
-    if not build_ok and flow != "remediation" and conversion_only_failed(report):
-        build_ok = bool(getattr(getattr(report, "final_build", None), "ok", False))
-    return result_line(run_id or getattr(report, "run_id", "-"), code, build_ok,
+    return result_line(run_id or getattr(report, "run_id", "-"), code, report_build_ok(report, code),
                        unresolved=len(getattr(report, "unresolved", []) or []),
                        blocked=len(getattr(report, "blocked", []) or []),
                        llm_calls=report_llm_calls(report),
@@ -234,6 +234,53 @@ def report_result_line(report: Any, exit_code: Optional[int] = None, run_id: Opt
                        review=getattr(getattr(report, "structure_review", None), "verdict", None),
                        open_errors=o, resolved_errors=r, major=len(getattr(report, "operator_checks", None) or []),
                        remediation=remediation_token(report), flow=flow, scope=run_scope(report))
+
+
+def _aborted_report(report: Any) -> bool:
+    # 중단(aborted, aborted:<사유>)이나 Maven 없음으로 멈춘 실행인지 확인한다
+    flags = list(getattr(report, "flags", []) or [])
+    return any(f == "aborted" or f.startswith("aborted:") or f == "mvn-not-found" for f in flags)
+
+
+def report_build_ok(report: Any, exit_code: Optional[int] = None) -> bool:
+    """``build=`` 값을 정한다. True면 ``build=ok``, False면 ``build=FAIL``이다.
+    - 취약점 조치만 하는 실행은 ``remediation_build_ok``를 따른다
+    - 중단되지 않은 이관 실행은 최종 빌드 결과(``build_passed``)를 따른다
+    - 중단된 실행과 ``build_passed``가 없는 예전 보고서는 성공 여부를 따른다. 변환이 실패한 프레임워크 실행은 최종 빌드 결과를 따른다
+
+    `build=` says what the final build did; `exit=` / `attn=` say whether the run is a success. The three rules
+    never overlap: the remediation flow is decided first, `build_passed` only for a migration run that is not
+    aborted (exit 3 or an abort flag), and `conversion_only_failed` only when `build_passed` is missing (it is
+    False for an aborted run anyway). Contract: docs/INTERFACES.md "v2.1z-cp"."""
+    if getattr(report, "flow", None) == "remediation":
+        return remediation_build_ok(report)
+    passed = getattr(report, "build_passed", None)
+    if isinstance(passed, bool) and exit_code != 3 and not _aborted_report(report):
+        return passed
+    build_ok = bool(getattr(report, "success", False))
+    # 변환이 실패해 성공이 아닌 프레임워크 실행도 빌드 자체는 통과했으면 build=ok로 쓴다
+    if not build_ok and conversion_only_failed(report):
+        build_ok = bool(getattr(getattr(report, "final_build", None), "ok", False))
+    return build_ok
+
+
+BUILD_PASSED_VETOES = ("hollow-reactor", "restructure-failed")
+
+
+def passed_build_veto(report: Any) -> Optional[str]:
+    """최종 빌드는 통과했는데 성공이 아닌 이유가 된 플래그를 반환한다. ``hollow-reactor``가 먼저다.
+    그런 실행이 아니면 None이다. 예전 보고서(``build_passed`` 없음), 중단된 실행, 취약점 조치만 하는 실행도 None이다.
+
+    For the renderers and the page: such a run must never be worded as a failed build. RunReport or a dict read
+    from report.json. Contract: docs/INTERFACES.md "v2.1z-cp"."""
+    if _field(report, "flow") == "remediation" or _field(report, "build_passed") is not True \
+            or _field(report, "success"):
+        return None
+    raw = _field(report, "flags")
+    flags = [f for f in raw if isinstance(f, str)] if isinstance(raw, (list, tuple)) else []
+    if any(f == "aborted" or f.startswith("aborted:") or f == "mvn-not-found" for f in flags):
+        return None
+    return next((f for f in BUILD_PASSED_VETOES if f in flags), None)
 
 
 def report_llm_calls(report: Any) -> int:

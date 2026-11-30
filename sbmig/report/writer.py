@@ -33,7 +33,7 @@ from .markdown import (
     render_markdown,
     upgraded,
 )
-from .result_line import conversion_complete
+from .result_line import conversion_complete, passed_build_veto
 
 log = logging.getLogger("sbmig.report")
 
@@ -187,6 +187,10 @@ def console_summary(report: RunReport, console: Optional[Any] = None) -> None:
         ok = "[bold yellow]UPGRADED AND CONVERTED (the build does not pass)[/]"
     elif not report.success and conversion_complete(report):    # 변환을 마친 프레임워크 실행. 빌드가 실패해도 변환 완료다
         ok = "[bold yellow]CONVERTED (the build does not pass)[/]"
+    elif passed_build_veto(report) == "hollow-reactor":       # 빌드는 통과했지만 소스가 reactor 밖에 있어 이관되지 않았다
+        ok = "[bold red]SOURCES NOT MIGRATED (the build passed)[/]"
+    elif passed_build_veto(report) == "restructure-failed":   # 빌드는 통과했지만 재구성이 실패했다
+        ok = "[bold red]RESTRUCTURE FAILED (the build passed)[/]"
     # 콘솔 줄은 ASCII로 쓴다. cp949 콘솔(Windows, 리다이렉트, 작업 스케줄러)은 em dash나 체크 표시를 출력하지 못한다.
     # CLI도 stdout / stderr에 errors="replace"를 건다
     console.print(f"\n[bold]{report.project_name}[/] ({report.case_type.value}) - {ok}   run {report.run_id}")

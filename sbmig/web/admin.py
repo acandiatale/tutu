@@ -65,7 +65,7 @@ from sbmig.core.models import merge_model_names, real_model_name
 from . import redact
 from .jsonsafe import FiniteJSONResponse
 from .redact import REMEDIATION_DIR, TEXT_SUFFIXES
-from .runs import FLOW_REMEDIATION, RUN_ID_RE, SOURCE_ZIP
+from .runs import FLOW_REMEDIATION, RUN_ID_RE, SOURCE_ZIP, converted_nothing_in
 
 log = logging.getLogger("sbmig.web.admin")
 
@@ -524,9 +524,15 @@ def _converted_or(word: str, rep: Any) -> str:
     # 사내 프레임워크 실행이 JDK 21, Jakarta 변환을 마쳤으면 빌드가 실패해도 미완료 대신 변환 완료로 보여 준다
     if word != "incomplete" or not isinstance(rep, dict):
         return word
-    from sbmig.report.result_line import conversion_complete
+    from sbmig.report.result_line import conversion_complete, passed_build_veto
     try:
-        return "converted" if conversion_complete(rep) is True else word
+        if conversion_complete(rep) is True:
+            return "converted"
+        # 최종 빌드는 통과했는데 빈 reactor나 재구성 실패로 성공이 아닌 실행은 그 플래그 이름을 쓴다(build_passed가 있는 보고서만)
+        # 변환이 실패한 변환만 하는 실행은 보고서 머리처럼 변환 실패가 먼저다. build_passed가 없는 이전 보고서는 지금까지의 단어를 쓴다
+        if converted_nothing_in(rep):
+            return "not-converted" if rep.get("build_passed") is True else word
+        return passed_build_veto(rep) or word
     except Exception:  # noqa: BLE001 - 보고서 모양 때문에 사용량 응답이 실패하면 안 된다
         return word
 

@@ -487,3 +487,29 @@ def test_llm_budget_counts_every_attempt(fleet_cfg, projects_dir, tmp_path):
     s3 = FleetRunner(retry, projects_dir, out, run_project=fake3).run()
     assert [(c[0], c[1]) for c in fake3.calls] == [("delta", -1)]     # budget spent: no LLM call at all
     assert "llm-budget-exhausted:delta" in s3.notes
+
+
+def test_hollow_reactor_whose_build_passed_prints_build_ok_and_stays_incomplete(fleet_cfg, projects_dir, tmp_path):
+    """v2.1z-cp: the fleet's line takes `build=` by the rule of `sbmig run` (`report_build_ok`); the status, the exit
+    code and the attention codes are unchanged (incomplete, 2, `hollow-reactor`)."""
+    def hollow(project, cfg):
+        r = report(project.name)
+        r.success, r.build_passed = False, True
+        r.flags.append("hollow-reactor")
+        return r
+
+    def old(project, cfg):
+        r = report(project.name)
+        r.success = False
+        r.flags.append("hollow-reactor")                 # a report without build_passed: the token as before
+        return r
+    lines: list[str] = []
+    out = tmp_path / "out"
+    s = FleetRunner(fleet_cfg, projects_dir, out, run_project=FakeRun(alpha=hollow, beta=old), echo=lines.append).run()
+    a, b = s.projects[0], s.projects[1]
+    assert (a.status, a.exit_code, b.status, b.exit_code) == ("incomplete", 2, "incomplete", 2)
+    res = [ln for ln in lines if ln.startswith("SBMIG-RESULT")]
+    assert " exit=2 build=ok " in res[0] and res[0].endswith("attn=hollow-reactor"), res
+    assert " exit=2 build=FAIL " in res[1] and res[1].endswith("attn=hollow-reactor"), res
+    csv = (out / "fleet" / "summary.csv").read_text(encoding="utf-8")
+    assert csv.count("hollow-reactor") == 2

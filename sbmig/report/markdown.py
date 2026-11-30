@@ -48,7 +48,14 @@ from .handover import (
     unknown_jars_system,
 )
 from .i18n import normalize, tr, tr_line
-from .result_line import conversion_complete, conversion_only_failed, report_result_line, run_scope
+from .result_line import (
+    conversion_complete,
+    conversion_only_failed,
+    passed_build_veto,
+    report_build_ok,
+    report_result_line,
+    run_scope,
+)
 
 # 보고서 "Flags" 섹션에 쓸 플래그별 설명. 값이 i18n.py STRINGS의 키이기도 하다. 바꾸면 번역도 함께 바꾼다
 FLAG_HELP = {
@@ -345,17 +352,21 @@ def converted_nothing(r: RunReport) -> bool:
     """변환만 하는 실행에서 빌드는 통과했지만 자동 변환이 실패했는지 확인한다.
     이런 실행은 바뀐 것이 없다. 그래서 성공이 아니다.
 
-    Contract: docs/INTERFACES.md "v2.1z-ay"."""
-    return conversion_only_failed(r) and r.final_build is not None and bool(r.final_build.ok)
+    "The build passed" is the `build=` token's rule (`report_build_ok`): `build_passed` when the report has it,
+    else the final build. Contract: docs/INTERFACES.md "v2.1z-ay"."""
+    return conversion_only_failed(r) and report_build_ok(r)
 
 
 def result_label(r: RunReport, lang: str = "en") -> str:
     """머리 표의 결과 칸을 만든다. 빌드는 통과했지만 변환이 실패한 실행은 그렇다고 쓴다.
     사내 프레임워크 실행이 변환을 마쳤으면 빌드가 실패해도 변환 완료로 쓴다.
 
-    Order: NOT CONVERTED first, then BUILD SUCCESS, then CONVERTED when `conversion_complete` holds, else NOT
-    BUILDING. Only the label moves; the error sections, `SBMIG-RESULT` and the exit code stay.
-    Contract: docs/INTERFACES.md "v2.1z-ck"."""
+    최종 빌드는 통과했지만 소스 없는 reactor나 재구성 실패로 성공이 아닌 실행은 빌드 실패로 쓰지 않는다.
+
+    Order: NOT CONVERTED first, then BUILD SUCCESS, then CONVERTED when `conversion_complete` holds, then SOURCES
+    NOT MIGRATED / RESTRUCTURE FAILED when `passed_build_veto` names the flag, else NOT BUILDING. Only the label
+    moves; the error sections, `SBMIG-RESULT` and the exit code stay.
+    Contract: docs/INTERFACES.md "v2.1z-ck", "v2.1z-cp"."""
     # tr의 원문은 리터럴로 쓴다. tests/report/test_report_i18n.py가 번역 표와 대조하기 때문이다
     if converted_nothing(r):
         return tr(lang, "❌ NOT CONVERTED (the build passed)")
@@ -365,6 +376,11 @@ def result_label(r: RunReport, lang: str = "en") -> str:
         return tr(lang, "✅ UPGRADED AND CONVERTED (the build does not pass)")
     if conversion_complete(r):
         return tr(lang, "✅ CONVERTED (the build does not pass)")
+    veto = passed_build_veto(r)
+    if veto == "hollow-reactor":
+        return tr(lang, "❌ SOURCES NOT MIGRATED (the build passed)")
+    if veto == "restructure-failed":
+        return tr(lang, "❌ RESTRUCTURE FAILED (the build passed)")
     return tr(lang, "❌ NOT BUILDING")
 
 
@@ -1952,7 +1968,8 @@ def error_list_lines(r: RunReport, lang: str = "en") -> list[str]:
                 L.append(f"- [{e.kind.value}] {loc}{_cell(e.message, 300)}{extra}{at}")
             L.append("")
     else:
-        L += [tr(lang, "None. The final build passed.") if r.success or converted_nothing(r)
+        # 빌드는 통과했지만 플래그 때문에 성공이 아닌 실행도 최종 빌드가 통과했다고 쓴다
+        L += [tr(lang, "None. The final build passed.") if r.success or converted_nothing(r) or passed_build_veto(r)
               else tr(lang, "None. No structured errors were captured; check the last build log."), ""]
     if r.final_build is not None and r.final_build.log_path:
         L += [tr(lang, "Last build log: `{path}`", path=r.final_build.log_path), ""]
@@ -2233,19 +2250,32 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
     """``## Vulnerability remediation`` 섹션을 만든다.
     조치의 상태, 이유, 개수, 결과 파일 또는 건너뛴 이유를 담는다.
     조치가 없으면 빈 목록을 반환한다. 이관 결과는 바뀌지 않는다는 문장을 함께 넣는다.
-    ``lang``이 ``ko``면 ``_remediation_lines_ko``가 만든다. 파일 경로는 실행 폴더 기준이다."""
+    ``lang``이 ``ko``면 ``_remediation_lines_ko``가 만든다. 파일 경로는 실행 폴더 기준이다.
+
+    The "chained after" sentence of a report with `build_passed` follows two facts, a skipped chain included:
+    success -> BUILD SUCCESS; the build did not pass (`report_build_ok`) -> "although its final build failed";
+    the build passed, not a success -> "although it is not a success". A report without `build_passed` keeps
+    the earlier rule. Contract: docs/INTERFACES.md "v2.1z-cp"."""
     rem = getattr(r, "remediation", None)
     if not isinstance(rem, dict) or not rem.get("status"):
         return []
     chained = getattr(r, "flow", "full") != "remediation"     # 조치만 한 실행에는 "이관 뒤에 이어서" 문장을 쓰지 않는다
-    # 빌드가 실패한 프레임워크 프로젝트도 조치를 이어서 실행한다. 그래서 빌드 성공 뒤라고 쓰지 않는다
-    after_failure = chained and not getattr(r, "success", True) and str(rem.get("status")) != "skipped"
+    # 문장은 성공 여부와 빌드 통과 여부로 고른다. 성공, 빌드 실패, 빌드는 통과했지만 성공이 아님의 세 경우다
+    if isinstance(getattr(r, "build_passed", None), bool):
+        not_success = chained and not getattr(r, "success", True)
+        passed_not_success = not_success and report_build_ok(r)
+        after_failure = not_success and not passed_not_success
+    else:
+        # build_passed가 없는 예전 보고서는 예전 규칙 그대로 쓴다
+        passed_not_success = False
+        after_failure = chained and not getattr(r, "success", True) and str(rem.get("status")) != "skipped"
     # 수정 루프를 실행했는데도 빌드가 실패한 경우는 루프를 끈 경우와 문장을 달리한다
     fb = getattr(r, "final_build", None)
     after_loop = (after_failure and fb is not None and not fb.ok and run_scope(r) is not None
                   and not no_fix_loop(r))
     if normalize(lang) == "ko":
-        return _remediation_lines_ko(rem, chained=chained, after_failure=after_failure, after_loop=after_loop)
+        return _remediation_lines_ko(rem, chained=chained, after_failure=after_failure, after_loop=after_loop,
+                                     passed_not_success=passed_not_success)
     L = [f"## {tr(lang, 'Vulnerability remediation')}", ""]
     if after_loop:
         L += [tr(lang, "Chained after the migration although its final build still failed after the automatic build "
@@ -2254,6 +2284,9 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
     elif after_failure:
         L += [tr(lang, "Chained after the migration although its final build failed (a framework project: "
                        "remediation.after_failed_build); it does not change the migration result above."), ""]
+    elif passed_not_success:
+        L += [tr(lang, "Chained after the migration although it is not a success (its build passed; a framework "
+                       "project: remediation.after_failed_build); it does not change the migration result above."), ""]
     elif chained:
         L += [tr(lang, "Chained after the migration's BUILD SUCCESS (remediation.after_migration); it does not change the "
                        "migration result above."), ""]
@@ -2305,7 +2338,7 @@ def _file_findings(counts: object) -> int:
 
 
 def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: bool = False,
-                          after_loop: bool = False) -> list[str]:
+                          after_loop: bool = False, passed_not_success: bool = False) -> list[str]:
     """한국어 이관 보고서의 ``## 취약점 조치`` 절을 만든다.
     결과 문장, 취약점 개수, 사내 라이브러리, 상태 메시지, 결과 파일을 담는다.
     집계 키 이름은 보고서에 쓰지 않는다."""
@@ -2320,6 +2353,9 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
     elif after_failure:
         L += [tr("ko", "Chained after the migration although its final build failed (a framework project: "
                        "remediation.after_failed_build); it does not change the migration result above."), ""]
+    elif passed_not_success:
+        L += [tr("ko", "Chained after the migration although it is not a success (its build passed; a framework "
+                       "project: remediation.after_failed_build); it does not change the migration result above."), ""]
     elif chained:
         L += [tr("ko", "Chained after the migration's BUILD SUCCESS (remediation.after_migration); it does not change the "
                        "migration result above."), ""]
@@ -2581,7 +2617,7 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
     L += intake_notice_lines(r, lang)       # Ant 거부이면 회사 안내 문구를 보고서 첫 줄에 둔다
     L.append("| | |")
     L.append("|---|---|")
-    if not r.success and conversion_complete(r):
+    if not r.success and (conversion_complete(r) or passed_build_veto(r)):
         # 결과 칸에 이미 빌드 이야기가 괄호로 들어 있다. 최종 빌드 괄호는 덧붙이지 않는다
         L.append(tr(lang, "| **Result** | {ok} |", ok=ok))
     else:

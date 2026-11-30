@@ -929,6 +929,21 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   call that comes after it before writing the step (one independent reviewer found the lost inventory by
   running the same tree with the file kept); a fixture's report read top to bottom by its author found five
   false lines that 13,000 green tests had not.
+- **`build=` of `SBMIG-RESULT` says what the final build did (2026-12-01, v2.1z-cp).** A company run ended with
+  BUILD SUCCESS in the log and `exit=2 build=FAIL attn=rewrite-failed,tests-not-compiled,hollow-reactor`; the user:
+  "이건 무슨 버그야". The token had mirrored `success` on purpose since v2.1z-c; that was wrong for a reader. Now
+  `RunReport.build_passed` (every planned final build ran and passed) is stored at finalize and
+  `result_line.report_build_ok` is the ONE rule for the token (an aborted run, the remediation-only flow and a
+  report without the field keep their old answers); `exit=`, `attn=`, `success` and the fleet's status did not
+  move. `result_line.passed_build_veto` names why a run with passing builds is not a success (`hollow-reactor`,
+  `restructure-failed`; a conversion-only run whose conversion failed comes first), and every place that words
+  the outcome reads it: both reports' head, the console summary, the page's card / stage rail / list line, the
+  admin page. Do not read `not report.success` as "the build failed" anywhere new. The same run showed what a
+  hollow reactor costs when it runs to the end: the recipes failed, the restructure split a module that holds
+  nothing, a moved module's relative antrun path pointed outside the project, and the fix loop switched the
+  project's own assembly step off to get a green build of modules that compile nothing. I recommended stopping
+  such a run at analysis (as ADF projects are); the user has not decided. The layouts themselves (sources in a
+  workspace folder beside the modules) are the same open question as the framework projects' `DEV` folder.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

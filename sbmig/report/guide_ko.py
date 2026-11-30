@@ -93,7 +93,7 @@ from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
 
 from .result_line import conversion_complete, conversion_only_failed
-from .result_line import report_result_line, run_scope
+from .result_line import passed_build_veto, report_build_ok, report_result_line, run_scope
 
 LANG = "ko"
 OPEN_ERRORS_MAX = 50                 # 해결하지 못한 오류 표의 최대 줄 수(나머지는 errors.md)
@@ -191,9 +191,15 @@ def _aborted(r: RunReport) -> bool:
 
 
 def _build_failed(r: RunReport) -> bool:
-    """중단되지 않은 실행인데 최종 빌드가 통과하지 못했으면 True를 반환한다."""
+    """중단되지 않은 실행인데 최종 빌드가 통과하지 못했으면 True를 반환한다.
+    보고서에 ``build_passed``가 있으면 그 값을 따른다. 없는 예전 보고서는 최종 빌드 결과를 본다.
+
+    `build_passed` is the fact the `build=` token reads, so the guide never calls a build failed that the
+    token calls ok. Contract: docs/INTERFACES.md "v2.1z-cp"."""
     if _aborted(r) or r.success:
         return False
+    if isinstance(r.build_passed, bool):
+        return not r.build_passed
     return r.final_build is None or not r.final_build.ok
 
 
@@ -277,7 +283,7 @@ def head_lines(r: RunReport) -> list[str]:
     elif _aborted(r):
         # 빌드를 한 뒤에 멈춘 실행은 멈췄다는 사실과 마지막 빌드 결과를 함께 쓴다
         result = f"❌ 실행 중단 ({_last_build_ko(r)})"
-    elif _converted_not_built(r):
+    elif _converted_not_built(r) or passed_build_veto(r):
         # 결과 칸에 이미 빌드 이야기가 괄호로 들어 있다. 최종 빌드 괄호는 덧붙이지 않는다
         result = result_label(r, LANG)
     else:
@@ -313,7 +319,7 @@ def purpose_lines(r: RunReport) -> list[str]:
     L: list[str] = []
     if conversion_only_failed(r):
         # 변환만 하는 실행은 변환이 전부다. 그래서 빌드 결과와 상관없이 변환 실패를 먼저 쓰고 끝낸다
-        built = r.final_build is not None and r.final_build.ok
+        built = report_build_ok(r)
         head = ("빌드는 통과했지만 JDK 21과 Jakarta 자동 변환이 실패해 아무것도 변환되지 않았습니다. 그래서 이번 실행은 "
                 "성공이 아닙니다." if built else
                 "JDK 21과 Jakarta 자동 변환이 실패해 아무것도 변환되지 않았고, 변환하지 않은 코드로 실행한 빌드도 "
