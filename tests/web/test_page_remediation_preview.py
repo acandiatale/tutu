@@ -272,9 +272,11 @@ def test_page_wiring():
     assert "<summary>조치 결과 보고서 미리보기</summary>" in prev
     assert 'id="rem-report-view"' in prev and '<pre class="report" id="rem-report" hidden></pre>' in prev
     assert 'id="rem-report-big"' in prev and "크게 보기" in prev and ">원문<" in prev and ">보기<" in prev
-    # the remediation preview lives inside the remediation card, the migration preview stays at the end of the card
+    # each preview sits under its own download buttons: the run report's under 「보고서 받기」, the remediation report's
+    # inside the remediation card under its downloads
     remed = PAGE.index('<div class="remed" id="remed" hidden>')
-    assert remed < PAGE.index('id="rem-preview"') < PAGE.index('id="cdblock"') < PAGE.index('id="preview"')
+    assert PAGE.index('id="maindl"') < PAGE.index('id="preview"') < remed
+    assert remed < PAGE.index('id="remed-dl"') < PAGE.index('id="rem-preview"') < PAGE.index('id="cdblock"')
     assert '<summary id="preview-label">보고서 미리보기</summary>' in PAGE
     render = _function("renderRemediation")
     assert render.index("remPreviewSync(runId, st, files);") < render.index("if (rem.busy) return;")

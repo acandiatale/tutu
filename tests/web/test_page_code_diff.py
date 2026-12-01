@@ -1,5 +1,5 @@
 """v2.1z-au: the code-change view on the page (`sbmig/web/static/index.html`). One block 「코드 변경」 in the result card
-(after 「취약점 조치」, before the report preview), shown when the run status carries `code_diff`, closed until opened;
+(after 「취약점 조치」, the last block of the card), shown when the run status carries `code_diff`, closed until opened;
 inside it the self-contained component `CodeDiff` (`mount(host, runId)` / `unmount()`, styles under `.cdiff`) so a
 dialog can host it later. Static checks on the page source, like `test_page_remediation.py`."""
 from __future__ import annotations
@@ -26,15 +26,18 @@ def _component() -> str:
     return SCRIPT[start:end]
 
 
-def test_block_sits_between_remediation_and_preview_as_one_row() -> None:
-    remed, block, preview = PAGE.index('id="remed"'), PAGE.index('id="cdblock"'), PAGE.index('id="preview"')
-    assert remed < block < preview
+def test_block_sits_after_remediation_as_one_row() -> None:
+    # the report preview moved under the download buttons (user, 2026-12-01); the code-change block ends the card
+    preview, remed, block = PAGE.index('id="preview"'), PAGE.index('id="remed"'), PAGE.index('id="cdblock"')
+    assert preview < remed < block
+    assert PAGE.index("</section>", block) < PAGE.index('id="history"')
+    assert '<details' not in PAGE[block:PAGE.index("</section>", block)]
     assert '<div class="cdblock" id="cdblock" hidden>' in PAGE
     assert "<h2>코드 변경</h2>" in PAGE
     # one row: heading, the summary chips, one button that opens the dialog (the view itself lives in the dialog)
     assert ('<button class="btn quiet" id="cd-open" type="button" aria-haspopup="dialog" aria-controls="cd-dialog">코드 변경 보기</button>'
             in PAGE)
-    card = PAGE[PAGE.index('id="cdblock"'):PAGE.index('id="preview"')]
+    card = PAGE[PAGE.index('id="cdblock"'):PAGE.index("</section>", PAGE.index('id="cdblock"'))]
     assert 'id="cd-host"' not in card
 
 
@@ -160,7 +163,7 @@ def test_new_page_comments_read_hand_written() -> None:
     comments = [ln.split("//", 1)[1] for ln in SCRIPT[start:end].splitlines() if "//" in ln and "://" not in ln]
     css = STYLE[STYLE.index("/* ---- 3c."):STYLE.index("/* ---- 4. 지난 실행")]
     comments += re.findall(r"/\*(.*?)\*/", css, re.S)
-    comments += re.findall(r"<!--(.*?)-->", PAGE[PAGE.index('id="remed-act"'):PAGE.index('id="preview"')], re.S)
+    comments += re.findall(r"<!--(.*?)-->", PAGE[PAGE.index('id="remed-act"'):PAGE.index("</section>", PAGE.index('id="cdblock"'))], re.S)
     assert comments
     for c in comments:
         assert not re.search(r"[—→]|\bv\d+\.\d|\d{4}-\d{2}-\d{2}|\*\*", c), c

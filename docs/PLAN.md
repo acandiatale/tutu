@@ -1817,3 +1817,16 @@ not compile on JDK 21 as uploaded. Contract: `docs/INTERFACES.md` "v2.1z-cr".
 | Whole suite | 13,374 passed (13,273 before) | `pytest` | done |
 | What the new fixture shows about the three libraries, after a FULL recipe run | Springfox: annotations and properties converted, but a reactor gets no springdoc dependency from the recipe (the fix loop added it); Hystrix: `@CircuitBreaker`, but no AOP starter and no `Throwable` in the fallback, so it does not act at run time; Sleuth: `spring-cloud-sleuth-zipkin` 3.1.10 stays as a management entry and there is no tracing bridge. Two report sentences are false for it (Sleuth "not replaced", a Springfox to-do about a bean that was not made) | the fixture's final tree and its Korean guide read line by line | next increment |
 | Not verified | Maven older than 3.9 with real Maven; a code generator whose output is missing under tolerated errors; the company cluster | — | open |
+
+## Status — 2026-12-01, the page for a demo: the report preview under its download buttons
+
+The user, before a demo: framework projects are not a demo target yet, so only the existing way (JDK 21,
+Jakarta) may show ("옵션 끄고 프론트에서 hidden으로 … 기존 java, jakarta로만 연결되도록! 옵션값 넣으면 되면 그걸로
+내가 넣고"), and "화면에 마이그레이션 보고서 미리보기는 마이그레이션 보고서 받기, 프로젝트 받기 아래에 펼칠 수
+있도록 위치 이동도 좀 부탁해!"
+
+| Item | What | Verification | State |
+|---|---|---|---|
+| The framework choices | no code change: `convert.enabled: false` and `upgrade.enabled: false` in the company config hide the choice block, the start request sends no `framework_mode`, and the server refuses `convert` / `upgrade` with 400 before the body is read; the note that framework projects get JDK 21 and Jakarta only stays | a server with a framework configured and both ways off: `/api/configs`, the visible text of the upload card, the two refused requests (a 5 MB upload with `Expect: 100-continue` got no `100 Continue`) | done |
+| The migration report preview | `<details id="preview">` sits right under the two download buttons (after the note about a missing ZIP), closed until opened; the remediation's preview stays under the remediation's downloads; in a remediation-only run it follows the remediation block as before; an empty note no longer leaves a double gap | `tests/web/test_page_preview_place.py`; a headless browser at 1280 and 390 px on eight states, beside the page of the commit before | done |
+| Whole suite | 13,378 passed (13,374 before) | `pytest` | done |
