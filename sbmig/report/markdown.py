@@ -2,7 +2,7 @@
 ``report.language``가 ``ko``면 요청 담당자용 한국어 안내서(``guide_ko.py``)를 대신 반환한다.
 
 `write_report` in writer.py calls `render_markdown` at the report stage. Section order: head table (with the
-`SBMIG-RESULT` line) -> framework conversion -> framework upgrade -> in-house framework -> Handover -> Error list -> Fixes by case ->
+`SBMIG-RESULT` line) -> framework conversion -> framework upgrade -> in-house framework -> Handover -> Version tidy -> Error list -> Fixes by case ->
 Structure review -> Bundled jars -> vulnerability remediation -> Blocked -> javax API jars -> Manual follow-ups ->
 Flags -> What we changed -> LLM usage and cost -> Notes -> Outputs. The Handover comes early because the owning team reads
 only that section.
@@ -130,6 +130,9 @@ FLAG_HELP = {
     # 자동 변환이 실패했는데 실행은 이어 간 경우. 후속 조치 첫 줄에 적용하지 못한 레시피 세트와 원인을 남긴다
     "rewrite-failed": "the automatic conversion (OpenRewrite) failed and its recipe sets were not applied — see the first "
                       "line of Manual follow-ups",
+    # 빌드 뒤 버전 정리의 빌드가 실패한 뒤 pom을 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
+    "version-tidy-unconfirmed": "the version tidy after the final build could not put the poms back after a failed "
+                                "build: the delivered poms were not confirmed by any build — see \"Version tidy\"",
     # 저장소에 jar만 있고 pom이 없는 라이브러리를 sbmig가 만든 최소 pom으로 빌드한 경우. 후속 조치에 한 줄 남긴다
     "pomless-library": "a library's repository has its jar but no pom: the build used a minimal pom that sbmig wrote into "
                        "the server's local Maven repository, so Maven does not know that library's own dependencies — "
@@ -1726,10 +1729,26 @@ def _same_change(c: Any) -> bool:
     return _same_version(c.before, c.after) and c.before_source == c.after_source
 
 
+def tidy_removed_keys(r: Any) -> set[tuple[str, str]]:
+    """빌드 뒤 버전 정리가 결과에서 실제로 지운 의존성 버전 표기를 (pom, g:a)로 반환한다. 프로퍼티는 넣지 않는다."""
+    t = getattr(r, "version_tidy", None)
+    if t is None or t.state not in ("applied", "partial"):
+        return set()
+    return {(x.pom, x.key) for x in t.removed or [] if x.kind != "property"}
+
+
+def tidied_change(c: Any, tidied: set[tuple[str, str]]) -> bool:
+    """버전 변경 표의 한 줄이 빌드 뒤 버전 정리로 부모 pom이 정하게 된 의존성이면 True를 반환한다."""
+    return (c.kind == "dependency" and c.after_source == "managed" and not c.after
+            and (c.pom, c.key) in tidied)
+
+
 def _versions_replaced_lines(h: Any, tops: list[tuple[str, Optional[str], Optional[str]]], changes: list[Any],
-                             lang: str) -> list[str]:
+                             lang: str, tidied: Optional[set[tuple[str, str]]] = None) -> list[str]:
     """인수인계의 ``### Versions replaced`` 절을 만든다.
-    parent, java, boot 줄과 변경 표를 담는다. 이전과 이후가 같은 줄은 호출하는 쪽에서 미리 뺀다."""
+    parent, java, boot 줄과 변경 표를 담는다. 이전과 이후가 같은 줄은 호출하는 쪽에서 미리 뺀다.
+    빌드 뒤 버전 정리가 지운 줄(``tidied``)은 이유 칸에 그 정리를 쓴다."""
+    tidied = tidied or set()
     L = [tr(lang, "### Versions replaced"), ""]
     for label, b, a in tops:
         if label == "parent":
@@ -1748,8 +1767,10 @@ def _versions_replaced_lines(h: Any, tops: list[tuple[str, Optional[str], Option
             if c.before_source == "managed" and c.before:
                 before += tr(lang, " (managed)")
             after = c.after or (managed if c.after_source == "managed" else "-")
+            why = (tr(lang, "version tidy after the final build") if tidied_change(c, tidied)
+                   else tr_reason(lang, c.reason))
             L.append(f"| {warn}{_kind_label(c.kind, lang)} `{_cell(c.key, 120)}` | {_cell(before, 120)} | {_cell(after, 80)} | "
-                     f"{_cell(tr_reason(lang, c.reason), 80)} |")
+                     f"{_cell(why, 80)} |")
         L.append("")
         if h.carried_over:
             if len(h.carried_over) == 1:
@@ -1835,7 +1856,7 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
                                                  (h.spring_boot_before, h.spring_boot_after)) if b or a) \
             or len(changes) < len(h.changes)
         if not (dropped and not tops and not changes and not h.added and not h.removed):
-            L += _versions_replaced_lines(h, tops, changes, lang)
+            L += _versions_replaced_lines(h, tops, changes, lang, tidy_removed_keys(r))
         for n in h.notes:
             L.append(tr(lang, "_note: {note}_", note=_cell(tr_line(lang, n), 300)))
         if h.notes:
@@ -1875,6 +1896,99 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
     else:
         L.append(tr(lang, "Nothing beyond the usual review — the migrated project builds with the versions above."))
     L.append("")
+    return L
+
+
+# ---- 빌드 뒤 버전 정리
+VERSION_TIDY_ROWS_MAX = 60                   # 표의 최대 줄 수. 전체 목록은 report.json의 version_tidy에 있다
+
+
+def tidy_why_code(why: object) -> str:
+    """버전 정리 기록의 ``why``에서 앞의 코드만 떼어 반환한다. ``error: …``의 설명은 버린다."""
+    return str(why or "").split(":", 1)[0].strip()
+
+
+def _tidy_why(why: str, lang: str) -> str:
+    """버전 정리의 ``why`` 코드를 보고서 언어의 짧은 말로 바꾼다. 모르는 코드는 그대로 보여 준다."""
+    code, _, detail = str(why or "").partition(":")
+    code = code.strip()
+    words = {"no-capture": tr(lang, "the managed versions could not be read (no effective-pom capture)"),
+             "time-budget": tr(lang, "the time budget was used up"),
+             "stopped": tr(lang, "a stop was requested"),
+             "build-failed": tr(lang, "the rebuild failed"),
+             "error": tr(lang, "an unexpected error")}
+    text = words.get(code, md_span(why, 200))
+    if code in words and detail.strip():
+        text += f" ({md_span(detail.strip(), 200)})"
+    return text
+
+
+def version_tidy_lines(r: RunReport, lang: str = "en") -> list[str]:
+    """``## Version tidy``를 만든다. 빌드가 성공한 뒤 부모 pom이 관리하는 버전 표기를 지운 결과다.
+    기록이 없으면 빈 목록을 반환한다.
+
+    One section for the operator: state, mode, extra builds, commit, and every row (removed / put back).
+    Contract: docs/INTERFACES.md "v2.1z-cq"."""
+    t = getattr(r, "version_tidy", None)
+    if t is None:
+        return []
+    lang = normalize(lang)
+    state = str(t.state or "")
+    L = [tr(lang, "## Version tidy"), ""]
+    L.append(tr(lang, "Explicit versions the parent chain manages, tidied after the final build passed: state "
+                      "{state}, mode {mode}, {n} extra build(s){commit}.", state=md_span(state, 40),
+                mode=md_span(t.mode, 20), n=int(t.builds or 0),
+                commit=(tr(lang, ", last tidy commit {sha}", sha=md_span(t.commit[:12], 20)) if t.commit else "")))
+    L.append("")
+    why = _tidy_why(t.why, lang) if t.why else ""
+    if state == "applied":
+        L.append(tr(lang, "Every planned version was removed and the rebuild passed."))
+    elif state == "partial" and any(x.relation == "older" for x in t.kept):
+        L.append(tr(lang, "The rebuild failed with every planned version removed and again with the newer and not "
+                          "comparable ones put back; the older ones were put back too and the build passed without "
+                          "the others."))
+    elif state == "partial":
+        L.append(tr(lang, "The rebuild failed with every planned version removed; the versions that were newer than "
+                          "the managed ones (or not comparable) were put back and the build passed without the "
+                          "others."))
+    elif state == "reverted":
+        L.append(tr(lang, "Everything was put back ({why}); the delivered poms are those of the last passed build.",
+                    why=why or "-"))
+    elif state == "unconfirmed":
+        L.append(tr(lang, "A tidy build failed and the poms could not be put back: the delivered poms were not "
+                          "confirmed by any build, so the run is not a success (flag `version-tidy-unconfirmed`). "
+                          "Build the result and check it before use.{why}",
+                    why=(f" ({why})" if why else "")))
+    elif state == "nothing":
+        L.append(tr(lang, "Nothing to remove: no explicit version the parent chain manages was left."))
+    else:
+        L.append(tr(lang, "Not tidied ({why}); the delivered poms are those of the last passed build.",
+                    why=why or md_span(state, 40)))
+    L.append("")
+    rows = [(x, tr(lang, "removed")) for x in t.removed] + [(x, tr(lang, "put back")) for x in t.kept]
+    h = getattr(r, "handover", None)
+    if rows and h is not None and any(not _same_change(c) for c in h.changes if c.kind != "parent"):
+        L += [tr(lang, "\"written\" is the version in the pom when the final build passed; the \"before\" column of "
+                       "\"Versions replaced\" shows the as-is version, so the two can differ."), ""]
+    if rows:
+        kinds = {"dependency": tr(lang, "dependency"), "management": tr(lang, "dependencyManagement entry"),
+                 "property": tr(lang, "property")}
+        L += [tr(lang, "| pom | what | written | managed | relation | result |"), "|---|---|---|---|---|---|"]
+        for x, what in rows[:VERSION_TIDY_ROWS_MAX]:
+            L.append(f"| `{_cell(x.pom or '-', 200)}` | {kinds.get(x.kind, _cell(x.kind, 40))} `{_cell(x.key, 160)}` | "
+                     f"{_cell(x.version or '-', 60)} | {_cell(x.managed or '-', 60)} | "
+                     f"{_cell(x.relation or '-', 20)} | {what} |")
+        L.append("")
+        if len(rows) > VERSION_TIDY_ROWS_MAX:
+            L += [tr(lang, "{n} more row(s) in `report.json` (`version_tidy`).", n=len(rows) - VERSION_TIDY_ROWS_MAX),
+                  ""]
+    measured = getattr(t, "measured", "")
+    if measured == "planned":
+        L += [tr(lang, "The managed versions of the removed rows are the planned ones: they were not read back from "
+                       "Maven after the tidy."), ""]
+    elif measured == "measured" and int(getattr(t, "corrected", 0) or 0):
+        L += [tr(lang, "The managed versions of the removed rows were read back from Maven after the tidy; {n} row(s) "
+                       "differed from the plan and show the measured value.", n=int(t.corrected)), ""]
     return L
 
 
@@ -2683,6 +2797,8 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
 
     # ---- 인수인계. 담당 팀은 보고서에서 이 섹션만 읽는다. 그래서 앞에 둔다
     L += handover_lines(r, lang, cfg)
+    # 빌드 뒤 버전 정리는 바꾼 버전 바로 뒤에 둔다. 버전 이야기를 한곳에서 읽는다
+    L += version_tidy_lines(r, lang)
     # ADF 규모는 인수인계 바로 뒤에 둔다. 프로젝트를 새로 만들지 판단하는 자료다
     L += adf_lines(r, lang)
 

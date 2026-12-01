@@ -20,7 +20,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`) |
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
@@ -9178,3 +9178,78 @@ build passed, both framework cases, the remediation-only flow, an old report); a
 run showed the fix loop switching off the project's own assembly step (antrun) to get a green build of modules
 that compile nothing. Whether such a project should stop at analysis (as ADF projects do) is the user's
 decision, asked 2026-11-30.
+
+## v2.1z-cq — after the build passes, versions the parent chain manages are not written
+
+The user, after running company projects: "빌드 성공 이후 각 페어런트들이랑 spring boot나 dependency management에서
+버전 관리하는 애들은 version 명시 안하도록 변경가능하지?" and "라이브러리 변경은 전부 boot 호환 안정화 버전으로
+변경하도록 하자". The restructure already removes explicit versions the new parent chain manages before the first
+build (`layout.drop_managed_versions: gte`), and the fix loop removes the version of a dependency it ADDS when the
+chain manages it; a version still stays when it was newer than the managed one, or when the fix loop CHANGED the
+version of an existing declaration. The tidy runs once more at the end, and the build decides.
+
+**When.** `Orchestrator._version_tidy`, at the end of the last phase step: after every planned final build
+passed, before the generated-root removal ("v2.1z-co"), finalize and the chained remediation. Flow `full`, plan
+scope `full` (a `convert` run included) or the framework way `upgrade` with its step applied. No tidy and no
+record for a `reduced` run, a dry run, `--stop-after`, a run that is not a success, `layout.final_version_tidy:
+off`. Setting `layout.final_version_tidy: any | gte | off` (default `any`).
+
+**What is removed** (`sbmig/restructure/version_tidy.py`: `has_tidy_candidates`, `plan_version_tidy`,
+`apply_version_tidy`; the restructure's own rules are shared, not copied). In every pom: the `<version>` of a
+dependency under `<dependencies>` that the module's effective dependency management manages; an entry of the
+project's own `<dependencyManagement>` that shadows what the parent chain or an imported BOM manages, when it
+holds nothing but coordinates and a version; a version property that overrides a property of the parent chain,
+and a version property nothing refers to any more. The managed versions come from the effective pom of the
+final tree (one capture; per build target for an MSA run, merged by module); a pom-only scan first says whether
+anything could be planned, so a run with nothing to tidy makes no Maven call. Never touched: the configured
+in-house artifacts and parents, the reactor's own modules, `system` scope, a `<classifier>` or non-jar `<type>`,
+plugins, an unresolvable `${…}`, everything inside `<profiles>`, an own management entry that carries a
+`<scope>`, `<exclusions>` or `<optional>`, every own management entry of a pom chain that imports a BOM itself,
+a dependency that a `<plugin>` of the same pom names with a version. **An edit the tidy cannot fully account
+for, or that no build of the run can confirm, is not made**: the line stays and a note says why.
+
+**Three classes, the build decides.** Each row has a `relation` of the written version to the managed one:
+`same`, `older` (removing raises the library), `newer` (removing lowers it), `unknown` (handled like `newer`).
+All are applied in one commit `tidy: versions the parent chain manages`; the planned final build runs again
+(`clean package`: without `clean` the compiler plugin does not recompile for a changed classpath). Fails: the
+`newer` / `unknown` rows are put back (`tidy: newer versions put back`), build 2. Fails: the `older` rows too
+(`tidy: older versions put back`), build 3. Fails: everything is put back (`tidy: versions put back`), no
+further build. At most three builds (rounds, for an MSA run: one round builds every service). A failed tidy
+build never reaches the error list, the fix loop, the KB or `unresolved`; its log is `…-build-tidy<N>.log` and
+the journal has `version_tidy_build`. The verdict of the run is that of the last build that confirmed the
+delivered tree.
+
+**The record.** `RunReport.version_tidy: VersionTidy {state, why, mode, removed, kept, builds, commit, measured,
+corrected}` with rows `TidiedVersion {pom, key, kind = dependency | management | property, version, managed,
+relation}`. `state`: `applied`, `partial` (`kept` = what was put back), `reverted`, `nothing`, `skipped`
+(`why`: `no-capture`, `time-budget`, `stopped`, `error: …`), `unconfirmed`. After the confirming build the
+engine captures the effective versions AGAIN and writes every removed row's `managed` and `relation` from what
+Maven says (`measured: measured`; `planned` when that capture failed or was skipped; `corrected` counts rows
+whose measured value differed from the plan): the versions a reader sees as "now used" are measured, not
+predicted. `commit` is the last commit the tidy made. Journal `version_tidy` (state, counts per relation,
+builds, measured, corrected).
+
+**When the poms cannot be put back.** Putting back writes through a temporary file and an atomic replace and
+verifies every pom's bytes afterwards. If that cannot be reached, the state is `unconfirmed`: flag
+`version-tidy-unconfirmed` (an attention code of the result line), `success` and `build_passed` false, exit 2,
+one hand-over line that names the poms and the commit of the last passed build, no chained remediation. This is
+the one case in which a tidy changes a run's verdict.
+
+**Beside it.** The framework upgrade's `BOM_PIN_KEPT` items leave the upgrade record when the tidy removed the
+pin they name (`upgrade.drop_tidied_pins`). The remediation runs after the tidy: a version it writes on purpose
+above the managed one stays and is reported by the remediation's own report; a later migration of such a result
+would tidy it. Reports: the Korean guide has 「빌드 뒤 버전 표기 정리」 in 「전환 내용」 (count, table, ⚠ on a
+library or an override property whose version went down) and, for kept rows, one item per kind in
+「확인해 주세요」 (kept above the managed version / kept below it), with the caution that removing one alone can
+build and still fail at run time; the English report has the section "Version tidy". The older table of
+replaced versions credits the tidy for the lines it removed.
+
+**Verified.** Real Maven: the planner's cases (equal, older, newer needed and not needed, an older one that is
+needed, both Jackson lines, a multi-module parent, the reviewer's nine probes) each compared with
+`dependency:list` after the tidy; whole runs ending `applied` (a company-layout project, MSA with and without a
+root pom) and `partial` (fixture `fixtures/projects/versions-tidy`: build 1 fails on a class that exists only
+in the newer release, build 2 passes); all 55 older fixtures unchanged (`nothing`). The real orchestrator with
+fake builds for every state and for stops, the time budget and failures of putting back.
+**Not verified.** A real project ending `reverted` or `unconfirmed`; `gte` with real Maven; `${revision}`
+versions; the company cluster. **Limits.** The classes are put back whole (one needed pin keeps its class);
+versions inside profiles and plugin versions are not tidied; a property row keeps the planner's value.

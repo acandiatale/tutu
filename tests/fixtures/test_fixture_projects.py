@@ -56,7 +56,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-convert-basic",                         # v2.1z-cl: framework project, framework.mode convert
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
-             "fw-upgrade-rootless"]                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
+             "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
+             "versions-tidy"]                            # v2.1z-cq: the version tidy after the build ends partial
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -127,6 +128,7 @@ BUILD_MATRIX = [
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
+    ("versions-tidy", ".", "11", ""),                  # v2.1z-cq: Boot 2.7 reactor with pins above the Boot 4.1 BOM
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -758,7 +760,7 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "legacy-external-parent", "filtered-binary-resources", "spring5-legacy-startup",
                                   "rootless-unlisted-module", "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
-                                  "boot-asis-parent-unpublished", "company-boot-wrap")}
+                                  "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
 COMPANY_OVERRIDES["company-boot-wrap"]["layout"] = COMPANY_OVERRIDES["company-boot-wrap"]["layout"] | {"boot_single_module"}
 NON_DEFAULT_LAYOUT = {("company-boot-wrap", "boot_single_module"): "wrap"}
@@ -771,7 +773,7 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "sibling-aggregator-dup": "dup", "legacy-external-parent": "extparent",      # it is not `shop`
                  "filtered-binary-resources": "binres", "rootless-unlisted-module": "dup", "hollow-reactor": "hollow",
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId
-                 "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault"}
+                 "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault", "versions-tidy": "notes"}
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
 SHARED_KB = {"pure-java": "out/e2e/kb-jaxb", "java6-legacy": "out/e2e/kb-jaxb"}
 LLM_KB = {"llm", "kb"}                              # v2: every fixture replays its LLM answers into its own KB

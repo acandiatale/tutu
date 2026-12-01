@@ -230,6 +230,8 @@ class LayoutConfig(BaseModel):
     # 새 부모 체인이 관리하는 의존성의 명시 <version>을 지운다. gte는 관리 버전이 같거나 높을 때만, any는 항상 지우고
     # off는 지우지 않는다. 사내 부모, 필수 / 선택 아티팩트, system scope 의존성은 건드리지 않는다
     drop_managed_versions: Literal["gte", "any", "off"] = "gte"
+    # 빌드가 성공한 뒤 부모 체인이 관리하는 의존성의 버전 표기를 한 번 더 지울지 정한다
+    final_version_tidy: Literal["any", "gte", "off"] = "any"
     # 프로젝트 <properties>에서 사내 부모 체인이나 Boot BOM과 같은 이름의 버전 속성(spring-boot.version 등)을 지운다
     # 자식 속성이 부모 속성보다 우선해서, as-is 값이 남으면 새 버전을 덮어쓴다. `${이름}`으로 아직 참조하면 남긴다
     drop_bom_property_overrides: bool = True

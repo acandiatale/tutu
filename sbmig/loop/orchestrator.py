@@ -109,6 +109,91 @@ JSP_JAKARTA_MODE = "jsp_jakarta"
 FRAMEWORK_UPGRADE_MODE = "framework_upgrade"        # 레시피 다음에 프레임워크를 올리는 변환 단계(transform.framework_upgrade)
 REDUCED_SCOPE = "jdk-jakarta"
 # 구조를 유지하는 실행에서 접수가 만든 임시 루트 pom을 지웠을 때의 플래그와 인수인계 줄(docs/INTERFACES.md "v2.1z-co")
+# 빌드 뒤 버전 정리의 커밋 메시지. 지운 커밋, 높은 버전을 되돌린 커밋, 모두 되돌린 커밋이다
+TIDY_COMMIT = "tidy: versions the parent chain manages"
+TIDY_PARTIAL_COMMIT = "tidy: newer versions put back"
+TIDY_OLDER_COMMIT = "tidy: older versions put back"
+TIDY_REVERT_COMMIT = "tidy: versions put back"
+# 관리 버전과 견준 관계. 빌드가 깨지면 앞의 묶음부터 되돌린다
+TIDY_ALL = ("same", "older", "newer", "unknown")
+TIDY_FIRST_BACK = frozenset({"newer", "unknown"})
+TIDY_SECOND_BACK = frozenset({"newer", "unknown", "older"})
+# 빌드가 깨진 뒤 pom을 되돌리지 못했을 때의 플래그와 인수인계 문장
+FLAG_TIDY_UNCONFIRMED = "version-tidy-unconfirmed"
+UNCONFIRMED_LINE = ("version tidy: {poms} could not be put back after a failed rebuild, so no build confirmed the "
+                    "delivered tree; take {them} from commit {sha} (the tree of the last passed build) before using "
+                    "the result")
+
+
+class _TidyUnconfirmed(Exception):
+    """버전 정리가 pom을 되돌리지 못했을 때 쓰는 내부 예외. 되돌리지 못한 pom 목록을 담는다."""
+
+    def __init__(self, bad: list[str], why: str):
+        super().__init__(", ".join(bad))
+        self.bad, self.why = list(bad), why
+
+
+def _module_entry(pom: Path, by_module: dict[str, Any]) -> Optional[dict]:
+    """pom의 g:a로 캡처의 모듈 항목을 찾아 반환한다. 찾지 못하면 None이다. 예외를 던지지 않는다.
+
+    The planner's lookup rule: the effective g:a (own groupId, else the parent's), else the one entry with the
+    same artifactId."""
+    try:
+        from lxml import etree
+        root = etree.fromstring(pom.read_bytes(), etree.XMLParser(recover=True, resolve_entities=False,
+                                                                  no_network=True, remove_comments=True))
+    except Exception:  # noqa: BLE001 - 읽지 못하면 찾지 못한 것으로 본다
+        return None
+    if root is None:
+        return None
+
+    def text(el: Any, name: str) -> str:
+        for c in (el if el is not None else []):
+            if isinstance(c.tag, str) and etree.QName(c).localname == name:
+                return (c.text or "").strip()
+        return ""
+
+    parent = next((c for c in root if isinstance(c.tag, str) and etree.QName(c).localname == "parent"), None)
+    aid = text(root, "artifactId")
+    gid = text(root, "groupId") or text(parent, "groupId")
+    mod = by_module.get(f"{gid}:{aid}")
+    if mod is None and aid:
+        hits = [v for k, v in by_module.items() if k.split(":")[-1] == aid]
+        mod = hits[0] if len(hits) == 1 else None
+    return mod if isinstance(mod, dict) else None
+
+
+def _relation(managed: str, written: str) -> str:
+    """적힌 버전이 관리 버전에 비해 같은지, 낮은지, 높은지(same, older, newer)를 반환한다. 비교할 수 없으면 unknown이다."""
+    if managed and managed == written:
+        return "same"
+    try:
+        from sbmig.build.repo_versions import parse_version
+        a, b = parse_version(managed), parse_version(written)
+        return "same" if a == b else "older" if a > b else "newer"
+    except Exception:  # noqa: BLE001 - 비교할 수 없는 버전
+        return "unknown"
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """파일을 같은 폴더의 임시 파일에 쓰고 바꿔 끼운다. 읽기 전용 파일도 바꾼다. 실패하면 OSError를 던진다.
+
+    The mode of an existing file is kept. The temporary file is removed when anything fails."""
+    import stat as _stat
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".sbmig-tidy-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if path.exists():
+            os.chmod(tmp, _stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 FLAG_AGGREGATOR_REMOVED = "aggregator-removed"
 ROOT_POM_REMOVED_LINE = ("no pom.xml at the project root: sbmig used a temporary root pom listing {module} for this "
                          "run and removed it again; the result keeps the project's own structure, build it from "
@@ -150,6 +235,19 @@ def _first_sentence(text: str, limit: int = 160) -> str:
     m = re.match(r"(.+?[.!?])(\s|$)", t)
     t = m.group(1) if m else t
     return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
+class _TargetWorkspace:
+    """작업 공간 하나를 그 안의 폴더 하나가 루트인 것처럼 보여 주는 클래스. 루트 pom이 없는 서비스를 캡처할 때 쓴다.
+
+    Everything but `root` (the service folder) is the real workspace's: logs, journal, run dir."""
+
+    def __init__(self, ws: Workspace, target: str):
+        self._ws = ws
+        self.root = ws.root / target
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ws, name)
 
 
 class _RunAborted(Exception):
@@ -573,6 +671,7 @@ class Orchestrator:
         self._root_removal_checked = False
         self._javax_prefetched = False
         self._javax_prefetch = None
+        self._tidy_unconfirmed = False            # 빌드 뒤 버전 정리가 pom을 되돌리지 못했는지
         self._recipes_missing = ""                # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
         self._recipes_applied: list[str] = []       # 성공한 OpenRewrite 실행이 적용한 레시피 id. 건너뜀 문장이 쓴다
         t0 = self.clock()
@@ -717,6 +816,7 @@ class Orchestrator:
         # 변환만 하는 실행(프레임워크 프로젝트)은 변환이 실패하면 빌드가 통과해도 성공이 아니다
         return self.final_builds_passed() \
             and "restructure-failed" not in flags and "hollow-reactor" not in flags \
+            and FLAG_TIDY_UNCONFIRMED not in flags \
             and not (self.reduced_scope and self.conversion_failed) \
             and not _aborted(flags)
 
@@ -726,8 +826,9 @@ class Orchestrator:
 
         The build facts of `build_succeeded` without its vetoes; `_finalize` stores it for the `build=` token
         (`sbmig.report.result_line.report_result_line`). Contract: docs/INTERFACES.md "v2.1z-cp"."""
+        # 빌드 뒤 버전 정리가 pom을 되돌리지 못했으면 결과 트리를 확인한 빌드가 없다
         return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
-            and not self._verify_missing()
+            and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False)
 
     @property
     def conversion_failed(self) -> bool:
@@ -2824,10 +2925,483 @@ class Orchestrator:
 
     def step_finish(self, report: RunReport, stop_after: Phase | None) -> None:
         """마지막 묶음까지 실행한 뒤 ``stopped-after-*`` 플래그를 남긴다. ``stop_after``가 없거나 verify면 남기지 않는다.
+        빌드가 통과한 실행이면 부모 체인이 관리하는 버전 표기를 정리한다(``_version_tidy``).
         구조를 유지하는 실행이면 접수가 만든 임시 루트 pom을 여기서 지운다. 이어지는 취약점 조치보다 먼저다."""
         if stop_after is not None and stop_after != Phase.VERIFY:
             self._stop(stop_after, stop_after)
+        # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
+        self._version_tidy(report, stop_after)
         self._remove_generated_root(report)
+
+    # ------------------------------------------------------------------ 빌드 뒤 버전 정리
+    TIDY_CAPTURE_FILE = "depmgmt-final.json"
+
+    def _tidy_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
+        """이 실행이 빌드 뒤 버전 정리를 하지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+
+        Point 1 of docs/INTERFACES.md "v2.1z-cq": flow `full`, not a dry run, a plan of scope `full` (a
+        `convert` run is one) or the framework way `upgrade` whose step was applied, no `--stop-after`, not
+        aborted, and the run a success with every planned final build passed (`build_succeeded`)."""
+        if self._flow != FLOW_FULL:
+            return "flow"
+        if self._dry_run or "dry-run" in report.flags:
+            return "dry-run"
+        if self.plan is None:
+            return "no-plan"
+        if getattr(self.plan, "scope", "full") != "full":
+            upgraded = bool(getattr(getattr(report, "upgrade", None), "upgraded", False))
+            if not (self._framework_mode == FRAMEWORK_MODE_UPGRADE and upgraded):
+                return "reduced"
+        if self.abort_reason is not None or _aborted(report.flags):
+            return "aborted"
+        if not self.build_succeeded(report):
+            return "build"
+        if stop_after is not None:
+            return f"stop_after={stop_after.value}"
+        return ""
+
+    def _version_tidy(self, report: RunReport, stop_after: Phase | None) -> None:
+        """마지막 빌드가 통과한 실행에서 부모 체인이 관리하는 의존성의 버전 표기를 한 번 더 지운다. 빌드로 확인한다.
+        빌드가 깨지면 더 높게 적혀 있던 버전, 더 낮게 적혀 있던 버전 순서로 되돌리고, 그래도 안 되면 전부 되돌린다.
+        결과는 ``report.version_tidy``와 저널 ``version_tidy``에 남긴다. 예외를 던지지 않는다.
+        되돌리지 못한 pom이 있으면 실행을 성공으로 보지 않는다.
+
+        Rules (docs/INTERFACES.md "v2.1z-cq"): `layout.final_version_tidy` off, or a run `_tidy_not_for` names,
+        writes no record. A stop request or a used-up time budget before anything is applied -> `skipped`
+        (`stopped` / `time-budget`); the managed versions come from ONE effective-pom capture of the final tree
+        (`logs/effective-depmgmt-final.json`), none -> `skipped` `no-capture`. The plan and the pom edits are
+        `sbmig.restructure.version_tidy`'s. Every row is applied and committed as `TIDY_COMMIT` and every planned
+        final build runs again with the verify step's command and targets (`_verify_builder`): passes ->
+        `applied`. Fails -> the poms are put back byte for byte and the rows without `newer` / `unknown` are
+        applied again (`TIDY_PARTIAL_COMMIT`), build 2; fails -> the same without `older` too
+        (`TIDY_OLDER_COMMIT`), build 3; a pass -> `partial` (`kept` = what was put back). A step that would leave
+        the same rows, or none, is not built. Fails -> everything put back (`TIDY_REVERT_COMMIT`, no further
+        build) -> `reverted`. At most three rebuilds. A stop request or the budget between the builds puts back
+        what no build confirmed (`reverted` with that reason). A tidy build never reaches the error list, the
+        fix loop or the KB; it is logged and journalled (`version_tidy_build`, one line per service build). One
+        build = one ROUND of every planned final build in the verify phase's order (an MSA run builds each
+        service; a round stops at its first failing build); `builds` counts rounds. The managed versions of a
+        run whose final builds have their own targets are captured per target (`_tidy_capture`). A confirming
+        build replaces the verify results (the delivered tree's build); a failed one leaves them as they were.
+        Before the capture `has_tidy_candidates` (poms only) may answer `nothing` without Maven; a stop request
+        or the budget is checked again after the capture. Every putting back writes atomically and is verified
+        byte for byte; a pom that cannot be put back -> `unconfirmed`, flag `version-tidy-unconfirmed`,
+        `UNCONFIRMED_LINE`, and the run is not a success (the one case where the tidy changes the verdict).
+        `commit` = the LAST commit the tidy made (after `reverted`: the put-back commit, whose tree is the last
+        passed build's); "" when the tidy committed nothing."""
+        try:
+            mode = str(getattr(self.cfg.layout, "final_version_tidy", "off") or "off")
+        except Exception:  # noqa: BLE001 - 설정을 읽지 못하면 하지 않는다
+            return
+        if mode not in ("any", "gte"):
+            return
+        why_not = self._tidy_not_for(report, stop_after)
+        if why_not:
+            if why_not.startswith("stop_after="):
+                # 운영자가 단계를 멈추게 한 실행은 정리하지 않는다. 기록은 남기지 않고 저널 한 줄만 남긴다
+                self.ws.journal({"event": "version_tidy", "ran": False, "why": why_not})
+            return
+        from sbmig.core.models import VersionTidy
+        tidy = VersionTidy(state="skipped", mode=mode)
+        self._tidy_state: tuple[dict[str, bytes] | None, str, bool] = (None, "", False)
+        self._tidy_rows: list[Any] = []
+        self._tidy_measured, self._tidy_corrected = "", 0
+        t0 = self.clock()
+        try:
+            with stage("verify"):
+                self._version_tidy_run(report, tidy, mode)
+        except _TidyUnconfirmed as u:
+            self._tidy_unconfirm(report, tidy, u.bad, u.why)
+        except Exception as e:  # noqa: BLE001 - 정리 때문에 실행 결과가 바뀌지 않게 한다
+            log.warning("version tidy failed: %s: %s", type(e).__name__, e)
+            why = f"error: {type(e).__name__}: {e}"[:300]
+            snap, base, confirmed = self._tidy_state
+            if not confirmed:
+                try:
+                    if snap is not None:
+                        self._tidy_put_back(tidy, snap, base, TIDY_REVERT_COMMIT, why)
+                    tidy.kept = list(tidy.removed) + [k for k in tidy.kept if k not in tidy.removed]
+                    tidy.removed = []
+                    tidy.state = "reverted" if tidy.builds else "skipped"
+                    tidy.why = why
+                except _TidyUnconfirmed as u:
+                    self._tidy_unconfirm(report, tidy, u.bad, why)
+                except Exception as e2:  # noqa: BLE001 - 되돌리지 못한 사실은 기록에 남긴다
+                    log.error("version tidy: the poms could not be put back: %s: %s", type(e2).__name__, e2)
+                    self._tidy_unconfirm(report, tidy, sorted(snap or {}), why)
+        finally:
+            self._timed("version_tidy", t0)
+        with stage("verify"):
+            if tidy.state in ("applied", "partial") and tidy.removed:
+                self._tidy_measure(tidy)
+            self._tidy_record(report, tidy)
+
+    def _version_tidy_run(self, report: RunReport, tidy: Any, mode: str) -> None:
+        """버전 정리의 본체. ``tidy``를 채운다. 예외는 호출한 쪽이 받아 되돌린다."""
+        if self._tidy_stop_reason():
+            tidy.why = self._tidy_stop_reason()
+            return
+        vt = importlib.import_module("sbmig.restructure.version_tidy")
+        scan = getattr(vt, "has_tidy_candidates", None)
+        # 지울 후보가 pom에 하나도 없으면 Maven 캡처를 하지 않는다
+        if callable(scan) and not scan(self.ws, self.cfg, mode=mode):
+            tidy.state = "nothing"
+            return
+        data = self._tidy_capture()
+        if data is None:
+            tidy.why = "no-capture"
+            return
+        if self._tidy_stop_reason():
+            # 캡처하는 동안 들어온 멈춤 요청이나 다 쓴 시간 예산
+            tidy.why = self._tidy_stop_reason()
+            return
+        plan = vt.plan_version_tidy(self.ws, self.cfg, data, mode=mode)
+        notes = [str(n) for n in list(getattr(plan, "notes", None) or [])][:50]
+        for n in notes:
+            log.info("version tidy: %s", n)
+        if notes:
+            self.ws.journal({"event": "version_tidy_notes", "notes": notes})
+        if getattr(plan, "skipped", ""):
+            tidy.why = str(plan.skipped)
+            return
+        rows = list(plan.rows_of(TIDY_ALL))
+        self._tidy_rows = rows
+        if not rows:
+            tidy.state = "nothing"
+            return
+        # 지우기 전의 pom 바이트를 받아 둔다. 되돌릴 때 이 바이트를 그대로 쓴다
+        base = self.ws.head()
+        snap = {rel: (self.ws.root / rel).read_bytes() for rel in self.ws.pom_files()
+                if (self.ws.root / rel).is_file()}
+        self._tidy_state = (snap, base, False)
+        tidy.removed = rows
+        changed = vt.apply_version_tidy(self.ws, plan, relations=TIDY_ALL)
+        if not changed:
+            self._tidy_put_back(tidy, snap, base, "", "nothing")
+            tidy.removed = []
+            tidy.state = "nothing"
+            return
+        self._tidy_commit(tidy, TIDY_COMMIT, self._tidy_paths(snap, base, changed))
+        log.info("version tidy: %d version(s) removed → rebuilding", len(rows))
+        ok, results = self._tidy_build(tidy)
+        if ok:
+            self._tidy_confirm(report, results)
+            tidy.state = "applied"
+            return
+        # 깨지면 더 높게 적혀 있던 것부터, 그다음 더 낮게 적혀 있던 것을 되돌린다. 남는 것이 같으면 빌드하지 않는다
+        last = rows
+        for keep, message in ((TIDY_FIRST_BACK, TIDY_PARTIAL_COMMIT), (TIDY_SECOND_BACK, TIDY_OLDER_COMMIT)):
+            left = [r for r in rows if r.relation not in keep]
+            if len(left) == len(last):
+                continue
+            if not left:
+                break
+            stop = self._tidy_stop_reason()
+            if stop:
+                self._tidy_revert(snap, base, tidy, stop)
+                return
+            self._tidy_put_back(tidy, snap, base, "", "build-failed")
+            relations = tuple(r for r in TIDY_ALL if r not in keep)
+            again = vt.apply_version_tidy(self.ws, plan, relations=relations)
+            tidy.removed = left
+            tidy.kept = [r for r in rows if r.relation in keep]
+            # 다시 지운 pom 말고는 받아 둔 바이트와 같아야 한다
+            self._tidy_check(snap, skip=set(again), why="build-failed")
+            self._tidy_commit(tidy, message, self._tidy_paths(snap, base, changed))
+            last = left
+            log.info("version tidy: the build failed; %d version(s) put back → rebuilding", len(tidy.kept))
+            ok, results = self._tidy_build(tidy)
+            if ok:
+                self._tidy_confirm(report, results)
+                tidy.state, tidy.why = "partial", "build-failed"
+                return
+        self._tidy_revert(snap, base, tidy, "build-failed")
+
+    def _tidy_measure(self, tidy: Any) -> None:
+        """확인 빌드가 통과한 트리의 관리 버전을 다시 캡처해 지운 행의 ``managed``와 ``relation``을 실제 값으로 고친다.
+        캡처하지 못하거나 멈춤 요청, 시간 예산 때문에 하지 못하면 계획한 값을 그대로 둔다. 예외를 던지지 않는다.
+
+        Same capture as before the tidy (`_tidy_capture`, per target for MSA). `dependency` row: the module's
+        effective management for the g:a (else its resolved direct version); `management` row: the version the
+        module resolves (direct, else managed); `property` rows keep the planner's values. `relation` is
+        recomputed from the written and the measured version. A measured value that differs from the planner's
+        is logged and counted (`VersionTidy.corrected`). `kept` rows keep the planner's values.
+        `VersionTidy.measured`: `measured`, or `planned` when no second capture could be read. Contract: docs/INTERFACES.md "v2.1z-cq"."""
+        self._tidy_measured, self._tidy_corrected = "planned", 0
+        try:
+            stop = self._tidy_stop_reason()
+            if stop:
+                log.info("version tidy: the managed versions were not measured (%s); the rows show the planned ones",
+                         stop)
+                return
+            data = self._tidy_capture()
+            if not isinstance(data, dict) or not data.get("by_module"):
+                log.warning("version tidy: the final tree could not be captured again; the rows show the planned "
+                            "managed versions")
+                return
+            by_module: dict[str, Any] = data.get("by_module") or {}
+            vt = importlib.import_module("sbmig.restructure.version_tidy")
+            rel_of = getattr(vt, "relation_of", None)
+            modules: dict[str, Any] = {}
+            for row in tidy.removed:
+                if row.kind not in ("dependency", "management"):
+                    continue
+                if row.pom not in modules:
+                    modules[row.pom] = _module_entry(self.ws.root / row.pom, by_module)
+                mod = modules[row.pom]
+                if not isinstance(mod, dict):
+                    continue
+                managed, direct = dict(mod.get("managed") or {}), dict(mod.get("direct") or {})
+                now = (managed.get(row.key) or direct.get(row.key)) if row.kind == "dependency" \
+                    else (direct.get(row.key) or managed.get(row.key))
+                if not now:
+                    continue
+                relation = rel_of(now, row.version) if callable(rel_of) else _relation(now, row.version)
+                if now != row.managed or relation != row.relation:
+                    self._tidy_corrected += 1
+                    log.info("version tidy: %s %s in %s now uses %s (planned %s, %s -> %s)", row.kind, row.key,
+                             row.pom, now, row.managed or "?", row.relation, relation)
+                    row.managed, row.relation = now, relation
+            self._tidy_measured = "measured"
+        except Exception as e:  # noqa: BLE001 - 측정하지 못하면 계획한 값을 보여 줄 뿐이다
+            log.warning("version tidy: measuring the managed versions failed: %s: %s", type(e).__name__, e)
+        finally:
+            tidy.measured, tidy.corrected = self._tidy_measured, self._tidy_corrected
+
+    def _tidy_commit(self, tidy: Any, message: str, paths: list[str]) -> str:
+        """정리가 바꾼 pom을 커밋한다. 새 커밋이 생기면 ``tidy.commit``을 그 커밋으로 바꾼다."""
+        before = self.ws.head()
+        sha = self.ws.commit(message, paths=paths)
+        if sha and sha != before:
+            tidy.commit = sha
+        return sha
+
+    def _tidy_check(self, snap: dict[str, bytes], *, skip: set[str] = frozenset(), why: str) -> None:
+        """받아 둔 pom 바이트와 지금 파일이 같은지 확인한다. ``skip``의 pom은 보지 않는다.
+        다르거나 읽을 수 없는 pom이 있으면 ``_TidyUnconfirmed``를 던진다."""
+        bad: list[str] = []
+        for rel, data in snap.items():
+            if rel in skip:
+                continue
+            try:
+                if (self.ws.root / rel).read_bytes() != data:
+                    bad.append(rel)
+            except OSError:
+                bad.append(rel)
+        if bad:
+            raise _TidyUnconfirmed(sorted(bad), why)
+
+    def _tidy_targets(self) -> list[str]:
+        """최종 빌드 단계의 빌드 대상 폴더를 검증 단계 순서대로 반환한다. 모두 루트면 빈 목록이다."""
+        out: list[str] = []
+        for st in self._verify_steps():
+            t = (st.target or "").strip().strip("/")
+            if t and t != "." and t not in out:
+                out.append(t)
+        return out
+
+    def _tidy_capture(self) -> Optional[dict]:
+        """최종 트리의 effective dependencyManagement를 최종 빌드 대상마다 캡처해 하나로 합쳐 반환한다.
+        대상이 모두 루트면 루트에서 한 번 캡처한다. 하나도 캡처하지 못하면 None이다.
+        캡처하지 못한 서비스는 정리하지 않고 저널과 로그에 이름을 남긴다.
+
+        Per target (MSA: one verify step per service): a target the root reactor lists is captured from the
+        root with `-pl <target>`; any other target from its own folder (`_TargetWorkspace`). The merge keeps
+        every capture's `by_module` (first capture wins a key) and leaves `managed` / `direct` / `properties`
+        EMPTY, because services may manage different versions: `sbmig.restructure.version_tidy` judges every pom
+        through its own `by_module` entry and leaves a pom without one untouched. Journal
+        `version_tidy_capture` {target, ok}. Contract: docs/INTERFACES.md "v2.1z-cq"."""
+        targets = self._tidy_targets()
+        if not targets:
+            return self._capture_effective_named(self.TIDY_CAPTURE_FILE, "effective_depmgmt_final", fresh=True)
+        from .fixloop import build_target_args
+        merged: dict[str, Any] = {"managed": {}, "direct": {}, "plugins": {}, "properties": {}, "parent": None,
+                                  "modules": [], "by_module": {}}
+        got = 0
+        for t in targets:
+            safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in t)
+            name = f"depmgmt-final-{safe}.json"
+            module, _extra = build_target_args(self.profile, t)
+            data = self._capture_target(t, name, at_root=module is None)
+            ok = isinstance(data, dict) and bool(data.get("by_module"))
+            self.ws.journal({"event": "version_tidy_capture", "target": t, "ok": ok})
+            if not ok:
+                log.warning("version tidy: the effective pom of %s could not be captured; its poms are left as they "
+                            "are", t)
+                continue
+            got += 1
+            for k, v in (data.get("by_module") or {}).items():
+                merged["by_module"].setdefault(k, v)
+            merged["modules"] += [m for m in (data.get("modules") or []) if m not in merged["modules"]]
+        return merged if got else None
+
+    def _capture_target(self, target: str, name: str, *, at_root: bool) -> Optional[dict]:
+        """빌드 대상 하나의 effective dependencyManagement를 캡처해 반환한다. 실패하면 None이다. 예외를 던지지 않는다."""
+        fn = self._effective_capture
+        if fn is None:
+            if not self._real_maven:
+                self.ws.journal({"event": "effective_depmgmt_final", "target": target, "skipped": "custom build runner"})
+                return None
+            try:
+                fn = lazy_attr("sbmig.build.effective", "capture_effective_depmgmt", "G1 (build)")
+            except MissingComponentError as e:
+                self.ws.journal({"event": "effective_depmgmt_final", "target": target, "skipped": str(e)})
+                return None
+        try:
+            load = lazy_attr("sbmig.build.effective", "load_effective", "G1 (build)")
+            (logs_dir(self.ws) / f"effective-{name}").unlink(missing_ok=True)
+            if at_root:
+                path = fn(self.ws, self.cfg, module=target, name=name)
+            else:
+                if not (self.ws.root / target / "pom.xml").is_file():
+                    return None
+                path = fn(_TargetWorkspace(self.ws, target), self.cfg, name=name)
+            data = load(self.ws, name=name) if path is not None else None
+        except Exception as e:  # noqa: BLE001 - 캡처하지 못한 서비스는 정리하지 않을 뿐이다
+            log.warning("effective dependencyManagement capture of %s failed: %s: %s", target, type(e).__name__, e)
+            self.ws.journal({"event": "effective_depmgmt_final", "target": target, "ok": False,
+                             "error": f"{type(e).__name__}: {e}"[:300]})
+            return None
+        self.ws.journal({"event": "effective_depmgmt_final", "target": target, "ok": bool(data),
+                         "path": str(path) if path else None})
+        return data or None
+
+    def _tidy_stop_reason(self) -> str:
+        """멈춤 요청이나 시간 예산 때문에 정리를 계속하면 안 되면 그 이유(``stopped``, ``time-budget``)를 반환한다."""
+        fn = getattr(self.ws, "stop_requested", None)
+        try:
+            if callable(fn) and fn():
+                return "stopped"
+        except Exception:  # noqa: BLE001 - 확인하지 못하면 멈춘 것으로 본다
+            return "stopped"
+        return "time-budget" if self.budget.time_exceeded() else ""
+
+    def _tidy_build(self, tidy: Any) -> tuple[bool, list[BuildResult]]:
+        """계획한 최종 빌드를 검증 단계와 같은 명령과 대상으로 다시 실행한다. 모두 통과하면 (True, 결과)다.
+        결과는 오류 목록, 수정 루프, KB에 넣지 않는다. 로그와 저널에만 남긴다."""
+        tidy.builds += 1
+        n = tidy.builds
+        results: list[BuildResult] = []
+        for step in self._verify_steps():
+            goal, _flags, build = self._verify_builder(step, label=f"tidy{n}")
+            res = build()
+            results.append(res)
+            line = f"mvn {goal}: BUILD SUCCESS" if res.ok else f"mvn {goal}: {res.error_count} error(s)"
+            log.info("version tidy: rebuild %d (%s): %s", n, step.id, line)
+            self.ws.journal({"event": "version_tidy_build", "build": n, "step": step.id, "target": step.target,
+                             "ok": res.ok, "errors": res.error_count, "log": res.log_path})
+            if not res.ok:
+                return False, results
+        return bool(results), results
+
+    def _tidy_confirm(self, report: RunReport, results: list[BuildResult]) -> None:
+        """통과한 정리 빌드를 결과 트리를 확인한 빌드로 둔다."""
+        snap, base, _ = self._tidy_state
+        self._tidy_state = (snap, base, True)
+        self._verify_results = list(results)
+        report.final_build = results[-1]
+
+    def _tidy_revert(self, snap: dict[str, bytes], base: str, tidy: Any, why: str) -> None:
+        """정리한 것을 모두 되돌리고 ``reverted``로 기록한다. 더 빌드하지 않는다."""
+        self._tidy_put_back(tidy, snap, base, TIDY_REVERT_COMMIT, why)
+        tidy.kept = list(tidy.removed) + [k for k in tidy.kept if k not in tidy.removed]
+        tidy.removed = []
+        tidy.state, tidy.why = "reverted", why
+        log.info("version tidy: every version put back (%s); the last passed build stands", why)
+
+    def _tidy_paths(self, snap: dict[str, bytes], base: str, changed: list[str]) -> list[str]:
+        """정리가 건드린 경로를 반환한다. 받아 둔 pom 가운데 바뀐 것과 정리가 알린 경로다."""
+        paths = set(changed)
+        for rel, data in snap.items():
+            p = self.ws.root / rel
+            if not p.is_file() or p.read_bytes() != data:
+                paths.add(rel)
+        return sorted(paths)
+
+    def _tidy_put_back(self, tidy: Any, snap: dict[str, bytes], base: str, message: str, why: str) -> None:
+        """받아 둔 pom 바이트를 그대로 되돌리고 확인한다. ``message``가 있으면 커밋한다.
+        되돌리지 못한 pom이 있으면 디스크의 상태를 커밋한 뒤 ``_TidyUnconfirmed``를 던진다.
+
+        Every pom goes back through a temporary file and an atomic replace (`_write_atomic`: a read-only pom
+        is replaced too). Paths changed since `base` that are not in the snapshot are taken from `base` (or
+        removed when `base` has none). Then every pom's bytes are compared with the snapshot (`_tidy_check`)."""
+        touched = set(snap)
+        for rel, data in snap.items():
+            p = self.ws.root / rel
+            try:
+                if not p.is_file() or p.read_bytes() != data:
+                    _write_atomic(p, data)
+            except OSError as e:
+                log.error("version tidy: %s could not be put back: %s", rel, e)
+        try:
+            extra = [f for f in self.ws.changed_files_since(base) if f not in snap] if base else []
+        except Exception:  # noqa: BLE001 - git을 읽지 못하면 받아 둔 pom만 되돌린다
+            extra = []
+        for rel in extra:
+            p = self.ws.root / rel
+            try:
+                cp = self.ws._git_bytes("show", f"{base}:{rel}", check=False)
+                if cp.returncode == 0:
+                    _write_atomic(p, cp.stdout)
+                elif p.is_file() and not self.ws.is_build_output(rel):
+                    p.unlink()
+            except OSError as e:
+                log.error("version tidy: %s could not be put back: %s", rel, e)
+            touched.add(rel)
+        try:
+            self._tidy_check(snap, why=why)
+        except _TidyUnconfirmed:
+            # 되돌리지 못한 상태도 커밋해서 이력이 결과 트리를 말하게 한다
+            try:
+                self._tidy_commit(tidy, message or TIDY_REVERT_COMMIT, sorted(touched))
+            except Exception as e:  # noqa: BLE001 - 커밋하지 못해도 기록은 남긴다
+                log.error("version tidy: the tree could not be committed: %s", e)
+            raise
+        if message:
+            self._tidy_commit(tidy, message, sorted(touched))
+
+    def _tidy_unconfirm(self, report: RunReport, tidy: Any, bad: list[str], why: str) -> None:
+        """되돌리지 못한 pom이 있는 정리를 ``unconfirmed``로 기록한다. 실행은 성공이 아니다.
+        플래그 ``version-tidy-unconfirmed``와 그 pom을 말하는 인수인계 줄을 남긴다.
+
+        `removed` = the rows the failed tree had removed in the poms that stayed that way, `kept` = the other
+        planned rows. `report.success` and `report.build_passed` become false through `build_succeeded` /
+        `final_builds_passed` (`_tidy_unconfirmed`): no build confirmed the delivered tree."""
+        bad = sorted(bad)
+        at_fail = list(tidy.removed)
+        tidy.removed = [r for r in at_fail if r.pom in bad]
+        planned = list(self._tidy_rows) or at_fail + list(tidy.kept)
+        tidy.kept = [r for r in planned if r not in tidy.removed]
+        tidy.state, tidy.why = "unconfirmed", why
+        self._tidy_unconfirmed = True
+        self._flag(FLAG_TIDY_UNCONFIRMED)
+        _snap, base, _ = self._tidy_state
+        line = UNCONFIRMED_LINE.format(poms=", ".join(bad), them="it" if len(bad) == 1 else "them",
+                                       sha=(base or "?")[:12])
+        if line not in report.manual_followups:
+            report.manual_followups.append(line)
+        log.error("version tidy: %s could not be put back; no build confirmed the delivered tree", ", ".join(bad))
+
+    def _tidy_record(self, report: RunReport, tidy: Any) -> None:
+        """정리 결과를 보고서, 저널, 로그 한 줄에 남긴다. 업그레이드 기록도 결과에 맞춘다."""
+        report.version_tidy = tidy
+        if tidy.removed and getattr(getattr(report, "upgrade", None), "upgraded", False):
+            try:
+                from sbmig.loop import upgrade as up
+                up.drop_tidied_pins(report.upgrade, self.ws, list(tidy.removed))
+            except Exception as e:  # noqa: BLE001 - 업그레이드 기록 때문에 실행이 실패하지 않게 한다
+                log.warning("framework upgrade record not matched to the version tidy: %s: %s", type(e).__name__, e)
+        def counts(rows: list) -> dict[str, int]:
+            out: dict[str, int] = {}
+            for r in rows:
+                out[r.relation or "unknown"] = out.get(r.relation or "unknown", 0) + 1
+            return out
+        self.ws.journal({"event": "version_tidy", "state": tidy.state, "why": tidy.why, "mode": tidy.mode,
+                         "removed": len(tidy.removed), "kept": len(tidy.kept), "removed_by": counts(tidy.removed),
+                         "kept_by": counts(tidy.kept), "builds": tidy.builds, "commit": tidy.commit,
+                         "measured": tidy.measured, "corrected": tidy.corrected})
+        log.info("빌드 뒤 버전 정리: %s%s, 지움 %d, 되돌림 %d, 추가 빌드 %d", tidy.state,
+                 f" ({tidy.why})" if tidy.why else "", len(tidy.removed), len(tidy.kept), tidy.builds)
 
     # ------------------------------------------------------------------ 취약점 조치만 하는 실행
     def step_remediation(self, report: RunReport) -> dict:
@@ -4495,28 +5069,38 @@ class Orchestrator:
 
         None also for a custom build runner without a capture and for a capture / loader that takes no
         `name=`."""
+        return self._capture_effective_named(self.EFFECTIVE_AFTER_FILE, "effective_depmgmt_after")
+
+    def _capture_effective_named(self, name: str, event: str, *, fresh: bool = False) -> Optional[dict]:
+        """지금 트리의 effective dependencyManagement를 ``name`` 파일로 캡처해 dict로 반환한다.
+        캡처할 수 없으면 None을 반환한다. 예외를 던지지 않는다.
+
+        `fresh` drops an earlier file of that name first (the capture merges first-wins, a stale file would
+        win). Journal `<event>` with ok / skipped / error."""
         fn = self._effective_capture
         if fn is None:
             if not self._real_maven:
-                self.ws.journal({"event": "effective_depmgmt_after", "skipped": "custom build runner"})
+                self.ws.journal({"event": event, "skipped": "custom build runner"})
                 return None
             try:
                 fn = lazy_attr("sbmig.build.effective", "capture_effective_depmgmt", "G1 (build)")
             except MissingComponentError as e:
-                self.ws.journal({"event": "effective_depmgmt_after", "skipped": str(e)})
+                self.ws.journal({"event": event, "skipped": str(e)})
                 return None
         try:
             load = lazy_attr("sbmig.build.effective", "load_effective", "G1 (build)")
-            path = fn(self.ws, self.cfg, name=self.EFFECTIVE_AFTER_FILE)
-            data = load(self.ws, name=self.EFFECTIVE_AFTER_FILE) if path is not None else None
+            if fresh:
+                (logs_dir(self.ws) / f"effective-{name}").unlink(missing_ok=True)
+            path = fn(self.ws, self.cfg, name=name)
+            data = load(self.ws, name=name) if path is not None else None
         except TypeError as e:               # name을 받지 못하는 캡처는 depmgmt.json을 덮어쓴다. 쓰지 않는다
-            self.ws.journal({"event": "effective_depmgmt_after", "skipped": f"capture without name=: {e}"})
+            self.ws.journal({"event": event, "skipped": f"capture without name=: {e}"})
             return None
         except Exception as e:
-            log.warning("effective dependencyManagement (after restructure) capture failed: %s", e)
-            self.ws.journal({"event": "effective_depmgmt_after", "ok": False, "error": f"{type(e).__name__}: {e}"})
+            log.warning("effective dependencyManagement capture (%s) failed: %s", name, e)
+            self.ws.journal({"event": event, "ok": False, "error": f"{type(e).__name__}: {e}"})
             return None
-        self.ws.journal({"event": "effective_depmgmt_after", "ok": bool(data), "path": str(path) if path else None})
+        self.ws.journal({"event": event, "ok": bool(data), "path": str(path) if path else None})
         return data or None
 
     def _step_verify(self, pr: PhaseResult, step: PlanStep) -> bool:
@@ -4532,37 +5116,7 @@ class Orchestrator:
             pr.notes.append(f"{step.id}: skipped (an earlier phase failed and loop.always_final_verify=false)")
             return False
         self._mark_change_base(step)
-        label = "verify" + (f"-{step.params['service']}" if step.params.get("service") else "")
-        from .fixloop import build_target_args
-        module, extra = build_target_args(self.profile, step.target)
-        kw: dict[str, Any] = {"extra_args": extra} if extra else {}
-        goal = step.build_goal or "clean package"
-
-        def _skip_flags() -> tuple[bool, bool]:
-            # 수정 루프가 테스트 건너뛰기로 바꿨을 수 있다. 빌드할 때마다 빌드 대상별로 다시 읽는다
-            tc, ts = self._loop_skips(step.target)
-            skip_tests = bool(getattr(self.cfg.build, "skip_test_compile", False)) or tc
-            # 테스트 실행 실패만 남았으면 -DskipTests로 패키징한다. -Dmaven.test.skip=true가 있으면 그쪽이 우선이다
-            skip_run = ts and not skip_tests
-            return skip_tests, skip_run
-
-        def _run_final() -> BuildResult:
-            skip_tests, skip_run = _skip_flags()
-            if skip_run:
-                # skip_tests를 받지 않는 빌드 실행기에는 -DskipTests 인자로 넘긴다. 시그니처로 미리 봐서 빌드는 한 번만 한다
-                if takes_keyword(self.build_runner.run, "skip_tests"):
-                    return self.build_runner.run(goal, module=module, label=label, skip_test_compile=False,
-                                                 skip_tests=True, **kw)
-                return self.build_runner.run(goal, module=module, label=label, skip_test_compile=False,
-                                             **{**kw, "extra_args": [*extra, "-DskipTests"]})
-            return self.build_runner.run(goal, module=module, label=label, skip_test_compile=skip_tests, **kw)
-
-        def _final_build() -> BuildResult:
-            before = _status_paths(self.ws)
-            res = refine_build(_run_final())           # 세분화한 케이스 키를 붙인다(sbmig.triage.cluster)
-            _restore_build_byproducts(self.ws, before)
-            return res
-
+        goal, _skip_flags, _final_build = self._verify_builder(step)
         res = _final_build()
         self._observe_build(goal, res, step.target)
         # Maven의 HTTP 차단 미러에 막혔으면 수정 루프(사전 시도, LLM)를 시작하지 않고 실행을 중단한다
@@ -4609,6 +5163,46 @@ class Orchestrator:
                          "errors": res.error_count, "log": res.log_path, "skip_test_compile": skip_tests,
                          "skip_tests": skip_run})
         return res.ok
+
+    def _verify_builder(self, step: PlanStep, label: str = "verify") -> tuple[str, Callable[[], tuple[bool, bool]],
+                                                                            Callable[[], BuildResult]]:
+        """검증 빌드 단계의 빌드를 실행하는 함수를 만들어 (goal, 테스트 건너뛰기 판단, 빌드 함수)로 반환한다.
+        같은 명령과 대상으로 다시 빌드할 때도 쓴다. 빌드 함수는 빌드가 만든 부산물을 치운다.
+
+        Shared by `_step_verify` and the version tidy's rebuilds (same goal, module, extra args and test-skip
+        flags; only the log label differs)."""
+        label = label + (f"-{step.params['service']}" if step.params.get("service") else "")
+        from .fixloop import build_target_args
+        module, extra = build_target_args(self.profile, step.target)
+        kw: dict[str, Any] = {"extra_args": extra} if extra else {}
+        goal = step.build_goal or "clean package"
+
+        def _skip_flags() -> tuple[bool, bool]:
+            # 수정 루프가 테스트 건너뛰기로 바꿨을 수 있다. 빌드할 때마다 빌드 대상별로 다시 읽는다
+            tc, ts = self._loop_skips(step.target)
+            skip_tests = bool(getattr(self.cfg.build, "skip_test_compile", False)) or tc
+            # 테스트 실행 실패만 남았으면 -DskipTests로 패키징한다. -Dmaven.test.skip=true가 있으면 그쪽이 우선이다
+            skip_run = ts and not skip_tests
+            return skip_tests, skip_run
+
+        def _run_final() -> BuildResult:
+            skip_tests, skip_run = _skip_flags()
+            if skip_run:
+                # skip_tests를 받지 않는 빌드 실행기에는 -DskipTests 인자로 넘긴다. 시그니처로 미리 봐서 빌드는 한 번만 한다
+                if takes_keyword(self.build_runner.run, "skip_tests"):
+                    return self.build_runner.run(goal, module=module, label=label, skip_test_compile=False,
+                                                 skip_tests=True, **kw)
+                return self.build_runner.run(goal, module=module, label=label, skip_test_compile=False,
+                                             **{**kw, "extra_args": [*extra, "-DskipTests"]})
+            return self.build_runner.run(goal, module=module, label=label, skip_test_compile=skip_tests, **kw)
+
+        def _final_build() -> BuildResult:
+            before = _status_paths(self.ws)
+            res = refine_build(_run_final())           # 세분화한 케이스 키를 붙인다(sbmig.triage.cluster)
+            _restore_build_byproducts(self.ws, before)
+            return res
+
+        return goal, _skip_flags, _final_build
 
     def _loop_skips(self, target: Optional[str]) -> tuple[bool, bool]:
         """수정 루프가 테스트를 건너뛰기로 했는지 (test-compile 건너뜀, 테스트 실행 건너뜀)으로 반환한다.

@@ -771,6 +771,108 @@ def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> 
         errors=[str(x) for x in getattr(result, "errors", None) or []])
 
 
+PIN_KEPT_CODE = "BOM_PIN_KEPT"
+PINS_KEPT_COUNT = "newer_pins_kept"
+
+
+def _pin_at(text: str | None, row: Any) -> bool:
+    """업그레이드 커밋의 pom 내용에 정리한 버전 표기가 같은 값으로 있었는지 반환한다. 읽지 못하면 False다."""
+    if not text:
+        return False
+    from lxml import etree
+    try:
+        root = etree.fromstring(text.encode("utf-8"), etree.XMLParser(recover=True, resolve_entities=False,
+                                                                      no_network=True, remove_comments=True))
+    except (etree.XMLSyntaxError, ValueError):
+        return False
+    if root is None:
+        return False
+
+    def local(el: Any) -> str:
+        return etree.QName(el).localname if isinstance(el.tag, str) else ""
+
+    props: dict[str, str] = {}
+    for el in root.iter():
+        if local(el) == "properties":
+            for p in el:
+                if isinstance(p.tag, str):
+                    props.setdefault(local(p), (p.text or "").strip())
+    kind, key, version = str(row.kind or ""), str(row.key or ""), str(row.version or "")
+    if kind == "property":
+        return props.get(key) == version
+    g, _, a = key.partition(":")
+    for el in root.iter():
+        if local(el) != "dependency":
+            continue
+        vals = {local(c): (c.text or "").strip() for c in el if isinstance(c.tag, str)}
+        if vals.get("groupId") != g or vals.get("artifactId") != a:
+            continue
+        v = vals.get("version", "")
+        m = re.fullmatch(r"\$\{([^}]+)\}", v)
+        if v == version or (m and props.get(m.group(1)) == version):
+            return True
+    return False
+
+
+def drop_tidied_pins(info: UpgradeInfo, ws: Any, removed: Iterable[Any]) -> int:
+    """빌드 뒤 버전 정리가 지운 고정 버전을 업그레이드 기록에서 뺀다. 뺀 확인 항목 수를 반환한다.
+    ``BOM_PIN_KEPT`` 항목과 그대로 둔 버전 수(``newer_pins_kept``)를 고치고 upgrade/ 아래 기록도 다시 쓴다.
+
+    A `BOM_PIN_KEPT` item `{file, what=g:a}` goes when a removed row has the same pom and key (`management`
+    rows: the import entry). `newer_pins_kept` drops by the removed `newer` / `unknown` rows whose pom held the
+    same value at the upgrade commit (`info.commit`), never below 0. `items` keeps the cap it had (`items_total`
+    is the full count); `items.json` / `summary.json` are rewritten. Rows the tidy put back are not passed in,
+    so their items stay. Contract: docs/INTERFACES.md "v2.1z-cq" point 5."""
+    rows = [r for r in removed if r is not None]
+    if not rows or not info.upgraded:
+        return 0
+    def norm(p: Any) -> str:
+        return str(p or "").replace("\\", "/").removeprefix("./") or "pom.xml"
+
+    gone = {(norm(r.pom), str(r.key)) for r in rows}
+    udir = Path(ws.run_dir) / UPGRADE_DIR
+    full: list[dict[str, str]] = []
+    try:
+        loaded = json.loads((udir / ITEMS_FILE).read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            full = [dict(x) for x in loaded if isinstance(x, dict)]
+    except (OSError, ValueError):
+        full = []
+    capped = info.items_total > len(info.items)
+    if not full:
+        full = [dict(x) for x in info.items]
+    keep = [x for x in full if not (x.get("code") == PIN_KEPT_CODE and (norm(x.get("file")), str(x.get("what")))
+                                    in gone)]
+    dropped = len(full) - len(keep)
+    lowered = 0
+    if info.counts.get(PINS_KEPT_COUNT):
+        texts: dict[str, str | None] = {}
+        for r in rows:
+            if r.relation not in ("newer", "unknown"):
+                continue
+            pom = norm(r.pom)
+            if pom not in texts:
+                texts[pom] = ws.file_at(info.commit, pom) if info.commit else None
+            if _pin_at(texts[pom], r):
+                lowered += 1
+        lowered = min(lowered, int(info.counts[PINS_KEPT_COUNT]))
+        info.counts[PINS_KEPT_COUNT] = int(info.counts[PINS_KEPT_COUNT]) - lowered
+    if not dropped and not lowered:
+        return 0
+    if dropped:
+        cap = len(info.items) if capped else len(keep)
+        info.items = keep[:cap]
+        info.items_total = max(0, info.items_total - dropped)
+    try:
+        udir.mkdir(parents=True, exist_ok=True)
+        if dropped:
+            (udir / ITEMS_FILE).write_text(json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+        (udir / SUMMARY_FILE).write_text(info.model_dump_json(indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return dropped
+
+
 def item_cap(rules: Any) -> int:
     """보고서에 넣는 확인 항목 수 상한(``report.max_items``)을 반환한다. 값이 잘못되면 기본값이다."""
     try:
@@ -803,6 +905,7 @@ __all__ = [
     "UpgradeFacts",
     "apply_edits",
     "build_facts",
+    "drop_tidied_pins",
     "generated_root_option",
     "item_cap",
     "item_dicts",

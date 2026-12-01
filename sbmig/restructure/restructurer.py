@@ -502,6 +502,133 @@ def orphan_version_properties(eds: dict[str, "PomEditor"], skip: set[str], *,
     return out
 
 
+# ====================================================================== 재구성과 빌드 뒤 버전 정리가 함께 쓰는 규칙
+def protected_keys(cfg: Config) -> set[str]:
+    """버전을 config가 정하는 g:a 집합을 반환한다.
+    사내 부모, 역할 부모, 필수, 선택, remove_when_present 아티팩트다."""
+    A = cfg.artifacts
+    return ({A.parent.key} | {r.key for r in (A.boot_parent, A.comp_parent) if r is not None}
+            | {s.key for s in A.mandatory} | set(cfg.optional_keys())
+            | {k for k in A.remove_when_present if ":" in k})
+
+
+def own_module_keys(eds: dict[str, PomEditor]) -> set[str]:
+    """프로젝트 자신의 모듈 g:a 집합을 반환한다. ``${project.groupId}:a`` 표기도 넣는다."""
+    own: set[str] = set()
+    for ed in eds.values():
+        a = ed.artifact_id()
+        if a:
+            own |= {f"{ed.effective_group_id()}:{a}", f"${{project.groupId}}:{a}"}
+    return own
+
+
+def resolve_version(ed: PomEditor, version: str, props: dict[str, str]) -> str | None:
+    """리터럴 버전은 그대로, ``${prop}``는 pom 체인의 속성으로 풀어서 반환한다.
+    중첩은 5단계까지 푼다. 풀지 못하면 None을 반환한다."""
+    builtins = {"project.version": ed.effective_version() or "", "project.groupId": ed.effective_group_id() or "",
+                "project.artifactId": ed.artifact_id() or ""}
+    cur = version.strip()
+    for _ in range(5):
+        if "${" not in cur:
+            break
+        cur = re.sub(r"\$\{([^}]+)\}",
+                     lambda mm: props.get(mm.group(1), builtins.get(mm.group(1)) or mm.group(0)), cur)
+    return None if "${" in cur or not cur else cur
+
+
+def pom_chain(ws: Any, pom: str) -> list[str]:
+    """pom에서 프로젝트 안 부모를 따라 올라간 목록 [pom, 부모, ..., 최상위 조상]을 반환한다.
+    빈 <relativePath/>, 대상 pom이 없을 때, 프로젝트 밖일 때, artifactId가 다를 때 멈춘다.
+    순환을 막으려고 20단계까지만 본다."""
+    out = [pom]
+    cur = pom
+    for _ in range(20):
+        try:
+            ed = PomEditor(ws.abs(cur))
+        except PomEditError:
+            break
+        parent = ed.get_parent()
+        rp = ed.parent_relative_path()
+        if parent is None or rp == "":
+            break
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(cur), rp or "../pom.xml"))
+        if not target.endswith(".xml"):
+            target = posixpath.join(target, "pom.xml")
+        if target.startswith("..") or not ws.exists(target) or target in out:
+            break
+        try:
+            ped = PomEditor(ws.abs(target))
+        except PomEditError:
+            break
+        if ped.artifact_id() != parent.artifact_id:
+            break
+        out.append(target)
+        cur = target
+    return out
+
+
+def chain_managed_for(chain: Any, ws: Any, ed: PomEditor | None, rel: str | None, *, own: bool) -> dict[str, str]:
+    """이 pom이 실제로 상속하는 사내 부모의 관리 버전을 반환한다.
+    부모별 정보가 없으면 합친 관리 버전을, 체인 정보가 없으면 빈 dict를 반환한다.
+    ``own``이면 Boot BOM 추가분을 뺀다.
+
+    The parent is the pom's own `<parent>`, else its top-most in-repo ancestor's
+    (`ParentChainFacts.managed_for`)."""
+    if chain is None or getattr(chain, "empty", True):
+        return {}
+    fn = getattr(chain, "managed_for", None)
+    if not callable(fn) or not getattr(chain, "root_managed", None):
+        return dict(getattr(chain, "own_managed" if own else "managed", None) or {})
+    roots = {":".join(r.split(":")[:2]) for r in (getattr(chain, "roots", None) or [])}
+    coords: list[str] = []
+    par = ed.get_parent() if ed is not None else None
+    if par is not None:
+        coords.append(f"{par.group_id}:{par.artifact_id}:{par.version or ''}")
+    if rel and ws.exists(rel):
+        top = pom_chain(ws, rel)[-1]
+        try:
+            tpar = PomEditor(ws.abs(top)).get_parent()
+            if tpar is not None:
+                coords.append(f"{tpar.group_id}:{tpar.artifact_id}:{tpar.version or ''}")
+        except PomEditError:
+            pass
+    root = next((x for x in coords if ":".join(x.split(":")[:2]) in roots), None)
+    return dict(fn(root, own=own))
+
+
+def manages_boot_from_facts(facts: Any) -> tuple[bool, str]:
+    """``parent_manages_spring_boot: auto``의 값을 부모 체인 정보로 정해 (값, 이유)로 반환한다.
+    체인을 읽지 못했으면 True다."""
+    reach: bool | None = None
+    if facts is not None and not getattr(facts, "empty", True):
+        r = getattr(facts, "reaches_boot_bom", None)
+        reach = bool(r) if r is not None else not getattr(facts, "boot_bom_added", False)
+    value = True if reach is None else reach
+    why = ("no parent chain facts — the pre-v2.1t default" if reach is None else
+           "the parent chain reaches spring-boot-dependencies" if reach else
+           "the parent chain does not import / inherit spring-boot-dependencies — sbmig imports it")
+    return value, why
+
+
+def override_name_sets(cfg: Config, chain: Any, manages_boot: Callable[[], bool]) -> tuple[set[str], set[str]]:
+    """부모 체인 속성을 덮어쓰는 이름 두 집합(체인의 ``*.version`` 속성, ``layout.parent_property_names``)을 반환한다.
+    Java 수준 속성은 뺀다. ``layout.drop_bom_property_overrides``가 꺼져 있으면 둘 다 빈 집합이다.
+
+    `manages_boot` is called only when the chain carries the Boot BOM add-on (its caller may note the auto value)."""
+    L = cfg.layout
+    if not getattr(L, "drop_bom_property_overrides", True):
+        return set(), set()
+    parent_names = {str(n).strip() for n in (getattr(L, "parent_property_names", None) or []) if str(n).strip()}
+    names = set(getattr(chain, "properties", None) or {}) if chain is not None else set()
+    # 재구성이 Boot BOM을 직접 import하면 그 BOM의 속성은 덮어쓰기로 보지 않는다. 상속되는 속성이 아니다
+    if chain is not None and getattr(chain, "boot_bom_added", False) and not manages_boot():
+        boot_src = f"{BOOT_GROUP}:spring-boot-dependencies:"
+        names = {n for n in names if not str((chain.property_sources or {}).get(n, "")).startswith(boot_src)}
+    # 버전 속성만 남기고, 재구성이 관리하는 Java 수준 속성은 뺀다
+    chain_names = {n for n in names if n.endswith(".version") and n not in JAVA_PROPS}
+    return chain_names, parent_names
+
+
 class Restructurer(LegacyContextMixin):
     """프로젝트를 회사 모듈 구조로 재구성하는 클래스. RestructurerLike를 구현한다.
     상태를 갖지 않고 ``apply``마다 작업 상태(``_Ctx``)를 새로 만든다.
@@ -4282,21 +4409,13 @@ class Restructurer(LegacyContextMixin):
         """버전을 config가 정하는 g:a 집합을 반환한다.
         사내 부모, 역할 부모, 필수, 선택, remove_when_present 아티팩트다.
         as-is 버전 이어 쓰기와 관리 버전 정리 모두 이 g:a는 건드리지 않는다."""
-        A = c.cfg.artifacts
-        return ({A.parent.key} | {r.key for r in (A.boot_parent, A.comp_parent) if r is not None}
-                | {s.key for s in A.mandatory} | set(c.cfg.optional_keys())
-                | {k for k in A.remove_when_present if ":" in k})
+        return protected_keys(c.cfg)
 
     @staticmethod
     def _own_keys(eds: dict[str, PomEditor]) -> set[str]:
         """프로젝트 자신의 모듈 g:a 집합을 반환한다. ``${project.groupId}:a`` 표기도 넣는다.
         버전 처리에서 이 g:a를 뺄 때 쓴다. 모듈끼리의 버전은 reactor가 정한다."""
-        own: set[str] = set()
-        for ed in eds.values():
-            a = ed.artifact_id()
-            if a:
-                own |= {f"{ed.effective_group_id()}:{a}", f"${{project.groupId}}:{a}"}
-        return own
+        return own_module_keys(eds)
 
     @staticmethod
     def _capture_module(by_module: dict[str, Any], ed: PomEditor) -> tuple[str | None, dict[str, Any] | None]:
@@ -5045,15 +5164,7 @@ class Restructurer(LegacyContextMixin):
             if isinstance(v, bool):
                 c.manages_boot = v
             else:
-                f = self._chain_facts(c)
-                reach: bool | None = None
-                if f is not None and not getattr(f, "empty", True):
-                    r = getattr(f, "reaches_boot_bom", None)
-                    reach = bool(r) if r is not None else not getattr(f, "boot_bom_added", False)
-                c.manages_boot = True if reach is None else reach
-                why = ("no parent chain facts — the pre-v2.1t default" if reach is None else
-                       "the parent chain reaches spring-boot-dependencies" if reach else
-                       "the parent chain does not import / inherit spring-boot-dependencies — sbmig imports it")
+                c.manages_boot, why = manages_boot_from_facts(self._chain_facts(c))
                 c.note(f"artifacts.parent_manages_spring_boot: auto → {str(c.manages_boot).lower()} ({why})")
         return bool(c.manages_boot)
 
@@ -5192,28 +5303,8 @@ class Restructurer(LegacyContextMixin):
 
         The parent is the pom's own `<parent>`, else its top-most in-repo ancestor's
         (`ParentChainFacts.managed_for`).
-        Per-parent sets are missing on a test stand-in."""
-        chain = self._chain_facts(c)
-        if chain is None or getattr(chain, "empty", True):
-            return {}
-        fn = getattr(chain, "managed_for", None)
-        if not callable(fn) or not getattr(chain, "root_managed", None):
-            return dict(getattr(chain, "own_managed" if own else "managed", None) or {})
-        roots = {":".join(r.split(":")[:2]) for r in (getattr(chain, "roots", None) or [])}
-        coords: list[str] = []
-        par = ed.get_parent() if ed is not None else None
-        if par is not None:
-            coords.append(f"{par.group_id}:{par.artifact_id}:{par.version or ''}")
-        if rel and c.ws.exists(rel):
-            top = self._chain(c, rel)[-1]
-            try:
-                tpar = PomEditor(c.ws.abs(top)).get_parent()
-                if tpar is not None:
-                    coords.append(f"{tpar.group_id}:{tpar.artifact_id}:{tpar.version or ''}")
-            except PomEditError:
-                pass
-        root = next((x for x in coords if ":".join(x.split(":")[:2]) in roots), None)
-        return dict(fn(root, own=own))
+        Per-parent sets are missing on a test stand-in. Shared rule: `chain_managed_for`."""
+        return chain_managed_for(self._chain_facts(c), c.ws, ed, rel, own=own)
 
     def _warn_no_boot_bom(self, c: _Ctx, facts: Any) -> None:
         """``parent_manages_spring_boot: true``인데 사내 부모 체인에 Boot BOM이 없으면(``boot_bom_added``) 알린다.
@@ -5278,19 +5369,9 @@ class Restructurer(LegacyContextMixin):
         첫째는 사내 부모 체인이 정의한 ``*.version`` 속성, 둘째는 체인 정보 없이 쓰는 ``layout.parent_property_names``다.
         재구성이 직접 넣는 Java 수준 속성은 뺀다. 지우면 안 되는 속성이다.
         ``layout.drop_bom_property_overrides``가 꺼져 있으면 둘 다 빈 집합이다."""
-        L = c.cfg.layout
-        if not getattr(L, "drop_bom_property_overrides", True):
+        if not getattr(c.cfg.layout, "drop_bom_property_overrides", True):
             return set(), set()
-        parent_names = {str(n).strip() for n in (getattr(L, "parent_property_names", None) or []) if str(n).strip()}
-        chain = self._chain_facts(c)
-        names = set(getattr(chain, "properties", None) or {}) if chain is not None else set()
-        # 재구성이 Boot BOM을 직접 import하면 그 BOM의 속성은 덮어쓰기로 보지 않는다. 상속되는 속성이 아니다
-        if chain is not None and getattr(chain, "boot_bom_added", False) and not self._manages_boot(c):
-            boot_src = f"{BOOT_GROUP}:spring-boot-dependencies:"
-            names = {n for n in names if not str((chain.property_sources or {}).get(n, "")).startswith(boot_src)}
-        # 버전 속성만 남기고, 재구성이 관리하는 Java 수준 속성은 뺀다
-        chain_names = {n for n in names if n.endswith(".version") and n not in JAVA_PROPS}
-        return chain_names, parent_names
+        return override_name_sets(c.cfg, self._chain_facts(c), lambda: self._manages_boot(c))
 
     def _override_names(self, c: _Ctx) -> set[str]:
         """``_drop_bom_property_overrides``가 다룰 속성 이름 전체를 반환한다."""
@@ -5522,15 +5603,7 @@ class Restructurer(LegacyContextMixin):
         """리터럴 버전은 그대로, ``${prop}``는 pom 체인의 속성으로 풀어서 반환한다.
         중첩은 5단계까지 푼다.
         풀지 못하면 None을 반환한다. 호출하는 쪽은 그 의존성을 그대로 둔다."""
-        builtins = {"project.version": ed.effective_version() or "", "project.groupId": ed.effective_group_id() or "",
-                    "project.artifactId": ed.artifact_id() or ""}
-        cur = version.strip()
-        for _ in range(5):
-            if "${" not in cur:
-                break
-            cur = re.sub(r"\$\{([^}]+)\}",
-                         lambda mm: props.get(mm.group(1), builtins.get(mm.group(1)) or mm.group(0)), cur)
-        return None if "${" in cur or not cur else cur
+        return resolve_version(ed, version, props)
 
     # ================================================================== Spring Boot as-is 프로젝트의 pom만 고치기
     def _boot_pom(self, c: _Ctx) -> None:
@@ -5979,28 +6052,4 @@ class Restructurer(LegacyContextMixin):
         """pom에서 프로젝트 안 부모를 따라 올라간 목록 [pom, 부모, ..., 최상위 조상]을 반환한다.
         빈 <relativePath/>, 대상 pom이 없을 때, 프로젝트 밖일 때, artifactId가 다를 때 멈춘다.
         순환을 막으려고 20단계까지만 본다."""
-        out = [pom]
-        cur = pom
-        for _ in range(20):
-            try:
-                ed = PomEditor(c.ws.abs(cur))
-            except PomEditError:
-                break
-            parent = ed.get_parent()
-            rp = ed.parent_relative_path()
-            if parent is None or rp == "":
-                break
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(cur), rp or "../pom.xml"))
-            if not target.endswith(".xml"):
-                target = posixpath.join(target, "pom.xml")
-            if target.startswith("..") or not c.ws.exists(target) or target in out:
-                break
-            try:
-                ped = PomEditor(c.ws.abs(target))
-            except PomEditError:
-                break
-            if ped.artifact_id() != parent.artifact_id:
-                break
-            out.append(target)
-            cur = target
-        return out
+        return pom_chain(c.ws, pom)

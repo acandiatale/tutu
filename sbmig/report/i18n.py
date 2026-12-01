@@ -323,6 +323,57 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "bom": "BOM",
     "plugin": "플러그인",
     "property": "프로퍼티",
+    # 빌드 뒤 버전 정리(markdown.version_tidy_lines)
+    "## Version tidy": "## 빌드 뒤 버전 정리",
+    "Explicit versions the parent chain manages, tidied after the final build passed: state {state}, mode {mode}, "
+    "{n} extra build(s){commit}.":
+        "최종 빌드가 성공한 뒤 부모 pom이 관리하는 버전 표기를 정리하는 단계입니다. 상태 {state}, 방식 {mode}, 추가 빌드 "
+        "{n}번{commit}.",
+    "Every planned version was removed and the rebuild passed.":
+        "지우기로 한 버전 표기를 모두 지웠고, 다시 빌드해 성공을 확인했습니다.",
+    "The rebuild failed with every planned version removed; the versions that were newer than the managed ones (or "
+    "not comparable) were put back and the build passed without the others.":
+        "모두 지운 상태로는 빌드가 성공하지 않았습니다. 관리 버전보다 높거나 비교할 수 없는 버전 표기를 되살렸고, "
+        "나머지만 지운 상태로 빌드가 성공했습니다.",
+    "The rebuild failed with every planned version removed and again with the newer and not comparable ones put back; "
+    "the older ones were put back too and the build passed without the others.":
+        "모두 지운 상태로도, 관리 버전보다 높거나 비교할 수 없는 버전 표기를 되살린 상태로도 빌드가 성공하지 "
+        "않았습니다. 관리 버전보다 낮은 버전 표기까지 되살렸고, 나머지만 지운 상태로 빌드가 성공했습니다.",
+    "Everything was put back ({why}); the delivered poms are those of the last passed build.":
+        "모두 원래대로 되살렸습니다({why}). 결과의 pom은 마지막으로 성공한 빌드의 pom과 같습니다.",
+    "Nothing to remove: no explicit version the parent chain manages was left.":
+        "지울 버전 표기가 없습니다. 부모 pom이 관리하는 의존성에 버전이 적힌 곳이 남아 있지 않았습니다.",
+    "Not tidied ({why}); the delivered poms are those of the last passed build.":
+        "버전 표기를 정리하지 않았습니다({why}). 결과의 pom은 마지막으로 성공한 빌드의 pom과 같습니다.",
+    "the managed versions could not be read (no effective-pom capture)": "부모 pom이 관리하는 버전 목록 없음",
+    "the time budget was used up": "실행 시간 제한",
+    "a stop was requested": "중지 요청",
+    "the rebuild failed": "다시 한 빌드 실패",
+    "an unexpected error": "예기치 않은 오류",
+    "version tidy after the final build": "빌드 뒤 버전 표기 정리",
+    "\"written\" is the version in the pom when the final build passed; the \"before\" column of \"Versions "
+    "replaced\" shows the as-is version, so the two can differ.":
+        "\"적혀 있던 버전\"은 최종 빌드가 성공했을 때 pom에 적혀 있던 버전입니다. \"바꾼 버전\"의 변경 전 값은 원래 "
+        "프로젝트의 버전이라 서로 다를 수 있습니다.",
+    "removed": "지움",
+    "The managed versions of the removed rows are the planned ones: they were not read back from Maven after the "
+    "tidy.": "지운 행의 관리 버전은 정리할 때 예상한 버전입니다. 정리한 뒤 Maven에서 다시 읽어 확인하지는 못했습니다.",
+    "The managed versions of the removed rows were read back from Maven after the tidy; {n} row(s) differed from the "
+    "plan and show the measured value.":
+        "지운 행의 관리 버전은 정리한 뒤 Maven에서 다시 읽었습니다. 그중 {n}줄은 예상과 달라 다시 읽은 값을 보여 줍니다.",
+    ", last tidy commit {sha}": ", 정리의 마지막 커밋 {sha}",
+    "A tidy build failed and the poms could not be put back: the delivered poms were not confirmed by any build, so "
+    "the run is not a success (flag `version-tidy-unconfirmed`). Build the result and check it before use.{why}":
+        "정리한 뒤의 빌드가 실패했는데 pom을 원래대로 되돌리지 못했습니다. 결과의 pom은 어느 빌드로도 확인되지 않아 이번 "
+        "실행은 성공이 아닙니다(플래그 `version-tidy-unconfirmed`). 결과를 빌드해 확인한 뒤에 써 주세요.{why}",
+    "the version tidy after the final build could not put the poms back after a failed build: the delivered poms "
+    "were not confirmed by any build — see \"Version tidy\"":
+        "최종 빌드 뒤 버전 표기를 정리하다 빌드가 실패했는데 pom을 원래대로 되돌리지 못했습니다. 결과의 pom은 어느 "
+        "빌드로도 확인되지 않았습니다. 「확인해 주세요」의 첫 항목을 봐 주세요.",
+    "put back": "되살림",
+    "dependencyManagement entry": "dependencyManagement 항목",
+    "| pom | what | written | managed | relation | result |": "| pom | 항목 | 적혀 있던 버전 | 관리 버전 | 관계 | 결과 |",
+    "{n} more row(s) in `report.json` (`version_tidy`).": "나머지 {n}줄은 `report.json`의 `version_tidy`에 있습니다.",
     "### pom corrections by sbmig": "### sbmig가 고친 pom",
     "sbmig changed these poms itself in the transform step.": "변환 단계에서 sbmig가 직접 고친 pom입니다.",
     "No build error in this run. {m} pom correction(s) by sbmig, verified by the build.":
@@ -1951,6 +2002,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"the libraries that drag them in need Jakarta builds: (?P<libs>.+)$"),
      (r"전환 뒤에도 javax API jar \g<n>개가 클래스패스에 남아 있습니다(「클래스패스에 남은 javax API jar」 참고). 이 jar를 "
       r"가져오는 라이브러리에 Jakarta 빌드가 필요합니다: \g<libs>")),
+    # 빌드 뒤 버전 정리가 실패한 빌드 뒤 pom을 되돌리지 못한 경우(오케스트레이터의 UNCONFIRMED_LINE)
+    ((r"^version tidy: (?P<poms>.+?) could not be put back after a failed rebuild, so no build confirmed the "
+      r"delivered tree; take (?:it|them) from commit (?P<sha>[0-9a-f]+) \(the tree of the last passed build\) "
+      r"before using the result$"),
+     (r"버전 표기를 정리한 뒤 다시 한 빌드가 실패했는데 다음 pom을 원래대로 되돌리지 못했습니다: \g<poms>. 그래서 결과는 "
+      r"어느 빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 커밋 \g<sha>(마지막으로 성공한 빌드의 프로젝트)에서 이 pom을 "
+      r"가져와 주세요.")),
 )]}
 
 # 업그레이드를 쓸 수 없어 멈춘 사유 앞에 붙이는 문장. 실행 카드를 읽는 요청자는 설정을 바꿀 수 없으니 누구에게 넘길지부터 쓴다

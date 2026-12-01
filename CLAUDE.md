@@ -944,6 +944,36 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   project's own assembly step off to get a green build of modules that compile nothing. I recommended stopping
   such a run at analysis (as ADF projects are); the user has not decided. The layouts themselves (sources in a
   workspace folder beside the modules) are the same open question as the framework projects' `DEV` folder.
+- **After the build passes, versions the parent chain manages are not written (2026-12-01, v2.1z-cq).** The user,
+  after company runs: "빌드 성공 이후 각 페어런트들이랑 spring boot나 dependency management에서 버전 관리하는 애들은
+  version 명시 안하도록 변경가능하지?", "라이브러리 변경은 전부 boot 호환 안정화 버전으로 변경하도록 하자", and on
+  the remediation's deliberate versions "이런 강제버전 붙는거 안좋아하는데 필요는 할거 같고" (they stay). The
+  restructure's clean-up before the first build stays (`layout.drop_managed_versions: gte`); a second one runs
+  after the migration's last build (`layout.final_version_tidy: any`, `sbmig/restructure/version_tidy.py`,
+  `Orchestrator._version_tidy`, record `RunReport.version_tidy`; a full migration and an applied upgrade, not a
+  reduced run). Rules that are easy to break: (1) **the build decides**: rows are `same` / `older` / `newer` /
+  `unknown`; all removed and built; then the newer ones put back and built; then the older ones too; then
+  everything put back without a build. Always `clean package` (the compiler plugin does not recompile for a
+  changed classpath). A failed tidy build leaves no error entry, attempt or KB record. (2) **An edit the tidy
+  cannot fully account for, or that no build of the run can confirm, is not made**: profiles, plugin versions, a
+  management entry with a scope or exclusions, own management of a pom chain that imports a BOM, a dependency a
+  plugin of the same pom names with a version. (3) **The record is measured, not predicted**: after the
+  confirming build the effective versions are captured again and the rows are written from what Maven says;
+  the reviewer twice found rows whose "now uses" version was a wrong prediction, and fixing the formula case by
+  case would have found a third. (4) When the poms cannot be put back the run is NOT a success (`unconfirmed`,
+  exit 2): the one case where the tidy changes a verdict. Fixture `fixtures/projects/versions-tidy` ends
+  `partial` by a real failed build. What I explained to the user about Jackson: Boot 4 manages both lines,
+  `jackson-annotations` stays `com.fasterxml` by design, a library that only takes Jackson 2 keeps it; the
+  defect was the explicit version, not the group id. **Next, known and reproduced:** a multi-module project that
+  does not compile on JDK 21 as uploaded loses its WHOLE recipe run (the `runNoFork` retry cannot resolve a
+  sibling module that was never built), which is why Springfox, Hystrix and half of Jackson stayed unconverted
+  in a company run; measured ways around it are in the scratch brief `out/scratch/rewriteladder/BRIEF.md`
+  (compile errors tolerated in the forked run; the failing plugin skipped; sibling stubs in a run-private local
+  repository in front of the shared one). After that: Hystrix, `spring-cloud-sleuth-zipkin` and Springfox are
+  replaced by the fix loop too when they are still in the project after the recipes (the user: "레시피로만
+  판단말고 LLM에서도 변환을 시도해야"). A measurement that cost time: OpenRewrite skips files an enclosing git
+  repository ignores, so a copy of a project under `out/` without its own `.git` shows a recipe that "passes and
+  changes nothing".
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

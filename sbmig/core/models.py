@@ -2179,6 +2179,51 @@ class UpgradeInfo(BaseModel):
     errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
 
 
+class TidiedVersion(BaseModel):
+    """빌드 뒤 버전 정리에서 다룬 버전 표기 하나를 담는 클래스.
+
+    `kind`: `dependency` (a `<version>` under `<dependencies>`), `management` (an entry of the project's own
+    `<dependencyManagement>` that shadows what the parent chain manages) or `property` (a version property that
+    overrides one of the parent chain). `managed` is the version the chain gives instead ("" when not known);
+    `relation` says how the written version stood to the managed one: `same` (removing it changes nothing Maven
+    resolves), `older` (removing it raises the library), `newer` (removing it lowers the library) or `unknown`
+    (not comparable: handled like `newer`). The tidy puts `newer` / `unknown` back first, then `older`."""
+    pom: str = ""
+    key: str = ""                # g:a, 또는 속성 이름
+    kind: str = "dependency"
+    version: str = ""            # 지우기 전에 적혀 있던 값
+    managed: str = ""
+    relation: str = ""           # same, older, newer, unknown
+
+
+class VersionTidy(BaseModel):
+    """빌드가 성공한 뒤의 버전 정리 결과를 담는 클래스. 하지 않았으면 보고서에 없다(None).
+
+    `state`: `applied` (everything planned was removed and the rebuild passed), `partial` (some versions were
+    put back because the build did not pass without them: first the ones that were newer than the managed
+    version, then also the older ones; the rest stayed), `reverted` (the build failed with only the `same`
+    ones removed too: everything was put back), `nothing` (nothing to remove), `skipped` (`why` says so: the
+    setting, no capture of the managed versions, the time budget, a stop request), `unconfirmed` (the poms
+    could not be put back after a failed tidy build: the delivered tree was not confirmed by a build; the run
+    is then not a success and carries the flag `version-tidy-unconfirmed`). `builds` counts the rebuilds the
+    tidy ran (at most three; for an MSA run, rounds). `commit` is the LAST commit the tidy made (the one that
+    describes the delivered poms). `measured`: after the confirming build the engine captures the effective
+    versions again and writes every `removed` row's `managed` (and `relation`) from what Maven says
+    (`measured`); `planned` when that capture failed or was skipped (the rows show the planner's values);
+    `""` when no such capture is due. `corrected` counts rows whose measured value differed from the planned
+    one. Contract: docs/INTERFACES.md "v2.1z-cq"."""
+    state: str = "skipped"
+    why: str = ""
+    mode: str = ""               # layout.final_version_tidy
+    removed: list[TidiedVersion] = Field(default_factory=list)   # 결과에서 실제로 지운 것
+    kept: list[TidiedVersion] = Field(default_factory=list)      # 지우면 빌드가 깨져 되돌린 것
+    builds: int = 0
+    commit: str = ""
+    # 지운 행의 managed 값을 정리 뒤에 Maven에서 다시 읽었는지: measured, planned(읽지 못해 계획한 값), ""(해당 없음)
+    measured: str = ""
+    corrected: int = 0            # 다시 읽은 값이 계획한 값과 달라 고쳐 쓴 행의 수
+
+
 class RunReport(BaseModel):
     """실행 한 번의 최종 보고서(report.json, report.md의 원본)를 담는 데이터 클래스.
     오케스트레이터가 단계마다 채우고, 마무리 단계에서 인수인계, 운영자 확인, 오류 목록을 붙인다.
@@ -2202,6 +2247,7 @@ class RunReport(BaseModel):
     final_build: Optional[BuildResult] = None
     # 계획한 최종 빌드가 모두 실행되어 모두 통과했는지. 예전 보고서에는 없다(None)
     build_passed: Optional[bool] = None
+    version_tidy: Optional[VersionTidy] = None                          # 빌드 뒤 버전 정리
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량
     llm_cost: Optional[LLMCost] = None                                  # llm.pricing으로 계산한 비용

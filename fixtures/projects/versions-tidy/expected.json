@@ -1,0 +1,202 @@
+{
+  "case_type": "spring_boot",
+  "java_version": "11",
+  "spring_boot_version": "2.7.18",
+  "spring_version": null,
+  "packaging": "pom",
+  "is_multi_module": true,
+  "modules": [
+    "notes-core",
+    "notes-boot"
+  ],
+  "libraries": [
+    "tomcat-embed",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [
+    "com.example.notes.NotesApplication"
+  ],
+  "catalog": [
+    "version tidy"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 2,
+    "blocked": [],
+    "unresolved_max": 0,
+    "optional_bumped": [],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "rewrite-failed",
+      "restructure-failed"
+    ],
+    "phases": {
+      "restructure": "ok",
+      "verify": "ok"
+    },
+    "journal_events": [
+      {
+        "event": "restructure",
+        "mode": "boot_pom",
+        "ok": true
+      },
+      {
+        "event": "version_filled",
+        "case": "97fadc4b57",
+        "key": "org.springframework.boot:spring-boot-jdbc",
+        "source": "managed",
+        "removed": "4.1.0",
+        "pom": "notes-boot/pom.xml"
+      },
+      {
+        "event": "version_tidy_build",
+        "build": 1,
+        "step": "verify.build",
+        "ok": false
+      },
+      {
+        "event": "version_tidy_build",
+        "build": 2,
+        "step": "verify.build",
+        "ok": true
+      },
+      {
+        "event": "version_tidy",
+        "state": "partial",
+        "why": "build-failed",
+        "mode": "any",
+        "removed": 2,
+        "kept": 2,
+        "removed_by.same": 1,
+        "removed_by.older": 1,
+        "kept_by.newer": 2,
+        "builds": 2,
+        "commit": "regex:[0-9a-f]{40}"
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "version_tidy_build",
+        "build": 3
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "version_tidy_build",
+        "build": 1,
+        "ok": false
+      },
+      {
+        "event": "version_tidy_build",
+        "build": 2,
+        "ok": true
+      },
+      {
+        "event": "version_tidy",
+        "state": "partial"
+      }
+    ],
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "script_status": "none",
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "new": 1,
+        "augment": 0,
+        "reuse": 0
+      },
+      "cases": [
+        {
+          "case": "97fadc4b57",
+          "modes": [
+            "new"
+          ],
+          "outcomes": [
+            "build_ok"
+          ],
+          "versions": [
+            1
+          ],
+          "llm_calls": 1
+        }
+      ]
+    },
+    "kb": {
+      "dir": "out/e2e/kb-versions-tidy"
+    },
+    "post_checks": [
+      {
+        "pom_parent": {
+          "path": "pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "notes-core",
+            "notes-boot"
+          ]
+        }
+      },
+      {
+        "pom_dependency_unversioned": {
+          "path": "notes-boot/pom.xml",
+          "artifacts": [
+            "com.zaxxer:HikariCP",
+            "com.h2database:h2",
+            "org.springframework.boot:spring-boot-jdbc"
+          ]
+        }
+      },
+      {
+        "pom_dependency_versioned": {
+          "path": "notes-boot/pom.xml",
+          "artifacts": [
+            "commons-codec:commons-codec"
+          ],
+          "version": "1.23.0"
+        }
+      },
+      {
+        "pom_dependency_versioned": {
+          "path": "notes-core/pom.xml",
+          "artifacts": [
+            "commons-codec:commons-codec"
+          ],
+          "version": "1.23.0"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "notes-boot/src/main/java/com/example/notes/ReportDataSources.java",
+          "contains": "import org.springframework.boot.jdbc.DataSourceBuilder;"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "notes-boot/target/notes-boot-1.0.0-SNAPSHOT.jar",
+          "present": [
+            "BOOT-INF/lib/commons-codec-1\\.23\\.0\\.jar",
+            "BOOT-INF/lib/HikariCP-7\\.0\\.2\\.jar",
+            "BOOT-INF/lib/h2-2\\.4\\.240\\.jar",
+            "BOOT-INF/lib/spring-boot-jdbc-4\\.1\\.0\\.jar"
+          ],
+          "absent": [
+            "BOOT-INF/lib/commons-codec-1\\.21\\.0\\.jar",
+            "BOOT-INF/lib/HikariCP-7\\.1\\.0\\.jar",
+            "BOOT-INF/lib/h2-2\\.(3|5)\\..*\\.jar"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -98,6 +98,26 @@ as-is 담당팀의 몫이다 — sbmig 는 빌드와 패키징까지만 책임�
 실패해 아무것도 변환되지 않았습니다.**」로 알린다. 이어지는 취약점 조치는 `remediation.after_failed_build: framework`면 그래도 돌고, 빌드가 실패했을
 때만 `baseline_may_fail`이다. 플릿 요약(`sbmig/fleet/runner.py`)은 이 경우를 빌드 실패로 적는다(열린 과제, 10).
 
+**빌드 뒤 버전 정리.** 실행 방식 `full`, 범위 `full`(프레임워크 `upgrade`는 그 단계가 적용됐을 때, `convert`는 포함)에서 계획한 최종
+빌드가 모두 통과하면, 생성한 루트 pom을 지우기 전·마무리 전·취약점 조치 전에 부모 체인(사내 부모, Spring Boot BOM과 가져온 BOM, 프로젝트
+자신의 `<dependencyManagement>`)이 관리하는 버전 표기를 한 번 더 지운다(`Orchestrator`). 설정 `layout.final_version_tidy`: `any`(기본,
+관리되면 지운다) / `gte`(관리 버전이 같거나 더 새로울 때만) / `off`. 관리 버전은 최종 트리의 effective pom(Maven 1회)에서 읽고, 읽지 못하면
+추측하지 않고 건너뛴다. 손대지 않는 것은 재구성과 같다(사내 아티팩트와 부모, 리액터 모듈, `system` scope, classifier·jar가 아닌 type,
+플러그인, 풀 수 없는 `${…}`). 지울 표기마다 적힌 버전과 관리 버전의 관계 `relation`이 붙는다: `same`, `older`(지우면 올라간다),
+`newer`(지우면 내려간다), `unknown`(비교 불가, `newer`처럼 다룬다). 진행: 모두 지운 커밋 `tidy: versions the parent chain manages` → 검증
+단계와 같은 빌드 → 실패하면 `newer`·`unknown`을 되살려 빌드 2 → 실패하면 `older`도 되살려 빌드 3 → 실패하면 모두 되살리고 더 빌드하지
+않는다(추가 빌드 최대 3번, 되살릴 때마다 커밋). `older`는 대개 수정 루프가 빌드를 통과시키려고 일부러 적은 버전이라 따로 되살린다. 실패한
+정리 빌드에는 수정 루프를 돌리지 않으며, 실행의 판정(`success`, `build_passed`, 종료 코드)은 전달하는 트리를 확인한 마지막 빌드의 것이다.
+정리가 성공한 실행을 실패로 바꾸는 일은 없다. 중지 요청이나 시간 제한이 빌드 사이에 오면 통과한 빌드가 확인하지 않은 것은 모두 되살린다.
+기록은 report.json의 `version_tidy`(`state`, `why`, `mode`, `removed`, `kept`, `builds`, `commit`, 행마다 `pom`·`key`·`kind`·`version`·`managed`·`relation`)와
+저널 `version_tidy`(개수와 상태)다. `state` 읽는 법: `applied` = 모두 지웠고 빌드 통과, `partial` = `kept`를 되살리고 `removed`만 지운 채
+통과(`older`까지 되살렸으면 빌드 3번), `reverted` = 모두 되살림(`why`: `build-failed`, `time-budget`, `stopped`, `error`; 결과 pom은
+마지막으로 통과한 빌드의 것과 바이트까지 같다), `nothing` = 지울 것 없음, `skipped` = `why`가 `no-capture`, `time-budget`, `stopped`,
+`error`, `unconfirmed` = 실패한 정리 빌드 뒤 pom을 되돌리지 못함(플래그 `version-tidy-unconfirmed`, 실행은 성공이 아니다, 종료 코드 2, 후속 조치 한 줄이 마지막으로 통과한 빌드의 커밋을 가리킨다; 정리가 판정을 바꾸는 유일한 경우). `commit`은 정리가 남긴 마지막 커밋이다. `applied`·`partial`이면 확인 빌드 뒤 관리 버전을 Maven에서 다시 읽어 지운 행을 고쳐 쓴다(`measured`: `measured` / 읽지 못하면 `planned`, 보고서가 한 문장으로 알린다; `corrected` = 예상과 달라 고친 행 수). 설정이 `off`이거나 대상이 아닌 실행(축소 범위, 드라이런, 빌드 실패, 중단)에는 기록이 없다. 보고서: 한국어 안내서는 「전환 내용」에 지운
+개수와 짧은 표, 되살렸으면 「확인해 주세요」에 관리 버전보다 높은 버전 / 낮은 버전 항목을 따로 쓰고, 영어 보고서는 "Version tidy" 절에 상태,
+방식, 추가 빌드 수, 행마다 관계를 쓴다. 취약점 조치가 일부러 높여 적는 버전은 정리 뒤에 쓰므로 그대로 남는다(그 결과를 나중에 다시 이관하면
+그 실행의 정리가 지운다). 규약은 `docs/INTERFACES.md`의 빌드 뒤 버전 정리 절이다.
+
 단계마다 코드 위치와 입출력은 [02-flow-and-nodes.md](02-flow-and-nodes.md) 에 있다.
 
 ## 4. 불변조건 7개 (깨면 안 된다)

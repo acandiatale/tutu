@@ -71,6 +71,9 @@ from .markdown import (
     remediation_lines,
     result_label,
     review_summary,
+    tidy_why_code,
+    tidy_removed_keys,
+    tidied_change,
     WEB_CHECK,
     item_line,
     upgrade_groups,
@@ -1282,8 +1285,9 @@ def conversion_lines(r: RunReport) -> list[str]:
     """``## 전환 내용``을 만든다. Java, Spring Boot, 부모 pom 표와 의존성 버전 표, 추가 / 제거한 의존성을 담는다.
     인수인계 데이터가 없거나 바뀐 것이 없으면 빈 목록을 반환한다."""
     h = r.handover
+    tidy = version_tidy_ko(r)
     if h is None:
-        return []
+        return ["## 전환 내용", ""] + tidy if tidy else []
     tops = []
     for label, b, a, empty in (("Java", h.java_before, h.java_after, "없음"),
                                ("Spring Boot", h.spring_boot_before, h.spring_boot_after, "사용하지 않음"),
@@ -1295,10 +1299,12 @@ def conversion_lines(r: RunReport) -> list[str]:
         else:
             tops.append((label, _cell(b, 60) if b else empty, _cell(a, 60) if a else empty))
     changes = [c for c in h.changes if c.kind != "parent" and not _same_change(c)]
+    tidied = tidy_removed_keys(r)
+    tidy = version_tidy_ko(r, with_table=bool(changes))
     added = [x for x in (_dep_item(i) for i in h.added) if x]
     removed = [x for x in (_dep_item(i) for i in h.removed) if x]
     if not (tops or changes or added or removed):
-        return []
+        return ["## 전환 내용", ""] + tidy if tidy else []
     L = ["## 전환 내용", ""]
     if tops:
         # 전환한 실행의 변경 전 값은 생성한 프로젝트의 값이다
@@ -1310,7 +1316,8 @@ def conversion_lines(r: RunReport) -> list[str]:
         for c in changes:
             warn = "⚠ " if c.carried_over or c.boot_bom_pin else ""
             L.append(f"| {warn}{KIND_KO.get(c.kind, c.kind)} {_code(_cell(c.key, 120))} | {_cell(_before_cell(c), 120)} | "
-                     f"{_cell(_after_cell(c), 120)} | {_cell(_reason_ko(c.reason), 200)} |")
+                     f"{_cell(_after_cell(c), 120)} | "
+                     f"{TIDY_TITLE if tidied_change(c, tidied) else _cell(_reason_ko(c.reason), 200)} |")
         L.append("")
         cells = " ".join(_before_cell(c) + " " + _after_cell(c) for c in changes)
         if "부모 pom에서 지정" in cells:
@@ -1333,7 +1340,206 @@ def conversion_lines(r: RunReport) -> list[str]:
         L.append(f"- 제거한 의존성: {', '.join(removed)}")
     if added or removed:
         L.append("")
+    return L + tidy
+
+
+# ------------------------------------------------------------------------------------------- 빌드 뒤 버전 정리
+TIDY_TITLE = "빌드 뒤 버전 표기 정리"   # 전환 내용의 하위 절 제목이자 의존성 버전 표의 비고
+TIDY_LIST_MAX = 8                    # 지운 버전 표기 표의 최대 줄 수(나머지는 changes.patch)
+TIDY_ITEM_MAX = 10                   # 확인해 주세요 항목에 적는 의존성의 최대 개수
+# 읽는 사람이 알아야 하는 정리하지 않은 이유. 설정을 끈 경우, 중지 요청, 내부 오류는 쓰지 않는다
+TIDY_NOT_DONE_KO = {
+    "time-budget": "실행 시간이 다 되어, 부모 pom과 Spring Boot가 버전을 관리하는 의존성의 버전 표기는 정리하지 않았습니다.",
+    "no-capture": "부모 pom과 Spring Boot가 관리하는 버전 목록을 읽지 못해, pom에 적힌 버전 표기는 정리하지 않았습니다.",
+}
+TIDY_SAME_KO = "pom의 버전은 최종 빌드가 성공했을 때와 같습니다."
+
+
+def _tidy(r: RunReport) -> Any:
+    return getattr(r, "version_tidy", None)
+
+
+def _tidy_item(x: Any) -> str:
+    """버전 정리 행의 항목 칸을 만든다. 프로퍼티는 이름 앞에 프로퍼티라고 쓴다."""
+    key = _code(_cell(x.key, 160))
+    return f"프로퍼티 {key}" if x.kind == "property" else key
+
+
+def _tidy_place(x: Any) -> str:
+    """버전 정리 행이 pom의 어디에 있었는지 쓴다. pom을 여는 사람이 찾을 수 있게 절 이름을 붙인다."""
+    pom = _code(_cell(x.pom or "pom.xml", 200))
+    if x.kind == "management":
+        return f"{pom}의 `<dependencyManagement>`"
+    if x.kind == "property":
+        return f"{pom}의 `<properties>`"
+    return pom
+
+
+def _tidy_now(x: Any) -> str:
+    """버전 표기를 지운 뒤 쓰는 버전을 쓴다. 관리 버전을 모르면 부모 pom이 정한다고 쓴다."""
+    if x.kind == "property" and x.managed:
+        return f"{_cell(x.managed, 60)} (부모 pom의 값, 이 프로퍼티를 쓰는 의존성 모두)"
+    if x.managed:
+        return _cell(x.managed, 60)
+    return "지움" if x.kind == "property" else "부모 pom에서 지정"
+
+
+def _tidy_above(x: Any) -> bool:
+    """적혀 있던 버전이 관리 버전보다 높거나 비교할 수 없는 행이면 True를 반환한다. 지우면 버전이 낮아질 수 있다."""
+    return x.relation not in ("same", "older")
+
+
+def _tidy_lowered(x: Any) -> bool:
+    """지워서 라이브러리 버전이 낮아졌을 수 있는 행이면 True를 반환한다.
+    쓰는 곳이 없어 지운 프로퍼티는 관리 값이 없으므로 표시하지 않는다."""
+    if x.kind == "property" and not x.managed:
+        return False
+    return _tidy_above(x)
+
+
+def _tidy_sub(x: Any) -> str:
+    """확인해 주세요 항목의 하위 줄 하나를 만든다. 적힌 버전, 관리 버전, 위치 순이다."""
+    managed = f", 관리 버전 {_cell(x.managed, 60)}" if x.managed else ""
+    return f"{_tidy_item(x)}: pom에 적힌 버전 {_cell(x.version or '-', 60)}{managed} ({_tidy_place(x)})"
+
+
+def _tidy_subs(rows: list[Any]) -> str:
+    parts = [_tidy_sub(x) for x in rows[:TIDY_ITEM_MAX]]
+    if len(rows) > TIDY_ITEM_MAX:
+        parts.append(f"외 {len(rows) - TIDY_ITEM_MAX}개")
+    return _subs(parts)
+
+
+def version_tidy_ko(r: RunReport, with_table: bool = False) -> list[str]:
+    """``## 전환 내용`` 끝에 붙일 버전 정리 줄을 만든다. 지운 버전 표기의 개수와 짧은 표다.
+    정리하지 않았으면 읽는 사람에게 필요한 경우에만 한 문장을 쓴다. 쓸 것이 없으면 빈 목록을 반환한다."""
+    t = _tidy(r)
+    if t is None:
+        return []
+    why = tidy_why_code(t.why)
+    if t.state in ("skipped", "reverted") and why in TIDY_NOT_DONE_KO:
+        return [f"{TIDY_NOT_DONE_KO[why]} {TIDY_SAME_KO}", ""]
+    rows = list(t.removed or []) if t.state in ("applied", "partial") else []
+    if not rows:
+        return []
+    deps = list(dict.fromkeys(x.key for x in rows if x.kind != "property"))
+    props = list(dict.fromkeys(x.key for x in rows if x.kind == "property"))
+    if deps:
+        lead = (f"최종 빌드가 성공한 뒤, 부모 pom과 Spring Boot가 버전을 관리하는 의존성 {len(deps)}개에서 pom의 버전 "
+                "표기를 지웠습니다.")
+        if props:
+            lead += f" 부모 pom의 값과 겹치거나 쓰는 곳이 없는 버전 프로퍼티 {len(props)}개도 지웠습니다."
+    else:
+        lead = (f"최종 빌드가 성공한 뒤, 부모 pom의 값과 겹치거나 쓰는 곳이 없는 버전 프로퍼티 {len(props)}개를 "
+                "pom에서 지웠습니다.")
+    lead += " 지운 뒤 다시 빌드해 성공을 확인했습니다. 이제 부모 pom이나 BOM이 정한 버전을 씁니다."
+    L = [f"### {TIDY_TITLE}", "", lead, ""]
+    if with_table:
+        # 위 표는 원래 프로젝트와 결과를, 이 표는 최종 빌드 때와 결과를 비교한다
+        L += ["아래 표의 적혀 있던 버전은 최종 빌드가 성공했을 때 pom에 적혀 있던 버전입니다. 위 \"의존성 버전\" 표의 "
+              "변경 전 값은 원래 프로젝트의 버전이라 서로 다를 수 있습니다.", ""]
+    L += ["| 항목 | pom에 적혀 있던 버전 | 이제 쓰는 버전 | 위치 |", "|---|---|---|---|"]
+    for x in rows[:TIDY_LIST_MAX]:
+        warn = "⚠ " if _tidy_lowered(x) else ""
+        L.append(f"| {warn}{_tidy_item(x)} | {_cell(x.version or '-', 60)} | {_tidy_now(x)} | {_tidy_place(x)} |")
+    L.append("")
+    if len(rows) > TIDY_LIST_MAX:
+        L += [f"나머지 {len(rows) - TIDY_LIST_MAX}개는 `changes.patch`에서 볼 수 있습니다.", ""]
+    if getattr(t, "measured", "") == "planned":
+        # 정리 뒤 Maven에서 다시 읽지 못했다. 표의 이제 쓰는 버전은 예상한 값이다
+        L += ["표의 이제 쓰는 버전은 정리할 때 예상한 버전입니다. 정리한 뒤 Maven에서 다시 읽어 확인하지는 못했습니다.", ""]
+    above = [x for x in rows if _tidy_lowered(x)]
+    if above:
+        how = ("관리 버전보다 높았습니다. 버전이 낮아졌지만" if all(x.relation == "newer" for x in above)
+               else "관리 버전보다 높거나 서로 비교할 수 없는 버전이었습니다. 관리 버전으로 바뀌었지만")
+        props = ("표시한 프로퍼티는 그 프로퍼티를 쓰는 의존성 모두의 버전을 바꿉니다. "
+                 if any(x.kind == "property" for x in above) else "")
+        L += [f"⚠ 표시한 {len(above)}개는 pom에 적혀 있던 버전이 {how} 빌드는 성공했습니다. {props}동작이 바뀌지 "
+              "않는지 확인해 주세요.", ""]
     return L
+
+
+TIDY_DIFF_NOTE = "최종 빌드가 성공한 뒤 버전 표기를 정리하면서 지운 줄도 이 diff에 있습니다(위 「전환 내용」)."
+
+
+def tidied_poms(r: RunReport) -> set[str]:
+    """버전 정리로 실제로 줄이 지워진 pom 경로를 반환한다. 코드 수정 내역의 diff에 그 사실을 적는 데 쓴다."""
+    t = _tidy(r)
+    if t is None or t.state not in ("applied", "partial"):
+        return set()
+    return {x.pom for x in t.removed or [] if x.pom}
+
+
+def tidy_one_by_one_ko(which: str) -> str:
+    """되살린 버전 표기를 하나씩 지워 볼 때의 안내를 만든다. ``which``는 다른 모듈이 필요로 할 수 있는 버전이다."""
+    return ("목록의 버전 표기는 한꺼번에 되살렸습니다. 그래서 일부는 하나씩 지워도 빌드가 성공할 수 있습니다. 다만 하나를 "
+            "지운 뒤에는 그 라이브러리를 쓰는 기능을 실행해서도 확인해 주세요. 프로젝트의 다른 모듈이 " + which +
+            " 버전을 필요로 할 수 있고, 그런 차이는 빌드가 성공해도 실행할 때에야 드러날 수 있습니다.")
+
+
+def _tidy_check(head: str, text: str, rows: list[Any], which: str) -> str:
+    """버전 정리의 확인 항목 하나를 만든다. 둘 이상이면 하나씩 지울 때의 안내를 덧붙인다."""
+    tail = f" {tidy_one_by_one_ko(which)}" if len(rows) > 1 else ""
+    return f"**{head}** — {text}{tail}" + _tidy_subs(rows)
+
+
+# 오케스트레이터가 pom을 되돌리지 못했을 때 남기는 후속 조치 줄. 안내서는 이 줄 대신 아래 항목을 쓴다
+_TIDY_UNCONFIRMED_LINE = re.compile(r"^version tidy: .+ could not be put back after a failed rebuild, .*"
+                                    r"take (?:it|them) from commit (?P<sha>[0-9a-f]+) ")
+
+
+def version_tidy_unconfirmed_item(r: RunReport) -> Optional[str]:
+    """정리한 뒤의 빌드가 실패했는데 pom을 되돌리지 못한 실행의 확인 항목을 만든다. 그런 실행이 아니면 None을 반환한다.
+    결과가 어느 빌드로도 확인되지 않았다는 것과 되돌리지 못한 pom을 적는다."""
+    t = _tidy(r)
+    if t is None or t.state != "unconfirmed":
+        return None
+    by_pom: dict[str, list[str]] = {}
+    for x in t.removed or []:
+        by_pom.setdefault(x.pom or "pom.xml", []).append(_tidy_item(x))
+    sha = next((m.group("sha") for m in (_TIDY_UNCONFIRMED_LINE.match(str(ln)) for ln in r.manual_followups or [])
+                if m), "")
+    where = (f" 마지막으로 성공한 빌드의 pom은 커밋 {_code(sha)}에 있습니다. 결과를 쓰기 전에 이 pom을 그 커밋에서 "
+             "가져오거나, 결과를 빌드해 확인해 주세요." if sha else " 결과를 쓰기 전에 빌드해 확인해 주세요.")
+    subs = [f"{_code(_cell(pom, 200))}: " + ", ".join(keys[:TIDY_ITEM_MAX])
+            + (f" 외 {len(keys) - TIDY_ITEM_MAX}개" if len(keys) > TIDY_ITEM_MAX else "")
+            for pom, keys in by_pom.items()]
+    return ("**빌드로 확인되지 않은 결과** — 최종 빌드가 성공한 뒤 버전 표기를 정리하고 다시 빌드했는데 실패했습니다. "
+            "그런데 아래 pom은 버전 표기를 원래대로 되돌리지 못했습니다. 그래서 결과는 어느 빌드로도 확인되지 "
+            "않았습니다." + where + _subs(subs))
+
+
+def version_tidy_check_items(r: RunReport) -> list[str]:
+    """버전 표기를 되살렸을 때 ``## 확인해 주세요``에 넣을 항목을 만든다. 되살린 것이 없으면 빈 목록을 반환한다.
+    관리 버전보다 높은 버전과 낮은 버전은 할 일이 달라서 항목을 나눈다."""
+    t = _tidy(r)
+    if t is None or not t.kept:
+        return []
+    kept = list(t.kept)
+    if t.state == "partial":
+        out = []
+        above = [x for x in kept if _tidy_above(x)]
+        below = [x for x in kept if not _tidy_above(x)]
+        if above:
+            out.append(_tidy_check(
+                "관리 버전보다 높은 버전을 유지한 의존성",
+                "부모 pom이나 Spring Boot가 정한 버전으로는 빌드가 성공하지 않아, 아래 의존성은 pom에 적힌 버전을 그대로 "
+                "두었습니다. 코드가 관리 버전으로도 동작할 수 있는지 확인하고, 관리 버전으로 옮길지는 담당 팀에서 판단해 "
+                "주세요.", above, "더 높은"))
+        if below:
+            out.append(_tidy_check(
+                "관리 버전보다 낮은 버전을 유지한 의존성",
+                "부모 pom이나 Spring Boot가 정한 버전으로 올리면 빌드가 성공하지 않아, 아래 의존성은 pom에 적힌 낮은 "
+                "버전을 그대로 두었습니다. 대부분 빌드 오류를 고치면서 일부러 적은 버전이고, 코드가 아직 예전 API를 "
+                "쓴다는 뜻입니다. 코드를 새 API로 옮긴 뒤에 이 버전 표기를 지울 수 있습니다.", below, "더 낮은"))
+        return out
+    if t.state == "reverted" and tidy_why_code(t.why) == "build-failed":
+        return [_tidy_check(
+            "pom에 적힌 버전을 그대로 둔 의존성",
+            "최종 빌드가 성공한 뒤 부모 pom과 Spring Boot가 관리하는 버전 표기를 pom에서 지워 보았지만, 지운 상태로는 "
+            "빌드가 성공하지 않았습니다. 그래서 아래 버전 표기를 모두 원래대로 두었습니다. 관리 버전으로 옮길지는 담당 "
+            "팀에서 판단해 주세요.", kept, "pom에 적힌")]
+    return []
 
 
 # ---------------------------------------------------------------------------------------------------- 확인해 주세요
@@ -1608,6 +1814,8 @@ def check_items(r: RunReport) -> list[str]:
             continue
         if _CARRIED_SUMMARY.match(line):
             continue
+        if _TIDY_UNCONFIRMED_LINE.match(line) and version_tidy_unconfirmed_item(r):
+            continue                              # 맨 앞의 버전 정리 항목이 같은 내용을 말한다
         if _pointer(line, r) is not None:
             add_pointer(line)
             continue
@@ -1621,6 +1829,7 @@ def check_items(r: RunReport) -> list[str]:
         items.append(_lead_line(line, 2000 if line.startswith(HTTP_BLOCKED_PREFIX) else 800))
     if carried:
         items.append(_carried_item(carried))
+    items += version_tidy_check_items(r)
     if h is not None and h.merge_conflicts:
         items.append(_merge_item(list(h.merge_conflicts)))
     top: list[str] = []
@@ -1643,6 +1852,10 @@ def check_items(r: RunReport) -> list[str]:
     if conv or dups:
         rest = [x for x in items[len(failed):] if x not in dups]
         items = failed + ([conv] if conv else []) + dups + rest
+    # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
+    unconfirmed = version_tidy_unconfirmed_item(r)
+    if unconfirmed:
+        items = [unconfirmed] + items
     return [x for x in dict.fromkeys(items) if x]
 
 
@@ -1762,14 +1975,20 @@ def code_change_lines(r: RunReport) -> list[str]:
         L += ["자동 변환으로 바뀐 내용은 양이 많아 여기에 싣지 않았습니다. 전체 변경은 `changes.patch`에서 볼 수 있습니다.", ""]
     if not total:
         return L
+    tidied = tidied_poms(r)
+    lead = "자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일입니다."
+    if tidied & {c.path for c in changes}:
+        lead = ("자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일과, 최종 빌드가 성공한 뒤 버전 "
+                "표기를 정리한 pom입니다.")
     L += [f"### 직접 수정한 파일 — {total}개", "",
-          "자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일입니다. 아래 diff는 자동 변환 직후와 "
-          "최종 결과를 비교한 것입니다.", ""]
+          f"{lead} 아래 diff는 자동 변환 직후와 최종 결과를 비교한 것입니다.", ""]
     with_diff = [c for c in changes if (c.diff or "").strip()]
     without = [c for c in changes if not (c.diff or "").strip()]
     for c in with_diff:
         L += [f"#### {_change_head(c)}", ""]
         notes = [" ".join(n.split()) for n in c.notes if str(n).strip()]
+        if c.path in tidied:
+            notes.append(TIDY_DIFF_NOTE)
         if notes:
             L += [f"- {n}" for n in notes] + [""]
         reasons = [" ".join(x.split()) for x in c.reasons if str(x).strip()]

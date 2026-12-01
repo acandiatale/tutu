@@ -1,0 +1,5 @@
+{
+  "note": "structure review of versions-tidy (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Spring Boot as-is project kept in place: the root inherits the configured parent and aggregates notes-core and notes-boot; notes-boot (the Boot app) inherits the boot parent, notes-core the comp parent, both with <relativePath/>; the mandatory starters are in the root only. commons-codec 1.23.0 in notes-core is newer than the managed line; nothing to fix before the build.\"\n}\n</review>\n"
+}

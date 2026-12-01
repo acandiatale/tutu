@@ -302,6 +302,14 @@ layout:
   #   any: 항상 지운다.   off: 지우지 않는다.
   # 사내 부모, 필수 / 선택 아티팩트, system scope 의존성은 어느 경우에도 건드리지 않는다.
   drop_managed_versions: gte
+  # 빌드가 성공한 뒤에 같은 정리를 한 번 더 할지 여부. 수정 단계에서 다시 붙은 버전까지 지운다.
+  #   any: 사내 부모, Spring Boot BOM, 프로젝트의 dependencyManagement가 관리하는 의존성은
+  #        적힌 버전이 더 높아도 <version>을 지운다. 지운 뒤 다시 빌드해서 통과하면 확정한다.
+  #        빌드가 깨지면 더 높게 적혀 있던 버전을 먼저 되돌리고 다시 빌드한다. 그래도 깨지면
+  #        더 낮게 적혀 있던 버전도 되돌리고 다시 빌드한다. 그래도 깨지면 전부 되돌린다.
+  #   gte: 관리하는 버전이 같거나 더 새로울 때만 지운다.   off: 하지 않는다.
+  # 취약점 조치가 일부러 높여 적는 버전은 이 정리 뒤에 붙으므로 그대로 남는다.
+  final_version_tidy: any
   # 프로젝트 <properties> 중 사내 부모 체인(그 pom들과 Boot BOM)이 정의한 버전 속성과 이름이 같은 것
   # (spring-boot.version, spring-security.version, hibernate.version 등)을 지울지 여부.
   # Maven에서는 자식의 속성이 부모의 속성보다 우선하므로, as-is 값(2.5.15 등)이 남으면 부모의 새 버전을 덮어쓴다.

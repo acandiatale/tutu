@@ -1,0 +1,19 @@
+# Per-fixture config override (versions-tidy), appended by scripts/e2e.py after config/artifacts.local-e2e.yml.
+# Company layout keys back (a Spring Boot as-is project keeps its directories, poms only), role parents =
+# the Boot starter parent 4.1.0 stand-in, as in legacy-role-parents.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# v2 replayed LLM: llm-001 answers the structure review, llm-002 the JAXB case (adds the API and the runtime
+# WITH versions: the API at the Boot BOM's own version, the runtime below it).
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/versions-tidy/replay"
+kb:
+  dir: out/e2e/kb-versions-tidy

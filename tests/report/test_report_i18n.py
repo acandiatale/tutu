@@ -316,6 +316,13 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines.append(f"{JAKARTA_SEARCH_PREFIX} {jd.key}: no repository lookup (libraries.lookup off or unreachable)")
     lines.append(f"{UNMAPPED_PREFIX} com.vendor.grid.GridExporter could not be matched to a dependency (classpath, package "
                  f"tokens, local jars) — run mvn dependency:tree in the module and look the library's jakarta build up in Nexus")
+    # v2.1z-cq: the version tidy could not put poms back (the orchestrator's UNCONFIRMED_LINE, both forms)
+    lines.append("version tidy: pom.xml could not be put back after a failed rebuild, so no build confirmed the "
+                 "delivered tree; take it from commit 3f2a9c1b7d40 (the tree of the last passed build) before using "
+                 "the result")
+    lines.append("version tidy: svc-a/pom.xml, svc-b/pom.xml could not be put back after a failed rebuild, so no "
+                 "build confirmed the delivered tree; take them from commit 3f2a9c1b7d40 (the tree of the last passed "
+                 "build) before using the result")
     # v2.1z-c: the hollow-reactor first line (with / without unresolved ${…} directories) and the soft line
     from sbmig.analyze.hollow import HollowResult, hollow_followup, outside_followup
     hr = HollowResult(outside={"java": 120, "jsp": 35, "web": 25},
