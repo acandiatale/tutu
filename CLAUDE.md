@@ -974,6 +974,32 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   판단말고 LLM에서도 변환을 시도해야"). A measurement that cost time: OpenRewrite skips files an enclosing git
   repository ignores, so a copy of a project under `out/` without its own `.git` shows a recipe that "passes and
   changes nothing".
+- **The recipe run survives a project that does not build on JDK 21 as uploaded (2026-12-01, v2.1z-cr).** A company
+  multi-module Boot project kept Springfox, Hystrix and half of Jackson because the whole OpenRewrite run had
+  failed twice ("RunNoFork까지 실패했어"): `rewrite:run` forks the lifecycle and fails in compile, and
+  `runNoFork` cannot resolve a SIBLING MODULE that was never built. That hit every multi-module project that
+  does not compile on JDK 21 as uploaded (a removed JDK API, old Lombok, `<source>1.5</source>`), silently
+  turning the migration into fix-loop handwork. Now a ladder (`sbmig/rewrite/runner.py`, `ladder.py`,
+  `openrewrite.ladder`): `forked` → `tolerant` (`-Dmaven.compiler.failOnError=false`) → `skipped` (the failing
+  plugin's skip property, table `knowledge/rewrite/skip_properties.yml`, 15 plugins each verified by a run) →
+  `nofork` (plain, as before) → `nofork-stubs` (reactor modules the local repository lacks, staged in
+  `<run dir>/rewrite-repo` with `-Dmaven.repo.local.tail`, Maven 3.9+). Rules that are easy to break: (1) the
+  properties belong to the RECIPE run only: never to a build, the fix loop, the tidy or the remediation; (2) the
+  shared local repository is never written; (3) the last rung never does worse than the old code: the plain
+  `runNoFork` runs first and a module the repository holds is never staged (the review found an empty stub hiding
+  a sibling's real jar); (4) the failing plugin is read from Maven's `Failed to execute goal` line, never from a
+  word in an error text. `RewriteResult.rung / tolerated / tried`; operators: `agent-doc/17-recipe-run-ladder.md`.
+  Fixtures `boot2-multi-nocompile` (new), `msa-shared-lib` and `enforcer-java8-werror` (converted now). Beside
+  it: `mvn.local_repo_path` had read the commented example path out of Maven's stock settings. **Measured facts
+  worth keeping:** `failOnError=false` also gets past `Source option 5 is no longer supported` but not past a
+  javac crash (old Lombok) or `release 5`; `maven.antrun.skip` works on antrun 1.7, 1.8 and 3.1; Maven 3.8
+  ignores the tail property and downloads everything into the private folder; OpenRewrite changes NOTHING in a
+  project that an enclosing git repository ignores (a scratch copy under `out/` needs its own `git init`).
+  **Next, with its input known from the new fixture:** after a full recipe run Hystrix is `@CircuitBreaker`
+  without the AOP starter and without a `Throwable` in the fallback, `spring-cloud-sleuth-zipkin` stays as a
+  management entry with no tracing bridge (target `spring-boot-starter-zipkin`), and a reactor gets no springdoc
+  dependency: the user wants these finished by the fix loop too ("레시피로만 판단말고 LLM에서도 변환을 시도해야"),
+  and two advisory sentences are false for such a run.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

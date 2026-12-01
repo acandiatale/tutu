@@ -791,6 +791,13 @@ class RewriteResult(BaseModel):
     # rewrite 플러그인이 파싱하지 못한 파일(`There were problems parsing …` 줄).
     # 타입이 필요한 레시피는 이 파일을 말없이 건너뛴다
     parse_problems: list[str] = Field(default_factory=list)
+    # 이 결과를 낸 실행 방식: forked, tolerant(컴파일 오류를 넘김), skipped(플러그인을 건너뜀), nofork, nofork-stubs
+    # 예전 기록에는 없다("")
+    rung: str = ""
+    # 이 실행에 붙인 Maven 속성(예: maven.compiler.failOnError=false, maven.antrun.skip=true)
+    tolerated: list[str] = Field(default_factory=list)
+    # 앞선 실행들이 실패한 이유를 순서대로 담는다. 방식 이름과 짧은 이유다
+    tried: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

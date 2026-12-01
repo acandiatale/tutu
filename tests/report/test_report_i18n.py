@@ -575,6 +575,7 @@ def _loop_followup_lines() -> list[str]:
         # v2.1z-ay: poms whose bytes did not match their declaration (sbmig.restructure.pom_charset), the error-list
         # entry of each, and a failed conversion (sbmig.rewrite.failure)
         *_pom_charset_lines(),
+        *_rewrite_tried_lines(),
     ]
 
 
@@ -645,6 +646,45 @@ def test_pom_charset_and_rewrite_failed_lines_in_korean():
                       "빌드는 변환하지 않은 상태로 실행했습니다. 원인을 해결한 뒤 마이그레이션을 다시 실행해 주세요.")
 
 
+REWRITE_TRIED_REASON = "dependency_resolution: Could not transfer artifact com.example:domain:jar:1.0-SNAPSHOT"
+
+
+def _rewrite_tried_lines() -> list[str]:
+    """The failed-conversion line with the clause of the ways tried (every rung word once) and with two of them."""
+    from sbmig.loop.orchestrator import REWRITE_RUNG_WORDS
+    from sbmig.rewrite.failure import rewrite_failed_followup
+    every = "; tried: " + ", ".join(REWRITE_RUNG_WORDS.values())
+    two = "; tried: " + ", ".join([REWRITE_RUNG_WORDS["forked"], REWRITE_RUNG_WORDS["nofork"]])
+    return [rewrite_failed_followup(["jdk21", "jakarta"], REWRITE_TRIED_REASON + every),
+            rewrite_failed_followup(["jdk21"], REWRITE_TRIED_REASON + two)]
+
+
+def test_rewrite_failed_line_names_the_ways_tried_in_korean():
+    every, two = (tr_line("ko", x) for x in _rewrite_tried_lines())
+    tail = ("파일은 변환되지 않았고, 빌드는 변환하지 않은 상태로 실행했습니다. 원인을 해결한 뒤 마이그레이션을 다시 "
+            "실행해 주세요.")
+    assert every == ("자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: jdk21, jakarta. 원인: "
+                     + REWRITE_TRIED_REASON + ". 다음 방법으로 실행해 보았습니다: 일반 실행, 컴파일 오류를 넘기고 실행, "
+                     "실패한 플러그인을 건너뛰고 실행, 컴파일 없이 실행, 프로젝트의 모듈을 임시 저장소에 넣고 컴파일 없이 "
+                     "실행. " + tail)
+    assert two == ("자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: jdk21. 원인: " + REWRITE_TRIED_REASON
+                   + ". 다음 방법으로 실행해 보았습니다: 일반 실행, 컴파일 없이 실행. " + tail)
+    assert "tried" not in every and "runNoFork" not in every
+
+
+def test_every_rung_word_has_its_korean_name():
+    from sbmig.loop.orchestrator import REWRITE_RUNG_WORDS
+    from sbmig.report.i18n import REWRITE_RUNG_KO
+    assert set(REWRITE_RUNG_WORDS.values()) == set(REWRITE_RUNG_KO)
+
+
+def test_rewrite_failed_line_without_the_clause_is_unchanged():
+    from sbmig.rewrite.failure import rewrite_failed_followup
+    assert tr_line("ko", rewrite_failed_followup(["jdk21"], "Failed to parse pom: x")) == (
+        "자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: jdk21. 원인: Failed to parse pom: x. 파일은 "
+        "변환되지 않았고, 빌드는 변환하지 않은 상태로 실행했습니다. 원인을 해결한 뒤 마이그레이션을 다시 실행해 주세요.")
+
+
 def test_every_handover_pattern_matches_a_real_handover_line(tmp_path, cfg):
     """Lines produced by handover.py → each `PATTERNS` entry is exercised and every templated line is translated."""
     lines = handover_lines(tmp_path, cfg)
@@ -673,7 +713,7 @@ GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역"
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
-REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods"}
+REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p")}
 

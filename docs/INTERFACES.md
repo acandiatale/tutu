@@ -9253,3 +9253,63 @@ fake builds for every state and for stops, the time budget and failures of putti
 **Not verified.** A real project ending `reverted` or `unconfirmed`; `gte` with real Maven; `${revision}`
 versions; the company cluster. **Limits.** The classes are put back whole (one needed pin keeps its class);
 versions inside profiles and plugin versions are not tidied; a property row keeps the planner's value.
+
+## v2.1z-cr — the recipe run survives a project that does not build on JDK 21 as uploaded
+
+A multi-module Spring Boot project at the company kept Springfox, Hystrix and half of Jackson: both tries of
+the recipe run had failed (`the automatic conversion failed: dependency_resolution: Could not transfer artifact
+<a sibling module>:jar:1.0-SNAPSHOT`), so nothing was converted and the fix loop did some of it by hand.
+`rewrite-maven-plugin:run` forks the build lifecycle before the recipes; a project that does not compile on
+JDK 21 fails there, and the old retry `runNoFork` needs every dependency resolved, which a sibling module that
+was never built is not. `runNoFork` therefore only helped single-module projects.
+
+**The ladder** (`sbmig/rewrite/runner.py`, `sbmig/rewrite/ladder.py`; `openrewrite.ladder: true`; each rung only
+when the one before failed for its reason, which is read from Maven's `Failed to execute goal <g>:<a>:<v>:<goal>
+(<id>) on project <p>` line, not from the word "compile" in an error text):
+
+| Rung | When | What |
+|---|---|---|
+| `forked` | always first | `run`, with the earlier retries (heap, transfer failure, `-U`) |
+| `tolerant` | the compiler failed (compile, test-compile, an unsupported source / target level) | `run` + `-Dmaven.compiler.failOnError=false` |
+| `skipped` | another plugin's execution failed and the table knows its skip property | `run` + that property (the earlier ones kept); one plugin per retry, at most `openrewrite.skip_retries` (3); a plugin that fails again with its property is not skipped further |
+| `nofork` | the rungs above did not help | plain `runNoFork`, exactly as before the ladder |
+| `nofork-stubs` | `nofork` failed resolving artifacts that are modules of the reactor; Maven 3.9+ | `runNoFork` with those modules placed in a run-private local repository `<run dir>/rewrite-repo` (`-Dmaven.repo.local=<it>`, `-Dmaven.repo.local.tail=<the run's local repository>`): a jar from the module's `target/classes` when an earlier rung compiled something, else an empty jar, plus the module's pom when it is readable as written with its reactor parents. Only modules the run's local repository does not hold are staged: a real jar is never hidden by a stub |
+
+The skip table is `knowledge/rewrite/skip_properties.yml` (15 plugins, each verified as "fails without, passes
+with" on the versions listed there: antrun, enforcer, checkstyle, pmd, spotbugs, findbugs, jacoco, both
+git-commit-id plugins, exec, frontend, two license plugins, animal-sniffer); `openrewrite.skip_properties` adds
+or replaces rows (`{plugin, property}`). **These properties are given to the recipe run only**: no later Maven
+call of the run (builds, the fix loop, the tidy, `dependency:tree`, the remediation) carries them, and the
+shared local repository is never written by the ladder. `openrewrite.ladder: false` = `forked`, then `nofork`.
+
+**The record.** `RewriteResult.rung`, `tolerated` (the properties of that run; paths are written as
+`<run>/rewrite-repo` and `<local repository>`), `tried` (the earlier rungs with a short reason); the journal's
+`rewrite` event carries them (plus `private_repo`, `tail`, `stubs` for `nofork-stubs`). A conversion that
+succeeded on a later rung is a full conversion: no flag, no hand-over line, one INFO line
+(`transform.rewrite: the automatic conversion ran with compile errors tolerated (…)`) and one line per retry
+(`rewrite: forked run failed in compile → retrying with compile errors tolerated`). A conversion that failed on
+every rung is `rewrite-failed` as before; its hand-over line names the last reason and adds `; tried: the
+forked run, compile errors tolerated, a failing plugin skipped, runNoFork, runNoFork with the project's own
+modules staged` (the words of `orchestrator.REWRITE_RUNG_WORDS`; Korean pattern in `sbmig/report/i18n.py`);
+`rewrite_failed` in the journal has `rungs`.
+
+**What is weaker.** A module whose classes are missing (a compile failure of that module under `tolerant`, an
+empty stub under `nofork-stubs`) gives the recipes no types for the project's OWN classes there: a recipe that
+needs them skips those places (measured: `list.get(0)` → `getFirst()` on a sibling's type). Library types are
+unaffected. The log line of a `nofork-stubs` run says how many modules were staged and how many are empty.
+
+**Also fixed.** `sbmig/build/mvn.py::settings_local_repository` reads a settings file's `<localRepository>`
+only from a real root child element; `local_repo_path` and `pomless._settings_local_repo` had read
+`/path/to/local/repo` out of the comment in Maven's stock settings when the user settings named none.
+
+**Verified.** Real Maven 3.9.10 and the real plugin for every rung (integration tests assert on the files the
+recipes changed); the whole e2e: 53 fixtures unchanged, `msa-shared-lib` and `enforcer-java8-werror` went from
+`rewrite-failed` to converted (the first with 1 LLM call where it had needed 4); the new fixture
+`boot2-multi-nocompile` (three modules, builds on JDK 8 only): `tolerant`, 8 files, a recipe patch byte-identical
+to the forked run on the same tree with its one line fixed. An independent review found that a stub could hide
+a sibling's real jar; that is why `nofork` runs before `nofork-stubs` and only missing modules are staged.
+**Not verified.** Maven older than 3.9 with real Maven (unit tests only); a code generator whose output is
+missing under tolerated errors; the company cluster. **Left for the next increment** (the fixture shows it):
+after a full recipe run Hystrix is `@CircuitBreaker` without the AOP starter and without a `Throwable` in the
+fallback, `spring-cloud-sleuth-zipkin` stays as a management entry with no tracing bridge, and a reactor gets
+no springdoc dependency from the Springfox recipe.

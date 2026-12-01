@@ -649,20 +649,66 @@ def repository_notes(poms: Iterable[Any], cfg: Config) -> list[str]:
              "group URL and point build.settings_file at it")]
 
 
+_SETTINGS_MAX_BYTES = 4 * 1024 * 1024
+_XML_DECL_RE = re.compile(r"^\s*<\?xml[^>]*\?>")
+_XML_ENCODING_RE = re.compile(rb"^\s*<\?xml[^>]*?encoding\s*=\s*[\"']([A-Za-z0-9._-]+)[\"']")
+
+
+def _decode_settings(data: bytes) -> str:
+    # 선언한 인코딩, UTF-8, MS949 순서로 풀어 본다. 마지막은 깨진 글자를 바꿔 넣는다
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace")
+    m = _XML_ENCODING_RE.match(data[:256])
+    for enc in ([m.group(1).decode("ascii")] if m else []) + ["utf-8"]:
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("cp949", errors="replace")
+
+
+def settings_local_repository(path: Optional[Path | str]) -> Optional[str]:
+    """settings 파일 최상위의 ``<localRepository>`` 값을 공백을 떼고 반환한다. 값이 없으면 None을 반환한다.
+    주석 안의 예시는 세지 않는다. 비었거나 공백뿐인 값도 값이 없는 것으로 본다. 읽지 못한 파일도 None이고 예외는 던지지 않는다.
+
+    Only a direct child of the root element counts (any namespace), as Maven reads it. A settings file is untrusted
+    input: a file with a DOCTYPE (where entities live) gives no value, nothing is resolved, at most 4 MiB is read.
+    Bytes decode by the declared encoding, else UTF-8, else MS949. `${…}` stays in the value: the caller decides."""
+    try:
+        if path is None:
+            return None
+        p = Path(str(path)).expanduser()
+        if not p.is_file():
+            return None
+        with p.open("rb") as fh:
+            data = fh.read(_SETTINGS_MAX_BYTES + 1)
+        if len(data) > _SETTINGS_MAX_BYTES:
+            return None
+        text = _XML_DECL_RE.sub("", _decode_settings(data), count=1)
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
+            return None
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(text)
+        for child in root:
+            if isinstance(child.tag, str) and child.tag.rsplit("}", 1)[-1] == "localRepository":
+                value = (child.text or "").strip()
+                return value or None
+        return None
+    except Exception:  # noqa: BLE001 - 읽지 못한 settings는 값이 없는 것으로 본다
+        return None
+
+
 def local_repo_path(cfg: Config) -> Path:
     """로컬 Maven 저장소 경로를 반환한다.
     ``build.local_repo`` -> settings.xml의 ``<localRepository>`` -> ``~/.m2/repository`` 순서로 찾는다.
-    settings.xml은 설정한 파일을 먼저 보고, 다음에 사용자 settings를 본다."""
+    settings.xml은 설정한 파일을 먼저 보고, 다음에 사용자 settings를 본다. 주석 안의 예시는 세지 않는다."""
     if not _blank(cfg.build.local_repo):
         return Path(cfg.build.local_repo).expanduser()
     for settings in ([cfg.build.settings_file] if not _blank(cfg.build.settings_file) else []) + \
             [str(Path.home() / ".m2" / "settings.xml")]:
-        p = Path(settings).expanduser()
-        if p.is_file():
-            m = re.search(r"<localRepository>\s*([^<]+?)\s*</localRepository>",
-                          p.read_text(encoding="utf-8", errors="replace"))
-            if m and "${" not in m.group(1):
-                return Path(m.group(1)).expanduser()
+        value = settings_local_repository(settings)
+        if value and "${" not in value:
+            return Path(value).expanduser()
     return Path.home() / ".m2" / "repository"
 
 

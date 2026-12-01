@@ -2,16 +2,19 @@
 
 ``OpenRewriteRunner`` implements ``RewriteRunnerLike``; the orchestrator calls it in the plan's
 ``transform.rewrite`` step and the changes become the ``rewrite: …`` commit. Recipe ids are kept in
-``knowledge/recipes/catalog.yml``; the ids passed in are used as they are. Retries: once with
-``oom_retry_jvm_args`` when the heap runs out, up to ``download_retry`` times after a wait when a download
-fails, once with ``-U`` for a cached resolution failure, and once with ``runNoFork`` when the forked
-``compile`` still fails (a project that does not compile). A failed conversion returns a RewriteResult and
-raises nothing, so the run goes on to the build.
+``knowledge/recipes/catalog.yml``; the ids passed in are used as they are. Retries of the first (forked) run:
+once with ``oom_retry_jvm_args`` when the heap runs out, up to ``download_retry`` times after a wait when a
+download fails, once with ``-U`` for a cached resolution failure. Then the ladder (contract "v2.1z-cr") when the
+forked lifecycle failed in a plugin execution: compile errors tolerated, a failing plugin skipped
+(``knowledge/rewrite/skip_properties.yml`` + ``openrewrite.skip_properties``), then ``runNoFork`` with the
+reactor's modules in a run-private local repository (``-Dmaven.repo.local.tail``, Maven 3.9+). A failed
+conversion returns a RewriteResult and raises nothing, so the run goes on to the build.
 """
 from __future__ import annotations
 
 import logging
 import re
+import shutil
 import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -20,12 +23,15 @@ from sbmig.build.log_parser import parse_maven_log
 from sbmig.build.mvn import base_command, mvn_env, run_logged, with_project_mvn
 from sbmig.build.pomless import memo_for, run_logged_with_stubs
 from sbmig.build.runner import negative_cache_hits
-from sbmig.core.config import Config
+from sbmig.core.config import PACKAGE_ROOT, Config
 from sbmig.core.interfaces import KnowledgeBaseLike
 from sbmig.core.models import RecipeRef, RewriteResult
 from sbmig.core.workspace import GitError, Workspace
 
 from .compose import COMPOSITE_RECIPE_ID, compose_rewrite_yaml, recipe_documents, recipe_list_ids
+from .ladder import (SKIP_TABLE_REL, TOLERATE_COMPILE, SkipRow, lifecycle_failure, load_skip_table, maven_version,
+                     merge_skip_rows, missing_from, place_stubs, plan_stubs, skip_defines, supports_repo_tail,
+                     unresolved_artifacts)
 from .settings_translate import PreparedSettings, define_names, openrewrite_settings
 from .versions import RecipeArtifactError, resolve_recipe_artifact_versions
 
@@ -98,6 +104,10 @@ _SHORT_REASONS = ((re.compile(r"refused", re.I), "refused"), (re.compile(r"timed
 # 실행 폴더마다 마지막으로 기록한 settings 번역 결과. 같은 결과를 두 번 기록하지 않는다
 _SETTINGS_RECORDS: dict[str, dict] = {}
 MAX_POMS_NAMED = 3
+# runNoFork 단계의 임시 로컬 저장소 폴더 이름(실행 폴더 아래). 실행이 끝나면 지운다
+PRIVATE_REPO_DIR = "rewrite-repo"
+# Maven 실행 파일마다 `mvn -v`로 읽은 버전 문구. 사다리의 4단계가 한 번만 묻는다
+_MAVEN_VERSIONS: dict[str, str] = {}
 
 
 def pom_download_problems(text: str) -> tuple[list[tuple[str, list[tuple[str, str]]]], list[tuple[str, str]]]:
@@ -459,8 +469,13 @@ class OpenRewriteRunner:
         HTTP 차단 미러에 막혔으면 재시도하지 않는다. 그 밖에는 아래 순서로 다시 실행한다.
         - OOM이면 큰 힙으로 한 번 다시 실행한다. 아니면 다운로드 실패일 때 기다렸다가 다시 실행한다
         - 캐시된 해결 실패면 -U를 붙여 한 번 다시 실행한다
-        - 그래도 fork된 compile에서 실패하면 runNoFork로 한 번 다시 실행한다"""
+        - 그래도 fork된 생명주기의 플러그인 실행에서 실패하면 사다리(``_ladder``)로 넘어간다
+        결과의 ``rung``, ``tolerated``, ``tried``가 어느 방식으로 얻은 결과인지 말한다."""
         self._extra_args = list(extra_args)      # 이 호출 안의 모든 _run_once가 쓴다(OOM, runNoFork 재시도 포함)
+        # 중간에 죽은 실행이 남긴 임시 저장소를 지운다
+        leftover = Path(self.ws.run_dir) / PRIVATE_REPO_DIR
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
         res = self._run_once(recipes, extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run,
                              label=label, fork=fork)
         jvm_args: list[str] | None = None
@@ -482,19 +497,194 @@ class OpenRewriteRunner:
         if not res.ok and not self._download_failure(res) and self._may_force_update() and self._force_update_hits(res):
             res = self._force_update_retry(res, recipes, extra_recipe_files=extra_recipe_files, module=module,
                                            dry_run=dry_run, label=label, fork=fork, jvm_args=jvm_args)
-        # run은 레시피 전에 compile을 fork한다. 컴파일되지 않는 프로젝트면 레시피까지 가지 못한다
-        # runNoFork는 해석된 의존성 classpath로 소스를 파싱한다. 그래서 runNoFork로 다시 실행한다
-        if not res.ok and res.forked and fork is not False and res.error and "compile" in res.error.lower():
-            log.info("rewrite: forked run failed in compile → retrying with runNoFork")
-            retry = self._run_once(recipes, extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run,
-                                   label=(label or "run") + "-nofork", fork=False, jvm_args=jvm_args)
-            retry.error = retry.error if not retry.ok else None
-            if not retry.ok and jvm_args is not None and "oom-retry" not in (retry.error or ""):
-                retry.error = f"oom-retry: {retry.error}"
-            elif not retry.ok and "download-retry" in (res.error or "") \
-                    and "download-retry" not in (retry.error or ""):
-                retry.error = f"download-retry: {retry.error}"
-            return retry
+        res.rung = "forked" if res.forked else "nofork"
+        if res.ok or not res.forked or fork is False:
+            return res
+        kw = {"extra_recipe_files": extra_recipe_files, "module": module, "dry_run": dry_run, "label": label,
+              "jvm_args": jvm_args}
+        if not bool(getattr(self.cfg.openrewrite, "ladder", True)):
+            # 사다리를 끈 설정: 예전처럼 fork된 compile 실패에만 runNoFork로 한 번 다시 실행한다
+            if res.error and "compile" in res.error.lower():
+                return self._nofork_rung(res, recipes, tried=[self._tried(res)], first=res, stubs=False,
+                                         where=" in compile", **kw)
+            return res
+        return self._ladder(res, recipes, **kw)
+
+    # ------------------------------------------------------------------ 실행 방식 사다리
+    @staticmethod
+    def _tried(res: RewriteResult) -> str:
+        """``tried``에 넣을 한 항목(``<방식>: <짧은 이유>``)을 만든다."""
+        reason = (res.error or "failed").replace("\n", " ").strip()
+        return f"{res.rung or 'forked'}: {reason[:120]}"
+
+    def _skip_rows(self) -> list[SkipRow]:
+        """기본 건너뛰기 표와 설정 ``openrewrite.skip_properties``를 합친 줄을 반환한다."""
+        path = Path(getattr(self.cfg, "repo_root", "") or PACKAGE_ROOT) / SKIP_TABLE_REL
+        if not path.is_file():
+            path = PACKAGE_ROOT / SKIP_TABLE_REL
+        return merge_skip_rows(load_skip_table(path), getattr(self.cfg.openrewrite, "skip_properties", None) or [])
+
+    def _ladder(self, first: RewriteResult, recipes: list[RecipeRef], *, extra_recipe_files: Iterable[Path],
+                module: str | None, dry_run: bool, label: str, jvm_args: Sequence[str] | None) -> RewriteResult:
+        """fork한 실행이 실패한 뒤의 사다리. 실패한 곳에 따라 다음 실행 방식을 고른다.
+        컴파일러에서 실패하면 컴파일 오류를 넘기고, 다른 플러그인에서 실패하면 그 플러그인을 건너뛰고 다시 실행한다.
+        그래도 실패하면 runNoFork로 실행한다. 레시피 실행에만 속성을 붙이고 실제 빌드에는 붙이지 않는다.
+
+        Rungs (contract "v2.1z-cr"): `forked` → `tolerant` (`-Dmaven.compiler.failOnError=false`, once) /
+        `skipped` (the failing plugin's skip properties from the table + `openrewrite.skip_properties`, one plugin per
+        retry, at most `openrewrite.skip_retries` plugins; the properties of earlier rungs are kept) → `nofork-stubs`
+        (or `nofork`). A rung follows only a failure in the forked lifecycle (`Failed to execute goal <g>:<a>:<v>:<goal>
+        (<id>)` of a plugin other than rewrite-maven-plugin): a model / resolution / recipe failure returns `first`
+        unchanged. The same plugin failing again with its skip property, or the compiler again with the tolerance, ends
+        the forked rungs. One INFO line per retry says why."""
+        rows: list[SkipRow] | None = None
+        cap = max(0, int(getattr(self.cfg.openrewrite, "skip_retries", 3) or 0))
+        props: list[str] = []
+        skipped: list[str] = []
+        tried: list[str] = []
+        cur = first
+        base = label or ("dry" if dry_run else "run")
+        while not cur.ok:
+            goal = lifecycle_failure(self._failure_text(cur))
+            if goal is None:
+                if cur is first:
+                    return first        # 생명주기 밖의 실패(부모 pom, 의존성 해결, 레시피)는 다른 방식으로 풀리지 않는다
+                break
+            if goal.is_compiler:
+                if TOLERATE_COMPILE in props:
+                    log.info("rewrite: %s run failed in the compiler again with compile errors tolerated (%s)",
+                             cur.rung, goal.short())
+                    break
+                add, rung, why = [TOLERATE_COMPILE], "tolerant", "compile errors tolerated"
+                where = "compile" if goal.goal == "compile" else "test-compile"
+            else:
+                if goal.key in skipped:
+                    log.info("rewrite: %s still fails with its skip property → no more skipping", goal.short())
+                    break
+                if rows is None:
+                    rows = self._skip_rows()
+                add = [p for p in skip_defines(goal, rows) if p not in props]
+                if not add:
+                    log.info("rewrite: %s failed and has no skip property in the table", goal.short())
+                    break
+                if len(skipped) >= cap:
+                    log.info("rewrite: %s failed; %d plugin(s) already skipped (openrewrite.skip_retries) → no more "
+                             "skipping", goal.short(), len(skipped))
+                    break
+                skipped.append(goal.key)
+                rung, why = "skipped", f"{goal.artifact_id} skipped ({', '.join(add)})"
+                where = goal.short()
+            log.info("rewrite: %s run failed in %s → retrying with %s", cur.rung, where, why)
+            tried.append(self._tried(cur))
+            props = props + add
+            n = sum(1 for t in tried if t.startswith(rung + ":"))
+            cur = self._run_once(recipes, extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run,
+                                 label=f"{base}-{rung}" + (str(n + 1) if n else ""), fork=True, jvm_args=jvm_args,
+                                 props=props, rung=rung)
+        if cur.ok:
+            cur.tried = tried
+            return cur
+        tried.append(self._tried(cur))
+        return self._nofork_rung(cur, recipes, tried=tried, first=first, stubs=True,
+                                 extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run, label=label,
+                                 jvm_args=jvm_args)
+
+    def _maven_supports_tail(self) -> tuple[bool, str]:
+        """이 Maven이 ``maven.repo.local.tail``을 읽는지(3.9 이상) ``mvn -v``로 확인한다. (가능 여부, 버전 문구)."""
+        exe = str(self.cfg.build.mvn)
+        if exe not in _MAVEN_VERSIONS:
+            from sbmig.build.mvn import maven_available
+            ok, text = maven_available(self.cfg)
+            _MAVEN_VERSIONS[exe] = text if ok else ""
+        text = _MAVEN_VERSIONS[exe]
+        return supports_repo_tail(maven_version(text)), (text.split(";")[0] if text else "unknown Maven version")
+
+    def _nofork_rung(self, last: RewriteResult, recipes: list[RecipeRef], *, tried: list[str], first: RewriteResult,
+                     stubs: bool, extra_recipe_files: Iterable[Path], module: str | None, dry_run: bool, label: str,
+                     jvm_args: Sequence[str] | None, where: str = "") -> RewriteResult:
+        """마지막 방식인 runNoFork를 두 단계로 실행한다.
+        먼저 예전 그대로 실행한다(저장소가 주는 모듈 jar는 실제 클래스로 쓰인다). 그것이 reactor 모듈을 해결하지 못해
+        실패했고 ``stubs``면, 로컬 저장소에 없는 그 모듈들만 실행 폴더 안 임시 저장소에 두고 한 번 더 실행한다.
+
+        4a `nofork`: plain runNoFork, the run's own local repository, nothing staged (exactly the code before the ladder).
+        4b `nofork-stubs`: only when 4a failed in dependency resolution on artifacts that are reactor modules and Maven
+        is 3.9+; staged are only the planned modules (`plan_stubs`) whose files the run's local repository does not
+        hold after 4a (`missing_from`), with `-Dmaven.repo.local=<run dir>/rewrite-repo` and `-Dmaven.repo.local.tail=`
+        that repository. A module the local repository holds is never staged, so a stub never hides a real jar. The
+        folder is removed after 4b; a run killed during 4b leaves it until the runner's next start in that run
+        directory. `first`'s retry prefixes (`oom-retry: `, `download-retry: `) carry over to a failed result."""
+        log.info("rewrite: %s run failed%s → retrying with runNoFork", last.rung or "forked", where)
+        res = self._run_once(recipes, extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run,
+                             label=(label or "run") + "-nofork", fork=False, jvm_args=jvm_args, rung="nofork")
+        res.rung, res.tried = "nofork", list(tried)
+        if not res.ok and stubs:
+            staged = self._nofork_stubs(res, recipes, tried=tried, extra_recipe_files=extra_recipe_files,
+                                        module=module, dry_run=dry_run, label=label, jvm_args=jvm_args)
+            if staged is not None:
+                res = staged
+        res.error = res.error if not res.ok else None
+        if not res.ok and jvm_args is not None and "oom-retry" not in (res.error or ""):
+            res.error = f"oom-retry: {res.error}"
+        elif not res.ok and "download-retry" in (first.error or "") \
+                and "download-retry" not in (res.error or ""):
+            res.error = f"download-retry: {res.error}"
+        return res
+
+    def _nofork_stubs(self, plain: RewriteResult, recipes: list[RecipeRef], *, tried: list[str],
+                      extra_recipe_files: Iterable[Path], module: str | None, dry_run: bool, label: str,
+                      jvm_args: Sequence[str] | None) -> RewriteResult | None:
+        """4b단계. 보통 runNoFork가 reactor 모듈을 해결하지 못했을 때 로컬 저장소에 없는 모듈만 임시 저장소에 두고
+        다시 실행한다. 실행하지 않았으면 None을 반환한다."""
+        try:
+            from sbmig.analyze.pom_parser import parse_poms
+            poms, _warnings = parse_poms(self.ws)
+        except Exception as exc:  # noqa: BLE001 - 모듈을 읽지 못하면 4a 결과로 끝낸다
+            log.warning("rewrite: the reactor modules for runNoFork could not be read (%s)", exc)
+            return None
+        reactor = {f"{p.group_id}:{p.artifact_id}" for p in poms if p.group_id and p.artifact_id}
+        missing = [ga for ga in unresolved_artifacts(self._failure_text(plain)) if ga in reactor]
+        if not missing:
+            return None
+        supported, version = self._maven_supports_tail()
+        if not supported:
+            log.info("rewrite: %s has no maven.repo.local.tail (Maven 3.9 or newer) → no runNoFork with the "
+                     "project's own modules staged", version)
+            return None
+        tail = self._tail_repository(base_command(self.cfg) + list(getattr(self, "_extra_args", ())))
+        if tail is None:
+            log.warning("rewrite: the local repository Maven uses is not an existing folder → no runNoFork with the "
+                        "project's own modules staged")
+            return None
+        plan, notes = plan_stubs(poms)
+        for note in notes:
+            log.info("rewrite: reactor module not staged: %s", note)
+        # 명령에 이미 있는 tail(build.extra_args)도 이 실행의 로컬 저장소다
+        tails = [tail] + [Path(x) for a in base_command(self.cfg) + list(getattr(self, "_extra_args", ()))
+                          if a.startswith("-Dmaven.repo.local.tail=") for x in a.split("=", 1)[1].split(",") if x]
+        plan = missing_from(plan, tails)
+        repo = self.ws.run_dir / PRIVATE_REPO_DIR
+        placed: list[str] = []
+        try:
+            shutil.rmtree(repo, ignore_errors=True)
+            repo.mkdir(parents=True, exist_ok=True)
+            placed = place_stubs(plan, self.ws.root, repo)
+        except OSError as exc:
+            log.warning("rewrite: the private repository for runNoFork could not be prepared (%s)", exc)
+        modules = [p for p in placed if ".jar" in p or ".war" in p or ".ear" in p or ".rar" in p]
+        if not modules:
+            shutil.rmtree(repo, ignore_errors=True)
+            return None
+        empty = [p for p in modules if "files from target" not in p]
+        log.info("rewrite: nofork run failed on the project's own module(s) %s → retrying with runNoFork with %d of "
+                 "the project's own modules staged (%d without classes)", ", ".join(missing[:3]), len(modules),
+                 len(empty))
+        try:
+            res = self._run_once(recipes, extra_recipe_files=extra_recipe_files, module=module, dry_run=dry_run,
+                                 label=(label or "run") + "-nofork-stubs", fork=False, jvm_args=jvm_args,
+                                 private_repo=repo, rung="nofork-stubs", stubs=placed)
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
+        res.rung, res.tried = "nofork-stubs", [*tried, self._tried(plain)]
         return res
 
     # ------------------------------------------------------------------ 힙 부족
@@ -636,8 +826,10 @@ class OpenRewriteRunner:
 
     def _run_once(self, recipes: list[RecipeRef], *, extra_recipe_files: Iterable[Path] = (), module: str | None = None,
                   dry_run: bool = False, label: str = "", fork: bool | None = None,
-                  jvm_args: Sequence[str] | None = None) -> RewriteResult:
-        """플러그인을 한 번 실행한다.
+                  jvm_args: Sequence[str] | None = None, props: Sequence[str] = (), private_repo: Path | None = None,
+                  rung: str = "", stubs: Sequence[str] = ()) -> RewriteResult:
+        """플러그인을 한 번 실행한다. ``props``는 이번 실행에만 붙이는 ``-D`` 속성(``이름=값``)이다.
+        ``private_repo``가 있으면 그 폴더를 로컬 저장소로 쓰고 원래 로컬 저장소를 tail로 붙인다.
         rewrite.yml 생성 -> 레시피 아티팩트 버전 결정 -> 명령 실행(``run_logged``) 순서다.
         버전을 정하지 못하면 ok=False 결과를 반환한다.
         exit 0이고, 'BUILD SUCCESS'가 나오고, 레시피 검증 문제가 없어야 성공이다.
@@ -662,6 +854,7 @@ class OpenRewriteRunner:
         cmd = self.command(config_path, coords, dry_run=dry_run, fork=fork, extra_args=getattr(self, "_extra_args", ()))
         # Maven은 프로젝트의 .mvn을 읽지 않는다. 그래서 maven.config의 -D, -P와 프로젝트 루트를 명령에 넣는다
         cmd = with_project_mvn(self.cfg, cmd, cwd, top=self.ws.root)
+        cmd = self._with_ladder_props(cmd, props, private_repo)
         goal = cmd[[i for i, c in enumerate(cmd) if c.startswith(PLUGIN_GA)][0]].rsplit(":", 1)[-1]
         forked = goal in ("run", "dryRun")
         head_before = None if dry_run else self._head()
@@ -709,8 +902,11 @@ class OpenRewriteRunner:
         res = RewriteResult(ok=ok, recipes=ids, changed_files=changed, log_path=str(log_path),
                             duration_s=round(pr.duration_s, 3), error=error, command=cmd, dry_run=dry_run,
                             recipes_applied=self.parse_recipe_attribution(out), forked=forked,
-                            parse_problems=parse_problems)
-        self._journal(res, module, config=str(config_path), artifacts=coords)
+                            parse_problems=parse_problems, rung=rung or ("forked" if forked else "nofork"),
+                            tolerated=self._tolerated(cmd, props, private_repo))
+        tail = next((a.split("=", 1)[1] for a in cmd if a.startswith("-Dmaven.repo.local.tail=")), None)
+        extra = {"private_repo": str(private_repo), "tail": tail, "stubs": list(stubs)} if private_repo else {}
+        self._journal(res, module, config=str(config_path), artifacts=coords, **extra)
         log.info("rewrite %s: %d changed files (%.1fs)", "OK" if ok else "FAILED", len(changed), pr.duration_s)
         return res
 
@@ -753,8 +949,59 @@ class OpenRewriteRunner:
                 return cmd[:i + 1] + [str(prepared.path)] + cmd[i + 2:]
         return cmd
 
+    def _with_ladder_props(self, cmd: list[str], props: Sequence[str], private_repo: Path | None) -> list[str]:
+        """사다리가 정한 ``-D`` 속성을 명령 끝에 붙인다.
+        ``private_repo``가 있으면 명령에 있던 ``-Dmaven.repo.local``을 빼고 그 값을 tail로 쓴다.
+
+        The tail is the local repository this command would have used: the last `-Dmaven.repo.local=` already on the
+        command (`build.local_repo`, a project maven.config), else `pomless.maven_local_repo(cfg)`. When it cannot be
+        known, the private repository is not used (Maven would fetch every artifact into it again)."""
+        cmd = list(cmd) + [f"-D{p}" for p in props]
+        if private_repo is None:
+            return cmd
+        tail = self._tail_repository(cmd)
+        if tail is None:
+            log.warning("rewrite: the local repository Maven uses is not known → runNoFork without a private repository")
+            return cmd
+        # 명령에 이미 tail이 있으면(build.extra_args) 그 뒤에 이어 붙인다. Maven은 쉼표로 여러 tail을 읽는다
+        chain = [str(tail)] + [a.split("=", 1)[1] for a in cmd if a.startswith("-Dmaven.repo.local.tail=")]
+        cmd = [a for a in cmd if not a.startswith(("-Dmaven.repo.local=", "-Dmaven.repo.local.tail="))]
+        return cmd + [f"-Dmaven.repo.local={private_repo}", f"-Dmaven.repo.local.tail={','.join(chain)}"]
+
+    def _tail_repository(self, cmd: Sequence[str]) -> Path | None:
+        """임시 저장소 뒤에 붙일 원래 로컬 저장소를 찾는다. 실제로 있는 폴더만 쓴다. 없으면 None이다.
+
+        Candidates in order: the last `-Dmaven.repo.local=` already on the command, `pomless.maven_local_repo(cfg)`,
+        `mvn.local_repo_path(cfg)`, `~/.m2/repository`; the first that is an existing directory wins. A folder that does
+        not exist (a `<localRepository>` read out of a settings comment) would make Maven fetch every artifact again
+        into the private folder, so it is never used."""
+        from sbmig.build.mvn import local_repo_path
+        from sbmig.build.pomless import maven_local_repo
+        current = [a.split("=", 1)[1] for a in cmd if a.startswith("-Dmaven.repo.local=")]
+        candidates: list[Path | str | None] = [current[-1] if current else None]
+        for find in (maven_local_repo, local_repo_path):
+            try:
+                candidates.append(find(self.cfg))
+            except Exception:  # noqa: BLE001 - 후보 하나를 못 구해도 다음 후보를 본다
+                candidates.append(None)
+        candidates.append(Path.home() / ".m2" / "repository")
+        for c in candidates:
+            if c and Path(c).expanduser().is_dir():
+                return Path(c).expanduser().absolute()
+        return None
+
+    @staticmethod
+    def _tolerated(cmd: Sequence[str], props: Sequence[str], private_repo: Path | None) -> list[str]:
+        """이번 실행에 사다리가 붙인 Maven 속성 목록. 임시 저장소를 썼으면 두 속성을 경로 없이 넣는다.
+        경로는 저널의 ``private_repo``에 남는다."""
+        out = list(props)
+        if private_repo is not None and any(a.startswith("-Dmaven.repo.local.tail=") for a in cmd):
+            out += [f"maven.repo.local=<run>/{PRIVATE_REPO_DIR}", "maven.repo.local.tail=<local repository>"]
+        return out
+
     def _journal(self, res: RewriteResult, module: str | None, **extra) -> None:
         self.ws.journal({"event": "rewrite", "recipes": res.recipes, "ok": res.ok, "dry_run": res.dry_run,
                          "module": module, "changed_files_count": len(res.changed_files),
                          "parse_problems": len(res.parse_problems),
-                         "duration_s": res.duration_s, "log": res.log_path, "error": res.error, **extra})
+                         "duration_s": res.duration_s, "log": res.log_path, "error": res.error,
+                         "rung": res.rung, "tolerated": res.tolerated, **extra})

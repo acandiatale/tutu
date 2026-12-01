@@ -35,6 +35,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [14-boot-single-module-split.md](14-boot-single-module-split.md) | 모듈이 하나인 Spring Boot 앱을 boot / back / front 로 나누는 규칙: 적용 조건, 모듈마다 가는 것, 테스트, 인수인계 세 줄, 알려진 한계, `wrap` | Boot 프로젝트의 결과 구조를 볼 때 |
 | [15-framework-conversion.md](15-framework-conversion.md) | 사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 새로 만드는 처리 방법 `convert`: 누가 고르는지(화면, `--framework-mode`, `framework.mode`), 접수에서 하는 일, 이름의 출처(루트 pom), `convert` 설정 키, 커밋·플래그·저널·`convert/queue.json`·보고서 절, 멈추는 경우와 할 일, 옮기지 않는 것, 증상표, 고칠 자리 | 전환한 실행을 볼 때 |
 | [16-framework-upgrade.md](16-framework-upgrade.md) | 사내 프레임워크를 그대로 두고 그 프레임워크의 Spring Boot 버전으로 올리는 처리 방법 `upgrade`: 세 방법의 차이, 누가 고르는지, 접수에서 하는 일, pom·`web.xml`·dispatcher·컨텍스트 XML·데이터소스·생성 파일 규칙, `upgrade` 설정 키, 커밋·플래그·`report.json`·보고서 절, 확인 항목 코드와 할 일, 멈추는 경우, 하지 않는 것, 증상표, 고칠 자리 | 업그레이드한 실행을 볼 때 |
+| [17-recipe-run-ladder.md](17-recipe-run-ladder.md) | 올린 그대로는 JDK 21에서 빌드되지 않는 프로젝트의 자동 변환(OpenRewrite): 네 가지 실행 방식과 쓰는 때, `openrewrite.ladder` / `skip_retries` / `skip_properties`, 건너뛰기 표, 저널 `rung` / `tolerated` / `tried`, 로그 줄, 진단 | 변환이 실패했거나 일부만 된 실행을 볼 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 

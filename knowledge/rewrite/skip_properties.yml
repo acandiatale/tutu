@@ -1,0 +1,55 @@
+# 레시피 실행(OpenRewrite)이 프로젝트의 다른 플러그인 실행 때문에 실패했을 때, 그 플러그인을 건너뛰게 하는 Maven 속성 표.
+# 레시피 실행에만 붙고 실제 빌드에는 붙지 않는다. 한 플러그인에 줄이 여럿이면 모두 함께 붙는다.
+# 회사 플러그인은 설정 openrewrite.skip_properties에 같은 모양으로 더한다(그 플러그인의 이 표 줄을 대신한다).
+#
+# 한 줄: plugin = "<groupId>:<artifactId>" (artifactId만 적으면 그룹과 상관없이 맞는다), property = "<이름>" 또는 "<이름>=<값>"
+# (값을 적지 않으면 true). verified = 실패하던 실행이 이 속성으로 BUILD SUCCESS가 된 것을 확인한 플러그인 버전
+# (Maven 3.9.10, JDK 21). 확인하지 못한 플러그인은 넣지 않는다.
+plugins:
+  - plugin: org.apache.maven.plugins:maven-antrun-plugin
+    property: maven.antrun.skip
+    verified: "1.7, 1.8, 3.1.0"
+  - plugin: org.apache.maven.plugins:maven-enforcer-plugin
+    property: enforcer.skip
+    verified: "1.4.1, 3.5.0"
+  - plugin: org.apache.maven.plugins:maven-checkstyle-plugin
+    property: checkstyle.skip
+    verified: "2.17, 3.6.0"
+  - plugin: org.apache.maven.plugins:maven-pmd-plugin
+    property: pmd.skip
+    verified: "3.8, 3.26.0"
+  - plugin: com.github.spotbugs:spotbugs-maven-plugin
+    property: spotbugs.skip
+    verified: "4.8.6.6"
+  - plugin: org.codehaus.mojo:findbugs-maven-plugin
+    property: findbugs.skip
+    verified: "3.0.5"
+  - plugin: org.jacoco:jacoco-maven-plugin
+    property: jacoco.skip
+    verified: "0.7.9, 0.8.12"
+  - plugin: pl.project13.maven:git-commit-id-plugin
+    property: maven.gitcommitid.skip
+    verified: "2.2.6, 4.9.10"
+  - plugin: io.github.git-commit-id:git-commit-id-maven-plugin
+    property: maven.gitcommitid.skip
+    verified: "9.0.1"
+  - plugin: org.codehaus.mojo:exec-maven-plugin
+    property: exec.skip
+    verified: "1.6.0, 3.5.0"
+  # 노드 설치와 npm 실행은 속성이 따로라 둘 다 붙인다
+  - plugin: com.github.eirslett:frontend-maven-plugin
+    property: skip.installnodenpm
+    verified: "1.6, 1.15.1"
+  - plugin: com.github.eirslett:frontend-maven-plugin
+    property: skip.npm
+    verified: "1.15.1"
+  - plugin: com.mycila:license-maven-plugin
+    property: license.skip
+    verified: "3.0, 4.6"
+  # check-file-header 목표만 건너뛴다. 다른 목표가 실패하면 다음 단계로 넘어간다
+  - plugin: org.codehaus.mojo:license-maven-plugin
+    property: license.skipCheckLicense
+    verified: "1.20, 2.4.0"
+  - plugin: org.codehaus.mojo:animal-sniffer-maven-plugin
+    property: animal.sniffer.skip
+    verified: "1.16, 1.24"

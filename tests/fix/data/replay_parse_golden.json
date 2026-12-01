@@ -105,6 +105,25 @@
   "role": "fix",
   "usable": true
  },
+ "boot2-multi-nocompile/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "boot2-multi-nocompile/replay/llm-002.json": {
+  "code": "1c886fc7b68516f9",
+  "edits": "4f53cda18c2baa0c",
+  "role": "fix",
+  "usable": true
+ },
+ "boot2-multi-nocompile/replay/llm-003.json": {
+  "code": "5b5fe3cf404ab74f",
+  "edits": "4f53cda18c2baa0c",
+  "role": "fix",
+  "usable": true
+ },
  "boot2-qlrm-javax/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 1,

@@ -67,6 +67,15 @@ log = logging.getLogger("sbmig.loop")
 _MISSING_RECIPE_RE = re.compile(r"(?i)(recipe(?:s|\(s\))? (?:were )?not found|could not find recipe|no recipe(?:s)? (?:found|named)|"
                                 r"unknown recipe|recipe\s+\S+\s+(?:does not exist|not found))")
 _PARENT_UNRESOLVABLE_RE = re.compile(r"(?i)non-resolvable parent|parent pom|failed to read artifact descriptor")
+# 레시피 실행 방식(RewriteResult.rung)을 인수인계 줄에 쓸 말. 첫 방식(forked)이 아니면 뒤 단계에서 성공한 것이다
+# Rung names: `sbmig/rewrite/runner.py`, contract docs/INTERFACES.md "v2.1z-cr".
+REWRITE_RUNG_WORDS = {
+    "forked": "the forked run",
+    "tolerant": "compile errors tolerated",
+    "skipped": "a failing plugin skipped",
+    "nofork": "runNoFork",
+    "nofork-stubs": "runNoFork with the project's own modules staged",
+}
 _BUILD_EXT_IN_TEXT_RE = BUILD_EXTENSION_RE          # 로그 파서와 같은 정규식을 쓴다
 # 사전 점검에서 `mvn -v` 출력의 Java 버전을 읽고, JAVA_HOME 문제로 Maven이 시작하지 못한 경우를 가려낸다
 _JAVA_VERSION_RE = re.compile(r"(?i)java version:?\s*\"?(?P<v>[0-9][0-9._+-]*)")
@@ -3865,9 +3874,18 @@ class Orchestrator:
         sha = None
         if not self._dry_run and self.ws.is_dirty():
             sha = self.ws.commit(f"rewrite: {step.id}")
+        rung = str(getattr(res, "rung", "") or "")
+        tolerated = [str(t) for t in (getattr(res, "tolerated", None) or [])]
         self.ws.journal({"event": "rewrite", "step": step.id, "ok": res.ok, "recipes": res.recipes,
                          "changed_files": len(res.changed_files), "commit": sha if sha != pre else None,
-                         "error": res.error, "log": res.log_path, "dry_run": self._dry_run})
+                         "error": res.error, "log": res.log_path, "dry_run": self._dry_run, "rung": rung,
+                         "tolerated": tolerated, "tried": [str(t) for t in (getattr(res, "tried", None) or [])]})
+        if res.ok and rung and rung != "forked":
+            # 뒤 단계에서 성공한 변환도 온전한 변환이다. 플래그와 인수인계 줄 없이 로그 한 줄만 남긴다
+            # 임시 저장소 경로는 저널에 있으니 로그 줄에는 넘긴 속성만 쓴다
+            shown = [t for t in tolerated if not t.startswith("maven.repo.local")]
+            log.info("%s: the automatic conversion ran with %s%s", step.id, REWRITE_RUNG_WORDS.get(rung, rung),
+                     f" ({' '.join('-D' + t for t in shown)})" if shown else "")
         if getattr(res, "parse_problems", None):
             self._report_parse_problems(pr, step, res)
         if res.ok and self.reduced_scope:
@@ -3885,16 +3903,37 @@ class Orchestrator:
                             "problem")
             pr.remaining_errors.append(BuildError(kind=ErrorKind.REWRITE, message=err[:500], raw=err,
                                                   module=step.target))
-            self._note_rewrite_failed(step, err)
+            self._note_rewrite_failed(step, err, res)
         return True
 
-    def _note_rewrite_failed(self, step: PlanStep, err: str) -> None:
+    @staticmethod
+    def rewrite_rungs(res: Any) -> list[str]:
+        """이 결과까지 실행한 레시피 실행 방식의 이름을 순서대로 반환한다. 같은 이름은 한 번만 넣는다.
+
+        From `RewriteResult.tried` ("<rung>: <reason>" items) then `rung`; empty for a result without them."""
+        names = [str(t).split(":", 1)[0].strip() for t in (getattr(res, "tried", None) or [])]
+        names.append(str(getattr(res, "rung", "") or "").strip())
+        return list(dict.fromkeys(n for n in names if n))
+
+    @classmethod
+    def rewrite_tried_clause(cls, res: Any) -> str:
+        """방식을 둘 이상 시도했으면 인수인계 줄의 원인 뒤에 붙일 한 구절을 반환한다. 아니면 빈 문자열이다.
+
+        Shape: `; tried: the forked run, compile errors tolerated, runNoFork with the project's own modules staged`
+        (`REWRITE_RUNG_WORDS`, unknown names as they are). Contract docs/INTERFACES.md "v2.1z-cr"."""
+        rungs = cls.rewrite_rungs(res)
+        if len(rungs) < 2:
+            return ""
+        return "; tried: " + ", ".join(REWRITE_RUNG_WORDS.get(r, r) for r in rungs)
+
+    def _note_rewrite_failed(self, step: PlanStep, err: str, res: Any = None) -> None:
         """OpenRewrite가 실패했지만 실행은 계속할 때, 플래그 ``rewrite-failed``와 저널을 남긴다.
         인수인계 줄은 마무리 단계에서 ``_rewrite_failed_followup``이 쓴다. 이미 중단된 실행이면 건너뛴다.
+        원인은 마지막 실행 방식의 실패이고, 방식을 여럿 시도했으면 그 목록을 한 구절로 붙인다.
 
         Not for the aborting cases (missing recipe id, HTTP blocker, parent not found). Journal
-        `rewrite_failed {step, sets, reason}`. A reduced run with this flag is not a success
-        (`build_succeeded`). Contract `v2.1z-ay`."""
+        `rewrite_failed {step, sets, reason, rungs}` (`reason` = the last rung's, without the clause). A reduced
+        run with this flag is not a success (`build_succeeded`). Contracts `v2.1z-ay`, `v2.1z-cr`."""
         self._recipes_missing = self._recipes_missing or "the recipes failed"
         flags = list(self.report.flags if self.report is not None else []) + \
             (list(self.loop.flags) if self.loop is not None else [])
@@ -3903,10 +3942,12 @@ class Orchestrator:
         from sbmig.rewrite.failure import FLAG, clean_reason, recipe_set_names
         sets = recipe_set_names([r.id for r in step.recipes], self.cfg)
         reason = clean_reason(err, roots=[str(self.ws.root), str(self.ws.run_dir)])
-        self._rewrite_failures.append((step.id, sets, reason))
+        clause = self.rewrite_tried_clause(res)
+        self._rewrite_failures.append((step.id, sets, reason + clause))
         self._flag(FLAG)
-        self.ws.journal({"event": "rewrite_failed", "step": step.id, "sets": sets, "reason": reason})
-        log.warning("%s: the automatic conversion failed (%s): %s", step.id, ", ".join(sets), reason)
+        self.ws.journal({"event": "rewrite_failed", "step": step.id, "sets": sets, "reason": reason,
+                         "rungs": self.rewrite_rungs(res)})
+        log.warning("%s: the automatic conversion failed (%s): %s%s", step.id, ", ".join(sets), reason, clause)
 
     def _rewrite_failed_followup(self, report: RunReport) -> None:
         """변환이 실패한 실행의 인수인계 줄을 ADF 줄과 소스 없는 reactor 줄 바로 뒤에 넣는다.

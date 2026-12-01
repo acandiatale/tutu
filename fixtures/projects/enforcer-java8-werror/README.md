@@ -28,3 +28,10 @@ v2). Round 1: the file-less enforcer failure (case `8b30df5c0c` since v2.1z mask
 `requireJavaVersion` to `[21,)`. Round 2: `warnings found and -Werror specified` (refined case key
 `compile|build|warnings found and -werror specified`, `b2b6bc54b7`) → the script drops `-Werror`, keeps `-Xlint:all`
 and leaves a `MIGRATION-TODO: -Werror removed` (post-checks on `module/comp-jar/pom.xml`).
+
+The recipe run (v2.1z-cr ladder) climbs two rungs: the forked run fails at the enforcer, the run with
+`-Denforcer.skip=true` (skip table) fails on `-Werror`, the run with `-Dmaven.compiler.failOnError=false` added
+succeeds (journal `rewrite` `rung: tolerant`, both properties in `tolerated`, 2 files: the Java level and the compiler plugin 3.8.1 → 3.16.0 in `pom.xml`,
+`new Integer` → `Integer.valueOf` in `PriceRule`); no `rewrite-failed` (before the ladder the recipes did not run at
+all). The properties are given to the recipe run only: the real builds still meet the enforcer and `-Werror`, so the
+two fix scripts above are unchanged.

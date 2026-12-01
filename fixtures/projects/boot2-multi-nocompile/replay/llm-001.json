@@ -1,0 +1,5 @@
+{
+  "note": "structure review of boot2-multi-nocompile (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"The root pom inherits the configured parent and aggregates domain, api and web; every module inherits the root; the web module is the Spring Boot application and depends on api and domain, api depends on domain; the mandatory starters sit in the root only; Java level 21.\"\n}\n</review>\n"
+}

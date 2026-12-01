@@ -85,9 +85,10 @@ def test_no_retry_without_oom(ws, cfg, script):
 def test_oom_retry_then_nofork_keeps_big_heap(ws, cfg, script):
     compile_fail = ("[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile "
                     "(default-compile) on project demo: Compilation failure\n[INFO] BUILD FAILURE\n")
-    script["runs"] = [(1, OOM_LOG), (1, compile_fail), (0, OK_LOG)]
+    script["runs"] = [(1, OOM_LOG), (1, compile_fail), (1, compile_fail), (0, OK_LOG)]
     res = OpenRewriteRunner(ws, cfg).run([RecipeRef(id=UP21)], label="spring")
-    assert len(script["calls"]) == 3
-    assert res.ok and not res.forked
+    assert len(script["calls"]) == 4
+    assert res.ok and not res.forked and res.rung == "nofork"
     assert all("-Xmx8g" in c["opts"] for c in script["calls"][1:])
-    assert any(c.endswith(":runNoFork") for c in script["calls"][2]["cmd"])
+    assert "-Dmaven.compiler.failOnError=false" in script["calls"][2]["cmd"]
+    assert any(c.endswith(":runNoFork") for c in script["calls"][3]["cmd"])

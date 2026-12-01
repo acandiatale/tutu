@@ -999,6 +999,26 @@ def _pom_charset_item_ko(item: str) -> str:
     return f"{m.group('pom')}({_pom_charset_ko(inner)})" if inner else item
 
 
+# 자동 변환을 실행한 방식의 이름(sbmig.loop.orchestrator.REWRITE_RUNG_WORDS의 값)을 요청자가 읽을 말로 바꾼다
+REWRITE_RUNG_KO: dict[str, str] = {
+    "the forked run": "일반 실행",
+    "compile errors tolerated": "컴파일 오류를 넘기고 실행",
+    "a failing plugin skipped": "실패한 플러그인을 건너뛰고 실행",
+    "runNoFork": "컴파일 없이 실행",
+    "runNoFork with the project's own modules staged": "프로젝트의 모듈을 임시 저장소에 넣고 컴파일 없이 실행",
+}
+
+
+def _rewrite_tried_ko(tried: str | None) -> str:
+    """자동 변환을 실행해 본 방식 목록을 한국어 문장 하나로 반환한다. 목록이 없으면 빈 문자열을 반환한다.
+
+    Unknown names stay as written. The words are the contract of `REWRITE_RUNG_WORDS`; a test holds both in step."""
+    if not tried:
+        return ""
+    names = [REWRITE_RUNG_KO.get(x.strip(), x.strip()) for x in tried.split(", ") if x.strip()]
+    return "다음 방법으로 실행해 보았습니다: " + ", ".join(names) + ". " if names else ""
+
+
 _DUP_CLAIMED = re.compile(r"^(?P<addr>.+?): claimed by (?P<who>.+)$")
 _DUP_CASE = re.compile(r"^(?P<addrs>.+?) differ only in case: (?P<who>.+)$")
 _DUP_MORE = re.compile(r"^\(\+(?P<n>\d+) more\)$")
@@ -1172,11 +1192,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
                 + ". 이 파일들은 XML 선언에 적힌 인코딩과 한글이 실제로 저장된 인코딩이 달라 OpenRewrite가 읽지 못합니다. "
                 "한글 내용은 바뀌지 않았습니다.")),
     # 자동 변환이 실패했는데 실행을 이어 간 경우의 첫 인수인계 줄(sbmig.rewrite.failure.rewrite_failed_followup)
-    (r"^the automatic conversion \(OpenRewrite\) failed — recipe sets not applied: (?P<sets>.+?); reason: (?P<why>.+) "
+    # 실행 방식을 여럿 시도했으면 원인 뒤에 그 목록이 붙는다(Orchestrator.rewrite_tried_clause)
+    (r"^the automatic conversion \(OpenRewrite\) failed — recipe sets not applied: (?P<sets>.+?); reason: (?P<why>.+?)"
+     r"(?:; tried: (?P<tried>[^;—]+?))? "
      r"— the files were not converted and the build ran on the unconverted tree; fix the cause and run the migration "
      r"again$",
-     r"자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: \g<sets>. 원인: \g<why>. 파일은 변환되지 않았고, "
-     r"빌드는 변환하지 않은 상태로 실행했습니다. 원인을 해결한 뒤 마이그레이션을 다시 실행해 주세요."),
+     lambda m: (f"자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: {m.group('sets')}. 원인: {m.group('why')}. "
+                + _rewrite_tried_ko(m.group("tried"))
+                + "파일은 변환되지 않았고, 빌드는 변환하지 않은 상태로 실행했습니다. 원인을 해결한 뒤 마이그레이션을 다시 "
+                "실행해 주세요.")),
     # 테스트를 컴파일하지 않은 실행의 후속 조치(Orchestrator, build.skip_test_compile)
     (r"^test sources were neither compiled nor run \(build\.skip_test_compile: true\): the owning team compiles and "
      r"fixes the tests \(`mvn test-compile`\) before relying on CI$",

@@ -14,6 +14,13 @@
     "max_llm_calls": 3,
     "blocked": [],
     "unresolved_max": 0,
+    "forbidden_flags": ["rewrite-failed"],
+    "journal_events": [
+      {"event": "rewrite", "step": "transform.rewrite", "ok": true, "rung": "tolerant",
+       "tolerated": ["enforcer.skip=true", "maven.compiler.failOnError=false"],
+       "tried": ["forked: enforcer: RequireJavaVersion: pricing-core must be built with JDK 8",
+                 "skipped: compile: warnings found and -Werror specified"], "changed_files": 2}
+    ],
     "structure_review": {
       "verdict": "issues",
       "critical": 0,

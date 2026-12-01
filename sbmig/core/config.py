@@ -367,6 +367,15 @@ class OpenRewriteConfig(BaseModel):
     # 복사본을 만들 수 없거나 false면 원래 파일을 쓴다
     # `sbmig/rewrite/settings_translate.py` ("v2.1z-ci"); other Maven calls keep `build.settings_file`.
     translate_settings: bool = True
+    # 업로드한 그대로는 JDK 21에서 빌드되지 않는 프로젝트에서도 레시피가 돌도록 실행 방식을 차례로 바꿔 본다
+    # false면 예전처럼 run 다음 runNoFork만 시도한다
+    # Rungs and their order: `sbmig/rewrite/runner.py`; contract docs/INTERFACES.md "v2.1z-cr".
+    ladder: bool = True
+    # 다른 플러그인이 실패했을 때 그 플러그인을 건너뛰고 다시 실행하는 최대 횟수(서로 다른 플러그인 수). 0이면 건너뛰지 않는다
+    skip_retries: int = Field(default=3, ge=0, le=10)
+    # 회사가 더하는 건너뛰기 속성. 한 줄이 {plugin: "<groupId>:<artifactId>" 또는 "<artifactId>", property: "<이름>[=<값>]"}다
+    # 한 플러그인에 줄이 여럿이면 모두 붙인다. 여기 있는 플러그인은 기본 표(knowledge/rewrite/skip_properties.yml)의 그 줄을 모두 대신한다
+    skip_properties: list[dict[str, str]] = Field(default_factory=list)
 
 
 class BuildConfig(BaseModel):

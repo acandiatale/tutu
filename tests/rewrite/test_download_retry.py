@@ -166,17 +166,20 @@ def test_oom_takes_precedence(ws, cfg, script):
     assert not _events(ws, "rewrite_download_retry")
 
 
-def test_download_retry_result_goes_through_nofork_fallback(ws, cfg, script):
-    # forked run: compile fork fails on a 429 → download retry (still forked) fails in compile → runNoFork succeeds
-    script["runs"] = [(1, COMPILE_LOG + RATE_LOG), (1, COMPILE_LOG), (0, OK_LOG)]
+def test_download_retry_result_goes_through_the_ladder(ws, cfg, script):
+    # forked run: compile fork fails on a 429 → download retry (still forked) fails in compile → the ladder: compile
+    # errors tolerated (fails in the compiler again) → runNoFork succeeds
+    script["runs"] = [(1, COMPILE_LOG + RATE_LOG), (1, COMPILE_LOG), (1, COMPILE_LOG), (0, OK_LOG)]
     waits: list = []
     res = _runner(ws, cfg, waits).run([RecipeRef(id=UP21)], label="spring")
-    assert res.ok and not res.forked and waits == [30]
+    assert res.ok and not res.forked and waits == [30] and res.rung == "nofork"
     assert script["calls"][1]["log"].endswith("rewrite-spring-dlretry.log")
-    assert any(c.endswith(":runNoFork") for c in script["calls"][2]["cmd"])
+    assert "-Dmaven.compiler.failOnError=false" in script["calls"][2]["cmd"]
+    assert any(c.endswith(":runNoFork") for c in script["calls"][3]["cmd"])
+    assert [t.split(":")[0] for t in res.tried] == ["forked", "tolerant"]
 
 
 def test_nofork_after_download_retry_keeps_prefix(ws, cfg, script):
-    script["runs"] = [(1, COMPILE_LOG + RATE_LOG), (1, COMPILE_LOG + RATE_LOG), (1, OTHER_LOG)]
+    script["runs"] = [(1, COMPILE_LOG + RATE_LOG), (1, COMPILE_LOG + RATE_LOG), (1, COMPILE_LOG), (1, OTHER_LOG)]
     res = _runner(ws, cfg, []).run([RecipeRef(id=UP21)])
-    assert len(script["calls"]) == 3 and not res.ok and res.error.startswith("download-retry: ")
+    assert len(script["calls"]) == 4 and not res.ok and res.error.startswith("download-retry: ")

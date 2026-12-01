@@ -18,7 +18,7 @@
   "expect": {
     "success": true,
     "exit_code": 0,
-    "max_llm_calls": 4,
+    "max_llm_calls": 1,
     "blocked": [],
     "unresolved_max": 0,
     "structure_review": {
@@ -36,31 +36,17 @@
     },
     "scripts": {
       "attempts": {
-        "new": 3,
+        "new": 0,
         "augment": 0,
         "reuse": 0
-      },
-      "cases": [
-        {
-          "l2": "compile|package_does_not_exist|javax.validation.constraints",
-          "modes": [
-            "new"
-          ]
-        },
-        {
-          "l2": "compile|package_does_not_exist|javax.validation",
-          "modes": [
-            "new"
-          ]
-        },
-        {
-          "l2": "compile|package_does_not_exist|org.springframework.boot.web.client",
-          "modes": [
-            "new"
-          ]
-        }
-      ]
+      }
     },
+    "forbidden_flags": ["rewrite-failed"],
+    "journal_events": [
+      {"event": "rewrite", "step": "transform.rewrite@common", "ok": true, "rung": "forked"},
+      {"event": "rewrite", "step": "transform.rewrite@order-service", "ok": true, "rung": "nofork-stubs"},
+      {"event": "rewrite", "step": "transform.rewrite@user-service", "ok": true, "rung": "forked"}
+    ],
     "kb": {
       "dir": "out/e2e/kb-msa-shared-lib"
     },

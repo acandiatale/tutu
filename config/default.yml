@@ -500,6 +500,22 @@ openrewrite:
   #   abort: 설정된 부모를 못 찾은 경우처럼 실행을 멈춘다.
   # 설정된 버전 자체가 저장소에 없으면 이 값과 상관없이 멈춘다(settings나 Nexus를 고쳐야 한다).
   unresolvable_asis_parent: align
+  # 업로드한 그대로는 JDK 21에서 컴파일되지 않는 프로젝트(없어진 JDK API, 오래된 Lombok, source 1.5 등)도 레시피가
+  # 돌도록, 레시피 실행이 실패하면 방식을 바꿔 차례로 다시 실행한다.
+  #   1. 평소 실행
+  #   2. 컴파일 오류를 넘기고 실행
+  #   3. 실패한 다른 플러그인(antrun, enforcer 등)을 건너뛰고 실행
+  #   4. 빌드 없이 실행(같은 프로젝트의 다른 모듈은 실행 폴더 안의 임시 저장소에 넣어 둔다)
+  # 이 속성들은 레시피 실행에만 붙고, 실제 빌드에는 붙지 않는다. false면 예전처럼 1과 빌드 없이 실행(임시 저장소 없음)만 한다.
+  ladder: true
+  # 3단계에서 서로 다른 플러그인을 몇 개까지 연달아 건너뛸지. 0이면 플러그인을 건너뛰지 않는다.
+  skip_retries: 3
+  # 회사 빌드에만 있는 플러그인을 건너뛰는 속성. 기본 표(knowledge/rewrite/skip_properties.yml)에 없는 플러그인이
+  # 레시피 실행을 막을 때 한 줄씩 더한다. 한 플러그인에 속성이 여럿이면 줄도 여럿이고 모두 붙는다.
+  # 여기 적은 플러그인은 기본 표의 그 플러그인 줄을 모두 대신한다. 예:
+  #   - {plugin: "com.example.build:company-check-plugin", property: "company.check.skip"}
+  #   - {plugin: "some-plugin", property: "some.mode=off"}      # 값이 true가 아니면 =값을 붙인다
+  skip_properties: []
 
 # --------------------------------------------------------------------------------------
 # build: Maven 실행 (검증 빌드, 수정 루프의 재빌드, 레시피 실행, effective-pom 조회)

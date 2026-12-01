@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: billing
+  mvc:
+    pathmatch:
+      matching-strategy: ant_path_matcher   # springfox 3 needs the Ant matcher on Boot 2.6+
+  sleuth:
+    sampler:
+      probability: 1.0
+  zipkin:
+    base-url: http://zipkin.example.invalid:9411
+server:
+  port: 8083

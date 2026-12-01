@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 from .env_errors import http_blocker_hit, strip_userinfo
-from .mvn import maven_global_settings
+from .mvn import maven_global_settings, settings_local_repository
 
 log = logging.getLogger("sbmig.build.pomless")
 
@@ -182,14 +182,8 @@ def classified_warnings(text: str) -> list[tuple[str, str, str]]:
 
 
 def _settings_local_repo(path: Optional[Path]) -> Optional[str]:
-    if path is None or not path.is_file():
-        return None
-    try:
-        m = re.search(r"<localRepository>\s*([^<]*?)\s*</localRepository>",
-                      path.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        return None
-    return m.group(1) if m and m.group(1) else None
+    # 진짜 <localRepository> 요소만 센다. Maven 전역 settings의 주석 속 예시 경로는 값이 아니다
+    return settings_local_repository(path)
 
 
 def _interpolate(value: str) -> Optional[str]:
