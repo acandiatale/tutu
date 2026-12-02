@@ -1,0 +1,195 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "4.3.30.RELEASE",
+  "packaging": "pom",
+  "is_multi_module": true,
+  "libraries": [
+    "javax-servlet",
+    "jsp",
+    "jaxb",
+    "javax-annotation",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [
+    "packaging check"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 1,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "aggregator-generated",
+      "ear-module-dropped",
+      "web-xml-registered",
+      "files-left-in-place"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "rewrite-failed",
+      "restructure-failed",
+      "hollow-reactor",
+      "packaged-content-missing",
+      "legacy-context-not-found"
+    ],
+    "phases": {
+      "restructure": "ok",
+      "verify": "ok"
+    },
+    "journal_events": [
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed"
+      },
+      {
+        "event": "packaging_check",
+        "side": "result",
+        "state": "ok"
+      }
+    ],
+    "packaging": {
+      "state": "ok",
+      "why": "",
+      "counts": {
+        "class": {
+          "asis": 6,
+          "found": 6,
+          "missing": 0
+        },
+        "resource": {
+          "asis": 9,
+          "found": 9,
+          "missing": 0
+        },
+        "page": {
+          "asis": 6,
+          "found": 6,
+          "missing": 0
+        },
+        "descriptor": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        },
+        "deliverable": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        }
+      },
+      "evidence_contains": [
+        "APP/pom.xml: <module> ../DEV leaves its folder",
+        "DEV/pom.xml: maven-war-plugin webResources",
+        "DEV/pom.xml: maven-antrun-plugin"
+      ],
+      "missing_absent": [
+        {
+          "kind": "class"
+        },
+        {
+          "kind": "resource"
+        },
+        {
+          "kind": "page"
+        },
+        {
+          "kind": "descriptor"
+        },
+        {
+          "kind": "deliverable"
+        }
+      ],
+      "artifacts_min": {
+        "asis": 2,
+        "result": 3
+      }
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "kb": {
+      "dir": "out/e2e/kb-company-eclipse-war"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "followups_contains": [
+      "maven-war-plugin webResources of `DEV/pom.xml` that went to WEB-INF/classes are copied into the classes of `tally-back` by the build now: `src` (copy-resources at process-resources; excludes `applicationContext.xml`; Java sources excluded `**/*.java`); `${project.build.directory}` (copy-resources at prepare-package; includes `applicationContext.xml`)",
+      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`"
+    ],
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "tally-back",
+            "tally-front",
+            "tally-boot"
+          ]
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "tally-boot/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tally-boot/src/main/java/**/*Application.java",
+          "contains": "\"classpath:legacy-config/applicationContext.xml\""
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "tally-boot/src/main/resources/legacy-config/applicationContext.xml",
+          "source": "DEV/src/applicationContextWeb.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tally-back/pom.xml",
+          "contains": "<id>web-resources-to-classes-2</id>"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "tally-back/target/tally-comp-1.0.0-SNAPSHOT.jar",
+          "present": [
+            "applicationContext\\.xml",
+            "config/tally\\.properties",
+            "mapper/OrderMapper\\.xml",
+            "query/order-query\\.xml",
+            "log4j\\.properties"
+          ],
+          "absent": [
+            "WEB-INF/.*",
+            ".*\\.java"
+          ]
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "tally-boot/target/tally-boot-1.0.0-SNAPSHOT.war",
+          "present": [
+            "WEB-INF/classes/legacy-config/applicationContext\\.xml",
+            "WEB-INF/lib/tally-comp-1\\.0\\.0-SNAPSHOT\\.jar",
+            "WEB-INF/lib/tally-front-1\\.0\\.0-SNAPSHOT\\.jar"
+          ]
+        }
+      }
+    ]
+  }
+}

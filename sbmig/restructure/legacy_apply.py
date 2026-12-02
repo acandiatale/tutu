@@ -32,6 +32,9 @@ log = logging.getLogger("sbmig.restructure")
 LEGACY_DIR = "legacy-config"
 STASH = "asis-webinf"                       # restructurer.WEBINF_STASH와 같은 값이어야 한다
 NON_LEGACY_CASES = (CaseType.SPRING_BOOT, CaseType.MSA)
+NOT_FOUND_FLAG = "legacy-context-not-found"   # web.xml이 선언한 컨텍스트 파일을 찾지 못했다
+IMPORT_LIMIT = 50                            # 목록으로 찾은 컨텍스트에서 따라갈 import 파일 수의 상한
+LIMIT = "\x02limit"                          # 상한에 닿아 다 확인하지 못했다
 
 
 class LegacyContextMixin:
@@ -289,11 +292,42 @@ class LegacyContextMixin:
                 skipped[x] = "kept outside the migrated build"
         entries: list[tuple[str, str]] = []
         unresolved: list[str] = []
+        built_names: dict[str, str] = {}      # 빌드가 만들던 컨텍스트의 원래 파일: 선언한 파일 이름
+        decl: dict[str, tuple[str, str]] = {}  # 그 원래 파일: 선언한 자리(종류, 경로). 상대 <import>를 여기서 푼다
+        declared: list[tuple[str, str, str, str]] = []   # (역할, 위치, 처리, 값) 인수인계 줄의 재료
         model = self._lc_web_model(c)
+        web_xml = (self._lc_web_xml_paths(c) or [""])[0]
         if LC.entry_xml_only and model is not None:
             for role, locs in lc.entry_locations(model, rules):
                 for loc in locs:
-                    files, why = lc.resolve_location(loc, pool, web_dirs)
+                    # web.xml의 context-param이 정의하는 ${…}는 그 값으로 바꿔서 찾는다
+                    loc2, open_key = self._lc_substitute(loc, model)
+                    files, why = lc.resolve_location(loc2, pool, web_dirs) if not open_key else ([], "placeholder")
+                    judged = False                 # 이 위치의 인수인계 줄을 이미 정했다
+                    if not files and not open_key:
+                        # 이번 실행이 클래스로 복사하게 한 소스 트리 폴더도 클래스패스 루트다
+                        root, cpath = self._lc_location_on_copy_root(c, loc2, pool)
+                        # 목록으로 찾은 컨텍스트와 같은 import 검사를 거친다. 확인하지 못한 import가 있으면 가져오지 않는다
+                        bad = self._lc_unresolved_import(c, root, ("resource", cpath), pool, web_dirs) if root else ""
+                        if root and bad:
+                            declared.append((role, loc, "root-import", f"{root}\x01{bad}"))
+                            judged = True
+                        elif root:
+                            files = [root]
+                    if not files and not judged:
+                        # 트리에 없는 위치다. 산출물 목록의 원래 파일을 복사하거나, 적힌 그대로 가져오거나, 알린다
+                        try:
+                            how, value, place = ("placeholder", open_key, ("", "")) if open_key else \
+                                self._lc_declared(c, loc2, web_xml, pool, web_dirs)
+                        except Exception as e:  # noqa: BLE001 - 한 위치 때문에 재구성이 실패하면 안 된다
+                            how, value, place = "unusable", f"{type(e).__name__}: {e}", ("", "")
+                        declared.append((role, loc, how, value))
+                        if how == "copy":
+                            files = [value]
+                            built_names.setdefault(value, posixpath.basename(place[1]))
+                            decl.setdefault(value, place)
+                        elif how in ("pattern", "copied"):
+                            files = ["\x00" + (value if how == "pattern" else value.split("\x01", 1)[1])]
                     if not files:
                         unresolved.append(f"{loc} ({role}: {why})")
                     for f in files:
@@ -324,6 +358,9 @@ class LegacyContextMixin:
         loaded: set[str] = set()
         reached_by: dict[str, str] = {}
         for asis, role in entries:
+            if asis.startswith("\x00"):      # 적힌 그대로 가져오는 위치다
+                listed.append(asis)
+                continue
             if asis in loaded:                # 앞 진입 XML의 <import>로 이미 복사됐다
                 skipped[asis] = f"reached by <import> from {posixpath.basename(reached_by.get(asis, '?'))}"
                 continue
@@ -332,7 +369,7 @@ class LegacyContextMixin:
                 c.note(f"xml bean config {asis} not found at {cur}; not imported")
                 continue
             if asis not in copies:
-                name = posixpath.basename(cur)
+                name = built_names.get(asis) or posixpath.basename(cur)
                 if f"{LEGACY_DIR}/{name}" in taken:
                     name = f"{posixpath.basename(posixpath.dirname(cur))}-{name}"
                 cp = f"{LEGACY_DIR}/{name}"
@@ -342,15 +379,17 @@ class LegacyContextMixin:
             listed.append(asis)
             loaded.add(asis)
             self._lc_follow_imports(c, asis, res_dir, all_xml if not LC.exclude_test_xml else pool, web_dirs,
-                                    copies, taken, loaded, reached_by)
+                                    copies, taken, loaded, reached_by, decl)
         for asis, frm in reached_by.items():
             if asis not in listed:
                 skipped.setdefault(asis, f"reached by <import> from {posixpath.basename(frm)}")
         for x in pool:
             if x not in loaded and x not in skipped:
                 skipped[x] = "not in contextConfigLocation" if by_entry else "not imported"
-        imports = [f"classpath:{copies[a]}" for a in listed if a in copies]
+        imports = [a[1:] if a.startswith("\x00") else f"classpath:{copies[a]}" for a in listed
+                   if a.startswith("\x00") or a in copies]
         res.xml_imports = list(imports)
+        self._lc_declared_context_lines(c, declared, copies)
         res.xml_skipped = [f"{x} ({why})" for x, why in skipped.items()]
         self._lc_edit_copies(c, boot, res_dir, copies, roles, comp_dirs)
         if imports:
@@ -376,6 +415,330 @@ class LegacyContextMixin:
             log.debug("journal legacy_xml_imports skipped: %s", e)
         return imports
 
+    @staticmethod
+    def _lc_substitute(loc: str, model: Any) -> tuple[str, str]:
+        """위치의 ``${…}``를 web.xml context-param 값(없으면 기본값)으로 바꿔 (위치, "")를 반환한다.
+        값을 정할 수 없는 키가 있으면 (원래 위치, 그 키)를 반환한다."""
+        if "${" not in loc:
+            return loc, ""
+        # 중첩된 플레이스홀더(${app.${tier}})는 바깥 표현 전체를 이름으로 쓴다
+        m = re.search(r"\$\{[^}]*\$\{", loc)
+        if m:
+            i, depth, j = m.start(), 0, m.start()
+            while j < len(loc):
+                if loc.startswith("${", j):
+                    depth, j = depth + 1, j + 2
+                    continue
+                if loc[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            return loc, loc[i:j + 1]
+        keys = lc.placeholder_keys(loc)
+        if not keys:
+            return loc, loc[loc.find("${"):]
+        params = dict(getattr(model, "context_params", {}) or {})
+        out = loc
+        for k, default in keys:
+            v = params.get(k)
+            if v is None or not str(v).strip():
+                v = default
+            # 값이 없거나, 값에 다시 플레이스홀더가 있으면(자기 자신 포함) 정할 수 없다
+            if v is None or "${" in str(v):
+                return loc, k
+            out = re.sub(r"\$\{" + re.escape(k) + r"(?::[^}]*)?\}", lambda _m, v=str(v).strip(): v, out)
+        return out, ""
+
+    def _lc_declared(self, c: "_Ctx", loc: str, web_xml: str, pool: list[str],
+                     web_dirs: list[str]) -> tuple[str, str, tuple[str, str]]:
+        """트리에 없는 컨텍스트 위치 하나를 어떻게 처리할지 정해 (처리, 값, 선언한 자리)를 반환한다.
+        결과물에 그 파일이 있다고 sbmig가 확인한 경우에만 가져온다.
+        - ``copy``: 산출물 목록이 알려 준 원래 파일(값)을 선언한 이름으로 복사해 가져온다. 안의 상대 import가 모두 풀려야 한다
+        - ``copied``: 이번 실행이 쓴 복사 단계가 그 이름을 클래스에 넣는다. 값은 "실행 id\x01가져올 위치"다
+        - ``pattern``: 패턴이라 적힌 그대로 가져온다
+        - 그 밖(``classpath``, ``outside``, ``missing``, ``unusable``, ``import``)은 가져오지 않고 플래그를 단다
+
+        Rules: docs/INTERFACES.md "v2.1z-cw", "A declared context"; the listing is `packaged.load_asis_listing`."""
+        v = loc.strip()
+        low = v.lower()
+        if "*" in v or "?" in v or low.startswith("classpath*:"):
+            return "pattern", v, ("", "")
+        if low.startswith(("file:", "http:", "https:", "jar:", "ftp:")):
+            return "outside", v, ("", "")
+        if low.startswith("classpath:"):
+            kind, path = "resource", v.split(":", 1)[1]
+        else:
+            kind, path = "page", v
+        raw = path.replace("\\", "/").lstrip("/")
+        path = posixpath.normpath(raw) if raw else ""
+        name = posixpath.basename(path)
+        if not raw or not name or name in (".", "..") or path.startswith("..") or raw.endswith(("/", "/.", "/..")):
+            return "unusable", "the location names no file", ("", "")
+        if kind == "page" and path.startswith("WEB-INF/classes/"):
+            kind, path = "resource", path[len("WEB-INF/classes/"):]
+        origin, why = self._lc_listing_origin(c, kind, path, web_xml, pool)
+        if origin:
+            bad = self._lc_unresolved_import(c, origin, (kind, path), pool, web_dirs)
+            if bad:
+                return "import", f"{origin}\x01{bad}", ("", "")
+            return "copy", origin, (kind, path)
+        if kind == "resource":
+            eid = self._lc_copy_step_for(c, path)
+            if eid:
+                return "copied", f"{eid}\x01classpath:{path}", ("", "")
+            # 같은 이름의 프로젝트 파일이 있으면 "없다"고 하지 않고, 그 위치에 들어가는지 모른다고 쓴다
+            same = sorted(x for x in pool if x == path or x.endswith("/" + path))
+            if same:
+                return "unplaced", same[0], ("", "")
+            return "classpath", why, ("", "")
+        return "missing", why, ("", "")
+
+    def _lc_copy_step_for(self, c: "_Ctx", path: str) -> str:
+        """이번 실행이 쓴 빌드 폴더 복사 단계 중 includes로 이 클래스패스 경로를 고르는 실행 id를 반환한다. 없으면 빈 값이다.
+        includes가 없는 실행은 세지 않는다."""
+        for eid, target, includes, excludes in c.classes_copies:
+            rest = path[len(target) + 1:] if target and path.startswith(target + "/") else (path if not target else "")
+            if not rest or not includes:
+                continue
+            if any(lc.ant_match(i, rest) for i in includes) and not any(lc.ant_match(x, rest) for x in excludes):
+                return eid
+        return ""
+
+    def _lc_unresolved_import(self, c: "_Ctx", origin: str, place: tuple[str, str], pool: list[str],
+                              web_dirs: list[str]) -> str:
+        """목록으로 찾은 컨텍스트와 그것이 가져오는 파일의 ``<import>`` 중 결과물에 있다고 확인하지 못한 것을 반환한다.
+        모두 확인되면 빈 값이다. 따라갈 파일이 상한(50개)을 넘으면 ``LIMIT``를 반환한다.
+        - 상대 경로는 선언한 자리를 기준으로 푼다
+        - ``classpath:``는 클래스패스 루트의 파일이거나 이번 실행의 복사 단계가 고르는 이름일 때만 확인된 것이다
+        - ``classpath*:``와 패턴은 확인된 것으로 본다. ``file:``, ``http:``, ``${…}``는 확인하지 못한 것이다"""
+        queue: list[tuple[str, tuple[str, str]]] = [(origin, place)]
+        seen: set[str] = set()
+        while queue:
+            cur_asis, here = queue.pop(0)
+            if cur_asis in seen:
+                continue
+            if len(seen) >= IMPORT_LIMIT:
+                return LIMIT
+            seen.add(cur_asis)
+            try:
+                text = c.ws.read(c.new_location(cur_asis))
+            except (OSError, UnicodeDecodeError):
+                return posixpath.basename(cur_asis)
+            for el in lc.elements(text, ("import",)):
+                r = el.attrs.get("resource", "").strip()
+                if not r:
+                    continue
+                low = r.lower()
+                if low.startswith("classpath*:") or "*" in r or "?" in r:
+                    continue
+                if "${" in r:
+                    return r
+                if low.startswith("classpath:"):
+                    p = posixpath.normpath(r.split(":", 1)[1].lstrip("/") or ".")
+                    if any(lc.classpath_rel(x) == p for x in pool) or self._lc_copy_root_file(c, p) \
+                            or self._lc_copy_step_for(c, p):
+                        continue
+                    return r
+                if re.match(r"^[A-Za-z][\w+.-]*:", r):
+                    return r
+                t0, nxt = self._lc_declared_relative(c, here, r, pool, web_dirs)
+                if not t0:
+                    return r
+                queue.append((t0, nxt))
+        return ""
+
+    @staticmethod
+    def _lc_copy_root_file(c: "_Ctx", path: str) -> str:
+        """이번 실행이 클래스로 복사하게 한 소스 트리 폴더에서 클래스패스 경로 ``path``가 되는 파일을 찾아 반환한다.
+        그 복사 단계의 includes와 excludes가 고르는 파일만 센다. 없으면 빈 값이다."""
+        for folder, sub, includes, excludes in c.classes_folders:
+            if sub and not path.startswith(sub + "/"):
+                continue
+            rest = path[len(sub) + 1:] if sub else path
+            if not rest or rest.startswith(".."):
+                continue
+            if includes and not any(lc.ant_match(i, rest) for i in includes):
+                continue
+            if any(lc.ant_match(x, rest) for x in excludes):
+                continue
+            cand = f"{folder}/{rest}"
+            if c.ws.exists(cand):
+                return cand
+        return ""
+
+    def _lc_location_on_copy_root(self, c: "_Ctx", loc: str, pool: list[str]) -> tuple[str, str]:
+        """``classpath:<p>``나 ``/WEB-INF/classes/<p>`` 위치가 복사 단계의 소스 트리 폴더에 있는 파일이면 (경로, p)를 반환한다.
+        경로는 분석이 찾은 설정 파일이면 그 as-is 경로, 아니면 지금 경로다. 없으면 ("", "")다."""
+        v = loc.strip()
+        if "*" in v or "?" in v or "${" in v:
+            return "", ""
+        if v.lower().startswith("classpath:"):
+            p = v.split(":", 1)[1]
+        else:
+            p = v.lstrip("/")
+            if not p.startswith("WEB-INF/classes/"):
+                return "", ""
+            p = p[len("WEB-INF/classes/"):]
+        p = posixpath.normpath(p.replace("\\", "/").lstrip("/")) if p.strip("/") else ""
+        if not p or p.startswith(".."):
+            return "", ""
+        cur = self._lc_copy_root_file(c, p)
+        if not cur:
+            return "", ""
+        return next((x for x in pool if c.new_location(x) == cur), cur), p
+
+    def _lc_listing_origin(self, c: "_Ctx", kind: str, path: str, web_xml: str,
+                           pool: list[str]) -> tuple[str, str]:
+        """산출물 목록에서 (종류, 경로) 자리 파일의 원래 프로젝트 파일을 찾아 (as-is 경로, "")를 반환한다.
+        찾지 못하면 ("", 이유)다. 같은 내용의 파일이 여럿이면 이관한 빌드 안, 산출물을 만든 모듈 안,
+        경로 끝이 항목 경로와 같은 파일 순으로 고른다."""
+        from sbmig.analyze.packaged import declared_entry, load_asis_listing
+        from sbmig.report.markdown import md_span
+
+        if c.asis_listing is None:
+            c.asis_listing = load_asis_listing(c.ws.run_dir) or {}
+        if not c.asis_listing:
+            return "", "no listing of the as-is artifacts"
+        loc = f"classpath:{path}" if kind == "resource" else f"/{path}"
+        entry = declared_entry(c.asis_listing, loc, web_xml=web_xml)
+        if entry is None:
+            return "", "the as-is artifacts do not hold it"
+        origin = str(entry.get("source") or "").replace("\\", "/").strip()
+        if not origin:
+            return "", "the as-is artifacts do not name the project file it came from"
+        if origin.startswith(("/", "../")) or posixpath.normpath(origin) != origin:
+            return "", f"its source {md_span(origin)} is no project file"
+        outside = getattr(c.ws, "is_outside_build", None)
+
+        mods = [c.p(m) for m in (getattr(c, "comp_rel", None), getattr(c, "boot_rel", None),
+                                 getattr(c, "front_rel", None)) if m]
+
+        def out(p: str) -> bool:
+            # 남겨 둔 파일이거나, 모듈 구조로 나눈 뒤 어느 모듈에도 들지 않은 파일은 이관한 빌드 밖이다
+            cur = c.new_location(p)
+            if callable(outside) and (outside(p) or outside(cur)):
+                return True
+            return bool(mods) and not any(cur.startswith(m + "/") for m in mods)
+
+        try:
+            data = c.ws.abs(c.new_location(origin)).read_bytes() if c.ws.exists(c.new_location(origin)) else None
+        except OSError:
+            data = None
+        module = str(entry.get("module") or "")
+        cands = [origin]
+        if data is not None:
+            for x in pool:
+                cur = c.new_location(x)
+                try:
+                    if x != origin and c.ws.exists(cur) and c.ws.abs(cur).read_bytes() == data:
+                        cands.append(x)
+                except OSError:
+                    continue
+        cands = [x for x in cands if c.ws.exists(c.new_location(x))]
+        if not cands:
+            return "", f"its source {md_span(origin)} is no file of the migrated build"
+        cands.sort(key=lambda x: (out(x), not (not module or x.startswith(module + "/")),
+                                  not (x == path or x.endswith("/" + path)), x != origin, x))
+        best = cands[0]
+        if out(best):
+            return "", f"its source {md_span(origin)} is kept outside the migrated build"
+        return best, ""
+
+    def _lc_declared_relative(self, c: "_Ctx", place: tuple[str, str], r: str,
+                              cands: list[str], web_dirs: list[str]) -> tuple[str, tuple[str, str]]:
+        """선언한 자리를 기준으로 상대 ``<import>`` 하나를 풀어 (as-is 또는 현재 경로, 그 파일의 자리)를 반환한다.
+        산출물 목록의 그 자리 항목과 원래 파일을 먼저, 그다음 트리의 같은 자리를 본다. 찾지 못하면 ("", 자리)다."""
+        kind, path = place
+        want = posixpath.normpath(posixpath.join(posixpath.dirname(path), r.lstrip("/")))
+        if kind == "resource" and want.startswith(".."):
+            # WEB-INF/classes를 벗어나는 ..는 웹 루트에서 이어진다
+            web = posixpath.normpath(posixpath.join("WEB-INF/classes", want))
+            kind, want = ("resource", web[len("WEB-INF/classes/"):]) if web.startswith("WEB-INF/classes/") \
+                else ("page", web)
+        here = (kind, want)
+        if want.startswith("..") or want in ("", "."):
+            return "", here
+        origin, _why = self._lc_listing_origin(c, kind, want, (self._lc_web_xml_paths(c) or [""])[0], cands)
+        if origin:
+            return origin, here
+        if kind == "resource":
+            cand = self._lc_copy_root_file(c, want)
+            if cand:
+                return cand, here
+            hits = [x for x in cands if lc.classpath_rel(x) == want]
+        else:
+            hits = [x for x in cands if lc.web_rel(x, web_dirs) == want]
+            if not hits:
+                # 빈 설정으로 보지 않은 파일도 웹 루트의 그 위치에 있으면 쓴다
+                base = c.base + "/" if getattr(c, "base", "") else ""
+                for d in web_dirs:
+                    for asis in (posixpath.normpath(f"{base}{d}/{want}"), posixpath.normpath(f"{d}/{want}")):
+                        if c.ws.exists(c.new_location(asis)) and asis not in hits:
+                            hits.append(asis)
+                hits = hits[:1]
+        return (hits[0] if len(hits) == 1 else ""), here
+
+    def _lc_declared_context_lines(self, c: "_Ctx", declared: list[tuple[str, str, str, str]],
+                                   copies: dict[str, str]) -> None:
+        """web.xml이 선언했지만 트리에 없던 컨텍스트 위치마다 인수인계 줄을 남긴다.
+        가져오지 않은 위치가 있으면 플래그 ``legacy-context-not-found``를 단다. 문장은 아는 것만 말한다."""
+        from sbmig.report.markdown import md_span
+
+        flag = False
+        for role, loc, how, value in declared:
+            what = f"web.xml declares the {role} context {md_span(loc)}"
+            if how == "copy" and copies.get(value):
+                c.followup(f"{what}, a file the as-is build made: the as-is WAR packaged {md_span(value)} there, so "
+                           f"its copy is imported as {md_span('classpath:' + copies[value])}")
+                continue
+            if how == "pattern":
+                c.followup(f"{what}, a pattern: it is imported as written ({md_span(value)}); Spring Boot loads "
+                           "the files that match on the classpath, possibly none")
+                continue
+            if how == "copied":
+                eid, imp = value.split("\x01", 1)
+                c.followup(f"{what}, a file this run's copy step {md_span(eid)} puts into the classes: imported as "
+                           f"written ({md_span(imp)})")
+                continue
+            flag = True
+            if how == "classpath":
+                c.followup(f"{what}, which is not in the project and sbmig could not confirm that the result provides "
+                           "it (a library jar may): it is not imported — add the import if something provides it")
+            elif how == "outside":
+                c.followup(f"{what}, which names a location outside the application: it is not imported")
+            elif how == "placeholder":
+                c.followup(f"{what}, which depends on the value {md_span(value)}, which web.xml does not define: it "
+                           "is not imported")
+            elif how == "root-import":
+                found, r = value.split("\x01", 1)
+                cause = (f"its imports could not all be followed (more than {IMPORT_LIMIT} files)" if r == LIMIT else
+                         f"sbmig could not confirm that the file its <import resource={md_span(r)}> names is in the "
+                         "result")
+                c.followup(f"{what}: the project file {md_span(c.new_location(found))} is copied into the classes "
+                           f"there, but {cause}: it is not imported")
+            elif how == "import" and value.endswith("\x01" + LIMIT):
+                origin = value.split("\x01", 1)[0]
+                c.followup(f"{what}: the as-is WAR packaged {md_span(origin)} there, but its imports could not all "
+                           f"be followed (more than {IMPORT_LIMIT} files): it is not imported")
+            elif how == "unplaced":
+                c.followup(f"{what}, which matches the project file {md_span(value)}, but sbmig could not confirm "
+                           "that the result puts it at that place: it is not imported — add the import if the build "
+                           "packages it there")
+            elif how == "import":
+                origin, r = value.split("\x01", 1)
+                c.followup(f"{what}: the as-is WAR packaged {md_span(origin)} there, but sbmig could not confirm "
+                           f"that the file its <import resource={md_span(r)}> names is in the result: it is not "
+                           "imported")
+            elif how == "unusable":
+                c.followup(f"{what}, which cannot be imported ({value}): it is not imported — check the location in "
+                           "web.xml")
+            else:
+                c.followup(f"{what}, which is no file of the migrated project ({value}): it is not imported, and "
+                           "the application starts without it until it is provided")
+        if flag and NOT_FOUND_FLAG not in c.result.flags:
+            c.result.flags.append(NOT_FOUND_FLAG)
+
     def _lc_copy(self, c: "_Ctx", cur: str, dst: str) -> None:
         """파일을 바이트 그대로 복사한다. EUC-KR XML의 인코딩 선언이 계속 맞아야 하기 때문이다.
         같은 내용의 파일이 이미 있으면 그대로 둔다."""
@@ -390,7 +753,7 @@ class LegacyContextMixin:
 
     def _lc_follow_imports(self, c: "_Ctx", asis: str, res_dir: str, cands: list[str], web_dirs: list[str],
                            copies: dict[str, str], taken: dict[str, str], loaded: set[str],
-                           reached_by: dict[str, str]) -> None:
+                           reached_by: dict[str, str], decl: Optional[dict[str, tuple[str, str]]] = None) -> None:
         """복사한 XML의 ``<import resource>``를 따라가며 연결된 파일도 그 옆에 복사한다.
         - 상대 경로는 복사한 위치 기준으로 같은 상대 경로에 둔다. 앞의 ``/``는 Spring이 무시한다
         - ``classpath:`` 파일 하나를 가리키거나 ``legacy-config/`` 밖을 가리키는 경로는 복사본을 가리키게 고친다
@@ -415,6 +778,18 @@ class LegacyContextMixin:
                     absolute = True
                 elif low.startswith(("file:", "http:", "https:")):
                     continue
+                elif decl and imp in decl and not wildcard:
+                    # 산출물 목록으로 찾은 컨텍스트다. 원래 파일의 폴더가 아니라 선언한 자리를 기준으로 푼다
+                    t0, place = self._lc_declared_relative(c, decl[imp], r, cands, web_dirs)
+                    if not t0:
+                        from sbmig.report.markdown import md_span
+                        c.followup(f"<import resource={md_span(r)}> in {md_span(cp)} resolves to no file at the "
+                                   "place web.xml declared its context: left as it is — provide that file next to "
+                                   "the copy")
+                        continue
+                    decl.setdefault(t0, place)
+                    targets = [t0]
+                    absolute = False
                 else:
                     want = posixpath.normpath(posixpath.join(posixpath.dirname(imp), r.lstrip("/")))
                     targets = [x for x in cands if lc.ant_match(want, x)] if wildcard else \

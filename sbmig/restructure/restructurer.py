@@ -90,6 +90,7 @@ from .jsp_jakarta import rename_jsp_files
 from .legacy_apply import LegacyContextMixin
 from .pom_editor import PomEditError, PomEditor, property_ref
 from .system_jars import bundled_jar_followup, copy_jar_to_module_lib, webinf_left_followup
+from .web_resources import classes_sub, classpath_web_resources
 from .webxml_registrations import CLASS_NAME as WEB_XML_CLASS
 from .webxml_registrations import RULES_FILE as WEB_XML_RULES
 from .webxml_registrations import ClassInfo, RegistrationFacts, load_skip_rules, plan_registrations
@@ -129,6 +130,7 @@ SERVLET_COMPONENT_SCAN_FQCN = "org.springframework.boot.web.server.servlet.conte
 FALLBACK_PACKAGE = "com.company.app"
 BUILD_TO_COMP = ("sourceDirectory", "scriptSourceDirectory", "testSourceDirectory", "resources", "testResources",
                  "filters")
+CLASSES_TARGET = "WEB-INF/classes"          # 이 아래로 가는 war webResources는 클래스패스 리소스다
 
 PLACEHOLDER_BEGIN = "# --- sbmig externalized-config"
 PLACEHOLDER_END = "# --- end sbmig externalized-config"
@@ -308,6 +310,13 @@ class _Ctx:
     # 접수 단계의 as-is effective pom 정보. 재구성마다 한 번 읽고, 쓸 수 없으면 None
     asis_data: Any = None
     asis_data_loaded: bool = False
+    # 이번 실행이 클래스로 복사하게 한 소스 트리 폴더(comp 기준 폴더, WEB-INF/classes 아래 경로, includes, excludes).
+    # 컨텍스트와 <import>를 찾을 때 클래스패스 루트로 쓴다
+    classes_folders: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
+    # 이번 실행이 쓴 빌드 폴더 복사 단계(실행 id, WEB-INF/classes 아래 경로, includes, excludes)
+    classes_copies: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
+    # 계획 끝에 기록한 기존 빌드 산출물 목록(logs/asis-artifacts.json). 아직 읽지 않았으면 None, 없으면 빈 dict
+    asis_listing: dict[str, Any] | None = None
     # 레거시 Spring 설정 처리(legacy_apply.py)에서 쓰는 상태
     legacy_rules: Any = None
     props_written: dict[str, str] = field(default_factory=dict)
@@ -1285,6 +1294,8 @@ class Restructurer(LegacyContextMixin):
                         paths.append(t)
             # war 플러그인의 warSourceDirectory, webResources도 소스와 함께 옮긴다. front와 comp로는 _populate_front가 나눈다
             paths.extend(w.dir for w in pom_web_dirs(ed.to_string()))
+            # WEB-INF/classes로 복사하던 webResources 폴더도 옮긴다. comp 모듈의 빌드가 복사한다
+            paths.extend(it.directory for it in classpath_web_resources(ed) if not it.why and not it.in_build)
         for pth in paths:
             pth = re.sub(r"^\$\{(?:project\.)?basedir\}/?", "", pth).strip().strip("/")
             if not pth or "${" in pth or pth.startswith(("..", "/")) or ":" in pth:
@@ -2094,6 +2105,7 @@ class Restructurer(LegacyContextMixin):
         web root(warSourceDirectory, webResources), source 디렉토리, resources, testResources를 본다."""
         text = ed.to_string()
         out = [w.dir for w in pom_web_dirs(text, allow_parent=True)] + pom_build_dirs(text, allow_parent=True)
+        out += [it.directory for it in classpath_web_resources(ed) if not it.why and not it.in_build]
         build = ed.find("build")
         if build is not None:
             d = clean_pom_dir(ed.text_of(build, "testSourceDirectory"), allow_parent=True)
@@ -2513,9 +2525,94 @@ class Restructurer(LegacyContextMixin):
                 if k not in root_props and not ed.has_property(k) and k != NAME_PROP:
                     ed.set_property(k, v)
         self._fix_java(c, ed, top=role)
+        self._carry_classpath_web_resources(c, ed, sources, comp)
         self._strip_war_web_config(c, ed)
         self._strip_ear_plugin(c, ed)
         ed.save()
+
+    def _carry_classpath_web_resources(self, c: _Ctx, ed: PomEditor, sources: list[PomEditor], comp: str) -> None:
+        """as-is war 플러그인이 WEB-INF/classes에 복사하던 폴더를 comp 모듈의 빌드가 같은 방식으로 복사하게 한다.
+        - 필터링하지 않는 webResource마다 copy-resources 실행 하나를 적는다. ``<build><resources>``는 쓰지 않는다
+        - 필터링하던 것, profile 안의 것, 경로를 풀지 못한 것, 폴더가 comp에 없는 것은 적지 않고 인수인계 한 줄을 남긴다
+        - as-is pom마다 적은 내용을 인수인계 한 줄로 남긴다
+
+        Directories are rebased like `_remap_dirs` (module-relative = comp-relative, `../` through
+        `c.relocated`). Properties come from the pom chain and the intake's as-is effective pom
+        (`_asis_capture`). docs/INTERFACES.md "v2.1z-cw"."""
+        from sbmig.report.markdown import md_span
+
+        from .web_resources import (
+            add_copy_execution,
+            classpath_web_resources,
+            describe,
+            holds_sources,
+            profile_classes_web_resources,
+            resources_plugin_conflict,
+        )
+
+        cap = self._asis_capture(c) or {}
+        props = dict(cap.get("properties") or {}) if isinstance(cap, dict) else {}
+        comp_mod = c.comp_rel or comp
+        # 모듈의 소스 폴더. 합친 모듈의 src/main/java가 같은 폴더 아래 있으면 그것도 소스 폴더다
+        src_dirs = [d for d in (ed.text_of(ed.find("build"), "sourceDirectory") if ed.find("build") is not None
+                                else None, "src/main/java") if d and c.ws.abs(f"{comp}/{d}").is_dir()]
+        lines: dict[str, list[str]] = {}
+        # 기존 maven-resources-plugin의 플러그인 수준 설정은 새 실행에 합쳐진다. 그런 모듈은 복사 단계를 쓰지 않는다
+        conflict = ""
+        for pom_ed in (ed, *sources):
+            keys = resources_plugin_conflict(pom_ed)
+            if keys:
+                conflict = (f"{md_span(c.ws.rel(pom_ed.path))} gives maven-resources-plugin a plugin-level "
+                            f"configuration ({', '.join(md_span(k) for k in keys)}) that would apply to the copy "
+                            "step too")
+                break
+
+        def left(raw: str, rel: str, target: str, why: str) -> None:
+            where = CLASSES_TARGET + (f"/{target}" if target else "")
+            c.followup(f"maven-war-plugin webResource {md_span(raw or '-')} of {md_span(rel)} (targetPath "
+                       f"{md_span(where)}) was not carried to {md_span(comp_mod)}: {why} — copy it into the classes "
+                       f"of {md_span(comp_mod)} by hand if the application reads those files from the classpath")
+
+        for src in sources:
+            if src.packaging() == "ear":
+                continue
+            rel = c.ws.rel(src.path)
+            for pid, raw in profile_classes_web_resources(src):
+                left(raw, rel, "", f"it is declared inside the profile {md_span(pid)}")
+            for item in classpath_web_resources(src, props):
+                item.pom = rel
+                if not item.why and item.filtered:
+                    item.why = ("the war plugin filtered it and its filters went with the war plugin's "
+                                "configuration, so they have to be declared with it")
+                if not item.why and not item.in_build:
+                    d = self._comp_dir(c, src, item.directory)
+                    if not d:
+                        item.why = "the directory was not moved into the migrated build"
+                    elif not c.ws.abs(f"{comp}/{d}").is_dir():
+                        item.why = f"the directory is not in {md_span(comp_mod)} after the restructure"
+                    else:
+                        item.directory = d
+                        # 소스 폴더를 품은 폴더면 Java 소스가 jar에 들어가지 않게 제외한다
+                        item.java_excluded = holds_sources(d, src_dirs)
+                directory = ("${project.build.directory}" + (f"/{item.directory}" if item.directory else "")
+                             if item.in_build else item.directory)
+                if not item.why and conflict:
+                    item.why = conflict
+                eid = ""
+                if not item.why:
+                    eid, item.why = add_copy_execution(ed, item, directory)
+                if item.why:
+                    left(item.raw, rel, item.target, item.why)
+                    continue
+                lines.setdefault(rel, []).append(describe(item, directory))
+                if not item.in_build:
+                    c.classes_folders.append((f"{comp}/{item.directory}", item.target, list(item.includes),
+                                              [*item.excludes, *(["**/*.java"] if item.java_excluded else [])]))
+                else:
+                    c.classes_copies.append((eid, item.target, list(item.includes), list(item.excludes)))
+        for rel, parts in lines.items():
+            c.followup(f"maven-war-plugin webResources of {md_span(rel)} that went to {CLASSES_TARGET} are copied "
+                       f"into the classes of {md_span(comp_mod)} by the build now: {'; '.join(parts)}")
 
     def _remap_dirs(self, c: _Ctx, ed: PomEditor, el: Any, src: PomEditor) -> None:
         """comp pom에 복사한 <build> 디렉토리 요소의 ``../`` 경로를 comp 안으로 옮긴 위치(``c.relocated``)로 고친다.
@@ -3352,6 +3449,9 @@ class Restructurer(LegacyContextMixin):
             text = ed.to_string()
             for w in pom_web_dirs(text, allow_parent=True):
                 d = self._comp_dir(c, ed, w.dir)
+                # WEB-INF/classes로 복사하던 webResources는 웹 콘텐츠가 아니다. 없는 것처럼 정한다
+                if classes_sub(w.target) is not None:
+                    continue
                 if d and all(d != x for x, _ in roots):
                     roots.append((d, w.target))
             for d in pom_build_dirs(text, allow_parent=True):

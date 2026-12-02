@@ -219,7 +219,8 @@ def entry_locations(model: Any, rules: LegacyContextRules) -> list[tuple[str, li
     if not annotation(params.get("contextClass")):
         if params.get("contextConfigLocation", "").strip():
             out.append(("root", split_locations(params["contextConfigLocation"])))
-        elif has_listener and rules.root_default:
+        # 값이 빈 contextConfigLocation이 있으면 Spring은 아무 파일도 읽지 않는다
+        elif has_listener and rules.root_default and "contextConfigLocation" not in params:
             out.append(("root", [rules.root_default]))
     for s in getattr(model, "servlets", []) or []:
         if not s.servlet_class or s.servlet_class not in rules.dispatcher_servlets:
@@ -229,7 +230,8 @@ def entry_locations(model: Any, rules: LegacyContextRules) -> list[tuple[str, li
             continue
         if ip.get("contextConfigLocation", "").strip():
             out.append((f"servlet {s.name}", split_locations(ip["contextConfigLocation"])))
-        elif rules.servlet_default:
+        # 빈 값이거나 contextAttribute로 이미 있는 컨텍스트를 쓰면 기본 파일을 읽지 않는다
+        elif rules.servlet_default and "contextConfigLocation" not in ip and "contextAttribute" not in ip:
             out.append((f"servlet {s.name}", [rules.servlet_default.replace("{servlet}", s.name)]))
     return out
 

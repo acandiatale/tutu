@@ -1,0 +1,20 @@
+# Per-fixture config override (appended after config/artifacts.local-e2e.yml): the rootless-eclipse-war project under
+# made-up names (no root pom, APP/pom.xml aggregating ../DEV, an Eclipse-layout WAR with war plugin webResources and
+# antrun), on the COMPANY module layout ({name}-boot / -back / -front) with the role parents, every in-house parent
+# stood in by spring-boot-starter-parent 4.1.0 (base-parent = artifacts.parent in the local e2e config).
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# v2 replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/company-eclipse-war/replay"
+# Own KB: scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-company-eclipse-war

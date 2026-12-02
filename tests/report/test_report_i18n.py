@@ -428,6 +428,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # the files a merge leaves in place and the main classes among them (sbmig.restructure.restructurer)
     from tests.restructure.test_merge_keeps_files import left_in_place_lines
     lines += left_in_place_lines(tmp_path / "left", cfg)
+    # war webResources carried to the classpath and the web.xml contexts the tree does not hold (restructure)
+    from tests.restructure.test_classpath_web_resources import carry_lines
+    lines += carry_lines(tmp_path / "carry", cfg)
     return lines
 
 

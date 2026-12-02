@@ -12,13 +12,19 @@ No root pom: `APP/pom.xml` (`com.example.ledger:ledger-all`, packaging `pom`) ag
   `WEB-INF/jsp/order/list.jsp`.
 * `APP/EAR` packages the WAR, `APP/BATCH` is a plain jar.
 
-What the scenario holds: the full migration builds (`exit=0 build=ok`) and the packaging check (mode `auto`: a module
-outside its aggregator's folder, a non-standard source and web root, war plugin `webResources`, antrun) finds that the
-as-is WAR held 9 classpath resources and 5 of its 6 web files that no result artifact holds: `packaging.state: missing`, flag
-`packaged-content-missing` (an attention code; exit code and `build=` unchanged). `WEB-INF/config/action-servlet.xml`
-is found (the restructure carries it to `legacy-config/`). The 6 classes, `web.xml` (turned into
-generated registrations) and `ledger-ext.jar` are found. Each missing entry names the project file it came from
-(`DEV/src/…`, `DEV/WebContent/…`).
+What the scenario holds (the older local layout `module/boot-jar` + `module/comp-jar`; `company-eclipse-war` is the
+same project on the company layout): the full migration builds (`exit=0 build=ok`). `module/comp-jar` copies what the war
+plugin copied into `WEB-INF/classes`: one `maven-resources-plugin:copy-resources` execution per webResource, `src` at
+`process-resources` (same excludes plus `**/*.java`: it is the source folder) and `${project.build.directory}` at
+`prepare-package` after the antrun plugin; `<build><resources>` is not written (one hand-over line). `web.xml` names `/WEB-INF/classes/applicationContext.xml` as the root
+context, a file only the build makes: the as-is artifact listing says the WAR packaged `DEV/src/applicationContextWeb.xml`
+there, so that file is copied to `legacy-config/applicationContext.xml` and imported (one hand-over line). The packaging
+check (mode `auto`: a module outside its aggregator's folder, a non-standard source and web root, war plugin
+`webResources`, antrun) finds all 9 classpath resources, the 6 classes, `web.xml` (turned into generated registrations)
+and `ledger-ext.jar`; 5 of the 6 web files stay in no result artifact (this layout has no front module):
+`packaging.state: missing`, flag `packaged-content-missing` (an attention code; exit code and `build=` unchanged).
+`WEB-INF/config/action-servlet.xml` is found (carried to `legacy-config/`). Each missing entry names the project file
+it came from (`DEV/WebContent/…`).
 
 As-is build (JDK 8 or 21; `-Dmaven.compiler.failOnError=false` is what sbmig adds for the as-is side):
 

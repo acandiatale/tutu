@@ -1147,6 +1147,49 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   refused project pay for a build: put a costly step after the last cheap refusal. The reviewer found the time
   budget defect by running the same project with the feature on and off; that comparison belongs in every
   brief for a feature that "changes nothing".
+- **What the war plugin copied into the classes is still copied, and a declared context is imported only when
+  the result is known to have it (2026-12-02, v2.1z-cw; part 3 of the work on projects without a root pom).**
+  The packaging check was run on the made-up company project with the COMPANY module layout (`{name}-boot` /
+  `-back` / `-front`): web files 6 of 6 (the front module), classpath resources 0 of 9, root Spring context
+  not loaded. The as-is WAR module puts its resources on the classpath through `<webResources>` (target
+  `WEB-INF/classes`), one of them a file an antrun execution makes at build time, and `web.xml` names that
+  build-made file. Now: `sbmig/restructure/web_resources.py` turns each unfiltered classpath-bound webResource
+  into ONE `maven-resources-plugin:copy-resources` execution of the module that keeps the folder, and
+  `sbmig/restructure/legacy_apply.py` resolves a declared context that the tree does not hold through this
+  run's copy steps and the as-is listing of v2.1z-cv. Contract `docs/INTERFACES.md` "v2.1z-cw", operators
+  `agent-doc/18-packaging-check.md`, fixtures `company-eclipse-war` (new, the company layout: packaging `ok`,
+  starts with the root context) and `rootless-eclipse-war`. Rules that are easy to break:
+  (1) **The translation is the literal one: a copy at build time.** `<build><resources>` is never written
+  (declaring it replaces what a parent pom declares), nothing that exists in a pom is moved (a moved
+  `maven-resources-plugin` entry failed a passing build), and web content is decided exactly as before (a
+  folder-prefix rule made a standard WAR lose its front module: `/index.jsp` 200 to 404).
+  (2) **What cannot be translated faithfully is named, not approximated**: a filtered webResource, one inside
+  a profile, an unresolved path, a `prepare-package` copy whose plugin entry is not the last, a module whose
+  resources plugin has a plugin-level configuration.
+  (3) **A declared context is imported only when sbmig KNOWS the result provides it** (the tree after
+  substituting a `web.xml` context-param; a file on a folder this run's copy step copies; the listing names
+  its source; a build-directory copy step selects the name; a pattern), and every import INSIDE such a context
+  must be known too. Else it is not imported, as before, with the flag `legacy-context-not-found` and a line
+  that claims no more than is known. **"Not checked" is never "resolved"** (a skipped `classpath:` import and
+  a 50-file limit both returned "resolved" once).
+  (4) **This increment may never turn an application that started into one that does not.** A context found
+  in the tree's usual places keeps the earlier behaviour byte for byte; the 51 fixtures with a root pom
+  restructure identically.
+  **Measured facts worth keeping:** with the code before, an Eclipse-layout WAR whose context is the real file
+  `src/spring/context-main.xml`, declared `classpath:spring/context-main.xml`, started WITHOUT that context
+  and without a line; Maven runs the executions of one phase in pom order, so a copy at `prepare-package`
+  runs after the antrun that makes the file only when its plugin entry comes later; a plugin-level
+  `<configuration>` of a plugin merges into every execution of it. Seen and not in scope: JSTL 1.2 (`javax`
+  taglib jar) stays declared after a full migration and a JSP that uses it answers 500 at run time; five
+  restructure follow-up sentences have no Korean form. **Lessons:** I measured the gap first on the older
+  local layout (`config/artifacts.local-e2e.yml`: `module/boot-jar` + `module/comp-jar`, no front module) and
+  told the user numbers twice as bad as the company's layout gives: measure on the layout the company runs.
+  My first rule translated the war plugin's settings into the "idiomatic" Maven form and needed condition
+  after condition; the literal translation of what the plugin DID needed none. My fix for a silent gap
+  ("import what `web.xml` names as written") made three applications fail at start-up: when replacing a
+  silent omission, the safe replacement is "the same omission, said aloud", and anything more needs proof
+  that it works. Every regression was found by building and STARTING the same tree with the code before
+  beside the change; the fixtures showed none of them.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

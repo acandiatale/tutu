@@ -470,6 +470,12 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "않습니다.",
     "As-is build adjustment: {what}": "비교용 원래 빌드에서 바꾼 점: {what}",
     "Notes:": "참고:",
+    "a Spring context file that web.xml declares is no file of the migrated project and the as-is artifacts did not "
+    "tell which project file it is: it is not imported, and the application starts without it until it is provided — "
+    "see the Handover; exit code and `build=` are unchanged":
+        "web.xml이 선언한 Spring 설정 파일이 이관한 프로젝트에 없고, 원래 빌드 산출물로도 어느 프로젝트 파일인지 알 수 "
+        "없었습니다. 이 파일은 가져오지 않았으므로 파일을 마련하기 전까지 애플리케이션은 이 설정 없이 시작합니다. 안내 "
+        "항목을 확인해 주세요. 이 내용은 실행 결과를 바꾸지 않습니다.",
     "files the as-is build put into its artifacts (classes, classpath resources, web files, web.xml, other archives) "
     "are not in the result's artifacts: the application may build and still not start — see \"Packaged content\" and "
     "the Handover; exit code and `build=` are unchanged":
@@ -1260,6 +1266,175 @@ def _left_in_place_ko(m: re.Match[str]) -> str:
     return out + " 필요한 파일이면 모듈로 옮겨 주세요."
 
 
+_CTX_WHY_KO = {
+    "no listing of the as-is artifacts": "원래 빌드 산출물 목록이 없습니다",
+    "the as-is artifacts do not hold it": "원래 빌드 산출물에도 그 위치에 파일이 없습니다",
+    "the as-is artifacts do not name the project file it came from": "원래 빌드 산출물로는 어느 프로젝트 파일에서 왔는지 알 수 없습니다",
+    "the location holds a placeholder": "위치에 값을 알 수 없는 속성이 있습니다",
+    "the location names no file": "위치가 파일 이름을 가리키지 않습니다",
+}
+_CTX_WHY_SRC = re.compile(r"^its source (?P<s>`[^`]+`|\S+) is (?P<w>no project file|kept outside the migrated build|"
+                          r"no file of the migrated build)$")
+
+
+def _ctx_role_ko(m: re.Match[str]) -> str:
+    return f"서블릿 {m.group('n')}" if m.group("n") else "루트"
+
+
+def _ctx_why_ko(why: str) -> str:
+    if why in _CTX_WHY_KO:
+        return _CTX_WHY_KO[why]
+    m = _CTX_WHY_SRC.match(why)
+    if m:
+        tail = {"no project file": "프로젝트 파일이 아닙니다", "kept outside the migrated build": "이관한 빌드 밖에 남아 있습니다",
+                "no file of the migrated build": "이관한 빌드에 없습니다"}[m.group("w")]
+        return f"원래 파일 {m.group('s')}은(는) {tail}"
+    return why
+
+
+def _ctx_head_ko(m: re.Match[str]) -> str:
+    return f"web.xml이 {_ctx_role_ko(m)} 컨텍스트로 선언한 {m.group('loc')}은(는)"
+
+
+def _ctx_built_ko(m: re.Match[str]) -> str:
+    """빌드가 만들던 컨텍스트 파일을 원래 파일의 복사본으로 가져왔다는 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 원래 빌드가 만들던 파일입니다. 원래 WAR에는 그 위치에 {m.group('src')} 파일이 들어 "
+            f"있었으므로 그 복사본을 {m.group('cp')}(으)로 가져오도록 했습니다.")
+
+
+def _ctx_pattern_ko(m: re.Match[str]) -> str:
+    """패턴 위치를 적힌 그대로 가져왔다는 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 패턴이라 적힌 그대로({m.group('imp')}) 가져오도록 했습니다. Spring Boot는 클래스패스에서 "
+            "맞는 파일을 읽고, 맞는 파일이 없으면 아무것도 읽지 않습니다.")
+
+
+def _ctx_copied_ko(m: re.Match[str]) -> str:
+    """이번 실행의 복사 단계가 넣는 파일을 적힌 그대로 가져왔다는 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 이번 변환에서 추가한 복사 단계 {m.group('eid')}이(가) 클래스 폴더에 넣는 파일이라 "
+            f"적힌 그대로({m.group('imp')}) 가져오도록 했습니다.")
+
+
+def _ctx_classpath_ko(m: re.Match[str]) -> str:
+    """결과물에 있는지 확인하지 못한 클래스패스 위치의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 프로젝트 안에 없고, 결과물이 이 파일을 제공하는지 sbmig가 확인하지 못했습니다(라이브러리 "
+            "jar가 제공할 수도 있습니다). 가져오지 않았으니 제공하는 곳이 있다면 import를 직접 추가해 주세요.")
+
+
+def _ctx_outside_ko(m: re.Match[str]) -> str:
+    """애플리케이션 밖 위치의 줄을 한국어로 만든다."""
+    return f"{_ctx_head_ko(m)} 애플리케이션 밖의 위치를 가리켜서 가져오지 않았습니다."
+
+
+def _ctx_placeholder_ko(m: re.Match[str]) -> str:
+    """web.xml이 정의하지 않는 값에 따라 정해지는 위치의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 값 {m.group('key')}에 따라 정해지는데, web.xml에 그 값이 정의돼 있지 않아 가져오지 "
+            "않았습니다.")
+
+
+def _ctx_import_ko(m: re.Match[str]) -> str:
+    """안의 상대 import가 풀리지 않아 가져오지 않은 컨텍스트의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 원래 WAR에 {m.group('src')} 파일로 들어 있었지만, 그 안의 <import resource="
+            f"{m.group('r')}>가 가리키는 파일이 결과물에 있는지 sbmig가 확인하지 못해 가져오지 않았습니다.")
+
+
+def _ctx_root_import_ko(m: re.Match[str]) -> str:
+    """클래스로 복사되는 프로젝트 파일이지만 안의 import를 확인하지 못한 컨텍스트의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일 {m.group('f')}이지만, 그 안의 <import resource="
+            f"{m.group('r')}>가 가리키는 파일이 결과물에 있는지 sbmig가 확인하지 못해 가져오지 않았습니다.")
+
+
+def _ctx_root_limit_ko(m: re.Match[str]) -> str:
+    """클래스로 복사되는 프로젝트 파일이지만 import를 끝까지 따라가지 못한 컨텍스트의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일 {m.group('f')}이지만, 그 안의 import를 모두 "
+            f"따라가지 못해서(파일 {m.group('lim')}개 초과) 가져오지 않았습니다.")
+
+
+def _ctx_limit_ko(m: re.Match[str]) -> str:
+    """import를 끝까지 따라가지 못해 가져오지 않은 컨텍스트의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 원래 WAR에 {m.group('src')} 파일로 들어 있었지만, 그 안의 import를 모두 따라가지 "
+            f"못해서(파일 {m.group('lim')}개 초과) 가져오지 않았습니다.")
+
+
+def _ctx_unplaced_ko(m: re.Match[str]) -> str:
+    """같은 이름의 프로젝트 파일은 있지만 결과물의 그 위치에 들어가는지 확인하지 못한 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 프로젝트 파일 {m.group('f')}과(와) 이름이 맞지만, 결과물의 그 위치에 들어가는지 "
+            "sbmig가 확인하지 못해 가져오지 않았습니다. 빌드가 그 위치에 넣는다면 import를 직접 추가해 주세요.")
+
+
+def _ctx_unusable_ko(m: re.Match[str]) -> str:
+    """파일 이름으로 쓸 수 없는 위치의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 가져올 수 없는 위치라({_ctx_why_ko(m.group('why'))}) 가져오지 않았습니다. web.xml의 "
+            "위치를 확인해 주세요.")
+
+
+def _ctx_missing_ko(m: re.Match[str]) -> str:
+    """web.xml이 선언했지만 찾지 못한 컨텍스트 파일의 줄을 한국어로 만든다."""
+    return (f"{_ctx_head_ko(m)} 이관한 프로젝트에 없는 파일입니다({_ctx_why_ko(m.group('why'))}). 가져오지 않았으므로 "
+            "이 파일을 마련하기 전까지 애플리케이션은 이 설정 없이 시작합니다.")
+
+
+def _web_resource_part_ko(part: str) -> str:
+    m = re.match(r"^(?P<d>`[^`]*`) \((?P<b>.+)\)$", part)
+    if not m:
+        return part
+    bits = []
+    for b in m.group("b").split("; "):
+        if b.startswith("copy-resources at "):
+            bits.append(b[len("copy-resources at "):] + " 단계에서 복사")
+        elif b.startswith("into "):
+            bits.append(b[len("into "):] + " 아래로")
+        elif b.startswith("includes "):
+            bits.append("포함 " + b[len("includes "):])
+        elif b.startswith("excludes "):
+            bits.append("제외 " + b[len("excludes "):])
+        elif b.startswith("Java sources excluded "):
+            bits.append("Java 소스 제외 " + b[len("Java sources excluded "):])
+        else:
+            bits.append(b)
+    return f"{m.group('d')}({', '.join(bits)})"
+
+
+_WEB_RES_WHY_KO = {
+    "no <directory>": "<directory>가 없습니다",
+    "the directory holds a property that is not resolved": "경로에 값을 알 수 없는 속성이 있습니다",
+    "the directory leaves the build directory": "경로가 빌드 폴더 밖을 가리킵니다",
+    "the directory is absolute or not a project folder": "경로가 절대 경로이거나 프로젝트 폴더가 아닙니다",
+    "the directory was not moved into the migrated build": "폴더가 이관한 빌드로 옮겨지지 않았습니다",
+    "the war plugin filtered it and its filters went with the war plugin's configuration, so they have to be "
+    "declared with it":
+        "war 플러그인이 필터링하던 폴더인데 필터 설정이 war 플러그인 설정과 함께 없어져서, 필터도 함께 선언해야 합니다",
+    "the module's maven-resources-plugin entry is not its last plugin, so a copy at prepare-package could run "
+    "before the step that makes the file":
+        "모듈의 maven-resources-plugin이 마지막 플러그인이 아니라서, prepare-package 단계 복사가 파일을 만드는 단계보다 "
+        "먼저 실행될 수 있습니다",
+}
+
+
+def _web_resource_left_ko(m: re.Match[str]) -> str:
+    """빌드가 복사하게 하지 못한 war webResource 줄을 한국어로 만든다."""
+    why = m.group("why")
+    nm = re.match(r"^the directory is not in (?P<x>`[^`]+`) after the restructure$", why)
+    pm = re.match(r"^it is declared inside the profile (?P<x>`[^`]+`)$", why)
+    cm = re.match(r"^(?P<p>`[^`]+`) gives maven-resources-plugin a plugin-level configuration \((?P<k>.+)\) that "
+                  r"would apply to the copy step too$", why)
+    why_ko = _WEB_RES_WHY_KO.get(why) or (f"재구성 뒤 {nm.group('x')} 모듈에 그 폴더가 없습니다" if nm else
+                                          f"{pm.group('x')} profile 안에 선언돼 있습니다" if pm else
+                                          f"{cm.group('p')}이(가) maven-resources-plugin에 플러그인 수준 설정"
+                                          f"({cm.group('k')})을 두고 있어 복사 단계에도 적용됩니다"
+                                          if cm else why)
+    return (f"{m.group('pom')}의 maven-war-plugin webResource {m.group('d')}(대상 경로 {m.group('tp')})는 "
+            f"{m.group('m')} 모듈의 빌드가 복사하게 하지 못했습니다({why_ko}). 애플리케이션이 이 파일을 클래스패스에서 "
+            f"읽는다면 {m.group('m')} 모듈의 클래스에 직접 복사되게 해 주세요.")
+
+
+def _web_resources_ko(m: re.Match[str]) -> str:
+    """war webResources를 빌드가 클래스에 복사하게 했다는 줄을 한국어로 만든다."""
+    found = re.findall(r"`[^`]*` \([^()]*\)", m.group("items"))
+    parts = ", ".join(_web_resource_part_ko(x) for x in found) if found else m.group("items")
+    return (f"{m.group('pom')}의 maven-war-plugin webResources가 WEB-INF/classes에 복사하던 폴더는 이제 "
+            f"{m.group('m')} 모듈의 빌드가 클래스 폴더로 복사합니다: {parts}.")
+
+
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
     (re.compile(p), t) for p, t in (
     # 접수나 조치 시작 단계에서 실행이 중단된 사유. 웹 화면도 저널 abort의 reason을 이 표로 번역한다
@@ -1745,6 +1920,37 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"\(the repository has it\)$"),
      r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`, 저장소에 "
      r"있습니다)."),
+    # war webResources와 web.xml 컨텍스트의 인수인계 줄. restructurer.py, legacy_apply.py의 문구를 바꾸면 함께 바꾼다
+    (r"^maven-war-plugin webResources of (?P<pom>`[^`]+`) that went to WEB-INF/classes are copied into the classes of "
+     r"(?P<m>`[^`]+`) by the build now: (?P<items>.+)$", _web_resources_ko),
+    (r"^maven-war-plugin webResource (?P<d>`[^`]+`) of (?P<pom>`[^`]+`) \(targetPath (?P<tp>`[^`]+`)\) was not carried to "
+     r"(?P<m>`[^`]+`): (?P<why>.+?) — copy it into the classes of (?P=m) by hand if the application reads those files "
+     r"from the classpath$", _web_resource_left_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), a file the as-is build made: the as-is WAR packaged (?P<src>`[^`]+`) there, so its copy is imported "
+     r"as (?P<cp>`[^`]+`)$", _ctx_built_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), a pattern: it is imported as written \((?P<imp>`[^`]+`)\); Spring Boot loads the files that match on "
+     r"the classpath, possibly none$", _ctx_pattern_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), a file this run's copy step (?P<eid>`[^`]+`) puts into the classes: imported as written "
+     r"\((?P<imp>`[^`]+`)\)$", _ctx_copied_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which is not in the project and sbmig could not confirm that the result provides it \(a library jar "
+     r"may\): it is not imported — add the import if something provides it$", _ctx_classpath_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which names a location outside the application: it is not imported$", _ctx_outside_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which depends on the value (?P<key>`[^`]+`), which web\.xml does not define: it is not imported$",
+     _ctx_placeholder_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`): the project file (?P<f>`[^`]+`) is copied into the classes there, but sbmig could not confirm that the "
+     r"file its <import resource=(?P<r>`[^`]+`)> names is in the result: it is not imported$", _ctx_root_import_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`): the project file (?P<f>`[^`]+`) is copied into the classes there, but its imports could not all be "
+     r"followed \(more than (?P<lim>\d+) files\): it is not imported$", _ctx_root_limit_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`): the as-is WAR packaged (?P<src>`[^`]+`) there, but its imports could not all be followed \(more than "
+     r"(?P<lim>\d+) files\): it is not imported$", _ctx_limit_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which matches the project file (?P<f>`[^`]+`), but sbmig could not confirm that the result puts it at that "
+     r"place: it is not imported — add the import if the build packages it there$", _ctx_unplaced_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`): the as-is WAR packaged (?P<src>`[^`]+`) there, but sbmig could not confirm that the file its <import "
+     r"resource=(?P<r>`[^`]+`)> names is in the result: it is not imported$", _ctx_import_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which cannot be imported \((?P<why>.+)\): it is not imported — check the location in web\.xml$",
+     _ctx_unusable_ko),
+    (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which is no file of the migrated project \((?P<why>.+)\): it is not imported, and the application "
+     r"starts without it until it is provided$", _ctx_missing_ko),
     # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
     (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
      r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),

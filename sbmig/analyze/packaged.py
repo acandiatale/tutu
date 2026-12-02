@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import posixpath
@@ -947,9 +948,11 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
         if kind == "class":
             src = project.java_source(it.path)
         elif it.sha256 and hashes.get(it.sha256):
-            # 같은 내용의 파일이 여럿이면 경로 끝이 항목 경로와 같은 파일을 고른다
-            cands = sorted(hashes[it.sha256])
-            src = next((c for c in cands if c == it.path or c.endswith("/" + it.path)), cands[0])
+            # 같은 내용의 파일이 여럿이면 산출물을 만든 모듈 안, 경로 끝이 항목 경로와 같은 파일 순으로 고른다
+            cands = sorted(hashes[it.sha256],
+                           key=lambda c: (not (not mdir or c.startswith(mdir + "/")),
+                                          not (c == it.path or c.endswith("/" + it.path)), c))
+            src = cands[0]
         if not src and kind in ("resource", "page"):
             src = _source_by_path(root, mdir, kind, it.path, project, roots_of)
         row = {"kind": kind, "path": it.path, "artifact": it.artifact, "module": mdir,
@@ -1232,3 +1235,66 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
         missing=[PackagedEntry(kind=str(e.get("kind")), path=str(e.get("path")), artifact=str(e.get("artifact") or ""),
                                module=str(e.get("module") or ""), source=str(e.get("source") or "")) for e in listed],
         notes=notes[:50])
+
+
+# ------------------------------------------------------------------ 변환 전 목록 읽기(재구성용)
+LISTING_MAX_BYTES = 64 * 1024 * 1024
+
+
+def load_asis_listing(run_dir: Any) -> dict[str, Any] | None:
+    """실행 폴더의 변환 전 산출물 목록(``logs/asis-artifacts.json``)을 읽어 반환한다.
+    파일이 없거나, 너무 크거나, 읽지 못하거나, 모양이 다르면 None을 반환한다. 예외는 던지지 않는다."""
+    try:
+        p = Path(run_dir) / "logs" / ASIS_FILE
+        if not p.is_file() or p.stat().st_size > LISTING_MAX_BYTES:
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 - 목록이 없으면 판단할 근거가 없는 것으로 본다
+        log.debug("as-is listing not read: %s: %s", type(e).__name__, e)
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return None
+    return data
+
+
+def declared_entry(listing: dict[str, Any] | None, location: str, *, web_xml: str = "") -> dict[str, Any] | None:
+    """web.xml이 선언한 컨텍스트 위치에 해당하는 변환 전 WAR의 항목을 반환한다. 정할 수 없으면 None이다.
+    - ``/WEB-INF/classes/<p>``: WAR 자신의 클래스패스 항목 ``<p>``
+    - ``classpath:<p>``: WAR에 든 클래스패스 항목 ``<p>``(WAR 안 jar 포함)
+    - 그 밖의 ``/<p>``: WAR의 웹 항목 ``<p>``
+    와일드카드, ``${…}``, ``file:``이나 URL 위치는 정하지 않는다.
+    여러 WAR에 같은 항목이 있으면 ``web_xml``(as-is 경로)이 있는 모듈이 만든 산출물의 항목을 고른다."""
+    if not listing:
+        return None
+    loc = (location or "").strip()
+    if not loc or "${" in loc or "*" in loc or "?" in loc:
+        return None
+    low = loc.lower()
+    if low.startswith(("file:", "http:", "https:", "jar:")):
+        return None
+    if low.startswith(("classpath:", "classpath*:")):
+        kind, path, own = "resource", loc.split(":", 1)[1].lstrip("/"), False
+    else:
+        path = posixpath.normpath(loc.lstrip("/")) if loc.lstrip("/") else ""
+        if path.startswith("WEB-INF/classes/"):
+            kind, path, own = "resource", path[len("WEB-INF/classes/"):], True
+        else:
+            kind, own = "page", True
+    if not path or path.startswith(".."):
+        return None
+    hits: list[dict[str, Any]] = []
+    for e in listing.get("entries") or []:
+        if not isinstance(e, dict) or e.get("kind") != kind or e.get("path") != path:
+            continue
+        chain = str(e.get("artifact") or "").split("!")
+        if (own and chain[-1].lower().endswith(".war")) or (not own and any(x.lower().endswith(".war")
+                                                                             for x in chain)):
+            hits.append(e)
+    if not hits:
+        return None
+
+    def owns(e: dict[str, Any]) -> int:
+        m = str(e.get("module") or "")
+        return len(m) + 1 if web_xml and (not m or web_xml.startswith(m + "/")) else 0
+
+    return max(hits, key=owns)

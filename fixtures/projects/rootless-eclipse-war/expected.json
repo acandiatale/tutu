@@ -34,7 +34,8 @@
       "regex:aborted.*",
       "rewrite-failed",
       "restructure-failed",
-      "hollow-reactor"
+      "hollow-reactor",
+      "legacy-context-not-found"
     ],
     "phases": {
       "restructure": "ok",
@@ -63,8 +64,8 @@
         },
         "resource": {
           "asis": 9,
-          "found": 0,
-          "missing": 9
+          "found": 9,
+          "missing": 0
         },
         "page": {
           "asis": 6,
@@ -98,22 +99,14 @@
           "kind": "page",
           "path": "WEB-INF/jsp/order/list.jsp",
           "module": "DEV"
-        },
-        {
-          "kind": "resource",
-          "path": "applicationContext.xml",
-          "module": "DEV",
-          "source": "DEV/src/applicationContextWeb.xml"
-        },
-        {
-          "kind": "resource",
-          "path": "mapper/OrderMapper.xml",
-          "source": "DEV/src/mapper/OrderMapper.xml"
         }
       ],
       "missing_absent": [
         {
           "kind": "class"
+        },
+        {
+          "kind": "resource"
         },
         {
           "kind": "descriptor"
@@ -145,6 +138,10 @@
         "augment": 0,
         "reuse": 0
       }
-    }
+    },
+    "followups_contains": [
+      "maven-war-plugin webResources of `DEV/pom.xml` that went to WEB-INF/classes are copied into the classes of `module/comp-jar` by the build now: `src` (copy-resources at process-resources; excludes `applicationContext.xml`; Java sources excluded `**/*.java`); `${project.build.directory}` (copy-resources at prepare-package; includes `applicationContext.xml`)",
+      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`"
+    ]
   }
 }

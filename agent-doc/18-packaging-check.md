@@ -109,6 +109,22 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 | 원래 빌드가 어떻게 끝났나 | 실행 로그의 `asis-package` Maven 로그, 저널 `packaging_check`(`side: asis`). 저널에 `build` 줄은 남기지 않는다 |
 | 비교 결과와 찾은 방법 | 저널 `packaging_check`(`side: result`), `logs/result-artifacts.json` |
 
+## 빠진 것 중 재구성이 스스로 넣는 것
+
+비교는 알려 주기만 하지만, 가장 흔한 원인 하나는 재구성이 처음부터 막는다(`sbmig/restructure/web_resources.py`).
+
+- war 플러그인의 `webResources` 중 `WEB-INF/classes`로 가던 것은 그 폴더를 가진 모듈(보통 `-back`)의 pom에 복사 실행으로 옮긴다.
+  `maven-resources-plugin`의 `copy-resources` 실행 하나이고 id는 `web-resources-to-classes`다. 소스 트리의 폴더는
+  `process-resources`에, 빌드가 만드는 폴더(`target` 아래)는 `prepare-package`에 건다.
+- pom의 `<resources>` 선언은 건드리지 않는다. 원래 있던 플러그인은 옮기지 않는다.
+- 옮기지 않고 안내만 하는 경우: `filtering`이 켜진 것, `<profile>` 안의 것, 경로를 풀지 못한 것, 모듈의
+  `maven-resources-plugin`에 플러그인 단위 설정이 있는 것. 안내 줄은 「webResource … was not carried to …」로 시작한다.
+
+`web.xml`이 가리키는 Spring 컨텍스트 파일이 프로젝트에 없을 때(빌드가 복사해 만드는 파일)는 원래 산출물 목록에서 그 파일이
+어느 원본의 복사본인지 찾아 `legacy-config/` 아래에 선언된 이름으로 넣고 불러온다. 결과물이 그 파일을 제공한다는 것을
+확인할 수 없으면 불러오지 않고 `legacy-context-not-found` 표시와 안내 줄을 남긴다. 애플리케이션은 그 컨텍스트 없이 시작한다.
+라이브러리 jar가 제공하는 컨텍스트라면 생성된 `Application`에 `@ImportResource`를 직접 더한다.
+
 ## 한계
 
 - 리소스만 든 jar를 빌드 작업이 따로 만드는 경우 그 jar는 라이브러리로 본다.

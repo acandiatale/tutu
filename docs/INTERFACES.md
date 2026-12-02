@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -9797,3 +9797,96 @@ checked during the as-is build (its time limit bounds it). A run without git has
 knows only the same path. A true gap the review met and this increment only reports: a
 `src/main/webapp/META-INF/context.xml` is in no artifact after a full migration. Not run on Windows, on the
 company cluster or on a real company project.
+
+## v2.1z-cw — what the war plugin copied into the classes is still copied; a declared context is imported only when the result is known to have it
+
+Measured with the packaging check of v2.1z-cv on the made-up company project, on the COMPANY module layout
+(`{name}-boot` / `-back` / `-front`): the web files are carried by the front module (6 of 6), the classpath
+resources are not (0 of 9), and the root Spring context is not loaded. Two causes:
+1. The as-is WAR module packages its classpath resources through the war plugin, not through `<resources>`:
+   `<webResource><directory>src</directory><targetPath>WEB-INF/classes</targetPath>…`, and one from
+   `${project.build.directory}` for a file an antrun execution makes at `prepare-package` (a copy of one of
+   several context variants under the name `applicationContext.xml`). The restructure carries
+   `sourceDirectory`, `resources` and the antrun executions into the back module and drops the war plugin's
+   configuration.
+2. `web.xml` declares `/WEB-INF/classes/applicationContext.xml`, a file that exists only in the built
+   artifact. The legacy-context handling did not find it and dropped the location without a line. Also
+   measured with the committed code: an Eclipse-layout WAR whose context is a real file
+   `src/spring/context-main.xml` declared as `classpath:spring/context-main.xml` started WITHOUT that context.
+
+**Classpath-bound webResources** (`sbmig/restructure/web_resources.py`,
+`Restructurer._carry_classpath_web_resources`; wherever the comp pom is written: the layout split, the merge,
+the single-module Boot split). A `<webResource>` (or `<resource>` inside `<webResources>`) of the module's own
+`<build>` whose `targetPath` is `WEB-INF/classes` or below, and whose `filtering` is not true, becomes ONE
+`maven-resources-plugin:copy-resources` execution (id `web-resources-to-classes`, `-2`, …) in the pom of the
+module that keeps the folder: `outputDirectory` `${project.build.outputDirectory}` plus what is left of the
+targetPath, the same includes and excludes, plus `**/*.java` when the folder is or holds a source folder of
+the module (the merge puts other modules' sources there; the as-is artifact never held them). Phase
+`process-resources` for a folder of the source tree, `prepare-package` for a folder inside the build
+directory. No `<overwrite>`. What this never does:
+- `<build><resources>` is not written or changed (declaring it would replace what a parent pom declares);
+- nothing that exists in a pom is moved: executions are appended to an existing `maven-resources-plugin`
+  entry where it stands; a new entry is written only when there is none, as the last plugin, without a
+  version; a `prepare-package` execution needs that entry to be the module's last plugin (it has to run after
+  the step that makes the file);
+- web content is decided exactly as before (web roots, the files the front module takes, the boot module's
+  packaging); a file that a classpath-bound webResource selects and that is not below a web root is not web
+  content.
+Not translated, one hand-over line each: `filtering` true (the war plugin's filters went with its
+configuration), a webResource inside a `<profile>`, a path with an unresolved `${…}` (the module's properties
+and the intake's effective pom are consulted) or outside the module, a `prepare-package` copy whose plugin
+entry is not last, and every webResource of a module whose `maven-resources-plugin` has a plugin-level
+`<configuration>` with `resources`, `outputDirectory`, `includes`, `excludes`, `filtering` or `skip` in its
+pom or a parent pom of the tree (`resources_plugin_conflict`: Maven would merge it into the execution). One
+hand-over line per as-is pom lists what was declared.
+
+**A declared context** (`sbmig/restructure/legacy_apply.py`: `_lc_substitute`, `_lc_built_context`,
+`_lc_unresolved_import`, `_lc_copy_step_for`, `_lc_location_on_copy_root`; the listing reader
+`sbmig.analyze.packaged.load_asis_listing` / `declared_entry`). The rule: **a context location that `web.xml`
+declares and the tree's usual places do not hold is imported only when sbmig KNOWS that the result provides
+it; in every other case the earlier behaviour stays (it is not imported) and the flag
+`legacy-context-not-found` (an attention code) and one hand-over line say so. "Not checked" is never
+"resolved".** In order:
+1. the parameter is present and empty, or the DispatcherServlet has `contextAttribute` and no location:
+   Spring loads nothing; no flag, no line;
+2. `${name}` in the location: the value of a context-param of the same `web.xml` (or the placeholder's
+   default) is substituted and the location is resolved like any other; a name `web.xml` does not define:
+   not imported;
+3. a file in a source-tree folder that a copy step WRITTEN IN THIS RUN copies into the classes, selected by
+   that step and at the path the location names: found in the tree, handled like a context under
+   `src/main/resources` (copied into `legacy-config/`, imported, its imports followed);
+4. the as-is listing of v2.1z-cv (`logs/asis-artifacts.json`) names a project file inside the migrated build
+   as the source of the entry at that place (`/WEB-INF/classes/<p>` and `classpath:<p>`: the classpath entry;
+   any other `/<p>`: the web entry; the artifact of the module that holds the `web.xml` first; among files of
+   one content the one inside the build and inside that module): that file is copied into `legacy-config/`
+   under the DECLARED name and imported, provided every `<import>` inside it is known too: a relative import
+   resolves against the declared place (a `..` out of `/WEB-INF/classes/` continues in the web root), a
+   `classpath:` import by rules 3 and 5 or as a tree file on a classpath root, a pattern always; `file:`,
+   `http:`, `${…}`, a `classpath:` file nobody is known to provide, or more than 50 files to follow: the
+   context is not imported;
+5. `classpath:<p>` or `/WEB-INF/classes/<p>` and a build-directory copy step written in this run selects
+   that name through its includes: imported as written (`classpath:<p>`), one line. This is the run without a
+   listing (`packaging_check.mode: off`, a standard-layout skip, an as-is build that failed);
+6. a `classpath*:` location or a wildcard: imported as written, one line (no match is legal for Spring);
+7. everything else (a `classpath:` file sbmig cannot confirm, also one that only a library may hold; `file:`
+   / `http:`; a web-root file without a source; a name that is no file): not imported, the flag, and a line
+   that claims no more than is known (it never says that a file is missing when the project holds one of that
+   name).
+A location found in the tree's usual places is handled as before, byte for byte. The lookup never raises: a
+malformed location becomes a line.
+
+**What a reader is told.** Hand-over lines in English with Korean patterns (`sbmig/report/i18n.py`); names
+and patterns are code spans. Flag help in both languages. The packaging record of v2.1z-cv is the acceptance:
+`ok` on the company layout.
+
+**Fixtures.** `company-eclipse-war` (the company layout: packaging `ok`, 9 of 9 resources, the Web variant
+imported as `legacy-config/applicationContext.xml`, no `.java` in the back jar); `rootless-eclipse-war` (the
+older local layout: the 9 resources found, 5 web files still missing, since that layout has no front
+module). Every fixture with a root pom restructures exactly as before.
+
+**Known limits.** A filtered webResource and one inside a profile are named, not carried. A context that only
+a library jar provides is not imported (sbmig does not read library jars): the line asks the owners to add
+the import. A parent pom OUTSIDE the tree that configures `maven-resources-plugin` at plugin level is not
+seen. The role parent's own `prepare-package` executions are not considered by the "last plugin" rule. Not
+carried by this increment: web content that a pom takes from outside the module (`../../STATIC`), sources
+outside the modules, `META-INF/context.xml`. Not run on a real company project.

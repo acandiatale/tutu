@@ -185,11 +185,11 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 오류가 남음(변환만 하는 실행의 변환 실패도), 3 = 중단(`aborted[:…]` 또는 `mvn-not-found`: Maven 없음, Maven 프로젝트 아님(Ant는 `intake.ant_message`), ZIP 풀기 한도 초과, 설정된 사내 parent 해석 불가, ADF, 멈춤 요청),
 1 = 예외(`SBMIG-RESULT … exit=1 … attn=crash`) 또는 명령 인자 오류. `--flow remediation`: 0 = 조치 SUCCEEDED, 2 = 그 밖, 3 = 시작 못 함.
 
-`attn=` 코드는 중요한 것부터 쉼표로(`-` = 볼 것 없음): `rewrite-failed`(맨 앞), `infra:<kind>`(llm / maven / jdk / repository / file-lock / http-blocked …; 초록 실행에는 안 붙음),
-`crash`, `aborted[:<reason>]`, `owner-decision`(needs_owner 차단 = 소유팀 결정 필요), `blocked:<reason>`(사유마다), `unresolved:<n>`,
+`attn=` 코드는 중요한 것부터 쉼표로(`-` = 없음): `rewrite-failed`(맨 앞), `infra:<kind>`(llm / maven / jdk / repository / file-lock / http-blocked …; 초록 실행에는 안 붙음),
+`crash`, `aborted[:<reason>]`, `owner-decision`(소유팀 결정 필요), `blocked:<reason>`(사유마다), `unresolved:<n>`,
 같은 이름의 플래그 `restructure-failed`, `llm-budget-exhausted`, `time-budget-exhausted`, `javax-api-on-classpath`, `tests-skipped`,
 `test-compile-skipped`, `tests-not-compiled`, `major-upgrade`, `jar-coordinates-unknown`, `parent-chain-no-boot-bom`, `hollow-reactor`,
-`adf-project`, `files-left-in-place`, `packaged-content-missing`([18](18-packaging-check.md)), 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
+`adf-project`, `files-left-in-place`, `packaged-content-missing`, `legacy-context-not-found`([18](18-packaging-check.md)), 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
 
 `infra:http-blocked,aborted:http-blocked`(exit 3): Maven 3.8.1+의 차단 미러(`maven-default-http-blocker`)가 `http://` 저장소를 거부했다(`Blocked mirror for repositories`). 재시도와 LLM 없이 멈춘다. 「확인해 주세요」 첫 항목대로 settings를 고친다(https URL, 또는 차단 미러 `<mirrorOf>`에 `,!<저장소 ID>`). 그 id를 실제 주소로 재정의한 settings의 `Could not find … in maven-default-http-blocker (<실주소>)`는 차단이 아니다(`,!ID`로 뺀다). 저널 `maven_http_blocked`, 사전 점검 경고 `maven_http_blocker_active`.
 

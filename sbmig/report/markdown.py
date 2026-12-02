@@ -140,6 +140,11 @@ FLAG_HELP = {
                                 "web.xml, other archives) are not in the result's artifacts: the application may build "
                                 "and still not start — see \"Packaged content\" and the Handover; exit code and "
                                 "`build=` are unchanged",
+    # web.xml이 선언한 컨텍스트 파일을 트리에서도, 기존 빌드 산출물 목록에서도 찾지 못한 경우. 판정은 바꾸지 않는다
+    "legacy-context-not-found": "a Spring context file that web.xml declares is no file of the migrated project and "
+                                "the as-is artifacts did not tell which project file it is: it is not imported, and "
+                                "the application starts without it until it is provided — see the Handover; exit code "
+                                "and `build=` are unchanged",
     # 빌드 뒤 버전 정리의 빌드가 실패한 뒤 pom을 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
     "version-tidy-unconfirmed": "the version tidy after the final build could not put the poms back after a failed "
                                 "build: the delivered poms were not confirmed by any build — see \"Version tidy\"",

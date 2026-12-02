@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Aggregator only; the WAR module is the sibling folder DEV. -->
+  <groupId>com.example.tally</groupId><artifactId>tally-all</artifactId><version>1.0.0-SNAPSHOT</version><packaging>pom</packaging>
+  <modules>
+    <module>../DEV</module>
+    <module>./EAR</module>
+    <module>./BATCH</module>
+  </modules>
+</project>
