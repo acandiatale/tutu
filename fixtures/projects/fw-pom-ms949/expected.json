@@ -111,7 +111,7 @@
       {
         "file_contains": {
           "path": "../report.md",
-          "contains": "자동 변환 전에 pom 파일의 글자 인코딩을 바로잡았습니다. `pom.xml`(선언은 UTF-8, 실제 저장은 EUC-KR, 선언을 EUC-KR로 변경)."
+          "contains": "자동 변환 전에 pom 파일의 글자 인코딩을 바로잡았습니다. `pom.xml`(선언은 UTF-8, 실제 저장은 EUC-KR, 선언을 EUC-KR 값으로 변경)."
         }
       },
       {

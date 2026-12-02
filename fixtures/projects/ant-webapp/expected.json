@@ -127,7 +127,7 @@
     ],
     "followups_contains": [
       "regex:(?i)system-scoped jar `example-util-1\\.0\\.jar` .*install:install-file .*-DartifactId=example-util -Dversion=1\\.0.*",
-      "regex:(?i)web\\.xml \\(5\\.0\\) .*WebXmlRegistrations: 1 servlet\\(s\\).*"
+      "regex:(?i)web\\.xml \\(2\\.5\\) .*WebXmlRegistrations: 1 servlet\\(s\\).*"
     ],
     "structure_review": {
       "verdict": "issues",
