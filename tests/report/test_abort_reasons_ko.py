@@ -29,7 +29,7 @@ CASES = [
      "JAVA_HOME)을 JDK 21 경로로 설정해 주세요."),
     ("Maven runs on Java 17.0.9 (runtime /opt/jdk-17), not Java 21: set build.java_home (or JAVA_HOME) to a JDK 21 home "
      "and rerun",
-     "Maven이 Java 17.0.9에서 실행됩니다(runtime /opt/jdk-17). Java 21이 필요합니다. build.java_home(또는 JAVA_HOME)을 "
+     "Maven이 Java 17.0.9에서 실행됩니다(runtime /opt/jdk-17). Java 21 버전이 필요합니다. build.java_home(또는 JAVA_HOME)을 "
      "JDK 21 경로로 설정한 뒤 다시 실행해 주세요."),
     ("Maven settings file not found: /data/.m2/settings.xml (build.settings_file) — put the settings.xml there and rerun",
      "Maven settings.xml을 찾지 못했습니다(/data/.m2/settings.xml). 이 경로에 settings.xml을 넣은 뒤 다시 실행해 주세요."),

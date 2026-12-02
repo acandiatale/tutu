@@ -27,10 +27,16 @@ What the scenario holds: the full migration builds (`exit=0 build=ok`, 1 LLM cal
   `legacy-config/action-servlet.xml`; one hand-over line.
 * The packaging check is `ok`: classes 6 of 6, resources 9 of 9 (in the `tally-comp` jar), pages 6 of 6 (in
   `tally-front`), `web.xml` and `tally-ext.jar` found. No `packaged-content-missing`, no `legacy-context-not-found`.
+* The javax-era JSTL is replaced in place: `tally-back/pom.xml` declares `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl` (no version: the
+  parent chain manages both) where `javax.servlet:jstl` 1.2 was (journal `jstl_superseded`, the hand-over line
+  ``javax-era JSTL replaced in `tally-back/pom.xml`: `javax.servlet:jstl` by `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl` ``); `tally-boot`
+  keeps the pair it gets for the JSPs; the WAR holds no `jstl-1.2.jar`, no `javax-api-on-classpath`.
 * `scripts/e2e.py` has no start check; started by hand on 2026-12-02 (`java -jar tally-boot/target/tally-boot-1.0.0-SNAPSHOT.war`):
   `Started Application`, `Loaded 1 bean definitions from class path resource [legacy-config/applicationContext.xml]`,
-  the bean `tallyProperties` created. (A JSP that uses the JSTL 1.2 `javax` jar fails at request time: runtime, not
-  in scope.)
+  the bean `tallyProperties` created; `/order/hello.do`, `/index.jsp` and `/order/list.do` (a JSP that uses the
+  JSTL core taglib) answer 200, the last one with `<html><body>order list /WEB-INF/jsp/order/list.jsp</body></html>`.
+  With both JSTL jars in the WAR (the code before) `/order/list.do` answered 500
+  (`ClassNotFoundException: javax.servlet.jsp.tagext.TagLibraryValidator`).
 
 As-is build (JDK 8 or 21; `-Dmaven.compiler.failOnError=false` is what sbmig adds for the as-is side):
 

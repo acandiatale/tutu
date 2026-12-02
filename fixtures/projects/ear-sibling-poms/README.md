@@ -36,4 +36,6 @@ done
   descriptor kept under `portal-boot/src/main/resources/asis-ear/…`; flag `ear-module-dropped` and a follow-up with
   the context root `/portal`; a follow-up for `NoticeCleaner`'s `main` (a standalone batch merged into the back module)
 * `STATIC/` and `DB/` untouched: flag `web-content-left` + a follow-up naming `STATIC/`
-* BUILD SUCCESS, exit 0, **1 LLM call** (the structure review: a warning on `javax.servlet:jstl` in `portal-back`), no fix script
+* `javax.servlet:jstl` replaced in `portal-back/pom.xml` by the Jakarta JSTL pair, without a version (journal
+  `jstl_superseded`, one hand-over line); the started WAR answers `/notice/list.do` (a JSTL page) with 200
+* BUILD SUCCESS, exit 0, **1 LLM call** (the structure review, replayed: verdict `ok`), no fix script

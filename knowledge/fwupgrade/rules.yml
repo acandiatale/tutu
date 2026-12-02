@@ -250,18 +250,9 @@ boot:
   jstl:
     - {group_id: jakarta.servlet.jsp.jstl, artifact_id: jakarta.servlet.jsp.jstl-api}
     - {group_id: org.glassfish.web, artifact_id: jakarta.servlet.jsp.jstl}
-  # jakarta JSTL을 넣는 웹 모듈에서 지우는 javax 시절 JSTL 아티팩트(g:a). 남겨 두면 실행할 때 JSP가 깨진다
-  jstl_superseded:
-    - "javax.servlet:jstl"
-    - "jstl:jstl"
-    - "javax.servlet.jsp.jstl:jstl"
-    - "javax.servlet.jsp.jstl:jstl-api"
-    - "javax.servlet.jsp.jstl:javax.servlet.jsp.jstl-api"
-    - "org.glassfish.web:javax.servlet.jsp.jstl"
-    - "taglibs:standard"
-    - "org.apache.taglibs:taglibs-standard-impl"
-    - "org.apache.taglibs:taglibs-standard-spec"
-    - "org.apache.taglibs:taglibs-standard-jstlel"
+  # jakarta JSTL을 넣는 웹 모듈에서 지우는 javax 시절 JSTL 아티팩트는 knowledge/libraries/jstl.yml 한 곳에 있다.
+  # 전체 이관도 같은 목록을 쓴다. 회사 덧씌우기에서 jstl_superseded(g:a 목록)를 주면 그 목록에 더해 지운다
+  jstl_superseded: []
   tomcat: {group_id: org.springframework.boot, artifact_id: spring-boot-starter-tomcat, scope: provided}
   # XML을 불러오는 애플리케이션에 쓰는 설정. 예전 Spring은 같은 이름의 빈 정의가 겹치면 뒤의 것이 이기게
   # 두었고(같은 파일을 두 곳에서 불러와도, mvc 네임스페이스가 등록하는 빈이 겹쳐도 괜찮았다) Spring Boot는 막는다

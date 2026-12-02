@@ -1860,9 +1860,9 @@ def _held_subs(rows: list[LibraryLeftover], held: dict[str, str]) -> list[str]:
         by_via.setdefault(held.get(x.what, ""), []).append(x)
     out = []
     for via, xs in by_via.items():
-        who = _code(via) if via else "다른 의존성"
-        out.append(f"버전을 정하는 관리 항목: {_rows_text(xs)}. 이 라이브러리를 선언하는 pom은 없지만 {who}가 여전히 "
-                   f"가져오고, 이 항목이 그 버전을 정합니다. 교체를 마치려면 {who}를 바꾸거나 거기서 이 라이브러리를 "
+        who = f"의존성({_code(via)})" if via else "다른 의존성"
+        out.append(f"버전을 정하는 관리 항목: {_rows_text(xs)}. 이 라이브러리를 선언하는 pom은 없지만 {who}이 여전히 "
+                   f"가져오고, 이 항목이 그 버전을 정합니다. 교체를 마치려면 {who}을 바꾸거나 거기서 이 라이브러리를 "
                    "제외해 주세요. 항목만 지우면 실제로 쓰이는 버전이 바뀝니다.")
     return out
 
@@ -1912,7 +1912,7 @@ def _partly_lead(state: str, did: bool, rows: list[LibraryLeftover], c: Optional
     why = c.why if c is not None else ""
     missing = unavailable_artifact(c)
     if missing:
-        out.append(f"빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다. 대체할 라이브러리 {_code(missing)}가 sbmig가 빌드에 "
+        out.append(f"빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다. 대체할 라이브러리({_code(missing)})가 sbmig가 빌드에 "
                    "쓰는 저장소에 없기 때문입니다. 이 라이브러리를 저장소에 올려 달라고 요청한 뒤 마이그레이션을 다시 실행해 "
                    "주세요.")
     elif no_try(c):
@@ -1968,7 +1968,7 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
         lead.append(_partly_lead(state, touched(report, f), rows, completion_for(report, f),
                                  bool(_replacement_text(f)) and not in_tree, follow))
     elif f.outcome == "replaced" and replacement_declared(report, f) is False:
-        lead.append(f"이번 전환에서 옛 라이브러리는 지웠지만, 대신할 {_code(f.replacement or '')}는 최종 pom에 없습니다. "
+        lead.append(f"이번 전환에서 옛 라이브러리는 지웠지만, 대신할 라이브러리({_code(f.replacement or '')})는 최종 pom에 없습니다. "
                     "아래 「대체할 라이브러리」를 넣고 「할 일」을 확인해 주세요.")
     elif f.outcome == "replaced":
         lead.append("이번 전환에서 교체했습니다. " + ("아래 「할 일」대로 동작을 확인해 주세요." if follow

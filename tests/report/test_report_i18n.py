@@ -431,6 +431,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # war webResources carried to the classpath and the web.xml contexts the tree does not hold (restructure)
     from tests.restructure.test_classpath_web_resources import carry_lines
     lines += carry_lines(tmp_path / "carry", cfg)
+    # the servlet / Spring / JSP hand-over lines of the restructure (web.xml, XML contexts, JSPs, JSTL, encodings)
+    from tests.report.test_restructure_lines_ko import lines as restructure_lines
+    lines += restructure_lines(tmp_path / "web", cfg)
     return lines
 
 
@@ -662,10 +665,10 @@ def test_pom_charset_and_rewrite_failed_lines_in_korean():
     """v2.1z-ay: the samples a reader sees, read top to bottom."""
     line, decl, utf8, failed = (tr_line("ko", x) for x in _pom_charset_lines())
     assert line == ("자동 변환 전에 pom 파일의 글자 인코딩을 바로잡았습니다. `pom.xml`(선언은 UTF-8, 실제 저장은 EUC-KR, "
-                    "선언을 EUC-KR로 변경); `web/pom.xml`(선언 없음, 실제 저장은 MS949, 파일을 UTF-8로 다시 저장). 이 "
+                    "선언을 EUC-KR 값으로 변경); `web/pom.xml`(선언 없음, 실제 저장은 MS949, 파일을 UTF-8로 다시 저장). 이 "
                     "파일들은 XML 선언에 적힌 인코딩과 한글이 실제로 저장된 인코딩이 달라 OpenRewrite가 읽지 못합니다. "
                     "한글 내용은 바뀌지 않았습니다.")
-    assert decl == "pom의 글자 인코딩을 바로잡았습니다(선언은 UTF-8, 실제 저장은 EUC-KR, 선언을 EUC-KR로 변경)"
+    assert decl == "pom의 글자 인코딩을 바로잡았습니다(선언은 UTF-8, 실제 저장은 EUC-KR, 선언을 EUC-KR 값으로 변경)"
     assert utf8 == "pom의 글자 인코딩을 바로잡았습니다(선언 없음, 실제 저장은 MS949, 파일을 UTF-8로 다시 저장)"
     assert failed == ("자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: jdk21, jakarta. 원인: Failed to "
                       "parse pom: Invalid UTF-8 middle byte 0xce (at char #421, byte #37). 파일은 변환되지 않았고, "
@@ -739,7 +742,7 @@ GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역"
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
-REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items"}
+REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items", "skipped", "prop"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p")}
 
@@ -935,3 +938,77 @@ def test_an_ignored_file_that_was_not_put_back_reads_in_korean():
         "이 파일을 바꿨고, 결과에는 바뀐 내용이 남아 있습니다. sbmig가 크기나 개수 제한 때문에 복사본을 두지 않은 파일이라 "
         "되돌릴 수 없었습니다. 처음 올린 프로젝트의 파일과 비교해 주세요.")
     assert "이 파일을 지웠고, 결과에는 이 파일이 없습니다." in tr_line("ko", unrestorable_note("data/big.bin", True))
+
+
+HEDGED_PARTICLES = ("은(는)", "는(은)", "이(가)", "가(이)", "을(를)", "를(을)", "와(과)", "과(와)", "(으)로", "(이)")
+
+
+def test_no_rule_output_hedges_a_particle_after_a_value(tmp_path, cfg):
+    """A particle written both ways after a value (`…xml`은(는)`) reads machine-made: the sentence is rephrased instead
+    (the value in brackets or before a noun). Every line the report tests feed, the restructure's included."""
+    bad = {en: ko for en, ko in _korean_rule_outputs(tmp_path, cfg).items() if any(h in ko for h in HEDGED_PARTICLES)}
+    assert not bad, bad
+    assert not [v for v in KO.values() if any(h in v for h in HEDGED_PARTICLES)]
+
+
+# A particle whose form depends on the last sound (은/는, 이/가, 을/를, 로/으로, 와/과) glued to a VALUE reads wrong for
+# half of the values (「.action로」, 「/app/*는」): the Korean puts the value in brackets or before a noun instead.
+SOUND_PARTICLE = r"(?:은|는|이|가|을|를|으로|로|와|과)"
+# expressions whose value is Korean text the code builds, so the particle after them is fixed (expression: reason)
+KOREAN_VALUES = {
+    "who": "a Korean noun phrase in every file that uses the name (「`a` 라이브러리」, 「… 프레임워크 프로젝트」, 「조치 전 빌드」, "
+           "「다른 의존성」 / 「의존성(`g:a`)」)",
+    "_fw_who(r)": "「<이름> 프레임워크 프로젝트」 or 「사내 프레임워크 프로젝트」 (guide_ko._fw_who)",
+    "_upgrade_fw(r)": "「<이름> 프레임워크」 or 「사내 프레임워크」 (guide_ko._upgrade_fw)",
+    "fw": "the same 「… 프레임워크」 phrase (guide_ko: _upgrade_fw / the conversion section)",
+    "pinned": "「pom에 적힌 버전(…)」 (guide_ko, the packaging adjustment)",
+    "built": "「빌드는 성공했지만, 」 or empty: the next 「이」 is the determiner of 「이 파일」, not a particle",
+    "lead": "「남은 N건」 or 「남은 취약점」 (remediations.report)",
+}
+# the files whose Korean templates the check reads
+PARTICLE_FILES = ("sbmig/report/i18n.py", "sbmig/report/guide_ko.py", "sbmig/remediations/i18n.py",
+                  "sbmig/remediations/report.py")
+
+
+def _glued_particles(source: str) -> list[str]:
+    tree = ast.parse(source)
+    lead = re.compile(r"^`?" + SOUND_PARTICLE + r"(?!지)")         # 「N가지」 is a counter, not a particle
+    hits: list[str] = []
+
+    def is_value(expr: ast.expr) -> bool:
+        if isinstance(expr, (ast.Constant, ast.JoinedStr)):
+            return False
+        if isinstance(expr, ast.IfExp) and all(isinstance(x, ast.Constant) for x in (expr.body, expr.orelse)):
+            return False                                           # one of two fixed words
+        return ast.unparse(expr) not in KOREAN_VALUES
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            for a, b in zip(node.values, node.values[1:]):
+                if isinstance(a, ast.FormattedValue) and isinstance(b, ast.Constant) and lead.match(str(b.value)) \
+                        and is_value(a.value):
+                    hits.append(f"{node.lineno}: {{{ast.unparse(a.value)}}}{str(b.value)[:8]}")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and isinstance(node.right, ast.Constant) \
+                and isinstance(node.right.value, str) and lead.match(node.right.value):
+            last = node.left.right if isinstance(node.left, ast.BinOp) else node.left
+            if is_value(last):
+                hits.append(f"{node.lineno}: {ast.unparse(last)} + {node.right.value[:8]!r}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"[가-힣]", node.value):
+            refs = r"(?:\\g<\w+>|\{\w+\})"
+            hits += [f"{node.lineno}: {m.group(0)}" for m in re.finditer(refs + "`?" + SOUND_PARTICLE, node.value)]
+    return hits
+
+
+def test_no_korean_template_glues_a_sound_dependent_particle_to_a_value():
+    root = Path(__file__).resolve().parents[2]
+    found = {f: hits for f in PARTICLE_FILES if (hits := _glued_particles((root / f).read_text(encoding="utf-8")))}
+    assert not found, found
+
+
+def test_the_particle_check_finds_what_it_is_for():
+    bad = ('X = {"a": "\\\\g<e>로 끝나는"}\nY = r"\\g<p>는 경로"\ndef f(m):\n    return f"{m.group(\'x\')}`를 붙여"\n'
+           'Z = "{ga}가 없음"\nW = "a " + m.group("f") + "가 없다"\n')
+    assert len(_glued_particles(bad)) == 5, _glued_particles(bad)
+    ok = ('A = r"\\g<n>개는 \\g<p> 파일이 (\\g<x>)는"\nB = f"{who}가"\nC = ("API" if x else "lib") + "가"\n'
+          'D = "{n}건"\nE = f"형태 {len(w)}가지"\n')
+    assert not _glued_particles(ok), _glued_particles(ok)

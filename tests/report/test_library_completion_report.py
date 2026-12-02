@@ -716,7 +716,7 @@ def test_an_unavailable_replacement_is_said_as_such_and_not_as_a_failed_try():
     r = report(f, completions=[c])
     ko = render_markdown(r, language="ko")
     lead = _lead(ko, f.title_ko)
-    assert (f"빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다. 대체할 라이브러리 `{ga}`가 sbmig가 빌드에 쓰는 저장소에 "
+    assert (f"빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다. 대체할 라이브러리(`{ga}`)가 sbmig가 빌드에 쓰는 저장소에 "
             "없기 때문입니다. 이 라이브러리를 저장소에 올려 달라고 요청한 뒤 마이그레이션을 다시 실행해 주세요.") in lead
     assert "끝내지 못해서" not in lead
     en = render_markdown(r, language="en")
@@ -795,7 +795,7 @@ def test_a_replacement_no_pom_declares_is_never_called_applied(tmp_path, detecto
     assert not any("applied by the migration" in m for m in r.manual_followups)
     assert eol.replacement_declared(r, f) is False
     ko = render_markdown(r, language="ko")
-    assert f"대신할 `{SPRINGDOC}`는 최종 pom에 없습니다" in _lead(ko, f.title_ko)
+    assert f"대신할 라이브러리(`{SPRINGDOC}`)는 최종 pom에 없습니다" in _lead(ko, f.title_ko)
     assert f"   - 대체할 라이브러리: `{SPRINGDOC}`" in ko and "교체한 라이브러리" not in ko
     en = render_markdown(r, language="en")
     assert "applied by the migration" not in en and "(replaced during the run)" not in en
@@ -831,7 +831,7 @@ def test_springfox_removed_and_springdoc_not_in_the_repository():
     ko = render_markdown(r, language="ko")
     lead = _lead(ko, f.title_ko)
     assert "대신할 라이브러리는 아직 들어가지 않았습니다." in lead
-    assert f"대체할 라이브러리 `{SPRINGDOC}`가 sbmig가 빌드에 쓰는 저장소에 없기 때문입니다" in lead
+    assert f"대체할 라이브러리(`{SPRINGDOC}`)가 sbmig가 빌드에 쓰는 저장소에 없기 때문입니다" in lead
     en = render_markdown(r, language="en")
     assert f"nothing was tried: the replacement {SPRINGDOC} is not in the repository sbmig builds from" in en
 
@@ -913,7 +913,7 @@ def test_an_unchecked_management_entry_is_worded_in_both_languages():
     # 운영자용 절을 한국어로 만들 때 같은 말이 쓰인다
     from sbmig.report.markdown import completion_lines
     ko = "\n".join(completion_lines(report(f, completions=[c]), "ko"))
-    assert (f"`<dependencyManagement>` 항목 {zipkin}은 남겼습니다. 선언한 pom은 없지만 의존성 트리를 끝까지 읽지 못해, "
+    assert (f"`<dependencyManagement>` 항목({zipkin})은 남겼습니다. 선언한 pom은 없지만 의존성 트리를 끝까지 읽지 못해, "
             "다른 의존성이 아직 이 라이브러리를 가져오는지 sbmig가 확인하지 못했습니다. 가져오는 것이 없으면 이 항목은 직접 "
             "지워도 됩니다") in ko
 
@@ -934,8 +934,8 @@ def test_a_held_entry_alone_is_never_called_something_to_change():
     assert "「남은 부분」" not in lead and "바꾸고" not in lead
     assert "   - 남은 부분:" not in ko
     assert ("   - 버전을 정하는 관리 항목: `pom.xml`의 `<dependencyManagement>` 항목 `io.springfox:springfox-core`. 이 "
-            f"라이브러리를 선언하는 pom은 없지만 `{VIA}`가 여전히 가져오고, 이 항목이 그 버전을 정합니다. 교체를 마치려면 "
-            f"`{VIA}`를 바꾸거나 거기서 이 라이브러리를 제외해 주세요. 항목만 지우면 실제로 쓰이는 버전이 바뀝니다.") in ko
+            f"라이브러리를 선언하는 pom은 없지만 의존성(`{VIA}`)이 여전히 가져오고, 이 항목이 그 버전을 정합니다. 교체를 "
+            f"마치려면 의존성(`{VIA}`)을 바꾸거나 거기서 이 라이브러리를 제외해 주세요. 항목만 지우면 실제로 쓰이는 버전이 바뀝니다.") in ko
     en = render_markdown(r, language="en")
     assert ("the `<dependencyManagement>` entry io.springfox:springfox-core stays: no pom declares it, but it still "
             f"arrives through {VIA}") in en

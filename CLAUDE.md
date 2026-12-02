@@ -1179,9 +1179,9 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   `src/spring/context-main.xml`, declared `classpath:spring/context-main.xml`, started WITHOUT that context
   and without a line; Maven runs the executions of one phase in pom order, so a copy at `prepare-package`
   runs after the antrun that makes the file only when its plugin entry comes later; a plugin-level
-  `<configuration>` of a plugin merges into every execution of it. Seen and not in scope: JSTL 1.2 (`javax`
-  taglib jar) stays declared after a full migration and a JSP that uses it answers 500 at run time; five
-  restructure follow-up sentences have no Korean form. **Lessons:** I measured the gap first on the older
+  `<configuration>` of a plugin merges into every execution of it. Seen then and fixed the same night (v2.1z-cx): JSTL 1.2 (the `javax`
+  taglib jar) stayed declared after a full migration and a JSP that uses it answered 500 at run time; five
+  restructure follow-up sentences had no Korean form. **Lessons:** I measured the gap first on the older
   local layout (`config/artifacts.local-e2e.yml`: `module/boot-jar` + `module/comp-jar`, no front module) and
   told the user numbers twice as bad as the company's layout gives: measure on the layout the company runs.
   My first rule translated the war plugin's settings into the "idiomatic" Maven form and needed condition
@@ -1190,6 +1190,37 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   silent omission, the safe replacement is "the same omission, said aloud", and anything more needs proof
   that it works. Every regression was found by building and STARTING the same tree with the code before
   beside the change; the fixtures showed none of them.
+- **A full migration replaces the javax-era JSTL in place, and the restructure's hand-over lines read in
+  Korean (2026-12-02 night, v2.1z-cx).** After a full migration a JSP that uses JSTL answered 500 at run time
+  (`ClassNotFoundException: javax.servlet.jsp.tagext.TagLibraryValidator`) while the build was green: the
+  restructure adds the Jakarta JSTL to the boot module and the as-is `javax.servlet:jstl` stayed in the back
+  module. Now a javax-era JSTL declaration (ONE list for the full migration and the framework upgrade:
+  `knowledge/libraries/jstl.yml`, `sbmig/core/jstl.py`) is replaced IN THE SAME POM by
+  `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl`
+  (`Restructurer._drop_javax_jstl`; no version, the removed entry's scope; modes `layout`, `boot_pom`,
+  `msa_pom`), only when that pom's parent chain manages both versions; else it is left and a line says so.
+  Contract `docs/INTERFACES.md` "v2.1z-cx". Rules that are easy to break:
+  (1) **The rule is local.** The first version removed the javax jar from every pom when SOME pom of the pass
+  declared the Jakarta one: an MSA service lost its only JSTL because another service had it, and a module
+  whose Java code calls `org.apache.taglibs.standard.functions.Functions` stopped compiling. Replace where it
+  is declared; never decide for one pom on evidence from another.
+  (2) No version is written; when the chain does not manage the pair, nothing is replaced.
+  (3) A javax-era JSTL that arrives only transitively is not handled (the javax inventory names the library).
+  **The Korean lines:** every hand-over line the restructure can write has a Korean pattern in
+  `sbmig/report/i18n.py` (a census found 124 lines, 31 with a Korean form before). A new English hand-over
+  line needs its pattern and a line in `tests/report/test_restructure_lines_ko.py`; the patterns depend on
+  the exact English wording. **No particle whose form depends on the last sound (은/는, 이/가, 을/를, 로/으로,
+  와/과) follows a value**: put the value in brackets or before a noun (「라이브러리(`g:a`)가」, 「`/app` 값을」);
+  a guard test reads `i18n.py`, `guide_ko.py`, `sbmig/remediations/i18n.py` and `report.py` and has an allow
+  list for Korean noun phrases the code builds.
+  **Running a night unattended** (the user: "서브에이전트 대기하다가 끝났는데도 못받고 멈추는 경우 없이"):
+  a `CronCreate` heartbeat that fires while the session is idle, a ledger on disk
+  (`out/scratch/<run>/STATE.md`: rules, a task table with the next step, a log), and a status script that
+  reads the END of each agent's transcript. Agents cannot write report files (the harness refuses: "Subagents
+  should return findings as text"); a `SendMessage` to a RUNNING agent moves its current tool call to the
+  background; `Agent(isolation: "worktree")` makes the worktree from the repository's default branch
+  (`main`), not from the current one: make worktrees by hand (`git worktree add --detach <dir> HEAD`). Times
+  in a ledger are read from the clock in the same command, never estimated.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

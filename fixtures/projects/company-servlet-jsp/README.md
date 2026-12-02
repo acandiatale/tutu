@@ -18,8 +18,12 @@ one stood in by `spring-boot-starter-parent` 4.1.0). JSPs exist → the boot mod
 * `shop-front` (parent `comp_parent`): the JSP under `src/main/resources/META-INF/resources/WEB-INF/jsp/hello.jsp`
   (Servlet 3 jar resources, so the `/WEB-INF/jsp/hello.jsp` forward still resolves), `static/css/site.css`; no Java.
 
-Expected (v2, `expected.json` → `expect`): BUILD SUCCESS, exit 0, **1 LLM call** (the structure review: two warnings —
-`javax.servlet:jstl` in `shop-back/pom.xml` and the servlet-api scope), no fix script.
+* `javax.servlet:jstl` is replaced in `shop-back/pom.xml` by the Jakarta JSTL pair, without a version (journal
+  `jstl_superseded`, one hand-over line); started with `java -jar shop-boot/target/shop.war`, `/hello`
+  answers 200 with `<h1>Hello, guest!</h1>` (both JSTL jars in the WAR made such a page answer 500).
+
+Expected (v2, `expected.json` → `expect`): BUILD SUCCESS, exit 0, **1 LLM call** (the structure review, replayed:
+verdict `ok`), no fix script.
 
 As-is build (JDK 8):
 

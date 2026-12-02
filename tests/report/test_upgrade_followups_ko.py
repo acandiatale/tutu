@@ -166,7 +166,7 @@ FAILED = [
      "프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
     ("the generated OrderWebApplication.java would import classpath:spring/ctx.xml, which does not exist after the "
      "upgrade — the project was left as the recipes left it",
-     "새로 만들 OrderWebApplication.java가 업그레이드 뒤에 없는 파일(classpath:spring/ctx.xml)을 불러오게 되어 업그레이드하지 "
+     "새로 만들 파일(OrderWebApplication.java)이 업그레이드 뒤에 없는 파일(classpath:spring/ctx.xml)을 불러오게 되어 업그레이드하지 "
      "않고 멈췄습니다. 프로젝트는 자동 변환(OpenRewrite)을 마친 상태 그대로입니다."),
     ("OSError: disk full — the files could not all be put back; the copies are in /data/out/r1/upgrade/asis "
      "(pom.xml, src/main/webapp/WEB-INF/web.xml)",

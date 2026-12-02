@@ -36,7 +36,7 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
   take versions from `PomFacts.runtime_versions`;
 - P6 sets `failOnMissingWebXml` in every `maven-war-plugin` of the web module's chain, or as the property of that
   name when no such plugin is declared;
-- a web module that gets the jakarta JSTL pair loses the javax-era JSTL declarations (`boot.jstl_superseded`)
+- a web module that gets the jakarta JSTL pair loses the javax-era JSTL declarations (`knowledge/libraries/jstl.yml`)
   of its pom and its in-tree chain; a module whose JSPs use no JSTL keeps them;
 - after P2 / P4 a version property whose every pre-edit reference was a version this plan removed or replaced,
   and that nothing references any more (poms, or other project files as Maven filtering would), is removed.
@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmig.build.repo_versions import parse_version
+from sbmig.core.jstl import javax_era_jstl
 from sbmig.core.models import GAV, PluginInfo
 from sbmig.fwupgrade.model import ITEM_CODES, Item, Module, PomFacts, PomPlan, Summary
 from sbmig.fwupgrade.modules import (
@@ -777,21 +778,14 @@ def _web_module(c: _Ctx, m: Module) -> None:
         c.own_props.add((rel, "failOnMissingWebXml"))
 
 
-JSTL_SUPERSEDED = (
-    "javax.servlet:jstl", "jstl:jstl", "javax.servlet.jsp.jstl:jstl", "javax.servlet.jsp.jstl:jstl-api",
-    "javax.servlet.jsp.jstl:javax.servlet.jsp.jstl-api", "org.glassfish.web:javax.servlet.jsp.jstl",
-    "taglibs:standard", "org.apache.taglibs:taglibs-standard-impl", "org.apache.taglibs:taglibs-standard-spec",
-    "org.apache.taglibs:taglibs-standard-jstlel",
-)
-
-
 def _drop_javax_jstl(c: _Ctx, rel: str) -> None:
     """jakarta JSTL을 넣은 웹 모듈에서 javax 시절 JSTL 선언을 지운다. 프로젝트 안의 부모 pom도 본다.
     javax JSTL jar가 남으면 JSTL core URI의 TLD를 가로채서 JSP가 실행 중에 실패한다.
 
-    List: rule word `boot.jstl_superseded` (`g:a`), default `JSTL_SUPERSEDED`. Dependencies and
+    List: the shared `knowledge/libraries/jstl.yml` (`sbmig.core.jstl.javax_era_jstl`, the full migration reads
+    the same one) plus the rule word `boot.jstl_superseded` (`g:a`) of a company overlay. Dependencies and
     dependency-management entries, top level and inside `<profiles>`, of the module pom and its in-tree chain."""
-    keys = set(c.rules.strs("boot.jstl_superseded") or JSTL_SUPERSEDED)
+    keys = set(javax_era_jstl()) | set(c.rules.strs("boot.jstl_superseded"))
     for q in c.tree.chain(rel):
         ed = c.eds.get(q)
         if ed is None:
@@ -1151,7 +1145,6 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
 
 __all__ = [
     "COMPILER",
-    "JSTL_SUPERSEDED",
     "NOT_WEB_REASONS",
     "RESOURCES_PLUGIN",
     "UNREADABLE_REASONS",

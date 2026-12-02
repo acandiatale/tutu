@@ -211,7 +211,7 @@
  },
  "company-servlet-jsp/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
-  "issues": 1,
+  "issues": 0,
   "ok": true,
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
@@ -225,7 +225,7 @@
  },
  "ear-sibling-poms/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
-  "issues": 1,
+  "issues": 0,
   "ok": true,
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"

@@ -97,4 +97,4 @@ def test_pom_encoding_line_in_the_guide():
     r = make_report(success=True, final_build=build(True), manual_followups=[line], flags=["pom-encoding-corrected"])
     md = render_markdown(r, "ko")
     assert ("**pom 글자 인코딩** — 자동 변환 전에 pom 파일의 글자 인코딩을 바로잡았습니다. `pom.xml`(선언은 UTF-8, 실제 "
-            "저장은 EUC-KR, 선언을 EUC-KR로 변경).") in md
+            "저장은 EUC-KR, 선언을 EUC-KR 값으로 변경).") in md

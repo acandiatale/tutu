@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -9890,3 +9890,48 @@ the import. A parent pom OUTSIDE the tree that configures `maven-resources-plugi
 seen. The role parent's own `prepare-package` executions are not considered by the "last plugin" rule. Not
 carried by this increment: web content that a pom takes from outside the module (`../../STATIC`), sources
 outside the modules, `META-INF/context.xml`. Not run on a real company project.
+
+## v2.1z-cx — a full migration replaces the javax-era JSTL by the Jakarta JSTL in the same pom
+
+**Why.** The restructure adds the Jakarta JSTL pair (`JSTL_DEPS`) to the boot module when a JSP declares a JSTL
+taglib, and the as-is `javax.servlet:jstl` stayed declared in the back module. Both jars end in the WAR; the
+javax one wins the TLD of the `java.sun.com/jsp/jstl/core` URI and every JSTL page answers 500 at request time
+(`ClassNotFoundException: javax.servlet.jsp.tagext.TagLibraryValidator`) while the build is green. Removing the
+javax jar in one pom on evidence from another was wrong twice (an MSA service lost its only JSTL because another
+service declared the Jakarta one; a source module whose code calls the JSTL classes stopped compiling), so the
+rule is local: replace in place.
+
+**The list.** ONE list, `knowledge/libraries/jstl.yml` (`javax_era`, `g:a`), read by `sbmig.core.jstl.javax_era_jstl`
+for both ways (`JAKARTA_JSTL` is the pair, `JSTL_SCOPE_ORDER` the scope ranking). The framework upgrade
+(`sbmig.fwupgrade.pomplan._drop_javax_jstl`) reads it plus the rule word `boot.jstl_superseded` of a company overlay
+(empty in `knowledge/fwupgrade/rules.yml` now; an overlay list adds to the shared one, as before); its behaviour is
+unchanged. A missing or unreadable file = an empty list (nothing changed, one warning).
+
+**The rule (full migration).** `Restructurer._drop_javax_jstl`, inside `_all_poms_pass` of the modes `layout`,
+`boot_pom` and `msa_pom` (not `optional_bump`), before the version pins and the property clean-ups. In every pom of
+the pass (`_project_poms`: never a pom kept outside the migrated build, `Workspace.is_outside_build`, nor a
+left-in-place one), per `<dependencies>` block (top level and each profile), the listed artifacts are replaced at
+the place of the first one by `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and
+`org.glassfish.web:jakarta.servlet.jsp.jstl`: no version, the scope of the removed declaration (several: the widest,
+compile > runtime > provided > test; another scope counts as compile), an artifact the block already declares is
+not written again. No evidence from other poms is used; the boot module of the layout keeps getting `JSTL_DEPS`.
+Only when the pom's parent chain manages BOTH versions (`_jstl_managed`): the parent chain facts read from the
+repository for the pom's own role parent (`ParentChainFacts.managed_for` through `_parent_managed`, the Boot BOM
+add-on excluded), plus the Boot BOM facts for a pom that imports it or inherits such a pom in the tree when the
+parent does not manage Boot (as `_fallback_capture`); the effective-pom capture runs after this pass and is not
+used. Not managed or not known: the declarations are left. `<dependencyManagement>` stays. A `${p}` version
+property only a replaced entry used is removed when no project pom references it (note `property <p> removed from
+<pom> (only the removed javax-era JSTL used it)`).
+
+**What a reader is told.** One hand-over line per pom, exactly (names as code spans):
+`javax-era JSTL replaced in <pom>: <g:a>[, <g:a>…] by <jakarta api g:a> and <jakarta impl g:a>`
+`javax-era JSTL left in <pom>: <g:a>[, <g:a>…] (the parent chain does not manage the version of the Jakarta JSTL: replace it by hand)`.
+Journal `jstl_superseded {pom, artifacts, replaced}`.
+
+**Not handled.** A javax-era JSTL that arrives only transitively (no fixture has one; the javax inventory names
+the library).
+
+**Fixtures.** `company-eclipse-war`, `company-servlet-jsp`, `ear-sibling-poms`: the back pom declares the Jakarta
+pair without a version instead of `javax.servlet:jstl`, the "replaced" line, the journal event; their structure-review
+replays are regenerated (`ok`). `rootless-eclipse-war` (older local layout) changes the same way in its comp module
+(not asserted by its expectations).

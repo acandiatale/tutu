@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Literal, Optional
 
 import jinja2
+from lxml import etree
 
 from sbmig.analyze.source_scanner import (
     DEFAULT_WEBAPP,
@@ -74,6 +75,7 @@ from sbmig.analyze.source_scanner import (
 )
 from sbmig.core.config import Config
 from sbmig.core.interfaces import RestructureResult
+from sbmig.core.jstl import JAKARTA_JSTL, JSTL_SCOPE_ORDER, javax_era_jstl
 from sbmig.core.models import GAV, CaseType, MergeConflict, PluginInfo, ProjectProfile
 from sbmig.core.workspace import GitError, Workspace, is_build_output_path
 from sbmig.plan.versions import compare_versions, version_lt
@@ -4460,9 +4462,10 @@ class Restructurer(LegacyContextMixin):
         return ([root_rel] if c.ws.exists(root_rel) else []) + poms
 
     def _all_poms_pass(self, c: _Ctx, *, java_fix: bool, boot_plugin_fix: bool = False,
-                       only: set[str] | None = None) -> None:
+                       only: set[str] | None = None, jstl: bool = True) -> None:
         """모든 프로젝트 pom(또는 ``only``의 pom)에 아래 정리를 적용한다.
         - remove_when_present, 필요하면 java 버전과 boot 플러그인 버전 정리
+        - javax 시절 JSTL 의존성을 같은 pom에서 Jakarta JSTL로 교체(``jstl``이 참일 때)
         - 조건이 맞는 선택 사내 아티팩트 추가와 선택 사내 아티팩트 버전 맞춤
         속성은 어느 pom에든 정의돼 있을 수 있다. 그래서 pom은 모두 읽는다.
 
@@ -4483,11 +4486,114 @@ class Restructurer(LegacyContextMixin):
                 self._fix_java(c, ed, top=False)
             if boot_plugin_fix:
                 self._fix_boot_plugin(c, ed)
+        if jstl:
+            self._drop_javax_jstl(c, eds, editable=only)
         # 조건 의존성이 있으면 선택 사내 아티팩트를 먼저 선언한다. 그래야 뒤의 버전 맞춤이 같이 다룬다
         self._apply_optional_triggers(c, eds, editable=only)
         self._bump_optionals(c, eds, editable=only)
         for ed in eds.values():
             c.save(ed)
+
+    @staticmethod
+    def _plain_dependencies(ed: PomEditor) -> list[Any]:
+        """pom의 ``<dependencies>``에 있는 ``<dependency>`` 요소를 반환한다. ``<profiles>`` 안도 포함한다.
+        ``<dependencyManagement>`` 항목은 넣지 않는다."""
+        out: list[Any] = []
+        for base in [ed.root, *ed.children(ed.child(ed.root, "profiles"), "profile")]:
+            out += ed.children(ed.child(base, "dependencies"), "dependency")
+        return out
+
+    def _drop_javax_jstl(self, c: _Ctx, eds: dict[str, PomEditor], *, editable: set[str] | None = None) -> None:
+        """pom마다 javax 시절 JSTL 의존성을 같은 pom 안에서 Jakarta JSTL 두 아티팩트로 바꾼다.
+        그 pom의 부모 체인이 두 아티팩트의 버전을 모두 관리할 때만 바꾸고, 아니면 그대로 둔다.
+        pom마다 인수인계 한 줄과 저널 ``jstl_superseded``를 남긴다.
+
+        Both jars in one WAR break every JSTL page at request time (the javax jar wins the TLD of the
+        `java.sun.com/jsp/jstl/core` URI and needs `javax.servlet.jsp.tagext.TagLibraryValidator`) while the build is
+        green; a module whose own code calls the JSTL classes needs the Jakarta pair where the javax jar was. So the
+        rule is local: no evidence from other poms. Per `<dependencies>` block (top level and each profile), every
+        listed artifact (`sbmig.core.jstl.javax_era_jstl`, shared with the framework upgrade) is replaced at the place
+        of the first one by `JAKARTA_JSTL` (no version, the widest scope of the removed entries, an artifact the block
+        already declares is not written twice). Managed = `_jstl_managed`; not managed or unknown: the block is left
+        and the line says so. `<dependencyManagement>` stays; poms of `_project_poms` only (never one kept outside the
+        migrated build, `Workspace.is_outside_build`). A `${p}` version property a replaced entry used goes when no
+        project pom references it any more (`_drop_unused_properties`). docs/INTERFACES.md "v2.1z-cx"."""
+        superseded = javax_era_jstl()
+        if not superseded:
+            return
+        from sbmig.report.markdown import md_span
+
+        def key(ed: PomEditor, el: Any) -> str:
+            g = ed.resolve(ed.text_of(el, "groupId") or "") or ""
+            a = ed.resolve(ed.text_of(el, "artifactId") or "") or ""
+            return f"{g.strip()}:{a.strip()}"
+
+        props: list[tuple[str, str]] = []
+        for rel, ed in eds.items():
+            if (editable is not None and rel not in editable) or c.ws.is_outside_build(rel):
+                continue
+            blocks = [ed.child(base, "dependencies")
+                      for base in [ed.root, *ed.children(ed.child(ed.root, "profiles"), "profile")]]
+            hits = [(blk, [el for el in ed.children(blk, "dependency") if key(ed, el) in superseded])
+                    for blk in blocks if blk is not None]
+            hits = [(blk, els) for blk, els in hits if els]
+            if not hits:
+                continue
+            found = list(dict.fromkeys(key(ed, el) for _, els in hits for el in els))
+            replaced = self._jstl_managed(c, ed, rel)
+            if replaced:
+                for blk, els in hits:
+                    scopes = [(ed.text_of(el, "scope") or "").strip() for el in els]
+                    scope = min((x if x in JSTL_SCOPE_ORDER else "compile" for x in scopes),
+                                key=lambda x: JSTL_SCOPE_ORDER[x])
+                    have = {key(ed, el) for el in ed.children(blk, "dependency")}
+                    ref = els[0]
+                    for ga in JAKARTA_JSTL:
+                        if ga in have:
+                            continue
+                        g, a = ga.split(":", 1)
+                        new = etree.SubElement(blk, ed.q("dependency"))
+                        blk.remove(new)
+                        for name, val in (("groupId", g), ("artifactId", a),
+                                          ("scope", None if scope == "compile" else scope)):
+                            if val:
+                                etree.SubElement(new, ed.q(name)).text = val
+                        ed._insert_after(ref, new)
+                        ed.reindent(new)
+                        ref = new
+                    for el in els:
+                        ver = (ed.text_of(el, "version") or "").strip()
+                        if (m := re.fullmatch(r"\$\{([^}]+)\}", ver)) is not None:
+                            props.append((rel, m.group(1)))
+                        ed.remove_node(el)
+                c.followup(f"javax-era JSTL replaced in {md_span(rel)}: {', '.join(md_span(k) for k in found)} by "
+                           f"{md_span(JAKARTA_JSTL[0])} and {md_span(JAKARTA_JSTL[1])}")
+                log.info("javax-era JSTL replaced in %s: %s", rel, ", ".join(found))
+            else:
+                c.followup(f"javax-era JSTL left in {md_span(rel)}: {', '.join(md_span(k) for k in found)} (the parent "
+                           "chain does not manage the version of the Jakarta JSTL: replace it by hand)")
+                log.info("javax-era JSTL left in %s (Jakarta JSTL not managed): %s", rel, ", ".join(found))
+            try:
+                c.ws.journal({"event": "jstl_superseded", "pom": rel, "artifacts": found, "replaced": bool(replaced)})
+            except (OSError, AttributeError) as e:  # pragma: no cover - journal unavailable
+                log.debug("journal jstl_superseded skipped: %s", e)
+        if props:
+            self._drop_unused_properties(c, eds, props, why="only the removed javax-era JSTL used it")
+
+    def _jstl_managed(self, c: _Ctx, ed: PomEditor, rel: str) -> bool:
+        """이 pom이 상속하는 부모 체인이 Jakarta JSTL 두 아티팩트의 버전을 모두 관리하면 True를 반환한다.
+        체인 정보가 없으면 False다.
+
+        Source: the parent chain facts read from the repository (`ParentChainFacts.managed_for` of the pom's own
+        role parent, Boot BOM add-on excluded, through `_parent_managed`), plus the Boot BOM for a pom that imports it
+        or inherits such a pom in the tree when the parent does not manage Boot (`_bom_importers`), as in
+        `_fallback_capture`. The effective-pom capture is not used: it runs after this pass."""
+        managed = dict(self._parent_managed(c, ed, rel, own=True))
+        if not all(ga in managed for ga in JAKARTA_JSTL) and not self._manages_boot(c) \
+                and rel in self._bom_importers(c):
+            boot = self._boot_bom_facts(c)
+            managed.update(getattr(boot, "managed", None) or {})
+        return all(ga in managed for ga in JAKARTA_JSTL)
 
     # ================================================================== optional_bump 모드
     def _optional_bump(self, c: _Ctx) -> None:
@@ -4512,7 +4618,7 @@ class Restructurer(LegacyContextMixin):
             for p in below:
                 only.update(self._chain(c, p))
         before = len(c.result.optional_bumped)
-        self._all_poms_pass(c, java_fix=False, only=only)
+        self._all_poms_pass(c, java_fix=False, only=only, jstl=False)
         n = len(c.result.optional_bumped) - before
         where = f" below {target}" if only is not None else ""
         c.note(f"optional_bump: {n} optional artifact version(s) bumped{where}" if n
@@ -4626,9 +4732,10 @@ class Restructurer(LegacyContextMixin):
         ref = f"${{{prop}}}"
         return [q for q, ed in eds.items() if ref in ed.to_string()]
 
-    def _drop_unused_properties(self, c: _Ctx, eds: dict[str, PomEditor], props: list[tuple[str, str]]) -> None:
-        """지운 조건 의존성이 쓰던 버전 속성을 어느 프로젝트 pom도 참조하지 않으면, 정의한 pom에서 지운다.
-        참조가 남아 있으면 그대로 둔다."""
+    def _drop_unused_properties(self, c: _Ctx, eds: dict[str, PomEditor], props: list[tuple[str, str]],
+                                why: str = "only the replaced trigger used it") -> None:
+        """지운 의존성이 쓰던 버전 속성을 어느 프로젝트 pom도 참조하지 않으면, 정의한 pom에서 지운다.
+        참조가 남아 있으면 그대로 둔다. ``why``는 노트에 붙이는 이유다."""
         for p, prop in dict.fromkeys(props):
             if self._referencing_poms(eds, prop):
                 continue
@@ -4638,7 +4745,7 @@ class Restructurer(LegacyContextMixin):
                 if ed is not None and ed.has_property(prop):
                     ed.remove_property(prop)
                     ed.remove_if_empty(ed.child(ed.root, "properties"))
-                    c.note(f"property {prop} removed from {q} (only the replaced trigger used it)")
+                    c.note(f"property {prop} removed from {q} ({why})")
                     break
 
     def _bump_optionals(self, c: _Ctx, eds: dict[str, PomEditor], editable: set[str] | None = None) -> None:

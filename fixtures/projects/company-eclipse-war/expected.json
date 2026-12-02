@@ -35,7 +35,8 @@
       "restructure-failed",
       "hollow-reactor",
       "packaged-content-missing",
-      "legacy-context-not-found"
+      "legacy-context-not-found",
+      "javax-api-on-classpath"
     ],
     "phases": {
       "restructure": "ok",
@@ -51,6 +52,12 @@
         "event": "packaging_check",
         "side": "result",
         "state": "ok"
+      },
+      {
+        "event": "jstl_superseded",
+        "pom": "tally-back/pom.xml",
+        "artifacts.0": "javax.servlet:jstl",
+        "replaced": true
       }
     ],
     "packaging": {
@@ -127,7 +134,8 @@
     },
     "followups_contains": [
       "maven-war-plugin webResources of `DEV/pom.xml` that went to WEB-INF/classes are copied into the classes of `tally-back` by the build now: `src` (copy-resources at process-resources; excludes `applicationContext.xml`; Java sources excluded `**/*.java`); `${project.build.directory}` (copy-resources at prepare-package; includes `applicationContext.xml`)",
-      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`"
+      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`",
+      "javax-era JSTL replaced in `tally-back/pom.xml`: `javax.servlet:jstl` by `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl`"
     ],
     "post_checks": [
       {
@@ -159,6 +167,23 @@
         }
       },
       {
+        "pom_dependency_absent": {
+          "path": "tally-back/pom.xml",
+          "artifacts": [
+            "javax.servlet:jstl"
+          ]
+        }
+      },
+      {
+        "pom_dependency_unversioned": {
+          "path": "tally-back/pom.xml",
+          "artifacts": [
+            "jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api",
+            "org.glassfish.web:jakarta.servlet.jsp.jstl"
+          ]
+        }
+      },
+      {
         "file_contains": {
           "path": "tally-back/pom.xml",
           "contains": "<id>web-resources-to-classes-2</id>"
@@ -186,7 +211,12 @@
           "present": [
             "WEB-INF/classes/legacy-config/applicationContext\\.xml",
             "WEB-INF/lib/tally-comp-1\\.0\\.0-SNAPSHOT\\.jar",
-            "WEB-INF/lib/tally-front-1\\.0\\.0-SNAPSHOT\\.jar"
+            "WEB-INF/lib/tally-front-1\\.0\\.0-SNAPSHOT\\.jar",
+            "WEB-INF/lib/jakarta\\.servlet\\.jsp\\.jstl-api-.*\\.jar",
+            "WEB-INF/lib/jakarta\\.servlet\\.jsp\\.jstl-[0-9].*\\.jar"
+          ],
+          "absent": [
+            "WEB-INF/lib/jstl-.*\\.jar"
           ]
         }
       }

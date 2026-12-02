@@ -323,7 +323,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "`unconfirmed`).":
         "빌드가 성공한 뒤 레시피가 남긴 부분을 찾아 끝까지 바꾸려고 했습니다. 실행 결과는 이 단계와 상관없습니다. 다만 바꾼 "
         "파일을 되돌리지 못한 경우(상태 `unconfirmed`)는 예외입니다.",
-    " (the record says {state}; the final check of the tree decides)": " (기록은 {state}이지만 최종 프로젝트 검사 결과를 따릅니다)",
+    " (the record says {state}; the final check of the tree decides)": " (기록은 {state} 상태이지만 최종 프로젝트 검사 결과를 따릅니다)",
     "(check the value)": "(값을 확인해 주세요)",
     "(no longer read)": "(지금 버전에서는 읽지 않습니다)",
     "moved from spring.sleuth.enabled: false switches off exporting and propagating traces only, the tracer stays "
@@ -351,7 +351,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "첫 항목을 봐 주세요.",
     "nothing was tried: the replacement {ga} is not in the repository sbmig builds from; have it added there, then run "
     "the migration again":
-        "고쳐 보지 않았습니다. 대체할 라이브러리 {ga}가 sbmig가 빌드에 쓰는 저장소에 없습니다. 저장소에 올려 달라고 요청한 뒤 "
+        "고쳐 보지 않았습니다. 대체할 라이브러리({ga})가 sbmig가 빌드에 쓰는 저장소에 없습니다. 저장소에 올려 달라고 요청한 뒤 "
         "마이그레이션을 다시 실행해 주세요",
     "completion.max_llm_tries is 0": "completion.max_llm_tries가 0입니다",
     "internal error: {detail}": "내부 오류: {detail}",
@@ -362,7 +362,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "일부만 교체했고 빌드 뒤 바꾼 파일을 되돌리지 못해 결과가 빌드로 확인되지 않음(아래 지원 종료 라이브러리 절)",
     "replaced during the run (see End-of-life libraries)": "실행 중에 교체(아래 지원 종료 라이브러리 절)",
     "not replaced: the replacement {ga} is not in the repository sbmig builds from":
-        "교체하지 않음: 대체 라이브러리 {ga}가 sbmig가 빌드에 쓰는 저장소에 없음",
+        "교체하지 않음: 대체 라이브러리({ga})가 sbmig가 빌드에 쓰는 저장소에 없음",
     "not replaced (see End-of-life libraries)": "교체하지 않음(아래 지원 종료 라이브러리 절)",
     "not replaced": "교체하지 않음",
     "a try removed a `<dependencyManagement>` entry that had to stay (it still pins a version Maven resolves, or the "
@@ -372,12 +372,12 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but the dependency tree could not be read "
     "completely, so sbmig could not tell whether something still brings the library; if nothing does, the entry can "
     "be removed by hand":
-        "`<dependencyManagement>` 항목 {ga}은 남겼습니다. 선언한 pom은 없지만 의존성 트리를 끝까지 읽지 못해, 다른 "
+        "`<dependencyManagement>` 항목({ga})은 남겼습니다. 선언한 pom은 없지만 의존성 트리를 끝까지 읽지 못해, 다른 "
         "의존성이 아직 이 라이브러리를 가져오는지 sbmig가 확인하지 못했습니다. 가져오는 것이 없으면 이 항목은 직접 지워도 "
         "됩니다",
     "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but it still arrives through {via} and pins "
     "the version Maven resolves; replace or exclude what brings it":
-        "`<dependencyManagement>` 항목 {ga}은 남겼습니다. 선언한 pom은 없지만 {via}가 아직 이 라이브러리를 함께 가져오고, 이 "
+        "`<dependencyManagement>` 항목({ga})은 남겼습니다. 선언한 pom은 없지만 다른 의존성({via})이 아직 이 라이브러리를 함께 가져오고, 이 "
         "항목이 그 버전을 정합니다. 그 의존성을 바꾸거나 이 라이브러리를 제외해 주세요",
     "removing the unused `<dependencyManagement>` entries was undone ({reason})":
         "쓰이지 않는 `<dependencyManagement>` 항목을 지운 것을 되돌렸습니다({reason})",
@@ -1148,7 +1148,7 @@ _POM_CHARSET = (r"(?:declared (?P<d>\S+)|no declaration), saved as (?P<a>\S+): "
 
 def _pom_charset_ko(m: "re.Match[str]") -> str:
     said = f"선언은 {m.group('d')}" if m.group("d") else "선언 없음"
-    done = f"선언을 {m.group('t')}로 변경" if m.group("t") else "파일을 UTF-8로 다시 저장"
+    done = f"선언을 {m.group('t')} 값으로 변경" if m.group("t") else "파일을 UTF-8로 다시 저장"
     return f"{said}, 실제 저장은 {m.group('a')}, {done}"
 
 
@@ -1288,18 +1288,18 @@ def _ctx_why_ko(why: str) -> str:
     if m:
         tail = {"no project file": "프로젝트 파일이 아닙니다", "kept outside the migrated build": "이관한 빌드 밖에 남아 있습니다",
                 "no file of the migrated build": "이관한 빌드에 없습니다"}[m.group("w")]
-        return f"원래 파일 {m.group('s')}은(는) {tail}"
+        return f"원래 파일({m.group('s')})이 {tail}"
     return why
 
 
 def _ctx_head_ko(m: re.Match[str]) -> str:
-    return f"web.xml이 {_ctx_role_ko(m)} 컨텍스트로 선언한 {m.group('loc')}은(는)"
+    return f"web.xml이 {_ctx_role_ko(m)} 컨텍스트로 선언한 위치({m.group('loc')})는"
 
 
 def _ctx_built_ko(m: re.Match[str]) -> str:
     """빌드가 만들던 컨텍스트 파일을 원래 파일의 복사본으로 가져왔다는 줄을 한국어로 만든다."""
     return (f"{_ctx_head_ko(m)} 원래 빌드가 만들던 파일입니다. 원래 WAR에는 그 위치에 {m.group('src')} 파일이 들어 "
-            f"있었으므로 그 복사본을 {m.group('cp')}(으)로 가져오도록 했습니다.")
+            f"있었으므로 그 복사본을 가져오도록 했습니다(가져온 위치 {m.group('cp')}).")
 
 
 def _ctx_pattern_ko(m: re.Match[str]) -> str:
@@ -1310,7 +1310,7 @@ def _ctx_pattern_ko(m: re.Match[str]) -> str:
 
 def _ctx_copied_ko(m: re.Match[str]) -> str:
     """이번 실행의 복사 단계가 넣는 파일을 적힌 그대로 가져왔다는 줄을 한국어로 만든다."""
-    return (f"{_ctx_head_ko(m)} 이번 변환에서 추가한 복사 단계 {m.group('eid')}이(가) 클래스 폴더에 넣는 파일이라 "
+    return (f"{_ctx_head_ko(m)} 이번 변환에서 추가한 복사 단계 {m.group('eid')}에서 클래스 폴더에 넣는 파일이라 "
             f"적힌 그대로({m.group('imp')}) 가져오도록 했습니다.")
 
 
@@ -1339,13 +1339,13 @@ def _ctx_import_ko(m: re.Match[str]) -> str:
 
 def _ctx_root_import_ko(m: re.Match[str]) -> str:
     """클래스로 복사되는 프로젝트 파일이지만 안의 import를 확인하지 못한 컨텍스트의 줄을 한국어로 만든다."""
-    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일 {m.group('f')}이지만, 그 안의 <import resource="
+    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일({m.group('f')})이지만, 그 안의 <import resource="
             f"{m.group('r')}>가 가리키는 파일이 결과물에 있는지 sbmig가 확인하지 못해 가져오지 않았습니다.")
 
 
 def _ctx_root_limit_ko(m: re.Match[str]) -> str:
     """클래스로 복사되는 프로젝트 파일이지만 import를 끝까지 따라가지 못한 컨텍스트의 줄을 한국어로 만든다."""
-    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일 {m.group('f')}이지만, 그 안의 import를 모두 "
+    return (f"{_ctx_head_ko(m)} 클래스 폴더로 복사되는 프로젝트 파일({m.group('f')})이지만, 그 안의 import를 모두 "
             f"따라가지 못해서(파일 {m.group('lim')}개 초과) 가져오지 않았습니다.")
 
 
@@ -1357,7 +1357,7 @@ def _ctx_limit_ko(m: re.Match[str]) -> str:
 
 def _ctx_unplaced_ko(m: re.Match[str]) -> str:
     """같은 이름의 프로젝트 파일은 있지만 결과물의 그 위치에 들어가는지 확인하지 못한 줄을 한국어로 만든다."""
-    return (f"{_ctx_head_ko(m)} 프로젝트 파일 {m.group('f')}과(와) 이름이 맞지만, 결과물의 그 위치에 들어가는지 "
+    return (f"{_ctx_head_ko(m)} 프로젝트 파일({m.group('f')})과 이름이 맞지만, 결과물의 그 위치에 들어가는지 "
             "sbmig가 확인하지 못해 가져오지 않았습니다. 빌드가 그 위치에 넣는다면 import를 직접 추가해 주세요.")
 
 
@@ -1419,12 +1419,184 @@ def _web_resource_left_ko(m: re.Match[str]) -> str:
                   r"would apply to the copy step too$", why)
     why_ko = _WEB_RES_WHY_KO.get(why) or (f"재구성 뒤 {nm.group('x')} 모듈에 그 폴더가 없습니다" if nm else
                                           f"{pm.group('x')} profile 안에 선언돼 있습니다" if pm else
-                                          f"{cm.group('p')}이(가) maven-resources-plugin에 플러그인 수준 설정"
+                                          f"모듈 pom({cm.group('p')})이 maven-resources-plugin에 플러그인 수준 설정"
                                           f"({cm.group('k')})을 두고 있어 복사 단계에도 적용됩니다"
                                           if cm else why)
     return (f"{m.group('pom')}의 maven-war-plugin webResource {m.group('d')}(대상 경로 {m.group('tp')})는 "
             f"{m.group('m')} 모듈의 빌드가 복사하게 하지 못했습니다({why_ko}). 애플리케이션이 이 파일을 클래스패스에서 "
             f"읽는다면 {m.group('m')} 모듈의 클래스에 직접 복사되게 해 주세요.")
+
+
+def _import_resource_ko(m: re.Match[str]) -> str:
+    """@ImportResource로 XML 빈 설정을 가져왔다는 줄을 한국어로 만든다."""
+    line = m.group(0)
+    return (f"XML 빈 설정을 @ImportResource로 가져왔습니다({m.group('l')})."
+            + (" web.xml이 선언한 컨텍스트입니다." if " — the contexts web.xml declared" in line else "")
+            + (f" 이 파일들이 <import>로 읽는 파일 {m.group('n')}개도 옆에 복사했습니다." if m.group("n") else "")
+            + " Spring Boot 자동 설정과 겹치는 빈이 없는지 확인해 주세요.")
+
+
+_BEAN_RULES_KO = "Spring Boot는 기존 Spring 컨텍스트가 허용하던 같은 이름의 빈과 순환 참조를 기본으로 거부합니다."
+
+
+def _bean_rules_set_ko(m: re.Match[str]) -> str:
+    """같은 이름의 빈과 순환 참조를 허용하는 설정을 sbmig가 적었다는 줄을 한국어로 만든다."""
+    return (f"{_BEAN_RULES_KO} 합친 컨텍스트가 전처럼 시작되도록 sbmig가 {m.group('f')}에 다음 설정을 넣었습니다: "
+            f"{', '.join(m.group('items').split(' and '))}."
+            + (f" 가져온 XML 사이에 id가 같은 빈: {m.group('d')}." if m.group("d") else "")
+            + " 문제를 정리한 뒤에는 이 설정 줄을 지워 주세요.")
+
+
+def _bean_rules_off_ko(m: re.Match[str]) -> str:
+    """같은 이름의 빈과 순환 참조 설정을 적지 않은 경우의 줄을 한국어로 만든다."""
+    return (f"{_BEAN_RULES_KO[:-1]}(layout.legacy_context.allow_bean_overriding / allow_circular_references: false). "
+            "애플리케이션이 시작되지 않으면 spring.main.allow-bean-definition-overriding / allow-circular-references를 "
+            "설정해 주세요." + (f" 가져온 XML 사이에 id가 같은 빈: {m.group('d')}." if m.group("d") else ""))
+
+
+def _dispatcher_ko(m: re.Match[str]) -> str:
+    """web.xml의 DispatcherServlet 매핑이 /가 아니었다는 줄을 한국어로 만든다."""
+    out = (f"web.xml의 DispatcherServlet({m.group('n')})은 {m.group('p')}에 매핑되어 있었습니다. Spring Boot의 "
+           "DispatcherServlet은 /에 매핑되어 이 요청도 그대로 받습니다.")
+    if m.group("e"):
+        e = m.group("e")
+        out += (f" {e} 확장자로 끝나는 요청 매핑은 그대로 동작합니다. {e} 확장자 없이 적은 매핑은 접미사 패턴 매칭으로 "
+                f"동작하던 것인데 Spring 6부터 이 기능이 없어졌으니 매핑에 {e} 확장자를 붙여 주세요. spring.mvc.servlet.path에는 경로 앞부분만 "
+                "설정할 수 있고 접미사는 설정할 수 없습니다.")
+    if m.group("px"):
+        out += (f" 경로 앞부분 {m.group('px')}에 맞춰 boot 모듈의 application.properties에 "
+                f"spring.mvc.servlet.path={m.group('sp')} 값을 설정하거나 URL에서 이 앞부분을 빼 주세요.")
+    if m.group(0).endswith("; set spring.mvc.servlet.path or adjust the request mappings"):
+        out += " spring.mvc.servlet.path를 설정하거나 요청 매핑을 고쳐 주세요."
+    return out
+
+
+def _web_xml_at_ko(m: re.Match[str]) -> str:
+    """web.xml을 어떻게 처리했는지 알리는 줄을 한국어로 만든다."""
+    line, loc = m.group(0), m.group("loc")
+    out = (f"{loc} 파일은 참고용으로만 남겨 두었습니다(WAR의 WEB-INF/web.xml로 패키징하지 않습니다)."
+           if m.group("w").startswith("is kept") else f"{loc} 파일은 내장 Tomcat이 읽지 않습니다.")
+    if m.group("cls"):
+        out += (f" 이 파일의 서블릿, 필터, 리스너, 오류 페이지는 sbmig가 만든 {m.group('cls')} 클래스가 등록하니 매핑이 "
+                "맞는지 확인해 주세요.")
+    elif "; its declarations are provided by Spring Boot" in line:
+        out += (" 이 파일의 선언은 Spring Boot가 대신하거나(DispatcherServlet, CharacterEncodingFilter, "
+                "ContextLoaderListener: XML 컨텍스트는 하나의 Boot 컨텍스트로 가져왔습니다) 이 목록의 다른 항목에 "
+                "적었습니다.")
+    else:
+        out += (" 이 파일의 서블릿, 필터, 리스너를 빈으로 등록해 주세요"
+                + ("(layout.web_xml_registrations: followup)." if "(layout.web_xml_registrations: followup)" in line
+                   else "."))
+    if line.endswith("registered by @ServletComponentScan on the generated Application"):
+        out += " @WebServlet / @WebFilter / @WebListener 클래스는 sbmig가 만든 Application의 @ServletComponentScan이 등록합니다."
+    return out
+
+
+_WEB_KIND_KO = {"servlet": "서블릿", "filter": "필터", "listener": "리스너"}
+# knowledge/config/web_xml_rules.yml의 reason과 property. 등록하지 않은 선언의 줄과 web.xml 요약의 skipped 목록이 함께 쓴다.
+# 표에 없는 값(회사가 추가한 행)은 영어 그대로 쓴다
+_WEB_RULE_REASON_KO = {
+    "Spring Boot registers its own DispatcherServlet on /": "Spring Boot가 자체 DispatcherServlet을 /에 등록합니다",
+    "Spring Boot creates the application context": "Spring Boot가 애플리케이션 컨텍스트를 만듭니다",
+    "Spring Boot registers it when needed": "필요하면 Spring Boot가 등록합니다",
+    "not needed on Spring 6+": "Spring 6부터는 필요 없습니다",
+    "Log4j 1 is gone (advisory log4j1); Boot configures logging":
+        "Log4j 1은 더 이상 쓰지 않습니다(권고 log4j1). 로그 설정은 Spring Boot가 합니다",
+    "Spring Boot's HttpEncodingAutoConfiguration registers its own CharacterEncodingFilter (spring.servlet.encoding.*)":
+        "Spring Boot의 HttpEncodingAutoConfiguration이 자체 CharacterEncodingFilter를 등록합니다(spring.servlet.encoding.*)",
+    "springSecurityFilterChain is registered by Spring Security (the security filter chain bean)":
+        "springSecurityFilterChain은 Spring Security가 등록합니다(보안 필터 체인 빈)",
+    "Spring Boot registers it with spring.mvc.hiddenmethod.filter.enabled=true":
+        "spring.mvc.hiddenmethod.filter.enabled=true 설정이 있으면 Spring Boot가 등록합니다",
+    "Spring Boot registers it (spring.mvc.formcontent.filter.enabled)":
+        "Spring Boot가 등록합니다(spring.mvc.formcontent.filter.enabled)",
+    "Spring Boot's OpenEntityManagerInViewInterceptor (spring-boot-jpa, spring.jpa.open-in-view) keeps the "
+    "EntityManager open":
+        "Spring Boot의 OpenEntityManagerInViewInterceptor(spring-boot-jpa, spring.jpa.open-in-view)가 EntityManager를 "
+        "열어 둡니다",
+    "HibernateTemplate era (advisory hibernate-template): use spring.jpa.open-in-view":
+        "HibernateTemplate 시절의 필터입니다(권고 hibernate-template). spring.jpa.open-in-view를 써 주세요",
+    "embedded Tomcat / the WAR container registers the JSP servlet": "JSP 서블릿은 내장 Tomcat이나 WAR 컨테이너가 등록합니다",
+    "static resources are served by Spring Boot": "정적 자원은 Spring Boot가 서비스합니다",
+    "JSF (advisory): the Faces implementation registers itself": "JSF(권고 대상)는 Faces 구현체가 스스로 등록합니다",
+}
+_WEB_RULE_PROPERTY_KO = {
+    "spring.mvc.servlet.path (a path prefix such as /app; a *.do suffix mapping has no property)":
+        "spring.mvc.servlet.path(/app 같은 경로 앞부분만 설정할 수 있고, *.do 같은 접미사 매핑에 맞는 프로퍼티는 없습니다)",
+}
+
+
+def _web_skipped_ko(skipped: str) -> str:
+    """web.xml 요약의 skipped 목록(``이름 (reason), …``)에서 아는 reason을 한국어로 바꾼다."""
+    for en in sorted(_WEB_RULE_REASON_KO, key=len, reverse=True):
+        skipped = skipped.replace(f"({en})", f"({_WEB_RULE_REASON_KO[en]})")
+    return skipped
+
+
+def _web_rule_skipped_ko(m: re.Match[str]) -> str:
+    """web.xml 선언을 WebXmlRegistrations에 등록하지 않았다는 줄을 한국어로 만든다."""
+    line = m.group(0)
+    kind = _WEB_KIND_KO.get(line.split(" ", 2)[1], "선언")
+    why = _WEB_RULE_REASON_KO.get(m.group("why"), m.group("why"))
+    off = "; layout.legacy_context.filter_properties: false" in line
+    return (f"WebXmlRegistrations에 등록하지 않은 web.xml {kind}입니다: {m.group('n')}({m.group('c')}). {why}. "
+            f"설정할 프로퍼티: {_WEB_RULE_PROPERTY_KO.get(m.group('prop'), m.group('prop'))}" + ("(layout.legacy_context.filter_properties: false)." if off else "."))
+
+
+def _web_bad_class_ko(m: re.Match[str]) -> str:
+    """web.xml의 클래스 이름이 Java 클래스 이름이 아니라 등록하지 않았다는 줄을 한국어로 만든다."""
+    kind = _WEB_KIND_KO.get(m.group(0).split(" ", 2)[1].rstrip(":"), "선언")
+    n = m.groupdict().get("n")
+    who = f"{n}(클래스 이름 '{m.group('c')}')" if n else f"클래스 이름 '{m.group('c')}'"
+    return (f"등록하지 않은 web.xml {kind}: {who}. 올바른 Java 클래스 이름이 아니라서 등록하지 않았습니다. "
+            "직접 등록해 주세요.")
+
+
+def _jndi_ko(m: re.Match[str]) -> str:
+    """JNDI 데이터소스를 내장 Tomcat에서 쓸 수 없다는 줄을 한국어로 만든다."""
+    out = (f"JNDI 데이터소스 {m.group('b')}({m.group('f')})는 내장 Tomcat에 JNDI가 없어 동작하지 않습니다. 빈을 지우고 "
+           "spring.datasource.*를 설정해 주세요(application.properties 참고).")
+    if m.group("m"):
+        return out + (f" spring.datasource.* 설정은 spring-boot-jdbc가 있어야 적용되니 {m.group('m')} 모듈에 "
+                      "spring-boot-starter-jdbc를 추가해 주세요.")
+    return out + " spring-boot-starter-jdbc는 이미 있습니다."
+
+
+def _multipart_removed_ko(m: re.Match[str]) -> str:
+    """CommonsMultipartResolver 빈을 지우고 Boot 업로드 설정으로 옮겼다는 줄을 한국어로 만든다."""
+    items = m.group("items")
+    limits = "기본값(파일 하나에 1MB, 요청 하나에 10MB)" if items == "its defaults (1MB per file, 10MB per request)" \
+        else items
+    return (f"CommonsMultipartResolver 빈({m.group('b')})을 legacy-config 복사본에서 지웠습니다. Spring 6에서 이 클래스가 "
+            f"없어졌기 때문입니다. 대신 Spring Boot의 업로드 설정이 적용됩니다: {limits}.")
+
+
+def _web_left_counts_ko(m: re.Match[str]) -> str:
+    """pom이 참조하지 않아 그대로 둔 웹 콘텐츠 줄을 한국어로 만든다."""
+    nums = re.match(r"^(?P<j>\d+) JSPs?(?:, (?P<o>\d+) other files?)?$", m.group("items"))
+    counts = (f"JSP {nums.group('j')}개" + (f", 다른 파일 {nums.group('o')}개" if nums.group("o") else "")
+              if nums else m.group("items"))
+    return (f"어느 pom도 참조하지 않는 웹 콘텐츠를 그대로 두었습니다: {m.group('d')}({counts}). 예전처럼 웹 서버로 "
+            f"서비스하거나 {m.group('m')} 모듈로 옮겨 주세요.")
+
+
+def _enable_web_mvc_ko(m: re.Match[str]) -> str:
+    """@EnableWebMvc 때문에 Boot의 MVC 자동 설정이 꺼진다는 줄을 한국어로 만든다."""
+    wrote = ("(sbmig는 spring.mvc.view.*를 적지 않았습니다)" if "(no spring.mvc.view.* was written)" in m.group(0)
+             else "(sbmig가 적은 spring.mvc.view.* 포함, layout.legacy_context.detect_enable_web_mvc: false)")
+    return (f"{m.group('c')} 클래스에 @EnableWebMvc가 있어(또는 WebMvcConfigurationSupport를 상속해) Spring Boot의 MVC "
+            f"자동 설정이 꺼집니다. 그래서 spring.mvc.* 설정{wrote}, front 모듈의 classpath:/static 파일, index.html 시작 "
+            f"페이지가 모두 무시됩니다. 이 클래스의 view resolver와 resource handler가 옮긴 위치(JSP는 {m.group('m')} 모듈의 "
+            f"{m.group('j')} 아래, 정적 파일은 classpath:/static/)를 가리키도록 고치거나 @EnableWebMvc를 지워 주세요.")
+
+
+def _profile_choose_ko(m: re.Match[str]) -> str:
+    """${…}로 파일을 고르는 위치에 맞는 파일이 여럿이거나 없다는 줄을 한국어로 만든다."""
+    found = (f"패키징되는 파일 {m.group('n')}개가 맞아서({m.group('m')}) 모두 읽으면 환경별 값이 섞입니다."
+             if m.group("n") else "맞는 파일이 패키징되지 않습니다.")
+    return (f"{m.group('f')}: {m.group('l')} 위치는 {m.group('k')} 값으로 파일을 고릅니다. 실행할 때 {m.group('o')} 값을 "
+            f"설정해 주세요(-D…, 환경 변수, 또는 {m.group('a')}). {found} Spring Boot에서는 "
+            "application-<profile>.properties와 spring.profiles.active를 쓰는 방식이 일반적입니다.")
 
 
 def _web_resources_ko(m: re.Match[str]) -> str:
@@ -1452,7 +1624,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"Maven(\g<mvn>)이 시작되지 않습니다(\g<p>). build.java_home(또는 JAVA_HOME)을 JDK \g<v> 경로로 설정해 주세요."),
     (r"^Maven runs on Java (?P<ver>\S+) \((?P<where>.+)\), not Java (?P<want>\d+): set build\.java_home \(or JAVA_HOME\) "
      r"to a JDK \d+ home and rerun$",
-     r"Maven이 Java \g<ver>에서 실행됩니다(\g<where>). Java \g<want>이 필요합니다. build.java_home(또는 JAVA_HOME)을 "
+     r"Maven이 Java \g<ver>에서 실행됩니다(\g<where>). Java \g<want> 버전이 필요합니다. build.java_home(또는 JAVA_HOME)을 "
      r"JDK \g<want> 경로로 설정한 뒤 다시 실행해 주세요."),
     (r"^Maven settings file not found: (?P<p>.+) \(build\.settings_file\) — put the settings\.xml there and rerun$",
      r"Maven settings.xml을 찾지 못했습니다(\g<p>). 이 경로에 settings.xml을 넣은 뒤 다시 실행해 주세요."),
@@ -1654,7 +1826,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
                 + _more_ko(m.group("k")) + " " + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
     (r"^framework upgrade failed: the generated (?P<f>\S+) would import classpath:(?P<loc>\S+), which does not exist "
      r"after the upgrade(?: \(\+(?P<k>\d+) more\))? — (?P<tail>.+)$",
-     lambda m: ("새로 만들 " + m.group("f") + "가 업그레이드 뒤에 없는 파일(classpath:" + m.group("loc")
+     lambda m: ("새로 만들 파일(" + m.group("f") + ")이 업그레이드 뒤에 없는 파일(classpath:" + m.group("loc")
                 + ")을 불러오게 되어 업그레이드하지 않고 멈췄습니다." + _more_ko(m.group("k")) + " "
                 + _UPGRADE_TAIL_KO.get(m.group("tail"), m.group("tail")))),
     (r"^framework upgrade failed: the dispatcher file (?P<p>\S+) could not be read \((?P<why>[^)]*)\); its addresses "
@@ -1951,6 +2123,363 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      _ctx_unusable_ko),
     (r"^web\.xml declares the (?:root|servlet (?P<n>.+?)) context (?P<loc>`[^`]+`), which is no file of the migrated project \((?P<why>.+)\): it is not imported, and the application "
      r"starts without it until it is provided$", _ctx_missing_ko),
+    # 서블릿, Spring, JSP 프로젝트를 재구성할 때 남기는 인수인계 줄
+    # sbmig/restructure/restructurer.py, legacy_apply.py, webxml_registrations.py, source_encoding.py의 문구를 바꾸면 함께 바꾼다
+    (r"^JSPs under (?P<d>.+?) require tomcat-embed-jasper and may need relocation to src/main/resources/META-INF/"
+     r"resources to be served from an executable jar$",
+     r"\g<d> 아래의 JSP를 보여 주려면 tomcat-embed-jasper가 필요합니다. 실행 jar로 서비스하려면 JSP를 "
+     r"src/main/resources/META-INF/resources 아래로 옮겨야 할 수 있습니다."),
+    (r"^JSPs are in the front jar \((?P<d>[^)]+)\) but (?P<b>\S+) is an executable jar: Spring Boot does not serve JSPs "
+     r"from an executable jar — set layout\.jsp_boot_packaging: war or replace the JSPs$",
+     r"JSP는 front jar(\g<d>)에 있는데 \g<b> 모듈은 실행 가능한 jar입니다. Spring Boot는 실행 jar에서 JSP를 서비스하지 "
+     r"않으니 layout.jsp_boot_packaging: war로 설정하거나 JSP를 다른 화면 기술로 바꿔 주세요."),
+    (r"^XML bean configs imported via @ImportResource \((?P<l>.+?)\)(?: — the contexts web\.xml declared)?"
+     r"(?:; (?P<n>\d+) file\(s\) they <import> were copied next to them)? — verify bean overlaps with Spring Boot "
+     r"auto-configuration$", _import_resource_ko),
+    (r"^the root \(ContextLoaderListener\) and DispatcherServlet contexts are one Spring Boot context now: aspects and "
+     r"<tx:annotation-driven/> of either XML apply to every bean, proxies are class-based, and @SpringBootApplication "
+     r"also scans all of (?P<p>.+?) besides the XML component-scans$",
+     r"루트 컨텍스트(ContextLoaderListener)와 DispatcherServlet 컨텍스트가 이제 하나의 Spring Boot 컨텍스트입니다. 어느 "
+     r"XML의 aspect와 <tx:annotation-driven/>이든 모든 빈에 적용되고, 프록시는 클래스 기반으로 만들어지며, "
+     r"@SpringBootApplication은 XML의 component-scan 외에 \g<p> 전체도 스캔합니다."),
+    (r"^Spring Boot refuses duplicate bean names and circular references that the as-is Spring context accepted; sbmig "
+     r"set (?P<items>.+?) in (?P<f>\S+) so the merged context starts as before(?:\. Duplicate bean ids across the "
+     r"imported XML: (?P<d>.+?))?\. Remove the lines once they are resolved$", _bean_rules_set_ko),
+    (r"^Spring Boot refuses duplicate bean names and circular references that the as-is Spring context accepted "
+     r"\(layout\.legacy_context\.allow_bean_overriding / allow_circular_references: false\) — set "
+     r"spring\.main\.allow-bean-definition-overriding / allow-circular-references if the start fails"
+     r"(?:; duplicate bean ids across the imported XML: (?P<d>.+))?$", _bean_rules_off_ko),
+    (r"^web\.xml DispatcherServlet (?P<n>\S+) was mapped to (?P<p>.+?); Spring Boot maps its DispatcherServlet to / "
+     r"\(it receives those requests too\)"
+     r"(?:; request mappings that end in (?P<e>.+?) keep working; mappings written without (?P=e) relied on suffix "
+     r"pattern matching, which Spring 6\+ removed — add the suffix to them; spring\.mvc\.servlet\.path takes a path "
+     r"prefix only, not a suffix)?"
+     r"(?:; for the path prefix (?P<px>\S+) set spring\.mvc\.servlet\.path=(?P<sp>\S*) in the boot "
+     r"application\.properties \(or drop the prefix from the URLs\))?"
+     r"(?:; set spring\.mvc\.servlet\.path or adjust the request mappings)?$", _dispatcher_ko),
+    (r"^web\.xml at (?P<loc>\S+) (?P<w>is kept for reference only \(not packaged as the WAR's WEB-INF/web\.xml\)|is not "
+     r"read by the embedded Tomcat)(?:; its servlets / filters / listeners / error pages are registered by the "
+     r"generated (?P<cls>\S+) — verify the mappings|; its declarations are provided by Spring Boot \(DispatcherServlet, "
+     r"CharacterEncodingFilter, ContextLoaderListener: the XML contexts are imported into one Boot context\) or listed "
+     r"in the other follow-ups| — register its servlets / filters / listeners as beans"
+     r"(?: \(layout\.web_xml_registrations: followup\))?)"
+     r"(?:; its @WebServlet / @WebFilter / @WebListener classes are registered by @ServletComponentScan on the "
+     r"generated Application)?$", _web_xml_at_ko),
+    (r"^web\.xml \((?P<spec>[^)]*)\) → (?P<cls>\S+): (?P<s>\d+) servlet\(s\), (?P<f>\d+) filter\(s\), (?P<l>\d+) "
+     r"listener\(s\), (?P<e>\d+) error page\(s\)(?:; skipped: (?P<skipped>.+))?$",
+     lambda m: (f"web.xml({m.group('spec')})의 등록을 {m.group('cls')} 클래스로 옮겼습니다: 서블릿 {m.group('s')}개, "
+                f"필터 {m.group('f')}개, 리스너 {m.group('l')}개, 오류 페이지 {m.group('e')}개."
+                + (f" 옮기지 않은 항목: {_web_skipped_ko(m.group('skipped'))}." if m.group("skipped") else ""))),
+    (r"^web\.xml (?:servlet|filter|listener) (?P<n>\S+) \((?P<c>[^)]+)\) not registered in WebXmlRegistrations: "
+     r"(?P<why>.+?) \(property: (?P<prop>.+?)(?:; layout\.legacy_context\.filter_properties: false)?\)$",
+     _web_rule_skipped_ko),
+    (r"^web\.xml filter (?P<n>\S+) \((?P<c>[^)]+)\) not registered: the project uses no JPA, and Spring Boot's "
+     r"open-in-view support exists only with spring-boot-starter-data-jpa \(module spring-boot-jpa\) — add it or drop "
+     r"the filter$",
+     r"web.xml 필터 하나를 등록하지 않았습니다: \g<n>(\g<c>). 프로젝트가 JPA를 쓰지 않는데, Spring Boot의 open-in-view 기능은 "
+     r"spring-boot-starter-data-jpa(모듈 spring-boot-jpa)가 있어야 동작합니다. 의존성을 추가하거나 필터를 빼 주세요."),
+    (r"^jsp-file servlet (?P<n>\S+) → (?P<t>\S+) \((?P<u>[^)]*)\): map it in a controller or link to the JSP directly$",
+     r"web.xml의 jsp-file 서블릿 하나를 옮기지 않았습니다: \g<n> → \g<t>(매핑 \g<u>). 컨트롤러에 매핑하거나 JSP로 바로 "
+     r"연결해 주세요."),
+    (r"^web\.xml servlet (?P<n>\S+) <multipart-config> is dropped with the servlet Spring Boot replaces — set "
+     r"spring\.servlet\.multipart\.\* \(Boot's default is 1MB per file\)$",
+     r"web.xml 서블릿 \g<n>의 <multipart-config>는 Spring Boot가 대신하는 서블릿과 함께 빠졌습니다. "
+     r"spring.servlet.multipart.*를 설정해 주세요(Boot 기본값은 파일 하나에 1MB)."),
+    (r"^web\.xml (?:servlet|filter) (?P<n>\S+): class '(?P<c>[^']*)' is not a valid Java class name — register it by "
+     r"hand$", _web_bad_class_ko),
+    (r"^web\.xml listener '(?P<c>[^']*)' is not a valid Java class name — register it by hand$", _web_bad_class_ko),
+    (r"^web\.xml filter (?P<n>\S+) is mapped to servlet (?P<s>\S+), which Spring Boot replaces \(its DispatcherServlet "
+     r"is named dispatcherServlet\) — check the filter mapping$",
+     r"Spring Boot가 대신하는 서블릿 \g<s>에 매핑된 web.xml 필터가 있습니다: \g<n>(Spring Boot의 DispatcherServlet 이름은 "
+     r"dispatcherServlet입니다). 필터 매핑을 확인해 주세요."),
+    (r"^web\.xml error-page (?P<c>\d+) → (?P<l>\S+): status not generated \(unknown to HttpStatus\.valueOf\) — register "
+     r"it in an ErrorPageRegistrar$",
+     r"web.xml 오류 페이지 하나를 만들지 않았습니다: \g<c> → \g<l>. HttpStatus.valueOf가 모르는 상태 코드입니다. "
+     r"ErrorPageRegistrar에 직접 등록해 주세요."),
+    (r"^web\.xml error-page '(?P<c>[^']*)' → (?P<l>\S+): not a valid class name — register it by hand$",
+     r"web.xml 오류 페이지 하나는 클래스 이름이 올바르지 않아 등록하지 않았습니다: '\g<c>' → \g<l>. 직접 등록해 주세요."),
+    (r"^web\.xml <jsp-config> \((?P<j>.+)\) is not applied — the embedded Tomcat reads no web\.xml; put the page "
+     r"encoding / include / taglib directives into the JSPs$",
+     r"web.xml의 <jsp-config>(\g<j>)는 적용되지 않습니다. 내장 Tomcat은 web.xml을 읽지 않으니 page encoding / include / "
+     r"taglib 지시자를 JSP 파일에 직접 넣어 주세요."),
+    (r"^web\.xml context-param (?P<k>[^=\s]+)=(?P<v>\S+) is written to (?P<f>\S+) \((?P=k)=(?P=v)\); the as-is servers "
+     r"may have set it per environment — override it with SPRING_PROFILES_ACTIVE / -D(?P=k)=… at start$",
+     r"web.xml의 context-param(\g<k>=\g<v>)은 \g<f>에 옮겼습니다. 기존 서버는 환경마다 다른 값을 주었을 수 있으니, 실행할 "
+     r"때 SPRING_PROFILES_ACTIVE나 -D\g<k>=…로 값을 바꿔 주세요."),
+    (r"^META-INF/context\.xml \((?P<x>[^)]+)\) is Tomcat configuration and is not read by the embedded Tomcat "
+     r"\(java -jar\) — its <Resource> / <Environment> entries are listed under 'Properties to set'$",
+     r"META-INF/context.xml(\g<x>)은 Tomcat 설정이라 내장 Tomcat(java -jar)이 읽지 않습니다. 이 파일의 <Resource> / "
+     r"<Environment> 항목은 「실행 전에 설정할 프로퍼티」에 적었습니다."),
+    (r"^Spring Boot does not register Tomcat's default servlet; sbmig set (?P<s>\S+) for <mvc:default-servlet-handler/> "
+     r"in (?P<x>.+)$",
+     r"Spring Boot는 Tomcat의 기본 서블릿을 등록하지 않습니다. \g<x> 파일의 <mvc:default-servlet-handler/>가 이 서블릿을 "
+     r"쓰므로 sbmig가 다음 설정을 넣었습니다: \g<s>."),
+    (r"^<mvc:default-servlet-handler/> in (?P<x>.+?) needs Tomcat's default servlet, which Spring Boot does not "
+     r"register: set (?P<s>\S+) \(layout\.legacy_context\.default_servlet: false\)$",
+     r"\g<x> 파일의 <mvc:default-servlet-handler/>는 Tomcat의 기본 서블릿이 필요한데 Spring Boot는 이 서블릿을 등록하지 "
+     r"않습니다. 다음 설정을 넣어 주세요(layout.legacy_context.default_servlet: false): \g<s>."),
+    (r"^JNDI DataSource (?P<b>\S+) \((?P<f>[^)]+)\) has no JNDI in embedded Tomcat: remove the bean and set "
+     r"spring\.datasource\.\* \(see application\.properties; spring-boot-starter-jdbc present: (?:yes|no — add it to "
+     r"(?P<m>\S+), spring\.datasource\.\* binds only with spring-boot-jdbc)\)$", _jndi_ko),
+    (r"^CommonsMultipartResolver bean\(s\) (?P<b>.+?) removed from the legacy-config copies — Spring 6 deleted the "
+     r"class; Spring Boot's multipart support replaces it with (?P<items>.+)$", _multipart_removed_ko),
+    (r"^CommonsMultipartResolver bean\(s\) removed from the legacy-config copies \(Spring 6 deleted the class\); Spring "
+     r"Boot's multipart defaults apply \(1MB per file, 10MB per request\) — set spring\.servlet\.multipart\.\* to the "
+     r"as-is limits$",
+     r"CommonsMultipartResolver 빈을 legacy-config 복사본에서 지웠습니다(Spring 6에서 이 클래스가 없어졌습니다). 지금은 "
+     r"Spring Boot의 기본 업로드 한도(파일 하나에 1MB, 요청 하나에 10MB)가 적용되니 spring.servlet.multipart.*를 기존 "
+     r"한도에 맞춰 설정해 주세요."),
+    (r"^(?P<f>\S+): bean (?P<b>\S+) is a (?P<c>\S+) — Spring 6 deleted the class, startup fails: remove the bean and "
+     r"set spring\.servlet\.multipart\.max-file-size / max-request-size \(layout\.legacy_context\.multipart_resolver: "
+     r"false\)$",
+     r"\g<f> 파일의 빈(id \g<b>)은 \g<c> 클래스인데 Spring 6에서 이 클래스가 없어져 애플리케이션이 시작되지 않습니다. 빈을 "
+     r"지우고 spring.servlet.multipart.max-file-size / max-request-size를 설정해 주세요"
+     r"(layout.legacy_context.multipart_resolver: false)."),
+    (r"^(?P<c>\S+) creates a CommonsMultipartResolver — Spring 6 deleted the class: delete the bean \(Spring Boot "
+     r"registers StandardServletMultipartResolver\) and move its limits to spring\.servlet\.multipart\.max-file-size / "
+     r"max-request-size / file-size-threshold in the boot application\.properties \(Boot's default is 1MB per file\)$",
+     r"\g<c> 클래스가 CommonsMultipartResolver를 만드는데 Spring 6에서 이 클래스가 없어졌습니다. 이 빈을 지우고(Spring "
+     r"Boot가 StandardServletMultipartResolver를 등록합니다) 업로드 한도는 boot 모듈 application.properties의 "
+     r"spring.servlet.multipart.max-file-size / max-request-size / file-size-threshold로 옮겨 주세요(Boot 기본값은 파일 "
+     r"하나에 1MB)."),
+    (r'^<mvc:resources mapping="(?P<mp>[^"]*)" location="(?P<l>[^"]*)"> \((?P<f>[^)]+)\) named web-root files that are '
+     r"now in (?P<d>\S+) \(the front jar's (?P<cp>\S+)\) — sbmig added (?P<a>.+) to the copy's location$",
+     r'\g<f> 파일의 <mvc:resources mapping="\g<mp>" location="\g<l>">가 가리키던 웹 루트 파일은 이제 \g<d>에 '
+     r"있습니다(front jar의 \g<cp>). sbmig가 복사본의 location에 다음 위치를 추가했습니다: \g<a>."),
+    (r'^<mvc:resources mapping="(?P<mp>[^"]*)" location="(?P<l>[^"]*)"> \((?P<f>[^)]+)\) names web-root files that are '
+     r"now in (?P<d>\S+) — add (?P<a>.+) to its location$",
+     r'\g<f> 파일의 <mvc:resources mapping="\g<mp>" location="\g<l>">가 가리키는 웹 루트 파일은 이제 \g<d>에 '
+     r"있습니다. location에 다음 위치를 추가해 주세요: \g<a>."),
+    (r"^property locations under /WEB-INF are not on the Spring Boot classpath: (?P<l>.+?) — use classpath:(?P<s>\S+)/… "
+     r"\(layout\.legacy_context\.rewrite_webinf_locations: false\)$",
+     r"/WEB-INF 아래의 프로퍼티 파일 위치는 Spring Boot 클래스패스에 없습니다: \g<l>. classpath:\g<s>/… 위치로 바꿔 "
+     r"주세요(layout.legacy_context.rewrite_webinf_locations: false)."),
+    (r"^(?P<f>.+?) reads (?P<v>\S+); the file now lives at classpath:(?P<n>\S+) in (?P<b>\S+) — use that location \(an "
+     r"embedded container has no ServletContext while property sources load\)$",
+     r"\g<f>에서 \g<v> 파일을 읽습니다. 이 파일은 이제 \g<b> 모듈의 classpath:\g<n>에 있으니 이 위치로 바꿔 주세요(내장 "
+     r"컨테이너는 프로퍼티를 읽는 시점에 ServletContext가 없습니다)."),
+    (r'^(?P<l>.+?) configure Spring Security in XML; the recipes migrate only Java configuration — check it against '
+     r'Spring Security 7 at the first start \(intercept-url patterns with \*\* in the middle, access="ROLE_X" '
+     r"expressions, versioned spring-security-\*\.xsd, CSRF on by default\)$",
+     r'\g<l> 파일이 XML로 Spring Security를 설정합니다. 자동 변환은 Java 설정만 바꾸니, 처음 실행할 때 Spring Security 7 '
+     r'기준으로 확인해 주세요(가운데에 **가 있는 intercept-url 패턴, access="ROLE_X" 표현식, 버전이 붙은 '
+     r"spring-security-*.xsd, 기본으로 켜지는 CSRF)."),
+    (r"^(?P<c>\S+) is a WebApplicationInitializer: java -jar never calls it — move its filters / servlets / multipart "
+     r"settings to WebXmlRegistrations \(or @Bean registrations\); on an external Tomcat it would run next to the "
+     r"generated SpringBootServletInitializer and create a second context, so delete it after porting$",
+     r"\g<c> 클래스는 WebApplicationInitializer라 java -jar로 실행하면 호출되지 않습니다. 이 클래스의 필터, 서블릿, 업로드 "
+     r"설정을 WebXmlRegistrations(또는 @Bean 등록)로 옮겨 주세요. 외부 Tomcat에서는 sbmig가 만든 "
+     r"SpringBootServletInitializer와 함께 실행되어 컨텍스트가 두 개 생기니, 옮긴 뒤에는 이 클래스를 지워 주세요."),
+    (r"^log4j 1 configuration (?P<l>.+?) is not read: Spring Boot logs through Logback — port it to "
+     r"logback-spring\.xml \(or logging\.level\.\* in application\.properties\)$",
+     r"log4j 1 설정 파일(\g<l>)은 읽히지 않습니다. Spring Boot는 Logback으로 로그를 남기니 logback-spring.xml로 옮기거나 "
+     r"application.properties의 logging.level.*로 설정해 주세요."),
+    (r"^(?P<c>.+?) carries @EnableWebMvc \(or extends WebMvcConfigurationSupport\): Spring Boot's MVC "
+     r"auto-configuration is off, so spring\.mvc\.\* (?:\(no spring\.mvc\.view\.\* was written\)|\(the "
+     r"spring\.mvc\.view\.\* sbmig writes, layout\.legacy_context\.detect_enable_web_mvc: false\)), the front module's "
+     r"classpath:/static files and the index\.html welcome page are ignored — point its own view resolver / resource "
+     r"handlers at the moved locations \(JSPs under (?P<j>\S+) in (?P<m>\S+), static files at classpath:/static/\), or "
+     r"remove @EnableWebMvc$", _enable_web_mvc_ko),
+    (r"^no InternalResourceViewResolver prefix / suffix found in the as-is configuration: set spring\.mvc\.view\.prefix "
+     r"\(JSPs are under (?P<j>\S+) in (?P<m>\S+)\) and spring\.mvc\.view\.suffix=\.jsp in (?P<f>\S+)$",
+     r"기존 설정에서 InternalResourceViewResolver의 prefix / suffix를 찾지 못했습니다. \g<f>에 spring.mvc.view.prefix(JSP는 "
+     r"\g<m> 모듈의 \g<j> 아래에 있습니다)와 spring.mvc.view.suffix=.jsp를 설정해 주세요."),
+    (r"^view prefix (?P<p>\S+) \((?P<f>[^)]+)\) maps to (?P<n>\S+) after the JSP move: change it in that class — an "
+     r"(?P<c>\S+) bean replaces Spring Boot's own view resolver, so spring\.mvc\.view\.prefix does not apply to it$",
+     r"JSP를 옮겨서 view prefix가 바뀌었습니다: \g<p>(\g<f>) → \g<n>. 그 클래스에서 값을 고쳐 주세요. \g<c> 빈이 Spring Boot의 "
+     r"기본 view resolver를 대신하므로 spring.mvc.view.prefix는 이 빈에 적용되지 않습니다."),
+    (r"^view prefix (?P<p>\S+) \((?P<f>[^)]+)\) maps to (?P<n>\S+) after the JSP move: spring\.mvc\.view\.prefix is set "
+     r"to it — update the as-is (?P<c>\S+) bean if it is loaded \(an XML / Java resolver bean replaces Spring Boot's own "
+     r"view resolver\)$",
+     r"JSP를 옮겨서 view prefix가 바뀌었습니다: \g<p>(\g<f>) → \g<n>. spring.mvc.view.prefix를 이 값으로 설정했습니다. 기존 "
+     r"\g<c> 빈을 계속 쓴다면 그 빈의 값도 고쳐 주세요(XML이나 Java로 만든 resolver 빈은 Spring Boot의 기본 view "
+     r"resolver를 대신합니다)."),
+    (r"^(?P<n>\d+) JSP\(s\) outside /WEB-INF/jsp/ now live under /WEB-INF/jsp/ in (?P<m>\S+) \((?P<l>.+)\): update "
+     r"jsp:include / forward paths and view-resolver prefixes that name the old location$",
+     r"/WEB-INF/jsp/ 밖에 있던 JSP \g<n>개를 \g<m> 모듈의 /WEB-INF/jsp/ 아래로 옮겼습니다(\g<l>). 예전 위치를 적은 "
+     r"jsp:include / forward 경로와 view resolver prefix를 고쳐 주세요."),
+    (r"^(?P<n>\d+) static web file\(s\) under a <resource> directory inside the web root stay classpath resources in "
+     r"(?P<c>\S+) \((?P<l>.+?)\); the as-is WAR also served them as web content — copy them into (?P<d>\S+) if pages "
+     r"link them \(layout\.front_copy_resource_dirs: true does it\)$",
+     r"웹 루트 안의 <resource> 폴더에 있는 정적 웹 파일 \g<n>개는 \g<c> 모듈의 클래스패스 자원으로 남아 있습니다(\g<l>). "
+     r"기존 WAR는 이 파일을 웹 콘텐츠로도 서비스했으니, 화면에서 링크한다면 \g<d> 폴더로 복사해 주세요"
+     r"(layout.front_copy_resource_dirs: true로 설정하면 sbmig가 복사합니다)."),
+    (r"^(?P<n>\d+) web file\(s\) not moved to (?P<f>\S+): the target path was already taken \((?P<l>.+?)\) — merge "
+     r"them by hand$",
+     r"웹 파일 \g<n>개는 \g<f> 모듈로 옮기지 못했습니다. 같은 경로에 이미 파일이 있습니다(\g<l>). 직접 합쳐 주세요."),
+    (r"^web content not referenced by any pom left in place: (?P<d>.+?) \((?P<items>[^)]+)\) — serve it as before "
+     r"\(web server\) or move it into (?P<m>\S+)$", _web_left_counts_ko),
+    (r"^boot module (?P<b>\S+) packaged as an executable WAR \(java -jar runs the embedded Tomcat; an external Tomcat "
+     r"works too\): the WAR overlay\(s\) (?P<o>.+) carry web content$",
+     r"boot 모듈(\g<b>)은 실행 가능한 WAR로 패키징했습니다(java -jar로 내장 Tomcat이 실행되고, 외부 Tomcat에 배포해도 "
+     r"됩니다). WAR overlay \g<o>에 웹 콘텐츠가 들어 있기 때문입니다."),
+    (r"^boot module packaged as an executable WAR \(java -jar runs the embedded Tomcat; an external Tomcat works too\); "
+     r"JSPs are served from the front jar \(META-INF/resources\) — (?P<b>[^,]+), (?P<f>.+)$",
+     r"boot 모듈(\g<b>)은 실행 가능한 WAR로 패키징했습니다(java -jar로 내장 Tomcat이 실행되고, 외부 Tomcat에 배포해도 "
+     r"됩니다). JSP는 front 모듈 \g<f>의 jar(META-INF/resources)에서 서비스합니다."),
+    (r"^WAR packaging converted to executable jar \((?P<b>[^)]+)\)$",
+     r"WAR 패키징을 실행 가능한 jar로 바꿨습니다(\g<b>)."),
+    (r"^the as-is WAR (?P<a>\S+)\.war was served under the context path /(?P<n>\S+) on Tomcat \(unless deployed as "
+     r"ROOT\); java -jar serves it at / — set server\.servlet\.context-path=/(?P=n) in (?P<f>\S+) if the URLs must stay$",
+     r"기존 WAR \g<a>.war는 Tomcat에서 /\g<n> 경로로 서비스되었습니다(ROOT로 배포하지 않았다면). java -jar로 실행하면 / "
+     r"경로로 서비스되니, URL을 그대로 유지하려면 \g<f>에 server.servlet.context-path=/\g<n> 설정을 넣어 주세요."),
+    (r"^(?P<b>\S+) is a WAR but (?P<c>.+?) does not extend SpringBootServletInitializer — needed only when the WAR is "
+     r"deployed to an external Tomcat \(java -jar does not need it\): extend it and override "
+     r"configure\(SpringApplicationBuilder\)$",
+     r"\g<b> 모듈은 WAR인데 \g<c> 클래스가 SpringBootServletInitializer를 상속하지 않습니다. 외부 Tomcat에 배포할 때만 "
+     r"필요하고 java -jar에는 필요 없습니다. 외부 Tomcat에 배포한다면 이 클래스를 상속하고 "
+     r"configure(SpringApplicationBuilder)를 재정의해 주세요."),
+    (r"^(?P<n>\d+) externalized key\(s\) have placeholder values \((?P<s>[^)]+)\) in (?P<f>.+?) — set them before "
+     r"running \(see Handover 'Properties to set'\)$",
+     r"외부 설정 키 \g<n>개에 임시 값(\g<s>)을 넣었습니다(\g<f>). 실행 전에 값을 채워 주세요(「실행 전에 설정할 "
+     r"프로퍼티」 참고)."),
+    (r"^no web evidence: (?P<b>\S+) gets (?P<p>\S+), not (?P<s>\S+) — the converted application starts no embedded "
+     r"Tomcat \(a CLI / batch Spring application\); add the web starter only if it serves HTTP$",
+     r"웹 애플리케이션이라는 근거(web.xml, spring-webmvc, servlet-api, @Controller, JSP)가 없어 \g<b> 모듈에는 \g<s> "
+     r"대신 \g<p> 스타터를 넣었습니다. 전환한 애플리케이션은 내장 Tomcat을 띄우지 않습니다(CLI나 배치 Spring 애플리케이션). "
+     r"HTTP 요청을 받는 애플리케이션이면 웹 스타터를 추가해 주세요."),
+    (r"^no web evidence \(no web\.xml, spring-webmvc, servlet-api, @Controller or JSP\), yet (?P<b>\S+) gets (?P<s>\S+) "
+     r"\(layout\.legacy_context\.web_starter_by_evidence: false\) — the converted application starts an embedded "
+     r"Tomcat$",
+     r"웹 애플리케이션이라는 근거(web.xml, spring-webmvc, servlet-api, @Controller, JSP)가 없지만 \g<b> 모듈에 \g<s> 스타터를 "
+     r"넣었습니다(layout.legacy_context.web_starter_by_evidence: false). 전환한 애플리케이션은 내장 Tomcat을 띄웁니다."),
+    (r"^XML under src/test \((?P<l>.+?)\) is imported into the Boot context too "
+     r"\(layout\.legacy_context\.exclude_test_xml: false\) — test-only beans now start with the application$",
+     r"src/test 아래의 XML(\g<l>)도 Boot 컨텍스트로 가져왔습니다(layout.legacy_context.exclude_test_xml: false). "
+     r"테스트에만 쓰던 빈도 이제 애플리케이션과 함께 만들어집니다."),
+    (r"^every XML bean config is imported into the one Boot context \(layout\.legacy_context\.entry_xml_only: false\) — "
+     r"XML the as-is web\.xml never loaded \(other environments, tools, tests\) now creates beans too$",
+     r"모든 XML 빈 설정을 하나의 Boot 컨텍스트로 가져왔습니다(layout.legacy_context.entry_xml_only: false). 기존 web.xml이 "
+     r"읽지 않던 XML(다른 환경용, 도구용, 테스트용)의 빈도 이제 만들어집니다."),
+    (r"^<import resource=(?P<i>`[^`]+`)> in (?P<f>`[^`]+`) resolves to no file at the place web\.xml declared its "
+     r"context: left as it is — provide that file next to the copy$",
+     r"\g<f> 파일의 <import resource=\g<i>>가 가리키는 파일이 web.xml이 선언한 컨텍스트 위치에 없습니다. 그대로 두었으니 "
+     r"복사본 옆에 그 파일을 넣어 주세요."),
+    (r"^(?P<f>\S+): (?P<l>\S+) chose its file by (?P<k>.+?), which Spring Boot does not set; only (?P<o>\S+) is packaged, "
+     r"so the copy reads (?P<g>\S+) — for several environments use application-<profile>\.properties and "
+     r"spring\.profiles\.active$",
+     r"\g<f>: \g<l> 위치는 \g<k> 값으로 파일을 골랐는데 Spring Boot는 이 값을 설정하지 않습니다. 패키징되는 파일이 \g<o> "
+     r"하나뿐이라 복사본은 \g<g> 위치를 읽도록 했습니다. 환경이 여러 개라면 application-<profile>.properties와 "
+     r"spring.profiles.active를 써 주세요."),
+    (r"^(?P<f>\S+): (?P<l>\S+) chooses its file by (?P<k>.+?); set (?P<o>.+?) \(-D…, environment, or (?P<a>\S+)\) — "
+     r"(?:(?P<n>\d+) packaged files match \((?P<m>.+?)\), loading them all would mix the environments|no packaged file "
+     r"matches); the Spring Boot convention is application-<profile>\.properties \+ spring\.profiles\.active$",
+     _profile_choose_ko),
+    (r"^existing main class\(es\) (?P<c>.+?) kept in comp-jar; they are not invoked by the generated Spring Boot "
+     r"Application$",
+     r"기존 main 클래스(\g<c>)는 comp-jar에 그대로 두었습니다. sbmig가 만든 Spring Boot Application은 이 클래스를 "
+     r"실행하지 않습니다."),
+    (r"^@SpringBootTest tests moved to (?P<b>\S+) \((?P<n>\d+)\); test helpers they reference from comp-jar's src/test "
+     r"are wired through a comp test-jar dependency when detected, test resources outside the boot resource globs stay "
+     r"in comp-jar$",
+     r"@SpringBootTest 테스트 \g<n>개를 \g<b> 모듈로 옮겼습니다. 이 테스트가 쓰는 comp-jar의 src/test 도우미 클래스는 찾은 "
+     r"경우 comp test-jar 의존성으로 연결했고, boot 모듈의 자원 범위 밖에 있는 테스트 자원은 comp-jar에 남아 있습니다."),
+    (r"^JSP javax references not renamed \(layout\.jsp_jakarta_rename: false\): (?P<n>\d+) files$",
+     r"JSP 파일 \g<n>개의 javax 이름을 jakarta로 바꾸지 않았습니다(layout.jsp_jakarta_rename: false)."),
+    (r"^boot_pom: no boot module found \(no module pom with spring-boot-maven-plugin or a @SpringBootApplication "
+     r"class\) — every module got the comp parent$",
+     r"boot 모듈을 찾지 못했습니다(spring-boot-maven-plugin이 있는 모듈 pom이나 @SpringBootApplication 클래스가 "
+     r"없습니다). 모든 모듈에 comp 부모 pom을 지정했습니다."),
+    (r"^(?P<p>\S+): the sources mix (?P<c>\S+) and UTF-8 files \((?P<n>.+)\) — convert one side; sbmig wrote no "
+     r"project\.build\.sourceEncoding$",
+     r"\g<p>: 소스 파일에 \g<c> 인코딩과 UTF-8 인코딩이 섞여 있습니다(\g<n>). 한쪽 인코딩으로 맞춰 주세요. sbmig는 "
+     r"project.build.sourceEncoding을 적지 않았습니다."),
+    (r"^(?P<p>\S+): the sources are (?P<c>\S+) but the parent (?P<par>\S+) sets project\.build\.sourceEncoding="
+     r"(?P<v>\S+) — set it to (?P=c) in (?P=p); sbmig keeps the parent's value$",
+     r"\g<p>: 소스는 \g<c> 인코딩인데 부모 pom(\g<par>)이 project.build.sourceEncoding=\g<v> 값을 설정합니다. \g<p>에서 "
+     r"이 값을 \g<c> 인코딩으로 설정해 주세요. sbmig는 부모의 값을 그대로 두었습니다."),
+    (r"^(?P<p>\S+): the sources are (?P<c>\S+) but no project\.build\.sourceEncoding says so "
+     r"\(layout\.legacy_context\.write_source_encoding: false\) — set it to (?P=c)$",
+     r"\g<p>: 소스는 \g<c> 인코딩인데 project.build.sourceEncoding이 없습니다(layout.legacy_context.write_source_encoding: "
+     r"false). 이 값을 \g<c> 인코딩으로 설정해 주세요."),
+    (r"^(?P<p>\S+): the sources are (?P<c>\S+) but (?P<d>.+?) says (?P<v>\S+) — set it to (?P=c)$",
+     r"\g<p>: 소스는 \g<c> 인코딩인데 \g<d>에는 \g<v> 값이 적혀 있습니다. 이 값을 \g<c> 인코딩으로 바꿔 주세요."),
+    (r"^(?P<p>\S+): (?P<k>\S+) is (?P<s>\S+) although the as-is declaration was provided "
+     r"\(layout\.legacy_context\.restore_asis_scopes: false\) — the container provides it$",
+     r"\g<p>: \g<k>의 scope가 \g<s>입니다. 변경 전에는 provided였고 컨테이너가 제공하는 라이브러리입니다"
+     r"(layout.legacy_context.restore_asis_scopes: false)."),
+    (r"^system-scoped dependency (?P<k>\S+) \((?P<raw>[^)]+)\) points outside the project or cannot be resolved; "
+     r"declaration kept — install the jar into Nexus \((?P<cmd>mvn install:install-file .+?)\) and use a normal "
+     r"dependency$",
+     r"system scope 의존성 \g<k>(\g<raw>)의 jar가 프로젝트 밖에 있거나 경로를 풀 수 없어 선언을 그대로 두었습니다. jar를 "
+     r"Nexus에 올리고(\g<cmd>) 일반 의존성으로 바꿔 주세요."),
+    (r"^system-scoped jar `(?P<n>[^`]+)` \((?P<k>\S+), systemPath (?P<raw>.+?)\) is missing from the project; "
+     r"declaration kept — install it into Nexus \((?P<cmd>mvn install:install-file .+?)\) and use a normal dependency$",
+     r"system scope로 선언한 jar 파일이 프로젝트에 없어 선언을 그대로 두었습니다: `\g<n>`(\g<k>, systemPath \g<raw>). "
+     r"jar를 Nexus에 올리고(\g<cmd>) 일반 의존성으로 바꿔 주세요."),
+    (r"^system-scoped jar `(?P<n>[^`]+)` \((?P<k>\S+)\) should be installed into Nexus "
+     r"\((?P<cmd>mvn install:install-file .+?)\) and declared as a normal dependency$",
+     r"system scope jar를 Nexus에 올리고(\g<cmd>) 일반 의존성으로 선언해 주세요: `\g<n>`(\g<k>)."),
+    (r"^merge conflicts: (?P<n>\d+) file\(s\) existed in more than one module with different content; the copy from the "
+     r"first module in <modules> order was kept, the others are saved under (?P<d>\S+) — review: (?P<l>.+)$",
+     r"모듈을 합칠 때 경로가 같고 내용이 다른 파일이 \g<n>개 있었습니다. <modules> 순서에서 앞선 모듈의 파일을 남기고 "
+     r"나머지는 \g<d>에 저장했습니다. 확인할 파일: \g<l>"),
+    (r"^declare a version for (?P<k>\S+) in (?P<p>\S+) or manage it in the parent — the as-is build did not resolve "
+     r"one$",
+     r"\g<p>의 \g<k>에 버전이 없습니다. 기존 빌드도 버전을 정하지 못했으니 버전을 적거나 부모 pom에서 관리해 주세요."),
+    (r"^confirm (?P<k>\S+) (?P<v>\S+) in (?P<p>\S+): the as-is build did not resolve a version, so sbmig took the "
+     r"newest release the repository has$",
+     r"\g<p>에 적은 \g<k> \g<v> 버전을 확인해 주세요. 기존 빌드가 버전을 정하지 못해 sbmig가 저장소의 최신 릴리스를 "
+     r"적었습니다."),
+    # javax 시절 JSTL을 같은 pom에서 Jakarta JSTL로 바꿨거나 그대로 둔 줄(restructurer.py _drop_javax_jstl). 영어 문장을 바꾸면 함께 바꾼다
+    (r"^javax-era JSTL replaced in (?P<p>`[^`]+`): (?P<l>`[^`]+`(?:, `[^`]+`)*) by (?P<api>`[^`]+`) and "
+     r"(?P<impl>`[^`]+`)$",
+     r"\g<p> 파일에서 javax 시절 JSTL(\g<l>)을 Jakarta JSTL(\g<api>, \g<impl>)로 바꿨습니다."),
+    (r"^javax-era JSTL left in (?P<p>`[^`]+`): (?P<l>`[^`]+`(?:, `[^`]+`)*) \(the parent chain does not manage the "
+     r"version of the Jakarta JSTL: replace it by hand\)$",
+     r"\g<p> 파일의 javax 시절 JSTL(\g<l>)은 그대로 두었습니다. 부모 pom 체인이 Jakarta JSTL의 버전을 관리하지 않으니 "
+     r"직접 바꿔 주세요."),
+    # EAR, 합친 모듈, WAR overlay, 프로젝트 밖 모듈의 줄(restructurer.py). 회사 구성(APP/EAR, APP/BATCH)에서 자주 나온다
+    (r"^EAR (?P<e>\S+) deployed (?P<web>\S+) at context root (?P<cr>\S+)(?: \(the maven-ear-plugin default\))?: run "
+     r"(?P<b>\S+) as an executable WAR \(java -jar, embedded Tomcat\) with server\.servlet\.context-path=(?P=cr), or "
+     r"deploy it as (?P<war>\S+)\.war on an external Tomcat$",
+     lambda m: (f"EAR 모듈({m.group('e')})은 웹 모듈({m.group('web')})을 context root {m.group('cr')} 경로에 배포했습니다"
+                + ("(maven-ear-plugin 기본값)" if "(the maven-ear-plugin default)" in m.group(0) else "")
+                + f". {m.group('b')} 모듈을 실행 가능한 WAR로 실행한다면(java -jar, 내장 Tomcat) "
+                f"server.servlet.context-path={m.group('cr')} 설정을 넣고, 외부 Tomcat에 배포한다면 파일 이름을 "
+                f"{m.group('war')}.war로 바꿔 배포해 주세요.")),
+    (r"^EAR (?P<e>\S+) deployed (?P<web>\S+) at context root (?P<cr>\S+)(?: \(the maven-ear-plugin default\))?: set "
+     r"server\.servlet\.context-path=(?P=cr) for (?P<b>\S+) \(embedded Tomcat\) so the URLs stay the same$",
+     lambda m: (f"EAR 모듈({m.group('e')})은 웹 모듈({m.group('web')})을 context root {m.group('cr')} 경로에 배포했습니다"
+                + ("(maven-ear-plugin 기본값)" if "(the maven-ear-plugin default)" in m.group(0) else "")
+                + f". URL이 바뀌지 않도록 {m.group('b')} 모듈(내장 Tomcat)에 server.servlet.context-path={m.group('cr')} "
+                "설정을 넣어 주세요.")),
+    (r"^EAR module (?P<e>\S+) also packaged the web module (?P<g>\S+), which is not part of this project: not carried — "
+     r"deploy it separately \(it is no dependency of any generated module\)$",
+     r"EAR 모듈(\g<e>)은 이 프로젝트에 없는 웹 모듈(\g<g>)도 함께 묶고 있었습니다. 이 웹 모듈은 옮기지 않았으니 따로 배포해 "
+     r"주세요(sbmig가 만든 어느 모듈의 의존성도 아닙니다)."),
+    (r"^module (?P<l>\S+) had main class(?:es)? (?P<c>.+?) \(a standalone batch\?\): merged into (?P<m>\S+) — run it "
+     r"from the boot (?P<kind>WAR|jar)'s classpath or keep it as its own module$",
+     r"\g<l> 모듈에 main 클래스(\g<c>)가 있었습니다(따로 실행하는 배치일 수 있습니다). 이 모듈은 \g<m> 모듈에 합쳤으니, "
+     r"boot \g<kind>의 클래스패스로 실행하거나 별도 모듈로 남겨 주세요."),
+    (r"^WAR module (?P<m>\S+) kept as-is \(still packaged as a WAR, not a dependency of (?P<b>\S+)\); embedded "
+     r"deployment needs conversion \(move its web layer to a jar module or convert it to the boot-jar\)$",
+     r"WAR 모듈(\g<m>)은 그대로 두었습니다(여전히 WAR로 패키징되며 \g<b> 모듈의 의존성이 아닙니다). 내장 Tomcat으로 "
+     r"실행하려면 이 모듈의 웹 계층을 jar 모듈로 옮기거나 boot-jar로 바꿔야 합니다."),
+    (r"^WAR overlay (?P<g>\S+) \((?P<pom>[^)]+)\) not carried: (?P<b>\S+) is an executable jar "
+     r"\(layout\.jsp_boot_packaging: jar\) — copy the overlay's web content into (?P<d>\S+) or set "
+     r"layout\.jsp_boot_packaging: war$",
+     r"WAR overlay(\g<g>, \g<pom>)는 옮기지 않았습니다. \g<b> 모듈이 실행 가능한 jar이기 때문입니다"
+     r"(layout.jsp_boot_packaging: jar). overlay의 웹 콘텐츠를 \g<d> 모듈로 복사하거나 layout.jsp_boot_packaging: war로 "
+     r"설정해 주세요."),
+    (r"^WAR overlay (?P<g>\S+) must be resolvable from the configured repositories: install it into the company Nexus "
+     r"\(build\.settings_file mirror\) — it is not on Maven Central$",
+     r"WAR overlay(\g<g>)는 설정된 저장소에서 받을 수 있어야 합니다. Maven Central에는 없으니 사내 Nexus"
+     r"(build.settings_file의 미러)에 올려 주세요."),
+    (r"^module (?P<m>\S+) \((?P<d>[^)]+)\) lives outside the project root and was not merged into (?P<c>\S+): migrate "
+     r"it separately and install it into Nexus, or move it into the project — dependencies on it now resolve from the "
+     r"repository$",
+     r"모듈(\g<m>, \g<d>에 선언)은 프로젝트 루트 밖에 있어 \g<c> 모듈에 합치지 않았습니다. 따로 이관해 Nexus에 올리거나 "
+     r"프로젝트 안으로 옮겨 주세요. 이 모듈에 대한 의존성은 이제 저장소에서 받습니다."),
+    (r"^(?P<l>.+?) exist in both (?P<b>\S+) \(kept\) and (?P<c>\S+) \(merged modules\): the boot-jar copy wins at "
+     r"runtime and the comp-jar settings are not read — merge them into the boot-jar file$",
+     r"같은 이름의 설정 파일이 \g<b> 모듈(남긴 쪽)과 \g<c> 모듈(합친 모듈)에 함께 있습니다: \g<l>. 실행할 때는 boot-jar "
+     r"쪽 파일이 쓰이고 comp-jar 쪽 설정은 읽히지 않으니 boot-jar 파일로 합쳐 주세요."),
+    (r"^Spring Cloud is used but neither the parent chain nor the project manages (?P<k>\S+), and "
+     r"knowledge/config/spring_cloud_bom\.yml pairs no train with Spring Boot (?P<v>\S+): import the matching train in "
+     r"(?P<f>\S+)$",
+     r"Spring Cloud를 쓰지만 부모 pom 체인도 프로젝트도 \g<k> 버전을 관리하지 않고, knowledge/config/spring_cloud_bom.yml에도 "
+     r"Spring Boot \g<v> 버전에 맞는 릴리스 트레인이 없습니다. \g<f>에서 맞는 트레인을 import해 주세요."),
     # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
     (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
      r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),
@@ -2191,7 +2720,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     ((r"^`(?P<a>[^`]+)`" + _OWNER + " " + _W + r"; the javac error only names the javax type; run `(?P<cmd>mvn "
       r"dependency:tree -Dincludes=[^`]+)` in the module to find the library that still uses it, then upgrade that "
       r"library to a Jakarta release or replace it$"),
-     lambda m: (_api_subject(m) + f". javac 오류에는 javax 타입만 나옵니다. 모듈에서 `{m.group('cmd')}`를 실행해 이 타입을 "
+     lambda m: (_api_subject(m) + f". javac 오류에는 javax 타입만 나옵니다. 모듈에서 `{m.group('cmd')}` 명령을 실행해 이 타입을 "
                 "아직 쓰는 라이브러리를 찾고, 그 라이브러리를 Jakarta 릴리스로 올리거나 교체해 주세요.")),
     ((r"^`(?P<a>[^`]+)`" + _OWNER + " " + _W + r"; upgrade `(?P<k>[^`]+)` to a Jakarta build \(add it to "
       r"artifacts\.optional with that version\) or wrap the call with a shim; left unchanged on purpose$"),
@@ -2220,7 +2749,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("프로젝트의 `.mvn` 폴더는 이번 실행의 빌드에 쓰지 않았습니다(" + _mvn_holds_ko(m.group("w")) + "). "
                 + ("빌드에 필요한 옵션은 없어 넘긴 것이 없습니다." if m.group("tail") == "nothing"
                    else f"이 가운데 `{m.group('tail')}` 옵션은 명령줄로 넘겨 빌드에 반영했습니다.")
-                + f" 폴더는 올리신 그대로 돌려드립니다. 이 폴더로 직접 빌드하기 전에 JDK {m.group('n')}과 사용하는 Maven "
+                + f" 폴더는 올리신 그대로 돌려드립니다. 이 폴더로 직접 빌드하기 전에 JDK {m.group('n')} 버전과 사용하는 Maven "
                 "버전에 맞는지 확인해 주세요.")),
     # 저장소에 pom 없이 jar만 있는 라이브러리를 최소 pom으로 빌드했다는 안내다.
     # 최소 pom을 이번 실행이 만들었든 앞선 실행이 만들었든 맞는 문장이다
@@ -2249,8 +2778,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     ((r"^bundled jar `(?P<j>[^`]+)` provides package `(?P<p>[^`]+)` needed by `(?P<pom>[^`]+)`, but the repository did "
       r"not answer whether it has `(?P<c>[^`]+)` \((?P<why>.+)\) — not wired and not called missing; not a project problem: "
       r"check the repository and the network, then rerun$"),
-     lambda m: (f"프로젝트에 들어 있는 jar `{m.group('j')}`가 `{m.group('pom')}`에 필요한 패키지 `{m.group('p')}`를 "
-                f"제공하지만, 저장소가 응답하지 않아 `{m.group('c')}`가 저장소에 있는지 확인하지 못했습니다"
+     lambda m: (f"프로젝트에 들어 있는 jar `{m.group('j')}` 파일이 `{m.group('pom')}`에 필요한 `{m.group('p')}` 패키지를 "
+                f"제공하지만, 저장소가 응답하지 않아 `{m.group('c')}` 라이브러리가 저장소에 있는지 확인하지 못했습니다"
                 f"({m.group('why')}). 이 jar는 연결하지 않았고, 없는 것으로 처리하지도 않았습니다. 프로젝트 문제가 "
                 "아니니 저장소와 네트워크를 확인한 뒤 다시 실행해 주세요.")),
     ((r"^`(?P<c>[^`]+)` could not be downloaded: the repository did not answer(?: \((?P<r>[^)]+)\))? \(timeout, refused "

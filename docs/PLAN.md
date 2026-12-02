@@ -1940,3 +1940,23 @@ root Spring context not loaded. Contract: `docs/INTERFACES.md` "v2.1z-cw".
 | Whole suite | 14,037 passed, 1 skipped on the final tree (13,978 before) | `pytest -n 4` | done |
 | Not checked | no whole real-Maven e2e (the fixtures the change goes through, one at a time); a real company project; a parent pom outside the tree that configures the resources plugin; the role parent's own `prepare-package` executions; Windows; Job mode | — | open |
 | Next of the layout work | web content a pom takes from outside the module (`../../STATIC`) and `META-INF/context.xml`; sources outside the modules for all three ways; the upgrade and a non-standard web root | — | open |
+
+## Status — 2026-12-02 night, the javax-era JSTL and the Korean hand-over lines (v2.1z-cx)
+
+Found while starting the fixture of the part before: after a full migration a JSP that uses JSTL answers 500
+(`ClassNotFoundException: javax.servlet.jsp.tagext.TagLibraryValidator`). The build is green; most company
+projects are JSP projects. And the Korean guide showed English sentences between Korean ones: the hand-over
+lines of the restructure had no Korean form. The user offered the night for it ("지금부터 내일 아침 8시까진
+돌린다고 한다면 어디까지 적용하는게 좋을까?"). Contract: `docs/INTERFACES.md` "v2.1z-cx".
+
+| Item | What | Verification | State |
+|---|---|---|---|
+| The cause | the restructure adds the Jakarta JSTL to the boot module and the as-is `javax.servlet:jstl` stays declared in the back module: both jars in the WAR, the javax one wins the TLD | `company-eclipse-war` migrated, built and started with the committed code: `/order/list.do` 500 | done |
+| The rule | a javax-era JSTL declaration (one list, `knowledge/libraries/jstl.yml`, shared with the framework upgrade) is REPLACED IN THE SAME POM by the Jakarta pair, no version, the removed entry's scope, in every mode of a full migration, only when that pom's parent chain manages both versions; else left, with a line | `tests/restructure/test_javax_jstl_replaced.py`; three fixtures and the reviewer's projects built and started: 200 | done |
+| Korean hand-over lines | a census of every line the restructure can write (124): 31 had a Korean form, now all; the `skipped:` reasons of the web.xml summary from one table; no form-dependent particle after a value (a guard over `sbmig/report/i18n.py`, `guide_ko.py`, `sbmig/remediations/i18n.py`, `report.py`) | `tests/report/test_restructure_lines_ko.py`, `test_report_i18n.py`; guides rendered from real records and read | done |
+| Review | one independent reviewer, two passes, each project migrated with the committed code and with the change, built and STARTED. Pass 1: the first rule (remove the javax jar where SOME pom declares the Jakarta one) took a service's only JSTL in an MSA run and named another service's pom, and broke the build of a module whose Java code calls the JSTL classes; EAR and batch lines still English; particles glued to values. Pass 2 (the five again, plus new probes: `provided` scope, a parent pom's `<dependencies>`, `<optional>` and `<exclusions>`, the "managed" decision on company-style role parents, compile-time needs): nothing real left | the reviewer's projects and renders | done |
+| The PM's mistakes | "remove here on evidence from there" again (the lesson of v2.1z-cw the same day): the rule became local; the ledger's first times were estimates, not clock readings; `Agent(isolation: "worktree")` made a worktree from `main`, 331 commits behind | corrected the same hour | done |
+| The night's setup | a heartbeat (`CronCreate`, every 15 minutes while idle), a ledger on disk, a status script that reads the end of each agent's transcript; agents cannot write report files (the harness refuses) | no stall that night up to this commit | done |
+| Whole suite | 14,060 passed, 2 failed, 1 skipped: the two failures were the parse golden of the two structure-review replays that were regenerated on purpose (`tests/fix/data/replay_parse_golden.json`: `issues` 1 to 0); corrected, that file then 90 passed (14,037 before) | `pytest -n 4` | done |
+| Not checked | a real company parent chain (does it manage the Jakarta JSTL's versions? else the line "left in"); a javax-era JSTL that arrives only transitively; no whole real-Maven e2e | — | open |
+| Measured the same night, no code yet | Spring Boot 4.2.0: eight fixtures identical to 4.1.0, three started (`out/scratch/night/boot42/`); Struts 1 and 2: none builds after a migration, Struts 1 has no Jakarta build (the user: "1은 거절하자 일단!"); sources outside the modules: a hand normalisation from the as-is listing gives the same WAR and a result that builds and starts | notes under `out/scratch/night/` | next increments |

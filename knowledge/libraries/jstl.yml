@@ -1,0 +1,16 @@
+# javax 시절 JSTL 아티팩트 목록이다. 결과물이 Jakarta JSTL을 쓰게 되면 이 아티팩트들은 pom에서 지운다.
+# 남겨 두면 javax JSTL jar가 JSTL core URI의 태그 라이브러리 설명(TLD)을 가로채서, 빌드는 성공해도
+# JSTL을 쓰는 JSP가 실행 중에 500으로 실패한다(javax.servlet.jsp.tagext.TagLibraryValidator를 찾지 못한다).
+# 전체 이관과 프레임워크 업그레이드가 이 한 목록을 같이 읽는다. 값은 groupId:artifactId다.
+version: 1
+javax_era:
+  - "javax.servlet:jstl"
+  - "jstl:jstl"
+  - "javax.servlet.jsp.jstl:jstl"
+  - "javax.servlet.jsp.jstl:jstl-api"
+  - "javax.servlet.jsp.jstl:javax.servlet.jsp.jstl-api"
+  - "org.glassfish.web:javax.servlet.jsp.jstl"
+  - "taglibs:standard"
+  - "org.apache.taglibs:taglibs-standard-impl"
+  - "org.apache.taglibs:taglibs-standard-spec"
+  - "org.apache.taglibs:taglibs-standard-jstlel"

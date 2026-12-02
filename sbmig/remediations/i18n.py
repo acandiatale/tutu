@@ -589,7 +589,7 @@ RULES: list[_Rule] = [
     _r("resolved_not_plain", r"resolved version '(?P<v>{A})' is not a plain version",
        lambda g: f"Maven이 사용하는 버전('{g['v']}')은 일반 버전 형식이 아닙니다.", "not_plain"),
     _r("stale_gone", r"(?P<loc>\S+:\d+) no longer exists or cannot be read",
-       lambda g: f"{loc_ko(g['loc'])}이 없거나 읽을 수 없습니다. 계획을 세운 뒤 파일이 변경된 것으로 보입니다.", "stale"),
+       lambda g: f"{loc_ko(g['loc'])} 위치가 없거나 읽을 수 없습니다. 계획을 세운 뒤 파일이 변경된 것으로 보입니다.", "stale"),
     _r("stale_count", r"(?P<loc>\S+:\d+) contains '(?P<t>{A})' (?P<n>\d+) time\(s\), expected exactly once \(file changed\?\)",
        lambda g: (f"{loc_ko(g['loc'])}에 '{g['t']}' 표기가 {g['n']}번 있습니다. 한 번만 있어야 합니다. 계획을 세운 뒤 파일이 "
                   "변경된 것으로 보입니다."), "stale"),
@@ -809,7 +809,7 @@ RULES: list[_Rule] = [
     _r("prop_not_located", r"property (?P<p>\S+) in (?P<pom>\S+) could not be located on one line",
        lambda g: f"{g['pom']}에서 property {g['p']}의 위치를 한 줄로 찾지 못했습니다.", "text_not_located"),
     _r("prop_value_vs", r"property (?P<p>\S+) in (?P<pom>\S+) is (?P<v>\S+), Maven resolves (?P<res>\S+)",
-       lambda g: f"{g['pom']}의 property {g['p']} 값은 {g['v']}이지만, Maven은 {g['res']} 버전을 사용합니다.",
+       lambda g: f"{g['pom']}의 property {g['p']}에는 {g['v']} 값이 들어 있지만, Maven은 {g['res']} 버전을 사용합니다.",
        "declared_vs_resolved"),
     _r("prop_not_defined", r"version property (?P<n>{A}) is not defined in the project poms",
        lambda g: f"버전 property {g['n']}의 정의가 프로젝트 pom에 없습니다.", "external_property"),
