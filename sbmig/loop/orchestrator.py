@@ -750,6 +750,8 @@ class Orchestrator:
             fallback = (f"framework.mode is upgrade but the framework upgrade is not available "
                         f"({self._upgrade_unavailable_cause()}): this run, which chose no way, runs as reduced")
         self._running = True
+        from sbmig.build.target_boot import begin_run, end_run
+        boot_run = begin_run()                      # 목표 Boot 답은 이 실행 안에서 한 번만 정한다
         self._dry_run = dry_run
         self._flow = parse_flow(flow)
         self._framework_mode = mode if self._flow == FLOW_FULL else ""
@@ -825,12 +827,15 @@ class Orchestrator:
             with stage("build"):
                 self._final_build_after_abort(report)
         finally:
-            self._running = False
-            report.timings_s["total"] = round(self.clock() - t0, 3)
-            with stage("report"):
-                self._finalize(report)
-            if not dry_run:
-                self._run_hook("teardown", report)                 # 보고서를 쓴 뒤 결과와 상관없이 실행한다
+            try:
+                self._running = False
+                report.timings_s["total"] = round(self.clock() - t0, 3)
+                with stage("report"):
+                    self._finalize(report)
+                if not dry_run:
+                    self._run_hook("teardown", report)             # 보고서를 쓴 뒤 결과와 상관없이 실행한다
+            finally:
+                end_run(boot_run)
 
     def _run_hook(self, which: str, report: RunReport) -> bool:
         """``build.setup_command``나 ``build.teardown_command``를 셸 없이 한 번 실행한다.
@@ -3068,6 +3073,33 @@ class Orchestrator:
         # 빌드는 통과했지만 변환이 실패해 성공이 아닌 실행도 조치를 이어 간다
         return self.conversion_failed
 
+    def _target_boot_lines(self, report: RunReport, plan: MigrationPlan) -> None:
+        """전체 이관의 목표 Boot 답을 기록한다. 계획 노트와 같은 문장을 경고 로그로 남긴다.
+        - 체인의 버전이 설정 값과 다르면 저널 ``target_boot`` 한 줄과 경고
+        - 체인이 레시피와 다른 메이저에 있으면 경고와 인수인계 한 줄
+        - ``parent_manages_spring_boot``가 false인데 체인이 다른 버전을 관리하면 경고
+        프레임워크 실행(범위 jdk-jakarta)은 목표 Boot를 묻지 않는다.
+
+        The answer is the run's stored one (`sbmig.build.target_boot.target_boot`, computed once by the planner).
+        No flag, no verdict."""
+        if getattr(plan, "scope", "full") != "full":
+            return
+        try:
+            from sbmig.build.target_boot import target_boot
+            boot = target_boot(self.cfg)
+        except Exception as e:  # noqa: BLE001 - 기록 때문에 계획을 실패시키지 않는다
+            log.debug("target boot lines skipped: %s", e)
+            return
+        if boot.differs:
+            self.ws.journal(boot.as_journal())
+            log.warning("%s", boot.sentence())
+        if boot.major_mismatch:
+            log.warning("%s", boot.major_sentence())
+            if boot.major_sentence() not in report.manual_followups:
+                report.manual_followups.append(boot.major_sentence())
+        if boot.ignored_chain:
+            log.warning("%s", boot.ignored_sentence())
+
     def step_plan(self, report: RunReport, stop_after: Phase | None,
                   dry_run: bool) -> list[tuple[Phase, list[tuple[int, PlanStep]]]] | None:
         """계획 단계를 실행한다. 계획을 세우고 오류 목록과 ``BuildFixLoop``를 만든 뒤 단계 묶음 목록을 반환한다.
@@ -3100,6 +3132,7 @@ class Orchestrator:
         self.ws.journal({"event": "plan", "steps": [s.id for s in plan.steps], "notes": plan.notes,
                          "scope": getattr(plan, "scope", "full"), "name": getattr(fw_use, "name", "") or "",
                          "fix_loop": bool(getattr(fw_use, "fix_loop", False))})
+        self._target_boot_lines(report, plan)
         for n in plan.notes:
             if n.startswith("followup:"):
                 report.manual_followups.append(n[len("followup:"):].strip())

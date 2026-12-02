@@ -66,6 +66,24 @@ LINES = [
      "Spring Boot 4.1.0: import the matching train in pom.xml"),
     ("XML bean configs imported via @ImportResource (classpath:applicationContext.xml) — verify bean overlaps with "
      "Spring Boot auto-configuration"),
+    ("Spring Cloud BOM import org.springframework.cloud:spring-cloud-dependencies:2025.1.5 removed from "
+     "shop-back/pom.xml: the parent com.example.corp:base-parent:4.0.0 manages Spring Cloud; property "
+     "spring-cloud.version removed (only that import used it)"),
+    ("Spring Cloud BOM import org.springframework.cloud:spring-cloud-dependencies:2025.1.5 removed from "
+     "shop-back/pom.xml: the parent com.example.corp:base-parent:4.0.0 manages Spring Cloud"),
+    ("Spring Cloud BOM import org.springframework.cloud:spring-cloud-dependencies:2025.1.5 removed from pom.xml, but "
+     "the train of the parent com.example.corp:base-parent:4.0.0 can still be overridden by shop-back/pom.xml: "
+     "spring-cloud.version (profile old-train): remove that definition"),
+    ("the Spring Cloud train of the parent com.example.corp:base-parent:4.0.0 can be overridden by pom.xml: "
+     "spring-cloud.version (profile old-train): the migration does not edit profiles; remove that definition"),
+    ("the Spring Cloud BOM import in profile cloud of pom.xml keeps the train 2025.1.5, while 2026.0.0 is the train "
+     "for this run's Spring Boot there: the migration does not edit profiles; align it before that profile is used"),
+    ("the Spring Cloud train 2025.1.5 in shop-back/pom.xml was not made for Spring Boot 4.3.0, and "
+     "knowledge/config/spring_cloud_bom.yml knows no released train for it: check the Spring Cloud compatibility "
+     "before the first start"),
+    ("the parent chain manages Spring Boot 5.0.0 (com.example.corp:base-parent:4.0.0) while the recipes of this sbmig "
+     "migrate to Spring Boot 4: the result mixes the two; raise the parent to Spring Boot 4 (or update sbmig) before "
+     "the result is used"),
     ("Spring Boot refuses duplicate bean names and circular references that the as-is Spring context accepted "
      "(layout.legacy_context.allow_bean_overriding / allow_circular_references: false) — set "
      "spring.main.allow-bean-definition-overriding / allow-circular-references if the start fails; duplicate bean ids "

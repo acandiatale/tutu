@@ -146,10 +146,11 @@ class _Facts:
     """레시피 규칙에 필요한 프로필 정보(케이스 타입, 라이브러리, javax import)를 담는 클래스.
     MSA는 서비스마다 따로 만든다."""
 
-    def __init__(self, case: CaseType, libs: set[str], javax: dict[str, int]):
+    def __init__(self, case: CaseType, libs: set[str], javax: dict[str, int], boot: Any = None):
         self.case = case
         self.libs = libs
         self.javax = javax
+        self.boot = boot                # 이번 실행의 목표 Boot(TargetBoot). 없으면 설정 값을 쓴다
 
 
 def _chain(ids: list[str]) -> str:
@@ -228,7 +229,7 @@ def _case_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = "")
     if "hystrix" in facts.libs:
         _hystrix_bucket(rs, out, notes, where)
     _eol_finish_buckets(facts, rs, out, notes, where)
-    _version_gate(out, cfg, notes, where)
+    _version_gate(out, cfg, notes, where, facts.boot)
     if "junit4" in facts.libs and case != CaseType.UNKNOWN:
         if rs.junit5:
             out["junit5"] = list(rs.junit5)
@@ -326,14 +327,15 @@ RECIPE_VERSIONS_PARAM = "recipe_versions"
 _VERSIONS_KEY = "_versions"                  # 묶음 dict 안에서 정한 버전을 나르는 키(실행 순서에는 없다)
 
 
-def _version_gate(out: dict[str, list[str]], cfg: Config, notes: list[str], where: str) -> None:
+def _version_gate(out: dict[str, list[str]], cfg: Config, notes: list[str], where: str, boot: Any = None) -> None:
     """계획한 라이브러리 묶음의 버전 자리표시자를 정한다. 정하지 못한 버전이 있으면 그 그룹의 묶음을 모두 뺀다.
     정한 버전과 뺀 이유는 계획 노트로 남긴다. 마무리 묶음이 하나도 남지 않으면 로그 제외 묶음도 뺀다.
 
     One note per artifact that could not be resolved, in the fixed shape
     `transform[ [svc]]: recipe set <set> left out: <groupId>:<artifactId> not found in the repository` (or
     `… not found (the repository did not answer)`); the completion step reads it. The resolved values are one note
-    `transform: recipe versions: <placeholder> = <value> (<source>: …); …`."""
+    `transform: recipe versions: <placeholder> = <value> (<source>: …); …`. `boot` = the run's `TargetBoot` (the
+    `target-boot` placeholders); None = `target.spring_boot_version`."""
     from sbmig.rewrite import recipe_versions
 
     resolved: list[str] = []
@@ -342,7 +344,7 @@ def _version_gate(out: dict[str, list[str]], cfg: Config, notes: list[str], wher
         ids = [i for bucket, _set in group for i in out.get(bucket, [])]
         if not ids:
             continue
-        res = recipe_versions.resolve(ids, cfg)
+        res = recipe_versions.resolve(ids, cfg, boot=boot)
         if not res.missing:
             resolved += [v.describe() for v in res.resolved if v.describe() not in resolved]
             values.update(recipe_versions.to_params(res))
@@ -577,7 +579,7 @@ def _order_libraries(profile: ProjectProfile, libs: list[ServiceInfo]) -> list[S
     return out
 
 
-def _msa_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> list[PlanStep]:
+def _msa_steps(profile: ProjectProfile, cfg: Config, notes: list[str], boot: Any = None) -> list[PlanStep]:
     """MSA 계획을 만든다.
     공유 라이브러리 루트 -> 서비스별 ``transform.rewrite@<x>`` -> ``restructure.msa_pom``(디렉토리는 그대로
     두고 pom만) -> 구조 검토 -> 검증 빌드 순서다.
@@ -598,7 +600,7 @@ def _msa_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> list[P
         # 공유 라이브러리는 Boot 앱이 아니다. Boot 4 세트 대신 jakarta 계열만 받도록 spring_legacy로 본다
         if t in libs and case in (CaseType.SPRING_BOOT, CaseType.MSA):
             case = CaseType.SPRING_LEGACY
-        facts_of[t.name] = _Facts(case, _service_libs(profile, t), profile.source.javax_imports)
+        facts_of[t.name] = _Facts(case, _service_libs(profile, t), profile.source.javax_imports, boot)
         if t in svcs:
             notes.append(f"msa service {t.name} ({_service_dir(t)}): sub-case {t.case_type.value}, "
                          f"boot {t.spring_boot_version or '-'}, java {t.java_version or '-'}")
@@ -611,7 +613,7 @@ def _msa_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> list[P
         notes.append(f"msa: top-aggregator policy and {profile.root_pom.path if profile.root_pom else 'pom.xml'} "
                      f"aggregates every service/library → one {TRANSFORM} at the repo root (union of the sub-case "
                      "recipes) instead of per service")
-        st = _transform_step(_Facts(CaseType.MSA, set(), profile.source.javax_imports), cfg, notes, buckets=union,
+        st = _transform_step(_Facts(CaseType.MSA, set(), profile.source.javax_imports, boot), cfg, notes, buckets=union,
                              title_case="msa (all services)")
         steps += [st] if st else []
     else:
@@ -667,7 +669,7 @@ def boot_single_split(profile: Optional[ProjectProfile], cfg: Config) -> bool:
     return profile.root_pom is not None and not profile.root_pom.modules
 
 
-def _single_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> list[PlanStep]:
+def _single_steps(profile: ProjectProfile, cfg: Config, notes: list[str], boot: Any = None) -> list[PlanStep]:
     """단일 프로젝트 계획을 만든다. 소스가 없으면 pom만 고친다(``restructure.pom_only``).
     소스가 있으면 변환 -> 재구성 -> 구조 검토 -> 검증 빌드 순서다.
     Boot as-is(``layout.boot_as_is == "in-place"``)면 디렉토리를 그대로 두고 pom만 고친다(``restructure.boot_pom``).
@@ -677,7 +679,7 @@ def _single_steps(profile: ProjectProfile, cfg: Config, notes: list[str]) -> lis
     if case == CaseType.MSA:
         notes.append("msa without discovered services → planned as a single project")
     libs = {lib.name for lib in profile.libraries}
-    facts = _Facts(case if case != CaseType.MSA else CaseType.SPRING_BOOT, libs, profile.source.javax_imports)
+    facts = _Facts(case if case != CaseType.MSA else CaseType.SPRING_BOOT, libs, profile.source.javax_imports, boot)
     if profile.source.java_files == 0 and profile.poms:
         # aggregator, BOM, 부모 pom만 있는 프로젝트다. pom만 고치고(부모, 필수, 선택, 정리) 검증 빌드를 한다
         notes.append("no java sources → no transform step; restructure is limited to pom edits (no module split, "
@@ -785,6 +787,28 @@ def _settings_notes(cfg: Config, notes: list[str], optional: bool = True) -> Non
         notes.append("optional artifacts: none configured")
 
 
+def _target_boot(cfg: Config, notes: list[str]) -> Any:
+    """전체 이관의 목표 Spring Boot 버전을 정해 반환한다. 그 답에 대한 계획 노트를 남긴다.
+    - 부모 체인의 버전이 설정 값과 다르면 그 사실
+    - 체인이 레시피와 다른 메이저에 있으면 결과가 두 버전을 섞는다는 경고
+    - ``parent_manages_spring_boot``가 false인데 체인이 다른 버전을 관리하면 그 경고
+    - 역할 부모끼리 버전이 다르면 그 사실
+
+    `sbmig.build.target_boot.target_boot` (the run's stored answer); a framework run (scope jdk-jakarta) never
+    asks. The orchestrator logs the same sentences as warnings and writes the journal line."""
+    from sbmig.build.target_boot import target_boot
+    boot = target_boot(cfg)
+    if boot.differs:
+        notes.append(boot.sentence())
+    if boot.major_mismatch:
+        notes.append(boot.major_sentence())
+    if boot.ignored_chain:
+        notes.append(boot.ignored_sentence())
+    if boot.disagreement:
+        notes.append(boot.disagreement)
+    return boot
+
+
 def build_plan(profile: ProjectProfile, cfg: Config, kb: Any = None,
                advisories: Optional[list[Any]] = None) -> MigrationPlan:
     """규칙 기반 이관 계획을 만든다.
@@ -813,10 +837,11 @@ def build_plan(profile: ProjectProfile, cfg: Config, kb: Any = None,
         steps += _reduced_steps(profile, cfg, notes)
     else:
         _settings_notes(cfg, notes)
+        boot = _target_boot(cfg, notes)
         if case == CaseType.MSA and profile.services:
-            steps += _msa_steps(profile, cfg, notes)
+            steps += _msa_steps(profile, cfg, notes, boot)
         else:
-            steps += _single_steps(profile, cfg, notes)
+            steps += _single_steps(profile, cfg, notes, boot)
     for f in advisories or []:
         notes.append(f"advisory: {getattr(f, 'advisory_id', f)} → guide (LLM hints + Handover)")
     for w in profile.warnings:

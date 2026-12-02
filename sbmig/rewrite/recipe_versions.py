@@ -6,7 +6,9 @@ candidates and a newer Boot line). Its catalog entry declares each version it wr
 (`versions: [{placeholder, groupId, artifactId, source}]`); this module resolves them once per process and
 repository configuration:
 
-* `target-boot`: `cfg.target.spring_boot_version`, the one target Boot version the restructure also starts from;
+* `target-boot`: the run's target Spring Boot version (`sbmig.build.target_boot`: the version the configured parent
+  chain manages when it manages Boot on the setting's major, else `cfg.target.spring_boot_version`;
+  `TargetBoot.recipe_version`), passed by the planner as `boot`;
 * `repository-release`: `sbmig.build.repo_versions.newest_stable_release`, the function the restructure's version
   rules use for an artifact nothing manages (never a pre-release, milestone, RC or snapshot).
 
@@ -81,11 +83,13 @@ def declared(recipe_ids: Iterable[str], cfg: Config) -> list[tuple[str, dict[str
     return out
 
 
-def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None) -> Resolution:
+def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None, boot: Any = None) -> Resolution:
     """레시피 id들이 선언한 자리표시자의 버전을 정해 반환한다. 예외는 던지지 않고 결과를 저장해 두지도 않는다.
+    ``boot``가 있으면 Boot 아티팩트에 그 목표 버전을 쓴다. 없으면 설정 값을 쓴다.
 
     `lookup` is a `RepositoryLookup` (one is made from `cfg` on first need when not given, shared by the
-    placeholders of this call)."""
+    placeholders of this call). `boot` is a `sbmig.build.target_boot.TargetBoot` (the planner's answer for the
+    run; its `recipe_version`); None = `cfg.target.spring_boot_version`."""
     res = Resolution()
     made: list[Any] = [lookup]
     for _rid, d in declared(recipe_ids, cfg):
@@ -94,7 +98,8 @@ def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None) -> Resol
             continue
         rv = ResolvedVersion(placeholder=name, group_id=d["groupId"], artifact_id=d["artifactId"], source=d["source"])
         if rv.source == "target-boot":
-            rv.value = str(cfg.target.spring_boot_version or "") or None
+            target = boot.recipe_version if boot is not None else cfg.target.spring_boot_version
+            rv.value = str(target or "") or None
             rv.why = "" if rv.value else "no target Spring Boot version configured"
         else:
             try:

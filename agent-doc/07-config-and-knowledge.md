@@ -50,7 +50,7 @@
 
 | 섹션 | 무엇을 다스리나 | 운영자가 주로 바꾸는 키 |
 |---|---|---|
-| `target` | 목표 버전(정보용 문자열). Java 21 / Boot 4.1.0 / Framework 7.0.x | 보통 그대로: `target.java_version`, `target.spring_boot_version` |
+| `target` | 목표 버전. Boot는 체인이 관리하면 체인 값([06](06-company-rules-restructure.md)) | 보통 그대로: `target.java_version`, `target.spring_boot_version` |
 | `artifacts` | 회사 부모 pom과 사내 아티팩트. 루트 pom의 부모, boot 모듈·그 외 모듈의 부모, 필수 2개, 선택 8개 | `artifacts.parent`, `artifacts.boot_parent`, `artifacts.comp_parent`, `artifacts.mandatory`, `artifacts.optional`, `artifacts.parent_manages_spring_boot` |
 | `layout` | 재구성 모양: 모듈 이름(`{name}-boot` / `-back` / `-front`), Boot as-is를 제자리로 둘지, 모듈 하나인 Boot 앱을 나눌지, JSP 패키징, 다중 모듈 정책, 버전 정리 규칙, 레거시 Spring 컨텍스트 스위치(`layout.legacy_context.*`) | `layout.boot_module`, `layout.comp_module`, `layout.front_module`, `layout.boot_as_is`, `layout.boot_single_module`, `layout.multi_module_policy`, `layout.wire_bundled_jars` |
 | `intake` | 접수 규칙: 올린 ZIP의 풀기 한도, Ant 거절과 안내 문구(스위치를 켜면 pom 합성), 동봉 jar 스캔, jar 이름 표, ADF 정책 | `intake.max_unpacked_mb`(4096), `intake.max_entry_mb`(1024), `intake.max_compression_ratio`(200; 셋 다 0 = 없음), `intake.ant_to_maven`(기본 false = 거절), `intake.ant_message`, `intake.synth_group_id`, `intake.unknown_jar`, `intake.bundled_jars`, `intake.adf_policy` |

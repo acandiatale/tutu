@@ -97,6 +97,8 @@ TRIGGER_NOTE_PREFIX = "optional artifacts added for trigger dependencies:"
 BOOT_PIN_NOTE_PREFIX = "dependency versions pinned from the target Spring Boot BOM (not managed by the parent chain):"
 PARENT_NO_BOOT_BOM_PREFIX = "사내 부모 체인("
 PARENT_NO_BOOT_BOM_FLAG = "parent-chain-no-boot-bom"
+# 부모 체인이 레시피와 다른 메이저의 Boot를 관리할 때의 인수인계 문장 앞부분(sbmig.build.target_boot와 같은 값)
+BOOT_MAJOR_MISMATCH_PREFIX = "the parent chain manages Spring Boot "
 # 보고서는 analyze 패키지를 import하지 않는다. 그래서 sbmig.analyze.hollow의
 # HOLLOW_PREFIX / HOLLOW_FLAG와 같은 문자열을 여기 둔다
 HOLLOW_PREFIX = "the Maven reactor compiles no sources:"
@@ -357,12 +359,14 @@ def _coord(key: str, v: Optional[str]) -> str:
 
 def _versions(profile: ProjectProfile, final: list[PomInfo], cfg: Any,
               reduced: bool = False) -> dict[str, Optional[str]]:
-    """Java와 Boot 버전을 이관 전후로 구한다. 이관 후 값은 메인 pom, 다른 pom, 설정의 ``target`` 순으로 찾는다.
-    사내 parent가 버전을 관리하면 최종 pom에 값이 없다. 이때는 설정 값을 쓴다.
+    """Java와 Boot 버전을 이관 전후로 구한다. 이관 후 값은 메인 pom, 다른 pom, 목표 버전 순으로 찾는다.
+    사내 parent가 버전을 관리하면 최종 pom에 값이 없다. 이때 Boot는 이번 실행의 목표 Boot 버전을 쓴다.
     사내 프레임워크 프로젝트(``reduced``)는 Boot를 올리지 않는다. 그래서 Boot는 최종 pom에 있는 값만 쓴다.
 
-    A reduced run (scope jdk-jakarta) never applies the target Boot line, so its Boot after-value is never
-    `target.spring_boot_version`. Java keeps the `target.java_version` fallback (the run applied Java 21)."""
+    The Boot fallback is `sbmig.build.target_boot.target_boot(cfg)`: the version the configured parent chain manages
+    when it manages Boot, else `target.spring_boot_version`. A reduced run (scope jdk-jakarta) never applies the
+    target Boot line, so its Boot after-value is never a target. Java keeps the `target.java_version` fallback (the
+    run applied Java 21)."""
     main = _main_pom(final)
     target = getattr(cfg, "target", None) if cfg is not None else None
     java_after = main.java_version if main else None
@@ -375,7 +379,8 @@ def _versions(profile: ProjectProfile, final: list[PomInfo], cfg: Any,
     if not boot_after:
         boot_after = next((p.spring_boot_version for p in final if p.spring_boot_version), None)
     if not boot_after and target is not None and not reduced:
-        boot_after = target.spring_boot_version
+        from sbmig.build.target_boot import target_boot
+        boot_after = target_boot(cfg).version or target.spring_boot_version
     return {"java_before": profile.java_version, "java_after": java_after,
             "spring_boot_before": profile.spring_boot_version, "spring_boot_after": boot_after}
 
@@ -798,7 +803,8 @@ def packaging_missing_line(report: Any) -> Optional[str]:
 
 def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None) -> list[str]:
     """인수인계의 할 일 목록을 만든다. 목록 순서가 중요도 순서다.
-    순서: HTTP 차단 / ADF / Struts 1 / 빈 reactor -> 사내 부모 체인에 Boot BOM 없음 -> 메이저 업그레이드 확인 ->
+    순서: HTTP 차단 / ADF / Struts 1 / 빈 reactor -> 사내 부모 체인에 Boot BOM 없음 -> 체인과 레시피의 Boot 메이저
+    불일치 -> 결과물에 빠진 파일 -> 메이저 업그레이드 확인 ->
     교체되지 않은 권고 -> 교체된 권고 확인 -> 고정 버전 -> 차단 / 미해결 오류 -> 구조 검토 -> 외부 설정 ->
     남은 JSP javax -> 나머지 수동 후속 작업
     ``advisories.max_from_here``가 양수이면 그 줄 수로 자른다. 마지막 줄은 "… and N more"가 된다."""
@@ -830,6 +836,10 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
         first = next((m for m in report.manual_followups if m.startswith(PARENT_NO_BOOT_BOM_PREFIX)), None)
         if first:
             _dedupe_add(out, first)
+    # 부모 체인이 레시피와 다른 메이저의 Boot를 관리하면 결과가 두 버전을 섞는다. 구조 문제라 앞에 둔다
+    major = next((m for m in report.manual_followups if m.startswith(BOOT_MAJOR_MISMATCH_PREFIX)), None)
+    if major:
+        _dedupe_add(out, major)
     # 변환 전 산출물에 있던 파일이 결과 산출물에 없으면 빌드가 통과해도 애플리케이션이 시작하지 않을 수 있다
     packaged = packaging_missing_line(report)
     if packaged:

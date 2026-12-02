@@ -1313,6 +1313,50 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   the accounting rule's false refusals, then the carried excludes): four rounds, each answered by comparing
   more or by doing less. The reviewer who built and STARTED each variant found what 14,000 green tests did
   not; "nothing lost" and "identical" were both wrong as first definitions of "the same artifact".
+- **The Spring Boot version of a run is the one its parent chain manages, and the Spring Cloud train follows
+  it (2026-12-03, v2.1z-cy).** The user: the company's top parent was raised to Spring Boot 4.2.0 ("최근 boot
+  4.2.0 이 나와서 4.2.0으로 올렸거든"), and later the same night: "클라우드도 따로 부모에 버전 들어있어!
+  프로퍼티스에!". sbmig already wrote no Boot version when the chain manages Boot, so the BUILD followed the
+  parent; but `target.spring_boot_version` (4.1.0) was still used as a fact in four places, and nobody at the
+  company would know to raise it. Now ONE function (`sbmig/build/target_boot.py`) answers "which Spring Boot
+  does this run migrate to": the version a role parent's own chain manages (boot parent, then parent, then
+  comp parent), otherwise the setting; computed once per run. Its answer feeds the versions the library
+  recipes write, the report's "after" value, the prompts' target text (Boot, and the Framework version of
+  the same chain), and the Spring Cloud train lookup. Contract `docs/INTERFACES.md` "v2.1z-cy". Rules that
+  are easy to break:
+  (1) **With a chain at the setting's version every output is byte-identical** (six fixtures, each review
+  pass). When they differ: one plan note, one journal event `target_boot`, one WARNING at plan time; no flag,
+  no verdict; nothing at intake (the remediation-only flow and framework runs make no chain read for this).
+  (2) **The plan step's title names what the recipes do** ("Spring Boot 4.1"), not the answer. A chain on
+  ANOTHER MAJOR than the recipes (a parent still at 3.x, or already at 5.x) is a problem of its own: a note,
+  a WARNING and the first hand-over line, and the recipe versions and the Cloud lookup then keep the setting
+  (following the chain there wrote `5.0.0` into a pom).
+  (3) **A green build is not a running application: the Cloud train must belong to the Boot line.** With the
+  parent at 4.2.0 a Boot project that uses Spring Cloud built and did not start: the upstream recipe writes
+  `spring-cloud-dependencies` 2025.1.x into the project's pom and the restructure returned on "the project
+  manages it". Now one pass over the final poms (`Restructurer._cloud_trains`) judges every Cloud BOM import
+  a project pom holds, by that pom's own chain: the parent manages or imports Spring Cloud: the project's
+  import is removed; the parent defines the version property: the import becomes `${name}`; neither: the
+  table row for the run's Boot line (`knowledge/config/spring_cloud_bom.yml`; 4.2 pairs with 2026.0.0, read
+  from Maven Central; a train on another line is set to the row's, also downwards: 2026.0.0 does not start
+  on Boot 4.1.0; never lowered within a line).
+  (4) **When the parent decides the train, no project pom under it may define a property the train is read
+  through** (the known names and the names the chain's own import is written with): Maven fills the
+  INHERITED `${spring-cloud.version}` of the parent's import from the child's property, so a kept project
+  property silently brought the old train back. Every such definition is removed whatever references it, a
+  coordinate outside Spring Cloud that used it keeps the value that was in effect in its own pom (written
+  literally and named), the poms are read again, and "the parent decides" is claimed only when none is left
+  (a profile is named, never edited).
+  (5) A chain that only IMPORTS the Cloud BOM manages Spring Cloud (`ParentChainFacts.root_imports`): the
+  2026.0.0 BOM itself only imports other BOMs, and the reader saw nothing managed.
+  For the company: with a parent that imports the Cloud BOM nothing has to be configured, whatever the
+  property is called; with a parent that only defines the property, its name must be one of
+  `layout.bom_version_properties.spring_cloud` (the user brings the name).
+  **Lessons:** every finding of the three review passes came from STARTING the result, not from the build:
+  a migration tool's "target version" has more consumers than its author lists (four were in the contract,
+  the Cloud train and the Framework text were found by the reviewer). And a property is not local to the pom
+  that defines it: Maven interpolates a parent's expressions with the child's values, so "remove what the
+  project does not need" must look at who reads the name upstream.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

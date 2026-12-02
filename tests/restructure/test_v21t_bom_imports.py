@@ -154,6 +154,23 @@ def test_spring_cloud_without_a_property_takes_the_pairing(tmp_path: Path, ccfg:
     assert f"{BACK}: {CLOUD_KEY} 2025.1.4 (no property in the parent chain)" in res.bom_imports
 
 
+def test_spring_cloud_pairing_follows_the_boot_version_the_chain_manages(tmp_path: Path, ccfg: Config,
+                                                                         monkeypatch) -> None:
+    chain = _chain({}, reaches=True, managed={"org.springframework.boot:spring-boot": "4.2.0"})
+    assert ccfg.target.spring_boot_version == "4.1.0"
+    ws, res, _prof = _run(tmp_path, ccfg, monkeypatch, chain, libraries=["spring-cloud"], name="t21pair42")
+    assert _imports(ws, BACK)[CLOUD_KEY] == "2026.0.0"                 # the Boot 4.2 train, not the setting's 4.1
+    assert f"{BACK}: {CLOUD_KEY} 2026.0.0 (no property in the parent chain)" in res.bom_imports
+
+
+def test_spring_cloud_without_a_train_for_the_chain_boot_names_that_version(tmp_path: Path, ccfg: Config,
+                                                                            monkeypatch) -> None:
+    chain = _chain({}, reaches=True, managed={"org.springframework.boot:spring-boot": "4.3.0"})
+    ws, res, _prof = _run(tmp_path, ccfg, monkeypatch, chain, libraries=["spring-cloud"], name="t21pair43")
+    assert CLOUD_KEY not in _imports(ws, BACK)
+    assert any("pairs no train with Spring Boot 4.3.0: import the matching train in" in f for f in res.manual_followups)
+
+
 def test_spring_cloud_the_chain_manages_is_left_alone(tmp_path: Path, ccfg: Config, monkeypatch) -> None:
     chain = _chain(reaches=True, managed={"org.springframework.cloud:spring-cloud-commons": "5.0.0"})
     ws, res, _prof = _run(tmp_path, ccfg, monkeypatch, chain, libraries=["spring-cloud"], name="t21cmgd")

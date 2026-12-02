@@ -2893,6 +2893,39 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"(?P<f>\S+)$",
      r"Spring Cloud를 쓰지만 부모 pom 체인도 프로젝트도 \g<k> 버전을 관리하지 않고, knowledge/config/spring_cloud_bom.yml에도 "
      r"Spring Boot \g<v> 버전에 맞는 릴리스 트레인이 없습니다. \g<f>에서 맞는 트레인을 import해 주세요."),
+    # 프로젝트 pom이 가진 Spring Cloud BOM import를 목표 Boot에 맞춘 줄. restructurer.py의 문구를 바꾸면 함께 바꾼다
+    (r"^Spring Cloud BOM import (?P<k>\S+) removed from (?P<f>\S+): the parent (?P<p>\S+) manages Spring Cloud; "
+     r"property (?P<n>\S+) removed \(only that import used it\)$",
+     r"부모 pom(\g<p>)이 Spring Cloud 버전을 관리하므로 \g<f> 파일의 Spring Cloud BOM import(\g<k>)를 지웠습니다. "
+     r"그 import만 쓰던 속성(\g<n>)도 지웠습니다."),
+    (r"^Spring Cloud BOM import (?P<k>\S+) removed from (?P<f>\S+), but the train of the parent (?P<p>\S+) can "
+     r"still be overridden by (?P<l>.+): remove that definition$",
+     r"\g<f> 파일의 Spring Cloud BOM import(\g<k>)를 지웠습니다. 하지만 부모 pom(\g<p>)이 정하는 트레인을 다음 정의가 "
+     r"아직 덮어쓸 수 있습니다: \g<l>. 이 정의를 지워 주세요."),
+    (r"^the Spring Cloud train of the parent (?P<p>\S+) can be overridden by (?P<l>.+): the migration does not edit "
+     r"profiles; remove that definition$",
+     r"부모 pom(\g<p>)이 정하는 Spring Cloud 트레인을 다음 정의가 덮어쓸 수 있습니다: \g<l>. 이관은 profile을 고치지 "
+     r"않으니 이 정의를 지워 주세요."),
+    (r"^the Spring Cloud BOM import in profile (?P<i>\S+) of (?P<f>\S+) keeps the train (?P<t>\S+), while (?P<w>.+?) "
+     r"is the train for this run's Spring Boot there: the migration does not edit profiles; align it before that "
+     r"profile is used$",
+     r"\g<f> 파일의 profile(\g<i>) 안에 있는 Spring Cloud BOM import는 트레인(\g<t>)을 그대로 씁니다. 이번 실행의 "
+     r"Spring Boot에 맞는 트레인은 \g<w> 버전입니다. 이관은 profile을 고치지 않으니, 그 profile을 쓰기 전에 맞춰 주세요."),
+    (r"^Spring Cloud BOM import (?P<k>\S+) removed from (?P<f>\S+): the parent (?P<p>\S+) manages Spring Cloud$",
+     r"부모 pom(\g<p>)이 Spring Cloud 버전을 관리하므로 \g<f> 파일의 Spring Cloud BOM import(\g<k>)를 지웠습니다."),
+    (r"^the Spring Cloud train (?P<t>\S+) in (?P<f>\S+) was not made for Spring Boot (?P<v>\S+), and "
+     r"knowledge/config/spring_cloud_bom\.yml knows no released train for it: check the Spring Cloud compatibility "
+     r"before the first start$",
+     r"\g<f> 파일의 Spring Cloud 트레인(\g<t>)은 Spring Boot \g<v> 버전용으로 나온 것이 아니고, "
+     r"knowledge/config/spring_cloud_bom.yml에도 이 버전에 맞는 정식 트레인이 없습니다. 처음 실행하기 전에 Spring Cloud "
+     r"호환성을 확인해 주세요."),
+    # 부모 체인이 레시피와 다른 메이저의 Boot를 관리할 때의 줄. sbmig/build/target_boot.py의 문구를 바꾸면 함께 바꾼다
+    (r"^the parent chain manages Spring Boot (?P<v>\S+) \((?P<r>\S+)\) while the recipes of this sbmig migrate to "
+     r"Spring Boot (?P<m>\S+): the result mixes the two; raise the parent to Spring Boot \S+ \(or update sbmig\) "
+     r"before the result is used$",
+     r"사내 부모 pom 체인(\g<r>)은 Spring Boot \g<v> 버전을 관리하는데, 이 sbmig의 레시피는 Spring Boot \g<m> 버전으로 "
+     r"이관합니다. 결과물에 두 버전이 섞이니, 결과물을 쓰기 전에 부모 pom을 Spring Boot \g<m> 버전으로 올리거나 sbmig를 "
+     r"갱신해 주세요."),
     # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
     (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
      r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),

@@ -113,11 +113,10 @@ pre-9c 레이아웃(`module/boot-jar` + `module/comp-jar`, front 없음, Boot �
   관리 버전은 부모마다 따로 둔다(`ParentChainFacts.root_managed` / `addon_managed`, `managed_for(parent, *, own=False)`): 캡처가 없을 때 pom 마다
   자기 `<parent>`의 집합으로 판단한다(루트 pom → 기반 부모, 모듈 → 역할 부모). 대체 캡처, Spring Cloud BOM import, as-is 버전 고정, 자기 관리 항목,
   수정 루프의 `VersionResolver`가 모두 이 규칙이라 `comp-jar`가 관리하는 버전을 `boot-jar` 모듈에서 지우지 않는다.
-- **`artifacts.parent_manages_spring_boot: auto`**(기본): 체인이 `spring-boot-dependencies`에 닿으면(상속·import) true, 아니면 false로 보고
-  재구성이 Boot BOM을 직접 import 한다(버전 자리는 체인이 정의한 속성 이름(`layout.bom_version_properties`),
-  없으면 값). 체인을 못 읽으면 true. 명시한 `true` 인데 체인에 Boot BOM이 없으면 플래그 `parent-chain-no-boot-bom` + 인수인계 맨 앞 줄(그 실행의
-  고정은 목표 Boot BOM을 따랐다는 문장). Boot BOM 사실은 `sbmig/build/boot_bom.py`, Spring Cloud 트레인 짝은 `sbmig/build/cloud_bom.py` +
-  `knowledge/config/spring_cloud_bom.yml`.
+- **`artifacts.parent_manages_spring_boot: auto`**(기본): 체인이 `spring-boot-dependencies`에 닿으면 true, 아니면 재구성이 Boot BOM을
+  import(버전: 체인 속성, 없으면 값). 못 읽으면 true. `true`인데 체인에 BOM이 없으면 `parent-chain-no-boot-bom` + 인수인계 첫 줄.
+- **목표 Boot**(`target_boot.py`, 실행당 1회): 체인이 관리하면 그 버전. 다르면 노트·경고·저널 `target_boot`, 메이저가 다르면 레시피는
+  설정 값. pom의 Cloud BOM import: 부모가 관리하면 삭제, 체인 속성이면 `${속성}`, 아니면 표(`spring_cloud_bom.yml`) 트레인.
 - **자기 `<dependencyManagement>` 항목**: as-is의 관리 항목이 역할 부모 모듈에 복사되면 import 한 Boot BOM을 덮는다(자기 항목이 이김:
   `spring-security-*:4.2.7`이 7.x를 덮음). 그래서 체인·import BOM이 같은 g:a를 같거나 더 새 줄로 관리하는 자기 항목은 지운다
   (`_drop_managed_management_entries`). BOM import, 자기 모듈, 보호 좌표, system, 관리 버전보다 새 것은 남긴다.

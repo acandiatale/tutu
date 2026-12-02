@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -9935,6 +9935,111 @@ the library).
 pair without a version instead of `javax.servlet:jstl`, the "replaced" line, the journal event; their structure-review
 replays are regenerated (`ok`). `rootless-eclipse-war` (older local layout) changes the same way in its comp module
 (not asserted by its expectations).
+
+## v2.1z-cy — the Spring Boot version of a run is the one its parent chain manages
+
+**Why.** sbmig writes no Boot version into a migrated pom when the configured parent chain manages Boot, so the
+build follows the parent. `target.spring_boot_version` (default "4.1.0") was still used as a fact about the result:
+the version the library recipes write for a Boot starter, the report's "after" value when no pom of the result
+holds one, the target text of the fix and review prompts, and the Spring Cloud train. A company that raises its
+parent to Boot 4.2.0 and forgets the setting got 4.1.0 in all of them, and a Boot project that uses Spring Cloud
+built green and did not start (`Spring Boot [4.2.0] is not compatible with this Spring Cloud release train`).
+
+**The answer.** ONE function, `sbmig.build.target_boot.target_boot(cfg) -> TargetBoot` (`from_facts(cfg, facts)`
+with facts in hand, `from_setting(cfg)` without the chain): when the chain was read, reaches the Boot BOM
+(`ParentChainFacts.reaches_boot_bom is True`), `artifacts.parent_manages_spring_boot` is not `false`, and a role
+parent's own chain (`managed_for(<g:a:v>, own=True)`: the Boot BOM add-on never answers) manages
+`org.springframework.boot:spring-boot` with a plain version: that version, `source: chain`, `root` = that parent's
+`g:a:v`, `framework` = the same chain's `org.springframework:spring-core`. Role parents are asked in the order
+`artifacts.boot_parent`, `artifacts.parent`, `artifacts.comp_parent`; the first that answers counts; another one
+with a different version gives `disagreement` (a plan note). Anything else (no facts, nothing read, a chain that does
+not reach or manage Boot, a `${…}` value, an exception): the setting, `source: setting`. Never raises.
+
+**Once per run.** `Orchestrator._run_guard` opens `begin_run()` and closes it with `end_run()` (after the report and
+the teardown hook); inside, the first `target_boot(cfg)` stores its answer in a context variable holding a mutable
+box (the graph engine's copied contexts see the same box) and every later call returns it. The planner asks first.
+Outside a run every call reads the chain again. `sbmig fleet` and the in-process web server get each run's own
+answer. The intake makes no call for it (the preflight reads no chain for this); a framework run (scope
+`jdk-jakarta`) and the remediation-only flow never ask.
+
+**The uses.** (1) The planner (`planner._target_boot`) passes the answer to `recipe_versions.resolve(…, boot=)`:
+placeholders of source `target-boot` take `TargetBoot.recipe_version`. (2) `report.handover._versions`: the Boot
+"after" fallback of a full run. (3) `fix.context.target_text` and `review.inputs.project_lines`: the Boot text, and
+in the review's "target:" line the Spring Framework text `TargetBoot.framework_text(target.spring_framework_version)`
+(the chain's spring-core only when the Boot answer differs from the setting, so a chain at the setting's version
+keeps "7.0.x"). (4) `Restructurer._cloud_bom` (below). The transform step's TITLE names what the recipes do
+("Spring Boot 4.1", `_BUCKETS`), whatever the chain says; the target is said by the note. Not changed: the Boot BOM
+import and the `spring-boot-maven-plugin` version the restructure writes when the chain does NOT manage Boot (the
+answer is the setting then), advisory and note texts that cite Boot 4.1 versions, the framework upgrade's versions.
+
+**Another major.** A chain whose Boot major differs from the setting's (the line the recipes of this sbmig migrate
+to; `TargetBoot.major_mismatch`): the recipe versions and the Spring Cloud train keep the setting
+(`TargetBoot.recipe_version`), and the run says `the parent chain manages Spring Boot <x> (<g:a:v>) while the recipes
+of this sbmig migrate to Spring Boot <m>: the result mixes the two; raise the parent to Spring Boot <m> (or update
+sbmig) before the result is used` as a plan note, a WARNING and a hand-over line (after the parent-chain-without-Boot
+line, before the packaging line; `handover.BOOT_MAJOR_MISMATCH_PREFIX`). Report and prompts state the chain's
+version (it is what the build uses).
+
+**`parent_manages_spring_boot: false` against the chain.** The setting stays the answer (the restructure imports the
+setting's Boot BOM); when the chain manages another Boot version (`TargetBoot.ignored_chain`) the run says
+`artifacts.parent_manages_spring_boot is false while the parent chain <g:a:v> manages Spring Boot <x>: the result
+mixes Spring Boot <x> from the parent with the Spring Boot <y> BOM sbmig imports; set it to auto (or true) or raise
+target.spring_boot_version to the parent's version` as a plan note and a WARNING.
+
+**When the chain and the setting differ.** One plan note `target Spring Boot <x> from the parent chain <g:a:v>;
+target.spring_boot_version says <y>`, the same sentence as a WARNING log line and one journal line `target_boot
+{version, source, root, setting, sentence, major_mismatch}`, all at plan time (`Orchestrator._target_boot_lines`,
+full scope only). No flag, no verdict, no change of exit code. With a chain at the setting's version every output is
+as before.
+
+**Spring Cloud.** For a project whose analysis found `spring-cloud`, `Restructurer._cloud_trains` runs in the three restructure
+modes `layout`, `boot_pom` and `msa_pom` (not `optional_bump`) after the structural steps (right before
+`_drop_bom_property_overrides`), over every final project pom, so an
+import the merge folded into a module is judged too; `_cloud_bom` (inside `_boot_bom`) only adds a NEW import to a pom
+that holds none. Per pom, `_cloud_decider` says who decides the train: `parent` = the pom's own role parent's chain
+manages an `org.springframework.cloud:*` or imports an `org.springframework.cloud:*` BOM
+(`ParentChainFacts.root_imports`; `spring-cloud-dependencies` only imports other BOMs, so read one level deep it
+manages nothing itself); `property` = that chain defines one of `layout.bom_version_properties.spring_cloud`;
+else the table. In the first two cases the chain reads its train through `names` = the configured names the chain
+defines plus the property names its own Cloud BOM import is written with (`ParentChainFacts.root_import_refs`).
+1. **No project property overrides the parent.** Maven fills an inherited `${name}` of the parent's import from the
+   child's own property, so every top-level definition of such a name in a project pom under that chain is removed,
+   whatever still references it (a note `property <name>=<old> removed from <pom>: the Spring Cloud train comes from
+   …`, journal `bom_imports` `action: property`). A coordinate outside `org.springframework.cloud` whose version
+   used the removed property (a dependency, a management entry, a plugin or a plugin's dependency, at the top level or
+   in a profile) gets the value that was in effect in ITS pom before the removal: its own definition, else the
+   nearest project ancestor's through the project's `<parent>` links (`pom_chain`); a pom that read the chain's value
+   gets nothing written. A note `<g:a> in <pom>: version ${name} written as <old> (…)`; a property that only
+   references the removed one is left (it now shows the parent's train); any other `${name}` left in a pom (a plugin
+   configuration, an extension) is named in a note `<pom> still references ${name} in <n> place(s) …`.
+2. **The import a pom holds** (top level): `parent` = removed, with a project property only that import used
+   (note, journal `action: removed`); `property` = its version becomes `${name}` (note, `bom_imports` result row);
+   else `knowledge/config/spring_cloud_bom.yml` for `TargetBoot.recipe_version`: when the import's train is on
+   another train line (first two segments) than the row's, it becomes the row's train, in the property the import
+   references when that property is defined in the same pom and every use of it in the project poms is an
+   `org.springframework.cloud` coordinate, else as a literal on the import (the property left and named); never
+   lowered within one line, a newer line set back to the row; a note, a result row `<pom>: <g:a> <row> (raised from
+   <old>: the Spring Boot <x> train)`, journal `action: raised` with `before`. No row for the run's Boot line: nothing
+   changes and a hand-over line `the Spring Cloud train <v> in <pom> was not made for Spring Boot <x>, and
+   knowledge/config/spring_cloud_bom.yml knows no released train for it: check the Spring Cloud compatibility before
+   the first start`; an unresolvable version: a note.
+3. **Profiles are named, not edited.** A Cloud BOM import inside a `<profile>` whose train is on another line than the
+   train the rule decides for that pom: `the Spring Cloud BOM import in profile <id> of <pom> keeps the train <t>,
+   while <w> is the train for this run's Spring Boot there: the migration does not edit profiles; align it before
+   that profile is used`.
+4. **The claim is made from the saved poms.** After saving, the poms are read again (`_cloud_leftovers`); a pom whose
+   import was removed gets `Spring Cloud BOM import <g:a:v> removed from <pom>: the parent <g:a:v> manages Spring
+   Cloud[; property <p> removed (only that import used it)]` only when no pom it inherits from through the project's
+   `<parent>` links (or itself) still defines one of the names (a definition in a `<profile>`'s `<properties>` is never
+   edited); else `Spring Cloud BOM
+   import <g:a:v> removed from <pom>, but the train of the parent <g:a:v> can still be overridden by <pom>: <name>
+   (profile <id>), …: remove that definition`, and with no removed import `the Spring Cloud train of the parent
+   <g:a:v> can be overridden by …: the migration does not edit profiles; remove that definition`. Poms outside the
+   migrated build (left in place) are not looked at: they are not part of the build.
+A pom that holds no import is handled as before (a new import, or the "pairs no train" follow-up), with the table
+looked up for `TargetBoot.recipe_version`. The row `{boot: "4.2", cloud: "2026.0.0"}` was read on Maven Central on
+2026-12-03 (`spring-cloud-dependencies` `<release>2026.0.0`; that pom and `spring-cloud-build` 5.1.0 set
+`spring-boot.version` 4.2.0). Korean forms of the new hand-over lines: `sbmig/report/i18n.py`.
 
 ## v2.1z-cz — a Struts 1 project is refused at intake, before any Maven call
 

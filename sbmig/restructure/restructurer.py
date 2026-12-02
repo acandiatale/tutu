@@ -608,6 +608,12 @@ def chain_managed_for(chain: Any, ws: Any, ed: PomEditor | None, rel: str | None
     fn = getattr(chain, "managed_for", None)
     if not callable(fn) or not getattr(chain, "root_managed", None):
         return dict(getattr(chain, "own_managed" if own else "managed", None) or {})
+    return dict(fn(chain_root_for(chain, ws, ed, rel), own=own))
+
+
+def chain_root_for(chain: Any, ws: Any, ed: PomEditor | None, rel: str | None) -> str | None:
+    """이 pom이 실제로 상속하는 사내 루트 부모의 g:a:v를 반환한다. 모르면 None을 반환한다.
+    이 pom의 ``<parent>``를 먼저 보고, 없으면 프로젝트 안 최상위 조상의 ``<parent>``를 본다."""
     roots = {":".join(r.split(":")[:2]) for r in (getattr(chain, "roots", None) or [])}
     coords: list[str] = []
     par = ed.get_parent() if ed is not None else None
@@ -621,8 +627,12 @@ def chain_managed_for(chain: Any, ws: Any, ed: PomEditor | None, rel: str | None
                 coords.append(f"{tpar.group_id}:{tpar.artifact_id}:{tpar.version or ''}")
         except PomEditError:
             pass
-    root = next((x for x in coords if ":".join(x.split(":")[:2]) in roots), None)
-    return dict(fn(root, own=own))
+    return next((x for x in coords if ":".join(x.split(":")[:2]) in roots), None)
+
+
+def _train_line(version: str) -> str:
+    """Spring Cloud 트레인 버전의 줄(앞 두 자리)을 반환한다. 예를 들어 2025.1.5면 2025.1이다."""
+    return ".".join(str(version or "").strip().split(".")[:2])
 
 
 def manages_boot_from_facts(facts: Any) -> tuple[bool, str]:
@@ -913,6 +923,7 @@ class Restructurer(LegacyContextMixin):
             self._pin_asis_versions(c)
             self._drop_managed_versions(c)
             self._processor_path_versions(c)
+            self._cloud_trains(c)
             self._drop_bom_property_overrides(c)
             self._drop_orphan_version_properties(c)      # 이름 규칙으로 못 찾은 as-is 버전 속성
             self._wire_bundled_jars(c, layout=True)
@@ -974,6 +985,7 @@ class Restructurer(LegacyContextMixin):
         self._pin_asis_versions(c)
         self._drop_managed_versions(c)
         self._processor_path_versions(c)
+        self._cloud_trains(c)
         self._drop_bom_property_overrides(c)
         self._drop_orphan_version_properties(c)      # 이름 규칙으로 못 찾은 as-is 버전 속성
         self._wire_bundled_jars(c, layout=True)
@@ -4353,13 +4365,16 @@ class Restructurer(LegacyContextMixin):
         self._cloud_bom(c, ed, rel)
 
     def _cloud_bom(self, c: _Ctx, ed: PomEditor, rel: str) -> None:
-        """프로젝트가 Spring Cloud를 쓰는데 부모 체인도 프로젝트도 관리하지 않으면 ``spring-cloud-dependencies``를 import한다.
-        버전은 체인의 ``${spring-cloud.version}`` 같은 속성을 쓴다. 없으면 ``knowledge/config/spring_cloud_bom.yml``에서
-        대상 Boot에 맞는 버전을 고른다. 그것도 없으면 후속 작업만 남긴다.
+        """프로젝트가 Spring Cloud를 쓰면 이 pom의 ``spring-cloud-dependencies`` import를 목표 Boot에 맞춘다.
+        - 이 pom이 import를 갖고 있으면 ``_held_cloud_bom``이 판단한다
+        - 없고 부모 체인도 프로젝트도 관리하지 않으면 새로 import한다. 버전은 체인의 ``${spring-cloud.version}``
+          같은 속성을 쓰고, 없으면 ``knowledge/config/spring_cloud_bom.yml``에서 목표 Boot에 맞는 트레인을 고른다
+        - 트레인을 고를 수 없으면 후속 작업만 남긴다
 
         "Uses Spring Cloud" = the analyzer found library `spring-cloud`; "the chain manages" = its own managed
-        entries hold an `org.springframework.cloud:*`. Property names:
-        `layout.bom_version_properties.spring_cloud`."""
+        entries hold an `org.springframework.cloud:*`. Property names: `layout.bom_version_properties.spring_cloud`.
+        The run's Boot for the table is `TargetBoot.recipe_version` (the chain's when it manages Boot on the
+        setting's major, else the setting). Contract: docs/INTERFACES.md "v2.1t", "v2.1z-cy"."""
         from sbmig.build.cloud_bom import CLOUD_BOM, CLOUD_GROUP, cloud_release_for
 
         libs = {getattr(lib, "name", "") for lib in (getattr(c.profile, "libraries", None) or [])}
@@ -4368,22 +4383,407 @@ class Restructurer(LegacyContextMixin):
         key = f"{CLOUD_GROUP}:{CLOUD_BOM}"
         # 이 pom이 상속하는 부모 체인만 본다. 다른 역할 부모가 Spring Cloud를 관리해도 이 pom에는 오지 않는다
         own = self._parent_managed(c, ed, rel, own=True)
-        if any(k.startswith(CLOUD_GROUP + ":") for k in own):
+        chain_cloud = any(k.startswith(CLOUD_GROUP + ":") for k in own) or self._chain_imports_cloud(c, ed, rel)
+        held = [e for e in ed.dependency_elements(True)
+                if ed.gav_of(e).key == key and (ed.gav_of(e).scope or "") == "import"]
+        if held:
+            return                                            # 갖고 있는 import는 재구성 끝에 판단한다(_cloud_trains)
+        if chain_cloud:
             return                                            # 부모 체인이 Spring Cloud를 관리한다
-        if ed.has_managed_dependency(CLOUD_GROUP, CLOUD_BOM) or self._project_manages(c, key):
-            return                                            # 프로젝트가 이미 관리한다
+        if self._project_manages(c, key):
+            return                                            # 프로젝트의 다른 pom이 관리한다
         value, prop, src = self._bom_version(c, ed, "spring_cloud", None)
         if value is None:
-            value = cloud_release_for(c.cfg)
+            boot = self._run_boot(c)
+            value = cloud_release_for(c.cfg, boot)
             if value is None:
                 c.followup(f"Spring Cloud is used but neither the parent chain nor the project manages "
                            f"{key}, and knowledge/config/spring_cloud_bom.yml pairs no train with Spring Boot "
-                           f"{c.cfg.target.spring_boot_version}: import the matching train in {rel}")
+                           f"{boot}: import the matching train in {rel}")
                 return
         ed.add_managed_dependency(GAV(group_id=CLOUD_GROUP, artifact_id=CLOUD_BOM, version=value, type="pom",
                                       scope="import"), first=True)
         c.note(f"{key}:{value} BOM imported in {rel}")
         self._record_bom_import(c, rel, key, value, prop, src)
+
+    def _chain_imports_cloud(self, c: _Ctx, ed: PomEditor, rel: str) -> bool:
+        """이 pom의 사내 부모 체인이 Spring Cloud BOM을 import하면 True를 반환한다.
+        ``spring-cloud-dependencies``는 다른 BOM을 import만 해서 관리 항목으로는 보이지 않는다."""
+        from sbmig.build.cloud_bom import CLOUD_GROUP
+        chain = self._chain_facts(c)
+        if chain is None or getattr(chain, "empty", True):
+            return False
+        by_root = dict(getattr(chain, "root_imports", None) or {})
+        if not by_root:
+            return False
+        root = chain_root_for(chain, c.ws, ed, rel) if getattr(chain, "root_managed", None) else None
+        found = by_root.get(root, []) if root else []
+        return any(str(i).startswith(CLOUD_GROUP + ":") for i in found)
+
+    @staticmethod
+    def _run_boot(c: _Ctx) -> str:
+        """Spring Cloud 트레인을 고를 이번 실행의 Boot 버전을 반환한다.
+        사내 부모 체인이 설정과 같은 메이저의 Boot를 관리하면 그 버전, 아니면 ``target.spring_boot_version``이다."""
+        from sbmig.build.target_boot import target_boot
+        return target_boot(c.cfg).recipe_version or c.cfg.target.spring_boot_version
+
+    def _cloud_decider(self, c: _Ctx, ed: PomEditor, rel: str) -> dict[str, Any]:
+        """이 pom의 Spring Cloud 트레인을 누가 정하는지 판단해 dict로 반환한다.
+        - ``kind``: 부모 체인이 Spring Cloud를 관리하면 ``parent``, 체인이 버전 속성을 정의하면 ``property``, 아니면 빈 문자열
+        - ``names``: 체인이 트레인을 읽는 속성 이름. 프로젝트 pom이 정의하면 체인 값을 가린다
+        - ``parent``: 체인의 사내 부모 g:a:v, ``train``: 체인이 정하는 트레인(모르면 빈 문자열)
+
+        `names` = the names of `layout.bom_version_properties.spring_cloud` the pom's chain defines, plus the
+        property names the chain's own Cloud BOM import is written with (`ParentChainFacts.root_import_refs`)."""
+        from sbmig.build.cloud_bom import CLOUD_GROUP
+        own = self._parent_managed(c, ed, rel, own=True)
+        chain_cloud = any(k.startswith(CLOUD_GROUP + ":") for k in own) or self._chain_imports_cloud(c, ed, rel)
+        value, vprop, src = self._bom_version(c, ed, "spring_cloud", None)
+        kind = "parent" if chain_cloud else ("property" if value is not None else "")
+        out: dict[str, Any] = {"kind": kind, "names": set(), "parent": "", "train": "", "vprop": vprop,
+                               "value": value, "src": src}
+        if not kind:
+            return out
+        chain = self._chain_facts(c)
+        root = chain_root_for(chain, c.ws, ed, rel) if getattr(chain, "root_managed", None) else None
+        props = dict(getattr(chain, "properties", None) or {})
+        defined = set((getattr(chain, "root_properties", None) or {}).get(root, []) if root else props)
+        configured = list((getattr(c.cfg.layout, "bom_version_properties", None) or {}).get("spring_cloud", []) or [])
+        names = {n for n in configured if n in defined}
+        refs = (getattr(chain, "root_import_refs", None) or {}).get(root, {}) if root else {}
+        for ga, ns in refs.items():
+            if ga.startswith(CLOUD_GROUP + ":"):
+                names |= set(ns)
+        if vprop:
+            names.add(vprop)
+        out["names"] = names
+        par = ed.get_parent()
+        out["parent"] = root or (f"{par.group_id}:{par.artifact_id}:{par.version}" if par is not None
+                                 else "the parent chain")
+        train = ""
+        for coord in (getattr(chain, "root_imports", None) or {}).get(root, []) if root else []:
+            g, a, v = (coord.split(":") + ["", "", ""])[:3]
+            if f"{g}:{a}" == "org.springframework.cloud:spring-cloud-dependencies":
+                train = v
+                break
+        if not train:
+            train = next((props[n] for n in sorted(names) if props.get(n)), "")
+        out["train"] = train
+        return out
+
+    def _cloud_trains(self, c: _Ctx) -> None:
+        """재구성이 끝난 뒤 프로젝트 pom 전체에서 Spring Cloud 트레인을 이번 실행의 Boot에 맞춘다.
+        - 부모 체인이 트레인을 정하면, 체인이 트레인을 읽는 속성을 프로젝트 pom에서 모두 지운다
+        - 지운 속성을 Spring Cloud가 아닌 좌표가 쓰고 있었으면 그 좌표에는 옛 값을 그대로 적는다
+        - pom이 가진 Spring Cloud BOM import는 ``_held_cloud_bom``이 판단한다
+        - profile 안의 import와 profile 안에서 지우지 못한 속성은 인수인계 줄로 알린다
+        저장한 pom을 다시 읽어 남은 정의가 없을 때만 부모가 정한다고 쓴다.
+
+        Runs in every mode right before `_drop_bom_property_overrides` (after the structural steps, so an import
+        the merge folded into a module is judged too). Maven fills an INHERITED `${name}` of the parent's import
+        from the child's own property, so one surviving project definition decides the train. Contract:
+        docs/INTERFACES.md "v2.1z-cy"."""
+        from sbmig.build.cloud_bom import CLOUD_BOM, CLOUD_GROUP
+        libs = {getattr(lib, "name", "") for lib in (getattr(c.profile, "libraries", None) or [])}
+        if "spring-cloud" not in libs:
+            return
+        key = f"{CLOUD_GROUP}:{CLOUD_BOM}"
+        eds: dict[str, PomEditor] = {}
+        for p in self._project_poms(c):
+            try:
+                eds[p] = PomEditor(c.ws.abs(p))
+            except PomEditError:
+                continue
+        deciders = {p: self._cloud_decider(c, ed, p) for p, ed in eds.items()}
+        # 속성을 지우기 전에 import가 가리키던 트레인을 읽어 둔다. 줄과 기록에 쓴다
+        before: dict[str, str] = {}
+        for p, ed in eds.items():
+            for e in ed.dependency_elements(True):
+                g = ed.gav_of(e)
+                if g.key == key and (g.scope or "") == "import" and g.version:
+                    before[p] = ed.resolve(g.version) or g.version
+                    break
+        # 지우기 전에 pom마다 그 pom에서 보이던 속성 값을 기록한다. 자기 정의, 없으면 가장 가까운 프로젝트 조상의 정의다
+        names_all = sorted({n for d in deciders.values() if d["kind"] for n in d["names"]})
+        lineage = {p: pom_chain(c.ws, p) for p in eds}
+        in_effect: dict[str, dict[str, str]] = {}
+        for p in eds:
+            for n in names_all:
+                owner = next((x for x in lineage[p] if x in eds and eds[x].has_property(n)), None)
+                if owner is not None:
+                    in_effect.setdefault(p, {})[n] = eds[owner].get_property(n) or ""
+        # 부모가 정하는 트레인을 가리는 프로젝트 속성을 지운다. 참조가 남아 있어도 지운다
+        removed: dict[str, list[tuple[str, str]]] = {}
+        for p, ed in eds.items():
+            d = deciders[p]
+            if not d["kind"]:
+                continue
+            for name in sorted(d["names"]):
+                if ed.has_property(name):
+                    old = ed.get_property(name) or ""
+                    ed.remove_property(name)
+                    ed.remove_if_empty(ed.child(ed.root, "properties"))
+                    removed.setdefault(p, []).append((name, old))
+                    by = "the parent " + d["parent"] if d["kind"] == "parent" else \
+                        f"the parent chain's {name} ({d['src'] or d['parent']})"
+                    c.note(f"property {name}={old} removed from {p}: the Spring Cloud train comes from {by}")
+                    self._journal_cloud(c, p, key, "property", d["train"] or "", name, removed=f"{name}={old}",
+                                        defined_by=d["parent"])
+        gone = sorted({n for items in removed.values() for n, _old in items})
+        for p, ed in eds.items():
+            for name in gone:
+                if name in in_effect.get(p, {}):
+                    self._keep_other_coordinates(c, ed, p, name, in_effect[p][name])
+        for p, ed in eds.items():
+            held = [e for e in ed.dependency_elements(True)
+                    if ed.gav_of(e).key == key and (ed.gav_of(e).scope or "") == "import"]
+            if held:
+                self._held_cloud_bom(c, eds, ed, p, held, deciders[p], before.get(p, ""))
+            self._profile_cloud_imports(c, ed, p, deciders[p])
+        for p, ed in eds.items():
+            self._name_left_references(c, ed, p, gone)
+        for ed in eds.values():
+            c.save(ed)
+        self._cloud_leftovers(c, deciders, lineage)
+
+    @staticmethod
+    def _coordinate_elements(ed: PomEditor) -> list[Any]:
+        """버전을 가질 수 있는 좌표 요소를 모두 반환한다. 의존성, 관리 항목, 플러그인, 플러그인의 의존성이다.
+        최상위와 profile마다 build의 plugins와 pluginManagement까지 본다."""
+        out: list[Any] = []
+        for base in [ed.root, *ed.children(ed.child(ed.root, "profiles"), "profile")]:
+            out += ed.children(ed.child(base, "dependencies"), "dependency")
+            out += ed.children(ed.child(ed.child(base, "dependencyManagement"), "dependencies"), "dependency")
+            build = ed.child(base, "build")
+            for plugins in (ed.child(build, "plugins"), ed.child(ed.child(build, "pluginManagement"), "plugins")):
+                for plugin in ed.children(plugins, "plugin"):
+                    out.append(plugin)
+                    out += ed.children(ed.child(plugin, "dependencies"), "dependency")
+        return out
+
+    def _keep_other_coordinates(self, c: _Ctx, ed: PomEditor, rel: str, name: str, old: str) -> None:
+        """이 pom에서 지운 속성 ``name``을 Spring Cloud가 아닌 좌표가 버전으로 쓰면, 이 pom에서 보이던 값 ``old``를 그대로 적는다.
+        속성을 참조하는 다른 속성은 그대로 둔다. 이제 부모의 트레인을 보여 준다."""
+        ref = "${" + name + "}"
+        for e in self._coordinate_elements(ed):
+            g = ed.text_of(e, "groupId") or ""
+            v = ed.text_of(e, "version") or ""
+            if ref not in v or g.startswith("org.springframework.cloud"):
+                continue
+            a = ed.text_of(e, "artifactId") or "?"
+            ed.set_ref_version(e, v.replace(ref, old))
+            c.note(f"{g}:{a} in {rel}: version {v} written as {v.replace(ref, old)} (the property {name} was "
+                   "removed so that the parent decides the Spring Cloud train)")
+
+    def _name_left_references(self, c: _Ctx, ed: PomEditor, rel: str, gone: list[str]) -> None:
+        """지운 속성을 Spring Cloud가 아닌 좌표의 버전이 아직 참조하면 노트로 알린다. 그 버전은 이제 부모의 값을 읽는다.
+
+        Counts every `${name}` of the pom's text and subtracts the uses that are accounted for: property values
+        (a property that references another is left on purpose) and the versions of `org.springframework.cloud`
+        coordinates; whatever is left (an extension, a plugin configuration, an element the walk does not know)
+        is named."""
+        for name in gone:
+            ref = "${" + name + "}"
+            text = ed.to_string()
+            total = text.count(ref)
+            if not total:
+                continue
+            known = sum((v or "").count(ref) for v in ed.properties().values())
+            for prof in ed.children(ed.child(ed.root, "profiles"), "profile"):
+                for el in ed.children(ed.child(prof, "properties")):
+                    known += (ed.text_of(el) or "").count(ref)
+            for e in self._coordinate_elements(ed):
+                if (ed.text_of(e, "groupId") or "").startswith("org.springframework.cloud"):
+                    known += (ed.text_of(e, "version") or "").count(ref)
+            if total > known:
+                c.note(f"{rel} still references {ref} in {total - known} place(s) after the property {name} was "
+                       "removed: those places now read the parent's value; check them")
+
+    def _held_cloud_bom(self, c: _Ctx, eds: dict[str, PomEditor], ed: PomEditor, rel: str, held: list[Any],
+                        d: dict[str, Any], before: str = "") -> None:
+        """이 pom이 갖고 있는 Spring Cloud BOM import를 이번 실행의 Boot에 맞춘다. 순서대로 본다.
+        - 부모 체인이 Spring Cloud를 관리하면 import를 지운다. 그 import만 쓰던 속성도 지운다
+        - 체인이 버전 속성을 정의하면 버전을 ``${속성}``으로 바꾼다
+        - 아니면 표의 트레인과 줄(앞 두 자리)이 다를 때만 표의 트레인으로 바꾼다. 같은 줄이면 낮추지 않는다
+        표에 이번 Boot의 줄이 없으면 바꾸지 않고 인수인계 한 줄을 남긴다.
+
+        Recipes (`UpgradeSpringCloud_2025_1`) write or raise this import before the restructure; Boot refuses a
+        train made for another line at start-up, so a green build alone proves nothing here. Journal `bom_imports`
+        with `action` (`removed` / `property` / `raised`); the property and raised edits also get a
+        `RestructureResult.bom_imports` row. The hand-over line of a removal is written by `_cloud_leftovers`
+        once the poms are saved and read again."""
+        from sbmig.build.cloud_bom import CLOUD_BOM, CLOUD_GROUP, cloud_release_for
+        key = f"{CLOUD_GROUP}:{CLOUD_BOM}"
+        raw = (ed.gav_of(held[0]).version or "").strip()
+        current = (ed.resolve(raw) if raw else "") or before
+        if "${" in current and before:
+            current = before                                  # 속성은 앞 단계에서 지웠다. 지우기 전 값을 쓴다
+        prop = raw[2:-1] if re.fullmatch(r"\$\{[^}]+\}", raw) else None
+        if d["kind"] == "parent":
+            # 부모가 Spring Cloud 버전을 정한다. Boot와 같다
+            ed.remove_managed_dependency(CLOUD_GROUP, CLOUD_BOM)
+            gone = ""
+            if prop and ed.has_property(prop) and not self._property_referenced(eds, prop):
+                ed.remove_property(prop)
+                gone = f"; property {prop} removed (only that import used it)"
+            d.setdefault("removed_imports", []).append((rel, current or raw, gone))
+            c.note(f"Spring Cloud BOM import {key}:{current or raw} removed from {rel}: the parent {d['parent']} "
+                   f"manages Spring Cloud{gone}")
+            self._journal_cloud(c, rel, key, "removed", current or raw, None, managed_by=d["parent"])
+            return
+        if d["kind"] == "property":
+            value, vprop, src = d["value"], d["vprop"], d["src"]
+            if raw == value:
+                return
+            for e in held:
+                ed.set_ref_version(e, value)
+            c.note(f"Spring Cloud BOM import in {rel}: version {raw} replaced by {value} (property of "
+                   f"{src or 'the parent chain'})")
+            self._record_bom_import(c, rel, key, value, vprop, src)
+            return
+        boot = self._run_boot(c)
+        row = cloud_release_for(c.cfg, boot)
+        if row is None:
+            c.followup(f"the Spring Cloud train {current or raw} in {rel} was not made for Spring Boot {boot}, and "
+                       "knowledge/config/spring_cloud_bom.yml knows no released train for it: check the Spring Cloud "
+                       "compatibility before the first start")
+            return
+        if not current or "${" in current:
+            c.note(f"Spring Cloud BOM import in {rel}: version {raw} could not be resolved; left as it is")
+            return
+        if _train_line(current) == _train_line(row):
+            return                                            # 같은 줄이면 낮추지 않는다
+        if prop and ed.has_property(prop) and self._property_cloud_only(eds, prop):
+            ed.set_property(prop, row)
+            where = f"property {prop}"
+        else:
+            for e in held:
+                ed.set_ref_version(e, row)
+            where = "the import" + (f"; property {prop} left as it is (another coordinate uses it, or another pom "
+                                    "defines it)" if prop else "")
+        c.note(f"Spring Cloud train in {rel} raised from {current} to {row} ({where}): the train for Spring Boot "
+               f"{boot} in knowledge/config/spring_cloud_bom.yml")
+        line = f"{rel}: {key} {row} (raised from {current}: the Spring Boot {boot} train)"
+        if line not in c.result.bom_imports:
+            c.result.bom_imports.append(line)
+        self._journal_cloud(c, rel, key, "raised", row, prop, before=current)
+
+    def _decided_train(self, c: _Ctx, d: dict[str, Any]) -> str:
+        """이 pom에서 규칙이 정하는 Spring Cloud 트레인을 반환한다. 모르면 빈 문자열이다."""
+        from sbmig.build.cloud_bom import cloud_release_for
+        if d["kind"] == "parent":
+            return d["train"] or ""
+        if d["kind"] == "property":
+            props = dict(getattr(self._chain_facts(c), "properties", None) or {})
+            return props.get(d["vprop"] or "", "") or d["train"] or ""
+        return cloud_release_for(c.cfg, self._run_boot(c)) or ""
+
+    def _profile_cloud_imports(self, c: _Ctx, ed: PomEditor, rel: str, d: dict[str, Any]) -> None:
+        """profile 안의 Spring Cloud BOM import는 고치지 않는다. 트레인 줄이 규칙과 다르면 인수인계 한 줄로 알린다."""
+        from sbmig.build.cloud_bom import CLOUD_BOM, CLOUD_GROUP
+        want = self._decided_train(c, d)
+        for prof in ed.children(ed.child(ed.root, "profiles"), "profile"):
+            pid = ed.text_of(prof, "id") or "?"
+            dm = ed.child(prof, "dependencyManagement")
+            for e in ed.children(ed.child(dm, "dependencies"), "dependency"):
+                if ed.text_of(e, "groupId") != CLOUD_GROUP or ed.text_of(e, "artifactId") != CLOUD_BOM:
+                    continue
+                if (ed.text_of(e, "scope") or "") != "import":
+                    continue
+                raw = ed.text_of(e, "version") or ""
+                have = ed.resolve(raw) or raw
+                if want and _train_line(have) == _train_line(want):
+                    continue
+                c.followup(f"the Spring Cloud BOM import in profile {pid} of {rel} keeps the train {have}, while "
+                           f"{want or 'no known train'} is the train for this run's Spring Boot there: the "
+                           "migration does not edit profiles; align it before that profile is used")
+
+    def _cloud_leftovers(self, c: _Ctx, deciders: dict[str, dict[str, Any]],
+                         lineage: dict[str, list[str]] | None = None) -> None:
+        """저장한 pom을 다시 읽어 부모가 정하는 트레인을 가리는 정의가 남았는지 본다.
+        남은 정의는 그 pom 자신과, 프로젝트의 ``<parent>``로 그 pom을 상속하는 pom에만 영향을 준다.
+        영향받는 정의가 없으면 import를 지운 pom마다 부모가 정한다는 줄을 쓴다. 있으면 그 정의를 알리는 줄을 쓴다.
+
+        Leftovers are definitions in a `<profile>`'s `<properties>` (never edited) of a name the affected pom's own
+        deciding chain reads its train through."""
+        lineage = lineage or {p: pom_chain(c.ws, p) for p in deciders}
+        defs: list[tuple[str, str, str]] = []                 # (정의한 pom, 이름, 표시 문구)
+        for x in deciders:
+            try:
+                ed = PomEditor(c.ws.abs(x))
+            except PomEditError:
+                continue
+            for n in sorted(ed.properties()):
+                defs.append((x, n, f"{x}: {n}"))
+            for prof in ed.children(ed.child(ed.root, "profiles"), "profile"):
+                pid = ed.text_of(prof, "id") or "?"
+                for el in ed.children(ed.child(prof, "properties")):
+                    n = ed.local_name(el)
+                    defs.append((x, n, f"{x}: {n} (profile {pid})"))
+
+        def affecting(p: str) -> list[str]:
+            d = deciders[p]
+            if not d["kind"]:
+                return []
+            chain = lineage.get(p) or [p]
+            return [label for x, n, label in defs if n in d["names"] and x in chain]
+
+        for p, d in deciders.items():
+            for rel, train, gone in d.get("removed_imports", []):
+                still = affecting(p)
+                if still:
+                    c.followup(f"Spring Cloud BOM import org.springframework.cloud:spring-cloud-dependencies:{train} "
+                               f"removed from {rel}, but the train of the parent {d['parent']} can still be "
+                               f"overridden by {', '.join(still)}: remove that definition")
+                else:
+                    c.followup(f"Spring Cloud BOM import org.springframework.cloud:spring-cloud-dependencies:{train} "
+                               f"removed from {rel}: the parent {d['parent']} manages Spring Cloud{gone}")
+        by_parent: dict[str, list[str]] = {}
+        for p, d in deciders.items():
+            if d.get("removed_imports"):
+                continue
+            for label in affecting(p):
+                if label not in by_parent.setdefault(d["parent"], []):
+                    by_parent[d["parent"]].append(label)
+        for parent, items in by_parent.items():
+            c.followup(f"the Spring Cloud train of the parent {parent} can be overridden by {', '.join(items)}: "
+                       "the migration does not edit profiles; remove that definition")
+
+    @staticmethod
+    def _journal_cloud(c: _Ctx, rel: str, key: str, action: str, version: str, prop: str | None,
+                       **extra: str) -> None:
+        """Spring Cloud BOM import를 고친 기록을 저널 ``bom_imports`` 한 줄로 남긴다."""
+        try:
+            c.ws.journal({"event": "bom_imports", "pom": rel, "bom": key, "version": version, "property": prop,
+                          "action": action, **extra})
+        except OSError as e:  # pragma: no cover - bookkeeping only
+            log.debug("bom_imports journal skipped: %s", e)
+
+    @staticmethod
+    def _property_referenced(eds: dict[str, PomEditor], prop: str) -> bool:
+        """프로젝트 pom 어디든 ``${prop}``을 참조하면 True를 반환한다. 메모리의 내용을 본다."""
+        ref = "${" + prop + "}"
+        return any(ref in ed.to_string() for ed in eds.values())
+
+    @staticmethod
+    def _property_cloud_only(eds: dict[str, PomEditor], prop: str) -> bool:
+        """``${prop}``을 쓰는 곳이 모두 Spring Cloud 좌표(``org.springframework.cloud``)의 버전이면 True를 반환한다."""
+        ref = "${" + prop + "}"
+        for pe in eds.values():
+            total = pe.to_string().count(ref)
+            if not total:
+                continue
+            cloud = 0
+            for managed in (True, False):
+                for e in pe.dependency_elements(managed):
+                    g = pe.gav_of(e)
+                    if ref in (g.version or ""):
+                        if not g.group_id.startswith("org.springframework.cloud"):
+                            return False
+                        cloud += (g.version or "").count(ref)
+            if cloud != total:
+                return False
+        return True
 
     def _project_manages(self, c: _Ctx, key: str) -> bool:
         """프로젝트 pom 중 하나라도 ``<dependencyManagement>``에 이 g:a를 선언했으면 True를 반환한다.
@@ -6132,6 +6532,7 @@ class Restructurer(LegacyContextMixin):
         self._pin_asis_versions(c)
         self._drop_managed_versions(c)
         self._processor_path_versions(c)
+        self._cloud_trains(c)
         self._drop_bom_property_overrides(c)
         self._drop_orphan_version_properties(c)      # 이름 규칙으로 못 찾은 as-is 버전 속성
         self._wire_bundled_jars(c, layout=False)
@@ -6480,6 +6881,7 @@ class Restructurer(LegacyContextMixin):
         self._pin_asis_versions(c)
         self._drop_managed_versions(c)
         self._processor_path_versions(c)
+        self._cloud_trains(c)
         self._drop_bom_property_overrides(c)
         self._drop_orphan_version_properties(c)      # 이름 규칙으로 못 찾은 as-is 버전 속성
         self._wire_bundled_jars(c, layout=False)

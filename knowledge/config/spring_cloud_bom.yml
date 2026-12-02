@@ -1,12 +1,20 @@
 # v2.1t: the Spring Cloud release train the restructure imports (`org.springframework.cloud:spring-cloud-dependencies`)
 # when the project uses Spring Cloud, neither the parent chain nor the project manages it, and the chain defines no
 # `spring-cloud.version`-style property (layout.bom_version_properties.spring_cloud). Matched by the first two segments
-# of target.spring_boot_version. The single place to update when a train is released (sbmig.build.cloud_bom).
+# of the run's target Spring Boot version (the version the configured parent chain manages when it manages Boot, else
+# target.spring_boot_version). The single place to update when a train is released (sbmig.build.cloud_bom).
+#
+# Checked against Maven Central on 2026-12-03: maven-metadata.xml of spring-cloud-dependencies has <release>2026.0.0
+# (lastUpdated 20261119194538; 2026.0.0-M1, -RC1, -RC2, then 2026.0.0; no 2026.0.x after it). The
+# spring-cloud-dependencies 2026.0.0 pom itself sets <spring-boot.version>4.2.0</spring-boot.version>; its parent
+# spring-cloud-dependencies-parent 5.1.0 has no spring-boot.version; spring-cloud-build 5.1.0 (the train's build pom)
+# sets 4.2.0 too. So the 4.2 row is 2026.0.0. The other rows were not re-checked that day; the same metadata lists
+# 2025.1.5 as the newest 2025.1.x.
 #
 # Checked against Maven Central's maven-metadata.xml on 2026-10-30: newest GA per train 2025.1.4 (built on Boot 4.0.9),
-# 2025.0.3, 2024.0.3, 2023.0.6, 2022.0.5; 2026.0.0 is still RC1 (built on Boot 4.2.0-RC1). No GA train is built on Boot
-# 4.1 yet: 4.1 uses the 2025.1 train (Oakwood, the Boot 4 line) until 2026.0 is released — re-check then.
+# 2025.0.3, 2024.0.3, 2023.0.6, 2022.0.5. 4.1 uses the 2025.1 train (Oakwood, the Boot 4 line).
 pairs:
+  - { boot: "4.2", cloud: "2026.0.0" }
   - { boot: "4.1", cloud: "2025.1.4" }
   - { boot: "4.0", cloud: "2025.1.4" }
   - { boot: "3.5", cloud: "2025.0.3" }

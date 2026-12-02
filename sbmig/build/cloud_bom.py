@@ -4,8 +4,9 @@ The restructure (``sbmig.restructure.restructurer._cloud_bom``) uses it when it 
 ``spring-cloud-dependencies`` BOM and the parent chain has no property like ``spring-cloud.version``. The
 Boot / Cloud pairs are changed only in the ``pairs`` of ``knowledge/config/spring_cloud_bom.yml``. A missing
 or broken file gives None (the restructure then leaves only a handover follow-up); nothing here raises.
-Rows look like `{boot: "4.1", cloud: "2025.1.4"}`, matched by the first two segments of
-`target.spring_boot_version`. Contract: docs/INTERFACES.md "v2.1t"."""
+Rows look like `{boot: "4.1", cloud: "2025.1.4"}`, matched by the first two segments of the run's target Boot
+version, which the restructure passes (`sbmig.build.target_boot`); without one, `target.spring_boot_version`.
+Contract: docs/INTERFACES.md "v2.1t", "v2.1z-cy"."""
 from __future__ import annotations
 
 import logging

@@ -452,10 +452,14 @@ def _project_name(cfg: Any, poms: list[PomInfo], profile: Optional[ProjectProfil
 def project_lines(profile: Optional[ProjectProfile], cfg: Any, name: str) -> list[str]:
     """프롬프트 "# Project" 섹션의 줄을 만든다.
     이름, 케이스, as-is 버전, 목표 버전, 소스 수, MSA 서비스를 담는다. 테스트를 건너뛴다는 안내도 넣는다."""
+    from sbmig.build.target_boot import target_boot
     t = cfg.target
+    answer = target_boot(cfg)
+    boot = answer.version or t.spring_boot_version     # 사내 부모 체인이 Boot를 관리하면 그 버전이다
+    framework = answer.framework_text(t.spring_framework_version)     # 체인 버전을 쓸 때는 체인의 spring-core다
     if profile is None:
         return [f"- name `{name}`, case unknown", f"- target: JDK {t.java_version}, Spring Boot "
-                f"{t.spring_boot_version}, Spring Framework {t.spring_framework_version}"]
+                f"{boot}, Spring Framework {framework}"]
     s = profile.source
     asis = (f"java {profile.java_version or '?'}, spring boot {profile.spring_boot_version or '-'}, spring "
             f"{profile.spring_version or '-'}, packaging {profile.packaging or '-'}, {len(profile.poms)} pom(s)")
@@ -464,8 +468,8 @@ def project_lines(profile: Optional[ProjectProfile], cfg: Any, name: str) -> lis
                        f"{s.web_static_count} static web file(s)" if s.web_static_count else "") if x]
     out = [f"- name `{name}`, case `{profile.case_type.value}`" + (" (multi-module)" if profile.is_multi_module else ""),
            f"- as-is (before the migration): {asis}",
-           f"- target: JDK {t.java_version}, Spring Boot {t.spring_boot_version}, Spring Framework "
-           f"{t.spring_framework_version}, Jakarta EE (javax.* → jakarta.* already rewritten by OpenRewrite)",
+           f"- target: JDK {t.java_version}, Spring Boot {boot}, Spring Framework "
+           f"{framework}, Jakarta EE (javax.* → jakarta.* already rewritten by OpenRewrite)",
            f"- sources: {s.java_files} main .java file(s), {s.test_files} test file(s)"
            + (f"; web: {', '.join(web)}" if web else "")]
     if profile.services:

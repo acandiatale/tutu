@@ -221,10 +221,16 @@ def prompt_plan_notes(notes: Sequence[str]) -> list[str]:
 
 
 def target_text(cfg: Config | None = None) -> str:
-    """``cfg.target``으로 프롬프트에 넣을 목표 버전 문구를 만든다. 설정이 없으면 기본값을 쓴다."""
+    """프롬프트에 넣을 목표 버전 문구를 만든다. 설정이 없으면 기본값을 쓴다.
+    Spring Boot는 이번 실행의 목표 Boot 버전이다. 사내 부모 체인이 Boot를 관리하면 그 버전이다.
+
+    Boot from `sbmig.build.target_boot.target_boot(cfg)` (falls back to `target.spring_boot_version`)."""
     t = getattr(cfg, "target", None) if cfg is not None else None
-    t = t if t is not None else TargetConfig()
-    return f"JDK {t.java_version}, Spring Boot {t.spring_boot_version}"
+    if t is None:
+        t = TargetConfig()
+        return f"JDK {t.java_version}, Spring Boot {t.spring_boot_version}"
+    from sbmig.build.target_boot import target_boot
+    return f"JDK {t.java_version}, Spring Boot {target_boot(cfg).version or t.spring_boot_version}"
 
 
 def scope_target_text(cfg: Config | None = None, upgrade: Optional[tuple[str, str]] = None) -> str:

@@ -23,6 +23,7 @@ Contract: docs/INTERFACES.md "v2.1p".
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -81,6 +82,10 @@ class ParentChainFacts(BaseModel):
     root_managed: dict[str, dict[str, str]] = Field(default_factory=dict)
     # 보충한 Boot BOM의 관리 버전. ``boot_bom_added``가 아니면 비어 있고 루트마다 가장 낮은 우선순위로 쓴다
     addon_managed: dict[str, str] = Field(default_factory=dict)
+    # 루트 부모 g:a:v별로 그 체인이 import하는 BOM의 g:a:v. import만 하는 BOM은 관리 항목이 비어 보일 수 있다
+    root_imports: dict[str, list[str]] = Field(default_factory=dict)
+    # 루트 부모 g:a:v별로 import 버전에 쓴 속성 이름 {import g:a: [이름]}. 체인이 트레인을 어떤 속성으로 읽는지 안다
+    root_import_refs: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
 
     @property
     def own_managed(self) -> dict[str, str]:
@@ -226,6 +231,7 @@ def _merge_root(reader: PomReader, chain: list[PomSummary], facts: ParentChainFa
             facts.company_property_sources[k] = defined_by[k]
     reached = any(f"{p.group_id}:{p.artifact_id}" in BOOT_CHAIN_KEYS for p in chain)
     imports: list[tuple[str, str, str]] = []
+    import_refs: dict[str, list[str]] = {}
     managed: dict[str, str] = {}
     for pom in chain:                                           # 자식부터 보므로 가까운 선언이 우선한다
         presolve = make_resolver(resolved, pom_builtins(pom))
@@ -236,9 +242,13 @@ def _merge_root(reader: PomReader, chain: list[PomSummary], facts: ParentChainFa
             if scope == "import" and typ == "pom":
                 if (rg, ra, rv) not in imports:
                     imports.append((rg, ra, rv))
+                    import_refs.setdefault(f"{rg}:{ra}", re.findall(r"\$\{([^}]+)\}", v or ""))
                 reached = reached or f"{rg}:{ra}" in BOOT_CHAIN_KEYS
                 continue
             managed.setdefault(f"{rg}:{ra}", rv)
+    if root and root not in facts.root_imports:
+        facts.root_imports[root] = [":".join(i) for i in imports]
+        facts.root_import_refs[root] = import_refs
     # Maven 규칙대로 직접 선언한 관리 항목이 import BOM보다 우선한다. import에서는 아직 없는 g:a만 더한다
     before = len(facts.sources)
     read_import_boms(reader, imports, resolved, managed, facts.sources)
