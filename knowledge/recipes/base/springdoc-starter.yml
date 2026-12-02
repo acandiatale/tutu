@@ -1,0 +1,228 @@
+# Declarative OpenRewrite recipe: the springdoc starter in every module that needs it after the Springfox conversion.
+# Planned through the recipe set `openrewrite.recipes.springfox_springdoc` (config/default.yml) when the analyzer found
+# the library `springfox`; it runs in the one OpenRewrite run AFTER the Spring Boot 4 / Framework 7 sets (a finishing
+# set). The upstream SpringFoxToSpringDoc adds springdoc with an AddDependency without onlyIfUsing, which skips every
+# module whose parent pom is in the project: in a reactor no module gets it. With onlyIfUsing AddDependency picks the
+# modules by their own sources. Its scanner reads the sources as the run found them, so the Springfox / Swagger 1.5
+# packages are listed beside the OpenAPI 3 / springdoc ones.
+# A module that only holds annotated classes and, after the conversion, declares a Swagger v3 annotations artifact of
+# its own keeps that artifact and gets no starter (the nested recipe's precondition is evaluated on the converted pom);
+# a module that uses Springfox or springdoc types always gets it.
+# The declared springdoc 1.x artifacts that can stand beside the starter and every declared io.springfox dependency are
+# removed (model steps: they run only in the poms of the run's selection).
+# <dependencyManagement> is never changed by this composite: a management entry is shared by poms a per-service run
+# cannot see and is inert once nothing declares the artifact. The completion step removes the stale entries of the
+# library after the final build, with the whole tree in view (`sbmig:stale-management`).
+# Version: the newest stable release in the repository, resolved by sbmig before the run (placeholders
+# springdoc-webmvc and springdoc-webflux, source repository-release; springdoc is not managed by the Boot BOM).
+# AddDependency writes it, and UpgradeDependencyVersion raises a starter the upstream recipe wrote (3.0.x in a single
+# Boot module) to the same value, so single modules and reactors end on the same version. When the repository has
+# no stable springdoc the planner leaves the Springfox sets out (nothing half-converted by these composites).
+# Nothing strips a version: every pom must stay loadable for the next recipe run.
+# WebFlux: a module that resolves spring-boot-starter-webflux and no servlet web starter gets
+# springdoc-openapi-starter-webflux-ui instead (the webmvc one brings spring-boot-webmvc / spring-webmvc into a
+# reactive application, where its documentation endpoints stay inactive); a webmvc starter the upstream recipe already
+# wrote into such a pom is changed, not doubled. A module with both web starters runs as a servlet application and gets
+# the webmvc one; a module with neither follows the rule for annotation-only modules (webmvc). The web starters are
+# read from the module's RESOLVED dependencies (own, inherited and transitive), the same model on both sides of every
+# branch, so exactly one branch fires (after the Boot umbrella spring-boot-starter-web is spring-boot-starter-webmvc;
+# both names are checked).
+# Not covered: Docket / ApiInfo code the upstream recipe could not port (the fix loop's completion step).
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocStarter
+displayName: Add springdoc-openapi-starter-webmvc-ui where the conversion needs it
+description: >
+  Adds org.springdoc:springdoc-openapi-starter-webmvc-ui, or -webflux-ui in a WebFlux module (the newest stable
+  release sbmig resolved), to every module whose
+  sources use Springfox or springdoc, and to every module whose sources use the Swagger 1.5 / OpenAPI 3 annotations
+  unless it declares a Swagger v3 annotations artifact of its own; removes the springdoc 1.x artifacts and every
+  io.springfox entry.
+recipeList:
+  - com.company.migrate.SpringdocWebfluxStarter
+  - com.company.migrate.SpringdocWebmvcStarter
+  - com.company.migrate.SpringdocWebmvcStarterBesideWebflux
+  - com.company.migrate.SpringdocWebmvcStarterBesideWebfluxOldName
+  # raises a starter the upstream recipe wrote (3.0.x) to the same release
+  - org.openrewrite.maven.UpgradeDependencyVersion:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      newVersion: "@sbmig.version:springdoc-webmvc@"
+  - org.openrewrite.maven.UpgradeDependencyVersion:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webflux-ui
+      newVersion: "@sbmig.version:springdoc-webflux@"
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-ui
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-webmvc-core
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-common
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: io.springfox
+      artifactId: "*"
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocWebfluxStarter
+displayName: springdoc for a WebFlux module
+description: >
+  A module that resolves spring-boot-starter-webflux and no servlet web starter gets
+  springdoc-openapi-starter-webflux-ui; a webmvc starter already in its pom is changed into it.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-webflux
+      scope: compile
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-webmvc
+      scope: compile
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-web
+      scope: compile
+recipeList:
+  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
+      oldGroupId: org.springdoc
+      oldArtifactId: springdoc-openapi-starter-webmvc-ui
+      newGroupId: org.springdoc
+      newArtifactId: springdoc-openapi-starter-webflux-ui
+      newVersion: "@sbmig.version:springdoc-webflux@"
+      overrideManagedVersion: false
+      changeManagedDependency: false
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webflux-ui
+      version: "@sbmig.version:springdoc-webflux@"
+      onlyIfUsing: springfox.documentation..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webflux-ui
+      version: "@sbmig.version:springdoc-webflux@"
+      onlyIfUsing: org.springdoc..*
+  - com.company.migrate.SpringdocWebfluxStarterForAnnotations
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocWebfluxStarterForAnnotations
+displayName: springdoc for a WebFlux module that only uses the annotations
+description: >
+  The annotation-only rule for a WebFlux module: no starter when the pom declares a Swagger v3 annotations artifact.
+preconditions:
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: io.swagger.core.v3
+      artifactId: swagger-annotations*
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webflux-ui
+      version: "@sbmig.version:springdoc-webflux@"
+      onlyIfUsing: io.swagger.annotations..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webflux-ui
+      version: "@sbmig.version:springdoc-webflux@"
+      onlyIfUsing: io.swagger.v3.oas.annotations..*
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocWebmvcStarter
+displayName: springdoc for a module that does not resolve the WebFlux starter
+description: >
+  A module that does not resolve spring-boot-starter-webflux gets springdoc-openapi-starter-webmvc-ui.
+preconditions:
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-webflux
+      scope: compile
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: springfox.documentation..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: org.springdoc..*
+  - com.company.migrate.SpringdocStarterForAnnotations
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocWebmvcStarterBesideWebflux
+displayName: springdoc for a module that resolves the WebFlux starter and spring-boot-starter-webmvc (a servlet application)
+description: >
+  Spring Boot runs a module with both web starters as a servlet application: it gets springdoc-openapi-starter-webmvc-ui.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-webflux
+      scope: compile
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-webmvc
+      scope: compile
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: springfox.documentation..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: org.springdoc..*
+  - com.company.migrate.SpringdocStarterForAnnotations
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocWebmvcStarterBesideWebfluxOldName
+displayName: springdoc for a module that resolves the WebFlux starter and spring-boot-starter-web (a servlet application)
+description: >
+  Spring Boot runs a module with both web starters as a servlet application: it gets springdoc-openapi-starter-webmvc-ui.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-webflux
+      scope: compile
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-web
+      scope: compile
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: springfox.documentation..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: org.springdoc..*
+  - com.company.migrate.SpringdocStarterForAnnotations
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringdocStarterForAnnotations
+displayName: Add the springdoc starter for annotation-only modules without their own annotations artifact
+description: >
+  A module whose sources use the Swagger 1.5 or OpenAPI 3 annotations gets springdoc-openapi-starter-webmvc-ui unless
+  its pom declares a Swagger v3 annotations artifact (io.swagger.core.v3:swagger-annotations*) itself.
+preconditions:
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: io.swagger.core.v3
+      artifactId: swagger-annotations*
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: io.swagger.annotations..*
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springdoc
+      artifactId: springdoc-openapi-starter-webmvc-ui
+      version: "@sbmig.version:springdoc-webmvc@"
+      onlyIfUsing: io.swagger.v3.oas.annotations..*

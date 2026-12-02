@@ -329,6 +329,30 @@ class RecipeSetConfig(BaseModel):
     hystrix_resilience4j: list[str] = Field(default_factory=lambda: [
         "com.company.migrate.HystrixToResilience4j",
     ])
+    # 아래 네 묶음은 수명이 끝난 라이브러리를 끝까지 바꾸는 마무리 묶음이다. Boot / Framework 묶음 뒤에 실행한다
+    # hystrix_aspectj는 Hystrix를, sleuth_micrometer는 Sleuth를, 나머지 둘은 Springfox를 찾았을 때 넣는다
+    # springfox_legacy는 Spring Boot 프로젝트가 아닐 때만 넣는다. Boot 프로젝트는 상위 레시피 안에서 같은 단계가 실행된다
+    hystrix_aspectj: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.Resilience4jAspectjStarter",
+    ])
+    sleuth_micrometer: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.SleuthToMicrometerTracing",
+    ])
+    springfox_legacy: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.SpringFoxToSpringDocCode",
+        "org.openrewrite.java.springdoc.UpgradeSpringDoc_3_0",
+    ])
+    # Springfox UI / Boot 연동 아티팩트를 그 자리에서 springdoc starter로 바꾼다. Boot / Framework 묶음보다 먼저 실행한다
+    springfox_ui: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.SpringfoxUiToSpringdoc",
+    ])
+    springfox_springdoc: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.SpringdocStarter",
+    ])
+    # 위 마무리 묶음이 하나라도 들어가면 맨 뒤에 넣는다. Logback을 빼 둔 pom에서는 새로 넣은 starter에도 같은 제외를 붙인다
+    starter_logging_exclusion: list[str] = Field(default_factory=lambda: [
+        "com.company.migrate.StarterLoggingExclusion",
+    ])
     extra: dict[str, list[str]] = Field(default_factory=dict)
 
 
@@ -832,6 +856,20 @@ class AdvisoryConfig(BaseModel):
     max_from_here: int = 40                               # 인수인계 "이제부터 할 일" 목록의 최대 항목 수
 
 
+class CompletionConfig(BaseModel):
+    """빌드가 통과한 뒤 지원 종료 라이브러리의 남은 흔적을 수정 루프로 마무리하는 설정을 담는 클래스.
+    실행 결과(성공 여부)는 이 설정과 관계없이 바뀌지 않는다.
+
+    Contract: docs/INTERFACES.md "v2.1z-cs" (`Orchestrator._library_completion`, `sbmig.analyze.leftovers`)."""
+    enabled: bool = True                     # false면 흔적을 찾기만 하고 고치지 않는다(기록은 skipped)
+    max_llm_tries: int = 2                   # 라이브러리 하나에 LLM에 묻는 최대 횟수(저장된 스크립트 재사용은 세지 않는다)
+    libraries: list[str] = Field(default_factory=lambda: ["hystrix", "sleuth", "springfox"])
+    file: str = "knowledge/libraries/completion.yml"      # 흔적을 찾는 규칙
+    extra_files: list[str] = Field(default_factory=list)  # 회사가 더하거나 바꾸는 규칙(라이브러리 id로 합친다)
+    max_files: int = 20000                   # 흔적을 찾을 때 읽는 파일 수의 상한
+    max_file_kb: int = 8192                  # 파일 하나의 최대 크기(KB). 넘는 파일이 있으면 검사를 끝까지 하지 않은 것으로 본다
+
+
 class IntakeConfig(BaseModel):
     """접수 설정을 담는 클래스.
     Ant 프로젝트(pom.xml 없이 ``build.xml``만 있음)는 ``ant_message``를 남기고 종료한다(exit 3).
@@ -1213,6 +1251,7 @@ class Config(BaseModel):
     fleet: FleetConfig = Field(default_factory=FleetConfig)
     report: ReportConfig = Field(default_factory=ReportConfig)
     advisories: AdvisoryConfig = Field(default_factory=AdvisoryConfig)
+    completion: CompletionConfig = Field(default_factory=CompletionConfig)   # 지원 종료 라이브러리 마무리
     externalized: ExternalizedConfig = Field(default_factory=ExternalizedConfig)
     remediation: RemediationConfig = Field(default_factory=RemediationConfig)   # 취약점 조치 설정
     repo_root: str = str(PACKAGE_ROOT)

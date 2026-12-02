@@ -109,3 +109,23 @@ def test_the_kb_dir_option(kb_cfg, tmp_path):
     FileKnowledgeBase(kb_cfg, kb_dir=other).record_run([entry("cccc")])
     res = CliRunner().invoke(kb_cli, ["--kb-dir", str(other), "errors", "list"], obj={"cfg": kb_cfg})
     assert res.exit_code == 0 and "cccc" in res.output
+
+
+def test_a_library_completion_case(kb_cfg):
+    """A completion case (`eol-<library>-<sha1(L2)[:10]>`, scope eol-completion, no error records) validates,
+    lists its counts from its script runs and is described in its own scope."""
+    from sbmig.errors.cases import completion_case_id
+    kb = FileKnowledgeBase(kb_cfg)
+    l2 = "eol|hystrix|usage:hystrix.fallback-throwable"
+    cid = completion_case_id(l2)
+    assert cid.startswith("eol-hystrix-") and len(cid) == len("eol-hystrix-") + 10
+    kb.cases.add_script(cid, l2, CODE, run_id="r1", project="one", scope="eol-completion")
+    kb.cases.credit(cid, 1, "build_ok", project="one", run_id="r1", scope="eol-completion", round=1, n=1)
+    kb.cases.credit(cid, 1, "build_ok", project="two", run_id="r2", scope="eol-completion", round=1, n=1)
+    code, out = run(kb, "validate")
+    assert code == 0, out
+    code, out = run(kb, "cases", "list")
+    assert f"{cid}  projects 2   seen 2    resolved 2" in out
+    code, out = run(kb, "cases", "show", cid, "--no-code")
+    assert "seen 2, resolved 2, projects 2: one, two" in out and "counted from its script runs" in out
+    assert "다른 범위" not in out and "scope eol-completion" in out

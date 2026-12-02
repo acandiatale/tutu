@@ -1,0 +1,31 @@
+# Declarative OpenRewrite recipe: the source part of the upstream SpringFoxToSpringDoc, without its dependency step.
+# Planned through the recipe set `openrewrite.recipes.springfox_legacy` for a project that is not Spring Boot (a Spring
+# Boot project runs the upstream recipe inside the Boot umbrella). The upstream composite ends its dependency step
+# (ReplaceSpringFoxDependencies) with an AddDependency of springdoc-openapi-ui 1.5.x without onlyIfUsing, which adds it
+# to every top-level pom that held Springfox whether its module used Swagger or not, and in a 1.x line that does not
+# run on Spring 7. Here the same recipe list runs without that step, in the upstream order; the finishing composite
+# com.company.migrate.SpringdocStarter places springdoc by each module's own sources and removes io.springfox.
+# The ids are those of rewrite-spring 6.37.0 (recipe BOM 3.37.0), read from META-INF/rewrite/springdoc.yml.
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringFoxToSpringDocCode
+displayName: Migrate Springfox code to springdoc (without the dependency step)
+description: >
+  Runs the steps of org.openrewrite.java.springdoc.SpringFoxToSpringDoc except ReplaceSpringFoxDependencies: Swagger
+  1.5 annotations to OpenAPI 3, the Docket bean to springdoc properties or a GroupedOpenApi bean, ApiInfo, security
+  schemes, and the Springfox dead code left behind. Dependencies are placed by com.company.migrate.SpringdocStarter.
+preconditions:
+  - org.openrewrite.Singleton
+recipeList:
+  - org.openrewrite.java.AddCommentToMethodInvocations:
+      comment: "TODO: The transformation of Docket to OpenAPI is too complex to be adequately handled in a recipe. See https://springdoc.org/migrating-from-springfox.html for guidance."
+      methodPattern: "springfox.documentation.spring.web.plugins.Docket <constructor>(..)"
+  - org.openrewrite.java.AddCommentToMethodInvocations:
+      comment: "TODO: springfox.documentation.spring.web.json types have no SpringDoc equivalent. Remove this Springfox-internal code and use Jackson ObjectMapper directly if JSON serialization is still needed. See https://springdoc.org/migrating-from-springfox.html for guidance."
+      methodPattern: "springfox.documentation.spring.web.json.Json* *(..)"
+  - org.openrewrite.java.springdoc.SwaggerToSpringDoc
+  - org.openrewrite.java.spring.doc.ApiInfoBuilderToInfo
+  - org.openrewrite.java.spring.doc.SecurityContextToSecurityScheme
+  - org.openrewrite.java.spring.doc.MigrateSpringFoxSecurityConfiguration
+  - org.openrewrite.java.springdoc.MigrateSpringdocCommon
+  - org.openrewrite.java.springdoc.CleanupRemainingSpringfox

@@ -1,0 +1,76 @@
+# Declarative OpenRewrite recipe: the starters the finishing sets add keep Logback out where the project does.
+# Planned through the recipe set `openrewrite.recipes.starter_logging_exclusion` (config/default.yml) whenever one of
+# the finishing sets of hystrix / sleuth / springfox is planned, as the LAST of them in the one OpenRewrite run.
+# Every Spring Boot starter brings spring-boot-starter-logging (Logback): spring-boot-starter-aspectj and
+# spring-boot-starter-zipkin through spring-boot-starter, springdoc-openapi-starter-webmvc-ui / -webflux-ui through
+# springdoc-openapi-starter-common -> spring-boot-starter. A project that chose Log4j2 excludes it from its starters;
+# Maven applies an exclusion only on the path of the dependency that carries it and keeps the first path it meets to
+# spring-boot-starter, so an added starter declared before the excluded ones brings Logback back (measured with
+# dependency:tree). When: the module RESOLVES a Log4j SLF4J binding (log4j-slf4j-impl with Boot 2.x's
+# spring-boot-starter-log4j2, log4j-slf4j2-impl with Boot 3 / 4; inherited and transitive count), or its pom already
+# excludes spring-boot-starter-logging somewhere. That follows what the build resolves, so an exclusion inherited from
+# a parent, a `*` wildcard or an exclusion of logback-classic needs no spelling of its own. Two recipes because
+# declarative preconditions only AND; both make the same idempotent edits. An existing <exclusions> of a starter is
+# kept as it is. The raw XML edit only adds an <exclusions> element to an existing entry: a pom stays loadable.
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.StarterLoggingExclusion
+displayName: Keep Logback out of the added starters where the module runs Log4j2
+description: >
+  spring-boot-starter-aspectj, spring-boot-starter-zipkin and the springdoc starters get the spring-boot-starter-logging
+  exclusion in a module that resolves a Log4j SLF4J binding or whose pom already excludes the logging starter.
+recipeList:
+  - com.company.migrate.StarterLoggingExclusionLog4j
+  - com.company.migrate.StarterLoggingExclusionDeclared
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.StarterLoggingExclusionLog4j
+displayName: Logging exclusion where the module resolves a Log4j SLF4J binding
+description: The added starters get the exclusion in a module that resolves log4j-slf4j-impl or log4j-slf4j2-impl.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.apache.logging.log4j
+      artifactIdPattern: log4j-slf4j*-impl
+      scope: runtime
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='spring-boot-starter-aspectj']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='spring-boot-starter-zipkin']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='springdoc-openapi-starter-webmvc-ui']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='springdoc-openapi-starter-webflux-ui']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.StarterLoggingExclusionDeclared
+displayName: Logging exclusion where the pom already excludes the logging starter
+description: The added starters get the exclusion in a pom whose dependencies already exclude spring-boot-starter-logging.
+preconditions:
+  - org.openrewrite.xml.search.FindTags:
+      xPath: "/project/dependencies/dependency/exclusions/exclusion[artifactId='spring-boot-starter-logging']"
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='spring-boot-starter-aspectj']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='spring-boot-starter-zipkin']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='springdoc-openapi-starter-webmvc-ui']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[artifactId='springdoc-openapi-starter-webflux-ui']"
+      newChildTag: "<exclusions><exclusion><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-logging</artifactId></exclusion></exclusions>"
+      replaceExisting: false

@@ -37,9 +37,19 @@ def _doc(cfg) -> dict:
 def _steps(cfg) -> list[tuple[str, dict]]:
     out = []
     for item in _doc(cfg)["recipeList"]:
+        if isinstance(item, str):
+            out.append((item, {}))                 # a recipe of the same file (the starter swaps)
+            continue
         (rid, opts), = item.items()
         out.append((rid, opts or {}))
     return out
+
+
+def _swap_docs(cfg) -> dict[str, dict]:
+    """The starter swaps: one recipe per old starter, defined in the same file."""
+    text = Path(recipe_file_path(default_catalog(cfg).get(HYSTRIX), cfg)).read_text(encoding="utf-8")
+    docs = [d for d in yaml.safe_load_all(text) if d and d.get("name", "").startswith("com.company.migrate.HystrixStarterSwap")]
+    return {d["preconditions"][0]["org.openrewrite.maven.search.DependencyInsight"]["artifactIdPattern"]: d for d in docs}
 
 
 def test_the_recipe_file_parses_and_converts_the_annotations(cfg) -> None:
@@ -68,34 +78,44 @@ def test_the_recipe_file_parses_and_converts_the_annotations(cfg) -> None:
 
 def test_the_recipe_swaps_the_starters_and_drops_the_hystrix_artifacts(cfg) -> None:
     steps = _steps(cfg)
-    swaps = [o for r, o in steps if r == "org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId"]
-    assert {o["oldArtifactId"] for o in swaps} == OLD_STARTERS
-    assert all(o["newArtifactId"] == NEW_STARTER and o["newGroupId"] == SC for o in swaps)
+    swaps = _swap_docs(cfg)
+    assert set(swaps) == set(OLD_STARTERS)
+    for old, d in swaps.items():
+        values = [x["org.openrewrite.xml.ChangeTagValue"]["newValue"] for x in d["recipeList"]
+                  if "org.openrewrite.xml.ChangeTagValue" in x]
+        assert values == [NEW_STARTER, SC] * 2, old
+        # only the entry of the old starter's own groupId and artifactId, no classifier, the jar type
+        first = d["recipeList"][0]["org.openrewrite.xml.AddOrUpdateChildTag"]["parentXPath"]
+        assert first.endswith(f"[groupId='{SC}'][artifactId='{old}'][not(classifier)][not(type) or type='jar']"), old
+        # the entry under <dependencies> and the same entry in a profile; never <dependencyManagement>
+        paths = [x[k].get("elementName") or x[k].get("parentXPath") for x in d["recipeList"] for k in x]
+        assert {p.split("/dependency[")[0] for p in paths} == {
+            "/project/dependencies", "/project/profiles/profile/dependencies"}, old
+        assert f"com.company.migrate.HystrixStarterSwap" in str([r for r, _o in steps])
     assert {o["artifactId"] for r, o in steps if r == "org.openrewrite.maven.RemoveDependency"} == {
         "hystrix-javanica", "hystrix-core", "spring-cloud-starter-netflix-hystrix-dashboard"}
-    assert {o["artifactId"] for r, o in steps if r == "org.openrewrite.maven.RemoveManagedDependency"} == {
-        *OLD_STARTERS, "hystrix-javanica", "hystrix-core"}
+    # v2.1z-cs: <dependencyManagement> is never changed (shared by poms a per-service run cannot see); the completion
+    # step removes stale entries after the final build
+    assert not any(r == "org.openrewrite.maven.RemoveManagedDependency" for r, _o in steps)
 
 
-def test_the_recipe_writes_no_version(cfg) -> None:
+def test_the_swap_takes_a_resolved_version_and_strips_none(cfg) -> None:
+    """v2.1z-cs: every pom stays loadable after the run, and a property keeps its value. Each swap writes the version
+    sbmig resolved (placeholder) as a literal into the one entry it changes, under a model precondition that holds only
+    in the run's selection; nothing removes a version tag and no option carries a version literal."""
     steps = _steps(cfg)
     ids = [r for r, _ in steps]
-    # no option of any step carries a version literal, and no step sets one
+    assert "org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId" not in ids
+    for old, d in _swap_docs(cfg).items():
+        pre = d["preconditions"][0]["org.openrewrite.maven.search.DependencyInsight"]
+        assert pre["onlyDirect"] is True and pre["groupIdPattern"] == SC, old
+        first = d["recipeList"][0]["org.openrewrite.xml.AddOrUpdateChildTag"]
+        assert first["newChildTag"] == "<version>@sbmig.version:resilience4j-starter@</version>"
+        assert first["replaceExisting"] is True and f"[artifactId='{old}']" in first["parentXPath"]
     for rid, opts in steps:
-        assert "newVersion" not in opts and "version" not in opts, rid
         for v in opts.values():
             assert not re.fullmatch(r"\d+(\.\d+)+([.-]\w+)?", str(v)), (rid, v)
-    assert "org.openrewrite.xml.ChangeTagValue" not in ids
-    assert "org.openrewrite.maven.RemoveRedundantDependencyVersions" not in ids
-    # the as-is version of each old starter is removed BEFORE the swap (and the managed entries before as well)
-    first_swap = ids.index("org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId")
-    drops = [(i, o["xPath"]) for i, (r, o) in enumerate(steps) if r == "org.openrewrite.xml.RemoveXmlTag"]
-    assert {x for _i, x in drops} == {f"/project/dependencies/dependency[artifactId='{a}']/version"
-                                      for a in OLD_STARTERS}
-    assert all(i < first_swap for i, _x in drops)
-    managed = [i for i, (r, o) in enumerate(steps)
-               if r == "org.openrewrite.maven.RemoveManagedDependency" and o["artifactId"] in OLD_STARTERS]
-    assert len(managed) == 2 and all(i < first_swap for i in managed)
+    assert "org.openrewrite.xml.RemoveXmlTag" not in ids
     assert "{{" not in Path(recipe_file_path(default_catalog(cfg).get(HYSTRIX), cfg)).read_text(encoding="utf-8")
 
 
@@ -105,6 +125,8 @@ def test_every_building_block_is_catalogued(cfg) -> None:
     assert e is not None and e.origin == "openrewrite" and e.artifact is None and e.file == RECIPE_FILE
     assert e.sets == ["hystrix_resilience4j"] and not e.advisor
     for rid, _ in _steps(cfg):
+        if rid.startswith("com.company.migrate.HystrixStarterSwap"):
+            continue                                             # defined in the same file (catalog check covers it)
         b = cat.get(rid)
         assert b is not None, rid
         assert b.artifact is None, rid                           # core recipes only: no extra recipe jar

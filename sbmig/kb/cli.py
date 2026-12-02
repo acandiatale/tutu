@@ -17,7 +17,8 @@ import typer
 from pydantic import ValidationError
 
 from sbmig.core.config import Config, load_config
-from sbmig.errors.cases import CaseStore, entry_lines, run_line, scope_of, scripts_text, valid_case_id
+from sbmig.errors.cases import (CaseStore, entry_lines, is_completion_case, run_line, scope_of, script_counts,
+                                scripts_text, valid_case_id)
 from sbmig.errors.entries import fmt_entry, tries_text
 
 from .store import FileKnowledgeBase
@@ -251,7 +252,9 @@ def cases_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--js
         typer.echo(json.dumps([{**c.model_dump(mode="json"), **x} for c, x in cases], indent=2, ensure_ascii=False))
         return
     for c, x in cases:
-        typer.echo(f"{c.case_id}  projects {len(c.projects):<3} seen {c.seen:<4} resolved {c.resolved:<4} "
+        # 마무리 케이스에는 오류 기록이 없다. 프로젝트, 실행, 해결 수를 스크립트 실행 기록으로 센다
+        pj, seen, resolved = script_counts(c) if is_completion_case(c.case_id) else (c.projects, c.seen, c.resolved)
+        typer.echo(f"{c.case_id}  projects {len(pj):<3} seen {seen:<4} resolved {resolved:<4} "
                    f"scripts [{scripts_text(c)}]" + (f"  pin {x['pin']}" if x.get("pin") else "")
                    + f"  {c.name or c.l2}")
     typer.echo(f"{len(cases)} case(s)")
@@ -275,8 +278,11 @@ def cases_show_cmd(ctx: typer.Context, key: str = typer.Argument(..., metavar="C
     typer.echo(f"  l2: {case.l2 or '-'}  kind {case.kind.value}" + (f"  sig {case.sig}" if case.sig else ""))
     if case.aliases:
         typer.echo(f"  aliases: {', '.join(case.aliases)}")
-    typer.echo(f"  seen {case.seen}, resolved {case.resolved}, projects {len(case.projects)}: "
-               + (", ".join(case.projects) or "-"))
+    pj, seen, resolved = script_counts(case) if is_completion_case(case.case_id) else \
+        (case.projects, case.seen, case.resolved)
+    typer.echo(f"  seen {seen}, resolved {resolved}, projects {len(pj)}: " + (", ".join(pj) or "-")
+               + ("  (library completion case: counted from its script runs)" if is_completion_case(case.case_id)
+                  else ""))
     for k, v in extra.items():
         typer.echo(f"  {k}: {v}")
     typer.echo(f"  KB 탐색: {store.describe(cid)}")

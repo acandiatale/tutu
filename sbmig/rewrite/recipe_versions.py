@@ -1,0 +1,153 @@
+"""레시피 파일의 버전 자리표시자를 실행 전에 sbmig가 정한 버전으로 바꾸는 모듈.
+Boot 아티팩트는 목표 Boot 버전을, 관리되지 않는 아티팩트는 저장소의 최신 정식 릴리스를 쓴다.
+
+A composite of this repository never asks OpenRewrite to pick a version (`latest.release` took release
+candidates and a newer Boot line). Its catalog entry declares each version it writes
+(`versions: [{placeholder, groupId, artifactId, source}]`); this module resolves them once per process and
+repository configuration:
+
+* `target-boot`: `cfg.target.spring_boot_version`, the one target Boot version the restructure also starts from;
+* `repository-release`: `sbmig.build.repo_versions.newest_stable_release`, the function the restructure's version
+  rules use for an artifact nothing manages (never a pre-release, milestone, RC or snapshot).
+
+The planner calls `resolve` once per plan to decide whether a set can run (a version it cannot resolve leaves the set
+out, with a plan note `recipe set <set> left out: <g:a> not found …`) and stores the values in the recipe step
+(`PlanStep.params["recipe_versions"]`, `to_params`); the runner substitutes what the plan holds (`from_params`) and
+resolves nothing itself. Nothing is cached beyond one call: a failed lookup never outlives the planning that made
+it (a fleet or the in-process web server plans many projects in one process). Contract:
+`docs/INTERFACES.md "v2.1z-cs"`.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Optional
+
+from sbmig.core.config import Config
+
+log = logging.getLogger("sbmig.rewrite")
+
+TOKEN = "@sbmig.version:{name}@"
+NOT_FOUND = "not found in the repository"
+NO_ANSWER = "not found (the repository did not answer)"
+
+
+@dataclass
+class ResolvedVersion:
+    """자리표시자 하나에 정한 버전과 그 출처를 담는 데이터 클래스."""
+    placeholder: str
+    group_id: str
+    artifact_id: str
+    source: str
+    value: Optional[str] = None
+    why: str = ""                    # 값을 정하지 못한 이유(NOT_FOUND / NO_ANSWER)
+
+    @property
+    def ga(self) -> str:
+        return f"{self.group_id}:{self.artifact_id}"
+
+    def describe(self) -> str:
+        """계획 노트와 저널에 쓸 한 줄을 만든다."""
+        if self.value is None:
+            return f"{self.ga} {self.why}"
+        origin = ("target Spring Boot version" if self.source == "target-boot"
+                  else "newest stable release in the repository")
+        return f"{TOKEN.format(name=self.placeholder)} = {self.value} ({self.source}: {origin} of {self.ga})"
+
+
+@dataclass
+class Resolution:
+    """레시피 id 목록의 자리표시자를 정한 결과를 담는 데이터 클래스."""
+    values: dict[str, ResolvedVersion] = field(default_factory=dict)
+
+    @property
+    def missing(self) -> list[ResolvedVersion]:
+        return [v for v in self.values.values() if v.value is None]
+
+    @property
+    def resolved(self) -> list[ResolvedVersion]:
+        return [v for v in self.values.values() if v.value is not None]
+
+
+def declared(recipe_ids: Iterable[str], cfg: Config) -> list[tuple[str, dict[str, str]]]:
+    """레시피 id들의 카탈로그 항목이 선언한 자리표시자를 (레시피 id, 선언) 목록으로 반환한다."""
+    from sbmig.plan.catalog import default_catalog
+    cat = default_catalog(cfg)
+    out: list[tuple[str, dict[str, str]]] = []
+    for rid in recipe_ids:
+        e = cat.get(rid)
+        for v in (e.versions if e is not None else []):
+            out.append((rid, dict(v)))
+    return out
+
+
+def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None) -> Resolution:
+    """레시피 id들이 선언한 자리표시자의 버전을 정해 반환한다. 예외는 던지지 않고 결과를 저장해 두지도 않는다.
+
+    `lookup` is a `RepositoryLookup` (one is made from `cfg` on first need when not given, shared by the
+    placeholders of this call)."""
+    res = Resolution()
+    made: list[Any] = [lookup]
+    for _rid, d in declared(recipe_ids, cfg):
+        name = d["placeholder"]
+        if name in res.values:
+            continue
+        rv = ResolvedVersion(placeholder=name, group_id=d["groupId"], artifact_id=d["artifactId"], source=d["source"])
+        if rv.source == "target-boot":
+            rv.value = str(cfg.target.spring_boot_version or "") or None
+            rv.why = "" if rv.value else "no target Spring Boot version configured"
+        else:
+            try:
+                if made[0] is None:
+                    from sbmig.build import repo_versions
+                    made[0] = repo_versions.RepositoryLookup(cfg)
+                from sbmig.build.repo_versions import newest_stable_release
+                value, err = newest_stable_release(made[0], rv.group_id, rv.artifact_id)
+            except Exception as e:  # noqa: BLE001 - an unresolved version leaves the set out, never a failed plan
+                value, err = None, f"{type(e).__name__}: {e}"
+            rv.value = value
+            rv.why = "" if value else (NOT_FOUND if _answered(err) else NO_ANSWER)
+            if value is None:
+                log.info("recipe version %s: %s %s (%s)", name, rv.ga, rv.why, err or "-")
+        res.values[name] = rv
+    return res
+
+
+def _answered(err: str) -> bool:
+    """조회 오류 문구가 '저장소가 답했고 그 아티팩트가 없다'는 뜻이면 True를 반환한다.
+
+    `RepositoryLookup` words a miss everywhere as an empty error or `maven-metadata.xml not found at …` (HTTP 404);
+    no repository URL, an unreadable remote (timeout, connection, 5xx, 401/403) or an exception is "did not answer"."""
+    t = str(err or "")
+    return not t or t.startswith("maven-metadata.xml not found")
+
+
+def to_params(resolution: Resolution) -> dict[str, dict[str, str]]:
+    """정한 버전을 계획 단계의 params에 넣을 dict로 바꾼다. 정하지 못한 자리표시자는 넣지 않는다."""
+    return {name: {"value": rv.value, "source": rv.source, "groupId": rv.group_id, "artifactId": rv.artifact_id}
+            for name, rv in resolution.values.items() if rv.value}
+
+
+def from_params(values: Any) -> Resolution:
+    """계획 단계의 params에 있는 버전을 Resolution으로 되돌린다. 모양이 틀린 항목은 건너뛴다."""
+    res = Resolution()
+    for name, d in (values or {}).items() if isinstance(values, dict) else []:
+        if isinstance(d, dict) and d.get("value"):
+            res.values[str(name)] = ResolvedVersion(placeholder=str(name), group_id=str(d.get("groupId") or ""),
+                                                    artifact_id=str(d.get("artifactId") or ""),
+                                                    source=str(d.get("source") or ""), value=str(d["value"]))
+    return res
+
+
+def substitute(text: str, resolution: Resolution) -> str:
+    """rewrite.yml 텍스트의 자리표시자를 정한 버전으로 바꿔 반환한다. 정하지 못한 자리표시자는 그대로 둔다."""
+    for name, rv in resolution.values.items():
+        if rv.value:
+            text = text.replace(TOKEN.format(name=name), rv.value)
+    return text
+
+
+def unresolved_tokens(text: str) -> list[str]:
+    """텍스트에 남은 자리표시자 이름을 반환한다."""
+    from sbmig.plan.catalog import PLACEHOLDER_RE
+    return sorted(set(PLACEHOLDER_RE.findall(text)))

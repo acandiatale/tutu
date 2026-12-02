@@ -52,9 +52,67 @@
         "recipes": [
           "org.openrewrite.java.migrate.UpgradeToJava21",
           "com.company.migrate.HystrixToResilience4j",
+          "com.company.migrate.SpringfoxUiToSpringdoc",
           "org.openrewrite.java.spring.boot4.UpgradeSpringBoot_4_0",
-          "org.openrewrite.java.spring.boot4.SpringBootProperties_4_1"
+          "org.openrewrite.java.spring.boot4.SpringBootProperties_4_1",
+          "com.company.migrate.Resilience4jAspectjStarter",
+          "com.company.migrate.SleuthToMicrometerTracing",
+          "com.company.migrate.SpringdocStarter",
+          "com.company.migrate.StarterLoggingExclusion"
         ]
+      },
+      {
+        "event": "library_completion_start",
+        "library": "hystrix",
+        "case": "eol-hystrix-8b1a1cf41b",
+        "l2": "eol|hystrix|usage:hystrix.fallback-throwable",
+        "leftovers": 1
+      },
+      {
+        "event": "library_completion_try",
+        "library": "hystrix",
+        "case": "eol-hystrix-8b1a1cf41b",
+        "mode": "new",
+        "source": "llm-new",
+        "outcome": "build_ok",
+        "build_ok": true,
+        "before": 1,
+        "after": 0
+      },
+      {
+        "event": "library_completion",
+        "library": "hystrix",
+        "state": "finished",
+        "why": "",
+        "tries": 1,
+        "by": [
+          "script:eol-hystrix-8b1a1cf41b:v1"
+        ],
+        "after": 0,
+        "left": []
+      },
+      {
+        "event": "library_completion_try",
+        "library": "sleuth",
+        "source": "sbmig:stale-management",
+        "outcome": "kept"
+      },
+      {
+        "event": "library_completion",
+        "library": "sleuth",
+        "state": "finished",
+        "why": "",
+        "tries": 0,
+        "by": [
+          "sbmig:stale-management"
+        ],
+        "before": 3,
+        "after": 0,
+        "left": []
+      },
+      {
+        "event": "library_completion_stale",
+        "library": "sleuth"
       }
     ],
     "journal_events_absent": [
@@ -65,6 +123,14 @@
         "event": "rewrite",
         "step": "transform.rewrite",
         "ok": false
+      },
+      {
+        "event": "library_completion",
+        "library": "springfox"
+      },
+      {
+        "event": "library_completion_start",
+        "library": "sleuth"
       }
     ],
     "phases": {
@@ -80,22 +146,13 @@
     },
     "scripts": {
       "attempts": {
-        "new": 2,
+        "new": 1,
         "augment": 0,
         "reuse": 0
       },
       "cases": [
         {
           "case": "26271fddc9",
-          "modes": [
-            "new"
-          ],
-          "outcomes": [
-            "improved"
-          ]
-        },
-        {
-          "case": "05b22444ec",
           "modes": [
             "new"
           ],
@@ -119,7 +176,7 @@
       },
       {
         "id": "sleuth",
-        "outcome": "still-present"
+        "outcome": "replaced"
       },
       {
         "id": "jdk-removed-apis",
@@ -142,7 +199,8 @@
       "added_contains": [
         "org.springdoc:springdoc-openapi-starter-webmvc-ui",
         "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j",
-        "io.zipkin.reporter2:zipkin-reporter-brave",
+        "org.springframework.boot:spring-boot-starter-aspectj",
+        "org.springframework.boot:spring-boot-starter-zipkin",
         "tools.jackson.core:jackson-databind"
       ]
     },
@@ -166,7 +224,11 @@
             "com.netflix.hystrix:hystrix-javanica",
             "org.springframework.cloud:spring-cloud-starter-sleuth",
             "com.fasterxml.jackson.core:jackson-databind",
-            "io.micrometer:micrometer-tracing-bridge-brave"
+            "org.springframework.cloud:spring-cloud-sleuth-zipkin",
+            "org.springframework.cloud:spring-cloud-starter-zipkin",
+            "io.zipkin.reporter2:zipkin-reporter-brave",
+            "io.springfox:springfox-swagger2",
+            "io.springfox:springfox-swagger-ui"
           ]
         }
       },
@@ -175,7 +237,7 @@
           "path": "web/pom.xml",
           "artifacts": [
             "org.springdoc:springdoc-openapi-starter-webmvc-ui",
-            "io.zipkin.reporter2:zipkin-reporter-brave"
+            "org.springframework.boot:spring-boot-starter-zipkin"
           ]
         }
       },
@@ -184,15 +246,23 @@
           "path": "web/pom.xml",
           "artifacts": [
             "org.springdoc:springdoc-openapi-starter-webmvc-ui"
-          ],
-          "version": "3.0.3"
+          ]
+        }
+      },
+      {
+        "pom_dependency_unversioned": {
+          "path": "web/pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-zipkin"
+          ]
         }
       },
       {
         "pom_dependency_unversioned": {
           "path": "api/pom.xml",
           "artifacts": [
-            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j"
+            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j",
+            "org.springframework.boot:spring-boot-starter-aspectj"
           ]
         }
       },
@@ -202,15 +272,6 @@
           "artifacts": [
             "tools.jackson.core:jackson-databind"
           ]
-        }
-      },
-      {
-        "pom_dependency_versioned": {
-          "path": "*/pom.xml",
-          "artifacts": [
-            "org.springframework.cloud:spring-cloud-sleuth-zipkin"
-          ],
-          "version": "3.1.10"
         }
       },
       {
@@ -244,7 +305,7 @@
       {
         "file_contains": {
           "path": "api/src/main/java/com/example/billing/api/InvoiceService.java",
-          "contains": "public String ledgerFallback(Invoice invoice) {"
+          "contains": "public String ledgerFallback(Invoice invoice, Throwable t) {"
         }
       },
       {
@@ -291,7 +352,8 @@
       {
         "file_contains": {
           "path": "web/src/main/resources/application.yml",
-          "contains": "base-url: http://zipkin.example.invalid:9411"
+          "contains": "export:\n      zipkin:\n        endpoint: http://zipkin.example.invalid:9411/api/v2/spans",
+          "not_contains": "base-url"
         }
       },
       {
@@ -304,9 +366,13 @@
         "archive_entries": {
           "path": "web/target/billing-web-1.0-SNAPSHOT.jar",
           "present": [
-            "BOOT-INF/lib/springdoc-openapi-starter-webmvc-ui-3\\.0\\.3\\.jar",
+            "BOOT-INF/lib/springdoc-openapi-starter-webmvc-ui-.*\\.jar",
             "BOOT-INF/lib/resilience4j-circuitbreaker-.*\\.jar",
+            "BOOT-INF/lib/aspectjweaver-.*\\.jar",
             "BOOT-INF/lib/jackson-databind-3\\..*\\.jar",
+            "BOOT-INF/lib/spring-boot-zipkin-4\\.1\\.0\\.jar",
+            "BOOT-INF/lib/spring-boot-micrometer-tracing-brave-4\\.1\\.0\\.jar",
+            "BOOT-INF/lib/micrometer-tracing-bridge-brave-.*\\.jar",
             "BOOT-INF/lib/zipkin-reporter-brave-.*\\.jar",
             "BOOT-INF/lib/billing-api-1\\.0-SNAPSHOT\\.jar",
             "BOOT-INF/lib/billing-domain-1\\.0-SNAPSHOT\\.jar"
@@ -314,10 +380,27 @@
           "absent": [
             "BOOT-INF/lib/springfox-.*",
             "BOOT-INF/lib/hystrix-.*",
-            "BOOT-INF/lib/spring-cloud-sleuth-.*",
-            "BOOT-INF/lib/micrometer-tracing-bridge-brave-.*",
-            "BOOT-INF/lib/aspectjweaver-.*"
+            "BOOT-INF/lib/spring-cloud-sleuth-.*"
           ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "web/pom.xml",
+          "contains": "<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n            <version>",
+          "not_contains": "<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n            <version>${"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/pom.xml",
+          "not_contains": "springfox.version"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/pom.xml",
+          "not_contains": "<groupId>io.springfox</groupId>"
         }
       }
     ]

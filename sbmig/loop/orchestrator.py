@@ -44,7 +44,7 @@ from sbmig.core.config import Config
 from sbmig.core.models import (FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_REDUCED,
                                FRAMEWORK_MODE_UPGRADE, GAV,
                                RUN_FLOWS, BlockedItem, BuildError, BuildResult, CaseType, DecisionKind, ErrorKind,
-                               IterationRecord, LLMUsage, MigrationPlan, Phase,
+                               IterationRecord, LibraryCompletion, LLMUsage, MigrationPlan, Phase,
                                PhaseResult, PlanStep, ProjectProfile, RunReport, StepKind, asked_model_name,
                                merge_model_names, real_model_name, served_beside, utcnow)
 from sbmig.core.stage import stage
@@ -129,9 +129,34 @@ TIDY_FIRST_BACK = frozenset({"newer", "unknown"})
 TIDY_SECOND_BACK = frozenset({"newer", "unknown", "older"})
 # 빌드가 깨진 뒤 pom을 되돌리지 못했을 때의 플래그와 인수인계 문장
 FLAG_TIDY_UNCONFIRMED = "version-tidy-unconfirmed"
+# 계획이 버전을 찾지 못해 레시피 세트를 뺐다는 메모(sbmig.plan.planner). 그 아티팩트가 있어야 고칠 흔적은 LLM에 묻지 않는다
+UNRESOLVED_NOTE_RE = re.compile(r"(?:recipe sets? (?P<sets>[\w ,/.-]{1,200}?) )?left out: (?P<ga>[\w.-]+:[\w.-]+) "
+                                r"(?:not found|did not answer|could not be resolved)")
+FLAG_COMPLETION_UNCONFIRMED = "library-completion-unconfirmed"
+COMPLETION_UNCONFIRMED_IGNORED_LINE = (
+    "end-of-life library completion: {files} could not be put back after a failed try: the project's ignore rules "
+    "hide {them} and sbmig keeps no copy of ignored files above the shield's limits, so {files} still {hold} what "
+    "the try wrote and no build confirmed the delivered tree; compare {them} with the original upload before using "
+    "the result")
+COMPLETION_UNCONFIRMED_LINE = ("end-of-life library completion: {files} could not be put back after a failed try, so no "
+                               "build confirmed the delivered tree; take {them} from commit {sha} (the tree of the last "
+                               "passed build) before using the result")
 UNCONFIRMED_LINE = ("version tidy: {poms} could not be put back after a failed rebuild, so no build confirmed the "
                     "delivered tree; take {them} from commit {sha} (the tree of the last passed build) before using "
                     "the result")
+
+
+def _reach_all(modules_of: dict[str, list[str]], start: str) -> list[str]:
+    """``start`` pom에서 ``<modules>``(프로필 포함)로 닿는 모든 pom 경로를 반환한다. 시작 pom도 들어간다."""
+    seen: list[str] = []
+    todo = [start]
+    while todo:
+        cur = todo.pop()
+        if cur in seen:
+            continue
+        seen.append(cur)
+        todo.extend(modules_of.get(cur, []))
+    return sorted(seen)
 
 
 class _TidyUnconfirmed(Exception):
@@ -396,7 +421,7 @@ class Orchestrator:
                  locator: Any = None, effective_capture: Optional[Callable] = None,
                  javax_inventory: Any = None, script_runner: Any = None, reviewer: Any = None,
                  error_list: Optional[Callable[..., Any]] = None, edit_applier: Optional[Callable[..., Any]] = None,
-                 source: Any = None, remediation_components: Any = None):
+                 source: Any = None, remediation_components: Any = None, tree_reader: Any = None):
         """오케스트레이터를 만든다. 협력 객체는 모두 주입할 수 있고, None이면 실제 구현을 처음 쓸 때 만든다.
         ``build_runner``를 직접 주면 실제 Maven이 아닌 것으로 본다.
         그때는 mvn을 실행하는 classpath 분석과 effective pom 캡처를 끈다.
@@ -436,6 +461,7 @@ class Orchestrator:
         self._verify_results: list[BuildResult] = []
         self._rewrite_failures: list[tuple[str, list[str], str]] = []   # 실패한 변환 단계, 레시피 세트, 원인
         self._review_usage: dict[str, LLMUsage] = {}       # 구조 검토의 모델별 LLM 사용량
+        self._completion_attempts: list[Any] = []          # 지원 종료 라이브러리 마무리의 시도. LLM 사용량에만 센다
         self._review_commit_pre: str | None = None          # 구조 검토 커밋 직전의 HEAD
         self._review_guide_source = ""                     # 구조 검토 안내를 쓴 쪽, "llm" 또는 "sbmig"
         self._restructure_results: list[Any] = []          # 이번 실행의 RestructureResult 목록, 구조 검토의 입력
@@ -452,6 +478,8 @@ class Orchestrator:
         self._effective_capture = effective_capture
         # report.javax_api_inventory용 함수. None이면 실제 Maven일 때만 실제 구현을 쓰고, False면 끈다
         self._javax_inventory = javax_inventory
+        # 라이브러리 마무리가 "아무도 쓰지 않는 관리 항목"을 판단할 때 Maven이 실제로 가져오는지 묻는 함수(테스트용 주입)
+        self._tree_reader = tree_reader
         self._running = False
         self.abort_reason: str | None = None   # 이번 실행에서 처음 `_abort`한 사유
         self._run_steps: list[PlanStep] = []   # step_plan이 덧붙인 verify.build까지 포함한 실행 단계
@@ -663,6 +691,9 @@ class Orchestrator:
         self._parse_problem_files = set()
         self._run_steps = []
         self._review_usage = {}
+        self._completion_attempts = []
+        self._completion_unconfirmed = False
+        self._llm_exhausted_before_completion = False
         self._restructure_results = []
         self._restructure_modes = []
         self._restructure_notes = []
@@ -825,7 +856,7 @@ class Orchestrator:
         # 변환만 하는 실행(프레임워크 프로젝트)은 변환이 실패하면 빌드가 통과해도 성공이 아니다
         return self.final_builds_passed() \
             and "restructure-failed" not in flags and "hollow-reactor" not in flags \
-            and FLAG_TIDY_UNCONFIRMED not in flags \
+            and FLAG_TIDY_UNCONFIRMED not in flags and FLAG_COMPLETION_UNCONFIRMED not in flags \
             and not (self.reduced_scope and self.conversion_failed) \
             and not _aborted(flags)
 
@@ -837,7 +868,8 @@ class Orchestrator:
         (`sbmig.report.result_line.report_result_line`). Contract: docs/INTERFACES.md "v2.1z-cp"."""
         # 빌드 뒤 버전 정리가 pom을 되돌리지 못했으면 결과 트리를 확인한 빌드가 없다
         return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
-            and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False)
+            and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False) \
+            and not getattr(self, "_completion_unconfirmed", False)
 
     @property
     def conversion_failed(self) -> bool:
@@ -2938,9 +2970,393 @@ class Orchestrator:
         구조를 유지하는 실행이면 접수가 만든 임시 루트 pom을 여기서 지운다. 이어지는 취약점 조치보다 먼저다."""
         if stop_after is not None and stop_after != Phase.VERIFY:
             self._stop(stop_after, stop_after)
+        # 라이브러리 마무리는 의존성을 더할 수 있어서 버전 정리보다 먼저 한다. 둘 다 임시 루트 pom을 지우기 전에 한다
+        self._library_completion(report, stop_after)
         # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
         self._version_tidy(report, stop_after)
         self._remove_generated_root(report)
+
+    # ------------------------------------------------------------------ 지원 종료 라이브러리 마무리
+    def _completion_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
+        """이 실행이 라이브러리 마무리를 하지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+
+        docs/INTERFACES.md "v2.1z-cs": flow `full`, not a dry run, a plan of scope `full` (a reduced or an
+        upgraded framework run is not one), no `--stop-after`, not aborted, every planned final build passed and
+        the run a success (`build_succeeded`)."""
+        if self._flow != FLOW_FULL:
+            return "flow"
+        if self._dry_run or "dry-run" in report.flags:
+            return "dry-run"
+        if self.plan is None:
+            return "no-plan"
+        if getattr(self.plan, "scope", "full") != "full" or self.reduced_scope:
+            return "reduced"
+        if stop_after is not None:
+            return f"stop_after={stop_after.value}"
+        if self.abort_reason is not None or _aborted(report.flags):
+            return "aborted"
+        if not self.build_succeeded(report):
+            return "build"
+        return ""
+
+    def _completion_libraries(self, report: RunReport) -> list[str]:
+        """마무리할 라이브러리 id를 설정 순서대로 반환한다. 분석이 권고로 찾은 라이브러리만이다."""
+        cc = getattr(self.cfg, "completion", None)
+        found = {getattr(f, "advisory_id", "") for f in (report.advisories or [])} | \
+            {getattr(f, "library", "") for f in (report.advisories or [])}
+        return [x for x in list(getattr(cc, "libraries", None) or []) if x in found]
+
+    def _library_completion(self, report: RunReport, stop_after: Phase | None) -> None:
+        """빌드가 통과한 실행에서 지원 종료 라이브러리의 남은 흔적을 수정 루프의 방식으로 마무리한다. 예외를 던지지 않는다.
+        시도마다 최종 빌드를 다시 하고 흔적을 다시 찾는다. 통과하고 흔적이 줄어든 시도만 남긴다.
+        결과는 ``report.library_completions``와 저널 ``library_completion``에 남긴다. 실행의 성공 여부는 바꾸지 않는다.
+
+        Rules (docs/INTERFACES.md "v2.1z-cs"): a run `_completion_not_for` names gets no record (journal
+        `library_completion` {ran: false, why} for `--stop-after` only). A library without leftovers gets no
+        record. `completion.enabled: false` -> `skipped` `disabled`; a stop request / the time budget ->
+        `skipped` `stopped` / `time-budget` (also for the libraries after it); no LLM and no stored script ->
+        `skipped` `no-llm`. The tries are `sbmig.loop.completion.CompletionLoop`'s; the rebuilds are rounds of
+        every planned final build with the verify step's command (`_verify_builder`, label `eol<n>`), logged and
+        journalled (`library_completion_build`) and never put into the error list, the fix loop or the KB's
+        error records. A kept try's passing builds replace the verify results (the delivered tree's build); a
+        failed one leaves them. After each library the tree must be clean at the commit of its last kept try
+        (else it is reset there; failing that, an ERROR and a follow-up line)."""
+        try:
+            cc = getattr(self.cfg, "completion", None)
+            if cc is None:
+                return
+            why_not = self._completion_not_for(report, stop_after)
+            if why_not:
+                if why_not.startswith("stop_after="):
+                    self.ws.journal({"event": "library_completion", "ran": False, "why": why_not})
+                return
+            libs = self._completion_libraries(report)
+            if not libs:
+                return
+        except Exception as e:  # noqa: BLE001 - 마무리 단계 때문에 실행 결과가 바뀌지 않게 한다
+            log.warning("library completion not started: %s: %s", type(e).__name__, e)
+            return
+        t0 = self.clock()
+        try:
+            with stage("verify"):
+                self._library_completion_run(report, libs, cc)
+        except Exception as e:  # noqa: BLE001 - 마무리 단계 때문에 실행 결과가 바뀌지 않게 한다
+            log.warning("library completion failed: %s: %s", type(e).__name__, e)
+        finally:
+            self._timed("library_completion", t0)
+
+    def _library_completion_run(self, report: RunReport, libs: list[str], cc: Any) -> None:
+        from sbmig.analyze.leftovers import actionable, load_rules, scan_leftovers
+
+        rules = load_rules(self.cfg)
+        engine: Any = None
+        stopped = ""
+        self._llm_exhausted_before_completion = self.budget.llm_limited and self.budget.llm_exhausted()
+        asis = self._asis_maps(report)
+        first = scan_leftovers(self.ws, self.cfg, libs, rules=rules, **asis)
+        if not first.complete:
+            self.ws.journal({"event": "library_completion_scan", "complete": False, "why": first.why,
+                             "file": first.file})
+            # 검사를 끝까지 하지 못했으면 무엇이 남았는지 모른다. 마무리하지 않는다
+            for lib in libs:
+                self._completion_record(report, LibraryCompletion(library=lib, state="skipped",
+                                                                  why="scan-incomplete"))
+            log.warning("라이브러리 마무리: 흔적 검사를 끝까지 하지 못함 (%s%s) — 하지 않음", first.why,
+                        f", 파일 {first.file}" if first.file else "")
+            return
+        for lib in libs:
+            scan = scan_leftovers(self.ws, self.cfg, [lib], rules=rules, **asis)
+            if not scan.complete:
+                self._completion_record(report, LibraryCompletion(library=lib, state="skipped", why="scan-incomplete"))
+                continue
+            rows = actionable(scan.rows)
+            if not rows:
+                log.info("라이브러리 마무리: %s 고칠 흔적 없음%s", lib,
+                         f" (설정 키 {len(scan.rows)}개는 보고만 함)" if scan.rows else "")
+                continue
+            rec = None
+            stopped = stopped or self._tidy_stop_reason()
+            if not getattr(cc, "enabled", True):
+                rec = LibraryCompletion(library=lib, state="skipped", why="disabled", before=rows, after=rows)
+            elif stopped:
+                rec = LibraryCompletion(library=lib, state="skipped", why=stopped, before=rows, after=rows)
+            else:
+                # 고치려면 저장소에 없는 아티팩트가 필요하면(계획이 그 세트를 뺐다) LLM에 묻지 않는다. 쓰지 않는 관리 항목은 지운다
+                missing = self._completion_unavailable(lib, rows, rules)
+                unavailable = f"artifact-unavailable: {missing}" if missing else ""
+                if engine is None:
+                    engine = self._completion_engine()
+                base = self.ws.head()
+                state = {"head": base}
+
+                def on_kept(results: list[BuildResult], _s=state) -> None:
+                    _s["head"] = self.ws.head()
+                    self._verify_results = list(results)
+                    report.final_build = results[-1]
+
+                rec = engine.complete(lib, rows, rebuild=self._completion_build, rules=rules,
+                                      detect=lambda _l=lib: scan_leftovers(self.ws, self.cfg, [_l], rules=rules,
+                                                                           **asis),
+                                      halt=self._tidy_stop_reason, max_llm=int(getattr(cc, "max_llm_tries", 2) or 0),
+                                      on_kept=on_kept, llm_off=self._completion_llm_off(),
+                                      advisory_clear=lambda _l=lib: self._advisory_clear(report, _l),
+                                      ask_block=unavailable, resolved=self._resolved_by_builds)
+                self._completion_attempts = list(engine.attempts)
+                # 마무리 루프가 남긴 후속 조치(번들 jar, 메이저 업그레이드 안내 등)도 보고서에 넣는다. 플래그는 넣지 않는다
+                report.manual_followups += [f for f in engine.followups if f not in report.manual_followups]
+                if rec.state == "unconfirmed" and engine.unconfirmed is not None:
+                    self._completion_unconfirm(report, engine.unconfirmed.base, engine.unconfirmed.files,
+                                               engine.unconfirmed.why)
+                elif not self._completion_settle(state["head"]):
+                    rec.state, rec.why = "unconfirmed", "rollback-failed"
+                    self._completion_unconfirm(report, state["head"], [])
+                if rec.why in ("stopped", "time-budget"):
+                    stopped = rec.why
+            self._completion_record(report, rec)
+            if rec.state == "unconfirmed":
+                break                                 # 확인되지 않은 트리 위에서는 더 고치지 않는다
+
+    def _unresolved_artifacts(self, library: str = "") -> list[str]:
+        """계획이 저장소에서 버전을 찾지 못해 뺀 아티팩트의 g:a 목록을 계획 메모에서 읽는다.
+        ``library``가 있으면 그 라이브러리의 세트(이름이 ``<라이브러리>_``로 시작)를 뺀 메모만 본다."""
+        out: list[str] = []
+        for n in list(getattr(self.plan, "notes", None) or []):
+            for m in UNRESOLVED_NOTE_RE.finditer(str(n)):
+                sets = [x for x in re.split(r"[\s/,]+", m.group("sets") or "") if x]
+                if library and not any(x.startswith(f"{library}_") or x == library for x in sets):
+                    continue
+                if m.group("ga") not in out:
+                    out.append(m.group("ga"))
+        return out
+
+    def _completion_unavailable(self, library: str, rows: list, rules: Any) -> str:
+        """그 라이브러리를 고칠 수 없는 이유가 되는, 저장소에 없는 아티팩트의 g:a를 반환한다. 없으면 빈 문자열이다.
+        계획이 그 라이브러리의 세트를 뺐으면 흔적이 무엇이든 그렇다. 아니면 모든 흔적이 그 아티팩트를 ``needs``로 둘 때다."""
+        import fnmatch
+        whole = self._unresolved_artifacts(library)
+        if whole:
+            return ", ".join(whole)
+        missing = self._unresolved_artifacts()
+        if not missing or not rows:
+            return ""
+        found: list[str] = []
+        for r in rows:
+            rule = rules.get(r.library).usage_rule(r.what) if r.kind == "usage" and rules.get(r.library) else None
+            needs = list(getattr(rule, "needs", ()) or ())
+            hit = [ga for ga in missing if any(fnmatch.fnmatchcase(ga, p) for p in needs)]
+            if not hit:
+                return ""
+            found += [ga for ga in hit if ga not in found]
+        return ", ".join(found)
+
+    @staticmethod
+    def _asis_maps(report: RunReport) -> dict[str, Any]:
+        """흔적 검사에 넘길 변환 전 사실(설정 키 이름, pom의 g:a)을 권고별로 모은다."""
+        found = list(report.advisories or [])
+        return {"asis_keys": {f.advisory_id: list(f.asis_keys) for f in found},
+                "asis_artifacts": {f.advisory_id: list(f.artifacts) for f in found}}
+
+    def _completion_record(self, report: RunReport, rec: LibraryCompletion) -> None:
+        """라이브러리 하나의 마무리 결과를 보고서, 저널, 로그에 남긴다."""
+        report.library_completions.append(rec)
+        self.ws.journal({"event": "library_completion", "library": rec.library, "state": rec.state,
+                         "why": rec.why, "by": list(rec.by), "tries": rec.tries, "before": len(rec.before),
+                         "after": len(rec.after),
+                         "left": [f"{r.kind}:{r.what}@{r.file}" for r in rec.after][:30]})
+        log.info("라이브러리 마무리: %s %s%s, 흔적 %d → %d, LLM %d회", rec.library, rec.state,
+                 f" ({rec.why})" if rec.why else "", len(rec.before), len(rec.after), rec.tries)
+
+    def _advisory_clear(self, report: RunReport, library: str) -> bool:
+        """그 라이브러리의 권고를 지금 트리로 다시 확인해 교체됐는지 반환한다. 권고가 없으면 True다."""
+        found = [f for f in (report.advisories or []) if f.advisory_id == library]
+        if not found:
+            return True
+        from sbmig.advisory import verify_advisories
+        copies = [f.model_copy(deep=True) for f in found]
+        verify_advisories(copies, self.ws, self.cfg)
+        return all(f.outcome == "replaced" for f in copies)
+
+    def _resolved_by_builds(self, candidates: list[str]) -> tuple[Optional[dict[str, str]], str]:
+        """계획한 최종 빌드의 대상마다 ``dependency:tree``로 후보 g:a를 Maven이 실제로 가져오는지 묻는다.
+        가져오는 후보마다 그 경로(모듈이 직접 선언한 의존성부터)를 담은 dict와 빈 이유를 반환한다.
+        트리를 하나라도 읽지 못하면 (None, 이유)다. 모르는 것을 "가져오지 않음"으로 보지 않는다. 예외를 던지지 않는다.
+
+        Reuses `sbmig.build.deptree.dependency_tree_status` / `paths_to` (the framework check and the javax
+        inventory run the same plugin call): one full `dependency:tree` per target of the planned final builds
+        (`_tree_paths`: every module the target covers must be in the output, else unknown) (`_verify_steps`; a target the root reactor lists is asked from the root with `-pl`, any
+        other from its own pom with `-f`). A read only: none of the recipe run's properties, a failure is a
+        journal line (`deptree` by the helper, `library_completion_tree` here), never an error of the run. An
+        injected `tree_reader(candidates)` replaces it (tests); without one and without real Maven the answer is
+        unknown."""
+        cands = sorted({c for c in candidates if c and ":" in c})
+        if not cands:
+            return {}, ""
+        try:
+            if self._tree_reader is not None:
+                got = self._tree_reader(list(cands))
+                found, why = (got if isinstance(got, tuple) else (got, ""))
+            elif not self._real_maven:
+                found, why = None, "no Maven in this run (custom build runner)"
+            else:
+                found, why = self._tree_paths(cands)
+        except Exception as e:  # noqa: BLE001 - 읽지 못하면 아무것도 지우지 않는다
+            found, why = None, f"{type(e).__name__}: {e}"
+        self.ws.journal({"event": "library_completion_tree", "candidates": cands, "ok": found is not None,
+                         "resolved": sorted(found or {}), "why": why[:300] if why else ""})
+        return found, why
+
+    def _tree_paths(self, cands: list[str]) -> tuple[Optional[dict[str, str]], str]:
+        """실제 Maven으로 대상마다 트리를 읽어 가져오는 후보와 그 경로를 모은다.
+        대상의 빌드가 다루는 모듈이 하나라도 트리에 없으면 모르는 것으로 보고 (None, 이유)를 반환한다.
+
+        The tree is read WITHOUT `-Dincludes`: measured with maven-dependency-plugin 3.8.1, a module none of
+        whose nodes match the includes prints no line at all, exactly like a module whose pom sets its own
+        `<outputFile>` or `<skip>true</skip>`; only a full tree prints every module's root line, so a missing
+        root can only mean the module was not read. Expected roots: every reactor project the target's build
+        covers (the root reactor for a root target, the target itself for `-pl <t> -am`, the target's own
+        reactor for `-f <t>/pom.xml`), keys from the tree's current poms. The expected set is a SUPERSET: every
+        module any pom of the reactor names in `<modules>` AND in every profile's `<modules>`, active or not; a
+        profile module the build does not activate is then not printed and the tree reads as unknown (the safe
+        direction, no reading of profile activation). The candidates are matched here."""
+        from sbmig.build import deptree
+        from .fixloop import build_target_args
+        targets: list[tuple[Optional[str], bool]] = []
+        for st in self._verify_steps():
+            t = (st.target or "").strip().strip("/")
+            if not t or t == ".":
+                item: tuple[Optional[str], bool] = (None, False)
+            else:
+                module, _extra = build_target_args(self.profile, t)
+                item = (t, module is not None)        # 루트 reactor가 나열하지 않는 대상은 그 pom만으로 묻는다
+            if item not in targets:
+                targets.append(item)
+        key_of, modules_of = self._reactor_modules()
+        found: dict[str, str] = {}
+        for module, standalone in targets or [(None, False)]:
+            roots, why = deptree.dependency_tree_status(self.ws, self.cfg, module, (), standalone=standalone)
+            if why:
+                return None, why
+            if module is None:
+                expected = _reach_all(modules_of, "pom.xml")
+            elif standalone:
+                expected = _reach_all(modules_of, f"{module}/pom.xml")
+            else:
+                expected = [f"{module}/pom.xml"]
+            printed = {r.gav.key for r in roots}
+            # 좌표를 읽지 못한 모듈도 확인할 수 없으니 없는 것으로 본다
+            missing = [p for p in expected if key_of.get(p) not in printed]
+            if missing:
+                where = posixpath.dirname(missing[0]) or "the root project"
+                return None, f"dependency:tree printed nothing for {where}"
+            for path in deptree.paths_to(roots, lambda n: n.gav.key in cands and not n.omitted):
+                leaf = path[-1].gav.key
+                if leaf in found:
+                    continue
+                chain = " -> ".join(n.gav.coordinates for n in path[1:])
+                found[leaf] = chain if len(path) > 2 else f"{chain} (declared directly)"
+        return found, ""
+
+    def _reactor_modules(self) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """트리의 pom마다 (g:a, 그 pom이 나열한 모듈 pom 경로)를 모은다. 프로필의 ``<modules>``도 활성 여부와 상관없이 넣는다."""
+        from sbmig.analyze.pom_parser import parse_poms
+        from sbmig.restructure.pom_editor import PomEditor
+        poms, _warnings = parse_poms(self.ws)
+        # 좌표는 상속까지 푼 파서 값을 쓴다. 떠도는 사본 pom은 파서가 이미 뺀다
+        key_of = {p.path: f"{p.group_id}:{p.artifact_id}" for p in poms if p.group_id and p.artifact_id}
+        modules_of: dict[str, list[str]] = {}
+        for rel in [p.path for p in poms]:
+            try:
+                ed = PomEditor(self.ws.abs(rel))
+                names = [m.text or "" for m in ed.children(ed.find("modules"), "module")]
+                for prof in ed.children(ed.child(ed.root, "profiles"), "profile"):
+                    names += [m.text or "" for m in ed.children(ed.find_in(prof, "modules"), "module")]
+            except Exception as e:  # noqa: BLE001 - 모듈 목록을 못 읽은 pom은 트리를 모름으로 만든다
+                log.debug("reactor modules of %s not read: %s", rel, e)
+                modules_of[rel] = [posixpath.join(posixpath.dirname(rel), "(modules not read)")]
+                continue
+            base = posixpath.dirname(rel)
+            out: list[str] = []
+            for n in (x.strip() for x in names):
+                if not n:
+                    continue
+                t = posixpath.normpath(posixpath.join(base or ".", n))
+                if not t.endswith(".xml"):
+                    t = posixpath.join(t, "pom.xml")
+                out.append(posixpath.normpath(t))
+            modules_of[rel] = out
+        return key_of, modules_of
+
+    def _completion_engine(self) -> Any:
+        """마무리용 수정 루프를 만든다. 오류 목록, 차단 목록, 시도 이력은 실행의 것과 따로 둔다. 예산은 같이 쓴다."""
+        from .completion import CompletionLoop
+        eng = CompletionLoop(self.cfg, self.ws, self.build_runner, self.triager, self.fixer, self.kb, self.profile,
+                             plan_notes=list(getattr(self.plan, "notes", None) or []), budget=self.budget,
+                             advisories=list((self.report.advisories if self.report else None) or []),
+                             script_runner=self.script_runner, edit_applier=self._edit_applier)
+        if self.loop is not None:
+            eng.restructure_results = list(getattr(self.loop, "restructure_results", []) or [])
+            eng.restructure_modes = list(getattr(self.loop, "restructure_modes", []) or [])
+        return eng
+
+    def _completion_llm_off(self) -> str:
+        """마무리에서 LLM을 쓸 수 없는 이유를 반환한다. 쓸 수 있으면 빈 문자열이다."""
+        loop = self.loop
+        if loop is not None and (loop.llm_unavailable or loop.llm_config_error):
+            return "llm-unavailable"
+        if not callable(getattr(self.fixer, "propose_script", None)):
+            return "no-script-fixer"
+        return ""
+
+    def _completion_build(self, label: str) -> tuple[bool, list[BuildResult]]:
+        """계획한 최종 빌드를 검증 단계와 같은 명령과 대상으로 한 번씩 다시 실행한다. 모두 통과하면 (True, 결과)다.
+        결과는 오류 목록, 수정 루프, KB에 넣지 않는다. 로그와 저널에만 남긴다."""
+        results: list[BuildResult] = []
+        for step in self._verify_steps():
+            goal, _flags, build = self._verify_builder(step, label=label)
+            res = build()
+            results.append(res)
+            log.info("라이브러리 마무리: 다시 빌드 %s (%s): %s", label, step.id,
+                     "BUILD SUCCESS" if res.ok else f"{res.error_count} error(s)")
+            self.ws.journal({"event": "library_completion_build", "label": label, "step": step.id,
+                             "target": step.target, "ok": res.ok, "errors": res.error_count, "log": res.log_path})
+            if not res.ok:
+                return False, results
+        return bool(results), results
+
+    def _completion_settle(self, head: str) -> bool:
+        """라이브러리 하나를 마친 뒤 프로젝트가 마지막으로 통과한 빌드의 커밋에 깨끗하게 있는지 확인한다.
+        아니면 그 커밋으로 한 번 되돌려 본다. 그래도 아니면 False를 반환한다."""
+        for _ in (1, 2):
+            try:
+                if self.ws.head() == head and not self.ws.is_dirty():
+                    return True
+                log.warning("library completion: the tree is not at %s — reset there", head[:12])
+                self.ws.revert_to(head)
+            except Exception as e:  # noqa: BLE001 - 한 번 더 확인하고 안 되면 확인되지 않은 트리로 기록한다
+                log.error("library completion: the tree could not be put back to %s: %s", head[:12], e)
+        try:
+            return self.ws.head() == head and not self.ws.is_dirty()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _completion_unconfirm(self, report: RunReport, base: str, files: list[str], why: str = "") -> None:
+        """되돌리지 못한 마무리 시도를 기록한다. 결과 트리를 확인한 빌드가 없으므로 실행은 성공이 아니다.
+        플래그 ``library-completion-unconfirmed``와 그 파일을 말하는 인수인계 줄을 남긴다.
+
+        The one case in which a completion changes the verdict, through the version tidy's path
+        (`final_builds_passed` reads `_completion_unconfirmed`). Contract: docs/INTERFACES.md "v2.1z-cs"."""
+        self._completion_unconfirmed = True
+        self._flag(FLAG_COMPLETION_UNCONFIRMED)
+        files = [f for f in files if f]
+        # 무시된 파일은 어느 커밋에도 없다. 그 경우는 원래 업로드와 비교하라고 쓴다
+        template = COMPLETION_UNCONFIRMED_IGNORED_LINE if why == "ignored-file-changed" else COMPLETION_UNCONFIRMED_LINE
+        line = template.format(files=", ".join(files) or "the project", them="it" if len(files) <= 1 else "them",
+                               sha=(base or "?")[:12], hold="holds" if len(files) <= 1 else "hold")
+        if line not in report.manual_followups:
+            report.manual_followups.append(line)
+        self.ws.journal({"event": "library_completion_unconfirmed", "base": base, "files": files[:20]})
+        log.error("library completion: %s could not be put back; no build confirmed the delivered tree",
+                  ", ".join(files) or "the project")
 
     # ------------------------------------------------------------------ 빌드 뒤 버전 정리
     TIDY_CAPTURE_FILE = "depmgmt-final.json"
@@ -3572,10 +3988,30 @@ class Orchestrator:
             log.warning("library advisories unavailable: %s", e)
             self.ws.journal({"event": "advisories", "error": f"{type(e).__name__}: {e}"})
             return []
+        self._fill_asis_keys(findings)
         self.ws.journal({"event": "advisories",
                          "findings": [{"id": f.advisory_id, "library": f.library, "status": f.status,
                                        "policy": f.policy, "version": f.detected_version} for f in findings]})
         return findings
+
+    def _fill_asis_keys(self, findings: list) -> None:
+        """권고마다 변환 전 설정 파일에 있던 그 라이브러리의 설정 키 이름을 ``asis_keys``에 넣는다. 값은 넣지 않는다.
+        흔적 검사와 같은 읽기 방식과 접두어 규칙을 쓴다. 읽지 못하면 비워 두고 경고 한 줄을 남긴다. 예외를 던지지 않는다.
+
+        Only the libraries `knowledge/libraries/completion.yml` has setting prefixes for; at most
+        `sbmig.analyze.leftovers.ASIS_KEYS_MAX` names each. Contract: docs/INTERFACES.md "v2.1z-cs"."""
+        try:
+            from sbmig.analyze.leftovers import asis_setting_scan
+            ids = [f.advisory_id for f in findings if getattr(f, "advisory_id", "")]
+            if not ids:
+                return
+            keys, complete, why, big = asis_setting_scan(self.ws, self.cfg, ids)
+            for f in findings:
+                f.asis_keys = list(keys.get(f.advisory_id, []))
+            if not complete:
+                self.ws.journal({"event": "asis_setting_keys", "complete": False, "why": why, "file": big})
+        except Exception as e:  # noqa: BLE001 - 분석이 멈추지 않게 한다
+            log.warning("as-is setting keys not recorded: %s: %s", type(e).__name__, e)
 
     def _plan_with_advisories(self, profile, findings: list):
         """계획기를 호출한다. 권고 목록은 계획기가 ``advisories=`` 인자를 받을 때만 넘긴다.
@@ -4014,6 +4450,9 @@ class Orchestrator:
         from .fixloop import build_target_args
         module, reactor_args = build_target_args(self.profile, step.target)
         kwargs = dict(dry_run=self._dry_run, label=step.id)
+        # 계획이 정한 레시피 버전(자리표시자: 값)을 실행기에 넘긴다. 받지 않는 실행기에는 넘기지 않는다
+        if takes_keyword(runner.run, "recipe_versions"):
+            kwargs["recipe_versions"] = (step.params or {}).get("recipe_versions") or {}
         # 실행기가 extra_args를 받는지는 시그니처로 미리 본다. 실행 중 TypeError 때문에 Maven을 두 번 실행하지 않는다
         if takes_keyword(runner.run, "extra_args"):
             return runner.run(list(step.recipes), module=module, extra_args=reactor_args, **kwargs)
@@ -5664,6 +6103,7 @@ class Orchestrator:
             except Exception as e:
                 log.warning("advisory verification failed: %s", e)
                 self.ws.journal({"event": "advisories_verified", "error": f"{type(e).__name__}: {e}"})
+            self._leftovers_not_replaced(findings)
             self.ws.journal({"event": "advisories_verified",
                              "findings": [{"id": f.advisory_id, "policy": f.policy, "outcome": f.outcome}
                                           for f in findings]})
@@ -5693,6 +6133,36 @@ class Orchestrator:
         h = report.handover
         self.ws.journal({"event": "handover", "changes": len(h.changes), "carried_over": len(h.carried_over),
                          "from_here": len(h.from_here)})
+
+    def _leftovers_not_replaced(self, findings: list) -> None:
+        """교체됐다고 판정된 권고 가운데 최종 트리에 고칠 흔적이 남은 라이브러리는 still-present로 바꾼다. 예외를 던지지 않는다.
+
+        Only the libraries `completion.libraries` lists; `property` rows (report-only) never change an outcome;
+        a scan that did not finish changes nothing. The note names up to five leftovers (`completion: leftovers
+        remain (<kind> <what> in <file>, …)`). Contract: docs/INTERFACES.md "v2.1z-cs"."""
+        try:
+            libs = set(getattr(getattr(self.cfg, "completion", None), "libraries", None) or [])
+            todo = [f for f in findings if f.outcome == "replaced" and f.advisory_id in libs]
+            if not todo:
+                return
+            from sbmig.analyze.leftovers import actionable, scan_leftovers
+            scan = scan_leftovers(self.ws, self.cfg, [f.advisory_id for f in todo],
+                                  asis_keys={f.advisory_id: list(f.asis_keys) for f in findings},
+                                  asis_artifacts={f.advisory_id: list(f.artifacts) for f in findings})
+            if not scan.complete:
+                return
+            rows = actionable(scan.rows)
+            for f in todo:
+                mine = [r for r in rows if r.library == f.advisory_id]
+                if not mine:
+                    continue
+                f.outcome = "still-present"
+                shown = ", ".join(f"{r.kind} {r.what} in {r.file}" for r in mine[:5]) + (" …" if len(mine) > 5 else "")
+                note = f"completion: leftovers remain ({shown})"
+                if note not in f.notes:
+                    f.notes.append(note)
+        except Exception as e:  # noqa: BLE001 - 권고 결과 때문에 보고서를 잃지 않게 한다
+            log.warning("advisory leftovers not checked: %s: %s", type(e).__name__, e)
 
     @staticmethod
     def _attribute_llm_fixes(report: RunReport, findings: list) -> None:
@@ -5731,9 +6201,8 @@ class Orchestrator:
             key = asked_model_name(u.model, fallback, self.cfg.llm.model)
             by[key] = by.get(key, LLMUsage(model=key)).add(
                 u.model_copy(update={"model": key, "served": served_beside(key, u.served)}))
-        for pr in report.phases:
-            for a in pr.attempts:
-                acc(a.llm_usage, a.model or self.cfg.llm.model)
+        for a in [a for pr in report.phases for a in pr.attempts] + list(self._completion_attempts):
+            acc(a.llm_usage, a.model or self.cfg.llm.model)
         if plan_usage is not None:
             acc(plan_usage, self.cfg.llm.recipe_model or self.cfg.llm.model)
         for k, u in self._review_usage.items():
@@ -5850,6 +6319,8 @@ class Orchestrator:
         for pr in report.phases:
             for a in pr.attempts:
                 usage = usage.add(a.llm_usage)
+        for a in self._completion_attempts:        # 지원 종료 라이브러리 마무리
+            usage = usage.add(a.llm_usage)
         for u in self._review_usage.values():      # 구조 검토
             usage = usage.add(u.model_copy(update={"model": usage.model}))
         usage.calls = max(usage.calls, self.budget.llm_calls)
@@ -5877,7 +6348,9 @@ class Orchestrator:
             report.manual_followups += [f for f in self.loop.followups if f not in report.manual_followups]
         self._classify_bundled_jars(report)      # 보고서용으로 관리되는 g:a의 동봉 jar에 superseded를 붙인다
         # 호출 상한(loop.max_llm_calls > 0)에 닿았거나, -1(플릿 전체 예산 소진)인데 LLM이 필요한 케이스가 있었다
-        if (self.budget.llm_limited and self.budget.llm_exhausted()) or (
+        # 마무리 단계가 마지막 남은 호출을 썼으면 그 단계 전에는 다 쓰지 않았다. 그 실행에는 플래그를 붙이지 않는다
+        by_completion = bool(self._completion_attempts) and not self._llm_exhausted_before_completion
+        if (self.budget.llm_limited and self.budget.llm_exhausted() and not by_completion) or (
                 self.budget.llm_off and any(it.reason.value == "budget_exhausted" for it in self.blocked.items())):
             self._flag("llm-budget-exhausted")
         built = bool(self._verify_results) or any(pr.iterations for pr in report.phases)

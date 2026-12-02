@@ -1,0 +1,98 @@
+# 자동 변환 뒤에 남은 지원 종료 라이브러리의 흔적을 찾는 규칙입니다.
+# 빌드가 통과한 실행에서 이 규칙으로 흔적을 찾고, 흔적이 있으면 수정 루프가 교체를 마무리하려고 시도합니다.
+# 실행 결과(성공 여부)는 이 규칙 때문에 바뀌지 않습니다. git이 추적하는 파일만 읽습니다.
+#
+# 남아 있으면 안 되는 의존성(pom의 g:a)은 여기에 쓰지 않습니다. 권고 목록(advisories.yml의 artifacts)과
+# 분석기의 라이브러리 규칙을 그대로 써서, 흔적 판단과 권고 결과가 서로 다르게 나오지 않게 합니다.
+#
+# 라이브러리마다 다음 항목을 씁니다. id는 knowledge/libraries/advisories.yml의 권고 id와 같아야 합니다.
+#   imports:      소스의 import 줄이 이 접두어로 시작하면 흔적입니다
+#   properties:   application / bootstrap 설정 파일의 키가 이 접두어로 시작하면 흔적입니다.
+#                 설정 키는 보고서에만 나오고 자동으로 고치지 않습니다(설정 파일은 LLM에 보내지도 않습니다)
+#   usage:        변환은 됐지만 빠진 것이 있는 사용처를 찾는 규칙입니다. 흔적을 가리키는 파일 하나만 고치면 없어지는 것만 찾습니다
+#     id:         규칙 이름(라이브러리 id로 시작). 보고서와 KB 케이스 이름에 그대로 나옵니다
+#     what:       무엇이 빠졌는지 한 줄 설명(LLM 프롬프트에 들어갑니다)
+#     files:      검사할 파일 이름 패턴 목록
+#     when:       파일의 어느 줄에 이 정규식이 있어야 검사합니다(없으면 모든 파일)
+#     find:       한 줄에서 찾는 정규식. (?P<name>…) 그룹이 있으면 그 값을 {name} 자리에 넣습니다
+#     find_deps:  files가 pom.xml인 규칙에서 find 대신 씁니다. 그 pom의 <dependencies>에 이 g:a가 있으면 검사합니다
+#     asis_deps:  변환 전 프로젝트가 이 g:a를 선언했을 때만 검사합니다(any-pom 규칙, 흔적은 루트 pom에 남깁니다)
+#     expect_in:  file(같은 파일), module-pom(그 파일의 모듈 pom과 위쪽 폴더의 pom), any-pom(프로젝트의 모든 pom)
+#     declared:   file일 때, 이 파일에서 {name}을 선언한 줄의 시작에 맞는 정규식. 선언이 없으면 흔적이 아닙니다
+#     expect:     file일 때, 선언한 줄부터 맞아야 하는 정규식. 어느 선언도 맞지 않으면 흔적입니다
+#     expect_deps: module-pom / any-pom일 때, <dependencies>에 있어야 하는 g:a 패턴(* 사용 가능). 없으면 그 pom이 흔적입니다
+#     needs:      이 흔적을 고치는 데 필요한 아티팩트(g:a 패턴). 계획이 그 아티팩트를 저장소에서 찾지 못했다고 적었으면
+#                 LLM에 묻지 않고 "저장소에 없음"으로 끝냅니다
+#
+# 회사가 규칙을 더하거나 바꾸려면 completion.extra_files에 같은 형식의 파일을 넣습니다(라이브러리 id로 합치고 뒤 파일이 우선합니다).
+version: 2
+libraries:
+  hystrix:
+    imports:
+      - "com.netflix.hystrix."
+      - "org.springframework.cloud.netflix.hystrix."
+    properties:
+      - "hystrix."
+    usage:
+      - id: hystrix.fallback-throwable
+        what: "a Resilience4j fallbackMethod whose method has no trailing Throwable (or exception) parameter: Resilience4j does not find it"
+        files: ["*.java"]
+        when: "io\\.github\\.resilience4j"
+        find: "fallbackMethod\\s*=\\s*\"(?P<name>[A-Za-z_$][A-Za-z0-9_$]{0,120})\""
+        expect_in: file
+        declared: "[ \\t]*(?:@[A-Za-z_][\\w.]{0,80}(?:\\([^()]{0,200}\\))?[ \\t]+){0,4}(?:(?:public|protected|private|static|final|synchronized|abstract|default)[ \\t]+){0,6}(?!(?:return|new|throw|else|case|yield)\\b)[A-Za-z_$][\\w$.<>,?\\[\\] ]{0,200}?[ \\t]+{name}[ \\t]*\\("
+        expect: "[ \\t]*(?:@[A-Za-z_][\\w.]{0,80}(?:\\([^()]{0,200}\\))?[ \\t]+){0,4}(?:(?:public|protected|private|static|final|synchronized|abstract|default)[ \\t]+){0,6}(?!(?:return|new|throw|else|case|yield)\\b)[A-Za-z_$][\\w$.<>,?\\[\\] ]{0,200}?[ \\t]+{name}[ \\t]*\\([^;{}]{0,800}?\\b(?:Throwable|Exception|RuntimeException|[A-Z][A-Za-z0-9_]{0,80}(?:Exception|Error))\\s+[A-Za-z_$][A-Za-z0-9_$]{0,80}\\s*\\)"
+      - id: hystrix.aspect-starter
+        what: "Resilience4j annotations are used but the module pom has no AOP starter (spring-boot-starter-aspectj): the annotations do nothing at run time"
+        files: ["*.java"]
+        find: "^[ \\t]*import[ \\t]+io\\.github\\.resilience4j\\.[A-Za-z0-9_.]{0,80}\\.annotation\\."
+        expect_in: module-pom
+        expect_deps: ["org.springframework.boot:spring-boot-starter-aspectj", "org.springframework.boot:spring-boot-starter-aop", "org.aspectj:aspectjweaver"]
+  sleuth:
+    imports:
+      - "org.springframework.cloud.sleuth."
+    properties:
+      - "spring.sleuth."
+      - "spring.zipkin."
+    usage:
+      - id: sleuth.tracing-bridge
+        what: "a Micrometer Tracing bridge is declared but the module has no Spring Boot tracing module (spring-boot-micrometer-tracing-*, spring-boot-starter-zipkin / -opentelemetry): on Boot 4 nothing traces and an injected Tracer is missing"
+        files: ["pom.xml"]
+        find_deps: ["io.micrometer:micrometer-tracing-bridge-*"]
+        expect_in: module-pom
+        expect_deps: ["org.springframework.boot:spring-boot-starter-zipkin", "org.springframework.boot:spring-boot-starter-opentelemetry", "org.springframework.boot:spring-boot-micrometer-tracing-*"]
+      - id: sleuth.tracing-bridge
+        what: "tracing is configured but the module has no Spring Boot tracing module (spring-boot-micrometer-tracing-*, spring-boot-starter-zipkin / -opentelemetry): nothing traces"
+        files: ["application*.properties", "application*.yml", "application*.yaml", "bootstrap*.properties", "bootstrap*.yml", "bootstrap*.yaml"]
+        find: "management\\.(?:tracing|zipkin)\\.|^[ \\t]+(?:tracing|zipkin):[ \\t]*$"
+        when: "management"
+        expect_in: module-pom
+        expect_deps: ["org.springframework.boot:spring-boot-starter-zipkin", "org.springframework.boot:spring-boot-starter-opentelemetry", "org.springframework.boot:spring-boot-micrometer-tracing-*"]
+  springfox:
+    imports:
+      - "springfox.documentation."
+      - "io.swagger.annotations."
+    properties:
+      - "springfox."
+    usage:
+      - id: springfox.springdoc-dependency
+        what: "springdoc code (org.springdoc.*) is used but the module pom declares no springdoc dependency"
+        files: ["*.java"]
+        find: "^[ \\t]*import[ \\t]+(?:static[ \\t]+)?org\\.springdoc\\."
+        expect_in: module-pom
+        expect_deps: ["org.springdoc:springdoc-openapi-starter-*"]
+        needs: ["org.springdoc:*"]
+      - id: springfox.openapi-annotations-dependency
+        what: "OpenAPI 3 annotations (io.swagger.v3.oas.*) are used but the module pom declares neither springdoc nor io.swagger.core.v3:swagger-annotations"
+        files: ["*.java"]
+        find: "^[ \\t]*import[ \\t]+(?:static[ \\t]+)?io\\.swagger\\.v3\\.oas\\."
+        expect_in: module-pom
+        expect_deps: ["org.springdoc:springdoc-openapi-starter-*", "io.swagger.core.v3:swagger-annotations*"]
+        needs: ["org.springdoc:*"]
+      - id: springfox.springdoc-ui-missing
+        what: "the project had a Springfox UI / Spring Boot integration artifact (it documented every controller without any Swagger code) and no pom declares a springdoc starter now: the API documentation is gone"
+        files: ["pom.xml"]
+        asis_deps: ["io.springfox:springfox-boot-starter", "io.springfox:springfox-swagger-ui"]
+        expect_in: any-pom
+        expect_deps: ["org.springdoc:springdoc-openapi-starter-*"]
+        needs: ["org.springdoc:*"]

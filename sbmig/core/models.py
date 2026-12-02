@@ -1948,6 +1948,18 @@ class LibraryAdvisory(BaseModel):
     replacement_ko: str = ""                       # `replacement`가 좌표가 아닌 자유 문장일 때만 쓴다
 
 
+class LibraryLeftover(BaseModel):
+    """자동 변환 뒤에도 프로젝트에 남은 지원 종료 라이브러리의 흔적 하나를 담는 클래스.
+
+    `kind`: `dependency` / `management` (a pom entry), `import` (a source file still imports the library),
+    `property` (a setting key of the library), `usage` (a converted usage that still lacks something: `what` is
+    the rule id of `knowledge/libraries/completion.yml`, for example `hystrix.fallback-throwable`)."""
+    library: str = ""            # 권고의 라이브러리 id (hystrix, sleuth, springfox)
+    kind: str = ""
+    file: str = ""               # 프로젝트 기준 경로
+    what: str = ""               # g:a, import 접두어, 설정 키, 또는 규칙 id
+
+
 class AdvisoryFinding(BaseModel):
     """이 프로젝트에 해당하는 권고 하나를 담는 데이터 클래스.
     분석 뒤에 만들고 마무리 단계에서 outcome(replaced / still-present)을 확인한다.
@@ -1972,6 +1984,11 @@ class AdvisoryFinding(BaseModel):
     # LLM이 이 라이브러리 때문에 고친 파일. advisory_ids에 이 id가 있는 성공한 시도에서 모은다
     llm_fixed_files: list[str] = Field(default_factory=list)
     llm_fix_notes: list[str] = Field(default_factory=list)     # 그런 시도마다 분석 한 줄. 인수인계에 쓴다
+    # 최종 프로젝트에 남아 있던 이 라이브러리의 흔적. 설정 키처럼 보고만 하는 흔적도 들어간다.
+    # 흔적 검사가 끝까지 돌았을 때만 채운다. 예전 보고서에는 없다
+    left: list[LibraryLeftover] = Field(default_factory=list)
+    # 변환 전 프로젝트의 설정 파일에 있던 이 라이브러리의 설정 키 이름. 값은 담지 않는다. 예전 보고서에는 없다
+    asis_keys: list[str] = Field(default_factory=list)
     # 한국어 보고서에 쓰는 문장(LibraryAdvisory의 같은 이름 필드에서 옮긴다). 비어 있으면 영어 문장을 쓴다
     title_ko: str = ""
     summary_ko: str = ""
@@ -2186,6 +2203,26 @@ class UpgradeInfo(BaseModel):
     errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
 
 
+class LibraryCompletion(BaseModel):
+    """지원 종료 라이브러리 하나를 끝까지 교체하려 한 결과를 담는 클래스.
+
+    `state`: `finished` (nothing a completion can clear is left and the build passed), `partly` (some leftovers
+    went, `after` lists what stays), `not-finished` (the tries did not help: the tree is as it was before them),
+    `skipped` (`why`: `disabled`, `no-llm`, `llm-budget`, `max-llm-tries`, `stopped`, `time-budget`,
+    `scan-incomplete`), `unconfirmed` (a failed try could not be put back: the delivered tree is not the tree
+    that built, flag `library-completion-unconfirmed`, the run is not a success, as for the version tidy).
+    `by` names what changed the tree, in order (`script:<case>:v<N>`, `llm`); `tries` counts LLM asks.
+    Setting keys (kind `property`) are listed and never edited. Apart from `unconfirmed` a completion never
+    changes the run's verdict. Contract: docs/INTERFACES.md "v2.1z-cs"."""
+    library: str = ""
+    state: str = "skipped"
+    why: str = ""
+    by: list[str] = Field(default_factory=list)
+    tries: int = 0
+    before: list[LibraryLeftover] = Field(default_factory=list)
+    after: list[LibraryLeftover] = Field(default_factory=list)
+
+
 class TidiedVersion(BaseModel):
     """빌드 뒤 버전 정리에서 다룬 버전 표기 하나를 담는 클래스.
 
@@ -2254,6 +2291,8 @@ class RunReport(BaseModel):
     final_build: Optional[BuildResult] = None
     # 계획한 최종 빌드가 모두 실행되어 모두 통과했는지. 예전 보고서에는 없다(None)
     build_passed: Optional[bool] = None
+    # 자동 변환 뒤에 남은 지원 종료 라이브러리를 끝까지 교체하려 한 결과. 하지 않았으면 비어 있다
+    library_completions: list[LibraryCompletion] = Field(default_factory=list)
     version_tidy: Optional[VersionTidy] = None                          # 빌드 뒤 버전 정리
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량

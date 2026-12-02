@@ -914,7 +914,9 @@ def _replay(name: str) -> list[dict]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((FIXTURES / name / "replay").glob("llm-*.json"))]
 
 
-CASE_MATCH = re.compile(r"^case: (?:[0-9a-f]{10}|\(\?:[0-9a-f]{10}(?:\|[0-9a-f]{10})+\))$")
+# a build-error case id is sha1(L2)[:10]; a completion case of an end-of-life library is eol-<library>-<sha1(L2)[:10]>
+CASE_ID = r"(?:eol-[a-z0-9-]+-)?[0-9a-f]{10}"
+CASE_MATCH = re.compile(rf"^case: (?:{CASE_ID}|\(\?:{CASE_ID}(?:\|{CASE_ID})+\))$")
 
 
 @pytest.mark.parametrize("name", NAMES)

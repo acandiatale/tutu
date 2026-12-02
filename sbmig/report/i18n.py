@@ -303,6 +303,115 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "⚠ still present": "⚠ 남아 있음",
     "replaced during the run": "실행 중에 교체",
     "built with the as-is version pinned": "기존 버전을 유지한 채 빌드",
+    # 지원 종료 라이브러리를 빌드 뒤에 끝까지 바꾸려 한 기록(markdown.completion_lines, _what_we_did)
+    "replaced during the run; finished after the build (see End-of-life libraries)":
+        "실행 중에 교체했고 빌드 뒤에 나머지도 바꿈(아래 지원 종료 라이브러리 절)",
+    "partly replaced during the run (see End-of-life libraries)": "실행 중에 일부만 교체(아래 지원 종료 라이브러리 절)",
+    "partly replaced during the run": "실행 중에 일부만 교체",
+    "partly replaced; finishing it after the build did not succeed (see End-of-life libraries)":
+        "일부만 교체했고 빌드 뒤에 나머지를 바꾸지 못함(아래 지원 종료 라이브러리 절)",
+    "partly replaced; not finished after the build (see End-of-life libraries)":
+        "일부만 교체했고 빌드 뒤에 나머지를 바꾸지 않음(아래 지원 종료 라이브러리 절)",
+    "dependencyManagement entry": "dependencyManagement 항목",
+    "import": "import",
+    "setting key": "설정 키",
+    "usage rule": "사용 규칙",
+    "{kind} `{what}` in `{file}`": "`{file}`의 {kind} `{what}`",
+    "### End-of-life libraries: finishing the replacement": "### 지원 종료 라이브러리: 남은 부분 교체",
+    "After the build passed, sbmig looked for what the recipes left of these libraries and tried to finish the "
+    "replacement. The run's result does not depend on it, except when a try could not be put back (state "
+    "`unconfirmed`).":
+        "빌드가 성공한 뒤 레시피가 남긴 부분을 찾아 끝까지 바꾸려고 했습니다. 실행 결과는 이 단계와 상관없습니다. 다만 바꾼 "
+        "파일을 되돌리지 못한 경우(상태 `unconfirmed`)는 예외입니다.",
+    " (the record says {state}; the final check of the tree decides)": " (기록은 {state}이지만 최종 프로젝트 검사 결과를 따릅니다)",
+    "(check the value)": "(값을 확인해 주세요)",
+    "(no longer read)": "(지금 버전에서는 읽지 않습니다)",
+    "moved from spring.sleuth.enabled: false switches off exporting and propagating traces only, the tracer stays "
+    "on; Spring Boot 4.1 has no key that switches all tracing off":
+        "spring.sleuth.enabled에서 옮겨 왔습니다. false면 trace를 내보내고 전파하는 것만 꺼지고 추적 자체는 켜져 있습니다. "
+        "Spring Boot 4.1에는 추적 전체를 끄는 키가 없습니다",
+    "moved from the Sleuth setting: the new key takes W3C, B3 (single header) or B3_MULTI (multiple headers); check "
+    "it matches what the services exchange":
+        "Sleuth 설정에서 옮겨 온 값입니다. 새 키는 W3C, B3(한 헤더), B3_MULTI(여러 헤더)를 받으니 서비스들이 주고받는 방식과 "
+        "맞는지 확인해 주세요",
+    "setting keys the conversion removed (the as-is project had them):": "자동 변환이 지운 설정 키(as-is 프로젝트에 있던 키):",
+    "not moved: management.tracing.export.zipkin.encoding takes JSON or PROTO3 only (no THRIFT); move the value if it "
+    "is one of them, else choose a format the Zipkin server accepts":
+        "옮기지 않았습니다. management.tracing.export.zipkin.encoding은 JSON과 PROTO3만 받습니다(THRIFT는 없습니다). 값이 그중 "
+        "하나면 새 키로 옮기고, 아니면 Zipkin 서버가 받는 형식을 골라 주세요",
+    "not moved: management.tracing.propagation.type takes W3C, B3 (single header) or B3_MULTI (multiple headers); "
+    "choose the one the services exchange":
+        "옮기지 않았습니다. management.tracing.propagation.type은 W3C, B3(한 헤더), B3_MULTI(여러 헤더)를 받습니다. 서비스들이 "
+        "주고받는 방식에 맞는 값을 골라 주세요",
+    "the end-of-life library completion could not put the project back after a try (a try whose build failed, or an "
+    "ignored file a try changed): the delivered tree was not confirmed by any build — see \"End-of-life libraries\" "
+    "and Manual follow-ups":
+        "지원 종료 라이브러리의 남은 부분을 바꾼 뒤 프로젝트를 원래대로 되돌리지 못했습니다(바꾼 뒤 빌드가 실패했거나, "
+        "자동 수정이 .gitignore가 숨기는 파일을 바꿨습니다). 결과는 어느 빌드로도 확인되지 않았습니다. 「확인해 주세요」의 "
+        "첫 항목을 봐 주세요.",
+    "nothing was tried: the replacement {ga} is not in the repository sbmig builds from; have it added there, then run "
+    "the migration again":
+        "고쳐 보지 않았습니다. 대체할 라이브러리 {ga}가 sbmig가 빌드에 쓰는 저장소에 없습니다. 저장소에 올려 달라고 요청한 뒤 "
+        "마이그레이션을 다시 실행해 주세요",
+    "completion.max_llm_tries is 0": "completion.max_llm_tries가 0입니다",
+    "internal error: {detail}": "내부 오류: {detail}",
+    "no LLM available and no stored script": "쓸 수 있는 LLM도, 저장해 둔 수정 스크립트도 없었습니다",
+    "no try left fewer leftovers": "바꿔 봐도 남은 흔적이 줄지 않았습니다",
+    "partly replaced; a try after the build could not be put back, so no build confirmed the delivered tree (see "
+    "End-of-life libraries)":
+        "일부만 교체했고 빌드 뒤 바꾼 파일을 되돌리지 못해 결과가 빌드로 확인되지 않음(아래 지원 종료 라이브러리 절)",
+    "replaced during the run (see End-of-life libraries)": "실행 중에 교체(아래 지원 종료 라이브러리 절)",
+    "not replaced: the replacement {ga} is not in the repository sbmig builds from":
+        "교체하지 않음: 대체 라이브러리 {ga}가 sbmig가 빌드에 쓰는 저장소에 없음",
+    "not replaced (see End-of-life libraries)": "교체하지 않음(아래 지원 종료 라이브러리 절)",
+    "not replaced": "교체하지 않음",
+    "a try removed a `<dependencyManagement>` entry that had to stay (it still pins a version Maven resolves, or the "
+    "dependency tree could not be read completely), so it was rolled back":
+        "남겨야 하는 `<dependencyManagement>` 항목(Maven이 가져오는 버전을 아직 정하고 있거나, 의존성 트리를 끝까지 읽지 못한 "
+        "항목)을 지운 자동 수정이라 되돌렸습니다",
+    "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but the dependency tree could not be read "
+    "completely, so sbmig could not tell whether something still brings the library; if nothing does, the entry can "
+    "be removed by hand":
+        "`<dependencyManagement>` 항목 {ga}은 남겼습니다. 선언한 pom은 없지만 의존성 트리를 끝까지 읽지 못해, 다른 "
+        "의존성이 아직 이 라이브러리를 가져오는지 sbmig가 확인하지 못했습니다. 가져오는 것이 없으면 이 항목은 직접 지워도 "
+        "됩니다",
+    "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but it still arrives through {via} and pins "
+    "the version Maven resolves; replace or exclude what brings it":
+        "`<dependencyManagement>` 항목 {ga}은 남겼습니다. 선언한 pom은 없지만 {via}가 아직 이 라이브러리를 함께 가져오고, 이 "
+        "항목이 그 버전을 정합니다. 그 의존성을 바꾸거나 이 라이브러리를 제외해 주세요",
+    "removing the unused `<dependencyManagement>` entries was undone ({reason})":
+        "쓰이지 않는 `<dependencyManagement>` 항목을 지운 것을 되돌렸습니다({reason})",
+    "(sbmig removed the old library's `<dependencyManagement>` entries that no pom declares and no build resolves "
+    "any more; no LLM, confirmed by a build)":
+        "(어느 pom도 선언하지 않고 어느 빌드도 가져오지 않는 옛 라이브러리의 `<dependencyManagement>` 항목을 sbmig가 "
+        "직접 지웠습니다. LLM은 쓰지 않았고 빌드로 확인했습니다)",
+    "removed during the run; the replacement is not declared in any final pom (see End-of-life libraries)":
+        "실행 중에 지웠지만 대체 라이브러리가 최종 pom에 없음(아래 지원 종료 라이브러리 절)",
+    "removed during the run; the replacement is not declared in any final pom":
+        "실행 중에 지웠지만 대체 라이브러리가 최종 pom에 없음",
+    "setting keys (report only; sbmig does not edit settings files):":
+        "설정 키(보고만 합니다. sbmig는 설정 파일을 고치지 않습니다):",
+    "switched off by the setting completion.enabled": "설정 completion.enabled로 꺼 두었습니다",
+    "the LLM found nothing to change: {reason}": "LLM이 바꿀 곳을 찾지 못했습니다: {reason}",
+    "the build failed after the try": "바꾼 뒤 빌드가 실패했습니다",
+    "the leftover scan did not finish": "남은 흔적을 끝까지 찾지 못했습니다",
+    "the leftover scan of the final tree did not finish: nothing is said about what is left, and the advisory's "
+    "whole follow-up is printed":
+        "최종 프로젝트의 흔적 검사를 끝내지 못했습니다. 남은 것에 대해서는 말하지 않고, 권고의 할 일 문장을 모두 보여 줍니다",
+    "the run's LLM allowance (loop.max_llm_calls) was used up": "이번 실행에 허용된 LLM 호출(loop.max_llm_calls)을 다 썼습니다",
+    "the run's time budget ran out": "이번 실행에 허용된 시간이 다 되었습니다",
+    "the try's change could not be applied": "수정을 적용하지 못했습니다",
+    "a try changed a file the project's ignore rules hide and it could not be put back":
+        "자동 수정이 .gitignore가 숨기는 파일을 바꿨는데 그 파일을 되돌리지 못했습니다",
+    "**{library}**: {state}": "**{library}**: {state}",
+    " ({why})": " ({why})",
+    "; by {by}": "; 바꾼 방법 {by}",
+    "; LLM tries: {n}": "; LLM 요청 {n}회",
+    "before: {n} item(s)": "처음 찾은 흔적: {n}건",
+    "left after the run:": "실행 뒤에도 남은 흔적:",
+    "nothing of the library is left": "남은 것이 없습니다",
+    "… and {n} more": "… 외 {n}건",
+    "left after the run: the tree is as it was before the tries": "처음 찾은 흔적이 그대로 남아 있습니다",
     "**Merge conflicts** (multi-module merge: first module in `<modules>` order wins)":
         "**모듈 병합에서 겹친 파일** (`<modules>` 순서에서 첫 모듈의 파일을 남김)",
     "Nothing beyond the usual review — the migrated project builds with the versions above.":
@@ -2033,6 +2142,34 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"버전 표기를 정리한 뒤 다시 한 빌드가 실패했는데 다음 pom을 원래대로 되돌리지 못했습니다: \g<poms>. 그래서 결과는 "
       r"어느 빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 커밋 \g<sha>(마지막으로 성공한 빌드의 프로젝트)에서 이 pom을 "
       r"가져와 주세요.")),
+    # 자동 변환이 직접 적은 버전의 확인 부탁(sbmig.report.eol.version_confirm_line)
+    (r"^confirm the versions the conversion wrote \(not managed by the Spring Boot BOM\): (?P<items>.+)$",
+     lambda m: ("자동 변환이 pom에 직접 적은 버전을 확인해 주세요. Spring Boot BOM이 정하지 않는 라이브러리입니다: "
+                + ", ".join(re.sub(r"^(\S+) (\S+) in (.+)$", r"`\1` \2(`\3`)", x.strip())
+                            for x in m.group("items").split(", ")) + ".")),
+    # 수정 단계가 되돌리지 못한 무시 파일(sbmig.core.workspace.unrestorable_note). 파일마다 한 줄이다
+    (r"^ignored file not restored: `(?P<path>[^`]+)` \((?P<state>deleted|changed)\) — .+$",
+     lambda m: (f"되돌리지 못한 파일: `{m.group('path')}`. 프로젝트의 .gitignore가 숨기는 파일인데 이번 실행의 자동 수정이 "
+                + ("이 파일을 지웠고, 결과에는 이 파일이 없습니다." if m.group("state") == "deleted"
+                   else "이 파일을 바꿨고, 결과에는 바뀐 내용이 남아 있습니다.")
+                + " sbmig가 크기나 개수 제한 때문에 복사본을 두지 않은 파일이라 되돌릴 수 없었습니다. 처음 올린 프로젝트의 파일과 비교해 주세요.")),
+    # 지원 종료 라이브러리 마무리가 .gitignore가 숨기는 파일을 바꾸고 되돌리지 못한 경우(완료 단계의 ignored-file-changed 줄)
+    ((r"^end-of-life library completion: (?P<files>.+?) could not be put back after a failed try: the project's "
+      r"ignore rules hide (?:it|them) and sbmig keeps no copy of ignored files above the shield's limits, .+$"),
+     lambda m: ("빌드가 성공한 뒤 지원 종료 라이브러리의 남은 부분을 바꾸다가 자동 수정이 "
+                + ", ".join(f"`{x.strip()}`" for x in m.group("files").split(","))
+                + " 파일을 바꿨는데 원래대로 되돌리지 못했습니다. 프로젝트의 .gitignore가 숨기는 파일이고 sbmig가 크기나 개수 "
+                  "제한 때문에 복사본을 두지 않았습니다. 그래서 이 파일에는 자동 수정이 쓴 내용이 남아 있고, 결과는 어느 "
+                  "빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 처음 올린 프로젝트의 파일과 비교해 주세요.")),
+    # 지원 종료 라이브러리 마무리가 실패한 시도 뒤 파일을 되돌리지 못한 경우(오케스트레이터의 완료 단계 줄)
+    ((r"^end-of-life library completion: (?P<files>.+?) could not be put back after a failed try, so no build "
+      r"confirmed the delivered tree; take (?:it|them) from commit (?P<sha>[0-9a-f]+) \(the tree of the last passed "
+      r"build\) before using the result$"),
+     lambda m: ("빌드가 성공한 뒤 지원 종료 라이브러리의 남은 부분을 바꾸다 빌드가 실패했는데, "
+                + ("프로젝트를" if m.group("files") == "the project"
+                   else ", ".join(f"`{x.strip()}`" for x in m.group("files").split(",")) + " 파일을")
+                + " 원래대로 되돌리지 못했습니다. 그래서 결과는 어느 빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 커밋 "
+                + m.group("sha") + "(마지막으로 성공한 빌드의 프로젝트)에서 가져와 주세요.")),
 )]}
 
 # 업그레이드를 쓸 수 없어 멈춘 사유 앞에 붙이는 문장. 실행 카드를 읽는 요청자는 설정을 바꿀 수 없으니 누구에게 넘길지부터 쓴다

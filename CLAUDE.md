@@ -209,8 +209,9 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   the as-is version is carried over, so the old jar compiles and the build is green although Hystrix does not work on
   Boot 4) decided: "이게 동작하지 않는건 되살려서 동작하도록 해주는건 맞는거 같아!" Recipe set `hystrix_resilience4j`
   (`knowledge/recipes/base/hystrix-to-resilience4j.yml`, composite `com.company.migrate.HystrixToResilience4j`), planned
-  when the analyzer finds `hystrix`, before the Boot / Framework sets in the one OpenRewrite run; it writes NO version
-  (the upgraded Spring Cloud BOM, or the restructure's rules, decide); code it cannot port (`extends HystrixCommand`)
+  when the analyzer finds `hystrix`, before the Boot / Framework sets in the one OpenRewrite run; the swap carries
+  the version sbmig resolved before the run and the pom keeps none where the Spring Cloud BOM manages the starter
+  (v2.1z-cs; it used to strip the version, which left poms unloadable); code it cannot port (`extends HystrixCommand`)
   reaches the fix loop with the `## fix-loop: hystrix` note; advisory `hystrix` ends `replaced`. Proven on the real
   pipeline with `boot2-cloud-legacy` and `boot2-hystrix-command`. Springfox and `spring-cloud-starter-sleuth` are
   replaced by the Boot 4 umbrella; other Sleuth-family artifacts are not (the company report's artifact name is still
@@ -1000,6 +1001,70 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   management entry with no tracing bridge (target `spring-boot-starter-zipkin`), and a reactor gets no springdoc
   dependency: the user wants these finished by the fix loop too ("레시피로만 판단말고 LLM에서도 변환을 시도해야"),
   and two advisory sentences are false for such a run.
+- **An end-of-life library is finished, not only listed (2026-12-02, v2.1z-cs).** The user: "hystrix, sleuth는
+  레시피로만 판단말고 LLM에서도 변환을 시도해야 할거 같은데"; Springfox in a Boot project had the same shape. Three
+  layers for `hystrix`, `sleuth`, `springfox`: (A) recipe sets planned by detected library (`springfox_ui`,
+  `hystrix_aspectj`, `sleuth_micrometer`, `springfox_legacy`, `springfox_springdoc`, `starter_logging_exclusion`,
+  beside the older `hystrix_resilience4j`); (B) a completion step after the last build passed and before the
+  version tidy (`sbmig/loop/completion.py`, detectors `sbmig/analyze/leftovers.py`, rules
+  `knowledge/libraries/completion.yml`, settings `completion`): stale management entries removed without the LLM,
+  then the stored script, then at most `max_llm_tries` asks, each followed by the planned final builds and the
+  detectors, kept only when the build passes and the leftovers are a strict subset; (C) the report built from the
+  record `RunReport.library_completions` and the final tree (`sbmig/report/eol.py`). Contract
+  `docs/INTERFACES.md` "v2.1z-cs", recipes `docs/RECIPES.md`, operators `agent-doc/17-recipe-run-ladder.md`.
+  Rules that are easy to break:
+  (1) **A recipe run leaves every pom loadable.** An MSA plan runs the recipes once per service and Maven reads
+  every module's pom each time. No composite removes a `<version>`; none holds `latest.release` (it takes release
+  candidates, and Boot 4.2.0 in a project without a Boot parent).
+  (2) **sbmig resolves every version a composite writes, before the run** (catalog `versions`: `target-boot` or
+  `repository-release`), and the values travel with the plan step. Nothing is cached in the process: `sbmig fleet`
+  and the web server run many projects in one process, and a remembered failed lookup switched the library
+  recipes off for every later project. Unresolvable = the library's sets are left out, with a plan note, and the
+  completion step does not ask about that library either.
+  (3) **No composite touches a `<dependencyManagement>` entry of the old libraries or the value of a project
+  property.** Both are shared by poms a per-service run cannot see. The upstream
+  `ChangeDependencyGroupIdAndArtifactId` rewrites a version property (`${springfox.version}`, in the parent pom
+  too), after which the next service asked for `springfox-boot-starter:3.2.1`: a swap is therefore an XML edit of
+  the ONE declared entry (own groupId and artifactId, no classifier, the literal version) under a model
+  precondition (`DependencyInsight`, `onlyDirect`) that holds only for poms of the run's selection.
+  (4) **An undeclared management entry is removed, by sbmig or by any try, only when a COMPLETE dependency tree
+  of the final builds shows that nothing resolves its artifact.** It may pin a transitive dependency. Complete =
+  every module any pom names (profile modules too) is printed; the tree is read without `-Dincludes`, because
+  with it a module without a match prints nothing. A resolving entry is held, one behind an unknown tree is left
+  (`held-management:` / `unchecked-management:` in `why`); neither is asked about and a try that removes one is
+  rolled back, a stored script included.
+  (5) **A completion try may change, and is sent, only poms and `.java` / `.kt` / `.groovy`.** Setting files are
+  never edited and never put into its prompt; setting keys are report-only (`property` rows).
+  (6) **Never a verdict, with one exception**: a tree that cannot be put back is `unconfirmed`
+  (`library-completion-unconfirmed`, `exit=2 build=FAIL`), like the version tidy's.
+  (7) **A scan that did not finish is "unknown", not "nothing left".** Detectors read only what git tracks.
+  (8) **Framework runs plan none of the library-driven sets** and run no completion step (no restructure and no
+  Spring Cloud BOM to carry a swapped starter). The commit before planned the Hystrix set for `upgrade`; that
+  run blocked. If the user wants it there, import the Spring Cloud BOM in that way first.
+  (9) **Every sentence about these libraries comes from the record and the final tree**; "applied" only when a
+  final pom declares the replacement; a held or unchecked entry never stands under "change the rest".
+  Found in shared machinery and fixed for EVERY fix loop: a roll-back deleted files the project's ignore rules
+  hide (now `Workspace.shield_ignored()` and a restore inside `revert_to`; a change is attributed to a try's own
+  write window with `shield_mark()`, because my first rule blamed a try for what the build wrote); fix prompts
+  carried credentials (`sbmig/fix/prompt_mask.py`; a try that would write the mask token into the tree is
+  rejected). Known and not fixed: a reactor with a shared root planned per service (the UPSTREAM Boot recipes
+  still change the root; the fix is one recipe run for a shared root), the structure review's unmasked poms, and
+  the list in section 5 of the contract. Nine fix rounds after two independent reviewers. **Lessons:** I
+  reversed my own decisions four times on the reviewers' evidence (twice the version rule, the unknown-tree
+  rule, the `-Dincludes` call), each time because I had decided from how a tool reads instead of running the
+  shape that hurts (per-service runs; a repository that lists pre-releases; a module that prints nothing): run
+  the hostile shape before deciding. "Nothing uses X" is a claim about the BUILD: ask the build system, check
+  that its answer is complete, and protect X when it is not; three rounds went into learning that for one
+  automatic removal. What is shared across modules (a management entry, a property, a root pom) is not a
+  recipe's to change in a per-service plan. An agent's LAST message is the only one the PM receives, and even
+  the completion notice can be lost (twice the work stood still for hours while a finished report lay in the
+  transcript): the brief says "your last message is your own report", and while agents run the PM keeps a
+  background watcher on their transcripts and reads a transcript instead of waiting. Five agents with
+  `pytest -n auto` and Maven each took the machine to a load of 100: `-n 4` and one Maven pipeline per agent.
+  **Next, approved:** facts first from Maven on the final build, then an LLM judgement of pom consistency as
+  report items; the folder layouts (`../DEV` as the WAR module, the Eclipse layout, antrun) join it: the LLM
+  reads the build files, Maven resolves the paths, and one check compares what the as-is build packaged with
+  what the result packages (memories `sbmig-versions-and-eol-libraries`, `company-layout-photos-2026-12-02`).
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

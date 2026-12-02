@@ -1,0 +1,47 @@
+# Declarative OpenRewrite recipe: the AOP starter that Resilience4j's annotations need on Spring Boot 4.
+# Planned through the recipe set `openrewrite.recipes.hystrix_aspectj` (config/default.yml) when the analyzer found the
+# library `hystrix`; it runs in the one OpenRewrite run AFTER the Spring Boot 4 / Framework 7 sets (a finishing set):
+# the Boot 4 BOM manages `spring-boot-starter-aspectj`, the Boot 2.x BOM the Hystrix composite runs under does not.
+# Without this starter `@CircuitBreaker` compiles and does nothing at run time (no aspect).
+# Where: every module whose sources use `@HystrixCommand` (AddDependency's scanner reads the sources as the run found
+# them, before the Hystrix composite changed them) or any Resilience4j type. A module that only inherits it from a
+# parent still gets it (onlyIfUsing makes AddDependency pick modules by their own sources, also in a reactor).
+# Versions: the target Spring Boot version, resolved by sbmig before the run (placeholder boot-aspectj, source
+# target-boot). AddDependency writes it when the parent chain manages the starter at another version (the umbrella's
+# 4.0.x parent) or not at all; RemoveRedundantDependencyVersions (onlyIfManagedVersionIs ANY, this starter only) then
+# removes it wherever the parent chain manages the starter, so a Spring Boot project ends with no version and a project
+# that is not Spring Boot yet keeps the target version (the restructure's rules decide under the new parent chain).
+# Nothing strips a version from a pom whose model does not manage the artifact: every pom stays loadable.
+# <dependencyManagement> is never changed by this composite: a management entry is shared by poms a per-service run
+# cannot see and is inert once nothing declares the artifact. The completion step removes the stale entries of the
+# library after the final build, with the whole tree in view (`sbmig:stale-management`).
+# Not covered: the fallback method's Throwable parameter (code has to be judged: the fix loop's completion step).
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.Resilience4jAspectjStarter
+displayName: Add the Spring Boot AspectJ starter where Resilience4j annotations are used
+description: >
+  Adds org.springframework.boot:spring-boot-starter-aspectj (the target Spring Boot version) to every module whose sources
+  use @HystrixCommand or a Resilience4j type, so that @CircuitBreaker / @Retry / … are applied at run time.
+recipeList:
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-aspectj
+      version: "@sbmig.version:boot-aspectj@"
+      onlyIfUsing: com.netflix.hystrix.contrib.javanica.annotation.HystrixCommand
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-aspectj
+      version: "@sbmig.version:boot-aspectj@"
+      onlyIfUsing: io.github.resilience4j..*
+  # AddDependency writes the exact target version when the parent manages another patch (the umbrella's 4.0.x parent);
+  # a model step then removes it wherever the pom's parent chain manages the starter (only there: the pom stays loadable)
+  - org.openrewrite.maven.RemoveRedundantDependencyVersions:
+      groupPattern: org.springframework.boot
+      artifactPattern: spring-boot-starter-aspectj
+      onlyIfManagedVersionIs: ANY
+  # --- pom: the swapped starter, if it was written with a version and a Spring Cloud BOM manages it by now
+  - org.openrewrite.maven.RemoveRedundantDependencyVersions:
+      groupPattern: org.springframework.cloud
+      artifactPattern: spring-cloud-starter-circuitbreaker-resilience4j
+      onlyIfManagedVersionIs: ANY

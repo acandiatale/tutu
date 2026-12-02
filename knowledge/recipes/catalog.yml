@@ -209,8 +209,10 @@ recipes:
     origin: openrewrite
     artifact: null                 # declarative recipe of this repository (`file`), built from core recipes
     file: knowledge/recipes/base/hystrix-to-resilience4j.yml
+    versions:                      # placeholders sbmig resolves before the run (sbmig/rewrite/recipe_versions.py)
+      - {placeholder: resilience4j-starter, groupId: org.springframework.cloud, artifactId: spring-cloud-starter-circuitbreaker-resilience4j, source: repository-release}
     phase: spring
-    description: Hystrix → Resilience4j (@HystrixCommand → @CircuitBreaker, starter swap without a version, @Enable* annotations dropped, hystrix-javanica / hystrix-core / dashboard removed)
+    description: Hystrix → Resilience4j (@HystrixCommand → @CircuitBreaker, starter swap with the version sbmig resolved or none where managed, @Enable* annotations dropped, hystrix-javanica / hystrix-core / dashboard removed)
     docs: https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j.html
     covers: []
     gate: null
@@ -218,6 +220,102 @@ recipes:
     sets: [hystrix_resilience4j]   # planner gate: library `hystrix`
     verified: "2026-11"
     notes: knowledge/notes/spring-cloud.md
+
+  # ------------------------------------------------------------------ finishing sets of the end-of-life libraries
+  # Planned by detected library AFTER the Boot / Framework sets in the same run (the Boot 4 BOM manages what they add).
+  - id: com.company.migrate.Resilience4jAspectjStarter
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`), built from core recipes
+    file: knowledge/recipes/base/resilience4j-aspectj-starter.yml
+    versions:                      # placeholders sbmig resolves before the run (sbmig/rewrite/recipe_versions.py)
+      - {placeholder: boot-aspectj, groupId: org.springframework.boot, artifactId: spring-boot-starter-aspectj, source: target-boot}
+    phase: spring
+    description: spring-boot-starter-aspectj (the target Spring Boot version, none where managed) in every module whose sources use @HystrixCommand or Resilience4j, so the circuit-breaker annotations are applied at run time
+    docs: https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j.html
+    covers: []
+    gate: null
+    advisor: false
+    sets: [hystrix_aspectj]        # planner gate: library `hystrix`
+    verified: "2026-12"
+    notes: knowledge/notes/spring-cloud.md
+
+  - id: com.company.migrate.SleuthToMicrometerTracing
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`); uses rewrite-spring's property recipes
+    file: knowledge/recipes/base/sleuth-to-micrometer-tracing.yml
+    versions:                      # placeholders sbmig resolves before the run (sbmig/rewrite/recipe_versions.py)
+      - {placeholder: boot-zipkin, groupId: org.springframework.boot, artifactId: spring-boot-starter-zipkin, source: target-boot}
+      - {placeholder: boot-tracing-brave, groupId: org.springframework.boot, artifactId: spring-boot-micrometer-tracing-brave, source: target-boot}
+    phase: spring
+    description: Sleuth → Micrometer Tracing finished (every spring-cloud-sleuth-* entry removed incl. management, Zipkin variants → spring-boot-starter-zipkin (target Boot version, none where managed), plain Brave bridge → its Boot tracing module, packages and the certain setting keys moved, spring.zipkin.base-url → management.tracing.export.zipkin.endpoint)
+    docs: https://docs.spring.io/spring-boot/reference/actuator/tracing.html
+    covers: []
+    gate: null
+    advisor: false
+    sets: [sleuth_micrometer]      # planner gate: library `sleuth`
+    verified: "2026-12"
+    notes: knowledge/notes/spring-cloud.md
+
+  - id: com.company.migrate.SpringdocStarter
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`), built from core recipes
+    file: knowledge/recipes/base/springdoc-starter.yml
+    versions:                      # placeholders sbmig resolves before the run (sbmig/rewrite/recipe_versions.py)
+      - {placeholder: springdoc-webmvc, groupId: org.springdoc, artifactId: springdoc-openapi-starter-webmvc-ui, source: repository-release}
+      - {placeholder: springdoc-webflux, groupId: org.springdoc, artifactId: springdoc-openapi-starter-webflux-ui, source: repository-release}
+    phase: spring
+    description: springdoc-openapi-starter-webmvc-ui / -webflux-ui (the newest stable release sbmig resolved) in every module whose sources use Springfox / Swagger / OpenAPI 3 / springdoc (also in a reactor), every io.springfox entry removed
+    docs: https://springdoc.org/#migrating-from-springfox
+    covers: []
+    gate: null
+    advisor: false
+    sets: [springfox_springdoc]    # planner gate: library `springfox`
+    verified: "2026-12"
+    notes: knowledge/notes/spring-cloud.md
+
+  - id: com.company.migrate.SpringfoxUiToSpringdoc
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`), built from core recipes
+    file: knowledge/recipes/base/springfox-ui-to-springdoc.yml
+    versions:                      # placeholders sbmig resolves before the run (sbmig/rewrite/recipe_versions.py)
+      - {placeholder: springdoc-webmvc, groupId: org.springdoc, artifactId: springdoc-openapi-starter-webmvc-ui, source: repository-release}
+      - {placeholder: springdoc-webflux, groupId: org.springdoc, artifactId: springdoc-openapi-starter-webflux-ui, source: repository-release}
+    phase: spring
+    description: springfox-boot-starter / springfox-swagger-ui swapped in place for the springdoc starter of the module's web kind (the newest stable release sbmig resolved), before the Boot / Framework sets
+    docs: https://springdoc.org/#migrating-from-springfox
+    covers: []
+    gate: null
+    advisor: false
+    sets: [springfox_ui]           # planner gate: library `springfox`
+    verified: "2026-12"
+    notes: knowledge/notes/spring-cloud.md
+
+  - id: com.company.migrate.SpringFoxToSpringDocCode
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`); uses rewrite-spring's springdoc recipes
+    file: knowledge/recipes/base/springfox-to-springdoc-code.yml
+    phase: spring
+    description: the source part of SpringFoxToSpringDoc without its dependency step (which adds springdoc-openapi-ui 1.5.x to every top-level pom), for projects that are not Spring Boot
+    docs: https://docs.openrewrite.org/recipes/java/springdoc/springfoxtospringdoc
+    covers: []
+    gate: null
+    advisor: false
+    sets: [springfox_legacy]   # planner gate: library `springfox`, not spring_boot
+    verified: "2026-12"
+    notes: knowledge/notes/spring-cloud.md
+
+  - id: com.company.migrate.StarterLoggingExclusion
+    origin: openrewrite
+    artifact: null                 # declarative recipe of this repository (`file`), built from core recipes
+    file: knowledge/recipes/base/starter-logging-exclusion.yml
+    phase: spring
+    description: the starters the finishing sets add (aspectj, zipkin, springdoc) get the spring-boot-starter-logging exclusion in a pom whose dependencies already exclude it (Log4j2 projects); other poms untouched
+    docs: https://docs.spring.io/spring-boot/how-to/logging.html
+    covers: []
+    gate: null
+    advisor: false
+    sets: [starter_logging_exclusion]   # planner: whenever a finishing set of hystrix / sleuth / springfox is planned
+    verified: "2026-12"
 
   # ------------------------------------------------------------------ non-advisor upstream recipes
   - id: org.openrewrite.java.spring.boot4.SpringBootProperties_4_0
@@ -384,7 +482,7 @@ recipes:
     covers: []
     gate: null
     advisor: false
-    sets: []
+    sets: []   # Boot projects run it inside the umbrella; others run com.company.migrate.SpringFoxToSpringDocCode
     verified: "2026-10"
     notes: knowledge/notes/spring-cloud.md
 
@@ -397,7 +495,7 @@ recipes:
     covers: []
     gate: null
     advisor: false
-    sets: []
+    sets: [springfox_legacy]   # after SpringFoxToSpringDoc, projects that are not Spring Boot
     verified: "2026-10"
     notes: knowledge/notes/spring-cloud.md
 
@@ -678,3 +776,195 @@ recipes:
     advisor: false
     sets: []
     verified: "2026-11"
+
+  - id: org.openrewrite.maven.AddDependency
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-maven), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — add a Maven dependency; with onlyIfUsing only to the modules whose own sources use the type (without it a module whose parent pom is in the project is skipped)
+    docs: https://docs.openrewrite.org/recipes/maven/adddependency
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.ChangePackage
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-java), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — rename a package (imports, references, optionally sub-packages)
+    docs: https://docs.openrewrite.org/recipes/java/changepackage
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.spring.ChangeSpringPropertyKey
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — rename a Spring setting key in .properties, .yml and @Value / @ConditionalOnProperty
+    docs: https://docs.openrewrite.org/recipes/java/spring/changespringpropertykey
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.spring.ChangeSpringPropertyValue
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — change a Spring setting's value (with regex true, oldValue is a pattern and newValue may use its groups)
+    docs: https://docs.openrewrite.org/recipes/java/spring/changespringpropertyvalue
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.xml.search.FindTags
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-xml), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — find XML tags by XPath; as a precondition it limits a recipe to the files that have them
+    docs: https://docs.openrewrite.org/recipes/xml/search/findtags
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.xml.AddOrUpdateChildTag
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-xml), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — add a child tag under the tags an XPath selects (replaceExisting false keeps an existing one)
+    docs: https://docs.openrewrite.org/recipes/xml/addorupdatechildtag
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.maven.search.DoesNotIncludeDependency
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-maven), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — as a precondition, limits a recipe to the poms that do not declare (onlyDirect) or resolve a dependency
+    docs: https://docs.openrewrite.org/recipes/maven/search/doesnotincludedependency
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.maven.UpgradeDependencyVersion
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-maven), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — raise a declared dependency's version (a model step; with overrideManagedVersion false a managed one is left alone)
+    docs: https://docs.openrewrite.org/recipes/maven/upgradedependencyversion
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.maven.search.DependencyInsight
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-maven), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — as a precondition, limits a recipe to the poms that resolve a dependency (scope required; onlyDirect for the pom's own)
+    docs: https://docs.openrewrite.org/recipes/maven/search/dependencyinsight
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.AddCommentToMethodInvocations
+    origin: openrewrite
+    artifact: null                 # core recipe (rewrite-java), bundled with rewrite-maven-plugin
+    phase: spring
+    description: building block — add a comment to invocations matching a method pattern
+    docs: https://docs.openrewrite.org/recipes/java/addcommenttomethodinvocations
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.springdoc.SwaggerToSpringDoc
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — Swagger 1.5 annotations to OpenAPI 3, @EnableSwagger2 removed, Docket bean migrated (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/springdoc/swaggertospringdoc
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.spring.doc.ApiInfoBuilderToInfo
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — Springfox ApiInfoBuilder to OpenAPI Info (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/spring/doc/apiinfobuildertoinfo
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.spring.doc.SecurityContextToSecurityScheme
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — Springfox SecurityContext to OpenAPI SecurityScheme (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/spring/doc/securitycontexttosecurityscheme
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.spring.doc.MigrateSpringFoxSecurityConfiguration
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — Springfox security configuration (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/spring/doc/migratespringfoxsecurityconfiguration
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.springdoc.MigrateSpringdocCommon
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — springdoc-openapi-common types to the starter-common names (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/springdoc/migratespringdoccommon
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"
+
+  - id: org.openrewrite.java.springdoc.CleanupRemainingSpringfox
+    origin: openrewrite
+    artifact: org.openrewrite.recipe:rewrite-spring
+    phase: spring
+    description: building block — unused private members left after the Docket migration (part of SpringFoxToSpringDoc)
+    docs: https://docs.openrewrite.org/recipes/java/springdoc/cleanupremainingspringfox
+    covers: []
+    gate: null
+    advisor: false
+    sets: []
+    verified: "2026-12"

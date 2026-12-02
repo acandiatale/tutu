@@ -24,6 +24,13 @@ compile (recorded, never fixed); verify.build's fix loop (`loop.phases.verify`) 
   right after the jakarta bucket and before the Framework / Security / … / Boot sets (the starter swap sees
   the as-is Spring Cloud BOM); one plan note. The composite is a declarative recipe of this repository
   (`knowledge/recipes/base/hystrix-to-resilience4j.yml`, catalog `file`).
+  Finishing sets of the end-of-life libraries (`_EOL_FINISH_SETS`), right after the Boot bucket so that the Boot 4
+  BOM manages what they add: `hystrix_aspectj` (library `hystrix`), `sleuth_micrometer` (`sleuth`),
+  `springfox_legacy` (`springfox`, every case except spring_boot: the umbrella runs it there) followed by
+  `springfox_springdoc` (`springfox`), then `starter_logging_exclusion` last; one plan note each. A framework run
+  (scope jdk-jakarta: `reduced` and `upgrade`) gets none of the library-driven sets (`_LIBRARY_SETS`, the Hystrix
+  set included), even when `framework.recipe_sets` / `upgrade.recipe_sets` lists one: it has no restructure to
+  decide the versions a swap needs. Contract: `docs/INTERFACES.md "v2.1z-cs"`.
 * `transform.compile` (StepKind.BUILD, Phase.TRANSFORM, `mvn clean compile`, only with
   `plan.compile_after_rewrite`): every error goes on the run's error list (seen `compile`), nothing is fixed.
   Planned whenever the project has java sources (also when no recipe applied). MSA: one at the root
@@ -91,11 +98,16 @@ V1_LOOP_PHASES = ("jdk21", "spring", "restructure")
 # Servlet 6 제거 레시피는 jakarta.servlet 타입에 적용된다. 그래서 javax를 jakarta로 바꾼 다음에 실행한다
 # Hystrix 전환은 Boot / Framework 세트보다 먼저 실행한다. as-is Spring Cloud BOM이 pom에 남아 있어야 starter를 바꾼다
 # Boot 세트는 Boot 프로젝트에만 들어간다. 레거시 세트와 함께 들어가지 않는다. 두 번째 값은 단계 제목에 쓴다
+# 수명이 끝난 라이브러리의 마무리 묶음은 Boot / Framework 묶음 뒤에 둔다. 그래야 Boot 4 BOM이 넣는 starter의 버전을 관리한다
 _BUCKETS: tuple[tuple[str, str], ...] = (
     ("jdk21", "Java 21"), ("jakarta", "jakarta"), ("hystrix", "Hystrix → Resilience4j"),
+    ("springfox_ui", "Springfox UI → springdoc"),
     ("framework", "Spring Framework 7"),
     ("security", "Spring Security 7"), ("batch", "Spring Batch 6"), ("hibernate", "Hibernate 7.1"),
-    ("boot", "Spring Boot 4.1"), ("junit5", "JUnit 5"), ("extra", "extra recipes"),
+    ("boot", "Spring Boot 4.1"),
+    ("hystrix_finish", "Resilience4j AOP starter"), ("sleuth", "Sleuth → Micrometer Tracing"),
+    ("springfox", "Springfox → springdoc"), ("logging", "starter logging exclusions"),
+    ("junit5", "JUnit 5"), ("extra", "extra recipes"),
 )
 
 
@@ -215,6 +227,8 @@ def _case_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = "")
                      "itself)")
     if "hystrix" in facts.libs:
         _hystrix_bucket(rs, out, notes, where)
+    _eol_finish_buckets(facts, rs, out, notes, where)
+    _version_gate(out, cfg, notes, where)
     if "junit4" in facts.libs and case != CaseType.UNKNOWN:
         if rs.junit5:
             out["junit5"] = list(rs.junit5)
@@ -235,10 +249,129 @@ def _hystrix_bucket(rs: RecipeSetConfig, out: dict[str, list[str]], notes: list[
     if ids:
         out["hystrix"] = ids
         notes.append(f"transform{where}: hystrix detected → Hystrix → Resilience4j set {_chain(ids)} before the Boot / "
-                     "Framework sets (no version written: the restructure's version rules decide the new starter)")
+                     "Framework sets (the new starter: none where a BOM manages it, else the newest stable release "
+                     "sbmig resolves)")
     else:
         notes.append(f"transform{where}: hystrix detected, the hystrix_resilience4j set is empty → Hystrix stays at "
                      "its as-is version")
+
+
+# 분석기가 찾은 수명 끝 라이브러리별 마무리 묶음: (라이브러리, 묶음, 세트 이름들, 제목).
+# springfox_legacy는 Boot 프로젝트가 아닐 때만 넣는다. Boot 프로젝트는 상위 레시피가 같은 변환을 한다
+_EOL_FINISH_SETS: tuple[tuple[str, str, tuple[str, ...], str, str], ...] = (
+    ("hystrix", "hystrix_finish", ("hystrix_aspectj",), "Resilience4j AOP starter",
+     "the target Spring Boot version, none where the parent chain manages it"),
+    ("sleuth", "sleuth", ("sleuth_micrometer",), "Sleuth → Micrometer Tracing",
+     "the target Spring Boot version, none where the parent chain manages it"),
+    ("springfox", "springfox", ("springfox_legacy", "springfox_springdoc"), "Springfox → springdoc",
+     "springdoc on the newest stable release sbmig resolves from the repository"),
+)
+# 분석기가 찾은 라이브러리로 정하는 세트. 사내 프레임워크 실행에는 하나도 넣지 않는다
+# 그 실행에는 재구성과 버전 규칙이 없어서 바꾼 의존성의 버전을 정할 곳이 없다
+_LIBRARY_SETS = ("hystrix_resilience4j", "hystrix_aspectj", "sleuth_micrometer", "springfox_legacy",
+                 "springfox_springdoc", "springfox_ui", "starter_logging_exclusion")
+# 위 세트를 정하는 라이브러리. 사내 프레임워크 실행에서는 안내만 한다
+_EOL_LIBRARIES = ("hystrix", "sleuth", "springfox")
+
+
+def _eol_finish_buckets(facts: _Facts, rs: RecipeSetConfig, out: dict[str, list[str]], notes: list[str],
+                        where: str) -> None:
+    """분석기가 Hystrix / Sleuth / Springfox를 찾았을 때 마무리 묶음을 넣고 노트 한 줄씩 남긴다.
+    묶음은 Boot / Framework 묶음 뒤에 실행된다. 세트가 비어 있으면 넣지 않고 그렇다는 노트만 남긴다.
+
+    `springfox_legacy` (SpringFoxToSpringDoc + UpgradeSpringDoc_3_0) only for a case other than spring_boot: the
+    Boot umbrella runs both itself. The finishing composites write no version (the restructure decides)."""
+    for lib, bucket, set_names, title, version in _EOL_FINISH_SETS:
+        if lib not in facts.libs:
+            continue
+        names = [n for n in set_names if not (n == "springfox_legacy" and facts.case == CaseType.SPRING_BOOT)]
+        ids: list[str] = []
+        for n in names:
+            ids += [i for i in getattr(rs, n, []) or [] if i not in ids]
+        if ids:
+            out[bucket] = ids
+            notes.append(f"transform{where}: {lib} detected → {title} set {_chain(ids)} after the Boot / Framework "
+                         f"sets ({version})")
+        else:
+            notes.append(f"transform{where}: {lib} detected, the {' / '.join(names)} set is empty → what the other "
+                         "recipes leave of it goes to the fix loop")
+    if "springfox" in facts.libs and out.get("springfox"):
+        # Springfox UI / Boot 연동 아티팩트는 Boot / Framework 묶음보다 먼저 그 자리에서 바꾼다
+        out["springfox_ui"] = list(rs.springfox_ui or [])
+    _logging_bucket(rs, out, notes, where)
+
+
+def _logging_bucket(rs: RecipeSetConfig, out: dict[str, list[str]], notes: list[str], where: str) -> None:
+    """마무리 묶음이 하나라도 들어갔으면 맨 뒤에 ``starter_logging_exclusion`` 세트를 넣는다.
+
+    The shared rule runs once after every finishing set, so each starter they add is in the pom when it runs."""
+    if not any(out.get(b) for b in ("hystrix_finish", "sleuth", "springfox")):
+        return
+    ids = [i for i in rs.starter_logging_exclusion or [] if i not in out["logging"]]
+    if ids:
+        out["logging"] += ids
+        notes.append(f"transform{where}: finishing sets planned → {_chain(ids)} last (the starters they add get the "
+                     "spring-boot-starter-logging exclusion in a pom whose dependencies already exclude it)")
+
+
+# 버전이 필요한 라이브러리 묶음끼리의 그룹. 한 세트의 버전을 정하지 못하면 그룹 전체를 뺀다
+# (묶음 이름, 세트 이름). 반쯤 바꾼 상태를 남기지 않으려는 것이다
+_VERSION_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("hystrix", (("hystrix", "hystrix_resilience4j"), ("hystrix_finish", "hystrix_aspectj"))),
+    ("sleuth", (("sleuth", "sleuth_micrometer"),)),
+    ("springfox", (("springfox_ui", "springfox_ui"), ("springfox", "springfox_springdoc"))),
+)
+# 계획 단계 params에서 정한 버전을 담는 키. 실행기가 이 값으로 자리표시자를 바꾼다
+RECIPE_VERSIONS_PARAM = "recipe_versions"
+_VERSIONS_KEY = "_versions"                  # 묶음 dict 안에서 정한 버전을 나르는 키(실행 순서에는 없다)
+
+
+def _version_gate(out: dict[str, list[str]], cfg: Config, notes: list[str], where: str) -> None:
+    """계획한 라이브러리 묶음의 버전 자리표시자를 정한다. 정하지 못한 버전이 있으면 그 그룹의 묶음을 모두 뺀다.
+    정한 버전과 뺀 이유는 계획 노트로 남긴다. 마무리 묶음이 하나도 남지 않으면 로그 제외 묶음도 뺀다.
+
+    One note per artifact that could not be resolved, in the fixed shape
+    `transform[ [svc]]: recipe set <set> left out: <groupId>:<artifactId> not found in the repository` (or
+    `… not found (the repository did not answer)`); the completion step reads it. The resolved values are one note
+    `transform: recipe versions: <placeholder> = <value> (<source>: …); …`."""
+    from sbmig.rewrite import recipe_versions
+
+    resolved: list[str] = []
+    values: dict[str, dict[str, str]] = {}
+    for lib, group in _VERSION_GROUPS:
+        ids = [i for bucket, _set in group for i in out.get(bucket, [])]
+        if not ids:
+            continue
+        res = recipe_versions.resolve(ids, cfg)
+        if not res.missing:
+            resolved += [v.describe() for v in res.resolved if v.describe() not in resolved]
+            values.update(recipe_versions.to_params(res))
+            continue
+        # 뺀 세트에는 '넣었다'는 노트를 남기지 않는다. 뺐다는 노트만 남는다
+        notes[:] = [n for n in notes if not n.startswith(f"transform{where}: {lib} detected → ")]
+        needs = {rid: {d["placeholder"] for _r, d in recipe_versions.declared([rid], cfg)} for rid in ids}
+        for bucket, set_name in group:
+            if not out.get(bucket):
+                continue
+            # 한 묶음에 세트가 둘 있으면(springfox_legacy + springfox_springdoc) 둘 다 이름을 쓴다
+            names = [n for n, bk in _REDUCED_SET_BUCKET.items()
+                     if bk == bucket and any(i in out[bucket] for i in getattr(cfg.openrewrite.recipes, n, []) or [])]
+            set_name = " / ".join(names) or set_name
+            own = [v for v in res.missing if any(v.placeholder in needs[i] for i in out[bucket])]
+            for v in own:
+                notes.append(f"transform{where}: recipe set {set_name} left out: {v.ga} {v.why}")
+            if not own:
+                first = res.missing[0]
+                notes.append(f"transform{where}: recipe set {set_name} left out with the {first.ga} set "
+                             f"({first.ga} {first.why})")
+            out[bucket] = []
+    if out.get("logging") and not any(out.get(b) for b in ("hystrix_finish", "sleuth", "springfox")):
+        out["logging"] = []
+        notes[:] = [n for n in notes if not n.startswith(f"transform{where}: finishing sets planned → ")]
+    if resolved:
+        notes.append(f"transform{where}: recipe versions: " + "; ".join(resolved))
+    if values:
+        out[_VERSIONS_KEY] = values          # type: ignore[assignment]
 
 
 def _flatten(buckets: dict[str, list[str]]) -> list[str]:
@@ -254,9 +387,15 @@ def _flatten(buckets: dict[str, list[str]]) -> list[str]:
 def _union(parts: list[dict[str, list[str]]]) -> dict[str, list[str]]:
     """여러 대상의 레시피 묶음을 하나로 합친다. MSA 루트에서 한 번에 실행할 때 쓴다."""
     out: dict[str, list[str]] = {k: [] for k, _ in _BUCKETS}
+    versions: dict[str, Any] = {}
     for b in parts:
         for k, ids in b.items():
+            if k == _VERSIONS_KEY:
+                versions.update(ids)         # type: ignore[arg-type]
+                continue
             out[k] += [i for i in ids if i not in out[k]]
+    if versions:
+        out[_VERSIONS_KEY] = versions        # type: ignore[assignment]
     return out
 
 
@@ -300,9 +439,21 @@ def _transform_step(facts: _Facts, cfg: Config, notes: list[str], *, svc: Option
     return PlanStep(
         id=TRANSFORM + _sfx(svc), kind=StepKind.OPENREWRITE, phase=Phase.TRANSFORM,
         title="OpenRewrite in one run: " + " + ".join(parts) + (f" ({svc})" if svc else ""),
-        recipes=recipes, target=target, params={"service": svc} if svc else {},
+        recipes=recipes, target=target, params=_step_params(svc, buckets),
         reason=f"v2 case {title_case or facts.case.value}: Java 21 / jakarta / Spring Boot recipes in one run on the "
                "as-is classpath (type attribution), no build before the restructure (business decision)")
+
+
+def _step_params(svc: Optional[str], buckets: dict[str, list[str]]) -> dict[str, Any]:
+    """변환 단계의 params를 만든다. 서비스 이름과, 계획이 정한 레시피 버전(있을 때)을 담는다.
+
+    `recipe_versions` = {placeholder: {value, source, groupId, artifactId}} of the sets in this step: the runner
+    substitutes exactly these values (the plan travels to the run, plan.json included)."""
+    params: dict[str, Any] = {"service": svc} if svc else {}
+    versions = buckets.get(_VERSIONS_KEY)
+    if versions:
+        params[RECIPE_VERSIONS_PARAM] = dict(versions)   # type: ignore[arg-type]
+    return params
 
 
 def _review_step(restructure_step: str, cfg: Config, notes: list[str]) -> Optional[PlanStep]:
@@ -757,7 +908,10 @@ def is_upgrade_scope_note(note: str) -> bool:
 _REDUCED_SET_BUCKET: dict[str, str] = {
     "jdk21": "jdk21", "jakarta": "jakarta", "servlet_jakarta_10": "jakarta", "spring_framework_7": "framework",
     "spring_security_7": "security", "spring_batch_6": "batch", "hibernate_7": "hibernate", "spring_boot_4": "boot",
-    "hystrix_resilience4j": "hystrix", "junit5": "junit5",
+    "hystrix_resilience4j": "hystrix", "hystrix_aspectj": "hystrix_finish", "sleuth_micrometer": "sleuth",
+    "springfox_legacy": "springfox", "springfox_springdoc": "springfox", "springfox_ui": "springfox_ui",
+    "starter_logging_exclusion": "logging",
+    "junit5": "junit5",
 }
 
 
@@ -767,6 +921,7 @@ def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = 
     ``sets``를 주면 그 목록을 쓴다(업그레이드한 실행의 ``upgrade.recipe_sets``).
     - jakarta 세트는 EE javax import가 없는 pure_java / unknown에는 넣지 않는다
     - servlet_jakarta_10 세트는 jakarta 세트가 들어갈 때만 jakarta 뒤에 넣는다
+    - 라이브러리로 정하는 세트(hystrix_resilience4j, 마무리 묶음 등)는 목록에 있어도 넣지 않는다
     - 나머지 세트는 목록에 있으면 조건 없이 넣는다. extra는 쓰지 않는다
     - 노트에는 넣은 세트와 목록에 있지만 뺀 세트를 남긴다"""
     rs = cfg.openrewrite.recipes
@@ -801,6 +956,10 @@ def _reduced_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = 
         if name == "servlet_jakarta_10" and not jakarta_ok:
             left.append("servlet_jakarta_10 (no jakarta set planned)")
             continue
+        if name in _LIBRARY_SETS:
+            # 라이브러리 전환은 재구성이 버전을 정하는 전체 이관에서만 한다
+            left.append(f"{name} (a library-driven set: a framework run keeps end-of-life libraries advisory-only)")
+            continue
         ids = list(getattr(rs, name, []) or [])
         if not ids:
             left.append(f"{name} (the set is empty)")
@@ -827,7 +986,13 @@ def _upgrade_buckets(facts: _Facts, cfg: Config, notes: list[str], label: str = 
         return _reduced_buckets(facts, cfg, notes, label, sets=sets)
     case = facts.case if facts.case != CaseType.MSA else CaseType.SPRING_BOOT
     notes.append(f"transform{where}: framework upgrade planned → the recipe sets of a full {case.value} run")
-    return _case_buckets(_Facts(case, facts.libs, facts.javax), cfg, notes, label)
+    # 수명 끝 라이브러리는 안내만 한다. 이 실행에는 바꾼 의존성의 버전을 정할 재구성이 없다
+    eol = sorted(set(facts.libs) & set(_EOL_LIBRARIES))
+    if eol:
+        notes.append(f"transform{where}: {', '.join(eol)} detected → advisory only in a framework run (no library "
+                     "recipe: no restructure decides the versions a swap needs)")
+    libs = set(facts.libs) - set(_EOL_LIBRARIES)
+    return _case_buckets(_Facts(case, libs, facts.javax), cfg, notes, label)
 
 
 def _reduced_transform_step(buckets: dict[str, list[str]], cfg: Config, notes: list[str], *,
@@ -851,7 +1016,7 @@ def _reduced_transform_step(buckets: dict[str, list[str]], cfg: Config, notes: l
     return PlanStep(
         id=TRANSFORM + _sfx(svc), kind=StepKind.OPENREWRITE, phase=Phase.TRANSFORM,
         title="OpenRewrite in one run: " + " + ".join(parts) + (f" ({svc})" if svc else ""),
-        recipes=[recipe_ref(i, cfg) for i in ids], target=target, params={"service": svc} if svc else {},
+        recipes=[recipe_ref(i, cfg) for i in ids], target=target, params=_step_params(svc, buckets),
         reason=reason)
 
 
@@ -969,7 +1134,10 @@ def v2_recipe_scope(cfg: Optional[Config] = None) -> set[str]:
     조언자의 허용 목록을 이 범위로 좁힐 때 쓴다."""
     rs = cfg.openrewrite.recipes if cfg is not None else RecipeSetConfig()
     ids = {*rs.jdk21, *rs.jakarta, *rs.servlet_jakarta_10, *rs.spring_boot_4, *rs.spring_framework_7,
-           *rs.spring_security_7, *rs.spring_batch_6, *rs.hibernate_7, *rs.hystrix_resilience4j, *rs.junit5}
+           *rs.spring_security_7, *rs.spring_batch_6, *rs.hibernate_7, *rs.hystrix_resilience4j, *rs.hystrix_aspectj,
+           *rs.sleuth_micrometer, *rs.springfox_legacy, *rs.springfox_springdoc, *rs.springfox_ui,
+           *rs.starter_logging_exclusion,
+           *rs.junit5}
     for extra in (rs.extra or {}).values():
         ids.update(extra)
     return ids

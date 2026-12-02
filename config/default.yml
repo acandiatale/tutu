@@ -473,6 +473,35 @@ openrewrite:
     # 빈 목록([])이면 끄고, 그때 Hystrix는 as-is 버전 그대로 남는다.
     hystrix_resilience4j:
       - com.company.migrate.HystrixToResilience4j
+    # 수명이 끝난 라이브러리(Hystrix, Sleuth, Springfox)를 끝까지 바꾸는 마무리 묶음. 그 라이브러리를 쓰는 프로젝트에만
+    # 넣고, Boot / Framework 레시피 뒤에 실행한다. 레시피가 쓰는 버전은 실행 전에 sbmig가 정한다. Spring Boot starter는
+    # 목표 Boot 버전이고 그 밖의 것은 저장소의 최신 안정 릴리스다. 상위 pom이 관리하는 아티팩트에는 버전을 쓰지 않는다.
+    # 저장소에서 버전을 찾지 못한 라이브러리는 그 묶음을 통째로 빼고 계획 메모에 남긴다.
+    # 사내 프레임워크 실행(JDK 21, Jakarta만 적용, 프레임워크 업그레이드)에는 Hystrix 묶음을 포함해 하나도 넣지 않는다.
+    #   hystrix_aspectj: Resilience4j 어노테이션이 실제로 동작하도록 그 어노테이션을 쓰는 모듈에 AspectJ starter를 넣는다
+    #   sleuth_micrometer: 남은 Sleuth 의존성을 모두 지우고, Zipkin을 쓰던 프로젝트에는 spring-boot-starter-zipkin을 넣고,
+    #                      확실히 대응되는 설정 키를 옮긴다. 옮기지 못한 키는 보고서에 이름으로 남는다
+    #   springfox_legacy: Spring Boot가 아닌 프로젝트에서 Springfox를 springdoc으로 바꾼다(Boot 프로젝트는 상위 레시피가 한다)
+    #   springfox_springdoc: OpenAPI 어노테이션을 쓰는 모듈마다 springdoc starter를 넣는다(여러 모듈 프로젝트 포함).
+    #                        어노테이션만 쓰고 Swagger v3 어노테이션 아티팩트를 직접 가진 모듈에는 넣지 않는다
+    # 빈 목록([])이면 그 묶음을 끄고, 남은 부분은 빌드 뒤 수정 루프의 마무리 단계가 맡는다.
+    hystrix_aspectj:
+      - com.company.migrate.Resilience4jAspectjStarter
+    sleuth_micrometer:
+      - com.company.migrate.SleuthToMicrometerTracing
+    springfox_legacy:
+      - com.company.migrate.SpringFoxToSpringDocCode
+      - org.openrewrite.java.springdoc.UpgradeSpringDoc_3_0
+    # Springfox 화면(UI)이나 Boot 연동 아티팩트(springfox-boot-starter, springfox-swagger-ui)를 그 자리에서 springdoc
+    # starter로 바꾼다. Swagger 어노테이션을 쓰지 않는 모듈도 API 문서 화면이 그대로 남는다. Boot / Framework 레시피보다 먼저 실행한다.
+    springfox_ui:
+      - com.company.migrate.SpringfoxUiToSpringdoc
+    springfox_springdoc:
+      - com.company.migrate.SpringdocStarter
+    # 위 마무리 묶음이 하나라도 들어가면 맨 뒤에 실행한다. 모듈이 실제로 Log4j SLF4J 바인딩을 쓰고 있거나 pom이
+    # spring-boot-starter-logging을 직접 빼 둔 경우에, 마무리 묶음이 넣은 starter에도 같은 제외를 붙인다. Logback을 쓰는 pom은 건드리지 않는다.
+    starter_logging_exclusion:
+      - com.company.migrate.StarterLoggingExclusion
   timeout_minutes: 40                    # 레시피 실행 한 번의 시간 상한(분). 큰 프로젝트에서 타임아웃이 나면 늘린다
   # 레시피를 실행하는 Maven JVM 옵션. 메모리 부족(OutOfMemoryError)이 나면 한 번은 더 큰 메모리로 다시 실행한다.
   jvm_args: ["-Xmx4g"]
@@ -1026,6 +1055,21 @@ advisories:
   # 부모를 바꾼 뒤 더는 관리되지 않아 as-is 버전으로 고정해 둔 의존성을 인수인계에 기록할지 여부.
   report_carried_over: true
   max_from_here: 40                # 인수인계의 "이제부터 할 일" 목록에 보여 줄 최대 항목 수
+
+# --------------------------------------------------------------------------------------
+# completion: 지원 종료 라이브러리(Hystrix, Sleuth, Springfox)의 교체 마무리
+# --------------------------------------------------------------------------------------
+# 빌드가 통과한 뒤에도 레시피가 다 바꾸지 못한 흔적(옛 의존성, import, 설정 키, 빠진 것이 있는 사용처)이 남아 있으면
+# 수정 루프가 한 번 더 고쳐 봅니다. 고친 뒤 다시 빌드해서 통과하고 흔적이 줄어든 경우만 남기고, 아니면 되돌립니다.
+# 이 단계 때문에 성공한 실행이 실패로 바뀌는 일은 없습니다.
+completion:
+  enabled: true                    # false면 흔적을 찾기만 하고 고치지 않습니다(보고서에는 남은 흔적이 나옵니다)
+  max_llm_tries: 2                 # 라이브러리 하나에 LLM에 묻는 최대 횟수(KB에 저장된 스크립트 재사용은 세지 않습니다)
+  libraries: [hystrix, sleuth, springfox]   # 마무리할 라이브러리(권고 id)
+  file: knowledge/libraries/completion.yml  # 흔적을 찾는 규칙
+  extra_files: []                  # 회사가 더하거나 바꾸는 규칙 파일(같은 형식, 라이브러리 id로 합치고 뒤 파일이 우선합니다)
+  max_files: 20000                 # 흔적을 찾을 때 읽는 파일 수의 상한(아주 큰 프로젝트에서 시간을 묶어 둡니다)
+  max_file_kb: 8192                # 파일 하나의 최대 크기(KB). 이보다 큰 파일이 있으면 남은 흔적을 알 수 없어 마무리를 하지 않습니다(생성된 소스는 몇 MB일 수 있습니다)
 
 # --------------------------------------------------------------------------------------
 # externalized: 외부에서 주입되던 설정 (분석 -> 재구성 -> 인수인계)

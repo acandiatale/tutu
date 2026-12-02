@@ -1,0 +1,162 @@
+# Declarative OpenRewrite recipe: finish Spring Cloud Sleuth -> Micrometer Tracing on Spring Boot 4.
+# Planned through the recipe set `openrewrite.recipes.sleuth_micrometer` (config/default.yml) when the analyzer found
+# the library `sleuth`; it runs in the one OpenRewrite run AFTER the Spring Boot 4 / Framework 7 sets (a finishing
+# set). In a Boot project the umbrella's own MigrateCloudSleuthToMicrometerTracing has run before it; this recipe
+# removes what that one leaves and does the same work for a project that is not Spring Boot yet.
+# Pom: the Zipkin variants (spring-cloud-sleuth-zipkin, spring-cloud-starter-zipkin, and the zipkin-reporter-brave the
+# umbrella puts in their place) become org.springframework.boot:spring-boot-starter-zipkin, which brings the Brave
+# bridge, the tracing auto-configuration and the Zipkin reporter. Every other declared Sleuth dependency goes.
+# <dependencyManagement> is never changed by this composite: a management entry is shared by poms a per-service run
+# cannot see and is inert once nothing declares the artifact. The completion step removes the stale entries of the
+# library after the final build, with the whole tree in view (`sbmig:stale-management`).
+# Plain Sleuth: after the umbrella the module holds micrometer-tracing-bridge-brave only, and Spring Boot 4 starts no
+# tracer without its tracing module. spring-boot-micrometer-tracing-brave does NOT bring the bridge (its 4.1.0 pom:
+# spring-boot, -micrometer-observation, -micrometer-tracing, micrometer-tracing), so the bridge stays and the module is
+# added beside it, in a module whose pom declares the Brave bridge and resolves no Boot tracing module and no
+# OpenTelemetry artifact. The OpenTelemetry variant is left as it is (a leftover for the completion step).
+# Versions: model steps only, each with the target Spring Boot version sbmig resolved before the run (placeholders
+# boot-zipkin and boot-tracing-brave, source target-boot); RemoveRedundantDependencyVersions (onlyIfManagedVersionIs
+# ANY, these two artifacts only) removes it wherever the parent chain manages the artifact, so a Spring Boot project
+# ends with no version and a project that is not Spring Boot yet keeps the target version. Nothing strips a version (every pom must stay
+# loadable for the next recipe run). Model steps run only in the poms of the run's selection.
+# Settings: only keys whose Boot 4.1 meaning is the same (spring-boot-zipkin / spring-boot-micrometer-tracing 4.1.0
+# metadata). spring.zipkin.base-url holds a base URL, the new key the full span endpoint: `/api/v2/spans` is appended
+# only to a value that is exactly scheme://host[:port]; any other value keeps its text (the owners check it).
+# Not moved (the report names them as keys Spring Boot 4 no longer reads): spring.zipkin.encoding (Boot's encoding has
+# no THRIFT), spring.sleuth.enabled (it switched tracing off; Boot 4 has only management.tracing.export.enabled, and
+# management.tracing.enabled is an error-level deprecated key in 4.1), spring.sleuth.propagation.type (Sleuth's B3 is
+# not Boot's B3), and every other spring.sleuth.* / spring.zipkin.* key.
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SleuthToMicrometerTracing
+displayName: Finish Spring Cloud Sleuth -> Micrometer Tracing (Spring Boot 4)
+description: >
+  Removes every declared Spring Cloud Sleuth dependency, replaces the Zipkin variants with
+  spring-boot-starter-zipkin, gives a plain Brave bridge its Spring Boot tracing module, moves the Sleuth packages to
+  Micrometer Tracing and the settings whose Boot 4.1 key means the same, and turns spring.zipkin.base-url into
+  management.tracing.export.zipkin.endpoint.
+recipeList:
+  # --- pom: the Zipkin variants become the Boot starter (no version where the Boot BOM manages it)
+  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
+      oldGroupId: org.springframework.cloud
+      oldArtifactId: spring-cloud-sleuth-zipkin
+      newGroupId: org.springframework.boot
+      newArtifactId: spring-boot-starter-zipkin
+      newVersion: "@sbmig.version:boot-zipkin@"
+      overrideManagedVersion: false
+      changeManagedDependency: false
+  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
+      oldGroupId: org.springframework.cloud
+      oldArtifactId: spring-cloud-starter-zipkin
+      newGroupId: org.springframework.boot
+      newArtifactId: spring-boot-starter-zipkin
+      newVersion: "@sbmig.version:boot-zipkin@"
+      overrideManagedVersion: false
+      changeManagedDependency: false
+  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
+      oldGroupId: io.zipkin.reporter2
+      oldArtifactId: zipkin-reporter-brave
+      newGroupId: org.springframework.boot
+      newArtifactId: spring-boot-starter-zipkin
+      newVersion: "@sbmig.version:boot-zipkin@"
+      overrideManagedVersion: false
+      changeManagedDependency: false
+  # --- pom: whatever Sleuth is left
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: org.springframework.cloud
+      artifactId: spring-cloud-sleuth-*
+  - org.openrewrite.maven.RemoveDependency:
+      groupId: org.springframework.cloud
+      artifactId: spring-cloud-starter-sleuth
+  # --- pom: a plain Brave bridge gets the Spring Boot tracing module beside it
+  - com.company.migrate.BraveBridgeTracingModule
+  # the exact target version goes wherever the parent chain manages the module / starter (the umbrella's 4.0.x parent)
+  - org.openrewrite.maven.RemoveRedundantDependencyVersions:
+      groupPattern: org.springframework.boot
+      artifactPattern: spring-boot-micrometer-tracing-brave
+      onlyIfManagedVersionIs: ANY
+  - org.openrewrite.maven.RemoveRedundantDependencyVersions:
+      groupPattern: org.springframework.boot
+      artifactPattern: spring-boot-starter-zipkin
+      onlyIfManagedVersionIs: ANY
+  # --- code: the package moves of the upstream Sleuth recipe (no-ops after the Boot umbrella)
+  - org.openrewrite.java.ChangeType:
+      oldFullyQualifiedTypeName: org.springframework.cloud.sleuth.exporter.SpanFilter
+      newFullyQualifiedTypeName: io.micrometer.tracing.exporter.SpanExportingPredicate
+  - org.openrewrite.java.ChangeType:
+      oldFullyQualifiedTypeName: org.springframework.cloud.sleuth.exporter.SpanIgnoringSpanFilter
+      newFullyQualifiedTypeName: io.micrometer.tracing.exporter.SpanIgnoringSpanExportingPredicate
+  - org.openrewrite.java.ChangePackage:
+      oldPackageName: org.springframework.cloud.sleuth.autoconfig
+      newPackageName: org.springframework.boot.actuate.autoconfigure.tracing
+      recursive: true
+  - org.openrewrite.java.ChangePackage:
+      oldPackageName: org.springframework.cloud.sleuth
+      newPackageName: io.micrometer.tracing
+      recursive: true
+  # --- settings (.properties, .yml, @Value): Zipkin
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.zipkin.base-url
+      newPropertyKey: management.tracing.export.zipkin.endpoint
+  - org.openrewrite.java.spring.ChangeSpringPropertyValue:
+      propertyKey: management.tracing.export.zipkin.endpoint
+      oldValue: '^(https?://[^/\s]+)/?$'
+      newValue: '$1/api/v2/spans'
+      regex: true
+  # Sleuth wrote both timeouts in milliseconds; Boot reads a bare number of a Duration as milliseconds
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.zipkin.connect-timeout
+      newPropertyKey: management.tracing.export.zipkin.connect-timeout
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.zipkin.read-timeout
+      newPropertyKey: management.tracing.export.zipkin.read-timeout
+  # --- settings: Sleuth keys whose Boot 4 key means the same
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.sampler.probability
+      newPropertyKey: management.tracing.sampling.probability
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.baggage.remote-fields
+      newPropertyKey: management.tracing.baggage.remote-fields
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.propagation-keys
+      newPropertyKey: management.tracing.baggage.remote-fields
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.baggage.local-fields
+      newPropertyKey: management.tracing.baggage.local-fields
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.baggage.tag-fields
+      newPropertyKey: management.tracing.baggage.tag-fields
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.baggage.correlation-enabled
+      newPropertyKey: management.tracing.baggage.correlation.enabled
+  - org.openrewrite.java.spring.ChangeSpringPropertyKey:
+      oldPropertyKey: spring.sleuth.baggage.correlation-fields
+      newPropertyKey: management.tracing.baggage.correlation.fields
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.BraveBridgeTracingModule
+displayName: Give a plain Brave bridge its Spring Boot tracing module
+description: >
+  In a module whose pom declares io.micrometer:micrometer-tracing-bridge-brave and that resolves no Spring Boot
+  tracing module and no OpenTelemetry artifact, adds org.springframework.boot:spring-boot-micrometer-tracing-brave
+  (the target Spring Boot version; none where the parent chain manages it). The bridge stays: the module does not
+  bring it.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.micrometer
+      artifactIdPattern: micrometer-tracing-bridge-brave
+      scope: runtime
+      onlyDirect: true
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-micrometer-tracing-*
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: io.opentelemetry
+      artifactId: "*"
+recipeList:
+  # onlyIfUsing picks the module by its own sources (any type), as AddDependency needs for a module of a reactor
+  - org.openrewrite.maven.AddDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-micrometer-tracing-brave
+      version: "@sbmig.version:boot-tracing-brave@"
+      onlyIfUsing: "*..*"

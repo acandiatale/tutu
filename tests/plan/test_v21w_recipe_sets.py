@@ -217,4 +217,9 @@ def test_v2_recipe_scope_and_sets_cli(cfg) -> None:
     assert BATCH in per["spring_legacy"]["transform_conditional"] and HIB in per["spring_legacy"]["transform_conditional"]
     assert SERVLET10 in per["pure_java"]["transform_conditional"]
     # v2.1z-at: the Hystrix set is the one conditional set every case gets (library `hystrix`)
-    assert per["spring_boot"]["transform_conditional"] == ["com.company.migrate.HystrixToResilience4j"]
+    # v2.1z-cs: then the finishing sets of hystrix / sleuth / springfox (after the Boot set)
+    assert per["spring_boot"]["transform_conditional"] == [
+        "com.company.migrate.HystrixToResilience4j", "com.company.migrate.SpringfoxUiToSpringdoc",
+        "com.company.migrate.Resilience4jAspectjStarter",
+        "com.company.migrate.SleuthToMicrometerTracing", "com.company.migrate.SpringdocStarter",
+        "com.company.migrate.StarterLoggingExclusion"]

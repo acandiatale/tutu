@@ -323,6 +323,26 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines.append("version tidy: svc-a/pom.xml, svc-b/pom.xml could not be put back after a failed rebuild, so no "
                  "build confirmed the delivered tree; take them from commit 3f2a9c1b7d40 (the tree of the last passed "
                  "build) before using the result")
+    # the versions the conversion wrote, asked once (sbmig.report.eol.version_confirm_line)
+    lines.append("confirm the versions the conversion wrote (not managed by the Spring Boot BOM): "
+                 "org.springdoc:springdoc-openapi-starter-webmvc-ui 3.2.1 in web/pom.xml, "
+                 "io.swagger.core.v3:swagger-annotations-jakarta 2.2.56 in web/pom.xml")
+    # an ignored file a fix try changed or deleted and that could not be put back (both forms)
+    from sbmig.core.workspace import unrestorable_note
+    lines.append(unrestorable_note("config/application-local.yml", False))
+    lines.append(unrestorable_note("data/big.bin", True))
+    # v2.1z-cs: the completion changed an ignored file it could not put back (one file, two files)
+    lines.append("end-of-life library completion: config/application-local.yml could not be put back after a failed "
+                 "try: the project's ignore rules hide it and sbmig keeps no copy of ignored files above the shield's "
+                 "limits, so config/application-local.yml still holds what the try wrote and no build confirmed the "
+                 "delivered tree; compare it with the original upload before using the result")
+    # v2.1z-cs: the end-of-life library completion could not put its files back (both forms)
+    lines.append("end-of-life library completion: api/src/main/java/a/Svc.java could not be put back after a failed "
+                 "try, so no build confirmed the delivered tree; take it from commit 3f2a9c1b7d40 (the tree of the "
+                 "last passed build) before using the result")
+    lines.append("end-of-life library completion: the project could not be put back after a failed try, so no build "
+                 "confirmed the delivered tree; take it from commit 3f2a9c1b7d40 (the tree of the last passed build) "
+                 "before using the result")
     # v2.1z-c: the hollow-reactor first line (with / without unresolved ${…} directories) and the soft line
     from sbmig.analyze.hollow import HollowResult, hollow_followup, outside_followup
     hr = HollowResult(outside={"java": 120, "jsp": 35, "web": 25},
@@ -713,7 +733,7 @@ GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역"
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
-REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried"}
+REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p")}
 
@@ -900,3 +920,12 @@ def test_root_kept_after_a_changed_module_list_reads_in_korean():
     assert tr_line("ko", ROOT_KEPT_CHANGED) == ("sbmig가 만든 루트 pom.xml이 실행 중에 바뀌어 지금은 `APP`, `TOOL` 모듈을 "
                                                 "나열합니다. 그래서 결과에 그대로 두었습니다.")
     assert tr_line("en", ROOT_KEPT_CHANGED) == ROOT_KEPT_CHANGED
+
+
+def test_an_ignored_file_that_was_not_put_back_reads_in_korean():
+    from sbmig.core.workspace import unrestorable_note
+    assert tr_line("ko", unrestorable_note("config/application-local.yml", False)) == (
+        "되돌리지 못한 파일: `config/application-local.yml`. 프로젝트의 .gitignore가 숨기는 파일인데 이번 실행의 자동 수정이 "
+        "이 파일을 바꿨고, 결과에는 바뀐 내용이 남아 있습니다. sbmig가 크기나 개수 제한 때문에 복사본을 두지 않은 파일이라 "
+        "되돌릴 수 없었습니다. 처음 올린 프로젝트의 파일과 비교해 주세요.")
+    assert "이 파일을 지웠고, 결과에는 이 파일이 없습니다." in tr_line("ko", unrestorable_note("data/big.bin", True))

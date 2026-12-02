@@ -1,0 +1,265 @@
+# Declarative OpenRewrite recipe: a Springfox UI / Boot-integration artifact becomes the springdoc starter in place.
+# Planned through the recipe set `openrewrite.recipes.springfox_ui` (config/default.yml) when the analyzer found the
+# library `springfox`, BEFORE the Spring Boot / Framework sets (as the Hystrix composite swaps its starter), so the
+# upstream recipes that remove Springfox find it already replaced.
+# Why: springfox-boot-starter documents every controller without one annotation or configuration class. In a reactor
+# the upstream SpringFoxToSpringDoc removes it and adds nothing (the module's parent is in the project), and the
+# finishing composite adds springdoc only where sources use Swagger types: the API documentation disappeared.
+# Which artifacts (read from Springfox 3.0.0's poms): springfox-boot-starter (springfox-oas, -data-rest,
+# -bean-validators, -swagger2, -swagger-ui) and springfox-swagger-ui (the UI on springfox-spring-webmvc). The other
+# Springfox artifacts are the API / annotation parts the upstream recipe removes; they bring no UI.
+# The kind follows the module's resolved web starter, as in com.company.migrate.SpringdocStarter: the WebFlux starter
+# and no servlet one -> springdoc-openapi-starter-webflux-ui; otherwise -webmvc-ui. The Java sources are parsed with
+# the as-is classpath before any step runs, so the upstream source conversion (annotations, Docket) still runs after
+# the swap (measured with the real plugin, Spring Boot and not Spring Boot).
+# Version: the newest stable release sbmig resolved before the run (placeholders springdoc-webmvc / springdoc-webflux,
+# source repository-release), written as a literal into the swapped entry (springdoc is not managed by the Boot BOM).
+# The swap edits that one entry (groupId, artifactId, version): ChangeDependencyGroupIdAndArtifactId would set a
+# property-valued version through the PROPERTY, and a property in a shared root is read by services a per-service run
+# cannot see (measured: the next service then declared springfox-boot-starter at the springdoc version and its run
+# failed to resolve it). So the property keeps its as-is value everywhere; the restructure's orphan-property cleanup
+# removes it when nothing uses it any more. The raw edits sit under a model precondition (the pom's own resolved model
+# declares the old artifact), which holds only for the poms of the run's selection. The same entry declared in a
+# profile of that pom is edited the same way.
+# A swap and the drop below touch only an entry of the old artifact's own groupId and artifactId with no
+# <classifier> and the default jar type (measured: the pinned XPath matcher takes [groupId='...'][artifactId='...'],
+# not(classifier) and `or`); an entry of another groupId, with a classifier or of another type is left as it is.
+# <dependencyManagement> is never changed; the completion step removes stale entries after the final build.
+# One entry per artifact: springfox-swagger-ui is dropped where the pom already holds the starter. When the repository
+# has no springdoc the planner leaves this set out with the other Springfox sets.
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxUiToSpringdoc
+displayName: Swap the Springfox UI / Boot-integration artifacts for the springdoc starter
+description: >
+  io.springfox:springfox-boot-starter and io.springfox:springfox-swagger-ui become
+  org.springdoc:springdoc-openapi-starter-webflux-ui in a module that resolves the WebFlux starter and no servlet one,
+  and org.springdoc:springdoc-openapi-starter-webmvc-ui otherwise, in place and with the version sbmig resolved.
+recipeList:
+  - com.company.migrate.SpringfoxUiToSpringdocWebflux
+  - com.company.migrate.SpringfoxUiToSpringdocWebmvc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxUiToSpringdocWebflux
+displayName: Springfox UI to the springdoc WebFlux starter
+description: In a module that resolves spring-boot-starter-webflux and no servlet web starter.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.boot
+      artifactIdPattern: spring-boot-starter-webflux
+      scope: compile
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-web
+      scope: compile
+  - org.openrewrite.maven.search.DoesNotIncludeDependency:
+      groupId: org.springframework.boot
+      artifactId: spring-boot-starter-webmvc
+      scope: compile
+recipeList:
+  - com.company.migrate.SpringfoxBootStarterToWebflux
+  # a pom that already holds the starter (springfox-boot-starter swapped just above) drops springfox-swagger-ui
+  # instead of swapping it a second time: one entry per artifact
+  - com.company.migrate.SpringfoxUiToSpringdocWebfluxDuplicate
+  - com.company.migrate.SpringfoxSwaggerUiToWebflux
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxBootStarterToWebflux
+displayName: springfox-boot-starter to springdoc-openapi-starter-webflux-ui
+description: >
+  Swaps the declared io.springfox:springfox-boot-starter entry (no classifier, jar type) for org.springdoc:springdoc-openapi-starter-webflux-ui with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-boot-starter
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webflux@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webflux-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webflux-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webflux@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webflux-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webflux-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxSwaggerUiToWebflux
+displayName: springfox-swagger-ui to springdoc-openapi-starter-webflux-ui
+description: >
+  Swaps the declared io.springfox:springfox-swagger-ui entry (no classifier, jar type) for org.springdoc:springdoc-openapi-starter-webflux-ui with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-swagger-ui
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webflux@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webflux-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webflux-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webflux@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webflux-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webflux-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxUiToSpringdocWebmvc
+displayName: Springfox UI to the springdoc WebMVC starter
+description: Every other module (a servlet application, both web starters, or none resolved yet).
+recipeList:
+  - com.company.migrate.SpringfoxBootStarterToWebmvc
+  # a pom that already holds the starter (springfox-boot-starter swapped just above) drops springfox-swagger-ui
+  # instead of swapping it a second time: one entry per artifact
+  - com.company.migrate.SpringfoxUiToSpringdocWebmvcDuplicate
+  - com.company.migrate.SpringfoxSwaggerUiToWebmvc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxBootStarterToWebmvc
+displayName: springfox-boot-starter to springdoc-openapi-starter-webmvc-ui
+description: >
+  Swaps the declared io.springfox:springfox-boot-starter entry (no classifier, jar type) for org.springdoc:springdoc-openapi-starter-webmvc-ui with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-boot-starter
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webmvc@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webmvc-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webmvc-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webmvc@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-boot-starter'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webmvc-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webmvc-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxSwaggerUiToWebmvc
+displayName: springfox-swagger-ui to springdoc-openapi-starter-webmvc-ui
+description: >
+  Swaps the declared io.springfox:springfox-swagger-ui entry (no classifier, jar type) for org.springdoc:springdoc-openapi-starter-webmvc-ui with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-swagger-ui
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webmvc@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webmvc-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webmvc-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:springdoc-webmvc@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: springdoc-openapi-starter-webmvc-ui
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springdoc-openapi-starter-webmvc-ui'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springdoc
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxUiToSpringdocWebfluxDuplicate
+displayName: Drop springfox-swagger-ui where the pom already declares springdoc-openapi-starter-webflux-ui
+description: The UI artifact would become a second springdoc-openapi-starter-webflux-ui entry; the declared one stays.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-swagger-ui
+      scope: compile
+      onlyDirect: true
+  - org.openrewrite.xml.search.FindTags:
+      xPath: "/project/dependencies/dependency[groupId='org.springdoc'][artifactId='springdoc-openapi-starter-webflux-ui'][not(classifier)][not(type) or type='jar']"
+recipeList:
+  - org.openrewrite.xml.RemoveXmlTag:
+      xPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.RemoveXmlTag:
+      xPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.SpringfoxUiToSpringdocWebmvcDuplicate
+displayName: Drop springfox-swagger-ui where the pom already declares springdoc-openapi-starter-webmvc-ui
+description: The UI artifact would become a second springdoc-openapi-starter-webmvc-ui entry; the declared one stays.
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: io.springfox
+      artifactIdPattern: springfox-swagger-ui
+      scope: compile
+      onlyDirect: true
+  - org.openrewrite.xml.search.FindTags:
+      xPath: "/project/dependencies/dependency[groupId='org.springdoc'][artifactId='springdoc-openapi-starter-webmvc-ui'][not(classifier)][not(type) or type='jar']"
+recipeList:
+  - org.openrewrite.xml.RemoveXmlTag:
+      xPath: "/project/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.RemoveXmlTag:
+      xPath: "/project/profiles/profile/dependencies/dependency[groupId='io.springfox'][artifactId='springfox-swagger-ui'][not(classifier)][not(type) or type='jar']"

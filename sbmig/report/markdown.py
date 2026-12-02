@@ -25,6 +25,9 @@ from typing import Any, Iterable, Optional
 from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview
 from sbmig.errors.entries import resolved_text
 
+from .eol import LIBRARIES as EOL_LIBRARIES
+from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
+                  rows_left, scan_incomplete, settings_rows, to_replace, touched, unavailable_artifact)
 from .errors import (
     case_rows,
     counts_text,
@@ -133,6 +136,11 @@ FLAG_HELP = {
     # 빌드 뒤 버전 정리의 빌드가 실패한 뒤 pom을 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
     "version-tidy-unconfirmed": "the version tidy after the final build could not put the poms back after a failed "
                                 "build: the delivered poms were not confirmed by any build — see \"Version tidy\"",
+    # 지원 종료 라이브러리 마무리의 실패한 시도를 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
+    "library-completion-unconfirmed": "the end-of-life library completion could not put the project back after a try "
+                                      "(a try whose build failed, or an ignored file a try changed): the delivered tree "
+                                      "was not confirmed by any build — see \"End-of-life libraries\" and Manual "
+                                      "follow-ups",
     # 저장소에 jar만 있고 pom이 없는 라이브러리를 sbmig가 만든 최소 pom으로 빌드한 경우. 후속 조치에 한 줄 남긴다
     "pomless-library": "a library's repository has its jar but no pom: the build used a minimal pom that sbmig wrote into "
                        "the server's local Maven repository, so Maven does not know that library's own dependencies — "
@@ -1523,11 +1531,191 @@ def _v(v: Optional[str]) -> str:
     return f"`{v}`" if v else "-"
 
 
-def _what_we_did(f: AdvisoryFinding, lang: str = "en") -> str:
-    """권고 표의 "what we did" 칸 값을 만든다. 실행 중 교체했거나 as-is 버전 그대로 빌드했거나 둘 중 하나다."""
+def _in_eol_section(r: Optional[RunReport], f: AdvisoryFinding) -> bool:
+    # 마무리 기록이나 남은 흔적이 있는 라이브러리만 절에 나온다. 검사를 끝내지 못한 것은 권고의 notes에 남는다
+    return r is not None and (completion_for(r, f) is not None or bool(rows_left(r, f)) or bool(deleted_keys(f)))
+
+
+def _what_we_did(f: AdvisoryFinding, lang: str = "en", r: Optional[RunReport] = None) -> str:
+    """권고 표의 "what we did" 칸 값을 만든다. 보고서가 있으면 지원 종료 라이브러리의 상태(``eol.advisory_state``)로
+    일부만 교체했는지, 빌드 뒤에 끝까지 바꾸려 했는지까지 쓴다. 표, 항목, 마무리 절은 같은 상태를 읽는다."""
+    state = advisory_state(r, f) if r is not None else ("replaced" if f.outcome == "replaced" else "kept")
+    see = _in_eol_section(r, f)
+    if r is not None and state not in ("unconfirmed",) and removed_not_replaced(r, f):
+        return tr(lang, "removed during the run; the replacement is not declared in any final pom (see End-of-life "
+                        "libraries)") if see else tr(lang, "removed during the run; the replacement is not declared in "
+                                                         "any final pom")
+    if state == "finished":
+        return tr(lang, "replaced during the run; finished after the build (see End-of-life libraries)")
+    if state == "unconfirmed":
+        return tr(lang, "partly replaced; a try after the build could not be put back, so no build confirmed the "
+                        "delivered tree (see End-of-life libraries)")
+    if state == "partly":
+        return tr(lang, "partly replaced during the run (see End-of-life libraries)") if see \
+            else tr(lang, "partly replaced during the run")
+    c = completion_for(r, f) if r is not None else None
+    if state in ("partly", "not-finished", "skipped") and r is not None and not touched(r, f) \
+            and not (c is not None and c.by):
+        # 이번 실행이 이 라이브러리를 바꾼 흔적이 없다. 기록이 있다는 것만으로 일부 교체라고 쓰지 않는다
+        missing = unavailable_artifact(c)
+        if missing:
+            return tr(lang, "not replaced: the replacement {ga} is not in the repository sbmig builds from",
+                      ga=_cell(missing, 120))
+        return tr(lang, "not replaced (see End-of-life libraries)") if see else tr(lang, "not replaced")
+    if state == "not-finished" and not no_try(c):
+        return tr(lang, "partly replaced; finishing it after the build did not succeed (see End-of-life libraries)")
+    if state in ("skipped", "not-finished"):
+        return tr(lang, "partly replaced; not finished after the build (see End-of-life libraries)")
     if f.outcome == "replaced":
-        return tr(lang, "replaced during the run")
+        return tr(lang, "replaced during the run (see End-of-life libraries)") if see \
+            else tr(lang, "replaced during the run")
     return tr(lang, "built with the as-is version pinned")
+
+
+def _why_en(why: str, lang: str) -> str:
+    """완료 단계의 사유를 운영자가 읽을 말로 바꾼다. "; "로 이어진 사유는 하나씩 바꿔 잇는다."""
+    parts = [p for p in str(why or "").split("; ") if p]
+    return "; ".join(_why_one_en(p, lang) for p in parts) if len(parts) > 1 else _why_one_en(str(why or ""), lang)
+
+
+def _why_one_en(why: str, lang: str) -> str:
+    """완료 단계의 사유 하나를 운영자가 읽을 말로 바꾼다. 원래 사유 낱말을 뒤에 붙인다."""
+    w = str(why or "")
+    if w.startswith("stale-management:"):
+        return tr(lang, "removing the unused `<dependencyManagement>` entries was undone ({reason})",
+                  reason=_cell(w.partition(":")[2].strip(), 60))
+    words = {"disabled": tr(lang, "switched off by the setting completion.enabled"),
+             "no-llm": tr(lang, "no LLM available and no stored script"),
+             "llm-budget": tr(lang, "the run's LLM allowance (loop.max_llm_calls) was used up"),
+             "max-llm-tries": tr(lang, "completion.max_llm_tries is 0"),
+             "stopped": tr(lang, "a stop was requested"),
+             "time-budget": tr(lang, "the run's time budget ran out"),
+             "scan-incomplete": tr(lang, "the leftover scan did not finish"),
+             "build-failed": tr(lang, "the build failed after the try"),
+             "no-improvement": tr(lang, "no try left fewer leftovers"),
+             "apply-failed": tr(lang, "the try's change could not be applied"),
+             "ignored-file-changed": tr(lang, "a try changed a file the project's ignore rules hide and it could not "
+                                              "be put back"),
+             "held-entry-removed": tr(lang, "a try removed a `<dependencyManagement>` entry that had to stay (it still "
+                                            "pins a version Maven resolves, or the dependency tree could not be "
+                                            "read completely), so it was rolled back")}
+    if w in words:
+        return f"{words[w]} (`{w}`)"
+    if w.startswith("held-management:"):
+        ga, _, via = w.partition(":")[2].strip().partition(" via ")
+        return tr(lang, "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but it still arrives "
+                        "through {via} and pins the version Maven resolves; replace or exclude what brings it",
+                  ga=_cell(ga.strip(), 200), via=_cell(via.strip() or "?", 200))
+    if w.startswith("unchecked-management:"):
+        return tr(lang, "the `<dependencyManagement>` entry {ga} stays: no pom declares it, but the dependency tree "
+                        "could not be read completely, so sbmig could not tell whether something still brings the "
+                        "library; if nothing does, the entry can be removed by hand",
+                  ga=_cell(w.partition(":")[2].strip(), 200))
+    if w.startswith("artifact-unavailable"):
+        return tr(lang, "nothing was tried: the replacement {ga} is not in the repository sbmig builds from; have it "
+                        "added there, then run the migration again", ga=_cell(w.partition(":")[2].strip(), 200))
+    if w.startswith("nothing-to-change"):
+        return tr(lang, "the LLM found nothing to change: {reason}", reason=_cell(w.partition(":")[2].strip() or "-", 200))
+    if w.startswith("error:"):
+        return tr(lang, "internal error: {detail}", detail=_cell(w.partition(":")[2].strip(), 200))
+    return _cell(w, 200)
+
+
+def _by_en(by: str, lang: str) -> str:
+    """완료 기록의 `by` 값 하나를 운영자가 읽을 말로 만든다. sbmig가 직접 한 일은 설명을 붙인다."""
+    if by == "sbmig:stale-management":
+        return f"`{by}` " + tr(lang, "(sbmig removed the old library's `<dependencyManagement>` entries that no pom "
+                                     "declares and no build resolves any more; no LLM, confirmed by a build)")
+    return f"`{_cell(by, 80)}`"
+
+
+def _leftover_en(x: Any, lang: str) -> str:
+    """남은 흔적 한 줄을 만든다. 종류, 무엇, 파일 순이다. 설정 키는 더 이상 읽지 않는 키인지 값을 확인할 키인지 붙인다."""
+    kinds = {"dependency": tr(lang, "dependency"), "management": tr(lang, "dependencyManagement entry"),
+             "import": tr(lang, "import"), "property": tr(lang, "setting key"), "usage": tr(lang, "usage rule")}
+    line = tr(lang, "{kind} `{what}` in `{file}`", kind=kinds.get(x.kind, x.kind), what=_cell(x.what or "?", 200),
+              file=_cell(x.file or "?", 200))
+    if x.kind == "property":
+        line += " " + (tr(lang, "(check the value)") if is_value_check(x) else tr(lang, "(no longer read)"))
+        hints = {"management.tracing.export.enabled": tr(lang, "moved from spring.sleuth.enabled: false switches off "
+                                                               "exporting and propagating traces only, the tracer "
+                                                               "stays on; Spring Boot 4.1 has no key that switches all "
+                                                               "tracing off"),
+                 "management.tracing.propagation.type": tr(lang, "moved from the Sleuth setting: the new key takes W3C, "
+                                                                 "B3 (single header) or B3_MULTI (multiple headers); "
+                                                                 "check it matches what the services exchange"),
+                 "spring.zipkin.encoding": tr(lang, "not moved: management.tracing.export.zipkin.encoding takes JSON "
+                                                    "or PROTO3 only (no THRIFT); move the value if it is one of them, "
+                                                    "else choose a format the Zipkin server accepts"),
+                 "spring.sleuth.propagation.type": tr(lang, "not moved: management.tracing.propagation.type takes "
+                                                            "W3C, B3 (single header) or B3_MULTI (multiple headers); "
+                                                            "choose the one the services exchange")}
+        if x.what in hints:
+            line += f": {hints[x.what]}"
+    return line
+
+
+def _rows_lines(rows: list, lang: str) -> list[str]:
+    out = [f"    - {_leftover_en(x, lang)}" for x in rows[:COMPLETION_ROWS_MAX]]
+    if len(rows) > COMPLETION_ROWS_MAX:
+        out.append("    - " + tr(lang, "… and {n} more", n=len(rows) - COMPLETION_ROWS_MAX))
+    return out
+
+
+def completion_lines(r: RunReport, lang: str = "en") -> list[str]:
+    """지원 종료 라이브러리 절을 운영자용으로 만든다. 마무리 기록이나 남은 흔적이 없으면 빈 목록을 반환한다.
+
+    One item per library that has a `RunReport.library_completions` row or final-tree rows (`AdvisoryFinding.left`):
+    the state the table uses (`eol.advisory_state`; a record that disagrees is named beside it), why, by, tries,
+    then what is left to replace by file and the setting keys (report only: sbmig never edits a settings file).
+    A scan that did not finish says so and lists nothing."""
+    records = {c.library: c for c in getattr(r, "library_completions", None) or []}
+    found = {f.advisory_id: f for f in r.advisories or [] if f.advisory_id in EOL_LIBRARIES}
+    libs = list(records) + [k for k, f in found.items() if k not in records and _in_eol_section(r, f)]
+    if not libs:
+        return []
+    L = [tr(lang, "### End-of-life libraries: finishing the replacement"), ""]
+    if records:
+        L += [tr(lang, "After the build passed, sbmig looked for what the recipes left of these libraries and tried to "
+                       "finish the replacement. The run's result does not depend on it, except when a try could not "
+                       "be put back (state `unconfirmed`)."), ""]
+    for lib in libs:
+        c, f = records.get(lib), found.get(lib)
+        state = advisory_state(r, f) if f is not None else (c.state if c is not None else "-")
+        head = tr(lang, "**{library}**: {state}", library=_cell(lib, 60), state=state)
+        if c is not None and c.state != state:
+            head += tr(lang, " (the record says {state}; the final check of the tree decides)", state=c.state)
+        if c is not None:
+            if c.why:
+                head += tr(lang, " ({why})", why=_why_en(c.why, lang))
+            if c.by:
+                head += tr(lang, "; by {by}", by=", ".join(_by_en(b, lang) for b in c.by[:5]))
+            head += tr(lang, "; LLM tries: {n}", n=c.tries)
+        L.append(f"- {head}")
+        if f is not None and scan_incomplete(r, f):
+            L.append("  - " + tr(lang, "the leftover scan of the final tree did not finish: nothing is said about what "
+                                       "is left, and the advisory's whole follow-up is printed"))
+            continue
+        if c is not None:
+            L.append("  - " + tr(lang, "before: {n} item(s)", n=len(c.before)))
+        rows = rows_left(r, f) if f is not None else list(c.after if c is not None else [])
+        rep, keys = to_replace(rows), settings_rows(rows)
+        if rep:
+            L.append("  - " + tr(lang, "left after the run:"))
+            L += _rows_lines(rep, lang)
+        elif c is not None and state in ("finished", "replaced"):
+            L.append("  - " + tr(lang, "nothing of the library is left"))
+        elif c is not None and state in ("not-finished", "skipped", "unconfirmed"):
+            L.append("  - " + tr(lang, "left after the run: the tree is as it was before the tries"))
+        if keys:
+            L.append("  - " + tr(lang, "setting keys (report only; sbmig does not edit settings files):"))
+            L += _rows_lines(keys, lang)
+        gone = deleted_keys(f) if f is not None else []
+        if gone:
+            L.append("  - " + tr(lang, "setting keys the conversion removed (the as-is project had them):"))
+            L += [f"    - `{key}`: {en}" for key, en, _ko in gone]
+    L.append("")
+    return L
 
 
 def upgraded_location(where: str, lang: str = "en") -> str:
@@ -1875,8 +2063,9 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
             docs = ", ".join(f"[{i}]({d})" for i, d in enumerate(f.docs[:3], 1)) or "-"
             outcome = outcomes.get(f.outcome, f.outcome)
             L.append(f"| **{_cell(f.library, 60)}** | {_cell(f.detected_version or '-', 40)} | {f.status} | "
-                     f"{_cell(_what_we_did(f, lang), 160)} | {outcome} | {_cell(nxt, 400)} | {docs} |")
+                     f"{_cell(_what_we_did(f, lang, r), 160)} | {outcome} | {_cell(nxt, 400)} | {docs} |")
         L.append("")
+        L += completion_lines(r, lang)
     if h is not None and h.merge_conflicts:
         L += [tr(lang, "**Merge conflicts** (multi-module merge: first module in `<modules>` order wins)"), ""]
         L += [f"- {_cell(tr_line(lang, x), 500)}" for x in h.merge_conflicts]
@@ -1900,6 +2089,7 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
 
 
 # ---- 빌드 뒤 버전 정리
+COMPLETION_ROWS_MAX = 30                     # 완료 기록마다 보여 줄 남은 흔적 수. 전체는 report.json에 있다
 VERSION_TIDY_ROWS_MAX = 60                   # 표의 최대 줄 수. 전체 목록은 report.json의 version_tidy에 있다
 
 

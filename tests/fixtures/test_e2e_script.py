@@ -341,7 +341,9 @@ def test_expect_only_lists_all_fixtures(e2e, capsys):
         in line
     assert "handover(carried_over_min=1, spring_boot_after=4.1.0, from_here_contains=2" in line
     assert "review(verdict=issues, critical=0, script_status=none)" in line
-    assert 'scripts(attempts={"augment": 0, "new": 0, "reuse": 0})' in line and "post_checks=6" in line
+    assert 'scripts(attempts={"augment": 0, "new": 0, "reuse": 0})' in line and "post_checks=15" in line
+    # the completion step finishes Hystrix after the final build: one LLM ask beside the structure review
+    assert "llm<=2" in line and '"event": "library_completion_start"' in line
     java6 = next(ln for ln in out.splitlines() if ln.startswith("java6-legacy ["))
     assert "kb(dir=out/e2e/kb-jaxb, after=pure-java)" in java6
     assert 'scripts(attempts={"augment": 0, "new": 2, "reuse": 1}, cases=2, stored=1, reuse_without_llm)' in java6
@@ -471,9 +473,10 @@ def test_advisory_summary_columns(e2e, tmp_path, monkeypatch):
 
 
 def test_boot2_cloud_legacy_expectations_against_synthetic_report(e2e, tmp_path):
-    """The fixture's own expect block (minus post_checks) passes against a report shaped like the v2.1z-at run: the Boot
+    """The fixture's own expect block (minus post_checks) passes against a report shaped like the real run: the Boot
     4 umbrella replaces springfox / sleuth / the cloud train (recipe_source plan), the Hystrix recipe set replaces
-    hystrix (the advisory stays guide; outcome replaced), no fix script, one LLM call (the structure review)."""
+    hystrix (the advisory stays guide; outcome replaced), no fix script, two LLM calls (the structure review and the
+    completion ask that adds the trailing Throwable to the fallbacks, journal `library_completion` finished)."""
     exp = dict(e2e.load_expected("boot2-cloud-legacy")["expect"])
     exp.pop("post_checks")
     advisories = [dict(a, recipe_source="plan") for a in ADVISORY_REPORT["advisories"] if a["advisory_id"] != "hystrix"]
@@ -485,21 +488,40 @@ def test_boot2_cloud_legacy_expectations_against_synthetic_report(e2e, tmp_path)
                     removed=[*ADVISORY_REPORT["handover"]["removed"],
                              "org.springframework.cloud:spring-cloud-starter-netflix-hystrix"],
                     added=[*ADVISORY_REPORT["handover"]["added"],
-                           "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j (advisory:hystrix)"],
+                           "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j (advisory:hystrix)",
+                           "org.springframework.boot:spring-boot-starter-aspectj",
+                           "org.springframework.boot:spring-boot-micrometer-tracing-brave (advisory:sleuth)"],
                     from_here=["Netflix Hystrix is discontinued (not in any current Spring Cloud train): Review …",
                                "net.sf.ehcache:ehcache pinned at 2.10.9.2 — the new parent/Boot BOM no longer "
                                "manages it: confirm the version or replace"])
     review = {"verdict": "issues", "llm_usage": {"calls": 1}, "issues": [
-        {"severity": "warning", "file": "module/comp-jar/pom.xml", "problem": "no module declares "
-         "spring-boot-starter-aspectj for the @CircuitBreaker aspect"},
         {"severity": "warning", "file": "pom.xml", "problem": "net.sf.ehcache:ehcache 2.10.9.2 is pinned"}]}
     phases = [{"phase": "verify", "ok": True, "attempts": []}]
     rep = dict(ADVISORY_REPORT, advisories=advisories, handover=handover, structure_review=review, phases=phases,
-               llm_usage={"calls": 1})
+               llm_usage={"calls": 2})
+    case = "eol-hystrix-8b1a1cf41b"
+    journal = [
+        {"event": "library_completion_start", "library": "hystrix", "case": case,
+         "l2": "eol|hystrix|usage:hystrix.fallback-throwable", "leftovers": 1},
+        {"event": "library_completion_build", "label": "eol1", "step": "verify.build", "ok": True, "errors": 0},
+        {"event": "library_completion_try", "library": "hystrix", "case": case, "attempt": "eol-hystrix-1",
+         "mode": "new", "version": 1, "source": "llm-new", "outcome": "build_ok", "build_ok": True,
+         "before": 1, "after": 0},
+        {"event": "library_completion", "library": "hystrix", "state": "finished", "why": "",
+         "by": [f"script:{case}:v1"], "tries": 1, "before": 1, "after": 0, "left": []}]
     (tmp_path / exp["kb"]["dir"]).mkdir(parents=True)
-    def ev(r):
-        return e2e.evaluate(e2e.FixtureResult(fixture="x", exit_code=0), exp, r, [], None, tmp_path)
+    def ev(r, j=journal):
+        return e2e.evaluate(e2e.FixtureResult(fixture="x", exit_code=0), exp, r, j, None, tmp_path)
     assert ev(rep) == []
+    # a completion that did not finish Hystrix no longer satisfies the fixture
+    unfinished = [dict(e, state="not-finished", why="apply-failed", by=[], after=1)
+                  if e["event"] == "library_completion" else e for e in journal]
+    assert any("library_completion" in m for m in ev(rep, unfinished))
+    # the stale review warning on a missing AspectJ starter is no longer accepted
+    stale = dict(rep, structure_review=dict(review, issues=[*review["issues"], {
+        "severity": "warning", "file": "module/comp-jar/pom.xml",
+        "problem": "no module declares spring-boot-starter-aspectj for the @CircuitBreaker aspect"}]))
+    assert ev(stale) != []
     # the shape before v2.1z-at (hystrix kept, still-present) no longer satisfies the fixture
     kept = dict(rep, advisories=[dict(a, outcome="still-present") if a["advisory_id"] == "hystrix" else a
                                  for a in advisories])

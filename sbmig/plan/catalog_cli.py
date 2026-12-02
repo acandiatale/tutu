@@ -98,6 +98,13 @@ def list_cmd(
     typer.echo(f"\n{len(cat)} catalog recipe(s) — {cat.path}")
 
 
+def _show_value(v) -> str:
+    """항목 값 하나를 한 줄로 만든다. 목록 안의 dict(버전 자리표시자)는 키=값으로 쓴다."""
+    if isinstance(v, list):
+        return ", ".join(" ".join(f"{k}={x}" for k, x in i.items()) if isinstance(i, dict) else str(i) for i in v)
+    return str(v)
+
+
 @recipes_cli.command("show")
 def show_cmd(
     recipe_id: str = typer.Argument(..., help="recipe id"),
@@ -128,7 +135,7 @@ def show_cmd(
     typer.echo(recipe_id)
     for k, v in entry.model_dump().items():
         if k != "id" and v not in (None, [], ""):
-            typer.echo(f"  {k}: {', '.join(v) if isinstance(v, list) else v}")
+            typer.echo(f"  {k}: {_show_value(v)}")
     for k, v in out["referenced_by"].items():
         typer.echo(f"  referenced_by.{k}: {', '.join(v) or '-'}")
 
@@ -213,7 +220,7 @@ def sets_cmd(
 ) -> None:
     """설정 레시피 세트와 케이스마다 계획기가 한 번의 변환에서 고를 레시피를 보여 준다.
     조건부 레시피(EE javax import, javax.servlet, junit4, spring-security,
-    spring-batch, hibernate, hystrix가 있을 때)는 따로 보여 준다.
+    spring-batch, hibernate, hystrix, sleuth, springfox가 있을 때)는 따로 보여 준다.
 
     The config recipe sets and, per case, the one transform run the v2 planner resolves from them."""
     from sbmig.core.models import CaseType
@@ -224,7 +231,7 @@ def sets_cmd(
     cfg = _load(config)
     lo = ({}, set())
     hi = ({"javax.servlet": 1}, {"junit4", "spring-security", "spring-batch", "hibernate", "hystrix",
-                                    "javax-annotation"})
+                                    "javax-annotation", "sleuth", "springfox"})
     resolved: dict[str, dict[str, list[str]]] = {}
     for case in (CaseType.PURE_JAVA, CaseType.SERVLET_TOMCAT, CaseType.SPRING_LEGACY, CaseType.SPRING_BOOT):
         base = [r.id for r in transform_recipes(_Facts(case, lo[1], lo[0]), cfg, [])]
@@ -241,7 +248,7 @@ def sets_cmd(
         typer.echo(f"  {case}: {', '.join(d['transform']) or '-'}")
         if d["transform_conditional"]:
             typer.echo(f"    + when detected (EE javax / javax.servlet imports, libraries junit4 / spring-security / "
-                       f"spring-batch / hibernate / hystrix): "
+                       f"spring-batch / hibernate / hystrix / sleuth / springfox): "
                        f"{', '.join(d['transform_conditional'])}")
     typer.echo("\nmsa: one run per library root / service with its own case (library roots never get the Boot set); "
                "top-aggregator: one run at the root with the union.")

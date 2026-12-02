@@ -603,6 +603,31 @@ def _sorted_unique(vs: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------------------------------------------------
 # 저장소 조회
 # ---------------------------------------------------------------------------------------------------------------------
+def newest_stable_release(lookup: Any, group_id: str, artifact_id: str) -> tuple[Optional[str], str]:
+    """저장소에 있는 g:a의 최신 정식 릴리스와 조회 오류 문구를 반환한다. 프리릴리스와 스냅숏은 뺀다.
+    찾지 못하면 (None, 오류 문구)를 반환한다. 예외는 던지지 않는다.
+
+    The one rule for "the newest stable release" of an artifact nothing manages: the restructure's version
+    rules (`Restructurer._repository_release`) and the recipe-version placeholders
+    (`sbmig/rewrite/recipe_versions.py`) both call it. The error text is empty when the repository answered and
+    simply has no release; it is the lookup's own error when no repository answered."""
+    try:
+        versions = list(lookup.versions(group_id, artifact_id) or [])
+        found = next((str(v) for v in reversed(versions) if v and not is_prerelease(str(v))), None)
+        if found:
+            return found, ""
+        err = ""
+        probe = getattr(lookup, "_lookup", None)
+        if callable(probe):
+            try:
+                err = str(probe(group_id, artifact_id)[2] or "")
+            except Exception:  # noqa: BLE001
+                err = ""
+        return None, err
+    except Exception as e:  # noqa: BLE001 - no repository answer = unknown, never a raise
+        return None, f"{type(e).__name__}: {e}"
+
+
 class RepositoryLookup:
     """저장소에서 릴리스 목록과 후보 pom을 조회하는 클래스.
     실행마다 하나를 만들고 조회 결과는 인스턴스에 캐시한다.

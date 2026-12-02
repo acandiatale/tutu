@@ -4656,9 +4656,8 @@ class Restructurer(LegacyContextMixin):
                 c.repo_lookup = repo_versions.RepositoryLookup(c.cfg)
             if c.repo_lookup is None:
                 return None
-            from sbmig.build.repo_versions import is_prerelease
-            versions = list(c.repo_lookup.versions(group_id, artifact_id) or [])
-            return next((str(v) for v in reversed(versions) if v and not is_prerelease(str(v))), None)
+            from sbmig.build.repo_versions import newest_stable_release
+            return newest_stable_release(c.repo_lookup, group_id, artifact_id)[0]
         except Exception as e:  # noqa: BLE001 - no repository answer = unknown, never a failed restructure
             log.debug("repository releases of %s:%s unavailable: %s: %s", group_id, artifact_id,
                       type(e).__name__, e)

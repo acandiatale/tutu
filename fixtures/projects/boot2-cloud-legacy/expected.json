@@ -24,17 +24,20 @@
   "expect": {
     "success": true,
     "exit_code": 0,
-    "max_llm_calls": 1,
+    "max_llm_calls": 2,
     "blocked": [],
     "unresolved_max": 0,
     "structure_review": {
       "verdict": "issues",
       "critical": 0,
-      "warnings_min": 2,
+      "warnings_min": 1,
       "script_status": "none",
       "llm_calls_max": 1,
       "issues_contain": [
-        "regex:warning module/comp-jar/pom.xml: .*spring-boot-starter-aspectj.*"
+        "regex:warning pom.xml: .*net\\.sf\\.ehcache:ehcache.*"
+      ],
+      "issues_not_contain": [
+        "spring-boot-starter-aspectj"
       ]
     },
     "scripts": {
@@ -80,7 +83,9 @@
       ],
       "added_contains": [
         "org.springdoc:springdoc-openapi-starter-webmvc-ui",
-        "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j"
+        "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j",
+        "org.springframework.boot:spring-boot-starter-aspectj",
+        "org.springframework.boot:spring-boot-micrometer-tracing-brave"
       ]
     },
     "post_checks": [
@@ -92,7 +97,10 @@
             "org.springframework.cloud:spring-cloud-starter-sleuth",
             "org.springframework.cloud:spring-cloud-starter-netflix-hystrix",
             "com.netflix.hystrix:hystrix-javanica",
-            "com.netflix.hystrix:hystrix-core"
+            "com.netflix.hystrix:hystrix-core",
+            "org.springframework.cloud:spring-cloud-sleuth-zipkin",
+            "io.springfox:springfox-swagger2",
+            "io.springfox:springfox-swagger-ui"
           ]
         }
       },
@@ -102,7 +110,9 @@
           "artifacts": [
             "org.springdoc:springdoc-openapi-starter-webmvc-ui",
             "net.sf.ehcache:ehcache",
-            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j"
+            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j",
+            "org.springframework.boot:spring-boot-starter-aspectj",
+            "org.springframework.boot:spring-boot-micrometer-tracing-brave"
           ]
         }
       },
@@ -110,7 +120,17 @@
         "pom_dependency_unversioned": {
           "path": "module/comp-jar/pom.xml",
           "artifacts": [
-            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j"
+            "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j",
+            "org.springframework.boot:spring-boot-starter-aspectj",
+            "org.springframework.boot:spring-boot-micrometer-tracing-brave"
+          ]
+        }
+      },
+      {
+        "pom_dependency_versioned": {
+          "path": "module/comp-jar/pom.xml",
+          "artifacts": [
+            "org.springdoc:springdoc-openapi-starter-webmvc-ui"
           ]
         }
       },
@@ -134,6 +154,129 @@
           "contains": "@CircuitBreaker(name = \"inventoryReserve\"",
           "not_contains": "HystrixProperty"
         }
+      },
+      {
+        "file_contains": {
+          "path": "**/main/java/com/example/orders/service/InventoryClient.java",
+          "contains": "    public int stockFallback(String orderId, Throwable t) {\n        return stockFallback(orderId);\n    }"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/main/java/com/example/orders/service/InventoryClient.java",
+          "contains": "    public boolean reserveFallback(String orderId, int quantity, Throwable t) {\n        return reserveFallback(orderId, quantity);\n    }"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/main/java/com/example/orders/service/InventoryClient.java",
+          "contains": "    public int stockFallback(String orderId) {\n        return 0;\n    }"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/test/java/com/example/orders/service/InventoryClientTest.java",
+          "contains": "new InventoryClient().stockFallback(\"order-1\")"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "module/boot-jar/target/order-api-boot-1.0.0-SNAPSHOT.jar",
+          "present": [
+            "BOOT-INF/lib/springdoc-openapi-starter-webmvc-ui-.*\\.jar",
+            "BOOT-INF/lib/resilience4j-circuitbreaker-.*\\.jar",
+            "BOOT-INF/lib/aspectjweaver-.*\\.jar",
+            "BOOT-INF/lib/spring-boot-micrometer-tracing-brave-4\\.1\\.0\\.jar",
+            "BOOT-INF/lib/micrometer-tracing-bridge-brave-.*\\.jar"
+          ],
+          "absent": [
+            "BOOT-INF/lib/springfox-.*",
+            "BOOT-INF/lib/hystrix-.*",
+            "BOOT-INF/lib/spring-cloud-sleuth-.*",
+            "BOOT-INF/lib/spring-cloud-netflix-hystrix-.*"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/comp-jar/pom.xml",
+          "contains": "<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n            <version>",
+          "not_contains": "<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n            <version>${"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/pom.xml",
+          "not_contains": "springfox.version"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "**/pom.xml",
+          "not_contains": "<groupId>io.springfox</groupId>"
+        }
+      }
+    ],
+    "journal_events": [
+      {
+        "event": "library_completion_start",
+        "library": "hystrix",
+        "case": "eol-hystrix-8b1a1cf41b",
+        "l2": "eol|hystrix|usage:hystrix.fallback-throwable",
+        "leftovers": 1
+      },
+      {
+        "event": "library_completion_try",
+        "library": "hystrix",
+        "case": "eol-hystrix-8b1a1cf41b",
+        "mode": "new",
+        "source": "llm-new",
+        "outcome": "build_ok",
+        "build_ok": true,
+        "before": 1,
+        "after": 0
+      },
+      {
+        "event": "library_completion_build",
+        "label": "eol1",
+        "ok": true
+      },
+      {
+        "event": "library_completion",
+        "library": "hystrix",
+        "state": "finished",
+        "why": "",
+        "tries": 1,
+        "by": [
+          "script:eol-hystrix-8b1a1cf41b:v1"
+        ],
+        "before": 1,
+        "after": 0,
+        "left": []
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "library_completion_start",
+        "library": "hystrix"
+      },
+      {
+        "event": "library_completion_try",
+        "library": "hystrix"
+      },
+      {
+        "event": "library_completion",
+        "library": "hystrix"
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "library_completion",
+        "library": "sleuth"
+      },
+      {
+        "event": "library_completion",
+        "library": "springfox"
       }
     ]
   }

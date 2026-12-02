@@ -100,6 +100,7 @@ from sbmig.core.stage import stage
 from sbmig.analyze.bundled_jars import providers
 from sbmig.analyze.framework import is_upgraded, reduced_parent_reason
 from sbmig.fix.context import upgrade_scope_head
+from sbmig.fix.prompt_mask import MASK_TOKEN_SENTENCE, count_tokens
 from sbmig.fwupgrade.contextxml import max_xml_bytes, parse_xml, read_xml_bytes, split_names
 from sbmig.restructure.bundled_jars import repository_state_fn
 from sbmig.restructure.system_jars import WiredJar, bundled_jar_followup, wire_bundled_jar
@@ -1202,7 +1203,70 @@ class BuildFixLoop:
             return self._run(phase, goal, max_iterations, target, first_build)
         finally:
             stop.set()
+            self.note_unrestorable_ignored()
             self._mark("idle")
+
+    def note_unrestorable_ignored(self) -> list[str]:
+        """복사본이 없는 무시 파일을 이 루프의 시도가 바꿨거나 지웠고 되돌린 뒤에도 원래대로가 아니면 인수인계에 한 줄씩 남긴다.
+        남긴 경로를 반환한다. 빌드가 바꾼 파일과 남긴 시도가 커밋한 파일은 넣지 않는다. 예외를 던지지 않는다.
+
+        Paths come from every try's apply window (`ignored_touched_by`), checked by
+        `Workspace.shield_not_restored` (untracked at HEAD and missing or not as at the shield, so a kept
+        deletion stays reported); the line is `workspace.unrestorable_note` through `_followup` (merged into
+        `report.manual_followups` at finalize). `run()` calls it when the loop ends; a subclass with its own
+        entry calls it itself."""
+        check = getattr(self.ws, "shield_not_restored", None)
+        touched = getattr(self, "_ignored_touched", {})
+        wanted = list(dict.fromkeys(rel for _r, unr in touched.values() for rel in unr))
+        if not callable(check) or not wanted:
+            return []
+        try:
+            from sbmig.core.workspace import unrestorable_note
+            paths = list(check(wanted))
+            for rel in paths:
+                self._followup(unrestorable_note(rel, not (Path(self.ws.root) / rel).exists()))
+            return paths
+        except Exception as e:  # noqa: BLE001 - 인수인계 문장 때문에 루프가 실패하면 안 된다
+            log.warning("ignored files above the shield's limits not reported: %s: %s", type(e).__name__, e)
+            return []
+
+    def ignored_touched_by(self, att: FixAttempt) -> tuple[list[str], list[str]]:
+        """이 시도가 적용될 때 바뀐 무시 파일을 (되돌릴 수 있는 파일, 되돌릴 수 없는 파일)로 반환한다.
+        빌드가 바꾼 파일은 들어가지 않는다. 기록이 없으면 빈 목록 두 개다.
+
+        Filled by `_shield_mark` / `_shield_seen` around every apply (`_run_script`, `_apply_edits`, so
+        LLM scripts, stored scripts, edits and every pre-try)."""
+        restorable, unrestorable = getattr(self, "_ignored_touched", {}).get(id(att), ((), ()))
+        return list(restorable), list(unrestorable)
+
+    def ignored_unrestored(self, att: FixAttempt) -> list[str]:
+        """이 시도가 바꾼 복사본 없는 무시 파일 가운데 지금도 원래대로가 아닌 파일의 경로를 반환한다.
+        실패하거나 거부된 시도를 되돌린 뒤에 호출한다. 예외를 던지지 않는다."""
+        _restorable, unrestorable = self.ignored_touched_by(att)
+        check = getattr(self.ws, "shield_not_restored", None)
+        if not unrestorable or not callable(check):
+            return []
+        try:
+            return list(check(unrestorable))
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 빈 목록이다
+            log.warning("ignored files of %s not checked: %s: %s", att.id, type(e).__name__, e)
+            return []
+
+    def _shield_mark(self) -> None:
+        # 시도를 적용하기 직전에 무시 파일의 상태를 기록한다
+        mark = getattr(self.ws, "shield_mark", None)
+        if callable(mark):
+            mark()
+
+    def _shield_seen(self, att: FixAttempt) -> None:
+        # 적용 직후, 빌드 전에 바뀐 무시 파일을 이 시도의 기록에 더한다
+        seen = getattr(self.ws, "shield_touched_since_mark", None)
+        if not callable(seen):
+            return
+        restorable, unrestorable = seen()
+        store = self.__dict__.setdefault("_ignored_touched", {})
+        old_r, old_u = store.get(id(att), ((), ()))
+        store[id(att)] = (list(dict.fromkeys([*old_r, *restorable])), list(dict.fromkeys([*old_u, *unrestorable])))
 
     def _run(self, phase: Phase, goal: str, max_iterations: int, target: Optional[str] = None,
              first_build: Optional[BuildResult] = None) -> PhaseResult:
@@ -1224,6 +1288,12 @@ class BuildFixLoop:
         self.ws.journal({"event": "loop_start", "phase": phase.value, "goal": goal, "max_iterations": max_iterations,
                          "target": target, "dry_run": self.dry_run, "blocked_known": len(self.blocked),
                          "first_build": first_build.log_path if first_build is not None else None})
+        # 첫 시도 전에 .gitignore가 숨기는 파일을 보관한다. 시도를 되돌릴 때 그 파일을 원래 내용으로 다시 쓴다
+        shield = getattr(self.ws, "shield_ignored", None)
+        self._ignored_touched: dict[int, tuple[list[str], list[str]]] = {}     # 시도별로 바꾼 무시 파일
+        if callable(shield):
+            with self._busy_with("shielding ignored files"):
+                shield()
         prev_build: Optional[BuildResult] = None
         prev_restored: list[BuildError] = []     # 직전 라운드에서 되돌려 다시 생긴 오류. 평가 기준에 더한다
         prev_multiset: Optional[Counter] = None
@@ -3627,11 +3697,13 @@ class BuildFixLoop:
         pre = self.ws.head()
         self._script_ran[id(att)] = True
         self._mark(f"fix script {case_id}:v{v} on {c.id}")
+        self._shield_mark()
         with self._busy_with(f"fix script {case_id}:v{v}"):
             try:
                 res = runner.run(self.ws, code, errors=list(c.errors))
             except Exception as e:  # noqa: BLE001 - 실행기는 예외를 던지지 않지만 방어한다
                 res = ScriptRunResult(status="error", error=f"script runner failed: {type(e).__name__}: {e}")
+        self._shield_seen(att)
         att.script_result = res
         name = f"script v{v}" if v else "script (unstored)"
         if res.status != "ok":
@@ -3645,6 +3717,9 @@ class BuildFixLoop:
         # 멱등 확인은 버전 채우기보다 먼저 한다. sbmig가 채운 버전을 스크립트의 두 번째 변경으로 오인하지 않기 위해서다
         self._idempotency_check(att, c, code, res)
         self._fill_versions(att, c, res, pre, st)      # 버전 없는 의존성에 버전을 채워 같은 커밋에 넣는다
+        self._shield_seen(att)                         # 멱등 확인의 두 번째 실행까지 이 시도의 쓰기다
+        if self._mask_token_rejected(att, pre, list(res.changed_files or []), name):
+            return
         if self._framework_rejected(att, pre, list(res.changed_files or []), name):
             return
         if self._edit_guard_rejected(att, pre, list(res.changed_files or []), name):
@@ -3735,6 +3810,7 @@ class BuildFixLoop:
         the rest (failure handling, commit of the files it reports, `_applied`) is the same."""
         pre = self.ws.head()
         self._mark(f"applying {len(edits)} edit(s) for {c.id}")
+        self._shield_mark()
         if apply_fn is None:
             try:                                   # 디버그 로그용이다. 실제로 바뀐 내용은 diff로 남는다
                 from sbmig.script import edits_script
@@ -3752,6 +3828,7 @@ class BuildFixLoop:
                     res = apply_edits(self.ws, edits, cfg=self.cfg, errors=list(c.errors))
             except Exception as e:  # noqa: BLE001 - ImportError나 고장 난 applier면 아무것도 적용하지 않는다
                 res = ScriptRunResult(status="error", error=f"the edits could not be applied: {type(e).__name__}: {e}")
+        self._shield_seen(att)
         if res is None:
             res = ScriptRunResult(status="error", error="the edit applier returned nothing")
         self._edit_results[id(att)] = res
@@ -3763,6 +3840,8 @@ class BuildFixLoop:
             return
         self._drop_reference_writes(att, pre)
         self._fill_versions(att, c, res, pre, st)      # 버전 없는 의존성에 버전을 채워 같은 커밋에 넣는다
+        if self._mask_token_rejected(att, pre, list(res.changed_files or []), att.source or "edits"):
+            return
         if self._framework_rejected(att, pre, list(res.changed_files or []), "edits"):
             return
         if self._edit_guard_rejected(att, pre, list(res.changed_files or []), att.source or "edits"):
@@ -5171,6 +5250,82 @@ class BuildFixLoop:
         self.ws.journal({"event": "framework_guard", "attempt": att.id, "case": att.script_case_id, "reason": why})
         return True
 
+    def _touched_since(self, pre: str, reported: list[str], att: Optional[FixAttempt] = None) -> list[str]:
+        """``pre`` 뒤에 추가, 수정, 삭제된 파일 경로 목록을 반환한다. git이 보지 못하는 무시 파일의 변경도 더한다.
+        git이 답하지 못하면 시도가 보고한 파일을 쓴다."""
+        try:
+            touched = list(self.ws.changed_files_since(pre)) if pre else []
+        except Exception:  # noqa: BLE001 - git이 없는 대체 작업 공간이면 시도가 보고한 파일을 쓴다
+            touched = []
+        # .gitignore가 숨기는 파일의 변경은 git이 보지 못한다. 이 시도가 적용될 때 바뀐 무시 파일을 더한다
+        restorable, unrestorable = self.ignored_touched_by(att) if att is not None else ([], [])
+        hidden = [*restorable, *unrestorable]
+        return sorted(dict.fromkeys(_norm_path(f) for f in [*(touched or reported or []), *hidden] if f))
+
+    def _mask_token_rejected(self, att: FixAttempt, pre: str, reported: list[str], name: str) -> bool:
+        """시도가 프로젝트 파일에 프롬프트 마스킹 토큰을 새로 넣었으면 커밋하지 않고 되돌린다. 되돌렸으면 True를 반환한다.
+        시도가 건드린 모든 파일의 토큰 수 합계가 시도 전보다 늘었을 때만 거부한다.
+        원래 토큰이 있던 파일은 고치거나 이름을 바꿀 수 있다.
+        시도 전 내용을 알 수 없는 파일은 토큰이 하나라도 있으면 거부한다.
+        모든 시도(LLM 스크립트, LLM 편집, 저장된 스크립트, sbmig 사전 시도)를 검사한다. 검사가 예외로 끝나면 거부한다.
+
+        The prompt hides secret values behind `sbmig.fix.prompt_mask.MASK_TOKEN`; a try that adds the token to a
+        file would leave a placeholder where the project had its value. The check sums the token counts of every
+        touched path (deleted and renamed-away paths included) before and after the try. Before-counts
+        (`_token_count_before`): the file at `pre` from git, else the shield's remembered bytes of an ignored file
+        (`Workspace.shield_bytes`), else 0 for a file that is neither tracked at `pre` nor ignored (new), else
+        unknown (the strict rule for that path: any token in it rejects). A rejection fails the attempt like an unsafe edit (`_fail`: working tree restored,
+        `MASK_TOKEN_SENTENCE` in `apply_errors`, shown to the next ask), a log line and journal `mask_token`.
+        Never raises."""
+        try:
+            hits: list[str] = []
+            before_total = after_total = 0
+            unknown: list[str] = []
+            for f in self._touched_since(pre, reported, att):
+                full = self.ws.abs(f)
+                after = count_tokens(full.read_bytes()) if full.is_file() else 0   # 지운 파일은 0이다
+                before = self._token_count_before(pre, f)
+                if before is None:
+                    if after:
+                        unknown.append(f)                 # 시도 전 내용을 모르는 파일이다. 토큰이 있으면 거부한다
+                    continue
+                before_total += before
+                after_total += after
+                if after:
+                    hits.append(f)
+            if unknown:
+                hits = unknown
+            elif after_total <= before_total:
+                hits = []                                 # 이름만 바꾸거나 옮긴 토큰은 늘어난 것이 아니다
+        except Exception as e:  # noqa: BLE001 - 검사를 끝내지 못하면 시도를 받지 않는다
+            log.warning("적용 취소 (%s): 마스킹 토큰 검사를 끝내지 못함 (%s)", name, type(e).__name__)
+            self._fail(att, MASK_TOKEN_SENTENCE.format(files="a changed file (the check could not finish)"))
+            return True
+        if not hits:
+            return False
+        shown = ", ".join(hits[:3]) + (f" (+{len(hits) - 3})" if len(hits) > 3 else "")
+        self._fail(att, MASK_TOKEN_SENTENCE.format(files=shown))
+        log.warning("적용 취소 (%s): 프롬프트에서 가린 비밀 값 토큰을 파일에 씀: %s", name, shown)
+        self.ws.journal({"event": "mask_token", "attempt": att.id, "case": att.script_case_id, "source": att.source,
+                         "paths": hits[:20]})
+        return True
+
+    def _token_count_before(self, pre: str, rel: str) -> Optional[int]:
+        """시도 전 파일에 있던 마스킹 토큰 수를 반환한다. 알 수 없으면 None을 반환한다.
+        git이 추적하던 파일은 ``pre`` 커밋의 내용으로 센다. 무시 파일은 보관해 둔 내용으로 센다.
+        추적하지도 무시하지도 않는 파일은 새 파일이라 0이다."""
+        if not pre:
+            return None
+        cp = self.ws._git_bytes("show", f"{pre}:{rel}", check=False)          # noqa: SLF001
+        if cp.returncode == 0:
+            return count_tokens(bytes(cp.stdout or b""))
+        remembered = getattr(self.ws, "shield_bytes", None)
+        data = remembered(rel) if callable(remembered) else None
+        if isinstance(data, (bytes, bytearray)):
+            return count_tokens(bytes(data))
+        ignored = self.ws._git("check-ignore", "-q", "--no-index", "--", rel, check=False)   # noqa: SLF001
+        return None if ignored.returncode == 0 else 0
+
     def _edit_guard_rejected(self, att: FixAttempt, pre: str, reported: list[str], name: str) -> bool:
         """호출하는 쪽이 준 ``edit_guard``가 거부한 시도를 커밋하지 않고 되돌린다. 되돌렸으면 True를 반환한다.
         sbmig 사전 시도도 검사한다. 검사 함수가 예외를 던지면 거부로 본다.
@@ -5185,11 +5340,7 @@ class BuildFixLoop:
         guard = self.edit_guard
         if guard is None:
             return False
-        try:
-            touched = list(self.ws.changed_files_since(pre)) if pre else []
-        except Exception:  # noqa: BLE001 - git이 없는 대체 작업 공간이면 시도가 보고한 파일을 쓴다
-            touched = []
-        touched = sorted(dict.fromkeys(_norm_path(f) for f in (touched or reported or []) if f))
+        touched = self._touched_since(pre, reported, att)
         try:
             why = str(guard(self.ws, pre, touched) or "")
         except Exception as e:  # noqa: BLE001 - 고장 난 검사로 변경이 통과하면 안 된다
@@ -6453,6 +6604,11 @@ class BuildFixLoop:
         try:
             if self.ws.is_dirty():
                 self.ws.discard_uncommitted()
+            else:
+                # git이 보지 못하는 무시 파일만 바꾼 시도다. 보관한 내용으로 다시 쓴다
+                restore = getattr(self.ws, "restore_ignored", None)
+                if callable(restore):
+                    restore()
         except Exception:  # pragma: no cover
             pass
 

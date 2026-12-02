@@ -30,7 +30,7 @@ from typing import Any, Iterable, Optional
 from sbmig.core.config import Config
 from sbmig.core.models import CaseAction, CaseHit, ErrorCluster, ErrorEntry, KBMatch, utcnow
 from sbmig.errors.cases import (CASES_DIR, CASES_MD, KB_ERRORS, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, CaseStore,
-                                scope_of)
+                                is_completion_case, scope_of)
 from sbmig.errors.common import atomic_write, case_id_of
 from sbmig.errors.resign import ResignReport, current_version
 
@@ -123,6 +123,8 @@ class FileKnowledgeBase:
                 return out
             # 클러스터의 case_id와 각 오류의 case_id를 순서대로, 중복 없이 모은다
             ids = list(dict.fromkeys([c for c in [cluster.case_id] if c] + [case_id_of(e) for e in cluster.errors]))
+            # 지원 종료 라이브러리 마무리의 케이스(eol-…)는 빌드 오류에 내놓지 않는다
+            ids = [c for c in ids if not is_completion_case(c)]
             for cid in ids:
                 case = self.cases.find(cid)
                 if case is None:

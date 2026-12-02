@@ -12,6 +12,8 @@ No project, library or KB recipes. Operator doc: docs/RECIPES.md.
 """
 from __future__ import annotations
 
+import re
+
 import logging
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
@@ -100,11 +102,16 @@ class CatalogEntry(BaseModel):
     notes: Optional[str] = None
     # 이 id를 정의하는 선언형 레시피 파일(저장소 기준 경로). 실행용 rewrite.yml에 그대로 넣는다
     file: Optional[str] = None
+    # 레시피 파일 안의 버전 자리표시자. 실행 전에 sbmig가 정한 버전으로 바꾼다
+    # 항목마다 placeholder, groupId, artifactId, source(target-boot | repository-release)를 쓴다
+    versions: list[dict[str, str]] = Field(default_factory=list)
 
 
 # 설정 레시피 세트 이름(``openrewrite.recipes.*``, extra 제외). catalog.yml의 ``sets:``와 대조한다
 _RECIPE_SET_NAMES = ("jdk21", "jakarta", "servlet_jakarta_10", "spring_boot_4", "spring_framework_7", "spring_security_7",
-                     "spring_batch_6", "hibernate_7", "hystrix_resilience4j", "junit5")
+                     "spring_batch_6", "hibernate_7", "hystrix_resilience4j", "hystrix_aspectj", "sleuth_micrometer",
+                     "springfox_legacy", "springfox_springdoc", "springfox_ui", "starter_logging_exclusion",
+                     "junit5")
 
 
 def config_recipe_sets(cfg: Config) -> dict[str, list[str]]:
@@ -256,6 +263,7 @@ class RecipeCatalog:
         if doc is None:
             return [f"catalog {e.id}: file {e.file} does not define it"]
         out: list[str] = []
+        out += _check_version_placeholders(e, path.read_text(encoding="utf-8"))
         defined = {str(d.get("name")) for d in docs if d.get("name")}
         for item in doc.get("recipeList") or []:
             rid = item if isinstance(item, str) else (str(next(iter(item))) if isinstance(item, dict) and item else "")
@@ -267,6 +275,38 @@ class RecipeCatalog:
     def rows(self) -> list[dict[str, Any]]:
         """``sbmig recipes list``에 출력할 dict 목록을 만든다."""
         return [e.model_dump() for e in self.entries]
+
+
+# 레시피 파일에 쓰는 버전 자리표시자 모양과 버전 출처
+PLACEHOLDER_RE = re.compile(r"@sbmig\.version:([a-z0-9][a-z0-9-]*)@")
+VERSION_SOURCES = ("target-boot", "repository-release")
+
+
+def _check_version_placeholders(e: CatalogEntry, text: str) -> list[str]:
+    """레시피 파일의 버전 자리표시자가 항목의 ``versions``에 모두 선언됐는지 확인하고 문제 문장을 반환한다.
+
+    Every placeholder the file uses is declared once with a known source and coordinates; a declared one the file
+    does not use is reported too (a stale declaration would make the planner ask the repository for nothing)."""
+    out: list[str] = []
+    used = set(PLACEHOLDER_RE.findall(text))
+    declared: dict[str, dict[str, str]] = {}
+    for v in e.versions:
+        name = str(v.get("placeholder") or "")
+        if not PLACEHOLDER_RE.fullmatch(f"@sbmig.version:{name}@"):
+            out.append(f"catalog {e.id}: version placeholder name {name!r} is not valid")
+            continue
+        if name in declared:
+            out.append(f"catalog {e.id}: version placeholder {name} declared twice")
+        if v.get("source") not in VERSION_SOURCES:
+            out.append(f"catalog {e.id}: version placeholder {name}: unknown source {v.get('source')!r}")
+        if not v.get("groupId") or not v.get("artifactId"):
+            out.append(f"catalog {e.id}: version placeholder {name}: groupId and artifactId are required")
+        declared[name] = v
+    for name in sorted(used - set(declared)):
+        out.append(f"catalog {e.id}: file {e.file} uses version placeholder {name}, not declared in `versions`")
+    for name in sorted(set(declared) - used):
+        out.append(f"catalog {e.id}: version placeholder {name} is declared but {e.file} does not use it")
+    return out
 
 
 def recipe_file_path(entry: Optional[CatalogEntry], cfg: Optional[Config] = None) -> Optional[Path]:

@@ -88,3 +88,107 @@ transform.rewrite: the automatic conversion failed (jdk21, jakarta): <이유>; t
 | `rewrite-failed`인데 `tried`가 비어 있음 | 생명주기 밖의 실패(부모 pom, 의존성, 레시피). `reason`을 본다 |
 | 같은 회사 플러그인 때문에 매번 실패 | `openrewrite.skip_properties`에 그 플러그인의 건너뛰기 속성을 더한다 |
 | 4단계가 임시 저장소 없이 실행됨 | 로그의 Maven 버전 줄 또는 `the local repository Maven uses is not an existing folder` |
+
+## 레시피 뒤의 마무리: 지원 종료 라이브러리를 끝까지 교체하기
+
+Hystrix, Sleuth, Springfox는 레시피가 대부분을 바꾸지만 몇 가지를 남길 수 있다(예: Sleuth의 `<dependencyManagement>` 항목,
+`spring.zipkin.*` 키, Resilience4j fallback 메서드의 `Throwable` 파라미터, reactor 모듈의 springdoc 의존성). 옛 jar도
+컴파일되므로 빌드는 성공하지만 실행 중에는 동작하지 않는다. 그래서 검증이 끝나 모든 최종 빌드가 통과한 뒤, 버전 정리 전에
+마무리 단계가 한 번 돈다(`Orchestrator._library_completion`, `sbmig/loop/orchestrator.py`).
+
+- 흔적은 `sbmig/analyze/leftovers.py`의 `scan_leftovers`로 찾는다(git이 관리하는 파일만 본다). 흔적 하나는
+  `LibraryLeftover {library, kind, file, what}`이다. `kind`는 `dependency`, `management`, `import`, `property`, `usage`다.
+  의존성은 권고 자신의 아티팩트 패턴으로, import 접두어, 설정 키 접두어, `usage` 규칙(`what`이 규칙 id: `hystrix.fallback-throwable`,
+  `hystrix.aspect-starter`, `sleuth.tracing-bridge`, `springfox.springdoc-dependency`, `springfox.openapi-annotations-dependency`)은
+  `knowledge/libraries/completion.yml`로 찾는다. 검사가 끝나지 않으면(git 없음, 파일 수 상한, 오류) 남은 것은 "모름"이다.
+- `property`(설정 키, Zipkin endpoint 값)는 보고만 한다. 마무리 단계는 설정 파일을 절대 고치지 않고, 설정 키는 케이스도
+  만들지 않고 `finished` / `replaced`도 막지 않는다. `management.`로 시작하는 키는 값을 확인할 키, 나머지는 더 이상 읽지 않는
+  옛 키로 보고서에 나온다. `what`에는 키 이름만 있고 값은 없다.
+- 흔적이 있는 라이브러리마다 케이스 하나를 만들고 세 단계로 고친다. 먼저 LLM 없이, 어느 pom도 더 선언하지 않고 어느
+  빌드에도 더 들어오지 않는 그 라이브러리의 `<dependencyManagement>` 항목을 sbmig가 직접 지운다(커밋
+  `fix(sbmig:stale-management): <라이브러리>`, 빌드 라벨 `eol0`. `import` 범위 항목, 프로필 안의 관리 항목, 속성은 건드리지
+  않는다). 다른 의존성을 통해 아직 들어오는 아티팩트의 항목은 그 버전을 고정하고 있으므로 지우지 않는다. 그런 항목은
+  LLM에도 묻지 않고, 어떤 시도가 그 항목을 지우면 그 시도를 되돌린다(`held-entry-removed`). 기록의 `why`에
+  `held-management: <g:a> via <의존성>`으로 남는다. 의존성 트리를 읽지 못했거나 빌드가 다루는 모듈이 트리에 빠져 있으면
+  아무것도 지우지 않고, 어떤 시도도 그런 항목을 지우지 못한다(`why`에 `unchecked-management: <g:a>`). 이 경우 항목은
+  보고서에 남고 담당 팀이 직접 지운다. 그다음 KB의 저장된 스크립트, 마지막으로
+  LLM이다. LLM에 묻기 전마다 실행의 LLM 허용량을 확인한다. 단계마다 최종 빌드와 검출을 다시 한다. 빌드가 통과하고 흔적이
+  줄었을 때만 남기고, 아니면 마지막으로 통과한 상태로 되돌린다.
+- 시도가 바꿀 수 있는 파일은 `pom.xml`과 `.java`, `.kt`, `.groovy`뿐이고, LLM에 보내는 파일도 git이 관리하는 그 종류뿐이다.
+- 설정은 `completion` 절이다: `completion.enabled`(false면 찾기만 하고 기록은 `skipped`), `completion.max_llm_tries`(기본 2,
+  0이면 `skipped`), `completion.libraries`(기본 hystrix, sleuth, springfox).
+- 결과는 `report.json`의 `library_completions`와 저널 이벤트 `library_completion`에 남는다. 교체할 흔적이 없던 라이브러리는
+  기록이 없다. 사내 프레임워크 실행(JDK 21, Jakarta만 적용과 프레임워크 업그레이드), dry run, `--stop-after`, 성공하지 않은
+  실행에서는 돌지 않는다.
+
+`state` 읽는 법:
+
+| `state` | 뜻 | 보고서 |
+|---|---|---|
+| `finished` | 교체할 흔적이 모두 없어졌고 빌드가 통과했다. `by`는 바꾼 방법(`sbmig:stale-management`, `script:<case>:v<N>`, `llm`), `tries`는 LLM 요청 수(관리 항목만 지우고 끝났으면 0) | 한국어: 「교체했습니다」만. 영어: 마무리 절에 `by`, `tries` |
+| `partly` | 일부 흔적만 없어졌다. `after`가 남은 것 | 양쪽 모두 남은 것을 파일별로 |
+| `not-finished` | 시도가 도움이 되지 않아 시도 전 상태로 되돌렸다. `why`: `build-failed`, `no-improvement`, `apply-failed`, `nothing-to-change: …`, `stopped`, `time-budget`, `artifact-unavailable: <g:a>`(저장소에 대체 아티팩트가 없어 묻지 않았다) | 한국어: 빌드 뒤에 바꾸려 했지만 빌드가 통과한 상태로 두었다는 문장, 사유, 남은 것 |
+| `skipped` | 고치지 않았다. `why`: `disabled`, `no-llm`, `llm-budget`, `max-llm-tries`, `stopped`, `time-budget`, `scan-incomplete` | 남은 것과 사유(양쪽 모두) |
+| `unconfirmed` | 실패한 시도를 되돌리지 못했다. 플래그 `library-completion-unconfirmed`, 실행은 성공이 아니다(exit 2) | 한국어: 「확인해 주세요」 첫 항목 「빌드로 확인되지 않은 결과」와 되돌리지 못한 파일, 커밋. 영어: 표, 마무리 절, 플래그 설명 |
+
+`unconfirmed` 하나만 빼면 이 단계는 실행 결과를 바꾸지 않는다(버전 정리의 `unconfirmed`와 같은 규칙). 마무리 빌드의 실패는
+오류 목록, 미해결 수, KB의 빌드 오류 케이스에 들어가지 않는다.
+
+### 레시피가 쓰는 버전과 빠진 묶음
+
+레시피가 pom에 쓰는 버전은 실행 전에 sbmig가 정한다. Spring Boot starter는 목표 Boot 버전이고, springdoc과 Resilience4j
+starter는 저장소의 최신 안정 릴리스다(RC, 마일스톤, 스냅샷은 쓰지 않는다). 상위 pom이나 BOM이 관리하는 아티팩트에는 버전을
+쓰지 않는다. 정한 값은 계획 메모 `transform: recipe versions: …`와 저널 `rewrite` 이벤트의 `versions`에 남는다.
+
+저장소에서 버전을 찾지 못하면 그 라이브러리의 레시피 묶음을 통째로 뺀다. 계획 메모가 이유를 구분한다.
+
+| 계획 메모 | 뜻 | 할 일 |
+|---|---|---|
+| `recipe set <묶음> left out: <g:a> not found in the repository` | 저장소가 답했고 그 아티팩트가 없다 | 저장소에 아티팩트를 올리고 다시 실행한다 |
+| `… not found (the repository did not answer)` | 연결 실패, 시간 초과, 5xx | 저장소 연결을 확인하고 다시 실행한다 |
+
+묶음이 빠진 라이브러리는 그대로 남고 권고는 `still-present`다. 마무리 단계도 LLM에 묻지 않는다(`not-finished`,
+`artifact-unavailable: <g:a>`). 우리 레시피는 옛 라이브러리의 `<dependencyManagement>` 항목을 바꾸거나 지우지 않는다.
+서비스별로 레시피를 돌릴 때 다른 서비스의 pom이 그 항목에 기대고 있을 수 있어서다. 쓰지 않게 된 항목은 위의 첫 단계가 지운다.
+
+### 로그와 저널에서 보는 줄
+
+- `라이브러리 마무리: <라이브러리>의 쓰지 않는 관리 항목 N개를 LLM 없이 지움 (…)`: 첫 단계가 지웠다.
+- `라이브러리 마무리: 다시 빌드 eol<n> (<단계>): BUILD SUCCESS` 또는 `N error(s)`: 시도 뒤의 확인 빌드다. 실패해도 실행 결과는 그대로다.
+- `라이브러리 마무리: <라이브러리> <state> (<why>), 흔적 A → B, LLM N회`: 라이브러리 하나의 결과다.
+- `라이브러리 마무리: 흔적 검사를 끝까지 하지 못함 (…)`: 파일 수나 크기 상한(`completion.max_files`, `max_file_kb`)에 걸렸다.
+- 저널: `library_completion_start`, `library_completion_try`, `library_completion_build`, `library_completion`,
+  `library_completion_unconfirmed`. 관리 항목 단계는 `library_completion_tree`(`ok: false`면 의존성 트리를 읽지 못해
+  아무것도 지우지 않았다. `why`에 이유)와 `library_completion_stale`(`removed` 지운 항목, `held` 아직 들어와서 둔 항목과 경로).
+
+### 되돌리기와 LLM에 보내는 내용(수정 루프 전체에 적용)
+
+- 시도를 되돌릴 때 프로젝트의 ignore 규칙이 숨기는 파일(예: `application-local.yml`)이 지워지지 않는다. 실행 폴더의
+  `ignored-shield/`에 받아 두었다가 되돌릴 때 다시 놓는다(파일 하나 8 MiB, 전체 256 MiB, 2,000개까지). 저널
+  `ignored_shield`, `ignored_restored`, `ignored_not_restored`.
+- LLM에 보내는 메시지에서 URL 안의 비밀번호와 비밀로 보이는 설정 키의 값은 `__SBMIG_MASKED_SECRET__`로 바뀐다. 이 토큰을
+  프로젝트 파일에 더 써 넣는 수정은 거절한다. `${…}` 같은 플레이스홀더는 그대로 보낸다.
+
+보고서 쪽(`sbmig/report/eol.py`, 마무리 단계에서 `handover.build_handover`가 호출한다):
+
+- 흔적 검사와 소스, pom 읽기가 모두 끝났을 때만 권고를 최종 프로젝트에 맞춘다. 권고의 `left`에 남은 흔적(설정 키 포함)을 적고,
+  할 일 문장은 해당하는 부분(`PARTS`)만 남긴다(예: `GroupedOpenApi` 빈이 없으면 그 빈을 확인하라는 문장은 빠진다). Sleuth의
+  교체한 라이브러리는 최종 pom에 있는 것(`spring-boot-starter-zipkin`이면 그것과, 그것이 가져오는 추적 모듈)으로 쓴다. 고른
+  결과는 권고의 `notes`에 `followup parts: …`로 남는다. `knowledge/libraries/advisories.yml`의 세 할 일 문장은 부분을 이어 붙인
+  문장과 같아야 한다.
+- 검사가 끝나지 않았으면 할 일 문장을 모두 보여 주고 남은 것에 대해서는 아무것도 말하지 않는다(`notes`: `followup parts: not
+  fitted (leftover scan incomplete: <why>)`).
+- 표, 「확인해 주세요」 항목, 마무리 절은 같은 상태(`advisory_state`)를 읽는다. 기록과 최종 검사가 다르면 최종 검사를 따르고
+  기록을 옆에 적는다. 이미 pom에 들어간 대체 라이브러리를 할 일로 가리키지 않는다.
+- 이 기능 전에 만든 `report.json`도 인수인계의 추가, 삭제 줄이 라이브러리 일부를 바꿨다고 보여 주면 「일부를 교체했지만 아직 남은
+  부분이 있습니다」로 읽힌다(예전의 「자동으로 바꾸지 않았습니다」는 그런 실행에서 틀린 문장이었다).
+- 자동 변환이 pom에 직접 적은 버전(springdoc 스타터, `io.swagger.core.v3:swagger-annotations-jakarta`)은 「이제부터 할 일」의
+  한 줄(`confirm the versions the conversion wrote …`)로만 확인을 부탁한다. 재구성의 「confirm … in …」 줄이 이미 부탁한
+  아티팩트는 그 줄에서 뺀다. 버전의 출처는 문장에 쓰지 않는다.
+- `spring.sleuth.enabled`가 as-is에 있었으면 옮겨 간 `management.tracing.export.enabled`를 값을 확인할 설정으로 보여 준다.
+  이 키는 trace 내보내기와 전파만 끄고 추적 자체는 남긴다(Spring Boot 4.1에 추적 전체를 끄는 키는 없다).
+- 자동 변환이 옮기지 않는 `spring.zipkin.encoding`(새 키는 `JSON`, `PROTO3`만 받음)과 `spring.sleuth.propagation.type`(새 키는
+  `W3C`, `B3`, `B3_MULTI`)은 옛 키 목록과 따로, 키마다 담당 팀이 할 일을 붙여 보여 준다.
+- 업스트림 Sleuth 레시피가 지우는 `spring.sleuth.sampler.rate`, `spring.sleuth.supports-join`, `spring.sleuth.trace-id128`은
+  권고의 `asis_keys`(분석 때 읽은 as-is 설정 키 이름)에 있고 최종 프로젝트에 없을 때, 무엇이 대신하는지와 함께 보여 준다
+  (`sbmig/report/eol.py`의 `DELETED_KEYS`).

@@ -9,7 +9,8 @@ The budget is `llm.max_context_chars` (default 60,000 characters). `LLMFixer.pro
 `pack_script` right before the LLM call; an in-house fixer plugin can reuse the same context through
 `PackedContext.render()`. The header, the error list, the script being augmented and the project facts after
 the restructure are never truncated; the rest shrinks in `SCRIPT_TRUNCATE_ORDER`. The same input must give
-the same prompt. Keep the format of the header's `case: <case_id>` line: the replay fixtures' `match` looks
+the same prompt. Every section's text goes through `sbmig.fix.prompt_mask.mask_section` as the last step
+(secret values of URLs, Oracle thin URLs and settings / XML files become `MASK_TOKEN`). Keep the format of the header's `case: <case_id>` line: the replay fixtures' `match` looks
 for it. Reference files (copies a module merge dropped) are not in the build; a script must never write
 them.
 
@@ -41,6 +42,7 @@ from sbmig.core.config import Config, TargetConfig
 from sbmig.core.interfaces import FixContext
 from sbmig.core.models import BuildError, ErrorCluster, ErrorKind, FixAttempt, ScriptBase
 from sbmig.core.workspace import Workspace
+from sbmig.fix.prompt_mask import mask_section
 
 log = logging.getLogger("sbmig.fix.context")
 
@@ -950,7 +952,8 @@ class ContextPacker:
 
         self._fit(secs, budget, packed, order=SCRIPT_TRUNCATE_ORDER)
         secs.sort(key=lambda s: s.order)
-        packed.sections = [(s.title, s.text) for s in secs]
+        # 프롬프트에 들어가는 모든 절의 비밀 값을 여기서 한 번에 가린다. 가릴 것이 없으면 절은 그대로다
+        packed.sections = [(s.title, mask_section(s.text)) for s in secs]
         packed.keys = [s.key for s in secs]
         packed.notes_included = [s.title.removeprefix("Migration note: ") for s in secs if s.key == "notes"]
         packed.chars = sum(len(t) + len(b) + 4 for t, b in packed.sections)

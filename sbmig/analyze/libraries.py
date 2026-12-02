@@ -133,7 +133,8 @@ LIBRARY_RULES: tuple[LibraryRule, ...] = (
                             f"{_B}:spring-boot-starter-data-mongodb*"),
                 ("com.mongodb", "org.springframework.data.mongodb")),
     # ---- 권고용 규칙: EOL이거나 Boot 4 BOM이 관리하지 않는 라이브러리. 안내만 하고 차단하지 않는다
-    LibraryRule("sleuth", (f"{_SC}:spring-cloud-starter-sleuth", f"{_SC}:spring-cloud-sleuth-*"),
+    LibraryRule("sleuth", (f"{_SC}:spring-cloud-starter-sleuth", f"{_SC}:spring-cloud-sleuth-*",
+                           f"{_SC}:spring-cloud-starter-zipkin"),
                 ("org.springframework.cloud.sleuth",)),
     LibraryRule("hystrix", (f"{_SC}:spring-cloud-starter-netflix-hystrix*", f"{_SC}:spring-cloud-starter-hystrix*",
                             f"{_SC}:spring-cloud-netflix-hystrix*", "com.netflix.hystrix:*"),

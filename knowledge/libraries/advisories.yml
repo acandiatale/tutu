@@ -29,16 +29,16 @@ advisories:
     replacement: org.springdoc:springdoc-openapi-starter-webmvc-ui
     replacement_version: "3.x (Boot 4)"
     followup: >-
-      Review the generated GroupedOpenApi beans and the TODO comments the recipe left on complex Docket code,
-      then check /swagger-ui/index.html and /v3/api-docs (springdoc.* properties replace springfox.*).
+      Review the GroupedOpenApi beans the conversion generated. Review the TODO comments the recipe left on Docket
+      code it could not convert. Check that /swagger-ui/index.html and /v3/api-docs open (springdoc.* properties
+      replace springfox.*).
     title_ko: "Springfox(Swagger 2)는 개발이 중단되었습니다"
     summary_ko: >-
       Springfox는 2020년 3.0.0 이후 새 릴리스가 없고, Spring Framework 6 이상에서는 실행 중에 동작하지 않습니다(경로 매칭, jakarta).
       지금도 개발되고 있는 springdoc-openapi로 바꿔야 합니다.
     followup_ko: >-
-      자동 변환으로 만든 `GroupedOpenApi` 빈과, 복잡한 `Docket` 설정에 레시피가 남긴 TODO 주석을 확인해 주세요. 그다음
-      `/swagger-ui/index.html`과 `/v3/api-docs`가 열리는지 확인해 주세요. 설정은 `springfox.*` 대신 `springdoc.*` 속성을
-      씁니다.
+      자동 변환으로 만든 `GroupedOpenApi` 빈을 확인해 주세요. 레시피가 바꾸지 못한 `Docket` 설정에 남긴 TODO 주석을 확인해 주세요. `/swagger-ui/index.html`과
+      `/v3/api-docs`가 열리는지 확인해 주세요. 설정은 `springfox.*` 대신 `springdoc.*` 속성을 씁니다.
     docs:
       - https://springdoc.org/#migrating-from-springfox
       - https://docs.openrewrite.org/recipes/java/springdoc/springfoxtospringdoc
@@ -51,20 +51,32 @@ advisories:
     title: Spring Cloud Sleuth is discontinued (Micrometer Tracing replaces it)
     summary: >-
       Sleuth ended with Spring Cloud 2021.0.x; Boot 3+/4 trace through Micrometer Tracing (Brave or OpenTelemetry
-      bridge), which the Boot BOM manages.
-    replacement: io.micrometer:micrometer-tracing-bridge-brave
+      bridge), which the Boot BOM manages. On Boot 4 the tracing auto-configuration is its own module
+      (org.springframework.boot:spring-boot-micrometer-tracing-brave); with Zipkin,
+      org.springframework.boot:spring-boot-starter-zipkin brings it together with spring-boot-zipkin and
+      micrometer-tracing-bridge-brave. The bridge alone does not switch tracing on. Settings move from spring.sleuth.*
+      / spring.zipkin.* to management.tracing.*; the Zipkin address is management.tracing.export.zipkin.endpoint.
+    replacement: org.springframework.boot:spring-boot-micrometer-tracing-brave
     replacement_version: managed by the Boot 4 BOM
     followup: >-
-      Remove the explicit micrometer-tracing 1.0.x version if the recipe left one (the Boot BOM manages it), then
-      check management.tracing.sampling.probability, the exporter (zipkin/otlp) and the traceId/spanId log pattern.
+      Remove the explicit micrometer-tracing version a pom still declares (the Boot BOM manages it). Check the value
+      of management.tracing.export.zipkin.endpoint: it is the full span endpoint (for example
+      http://zipkin:9411/api/v2/spans), not the base URL that spring.zipkin.base-url held. Check
+      management.tracing.sampling.probability, the exporter (zipkin / otlp) and the traceId / spanId in the log
+      pattern.
     title_ko: "Spring Cloud Sleuth는 지원이 종료되었습니다(Micrometer Tracing으로 대체)"
     summary_ko: >-
       Sleuth는 Spring Cloud 2021.0.x를 끝으로 지원이 종료되었습니다. Spring Boot 3 이상에서는 Micrometer Tracing(Brave 또는
-      OpenTelemetry 브리지)으로 추적하며, 버전은 Spring Boot BOM이 정합니다.
+      OpenTelemetry 브리지)으로 추적하며, 버전은 Spring Boot BOM이 정합니다. Spring Boot 4에서는 추적 자동 설정이
+      `org.springframework.boot:spring-boot-micrometer-tracing-brave` 모듈에 있습니다. Zipkin을 쓴다면
+      `org.springframework.boot:spring-boot-starter-zipkin`이 이 모듈과 `spring-boot-zipkin`, `micrometer-tracing-bridge-brave`를
+      함께 가져옵니다. 브리지만 넣어서는 추적이 켜지지 않습니다. 설정은 `spring.sleuth.*`, `spring.zipkin.*` 대신
+      `management.tracing.*`를 쓰고, Zipkin 주소는 `management.tracing.export.zipkin.endpoint`에 적습니다.
     followup_ko: >-
-      레시피가 micrometer-tracing 1.0.x 버전을 pom에 직접 남겼다면 지워 주세요(버전은 Spring Boot BOM이 정합니다). 그다음
-      `management.tracing.sampling.probability`, exporter 설정(zipkin / otlp), 로그 패턴의 traceId / spanId를
-      확인해 주세요.
+      pom에 micrometer-tracing 버전이 직접 적혀 있으면 지워 주세요(버전은 Spring Boot BOM이 정합니다).
+      `management.tracing.export.zipkin.endpoint` 값을 확인해 주세요. 이 키에는 기본 주소가 아니라 span을 받는 전체 주소(예:
+      `http://zipkin:9411/api/v2/spans`)를 씁니다. 예전 `spring.zipkin.base-url`에는 기본 주소만 있었습니다.
+      `management.tracing.sampling.probability`, exporter 설정(zipkin / otlp), 로그 패턴의 traceId / spanId를 확인해 주세요.
     docs:
       - https://github.com/micrometer-metrics/tracing/wiki/Spring-Cloud-Sleuth-3.1-Migration-Guide
       - https://docs.spring.io/spring-boot/reference/actuator/tracing.html
@@ -79,41 +91,47 @@ advisories:
       3+/4. Resilience4j replaces it (sbmig's recipe com.company.migrate.HystrixToResilience4j, set
       hystrix_resilience4j, does the swap when the set is on):
       spring-cloud-starter-netflix-hystrix / spring-cloud-starter-hystrix become
-      spring-cloud-starter-circuitbreaker-resilience4j (no version of its own: the Spring Cloud BOM manages it),
+      spring-cloud-starter-circuitbreaker-resilience4j (no version where a BOM of the pom manages it, else the newest
+      release in the repository, resolved by sbmig),
       @HystrixCommand becomes @CircuitBreaker (name from commandKey, else "default"; fallbackMethod kept; Hystrix-only
       attributes and nested @HystrixProperty removed), @EnableHystrix / @EnableCircuitBreaker /
-      @EnableHystrixDashboard are deleted and hystrix-javanica / hystrix-core / the dashboard starter are removed. Code
+      @EnableHystrixDashboard are deleted and hystrix-javanica / hystrix-core / the dashboard starter are removed;
+      modules that use the Resilience4j annotations get org.springframework.boot:spring-boot-starter-aspectj (no
+      version where the parent chain manages it, else the target Spring Boot version), without which @CircuitBreaker
+      does nothing at run time. Code
       the recipe cannot port (HystrixCommand / HystrixObservableCommand subclasses, HystrixRequestContext) is ported by
       the fix loop.
     replacement: org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j
     replacement_version: managed by the Spring Cloud BOM
     followup: >-
       Review the circuit breakers at runtime: configure them by name (instance "default" unless a commandKey existed:
-      resilience4j.circuitbreaker.instances.<name> or configs.default), move hystrix.command.* timeouts to
-      resilience4j.timelimiter.*, give every fallback method a trailing Throwable parameter (Resilience4j does not
-      find fallbacks without it) and add spring-boot-starter-aspectj so the @CircuitBreaker aspect runs.
-      Thread-pool isolation, groupKey / threadPoolKey, commandProperties and ignoreExceptions are gone (a Resilience4j
-      bulkhead replaces isolation where it mattered): re-test the failure paths. Review the classes the fix loop
-      ported (they carry a MIGRATION-TODO comment); dashboards / Turbine streams are not migrated — move them to
-      Micrometer / Actuator metrics.
+      resilience4j.circuitbreaker.instances.<name> or configs.default). Move the hystrix.command.* timeouts to
+      resilience4j.timelimiter.*. Give every fallback method a trailing Throwable parameter (Resilience4j does not
+      find fallbacks without it). Add spring-boot-starter-aspectj so the @CircuitBreaker aspect runs. Thread-pool
+      isolation, groupKey / threadPoolKey, commandProperties and ignoreExceptions are gone (a Resilience4j bulkhead
+      replaces isolation where it mattered): re-test the failure paths. Review the classes the fix loop ported (they
+      carry a MIGRATION-TODO comment). Dashboards and Turbine streams are not migrated: move them to Micrometer /
+      Actuator metrics.
     title_ko: "Netflix Hystrix는 지원이 종료되었습니다"
     summary_ko: >-
       Hystrix는 2018년부터 유지보수만 하다가 Spring Cloud 2020.0에서 삭제되었고, Spring Boot 3 이상에서는 동작하지 않습니다.
       Resilience4j로 바꿔야 합니다. Hystrix starter는
-      `org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j`로 바꾸고, 버전은 Spring Cloud BOM이
-      정합니다. `@HystrixCommand`는 `@CircuitBreaker`로 바꿉니다(이름은 commandKey를 쓰고 없으면 `default`입니다.
+      `org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j`로 바꿉니다. pom의 BOM이 버전을 정하면
+      버전을 적지 않고, 아니면 sbmig가 저장소에서 찾은 최신 릴리스를 적습니다. `@HystrixCommand`는 `@CircuitBreaker`로 바꿉니다(이름은 commandKey를 쓰고 없으면 `default`입니다.
       fallbackMethod는 그대로 둡니다). Hystrix 전용 속성과 `@HystrixProperty`, `@EnableHystrix` / `@EnableCircuitBreaker` /
-      `@EnableHystrixDashboard`, `hystrix-javanica` / `hystrix-core` / 대시보드 starter는 지웁니다. `HystrixCommand`를
+      `@EnableHystrixDashboard`, `hystrix-javanica` / `hystrix-core` / 대시보드 starter는 지웁니다. Resilience4j 애너테이션을
+      쓰는 모듈에는 `org.springframework.boot:spring-boot-starter-aspectj`를 넣습니다(부모 pom이 버전을 정하면 적지 않고, 아니면
+      대상 Spring Boot 버전을 적습니다). 이것이
+      없으면 `@CircuitBreaker`가 실행 중에 아무 일도 하지 않습니다. `HystrixCommand`를
       상속한 클래스는 Resilience4j의 `CircuitBreaker`를 거쳐 실행하는 일반 클래스로 옮깁니다.
     followup_ko: >-
-      실행 환경에서 서킷 브레이커 동작을 확인해 주세요. 서킷 브레이커는 이름별로 설정합니다(commandKey가 없었다면 인스턴스
-      이름은 `default`입니다: `resilience4j.circuitbreaker.instances.<name>` 또는 `configs.default`).
-      `hystrix.command.*`의 타임아웃은 `resilience4j.timelimiter.*`로 옮겨 주세요. fallback 메서드에는 마지막 파라미터로
-      `Throwable`을 추가해야 합니다(없으면 Resilience4j가 fallback을 찾지 못합니다). `@CircuitBreaker`가 동작하려면
-      `spring-boot-starter-aspectj`를 의존성에 추가해 주세요. 스레드 풀 격리, groupKey / threadPoolKey, commandProperties,
-      ignoreExceptions는 더 이상 없으므로(격리가 필요했다면 Resilience4j bulkhead를 씁니다) 실패 상황을 다시 테스트해
-      주세요. 자동 수정 단계에서 옮긴 클래스에는 `MIGRATION-TODO` 주석이 있으니 검토해 주세요. 대시보드와 Turbine은 옮기지
-      않았으므로 Micrometer / Actuator 지표로 직접 옮겨 주세요.
+      실행 환경에서 서킷 브레이커 동작을 확인해 주세요. 서킷 브레이커는 이름별로 설정합니다(commandKey가 없었다면 인스턴스 이름은 `default`입니다:
+      `resilience4j.circuitbreaker.instances.<name>` 또는 `configs.default`). `hystrix.command.*`의 타임아웃은
+      `resilience4j.timelimiter.*`로 옮겨 주세요. fallback 메서드에는 마지막 파라미터로 `Throwable`을 추가해야 합니다(없으면 Resilience4j가 fallback을
+      찾지 못합니다). `@CircuitBreaker`가 동작하려면 `spring-boot-starter-aspectj`를 의존성에 추가해 주세요. 스레드 풀 격리, groupKey /
+      threadPoolKey, commandProperties, ignoreExceptions는 더 이상 없으므로(격리가 필요했다면 Resilience4j bulkhead를 씁니다) 실패 상황을 다시
+      테스트해 주세요. 자동 수정 단계에서 옮긴 클래스에는 `MIGRATION-TODO` 주석이 있으니 검토해 주세요. 대시보드와 Turbine은 옮기지 않았으므로 Micrometer / Actuator
+      지표로 직접 옮겨 주세요.
     docs:
       - https://docs.spring.io/spring-cloud-circuitbreaker/reference/spring-cloud-circuitbreaker-resilience4j.html
       - https://resilience4j.readme.io/docs/getting-started-3

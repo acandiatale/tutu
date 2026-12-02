@@ -25,6 +25,7 @@ from sbmig.build.pomless import memo_for, run_logged_with_stubs
 from sbmig.build.runner import negative_cache_hits
 from sbmig.core.config import PACKAGE_ROOT, Config
 from sbmig.core.interfaces import KnowledgeBaseLike
+from sbmig.rewrite import recipe_versions as recipe_versions_mod
 from sbmig.core.models import RecipeRef, RewriteResult
 from sbmig.core.workspace import GitError, Workspace
 
@@ -241,12 +242,44 @@ class OpenRewriteRunner:
         self._sleep = time.sleep                 # 다운로드 재시도 대기. 테스트가 기록용 함수로 바꾼다
 
     # ------------------------------------------------------------------ 레시피 합성
+    def _resolvable(self, recipes: Sequence[RecipeRef]) -> tuple[list[RecipeRef], list[str]]:
+        """버전 자리표시자를 모두 정할 수 있는 레시피만 남긴다. 뺀 레시피는 (id: 이유) 문장 목록으로 반환한다.
+
+        The planner resolves the versions once per plan and the run receives them (`recipe_versions`); this is the
+        net for a call without them (an older plan, a company `extra` set, a direct `sbmig rewrite`): a recipe
+        whose placeholder has no value never reaches the plugin (its exact-version option would be the token text).
+        The runner never asks the repository itself."""
+        keep: list[RecipeRef] = []
+        left: list[str] = []
+        have = getattr(self, "_recipe_versions", None) or recipe_versions_mod.Resolution()
+        for r in recipes:
+            missing = [d for _rid, d in recipe_versions_mod.declared([r.id], self.cfg)
+                       if d["placeholder"] not in have.values]
+            if missing:
+                why = "; ".join(f"{d['groupId']}:{d['artifactId']} (placeholder {d['placeholder']}) has no version "
+                                "in the plan" for d in missing)
+                left.append(f"{r.id}: {why}")
+                log.warning("rewrite: %s left out of the run: %s", r.id, why)
+            else:
+                keep.append(r)
+        return keep, left
+
+    def _plan_versions(self, recipes: Sequence[RecipeRef]) -> recipe_versions_mod.Resolution:
+        """이번 실행 레시피가 쓰는 자리표시자의 값을 계획이 정한 값에서 골라 반환한다."""
+        have = getattr(self, "_recipe_versions", None) or recipe_versions_mod.Resolution()
+        names = {d["placeholder"] for _rid, d in recipe_versions_mod.declared([r.id for r in recipes], self.cfg)}
+        return recipe_versions_mod.Resolution(values={k: v for k, v in have.values.items() if k in names})
+
     def compose(self, recipes: Sequence[RecipeRef], extra_recipe_files: Iterable[Path] = ()) -> tuple[Path, str]:
         """이번 실행의 rewrite.yml을 새 번호로 ``logs/rewrite-<n>.yml``에 저장하고 (경로, 텍스트)를 반환한다.
         앞 실행의 파일을 덮어쓰지 않는다. 그래서 재시도마다 무엇을 실행했는지 남는다.
         카탈로그 항목에 ``file``이 있는 레시피는 그 파일도 함께 넣는다."""
         files = list(extra_recipe_files) + catalog_recipe_files(recipes, self.cfg)
         text = compose_rewrite_yaml(recipes, extra_files=files, target=self.cfg.target)
+        # 레시피 파일의 버전 자리표시자를 계획이 정한 버전으로 바꾼다. 실행기는 저장소에 묻지 않는다
+        resolution = self._plan_versions(recipes)
+        text = recipe_versions_mod.substitute(text, resolution)
+        self.last_versions = [v.describe() for v in resolution.resolved]
         self.work_dir.mkdir(parents=True, exist_ok=True)
         n = len(list(self.work_dir.glob("rewrite-*.yml"))) + 1
         path = self.work_dir / f"rewrite-{n}.yml"
@@ -462,7 +495,7 @@ class OpenRewriteRunner:
     # ------------------------------------------------------------------ 실행
     def run(self, recipes: list[RecipeRef], *, extra_recipe_files: Iterable[Path] = (), module: str | None = None,
             dry_run: bool = False, label: str = "", fork: bool | None = None,
-            extra_args: Iterable[str] = ()) -> RewriteResult:
+            extra_args: Iterable[str] = (), recipe_versions: dict | None = None) -> RewriteResult:
         """재시도를 포함해 변환을 한 번 실행한다.
         ``extra_args``(예: ``-pl order-service -am``)로 reactor 루트에서 대상 모듈 하나만 실행한다.
         그러면 형제 모듈을 로컬 저장소가 아니라 reactor에서 찾는다.
@@ -472,6 +505,8 @@ class OpenRewriteRunner:
         - 그래도 fork된 생명주기의 플러그인 실행에서 실패하면 사다리(``_ladder``)로 넘어간다
         결과의 ``rung``, ``tolerated``, ``tried``가 어느 방식으로 얻은 결과인지 말한다."""
         self._extra_args = list(extra_args)      # 이 호출 안의 모든 _run_once가 쓴다(OOM, runNoFork 재시도 포함)
+        # 계획이 정한 레시피 버전(PlanStep.params["recipe_versions"]). 실행기는 버전을 직접 정하지 않는다
+        self._recipe_versions = recipe_versions_mod.from_params(recipe_versions)
         # 중간에 죽은 실행이 남긴 임시 저장소를 지운다
         leftover = Path(self.ws.run_dir) / PRIVATE_REPO_DIR
         if leftover.is_dir():
@@ -834,6 +869,7 @@ class OpenRewriteRunner:
         버전을 정하지 못하면 ok=False 결과를 반환한다.
         exit 0이고, 'BUILD SUCCESS'가 나오고, 레시피 검증 문제가 없어야 성공이다.
         바뀐 파일은 로그에 나온 것과 실행 전 HEAD 이후의 git 변경을 합친다. target/은 뺀다."""
+        recipes, left_out = self._resolvable(recipes)
         ids = [r.id for r in recipes]
         if not recipes:
             return RewriteResult(ok=True, recipes=[], dry_run=dry_run)
@@ -906,6 +942,9 @@ class OpenRewriteRunner:
                             tolerated=self._tolerated(cmd, props, private_repo))
         tail = next((a.split("=", 1)[1] for a in cmd if a.startswith("-Dmaven.repo.local.tail=")), None)
         extra = {"private_repo": str(private_repo), "tail": tail, "stubs": list(stubs)} if private_repo else {}
+        extra["versions"] = list(getattr(self, "last_versions", []) or [])
+        if left_out:
+            extra["versions_left_out"] = left_out
         self._journal(res, module, config=str(config_path), artifacts=coords, **extra)
         log.info("rewrite %s: %d changed files (%.1fs)", "OK" if ok else "FAILED", len(changed), pr.duration_s)
         return res

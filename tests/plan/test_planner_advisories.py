@@ -50,10 +50,18 @@ def test_advisories_are_guide_only(tmp_path: Path, cfg) -> None:
     before = [f.model_copy(deep=True) for f in findings]
     plan = build_plan(profile, cfg, None, advisories=findings)
     # no advisory recipe in the transform (FW7 = a set, v2.1o); the Hystrix set comes from the analyzer's library
-    # `hystrix` (recipe set hystrix_resilience4j, v2.1z-at), not from the advisory
-    assert _recipes(plan) == [J21, JAKARTA, HYSTRIX, FW7]
+    # `hystrix` (recipe set hystrix_resilience4j, v2.1z-at), not from the advisory; so do the finishing sets
+    # (v2.1z-cs: library `hystrix` → the AOP starter, library `springfox` on a project that is not Spring Boot →
+    # SpringFoxToSpringDoc + UpgradeSpringDoc_3_0 + the springdoc starter), after the Framework set
+    assert _recipes(plan) == [J21, JAKARTA, HYSTRIX, "com.company.migrate.SpringfoxUiToSpringdoc", FW7,
+                              "com.company.migrate.Resilience4jAspectjStarter",
+                              "com.company.migrate.SpringFoxToSpringDocCode",
+                              "org.openrewrite.java.springdoc.UpgradeSpringDoc_3_0", "com.company.migrate.SpringdocStarter",
+                              "com.company.migrate.StarterLoggingExclusion"]
     step = next(s for s in plan.steps if s.id == "transform.rewrite")
-    assert step.title == "OpenRewrite in one run: Java 21 + jakarta + Hystrix → Resilience4j + Spring Framework 7"
+    assert step.title == ("OpenRewrite in one run: Java 21 + jakarta + Hystrix → Resilience4j + Springfox UI → springdoc + "
+                          "Spring Framework 7 + "
+                          "Resilience4j AOP starter + Springfox → springdoc + starter logging exclusions")
     assert f"advisory: springfox → {GUIDE}" in plan.notes and f"advisory: hystrix → {GUIDE}" in plan.notes
     assert findings == before                                           # the planner never mutates a finding
     assert all(_guide(f) for f in findings)
@@ -73,7 +81,8 @@ def test_boot_project_runs_only_the_boot_set(tmp_path: Path, cfg) -> None:
     findings = evaluate_advisories(profile, cfg)
     assert {f.advisory_id for f in findings} == {"springfox", "sleuth"}
     plan = build_plan(profile, cfg, None, advisories=findings)
-    assert _recipes(plan)[:3] == [J21, BOOT4, PROPS41] and FOX not in _recipes(plan)
+    # v2.1z-cs: the Springfox UI swap runs before the Boot set
+    assert [i for i in _recipes(plan) if i != "com.company.migrate.SpringfoxUiToSpringdoc"][:3] == [J21, BOOT4, PROPS41] and FOX not in _recipes(plan)
     assert sorted(n for n in plan.notes if n.startswith("advisory:")) == [f"advisory: sleuth → {GUIDE}",
                                                                           f"advisory: springfox → {GUIDE}"]
 
@@ -87,7 +96,7 @@ def test_msa_services_get_no_advisory_recipes(tmp_path: Path, cfg) -> None:
     findings = evaluate_advisories(profile, cfg)
     plan = build_plan(profile, cfg, None, advisories=findings)
     for sid in ("transform.rewrite@shop", "transform.rewrite@billing"):
-        assert FOX not in _recipes(plan, sid) and _recipes(plan, sid)[:2] == [J21, BOOT4]
+        assert FOX not in _recipes(plan, sid) and [i for i in _recipes(plan, sid) if i != "com.company.migrate.SpringfoxUiToSpringdoc"][:2] == [J21, BOOT4]
     assert plan.notes.count(f"advisory: springfox → {GUIDE}") == 1
 
 

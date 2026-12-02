@@ -21,10 +21,12 @@ Layout of one run (nothing else is kept):
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import logging
 import os
 import shutil
+import stat as _stat
 import subprocess
 import tempfile
 import threading
@@ -33,6 +35,7 @@ import uuid
 import zipfile
 from collections import OrderedDict
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
 from typing import Any, Iterable, Optional
@@ -63,6 +66,20 @@ GIT_INFO_ATTRIBUTES = "* -text -eol -filter -ident -working-tree-encoding\n"
 GENERATED_IGNORES: tuple[str, ...] = (".flattened-pom.xml", "**/src/main/generated/", "**/src/test/generated/",
                                       ".apt_generated/", ".apt_generated_tests/")
 _CREATE_NO_WINDOW = 0x08000000
+
+# 무시 파일 보관(shield_ignored)의 한도. 넘은 파일은 내용 없이 경로, 크기, 수정 시각만 기억한다
+SHIELD_FILE_MAX = 8 * 1024 * 1024            # 파일 하나의 최대 크기(바이트)
+SHIELD_FILES_MAX = 2_000                     # 보관하는 최대 파일 수
+SHIELD_BYTES_MAX = 256 * 1024 * 1024         # 보관하는 전체 크기(바이트)
+SHIELD_SCAN_MAX = 50_000                     # 한 번에 살펴보는 최대 경로 수(git 목록과 무시된 폴더 순회를 합친 수)
+SHIELD_LIST_BYTES_MAX = 16 * 1024 * 1024     # git 목록 출력에서 읽는 최대 바이트
+SHIELD_DIR = "ignored-shield"                # 실행 디렉토리 안에서 복사본을 두는 폴더
+# 빌드 산출물 폴더. target과 build는 src 앞에 있을 때만, 나머지는 어디에 있든 보관하지 않는다
+SHIELD_BUILD_DIRS: frozenset[str] = frozenset({"target", "build", "node_modules", ".gradle"})
+_SHIELD_BUILD_DIRS_ANYWHERE: frozenset[str] = frozenset({"node_modules", ".gradle"})
+SHIELD_RACY_NS = 2_000_000_000               # 표시 직전 이만큼(나노초) 안에 바뀐 파일은 내용까지 비교한다
+# git_init이 루트 .gitignore에 넣는 sbmig 규칙. 이 규칙으로만 무시된 파일은 프로젝트 파일이 아니다
+_SBMIG_IGNORE_RULES: frozenset[str] = frozenset({"target/", "*.class", ".sbmig/", *GENERATED_IGNORES})
 
 
 def _on_windows() -> bool:
@@ -449,6 +466,76 @@ def logs_dir(ws: Any) -> Path:
     return Path(d) if d is not None else Path(ws.run_dir) / "logs"
 
 
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _lstat(p: Path) -> Optional[tuple[int, int, int]]:
+    # (모드, 크기, 수정 시각 ns). 없거나 읽지 못하면 None이다
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return None
+    return st.st_mode, st.st_size, st.st_mtime_ns
+
+
+def _under_build_dir(rel: str) -> bool:
+    """경로가 빌드 산출물 폴더 안에 있으면 True를 반환한다.
+    node_modules와 .gradle은 어디에 있든 산출물이다. target과 build는 src 아래에 있으면 소스 패키지로 본다."""
+    r = rel.replace("\\", "/")
+    # 폴더 경로("x/target/")는 모든 이름을, 파일 경로는 마지막 이름을 뺀 폴더 이름만 본다
+    folders = r.strip("/").split("/") if r.endswith("/") else r.split("/")[:-1]
+    if any(part in _SHIELD_BUILD_DIRS_ANYWHERE for part in folders):
+        return True
+    for part in folders:
+        if part == "src":
+            return False
+        if part in SHIELD_BUILD_DIRS:
+            return True
+    return False
+
+
+@dataclass
+class _ShieldEntry:
+    rel: str                                  # 프로젝트 상대 경로("/" 사용)
+    mode: int                                 # 파일 권한 비트
+    size: int
+    digest: str                               # 보관한 내용의 sha256
+    store: Path                               # 실행 디렉토리 안의 복사본
+    stat: tuple[int, int]                     # 마지막으로 확인한 (크기, 수정 시각 ns)
+
+
+@dataclass
+class _LeftOut:
+    rel: str                                  # 한도를 넘어 내용을 보관하지 않은 파일
+    size: int
+    mtime_ns: int
+
+
+@dataclass
+class _Shield:
+    base: str                                 # 보관할 때의 HEAD 커밋
+    folder: Path
+    entries: list[_ShieldEntry] = field(default_factory=list)
+    total: int = 0
+    left_out: list[_LeftOut] = field(default_factory=list)
+    reported: set[tuple[str, bool]] = field(default_factory=set)    # 이미 경고한 (경로, 지워졌는지)
+    mark: Optional[dict[str, Optional[tuple[int, int, int]]]] = None   # 시도 직전의 (모드, 크기, 수정 시각)
+    mark_digest: dict[str, str] = field(default_factory=dict)         # 표시 직전에 바뀐 보관 파일의 내용 해시
+    touched_left: set[str] = field(default_factory=set)               # 시도가 바꾼 적이 있는 보관하지 못한 파일
+
+
+def unrestorable_note(rel: str, missing: bool) -> str:
+    """되돌리지 못한 무시 파일을 인수인계에 남길 영어 문장을 반환한다.
+    복사본이 없는 파일이라 담당자가 원본과 비교해야 한다고 알린다.
+
+    Pattern (the Korean report matches it): ``ignored file not restored: `<path>` (deleted|changed) - ...``."""
+    how = "deleted" if missing else "changed"
+    return (f"ignored file not restored: `{rel}` ({how}) — a fix try of this run {how} this file, which the project's "
+            f"ignore rules hide, and sbmig keeps no copy of ignored files above {_mib(SHIELD_FILE_MAX)} MiB (or past "
+            f"{SHIELD_FILES_MAX} files / {_mib(SHIELD_BYTES_MAX)} MiB in all); compare it with the original upload")
+
+
 class Workspace:
     """실행 한 번의 작업 공간 클래스.
     root는 프로젝트 복사본이다(브랜치 sbmig/<run_id>). run_dir은 실행 결과를 담는 디렉토리다.
@@ -474,6 +561,8 @@ class Workspace:
         self.intake_refusal: Optional[str] = None
         # 코드 변경 화면과 changes.patch가 비교할 기준 커밋. None이면 as-is 첫 커밋이다(사내 규정 전환은 전환 커밋)
         self.change_base_commit: Optional[str] = None
+        # shield_ignored가 보관한 무시 파일. 없으면 None이다
+        self._shield: Optional[_Shield] = None
         try:                                           # `dump-threads` 파일이 생기면 스레드 덤프를 남긴다
             from sbmig.core.diag import watch_dump_trigger
             watch_dump_trigger(self.run_dir)
@@ -921,14 +1010,428 @@ class Workspace:
         return bool(self._git("status", "--porcelain").stdout.strip())
 
     def revert_to(self, sha: str) -> None:
-        """프로젝트를 지정한 커밋 상태로 되돌리고 남은 파일을 지운다. 빌드 산출물은 남긴다."""
+        """프로젝트를 지정한 커밋 상태로 되돌리고 남은 파일을 지운다. 빌드 산출물은 남긴다.
+        보관해 둔 무시 파일이 있으면 되돌린 뒤 그 파일을 원래 내용으로 다시 쓴다(``shield_ignored``).
+        한도를 넘어 보관하지 못한 무시 파일은 지우지 않고 지금 내용 그대로 남긴 뒤 경고한다."""
+        self._untrack_left_out(sha)
         self._git("reset", "-q", "--hard", sha)
         self._git("clean", "-qfd", *self._clean_excludes())
+        self._restore_ignored(sha)
+        self._report_unrestorable()
 
     def discard_uncommitted(self) -> None:
-        """커밋하지 않은 변경을 모두 버린다. 빌드 산출물은 남긴다."""
+        """커밋하지 않은 변경을 모두 버린다. 빌드 산출물은 남긴다.
+        보관해 둔 무시 파일이 있으면 그 파일도 원래 내용으로 다시 쓴다(``shield_ignored``)."""
         self._git("checkout", "-q", "--", ".")
         self._git("clean", "-qfd", *self._clean_excludes())
+        self._restore_ignored("HEAD")
+        self._report_unrestorable()
+
+    # ------------------------------------------------------------------ 무시 파일 보관
+    def shield_ignored(self) -> int:
+        """프로젝트의 .gitignore가 숨기는 파일을 지금 내용 그대로 보관하고, 보관한 파일 수를 반환한다.
+        되돌리기가 이 파일을 지우거나 고친 채로 두면 보관한 내용으로 다시 쓴다.
+        다시 호출하면 이전 보관을 버리고 새로 보관한다. 예외를 던지지 않는다.
+
+        Shielded: regular files (never a link) that exist, are untracked and are ignored by the project's
+        per-directory `.gitignore` files, at HEAD (`shield base`). Not shielded: what only `.git/info/exclude`
+        (build products set aside), the global excludes file or sbmig's own root `.gitignore` lines
+        (`_SBMIG_IGNORE_RULES`) hide, and anything under a `SHIELD_BUILD_DIRS` folder before any `src`.
+        Bounds: `SHIELD_FILE_MAX` per file, `SHIELD_FILES_MAX` files, `SHIELD_BYTES_MAX` together; what is
+        left out is counted, logged once and journaled (`ignored_shield {files, bytes, left_out}`) and
+        remembered by path, size and mtime: a roll-back never deletes such a file (it is taken out of the
+        index before the reset and keeps its current bytes), and `ignored_not_restored {paths, missing}` says
+        so for the paths a try touched (`shield_mark` / `shield_touched_since_mark`).
+        Listing: `git ls-files --others --ignored --exclude-per-directory=.gitignore --directory -z` (an
+        ignored folder is one entry, git does not descend into it), read with `SHIELD_LIST_BYTES_MAX`;
+        `git check-ignore -v` names the rule of each entry; an ignored folder is walked here without
+        following links, at most `SHIELD_SCAN_MAX` paths in all. Copies live in `<run dir>/ignored-shield/`.
+        A workspace that is not a git repository yet, or has no commit, shields nothing (0)."""
+        try:
+            return self._take_shield()
+        except Exception as e:  # noqa: BLE001 - 보관에 실패해도 실행은 계속한다
+            log.warning("ignored files could not be shielded: %s: %s", type(e).__name__, e)
+            self._shield = None
+            return 0
+
+    def _take_shield(self) -> int:
+        self._shield = None
+        folder = self.run_dir / SHIELD_DIR
+        if folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+        if not (self.root / ".git").exists():
+            return 0
+        cp = self._git("rev-parse", "-q", "--verify", "HEAD", check=False)
+        base = (cp.stdout or "").strip()
+        if cp.returncode != 0 or not base:
+            return 0
+        candidates, cut = self._ignored_candidates()
+        shield = _Shield(base=base, folder=folder)
+        for rel in candidates:
+            p = self.root / rel
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not _stat.S_ISREG(st.st_mode):
+                continue                              # 링크, 폴더, 장치 파일은 보관하지 않는다
+            remember = _LeftOut(rel=rel, size=st.st_size, mtime_ns=st.st_mtime_ns)
+            if (st.st_size > SHIELD_FILE_MAX or len(shield.entries) >= SHIELD_FILES_MAX
+                    or shield.total + st.st_size > SHIELD_BYTES_MAX):
+                shield.left_out.append(remember)      # 내용 없이 경로, 크기, 수정 시각만 기억한다
+                continue
+            try:
+                data = p.read_bytes()
+                if len(data) > SHIELD_FILE_MAX or shield.total + len(data) > SHIELD_BYTES_MAX:
+                    shield.left_out.append(remember)
+                    continue
+                folder.mkdir(parents=True, exist_ok=True)
+                store = folder / f"{len(shield.entries):05d}"
+                store.write_bytes(data)
+            except OSError as e:
+                log.debug("ignored file %s not shielded: %s", rel, e)
+                shield.left_out.append(remember)
+                continue
+            shield.entries.append(_ShieldEntry(rel=rel, mode=_stat.S_IMODE(st.st_mode), size=len(data),
+                                               digest=_digest(data), store=store,
+                                               stat=(st.st_size, st.st_mtime_ns)))
+            shield.total += len(data)
+        left_out = len(shield.left_out)
+        if not shield.entries and not left_out and not cut:
+            return 0
+        self._shield = shield if shield.entries or left_out else None
+        n = len(shield.entries)
+        if n:
+            log.info("ignored files shielded against roll-backs: %d file(s), %d bytes", n, shield.total)
+        if left_out or cut:
+            log.warning("ignored files left out of the roll-back shield: %d%s (limits: %s MiB per file, %d files, "
+                        "%s MiB together)", left_out, ", listing cut at its limit" if cut else "",
+                        _mib(SHIELD_FILE_MAX), SHIELD_FILES_MAX, _mib(SHIELD_BYTES_MAX))
+        ev: dict[str, Any] = {"event": "ignored_shield", "files": n, "bytes": shield.total, "left_out": left_out}
+        if cut:
+            ev["listing_cut"] = True
+        self.journal(ev)
+        return n
+
+    def _ignored_candidates(self) -> tuple[list[str], bool]:
+        """프로젝트 규칙으로 무시된 미추적 파일의 상대 경로 목록과, 한도 때문에 목록을 자른 적이 있는지를 반환한다."""
+        raw, cut = self._git_capped(["ls-files", "-z", "--others", "--ignored",
+                                     "--exclude-per-directory=.gitignore", "--directory"], SHIELD_LIST_BYTES_MAX)
+        entries = [os.fsdecode(x) for x in raw.split(b"\0") if x]
+        if cut and entries:
+            entries.pop()                             # 잘린 마지막 경로는 버린다
+        if len(entries) > SHIELD_SCAN_MAX:
+            entries, cut = entries[:SHIELD_SCAN_MAX], True
+        entries = [e for e in entries if not _under_build_dir(e)]
+        if not entries:
+            return [], cut
+        # 경로마다 무시한 규칙을 확인한다. 부정 규칙이나 sbmig 규칙에 걸린 경로는 뺀다
+        cp = self._git_bytes("check-ignore", "-z", "-v", "--stdin", check=False,
+                             input=b"\0".join(os.fsencode(e) for e in entries) + b"\0")
+        fields = (cp.stdout or b"").split(b"\0")
+        ignored: list[str] = []
+        for i in range(0, len(fields) - 3, 4):
+            source, pattern, path = os.fsdecode(fields[i]), os.fsdecode(fields[i + 2]), os.fsdecode(fields[i + 3])
+            if not source or pattern.startswith("!"):
+                continue
+            if posix_rel(source) == ".gitignore" and pattern in _SBMIG_IGNORE_RULES:
+                continue
+            ignored.append(path)
+        # git이 안쪽 경로를 따로 나열한 폴더. 폴더 전체가 무시된 것이 아니므로 나열된 파일만 쓴다
+        listed_inside: set[str] = set()
+        for e in entries:
+            parts = e.rstrip("/").split("/")[:-1]
+            listed_inside.update("/".join(parts[:i]) + "/" for i in range(1, len(parts) + 1))
+        out: list[str] = []
+        budget = SHIELD_SCAN_MAX - len(entries)
+        tracked: Optional[set[str]] = None
+        for path in ignored:
+            if not path.endswith("/"):
+                out.append(path)
+                continue
+            if path in listed_inside:
+                continue
+            if tracked is None:
+                tracked = self._tracked_paths()
+            found, budget, walk_cut = self._walk_ignored_dir(path.rstrip("/"), tracked, budget)
+            out += found
+            cut = cut or walk_cut
+        return list(dict.fromkeys(out)), cut
+
+    def _walk_ignored_dir(self, rel_dir: str, tracked: set[str], budget: int) -> tuple[list[str], int, bool]:
+        # 무시된 폴더 안의 파일을 링크를 따라가지 않고 모은다. 빌드 산출물 폴더와 .git은 건너뛴다
+        found: list[str] = []
+        top = self.root / rel_dir
+        for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+            rel_here = posix_rel(os.path.relpath(dirpath, self.root))
+            dirnames[:] = sorted(d for d in dirnames if d != ".git" and not _under_build_dir(f"{rel_here}/{d}/"))
+            for name in sorted(filenames):
+                if budget <= 0:
+                    return found, budget, True
+                budget -= 1
+                rel = f"{rel_here}/{name}"
+                if rel not in tracked:
+                    found.append(rel)
+        return found, budget, False
+
+    def _tracked_paths(self) -> set[str]:
+        out = self._git_bytes("ls-files", "-z", check=False).stdout or b""
+        return {os.fsdecode(x) for x in out.split(b"\0") if x}
+
+    def _git_capped(self, args: list[str], cap: int) -> tuple[bytes, bool]:
+        """git 명령의 출력을 ``cap`` 바이트까지만 읽는다. 넘으면 프로세스를 끝내고 (읽은 바이트, True)를 반환한다.
+        실패하거나 타임아웃이면 GitError를 던진다."""
+        proc = subprocess.Popen(self._git_cmd(args), cwd=self.root, env=self._git_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                creationflags=_child_creationflags())
+        timer = threading.Timer(GIT_TIMEOUT_S, proc.kill)
+        timer.daemon = True
+        timer.start()
+        chunks: list[bytes] = []
+        size, cut = 0, False
+        try:
+            while True:
+                chunk = proc.stdout.read(1 << 16)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+                if size > cap:
+                    cut = True
+                    break
+        finally:
+            timer.cancel()
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                proc.kill()
+            rc = proc.wait()
+        if not cut and rc != 0:
+            raise GitError(f"git {' '.join(args)} failed (exit {rc})")
+        return b"".join(chunks)[:cap], cut
+
+    def shield_bytes(self, rel: str) -> Optional[bytes]:
+        """보관할 때 기억한 무시 파일의 내용을 반환한다.
+        보관하지 않은 파일이거나 복사본을 읽지 못하면 None을 반환한다. 예외를 던지지 않는다."""
+        shield = self._shield
+        if shield is None:
+            return None
+        want = str(rel).replace("\\", "/").lstrip("/").removeprefix("./")
+        for e in shield.entries:
+            if e.rel == want:
+                try:
+                    return e.store.read_bytes()
+                except OSError:
+                    return None
+        return None
+
+    def shield_mark(self) -> None:
+        """시도가 스크립트나 edits를 적용하기 직전에 보관 대상 파일의 상태(크기, 수정 시각, 있는지)를 기록한다.
+        보관한 것이 없으면 아무것도 하지 않는다. 예외를 던지지 않는다.
+
+        Covers every shielded and every left-out path (at most `SHIELD_SCAN_MAX` lstat calls). A shielded
+        file changed within `SHIELD_RACY_NS` before the mark also gets a content hash, so a rewrite with the
+        same size inside the file system's mtime resolution is still seen (git's racy-clean rule); a left-out
+        file is compared by mode, size and mtime only. Replaces the previous mark."""
+        shield = self._shield
+        if shield is None:
+            return
+        try:
+            now = time.time_ns()
+            mark: dict[str, Optional[tuple[int, int, int]]] = {}
+            digests: dict[str, str] = {}
+            for e in shield.entries:
+                st = _lstat(self.root / e.rel)
+                mark[e.rel] = st
+                if st is not None and _stat.S_ISREG(st[0]) and st[2] >= now - SHIELD_RACY_NS:
+                    try:
+                        digests[e.rel] = _digest((self.root / e.rel).read_bytes())
+                    except OSError:
+                        pass
+            for lo in shield.left_out:
+                mark[lo.rel] = _lstat(self.root / lo.rel)
+            shield.mark, shield.mark_digest = mark, digests
+        except Exception as err:  # noqa: BLE001 - 표시하지 못하면 이번 시도의 무시 파일 변경은 알 수 없다
+            log.warning("ignored files not marked before a try: %s: %s", type(err).__name__, err)
+            shield.mark, shield.mark_digest = None, {}
+
+    def shield_touched_since_mark(self) -> tuple[list[str], list[str]]:
+        """``shield_mark`` 뒤에 상태가 바뀌거나 사라진 보관 대상 파일을 (되돌릴 수 있는 파일, 되돌릴 수 없는 파일)로 반환한다.
+        시도를 적용한 직후, 빌드 전에 호출한다. 표시가 없으면 빈 목록 두 개다. 예외를 던지지 않는다.
+
+        The second list holds left-out files (no copy exists); they are remembered for the roll-back's
+        warning (`ignored_not_restored` names only paths a try touched)."""
+        shield = self._shield
+        if shield is None or shield.mark is None:
+            return [], []
+        try:
+            restorable: list[str] = []
+            for e in shield.entries:
+                before, now = shield.mark.get(e.rel), _lstat(self.root / e.rel)
+                if before != now:
+                    restorable.append(e.rel)
+                elif e.rel in shield.mark_digest:
+                    try:
+                        if _digest((self.root / e.rel).read_bytes()) != shield.mark_digest[e.rel]:
+                            restorable.append(e.rel)
+                    except OSError:
+                        restorable.append(e.rel)
+            unrestorable = [lo.rel for lo in shield.left_out if shield.mark.get(lo.rel) != _lstat(self.root / lo.rel)]
+            shield.touched_left.update(unrestorable)
+            return restorable, unrestorable
+        except Exception as err:  # noqa: BLE001 - 확인하지 못하면 바뀐 파일이 없는 것으로 본다
+            log.warning("ignored files not compared with the mark: %s: %s", type(err).__name__, err)
+            return [], []
+
+    def shield_not_restored(self, paths: Iterable[str]) -> list[str]:
+        """주어진 경로 가운데 내용을 보관하지 못한 무시 파일이 지금 없거나 보관할 때와 크기, 수정 시각이 다르면 그 경로를 반환한다.
+        시도가 바꾼 파일을 넘겨서 되돌리기 뒤에도 원래대로가 아닌지 확인할 때 쓴다.
+        지금 HEAD가 추적하는 파일(남긴 시도가 커밋한 파일)은 뺀다. 보관한 것이 없으면 빈 목록이다. 예외를 던지지 않는다."""
+        wanted = {str(x) for x in paths}
+        return [rel for rel, _gone in self._unrestorable(wanted)] if wanted else []
+
+    def _unrestorable(self, only: Optional[set[str]] = None) -> list[tuple[str, bool]]:
+        # (경로, 지워졌는지) 목록. ``only``가 있으면 그 경로만 본다. 확인하지 못하면 빈 목록이다
+        shield = self._shield
+        if shield is None or not shield.left_out:
+            return []
+        try:
+            tracked = self._tracked_paths()
+            out: list[tuple[str, bool]] = []
+            for lo in shield.left_out:
+                if lo.rel in tracked or (only is not None and lo.rel not in only):
+                    continue
+                try:
+                    st = os.lstat(self.root / lo.rel)
+                except FileNotFoundError:
+                    out.append((lo.rel, True))
+                    continue
+                if not _stat.S_ISREG(st.st_mode) or (st.st_size, st.st_mtime_ns) != (lo.size, lo.mtime_ns):
+                    out.append((lo.rel, False))
+            return out
+        except Exception as err:  # noqa: BLE001 - 확인하지 못하면 바뀐 파일이 없는 것으로 본다
+            log.warning("ignored files above the shield's limits not checked: %s: %s", type(err).__name__, err)
+            return []
+
+    def _untrack_left_out(self, target: str) -> None:
+        """보관하지 못한 무시 파일을 HEAD가 추적하고 대상 커밋은 추적하지 않으면 reset 전에 index에서 뺀다.
+        그래야 reset이 파일을 지우지 않는다. 파일은 지금 내용 그대로 남는다. 예외를 던지지 않는다."""
+        shield = self._shield
+        if shield is None or not shield.left_out:
+            return
+        try:
+            at_head = self._tree_paths("HEAD")
+            at_target = self._tree_paths(target)
+            paths = [lo.rel for lo in shield.left_out if lo.rel in at_head and lo.rel not in at_target]
+            if paths:
+                self._git_bytes("rm", "--cached", "-q", "-f", "--ignore-unmatch", "--pathspec-from-file=-",
+                                "--pathspec-file-nul", env={"GIT_LITERAL_PATHSPECS": "1"},
+                                input=b"\0".join(os.fsencode(x) for x in paths) + b"\0")
+        except Exception as err:  # noqa: BLE001 - 되돌리기는 계속한다. 경고만 남긴다
+            log.warning("ignored files above the shield's limits not kept out of the roll-back: %s: %s",
+                        type(err).__name__, err)
+
+    def _tree_paths(self, treeish: str) -> set[str]:
+        out = self._git_bytes("ls-tree", "-r", "-z", "--name-only", "--full-tree", treeish, check=False).stdout or b""
+        return {os.fsdecode(x) for x in out.split(b"\0") if x}
+
+    def _report_unrestorable(self) -> None:
+        # 시도가 바꾼 무시 파일이 되돌린 뒤에도 원래 내용이 아니면 경고하고 저널에 남긴다. 같은 상태는 한 번만 남긴다
+        shield = self._shield
+        if shield is None or not shield.left_out:
+            return
+        if not shield.touched_left:
+            return                                    # 시도가 바꾼 적이 없으면 빌드가 바꾼 것이다
+        new = [(rel, gone) for rel, gone in self._unrestorable(shield.touched_left) if (rel, gone) not in shield.reported]
+        if not new:
+            return
+        shield.reported.update(new)
+        paths = [rel for rel, _gone in new]
+        missing = [rel for rel, gone in new if gone]
+        log.warning("roll-back could not put back %d ignored file(s) above the shield's limits (sbmig keeps no copy; "
+                    "compare with the original upload): %s", len(paths), ", ".join(paths[:10]))
+        self.journal({"event": "ignored_not_restored", "paths": paths, "missing": missing})
+
+    def restore_ignored(self) -> list[str]:
+        """보관한 무시 파일이 지금 지워졌거나 내용이 바뀌었으면 보관한 내용으로 다시 쓰고, 다시 쓴 경로를 반환한다.
+        git이 바뀐 것을 보지 못한 경우에 쓴다. 지금 HEAD가 추적하는 파일은 건드리지 않는다.
+        보관한 것이 없으면 빈 목록이다. 예외를 던지지 않는다.
+
+        Same rules as the restore inside `revert_to` / `discard_uncommitted`, with HEAD as the target (no git
+        reset or clean runs). The fix loop's `_fail` calls it after a rejected try: an edit of an ignored
+        file alone leaves `is_dirty()` False."""
+        return self._restore_ignored("HEAD")
+
+    def _restore_ignored(self, target: str) -> list[str]:
+        """보관한 무시 파일 가운데 대상 커밋이 추적하지 않는 파일을 원래 내용으로 다시 쓰고, 다시 쓴 경로를 반환한다.
+        대상 커밋이 보관 시점의 커밋보다 이전이거나 다른 갈래면 아무것도 하지 않는다. 예외를 던지지 않는다."""
+        shield = self._shield
+        if shield is None:
+            return []
+        restored: list[str] = []
+        try:
+            if target != shield.base and self._git("merge-base", "--is-ancestor", shield.base, target,
+                                                   check=False).returncode != 0:
+                return []
+            tracked = self._tracked_paths()
+            for e in shield.entries:
+                if e.rel in tracked:
+                    continue                          # 대상 커밋이 추적하는 파일은 git이 되돌린다
+                try:
+                    if self._put_back(e):
+                        restored.append(e.rel)
+                except OSError as err:
+                    log.warning("ignored file %s could not be put back: %s", e.rel, err)
+            if restored:
+                log.info("roll-back put back %d ignored file(s): %s%s", len(restored), ", ".join(restored[:5]),
+                         f" (+{len(restored) - 5} more)" if len(restored) > 5 else "")
+                self.journal({"event": "ignored_restored", "paths": restored})
+        except Exception as err:  # noqa: BLE001 - 되돌리기 자체는 이미 끝났다. 경고만 남긴다
+            log.warning("ignored files not checked after the roll-back to %s: %s: %s", target[:12],
+                        type(err).__name__, err)
+        return restored
+
+    def _differs(self, e: _ShieldEntry) -> bool:
+        # 파일이 없거나, 링크나 폴더로 바뀌었거나, 내용이 보관한 것과 다르면 True다
+        p = self.root / e.rel
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            return True
+        if not _stat.S_ISREG(st.st_mode):
+            return True
+        if (st.st_size, st.st_mtime_ns) == e.stat:
+            return False                              # 크기와 수정 시각이 보관할 때와 같으면 그대로다
+        if st.st_size == e.size and _digest(p.read_bytes()) == e.digest:
+            e.stat = (st.st_size, st.st_mtime_ns)
+            return False
+        return True
+
+    def _put_back(self, e: _ShieldEntry) -> bool:
+        # 파일이 없거나 내용이 다르면 보관한 내용으로 다시 쓴다. 다시 썼으면 True다
+        if not self._differs(e):
+            return False
+        p = self.root / e.rel
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            st = None
+        if st is not None and _stat.S_ISDIR(st.st_mode):
+            log.warning("ignored file %s not put back: a folder is there now", e.rel)
+            return False
+        if st is not None:
+            p.unlink()                                # 링크나 다른 내용의 파일을 지우고 다시 쓴다
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(e.store.read_bytes())
+        try:
+            os.chmod(p, e.mode)
+        except OSError:
+            pass
+        st2 = os.lstat(p)
+        e.stat = (st2.st_size, st2.st_mtime_ns)
+        return True
 
     def diff(self, from_sha: str, to_sha: Optional[str] = None, stat: bool = False) -> str:
         """두 커밋 사이의 diff 텍스트를 반환한다. ``to_sha``가 없으면 지금 프로젝트 상태와 비교한다."""

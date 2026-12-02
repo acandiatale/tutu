@@ -16,6 +16,10 @@ was applied without a `<verify>`. One `propose_script` calls the LLM at most for
 The fixer never changes the work tree: applying, committing, scoring and rolling back are the loop's. It
 never raises: a transport error comes back as an `llm-error: …` text the loop classifies.
 
+- Secret values never leave in a message (`sbmig.fix.prompt_mask`): `_call` masks URL / Oracle thin passwords
+  in every message; file text that enters a message is masked by its file's type (`pack_script` sections,
+  `serve_context` files and `grep` lines through `mask_file_text`, the verify diff through `mask_diff`).
+
 - Every modification is described for the business team: each edit's `desc` and, with a script, the
   `<changes>` list (`FixAnswer.changes`, EditNote) in the `report.language` language (`describe_language`).
   A script without `<changes>` is not an error: `analysis` gets "[sbmig] the answer did not describe its
@@ -31,6 +35,8 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -69,6 +75,7 @@ from .context import (
     upgrade_of,
     with_target,
 )
+from .prompt_mask import mask_diff, mask_file_text, mask_text
 from .script_protocol import (
     NO_SCRIPT,
     PROTOCOL_WARNING,
@@ -395,6 +402,8 @@ class LLMFixer:
         # verify_guide는 텍스트만 반환한다. 그래서 사용량을 여기 남긴다. 수정 루프가 이 값을 예산에 반영한다
         self.last_verify_usage = LLMUsage()
         self.verify_usage = LLMUsage()
+        # `<need_files>` / `<need_grep>`에 보낼 수 있는 파일을 정하는 함수. False인 파일은 없는 파일처럼 답한다
+        self.serve_filter: Optional[Callable[[str], bool]] = None
 
     # ------------------------------------------------------------------ ScriptFixerLike
     def propose_script(self, ws: Workspace, cluster: ErrorCluster, ctx: FixContext) -> ScriptProposal:
@@ -694,7 +703,7 @@ class LLMFixer:
             if len(sol) > VERIFY_MAX_SOLUTION_CHARS:
                 sol = sol[:VERIFY_MAX_SOLUTION_CHARS].rstrip() + " …"
             parts.append(f"## What the fix says it does (해결 방법)\n{sol}")
-        d = (diff or "").replace("\r\n", "\n").strip("\n")
+        d = mask_diff((diff or "").replace("\r\n", "\n").strip("\n"))
         if d:
             if len(d) > VERIFY_MAX_DIFF_CHARS:
                 d = d[:VERIFY_MAX_DIFF_CHARS].rstrip("\n") + f"\n… diff cut ({len(d) - VERIFY_MAX_DIFF_CHARS} more chars)"
@@ -996,6 +1005,9 @@ class LLMFixer:
               parse: Callable[[str], Any] = parse_script_response) -> tuple[LLMResponse, Any]:
         """LLM을 한 번 호출하고 답을 파싱한다. watchdog 표시, 사용량 누적, transcript 추가도 같이 한다.
         토큰 한도에서 잘린 답은 코드와 편집을 비운다. `LLMError` 같은 예외는 그대로 던진다."""
+        # 모든 메시지의 URL 비밀번호와 Oracle thin URL 비밀번호를 보내기 직전에 가린다. 가릴 것이 없으면 그대로 보낸다
+        messages = [m if (t := mask_text(m.content)) == m.content else m.model_copy(update={"content": t})
+                    for m in messages]
         with llm_call_in_flight():          # 호출 중에는 수정 루프의 watchdog가 경고하지 않는다
             resp = self.client.complete(messages, model=model, max_tokens=self.cfg.llm.max_output_tokens,
                                         temperature=self.cfg.llm.temperature, role=role,
@@ -1076,13 +1088,17 @@ class LLMFixer:
             if budget > 0 else 0
         for want in need_files[:MAX_SERVED_FILES]:
             path, cands = self.resolve_path(ws, want)
+            cands = [c for c in cands if self._may_serve(c)]
+            if path and not self._may_serve(path):
+                path = None                       # 보내지 않는 파일은 없는 파일과 같은 답을 한다
             if not path:
                 if cands:
                     parts.append(f"// {want}: not found exactly; candidates: {', '.join(cands)}")
                 else:
                     parts.append(f"// {want}: file not found in the project")
                 continue
-            text = ws.read(path).replace("\r\n", "\n")
+            # 설정 파일과 XML의 비밀 값은 자르기 전에 파일 전체에서 가린다
+            text = mask_file_text(path, ws.read(path).replace("\r\n", "\n"))
             lines = text.split("\n")
             if lines and lines[-1] == "":
                 lines = lines[:-1]
@@ -1127,12 +1143,30 @@ class LLMFixer:
             out = cut_chars(out, budget)
         return out
 
+    def _may_serve(self, path: str) -> bool:
+        """이 파일을 문맥 요청에 보내도 되는지 확인한다.
+        ``serve_filter``와 ``serve_only``로 정한 함수를 모두 통과해야 한다. 함수가 예외를 던지면 보내지 않는다."""
+        rel = str(path).replace("\\", "/").removeprefix("./")
+        for fn, who in ((self.serve_filter, "serve_filter"), (_SERVE_ONLY.get(), "serve_only")):
+            if fn is None:
+                continue
+            try:
+                ok = bool(fn(rel))
+            except Exception as e:  # noqa: BLE001 - 판단하지 못한 파일은 보내지 않는다
+                log.debug("context request: %s not served (%s raised %s)", rel, who, type(e).__name__)
+                return False
+            if not ok:
+                log.debug("context request: %s not served (refused by %s)", rel, who)
+                return False
+        return True
+
     def grep(self, ws: Workspace, patterns: list[str]) -> str:
         """LLM이 `<need_grep>`으로 요청한 패턴을 프로젝트에서 찾는다.
         java, pom, 리소스 파일을 한 번씩 읽으며 패턴을 최대 5개까지 찾는다. 잘못된 정규식은 문자 그대로 찾는다.
         Windows 실시간 백신 환경에서는 느리다. 큰 파일은 건너뛰고, `MAX_GREP_FILES`개나 `GREP_BUDGET_S`초에서 멈춘다."""
         t0 = time.monotonic()
         files = [f.replace("\\", "/") for f in ws.java_files() + ws.pom_files()] + self._resource_files(ws)
+        files = [f for f in files if self._may_serve(f)]          # 보내지 않는 파일의 줄은 빼고 찾는다
         skipped_count = max(0, len(files) - MAX_GREP_FILES)
         files = files[:MAX_GREP_FILES]
         rxs: list[tuple[str, re.Pattern[str]]] = []
@@ -1169,7 +1203,7 @@ class LLMFixer:
                     if rx.search(line):
                         counts[pat] += 1
                         if total < MAX_GREP_LINES:
-                            hits[pat].append(f"{f}:{i}: {line.strip()[:200]}")
+                            hits[pat].append(f"{f}:{i}: {mask_file_text(f, line.strip())[:200]}")
                             total += 1
         out: list[str] = []
         for pat, _ in rxs:
@@ -1207,6 +1241,25 @@ class LLMFixer:
             log.debug("record failed", exc_info=True)
 
 
-__all__ = ["LLMFixer", "profile_summary", "load_script_prompts", "default_script_checker", "describe_language",
+# `serve_only`로 정한 함수. 스레드마다 따로 둔다
+_SERVE_ONLY: ContextVar[Optional[Callable[[str], bool]]] = ContextVar("sbmig_serve_only", default=None)
+
+
+@contextmanager
+def serve_only(fn: Optional[Callable[[str], bool]]):
+    """이 블록 안에서는 ``fn``이 True인 파일만 LLM의 문맥 요청에 보낸다.
+    ``fn``은 프로젝트 기준 경로를 받는다. False인 파일은 없는 파일처럼 답하고 grep 결과에서도 뺀다.
+    블록을 나가면 예외가 나도 이전 상태로 돌아간다.
+
+    Works through any fixer wrapper (`LazyFixer` never has to create the fixer early): a ContextVar read by
+    `LLMFixer._may_serve`, per thread. A fixer's own `serve_filter` applies as well (both must pass)."""
+    token = _SERVE_ONLY.set(fn)
+    try:
+        yield
+    finally:
+        _SERVE_ONLY.reset(token)
+
+
+__all__ = ["LLMFixer", "serve_only", "profile_summary", "load_script_prompts", "default_script_checker", "describe_language",
            "script_allowed_imports", "script_helper_api_doc", "normalize_path", "load_verify_prompt",
            "parse_verify_answer", "VerifyAnswer", "VERIFY_ROLE"]

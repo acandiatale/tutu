@@ -106,6 +106,9 @@ SCOPE_FULL = "full"
 SCOPE_REDUCED = "jdk-jakarta"
 # 프레임워크 업그레이드를 적용한 실행의 범위. Spring Boot 위의 프로젝트라 jdk-jakarta와 다른 범위로 센다
 SCOPE_UPGRADED = "fw-upgrade"
+# 지원 종료 라이브러리 마무리 케이스의 범위와 id 접두어. 빌드 오류 케이스 id는 16진수라 겹치지 않는다
+SCOPE_COMPLETION = "eol-completion"
+COMPLETION_PREFIX = "eol-"
 # 프레임워크 검사 문장의 시작 부분. sbmig.loop.fixloop.FRAMEWORK_GUARD_PREFIX와 같아야 한다
 GUARD_NOTE = "framework project:"
 # 업그레이드를 적용한 실행의 프레임워크 검사 문장 머리(sbmig.loop.fixloop의 검사 문장). GUARD_NOTE로 시작한다
@@ -175,6 +178,45 @@ def _no_hard_links(e: OSError) -> bool:
     if getattr(e, "winerror", None) in _NO_LINK_WINERRORS:
         return True
     return e.errno in _NO_LINK_ERRNOS
+
+
+def completion_case_id(l2: str) -> str:
+    """마무리 케이스의 L2 ``eol|<라이브러리>|…``로 케이스 id ``eol-<라이브러리>-<sha1(L2) 앞 10자>``를 만든다.
+    마무리 L2가 아니면 빈 문자열을 반환한다."""
+    parts = (l2 or "").split("|", 2)
+    if len(parts) < 2 or parts[0] != "eol" or not parts[1]:
+        return ""
+    lib = re.sub(r"[^A-Za-z0-9_.-]", "_", parts[1])[:40] or "lib"
+    return f"{COMPLETION_PREFIX}{lib}-{_sha(l2)[:10]}"
+
+
+def is_completion_case(case_id: Optional[str]) -> bool:
+    """마무리 케이스의 id인지 확인한다."""
+    return bool(case_id) and str(case_id).startswith(COMPLETION_PREFIX)
+
+
+def expected_case_id(l2: str) -> str:
+    """L2에 맞는 케이스 id를 반환한다. 마무리 L2면 ``completion_case_id``, 아니면 ``sha1(L2)[:10]``이다."""
+    return completion_case_id(l2) or case_id_for(l2)
+
+
+def script_counts(case: "CaseInfo") -> tuple[list[str], int, int]:
+    """마무리 케이스처럼 오류 기록이 없는 케이스의 (프로젝트, 실행 수, 해결 수)를 스크립트 실행 기록으로 센다."""
+    projects: list[str] = []
+    runs: set[str] = set()
+    resolved: set[str] = set()
+    for s in case.scripts:
+        for r in s.runs:
+            if r.project and r.project not in projects:
+                projects.append(r.project)
+            key = r.run_id or f"{r.project}:{r.round}:{r.n}"
+            runs.add(key)
+            if r.result in SUCCESS_RESULTS:
+                resolved.add(key)
+        for pj in s.projects:
+            if pj not in projects:
+                projects.append(pj)
+    return projects, len(runs), len(resolved)
 
 
 def valid_case_id(case_id: Optional[str]) -> bool:
@@ -1151,6 +1193,8 @@ class CaseStore:
         pin = self.pin_of(case_id)
         if pin:
             return f"pin {pin.replace(':', ': ', 1)}"
+        if not scope and is_completion_case(case_id):
+            scope = SCOPE_COMPLETION                      # 마무리 케이스의 버전은 모두 이 범위다
         best = self.best(case_id, scope)
         if best is None:
             return ("케이스는 있으나 쓸 스크립트 없음 (" + scripts_text(case) + ")") if case.scripts else \
@@ -1813,8 +1857,8 @@ class CaseStore:
                     continue
                 if case.case_id != d.name:
                     found.append(f"{rel}/{CASE_FILE}: names case {case.case_id}")
-                if case.l2 and case_id_for(case.l2) != d.name:
-                    found.append(f"{rel}/{CASE_FILE}: l2 hashes to {case_id_for(case.l2)}, not {d.name}")
+                if case.l2 and expected_case_id(case.l2) != d.name:
+                    found.append(f"{rel}/{CASE_FILE}: l2 hashes to {expected_case_id(case.l2)}, not {d.name}")
                 others = sorted(x for x in l2s.get(d.name, ()) if case.l2 and x != case.l2)
                 if others:
                     found.append(f'{rel}/{CASE_FILE}: l2 "{cut(case.l2, 100)}" is not the L2 of {len(others)} '

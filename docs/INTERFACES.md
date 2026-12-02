@@ -4497,13 +4497,14 @@ Hystrix stayed in migrated projects: no recipe touched it, its version was carri
   `hystrix-javanica` / `hystrix-core` / the dashboard starter removed. Its building blocks are in
   `knowledge/recipes/catalog.yml` like every recipe id.
 - **When it runs.** Recipe set `openrewrite.recipes.hystrix_resilience4j` (default: the composite; `[]` switches it off).
-  The planner adds the set when the analyzer found the library `hystrix`, for every case type whose plan has the
-  transform step, in the ONE OpenRewrite run and before the Boot / Framework sets (the swap happens while the as-is
-  Spring Cloud BOM is still in the pom). One plan note names it.
-- **Versions are not made up.** The recipe writes no version of its own. The as-is Hystrix version never stays on the
-  new starter; the starter is left without a version and the rules of v2.1l decide: managed by the new parent chain or
-  the (upgraded) Spring Cloud BOM → no version in the pom; otherwise the restructure takes the newest release the
-  repository has and the existing "confirm …" follow-up asks the owners to check it.
+  The planner adds the set when the analyzer found the library `hystrix`, for every full migration, in the ONE
+  OpenRewrite run and before the Boot / Framework sets (the swap happens while the as-is Spring Cloud BOM is still in
+  the pom). One plan note names it. A framework run plans no library-driven set (v2.1z-cs).
+- **Versions are not made up.** The as-is Hystrix version never stays on the new starter. Since v2.1z-cs sbmig
+  resolves the starter's newest stable release from the repository before the run and the swap carries it: no
+  version in the pom where the parent chain or the Spring Cloud BOM manages the starter, that release otherwise, and
+  the "confirm …" follow-up asks the owners to check it. A pom is never left with a version-less entry nothing
+  manages.
 - **Code the recipe cannot port** (`extends HystrixCommand` / `HystrixObservableCommand`, `HystrixRequestContext`,
   dashboards): with the Hystrix artifacts gone it does not compile; those errors reach the fix loop, which ports them
   with the `## fix-loop: hystrix` note. What the fix loop cannot port stays as open errors — the build is not green
@@ -4512,10 +4513,12 @@ Hystrix stayed in migrated projects: no recipe touched it, its version was carri
   replaces what — not who did it, since the report item's lead says whether this run replaced it — and what the owners review at runtime (instance names, timeouts, the `Throwable` parameter of fallback
   methods, `spring-boot-starter-aspectj`). `still-present` remains for a configuration that switched the set off.
 - **Reference projects.** `fixtures/projects/boot2-cloud-legacy`: `hystrix` ends `replaced`, the sources carry
-  `@CircuitBreaker`, no Hystrix artifact is carried over. `fixtures/projects/boot2-hystrix-command`: the starter is
-  swapped and the `HystrixCommand` subclass is ported by the fix loop.
-- Sleuth and Springfox are unchanged: the Boot 4 umbrella replaces `spring-cloud-starter-sleuth` (Micrometer Tracing)
-  and Springfox (springdoc); other Sleuth-family artifacts the umbrella does not know are carried over and reported.
+  `@CircuitBreaker`, no Hystrix artifact is carried over; since v2.1z-cs the module also gets
+  `spring-boot-starter-aspectj` and the completion step gives the fallbacks their `Throwable` parameter.
+  `fixtures/projects/boot2-hystrix-command`: the starter is swapped and the `HystrixCommand` subclass is ported by
+  the fix loop.
+- Sleuth and Springfox: the Boot 4 umbrella replaces `spring-cloud-starter-sleuth` (Micrometer Tracing) and
+  Springfox (springdoc); what it leaves is finished by the sets and the completion step of v2.1z-cs.
 
 ## v2.1z-au — the code-change view: every file of the migrated tree against where it came from
 
@@ -9313,3 +9316,225 @@ missing under tolerated errors; the company cluster. **Left for the next increme
 after a full recipe run Hystrix is `@CircuitBreaker` without the AOP starter and without a `Throwable` in the
 fallback, `spring-cloud-sleuth-zipkin` stays as a management entry with no tracing bridge, and a reactor gets
 no springdoc dependency from the Springfox recipe.
+
+## v2.1z-cs — an end-of-life library is finished, not only listed
+
+After running company projects the user asked why Hystrix and Sleuth "경고만 띄우고 마는데 이거 왜 변환이 안됐지?
+Llm 호출때 변경할 줄 알았는데", and decided: "hystrix, sleuth는 레시피로만 판단말고 LLM에서도 변환을 시도해야 할거
+같은데 … openrewrite로 반드시 성공한다는 보장이 없는거 같아서." The LLM was only ever called for a build error, and
+a carried-over old jar compiles. Springfox in a Spring Boot project had the same shape.
+
+**The rule.** A library that does not work on the target and has a known replacement is replaced completely:
+by recipes where the change is mechanical, by a completion step of the fix loop where code has to be judged;
+the build decides; what could not be finished is said so. Three libraries: `hystrix`, `sleuth`, `springfox`
+(the ids of `knowledge/libraries/advisories.yml`). A library that is not end-of-life is never touched
+(`spring-cloud-starter-netflix-eureka-client` is released for the target).
+
+### 1. Recipes
+
+Declarative composites under `knowledge/recipes/base/`, catalogued in `knowledge/recipes/catalog.yml`, planned by
+detected library (`sbmig/plan/planner.py`); no Python edit of a project file.
+
+| Set (`openrewrite.recipes.*`) | Library | What |
+|---|---|---|
+| `hystrix_resilience4j` | hystrix | the Hystrix starter swapped for the Resilience4j one, annotations converted (existed before) |
+| `springfox_ui` | springfox | `springfox-boot-starter` / `springfox-swagger-ui` swapped IN PLACE for the springdoc starter of the module's kind, so a module without one Swagger annotation keeps its API documentation |
+| `hystrix_aspectj` | hystrix | `spring-boot-starter-aspectj` where sources use the circuit-breaker annotations (without it they do nothing at run time) |
+| `sleuth_micrometer` | sleuth | every Sleuth dependency removed, `spring-boot-starter-zipkin` where Zipkin was used, the Boot tracing module in place of a bare Brave bridge, setting keys with a certain match moved |
+| `springfox_legacy` | springfox | a project that is not Spring Boot: the upstream source conversion without its dependency step (`SpringFoxToSpringDocCode`), then `UpgradeSpringDoc_3_0` |
+| `springfox_springdoc` | springfox | exactly one springdoc starter (webmvc or webflux, decided on the module's resolved model) in every module that uses Swagger / OpenAPI types, every `io.springfox` dependency removed |
+| `starter_logging_exclusion` | any of the three | last: the added starters get the `spring-boot-starter-logging` exclusion where the module resolves a Log4j SLF4J binding or its pom already excludes the logging starter |
+
+Order in the one OpenRewrite run: `jdk21`, `hystrix_resilience4j` and `springfox_ui` (while the as-is BOMs still
+manage the old artifacts), the Boot / Framework sets, the finishing sets, `starter_logging_exclusion`.
+
+**Rules of every composite of ours.**
+- **A recipe run leaves every pom loadable.** An MSA plan runs the recipes once per service and Maven reads
+  every module's pom each time; a version-less entry left by one run fails the next (`pom_invalid`). No composite
+  removes a `<version>`; a raw XML step may only make a change that keeps a pom outside the run's selection
+  loadable on its own.
+- **sbmig resolves every version a composite writes, before the run.** A composite holds tokens
+  `@sbmig.version:<name>@`, declared per catalog entry (`versions: [{placeholder, groupId, artifactId, source}]`).
+  `source: target-boot` is `target.spring_boot_version` (Boot starters); `source: repository-release` is the
+  newest STABLE release the configured repository holds (`sbmig/build/repo_versions.py::newest_stable_release`,
+  the function the restructure's version rules use; never a milestone, a release candidate or a snapshot:
+  springdoc, the Resilience4j starter). No composite holds `latest.release` or another selector OpenRewrite
+  resolves. The planner resolves once per plan and the values TRAVEL WITH THE PLAN
+  (`PlanStep.params["recipe_versions"]`; nothing is cached in the process, a failed lookup is forgotten with its
+  planning); the runner substitutes them when it writes the run's `rewrite.yml`. An added artifact still gets no
+  version where the pom's model manages it. Recorded: plan note `transform: recipe versions: …`, the journal's
+  `rewrite` event (`versions`, `versions_left_out`).
+- **A version that cannot be resolved leaves the library's whole group of sets out.** Plan note
+  `transform[ <svc>]: recipe set <sets> left out: <g:a> not found in the repository` (the repository answered) or
+  `… not found (the repository did not answer)`. The library stays as it is, its advisory reads `still-present`,
+  and the completion step does not ask the LLM about it (`artifact-unavailable: <g:a>`).
+- **No composite changes or removes a `<dependencyManagement>` entry of the old libraries**, and **none changes
+  the value of a project property**. Both are shared by poms a per-service run cannot see. Measured: the upstream
+  `ChangeDependencyGroupIdAndArtifactId` rewrites a version PROPERTY (`${springfox.version}`, also in the parent
+  pom) to the new artifact's version, after which a service that was not converted yet asked for
+  `springfox-boot-starter:3.2.1` and its own recipe run failed. The swaps are therefore edits of the ONE declared
+  entry (the literal resolved version written into it, then groupId and artifactId; `<dependencies>` and profile
+  `<dependencies>`), under a model precondition (`DependencyInsight`, `onlyDirect`) that holds only for poms of
+  the run's selection. A property nothing reads any more is removed by the restructure's orphan-property cleanup;
+  a management entry nothing declares or resolves any more by the completion step (below). One entry per artifact
+  in a pom.
+- **Only setting keys with a certain match move.** `spring.zipkin.encoding`, `spring.sleuth.propagation.type` and
+  `spring.sleuth.enabled` are not moved by our composite; the report names a key that is no longer read.
+- **Framework runs plan none of these sets** (modes `reduced` and `upgrade`, scope `jdk-jakarta`), also not
+  `hystrix_resilience4j`, whatever `framework.recipe_sets` / `upgrade.recipe_sets` list: such a run has no
+  restructure and no Spring Cloud BOM to carry the swapped starter (an upgrade run that planned the Hystrix set
+  ended with a version-less starter and a blocked build). Their advisories stay guide-only.
+
+### 2. The completion step
+
+`sbmig/loop/orchestrator.py::_library_completion`, engine `sbmig/loop/completion.py::CompletionLoop` (a
+`BuildFixLoop`), detectors `sbmig/analyze/leftovers.py` with the rules of `knowledge/libraries/completion.yml`.
+Settings `completion`: `enabled`, `max_llm_tries` (2), `libraries`, `file`, `extra_files`, `max_files` (20000),
+`max_file_kb` (8192).
+
+**When.** After the verify phase ended with every planned final build passed and before the version tidy.
+Not run: a framework run (`reduced`, `upgrade`), a dry run, `--stop-after`, an aborted run, a run that is not a
+success. Only libraries the analysis found an advisory for.
+
+**Leftovers** (`scan_leftovers` → `LeftoverScan {rows, complete, why, file}`; rows `LibraryLeftover {library,
+kind, file, what}`):
+
+| `kind` | What | Actionable |
+|---|---|---|
+| `dependency` | a pom declares an artifact of the library (the analyzer's `LIBRARY_RULES` and the advisory's own `artifacts`: one list) | yes |
+| `management` | a pom's `<dependencyManagement>` holds one | yes |
+| `import` | a source imports the library's packages | yes |
+| `usage` | a converted use still lacks something an edit in the listed file can clear (rule ids such as `hystrix.fallback-throwable`, `hystrix.aspect-starter`, `sleuth.tracing-bridge`, `springfox.springdoc-dependency`, `springfox.springdoc-ui-missing`; a rule may name `needs: <g:a pattern>`) | yes |
+| `property` | a setting key of the library, or a Zipkin endpoint value to check | no: report-only |
+
+Detectors read only files git tracks, line by line under a work budget (the caps above). A scan that did not
+finish is "unknown", not "nothing left": every library gets `skipped` / `scan-incomplete`, no advisory outcome
+is changed by leftovers, and the report prints the advisory's whole follow-up.
+
+**One library, one case.** Signature `eol|<library>|<kinds and usage:rule ids>`, case id `eol-<library>-<sha10>`,
+scope `eol-completion` (such a script is never offered for a build error, a build-error script never for a
+completion; `KBStore.match` skips `eol-` ids). In this order:
+1. **Stale management entries, without the LLM** (`_stale_management`): entries of the library in a pom's own
+   `<dependencyManagement>` that no tracked pom declares any more (dependencies, profiles' and plugins'
+   dependencies, `${project.groupId}` resolved) AND that no module of the planned final builds still resolves
+   (one `dependency:tree` read per final-build target before any edit; the whole tree, because with
+   `-Dincludes` a module without a match prints nothing and a missing module could not be told from a clean one)
+   are removed with `PomEditor`, commit
+   `fix(sbmig:stale-management): <library>`, build label `eol0`. Never an import-scoped entry, a profile's own
+   management or a property. An entry whose artifact still arrives through another dependency pins that
+   version and is HELD: it stays in the pom and in `after`, is not asked about, does not count in "fewer
+   leftovers", is named in the prompt's lead as an entry that must stay, and a try after which it is gone is
+   rejected and rolled back (`held-entry-removed`), a stored script included; `why` gets
+   `held-management: <g:a> via <dependency>`. A tree that cannot be read, or that lacks a module the build
+   covers, is "unknown". Every module any pom of the reactor names must appear as a root, in `<modules>` and
+   in every profile's `<modules>`, active or not (a superset: the safe direction); a pom that redirects or
+   skips `dependency:tree` does not appear. **One rule for sbmig and for every try: an undeclared entry is
+   removed only when a complete tree shows that nothing resolves its artifact.** With an unknown tree every
+   such entry is therefore protected like a held one, and `why` gets `unchecked-management: <g:a>`. Rows whose
+   artifact a pom still declares stay the LLM's to finish.
+2. **The stored script** of the case, without an LLM call.
+3. **At most `max_llm_tries` asks**, with the library's section of `knowledge/notes/spring-cloud.md`
+   (`## completion: <library>`) and the leftovers by file. The run's LLM allowance is checked before every ask;
+   a completion never adds `llm-budget-exhausted`.
+
+After each step every planned final build runs again (`eol<n>`, journal `library_completion_build`) and the
+detectors run again. Kept: the build passes AND the leftovers are a strict subset of those before. Otherwise the
+tree goes back to the commit of the last passed build. A kept try's builds become the run's final build results.
+
+**What a try may touch.** Only `pom.xml` and `.java` / `.kt` / `.groovy`, tracked or new, and it is SENT only
+git-tracked files of those kinds (`sbmig.fix.fixer.serve_only`). Setting files are never edited by a completion and
+never put into its prompt; a try that changed one is rejected before its commit (the settings snapshot is the
+second net).
+
+| `state` | Meaning |
+|---|---|
+| `finished` | nothing actionable is left, the build passed, and the advisory's own verification finds nothing |
+| `partly` | some leftovers went; `after` lists what stays |
+| `not-finished` | nothing was kept; the tree is as it built |
+| `skipped` | not tried |
+| `unconfirmed` | the tree could not be put back after a failed try |
+
+`why`: `disabled`, `no-llm`, `llm-budget`, `max-llm-tries`, `stopped`, `time-budget`, `scan-incomplete`,
+`artifact-unavailable: <g:a>` (no try), `build-failed`, `no-improvement`, `nothing-to-change: …`, `apply-failed`,
+`advisory-still-present`, `ignored-file-changed`, `rollback-failed`, `held-entry-removed`; a rolled-back
+stale-management step appends `; stale-management: build-failed` (or `no-improvement`), a held entry
+`; held-management: <g:a> via <dependency>`, an entry left because the tree was unknown
+`; unchecked-management: <g:a>`. `by` lists what was kept: `sbmig:stale-management`,
+`script:<case>:v<n>`, `llm`. `tries` counts LLM asks only. Record: `RunReport.library_completions:
+list[LibraryCompletion]` (`library`, `state`, `why`, `by`, `tries`, `before`, `after`); journal
+`library_completion_start`, `library_completion_try`, `library_completion_build`, `library_completion` (the
+record), `library_completion_scan` (an unfinished scan), `library_completion_tree` (`{candidates, ok, resolved,
+why}`: the read of what still resolves), `library_completion_stale` (`{removed, held, unknown}`: `held` maps an
+entry that was not removed to the path it arrives through), `library_completion_unconfirmed`. A library without
+actionable leftovers has no record. LLM calls count in `llm=`.
+
+**Never a verdict, with one exception.** A completion build that fails leaves no error entry, no unresolved
+error and no `open` count; a run whose build passed stays a success whatever a completion did. The exception is
+`unconfirmed`: when the tree is not the commit of the last passed build with nothing uncommitted after a second
+reset, or a try itself wrote an ignored file the shield holds no copy of, no build has confirmed the delivered
+tree: flag `library-completion-unconfirmed` (in `result_line.ATTENTION_FLAGS`), the run is not a success
+(`exit=2`, `build=FAIL`, through the version tidy's path), a hand-over line names the files and the commit, and
+no further library is tried.
+
+### 3. Shared machinery the reviews changed (every fix loop, not only the completion)
+
+**A roll-back no longer destroys what the project's ignore rules hide** (`sbmig/core/workspace.py`). A try's
+files were force-added before `reset --hard`, which deleted a git-ignored `application-local.yml`. Now
+`shield_ignored()` copies the project-ignored untracked regular files under `<run dir>/ignored-shield/` (8 MiB
+a file, 256 MiB and 2,000 files in all, 50,000 listed paths; `node_modules/` and `.gradle/` anywhere and
+`target/` / `build/` outside a source tree are build output and left out), `revert_to` /
+`discard_uncommitted` put them back, and a file left out of the shield is taken out of the index before the
+reset instead of being deleted. `shield_mark()` / `shield_touched_since_mark()` attribute a change to the try's
+own write window (mark before the edit, check before any build), so what a build writes is never blamed on a
+try. Journal `ignored_shield`, `ignored_restored`, `ignored_not_restored {paths, missing}`; an ignored file above
+the bounds that a try wrote gets a hand-over line (in the build-fix loop the run stays `exit=0`).
+
+**Fix prompts no longer carry credentials** (`sbmig/fix/prompt_mask.py`, token `__SBMIG_MASKED_SECRET__`). In
+every message at `LLMFixer._call`: the password of a URL's userinfo, of an Oracle thin `user/PASSWORD@`, and a
+secret-named parameter inside a URL. Where file text enters a message (context files, grep lines, the verify
+diff, a packed script): the value of a secret-named key in `.properties` / `.yml` / `.yaml` / `.xml`.
+Placeholders (`${…}`, `#{…}`, `@…@`, empty) stay. When masking fails the input is withheld. A try whose edit
+would write MORE mask tokens into the tree than were there is rejected (`fixloop._mask_token_rejected`).
+
+### 4. What a reader is told
+
+Every sentence about these libraries is built from the record and the final tree (`sbmig/report/eol.py`):
+replaced completely (with only the follow-up parts that apply to this run; "applied by the migration" only when
+a final pom declares the replacement), partly replaced (what is left, by file), tried and not finished (the
+project is as it built), not tried and why, and a setting key that was deleted upstream, not moved, or whose
+value has to be checked, by name (`AdvisoryFinding.asis_keys` holds the as-is key names, never values;
+`AdvisoryFinding.left` the final-tree leftovers). A version sbmig took from the repository is asked to be
+confirmed once. A report without the record renders as before.
+
+### 5. Known and not fixed
+
+- **A reactor with a shared root that is planned per service** gets one recipe run per service; a step that
+  changes the shared root (the upstream Boot umbrella raises its parent and BOMs and removes what the new BOM no
+  longer manages) can leave the not-yet-converted services unloadable. The fix belongs in the planning of such
+  reactors (one recipe run for a shared root), not in a composite.
+- The upstream umbrella's own over-adding of springdoc under the top-aggregator MSA policy; Springfox inside a
+  Maven profile; an exclusion written only in the root's `<dependencyManagement>` is dropped by the upstream
+  Boot recipes; a module that only inherits the tracing bridge gets no tracing module from the recipe (the
+  detector names it); a plugin's own `<dependencies>` entry of an added starter gets the target version; an old
+  artifact declared only in a profile that is not active is not swapped (the detectors list it and the
+  completion step is asked); with `hystrix_aspectj` switched off the swapped Resilience4j starter keeps its
+  literal version until the version tidy.
+- `newest_stable_release` treats `3.0.0.SR1` as a pre-release (the restructure's rule).
+- An old library that reaches the project ONLY through a third-party artifact is not found: the advisory and the
+  detectors read declarations. A comment that described a removed management entry stays where it was.
+- The read of what still resolves sees what the planned final builds resolve: an artifact that arrives only in a
+  profile those builds do not activate is not seen. A site where `dependency:tree` cannot run leaves every
+  undeclared management entry of the three libraries in place and reports it (the owners delete it by hand). A
+  module whose artifactId is a property is never found in the tree, so nothing is removed for that project.
+  `deptree.dependency_tree_status` itself reports "ok" for a tree that lacks a module; the framework check and
+  the javax inventory read it that way.
+- A swap skips an entry of the old library in `provided` scope; in a whole run the detector
+  `springfox.springdoc-ui-missing` then names the missing starter.
+- The structure review (`sbmig/review/reviewer.py`) still sends poms whole, unmasked: its answers are written
+  into poms, so a mask there needs a token check first. `report.json`, `journal.jsonl` and INFO / DEBUG logs
+  carry error text unmasked unless `SBMIG_REDACT_OUTPUT=1` (set in the deployment and the build-job template).
+- Tidy-up candidates: two pom readers (`leftovers.pom_entries`, `eol.pom_dependencies`) and two size caps
+  (8 MiB there, `eol.SCAN_BYTES_MAX` here); `_key_norm` twice; the library ↔ set mapping is a list in the planner
+  and a name prefix in the engine.
+- Not checked: the company repository and cluster, Job mode, a real model on the completion cases beyond the
+  recorded answers of the fixtures.

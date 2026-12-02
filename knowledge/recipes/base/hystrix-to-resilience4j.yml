@@ -2,9 +2,20 @@
 # Planned through the recipe set `openrewrite.recipes.hystrix_resilience4j` (config/default.yml) when the analyzer found
 # the library `hystrix`; it runs in the one OpenRewrite run BEFORE the Spring Boot 4 / Framework 7 sets, while the
 # as-is Spring Cloud BOM is still in the pom. Catalogued in knowledge/recipes/catalog.yml with every building block.
-# Versions: this recipe writes none. The Hystrix starter loses its as-is version before the swap, so the new starter
-# ends without a <version>; the restructure's version rules decide (managed by the new parent chain / the upgraded
-# Spring Cloud BOM -> nothing in the pom, else the newest release the repository has, with a "confirm" follow-up).
+# Versions: the swaps write the exact version sbmig resolved before the run (placeholder resilience4j-starter: the
+# newest stable release in the repository, declared in the catalog entry's `versions`) as a literal into the swapped
+# entry; the finishing composite (com.company.migrate.Resilience4jAspectjStarter) removes it where a Spring Cloud BOM
+# manages the starter by then. The swap edits that one entry: ChangeDependencyGroupIdAndArtifactId would set a
+# property-valued version (`${hystrix.version}`) through the PROPERTY, which a shared root's other services read
+# (measured: the next service's run then failed to resolve spring-cloud-starter-netflix-hystrix at the new version).
+# The property keeps its value; the restructure's orphan-property cleanup removes it when nothing uses it. The raw
+# edits sit under a model precondition that holds only for the poms of the run's selection.
+# Each swap touches only an entry of the old starter's own groupId and artifactId with no <classifier> and the
+# default jar type, under <dependencies> or in a profile (measured: the pinned XPath matcher takes
+# [groupId='...'][artifactId='...'], not(classifier) and `or`); any other entry is left as it is.
+# <dependencyManagement> is never changed by this composite: a management entry is shared by poms a per-service run
+# cannot see and is inert once nothing declares the artifact. The completion step removes the stale entries of the
+# library after the final build, with the whole tree in view (`sbmig:stale-management`).
 # Runtime behaviour (instance names, timeouts, fallback signatures, thread-pool isolation) is handed over to the owning
 # team through the `hystrix` advisory's follow-up.
 # Not covered (the fix loop ports them with the `## fix-loop: hystrix` note of knowledge/notes/spring-cloud.md):
@@ -20,8 +31,8 @@ description: >
   fallbackMethod is kept. Hystrix-only attributes (groupKey, threadPoolKey, commandProperties with their
   @HystrixProperty values, threadPoolProperties, ignoreExceptions, observableExecutionMode, defaultFallback,
   raiseHystrixExceptions) are removed, @EnableHystrix / @EnableCircuitBreaker / @EnableHystrixDashboard are dropped,
-  and hystrix-javanica / hystrix-core / the Hystrix dashboard starter are removed from the pom. No version is written:
-  the as-is Hystrix version is removed before the swap and the new starter is left without a version.
+  and declared hystrix-javanica / hystrix-core / Hystrix dashboard dependencies are removed. The new starter has no
+  version where a BOM or parent manages it and the newest stable release sbmig resolved otherwise.
 recipeList:
   # --- annotations: attributes first (while the type is still HystrixCommand), then the type swap
   - org.openrewrite.java.ChangeAnnotationAttributeName:
@@ -72,33 +83,10 @@ recipeList:
       annotationPattern: "@org.springframework.cloud.client.circuitbreaker.EnableCircuitBreaker"
   - org.openrewrite.java.RemoveAnnotation:
       annotationPattern: "@org.springframework.cloud.netflix.hystrix.dashboard.EnableHystrixDashboard"
-  # --- pom: the as-is Hystrix version must not survive on the new artifact (no such version exists for it).
-  # Managed entries of the Hystrix starters go entirely; the version tag of a declared starter goes before the swap,
-  # so the swap carries no version over. Removing it before (not after) the swap leaves a version a project already
-  # wrote on its own Resilience4j starter alone.
-  - org.openrewrite.maven.RemoveManagedDependency:
-      groupId: org.springframework.cloud
-      artifactId: spring-cloud-starter-netflix-hystrix
-  - org.openrewrite.maven.RemoveManagedDependency:
-      groupId: org.springframework.cloud
-      artifactId: spring-cloud-starter-hystrix
-  - org.openrewrite.xml.RemoveXmlTag:
-      xPath: "/project/dependencies/dependency[artifactId='spring-cloud-starter-netflix-hystrix']/version"
-  - org.openrewrite.xml.RemoveXmlTag:
-      xPath: "/project/dependencies/dependency[artifactId='spring-cloud-starter-hystrix']/version"
-  # No newVersion on the swaps on purpose: a newVersion would be a made-up version, and it makes the swap download
-  # maven-metadata first (on a failed download it silently leaves the Hystrix starter in place).
-  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
-      oldGroupId: org.springframework.cloud
-      oldArtifactId: spring-cloud-starter-netflix-hystrix
-      newGroupId: org.springframework.cloud
-      newArtifactId: spring-cloud-starter-circuitbreaker-resilience4j
-  - org.openrewrite.maven.ChangeDependencyGroupIdAndArtifactId:
-      oldGroupId: org.springframework.cloud
-      oldArtifactId: spring-cloud-starter-hystrix
-      newGroupId: org.springframework.cloud
-      newArtifactId: spring-cloud-starter-circuitbreaker-resilience4j
-  # --- pom: drop the plain Hystrix artifacts and the dashboard (declared and managed)
+  # --- pom: the declared starters are swapped (declared dependencies only) with a resolved version
+  - com.company.migrate.HystrixStarterSwapNetflix
+  - com.company.migrate.HystrixStarterSwapLegacy
+  # --- pom: drop the declared plain Hystrix artifacts and the dashboard
   - org.openrewrite.maven.RemoveDependency:
       groupId: com.netflix.hystrix
       artifactId: hystrix-javanica
@@ -108,9 +96,79 @@ recipeList:
   - org.openrewrite.maven.RemoveDependency:
       groupId: org.springframework.cloud
       artifactId: spring-cloud-starter-netflix-hystrix-dashboard
-  - org.openrewrite.maven.RemoveManagedDependency:
-      groupId: com.netflix.hystrix
-      artifactId: hystrix-javanica
-  - org.openrewrite.maven.RemoveManagedDependency:
-      groupId: com.netflix.hystrix
-      artifactId: hystrix-core
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.HystrixStarterSwapNetflix
+displayName: spring-cloud-starter-netflix-hystrix to the Resilience4j starter
+description: >
+  Swaps the declared org.springframework.cloud:spring-cloud-starter-netflix-hystrix entry (no classifier, jar type) for org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.cloud
+      artifactIdPattern: spring-cloud-starter-netflix-hystrix
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-netflix-hystrix'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:resilience4j-starter@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-netflix-hystrix'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: spring-cloud-starter-circuitbreaker-resilience4j
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-circuitbreaker-resilience4j'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springframework.cloud
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-netflix-hystrix'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:resilience4j-starter@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-netflix-hystrix'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: spring-cloud-starter-circuitbreaker-resilience4j
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-circuitbreaker-resilience4j'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springframework.cloud
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.company.migrate.HystrixStarterSwapLegacy
+displayName: spring-cloud-starter-hystrix to the Resilience4j starter
+description: >
+  Swaps the declared org.springframework.cloud:spring-cloud-starter-hystrix entry (no classifier, jar type) for org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j with the
+  literal version sbmig resolved, by editing that one entry: a version written as a property reference becomes
+  the literal and the property keeps its value. An entry of another groupId, with a classifier or of another
+  type is left as it is. Only in a pom whose own resolved model declares the old artifact (a pom of this run's
+  selection).
+preconditions:
+  - org.openrewrite.maven.search.DependencyInsight:
+      groupIdPattern: org.springframework.cloud
+      artifactIdPattern: spring-cloud-starter-hystrix
+      scope: compile
+      onlyDirect: true
+recipeList:
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-hystrix'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:resilience4j-starter@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-hystrix'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: spring-cloud-starter-circuitbreaker-resilience4j
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-circuitbreaker-resilience4j'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springframework.cloud
+  # the same entry declared in a profile of this pom
+  - org.openrewrite.xml.AddOrUpdateChildTag:
+      parentXPath: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-hystrix'][not(classifier)][not(type) or type='jar']"
+      newChildTag: "<version>@sbmig.version:resilience4j-starter@</version>"
+      replaceExisting: true
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-hystrix'][not(classifier)][not(type) or type='jar']/artifactId"
+      newValue: spring-cloud-starter-circuitbreaker-resilience4j
+  - org.openrewrite.xml.ChangeTagValue:
+      elementName: "/project/profiles/profile/dependencies/dependency[groupId='org.springframework.cloud'][artifactId='spring-cloud-starter-circuitbreaker-resilience4j'][not(classifier)][not(type) or type='jar']/groupId"
+      newValue: org.springframework.cloud

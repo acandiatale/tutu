@@ -76,6 +76,12 @@ def _profile(**kw):
     return ProjectProfile(**base)
 
 
+OWN_RECIPES = ["com.company.migrate.HystrixToResilience4j", "com.company.migrate.Resilience4jAspectjStarter",
+               "com.company.migrate.SleuthToMicrometerTracing", "com.company.migrate.SpringdocStarter",
+               "com.company.migrate.SpringfoxUiToSpringdoc", "com.company.migrate.SpringFoxToSpringDocCode",
+               "com.company.migrate.StarterLoggingExclusion"]
+
+
 def test_catalog_loads_and_is_cached():
     cat = RecipeCatalog.load(CATALOG)
     assert cat is RecipeCatalog.load(CATALOG)
@@ -83,9 +89,10 @@ def test_catalog_loads_and_is_cached():
     e = cat.get("org.openrewrite.java.migrate.UpgradeToJava21")
     assert e is not None and e.origin == "openrewrite" and e.phase == "jdk21"
     assert all(x.origin == "openrewrite" for x in cat.entries)               # v2: no project recipes
-    # v2.1z-at: the one in-repository recipe is the Hystrix composite, defined by its own declarative file
-    assert [x.id for x in cat.entries if x.id.startswith("com.company.")] == ["com.company.migrate.HystrixToResilience4j"]
-    assert [x.id for x in cat.entries if x.file] == ["com.company.migrate.HystrixToResilience4j"]
+    # v2.1z-at / v2.1z-cs: the in-repository recipes are the Hystrix composite and the three finishing composites,
+    # each defined by its own declarative file
+    assert [x.id for x in cat.entries if x.id.startswith("com.company.")] == OWN_RECIPES
+    assert [x.id for x in cat.entries if x.file] == OWN_RECIPES
     assert cat.get("nope") is None
 
 
@@ -227,7 +234,7 @@ def test_cli_list_show_check(tmp_path):
     rows = json.loads(res.output)
     assert any(x["id"] == "org.openrewrite.java.migrate.jakarta.RemovalsServletJakarta10" for x in rows)
     assert not any("rules" in x for x in rows)
-    assert [x["id"] for x in rows if x.get("file")] == ["com.company.migrate.HystrixToResilience4j"]
+    assert [x["id"] for x in rows if x.get("file")] == OWN_RECIPES
     assert "--kb" not in r.invoke(recipes_cli, ["list", "--help"]).output
     res = r.invoke(recipes_cli, ["show", "org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta"])
     assert res.exit_code == 0
@@ -312,3 +319,22 @@ def test_v21w_gates_behave():
     assert GATES["has_spring_batch"](batch) and not GATES["has_spring_batch"](hib)
     assert GATES["has_hibernate"](hib) and not GATES["has_hibernate"](batch)
     assert not GATES["has_hibernate"](jpa_only)                          # JPA API only → no native Hibernate recipe
+
+
+def test_every_recipes_subcommand_works_on_every_catalog_entry(cfg):
+    """v2.1z-cs: `show` crashed on an entry that declares `versions` (a list of dicts). Every entry, every
+    subcommand that takes an id, text and JSON; the others once."""
+    import json as _json
+
+    from typer.testing import CliRunner
+    from sbmig.plan.catalog_cli import recipes_cli
+    r = CliRunner()
+    for e in RecipeCatalog.load(CATALOG).entries:
+        for args in (["show", e.id], ["show", e.id, "--json"]):
+            res = r.invoke(recipes_cli, args)
+            assert res.exit_code == 0, (args, res.output, res.exception)
+        data = _json.loads(r.invoke(recipes_cli, ["show", e.id, "--json"]).output)
+        assert data["id"] == e.id if "id" in data else e.id in _json.dumps(data)
+    for args in (["list"], ["list", "--json"], ["check"], ["sets"], ["sets", "--json"]):
+        res = r.invoke(recipes_cli, args)
+        assert res.exit_code == 0, (args, res.output, res.exception)

@@ -771,13 +771,24 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
             txt += f" (replacement: {f.replacement}{' ' + f.replacement_version if f.replacement_version else ''})"
         _dedupe_add(out, txt)
     # 교체는 레시피나 수정 스크립트가 했다. 사람이 동작을 확인해야 한다
+    from .eol import not_applied
     for f in findings:
         if f.outcome != "replaced":
+            continue
+        if not_applied(report, f):
+            # 옛 라이브러리는 없어졌지만 대체 라이브러리는 최종 pom에 없다. 교체했다고 쓰지 않는다
+            _dedupe_add(out, f"verify {f.library}: removed during the run, but {f.replacement} is not declared in any "
+                             "final pom — add it")
             continue
         txt = f"verify {f.library} → {f.replacement or '?'} (replaced during the run)"
         if f.followup:
             txt += f": {f.followup}"
         _dedupe_add(out, txt)
+    # 자동 변환이 직접 적은 버전(BOM이 정하지 않는 것)은 여기서 한 번만 확인을 부탁한다
+    from .eol import version_confirm_line
+    line = version_confirm_line(report, view)
+    if line:
+        _dedupe_add(out, line)
     # 권고 안내에 따라 LLM 수정 스크립트가 고친 코드는 검토를 요청한다
     for f in findings:
         if not f.llm_fixed_files:
@@ -1242,6 +1253,9 @@ def build_handover(profile: Optional[ProjectProfile], view: Any, report: RunRepo
     비교가 실패해도 merge 충돌, 외부 설정, 할 일 목록은 따로 채운다. 담당 팀이 읽을 내용은 남긴다."""
     if profile is None:
         return HandoverSummary(notes=["handover unavailable: no project profile (the run stopped before analyze)"])
+    # 지원 종료 라이브러리의 할 일 문장을 최종 프로젝트에 해당하는 부분만 남긴다. 할 일 목록을 만들기 전에 한다
+    from .eol import fit_followups
+    fit_followups(report, view, cfg)
     try:
         return _build(profile, view, report, effective, cfg)
     except Exception as e:

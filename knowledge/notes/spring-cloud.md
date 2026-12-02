@@ -70,6 +70,64 @@ so callers still compile (a caller's `cannot find symbol execute()` is fixed by 
   a trailing `Throwable` parameter on every fallback method, `spring-boot-starter-aspectj` for the annotation
   aspect, and no more thread-pool isolation (use a Resilience4j bulkhead if needed).
 
+## completion: hystrix
+The build passes; finish the Hystrix → Resilience4j replacement. Finished means, per leftover kind:
+- dependency / management: no `com.netflix.hystrix:*` and no `org.springframework.cloud:spring-cloud-starter-netflix-hystrix*`,
+  `spring-cloud-starter-hystrix*`, `spring-cloud-netflix-hystrix*` entry in any pom (`<dependencies>` and
+  `<dependencyManagement>`). The replacement is `org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j`
+  WITHOUT a version (the Spring Cloud BOM manages it). Never touch `spring-cloud-starter-netflix-eureka-client`: it is
+  not end-of-life.
+- import: no `com.netflix.hystrix.*` / `org.springframework.cloud.netflix.hystrix.*` import is left: port the class as in
+  `## fix-loop: hystrix` (a class that `extends HystrixCommand` becomes a plain class running its body through
+  `io.github.resilience4j.circuitbreaker.CircuitBreaker`), delete dead dashboard configuration.
+- usage `hystrix.fallback-throwable` (the listed source file): every method of that file named by
+  `fallbackMethod = "x"` of a Resilience4j annotation has the annotated method's parameters PLUS a trailing
+  `Throwable` parameter (`public T x(<same params>, Throwable t)`), same return type. Add the parameter (or an
+  overload with it); keep the old signature when other code calls it.
+- usage `hystrix.aspect-starter` (the listed pom): that pom's `<dependencies>` declares
+  `org.springframework.boot:spring-boot-starter-aspectj` WITHOUT a version (the Boot BOM manages it; there is no
+  `spring-boot-starter-aop` on Boot 4). A `<dependencyManagement>` entry is not enough. Without it the annotations
+  do nothing at run time.
+- Setting files (`application*` / `bootstrap*`) are never edited by this task and are not shown to you: `hystrix.*`
+  keys that are left are listed for the owners.
+
+## completion: sleuth
+The build passes; finish Sleuth → Micrometer Tracing. Finished means, per leftover kind:
+- dependency / management: no `org.springframework.cloud:spring-cloud-sleuth-*` / `spring-cloud-starter-sleuth`
+  entry in any pom, in `<dependencies>` AND `<dependencyManagement>` (also a copy of the entry in a module pom). A
+  project that used a Zipkin variant gets `org.springframework.boot:spring-boot-starter-zipkin` WITHOUT a version (it
+  brings `spring-boot-micrometer-tracing-brave`, `spring-boot-zipkin`, `micrometer-tracing-bridge-brave`).
+- import: no `org.springframework.cloud.sleuth.*` import: `Tracer` / `Span` → `io.micrometer.tracing.*`.
+- usage `sleuth.tracing-bridge` (the listed pom): its `<dependencies>` declares
+  `org.springframework.boot:spring-boot-starter-zipkin` (Zipkin) or `spring-boot-starter-opentelemetry`, or
+  `spring-boot-micrometer-tracing-brave` with a bridge; a bare `micrometer-tracing-bridge-brave` alone does NOT
+  trace on Boot 4.
+- Setting files are never edited by this task and are not shown to you. The keys the recipes could not move
+  (`spring.sleuth.*`, `spring.zipkin.*`) and the Zipkin endpoint value (`management.tracing.export.zipkin.endpoint` =
+  the old base URL + `spring.zipkin.api-path`, default `/api/v2/spans`) are listed for the owners.
+
+## completion: springfox
+The build passes; finish Springfox → springdoc-openapi. Finished means, per leftover kind:
+- dependency / management: no `io.springfox:*` and no `io.swagger:swagger-annotations` entry in any pom (the
+  OpenAPI 3 annotations come from `io.swagger.core.v3:swagger-annotations-jakarta` or springdoc).
+- import: no `springfox.documentation.*` / `io.swagger.annotations.*` import: `@Api` → `@Tag`, `@ApiOperation` →
+  `@Operation`, `@ApiParam` → `@Parameter`, `@ApiModel` / `@ApiModelProperty` → `@Schema`
+  (`io.swagger.v3.oas.annotations.*`); a `Docket` bean → a `org.springdoc.core.models.GroupedOpenApi` bean (group,
+  `packagesToScan`, `pathsToMatch`); `ApiInfo` → `io.swagger.v3.oas.models.info.Info` on an `OpenAPI` bean; dead
+  helper code is deleted.
+  With two or more `Docket` beans in the reactor the recipe converts none of them: port each one to its own
+  `GroupedOpenApi` bean (one group per Docket).
+- usage `springfox.springdoc-dependency` (the listed pom): its `<dependencies>` declares
+  `org.springdoc:springdoc-openapi-starter-webmvc-ui` because sources of the module use `org.springdoc.*` types
+  (a WebFlux module, one with `spring-boot-starter-webflux` and no `spring-boot-starter-web` / `-webmvc`, takes
+  `org.springdoc:springdoc-openapi-starter-webflux-ui` instead).
+  When you add it, leave the version `null`: springdoc is not managed by the Boot BOM, and sbmig writes the
+  repository's newest release.
+- usage `springfox.openapi-annotations-dependency` (the listed pom): its `<dependencies>` declares either that
+  starter or `io.swagger.core.v3:swagger-annotations-jakarta` (a module that only carries the annotations, e.g.
+  DTOs, needs no springdoc starter). A `<dependencyManagement>` entry is not enough.
+- Setting files are never edited by this task and are not shown to you: `springfox.*` keys are listed for the owners.
+
 ## Ribbon / Zuul
 - `org.springframework.cloud.netflix.ribbon.*` / `.zuul.*` are gone from every current train. If code does not
   compile, keep the as-is starter (`version: null` → sbmig fills the as-is version); the team moves to Spring Cloud LoadBalancer

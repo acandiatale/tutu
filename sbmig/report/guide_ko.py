@@ -13,8 +13,13 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-from sbmig.core.models import AdvisoryFinding, RunReport, VersionChange
+from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, VersionChange
 
+from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
+                  replacement_declared, replacement_in_tree, rows_left, settings_rows, to_replace, touched,
+                  unavailable_artifact)
+from .eol import REMOVED_NOT_REPLACED_RULES as REMOVED_RULES
+from .eol import held_entries, unchecked_entries, why_pieces
 from .errors import OPEN_STATUSES, entries_of, entry_text
 from .handover import (
     HTTP_BLOCKED_PREFIX,
@@ -103,6 +108,59 @@ OPEN_ERRORS_MAX = 50                 # 해결하지 못한 오류 표의 최대 
 ADVISORY_DOCS_MAX = 3
 ADVISORY_FILES_MAX = 5
 ITEM_CHARS = 1500                    # 확인해 주세요 한 항목의 최대 길이
+# 완료 단계가 남은 부분을 바꾸지 않았거나 끝내지 못한 사유. 요청자에게 보여 줄 말이다
+WHY_KO = {
+    "disabled": "설정에서 이 단계를 꺼 두었습니다",
+    "no-llm": "쓸 수 있는 LLM도, 저장해 둔 수정 스크립트도 없었습니다",
+    "llm-budget": "이번 실행에 허용된 LLM 호출을 다 썼습니다",
+    "max-llm-tries": "설정에서 LLM 요청 횟수를 0으로 두었습니다",
+    "stopped": "실행을 멈추라는 요청이 있었습니다",
+    "time-budget": "이번 실행에 허용된 시간이 다 되었습니다",
+    "scan-incomplete": "남은 부분을 끝까지 찾지 못했습니다",
+    "build-failed": "바꾼 뒤 빌드가 실패했습니다",
+    "no-improvement": "바꿔 봐도 남은 부분이 줄지 않았습니다",
+    "apply-failed": "수정을 적용하지 못했습니다",
+    "ignored-file-changed": "자동 수정이 .gitignore가 숨기는 파일을 바꿨는데 그 파일을 되돌리지 못했습니다",
+    "held-entry-removed": "자동 수정이 아직 버전을 정하는 `<dependencyManagement>` 항목을 지워서 그 변경을 되돌렸습니다",
+}
+UNCONFIRMED_LEAD = "빌드로 확인되지 않은 결과"
+IGNORED_CHANGED_KO = ("빌드가 성공한 뒤 지원 종료 라이브러리의 남은 부분을 바꾸다가, 프로젝트의 .gitignore가 숨기는 파일이 "
+                      "바뀌었는데 그 파일을 원래대로 되돌리지 못했습니다.")
+# 값을 확인해야 하는 새 설정 키마다 확인할 내용
+VALUE_HINTS_KO = {
+    "management.tracing.export.zipkin.endpoint": "Zipkin 서버가 span을 받는 전체 주소(`…/api/v2/spans`)인지 확인해 주세요.",
+    "management.zipkin.tracing.endpoint": "Zipkin 서버가 span을 받는 전체 주소(`…/api/v2/spans`)인지 확인해 주세요.",
+    "management.tracing.export.enabled": "자동 변환이 `spring.sleuth.enabled`를 이 키로 옮겼습니다. 이 키를 false로 두면 trace를 "
+                                         "내보내고 다른 서비스로 전파하는 것만 꺼지고, 추적 자체는 켜진 채로 남습니다. Spring "
+                                         "Boot 4.1에는 추적 전체를 한 번에 끄는 키가 없으니, 예전처럼 추적을 완전히 끄려던 "
+                                         "설정인지 확인해 주세요.",
+    "management.tracing.propagation.type": "Sleuth 설정에서 옮겨 온 값입니다. 새 키는 `W3C`, `B3`(한 헤더), `B3_MULTI`(여러 "
+                                           "헤더)를 받으니, 서비스들이 주고받는 헤더 방식과 맞는지 확인해 주세요.",
+}
+# 자동 변환이 옮기지 않은 옛 설정 키마다 담당 팀이 할 일. 새 키가 받는 값은 Spring Boot 4.1 jar의 enum에서 읽었다
+SETTING_HINTS_KO = {
+    "spring.zipkin.encoding": "새 키 `management.tracing.export.zipkin.encoding`은 `JSON`과 `PROTO3`만 받습니다(`THRIFT`는 "
+                              "없습니다). 값이 그중 하나면 새 키로 옮기고, `THRIFT`였다면 Zipkin 서버가 받는 형식을 고른 뒤 "
+                              "옮겨 주세요",
+    "spring.sleuth.propagation.type": "새 키 `management.tracing.propagation.type`의 값은 `W3C`, `B3`(한 헤더), "
+                                      "`B3_MULTI`(여러 헤더)입니다. 지금 시스템들이 주고받는 헤더 방식에 맞는 값을 골라 "
+                                      "새 키에 적어 주세요",
+}
+LEFTOVERS_MAX = 8                    # 권고 항목의 남은 부분 줄에 쓰는 흔적 수. 넘치면 개수만 붙인다
+# 완료 단계의 사용 규칙(knowledge/libraries/completion.yml)마다 남은 흔적을 설명하는 말
+LEFTOVER_RULES_KO = {
+    "hystrix.fallback-throwable": "fallback 메서드에 마지막 `Throwable` 파라미터가 없습니다(Resilience4j가 찾지 못합니다)",
+    "hystrix.aspect-starter": "Resilience4j 애너테이션을 쓰지만 모듈에 `spring-boot-starter-aspectj`가 없습니다(애너테이션이 동작하지 않습니다)",
+    "sleuth.tracing-bridge": "추적 설정은 있지만 추적을 켜는 의존성이 없습니다. "
+                             "`org.springframework.boot:spring-boot-starter-zipkin` 또는 "
+                             "`org.springframework.boot:spring-boot-micrometer-tracing-brave`를 넣기 전까지는 추적하지 않습니다",
+    "springfox.springdoc-ui-missing": "Springfox는 지웠지만 지금은 API 문서를 제공하는 라이브러리가 없습니다. springdoc 스타터"
+                                      "(`org.springdoc:springdoc-openapi-starter-webmvc-ui`, WebFlux 모듈은 "
+                                      "`springdoc-openapi-starter-webflux-ui`)를 넣어 주세요",
+    "springfox.springdoc-dependency": "springdoc 클래스(`org.springdoc`)를 쓰지만 모듈에 springdoc 의존성이 없습니다",
+    "springfox.openapi-annotations-dependency": "OpenAPI 3 애너테이션(`io.swagger.v3.oas`)을 쓰지만 모듈에 springdoc 의존성도 "
+                                                "`io.swagger.core.v3:swagger-annotations`도 없습니다",
+}
 
 # 버전 변경 줄의 이유 코드(handover.REASON_*)를 비고 칸의 문장으로 바꾼다
 REASON_KO = {
@@ -1488,6 +1546,42 @@ _TIDY_UNCONFIRMED_LINE = re.compile(r"^version tidy: .+ could not be put back af
                                     r"take (?:it|them) from commit (?P<sha>[0-9a-f]+) ")
 
 
+# 지원 종료 라이브러리 마무리가 파일을 되돌리지 못했을 때 남기는 후속 조치 줄. 안내서는 이 줄 대신 아래 항목을 쓴다
+_EOL_UNCONFIRMED_LINE = re.compile(r"^end-of-life library completion: (?P<files>.+?) could not be put back after a "
+                                   r"failed try, .*take (?:it|them) from commit (?P<sha>[0-9a-f]+) ")
+_EOL_IGNORED_LINE = re.compile(r"^end-of-life library completion: (?P<files>.+?) could not be put back after a failed "
+                               r"try: the project's ignore rules hide (?:it|them) and sbmig keeps no copy")
+
+
+def completion_unconfirmed_item(r: RunReport) -> Optional[str]:
+    """지원 종료 라이브러리의 남은 부분을 바꾸다 실패한 뒤 파일을 되돌리지 못한 실행의 확인 항목을 만든다.
+    그런 실행이 아니면 None을 반환한다. 결과가 어느 빌드로도 확인되지 않았다는 것과 되돌리지 못한 파일을 적는다."""
+    flagged = "library-completion-unconfirmed" in (r.flags or [])
+    if not flagged and not any(c.state == "unconfirmed" for c in r.library_completions or []):
+        return None
+    ign = next((m for m in (_EOL_IGNORED_LINE.match(str(ln)) for ln in r.manual_followups or []) if m), None)
+    m = next((m for m in (_EOL_UNCONFIRMED_LINE.match(str(ln)) for ln in r.manual_followups or []) if m), None)
+    src = ign or m
+    files = [] if src is None or src.group("files") == "the project" else [x.strip() for x in src.group("files").split(",")]
+    if ign is not None:
+        where = (" 이 파일에는 자동 수정이 쓴 내용이 남아 있습니다. sbmig가 크기나 개수 제한 때문에 복사본을 두지 않은 "
+                 "파일이라 되돌릴 수 없었습니다. 결과를 쓰기 전에 처음 올린 프로젝트의 파일과 비교해 주세요.")
+    elif m is not None:
+        where = (f" 마지막으로 성공한 빌드의 프로젝트는 커밋 {_code(m.group('sha'))}에 있습니다. 결과를 쓰기 전에 아래 파일을 그 "
+                 "커밋에서 가져오거나, 결과를 빌드해 확인해 주세요.")
+    else:
+        where = " 결과를 쓰기 전에 빌드해 확인해 주세요."
+    subs = [_code(_cell(x, 200)) for x in files[:TIDY_ITEM_MAX]]
+    if len(files) > TIDY_ITEM_MAX:
+        subs.append(f"외 {len(files) - TIDY_ITEM_MAX}개")
+    ignored = ign is not None or any(c.state == "unconfirmed" and c.why == "ignored-file-changed"
+                                     for c in r.library_completions or [])
+    happened = (IGNORED_CHANGED_KO if ignored else "최종 빌드가 성공한 뒤 지원 종료 라이브러리의 남은 부분을 바꾸고 다시 "
+                "빌드했는데 실패했습니다. 그런데 바꾼 파일을 원래대로 되돌리지 못했습니다.")
+    return (f"**{UNCONFIRMED_LEAD}** — {happened} 그래서 결과는 어느 빌드로도 확인되지 않았고, 이번 실행은 성공이 "
+            "아닙니다." + where + _subs(subs))
+
+
 def version_tidy_unconfirmed_item(r: RunReport) -> Optional[str]:
     """정리한 뒤의 빌드가 실패했는데 pom을 되돌리지 못한 실행의 확인 항목을 만든다. 그런 실행이 아니면 None을 반환한다.
     결과가 어느 빌드로도 확인되지 않았다는 것과 되돌리지 못한 pom을 적는다."""
@@ -1589,15 +1683,149 @@ def _subs(parts: Iterable[str]) -> str:
     return "".join(f"\n- {x}" for x in parts if x)
 
 
-def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = ()) -> str:
+def _leftover_ko(x: LibraryLeftover) -> str:
+    """남은 흔적 하나를 파일과 함께 한국어로 쓴다."""
+    file, what = _code(x.file or "?"), _code(x.what or "?")
+    if x.kind == "dependency":
+        return f"{file}의 의존성 {what}"
+    if x.kind == "management":
+        return f"{file}의 `<dependencyManagement>` 항목 {what}"
+    if x.kind == "import":
+        return f"{file}의 import {what}"
+    if x.kind == "property":
+        return f"{file}의 {what}"
+    rule = LEFTOVER_RULES_KO.get(x.what or "")
+    return f"{file}: {rule}" if rule else f"{file}: {what}"
+
+
+def _rows_text(rows: list[LibraryLeftover]) -> str:
+    shown = "; ".join(_leftover_ko(x) for x in rows[:LEFTOVERS_MAX])
+    return shown + (f" 외 {len(rows) - LEFTOVERS_MAX}건" if len(rows) > LEFTOVERS_MAX else "")
+
+
+def _leftovers_sub(rows: list[LibraryLeftover]) -> str:
+    """남은 부분 하위 줄을 만든다. 많으면 앞의 몇 개만 쓰고 나머지 개수를 붙인다."""
+    return f"남은 부분: {_rows_text(rows)}"
+
+
+def _held_subs(rows: list[LibraryLeftover], held: dict[str, str]) -> list[str]:
+    """일부러 남긴 관리 항목을 그것을 가져오는 의존성별로 하위 줄로 만든다. 지우라고 하지 않는다."""
+    by_via: dict[str, list[LibraryLeftover]] = {}
+    for x in rows:
+        by_via.setdefault(held.get(x.what, ""), []).append(x)
+    out = []
+    for via, xs in by_via.items():
+        who = _code(via) if via else "다른 의존성"
+        out.append(f"버전을 정하는 관리 항목: {_rows_text(xs)}. 이 라이브러리를 선언하는 pom은 없지만 {who}가 여전히 "
+                   f"가져오고, 이 항목이 그 버전을 정합니다. 교체를 마치려면 {who}를 바꾸거나 거기서 이 라이브러리를 "
+                   "제외해 주세요. 항목만 지우면 실제로 쓰이는 버전이 바뀝니다.")
+    return out
+
+
+def _unchecked_sub(rows: list[LibraryLeftover]) -> list[str]:
+    """의존성 트리를 끝까지 읽지 못해 남긴 관리 항목을 하위 줄 하나로 만든다. 지울 수 있는 조건을 함께 쓴다."""
+    if not rows:
+        return []
+    return [f"확인하지 못한 관리 항목: {_rows_text(rows)}. 의존성 트리를 끝까지 읽지 못해서, 다른 라이브러리가 이 "
+            "라이브러리를 가져오는지 알 수 없어 남겨 두었습니다. 가져오는 라이브러리가 없으면 이 항목은 지워도 됩니다. "
+            "가져오는 라이브러리가 있으면 이 항목이 그 버전을 정하므로, 그 라이브러리를 먼저 바꾸거나 거기서 이 "
+            "라이브러리를 제외해 주세요."]
+
+
+def _settings_subs(rows: list[LibraryLeftover]) -> list[str]:
+    """설정 파일에 남은 키를 하위 줄로 만든다. sbmig는 설정 파일을 고치지 않으므로 담당 팀이 확인할 일로만 쓴다."""
+    hinted = [x for x in rows if x.what in SETTING_HINTS_KO]
+    old = [x for x in rows if not is_value_check(x) and x.what not in SETTING_HINTS_KO]
+    check = [x for x in rows if is_value_check(x)]
+    out = [f"옮기지 않은 설정: {_leftover_ko(x)}. {SETTING_HINTS_KO[x.what]}." for x in hinted[:LEFTOVERS_MAX]]
+    if old:
+        out.append(f"설정 파일에 남은 옛 키: {_rows_text(old)}. 지금 버전에서는 읽지 않는 키입니다. "
+                   "필요한 값이면 새 키로 옮기고, 아니면 지워 주세요.")
+    for x in check[:LEFTOVERS_MAX]:
+        out.append(f"값을 확인할 설정: {_leftover_ko(x)}. " + VALUE_HINTS_KO.get(x.what, "값이 맞는지 확인해 주세요."))
+    return out
+
+
+def _why_ko(why: str) -> str:
+    """완료 단계의 사유를 한국어 구절로 바꾼다. 모르는 사유는 빈 문자열이다.
+    이어진 사유는 일부러 남긴 관리 항목을 뺀 첫 사유를 쓴다."""
+    w = next((p.strip() for p in str(why or "").split("; ")
+              if p.strip() and not p.strip().startswith(("held-management:", "unchecked-management:"))), "")
+    if w.startswith("error:"):
+        return "내부 오류가 있었습니다"
+    return WHY_KO.get(w, "")
+
+
+def _partly_lead(state: str, did: bool, rows: list[LibraryLeftover], c: Optional[LibraryCompletion],
+                 rep_there: bool, follow: str) -> str:
+    """일부만 교체한 권고의 머리 문장을 만든다. 이번 전환이 한 일, 끝까지 바꾸려 한 결과, 담당 팀이 할 일 순이다."""
+    gone = any(x.kind == "usage" and x.what in REMOVED_RULES for x in rows)
+    did = did or bool(c is not None and c.by)
+    out = ["이번 전환에서 옛 라이브러리는 지웠지만, 대신할 라이브러리는 아직 들어가지 않았습니다." if gone
+           else "이번 전환에서 일부를 교체했지만 아직 남은 부분이 있습니다." if did
+           else "이번 전환에서는 자동으로 바꾸지 않았습니다."]
+    why = c.why if c is not None else ""
+    missing = unavailable_artifact(c)
+    if missing:
+        out.append(f"빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다. 대체할 라이브러리 {_code(missing)}가 sbmig가 빌드에 "
+                   "쓰는 저장소에 없기 때문입니다. 이 라이브러리를 저장소에 올려 달라고 요청한 뒤 마이그레이션을 다시 실행해 "
+                   "주세요.")
+    elif no_try(c):
+        reason = _why_ko(why)
+        out.append("빌드가 성공한 뒤 남은 부분은 자동으로 바꾸지 않았습니다" + (f"({reason})." if reason else "."))
+    elif state == "not-finished":
+        if (why_pieces(c) or [""])[0].startswith("nothing-to-change"):
+            out.append("빌드가 성공한 뒤 남은 부분을 살펴봤지만 자동으로 고칠 곳을 찾지 못해서, 빌드가 성공한 상태 그대로 "
+                       "두었습니다.")
+        else:
+            reason = _why_ko(why)
+            out.append("빌드가 성공한 뒤 남은 부분도 바꾸려고 했지만 끝내지 못해서"
+                       + (f"({reason})" if reason else "") + ", 빌드가 성공한 상태 그대로 두었습니다.")
+    if missing:
+        pass                                      # 저장소에 올린 뒤 다시 실행하라는 안내가 할 일이다
+    elif rows:
+        out.append("아래 「남은 부분」을 바꾸고 「할 일」을 확인해 주세요." if follow else "아래 「남은 부분」을 바꿔 주세요.")
+    elif rep_there:
+        out.append("아래 「대체할 라이브러리」로 바꾸고 「할 일」을 확인해 주세요." if follow
+                   else "아래 「대체할 라이브러리」로 바꿔 주세요.")
+    elif follow:
+        out.append("아래 「할 일」을 확인해 주세요.")
+    return " ".join(out)
+
+
+def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optional[RunReport] = None) -> str:
     """라이브러리 권고 하나를 확인해 주세요 항목으로 만든다.
-    머리 줄은 권고 제목과 이번 전환에서 한 일이다. 하위 목록은 대체 라이브러리, 설명, 할 일, 수정한 파일, 문서 순이다.
-    내용이 없는 하위 줄은 넣지 않는다."""
+    머리 줄은 권고 제목과 이번 전환에서 한 일이다. 하위 목록은 대체 라이브러리, 설명, 남은 부분, 설정 파일, 할 일,
+    수정한 파일, 문서 순이다. 내용이 없는 하위 줄은 넣지 않는다.
+
+    With `report`, what the run did comes from `eol.advisory_state` (the same state the English table and the
+    completion section use); without it, from the outcome alone as before v2.1z-cs. A replacement that the
+    Handover shows already added is never pointed at as something still to do."""
     title = " ".join((f.title_ko or f.title or f.library or f.advisory_id or "").split())
     lead = [f"**{_cell(_sentence(title), 300)}**"]
     summary = (f.summary_ko or "").strip() or (f.summary or "").strip()
     follow = (f.followup_ko or "").strip() or (f.followup or "").strip()
-    if f.outcome == "replaced":
+    state = advisory_state(report, f) if report is not None else ("replaced" if f.outcome == "replaced" else "kept")
+    left = rows_left(report, f) if report is not None else []
+    held = held_entries(completion_for(report, f)) if report is not None else {}
+    unchecked = unchecked_entries(completion_for(report, f)) if report is not None else set()
+    held_rows = [x for x in to_replace(left) if x.kind == "management" and x.what in held]
+    unchecked_rows = [x for x in to_replace(left) if x.kind == "management" and x.what in unchecked
+                      and x not in held_rows]
+    rows = [x for x in to_replace(left) if x not in held_rows and x not in unchecked_rows]
+    in_tree = replacement_in_tree(report, f)
+    if state == "unconfirmed":
+        c = completion_for(report, f)
+        happened = (IGNORED_CHANGED_KO if c is not None and c.why == "ignored-file-changed"
+                    else "빌드가 성공한 뒤 남은 부분을 바꾸다 빌드가 실패했고, 바꾼 파일을 원래대로 되돌리지 못했습니다.")
+        lead.append(f"{happened} 맨 앞 「{UNCONFIRMED_LEAD}」 항목을 먼저 봐 주세요.")
+    elif state in ("partly", "not-finished", "skipped"):
+        lead.append(_partly_lead(state, touched(report, f), rows, completion_for(report, f),
+                                 bool(_replacement_text(f)) and not in_tree, follow))
+    elif f.outcome == "replaced" and replacement_declared(report, f) is False:
+        lead.append(f"이번 전환에서 옛 라이브러리는 지웠지만, 대신할 {_code(f.replacement or '')}는 최종 pom에 없습니다. "
+                    "아래 「대체할 라이브러리」를 넣고 「할 일」을 확인해 주세요.")
+    elif f.outcome == "replaced":
         lead.append("이번 전환에서 교체했습니다. " + ("아래 「할 일」대로 동작을 확인해 주세요." if follow
                                                 else "동작을 확인해 주세요."))
     else:
@@ -1617,9 +1845,17 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = ()) -> str:
     rep = _replacement_text(f)
     subs = []
     if rep:
-        subs.append(f"{'교체한' if f.outcome == 'replaced' else '대체할'} 라이브러리: {_cell(rep, 300)}")
+        declared = replacement_declared(report, f) if report is not None else None
+        done = in_tree or (declared is None and f.outcome == "replaced")
+        subs.append(f"{'교체한' if done else '대체할'} 라이브러리: {_cell(rep, 300)}")
     if summary:
         subs.append(f"설명: {_cell(_sentence(summary), ITEM_CHARS)}")
+    if rows:
+        subs.append(_cell(_leftovers_sub(rows), ITEM_CHARS))
+    subs += [_cell(x, ITEM_CHARS) for x in _held_subs(held_rows, held)]
+    subs += [_cell(x, ITEM_CHARS) for x in _unchecked_sub(unchecked_rows)]
+    subs += [_cell(x, ITEM_CHARS) for x in _settings_subs(settings_rows(left))]
+    subs += [_cell(f"자동 변환이 지운 설정: {_code(key)}. {ko}.", ITEM_CHARS) for key, _en, ko in deleted_keys(f)]
     if follow:
         subs.append(f"할 일: {_cell(_sentence(follow), ITEM_CHARS)}")
     changed = list(changed)
@@ -1651,7 +1887,7 @@ def _from_advisory(line: str, findings: list[AdvisoryFinding], adv_followups: se
     for f in findings:
         if f.title and s.startswith(" ".join(f.title.split())):
             return True
-        if f.library and (s.startswith(f"verify {f.library} → ") or s.startswith(f"code rewritten by the LLM for {f.library}:")
+        if f.library and (s.startswith(f"verify {f.library} → ") or s.startswith(f"verify {f.library}: removed ") or s.startswith(f"code rewritten by the LLM for {f.library}:")
                           or (s.startswith(f"{f.library} → ") and "applied by the migration" in s)):
             return True
     m = _CARRIED_LINE.match(s)
@@ -1764,7 +2000,7 @@ def check_items(r: RunReport) -> list[str]:
     adv_fu = _adv_followups(findings)
     adv_keys = _advisory_keys(findings)
     changed = [c.path for c in r.code_changes or []]
-    items: list[str] = [advisory_item(f, changed) for f in findings]
+    items: list[str] = [advisory_item(f, changed, r) for f in findings]
     first: dict[str, str] = {}                    # 빌드가 실패했을 때 앞에 둘 항목
     seen: list[str] = []
     ant = _ant_refused(r)
@@ -1816,6 +2052,8 @@ def check_items(r: RunReport) -> list[str]:
             continue
         if _TIDY_UNCONFIRMED_LINE.match(line) and version_tidy_unconfirmed_item(r):
             continue                              # 맨 앞의 버전 정리 항목이 같은 내용을 말한다
+        if (_EOL_UNCONFIRMED_LINE.match(line) or _EOL_IGNORED_LINE.match(line)) and completion_unconfirmed_item(r):
+            continue                              # 맨 앞의 지원 종료 라이브러리 항목이 같은 내용을 말한다
         if _pointer(line, r) is not None:
             add_pointer(line)
             continue
@@ -1853,9 +2091,9 @@ def check_items(r: RunReport) -> list[str]:
         rest = [x for x in items[len(failed):] if x not in dups]
         items = failed + ([conv] if conv else []) + dups + rest
     # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
-    unconfirmed = version_tidy_unconfirmed_item(r)
-    if unconfirmed:
-        items = [unconfirmed] + items
+    for unconfirmed in (completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
+        if unconfirmed:
+            items = [unconfirmed] + items
     return [x for x in dict.fromkeys(items) if x]
 
 
