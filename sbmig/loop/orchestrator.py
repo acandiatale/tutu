@@ -44,7 +44,7 @@ from sbmig.core.config import Config
 from sbmig.core.models import (FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODE_CONVERT, FRAMEWORK_MODE_REDUCED,
                                FRAMEWORK_MODE_UPGRADE, GAV,
                                RUN_FLOWS, BlockedItem, BuildError, BuildResult, CaseType, DecisionKind, ErrorKind,
-                               IterationRecord, LibraryCompletion, LLMUsage, MigrationPlan, Phase,
+                               IterationRecord, LibraryCompletion, LLMUsage, MigrationPlan, PackagingCheck, Phase,
                                PhaseResult, PlanStep, ProjectProfile, RunReport, StepKind, asked_model_name,
                                merge_model_names, real_model_name, served_beside, utcnow)
 from sbmig.core.stage import stage
@@ -284,6 +284,50 @@ class _TargetWorkspace:
         return getattr(self._ws, name)
 
 
+class _AsisTerminated(BaseException):
+    """변환 전 빌드 구간에서 SIGTERM을 받았을 때 그 구간만 빠져나오려고 던지는 내부 예외 클래스."""
+
+
+class _AsisSigterm:
+    """변환 전 빌드 구간에서 받은 SIGTERM을 ``_AsisTerminated``로 바꾸는 클래스. 끝나면 이전 처리기를 되돌린다.
+    메인 스레드가 아니면 아무것도 하지 않는다.
+
+    The caller removes the copy, then delivers SIGTERM again to the restored handler. Only the first signal raises;
+    a second one inside the window is ignored so it cannot break the clean-up."""
+
+    def __init__(self) -> None:
+        self.previous: Any = None
+        self.installed = False
+        self.fired = False
+
+    def __enter__(self) -> _AsisSigterm:
+        import signal
+        import threading
+        if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+            return self
+
+        def _raise(signum, frame):
+            if self.fired:
+                return
+            self.fired = True
+            raise _AsisTerminated()
+        try:
+            self.previous = signal.signal(signal.SIGTERM, _raise)
+            self.installed = True
+        except (ValueError, OSError):
+            self.installed = False
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        if self.installed:
+            import signal
+            try:
+                signal.signal(signal.SIGTERM, self.previous if self.previous is not None else signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+            self.installed = False
+
+
 class _RunAborted(Exception):
     """실행을 멈출 때 던지는 내부 예외 클래스. 남은 단계와 검증 빌드는 건너뛰지만 보고서는 남긴다.
     Maven이 없거나 parent를 찾을 수 없을 때처럼, 빌드해도 같은 이유로 실패할 때만 쓴다."""
@@ -437,7 +481,8 @@ class Orchestrator:
                  locator: Any = None, effective_capture: Optional[Callable] = None,
                  javax_inventory: Any = None, script_runner: Any = None, reviewer: Any = None,
                  error_list: Optional[Callable[..., Any]] = None, edit_applier: Optional[Callable[..., Any]] = None,
-                 source: Any = None, remediation_components: Any = None, tree_reader: Any = None):
+                 source: Any = None, remediation_components: Any = None, tree_reader: Any = None,
+                 asis_packager: Optional[Callable[..., Any]] = None):
         """오케스트레이터를 만든다. 협력 객체는 모두 주입할 수 있고, None이면 실제 구현을 처음 쓸 때 만든다.
         ``build_runner``를 직접 주면 실제 Maven이 아닌 것으로 본다.
         그때는 mvn을 실행하는 classpath 분석과 effective pom 캡처를 끈다.
@@ -449,7 +494,9 @@ class Orchestrator:
         errors=None) -> ScriptRunResult` for the LLM's direct edits (`errors` only when the signature takes
         it; None = `sbmig.script.apply_edits`). Flow `remediation`: `source` = the uploaded ZIP or directory
         (None = read from the `intake` journal line), `remediation_components` = the remediation's
-        `Components` (None = the real ones)."""
+        `Components` (None = the real ones). `asis_packager`: `fn(copy_root, timeout_s, defines) -> (ok, line, maven_text)`
+        that packages the copy of the project for the packaging check (None = Maven through `MavenRunner`
+        when Maven is real; with an injected build runner and no packager the check is skipped)."""
         self.cfg = cfg
         self.ws = ws
         self.clock = clock
@@ -496,6 +543,11 @@ class Orchestrator:
         self._javax_inventory = javax_inventory
         # 라이브러리 마무리가 "아무도 쓰지 않는 관리 항목"을 판단할 때 Maven이 실제로 가져오는지 묻는 함수(테스트용 주입)
         self._tree_reader = tree_reader
+        # 변환 전 산출물을 만들려고 복사본을 빌드하는 함수(테스트용 주입). None이면 실제 Maven일 때만 Maven을 쓴다
+        self._asis_packager = asis_packager
+        self._packaging: Optional[PackagingCheck] = None        # 접수에서 정한 산출물 비교 기록. 비교는 마무리에서 한다
+        self._packaging_asis: Optional[dict[str, Any]] = None   # 변환 전 산출물 목록(asis-artifacts.json의 내용)
+        self._build_marks: dict[str, tuple[float, bool]] = {}   # 빌드 대상 폴더마다 마지막 최종 빌드의 시작 시각과 결과
         self._running = False
         self.abort_reason: str | None = None   # 이번 실행에서 처음 `_abort`한 사유
         self._run_steps: list[PlanStep] = []   # step_plan이 덧붙인 verify.build까지 포함한 실행 단계
@@ -710,6 +762,9 @@ class Orchestrator:
         self._completion_attempts = []
         self._completion_unconfirmed = False
         self._llm_exhausted_before_completion = False
+        self._packaging = None
+        self._packaging_asis = None
+        self._build_marks = {}
         self._restructure_results = []
         self._restructure_modes = []
         self._restructure_notes = []
@@ -2932,6 +2987,8 @@ class Orchestrator:
                                   title="final mvn clean package", build_goal="clean package",
                                   reason="always_final_verify"))
         self._run_steps = list(steps)
+        # 변환 전 산출물은 계획이 실행되기로 정해진 뒤, 트리를 바꾸는 첫 단계 전에 기록한다
+        self._packaging_observe(report, stop_after, dry_run)
         groups: list[tuple[Phase, list[tuple[int, PlanStep]]]] = []
         for i, s in enumerate(steps):
             if groups and groups[-1][0] == s.phase:
@@ -2990,6 +3047,8 @@ class Orchestrator:
         self._library_completion(report, stop_after)
         # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
         self._version_tidy(report, stop_after)
+        # 산출물 비교는 마지막 빌드 뒤, 임시 루트 pom을 지우기 전에 한다
+        self._packaging_compare(report)
         self._remove_generated_root(report)
 
     # ------------------------------------------------------------------ 지원 종료 라이브러리 마무리
@@ -4093,6 +4152,387 @@ class Orchestrator:
         self.ws.journal({"event": "effective_depmgmt", "ok": path is not None, "path": str(path) if path else None})
         if path is not None:
             report.outputs["effective_depmgmt"] = str(path)
+
+    # ------------------------------------------------------------------ 산출물 비교
+    def _packaging_observe(self, report: RunReport, stop_after: Phase | None, dry_run: bool = False) -> None:
+        """변환 전 빌드의 산출물에 무엇이 들어 있었는지 프로젝트 복사본을 빌드해 기록한다. 예외를 던지지 않는다.
+        - 계획이 생긴 뒤, 트리를 바꾸는 첫 단계 전에 호출한다
+        - 복사본은 실행 폴더 아래에 만들고 목록을 ``logs/asis-artifacts.json``에 남긴 뒤 지운다
+        - 빌드가 실패하거나 산출물을 읽지 못하면 비교 결과를 unknown으로 정한다. 실행은 그대로 계속한다
+
+        docs/INTERFACES.md "v2.1z-cv". Not run at all (record None): flow `remediation`, a dry run,
+        `--stop-after`, an injected build runner without `asis_packager`. Skipped: `SKIP_OFF`, `SKIP_CONVERT`
+        (the tree is a generated project), `SKIP_ANT` (the pom is sbmig's reading of build.xml), `SKIP_STANDARD`
+        (mode auto, no evidence). Evidence = the as-is poms plus the analysis flags `hollow-reactor` /
+        `sources-outside-reactor`. The as-is build ladder is `_packaging_observe_run`. Journal `packaging_check`
+        {side: asis}; timing key `packaging_asis` only when a build ran. A SIGTERM inside the build window is an
+        interrupt (`upgrade.sigterm_as_interrupt`): the copy is removed and the interrupt goes on."""
+        from sbmig.analyze import packaged as pk
+        try:
+            pc = getattr(self.cfg, "packaging_check", None)
+            mode = str(getattr(pc, "mode", "off") or "off")
+            if self._flow != FLOW_FULL or self._dry_run or dry_run or stop_after is not None:
+                return
+            if self._asis_packager is None and not self._real_maven:
+                return
+            rec = PackagingCheck(state="skipped", mode=mode)
+            why = ""
+            if mode == "off":
+                why = pk.SKIP_OFF
+            elif self._framework_mode == FRAMEWORK_MODE_CONVERT:
+                why = pk.SKIP_CONVERT
+            elif getattr(report, "pom_synthesis", None) is not None:
+                why = pk.SKIP_ANT
+            if not why:
+                rec = rec.model_copy(update={"evidence": self._packaging_evidence(report)})
+                if mode == "auto" and not rec.evidence:
+                    why = pk.SKIP_STANDARD
+            if why:
+                self._packaging = rec.model_copy(update={"why": why})
+                self.ws.journal({"event": "packaging_check", "side": "asis", "state": "skipped", "why": why})
+                return
+            self._packaging = rec
+            seconds = self._packaging_time_limit(pc)
+            if seconds < 60.0:
+                self._packaging = rec.model_copy(update={"state": "unknown", "why": pk.unknown_why(pk.UNKNOWN_NO_TIME)})
+                self.ws.journal({"event": "packaging_check", "side": "asis", "state": "unknown",
+                                 "why": self._packaging.why})
+                return
+            t0 = self.clock()
+            try:
+                self._packaging_observe_run(rec, pc, time.monotonic() + seconds)
+            finally:
+                self._timed("packaging_asis", t0)
+        except Exception as e:  # noqa: BLE001 - 비교 준비가 실패해도 실행은 계속한다
+            log.warning("packaging check (as-is side) failed: %s: %s", type(e).__name__, e)
+            if self._packaging is not None:
+                self._packaging = self._packaging.model_copy(update={
+                    "state": "unknown", "why": pk.unknown_why(pk.UNKNOWN_ASIS_READ, f"{type(e).__name__}: {e}")})
+                self._packaging_asis = None
+
+    def _packaging_time_limit(self, pc: Any) -> float:
+        """변환 전 빌드와 읽기에 쓸 수 있는 초를 반환한다.
+        ``timeout_minutes``가 상한이다. 실행 시간 예산이 있으면 남은 시간의 ``budget_share``를 넘지 않는다."""
+        limit = float(getattr(pc, "timeout_minutes", 20) or 20) * 60.0
+        if float(getattr(self.budget, "max_minutes", 0) or 0) > 0:
+            share = float(getattr(pc, "budget_share", 0.2) or 0.0)
+            limit = min(limit, max(0.0, self.budget.time_left()) * share)
+        return limit
+
+    def _packaging_evidence(self, report: RunReport) -> list[str]:
+        """auto 방식에서 비교를 하게 만드는 근거를 올린 pom과 분석 플래그에서 찾아 반환한다."""
+        from sbmig.analyze.packaged import layout_evidence
+        from sbmig.analyze.pom_parser import find_pom_files
+        return layout_evidence(self.ws.root, find_pom_files(self.ws), list(report.flags))
+
+    def _packaging_observe_run(self, rec: PackagingCheck, pc: Any, deadline: float) -> None:
+        """복사본을 만들어 변환 전 빌드를 단계별로 실행하고 산출물 목록을 남긴다. 복사본은 끝에 지운다.
+        - 빌드는 읽을 시간을 남기고 멈춘다. 남겨 두는 시간은 전체의 4분의 1이고 30초보다 짧지 않다
+        - 산출물 읽기는 ``deadline``까지 한다
+        - 이 구간에서 SIGTERM을 받으면 복사본을 지우고, 이전 처리기를 되돌린 뒤 같은 신호를 다시 보낸다
+
+        The SIGTERM rule makes the signal end the run exactly as it would at any other moment (no interrupt
+        conversion): whatever handled SIGTERM before handles it now."""
+        from sbmig.analyze import packaged as pk
+        from sbmig.analyze.pom_parser import find_pom_files
+        base = Path(self.ws.run_dir) / "packaging-asis"
+        tree = base / "tree"
+        shutil.rmtree(base, ignore_errors=True)
+        poms = find_pom_files(self.ws)
+        pom_dirs = {posixpath.dirname(p) for p in poms}
+
+        def ignore(d: str, names: list[str]) -> set[str]:
+            rel = Path(d).resolve().relative_to(self.ws.root.resolve()).as_posix()
+            rel = "" if rel == "." else rel
+            out = {n for n in names if n == ".git"}
+            if rel in pom_dirs and "target" in names:
+                out.add("target")      # 올린 빌드 결과물은 이번 빌드의 산출물과 섞이지 않게 뺀다
+            return out
+        started = time.monotonic()
+        adjustments: list[dict[str, str]] = []
+        tried: list[dict[str, str]] = []
+        builds = 0
+        reserve = max(30.0, 0.25 * (deadline - started))
+        build_deadline = deadline - reserve
+        self.ws.journal({"event": "packaging_check", "side": "asis", "state": "started", "evidence": rec.evidence,
+                         "limit_s": round(deadline - started, 1), "read_reserve_s": round(reserve, 1)})
+        terminated = False
+        with _AsisSigterm() as term:
+            try:
+                shutil.copytree(self.ws.root, tree, symlinks=True, ignore=ignore)
+                project = pk.ProjectFiles.walk(tree)
+                ok, line, builds = self._packaging_ladder(tree, poms, build_deadline, adjustments, tried, pc)
+                seconds = round(time.monotonic() - started, 1)
+                rec = rec.model_copy(update={"asis_adjustments": list(adjustments)})
+                if not ok:
+                    self._packaging = rec.model_copy(update={"state": "unknown",
+                                                             "why": pk.unknown_why(pk.UNKNOWN_ASIS_BUILD, line)})
+                else:
+                    caps = pk.Caps.from_config(self.cfg, deadline=deadline)
+                    try:
+                        asis = pk.list_asis(tree, pk.module_infos(tree, poms), project, caps)
+                    except pk.ArchiveError as e:
+                        asis = None
+                        self._packaging = rec.model_copy(update={"state": "unknown",
+                                                                 "why": pk.unknown_why(pk.UNKNOWN_ASIS_READ, str(e))})
+                    if asis is not None:
+                        asis["seconds"] = seconds
+                        asis["builds"] = builds
+                        asis["adjustments"] = list(adjustments)
+                        asis["tried"] = list(tried)
+                        path = logs_dir(self.ws) / pk.ASIS_FILE
+                        path.write_text(json.dumps(asis, indent=1, ensure_ascii=False), encoding="utf-8")
+                        self._packaging_asis = asis
+                        self._packaging = rec.model_copy(update={"asis_artifacts": list(asis["artifacts"])})
+            except _AsisTerminated:
+                terminated = True
+            finally:
+                shutil.rmtree(base, ignore_errors=True)
+                if base.exists():
+                    log.warning("packaging check: the copy %s could not be removed completely", base)
+        if terminated or term.fired:
+            # 복사본을 지웠고 이전 처리기도 돌아왔다. 같은 신호를 다시 보내 다른 때와 똑같이 끝나게 한다
+            import signal
+            self._packaging_asis = None
+            self._packaging = rec.model_copy(update={"state": "unknown",
+                                                     "why": pk.unknown_why(pk.UNKNOWN_ASIS_BUILD, "stopped (SIGTERM)")})
+            os.kill(os.getpid(), signal.SIGTERM)
+        st = self._packaging
+        self.ws.journal({"event": "packaging_check", "side": "asis",
+                         "state": "listed" if self._packaging_asis is not None else (st.state if st else ""),
+                         "why": st.why if st else "", "adjustments": adjustments, "tried": tried,
+                         "builds": builds, "artifacts": list(st.asis_artifacts) if st else [],
+                         "entries": len((self._packaging_asis or {}).get("entries") or []),
+                         "seconds": round(time.monotonic() - started, 1)})
+        log.info("packaging check: as-is side %s in %.1fs, %d build(s)%s", "listed" if self._packaging_asis else
+                 (st.state if st else "?"), time.monotonic() - started, builds,
+                 "".join(f", {a['kind']} {a['plugin']}" for a in adjustments))
+
+    def _packaging_ladder(self, tree: Path, poms: list[str], deadline: float, adjustments: list[dict[str, str]],
+                          tried: list[dict[str, str]], pc: Any) -> tuple[bool, str, int]:
+        """복사본에서 변환 전 빌드를 실행한다. 실패하면 실패한 플러그인을 바꿔 다시 실행한다.
+        (성공 여부, 마지막 실패 줄, Maven 호출 수)를 반환한다.
+        - 실패한 모듈과 그 부모 pom이 기본 생명주기 플러그인을 실패한 버전으로 고정했으면 복사본에서 그 버전을 지운다(unpinned)
+        - 건너뛰기 속성이 있는 플러그인이면 그 속성을 주고 다시 실행한다(skipped)
+        - 다음 빌드가 그 플러그인의 그 버전에서 더는 실패하지 않을 때만 ``adjustments``에 남긴다. 아니면 ``tried``에 남긴다
+
+        The failing plugin and module come only from Maven's `Failed to execute goal … on project <a>` line
+        (`sbmig.rewrite.ladder.lifecycle_failure`). The pin is looked for in the failing module's pom and its
+        parent chain inside the copy (`packaged.module_chain`), and only a pin that resolves to the failing
+        version is removed; without one the next rung follows. The skip rows are the recipe ladder's table plus
+        `openrewrite.skip_properties`. A plugin is adjusted once; at most `packaging_check.max_asis_builds`
+        calls, all before `deadline`. The defines reach only these calls."""
+        from sbmig.analyze import packaged as pk
+        from sbmig.rewrite.ladder import (
+            SKIP_TABLE_REL,
+            lifecycle_failure,
+            load_skip_table,
+            merge_skip_rows,
+            skip_defines,
+        )
+        packager = self._asis_packager or self._asis_package
+        defines = ["maven.compiler.failOnError=false"]
+        max_builds = max(1, int(getattr(pc, "max_asis_builds", 4) or 4))
+        adjusted: set[str] = set()
+        rows: list[Any] | None = None
+        pending: tuple[dict[str, str], tuple[str, str, str]] | None = None
+        builds = 0
+        line = ""
+        while True:
+            left = deadline - time.monotonic()
+            if left < 30.0 and builds:
+                return False, line or "the time limit of the as-is build was reached", builds
+            builds += 1
+            out = packager(tree, left, list(defines))
+            ok, line, text = (tuple(out) + ("",))[:3]
+            fg = None if ok else lifecycle_failure(text or "")
+            if pending is not None:
+                adj, coords = pending
+                same = fg is not None and (fg.group_id, fg.artifact_id, fg.version) == coords
+                (tried if same else adjustments).append(adj)
+                pending = None
+            if ok:
+                return True, "", builds
+            if builds >= max_builds or fg is None:
+                return False, line, builds
+            key = f"{fg.group_id}:{fg.artifact_id}"
+            if key in adjusted:
+                return False, line, builds
+            adjusted.add(key)
+            coords = (fg.group_id, fg.artifact_id, fg.version)
+            if fg.group_id == pk.MAVEN_PLUGIN_GROUP and fg.artifact_id in pk.DEFAULT_LIFECYCLE_PLUGINS:
+                chain = pk.module_chain(tree, poms, fg.project)
+                if pk.unpin_plugin(tree, chain, fg.artifact_id, fg.version):
+                    pending = ({"kind": "unpinned", "plugin": key, "version": fg.version}, coords)
+                    continue
+            if rows is None:
+                path = Path(getattr(self.cfg, "repo_root", "") or ".") / SKIP_TABLE_REL
+                rows = merge_skip_rows(load_skip_table(path),
+                                       getattr(getattr(self.cfg, "openrewrite", None), "skip_properties", None) or [])
+            extra = [d for d in skip_defines(fg, rows) if d not in defines]
+            if not extra:
+                return False, line, builds
+            defines += extra
+            pending = ({"kind": "skipped", "plugin": key, "version": fg.version}, coords)
+
+    def _asis_package(self, tree: Path, timeout_s: float, defines: list[str]) -> tuple[bool, str, str]:
+        """복사본에서 Maven ``package``를 한 번 실행해 (성공 여부, 실패 이유 한 줄, 출력 끝부분)을 반환한다.
+        테스트는 건너뛰고 ``defines``를 ``-D``로 넘긴다. 실행의 빌드로 보이지 않게 ``build`` 저널 줄은 남기지 않는다."""
+        tw = _TargetWorkspace(self.ws, ".")
+        tw.root = Path(tree)
+        real_journal = self.ws.journal
+
+        def journal(ev: dict) -> None:
+            # 변환 전 빌드는 실행의 빌드가 아니다. 화면이 빌드 행으로 보이지 않게 build 줄을 빼고 나머지만 남긴다
+            if isinstance(ev, dict) and ev.get("event") == "build":
+                return
+            real_journal(ev)
+        tw.journal = journal
+        runner = lazy_attr("sbmig.build", "MavenRunner", "C (build)")(tw, self.cfg, timeout_s=timeout_s)
+        res = runner.run("package", extra_args=[f"-D{d}" for d in defines], label="asis-package",
+                         skip_test_compile=True)
+        if res.ok:
+            return True, "", ""
+        text = ""
+        try:
+            with open(res.log_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 2 * 1024 * 1024))
+                text = fh.read().decode("utf-8", errors="replace")
+        except (OSError, TypeError):
+            text = ""
+        failing = [ln.strip() for ln in text.splitlines() if "Failed to execute goal" in ln]
+        first = next((e.message for e in (res.errors or []) if getattr(e, "message", "")), "")
+        line = (failing[-1] if failing else first or res.summary or f"mvn exited with code {res.exit_code}")
+        return False, line.strip().splitlines()[0][:250] if line.strip() else "", text
+
+    def _packaging_compare(self, report: RunReport) -> None:
+        """마지막 빌드가 통과한 실행에서 결과 산출물을 읽어 변환 전 목록과 비교하고 ``report.packaging``에 남긴다.
+        빠진 파일이 있으면 플래그 ``packaged-content-missing``을 붙인다. 실행 결과는 바꾸지 않는다. 예외를 던지지 않는다.
+        항목마다 찾은 방법은 ``logs/result-artifacts.json``에 남긴다.
+
+        docs/INTERFACES.md "v2.1z-cv". Final builds not all passed -> skipped `build-failed`. A verify target
+        whose LAST build through `_verify_builder` (verify, completion, tidy) failed -> `unknown`
+        (`UNKNOWN_TRIAL_BUILD`): its `target/` holds a trial build's output, not the final tree's. Archives older
+        than that last build's start are ignored. A file is followed from its as-is source to the final tree
+        through the code-change view's origin map (`_packaging_final_files`)."""
+        from sbmig.analyze import packaged as pk
+        from sbmig.analyze.pom_parser import find_pom_files
+        rec = self._packaging
+        if rec is None:
+            return
+        if self._packaging_asis is None:
+            self._packaging_record(report, rec)
+            return
+        if not self.final_builds_passed():
+            self._packaging_record(report, rec.model_copy(update={"state": "skipped", "why": pk.SKIP_BUILD_FAILED}))
+            return
+        try:
+            targets = [(st.target or "").strip().strip("/") for st in self._verify_steps()] or [""]
+            marks = {("" if t == "." else t): v for t, v in self._build_marks.items()}
+            for t in targets:
+                t = "" if t == "." else t
+                if t in marks and not marks[t][1]:
+                    self._packaging_record(report, rec.model_copy(update={
+                        "state": "unknown", "why": pk.unknown_why(pk.UNKNOWN_TRIAL_BUILD, t)}))
+                    return
+            since = {t: v[0] for t, v in marks.items()}
+            pc = getattr(self.cfg, "packaging_check", None)
+            caps = pk.Caps.from_config(self.cfg)
+            idx = pk.index_result(self.ws.root, pk.module_infos(self.ws.root, find_pom_files(self.ws)), caps,
+                                  since=since or None, project=pk.ProjectFiles.walk(self.ws.root))
+            if not idx.artifacts:
+                self._packaging_record(report, rec.model_copy(update={
+                    "state": "unknown",
+                    "why": pk.unknown_why(pk.UNKNOWN_RESULT_READ, "no module's target/ holds one")}))
+                return
+            sources = {str(e.get("source")) for e in self._packaging_asis.get("entries") or [] if e.get("source")}
+            final_files, origin_note = self._packaging_final_files(sources, caps.entry_bytes)
+            found_by: list[dict[str, str]] = []
+            out = pk.compare(self._packaging_asis, idx, web_xml_registered="web-xml-registered" in report.flags,
+                             max_listed=int(getattr(pc, "max_missing_listed", 200) or 200), mode=rec.mode,
+                             evidence=list(rec.evidence), final_files=final_files, found_by=found_by)
+            notes = list(out.notes) + ([origin_note] if origin_note else [])
+            out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "notes": notes[:50]})
+            try:
+                (logs_dir(self.ws) / pk.RESULT_FILE).write_text(json.dumps(
+                    {"artifacts": idx.artifacts, "found_by": found_by,
+                     "missing": [{"kind": m.kind, "path": m.path} for m in out.missing]},
+                    indent=1, ensure_ascii=False), encoding="utf-8")
+            except OSError as e:
+                log.warning("packaging check: %s not written: %s", pk.RESULT_FILE, e)
+        except Exception as e:  # noqa: BLE001 - 비교가 실패해도 실행 결과는 그대로다
+            log.warning("packaging check (result side) failed: %s: %s", type(e).__name__, e)
+            out = rec.model_copy(update={"state": "unknown",
+                                         "why": pk.unknown_why(pk.UNKNOWN_RESULT_READ, f"{type(e).__name__}: {e}")})
+        self._packaging_record(report, out)
+
+    def _packaging_final_files(self, sources: set[str], cap: int) -> tuple[dict[str, list[tuple[Any, ...]]], str]:
+        """원래 프로젝트 파일마다 그 파일에서 온 최종 트리의 파일, 그 sha256, Maven이 산출물에 넣는 자리를 반환한다.
+        (사전, 메모)이다.
+        같은 경로에 남은 파일과 코드 변경 화면이 정하는 원래 파일(``codediff.compute_origins``)을 쓴다.
+        빌드 밖에 남긴 파일은 넣지 않는다. 원래 파일을 정하지 못하면 같은 경로만 보고 메모를 남긴다."""
+        origins: dict[str, str] = {}
+        note = ""
+        try:
+            from sbmig.report.codediff import CONTENT_LIMIT, compute_origins
+            ws = self.ws
+
+            def keep(es: dict) -> dict:
+                # 코드 변경 화면과 같게 빌드 결과물과 무시된 파일은 뺀다
+                return {p: v for p, v in es.items() if not ws.is_build_output(p) and not ws.is_ignored(p)}
+            base_fn = getattr(ws, "base_commit", None)
+            base = base_fn() if callable(base_fn) else ws.first_commit()
+            asis = keep(ws.tree_entries(base))
+            committed = ws.tree_entries(ws.head())
+            final = {p: v for p, v in keep(ws.tree_entries(ws.snapshot_tree())).items() if p in committed}
+            origins, _deleted, _enc = compute_origins(asis, final, lambda shas: ws._cat_blobs(shas, CONTENT_LIMIT),
+                                                      tuple(getattr(ws, "encoding_candidates", ()) or ()))
+        except Exception as e:  # noqa: BLE001 - 원래 파일을 정하지 못해도 같은 경로는 본다
+            log.warning("packaging check: the origin of the final files could not be computed: %s: %s",
+                        type(e).__name__, e)
+            note = "moved files were not followed (the origin of the final files could not be computed)"
+            origins = {s: s for s in sources if (self.ws.root / s).is_file()}
+        import hashlib
+
+        from sbmig.analyze.packaged import mapped_paths, maven_roots, module_of
+        from sbmig.analyze.pom_parser import find_pom_files
+        pom_dirs = {posixpath.dirname(p) for p in find_pom_files(self.ws)}
+        roots: dict[str, list[tuple[str, str, str]]] = {}
+        out: dict[str, list[tuple[str, str, list[tuple[str, str]]]]] = {}
+        for final_path, origin in origins.items():
+            if origin not in sources or self.ws.is_outside_build(final_path):
+                continue
+            sha = ""
+            try:
+                p = self.ws.root / final_path
+                if p.is_file() and p.stat().st_size <= cap:
+                    sha = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                sha = ""
+            # 이 파일을 Maven이 산출물의 어디에 넣는지 그 모듈의 리소스 폴더와 웹 루트로 정한다
+            mod = module_of(final_path, pom_dirs)
+            mapped: list[tuple[str, str]] = []
+            if mod is not None:
+                if mod not in roots:
+                    roots[mod] = maven_roots(self.ws.root, f"{mod}/pom.xml" if mod else "pom.xml")
+                mapped = mapped_paths(final_path, roots[mod])
+            out.setdefault(origin, []).append((final_path, sha, mapped))
+        return out, note
+
+    def _packaging_record(self, report: RunReport, rec: PackagingCheck) -> None:
+        from sbmig.analyze.packaged import FLAG, SKIP_NOT_FINISHED
+        if rec.state == "skipped" and not rec.why:
+            rec = rec.model_copy(update={"why": SKIP_NOT_FINISHED})   # 비교 단계에 닿지 못한 기록이다
+        report.packaging = rec
+        if rec.state == "missing":
+            self._flag(FLAG)
+        self.ws.journal({"event": "packaging_check", "side": "result", "state": rec.state, "why": rec.why,
+                         "mode": rec.mode, "counts": rec.counts, "evidence": rec.evidence,
+                         "asis_artifacts": rec.asis_artifacts, "result_artifacts": rec.result_artifacts,
+                         "missing_listed": len(rec.missing)})
+        log.info("packaging check: %s%s", rec.state, f" ({rec.why})" if rec.why else "")
 
     # ------------------------------------------------------------------ 사전 점검
     def _preflight(self, report: RunReport) -> None:
@@ -5719,8 +6159,11 @@ class Orchestrator:
 
         def _final_build() -> BuildResult:
             before = _status_paths(self.ws)
+            started = time.time()
             res = refine_build(_run_final())           # 세분화한 케이스 키를 붙인다(sbmig.triage.cluster)
             _restore_build_byproducts(self.ws, before)
+            # 산출물 비교가 이 대상의 산출물이 마지막 빌드의 것인지 본다
+            self._build_marks[(step.target or "").strip().strip("/")] = (started, bool(res.ok))
             return res
 
         return goal, _skip_flags, _final_build
@@ -6353,6 +6796,13 @@ class Orchestrator:
         if self._flow == FLOW_REMEDIATION:
             self._finalize_remediation(report)
             return
+        # 계획 뒤에 멈추거나 중단돼 비교하지 못한 실행은 그 사실만 남긴다
+        if self._packaging is not None and report.packaging is None and self.plan is not None:
+            rec = self._packaging
+            if self._packaging_asis is not None:
+                from sbmig.analyze.packaged import SKIP_NOT_FINISHED
+                rec = rec.model_copy(update={"state": "skipped", "why": SKIP_NOT_FINISHED})
+            self._packaging_record(report, rec)
         # 중단되거나 멈춘 실행은 step_finish를 거치지 않는다. 마지막 빌드 뒤인 여기서 임시 루트 pom을 판단한다
         self._remove_generated_root(report)
         report.finished_at = utcnow()

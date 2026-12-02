@@ -74,6 +74,20 @@
           "path": "STATIC/css/app.css"
         }
       }
-    ]
+    ],
+    "packaging": {
+      "state": "ok",
+      "why": "",
+      "counts": {
+        "descriptor": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        }
+      },
+      "evidence_contains": [
+        "hollow-reactor"
+      ]
+    }
   }
 }

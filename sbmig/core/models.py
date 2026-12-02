@@ -2268,6 +2268,43 @@ class VersionTidy(BaseModel):
     corrected: int = 0            # 다시 읽은 값이 계획한 값과 달라 고쳐 쓴 행의 수
 
 
+class PackagedEntry(BaseModel):
+    """변환 전 빌드가 산출물에 넣던 항목 하나를 담는 클래스.
+
+    `kind`: `class` (a compiled class), `resource` (a non-class file on the classpath), `page` (a file under the
+    web root: JSP, static content, files under `WEB-INF/` other than classes, libraries and `web.xml`),
+    `descriptor` (`WEB-INF/web.xml`), `deliverable` (another archive the as-is build made beside a module's main
+    artifact). `path` is relative to the classpath root or the web root (a file name for a deliverable).
+    `source` is the project file with the same content when one was found, else empty."""
+    kind: str = ""
+    path: str = ""
+    artifact: str = ""            # 변환 전 산출물 파일 이름
+    module: str = ""              # 그 산출물을 만든 변환 전 모듈 폴더
+    source: str = ""              # 내용이 같은 프로젝트 파일. 찾지 못하면 빈 문자열
+
+
+class PackagingCheck(BaseModel):
+    """변환 전 빌드가 산출물에 넣던 것이 이관한 결과물에도 들어 있는지 비교한 결과를 담는 클래스. 하지 않았으면 None이다.
+
+    `state`: `ok` (everything the as-is artifacts held is in the result's artifacts), `missing` (`missing` lists
+    what is not, bounded; `counts` holds the totals), `unknown` (the as-is artifacts or the result's could not
+    be produced or read: `why` says so; nothing is claimed), `skipped` (`why`: the setting, the kind of run, a
+    layout the `auto` mode does not look at). `counts[kind]` = `{"asis", "found", "missing"}`. Never a verdict:
+    a run whose build passed stays a success; the flag `packaged-content-missing` and the hand-over say what is
+    missing. Contract: docs/INTERFACES.md "v2.1z-cv"."""
+    state: str = "skipped"
+    why: str = ""
+    mode: str = ""                # packaging_check.mode
+    evidence: list[str] = Field(default_factory=list)            # auto 방식에서 비교를 하게 만든 근거(pom과 내용)
+    # 변환 전 빌드를 그대로는 실행하지 못해 복사본에서 바꾼 것. 항목은 {"kind": "unpinned" | "skipped", "plugin", "version"}
+    asis_adjustments: list[dict[str, str]] = Field(default_factory=list)
+    asis_artifacts: list[str] = Field(default_factory=list)      # 모듈 폴더 기준 경로
+    result_artifacts: list[str] = Field(default_factory=list)
+    counts: dict[str, dict[str, int]] = Field(default_factory=dict)
+    missing: list[PackagedEntry] = Field(default_factory=list)   # 상한까지만 담는다. 전체 수는 counts에 있다
+    notes: list[str] = Field(default_factory=list)
+
+
 class RunReport(BaseModel):
     """실행 한 번의 최종 보고서(report.json, report.md의 원본)를 담는 데이터 클래스.
     오케스트레이터가 단계마다 채우고, 마무리 단계에서 인수인계, 운영자 확인, 오류 목록을 붙인다.
@@ -2293,6 +2330,8 @@ class RunReport(BaseModel):
     build_passed: Optional[bool] = None
     # 자동 변환 뒤에 남은 지원 종료 라이브러리를 끝까지 교체하려 한 결과. 하지 않았으면 비어 있다
     library_completions: list[LibraryCompletion] = Field(default_factory=list)
+    # 변환 전 산출물과 결과 산출물의 내용 비교. 하지 않은 실행은 None이다
+    packaging: Optional[PackagingCheck] = None
     version_tidy: Optional[VersionTidy] = None                          # 빌드 뒤 버전 정리
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량

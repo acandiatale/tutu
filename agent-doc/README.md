@@ -36,6 +36,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [15-framework-conversion.md](15-framework-conversion.md) | 사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 새로 만드는 처리 방법 `convert`: 누가 고르는지(화면, `--framework-mode`, `framework.mode`), 접수에서 하는 일, 이름의 출처(루트 pom), `convert` 설정 키, 커밋·플래그·저널·`convert/queue.json`·보고서 절, 멈추는 경우와 할 일, 옮기지 않는 것, 증상표, 고칠 자리 | 전환한 실행을 볼 때 |
 | [16-framework-upgrade.md](16-framework-upgrade.md) | 사내 프레임워크를 그대로 두고 그 프레임워크의 Spring Boot 버전으로 올리는 처리 방법 `upgrade`: 세 방법의 차이, 누가 고르는지, 접수에서 하는 일, pom·`web.xml`·dispatcher·컨텍스트 XML·데이터소스·생성 파일 규칙, `upgrade` 설정 키, 커밋·플래그·`report.json`·보고서 절, 확인 항목 코드와 할 일, 멈추는 경우, 하지 않는 것, 증상표, 고칠 자리 | 업그레이드한 실행을 볼 때 |
 | [17-recipe-run-ladder.md](17-recipe-run-ladder.md) | 올린 그대로는 JDK 21에서 빌드되지 않는 프로젝트의 자동 변환(OpenRewrite): 네 가지 실행 방식과 쓰는 때, `openrewrite.ladder` / `skip_retries` / `skip_properties`, 건너뛰기 표, 저널 `rung` / `tolerated` / `tried`, 로그 줄, 진단. 지원 종료 라이브러리(Hystrix, Sleuth, Springfox)의 마무리 단계: `completion` 설정, `library_completions`의 `state` / `why` / `by`, 레시피 버전과 빠진 묶음 | 변환이 실패했거나 일부만 된 실행을 볼 때, 권고가 「교체 완료」가 아닐 때 |
+| [18-packaging-check.md](18-packaging-check.md) | 산출물 비교: 원래 빌드가 war / jar에 넣던 파일이 이관한 결과물에도 들어 있는지 보는 단계, `packaged-content-missing`, 보고서의 「결과물에 빠진 파일」, `packaging_check` 설정, `logs/asis-artifacts.json` | 빌드는 성공했는데 설정 파일이나 JSP가 결과물에 없다는 실행을 볼 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 

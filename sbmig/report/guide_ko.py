@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
+from sbmig.analyze import packaged
 from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, VersionChange
 
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
@@ -23,6 +24,7 @@ from .eol import held_entries, unchecked_entries, why_pieces
 from .errors import OPEN_STATUSES, entries_of, entry_text
 from .handover import (
     HTTP_BLOCKED_PREFIX,
+    PACKAGING_MISSING_PREFIX,
     REASON_BOOT,
     REASON_BOOT_BOM_PIN,
     REASON_CARRIED,
@@ -37,6 +39,9 @@ from .handover import (
     REASON_UPGRADE_AND_RECIPE,
     is_jsp_jakarta_note,
     jsp_jakarta_counts,
+    packaged_kinds,
+    packaged_missing_counts,
+    packaging_missing,
     pom_synthesis_counts,
     tr_reason,
 )
@@ -1636,6 +1641,146 @@ def version_tidy_check_items(r: RunReport) -> list[str]:
     return []
 
 
+# ------------------------------------------------------------------------------------------ 결과물에 빠진 파일
+PACKAGED_LEAD = "결과물에 빠진 파일"            # 산출물 비교 항목의 머리
+PACKAGED_UNKNOWN_LEAD = "결과물 비교"           # 비교하지 못했을 때 항목의 머리
+PACKAGED_KIND_KO = {"resource": "설정과 리소스 파일", "page": "웹 파일(JSP, 정적 파일, `WEB-INF` 아래 파일)",
+                    "descriptor": "`web.xml`", "class": "컴파일된 클래스", "deliverable": "함께 만들던 다른 산출물"}
+PACKAGED_GROUPS_MAX = 8                       # 하위 줄로 적는 폴더와 종류 묶음의 최대 수
+PACKAGED_EXAMPLES_MAX = 3                     # 묶음마다 적는 예시 파일 수
+PACKAGED_ARTIFACTS_MAX = 3                    # 첫 문장에 적는 산출물 이름 수
+# 비교하지 못한 이유 문장의 머리마다 (한국어 문장, 뒤에 붙은 내용의 이름, 뒤가 비었을 때 쓸 말).
+# 뒤에 붙은 Maven 줄이나 오류는 그대로 보여 준다
+PACKAGED_UNKNOWN_KO = {
+    packaged.UNKNOWN_ASIS_BUILD: ("원래 프로젝트를 빌드해 산출물을 만들지 못했습니다.", "Maven이 남긴 오류 줄:", ""),
+    packaged.UNKNOWN_ASIS_READ: ("원래 빌드의 산출물을 읽지 못했습니다.", "읽을 때 난 오류:", ""),
+    packaged.UNKNOWN_NO_TIME: ("실행 시간이 모자라 원래 프로젝트를 빌드하지 않았습니다.", "", ""),
+    packaged.UNKNOWN_TRIAL_BUILD: ("빌드 폴더의 산출물은 마지막으로 성공한 빌드 뒤에 실행한 시험 빌드가 만든 것이라, "
+                                  "결과 프로젝트의 산출물로 비교할 수 없었습니다.", "그 빌드:",
+                                  "프로젝트 전체 빌드"),
+    packaged.UNKNOWN_RESULT_READ: ("결과 산출물을 읽지 못했습니다.", "읽을 때 난 오류:", ""),
+    # 뒤에는 읽지 못한 항목의 개수만 붙는다
+    packaged.UNKNOWN_PARTIAL: ("읽은 파일은 모두 결과물에 들어 있고, 읽지 못한 파일은 비교에 들어 있지 않습니다.",
+                               "읽지 못한 파일은 {n}개입니다", ""),
+}
+
+
+def _artifact_names(paths: list[str]) -> str:
+    """산출물 경로 목록을 파일 이름만 백틱으로 감싸 쉼표로 잇는다. 넘치면 외 N개를 붙인다."""
+    names = list(dict.fromkeys(str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in paths if p))
+    out = ", ".join(md_span(n, 120) for n in names[:PACKAGED_ARTIFACTS_MAX])
+    return out + (f" 외 {len(names) - PACKAGED_ARTIFACTS_MAX}개" if len(names) > PACKAGED_ARTIFACTS_MAX else "")
+
+
+def _packaged_folder(module: str) -> str:
+    """항목을 만든 원래 모듈 폴더를 쓴다. 최상위 모듈이면 그렇게 쓴다."""
+    m = str(module or "").strip().strip("/")
+    return f"{md_span(m, 160)} 폴더" if m and m != "." else "프로젝트 최상위 폴더"
+
+
+def _packaged_example(key: str, rows: list) -> str:
+    """예시 하나를 쓴다. 프로젝트 파일이 있으면 그 경로를, 산출물 안 이름이 다르거나 여럿이면 그 이름도 함께 쓴다."""
+    if key.startswith("\0"):
+        return md_span(rows[0].path, 200)
+    names = list(dict.fromkeys(x.path for x in rows))
+    text = md_span(key, 200)
+    if len(names) > 1 or names[0].rsplit("/", 1)[-1] != key.rsplit("/", 1)[-1]:
+        text += "(산출물 안 이름 " + ", ".join(md_span(n, 200) for n in names[:PACKAGED_EXAMPLES_MAX]) + \
+            (f" 외 {len(names) - PACKAGED_EXAMPLES_MAX}개" if len(names) > PACKAGED_EXAMPLES_MAX else "") + ")"
+    return text
+
+
+def packaging_missing_item(r: RunReport) -> Optional[str]:
+    """원래 빌드가 산출물에 넣던 파일이 결과 산출물에 없을 때 ``## 확인해 주세요`` 첫 항목을 만든다.
+    그런 기록이 아니면 None을 반환한다. 종류별 개수, 원래 폴더별 예시, 시작하지 않을 수 있다는 점을 쓴다.
+
+    Sentences only from `RunReport.packaging`; the run's verdict is never worded here (the check is not a
+    verdict). "빌드는 성공했지만" only when `build_passed` is True. Contract: docs/INTERFACES.md "v2.1z-cv"."""
+    pc = packaging_missing(r)
+    if pc is None:
+        return None
+    counts = packaged_missing_counts(pc)
+    rows = list(pc.missing or [])
+    total = sum(counts.values()) or len(rows)
+    asis = f"({_artifact_names(pc.asis_artifacts)})" if pc.asis_artifacts else ""
+    result = f"({_artifact_names(pc.result_artifacts)})" if pc.result_artifacts else ""
+    lead = f"원래 빌드가 만든 산출물{asis}에 들어 있던 파일 {total}개가 이관한 결과물{result}에는 들어 있지 않습니다."
+    if counts:
+        kinds = ", ".join(f"{PACKAGED_KIND_KO.get(k, md_span(k, 40))} {n}개" for k, n in counts.items())
+        lead += f" 종류별로 {kinds}입니다."
+    built = "빌드는 성공했지만, " if getattr(r, "build_passed", None) is True else ""
+    lead += (f" {built}이 파일이 없으면 애플리케이션이 시작하지 않거나 일부 화면과 기능이 동작하지 않을 수 있습니다. "
+             "아래 원래 폴더와 예시를 보고, 필요한 파일이 결과물에 들어가도록 옮겨 주세요.")
+    groups: dict[tuple[str, str], list] = {}
+    for k in packaged_kinds(pc):
+        for x in rows:
+            if x.kind == k:
+                groups.setdefault((str(x.module or ""), k), []).append(x)
+    subs = []
+    for (module, k), xs in list(groups.items())[:PACKAGED_GROUPS_MAX]:
+        # 원래 빌드가 한 파일을 여러 이름으로 넣었으면 그 프로젝트 파일을 한 번만 쓰고 산출물 안 이름을 함께 적는다
+        units: dict[str, list] = {}
+        for x in xs:
+            units.setdefault(x.source or f"\0{x.path}", []).append(x)
+        picked = list(units.items())[:PACKAGED_EXAMPLES_MAX]
+        ex = ", ".join(_packaged_example(key, ys) for key, ys in picked)
+        left = len(xs) - sum(len(ys) for _, ys in picked)
+        more = f" 외 {left}개" if left > 0 else ""
+        subs.append(f"{_packaged_folder(module)}의 {PACKAGED_KIND_KO.get(k, md_span(k, 40))}: {ex}{more}")
+    shown = sum(len(xs) for xs in list(groups.values())[:PACKAGED_GROUPS_MAX])
+    if len(rows) > shown:
+        subs.append(f"여기 적지 않은 {len(rows) - shown}개는 `report.json`의 `packaging`에서 볼 수 있습니다.")
+    if total > len(rows):
+        subs.append(f"이 밖에 결과물에 없는 파일이 {total - len(rows)}개 더 있습니다(파일 이름은 기록하지 않았습니다).")
+    unread = sum(int(c.get("uncompared", 0) or 0) for c in (pc.counts or {}).values() if isinstance(c, dict))
+    if unread > 0:
+        subs.append(f"파일 {unread}개는 크기나 시간 상한 때문에 읽지 못해 비교하지 못했습니다.")
+    subs += [x for x in (adjustment_ko(a) for a in getattr(pc, "asis_adjustments", None) or []) if x]
+    return f"**{PACKAGED_LEAD}** — {lead}" + _subs(subs)
+
+
+def adjustment_ko(a: Any) -> str:
+    """원래 빌드를 비교용으로 다시 실행하며 바꾼 점 하나를 한국어 문장으로 만든다. 모르는 종류면 빈 문자열을 반환한다.
+    프로젝트의 pom은 바꾸지 않고 복사본에서만 바꿨다는 점을 쓴다."""
+    if not isinstance(a, dict):
+        return ""
+    plugin = md_span(a.get("plugin") or "-", 160)
+    version = str(a.get("version") or "").strip()
+    if a.get("kind") == "unpinned":
+        pinned = f"pom에 적힌 버전({md_span(version, 60)})" if version else "pom에 적힌 버전"
+        return (f"원래 빌드의 {plugin} 플러그인은 {pinned}으로는 실행되지 않아, 비교할 때만 Maven 기본 버전으로 바꿔 "
+                "실행했습니다. 프로젝트의 pom은 바꾸지 않았습니다.")
+    if a.get("kind") == "skipped":
+        return (f"원래 빌드의 {plugin} 플러그인은 실행되지 않아 건너뛰고 비교했습니다. 이 플러그인이 산출물에 넣던 "
+                "파일은 비교에 들어 있지 않습니다.")
+    return ""
+
+
+def packaging_unknown_item(r: RunReport) -> Optional[str]:
+    """원래 산출물과 결과 산출물을 비교하지 못했을 때 한 줄 항목을 만든다. 그런 기록이 아니면 None을 반환한다."""
+    pc = getattr(r, "packaging", None)
+    if pc is None or pc.state != "unknown":
+        return None
+    why = " ".join(str(pc.why or "").split())
+    tail = f" 이유: {md_span(why, 300)}." if why else ""
+    for head, (ko, label, empty) in PACKAGED_UNKNOWN_KO.items():
+        if why.startswith(head.strip()):
+            rest = why[len(head.strip()):].strip()
+            what = md_span(rest, 300) if rest else empty
+            if "{n}" in label:
+                # 개수를 받는 머리는 숫자만 문장에 넣는다. 숫자가 아니면 문장만 쓴다
+                tail = f" {ko}" + (f" {label.format(n=int(rest))}." if rest.isdigit() else "")
+            else:
+                tail = f" {ko}" + (f" {label} {what}." if what and label else f" {what}." if what else "")
+            break
+    if why.startswith(packaged.UNKNOWN_PARTIAL.strip()):
+        # 일부만 읽은 경우는 읽은 부분을 비교했다. 아무것도 확인하지 않았다는 문장은 맞지 않는다
+        return (f"**{PACKAGED_UNKNOWN_LEAD}** — 원래 빌드의 산출물 가운데 일부 파일을 크기나 시간 상한 안에서 읽지 "
+                f"못해, 비교를 끝까지 하지 못했습니다.{tail}")
+    return (f"**{PACKAGED_UNKNOWN_LEAD}** — 원래 빌드의 산출물과 이관한 결과물을 비교하지 못했습니다. 원래 빌드가 "
+            f"산출물에 넣던 파일이 결과물에도 모두 들어 있는지는 확인하지 않았습니다.{tail}")
+
+
 # ---------------------------------------------------------------------------------------------------- 확인해 주세요
 def _replacement_text(f: AdvisoryFinding) -> str:
     """대체 라이브러리를 보여 줄 말을 만든다. 한국어 문장이 있으면 그것을 쓰고, 좌표면 백틱으로 감싼다."""
@@ -2054,6 +2199,8 @@ def check_items(r: RunReport) -> list[str]:
             continue                              # 맨 앞의 버전 정리 항목이 같은 내용을 말한다
         if (_EOL_UNCONFIRMED_LINE.match(line) or _EOL_IGNORED_LINE.match(line)) and completion_unconfirmed_item(r):
             continue                              # 맨 앞의 지원 종료 라이브러리 항목이 같은 내용을 말한다
+        if line.startswith(PACKAGING_MISSING_PREFIX) and packaging_missing_item(r):
+            continue                              # 맨 앞의 결과물에 빠진 파일 항목이 같은 내용을 말한다
         if _pointer(line, r) is not None:
             add_pointer(line)
             continue
@@ -2094,6 +2241,13 @@ def check_items(r: RunReport) -> list[str]:
     for unconfirmed in (completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
         if unconfirmed:
             items = [unconfirmed] + items
+    # 산출물 비교는 맞지 않으면 첫 항목, 하지 못했으면 마지막 항목이다. 둘 다 판정은 바꾸지 않는다
+    packaged = packaging_missing_item(r)
+    if packaged:
+        items = [packaged] + items
+    unknown = packaging_unknown_item(r)
+    if unknown:
+        items.append(unknown)
     return [x for x in dict.fromkeys(items) if x]
 
 

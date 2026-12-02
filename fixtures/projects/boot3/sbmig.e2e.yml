@@ -10,3 +10,7 @@ llm:
 # reuse another's scripts. scripts/e2e.py clears it before the run (expect.kb.dir).
 kb:
   dir: out/e2e/kb-boot3
+# The packaging check compares what the as-is jar held with the result's jar on every run of this fixture (a
+# standard layout is otherwise skipped in mode auto): everything must be found.
+packaging_check:
+  mode: always

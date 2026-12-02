@@ -85,6 +85,14 @@
         "augment": 0,
         "reuse": 0
       }
-    }
+    },
+    "packaging": {
+      "state": "absent"
+    },
+    "journal_events_absent": [
+      {
+        "event": "packaging_check"
+      }
+    ]
   }
 }

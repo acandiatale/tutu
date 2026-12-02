@@ -1,0 +1,11 @@
+# Per-fixture config override (appended after config/artifacts.local-e2e.yml): no root pom, APP/pom.xml aggregating
+# ../DEV (an Eclipse-layout WAR: src, WebContent, war plugin webResources, antrun), ./EAR, ./BATCH. The local e2e
+# layout (module/boot-jar + module/comp-jar) is kept. The packaging check runs in its default mode `auto`: the poms
+# show a module outside its aggregator's folder and a non-standard source / web root.
+# v2 replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/rootless-eclipse-war/replay"
+# Own KB: scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-rootless-eclipse-war

@@ -82,6 +82,10 @@
           ]
         }
       }
-    ]
+    ],
+    "packaging": {
+      "state": "skipped",
+      "why": "standard-layout"
+    }
   }
 }

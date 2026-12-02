@@ -109,6 +109,14 @@ ADF_FLAG = "adf-project"
 # sbmig.build.env_errors의 HTTP_BLOCKED_PREFIX / HTTP_BLOCKED_FLAG와 같아야 한다
 HTTP_BLOCKED_PREFIX = "Maven (3.8.1+) refuses the HTTP repositor"
 HTTP_BLOCKED_FLAG = "aborted:http-blocked"
+# 변환 전 산출물에 있던 파일이 결과 산출물에 없을 때 인수인계에 넣는 줄의 접두어. 한국어 안내서는 이 줄 대신 첫 항목을 쓴다
+PACKAGING_MISSING_PREFIX = "packaged content missing: "
+PACKAGING_FLAG = "packaged-content-missing"
+# 산출물 항목의 종류. 읽는 사람에게 중요한 순서다(설정과 리소스, 화면, web.xml, 클래스, 다른 산출물)
+PACKAGED_KINDS = ("resource", "page", "descriptor", "class", "deliverable")
+PACKAGED_KIND_EN = {"resource": "classpath resource(s)", "page": "web file(s)", "descriptor": "web.xml",
+                    "class": "class(es)", "deliverable": "other archive(s)"}
+PACKAGING_EXAMPLES = 3                       # 인수인계 줄에 적는 예시 파일 수
 _TRIGGER_ADDED_RE = re.compile(r"([^\s;:]+:[^\s;:]+) → \S+ \(for ([^()]*)\)")
 _TRIGGER_REPLACED_RE = re.compile(r"([^\s;:]+:[^\s;:]+) removed from \S+ → ([^\s;:]+:[^\s;:]+)")
 
@@ -729,6 +737,61 @@ def unknown_jar_commands(ps: Any, cfg: Any = None) -> list[str]:
     return [install_file_command(p, group, by_path.get(p)) for p in getattr(ps, "unknown_jars", None) or []]
 
 
+def packaged_kinds(pc: Any) -> list[str]:
+    """산출물 비교 기록에 나오는 종류를 읽는 순서대로 반환한다. 모르는 종류는 나온 순서대로 뒤에 붙인다."""
+    seen = list(dict.fromkeys([*(pc.counts or {}).keys(), *(x.kind for x in pc.missing or [])]))
+    return [k for k in PACKAGED_KINDS if k in seen] + [k for k in seen if k not in PACKAGED_KINDS]
+
+
+def packaged_missing_counts(pc: Any) -> dict[str, int]:
+    """종류별로 결과 산출물에 없는 파일 수를 반환한다. 0인 종류는 뺀다.
+    ``counts``가 없는 종류는 목록에 담긴 항목 수로 센다."""
+    out: dict[str, int] = {}
+    for k in packaged_kinds(pc):
+        c = (pc.counts or {}).get(k)
+        n = int(c.get("missing", 0) or 0) if isinstance(c, dict) else sum(1 for x in pc.missing or [] if x.kind == k)
+        if n > 0:
+            out[k] = n
+    return out
+
+
+def packaging_missing(report: Any) -> Any:
+    """산출물 비교 결과가 빠진 파일이 있다는 기록이면 그 기록을 반환한다. 아니면 None을 반환한다."""
+    pc = getattr(report, "packaging", None)
+    if pc is None or pc.state != "missing" or not (packaged_missing_counts(pc) or pc.missing):
+        return None
+    return pc
+
+
+def packaged_examples(pc: Any, limit: int) -> list[Any]:
+    """빠진 항목 가운데 예시를 고른다. 종류마다 하나씩 먼저 고르고, 남는 자리는 목록 순서대로 채운다."""
+    rows = list(pc.missing or [])
+    first = [next(x for x in rows if x.kind == k) for k in packaged_kinds(pc) if any(x.kind == k for x in rows)]
+    rest = [x for x in rows if x not in first]
+    return (first + rest)[:limit]
+
+
+def packaging_missing_line(report: Any) -> Optional[str]:
+    """변환 전 산출물에 있던 파일이 결과 산출물에 없으면 인수인계 줄 하나를 만든다. 없으면 None을 반환한다.
+
+    Built from `RunReport.packaging` only. Never a verdict: the line says the build passed only when the run's
+    builds passed (`build_passed`). Contract: docs/INTERFACES.md "v2.1z-cv"."""
+    pc = packaging_missing(report)
+    if pc is None:
+        return None
+    counts = packaged_missing_counts(pc)
+    total = sum(counts.values()) or len(pc.missing or [])
+    parts = ", ".join(f"{PACKAGED_KIND_EN.get(k, k)} {n}" for k, n in counts.items())
+    # 한 파일을 두 이름으로 넣었으면 같은 프로젝트 파일이 두 번 나온다. 예시에는 한 번만 쓴다
+    from .markdown import md_span                   # markdown이 이 모듈을 import하므로 함수 안에서 가져온다
+    shown = list(dict.fromkeys(md_span(x.source or x.path, 200) for x in packaged_examples(pc, len(pc.missing or []))))
+    ex = ", ".join(shown[:PACKAGING_EXAMPLES])
+    built = "the build passes, but " if getattr(report, "build_passed", None) is True else ""
+    return (f"{PACKAGING_MISSING_PREFIX}{total} file(s) the as-is build put into its artifacts are not in the "
+            f"result's artifacts ({parts})" + (f", e.g. {ex}" if ex else "")
+            + f" — {built}the application may not start without them; see \"Packaged content\"")
+
+
 def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None) -> list[str]:
     """인수인계의 할 일 목록을 만든다. 목록 순서가 중요도 순서다.
     순서: HTTP 차단 / ADF / 빈 reactor -> 사내 부모 체인에 Boot BOM 없음 -> 메이저 업그레이드 확인 ->
@@ -758,6 +821,10 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
         first = next((m for m in report.manual_followups if m.startswith(PARENT_NO_BOOT_BOM_PREFIX)), None)
         if first:
             _dedupe_add(out, first)
+    # 변환 전 산출물에 있던 파일이 결과 산출물에 없으면 빌드가 통과해도 애플리케이션이 시작하지 않을 수 있다
+    packaged = packaging_missing_line(report)
+    if packaged:
+        _dedupe_add(out, packaged)
     # 메이저 업그레이드는 막지 않는 대신 사람이 꼭 확인하도록 앞에 둔다
     checks = list(getattr(report, "operator_checks", None) or [])
     if checks:
@@ -857,6 +924,8 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
     for m in report.manual_followups:
         if " ".join(m.split()).lower() in adv_fu:
             continue
+        if packaged and m.startswith(PACKAGING_MISSING_PREFIX):
+            continue                              # 기록에서 만든 산출물 비교 줄이 앞에 있다
         _dedupe_add(out, m)
     cap = int(getattr(adv_cfg, "max_from_here", 0) or 0) if adv_cfg is not None else 0
     if cap > 0 and len(out) > cap:

@@ -216,6 +216,31 @@
           "path": "STATIC"
         }
       }
-    ]
+    ],
+    "packaging": {
+      "state": "ok",
+      "why": "",
+      "counts": {
+        "class": {
+          "asis": 2,
+          "missing": 0
+        },
+        "page": {
+          "asis": 1,
+          "missing": 0
+        },
+        "descriptor": {
+          "asis": 1,
+          "missing": 0
+        }
+      },
+      "evidence_contains": [
+        "APP/pom.xml: <module> ../DEV leaves its folder"
+      ],
+      "artifacts_min": {
+        "asis": 3,
+        "result": 3
+      }
+    }
   }
 }

@@ -870,6 +870,26 @@ class CompletionConfig(BaseModel):
     max_file_kb: int = 8192                  # 파일 하나의 최대 크기(KB). 넘는 파일이 있으면 검사를 끝까지 하지 않은 것으로 본다
 
 
+class PackagingCheckConfig(BaseModel):
+    """변환 전 빌드가 산출물에 넣던 파일이 이관한 산출물에도 들어 있는지 비교하는 설정을 담는 클래스.
+    비교 결과는 알리기만 한다. 실행 결과(성공 여부, exit 코드)는 바뀌지 않는다.
+
+    `mode`: `auto` observes only when the as-is poms show a layout the restructure has no standard move for,
+    `always` on every full migration, `off` never. Contract: docs/INTERFACES.md "v2.1z-cv"
+    (`sbmig.analyze.packaged`, `Orchestrator._packaging_asis` / `_packaging_compare`)."""
+    mode: Literal["auto", "always", "off"] = "auto"
+    timeout_minutes: int = Field(default=20, ge=1)      # 변환 전 빌드 한 번의 시간 상한(분). 실행의 시간 예산이 더 짧으면 그쪽을 따른다
+    max_missing_listed: int = Field(default=200, ge=1)  # 보고서에 이름을 남기는 빠진 파일 수의 상한. 전체 수는 따로 센다
+    max_archive_mb: int = Field(default=512, ge=1)      # 읽는 산출물 하나의 크기 상한(MB)
+    max_entry_mb: int = Field(default=64, ge=1)         # 산출물 안 파일 하나를 읽는 상한(MB). 안에 든 jar도 이만큼만 읽는다
+    max_entries: int = Field(default=100_000, ge=1)     # 산출물 하나에서 읽는 항목 수의 상한
+    # 변환 전 빌드에 쓰는 Maven 호출 수의 상한. 실패한 플러그인을 바꿔 다시 빌드할 때 하나씩 쓴다
+    max_asis_builds: int = Field(default=4, ge=1)
+    # 실행 시간 예산이 있으면 변환 전 빌드와 읽기에 남은 시간의 이 비율까지만 쓴다
+    budget_share: float = Field(default=0.2, ge=0.0, le=1.0)
+    max_total_read_mb: int = Field(default=4096, ge=1)   # 한쪽 산출물에서 풀어 읽는 바이트 합의 상한(MB)
+
+
 class IntakeConfig(BaseModel):
     """접수 설정을 담는 클래스.
     Ant 프로젝트(pom.xml 없이 ``build.xml``만 있음)는 ``ant_message``를 남기고 종료한다(exit 3).
@@ -1252,6 +1272,8 @@ class Config(BaseModel):
     report: ReportConfig = Field(default_factory=ReportConfig)
     advisories: AdvisoryConfig = Field(default_factory=AdvisoryConfig)
     completion: CompletionConfig = Field(default_factory=CompletionConfig)   # 지원 종료 라이브러리 마무리
+    # 변환 전 산출물과 결과 산출물의 내용 비교
+    packaging_check: PackagingCheckConfig = Field(default_factory=PackagingCheckConfig)
     externalized: ExternalizedConfig = Field(default_factory=ExternalizedConfig)
     remediation: RemediationConfig = Field(default_factory=RemediationConfig)   # 취약점 조치 설정
     repo_root: str = str(PACKAGE_ROOT)

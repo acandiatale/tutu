@@ -2,7 +2,7 @@
 ``report.language``가 ``ko``면 요청 담당자용 한국어 안내서(``guide_ko.py``)를 대신 반환한다.
 
 `write_report` in writer.py calls `render_markdown` at the report stage. Section order: head table (with the
-`SBMIG-RESULT` line) -> framework conversion -> framework upgrade -> in-house framework -> Handover -> Version tidy -> Error list -> Fixes by case ->
+`SBMIG-RESULT` line) -> framework conversion -> framework upgrade -> in-house framework -> Handover -> Version tidy -> Packaged content -> Error list -> Fixes by case ->
 Structure review -> Bundled jars -> vulnerability remediation -> Blocked -> javax API jars -> Manual follow-ups ->
 Flags -> What we changed -> LLM usage and cost -> Notes -> Outputs. The Handover comes early because the owning team reads
 only that section.
@@ -22,6 +22,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime
 from typing import Any, Iterable, Optional
 
+from sbmig.analyze import packaged
 from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview
 from sbmig.errors.entries import resolved_text
 
@@ -134,6 +135,11 @@ FLAG_HELP = {
     # 자동 변환이 실패했는데 실행은 이어 간 경우. 후속 조치 첫 줄에 적용하지 못한 레시피 세트와 원인을 남긴다
     "rewrite-failed": "the automatic conversion (OpenRewrite) failed and its recipe sets were not applied — see the first "
                       "line of Manual follow-ups",
+    # 변환 전 산출물에 있던 파일이 결과 산출물에 없는 경우. 판정은 바꾸지 않는다
+    "packaged-content-missing": "files the as-is build put into its artifacts (classes, classpath resources, web files, "
+                                "web.xml, other archives) are not in the result's artifacts: the application may build "
+                                "and still not start — see \"Packaged content\" and the Handover; exit code and "
+                                "`build=` are unchanged",
     # 빌드 뒤 버전 정리의 빌드가 실패한 뒤 pom을 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
     "version-tidy-unconfirmed": "the version tidy after the final build could not put the poms back after a failed "
                                 "build: the delivered poms were not confirmed by any build — see \"Version tidy\"",
@@ -624,6 +630,12 @@ def md_span(text: object, limit: int = 300) -> str:
     if len(s) > limit:
         s = s[: limit - 1] + "…"
     return f"`{s}`" if s else "`-`"
+
+
+def md_cell_span(text: object, limit: int = 300) -> str:
+    """프로젝트에서 온 값을 표 칸 안의 코드 구간으로 만든다. ``md_span``에 더해 ``|``를 이스케이프한다.
+    GFM 표는 코드 구간 안의 ``\\|``를 ``|``로 보여 준다."""
+    return md_span(text, limit).replace("|", "\\|")
 
 
 def md_text(text: object, limit: int = 400) -> str:
@@ -2183,6 +2195,112 @@ def version_tidy_lines(r: RunReport, lang: str = "en") -> list[str]:
     return L
 
 
+# ---- 변환 전 산출물과 결과 산출물의 비교
+PACKAGING_ROWS_MAX = 60                      # 빠진 항목 표의 최대 줄 수. 기록의 목록은 report.json의 packaging에 있다
+
+
+def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
+    """``## Packaged content``를 만든다. 변환 전 산출물에 있던 파일이 결과 산출물에도 있는지 비교한 결과다.
+    기록이 없으면 빈 목록을 반환한다. 일치하거나 비교하지 않았으면 한 문장만 쓴다.
+
+    Built from `RunReport.packaging` only; never words the run as failed (the check is not a verdict).
+    Contract: docs/INTERFACES.md "v2.1z-cv"."""
+    from .handover import PACKAGING_FLAG, packaged_kinds, packaged_missing_counts
+    pc = getattr(r, "packaging", None)
+    if pc is None:
+        return []
+    lang = normalize(lang)
+    state = str(pc.state or "")
+    why = md_span(pc.why, 300) if pc.why else ""
+    if str(pc.why or "").strip() == packaged.UNKNOWN_TRIAL_BUILD.strip():
+        # 시험 빌드의 대상이 비어 있으면 프로젝트 루트다. 끝이 콜론으로 끝나지 않게 그렇게 쓴다
+        why = md_span(packaged.UNKNOWN_TRIAL_BUILD + "the project root", 300)
+    elif str(pc.why or "").startswith(packaged.UNKNOWN_PARTIAL) and str(pc.why)[len(packaged.UNKNOWN_PARTIAL):].isdigit():
+        # 뒤에는 개수만 붙는다. 무엇의 개수인지 붙여 쓴다
+        why = md_span(f"{pc.why} entry(ies) not read", 300)
+    L = [tr(lang, "## Packaged content"), ""]
+    if state == "ok":
+        return L + [tr(lang, "Everything the as-is build packaged is in the result's artifacts (state `ok`, mode {mode}, "
+                            "{a} as-is and {b} result artifact(s) compared).", mode=md_span(pc.mode or "-", 20),
+                       a=len(pc.asis_artifacts), b=len(pc.result_artifacts)), ""]
+    if state == "skipped":
+        return L + [tr(lang, "Not compared (state `skipped`, mode {mode}: {why}).", mode=md_span(pc.mode or "-", 20),
+                       why=why or "-"), ""]
+    if state == "unknown" and str(pc.why or "").startswith(packaged.UNKNOWN_PARTIAL.strip()):
+        # 일부만 읽은 경우: 읽은 부분은 비교했다. 읽지 못한 부분만 비교 밖이다
+        L += [tr(lang, "The comparison is not complete ({why}): the entries that were not read are not covered by it. "
+                       "The verdict of the run is that of its builds.", why=why or "-"), ""]
+    elif state == "unknown":
+        L += [tr(lang, "The as-is artifacts and the result's could not be compared ({why}); nothing is said about "
+                       "what the result packages. The verdict of the run is that of its builds.", why=why or "-"), ""]
+    elif state == "missing":
+        counts = packaged_missing_counts(pc)
+        total = sum(counts.values()) or len(pc.missing)
+        L += [tr(lang, "{n} file(s) the as-is build put into its artifacts are not in the result's artifacts (flag "
+                       "{flag}, mode {mode}). The application may build and still not start without them. The "
+                       "verdict of the run is that of its builds.", n=total, flag=f"`{PACKAGING_FLAG}`",
+                 mode=md_span(pc.mode or "-", 20)), ""]
+    else:
+        L += [tr(lang, "State {state}{why}.", state=md_span(state, 40), why=f" ({why})" if why else ""), ""]
+    if pc.counts:
+        # 크기나 시간 상한 때문에 읽지 못한 항목이 있는 종류가 있을 때만 그 칸을 둔다
+        unread = any(isinstance(c, dict) and int(c.get("uncompared", 0) or 0) > 0 for c in pc.counts.values())
+        L += ([tr(lang, "| kind | as-is | found | missing | not compared |"), "|---|---|---|---|---|"] if unread else
+              [tr(lang, "| kind | as-is | found | missing |"), "|---|---|---|---|"])
+        for k in packaged_kinds(pc):
+            c = pc.counts.get(k)
+            if not isinstance(c, dict):
+                continue
+            L.append(f"| {_cell(k, 40)} | {int(c.get('asis', 0) or 0)} | {int(c.get('found', 0) or 0)} | "
+                     f"{int(c.get('missing', 0) or 0)} |"
+                     + (f" {int(c.get('uncompared', 0) or 0)} |" if unread else ""))
+        L.append("")
+    def arts(names: list[str]) -> str:
+        return ", ".join(md_span(a, 200) for a in names[:20]) + (f" (+{len(names) - 20})" if len(names) > 20 else "")
+    evidence = list(getattr(pc, "evidence", None) or [])
+    if evidence:
+        L.append("- " + tr(lang, "Compared because of: {list}", list="; ".join(md_span(e, 200) for e in evidence[:10])
+                           + (f" (+{len(evidence) - 10})" if len(evidence) > 10 else "")))
+    if pc.asis_artifacts:
+        L.append("- " + tr(lang, "As-is artifacts: {list}", list=arts(pc.asis_artifacts)))
+    if pc.result_artifacts:
+        L.append("- " + tr(lang, "Result artifacts: {list}", list=arts(pc.result_artifacts)))
+    if evidence or pc.asis_artifacts or pc.result_artifacts:
+        L.append("")
+    rows = list(pc.missing or [])
+    if rows:
+        L += [tr(lang, "| kind | path | as-is artifact | as-is module | project file |"), "|---|---|---|---|---|"]
+        for x in rows[:PACKAGING_ROWS_MAX]:
+            L.append(f"| {_cell(x.kind, 40)} | {md_cell_span(x.path, 200)} | "
+                     f"{md_cell_span(x.artifact or '-', 120)} | {md_cell_span(x.module or '.', 120)} | "
+                     + (md_cell_span(x.source, 200) if x.source else "-") + " |")
+        L.append("")
+        total = sum(packaged_missing_counts(pc).values())
+        more = max(total, len(rows)) - min(len(rows), PACKAGING_ROWS_MAX)
+        if more > 0:
+            L += [tr(lang, "{n} more missing file(s) not listed here (`report.json` holds up to "
+                           "`packaging_check.max_missing_listed`).", n=more), ""]
+    adjusted = [a for a in (getattr(pc, "asis_adjustments", None) or []) if isinstance(a, dict)]
+    for a in adjusted:
+        plugin, version = md_span(a.get("plugin") or "-", 160), str(a.get("version") or "").strip()
+        if a.get("kind") == "unpinned":
+            L.append("- " + tr(lang, "The as-is build ran with {plugin} at Maven's default version instead of "
+                                     "{version}.", plugin=plugin,
+                               version=md_span(version, 60) if version else tr(lang, "the pinned one")))
+        elif a.get("kind") == "skipped":
+            L.append("- " + tr(lang, "The as-is build ran with {plugin} skipped: what it packages is not in this "
+                                     "comparison.", plugin=plugin))
+        else:
+            L.append("- " + tr(lang, "As-is build adjustment: {what}", what=md_span(a, 300)))
+    if adjusted:
+        L.append("")
+    if pc.notes:
+        L.append(tr(lang, "Notes:"))
+        L += [f"- {md_text(n, 400)}" for n in pc.notes]
+        L.append("")
+    return L
+
+
 # ---- 오류 목록과 케이스별 수정
 # 오류 목록은 오류를 처음 본 단계별로 묶어 한 줄씩 보여 준다.
 # 케이스별 수정은 LLM이 쓴 원인과 해결, 적용한 변경, 저장한 스크립트를 담는다
@@ -2990,6 +3108,8 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
     L += handover_lines(r, lang, cfg)
     # 빌드 뒤 버전 정리는 바꾼 버전 바로 뒤에 둔다. 버전 이야기를 한곳에서 읽는다
     L += version_tidy_lines(r, lang)
+    # 산출물 비교는 버전 정리 바로 뒤에 둔다. 둘 다 최종 빌드가 성공한 뒤의 일이다
+    L += packaging_lines(r, lang)
     # ADF 규모는 인수인계 바로 뒤에 둔다. 프로젝트를 새로 만들지 판단하는 자료다
     L += adf_lines(r, lang)
 

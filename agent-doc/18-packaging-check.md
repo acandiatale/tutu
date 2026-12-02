@@ -1,0 +1,118 @@
+# 18. 산출물 비교: 원래 빌드가 넣던 파일이 이관한 결과물에도 들어 있는가
+
+> 다루는 것: `packaged-content-missing` 표시와 보고서의 「결과물에 빠진 파일」 항목이 어떻게 만들어지는지, 설정, 볼 파일.
+> 언제 읽나: 빌드는 성공했는데 「결과물에 빠진 파일」이 나온 실행, 「결과물 비교」를 하지 못했다는 실행을 볼 때.
+> 함께 읽을 파일: [03-run-debug-and-logs.md](03-run-debug-and-logs.md), [06-company-rules-restructure.md](06-company-rules-restructure.md), [17-recipe-run-ladder.md](17-recipe-run-ladder.md).
+
+## 왜 있는가
+
+루트 pom 없이 `APP` / `DEV` 같은 폴더로 나뉜 프로젝트는 원래 빌드가 war 플러그인 설정(`webResources`,
+`warSourceDirectory`)이나 antrun 복사로 설정 파일과 JSP를 war에 넣는다. 재구성은 그 설정을 옮기지 않는다. 그래서
+파일은 결과 트리에 그대로 있는데 어느 산출물에도 들어가지 않고, 빌드는 통과하고, 애플리케이션은 시작하지 못한다.
+빌드 통과만으로는 이 차이가 보이지 않는다.
+
+이 단계는 플러그인 설정을 해석하지 않는다. **원래 산출물 자체**를 만들어 그 안의 목록을 결과 산출물과 비교한다.
+어떤 방식으로 넣었든 같은 방법으로 잡힌다. 빠진 파일을 옮겨 주지는 않는다. 알려 주기만 한다.
+
+## 무엇을 하는가
+
+1. 계획을 세운 뒤, 트리를 바꾸는 첫 단계 전에 프로젝트를 `<실행 폴더>/packaging-asis/tree`로 복사한다(`.git`과 올린
+   `target/`은 뺀다). 프로젝트 자체는 이 일로 빌드하거나 고치지 않는다.
+2. 복사본에서 Maven `package`를 실행한다. 테스트는 건너뛰고 컴파일 오류는 넘긴다(`-Dmaven.compiler.failOnError=false`).
+   실행의 settings와 로컬 저장소를 그대로 쓴다.
+3. 산출물(war, jar, ear) 안의 목록을 `<실행 폴더>/logs/asis-artifacts.json`에 남기고 복사본을 지운다.
+4. 실행의 마지막 빌드가 통과하면 결과 산출물을 같은 방법으로 읽어 비교하고 `report.json`의 `packaging`에 기록한다.
+
+원래 빌드가 실패하면 Maven의 `Failed to execute goal` 줄을 보고 두 가지를 더 해 본다.
+
+| 방식 | 쓰는 때 | 하는 일 |
+|---|---|---|
+| `unpinned` | 실패한 플러그인이 Maven 기본 생명주기 플러그인(war, ear, ejb, rar, jar, resources, compiler)이고 pom이 버전을 고정했다 | 복사본의 pom에서만 그 `<version>`을 지운다. Maven이 자기 기본 버전을 쓴다. 오래된 war 플러그인(예: 2.2)은 JDK 21에서 실행되지 않는다 |
+| `skipped` | 실패한 플러그인이 건너뛰기 표([17](17-recipe-run-ladder.md))에 있다 | 그 건너뛰기 속성을 붙여 다시 빌드한다. 이 플러그인이 산출물에 넣던 파일은 비교에 없다 |
+
+Maven 호출은 모두 합쳐 `packaging_check.max_asis_builds`번까지다. 버전은 실패한 그 모듈의 pom이나 복사본 안의 그 부모 pom이
+실패한 그 버전을 고정했을 때만 지운다. 바꾼 뒤 그 플러그인이 더는 실패하지 않을 때만 `packaging.asis_adjustments`와 보고서에
+남는다. 효과가 없던 시도는 저널과 `logs/asis-artifacts.json`의 `tried`에만 남는다.
+
+컴파일러가 죽는 프로젝트(JDK 21에서 오래된 Lombok)는 컴파일을 넘기는 속성으로도 빌드되지 않는다. 컴파일을 건너뛰면
+뒤의 패키징 플러그인이 클래스를 찾다가 실패한다. 이런 프로젝트는 `unknown`으로 끝난다.
+
+원래 빌드에 쓰는 시간은 `timeout_minutes`까지이고, 실행에 시간 예산이 있으면 남은 시간의 `budget_share`까지다. 60초가
+안 남으면 빌드하지 않고 `unknown`으로 적는다. 산출물을 읽는 시간도 같은 상한 안에 든다.
+
+## 무엇을 「들어 있다」고 보는가
+
+| 종류 | 원래 산출물에서 | 결과물에서 볼 자리 |
+|---|---|---|
+| `class` | 컴파일된 클래스 | 어느 산출물이든 클래스패스의 같은 경로 |
+| `resource` | 클래스패스의 클래스 아닌 파일 | 클래스패스 |
+| `page` | 웹 루트의 파일, `WEB-INF` 아래 파일 | war의 루트, 또는 클래스패스의 `META-INF/resources` / `static` / `public` / `resources` 아래. JSP가 아닌 `WEB-INF` 아래 설정 파일은 클래스패스도 본다 |
+| `descriptor` | `WEB-INF/web.xml` | 결과 war에 있거나, 실행이 등록 클래스를 만들었거나, 아무것도 선언하지 않은 파일이다 |
+| `deliverable` | 모듈의 `target/`에 함께 만든 다른 jar, zip | 결과의 `target/`에 같은 이름의 파일 |
+
+클래스가 아닌 항목은 이 순서로 찾는다.
+
+1. 볼 자리에 같은 경로가 있다.
+2. 그 항목의 원본 파일(`source`)이 결과 트리에서 어느 파일이 됐는지 따라간다(같은 경로, 또는 「코드 변경」 화면이 쓰는 원본 찾기).
+   그 파일이 볼 자리에 들어 있으면 찾은 것이다. 내용이 같거나, Maven이 그 파일을 넣는 경로(모듈의 리소스 폴더와 웹 루트 기준)와
+   같아야 한다. 옮기면서 내용이 바뀐 파일(예: `javax`를 `jakarta`로 바꾼 JSP, `legacy-config/`로 복사한 설정 XML)이 이
+   규칙으로 잡힌다. 이관한 빌드 밖에 둔 파일은 세지 않는다.
+3. 원본 파일을 모르는 항목은 내용이 같은 파일이 볼 자리에 있으면 찾은 것이다.
+
+2번과 3번에서 결과 파일 하나는 한 항목에만 쓴다. 같은 그림 파일이 원래 두 곳에 있었고 결과물에 하나만 있으면 하나는 빠진 것이다.
+
+**「빠졌다」는 실제로 비교한 항목에만 말한다.** 크기나 시간 상한 때문에 내용을 읽지 못했고 위 규칙으로도 찾지 못한 항목은
+`counts`의 `uncompared`로 따로 센다. 빠진 것이 없고 이런 항목만 있으면 결과는 `unknown`이다.
+
+항목마다 무엇으로 찾았는지는 `logs/result-artifacts.json`에 남는다(`path`, `moved`, `content`, `registered`, `empty`).
+
+라이브러리 jar는 비교하지 않는다. 버전이 바뀌는 것이 이관의 목적이고, 그 내용은 보고서의 의존성 부분이 다룬다.
+
+## 결과와 표시
+
+| `packaging.state` | 뜻 | 사람이 보는 것 |
+|---|---|---|
+| `missing` | 원래 산출물에 있던 것 중 결과물에 없는 것이 있다 | `attn=`에 `packaged-content-missing`, 「확인해 주세요」 첫 항목 「결과물에 빠진 파일」 |
+| `ok` | 모두 들어 있다 | 한국어 보고서에는 없다 |
+| `unknown` | 원래 산출물이나 결과 산출물을 만들거나 읽지 못했다. `why`에 이유 | 「확인해 주세요」 끝의 한 줄 「결과물 비교」 |
+| `skipped` | 비교하지 않았다. `why`에 코드 | 한국어 보고서에는 없다 |
+
+`skipped`의 코드: `off`(설정), `standard-layout`(`auto`에서 표준 배치), `convert`(사내 프레임워크 변환 방식),
+`ant-intake`(Ant에서 만든 pom), `build-failed`(마지막 빌드가 통과하지 않음), `not-finished`(끝까지 가지 않은 실행).
+기록이 아예 없는 실행: dry run, `--stop-after`, 취약점 해결만 하는 실행, 계획 전에 중단된 실행.
+
+**이 비교는 실행 결과를 바꾸지 않는다.** `exit=`, `build=`, 성공 여부는 빌드가 정한다.
+
+## 설정 (`packaging_check`)
+
+| 키 | 기본값 | 뜻 |
+|---|---|---|
+| `mode` | `auto` | `auto`: pom에 표준이 아닌 배치가 보일 때만 비교한다. `always`: 전체 이관마다 비교한다. `off`: 하지 않는다 |
+| `timeout_minutes` | 20 | 원래 빌드에 쓰는 시간 상한. 실행의 남은 시간이 더 짧으면 그쪽을 따른다 |
+| `max_asis_builds` | 4 | 원래 빌드를 다시 해 보는 횟수까지 합친 Maven 호출 수 |
+| `max_missing_listed` | 200 | 이름을 적는 빠진 파일 수. 전체 수는 `counts`에 있다 |
+| `budget_share` | 0.2 | 실행에 시간 예산이 있을 때 원래 빌드와 산출물 읽기에 쓰는 남은 시간의 비율 |
+| `max_archive_mb` / `max_entry_mb` / `max_entries` | 512 / 64 / 100000 | 읽는 산출물의 크기, 안의 파일 하나, 항목 수의 상한 |
+| `max_total_read_mb` | 4096 | 한쪽 산출물에서 풀어 읽는 크기의 합. 넘으면 나머지는 이름으로만 비교한다 |
+
+`auto`가 비교를 켜는 근거는 `packaging.evidence`에 한 줄씩 남는다: 기본이 아닌 `<sourceDirectory>`나 `<resource>` 폴더,
+war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, build-helper, 컴파일러의 `compileSourceRoots`,
+폴더 밖으로 나가는 `<module>` 경로, 분석 표시 `hollow-reactor` / `sources-outside-reactor`.
+
+## 볼 곳
+
+| 알고 싶은 것 | 볼 곳 |
+|---|---|
+| 무엇이 빠졌나 | `report.json`의 `packaging.missing`(종류, 경로, 원래 산출물, 원래 모듈, 프로젝트의 원본 파일 `source`) |
+| 종류별 수 | `packaging.counts` |
+| 원래 산출물에 무엇이 있었나 | `logs/asis-artifacts.json` |
+| 원래 빌드가 어떻게 끝났나 | 실행 로그의 `asis-package` Maven 로그, 저널 `packaging_check`(`side: asis`). 저널에 `build` 줄은 남기지 않는다 |
+| 비교 결과와 찾은 방법 | 저널 `packaging_check`(`side: result`), `logs/result-artifacts.json` |
+
+## 한계
+
+- 리소스만 든 jar를 빌드 작업이 따로 만드는 경우 그 jar는 라이브러리로 본다.
+- 함께 만든 다른 산출물은 이름만 비교한다.
+- 원래 빌드는 JDK 21과 실행의 Maven으로 돈다. 다른 JDK가 있어야 패키징되는 프로젝트, 컴파일러가 죽는 프로젝트는 `unknown`으로 끝난다.
+- 원래 빌드 중에는 중지 요청을 확인하지 않는다. 시간 상한만 있다. 그 사이 파드가 종료되면 복사본을 지우고, 다른 시점에 종료될 때와 똑같이 끝난다.
+- 버전 정리가 pom을 되돌리고 빌드하지 않은 실행은 `target/`의 산출물이 마지막으로 성공한 빌드의 것이 아니라서 `unknown`이다.

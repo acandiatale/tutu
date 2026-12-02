@@ -876,6 +876,55 @@ def _issue_text(i: dict) -> str:
     return f"{i.get('severity') or 'warning'} {i.get('file') or ''}: {i.get('problem') or ''}{hint}"
 
 
+def evaluate_packaging(want: dict, report: dict) -> list[str]:
+    """`packaging` expectation (v2.1z-cv): `report.packaging`, the comparison of the as-is artifacts with the
+    result's. Keys: `state`, `why` (both `regex:` capable), `counts` ({kind: {asis|found|missing: n}}, only the
+    numbers named are compared), `missing_contains` / `missing_absent` ([{kind, path, module?, source?}], every
+    named field equal; `path` may be `regex:`), `evidence_contains` (substrings of some evidence line),
+    `artifacts_min` ({asis: n, result: n}). `{"state": "absent"}` = the run has no record."""
+    rec = report.get("packaging")
+    if want.get("state") == "absent":
+        return [] if rec is None else [f"packaging: expected no record (got state={rec.get('state')!r})"]
+    if not isinstance(rec, dict):
+        return ["no packaging record in report.json"]
+    mm: list[str] = []
+    for key in ("state", "why"):
+        if want.get(key) is not None and not _pattern_match(str(want[key]), [str(rec.get(key) or "")]):
+            mm.append(f"packaging {key}={rec.get(key)!r} expected {want[key]!r}")
+    counts = rec.get("counts") or {}
+    for kind, nums in (want.get("counts") or {}).items():
+        got = counts.get(kind) or {}
+        for k, n in (nums or {}).items():
+            if got.get(k, 0) != n:
+                mm.append(f"packaging counts.{kind}.{k}={got.get(k, 0)} expected {n}")
+    missing = [m for m in _list(rec.get("missing")) if isinstance(m, dict)]
+
+    def hit(w: dict, m: dict) -> bool:
+        for k, v in w.items():
+            if k == "path" and isinstance(v, str) and v.startswith("regex:"):
+                if not re.fullmatch(v[len("regex:"):], str(m.get("path") or "")):
+                    return False
+            elif str(m.get(k) or "") != str(v):
+                return False
+        return True
+    listed = [f"{m.get('kind')}:{m.get('path')}" for m in missing]
+    for w in [w for w in _list(want.get("missing_contains")) if isinstance(w, dict)]:
+        if not any(hit(w, m) for m in missing):
+            mm.append(f"packaging missing lacks {json.dumps(w, ensure_ascii=False)} (got: {_short(listed)})")
+    for w in [w for w in _list(want.get("missing_absent")) if isinstance(w, dict)]:
+        if any(hit(w, m) for m in missing):
+            mm.append(f"packaging missing must not hold {json.dumps(w, ensure_ascii=False)}")
+    evidence = _strings(rec.get("evidence"))
+    for pat in _list(want.get("evidence_contains")):
+        if not _contains_match(pat, evidence):
+            mm.append(f"packaging evidence lacks {pat!r} (got: {_short(evidence)})")
+    for side, n in (want.get("artifacts_min") or {}).items():
+        have = len(_list(rec.get(f"{side}_artifacts")))
+        if have < n:
+            mm.append(f"packaging {side}_artifacts={have} expected >= {n}")
+    return mm
+
+
 def evaluate_structure_review(want: dict, report: dict) -> list[str]:
     """`structure_review` expectation (v2): `report.structure_review` (verdict, issues, the script and its commit)."""
     rv = report.get("structure_review")
@@ -1471,6 +1520,8 @@ def evaluate(res: FixtureResult, expect: dict, report: dict, journal: list[dict]
         mm += evaluate_properties(expect["properties"], report, project)
     if isinstance(expect.get("structure_review"), dict):
         mm += evaluate_structure_review(expect["structure_review"], report)
+    if isinstance(expect.get("packaging"), dict):
+        mm += evaluate_packaging(expect["packaging"], report)
     if isinstance(expect.get("scripts"), dict):
         sdir = expect["scripts"].get("dir") or (expect.get("kb") or {}).get("dir")
         mm += evaluate_scripts(expect["scripts"], report, (repo or REPO) / str(sdir) if sdir else None)
@@ -1560,6 +1611,11 @@ def describe_expect(fixture: str, expected: dict) -> str:
         sp += [f"stored={len(sc['stored'])}"] if sc.get("stored") else []
         sp += ["reuse_without_llm"] if sc.get("reuse_without_llm") else []
         parts.append(f"scripts({', '.join(sp)})")
+    if isinstance(exp.get("packaging"), dict):
+        pg = exp["packaging"]
+        parts.append("packaging(" + ", ".join(f"{k}={pg[k]}" for k in ("state", "why") if pg.get(k) is not None)
+                     + (f", missing_contains={len(pg['missing_contains'])}" if pg.get("missing_contains") else "")
+                     + ")")
     if exp.get("post_checks"):
         parts.append(f"post_checks={len(exp['post_checks'])}")
     cfg = fixture_config(fixture)

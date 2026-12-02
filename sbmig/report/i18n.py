@@ -432,6 +432,50 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "bom": "BOM",
     "plugin": "플러그인",
     "property": "프로퍼티",
+    # 변환 전 산출물과 결과 산출물의 비교(markdown.packaging_lines)
+    "## Packaged content": "## 산출물에 들어간 파일",
+    "Everything the as-is build packaged is in the result's artifacts (state `ok`, mode {mode}, {a} as-is and {b} "
+    "result artifact(s) compared).":
+        "원래 빌드가 산출물에 넣던 파일이 모두 결과 산출물에 들어 있습니다(상태 `ok`, 방식 {mode}, 원래 산출물 {a}개와 "
+        "결과 산출물 {b}개를 비교했습니다).",
+    "Not compared (state `skipped`, mode {mode}: {why}).":
+        "비교하지 않았습니다(상태 `skipped`, 방식 {mode}: {why}).",
+    "The as-is artifacts and the result's could not be compared ({why}); nothing is said about what the result "
+    "packages. The verdict of the run is that of its builds.":
+        "원래 산출물과 결과 산출물을 비교하지 못했습니다({why}). 결과 산출물에 무엇이 들어 있는지는 확인하지 "
+        "않았습니다. 실행 결과는 빌드 결과를 따릅니다.",
+    "The comparison is not complete ({why}): the entries that were not read are not covered by it. The verdict of the "
+    "run is that of its builds.":
+        "비교를 끝까지 하지 못했습니다({why}). 읽지 못한 항목은 비교에 들어 있지 않습니다. 실행 결과는 빌드 결과를 따릅니다.",
+    "{n} file(s) the as-is build put into its artifacts are not in the result's artifacts (flag {flag}, mode {mode}). "
+    "The application may build and still not start without them. The verdict of the run is that of its builds.":
+        "원래 빌드가 산출물에 넣던 파일 {n}개가 결과 산출물에 들어 있지 않습니다(플래그 {flag}, 방식 {mode}). 빌드가 "
+        "성공해도 이 파일이 없으면 애플리케이션이 시작하지 않을 수 있습니다. 실행 결과는 빌드 결과를 따릅니다.",
+    "State {state}{why}.": "상태 {state}{why}.",
+    "| kind | as-is | found | missing |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 |",
+    "| kind | as-is | found | missing | not compared |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | 읽지 못한 파일 |",
+    "Compared because of: {list}": "비교한 근거: {list}",
+    "As-is artifacts: {list}": "원래 산출물: {list}",
+    "Result artifacts: {list}": "결과 산출물: {list}",
+    "| kind | path | as-is artifact | as-is module | project file |":
+        "| 종류 | 경로 | 원래 산출물 | 원래 모듈 | 프로젝트 파일 |",
+    "{n} more missing file(s) not listed here (`report.json` holds up to `packaging_check.max_missing_listed`).":
+        "결과 산출물에 없는 파일 {n}개는 여기 적지 않았습니다(`report.json`에는 `packaging_check.max_missing_listed`개까지 "
+        "있습니다).",
+    "The as-is build ran with {plugin} at Maven's default version instead of {version}.":
+        "비교용 원래 빌드는 {plugin} 플러그인을 pom에 적힌 버전({version}) 대신 Maven 기본 버전으로 실행했습니다.",
+    "the pinned one": "고정된 버전",
+    "The as-is build ran with {plugin} skipped: what it packages is not in this comparison.":
+        "비교용 원래 빌드는 {plugin} 플러그인을 건너뛰고 실행했습니다. 이 플러그인이 산출물에 넣던 파일은 비교에 들어 있지 "
+        "않습니다.",
+    "As-is build adjustment: {what}": "비교용 원래 빌드에서 바꾼 점: {what}",
+    "Notes:": "참고:",
+    "files the as-is build put into its artifacts (classes, classpath resources, web files, web.xml, other archives) "
+    "are not in the result's artifacts: the application may build and still not start — see \"Packaged content\" and "
+    "the Handover; exit code and `build=` are unchanged":
+        "원래 빌드가 산출물에 넣던 파일(클래스, 클래스패스 리소스, 웹 파일, web.xml, 다른 산출물) 가운데 이관한 결과물에 "
+        "들어 있지 않은 것이 있습니다. 빌드가 성공해도 애플리케이션이 시작하지 않을 수 있습니다. 이 비교는 실행 결과를 바꾸지 않습니다. "
+        "「확인해 주세요」의 첫 항목을 봐 주세요.",
     # 빌드 뒤 버전 정리(markdown.version_tidy_lines)
     "## Version tidy": "## 빌드 뒤 버전 정리",
     "Explicit versions the parent chain manages, tidied after the final build passed: state {state}, mode {mode}, "

@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -9650,3 +9650,150 @@ had changed nothing. A symlink that points at a kept file can be READ by the fix
 it is caught by the guard, which checks the paths git reports). A review script may create a new file inside a
 kept folder; it stays. Not checked: a chained remediation end to end with a fake IVAS, a run resumed in a new
 pod, Job mode, a company tree with many IDE folders.
+
+## v2.1z-cv — what the as-is build packaged is in what the result packages (a check; nothing is carried)
+
+Measured on a made-up project of a company layout without a root pom (`APP/pom.xml` lists `../DEV`; `DEV` is the
+WAR module with the Eclipse layout): the full migration ends `exit=0 build=ok` and the application cannot
+start. The as-is WAR held 9 classpath resources and 6 web files; the result's artifacts hold one of them. The
+files are in the result TREE, and no artifact packages them: the as-is build put them into the WAR through the
+war plugin's `webResources` and `warSourceDirectory`, which the restructure does not carry. A build gate cannot
+see that. Carrying them is the next increment; this one makes the gap visible, for any mechanism (war plugin
+settings, antrun copies, a custom compiler execution, build-helper), because it looks at the ARTIFACT, not at
+the settings.
+
+**When** (`packaging_check.mode`: `auto` default, `always`, `off`). A full migration only. No record at all
+(`RunReport.packaging` is None): a dry run, `--stop-after`, the remediation-only flow, a run aborted before its
+plan is executed (so a project refused at analysis pays nothing), an injected build runner without a packager
+(tests). `skipped` with a code in `why` (`sbmig.analyze.packaged.SKIP_WHYS`): `off`; `convert` (the framework
+conversion replaces the tree by a generated project); `ant-intake` (the pom was synthesized from `build.xml`);
+`standard-layout` (`auto` found no evidence); `build-failed` (the run's final builds did not all pass: there is
+nothing to compare); `not-finished` (the as-is side was listed and the run stopped before its last build).
+`auto` observes when the poms as uploaded show a layout the restructure has no standard move for; each piece of
+evidence is one string in `PackagingCheck.evidence` (`<pom>: <what>`): a `<sourceDirectory>` or `<resource>`
+folder other than Maven's defaults, `maven-war-plugin` with `warSourceDirectory` / `webResources` / `webXml`,
+`maven-antrun-plugin`, `build-helper-maven-plugin`, a compiler execution with `compileSourceRoots`, a
+`<module>` path that leaves its aggregator's folder (profiles and `pluginManagement` are read too), or the
+analysis flags `hollow-reactor` / `sources-outside-reactor`.
+
+**The as-is side** (`Orchestrator._packaging_observe`, at the end of planning, before the first step that
+changes the tree). The project is copied to `<run dir>/packaging-asis/tree` (without `.git` and without the
+modules' uploaded `target/`); the project itself is never built or edited for this. One Maven `package` in the
+copy, with the run's settings and local repository, tests skipped and `-Dmaven.compiler.failOnError=false`
+(measured: a project that does not compile on JDK 21 yields no WAR with a plain build and a complete one with
+that property). When that fails, two more rungs (`Orchestrator._packaging_ladder`), each read from Maven's
+`Failed to execute goal <g>:<a>:<v>:<goal> … on project <artifactId>` line (`sbmig.rewrite.ladder`), never
+from a word in an error text:
+- `unpinned`: the failing plugin is one of Maven's default lifecycle bindings
+  (`packaged.DEFAULT_LIFECYCLE_PLUGINS`: war, ear, ejb, rar, jar, resources, compiler) and the failing module's
+  pom, or a pom of its parent chain inside the copy, pins the FAILING version (a literal or a property of that
+  chain): those `<version>` elements are removed in the copy and Maven uses the version of its own bindings.
+  Measured: `maven-war-plugin` 2.2 cannot load its mojo on JDK 21; without the pin the WAR is complete. A pom
+  with a DOCTYPE is never edited; a pin that only a parent outside the tree holds cannot be removed; when two
+  modules of the copy have the failing artifactId the failing module is not known and nothing is removed.
+- `skipped`: the failing plugin has a skip property in the recipe ladder's table
+  (`knowledge/rewrite/skip_properties.yml` and `openrewrite.skip_properties`): the property is passed. What
+  that plugin put into the artifact is then not in the as-is listing, so the comparison can only under-report.
+At most `packaging_check.max_asis_builds` Maven calls, a plugin is adjusted once. An adjustment is RECORDED
+(`PackagingCheck.asis_adjustments`: `{"kind": "unpinned" | "skipped", "plugin", "version"}`) only when the
+next build no longer fails in that plugin at that version; one that did not help is `tried` in the journal and
+in `logs/asis-artifacts.json`, and no sentence says it happened. Not solved by a rung (measured): a javac that
+crashes (an old Lombok on JDK 21) fails even with `failOnError=false`, and skipping compilation makes a later
+packaging plugin fail (`repackage … Unable to find main class`): such a project ends `unknown`.
+Time: the as-is build and the reading of its artifacts share one limit, `packaging_check.timeout_minutes`, and
+with a run time budget at most `packaging_check.budget_share` of the time left (under 60 seconds: `unknown`,
+no build); a run without a time budget uses `timeout_minutes` alone. The builds stop while a quarter of the
+limit (at least 30 seconds) is left for reading (`read_reserve_s` in the `started` journal line). The copy is
+deleted when the section ends, also when anything raises. On SIGTERM the copy is removed, the previous handler
+is put back and the signal is delivered again, so the run ends exactly as a SIGTERM at any other moment ends
+it (no report, no result ZIP).
+The as-is build writes no `build` journal event (the page lists those as the run's builds); its lines are
+`packaging_check` with `side: asis` (`state: started` before the first Maven call, then the result). No
+artifact in the end: state `unknown`, `why` = one of `sbmig.analyze.packaged.UNKNOWN_HEADS` plus Maven's
+line; the run goes on unchanged.
+
+**The listing** (`sbmig/analyze/packaged.py`, `<run dir>/logs/asis-artifacts.json`). Every module's main
+artifact (jar / war / ear; an EAR's WAR and jar members one level down; EAR modules are read last, so an entry
+an EAR repeats belongs to the module that built it). Per entry: kind, path relative to its root, size, sha256,
+the artifact, the module, and `source`, the project file it came from: a class: its source file; anything
+else: the project file with the same sha256 (several: the one whose path ends with the entry's path), and
+when no file has that content (Maven filtering, an entry that was not read) the ONE file of the building
+module whose path below a resource root or the web root equals the entry's path. Kinds: `class`, `resource` (a non-class file on a classpath
+root), `page` (a file of the web root, and files under `WEB-INF/` other than `classes/`, `lib/`, `web.xml`),
+`descriptor` (`WEB-INF/web.xml`), `deliverable` (another archive the build left directly in a module's
+`target/`, by name). Never required, counted in a note: `META-INF/MANIFEST.MF`, `META-INF/maven/**`, `.java`
+files on the classpath, third-party jars (their versions change by design) and archives two levels down. A
+library jar without Maven coordinates counts as the project's own only when one of its classes has a source in
+the project. The reader extracts nothing to disk and is bounded by what it reads, not by what an archive
+claims: the central directory's records are counted with the cap before `zipfile` sees the file (ZIP64
+included; a directory that does not add up is unreadable), `packaging_check.max_archive_mb`, `max_entry_mb`
+(on decompressed bytes), `max_entries`, a compression-ratio limit, `max_total_read_mb` of decompressed bytes
+per side and the as-is side's time limit (past either the remaining entries are listed by name only, each
+with the cap that applied), nested archives one level, names with `..` or an absolute path skipped; no
+exception leaves the module.
+
+**The result side and the comparison** (`Orchestrator._packaging_compare`, after the completion step and the
+version tidy, before a generated root pom is removed). Only when every planned final build passed. The
+result's artifacts are read the same way from the modules' `target/`; an archive older than the start of its
+build target's LAST build is ignored, and a target whose last build was a trial that failed after the passing
+one (a version tidy that put the poms back without rebuilding) gives `unknown` (`UNKNOWN_TRIAL_BUILD`): its
+`target/` is not the final tree's. A `class` is FOUND by the same class path on any classpath root of any
+result artifact (`BOOT-INF/classes/`, `WEB-INF/classes/`, the root of a plain jar, the root of a project jar
+nested in `BOOT-INF/lib/` or `WEB-INF/lib/`). Every other entry is found by FOLLOWING THE FILE, in this order,
+at "a place of its kind" (a `resource`: a classpath root; a `page`: the root of a result WAR, or
+`META-INF/resources/`, `static/`, `public/`, `resources/` of a classpath root; a file under `WEB-INF/` that is
+not a JSP or tag file: a classpath root too):
+1. the same relative path at a place of its kind;
+2. the entry has a `source`: the final-tree files that came from it (the same path, or the origin map of the
+   code-change view, `sbmig.report.codediff.compute_origins`; a file kept outside the migrated build does not
+   count) and a result artifact holds one of them at a place of its kind: by that final file's sha256, or at
+   the path Maven maps that file to (`packaged.maven_roots` / `mapped_paths`: the module's default resource
+   and web roots and what its final pom declares, `targetPath` honoured; no other tail of the path counts).
+   This is what finds a JSP the restructure moved and the jakarta rename changed, a bean XML copied to
+   `legacy-config/`, and a filtered resource;
+3. the entry has no source: the same sha256 at a place of its kind.
+In rules 2 and 3 one result entry credits ONE as-is entry (two as-is copies of one image and one packaged
+copy: one found, one missing); rule 1 is not limited, and rule 1 is decided for every entry first: a result
+entry it matched is used up for rules 2 and 3. **"Missing" is said only about an entry that was
+compared**: an entry that was listed by name only and that rules 1 and 2 do not find is counted in
+`counts[kind]["uncompared"]` (present only above zero; `asis = found + missing + uncompared`) and never
+listed.
+A `descriptor` is also found when the run generated registrations from it or when it declares nothing (only
+description, display-name, icon, distributable, module-name; read without entity resolution; a DOCTYPE with
+an internal subset or an entity reference counts as a declaration). A `deliverable`
+is found when a result `target/` holds an archive of that name. How each entry was found (`path`, `moved`,
+`content`, `registered`, `empty`) is in `<run dir>/logs/result-artifacts.json`, not in the record. State
+`missing` when anything is missing; nothing missing and something uncompared: `unknown` with
+`UNKNOWN_PARTIAL` and the count; else `ok`. `counts[kind] = {asis, found, missing[, uncompared]}` holds the
+totals;
+`missing` lists at most `packaging_check.max_missing_listed` entries, taken round-robin per kind and source
+folder so that each is represented.
+
+**Never a verdict.** `success`, the exit code and `build=` are those of the builds. State `missing` sets the
+flag `packaged-content-missing` (an attention code). Journal `packaging_check` (`side: asis | result`).
+
+**What a reader is told** (`sbmig/report/handover.py`, `guide_ko.py`, `markdown.py`). `missing`: the Korean
+guide's 「확인해 주세요」 starts with 「결과물에 빠진 파일」 (how many files, per kind, examples per original
+folder with each project file once, that the application may build and still not start, one sub-line per
+adjustment of the as-is build, one for files that could not be read); the English report has the section
+"Packaged content" (counts with a "not compared" column when there is one, the evidence,
+the adjustments, both artifact lists, the missing list capped at 60 rows, the notes) and one hand-over line
+`packaged content missing: …`. `unknown`: one calm line at the end of the list with the reason in Korean
+(every head of `UNKNOWN_HEADS` has a sentence; a test iterates the tuple). `ok` and `skipped`: nothing in the
+guide, one line in the English report. Names that come from the project or an archive go through `md_span`.
+No sentence says that the run failed because of this check.
+
+**Fixtures.** `rootless-eclipse-war` (the measured layout: `missing`, resource 9/0/9, page 6/1/5, class 6/6,
+descriptor 1/1, deliverable 1/1); `servlet-nonstandard-dirs`, `rootless-unlisted-module`,
+`sibling-aggregator-dup` (`ok`: non-standard layouts the restructure handles); `hollow-reactor` (`ok`: its
+`web.xml` declares nothing); `boot3` (`mode: always`, `ok`); `pure-java` (`skipped`, `standard-layout`);
+`adf-jdev` (no record, no as-is build). Expectation key `packaging` of `scripts/e2e.py` (`state`, `why`,
+`counts`, `missing_contains`, `missing_absent`, `evidence_contains`, `artifacts_min`).
+
+**Known limits.** A jar of resources only that a build task makes is treated as third-party. Deliverables are
+compared by name. The as-is build runs on JDK 21 with the run's Maven: a project whose packaging needs another
+JDK, whose javac crashes or whose failing plugin has no skip property ends `unknown`. A stop request is not
+checked during the as-is build (its time limit bounds it). A run without git has no origin map: rule 2 then
+knows only the same path. A true gap the review met and this increment only reports: a
+`src/main/webapp/META-INF/context.xml` is in no artifact after a full migration. Not run on Windows, on the
+company cluster or on a real company project.

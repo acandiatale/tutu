@@ -1,0 +1,1234 @@
+"""변환 전 빌드의 산출물에 든 파일이 이관한 결과의 산출물에도 들어 있는지 비교하는 모듈.
+산출물은 디스크에 풀지 않고 메모리에서 상한까지만 읽는다.
+
+Three parts, all free of Maven (the orchestrator runs the builds):
+- ``layout_evidence``: why mode `auto` observes (raw poms as uploaded, plus the hollow-reactor flags).
+- ``list_asis`` / ``index_result``: a bounded reader of the main artifacts in each module's ``target/``. Archives
+  are read with ``zipfile`` from the file or from memory, never extracted; a size cap per archive and per entry
+  (counted on the DECOMPRESSED bytes read, so a zip-bomb header cannot lie), a cap on the number of entries
+  (the central directory's records are counted with the cap before ``zipfile`` parses it, so a lying end
+  record cannot pass), a total of decompressed bytes per side, nested archives one
+  level (an EAR's WAR / jar members, a WAR's or Boot jar's library jars), names with ``..`` or an absolute path
+  skipped. Nothing raises out of the public functions: a problem becomes a note or ``ArchiveError``'s text,
+  which the caller turns into state `unknown`.
+- ``compare``: the found-rules of docs/INTERFACES.md "v2.1z-cv" against the UNION of the result's artifacts.
+
+Kinds: `class`, `resource`, `page`, `descriptor`, `deliverable` (PackagedEntry). Never required, counted in a
+note: `META-INF/MANIFEST.MF`, `META-INF/maven/**`, `*.java` on the classpath, third-party jars. A library jar is
+the project's own when its `pom.properties` names a reactor module, or when it has none, its bytes are no file of
+the project, and one of its classes has a source in the project (a jar an antrun task built from the sources);
+else third-party (name only). Many libraries ship no `pom.properties` (Spring's jars), so "no coordinates" alone
+says nothing. A jar of resources only that a build task made is therefore counted as third-party.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import os
+import posixpath
+import re
+import struct
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sbmig.core.models import PackagedEntry, PackagingCheck
+
+from .pom_parser import pom_encoding, xml_without_declaration
+
+log = logging.getLogger("sbmig.analyze.packaged")
+
+FLAG = "packaged-content-missing"
+
+# 비교하지 않은 이유(state skipped의 why)
+SKIP_OFF = "off"                        # packaging_check.mode가 off다
+SKIP_CONVERT = "convert"                # 프레임워크 전환 방식이라 작업 트리가 생성한 프로젝트다
+SKIP_STANDARD = "standard-layout"       # auto 방식에서 표준이 아닌 배치의 근거가 없다
+SKIP_BUILD_FAILED = "build-failed"      # 마지막 빌드가 통과하지 않았다
+SKIP_NOT_FINISHED = "not-finished"      # 계획 뒤에 멈추거나 중단돼 비교 단계에 닿지 않았다
+SKIP_ANT = "ant-intake"                 # pom을 build.xml에서 만들어서 원래 Maven 빌드가 없다
+SKIP_WHYS = (SKIP_OFF, SKIP_CONVERT, SKIP_STANDARD, SKIP_BUILD_FAILED, SKIP_NOT_FINISHED, SKIP_ANT)
+
+# 비교할 수 없었던 이유(state unknown의 why)는 아래 머리 문장 하나로 시작한다. 뒤에는 Maven 줄이나 예외가 붙는다
+UNKNOWN_ASIS_BUILD = "the as-is build failed: "
+UNKNOWN_ASIS_READ = "the as-is artifacts could not be read: "
+UNKNOWN_NO_TIME = "the run's time budget left no time for the as-is build"
+# 마지막으로 통과한 빌드 뒤에 시험 빌드가 실행돼 target/의 산출물이 최종 트리의 것이 아니다. 뒤에는 빌드 대상 폴더가 붙고 루트면 빈 값이다
+UNKNOWN_TRIAL_BUILD = ("the artifacts in target/ come from a trial build that ran after the last passing build, "
+                       "so they are not the final tree's: ")
+UNKNOWN_RESULT_READ = "the result's artifacts could not be read: "
+# 읽지 못해 비교하지 않은 항목이 있고 빠진 것은 없다. 뒤에는 그 항목 수(숫자)가 붙는다
+UNKNOWN_PARTIAL = ("some entries were not read within the size or time limits; everything that was read is in the "
+                   "result's artifacts: ")
+UNKNOWN_HEADS = (UNKNOWN_ASIS_BUILD, UNKNOWN_ASIS_READ, UNKNOWN_NO_TIME, UNKNOWN_TRIAL_BUILD, UNKNOWN_RESULT_READ,
+                 UNKNOWN_PARTIAL)
+
+
+def unknown_why(head: str, tail: str = "") -> str:
+    """비교할 수 없었던 이유 문장을 머리 문장과 뒤 내용으로 만든다. 300자에서 자른다."""
+    return (head + tail)[:300]
+ASIS_FILE = "asis-artifacts.json"
+RESULT_FILE = "result-artifacts.json"     # 결과 산출물과 항목마다 찾은 방법(path, moved, content)
+KINDS = ("class", "resource", "page", "descriptor", "deliverable")
+ARCHIVE_EXT = (".jar", ".war", ".ear", ".zip")
+PACKAGING_EXT = {"war": ".war", "ear": ".ear", "pom": ""}
+WEB_PREFIXES = ("META-INF/resources/", "static/", "public/", "resources/")
+JSP_EXT = (".jsp", ".jspx", ".jspf", ".tag", ".tagx")
+_PRUNE = frozenset({".git", ".svn", ".hg", ".idea", "node_modules", "__pycache__"})
+_MAX_WALK = 200_000
+_CHUNK = 64 * 1024
+_EOCD = b"PK\x05\x06"
+
+
+@dataclass
+class Caps:
+    """산출물을 읽을 때 지키는 상한을 담는 클래스."""
+    archive_bytes: int = 512 * 1024 * 1024
+    entry_bytes: int = 64 * 1024 * 1024
+    entries: int = 100_000
+    ratio: int = 200                       # 압축 해제 크기 / 압축 크기가 이보다 크면 내용을 읽지 않는다
+    total_read_bytes: int = 4096 * 1024 * 1024   # 한쪽(변환 전 또는 결과)에서 풀어 읽는 바이트의 합 상한
+    deadline: float | None = None          # time.monotonic() 기준 읽기 마감 시각. 없으면 시간 제한이 없다
+    spent: int = 0                         # 지금까지 풀어 읽은 바이트
+
+    @classmethod
+    def from_config(cls, cfg: Any, deadline: float | None = None) -> Caps:
+        """``packaging_check`` 설정에서 상한을 만든다. 설정이 없으면 기본값을 쓴다.
+        한쪽을 읽을 때마다 새로 만든다. 읽은 양을 이 객체에 센다."""
+        pc = getattr(cfg, "packaging_check", None)
+        if pc is None:
+            return cls(deadline=deadline)
+        return cls(archive_bytes=int(pc.max_archive_mb) * 1024 * 1024, entry_bytes=int(pc.max_entry_mb) * 1024 * 1024,
+                   entries=int(pc.max_entries),
+                   total_read_bytes=int(getattr(pc, "max_total_read_mb", 4096) or 4096) * 1024 * 1024,
+                   deadline=deadline)
+
+    def exhausted(self) -> str:
+        """읽기 예산을 다 썼으면 그 이유를, 아니면 빈 문자열을 반환한다."""
+        if self.spent >= self.total_read_bytes:
+            return "the read budget"
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            return "the time limit"
+        return ""
+
+
+class ArchiveError(Exception):
+    """산출물을 상한 안에서 읽지 못했을 때 던지는 예외 클래스."""
+
+
+# ------------------------------------------------------------------ 근거(auto 방식)
+def _local(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _kids(el: Any, name: str) -> list[Any]:
+    return [c for c in (list(el) if el is not None else []) if _local(c.tag) == name]
+
+
+def _kid(el: Any, name: str) -> Any:
+    k = _kids(el, name)
+    return k[0] if k else None
+
+
+def _txt(el: Any) -> str:
+    return (el.text or "").strip() if el is not None else ""
+
+
+def _norm_dir(value: str) -> str:
+    v = value.strip().replace("\\", "/")
+    for pre in ("${project.basedir}/", "${basedir}/", "${pom.basedir}/", "./"):
+        v = v.removeprefix(pre)
+    return v.rstrip("/")
+
+
+def _read_pom_root(path: Path) -> Any:
+    data = path.read_bytes()
+    if len(data) > 8 * 1024 * 1024:
+        raise ValueError("pom too large")
+    text = data.decode(pom_encoding(data), errors="replace")
+    return ET.fromstring(xml_without_declaration(text).encode("utf-8"))
+
+
+def _builds(root: Any) -> list[Any]:
+    out = [_kid(root, "build")]
+    for prof in _kids(_kid(root, "profiles"), "profile"):
+        out.append(_kid(prof, "build"))
+    return [b for b in out if b is not None]
+
+
+def _module_lists(root: Any) -> list[Any]:
+    out = [_kid(root, "modules")]
+    for prof in _kids(_kid(root, "profiles"), "profile"):
+        out.append(_kid(prof, "modules"))
+    return [m for m in out if m is not None]
+
+
+def pom_evidence(rel: str, root: Any) -> list[str]:
+    """pom 하나에서 재구성이 표준대로 옮기지 못하는 배치의 근거를 찾아 문장 목록으로 반환한다.
+
+    Evidence: `<sourceDirectory>` other than `src/main/java`, a `<resource>` directory other than
+    `src/main/resources`, maven-war-plugin `warSourceDirectory` (other than `src/main/webapp`) / `webResources` /
+    `webXml`, maven-antrun-plugin, build-helper-maven-plugin, a compiler `compileSourceRoots`, a `<module>`
+    leaving the pom's folder. Profiles are read too."""
+    out: list[str] = []
+    base = posixpath.dirname(rel)
+
+    def add(s: str) -> None:
+        line = f"{rel}: {s}"
+        if line not in out:
+            out.append(line)
+    for b in _builds(root):
+        sd = _txt(_kid(b, "sourceDirectory"))
+        if sd and _norm_dir(sd) != "src/main/java":
+            add(f"<sourceDirectory> {sd}")
+        for res in _kids(_kid(b, "resources"), "resource"):
+            d = _txt(_kid(res, "directory"))
+            if d and _norm_dir(d) != "src/main/resources":
+                add(f"<resource> directory {d}")
+        plugins = _kids(_kid(b, "plugins"), "plugin") + _kids(_kid(_kid(b, "pluginManagement"), "plugins"), "plugin")
+        for p in plugins:
+            aid = _txt(_kid(p, "artifactId"))
+            confs = [_kid(p, "configuration")] + [_kid(e, "configuration")
+                                                   for e in _kids(_kid(p, "executions"), "execution")]
+            confs = [c for c in confs if c is not None]
+            if aid == "maven-war-plugin":
+                for c in confs:
+                    ws = _txt(_kid(c, "warSourceDirectory"))
+                    if ws and _norm_dir(ws) != "src/main/webapp":
+                        add(f"maven-war-plugin warSourceDirectory {ws}")
+                    if _kid(c, "webResources") is not None:
+                        add("maven-war-plugin webResources")
+                    if _txt(_kid(c, "webXml")):
+                        add(f"maven-war-plugin webXml {_txt(_kid(c, 'webXml'))}")
+            elif aid == "maven-antrun-plugin":
+                add("maven-antrun-plugin")
+            elif aid == "build-helper-maven-plugin":
+                add("build-helper-maven-plugin")
+            elif aid == "maven-compiler-plugin" and any(_kid(c, "compileSourceRoots") is not None for c in confs):
+                add("maven-compiler-plugin compileSourceRoots")
+    for mods in _module_lists(root):
+        for m in _kids(mods, "module"):
+            name = _txt(m)
+            if not name:
+                continue
+            target = posixpath.normpath(posixpath.join(base or ".", name.replace("\\", "/")))
+            inside = posixpath.normpath(base or ".")
+            if target.startswith("../") or target == ".." or (
+                    inside != "." and not (target == inside or target.startswith(inside + "/"))):
+                add(f"<module> {name} leaves its folder")
+    return out
+
+
+def layout_evidence(root: Path, pom_paths: Iterable[str], flags: Iterable[str] = ()) -> list[str]:
+    """올린 pom들과 분석 플래그에서 auto 방식이 비교를 하게 만드는 근거를 모아 반환한다. 근거가 없으면 빈 목록이다.
+    읽지 못한 pom은 건너뛴다. 예외를 던지지 않는다.
+
+    `flags`: `hollow-reactor` / `sources-outside-reactor` are evidence on their own (the caller ran the detector)."""
+    out: list[str] = []
+    for rel in sorted(pom_paths):
+        try:
+            out += pom_evidence(rel, _read_pom_root(Path(root) / rel))
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 근거가 아니다
+            log.debug("packaging evidence: %s not read: %s", rel, e)
+    for f in flags:
+        if f in ("hollow-reactor", "sources-outside-reactor") and f not in out:
+            out.append(f)
+    return out
+
+
+# ------------------------------------------------------------------ 복사본의 플러그인 버전 고정 풀기
+MAVEN_PLUGIN_GROUP = "org.apache.maven.plugins"
+# Maven 기본 생명주기에 묶인 플러그인. 버전을 지우면 Maven이 자기 기본 버전을 쓴다
+DEFAULT_LIFECYCLE_PLUGINS = ("maven-war-plugin", "maven-ear-plugin", "maven-ejb-plugin", "maven-rar-plugin",
+                             "maven-jar-plugin", "maven-resources-plugin", "maven-compiler-plugin")
+
+
+def _pom_facts(root: Path, pom_paths: Iterable[str]) -> dict[str, dict[str, Any]]:
+    facts: dict[str, dict[str, Any]] = {}
+    for rel in pom_paths:
+        try:
+            r = _read_pom_root(Path(root) / rel)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 사슬에 넣지 않는다
+            log.debug("packaging: %s not read: %s", rel, e)
+            continue
+        parent = _kid(r, "parent")
+        props = {_local(c.tag): _txt(c) for c in list(_kid(r, "properties") if _kid(r, "properties") is not None
+                                                      else [])}
+        facts[rel] = {"g": _txt(_kid(r, "groupId")) or _txt(_kid(parent, "groupId")), "a": _txt(_kid(r, "artifactId")),
+                      "parent": (_txt(_kid(parent, "groupId")), _txt(_kid(parent, "artifactId"))) if parent is not None
+                      else None, "props": props}
+    return facts
+
+
+def module_chain(root: Path, pom_paths: Iterable[str], artifact_id: str) -> list[str]:
+    """artifactId가 ``artifact_id``인 모듈의 pom과, 트리 안에 있는 그 부모 pom들을 자식부터 차례로 반환한다.
+    모듈을 찾지 못하거나 그 artifactId인 모듈이 여럿이면 빈 목록이다."""
+    facts = _pom_facts(root, pom_paths)
+    by_ga = {(f["g"], f["a"]): rel for rel, f in facts.items()}
+    out: list[str] = []
+    found = sorted(r for r, f in facts.items() if f["a"] == artifact_id)
+    if len(found) != 1:
+        return []                                   # 같은 artifactId가 여럿이면 실패한 모듈을 알 수 없다
+    for rel in found:
+        cur: str | None = rel
+        while cur is not None and cur not in out and len(out) < 64:
+            out.append(cur)
+            par = facts[cur]["parent"]
+            cur = by_ga.get(par) if par else None
+    return out
+
+
+def unpin_plugin(root: Path, chain: list[str], artifact_id: str, version: str) -> list[tuple[str, str]]:
+    """복사본의 pom 사슬에서 플러그인 ``artifact_id``를 ``version``으로 고정한 ``<version>``만 지우고 (pom, 적힌 값)을 반환한다.
+    - ``chain``은 실패한 모듈의 pom과 트리 안의 부모 pom들이다(``module_chain``)
+    - 적힌 값이 속성이면 사슬의 속성으로 풀어서 비교한다. 다른 버전의 고정은 그대로 둔다
+    - DOCTYPE이 있는 pom, 읽지 못한 pom은 건드리지 않는다
+    프로젝트가 아니라 변환 전 빌드용 복사본에만 호출한다.
+
+    Only plugins of `MAVEN_PLUGIN_GROUP` (groupId absent or equal), in build/plugins, pluginManagement and
+    profiles. The file is rewritten as UTF-8 by lxml (no entity resolution, no network)."""
+    from lxml import etree
+    facts = _pom_facts(root, chain)
+    props: dict[str, str] = {}
+    for rel in reversed(chain):                       # 부모 값 위에 자식 값을 덮는다
+        props.update((facts.get(rel) or {}).get("props") or {})
+
+    def resolved(text: str) -> str:
+        for _ in range(4):
+            new = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), text)
+            if new == text:
+                break
+            text = new
+        return text
+    removed: list[tuple[str, str]] = []
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, remove_blank_text=False, strip_cdata=False)
+    for rel in chain:
+        path = Path(root) / rel
+        try:
+            data = path.read_bytes()
+            if b"<!DOCTYPE" in data or b"<!doctype" in data:
+                continue                                # 엔터티를 잃지 않게 DOCTYPE이 있는 pom은 고치지 않는다
+            text = data.decode(pom_encoding(data), errors="strict")
+            doc = etree.fromstring(xml_without_declaration(text).encode("utf-8"), parser)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 그대로 둔다
+            log.debug("packaging: %s not unpinned: %s", rel, e)
+            continue
+        hits: list[tuple[Any, Any, str]] = []
+        for plugin in doc.iter():
+            if _local(plugin.tag) != "plugin":
+                continue
+            parent = plugin.getparent()
+            if parent is None or _local(parent.tag) != "plugins":
+                continue
+            if _txt(_kid(plugin, "artifactId")) != artifact_id:
+                continue
+            gid = _txt(_kid(plugin, "groupId"))
+            if gid and gid != MAVEN_PLUGIN_GROUP:
+                continue
+            ver = _kid(plugin, "version")
+            if ver is None or resolved(_txt(ver)) != version:
+                continue
+            hits.append((plugin, ver, _txt(ver)))
+        if not hits:
+            continue
+        for plugin, ver, raw in hits:
+            plugin.remove(ver)
+        try:
+            # 루트 앞의 주석까지 남기도록 문서 전체를 쓴다
+            path.write_bytes(etree.tostring(doc.getroottree(), xml_declaration=True, encoding="UTF-8"))
+            removed += [(rel, raw) for _p, _v, raw in hits]
+        except OSError as e:
+            log.warning("packaging: %s could not be rewritten in the copy: %s", rel, e)
+    return removed
+
+
+# ------------------------------------------------------------------ Maven이 파일을 산출물에 넣는 자리
+def _norm_root(value: str, base: str) -> str | None:
+    """pom에 적힌 폴더를 트리 기준 경로로 바꾼다. 풀지 못한 속성이 남거나 트리 밖이면 None이다."""
+    v = _norm_dir(value)
+    if not v or "${" in v or v.startswith("/") or re.match(r"^[A-Za-z]:", v):
+        return None
+    out = posixpath.normpath(posixpath.join(base or ".", v))
+    return None if out.startswith("..") else ("" if out == "." else out)
+
+
+def maven_roots(root: Path, pom_rel: str) -> list[tuple[str, str, str]]:
+    """모듈 pom이 정하는 리소스 폴더와 웹 루트를 (트리 기준 폴더, 자리, 산출물 안 접두 경로) 목록으로 반환한다.
+    자리는 클래스패스(cp)나 WAR 루트(web)다. pom을 읽지 못하면 Maven 기본값만 반환한다.
+
+    Maven's defaults: `src/main/resources` (cp) when the pom declares no `<resources>`, `src/main/webapp` (web) unless
+    the war plugin names `warSourceDirectory`; a `<resource>` with `targetPath` maps below it; war `webResources`
+    map to the WAR root below their `targetPath` (`WEB-INF/classes/…` is the classpath). Profiles are not read."""
+    base = posixpath.dirname(pom_rel)
+    out: list[tuple[str, str, str]] = []
+    try:
+        r = _read_pom_root(Path(root) / pom_rel)
+    except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 기본값을 쓴다
+        log.debug("packaging: roots of %s not read: %s", pom_rel, e)
+        r = None
+    build = _kid(r, "build") if r is not None else None
+    resources = _kids(_kid(build, "resources"), "resource")
+    if not resources:
+        out.append((posixpath.join(base, "src/main/resources") if base else "src/main/resources", "cp", ""))
+    for res in resources:
+        d = _norm_root(_txt(_kid(res, "directory")), base)
+        if d is not None:
+            out.append((d, "cp", _norm_dir(_txt(_kid(res, "targetPath")))))
+    web = posixpath.join(base, "src/main/webapp") if base else "src/main/webapp"
+    plugins = _kids(_kid(build, "plugins"), "plugin") + _kids(_kid(_kid(build, "pluginManagement"), "plugins"), "plugin")
+    for pl in plugins:
+        if _txt(_kid(pl, "artifactId")) != "maven-war-plugin":
+            continue
+        conf = _kid(pl, "configuration")
+        ws = _norm_root(_txt(_kid(conf, "warSourceDirectory")), base) if conf is not None else None
+        if ws is not None:
+            web = ws
+        for wr in _kids(_kid(conf, "webResources"), "webResource") if conf is not None else []:
+            d = _norm_root(_txt(_kid(wr, "directory")), base)
+            if d is None:
+                continue
+            t = _norm_dir(_txt(_kid(wr, "targetPath")))
+            if t == "WEB-INF/classes" or t.startswith("WEB-INF/classes/"):
+                out.append((d, "cp", t[len("WEB-INF/classes"):].lstrip("/")))
+            else:
+                out.append((d, "web", t))
+    out.append((web, "web", ""))
+    return out
+
+
+def mapped_paths(path: str, roots: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """트리 기준 파일 경로가 산출물 안에서 놓일 (자리, 경로) 목록을 반환한다. 어느 루트 아래도 아니면 빈 목록이다."""
+    out: list[tuple[str, str]] = []
+    for d, place, target in roots:
+        if d and not path.startswith(d + "/"):
+            continue
+        below = path[len(d) + 1:] if d else path
+        if below:
+            out.append((place, f"{target}/{below}" if target else below))
+    return out
+
+
+def module_of(path: str, pom_dirs: set[str]) -> str | None:
+    """파일이 속한 모듈 폴더(가장 가까운 위쪽 pom.xml의 폴더)를 반환한다. 없으면 None이다."""
+    d = posixpath.dirname(path)
+    while True:
+        if d in pom_dirs or (d == "" and "" in pom_dirs):
+            return d
+        if not d:
+            return None
+        d = posixpath.dirname(d)
+
+
+# ------------------------------------------------------------------ 모듈과 주 산출물
+@dataclass
+class ModuleInfo:
+    """산출물을 찾을 모듈 하나의 좌표와 폴더를 담는 클래스."""
+    dir: str                 # 루트 기준 폴더. 루트는 ""
+    group_id: str
+    artifact_id: str
+    version: str
+    packaging: str
+    final_name: str = ""     # <build><finalName>. 속성을 풀지 못하면 빈 값이다
+
+
+_PROP_RE = re.compile(r"\$\{([^}]+)\}")
+
+
+def module_infos(root: Path, pom_paths: Iterable[str]) -> list[ModuleInfo]:
+    """pom 경로마다 산출물 이름을 정하는 데 필요한 좌표를 읽어 반환한다. 읽지 못한 pom은 뺀다."""
+    out: list[ModuleInfo] = []
+    for rel in sorted(pom_paths):
+        try:
+            r = _read_pom_root(Path(root) / rel)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 건너뛴다
+            log.debug("packaging: %s not read: %s", rel, e)
+            continue
+        parent = _kid(r, "parent")
+        aid = _txt(_kid(r, "artifactId"))
+        if not aid:
+            continue
+        gid = _txt(_kid(r, "groupId")) or _txt(_kid(parent, "groupId"))
+        ver = _txt(_kid(r, "version")) or _txt(_kid(parent, "version"))
+        props = {"project.artifactId": aid, "artifactId": aid, "project.version": ver, "version": ver,
+                 "project.groupId": gid, "groupId": gid}
+        for c in list(_kid(r, "properties") if _kid(r, "properties") is not None else []):
+            props.setdefault(_local(c.tag), _txt(c))
+        fn = _txt(_kid(_kid(r, "build"), "finalName"))
+        for _ in range(4):
+            fn2 = _PROP_RE.sub(lambda m, p=props: p.get(m.group(1), m.group(0)), fn)
+            if fn2 == fn:
+                break
+            fn = fn2
+        if "${" in fn:
+            fn = ""
+        out.append(ModuleInfo(dir=posixpath.dirname(rel), group_id=gid, artifact_id=aid, version=ver,
+                              packaging=_txt(_kid(r, "packaging")) or "jar", final_name=fn))
+    return out
+
+
+def _is_sibling_of(name: str, stem: str) -> bool:
+    return name.startswith("original-") or name.endswith((".original", "-sources.jar", "-javadoc.jar")) \
+        or (bool(stem) and name.startswith(stem + "-") and name.endswith(("-sources.jar", "-javadoc.jar")))
+
+
+def module_archives(root: Path, mod: ModuleInfo, since: float | None = None
+                    ) -> tuple[Path | None, list[Path], list[str]]:
+    """모듈의 ``target/``에서 (주 산출물, 그 밖의 산출물, 메모)를 찾아 반환한다. 주 산출물을 못 정하면 None이다.
+    ``since``가 있으면 그 시각보다 오래된 파일은 이번 빌드가 만든 것이 아니라서 뺀다."""
+    notes: list[str] = []
+    tdir = Path(root) / mod.dir / "target"
+    if not tdir.is_dir():
+        return None, [], notes
+    files: list[Path] = []
+    for p in sorted(tdir.iterdir()):
+        if not p.is_file() or p.is_symlink() or not p.name.lower().endswith(ARCHIVE_EXT):
+            continue
+        if since is not None:
+            try:
+                if p.stat().st_mtime < since - 2.0:
+                    notes.append(f"{mod.dir or '.'}/target/{p.name}: older than the last build, not read")
+                    continue
+            except OSError:
+                continue
+        files.append(p)
+    ext = PACKAGING_EXT.get(mod.packaging, ".jar")
+    main: Path | None = None
+    if ext:
+        wanted = [f"{mod.final_name}{ext}"] if mod.final_name else []
+        wanted.append(f"{mod.artifact_id}-{mod.version}{ext}")
+        for w in wanted:
+            main = next((f for f in files if f.name == w), None)
+            if main is not None:
+                break
+        if main is None:
+            cands = [f for f in files if f.name.endswith(ext) and not _is_sibling_of(f.name, "")]
+            if len(cands) == 1:
+                main = cands[0]
+            elif cands:
+                notes.append(f"{mod.dir or '.'}: main artifact not decided among {', '.join(c.name for c in cands)}")
+    stem = main.name[: -len(ext)] if main is not None and ext else ""
+    others = [f for f in files if f != main and not _is_sibling_of(f.name, stem)]
+    return main, others, notes
+
+
+# ------------------------------------------------------------------ 산출물 읽기
+def _safe_name(name: str) -> bool:
+    n = name.replace("\\", "/")
+    if n.startswith("/") or re.match(r"^[A-Za-z]:", n):
+        return False
+    return ".." not in n.split("/")
+
+
+def _central_directory(fp: Any, size: int) -> tuple[int, int]:
+    """ZIP 끝 레코드(ZIP64 포함)에서 중앙 디렉터리의 실제 시작 위치와 크기를 읽어 반환한다.
+    끝 레코드가 없거나 숫자가 맞지 않으면 ValueError를 던진다.
+
+    The start is computed back from where the end record sits (start = end position - directory size), so a
+    file with data in front (a self-extracting stub) is read the way zipfile reads it."""
+    tail = min(size, 66 * 1024 + 22)
+    fp.seek(size - tail)
+    data = fp.read(tail)
+    i = data.rfind(_EOCD)
+    if i < 0 or i + 22 > len(data):
+        raise ValueError("no end of central directory record")
+    eocd_pos = size - tail + i
+    cd_size, cd_off = struct.unpack("<II", data[i + 12:i + 20])
+    end = eocd_pos
+    loc = i - 20
+    has_locator = loc >= 0 and data[loc:loc + 4] == b"PK\x06\x07"
+    # ZIP64 끝 레코드가 있으면 그쪽 숫자를 쓴다. 끝 레코드의 항목 수는 믿지 않는다
+    if has_locator or cd_size == 0xFFFFFFFF or cd_off == 0xFFFFFFFF or data[i + 10:i + 12] == b"\xff\xff":
+        if not has_locator:
+            raise ValueError("ZIP64 locator missing")
+        rec_off = struct.unpack("<Q", data[loc + 8:loc + 16])[0]
+        fp.seek(rec_off if rec_off < size else 0)
+        rec = fp.read(56)
+        if len(rec) < 56 or rec[:4] != b"PK\x06\x06":
+            raise ValueError("ZIP64 end record missing")
+        cd_size = struct.unpack("<Q", rec[40:48])[0]
+        end = rec_off
+    start = end - cd_size
+    if cd_size < 0 or start < 0:
+        raise ValueError("central directory does not fit the file")
+    return start, cd_size
+
+
+def _count_entries(fp: Any, size: int, cap: int) -> int:
+    """중앙 디렉터리의 항목을 직접 세어 반환한다. ``cap``을 넘으면 ``cap + 1``에서 멈춘다.
+    끝 레코드가 적은 수를 믿지 않는다. 레코드가 디렉터리 크기와 맞지 않으면 ValueError를 던진다."""
+    start, cd_size = _central_directory(fp, size)
+    pos, end, n = start, start + cd_size, 0
+    fp.seek(pos)
+    while pos < end:
+        head = fp.read(46)
+        if len(head) < 46 or head[:4] != b"PK\x01\x02":
+            raise ValueError("central directory record broken")
+        k = struct.unpack("<HHH", head[28:34])
+        pos += 46 + sum(k)
+        if pos > end:
+            raise ValueError("central directory record runs past the directory")
+        fp.seek(pos)
+        n += 1
+        if n > cap:
+            return n
+    return n
+
+
+def _open_zip(fp: Any, size: int, caps: Caps, label: str) -> zipfile.ZipFile:
+    """열린 파일 ``fp``를 ZIP으로 연다. 크기나 항목 수가 상한을 넘거나 ZIP이 아니면 ArchiveError를 던진다.
+    항목 수는 ``zipfile``이 읽기 전에 중앙 디렉터리를 직접 세어 확인한다. ``fp``를 닫는 것은 호출한 쪽이다."""
+    if size > caps.archive_bytes:
+        raise ArchiveError(f"{label}: {size} bytes, over the cap of {caps.archive_bytes}")
+    try:
+        n = _count_entries(fp, size, caps.entries)
+        if n > caps.entries:
+            raise ArchiveError(f"{label}: more than {caps.entries} entries, over the cap")
+        fp.seek(0)
+        zf = zipfile.ZipFile(fp)
+    except ArchiveError:
+        raise
+    except Exception as e:
+        raise ArchiveError(f"{label}: not a readable archive ({type(e).__name__}: {e})") from e
+    if len(zf.infolist()) > caps.entries:
+        zf.close()
+        raise ArchiveError(f"{label}: over {caps.entries} entries")
+    return zf
+
+
+class _Reader:
+    """산출물 하나를 읽는 동안 상한과 메모를 들고 있는 클래스."""
+
+    def __init__(self, caps: Caps):
+        self.caps = caps
+        self.notes: list[str] = []
+        self.unread: int = 0                 # 상한 때문에 내용을 읽지 않은 항목 수
+        self.budget_hit = ""                 # 읽기 예산이나 시간을 다 써서 멈춘 이유
+        self.last_unread = ""                # 마지막으로 읽은 항목을 읽지 못한 이유. 읽었으면 빈 값이다
+
+    def read(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, *, keep: bool) -> tuple[str, int, bytes | None]:
+        """항목 하나를 상한까지 읽어 (sha256, 크기, 내용)을 반환한다. ``keep``이 아니면 내용은 None이다.
+        상한을 넘거나 압축 비율이 비정상이면 sha256은 빈 문자열이다."""
+        self.last_unread = ""
+        if info.compress_size and info.file_size / max(info.compress_size, 1) > self.caps.ratio \
+                and info.file_size >= 1024 * 1024:
+            self.unread += 1
+            self.last_unread = "the ratio cap"
+            return "", info.file_size, None
+        why = self.caps.exhausted()
+        if why:
+            # 읽기 예산이나 시간을 다 쓴 뒤의 항목은 이름만 남긴다. 경로로는 여전히 찾을 수 있다
+            self.unread += 1
+            self.budget_hit = self.budget_hit or why
+            self.last_unread = why
+            return "", info.file_size, None
+        h = hashlib.sha256()
+        buf = io.BytesIO() if keep else None
+        n = 0
+        try:
+            with zf.open(info) as f:
+                while True:
+                    chunk = f.read(_CHUNK)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    self.caps.spent += len(chunk)
+                    if n > self.caps.entry_bytes or self.caps.spent > self.caps.total_read_bytes:
+                        self.unread += 1
+                        self.last_unread = "the size cap" if n > self.caps.entry_bytes else "the read budget"
+                        return "", n, None
+                    h.update(chunk)
+                    if buf is not None:
+                        buf.write(chunk)
+        except Exception as e:  # noqa: BLE001 - 깨진 항목은 내용 없이 이름만 남긴다
+            self.notes.append(f"{info.filename}: not readable ({type(e).__name__})")
+            self.last_unread = "an unreadable entry"
+            return "", n, None
+        return h.hexdigest(), n, (buf.getvalue() if buf is not None else None)
+
+
+@dataclass
+class Item:
+    """산출물 안 항목 하나의 자리와 내용 해시를 담는 클래스."""
+    role: str                 # cp(클래스패스), web(웹 루트), descriptor, ignored
+    path: str                 # 그 자리 기준 경로
+    sha256: str
+    size: int
+    artifact: str             # 산출물 이름. 안에 든 jar면 "바깥!안"
+    empty: bool = False       # 아무것도 선언하지 않은 web.xml인지
+    unread: str = ""          # 내용을 읽지 못한 이유(상한, 예산, 시간). 읽었으면 빈 값이다
+
+
+@dataclass
+class Listing:
+    """산출물들을 읽은 결과를 담는 클래스."""
+    items: list[Item] = field(default_factory=list)
+    third_party: list[str] = field(default_factory=list)       # 바깥!안 이름
+    ignored: dict[str, int] = field(default_factory=dict)      # 비교하지 않는 항목 종류별 수
+    notes: list[str] = field(default_factory=list)
+    unread: int = 0
+    budget_hit: str = ""      # 읽기 예산이나 시간을 다 써서 내용을 읽지 않기 시작한 이유
+
+
+def _ignored_meta(path: str) -> str | None:
+    if path == "META-INF/MANIFEST.MF" or path.startswith("META-INF/maven/") or path in ("META-INF/", "META-INF"):
+        return "metadata"
+    if path.startswith("META-INF/") and (path == "META-INF/INDEX.LIST" or path.endswith((".SF", ".RSA", ".DSA"))):
+        return "metadata"
+    return None
+
+
+def _pom_props_keys(zf: zipfile.ZipFile) -> list[str]:
+    keys: list[str] = []
+    for n in zf.namelist():
+        m = re.match(r"^META-INF/maven/([^/]+)/([^/]+)/pom\.properties$", n)
+        if m:
+            keys.append(f"{m.group(1)}:{m.group(2)}")
+    return keys
+
+
+class _Scanner:
+    """산출물의 종류(war, Boot jar, ear, jar)에 따라 항목을 자리별로 나누는 클래스."""
+
+    def __init__(self, caps: Caps, own_keys: set[str], project_hashes: set[str], listing: Listing,
+                 project_class: Callable[[str], bool] | None = None):
+        self.caps = caps
+        self.own_keys = own_keys
+        self.project_hashes = project_hashes
+        self.project_class = project_class
+        self.out = listing
+
+    def _own(self, inner: zipfile.ZipFile, sha: str) -> bool:
+        """안에 든 jar가 이 프로젝트가 만든 jar인지 판단한다.
+        - pom.properties가 있으면 그 좌표가 reactor 모듈일 때만 프로젝트의 것이다
+        - 없으면 프로젝트 소스로 컴파일한 클래스가 하나라도 있을 때만 프로젝트의 것이다
+        - 프로젝트에 같은 바이트의 파일이 있으면 동봉한 외부 jar다"""
+        keys = _pom_props_keys(inner)
+        if keys:
+            return any(k in self.own_keys for k in keys)
+        if sha and sha in self.project_hashes:
+            return False
+        if self.project_class is None:
+            return False
+        return any(self.project_class(n) for n in inner.namelist() if n.endswith(".class"))
+
+    def scan_file(self, path: Path, name: str) -> None:
+        """디스크의 산출물 하나를 읽는다. 읽지 못하면 ArchiveError를 던진다."""
+        with open(path, "rb") as fp:
+            size = os.fstat(fp.fileno()).st_size
+            with _open_zip(fp, size, self.caps, name) as zf:
+                self._scan(zf, name, depth=0)
+
+    def _scan(self, zf: zipfile.ZipFile, name: str, depth: int) -> None:
+        names = [i.filename for i in zf.infolist()]
+        kind = "ear" if name.lower().endswith(".ear") else (
+            "war" if any(n.startswith("WEB-INF/") for n in names) else (
+                "boot" if any(n.startswith("BOOT-INF/") for n in names) else "jar"))
+        rd = _Reader(self.caps)
+        for info in zf.infolist():
+            p = info.filename
+            if p.endswith("/"):
+                continue
+            if not _safe_name(p):
+                self.out.notes.append(f"{name}: entry {p[:120]!r} skipped (unsafe name)")
+                continue
+            if kind == "ear":
+                if p.lower().endswith((".war", ".jar")) and "/" not in p.strip("/").removeprefix("lib/"):
+                    self._nested(zf, info, name, depth, rd, as_war=p.lower().endswith(".war"))
+                continue
+            if kind == "war":
+                if p.startswith("WEB-INF/classes/"):
+                    self._add(zf, info, rd, "cp", p[len("WEB-INF/classes/"):], name)
+                elif re.match(r"^WEB-INF/lib(-provided)?/[^/]+\.jar$", p):
+                    self._nested(zf, info, name, depth, rd)
+                elif p == "WEB-INF/web.xml":
+                    self._add(zf, info, rd, "descriptor", p, name)
+                elif p.startswith("org/springframework/boot/loader/"):
+                    continue
+                else:
+                    self._add(zf, info, rd, "web", p, name)
+            elif kind == "boot":
+                if p.startswith("BOOT-INF/classes/"):
+                    self._add(zf, info, rd, "cp", p[len("BOOT-INF/classes/"):], name)
+                elif re.match(r"^BOOT-INF/lib/[^/]+\.jar$", p):
+                    self._nested(zf, info, name, depth, rd)
+            else:
+                self._add(zf, info, rd, "cp", p, name)
+        self.out.notes += rd.notes
+        self.out.unread += rd.unread
+        self.out.budget_hit = self.out.budget_hit or rd.budget_hit
+
+    def _add(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, rd: _Reader, role: str, path: str, art: str) -> None:
+        if role != "descriptor":
+            meta = _ignored_meta(path)
+            if meta:
+                self.out.ignored[meta] = self.out.ignored.get(meta, 0) + 1
+                return
+        sha, size, data = rd.read(zf, info, keep=role == "descriptor")
+        empty = role == "descriptor" and data is not None and web_xml_declares_nothing(data)
+        self.out.items.append(Item(role=role, path=path, sha256=sha, size=size, artifact=art, empty=empty,
+                                   unread=rd.last_unread))
+
+    def _nested(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, outer: str, depth: int, rd: _Reader,
+                as_war: bool = False) -> None:
+        label = f"{outer}!{info.filename}"
+        if depth >= 1:
+            # 두 단계 아래의 산출물은 열지 않는다. 이름만 센다
+            self.out.ignored["nested-two-levels"] = self.out.ignored.get("nested-two-levels", 0) + 1
+            return
+        sha, _size, data = rd.read(zf, info, keep=True)
+        if data is None:
+            self.out.notes.append(f"{label}: not opened (over the size cap or unreadable)")
+            self.out.third_party.append(label)
+            return
+        try:
+            inner = _open_zip(io.BytesIO(data), len(data), self.caps, label)
+        except ArchiveError as e:
+            self.out.notes.append(str(e))
+            return
+        with inner:
+            if not as_war and not self._own(inner, sha):
+                self.out.third_party.append(label)
+                return
+            self._scan(inner, label, depth=depth + 1)
+
+
+# ------------------------------------------------------------------ 변환 전 산출물 목록
+# web.xml에서 이것만 있으면 아무것도 선언하지 않은 것으로 본다
+_WEBXML_NEUTRAL = frozenset({"description", "display-name", "icon", "distributable", "module-name"})
+
+
+def web_xml_declares_nothing(data: bytes) -> bool:
+    """web.xml이 서블릿, 필터, 리스너, 매핑, 오류 페이지 같은 선언을 하나도 하지 않으면 True를 반환한다.
+    설명, 표시 이름, 아이콘 같은 요소만 있는 파일이 그렇다. 읽지 못하면 False다.
+
+    Parsed with entity resolution and network access off; the input is already capped by the entry size."""
+    from lxml import etree
+    head = data[:4096]
+    i = head.find(b"<!DOCTYPE")
+    if i >= 0 and b"[" in head[i:head.find(b">", i) + 1 if head.find(b">", i) >= 0 else len(head)]:
+        return False                                # 내부 DTD가 있으면 무엇을 선언하는지 알 수 없다
+    try:
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
+        root = etree.fromstring(data, parser)
+    except Exception:  # noqa: BLE001 - 읽지 못한 web.xml은 무언가 선언한 것으로 본다
+        return False
+    if _local(root.tag) != "web-app":
+        return False
+    for c in root:
+        if c.tag is etree.Entity:                   # 엔터티 참조는 무엇이든 담을 수 있다
+            return False
+        if isinstance(c.tag, str) and _local(c.tag) not in _WEBXML_NEUTRAL:
+            return False
+    return True
+
+
+def _kind_of(item: Item) -> str | None:
+    if item.role == "descriptor":
+        return "descriptor"
+    if item.role == "web":
+        return "page"
+    if item.path.endswith(".class"):
+        return "class"
+    if item.path.endswith(".java"):
+        return None
+    return "resource"
+
+
+@dataclass
+class ProjectFiles:
+    """올린 프로젝트의 파일 목록(크기)과 java 소스 위치를 담는 클래스. 빌드하기 전에 만든다."""
+    root: Path
+    sizes: dict[str, int] = field(default_factory=dict)
+    java_by_name: dict[str, list[str]] = field(default_factory=dict)
+    truncated: bool = False
+
+    @classmethod
+    def walk(cls, root: Path) -> ProjectFiles:
+        """``root`` 아래 파일을 훑어 목록을 만든다. 모듈의 ``target/``과 ``.git``은 뺀다."""
+        pf = cls(root=Path(root))
+        n = 0
+        for d, dirs, files in os.walk(root):
+            dirs[:] = sorted(x for x in dirs if x not in _PRUNE and not (x == "target" and "pom.xml" in files))
+            for f in sorted(files):
+                n += 1
+                if n > _MAX_WALK:
+                    pf.truncated = True
+                    return pf
+                full = Path(d) / f
+                rel = full.relative_to(root).as_posix()
+                try:
+                    if full.is_symlink():
+                        continue
+                    pf.sizes[rel] = full.stat().st_size
+                except OSError:
+                    continue
+                if f.endswith(".java"):
+                    pf.java_by_name.setdefault(f, []).append(rel)
+        return pf
+
+    def hashes_for(self, sizes: set[int], cap: int) -> dict[str, list[str]]:
+        """크기가 ``sizes`` 중 하나인 파일만 sha256을 구해 {sha256: [경로]}로 반환한다."""
+        out: dict[str, list[str]] = {}
+        for rel, size in self.sizes.items():
+            if size not in sizes or size > cap:
+                continue
+            try:
+                h = hashlib.sha256()
+                with open(self.root / rel, "rb") as f:
+                    for chunk in iter(lambda: f.read(_CHUNK), b""):
+                        h.update(chunk)
+                out.setdefault(h.hexdigest(), []).append(rel)
+            except OSError:
+                continue
+        return out
+
+    def java_source(self, class_path: str) -> str:
+        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스의 경로를 반환한다. 없으면 빈 문자열이다."""
+        stem = class_path[: -len(".class")].split("$", 1)[0]
+        tail = stem + ".java"
+        for rel in sorted(self.java_by_name.get(posixpath.basename(tail), [])):
+            if rel == tail or rel.endswith("/" + tail):
+                return rel
+        return ""
+
+
+def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps: Caps) -> dict[str, Any]:
+    """빌드한 복사본에서 모듈마다 주 산출물을 읽어 변환 전 목록을 반환한다. ``asis-artifacts.json``의 내용이다.
+    산출물을 하나도 찾지 못하거나 읽지 못하면 ArchiveError를 던진다.
+
+    Shape: {"artifacts": [module-relative paths], "entries": [{kind, path, artifact, module, size, sha256,
+    source}], "third_party": [names], "ignored": {...}, "notes": [...]}. Entries are de-duplicated by (kind,
+    path), first artifact wins (modules in path order, EAR modules last, so an entry an EAR repeats is
+    attributed to the module that built it). Deliverables carry no hash."""
+    own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
+    # 산출물 안 jar가 프로젝트에 그대로 있던 파일인지 보려고 jar 파일의 sha256만 미리 구한다
+    jar_sizes = {s for r, s in project.sizes.items() if r.endswith(".jar")}
+    project_jar_hashes = set(project.hashes_for(jar_sizes, caps.entry_bytes))
+    listing = Listing()
+    artifacts: list[str] = []
+    deliverables: list[tuple[str, str, str]] = []      # (이름, 모듈 폴더, 경로)
+    by_item_module: list[tuple[Item, str]] = []
+    # EAR 모듈은 마지막에 읽는다. 같은 파일이면 그 파일을 만든 WAR, jar 모듈의 것으로 남는다
+    for mod in sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)):
+        main, others, notes = module_archives(root, mod)
+        listing.notes += notes
+        for o in others:
+            deliverables.append((o.name, mod.dir, f"{mod.dir}/target/{o.name}".lstrip("/")))
+        if main is None:
+            continue
+        rel = f"{mod.dir}/target/{main.name}".lstrip("/")
+        artifacts.append(rel)
+        start = len(listing.items)
+        _Scanner(caps, own_keys, project_jar_hashes, listing,
+                 project_class=lambda n: bool(project.java_source(n))).scan_file(main, main.name)
+        by_item_module += [(it, mod.dir) for it in listing.items[start:]]
+    if not artifacts and not deliverables:
+        raise ArchiveError("the as-is build left no artifact in any module's target/")
+    needed = {it.size for it, _m in by_item_module if it.sha256}
+    hashes = project.hashes_for(needed, caps.entry_bytes)
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    ignored = dict(listing.ignored)
+    roots_of: dict[str, list[tuple[str, str, str]]] = {}
+    for it, mdir in by_item_module:
+        kind = _kind_of(it)
+        if kind is None:
+            ignored["java-source"] = ignored.get("java-source", 0) + 1
+            continue
+        if (kind, it.path) in seen:
+            continue
+        seen.add((kind, it.path))
+        src = ""
+        if kind == "class":
+            src = project.java_source(it.path)
+        elif it.sha256 and hashes.get(it.sha256):
+            # 같은 내용의 파일이 여럿이면 경로 끝이 항목 경로와 같은 파일을 고른다
+            cands = sorted(hashes[it.sha256])
+            src = next((c for c in cands if c == it.path or c.endswith("/" + it.path)), cands[0])
+        if not src and kind in ("resource", "page"):
+            src = _source_by_path(root, mdir, kind, it.path, project, roots_of)
+        row = {"kind": kind, "path": it.path, "artifact": it.artifact, "module": mdir,
+               "size": it.size, "sha256": it.sha256, "source": src}
+        if it.empty:
+            row["empty"] = True
+        if it.unread:
+            row["unread"] = it.unread
+        entries.append(row)
+    for name, mdir, _p in deliverables:
+        if ("deliverable", name) in seen:
+            continue
+        seen.add(("deliverable", name))
+        entries.append({"kind": "deliverable", "path": name, "artifact": name, "module": mdir, "size": 0,
+                        "sha256": "", "source": ""})
+    ignored["third-party-jar"] = len(set(listing.third_party))
+    notes = list(dict.fromkeys(listing.notes))
+    if listing.unread:
+        caps_hit = ", ".join(sorted({it.unread for it, _m in by_item_module if it.unread})) or "a cap"
+        notes.append(f"{listing.unread} entries were listed by name only ({caps_hit})")
+    if project.truncated:
+        notes.append(f"the project holds more than {_MAX_WALK} files; sources were looked up among the first ones")
+    return {"artifacts": artifacts, "deliverables": [p for _n, _m, p in deliverables], "entries": entries,
+            "third_party": sorted(set(listing.third_party)), "ignored": ignored, "notes": notes}
+
+
+def _source_by_path(root: Path, mdir: str, kind: str, path: str, project: ProjectFiles,
+                    roots_of: dict[str, list[tuple[str, str, str]]]) -> str:
+    """내용으로 원래 파일을 찾지 못한 항목의 원래 파일을 경로로 찾는다. 후보가 정확히 하나일 때만 반환한다.
+    산출물을 만든 모듈의 리소스 폴더나 웹 루트 아래에서 항목 경로와 같은 파일이 후보다."""
+    if mdir not in roots_of:
+        pom = f"{mdir}/pom.xml" if mdir else "pom.xml"
+        roots_of[mdir] = maven_roots(root, pom)
+    place = "cp" if kind == "resource" else "web"
+    found: set[str] = set()
+    for d, pl, target in roots_of[mdir]:
+        if pl != place:
+            continue
+        rel = path
+        if target:
+            if not path.startswith(target.rstrip("/") + "/"):
+                continue
+            rel = path[len(target.rstrip("/")) + 1:]
+        cand = f"{d}/{rel}" if d else rel
+        if cand in project.sizes:
+            found.add(cand)
+    return found.pop() if len(found) == 1 else ""
+
+
+# ------------------------------------------------------------------ 결과 산출물
+@dataclass
+class ResultIndex:
+    """이관한 결과의 산출물을 합친 조회용 목록을 담는 클래스."""
+    artifacts: list[str] = field(default_factory=list)
+    cp_paths: set[str] = field(default_factory=set)
+    cp_hashes: set[str] = field(default_factory=set)
+    web_paths: set[str] = field(default_factory=set)
+    web_hashes: set[str] = field(default_factory=set)
+    has_web_xml: bool = False
+    deliverables: set[str] = field(default_factory=set)
+    notes: list[str] = field(default_factory=list)
+    cp_items: list[tuple[str, str]] = field(default_factory=list)     # (클래스패스 경로, sha256)
+    web_items: list[tuple[str, str]] = field(default_factory=list)    # (WAR 루트 경로, sha256)
+
+
+def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
+                 since: dict[str, float] | None = None, project: ProjectFiles | None = None) -> ResultIndex:
+    """결과 트리의 모듈마다 주 산출물을 읽어 조회용 목록을 반환한다. 읽지 못한 산출물이 있으면 ArchiveError를 던진다.
+    ``since``는 {빌드 대상 폴더: 마지막 빌드를 시작한 시각}이다. 그보다 오래된 산출물은 이번 빌드의 것이 아니라서 뺀다.
+
+    A module belongs to the longest target folder that holds it ("" = the root holds every module)."""
+    idx = ResultIndex()
+    listing = Listing()
+    own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
+    for mod in sorted(modules, key=lambda m: m.dir):
+        t = None
+        if since:
+            owners = [k for k in since if k in ("", ".") or mod.dir == k or mod.dir.startswith(k.rstrip("/") + "/")]
+            t = since[max(owners, key=len)] if owners else None
+        main, others, notes = module_archives(root, mod, since=t)
+        idx.notes += notes
+        idx.deliverables.update(o.name for o in others)
+        if main is None:
+            continue
+        idx.deliverables.add(main.name)
+        idx.artifacts.append(f"{mod.dir}/target/{main.name}".lstrip("/"))
+        _Scanner(caps, own_keys, set(), listing,
+                 project_class=(lambda n: bool(project.java_source(n))) if project is not None else None
+                 ).scan_file(main, main.name)
+    for it in listing.items:
+        if it.role == "cp":
+            idx.cp_items.append((it.path, it.sha256))
+            idx.cp_paths.add(it.path)
+            if it.sha256:
+                idx.cp_hashes.add(it.sha256)
+                if it.path.startswith(WEB_PREFIXES):
+                    idx.web_hashes.add(it.sha256)
+        elif it.role == "web":
+            idx.web_items.append((it.path, it.sha256))
+            idx.web_paths.add(it.path)
+            if it.sha256:
+                idx.web_hashes.add(it.sha256)
+        elif it.role == "descriptor":
+            idx.has_web_xml = True
+    idx.notes += list(dict.fromkeys(listing.notes))
+    if listing.budget_hit:
+        idx.notes.append(f"the result entries read after {listing.budget_hit} was used up are listed by name only")
+    return idx
+
+
+# ------------------------------------------------------------------ 비교
+def _is_jsp(path: str) -> bool:
+    return path.lower().endswith(JSP_EXT)
+
+
+def _places(kind: str, path: str, r: ResultIndex) -> list[tuple[str, str, str]]:
+    """as-is 항목의 종류에 맞는 결과 산출물의 자리를 (자리, 경로, sha256) 목록으로 반환한다.
+    페이지는 WAR 루트와 웹 접두사 아래, 리소스는 클래스패스다. JSP가 아닌 WEB-INF 아래 파일은 클래스패스도 본다."""
+    if kind == "resource":
+        return [("cp", p, h) for p, h in r.cp_items]
+    if kind != "page":
+        return []
+    out = [("web", p, h) for p, h in r.web_items]
+    if path.startswith("WEB-INF/") and not _is_jsp(path):
+        out += [("cp", p, h) for p, h in r.cp_items]
+    else:
+        out += [("cp", p, h) for p, h in r.cp_items if p.startswith(WEB_PREFIXES)]
+    return out
+
+
+def _same_path_items(e: dict[str, Any], r: ResultIndex) -> set[tuple[str, str, str]]:
+    """as-is 항목과 같은 상대 경로로 맞는 결과 항목을 (자리, 경로, sha256) 집합으로 반환한다."""
+    kind, path = e.get("kind"), str(e.get("path") or "")
+    # 같은 경로 규칙(``_found_by``)과 같은 기준인 cp_paths, web_paths로 판단한다
+    if kind == "resource" and path in r.cp_paths:
+        return {("cp", p, h) for p, h in r.cp_items if p == path}
+    if kind == "page":
+        web = {("web", p, h) for p, h in r.web_items if p == path and path in r.web_paths}
+        return web | {("cp", p, h) for p, h in r.cp_items
+                      if p in r.cp_paths and any(p == pre + path for pre in WEB_PREFIXES)}
+    return set()
+
+
+def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
+              final_files: dict[str, list[tuple[Any, ...]]], credited: set[tuple[str, str, str]]) -> str:
+    """as-is 항목을 결과 산출물에서 찾은 방법(path, moved, content, registered)을 반환한다. 못 찾으면 빈 문자열이다.
+    - path: 같은 상대 경로가 그 종류의 자리에 있다
+    - moved: 원래 프로젝트 파일을 따라간다. 그 파일에서 온 최종 파일을 결과가 같은 내용이나
+      Maven이 그 파일을 넣는 자리(``mapped_paths``)에 담고 있다
+    - content: 원래 파일을 모를 때만 같은 내용을 찾는다
+    moved와 content에서 결과 항목 하나는 as-is 항목 하나에만 쓴다"""
+    kind, path, sha = e.get("kind"), str(e.get("path") or ""), str(e.get("sha256") or "")
+    if kind == "class":
+        return "path" if path in r.cp_paths else ""
+    if kind == "descriptor":
+        if r.has_web_xml:
+            return "path"
+        if web_xml_registered:
+            return "registered"
+        return "empty" if e.get("empty") else ""
+    if kind == "deliverable":
+        return "path" if path in r.deliverables else ""
+    if kind == "resource" and path in r.cp_paths:
+        return "path"
+    if kind == "page" and (path in r.web_paths or any(p + path in r.cp_paths for p in WEB_PREFIXES)):
+        return "path"
+    places = _places(str(kind), path, r)
+    source = str(e.get("source") or "")
+    if source:
+        for item in final_files.get(source, []):
+            fsha = item[1]
+            mapped = set(item[2]) if len(item) > 2 else set()
+            for place, p, h in places:
+                if (place, p, h) in credited:
+                    continue
+                if (fsha and h == fsha) or (place, p) in mapped:
+                    credited.add((place, p, h))
+                    return "moved"
+        return ""
+    if not sha:
+        return ""
+    for place, p, h in places:
+        if h == sha and (place, p, h) not in credited:
+            credited.add((place, p, h))
+            return "content"
+    return ""
+
+
+def _folder(e: dict[str, Any]) -> str:
+    src = str(e.get("source") or "")
+    if src:
+        return posixpath.dirname(src) or "."
+    return str(e.get("module") or ".")
+
+
+def _bounded(missing: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """빠진 항목을 상한까지 고른다. 종류와 폴더의 묶음마다 하나씩 돌아가며 골라서 모든 묶음이 보이게 한다."""
+    if len(missing) <= limit:
+        return missing
+    groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for e in missing:
+        k = (KINDS.index(e["kind"]) if e.get("kind") in KINDS else len(KINDS), _folder(e))
+        groups.setdefault(k, []).append(e)
+    for v in groups.values():
+        v.sort(key=lambda x: str(x.get("path")))
+    picked: list[dict[str, Any]] = []
+    i = 0
+    while len(picked) < limit:
+        took = False
+        for k in sorted(groups):
+            if i < len(groups[k]) and len(picked) < limit:
+                picked.append(groups[k][i])
+                took = True
+        if not took:
+            break
+        i += 1
+    return picked
+
+
+def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bool = False,
+            max_listed: int = 200, mode: str = "", evidence: list[str] | None = None,
+            final_files: dict[str, list[tuple[Any, ...]]] | None = None,
+            found_by: list[dict[str, str]] | None = None) -> PackagingCheck:
+    """변환 전 목록과 결과 산출물을 비교해 기록을 반환한다. 빠진 것이 있으면 state는 missing, 없으면 ok다.
+    ``final_files``는 {원래 프로젝트 파일: [(최종 파일, sha256, 산출물 안 (자리, 경로) 목록)]}다.
+    읽지 못한 항목을 어느 규칙으로도 찾지 못하면 빠졌다고 하지 않고 ``uncompared``로 센다. ``found_by``를 주면 찾은 항목마다
+    찾은 방법을 담는다(기록용, 보고서에는 넣지 않는다).
+
+    `missing` is bounded by `max_listed` (`_bounded`), sorted by kind, folder and path; `counts[kind]` has the
+    totals for every kind the as-is artifacts held. Entries with a source are judged before the ones without, so
+    the content rule's one-credit-per-result-entry never takes a result file a source-backed entry follows to."""
+    counts: dict[str, dict[str, int]] = {}
+    missing: list[dict[str, Any]] = []
+    uncompared: list[dict[str, Any]] = []
+    credited: set[tuple[str, str, str]] = set()
+    entries = list(asis.get("entries") or [])
+    # 같은 경로 규칙은 제한 없이 먼저 정한다. 그 규칙이 맞춘 결과 항목은 다른 항목의 moved, content에 쓰지 않는다
+    for e in entries:
+        credited.update(_same_path_items(e, result))
+    for e in sorted(entries, key=lambda x: not x.get("source")):
+        kind = str(e.get("kind") or "")
+        c = counts.setdefault(kind, {"asis": 0, "found": 0, "missing": 0})
+        c["asis"] += 1
+        by = _found_by(e, result, web_xml_registered, final_files or {}, credited)
+        if by:
+            c["found"] += 1
+            if found_by is not None:
+                found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": by})
+        elif e.get("unread") and kind in ("resource", "page", "descriptor"):
+            # 읽지 못한 항목은 비교한 것이 아니다. 빠졌다고 하지 않는다
+            c["uncompared"] = c.get("uncompared", 0) + 1
+            uncompared.append(e)
+        else:
+            c["missing"] += 1
+            missing.append(e)
+    listed = _bounded(missing, max(1, int(max_listed)))
+    listed.sort(key=lambda e: (KINDS.index(e["kind"]) if e.get("kind") in KINDS else 9, _folder(e), str(e.get("path"))))
+    ign = asis.get("ignored") or {}
+    notes: list[str] = []
+    parts = [f"{ign[k]} {label}" for k, label in (("metadata", "manifest / Maven metadata entries"),
+                                                  ("java-source", "Java source files on the classpath"),
+                                                  ("third-party-jar", "third-party library jars"),
+                                                  ("nested-two-levels", "archives two levels down"))
+             if ign.get(k)]
+    if parts:
+        notes.append("not compared: " + ", ".join(parts))
+    if len(missing) > len(listed):
+        notes.append(f"{len(missing)} missing, {len(listed)} listed")
+    if uncompared:
+        caps = ", ".join(sorted({str(e.get("unread")) for e in uncompared}))
+        notes.append(f"{len(uncompared)} entries were not compared (listed by name only: {caps})")
+    notes += [n for n in (asis.get("notes") or []) + result.notes if n not in notes]
+    order = {k: i for i, k in enumerate(KINDS)}
+    state, why = ("missing", "") if missing else (("unknown", unknown_why(UNKNOWN_PARTIAL, str(len(uncompared))))
+                                                  if uncompared else ("ok", ""))
+    return PackagingCheck(
+        state=state, why=why, mode=mode, evidence=list(evidence or []),
+        asis_artifacts=list(asis.get("artifacts") or []), result_artifacts=list(result.artifacts),
+        counts={k: counts[k] for k in sorted(counts, key=lambda k: order.get(k, 9))},
+        missing=[PackagedEntry(kind=str(e.get("kind")), path=str(e.get("path")), artifact=str(e.get("artifact") or ""),
+                               module=str(e.get("module") or ""), source=str(e.get("source") or "")) for e in listed],
+        notes=notes[:50])

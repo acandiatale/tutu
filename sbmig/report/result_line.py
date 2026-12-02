@@ -74,6 +74,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "version-tidy-unconfirmed",       # 버전 정리 뒤 실패한 빌드의 pom을 되돌리지 못했다
                    "library-completion-unconfirmed",  # 라이브러리 마무리의 실패한 시도를 되돌리지 못했다
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다
+                   "packaged-content-missing",       # 원래 산출물에 들던 파일 일부가 이관한 산출물에 없다
                    "remediation:not-ready")          # 조치만 하는 실행이 IVAS나 Maven 문제로 시작하지 못했다
 INFRA_PREFIX = "infra:"
 FILE_LOCK_REASON = "file_lock"          # BlockReason.FILE_LOCK

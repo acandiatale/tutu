@@ -65,6 +65,22 @@
           "not_contains": "import org.springframework.boot.jackson.JsonComponent;"
         }
       }
-    ]
+    ],
+    "packaging": {
+      "state": "ok",
+      "why": "",
+      "missing_absent": [
+        {
+          "kind": "class"
+        },
+        {
+          "kind": "resource"
+        }
+      ],
+      "artifacts_min": {
+        "asis": 1,
+        "result": 1
+      }
+    }
   }
 }

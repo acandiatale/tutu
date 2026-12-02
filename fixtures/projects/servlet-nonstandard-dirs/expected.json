@@ -238,6 +238,35 @@
           "not_contains": "javax.servlet"
         }
       }
-    ]
+    ],
+    "packaging": {
+      "state": "ok",
+      "why": "",
+      "counts": {
+        "class": {
+          "asis": 3,
+          "missing": 0
+        },
+        "resource": {
+          "asis": 3,
+          "missing": 0
+        },
+        "page": {
+          "asis": 7,
+          "missing": 0
+        },
+        "descriptor": {
+          "asis": 1,
+          "missing": 0
+        }
+      },
+      "evidence_contains": [
+        "pom.xml: maven-war-plugin warSourceDirectory ${basedir}/STATIC"
+      ],
+      "artifacts_min": {
+        "asis": 1,
+        "result": 3
+      }
+    }
   }
 }

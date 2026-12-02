@@ -1041,3 +1041,40 @@ def test_journal_sequence_keeps_order(e2e):
     mm = e2e.evaluate(res, swapped, {"success": True}, journal, None)
     assert len(mm) == 1 and "after the first 1 of 2" in mm[0] and "source_encodings" in mm[0]
     assert "journal_sequence=3" in e2e.describe_expect("x", {"expect": ok})
+
+
+PACKAGING_REPORT = {"packaging": {
+    "state": "missing", "why": "", "mode": "auto", "evidence": ["APP/pom.xml: <module> ../DEV leaves its folder"],
+    "asis_artifacts": ["DEV/target/orders-web.war"], "result_artifacts": ["module/boot-jar/target/b.jar"],
+    "counts": {"resource": {"asis": 9, "found": 1, "missing": 8}, "page": {"asis": 6, "found": 0, "missing": 6}},
+    "missing": [{"kind": "page", "path": "index.jsp", "artifact": "orders-web.war", "module": "DEV",
+                 "source": "DEV/WebContent/index.jsp"},
+                {"kind": "resource", "path": "log4j.properties", "artifact": "orders-web.war", "module": "DEV",
+                 "source": "DEV/src/log4j.properties"}]}}
+
+
+def test_packaging_expectation_passes(e2e):
+    exp = {"packaging": {"state": "missing", "counts": {"resource": {"asis": 9, "missing": 8}, "page": {"missing": 6}},
+                         "missing_contains": [{"kind": "page", "path": "index.jsp", "module": "DEV"},
+                                              {"kind": "resource", "path": "regex:log4j\\..*"}],
+                         "missing_absent": [{"kind": "class"}],
+                         "evidence_contains": ["leaves its folder"],
+                         "artifacts_min": {"asis": 1, "result": 1}}}
+    assert _eval(e2e, exp, PACKAGING_REPORT) == []
+    assert "packaging(state=missing, missing_contains=2)" in e2e.describe_expect("f", {"expect": exp})
+
+
+def test_packaging_expectation_mismatches(e2e):
+    exp = {"packaging": {"state": "ok", "why": "regex:standard.*", "counts": {"page": {"missing": 5}, "class": {"asis": 1}},
+                         "missing_contains": [{"kind": "page", "path": "other.jsp"}],
+                         "missing_absent": [{"kind": "page", "path": "index.jsp"}],
+                         "evidence_contains": ["antrun"], "artifacts_min": {"result": 2}}}
+    mm = _eval(e2e, exp, PACKAGING_REPORT)
+    text = "\n".join(mm)
+    assert "packaging state='missing' expected 'ok'" in text and "packaging why=''" in text
+    assert "counts.page.missing=6 expected 5" in text and "counts.class.asis=0 expected 1" in text
+    assert "missing lacks" in text and "other.jsp" in text and "must not hold" in text
+    assert "evidence lacks 'antrun'" in text and "result_artifacts=1 expected >= 2" in text
+    assert _eval(e2e, {"packaging": {"state": "absent"}}, {"flags": []}) == []
+    assert _eval(e2e, {"packaging": {"state": "absent"}}, PACKAGING_REPORT) != []
+    assert _eval(e2e, {"packaging": {"state": "ok"}}, {"flags": []}) == ["no packaging record in report.json"]

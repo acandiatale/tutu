@@ -1102,6 +1102,51 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   defect as its expectation (`rootless-unlisted-module` asserted the deletion): when a rule changes, read what
   the old expectations asserted; a reviewer who runs the commit before beside the change finds regressions
   that 13,000 green tests do not.
+- **What the as-is build packaged is in what the result packages: a check (2026-12-02, v2.1z-cv; part 2 of the
+  work on projects without a root pom).** A full migration of the company layout builds and cannot start: the
+  as-is WAR held 9 classpath resources and 6 web files through the war plugin's `webResources` /
+  `warSourceDirectory`, the result's artifacts hold one. The user on the method: "그랭 저방식이 맞겠다 언제 빌드
+  플러그인 분석 파악하고 난리부르스 치는것보다 이렇게 결과물 맞추는게 맞겠다": the ARTIFACTS are compared, plugin
+  settings are not interpreted. At the end of planning the project is copied into the run folder and packaged
+  once (tests skipped, compile errors tolerated), the artifacts are listed (`logs/asis-artifacts.json`), the
+  copy is deleted; after the last passing build the result's artifacts are listed and every as-is entry that
+  no result artifact holds is reported: `RunReport.packaging`, flag `packaged-content-missing`, the Korean
+  guide's FIRST item 「결과물에 빠진 파일」, the English section "Packaged content". Nothing is carried yet (the
+  next part). Code `sbmig/analyze/packaged.py`, `Orchestrator._packaging_observe` / `_packaging_compare`,
+  settings `packaging_check`; contract `docs/INTERFACES.md` "v2.1z-cv", operators
+  `agent-doc/18-packaging-check.md`, fixture `rootless-eclipse-war`. Rules that are easy to break:
+  (1) **Never a verdict.** Exit code, `build=`, the result ZIP, the error list and the KB are identical with the
+  check off; the as-is side takes at most `budget_share` of the run's time left (it once used all of it and a
+  passing run ended `time-budget-exhausted`).
+  (2) **"Missing" is said only about an entry that was really compared.** An entry that could not be read
+  (size, ratio, read budget, time) and that no rule finds is `uncompared`; nothing missing and something
+  uncompared is `unknown`, never `ok`.
+  (3) **An entry is found by FOLLOWING THE FILE, not by comparing names and bytes**: same path; else the final
+  file its `source` became (the code-change view's origin map, `codediff.compute_origins`) packaged where Maven
+  maps it or with its content; else same content. One result entry credits one as-is entry. My first rules
+  (same path, `legacy-config/<same name>`, the same sha256 anywhere) reported a JSP as missing that the run had
+  moved AND converted to jakarta, in the first item of the guide, and called unrelated files found.
+  (4) **The project is never built or edited for this**; adjustments (`unpinned`: the failing version's pin of
+  a default-lifecycle plugin removed in the COPY; `skipped`: the recipe ladder's skip property) touch the copy
+  and that one Maven call, and are recorded only when the next build no longer fails there.
+  (5) The as-is build writes no `build` journal event (the page lists those as the run's builds), and a SIGTERM
+  during it removes the copy and is then delivered again, so the run ends as at any other moment.
+  (6) The archive reader is bounded by what it reads, not by what an archive claims (the central directory is
+  counted before `zipfile` sees it).
+  **Measured facts worth keeping:** `maven-war-plugin` 2.2 cannot load its mojo on JDK 21 (no WAR), and with
+  the `<version>` removed Maven uses the version of its own bindings and the WAR is complete; an old Lombok
+  crashes javac 21 even with `failOnError=false`, and `-Dmaven.main.skip=true` then fails in
+  `spring-boot-maven-plugin:repackage` (no main class): such projects end `unknown`; a standard-layout project
+  is `skipped` in `auto`, so this costs nothing there. Found by the check on an ordinary fixture and left for
+  the next part: `src/main/webapp/META-INF/context.xml` is in no artifact after a full migration. Seen and not
+  in scope: five restructure follow-up sentences have no Korean form and appear in English in the Korean guide.
+  **Lessons:** three review passes (12, 6, 1 reproduced findings), and the worst one was the PM's contract, not
+  the implementation: a rule that compares what two things LOOK like (name, bytes) fails as soon as the run
+  changes both, which is what a migration does; ask "what did this file become" instead. A patch rule added to
+  silence one false alarm (`legacy-config/<same name>`) made a false silence. "Observe at intake" made a
+  refused project pay for a build: put a costly step after the last cheap refusal. The reviewer found the time
+  budget defect by running the same project with the feature on and off; that comparison belongs in every
+  brief for a feature that "changes nothing".
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

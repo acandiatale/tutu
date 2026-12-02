@@ -58,7 +58,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
              "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
              "versions-tidy",                            # v2.1z-cq: the version tidy after the build ends partial
-             "boot2-multi-nocompile"]                    # v2.1z-cr: a reactor that does not compile on JDK 21 (ladder)
+             "boot2-multi-nocompile",                    # v2.1z-cr: a reactor that does not compile on JDK 21 (ladder)
+             "rootless-eclipse-war"]                     # v2.1z-cv: the as-is WAR packaged files no result artifact holds
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -131,6 +132,7 @@ BUILD_MATRIX = [
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
     ("versions-tidy", ".", "11", ""),                  # v2.1z-cq: Boot 2.7 reactor with pins above the Boot 4.1 BOM
     ("boot2-multi-nocompile", ".", "8", ""),           # v2.1z-cr: sun.misc.BASE64Encoder in domain: builds on 8 only
+    ("rootless-eclipse-war", "APP", "8", ""),          # v2.1z-cv: no root pom; APP aggregates ../DEV (Eclipse-layout WAR)
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -503,6 +505,29 @@ class ErrorEntriesExpect(BaseModel):
     kb_cases_min: int | None = Field(default=None, ge=0)
 
 
+class PackagingMissingExpect(BaseModel):
+    """v2.1z-cv: one entry of `report.packaging.missing` (every named field equal; `path` may be `regex:`)."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["class", "resource", "page", "descriptor", "deliverable"] | None = None
+    path: str | None = None
+    module: str | None = None
+    source: str | None = None
+    artifact: str | None = None
+
+
+class PackagingExpect(BaseModel):
+    """v2.1z-cv: report.packaging (scripts/e2e.py `evaluate_packaging`); state `absent` = no record."""
+    model_config = ConfigDict(extra="forbid")
+    state: Literal["ok", "missing", "unknown", "skipped", "absent"] | None = None
+    why: str | None = None
+    counts: dict[Literal["class", "resource", "page", "descriptor", "deliverable"],
+                 dict[Literal["asis", "found", "missing"], int]] = Field(default_factory=dict)
+    missing_contains: list[PackagingMissingExpect] = Field(default_factory=list)
+    missing_absent: list[PackagingMissingExpect] = Field(default_factory=list)
+    evidence_contains: list[str] = Field(default_factory=list)
+    artifacts_min: dict[Literal["asis", "result"], int] = Field(default_factory=dict)
+
+
 class Expect(BaseModel):
     model_config = ConfigDict(extra="forbid")
     success: bool
@@ -530,6 +555,7 @@ class Expect(BaseModel):
     error_entries: ErrorEntriesExpect | None = None             # v2.1 (servlet-javax-grid: the `sbmig-jakarta` try)
     structure_review: StructureReviewExpect | None = None       # v2 (flow-v2)
     scripts: ScriptsExpect | None = None                         # v2 (flow-v2)
+    packaging: PackagingExpect | None = None                     # v2.1z-cv: the packaging check
 
     @field_validator("flags", "forbidden_flags", "optional_bumped", "followups_contains")
     @classmethod
@@ -745,6 +771,8 @@ def test_base_config_has_exactly_8_optionals():
     assert "com.company.legacy:legacy-web-lib" not in {s.key for s in cfg.artifacts.optional}
 
 
+# v2.1z-cv: fixtures that set the packaging check's mode (boot3: `always`, so a standard layout is compared too)
+PACKAGING_OVERRIDES = {"boot3": "always"}
 OVERRIDES = {   # fixture → (top-level keys of its sbmig.e2e.yml besides llm / kb, legacy-web-lib version)
     "boot2-javax-lib-optional": ({"artifacts"}, "2.0.0"),
     "boot2-method-rename": ({"artifacts"}, "3.0.0"),
@@ -881,8 +909,12 @@ def test_fixture_config_override_keeps_8_optionals():
         assert cfg.upgrade.min_version == "2.0.0", name                   # the stand-in's Boot line starts there
         assert cfg.upgrade.xmlns_base.startswith("http://www.example.invalid/"), name
         assert len(cfg.artifacts.optional) == 8, name
+    for name, mode in PACKAGING_OVERRIDES.items():                  # v2.1z-cv: the packaging check's mode only
+        raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
+        assert set(raw) - LLM_KB == {"packaging_check"} and raw["packaging_check"] == {"mode": mode}, name
+        assert _effective_cfg(name).packaging_check.mode == mode, name
     plain = set(NAMES) - set(OVERRIDES) - set(COMPANY_OVERRIDES) - set(REWRITE_ONLY_OVERRIDES) - DISCOVERY_OFF_OVERRIDES \
-        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES) - set(UPGRADE_OVERRIDES)
+        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES) - set(UPGRADE_OVERRIDES) - set(PACKAGING_OVERRIDES)
     for name in plain:                                              # nothing but the replayed LLM and the own KB
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
         assert set(raw) == LLM_KB, name
