@@ -1069,6 +1069,39 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   report items; the folder layouts (`../DEV` as the WAR module, the Eclipse layout, antrun) join it: the LLM
   reads the build files, Maven resolves the paths, and one check compares what the as-is build packaged with
   what the result packages (memories `sbmig-versions-and-eol-libraries`, `company-layout-photos-2026-12-02`).
+- **The restructure deletes only what it accounts for, and what it keeps is outside the migrated build
+  (2026-12-02, v2.1z-ct; part 1 of the work on projects without a root pom).** The user's company layouts
+  (`APP` / `DB` / `DEV` / `STATIC`, no root pom) were rebuilt with made-up names in two shapes and run in the
+  three ways (`out/scratch/layout/`): one of six results behaves as before. Shape A: `APP/pom.xml` lists
+  `../DEV`, and `DEV` IS the WAR module (Eclipse layout: `src` with resources inside, `WebContent`, antrun
+  picking one `applicationContext<Variant>.xml`). Shape B: `APP/WEB/pom.xml` compiles `../../DEV/src` through a
+  custom compiler execution and copies DEV's pages and settings with antrun. Found on the way and fixed first:
+  the merge removed a merged module's folder WHOLE, with a sub-folder whose pom no aggregator lists, and the
+  report said its main class was "kept". Rules that are easy to break:
+  (1) A file leaves its place only when it was moved, merged into a written file, lost a `first-wins`
+  collision (saved under the run folder), or is a by-product directly under a merged module
+  (`sbmig/restructure/file_accounting.py`); the rest stays byte-identical; a removal without a reason is put
+  back from the start commit.
+  (2) **"Stays where it is" is only half a rule.** Every later step saw the kept files as part of the
+  application: a kept bean XML was imported by the generated application (build ok, start-up failed, where the
+  commit before had started), the structure review edited a kept pom, Maven was started on it. The other half:
+  ONE predicate `Workspace.is_outside_build` (persisted in `<run dir>/outside-build.json`); `Workspace.glob`
+  hides kept files from every finder, `walk()` / `zip_result` do not; the fix loop and the completion loop
+  refuse an edit to one. A new reader of project files goes through the workspace's finders, not `os.walk`.
+  (3) Sentences are written from where the files are after the merge, never from the analysis.
+  Flag `files-left-in-place` (attention code). **Measured, for the parts still open:** the full migration of
+  shape A builds and does not start (resources of `src` and the pages of `WebContent` are in no artifact, every
+  context variant is imported); all three ways fail on shape B (the recipes never read `DEV/src`); the upgrade
+  stops on a non-standard web root; a project that does not compile still yields a complete as-is war with
+  `-Dmaven.compiler.failOnError=false`, so "what was packaged before" can be OBSERVED instead of derived from
+  plugin settings (the generic check the user asked for: "일단 범용적으로 가는게 제일 좋아보이는데"). The user also
+  showed that an LLM reads such build files well (it found the hidden `DIR_DEV` link a person had missed) and
+  wants it used for the structure; agreed division: the LLM reads, Maven's effective pom resolves the paths,
+  the disk and the build confirm. **Lessons:** before telling the user that sbmig lacks something, grep for it
+  (I said "no ADF check"; `sbmig/analyze/adf.py` has refused ADF projects since v2.1z-d); a fixture can hold a
+  defect as its expectation (`rootless-unlisted-module` asserted the deletion): when a rule changes, read what
+  the old expectations asserted; a reviewer who runs the commit before beside the change finds regressions
+  that 13,000 green tests do not.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

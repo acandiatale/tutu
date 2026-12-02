@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import shutil
 import stat as _stat
 import subprocess
@@ -49,6 +50,8 @@ log = logging.getLogger("sbmig.core.workspace")
 # Job 모드에서 웹 파드가 이 파일로 실행 중단을 요청한다.
 # 엔진은 노드 사이, 수정 루프는 라운드 사이에서 확인하고 최종 빌드 없이 멈춘다
 STOP_REQUEST_FILE = "stop.request"
+# 재구성이 이관한 빌드 밖에 남겨 둔 파일 목록(실행 폴더 기준 파일 이름)
+OUTSIDE_BUILD_FILE = "outside-build.json"
 STOP_REQUEST_REASON = "stopped by user (stop.request) — the final `mvn clean package` did not run"
 
 GIT_TIMEOUT_S = 600.0      # 작업 공간 git 명령 하나의 타임아웃(초)
@@ -563,6 +566,8 @@ class Workspace:
         self.change_base_commit: Optional[str] = None
         # shield_ignored가 보관한 무시 파일. 없으면 None이다
         self._shield: Optional[_Shield] = None
+        # 재구성이 합친 모듈 폴더에 그대로 둔 파일. 이관한 빌드 밖이라 이후 단계는 프로젝트 파일로 보지 않는다
+        self.outside_build: frozenset[str] = self._load_outside_build()
         try:                                           # `dump-threads` 파일이 생기면 스레드 덤프를 남긴다
             from sbmig.core.diag import watch_dump_trigger
             watch_dump_trigger(self.run_dir)
@@ -709,6 +714,78 @@ class Workspace:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
 
+    def is_outside_build(self, rel: str | Path) -> bool:
+        """파일이 이관한 빌드 밖에 남겨 둔 파일이면 True를 반환한다. 재구성이 남긴 목록으로 판단한다.
+        경로 표기가 달라도 같은 파일이면 같은 답을 한다. 프로젝트 폴더 밖의 경로는 False다.
+
+        The one predicate every reader that takes project files as part of the application or the build asks
+        (`glob` / `pom_files` / `java_files` apply it themselves). The path is made relative to the root (absolute
+        paths, `.`, `..` and doubled separators resolved); a spelling that is not in the list but names the same
+        existing file as a listed one (another letter case on a case-insensitive file system) counts too, decided
+        by `os.path.samefile`, never by case folding. The list is persisted in `<run dir>/outside-build.json`, so
+        a workspace reopened on the run folder sees it too (docs/INTERFACES.md "v2.1z-ct")."""
+        if not self.outside_build:
+            return False
+        r = self._project_rel(rel)
+        if r is None:
+            return False
+        if r in self.outside_build:
+            return True
+        same = self._outside_by_fold().get(r.casefold())
+        if not same:
+            return False
+        here = self.root / r
+        try:
+            return here.exists() and any(os.path.samefile(here, self.root / k) for k in same
+                                         if os.path.lexists(self.root / k))
+        except OSError:
+            return False
+
+    def _project_rel(self, rel: str | Path) -> str | None:
+        """경로를 프로젝트 루트 기준의 정규화된 posix 경로로 바꾼다. 루트 밖이면 None을 반환한다."""
+        raw = str(rel).replace("\\", "/")
+        if not raw:
+            return None
+        if os.path.isabs(raw):
+            try:
+                raw = os.path.relpath(raw, str(self.root)).replace(os.sep, "/")
+            except ValueError:                         # Windows: another drive
+                return None
+        n = posixpath.normpath(raw)
+        if n in (".", "", "..") or n.startswith(("../", "/")):
+            return None
+        return n
+
+    def _outside_by_fold(self) -> dict[str, list[str]]:
+        cache = getattr(self, "_outside_fold_cache", None)
+        if cache is None or cache[0] is not self.outside_build:
+            folded: dict[str, list[str]] = {}
+            for k in self.outside_build:
+                folded.setdefault(k.casefold(), []).append(k)
+            cache = (self.outside_build, folded)
+            self._outside_fold_cache = cache
+        return cache[1]
+
+    def set_outside_build(self, paths: Iterable[str]) -> None:
+        """빌드 밖에 남겨 둔 파일 목록을 정하고 실행 폴더에 저장한다. 빈 목록이면 저장한 파일을 지운다."""
+        self.outside_build = frozenset(str(p).replace("\\", "/").strip("/") for p in paths if p)
+        path = self.run_dir / OUTSIDE_BUILD_FILE
+        try:
+            if self.outside_build:
+                path.write_text(json.dumps(sorted(self.outside_build), ensure_ascii=False, indent=1) + "\n",
+                                encoding="utf-8")
+            elif path.exists():
+                path.unlink()
+        except OSError as e:  # pragma: no cover - the run folder was writable a moment ago
+            log.warning("outside-build list not saved: %s", e)
+
+    def _load_outside_build(self) -> frozenset[str]:
+        try:
+            data = json.loads((self.run_dir / OUTSIDE_BUILD_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return frozenset()
+        return frozenset(str(p) for p in data if isinstance(p, str)) if isinstance(data, list) else frozenset()
+
     def is_ignored(self, rel: str) -> bool:
         """``rel``이 접수에서 무시하기로 한 폴더(pom 복사본 폴더) 안에 있으면 True를 반환한다."""
         r = str(rel).replace("\\", "/").strip("/")
@@ -735,13 +812,14 @@ class Workspace:
         if "/" in pattern or "\\" in pattern:
             return sorted(r for r in (self.rel(p) for p in self.root.rglob(pattern))
                           if ".git" not in r.split("/") and not is_build_output_path(r, self.root)
-                          and not self.is_ignored(r))
+                          and not self.is_ignored(r) and not self.is_outside_build(r))
         out: list[str] = []
         for rel_dir, dirnames, filenames in self.walk():
             for name in (*dirnames, *filenames):
                 if fnmatch.fnmatch(name, pattern):
                     out.append(f"{rel_dir}/{name}" if rel_dir else name)
-        return sorted(out)
+        # 빌드 밖에 남겨 둔 파일은 프로젝트 파일 목록에 넣지 않는다
+        return sorted(r for r in out if not self.is_outside_build(r))
 
     def java_files(self) -> list[str]:
         """프로젝트의 모든 .java 파일 경로를 반환한다."""

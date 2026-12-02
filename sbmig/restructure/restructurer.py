@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import os
 import posixpath
 import re
 import shutil
@@ -84,6 +85,7 @@ from .bundled_jars import (
     repository_state_fn,
     unused_jar_followup,
 )
+from .file_accounting import BYPRODUCT_DIRS, SETTINGS_DIR, account, is_byproduct, snapshot
 from .jsp_jakarta import rename_jsp_files
 from .legacy_apply import LegacyContextMixin
 from .pom_editor import PomEditError, PomEditor, property_ref
@@ -100,6 +102,9 @@ REPO_PIN_SOURCE = "repository newest release (the as-is build did not resolve it
 PARENT_NO_BOOT_BOM_FLAG = "parent-chain-no-boot-bom"
 # 대상 Boot BOM에서 고정한 버전 목록 노트의 접두어. `sbmig.report.handover`가 이 문구로 찾는다
 BOOT_PIN_NOTE_PREFIX = "dependency versions pinned from the target Spring Boot BOM (not managed by the parent chain):"
+# 합친 모듈 폴더에 남겨 둔 파일을 알리는 인수인계 줄의 앞부분과 플래그
+LEFT_IN_PLACE_PREFIX = "files kept in "
+LEFT_IN_PLACE_FLAG = "files-left-in-place"
 PARENT_NO_BOOT_BOM_PREFIX = "사내 부모 체인("
 
 
@@ -323,6 +328,14 @@ class _Ctx:
     bundled_done: set[str] = field(default_factory=set)    # 이번 재구성에서 이미 처리한 as-is jar 경로
     # 모듈이 하나인 Spring Boot 앱을 layout 방식으로 나누는 중이면 참이다. Boot 전용 배치를 더한다
     boot_split: bool = False
+    # 파일을 어디로 보냈는지 기록한다. 재구성이 끝나면 사라진 파일마다 이 기록으로 사유를 따진다
+    asis_files: set[str] | None = None                      # 재구성 전 프로젝트 파일. 읽지 못했으면 None
+    moved_from: set[str] = field(default_factory=set)       # 옮긴 파일의 원래 경로
+    merged_from: dict[str, str] = field(default_factory=dict)   # 내용을 다른 파일에 합치고 지운 파일 -> 그 파일
+    collision_from: dict[str, str] = field(default_factory=dict)    # 병합 충돌에서 진 복사본 -> 실행 폴더의 보관 사본
+    byproducts_removed: set[str] = field(default_factory=set)   # 없어진 모듈의 빌드, IDE 부산물이라 지운 파일
+    left_in_place: list[str] = field(default_factory=list)  # 합친 모듈 폴더에 남겨 둔 파일
+    start_commit: str | None = None                          # 이 단계를 시작할 때의 커밋. 모르면 None
 
     def p(self, *parts: str) -> str:
         """프로젝트 루트(``base``) 기준 경로를 워크스페이스 기준의 정규화된 경로로 바꾼다.
@@ -359,6 +372,11 @@ class _Ctx:
             return n
         files = [absrc] if absrc.is_file() else [x for x in absrc.rglob("*") if x.is_file()]
         rels = [dst if absrc.is_file() else f"{dst}/{f.relative_to(absrc).as_posix()}" for f in files]
+        if absrc.is_file():
+            self.moved_from.add(self.ws.rel(absrc))
+        else:
+            self.moved_from.update(self.ws.rel(f) for f in files)
+            self.moved_from.update(self.ws.rel(x) for x in absrc.rglob("*") if x.is_symlink())
         self.ws.move(src, dst)
         self.moves.append((src, dst))
         self.changed.update(rels)
@@ -651,6 +669,11 @@ class Restructurer(LegacyContextMixin):
         result = RestructureResult(ok=True)
         c = _Ctx(ws, profile, cfg, result, dict(params or {}), self.commit_enabled)
         start = self._start_point(ws)
+        c.start_commit = start
+        try:
+            c.asis_files = snapshot(ws.root)
+        except OSError as e:  # pragma: no cover - unreadable tree: the restructure itself fails on it
+            log.warning("restructure: project files not listed before the step: %s", e)
         try:
             # 모듈이 하나인 Boot 앱은 boot_single_module이 split이면 감싸지 않고 layout 방식으로 나눈다
             if mode == "layout" and c.params.get("boot_single"):
@@ -677,6 +700,8 @@ class Restructurer(LegacyContextMixin):
         # OpenRewrite는 JSP를 읽지 못한다. 그래서 파일이 최종 위치로 간 뒤 JSP의 javax 이름을 jakarta로 바꾼다
         # 재구성이 실패했으면 프로젝트를 되돌리므로 JSP도 건드리지 않는다
         self._jsp_jakarta(c)
+        if result.ok:
+            self._account_files(c, start)
         try:
             result.parent_manages_spring_boot_effective = self._manages_boot(c)
         except Exception as e:  # noqa: BLE001 - bookkeeping only
@@ -711,8 +736,11 @@ class Restructurer(LegacyContextMixin):
             return result
         try:
             if ws.head() == start and not ws.is_dirty():
+                Restructurer._clear_outside_build(ws)
                 return result
             ws.revert_to(start)
+            # 트리가 시작 상태로 돌아갔을 때만 목록을 비운다. 되돌리지 못했으면 목록이 지금 트리를 설명한다
+            Restructurer._clear_outside_build(ws)
         except Exception as e:  # noqa: BLE001 - say so instead of hiding the half-moved tree
             log.error("restructure: resetting the failed step to %s failed: %s", start[:12], e)
             result.notes.append(f"restructure not undone: resetting the tree to {start[:12]} failed ({e}); the "
@@ -722,6 +750,72 @@ class Restructurer(LegacyContextMixin):
         return RestructureResult(ok=False, error=result.error,
                                  notes=[f"restructure undone: the tree was reset to {start[:12]}, the commit "
                                         "before this step, because the step failed"])
+
+    def _account_files(self, c: _Ctx, start: str | None) -> None:
+        """재구성 전에 있던 파일 중 지금 그 자리에 없는 파일마다 사유를 따져 저널에 남긴다."""
+        if c.asis_files is None:
+            return
+        try:
+            after = snapshot(c.ws.root)
+        except OSError as e:  # pragma: no cover - the tree was readable a moment ago
+            log.warning("restructure: project files not listed after the step: %s", e)
+            return
+        acc = account(c.asis_files, after, moved_from=c.moved_from, where=c.new_location,
+                      merged=c.merged_from, byproducts=c.byproducts_removed, collisions=c.collision_from)
+        acc.left = list(c.left_in_place)
+        if acc.unaccounted:
+            log.error("restructure removed %d file(s) it does not account for: %s", len(acc.unaccounted),
+                      ", ".join(acc.unaccounted[:10]))
+            acc.put_back = self._put_back(c, start, acc.unaccounted)
+        try:
+            c.ws.journal(acc.journal())
+        except (OSError, AttributeError) as e:  # pragma: no cover - journal unavailable
+            log.debug("journal restructure_files skipped: %s", e)
+
+    def _put_back(self, c: _Ctx, start: str | None, paths: list[str]) -> int:
+        """사유 없이 사라진 파일을 시작 커밋에서 꺼내 원래 자리에 되돌리고 커밋한다. 되돌린 파일 수를 반환한다.
+        시작 커밋이 없거나 그 자리가 다른 것으로 채워졌으면 되돌리지 못한 파일을 노트로 남긴다.
+
+        A safety net behind every removal site: a file the restructure did not move, merge or list as a by-product is
+        never lost. Git itself writes them back (`git checkout <start> -- <paths>`), so a symlink stays a symlink
+        and the executable bit stays (the tree is committed before the step). A path git did not track at the start
+        (an ignored file) cannot be put back and is named."""
+        done: list[str] = []
+        failed: list[str] = []
+        todo: list[str] = []
+        for rel in paths:
+            target = c.ws.abs(rel)
+            # 시작 커밋이 없거나, 그 자리가 다시 채워졌거나, 상위 경로가 파일이 되었으면 되돌리지 않는다
+            if start is None or os.path.lexists(target) or any(
+                    p.is_file() for p in target.parents if p != c.ws.root and c.ws.root in p.parents):
+                failed.append(rel)
+                continue
+            try:
+                tracked = c.ws._git("cat-file", "-e", f"{start}:{rel}", check=False).returncode == 0
+            except (OSError, GitError):
+                tracked = False
+            (todo if tracked else failed).append(rel)
+        for i in range(0, len(todo), 200):
+            batch = todo[i:i + 200]
+            try:
+                c.ws._git("checkout", start or "", "--", *batch)
+                done += batch
+            except (OSError, GitError) as e:
+                log.error("restructure: %d file(s) could not be put back: %s", len(batch), e)
+                failed += batch
+        if done:
+            c.note(f"restructure put back {len(done)} file(s) it had removed without a reason: "
+                   f"{', '.join(done[:5])}{' …' if len(done) > 5 else ''}")
+            c.commit("restructure: files put back")
+        if failed:
+            c.note(f"restructure removed {len(failed)} file(s) without a reason and could not put them back: "
+                   f"{', '.join(failed[:5])}{' …' if len(failed) > 5 else ''}")
+        return len(done)
+
+    @staticmethod
+    def _clear_outside_build(ws: Workspace) -> None:
+        if hasattr(ws, "set_outside_build"):
+            ws.set_outside_build([])
 
     # ================================================================== JSP javax를 jakarta로
     def _jsp_jakarta(self, c: _Ctx) -> None:
@@ -937,7 +1031,7 @@ class Restructurer(LegacyContextMixin):
         src = c.profile.source
         mods = [c.p(m) for m in (c.comp_rel, c.boot_rel, c.front_rel) if m]
         left: dict[str, list[str]] = {}
-        for p in src.jsp_paths:
+        for p in self._lc_in_build(c, src.jsp_paths):       # 합친 모듈 폴더에 남긴 JSP는 남긴 파일 줄이 알린다
             if c.new_location(p) != p or not c.ws.exists(p):
                 continue
             if any(p == m or p.startswith(m + "/") for m in mods):
@@ -978,8 +1072,11 @@ class Restructurer(LegacyContextMixin):
             return
         removed: list[str] = []
         for f in sorted(x for x in stash.rglob("*.xml") if x.is_file()):
+            # 복사본의 원본이거나 legacy-config의 같은 이름 파일과 바이트가 같을 때만 지운다. 다른 내용이면 남긴다
             if c.ws.rel(f) in c.legacy_copied_from or (legacy / f.name).is_file() and \
+                    (legacy / f.name).read_bytes() == f.read_bytes() and \
                     "springframework.org/schema/beans" in f.read_text(encoding="utf-8", errors="replace"):
+                c.merged_from[c.ws.rel(f)] = c.ws.rel(legacy / f.name)
                 c.ws.delete(c.ws.rel(f))
                 removed.append(f.name)
         if removed:
@@ -1484,6 +1581,9 @@ class Restructurer(LegacyContextMixin):
                             mc.identical = False
                             mc.saved_copies.append(saved_path(label, rel))
                             to_save.append((src, saved_path(label, rel)))
+                            c.collision_from[src] = saved_path(label, rel)
+                        else:
+                            c.merged_from[src] = dst
                         continue
                     seen[dst] = (label, src)
                     if src != dst:
@@ -1493,6 +1593,7 @@ class Restructurer(LegacyContextMixin):
             rel = dst[len(comp) + 1:]
             texts = [c.ws.abs(s_).read_bytes() for _, s_ in copies]
             mc = MergeConflict(path=rel, kept_from=copies[0][0], dropped_from=[lb for lb, _ in copies[1:]])
+            c.merged_from.update((s_, dst) for _, s_ in copies[1:])
             if all(t_ == texts[0] for t_ in texts):
                 mc.identical = True
             else:
@@ -1505,11 +1606,8 @@ class Restructurer(LegacyContextMixin):
         # pom 패키징 모듈의 src/는 합치지 않고 저장만 한다. Maven이 컴파일한 적 없는 코드라 합치면 컴파일 오류만 생긴다
         for _label, mdir, ed in pom_mods:
             if c.ws.abs(c.p(mdir, "src")).is_dir():
-                for f in sorted(x for x in c.ws.abs(c.p(mdir, "src")).rglob("*") if x.is_file()):
-                    rel = f"src/{f.relative_to(c.ws.abs(c.p(mdir, 'src'))).as_posix()}"
-                    to_save.append((c.p(mdir, rel), saved_path(mdir, rel)))
                 c.followup(f"pom-packaging module {mdir} has a src/ directory Maven never compiled; not merged — "
-                           f"saved under {c.ws.run_dir}/merge-conflicts/{mdir}/src/")
+                           f"left in place at {c.p(mdir, 'src')}/")
         for src, saved in to_save:
             target = c.ws.run_dir / saved
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1576,18 +1674,9 @@ class Restructurer(LegacyContextMixin):
                      if d.key not in internal]
         self._write_comp_pom(c, [root, *(ed for _, _, ed in all_merged)], coords, comp, packaging, exclude=internal,
                              copy_props_from=eds)
-        for label, mdir_, ed in all_merged:
-            mdir = c.p(mdir_)
-            if mdir != comp and c.ws.exists(mdir):
-                if any(x == mdir or x.startswith(mdir + "/") for x in (comp, boot)):
-                    # as-is 모듈 디렉토리가 회사 모듈 디렉토리와 겹치면 디렉토리 대신 pom만 지운다
-                    # 방금 합친 파일이 사라지지 않게 하기 위해서다
-                    c.ws.delete(f"{mdir}/pom.xml")
-                else:
-                    c.ws.delete(mdir)
-                    self._prune_empty_parents(c, mdir)
-            if ed.packaging() != "ear":
-                c.note(f"merged module {label} into {c.comp_rel} (module directory removed)")
+        self._clear_merged_dirs(c, all_merged, comp, boot)
+        # 합친 모듈의 main 클래스 중 소스가 comp에 들어온 것만 모듈별 후속 작업으로 알린다
+        c.module_mains = {f for _, found in mains for f in found if self._java_file(c, f, [comp])}
         c.result.merged_modules = [label for label, _, ed in all_merged if ed.packaging() != "ear"]
         c.commit("restructure: merge as-is modules into comp-jar")
 
@@ -1610,6 +1699,8 @@ class Restructurer(LegacyContextMixin):
             self._keep_boot(c, kept_ed, kept[0], kept_dir, boot, comp, coords, lib, merged_internal,
                             root=root if inherits_root else None)
             self._shadowed_boot_resources(c, comp, boot)
+            # 남긴 boot 모듈에는 Application을 만들지 않는다. 남기거나 모듈 밖에 있는 main 클래스는 여기서 알린다
+            self._main_class_followups(c, boot, [comp], kept_sentence=False)
         else:
             moved_main, moved_tests = self._populate_boot(c, [comp], boot)
             final_name = root.text_of(root.find("build"), "finalName") if root.find("build") is not None else None
@@ -1627,10 +1718,147 @@ class Restructurer(LegacyContextMixin):
         self._ear_followups(c, ear_roots)
         kind = "WAR" if c.boot_war else "jar"
         for label, found in mains:
+            found = [f for f in found if f in c.module_mains]
+            if not found:
+                continue
             c.followup(f"module {label} had main class{'es' if len(found) > 1 else ''} {', '.join(found)} (a standalone "
                        f"batch?): merged into {c.comp_rel} — run it from the boot {kind}'s classpath or keep it as its "
                        "own module")
         c.commit("restructure: comp-jar / boot-jar layout (merged)")
+
+    def _clear_merged_dirs(self, c: _Ctx, all_merged: list[tuple[str, str, PomEditor]], comp: str,
+                           boot: str) -> None:
+        """합친 모듈 폴더에서 재구성이 사유를 댈 수 있는 파일만 지운다.
+        - 모듈 pom은 comp pom에 합쳤으니 지운다
+        - 모듈 폴더 바로 아래의 빌드, IDE 부산물은 지우고 기록한다
+        - 나머지는 그 자리에 둔다. 어느 aggregator도 나열하지 않은 pom이 있는 하위 폴더도 통째로 남는다
+        남긴 파일은 최상위 폴더마다 인수인계 한 줄과 플래그 ``files-left-in-place``로 알린다.
+
+        A module folder that holds a generated module (comp / boot / front) loses only its pom, as before. Empty
+        folders the moves left behind are pruned. Files left are recorded in `c.left_in_place` (the journal event
+        `restructure_files` lists them); later steps skip the poms among them (`_project_poms`)."""
+        keep_out = [x for x in (comp, boot, c.p(c.front_rel) if c.front_rel else None) if x]
+        cleared: list[tuple[str, str, PomEditor]] = []
+        # 같은 내용이 comp에 이미 있는 중복 파일과 줄을 합친 등록 파일은 지운다. 내용은 comp에 있다
+        # 충돌에서 진 복사본도 지운다. 실행 폴더의 merge-conflicts/에 보관했고 후속 작업이 이름을 댄다
+        for src_ in sorted({*c.merged_from, *c.collision_from}):
+            if c.ws.abs(src_).is_file():
+                c.ws.delete(src_)
+        for label, mdir_, ed in all_merged:
+            mdir = c.p(mdir_)
+            if mdir == comp or not c.ws.abs(mdir).is_dir():
+                continue
+            pom = f"{mdir}/pom.xml"
+            if c.ws.exists(pom):
+                c.merged_from[pom] = f"{comp}/pom.xml"
+                c.ws.delete(pom)
+            if any(x == mdir or x.startswith(mdir + "/") or mdir in (".", "") for x in keep_out):
+                # as-is 모듈 폴더 안에 회사 모듈이 생겼으면 pom만 지운다. 방금 합친 파일을 지우지 않기 위해서다
+                if ed.packaging() != "ear":
+                    c.note(f"merged module {label} into {c.comp_rel} (module pom removed; the folder holds the "
+                           "generated modules)")
+                continue
+            for child in sorted(c.ws.abs(mdir).iterdir()):
+                name = child.name
+                is_dir = child.is_dir() and not child.is_symlink()
+                if is_dir and name == SETTINGS_DIR:
+                    # IDE 설정 폴더는 IDE가 쓰는 파일만 지운다. 다른 파일이 있으면 폴더와 함께 남는다
+                    for f in sorted(child.iterdir()):
+                        if (f.is_file() or f.is_symlink()) and is_byproduct(f"{SETTINGS_DIR}/{f.name}"):
+                            c.byproducts_removed.add(c.ws.rel(f))
+                            c.ws.delete(c.ws.rel(f))
+                    continue
+                if not (name in BYPRODUCT_DIRS if is_dir else is_byproduct(name)):
+                    continue
+                rel = c.ws.rel(child)
+                if is_dir:
+                    c.byproducts_removed.update(c.ws.rel(f) for f in child.rglob("*")
+                                                if f.is_file() or f.is_symlink())
+                else:
+                    c.byproducts_removed.add(rel)
+                c.ws.delete(rel)
+            cleared.append((label, mdir, ed))
+        for _label, mdir, _ed in sorted(cleared, key=lambda e: len(e[1]), reverse=True):
+            self._prune_empty_dirs(c, mdir)
+            if not c.ws.abs(mdir).exists():
+                self._prune_empty_parents(c, mdir)
+        left: list[str] = []
+        for _label, mdir, _ed in cleared:
+            base = c.ws.abs(mdir)
+            if base.is_dir():
+                left += [c.ws.rel(f) for f in base.rglob("*") if (f.is_file() or f.is_symlink())
+                         and ".git" not in f.relative_to(base).parts]
+        left = sorted(set(left))
+        c.left_in_place = left
+        c.result.left_in_place = list(left)
+        # 이후 단계가 이 파일들을 애플리케이션이나 빌드의 일부로 보지 않게 작업 공간에 알린다
+        if hasattr(c.ws, "set_outside_build"):
+            c.ws.set_outside_build([*getattr(c.ws, "outside_build", ()), *left])
+        for label, mdir, ed in cleared:
+            if ed.packaging() == "ear":
+                continue
+            n = sum(1 for f in left if f.startswith(mdir + "/"))
+            c.note(f"merged module {label} into {c.comp_rel} "
+                   + (f"({n} file{'s' if n != 1 else ''} left in its folder)" if n else "(module directory removed)"))
+        self._left_followups(c, left)
+
+    def _left_followups(self, c: _Ctx, left: list[str]) -> None:
+        """남겨 둔 파일을 최상위 폴더마다 인수인계 한 줄로 알리고 플래그를 단다."""
+        if not left:
+            return
+        by_top: dict[str, list[str]] = {}
+        for f in left:
+            rel = f[len(c.base) + 1:] if c.base and f.startswith(c.base + "/") else f
+            by_top.setdefault(c.p(rel.split("/")[0]), []).append(f)
+
+        def rank(f: str) -> tuple[int, str]:
+            name = posixpath.basename(f)
+            return (0 if name == "pom.xml" else 1 if name.endswith(".java") else 2, f)
+
+        changed = self._changed_before_step(c, left)
+        for top, files in sorted(by_top.items()):
+            shown = ", ".join(sorted(files, key=rank)[:3])
+            n = len(files)
+            m = sum(1 for f in files if f in changed)
+            c.followup(f"{LEFT_IN_PLACE_PREFIX}{top}, outside the migrated build: {n} file{'s' if n != 1 else ''}, "
+                       f"e.g. {shown}{' …' if n > 3 else ''}"
+                       + (f"; the automatic conversion had already changed {m} of them" if m else ""))
+        if LEFT_IN_PLACE_FLAG not in c.result.flags:
+            c.result.flags.append(LEFT_IN_PLACE_FLAG)
+
+    @staticmethod
+    def _changed_before_step(c: _Ctx, paths: list[str]) -> set[str]:
+        """``paths`` 중 첫 커밋(올린 그대로의 트리)과 이 단계 시작 사이에 바뀐 파일을 반환한다.
+        시작 커밋이나 git을 알 수 없으면 빈 집합을 반환한다.
+
+        The commits between are the intake's and the recipe run's ("the automatic conversion")."""
+        if not paths or not c.start_commit:
+            return set()
+        try:
+            roots = c.ws._git("rev-list", "--max-parents=0", c.start_commit, check=False).stdout.split()
+            if not roots:
+                return set()
+            out = c.ws._git("-c", "core.quotepath=off", "diff", "--name-only", "-z", "--no-renames", roots[-1],
+                            c.start_commit, check=False).stdout
+        except (GitError, OSError) as e:
+            log.debug("restructure: changes before the step not read: %s", e)
+            return set()
+        return {x for x in (out or "").split("\0") if x} & set(paths)
+
+    def _java_file(self, c: _Ctx, fqcn: str, dirs: list[str]) -> str | None:
+        """FQCN의 소스 파일을 ``dirs`` 아래에서 찾아 워크스페이스 기준 경로를 반환한다. 없으면 None을 반환한다."""
+        tail = fqcn.replace(".", "/") + ".java"
+        name = posixpath.basename(tail)
+        for d in dirs:
+            base = c.ws.abs(d)
+            if not base.is_dir():
+                continue
+            for f in sorted(base.rglob(name)):
+                rel = c.ws.rel(f)
+                if (rel == tail or rel.endswith("/" + tail)) and ".git" not in f.parts \
+                        and not is_build_output_path(rel, c.ws.root):
+                    return rel
+        return None
 
     @staticmethod
     def _internal_keys(c: _Ctx, root: PomEditor, coords: GAV, merged: list[PomEditor],
@@ -1686,9 +1914,15 @@ class Restructurer(LegacyContextMixin):
         nested = [d for d in other_dirs if d.startswith(mdir + "/") or mdir in (".", "")]
         moved: list[str] = []
         if base.is_dir():
+            # pom이 있는 하위 폴더는 어느 aggregator도 나열하지 않은 모듈이다. 보관 폴더로 옮기지 않고 그대로 둔다
+            own_poms = {posixpath.dirname(x.relative_to(base).as_posix()) for x in base.rglob("pom.xml")
+                        if x.is_file() and x.parent != base}
             for f in sorted(x for x in base.rglob("*") if x.is_file()):
                 rel = f.relative_to(base).as_posix()
-                if rel == "pom.xml" or rel.split("/")[0] == "target":
+                if any(rel.startswith(d + "/") for d in own_poms):
+                    continue
+                # pom은 comp pom에 합치고, 빌드와 IDE 부산물은 모듈 폴더를 정리할 때 지운다
+                if rel == "pom.xml" or is_byproduct(rel):
                     continue
                 if any(c.p(mdir, rel).startswith(c.p(d) + "/") for d in nested):
                     continue
@@ -2654,10 +2888,10 @@ class Restructurer(LegacyContextMixin):
             c.followup(f"JSPs are in the front jar ({c.front_rel}/{c.cfg.layout.front_jsp_dir}) but {c.boot_rel} is an "
                        "executable jar: Spring Boot does not serve JSPs from an executable jar — set "
                        "layout.jsp_boot_packaging: war or replace the JSPs")
-        elif src.jsp_count > 0:
+        elif src.jsp_count > 0 and (jsp_root := self._jsp_root(c, comp_dirs)) is not None:
             deps.append(GAV(group_id="org.apache.tomcat.embed", artifact_id="tomcat-embed-jasper"))
             c.note("tomcat-embed-jasper added to boot-jar for JSP support")
-            c.followup("JSPs under src/main/webapp require tomcat-embed-jasper and may need relocation to "
+            c.followup(f"JSPs under {jsp_root} require tomcat-embed-jasper and may need relocation to "
                        "src/main/resources/META-INF/resources to be served from an executable jar")
         if moved_tests:
             # as-is의 test 의존성을 모두 가져온다. 옮긴 @SpringBootTest는 as-is 모듈과 같은 테스트 classpath가 필요하다
@@ -2716,8 +2950,10 @@ class Restructurer(LegacyContextMixin):
         c.save(boot_ed)
         if not moved_main:
             self._generate_application(c, boot, comp_dirs)
-        elif c.boot_war:
-            self._initializer_followup(c, boot, moved_main)
+        else:
+            self._main_class_followups(c, boot, comp_dirs, kept_sentence=False)
+            if c.boot_war:
+                self._initializer_followup(c, boot, moved_main)
         # Boot 앱을 나눌 때는 앱의 뷰 설정을 고치지 않는다. JSP의 웹 경로가 그대로다
         if c.jsp_moved and not c.boot_split:
             self._jsp_view_props(c, boot)
@@ -2763,6 +2999,49 @@ class Restructurer(LegacyContextMixin):
                 ed.reindent(p)
         c.save(ed)
 
+    def _main_class_followups(self, c: _Ctx, boot: str, comp_dirs: list[str], *, kept_sentence: bool) -> None:
+        """분석이 찾은 main 클래스마다 소스가 지금 있는 곳에 맞는 후속 작업을 남긴다.
+        - comp에 들어온 클래스는 생성한 Application이 실행하지 않는다고 알린다(``kept_sentence``가 참일 때)
+        - 합친 모듈 폴더에 남겨 둔 클래스와 모듈 밖에 있는 클래스는 이번 빌드에 들어가지 않는다고 알린다
+        합친 모듈에서 comp로 들어온 클래스(``c.module_mains``)는 ``_merge``가 모듈마다 따로 알린다."""
+        src = c.profile.source
+        rest = [x for x in src.psvm_classes if x not in c.module_mains]     # module_mains는 _merge가 따로 알린다
+        # 소스가 지금 어디 있는지로 문장을 고른다. comp에 들어온 클래스만 comp에 남겼다고 쓴다
+        in_comp = [x for x in rest if self._java_file(c, x, comp_dirs)]
+        if in_comp and kept_sentence:
+            c.followup("existing main class(es) " + ", ".join(in_comp) + " kept in comp-jar; they are "
+                       "not invoked by the generated Spring Boot Application")
+        left = set(c.left_in_place)
+        for x in rest:
+            if x in in_comp:
+                continue
+            where = self._java_file(c, x, [c.p()])
+            if where is None:
+                continue
+            if where in left:
+                c.followup(f"main class {x} is kept at {where}, outside the migrated build: the migrated build does "
+                           "not include it")
+            elif not any(where.startswith(m + "/") for m in (boot, c.p(c.front_rel) if c.front_rel else boot)):
+                c.followup(f"main class {x} is at {where}, outside the modules of the migrated build: the migrated "
+                           "build does not include it")
+
+    def _jsp_root(self, c: _Ctx, comp_dirs: list[str]) -> str | None:
+        """JSP가 들어온 소스 모듈의 웹 폴더 이름을 반환한다. JSP가 한 개도 들어오지 않았으면 None을 반환한다.
+        분석이 JSP 경로를 모르면 예전처럼 ``src/main/webapp``을 반환한다."""
+        src = c.profile.source
+        if not src.jsp_paths:
+            return "src/main/webapp"
+        roots: list[str] = []
+        for p in src.jsp_paths:
+            loc = c.new_location(p)
+            for d in comp_dirs:
+                if loc.startswith(d + "/") and c.ws.exists(loc):
+                    rel = loc[len(d) + 1:]
+                    roots.append("src/main/webapp" if rel.startswith("src/main/webapp/") else f"{d}/{rel.split('/')[0]}")
+        if not roots:
+            return None
+        return "src/main/webapp" if "src/main/webapp" in roots else roots[0]
+
     def _generate_application(self, c: _Ctx, boot: str, comp_dirs: list[str]) -> None:
         """boot 모듈에 Application 클래스를 생성한다(``templates/Application.java.j2``).
         패키지는 분석에서 찾은 base package다. 모르면 ``com.company.app``을 쓰고 경고를 남긴다.
@@ -2786,7 +3065,7 @@ class Restructurer(LegacyContextMixin):
             c.note(f"class {pkg}.{L.application_class_name} already exists in comp-jar; generated {cls}")
         servlet = self._servlet_scan(c)
         imports: list[str] = []
-        if L.import_xml_bean_configs and src.xml_bean_configs:
+        if L.import_xml_bean_configs and self._lc_in_build(c, src.xml_bean_configs):
             # 시작 XML만 바이트 그대로 복사하고(EUC-KR 선언 유지) 복사본만 고친다
             imports = self._lc_xml_imports(c, boot, comp_dirs)
         self._lc_project_sentences(c, boot, comp_dirs)
@@ -2796,10 +3075,7 @@ class Restructurer(LegacyContextMixin):
                       case_type=c.profile.case_type.value if isinstance(c.profile.case_type, CaseType)
                       else str(c.profile.case_type))
         c.write(f"{boot}/src/main/java/{pkg_path}/{cls}.java", text)
-        rest = [x for x in src.psvm_classes if x not in c.module_mains]     # module_mains는 _merge가 따로 알린다
-        if rest:
-            c.followup("existing main class(es) " + ", ".join(rest) + " kept in comp-jar; they are "
-                       "not invoked by the generated Spring Boot Application")
+        self._main_class_followups(c, boot, comp_dirs, kept_sentence=True)
 
     def _web_followups(self, c: _Ctx) -> None:
         """web.xml마다 후속 작업 하나를 남긴다. 문구는 실제로 생성한 것에 맞춘다.
@@ -2811,7 +3087,9 @@ class Restructurer(LegacyContextMixin):
         scan_note = ("; its @WebServlet / @WebFilter / @WebListener classes are registered by @ServletComponentScan on "
                      "the generated Application" if self._servlet_scan(c) and c.web_plan_annotated else "")
         mode = c.cfg.layout.web_xml_registrations
-        for i, p in enumerate(src.web_xml_paths or ([] if not src.has_web_xml else ["src/main/webapp/WEB-INF/web.xml"])):
+        paths = self._lc_web_xml_paths(c) if src.web_xml_paths else (
+            ["src/main/webapp/WEB-INF/web.xml"] if src.has_web_xml else [])
+        for i, p in enumerate(paths):
             loc = c.new_location(p)
             where = ("is kept for reference only (not packaged as the WAR's WEB-INF/web.xml)" if c.boot_war
                      else "is not read by the embedded Tomcat")
@@ -2842,11 +3120,12 @@ class Restructurer(LegacyContextMixin):
 
         L = c.cfg.layout
         src = c.profile.source
-        if L.web_xml_registrations != "generate" or not src.web_xml_paths:
-            if src.web_xml_paths:                      # followup 정책이어도 web.xml 안내 문장은 남긴다
-                self._lc_web_xml_sentences(c, boot, src.web_xml_paths[0], None)
+        web_xmls = self._lc_web_xml_paths(c)
+        if L.web_xml_registrations != "generate" or not web_xmls:
+            if web_xmls:                               # followup 정책이어도 web.xml 안내 문장은 남긴다
+                self._lc_web_xml_sentences(c, boot, web_xmls[0], None)
             return
-        asis = src.web_xml_paths[0]
+        asis = web_xmls[0]
         loc = c.new_location(asis)
         if not c.ws.exists(loc):
             c.note(f"web.xml {asis} not found at {loc}; no WebXmlRegistrations generated")
@@ -3446,12 +3725,13 @@ class Restructurer(LegacyContextMixin):
     def _large_media_note(self, c: _Ctx) -> None:
         """분석에서 찾은 큰 미디어 파일이 front / comp jar에 들어간다는 노트를 남기고, 파일 서버로 옮기기를 권한다."""
         src = c.profile.source
-        if not src.large_media_files:
+        media = self._lc_in_build(c, src.large_media_files)
+        if not media:
             return
         mb = src.large_media_bytes / (1024 * 1024)
-        c.note(f"{len(src.large_media_files)} large media file(s) ({mb:.0f} MB) are packaged into the front / comp "
-               f"jar: consider moving them to a file server ({', '.join(src.large_media_files[:3])}"
-               f"{' …' if len(src.large_media_files) > 3 else ''})")
+        c.note(f"{len(media)} large media file(s) ({mb:.0f} MB) are packaged into the front / comp "
+               f"jar: consider moving them to a file server ({', '.join(media[:3])}"
+               f"{' …' if len(media) > 3 else ''})")
 
     @staticmethod
     def _prune_empty_dirs(c: _Ctx, rel: str) -> None:
@@ -4073,8 +4353,10 @@ class Restructurer(LegacyContextMixin):
         """루트 pom을 먼저, 그다음 프로젝트의 나머지 pom을 모두 반환한다.
         src/ 아래 pom은 뺀다. 테스트 데이터다."""
         root_rel = c.p("pom.xml")
+        left = set(c.left_in_place)                    # 합친 모듈 폴더에 남겨 둔 pom은 손대지 않는다
         poms = [p for p in c.ws.pom_files()
-                if "/src/" not in f"/{p}" and (not c.base or p.startswith(c.base + "/")) and p != root_rel]
+                if "/src/" not in f"/{p}" and (not c.base or p.startswith(c.base + "/")) and p != root_rel
+                and p not in left]
         return ([root_rel] if c.ws.exists(root_rel) else []) + poms
 
     def _all_poms_pass(self, c: _Ctx, *, java_fix: bool, boot_plugin_fix: bool = False,

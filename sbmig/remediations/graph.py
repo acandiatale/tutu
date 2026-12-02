@@ -384,6 +384,21 @@ class _Holder:
         return self.paths.project(base, self.project_root)
 
     @property
+    def outside_build(self) -> list[str]:
+        """이관이 빌드 밖에 남겨 둔 파일 목록(프로젝트 루트 기준)을 반환한다. 이관에 이어 실행할 때만 있다.
+
+        Read from the migration's run folder (`<run dir>/outside-build.json`, the parent of `remediation/`); a
+        remediation-only run has no restructure and so no list."""
+        import json
+
+        from sbmig.core.workspace import OUTSIDE_BUILD_FILE
+        try:
+            data = json.loads((self.paths.root.parent / OUTSIDE_BUILD_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [str(x) for x in data if isinstance(x, str)] if isinstance(data, list) else []
+
+    @property
     def project_paths(self) -> list[str]:
         """프로젝트 루트 기준의 manifest 파일 경로 목록. ``verify_text_only``에서 쓴다."""
         pr = self.project_root
@@ -2004,10 +2019,16 @@ def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
     log.info("remediation round %s: the candidate build failed; running the build fix loop (%.0f s at most)", r,
              seconds)
     try:
+        from sbmig.loop.callee import takes_keyword
+
+        extra: dict[str, Any] = {}
+        kept = h.outside_build
+        if kept and takes_keyword(c.fixer.run, "outside_build"):
+            extra["outside_build"] = kept                 # 이관이 빌드 밖에 남겨 둔 파일은 수정 루프가 다루지 않는다
         res = c.fixer.run(h.cfg, h.project(cand), work, run_id=f"{st.id}-fix-r{r}",
                           targets=list(getattr(st, "build_targets", None) or []),
                           applied=_applied_proposals(h, r), manifest_paths=h.project_paths, first_outcome=outcome,
-                          stop=h.stop, deadline=deadline, journal=h.journal)
+                          stop=h.stop, deadline=deadline, journal=h.journal, **extra)
     except Exception as e:  # noqa: BLE001 - 수정 루프는 예외를 던지지 않는 계약이지만, 던져도 조치 실행은 계속한다
         # 수정본은 읽기만 했으니 완성 표시는 그대로 둔다. 고치지 못한 다른 경우처럼 실패한 수정본을 내보낸다
         log.warning("remediation round %s: the fix loop raised %s", r, type(e).__name__, exc_info=True)

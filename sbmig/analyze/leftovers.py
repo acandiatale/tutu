@@ -265,6 +265,8 @@ def tracked_files(view: Any) -> list[str]:
         raise _Incomplete("not-git" if "not a git repository" in err else f"git: {err.strip()[:120]}")
     out: list[str] = []
     ignored = getattr(view, "is_ignored", None) if not isinstance(view, (str, os.PathLike)) else None
+    # 재구성이 이관한 빌드 밖에 남겨 둔 파일은 남은 사용처가 아니다
+    outside = getattr(view, "is_outside_build", None) if not isinstance(view, (str, os.PathLike)) else None
     for item in (cp.stdout or b"").split(b"\0"):
         if not item or b"\t" not in item:
             continue
@@ -273,7 +275,7 @@ def tracked_files(view: Any) -> list[str]:
         if mode not in (b"100644", b"100755"):
             continue                               # 링크(120000)와 하위 모듈(160000)은 읽지 않는다
         rel = path.decode("utf-8", "replace")
-        if callable(ignored) and ignored(rel):
+        if (callable(ignored) and ignored(rel)) or (callable(outside) and outside(rel)):
             continue
         out.append(rel)
     return out
@@ -283,6 +285,7 @@ def walked_files(view: Any, max_files: int) -> list[str]:
     """git 작업 트리가 아닐 때 쓰는 목록이다. 폴더를 직접 훑어 일반 파일의 상대 경로를 반환한다.
     .git, target, node_modules와 링크는 들어가지 않는다. ``max_files``개를 넘으면 ``_Incomplete``다."""
     root = _root_of(view)
+    outside = getattr(view, "is_outside_build", None) if not isinstance(view, (str, os.PathLike)) else None
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(str(root)):
         dirnames[:] = sorted(d for d in dirnames if d not in (".git", "target", "node_modules", ".idea"))
@@ -291,7 +294,10 @@ def walked_files(view: Any, max_files: int) -> list[str]:
             p = Path(dirpath) / name
             if p.is_symlink():
                 continue
-            out.append(name if rel_dir == "." else f"{rel_dir}/{name}")
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if callable(outside) and outside(rel):
+                continue
+            out.append(rel)
             if len(out) > max_files * 50:
                 raise _Incomplete("max-files")
     return out

@@ -493,3 +493,29 @@ def test_the_new_fields_are_in_the_json_only_when_set_and_round_trip():
                                                       llm_calls=2)])
     back = RoundState.from_dict(rs.to_dict())
     assert back.fix_discarded == rs.fix_discarded and isinstance(back.fix_discarded[0], FixResult)
+
+
+# ------------------------------------------------------------------------- files kept outside the migrated build
+KEPT = "batch/src/main/java/com/x/Old.java"
+
+
+def _kept_tree(tmp_path: Path) -> Path:
+    return make_tree(tmp_path, files={**FILES, KEPT: "class Old {}\n"})
+
+
+def test_without_the_migrations_list_a_kept_source_is_an_ordinary_editable_file(rcfg, tmp_path):
+    tree = _kept_tree(tmp_path)
+    res = run(rcfg, tree, manifest=sorted([*FILES, KEPT]),
+              scripts=[write_script({FOO: "class Foo { ok }\n", KEPT: "class Old { edited }\n"})])
+    assert res.fixed and sorted(res.changed) == sorted([FOO, KEPT])     # a remediation-only run has no list
+
+
+def test_the_migrations_list_makes_a_kept_source_neither_listed_nor_editable(rcfg, tmp_path):
+    tree = _kept_tree(tmp_path)
+    res = run(rcfg, tree, manifest=sorted([*FILES, KEPT]), outside_build=[KEPT],
+              scripts=[write_script({FOO: "class Foo { ok }\n", KEPT: "class Old { edited }\n"}),
+                       write_script({FOO: "class Foo { ok }\n"})])
+    assert res.fixed and res.changed == [FOO]
+    assert not (fixloop(tree) / "fixed" / KEPT).exists()
+    assert (tree / KEPT).read_text(encoding="utf-8") == "class Old {}\n"
+    assert (fixloop(tree) / "outside-build.json").read_text(encoding="utf-8").count(KEPT) == 1

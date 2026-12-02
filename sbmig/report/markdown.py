@@ -101,6 +101,7 @@ FLAG_HELP = {
     "ear-without-modules": "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module",
     "ear-module-dropped": "an EAR module (application-server packaging) was dropped: its modules were merged and the boot module is deployed instead; descriptors are kept under asis-ear/ and the context root is a follow-up",
     "war-overlay-moved": "a WAR dependency (maven-war-plugin overlay) was moved from the jar modules to the boot WAR — the overlay WAR must be resolvable from your repositories",
+    "files-left-in-place": "files under the folder of a merged module that the restructure did not move were left in place — they are not part of the migrated build; see the Handover line per folder",
     "web-content-left": "web content that no pom references (e.g. a STATIC/ folder with JSPs / downloads) was left in place — serve it as before or move it into the front module",
     "jdk-not-21": "`mvn -v` reported another Java version than `build.require_java_major`: set build.java_home / "
                   "JAVA_HOME to a JDK 21 and run again",

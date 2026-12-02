@@ -21,7 +21,8 @@
     "flags": [
       "aggregator-generated",
       "ear-module-dropped",
-      "web-xml-registered"
+      "web-xml-registered",
+      "files-left-in-place"
     ],
     "forbidden_flags": [
       "reactor-duplicate-removed",
@@ -73,7 +74,8 @@
     "followups_contains": [
       "regex:^no aggregator pom: sbmig generated pom\\.xml \\(dup-aggregator, modules APP\\) — .*APP/pom\\.xml is the only aggregator pom \\(4 poms\\).*not listed by it and not linked: APP/TOOLS/pom\\.xml.*",
       "regex:^poms left out of the generated root \\(APP/TOOLS/pom\\.xml\\): no aggregator lists them.*add them to the <modules> of APP/pom\\.xml.*not migrated$",
-      "regex:(?is).*context.root.*/dup.*"
+      "regex:(?is).*context.root.*/dup.*",
+      "files kept in APP, outside the migrated build: 2 files, e.g. APP/TOOLS/pom.xml, APP/TOOLS/src/main/java/com/example/dup/tools/Tool.java"
     ],
     "post_checks": [
       {
@@ -179,8 +181,29 @@
         }
       },
       {
+        "file_exists": {
+          "path": "APP/TOOLS/pom.xml"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "APP/TOOLS/src/main/java/com/example/dup/tools/Tool.java",
+          "source": "APP/TOOLS/src/main/java/com/example/dup/tools/Tool.java"
+        }
+      },
+      {
         "file_absent": {
-          "path": "APP"
+          "path": "APP/pom.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/BATCH"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/EAR"
         }
       },
       {

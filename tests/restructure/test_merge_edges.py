@@ -143,14 +143,15 @@ def test_pom_modules_fold_management_and_merge_children(tmp_path: Path, cfg: Con
     assert not (tmp_path / "src-in" / "sibling").exists() and not (ws.root.parent / "sibling").exists()
 
 
-def test_pom_module_with_sources_is_saved_not_merged(tmp_path: Path, cfg: Config) -> None:
+def test_pom_module_with_sources_is_left_in_place_not_merged(tmp_path: Path, cfg: Config) -> None:
     files = _bom_files()
     files["bom/src/main/java/Stray.java"] = "class Stray {}\n"
     ws = make_ws(tmp_path, files, "bom-src")
     res = _apply(ws, cfg)
     assert not (ws.root / COMP / "src/main/java/Stray.java").exists()
-    assert (ws.run_dir / "merge-conflicts/bom/src/main/java/Stray.java").is_file()
-    assert any("pom-packaging module bom has a src/ directory" in f for f in res.manual_followups)
+    assert (ws.root / "bom/src/main/java/Stray.java").read_text() == "class Stray {}\n"     # stays where it was
+    assert any("pom-packaging module bom has a src/ directory" in f and "left in place at bom/src/" in f
+               for f in res.manual_followups)
 
 
 # ---------------------------------------------------------------------------------------- (d) root-level outside

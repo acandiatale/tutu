@@ -114,17 +114,45 @@ class LegacyContextMixin:
         if c.web_model_loaded:
             return c.web_model
         c.web_model_loaded = True
-        src = c.profile.source
-        if not src.web_xml_paths:
+        paths = self._lc_web_xml_paths(c)
+        if not paths:
             return None
-        loc = c.new_location(src.web_xml_paths[0])
+        loc = c.new_location(paths[0])
         if not c.ws.exists(loc):
             return None
         from sbmig.analyze.webxml import parse_web_xml
 
         c.web_xml_text = c.ws.read(loc)
-        c.web_model = parse_web_xml(c.web_xml_text, src.web_xml_paths[0])
+        c.web_model = parse_web_xml(c.web_xml_text, paths[0])
         return c.web_model
+
+    @staticmethod
+    def _lc_web_xml_paths(c: _Ctx) -> list[str]:
+        """분석이 찾은 web.xml 중 재구성 뒤에도 빌드에 속한 것만 순서대로 반환한다.
+        합친 모듈 폴더에 남겨 둔 web.xml은 빌드에 들어가지 않으므로 뺀다."""
+        return LegacyContextMixin._lc_in_build(c, c.profile.source.web_xml_paths)
+
+    @staticmethod
+    def _lc_in_build(c: _Ctx, paths: Any) -> list[str]:
+        """분석이 찾은 경로 중 이관한 빌드 밖에 남겨 둔 파일을 뺀 목록을 반환한다.
+
+        The analysis ran before the merge; its paths are as-is paths. A path counts as outside when the workspace
+        says so (`Workspace.is_outside_build`) for it or for where the restructure moved it."""
+        out = list(paths or [])
+        outside = getattr(c.ws, "is_outside_build", None)
+        if not callable(outside):
+            return out
+        return [p for p in out if not outside(p) and not outside(c.new_location(p))]
+
+    @staticmethod
+    def _lc_classes_in_build(c: _Ctx, fqcns: Any) -> list[str]:
+        """FQCN 중 소스가 이관한 빌드 밖에 남겨 둔 파일에만 있는 클래스를 뺀 목록을 반환한다."""
+        out = list(fqcns or [])
+        left = [f for f in getattr(c.ws, "outside_build", ()) if f.endswith(".java")]
+        if not left:
+            return out
+        return [x for x in out if not any(f == x.replace(".", "/") + ".java"
+                                          or f.endswith("/" + x.replace(".", "/") + ".java") for f in left)]
 
     # ------------------------------------------------------------------ 소스 모듈 검사
     def _lc_sources(self, c: "_Ctx", comp_dirs: list[str]) -> dict[str, list[str]]:
@@ -175,7 +203,9 @@ class LegacyContextMixin:
         src = c.profile.source
         rules = self._lc_rules(c)
         ev: list[str] = []
-        if src.web_xml_paths or src.has_web_xml:
+        # 빌드 밖에 남겨 둔 파일은 근거로 보지 않는다
+        web_xmls = self._lc_web_xml_paths(c)
+        if web_xmls or (src.has_web_xml and not src.web_xml_paths):
             ev.append("web.xml")
         libs = {lib.name for lib in c.profile.libraries}
         for name, label in rules.web_libraries.items():
@@ -186,12 +216,15 @@ class LegacyContextMixin:
         for key, label in rules.web_artifacts.items():
             if key in keys and label not in ev:
                 ev.append(label)
-        if src.controllers:
-            ev.append(f"@Controller ×{len(src.controllers)}")
-        if src.jsp_count:
-            ev.append(f"JSP ×{src.jsp_count}")
-        if src.servlet_classes:
-            ev.append(f"servlet class ×{len(src.servlet_classes)}")
+        controllers = self._lc_classes_in_build(c, src.controllers)
+        if controllers:
+            ev.append(f"@Controller ×{len(controllers)}")
+        jsps = len(self._lc_in_build(c, src.jsp_paths)) if src.jsp_paths else src.jsp_count
+        if jsps:
+            ev.append(f"JSP ×{jsps}")
+        servlets = self._lc_classes_in_build(c, src.servlet_classes)
+        if servlets:
+            ev.append(f"servlet class ×{len(servlets)}")
         return ev
 
     def _lc_starter(self, c: "_Ctx", starter: Optional[str], asis_deps: Optional[list[Any]] = None) -> Optional[str]:
@@ -246,11 +279,14 @@ class LegacyContextMixin:
         rules = self._lc_rules(c)
         src = c.profile.source
         res = c.result
-        all_xml = list(src.xml_bean_configs)
+        all_xml = self._lc_in_build(c, src.xml_bean_configs)          # 빌드 밖에 남겨 둔 XML은 가져오지 않는다
         tests = [x for x in all_xml if lc.is_test_path(x)]
         pool = [x for x in all_xml if not (LC.exclude_test_xml and lc.is_test_path(x))]
         web_dirs = list(src.webapp_dirs or []) or ["src/main/webapp"]
         skipped: dict[str, str] = {t: "test" for t in tests} if LC.exclude_test_xml else {}
+        for x in src.xml_bean_configs or []:
+            if x not in all_xml:
+                skipped[x] = "kept outside the migrated build"
         entries: list[tuple[str, str]] = []
         unresolved: list[str] = []
         model = self._lc_web_model(c)

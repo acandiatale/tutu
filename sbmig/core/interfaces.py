@@ -189,6 +189,7 @@ class RestructureResult(BaseModel):
     # layout 모드에서 multi-module `merge` 정책을 쓸 때의 결과
     merged_modules: list[str] = Field(default_factory=list)        # comp-jar로 합친 as-is 모듈 디렉토리
     kept_boot_module: Optional[str] = None                         # 남긴 as-is boot 모듈의 최종 경로
+    left_in_place: list[str] = Field(default_factory=list)          # 합친 모듈 폴더에 그대로 둔 파일. 이관한 빌드 밖이다
     merge_conflicts: list[MergeConflict] = Field(default_factory=list)
     # 외부 설정 플레이스홀더. layout은 boot-jar에, msa_pom은 서비스마다 기록한다
     placeholder_files: list[str] = Field(default_factory=list)

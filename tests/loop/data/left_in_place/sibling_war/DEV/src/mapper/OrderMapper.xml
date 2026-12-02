@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.orders.OrderMapper">
+  <select id="count">SELECT COUNT(*) FROM ORDERS</select>
+</mapper>

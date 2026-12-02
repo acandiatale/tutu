@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap><query id="orders.recent">SELECT * FROM ORDERS ORDER BY CREATED DESC</query></queryMap>

@@ -590,7 +590,7 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
                  deadline: float | None, journal: Callable[[dict[str, Any]], None] | None = None,
                  patch_file: Path | None = None, build_runner: Callable[[Any], Any] | None = None,
                  llm_fixer: Any = None, script_runner: Any = None, edit_applier: Any = None,
-                 profile: Any = None) -> FixResult:
+                 profile: Any = None, outside_build: Iterable[str] = ()) -> FixResult:
     """수정본의 프로젝트 루트 ``tree``를 복사한 작업 폴더에서 빌드 오류 수정 루프를 실행하고 결과를 반환한다.
     ``tree``는 읽기만 한다. 고친 파일은 ``work_dir/fixed/``에 둔다.
     루프 안의 실패는 예외로 던지지 않고 결과로 반환한다.
@@ -602,7 +602,9 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
     where the unified diff goes when fixed with changes (default `work_dir.parent / "fix.patch"`). `FixResult.patch`
     and `FixResult.fixed_dir` are absolute paths here; the graph makes them run-relative. The keyword-only parts after
     it replace the real ones (tests): `build_runner(ws)` → a build runner, `llm_fixer`, `script_runner`,
-    `edit_applier`, `profile`. The minimum loop time (`MIN_LOOP_SECONDS`) is checked by the graph, which knows the
+    `edit_applier`, `profile`. `outside_build` = the files the migration's restructure kept outside the migrated
+    build (paths relative to `tree`, read from the migration's `outside-build.json`): the work copy's workspace
+    gets the list, so the loop never offers them, and they are not editable. The minimum loop time (`MIN_LOOP_SECONDS`) is checked by the graph, which knows the
     budget; this function refuses (`time budget used up`, `attempted: false`) only when `deadline` has already
     passed."""
     tree = Path(tree).resolve()
@@ -659,9 +661,12 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
         # 수정본은 읽기만 한다. 루프(git, 스크립트, 빌드)는 모두 이 작업 복사본에서 실행한다
         copy_tree(tree, work, loops)
         other_poms = maven_pom_paths(work, targets)
-        editable = {p for p in loops if is_editable(p, other_poms)}
+        # 이관한 빌드 밖에 남겨 둔 파일은 고칠 수 없고, 루프가 프로젝트 파일로 보여 주지도 않는다
+        kept = {_norm(p) for p in outside_build or () if p}
+        editable = {p for p in loops if is_editable(p, other_poms) and _norm(p) not in kept}
 
         ws = Workspace(work, work_dir, run_id)
+        ws.set_outside_build(sorted(kept))
 
         def ws_stop() -> bool:
             return out_of_time() or stopped()
@@ -780,11 +785,12 @@ class RemediationFixer:
 
     def run(self, cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: list[str], applied: list[Proposal],
             manifest_paths: list[str], first_outcome: BuildOutcome | None, stop: Callable[[], bool],
-            deadline: float | None, journal: Callable[[dict[str, Any]], None] | None = None) -> FixResult:
+            deadline: float | None, journal: Callable[[dict[str, Any]], None] | None = None,
+            outside_build: Iterable[str] = ()) -> FixResult:
         """수정본의 프로젝트 루트를 복사한 작업 폴더에서 빌드 오류 수정 루프를 실행한다."""
         return run_fix_loop(cfg, tree, work_dir, run_id=run_id, targets=targets, applied=applied,
                             manifest_paths=manifest_paths, first_outcome=first_outcome, stop=stop, deadline=deadline,
-                            journal=journal)
+                            journal=journal, outside_build=outside_build)
 
 
 __all__ = ["MIN_LOOP_SECONDS", "R_INTERRUPTED", "R_USAGE_UNKNOWN", "RemediationFixer", "check_paths", "compare_trees",

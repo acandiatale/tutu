@@ -409,6 +409,22 @@ def stray_pom_followup(st: Any) -> str:
     return f"pom copy ignored: {st.why()} — {STRAY_POM_TAIL}"
 
 
+
+def outside_build_guard(inner: Callable[[Any, str, list[str]], str | None] | None = None
+                        ) -> Callable[[Any, str, list[str]], str | None]:
+    """수정 루프의 ``edit_guard``로 쓰는 검사 함수를 만든다. 이관한 빌드 밖에 남겨 둔 파일을 바꾼 시도를 거부한다.
+    ``inner``가 있으면 이 검사를 통과한 뒤 그 검사도 실행한다.
+
+    The rule reads `Workspace.is_outside_build`, the restructure's record (docs/INTERFACES.md "v2.1z-ct")."""
+    def guard(ws: Any, pre: str, touched: list[str]) -> str | None:
+        outside = getattr(ws, "is_outside_build", None)
+        hit = sorted(t for t in touched if callable(outside) and outside(t))
+        if hit:
+            return ("files kept outside the migrated build must not change: " + ", ".join(hit[:5])
+                    + (f" (+{len(hit) - 5})" if len(hit) > 5 else ""))
+        return inner(ws, pre, touched) if inner is not None else None
+    return guard
+
 class Orchestrator:
     """프로젝트 하나의 이관을 실행하는 클래스. ``step_*`` 단계를 차례로 실행하고 마지막에 반드시 보고서를 남긴다.
     분석기, Maven, fixer, KB, LLM 같은 협력 객체는 처음 쓸 때 만든다.
@@ -2906,7 +2922,7 @@ class Orchestrator:
                                  budget=self.budget, dry_run=dry_run, blocked=self.blocked,
                                  locator=self._resolve_locator(), advisories=list(report.advisories or []),
                                  script_runner=self.script_runner, edit_applier=self._edit_applier,
-                                 errors=self.errors)
+                                 errors=self.errors, edit_guard=outside_build_guard())
         self._handoff_restructure()        # 재구성 뒤에 만든 루프도 재구성 결과를 받게 한다
         steps = list(plan.steps)
         # 계획에 최종 빌드가 없어도 always_final_verify가 켜져 있으면 verify.build를 덧붙인다. 최종 빌드는 반드시 한다
@@ -3149,12 +3165,36 @@ class Orchestrator:
             found += [ga for ga in hit if ga not in found]
         return ", ".join(found)
 
-    @staticmethod
-    def _asis_maps(report: RunReport) -> dict[str, Any]:
-        """흔적 검사에 넘길 변환 전 사실(설정 키 이름, pom의 g:a)을 권고별로 모은다."""
+    def _kept_only_artifacts(self, findings: list) -> None:
+        """권고의 as-is g:a 중 이관한 빌드 밖에 남겨 둔 pom에만 있던 것을 빼고 그 사실을 노트로 남긴다.
+        보고서가 그 라이브러리를 이관한 빌드에서 바꾸거나 없앤 것처럼 쓰지 않게 하기 위해서다."""
+        kept = self._kept_only_keys()
+        for f in findings:
+            gone = [a for a in f.artifacts if a in kept]
+            if not gone:
+                continue
+            f.artifacts = [a for a in f.artifacts if a not in kept]
+            note = ("declared only in poms kept outside the migrated build: " + ", ".join(gone[:5])
+                    + (" …" if len(gone) > 5 else ""))
+            if note not in f.notes:
+                f.notes.append(note)
+
+    def _kept_only_keys(self) -> set[str]:
+        """이관한 빌드 밖에 남겨 둔 as-is pom에만 선언된 g:a 집합을 반환한다. 남긴 pom이 없으면 빈 집합이다."""
+        outside = getattr(self.ws, "is_outside_build", None)
+        if not callable(outside) or not getattr(self.ws, "outside_build", None) or self.profile is None:
+            return set()
+        poms = [*(self.profile.poms or []), *([self.profile.root_pom] if self.profile.root_pom else [])]
+        return {d.key for pi in poms if outside(pi.path) for d in (pi.dependencies or [])} - {
+            d.key for pi in poms if not outside(pi.path) for d in (pi.dependencies or [])}
+
+    def _asis_maps(self, report: RunReport) -> dict[str, Any]:
+        """흔적 검사에 넘길 변환 전 사실(설정 키 이름, pom의 g:a)을 권고별로 모은다.
+        재구성이 이관한 빌드 밖에 남겨 둔 pom에만 있던 g:a는 넣지 않는다. 그 pom은 이관한 빌드가 아니다."""
         found = list(report.advisories or [])
+        kept = self._kept_only_keys()
         return {"asis_keys": {f.advisory_id: list(f.asis_keys) for f in found},
-                "asis_artifacts": {f.advisory_id: list(f.artifacts) for f in found}}
+                "asis_artifacts": {f.advisory_id: [a for a in f.artifacts if a not in kept] for f in found}}
 
     def _completion_record(self, report: RunReport, rec: LibraryCompletion) -> None:
         """라이브러리 하나의 마무리 결과를 보고서, 저널, 로그에 남긴다."""
@@ -3293,6 +3333,7 @@ class Orchestrator:
                              plan_notes=list(getattr(self.plan, "notes", None) or []), budget=self.budget,
                              advisories=list((self.report.advisories if self.report else None) or []),
                              script_runner=self.script_runner, edit_applier=self._edit_applier)
+        eng.edit_guard = outside_build_guard(eng.edit_guard)     # 빌드 밖에 남겨 둔 파일은 고치지 않는다
         if self.loop is not None:
             eng.restructure_results = list(getattr(self.loop, "restructure_results", []) or [])
             eng.restructure_modes = list(getattr(self.loop, "restructure_modes", []) or [])
@@ -6100,6 +6141,7 @@ class Orchestrator:
                 if verified is not None:
                     findings = list(verified)
                     report.advisories = findings
+                self._kept_only_artifacts(findings)
             except Exception as e:
                 log.warning("advisory verification failed: %s", e)
                 self.ws.journal({"event": "advisories_verified", "error": f"{type(e).__name__}: {e}"})
@@ -6146,9 +6188,8 @@ class Orchestrator:
             if not todo:
                 return
             from sbmig.analyze.leftovers import actionable, scan_leftovers
-            scan = scan_leftovers(self.ws, self.cfg, [f.advisory_id for f in todo],
-                                  asis_keys={f.advisory_id: list(f.asis_keys) for f in findings},
-                                  asis_artifacts={f.advisory_id: list(f.artifacts) for f in findings})
+            asis = self._asis_maps(RunReport.model_construct(advisories=list(findings)))
+            scan = scan_leftovers(self.ws, self.cfg, [f.advisory_id for f in todo], **asis)
             if not scan.complete:
                 return
             rows = actionable(scan.rows)

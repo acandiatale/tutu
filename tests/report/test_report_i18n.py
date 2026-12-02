@@ -425,6 +425,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines += [line for line, _ in _aggregator_lines(tmp_path / "agg")]
     # v2.1z-bf: the hand-over lines of a split single-module Spring Boot app (sbmig.restructure.restructurer)
     lines += _boot_split_lines(tmp_path, cfg)
+    # the files a merge leaves in place and the main classes among them (sbmig.restructure.restructurer)
+    from tests.restructure.test_merge_keeps_files import left_in_place_lines
+    lines += left_in_place_lines(tmp_path / "left", cfg)
     return lines
 
 

@@ -825,6 +825,9 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "a WAR dependency (maven-war-plugin overlay) was moved from the jar modules to the boot WAR — the overlay WAR must be resolvable from your repositories":
         "WAR 의존성(maven-war-plugin overlay)을 jar 모듈에서 boot WAR로 옮겼습니다. overlay WAR는 설정된 저장소(사내 "
         "Nexus)에서 받을 수 있어야 합니다.",
+    "files under the folder of a merged module that the restructure did not move were left in place — they are not part of the migrated build; see the Handover line per folder":
+        "합친 모듈 폴더에서 재구성이 옮기지 않은 파일은 원래 위치에 그대로 두었습니다. 이관한 빌드에는 들어가지 않습니다. "
+        "폴더마다 남긴 안내를 확인해 주세요.",
     "web content that no pom references (e.g. a STATIC/ folder with JSPs / downloads) was left in place — serve it as before or move it into the front module":
         "어떤 pom도 참조하지 않는 웹 콘텐츠(예: JSP와 다운로드 파일이 있는 STATIC/)는 그대로 두었습니다. 전처럼 웹 "
         "서버에서 제공하거나 front 모듈로 옮겨 주세요.",
@@ -1202,6 +1205,15 @@ def _upgrade_reason_ko(code: str) -> str:
     """업그레이드 확인 항목의 사유 코드를 한국어 말로 바꾼다. 모르는 코드는 그대로 반환한다."""
     from .guide_ko import UPGRADE_REASONS_KO
     return UPGRADE_REASONS_KO.get(code, code)
+
+
+def _left_in_place_ko(m: re.Match[str]) -> str:
+    """합친 모듈 폴더에 그대로 둔 파일의 줄을 한국어로 만든다. 자동 변환이 바꾼 파일 수가 있으면 덧붙인다."""
+    out = (f"{m.group('top')} 폴더에 있던 파일 {m.group('n')}개는 이관한 빌드 밖에 원래 위치 그대로 두었습니다"
+           f"(예: {m.group('l')}).")
+    if m.group("m"):
+        out += f" 이 중 {m.group('m')}개는 자동 변환이 이미 바꾼 파일입니다."
+    return out + " 필요한 파일이면 모듈로 옮겨 주세요."
 
 
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
@@ -1689,6 +1701,18 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"\(the repository has it\)$"),
      r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`, 저장소에 "
      r"있습니다)."),
+    # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
+    (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
+     r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),
+    (r"^main class (?P<c>\S+) is kept at (?P<p>.+?), outside the migrated build: the migrated build does not "
+     r"include it$",
+     r"\g<p> 파일은 이관한 빌드 밖에 그대로 둔 main 클래스(`\g<c>`)입니다. 이관한 빌드에는 들어가지 않습니다."),
+    (r"^main class (?P<c>\S+) is at (?P<p>.+?), outside the modules of the migrated build: the migrated build does "
+     r"not include it$",
+     r"\g<p> 파일은 모듈 밖에 있는 main 클래스(`\g<c>`)라 이관한 빌드에 들어가지 않습니다."),
+    (r"^pom-packaging module (?P<m>.+?) has a src/ directory Maven never compiled; not merged — left in place at "
+     r"(?P<p>.+)$",
+     r"pom 패키징 모듈 \g<m>의 src/ 폴더는 Maven이 컴파일한 적이 없어 합치지 않고 \g<p>에 그대로 두었습니다."),
     # 모듈이 하나인 Boot 앱을 나눈 뒤의 인수인계 줄. sbmig/restructure/restructurer.py의 boot split 문구를 바꾸면 함께 바꾼다
     ((r"^boot split: (?P<n>\d+) class\(es\) that use the application class (?P<cls>.+?) moved with it to (?P<b>\S+) "
       r"\((?P<l>.+)\) because (?P<c>\S+) cannot depend on the boot module — check that they belong there$"),

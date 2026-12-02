@@ -10,6 +10,10 @@ root — the generated root lists it (plus any top linked to it by a dependency)
 journal `aggregator_generated` with `excluded: [APP/TOOLS/pom.xml]`, Handover lines `no aggregator pom: … is the only
 aggregator pom (4 poms) … not listed by it and not linked: APP/TOOLS/pom.xml` and `poms left out of the generated root
 (APP/TOOLS/pom.xml): … add them to the <modules> of APP/pom.xml … not migrated`. `APP/TOOLS` is not migrated and not built.
+The restructure merges `APP` and keeps `APP/TOOLS` where it is (pom and `Tool.java`), outside the migrated build: flag
+`files-left-in-place` (an attention flag), Handover `files kept in APP, outside the migrated build: 2 files, e.g.
+APP/TOOLS/pom.xml, APP/TOOLS/src/main/java/com/example/dup/tools/Tool.java`; only `APP/pom.xml`, `APP/BATCH` and
+`APP/EAR` are gone.
 
 Everything else (migration result, checks) is the `sibling-aggregator-dup` scenario:
 
@@ -44,7 +48,7 @@ Migration (company layout; `sbmig.e2e.yml` as in `ear-sibling-poms`):
 * the restructure merges APP's reactor into the company layout at the root (`{name}` = `dup`, the root renamed `dup`
   once the EAR is gone): `dup-back` (HelloServlet, Job), `dup-front` (`index.jsp` under `META-INF/resources`),
   `dup-boot` WAR with the generated `WebXmlRegistrations` (`/hello`) and web.xml stashed under `asis-webinf/`;
-  `APP/`, `DEV/` and `STATIC/` are gone, `DB/` stays; flag `ear-module-dropped` + the context-root follow-up.
+  `DEV/` and `STATIC/` are gone (of `APP/` only `APP/TOOLS` stays, above), `DB/` stays; flag `ear-module-dropped` + the context-root follow-up.
 
 Expected (v2, `expected.json` → `expect`): BUILD SUCCESS, exit 0, **1 LLM call** (the structure review, verdict ok),
 no fix script.

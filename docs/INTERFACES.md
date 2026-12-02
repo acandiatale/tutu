@@ -9587,3 +9587,66 @@ review either way). Closing it would refuse a real scan whenever two equal rows 
 locations: one item and one proposal per pom, as before. A jar Maven does not resolve is looked for at the
 IVAS locations: with the merge both places reach the inventory (the second one used to be lost).
 Tests: `tests/remediations/test_ivas.py` (the photographed shape: 54 rows, 28 findings, complete).
+
+## v2.1z-ct — the restructure deletes only what it accounts for; what it keeps is outside the migrated build
+
+Measured on a made-up project of a company layout (`APP/pom.xml` aggregates `WEB` and `EAR`; `APP/BATCH` has a
+pom that no aggregator lists): a full migration DELETED `APP/BATCH` with its source file. The file was in
+neither the result tree nor `result.zip`, and the report said its main class was "kept in comp-jar".
+`Restructurer._merge` moved what it had planned and then removed each merged module's folder whole; the sentence
+came from the analysis, not from what the merge did. An existing fixture (`rootless-unlisted-module`) had the
+same deletion written into its expectation.
+
+**The rule** (`sbmig/restructure/file_accounting.py`, `Restructurer._clear_merged_dirs`). The restructure may
+remove a file from its place only when it
+(a) moved it,
+(b) merged its content into a file it writes (a module pom into the comp pom, a unioned registry file, a
+    duplicate that is byte-identical to the copy kept),
+(c) the file lost a `first-wins` merge collision: saved under `<run dir>/merge-conflicts/` and named by the
+    collision follow-up, as before,
+(d) it is a build or IDE by-product DIRECTLY under a merged module's folder: `target/`, `.classpath`,
+    `.project`, `.factorypath`, `*.iml`, and inside `.settings/` only what an IDE writes (`org.eclipse.*`,
+    `org.springframework.ide.*`, `*.prefs`, `.jsdtscope`). `bin/` is not on the list.
+Everything else stays where it is, byte for byte: a folder with a pom no aggregator lists (also inside an EAR
+module), any other content the plan did not take, the `src/` of a pom-packaging module. The tree is listed
+before and after; a file missing without one of the reasons is put back from the start commit with git (type
+and mode kept), commit `restructure: files put back`. Journal `restructure_files` (counts and up to 20 paths
+for moved, merged, collisions, byproducts, left, unaccounted, put_back).
+
+**What stays is outside the migrated build, for every later step.** `RestructureResult.left_in_place` holds the
+files; `Workspace.set_outside_build` persists them in `<run dir>/outside-build.json` (a workspace reopened on
+the run folder reads it; a restructure that is reset clears it); `Workspace.is_outside_build(rel)` is the ONE
+predicate. It answers for the FILE, not for the spelling: the path is normalised (relative to the root, `.`,
+`..`, doubled separators, backslashes, absolute paths; a path that leaves the root is not a project file), and
+another spelling that names the same existing file counts too (no blind case folding). `Workspace.glob`
+applies it, so `pom_files()` and `java_files()` skip kept files; `walk()` and `zip_result` do not, because the
+delivery contains them. Readers that skip them: the restructure's reuse of analysis data (bean XML imports,
+web.xml registrations, JSP and main-class sentences); the structure review (kept poms are not in its input, an
+issue naming one is dropped and the verdict is set from the issues left, and from an edit set or a review
+script only the kept files are put back with git: the other edits stay and go through the usual checks, the
+note ends `; undone for file(s) kept outside the migrated build: …`); every `pom_files` caller that starts
+Maven (the javax inventory, `deptree.module_dirs`); the leftover detectors and the advisories (a g:a declared
+only in kept poms is not a leftover; the advisory gets the note "declared only in poms kept outside the
+migrated build: …"); `LLMFixer.resolve_path` (no candidates for any spelling of a kept file); an `edit_guard`
+on the fix loop and the completion loop ("files kept outside the migrated build must not change"); and the
+remediation that follows a migration, which reads the migration's `outside-build.json` so that its fix loop
+neither lists nor edits a kept file (a remediation-only run has no list). Without this half the first version
+of the change imported a kept bean XML into the generated application: the build passed and the jar failed at
+start-up.
+
+**What a reader is told.** Flag `files-left-in-place` (an attention code). One hand-over line per top folder:
+`files kept in <folder>, outside the migrated build: <n> files, e.g. …` with `; the automatic conversion had
+already changed <k> of them` when the recipe run had rewritten some (Korean pattern in `sbmig/report/i18n.py`).
+A main class in a kept folder gets `main class X is kept at P, outside the migrated build: …`; "existing main
+class(es) … kept in comp-jar" names only classes whose source is in the comp module; web.xml, JSP and jasper
+lines are written from the files that are part of the build.
+
+**Known.** For an old library declared only in a kept pom the hand-over still lists it under "Removed" and the
+advisory reads `replaced` (true for the migrated build; the note above says where it remains). A tree that was
+dirty at the start has no start commit: an unaccounted removal is then only noted, and a failed restructure
+keeps the list describing the half-moved tree. When git itself fails to put a kept file back after a review
+edit (seen only with an injected failure), the whole fix is discarded but the note still reads as if the edits
+had changed nothing. A symlink that points at a kept file can be READ by the fix loop's lookup (an edit through
+it is caught by the guard, which checks the paths git reports). A review script may create a new file inside a
+kept folder; it stays. Not checked: a chained remediation end to end with a fake IVAS, a run resumed in a new
+pod, Job mode, a company tree with many IDE folders.

@@ -272,6 +272,7 @@ class StructureReviewer:
             log.warning("structure review: no usable answer — %s (the build goes ahead)", error)
             return
         self._take(rv, parsed, inp)
+        self._drop_outside_build(rv, ws)                   # 판정은 뺀 뒤의 이슈로 다시 정한다
         log.info("structure review: %d pom, %d module; LLM 판정: %s (critical %d, warning %d)%s", len(inp.poms),
                  modules, rv.verdict, len(rv.critical), len(rv.issues) - len(rv.critical),
                  f"; edits {len(parsed.edits)}" if parsed.edits else "")
@@ -279,6 +280,52 @@ class StructureReviewer:
             log.debug("structure review answer warnings: %s", "; ".join(parsed.warnings))
         if self._fix(rv, ws, cfg, parsed, inp) == "retry":
             self._apply_retry(rv, ws, cfg, inp, messages)
+
+    @staticmethod
+    def _undo_outside_build(ws: Any, changed: list[str]) -> tuple[list[str], list[str]]:
+        """바뀐 파일 중 이관한 빌드 밖에 남겨 둔 파일만 마지막 커밋의 상태로 되돌린다.
+        (되돌린 파일, 나머지 바뀐 파일)을 반환한다. 다른 파일의 변경은 그대로 둔다.
+
+        Git writes the committed state back (`checkout HEAD -- <paths>`); a file the edit created is deleted."""
+        outside = getattr(ws, "is_outside_build", None)
+        kept = [f for f in changed if callable(outside) and outside(f)]
+        if not kept:
+            return [], list(changed)
+        for f in kept:
+            try:
+                if ws._git("cat-file", "-e", f"HEAD:{f}", check=False).returncode == 0:
+                    ws._git("checkout", "HEAD", "--", f)
+                elif ws.exists(f):
+                    ws.delete(f)
+            except Exception as e:  # noqa: BLE001 - 하나라도 되돌리지 못하면 이 수정 전체를 버린다
+                log.warning("structure review: %s could not be restored, every change of this fix is discarded: %s",
+                            f, e)
+                try:
+                    ws.discard_uncommitted()
+                except Exception:
+                    log.warning("structure review: could not restore the working tree", exc_info=True)
+                return kept, []
+        log.info("structure review: change(s) to file(s) kept outside the migrated build undone: %s",
+                 ", ".join(kept[:5]))
+        return kept, [f for f in changed if f not in kept]
+
+    @staticmethod
+    def _undone_tail(undone: list[str]) -> str:
+        return ("; undone for file(s) kept outside the migrated build: " + ", ".join(undone[:5])
+                + (f" (+{len(undone) - 5})" if len(undone) > 5 else "")) if undone else ""
+
+    @staticmethod
+    def _drop_outside_build(rv: StructureReview, ws: Any) -> None:
+        """이관한 빌드 밖에 남겨 둔 파일을 가리키는 이슈를 뺀다. 그 파일은 검토 대상이 아니다."""
+        outside = getattr(ws, "is_outside_build", None)
+        if not callable(outside):
+            return
+        gone = [i for i in rv.issues if i.file and outside((i.file or "").strip())]
+        if gone:
+            rv.issues = [i for i in rv.issues if i not in gone]
+            rv.verdict = "issues" if rv.issues else "ok"     # 보고서, 저널, 결과 줄이 이 판정 하나를 쓴다
+            log.info("structure review: %d issue(s) name a file kept outside the migrated build, dropped: %s",
+                     len(gone), ", ".join(sorted({i.file or "" for i in gone})[:5]))
 
     def _take(self, rv: StructureReview, parsed: ParsedReview, inp: ReviewInput) -> None:
         """읽은 답변의 이슈, 분석, 스크립트, 편집을 검토 결과에 옮긴다.
@@ -487,10 +534,12 @@ class StructureReviewer:
             return "retry"
         # 편집기의 보고 대신 git이 확인한 변경을 기준으로 한다. 소스 수정 검사와 pom 파싱 검사도 이 목록을 쓴다
         changed = self._changed_files(ws, res.changed_files)
+        # 빌드 밖에 남겨 둔 파일의 변경만 되돌린다. 나머지 편집은 그 파일이 답에 없던 것처럼 검사한다
+        undone, changed = self._undo_outside_build(ws, changed)
         if changed != sorted(res.changed_files):
             rv.script_result = res = res.model_copy(update={"changed_files": changed})
         if not changed:
-            rv.note = f"review edits ({len(edits)}) changed nothing (already as asked)"
+            rv.note = f"review edits ({len(edits)}) changed nothing (already as asked)" + self._undone_tail(undone)
             return ""
         touched = [f for f in changed if f.lower().endswith(SOURCE_SUFFIXES)]
         if touched:
@@ -514,7 +563,7 @@ class StructureReviewer:
                        rv.answer.changes if rv.answer is not None else ())
         rv.note = (f"review edits changed {len(changed)} file(s): {', '.join(changed[:8])}"
                    + (f" (+{len(changed) - 8})" if len(changed) > 8 else "")
-                   + f" ({len(edits)} edit(s)) — not committed yet")
+                   + f" ({len(edits)} edit(s)) — not committed yet" + self._undone_tail(undone))
         return ""
 
     def _apply_retry(self, rv: StructureReview, ws: Any, cfg: Config, inp: ReviewInput,
@@ -536,6 +585,7 @@ class StructureReviewer:
             return
         first_result = rv.script_result
         self._take(rv, parsed, inp)
+        self._drop_outside_build(rv, ws)
         rv.script_result, rv.reverted = None, False
         self._fix(rv, ws, cfg, parsed, inp)               # 세 번째 시도는 없다. 다시 실패하면 인수인계한다
         if rv.script_result is None:                      # 고쳐 온 답변을 적용하지 않았다. 프로젝트는 되돌린 상태다
@@ -556,10 +606,11 @@ class StructureReviewer:
             self._restore(ws, rv, f"review script failed ({res.status}): {_short(what, 300)}")
             return
         changed = self._changed_files(ws, res.changed_files)
+        undone, changed = self._undo_outside_build(ws, changed)      # 빌드 밖에 남겨 둔 파일만 되돌린다
         if changed != sorted(res.changed_files):          # 스크립트가 보고한 것보다 git이 더 많이 찾았다
             rv.script_result = res = res.model_copy(update={"changed_files": changed})
         if not changed:
-            rv.note = "review script ran but changed nothing"
+            rv.note = "review script ran but changed nothing" + self._undone_tail(undone)
             return
         sources = [f for f in changed if f.lower().endswith(SOURCE_SUFFIXES)]
         if sources:
@@ -572,7 +623,8 @@ class StructureReviewer:
             return
         self._log_diff(ws, changed, "", rv.answer.changes if rv.answer is not None else ())
         rv.note = (f"review script changed {len(changed)} file(s): {', '.join(changed[:8])}"
-                   + (f" (+{len(changed) - 8})" if len(changed) > 8 else "") + " — not committed yet")
+                   + (f" (+{len(changed) - 8})" if len(changed) > 8 else "") + " — not committed yet"
+                   + self._undone_tail(undone))
 
     # ------------------------------------------------------------------ 보조 함수
     def _supported_edits(self, edits: list[Any]) -> list[Any]:

@@ -1044,6 +1044,10 @@ class LLMFixer:
     def resolve_path(self, ws: Workspace, want: str) -> tuple[Optional[str], list[str]]:
         """LLM이 요청한 경로를 워크스페이스 파일 경로로 바꾼다. 부분 경로나 FQCN도 받는다.
         (경로, 빈 목록)을 반환한다. 하나로 정해지지 않으면 (None, 후보 최대 8개)를 반환한다."""
+        outside = getattr(ws, "is_outside_build", None)
+        # 이관한 빌드 밖에 남겨 둔 파일은 어떤 표기로 물어도 내주지 않고 비슷한 후보도 보여 주지 않는다
+        if callable(outside) and outside(want):
+            return None, []
         if ws.exists(want) and ws.abs(want).is_file():
             return want.replace("\\", "/"), []
         want = want.replace("\\", "/")
