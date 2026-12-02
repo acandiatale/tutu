@@ -1,0 +1,18 @@
+# Per-fixture config override (appended after config/artifacts.local-e2e.yml): a small Struts 1 WAR on the round 9c
+# company layout like the other company-shape fixtures (local stand-ins: spring-boot-starter-parent 4.1.0).
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# v2 replayed LLM (llm.provider fake): the run stops at intake (intake.struts1_policy: stop), so no answer is ever used —
+# replay/llm-001.json is the structure-review answer the fixture would need under intake.struts1_policy: continue.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/struts1-webapp/replay"
+kb:
+  dir: out/e2e/kb-struts1-webapp

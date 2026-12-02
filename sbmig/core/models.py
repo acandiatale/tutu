@@ -568,6 +568,39 @@ class AdfSummary(BaseModel):
     by_dir: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
+class Struts1Summary(BaseModel):
+    """Struts 1 프로젝트인지에 대한 판단과 규모를 담는 데이터 클래스.
+    접수 단계가 ``sbmig.analyze.struts1.detect_struts1``로 모아 ``RunReport.struts1``에 남긴다.
+    - 근거 세 종류(``code``, ``wiring``, ``build``) 중 code와 다른 하나가 있으면 ``is_project``로 변환을 중단한다
+    - 그 밖의 근거나 테스트 소스만 있으면 ``traces``로 표시하고 계속한다
+    - 규모는 담당 팀이 다시 만들 일을 가늠하는 자료다
+
+    Contract: docs/INTERFACES.md "v2.1z-cz"."""
+    is_project: bool = False
+    traces: bool = False
+    families: list[str] = Field(default_factory=list)                 # 찾은 근거 종류. code, wiring, build 순서
+    evidence: dict[str, list[str]] = Field(default_factory=dict)      # 종류별 근거 경로. 종류마다 개수 제한이 있다
+    evidence_counts: dict[str, int] = Field(default_factory=dict)     # 종류별 근거 수. 제한 없이 센다
+    test_files: int = 0                        # Struts 1을 쓰는 테스트 소스 수. 근거로 치지 않는다
+    test_examples: list[str] = Field(default_factory=list)            # 그 테스트 소스 경로. 개수 제한이 있다
+    policy: str = ""                           # Struts 1 프로젝트일 때 적용한 intake.struts1_policy
+    java_total: int = 0
+    java_struts: int = 0                       # Struts 1 패키지를 import하는 java 파일 수
+    action_classes: int = 0                    # Action을 상속하는 프로젝트 클래스 수
+    form_classes: int = 0                      # ActionForm을 상속하는 프로젝트 클래스 수
+    jsp_total: int = 0
+    jsp_struts: int = 0                        # Struts 1 태그 라이브러리를 쓰는 JSP와 태그 파일 수
+    config_files: int = 0                      # 루트 요소가 struts-config인 파일 수
+    action_mappings: int = 0                   # struts-config의 action 매핑 수
+    form_beans: int = 0                        # struts-config의 form-bean 수
+    servlets: list[str] = Field(default_factory=list)    # ActionServlet을 등록한 web.xml과 클래스
+    artifacts: list[str] = Field(default_factory=list)   # Struts 1을 가져오는 pom 의존성과 jar 파일
+    incomplete: list[str] = Field(default_factory=list)   # 끝까지 보지 못한 검사 부분. 비어 있으면 끝까지 봤다
+    unread_files: list[str] = Field(default_factory=list)  # 읽지 못한 파일. 프로젝트 기준 경로이고 개수 제한이 있다
+    unread_total: int = 0                      # 읽지 못한 파일 수
+    error: str = ""                            # 첫 실패의 예외 글. 저널과 로그에만 쓰고 보고서에는 쓰지 않는다
+
+
 class FrameworkEvidence(BaseModel):
     """사내 프레임워크 아티팩트를 프로젝트의 어디에서 찾았는지 담는 클래스.
     - direct: 프로젝트 pom의 `<dependencies>`에 선언돼 있다
@@ -2315,6 +2348,9 @@ class RunReport(BaseModel):
     # 사내 프레임워크 프로젝트의 처리 방법(FRAMEWORK_MODES). 고르지 않은 실행은 빈 문자열이다
     framework_mode: str = ""
     conversion: Optional[ConversionInfo] = None    # 전환을 실행했을 때만 채운다
+    struts1: Optional[Struts1Summary] = None       # Struts 1 근거가 있을 때의 판단과 규모
+    # 접수에서 Struts 1 프로젝트를 거부하면서 찾은 ADF 판단. 분석까지 가지 않아 프로필이 없을 때만 채운다
+    adf: Optional[AdfSummary] = None
     upgrade: Optional[UpgradeInfo] = None          # 프레임워크 업그레이드를 실행했을 때만 채운다
     run_id: str
     project_name: str

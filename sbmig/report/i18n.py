@@ -710,6 +710,69 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     " … and {n} more": " … 외 {n}개",
     "Evidence": "판정 근거",
     "hints (not evidence): {files}": "참고 파일(근거 아님): {files}",
+    # Struts 1 프로젝트의 플래그 설명과 "Struts 1 규모" 절. Struts 1 프로젝트는 변환하지 않는다
+    "the project uses Struts 1: its own code uses it, and web.xml / a struts-config file wires it or the build brings "
+    "it; Struts 1 is built on javax.servlet only and has no Jakarta release. By default (intake.struts1_policy: stop) "
+    "the run stops at intake before any Maven call — see \"Struts 1 sizing\" and the Struts 1 line of the Handover":
+        "Struts 1을 쓰는 프로젝트입니다. 프로젝트 코드가 Struts 1을 쓰고, web.xml이나 struts-config 파일이 연결하거나 "
+        "빌드가 가져옵니다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없습니다. 기본 설정"
+        "(intake.struts1_policy: stop)에서는 Maven을 호출하기 전에 접수 단계에서 실행을 멈춥니다. 「Struts 1 규모」와 "
+        "「확인해 주세요」의 Struts 1 항목을 봐 주세요.",
+    "the Struts 1 check could not read every part of the tree, and what it found does not make a Struts 1 project: the "
+    "run went on — check whether the project uses Struts 1 (see \"Struts 1 sizing\")":
+        "Struts 1 검사가 트리의 일부를 끝까지 읽지 못했고, 찾은 근거로는 Struts 1 프로젝트로 볼 수 없어 실행은 "
+        "계속했습니다. 프로젝트가 Struts 1을 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
+    "Struts 1 evidence that does not make a Struts 1 project (no code of the project uses it, or nothing wires or brings "
+    "it): not refused, the conversion went on — check whether Struts 1 is still used (see \"Struts 1 sizing\")":
+        "Struts 1 근거가 있지만 Struts 1 프로젝트로 보지 않았습니다. 프로젝트 코드가 쓰지 않거나, 연결하거나 가져오는 "
+        "것이 없습니다. 변환은 계속했으니 Struts 1을 아직 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
+    "Struts 1 sizing": "Struts 1 규모",
+    "Verdict: **Struts 1 project — not converted** (evidence: {fams}).":
+        "판정: **Struts 1 프로젝트라 변환하지 않았습니다** (근거: {fams}).",
+    "Verdict: **Struts 1 project** (evidence: {fams}) — intake.struts1_policy is continue, so this check did not stop "
+    "the run.":
+        "판정: **Struts 1 프로젝트입니다** (근거: {fams}). intake.struts1_policy: continue 설정이라 이 검사는 실행을 "
+        "멈추지 않았습니다.",
+    "Verdict: **the Struts 1 check did not finish** (not read: {parts}; evidence found so far: {fams}) — no Struts 1 "
+    "verdict, the run went on.":
+        "판정: **Struts 1 검사를 끝까지 하지 못했습니다** (읽지 못한 부분: {parts}; 지금까지 찾은 근거: {fams}). "
+        "Struts 1 판정 없이 실행은 계속했습니다.",
+    "This is what was found before the check stopped. The part listed under \"not read\" could not be read, so this "
+    "check gives no Struts 1 verdict and the run went on.":
+        "아래는 검사가 멈추기 전까지 찾은 내용입니다. 읽지 못한 부분이 있어 이 검사는 Struts 1 여부를 판정하지 "
+        "않았고, 실행은 계속했습니다.",
+    "**not read**: {parts}; files: {files}": "**읽지 못한 부분**: {parts}. 파일: {files}",
+    "**not read**: {parts}": "**읽지 못한 부분**: {parts}",
+    "struts1-part:java": "java 소스",
+    "struts1-part:jsp": "JSP와 태그 파일",
+    "struts1-part:descriptors": "web.xml과 Struts 설정",
+    "struts1-part:poms": "pom 파일",
+    "struts1-part:jars": "jar 이름",
+    "struts1-part:walk": "20만 번째 이후 파일",
+    "Verdict: **Struts 1 traces only** (evidence: {fams}) — not refused; the conversion went on, check whether Struts 1 "
+    "is still used.":
+        "판정: **Struts 1 흔적만 있습니다** (근거: {fams}). Struts 1 프로젝트로 보지 않아 변환은 계속했습니다. Struts 1을 "
+        "아직 쓰는지 확인해 주세요.",
+    "Struts 1 is built on javax.servlet only and has no Jakarta release; moving to Spring MVC is a rewrite. The numbers "
+    "below help the owners estimate it.":
+        "Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없습니다. Spring MVC로 옮기려면 화면 처리 부분을 새로 "
+        "만들어야 합니다. 아래 숫자는 그 작업량을 가늠하는 자료입니다.",
+    "This is what was found. It does not make a Struts 1 project (no code of the project uses it, or nothing wires or "
+    "brings it), so the run went on.":
+        "아래는 찾은 Struts 1 근거입니다. 프로젝트 코드가 쓰지 않거나 연결하거나 가져오는 것이 없어 Struts 1 프로젝트로 "
+        "보지 않았고, 실행은 계속했습니다.",
+    "test sources (not evidence)": "테스트 소스(근거 아님)",
+    "action classes (extending Action)": "Action 상속 클래스",
+    "form classes (extending ActionForm)": "ActionForm 상속 클래스",
+    "action mappings / form beans in struts-config": "struts-config의 action 매핑 / form-bean",
+    "struts-config files": "struts-config 파일",
+    "JSP and tag files / using Struts tags": "JSP와 태그 파일 / Struts 태그 사용",
+    "java files / using Struts 1": "java 파일 / Struts 1 사용",
+    "Servlet registrations: {items}": "서블릿 등록: {items}",
+    "Brought by the build: {items}": "빌드가 가져오는 Struts 1: {items}",
+    "struts1:code": "코드",
+    "struts1:wiring": "설정 연결",
+    "struts1:build": "빌드 의존성",
     # 사내 프레임워크 프로젝트 절(markdown.framework_lines)과 머리 표의 범위 줄
     "In-house framework project": "사내 프레임워크 프로젝트",
     "In-house framework": "사내 프레임워크",
@@ -1607,6 +1670,110 @@ def _web_resources_ko(m: re.Match[str]) -> str:
             f"{m.group('m')} 모듈의 빌드가 클래스 폴더로 복사합니다: {parts}.")
 
 
+_STRUTS1_COUNTS = (r"(?P<a>\d+) action classes, (?P<f>\d+) form classes, (?P<js>\d+) of (?P<jt>\d+) JSPs with Struts "
+                   r"tags, (?P<m>\d+) action mappings and (?P<fb>\d+) form beans in (?P<c>\d+) struts-config files, "
+                   r"(?P<xs>\d+) of (?P<xt>\d+) java files on Struts 1")
+_STRUTS1_FAMILY_KO = {"code": "코드", "wiring": "설정 연결", "build": "빌드 의존성"}
+
+
+def _struts1_fams_ko(text: str) -> str:
+    return ", ".join(_STRUTS1_FAMILY_KO.get(f.strip(), f.strip()) for f in text.split(","))
+
+
+def _struts1_counts_ko(m: re.Match[str]) -> str:
+    return (f"Action 클래스 {m.group('a')}개, ActionForm 클래스 {m.group('f')}개, JSP {m.group('jt')}개 중 "
+            f"{m.group('js')}개가 Struts 태그 사용, struts-config 파일 {m.group('c')}개에 action 매핑 {m.group('m')}개와 "
+            f"form-bean {m.group('fb')}개, java 파일 {m.group('xt')}개 중 {m.group('xs')}개가 Struts 1 사용")
+
+
+def _struts1_project_ko(m: re.Match[str]) -> str:
+    """Struts 1 프로젝트의 인수인계 첫 줄을 한국어로 만든다."""
+    head = ("Struts 1 프로젝트라 변환하지 않았습니다." if m.group("shead") == "not converted" else
+            "Struts 1 프로젝트입니다. intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다"
+            "(권장하지 않습니다).")
+    return (f"{head} Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없어서, Spring MVC로 옮기려면 화면 처리 "
+            f"부분을 새로 만들어야 합니다(근거: {_struts1_fams_ko(m.group('sfams'))}; {_struts1_counts_ko(m)}).")
+
+
+def code_span_parts(text: str) -> list[tuple[bool, str]]:
+    """문자열을 코드 스팬과 그 밖의 글로 나눈다. (스팬인지, 원문) 목록이다.
+    여는 백틱 줄과 길이가 같은 백틱 줄이 나올 때까지를 스팬으로 본다. 닫히지 않으면 나머지를 글로 둔다."""
+    out: list[tuple[bool, str]] = []
+    i, n = 0, len(text)
+    while i < n:
+        j = text.find("`", i)
+        if j < 0:
+            out.append((False, text[i:]))
+            break
+        if j > i:
+            out.append((False, text[i:j]))
+        r = j
+        while r < n and text[r] == "`":
+            r += 1
+        fence = text[j:r]
+        k = text.find(fence, r)
+        while k >= 0 and ((k > 0 and text[k - 1] == "`") or (k + len(fence) < n and text[k + len(fence)] == "`")):
+            k = text.find(fence, k + 1)
+        if k < 0:
+            out.append((False, text[j:]))
+            break
+        out.append((True, text[j:k + len(fence)]))
+        i = k + len(fence)
+    return out
+
+
+_STRUTS1_EVIDENCE_KO = {"code: ": "코드: ", "wiring: ": "설정 연결: ", "build: ": "빌드 의존성: ",
+                        "test sources: ": "테스트 소스: "}
+
+
+def _struts1_traces_ko(m: re.Match[str]) -> str:
+    """Struts 1 흔적 메모를 한국어로 만든다. 경로는 코드 스팬이라 그 안의 글자는 바꾸지 않는다."""
+    parts = []
+    for is_span, piece in code_span_parts(m.group("sev")):
+        if not is_span:
+            for en, ko in _STRUTS1_EVIDENCE_KO.items():
+                piece = piece.replace(en, ko)
+        parts.append(piece)
+    if m.group("sreason").startswith("no code"):
+        reason = ("프로젝트 코드는 쓰지 않습니다" + (f"(테스트 소스 파일 {m.group('tn')}개만 씁니다)" if m.group("tn") else ""))
+    else:
+        reason = "프로젝트 코드는 쓰지만 연결하거나 가져오는 것이 없습니다"
+    return (f"Struts 1 흔적이 있습니다. {reason}. 근거: {''.join(parts)}. Struts 1 프로젝트로 보지 않아 변환은 "
+            f"계속했습니다. Struts 1을 아직 쓰는지 확인해 주세요({_struts1_counts_ko(m)}).")
+
+
+def _struts1_evidence_ko(text: str) -> str:
+    """근거 목록의 계열 이름만 한국어로 바꾼다. 코드 스팬 안의 글자는 그대로 둔다."""
+    if text == "none":
+        return "없음"
+    parts = []
+    for is_span, piece in code_span_parts(text):
+        if not is_span:
+            for en, ko in _STRUTS1_EVIDENCE_KO.items():
+                piece = piece.replace(en, ko)
+        parts.append(piece)
+    return "".join(parts)
+
+
+_STRUTS1_PART_KO = {"java sources": "java 소스", "JSP and tag files": "JSP와 태그 파일",
+                    "web.xml and Struts configurations": "web.xml과 Struts 설정", "pom files": "pom 파일",
+                    "jar names": "jar 이름", "files after the first 200,000": "20만 번째 이후 파일",
+                    " (files not read: ": "(읽지 못한 파일: "}
+
+
+def _struts1_incomplete_ko(m: re.Match[str]) -> str:
+    """Struts 1 검사를 끝까지 하지 못했다는 메모를 한국어로 만든다. 부분 이름만 바꾸고 파일 경로는 그대로 둔다."""
+    unread = []
+    for is_span, piece in code_span_parts(m.group("sunread")):
+        if not is_span:
+            for en, ko in _STRUTS1_PART_KO.items():
+                piece = piece.replace(en, ko)
+        unread.append(piece)
+    return (f"Struts 1 검사를 끝까지 하지 못했습니다(읽지 못한 부분: {''.join(unread)}). 지금까지 찾은 근거로는 Struts 1 "
+            f"프로젝트가 아니고, 읽지 못한 부분이 있어 Struts 1 여부를 판정하지 않았으며 실행은 계속했습니다. 프로젝트가 "
+            f"Struts 1을 쓰는지 확인해 주세요. 근거: {_struts1_evidence_ko(m.group('sev'))} ({_struts1_counts_ko(m)}).")
+
+
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
     (re.compile(p), t) for p, t in (
     # 접수나 조치 시작 단계에서 실행이 중단된 사유. 웹 화면도 저널 abort의 reason을 이 표로 번역한다
@@ -2010,6 +2177,17 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"ADF 흔적이 있습니다(근거 한 종류, \g<fam>: \g<paths>). 변환은 계속했으니 ADF 프로젝트인지 확인해 주세요(엔티티 \g<e>개 / "
       r"테이블 \g<t>개, 뷰 오브젝트 \g<v>개, 애플리케이션 모듈 \g<a>개, pageDef \g<pd>개, 태스크 플로 \g<f>개, 페이지 \g<p>개, "
       r"java 파일 \g<x>개 중 \g<j>개가 ADF 사용).")),
+    # Struts 1 프로젝트의 인수인계 첫 줄(중단 또는 계속 정책)과 Struts 1 흔적 메모
+    (r"^Struts 1 project: (?P<shead>not converted|not stopped by this check \(intake\.struts1_policy: continue; not recommended\)) — "
+     r"the project's code uses Struts 1, which is built on javax\.servlet only and has no Jakarta release; moving to "
+     r"Spring MVC is a rewrite \(evidence: (?P<sfams>[^;]+); " + _STRUTS1_COUNTS + r"\)$", _struts1_project_ko),
+    (r"^Struts 1 traces \(Struts 1 evidence that does not make a Struts 1 project: (?P<sreason>no code of the project "
+     r"uses it(?:; only test sources do \((?P<tn>\d+) files\))?|the project's code uses it, but nothing wires or brings "
+     r"it); evidence: (?P<sev>.*)\) — the conversion goes on; check whether Struts 1 is still used \(" + _STRUTS1_COUNTS
+     + r"\)$", _struts1_traces_ko),
+    (r"^Struts 1 check did not finish \(not read: (?P<sunread>.*?)\): the evidence found so far does not make a "
+     r"Struts 1 project, and without the unread part there is no Struts 1 verdict, so the run goes on — check whether "
+     r"the project uses Struts 1 \(evidence: (?P<sev>.*); " + _STRUTS1_COUNTS + r"\)$", _struts1_incomplete_ko),
     # 빈 reactor와 reactor 밖 소스의 줄(sbmig.analyze.hollow.hollow_followup / outside_followup)
     ((r"^the Maven reactor compiles no sources: (?P<counts>.+?) lie outside its modules \((?P<dirs>.+?)\) and were NOT "
       r"migrated — the as-is build only packaged files produced elsewhere \(unresolved directories: (?P<unres>.+?)\); "

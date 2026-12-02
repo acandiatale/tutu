@@ -1119,6 +1119,10 @@ class Orchestrator:
         if "jdk-not-21" in report.flags:
             self._abort(report, self._jdk_problem)
             return False
+        # Struts 1 프로젝트는 올린 트리 그대로 보고 Maven 호출과 사내 규정 전환 전에 거부한다
+        if edits and self._check_struts1(report):
+            self._timed("intake", t)
+            return False
         # 사내 규정 전환은 as-is 스냅샷 뒤, 빌드 도구 확인 앞에서 작업 트리를 생성한 프로젝트로 바꾼다
         if edits and not self._intake_convert(report):
             self._timed("intake", t)
@@ -2740,6 +2744,126 @@ class Orchestrator:
         self._abort(report, adf_abort_reason(policy))
         return True
 
+    def _check_struts1(self, report: RunReport) -> bool:
+        """올린 트리에서 Struts 1 근거를 찾아 적용한다. Struts 1 프로젝트는 변환하지 않는다.
+        - Struts 1 프로젝트면 플래그 ``struts1-project``와 인수인계 첫 줄을 남긴다.
+          ``intake.struts1_policy: stop``(기본값)이면 중단하고 True를 반환한다
+        - 중단 사유는 ``intake.struts1_message``다. 빌드 도구를 거부하는 트리면 그 거부 문구를, ADF 프로젝트면 ADF 문구를 쓴다
+        - 그 밖의 근거나 테스트 소스만 있으면 플래그 ``struts1-traces``와 메모만 남기고 False를 반환한다
+        - 검사의 한 부분이 실패했고 찾은 근거로 프로젝트가 아니면 플래그 ``struts1-check-incomplete``와 메모를 남긴다
+        예외를 던지지 않는다. 검사가 실패하면 실행은 계속한다.
+
+        Runs at intake before `_intake_convert` (mode `convert` replaces the tree) and before the first Maven call
+        on the project (the effective-pom capture), so a refused project costs no Maven, recipe or LLM call. The
+        stray pom copies the intake ignores later (`find_stray_pom_copies`, read only) are left out of the scan
+        here. Two refusals: a build tool the intake refuses keeps its own abort reason (`_check_build_tool` is
+        called here, the Struts flag, line and section are added); an ADF project under `intake.adf_policy: stop`
+        is refused by `_check_adf` with both flags, both first lines (ADF first) and `report.adf`. The summary is
+        kept on `report.struts1` for every run with evidence. Journal `struts1_project` / `struts1_traces`.
+        Contract: docs/INTERFACES.md "v2.1z-cz"."""
+        try:
+            from sbmig.analyze.pom_parser import find_stray_pom_copies, parse_poms
+            from sbmig.analyze.struts1 import (INCOMPLETE_FLAG, STRUTS1_FLAG, TRACES_FLAG, abort_reason,
+                                               detect_struts1, incomplete_followup, journal_counts, project_followup,
+                                               traces_followup)
+            strays = [st.dir for st in find_stray_pom_copies(self.ws) if st.dir]
+            poms = parse_poms(self.ws)[0]
+            inv = detect_struts1(self.ws, poms, skip_dirs=strays)
+        except Exception as e:  # noqa: BLE001 - 검사가 실패해도 실행은 계속한다
+            log.warning("Struts 1 check skipped: %s: %s", type(e).__name__, e)
+            return False
+        if not inv.found and not inv.incomplete:
+            return False
+        summary = inv.summary()
+        report.struts1 = summary
+        if not summary.is_project and summary.incomplete:        # 검사를 끝까지 못 했으면 흔적이라고 하지 않는다
+            self._flag(INCOMPLETE_FLAG)
+            note = incomplete_followup(summary)
+            if note not in report.manual_followups:
+                report.manual_followups.append(note)
+            self.ws.journal({"event": "struts1_check_incomplete", **journal_counts(summary)})
+            log.warning("%s", note)
+            return False
+        if not summary.is_project:                               # Struts 1 프로젝트가 아니면 변환을 계속한다
+            self._flag(TRACES_FLAG)
+            note = traces_followup(summary)
+            if note not in report.manual_followups:
+                report.manual_followups.append(note)
+            self.ws.journal({"event": "struts1_traces", **journal_counts(summary)})
+            log.warning("%s", note)
+            return False
+        intake = getattr(self.cfg, "intake", None)
+        policy = str(getattr(intake, "struts1_policy", "stop") or "stop")
+        summary.policy = policy
+        self._flag(STRUTS1_FLAG)
+        line = project_followup(summary, policy)
+        if line not in report.manual_followups:
+            report.manual_followups.insert(0, line)
+        self.ws.journal({"event": "struts1_project", "policy": policy, **journal_counts(summary)})
+        log.error("%s", line)                                    # 거부한 Struts 1 프로젝트를 grep으로 찾는 한 줄
+        if policy != "stop":
+            return False
+        name = self._intake_project_name(poms)
+        if name:
+            report.project_name = name
+        # 빌드 도구를 거부하는 트리는 그 거부 문구로 끝낸다. Struts 1 사실은 위에서 이미 남겼다
+        if not self._struts1_build_tool_ok():
+            self._check_build_tool(report, edits=True)
+            if "aborted" not in report.flags:                    # 판단이 엇갈리면 Struts 1 문구로 끝낸다
+                self._abort(report, abort_reason(getattr(intake, "struts1_message", "")))
+            return True
+        # ADF 프로젝트이기도 하면 ADF 문구로 끝낸다. 두 사실을 모두 남긴다
+        if self._struts1_adf_refusal(report):
+            return True
+        self._abort(report, abort_reason(getattr(intake, "struts1_message", "")))
+        return True
+
+    def _struts1_build_tool_ok(self) -> bool:
+        """접수가 이 트리의 빌드 도구를 받으면 True를 반환한다. Ant는 ``intake.ant_to_maven``이 켜져 있을 때만 받는다."""
+        try:
+            from sbmig.analyze import detect_build_tool
+            det = detect_build_tool(self.ws)
+        except Exception:  # noqa: BLE001 - 판단하지 못하면 Struts 1 거부로 둔다
+            return True
+        if det.tool == "maven":
+            return True
+        return det.tool == "ant" and bool(getattr(getattr(self.cfg, "intake", None), "ant_to_maven", False))
+
+    def _struts1_adf_refusal(self, report: RunReport) -> bool:
+        """Struts 1로 거부하려는 트리가 ADF 프로젝트이고 ``intake.adf_policy: stop``이면 ADF로 거부하고 True를 반환한다.
+        ADF 판단 결과는 ``report.adf``에 남긴다. 아니면 아무것도 하지 않고 False를 반환한다."""
+        try:
+            from types import SimpleNamespace
+
+            from sbmig.analyze.adf import detect_adf
+            adf = detect_adf(self.ws)
+        except Exception as e:  # noqa: BLE001 - 판단하지 못하면 Struts 1 거부로 둔다
+            log.debug("ADF check beside Struts 1 skipped: %s: %s", type(e).__name__, e)
+            return False
+        if not adf.is_adf:
+            return False
+        policy = str(getattr(getattr(self.cfg, "intake", None), "adf_policy", "stop") or "stop")
+        if policy != "stop":
+            return False
+        report.adf = adf.summary()
+        return self._check_adf(report, SimpleNamespace(adf=report.adf))
+
+    def _intake_project_name(self, poms: list[Any]) -> str:
+        """분석 전에 끝나는 실행의 보고서 제목에 쓸 프로젝트 이름을 반환한다. 모르면 빈 문자열이다.
+        루트 pom이 있으면 그 artifactId, 없으면 접수가 만들 루트 집계 pom의 artifactId다."""
+        root = next((p for p in poms if p.path == "pom.xml"), None)
+        if root is not None and root.artifact_id:
+            return root.artifact_id
+        try:
+            from sbmig.analyze.aggregator import plan_aggregator
+            plan = plan_aggregator(self.ws)
+        except Exception:  # noqa: BLE001 - 이름은 제목에만 쓴다
+            plan = None
+        if plan is not None and plan.artifact_id:
+            return plan.artifact_id
+        roots = [p for p in poms if p.is_root and p.artifact_id]
+        return roots[0].artifact_id if len(roots) == 1 else ""
+
     def _check_hollow(self, report: RunReport, profile: ProjectProfile) -> None:
         """모듈이 아무 소스도 컴파일하지 않는 reactor인지 확인한다. 실행은 멈추지 않는다.
         - 소스가 모듈 안에는 없고 프로젝트의 다른 곳에 있으면 플래그 ``hollow-reactor``와 인수인계 첫 줄을 남긴다.
@@ -2758,10 +2882,14 @@ class Orchestrator:
             self._flag(HOLLOW_FLAG)
             line = hollow_followup(res)
             if line not in report.manual_followups:
-                # ADF 줄이 이미 맨 앞에 있으면(adf_policy: continue) 그 다음에 넣는다
+                # ADF 줄이나 Struts 1 줄이 이미 맨 앞에 있으면(policy: continue) 그 다음에 넣는다
 
                 from sbmig.analyze.adf import ADF_PREFIX
-                pos = 1 if report.manual_followups and report.manual_followups[0].startswith(ADF_PREFIX) else 0
+                from sbmig.analyze.struts1 import PROJECT_PREFIX
+                pos = 0
+                while pos < len(report.manual_followups) and \
+                        report.manual_followups[pos].startswith((ADF_PREFIX, PROJECT_PREFIX)):
+                    pos += 1
                 report.manual_followups.insert(pos, line)
             log.warning("hollow reactor: %s outside the modules (%s)%s — the run will not count as a success",
                         res.counts_text(), res.by_dir_text(), res.unresolved_text())
@@ -2885,12 +3013,14 @@ class Orchestrator:
 
     @staticmethod
     def _first_lines_end(report: RunReport) -> int:
-        """인수인계 맨 앞의 ADF 줄과 소스 없는 reactor 줄 바로 다음 위치를 반환한다. 프레임워크 줄이 여기 들어간다."""
+        """인수인계 맨 앞의 ADF 줄, Struts 1 줄, 소스 없는 reactor 줄 바로 다음 위치를 반환한다.
+        프레임워크 줄이 여기 들어간다."""
         from sbmig.analyze.adf import ADF_PREFIX
         from sbmig.analyze.hollow import HOLLOW_PREFIX
+        from sbmig.analyze.struts1 import PROJECT_PREFIX
         pos = 0
         for line in report.manual_followups:
-            if not (line.startswith(ADF_PREFIX) or line.startswith(HOLLOW_PREFIX)):
+            if not line.startswith((ADF_PREFIX, PROJECT_PREFIX, HOLLOW_PREFIX)):
                 break
             pos += 1
         return pos
@@ -6602,6 +6732,10 @@ class Orchestrator:
                 fus = []
             report.manual_followups += [f for f in dict.fromkeys(fus) if f not in report.manual_followups]
         if self.profile is None:
+            # 접수에서 거부한 Struts 1 프로젝트는 프로필이 없어도 거부 사실과 규모를 인수인계 맨 앞에 둔다
+            if "struts1-project" in report.flags:
+                from sbmig.report.handover import build_handover
+                report.handover = build_handover(None, self.ws, report, cfg=self.cfg)
             return
         effective: dict = {}
         try:

@@ -98,3 +98,14 @@ def test_the_orchestrator_texts_are_the_ones_in_the_table(cfg, tmp_path):
                   "(build.settings_file) — put the ",
                   "Maven settings file is empty: ", "(build.settings_file) — copy the "):
         assert piece in src, piece
+
+
+def test_the_struts1_sentence_passes_through(cfg):
+    """The Struts 1 refusal is the company's own sentence (`intake.struts1_message`, already Korean): the page shows it
+    as it is, the bare reason and the stored follow-up alike."""
+    from sbmig.analyze.struts1 import DEFAULT_MESSAGE, abort_reason
+
+    message = cfg.intake.struts1_message
+    assert message == DEFAULT_MESSAGE and abort_reason(message) == message and abort_reason("  ") == DEFAULT_MESSAGE
+    assert tr_line("ko", message) == message
+    assert tr_line("ko", f"run aborted: {message}") == f"실행 중단: {message}"

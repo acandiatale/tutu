@@ -87,6 +87,7 @@
 | Ant 프로젝트 pom 합성 | `sbmig/analyze/ant.py` | `sbmig/analyze/jar_coords.py`, `knowledge/libraries/jar_names.yml`, `intake.*` |
 | 루트 없는 트리·reactor 중복 | `sbmig/analyze/aggregator.py` | `layout.generate_aggregator` |
 | ADF / 속 빈 리액터 판정 | `sbmig/analyze/adf.py`, `sbmig/analyze/hollow.py` | `intake.adf_policy` |
+| Struts 1 판정(접수에서 거부) | `sbmig/analyze/struts1.py`, `Orchestrator._check_struts1` | `intake.struts1_policy`, `intake.struts1_message` |
 | 사내 프레임워크 프로젝트(범위 `jdk-jakarta`) | `sbmig/analyze/framework.py` | `framework.*`, `sbmig/plan/planner.py`, [13-framework-projects.md](13-framework-projects.md) |
 | 프로젝트 유형 판정 | `sbmig/analyze/classifier.py` | `sbmig/analyze/source_scanner.py` |
 | 라이브러리 탐지 표 | `sbmig/analyze/libraries.py` | `knowledge/libraries/jakarta_libraries.yml`, `knowledge/libraries/libraries.company.example.yml` |

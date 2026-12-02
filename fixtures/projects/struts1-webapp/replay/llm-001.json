@@ -1,0 +1,5 @@
+{
+  "note": "structure review of struts1-webapp — never used: the run stops at intake (intake.struts1_policy: stop). Kept for a run under intake.struts1_policy: continue.",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Nothing to report on the poms; the Struts 1 code is the struts1-project flag's business.\"\n}\n</review>\n"
+}

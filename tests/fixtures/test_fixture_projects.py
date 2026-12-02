@@ -60,7 +60,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "versions-tidy",                            # v2.1z-cq: the version tidy after the build ends partial
              "boot2-multi-nocompile",                    # v2.1z-cr: a reactor that does not compile on JDK 21 (ladder)
              "rootless-eclipse-war",                     # v2.1z-cv: the as-is WAR packaged files no result artifact holds
-             "company-eclipse-war"]                      # v2.1z-cw: the same project on the company layout, carried whole
+             "company-eclipse-war",                      # v2.1z-cw: the same project on the company layout, carried whole
+             "struts1-webapp"]                           # v2.1z-cz: a Struts 1 WAR — recognised, sized, refused at intake
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -135,6 +136,7 @@ BUILD_MATRIX = [
     ("boot2-multi-nocompile", ".", "8", ""),           # v2.1z-cr: sun.misc.BASE64Encoder in domain: builds on 8 only
     ("rootless-eclipse-war", "APP", "8", ""),          # v2.1z-cv: no root pom; APP aggregates ../DEV (Eclipse-layout WAR)
     ("company-eclipse-war", "APP", "8", ""),           # v2.1z-cw: rootless-eclipse-war under made-up names
+    ("struts1-webapp", ".", "8", ""),                  # v2.1z-cz: Struts 1.3.10 WAR on Java 8 (refused at intake)
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -795,7 +797,7 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "rootless-unlisted-module", "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
-                                  "boot2-multi-nocompile", "company-eclipse-war")}
+                                  "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
 COMPANY_OVERRIDES["company-boot-wrap"]["layout"] = COMPANY_OVERRIDES["company-boot-wrap"]["layout"] | {"boot_single_module"}
 NON_DEFAULT_LAYOUT = {("company-boot-wrap", "boot_single_module"): "wrap"}
@@ -809,7 +811,8 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "filtered-binary-resources": "binres", "rootless-unlisted-module": "dup", "hollow-reactor": "hollow",
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId
                  "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault", "versions-tidy": "notes",
-                 "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally"}
+                 "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
+                 "struts1-webapp": "notice-board"}
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
 SHARED_KB = {"pure-java": "out/e2e/kb-jaxb", "java6-legacy": "out/e2e/kb-jaxb"}
 LLM_KB = {"llm", "kb"}                              # v2: every fixture replays its LLM answers into its own KB
@@ -938,7 +941,8 @@ def test_v2_replayed_llm_into_its_own_kb(name: str):
     assert exp.kb is not None and cfg.kb.dir == exp.kb.dir == SHARED_KB.get(name, f"out/e2e/kb-{name}")
     assert cfg.kb_dir.resolve() not in ((REPO / "kb").resolve(), (REPO / "kb-v2").resolve())
     assert (exp.kb.after is not None) == (name == "java6-legacy")
-    # v2.1z-d: a fixture that stops at analyze (exit 3: adf-jdev) never reaches the structure review — no block to assert;
+    # v2.1z-d: a fixture that stops at analyze or intake (exit 3: adf-jdev, struts1-webapp) never reaches the structure
+    # review — no block to assert;
     # v2.1z-ak: a reduced-scope framework run plans no review at all (asserted by journal_events_absent instead)
     assert exp.scripts is not None and (exp.structure_review is not None or exp.exit_code == 3
                                         or name in FRAMEWORK_REDUCED)

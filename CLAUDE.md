@@ -1221,6 +1221,45 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   background; `Agent(isolation: "worktree")` makes the worktree from the repository's default branch
   (`main`), not from the current one: make worktrees by hand (`git worktree add --detach <dir> HEAD`). Times
   in a ledger are read from the clock in the same command, never estimated.
+- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).** The user had seen Struts projects at the
+  company ("Struts쓰는곳도 잇더라구!"); measured first: Struts 1 is compiled against `javax.servlet`, Apache
+  published no Jakarta build, and both made-up Struts 1 projects ended `exit=2 build=FAIL` with every error
+  blocked after the recipes and the restructure had run; Struts 2 has a Jakarta line (7.x) and is a different
+  framework. The user: "1은 거절하자 일단!" (Struts 2 is NOT decided: no rule set is built for it.) Now
+  `sbmig/analyze/struts1.py` reads the tree as uploaded for three evidence families (`code`: the project's own
+  Java imports and JSP taglibs; `wiring`: `ActionServlet` in `web.xml`, any XML whose root element is
+  `struts-config`; `build`: dependencies, jar names, `spring-struts`), and `Orchestrator._check_struts1` stops
+  a project that has `code` plus one of the other two: exit 3, flag `struts1-project`, the sentence
+  `intake.struts1_message` (「Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다.」),
+  a section "Struts 1 sizing" with the counts and example files the owners need to estimate the rewrite
+  (`intake.struts1_policy: stop | continue`). Less than that is `struts1-traces` and a note; a scan that could
+  not finish is `struts1-check-incomplete`, never "traces". Contract `docs/INTERFACES.md` "v2.1z-cz", fixture
+  `struts1-webapp`. Rules that are easy to break:
+  (1) **The check runs at INTAKE, before the first Maven call on the project and before mode `convert`
+  replaces the tree** (the effective-pom capture of intake is a Maven call; an ADF refusal still happens at
+  analysis). A refused project costs about three seconds; before, 36 s and a failed build.
+  (2) **Evidence is content, not names**: a configuration is recognised by its root element whatever the file
+  is called (a servlet subclass from a jar with `config=/WEB-INF/conf/actions.xml` got through as a trace),
+  an import counts only as a real import (not in a comment, a string or a text block, not after the first type
+  declaration), test sources (`src/test/java/`, `src/test/resources/`: what Maven calls one, not any path with
+  `src/test/`) are never evidence, and a stray IDE copy the intake ignores is left out.
+  (3) **Every scanner does linear work on any input, each part of the scan is confined, and a path that comes
+  from the tree's text is checked before the file system is asked.** A lazy `<!--.*?-->` took 23 s on a
+  crafted 160 KB `web.xml` (about an hour at the read cap); one 300-character init-param value raised in
+  `is_file()` and turned a refused project into a trace.
+  (4) **When two refusals apply the reader learns of both**, and the abort reason is the one that stands
+  first: Oracle ADF, then the build tool, then Struts 1 (an ADF plus Struts project was told to move to
+  Spring MVC, and would then have been refused as ADF).
+  (5) What a requester reads never holds an exception text or an absolute path of the server.
+  Known limits are listed in the contract (UTF-16, a `.java` file in a documentation folder still counts, the
+  community fork below 2). Shared with every aborted run and left as it is: the lead that speaks of running
+  again, the English "NOT BUILDING (final `mvn clean package`)", the empty "Versions replaced" block, the
+  artifacts block that offers `project/` and a result ZIP for a project nothing was done to.
+  **Lessons:** the implementer moved the check from analysis (my contract: "exactly like ADF") to intake
+  because the journal showed Maven calls before analysis; a contract that says "like X" should be checked
+  against what X really does. Each fix round of a hand-written scanner over untrusted text brought a new
+  defect of the same family (a quadratic expression, then a raise on a long path, then memory): bound the
+  work, confine each part and count while reading from the first version on.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

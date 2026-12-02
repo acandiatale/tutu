@@ -1,0 +1,102 @@
+{
+  "case_type": "servlet_tomcat",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "is_multi_module": false,
+  "libraries": [
+    "javax-servlet",
+    "jsp"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": false,
+    "exit_code": 3,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "struts1-project",
+      "aborted"
+    ],
+    "forbidden_flags": [
+      "struts1-traces",
+      "restructure-failed",
+      "rewrite-failed"
+    ],
+    "journal_events": [
+      {
+        "event": "struts1_project",
+        "policy": "stop",
+        "families": [
+          "code",
+          "wiring",
+          "build"
+        ],
+        "action_classes": 1,
+        "form_classes": 1,
+        "jsp_struts": 1,
+        "jsp_total": 2,
+        "config_files": 1,
+        "action_mappings": 1,
+        "form_beans": 1,
+        "java_struts": 2,
+        "java_total": 2
+      },
+      {
+        "event": "abort",
+        "reason": "Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다."
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "effective_pom"
+      },
+      {
+        "event": "effective_depmgmt"
+      },
+      {
+        "event": "analyze"
+      },
+      {
+        "event": "build"
+      },
+      {
+        "event": "packaging_check"
+      }
+    ],
+    "kb": {
+      "dir": "out/e2e/kb-struts1-webapp",
+      "may_be_empty": true
+    },
+    "followups_contains": [
+      "regex:^Struts 1 project: not converted — the project's code uses Struts 1, which is built on javax\\.servlet only and has no Jakarta release; moving to Spring MVC is a rewrite \\(evidence: code, wiring, build; 1 action classes, 1 form classes, 1 of 2 JSPs with Struts tags, 1 action mappings and 1 form beans in 1 struts-config files, 2 of 2 java files on Struts 1\\)$",
+      "regex:^run aborted: Struts 1 프로젝트는 변환할 수 없습니다\\. Spring MVC로 전환한 뒤 신청 부탁드립니다\\.$"
+    ],
+    "post_checks": [
+      {
+        "file_exists": {
+          "path": "src/main/java/com/example/notice/web/NoticeListAction.java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "notice-board-back"
+        }
+      }
+    ],
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "packaging": {
+      "state": "absent"
+    }
+  }
+}

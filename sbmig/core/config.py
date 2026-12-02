@@ -930,6 +930,12 @@ class IntakeConfig(BaseModel):
     # stop(기본값)은 분석 직후 "ADF 프로젝트라 변환이 불가능합니다"로 끝낸다(exit 3, Maven과 LLM 호출 없음)
     # continue는 보고만 하고 계속 진행한다(권장하지 않음)
     adf_policy: Literal["stop", "continue"] = "stop"
+    # Struts 1 프로젝트는 변환하지 않는다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없다
+    # 프로젝트 코드가 Struts 1을 쓰고, web.xml이나 struts-config가 연결하거나 pom이나 jar가 가져오면 Struts 1 프로젝트로 본다
+    # stop(기본값)은 Maven을 호출하기 전에 struts1_message로 끝낸다(exit 3). continue는 보고만 하고 계속 진행한다
+    struts1_policy: Literal["stop", "continue"] = "stop"
+    # Struts 1 프로젝트를 거부할 때 신청자에게 보여 주는 문구. 회사 정책에 맞게 바꿀 수 있다
+    struts1_message: str = "Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다."
 
 
 # 프레임워크 아티팩트 이름 끝에 붙는 역할 단어. 화면에 보일 이름을 만들 때 잘라 낸다

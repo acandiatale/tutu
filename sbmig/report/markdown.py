@@ -180,6 +180,17 @@ FLAG_HELP = {
                    "first line",
     "adf-traces": "ADF evidence of one family only (not rejected): the conversion went on — check whether this is an ADF "
                   "project (ADF 흔적: 변환은 계속하되 확인 필요; see \"ADF sizing\")",
+    # Struts 1 프로젝트는 변환하지 않는다. 코드가 쓰고 설정이나 빌드가 가져오면 접수에서 멈춘다
+    "struts1-project": "the project uses Struts 1: its own code uses it, and web.xml / a struts-config file wires it or "
+                       "the build brings it; Struts 1 is built on javax.servlet only and has no Jakarta release. By "
+                       "default (intake.struts1_policy: stop) the run stops at intake before any Maven call — see "
+                       "\"Struts 1 sizing\" and the Struts 1 line of the Handover",
+    "struts1-traces": "Struts 1 evidence that does not make a Struts 1 project (no code of the project uses it, or "
+                      "nothing wires or brings it): not refused, the conversion went on — check whether Struts 1 is "
+                      "still used (see \"Struts 1 sizing\")",
+    "struts1-check-incomplete": "the Struts 1 check could not read every part of the tree, and what it found does not "
+                                "make a Struts 1 project: the run went on — check whether the project uses Struts 1 "
+                                "(see \"Struts 1 sizing\")",
     # parent_manages_spring_boot가 true인데 사내 부모 체인이 Boot BOM을 import하지 않는 경우
     "parent-chain-no-boot-bom": "artifacts.parent_manages_spring_boot is true but the in-house parent chain does not "
                                 "import the Spring Boot BOM: the versions it does not manage were pinned from the "
@@ -1476,7 +1487,7 @@ def adf_lines(r: RunReport, lang: str = "en") -> list[str]:
     """``## ADF sizing`` 섹션을 만든다.
     프로필에 ADF 근거(``profile.adf``)가 있을 때만 만들고, 없으면 빈 목록을 반환한다.
     결과 한 줄, 개수 표, 계열별 근거 경로, 참고 파일을 담는다."""
-    s = getattr(getattr(r, "profile", None), "adf", None)
+    s = getattr(getattr(r, "profile", None), "adf", None) or getattr(r, "adf", None)
     if s is None or not getattr(s, "families", None):
         return []
     if s.is_adf:
@@ -1505,6 +1516,92 @@ def adf_lines(r: RunReport, lang: str = "en") -> list[str]:
         L.append(f"- **{fam}** ({total}): {shown}" + (tr(lang, " … and {n} more", n=total - len(paths)) if total > len(paths) else ""))
     if s.hints:
         L.append("- " + tr(lang, "hints (not evidence): {files}", files=", ".join(f"`{_cell(h, 120)}`" for h in s.hints)))
+    L.append("")
+    return L
+
+
+def _span(text: object) -> str:
+    """경로를 마크다운 코드 스팬으로 감싼다. 안의 백틱보다 긴 구분자를 쓴다(``sbmig.analyze.struts1.code_span``과 같다)."""
+    s = " ".join(str(text if text is not None else "").split())
+    longest = run = 0
+    for ch in s:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if s.startswith("`") or s.endswith("`") else ""
+    return f"{fence}{pad}{s}{pad}{fence}"
+
+
+# 읽지 못한 검사 부분의 이름(sbmig.analyze.struts1.PART_WORDS와 같다)
+STRUTS1_PART_WORDS = {"java": "java sources", "jsp": "JSP and tag files", "descriptors": "web.xml and Struts "
+                      "configurations", "poms": "pom files", "jars": "jar names", "walk": "files after the first 200,000"}
+
+
+def struts1_lines(r: RunReport, lang: str = "en") -> list[str]:
+    """``## Struts 1 sizing`` 섹션을 만든다.
+    접수가 Struts 1 근거(``report.struts1``)를 찾았을 때만 만들고, 없으면 빈 목록을 반환한다.
+    판정, 설명, 개수 표, 가져오는 라이브러리, 계열마다 예시 파일 다섯 개까지를 담는다.
+    판정은 거부한 프로젝트, 설정에 따라 계속한 프로젝트, 흔적 세 가지로 쓴다."""
+    s = getattr(r, "struts1", None)
+    if s is None or not (getattr(s, "families", None) or getattr(s, "test_files", 0) or getattr(s, "incomplete", None)):
+        return []
+    labels = {"code": tr(lang, "struts1:code"), "wiring": tr(lang, "struts1:wiring"),
+              "build": tr(lang, "struts1:build")} if lang != "en" else {}
+    fams = ", ".join(labels.get(f, f) for f in s.families) or "-"
+    part_words = {"java": tr(lang, "struts1-part:java"), "jsp": tr(lang, "struts1-part:jsp"),
+                  "descriptors": tr(lang, "struts1-part:descriptors"), "poms": tr(lang, "struts1-part:poms"),
+                  "jars": tr(lang, "struts1-part:jars"), "walk": tr(lang, "struts1-part:walk")} \
+        if lang != "en" else STRUTS1_PART_WORDS
+    parts = ", ".join(part_words.get(p, p) for p in (getattr(s, "incomplete", None) or []))
+    if s.is_project and getattr(s, "policy", "") == "continue":
+        verdict = tr(lang, "Verdict: **Struts 1 project** (evidence: {fams}) — intake.struts1_policy is continue, so "
+                           "this check did not stop the run.", fams=fams)
+    elif s.is_project:
+        verdict = tr(lang, "Verdict: **Struts 1 project — not converted** (evidence: {fams}).", fams=fams)
+    elif getattr(s, "incomplete", None):
+        verdict = tr(lang, "Verdict: **the Struts 1 check did not finish** (not read: {parts}; evidence found so far: "
+                           "{fams}) — no Struts 1 verdict, the run went on.", parts=parts, fams=fams)
+    else:
+        verdict = tr(lang, "Verdict: **Struts 1 traces only** (evidence: {fams}) — not refused; the conversion went on, "
+                           "check whether Struts 1 is still used.", fams=fams)
+    if s.is_project:
+        why = tr(lang, "Struts 1 is built on javax.servlet only and has no Jakarta release; moving to Spring MVC is a "
+                       "rewrite. The numbers below help the owners estimate it.")
+    elif getattr(s, "incomplete", None):
+        why = tr(lang, "This is what was found before the check stopped. The part listed under \"not read\" could not "
+                       "be read, so this check gives no Struts 1 verdict and the run went on.")
+    else:
+        why = tr(lang, "This is what was found. It does not make a Struts 1 project (no code of the project uses it, or "
+                       "nothing wires or brings it), so the run went on.")
+    L = [f"## {tr(lang, 'Struts 1 sizing')}", "", verdict, "", why, "",
+         tr(lang, "| Item | Count |"), "|---|---|",
+         f"| {tr(lang, 'action classes (extending Action)')} | {s.action_classes} |",
+         f"| {tr(lang, 'form classes (extending ActionForm)')} | {s.form_classes} |",
+         f"| {tr(lang, 'action mappings / form beans in struts-config')} | {s.action_mappings} / {s.form_beans} |",
+         f"| {tr(lang, 'struts-config files')} | {s.config_files} |",
+         f"| {tr(lang, 'JSP and tag files / using Struts tags')} | {s.jsp_total} / {s.jsp_struts} |",
+         f"| {tr(lang, 'java files / using Struts 1')} | {s.java_total} / {s.java_struts} |", ""]
+    if s.servlets:
+        L += [tr(lang, "Servlet registrations: {items}", items=", ".join(_span(x) for x in s.servlets)), ""]
+    if s.artifacts:
+        L += [tr(lang, "Brought by the build: {items}", items=", ".join(_span(x) for x in s.artifacts)), ""]
+    L += [f"### {tr(lang, 'Evidence')}", ""]
+    groups = [(labels.get(f, f), (s.evidence or {}).get(f) or [], (s.evidence_counts or {}).get(f, 0))
+              for f in s.families]
+    if getattr(s, "test_files", 0):
+        groups.append((tr(lang, "test sources (not evidence)"), list(s.test_examples or []), s.test_files))
+    for name, paths, total in groups:
+        total = max(total, len(paths))
+        shown = paths[:5]
+        L.append(f"- **{name}** ({total}): " + ", ".join(_span(p) for p in shown)
+                 + (tr(lang, " … and {n} more", n=total - len(shown)) if total > len(shown) else ""))
+    if getattr(s, "incomplete", None):
+        files = list(getattr(s, "unread_files", None) or [])
+        total = max(getattr(s, "unread_total", 0) or 0, len(files))
+        shown = ", ".join(_span(f) for f in files[:5])
+        more = tr(lang, " … and {n} more", n=total - min(len(files), 5)) if total > min(len(files), 5) else ""
+        L.append("- " + (tr(lang, "**not read**: {parts}; files: {files}", parts=parts, files=shown + more) if files
+                         else tr(lang, "**not read**: {parts}", parts=parts)))
     L.append("")
     return L
 
@@ -3117,6 +3214,7 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
     L += packaging_lines(r, lang)
     # ADF 규모는 인수인계 바로 뒤에 둔다. 프로젝트를 새로 만들지 판단하는 자료다
     L += adf_lines(r, lang)
+    L += struts1_lines(r, lang)
 
     # ---- 실행의 모든 오류와 케이스별 수정
     L += error_list_lines(r, lang)

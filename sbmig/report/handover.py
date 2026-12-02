@@ -105,6 +105,10 @@ HOLLOW_FLAG = "hollow-reactor"
 # sbmig.analyze.adf의 ADF_PREFIX / ADF_FLAG와 같아야 한다
 ADF_PREFIX = "ADF project (Oracle JDeveloper / ADF): conversion is not possible —"
 ADF_FLAG = "adf-project"
+# 변환하지 않는 Struts 1 프로젝트를 알아보는 문자열.
+# sbmig.analyze.struts1의 PROJECT_PREFIX / STRUTS1_FLAG와 같아야 한다
+STRUTS1_PREFIX = "Struts 1 project:"
+STRUTS1_FLAG = "struts1-project"
 # Maven의 HTTP 차단 미러로 중단된 실행을 알아보는 문자열.
 # sbmig.build.env_errors의 HTTP_BLOCKED_PREFIX / HTTP_BLOCKED_FLAG와 같아야 한다
 HTTP_BLOCKED_PREFIX = "Maven (3.8.1+) refuses the HTTP repositor"
@@ -794,7 +798,7 @@ def packaging_missing_line(report: Any) -> Optional[str]:
 
 def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None) -> list[str]:
     """인수인계의 할 일 목록을 만든다. 목록 순서가 중요도 순서다.
-    순서: HTTP 차단 / ADF / 빈 reactor -> 사내 부모 체인에 Boot BOM 없음 -> 메이저 업그레이드 확인 ->
+    순서: HTTP 차단 / ADF / Struts 1 / 빈 reactor -> 사내 부모 체인에 Boot BOM 없음 -> 메이저 업그레이드 확인 ->
     교체되지 않은 권고 -> 교체된 권고 확인 -> 고정 버전 -> 차단 / 미해결 오류 -> 구조 검토 -> 외부 설정 ->
     남은 JSP javax -> 나머지 수동 후속 작업
     ``advisories.max_from_here``가 양수이면 그 줄 수로 자른다. 마지막 줄은 "… and N more"가 된다."""
@@ -809,6 +813,11 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
     # 변환하지 않는 ADF 프로젝트는 그 사실과 규모를 앞에 둔다
     if ADF_FLAG in (report.flags or []):
         first = next((m for m in report.manual_followups if m.startswith(ADF_PREFIX)), None)
+        if first:
+            _dedupe_add(out, first)
+    # 변환하지 않는 Struts 1 프로젝트도 그 사실과 규모를 앞에 둔다
+    if STRUTS1_FLAG in (report.flags or []):
+        first = next((m for m in report.manual_followups if m.startswith(STRUTS1_PREFIX)), None)
         if first:
             _dedupe_add(out, first)
     # 소스가 이관되지 않았다는 사실을 다른 무엇보다 먼저 알린다
@@ -1321,7 +1330,15 @@ def build_handover(profile: Optional[ProjectProfile], view: Any, report: RunRepo
     예외를 던지지 않는다. 프로필이 없으면 "handover unavailable" 메모만 담아 반환한다.
     비교가 실패해도 merge 충돌, 외부 설정, 할 일 목록은 따로 채운다. 담당 팀이 읽을 내용은 남긴다."""
     if profile is None:
-        return HandoverSummary(notes=["handover unavailable: no project profile (the run stopped before analyze)"])
+        h = HandoverSummary(notes=["handover unavailable: no project profile (the run stopped before analyze)"])
+        # 접수에서 거부한 Struts 1 프로젝트도 거부 사실과 규모를 할 일 맨 앞에 둔다. ADF이기도 하면 ADF 줄이 먼저다
+        if STRUTS1_FLAG in (report.flags or []):
+            h.notes = []
+            adf = [m for m in report.manual_followups if m.startswith(ADF_PREFIX)][:1] \
+                if ADF_FLAG in (report.flags or []) else []
+            h.from_here = (adf + [m for m in report.manual_followups if m.startswith(STRUTS1_PREFIX)][:1]
+                           + [m for m in report.manual_followups if m.startswith("run aborted: ")][:1])
+        return h
     # 지원 종료 라이브러리의 할 일 문장을 최종 프로젝트에 해당하는 부분만 남긴다. 할 일 목록을 만들기 전에 한다
     from .eol import fit_followups
     fit_followups(report, view, cfg)

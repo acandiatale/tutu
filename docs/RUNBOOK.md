@@ -130,7 +130,8 @@ at intake with the notice "Maven 변환 후 신청 부탁드립니다." (`intake
 `unsupported-build-tool:ant`); the pom synthesis comes back with `intake.ant_to_maven: true` (section "Ant 프로젝트" below).
 Gradle and trees with neither pom nor build.xml are rejected (exit 3, flag `unsupported-build-tool:<tool>`); for
 the latter `sbmig inventory <dir> --out out/inventory/<name>` writes a read-only description for the owners. Oracle
-ADF projects stop at analyze (exit 3, flag `adf-project`).
+ADF projects stop at analyze (exit 3, flag `adf-project`); Struts 1 projects stop at intake before any Maven call
+(exit 3, flag `struts1-project`, the sentence of `intake.struts1_message`; Struts 2 is not refused).
 
 **Exit codes**: `0` final `mvn clean package` passed and nothing is blocked; `2` finished with blocked and / or
 unresolved errors (or `hollow-reactor`, `restructure-failed`); `3` aborted (no Maven, Maven not on Java 21, unsupported

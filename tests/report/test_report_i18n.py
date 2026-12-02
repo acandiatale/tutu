@@ -365,6 +365,22 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     adf_inv.families = {"bc4j": [], "java": [], "model": [], "faces": ["p/main.jspx"]}
     lines.append(traces_followup(adf_inv.summary()))
 
+    # v2.1z-cz: the Struts 1 first line under both policies and the traces note
+    from sbmig.analyze import struts1 as s1
+    s1_inv = s1.Struts1Inventory(java_total=40, java_struts=31, action_classes=18, form_classes=9, jsp_total=60,
+                                 jsp_struts=44, config_files=2, action_mappings=25, form_beans=11)
+    s1_inv.families = {"code": ["src/a/ListAction.java"], "wiring": ["WEB-INF/web.xml"], "build": ["pom.xml: s:s:1"]}
+    lines.append(s1.project_followup(s1_inv.summary()))
+    lines.append(s1.project_followup(s1_inv.summary(), "continue"))
+    s1_inv.families = {"code": [], "wiring": ["WEB-INF/struts-config.xml"], "build": ["lib/struts.jar"]}
+    lines.append(s1.traces_followup(s1_inv.summary()))
+    s1_inv.families = {"code": [], "wiring": [], "build": ["pom.xml: org.apache.struts:struts-core:1.3.10"]}
+    s1_inv.test_files = ["src/test/java/a/LegacyTest.java"]
+    lines.append(s1.traces_followup(s1_inv.summary()))
+    s1_inv.incomplete, s1_inv.error = ["descriptors"], "descriptors: OSError: name too long (WEB-INF/web.xml)"
+    s1_inv.unread = ["WEB-INF/web.xml"]
+    lines.append(s1.incomplete_followup(s1_inv.summary()))
+
     # v2.1z-h: the stray pom copy follow-up, inside the module's directory and beside it (orchestrator.stray_pom_followup)
     from sbmig.analyze.pom_parser import StrayPom
     from sbmig.loop.orchestrator import stray_pom_followup
@@ -739,10 +755,11 @@ ALLOWED = ("차단 미러",)                  # Maven's own term (maven-default-
 GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역", "해결하지 못한 오류", "진행하지 않은 항목", "참고",
                   "운영자 확인 필요", "Ant 프로젝트의 pom.xml 생성", "ADF 규모", "프로젝트에 포함된 jar",
                   "클래스패스에 남은 javax API jar", "실행 전에 설정할 프로퍼티", "사내 프레임워크 프로젝트",
-                  "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류")
+                  "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류", "Struts 1 규모")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
-REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items", "skipped", "prop"}
+REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items", "skipped", "prop",
+                    "sfams", "sev", "shead", "sreason", "sunread"}   # Struts 1: family words and the policy head in Korean
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p")}
 

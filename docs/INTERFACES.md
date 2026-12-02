@@ -12,7 +12,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | topic | sections |
 |---|---|
 | run directory & workspace | Base "Run directory and workspace"; v2.1z-h (`ignored_dirs`) |
-| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name) |
+| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom) |
@@ -9935,3 +9935,139 @@ the library).
 pair without a version instead of `javax.servlet:jstl`, the "replaced" line, the journal event; their structure-review
 replays are regenerated (`ok`). `rootless-eclipse-war` (older local layout) changes the same way in its comp module
 (not asserted by its expectations).
+
+## v2.1z-cz — a Struts 1 project is refused at intake, before any Maven call
+
+**Why.** Struts 1 is compiled against `javax.servlet` (`Action.execute(…, HttpServletRequest, HttpServletResponse)`),
+Apache published no Jakarta build (last release 1.3.10) and the community fork has only release candidates on Jakarta;
+moving to Struts 2 or Spring MVC is a rewrite. Measured: both Struts 1 projects ended `exit=2 build=FAIL` with every
+error blocked after the recipes and the restructure ran. Company decision: such a project is refused. Struts 2 is not
+(it has a Jakarta line, 7.x); nothing changes for it.
+
+**Evidence** (`sbmig/analyze/struts1.py`, `detect_struts1(ws, poms=None, skip_dirs=()) -> Struts1Inventory`, read from
+the tree as uploaded):
+- `code`: a `.java` file that is not a test source whose imports (read from a view of the first 64 KiB without comments,
+  string, character and text-block literals, and only before the first type declaration) name
+  `org.apache.struts.{action, actions, tiles, upload, util, validator, taglib, config}` or `org.apache.struts.Globals`
+  (never `org.apache.struts2`), or whose class header extends such a class by its full name; a `.jsp` / `.jspf` /
+  `.jspx` / `.tag` / `.tagx` file that is not a test source naming `http://struts.apache.org/tags-…`,
+  `http://jakarta.apache.org/struts/tags-…`, a TLD of the Struts 1 libraries
+  (`/WEB-INF/…/struts-{bean,html,logic,nested,tiles,template}[-el].tld`) or a `uri` ending in one of those names (the
+  web.xml alias form `/tags/struts-bean`). A test source is what Maven calls one: a file under `src/test/java/` or
+  `src/test/resources/` (an Eclipse-layout package `src/test/<pkg>/` is production code). Struts 1 use in test sources
+  (code, pages and Struts configurations) is counted apart (`test_files`), never as evidence.
+- `wiring`: a `web.xml` `<servlet-class>` equal to `org.apache.struts.action.ActionServlet` or to a project class that
+  extends it (followed through the project's own classes, the first step inside a `code` file); ANY XML file whose
+  root element is `struts-config`, whatever its name and folder; the file(s) a `web.xml` servlet's `config` /
+  `config/<prefix>` init-param names (comma-separated, resolved against that descriptor's web root, never outside the
+  tree, at most 50 per descriptor) when their root element is `struts-config`, whatever their extension. A path from
+  the tree's text is asked of the file system only when it holds no NUL or line break, is at most 1,024 bytes and no
+  component is longer than 255 bytes; otherwise it is skipped (a debug line) and the scan goes on.
+- `build`: a dependency of a project pom `org.apache.struts:struts-{core,taglib,tiles,extras,el,faces,scripting}`,
+  `struts:struts*` or `io.github.weblegacy:struts-*` with a major below 2 (an unreadable version counts),
+  `org.springframework:spring-struts`; or a jar file in the tree named `struts.jar`, `struts-1.*.jar` or
+  `struts-{core,taglib,tiles,extras,el}-1.*.jar` (by name, so `intake.bundled_jars: false` does not hide it).
+
+A **Struts 1 project** = `code` plus `wiring` or `build`. Anything else that was found (one family, `wiring` + `build`
+without project code, Struts 1 use in test sources only) is a **trace**.
+
+**Bounded and linear.** XML is never parsed: no entity resolution, a root element is read by a forward scan of the
+first 8 KiB, comments are removed by a forward `find` loop, a whole XML file is read up to 2 MiB; a servlet block ends
+at its closing tag or at the next `<servlet>`; every quantifier over untrusted text is bounded; generic brackets of a
+class header are stripped at most 16 times inside a 4 KiB window. Every scanner's work is linear in the bytes it reads
+(each crafted input of the tests finishes in milliseconds where the earlier expressions took 23 s to an hour). At most
+200,000 files; `target/`, VCS / IDE folders, `skip_dirs` and `Workspace.is_ignored` folders are pruned; archives are
+never opened; the scan never raises. **Each part is confined**: `java`, `jsp`, `descriptors` (web.xml and Struts
+configurations), `poms`, `jars`, `walk` (the file limit). A failure on one file is confined to that file and marks
+its part in `incomplete` and its project-relative path in `unread_files` / `unread_total`; the first exception is
+`error`, which goes to the journal event and the log only, never into a report; the other parts go on. Struts configurations are counted when
+read (only their paths are kept), so memory does not grow with them (200 files of 2 MiB: peak RSS 62 MB).
+20,000 small XML files: 0.9–1.4 s.
+
+**Sizing** (`Struts1Summary`, `RunReport.struts1`): `action_classes` / `form_classes` (project classes extending a
+Struts 1 or Spring-Struts Action / ActionForm class, followed through the project's own base classes; the first step
+must be a `code` file, so a Struts 2 `ActionSupport` is not counted), `jsp_struts` / `jsp_total`, `config_files`,
+`action_mappings` / `form_beans` (`<action>` / `<form-bean>` outside comments, from every Struts configuration found),
+`java_struts` / `java_total` (test sources not included), `test_files` / `test_examples`, `incomplete`, `servlets`
+(`web.xml: class`), `artifacts` (`pom: g:a:v` and jar paths, ≤ 20), evidence paths per family (≤ 8) with uncapped
+`evidence_counts`, `policy` (the `intake.struts1_policy` applied to a project).
+
+**Where and what** (`Orchestrator._check_struts1`, in `_step_intake` after the preflight checks, before
+`_intake_convert` and the build-tool check; only runs that edit the project, so never the remediation-only flow).
+There so that a refused project costs no Maven call on the project (the effective-pom capture at intake is one) and
+mode `convert` is refused on the tree as uploaded. The stray pom copies the intake ignores a moment later
+(`pom_parser.find_stray_pom_copies`, read only, the same rule) are passed as `skip_dirs`; the intake still reports
+them (`stray-pom-ignored`) as before.
+- Project, `intake.struts1_policy: stop` (default): flag **`struts1-project`** (an attention code, `ATTENTION_FLAGS`),
+  journal `struts1_project {policy, families, evidence_counts, examples (≤ 20 "family: path"), test_files,
+  action_classes, form_classes, jsp_struts, jsp_total, config_files, action_mappings, form_beans, java_struts,
+  java_total, servlets, artifacts, incomplete, error}`, the hand-over first line (stored English, Korean by `i18n.PATTERNS`):
+  `Struts 1 project: not converted — the project's code uses Struts 1, which is built on javax.servlet only and has no
+  Jakarta release; moving to Spring MVC is a rewrite (evidence: <families>; <a> action classes, <f> form classes,
+  <js> of <jt> JSPs with Struts tags, <m> action mappings and <fb> form beans in <c> struts-config files, <xs> of <xt>
+  java files on Struts 1)`, `report.project_name` = the root pom's artifactId, else the artifactId of the root
+  aggregator the intake would generate (`aggregator.plan_aggregator`, read only; the name every other run of that
+  tree carries), then `_abort(intake.struts1_message)`
+  (default 「Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다.」, an empty value = that
+  default): flag `aborted`, exit **3**, `SBMIG-RESULT … llm=0 attn=aborted,struts1-project`; no analysis, plan,
+  packaging observation, recipe run, build or LLM call (the preflight's `mvn -v` is the only Maven process). The abort
+  reason is the company's sentence and passes `tr_line` unchanged.
+- Two refusals. **A build tool the intake refuses** (Ant without `intake.ant_to_maven`, Gradle, no build file): the
+  Struts flag, journal and first line are recorded, then `_check_build_tool` refuses with its own sentence (the abort
+  reason, as before this increment). With `intake.ant_to_maven: true` a Struts 1 Ant tree is refused as Struts 1
+  before a pom is synthesized. **An Oracle ADF project** by the existing rule (`detect_adf`, read only) under
+  `intake.adf_policy: stop`: `_check_adf` refuses it (abort reason = the ADF sentence, journal `adf_project`), the
+  report carries both flags, both first lines (ADF first), `report.adf` (`AdfSummary`, read by "ADF sizing" when there
+  is no profile) and both sizing sections. An ADF-only project is unchanged (it stops at analysis).
+- Project, `continue`: the flag, the journal (`policy: continue`) and the first line, worded `Struts 1 project: not
+  stopped by this check (intake.struts1_policy: continue; not recommended) — …`; the run goes on (another check, ADF,
+  may still stop it).
+- Not a project and a part did not finish: flag `struts1-check-incomplete`, journal `struts1_check_incomplete` (same
+  fields, `error` included), one note `Struts 1 check did not finish (not read: <part words> (files not read: `<path>`,
+  …)): the evidence found so far does not make a Struts 1 project, and without the unread part there is no Struts 1
+  verdict, so the run goes on — check whether the project uses Struts 1 (evidence: …; <counts>)`. Never presented as
+  traces; no exception text or absolute path. Its sizing section says what was found before the check stopped, names
+  the unread part and files (`**not read**: …`), and gives no Struts 1 verdict. A project is refused on the evidence found, whatever did not finish.
+- Trace: flag `struts1-traces`, journal `struts1_traces` (same fields, no `policy`), one hand-over note
+  `Struts 1 traces (Struts 1 evidence that does not make a Struts 1 project: <reason>; evidence: <family: `path`, …;
+  …[; test sources: `path`, …]>) — the conversion goes on; check whether Struts 1 is still used (<counts>)`, the
+  reason being `no code of the project uses it[; only test sources do (<n> files)]` or `the project's code uses it,
+  but nothing wires or brings it`. Paths are code spans whose fence is longer than any backtick run in the path; the
+  Korean rule translates only the text outside the spans, so a file name cannot read as structure.
+- The lines inserted at the front of the hand-over later (hollow reactor, failed recipes, framework) go after an ADF or
+  Struts 1 first line (`Orchestrator._first_lines_end`).
+
+**Report.** A refused run has no profile; `_finalize` still builds the hand-over (`build_handover(None, …)`: no note,
+`from_here` = the ADF line when flagged, the Struts 1 line, the `run aborted:` line), so the English "From here on" and
+the Korean 「확인해 주세요」 start with it. Section **"Struts 1 sizing"** / 「Struts 1 규모」 (`markdown.struts1_lines`,
+after "ADF sizing" in the English report, among the special sections of `guide_ko`): a verdict in three wordings (a
+refused project; a project this check did not stop because of `continue`; traces; a check that did not finish),
+for a project the rewrite sentence and
+"the numbers help the owners estimate it", for a trace what was found and that the run went on; the count table;
+servlet registrations; what the build brings; up to five example files per family as code spans (코드 / 설정 연결 /
+빌드 의존성), test sources apart. Flag help: `struts1-project` says what the flag means and that the run stops at intake
+by default and points at the Struts 1 item of the hand-over
+(no position: an ADF line may come first); `struts1-traces` says what a trace is; `struts1-check-incomplete` says that
+the check could not read every part. English in `FLAG_HELP`, Korean in `i18n.STRINGS`.
+
+**Config.** `intake.struts1_policy: stop | continue` (default `stop`), `intake.struts1_message` (string), mirrored in
+`config/default.yml`.
+
+**Known limits** (not evidence today): sources in UTF-16; files with CR-only line ends (a line comment then runs to
+the end of the file); an import after the first 64 KiB; Kotlin / Groovy sources; a fully qualified Struts 1 name used
+without an import outside the class header (parameters, fields); the community fork `io.github.weblegacy:struts-*`
+below 2 counts as Struts 1 although its 1.5.0 release candidates are on Jakarta; a `.java` file in a documentation
+folder counts as code (the real source folders are known only from the effective pom, which this check does not ask
+Maven for; the sizing section's example files show which files decided); a Struts configuration is recognised only
+when its root element starts within the first 8 KiB, whatever its name and whether a `web.xml` init-param names it (a
+longer prolog hides it); a configuration in UTF-16 is not recognised.
+
+**Fixture.** `struts1-webapp` (a Struts 1.3.10 WAR: one action, one form, `struts-config.xml`, a JSP with Struts tags,
+`ActionServlet` in `web.xml`): exit 3, flags `struts1-project` + `aborted`, the journal has no `effective_pom`,
+`analyze`, `build` or `packaging_check` event, nothing moved. Tests `tests/analyze/test_struts1.py` (families, Struts 2,
+weblegacy majors, an `ActionServlet` subclass, a configuration by its root element and by the servlet's `config`,
+comments / literals / imports after the type, test sources, `Globals`, the Struts 2 jQuery TLD, skipped folders,
+crafted input in linear time, file names in the Korean line, hostile input), `tests/loop/test_struts1_project.py`
+(stop, the company's sentence, continue, trace, Struts 2 untouched, the remediation flow, mode `convert`, a stray IDE
+copy, ADF plus Struts 1 under both ADF policies, Ant / Gradle plus Struts 1, Ant with the pom synthesis on, a tree
+without a root pom).

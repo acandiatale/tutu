@@ -45,7 +45,7 @@ from .handover import (
     pom_synthesis_counts,
     tr_reason,
 )
-from .i18n import tr, tr_line
+from .i18n import code_span_parts, tr, tr_line
 from .markdown import (
     ABORT_PREFIX,
     ANT_DETAIL_PREFIX,
@@ -62,6 +62,7 @@ from .markdown import (
     _same_version,
     _to_be,
     adf_lines,
+    struts1_lines,
     blocked_rows,
     bundled_jars_lines,
     cost_lines,
@@ -2128,9 +2129,18 @@ def _review_item(line: str, r: RunReport) -> Optional[str]:
     return None
 
 
+def _list_text(text: str, limit: int) -> str:
+    """목록 항목의 글을 만든다. 표 칸처럼 ``|``를 이스케이프하되, 코드 스팬 안은 원래 글자를 둔다.
+    코드 스팬 안의 백슬래시는 그대로 보이기 때문이다."""
+    out = []
+    for is_span, piece in code_span_parts(_cell(text, limit)):
+        out.append(piece.replace("\\|", "|") if is_span else piece)
+    return "".join(out)
+
+
 def _lead_line(line: str, limit: int) -> str:
     """영어 줄을 ``tr_line``으로 옮긴다. 종류를 알 수 있는 줄이면 굵은 머리를 앞에 붙인다."""
-    text = _cell(tr_line(LANG, line), limit)
+    text = _list_text(tr_line(LANG, line), limit)
     for rx, lead in _LEADS:
         if rx.search(line):
             return f"**{lead}** — {text}"
@@ -2478,11 +2488,12 @@ def blocked_lines(r: RunReport) -> list[str]:
 
 def special_lines(r: RunReport, cfg: Any = None) -> list[str]:
     """조건에 맞는 실행에만 붙는 특수 절을 정해진 순서로 모은다.
-    운영자 확인, pom 합성, ADF, 포함된 jar, javax API jar, 외부 설정 값, 취약점 조치 순이다."""
+    운영자 확인, pom 합성, ADF, Struts 1, 포함된 jar, javax API jar, 외부 설정 값, 취약점 조치 순이다."""
     L: list[str] = []
     L += _promote(operator_check_lines(r, LANG))
     L += _promote(pom_synthesis_lines(r, LANG, cfg))
     L += adf_lines(r, LANG)
+    L += struts1_lines(r, LANG)
     L += bundled_jars_lines(r, LANG)
     L += javax_api_lines(r, LANG, cfg)
     h = r.handover

@@ -71,6 +71,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "jar-coordinates-unknown", "parent-chain-no-boot-bom",
                    "hollow-reactor",                 # reactor가 컴파일하는 소스가 없어 소스가 이관되지 않았다
                    "adf-project",                    # 변환 대상이 아닌 Oracle ADF 프로젝트다
+                   "struts1-project",                # 변환 대상이 아닌 Struts 1 프로젝트다
                    "version-tidy-unconfirmed",       # 버전 정리 뒤 실패한 빌드의 pom을 되돌리지 못했다
                    "library-completion-unconfirmed",  # 라이브러리 마무리의 실패한 시도를 되돌리지 못했다
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다

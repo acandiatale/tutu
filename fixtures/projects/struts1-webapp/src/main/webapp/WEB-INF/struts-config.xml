@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE struts-config PUBLIC
+  "-//Apache Software Foundation//DTD Struts Configuration 1.3//EN"
+  "http://struts.apache.org/dtds/struts-config_1_3.dtd">
+<struts-config>
+  <form-beans>
+    <form-bean name="noticeForm" type="com.example.notice.web.NoticeForm"/>
+  </form-beans>
+  <action-mappings>
+    <action path="/notices" type="com.example.notice.web.NoticeListAction" name="noticeForm" scope="request"
+            validate="true" input="/index.jsp">
+      <forward name="list" path="/WEB-INF/jsp/list.jsp"/>
+    </action>
+  </action-mappings>
+  <message-resources parameter="com.example.notice.messages"/>
+</struts-config>
