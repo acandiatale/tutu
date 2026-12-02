@@ -109,8 +109,8 @@ def hollow_followup(res: HollowResult) -> str:
     """소스가 reactor 밖에 있어 이관되지 않았다는 인수인계 첫 줄을 영어로 만든다.
     ``sbmig.report.i18n.PATTERNS``가 이 문장을 한국어로 바꾼다. 문장을 바꾸면 패턴도 함께 고친다."""
     return (f"{HOLLOW_PREFIX} {res.counts_text()} lie outside its modules ({res.by_dir_text()}) and were NOT migrated — "
-            f"the as-is build only packaged files produced elsewhere{res.unresolved_text()}; the sources must be mapped "
-            "into the modules first (sbmig: tree profile, next increment)")
+            f"the as-is build only packaged files produced elsewhere{res.unresolved_text()}; move those sources into the "
+            "modules' own folders (or link them in the module poms) and run again")
 
 
 def outside_followup(res: HollowResult) -> str:

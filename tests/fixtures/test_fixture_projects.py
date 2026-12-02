@@ -61,7 +61,9 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "boot2-multi-nocompile",                    # v2.1z-cr: a reactor that does not compile on JDK 21 (ladder)
              "rootless-eclipse-war",                     # v2.1z-cv: the as-is WAR packaged files no result artifact holds
              "company-eclipse-war",                      # v2.1z-cw: the same project on the company layout, carried whole
-             "struts1-webapp"]                           # v2.1z-cz: a Struts 1 WAR — recognised, sized, refused at intake
+             "struts1-webapp",                           # v2.1z-cz: a Struts 1 WAR — recognised, sized, refused at intake
+             "company-outside-sources",                  # v2.1z-da: a WAR module built from ../../DEV, normalised first
+             "company-outside-sources-undone"]           # v2.1z-da: the same with a second jar: the proof fails, undone
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -137,6 +139,8 @@ BUILD_MATRIX = [
     ("rootless-eclipse-war", "APP", "8", ""),          # v2.1z-cv: no root pom; APP aggregates ../DEV (Eclipse-layout WAR)
     ("company-eclipse-war", "APP", "8", ""),           # v2.1z-cw: rootless-eclipse-war under made-up names
     ("struts1-webapp", ".", "8", ""),                  # v2.1z-cz: Struts 1.3.10 WAR on Java 8 (refused at intake)
+    ("company-outside-sources", "APP", "8", ""),       # v2.1z-da: APP/WEB compiles and copies ../../DEV
+    ("company-outside-sources-undone", "APP", "8", ""),   # v2.1z-da: the same plus a second jar beside the WAR
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -797,7 +801,8 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "rootless-unlisted-module", "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
-                                  "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp")}
+                                  "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "company-outside-sources",
+                                  "company-outside-sources-undone")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
 COMPANY_OVERRIDES["company-boot-wrap"]["layout"] = COMPANY_OVERRIDES["company-boot-wrap"]["layout"] | {"boot_single_module"}
 NON_DEFAULT_LAYOUT = {("company-boot-wrap", "boot_single_module"): "wrap"}
@@ -812,7 +817,8 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId
                  "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault", "versions-tidy": "notes",
                  "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
-                 "struts1-webapp": "notice-board"}
+                 "struts1-webapp": "notice-board",
+                 "company-outside-sources": "billing", "company-outside-sources-undone": "billing"}
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
 SHARED_KB = {"pure-java": "out/e2e/kb-jaxb", "java6-legacy": "out/e2e/kb-jaxb"}
 LLM_KB = {"llm", "kb"}                              # v2: every fixture replays its LLM answers into its own KB

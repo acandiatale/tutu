@@ -1,0 +1,5 @@
+{
+  "note": "structure review of company-outside-sources (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"No root pom in the as-is tree: sbmig generated one listing APP (APP aggregated ./WEB and ./EAR). The WAR module had been normalised into its standard Maven folders before the migration; the restructure merged the modules into billing-back, billing-front and billing-boot on the configured parents. Nothing to fix in the poms.\"\n}\n</review>\n"
+}

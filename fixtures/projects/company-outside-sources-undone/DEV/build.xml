@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="billing-dev" default="dist" basedir=".">
+  <target name="compile"><mkdir dir="classes"/><javac srcdir="src" destdir="classes" includeantruntime="false"/></target>
+  <target name="dist" depends="compile"><war destfile="dist/billing.war" webxml="config/web/web.xml">
+    <fileset dir="public_html"/><classes dir="classes"/></war></target>
+</project>

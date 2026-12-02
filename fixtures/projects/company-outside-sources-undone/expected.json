@@ -1,0 +1,106 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "pom",
+  "is_multi_module": true,
+  "libraries": [
+    "javax-servlet",
+    "jsp",
+    "jaxb",
+    "javax-annotation",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [
+    "layout normalisation undone"
+  ],
+  "expect": {
+    "success": false,
+    "exit_code": 2,
+    "max_llm_calls": 2,
+    "flags": [
+      "aggregator-generated",
+      "hollow-reactor",
+      "layout-not-normalized",
+      "files-left-in-place"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "layout-normalized"
+    ],
+    "journal_events": [
+      {
+        "event": "layout_normalize_applied",
+        "module": "APP/WEB"
+      },
+      {
+        "event": "layout_normalize_undone",
+        "module": "APP/WEB",
+        "differences.0": "lost: deliverable `billing-config.jar` of `APP/WEB`"
+      },
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed",
+        "proof": true
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "layout_normalized"
+      },
+      {
+        "event": "replan"
+      }
+    ],
+    "kb": {
+      "dir": "out/e2e/kb-company-outside-sources-undone"
+    },
+    "followups_contains": [
+      "layout not normalized: `APP/WEB` builds its artifact from folders outside the module; moving those files into the module was tried and undone (the rebuilt artifacts lack 1 entry(ies) the original held (`billing-config.jar`)); the run goes on with the layout as uploaded"
+    ],
+    "post_checks": [
+      {
+        "file_exists": {
+          "path": "DEV/src/com/example/billing/web/InvoiceController.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "DEV/public_html/index.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "DEV/config/web/web.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "billing-back/pom.xml",
+          "contains": "maven-antrun-plugin"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "billing-back/pom.xml",
+          "contains": "compileSourceRoots"
+        }
+      }
+    ],
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "augment": 0,
+        "reuse": 0
+      }
+    }
+  }
+}

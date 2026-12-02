@@ -1,0 +1,1297 @@
+"""모듈 밖 폴더에서 산출물을 만드는 모듈을, 원래 산출물 목록을 따라 표준 Maven 폴더로 옮기는 모듈.
+
+The listing is `<run dir>/logs/asis-artifacts.json` (`sbmig.analyze.packaged.list_asis`): every entry names the
+project file it came from (`source`). This module only plans, edits, compares and words; the orchestrator
+(`sbmig.loop.normalize_step`) applies the plan, commits, rebuilds the as-is artifact in a copy and undoes
+everything when the proof fails. Rules (docs/INTERFACES.md "v2.1z-da"):
+* a candidate is a module M with a main artifact and at least one class / resource / page / descriptor entry whose
+  source is a project file outside M, not inside another module that builds an artifact, not kept outside the build;
+* the source of a class is the file under a source root M's as-is build compiles (`compiled_source_roots`); several
+  candidate files and not exactly one under those roots: no normalisation;
+* targets: `src/main/java/<package path>/<Name>.java`, `src/main/resources/<entry path>`,
+  `src/main/webapp/<entry path>`, `src/main/webapp/WEB-INF/web.xml`; a source with several entries is moved for the
+  entry that carries its file name and copied for the others; a file of M at a target that differs is replaced;
+* the pom of M loses what READ from outside, judged on resolved values (`${basedir}`, chained properties of M's pom,
+  its parents in the tree and the as-is effective properties, Ant `<property>` values of the same target; anything
+  still unresolved is not judged): compiler executions (their own settings carried to the plugin level, a conflict
+  refuses; their includes / excludes are never carried, they only filtered the removed folders), antrun executions whose tasks read outside (whole), build-helper executions, `<sourceDirectory>`,
+  `<resource>`, war `warSourceDirectory` / `webResources` / `webXml`; with a removed compiler execution the
+  `default-compile` / `default-testCompile` switched off by `<phase>none</phase>`; then the properties only those
+  used and a plugin entry this left empty. An antrun execution that only WRITES outside stays. Profiles and
+  `pluginManagement` are not edited. When the edited pom still reaches outside, no normalisation;
+* the proof is two-way (`proof_compare`): nothing lost, nothing changed (classes by their bytes too), nothing added.
+Project files are untrusted: bounded reads, no entity resolution, no path leaves the project root, never raises
+out of `plan_normalization` / `edit_pom` except `Refused` (a bad file becomes the refusal line).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import posixpath
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("sbmig.restructure.normalize")
+
+NORMALIZED_FLAG = "layout-normalized"            # 모듈 밖 폴더의 파일을 모듈로 옮겼고 원래 산출물이 같음을 확인했다
+NOT_NORMALIZED_FLAG = "layout-not-normalized"    # 옮겨 보았지만 원래 산출물이 달라져 모두 되돌렸다
+DONE_PREFIX = "layout normalized: "
+NOT_PREFIX = "layout not normalized: "
+COMMIT_MESSAGE = "normalize: {module} builds from its own folders"
+STOPPED_NOTE = ("a complete run builds the original artifact first and may move the sources of a module that builds "
+                "from folders outside itself into the module's standard folders before migrating; this run stopped "
+                "before that point")
+
+KINDS = ("class", "resource", "page", "descriptor")
+STANDARD = {"class": "src/main/java", "resource": "src/main/resources", "page": "src/main/webapp",
+            "descriptor": "src/main/webapp"}
+_PROP_RE = re.compile(r"\$\{([^}]+)\}")
+_PKG_RE = re.compile(r"^\s*package\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*;", re.MULTILINE)
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_LINE_COMMENT = re.compile(r"//[^\n]*")
+JAVA_READ_MAX = 256 * 1024
+POM_READ_MAX = 8 * 1024 * 1024
+LINE_LIMIT = 480                                  # 인수인계 한 줄의 길이 상한. 영어 보고서의 목록이 500자에서 자른다
+# antrun 작업의 경로 속성. 읽는 쪽과 쓰는 쪽을 나눈다
+# 읽는 쪽: <ant>/<subant>의 antfile과 dir, <property file>/<loadproperties srcfile>/<import file>, classpath와
+# <classpath>/<pathelement>의 location과 path(여러 경로), 그 밖의 원본 경로 속성이다
+_ANT_READ_ATTRS = ("file", "dir", "src", "srcdir", "basedir", "webxml", "location", "manifest", "includesfile",
+                   "antfile", "srcfile", "classpath", "path")
+_ANT_LIST_ATTRS = ("classpath", "path")           # 경로 여러 개를 ; 나 : 로 이은 속성
+_ANT_WRITE_ATTRS = ("todir", "tofile", "destfile", "destdir", "dest")
+_ANT_PATH_ATTRS = _ANT_READ_ATTRS + _ANT_WRITE_ATTRS
+_ANT_WRITE_TASKS = ("mkdir", "delete", "touch")   # 이 작업의 경로는 모두 쓰는 쪽이다
+_COMPILER = "maven-compiler-plugin"
+_ANTRUN = "maven-antrun-plugin"
+_HELPER = "build-helper-maven-plugin"
+_WAR = "maven-war-plugin"
+# 지운 컴파일 실행에서 플러그인 수준으로 옮기지 않는 설정(파일 거르기 설정과 경로 설정)
+_COMPILER_FILTERS = ("includes", "excludes", "testIncludes", "testExcludes")
+_COMPILER_PATH_SETTINGS = ("compileSourceRoots", "outputDirectory", "generatedSourcesDirectory",
+                           "generatedTestSourcesDirectory", "testCompileSourceRoots")
+
+
+class Refused(Exception):
+    """정규화를 하지 않는 이유 한 줄을 담는 예외. 호출한 쪽은 그 줄을 인수인계에 남긴다."""
+
+
+@dataclass
+class Move:
+    """파일 하나를 옮기거나 복사하는 계획 한 줄을 담는 클래스."""
+    op: str                     # move | copy
+    source: str                 # 올린 프로젝트 기준 경로
+    target: str
+    kind: str                   # 목록 항목의 종류
+    entry: str                  # 목록 항목의 경로(산출물 안)
+    source_root: str            # 같은 줄로 묶어 알릴 원래 폴더
+    target_root: str
+    tail: str = ""              # 원래 폴더 아래의 경로. 결과 트리의 폴더를 정할 때 쓴다
+
+
+@dataclass
+class Plan:
+    """모듈 하나의 정규화 계획을 담는 클래스."""
+    module: str
+    artifact: str
+    moves: list[Move] = field(default_factory=list)
+    replaced: list[str] = field(default_factory=list)     # 덮어쓸 모듈 파일(내용이 산출물과 다르다)
+    already: list[str] = field(default_factory=list)      # 같은 내용이 이미 그 자리에 있는 대상
+    tops: list[str] = field(default_factory=list)         # 원래 파일이 있던 최상위 폴더
+
+    @property
+    def moved(self) -> list[Move]:
+        return [m for m in self.moves if m.op == "move"]
+
+    @property
+    def copied(self) -> list[Move]:
+        return [m for m in self.moves if m.op == "copy"]
+
+
+@dataclass
+class Removal:
+    """pom에서 지운 것 하나와 그것이 하던 일을 담는 클래스.
+    ``taken``은 이제 표준 빌드가 모듈의 표준 폴더에서 하는 일, ``gone``은 더는 하지 않는 작업이다."""
+    what: str                   # 한 줄 설명(경로는 코드 표기)
+    kind: str                   # execution | element | property | plugin | switch
+    label: str = ""             # `plugin` execution `id` (phase …)
+    taken: list[str] = field(default_factory=list)
+    gone: list[str] = field(default_factory=list)
+    carried: list[str] = field(default_factory=list)      # 플러그인 수준으로 옮긴 컴파일러 설정
+    dropped: list[str] = field(default_factory=list)      # 옮기지 않고 버린 파일 거르기 설정
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"what": self.what, "kind": self.kind, "label": self.label, "taken": list(self.taken),
+                "gone": list(self.gone), "carried": list(self.carried), "dropped": list(self.dropped)}
+
+
+@dataclass
+class PomEdit:
+    """정규화한 pom의 새 내용과 지운 것을 담는 클래스. ``stopped_roots``는 지운 것이 컴파일하던 소스 폴더다.
+    ``stopped_filters``는 그 폴더마다 지운 실행의 (includes, excludes) 패턴이다."""
+    data: bytes
+    removals: list[Removal] = field(default_factory=list)
+    stopped_roots: list[str] = field(default_factory=list)
+    stopped_filters: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
+
+
+# ------------------------------------------------------------------ 경로
+def _inside(path: str, folder: str) -> bool:
+    return not folder or path == folder or path.startswith(folder + "/")
+
+
+def cs(name: object) -> str:
+    """이름 하나를 Markdown 코드 표기로 감싼다. 이름에 백틱이 있으면 가장 긴 백틱 묶음보다 긴 울타리로 감싼다.
+    이름이 백틱으로 시작하거나 끝나면 울타리 안쪽에 빈칸을 둔다."""
+    s = str(name)
+    if "`" not in s:
+        return f"`{s}`"
+    fence = "`" * (max(len(x) for x in re.findall(r"`+", s)) + 1)
+    pad = " " if s.startswith("`") or s.endswith("`") else ""
+    return f"{fence}{pad}{s}{pad}{fence}"
+
+
+def _safe_rel(path: str) -> str | None:
+    p = str(path or "").replace("\\", "/")
+    if not p or p.startswith("/") or re.match(r"^[A-Za-z]:", p):
+        return None
+    n = posixpath.normpath(p)
+    if n == "." or n.startswith("../") or n == "..":
+        return None
+    return n
+
+
+def _top_of(source: str, module: str) -> str:
+    """원래 파일이 있던 폴더 가운데 모듈과 갈라지는 첫 폴더를 반환한다(``DEV``, ``APP/common``)."""
+    sp, mp = source.split("/"), module.split("/") if module else []
+    i = 0
+    while i < len(sp) - 1 and i < len(mp) and sp[i] == mp[i]:
+        i += 1
+    return "/".join(sp[: i + 1]) if i < len(sp) - 1 else posixpath.dirname(source) or source
+
+
+def _strip_tail(path: str, tail: str) -> str:
+    return path[: -len(tail)].rstrip("/") if tail and path.endswith("/" + tail) else posixpath.dirname(path)
+
+
+def read_package(path: Path) -> str | None:
+    """java 소스의 ``package`` 선언을 반환한다. 선언이 없으면 빈 문자열, 읽지 못하면 None이다.
+    파일 앞의 UTF-8 BOM은 건너뛴다."""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(JAVA_READ_MAX)
+    except OSError:
+        return None
+    text = raw.decode("utf-8", errors="replace").lstrip("﻿")
+    text = _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", text))
+    m = _PKG_RE.search(text)
+    return re.sub(r"\s+", "", m.group(1)) if m else ""
+
+
+def java_candidates(files: Iterable[str], class_path: str) -> list[str]:
+    """클래스 파일 경로(``a/b/C$In.class``)에 맞는 java 소스 후보를 모두 반환한다. 경로 끝이 패키지 경로와 같아야 한다."""
+    stem = class_path[: -len(".class")].split("$", 1)[0] if class_path.endswith(".class") else class_path
+    tail = stem + ".java"
+    return sorted(f for f in files if f == tail or f.endswith("/" + tail))
+
+
+# ------------------------------------------------------------------ 계획
+def candidate_entries(listing: dict[str, Any], artifact_modules: set[str], *,
+                      is_outside_build: Callable[[str], bool] = lambda _p: False,
+                      exists: Callable[[str], bool] = lambda _p: True) -> dict[str, list[dict[str, Any]]]:
+    """모듈마다 모듈 밖 프로젝트 파일에서 온 목록 항목을 모아 반환한다. 대상이 없으면 빈 dict다.
+    다른 산출물 모듈 안의 파일, 빌드 밖에 남겨 둔 파일, 지금 트리에 없는 파일은 넣지 않는다."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for e in listing.get("entries") or []:
+        if not isinstance(e, dict) or e.get("kind") not in KINDS:
+            continue
+        mod = str(e.get("module") or "")
+        src = _safe_rel(str(e.get("source") or ""))
+        if src is None or not mod or mod not in artifact_modules or _inside(src, mod):
+            continue
+        if any(_inside(src, other) for other in artifact_modules if other and other != mod
+               and not _inside(mod, other)):
+            continue                                   # 다른 모듈의 파일이면 그 모듈의 일이다
+        if is_outside_build(src) or not exists(src):
+            continue
+        out.setdefault(mod, []).append(e)
+    return out
+
+
+def _check_class_sources(listing: dict[str, Any], module: str, java_files: list[str],
+                         roots: list[str] | None) -> None:
+    """모듈의 클래스마다 원래 소스가 하나로 정해지는지 본다. 정해지지 않으면 Refused를 던진다.
+    후보가 여럿이면 모듈의 원래 빌드가 컴파일하는 소스 폴더 아래 후보가 정확히 하나여야 한다."""
+    for e in listing.get("entries") or []:
+        if not isinstance(e, dict) or e.get("kind") != "class" or str(e.get("module") or "") != module:
+            continue
+        path = str(e.get("path") or "")
+        cands = java_candidates(java_files, path)
+        if len(cands) <= 1:
+            continue
+        under = [c for c in cands if any(_inside(c, r) for r in (roots or []))]
+        if len(under) != 1:
+            raise Refused(f"the class {cs(path)} matches several source files and not exactly one of them is under a "
+                          f"source folder the module's original build compiles: {_spans(cands, 4)}")
+        src = str(e.get("source") or "")
+        if src and src != under[0]:
+            raise Refused(f"the listing names {cs(src)} as the source of {cs(path)}, but the module's original build "
+                          f"compiles {cs(under[0])}")
+
+
+def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: set[str], *,
+                       is_outside_build: Callable[[str], bool] = lambda _p: False,
+                       tracked: Callable[[list[str]], set[str]] | None = None,
+                       ignored: Callable[[list[str]], set[str]] | None = None,
+                       java_files: Iterable[str] | None = None,
+                       class_roots: Callable[[str], list[str] | None] | None = None) -> Plan | None:
+    """원래 산출물 목록에서 정규화 계획을 만든다. 대상 모듈이 없으면 None을 반환한다.
+    하지 않을 이유가 있으면 그 한 줄로 Refused를 던진다.
+    ``tracked``는 git이 추적하는 경로를, ``ignored``는 git이 무시하는 경로를 돌려준다.
+    ``java_files``와 ``class_roots``(모듈 폴더를 받아 원래 빌드가 컴파일하는 소스 폴더를 돌려준다)가 있으면
+    클래스의 원래 소스가 하나로 정해지는지도 본다."""
+    root = Path(root)
+    groups = candidate_entries(listing, artifact_modules, is_outside_build=is_outside_build,
+                               exists=lambda p: (root / p).is_file())
+    if not groups:
+        return None
+    if len(groups) > 1:
+        names = ", ".join(f"{cs(m)}" for m in sorted(groups))
+        raise Refused(f"two modules build from folders outside themselves ({names}); one module at a time is "
+                      "normalised")
+    module, entries = next(iter(groups.items()))
+    if java_files is not None:
+        _check_class_sources(listing, module, sorted(java_files), class_roots(module) if class_roots else None)
+    # 같은 원래 파일을 다른 모듈의 산출물도 담고 있으면 옮기지 않는다
+    srcs = {str(e.get("source")) for e in entries}
+    for e in listing.get("entries") or []:
+        if isinstance(e, dict) and str(e.get("source") or "") in srcs and str(e.get("module") or "") != module:
+            raise Refused(f"{cs(e.get('source'))} is also packaged by {cs(e.get('module'))}")
+    artifacts = sorted({str(e.get("artifact") or "").split("!", 1)[0] for e in entries})
+    plan = Plan(module=module, artifact=", ".join(artifacts))
+    by_target: dict[str, tuple[str, dict[str, Any]]] = {}
+    for e in sorted(entries, key=lambda x: (str(x.get("source")), str(x.get("kind")), str(x.get("path")))):
+        kind, path, src = str(e["kind"]), str(e.get("path") or ""), str(e["source"])
+        rel = _safe_rel(path)
+        if rel is None:
+            raise Refused(f"the artifact entry {cs(path)} has a path that cannot be placed")
+        if (root / src).is_symlink():
+            raise Refused(f"{cs(src)} is a symbolic link")
+        if kind == "class":
+            if not src.endswith(".java"):
+                raise Refused(f"the class {cs(path)} comes from {cs(src)}, which is not a .java source")
+            if posixpath.basename(src) == "module-info.java":
+                raise Refused(f"{cs(src)} is a module descriptor (`module-info.java`)")
+            pkg_dir = posixpath.dirname(rel)
+            pkg = read_package(root / src)
+            if pkg is None:
+                raise Refused(f"{cs(src)} could not be read")
+            if pkg.replace(".", "/") != pkg_dir:
+                raise Refused(f"{cs(src)} declares package {cs(pkg or '(none)')}, but the artifact holds its class at "
+                              f"{cs(path)}")
+            name = posixpath.basename(src)
+            target = posixpath.join(module, STANDARD[kind], pkg_dir, name)
+            tail = posixpath.join(pkg_dir, name) if pkg_dir else name
+        elif kind == "descriptor":
+            target = posixpath.join(module, STANDARD[kind], "WEB-INF/web.xml")
+            tail = ""
+        else:
+            target = posixpath.join(module, STANDARD[kind], rel)
+            tail = rel
+        prev = by_target.get(target)
+        if prev is not None:
+            if prev[0] != src:
+                raise Refused(f"{cs(prev[0])} and {cs(src)} would both go to {cs(target)}")
+            continue                                   # 같은 소스의 안쪽 클래스는 한 번만 옮긴다
+        by_target[target] = (src, e)
+        matched = bool(tail) and src.endswith("/" + tail)
+        plan.moves.append(Move(op="copy", source=src, target=target, kind=kind, entry=path,
+                               source_root=_strip_tail(src, tail),
+                               target_root=posixpath.join(module, STANDARD[kind]) if matched
+                               else posixpath.dirname(target),
+                               tail=tail if matched else posixpath.basename(src)))
+    # 대소문자만 다른 대상은 대소문자를 구분하지 않는 파일 시스템에서 한 파일이 된다
+    folded: dict[str, str] = {}
+    for t in sorted(by_target):
+        other = folded.setdefault(t.lower(), t)
+        if other != t:
+            raise Refused(f"{cs(other)} and {cs(t)} differ only in letter case")
+    # 원래 파일마다 이름이 같은 대상 하나로 옮기고 나머지는 복사한다
+    by_source: dict[str, list[Move]] = {}
+    for m in plan.moves:
+        by_source.setdefault(m.source, []).append(m)
+    for src, ms in by_source.items():
+        same = sorted((m for m in ms if posixpath.basename(m.target) == posixpath.basename(src)),
+                      key=lambda m: m.target)
+        if same:
+            same[0].op = "move"
+    sources_all = {str(e.get("source") or "") for e in listing.get("entries") or [] if isinstance(e, dict)}
+    for m in list(plan.moves):
+        tp = root / m.target
+        if tp.is_symlink() or tp.is_dir():
+            raise Refused(f"{cs(m.target)} is not a plain file")
+        if tp.is_file():
+            if m.target in sources_all:
+                raise Refused(f"{cs(m.target)} is itself the source of another artifact entry")
+            if _same_bytes(tp, root / m.source):
+                plan.already.append(m.target)
+                plan.moves.remove(m)                   # 같은 내용이 이미 있다. 원래 파일은 그대로 둔다
+                continue
+            plan.replaced.append(m.target)
+    srcs_l = sorted({m.source for m in plan.moves})
+    if tracked is not None:
+        missing = [s for s in srcs_l if s not in tracked(srcs_l)]
+        if missing:
+            raise Refused(f"{cs(missing[0])} is not tracked by git in the run's copy")
+    if ignored is not None:
+        hidden = sorted(ignored(sorted({m.target for m in plan.moves})))
+        if hidden:
+            raise Refused(f"{cs(hidden[0])} is a path the project's ignore rules hide")
+    plan.tops = sorted({_top_of(m.source, module) for m in plan.moves})
+    if not plan.moves:
+        return None
+    return plan
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        return a.read_bytes() == b.read_bytes()
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ pom 읽기와 속성
+def _local(el: Any) -> str:
+    tag = getattr(el, "tag", None)
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _kids(el: Any, name: str | None = None) -> list[Any]:
+    if el is None:
+        return []
+    return [c for c in el if isinstance(getattr(c, "tag", None), str) and (name is None or _local(c) == name)]
+
+
+def _kid(el: Any, name: str) -> Any:
+    k = _kids(el, name)
+    return k[0] if k else None
+
+
+def _txt(el: Any) -> str:
+    return (el.text or "").strip() if el is not None else ""
+
+
+def _parse(data: bytes) -> Any:
+    from lxml import etree
+
+    from sbmig.analyze.pom_parser import pom_encoding, xml_without_declaration
+    if len(data) > POM_READ_MAX:
+        raise Refused("a pom is too large to read")
+    text = data.decode(pom_encoding(data), errors="replace")
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, remove_comments=False, huge_tree=False)
+    return etree.fromstring(xml_without_declaration(text).encode("utf-8"), parser)
+
+
+def _props_of(root_el: Any) -> dict[str, str]:
+    return {_local(c): _txt(c) for c in _kids(_kid(root_el, "properties"))}
+
+
+def module_properties(root: Path, module: str, effective: dict[str, str] | None = None) -> dict[str, str]:
+    """모듈 pom의 경로를 풀 때 쓸 속성을 반환한다. 모듈 pom이 먼저, 트리 안 부모 pom, as-is effective 값 순이다.
+    ``basedir``, ``project.basedir``, ``project.build.directory``처럼 Maven이 정하는 값도 넣는다."""
+    root = Path(root)
+    mdir = (root / module).resolve()
+    out: dict[str, str] = {}
+    chain: list[Any] = []
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    seen: set[str] = set()
+    while rel and rel not in seen and len(chain) < 16:
+        seen.add(rel)
+        p = root / rel
+        if not p.is_file():
+            break
+        try:
+            el = _parse(p.read_bytes())
+        except Exception:  # noqa: BLE001 - 읽지 못한 부모는 사슬에 넣지 않는다
+            break
+        chain.append(el)
+        parent = _kid(el, "parent")
+        if parent is None:
+            break
+        rp = _txt(_kid(parent, "relativePath")) or "../pom.xml"
+        nxt = posixpath.normpath(posixpath.join(posixpath.dirname(rel) or ".", rp))
+        if not nxt.endswith(".xml"):
+            nxt = posixpath.join(nxt, "pom.xml")
+        if nxt.startswith(".."):
+            break
+        rel = nxt
+    for el in reversed(chain):                     # 부모 값 위에 자식 값을 덮는다
+        out.update(_props_of(el))
+    for k, v in (effective or {}).items():
+        out.setdefault(str(k), str(v))
+    me = chain[0] if chain else None
+    aid = _txt(_kid(me, "artifactId")) if me is not None else ""
+    ver = (_txt(_kid(me, "version")) or _txt(_kid(_kid(me, "parent"), "version"))) if me is not None else ""
+    gid = (_txt(_kid(me, "groupId")) or _txt(_kid(_kid(me, "parent"), "groupId"))) if me is not None else ""
+    build = _kid(me, "build") if me is not None else None
+    target = str(mdir / "target")
+    builtins = {"basedir": str(mdir), "project.basedir": str(mdir), "pom.basedir": str(mdir),
+                "project.build.directory": target, "project.build.outputDirectory": str(mdir / "target/classes"),
+                "project.artifactId": aid, "artifactId": aid, "project.version": ver, "version": ver,
+                "project.groupId": gid, "groupId": gid}
+    fn = _txt(_kid(build, "finalName")) if build is not None else ""
+    builtins["project.build.finalName"] = fn or (f"{aid}-{ver}" if aid else "")
+    out.update(builtins)
+    out["project.build.finalName"] = resolve_text(out["project.build.finalName"], out)
+    return out
+
+
+def resolve_text(text: str, props: dict[str, str]) -> str:
+    """``${name}``을 속성 값으로 바꾼다. 모르는 이름은 그대로 남긴다. 사슬은 열 번까지 따라간다."""
+    for _ in range(10):
+        new = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), text)
+        if new == text:
+            break
+        text = new
+    return text
+
+
+class _Judge:
+    """모듈 기준으로 경로가 모듈 밖을 가리키는지 판단하는 클래스."""
+
+    def __init__(self, root: Path, module: str, props: dict[str, str]):
+        self.root = Path(root).resolve()
+        self.mdir = (self.root / module).resolve()
+        self.props = props
+
+    def with_props(self, extra: dict[str, str]) -> _Judge:
+        j = _Judge.__new__(_Judge)
+        j.root, j.mdir, j.props = self.root, self.mdir, {**self.props, **extra}
+        return j
+
+    def abs_path(self, raw: str) -> Path | None:
+        """경로 값을 풀어 절대 경로로 반환한다. 풀지 못한 ``${…}``가 남으면 None이다."""
+        v = resolve_text((raw or "").strip(), self.props).replace("\\", "/")
+        if not v or "${" in v or "@{" in v:
+            return None
+        p = Path(v) if (v.startswith("/") or re.match(r"^[A-Za-z]:", v)) else self.mdir / v
+        return Path(os.path.normpath(str(p)))
+
+    def outside(self, raw: str) -> bool:
+        p = self.abs_path(raw)
+        if p is None:
+            return False
+        try:
+            p.relative_to(self.mdir)
+            return False
+        except ValueError:
+            return True
+
+    def rel(self, raw: str) -> str | None:
+        """경로를 프로젝트 기준 상대 경로로 반환한다. 프로젝트 밖이거나 풀지 못하면 None이다."""
+        p = self.abs_path(raw)
+        if p is None:
+            return None
+        try:
+            r = p.relative_to(self.root).as_posix()
+            return "" if r == "." else r
+        except ValueError:
+            return None
+
+    def shown(self, raw: str) -> str:
+        """경로를 프로젝트 기준으로 보여 줄 문자열을 반환한다. 프로젝트 밖이거나 풀지 못하면 적힌 대로 쓴다."""
+        r = self.rel(raw)
+        return (r or ".") if r is not None else raw.strip()
+
+
+def _switched_off_defaults(plugin: Any) -> list[Any]:
+    return [ex for ex in _kids(_kid(plugin, "executions"), "execution")
+            if _txt(_kid(ex, "id")) in ("default-compile", "default-testCompile") and _txt(_kid(ex, "phase")) == "none"]
+
+
+def compiled_source_roots(root: Path, module: str, effective: dict[str, str] | None = None) -> list[str] | None:
+    """모듈의 원래 빌드가 컴파일하는 소스 폴더를 프로젝트 기준 경로로 반환한다. pom을 읽지 못하면 None이다.
+    ``<sourceDirectory>``(기본 ``src/main/java``, 기본 컴파일을 끈 모듈은 빼고), 컴파일 실행의
+    ``compileSourceRoots``, build-helper ``add-source``의 폴더다. 프로젝트 밖 폴더와 풀지 못한 값은 뺀다."""
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    try:
+        el = _parse((Path(root) / rel).read_bytes())
+    except Exception:  # noqa: BLE001 - 읽지 못하면 모른다고 답한다
+        return None
+    j = _Judge(Path(root), module, module_properties(Path(root), module, effective))
+    build = _kid(el, "build")
+    sd = _txt(_kid(build, "sourceDirectory")) or "src/main/java"
+    out: list[str] = []
+
+    def add(raw: str) -> None:
+        r = j.rel(raw)
+        if r is not None and r not in out:
+            out.append(r)
+    default_on = True
+    for pl in _kids(_kid(build, "plugins"), "plugin"):
+        aid = _txt(_kid(pl, "artifactId"))
+        if aid == _COMPILER:
+            if any(_txt(_kid(ex, "id")) == "default-compile" for ex in _switched_off_defaults(pl)):
+                default_on = False
+            for ex in _kids(_kid(pl, "executions"), "execution"):
+                if _txt(_kid(ex, "phase")) == "none" or _txt(_kid(ex, "id")) == "default-testCompile":
+                    continue
+                roots = [_txt(r) for r in _kids(_kid(_kid(ex, "configuration"), "compileSourceRoots"))]
+                for r in roots:
+                    if r:
+                        add(r)
+                if not roots and "testCompile" not in [_txt(g) for g in _kids(_kid(ex, "goals"))] and \
+                        _txt(_kid(ex, "id")) != "default-compile":
+                    add(sd)                             # 소스 폴더를 따로 적지 않은 컴파일 실행은 기본 폴더를 컴파일한다
+        elif aid == _HELPER:
+            for ex in _kids(_kid(pl, "executions"), "execution"):
+                if "add-source" in [_txt(g) for g in _kids(_kid(ex, "goals"))]:
+                    for s in _kids(_kid(_kid(ex, "configuration"), "sources")):
+                        if _txt(s):
+                            add(_txt(s))
+    if default_on:
+        add(sd)
+    return out
+
+
+# ------------------------------------------------------------------ pom이 모듈 밖에서 읽는 곳
+@dataclass
+class Reach:
+    """pom이 모듈 밖에서 읽는 곳 하나를 담는 클래스. ``el``은 지울 요소다."""
+    el: Any
+    kind: str                   # execution | element
+    what: str
+    plugin: Any = None
+    label: str = ""
+    taken: list[str] = field(default_factory=list)
+    gone: list[str] = field(default_factory=list)
+    roots: list[str] = field(default_factory=list)          # 지우면 더는 컴파일하지 않는 소스 폴더(프로젝트 기준)
+    includes: list[str] = field(default_factory=list)       # 그 실행이 컴파일하던 파일의 includes / excludes 패턴
+    excludes: list[str] = field(default_factory=list)
+
+
+def _exec_label(plugin: str, ex: Any) -> str:
+    eid = _txt(_kid(ex, "id")) or "default"
+    phase = _txt(_kid(ex, "phase"))
+    return f"{cs(plugin)} execution {cs(eid)}" + (f" (phase {phase})" if phase else "")
+
+
+def ant_tasks(target: Any, j: _Judge) -> list[tuple[str, bool, bool]]:
+    """antrun ``<target>``의 작업을 차례로 (설명, 모듈 밖에서 읽는지, 모듈 밖에 쓰는지)로 반환한다.
+    같은 target 안의 ``<property>`` 값은 뒤 작업의 경로를 풀 때 쓴다. 풀지 못한 경로는 판단하지 않는다.
+    ``mkdir``, ``delete``, ``touch``의 경로는 모두 쓰는 쪽이다."""
+    props: dict[str, str] = {}
+    out: list[tuple[str, bool, bool]] = []
+    for task in _kids(target):
+        name = _local(task)
+        jj = j.with_props(props)
+        if name == "property" and task.get("file") is None:
+            n, v = task.get("name"), task.get("value") if task.get("value") is not None else task.get("location")
+            if n and v is not None and n not in props:      # Ant 속성은 처음 정한 값이 남는다
+                props[n] = resolve_text(v, jj.props)
+            continue
+        reads: list[str] = []
+        writes: list[str] = []
+        r_out = w_out = False
+        for el in task.iter():
+            if not isinstance(getattr(el, "tag", None), str):
+                continue
+            attrs = {str(k).lower(): v for k, v in el.attrib.items()}      # Ant 속성 이름은 대소문자를 가리지 않는다
+            for a in _ANT_PATH_ATTRS:
+                v = attrs.get(a)
+                if not v:
+                    continue
+                is_write = a in _ANT_WRITE_ATTRS or name in _ANT_WRITE_TASKS
+                for one in (_path_list(v) if a in _ANT_LIST_ATTRS else [v]):
+                    s, outside = jj.shown(one), jj.outside(one)
+                    bucket = writes if is_write else reads
+                    if s not in bucket:
+                        bucket.append(s)
+                    if is_write:
+                        w_out = w_out or outside
+                    else:
+                        r_out = r_out or outside
+        text = name
+        if reads:
+            text += " " + ", ".join(f"{cs(p)}" for p in reads)
+        if writes:
+            joint = " " if name in _ANT_WRITE_TASKS and not reads else " to "
+            text += joint + ", ".join(f"{cs(p)}" for p in writes)
+        out.append((text, r_out, w_out))
+    return out
+
+
+def _path_list(value: str) -> list[str]:
+    """``a;b`` 나 ``a:b`` 꼴의 경로 목록을 나눈다. Windows 드라이브 문자(``C:``)는 나누지 않는다."""
+    parts = [x for x in re.split(r"[;:]", value) if x != ""]
+    out: list[str] = []
+    for x in parts:
+        if out and re.fullmatch(r"[A-Za-z]", out[-1]) and x.startswith(("\\", "/")):
+            out[-1] = out[-1] + ":" + x
+        else:
+            out.append(x)
+    return out or [value]
+
+
+def _ant_target(ex: Any) -> Any:
+    conf = _kid(ex, "configuration")
+    if conf is None:
+        return None
+    t = _kid(conf, "target")
+    return t if t is not None else _kid(conf, "tasks")
+
+
+def find_reaches(root_el: Any, j: _Judge) -> list[Reach]:
+    """pom의 ``<build>``에서 모듈 밖에서 읽는 곳을 찾아 반환한다. 프로필과 pluginManagement는 보지 않는다.
+    모듈 밖에 쓰기만 하는 antrun 실행은 여기 들지 않는다."""
+    out: list[Reach] = []
+    build = _kid(root_el, "build")
+    if build is None:
+        return out
+    sd = _kid(build, "sourceDirectory")
+    if sd is not None and j.outside(_txt(sd)):
+        what = f"`<sourceDirectory>` {cs(j.shown(_txt(sd)))}"
+        out.append(Reach(sd, "element", what, label=what, taken=[what], roots=[r for r in [j.rel(_txt(sd))] if r]))
+    for res in _kids(_kid(build, "resources"), "resource"):
+        d = _txt(_kid(res, "directory"))
+        if d and j.outside(d):
+            what = f"`<resource>` {cs(j.shown(d))}"
+            out.append(Reach(res, "element", what, label=what, taken=[what]))
+    for pl in _kids(_kid(build, "plugins"), "plugin"):
+        aid = _txt(_kid(pl, "artifactId"))
+        execs = _kids(_kid(pl, "executions"), "execution")
+        if aid == _COMPILER:
+            for ex in execs:
+                conf = _kid(ex, "configuration")
+                roots = [_txt(r) for r in _kids(_kid(conf, "compileSourceRoots"))]
+                outd = _txt(_kid(conf, "outputDirectory"))
+                bad = [r for r in roots if r and j.outside(r)] + ([outd] if outd and j.outside(outd) else [])
+                if bad:
+                    src = ", ".join(f"{cs(j.shown(r))}" for r in roots if r) or "its sources"
+                    into = f" into {cs(j.shown(outd))}" if outd else ""
+                    label = _exec_label(aid, ex)
+                    did = f"compiled {src}{into}"
+                    out.append(Reach(ex, "execution", f"{label}: {did}", pl, label=label, taken=[did],
+                                     roots=[x for x in (j.rel(r) for r in roots if r) if x is not None],
+                                     includes=[_txt(x) for x in _kids(_kid(conf, "includes")) if _txt(x)],
+                                     excludes=[_txt(x) for x in _kids(_kid(conf, "excludes")) if _txt(x)]))
+        elif aid == _ANTRUN:
+            for ex in execs:
+                target = _ant_target(ex)
+                if target is None:
+                    continue
+                tasks = ant_tasks(target, j)
+                if not any(r for _t, r, _w in tasks):
+                    continue                            # 모듈 밖에 쓰기만 하는 실행은 정규화가 지울 일이 아니다
+                label = _exec_label(aid, ex)
+                taken = [t for t, r, _w in tasks if r]
+                gone = [t for t, r, _w in tasks if not r]
+                out.append(Reach(ex, "execution", f"{label}: " + ", ".join(t for t, _r, _w in tasks), pl,
+                                 label=label, taken=taken, gone=gone))
+        elif aid == _HELPER:
+            for ex in execs:
+                conf = _kid(ex, "configuration")
+                dirs = [_txt(s) for s in _kids(_kid(conf, "sources"))]
+                dirs += [_txt(_kid(r, "directory")) for r in _kids(_kid(conf, "resources"))]
+                bad = [d for d in dirs if d and j.outside(d)]
+                if bad:
+                    goals = ",".join(_txt(g) for g in _kids(_kid(ex, "goals"))) or "goal"
+                    label = _exec_label(aid, ex)
+                    did = f"{goals} " + ", ".join(f"{cs(j.shown(d))}" for d in bad)
+                    srcs = [_txt(s) for s in _kids(_kid(conf, "sources"))]
+                    out.append(Reach(ex, "execution", f"{label}: {did}", pl, label=label, taken=[did],
+                                     roots=[x for x in (j.rel(s) for s in srcs if s) if x is not None]))
+        elif aid == _WAR:
+            confs = [_kid(pl, "configuration")] + [_kid(ex, "configuration") for ex in execs]
+            for conf in (c for c in confs if c is not None):
+                for name in ("warSourceDirectory", "webXml"):
+                    el = _kid(conf, name)
+                    if el is not None and j.outside(_txt(el)):
+                        what = f"{cs(_WAR)} `<{name}>` {cs(j.shown(_txt(el)))}"
+                        out.append(Reach(el, "element", what, pl, label=what, taken=[what]))
+                wrs = _kid(conf, "webResources")
+                for wr in _kids(wrs):
+                    d = _txt(_kid(wr, "directory"))
+                    if d and j.outside(d):
+                        tp = _txt(_kid(wr, "targetPath"))
+                        what = f"{cs(_WAR)} `<webResource>` {cs(j.shown(d))}" + (f" `<targetPath>` {cs(tp)}" if tp else "")
+                        out.append(Reach(wr, "element", what, pl, label=what, taken=[what]))
+    return out
+
+
+def _canon(el: Any, props: dict[str, str]) -> str:
+    """설정 요소의 값을 비교할 수 있는 문자열로 만든다. 속성은 풀고 공백은 무시한다."""
+    kids = _kids(el)
+    if not kids:
+        return resolve_text(_txt(el), props)
+    return "[" + ",".join(f"{_local(k)}={_canon(k, props)}" for k in kids) + "]"
+
+
+def _shown_value(el: Any, props: dict[str, str]) -> str:
+    v = _canon(el, props)
+    return v if len(v) <= 80 else v[:77] + "..."
+
+
+def _carry_compiler_settings(ed: Any, reaches: list[Reach], props: dict[str, str],
+                             j: _Judge) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    """지울 컴파일 실행의 경로가 아닌 설정을 컴파일러 플러그인 수준 ``<configuration>``으로 옮긴다.
+    플러그인 수준에 같은 값이 있으면 그대로 두고, 다른 값이 있으면 Refused를 던진다.
+    파일 거르기 설정(``_COMPILER_FILTERS``)은 옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이라 플러그인 수준에
+    두면 모듈의 다른 소스와, 재구성 뒤 합쳐진 다른 모듈의 소스까지 거른다. 그 패턴이 빼던 파일은 옮기지 않으므로 모듈 폴더에서
+    거를 것도 없다. 실행마다 (옮긴 설정 이름, 버린 거르기 설정 이름)을 반환한다."""
+    planned: dict[tuple[int, str], tuple[Any, str]] = {}      # (플러그인, 설정 이름) -> (요소, 실행 표시)
+    names: dict[int, list[str]] = {}
+    dropped: dict[int, list[str]] = {}
+    for r in reaches:
+        if r.kind != "execution" or r.plugin is None or _txt(_kid(r.plugin, "artifactId")) != _COMPILER:
+            continue
+        conf = _kid(r.el, "configuration")
+        pconf = _kid(r.plugin, "configuration")
+        eid = _txt(_kid(r.el, "id")) or "default"
+        for c in _kids(conf):
+            name = _local(c)
+            if name in _COMPILER_PATH_SETTINGS:
+                continue
+            if name in _COMPILER_FILTERS:
+                dropped.setdefault(id(r.el), []).append(name)
+                continue
+            mine = _canon(c, props)
+            have = _kid(pconf, name)
+            if have is not None:
+                if _canon(have, props) != mine:
+                    raise Refused(f"the removed execution {cs(eid)} sets the compiler setting `<{name}>` to "
+                                  f"{cs(_shown_value(c, props))}, the compiler plugin's own configuration sets "
+                                  f"{cs(_shown_value(have, props))}")
+                continue
+            key = (id(r.plugin), name)
+            if key in planned:
+                if _canon(planned[key][0], props) != mine:
+                    raise Refused(f"two removed compiler executions set `<{name}>` differently "
+                                  f"({cs(planned[key][1])} and {cs(eid)})")
+                continue
+            planned[key] = (c, eid)
+            names.setdefault(id(r.el), []).append(name)
+    for (pid, _name), (c, _eid) in planned.items():
+        plugin = next(r.plugin for r in reaches if id(r.plugin) == pid)
+        pconf = ed.child(plugin, "configuration")
+        if pconf is None:
+            pconf = ed._insert_ordered(plugin, "configuration")
+        ed.copy_into(pconf, c)
+    return names, dropped
+
+
+def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None,
+             other_pom_texts: Iterable[str] = ()) -> PomEdit:
+    """모듈 pom에서 모듈 밖에서 읽던 것을 지운 새 내용과 지운 것의 목록을 반환한다.
+    지울 컴파일 실행의 설정은 플러그인 수준으로 옮긴다. 다른 값과 부딪히거나, 지운 뒤에도 모듈 밖을 가리키면
+    Refused를 던진다. 파일은 쓰지 않는다. ``other_pom_texts``는 다른 pom들의 내용이다. 그곳에서 쓰는 속성은 지우지 않는다."""
+    from sbmig.restructure.pom_editor import PomEditor
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    path = Path(root) / rel
+    try:
+        data = path.read_bytes()
+        if len(data) > POM_READ_MAX:
+            raise Refused(f"{cs(rel)} is too large to read")
+        if b"<!DOCTYPE" in data or b"<!doctype" in data:
+            raise Refused(f"{cs(rel)} has a DOCTYPE and is not edited")
+        ed = PomEditor(path)
+    except Refused:
+        raise
+    except Exception as e:
+        raise Refused(f"{cs(rel)} could not be read ({type(e).__name__})") from e
+    props = module_properties(Path(root), module, effective)
+    j = _Judge(Path(root), module, props)
+    reaches = find_reaches(ed.root, j)
+    if not reaches:
+        raise Refused(f"{cs(rel)} names no folder outside the module that sbmig knows how to remove")
+    carried, dropped = _carry_compiler_settings(ed, reaches, props, j)
+    removals: list[Removal] = []
+    touched_plugins: list[Any] = []
+    removed_text: list[str] = []
+    from lxml import etree
+    compiler_hit = False
+    for r in reaches:
+        removed_text.append(etree.tostring(r.el, encoding="unicode", with_tail=False))
+        if r.plugin is not None and r.plugin not in touched_plugins:
+            touched_plugins.append(r.plugin)
+        if r.plugin is not None and _txt(_kid(r.plugin, "artifactId")) == _COMPILER and r.kind == "execution":
+            compiler_hit = True
+        names = carried.get(id(r.el), [])
+        parent = r.el.getparent()
+        ed.remove_node(r.el)
+        while parent is not None and _local(parent) in ("resources", "webResources", "executions", "configuration"):
+            grand = parent.getparent()
+            if ed.children(parent) or (parent.text or "").strip():
+                break
+            ed.remove_if_empty(parent)
+            parent = grand
+        removals.append(Removal(r.what, r.kind, label=r.label, taken=list(r.taken), gone=list(r.gone),
+                                carried=list(names), dropped=list(dropped.get(id(r.el), []))))
+    if compiler_hit:
+        for pl in touched_plugins:
+            if _txt(_kid(pl, "artifactId")) != _COMPILER:
+                continue
+            for ex in _switched_off_defaults(pl):
+                removed_text.append(etree.tostring(ex, encoding="unicode", with_tail=False))
+                parent = ex.getparent()
+                label = _exec_label(_COMPILER, ex)
+                removals.append(Removal(f"{label}: Maven's own compile step, switched off", "switch", label=label))
+                ed.remove_node(ex)
+                ed.remove_if_empty(parent)
+    for pl in touched_plugins:
+        rest = [c for c in _kids(pl) if _local(c) not in ("groupId", "artifactId", "version")]
+        if not rest and pl.getparent() is not None:
+            plugins = pl.getparent()
+            what = f"the {cs(_txt(_kid(pl, 'artifactId')))} entry, empty now"
+            removals.append(Removal(what, "plugin", label=what))
+            ed.remove_node(pl)
+            ed.remove_if_empty(plugins)
+    # 지운 부분만 쓰던 속성을 지운다. 남은 pom과 다른 pom이 쓰는 속성은 둔다
+    others = "\n".join(other_pom_texts)
+    wanted = {m.group(1) for t in removed_text for m in _PROP_RE.finditer(t)}
+    gone: list[str] = []
+    props_el = ed.child(ed.root, "properties")
+    progress = True
+    while progress and props_el is not None:
+        progress = False
+        text = ed.to_string()
+        for p in list(ed.children(props_el)):
+            name = _local(p)
+            if name not in wanted or name in gone:
+                continue
+            ref = "${" + name + "}"
+            own = etree.tostring(p, encoding="unicode", with_tail=False)
+            if text.count(ref) - own.count(ref) > 0 or ref in others:
+                continue                                   # 남은 pom이나 다른 pom이 쓴다
+            ed.remove_node(p)
+            gone.append(name)
+            wanted |= {m.group(1) for m in _PROP_RE.finditer(own)}
+            progress = True
+            break
+    if props_el is not None and not ed.children(props_el):
+        ed.remove_if_empty(props_el)
+    if gone:
+        removals.append(Removal("properties " + ", ".join(f"{cs(g)}" for g in gone), "property",
+                                label="properties", gone=[f"{cs(g)}" for g in gone]))
+    left = find_reaches(ed.root, _Judge(Path(root), module, props))
+    if left:
+        raise Refused(f"{cs(rel)} would still reach outside the module ({left[0].what})")
+    stopped = list(dict.fromkeys(r for x in reaches for r in x.roots))
+    filters: dict[str, tuple[list[str], list[str]]] = {}
+    for x in reaches:
+        for r in x.roots:
+            if x.includes or x.excludes:
+                filters[r] = (list(x.includes), list(x.excludes))
+    return PomEdit(data=ed.to_bytes(), removals=removals, stopped_roots=stopped, stopped_filters=filters)
+
+
+# ------------------------------------------------------------------ 증명
+def proof_compare(first: dict[str, Any], second: dict[str, Any]
+                  ) -> tuple[bool, dict[str, dict[str, int]], list[dict[str, str]]]:
+    """두 목록을 양쪽으로 비교한다. (통과, 종류별 수, 차이 목록)을 반환한다.
+    - 첫 목록의 항목은 두 번째 목록의 같은 모듈 산출물에 같은 경로, 같은 sha256으로 있어야 한다. 클래스도 내용을 본다.
+      클래스가 들어 있는 자리(``WEB-INF/classes``나 안에 든 jar)는 달라도 된다. 다른 산출물은 같은 이름이면 된다
+    - 두 번째 목록에만 있는 클래스, 리소스, 웹 파일, web.xml이 첫 목록의 모듈에 있으면 안 된다
+    차이는 ``{"what": lost | changed | added, "kind", "path", "module"}``이다."""
+    def key(e: dict[str, Any]) -> tuple[str, str, str]:
+        return (str(e.get("module") or ""), str(e.get("kind") or ""), str(e.get("path") or ""))
+    firsts = [e for e in first.get("entries") or [] if isinstance(e, dict)]
+    seconds = [e for e in second.get("entries") or [] if isinstance(e, dict)]
+    idx: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for e in seconds:
+        idx.setdefault(key(e), e)
+    counts: dict[str, dict[str, int]] = {}
+    diffs: list[dict[str, str]] = []
+    for e in firsts:
+        mod, kind, path = key(e)
+        c = counts.setdefault(kind, {"asis": 0, "found": 0})
+        c["asis"] += 1
+        other = idx.get((mod, kind, path))
+        src = str(e.get("source") or "")
+        if other is None:
+            diffs.append({"what": "lost", "kind": kind, "path": path, "module": mod, "source": src})
+            continue
+        if kind != "deliverable":
+            sha = str(e.get("sha256") or "")
+            if not sha or sha != str(other.get("sha256") or ""):
+                diffs.append({"what": "changed", "kind": kind, "path": path, "module": mod, "source": src})
+                continue
+        c["found"] += 1
+    known = {key(e) for e in firsts}
+    modules = {key(e)[0] for e in firsts}
+    for e in seconds:
+        k = key(e)
+        if k[1] in KINDS and k[0] in modules and k not in known:
+            diffs.append({"what": "added", "kind": k[1], "path": k[2], "module": k[0],
+                          "source": str(e.get("source") or "")})
+            known.add(k)
+    return not diffs, counts, diffs
+
+
+def diff_text(d: dict[str, str]) -> str:
+    """차이 하나를 저널에 남길 한 줄로 만든다."""
+    return f"{d['what']}: {d['kind']} {cs(d['path'])} of {cs(d['module'] or '.')}"
+
+
+def proof_why(diffs: list[dict[str, str]], moved: set[str] | None = None) -> str:
+    """증명이 실패한 이유를 차이의 종류마다 한 문장씩, 이름은 다섯 개까지 넣어 만든다.
+    ``moved``는 이 단계가 옮기거나 덮어쓴 파일이다. 그 밖의 파일이 달라졌으면 빌드에 따라 바뀌는 값일 수 있다고 쓴다.
+    새로 들어간 항목은 프로젝트의 원래 파일(클래스면 그 java 파일)로 이름을 대고, 모르면 산출물 안 경로로 댄다.
+    인수인계 한 줄에 들어가지 않으면 종류마다 보여 주는 이름 수를 줄인다(수는 그대로 쓴다)."""
+    for k in (5, 3, 2, 1):
+        why = _proof_why(diffs, moved or set(), k)
+        if len(why) <= LINE_LIMIT - 160:
+            break
+    return why
+
+
+def _proof_why(diffs: list[dict[str, str]], moved: set[str], k: int) -> str:
+    parts: list[str] = []
+    lost = [d["path"] for d in diffs if d["what"] == "lost"]
+    changed_classes = [d["path"] for d in diffs if d["what"] == "changed" and d["kind"] == "class"]
+    changed_ours = [d["path"] for d in diffs if d["what"] == "changed" and d["kind"] != "class"
+                    and d.get("source") in moved]
+    changed_other = [d.get("source") or d["path"] for d in diffs if d["what"] == "changed" and d["kind"] != "class"
+                     and d.get("source") not in moved]
+    added = [d.get("source") or d["path"] for d in diffs if d["what"] == "added"]
+    if lost:
+        parts.append(f"the rebuilt artifacts lack {len(lost)} entry(ies) the original held ({_spans(lost, k)})")
+    if changed_classes:
+        parts.append(f"{len(changed_classes)} class(es) came out different from the original build "
+                     f"({_spans(changed_classes, k)})")
+    if changed_ours:
+        parts.append(f"{len(changed_ours)} file(s) have other content than in the original artifacts "
+                     f"({_spans(changed_ours, k)})")
+    if changed_other:
+        parts.append(f"{len(changed_other)} file(s) sbmig did not move have other content in the two builds "
+                     f"({_spans(changed_other, k)}): the usual causes are a build-time value (a timestamp, a build "
+                     "number) or a property only the removed settings defined, and the module is left as it is")
+    if added:
+        parts.append(f"the module's own folders hold {len(added)} file(s) the original build did not package "
+                     f"({_spans(added, k)}): remove them or wire them into the build and run again")
+    return "; ".join(parts)
+
+
+def _glob_re(pattern: str) -> re.Pattern[str]:
+    """Maven의 includes / excludes 패턴(``**/legacy/**``)을 정규식으로 바꾼다."""
+    p = pattern.strip().replace("\\", "/")
+    if p.endswith("/"):
+        p += "**"
+    out, i = "", 0
+    while i < len(p):
+        if p.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif p.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif p[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif p[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(p[i]), i + 1
+    return re.compile(out + "$")
+
+
+def compiled_by(rel: str, includes: list[str], excludes: list[str]) -> bool:
+    """소스 폴더 기준 경로가 includes / excludes 패턴으로 컴파일 대상인지 반환한다. includes가 없으면 모든 java다."""
+    if includes and not any(_glob_re(x).match(rel) for x in includes):
+        return False
+    return not any(_glob_re(x).match(rel) for x in excludes)
+
+
+def uncompiled_sources(java_files: Iterable[str], roots: Iterable[str], listing: dict[str, Any], module: str,
+                       filters: dict[str, tuple[list[str], list[str]]] | None = None) -> list[str]:
+    """지우려는 컴파일 설정의 소스 폴더에 있는데 원래 산출물 목록의 어떤 클래스도 원래 파일로 대지 않는 java 파일을 반환한다.
+    ``package-info.java``와 ``module-info.java``, 그 실행의 includes / excludes가 뺀 파일은 넣지 않는다.
+    빈 목록이면 목록이 그 폴더를 모두 설명한다."""
+    roots = [r for r in roots if r is not None]
+    if not roots:
+        return []
+    known = class_sources(listing, module)
+    out: list[str] = []
+    for f in sorted(java_files):
+        if posixpath.basename(f) in ("package-info.java", "module-info.java") or f in known:
+            continue
+        for r in roots:
+            if not _inside(f, r):
+                continue
+            inc, exc = (filters or {}).get(r, ([], []))
+            if compiled_by(f[len(r):].lstrip("/") if r else f, inc, exc):
+                out.append(f)
+            break
+    return out
+
+
+def class_sources(listing: dict[str, Any], module: str) -> set[str]:
+    """모듈의 클래스 항목이 원래 파일로 대는 java 파일을 반환한다."""
+    return {str(e.get("source") or "") for e in listing.get("entries") or []
+            if isinstance(e, dict) and e.get("kind") == "class" and str(e.get("module") or "") == module}
+
+
+_SOURCE_LEVEL = re.compile(r"(Source option \d+ is no longer supported|release version \d+ not supported|"
+                           r"Target option \d+ is no longer supported)", re.IGNORECASE)
+
+
+def _named(head: str, files: list[str], tail: str, budget: int) -> str:
+    for n in range(min(5, len(files)), 0, -1):
+        text = head + _spans(files, n) + tail
+        if len(text) <= budget or n == 1:
+            return text
+    return head + tail
+
+
+def uncompiled_why(files: list[str], first_error: str) -> str:
+    """원래 빌드가 컴파일 오류를 냈고 그 소스를 설명할 수 없어 정규화하지 않는 이유 한 줄을 만든다.
+    줄에 들어가는 만큼 파일 이름을 넣고 수는 늘 쓴다. 소스 수준 오류일 때만 source / target을 말한다."""
+    short = first_error if len(first_error) <= 160 else first_error[:157] + "..."
+    err = f"; first error: {cs(short)}" if short else ""
+    advice = ("raise the compiler's source / target to a level this JDK compiles, then run again"
+              if _SOURCE_LEVEL.search(first_error or "") else "make these sources compile on this JDK, then run again")
+    return _named(f"the original build did not compile {len(files)} source file(s) on this JDK: ",
+                  files, f"{err}; sbmig cannot tell what the artifact holds, so {advice}", LINE_LIMIT - 130)
+
+
+def unaccounted_why(files: list[str], roots: list[str], listing: dict[str, Any], module: str) -> str:
+    """컴파일 오류는 없는데 목록이 설명하지 못하는 소스 때문에 정규화하지 않는 이유 한 줄을 만든다. 사실만 말한다."""
+    known = class_sources(listing, module)
+    empty = [r for r in roots if r is not None and not any(_inside(k, r) for k in known)]
+    empty_files = [f for f in files if any(_inside(f, r) for r in empty)]
+    if empty and len(empty_files) == len(files):
+        where = ", ".join(f"{cs(r)}" for r in empty[:3])
+        return (f"the original build produced no class from {where} ({len(files)} source file(s)), so sbmig cannot "
+                "tell what the artifact needs from it; the module is left as it is")
+    return _named(f"{len(files)} source file(s) produced no class of their own name in the original artifact (",
+                  files, "): a file whose types have other names, or a file the build leaves out in a way sbmig does "
+                  "not read; the module is left as it is", LINE_LIMIT - 130)
+
+
+# ------------------------------------------------------------------ 남은 파일과 Ant
+def left_files(files: Iterable[str], tops: Iterable[str], moved_sources: set[str]) -> dict[str, list[str]]:
+    """원래 폴더마다 옮기지 않고 남은 파일을 반환한다."""
+    out: dict[str, list[str]] = {}
+    tops = sorted(set(tops), key=len, reverse=True)
+    for f in sorted(files):
+        if f in moved_sources:
+            continue
+        top = next((t for t in tops if _inside(f, t)), None)
+        if top is not None:
+            out.setdefault(top, []).append(f)
+    return out
+
+
+def ant_files_naming(root: Path, ant_files: Iterable[str], moved: set[str]) -> dict[str, list[str]]:
+    """Ant ``build.xml``마다 옮긴 파일이나 옮긴 파일이 있던 폴더를 가리키는 경로를 반환한다. 없으면 빈 dict다.
+    경로는 build.xml의 ``basedir``을 기준으로 푼다. Ant 속성이 든 값은 보지 않는다."""
+    root = Path(root)
+    dirs: set[str] = set()
+    for m in moved:
+        d = posixpath.dirname(m)
+        while d:
+            dirs.add(d)
+            d = posixpath.dirname(d)
+    out: dict[str, list[str]] = {}
+    for rel in sorted(ant_files):
+        try:
+            el = _parse((root / rel).read_bytes())
+        except Exception:  # noqa: BLE001 - 읽지 못한 build.xml은 말하지 않는다
+            continue
+        if _local(el) != "project":
+            continue
+        base = posixpath.normpath(posixpath.join(posixpath.dirname(rel) or ".", el.get("basedir") or "."))
+        hits: list[str] = []
+        own = posixpath.dirname(rel)
+        for node in el.iter():
+            if node is el or not isinstance(getattr(node, "tag", None), str):
+                continue
+            for a in _ANT_PATH_ATTRS:
+                v = node.get(a)
+                if not v or "${" in v or v.startswith("/"):
+                    continue
+                p = posixpath.normpath(posixpath.join(base, v.replace("\\", "/")))
+                if p.startswith(".."):
+                    continue
+                p = "" if p == "." else p
+                if not p or _inside(own, p):
+                    continue                           # build.xml이 있는 폴더나 그 위 폴더는 옮긴 곳이 아니다
+                if (p in moved or p in dirs) and p not in hits:
+                    hits.append(p)
+        if hits:
+            out[rel] = hits
+    return out
+
+
+
+
+# ------------------------------------------------------------------ 인수인계 문장
+def _spans(items: Iterable[str], limit: int = 6) -> str:
+    items = list(items)
+    shown = ", ".join(f"{cs(x)}" for x in items[:limit])
+    return shown + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
+
+
+def _fit(head: str, items: list[str], tail: str = "") -> str:
+    """``head`` + 이름 목록 + ``tail``이 ``LINE_LIMIT`` 안에 들어가도록 보여 줄 이름 수를 줄여 한 줄을 만든다."""
+    for n in range(min(6, len(items)), 0, -1):
+        line = head + _spans(items, n) + tail
+        if len(line) <= LINE_LIMIT:
+            return line
+    return head + _spans(items, 1) + tail
+
+
+def _first(items: list[str], k: int, noun: str = "tasks") -> str:
+    """목록의 앞 ``k``개를 잇는다. 다 보여 주지 못하면 전체 수를 앞에 쓴다."""
+    if k >= len(items):
+        return ", ".join(items)
+    return f"{len(items)} {noun}, the first {k}: " + ", ".join(items[:k])
+
+
+def _capped(items: list[str], budget: int, noun: str = "tasks") -> str:
+    """설명 목록을 ``budget`` 글자 안에서 잇는다. 넘치면 전체 수와 앞의 것들만 쓴다."""
+    whole = ", ".join(items)
+    if len(whole) <= budget:
+        return whole
+    shown: list[str] = []
+    for it in items:
+        if len(", ".join(shown + [it])) > budget - 40:
+            break
+        shown.append(it)
+    if not shown:
+        return f"{len(items)} {noun}"
+    return f"{len(items)} {noun}, the first {len(shown)}: " + ", ".join(shown)
+
+
+def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
+    """pom에서 지운 것마다 인수인계 한 줄을 만든다. 줄마다 ``LINE_LIMIT`` 안에 들어가게 목록을 줄인다.
+    빠짐없는 목록은 보고서의 정리 절에 있다."""
+    head = f"{DONE_PREFIX}removed from the upload's {cs(pom)}"
+    out: list[str] = []
+    for r in removals:
+        kind, label = str(r.get("kind") or ""), str(r.get("label") or r.get("what") or "")
+        taken, gone, carried = list(r.get("taken") or []), list(r.get("gone") or []), list(r.get("carried") or [])
+        if kind == "execution" and _COMPILER in label:
+            line = (f"{head} because it read from outside the module: {label}, which {taken[0] if taken else 'compiled'}"
+                    "; the standard build now compiles the module's own `src/main/java` instead")
+            if carried:
+                line += f"; its settings {_spans([f'<{c}>' for c in carried], 8)} now stand in the compiler plugin's own configuration"
+        elif kind == "execution" and _ANTRUN in label:
+            base = f"{head} because it read from outside the module: {label}; what "
+            mid = " took from outside the module now comes from the module's standard folders through the standard build"
+            tk = len(taken)
+            while tk > 1 and len(base + _first(taken, tk) + mid) > LINE_LIMIT:
+                tk -= 1
+            out.append(base + _first(taken, tk) + mid)
+            if gone:                                     # 더는 실행하지 않는 작업은 따로 한 줄로 쓴다
+                gbase = f"{head}: {label} also ran these tasks, which no longer run: "
+                gn = len(gone)
+                while gn > 1 and len(gbase + _first(gone, gn)) > LINE_LIMIT:
+                    gn -= 1
+                out.append(gbase + _first(gone, gn))
+            continue
+        elif kind == "execution":
+            line = (f"{head} because it read from outside the module: {label}, which {taken[0] if taken else 'ran'}"
+                    "; the standard build now uses the module's standard folders instead")
+        elif kind == "element":
+            line = (f"{head} because it pointed outside the module: {label}; the standard build now takes those files "
+                    "from the module's standard folders")
+        elif kind == "switch":
+            line = f"{head}: {label}, which had switched Maven's standard compile step off"
+        elif kind == "plugin":
+            line = f"{head}: {label}"
+        elif kind == "property":
+            line = (f"{head}: the properties only the removed parts used: "
+                    + _capped(gone, LINE_LIMIT - len(head) - 60, "properties"))
+        else:
+            line = f"{head}: {r.get('what')}"
+        out.append(line)
+        dropped = list(r.get("dropped") or [])
+        if kind == "execution" and dropped:              # 버린 파일 거르기 설정은 따로 한 줄로 쓴다
+            out.append(f"{head}: the file filters {_spans([f'<{c}>' for c in dropped], 4)} of {label} were not kept: "
+                       "they only applied to the folders it compiled, and the files they left out stay where they are")
+    return out
+
+
+def final_places(moved: list[dict[str, Any]], origins: dict[str, str] | None) -> tuple[dict[str, int], int] | None:
+    """옮긴 파일이 결과 트리의 어느 폴더에 있는지 폴더마다 센다. (폴더별 수, 결과에서 찾지 못한 수)이다.
+    ``origins``(결과 파일 -> 올린 파일)가 없으면 None이다."""
+    if origins is None:
+        return None
+    by_origin: dict[str, list[str]] = {}
+    for final, origin in origins.items():
+        by_origin.setdefault(origin, []).append(final)
+    places: dict[str, int] = {}
+    missing = 0
+    for m in moved:
+        finals = sorted(by_origin.get(str(m.get("source") or ""), []))
+        if not finals:
+            missing += 1
+            continue
+        f = finals[0]
+        tail = str(m.get("tail") or "")
+        place = _strip_tail(f, tail)
+        places[place] = places.get(place, 0) + 1
+    return places, missing
+
+
+def summary_line(rec: Any, places: tuple[dict[str, int], int] | None) -> str:
+    """정규화가 통과한 실행의 첫 인수인계 줄을 만든다. 올린 프로젝트의 폴더와 결과 트리의 폴더만 말한다."""
+    moved = list(getattr(rec, "moved", None) or [])
+    copied = list(getattr(rec, "copied", None) or [])
+    groups: dict[str, int] = {}
+    for m in moved:
+        groups[str(m.get("source_root") or "")] = groups.get(str(m.get("source_root") or ""), 0) + 1
+    total = sum(int(v.get("asis", 0)) for v in (getattr(rec, "proof", None) or {}).values())
+    cp = f"; {len(copied)} copied under another name the artifact used" if copied else ""
+
+    def head(froms: str) -> str:
+        return (f"{DONE_PREFIX}{cs(rec.module)} built its artifact from folders of the upload outside the module "
+                f"({_spans(getattr(rec, 'tops', None) or [], 3)}); before the migration {len(moved)} file(s) were "
+                f"taken from them into the module ({froms}){cp}, and the as-is {cs(rec.artifact)} rebuilt from that "
+                f"layout held the same {total} entries")
+    line = head(", ".join(f"{n} from {cs(a)}" for a, n in sorted(groups.items())))
+    if len(line) > LINE_LIMIT - 110:                 # 원래 폴더가 많으면 수만 쓰고 목록은 정리 절에 둔다
+        line = head(f"from {len(groups)} upload folders, listed in the section \"Layout normalisation\"")
+    if places is None:
+        return line + "; where they are in the result could not be determined"
+    found, missing = places
+    if found:
+        n = sum(found.values())
+        line += (f"; in the result {n} of them are in {len(found)} folder(s), listed in the section "
+                 "\"Layout normalisation\"")
+    if missing:
+        line += f"; {missing} of them are not in the result under their own content"
+    return line
+
+
+def record_lines(rec: Any, places: tuple[dict[str, int], int] | None) -> list[str]:
+    """정규화가 통과한 실행의 인수인계 줄을 기록에서 모두 만든다. 실행 끝에 결과 트리를 알고 나서 호출한다."""
+    lines = [summary_line(rec, places)]
+    lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),
+                           list(getattr(rec, "removals", None) or []))
+    for r in getattr(rec, "replaced", None) or []:
+        lines.append(f"{DONE_PREFIX}the upload's {cs(r.get('target'))} was replaced by the upload's {cs(r.get('source'))}, "
+                     f"which is what the as-is artifact held; the replaced file is saved in the run folder as "
+                     f"{cs(r.get('saved'))}")
+    for top, files in sorted((getattr(rec, "left", None) or {}).items()):
+        lines.append(_fit(f"{DONE_PREFIX}{len(files)} file(s) of the upload folder {cs(top)} that the as-is artifacts "
+                          "did not hold stay where they were, in the upload and in the result: ", list(files)))
+    for f, hits in sorted((getattr(rec, "ant_files", None) or {}).items()):
+        lines.append(_fit(f"{DONE_PREFIX}the Ant file {cs(f)} names folders and files of the upload that were moved (",
+                          list(hits), "): that Ant build no longer works"))
+    return lines
+
+
+def undone_line(module: str, why: str) -> str:
+    """정규화를 해 보았지만 모두 되돌렸을 때의 인수인계 줄을 반환한다."""
+    return (f"{NOT_PREFIX}{cs(module)} builds its artifact from folders outside the module; moving those files into "
+            f"the module was tried and undone ({why}); the run goes on with the layout as uploaded")
+
+
+def refused_line(module: str, why: str) -> str:
+    """정규화를 하지 않은 이유의 인수인계 줄을 반환한다."""
+    head = f"{cs(module)} builds its artifact from folders outside the module" if module else \
+        "a module builds its artifact from folders outside the module"
+    return f"{NOT_PREFIX}{head}, and the files were not moved: {why}"

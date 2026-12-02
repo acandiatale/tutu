@@ -125,6 +125,25 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 확인할 수 없으면 불러오지 않고 `legacy-context-not-found` 표시와 안내 줄을 남긴다. 애플리케이션은 그 컨텍스트 없이 시작한다.
 라이브러리 jar가 제공하는 컨텍스트라면 생성된 `Application`에 `@ImportResource`를 직접 더한다.
 
+## 모듈 밖 폴더를 모듈로 옮기기 (`normalize`)
+
+원래 산출물 목록에서 어떤 모듈의 산출물 항목이 그 모듈 밖 프로젝트 파일(예: `DEV/src`, `DEV/config`)에서 왔다면, 전체 이관은
+계획 직후 그 파일을 모듈의 `src/main/java`, `src/main/resources`, `src/main/webapp`으로 옮긴다(커밋
+`normalize: <모듈> builds from its own folders`). 클래스의 원래 파일은 모듈의 원래 빌드가 컴파일하던 소스 폴더 아래의 파일이다.
+후보가 여럿인데 하나로 정해지지 않으면 옮기지 않는다. pom에서는 모듈 밖에서 읽던 것(컴파일 실행, 읽는 antrun 실행, build-helper,
+`sourceDirectory`, `resources`, war 설정)을 지운다. 지우면 더는 컴파일하지 않는 소스 폴더의 java 파일이 원래 산출물 목록의
+어떤 클래스와도 이어지지 않으면 옮기지 않는다. 그 실행의 `<excludes>` / `<includes>`가 뺀 파일은 세지 않는다(그 자리에 남는다).
+원래 빌드 로그에 컴파일 오류가 있으면 첫 오류(프로젝트 기준 경로와 메시지)와 할 일을, 없으면 사실만(그 폴더에서 클래스가 하나도
+나오지 않았다, 또는 그 파일이 같은 이름의 클래스를 만들지 않았다) 한 줄로 알린다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
+값이 있으면 옮기지 않는다. 단, 파일 거르기 설정(`<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>`)은
+옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이고, 플러그인 설정으로 옮기면 재구성이 합친 다른 모듈의 소스까지 거른다.
+경로에 백틱이 있으면 더 긴 백틱으로 감싸 쓴다(`normalize.cs`). 모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어
+양쪽으로 비교한다. 빠진 것(`lost`), 내용이 달라진 것(`changed`, 클래스는 바이트까지), 새로 들어간 것(`added`)이 하나도 없으면
+분석과 계획을 한 번 더 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 하나라도 있으면
+모두 되돌리고 지금처럼 진행한다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤 다시
+던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
+빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`) 하나다. 계약: `docs/INTERFACES.md` "v2.1z-da".
+
 ## 한계
 
 - 리소스만 든 jar를 빌드 작업이 따로 만드는 경우 그 jar는 라이브러리로 본다.

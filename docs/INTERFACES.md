@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -10071,3 +10071,204 @@ crafted input in linear time, file names in the Korean line, hostile input), `te
 (stop, the company's sentence, continue, trace, Struts 2 untouched, the remediation flow, mode `convert`, a stray IDE
 copy, ADF plus Struts 1 under both ADF policies, Ant / Gradle plus Struts 1, Ant with the pom synthesis on, a tree
 without a root pom).
+
+## v2.1z-da — a module that builds from folders outside itself is normalised before the migration
+
+One company layout fails in every way sbmig has: `APP/WEB/pom.xml` has no sources of its own, a custom compiler
+execution compiles `../../DEV/src`, an antrun execution copies DEV's pages, settings and `web.xml` into the WAR's
+work folder and jars the classes. The recipes never read `DEV/src`, the restructure moves the module so that
+`../../DEV` leaves the project, and the build stops in antrun (`exit=2 build=FAIL`, `hollow-reactor`). The as-is
+listing of v2.1z-cv names, for every entry of the as-is WAR, the project file it came from. Moving each source into
+the module's standard Maven folder by that listing and making the pom standard gives the same as-is WAR, and the
+ordinary full migration of that tree builds and starts.
+
+**When** (`sbmig.loop.normalize_step.wanted`). A full migration only (flow `full`, not a dry run, plan scope `full`,
+not the framework mode `convert`; the framework ways and the remediation-only flow never), `normalize.mode: auto`
+(the default; `off` switches it off), the as-is side was listed (`packaging_check` not `off`, not `skipped`, the
+as-is build produced artifacts; compile errors are tolerated there, so the listing is checked below), once per run. The step runs at the end of planning, right after `_packaging_observe` and
+before any step changes the tree, so a project refused at analysis pays for no build. A candidate is a module M
+with a main artifact (packaging not `pom`) and at least one `class` / `resource` / `page` / `descriptor` entry
+whose `source` is a project file outside M's folder, not inside the folder of another module that builds an
+artifact, not kept outside the build, and present in the tree. A run stopped by `--stop-after` makes no listing
+and normalises nothing; when such a full-migration run carries `hollow-reactor` or `sources-outside-reactor` and the
+mode is `auto`, one plan note says that a complete run builds the original artifact first and may move the
+sources (`normalize.STOPPED_NOTE`; no flag).
+
+**The source of a class** (`normalize.compiled_source_roots`, `packaged.ProjectFiles.java_source`). The source
+folders M's as-is build compiles: `<sourceDirectory>` (default `src/main/java`; left out when `default-compile` is
+switched off with `<phase>none</phase>`), the `compileSourceRoots` of compiler executions that run, build-helper
+`add-source` folders, all on resolved values. The as-is listing names, for a class with several candidate files,
+the one under those folders (none when not exactly one; a module whose roots are unknown keeps the first by name).
+A class inside a nested project jar (`WEB-INF/lib`, `BOOT-INF/lib`) is decided by the folders of the module whose
+coordinates that jar's `pom.properties` names (`Listing.nested`); a jar without coordinates uses the artifact's own
+module; a jar whose module cannot be told names no source when there are several candidates. The normalisation
+refuses when a class of M has several candidate files and not exactly one under those folders, naming the class and
+the candidates.
+
+**Nothing is removed that the listing does not account for** (`normalize.uncompiled_sources`, checked before
+anything is moved). Every `.java` file (`package-info.java` and `module-info.java` aside) under a source folder that
+the removal would stop compiling (`PomEdit.stopped_roots`: the removed compiler executions' `compileSourceRoots`,
+build-helper `add-source` folders, a removed `<sourceDirectory>`) must be the source of a class entry of M in the
+first listing. A file the removed execution's own `<includes>` / `<excludes>` leave out (`PomEdit.stopped_filters`,
+Maven's pattern syntax relative to the source folder) is not counted: it stays where it is and is named among the
+files left. For the files that remain the step is refused, the tree untouched and the flags as without it
+(`hollow-reactor` stays), with one line:
+- the first as-is build log holds a compile error (`COMPILATION ERROR`, a javac line `<file>.java:[l,c] …`, or a
+  source-level error): "the original build did not compile N source file(s) on this JDK: <files>; first error:
+  `<error>`; sbmig cannot tell what the artifact holds, so <advice>". The error is shown as
+  `<path relative to the project>:[line,col] <message>` (`normalize_step.compile_error_text`: the run folder and
+  `packaging-asis/tree/` are stripped; a path still absolute is dropped, the message kept), so no path of the
+  server reaches a reader. The advice names the compiler's `source` / `target` only for a "Source option N is no
+  longer supported" / "release version N not supported" error, otherwise "make these sources compile on this JDK";
+- no compile error and no class entry of M has its source under that folder: "the original build produced no class
+  from `<folder>` (N source file(s)), so sbmig cannot tell what the artifact needs from it";
+- no compile error and other files of that folder are accounted for: "N source file(s) produced no class of their
+  own name in the original artifact (<files>): a file whose types have other names, or a file the build leaves out
+  in a way sbmig does not read".
+Each line names as many files as fit the hand-over line and always gives the count. Resource and page folders a
+removed execution copied from are not checked: files there that no entry accounts for stay and are named as left.
+
+**The plan** (`normalize.plan_normalization`). Targets: a class's `.java` source to
+`<M>/src/main/java/<package path>/<file name>`, a resource to `<M>/src/main/resources/<entry path>`, a page to
+`<M>/src/main/webapp/<entry path>`, the descriptor to `<M>/src/main/webapp/WEB-INF/web.xml`. The package path comes
+from the entry path and must equal the source's `package` statement (a leading UTF-8 BOM and comments skipped,
+first 256 KiB read); inner classes share their outer class's source. A source with several entries is moved for
+the entry whose target carries the source's file name and copied for the others. A file of M at a target that
+differs is replaced (saved under `<run dir>/normalize/replaced/<path>`); one that is byte-identical is left. Files
+the listing does not name stay where they are; emptied folders are removed. No normalisation at all, one line
+(`layout not normalized: … and the files were not moved: <why>`, journal `layout_normalize_refused`, state
+`refused`, no flag, tree untouched) when: two modules qualify; a source is also the source of another module's
+entry; a class source is not `.java`, is a `module-info.java`, or its package disagrees; a class's source is not
+decided (above); a source is a symbolic link; two sources would go to one target, or two targets differ only in
+letter case; a target is a symlink / folder or itself the source of another entry; a source git does not track or
+a target the project's ignore rules hide; the pom cannot be edited (below); the working tree has uncommitted
+changes.
+
+**The pom of M** (`normalize.edit_pom`, `PomEditor`: formatting and comments kept). Judged on resolved values:
+`${basedir}`, `${project.basedir}`, `${project.build.directory}`, `${project.build.finalName}`, the properties of M's
+pom and of its parents in the tree (child wins), the as-is effective properties of intake, and inside an antrun
+target the values of its own `<property>` tasks; chains are followed up to ten times; a value still unresolved is
+not judged. Removed when it READS from outside M:
+- a `maven-compiler-plugin` execution whose `compileSourceRoots` or `outputDirectory` is outside; its own settings
+  other than the path ones (`compileSourceRoots`, `outputDirectory`, `generatedSourcesDirectory`) and other than the
+  file filters (below) are carried to the compiler plugin's own `<configuration>`: written when that level
+  does not set the element, nothing when it sets the same resolved value, and a DIFFERENT value refuses the step
+  (`the removed execution `<id>` sets the compiler setting `<x>` to `<a>`, the compiler plugin's own configuration
+  sets `<b>``); with it a `default-compile` / `default-testCompile` switched off by `<phase>none</phase>`. The file
+  filters `<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>` are NEVER carried (`Removal.dropped`, a line
+  of their own: `the file filters … of <label> were not kept: they only applied to the folders it compiled, and the
+  files they left out stay where they are`): they only applied to the removed execution's roots, the files they left
+  out are not moved, and at the plugin level they would travel with the pom and filter another module's sources once
+  the restructure merges modules (`**/legacy/**` dropped `com/example/core/legacy/Rates.java` of another module). The
+  accounting rule still reads them (`PomEdit.stopped_filters`);
+- a `maven-antrun-plugin` execution any of whose tasks reads outside M. The attributes read, on the task and on
+  any nested element, case-insensitively: `file`, `dir`, `src`, `srcdir`, `basedir`, `webxml`, `location`,
+  `manifest`, `includesfile`, `antfile` (`<ant>` / `<subant>`), `srcfile` (`<loadproperties>`), `classpath` and
+  `path` (lists split at `;` / `:`, a drive letter kept); `<property file=…>` is a read too (other `<property>`
+  tasks only define values). `mkdir` / `delete` / `touch` paths and the `todir` / `tofile` / `destfile` / `destdir` /
+  `dest` attributes are writes. An execution that only WRITES outside
+  (a deploy copy of the built WAR) stays as it would without this step. A mixed one is removed whole; its tasks are
+  recorded as `taken` (they read from outside: the standard build now takes those files from the module's standard
+  folders) and `gone` (no longer run);
+- a `build-helper-maven-plugin` execution with a source or resource folder outside; `<sourceDirectory>`; a
+  `<resource>` (an emptied `<resources>` goes too); `maven-war-plugin` `warSourceDirectory`, `webXml` and each
+  `webResources` entry with a directory outside.
+Then the properties only removed parts used (unless M's remaining pom or another pom of the tree names them), and
+a plugin entry left without executions, configuration or dependencies. Profiles and `pluginManagement` are not
+edited; a pom with a DOCTYPE is not edited. When the edited pom still reads from outside M in those places, no
+normalisation. Nothing else in the pom changes. `Removal` records per removed thing: `kind` (execution, element,
+switch, plugin, property), `label`, `taken`, `gone`, `carried`, `dropped`.
+
+**Names in code spans.** Every path or name the normalisation writes as a code span, in its lines, its refusals and
+the section of both reports, goes through `normalize.cs`: a name holding a backtick is wrapped in a fence one backtick
+longer than its longest backtick run, with a space inside when it starts or ends with a backtick (```` ``DEV/odd`name.txt`` ````).
+The Korean patterns read such a span (`i18n._NORM_CS`).
+
+**Apply, prove, undo** (`normalize_step.normalize_layout`). When the time share left for a second as-is build is
+under 60 seconds nothing is moved (state `undone`, why `no time was left to rebuild the as-is artifact`). The
+moves, copies and the pom are one commit `normalize: <M> builds from its own folders` (journal
+`layout_normalize_applied`). Then the as-is side is built again in a copy of the normalised tree with the same
+means (`_packaging_observe_run`: the tolerant `package`, the ladder, the time rule; its `packaging_check` journal
+lines carry `"proof": true`) and listed. **The proof is two-way and compares content** (`normalize.proof_compare`):
+every entry of the first listing must be in the second, in the artifact of the same module, at the same path with
+the same sha256 (a class at the same class path on any classpath root of that artifact, `WEB-INF/classes/` or a
+nested own jar, WITH THE SAME BYTES; a deliverable of that name); and the second listing may hold no class,
+resource, page or descriptor entry of those modules that the first did not have. The entries compared are exactly
+the listing's entries: `META-INF/MANIFEST.MF`, everything under `META-INF/maven/` (`pom.properties`, which older
+archivers stamp with the build time, and `pom.xml`), `META-INF/INDEX.LIST` and signature files are never listed
+(`packaged._ignored_meta`, counted as `ignored.metadata`), nor are third-party jars or archives two levels down. Differences are
+`{what: lost | changed | added, kind, path, module}`. **Passed**: journal `layout_normalized` (module, commit,
+moved, copied, replaced, removed, carried settings, proof counts, files left, Ant files),
+`RunReport.layout_normalization` (state `normalized`, `removals`, `pom`, `tops`), flag `layout-normalized` (an
+attention code); the first listing is kept as `<run dir>/normalize/asis-artifacts-first.json`,
+`logs/asis-artifacts.json` is the proof's listing. **Not passed** (a difference, no listing, a failure while moving
+or proving): `Workspace.revert_to` back to the commit before (checked to be at that commit and clean, else the run
+fails with `RuntimeError`), the first listing and the packaging record back, the second listing kept as
+`<run dir>/normalize/proof-artifacts.json`, journal `layout_normalize_undone` (why, the first ten differences as
+`lost|changed|added: <kind> `<path>` of `<module>``, head), state `undone`, flag `layout-not-normalized` (an attention
+code), one hand-over line whose why says in words which kind it was with up to five names (`added`: the module's
+own folders hold files the original build did not package, named by their project file, a class by its `.java`
+under the module's folders, the class path only when no source is known; remove or wire them and run again;
+`changed`: the classes came out different, or files the step moved have other content, or files the step did NOT
+move or replace have other content in the two builds, whose usual causes are a build-time value or a property only
+the removed settings defined, and the module is left as it is; `lost`: what the rebuilt artifacts lack). The run goes on exactly as without this step.
+**Interrupts**: from the first file written to the end of the proof a SIGTERM is an interrupt
+(`upgrade.sigterm_as_interrupt`); an interrupt puts the tree and the first listing back, records `undone` (`the run
+was interrupted`) and is raised again, so the run ends as an interrupt ends anywhere else.
+
+**After a normalisation that passed the run is the run of the normalised tree** (`Orchestrator._after_normalize`).
+The report is restored to its state at the start of the first analysis (a deep copy taken there; `timings_s` kept),
+the record and the flag are put in, the journal gets `replan` (`after: layout_normalized`), and analysis and planning
+run once more on the normalised tree; `_packaging_observe` of the second planning keeps the proof's listing and
+record instead of building a third time. So the profile, the flags (no `hollow-reactor` / `sources-outside-reactor`
+from the first look), the plan, the recipes' input, the restructure and the final packaging comparison are those of
+the normalised tree. Why repeat rather than normalise before the analysis: the listing needs the as-is build, which
+must not run before the analysis has refused what it refuses; the journal shows both analyses in order with
+`layout_normalized` and `replan` between them, and no event of the first is rewritten. The packaging comparison
+follows a file from its upload place through the code-change view's origin map and then through the
+normalisation's moves to the source the proof's listing names.
+
+**What a reader sees: paths of the upload or of the result, and the text says which.** The hand-over lines of a
+passed normalisation are written at the END of the run (`Orchestrator._finalize_normalization`,
+`normalize_step.finalize_lines`) from the record and the final tree: from which upload folders how many files were
+taken, the as-is artifact rebuilt the same, and where the files are in the result (the result folders, from the
+code-change view's origin map `Orchestrator._final_origins`, given in the line as a count of files and folders and
+listed in full in the section, `LayoutNormalization.result_places`; without that map no intermediate folder is
+named: "where they are in the result could not be determined"); then one line per removed thing. Every line fits
+`normalize.LINE_LIMIT` (480 characters, under the English Handover list's 500): long lists give their count and the
+first names, many upload folders are given as a count and listed in the section, the replaced files, the
+files left in each upload folder, and each Ant file whose paths (resolved against its `basedir`, Ant properties not
+resolved) name a moved file or a folder that held one. Right before the report is written
+(`normalize_step.upload_paths`) the paths of the second analysis that name the module's standard folders are mapped
+back to the upload: the externalized-config references (the table 「실행 전에 설정할 프로퍼티」 shows upload paths,
+as for any run, whose analysis reads the upload), the plan notes, the phase notes, the hand-over and the manual
+follow-ups (a moved file to its source; a folder fed from one upload folder to that folder). Both reports carry the
+section "Layout normalisation" / 「모듈 밖 폴더 정리」 (`markdown.normalization_lines`, in the Korean guide's special
+sections): the upload folders and the result folders with their counts, every removed execution with all its tasks
+(now done by the standard build / no longer run), what a compiler execution did, the settings carried and the file
+filters dropped, the
+switch, the empty plugin entries and every removed property, the files left in each upload folder (count and names,
+up to 200 names, then the count), each replaced file with where the earlier file is saved, and each Ant file with
+the moved paths it names, uncut. English lines with Korean patterns in `sbmig/report/i18n.py`; flag help in both languages. The hollow-reactor
+line no longer promises a later sbmig feature: it asks the owners to move or link the sources and run again, which
+is true for a project without a build link and for a run whose normalisation was undone.
+
+**Fixtures.** `company-outside-sources` (the measured project under made-up names, company module layout:
+`exit=0 build=ok`, `layout-normalized`, no `hollow-reactor`, packaging `ok` 16 of 16, the moved files in the back and
+front modules, the back pom without the two executions; started by hand, the controller, the JSTL page and the
+static files answer 200); `company-outside-sources-undone` (one more antrun task jars `DEV/config` next to the WAR:
+`lost: deliverable billing-config.jar`, everything is undone, the run ends as before with `layout-not-normalized`).
+Integration tests with real Maven (`tests/loop/test_normalize_maven.py`): an old class in the module's own
+`src/main/java` (undone, `added`), a backup copy of a class (normalised, the compiled source moved), compiler
+settings on the removed execution (carried, classes byte-identical), a conflicting plugin-level value (refused).
+
+**Known limits.** A project whose module packages a file with a build-time value (a filtered
+`${maven.build.timestamp}`, a build number) is not normalised: the two as-is builds differ in that file, which the
+step cannot tell from a difference a removed property caused, so everything is undone with that sentence. One
+module per run; sources in other languages, a normalisation across two modules and folders no
+pom refers to (`STATIC/`) are not handled. An entry another module's artifact repeats is listed once (the listing
+de-duplicates by kind and path). Compiler settings of a parent pom or of `pluginManagement` that apply only to
+`default-compile` are not seen; the content proof then fails and the step is undone. Reaches through other plugins
+(assembly, dependency) are not removed; when they matter the proof fails. A folder of the second analysis fed from
+several upload folders is left as written in report notes. Not run on a real company project, on Windows, or in
+the framework ways.

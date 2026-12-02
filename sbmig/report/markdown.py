@@ -145,6 +145,15 @@ FLAG_HELP = {
                                 "the as-is artifacts did not tell which project file it is: it is not imported, and "
                                 "the application starts without it until it is provided — see the Handover; exit code "
                                 "and `build=` are unchanged",
+    # 모듈 밖 폴더에서 산출물을 만들던 모듈의 파일을 표준 폴더로 옮기고, 원래 산출물이 같음을 확인한 경우
+    "layout-normalized": "a module built its artifact from folders outside itself: sbmig moved those files into the "
+                         "module's standard Maven folders, removed from its pom what reached outside, rebuilt the "
+                         "as-is artifact from the new layout and found it the same, and migrated that tree — the "
+                         "owners' folders were reorganised, see the Handover",
+    # 옮겨 보았지만 원래 산출물이 같지 않아 모두 되돌린 경우. 실행은 올린 배치 그대로 이어 간다
+    "layout-not-normalized": "a module builds its artifact from folders outside itself; moving those files into the "
+                             "module was tried and undone because the rebuilt as-is artifact was not the same (or "
+                             "could not be built): the run went on with the layout as uploaded — see the Handover",
     # 빌드 뒤 버전 정리의 빌드가 실패한 뒤 pom을 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
     "version-tidy-unconfirmed": "the version tidy after the final build could not put the poms back after a failed "
                                 "build: the delivered poms were not confirmed by any build — see \"Version tidy\"",
@@ -2301,6 +2310,112 @@ def version_tidy_lines(r: RunReport, lang: str = "en") -> list[str]:
 PACKAGING_ROWS_MAX = 60                      # 빠진 항목 표의 최대 줄 수. 기록의 목록은 report.json의 packaging에 있다
 
 
+def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
+    """``## Layout normalisation``을 만든다. 모듈 밖 폴더의 파일을 모듈로 옮긴 실행에만 있다.
+    pom에서 지운 실행마다 작업을 빠짐없이 적는다. 인수인계 줄은 길이 때문에 줄인 목록이다.
+
+    Built from `RunReport.layout_normalization` (state `normalized`); undone and refused runs are told by their
+    hand-over line only. Contract: docs/INTERFACES.md "v2.1z-da"."""
+    rec = getattr(r, "layout_normalization", None)
+    if rec is None or getattr(rec, "state", "") != "normalized":
+        return []
+    from sbmig.restructure.normalize import cs
+    ko = normalize(lang) == "ko"
+    total = sum(int(v.get("asis", 0)) for v in (rec.proof or {}).values())
+    tops = ", ".join(f"{cs(x)}" for x in rec.tops or [])
+    pom = rec.pom or f"{rec.module}/pom.xml"
+    if ko:
+        from .i18n import norm_did_ko, norm_task_ko
+        L = ["## 모듈 밖 폴더 정리", "",
+             f"{cs(rec.module)} 모듈은 올린 프로젝트의 모듈 밖 폴더({tops})에서 파일을 가져와 산출물을 만들고 있었습니다. "
+             f"이관 전에 파일 {len(rec.moved)}개를 모듈의 표준 폴더로 가져왔고, 그 구조로 원래 산출물을 다시 만들어 항목 "
+             f"{total}개가 같음을 확인했습니다(클래스는 내용까지 비교했고, 새로 들어간 파일은 없습니다).", "",
+             f"올린 프로젝트의 {cs(pom)}에서 지운 것:", ""]
+    else:
+        L = ["## Layout normalisation", "",
+             f"{cs(rec.module)} built its artifact from folders of the upload outside the module ({tops}). Before the "
+             f"migration {len(rec.moved)} file(s) were taken into the module's standard folders, and the original "
+             f"artifact rebuilt from that layout held the same {total} entries (classes compared by their bytes, "
+             "nothing added).", "",
+             f"Removed from the upload's {cs(pom)}:", ""]
+    froms: dict[str, int] = {}
+    for m in rec.moved or []:
+        froms[str(m.get("source_root") or "")] = froms.get(str(m.get("source_root") or ""), 0) + 1
+    if froms:
+        at = len(L) - 2
+        L[at:at] = (["올린 프로젝트에서 가져온 파일의 원래 폴더:" if ko else "Where the files came from in the upload:", ""]
+                    + [f"- {cs(p)}: {n}{'개' if ko else ''}" for p, n in sorted(froms.items())] + [""])
+    places = dict(getattr(rec, "result_places", None) or {})
+    if places:
+        head = "결과에서 옮긴 파일이 있는 폴더:" if ko else "Where the moved files are in the result:"
+        at = len(L) - 2
+        L[at:at] = [head, ""] + [f"- {cs(p)}: {n}{'개' if ko else ''}" for p, n in sorted(places.items())] + [""]
+    for rm in rec.removals or []:
+        label = str(rm.get("label") or rm.get("what") or "")
+        kind = str(rm.get("kind") or "")
+        if kind == "property":
+            names = ", ".join(rm.get("gone") or [])
+            L.append(f"- {'지운 설정만 쓰던 속성' if ko else 'properties only the removed parts used'}: {names}")
+            continue
+        if kind == "plugin":
+            m = re.match(r"^the (`[^`]+`) entry, empty now$", label)
+            L.append(f"- 비게 된 플러그인 항목({m.group(1)})" if ko and m else f"- {label}")
+            continue
+        L.append(f"- {_ko_label(label) if ko else label}")
+        if kind == "switch":
+            L.append(f"  - {'Maven 기본 컴파일을 끄던 설정입니다' if ko else 'it had switched the standard compile step off'}")
+        is_ant = "maven-antrun-plugin" in label
+        for x in rm.get("taken") or []:
+            if is_ant:
+                L.append(f"  - {'이제 Maven 표준 빌드가 모듈의 표준 폴더에서 하는 일' if ko else 'now done by the standard build from the module standard folders'}: "
+                         f"{norm_task_ko(x) if ko else x}")
+            else:
+                L.append(f"  - {'하던 일' if ko else 'what it did'}: {norm_did_ko(x) if ko else x}")
+        for x in rm.get("gone") or []:
+            L.append(f"  - {'더는 실행하지 않는 작업' if ko else 'no longer run'}: {norm_task_ko(x) if ko else x}")
+        if rm.get("carried"):
+            names = ", ".join(f"`<{c}>`" for c in rm.get("carried") or [])
+            L.append(f"  - {'컴파일러 플러그인 설정으로 옮긴 설정' if ko else 'settings carried to the compiler plugin own configuration'}: {names}")
+        if rm.get("dropped"):
+            names = ", ".join(f"`<{c}>`" for c in rm.get("dropped") or [])
+            L.append(f"  - {'옮기지 않고 버린 파일 거르기 설정(그 실행이 컴파일하던 폴더에만 걸렸고, 빼던 파일은 원래 자리에 있습니다)' if ko else 'file filters dropped, not carried (they only applied to the folders it compiled; the files they left out stay where they are)'}: {names}")
+    L.append("")
+    left = dict(getattr(rec, "left", None) or {})
+    if left:
+        L += ["올린 프로젝트의 원래 폴더에 그대로 있는 파일(결과에도 같은 경로에 있습니다):" if ko else
+              "Files of the upload that stay where they were (in the result at the same path):", ""]
+        for top, files in sorted(left.items()):
+            shown = ", ".join(f"{cs(f)}" for f in files[:200])
+            more = (f" 외 {len(files) - 200}개" if ko else f" (+{len(files) - 200} more)") if len(files) > 200 else ""
+            L.append(f"- {cs(top)} ({len(files)}{'개' if ko else ''}): {shown}{more}")
+        L.append("")
+    replaced = list(getattr(rec, "replaced", None) or [])
+    if replaced:
+        L += ["바꾼 파일:" if ko else "Replaced files:", ""]
+        for r in replaced:
+            if ko:
+                L.append(f"- {cs(r.get('target'))}: 원래 산출물에 들어 있던 {cs(r.get('source'))} 파일로 바꿨습니다. 바꾸기 전 "
+                         f"파일은 실행 폴더의 {cs(r.get('saved'))}에 있습니다")
+            else:
+                L.append(f"- {cs(r.get('target'))}, replaced by {cs(r.get('source'))}; the earlier file is saved in the run "
+                         f"folder as {cs(r.get('saved'))}")
+        L.append("")
+    ant = dict(getattr(rec, "ant_files", None) or {})
+    if ant:
+        L += ["옮긴 경로를 가리키는 Ant 파일(이제 동작하지 않습니다):" if ko else
+              "Ant files whose paths no longer exist (they no longer work):", ""]
+        for f, hits in sorted(ant.items()):
+            L.append(f"- {cs(f)}: " + ", ".join(f"{cs(h)}" for h in hits))
+        L.append("")
+    return L
+
+
+def _ko_label(label: str) -> str:
+    from .i18n import _norm_label_ko
+    out = _norm_label_ko(label)
+    return f"실행 {out}" if out != label else label
+
+
 def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
     """``## Packaged content``를 만든다. 변환 전 산출물에 있던 파일이 결과 산출물에도 있는지 비교한 결과다.
     기록이 없으면 빈 목록을 반환한다. 일치하거나 비교하지 않았으면 한 문장만 쓴다.
@@ -3212,6 +3327,8 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
     L += version_tidy_lines(r, lang)
     # 산출물 비교는 버전 정리 바로 뒤에 둔다. 둘 다 최종 빌드가 성공한 뒤의 일이다
     L += packaging_lines(r, lang)
+    # 모듈 밖 폴더를 모듈로 옮긴 내용은 산출물 비교 바로 뒤에 둔다. 그 비교가 옮긴 구조를 확인한 것이다
+    L += normalization_lines(r, lang)
     # ADF 규모는 인수인계 바로 뒤에 둔다. 프로젝트를 새로 만들지 판단하는 자료다
     L += adf_lines(r, lang)
     L += struts1_lines(r, lang)

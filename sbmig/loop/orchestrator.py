@@ -548,6 +548,8 @@ class Orchestrator:
         self._packaging: Optional[PackagingCheck] = None        # 접수에서 정한 산출물 비교 기록. 비교는 마무리에서 한다
         self._packaging_asis: Optional[dict[str, Any]] = None   # 변환 전 산출물 목록(asis-artifacts.json의 내용)
         self._build_marks: dict[str, tuple[float, bool]] = {}   # 빌드 대상 폴더마다 마지막 최종 빌드의 시작 시각과 결과
+        self._normalization: Any = None        # 모듈 밖 폴더를 모듈로 옮긴 결과(LayoutNormalization). 한 실행에 한 번만 한다
+        self._pre_analyze: Optional[RunReport] = None   # 첫 분석 직전의 보고서. 정규화 뒤 다시 분석할 때 되돌린다
         self._running = False
         self.abort_reason: str | None = None   # 이번 실행에서 처음 `_abort`한 사유
         self._run_steps: list[PlanStep] = []   # step_plan이 덧붙인 verify.build까지 포함한 실행 단계
@@ -764,6 +766,8 @@ class Orchestrator:
         self._llm_exhausted_before_completion = False
         self._packaging = None
         self._packaging_asis = None
+        self._normalization = None
+        self._pre_analyze = None
         self._build_marks = {}
         self._restructure_results = []
         self._restructure_modes = []
@@ -2659,6 +2663,8 @@ class Orchestrator:
 
     def _step_analyze(self, report: RunReport, stop_after: Phase | None) -> bool:
         t = self.clock()
+        if self._pre_analyze is None:      # 정규화 뒤 다시 분석할 때 이 상태로 되돌린다
+            self._pre_analyze = report.model_copy(deep=True)
         profile = self.analyzer(self.ws, self.cfg)
         self.profile = profile
         report.profile = profile
@@ -3086,6 +3092,7 @@ class Orchestrator:
                 (log.warning if n.startswith("followup:") else log.info)("%s", n)
         except Exception as e:  # noqa: BLE001 - 안내 때문에 계획을 실패시키지 않는다
             log.debug("repository notes skipped: %s", e)
+        self._note_stopped_normalization(plan, report, stop_after)
         self.plan = plan
         report.plan = plan
         self.ws.save_model("plan.json", plan)
@@ -3119,6 +3126,9 @@ class Orchestrator:
         self._run_steps = list(steps)
         # 변환 전 산출물은 계획이 실행되기로 정해진 뒤, 트리를 바꾸는 첫 단계 전에 기록한다
         self._packaging_observe(report, stop_after, dry_run)
+        # 모듈 밖 폴더에서 산출물을 만드는 모듈이면 표준 폴더로 옮겨 보고, 원래 산출물이 같으면 그 트리로 다시 분석한다
+        if self._normalize_layout(report):
+            return self._after_normalize(report, stop_after, dry_run)
         groups: list[tuple[Phase, list[tuple[int, PlanStep]]]] = []
         for i, s in enumerate(steps):
             if groups and groups[-1][0] == s.phase:
@@ -4298,6 +4308,8 @@ class Orchestrator:
         {side: asis}; timing key `packaging_asis` only when a build ran. A SIGTERM inside the build window is an
         interrupt (`upgrade.sigterm_as_interrupt`): the copy is removed and the interrupt goes on."""
         from sbmig.analyze import packaged as pk
+        if getattr(self._normalization, "state", "") == "normalized":
+            return                    # 정규화를 증명한 목록이 이 트리의 원래 산출물 목록이다
         try:
             pc = getattr(self.cfg, "packaging_check", None)
             mode = str(getattr(pc, "mode", "off") or "off")
@@ -4340,6 +4352,54 @@ class Orchestrator:
                     "state": "unknown", "why": pk.unknown_why(pk.UNKNOWN_ASIS_READ, f"{type(e).__name__}: {e}")})
                 self._packaging_asis = None
 
+    def _note_stopped_normalization(self, plan: Any, report: RunReport, stop_after: Phase | None) -> None:
+        """계획 뒤에 멈추는 전체 이관이 모듈 밖 폴더를 쓰는 배치를 보였으면 계획 메모 한 줄을 남긴다.
+        멈춘 실행은 원래 산출물을 만들지 않아 정규화하지 않는다. 끝까지 하는 실행은 다를 수 있다는 것만 알린다."""
+        if stop_after is None or self._flow != FLOW_FULL or self._dry_run:
+            return
+        if str(getattr(getattr(self.cfg, "normalize", None), "mode", "auto") or "auto") != "auto":
+            return
+        if not {"hollow-reactor", "sources-outside-reactor"} & set(report.flags):
+            return
+        from sbmig.restructure.normalize import STOPPED_NOTE
+        if STOPPED_NOTE not in plan.notes:
+            plan.notes.append(STOPPED_NOTE)
+
+    def _normalize_layout(self, report: RunReport) -> bool:
+        """모듈 밖 폴더의 파일을 원래 산출물 목록을 따라 모듈의 표준 폴더로 옮겨 본다. 통과하면 True를 반환한다.
+        원래 산출물을 옮긴 트리로 다시 만들어 같지 않으면 모두 되돌리고 False를 반환한다.
+
+        `sbmig.loop.normalize_step.normalize_layout`; docs/INTERFACES.md "v2.1z-da"."""
+        from sbmig.loop.normalize_step import normalize_layout
+        return normalize_layout(self, report)
+
+    def _after_normalize(self, report: RunReport, stop_after: Phase | None,
+                         dry_run: bool) -> list[tuple[Phase, list[tuple[int, PlanStep]]]] | None:
+        """정규화가 통과한 뒤 보고서를 첫 분석 직전으로 되돌리고, 옮긴 트리로 분석과 계획을 한 번 더 실행한다.
+        정규화 기록과 플래그는 되돌린 뒤에 넣는다. 인수인계 줄은 마무리에서 쓴다. 첫 분석이 남긴 표시는 남지 않는다.
+
+        The as-is listing of the rerun is the proof's (`_packaging_observe` keeps it). Journal `replan` between the
+        two analyses, so the journal shows both in order."""
+        import copy as _copy
+        from sbmig.restructure.normalize import NORMALIZED_FLAG
+        snap = self._pre_analyze
+        timings = dict(report.timings_s)
+        if snap is not None:
+            for name in type(report).model_fields:
+                setattr(report, name, _copy.deepcopy(getattr(snap, name)))
+        report.timings_s = timings
+        report.layout_normalization = self._normalization
+        self._flag(NORMALIZED_FLAG)              # 인수인계 줄은 결과 트리를 안 뒤 마무리에서 쓴다(_finalize_normalization)
+        self.profile = None
+        self.plan = None
+        self.loop = None
+        self.ws.journal({"event": "replan", "after": "layout_normalized",
+                         "module": getattr(self._normalization, "module", "")})
+        with stage("analyze"):
+            if not self._step_analyze(report, None):
+                return None
+        return self._step_plan(report, stop_after, dry_run)
+
     def _packaging_time_limit(self, pc: Any) -> float:
         """변환 전 빌드와 읽기에 쓸 수 있는 초를 반환한다.
         ``timeout_minutes``가 상한이다. 실행 시간 예산이 있으면 남은 시간의 ``budget_share``를 넘지 않는다."""
@@ -4355,14 +4415,15 @@ class Orchestrator:
         from sbmig.analyze.pom_parser import find_pom_files
         return layout_evidence(self.ws.root, find_pom_files(self.ws), list(report.flags))
 
-    def _packaging_observe_run(self, rec: PackagingCheck, pc: Any, deadline: float) -> None:
+    def _packaging_observe_run(self, rec: PackagingCheck, pc: Any, deadline: float, *, proof: bool = False) -> None:
         """복사본을 만들어 변환 전 빌드를 단계별로 실행하고 산출물 목록을 남긴다. 복사본은 끝에 지운다.
         - 빌드는 읽을 시간을 남기고 멈춘다. 남겨 두는 시간은 전체의 4분의 1이고 30초보다 짧지 않다
         - 산출물 읽기는 ``deadline``까지 한다
         - 이 구간에서 SIGTERM을 받으면 복사본을 지우고, 이전 처리기를 되돌린 뒤 같은 신호를 다시 보낸다
 
         The SIGTERM rule makes the signal end the run exactly as it would at any other moment (no interrupt
-        conversion): whatever handled SIGTERM before handles it now."""
+        conversion): whatever handled SIGTERM before handles it now. `proof`: the rebuild of a normalised tree
+        (`sbmig.loop.normalize_step`); its journal lines carry `"proof": true`."""
         from sbmig.analyze import packaged as pk
         from sbmig.analyze.pom_parser import find_pom_files
         base = Path(self.ws.run_dir) / "packaging-asis"
@@ -4384,8 +4445,9 @@ class Orchestrator:
         builds = 0
         reserve = max(30.0, 0.25 * (deadline - started))
         build_deadline = deadline - reserve
+        mark = {"proof": True} if proof else {}
         self.ws.journal({"event": "packaging_check", "side": "asis", "state": "started", "evidence": rec.evidence,
-                         "limit_s": round(deadline - started, 1), "read_reserve_s": round(reserve, 1)})
+                         "limit_s": round(deadline - started, 1), "read_reserve_s": round(reserve, 1), **mark})
         terminated = False
         with _AsisSigterm() as term:
             try:
@@ -4400,7 +4462,8 @@ class Orchestrator:
                 else:
                     caps = pk.Caps.from_config(self.cfg, deadline=deadline)
                     try:
-                        asis = pk.list_asis(tree, pk.module_infos(tree, poms), project, caps)
+                        asis = pk.list_asis(tree, pk.module_infos(tree, poms), project, caps,
+                                            class_roots=self._class_roots(tree, poms))
                     except pk.ArchiveError as e:
                         asis = None
                         self._packaging = rec.model_copy(update={"state": "unknown",
@@ -4433,10 +4496,27 @@ class Orchestrator:
                          "why": st.why if st else "", "adjustments": adjustments, "tried": tried,
                          "builds": builds, "artifacts": list(st.asis_artifacts) if st else [],
                          "entries": len((self._packaging_asis or {}).get("entries") or []),
-                         "seconds": round(time.monotonic() - started, 1)})
+                         "seconds": round(time.monotonic() - started, 1), **mark})
         log.info("packaging check: as-is side %s in %.1fs, %d build(s)%s", "listed" if self._packaging_asis else
                  (st.state if st else "?"), time.monotonic() - started, builds,
                  "".join(f", {a['kind']} {a['plugin']}" for a in adjustments))
+
+    def _class_roots(self, tree: Path, poms: list[str]) -> dict[str, list[str]]:
+        """모듈마다 원래 빌드가 컴파일하는 소스 폴더를 반환한다. 같은 클래스의 소스 후보가 여럿일 때 고르는 데 쓴다.
+        읽지 못한 모듈은 넣지 않는다. 예외를 던지지 않는다."""
+        out: dict[str, list[str]] = {}
+        try:
+            from sbmig.build.effective import load_effective
+            from sbmig.restructure.normalize import compiled_source_roots
+            eff = {str(k): str(v) for k, v in (load_effective(self.ws).get("properties") or {}).items()}
+            for rel in poms:
+                mdir = posixpath.dirname(rel)
+                roots = compiled_source_roots(tree, mdir, eff)
+                if roots is not None:
+                    out[mdir] = roots
+        except Exception as e:  # noqa: BLE001 - 소스 폴더를 모르면 예전처럼 고른다
+            log.debug("packaging check: compiled source roots not read: %s: %s", type(e).__name__, e)
+        return out
 
     def _packaging_ladder(self, tree: Path, poms: list[str], deadline: float, adjustments: list[dict[str, str]],
                           tried: list[dict[str, str]], pc: Any) -> tuple[bool, str, int]:
@@ -4598,13 +4678,9 @@ class Orchestrator:
                                          "why": pk.unknown_why(pk.UNKNOWN_RESULT_READ, f"{type(e).__name__}: {e}")})
         self._packaging_record(report, out)
 
-    def _packaging_final_files(self, sources: set[str], cap: int) -> tuple[dict[str, list[tuple[Any, ...]]], str]:
-        """원래 프로젝트 파일마다 그 파일에서 온 최종 트리의 파일, 그 sha256, Maven이 산출물에 넣는 자리를 반환한다.
-        (사전, 메모)이다.
-        같은 경로에 남은 파일과 코드 변경 화면이 정하는 원래 파일(``codediff.compute_origins``)을 쓴다.
-        빌드 밖에 남긴 파일은 넣지 않는다. 원래 파일을 정하지 못하면 같은 경로만 보고 메모를 남긴다."""
-        origins: dict[str, str] = {}
-        note = ""
+    def _final_origins(self) -> dict[str, str] | None:
+        """결과 트리의 파일마다 올린 프로젝트의 원래 파일을 반환한다. 코드 변경 화면과 같은 규칙이다.
+        정하지 못하면 None을 반환한다. 예외를 던지지 않는다."""
         try:
             from sbmig.report.codediff import CONTENT_LIMIT, compute_origins
             ws = self.ws
@@ -4619,11 +4695,32 @@ class Orchestrator:
             final = {p: v for p, v in keep(ws.tree_entries(ws.snapshot_tree())).items() if p in committed}
             origins, _deleted, _enc = compute_origins(asis, final, lambda shas: ws._cat_blobs(shas, CONTENT_LIMIT),
                                                       tuple(getattr(ws, "encoding_candidates", ()) or ()))
-        except Exception as e:  # noqa: BLE001 - 원래 파일을 정하지 못해도 같은 경로는 본다
-            log.warning("packaging check: the origin of the final files could not be computed: %s: %s",
-                        type(e).__name__, e)
+            return dict(origins)
+        except Exception as e:  # noqa: BLE001 - 원래 파일을 정하지 못해도 실행은 계속한다
+            log.warning("the origin of the final files could not be computed: %s: %s", type(e).__name__, e)
+            return None
+
+    def _finalize_normalization(self, report: RunReport) -> None:
+        """정규화가 통과한 실행의 인수인계 줄을 기록과 결과 트리로 쓴다. 예외를 던지지 않는다.
+
+        Lines name upload paths and result paths only (`sbmig.loop.normalize_step.finalize_lines`)."""
+        if getattr(self._normalization, "state", "") != "normalized":
+            return
+        from sbmig.loop.normalize_step import finalize_lines
+        finalize_lines(self, report, self._final_origins())
+
+    def _packaging_final_files(self, sources: set[str], cap: int) -> tuple[dict[str, list[tuple[Any, ...]]], str]:
+        """원래 프로젝트 파일마다 그 파일에서 온 최종 트리의 파일, 그 sha256, Maven이 산출물에 넣는 자리를 반환한다.
+        (사전, 메모)이다.
+        같은 경로에 남은 파일과 코드 변경 화면이 정하는 원래 파일(``codediff.compute_origins``)을 쓴다.
+        빌드 밖에 남긴 파일은 넣지 않는다. 원래 파일을 정하지 못하면 같은 경로만 보고 메모를 남긴다."""
+        note = ""
+        found = self._final_origins()
+        if found is None:
             note = "moved files were not followed (the origin of the final files could not be computed)"
             origins = {s: s for s in sources if (self.ws.root / s).is_file()}
+        else:
+            origins = found
         import hashlib
 
         from sbmig.analyze.packaged import mapped_paths, maven_roots, module_of
@@ -4631,7 +4728,13 @@ class Orchestrator:
         pom_dirs = {posixpath.dirname(p) for p in find_pom_files(self.ws)}
         roots: dict[str, list[tuple[str, str, str]]] = {}
         out: dict[str, list[tuple[str, str, list[tuple[str, str]]]]] = {}
-        for final_path, origin in origins.items():
+        # 정규화로 옮긴 파일은 목록에 새 자리로 적혀 있다. 원래 트리의 자리를 새 자리로 읽는다
+        renamed: dict[str, list[str]] = {}
+        norm = self._normalization if getattr(self._normalization, "state", "") == "normalized" else None
+        for pair in [*(getattr(norm, "moved", None) or []), *(getattr(norm, "copied", None) or [])]:
+            renamed.setdefault(str(pair.get("source", "")), []).append(str(pair.get("target", "")))
+        pairs = [(fp, new) for fp, origin in origins.items() for new in renamed.get(origin, [origin])]
+        for final_path, origin in pairs:
             if origin not in sources or self.ws.is_outside_build(final_path):
                 continue
             sha = ""
@@ -6939,6 +7042,7 @@ class Orchestrator:
             self._packaging_record(report, rec)
         # 중단되거나 멈춘 실행은 step_finish를 거치지 않는다. 마지막 빌드 뒤인 여기서 임시 루트 pom을 판단한다
         self._remove_generated_root(report)
+        self._finalize_normalization(report)
         report.finished_at = utcnow()
         usage = LLMUsage()
         for pr in report.phases:
@@ -7046,6 +7150,9 @@ class Orchestrator:
         self._finalize_errors(report)
         self._finalize_code_changes(report)
         self._report_without_root_paths(report)
+        if getattr(self._normalization, "state", "") == "normalized":
+            from sbmig.loop.normalize_step import upload_paths
+            upload_paths(self, report)             # 옮긴 뒤의 자리 대신 올린 프로젝트의 자리를 보여 준다
         writer = self._report_writer
         if writer is None:
             from sbmig.report import write_report

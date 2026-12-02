@@ -673,6 +673,7 @@ class Listing:
     notes: list[str] = field(default_factory=list)
     unread: int = 0
     budget_hit: str = ""      # 읽기 예산이나 시간을 다 써서 내용을 읽지 않기 시작한 이유
+    nested: dict[str, list[str]] = field(default_factory=dict)   # 안에 든 프로젝트 jar마다 pom.properties의 g:a
 
 
 def _ignored_meta(path: str) -> str | None:
@@ -795,6 +796,7 @@ class _Scanner:
             if not as_war and not self._own(inner, sha):
                 self.out.third_party.append(label)
                 return
+            self.out.nested[label] = _pom_props_keys(inner)
             self._scan(inner, label, depth=depth + 1)
 
 
@@ -888,24 +890,35 @@ class ProjectFiles:
                 continue
         return out
 
-    def java_source(self, class_path: str) -> str:
-        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스의 경로를 반환한다. 없으면 빈 문자열이다."""
+    def java_sources(self, class_path: str) -> list[str]:
+        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스 후보를 모두 정렬해 반환한다."""
         stem = class_path[: -len(".class")].split("$", 1)[0]
         tail = stem + ".java"
-        for rel in sorted(self.java_by_name.get(posixpath.basename(tail), [])):
-            if rel == tail or rel.endswith("/" + tail):
-                return rel
-        return ""
+        return sorted(rel for rel in self.java_by_name.get(posixpath.basename(tail), [])
+                      if rel == tail or rel.endswith("/" + tail))
+
+    def java_source(self, class_path: str, roots: list[str] | None = None) -> str:
+        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스의 경로를 반환한다. 없으면 빈 문자열이다.
+        후보가 여럿이고 ``roots``(그 모듈의 원래 빌드가 컴파일하는 소스 폴더)를 알면 그 아래 후보가 하나일 때만
+        그 파일을 반환하고, 아니면 빈 문자열이다. ``roots``를 모르면 이름순 첫 후보다."""
+        cands = self.java_sources(class_path)
+        if len(cands) <= 1 or roots is None:
+            return cands[0] if cands else ""
+        under = [c for c in cands if any(not r or c == r or c.startswith(r + "/") for r in roots)]
+        return under[0] if len(under) == 1 else ""
 
 
-def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps: Caps) -> dict[str, Any]:
+def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps: Caps,
+              class_roots: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """빌드한 복사본에서 모듈마다 주 산출물을 읽어 변환 전 목록을 반환한다. ``asis-artifacts.json``의 내용이다.
     산출물을 하나도 찾지 못하거나 읽지 못하면 ArchiveError를 던진다.
 
     Shape: {"artifacts": [module-relative paths], "entries": [{kind, path, artifact, module, size, sha256,
     source}], "third_party": [names], "ignored": {...}, "notes": [...]}. Entries are de-duplicated by (kind,
     path), first artifact wins (modules in path order, EAR modules last, so an entry an EAR repeats is
-    attributed to the module that built it). Deliverables carry no hash."""
+    attributed to the module that built it). Deliverables carry no hash. `class_roots` (module folder -> the source
+    folders its as-is build compiles) decides between several sources of one class: exactly one under those
+    folders is the source, otherwise none is named; a module without roots keeps the first by name."""
     own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
     # 산출물 안 jar가 프로젝트에 그대로 있던 파일인지 보려고 jar 파일의 sha256만 미리 구한다
     jar_sizes = {s for r, s in project.sizes.items() if r.endswith(".jar")}
@@ -936,6 +949,18 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     seen: set[tuple[str, str]] = set()
     ignored = dict(listing.ignored)
     roots_of: dict[str, list[tuple[str, str, str]]] = {}
+    by_key = {f"{m.group_id}:{m.artifact_id}": m.dir for m in modules}
+
+    def roots_for(it: Item, mdir: str) -> list[str] | None:
+        # 안에 든 jar의 클래스는 그 jar를 만든 모듈의 소스 폴더로 고른다. 그 모듈을 모르면 아무 파일도 대지 않는다
+        if class_roots is None:
+            return None
+        keys = listing.nested.get(it.artifact) if "!" in it.artifact else None
+        if keys:
+            mods = sorted({by_key[k] for k in keys if k in by_key})
+            return class_roots.get(mods[0], []) if len(mods) == 1 else []
+        return class_roots.get(mdir)
+
     for it, mdir in by_item_module:
         kind = _kind_of(it)
         if kind is None:
@@ -946,7 +971,8 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
         seen.add((kind, it.path))
         src = ""
         if kind == "class":
-            src = project.java_source(it.path)
+            # 같은 이름의 소스가 여럿이면 그 모듈의 원래 빌드가 컴파일하는 소스 폴더 아래의 파일이다
+            src = project.java_source(it.path, roots_for(it, mdir))
         elif it.sha256 and hashes.get(it.sha256):
             # 같은 내용의 파일이 여럿이면 산출물을 만든 모듈 안, 경로 끝이 항목 경로와 같은 파일 순으로 고른다
             cands = sorted(hashes[it.sha256],

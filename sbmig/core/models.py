@@ -2338,6 +2338,35 @@ class PackagingCheck(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class LayoutNormalization(BaseModel):
+    """모듈 밖 폴더에서 산출물을 만들던 모듈을 표준 폴더로 옮긴 결과를 담는 클래스. 대상이 없던 실행은 None이다.
+
+    `state`: `normalized` (moved, the pom edited, the as-is artifact rebuilt and the same both ways: the run is
+    the run of that tree), `undone` (the proof failed, the build could not be made or the step was interrupted:
+    everything was put back), `refused` (not tried: `why`). `moved` / `copied`: {"source", "target",
+    "source_root", "tail"}; `replaced`: {"target", "source", "saved"}; `proof`: per kind {"asis", "found"};
+    `differences`: `lost|changed|added: <kind> `<path>` of `<module>``. Paths are paths of the upload. Contract:
+    docs/INTERFACES.md "v2.1z-da"."""
+    state: str = "refused"
+    module: str = ""
+    why: str = ""
+    artifact: str = ""
+    moved: list[dict[str, str]] = Field(default_factory=list)
+    copied: list[dict[str, str]] = Field(default_factory=list)
+    replaced: list[dict[str, str]] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)            # pom에서 지운 것과 그것이 하던 일(한 줄씩)
+    # 지운 것마다 {what, kind, label, taken, gone, carried}. taken은 이제 표준 빌드가 하는 일, gone은 더는 하지 않는 작업이다
+    removals: list[dict[str, Any]] = Field(default_factory=list)
+    pom: str = ""                                               # 고친 pom(올린 프로젝트 기준)
+    tops: list[str] = Field(default_factory=list)               # 원래 파일이 있던 올린 프로젝트의 최상위 폴더
+    result_places: dict[str, int] = Field(default_factory=dict)  # 옮긴 파일이 결과 트리에서 있는 폴더와 그 수
+    left: dict[str, list[str]] = Field(default_factory=dict)    # 원래 폴더마다 옮기지 않고 남은 파일
+    ant_files: dict[str, list[str]] = Field(default_factory=dict)   # 옮긴 폴더를 가리키는 Ant 파일
+    proof: dict[str, dict[str, int]] = Field(default_factory=dict)
+    differences: list[str] = Field(default_factory=list)        # 증명이 실패했을 때 첫 차이들
+    commit: str = ""
+
+
 class RunReport(BaseModel):
     """실행 한 번의 최종 보고서(report.json, report.md의 원본)를 담는 데이터 클래스.
     오케스트레이터가 단계마다 채우고, 마무리 단계에서 인수인계, 운영자 확인, 오류 목록을 붙인다.
@@ -2368,6 +2397,8 @@ class RunReport(BaseModel):
     library_completions: list[LibraryCompletion] = Field(default_factory=list)
     # 변환 전 산출물과 결과 산출물의 내용 비교. 하지 않은 실행은 None이다
     packaging: Optional[PackagingCheck] = None
+    # 모듈 밖 폴더의 파일을 모듈로 옮긴 결과. 대상이 없던 실행은 None이다
+    layout_normalization: Optional[LayoutNormalization] = None
     version_tidy: Optional[VersionTidy] = None                          # 빌드 뒤 버전 정리
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량

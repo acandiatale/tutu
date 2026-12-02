@@ -61,7 +61,7 @@
       "dir": "out/e2e/kb-hollow-reactor"
     },
     "followups_contains": [
-      "regex:^the Maven reactor compiles no sources: 1 java, 1 jsp, 1 web files lie outside its modules \\(DEV: java 1, jsp 1; STATIC: web 1\\) and were NOT migrated — the as-is build only packaged files produced elsewhere; the sources must be mapped into the modules first \\(sbmig: tree profile, next increment\\)$"
+      "regex:^the Maven reactor compiles no sources: 1 java, 1 jsp, 1 web files lie outside its modules \\(DEV: java 1, jsp 1; STATIC: web 1\\) and were NOT migrated — the as-is build only packaged files produced elsewhere; move those sources into the modules' own folders \\(or link them in the module poms\\) and run again$"
     ],
     "post_checks": [
       {

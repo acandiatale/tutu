@@ -476,6 +476,17 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "web.xml이 선언한 Spring 설정 파일이 이관한 프로젝트에 없고, 원래 빌드 산출물로도 어느 프로젝트 파일인지 알 수 "
         "없었습니다. 이 파일은 가져오지 않았으므로 파일을 마련하기 전까지 애플리케이션은 이 설정 없이 시작합니다. 안내 "
         "항목을 확인해 주세요. 이 내용은 실행 결과를 바꾸지 않습니다.",
+    "a module built its artifact from folders outside itself: sbmig moved those files into the module's standard "
+    "Maven folders, removed from its pom what reached outside, rebuilt the as-is artifact from the new layout and found "
+    "it the same, and migrated that tree — the owners' folders were reorganised, see the Handover":
+        "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만들고 있었습니다. sbmig가 그 파일들을 모듈의 표준 Maven 폴더로 옮기고 "
+        "pom에서 모듈 밖을 가리키던 설정을 지웠습니다. 옮긴 구조로 원래 산출물을 다시 만들어 똑같음을 확인한 뒤 그 구조로 "
+        "이관했습니다. 담당 팀의 폴더 구성이 바뀌었으니 안내 항목을 확인해 주세요.",
+    "a module builds its artifact from folders outside itself; moving those files into the module was tried and undone "
+    "because the rebuilt as-is artifact was not the same (or could not be built): the run went on with the layout as "
+    "uploaded — see the Handover":
+        "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만, 옮긴 구조로 다시 만든 원래 "
+        "산출물이 같지 않거나 만들 수 없어 모두 되돌렸습니다. 이관은 올린 구조 그대로 진행했습니다. 안내 항목을 확인해 주세요.",
     "files the as-is build put into its artifacts (classes, classpath resources, web files, web.xml, other archives) "
     "are not in the result's artifacts: the application may build and still not start — see \"Packaged content\" and "
     "the Handover; exit code and `build=` are unchanged":
@@ -1774,6 +1785,230 @@ def _struts1_incomplete_ko(m: re.Match[str]) -> str:
             f"Struts 1을 쓰는지 확인해 주세요. 근거: {_struts1_evidence_ko(m.group('sev'))} ({_struts1_counts_ko(m)}).")
 
 
+# 모듈 밖 폴더를 모듈로 옮긴 인수인계 줄(sbmig/restructure/normalize.py)의 한국어. 그 문구를 바꾸면 함께 바꾼다
+_NORM_KIND_KO = {"class": "클래스", "resource": "리소스", "page": "웹 파일", "descriptor": "web.xml",
+                 "deliverable": "산출물"}
+# 코드 표기 하나. 이름에 백틱이 있으면 normalize.cs가 더 긴 울타리로 감싼다
+_NORM_CS = r"(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)"
+_NORM_FROM = re.compile(rf"(?P<n>\d+) from (?P<a>{_NORM_CS})")
+_NORM_PLACE = re.compile(rf"(?P<a>{_NORM_CS}) \((?P<n>\d+)\)")
+_NORM_MORE = re.compile(r" \(\+(?P<n>\d+) more\)$")
+_NORM_LABEL = re.compile(rf"^(?P<p>{_NORM_CS}) execution (?P<id>{_NORM_CS})(?: \(phase (?P<ph>[^)]+)\))?$")
+_NORM_TASKS = re.compile(r"^(?P<n>\d+) tasks, the first (?P<k>\d+): (?P<l>.+)$")
+
+
+def _norm_list_ko(text: str) -> str:
+    """코드 표기 목록 끝의 ``(+N more)``를 한국어로 바꾼다."""
+    return _NORM_MORE.sub(lambda m: f" 외 {m.group('n')}개", text)
+
+
+def _norm_label_ko(label: str) -> str:
+    m = _NORM_LABEL.match(label)
+    if not m:
+        return label
+    phase = f", 단계 {m.group('ph')}" if m.group("ph") else ""
+    return f"{m.group('id')}(플러그인 {m.group('p')}{phase})"
+
+
+def norm_task_ko(task: str) -> str:
+    """antrun 작업 설명 하나(``copy `A` to `B```)를 ``copy(`A`, 대상 `B`)`` 꼴로 바꾼다."""
+    name, _, rest = task.partition(" ")
+    if not rest:
+        return name
+    if rest.startswith("to "):
+        return f"{name}(대상 {rest[3:]})"
+    return f"{name}({rest.replace(' to ', ', 대상 ')})"
+
+
+def _norm_tasks_ko(text: str) -> str:
+    m = _NORM_TASKS.match(text)
+    if m:
+        return f"작업 {m.group('n')}개(앞의 {m.group('k')}개: {_norm_tasks_ko(m.group('l'))})"
+    if re.fullmatch(r"\d+ tasks", text):
+        return f"작업 {text.split()[0]}개"
+    parts = re.split(r", (?=[a-zA-Z][\w-]*(?: |$))", text)
+    return ", ".join(norm_task_ko(x) for x in parts)
+
+
+def _norm_props_ko(text: str) -> str:
+    m = re.match(r"^(?P<n>\d+) properties, the first (?P<k>\d+): (?P<l>.+)$", text)
+    if m:
+        return f"속성 {m.group('n')}개(앞의 {m.group('k')}개: {m.group('l')})"
+    if re.fullmatch(r"\d+ properties", text):
+        return f"속성 {text.split()[0]}개"
+    return text
+
+
+def norm_did_ko(did: str) -> str:
+    """컴파일 실행이 하던 일(``compiled `A` into `B```)을 한국어로 바꾼다. 모르는 문장은 그대로 둔다."""
+    m = re.match(r"^compiled (?P<s>.+?)(?: into (?P<o>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)))?$", did)
+    if m:
+        return f"컴파일한 소스 {m.group('s')}" + (f", 출력 폴더 {m.group('o')}" if m.group("o") else "")
+    return did
+
+
+def _norm_done_ko(m: re.Match[str]) -> str:
+    many = re.match(r"^from (?P<k>\d+) upload folders, listed in the section \"Layout normalisation\"$", m.group("items"))
+    froms = (f"폴더 {many.group('k')}곳에서. 목록은 「모듈 밖 폴더 정리」 절에 적었습니다" if many else
+             ", ".join(f"{x.group('a')}에서 {x.group('n')}개" for x in _NORM_FROM.finditer(m.group("items"))))
+    copied = (f" 산출물이 다른 이름으로 쓰던 파일 {m.group('c')}개는 그 이름으로 복사했습니다." if m.group("c") else "")
+    out = (f"{m.group('m')} 모듈은 올린 프로젝트의 모듈 밖 폴더({_norm_list_ko(m.group('tops'))})에서 파일을 가져와 "
+           f"산출물을 만들고 있었습니다. 이관 전에 그 파일 {m.group('n')}개를 모듈로 가져왔습니다(올린 프로젝트의 {froms})."
+           f"{copied} 그 구조로 원래 산출물({m.group('a')})을 다시 만들어 보니 항목 {m.group('e')}개가 모두 같았습니다.")
+    if m.group("placed"):
+        out += (f" 결과에서는 그중 {m.group('placed')}개가 폴더 {m.group('nf')}곳에 있습니다(「모듈 밖 폴더 정리」 절에 "
+                "적었습니다).")
+    if m.group("unknown"):
+        out += " 결과에서 어느 폴더에 있는지는 확인하지 못했습니다."
+    if m.group("miss"):
+        out += f" 그중 {m.group('miss')}개는 결과에서 같은 내용으로 찾지 못했습니다."
+    return out
+
+
+def _norm_compile_ko(m: re.Match[str]) -> str:
+    out = (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖에서 소스를 읽던 실행을 지웠습니다. 지운 실행: "
+           f"{_norm_label_ko(m.group('label'))}, 하던 일: {norm_did_ko(m.group('did'))}. 이제 Maven 표준 빌드가 모듈의 "
+           "`src/main/java`를 컴파일합니다.")
+    if m.group("carried"):
+        out += f" 그 실행에 있던 설정({_norm_list_ko(m.group('carried'))})은 컴파일러 플러그인 설정으로 옮겼습니다."
+    return out
+
+
+def _norm_antrun_ko(m: re.Match[str]) -> str:
+    out = (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖에서 파일을 읽던 실행을 지웠습니다. 지운 실행: "
+           f"{_norm_label_ko(m.group('label'))}. 다음 작업이 모듈 밖에서 가져오던 파일은 이제 Maven 표준 빌드가 모듈의 "
+           f"표준 폴더에서 가져옵니다: {_norm_tasks_ko(m.group('tasks'))}.")
+    if m.group("gone"):
+        out += f" 더는 실행하지 않는 작업: {_norm_tasks_ko(m.group('gone'))}."
+    return out
+
+
+def _norm_why_ko(why: str) -> str:
+    m = re.match(r"^two modules build from folders outside themselves \((?P<l>.+)\); one module at a time is "
+                 r"normalised$", why)
+    if m:
+        return f"모듈 밖 폴더를 쓰는 모듈이 둘 이상입니다({m.group('l')}). 한 번에 한 모듈만 옮깁니다"
+    m = re.match(r"^the original build did not compile (?P<n>\d+) source file\(s\) on this JDK: (?P<l>.+?)"
+                 r"(?:; first error: (?P<e>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```)))?; sbmig cannot tell what the artifact holds, so (?P<a>raise the "
+                 r"compiler's source / target to a level this JDK compiles|make these sources compile on this JDK), "
+                 r"then run again$", why)
+    if m:
+        err = f"(첫 오류: {m.group('e')})" if m.group("e") else ""
+        advice = ("컴파일러의 source / target을 이 JDK가 컴파일하는 수준으로 올린 뒤 다시 실행해 주세요"
+                  if m.group("a").startswith("raise") else "이 소스가 이 JDK에서 컴파일되게 고친 뒤 다시 실행해 주세요")
+        return (f"원래 빌드가 이 JDK에서 소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})를 컴파일하지 "
+                f"못했습니다{err}. 그래서 산출물에 무엇이 들어 있는지 알 수 없습니다. {advice}")
+    m = re.match(r"^the original build produced no class from (?P<r>.+?) \((?P<n>\d+) source file\(s\)\), so sbmig "
+                 r"cannot tell what the artifact needs from it; the module is left as it is$", why)
+    if m:
+        return (f"원래 빌드는 폴더({m.group('r')})의 소스 파일 {m.group('n')}개에서 클래스를 하나도 만들지 않았습니다. "
+                "그래서 산출물에 그 폴더의 무엇이 필요한지 알 수 없습니다. 모듈은 올린 구조 그대로 두었습니다")
+    m = re.match(r"^(?P<n>\d+) source file\(s\) produced no class of their own name in the original artifact "
+                 r"\((?P<l>.+)\): a file whose types have other names, or a file the build leaves out in a way sbmig "
+                 r"does not read; the module is left as it is$", why)
+    if m:
+        return (f"소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})는 원래 산출물에 같은 이름의 클래스를 만들지 "
+                "않았습니다. 파일 안의 타입 이름이 파일 이름과 다르거나, sbmig가 읽지 못하는 방식으로 빌드가 빼는 파일일 수 "
+                "있습니다. 모듈은 올린 구조 그대로 두었습니다")
+    parts: list[str] = []
+    for piece in why.split("; "):
+        m = re.match(r"^the rebuilt artifacts lack (?P<n>\d+) entry\(ies\) the original held \((?P<l>.+)\)$", piece)
+        if m:
+            parts.append(f"다시 만든 산출물에 원래 있던 항목 {m.group('n')}개가 없습니다({_norm_list_ko(m.group('l'))})")
+            continue
+        m = re.match(r"^(?P<n>\d+) class\(es\) came out different from the original build \((?P<l>.+)\)$", piece)
+        if m:
+            parts.append(f"클래스 {m.group('n')}개가 원래 빌드와 다르게 만들어졌습니다({_norm_list_ko(m.group('l'))})")
+            continue
+        m = re.match(r"^(?P<n>\d+) file\(s\) have other content than in the original artifacts \((?P<l>.+)\)$", piece)
+        if m:
+            parts.append(f"파일 {m.group('n')}개의 내용이 원래 산출물과 다릅니다({_norm_list_ko(m.group('l'))})")
+            continue
+        m = re.match(r"^(?P<n>\d+) file\(s\) sbmig did not move have other content in the two builds \((?P<l>.+)\): "
+                     r"the usual causes are a build-time value \(a timestamp, a build number\) or a property only the "
+                     r"removed settings defined, and the module is left as it is$", piece)
+        if m:
+            parts.append(f"sbmig가 옮기지 않은 파일 {m.group('n')}개의 내용이 두 빌드에서 다릅니다({_norm_list_ko(m.group('l'))}). "
+                         "빌드할 때 값이 정해지는 항목(빌드 시각, 빌드 번호)이나 지운 설정에만 있던 속성이 흔한 원인입니다")
+            continue
+        m = re.match(r"^the module's own folders hold (?P<n>\d+) file\(s\) the original build did not package "
+                     r"\((?P<l>.+)\): remove them or wire them into the build and run again$", piece)
+        if m:
+            parts.append(f"모듈 폴더에 원래 빌드가 묶지 않던 파일 {m.group('n')}개가 있습니다({_norm_list_ko(m.group('l'))}). "
+                         "이 파일을 지우거나 빌드에 연결한 뒤 다시 실행해 주세요")
+            continue
+        m = re.match(r"^the as-is artifact could not be rebuilt from the new layout: (?P<d>.+)$", piece)
+        if m:
+            parts.append(f"옮긴 구조로 원래 산출물을 다시 만들지 못했습니다({m.group('d')})")
+            continue
+        if piece == "no time was left to rebuild the as-is artifact":
+            parts.append("원래 산출물을 다시 만들 시간이 남지 않았습니다")
+            continue
+        if piece == "the run was interrupted":
+            parts.append("실행이 중단되었습니다")
+            continue
+        m = re.match(r"^two modules build from folders outside themselves \((?P<l>.+)\); one module at a time is "
+                     r"normalised$", piece)
+        if m:
+            parts.append(f"모듈 밖 폴더를 쓰는 모듈이 둘 이상입니다({m.group('l')}). 한 번에 한 모듈만 옮깁니다")
+            continue
+        m = re.match(r"^(?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) declares package (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)), but the artifact holds its class at "
+                     r"(?P<c>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```))$", piece)
+        if m:
+            parts.append(f"{m.group('s')} 파일의 package 선언({m.group('p')})과 산출물 안 클래스 위치({m.group('c')})가 "
+                         "맞지 않습니다")
+            continue
+        m = re.match(r"^the class (?P<c>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) matches several source files and not exactly one of them is under a "
+                     r"source folder the module's original build compiles: (?P<l>.+)$", piece)
+        if m:
+            parts.append(f"클래스 {m.group('c')}의 원래 소스로 볼 파일이 여럿이고, 모듈의 원래 빌드가 컴파일하는 소스 폴더 "
+                         f"아래에 있는 파일이 하나로 정해지지 않습니다({_norm_list_ko(m.group('l'))})")
+            continue
+        m = re.match(r"^the removed execution (?P<e>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) sets the compiler setting (?P<n>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) to (?P<a>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```)), "
+                     r"the compiler plugin's own configuration sets (?P<b>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```))$", piece)
+        if m:
+            parts.append(f"지울 실행 {m.group('e')}의 컴파일러 설정 {m.group('n')} 값({m.group('a')})이 컴파일러 플러그인 "
+                         f"설정의 값({m.group('b')})과 다릅니다")
+            continue
+        m = re.match(r"^(?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) is a symbolic link$", piece)
+        if m:
+            parts.append(f"{m.group('s')} 파일은 심볼릭 링크입니다")
+            continue
+        m = re.match(r"^(?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) and (?P<b>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) differ only in letter case$", piece)
+        if m:
+            parts.append(f"옮길 경로 두 곳({m.group('a')}, {m.group('b')})은 대소문자만 다릅니다")
+            continue
+        m = re.match(r"^(?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) is a module descriptor \(`module-info\.java`\)$", piece)
+        if m:
+            parts.append(f"{m.group('s')} 파일은 모듈 선언(`module-info.java`)입니다")
+            continue
+        m = re.match(r"^the class (?P<c>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) comes from (?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)), which is not a \.java source$", piece)
+        if m:
+            parts.append(f"클래스 {m.group('c')}의 원래 파일({m.group('s')})은 java 소스가 아닙니다")
+            continue
+        m = re.match(r"^(?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) is also packaged by (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```))$", piece)
+        if m:
+            parts.append(f"{m.group('s')} 파일은 {m.group('m')} 모듈의 산출물에도 들어갑니다")
+            continue
+        m = re.match(r"^(?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) would still reach outside the module \((?P<w>.+)\)$", piece)
+        if m:
+            parts.append(f"설정을 지워도 {m.group('p')} 파일이 모듈 밖을 가리킵니다({m.group('w')})")
+            continue
+        parts.append(piece)
+    return ". ".join(parts)
+
+
+def _norm_undone_ko(m: re.Match[str]) -> str:
+    return (f"{m.group('m')} 모듈은 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만 모두 "
+            f"되돌렸습니다. {_norm_why_ko(m.group('why'))}. 이관은 올린 구조 그대로 진행했습니다.")
+
+
+def _norm_refused_ko(m: re.Match[str]) -> str:
+    who = f"{m.group('m')} 모듈은" if m.group("m") else "한 모듈이"
+    return (f"{who} 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들은 옮기지 않았습니다. "
+            f"{_norm_why_ko(m.group('why'))}.")
+
+
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
     (re.compile(p), t) for p, t in (
     # 접수나 조치 시작 단계에서 실행이 중단된 사유. 웹 화면도 저널 abort의 reason을 이 표로 번역한다
@@ -2191,16 +2426,16 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # 빈 reactor와 reactor 밖 소스의 줄(sbmig.analyze.hollow.hollow_followup / outside_followup)
     ((r"^the Maven reactor compiles no sources: (?P<counts>.+?) lie outside its modules \((?P<dirs>.+?)\) and were NOT "
       r"migrated — the as-is build only packaged files produced elsewhere \(unresolved directories: (?P<unres>.+?)\); "
-      r"the sources must be mapped into the modules first \(sbmig: tree profile, next increment\)$"),
+      r"move those sources into the modules' own folders \(or link them in the module poms\) and run again$"),
      (r"Maven reactor가 컴파일하는 소스가 없습니다. 모듈 밖에 있는 소스(\g<counts>; \g<dirs>)는 전환하지 않았습니다. 기존 "
-      r"빌드는 다른 곳에서 만든 파일을 묶기만 했습니다(풀지 못한 폴더 변수: \g<unres>). 소스를 먼저 모듈로 옮겨야 합니다"
-      r"(sbmig에서는 다음 기능으로 지원할 예정입니다).")),
+      r"빌드는 다른 곳에서 만든 파일을 묶기만 했습니다(풀지 못한 폴더 변수: \g<unres>). 그 소스를 모듈 폴더로 옮기거나 모듈 "
+      r"pom에 연결한 뒤 다시 실행해 주세요.")),
     ((r"^the Maven reactor compiles no sources: (?P<counts>.+?) lie outside its modules \((?P<dirs>.+?)\) and were NOT "
       r"migrated — the as-is build only packaged files produced elsewhere; "
-      r"the sources must be mapped into the modules first \(sbmig: tree profile, next increment\)$"),
+      r"move those sources into the modules' own folders \(or link them in the module poms\) and run again$"),
      (r"Maven reactor가 컴파일하는 소스가 없습니다. 모듈 밖에 있는 소스(\g<counts>; \g<dirs>)는 전환하지 않았습니다. 기존 "
-      r"빌드는 다른 곳에서 만든 파일을 묶기만 했습니다. 소스를 먼저 모듈로 옮겨야 합니다(sbmig에서는 다음 기능으로 지원할 "
-      r"예정입니다).")),
+      r"빌드는 다른 곳에서 만든 파일을 묶기만 했습니다. 그 소스를 모듈 폴더로 옮기거나 모듈 pom에 연결한 뒤 다시 실행해 "
+      r"주세요.")),
     # 모듈 복사본 pom을 무시했다는 줄. sbmig/loop/orchestrator.py의 stray_pom_followup을 바꾸면 함께 바꾼다
     ((r"^pom copy ignored: `(?P<p>[^`]+)` has the same coordinates as `(?P<q>[^`]+)` \(`(?P<c>[^`]+)`\), lies inside the "
       r"directory of `(?P<q2>[^`]+)` and no pom lists it as a module — treated as a stray copy \(an IDE output / backup "
@@ -2661,6 +2896,66 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
     (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
      r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),
+    # 모듈 밖 폴더를 모듈로 옮긴 인수인계 줄. sbmig/restructure/normalize.py의 문구를 바꾸면 함께 바꾼다
+    (r"^layout normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) built its artifact from folders of the upload outside the module "
+     r"\((?P<tops>.+?)\); before the migration (?P<n>\d+) file\(s\) were taken from them into the module "
+     r"\((?P<items>.+?)\)(?:; (?P<c>\d+) copied under another name the artifact used)?, and the as-is (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) "
+     r"rebuilt from that layout held the same (?P<e>\d+) entries(?:; in the result (?P<placed>\d+) of them are in "
+     r"(?P<nf>\d+) folder\(s\), listed in the section \"Layout normalisation\")?"
+     r"(?:; where they are in the result (?P<unknown>could not be determined))?"
+     r"(?:; (?P<miss>\d+) of them are not in the result under their own content)?$", _norm_done_ko),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
+     r"(?P<label>.+?), which (?P<did>compiled .+?); the standard build now compiles the module's own `src/main/java` "
+     r"instead(?:; its settings (?P<carried>.+) now stand in the compiler plugin's own configuration)?$", _norm_compile_ko),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): the file "
+     r"filters (?P<f>.+?) of (?P<label>.+?) were not kept: they only applied to the folders it compiled, and the files "
+     r"they left out stay where they are$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 지운 실행 {_norm_label_ko(m.group('label'))}의 파일 거르기 "
+                f"설정({_norm_list_ko(m.group('f'))})은 컴파일러 플러그인 설정으로 옮기지 않았습니다. 그 실행이 컴파일하던 "
+                "폴더에만 걸리던 설정이고, 그 설정이 빼던 파일은 옮기지 않고 그대로 두었습니다.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
+     r"(?P<label>.+?); what (?P<tasks>.+?) took from outside the module now comes from the module's standard folders "
+     r"through the standard build(?:; no longer run: (?P<gone>.+))?$", _norm_antrun_ko),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): (?P<label>.+?) also ran these tasks, which no "
+     r"longer run: (?P<gone>.+)$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 지운 실행 {_norm_label_ko(m.group('label'))}의 작업 가운데 "
+                f"다음 작업은 더는 실행하지 않습니다: {_norm_tasks_ko(m.group('gone'))}.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
+     r"(?P<label>.+?), which (?P<did>.+?); the standard build now uses the module's standard folders instead$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖 폴더를 쓰던 실행을 지웠습니다. 지운 실행: "
+                f"{_norm_label_ko(m.group('label'))}, 하던 일: {m.group('did')}. 이제 Maven 표준 빌드가 모듈의 표준 "
+                "폴더를 씁니다.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it pointed outside the module: "
+     r"(?P<w>.+); the standard build now takes those files from the module's standard folders$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖을 가리키던 설정({m.group('w')})을 지웠습니다. 그 파일은 이제 "
+                "Maven 표준 빌드가 모듈의 표준 폴더에서 가져옵니다.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): (?P<label>.+?), which had switched Maven's "
+     r"standard compile step off$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 Maven 기본 컴파일을 끄던 실행을 지웠습니다. 지운 실행: "
+                f"{_norm_label_ko(m.group('label'))}.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): the (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) entry, empty now$",
+     r"올린 프로젝트의 \g<p>에서 비게 된 플러그인 항목(\g<a>)을 지웠습니다."),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): the properties only the removed parts used: "
+     r"(?P<files>.+)$",
+     lambda m: f"올린 프로젝트의 {m.group('p')}에서 지운 설정만 쓰던 속성을 지웠습니다: {_norm_props_ko(m.group('files'))}."),
+    (r"^layout normalized: the upload's (?P<t>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) was replaced by the upload's (?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)), which is what the "
+     r"as-is artifact held; the replaced file is saved in the run folder as (?P<v>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```))$",
+     r"올린 프로젝트의 \g<t> 파일은 원래 산출물에 들어 있던 \g<s> 파일로 바꿨습니다. 바꾸기 전 파일은 실행 폴더의 \g<v>에 "
+     r"저장했습니다."),
+    (r"^layout normalized: (?P<n>\d+) file\(s\) of the upload folder (?P<top>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) that the as-is artifacts did not "
+     r"hold stay where they were, in the upload and in the result: (?P<files>.+)$",
+     lambda m: (f"올린 프로젝트의 {m.group('top')} 폴더에서 원래 산출물에 들어 있지 않던 파일 {m.group('n')}개는 그 폴더에 "
+                f"그대로 있습니다. 결과에도 같은 경로에 있습니다({_norm_list_ko(m.group('files'))}). 이관한 빌드에는 "
+                "들어가지 않습니다.")),
+    (r"^layout normalized: the Ant file (?P<f>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) names folders and files of the upload that were moved "
+     r"\((?P<files>.+)\): that Ant build no longer works$",
+     lambda m: (f"Ant 파일 {m.group('f')} 안의 경로({_norm_list_ko(m.group('files'))})는 올린 프로젝트에서 옮긴 폴더와 "
+                "파일을 가리킵니다. 이 Ant 빌드는 이제 동작하지 않습니다.")),
+    (r"^layout not normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds its artifact from folders outside the module; moving those "
+     r"files into the module was tried and undone \((?P<why>.+)\); the run goes on with the layout as uploaded$",
+     _norm_undone_ko),
+    (r"^layout not normalized: (?:(?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds|a module builds) its artifact from folders outside the "
+     r"module, and the files were not moved: (?P<why>.+)$", _norm_refused_ko),
     (r"^main class (?P<c>\S+) is kept at (?P<p>.+?), outside the migrated build: the migrated build does not "
      r"include it$",
      r"\g<p> 파일은 이관한 빌드 밖에 그대로 둔 main 클래스(`\g<c>`)입니다. 이관한 빌드에는 들어가지 않습니다."),

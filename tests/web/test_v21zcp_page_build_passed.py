@@ -26,8 +26,8 @@ from .test_v21zck_page_fw_done import (
 HOLLOW_TITLE = "빌드는 통과했지만 소스가 이관되지 않았습니다"
 RS_TITLE = "빌드는 통과했지만 재구성에 실패했습니다"
 HOLLOW_LINE = ("the Maven reactor compiles no sources: 1 java lie outside its modules (DEV: java 1) and were NOT migrated "
-               "— the as-is build only packaged files produced elsewhere; the sources must be mapped into the modules "
-               "first (sbmig: tree profile, next increment)")
+               "— the as-is build only packaged files produced elsewhere; move those sources into the modules' own "
+               "folders (or link them in the module poms) and run again")
 HOLLOW_KO = "Maven reactor가 컴파일하는 소스가 없습니다. 소스를 먼저 모듈로 옮겨야 합니다."
 BASE = {"state": "finished", "flow": "full", "success": False, "exit_code": 2}
 HOLLOW = {**BASE, "build_passed": True,

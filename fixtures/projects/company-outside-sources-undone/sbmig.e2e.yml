@@ -1,0 +1,20 @@
+# Per-fixture config override (appended after config/artifacts.local-e2e.yml): company-outside-sources with one more
+# antrun task that builds a second jar next to the WAR from ../../DEV/config (so the normalised tree cannot give the
+# same as-is artifacts and the normalisation is undone), on the COMPANY module layout ({name}-boot / -back / -front) with the role parents, every in-house
+# parent stood in by spring-boot-starter-parent 4.1.0 (base-parent = artifacts.parent in the local e2e config).
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# v2 replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review; the fix step gets no answer.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/company-outside-sources-undone/replay"
+# Own KB: scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-company-outside-sources-undone

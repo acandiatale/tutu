@@ -1260,6 +1260,59 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   against what X really does. Each fix round of a hand-written scanner over untrusted text brought a new
   defect of the same family (a quadratic expression, then a raise on a long path, then memory): bound the
   work, confine each part and count while reading from the first version on.
+- **A module that builds from folders outside itself is normalised before the migration, and the artifact
+  proves it (2026-12-03, v2.1z-da; part 4 of the work on projects without a root pom).** One company layout
+  failed in every way sbmig has, and in a real company run: `APP/WEB/pom.xml` holds no sources, a compiler
+  execution compiles `../../DEV/src`, an antrun execution copies DEV's pages, settings and `web.xml` into the
+  WAR; the recipes never read `DEV/src`, the restructure moves the module so that `../../DEV` points outside
+  the project, the run ends `exit=2 build=FAIL` with `hollow-reactor`. Measured first by hand: moving every
+  source of the as-is listing (v2.1z-cv) into the module's standard Maven folders and making the pom standard
+  gives the same WAR, and the ORDINARY migration of that tree builds, starts and serves its pages. So a full
+  migration now does that itself (`sbmig/restructure/normalize.py`, `sbmig/loop/normalize_step.py`, setting
+  `normalize.mode: auto | off`): at the end of planning it moves the files the listing names, removes from the
+  module's pom what read from outside, builds the original artifact once more and compares; passed = flag
+  `layout-normalized`, analysis and planning are repeated once on the new tree and the run goes on as usual;
+  not passed = everything is put back, flag `layout-not-normalized`, the run goes on exactly as before.
+  Contract `docs/INTERFACES.md` "v2.1z-da", operators `agent-doc/18-packaging-check.md`, fixtures
+  `company-outside-sources` (normalised: packaging `ok`, starts) and `company-outside-sources-undone`. Rules
+  that are easy to break:
+  (1) **The proof is two-way and compares content.** Nothing lost, nothing CHANGED (classes by their bytes
+  too), nothing ADDED. The first version only checked "nothing lost": an old controller lying in the module's
+  own `src/main/java` joined the build when the switched-off default compile came back, and the delivered
+  application did not start; a backup copy of a class elsewhere in the tree was moved instead of the real
+  source and the result served old code.
+  (2) **Nothing is removed from a pom unless the listing accounts for what it compiled.** A project at
+  `source` 1.6 compiles nothing in the as-is build on JDK 21 (tolerated), both listings hold no class, the
+  proof passes, and the compile execution would be removed with the sources still outside. Every `.java`
+  under a root the removal stops compiling must be the source of a class entry (files the execution's own
+  `<excludes>` leave out aside); else the step is refused before anything moves, with a sentence that is true
+  for the case (a compile error in the as-is log, no class from the folder at all, or a file without a class
+  of its own name).
+  (3) **The source of a class is the file the module's build compiled** (the roots of the effective pom, for
+  a nested reactor jar the roots of that jar's module); several candidates and no decision = refused. This
+  also corrected the pushed packaging check's listing, which named a stray IDE copy as a class's source.
+  (4) **Only what reads from outside is removed, and only what belongs to the build as a whole is carried.**
+  An antrun execution that only WRITES outside (a deploy copy) stays; a removed compile execution's own
+  settings go to the plugin level (a different value there = refused), but never its `<includes>` /
+  `<excludes>`: carried, the pattern travelled with the pom and the restructure's merge applied it to another
+  module's sources.
+  (5) **Every path a reader sees is a path of the upload or of the result** (the lines are written at the
+  end of the run from the record and the final tree), nothing is cut (the section lists every removed task,
+  every left file), and no line holds a path of the server.
+  (6) Manifest and `META-INF/maven/**` never take part in a comparison (old archivers write a timestamp into
+  `pom.properties`).
+  Known limits, recorded for the user: a project whose sources do not compile on JDK 21 as uploaded is not
+  normalised (most old source levels; a way would be to raise `source` / `target` in the COPY for the
+  observation, which would also give the packaging check its classes); a packaged file with a build-time
+  value (a filtered timestamp) keeps a project from being normalised; a write-only antrun execution breaks
+  the migrated build after the restructure moved its module (the same with the code before); the framework
+  ways and `STATIC/`-like folders no pom names are not covered.
+  **Lessons:** a proof that passes proves only what it compares: ask of every proof "what would it say if
+  the thing were absent on both sides" (no classes on either side passed twice here). Every fix round found
+  its defect in what the round before had ADDED (the one-way proof, then the dropped compiler settings, then
+  the accounting rule's false refusals, then the carried excludes): four rounds, each answered by comparing
+  more or by doing less. The reviewer who built and STARTED each variant found what 14,000 green tests did
+  not; "nothing lost" and "identical" were both wrong as first definitions of "the same artifact".
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

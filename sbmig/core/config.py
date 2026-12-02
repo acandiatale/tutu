@@ -890,6 +890,16 @@ class PackagingCheckConfig(BaseModel):
     max_total_read_mb: int = Field(default=4096, ge=1)   # 한쪽 산출물에서 풀어 읽는 바이트 합의 상한(MB)
 
 
+class NormalizeConfig(BaseModel):
+    """모듈 밖 폴더에서 산출물을 만드는 모듈을 표준 Maven 폴더로 옮기는 설정을 담는 클래스.
+    원래 산출물을 다시 만들어 같을 때만 옮긴 채로 이관한다. 다르면 모두 되돌린다.
+
+    `mode`: `auto` normalises a full migration whose as-is listing shows a module built from files outside it;
+    `off` never. Needs the as-is listing of `packaging_check` (mode `off` there means no normalisation either).
+    Contract: docs/INTERFACES.md "v2.1z-da" (`sbmig.restructure.normalize`, `Orchestrator._normalize_layout`)."""
+    mode: Literal["auto", "off"] = "auto"
+
+
 class IntakeConfig(BaseModel):
     """접수 설정을 담는 클래스.
     Ant 프로젝트(pom.xml 없이 ``build.xml``만 있음)는 ``ant_message``를 남기고 종료한다(exit 3).
@@ -1280,6 +1290,7 @@ class Config(BaseModel):
     completion: CompletionConfig = Field(default_factory=CompletionConfig)   # 지원 종료 라이브러리 마무리
     # 변환 전 산출물과 결과 산출물의 내용 비교
     packaging_check: PackagingCheckConfig = Field(default_factory=PackagingCheckConfig)
+    normalize: NormalizeConfig = Field(default_factory=NormalizeConfig)   # 모듈 밖 폴더의 소스를 모듈로 옮기기
     externalized: ExternalizedConfig = Field(default_factory=ExternalizedConfig)
     remediation: RemediationConfig = Field(default_factory=RemediationConfig)   # 취약점 조치 설정
     repo_root: str = str(PACKAGE_ROOT)

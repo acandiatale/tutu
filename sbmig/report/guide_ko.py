@@ -103,6 +103,7 @@ from .markdown import (
     version_unknown,
 )
 from .markdown import upgraded as md_upgraded
+from .markdown import normalization_lines
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
 
@@ -2491,6 +2492,7 @@ def special_lines(r: RunReport, cfg: Any = None) -> list[str]:
     운영자 확인, pom 합성, ADF, Struts 1, 포함된 jar, javax API jar, 외부 설정 값, 취약점 조치 순이다."""
     L: list[str] = []
     L += _promote(operator_check_lines(r, LANG))
+    L += _promote(normalization_lines(r, LANG))
     L += _promote(pom_synthesis_lines(r, LANG, cfg))
     L += adf_lines(r, LANG)
     L += struts1_lines(r, LANG)

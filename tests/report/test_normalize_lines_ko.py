@@ -1,0 +1,227 @@
+"""The hand-over lines of a layout normalisation read in Korean in the requester's guide, both flags have help in
+both languages, and the normalisation's own section lists every removed execution with all its tasks, uncut, in
+the English report and in the Korean guide."""
+from __future__ import annotations
+
+import re
+
+from sbmig.core.models import CaseType, LayoutNormalization, RunReport, utcnow
+from sbmig.report.guide_ko import check_items, special_lines
+from sbmig.report.i18n import tr, tr_line
+from sbmig.report.markdown import FLAG_HELP, normalization_lines
+from sbmig.restructure import normalize as nz
+
+TASKS = [f"copy `DEV/part{i}` to `APP/WEB/target/w/d{i}`" for i in range(12)]
+GONE = [f"mkdir `DEV/p{i}/x`" for i in range(8)]
+PROPS = [f"`P{i}`" for i in range(8)]
+
+
+def record(n_tasks: int = 2) -> LayoutNormalization:
+    removals = [
+        {"what": "", "kind": "execution", "label": "`maven-compiler-plugin` execution `compile-dev` (phase compile)",
+         "taken": ["compiled `DEV/src` into `APP/WEB/target/c`"], "gone": [], "carried": ["parameters", "debug"],
+         "dropped": ["excludes"]},
+        {"what": "", "kind": "execution", "label": "`maven-antrun-plugin` execution `asm` (phase prepare-package)",
+         "taken": TASKS[:n_tasks], "gone": GONE if n_tasks > 2 else GONE[:1], "carried": []},
+        {"what": "", "kind": "execution", "label": "`build-helper-maven-plugin` execution `gen` (phase generate-sources)",
+         "taken": ["add-source `DEV/gen`"], "gone": [], "carried": []},
+        {"what": "", "kind": "element", "label": "`maven-war-plugin` `<webResource>` `DEV/conf` `<targetPath>` `WEB-INF/classes`",
+         "taken": [], "gone": [], "carried": []},
+        {"what": "", "kind": "switch", "label": "`maven-compiler-plugin` execution `default-compile` (phase none)",
+         "taken": [], "gone": [], "carried": []},
+        {"what": "", "kind": "plugin", "label": "the `maven-antrun-plugin` entry, empty now", "taken": [], "gone": [],
+         "carried": []},
+        {"what": "", "kind": "property", "label": "properties", "taken": [], "gone": PROPS, "carried": []}]
+    return LayoutNormalization(
+        state="normalized", module="APP/WEB", artifact="billing.war", pom="APP/WEB/pom.xml", tops=["DEV"],
+        moved=[{"source": "DEV/src/a/C.java", "target": "APP/WEB/src/main/java/a/C.java", "source_root": "DEV/src",
+                "tail": "a/C.java"},
+               {"source": "DEV/conf/x.xml", "target": "APP/WEB/src/main/resources/x.xml", "source_root": "DEV/conf",
+                "tail": "x.xml"}],
+        copied=[{"source": "DEV/conf/x.xml", "target": "APP/WEB/src/main/resources/y.xml", "source_root": "DEV/conf",
+                 "tail": "x.xml"}],
+        replaced=[{"target": "APP/WEB/src/main/webapp/WEB-INF/web.xml", "source": "DEV/conf/web.xml",
+                   "saved": "normalize/replaced/APP/WEB/src/main/webapp/WEB-INF/web.xml"}],
+        removals=removals, left={"DEV": [f"DEV/f{i}" for i in range(8)]}, ant_files={"DEV/build.xml": ["DEV/src"]},
+        proof={"class": {"asis": 1, "found": 1}, "resource": {"asis": 2, "found": 2}})
+
+
+def normalize_lines() -> list[str]:
+    """Real English lines of a layout normalisation from `sbmig.restructure.normalize` (every pattern at least once)."""
+    rec = record()
+    origins = {"app-back/src/main/java/a/C.java": "DEV/src/a/C.java", "app-back/src/main/resources/x.xml": "DEV/conf/x.xml"}
+    lines = nz.record_lines(rec, nz.final_places(rec.moved, origins))
+    lines.append(nz.summary_line(rec, None))
+    lines.append(nz.summary_line(rec, ({"app-back/src/main/java": 1}, 1)))
+    diffs = [{"what": "lost", "kind": "deliverable", "path": "x.jar", "module": "APP/WEB"},
+             {"what": "changed", "kind": "class", "path": "a/C.class", "module": "APP/WEB"},
+             {"what": "changed", "kind": "page", "path": "i.jsp", "module": "APP/WEB"},
+             {"what": "added", "kind": "class", "path": "a/Old.class", "module": "APP/WEB"}]
+    lines += [nz.undone_line("APP/WEB", nz.proof_why(diffs)),
+              nz.undone_line("APP/WEB", "the as-is artifact could not be rebuilt from the new layout: the as-is build "
+                                        "failed: x"),
+              nz.undone_line("APP/WEB", "no time was left to rebuild the as-is artifact"),
+              nz.undone_line("APP/WEB", "the run was interrupted"),
+              nz.refused_line("APP/WEB", "two modules build from folders outside themselves (`A`, `B`); one module at "
+                                         "a time is normalised"),
+              nz.refused_line("APP/WEB", "`DEV/src/a/C.java` declares package `b`, but the artifact holds its class at "
+                                         "`a/C.class`"),
+              nz.refused_line("APP/WEB", "the class `a/C.class` matches several source files and not exactly one of "
+                                         "them is under a source folder the module's original build compiles: "
+                                         "`DEV/backup/a/C.java`, `DEV/src/a/C.java`"),
+              nz.refused_line("APP/WEB", "the removed execution `dev` sets the compiler setting `<parameters>` to "
+                                         "`true`, the compiler plugin's own configuration sets `false`"),
+              nz.refused_line("APP/WEB", "`DEV/l.xml` is a symbolic link"),
+              nz.refused_line("APP/WEB", "`APP/WEB/src/main/webapp/a.jsp` and `APP/WEB/src/main/webapp/A.jsp` differ "
+                                         "only in letter case"),
+              nz.refused_line("APP/WEB", "`DEV/src/module-info.java` is a module descriptor (`module-info.java`)"),
+              nz.refused_line("APP/WEB", nz.uncompiled_why(["DEV/src/a/C.java"], "Source option 6 is no longer "
+                                                                                 "supported. Use 8 or later.")),
+              nz.refused_line("APP/WEB", nz.uncompiled_why([f"DEV/src/a/C{i}.java" for i in range(7)],
+                                                           "DEV/src/a/C1.java:[15,47] cannot find symbol")),
+              nz.refused_line("APP/WEB", nz.unaccounted_why(["DEV/src/a/Helpers.java"], ["DEV/src"],
+                                                            {"entries": [{"kind": "class", "module": "APP/WEB",
+                                                                          "source": "DEV/src/a/C.java"}]}, "APP/WEB")),
+              nz.refused_line("APP/WEB", nz.unaccounted_why(["DEV/gen/B.java"], ["DEV/gen"], {"entries": []},
+                                                            "APP/WEB")),
+              nz.undone_line("APP/WEB", nz.proof_why([{"what": "changed", "kind": "resource", "path": "b.properties",
+                                                       "module": "APP/WEB", "source": "APP/WEB/b.properties"}]))]
+    return lines
+
+
+def _english_left(ko: str) -> list[str]:
+    # 코드 표기 밖에 남은 영어 낱말(플러그인, Ant 작업, Maven 단계 이름은 뺀다)
+    bare = re.sub(r"`[^`]*`", "", ko)
+    words = re.findall(r"[A-Za-z][A-Za-z-]{2,}", bare)
+    allowed = {"Maven", "Ant", "java", "package", "copy", "jar", "mkdir", "compile", "none", "prepare-package", "web",
+               "xml", "pom", "add-source", "generate-sources", "sbmig", "source", "target", "JDK"}
+    return [w for w in words if w not in allowed]
+
+
+def test_every_line_has_a_korean_form():
+    lines = normalize_lines()
+    assert len(lines) >= 20
+    for line in lines:
+        ko = tr_line("ko", line)
+        assert ko != line, line
+        assert not ko.startswith("layout"), ko
+        if "could not be rebuilt" not in line:                   # Maven's own line stays as it was written
+            assert _english_left(ko) == [], (ko, _english_left(ko))
+    first = tr_line("ko", lines[0])
+    assert "결과에서는 그중 2개가 폴더 2곳에 있습니다(「모듈 밖 폴더 정리」 절에 적었습니다)." in first
+    antrun = next(x for x in lines if "took from outside the module now comes" in x)
+    assert "Maven 표준 빌드가 모듈의 표준 폴더에서" in tr_line("ko", antrun)            # the antrun line, its first half
+    dropped = next(x for x in lines if "were not kept" in x)
+    assert "파일 거르기 설정(`<excludes>`)은 컴파일러 플러그인 설정으로 옮기지 않았습니다" in tr_line("ko", dropped)
+
+
+def test_no_intermediate_folder_is_named_in_the_lines():
+    for line in normalize_lines():
+        for folder in ("APP/WEB/src/main/java", "APP/WEB/src/main/resources", "APP/WEB/src/main/webapp`"):
+            assert folder not in line or "was replaced by" in line, line
+
+
+def test_both_flags_have_help_in_both_languages():
+    for flag in (nz.NORMALIZED_FLAG, nz.NOT_NORMALIZED_FLAG):
+        en = FLAG_HELP[flag]
+        ko = tr("ko", en)
+        assert ko != en and "안내 항목" in ko
+
+
+def test_the_section_lists_every_task_uncut_in_both_languages():
+    rec = record(n_tasks=12)
+    lines = nz.removal_lines(rec.pom, rec.removals)
+    assert all(len(x) <= nz.LINE_LIMIT for x in lines)
+    report = RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                       layout_normalization=rec)
+    en = "\n".join(normalization_lines(report, "en"))
+    for task in TASKS + GONE:
+        assert task in en, task
+    assert all(p in en for p in PROPS) and "`<parameters>`" in en
+    ko = "\n".join(special_lines(report))
+    assert "## 모듈 밖 폴더 정리" in ko
+    for i in range(12):
+        assert f"copy(`DEV/part{i}`, 대상 `APP/WEB/target/w/d{i}`)" in ko
+    for i in range(8):
+        assert f"mkdir(`DEV/p{i}/x`)" in ko and f"`P{i}`" in ko
+    for i in range(8):
+        assert f"`DEV/f{i}`" in en and f"`DEV/f{i}`" in ko
+    assert "Replaced files:" in en and "바꾼 파일:" in ko and "normalize/replaced/APP/WEB/src/main/webapp/WEB-INF/web.xml" in ko
+    assert "Ant files whose paths no longer exist" in en and "- `DEV/build.xml`: `DEV/src`" in ko
+    report.manual_followups = lines
+    items = "\n".join(check_items(report))
+    assert "…" not in items.split("Ant")[0] or "작업 12개(앞의" in items          # the long line names the count
+
+
+def test_every_line_fits_the_english_handover_list():
+    rec = record(n_tasks=12)
+    long = "DEV/a-very-long-folder-name-of-the-company/sub-folder-with-a-long-name"
+    rec.moved = [{"source": f"{long}/{i}/x{i}.xml", "target": f"APP/WEB/src/main/resources/x{i}.xml",
+                  "source_root": f"{long}/{i}", "tail": f"x{i}.xml"} for i in range(9)]
+    rec.left = {"DEV": [f"{long}/left/file-{i}.txt" for i in range(9)]}
+    rec.ant_files = {"DEV/build.xml": [f"{long}/{i}" for i in range(9)]}
+    places = ({f"app-back/src/main/resources/very/long/result/folder/{i}": 1 for i in range(9)}, 0)
+    lines = nz.record_lines(rec, places)
+    assert all(len(x) <= nz.LINE_LIMIT for x in lines), [len(x) for x in lines]
+    assert "from 9 upload folders, listed in the section \"Layout normalisation\"" in lines[0]
+    assert "폴더 9곳에서" in tr_line("ko", lines[0])
+
+
+ODD = "DEV/odd`name.txt"
+PIPE = "DEV/pipe|name.txt"
+
+
+def _spans(text: str) -> list[str]:
+    """CommonMark의 코드 표기를 읽는다. 같은 길이의 백틱 묶음이 닫고, 양끝 빈칸 하나는 떼어 낸다."""
+    out, i = [], 0
+    while True:
+        m = re.compile(r"`+").search(text, i)
+        if not m:
+            return out
+        fence = m.group(0)
+        close = re.compile(rf"(?<!`){fence}(?!`)").search(text, m.end())
+        if not close:
+            i = m.end()
+            continue
+        body = text[m.end():close.start()]
+        if len(body) > 2 and body.startswith(" ") and body.endswith(" "):
+            body = body[1:-1]
+        out.append(body)
+        i = close.end()
+
+
+def test_the_fence_is_longer_than_any_backtick_run_of_the_name():
+    assert nz.cs("a/b") == "`a/b`"
+    assert nz.cs(ODD) == "``DEV/odd`name.txt``"
+    assert nz.cs("a``b") == "```a``b```"
+    assert nz.cs("`x") == "`` `x ``" and nz.cs("x`") == "`` x` ``"
+    for name in (ODD, PIPE, "a``b", "`x", "x`", "plain"):
+        assert _spans(nz.cs(name)) == [name]
+
+
+def test_a_name_with_a_backtick_keeps_its_code_span_in_both_languages():
+    rec = record()
+    rec.tops = ["DEV", "odd`top"]
+    rec.moved = rec.moved + [{"source": "odd`top/pipe|name.txt", "target": "APP/WEB/src/main/resources/pipe|name.txt",
+                              "source_root": "odd`top", "tail": "pipe|name.txt"}]
+    rec.left = {"DEV": [ODD, PIPE]}
+    moved = nz.summary_line(rec, None)
+    left = next(x for x in nz.record_lines(rec, None) if "stay where they were" in x)
+    refused = nz.refused_line("APP/WEB", f"{nz.cs(ODD)} is a symbolic link")
+    assert "``odd`top``" in moved and "1 from ``odd`top``" in moved
+    assert nz.cs(ODD) in left and nz.cs(PIPE) in left and nz.cs(ODD) in refused
+    for line in (moved, left, refused):
+        ko = tr_line("ko", line)
+        assert ko != line and not ko.startswith("layout"), line
+        assert _english_left(re.sub(r"``.*?``", "", ko)) == [], ko
+        assert set(_spans(line)) - {"src/main/java"} <= set(_spans(ko)) | set(_spans(line)), ko
+    assert "``odd`top``에서 1개" in tr_line("ko", moved)
+    assert nz.cs(ODD) in tr_line("ko", left) and nz.cs(PIPE) in tr_line("ko", left)
+    assert tr_line("ko", refused).count(nz.cs(ODD)) == 1
+    assert ODD in _spans(left) and PIPE in _spans(left) and "odd`top" in _spans(moved)
+    report = RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                       layout_normalization=rec)
+    for text in ("\n".join(normalization_lines(report, "en")), "\n".join(special_lines(report))):
+        spans = _spans(text)
+        assert ODD in spans and PIPE in spans and "odd`top" in spans, text
+        assert "odd`top/pipe|name.txt" in spans or "pipe|name.txt" in text
