@@ -42,6 +42,7 @@ from sbmig.core.config import Config
 from sbmig.core.models import RepositoryVersions, VersionCandidate
 
 from .depchanges import major_of
+from .jakarta_api import api_verdict, in_table
 
 log = logging.getLogger("sbmig.build.repo_versions")
 
@@ -496,12 +497,169 @@ def _pom_root(text: str) -> Any:
         return None
 
 
-def pom_is_jakarta(text: str) -> Optional[bool]:
+MAX_RESOLVE_POMS = 8                      # 버전 하나를 확정하려고 더 읽는 부모 / BOM pom 수의 상한
+MAX_IMPORT_DEPTH = 2                      # BOM 안의 BOM을 따라가는 깊이
+_PROP_RE = re.compile(r"\$\{([^}]+)\}")
+
+
+class _PomVersions:
+    """pom과 부모 pom, 가져온 BOM에서 의존성 버전을 확정하는 클래스.
+    pom을 더 읽는 횟수는 ``MAX_RESOLVE_POMS``까지다. 확정하지 못하면 None을 반환한다.
+
+    Child-first like Maven's model: a property or a `<dependencyManagement>` entry of a child wins over its
+    parent's; `<scope>import</scope>` BOMs are asked after the chain's own entries. Never raises."""
+
+    def __init__(self, fetch: Optional[Callable[[str, str, str], Optional[str]]]) -> None:
+        self.fetch = fetch
+        self.budget = MAX_RESOLVE_POMS
+        self._roots: dict[tuple[str, str, str], Any] = {}
+        self._incomplete: set[int] = set()        # 부모를 다 읽지 못한 체인의 첫 pom(id)
+
+    def _get(self, g: str, a: str, v: str) -> Any:
+        key = (g, a, v)
+        if key in self._roots:
+            return self._roots[key]
+        root = None
+        if self.fetch is not None and self.budget > 0 and g and a and v and "${" not in v:
+            self.budget -= 1
+            try:
+                text = self.fetch(g, a, v)
+            except Exception:  # noqa: BLE001 - 조회 실패는 확정하지 못한 것으로 본다
+                text = None
+            root = _pom_root(text) if text else None
+        self._roots[key] = root
+        return root
+
+    def chain(self, root: Any) -> list[Any]:
+        """pom과 읽을 수 있는 부모 pom들을 자식부터 반환한다.
+        읽지 못한 부모가 있으면 그 체인은 불완전한 것으로 기록한다. 불완전한 체인에서는 관리 버전을 정하지 않는다."""
+        out = [root]
+        cur = root
+        while True:
+            par = _kid(cur, "parent")
+            if par is None:
+                break
+            nxt = self._get(_txt(par, "groupId"), _txt(par, "artifactId"), _txt(par, "version"))
+            if nxt is None:
+                self._incomplete.add(id(root))
+                break
+            if any(nxt is r for r in out):
+                break
+            out.append(nxt)
+            cur = nxt
+        return out
+
+    @staticmethod
+    def props(chain: list[Any]) -> dict[str, str]:
+        """체인의 속성을 모은다. 자식 값이 이긴다. ``project.version`` 같은 내장 이름도 넣는다."""
+        out: dict[str, str] = {}
+        for el in reversed(chain):
+            for c in list(_kid(el, "properties") if _kid(el, "properties") is not None else []):
+                if isinstance(c.tag, str):
+                    out[_local(c.tag)] = (c.text or "").strip()
+        own = chain[0]
+        par = _kid(own, "parent")
+        pv = _txt(par, "version") if par is not None else ""
+        pg = _txt(par, "groupId") if par is not None else ""
+        v = _txt(own, "version") or pv
+        g = _txt(own, "groupId") or pg
+        for k, val in (("project.version", v), ("pom.version", v), ("project.groupId", g),
+                       ("project.parent.version", pv), ("parent.version", pv)):
+            if val:
+                out[k] = val
+        return out
+
+    @staticmethod
+    def resolve(raw: str, props: dict[str, str]) -> Optional[str]:
+        """``${…}``을 속성 값으로 바꾼다. 다 바꾸지 못하면 None을 반환한다."""
+        v = (raw or "").strip()
+        for _ in range(6):
+            if "${" not in v:
+                return v or None
+            v = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), v)
+        return None if "${" in v else (v or None)
+
+    def managed(self, chain: list[Any], ga: str, depth: int = 0) -> Optional[str]:
+        """체인의 ``<dependencyManagement>``와 가져온 BOM에서 ``g:a``의 버전을 찾는다."""
+        props = self.props(chain)
+        imports: list[tuple[str, str, str]] = []
+        for el in chain:
+            dm = _kid(_kid(el, "dependencyManagement"), "dependencies")
+            for dep in _kids(dm, "dependency"):
+                key = f"{_txt(dep, 'groupId')}:{_txt(dep, 'artifactId')}"
+                if _txt(dep, "scope") == "import" and _txt(dep, "type") == "pom":
+                    imports.append((_txt(dep, "groupId"), _txt(dep, "artifactId"), _txt(dep, "version")))
+                elif key == ga:
+                    return self.resolve(_txt(dep, "version"), props)
+        # 읽지 못한 부모가 이 좌표를 관리할 수 있다. Maven에서는 상속한 항목이 가져온 BOM보다 이기므로 정하지 않는다
+        if id(chain[0]) in self._incomplete or depth >= MAX_IMPORT_DEPTH:
+            return None
+        for g, a, raw in imports:
+            v = self.resolve(raw, props)
+            bom = self._get(self.resolve(g, props) or "", self.resolve(a, props) or "", v or "")
+            if bom is None:
+                return None                       # 앞의 BOM을 읽지 못했다. 뒤의 BOM의 값은 Maven이 쓰는 값이 아닐 수 있다
+            found = self.managed(self.chain(bom), ga, depth + 1)
+            if found:
+                return found
+        return None
+
+
+EXTRA_POMS_PER_CHECK = 4                  # 후보 pom 하나마다 더 읽을 수 있는 부모 / BOM pom 수(조회 한 번의 상한 = 이 값 × max_pom_checks)
+
+
+class BoundedPomFetch:
+    """버전 판정이 더 읽는 부모 / BOM pom의 수를 조회 한 번 안에서 제한하는 클래스.
+    이미 받은 pom은 다시 받지 않고 세지도 않는다. 상한을 넘으면 None을 반환한다(근거 없음).
+
+    One instance per lookup (`RepositoryLookup._check_poms`, a discovery's `_Verifier`): `limit` new downloads,
+    default `EXTRA_POMS_PER_CHECK × libraries.max_pom_checks`. `lookup.pom_text` caches per (g, a, v) and run."""
+
+    def __init__(self, lookup: Any, limit: int) -> None:
+        self.lookup = lookup
+        self.left = max(0, int(limit))
+        self.used = 0
+
+    def __call__(self, g: str, a: str, v: str) -> Optional[str]:
+        cache = getattr(self.lookup, "_poms", None)
+        if isinstance(cache, dict) and (g, a, v) in cache:
+            return cache[(g, a, v)]
+        if self.left <= 0:
+            return None
+        self.left -= 1
+        self.used += 1
+        return self.lookup.pom_text(g, a, v)
+
+
+def extra_pom_limit(cfg: Any) -> int:
+    """조회 한 번에 버전 판정이 더 읽을 수 있는 부모 / BOM pom 수를 반환한다."""
+    try:
+        checks = max(0, int(getattr(getattr(cfg, "libraries", None), "max_pom_checks", 6)))
+    except (TypeError, ValueError):
+        checks = 6
+    return EXTRA_POMS_PER_CHECK * max(1, checks)
+
+
+def _dotted_api(artifact_id: str) -> bool:
+    """artifactId가 `jakarta.`로 시작하는 API 모양 이름이면 True를 반환한다.
+    이런 이름은 javax 버전과 jakarta 버전이 모두 있어 표에 있을 때만 근거가 된다."""
+    return artifact_id.strip().lower().startswith("jakarta.")
+
+
+def pom_is_jakarta(text: str, fetch: Optional[Callable[[str, str, str], Optional[str]]] = None
+                   ) -> Optional[bool]:
     """pom이 jakarta 빌드인지 본다.
     jakarta 의존성이 있으면 True, javax EE 의존성만 있으면 False, 둘 다 없으면 None을 반환한다.
+    Jakarta API 표에 있는 의존성은 버전으로 판단한다. 버전을 확정하지 못하면 근거로 쓰지 않는다.
 
     jakarta = a `jakarta.*` groupId, or `jakarta` in an artifactId / classifier (the pom's own artifactId
-    included). `_NON_EE_JAVAX` groups do not count as javax. Not XML: a regex on the raw text."""
+    included), EXCEPT a dotted `jakarta.<api>` artifactId under any groupId (the API-style name exists on both sides
+    of the namespace change: hk2's `jakarta.inject` 2.6.1 holds `javax.inject`), which counts only through the table
+    and is no evidence without a row, and EXCEPT the artifacts of `knowledge/libraries/jakarta_api_floors.yml`: those count
+    by their version (below the row = javax evidence, at or above = jakarta, a version the pom, its parents and
+    their imported BOMs do not resolve = no evidence). `fetch(g, a, v)` returns a parent / BOM pom's text
+    (`RepositoryLookup.pom_text`); without it only the pom's own entries resolve. `_NON_EE_JAVAX` groups do not
+    count as javax. Not XML: a regex on the raw text. docs/INTERFACES.md "v2.1z-db"."""
     root = _pom_root(text)
     if root is None:
         low = text or ""
@@ -510,14 +668,46 @@ def pom_is_jakarta(text: str) -> Optional[bool]:
         if re.search(r"<groupId>\s*javax\.", low):
             return False
         return None
-    if "jakarta" in _txt(root, "artifactId").lower():
-        return True
+    versions = _PomVersions(fetch)
+    chain: Optional[list[Any]] = None
+
+    def chain_once() -> list[Any]:
+        nonlocal chain
+        if chain is None:
+            chain = versions.chain(root)
+        return chain
+
     jakarta = javax = False
+    par = _kid(root, "parent")
+    own_g = _txt(root, "groupId") or (_txt(par, "groupId") if par is not None else "")
+    own_ga = f"{own_g}:{_txt(root, 'artifactId')}"
+    if in_table(own_ga):
+        own_v = _txt(root, "version") or (_txt(par, "version") if par is not None else "")
+        verdict = api_verdict(own_ga, versions.resolve(own_v, versions.props([root])))
+        if verdict is True:
+            return True
+        javax = verdict is False
+    elif _dotted_api(_txt(root, "artifactId")):
+        pass                                      # 표에 없는 `jakarta.<api>` 이름은 근거가 아니다
+    elif "jakarta" in _txt(root, "artifactId").lower():
+        return True
     for dep in root.iter():
         if _local(dep.tag) != "dependency":
             continue
         g, a, c = _txt(dep, "groupId").lower(), _txt(dep, "artifactId").lower(), _txt(dep, "classifier").lower()
-        if g.startswith("jakarta.") or "jakarta" in a or "jakarta" in c:
+        ga = f"{_txt(dep, 'groupId')}:{_txt(dep, 'artifactId')}"
+        if in_table(ga):
+            ch = chain_once()
+            raw = _txt(dep, "version")
+            v = versions.resolve(raw, versions.props(ch)) if raw else versions.managed(ch, ga)
+            verdict = api_verdict(ga, v)
+            if verdict is True:
+                jakarta = True
+            elif verdict is False:
+                javax = True
+        elif _dotted_api(a):
+            continue                              # 표에 없는 `jakarta.<api>` 이름은 javax 버전도 있어 근거가 아니다
+        elif g.startswith("jakarta.") or "jakarta" in a or "jakarta" in c:
             jakarta = True
         elif (g.startswith("javax.") or g == "javax" or a.startswith("javax.")) and not g.startswith(_NON_EE_JAVAX):
             javax = True
@@ -1216,6 +1406,8 @@ class RepositoryLookup:
         - 횟수가 남으면 jakarta인 상위 메이저에서 첫 jakarta 릴리스(``first_jakarta``)까지 내려간다"""
         budget = self.max_pom_checks
         jakarta_seen: dict[str, bool] = {}
+        # 후보 pom의 부모 / BOM은 이 조회 안에서 상한까지만 더 읽는다
+        extra = BoundedPomFetch(self, EXTRA_POMS_PER_CHECK * max(1, self.max_pom_checks))
 
         def check(c: VersionCandidate) -> Optional[bool]:
             nonlocal budget
@@ -1224,7 +1416,7 @@ class RepositoryLookup:
             budget -= 1
             text = self.pom_text(g, a, c.version)
             if text:
-                c.jakarta = pom_is_jakarta(text)
+                c.jakarta = pom_is_jakarta(text, extra)
                 c.java = pom_java(text)
             if c.jakarta is not None:
                 jakarta_seen[c.version] = c.jakarta

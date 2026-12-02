@@ -139,7 +139,8 @@ def test_handover_section_first_and_tables():
               "| ⚠ dependency `org.apache.commons:commons-lang3` | 3.12.0 (managed) | 3.12.0 |",
               "Added: `a:b:1 (mandatory)`", "Removed: `c:d:2`", "### Libraries needing your attention",
               "| library | as-is | status | what we did | outcome | what you do next | docs |",
-              "| **sleuth** | 3.1.9 | eol | built with the as-is version pinned | ⚠ still present | "
+              # the report's final build did not pass: the cell does not say "built"
+              "| **sleuth** | 3.1.9 | eol | as-is version kept; the final build did not pass | ⚠ still present | "
               "move to Micrometer Tracing → `io.micrometer:micrometer-tracing-bridge-brave` | [1](https://x/doc) |",
               "### From here on, your team", "1. Sleuth is gone: move to Micrometer Tracing",
               "2. web.xml not migrated"):

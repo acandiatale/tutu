@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .depchanges import major_of
-from .repo_versions import _vkey, is_prerelease, pom_is_jakarta
+from .repo_versions import BoundedPomFetch, _vkey, extra_pom_limit, is_prerelease, pom_is_jakarta
 
 log = logging.getLogger("sbmig.build.jakarta_discovery")
 
@@ -300,6 +300,8 @@ class _Verifier:
         self.scans_left = _cfg_int(cfg, "max_jar_scans", DEFAULT_MAX_JAR_SCANS)
         self.max_bytes = _cfg_int(cfg, "max_jar_scan_mb", DEFAULT_MAX_JAR_SCAN_MB) * 1024 * 1024
         self.scanned: dict[tuple[str, str, str, Optional[str]], Optional[bool]] = {}
+        # 후보 pom의 부모 / BOM은 탐색 한 번 안에서 상한까지만 더 읽는다
+        self.extra = BoundedPomFetch(lookup, extra_pom_limit(cfg)) if hasattr(lookup, "pom_text") else None
 
     def verify(self, g: str, a: str, v: str, classifier: Optional[str], pom_hint: Optional[bool] = None
                ) -> tuple[bool, str]:
@@ -316,7 +318,7 @@ class _Verifier:
                 text = self.lookup.pom_text(g, a, v)
             except Exception:  # noqa: BLE001
                 text = None
-            pj = pom_is_jakarta(text) if text else None
+            pj = pom_is_jakarta(text, self.extra) if text else None
         if pj is True:
             return True, "pom declares jakarta.*"
         if pj is False:

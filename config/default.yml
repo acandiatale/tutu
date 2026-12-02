@@ -916,7 +916,9 @@ libraries:
   # 저장소(build.repository_url / settings 미러 / Central)에 어떤 릴리스가 있는지 조회해 LLM 프롬프트의
   # "Dependency versions" 절에 넣는다. false면 표와 정책만 넣는다(LLM이 버전을 고르기 어려워진다).
   lookup: true
-  max_pom_checks: 6                # 라이브러리 하나에서 jakarta 빌드를 확인하려고 내려받는 후보 pom 수
+  # 라이브러리 하나에서 jakarta 빌드를 확인하려고 내려받는 후보 pom 수다. 후보 pom이 버전을 부모 pom이나 BOM에
+  # 맡기면 그 pom도 읽는데, 조회 한 번에 이 값의 4배까지만 더 읽는다(기본 24개). 더 못 읽으면 jar 검사가 판단한다.
+  max_pom_checks: 6
   include_prerelease: false        # 마일스톤, RC, 알파 버전도 후보로 보여 줄지 여부
   max_artifacts_per_case: 3        # 케이스 하나에서 조회할 라이브러리 수
   # 사람이 추가하거나 승인한 라이브러리 표. kb.dir 폴더 안의 파일 이름이며 형식은

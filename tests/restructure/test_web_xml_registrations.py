@@ -242,14 +242,48 @@ def test_restructure_generates_registrations(tmp_path: Path, ccfg: Config) -> No
     fu = res.manual_followups
     assert any(f.startswith("web.xml at legacy-boot/src/main/resources/asis-webinf/web.xml is kept for reference")
                and "registered by the generated com.acme.WebXmlRegistrations" in f for f in fu)
-    assert "web.xml (spec unknown) → WebXmlRegistrations: 1 servlet(s), 0 filter(s), 0 listener(s), " \
-           "1 error page(s)" in fu
+    # the analysis read no version from the as-is file: the line names none
+    assert "web.xml → WebXmlRegistrations: 1 servlet(s), 0 filter(s), 0 listener(s), 1 error page(s)" in fu
     assert not any("register servlets/filters as beans" in f or "via @ServletComponentScan" in f for f in fu)
     assert any("applies when the WAR runs with java -jar" in f for f in fu)              # WAR boot module
     events = [json.loads(x) for x in ws.journal_path.read_text().splitlines()]
     ev = next(e for e in events if e["event"] == "web_xml_registrations")
     assert (ev["servlets"], ev["filters"], ev["listeners"], ev["error_pages"]) == (1, 0, 0, 1)
     assert ev["class"] == "com.acme.WebXmlRegistrations" and ev["path"] == "src/main/webapp/WEB-INF/web.xml"
+
+
+def _recipe_header_files() -> dict[str, str]:
+    """The tree after the recipes: the web.xml header was rewritten to 5.0 (the as-is file said 2.5)."""
+    files = _files()
+    files["src/main/webapp/WEB-INF/web.xml"] = files["src/main/webapp/WEB-INF/web.xml"].replace(
+        "<web-app>", '<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="5.0">', 1)
+    return files
+
+
+def test_registration_line_names_the_as_is_version(tmp_path: Path, ccfg: Config) -> None:
+    ws = make_ws(tmp_path, _recipe_header_files(), "webxml-asis")
+    prof = _profile(ws)
+    prof.source.web_xml_spec, prof.source.web_xml_spec_path = "2.5", "src/main/webapp/WEB-INF/web.xml"
+    res = Restructurer(commit=False).apply(ws, prof, ccfg, mode="layout")
+    assert res.ok, res.error
+    assert "web.xml (2.5) → WebXmlRegistrations: 1 servlet(s), 0 filter(s), 0 listener(s), 1 error page(s)" \
+        in res.manual_followups
+    assert not any(f.startswith("web.xml (5.0)") for f in res.manual_followups)
+    text = (ws.root / "legacy-boot/src/main/java/com/acme/WebXmlRegistrations.java").read_text()
+    assert "{@code src/main/webapp/WEB-INF/web.xml} (Servlet 2.5)." in text and "Servlet 5.0" not in text
+
+
+def test_registration_line_drops_a_version_it_cannot_tie_to_the_as_is_file(tmp_path: Path, ccfg: Config) -> None:
+    ws = make_ws(tmp_path, _recipe_header_files(), "webxml-other")
+    prof = _profile(ws)
+    # the recorded version belongs to another web.xml (or to none): the header the recipe wrote is never shown
+    prof.source.web_xml_spec, prof.source.web_xml_spec_path = "3.1", "other/src/main/webapp/WEB-INF/web.xml"
+    res = Restructurer(commit=False).apply(ws, prof, ccfg, mode="layout")
+    assert res.ok, res.error
+    assert "web.xml → WebXmlRegistrations: 1 servlet(s), 0 filter(s), 0 listener(s), 1 error page(s)" \
+        in res.manual_followups
+    text = (ws.root / "legacy-boot/src/main/java/com/acme/WebXmlRegistrations.java").read_text()
+    assert "{@code src/main/webapp/WEB-INF/web.xml}." in text and "(Servlet" not in text
 
 
 def test_followup_policy_generates_nothing(tmp_path: Path, ccfg: Config) -> None:

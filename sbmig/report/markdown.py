@@ -52,6 +52,8 @@ from .handover import (
     unknown_jars_system,
 )
 from .i18n import normalize, tr, tr_line
+from .libversion import MAX_OUTCOMES_NAMED, Outcome, by_text, library_version, replacement_with_run_version, run_version
+from .libversion import same_coordinates
 from .result_line import (
     conversion_complete,
     conversion_only_failed,
@@ -61,6 +63,16 @@ from .result_line import (
     run_scope,
 )
 
+# 최종 빌드가 통과하지 않은 보고서에서 쓰는 설명. FLAG_HELP의 같은 플래그가 "빌드는 통과한다"고 말하는 경우만 있다
+FLAG_HELP_NOT_BUILT = {
+    "major-upgrade": "a fix raised a dependency across its major version or replaced a library, and the final build "
+                     "did not pass: check it together with the remaining errors, then the runtime behaviour — see "
+                     "\"Operator checks\" in the Handover",
+    "jar-coordinates-unknown": "jars of the Ant project have no Maven coordinates (no pom.properties inside, not in "
+                               "jar_names.yml, not found by sha1 in the repository): declared with `system` scope "
+                               "(intake.unknown_jar) they are not packaged into the WAR — install them into Nexus "
+                               "and replace the pom entries (commands in the Handover)",
+}
 # 보고서 "Flags" 섹션에 쓸 플래그별 설명. 값이 i18n.py STRINGS의 키이기도 하다. 바꾸면 번역도 함께 바꾼다
 FLAG_HELP = {
     "test-compile-skipped": "main code builds, but test sources only compile with `-Dmaven.test.skip=true` "
@@ -234,9 +246,11 @@ REVIEW_MAX_ROWS = 30
 REVIEW_FILES_SHOWN = 8
 
 
-def flag_help(flag: str, lang: str = "en") -> Optional[str]:
+def flag_help(flag: str, lang: str = "en", report: Any = None) -> Optional[str]:
     """플래그 하나의 설명을 반환한다. 정확한 이름을 먼저 찾고, 없으면 ``infra:`` 같은 접두어의 설명을 쓴다.
-    모르는 플래그이면 None을 반환한다."""
+    모르는 플래그이면 None을 반환한다. 최종 빌드가 통과하지 않은 보고서에는 빌드가 통과한다고 쓰지 않는 설명을 쓴다."""
+    if report is not None and flag in FLAG_HELP_NOT_BUILT and not report_build_ok(report):
+        return tr(lang, FLAG_HELP_NOT_BUILT[flag])
     if flag in FLAG_HELP:
         return tr(lang, FLAG_HELP[flag])
     h = next((h for p, h in FLAG_PREFIX_HELP.items() if flag.startswith(p)), None)
@@ -1665,6 +1679,9 @@ def _what_we_did(f: AdvisoryFinding, lang: str = "en", r: Optional[RunReport] = 
     일부만 교체했는지, 빌드 뒤에 끝까지 바꾸려 했는지까지 쓴다. 표, 항목, 마무리 절은 같은 상태를 읽는다."""
     state = advisory_state(r, f) if r is not None else ("replaced" if f.outcome == "replaced" else "kept")
     see = _in_eol_section(r, f)
+    if state not in ("unconfirmed", "partly", "not-finished", "skipped") and _version_moved_en(f, r):
+        # 권고 라이브러리 자신의 버전이 바뀐 경우다. 지웠다거나 교체했다고 쓰지 않는다
+        return _kept_what_we_did(f, lang, r)
     if r is not None and state not in ("unconfirmed",) and removed_not_replaced(r, f):
         return tr(lang, "removed during the run; the replacement is not declared in any final pom (see End-of-life "
                         "libraries)") if see else tr(lang, "removed during the run; the replacement is not declared in "
@@ -1693,7 +1710,62 @@ def _what_we_did(f: AdvisoryFinding, lang: str = "en", r: Optional[RunReport] = 
     if f.outcome == "replaced":
         return tr(lang, "replaced during the run (see End-of-life libraries)") if see \
             else tr(lang, "replaced during the run")
-    return tr(lang, "built with the as-is version pinned")
+    return _kept_what_we_did(f, lang, r)
+
+
+def _outcome_en(o: Outcome, lang: str) -> str:
+    """pom 하나의 결과를 표 칸의 짧은 말로 만든다."""
+    if o.state == "changed":
+        return tr(lang, "{pom}: {v}", pom=o.pom or "-", v=o.after)
+    if o.state == "managed":
+        return tr(lang, "{pom}: managed by the parent / BOM", pom=o.pom or "-")
+    if o.state == "gone":
+        return tr(lang, "{pom}: removed", pom=o.pom or "-")
+    return tr(lang, "{pom}: as-is version kept", pom=o.pom or "-")
+
+
+def _kept_what_we_did(f: AdvisoryFinding, lang: str, r: Optional[RunReport]) -> str:
+    """권고 라이브러리의 버전에 대해 이번 실행이 한 일을 "what we did" 칸에 결과물의 버전으로 쓴다.
+    바뀌었으면 무엇이 어느 버전으로 바꿨는지, 부모나 BOM이 정하게 되었으면 그렇게, pom마다 다르면 각각 쓴다.
+    최종 빌드가 실패했으면 그렇다고 덧붙인다.
+
+    Without a report (or a versions table) the cell keeps its wording. docs/INTERFACES.md "v2.1z-db"."""
+    fact = library_version(r, f) if r is not None else None
+    built = r is None or report_build_ok(r)
+    state = fact.state if fact is not None else "kept"
+    who = by_text(fact.by, lang) if fact is not None else ""
+    if state == "changed":
+        text = (tr(lang, "version changed from {before} to {after} by {who}", before=fact.before or "-",
+                   after=fact.after, who=who) if who else
+                tr(lang, "version changed from {before} to {after} during the run", before=fact.before or "-",
+                   after=fact.after))
+    elif state == "managed":
+        text = tr(lang, "explicit version {before} removed; the parent / imported BOM decides it now",
+                  before=fact.before or "-")
+        if fact.after:
+            text += tr(lang, " (the build used {v})", v=fact.after)
+        if who:
+            text += tr(lang, " — by {who}", who=who)
+    elif state == "mixed":
+        named = [_outcome_en(o, lang) for o in fact.outcomes[:MAX_OUTCOMES_NAMED]]
+        more = len(fact.outcomes) - len(named)
+        text = tr(lang, "the outcome differs by module (as-is {before}): ", before=fact.before or "-") + "; ".join(named)
+        if more:
+            text += tr(lang, "; {n} more module(s) differ", n=more)
+    elif state == "gone":
+        return tr(lang, "removed from the final poms")
+    else:
+        return (tr(lang, "built with the as-is version pinned") if built
+                else tr(lang, "as-is version kept; the final build did not pass"))
+    return text if built else text + tr(lang, "; the final build did not pass")
+
+
+def _version_moved_en(f: AdvisoryFinding, r: Optional[RunReport]) -> bool:
+    """권고 라이브러리 자신이 대체 좌표이고 결과물에서 버전만 달라졌으면 True를 반환한다."""
+    if r is None or not same_coordinates(f):
+        return False
+    fact = library_version(r, f)
+    return fact is not None and fact.state in ("changed", "managed", "mixed")
 
 
 def _why_en(why: str, lang: str) -> str:
@@ -1924,9 +1996,14 @@ def operator_check_lines(r: RunReport, lang: str = "en") -> list[str]:
     checks = list(getattr(r, "operator_checks", None) or [])
     if not checks:
         return []
-    L = [tr(lang, "### Operator checks ({n} major upgrades)", n=len(checks)), "",
-         tr(lang, "The build passes, but these changes cross a major version line or replace a library: check the "
-                  "runtime behaviour (configuration, registrations, renamed packages) before you ship."), ""]
+    # 최종 빌드가 통과하지 않은 실행에서는 빌드가 통과한다고 쓰지 않는다(result_line.report_build_ok)
+    lead = (tr(lang, "The build passes, but these changes cross a major version line or replace a library: check the "
+                     "runtime behaviour (configuration, registrations, renamed packages) before you ship.")
+            if report_build_ok(r) else
+            tr(lang, "These changes cross a major version line or replace a library, and the final build did not "
+                     "pass: check them together with the errors below, then the runtime behaviour (configuration, "
+                     "registrations, renamed packages) before you ship."))
+    L = [tr(lang, "### Operator checks ({n} major upgrades)", n=len(checks)), "", lead, ""]
     for c in checks:
         ch = c.change
         where = [f"`{_cell(ch.path, 160)}` ({ch.section})"]
@@ -1989,11 +2066,19 @@ def pom_synthesis_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list
     cmds = unknown_jar_commands(ps, cfg)
     if cmds:
         if unknown_jars_system(ps, cfg):
-            L.append(tr(lang, "**{n} jar(s) without Maven coordinates** — declared with `system` scope "
-                              "(`<systemPath>`): the build passes, but system-scope jars are not packaged into the "
-                              "WAR / boot jar, so the application fails at runtime until each one is installed into "
-                              "Nexus and its pom entry is replaced by a normal dependency (drop `<scope>system</scope>` "
-                              "and `<systemPath>`):", n=len(cmds)))
+            if report_build_ok(r):
+                L.append(tr(lang, "**{n} jar(s) without Maven coordinates** — declared with `system` scope "
+                                  "(`<systemPath>`): the build passes, but system-scope jars are not packaged into the "
+                                  "WAR / boot jar, so the application fails at runtime until each one is installed "
+                                  "into Nexus and its pom entry is replaced by a normal dependency (drop "
+                                  "`<scope>system</scope>` and `<systemPath>`):", n=len(cmds)))
+            else:
+                # 최종 빌드가 통과하지 않은 실행에서는 빌드가 통과한다고 쓰지 않는다
+                L.append(tr(lang, "**{n} jar(s) without Maven coordinates** — declared with `system` scope "
+                                  "(`<systemPath>`): system-scope jars are not packaged into the WAR / boot jar, so "
+                                  "the application fails at runtime until each one is installed into Nexus and its "
+                                  "pom entry is replaced by a normal dependency (drop `<scope>system</scope>` and "
+                                  "`<systemPath>`):", n=len(cmds)))
         else:
             L.append(tr(lang, "**{n} jar(s) without Maven coordinates** — not declared (`intake.unknown_jar: skip`): "
                               "the build shows which ones the code needs; install each into Nexus and add it to the "
@@ -2182,12 +2267,16 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
         for f in findings:
             nxt = f.followup or f.summary
             if f.replacement:
-                nxt = (nxt + " " if nxt else "") + f"→ `{f.replacement}`" + (
-                    f" {f.replacement_version}" if f.replacement_version else "")
+                # 이번 실행이 적용한 버전이 있으면 권고 문장의 버전 대신 그 버전을 보여 준다
+                applied = run_version(r, f)
+                rep_v = (f.replacement_version or "") if not applied else \
+                    replacement_with_run_version(f.replacement_version or "", f, applied)
+                rep = replacement_with_run_version(f.replacement, f, applied)
+                nxt = (nxt + " " if nxt else "") + f"→ `{rep}`" + (f" {rep_v}" if rep_v else "")
             docs = ", ".join(f"[{i}]({d})" for i, d in enumerate(f.docs[:3], 1)) or "-"
             outcome = outcomes.get(f.outcome, f.outcome)
             L.append(f"| **{_cell(f.library, 60)}** | {_cell(f.detected_version or '-', 40)} | {f.status} | "
-                     f"{_cell(_what_we_did(f, lang, r), 160)} | {outcome} | {_cell(nxt, 400)} | {docs} |")
+                     f"{_cell(_what_we_did(f, lang, r), 300)} | {outcome} | {_cell(nxt, 400)} | {docs} |")
         L.append("")
         L += completion_lines(r, lang)
     if h is not None and h.merge_conflicts:
@@ -3381,7 +3470,7 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
         L.append(tr(lang, "## Flags"))
         L.append("")
         for f in r.flags:
-            h = flag_help(f, lang)
+            h = flag_help(f, lang, r)
             L.append(f"- `{f}`" + (f": {h}" if h else ""))
         L.append("")
 

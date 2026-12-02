@@ -3290,11 +3290,13 @@ class Restructurer(LegacyContextMixin):
         cls = WEB_XML_CLASS
         if any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{cls}.java") for d in search):
             cls = "Sbmig" + cls
+        # 버전은 분석이 전환 전 파일에서 읽은 값만 쓴다. 지금 파일의 머리글은 레시피가 고쳐 쓴 것일 수 있다
+        asis_spec = src.web_xml_spec if src.web_xml_spec and getattr(src, "web_xml_spec_path", None) == asis else None
         from datetime import date
 
         from .webxml_registrations import doc_text
         text = render("WebXmlRegistrations.java.j2", package=pkg, class_name=cls, date=date.today().isoformat(),
-                      web_xml_path=doc_text(asis), spec=doc_text(model.spec or ""),
+                      web_xml_path=doc_text(asis), spec=doc_text(asis_spec or ""),
                       servlets=plan.servlets, filters=plan.filters, listeners=plan.listeners,
                       error_pages=plan.error_pages,
                       skipped=[{k: doc_text(v) for k, v in s.items()} for s in plan.skipped],
@@ -3308,7 +3310,7 @@ class Restructurer(LegacyContextMixin):
         skipped = [f"{s['cls'].rsplit('.', 1)[-1]} ({s['reason']})" for s in plan.skipped]
         # jsp-file servlet은 요약에서 반복하지 않는다. 각자 후속 작업이 따로 있다
         c.web_xml_summary = (
-            f"web.xml ({model.spec or 'spec unknown'}) → {cls}: {len(plan.servlets)} servlet(s), "
+            f"web.xml{f' ({asis_spec})' if asis_spec else ''} → {cls}: {len(plan.servlets)} servlet(s), "
             f"{len(plan.filters)} filter(s), {len(plan.listeners)} listener(s), {len(plan.error_pages)} error page(s)"
             + (f"; skipped: {', '.join(skipped)}" if skipped else ""))
         c.note(f"web.xml {asis} → {rel} ({len(plan.servlets)} servlet(s), {len(plan.filters)} filter(s), "

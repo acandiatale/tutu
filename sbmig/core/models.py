@@ -433,6 +433,7 @@ class SourceStats(BaseModel):
     lombok: bool = False
     # 첫 web.xml의 선언 내용. 재구성이 WebXmlRegistrations로 바꾼다(`layout.web_xml_registrations`)
     web_xml_spec: Optional[str] = None                           # "2.3"(DTD) ~ "6.0". web.xml이 없거나 모르면 None
+    web_xml_spec_path: Optional[str] = None                      # web_xml_spec을 읽은 web.xml의 경로(전환 전 파일)
     web_xml_servlets: int = 0
     web_xml_filters: int = 0
     web_xml_listeners: int = 0
@@ -2068,6 +2069,8 @@ class VersionChange(BaseModel):
     pom: str = "pom.xml"                           # 이 항목을 선언한 최종 pom의 상대 경로
     # 대상 Boot BOM에서 가져와 고정한 버전이 as-is 버전과 다른 경우. 소유 팀이 알아야 하는 항목이다
     boot_bom_pin: bool = False
+    # 같은 좌표를 다른 결과로 둔 최종 pom들. "<pom 경로>=<버전>"이고, 부모나 BOM이 정하면 버전 자리에 managed다
+    elsewhere: list[str] = Field(default_factory=list)
 
 
 class HandoverSummary(BaseModel):

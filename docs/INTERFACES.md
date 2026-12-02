@@ -17,10 +17,10 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
-| verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module) |
+| verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version) |
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
@@ -10377,3 +10377,100 @@ de-duplicates by kind and path). Compiler settings of a parent pom or of `plugin
 (assembly, dependency) are not removed; when they matter the proof fails. A folder of the second analysis fed from
 several upload folders is left as written in report notes. Not run on a real company project, on Windows, or in
 the framework ways.
+
+## v2.1z-db — what sbmig says about a library is what it found and what it did
+
+A run on a Struts 2 project (2.5.33) showed four sentences that were not true. (1) The jakarta lookup (v2.1z-e) called
+`io.github.weblegacy:struts-core:1.4.5` "jakarta ✓ — pom declares jakarta.*" while its classes are compiled against
+`javax.servlet`: its pom declares `jakarta.servlet:jakarta.servlet-api` at 4.0.4 (through the parent's
+`servletVersion`), the Jakarta EE 8 release that still carries the `javax.servlet` packages. (2) The Korean guide said
+the as-is version (2.5.33) was kept while the delivered pom held 7.5.1 (the zero-LLM pre-try `sbmig-jakarta`). (3)
+"The build passes, but …" stood in reports whose head said the build failed. (4) Advisory texts named versions as
+"the last" / "the latest" from memory, and the `web.xml` registration line named the header a recipe wrote.
+
+**Jakarta evidence of a pom** (`sbmig/build/jakarta_api.py`, `repo_versions.pom_is_jakarta(text, fetch=None)`). The
+table `knowledge/libraries/jakarta_api_floors.yml` (`floors`: `g:a` → the first version whose classes are in
+`jakarta.*`, `null` = no such version under those coordinates) lists 48 API / implementation / BOM artifacts; each
+row was checked by opening the last release below and the first release at the boundary on Maven Central (class
+entries under `javax/` vs `jakarta/`; for the implementation jars `org.glassfish:jakarta.el`,
+`org.glassfish.web:jakarta.servlet.jsp` and `org.glassfish.web:jakarta.servlet.jsp.jstl` the references of their own
+classes; for the pom-only `jakarta.platform:jakarta.jakartaee-bom` the servlet-api version each pom manages, 8.0.0 →
+4.0.3, 9.0.0 → 5.0.0; `jakartaee-web-bom` does not exist on Central; hk2's repackaged
+`org.glassfish.hk2.external:jakarta.inject`, only 2.6.1, holds `javax.inject`: row `null`). A dependency whose
+artifactId starts with `jakarta.` (the dotted API-style name, under ANY groupId: such jars exist on both sides of the
+namespace change) counts only through the table and is no evidence at all without a row; the hyphen forms
+(`…-jakarta`, `jakarta-…`), a `jakarta` classifier and the `jakarta.*` groupId of other artifactIds count as
+before. A dependency in the table, a BOM import
+entry included, counts by its version: below the row = javax evidence (like a `javax.*` dependency), at or above =
+jakarta evidence; the release numbers are compared (`5.0.0-M1` counts as 5.0.0). The version is the literal one,
+else the managed one: the pom's own `<dependencyManagement>`, its parents' (child first), then BOMs they import with
+`<scope>import</scope>` (two levels), properties resolved child first (`project.version`, `project.parent.version`
+too). At most `MAX_RESOLVE_POMS` (8) further poms are read per verdict, and every lookup bounds the further poms it
+downloads (`repo_versions.BoundedPomFetch`: `EXTRA_POMS_PER_CHECK` (4) × `libraries.max_pom_checks`, one instance per
+`_check_poms` call and per discovery's `_Verifier`; a pom already read in the run is free, `pom_text` caches per
+g:a:v). A version that does not resolve (a property nobody defines, a range, a parent the repository does not have,
+the bound reached) is no evidence either way; a parent chain that could not be read to its end resolves no managed
+version at all (an inherited entry would win over an import in Maven, so a cached imported BOM is not asked), and
+an imported BOM that cannot be read stops the search; the lookup's other means decide (the qualifier, the artifactId, the
+bounded jar scan). The pom's own `g:a` in the table is judged by its own version. Every other rule of
+`pom_is_jakarta` (a `jakarta.*` group or `jakarta` in an artifactId / classifier outside the table, `_NON_EE_JAVAX`,
+the regex for non-XML text) is unchanged; nothing else about the lookup changes. A missing table = every `jakarta.*`
+dependency is jakarta evidence (the behaviour before). Measured with `sbmig repo-probe` (pom requests, unbounded →
+bounded): cxf-rt-frontend-jaxws 3.5.5 61 → 61, jersey-container-servlet 2.35 61 → 61, cxf 3.0.0 152 with the bound
+(the review measured 154 unbounded); the answers stayed the same. A bound of 2 per check lost cxf's 4.2.4. With the
+dotted-name rule `repo-probe` answers jersey-server / jersey-common / jersey-client 2.35 with 3.1.12 (2.48, a javax
+build, before); ten other libraries answer as before.
+
+**A library's version in the reports** (`sbmig/report/libversion.py`). `library_version(report, finding)` reads the
+final tree as the report recorded it. The versions table (`HandoverSummary.changes`, final poms against as-is)
+gives one row per coordinate and, new, `VersionChange.elsewhere`: the other final poms that hold the coordinate
+with another outcome (`<pom>=<version>` or `<pom>=managed`; a coordinate whose first pom kept the as-is version
+while another changed it now gets a row too). Per pom the outcome is `kept`, `changed` (the final version),
+`managed` (the explicit version was removed; the parent chain or an imported BOM decides it; the version the build
+used is named only when the version tidy measured it, `VersionTidy.measured == "measured"`), or `gone` (a
+`removed` entry). One outcome everywhere → that state; several → `mixed`, and the item names each outcome with its
+pom (at most `MAX_OUTCOMES_NAMED` = 3, then "N more"). Rows of kind `dependency` and `bom` count. Who changed it
+(`by`): a kept try of the error list (`result` improved / partial / build_ok) whose `major_upgrades` name the key, or a
+zero-LLM pre-try (`sbmig-*`) whose analysis names it → the try's source (`sbmig-jakarta`, …), `fix` or `review`; a row
+of `version_tidy.removed` → `tidy`; else unknown. No Maven call, no file read. The Korean item
+(`guide_ko._version_lead_ko`) says 「기존 버전(v)을 그대로 두었습니다」 only for `kept`; `changed`, `managed` and
+`mixed` say what happened, plus, when `report_build_ok` is False, 「최종 빌드는 통과하지 않았으므로, 이 버전으로
+동작하는지는 아직 확인되지 않았습니다」; `gone` says the declaration left the result's poms. The English "what we
+did" cell (`markdown._kept_what_we_did`, up to 300 characters) says "version changed from A to B by <who>",
+"explicit version A removed; the parent / imported BOM decides it now", "the outcome differs by module …",
+"removed from the final poms" or "built with the as-is version pinned", and for a failed build "…; the final build
+did not pass" / "as-is version kept; the final build did not pass". An advisory whose replacement is its own
+coordinates (`libversion.same_coordinates`, e.g. `spring-cloud-bom`) and whose coordinates changed is worded as that
+version change in both languages, never as "removed" or "replaced". `eol.replacement_declared` counts a BOM the
+final poms import (an added `bom g:a:v` entry, a `bom` row with an after version, or the advisory's own coordinates
+still declared by the final verify). When the run put the advisory's replacement coordinates into the result, the
+item shows the run's version instead of the advisory's (`replacement_with_run_version`; Korean sub-line
+「이번 전환에서 적용한 버전」, and the lead does not ask to replace it again). A report without a versions table
+words the item as before.
+
+**"The build passed" only when it did.** Every sentence that states or implies a passing build in a part that also
+appears in a failed run reads `result_line.report_build_ok` and has a failed-case wording: the Korean pointer
+「메이저 버전을 올린 변경 N건」, the "Operator checks" lead (both languages), the flag texts of `major-upgrade` and
+`jar-coordinates-unknown` (`markdown.FLAG_HELP_NOT_BUILT`, `flag_help(flag, lang, report)`), the Ant intake's
+unknown-jar sentence and the JSP javax line of the handover (which read `final_build.ok` before). An aborted run's
+head 「실행 중단 (마지막 빌드는 …)」 and lead name the last build's own result: both already say that the run
+stopped. Sentences that only appear after a passing build (the version tidy, the
+completion step, `❌ … (the build passed)`) are unchanged.
+
+**Advisory texts** (`knowledge/libraries/advisories.yml`). No sentence names a version as the newest or current
+release from memory. "No release after X" is kept where it tells an owner that upgrading the same library fixes
+nothing, as a dated fact read from Maven Central's `maven-metadata.xml` on 2026-12-03 ("X (year) is the last
+release, with none since (Maven Central, checked 2026-12)"); other sentences name the line ("the 7.x line",
+`replacement_version: 7.x`) or a property of a release. The Korean puts no sound-dependent particle right after a
+version, a year in brackets or a coordinate (a noun stands between). `replacement_version` values that name a
+recommended version are recommendations, not currency claims, and stay. 34 entries were reworded.
+
+**The `web.xml` version** (`Restructurer`, `c.web_xml_summary`, `WebXmlRegistrations.java.j2`). The version in
+`web.xml (v) → …` and in the generated class's header comment (`… (Servlet v).`) is the one the analysis read from
+the as-is file (`SourceStats.web_xml_spec` with its path `web_xml_spec_path`, new); when the registered file is not
+the one the analysis read, or no version was read, both leave the version out (they used to show the header the
+recipe had written, or "spec unknown"). Korean: 「web.xml(v)의 등록을 …」 / 「web.xml의 등록을 …」.
+
+Not done: a version the lookup verified but did not apply is not shown in the item (the report does not carry
+`library_lookup`); the versions table shows one row per coordinate (the other poms are in `elsewhere`, which the
+item reads and the table does not show).

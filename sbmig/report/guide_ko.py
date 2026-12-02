@@ -109,6 +109,8 @@ from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REW
 
 from .result_line import conversion_complete, conversion_only_failed
 from .result_line import passed_build_veto, report_build_ok, report_result_line, run_scope
+from .libversion import MAX_OUTCOMES_NAMED, Outcome, by_text, library_version, replacement_with_run_version, run_version
+from .libversion import same_coordinates
 
 LANG = "ko"
 OPEN_ERRORS_MAX = 50                 # 해결하지 못한 오류 표의 최대 줄 수(나머지는 errors.md)
@@ -370,9 +372,13 @@ def head_lines(r: RunReport) -> list[str]:
 
 
 def _last_build_ko(r: RunReport) -> str:
-    """중단된 실행의 마지막 빌드 결과를 한 문장으로 만든다. 빌드가 없었으면 빈 문자열을 반환한다."""
+    """중단된 실행의 마지막 빌드 결과를 한 문장으로 만든다. 빌드가 없었으면 빈 문자열을 반환한다.
+
+    Only for an aborted run, whose head (「실행 중단」) and lead (「끝까지 진행하지 못했습니다」) already say that the
+    run stopped; `build=FAIL` of such a run comes from the stop, so the sentence names the last build itself."""
     if r.final_build is None:
         return ""
+    # 중단된 실행의 머리와 첫 문장에서만 쓴다. 둘 다 이미 실행이 멈췄다고 말하므로 빌드 자체의 결과만 쓴다
     return "마지막 빌드는 통과했습니다" if r.final_build.ok else "마지막 빌드는 통과하지 않았습니다"
 
 
@@ -1940,6 +1946,73 @@ def _partly_lead(state: str, did: bool, rows: list[LibraryLeftover], c: Optional
     return " ".join(out)
 
 
+def _run_applied_replacement(f: AdvisoryFinding, report: Optional[RunReport]) -> str:
+    """이번 실행이 권고의 대체 좌표를 결과물에 넣었으면 그 버전을 넣은 대체 문장을 반환한다. 아니면 빈 문자열이다."""
+    if report is None:
+        return ""
+    rep = _replacement_text(f)
+    with_run = replacement_with_run_version(rep, f, run_version(report, f))
+    return with_run if with_run != rep else ""
+
+
+def _outcome_ko(o: Outcome) -> str:
+    """pom 하나의 결과를 짧은 말로 만든다."""
+    where = f"{_code(o.pom)}: " if o.pom else ""
+    if o.state == "changed":
+        return f"{where}결과물 버전 {_code(o.after)}"
+    if o.state == "managed":
+        return f"{where}버전 표기를 지우고 부모 pom이나 BOM이 정함" + (f"(빌드에서 쓴 버전 {_code(o.after)})" if o.after else "")
+    if o.state == "gone":
+        return f"{where}선언이 빠짐"
+    return f"{where}기존 버전 유지"
+
+
+def _version_lead_ko(f: AdvisoryFinding, report: Optional[RunReport]) -> str:
+    """권고 라이브러리의 버전에 대해 이번 전환이 한 일을 결과물의 버전으로 쓴다.
+    바뀌었으면 어느 버전에서 어느 버전으로, 무엇이 바꿨는지 쓴다. 부모 pom이나 BOM이 정하게 되었으면 그렇게 쓴다.
+    pom마다 결과가 다르면 각 결과를 쓴다. 빠졌으면 빠졌다고 쓴다.
+    최종 빌드가 실패했으면 바꾼 버전이 동작한다고 읽히지 않게 한 문장을 덧붙인다.
+
+    `libversion.library_version` reads the versions table of the final poms; without a report (or a report
+    without one) the sentence names the as-is version as before. docs/INTERFACES.md "v2.1z-db"."""
+    v = (f.detected_version or "").strip()
+    fact = library_version(report, f) if report is not None else None
+    state = fact.state if fact is not None else "kept"
+    who = by_text(fact.by, LANG) if fact is not None else ""
+    step = f"이번 전환에서 {who} 단계에서" if who else "이번 전환에서"
+    old = _code(fact.before or v or "-") if fact is not None else ""
+    if state == "changed":
+        lead = (f"{step} 버전을 바꿨습니다(기존 {old}, 결과물 {_code(fact.after)})." if who else
+                f"이번 전환에서 버전이 바뀌었습니다(기존 {old}, 결과물 {_code(fact.after)}).")
+    elif state == "managed":
+        lead = (f"{step} pom에 적혀 있던 버전 표기(기존 {old})를 지웠습니다. 이제 부모 pom이나 가져온 BOM이 버전을 "
+                "정합니다" + (f"(빌드에서 쓴 버전 {_code(fact.after)})." if fact.after else "."))
+    elif state == "mixed":
+        named = [_outcome_ko(o) for o in fact.outcomes[:MAX_OUTCOMES_NAMED]]
+        more = len(fact.outcomes) - len(named)
+        lead = (f"이번 전환의 결과는 모듈마다 다릅니다(기존 {old}). " + "; ".join(named)
+                + (f"; 그 밖의 모듈 {more}개도 결과가 다릅니다." if more else "."))
+    elif state == "gone":
+        return "이번 전환에서 결과물의 pom에서 이 라이브러리 선언이 빠졌습니다."
+    else:
+        return (f"이번 전환에서는 자동으로 바꾸지 않고 기존 버전({v})을 그대로 두었습니다." if v
+                else "이번 전환에서는 자동으로 바꾸지 않았습니다.")
+    if not report_build_ok(report):
+        # 버전을 말하지 않은 문장(부모나 BOM이 정함)에는 빌드 결과만 덧붙인다
+        lead += (" 최종 빌드는 통과하지 않았습니다." if state == "managed" and not fact.after
+                 else " 최종 빌드는 통과하지 않았으므로, 이 버전으로 동작하는지는 아직 확인되지 않았습니다.")
+    return lead
+
+
+def _version_moved(f: AdvisoryFinding, report: Optional[RunReport]) -> bool:
+    """권고 라이브러리 자신이 대체 좌표이고 결과물에서 버전만 달라졌으면 True를 반환한다.
+    그런 라이브러리는 지운 것도 교체한 것도 아니다. 버전이 어떻게 되었는지로 쓴다."""
+    if report is None or not same_coordinates(f):
+        return False
+    fact = library_version(report, f)
+    return fact is not None and fact.state in ("changed", "managed", "mixed")
+
+
 def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optional[RunReport] = None) -> str:
     """라이브러리 권고 하나를 확인해 주세요 항목으로 만든다.
     머리 줄은 권고 제목과 이번 전환에서 한 일이다. 하위 목록은 대체 라이브러리, 설명, 남은 부분, 설정 파일, 할 일,
@@ -1969,6 +2042,9 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
     elif state in ("partly", "not-finished", "skipped"):
         lead.append(_partly_lead(state, touched(report, f), rows, completion_for(report, f),
                                  bool(_replacement_text(f)) and not in_tree, follow))
+    elif _version_moved(f, report):
+        moved = _version_lead_ko(f, report)
+        lead.append(moved + (" 아래 「할 일」을 확인해 주세요." if follow else ""))
     elif f.outcome == "replaced" and replacement_declared(report, f) is False:
         lead.append(f"이번 전환에서 옛 라이브러리는 지웠지만, 대신할 라이브러리({_code(f.replacement or '')})는 최종 pom에 없습니다. "
                     "아래 「대체할 라이브러리」를 넣고 「할 일」을 확인해 주세요.")
@@ -1976,12 +2052,10 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
         lead.append("이번 전환에서 교체했습니다. " + ("아래 「할 일」대로 동작을 확인해 주세요." if follow
                                                 else "동작을 확인해 주세요."))
     else:
-        v = (f.detected_version or "").strip()
-        kept = (f"이번 전환에서는 자동으로 바꾸지 않고 기존 버전({v})을 그대로 두었습니다." if v
-                else "이번 전환에서는 자동으로 바꾸지 않았습니다.")
+        kept = _version_lead_ko(f, report)
         if f.outcome != "still-present":
             kept = "전환 후에도 남아 있는지는 확인하지 못했습니다. " + kept
-        rep_there = bool(_replacement_text(f))
+        rep_there = bool(_replacement_text(f)) and not _run_applied_replacement(f, report)
         if rep_there and follow:
             kept += " 아래 「대체할 라이브러리」로 바꾸고 「할 일」을 확인해 주세요."
         elif rep_there:
@@ -1990,8 +2064,17 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
             kept += " 아래 「할 일」을 확인해 주세요."
         lead.append(kept)
     rep = _replacement_text(f)
+    applied = _run_applied_replacement(f, report)
+    if applied:
+        rep = applied
     subs = []
-    if rep:
+    if applied:
+        # 이번 실행이 권고의 대체 좌표를 이미 그 버전으로 바꿨다. 다시 바꾸라고 하지 않는다
+        subs.append(f"이번 전환에서 적용한 버전: {_cell(rep, 300)}")
+    elif rep and _version_moved(f, report):
+        # 권고 라이브러리 자신의 버전을 권고하는 경우다. 교체한 라이브러리가 아니다
+        subs.append(f"권고하는 버전: {_cell(rep, 300)}")
+    elif rep:
         declared = replacement_declared(report, f) if report is not None else None
         done = in_tree or (declared is None and f.outcome == "replaced")
         subs.append(f"{'교체한' if done else '대체할'} 라이브러리: {_cell(rep, 300)}")
@@ -2069,9 +2152,13 @@ def _pointer(line: str, r: RunReport) -> Optional[str]:
         return (f"**javax API jar {m.group(1)}개** — 전환 뒤에도 클래스패스에 남아 있습니다. 아래 "
                 f"「{tr(LANG, JAVAX_JARS_TITLE)}」를 봐 주세요.")
     m = _OPERATOR_PTR.match(line)
-    if m:
+    if m and report_build_ok(r):
         return (f"**메이저 버전을 올린 변경 {m.group(1)}건** — 빌드는 되지만 동작이 바뀔 수 있습니다. 아래 「운영자 확인 "
                 "필요」를 봐 주세요.")
+    if m:
+        # 최종 빌드가 통과하지 않은 실행에서는 빌드가 된다고 쓰지 않는다
+        return (f"**메이저 버전을 올린 변경 {m.group(1)}건** — 버전은 바꿨지만 최종 빌드는 통과하지 않았습니다. 아래 "
+                "「운영자 확인 필요」를 남은 오류와 함께 봐 주세요.")
     m = _REVIEW_MORE.match(line)
     if m:
         return (f"구조 점검에서 나온 문제가 {m.group(1)}건 더 있습니다. `migration-report.json`의 "
@@ -2553,7 +2640,7 @@ def reference_lines(r: RunReport) -> list[str]:
     if rv:
         info.append(f"- 구조 점검: {_cell(rv, 300)}")
     for f in r.flags or []:
-        h = flag_help(f, LANG)
+        h = flag_help(f, LANG, r)
         info.append(f"- 플래그 {_code(f)}" + (f": {h}" if h else ""))
     blocks += _details("실행 정보", info)
     cost = cost_lines(r, LANG)

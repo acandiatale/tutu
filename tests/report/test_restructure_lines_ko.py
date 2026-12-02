@@ -99,6 +99,8 @@ LINES = [
      "@WebListener classes are registered by @ServletComponentScan on the generated Application"),
     ("web.xml (3.1) → WebXmlRegistrations: 1 servlet(s), 2 filter(s), 1 listener(s), 1 error page(s); skipped: "
      "DispatcherServlet (Spring Boot registers its own DispatcherServlet on /)"),
+    # no as-is version recorded for this web.xml: the line names none
+    "web.xml → WebXmlRegistrations: 0 servlet(s), 1 filter(s), 0 listener(s), 0 error page(s)",
     ("web.xml filter encodingFilter (org.springframework.web.filter.CharacterEncodingFilter) not registered in "
      "WebXmlRegistrations: Spring Boot's HttpEncodingAutoConfiguration registers its own CharacterEncodingFilter "
      "(spring.servlet.encoding.*) (property: spring.servlet.encoding.charset / spring.servlet.encoding.force; "
@@ -405,3 +407,10 @@ def test_the_real_jstl_lines_of_the_restructure_read_in_korean(tmp_path, cfg):
     for x in real:
         ko = tr_line("ko", x)
         assert "javax 시절 JSTL(" in ko and ko != x, (x, ko)
+
+
+def test_web_xml_registration_line_reads_with_and_without_the_as_is_version():
+    base = "WebXmlRegistrations: 0 servlet(s), 1 filter(s), 0 listener(s), 0 error page(s)"
+    tail = "의 등록을 WebXmlRegistrations 클래스로 옮겼습니다: 서블릿 0개, 필터 1개, 리스너 0개, 오류 페이지 0개."
+    assert tr_line("ko", f"web.xml (3.1) → {base}") == "web.xml(3.1)" + tail
+    assert tr_line("ko", f"web.xml → {base}") == "web.xml" + tail

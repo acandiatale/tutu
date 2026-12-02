@@ -203,9 +203,12 @@ def _deps_before(poms: list[PomInfo], effective: dict[str, Any], own: set[str],
     return out
 
 
-def _deps_after(poms: list[PomInfo], own: set[str]) -> tuple[dict[str, _Dep], dict[str, str]]:
+def _deps_after(poms: list[PomInfo], own: set[str],
+                per_pom: Optional[dict[str, list[tuple[str, Optional[str]]]]] = None
+                ) -> tuple[dict[str, _Dep], dict[str, str]]:
     """최종 의존성마다 (버전, declared 또는 managed)와 선언한 pom 경로를 구한다.
-    managed 버전은 새 parent나 Boot BOM이 정한다. 그래서 None으로 둔다."""
+    managed 버전은 새 parent나 Boot BOM이 정한다. 그래서 None으로 둔다.
+    ``per_pom``을 주면 pom마다의 (경로, 버전 또는 None)도 좌표별로 모은다."""
     out: dict[str, _Dep] = {}
     where: dict[str, str] = {}
     for p in poms:
@@ -213,6 +216,8 @@ def _deps_after(poms: list[PomInfo], own: set[str]) -> tuple[dict[str, _Dep], di
             if d.key in own or not d.group_id:
                 continue
             v = _clean(d.version)
+            if per_pom is not None:
+                per_pom.setdefault(d.key, []).append((p.path, v))
             if v and out.get(d.key, (None, ""))[1] != "declared":
                 out[d.key] = (v, "declared")
                 where[d.key] = p.path
@@ -688,8 +693,10 @@ def jsp_javax_item(report: RunReport, cfg: Any = None) -> str | None:
         return None
     layout = getattr(cfg, "layout", None) if cfg is not None else None
     off = layout is not None and not getattr(layout, "jsp_jakarta_rename", True)
-    fb = getattr(report, "final_build", None)
-    text = JSP_JAVAX_LEFT if fb is not None and bool(getattr(fb, "ok", False)) else JSP_JAVAX_LEFT_NOT_BUILT
+    from .result_line import report_build_ok
+    # 빌드 결과는 보고서들이 쓰는 한 가지 규칙(build= 값)으로 읽는다. 최종 빌드가 없으면 통과하지 않은 것이다
+    built = getattr(report, "final_build", None) is not None and report_build_ok(report)
+    text = JSP_JAVAX_LEFT if built else JSP_JAVAX_LEFT_NOT_BUILT
     return text.format(files=plural(left, "file")) + (JSP_RENAME_OFF if off else "")
 
 
@@ -1159,7 +1166,8 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
     # ---- 의존성
     needs_eff: list[str] = []
     db = _deps_before(before_poms, effective, own, needs_eff)
-    da, where = _deps_after(final, own)
+    per_pom: dict[str, list[tuple[str, Optional[str]]]] = {}
+    da, where = _deps_after(final, own, per_pom)
     if needs_eff and not effective:
         h.notes.append("as-is effective dependencyManagement unavailable — versions the as-is parent managed are "
                        "shown as '-'")
@@ -1185,10 +1193,13 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
     for k in sorted(set(db) | set(da)):
         if k in db and k in da:
             (bv, bs), (av, as_) = db[k], da[k]
+            # 같은 좌표를 다른 버전으로 둔 최종 pom들. 한 모듈만 바뀐 경우도 줄을 남겨 보고서가 모듈별 결과를 말한다
+            elsewhere = [f"{path}={v or 'managed'}" for path, v in dict.fromkeys(per_pom.get(k, []))
+                         if (v or None) != (av if as_ == "declared" else None)]
             # 전후 모두 parent나 BOM이 관리하면 의존성 줄을 만들지 않는다. parent / BOM 줄이 이미 보여 준다
-            if bs in ("managed", "absent") and as_ == "managed":
+            if bs in ("managed", "absent") and as_ == "managed" and not elsewhere:
                 continue
-            if bv == av and bs == as_:
+            if bv == av and bs == as_ and not elsewhere:
                 continue
             # 이전 parent가 관리하던 버전이다. 새 parent나 Boot BOM이 관리하지 않아서 pom에 그대로 뒀다.
             # 담당 팀이 확인해야 한다
@@ -1199,10 +1210,11 @@ def _build(profile: ProjectProfile, view: Any, report: RunReport, effective: Opt
             if boot_pin:
                 carried = False
             # 버전은 같고 선언한 위치만 바뀐 경우다
-            if bv == av and not carried and not boot_pin:
+            if bv == av and not carried and not boot_pin and not elsewhere:
                 continue
             changes.append(VersionChange(kind="dependency", key=k, before=bv, after=av, before_source=bs,
                                          after_source=as_, carried_over=carried, boot_bom_pin=boot_pin and bv != av,
+                                         elsewhere=elsewhere,
                                          reason=(REASON_BOOT_BOM_PIN if boot_pin else
                                                  REASON_CARRIED if carried else reason_for(k)),
                                          pom=where.get(k, main_path)))

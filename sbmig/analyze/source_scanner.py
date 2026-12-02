@@ -227,7 +227,8 @@ class ScanResult:
                 if k:
                     jakarta[k] += 1
             annots.update(j.annotations)
-        wx = next((self.web_xml_models[p] for p in self.web_xml_paths if p in self.web_xml_models), None)
+        wx_path = next((p for p in self.web_xml_paths if p in self.web_xml_models), None)
+        wx = self.web_xml_models[wx_path] if wx_path is not None else None
         return SourceStats(
             java_files=len(self.files),
             test_files=len(tests),
@@ -254,6 +255,7 @@ class ScanResult:
             spring_boot_test_classes=sorted(j.fqcn for j in tests if j.annotations.get("SpringBootTest")),
             lombok=any(j.lombok for j in self.files),
             web_xml_spec=wx.spec if wx else None,
+            web_xml_spec_path=wx_path if wx else None,
             web_xml_servlets=len(wx.servlets) if wx else 0,
             web_xml_filters=len(wx.filters) if wx else 0,
             web_xml_listeners=len(wx.listeners) if wx else 0,

@@ -52,6 +52,18 @@ empty strings and the report shows the English text. They are written for the ow
 (합니다체, "~해 주세요" for actions); coordinates, annotations, property keys, class / method names, URLs and versions
 stay exactly as in the English text. The script-prompt hints keep using the English fields.
 
+**No text claims a release's currency from memory.** A sentence never names a version as the newest or current
+release (it stops being true the day the library publishes again): it names the line ("the 7.x line",
+`replacement_version: 7.x`) or a property of a release. "No release after X" stays where it tells the owner that
+upgrading the same library fixes nothing, written as a dated fact read from Maven Central ("3.0.8 (2017) is the
+last release, with none since (Maven Central, checked 2026-12)"; Korean 「2017년에 나온 3.0.8 버전이 마지막
+릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인)」). In the Korean texts no particle whose
+form depends on the last sound follows a version, a year in brackets or a coordinate: a noun stands between
+(「`net.sf.dozer:dozer` 라이브러리는」). A `replacement_version` that names a recommended version is a
+recommendation, not a claim.
+When the run itself put the replacement coordinates into the result, the report shows the run's version
+(`docs/INTERFACES.md` "v2.1z-db").
+
 ## From advisory to finding, hint and Handover line
 
 1. **Evaluate (analyze).** `evaluate_advisories(profile, cfg)` matches an entry when the analyzer found its
@@ -81,7 +93,12 @@ stay exactly as in the English text. The script-prompt hints keep using the Engl
    `advisories.max_from_here` lines. In the Korean report (`report.language: ko`, the requester's guide) each finding
    is one item at the top of 「확인해 주세요」, built from the finding itself: the Korean title sentence, what the run
    did, then 대체할 라이브러리 / 설명 / 할 일 / 수정한 파일 / 문서 (`title_ko`, `summary_ko`, `followup_ko`,
-   `replacement_ko`; the English texts when a Korean one is empty).
+   `replacement_ko`; the English texts when a Korean one is empty). What the run did is read from the final poms (the versions
+   table): "kept at the as-is version" only when they still hold it; a version a pre-try, a fix, the review or the
+   version tidy changed is named with both versions and who changed it, a version the parent / a BOM decides now
+   is said so, outcomes that differ by module are each named, and a failed final build is said
+   (`sbmig/report/libversion.py`). An advisory that names its own coordinates as the replacement (a BOM train) is
+   worded as a version change.
 
 ## `knowledge/notes` and `replacement: true`
 

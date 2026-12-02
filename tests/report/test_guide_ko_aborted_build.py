@@ -31,6 +31,9 @@ def test_aborted_after_a_passing_build_says_so():
     md = ko(aborted_report(flags=["aborted"], final_build=_build(True)))
     assert _result(md) == "| **결과** | ❌ 실행 중단 (마지막 빌드는 통과했습니다) |"
     assert "마지막 빌드는 통과했습니다. 마지막 빌드 로그는 「참고」에 있습니다." in md
+    # "stopped" is said by the head and the lead, never again inside the build sentence
+    lead = next(x for x in md.splitlines() if x.startswith("이번 실행은 끝까지 진행하지 못했습니다."))
+    assert "멈췄" not in _result(md) and "멈췄" not in lead
     assert "최종 빌드가 아직 통과하지 않습니다." not in md
 
 

@@ -1357,6 +1357,42 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   the Cloud train and the Framework text were found by the reviewer). And a property is not local to the pom
   that defines it: Maven interpolates a parent's expressions with the child's values, so "remove what the
   project does not need" must look at who reads the name upstream.
+- **What sbmig says about a library is what it found and what it did (2026-12-03, v2.1z-db).** The Struts
+  measurement of that night showed four defects that are not about Struts. Contract `docs/INTERFACES.md`
+  "v2.1z-db". Rules that are easy to break:
+  (1) **A pom is Jakarta evidence only by an API version that carries the `jakarta.*` packages.** The lookup
+  of a library's Jakarta build trusted any `jakarta.*` API dependency, also `jakarta.servlet-api` 4.0.x (the
+  Jakarta EE 8 release with `javax.servlet` classes), and the zero-LLM pre-try `sbmig-jakarta` swapped
+  declarations on that. Measured on real libraries with the code before: cxf 3.5.5 "found" 3.6.13,
+  hibernate-validator 6.2.0 "found" 6.2.6, jersey 2.35 "found" 2.48, primefaces 8.0 "found" 10.0.30: all
+  javax jars. Now `knowledge/libraries/jakarta_api_floors.yml` gives per API artifact the first version with
+  `jakarta.*` classes (`null` = no such version); every row was written from two jars opened on Maven
+  Central, and the file says so. A version the lookup cannot resolve from the pom, its parents and imported
+  BOMs is NO evidence, and a dotted `jakarta.<api>` artifactId that the table does not know is no evidence
+  either (`org.glassfish.hk2.external:jakarta.inject` 2.6.1 holds `javax.inject`): the jar scan decides.
+  A new row is never written from memory.
+  (2) **A sentence about a library's version is written from the final tree** (`sbmig/report/libversion.py`,
+  from the report's versions table): `kept`, `changed` (from, to, by what), `managed` (the explicit version
+  was removed and the parent or a BOM decides: never "kept"), `mixed` (the outcomes differ by module:
+  `VersionChange.elsewhere`), `gone`. The guide had said 「기존 버전(2.5.33)을 그대로 두었습니다」 over a pom
+  that a pre-try had raised to 7.5.1, and "kept" beside a table row that said the parent decides. A BOM that
+  a final pom imports counts as a declared replacement.
+  (3) **"The build passed" is said only when it did**: every such sentence reads
+  `result_line.report_build_ok` and has a wording for the failed case.
+  (4) **No advisory text calls a version the newest from memory.** "The last release is X, none since" is
+  allowed as a dated fact read from Maven Central's metadata (`docs/ADVISORIES.md`); a recommended version
+  in `replacement_version` stays a recommendation, and the item shows the run's own version when the run
+  verified or applied one.
+  (5) The `web.xml` version in the registration line and in the generated class is the as-is file's, or
+  none: never the header a recipe wrote.
+  Left as it is, the user's to decide: the pre-try raises `struts2-core` to 7.x, whose package rename leaves
+  20 compile errors nobody fixes automatically (no Struts 2 rule set is built); the reports now say so.
+  **Lessons:** a rule that trusts a NAME (`jakarta` in a coordinate) is wrong on the day the name outlives
+  its meaning; the fix is a fact per coordinate that somebody looked at, and "unknown" as an allowed answer.
+  The reviewer found the same defect a third time in a coordinate the first two tables missed: after fixing
+  one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
+  ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
+  is there.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

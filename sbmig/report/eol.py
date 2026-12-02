@@ -513,9 +513,20 @@ def replacement_declared(report: Optional[RunReport], f: AdvisoryFinding) -> Opt
     h = getattr(report, "handover", None)
     if h is None or not ga:
         return None
-    if any(str(x).split(" ")[0] == ga or str(x).split(" ")[0].startswith(ga + ":") for x in h.added or []):
+    for x in h.added or []:
+        # 추가 줄은 "g:a:v", "bom g:a:v", "parent g:a:v" 모양이다. BOM을 가져온 것도 선언한 것이다
+        coord = re.sub(r"^(?:bom|parent) ", "", str(x)).split(" ")[0]
+        if coord == ga or coord.startswith(ga + ":"):
+            return True
+    if any(getattr(c, "key", "") == ga and (getattr(c, "kind", "") == "dependency"
+                                             or getattr(c, "kind", "") == "bom" and getattr(c, "after", None))
+           for c in h.changes or []):
         return True
-    return any(getattr(c, "key", "") == ga and getattr(c, "kind", "") == "dependency" for c in h.changes or [])
+    # 권고 라이브러리 자신이 대체 좌표이고 최종 트리에 그대로 선언되어 있다(버전만 올라간 BOM 등)
+    if ga in {":".join(str(a).split(":")[:2]) for a in f.artifacts or []} \
+            and any(str(n).startswith("verify: still declared at ") for n in f.notes or []):
+        return True
+    return False
 
 
 def replacement_in_tree(report: Optional[RunReport], f: AdvisoryFinding) -> bool:

@@ -59,7 +59,8 @@ def _pom(g: str, a: str, v: str, deps: str = "") -> str:
 
 
 JAVAX_DEP = "<dependency><groupId>javax.servlet</groupId><artifactId>javax.servlet-api</artifactId></dependency>"
-JAKARTA_DEP = "<dependency><groupId>jakarta.servlet</groupId><artifactId>jakarta.servlet-api</artifactId></dependency>"
+JAKARTA_DEP = ("<dependency><groupId>jakarta.servlet</groupId><artifactId>jakarta.servlet-api</artifactId>"
+               "<version>6.0.0</version></dependency>")
 
 
 def _jar(*refs: bytes) -> bytes:

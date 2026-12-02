@@ -60,6 +60,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "behaviour (configuration, registrations, renamed packages) before you ship.":
         "빌드는 통과했지만 아래 변경은 메이저 버전을 올렸거나 라이브러리를 바꾼 것입니다. 배포하기 전에 실행 시 동작(설정, "
         "빈 등록, 바뀐 패키지 이름)을 확인해 주세요.",
+    "These changes cross a major version line or replace a library, and the final build did not pass: check them "
+    "together with the errors below, then the runtime behaviour (configuration, registrations, renamed packages) "
+    "before you ship.":
+        "아래 변경은 메이저 버전을 올렸거나 라이브러리를 바꾼 것이고, 최종 빌드는 통과하지 않았습니다. 남은 빌드 오류와 "
+        "함께 확인한 뒤, 배포하기 전에 실행 시 동작(설정, 빈 등록, 바뀐 패키지 이름)을 확인해 주세요.",
     "case `{case}`": "수정 기록 `{case}`",
     "structure review": "구조 점검",
     "commit `{sha}`": "커밋 `{sha}`",
@@ -262,6 +267,12 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "**Maven 좌표를 찾지 못한 jar {n}개** — `system` scope(`<systemPath>`)로 선언했습니다. 빌드는 통과하지만 "
         "system scope jar는 WAR / boot jar에 포함되지 않아 실행하면 실패합니다. 각 jar를 Nexus에 올리고 pom 항목을 일반 "
         "의존성으로 바꿔 주세요(`<scope>system</scope>`와 `<systemPath>` 삭제).",
+    "**{n} jar(s) without Maven coordinates** — declared with `system` scope (`<systemPath>`): system-scope jars are "
+    "not packaged into the WAR / boot jar, so the application fails at runtime until each one is installed into "
+    "Nexus and its pom entry is replaced by a normal dependency (drop `<scope>system</scope>` and `<systemPath>`):":
+        "**Maven 좌표를 찾지 못한 jar {n}개** — `system` scope(`<systemPath>`)로 선언했습니다. system scope jar는 "
+        "WAR / boot jar에 포함되지 않아 실행하면 실패합니다. 각 jar를 Nexus에 올리고 pom 항목을 일반 의존성으로 바꿔 "
+        "주세요(`<scope>system</scope>`와 `<systemPath>` 삭제).",
     "**{n} jar(s) without Maven coordinates** — not declared (`intake.unknown_jar: skip`): the build shows which "
     "ones the code needs; install each into Nexus and add it to the pom as a dependency:":
         "**Maven 좌표를 찾지 못한 jar {n}개** — pom에 선언하지 않았습니다(`intake.unknown_jar: skip`). 코드에 필요한 "
@@ -303,6 +314,22 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "⚠ still present": "⚠ 남아 있음",
     "replaced during the run": "실행 중에 교체",
     "built with the as-is version pinned": "기존 버전을 유지한 채 빌드",
+    # 결과물의 버전이 기존 버전과 다를 때(markdown._kept_what_we_did). 최종 pom의 버전 표에서 읽는다
+    "version changed from {before} to {after} by {who}": "{who} 단계에서 버전을 바꿈(기존 {before}, 결과물 {after})",
+    "version changed from {before} to {after} during the run": "실행 중에 버전이 바뀜(기존 {before}, 결과물 {after})",
+    "; the final build did not pass": ". 최종 빌드는 통과하지 않음",
+    "removed from the final poms": "최종 pom에서 선언이 빠짐",
+    "explicit version {before} removed; the parent / imported BOM decides it now":
+        "버전 표기(기존 {before})를 지움. 이제 부모 pom이나 가져온 BOM이 버전을 정하는 상태",
+    " (the build used {v})": "(빌드에서 쓴 버전 {v})",
+    " — by {who}": ", {who} 단계에서",
+    "the outcome differs by module (as-is {before}): ": "모듈마다 결과가 다름(기존 {before}): ",
+    "; {n} more module(s) differ": "; 그 밖의 모듈 {n}개도 결과가 다름",
+    "{pom}: {v}": "{pom}: {v}",
+    "{pom}: managed by the parent / BOM": "{pom}: 부모 pom이나 BOM이 버전을 정하는 상태",
+    "{pom}: removed": "{pom}: 선언이 빠짐",
+    "{pom}: as-is version kept": "{pom}: 기존 버전 유지",
+    "as-is version kept; the final build did not pass": "기존 버전 유지. 최종 빌드는 통과하지 않음",
     # 지원 종료 라이브러리를 빌드 뒤에 끝까지 바꾸려 한 기록(markdown.completion_lines, _what_we_did)
     "replaced during the run; finished after the build (see End-of-life libraries)":
         "실행 중에 교체했고 빌드 뒤에 나머지도 바꿈(아래 지원 종료 라이브러리 절)",
@@ -581,6 +608,17 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "verifies the runtime behaviour — see \"Operator checks\" in the Handover":
         "빌드 오류를 고치면서 의존성의 메이저 버전을 올렸거나 라이브러리를 바꿨습니다(빌드는 통과). 실행 시 동작을 "
         "확인해 주세요. 「운영자 확인 필요」에 정리했습니다.",
+    "a fix raised a dependency across its major version or replaced a library, and the final build did not pass: "
+    "check it together with the remaining errors, then the runtime behaviour — see \"Operator checks\" in the "
+    "Handover":
+        "빌드 오류를 고치면서 의존성의 메이저 버전을 올렸거나 라이브러리를 바꿨지만 최종 빌드는 통과하지 않았습니다. 남은 "
+        "오류와 함께 확인한 뒤 실행 시 동작을 확인해 주세요. 「운영자 확인 필요」에 정리했습니다.",
+    "jars of the Ant project have no Maven coordinates (no pom.properties inside, not in jar_names.yml, not found by "
+    "sha1 in the repository): declared with `system` scope (intake.unknown_jar) they are not packaged into the WAR — "
+    "install them into Nexus and replace the pom entries (commands in the Handover)":
+        "Ant 프로젝트의 jar 일부는 Maven 좌표를 찾지 못했습니다(jar 안에 pom.properties가 없고, jar_names.yml에도 없고, "
+        "저장소 sha1 조회도 실패). `system` scope로 선언한 jar는(intake.unknown_jar) WAR에 포함되지 않습니다. Nexus에 "
+        "올리고 pom 항목을 바꿔 주세요(명령은 「Ant 프로젝트의 pom.xml 생성」에 있습니다).",
     "the project had an Ant build.xml and no pom.xml: sbmig synthesized a pom.xml from build.xml and the directories "
     "at intake (intake.ant_to_maven) and migrated it as a Maven project — see \"Ant project: pom.xml synthesized\" "
     "in the Handover":
@@ -2578,9 +2616,11 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"(?: \(layout\.web_xml_registrations: followup\))?)"
      r"(?:; its @WebServlet / @WebFilter / @WebListener classes are registered by @ServletComponentScan on the "
      r"generated Application)?$", _web_xml_at_ko),
-    (r"^web\.xml \((?P<spec>[^)]*)\) → (?P<cls>\S+): (?P<s>\d+) servlet\(s\), (?P<f>\d+) filter\(s\), (?P<l>\d+) "
+    # 괄호 안 버전은 전환 전 web.xml의 버전이다. 알 수 없으면 버전 없이 쓴다
+    (r"^web\.xml(?: \((?P<spec>[^)]*)\))? → (?P<cls>\S+): (?P<s>\d+) servlet\(s\), (?P<f>\d+) filter\(s\), (?P<l>\d+) "
      r"listener\(s\), (?P<e>\d+) error page\(s\)(?:; skipped: (?P<skipped>.+))?$",
-     lambda m: (f"web.xml({m.group('spec')})의 등록을 {m.group('cls')} 클래스로 옮겼습니다: 서블릿 {m.group('s')}개, "
+     lambda m: ((f"web.xml({m.group('spec')})" if m.group("spec") else "web.xml")
+                + f"의 등록을 {m.group('cls')} 클래스로 옮겼습니다: 서블릿 {m.group('s')}개, "
                 f"필터 {m.group('f')}개, 리스너 {m.group('l')}개, 오류 페이지 {m.group('e')}개."
                 + (f" 옮기지 않은 항목: {_web_skipped_ko(m.group('skipped'))}." if m.group("skipped") else ""))),
     (r"^web\.xml (?:servlet|filter|listener) (?P<n>\S+) \((?P<c>[^)]+)\) not registered in WebXmlRegistrations: "

@@ -144,6 +144,7 @@ def _tr_literals(path: Path) -> set[str]:
 def _used_keys() -> set[str]:
     used = _tr_literals(Path(markdown_mod.__file__))
     used |= set(markdown_mod.FLAG_HELP.values()) | set(markdown_mod.FLAG_PREFIX_HELP.values())
+    used |= set(markdown_mod.FLAG_HELP_NOT_BUILT.values())             # the same flags in a failed run
     used |= {markdown_mod.BLOCKED_TITLE, markdown_mod.HANDOVER_TITLE, markdown_mod.PROPERTIES_TITLE,
              markdown_mod.JAVAX_JARS_TITLE, markdown_mod.REVIEW_TITLE, markdown_mod.ERROR_LIST_TITLE,
              markdown_mod.FIXES_TITLE, markdown_mod.SEEN_FIX_TITLE, markdown_mod.BUNDLED_TITLE}
@@ -276,9 +277,10 @@ def handover_lines(tmp_path, cfg) -> list[str]:
         for built in (True, False):
             fb = BuildResult(ok=built, goal="clean package", command=["mvn"], exit_code=0 if built else 1,
                              duration_s=1.0, log_path="")
-            lines += build_handover(as_is_profile(), final_tree(tmp_path / f"jsp{len(lines)}"),
-                                    make_report(profile=jsp_prof, final_build=fb), effective=EFFECTIVE,
-                                    cfg=c).from_here
+            # the outcome is read by the reports' one rule (build_passed), as a finished run stores it
+            rep = make_report(profile=jsp_prof, final_build=fb, success=built, build_passed=built)
+            lines += build_handover(as_is_profile(), final_tree(tmp_path / f"jsp{len(lines)}"), rep,
+                                    effective=EFFECTIVE, cfg=c).from_here
     # v2.1z-ck: the orchestrator's follow-ups for files OpenRewrite could not read (reduced run) and for literal
     # versions the recipes left (Orchestrator._report_parse_problems / _report_unresolved_versions)
     lines.append("OpenRewrite could not read 2 source file(s) (src/main/java/com/x/A.java, src/main/java/com/x/B.java): "

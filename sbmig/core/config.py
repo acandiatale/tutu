@@ -720,7 +720,7 @@ class LibrariesConfig(BaseModel):
     기본 표(knowledge/libraries/jakarta_libraries.yml)는 `<kb>/libraries.yml`에 항목을 더해 늘린다. 다시 배포하지 않아도 된다."""
     # 저장소에 어떤 릴리스가 있는지 조회해 프롬프트에 넣는다. false면 표와 정책만 넣는다
     lookup: bool = True
-    max_pom_checks: int = 6                  # jakarta 빌드인지 확인하려고 라이브러리마다 받아 보는 후보 pom 수
+    max_pom_checks: int = 6                  # 후보 pom 수. 부모 / BOM pom은 조회 한 번에 이 값의 4배까지 더 읽는다
     include_prerelease: bool = False         # 마일스톤, RC, 알파 버전도 후보로 보여 줄지 여부
     max_artifacts_per_case: int = 3          # 케이스 하나에서 조회할 라이브러리 수
     # 사람이 추가하거나 승인한 라이브러리 표. kb.dir 기준 파일 이름이다. 같은 항목이면 이 표가 우선한다

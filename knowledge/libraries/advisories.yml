@@ -24,8 +24,9 @@ advisories:
     status: eol
     title: Springfox (Swagger 2) is discontinued
     summary: >-
-      Springfox has had no release since 3.0.0 (2020) and does not work with Spring Framework 6+/7 at runtime
-      (path matching, jakarta). springdoc-openapi is the maintained replacement.
+      Springfox's last release is 3.0.0 (2020), with none since (Maven Central, checked 2026-12); it does not work
+      with Spring Framework 6+/7 at runtime (path matching, jakarta). springdoc-openapi is the maintained
+      replacement.
     replacement: org.springdoc:springdoc-openapi-starter-webmvc-ui
     replacement_version: "3.x (Boot 4)"
     followup: >-
@@ -34,8 +35,8 @@ advisories:
       replace springfox.*).
     title_ko: "Springfox(Swagger 2)는 개발이 중단되었습니다"
     summary_ko: >-
-      Springfox는 2020년 3.0.0 이후 새 릴리스가 없고, Spring Framework 6 이상에서는 실행 중에 동작하지 않습니다(경로 매칭, jakarta).
-      지금도 개발되고 있는 springdoc-openapi로 바꿔야 합니다.
+      Springfox는 2020년에 나온 3.0.0 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). 이 버전은 Spring
+      Framework 6 이상에서 실행 중에 동작하지 않습니다(경로 매칭, jakarta). 지금도 개발되고 있는 springdoc-openapi로 바꿔야 합니다.
     followup_ko: >-
       자동 변환으로 만든 `GroupedOpenApi` 빈을 확인해 주세요. 레시피가 바꾸지 못한 `Docket` 설정에 남긴 TODO 주석을 확인해 주세요. `/swagger-ui/index.html`과
       `/v3/api-docs`가 열리는지 확인해 주세요. 설정은 `springfox.*` 대신 `springdoc.*` 속성을 씁니다.
@@ -184,8 +185,9 @@ advisories:
     status: eol
     title: Netflix Feign / spring-cloud-starter-feign are discontinued (OpenFeign replaces them)
     summary: >-
-      com.netflix.feign stopped at 8.18 (2016) and spring-cloud-starter-feign was renamed to
-      spring-cloud-starter-openfeign. The Boot umbrella recipe renames the starter; com.netflix.feign code stays.
+      com.netflix.feign's last release is 8.18.0 (2016), with none since (Maven Central, checked 2026-12), and
+      spring-cloud-starter-feign was renamed to spring-cloud-starter-openfeign. The Boot umbrella recipe renames
+      the starter; com.netflix.feign code stays.
     replacement: org.springframework.cloud:spring-cloud-starter-openfeign
     replacement_version: managed by the Spring Cloud BOM
     followup: >-
@@ -193,9 +195,9 @@ advisories:
       org.springframework.cloud.openfeign.@FeignClient/@EnableFeignClients; check the starter rename in the pom.
     title_ko: "Netflix Feign과 spring-cloud-starter-feign은 지원이 종료되었습니다(OpenFeign으로 대체)"
     summary_ko: >-
-      `com.netflix.feign`은 2016년 8.18이 마지막이고, `spring-cloud-starter-feign`은
-      `spring-cloud-starter-openfeign`으로 이름이 바뀌었습니다. starter 이름은 Spring Boot 레시피가 바꾸지만
-      `com.netflix.feign` 코드는 그대로 남습니다.
+      `com.netflix.feign` 라이브러리는 2016년에 나온 8.18.0 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인).
+      starter도 이름이 바뀌어 `spring-cloud-starter-feign` 대신 `spring-cloud-starter-openfeign` 이름을 씁니다. starter 이름은
+      Spring Boot 레시피가 바꾸지만 `com.netflix.feign` 패키지를 쓰는 코드는 그대로 남습니다.
     followup_ko: >-
       `com.netflix.feign` import를 `io.github.openfeign`(`feign.*`)으로 옮기고,
       `org.springframework.cloud.openfeign`의 `@FeignClient` / `@EnableFeignClients`를 써 주세요. pom에서
@@ -362,8 +364,8 @@ advisories:
     status: incompatible
     title: Undertow is not supported by Spring Boot 4 (spring-boot-starter-undertow is gone)
     summary: >-
-      spring-boot-starter-undertow ends at 4.0.0-M1 on Maven Central and the spring-boot-dependencies 4.1.0 BOM manages
-      neither the starter nor io.undertow. Swap the starter for spring-boot-starter-tomcat (Boot's default
+      Spring Boot 4 dropped Undertow: the spring-boot-dependencies 4.1.0 BOM manages neither
+      spring-boot-starter-undertow nor io.undertow. Swap the starter for spring-boot-starter-tomcat (Boot's default
       container) in the pom (a fix script does it when the build names it); code against io.undertow.* or
       Boot's Undertow customizers (UndertowServletWebServerFactory, UndertowBuilderCustomizer …) no longer compiles.
     replacement: org.springframework.boot:spring-boot-starter-tomcat (or spring-boot-starter-jetty)
@@ -374,11 +376,10 @@ advisories:
       spring-boot-starter-tomcat on the web starter can go.
     title_ko: "Spring Boot 4는 Undertow를 지원하지 않습니다(spring-boot-starter-undertow가 없습니다)"
     summary_ko: >-
-      `spring-boot-starter-undertow`는 Maven Central에서 4.0.0-M1이 마지막이고, `spring-boot-dependencies`
-      4.1.0 BOM에는 이 starter도 `io.undertow`도 없습니다. pom의 starter는 `spring-boot-starter-tomcat`(Spring
-      Boot 기본 컨테이너)으로 바꿔야 하며, 빌드 오류에 나오면 자동 수정 단계에서 바꿉니다. `io.undertow.*`나 Spring Boot의 Undertow
-      커스터마이저(`UndertowServletWebServerFactory`, `UndertowBuilderCustomizer` 등)를 쓰는 코드는 더 이상 컴파일되지
-      않습니다.
+      Spring Boot 4에서 Undertow 지원이 빠졌습니다. `spring-boot-dependencies` 4.1.0 BOM에는 `spring-boot-starter-undertow`
+      starter도 `io.undertow` 라이브러리도 없습니다. pom의 starter는 Spring Boot 기본 컨테이너인 `spring-boot-starter-tomcat` starter로
+      바꿔야 하며, 빌드 오류에 나오면 자동 수정 단계에서 바꿉니다. `io.undertow.*` 패키지나 Spring Boot의 Undertow
+      커스터마이저(`UndertowServletWebServerFactory`, `UndertowBuilderCustomizer` 등)를 쓰는 코드는 더 이상 컴파일되지 않습니다.
     followup_ko: >-
       Undertow 커스터마이저 빈을 지우고 `server.undertow.*` 속성을 `server.tomcat.*`(스레드, 최대 연결 수, 접근 로그)로 옮겨 주세요.
       HTTP/2, WebSocket, 버퍼 설정은 Tomcat에서 다시 테스트해 주세요. web starter에 걸어 둔 `spring-boot-starter-tomcat`
@@ -564,9 +565,10 @@ advisories:
     status: eol
     title: Apache Tiles is retired and Spring Framework 6+ has no Tiles view support
     summary: >-
-      Last release 3.0.8 (2017); the project is in the Apache Attic and javax.servlet-only. Spring 6.0 removed
-      org.springframework.web.servlet.view.tiles3 (TilesConfigurer, TilesViewResolver, TilesView; Spring 5.0 already
-      dropped tiles2): Java config naming TilesConfigurer fails to compile, XML config fails at startup.
+      Tiles' last release is 3.0.8 (2017), with none since (Maven Central, checked 2026-12); it is
+      javax.servlet-only and the project is in the Apache Attic. Spring 6.0 removed
+      org.springframework.web.servlet.view.tiles3 (TilesConfigurer, TilesViewResolver, TilesView; Spring 5.0
+      already dropped tiles2): Java config naming TilesConfigurer fails to compile, XML config fails at startup.
     replacement: Thymeleaf + thymeleaf-layout-dialect (Boot-managed), SiteMesh 3 (org.sitemesh:sitemesh) or JSP includes
     replacement_version: thymeleaf-layout-dialect 4.0.1 (Boot 4.1 managed) / org.sitemesh:sitemesh 3.3.0
     followup: >-
@@ -574,10 +576,10 @@ advisories:
       decorators), remove the TilesConfigurer / TilesViewResolver beans; JSPs can keep <jsp:include> fragments.
     title_ko: "Apache Tiles는 개발이 중단되었고 Spring Framework 6부터 Tiles 뷰를 지원하지 않습니다"
     summary_ko: >-
-      마지막 릴리스는 3.0.8(2017)이고, Apache Attic으로 옮겨진 javax.servlet 전용 프로젝트입니다. Spring 6.0에서
-      `org.springframework.web.servlet.view.tiles3`(`TilesConfigurer`, `TilesViewResolver`,
-      `TilesView`)가 삭제되었습니다(tiles2는 Spring 5.0에서 이미 삭제). `TilesConfigurer`를 쓰는 Java 설정은 컴파일 오류가 나고,
-      XML 설정은 기동할 때 실패합니다.
+      Tiles는 2017년에 나온 3.0.8 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). javax.servlet 전용이고 프로젝트는
+      Apache Attic으로 옮겨졌습니다. Spring 6.0에서 `org.springframework.web.servlet.view.tiles3` 패키지(`TilesConfigurer`,
+      `TilesViewResolver`, `TilesView`)가 삭제되었습니다(tiles2 패키지는 Spring 5.0에서 이미 삭제). `TilesConfigurer` 클래스를 쓰는 Java
+      설정은 컴파일 오류가 나고, XML 설정은 기동할 때 실패합니다.
     followup_ko: >-
       Tiles 정의(`tiles*.xml`)를 레이아웃 템플릿(Thymeleaf `layout:decorate` 또는 SiteMesh 3 데코레이터)으로 바꾸고
       `TilesConfigurer` / `TilesViewResolver` 빈을 지워 주세요. JSP는 `<jsp:include>` 조각을 그대로 써도 됩니다.
@@ -594,9 +596,10 @@ advisories:
     title: Spring 5+ dropped Velocity support; velocity-tools-view has no Jakarta build
     summary: >-
       Spring 5.0 removed VelocityConfigurer, VelocityViewResolver, VelocityLayoutViewResolver and
-      org.springframework.ui.velocity.VelocityEngineUtils (common for mail templates). org.apache.velocity:velocity
-      stops at 1.7 (2010); the engine continues as velocity-engine-core 2.4.1 (no servlet dependency);
-      velocity-tools-view 3.1 is javax.servlet with no Jakarta release.
+      org.springframework.ui.velocity.VelocityEngineUtils (common for mail templates).
+      org.apache.velocity:velocity's last release is 1.7 (2010), with none since (Maven Central, checked 2026-12);
+      the engine continues as velocity-engine-core 2.4.1 (no servlet dependency); velocity-tools-view 3.1 is
+      javax.servlet with no Jakarta release.
     replacement: Thymeleaf or FreeMarker for web views; org.apache.velocity:velocity-engine-core for non-web templating
     replacement_version: velocity-engine-core 2.4.1 / velocity-tools-generic 3.1
     followup: >-
@@ -605,10 +608,11 @@ advisories:
       retest template loading (Velocity 2 renamed configuration keys such as resource.loader).
     title_ko: "Spring 5부터 Velocity를 지원하지 않고, velocity-tools-view에는 Jakarta 버전이 없습니다"
     summary_ko: >-
-      Spring 5.0에서 `VelocityConfigurer`, `VelocityViewResolver`, `VelocityLayoutViewResolver`와 메일 템플릿에
-      자주 쓰던 `org.springframework.ui.velocity.VelocityEngineUtils`가 삭제되었습니다.
-      `org.apache.velocity:velocity`는 1.7(2010)이 마지막이고, 엔진은 서블릿 의존성이 없는 velocity-engine-core 2.4.1로
-      이어집니다. velocity-tools-view 3.1은 javax.servlet 기반이며 Jakarta 릴리스가 없습니다.
+      Spring 5.0에서 `VelocityConfigurer`, `VelocityViewResolver`, `VelocityLayoutViewResolver` 클래스와 메일 템플릿에 자주 쓰던
+      `org.springframework.ui.velocity.VelocityEngineUtils` 클래스가 삭제되었습니다. `org.apache.velocity:velocity` 라이브러리는
+      2010년에 나온 1.7 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). 엔진은 서블릿 의존성이 없는
+      velocity-engine-core 라이브러리(2.4.1)로 이어지고, velocity-tools-view 라이브러리(3.1)는 javax.servlet 기반이며 Jakarta 릴리스가
+      없습니다.
     followup_ko: >-
       `.vm` 웹 화면은 Thymeleaf나 FreeMarker로 옮겨 주세요. 메일이나 텍스트 템플릿은 velocity-engine-core 2.4.1로 바꾸고
       `VelocityEngineUtils.mergeTemplateIntoString(...)`을 `engine.getTemplate(name,
@@ -706,8 +710,8 @@ advisories:
     status: eol
     title: Jersey 1.x (com.sun.jersey) has no Jakarta release
     summary: >-
-      Last release 1.19.4 (2017); javax.ws.rs 1.1 / javax.servlet; the com.sun.jersey.* packages have no successor
-      under the same names.
+      Jersey 1's last release is 1.19.4 (2017), with none since (Maven Central, checked 2026-12); it is
+      javax.ws.rs 1.1 / javax.servlet, and the com.sun.jersey.* packages have no successor under the same names.
     replacement: Jersey 4 (org.glassfish.jersey.*, Boot-managed, spring-boot-starter-jersey) or Spring MVC @RestController
     replacement_version: 4.0.2 (Boot 4.1 managed)
     followup: >-
@@ -715,8 +719,8 @@ advisories:
       resource classes keep their JAX-RS annotations (jakarta.ws.rs).
     title_ko: "Jersey 1.x(com.sun.jersey)에는 Jakarta 릴리스가 없습니다"
     summary_ko: >-
-      마지막 릴리스는 1.19.4(2017)이고 javax.ws.rs 1.1 / javax.servlet 기반입니다. `com.sun.jersey.*` 패키지를 같은 이름으로
-      잇는 후속 버전은 없습니다.
+      Jersey 1 라이브러리는 2017년에 나온 1.19.4 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). javax.ws.rs
+      1.1 / javax.servlet 기반이고, `com.sun.jersey.*` 패키지를 같은 이름으로 잇는 후속 버전은 없습니다.
     followup_ko: >-
       `com.sun.jersey.spi.*` / `ClientConfig` / `WebResource` 클라이언트 코드를 `jakarta.ws.rs.client`나
       RestClient로 옮겨 주세요. 리소스 클래스의 JAX-RS 어노테이션(`jakarta.ws.rs`)은 그대로 씁니다.
@@ -755,15 +759,16 @@ advisories:
     status: eol
     title: Spring Portlet MVC was removed in Spring 5.0
     summary: >-
-      Last release 4.3.30.RELEASE (2020). Spring 5.0 no longer supports Portlet; javax.portlet has no Jakarta successor
-      in Spring and is not covered by the jakarta package sweep.
+      spring-webmvc-portlet's last release is 4.3.30.RELEASE (2020), with none since (Maven Central, checked
+      2026-12). Spring 5.0 no longer supports Portlet; javax.portlet has no Jakarta successor in Spring and is not
+      covered by the jakarta package sweep.
     replacement: Spring MVC controllers (servlet) — the portal integration must be redesigned
     replacement_version: n/a
     followup: Port the portlet controllers (@RenderMapping / @ActionMapping) to servlet MVC or the portal vendor's current API.
     title_ko: "Spring Portlet MVC는 Spring 5.0에서 삭제되었습니다"
     summary_ko: >-
-      마지막 릴리스는 4.3.30.RELEASE(2020)입니다. Spring 5.0부터 Portlet을 지원하지 않고, `javax.portlet`은 Spring에
-      Jakarta 후속 버전이 없으며 jakarta 패키지 변환 대상도 아닙니다.
+      spring-webmvc-portlet 아티팩트는 2020년에 나온 4.3.30.RELEASE 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월
+      확인). Spring 5.0부터 Portlet을 지원하지 않고, `javax.portlet` 패키지는 Spring에 Jakarta 후속 버전이 없으며 jakarta 패키지 변환 대상도 아닙니다.
     followup_ko: >-
       포틀릿 컨트롤러(`@RenderMapping` / `@ActionMapping`)를 서블릿 MVC나 포털 제품의 현재 API로 옮겨 주세요.
     replacement_ko: "Spring MVC 컨트롤러(서블릿)로 옮기고, 포털 연동은 새로 설계해야 합니다"
@@ -776,15 +781,16 @@ advisories:
     status: eol
     title: Spring Mobile is end of life with no Spring 5+ / Jakarta release
     summary: >-
-      Last release 1.1.5.RELEASE (2016), repository archived in spring-attic; javax.servlet based
-      (DeviceResolverHandlerInterceptor, DeviceUtils).
+      Spring Mobile's last release is 1.1.5.RELEASE (2016), with none since (Maven Central, checked 2026-12); it
+      is javax.servlet based (DeviceResolverHandlerInterceptor, DeviceUtils) and its repository is archived in
+      spring-attic.
     replacement: User-Agent parsing in an own HandlerInterceptor (e.g. ua-parser) or a responsive front end
     replacement_version: n/a
     followup: Replace Device / DeviceUtils / SitePreference usages with a small in-house User-Agent check and remove the interceptor beans.
     title_ko: "Spring Mobile은 지원이 종료되었고 Spring 5 이상 / Jakarta 릴리스가 없습니다"
     summary_ko: >-
-      마지막 릴리스는 1.1.5.RELEASE(2016)이고 저장소는 spring-attic에 보관 처리되었습니다. javax.servlet
-      기반입니다(`DeviceResolverHandlerInterceptor`, `DeviceUtils`).
+      Spring Mobile은 2016년에 나온 1.1.5.RELEASE 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인).
+      javax.servlet 기반이고(`DeviceResolverHandlerInterceptor`, `DeviceUtils`) 저장소는 spring-attic에 보관 처리되었습니다.
     followup_ko: >-
       `Device` / `DeviceUtils` / `SitePreference`를 쓰는 곳을 간단한 User-Agent 확인 코드로 바꾸고 인터셉터 빈을 지워 주세요.
     replacement_ko: "직접 만든 `HandlerInterceptor`에서 User-Agent를 해석(예: ua-parser)하거나 반응형 화면으로 전환"
@@ -829,27 +835,27 @@ advisories:
     status: incompatible
     title: Struts 2 needs 7.x for Jakarta; 7.x moves com.opensymphony.xwork2 to org.apache.struts2
     summary: >-
-      Struts 6.x (last 6.12.0) is javax.servlet. Struts 7.0+ (7.4.0, 2026-10) requires Java 17 and Jakarta Servlet 6;
+      Struts 6.x and older are javax.servlet. Struts 7.x (7.0.0 and later) requires Java 17 and Jakarta Servlet 6;
       com.opensymphony.xwork2.* moved to org.apache.struts2.*, FreeMarker themes use `attributes` instead of
-      `parameters`, security constants changed defaults; struts2-sitemesh-plugin stops at 6.12.0. No Struts 7 recipe
+      `parameters`, security constants changed defaults; struts2-sitemesh-plugin has no 7.x line. No Struts 7 recipe
       in the pinned recipe jars.
-    replacement: org.apache.struts:struts2-core 7.4.0 (+ same-version plugins); long term Spring MVC
-    replacement_version: 7.4.0
+    replacement: org.apache.struts:struts2-core 7.x (+ same-version plugins); long term Spring MVC
+    replacement_version: 7.x
     followup: >-
-      Upgrade every struts2-* artifact to 7.4.0, rename com.opensymphony.xwork2.* imports (ActionSupport,
+      Upgrade every struts2-* artifact to one 7.x version, rename com.opensymphony.xwork2.* imports (ActionSupport,
       ActionContext, Preparable, ModelDriven …) to org.apache.struts2.*, fix custom FreeMarker themes, review struts.xml
       constants (allowlist / static access) and replace the sitemesh plugin with a SiteMesh 3 filter.
     title_ko: "Struts 2를 Jakarta로 옮기려면 7.x가 필요하고, 7.x에서 com.opensymphony.xwork2가 org.apache.struts2로 옮겨졌습니다"
     summary_ko: >-
-      Struts 6.x(마지막 6.12.0)는 javax.servlet 기반입니다. Struts 7.0 이상(7.4.0, 2026-10)은 Java 17과 Jakarta
-      Servlet 6이 필요하고, `com.opensymphony.xwork2.*`가 `org.apache.struts2.*`로 옮겨졌으며, FreeMarker 테마는
-      `parameters` 대신 `attributes`를 쓰고 보안 상수의 기본값도 바뀌었습니다. struts2-sitemesh-plugin은 6.12.0이 마지막이고,
-      sbmig가 쓰는 레시피에는 Struts 7 변환이 없습니다.
+      Struts 6.x 이하 버전은 javax.servlet 기반입니다. Struts 7.x 버전(7.0.0 이상)에는 Java 17 버전과 Jakarta Servlet 6 버전이 필요하고,
+      `com.opensymphony.xwork2.*` 패키지가 `org.apache.struts2.*` 패키지로 옮겨졌으며, FreeMarker 테마는 `parameters` 속성 대신
+      `attributes` 속성을 쓰고 보안 상수의 기본값도 바뀌었습니다. struts2-sitemesh-plugin 플러그인에는 7.x 버전이 없고, sbmig가 쓰는 레시피에는 Struts 7
+      변환이 없습니다.
     followup_ko: >-
-      모든 struts2-* 아티팩트를 7.4.0으로 올리고 `com.opensymphony.xwork2.*` import(`ActionSupport`,
-      `ActionContext`, `Preparable`, `ModelDriven` 등)를 `org.apache.struts2.*`로 바꿔 주세요. 커스텀 FreeMarker
-      테마를 고치고, `struts.xml` 상수(allowlist / static access)를 검토하고, sitemesh 플러그인은 SiteMesh 3 필터로 바꿔 주세요.
-    replacement_ko: "`org.apache.struts:struts2-core` 7.4.0(플러그인도 같은 버전). 장기적으로는 Spring MVC"
+      모든 struts2-* 아티팩트를 같은 7.x 버전으로 올리고, `com.opensymphony.xwork2.*` import(`ActionSupport`, `ActionContext`,
+      `Preparable`, `ModelDriven` 등)의 패키지를 `org.apache.struts2.*` 패키지로 바꿔 주세요. 커스텀 FreeMarker 테마를 고치고,
+      `struts.xml` 파일의 상수(allowlist / static access)를 검토하고, sitemesh 플러그인은 SiteMesh 3 필터로 바꿔 주세요.
+    replacement_ko: "`org.apache.struts:struts2-core` 7.x(플러그인도 같은 버전). 장기적으로는 Spring MVC"
     docs:
       - https://cwiki.apache.org/confluence/display/WW/Struts+6.x.x+to+7.x.x+migration
       - https://repo1.maven.org/maven2/org/apache/struts/struts2-core/
@@ -860,8 +866,9 @@ advisories:
     status: eol
     title: Struts 1 is EOL (1.3.10, 2008); only a community fork has a Jakarta release candidate
     summary: >-
-      org.apache.struts:struts-core stops at 1.3.10 (javax). The fork io.github.weblegacy:struts-core is javax up to
-      1.4.5; 1.5.0-RC2 (2024, release candidate only) is Jakarta.
+      org.apache.struts:struts-core's last release is 1.3.10 (2008, javax), with none since (Maven Central,
+      checked 2026-12). The fork io.github.weblegacy:struts-core is javax up to 1.4.5; 1.5.0-RC2 (2024, release
+      candidate only) is Jakarta.
     replacement: Spring MVC (preferred) or io.github.weblegacy:struts-* 1.5.0-RC2 (RC, unsupported)
     replacement_version: io.github.weblegacy:struts-core 1.5.0-RC2
     followup: >-
@@ -869,8 +876,9 @@ advisories:
       only after the javax → jakarta sweep.
     title_ko: "Struts 1은 지원이 종료되었습니다(1.3.10, 2008). Jakarta 버전은 커뮤니티 포크의 릴리스 후보뿐입니다"
     summary_ko: >-
-      `org.apache.struts:struts-core`는 1.3.10(javax)이 마지막입니다. 포크인 `io.github.weblegacy:struts-core`는
-      1.4.5까지 javax이고, 1.5.0-RC2(2024, 릴리스 후보)만 Jakarta입니다.
+      `org.apache.struts:struts-core` 라이브러리는 2008년에 나온 1.3.10 버전(javax 기반)이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven
+      Central, 2026년 12월 확인). 포크인 `io.github.weblegacy:struts-core` 라이브러리는 1.4.5 버전까지 javax 기반이고, 1.5.0-RC2
+      버전(2024년, 릴리스 후보)만 Jakarta 기반입니다.
     followup_ko: >-
       Spring MVC로 다시 만들지, weblegacy RC를 쓸지 정해 주세요. Action / ActionForm 코드는 javax를 jakarta로 바꾼 뒤에야 포크
       버전으로 컴파일됩니다.
@@ -883,18 +891,20 @@ advisories:
     status: unmanaged
     title: Commons Chain is dormant; its servlet / portlet web layer is javax only
     summary: >-
-      Last release 1.2; the core (org.apache.commons.chain: Command, Chain, Context, Catalog) has no EE dependency and
-      compiles, org.apache.commons.chain.web.* uses javax.servlet / javax.portlet / javax.faces. The fork
-      io.github.weblegacy:commons-chain-web-jakarta-servlet 1.3.0 has the Jakarta web layer
-      (package org.apache.commons.chain.web.jakarta.servlet).
+      commons-chain's last release is 1.2, with none since (Maven Central, checked 2026-12). Its core
+      (org.apache.commons.chain: Command, Chain, Context, Catalog) has no EE dependency and compiles,
+      org.apache.commons.chain.web.* uses javax.servlet / javax.portlet / javax.faces. The fork
+      io.github.weblegacy:commons-chain-web-jakarta-servlet 1.3.0 has the Jakarta web layer (package
+      org.apache.commons.chain.web.jakarta.servlet).
     replacement: keep commons-chain 1.2 for the core; web layer → io.github.weblegacy:commons-chain-web-jakarta-servlet
     replacement_version: 1.3.0
     followup: Only when org.apache.commons.chain.web.servlet.* is used — switch to the weblegacy Jakarta artifact and rename the package.
     title_ko: "Commons Chain은 개발이 멈췄고, 서블릿 / 포틀릿 웹 계층은 javax 전용입니다"
     summary_ko: >-
-      마지막 릴리스는 1.2입니다. 코어(`org.apache.commons.chain`: `Command`, `Chain`, `Context`, `Catalog`)는 EE
-      의존성이 없어 컴파일되지만, `org.apache.commons.chain.web.*`은 javax.servlet / javax.portlet / javax.faces를
-      씁니다. 포크 `io.github.weblegacy:commons-chain-web-jakarta-servlet` 1.3.0에 Jakarta 웹 계층(패키지
+      commons-chain은 1.2 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). 코어
+      패키지(`org.apache.commons.chain`: `Command`, `Chain`, `Context`, `Catalog`)는 EE 의존성이 없어 컴파일되지만,
+      `org.apache.commons.chain.web.*` 패키지는 javax.servlet / javax.portlet / javax.faces를 씁니다. 포크인
+      `io.github.weblegacy:commons-chain-web-jakarta-servlet` 라이브러리(1.3.0)에 Jakarta 웹 계층(패키지
       `org.apache.commons.chain.web.jakarta.servlet`)이 있습니다.
     followup_ko: >-
       `org.apache.commons.chain.web.servlet.*`을 쓰는 경우에만 weblegacy Jakarta 아티팩트로 바꾸고 패키지 이름을 바꿔 주세요.
@@ -1044,14 +1054,16 @@ advisories:
   - id: hibernate-entitymanager
     artifacts: ["org.hibernate:hibernate-entitymanager"]
     status: superseded
-    title: hibernate-entitymanager was merged into hibernate-core (last release 5.6.15.Final)
+    title: >-
+      hibernate-entitymanager was merged into hibernate-core (last final release 5.6.15.Final; checked
+      2026-12)
     summary: >-
       No Final after 5.6.15.Final; since 5.2 it is an empty shell depending on hibernate-core 5.x
       (javax.persistence), so leaving it in a Boot 4 pom pulls hibernate-core 5.x next to 7.x.
     replacement: remove it — org.hibernate.orm:hibernate-core (Boot-managed, via spring-boot-starter-data-jpa)
     replacement_version: 7.4.1.Final (Boot 4.1 managed)
     followup: Remove the hibernate-entitymanager dependency (no new coordinates) and check dependency:tree for a leftover hibernate-core 5.x.
-    title_ko: "hibernate-entitymanager는 hibernate-core에 합쳐졌습니다(마지막 릴리스 5.6.15.Final)"
+    title_ko: hibernate-entitymanager는 hibernate-core에 합쳐졌습니다(5.6.15.Final 버전이 마지막 정식 릴리스, 2026년 12월 확인)
     summary_ko: >-
       5.6.15.Final 이후 Final 릴리스가 없고, 5.2부터는 hibernate-core 5.x(javax.persistence)에 의존하는 빈 껍데기입니다.
       Spring Boot 4 pom에 남겨 두면 hibernate-core 7.x 옆에 5.x가 함께 들어옵니다.
@@ -1096,23 +1108,29 @@ advisories:
                 "io.hypersistence:hypersistence-utils-hibernate-6*", "io.hypersistence:hypersistence-utils-hibernate-70",
                 "io.hypersistence:hypersistence-utils-hibernate-71"]
     status: superseded
-    title: hibernate-types (com.vladmihalcea) ended at 2.21.1; Hibernate 7.3 / 7.4 need hypersistence-utils-hibernate-73
+    title: >-
+      hibernate-types (com.vladmihalcea) has had no release after 2.21.1 (checked 2026-12); Hibernate 7.3 / 7.4
+      need hypersistence-utils-hibernate-73
     summary: >-
-      com.vladmihalcea:hibernate-types-* stopped at 2.21.1 (2022) and covers Hibernate 5.x / 6.0 only. The successor
-      publishes one artifact per Hibernate line: -73 = Hibernate 7.3 / 7.4 (Boot 4.1 = 7.4.1), -71 = 7.1 / 7.2, -70 =
-      7.0, -6x = Hibernate 6 (no -72 / -74). Packages moved to io.hypersistence.utils.hibernate.type.*; with Hibernate
-      6+ @TypeDef is gone (use @Type(JsonType.class)).
+      com.vladmihalcea:hibernate-types-*'s last release is 2.21.1 (2022), with none since (Maven Central, checked
+      2026-12), and covers Hibernate 5.x / 6.0 only. The successor publishes one artifact per Hibernate line: -73
+      = Hibernate 7.3 / 7.4 (Boot 4.1 = 7.4.1), -71 = 7.1 / 7.2, -70 = 7.0, -6x = Hibernate 6 (no -72 / -74).
+      Packages moved to io.hypersistence.utils.hibernate.type.*; with Hibernate 6+ @TypeDef is gone (use
+      @Type(JsonType.class)).
     replacement: io.hypersistence:hypersistence-utils-hibernate-73
     replacement_version: 3.16.0
     followup: >-
       Swap the dependency, change imports com.vladmihalcea.hibernate.type.* → io.hypersistence.utils.hibernate.type.*,
       replace @TypeDef / @Type(type="jsonb") by @Type(JsonBinaryType.class) or @JdbcTypeCode(SqlTypes.JSON).
-    title_ko: "hibernate-types(com.vladmihalcea)는 2.21.1이 마지막입니다. Hibernate 7.3 / 7.4에는 hypersistence-utils-hibernate-73이 필요합니다"
+    title_ko: >-
+      hibernate-types(com.vladmihalcea) 라이브러리는 2.21.1 버전 뒤로 새 버전이 없습니다(2026년 12월 확인). Hibernate 7.3 / 7.4에서는
+      hypersistence-utils-hibernate-73 아티팩트가 필요합니다
     summary_ko: >-
-      `com.vladmihalcea:hibernate-types-*`는 2.21.1(2022)이 마지막이고 Hibernate 5.x / 6.0만 지원합니다. 후속 라이브러리는
-      Hibernate 버전마다 아티팩트를 따로 냅니다. -73은 Hibernate 7.3 / 7.4(Spring Boot 4.1은 7.4.1), -71은 7.1 / 7.2,
-      -70은 7.0, -6x는 Hibernate 6용입니다(-72 / -74는 없습니다). 패키지는 `io.hypersistence.utils.hibernate.type.*`로
-      옮겨졌고, Hibernate 6부터 `@TypeDef`가 없어 `@Type(JsonType.class)`를 써야 합니다.
+      `com.vladmihalcea:hibernate-types-*` 라이브러리는 2022년에 나온 2.21.1 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central,
+      2026년 12월 확인). Hibernate 5.x / 6.0만 지원합니다. 후속 라이브러리는 Hibernate 버전마다 아티팩트를 따로 냅니다. -73 아티팩트는 Hibernate 7.3 /
+      7.4용(Spring Boot 4.1의 Hibernate는 7.4.1), -71 아티팩트는 7.1 / 7.2용, -70 아티팩트는 7.0용, -6x 아티팩트는 Hibernate 6용입니다(-72
+      / -74 아티팩트는 없습니다). 패키지는 `io.hypersistence.utils.hibernate.type.*` 패키지로 옮겨졌고, Hibernate 6부터 `@TypeDef` 애노테이션이
+      없어 `@Type(JsonType.class)` 형태로 써야 합니다.
     followup_ko: >-
       의존성을 바꾸고 `com.vladmihalcea.hibernate.type.*` import를 `io.hypersistence.utils.hibernate.type.*`로
       바꿔 주세요. `@TypeDef` / `@Type(type="jsonb")`는 `@Type(JsonBinaryType.class)`나
@@ -1128,10 +1146,11 @@ advisories:
     status: incompatible
     title: Hibernate Search 5 / 6 → 8.4 for Hibernate ORM 7.4 (new API, new coordinates, reindex)
     summary: >-
-      Search 5 (org.hibernate:hibernate-search-orm, last 5.11.12.Final, javax, Lucene 5) has no Jakarta build; its API
-      (FullTextEntityManager, QueryBuilder, @Field / @Indexed) was replaced in Search 6
-      (org.hibernate.search:hibernate-search-mapper-orm, @FullTextField, SearchSession). Hibernate Search 8.4 is the
-      line for ORM 7.4 (8.3 = 7.3, 8.2 = 7.2); the index format changes → full reindex. No recipe.
+      Search 5 (org.hibernate:hibernate-search-orm, last release 5.11.12.Final with none since (Maven Central,
+      checked 2026-12), javax, Lucene 5) has no Jakarta build; its API (FullTextEntityManager, QueryBuilder,
+      @Field / @Indexed) was replaced in Search 6 (org.hibernate.search:hibernate-search-mapper-orm,
+      @FullTextField, SearchSession). Hibernate Search 8.4 is the line for ORM 7.4 (8.3 = 7.3, 8.2 = 7.2); the
+      index format changes → full reindex. No recipe.
     replacement: org.hibernate.search:hibernate-search-mapper-orm + hibernate-search-backend-lucene (or -backend-elasticsearch)
     replacement_version: 8.4.0.Final
     followup: >-
@@ -1140,11 +1159,11 @@ advisories:
       MassIndexer.
     title_ko: "Hibernate ORM 7.4에는 Hibernate Search 8.4가 필요합니다(5 / 6과 API, 좌표가 다르고 재색인이 필요합니다)"
     summary_ko: >-
-      Search 5(`org.hibernate:hibernate-search-orm`, 마지막 5.11.12.Final, javax, Lucene 5)에는 Jakarta 버전이
-      없고, 그 API(`FullTextEntityManager`, `QueryBuilder`, `@Field` / `@Indexed`)는 Search
-      6(`org.hibernate.search:hibernate-search-mapper-orm`, `@FullTextField`, `SearchSession`)에서
-      바뀌었습니다. ORM 7.4에 맞는 버전은 Hibernate Search 8.4입니다(8.3은 7.3, 8.2는 7.2용). 인덱스 형식이 바뀌어 전체 재색인이 필요하고,
-      변환 레시피는 없습니다.
+      Hibernate Search 5 버전(`org.hibernate:hibernate-search-orm`, javax, Lucene 5)은 5.11.12.Final 버전이 마지막 릴리스이고 그
+      뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). Jakarta 버전이 없고, 그 API(`FullTextEntityManager`, `QueryBuilder`,
+      `@Field` / `@Indexed`)는 Search 6(`org.hibernate.search:hibernate-search-mapper-orm`, `@FullTextField`,
+      `SearchSession`)에서 바뀌었습니다. ORM 7.4에 맞는 버전은 Hibernate Search 8.4입니다(Search 8.3 버전은 ORM 7.3용, 8.2 버전은 7.2용).
+      인덱스 형식이 바뀌어 전체 재색인이 필요하고, 변환 레시피는 없습니다.
     followup_ko: >-
       매핑(`@Field`를 `@FullTextField` / `@KeywordField` / `@GenericField`로), 쿼리(`FullTextEntityManager`를
       `Search.session(em).search(...)`로), 설정 키(`hibernate.search.backend.*`)를 옮긴 뒤 `MassIndexer`로 재색인해
@@ -1194,9 +1213,10 @@ advisories:
     status: eol
     title: Ehcache 2 — Spring 6+ removed org.springframework.cache.ehcache (EhCacheCacheManager)
     summary: >-
-      net.sf.ehcache:ehcache stopped at 2.10.9.2 (2021) and is not managed by Boot 4. spring-context-support 7.0.8 has
-      only cache/caffeine, cache/jcache, cache/transaction, so EhCacheCacheManager / EhCacheManagerFactoryBean fail:
-      "package org.springframework.cache.ehcache does not exist" in Java config, ClassNotFound for XML bean classes.
+      net.sf.ehcache:ehcache's last release is 2.10.9.2 (2021), with none since (Maven Central, checked 2026-12),
+      and it is not managed by Boot 4. spring-context-support 7.0.8 has only cache/caffeine, cache/jcache,
+      cache/transaction, so EhCacheCacheManager / EhCacheManagerFactoryBean fail: "package
+      org.springframework.cache.ehcache does not exist" in Java config, ClassNotFound for XML bean classes.
     replacement: org.ehcache:ehcache (classifier jakarta) through JCache (javax.cache:cache-api) — or Caffeine
     replacement_version: 3.12.0 + cache-api 1.1.1 (both Boot 4.1 managed)
     followup: >-
@@ -1205,10 +1225,10 @@ advisories:
       <heap> / <expiry>) and drop net.sf.ehcache; direct net.sf.ehcache.CacheManager use is ported to javax.cache.
     title_ko: "Ehcache 2: Spring 6부터 org.springframework.cache.ehcache(EhCacheCacheManager)가 삭제되었습니다"
     summary_ko: >-
-      `net.sf.ehcache:ehcache`는 2.10.9.2(2021)가 마지막이고 Spring Boot 4 BOM에 없습니다. spring-context-support
-      7.0.8에는 cache/caffeine, cache/jcache, cache/transaction만 있어서, `EhCacheCacheManager` /
-      `EhCacheManagerFactoryBean`을 쓰면 Java 설정은 "package org.springframework.cache.ehcache does not
-      exist" 오류가, XML 빈 클래스는 ClassNotFound 오류가 납니다.
+      Ehcache 2(`net.sf.ehcache:ehcache`)는 2021년에 나온 2.10.9.2 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년
+      12월 확인). Spring Boot 4 BOM에도 없습니다. spring-context-support 7.0.8 버전에는 cache/caffeine, cache/jcache,
+      cache/transaction만 있어서, `EhCacheCacheManager` / `EhCacheManagerFactoryBean` 클래스를 쓰면 Java 설정은 "package
+      org.springframework.cache.ehcache does not exist" 오류가, XML 빈 클래스는 ClassNotFound 오류가 납니다.
     followup_ko: >-
       `EhCacheCacheManager`를 `JCacheCacheManager`로 바꾸거나 `spring.cache.type=jcache`와
       `spring.cache.jcache.config=classpath:ehcache.xml`을 설정해 주세요. ehcache.xml은 Ehcache 3 스키마(`<cache
@@ -1251,11 +1271,12 @@ advisories:
     status: eol
     title: Commons DBCP 1.4 is EOL — commons-dbcp2 renames the package and the pool properties
     summary: >-
-      commons-dbcp:commons-dbcp stopped at 1.4 and is not managed by Boot 4; it has no javax EE dependency and still
-      runs. dbcp2 moves org.apache.commons.dbcp → org.apache.commons.dbcp2 and renames BasicDataSource properties
-      (maxActive → maxTotal, maxWait → maxWaitMillis, removeAbandoned → removeAbandonedOnBorrow /
-      removeAbandonedOnMaintenance). eGov-style Spring XML (<bean class="org.apache.commons.dbcp.BasicDataSource">
-      with <property name="maxActive">) fails only at runtime after a package swap — the build stays green.
+      commons-dbcp:commons-dbcp's last release is 1.4, with none since (Maven Central, checked 2026-12), and it is
+      not managed by Boot 4; it has no javax EE dependency and still runs. dbcp2 moves org.apache.commons.dbcp →
+      org.apache.commons.dbcp2 and renames BasicDataSource properties (maxActive → maxTotal, maxWait →
+      maxWaitMillis, removeAbandoned → removeAbandonedOnBorrow / removeAbandonedOnMaintenance). eGov-style Spring
+      XML (<bean class="org.apache.commons.dbcp.BasicDataSource"> with <property name="maxActive">) fails only at
+      runtime after a package swap — the build stays green.
     replacement: org.apache.commons:commons-dbcp2 (Boot-managed) — or HikariCP (Boot default)
     replacement_version: 2.14.0 (Boot 4.1 managed)
     followup: >-
@@ -1264,12 +1285,12 @@ advisories:
       start the application once against the real database.
     title_ko: "Commons DBCP 1.4는 지원이 종료되었습니다. commons-dbcp2에서는 패키지와 풀 속성 이름이 바뀝니다"
     summary_ko: >-
-      `commons-dbcp:commons-dbcp`는 1.4가 마지막이고 Spring Boot 4 BOM에 없지만, javax EE 의존성이 없어 지금도 동작합니다.
-      dbcp2는 패키지가 `org.apache.commons.dbcp`에서 `org.apache.commons.dbcp2`로 바뀌고 `BasicDataSource` 속성 이름도
-      바뀝니다(`maxActive`는 `maxTotal`, `maxWait`는 `maxWaitMillis`, `removeAbandoned`는
-      `removeAbandonedOnBorrow` / `removeAbandonedOnMaintenance`). eGov 방식 Spring XML(`<bean
-      class="org.apache.commons.dbcp.BasicDataSource">`에 `<property name="maxActive">`)은 패키지만 바꾸면 빌드는
-      성공하고 실행할 때 실패합니다.
+      DBCP 1(`commons-dbcp:commons-dbcp`)은 1.4 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). Spring
+      Boot 4 BOM에는 없지만 javax EE 의존성이 없어 지금도 동작합니다. DBCP 2에서는 패키지가 `org.apache.commons.dbcp` 패키지에서
+      `org.apache.commons.dbcp2` 패키지로 바뀌고, `BasicDataSource` 속성 이름도 바뀝니다(`maxActive` 속성은 `maxTotal`, `maxWait` 속성은
+      `maxWaitMillis`, `removeAbandoned` 속성은 `removeAbandonedOnBorrow` / `removeAbandonedOnMaintenance`). eGov 방식
+      Spring XML(`<bean class="org.apache.commons.dbcp.BasicDataSource">`에 `<property name="maxActive">`)은 패키지만
+      바꾸면 빌드는 성공하고 실행할 때 실패합니다.
     followup_ko: >-
       의존성을 바꾸고 XML / Java의 클래스 이름(`org.apache.commons.dbcp.BasicDataSource`를
       `org.apache.commons.dbcp2.BasicDataSource`로)과 이름이 바뀐 속성을 고쳐 주세요. `validationQuery` /
@@ -1318,7 +1339,7 @@ advisories:
       3.0.x = Boot 2, 4.0.x = Boot 3.5+ (Java 17); no Boot 4 build (upstream issue #429 open). Users report 4.0.4
       mostly works on Boot 4 but ENC(...) replacement in environment variables did not. A failure is a runtime
       decryption failure (DB passwords), not a build error.
-    replacement: com.github.ulisesbocchio:jasypt-spring-boot-starter (latest)
+    replacement: com.github.ulisesbocchio:jasypt-spring-boot-starter (4.x)
     replacement_version: 4.0.4
     followup: >-
       Bump to 4.0.4, start the application once and confirm the ENC(...) values decrypt; values encrypted with the old
@@ -1333,7 +1354,7 @@ advisories:
       4.0.4로 올리고 애플리케이션을 한 번 기동해 `ENC(...)` 값이 복호화되는지 확인해 주세요. 예전 기본값 PBEWithMD5AndDES로 암호화한 값은
       `jasypt.encryptor.algorithm=PBEWithMD5AndDES`와
       `iv-generator-classname=org.jasypt.iv.NoIvGenerator`를 설정해야 합니다.
-    replacement_ko: "`com.github.ulisesbocchio:jasypt-spring-boot-starter`(최신 버전)"
+    replacement_ko: "`com.github.ulisesbocchio:jasypt-spring-boot-starter`(4.x 버전)"
     docs:
       - https://github.com/ulisesbocchio/jasypt-spring-boot
       - https://github.com/ulisesbocchio/jasypt-spring-boot/issues/429
@@ -1371,15 +1392,16 @@ advisories:
     status: eol
     title: Bitronix Transaction Manager is EOL (2.1.4, 2014) and javax.transaction-only
     summary: >-
-      org.codehaus.btm:btm stopped at 2.1.4 and implements javax.transaction; there is no Jakarta build and Boot
-      dropped its starter, so it cannot serve jakarta.transaction code.
+      org.codehaus.btm:btm's last release is 2.1.4, with none since (Maven Central, checked 2026-12); it
+      implements javax.transaction, there is no Jakarta build and Boot dropped its starter, so it cannot serve
+      jakarta.transaction code.
     replacement: com.atomikos:transactions-spring-boot4-starter (or Narayana)
     replacement_version: 6.0.1
     followup: Replace the transaction-manager configuration (XA datasources, BitronixTransactionManager bean) with Atomikos 6 or Narayana and test the XA flows.
     title_ko: "Bitronix Transaction Manager는 지원이 종료되었고(2.1.4, 2014) javax.transaction 전용입니다"
     summary_ko: >-
-      `org.codehaus.btm:btm`은 2.1.4가 마지막이고 javax.transaction을 구현합니다. Jakarta 버전이 없고 Spring Boot에서도
-      starter가 빠져서, jakarta.transaction 코드에는 쓸 수 없습니다.
+      Bitronix(`org.codehaus.btm:btm`)는 2.1.4 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인).
+      javax.transaction을 구현하고 Jakarta 버전이 없으며 Spring Boot에서도 starter가 빠져서, jakarta.transaction 코드에는 쓸 수 없습니다.
     followup_ko: >-
       트랜잭션 매니저 설정(XA 데이터소스, `BitronixTransactionManager` 빈)을 Atomikos 6이나 Narayana로 바꾸고 XA 흐름을 테스트해
       주세요.
@@ -1393,7 +1415,7 @@ advisories:
     status: eol
     title: Commons Collections 3.2.2 is EOL — migrate to commons-collections4
     summary: >-
-      3.2.2 (2015) is the last 3.x; it compiles on Java 21 and has no javax dependency, so the build stays green
+      commons-collections 3.2.2 (2015) compiles on Java 21 and has no javax dependency, so the build stays green
       (commons-beanutils 1.11.0 still depends on it). The upstream recipe UpgradeApacheCommonsCollections_3_4
       (rewrite-apache 2.30.0, not run by sbmig) shows the mapping: dependency → commons-collections4, IdentityMap →
       IdentityHashMap, FastArrayList → CopyOnWriteArrayList, MapUtils.EMPTY_MAP / ListUtils.EMPTY_LIST → Collections.*
@@ -1405,11 +1427,11 @@ advisories:
       classpath while commons-beanutils 1.x still needs it.
     title_ko: "Commons Collections 3.2.2는 지원이 종료되었습니다. commons-collections4로 옮겨 주세요"
     summary_ko: >-
-      3.2.2(2015)가 마지막 3.x입니다. Java 21에서 컴파일되고 javax 의존성도 없어 빌드는 성공합니다(commons-beanutils 1.11.0이 아직 이
-      라이브러리에 의존합니다). sbmig가 실행하지 않는 upstream 레시피 `UpgradeApacheCommonsCollections_3_4`(rewrite-apache
-      2.30.0)에 변환 기준이 있습니다. 의존성은 commons-collections4로, `IdentityMap`은 `IdentityHashMap`,
-      `FastArrayList`는 `CopyOnWriteArrayList`, `MapUtils.EMPTY_MAP` / `ListUtils.EMPTY_LIST`는
-      `Collections.*`, `org.apache.commons.collections`는 `collections4`로 바꾸며, 제네릭 수정도 함께 필요합니다.
+      commons-collections 3.2.2 버전(2015년)은 Java 21에서 컴파일되고 javax 의존성도 없어 빌드는 성공합니다(commons-beanutils 1.11.0 버전도 아직
+      이 라이브러리에 의존합니다). sbmig가 실행하지 않는 upstream 레시피 `UpgradeApacheCommonsCollections_3_4`(rewrite-apache 2.30.0)에
+      변환 기준이 있습니다. 의존성은 commons-collections4 라이브러리로, `IdentityMap` 클래스는 `IdentityHashMap` 클래스로, `FastArrayList`
+      클래스는 `CopyOnWriteArrayList` 클래스로, `MapUtils.EMPTY_MAP` / `ListUtils.EMPTY_LIST` 상수는 `Collections.*` 상수로,
+      `org.apache.commons.collections` 패키지는 `collections4` 패키지로 바꾸며, 제네릭 수정도 함께 필요합니다.
     followup_ko: >-
       commons-collections4로 옮겨 주세요(raw 타입 / 제네릭 수정 포함). commons-beanutils 1.x가 필요로 하는 동안은
       commons-collections 3을 classpath에 남겨 두세요.
@@ -1423,9 +1445,10 @@ advisories:
     status: superseded
     title: Dozer 5 (net.sf.dozer) → com.github.dozermapper:dozer-core 7.0.0 (new packages; project inactive)
     summary: >-
-      net.sf.dozer:dozer stopped at 5.5.1 (2014). The successor com.github.dozermapper:dozer-core 7.0.0 (2024) is on
-      jakarta.xml.bind / jakarta.el with packages moved org.dozer.* → com.github.dozermapper.core.*
-      (DozerBeanMapper → DozerBeanMapperBuilder); its README calls the project inactive and points to MapStruct.
+      net.sf.dozer:dozer's last release is 5.5.1 (2014), with none since (Maven Central, checked 2026-12). The
+      successor com.github.dozermapper:dozer-core 7.0.0 (2024) is on jakarta.xml.bind / jakarta.el with packages
+      moved org.dozer.* → com.github.dozermapper.core.* (DozerBeanMapper → DozerBeanMapperBuilder); its README
+      calls the project inactive and points to MapStruct.
     replacement: com.github.dozermapper:dozer-core (short term) or MapStruct
     replacement_version: 7.0.0
     followup: >-
@@ -1433,10 +1456,10 @@ advisories:
       with DozerBeanMapperBuilder.create()…build() and update the mapping XML namespace — or port the mappers to MapStruct.
     title_ko: "Dozer 5(net.sf.dozer)는 com.github.dozermapper:dozer-core 7.0.0으로 바뀌었습니다(패키지 변경, 프로젝트는 비활성 상태)"
     summary_ko: >-
-      `net.sf.dozer:dozer`는 5.5.1(2014)이 마지막입니다. 후속인 `com.github.dozermapper:dozer-core` 7.0.0(2024)은
-      jakarta.xml.bind / jakarta.el 기반이고, 패키지가 `org.dozer.*`에서 `com.github.dozermapper.core.*`로
-      옮겨졌습니다(`DozerBeanMapper`는 `DozerBeanMapperBuilder`로). README에는 프로젝트가 비활성 상태이며 MapStruct를 쓰라고 적혀
-      있습니다.
+      Dozer(`net.sf.dozer:dozer`)는 2014년에 나온 5.5.1 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인).
+      후속인 `com.github.dozermapper:dozer-core` 라이브러리(7.0.0, 2024년)는 jakarta.xml.bind / jakarta.el 기반이고, 패키지가
+      `org.dozer.*` 패키지에서 `com.github.dozermapper.core.*` 패키지로 옮겨졌습니다(`DozerBeanMapper` 클래스는
+      `DozerBeanMapperBuilder` 클래스로). README에는 프로젝트가 비활성 상태이니 MapStruct를 쓰라고 적혀 있습니다.
     followup_ko: >-
       좌표를 바꾸고 `org.dozer` import를 `com.github.dozermapper.core`로, `new DozerBeanMapper(...)`를
       `DozerBeanMapperBuilder.create()…build()`로 바꾼 뒤 매핑 XML의 네임스페이스를 고쳐 주세요. 아니면 매퍼를 MapStruct로 옮겨
@@ -1451,8 +1474,9 @@ advisories:
     status: eol
     title: Orika 1.5.4 (2019) is EOL and fails on Java 17+ without --add-opens
     summary: >-
-      Last release 1.5.4 (2019). It compiles, but on Java 17+ fails at runtime with InaccessibleObjectException
-      ("module java.base does not open java.lang") — upstream issue #377, open since 2021.
+      Orika's last release is 1.5.4 (2019), with none since (Maven Central, checked 2026-12). It compiles, but on
+      Java 17+ fails at runtime with InaccessibleObjectException ("module java.base does not open java.lang") —
+      upstream issue #377, open since 2021.
     replacement: MapStruct (org.mapstruct:mapstruct) or ModelMapper
     replacement_version: mapstruct 1.6.3
     followup: >-
@@ -1460,8 +1484,9 @@ advisories:
       external Tomcat / java -jar; long term port the mappers to MapStruct.
     title_ko: "Orika 1.5.4(2019)는 지원이 종료되었고, Java 17 이상에서는 --add-opens 없이 실패합니다"
     summary_ko: >-
-      마지막 릴리스는 1.5.4(2019)입니다. 컴파일은 되지만 Java 17 이상에서는 실행 중에 `InaccessibleObjectException`("module
-      java.base does not open java.lang")이 납니다(upstream 이슈 #377, 2021년부터 해결되지 않음).
+      Orika는 2019년에 나온 1.5.4 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). 컴파일은 되지만 Java 17 이상에서는
+      실행 중에 `InaccessibleObjectException` 예외("module java.base does not open java.lang")가 납니다(upstream 이슈 #377,
+      2021년부터 해결되지 않음).
     followup_ko: >-
       당장은 외부 Tomcat이나 `java -jar`로 실행할 때 JVM 옵션에 `--add-opens java.base/java.lang=ALL-UNNAMED`(필요하면
       java.util도)를 추가해 주세요. 길게 보면 매퍼를 MapStruct로 옮겨야 합니다.
@@ -1472,7 +1497,9 @@ advisories:
   - id: elasticsearch-rest-high-level
     artifacts: ["org.elasticsearch.client:elasticsearch-rest-high-level-client", "org.elasticsearch.client:transport"]
     status: eol
-    title: Elasticsearch RestHighLevelClient is EOL (last 7.17.29) and not managed by Boot 4
+    title: >-
+      Elasticsearch RestHighLevelClient is EOL (last release 7.17.29, none since; checked 2026-12) and not managed
+      by Boot 4
     summary: >-
       No HLRC release after 7.17.29; the Boot 4.1 BOM manages co.elastic.clients:elasticsearch-java 9.4.2 instead, so
       after the parent swap the dependency loses its version ("dependencies.dependency.version is missing") or, pinned,
@@ -1482,7 +1509,8 @@ advisories:
     followup: >-
       Port RestHighLevelClient calls (SearchRequest / SearchSourceBuilder / QueryBuilders) to ElasticsearchClient
       builders; short-term fallback: pin 7.17.29 explicitly (compiles; cluster compatibility is the owners' call).
-    title_ko: "Elasticsearch RestHighLevelClient는 지원이 종료되었고(마지막 7.17.29) Spring Boot 4 BOM에 없습니다"
+    title_ko: >-
+      Elasticsearch RestHighLevelClient는 지원이 종료되었고(7.17.29 버전이 마지막 정식 릴리스, 2026년 12월 확인) Spring Boot 4 BOM에 없습니다
     summary_ko: >-
       7.17.29 이후 HLRC 릴리스가 없고, Spring Boot 4.1 BOM에는 대신 `co.elastic.clients:elasticsearch-java` 9.4.2가
       있습니다. 그래서 부모 pom을 바꾸면 이 의존성은 버전이 없어지거나("dependencies.dependency.version is missing"), 버전을 직접 적으면
@@ -1502,17 +1530,19 @@ advisories:
     status: eol
     title: Spring Data Solr is EOL (4.3.15, 2021) — Boot 3+ has no Solr support; use SolrJ directly
     summary: >-
-      spring-data-solr stopped at 4.3.15 and spring-boot-starter-data-solr is gone (no Solr artifact in the Boot 4.1
-      BOM). SolrJ itself has no javax EE dependency (9.11.0 = Java 11, 10.0.0 = Java 17) and is not managed by Boot;
-      SolrRepository / SolrTemplate code does not survive Spring 7.
+      spring-data-solr's last release is 4.3.15, with none since (Maven Central, checked 2026-12), and
+      spring-boot-starter-data-solr is gone (no Solr artifact in the Boot 4.1 BOM). SolrJ itself has no javax EE
+      dependency (9.11.0 = Java 11, 10.0.0 = Java 17) and is not managed by Boot; SolrRepository / SolrTemplate
+      code does not survive Spring 7.
     replacement: org.apache.solr:solr-solrj (a SolrClient bean defined by the project)
     replacement_version: 9.11.0 (Solr 9 servers) / 10.0.0
     followup: Replace SolrTemplate / SolrCrudRepository with a SolrClient bean and explicit queries; match the SolrJ major to the Solr server.
     title_ko: "Spring Data Solr는 지원이 종료되었고(4.3.15, 2021) Spring Boot 3부터 Solr 지원이 없습니다. SolrJ를 직접 써 주세요"
     summary_ko: >-
-      spring-data-solr는 4.3.15가 마지막이고 spring-boot-starter-data-solr도 없어졌습니다(Spring Boot 4.1 BOM에 Solr
-      아티팩트가 없습니다). SolrJ 자체는 javax EE 의존성이 없지만(9.11.0은 Java 11, 10.0.0은 Java 17) Spring Boot BOM에 없고,
-      `SolrRepository` / `SolrTemplate` 코드는 Spring 7에서 동작하지 않습니다.
+      spring-data-solr는 4.3.15 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인).
+      spring-boot-starter-data-solr도 없어졌습니다(Spring Boot 4.1 BOM에 Solr 아티팩트가 없습니다). SolrJ 자체는 javax EE 의존성이
+      없지만(SolrJ 9.11.0 버전은 Java 11, 10.0.0 버전은 Java 17) Spring Boot BOM에 없고, `SolrRepository` / `SolrTemplate` 코드는
+      Spring 7에서 동작하지 않습니다.
     followup_ko: >-
       `SolrTemplate` / `SolrCrudRepository`를 `SolrClient` 빈과 직접 작성한 쿼리로 바꿔 주세요. SolrJ 메이저 버전은 Solr 서버
       버전에 맞춰 주세요.
@@ -1530,12 +1560,13 @@ advisories:
     status: eol
     title: Jackson 1.x (org.codehaus.jackson) is end of life
     summary: >-
-      Last release 1.9.13 (2013). The Framework 7 / Boot 4 chains run CodehausToFasterXML, but it maps only 11 types
-      (ObjectMapper, JsonSerializer, map.annotate.JsonSerialize(+Inclusion), AnnotationIntrospector(+Pair),
-      Jaxb / Jackson / NopAnnotationIntrospector, Serialization / DeserializationConfig$Feature) and 3 packages
-      (annotate, map.ext, map.ser). org.codehaus.jackson.JsonNode / JsonParser / JsonGenerator / JsonFactory,
-      type.TypeReference, map.JsonMappingException, map.JsonDeserializer and node.* are NOT mapped and end up as
-      "package org.codehaus.jackson… does not exist" in the fix loop.
+      Jackson 1 (org.codehaus.jackson)'s last release is 1.9.13 (2013), with none since (Maven Central, checked
+      2026-12). The Framework 7 / Boot 4 chains run CodehausToFasterXML, but it maps only 11 types (ObjectMapper,
+      JsonSerializer, map.annotate.JsonSerialize(+Inclusion), AnnotationIntrospector(+Pair), Jaxb / Jackson /
+      NopAnnotationIntrospector, Serialization / DeserializationConfig$Feature) and 3 packages (annotate, map.ext,
+      map.ser). org.codehaus.jackson.JsonNode / JsonParser / JsonGenerator / JsonFactory, type.TypeReference,
+      map.JsonMappingException, map.JsonDeserializer and node.* are NOT mapped and end up as "package
+      org.codehaus.jackson… does not exist" in the fix loop.
     replacement: tools.jackson.core:jackson-databind (Jackson 3; Boot 4 default) or com.fasterxml.jackson.core:jackson-databind
     replacement_version: Boot 4.1 managed (Jackson 3.1.4 / Jackson 2 2.21.4)
     followup: >-
@@ -1543,13 +1574,14 @@ advisories:
       (de)serializers) and @JsonSerialize(include=...) behaviour.
     title_ko: "Jackson 1.x(org.codehaus.jackson)는 지원이 종료되었습니다"
     summary_ko: >-
-      마지막 릴리스는 1.9.13(2013)입니다. Spring Framework 7 / Spring Boot 4 레시피가 `CodehausToFasterXML`을 실행하지만,
-      이 레시피는 타입 11개(`ObjectMapper`, `JsonSerializer`, `map.annotate.JsonSerialize`(+`Inclusion`),
-      `AnnotationIntrospector`(+`Pair`), `Jaxb` / `Jackson` / `NopAnnotationIntrospector`,
-      `Serialization` / `DeserializationConfig$Feature`)와 패키지 3개(`annotate`, `map.ext`, `map.ser`)만
-      바꿉니다. `org.codehaus.jackson.JsonNode` / `JsonParser` / `JsonGenerator` / `JsonFactory`,
-      `type.TypeReference`, `map.JsonMappingException`, `map.JsonDeserializer`, `node.*`은 바뀌지 않아 자동 수정
-      단계에서 "package org.codehaus.jackson… does not exist" 오류로 나타납니다.
+      Jackson 1(`org.codehaus.jackson`)은 2013년에 나온 1.9.13 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월
+      확인). Spring Framework 7 / Spring Boot 4 레시피가 `CodehausToFasterXML` 레시피를 실행하지만, 이 레시피가 바꾸는 것은 타입
+      11개(`ObjectMapper`, `JsonSerializer`, `map.annotate.JsonSerialize`(+`Inclusion`),
+      `AnnotationIntrospector`(+`Pair`), `Jaxb` / `Jackson` / `NopAnnotationIntrospector`, `Serialization` /
+      `DeserializationConfig$Feature`)와 패키지 3개(`annotate`, `map.ext`, `map.ser`)뿐입니다.
+      `org.codehaus.jackson.JsonNode` / `JsonParser` / `JsonGenerator` / `JsonFactory`, `type.TypeReference`,
+      `map.JsonMappingException`, `map.JsonDeserializer`, `node.*` 타입은 바뀌지 않아 자동 수정 단계에서 "package
+      org.codehaus.jackson… does not exist" 오류로 나타납니다.
     followup_ko: >-
       자동 수정 단계에서 옮긴 나머지 `org.codehaus.jackson.*` 코드(`JsonNode`, `TypeReference`, 커스텀 serializer /
       deserializer)와 `@JsonSerialize(include=...)`의 동작을 검토해 주세요.
@@ -1565,8 +1597,9 @@ advisories:
     status: eol
     title: Jackson 1.x (org.codehaus.jackson) is end of life (no Spring recipe chain migrates it here)
     summary: >-
-      Last release 1.9.13 (2013); it still compiles (jackson-mapper-asl / jackson-core-asl stay on their as-is
-      version), but nothing migrates non-Spring projects to Jackson 2 / 3 automatically.
+      Jackson 1 (org.codehaus.jackson)'s last release is 1.9.13 (2013), with none since (Maven Central, checked
+      2026-12). It still compiles (jackson-mapper-asl / jackson-core-asl stay on their as-is version), but nothing
+      migrates non-Spring projects to Jackson 2 / 3 automatically.
     replacement: tools.jackson.core:jackson-databind (Jackson 3; Boot 4 default) or com.fasterxml.jackson.core:jackson-databind
     replacement_version: Boot 4.1 managed (Jackson 3.1.4 / Jackson 2 2.21.4)
     followup: >-
@@ -1574,8 +1607,9 @@ advisories:
       (de)serializers; @JsonSerialize(include=...) → @JsonInclude) and drop jackson-mapper-asl / jackson-core-asl.
     title_ko: "Jackson 1.x(org.codehaus.jackson)는 지원이 종료되었습니다(이 프로젝트 유형에는 자동 변환 레시피가 없습니다)"
     summary_ko: >-
-      마지막 릴리스는 1.9.13(2013)입니다. jackson-mapper-asl / jackson-core-asl이 기존 버전 그대로 남아 컴파일은 되지만, Spring을
-      쓰지 않는 프로젝트는 Jackson 2 / 3으로 자동 변환되지 않습니다.
+      Jackson 1(`org.codehaus.jackson`)은 2013년에 나온 1.9.13 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월
+      확인). jackson-mapper-asl / jackson-core-asl 라이브러리가 기존 버전 그대로 남아 컴파일은 되지만, Spring을 쓰지 않는 프로젝트를 Jackson 2나
+      Jackson 3 버전으로 자동 변환하는 단계는 없습니다.
     followup_ko: >-
       `org.codehaus.jackson.*`을 `com.fasterxml.jackson.*`으로 옮기고(`ObjectMapper`, `JsonNode`,
       `TypeReference`, 커스텀 serializer / deserializer, `@JsonSerialize(include=...)`는 `@JsonInclude`로)
@@ -1591,7 +1625,7 @@ advisories:
     status: eol
     title: json-lib (net.sf.json) is end of life
     summary: >-
-      Last release 2.4 (2010); 2.4 has only classified jars (json-lib-2.4-jdk15.jar), so the dependency needs
+      json-lib 2.4 (2010) has only classified jars (json-lib-2.4-jdk15.jar), so the dependency needs
       <classifier>jdk15</classifier> or it does not resolve. It compiles on Java 21 but drags commons-lang 2,
       commons-collections 3, commons-beanutils and ezmorph onto the compile classpath.
     replacement: Jackson (tools.jackson.core:jackson-databind, Boot 4 default) or com.google.code.gson:gson
@@ -1599,9 +1633,9 @@ advisories:
     followup: Replace JSONObject.fromObject / JSONArray / JSONSerializer with ObjectMapper; keep the jdk15 classifier while json-lib is still used.
     title_ko: "json-lib(net.sf.json)은 지원이 종료되었습니다"
     summary_ko: >-
-      마지막 릴리스는 2.4(2010)입니다. 2.4에는 classifier가 붙은 jar(json-lib-2.4-jdk15.jar)만 있어서 의존성에
-      `<classifier>jdk15</classifier>`가 없으면 받아지지 않습니다. Java 21에서 컴파일은 되지만 commons-lang 2,
-      commons-collections 3, commons-beanutils, ezmorph가 compile classpath에 함께 들어옵니다.
+      json-lib 2.4 버전(2010년)에는 classifier가 붙은 jar(json-lib-2.4-jdk15.jar)만 있어서, 의존성에
+      `<classifier>jdk15</classifier>` 설정이 없으면 받아지지 않습니다. Java 21에서 컴파일은 되지만 commons-lang 2, commons-collections
+      3, commons-beanutils, ezmorph가 compile classpath에 함께 들어옵니다.
     followup_ko: >-
       `JSONObject.fromObject` / `JSONArray` / `JSONSerializer`를 `ObjectMapper`로 바꿔 주세요. json-lib을 쓰는
       동안은 jdk15 classifier를 그대로 두어야 합니다.
@@ -1616,7 +1650,7 @@ advisories:
     status: incompatible
     title: XStream needs --add-opens on Java 17+ and an explicit type allow-list
     summary: >-
-      Latest 1.4.21 (2024). It compiles on Java 21, but reflection-based converters need --add-opens
+      XStream 1.4.x compiles on Java 21, but reflection-based converters need --add-opens
       java.base/java.util=ALL-UNNAMED (and others) at runtime ("since Java 17 it is no longer possible to allow this
       access with a single runtime option"); without a security framework setup older versions are exposed to
       deserialization CVEs.
@@ -1625,9 +1659,9 @@ advisories:
     followup: Bump to 1.4.21, call xstream.allowTypes(...) / allowTypesByWildcard(...) and add the needed --add-opens to the run script (runtime).
     title_ko: "XStream은 Java 17 이상에서 --add-opens와 허용 타입 목록이 필요합니다"
     summary_ko: >-
-      최신 버전은 1.4.21(2024)입니다. Java 21에서 컴파일은 되지만 리플렉션 기반 converter는 실행할 때 `--add-opens
-      java.base/java.util=ALL-UNNAMED` 등이 필요합니다("since Java 17 it is no longer possible to allow this
-      access with a single runtime option"). 보안 프레임워크를 설정하지 않은 예전 버전은 역직렬화 취약점(CVE)에 노출됩니다.
+      XStream 1.4.x 버전은 Java 21에서 컴파일은 되지만, 리플렉션 기반 converter는 실행할 때 `--add-opens java.base/java.util=ALL-UNNAMED`
+      같은 옵션이 필요합니다("since Java 17 it is no longer possible to allow this access with a single runtime option"). 보안
+      프레임워크를 설정하지 않은 예전 버전은 역직렬화 취약점(CVE)에 노출됩니다.
     followup_ko: >-
       1.4.21로 올리고 `xstream.allowTypes(...)` / `allowTypesByWildcard(...)`를 호출하도록 고친 뒤, 실행 스크립트에 필요한
       `--add-opens`를 추가해 주세요(실행 환경 설정).
@@ -1642,7 +1676,7 @@ advisories:
     status: eol
     title: JDOM 1.x is end of life (JDOM 2 uses package org.jdom2)
     summary: >-
-      JDOM 1 (jdom:jdom 1.0, org.jdom:jdom 1.1.x, last 1.1.3) uses package org.jdom; JDOM 2 is org.jdom:jdom2
+      JDOM 1 (jdom:jdom 1.0, org.jdom:jdom 1.1.x) uses package org.jdom; JDOM 2 is org.jdom:jdom2
       (2.0.6.1, Boot-managed) with package org.jdom2 (org.jdom:jdom 2.0.x is already JDOM 2). It compiles on Java 21;
       no recipe in the pinned jars.
     replacement: org.jdom:jdom2
@@ -1650,9 +1684,9 @@ advisories:
     followup: Rename org.jdom.* imports to org.jdom2.* (the API is close) and swap the dependency.
     title_ko: "JDOM 1.x는 지원이 종료되었습니다(JDOM 2는 패키지 org.jdom2를 씁니다)"
     summary_ko: >-
-      JDOM 1(jdom:jdom 1.0, org.jdom:jdom 1.1.x, 마지막 1.1.3)은 패키지 `org.jdom`을 쓰고, JDOM 2는
-      `org.jdom:jdom2`(2.0.6.1, Spring Boot BOM에 버전 있음)이며 패키지는 `org.jdom2`입니다(org.jdom:jdom 2.0.x는 이미
-      JDOM 2입니다). Java 21에서 컴파일되며, sbmig가 쓰는 레시피에는 변환이 없습니다.
+      JDOM 1 버전(jdom:jdom 1.0, org.jdom:jdom 1.1.x)은 `org.jdom` 패키지를 쓰고, JDOM 2 버전은 `org.jdom:jdom2`
+      라이브러리(2.0.6.1, Spring Boot BOM에 버전 있음)이며 패키지는 `org.jdom2`입니다(org.jdom:jdom 2.0.x 버전은 이미 JDOM 2입니다). Java
+      21에서 컴파일되며, sbmig가 쓰는 레시피에는 변환이 없습니다.
     followup_ko: >-
       `org.jdom.*` import를 `org.jdom2.*`로 바꾸고(API는 거의 같습니다) 의존성을 바꿔 주세요.
     docs:
@@ -1663,10 +1697,11 @@ advisories:
     status: eol
     title: Apache Axis 1.x (JAX-RPC) is end of life
     summary: >-
-      Last release 1.4 (2006), built on javax.xml.rpc / javax.xml.soap with no Jakarta build. Client stubs compile only
-      while axis-jaxrpc + axis-saaj (javax namespace) are on the classpath (javax.xml.soap left the JDK in 11); the
-      jakarta package sweep renames javax.xml.soap → jakarta.xml.soap, which breaks code that hands SOAP objects to
-      Axis 1 APIs. AxisServlet (javax.servlet) cannot run on Tomcat 11 / Boot 4.
+      Axis 1's last release is 1.4 (2006), with none since (Maven Central, checked 2026-12); it is built on
+      javax.xml.rpc / javax.xml.soap with no Jakarta build. Client stubs compile only while axis-jaxrpc +
+      axis-saaj (javax namespace) are on the classpath (javax.xml.soap left the JDK in 11); the jakarta package
+      sweep renames javax.xml.soap → jakarta.xml.soap, which breaks code that hands SOAP objects to Axis 1 APIs.
+      AxisServlet (javax.servlet) cannot run on Tomcat 11 / Boot 4.
     replacement: JAX-WS client generated from the WSDL (com.sun.xml.ws:jaxws-rt + jaxws-maven-plugin), Apache CXF 4.x or Spring WS WebServiceTemplate
     replacement_version: jaxws-rt 4.0.5 / cxf-rt-frontend-jaxws 4.2.4 / spring-ws 5.0.2 (Boot-managed)
     followup: >-
@@ -1674,10 +1709,11 @@ advisories:
       axis-jaxrpc and axis-saaj 1.4 explicitly and plan the regeneration of the stubs with JAX-WS (wsimport) or CXF.
     title_ko: "Apache Axis 1.x(JAX-RPC)는 지원이 종료되었습니다"
     summary_ko: >-
-      마지막 릴리스는 1.4(2006)이고 javax.xml.rpc / javax.xml.soap 기반이며 Jakarta 버전이 없습니다. 클라이언트 stub은
-      axis-jaxrpc와 axis-saaj(javax 네임스페이스)가 classpath에 있을 때만 컴파일됩니다(javax.xml.soap은 JDK 11에서 빠졌습니다).
-      jakarta 패키지 변환이 `javax.xml.soap`을 `jakarta.xml.soap`으로 바꾸면 SOAP 객체를 Axis 1 API에 넘기는 코드가 깨지고,
-      `AxisServlet`(javax.servlet)은 Tomcat 11 / Spring Boot 4에서 실행되지 않습니다.
+      Axis 1 라이브러리는 2006년에 나온 1.4 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). javax.xml.rpc /
+      javax.xml.soap 기반이며 Jakarta 버전이 없습니다. 클라이언트 stub은 axis-jaxrpc와 axis-saaj 라이브러리(javax 네임스페이스)가 classpath에 있을
+      때만 컴파일됩니다(javax.xml.soap 패키지는 JDK 11에서 빠졌습니다). jakarta 패키지 변환이 `javax.xml.soap` 패키지를 `jakarta.xml.soap` 패키지로
+      바꾸면 SOAP 객체를 Axis 1 API에 넘기는 코드가 깨지고, `AxisServlet` 서블릿(javax.servlet)은 Tomcat 11 / Spring Boot 4에서 실행되지
+      않습니다.
     followup_ko: >-
       Axis 코드의 `javax.xml.rpc` / `javax.xml.soap` import는 그대로 두고(jakarta 이름 변경에서 제외), axis-jaxrpc와
       axis-saaj 1.4를 pom에 직접 선언해 주세요. stub은 JAX-WS(wsimport)나 CXF로 다시 생성할 계획을 세워 주세요.
@@ -1720,14 +1756,18 @@ advisories:
   - id: commons-configuration1
     artifacts: ["commons-configuration:commons-configuration"]
     status: eol
-    title: Commons Configuration 1.x is unmaintained (last 1.10, 2013); 2.x uses package org.apache.commons.configuration2
+    title: >-
+      Commons Configuration 1.x is unmaintained (last release 1.10, 2013); 2.x uses package
+      org.apache.commons.configuration2
     summary: >-
       1.10 still compiles on Java 21 but depends on commons-lang 2. Commons Configuration 2 has new coordinates, a new
       package and a builder-based API.
     replacement: org.apache.commons:commons-configuration2
     replacement_version: 2.15.1
     followup: Rewrite PropertiesConfiguration / XMLConfiguration use to configuration2 builders (FileBasedConfigurationBuilder) or Spring @ConfigurationProperties.
-    title_ko: "Commons Configuration 1.x는 유지보수되지 않습니다(마지막 1.10, 2013). 2.x는 패키지 org.apache.commons.configuration2를 씁니다"
+    title_ko: >-
+      Commons Configuration 1.x 버전은 유지보수되지 않습니다(2013년의 1.10 버전이 마지막 릴리스). 2.x 버전은
+      org.apache.commons.configuration2 패키지를 씁니다
     summary_ko: >-
       1.10은 Java 21에서 컴파일되지만 commons-lang 2에 의존합니다. Commons Configuration 2는 좌표와 패키지가 바뀌었고 builder 기반
       API를 씁니다.
@@ -1742,19 +1782,19 @@ advisories:
     status: eol
     title: cglib is unmaintained and does not work reliably on JDK 17+
     summary: >-
-      Last release 3.3.0 (2019); its README says it "does not work well (or possibly at all?) in newer JDKs,
-      particularly JDK17+". It compiles and Spring uses its own repackaged org.springframework.cglib, so only project
-      code calling net.sf.cglib.* (Enhancer, BeanCopier) hits InaccessibleObjectException at runtime without
-      --add-opens java.base/java.lang=ALL-UNNAMED.
+      cglib's last release is 3.3.0 (2019), with none since (Maven Central, checked 2026-12); its README says it
+      "does not work well (or possibly at all?) in newer JDKs, particularly JDK17+". It compiles and Spring uses
+      its own repackaged org.springframework.cglib, so only project code calling net.sf.cglib.* (Enhancer,
+      BeanCopier) hits InaccessibleObjectException at runtime without --add-opens java.base/java.lang=ALL-UNNAMED.
     replacement: net.bytebuddy:byte-buddy (Boot-managed) or MapStruct / BeanUtils.copyProperties
     replacement_version: Boot 4.1 managed
     followup: Remove cglib when nothing uses it directly; replace BeanCopier / Enhancer use (MapStruct, BeanUtils.copyProperties, ByteBuddy).
     title_ko: "cglib은 유지보수되지 않고 JDK 17 이상에서 안정적으로 동작하지 않습니다"
     summary_ko: >-
-      마지막 릴리스는 3.3.0(2019)이고 README에 "does not work well (or possibly at all?) in newer JDKs,
-      particularly JDK17+"라고 적혀 있습니다. 컴파일은 되고 Spring은 자체 재패키징한 `org.springframework.cglib`을 쓰므로,
-      `net.sf.cglib.*`(`Enhancer`, `BeanCopier`)를 직접 호출하는 프로젝트 코드만 `--add-opens
-      java.base/java.lang=ALL-UNNAMED` 없이 실행할 때 `InaccessibleObjectException`이 납니다.
+      cglib은 2019년에 나온 3.3.0 버전이 마지막 릴리스이고, 그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). README에는 "does not work
+      well (or possibly at all?) in newer JDKs, particularly JDK17+"라고 적혀 있습니다. 컴파일은 되고 Spring은 자체 재패키징한
+      `org.springframework.cglib` 패키지를 쓰므로, `net.sf.cglib.*` 클래스(`Enhancer`, `BeanCopier`)를 직접 호출하는 프로젝트 코드만
+      `--add-opens java.base/java.lang=ALL-UNNAMED` 옵션 없이 실행할 때 `InaccessibleObjectException` 예외가 납니다.
     followup_ko: >-
       cglib을 직접 쓰는 곳이 없으면 의존성을 빼 주세요. `BeanCopier` / `Enhancer`를 쓰는 곳은 MapStruct,
       `BeanUtils.copyProperties`, ByteBuddy로 바꿔 주세요.
@@ -1861,7 +1901,7 @@ advisories:
       net.sf.jxls:jxls-core 1.0.6 (2014) depends on poi 3.9; once POI is 5.x XLSTransformer fails at runtime against
       the removed POI 3 APIs. JXLS 2 (org.jxls:jxls-poi 2.14.0, POI 5.2.2, Java 8) and JXLS 3 (3.2.0, Java 17) use a
       different template syntax (jx:area comments) and API.
-    replacement: org.jxls:jxls-poi (2.x for minimal change, 3.x current)
+    replacement: org.jxls:jxls-poi (2.x for minimal change, 3.x otherwise)
     replacement_version: 2.14.0 / 3.2.0
     followup: Keep POI 3.x pinned for the JXLS 1 modules (if the owners accept it) or port the templates to jx:area markup and JxlsHelper (2.x).
     title_ko: "JXLS 1.x(XLSTransformer)는 POI 3.x용이고 유지보수되지 않습니다"
@@ -1872,7 +1912,7 @@ advisories:
     followup_ko: >-
       JXLS 1을 쓰는 모듈에 POI 3.x 버전을 직접 지정해 둘지(담당 팀이 받아들이는 경우), 템플릿을 jx:area 표기와 `JxlsHelper`(2.x)로 옮길지 정해
       주세요.
-    replacement_ko: "`org.jxls:jxls-poi`(변경을 최소로 하려면 2.x, 최신은 3.x)"
+    replacement_ko: "`org.jxls:jxls-poi`(변경을 최소로 하려면 2.x, 아니면 3.x)"
     docs:
       - https://jxls.sourceforge.net/
       - https://repo1.maven.org/maven2/org/jxls/jxls-poi/
@@ -1931,18 +1971,19 @@ advisories:
     status: superseded
     title: Mockito 1.x / 2.x tests do not compile against the managed Mockito 5
     summary: >-
-      Boot 4.1 manages mockito 5.23.0; mockito-all stopped at 1.10.19 / 2.0.2-beta and is not managed. The verified
-      recipe Mockito1to5Migration exists; Boot 4 also removed @MockBean / @SpyBean (→ @MockitoBean / @MockitoSpyBean).
-      Irrelevant while build.skip_test_compile is true (company runs).
+      Boot 4.1 manages mockito 5.23.0; mockito-all is not managed and its last release is 1.10.19 (with 2.0.2-beta
+      as a beta), none since (Maven Central, checked 2026-12). The verified recipe Mockito1to5Migration exists;
+      Boot 4 also removed @MockBean / @SpyBean (→ @MockitoBean / @MockitoSpyBean). Irrelevant while
+      build.skip_test_compile is true (company runs).
     replacement: org.mockito:mockito-core (+ mockito-junit-jupiter)
     replacement_version: 5.23.0 (Boot 4.1 managed)
     followup: Replace mockito-all with mockito-core and run Mockito1to5Migration when the tests come back into scope.
     title_ko: "Mockito 1.x / 2.x 테스트는 Spring Boot BOM의 Mockito 5로 컴파일되지 않습니다"
     summary_ko: >-
-      Spring Boot 4.1 BOM의 mockito 버전은 5.23.0이고, mockito-all은 1.10.19 / 2.0.2-beta가 마지막이며 BOM에 없습니다.
-      검증된 레시피 `Mockito1to5Migration`이 있고, Spring Boot 4에서는 `@MockBean` / `@SpyBean`도
-      삭제되었습니다(`@MockitoBean` / `@MockitoSpyBean`으로 대체). `build.skip_test_compile`이 true인 동안(사내 실행)은
-      영향이 없습니다.
+      Spring Boot 4.1 BOM의 mockito 버전은 5.23.0입니다. mockito-all 라이브러리는 BOM에 없고, 1.10.19 버전(베타 2.0.2-beta)이 마지막 릴리스이며
+      그 뒤로 새 버전이 없습니다(Maven Central, 2026년 12월 확인). 검증된 레시피 `Mockito1to5Migration` 레시피가 있고, Spring Boot 4에서는
+      `@MockBean` / `@SpyBean` 애노테이션도 삭제되었습니다(`@MockitoBean` / `@MockitoSpyBean` 애노테이션으로 대체).
+      `build.skip_test_compile` 설정이 true인 동안(사내 실행)은 영향이 없습니다.
     followup_ko: >-
       테스트를 다시 빌드 대상에 넣을 때 mockito-all을 mockito-core로 바꾸고 `Mockito1to5Migration`을 실행해 주세요.
     replacement_ko: "`org.mockito:mockito-core`와 `mockito-junit-jupiter`"
@@ -1952,14 +1993,14 @@ advisories:
   - id: powermock
     artifacts: ["org.powermock:*"]
     status: eol
-    title: PowerMock is unmaintained (last 2.0.9, 2020) and supports only Mockito 2 / JUnit 4
+    title: PowerMock is unmaintained (last release 2.0.9, 2020; none since) and supports only Mockito 2 / JUnit 4
     summary: >-
       powermock-api-mockito2 2.0.9 depends on Mockito 2 APIs and has no JUnit 5 runner; with the managed Mockito 5 the
       tests fail. The verified recipe ReplacePowerMockito rewrites mockStatic / when / spy / Whitebox to plain Mockito.
     replacement: org.mockito:mockito-core (MockedStatic / MockedConstruction)
     replacement_version: 5.23.0 (Boot 4.1 managed)
     followup: Remove PowerMock and rewrite private / final / static mocking with Mockito 5 (or refactor the code under test) when the tests come back into scope.
-    title_ko: "PowerMock은 유지보수되지 않고(마지막 2.0.9, 2020) Mockito 2 / JUnit 4만 지원합니다"
+    title_ko: PowerMock은 유지보수되지 않고(2020년의 2.0.9 버전이 마지막 릴리스) Mockito 2 / JUnit 4만 지원합니다
     summary_ko: >-
       powermock-api-mockito2 2.0.9는 Mockito 2 API에 의존하고 JUnit 5 runner가 없어서, Spring Boot BOM의 Mockito
       5에서는 테스트가 실패합니다. 검증된 레시피 `ReplacePowerMockito`가 `mockStatic` / `when` / `spy` / `Whitebox`를 일반

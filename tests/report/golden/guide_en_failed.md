@@ -40,7 +40,7 @@ Removed: `javax.servlet:javax.servlet-api:4.0.1`
 
 | library | as-is | status | what we did | outcome | what you do next | docs |
 |---|---|---|---|---|---|---|
-| **hystrix** | 2.2.10.RELEASE | eol | built with the as-is version pinned | ⚠ still present | Configure the circuit breakers by name. → `org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j` managed by the Spring Cloud BOM | [1](https://docs.example.com/r4j), [2](https://docs.example.com/r4j-start) |
+| **hystrix** | 2.2.10.RELEASE | eol | as-is version kept; the final build did not pass | ⚠ still present | Configure the circuit breakers by name. → `org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j` managed by the Spring Cloud BOM | [1](https://docs.example.com/r4j), [2](https://docs.example.com/r4j-start) |
 | **jdk-removed-apis** | - | incompatible | replaced during the run | ✅ replaced | Review the ported JDK API calls. → `java.util.Base64` | [1](https://openjdk.org/jeps/320) |
 
 ### From here on, your team
