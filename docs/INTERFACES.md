@@ -5782,8 +5782,10 @@ Completeness: pages start at 0 and are read until `totalElements` items arrived 
 read, an early empty page, a `totalElements` that changes between pages, more or fewer items than announced, a duplicate
 `(kind, id, identifier, version)` or matched path, an item without id → incomplete. Summary reconciliation
 (`remediation.ivas_summary_check`, default `exact`; the company's existing IVAS client compares `components.total` with the number
-of `libraryvulnerabilities` detail rows, user 2026-11-11): `components.total` must EQUAL the library rows returned over all pages
-(counted before de-duplication; skipped when the library pages already failed — `page_missing` / `total_mismatch`), else
+of `libraryvulnerabilities` detail rows, user 2026-11-11): `components.total` must EQUAL the number of DISTINCT library
+vulnerabilities returned over all pages (since v2.1z-cu: IVAS lists a vulnerability once per place it was found and the summary
+counts it once, so rows with the same key are merged first; until then the ROWS were counted and a complete scan with repeats was
+refused; skipped when the library pages already failed — `page_missing` / `total_mismatch`), else
 `summary_mismatch` with both numbers in the note. `swComponents` ↔ sw and `fileComponents` ↔ file main + potential are compared
 zero / non-zero only (that mapping is not confirmed; the note says so). `nonzero` compares `components` zero / non-zero as well —
 the operator's switch if the real count means something else; not in the policy hash. The five categories without a detail
@@ -9538,3 +9540,50 @@ confirmed once. A report without the record renders as before.
   and a name prefix in the engine.
 - Not checked: the company repository and cluster, Job mode, a real model on the completion cases beyond the
   recorded answers of the fixtures.
+
+## v2.1z-cu — IVAS lists a library vulnerability once per place: rows are merged, the summary counts distinct ones
+
+A remediation at the company ended `INCOMPLETE scan_incomplete - baseline scan incomplete: duplicate_result,
+summary_mismatch` for a project that had passed before. The run's own records: `ivas_pages` `kind library, items
+54, total 54, pages 1`; 26 notes `library: <key> returned more than once`; `summary components.total=28 but 54
+library vulnerability rows were returned`. 54 − 26 = 28: the detail endpoint lists a library vulnerability once
+per place it was found, the summary counts it once. A finding's `detectedLocations` name module poms and jars
+inside `<module>/target/<name>.jar/BOOT-INF/lib/`, although sbmig's scan ZIP holds no `target/`: IVAS builds the
+source it receives. Both old rules had been written against a paging fault and here refused a complete scan,
+and the dropped second row took its locations with it.
+
+**Rules** (`sbmig/remediations/ivas.py`):
+- Library rows with the same key (`kind|id|identifier|version`) are ONE finding (`_library_findings`,
+  `_merge_library_rows`): locations in order without repeats; EVERY row's action code in `Finding.actions`
+  (distinct, in row order; empty for a finding from one row, where `action` is the only code); the highest
+  finite score; the first non-empty `patchedVersion`. **A finding is out of scope only when every one of its
+  codes is in `remediation.ignore_actions`** (`ivas.is_ignored`, the one place that decides; an empty or unknown
+  code is never ignored): the result does not depend on row order, and it is decided with the setting in force
+  when the stored scan is read, not with the setting of the scan's day. `action` is the representative for
+  display: the first OPEN code in row order (`PC` 패치 완료 and `IG` 조치 예외 are closed, every other code is
+  open; only when every row is closed, the first row's). One note per repeated key, `library: <key> listed <n> times (locations merged…)`, rows that disagree
+  first, each note bounded, at most 50 notes and a count line. No `duplicate_result` for a library row in
+  `exact` mode.
+- `remediation.ivas_summary_check: exact` compares `components.total` with the number of DISTINCT library keys;
+  the note names both and the row count. Not compared when a row was malformed or the pages were incomplete
+  (those are reasons already). `nonzero` cannot count: there a row identical in every field read to a row of an
+  EARLIER page is still `duplicate_result`; on the same page it is merged.
+- Unchanged: the rows read must equal `totalElements` (`page_missing`, `total_mismatch`); `sw`, `file_main`,
+  `file_potential` and `matched_files` keep their rules, `duplicate_result` included.
+- New: `Finding.actions`, written to `scans/<label>.json` (a file without it reads as before; the field enters
+  no hash); the `library` `ivas_pages` journal event carries `distinct`; `unknown_actions` looks at every code.
+- Known, safe direction: in `nonzero` mode two real per-place rows that read identical in every field and land
+  on different pages are called `duplicate_result`.
+
+**What catches a paging fault now.** A page missing, an early empty page, fewer rows than `totalElements`:
+`page_missing`, as before. A changed total: `total_mismatch`, as before. A row repeated on two pages while a
+vulnerability that is listed only once is lost: `summary_mismatch` in `exact` mode (one distinct key short),
+`duplicate_result` in `nonzero` mode. **Not caught in `exact` mode, accepted:** a row repeated on two pages
+while the row it displaced was another place of a vulnerability that still arrives through another row: no
+vulnerability is lost, one location is (it matters only for a jar Maven does not resolve, which is a manual
+review either way). Closing it would refuse a real scan whenever two equal rows straddle a page boundary.
+
+**Downstream.** A library Maven resolves is located through `dependency:tree`, not through the IVAS
+locations: one item and one proposal per pom, as before. A jar Maven does not resolve is looked for at the
+IVAS locations: with the merge both places reach the inventory (the second one used to be lost).
+Tests: `tests/remediations/test_ivas.py` (the photographed shape: 54 rows, 28 findings, complete).

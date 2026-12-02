@@ -94,7 +94,7 @@
 `pending_upload`만이면 확인 없이 멈춘다.
 파일 컴포넌트의 파일 목록 주소는 `…/result/filecomponents/{id}/matchedfiles`, ID(`11560|934982`)는 경로 조각 하나로 인코딩한다
 (`fileComponent.id` 먼저, 없으면 `ossId`).
-요약 대조(`remediation.ivas_summary_check`): `exact`(기본) = `components.total` == 라이브러리 취약점 행 수(중복 제거 전), 다르면
+요약 대조(`remediation.ivas_summary_check`): `exact`(기본) = `components.total` == 서로 다른 라이브러리 취약점 수(행은 합침), 다르면
 `summary_mismatch`. `nonzero` = 0 / 0 아님만(`swComponents`·`fileComponents`는 늘 이렇게).
 
 **파일 컴포넌트**(`remediation.file_components`, 기본 `report` | `count`): IVAS가 프로젝트 안 파일(정적 파일, pom 밖의 jar)에서 찾은 것은 고치지 않는다.

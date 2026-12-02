@@ -1183,7 +1183,8 @@ remediation:
   ivas_page_size: 100              # 결과 한 페이지의 크기
   ivas_project_prefix: sbmig       # IVAS 프로젝트 이름의 접두어: <접두어>-<작업 ID>-<baseline 또는 final-rN>
   # 검사 결과의 요약 대조 방식.
-  # exact: 요약의 components 건수와 라이브러리 취약점 상세 행 수가 같아야 검사 완료로 본다.
+  # exact: 요약의 components 건수와 서로 다른 라이브러리 취약점 수가 같아야 검사 완료로 본다.
+  #   IVAS는 한 취약점을 발견한 위치마다 한 행씩 보내므로, 같은 취약점의 여러 행은 하나로 합쳐 센다.
   # nonzero: 0인지 아닌지만 비교한다. 실제 IVAS의 건수 의미가 다르면 이 값으로 바꾼다.
   ivas_summary_check: exact
   policy:                          # 서버 정책: 버전 후보의 근거. 바뀌면 멈춰 있던 조치의 예전 계획은 무효가 된다

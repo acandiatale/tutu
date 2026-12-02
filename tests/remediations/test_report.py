@@ -738,3 +738,28 @@ def test_project_settings_are_one_calm_line_in_the_record(tmp_path):
     todo = md.split("## 해야 할 일", 1)[1].split("\n## ", 1)[0] if "## 해야 할 일" in md else ""
     assert "settings" not in todo and "maven.config" not in todo and "설정 파일" not in todo
     assert "제거한 뒤" not in md and "원문:" not in md.split("빌드 설정 점검", 1)[1].split("</details>", 1)[0]
+
+
+def test_a_merged_finding_whose_rows_disagree_shows_its_representative_code(tmp_path):
+    """One column, the representative code (the first open one). In scope when any row's code is: IG / NE stays under
+    the remaining findings with ignore_actions [IG]; PC / IG is listed as ignored only when both codes are ignored."""
+    from sbmig.remediations.models import Finding, ScanResult, write_json_atomic
+    state, paths = _company(tmp_path)
+    final = ScanResult.from_dict(json.loads(paths.scan("final-r1").read_text(encoding="utf-8")))
+    final.findings += [
+        Finding(id="CVE-2026-0301", kind="library", identifier="org.example:twice", version="1.0", action="NE",
+                actions=["IG", "NE"], score=7.5),
+        Finding(id="CVE-2026-0302", kind="library", identifier="org.example:closed", version="2.0", action="PC",
+                actions=["PC", "IG"], score=7.5)]
+    write_json_atomic(paths.scan("final-r1"), final.to_dict())
+    md = report.build_report_md(state, paths, ignore_actions=["IG"])
+    remaining = md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]
+    assert "| CVE-2026-0301 | `org.example:twice` | 1.0 | 조치 필요 (NE) |" in remaining
+    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in remaining
+    # the representative PC alone would be ignored under [PC]; the IG row is still in scope
+    md = report.build_report_md(state, paths, ignore_actions=["PC"])
+    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in \
+        md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]
+    md = report.build_report_md(state, paths, ignore_actions=["IG", "PC"])
+    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in md.split("## 조치 대상에서 제외한 항목", 1)[1]
+    assert "CVE-2026-0301" in md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]

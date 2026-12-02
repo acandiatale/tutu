@@ -544,8 +544,12 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   IVAS `actionDivCd` (company document): NE 조치 필요 / NP 조치계획 미등록 / PL 조치예정 / OT 조치일 경과 / PC 패치 완료 / IG 조치 예외 —
   `remediation.ignore_actions` (default EMPTY since the user relayed that the older implementation does not filter PC / IG) lists codes
   that are reported but neither planned nor counted as remaining (part of the policy hash). `remediation.ivas_summary_check: exact`
-  (default): `summary.components.total` must equal the library-vulnerability rows over all pages, else the scan is incomplete
-  (`nonzero` relaxes it; the older implementation compares the same way).
+  (default): `summary.components.total` must equal the number of DISTINCT library vulnerabilities over all pages, else the
+  scan is incomplete (`nonzero` relaxes it). IVAS lists a library vulnerability once per place it was found and counts it
+  once in the summary (a company run, 2026-12-02: 54 rows on one page, 26 keys twice, summary 28), so rows with the same
+  key (`kind|id|identifier|version`) are MERGED into one finding with every row's locations (v2.1z-cu); before that the
+  second row was dropped as `duplicate_result` and a complete scan ended `INCOMPLETE`. The rows read must still equal
+  `totalElements`; IVAS builds the uploaded source itself (locations name jars inside `target/…jar`, which sbmig never sends).
   A matched-files component id may contain `|` (`11560|934982`), sent as one encoded path segment. Flow: source ZIP → `baseline_build → baseline_scan → inventory → plan →
   apply → build → freeze_delivery → rescan → evaluate → report` with the company's scanner **IVAS** (LabradorLabs; env
   `IVAS_BASE_URL` / `IVAS_USER_ID` / `IVAS_PASSWORD`, Secret only). Hard rules: only Maven **version text** changes in existing

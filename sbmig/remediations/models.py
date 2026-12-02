@@ -282,7 +282,9 @@ class Finding(Record):
     version: str = ""
     patched_version: str = ""
     locations: list[str] = field(default_factory=list)
-    action: str = ""                  # action.actionDivCd 그대로
+    action: str = ""                  # action.actionDivCd 그대로. 여러 행을 합친 항목이면 대표 코드다
+    # 여러 행을 합친 항목에서 행마다 온 조치 구분 코드(중복 없이, 행 순서). 한 행으로 된 항목은 비어 있다
+    actions: list[str] = field(default_factory=list)
     score: float | None = None        # rating 중 가장 높은 점수
     component_id: str = ""            # 파일 컴포넌트 ID
     # True면 파일 컴포넌트의 파일 위치(matchedfiles)를 읽지 못했다
@@ -290,7 +292,7 @@ class Finding(Record):
 
     @property
     def key(self) -> str:
-        """중복 항목을 가려내는 키 (kind, id, identifier, version)를 반환한다."""
+        """같은 취약점인지 가려내는 키 (kind, id, identifier, version)를 반환한다."""
         return f"{self.kind}|{self.id}|{self.identifier}|{self.version}"
 
 

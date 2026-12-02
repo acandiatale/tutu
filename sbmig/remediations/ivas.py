@@ -8,13 +8,20 @@ scan incomplete instead of being guessed.
   or a 2xx without an id after the body may have left; only a failure before sending and a clear 4xx are
   `IvasError`.
 - Incomplete reasons: missing pages, a changed total, duplicate rows, counts that disagree with the summary,
-  an unsupported category (SW), HTTP errors. `components.total` must equal the library rows returned over all
-  pages, before de-duplication (`ivas_summary_check: exact`); `swComponents` / `fileComponents` and `nonzero`
-  mode only check zero vs non-zero.
+  an unsupported category (SW), HTTP errors. The rows read must equal `totalElements`.
+- Library rows: IVAS lists a library vulnerability once per place it was found, so rows with the same key
+  (`kind|id|identifier|version`) are merged into one finding (`_library_findings`: locations unioned, every
+  row's action code kept in `Finding.actions`, the first open code as the representative `action`, the highest
+  finite score, one bounded note per key). `ivas_summary_check: exact` compares
+  `components.total` with the number of DISTINCT keys (a row repeated by a paging fault while another is lost
+  leaves one vulnerability short of the summary). `nonzero` cannot count, so there a row identical in every
+  field to a row of an EARLIER PAGE is still `duplicate_result`. `swComponents` / `fileComponents` and
+  `nonzero` mode only check zero vs non-zero; file results keep `duplicate_result` for any repeat.
 - A file-component id may hold `|` (`11560|934982`); it goes into
   `…/result/filecomponents/{id}/matchedfiles` as one encoded path segment.
 - Action-code meanings live in `ACTION_MEANINGS`; the graph splits the findings by
-  `remediation.ignore_actions` (`split_findings`), an empty / unknown code stays actionable.
+  `remediation.ignore_actions` (`split_findings`): a finding is ignored only when EVERY code of it is ignored
+  (`finding_actions`); an empty / unknown code stays actionable.
 - File components (`remediation.file_components`, v2.1z-bc): with `report` (default) a failure while
   reading the file-component lists, a component's matched files or the `fileComponents` summary comparison is
   a note of the scan, never an incomplete reason; `ScanResult.file_complete` / `Finding.files_unread` say
@@ -32,6 +39,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -74,6 +82,9 @@ ACTION_MEANINGS: dict[str, str] = {
     "PC": "패치 완료",
     "IG": "조치 예외",
 }
+# 더 할 일이 없다는 뜻의 조치 구분 코드. 같은 취약점의 여러 행을 합칠 때 이 밖의 코드(빈 코드, 모르는 코드 포함)를 먼저 고른다.
+# 설정과 상관없이 고정한다. 저장한 검사는 나중에 그때의 remediation.ignore_actions로 다시 나누기 때문이다
+CLOSED_ACTIONS: frozenset[str] = frozenset({"PC", "IG"})
 # 기본값이 비어 있어서 모든 조치 구분 코드가 조치 대상이다. 기존 사내 구현도 PC, IG를 거르지 않는다
 DEFAULT_IGNORE_ACTIONS: tuple[str, ...] = ()
 
@@ -110,7 +121,7 @@ class IvasSettings:
     analysis_timeout_seconds: float = 120 * 60.0
     page_size: int = 100
     project_prefix: str = "sbmig"
-    # exact면 요약의 components 건수와 라이브러리 취약점 상세 행 수가 같아야 한다. nonzero는 0인지 아닌지만 본다
+    # exact면 요약의 components 건수와 서로 다른 라이브러리 취약점 수가 같아야 한다. nonzero는 0인지 아닌지만 본다
     summary_check: str = "exact"
     # report면 파일 컴포넌트를 읽지 못해도 검사를 미완료로 보지 않고 메모로 남긴다. count는 라이브러리와 같은 규칙이다
     file_components: str = "report"
@@ -318,10 +329,22 @@ def ignore_set(value: Any) -> frozenset[str]:
     return frozenset(n for n in (normalize_action(x) for x in value) if n)
 
 
+def finding_actions(finding: Finding) -> list[str]:
+    """항목의 조치 구분 코드를 모두 반환한다. 여러 행을 합친 항목은 행마다 온 코드, 아니면 대표 코드 하나다."""
+    return list(finding.actions) if finding.actions else [finding.action]
+
+
 def is_ignored(finding: Finding, ignore: frozenset[str]) -> bool:
-    """항목의 조치 구분 코드가 제외 대상이면 True를 반환한다. 빈 코드는 항상 조치 대상이다."""
-    norm = normalize_action(finding.action)
-    return bool(norm) and norm in ignore
+    """항목의 조치 구분 코드가 모두 제외 대상이면 True를 반환한다. 빈 코드는 항상 조치 대상이다.
+    여러 행을 합친 항목은 한 행이라도 조치 대상이면 조치 대상이다.
+
+    Codes = `actions` when present (a merged finding), else `[action]` (one row, or a scan stored before
+    `actions` existed). The result does not depend on row order or on which code `action` represents."""
+    for code in finding_actions(finding):
+        norm = normalize_action(code)
+        if not (norm and norm in ignore):
+            return False
+    return True
 
 
 def split_findings(findings: list[Finding], ignore: frozenset[str]) -> tuple[list[Finding], list[Finding]]:
@@ -372,9 +395,10 @@ def unknown_actions(findings: list[Finding]) -> list[str]:
     이런 항목도 조치 대상이다. 설정에 그 코드를 직접 넣은 경우에만 뺀다."""
     out = set()
     for f in findings:
-        norm = normalize_action(f.action)
-        if norm not in ACTION_MEANINGS:
-            out.add(norm or "(empty)")
+        for code in finding_actions(f):
+            norm = normalize_action(code)
+            if norm not in ACTION_MEANINGS:
+                out.add(norm or "(empty)")
     return sorted(out)
 
 
@@ -654,10 +678,12 @@ class _Collector:
 
 
 def _all_pages(client: Any, receipt: UploadReceipt, kind: str, size: int, col: _Collector,
-               component_id: str | None = None) -> tuple[list[Any], int | None, int]:
+               component_id: str | None = None,
+               page_of: list[int] | None = None) -> tuple[list[Any], int | None, int]:
     """한 종류의 결과를 마지막 페이지까지 읽는다.
     반환값은 (항목들, 첫 페이지의 totalElements, 읽은 페이지 수)다.
     빠진 페이지, 바뀐 전체 개수, 개수 불일치는 ``col``에 사유로 남긴다.
+    ``page_of``를 주면 항목마다 그 항목이 온 페이지 번호를 같은 순서로 채운다.
     무한 반복을 막도록 페이지 수에 상한(전체/크기 + 2)을 둔다."""
     what = kind if component_id is None else f"{kind}({component_id})"
     items: list[Any] = []
@@ -685,6 +711,8 @@ def _all_pages(client: Any, receipt: UploadReceipt, kind: str, size: int, col: _
                 failed = True
             break
         items.extend(pg.content)
+        if page_of is not None:
+            page_of.extend([page_no - 1] * len(pg.content))
         if len(items) >= total:
             break
         if page_no >= cap:
@@ -705,7 +733,7 @@ def _max_score(item: Mapping[str, Any]) -> float | None:
     if isinstance(rating, list):
         for r in rating:
             s = r.get("score") if isinstance(r, dict) else None
-            if isinstance(s, (int, float)) and not isinstance(s, bool):
+            if isinstance(s, (int, float)) and not isinstance(s, bool) and math.isfinite(s):
                 scores.append(float(s))
     return max(scores) if scores else None
 
@@ -734,6 +762,111 @@ def _library_finding(item: Any) -> Finding | None:
     return Finding(id=_scalar_id(item["id"]), kind="library", identifier=_text(lib, "identifier"),
                    version=_text(lib, "version"), patched_version=_text(info, "patchedVersion"),
                    locations=locations, action=_action(item), score=_max_score(item))
+
+
+# 여러 번 나온 라이브러리 취약점의 메모 상한. 값이 서로 다른 키를 먼저 적고 나머지는 한 줄로 센다
+REPEAT_NOTE_LIMIT = 50
+# 메모 하나에서 필드마다 보여 줄 서로 다른 값의 수와 값 하나의 최대 길이
+REPEAT_NOTE_VALUES = 5
+REPEAT_NOTE_VALUE_CHARS = 40
+
+
+def _score_text(score: float | None) -> str:
+    return "-" if score is None else f"{score:g}"
+
+
+def _values_text(values: list[str]) -> str:
+    """서로 다른 값 목록을 메모용 짧은 글로 만든다. 값은 앞의 몇 개만, 긴 값은 잘라서 쓴다."""
+    def cut(v: str) -> str:
+        v = v or "-"
+        return v if len(v) <= REPEAT_NOTE_VALUE_CHARS else v[:REPEAT_NOTE_VALUE_CHARS] + "…"
+    shown = " / ".join(cut(v) for v in values[:REPEAT_NOTE_VALUES])
+    rest = len(values) - REPEAT_NOTE_VALUES
+    return shown + (f" … +{rest} more" if rest > 0 else "")
+
+
+def _is_open(code: str) -> bool:
+    """조치 구분 코드가 아직 할 일이 남았다는 뜻이면 True를 반환한다. 빈 코드와 모르는 코드도 True다."""
+    return normalize_action(code) not in CLOSED_ACTIONS
+
+
+def _merge_library_rows(rows: list[Finding]) -> tuple[Finding, list[str]]:
+    """같은 키로 여러 번 온 라이브러리 행을 취약점 하나로 합친다.
+    반환값은 (합친 항목, 행끼리 다른 값의 설명 목록)이다.
+    위치는 순서대로 모으고 중복은 뺀다. 조치 구분 코드는 아직 할 일이 남은 쪽, 점수는 높은 쪽을 쓴다.
+    패치 버전이 다르면 처음 값(비어 있지 않은 것)을 쓴다.
+
+    The detail endpoint lists a library vulnerability once per place it was found; the summary counts it once.
+    Action: the first OPEN code in row order (not in `CLOSED_ACTIONS`; empty / unknown codes are open), else the
+    first row's code; it is the representative for display only. `actions` keeps every row's distinct code in row
+    order, and `is_ignored` decides the scope on all of them ("any row in scope"), under the
+    `remediation.ignore_actions` in force when the stored scan is split (policy hash). Score: the highest finite one.
+    patched_version: the first non-empty value (an empty first value would lose the hint). The note lists at most
+    `REPEAT_NOTE_VALUES` distinct values per field, each cut to `REPEAT_NOTE_VALUE_CHARS`."""
+    first = rows[0]
+    locations: list[str] = []
+    for r in rows:
+        for loc in r.locations:
+            if loc not in locations:
+                locations.append(loc)
+    differs: list[str] = []
+    actions = list(dict.fromkeys(r.action for r in rows))
+    action = first.action
+    if len(actions) > 1:
+        action = next((a for a in actions if _is_open(a)), first.action)
+        differs.append(f"action {_values_text(actions)}: kept {_values_text([action])}")
+    # NaN은 서로 같지 않아 dict로 묶이지 않는다. 글로 바꾼 값으로 서로 다른 점수를 센다
+    scores = list(dict.fromkeys(_score_text(r.score) for r in rows))
+    known = [r.score for r in rows if r.score is not None and math.isfinite(r.score)]
+    score = max(known) if known else None
+    if len(scores) > 1:
+        differs.append(f"score {_values_text(scores)}: kept {_score_text(score)}")
+    patched = list(dict.fromkeys(r.patched_version for r in rows))
+    patched_version = next((p for p in patched if p), "")
+    if len(patched) > 1:
+        differs.append(f"patchedVersion {_values_text(patched)}: kept {_values_text([patched_version])}")
+    # 행마다 온 코드를 모두 남긴다. 조치 대상인지는 나중에 그때의 설정으로 이 목록 전체를 보고 정한다
+    merged = Finding(id=first.id, kind=first.kind, identifier=first.identifier, version=first.version,
+                     patched_version=patched_version, locations=locations, action=action, score=score,
+                     component_id=first.component_id, actions=actions if len(rows) > 1 else [])
+    return merged, differs
+
+
+def _library_findings(rows: list[Finding], pages: list[int], col: _Collector, *,
+                      cross_page_guard: bool) -> list[Finding]:
+    """라이브러리 행 목록을 취약점 목록으로 만든다. 같은 키의 행은 하나로 합치고 키마다 메모를 하나 남긴다.
+    ``cross_page_guard``가 켜져 있으면 앞 페이지의 행과 모든 값이 같은 행은 합치지 않고 ``duplicate_result``로 본다.
+
+    `cross_page_guard` is the paging-fault guard of `nonzero` mode, where the summary cannot count: a row equal in
+    every field read (`Finding.to_dict()`) to an earlier row of a DIFFERENT page is the same row served twice. A
+    row equal to one on the same page is merged (the server repeats per place). `exact` mode merges every repeat
+    and relies on the summary comparison with the distinct count (`_reconcile`)."""
+    groups: dict[str, list[tuple[int, Finding]]] = {}
+    for f, pg in zip(rows, pages):
+        earlier = groups.setdefault(f.key, [])
+        if cross_page_guard:
+            same = next((p for p, g in earlier if p != pg and g.to_dict() == f.to_dict()), None)
+            if same is not None:
+                col.bad("duplicate_result", f"library: {f.key} returned again on page {pg}, identical to a row of "
+                                            f"page {same}")
+                continue
+        earlier.append((pg, f))
+    out: list[Finding] = []
+    repeat_notes: list[tuple[bool, str]] = []
+    for key, entries in groups.items():
+        merged, differs = _merge_library_rows([f for _p, f in entries])
+        out.append(merged)
+        if len(entries) > 1:
+            note = f"library: {key} listed {len(entries)} times (locations merged"
+            note += "".join(f", {d}" for d in differs) + ")"
+            repeat_notes.append((bool(differs), note))
+    # 값이 서로 다른 키를 먼저 적는다. 상한을 넘은 키는 개수만 남긴다
+    ordered = [n for d, n in repeat_notes if d] + [n for d, n in repeat_notes if not d]
+    for n in ordered[:REPEAT_NOTE_LIMIT]:
+        col.note(n)
+    if len(ordered) > REPEAT_NOTE_LIMIT:
+        col.note(f"library: {len(ordered) - REPEAT_NOTE_LIMIT} more keys listed more than once (locations merged)")
+    return out
 
 
 def _file_component_id(item: Mapping[str, Any]) -> tuple[str, str]:
@@ -875,6 +1008,7 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
     seen_keys: set[str] = set()
     page_totals: dict[str, int | None] = {}
     rows_returned: dict[str, int] = {}
+    distinct: dict[str, int] = {}
 
     def add(f: Finding, what: str, into: _Collector = col) -> None:
         if f.key in seen_keys:
@@ -886,19 +1020,30 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
     def malformed(what: str, idx: int, into: _Collector = col) -> None:
         into.bad("http_error", f"{what}: item {idx} is malformed (no id / component id); scan cannot be trusted")
 
-    # 라이브러리 취약점
-    items, total, pages = _all_pages(client, receipt, "library", size, col)
+    # 라이브러리 취약점. IVAS는 취약점 하나를 발견한 위치마다 한 행씩 보낸다. 같은 키의 행은 하나로 합친다
+    page_of: list[int] = []
+    items, total, pages = _all_pages(client, receipt, "library", size, col, page_of=page_of)
     page_totals["library"] = total
-    if total is not None and len(items) == total:
-        # 요약과는 중복 제거 전의 행 수로 비교한다. 페이지 오류가 이미 남았으면 summary_mismatch로 다시 세지 않는다
-        rows_returned["library"] = len(items)
-    emit({"event": "ivas_pages", "label": label, "kind": "library", "items": len(items), "total": total, "pages": pages})
+    lib_rows: list[Finding] = []
+    lib_pages: list[int] = []
+    bad_rows = 0
     for i, item in enumerate(items):
         f = _library_finding(item)
         if f is None:
             malformed("library", i)
+            bad_rows += 1
         else:
-            add(f, "library")
+            lib_rows.append(f)
+            lib_pages.append(page_of[i])
+    exact_mode = str(st.summary_check).strip().lower() != "nonzero"
+    lib_findings = _library_findings(lib_rows, lib_pages, col, cross_page_guard=not exact_mode)
+    findings.extend(lib_findings)
+    if total is not None and len(items) == total and not bad_rows:
+        # 요약과는 서로 다른 취약점 수로 비교한다. 페이지 오류나 읽지 못한 행이 이미 사유로 남았으면 다시 세지 않는다
+        rows_returned["library"] = len(items)
+        distinct["library"] = len(lib_findings)
+    emit({"event": "ivas_pages", "label": label, "kind": "library", "items": len(items), "total": total, "pages": pages,
+          "distinct": len(lib_findings)})
 
     # SW 결과는 아직 처리하지 못한다. 항목이 있으면 검사를 미완료로 본다
     items, total, pages = _all_pages(client, receipt, "sw", size, col)
@@ -955,7 +1100,7 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
 
     # ---- 요약 대조 ----
     if counts:
-        _reconcile(counts, page_totals, col, rows_returned=rows_returned, mode=st.summary_check,
+        _reconcile(counts, page_totals, col, rows_returned=rows_returned, distinct=distinct, mode=st.summary_check,
                    file_col=fcol if file_report else None)
     if file_report:
         file_complete = not fcol.reasons
@@ -967,17 +1112,23 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
     return result(True, last, findings, counts)
 
 
-# 요약 범주와 상세 페이지의 대응. exact 모드에서 components는 라이브러리 취약점 행 수와 비교한다
+# 요약 범주와 상세 페이지의 대응. exact 모드에서 components는 서로 다른 라이브러리 취약점 수와 비교한다
 # 나머지 둘은 개수 단위가 문서에 없다. 0인지 아닌지만 비교한다
 _RECONCILE = (("components", ("library",)), ("swComponents", ("sw",)), ("fileComponents", ("file_main", "file_potential")))
 _EXACT = {"components": "library"}
 
 
 def _reconcile(counts: dict[str, int], page_totals: dict[str, int | None], col: _Collector, *,
-               rows_returned: Mapping[str, int] | None = None, mode: str = "exact",
-               file_col: _Collector | None = None) -> None:
-    """요약의 범주별 개수를 상세 페이지와 대조한다. ``file_col``이 있으면 fileComponents의 불일치는 그쪽에만 남긴다."""
+               rows_returned: Mapping[str, int] | None = None, distinct: Mapping[str, int] | None = None,
+               mode: str = "exact", file_col: _Collector | None = None) -> None:
+    """요약의 범주별 개수를 상세 페이지와 대조한다. ``file_col``이 있으면 fileComponents의 불일치는 그쪽에만 남긴다.
+
+    `rows_returned` / `distinct` hold, per kind, the rows read and the distinct keys among them; a kind is absent
+    when its pages or rows were not read completely (already an incomplete reason). In `exact` mode
+    `components.total` is compared with the distinct count: the summary counts a library vulnerability once, the
+    detail endpoint lists it once per place it was found."""
     rows = dict(rows_returned or {})
+    uniq = dict(distinct or {})
     exact_mode = str(mode).strip().lower() != "nonzero"
     compared = []
     for cat, kinds in _RECONCILE:
@@ -985,15 +1136,16 @@ def _reconcile(counts: dict[str, int], page_totals: dict[str, int | None], col: 
         if any(t is None for t in totals):
             continue           # 페이지를 읽지 못한 경우는 이미 page_missing으로 남겼다
         exact_kind = _EXACT.get(cat) if exact_mode else None
-        if exact_kind is not None and exact_kind not in rows:
+        if exact_kind is not None and (exact_kind not in rows or exact_kind not in uniq):
             compared.append(f"{cat}: not compared ({exact_kind} pages incomplete)")
             continue
         if exact_kind is not None:
-            n = rows[exact_kind]
-            compared.append(f"{cat}=={exact_kind} rows (exact)")
+            n, c = uniq[exact_kind], rows[exact_kind]
+            compared.append(f"{cat}=={exact_kind} distinct vulnerabilities (exact)")
             if counts.get(cat, 0) != n:
-                col.bad("summary_mismatch", f"summary {cat}.total={counts.get(cat, 0)} but {n} {exact_kind} vulnerability "
-                                            "rows were returned over all pages (remediation.ivas_summary_check: exact)")
+                col.bad("summary_mismatch", f"summary {cat}.total={counts.get(cat, 0)} but {n} distinct {exact_kind} "
+                                            f"vulnerabilities in {c} rows were returned over all pages "
+                                            "(remediation.ivas_summary_check: exact)")
             continue
         pages_total = sum(t or 0 for t in totals)
         compared.append(f"{cat}↔{'+'.join(kinds)} (zero / non-zero)")

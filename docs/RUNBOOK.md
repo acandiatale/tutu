@@ -389,7 +389,10 @@ in the web UI. Every remediation (chained, `--flow remediation`, a resume in a n
 in the report's 「프로젝트 파일에서 찾은 취약점」 and are neither remediated nor part of the verdict (`remediation.file_components: report`,
 default; `count` = they count as remaining, as residuals); a failure while reading the file lists (`…/result/filecomponents/{id}/matchedfiles`)
 is a note, not an incomplete scan. A run that ended `INCOMPLETE scan_incomplete … http_error, page_missing` on a
-matched-files call cannot be resumed: run it again. In the Korean remediation report 조치 완료 and 「해결된 취약점」 count only findings a complete
+matched-files call cannot be resumed: run it again. A run that ended `INCOMPLETE scan_incomplete … duplicate_result,
+summary_mismatch` with `ivas_pages` showing as many library `items` as `total` was made by a version before v2.1z-cu: IVAS lists a
+library vulnerability once per place it was found, and that version refused the repeated rows. Update and run it again (such a run
+cannot be resumed); the rows are merged now and `scans/<label>.json` notes say `listed <n> times (locations merged)`. In the Korean remediation report 조치 완료 and 「해결된 취약점」 count only findings a complete
 final scan no longer reports (a change whose finding is still reported shows 「-」).
 When the candidate build fails after versions were raised and the baseline build passed, the build fix loop tries to
 fix the source (`remediation.fix_loop`, default true; `remediation.fix_loop_max_iterations`, 10, 1–50;

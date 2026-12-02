@@ -566,12 +566,13 @@ def test_total_mismatch_when_more_items_than_total(zip_file):
     assert r.incomplete_reasons == ["total_mismatch"]
 
 
-def test_duplicate_result_across_pages(zip_file):
-    # the summary is compared with the rows RETURNED (3, before de-duplication): only duplicate_result
+def test_paging_fault_repeat_with_a_lost_row_is_a_summary_mismatch_in_exact_mode(zip_file):
+    # A repeated on page 1 while a third vulnerability was lost: rows == totalElements, but 2 distinct vs summary 3
     s = results_session(done(FakeSession()), summary=summary_body(components=3),
                         library=[page([lib_item("A"), lib_item("B")], 3), page([lib_item("A")], 3)])
     r = scan(s, zip_file)
-    assert r.incomplete_reasons == ["duplicate_result"] and len(r.findings) == 2
+    assert r.incomplete_reasons == ["summary_mismatch"] and len(r.findings) == 2
+    assert any("components.total=3 but 2 distinct library vulnerabilities in 3 rows" in n for n in r.notes), r.notes
 
 
 def test_duplicate_matched_file(zip_file):
@@ -599,11 +600,11 @@ def test_summary_mismatch(zip_file):
     assert any("summary check (exact)" in n and "not confirmed" in n for n in r.notes)
 
 
-def test_summary_components_must_equal_library_rows_exactly(zip_file):
+def test_summary_components_must_equal_distinct_library_vulnerabilities_exactly(zip_file):
     s = results_session(done(FakeSession()), summary=summary_body(components=2), library=[page([lib_item()], 1)])
     r = scan(s, zip_file)
     assert r.incomplete_reasons == ["summary_mismatch"] and not r.complete
-    assert any("components.total=2" in n and "1 library vulnerability rows" in n for n in r.notes)
+    assert any("components.total=2 but 1 distinct library vulnerabilities in 1 rows" in n for n in r.notes)
 
 
 def test_summary_check_nonzero_relaxes_components(zip_file):
@@ -808,3 +809,315 @@ def test_ivas_settings_reads_file_components():
     from sbmig.remediations.ivas import ivas_settings
     assert ivas_settings(SimpleNamespace(remediation=RemediationConfig())).file_components == "report"
     assert ivas_settings(SimpleNamespace(remediation=RemediationConfig(file_components="count"))).file_components == "count"
+
+
+# ---------------------------------------------------------------------------- library rows listed once per place
+def lib_row(cve, ident="com.example:lib", version="1.0.0", loc="pom.xml", action="NE", score=7.5, patched="1.0.1"):
+    return {"id": cve, "library": {"identifier": ident, "version": version, "info": {"patchedVersion": patched}},
+            "detectedLocations": [{"filePath": loc}], "action": {"actionDivCd": action},
+            "rating": [{"version": "v3", "score": score}]}
+
+
+def _photographed_rows():
+    """28 vulnerabilities, the first 26 found in two places: 54 rows on ONE page."""
+    first = [lib_row(f"CVE-0000-{1000 + i}", ident=f"com.example:lib-{i}", loc="app/pom.xml") for i in range(28)]
+    second = [lib_row(f"CVE-0000-{1000 + i}", ident=f"com.example:lib-{i}", loc="web/pom.xml") for i in range(26)]
+    return first + second
+
+
+def test_rows_listed_once_per_place_are_merged_and_the_summary_counts_distinct_vulnerabilities(zip_file):
+    rows = _photographed_rows()
+    events = []
+    s = results_session(done(FakeSession()), summary=summary_body(components=28), library=[page(rows, 54)])
+    r = scan(s, zip_file, page_size=100, journal=events.append)
+    assert r.complete and r.incomplete_reasons == [], r.notes
+    assert len(r.findings) == 28
+    by = {f.id: f for f in r.findings}
+    assert by["CVE-0000-1000"].locations == ["app/pom.xml", "web/pom.xml"]
+    assert by["CVE-0000-1027"].locations == ["app/pom.xml"]
+    repeats = [n for n in r.notes if "listed 2 times (locations merged)" in n]
+    assert len(repeats) == 26
+    assert "library: library|CVE-0000-1000|com.example:lib-0|1.0.0 listed 2 times (locations merged)" in r.notes
+    assert any("components==library distinct vulnerabilities (exact)" in n for n in r.notes)
+    lib = [e for e in events if e.get("event") == "ivas_pages" and e["kind"] == "library"]
+    assert lib == [{"event": "ivas_pages", "label": "baseline", "kind": "library", "items": 54, "total": 54,
+                    "pages": 1, "distinct": 28}]
+
+
+def test_the_same_rows_with_summary_27_stay_a_summary_mismatch(zip_file):
+    s = results_session(done(FakeSession()), summary=summary_body(components=27), library=[page(_photographed_rows(), 54)])
+    r = scan(s, zip_file, page_size=100)
+    assert not r.complete and r.incomplete_reasons == ["summary_mismatch"]
+    assert ("summary components.total=27 but 28 distinct library vulnerabilities in 54 rows were returned over all "
+            "pages (remediation.ivas_summary_check: exact)") in r.notes
+
+
+def test_a_key_listed_three_times(zip_file):
+    rows = [lib_row("CVE-0000-0001", loc=p) for p in ("a/pom.xml", "b/pom.xml", "c/pom.xml")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 3)])
+    r = scan(s, zip_file, page_size=100)
+    assert r.complete, r.notes
+    (f,) = r.findings
+    assert f.locations == ["a/pom.xml", "b/pom.xml", "c/pom.xml"]
+    assert "library: library|CVE-0000-0001|com.example:lib|1.0.0 listed 3 times (locations merged)" in r.notes
+
+
+def test_rows_that_disagree_take_the_row_that_needs_more(zip_file):
+    rows = [lib_row("CVE-0000-0002", loc="a/pom.xml", action="IG", score=5.0, patched="1.0.1"),
+            lib_row("CVE-0000-0002", loc="b/pom.xml", action="NE", score=9.1, patched="1.0.2")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 2)])
+    r = scan(s, zip_file, page_size=100)
+    assert r.complete, r.notes
+    (f,) = r.findings
+    # IG (조치 예외) is closed, NE is open: NE wins; the higher score wins; the first patched version is kept
+    assert (f.action, f.score, f.patched_version, f.locations) == ("NE", 9.1, "1.0.1", ["a/pom.xml", "b/pom.xml"])
+    assert ("library: library|CVE-0000-0002|com.example:lib|1.0.0 listed 2 times (locations merged, "
+            "action IG / NE: kept NE, score 5 / 9.1: kept 9.1, patchedVersion 1.0.1 / 1.0.2: kept 1.0.1)") in r.notes
+
+
+@pytest.mark.parametrize("codes, kept", [
+    (("IG", "NE"), "NE"),          # an open code beats a closed one
+    (("PC", "IG"), "PC"),          # every row closed: the first row's code
+    (("IG", ""), ""),              # an empty code is open
+    (("IG", "ZZ"), "ZZ"),          # an unknown code is open
+    (("NE", "PL"), "NE"),          # several open codes: the first
+])
+def test_the_merged_action_is_the_first_open_code(zip_file, codes, kept):
+    rows = [lib_row("CVE-0000-0005", loc=f"m{i}/pom.xml", action=c) for i, c in enumerate(codes)]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 2)])
+    (f,) = scan(s, zip_file, page_size=100).findings
+    assert f.action == kept
+
+
+def test_a_stored_merged_finding_stays_actionable_when_ig_is_ignored_later(zip_file):
+    """The merge does not read remediation.ignore_actions: a scan stored under the default and split again after
+    the operator set ignore_actions: [IG] keeps a vulnerability that one place calls NE."""
+    rows = [lib_row("CVE-0000-0006", loc="a/pom.xml", action="IG"), lib_row("CVE-0000-0006", loc="b/pom.xml")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 2)])
+    r = scan(s, zip_file, page_size=100)
+    stored = [Finding.from_dict(json.loads(json.dumps(f.to_dict()))) for f in r.findings]
+    act, ign = split_findings(stored, ignore_set(["IG"]))
+    assert [f.action for f in act] == ["NE"] and ign == []
+    assert not hasattr(IvasSettings(), "ignore_actions")
+
+
+def test_a_repeat_note_stays_short_however_many_values_the_server_sends(zip_file):
+    rows = [lib_row("CVE-0000-0007", loc=f"m{i}/pom.xml", patched=f"9.{i}.0-" + "x" * 50, action=f"Z{i}")
+            for i in range(400)]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 400)])
+    r = scan(s, zip_file, page_size=1000)
+    assert r.complete, r.incomplete_reasons
+    (f,) = r.findings
+    assert len(f.locations) == 400 and f.action == "Z0" and f.patched_version.startswith("9.0.0-")
+    note = next(n for n in r.notes if "listed 400 times" in n)
+    assert len(note) < 600, len(note)
+    assert "action Z0 / Z1 / Z2 / Z3 / Z4 … +395 more: kept Z0" in note
+    assert "patchedVersion 9.0.0-" + "x" * 34 + "… / " in note and "… +395 more: kept 9.0.0-" in note
+
+
+def test_a_nan_score_never_wins(zip_file):
+    # across rows: the NaN row has no score (read per row), the merge keeps 9.8
+    rows = [lib_row("CVE-0000-0008", loc="a/pom.xml", score=float("nan")), lib_row("CVE-0000-0008", loc="b/pom.xml",
+                                                                                     score=9.8)]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 2)])
+    r = scan(s, zip_file, page_size=100)
+    (f,) = r.findings
+    assert f.score == 9.8
+    assert any("score - / 9.8: kept 9.8" in n for n in r.notes), r.notes
+    # inside one row: a NaN or infinite rating is skipped, a row with only non-finite ratings has no score
+    item = lib_row("CVE-0000-0009")
+    item["rating"] = [{"score": float("nan")}, {"score": float("inf")}, {"score": 6.1}]
+    only_bad = lib_row("CVE-0000-0010", ident="com.example:other")
+    only_bad["rating"] = [{"score": float("nan")}]
+    s = results_session(done(FakeSession()), summary=summary_body(components=2), library=[page([item, only_bad], 2)])
+    by = {f.id: f.score for f in scan(s, zip_file, page_size=100).findings}
+    assert by == {"CVE-0000-0009": 6.1, "CVE-0000-0010": None}
+
+
+def test_an_empty_first_patched_version_does_not_hide_the_hint(zip_file):
+    rows = [lib_row("CVE-0000-0003", loc="a/pom.xml", patched=""), lib_row("CVE-0000-0003", loc="b/pom.xml")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 2)])
+    (f,) = scan(s, zip_file, page_size=100).findings
+    assert f.patched_version == "1.0.1"
+
+
+def test_rows_fewer_than_total_elements_stay_incomplete_with_repeats(zip_file):
+    rows = [lib_row("CVE-0000-0004", loc="a/pom.xml"), lib_row("CVE-0000-0004", loc="b/pom.xml")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=1), library=[page(rows, 3), page([], 3)])
+    r = scan(s, zip_file, page_size=100)
+    assert not r.complete and r.incomplete_reasons == ["page_missing"]
+    assert any("summary check (exact): components: not compared (library pages incomplete)" in n for n in r.notes)
+
+
+def test_a_repeat_on_the_next_page_is_merged_in_exact_mode(zip_file):
+    s = results_session(done(FakeSession()), summary=summary_body(components=2),
+                        library=[page([lib_row("A", loc="a/pom.xml"), lib_row("B")], 3),
+                                 page([lib_row("A", loc="b/pom.xml")], 3)])
+    r = scan(s, zip_file)
+    assert r.complete, r.notes
+    assert {f.id: f.locations for f in r.findings} == {"A": ["a/pom.xml", "b/pom.xml"], "B": ["pom.xml"]}
+
+
+def test_nonzero_mode_keeps_duplicate_result_for_an_identical_row_on_another_page(zip_file):
+    # the same row served on two pages: the paging fault nonzero mode cannot see in the summary
+    s = results_session(done(FakeSession()), summary=summary_body(components=3),
+                        library=[page([lib_row("A"), lib_row("B")], 3), page([lib_row("A")], 3)])
+    r = scan(s, zip_file, summary_check="nonzero")
+    assert r.incomplete_reasons == ["duplicate_result"] and len(r.findings) == 2
+    assert ("library: library|A|com.example:lib|1.0.0 returned again on page 1, identical to a row of page 0"
+            in r.notes)
+    # a row of the same key with another location on the next page is a second place: merged
+    s = results_session(done(FakeSession()), summary=summary_body(components=2),
+                        library=[page([lib_row("A", loc="a/pom.xml"), lib_row("B")], 3),
+                                 page([lib_row("A", loc="b/pom.xml")], 3)])
+    r = scan(s, zip_file, summary_check="nonzero")
+    assert r.complete, r.notes
+    assert {f.id: f.locations for f in r.findings}["A"] == ["a/pom.xml", "b/pom.xml"]
+    # an identical row on the SAME page is merged
+    s = results_session(done(FakeSession()), summary=summary_body(components=1),
+                        library=[page([lib_row("A"), lib_row("A")], 2)])
+    r = scan(s, zip_file, summary_check="nonzero")
+    assert r.complete and len(r.findings) == 1, r.notes
+
+
+def test_no_repeats_no_merge_note(zip_file):
+    s = results_session(done(FakeSession()), summary=summary_body(components=2),
+                        library=[page([lib_row("A"), lib_row("B", ident="com.example:other")], 2)])
+    r = scan(s, zip_file)
+    assert r.complete and len(r.findings) == 2, r.notes
+    assert not any("listed" in n or "returned again" in n for n in r.notes)
+
+
+def test_repeat_notes_are_bounded_and_disagreements_come_first(zip_file):
+    rows = []
+    for i in range(60):
+        rows += [lib_row(f"CVE-0000-{i:04d}", loc="a/pom.xml"),
+                 lib_row(f"CVE-0000-{i:04d}", loc="b/pom.xml", score=9.9 if i == 59 else 7.5)]
+    s = results_session(done(FakeSession()), summary=summary_body(components=60), library=[page(rows, 120)])
+    r = scan(s, zip_file, page_size=200)
+    assert r.complete and len(r.findings) == 60, r.notes
+    listed = [n for n in r.notes if " listed 2 times " in n]
+    assert len(listed) == 50 and "CVE-0000-0059" in listed[0] and "score 7.5 / 9.9: kept 9.9" in listed[0]
+    assert "library: 10 more keys listed more than once (locations merged)" in r.notes
+
+
+def test_a_merged_finding_reaches_the_inventory_and_the_plan_with_both_locations(zip_file, tmp_path):
+    """Both places reach the inventory. A library Maven resolves is located through the dependency tree (the IVAS
+    locations are not read); a library Maven does not resolve is looked up by its IVAS locations, so a jar
+    bundled in two places is a vendored item with both paths and the plan leaves it to manual review."""
+    from sbmig.remediations import planner
+    from sbmig.remediations.inventory import build_inventory
+    from sbmig.remediations.models import (
+        O_DIRECT_LITERAL,
+        O_VENDORED,
+        Inventory,
+        ModuleResolution,
+        ResolvedDep,
+        ResolvedModel,
+    )
+
+    project = tmp_path / "proj"
+    for rel, text in {
+        "pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+                   "<artifactId>root</artifactId><version>1</version><packaging>pom</packaging>"
+                   "<modules><module>app</module><module>web</module></modules></project>\n",
+        "app/pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+                       "<artifactId>app</artifactId><version>1</version>\n<dependencies><dependency>"
+                       "<groupId>com.example</groupId><artifactId>lib</artifactId>\n<version>1.0.0</version>\n"
+                       "</dependency></dependencies></project>\n",
+        "web/pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+                       "<artifactId>web</artifactId><version>1</version>\n<dependencies><dependency>"
+                       "<groupId>com.example</groupId><artifactId>lib</artifactId>\n<version>1.0.0</version>\n"
+                       "</dependency></dependencies></project>\n",
+        "app/WEB-INF/lib/old-1.0.jar": "jar", "web/WEB-INF/lib/old-1.0.jar": "jar"}.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text, encoding="utf-8")
+    rows = [lib_row("CVE-0000-0010", loc="app/pom.xml"), lib_row("CVE-0000-0011", ident="com.example:old",
+                                                                  version="1.0", loc="app/WEB-INF/lib/old-1.0.jar"),
+            lib_row("CVE-0000-0010", loc="web/pom.xml"), lib_row("CVE-0000-0011", ident="com.example:old",
+                                                                  version="1.0", loc="web/WEB-INF/lib/old-1.0.jar")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=2), library=[page(rows, 4)])
+    r = scan(s, zip_file, page_size=100)
+    assert r.complete and len(r.findings) == 2, r.notes
+
+    lib = ResolvedDep(group_id="com.example", artifact_id="lib", version="1.0.0", direct=True)
+    resolved = ResolvedModel(complete=True, modules=[
+        ModuleResolution(dir=d, group_id="com.example", artifact_id=d, version="1", dependencies=[lib])
+        for d in ("app", "web")])
+    inv = build_inventory(project, r.findings, resolved)
+    by = {it.ga: it for it in inv.items if it.origin == O_VENDORED}
+    assert by["com.example:old"].paths == ["app/WEB-INF/lib/old-1.0.jar", "web/WEB-INF/lib/old-1.0.jar"]
+    direct = sorted((it.location.pom, it.finding_ids) for it in inv.items if it.origin == O_DIRECT_LITERAL)
+    assert direct == [("app/pom.xml", ["CVE-0000-0010"]), ("web/pom.xml", ["CVE-0000-0010"])]
+
+    class Source:
+        def versions(self, g, a):
+            return ["1.0.0", "1.0.1"]
+
+        def evidence(self, g, a, v):
+            return "repository:repo.invalid"
+
+    cfg = SimpleNamespace(remediation=RemediationConfig())
+    plan = planner.plan_round(project, Inventory(items=inv.items), cfg, Source(), round=1, source_tree_hash="t" * 64)
+    assert sorted(e.pom for p in plan.proposals for e in p.edits) == ["app/pom.xml", "web/pom.xml"]
+    assert [(x.ga, x.reason) for x in plan.residuals] == [("com.example:old", "manual_review")]
+
+
+def test_the_merge_itself_skips_a_nan_score():
+    from sbmig.remediations.ivas import _merge_library_rows
+    rows = [Finding(id="CVE-0000-0011", kind="library", identifier="com.example:lib", version="1", score=float("nan")),
+            Finding(id="CVE-0000-0011", kind="library", identifier="com.example:lib", version="1", score=9.8)]
+    merged, differs = _merge_library_rows(rows)
+    assert merged.score == 9.8 and differs == ["score nan / 9.8: kept 9.8"]
+
+
+# ---------------------------------------------------------------------------- every row's action code decides the scope
+def _merged(*codes):
+    rows = [Finding(id="CVE-0000-0020", kind="library", identifier="com.example:lib", version="1", action=c,
+                    locations=[f"m{i}/pom.xml"]) for i, c in enumerate(codes)]
+    from sbmig.remediations.ivas import _merge_library_rows
+    return _merge_library_rows(rows)[0]
+
+
+@pytest.mark.parametrize("codes", [("IG", "NE"), ("PC", "IG"), ("IG", "PC")])
+@pytest.mark.parametrize("ignore", [(), ("IG",), ("NE",), ("PC",), ("IG", "NE"), ("PC", "IG")])
+def test_a_merged_finding_is_ignored_only_when_every_row_code_is(codes, ignore):
+    for order in (codes, tuple(reversed(codes))):
+        f = _merged(*order)
+        assert f.actions == list(order)
+        act, ign = split_findings([f], ignore_set(list(ignore)))
+        expect_ignored = all(c in ignore for c in codes)
+        assert (len(ign) == 1) is expect_ignored and (len(act) == 1) is not expect_ignored, (order, ignore)
+
+
+@pytest.mark.parametrize("code", ["NE", "PC", "IG", "", "ZZ"])
+@pytest.mark.parametrize("ignore", [(), ("IG",), ("NE",), ("PC", "IG"), ("ZZ",)])
+def test_a_one_row_finding_is_split_as_before(code, ignore):
+    f = Finding(id="CVE-0000-0021", kind="library", identifier="com.example:lib", version="1", action=code)
+    assert f.actions == []
+    _act, ign = split_findings([f], ignore_set(list(ignore)))
+    assert bool(ign) is (bool(code) and code in ignore)
+
+
+def test_a_finding_stored_before_actions_existed_reads_as_before():
+    old = {"id": "CVE-0000-0022", "kind": "library", "identifier": "com.example:lib", "version": "1", "action": "IG",
+           "locations": ["pom.xml"], "score": 7.5}
+    f = Finding.from_dict(old)
+    assert f.actions == [] and f.action == "IG"
+    assert split_findings([f], ignore_set(["IG"])) == ([], [f])
+    assert split_findings([f], ignore_set(["NE"])) == ([f], [])
+
+
+def test_actions_round_trip_through_a_stored_scan(zip_file):
+    from sbmig.remediations.models import ScanResult
+    rows = [lib_row("CVE-0000-0023", loc="a/pom.xml", action="IG"), lib_row("CVE-0000-0023", loc="b/pom.xml"),
+            lib_row("CVE-0000-0024", ident="com.example:one")]
+    s = results_session(done(FakeSession()), summary=summary_body(components=2), library=[page(rows, 3)])
+    r = scan(s, zip_file, page_size=100)
+    back = ScanResult.from_dict(json.loads(json.dumps(r.to_dict())))
+    by = {f.id: f for f in back.findings}
+    assert (by["CVE-0000-0023"].action, by["CVE-0000-0023"].actions) == ("NE", ["IG", "NE"])
+    assert (by["CVE-0000-0024"].action, by["CVE-0000-0024"].actions) == ("NE", [])
+    assert back.to_dict() == r.to_dict()
+    # an unknown code in a non-representative row is still reported as unknown
+    assert unknown_actions([_merged("NE", "ZZ")]) == ["ZZ"]
