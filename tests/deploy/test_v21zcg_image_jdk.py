@@ -42,7 +42,8 @@ def _after_from() -> list[str]:
 
 
 def _jdk_run() -> str:
-    runs = [ln for ln in _after_from() if ln.startswith("RUN ") and "apt-get install" in ln]
+    runs = [ln for ln in _after_from() if ln.startswith("RUN ") and "apt-get install" in ln
+            and "java-21-amazon-corretto-jdk" in ln]
     assert len(runs) == 1, runs
     return runs[0]
 

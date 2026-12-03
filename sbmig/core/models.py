@@ -2340,6 +2340,16 @@ class PackagingCheck(BaseModel):
     # 변환 전 빌드를 그대로는 실행하지 못해 복사본에서 바꾼 것. 항목은 {"kind": "unpinned" | "skipped", "plugin", "version"}
     asis_adjustments: list[dict[str, str]] = Field(default_factory=list)
     asis_artifacts: list[str] = Field(default_factory=list)      # 모듈 폴더 기준 경로
+    # 변환 전 목록을 만든 빌드의 JDK 메이저(8, 21 등). build.asis_java_home을 쓸 수 없거나 설정하지 않았으면 None이다
+    asis_jdk: Optional[int] = None
+    # 목록이 어디서 왔는지: asis_home(build.asis_java_home의 JDK), migration(설정은 있지만 이관 JDK), 빈 값(설정 없음)
+    asis_from: str = ""
+    migration_jdk: Optional[int] = None   # 이 실행의 이관 JDK 메이저. asis_from이 있을 때만 적는다
+    # build.asis_java_home의 상태: usable(쓸 수 있음), unusable(설정했지만 쓸 수 없음), 빈 값(설정 없음)
+    asis_setting: str = ""
+    asis_home_jdk: Optional[int] = None   # 설정한 JDK의 메이저. 쓸 수 있을 때만 적는다
+    # 설정한 JDK의 빌드를 쓰지 않은 이유. {"kind": compile | stopped | failed, "detail": 첫 오류 또는 플러그인:goal}
+    asis_jdk_failed: dict[str, str] = Field(default_factory=dict)
     result_artifacts: list[str] = Field(default_factory=list)
     counts: dict[str, dict[str, int]] = Field(default_factory=dict)
     missing: list[PackagedEntry] = Field(default_factory=list)   # 상한까지만 담는다. 전체 수는 counts에 있다

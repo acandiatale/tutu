@@ -2062,3 +2062,22 @@ Contract `docs/INTERFACES.md` "v2.1z-de".
 | Repository URLs in logs | No log line, note or record of the repository lookup holds a URL's user info (`sbmig/core/urls.py`: the text up to the last `@` of the authority is cut, nothing else changes) | the real fetch with a password in the URL; committed module beside the new one: identical records for URLs without user info | done |
 | Not measured | A real Nexus 3: whether its `name` search is exact and ignores case, whether it honours `version`, its page size (the client filters by name and version again, and an answer cut by the page limit counts as "several") | the company cluster | open |
 | Known limits | On Maven Central a common name is rarely unique (27 groups publish `commons-io`); a jar repacked by a tool that rewrites the manifest is not taken; an Ant project gets no reason sentence; a hand-made dotted name can be read wrongly (`Tomcat8.5`), which only shapes placeholder coordinates | `docs/INTERFACES.md` "v2.1z-de" | recorded |
+
+## Status — 2026-12-03, the project as uploaded is built with the JDK it was written for (v2.1z-dc)
+
+The JDK 21 compiler does not compile source 6 or 7 ("Source option 6 is no longer supported. Use 8 or
+later."), so the two steps that build the project AS UPLOADED (the packaging check's listing, v2.1z-cv, and
+the proof of the layout normalisation, v2.1z-da) compiled nothing for such projects: no class took part in
+the comparison, and the project was not normalised. The user: a JDK 8 can be put into the image ("JDK 8을
+넣는건 될텐데"). Contract `docs/INTERFACES.md` "v2.1z-dc", operators `agent-doc/18-packaging-check.md`.
+
+| Item | What | Verification | State |
+|---|---|---|---|
+| `build.asis_java_home` (default null) | A JDK used ONLY to build the project as uploaded; every other Maven call stays on the migration's JDK. With the setting null every output is as before | a recording `mvn` wrapper on four runs: JDK 8 only for the preflight `mvn -v` and the as-is `package`; seven fixtures identical with null, each review pass | done |
+| When the JDK's build is taken | Only when it compiled: no module with Java sources whose own output folder holds no class file, and no compile error anywhere in the build log (read whole, as a stream). Otherwise the copy is made again and the builds on the migration's JDK follow; a WARNING and one line in the English report say so | a 7 MB log with a late error, a `-Werror` build, a 500 MB log in 1.9 s; a Java 6 WAR with JDK 8: class 6/6 compared | done |
+| A check that compared nothing is never `ok` | (existed before) An empty listing is `unknown`; a build that did not compile: the classes are not compared and both reports say so (both JDKs named when both failed, the first error of the as-is JDK); classes that the build compiled but packaged elsewhere (an attached jar) have a sentence of their own | `java6-legacy` and a Java 6 WAR with the setting null; a WAR with `packagingExcludes` and `attachClasses` | done |
+| Words | A requester's guide names no setting; the hint is in the English report and RUNBOOK; a failed proof build is told in a fixed sentence (plugin and goal, capped), never Maven's line or a server path; both JDK majors are read from the run | rendered reports of every case, both languages | done |
+| Image and manifests | Corretto 8 at `/opt/java8` (version and SHA-256 per architecture as build arguments), `SBMIG_BUILD__ASIS_JAVA_HOME=/opt/java8` in 40, 80 and 81 (all three or none: the env pins) | image built on the Mac, `javac 1.8.0_514` there, a real `package` of a Java 6 project inside the container; `tests/deploy` | done |
+| For the company | The mirror needs `java-1.8.0-amazon-corretto-jdk_8.514.01-1_amd64.deb` under `8.514.01.1/`; rebuild the image, re-apply 40 | the company cluster | open |
+| Not checked | An amd64 image, Windows, Job mode in a cluster; `maven.main.skip`, AspectJ or Groovy compilers that write elsewhere; the image after the last code changes (the Dockerfile did not change) | | open |
+| Known limits | A source level set only on a compiler execution or in a profile is not seen (the JDK is tried first and the usual builds follow); one module's compile error stops the class comparison for every module; a module whose jar is only inside an EAR has its classes not compared, as before | `docs/INTERFACES.md` "v2.1z-dc" | recorded |

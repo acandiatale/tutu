@@ -480,7 +480,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "성공해도 이 파일이 없으면 애플리케이션이 시작하지 않을 수 있습니다. 실행 결과는 빌드 결과를 따릅니다.",
     "State {state}{why}.": "상태 {state}{why}.",
     "| kind | as-is | found | missing |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 |",
-    "| kind | as-is | found | missing | not compared |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | 읽지 못한 파일 |",
+    "| kind | as-is | found | missing | not compared |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | 비교하지 않음 |",
     "Compared because of: {list}": "비교한 근거: {list}",
     "As-is artifacts: {list}": "원래 산출물: {list}",
     "Result artifacts: {list}": "결과 산출물: {list}",
@@ -496,6 +496,50 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "비교용 원래 빌드는 {plugin} 플러그인을 건너뛰고 실행했습니다. 이 플러그인이 산출물에 넣던 파일은 비교에 들어 있지 "
         "않습니다.",
     "As-is build adjustment: {what}": "비교용 원래 빌드에서 바꾼 점: {what}",
+    "The as-is build ran on JDK {n} (`build.asis_java_home`); the migration's builds run on JDK {m}.":
+        "비교용 원래 빌드는 `build.asis_java_home`에 지정한 JDK(버전 {n})로 실행했습니다. 이관 빌드는 JDK(버전 {m})로 "
+        "실행했습니다.",
+    "The as-is build ran on JDK {n} (`build.asis_java_home`).":
+        "비교용 원래 빌드는 `build.asis_java_home`에 지정한 JDK(버전 {n})로 실행했습니다.",
+    " (first error: {e})": "(첫 오류: {e})",
+    "The classes were not compared: the original build did not compile on JDK {n}{err}, so its artifacts may lack "
+    "classes.":
+        "클래스는 비교하지 않았습니다. 원래 빌드가 JDK(버전 {n})에서 소스를 컴파일하지 못했습니다{err}. 그래서 원래 "
+        "산출물에 클래스가 빠져 있을 수 있습니다.",
+    "A JDK the project was written for can be set in `build.asis_java_home`; the original is then built on it.":
+        "프로젝트를 작성할 때 쓴 버전의 JDK를 `build.asis_java_home`에 지정하면 원래 빌드를 그 JDK로 실행합니다.",
+    "Everything else the as-is build packaged is in the result's artifacts. The verdict of the run is that of its "
+    "builds.":
+        "클래스 말고 원래 빌드가 산출물에 넣던 파일은 모두 결과 산출물에 들어 있습니다. 실행 결과는 빌드 결과를 따릅니다.",
+    "The as-is artifacts held nothing else to compare. The verdict of the run is that of its builds.":
+        "원래 산출물에는 그 밖에 비교할 파일이 없었습니다. 실행 결과는 빌드 결과를 따릅니다.",
+    "The as-is artifacts held nothing to compare, so nothing is said about what the result packages. The verdict of "
+    "the run is that of its builds.":
+        "원래 산출물에 비교할 파일이 하나도 없었습니다. 결과 산출물에 무엇이 들어 있어야 하는지는 확인하지 않았습니다. "
+        "실행 결과는 빌드 결과를 따릅니다.",
+    " (first error on JDK {j}: {e})": "(JDK(버전 {j})의 첫 오류: {e})",
+    "on JDK {a} nor on JDK {b}": "JDK(버전 {a}), JDK(버전 {b}) 모두에서",
+    "on JDK {n}": "JDK(버전 {n})에서",
+    "module {m}": "모듈({m})",
+    "the project root module": "프로젝트 최상위 폴더",
+    "The classes were not compared: {m}: the original build produced no class file from its {k} Java source(s) {on}.":
+        "클래스는 비교하지 않았습니다. 원래 빌드가 {on} {m}의 Java 소스 {k}개로 class 파일을 하나도 만들지 못했습니다.",
+    "{n} more module(s) likewise.": "다른 모듈 {n}개도 같습니다.",
+    "The classes of {m} were not compared: the original build compiled them, but the artifacts it packaged "
+    "hold none of them (they are packaged elsewhere, for example in an attached jar).":
+        "{m}의 클래스는 비교하지 않았습니다. 원래 빌드는 이 클래스를 컴파일했지만 원래 산출물에는 넣지 않았습니다"
+        "(따로 붙인 jar처럼 다른 곳에 넣었습니다).",
+    "The classes were not compared: the original build compiled neither on JDK {a} nor on JDK {b}{err}, so its "
+    "artifacts may lack classes.":
+        "클래스는 비교하지 않았습니다. 원래 빌드가 JDK(버전 {a}), JDK(버전 {b}) 모두에서 소스를 컴파일하지 못했습니다{err}. "
+        "그래서 원래 산출물에 클래스가 빠져 있을 수 있습니다.",
+    "`build.asis_java_home` is set but not usable (see the preflight WARNING in `sbmig.log`).":
+        "`build.asis_java_home`은 설정되어 있지만 쓸 수 없습니다(`sbmig.log`의 사전 점검 WARNING을 봐 주세요).",
+    "the build did not compile ({e})": "빌드가 소스를 컴파일하지 못했습니다({e})",
+    "the build stopped in {p}": "빌드가 {p} 실행에서 멈췄습니다",
+    "the build failed": "빌드가 실패했습니다",
+    "`build.asis_java_home` (JDK {n}): {what}; the listing is from JDK {m}.":
+        "`build.asis_java_home`(JDK(버전 {n})): {what}. 목록은 JDK(버전 {m})로 만들었습니다.",
     "Notes:": "참고:",
     "a Spring context file that web.xml declares is no file of the migrated project and the as-is artifacts did not "
     "tell which project file it is: it is not imported, and the application starts without it until it is provided — "
@@ -1955,15 +1999,18 @@ def _norm_why_ko(why: str) -> str:
                  r"normalised$", why)
     if m:
         return f"모듈 밖 폴더를 쓰는 모듈이 둘 이상입니다({m.group('l')}). 한 번에 한 모듈만 옮깁니다"
-    m = re.match(r"^the original build did not compile (?P<n>\d+) source file\(s\) on this JDK: (?P<l>.+?)"
+    m = re.match(r"^the original build did not compile (?P<n>\d+) source file\(s\) on (?P<j>this JDK|JDK \d+): "
+                 r"(?P<l>.+?)"
                  r"(?:; first error: (?P<e>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```)))?; sbmig cannot tell what the artifact holds, so (?P<a>raise the "
-                 r"compiler's source / target to a level this JDK compiles|make these sources compile on this JDK), "
-                 r"then run again$", why)
+                 r"compiler's source / target to a level (?:this JDK|JDK \d+) compiles|make these sources compile on "
+                 r"(?:this JDK|JDK \d+)), then run again$", why)
     if m:
         err = f"(첫 오류: {m.group('e')})" if m.group("e") else ""
-        advice = ("컴파일러의 source / target을 이 JDK가 컴파일하는 수준으로 올린 뒤 다시 실행해 주세요"
-                  if m.group("a").startswith("raise") else "이 소스가 이 JDK에서 컴파일되게 고친 뒤 다시 실행해 주세요")
-        return (f"원래 빌드가 이 JDK에서 소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})를 컴파일하지 "
+        # JDK 이름은 "이 JDK" 또는 "JDK(버전 8)"이다. 값 뒤에 받침에 따라 바뀌는 조사를 붙이지 않는다
+        jdk = "이 JDK" if m.group("j") == "this JDK" else f"JDK(버전 {m.group('j')[4:]})"
+        advice = (f"컴파일러의 source / target을 {jdk}에서 컴파일되는 수준으로 올린 뒤 다시 실행해 주세요"
+                  if m.group("a").startswith("raise") else f"이 소스가 {jdk}에서 컴파일되게 고친 뒤 다시 실행해 주세요")
+        return (f"원래 빌드가 {jdk}에서 소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})를 컴파일하지 "
                 f"못했습니다{err}. 그래서 산출물에 무엇이 들어 있는지 알 수 없습니다. {advice}")
     m = re.match(r"^the original build produced no class from (?P<r>.+?) \((?P<n>\d+) source file\(s\)\), so sbmig "
                  r"cannot tell what the artifact needs from it; the module is left as it is$", why)
@@ -2006,7 +2053,15 @@ def _norm_why_ko(why: str) -> str:
             continue
         m = re.match(r"^the as-is artifact could not be rebuilt from the new layout: (?P<d>.+)$", piece)
         if m:
-            parts.append(f"옮긴 구조로 원래 산출물을 다시 만들지 못했습니다({m.group('d')})")
+            d = m.group("d")
+            g = re.match(r"^the build stopped in (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```))$", d)
+            ko = {"its artifacts could not be read": "산출물을 읽지 못했습니다",
+                  "no time was left for the build": "빌드할 시간이 남지 않았습니다",
+                  "the build failed": "빌드가 실패했습니다",
+                  "the build did not produce it": "빌드가 산출물을 만들지 않았습니다"}.get(d)
+            if g:
+                ko = f"빌드가 {g.group('p')} 실행에서 멈췄습니다"
+            parts.append(f"옮긴 구조로 원래 산출물을 다시 만들지 못했습니다({ko or d})")
             continue
         if piece == "no time was left to rebuild the as-is artifact":
             parts.append("원래 산출물을 다시 만들 시간이 남지 않았습니다")

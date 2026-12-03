@@ -1393,6 +1393,45 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
   ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
   is there.
+- **The project as uploaded is built with the JDK it was written for, and "it compiled" is read from the
+  build's own output (2026-12-03, v2.1z-dc).** The JDK 21 compiler refuses source 6 and 7, so the two steps
+  that build the project AS UPLOADED (the packaging check's listing, v2.1z-cv; the proof of the layout
+  normalisation, v2.1z-da) compiled nothing for such projects: the comparison held no class and said `ok`,
+  and the project was never normalised. The user: "JDK 8을 넣는건 될텐데". Now `build.asis_java_home`
+  (default null; `/opt/java8`, Corretto 8, in the image and switched on in manifests 40, 80 and 81) names a
+  JDK used ONLY for those two builds; every other Maven call stays on the migration's JDK. Contract
+  `docs/INTERFACES.md` "v2.1z-dc", code `sbmig/build/asis_jdk.py`, `normalize_step.compile_verdict`,
+  `normalize.compile_facts`. Rules that are easy to break:
+  (1) **With the setting null every output is the one of before** (seven fixtures in each review pass), except
+  what rule 3 corrects on purpose. The extra JDK never reaches another Maven call (checked with a recording
+  `mvn` wrapper, also for a second run in the same process).
+  (2) **The as-is JDK's build is taken only when it compiled, and that is read from facts, not from wording.**
+  The build runs with the tolerant compiler flag, so Maven's exit code says nothing. A module with Java
+  sources whose own OUTPUT FOLDER (the effective pom's, every compile execution's) holds no class file did
+  not compile; a compile error anywhere in the build log (read whole, as a stream: a 500 MB log takes two
+  seconds) says so too. Not taken = the copy is made again and the builds on the migration's JDK follow, a
+  WARNING and one English report line name it.
+  (3) **A check that compared nothing is never `ok`** (the rule of v2.1z-cv, broken since then for a build that
+  compiled nothing): an empty listing is `unknown`; when the build did not compile, the classes are not
+  compared and both reports say that, with both JDKs when both failed and the first error of the as-is JDK
+  ("Source option 6 is no longer supported" from JDK 21 tells an owner nothing).
+  (4) **Three facts are kept apart, each with a sentence of its own:** a compile error in the log; no class
+  file in a module's output folder; classes that were compiled but are not in the artifacts the listing
+  reads (a WAR with `packagingExcludes` and `attachClasses`). The third is a fact about packaging, never
+  "did not compile", and none of them is printed as a "first error".
+  (5) A requester's guide never names a setting (`build.asis_java_home` is the operator's); a failed proof
+  build is told in a fixed sentence (the plugin and goal, capped), never Maven's line or a server path.
+  (6) The manifests carry the setting in all three files or in none (the env pins refuse a Job otherwise).
+  For the company: the Corretto mirror needs `java-1.8.0-amazon-corretto-jdk_8.514.01-1_amd64.deb` under
+  `8.514.01.1/`, then rebuild the image and re-apply 40. Not built on purpose: raising `source` / `target`
+  in the copy when no JDK 8 is configured.
+  **Lessons:** the decision "did the original build compile" was written four times. Maven's exit code (the
+  tolerant flag makes it 0); the wording of the log (a 4 MB head missed an error at line 60,057, and
+  `-Werror` has other words); the classes in the artifacts (a WAR that attaches its classes, a jar inside
+  an EAR and a module no aggregator lists were all told "did not compile", in the requester's guide); and
+  at last the class files where the compiler writes them. Each proxy was wrong in BOTH directions before
+  the fact itself was read. A partial read must never mean "no error", and a reviewer asked for the
+  opposite failure of the one just fixed finds it.
 - **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it
   is the same jar (2026-12-03, v2.1z-de).** The user, from company projects: jars in `WEB-INF/lib` are renamed
   by hand (a name, a dot or an underscore, a version, extra words); "그걸로 아티팩트 검색해서 가져오는 방법으로

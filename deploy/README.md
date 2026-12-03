@@ -151,7 +151,8 @@ tar 는 1 GB 안팎(JDK + Maven). gzip 해서 보내면 `docker load` 는 그대
 
 코드는 `/app` 에 있고 `PYTHONPATH=/app` 으로 돈다. `pip install` 로 site-packages 에 넣으면 `config/` 와 `knowledge/` 를 못 찾는다
 (`config.py` 가 자기 위치에서 레포 루트를 잡는다). apt 미러가 필요하면 `RUN apt-get` 앞에 `/etc/apt/sources.list.d/` 교체 줄을 넣는다.
-`JAVA_HOME` 은 `/opt/java21` 심볼릭 링크라 amd64 / arm64 어디서 빌드해도 맞는다.
+`JAVA_HOME` 은 `/opt/java21` 심볼릭 링크라 amd64 / arm64 어디서 빌드해도 맞는다. 올린 그대로의 프로젝트만 빌드하는 JDK 8 은
+`/opt/java8` 이다(§2 "원래 빌드용 JDK 8"). tar 는 JDK 8 만큼(약 100 MB) 더 크다.
 
 ## 2. ① 웹 UI 에이전트로 올리기
 
@@ -203,10 +204,22 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
   | `SBMIG_KB__DIR` | `/data/kb-v2` | 40 (81 은 `SBMIG_KB_DIR`, 80 은 `run-job.sh`) |
   | `SBMIG_BUILD__SETTINGS_FILE` | `/data/.m2/settings.xml` (40 · 81 은 데이터 볼륨의 일반 파일, 80 은 ConfigMap 마운트) | 40 · 81 · 80 |
   | `SBMIG_BUILD__JAVA_HOME` | `/opt/java21` | 40 · 81 · 80 |
+  | `SBMIG_BUILD__ASIS_JAVA_HOME` | `/opt/java8` (아래 "원래 빌드용 JDK 8") | 40 · 81 · 80 |
   | `SBMIG_BUILD__MVN` | `mvn` | 40 · 81 · 80 |
   | `SBMIG_BUILD__LOCAL_REPO` | `/data/.m2/repository` (데이터 볼륨의 `.m2` 폴더, 80 은 `/data/.m2` 에 마운트한 `m2` 볼륨) | 40 · 81 · 80 |
   | `SBMIG_SCRIPT__PYTHON` | `null` (= 이미지의 python) | 40 · 81 · 80 |
   | `SBMIG_LLM__RECORD_DIR` | `${LLM_RECORD_DIR:-}` (= 그 변수가 있을 때만 기록) | 40 |
+* **원래 빌드용 JDK 8**(`SBMIG_BUILD__ASIS_JAVA_HOME=/opt/java8`, 켜 둔 채로 나간다): 이미지에는 Corretto 21 옆에 Corretto 8 이
+  `/opt/java8` 에 들어 있다. 이 JDK 는 **올린 그대로의 프로젝트를 빌드할 때만** 쓴다. 산출물 비교(원래 산출물에 무엇이 들어 있었는지
+  목록을 만드는 빌드)와 모듈 밖 폴더 정리의 확인 빌드, 이 두 가지다. 변환, 이관 빌드, 수정 루프, 취약점 조치는 모두 JDK 21 이다.
+  Java 6, 7 로 작성한 프로젝트는 JDK 21 에서 하나도 컴파일되지 않아(`Source option 6 is no longer supported`) 원래 산출물의 클래스를
+  알 수 없었다. 프로젝트의 Java 수준(pom 의 `source` / `target` / `release`, `java.version`)이 8 이하이거나 적혀 있지 않을 때만 JDK 8 로
+  빌드하고, 그 빌드가 실패하면 예전처럼 JDK 21 로 빌드한다. 수준이 11, 17, 21 인 프로젝트는 예전과 똑같다. 폴더가 없거나 Maven 이 그
+  JDK 로 시작하지 않으면 실행은 멈추지 않는다: `sbmig.log` 에 `preflight: WARNING build.asis_java_home=… cannot be used: …` 한 줄이
+  남고 JDK 21 로 진행한다. 보고서는 원래 빌드를 JDK 8 로 했을 때 산출물 비교 부분에 그렇게 적는다. **끄는 법**: 40 · 81 · 80 에서
+  이 줄을 지운다(81 은 이미지 안의 사본을 웹 파드가 읽으므로 이미지를 다시 만들어 올리고 웹 파드를 다시 시작한다, §3). 이미지의
+  Corretto 8 버전과 체크섬은 Dockerfile 의 `CORRETTO8_*` 인자이고, 사내 미러를 쓰면 Corretto 21 과 같은 `CORRETTO_BASE_URL` 아래
+  `<버전>/<파일>` 배치로 Corretto 8 파일도 올려 둔다. Corretto 8 에만 있는 도구(`javah` 등)는 PATH 에서 Corretto 8 의 것으로 남는다(`java`, `javac` 등 두 JDK 에 다 있는 이름은 Corretto 21).
 * **화면**(회사 블루, 머리 이름 `panacea-remediating-oss` — 임시): 먼저 진행 방식을 고른다.
   * **전체 진행**(기본): 이관 후 취약점 조치까지. `마이그레이션 시작` → 단계 레일(접수 → 분석 → 계획 → 단계들 → 마무리).
     이관이 BUILD SUCCESS 로 끝나야(사내 프레임워크 프로젝트는 빌드가 실패해도) 조치가 이어 돌고, 그때 레일 끝에 '취약점 조치' 칸이 붙는다(§6).

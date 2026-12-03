@@ -81,9 +81,19 @@ class Packager:
         if ok:
             (tree / "DEV/target").mkdir(parents=True, exist_ok=True)
             (tree / "DEV/target/orders-web.war").write_bytes(_zip(self.entries))
+            _compiled(tree / "DEV/target/classes", self.entries)
             return True, "", ""
         text = self.failures.pop(0) if self.failures else ""
         return False, self.line or text.splitlines()[-1] if (self.line or text) else "", text
+
+
+def _compiled(out: Path, entries: dict[str, str]) -> None:
+    """Writes what javac wrote: the WAR's classes in the module's output folder (the as-is build ran there)."""
+    for name, data in entries.items():
+        if name.startswith("WEB-INF/classes/") and name.endswith(".class"):
+            f = out / name[len("WEB-INF/classes/"):]
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(data, encoding="utf-8")
 
 
 def _result_build(entries: dict[str, str]):
@@ -400,6 +410,7 @@ def test_the_as_is_build_writes_no_build_event_and_a_started_line(cfg, tmp_path)
             self.tw.journal({"event": "build_negative_cache_retry", "goal": goal})
             (self.tw.root / "DEV/target").mkdir(parents=True, exist_ok=True)
             (self.tw.root / "DEV/target/orders-web.war").write_bytes(_zip(ASIS_WAR))
+            _compiled(self.tw.root / "DEV/target/classes", ASIS_WAR)
             return ok_build(goal)
     import sbmig.loop.orchestrator as o
     real = o.lazy_attr

@@ -37,6 +37,7 @@ from .handover import (
     REASON_UPGRADE,
     REASON_UPGRADE_AND_OTHER,
     REASON_UPGRADE_AND_RECIPE,
+    asis_jdk_other,
     is_jsp_jakarta_note,
     jsp_jakarta_counts,
     packaged_kinds,
@@ -1667,6 +1668,11 @@ PACKAGED_UNKNOWN_KO = {
                                   "결과 프로젝트의 산출물로 비교할 수 없었습니다.", "그 빌드:",
                                   "프로젝트 전체 빌드"),
     packaged.UNKNOWN_RESULT_READ: ("결과 산출물을 읽지 못했습니다.", "읽을 때 난 오류:", ""),
+    packaged.UNKNOWN_EMPTY: ("원래 빌드의 산출물에 비교할 파일이 하나도 없었습니다.", "", ""),
+    # 이 두 머리의 문장은 classes_ko가 따로 만든다(JDK, 첫 오류, 모듈을 넣는다)
+    packaged.UNKNOWN_CLASSES: ("클래스는 비교하지 않았습니다. 원래 빌드가 소스를 컴파일하지 못했습니다.", "", ""),
+    packaged.UNKNOWN_ELSEWHERE: ("일부 모듈의 클래스는 비교하지 않았습니다. 원래 빌드는 컴파일했지만 산출물에 넣지 않았습니다.",
+                                 "", ""),
     # 뒤에는 읽지 못한 항목의 개수만 붙는다
     packaged.UNKNOWN_PARTIAL: ("읽은 파일은 모두 결과물에 들어 있고, 읽지 못한 파일은 비교에 들어 있지 않습니다.",
                                "읽지 못한 파일은 {n}개입니다", ""),
@@ -1744,7 +1750,58 @@ def packaging_missing_item(r: RunReport) -> Optional[str]:
     if unread > 0:
         subs.append(f"파일 {unread}개는 크기나 시간 상한 때문에 읽지 못해 비교하지 못했습니다.")
     subs += [x for x in (adjustment_ko(a) for a in getattr(pc, "asis_adjustments", None) or []) if x]
+    cls = classes_ko(pc)
+    if cls:
+        subs.append(cls)
+    jdk = asis_jdk_ko(pc)
+    if jdk:
+        subs.append(jdk)
     return f"**{PACKAGED_LEAD}** — {lead}" + _subs(subs)
+
+
+def asis_jdk_ko(pc: Any) -> str:
+    """원래 빌드를 이관 JDK가 아닌 JDK로 했으면 그 사실을 한 문장으로 만든다. 아니면 빈 문자열을 반환한다."""
+    other = asis_jdk_other(pc)
+    if other is None:
+        return ""
+    major, mig = other
+    # 요청자는 서버 설정을 바꿀 수 없다. 설정 이름은 쓰지 않는다
+    head = f"비교용 원래 빌드는 JDK(버전 {major})로 실행했습니다."
+    return head + (f" 이관 빌드는 JDK(버전 {mig})로 실행했습니다." if mig is not None else "")
+
+
+def classes_ko(pc: Any) -> str:
+    """원래 빌드가 컴파일하지 못해 클래스를 비교하지 않았으면 그 사실을 문장으로 만든다. 아니면 빈 문자열을 반환한다.
+    설정한 JDK도 컴파일하지 못했으면 두 JDK를 적고 첫 오류는 그 JDK의 것을 쓴다. 서버 설정 이름은 쓰지 않는다."""
+    why = str(getattr(pc, "why", "") or "")
+    nc = packaged.classes_no_class(why)
+    if nc is not None:
+        # 출력 폴더에 class 파일이 없다. 오류 문장이 아니라 그 사실을 쓴다
+        jdks = [j.strip() for j in nc["jdk"].split(",")]
+        on = (f"JDK(버전 {jdks[0]}), JDK(버전 {jdks[1]}) 모두에서" if len(jdks) == 2 else f"JDK(버전 {jdks[0]})에서")
+        mod = f"모듈({md_span(nc['module'], 160)})의" if nc["module"] else "프로젝트 최상위 폴더의"
+        more = f" 다른 모듈 {nc['more']}개도 같습니다." if nc["more"] else ""
+        return (f"클래스는 비교하지 않았습니다. 원래 빌드가 {on} {mod} Java 소스 {nc['sources']}개로 class 파일을 "
+                f"하나도 만들지 못했습니다.{more} 그래서 원래 산출물에 클래스가 빠져 있을 수 있습니다.")
+    el = packaged.classes_elsewhere(why)
+    if el is not None:
+        mod = f"모듈({md_span(el['module'], 160)})의" if el["module"] else "프로젝트 최상위 폴더의"
+        more = f" 다른 모듈 {el['more']}개도 같습니다." if el["more"] else ""
+        return (f"{mod} 클래스는 비교하지 않았습니다. 원래 빌드는 이 클래스를 컴파일했지만 원래 산출물에는 넣지 "
+                f"않았습니다(따로 붙인 jar처럼 다른 곳에 넣었습니다).{more}")
+    found = packaged.classes_uncompared(why)
+    if found is None:
+        return ""
+    jdk, err = found
+    jdks = [j.strip() for j in jdk.split(",")]
+    if len(jdks) == 2:
+        first = f"(JDK(버전 {jdks[0]})의 첫 오류: {md_span(err, 220)})" if err else ""
+        where = f"JDK(버전 {jdks[0]}), JDK(버전 {jdks[1]}) 모두에서"
+    else:
+        first = f"(첫 오류: {md_span(err, 220)})" if err else ""
+        where = f"JDK(버전 {jdk})에서"
+    return (f"클래스는 비교하지 않았습니다. 원래 빌드가 {where} 소스를 컴파일하지 못했습니다{first}. "
+            "그래서 원래 산출물에 클래스가 빠져 있을 수 있습니다.")
 
 
 def adjustment_ko(a: Any) -> str:
@@ -1770,6 +1827,15 @@ def packaging_unknown_item(r: RunReport) -> Optional[str]:
     if pc is None or pc.state != "unknown":
         return None
     why = " ".join(str(pc.why or "").split())
+    jdk = asis_jdk_ko(pc)
+    cls = classes_ko(pc)
+    if cls:
+        # 클래스만 비교하지 않았다. 나머지는 비교했고 모두 들어 있다
+        others = sum(int(c.get("asis", 0) or 0) for k, c in (pc.counts or {}).items() if k != "class"
+                     and isinstance(c, dict))
+        rest = ("클래스 말고 원래 빌드가 산출물에 넣던 파일은 모두 결과물에 들어 있습니다." if others else
+                "원래 산출물에는 그 밖에 비교할 파일이 없었습니다.")
+        return f"**{PACKAGED_UNKNOWN_LEAD}** — {cls} {rest}" + (f" {jdk}" if jdk else "")
     tail = f" 이유: {md_span(why, 300)}." if why else ""
     for head, (ko, label, empty) in PACKAGED_UNKNOWN_KO.items():
         if why.startswith(head.strip()):
@@ -1781,6 +1847,7 @@ def packaging_unknown_item(r: RunReport) -> Optional[str]:
             else:
                 tail = f" {ko}" + (f" {label} {what}." if what and label else f" {what}." if what else "")
             break
+    tail += f" {jdk}" if jdk else ""
     if why.startswith(packaged.UNKNOWN_PARTIAL.strip()):
         # 일부만 읽은 경우는 읽은 부분을 비교했다. 아무것도 확인하지 않았다는 문장은 맞지 않는다
         return (f"**{PACKAGED_UNKNOWN_LEAD}** — 원래 빌드의 산출물 가운데 일부 파일을 크기나 시간 상한 안에서 읽지 "
@@ -2625,6 +2692,10 @@ def reference_lines(r: RunReport) -> list[str]:
         parts.append(f"pom {len(p.poms)}개")
         lead = "- 생성한 프로젝트(전환 뒤 분석): " if converted(r) else "- 전환 전: "
         info.append(lead + ", ".join(parts))
+    other = asis_jdk_other(getattr(r, "packaging", None))
+    if other is not None:
+        info.append(f"- 비교용 원래 빌드의 JDK: 버전 {other[0]}"
+                    + (f", 이관 빌드는 버전 {other[1]}" if other[1] is not None else ""))
     if run_scope(r) is not None and upgraded(r):
         info.append("- 범위: 프레임워크 업그레이드, JDK 21과 jakarta 적용(사내 프레임워크 프로젝트)")
     elif run_scope(r) is not None:

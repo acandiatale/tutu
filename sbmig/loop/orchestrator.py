@@ -547,6 +547,13 @@ class Orchestrator:
         self._asis_packager = asis_packager
         self._packaging: Optional[PackagingCheck] = None        # 접수에서 정한 산출물 비교 기록. 비교는 마무리에서 한다
         self._packaging_asis: Optional[dict[str, Any]] = None   # 변환 전 산출물 목록(asis-artifacts.json의 내용)
+        # build.asis_java_home을 사전 점검에서 쓸 수 있다고 본 JDK(asis_jdk.AsisJdk). 쓸 수 없거나 설정이 없으면 None이다
+        self._asis_jdk: Any = None
+        self._asis_listing_home: Optional[str] = None   # 변환 전 목록을 만든 JDK 폴더. 이관 JDK로 만들었으면 None이다
+        self._asis_last_text = ""                        # 마지막 원래 빌드가 돌려준 Maven 출력(실패면 끝부분)
+        self._asis_last_log: Optional[str] = None        # 마지막 원래 빌드의 로그 파일. 주입한 빌드에는 없다
+        self._migration_java_major = 0                   # 사전 점검의 mvn -v가 보인 이관 JDK 메이저. 모르면 0이다
+        self._asis_setting = ""                          # build.asis_java_home: usable, unusable, 설정 없음은 빈 값
         self._build_marks: dict[str, tuple[float, bool]] = {}   # 빌드 대상 폴더마다 마지막 최종 빌드의 시작 시각과 결과
         self._normalization: Any = None        # 모듈 밖 폴더를 모듈로 옮긴 결과(LayoutNormalization). 한 실행에 한 번만 한다
         self._pre_analyze: Optional[RunReport] = None   # 첫 분석 직전의 보고서. 정규화 뒤 다시 분석할 때 되돌린다
@@ -4477,40 +4484,131 @@ class Orchestrator:
         adjustments: list[dict[str, str]] = []
         tried: list[dict[str, str]] = []
         builds = 0
+        # 이 빌드의 목록만 남게 비운다. 증명 빌드가 실패했는데 첫 목록이 남아 있으면 첫 목록을 자기 자신과 비교하게 된다
+        self._packaging_asis = None
         reserve = max(30.0, 0.25 * (deadline - started))
         build_deadline = deadline - reserve
         mark = {"proof": True} if proof else {}
+        self._asis_last_text = ""
+        home, level = self._asis_jdk_choice(proof)
+        jdk_mark: dict[str, Any] = {}
+        if self._asis_jdk is not None:
+            jdk_mark = {"asis_jdk": self._asis_jdk.major if home else self._migration_major(), "java_level": level}
         self.ws.journal({"event": "packaging_check", "side": "asis", "state": "started", "evidence": rec.evidence,
-                         "limit_s": round(deadline - started, 1), "read_reserve_s": round(reserve, 1), **mark})
+                         "limit_s": round(deadline - started, 1), "read_reserve_s": round(reserve, 1), **jdk_mark,
+                         **mark})
+        if self._asis_setting:
+            rec = rec.model_copy(update={"asis_setting": self._asis_setting})
         terminated = False
+        used: Optional[str] = None
+        failed_line = ""
+        failed: dict[str, str] = {}
+        failed_rec: dict[str, str] = {}
         with _AsisSigterm() as term:
             try:
                 shutil.copytree(self.ws.root, tree, symlinks=True, ignore=ignore)
                 project = pk.ProjectFiles.walk(tree)
-                ok, line, builds = self._packaging_ladder(tree, poms, build_deadline, adjustments, tried, pc)
+                ok, line, builds = False, "", 0
+                asis: Optional[dict[str, Any]] = None
+                read_error = ""
+                from sbmig.loop.normalize_step import Verdict
+                verdict = Verdict(False, "", "")
+                rung_error = ""
+                rung_verdict = Verdict(False, "", "")
+                if home is not None:
+                    # 올린 그대로의 JDK로 먼저 한 번 빌드한다. 산출물이 나오고 소스를 컴파일했을 때만 그 목록을 쓴다
+                    ok, line, builds = self._asis_jdk_build(tree, build_deadline, home)
+                    if ok:
+                        asis, read_error = self._asis_listing(tree, poms, project, deadline)
+                        if asis is not None:
+                            verdict = self._compile_verdict(asis, tree, poms)
+                            if verdict[0]:
+                                # 오류를 넘기는 옵션 때문에 BUILD SUCCESS가 나와도 컴파일하지 못했으면 이 목록은 쓰지 않는다
+                                rung_verdict = verdict
+                                rung_error = verdict[1] or verdict[2]
+                                failed = {"kind": "compile", "detail": rung_error}
+                                line = f"the build on Java {self._asis_jdk.major} did not compile: {rung_error}"
+                                ok, asis, verdict = False, None, Verdict(False, "", "")
+                    else:
+                        failed = self._asis_failure(line)
+                    used = home if ok else None
+                    if not ok:
+                        failed_line = line
+                        failed_rec = failed
+                if home is not None and not ok and not proof:
+                    # 그 JDK에서 깨진 빌드의 결과물이 섞이지 않게 복사본을 새로 만들고 이관 JDK의 단계별 빌드를 한다
+                    log.warning("packaging check: the as-is build on Java %d was not taken (%s); the builds go on with "
+                                "the migration's JDK", self._asis_jdk.major, line)
+                    shutil.rmtree(tree, ignore_errors=True)
+                    shutil.copytree(self.ws.root, tree, symlinks=True, ignore=ignore)
+                    if build_deadline - time.monotonic() < 30.0:
+                        line = "the time limit of the as-is build was reached"
+                    else:
+                        ok, line, more = self._packaging_ladder(tree, poms, build_deadline, adjustments, tried, pc)
+                        builds += more
+                        if ok:
+                            asis, read_error = self._asis_listing(tree, poms, project, deadline)
+                            if asis is not None:
+                                verdict = self._compile_verdict(asis, tree, poms)
+                elif home is None:
+                    ok, line, builds = self._packaging_ladder(tree, poms, build_deadline, adjustments, tried, pc)
+                    if ok:
+                        asis, read_error = self._asis_listing(tree, poms, project, deadline)
+                        if asis is not None:
+                            verdict = self._compile_verdict(asis, tree, poms)
+                if not proof:
+                    self._asis_listing_home = used
                 seconds = round(time.monotonic() - started, 1)
                 rec = rec.model_copy(update={"asis_adjustments": list(adjustments)})
+                if self._asis_jdk is not None and ok:
+                    # 목록을 만든 빌드의 JDK다. 설정한 JDK가 실패해 이관 JDK로 만들었으면 이관 JDK다
+                    jdk_mark["asis_jdk"] = self._asis_jdk.major if used else self._migration_major()
+                    rec = rec.model_copy(update={"asis_jdk": jdk_mark["asis_jdk"],
+                                                 "asis_from": "asis_home" if used else "migration",
+                                                 "migration_jdk": self._migration_major(),
+                                                 "asis_home_jdk": self._asis_jdk.major,
+                                                 "asis_jdk_failed": dict(failed_rec) if failed_line else {}})
+                elif self._asis_jdk is not None:
+                    jdk_mark["asis_jdk"] = None
                 if not ok:
                     self._packaging = rec.model_copy(update={"state": "unknown",
                                                              "why": pk.unknown_why(pk.UNKNOWN_ASIS_BUILD, line)})
+                elif asis is None:
+                    self._packaging = rec.model_copy(update={"state": "unknown",
+                                                             "why": pk.unknown_why(pk.UNKNOWN_ASIS_READ, read_error)})
                 else:
-                    caps = pk.Caps.from_config(self.cfg, deadline=deadline)
-                    try:
-                        asis = pk.list_asis(tree, pk.module_infos(tree, poms), project, caps,
-                                            class_roots=self._class_roots(tree, poms))
-                    except pk.ArchiveError as e:
-                        asis = None
-                        self._packaging = rec.model_copy(update={"state": "unknown",
-                                                                 "why": pk.unknown_why(pk.UNKNOWN_ASIS_READ, str(e))})
-                    if asis is not None:
-                        asis["seconds"] = seconds
-                        asis["builds"] = builds
-                        asis["adjustments"] = list(adjustments)
-                        asis["tried"] = list(tried)
-                        path = logs_dir(self.ws) / pk.ASIS_FILE
-                        path.write_text(json.dumps(asis, indent=1, ensure_ascii=False), encoding="utf-8")
-                        self._packaging_asis = asis
-                        self._packaging = rec.model_copy(update={"asis_artifacts": list(asis["artifacts"])})
+                    asis["seconds"] = seconds
+                    asis["builds"] = builds
+                    asis["adjustments"] = list(adjustments)
+                    asis["tried"] = list(tried)
+                    if "asis_jdk" in jdk_mark:
+                        asis["asis_jdk"] = jdk_mark["asis_jdk"]
+                    if failed_line:
+                        asis["asis_jdk_failed"] = failed_line
+                    if verdict.unreadable:
+                        asis["compile_unreadable"] = list(verdict.unreadable)
+                    if verdict.failed:
+                        # 목록을 만든 빌드가 소스를 컴파일하지 못했다. 클래스는 비교하지 않는다(packaged.compare)
+                        asis["compile_error"] = verdict.error
+                        if verdict.no_class:
+                            asis["compile_no_class"] = [list(x) for x in verdict.no_class]
+                        mig = self._asis_jdk.major if used else self._migration_major()
+                        if rung_error and not used:
+                            # 설정한 JDK도 컴파일하지 못했다. 두 JDK를 적고 첫 오류는 그 JDK의 것을 쓴다
+                            asis["compile_jdk"] = f"{self._asis_jdk.major}, {mig}"
+                            asis["compile_error"] = rung_verdict.error
+                            asis.pop("compile_no_class", None)
+                            if rung_verdict.no_class:
+                                asis["compile_no_class"] = [list(x) for x in rung_verdict.no_class]
+                        else:
+                            asis["compile_jdk"] = mig
+                    elif verdict.elsewhere:
+                        # 컴파일은 했지만 원래 산출물에 그 클래스가 없다. 그 모듈의 클래스는 비교하지 않는다
+                        asis["classes_elsewhere"] = [list(x) for x in verdict.elsewhere]
+                    path = logs_dir(self.ws) / pk.ASIS_FILE
+                    path.write_text(json.dumps(asis, indent=1, ensure_ascii=False), encoding="utf-8")
+                    self._packaging_asis = asis
+                    self._packaging = rec.model_copy(update={"asis_artifacts": list(asis["artifacts"])})
             except _AsisTerminated:
                 terminated = True
             finally:
@@ -4530,10 +4628,94 @@ class Orchestrator:
                          "why": st.why if st else "", "adjustments": adjustments, "tried": tried,
                          "builds": builds, "artifacts": list(st.asis_artifacts) if st else [],
                          "entries": len((self._packaging_asis or {}).get("entries") or []),
-                         "seconds": round(time.monotonic() - started, 1), **mark})
+                         "seconds": round(time.monotonic() - started, 1), **jdk_mark,
+                         **({"asis_jdk_failed": failed_line} if failed_line else {}), **mark})
         log.info("packaging check: as-is side %s in %.1fs, %d build(s)%s", "listed" if self._packaging_asis else
                  (st.state if st else "?"), time.monotonic() - started, builds,
                  "".join(f", {a['kind']} {a['plugin']}" for a in adjustments))
+
+    def _migration_major(self) -> int:
+        """이관 빌드의 JDK 메이저를 반환한다. 사전 점검이 읽은 값, 없으면 ``build.require_java_major``(21)다."""
+        return self._migration_java_major or self._java_major_wanted()
+
+    def _asis_jdk_choice(self, proof: bool) -> tuple[Optional[str], Optional[int]]:
+        """이번 원래 빌드를 ``build.asis_java_home``의 JDK로 할지 정한다. (JDK 폴더 또는 None, 프로젝트 Java 수준)을 반환한다.
+        - 설정한 JDK를 쓸 수 없으면 None이다
+        - 증명 빌드는 첫 목록을 만든 JDK를 그대로 쓴다
+        - 프로젝트 수준이 그 JDK 메이저보다 높으면 None이다. 수준을 선언하지 않은 프로젝트는 그 JDK로 한다
+
+        The level is `asis_jdk.project_level` over the as-is profile's poms and the intake's effective
+        properties (no Maven call). An injected packager that takes no `java_home` keyword cannot use it."""
+        from sbmig.build import asis_jdk
+        jdk = self._asis_jdk
+        if jdk is None:
+            return None, None
+        packager = self._asis_packager or self._asis_package
+        if not takes_keyword(packager, "java_home"):
+            return None, None
+        if proof:
+            return self._asis_listing_home, None
+        props: dict[str, Any] = {}
+        try:
+            from sbmig.build.effective import load_effective
+            props = dict(load_effective(self.ws).get("properties") or {})
+        except Exception as e:  # noqa: BLE001 - effective 값이 없으면 pom 값만 본다
+            log.debug("as-is JDK: effective properties not read: %s", e)
+        poms = list(getattr(self.profile, "poms", None) or [])
+        level = asis_jdk.project_level(poms, props)
+        if not asis_jdk.wanted(level, jdk.major):
+            log.info("packaging check: the project's Java level %s is above Java %d of %s; the as-is build uses the "
+                     "migration's JDK", level, jdk.major, asis_jdk.SETTING)
+            return None, level
+        return jdk.home, level
+
+    def _asis_jdk_build(self, tree: Path, deadline: float, home: str) -> tuple[bool, str, int]:
+        """복사본을 ``build.asis_java_home``의 JDK로 한 번 빌드한다. (성공 여부, 실패 줄, Maven 호출 수)를 반환한다.
+        이관 JDK의 단계별 빌드와 같은 관대한 옵션을 쓰고, 플러그인은 바꾸지 않는다. 컴파일했는지는 목록을 만든 뒤 정한다."""
+        packager = self._asis_packager or self._asis_package
+        self._asis_last_text, self._asis_last_log = "", None
+        out = packager(tree, deadline - time.monotonic(), ["maven.compiler.failOnError=false"], java_home=home)
+        ok, line, text = (tuple(out) + ("",))[:3]
+        self._asis_last_text = str(text or "")
+        return bool(ok), str(line or ""), 1
+
+    def _asis_listing(self, tree: Path, poms: list[str], project: Any, deadline: float
+                      ) -> tuple[Optional[dict[str, Any]], str]:
+        """복사본의 산출물을 읽어 변환 전 목록을 만든다. (목록 또는 None, 읽지 못한 이유)를 반환한다."""
+        from sbmig.analyze import packaged as pk
+        caps = pk.Caps.from_config(self.cfg, deadline=deadline)
+        try:
+            return pk.list_asis(tree, pk.module_infos(tree, poms), project, caps,
+                                class_roots=self._class_roots(tree, poms)), ""
+        except pk.ArchiveError as e:
+            return None, str(e)
+
+    def _compile_verdict(self, asis: dict[str, Any], tree: Path, poms: list[str]) -> Any:
+        """목록을 만든 원래 빌드가 소스를 컴파일했는지 정한다. (컴파일하지 못함, 첫 오류, 모듈 이유)를 반환한다.
+        산출물과 빌드 로그 전체로 정한다(``normalize_step.compile_verdict``). 예외를 던지지 않는다."""
+        from sbmig.analyze import packaged as pk
+        from sbmig.loop.normalize_step import compile_verdict
+        try:
+            from sbmig.build.effective import load_effective
+            eff = {str(k): str(v) for k, v in (load_effective(self.ws).get("properties") or {}).items()}
+            modules = [(m.dir, m.packaging) for m in pk.module_infos(tree, poms)]
+            return compile_verdict(asis, tree, modules, log_path=self._asis_last_log, text=self._asis_last_text,
+                                   run_dir=str(self.ws.run_dir), effective=eff)
+        except Exception as e:  # noqa: BLE001 - 정하지 못하면 로그만 본다
+            log.debug("compile verdict failed: %s: %s", type(e).__name__, e)
+            from sbmig.loop.normalize_step import Verdict, compile_error_in
+            found, err = compile_error_in(self._asis_last_text, str(self.ws.run_dir))
+            return Verdict(found, err, "", unreadable=("*",))
+
+    @staticmethod
+    def _asis_failure(line: str) -> dict[str, str]:
+        """설정한 JDK의 빌드가 실패한 이유를 정해진 말로 남긴다. Maven 줄에는 서버 경로가 있어 플러그인과 goal만 쓴다."""
+        m = re.search(r"Failed to execute goal [\w.-]+:(?P<a>[\w.-]+):[^:\s]+:(?P<g>[\w.-]+)", line or "")
+        if m:
+            aid = m.group("a")
+            aid = aid if len(aid) <= 80 else aid[:79] + "…"
+            return {"kind": "stopped", "detail": f"{aid}:{m.group('g')}"}
+        return {"kind": "failed", "detail": ""}
 
     def _class_roots(self, tree: Path, poms: list[str]) -> dict[str, list[str]]:
         """모듈마다 원래 빌드가 컴파일하는 소스 폴더를 반환한다. 같은 클래스의 소스 후보가 여럿일 때 고르는 데 쓴다.
@@ -4587,8 +4769,10 @@ class Orchestrator:
             if left < 30.0 and builds:
                 return False, line or "the time limit of the as-is build was reached", builds
             builds += 1
+            self._asis_last_log = None
             out = packager(tree, left, list(defines))
             ok, line, text = (tuple(out) + ("",))[:3]
+            self._asis_last_text = str(text or "")
             fg = None if ok else lifecycle_failure(text or "")
             if pending is not None:
                 adj, coords = pending
@@ -4619,9 +4803,17 @@ class Orchestrator:
             defines += extra
             pending = ({"kind": "skipped", "plugin": key, "version": fg.version}, coords)
 
-    def _asis_package(self, tree: Path, timeout_s: float, defines: list[str]) -> tuple[bool, str, str]:
+    def _asis_package(self, tree: Path, timeout_s: float, defines: list[str],
+                      java_home: Optional[str] = None) -> tuple[bool, str, str]:
         """복사본에서 Maven ``package``를 한 번 실행해 (성공 여부, 실패 이유 한 줄, 출력 끝부분)을 반환한다.
-        테스트는 건너뛰고 ``defines``를 ``-D``로 넘긴다. 실행의 빌드로 보이지 않게 ``build`` 저널 줄은 남기지 않는다."""
+        테스트는 건너뛰고 ``defines``를 ``-D``로 넘긴다. 실행의 빌드로 보이지 않게 ``build`` 저널 줄은 남기지 않는다.
+        ``java_home``을 주면 그 JDK로 Maven을 실행한다(``build.asis_java_home``). 로그 이름은 ``asis-package-jdk<n>``이다."""
+        from sbmig.build import asis_jdk
+        cfg = self.cfg
+        label = "asis-package"
+        if java_home:
+            cfg = asis_jdk.with_java_home(self.cfg, java_home)
+            label = asis_jdk.label(self._asis_jdk.major if self._asis_jdk is not None else 0)
         tw = _TargetWorkspace(self.ws, ".")
         tw.root = Path(tree)
         real_journal = self.ws.journal
@@ -4632,9 +4824,11 @@ class Orchestrator:
                 return
             real_journal(ev)
         tw.journal = journal
-        runner = lazy_attr("sbmig.build", "MavenRunner", "C (build)")(tw, self.cfg, timeout_s=timeout_s)
-        res = runner.run("package", extra_args=[f"-D{d}" for d in defines], label="asis-package",
+        runner = lazy_attr("sbmig.build", "MavenRunner", "C (build)")(tw, cfg, timeout_s=timeout_s)
+        res = runner.run("package", extra_args=[f"-D{d}" for d in defines], label=label,
                          skip_test_compile=True)
+        # 컴파일했는지는 로그 파일 전체로 정한다(compile_verdict). 로그 경로를 남겨 둔다
+        self._asis_last_log = res.log_path
         if res.ok:
             return True, "", ""
         text = ""
@@ -4698,7 +4892,11 @@ class Orchestrator:
                              max_listed=int(getattr(pc, "max_missing_listed", 200) or 200), mode=rec.mode,
                              evidence=list(rec.evidence), final_files=final_files, found_by=found_by)
             notes = list(out.notes) + ([origin_note] if origin_note else [])
-            out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "notes": notes[:50]})
+            out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "asis_jdk": rec.asis_jdk,
+                                         "asis_from": rec.asis_from, "migration_jdk": rec.migration_jdk,
+                                         "asis_setting": rec.asis_setting, "asis_home_jdk": rec.asis_home_jdk,
+                                         "asis_jdk_failed": dict(rec.asis_jdk_failed),
+                                         "notes": notes[:50]})
             try:
                 (logs_dir(self.ws) / pk.RESULT_FILE).write_text(json.dumps(
                     {"artifacts": idx.artifacts, "found_by": found_by,
@@ -4798,7 +4996,8 @@ class Orchestrator:
         self.ws.journal({"event": "packaging_check", "side": "result", "state": rec.state, "why": rec.why,
                          "mode": rec.mode, "counts": rec.counts, "evidence": rec.evidence,
                          "asis_artifacts": rec.asis_artifacts, "result_artifacts": rec.result_artifacts,
-                         "missing_listed": len(rec.missing)})
+                         "missing_listed": len(rec.missing),
+                         **({"asis_jdk": rec.asis_jdk} if rec.asis_jdk is not None else {})})
         log.info("packaging check: %s%s", rec.state, f" ({rec.why})" if rec.why else "")
 
     # ------------------------------------------------------------------ 사전 점검
@@ -4864,9 +5063,42 @@ class Orchestrator:
             if spec is not None:
                 checks[f"artifacts.{name}"] = f"{spec.key}:{spec.version or '-'}"
         checks["java_home"] = self.cfg.build.java_home or "(inherited)"
+        if isinstance(checks.get("java_major"), int):
+            self._migration_java_major = int(checks["java_major"])
+        if self._flow != FLOW_REMEDIATION:
+            self._check_asis_jdk(checks)
         self.ws.journal({"event": "preflight", **checks})
         if self._build_runner is None:
             self._check_http_blocker()
+
+    def _check_asis_jdk(self, checks: dict[str, Any]) -> None:
+        """``build.asis_java_home``을 쓸 수 있는지 본다. 쓸 수 없으면 경고 한 줄만 남기고 이관 JDK로 진행한다.
+        설정이 없으면 아무것도 하지 않는다. 예외를 던지지 않는다.
+
+        docs/INTERFACES.md "v2.1z-dc". The Maven check (`mvn -v` with that JAVA_HOME) runs only with real Maven;
+        an injected build runner gets the folder checks and the `release` file. Journal: `preflight` key
+        `asis_java_home` (`<home> (Java <n>)` or `unusable: <why>`), only when the setting is set."""
+        from sbmig.build import asis_jdk
+        run_mvn = None
+        if self._build_runner is None:
+            try:
+                run_mvn = lazy_attr("sbmig.build", "maven_available", "C (build)")
+            except MissingComponentError:
+                run_mvn = None
+        found = asis_jdk.check(self.cfg, run_mvn=run_mvn)
+        if found is None:
+            return
+        if isinstance(found, asis_jdk.Problem):
+            self._asis_setting = "unusable"
+            checks["asis_java_home"] = f"unusable: {found.why}"
+            log.warning("preflight: WARNING %s=%s cannot be used: %s; the builds of the project as uploaded use the "
+                        "migration's JDK", asis_jdk.SETTING, asis_jdk.configured(self.cfg), found.why)
+            return
+        self._asis_jdk = found
+        self._asis_setting = "usable"
+        checks["asis_java_home"] = f"{found.home} (Java {found.major})"
+        log.info("preflight: %s=%s (Java %d): used for the builds of the project as uploaded when its Java level is "
+                 "%d or lower", asis_jdk.SETTING, found.home, found.major, found.major)
 
     def _check_http_blocker(self) -> None:
         """Maven settings의 차단용 미러가 ``http://`` 저장소를 가로채면 경고 한 줄과 저널을 남긴다.

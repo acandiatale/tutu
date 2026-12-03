@@ -1026,6 +1026,143 @@ def uncompiled_sources(java_files: Iterable[str], roots: Iterable[str], listing:
     return out
 
 
+def compile_filters(root: Path, module: str) -> tuple[list[str], list[str]]:
+    """모듈의 컴파일러 플러그인 설정과 실행이 적은 includes / excludes 패턴을 모아 반환한다. pom을 읽지 못하면 빈 값이다."""
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    try:
+        el = _parse((Path(root) / rel).read_bytes())
+    except Exception:  # noqa: BLE001 - 읽지 못하면 거르는 설정이 없다고 본다
+        return [], []
+    inc: list[str] = []
+    exc: list[str] = []
+    for pl in _kids(_kid(_kid(el, "build"), "plugins"), "plugin"):
+        if _txt(_kid(pl, "artifactId")) != _COMPILER:
+            continue
+        confs = [_kid(pl, "configuration")] + [_kid(ex, "configuration") for ex in _kids(_kid(pl, "executions"),
+                                                                                         "execution")
+                                               if _txt(_kid(ex, "phase")) != "none"]
+        for c in confs:
+            inc += [_txt(x) for x in _kids(_kid(c, "includes")) if _txt(x)]
+            exc += [_txt(x) for x in _kids(_kid(c, "excludes")) if _txt(x)]
+    return inc, exc
+
+
+def output_folders(root: Path, module: str, effective: dict[str, str] | None = None) -> list[str] | None:
+    """모듈의 원래 빌드가 클래스를 쓰는 폴더를 프로젝트 기준 경로로 반환한다. pom을 읽지 못하면 None이다.
+    ``<build><outputDirectory>``(기본 ``target/classes``)와 컴파일 실행이 따로 적은 ``outputDirectory``다."""
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    try:
+        el = _parse((Path(root) / rel).read_bytes())
+    except Exception:  # noqa: BLE001 - 읽지 못하면 모른다고 답한다
+        return None
+    j = _Judge(Path(root), module, module_properties(Path(root), module, effective))
+    build = _kid(el, "build")
+    out: list[str] = []
+
+    def add(raw: str) -> None:
+        r = j.rel(raw)
+        if r is not None and r not in out:
+            out.append(r)
+    add(_txt(_kid(build, "outputDirectory")) or "${project.build.directory}/classes")
+    for pl in _kids(_kid(build, "plugins"), "plugin"):
+        if _txt(_kid(pl, "artifactId")) != _COMPILER:
+            continue
+        for ex in _kids(_kid(pl, "executions"), "execution"):
+            od = _txt(_kid(_kid(ex, "configuration"), "outputDirectory"))
+            if od and _txt(_kid(ex, "phase")) != "none":
+                add(od)
+    return out
+
+
+def _was_built(root: Path, module: str, outs: list[str], effective: dict[str, str] | None) -> bool:
+    """이번 원래 빌드가 그 모듈을 빌드했는지 본다. 빌드 폴더나 출력 폴더가 복사본에 있으면 빌드한 것이다.
+    복사본에는 올린 ``target/``이 없으므로 그 폴더는 이번 빌드가 만든 것이다."""
+    if any((root / o).is_dir() for o in outs):
+        return True
+    rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
+    try:
+        el = _parse((root / rel).read_bytes())
+    except Exception:  # noqa: BLE001 - 읽지 못하면 빌드했다고 본다
+        return True
+    j = _Judge(root, module, module_properties(root, module, effective))
+    d = j.rel(_txt(_kid(_kid(el, "build"), "directory")) or "${project.build.directory}")
+    return d is None or (root / d).is_dir()
+
+
+@dataclass
+class CompileFacts:
+    """모듈마다 원래 빌드가 소스를 컴파일했는지 출력 폴더로 본 결과를 담는 클래스.
+    ``no_class``: (폴더, java 수) 출력 폴더에 class 파일이 없다. ``elsewhere``: (폴더, class 수) 컴파일했지만
+    원래 산출물 목록에 그 클래스가 없다. ``unreadable``: 출력 폴더를 정하지 못한 모듈이다."""
+    no_class: list[tuple[str, int]] = field(default_factory=list)
+    elsewhere: list[tuple[str, int]] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
+
+
+def compile_facts(root: Path, modules: Iterable[tuple[str, str]], listing: dict[str, Any],
+                  effective: dict[str, str] | None = None) -> CompileFacts:
+    """Java 소스가 있는 모듈마다 원래 빌드가 그 소스를 컴파일했는지 출력 폴더의 class 파일로 정한다.
+    - 출력 폴더에 class 파일이 하나도 없으면 컴파일하지 못한 것이다
+    - class 파일은 있는데 원래 산출물 목록에 그 소스의 클래스가 없으면 컴파일은 했고 다른 곳에 묶은 것이다
+    packaging이 pom인 모듈, 이번 빌드의 reactor에 없어 빌드 폴더가 없는 모듈은 보지 않는다. 테스트 소스, ``package-info``와 ``module-info``는 세지 않는다.
+
+    `modules`: (folder relative to `root`, packaging); `root` is the copy the as-is build ran in, so the output
+    folders exist. Whether the module compiled is a fact of the build's output folder, never of the listing: a WAR
+    whose classes go to an attached `-classes.jar` compiled. "Packaged elsewhere" is said only for a module whose
+    own artifact the listing read (an artifact under its `target/` or an entry of that module): a jar inside an EAR
+    is an archive two levels down the listing never opens, and is left as before. A listed class counts for a
+    module when its `source` lies under the module's roots or its class path names one of those java files."""
+    facts = CompileFacts()
+    classes = [e for e in listing.get("entries") or [] if isinstance(e, dict) and e.get("kind") == "class"]
+    sources = {str(e.get("source") or "") for e in classes}
+    listed = {str(e.get("module") or "") for e in listing.get("entries") or [] if isinstance(e, dict)}
+    arts = [str(a).replace("\\", "/") for a in listing.get("artifacts") or []]
+    tails = set()
+    for e in classes:
+        path = str(e.get("path") or "")
+        if path.endswith(".class"):
+            tails.add(re.sub(r"\$[^/]*$", "", path[:-len(".class")]) + ".java")
+    for module, packaging in modules:
+        if (packaging or "jar") == "pom":
+            continue
+        roots = compiled_source_roots(Path(root), module, effective)
+        if not roots:
+            continue
+        inc, exc = compile_filters(Path(root), module)
+        count = 0
+        seen = False
+        for r in roots:
+            base = Path(root) / r
+            if not base.is_dir():
+                continue
+            for f in sorted(base.rglob("*.java")):
+                if not f.is_file() or f.name in ("package-info.java", "module-info.java"):
+                    continue
+                rel = f.relative_to(base).as_posix()
+                if not compiled_by(rel, inc, exc):
+                    continue
+                count += 1
+                if not seen and (posixpath.join(r, rel) in sources or rel in tails):
+                    seen = True
+        if not count:
+            continue
+        outs = output_folders(Path(root), module, effective)
+        if outs is None:
+            facts.unreadable.append(module)
+            continue
+        if not _was_built(Path(root), module, outs, effective):
+            continue                       # 이번 빌드의 reactor에 없는 모듈이다(빌드 폴더가 생기지 않았다)
+        n_class = sum(1 for o in outs if (Path(root) / o).is_dir()
+                      for f in (Path(root) / o).rglob("*.class") if f.is_file())
+        if n_class == 0:
+            facts.no_class.append((module, count))
+        elif not seen:
+            own = (module + "/target/") if module else "target/"
+            if module in listed or any(a.startswith(own) for a in arts):
+                facts.elsewhere.append((module, n_class))
+    return facts
+
+
 def class_sources(listing: dict[str, Any], module: str) -> set[str]:
     """모듈의 클래스 항목이 원래 파일로 대는 java 파일을 반환한다."""
     return {str(e.get("source") or "") for e in listing.get("entries") or []
@@ -1044,14 +1181,15 @@ def _named(head: str, files: list[str], tail: str, budget: int) -> str:
     return head + tail
 
 
-def uncompiled_why(files: list[str], first_error: str) -> str:
+def uncompiled_why(files: list[str], first_error: str, jdk: str = "this JDK") -> str:
     """원래 빌드가 컴파일 오류를 냈고 그 소스를 설명할 수 없어 정규화하지 않는 이유 한 줄을 만든다.
-    줄에 들어가는 만큼 파일 이름을 넣고 수는 늘 쓴다. 소스 수준 오류일 때만 source / target을 말한다."""
+    줄에 들어가는 만큼 파일 이름을 넣고 수는 늘 쓴다. 소스 수준 오류일 때만 source / target을 말한다.
+    ``jdk``는 원래 빌드를 실행한 JDK의 이름이다(``JDK 8``). JDK가 하나뿐인 실행은 ``this JDK``다."""
     short = first_error if len(first_error) <= 160 else first_error[:157] + "..."
     err = f"; first error: {cs(short)}" if short else ""
-    advice = ("raise the compiler's source / target to a level this JDK compiles, then run again"
-              if _SOURCE_LEVEL.search(first_error or "") else "make these sources compile on this JDK, then run again")
-    return _named(f"the original build did not compile {len(files)} source file(s) on this JDK: ",
+    advice = (f"raise the compiler's source / target to a level {jdk} compiles, then run again"
+              if _SOURCE_LEVEL.search(first_error or "") else f"make these sources compile on {jdk}, then run again")
+    return _named(f"the original build did not compile {len(files)} source file(s) on {jdk}: ",
                   files, f"{err}; sbmig cannot tell what the artifact holds, so {advice}", LINE_LIMIT - 130)
 
 

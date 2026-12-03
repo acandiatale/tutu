@@ -386,3 +386,150 @@ def test_the_partial_reason_says_how_many_files_were_not_read_and_does_not_contr
             "that was read is in the result's artifacts: 3 entry(ies) not read`): the entries that were not read are "
             "not covered by it.") in v
     assert "nothing is said" not in v
+
+
+# ------------------------------------------------------------------------------------------------ the as-is JDK
+JDK_EN = "- The as-is build ran on JDK 8 (`build.asis_java_home`); the migration's builds run on JDK 21."
+JDK_KO = "비교용 원래 빌드는 JDK(버전 8)로 실행했습니다. 이관 빌드는 JDK(버전 21)로 실행했습니다."
+
+
+@pytest.mark.parametrize("pc", [
+    PackagingCheck(state="ok", mode="always", asis_jdk=8, asis_from="asis_home", migration_jdk=21,
+                   asis_artifacts=["a.war"], result_artifacts=["b.war"]),
+    missing(asis_jdk=8, asis_from="asis_home", migration_jdk=21),
+    PackagingCheck(state="unknown", mode="always", asis_jdk=8, asis_from="asis_home", migration_jdk=21,
+                   why=packaged.UNKNOWN_ASIS_READ + "x")])
+def test_both_reports_name_the_asis_jdk_when_it_is_not_the_migrations(pc):
+    ko, en = both(pc)
+    assert JDK_EN in sec(en, "## Packaged content")
+    assert "- 비교용 원래 빌드의 JDK: 버전 8, 이관 빌드는 버전 21" in ko
+    if pc.state in ("missing", "unknown"):
+        item = next(x for x in items(ko) if x.startswith(("1. **결과물에 빠진 파일**", f"{len(items(ko))}. **결과물 비교**")))
+        assert JDK_KO in item
+    assert not _wording_problems(JDK_KO)
+
+
+@pytest.mark.parametrize("jdk", [None, 21])
+def test_nothing_is_said_when_the_migrations_jdk_built_the_listing(jdk):
+    pc = PackagingCheck(state="ok", mode="always", asis_jdk=jdk, asis_artifacts=["a.war"], result_artifacts=["b.war"])
+    ko, en = both(pc)
+    assert "asis_java_home" not in ko and "asis_java_home" not in en
+    assert "비교용 원래 빌드" not in ko and ko == both(None)[0]
+
+
+def test_the_sentence_reads_both_jdks_from_the_record_and_needs_the_asis_home():
+    # a migration on JDK 25 whose listing came from it: nothing is credited to build.asis_java_home
+    pc = PackagingCheck(state="ok", mode="always", asis_jdk=25, asis_from="migration", migration_jdk=25,
+                        asis_artifacts=["a.war"], result_artifacts=["b.war"])
+    ko, en = both(pc)
+    assert "asis_java_home" not in ko and "asis_java_home" not in en
+    pc = pc.model_copy(update={"asis_jdk": 11, "asis_from": "asis_home"})
+    ko, en = both(pc)
+    assert ("- The as-is build ran on JDK 11 (`build.asis_java_home`); the migration's builds run on JDK 25."
+            in sec(en, "## Packaged content"))
+    assert "- 비교용 원래 빌드의 JDK: 버전 11, 이관 빌드는 버전 25" in ko
+
+
+CLASSES_WHY = packaged.UNKNOWN_CLASSES + "21; first error: Source option 6 is no longer supported. Use 8 or later."
+
+
+def test_uncompiled_classes_are_not_compared_and_both_reports_say_why():
+    pc = PackagingCheck(state="unknown", mode="always", why=CLASSES_WHY,
+                        counts={"class": {"asis": 0, "found": 0, "missing": 0},
+                                "resource": {"asis": 9, "found": 9, "missing": 0}})
+    ko, en = both(pc)
+    v = sec(en, "## Packaged content")
+    assert ("The classes were not compared: the original build did not compile on JDK 21 (first error: `Source option "
+            "6 is no longer supported. Use 8 or later.`), so its artifacts may lack classes. A JDK the project was "
+            "written for can be set in `build.asis_java_home`; the original is then built on it.") in v
+    assert "Everything else the as-is build packaged is in the result's artifacts." in v
+    assert "Everything the as-is build packaged" not in v
+    last = items(ko)[-1]
+    assert ("클래스는 비교하지 않았습니다. 원래 빌드가 JDK(버전 21)에서 소스를 컴파일하지 못했습니다(첫 오류: `Source "
+            "option 6 is no longer supported. Use 8 or later.`). 그래서 원래 산출물에 클래스가 빠져 있을 수 있습니다.") in last
+    assert "asis_java_home" not in ko                        # a requester is never told a server setting
+    assert last.endswith("클래스 말고 원래 빌드가 산출물에 넣던 파일은 모두 결과물에 들어 있습니다.")
+    assert not _wording_problems(last.split("`")[0])
+    # with the setting in use the hint is not repeated
+    ko2, en2 = both(pc.model_copy(update={"asis_from": "migration", "asis_jdk": 21, "migration_jdk": 21,
+                                          "asis_setting": "usable"}))
+    assert "can be set in" not in en2 and "asis_java_home" not in ko2
+    # configured and unusable: the English report says so instead of "can be set"
+    ko4, en4 = both(pc.model_copy(update={"asis_setting": "unusable"}))
+    assert ("`build.asis_java_home` is set but not usable (see the preflight WARNING in `sbmig.log`)."
+            in sec(en4, "## Packaged content")) and "can be set in" not in en4 and "asis_java_home" not in ko4
+    # missing elsewhere: the state is missing and the classes sentence follows the lead and the sub-lines
+    ko3, en3 = both(missing(why=CLASSES_WHY))
+    assert "The classes were not compared" in sec(en3, "## Packaged content")
+    assert "클래스는 비교하지 않았습니다." in items(ko3)[0]
+
+
+def test_an_empty_listing_is_not_ok():
+    pc = PackagingCheck(state="unknown", mode="always", why=packaged.UNKNOWN_EMPTY)
+    ko, en = both(pc)
+    assert "The as-is artifacts held nothing to compare" in sec(en, "## Packaged content")
+    assert items(ko)[-1].endswith("원래 빌드의 산출물에 비교할 파일이 하나도 없었습니다.")
+
+
+def test_a_configured_jdk_whose_build_was_not_taken_is_one_english_line_and_silence_in_korean():
+    pc = PackagingCheck(state="ok", mode="always", asis_jdk=21, asis_from="migration", migration_jdk=21,
+                        asis_setting="usable", asis_home_jdk=8,
+                        asis_jdk_failed={"kind": "compile", "detail": "src/main/java/p/N.java:[3,32] cannot access x"},
+                        asis_artifacts=["a.jar"], result_artifacts=["b.jar"])
+    ko, en = both(pc)
+    assert ("- `build.asis_java_home` (JDK 8): the build did not compile (`src/main/java/p/N.java:[3,32] cannot access "
+            "x`); the listing is from JDK 21.") in sec(en, "## Packaged content")
+    assert ko == both(None)[0]
+    stopped = pc.model_copy(update={"asis_jdk_failed": {"kind": "stopped", "detail": "maven-enforcer-plugin:enforce"}})
+    assert ("- `build.asis_java_home` (JDK 8): the build stopped in `maven-enforcer-plugin:enforce`; the listing is "
+            "from JDK 21.") in sec(both(stopped)[1], "## Packaged content")
+
+
+def test_when_both_jdks_failed_to_compile_both_are_named_with_the_first_error_of_the_configured_one():
+    why = packaged.UNKNOWN_CLASSES + "8, 21; first error: src/main/java/p/N.java:[3,32] cannot access x"
+    pc = PackagingCheck(state="unknown", mode="always", why=why, asis_setting="usable", asis_jdk=21,
+                        asis_from="migration", migration_jdk=21, asis_home_jdk=8,
+                        asis_jdk_failed={"kind": "compile", "detail": "src/main/java/p/N.java:[3,32] cannot access x"},
+                        counts={"class": {"asis": 0, "found": 0, "missing": 0}})
+    ko, en = both(pc)
+    assert ("The classes were not compared: the original build compiled neither on JDK 8 nor on JDK 21 (first error on "
+            "JDK 8: `src/main/java/p/N.java:[3,32] cannot access x`), so its artifacts may lack classes."
+            in sec(en, "## Packaged content"))
+    last = items(ko)[-1]
+    assert ("원래 빌드가 JDK(버전 8), JDK(버전 21) 모두에서 소스를 컴파일하지 못했습니다(JDK(버전 8)의 첫 오류: "
+            "`src/main/java/p/N.java:[3,32] cannot access x`).") in last
+    assert not _wording_problems(last.split("`")[0])
+
+
+def test_a_module_without_class_files_is_a_fact_not_a_first_error():
+    why = packaged.UNKNOWN_CLASSES + "21; no class file from module `DEV` (3 Java source(s))"
+    pc = PackagingCheck(state="unknown", mode="always", why=why,
+                        counts={"class": {"asis": 0, "found": 0, "missing": 0}, "page": {"asis": 1, "found": 1,
+                                                                                          "missing": 0}})
+    ko, en = both(pc)
+    v = sec(en, "## Packaged content")
+    assert ("The classes were not compared: module `DEV`: the original build produced no class file from its 3 Java "
+            "source(s) on JDK 21.") in v and "first error" not in v
+    last = items(ko)[-1]
+    assert ("클래스는 비교하지 않았습니다. 원래 빌드가 JDK(버전 21)에서 모듈(`DEV`)의 Java 소스 3개로 class 파일을 하나도 "
+            "만들지 못했습니다.") in last and "첫 오류" not in last and "module" not in last
+    assert not _wording_problems(last.split("`")[0])
+
+
+def test_classes_packaged_elsewhere_are_not_compared_and_nothing_says_did_not_compile():
+    why = (packaged.UNKNOWN_ELSEWHERE + "`` were not compared: the original build compiled them, but the artifacts it "
+           "packaged hold none of them")
+    pc = PackagingCheck(state="unknown", mode="always", why=why,
+                        counts={"page": {"asis": 1, "found": 1, "missing": 0}})
+    ko, en = both(pc)
+    v = sec(en, "## Packaged content")
+    assert ("The classes of the project root module were not compared: the original build compiled them, but the "
+            "artifacts it packaged hold none of them (they are packaged elsewhere, for example in an attached jar).") in v
+    assert "did not compile" not in en and "asis_java_home" not in v
+    last = items(ko)[-1]
+    assert ("프로젝트 최상위 폴더의 클래스는 비교하지 않았습니다. 원래 빌드는 이 클래스를 컴파일했지만 원래 산출물에는 넣지 "
+            "않았습니다(따로 붙인 jar처럼 다른 곳에 넣었습니다).") in last
+    assert "컴파일하지 못했" not in ko
+    ko2, en2 = both(missing(why=why.replace("``", "`DEV`")))
+    assert "The classes of module `DEV` were not compared" in sec(en2, "## Packaged content")
+    assert "모듈(`DEV`)의 클래스는 비교하지 않았습니다." in items(ko2)[0]

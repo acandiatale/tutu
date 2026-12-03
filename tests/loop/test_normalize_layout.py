@@ -112,6 +112,11 @@ class Packager:
         classes = {"com/example/bill/Codes.class": b"C", "com/example/bill/Codes$In.class": b"I"}
         tgt = tree / "APP/WEB/target"
         tgt.mkdir(parents=True, exist_ok=True)
+        # what javac wrote: the legacy pom compiles into dev-classes, the standard one into classes
+        out = tgt / ("dev-classes" if legacy else "classes")
+        for name, data in classes.items():
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(data)
         if legacy:
             dev = tree / "DEV"
             war = {"index.jsp": (dev / "public_html/index.jsp").read_bytes(),
@@ -401,11 +406,8 @@ def test_a_refusal_never_shows_the_run_folder(cfg, tmp_path):
             with zipfile.ZipFile(war) as z:
                 entries = {n: z.read(n) for n in z.namelist() if not n.startswith("WEB-INF/lib/")}
             war.write_bytes(_zip(entries))
-            logs = tree.parent.parent / "logs"
-            logs.mkdir(parents=True, exist_ok=True)
-            (logs / "001-build-asis-package.log").write_text(
-                f"[ERROR] {tree}/DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol\n", encoding="utf-8")
-            return out
+            # the build's own log, as the real packager returns it
+            return out[0], out[1], f"[ERROR] {tree}/DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol\n"
     _orch, report, _calls = _run(cfg, ws, Broken())
     rec = report.layout_normalization
     assert rec.state == "refused" and "; first error: `DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol`;" \

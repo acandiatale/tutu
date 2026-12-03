@@ -418,6 +418,9 @@ class BuildConfig(BaseModel):
     local_repo: Optional[str] = None
     # JDK 21 설치 폴더. None이면 현재 환경의 JAVA_HOME을 쓴다. PC에 JDK가 여러 개 있으면 지정한다
     java_home: Optional[str] = None
+    # 올린 그대로의 프로젝트를 빌드할 때만 쓰는 JDK 설치 폴더(예: JDK 8). 산출물 비교의 원래 빌드와 정규화 증명 빌드에만 쓴다
+    # 프로젝트의 Java 수준이 이 JDK 메이저 이하일 때만 쓴다. None이면 두 빌드도 java_home의 JDK로 한다
+    asis_java_home: Optional[str] = None
     offline: bool = False                               # true면 Maven을 -o로 실행하고 Central도 조회하지 않는다
     extra_args: list[str] = Field(default_factory=lambda: ["-B", "-ntp", "-Dstyle.color=never"])
     # skip_test_compile이 꺼져 있을 때만 쓰인다. 테스트를 컴파일하되 실행하지 않는다(-DskipTests)
@@ -883,7 +886,8 @@ class PackagingCheckConfig(BaseModel):
     max_archive_mb: int = Field(default=512, ge=1)      # 읽는 산출물 하나의 크기 상한(MB)
     max_entry_mb: int = Field(default=64, ge=1)         # 산출물 안 파일 하나를 읽는 상한(MB). 안에 든 jar도 이만큼만 읽는다
     max_entries: int = Field(default=100_000, ge=1)     # 산출물 하나에서 읽는 항목 수의 상한
-    # 변환 전 빌드에 쓰는 Maven 호출 수의 상한. 실패한 플러그인을 바꿔 다시 빌드할 때 하나씩 쓴다
+    # 변환 전 빌드를 이관 JDK로 하는 Maven 호출 수의 상한. 실패한 플러그인을 바꿔 다시 빌드할 때 하나씩 쓴다
+    # build.asis_java_home의 JDK로 먼저 하는 한 번은 세지 않는다
     max_asis_builds: int = Field(default=4, ge=1)
     # 실행 시간 예산이 있으면 변환 전 빌드와 읽기에 남은 시간의 이 비율까지만 쓴다
     budget_share: float = Field(default=0.2, ge=0.0, le=1.0)

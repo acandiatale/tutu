@@ -2511,11 +2511,70 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
 
     Built from `RunReport.packaging` only; never words the run as failed (the check is not a verdict).
     Contract: docs/INTERFACES.md "v2.1z-cv"."""
-    from .handover import PACKAGING_FLAG, packaged_kinds, packaged_missing_counts
+    from .handover import PACKAGING_FLAG, asis_jdk_other, packaged_kinds, packaged_missing_counts
     pc = getattr(r, "packaging", None)
     if pc is None:
         return []
     lang = normalize(lang)
+    other = asis_jdk_other(pc)
+    # 목록을 build.asis_java_home의 JDK로 만들었을 때만 어느 JDK였는지 한 줄을 쓴다
+    jdk: list[str] = []
+    if other is not None and other[1] is not None:
+        jdk = ["- " + tr(lang, "The as-is build ran on JDK {n} (`build.asis_java_home`); the migration's builds run on "
+                               "JDK {m}.", n=other[0], m=other[1]), ""]
+    elif other is not None:
+        jdk = ["- " + tr(lang, "The as-is build ran on JDK {n} (`build.asis_java_home`).", n=other[0]), ""]
+    classes = packaged.classes_uncompared(str(pc.why or ""))
+    no_class = packaged.classes_no_class(str(pc.why or ""))
+    elsewhere = packaged.classes_elsewhere(str(pc.why or ""))
+    cls: list[str] = []
+    if no_class is not None:
+        # 출력 폴더에 class 파일이 없다. 그 사실을 그대로 쓴다(오류 문장으로 쓰지 않는다)
+        jdks = [j.strip() for j in no_class["jdk"].split(",")]
+        on = (tr(lang, "on JDK {a} nor on JDK {b}", a=jdks[0], b=jdks[1]) if len(jdks) == 2
+              else tr(lang, "on JDK {n}", n=jdks[0]))
+        mod = (tr(lang, "module {m}", m=md_span(no_class["module"], 160)) if no_class["module"]
+               else tr(lang, "the project root module"))
+        cls = [tr(lang, "The classes were not compared: {m}: the original build produced no class file from its {k} "
+                        "Java source(s) {on}.", m=mod, k=no_class["sources"], on=on)
+               + (" " + tr(lang, "{n} more module(s) likewise.", n=no_class["more"]) if no_class["more"] else "")]
+    elif classes is not None:
+        # 목록을 만든 빌드가 컴파일하지 못했다. 클래스는 비교하지 않았다고 말한다
+        jdks = [j.strip() for j in classes[0].split(",")]
+        if len(jdks) == 2:
+            err = tr(lang, " (first error on JDK {j}: {e})", j=jdks[0], e=md_span(classes[1], 220)) if classes[1] else ""
+            cls = [tr(lang, "The classes were not compared: the original build compiled neither on JDK {a} nor on "
+                            "JDK {b}{err}, so its artifacts may lack classes.", a=jdks[0], b=jdks[1], err=err)]
+        else:
+            err = tr(lang, " (first error: {e})", e=md_span(classes[1], 220)) if classes[1] else ""
+            cls = [tr(lang, "The classes were not compared: the original build did not compile on JDK {n}{err}, so "
+                            "its artifacts may lack classes.", n=classes[0], err=err)]
+    elif elsewhere is not None:
+        mod = (tr(lang, "module {m}", m=md_span(elsewhere["module"], 160)) if elsewhere["module"]
+               else tr(lang, "the project root module"))
+        cls = [tr(lang, "The classes of {m} were not compared: the original build compiled them, but the "
+                        "artifacts it packaged hold none of them (they are packaged elsewhere, for example in an "
+                        "attached jar).", m=mod)
+               + (" " + tr(lang, "{n} more module(s) likewise.", n=elsewhere["more"]) if elsewhere["more"] else "")]
+    if cls and elsewhere is None:
+        setting = str(getattr(pc, "asis_setting", "") or "")
+        if setting == "unusable":
+            cls[0] += " " + tr(lang, "`build.asis_java_home` is set but not usable (see the preflight WARNING in "
+                                     "`sbmig.log`).")
+        elif not setting:
+            cls[0] += " " + tr(lang, "A JDK the project was written for can be set in `build.asis_java_home`; the "
+                                     "original is then built on it.")
+    if cls:
+        cls.append("")
+    # 설정한 JDK의 빌드를 쓰지 않았으면 왜인지 한 줄을 쓴다(한국어 안내에는 쓰지 않는다)
+    failed = dict(getattr(pc, "asis_jdk_failed", None) or {})
+    if failed and getattr(pc, "asis_from", "") == "migration" and getattr(pc, "asis_home_jdk", None) is not None:
+        kind, detail = failed.get("kind", ""), str(failed.get("detail", "") or "")
+        what = (tr(lang, "the build did not compile ({e})", e=md_span(detail, 220)) if kind == "compile" and detail
+                else tr(lang, "the build stopped in {p}", p=md_span(detail, 120)) if kind == "stopped" and detail
+                else tr(lang, "the build failed"))
+        jdk = ["- " + tr(lang, "`build.asis_java_home` (JDK {n}): {what}; the listing is from JDK {m}.",
+                         n=pc.asis_home_jdk, what=what, m=pc.asis_jdk if pc.asis_jdk is not None else "?"), ""] + jdk
     state = str(pc.state or "")
     why = md_span(pc.why, 300) if pc.why else ""
     if str(pc.why or "").strip() == packaged.UNKNOWN_TRIAL_BUILD.strip():
@@ -2528,11 +2587,21 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
     if state == "ok":
         return L + [tr(lang, "Everything the as-is build packaged is in the result's artifacts (state `ok`, mode {mode}, "
                             "{a} as-is and {b} result artifact(s) compared).", mode=md_span(pc.mode or "-", 20),
-                       a=len(pc.asis_artifacts), b=len(pc.result_artifacts)), ""]
+                       a=len(pc.asis_artifacts), b=len(pc.result_artifacts)), ""] + jdk
     if state == "skipped":
         return L + [tr(lang, "Not compared (state `skipped`, mode {mode}: {why}).", mode=md_span(pc.mode or "-", 20),
                        why=why or "-"), ""]
-    if state == "unknown" and str(pc.why or "").startswith(packaged.UNKNOWN_PARTIAL.strip()):
+    if state == "unknown" and (classes is not None or elsewhere is not None):
+        others = sum(int(c.get("asis", 0) or 0) for k, c in (pc.counts or {}).items() if k != "class"
+                     and isinstance(c, dict))
+        L += cls + [tr(lang, "Everything else the as-is build packaged is in the result's artifacts. The verdict of "
+                             "the run is that of its builds.") if others else
+                    tr(lang, "The as-is artifacts held nothing else to compare. The verdict of the run is that of its "
+                             "builds."), ""]
+    elif state == "unknown" and str(pc.why or "").strip() == packaged.UNKNOWN_EMPTY:
+        L += [tr(lang, "The as-is artifacts held nothing to compare, so nothing is said about what the result "
+                       "packages. The verdict of the run is that of its builds."), ""]
+    elif state == "unknown" and str(pc.why or "").startswith(packaged.UNKNOWN_PARTIAL.strip()):
         # 일부만 읽은 경우: 읽은 부분은 비교했다. 읽지 못한 부분만 비교 밖이다
         L += [tr(lang, "The comparison is not complete ({why}): the entries that were not read are not covered by it. "
                        "The verdict of the run is that of its builds.", why=why or "-"), ""]
@@ -2545,9 +2614,10 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
         L += [tr(lang, "{n} file(s) the as-is build put into its artifacts are not in the result's artifacts (flag "
                        "{flag}, mode {mode}). The application may build and still not start without them. The "
                        "verdict of the run is that of its builds.", n=total, flag=f"`{PACKAGING_FLAG}`",
-                 mode=md_span(pc.mode or "-", 20)), ""]
+                 mode=md_span(pc.mode or "-", 20)), ""] + cls
     else:
         L += [tr(lang, "State {state}{why}.", state=md_span(state, 40), why=f" ({why})" if why else ""), ""]
+    L += jdk
     if pc.counts:
         # 크기나 시간 상한 때문에 읽지 못한 항목이 있는 종류가 있을 때만 그 칸을 둔다
         unread = any(isinstance(c, dict) and int(c.get("uncompared", 0) or 0) > 0 for c in pc.counts.values())

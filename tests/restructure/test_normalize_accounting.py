@@ -105,25 +105,84 @@ def test_without_a_compile_error_the_refusal_says_only_what_is_true():
                     "what the artifact needs from it; the module is left as it is")
 
 
-def test_the_first_compile_error_is_read_from_the_first_as_is_build_log(tmp_path):
-    from sbmig.loop.normalize_step import _first_compile_error
-
-    class W:
-        run_dir = tmp_path
-    logs = tmp_path / "logs"
-    logs.mkdir()
+def test_the_compile_error_is_read_from_the_whole_log_file(tmp_path):
+    from sbmig.loop.normalize_step import compile_error_in_file
     tree = tmp_path / "packaging-asis" / "tree"
-    (logs / "002-build-asis-package.log").write_text(
-        "[INFO] x\n[ERROR] COMPILATION ERROR :\n"
-        f"[ERROR] {tree}/DEV/src/a/B.java:[15,47] cannot find symbol\n", encoding="utf-8")
-    (logs / "009-build-asis-package.log").write_text("[ERROR] later\n", encoding="utf-8")
-    found, text = _first_compile_error(W())
+    log = tmp_path / "build.log"
+    log.write_text("[INFO] x\n[ERROR] COMPILATION ERROR :\n"
+                   f"[ERROR] {tree}/DEV/src/a/B.java:[15,47] cannot find symbol\n", encoding="utf-8")
+    found, text = compile_error_in_file(log, str(tmp_path))
     assert found and text == "DEV/src/a/B.java:[15,47] cannot find symbol" and str(tmp_path) not in text
-    (logs / "002-build-asis-package.log").write_text("[ERROR] Source option 6 is no longer supported. Use 8 or later.\n",
-                                                     encoding="utf-8")
-    assert _first_compile_error(W()) == (True, "Source option 6 is no longer supported. Use 8 or later.")
-    (logs / "002-build-asis-package.log").write_text("[INFO] BUILD SUCCESS\n", encoding="utf-8")
-    assert _first_compile_error(W()) == (False, "")
+    log.write_text("[ERROR] Source option 6 is no longer supported. Use 8 or later.\n", encoding="utf-8")
+    assert compile_error_in_file(log) == (True, "Source option 6 is no longer supported. Use 8 or later.")
+    log.write_text("[INFO] BUILD SUCCESS\n", encoding="utf-8")
+    assert compile_error_in_file(log) == (False, "")
+    assert compile_error_in_file(tmp_path / "none.log") == (False, "")
+
+
+def test_an_error_after_seven_megabytes_and_after_a_very_long_line_is_found(tmp_path):
+    from sbmig.loop.normalize_step import compile_error_in_file
+    log = tmp_path / "big.log"
+    with open(log, "w", encoding="utf-8") as fh:
+        for i in range(60_000):
+            fh.write(f"[INFO] note {i:06d} " + "x" * 100 + "\n")
+        fh.write("[INFO] " + "y" * 500_000 + "\n")                          # one line longer than the line bound
+        fh.write("[ERROR] /w/packaging-asis/tree/b/src/main/java/p/N.java:[3,32] cannot access p.Lib\n")
+        fh.write("[INFO] BUILD SUCCESS\n")
+    assert log.stat().st_size > 7 * 1024 * 1024
+    assert compile_error_in_file(log) == (True, "b/src/main/java/p/N.java:[3,32] cannot access p.Lib")
+
+
+def test_werror_under_the_tolerant_flag_is_a_compile_error():
+    from sbmig.loop.normalize_step import compile_error_in
+    text = ("[WARNING] /w/p/A.java:[3,8] [deprecation] Date(int,int,int) has been deprecated\n"
+            "[ERROR] warnings found and -Werror specified\n[INFO] 1 error\n[INFO] BUILD SUCCESS\n")
+    assert compile_error_in(text) == (True, "warnings found and -Werror specified")
+    assert compile_error_in("[WARNING] /w/p/A.java:[3,8] [deprecation] x\n[INFO] BUILD SUCCESS\n") == (False, "")
+
+
+def test_whether_a_module_compiled_is_read_from_its_output_folder(tmp_path):
+    from sbmig.loop.normalize_step import compile_verdict
+    _write(tmp_path, {"a/pom.xml": _pom(), "a/src/main/java/p/A.java": "package p; class A {}",
+                      "a/target/classes/p/A.class": b"A",
+                      "b/pom.xml": _pom(), "b/src/main/java/q/B.java": "package q; class B {}",
+                      "b/src/main/java/q/package-info.java": "package q;",
+                      "b/src/test/java/q/BT.java": "package q; class BT {}",
+                      "b/target/classes/app.properties": "a=1",                 # resources only: javac wrote nothing
+                      "web/pom.xml": _pom(), "web/src/main/webapp/index.jsp": "<html/>",
+                      "res/pom.xml": _pom(), "res/src/main/resources/app.properties": "a=1",
+                      "agg/pom.xml": _pom(), "agg/src/main/java/r/R.java": "package r; class R {}"})
+    modules = [("a", "jar"), ("b", "jar"), ("web", "war"), ("res", "jar"), ("agg", "pom")]
+    listing = {"entries": [{"kind": "class", "path": "p/A.class", "module": "a", "source": "a/src/main/java/p/A.java"},
+                           {"kind": "page", "path": "index.jsp", "module": "web"}],
+               "artifacts": ["a/target/a.jar", "b/target/b.jar", "web/target/web.war", "res/target/res.jar"]}
+    v = compile_verdict(listing, tmp_path, modules, text="[INFO] BUILD SUCCESS\n")
+    assert (v.failed, v.error, v.no_class, v.elsewhere) == (True, "", (("b", 1),), ())
+    assert v.reason == "module `b`: the original build produced no class file from its 1 Java source(s)"
+    # once javac wrote a class file, b compiled: the listing holds none of its classes, so they are packaged elsewhere
+    _write(tmp_path, {"b/target/classes/q/B.class": b"B"})
+    v = compile_verdict(listing, tmp_path, modules, text="")
+    assert (v.failed, v.no_class, v.elsewhere) == (False, (), (("b", 1),))
+    # a JSP-only war and a resources-only jar are a true "compiled"
+    assert not compile_verdict({"entries": []}, tmp_path, [("web", "war"), ("res", "jar")], text="").failed
+
+
+def test_a_war_whose_classes_go_to_an_attached_jar_compiled(tmp_path):
+    from sbmig.loop.normalize_step import compile_verdict
+    _write(tmp_path, {"pom.xml": _pom("war-excl", "war"), "src/main/java/p/A.java": "package p; class A {}",
+                      "target/classes/p/A.class": b"A"})
+    listing = {"entries": [{"kind": "page", "path": "index.jsp", "module": ""},
+                           {"kind": "deliverable", "path": "war-excl-classes.jar", "module": ""}],
+               "artifacts": ["target/war-excl.war"]}
+    v = compile_verdict(listing, tmp_path, [("", "war")], text="[INFO] Compiling 1 source file\n[INFO] BUILD SUCCESS\n")
+    assert (v.failed, v.elsewhere) == (False, (("", 1),))
+    # a custom compile output folder counts too
+    _write(tmp_path / "x", {"pom.xml": _pom(body="<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
+                                                  "<executions><execution><id>c</id><configuration><outputDirectory>"
+                                                  "${project.build.directory}/dev</outputDirectory></configuration>"
+                                                  "</execution></executions></plugin></plugins></build>"),
+                            "src/main/java/p/A.java": "package p; class A {}", "target/dev/p/A.class": b"A"})
+    assert not compile_verdict({"entries": [], "artifacts": []}, tmp_path / "x", [("", "jar")], text="").failed
 
 
 def test_an_absolute_path_outside_the_copy_keeps_only_the_message():
@@ -208,3 +267,39 @@ def test_a_class_in_a_nested_reactor_jar_uses_that_modules_roots(tmp_path):
     shared_entry = next(e for e in asis["entries"] if e["path"] == "s/Shared.class")
     assert shared_entry["artifact"] == "boot-1.jar!BOOT-INF/lib/web-1.jar"
     assert shared_entry["source"] == "web/src/main/java/s/Shared.java"
+
+
+def test_with_a_second_jdk_the_refusal_names_the_jdk_that_ran_the_original_build():
+    from sbmig.report.i18n import tr_line
+    why = nz.uncompiled_why(["DEV/src/a/A.java"], "Source option 6 is no longer supported. Use 8 or later.", "JDK 21")
+    assert why.startswith("the original build did not compile 1 source file(s) on JDK 21: ")
+    assert why.endswith("raise the compiler's source / target to a level JDK 21 compiles, then run again")
+    other = nz.uncompiled_why(["DEV/src/a/A.java"], "x.java:[1,1] cannot find symbol", "JDK 8")
+    assert other.endswith(", so make these sources compile on JDK 8, then run again")
+    ko = tr_line("ko", nz.refused_line("APP/WEB", why))
+    assert "원래 빌드가 JDK(버전 21)에서 소스 파일 1개" in ko and "JDK(버전 21)에서 컴파일되는 수준으로 올린 뒤" in ko
+    assert "this JDK" not in ko and "on JDK" not in ko
+    ko_this = tr_line("ko", nz.refused_line("APP/WEB", nz.uncompiled_why(["DEV/src/a/A.java"], "x.java:[1,1] y")))
+    assert "원래 빌드가 이 JDK에서 소스 파일 1개" in ko_this and "이 소스가 이 JDK에서 컴파일되게 고친 뒤" in ko_this
+
+
+def test_a_very_long_plugin_id_is_cut_in_the_fixed_sentence():
+    from sbmig.loop.normalize_step import rebuild_failed_why
+    why = rebuild_failed_why("the as-is build failed: [ERROR] Failed to execute goal org.x:" + "p" * 400
+                             + ":1.0:run (a) on project b: y")
+    assert why.endswith("the build stopped in `" + "p" * 79 + "…:run`") and len(why) < 200
+
+
+def test_a_module_outside_the_reactor_is_not_judged(tmp_path):
+    from sbmig.loop.normalize_step import compile_verdict
+    # the copy holds no uploaded target/: a module without one was not built by this reactor
+    _write(tmp_path, {"web/pom.xml": _pom(), "web/src/main/java/p/A.java": "package p; class A {}",
+                      "web/target/classes/p/A.class": b"A",
+                      "batch/pom.xml": _pom("b", "jar"), "batch/src/main/java/q/B.java": "package q; class B {}"})
+    listing = {"entries": [{"kind": "class", "path": "p/A.class", "module": "web", "source": "web/src/main/java/p/A.java"}],
+               "artifacts": ["web/target/w.war"]}
+    v = compile_verdict(listing, tmp_path, [("web", "war"), ("batch", "jar")], text="")
+    assert (v.failed, v.no_class, v.elsewhere) == (False, (), ())
+    # once the reactor built it (its target/ exists) and javac wrote nothing, it did not compile
+    _write(tmp_path, {"batch/target/maven-status/x": "x"})
+    assert compile_verdict(listing, tmp_path, [("web", "war"), ("batch", "jar")], text="").no_class == (("batch", 1),)

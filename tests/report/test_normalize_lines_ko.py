@@ -7,6 +7,7 @@ import re
 
 from sbmig.core.models import CaseType, LayoutNormalization, RunReport, utcnow
 from sbmig.report.guide_ko import check_items, special_lines
+from sbmig.loop.normalize_step import rebuild_failed_why
 from sbmig.report.i18n import tr, tr_line
 from sbmig.report.markdown import FLAG_HELP, normalization_lines
 from sbmig.restructure import normalize as nz
@@ -58,8 +59,12 @@ def normalize_lines() -> list[str]:
              {"what": "changed", "kind": "page", "path": "i.jsp", "module": "APP/WEB"},
              {"what": "added", "kind": "class", "path": "a/Old.class", "module": "APP/WEB"}]
     lines += [nz.undone_line("APP/WEB", nz.proof_why(diffs)),
-              nz.undone_line("APP/WEB", "the as-is artifact could not be rebuilt from the new layout: the as-is build "
-                                        "failed: x"),
+              nz.undone_line("APP/WEB", rebuild_failed_why("the as-is build failed: [ERROR] Failed to execute goal "
+                                                           "org.example:x-maven-plugin:1.0:run (a) on project b: y")),
+              nz.undone_line("APP/WEB", rebuild_failed_why("the as-is build failed: x")),
+              nz.undone_line("APP/WEB", rebuild_failed_why("the as-is artifacts could not be read: x")),
+              nz.undone_line("APP/WEB", rebuild_failed_why("the run's time budget left no time for the as-is build")),
+              nz.undone_line("APP/WEB", rebuild_failed_why("RuntimeError: x")),
               nz.undone_line("APP/WEB", "no time was left to rebuild the as-is artifact"),
               nz.undone_line("APP/WEB", "the run was interrupted"),
               nz.refused_line("APP/WEB", "two modules build from folders outside themselves (`A`, `B`); one module at "
@@ -105,8 +110,7 @@ def test_every_line_has_a_korean_form():
         ko = tr_line("ko", line)
         assert ko != line, line
         assert not ko.startswith("layout"), ko
-        if "could not be rebuilt" not in line:                   # Maven's own line stays as it was written
-            assert _english_left(ko) == [], (ko, _english_left(ko))
+        assert _english_left(ko) == [], (ko, _english_left(ko))
     first = tr_line("ko", lines[0])
     assert "결과에서는 그중 2개가 폴더 2곳에 있습니다(「모듈 밖 폴더 정리」 절에 적었습니다)." in first
     antrun = next(x for x in lines if "took from outside the module now comes" in x)

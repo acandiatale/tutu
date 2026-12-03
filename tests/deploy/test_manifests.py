@@ -24,7 +24,7 @@ WEB_JOB = K8S / "81-web-job.template.yaml"
 
 # container paths of the image / the volumes: what a PC-tested yml must not decide inside a pod
 PATHS = {"SBMIG_BUILD__SETTINGS_FILE": "/data/.m2/settings.xml", "SBMIG_BUILD__JAVA_HOME": "/opt/java21",
-         "SBMIG_BUILD__MVN": "mvn", "SBMIG_BUILD__LOCAL_REPO": "/data/.m2/repository", "SBMIG_SCRIPT__PYTHON": "null"}
+         "SBMIG_BUILD__ASIS_JAVA_HOME": "/opt/java8", "SBMIG_BUILD__MVN": "mvn", "SBMIG_BUILD__LOCAL_REPO": "/data/.m2/repository", "SBMIG_SCRIPT__PYTHON": "null"}
 # sbmig-env keys (active or commented) the Job pod needs: config overrides, the LLM endpoint values, proxies
 FORWARDED = re.compile(r"^\s*#?\s*(SBMIG_[A-Z0-9_]+__[A-Z0-9_]+|LLM_[A-Z_]+|[A-Z]+_PROXY):", re.M)
 WEB_ONLY = {"LLM_RECORD_DIR"}        # in-process diagnostics only; the Worker template may not carry it

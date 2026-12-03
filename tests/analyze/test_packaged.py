@@ -472,7 +472,7 @@ def test_the_read_budget_lists_the_rest_by_name(tmp_path):
 
 def test_every_reason_is_a_listed_constant():
     assert len(set(pk.SKIP_WHYS)) == 6 and "ant-intake" in pk.SKIP_WHYS
-    assert len(set(pk.UNKNOWN_HEADS)) == 6 and pk.UNKNOWN_PARTIAL in pk.UNKNOWN_HEADS
+    assert len(set(pk.UNKNOWN_HEADS)) == 9 and pk.UNKNOWN_PARTIAL in pk.UNKNOWN_HEADS
     assert all(pk.unknown_why(h, "x" * 400).startswith(h) and len(pk.unknown_why(h, "x" * 400)) == 300
                for h in pk.UNKNOWN_HEADS)
     import re as _re
@@ -626,3 +626,35 @@ def test_a_result_file_matched_by_the_same_path_is_not_credited_again(tmp_path):
     assert rec.counts["page"] == {"asis": 2, "found": 1, "missing": 1}
     assert [m.path for m in rec.missing] == ["img/b/logo.png"]
     assert {(f["path"], f["by"]) for f in by if f["kind"] == "page"} == {("img/a/logo.png", "path")}
+
+
+def test_a_check_that_compared_nothing_is_never_ok():
+    from sbmig.analyze.packaged import ResultIndex
+    empty = pk.compare({"entries": [], "artifacts": ["target/a.jar"]}, ResultIndex(), mode="always")
+    assert (empty.state, empty.why) == ("unknown", pk.UNKNOWN_EMPTY)
+    asis = {"entries": [{"kind": "class", "path": "a/A.class", "sha256": "1", "module": ""}],
+            "compile_error": "x.java:[1,1] boom", "compile_jdk": 21, "artifacts": ["target/a.jar"]}
+    out = pk.compare(asis, ResultIndex(), mode="always")
+    assert out.state == "unknown" and out.missing == []
+    assert out.counts["class"] == {"asis": 1, "found": 0, "missing": 0, "uncompared": 1}
+    assert pk.classes_uncompared(out.why) == ("21", "x.java:[1,1] boom")
+    nothing = pk.compare({"entries": [], "compile_error": "", "compile_jdk": 8}, ResultIndex(), mode="always")
+    assert nothing.state == "unknown" and pk.classes_uncompared(nothing.why) == ("8", "")
+    assert nothing.counts["class"] == {"asis": 0, "found": 0, "missing": 0}
+
+
+def test_no_class_file_and_classes_packaged_elsewhere_have_reasons_of_their_own():
+    from sbmig.analyze.packaged import ResultIndex
+    page = {"kind": "page", "path": "index.jsp", "sha256": "1", "module": ""}
+    nc = pk.compare({"entries": [page], "compile_error": "", "compile_jdk": 21, "compile_no_class": [["web", 3]]},
+                    ResultIndex(), mode="always")
+    assert nc.state == "missing" and pk.classes_no_class(nc.why) == {"jdk": "21", "module": "web", "sources": 3,
+                                                                     "more": 0}
+    assert "first error" not in nc.why
+    el = pk.compare({"entries": [page], "classes_elsewhere": [["", 1]]}, ResultIndex(), mode="always")
+    assert el.state == "missing" and pk.classes_elsewhere(el.why) == {"module": "", "more": 0}
+    assert pk.classes_uncompared(el.why) is None
+    alone = pk.compare({"entries": [], "classes_elsewhere": [["a", 2], ["b", 1]]}, ResultIndex(), mode="always")
+    assert alone.state == "unknown" and pk.classes_elsewhere(alone.why) == {"module": "a", "more": 1}
+    note = pk.compare({"entries": [page], "compile_unreadable": ["x"]}, ResultIndex(), mode="always")
+    assert any("decided by its log alone for 1 module(s)" in n for n in note.notes)

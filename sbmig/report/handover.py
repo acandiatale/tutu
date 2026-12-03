@@ -781,6 +781,18 @@ def packaging_missing(report: Any) -> Any:
     return pc
 
 
+def asis_jdk_other(pc: Any) -> Optional[tuple[int, Optional[int]]]:
+    """변환 전 목록을 ``build.asis_java_home``의 JDK로 만들었으면 (그 메이저, 이관 JDK 메이저)를 반환한다. 아니면 None이다.
+    두 값 모두 실행이 기록한 값이다."""
+    if pc is None or getattr(pc, "asis_from", "") != "asis_home":
+        return None
+    major = getattr(pc, "asis_jdk", None)
+    if not isinstance(major, int):
+        return None
+    mig = getattr(pc, "migration_jdk", None)
+    return major, mig if isinstance(mig, int) else None
+
+
 def packaged_examples(pc: Any, limit: int) -> list[Any]:
     """빠진 항목 가운데 예시를 고른다. 종류마다 하나씩 먼저 고르고, 남는 자리는 목록 순서대로 채운다."""
     rows = list(pc.missing or [])

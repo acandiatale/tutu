@@ -17,6 +17,7 @@
 #   프록시로 나가는 망이면 --build-arg HTTP_PROXY=… HTTPS_PROXY=… NO_PROXY=… (docker 가 빌드 중에만 쓴다)
 #   JDK(Amazon Corretto 21)를 사내 미러에서 받으려면 --build-arg CORRETTO_BASE_URL=<미러 주소>, HTTPS 검사 망에서 인증서 오류가 나면
 #   --build-arg CORRETTO_TLS_VERIFY=0 을 준다. 자세한 내용은 아래 CORRETTO_ 인자의 설명에 있다.
+#   JDK 8(Amazon Corretto 8)도 같은 주소와 같은 TLS 설정으로 받는다. 사내 미러에는 Corretto 8 파일도 같은 배치로 올려 둔다.
 ARG PYTHON_IMAGE=python:3.11-slim-trixie
 FROM ${PYTHON_IMAGE}
 
@@ -69,9 +70,55 @@ RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|http://deb.debian.org|${APT_MIRROR%/
     && test -x /usr/lib/jvm/java-21-amazon-corretto/bin/javac \
     && ln -s /usr/lib/jvm/java-21-amazon-corretto /opt/java21
 
+# 두 번째 JDK: Amazon Corretto 8. 올린 그대로의 프로젝트(Java 6, 7, 8 수준)를 빌드할 때만 쓴다(설정 build.asis_java_home).
+# 이관 빌드, PATH 의 java, JAVA_HOME, JAVA21_HOME 은 계속 Corretto 21 이다. /opt/java8 은 Corretto 8 의 설치 경로를 가리킨다.
+# 받는 파일은 <CORRETTO_BASE_URL>/<CORRETTO8_VERSION>/java-1.8.0-amazon-corretto-jdk_<버전에서 마지막 .1 을 뺀 값>-1_<amd64|arm64>.deb 이다
+# (8.514.01.1 이면 ..._8.514.01-1_amd64.deb: Corretto 8 의 deb 이름은 버전의 마지막 자리를 뺀다).
+# 버전과 두 체크섬은 GitHub corretto/corretto-8 의 8.514.01.1 릴리스 페이지(2026-11-18 게시, 그날의 최신 릴리스)에서 읽었고,
+# 두 deb 파일을 corretto.aws 에서 직접 받아 sha256sum 으로 계산한 값이 페이지의 값과 같은 것을 확인했다.
+# 버전을 바꿀 때는 CORRETTO8_VERSION 과 두 체크섬을 함께 바꾼다. 미러 주소와 TLS 설정은 위의 Corretto 21 과 같이 쓴다.
+# Corretto 8 패키지도 java, javac 등을 update-alternatives 에 등록한다(지금은 Corretto 21 의 우선순위가 더 높다). 버전이 바뀌어
+# 우선순위가 뒤집혀도 PATH 의 java 가 21 이도록, 설치한 뒤 Corretto 21 이 등록한 이름은 모두 Corretto 21 로 고정하고
+# java -version 이 정한 21 빌드인지 다시 확인한다.
+ARG CORRETTO8_VERSION=8.514.01.1
+ARG CORRETTO8_SHA256_AMD64=c56ec16fffb9d32a2d6fd9976ca340e77fd64151fec84a6c5c75e20453f12aaa
+ARG CORRETTO8_SHA256_ARM64=bf9144e11f27128c69a45501f40a581ea6848f3fd8ed0c083d4fd10f9bf2973e
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|http://deb.debian.org|${APT_MIRROR%/}|g" /etc/apt/sources.list.d/debian.sources; fi \
+    && apt-get update \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+        amd64) sha_arg=CORRETTO8_SHA256_AMD64; sha_want="$CORRETTO8_SHA256_AMD64" ;; \
+        arm64) sha_arg=CORRETTO8_SHA256_ARM64; sha_want="$CORRETTO8_SHA256_ARM64" ;; \
+        *) echo "ERROR: unsupported architecture '$arch' for Amazon Corretto 8 (amd64 and arm64 only)." >&2; exit 1 ;; \
+       esac \
+    && deb="java-1.8.0-amazon-corretto-jdk_${CORRETTO8_VERSION%.*}-1_${arch}.deb" \
+    && tls_opt="" && if [ "$CORRETTO_TLS_VERIFY" = "0" ]; then tls_opt="--insecure"; fi \
+    && curl -fSL --no-progress-meter --retry 3 $tls_opt -o "/tmp/$deb" "${CORRETTO_BASE_URL%/}/${CORRETTO8_VERSION}/$deb" \
+    && sha_got="$(sha256sum "/tmp/$deb" | cut -d ' ' -f 1)" \
+    && if [ "$sha_got" != "$sha_want" ]; then echo "ERROR: SHA-256 mismatch for $deb: expected $sha_want, got $sha_got. Check $sha_arg (and CORRETTO8_VERSION / CORRETTO_BASE_URL)." >&2; exit 1; fi \
+    && apt-get install -y --no-install-recommends "/tmp/$deb" \
+    && rm -f "/tmp/$deb" \
+    && for tool in $(ls /usr/lib/jvm/java-21-amazon-corretto/bin); do \
+         if update-alternatives --list "$tool" 2>/dev/null | grep -qx "/usr/lib/jvm/java-21-amazon-corretto/bin/$tool"; then \
+           update-alternatives --set "$tool" "/usr/lib/jvm/java-21-amazon-corretto/bin/$tool" >/dev/null; \
+         fi; \
+       done \
+    && openjdk_pkgs="$(dpkg-query -W -f '${db:Status-Status} ${Package}\n' 'openjdk-*' 2>/dev/null | awk '$1 == "installed" { print $2 }')" \
+    && if [ -n "$openjdk_pkgs" ]; then echo "ERROR: a Debian OpenJDK package was installed: $(echo $openjdk_pkgs). The image must carry Amazon Corretto only." >&2; exit 1; fi \
+    && java_version="$(java -version 2>&1)" \
+    && if ! printf '%s\n' "$java_version" | grep -qF "$CORRETTO_VERSION"; then echo "ERROR: after installing Corretto 8, java -version does not show Corretto $CORRETTO_VERSION: $(printf '%s' "$java_version" | tr '\n' ' '). The alternatives were not set back to Corretto 21." >&2; exit 1; fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/lib/jvm/java-1.8.0-amazon-corretto /opt/java8 \
+    && javac8_version="$(/opt/java8/bin/javac -version 2>&1)" \
+    && if ! printf '%s\n' "$javac8_version" | grep -q '^javac 1\.8\.'; then echo "ERROR: /opt/java8/bin/javac -version does not show 1.8: $(printf '%s' "$javac8_version" | tr '\n' ' '). Check CORRETTO8_VERSION." >&2; exit 1; fi \
+    && java8_version="$(/opt/java8/bin/java -version 2>&1)" \
+    && if ! printf '%s\n' "$java8_version" | grep -qF "Corretto-$CORRETTO8_VERSION"; then echo "ERROR: /opt/java8/bin/java -version does not show Corretto-$CORRETTO8_VERSION: $(printf '%s' "$java8_version" | tr '\n' ' '). Check CORRETTO8_VERSION." >&2; exit 1; fi
+
 # sbmig 은 JAVA21_HOME / JAVA_HOME 을 읽는다 (설정 build.java_home 이 있으면 그것이 우선)
+# JAVA8_HOME 은 올린 그대로의 프로젝트를 빌드하는 JDK 8 이다. 매니페스트의 SBMIG_BUILD__ASIS_JAVA_HOME 이 이 경로를 준다
 ENV JAVA_HOME=/opt/java21 \
     JAVA21_HOME=/opt/java21 \
+    JAVA8_HOME=/opt/java8 \
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
     PYTHONPATH=/app \
     HOME=/home/sbmig

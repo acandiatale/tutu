@@ -140,6 +140,7 @@
 | `SBMIG_KB__DIR` | `/data/kb-v2` | 40 (81 은 `SBMIG_KB_DIR`, 80 은 `run-job.sh`) |
 | `SBMIG_BUILD__SETTINGS_FILE` | `/data/.m2/settings.xml` (40 · 81 은 데이터 볼륨의 일반 파일, 80 은 ConfigMap 마운트) | 40 · 81 · 80 |
 | `SBMIG_BUILD__JAVA_HOME` | `/opt/java21` | 40 · 81 · 80 |
+| `SBMIG_BUILD__ASIS_JAVA_HOME` | `/opt/java8` (올린 그대로의 프로젝트를 빌드할 때만 쓰는 JDK 8, README §2 "원래 빌드용 JDK 8". 끄려면 세 곳에서 줄을 지운다) | 40 · 81 · 80 |
 | `SBMIG_BUILD__MVN` | `mvn` | 40 · 81 · 80 |
 | `SBMIG_BUILD__LOCAL_REPO` | `/data/.m2/repository` (데이터 볼륨의 `.m2` 폴더, 80 은 `/data/.m2` 의 `m2` 볼륨) | 40 · 81 · 80 |
 | `SBMIG_SCRIPT__PYTHON` | `null` (이미지의 python) | 40 · 81 · 80 |

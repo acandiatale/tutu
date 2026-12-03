@@ -66,8 +66,43 @@ UNKNOWN_RESULT_READ = "the result's artifacts could not be read: "
 # 읽지 못해 비교하지 않은 항목이 있고 빠진 것은 없다. 뒤에는 그 항목 수(숫자)가 붙는다
 UNKNOWN_PARTIAL = ("some entries were not read within the size or time limits; everything that was read is in the "
                    "result's artifacts: ")
+# 원래 빌드의 산출물에 비교할 항목이 하나도 없었다
+UNKNOWN_EMPTY = "the as-is build produced nothing to compare"
+# 목록을 만든 원래 빌드가 소스를 컴파일하지 못해 클래스는 비교하지 않았다. 뒤에는 JDK 메이저(설정한 JDK도 컴파일하지
+# 못했으면 "8, 21"처럼 둘)와 첫 오류가 붙는다
+UNKNOWN_CLASSES = "the classes were not compared: the original build did not compile on JDK "
+# 컴파일은 했지만 원래 산출물에 그 모듈의 클래스가 없다(예: 따로 붙인 jar). 뒤에는 모듈과 그 문장이 붙는다
+UNKNOWN_ELSEWHERE = "the classes of module "
 UNKNOWN_HEADS = (UNKNOWN_ASIS_BUILD, UNKNOWN_ASIS_READ, UNKNOWN_NO_TIME, UNKNOWN_TRIAL_BUILD, UNKNOWN_RESULT_READ,
-                 UNKNOWN_PARTIAL)
+                 UNKNOWN_PARTIAL, UNKNOWN_EMPTY, UNKNOWN_CLASSES, UNKNOWN_ELSEWHERE)
+_CLASSES_WHY = re.compile(r"^" + re.escape(UNKNOWN_CLASSES) + r"(?P<jdk>\d+(?:, \d+)?)"
+                          r"(?:; first error: (?P<err>.*)|; no class file from module `(?P<m>[^`]*)` "
+                          r"\((?P<n>\d+) Java source\(s\)\)(?: \(\+(?P<more>\d+) more module\(s\)\))?)?$", re.S)
+_ELSEWHERE_WHY = re.compile(r"^" + re.escape(UNKNOWN_ELSEWHERE) + r"`(?P<m>[^`]*)` were not compared: the original "
+                            r"build compiled them, but the artifacts it packaged hold none of them"
+                            r"(?: \(\+(?P<more>\d+) more module\(s\)\))?$")
+
+
+def classes_uncompared(why: str) -> tuple[str, str] | None:
+    """기록의 이유가 컴파일하지 못해 클래스를 비교하지 않았다는 문장이면 (JDK 메이저, 로그의 첫 오류)를 반환한다.
+    아니면 None이다. 출력 폴더로 본 이유는 ``classes_no_class``가 읽는다."""
+    m = _CLASSES_WHY.match(str(why or ""))
+    return (m.group("jdk"), (m.group("err") or "").strip()) if m else None
+
+
+def classes_no_class(why: str) -> dict[str, Any] | None:
+    """이유가 출력 폴더에 class 파일이 없다는 문장이면 {jdk, module, sources, more}를 반환한다. 아니면 None이다."""
+    m = _CLASSES_WHY.match(str(why or ""))
+    if not m or m.group("n") is None:
+        return None
+    return {"jdk": m.group("jdk"), "module": m.group("m"), "sources": int(m.group("n")),
+            "more": int(m.group("more") or 0)}
+
+
+def classes_elsewhere(why: str) -> dict[str, Any] | None:
+    """이유가 컴파일은 했지만 산출물에 클래스가 없다는 문장이면 {module, more}를 반환한다. 아니면 None이다."""
+    m = _ELSEWHERE_WHY.match(str(why or ""))
+    return {"module": m.group("m"), "more": int(m.group("more") or 0)} if m else None
 
 
 def unknown_why(head: str, tail: str = "") -> str:
@@ -1256,6 +1291,10 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
     uncompared: list[dict[str, Any]] = []
     credited: set[tuple[str, str, str]] = set()
     entries = list(asis.get("entries") or [])
+    # 목록을 만든 빌드에 컴파일 오류가 있었으면 클래스가 빠졌거나 모자랄 수 있다. 클래스는 비교하지 않는다
+    no_classes = asis.get("compile_error") is not None
+    if no_classes:
+        counts["class"] = {"asis": 0, "found": 0, "missing": 0}
     # 같은 경로 규칙은 제한 없이 먼저 정한다. 그 규칙이 맞춘 결과 항목은 다른 항목의 moved, content에 쓰지 않는다
     for e in entries:
         credited.update(_same_path_items(e, result))
@@ -1268,6 +1307,8 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
             c["found"] += 1
             if found_by is not None:
                 found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": by})
+        elif no_classes and kind == "class":
+            c["uncompared"] = c.get("uncompared", 0) + 1
         elif e.get("unread") and kind in ("resource", "page", "descriptor"):
             # 읽지 못한 항목은 비교한 것이 아니다. 빠졌다고 하지 않는다
             c["uncompared"] = c.get("uncompared", 0) + 1
@@ -1292,9 +1333,33 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
         caps = ", ".join(sorted({str(e.get("unread")) for e in uncompared}))
         notes.append(f"{len(uncompared)} entries were not compared (listed by name only: {caps})")
     notes += [n for n in (asis.get("notes") or []) + result.notes if n not in notes]
+    if asis.get("compile_unreadable"):
+        notes.append("whether the as-is build compiled was decided by its log alone for "
+                     f"{len(asis['compile_unreadable'])} module(s) whose output folders could not be read")
     order = {k: i for i, k in enumerate(KINDS)}
     state, why = ("missing", "") if missing else (("unknown", unknown_why(UNKNOWN_PARTIAL, str(len(uncompared))))
                                                   if uncompared else ("ok", ""))
+    if no_classes:
+        # "빠졌다", "모두 있다"는 비교한 것에만 말한다. 클래스를 비교하지 않았으니 ok가 아니다
+        err = str(asis.get("compile_error") or "")
+        nc = [x for x in asis.get("compile_no_class") or [] if isinstance(x, (list, tuple)) and len(x) == 2]
+        if err:
+            tail = f"; first error: {err}"
+        elif nc:
+            tail = (f"; no class file from module `{nc[0][0]}` ({int(nc[0][1])} Java source(s))"
+                    + (f" (+{len(nc) - 1} more module(s))" if len(nc) > 1 else ""))
+        else:
+            tail = ""
+        why = (UNKNOWN_CLASSES + f"{asis.get('compile_jdk') or ''}" + tail)[:600]
+        state = "missing" if missing else "unknown"
+    elif asis.get("classes_elsewhere"):
+        # 컴파일은 했다. 그 모듈의 클래스는 원래 산출물에 없어서 비교하지 않았다
+        el = [x for x in asis.get("classes_elsewhere") or [] if isinstance(x, (list, tuple)) and x]
+        why = (UNKNOWN_ELSEWHERE + f"`{el[0][0]}` were not compared: the original build compiled them, but the "
+               "artifacts it packaged hold none of them" + (f" (+{len(el) - 1} more module(s))" if len(el) > 1 else ""))
+        state = "missing" if missing else "unknown"
+    elif not entries:
+        state, why = "unknown", UNKNOWN_EMPTY
     return PackagingCheck(
         state=state, why=why, mode=mode, evidence=list(evidence or []),
         asis_artifacts=list(asis.get("artifacts") or []), result_artifacts=list(result.artifacts),

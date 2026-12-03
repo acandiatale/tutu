@@ -27,7 +27,7 @@
 - `${VAR}`: `config/default.yml`의 `llm.base_url: "${LLM_BASE_URL}"`, `llm.model: "${LLM_MODEL:-gpt-6-luna}"`,
   `llm.gateway: "${LLM_GATEWAY:-legacy}"` 처럼 LLM 값은 거의 다 환경 변수에서 온다. JDK 경로도 같은 방식이 편하다:
   회사 yml에 `build.java_home: "${JAVA21_HOME:-}"` (로컬 e2e 설정 `config/artifacts.local-e2e.yml`이 이렇게 한다).
-  sbmig 코드는 `JAVA21_HOME`을 직접 읽지 않는다. yml이 참조하거나 `--java-home`으로 줄 때만 쓰인다.
+  sbmig 코드는 `JAVA21_HOME`을 직접 읽지 않는다. yml이 참조하거나 `--java-home`으로 줄 때만 쓴다.
 - `repo_root`: 상대 경로 키(`kb.dir`, `plan.catalog_file`, `advisories.file`, `kb.redact_file` …)는 `Config.resolve_path`가
   레포 루트(기본은 `sbmig/` 옆 폴더) 기준으로 푼다. `--repo-root`로 바꿀 수 있다.
 
@@ -35,7 +35,7 @@
 
 `load_dotenv_files`는 다음 후보를 읽는다: `$SBMIG_ENV_FILE`, 패키지 폴더에서 위로 git 루트(`.git`이 있는 폴더)까지의 모든 `.env`,
 현재 디렉토리에서 위로 git 루트까지의 모든 `.env`. 먼 파일부터 읽어 가까운 파일이 이기고, 현재 디렉토리 쪽이 패키지 쪽을 이긴다.
-셸에서 이미 설정된 변수는 절대 덮어쓰지 않는다. 파일이 수정되면 다음 실행(웹 서버의 다음 실행, 플릿의 다음 프로젝트)에서 다시 읽는다.
+셸에서 설정된 변수는 덮어쓰지 않는다. 파일이 수정되면 다음 실행(웹 서버의 다음 실행, 플릿의 다음 프로젝트)에서 다시 읽는다.
 인코딩은 UTF-8(BOM 포함)·UTF-16(PowerShell 5.1 `>`)·cp949를 모두 받아들이고, `export KEY=…`, 따옴표, `# 주석`을 허용한다
 (`KEY=   # 주석`은 빈 값). sbmig를 다른 레포의 하위 폴더(`<root>/src/migration-agent/`)에 두어도 루트의 `.env`를 찾는 이유가 이것이다.
 `.env`의 키는 Config에 들어가지 않고 환경 변수로만 쓰인다. 템플릿은 `.env.example`이다(LLM 게이트웨이 변수, `LLM_RECORD_DIR`,
@@ -56,7 +56,7 @@
 | `intake` | 접수 규칙: 올린 ZIP의 풀기 한도, Ant 거절과 안내 문구(스위치를 켜면 pom 합성), 동봉 jar 스캔, jar 이름 표, ADF 정책 | `intake.max_unpacked_mb`(4096), `intake.max_entry_mb`(1024), `intake.max_compression_ratio`(200; 셋 다 0 = 없음), `intake.ant_to_maven`(기본 false = 거절), `intake.ant_message`, `intake.synth_group_id`, `intake.unknown_jar`, `intake.bundled_jars`, `intake.adf_policy` |
 | `framework` | 사내 프레임워크 프로젝트 판정과 줄인 실행(범위 `jdk-jakarta`). 비우면 검사하지 않는다([13](13-framework-projects.md)) | `framework.artifacts`(회사 좌표, 회사 yml에만), `framework.name`(화면·보고서의 이름), `framework.fix_loop`(기본 false = 빌드 1회, true = 수정 루프), `framework.scope`, `framework.transitive`, `framework.recipe_sets` |
 | `openrewrite` | OpenRewrite 1회 실행: 플러그인·레시피 BOM 버전, 레시피 세트, JVM 옵션, 제외 파일 | `openrewrite.recipes.jakarta`, `openrewrite.recipes.extra`, `openrewrite.jvm_args`, `openrewrite.timeout_minutes`, `openrewrite.recipe_bom_version` |
-| `build` | Maven 호출: `mvn` 경로, settings.xml, JDK, 테스트 건너뛰기, 타임아웃, 저장소 조회 주소, 파일 잠금 재시도, 실행 전후 훅 | `build.mvn`, `build.settings_file`, `build.ignore_project_settings`(기본 true: `-s`와 함께 설치본 전역 settings를 `-gs`로 넘겨 프로젝트 `.mvn/maven.config`의 settings를 무시), `build.ignore_project_mvn`(기본 true: `MAVEN_BASEDIR`에 빈 폴더를 줘 Maven이 프로젝트 `.mvn/`의 jvm.config·maven.config·extensions.xml을 읽지 않고, maven.config의 `-D`·`-P`와 `-Dmaven.multiModuleProjectDirectory=<루트>`를 명령줄로 넘김. 폴더는 그대로 결과물에), `build.java_home`, `build.repository_url`, `build.local_repo`, `build.non_filtered_extensions`, `build.pomless_stub` / `build.pomless_stub_max`(아래) |
+| `build` | Maven 호출: `mvn` 경로, settings.xml, JDK, 테스트 건너뛰기, 타임아웃, 저장소 조회 주소, 파일 잠금 재시도, 실행 전후 훅 | `build.mvn`, `build.settings_file`, `build.ignore_project_settings`(기본 true: 설치본 전역 settings도 `-gs`로 넘겨 프로젝트 `.mvn/maven.config`의 settings를 무시), `build.ignore_project_mvn`(기본 true: `MAVEN_BASEDIR`에 빈 폴더를 줘 Maven이 프로젝트 `.mvn/`의 jvm.config·maven.config·extensions.xml을 읽지 않고, maven.config의 `-D`·`-P`와 `-Dmaven.multiModuleProjectDirectory=<루트>`를 명령줄로 넘김. 폴더는 그대로 결과물에), `build.java_home`, `build.asis_java_home`(18), `build.repository_url`, `build.local_repo`, `build.non_filtered_extensions`, `build.pomless_stub` / `build.pomless_stub_max`(아래) |
 | `loop` | 수정 루프: 단계별 라운드 수(`loop.phases.verify`), LLM 총 호출 상한, 시간 상한, 차단 정책, 진동 감지 | `loop.phases.verify.max_iterations`, `loop.max_llm_calls`, `loop.max_total_minutes`, `loop.blocked_policy`, `loop.oscillation_limit` |
 | `llm` | LLM 게이트웨이: provider, URL, 모델, 게이트웨이 모양(legacy / agent), 토큰 교환, 케이스 스레드, 기록 폴더, 가격표(`llm.pricing`: 요청한 이름(role) 먼저, 다음 실제 모델 이름, [05](05-llm-gateway-and-prompts.md) 9.1) | `llm.provider`, `llm.gateway`, `llm.model`, `llm.escalation_model`, `llm.record_dir`, `llm.case_thread` |
 | `fix` | 어댑터 2단: 수정기 전체를 사내 코딩 에이전트로 바꾸는 플러그인 | `fix.plugin`, `fix.plugin_options` |

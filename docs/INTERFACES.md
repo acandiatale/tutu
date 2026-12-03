@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -24,7 +24,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
-| deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked) |
+| deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames) |
@@ -9764,7 +9764,9 @@ an internal subset or an entity reference counts as a declaration). A `deliverab
 is found when a result `target/` holds an archive of that name. How each entry was found (`path`, `moved`,
 `content`, `registered`, `empty`) is in `<run dir>/logs/result-artifacts.json`, not in the record. State
 `missing` when anything is missing; nothing missing and something uncompared: `unknown` with
-`UNKNOWN_PARTIAL` and the count; else `ok`. `counts[kind] = {asis, found, missing[, uncompared]}` holds the
+`UNKNOWN_PARTIAL` and the count; else `ok`. Refined by v2.1z-dc: a listing with no entry is `unknown`
+(`UNKNOWN_EMPTY`), and when the build whose listing is used had a compile error the class kind is not compared
+(`UNKNOWN_CLASSES`; `missing` only for other kinds). `counts[kind] = {asis, found, missing[, uncompared]}` holds the
 totals;
 `missing` lists at most `packaging_check.max_missing_listed` entries, taken round-robin per kind and source
 folder so that each is represented.
@@ -10474,6 +10476,181 @@ recipe had written, or "spec unknown"). Korean: 「web.xml(v)의 등록을 …�
 Not done: a version the lookup verified but did not apply is not shown in the item (the report does not carry
 `library_lookup`); the versions table shows one row per coordinate (the other poms are in `elsewhere`, which the
 item reads and the table does not show).
+
+## v2.1z-dc — the project as uploaded is built with the JDK it was written for
+
+Both builds of the project AS UPLOADED (the as-is build of the packaging check, v2.1z-cv, and the proof build of the
+normalisation, v2.1z-da) ran on JDK 21, the only JDK sbmig knew. A project at `<source>1.6</source>` compiles nothing
+there ("Source option 6 is no longer supported"): its listing holds no class, the packaging check compares no class
+(and says `ok`), the normalisation is refused. A class calling an API the JDK dropped (`sun.misc.BASE64Encoder`) has
+the same effect. JDK 8 compiles source levels 1.6, 1.7 and 1.8, runs Maven 3.9 and is maintained, so ONE more JDK is
+configurable, used only for those two builds.
+
+**The setting** (`BuildConfig.asis_java_home`, default null, `SBMIG_BUILD__ASIS_JAVA_HOME`). Nothing else runs on it:
+the intake's effective-pom capture, the recipes, every build of the migration, the fix loop, the completion step, the
+version tidy and the remediation stay on `build.java_home`. Null = the behaviour without it (measured: the reports,
+the journal event names and the result ZIP of `java6-legacy` and `company-eclipse-war` are identical to the code
+before; `PackagingCheck.asis_jdk` is the one new field, null).
+
+**Preflight** (`Orchestrator._check_asis_jdk`, `sbmig/build/asis_jdk.check`; not in the remediation-only flow). The
+folder exists, holds `bin/javac` (`javac.exe` on Windows), its major is read from its `release` file (else from the
+`mvn -v` answer, else from `bin/java -version`: the macOS Corretto 8 of the development machine has no `release`), and with real Maven `mvn -v` runs with that `JAVA_HOME` (`maven_available` on a config copy whose
+`build.java_home` is that folder). Usable: journal `preflight` key `asis_java_home: "<home> (Java <n>)"`, one INFO
+line. Not usable: `asis_java_home: "unusable: <why>"` and ONE `preflight: WARNING build.asis_java_home=<value> cannot
+be used: <why>; the builds of the project as uploaded use the migration's JDK`; the run goes on as with null. Never a
+stop, no flag. Null: no key, no line.
+
+**When it is used** (`Orchestrator._asis_jdk_choice`). The setting is usable AND the project's Java level is at or below
+its major. The level (`asis_jdk.project_level`) is the highest of the levels the analysis recorded for the as-is
+poms (`PomInfo.java_version`: the compiler plugin's `release` / `source` / `target`, `maven.compiler.release |
+source | target`, `java.version`, inherited inside the tree) and of the same four keys of the intake's as-is effective
+properties (`logs/effective-depmgmt.json`, which carries a parent outside the tree, e.g. Spring Boot's
+`java.version`); no Maven call is added. A project that declares no level is an old project: the as-is JDK. An
+injected packager that takes no `java_home` keyword cannot use it (tests).
+
+**The ladder** (`_packaging_observe_run`). When it is used, the FIRST as-is build runs on that JDK with the same
+tolerant flags (`-Dmaven.compiler.failOnError=false`, tests skipped; log `NNN-build-asis-package-jdk<n>.log`;
+`_asis_package(…, java_home=)`), no plugin is adjusted. That build is TAKEN only when it produced artifacts AND
+`normalize_step.compile_verdict` says it compiled. That one decision (also used for whether the listing's classes
+are compared and for the normalisation's refusal) has two parts, both required:
+1. **The output folders** (`normalize.compile_facts`): every module of the as-is build (packaging not `pom`) that
+   has `.java` files under the source roots its build compiles (`normalize.compiled_source_roots`, the compiler's
+   `<includes>` / `<excludes>` of `normalize.compile_filters`, `package-info` / `module-info` and test sources not
+   counted) and that this build built (its build directory or an output folder exists in the copy, which holds no
+   uploaded `target/`: a pom no aggregator lists is not part of the reactor) is looked at in the copy the as-is
+   build ran in. Its output folders (`normalize.output_folders`:
+   `<build><outputDirectory>`, default `${project.build.directory}/classes`, plus every compile execution's own
+   `outputDirectory`) holding NO `.class` file: the module did not compile, whatever the log says. Whether a build
+   compiled is a fact of its output folder, never of what the listing holds: a WAR with
+   `<packagingExcludes>WEB-INF/classes/**</packagingExcludes>` and `<attachClasses>true</attachClasses>` compiled, its
+   classes went to the attached `-classes.jar`. A module whose output folders hold classes while the listing holds none
+   of them (no class whose `source` lies under its roots or whose class path names one of its java files) COMPILED and
+   is "packaged elsewhere" (`elsewhere`): its classes are not compared for that reason, the as-is JDK's build is taken
+   as usual and `compile_error` is not set. "Packaged elsewhere" is said only for a module whose own artifact the
+   listing read (an artifact under its `target/`, or an entry of that module): a jar the listing never opens (inside
+   an EAR, two levels down) keeps the behaviour before this check. A module whose output folders cannot be decided
+   (its pom unreadable) is judged by the log alone, and the comparison's notes say so.
+2. **The log, whole:** the build's log file is read line by line from disk (`compile_error_in_file`: no limit on the
+   file, 64 KiB per line, linear), for `[ERROR] COMPILATION ERROR`, `[ERROR] warnings found and -Werror specified`, an
+   `[ERROR]` javac line `<file>.java:[l,c] …`, an `[ERROR]` source-level line, and the `[WARNING] error: …` lines older
+   compiler plugins print under `failOnError=false`; the first error text comes from here, with paths relative to
+   the project.
+"Did not compile" = part 1 finds a module without class files OR part 2 finds an error (`normalize_step.Verdict`:
+`failed`, `error`, `reason`, `no_class`, `elsewhere`, `unreadable`). The tolerant flag lets Maven end BUILD SUCCESS when javac
+compiled nothing (measured: a level-8 project depending on a Java 17 library on JDK 8, a level-6 project on a JDK 18,
+`-Xlint:all -Werror`, an error 7 MB into a multi-module log): the build's product and the whole log are the
+evidence, no table of levels per JDK is kept. Not taken: the copy is made again (the broken build's output must not
+reach the next build) and today's JDK 21 ladder follows unchanged (`_packaging_ladder`: tolerant, `unpinned`,
+`skipped`), with a WARNING in `sbmig.log` (`packaging check: the as-is build on Java <n> was not taken (…)`); the
+journal's `asis_jdk_failed` says why (`the build on Java <n> did not compile: <first error or module reason>`, or
+Maven's failure line). The
+cap `packaging_check.max_asis_builds` counts the JDK 21 builds only: the extra rung is one fixed call per side and the
+fallback keeps every rung it has without the setting (a project that today reaches `skipped` on its third build still
+does); the time limit (`timeout_minutes`, `budget_share`, the read reserve) covers all builds, and the fallback is not
+started with under 30 seconds left.
+
+**One run, one JDK for both sides of a proof.** The normalisation's proof build (`proof=True`) uses the JDK that built
+the first listing (`Orchestrator._asis_listing_home`): the as-is JDK only, with no fallback (a proof that fails there
+fails, class bytes are compared), or the JDK 21 ladder when the first listing came from it. Found on the way and
+fixed for every run: `_packaging_observe_run` clears `_packaging_asis` before it builds; a proof build that FAILED used
+to leave the first listing in place, `_prove` compared it with itself and the normalisation passed. **A failed proof
+build is told in fixed words** (`normalize_step.rebuild_failed_why`): `the as-is artifact could not be rebuilt from the
+new layout: the build stopped in `<artifactId>:<goal>`` (from Maven's `Failed to execute goal` line), else `… its
+artifacts could not be read` / `… no time was left for the build` / `… the build failed` / `… the build did not produce
+it`; Korean 「옮긴 구조로 원래 산출물을 다시 만들지 못했습니다(빌드가 `x:goal` 실행에서 멈췄습니다)」. Maven's line (it holds
+paths of the server) stays in the proof's `packaging_check` journal line and in `sbmig.log` (`normalize: the proof
+build failed: …`), on either JDK.
+
+**What is recorded.** `PackagingCheck.asis_jdk`: the major of the JDK that built the as-is listing (8, 21, …);
+`asis_from`: `asis_home` (the listing came from `build.asis_java_home`) or `migration` (the setting is usable and the
+listing came from the migration's JDK: a level above, or the as-is rung not taken); `migration_jdk`: the run's
+migration major (`mvn -v` of the preflight, else `build.require_java_major`); `asis_home_jdk`: the configured JDK's
+major; `asis_jdk_failed`: `{kind: compile | stopped | failed, detail}` when its build was not taken (the first error,
+or the plugin and goal it stopped in, the id capped at 80 characters: never Maven's line). These only when the setting
+is usable and a listing was made; `asis_setting` (`usable`, `unusable`, empty = null) whenever a record exists; None / "" otherwise (null setting, unusable setting, no listing, a report of an older
+version). Journal `packaging_check` `side: asis` lines carry `asis_jdk` and `java_level` when the setting is usable
+(`started`: the JDK about to be used; the last line: the JDK of the listing, null when none) and `asis_jdk_failed`
+when the as-is rung was not taken; the `side: result` line carries `asis_jdk` when set. `logs/asis-artifacts.json`
+gets `asis_jdk` / `asis_jdk_failed` the same way, and `compile_error` (the log's first error, may be empty),
+`compile_reason` (the module reason) and `compile_jdk` (any setting) when the build whose listing is used did not
+compile (below, "classes not compared"); `compile_jdk` is `"8, 21"` when the configured JDK did not compile either,
+and then `compile_error` / `compile_reason` are those of the configured JDK's build.
+
+**What a reader is told about the JDK** (both majors from the record; never a verdict, no flag). The Korean guide
+never names the server setting (a requester cannot act on it). Listing from the configured JDK (`asis_from:
+asis_home`, `handover.asis_jdk_other`): English "Packaged content" `- The as-is build ran on JDK <n>
+(`build.asis_java_home`); the migration's builds run on JDK <m>.` in every state with a record; Korean a sub-line of
+「결과물에 빠진 파일」 and a sentence of 「결과물 비교」 (「비교용 원래 빌드는 JDK(버전 8)로 실행했습니다. 이관 빌드는
+JDK(버전 21)로 실행했습니다.」) and in 참고 › 실행 정보 「비교용 원래 빌드의 JDK: 버전 8, 이관 빌드는 버전 21」. Configured
+JDK's build not taken (`asis_from: migration` with `asis_jdk_failed`): English only, one line "`build.asis_java_home`
+(JDK 8): the build did not compile (`<first error>`); the listing is from JDK 21." (or "the build stopped in
+`<plugin>:<goal>`", "the build failed"); the Korean guide stays silent. A listing the migration's JDK built for a
+level above the configured JDK is never credited to the setting (a migration on JDK 25 with a level-17 project says
+nothing). The normalisation refusal `the original build did not compile N source file(s) on this JDK …` names the JDK
+that ran the first listing (`on JDK 8` / `on JDK 21`, both in its advice) whenever the setting is usable
+(`normalize_step.jdk_name`); with null it keeps "this JDK"; it is worded with the log's first error when there is
+one, else with the fact the artifacts show ("the original build produced no class from `<folder>` …"), both read
+from the listing's `compile_error`. Korean: 「JDK(버전 21)에서」.
+
+**A check that compared nothing is never `ok`** (refines v2.1z-cv rule 2, with or without the setting; in
+`packaged.compare`). (a) An as-is listing with no entry at all: state `unknown`, why `UNKNOWN_EMPTY` ("the as-is build
+produced nothing to compare"). (b) The build whose listing is used did not compile (`compile_verdict` above;
+`listing["compile_error"]` present, with `compile_no_class` when output folders were empty): the classes may be missing
+or incomplete, so the class kind is NOT compared: `counts.class` keeps what is known (`asis`, `found`, `missing: 0`,
+`uncompared` for listed classes not found; a row of zeros when the listing holds no class), no class is ever in
+`missing`, the why is `UNKNOWN_CLASSES` + `<jdk>` + `; first error: <error>` (a compile error in the log) or `; no class
+file from module `<path>` (N Java source(s))` (output folders without classes and no error text; `<jdk>` is `8, 21`
+when the configured JDK did not compile either), read back by `packaged.classes_uncompared` / `classes_no_class`. (c)
+The build compiled but a module's classes are packaged elsewhere (`listing["classes_elsewhere"]`): why
+`UNKNOWN_ELSEWHERE` (`the classes of module `<path>` were not compared: the original build compiled them, but the
+artifacts it packaged hold none of them`), `packaged.classes_elsewhere`. In (b) and (c) the state is `missing` when
+something else is missing (flag `packaged-content-missing` as before), else `unknown`. Every reason has a sentence of
+its own in both languages; a reason is never printed as a "first error". English: "The classes were not compared: the
+original build did not compile on JDK <n> (first error: `…`), so its artifacts may lack classes." (two JDKs: "…
+compiled neither on JDK 8 nor on JDK 21 (first error on JDK 8: `…`) …"); "The classes were not compared: module
+`<path>`: the original build produced no class file from its N Java source(s) on JDK <n>."; "The classes of module
+`<path>` were not compared: the original build compiled them, but the artifacts it packaged hold none of them (they are
+packaged elsewhere, for example in an attached jar)." (no JDK hint); then "Everything else the as-is build packaged is
+in the result's artifacts." (or "… held nothing else to compare"). Korean: 「클래스는 비교하지 않았습니다. 원래 빌드가
+JDK(버전 21)에서 소스를 컴파일하지 못했습니다(첫 오류: `…`). 그래서 원래 산출물에 클래스가 빠져 있을 수 있습니다.」 (two
+JDKs: 「…JDK(버전 8), JDK(버전 21) 모두에서 소스를 컴파일하지 못했습니다(JDK(버전 8)의 첫 오류: `…`).」); 「클래스는 비교하지
+않았습니다. 원래 빌드가 JDK(버전 21)에서 모듈(`<path>`)의 Java 소스 N개로 class 파일을 하나도 만들지 못했습니다. …」;
+「모듈(`<path>`)의 클래스는 비교하지 않았습니다. 원래 빌드는 이 클래스를 컴파일했지만 원래 산출물에는 넣지 않았습니다(따로
+붙인 jar처럼 다른 곳에 넣었습니다).」; in 「결과물 비교」 or as a sub-line of 「결과물에 빠진 파일」. The English report alone adds the setting (not for (c)): "A JDK the project was
+written for can be set in `build.asis_java_home`; the original is then built on it." when the setting is null,
+"`build.asis_java_home` is set but not usable (see the preflight WARNING in `sbmig.log`)." when it is configured and
+unusable, nothing when it is usable. The English table's last column and its Korean header read "not compared" /
+「비교하지 않음」. One module that did not compile stops the class comparison for every module of the project: coarse
+on purpose (true, never a false `ok`).
+
+**Image and manifests.** `deploy/docker/Dockerfile` installs Amazon Corretto 8 (`CORRETTO8_VERSION=8.514.01.1`,
+`CORRETTO8_SHA256_AMD64` / `_ARM64`, read from the corretto/corretto-8 release page of 2026-11-18 and recomputed from
+both downloaded packages) from the same `CORRETTO_BASE_URL` with the same `CORRETTO_TLS_VERIFY`, in a layer after the
+Corretto 21 one; the deb name drops the version's last part (`…jdk_8.514.01-1_<arch>.deb`). Every alternative Corretto
+21 registered is set back to Corretto 21, the `java -version` check of the pinned 21 build runs again, `/opt/java8`
+links the Corretto 8 home, `/opt/java8/bin/javac -version` must show `1.8` and `java -version` the pinned build;
+`JAVA_HOME` / `JAVA21_HOME` stay `/opt/java21`, `JAVA8_HOME=/opt/java8`. 40 / 80 / 81 carry
+`SBMIG_BUILD__ASIS_JAVA_HOME: "/opt/java8"` switched on beside `SBMIG_BUILD__JAVA_HOME` (removing the line in all
+three switches it off; 81 is read from the image). Tests: `tests/deploy/test_asis_jdk_image.py`,
+`tests/deploy/test_manifests.py` (`PATHS`).
+
+**Tests.** `tests/loop/test_asis_jdk.py` (levels below / equal / above / unknown, a multi-module tree, the effective
+properties, the fallback in a fresh copy, the cap, null, the unusable settings, the Maven check, the remediation
+flow, the proof on the first listing's JDK without a fallback, a failed proof build on JDK 21),
+`tests/report/test_packaging_report.py`, `tests/restructure/test_normalize_accounting.py`, `tests/analyze/test_packaged.py`,
+`tests/loop/test_asis_jdk_maven.py` (integration, real Maven and a JDK 8 found through `JAVA8_HOME`, skipped without
+one). No fixture expectation depends on a JDK 8.
+
+**Known limits.** The level is the per-pom value of the analysis and the effective properties: a level set only on a
+compiler EXECUTION (`<release>17</release>` there) or only in a profile is not seen, so such a project is first built on
+the as-is JDK and the JDK 21 ladder follows when that build fails or does not compile. Tools that only Corretto 8 has
+(`javah`, …) resolve to Corretto 8 on the image's PATH. One module's compile error stops the class comparison for every
+module (above). A module whose artifact the listing does not read (a jar inside an EAR, an archive two levels down)
+is judged by its output folder and the log; that its classes are not in the listing is not said (as before). A failed proof build's plugin id is capped at 80 characters in the fixed sentence.
+
+**Not in this increment.** Raising `source` / `target` in the copy when no JDK 8 is configured; more than one extra
+JDK; any other use of it. Not measured: Windows, the company cluster, a JDK 7 home (Maven 3.9 needs Java 8, so it should end in
+the preflight warning), an old Lombok on JDK 8.
 
 ## v2.1z-de — a bundled jar with a hand-made file name is found in the repository by its name
 

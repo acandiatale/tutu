@@ -20,7 +20,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sbmig.core.models import FLOW_FULL, FRAMEWORK_MODE_CONVERT, LayoutNormalization
 from sbmig.core.workspace import logs_dir
@@ -119,8 +119,10 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         loose = nz.uncompiled_sources([f for f in files if f.endswith(".java")], edit.stopped_roots, first,
                                       plan.module, edit.stopped_filters)
         if loose:
-            found, err = _first_compile_error(ws)
-            raise nz.Refused(nz.uncompiled_why(loose, err) if found
+            # 원래 빌드가 컴파일했는지는 목록을 만들 때 정했다(compile_verdict). 같은 판단을 여기서도 쓴다
+            # 로그에 오류 문장이 없으면 산출물이 보인 사실(클래스가 나오지 않았다)을 그대로 말한다
+            err = str(first.get("compile_error") or "") if "compile_error" in first else ""
+            raise nz.Refused(nz.uncompiled_why(loose, err, jdk_name(orch)) if err
                              else nz.unaccounted_why(loose, edit.stopped_roots, first, plan.module))
         if ws.status_paths():
             raise nz.Refused("the working tree has changes that are not committed")
@@ -210,31 +212,130 @@ def compile_error_text(body: str, run_dir: str = "") -> str:
     return f"{rel}:[{m.group('lc')}] {msg}" if rel else msg
 
 
-def _first_compile_error(ws: Any) -> tuple[bool, str]:
-    """처음 만든 원래 빌드의 로그에 컴파일 오류가 있는지와 첫 오류 줄을 반환한다. 줄에 서버의 절대 경로는 넣지 않는다."""
+def jdk_name(orch: Any) -> str:
+    """정규화를 거절하는 문장에 쓸, 원래 빌드를 실행한 JDK의 이름을 반환한다.
+    ``build.asis_java_home``을 쓸 수 없는 실행은 JDK가 하나라 ``this JDK``다."""
+    major = getattr(getattr(orch, "_packaging", None), "asis_jdk", None)
+    if getattr(orch, "_asis_jdk", None) is None or not isinstance(major, int):
+        return "this JDK"
+    return f"JDK {major}"
+
+
+_LINE_MAX = 64 * 1024                       # 한 줄에서 읽는 상한. 그보다 긴 줄은 앞부분만 본다
+_WERROR = "warnings found and -Werror specified"
+
+
+def _error_of_line(ln: str, run_dir: str) -> tuple[bool, str] | None:
+    """로그 한 줄이 컴파일 오류면 (True, 오류 문장)을, 오류가 있다는 표시만이면 (True, "")를, 아니면 None을 반환한다."""
+    s = ln.strip()
+    if s.startswith("[ERROR]"):
+        body = s[len("[ERROR]"):].strip()
+        if body.startswith("COMPILATION ERROR"):
+            return True, ""
+        if _WERROR in body:
+            return True, _WERROR
+        if _JAVAC_LINE.match(body) or nz._SOURCE_LEVEL.search(body):  # noqa: SLF001
+            return True, compile_error_text(body, run_dir).replace("`", "'")[:200]
+    elif s.startswith("[WARNING]"):
+        body = s[len("[WARNING]"):].strip()
+        if body.startswith("error:"):
+            return True, body[len("error:"):].strip().replace("`", "'")[:200]
+        m = _JAVAC_LINE.match(body)
+        if m and m.group("msg").strip().startswith("error:"):
+            return True, compile_error_text(body.replace("] error: ", "] ", 1), run_dir).replace("`", "'")[:200]
+    return None
+
+
+def _scan(lines: Any, run_dir: str) -> tuple[bool, str]:
+    found = False
+    for ln in lines:
+        hit = _error_of_line(ln, run_dir)
+        if hit is None:
+            continue
+        if hit[1]:
+            return True, hit[1]
+        found = True
+    return found, ""
+
+
+def compile_error_in(text: str, run_dir: str = "") -> tuple[bool, str]:
+    """Maven 로그 글에 컴파일 오류가 있는지와 첫 오류 줄을 반환한다. 줄에 서버의 절대 경로는 넣지 않는다.
+
+    Read as errors: `[ERROR] COMPILATION ERROR`, `[ERROR] warnings found and -Werror specified`, an `[ERROR]` javac
+    line `<file>.java:[l,c] …`, an `[ERROR]` source level line, and the `[WARNING] error: …` / `[WARNING]
+    <file>.java:[l,c] error: …` lines older compiler plugins print when `failOnError=false` turns javac's errors into
+    warnings. A plain `[WARNING]` javac line is a warning. The log alone never decides "it compiled": see
+    `compile_verdict`."""
+    return _scan((text or "").splitlines(), run_dir)
+
+
+def compile_error_in_file(path: Any, run_dir: str = "") -> tuple[bool, str]:
+    """Maven 로그 파일을 처음부터 끝까지 한 줄씩 읽어 컴파일 오류가 있는지와 첫 오류 줄을 반환한다.
+    파일 크기에는 상한이 없고 한 줄은 앞의 64 KiB만 본다. 읽지 못하면 (False, "")를 반환한다."""
+    def lines():
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.readline(_LINE_MAX)
+                if not chunk:
+                    return
+                if not chunk.endswith(b"\n"):
+                    # 너무 긴 줄은 나머지를 버린다
+                    while True:
+                        rest = fh.readline(_LINE_MAX)
+                        if not rest or rest.endswith(b"\n"):
+                            break
+                yield chunk.decode("utf-8", errors="replace")
     try:
-        logs = sorted(logs_dir(ws).glob("*asis-package*.log"))
+        return _scan(lines(), run_dir)
     except OSError:
         return False, ""
-    for path in logs[:1]:
-        try:
-            with open(path, "rb") as fh:
-                text = fh.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
-        except OSError:
-            return False, ""
-        found = False
-        for ln in text.splitlines():
-            s = ln.strip()
-            if not s.startswith("[ERROR]"):
-                continue
-            body = s[len("[ERROR]"):].strip()
-            if body.startswith("COMPILATION ERROR"):
-                found = True
-                continue
-            if _JAVAC_LINE.match(body) or nz._SOURCE_LEVEL.search(body):  # noqa: SLF001
-                return True, compile_error_text(body, str(ws.run_dir)).replace("`", "'")[:200]
-        return found, ""
-    return False, ""
+
+
+class Verdict(NamedTuple):
+    """원래 빌드가 소스를 컴파일했는지 정한 결과를 담는 클래스.
+    ``failed``: 컴파일하지 못함, ``error``: 로그의 첫 오류, ``reason``: 로그에 오류가 없을 때의 영어 사실 문장,
+    ``no_class``: (모듈, java 수), ``elsewhere``: (모듈, class 수), ``unreadable``: 출력 폴더를 정하지 못한 모듈."""
+    failed: bool
+    error: str
+    reason: str
+    no_class: tuple = ()
+    elsewhere: tuple = ()
+    unreadable: tuple = ()
+
+
+def no_class_sentence(module: str, sources: int, more: int = 0) -> str:
+    """출력 폴더에 class 파일이 없는 모듈을 한 문장으로 쓴다. JDK는 쓰지 않는다."""
+    where = nz.cs(module) if module else "the project root"
+    return (f"module {where}: the original build produced no class file from its {sources} Java source(s)"
+            + (f" (+{more} more module(s))" if more else ""))
+
+
+def compile_verdict(listing: dict[str, Any], tree: Any, modules: list[tuple[str, str]], *, log_path: Any = None,
+                    text: str = "", run_dir: str = "", effective: dict[str, str] | None = None) -> Verdict:
+    """원래 빌드가 소스를 컴파일했는지 정한다.
+    - 출력 폴더로 본다: Java 소스가 있는 모듈의 출력 폴더에 class 파일이 하나도 없으면 컴파일하지 못한 것이다
+    - 로그로 본다: 빌드 로그 전체를 한 줄씩 읽어 컴파일 오류를 찾는다
+    둘 중 하나라도 걸리면 컴파일하지 못한 것이다. 컴파일했지만 원래 산출물에 클래스가 없는 모듈은 따로 돌려준다.
+
+    One decision for three uses: whether the as-is JDK's build is taken, whether the listing's classes are compared
+    (`listing["compile_error"]`, `listing["classes_elsewhere"]`), and the normalisation's refusal. `log_path` (a file
+    on disk) wins over `text`. `tree` is the copy the as-is build ran in; the output folders are read there. A module
+    whose output folders cannot be decided is judged by the log alone (`unreadable`)."""
+    if log_path:
+        found, err = compile_error_in_file(log_path, run_dir)
+    else:
+        found, err = compile_error_in(text, run_dir)
+    try:
+        facts = nz.compile_facts(tree, modules, listing, effective)
+    except Exception as e:  # noqa: BLE001 - 출력 폴더를 읽지 못하면 로그만으로 정한다
+        log.debug("compile verdict: output folders not read: %s: %s", type(e).__name__, e)
+        facts = nz.CompileFacts(unreadable=["*"])
+    reason = ""
+    if facts.no_class:
+        mod, n = facts.no_class[0]
+        reason = no_class_sentence(mod, n, len(facts.no_class) - 1)
+    return Verdict(bool(found or facts.no_class), err, reason, tuple(facts.no_class), tuple(facts.elsewhere),
+                   tuple(facts.unreadable))
 
 
 def _move_dict(m: nz.Move) -> dict[str, str]:
@@ -316,14 +417,37 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
         orch._timed("normalize_proof", t0)
     second = orch._packaging_asis
     if second is None:
-        why = getattr(orch._packaging, "why", "") or "no listing"
+        raw = getattr(orch._packaging, "why", "") or "no listing"
         _restore_first(orch, first, first_bytes, rec, None)
-        return False, {}, [], f"the as-is artifact could not be rebuilt from the new layout: {why}"
+        # 읽는 사람에게는 정해진 문장만 쓴다. Maven 줄에는 서버 경로가 들어 있어 로그와 저널(증명의 packaging_check)에만 남긴다
+        log.warning("normalize: the proof build failed: %s", raw)
+        return False, {}, [], rebuild_failed_why(raw)
     ok, counts, diffs = nz.proof_compare(first, second)
     if not ok:
         _restore_first(orch, first, first_bytes, rec, second)
         return False, counts, diffs, nz.proof_why(diffs, touched)
     return True, counts, diffs, ""
+
+
+REBUILD_FAILED = "the as-is artifact could not be rebuilt from the new layout"
+_FAILED_GOAL = re.compile(r"Failed to execute goal (?P<g>[\w.-]+):(?P<a>[\w.-]+):[^:\s]+:(?P<goal>[\w.-]+)")
+
+
+def rebuild_failed_why(raw: str) -> str:
+    """증명 빌드가 실패한 이유를 정해진 문장으로 만든다. 멈춘 플러그인과 goal만 넣고 Maven 줄은 넣지 않는다."""
+    from sbmig.analyze import packaged as pk
+    m = _FAILED_GOAL.search(raw or "")
+    if m:
+        # 아주 긴 플러그인 이름은 80자에서 자른다
+        aid = m.group("a") if len(m.group("a")) <= 80 else m.group("a")[:79] + "…"
+        return f"{REBUILD_FAILED}: the build stopped in {nz.cs(aid + ':' + m.group('goal'))}"
+    if (raw or "").startswith(pk.UNKNOWN_ASIS_READ):
+        return f"{REBUILD_FAILED}: its artifacts could not be read"
+    if (raw or "").startswith(pk.UNKNOWN_NO_TIME):
+        return f"{REBUILD_FAILED}: no time was left for the build"
+    if (raw or "").startswith(pk.UNKNOWN_ASIS_BUILD):
+        return f"{REBUILD_FAILED}: the build failed"
+    return f"{REBUILD_FAILED}: the build did not produce it"
 
 
 def _restore_first(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, second: dict | None) -> None:
