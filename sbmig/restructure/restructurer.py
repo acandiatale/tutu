@@ -92,7 +92,9 @@ from .jsp_jakarta import rename_jsp_files
 from .legacy_apply import LegacyContextMixin
 from .pom_editor import PomEditError, PomEditor, property_ref
 from .system_jars import bundled_jar_followup, copy_jar_to_module_lib, webinf_left_followup
+from . import webinf_refs
 from .web_resources import classes_sub, classpath_web_resources
+from .webinf_refs import is_test_source
 from .webxml_registrations import CLASS_NAME as WEB_XML_CLASS
 from .webxml_registrations import RULES_FILE as WEB_XML_RULES
 from .webxml_registrations import (ClassInfo, RegistrationFacts, load_skip_rules, plan_registrations,
@@ -183,6 +185,10 @@ _XML_ROOT_RE = re.compile(r"<([A-Za-z_][\w.\-]*:)?([A-Za-z_][\w.\-]*)[\s/>]")
 
 KEEP_OPEN_BEAN = "keepWrappedResponseOpenAfterForward"   # 생성 클래스에서 forward 뒤 응답을 열어 두는 빈의 메서드 이름
 KEEP_OPEN_CLASS = "KeepResponseOpenAfterForward"         # 그 빈을 담는 생성 클래스의 이름
+# 프로젝트 서블릿이 *.jsp를 받게 하는 생성 클래스와 빈 메서드. 빈 메서드 이름은 클래스의 빈 이름과 달라야 한다
+JSP_MAPPING_CLASS = "JspServletMappingForProject"
+JSP_MAPPING_BEAN = "letProjectServletTakeJspPatterns"
+JSP_PATTERNS = ("*.jsp", "*.jspx")              # 내장 Tomcat의 JSP 서블릿이 먼저 차지하는 패턴
 KEEP_OPEN_PREFIX = "the embedded Tomcat is told by the generated "   # 그 인수인계 줄의 앞부분
 # as-is web root의 META-INF/context.xml을 두고 남기는 인수인계 줄의 앞부분
 ASIS_CONTEXT_XML_PREFIX = "META-INF/context.xml ("
@@ -221,6 +227,28 @@ def other_server(ed: PomEditor) -> bool:
                 if xa == "spring-boot-starter-tomcat":
                     return True
     return False
+
+
+def jsp_mapping_followup(names: list[str], patterns: list[str], cls: str, why: str = "") -> str:
+    """web.xml이 프로젝트 서블릿을 ``*.jsp``에 매핑했을 때의 인수인계 줄(영어)을 만든다.
+    ``cls``가 있으면 그 클래스를 더했다고 하고, 없으면 ``why``와 함께 java -jar에서 매핑이 무시된다고 한다.
+
+    Singular and plural follow the number of servlets and of patterns. The Korean pattern in
+    `sbmig/report/i18n.py` depends on this exact wording."""
+    many, pmany = len(names) > 1, len(patterns) > 1
+    who = f"the servlet{'s' if many else ''} " + ", ".join(f"`{n}`" for n in names)
+    pats = ", ".join(f"`{p}`" for p in patterns)
+    that = "those patterns" if pmany else "that pattern"
+    servlet = "the project's servlets" if many else "the project's servlet"
+    if cls:
+        return (f"web.xml maps {who} to {pats}; Spring Boot's embedded Tomcat holds {that} for its own JSP servlet "
+                f"and would silently ignore the project's mapping: sbmig added `{cls}` so that {servlet} "
+                f"answer{'' if many else 's'} {pats} as on Tomcat (the embedded JSP engine then compiles no page "
+                f"reached through {that}, forwards included, as on the as-is server)")
+    return (f"web.xml maps {who} to {pats}, but no class was added to let {servlet} take {that} from the embedded "
+            f"server's own JSP servlet ({why}): under java -jar the project's mapping is ignored and the JSP servlet "
+            "answers these addresses; mark the embedded JSP servlet replaceable (Tomcat: `setOverridable(true)` on "
+            "the context's `jsp` wrapper) or deploy the WAR to an external Tomcat")
 
 
 def keep_open_followup(filters: list[str], cls: str, *, war: bool, own_context: str = "", package: str = "") -> str:
@@ -274,9 +302,12 @@ def webinf_named_paths(path: Path) -> list[str]:
     return out
 
 
+KEEP_ALL = "*"                   # kept_tops의 이 키는 WEB-INF/jsp 밖의 WEB-INF 경로 전체를 지킨다는 뜻이다
+
+
 def kept_tops(named: dict[str, str]) -> dict[str, str]:
-    """라이브러리 설정 파일이 가리키는 ``WEB-INF/…`` 경로에서 웹 경로를 지킬 WEB-INF 바로 아래 폴더(또는 파일)를 반환한다.
-    값은 그 경로를 가리킨 설정 파일의 웹 경로다. ``WEB-INF/jsp``와 ``WEB-INF`` 자체는 넣지 않는다."""
+    """라이브러리 설정 파일이 가리키는 ``WEB-INF/…`` 경로에서 WEB-INF 바로 아래 폴더(또는 파일) 이름을 반환한다.
+    값은 그 경로를 가리킨 설정 파일이다. ``WEB-INF/jsp``와 ``WEB-INF`` 자체는 넣지 않는다."""
     out: dict[str, str] = {}
     for value, lib in named.items():
         parts = value.split("/")
@@ -287,12 +318,20 @@ def kept_tops(named: dict[str, str]) -> dict[str, str]:
 
 
 def kept_top(tops: dict[str, str], web: str) -> str | None:
-    """웹 경로가 그 경로를 지킬 WEB-INF 폴더 안에 있으면 그 폴더를 가리킨 설정 파일의 웹 경로를, 아니면 None을 반환한다.
-    JSP 파일, view prefix, web.xml의 경로 모두 이 함수 하나로 판단한다. ``web``은 앞의 ``/``가 있어도 없어도 된다."""
+    """웹 경로의 자리를 지켜야 하면 그 값을, 옮겨도 되면 None을 반환한다.
+    ``KEEP_ALL``이 있으면 ``WEB-INF/jsp`` 밖의 WEB-INF 경로(``/WEB-INF/`` 자체 포함)를 모두 지킨다.
+    JSP 파일, view prefix, web.xml의 경로 모두 이 함수 하나로 판단한다. ``web``은 앞의 ``/``가 있어도 없어도 된다.
+
+    Callers test ``is not None``. `Restructurer._webinf_keep` sets `{KEEP_ALL: ""}` for a front module with a
+    reason to keep (docs/INTERFACES.md "v2.1z-dg"); a per-name dict still answers per top folder."""
     rest = web.lstrip("/")
-    if not tops or not rest.startswith("WEB-INF/"):
+    if not tops or not (rest == "WEB-INF" or rest.startswith("WEB-INF/")):
         return None
-    top = rest[len("WEB-INF/"):].split("/", 1)[0]
+    top = rest[len("WEB-INF/"):].split("/", 1)[0] if rest != "WEB-INF" else ""
+    if top == "jsp":
+        return None
+    if KEEP_ALL in tops:
+        return tops[KEEP_ALL]
     return tops.get(top)
 
 
@@ -436,8 +475,10 @@ class _Ctx:
     boot_war: bool = False              # front 모듈에 JSP가 있어 boot 모듈을 실행형 WAR로 만든다
     jstl: bool = False                  # JSTL taglib을 선언한 JSP가 있다
     jsp_moved: int = 0
-    # 라이브러리 설정 파일이 경로로 가리켜서 웹 경로를 그대로 둔 WEB-INF 아래 JSP의 as-is 웹 경로
+    # WEB-INF 아래 JSP의 자리를 지킬지 정한 결과. kept_top이 읽는다. 지키면 {KEEP_ALL: ""}이다
     kept_tops: dict[str, str] = field(default_factory=dict)
+    # 자리를 지키는 이유(webinf_refs.KeepReasons). 이유가 없으면 None
+    kept_refs: Any = None
     web_xml_class: str | None = None    # 생성한 WebXmlRegistrations의 FQCN
     web_xml_summary: str | None = None
     # 접수 단계 aggregator가 만든 루트의 이름 변경
@@ -526,6 +567,15 @@ class _Ctx:
         for o, n in self.moves:
             if cur == o or cur.startswith(o + "/"):
                 cur = n + cur[len(o):]
+        return cur
+
+    def old_location(self, cur: str) -> str:
+        """지금 경로에 있는 파일의 as-is 경로를 프로젝트 루트 기준으로 반환한다. 이동 기록을 거꾸로 따라간다."""
+        for o, n in reversed(self.moves):
+            if cur == n or cur.startswith(n + "/"):
+                cur = o + cur[len(n):]
+        if self.base and cur.startswith(self.base.rstrip("/") + "/"):
+            cur = cur[len(self.base.rstrip("/")) + 1:]
         return cur
 
     def move(self, src: str, dst: str) -> int:
@@ -3477,6 +3527,9 @@ class Restructurer(LegacyContextMixin):
         c.result.web_xml_registrations = registration_record(plan)
         if keep_open:
             self._write_keep_open(c, boot, pkg, pkg_path, search, fqcn, [str(f.get("name", "")) for f in plan.filters])
+        jsp_mapped = self._jsp_pattern_servlets(model, plan)
+        if jsp_mapped:
+            self._write_jsp_mapping(c, boot, pkg, pkg_path, search, fqcn, jsp_mapped)
         if "web-xml-registered" not in c.result.flags:
             c.result.flags.append("web-xml-registered")
         skipped = [f"{s['cls'].rsplit('.', 1)[-1]} ({s['reason']})" for s in plan.skipped]
@@ -3546,6 +3599,67 @@ class Restructurer(LegacyContextMixin):
             c.result.manual_followups[:] = [
                 x + context_xml_generated_tail(context) if x.startswith(ASIS_CONTEXT_XML_PREFIX) else x
                 for x in c.result.manual_followups]
+
+    @staticmethod
+    def _jsp_pattern_servlets(model: Any, plan: Any) -> list[tuple[str, list[str]]]:
+        """생성 클래스가 등록하는 web.xml 서블릿 가운데 ``*.jsp`` / ``*.jspx``에 매핑된 것을 (이름, 패턴) 목록으로 반환한다.
+
+        Only servlets the generated class registers (`plan.servlets`, matched by the name literal); a servlet left
+        to Spring Boot or to `@ServletComponentScan` is not one. Contract: docs/INTERFACES.md "v2.1z-dh"."""
+        from .webxml_registrations import java_string
+
+        registered = {str(x.get("name_lit", "")) for x in plan.servlets}
+        out: list[tuple[str, list[str]]] = []
+        for s in model.servlets:
+            pats = [p for p in s.url_patterns if p.strip() in JSP_PATTERNS]
+            if pats and java_string(s.name) in registered:
+                out.append((s.name, pats))
+        return out
+
+    def _write_jsp_mapping(self, c: _Ctx, boot: str, pkg: str, pkg_path: str, search: list[str], registrations: str,
+                           servlets: list[tuple[str, list[str]]]) -> None:
+        """프로젝트 서블릿이 ``*.jsp``를 받도록 내장 Tomcat의 JSP 서블릿을 바꿀 수 있게 하는 설정 클래스를 만든다.
+        내장 서버가 Tomcat이 아니거나 Spring Boot 4가 아니거나 두 클래스 이름이 다 쓰여 있으면 만들지 않고 안내한다.
+
+        Spring Boot 4's `TomcatServletWebServerFactory.addJspServlet` maps `*.jsp` / `*.jspx` to its `jsp` wrapper
+        without `setOverridable(true)`; Tomcat's `ApplicationServletRegistration.addMapping` then returns the pattern
+        as a conflict and maps nothing, and `ServletRegistrationBean.configure` drops the returned set (measured with
+        javap on spring-boot 4.1.0 / tomcat-embed-core 11.0.22). The generated `TomcatContextCustomizer` marks the
+        wrapper overridable before the registrations run, as a plain Tomcat's global web.xml does. Guarded like
+        `KeepResponseOpenAfterForward` (`@ConditionalOnClass(name = …)`). The bean method's name differs from the
+        class's own bean name (same names fail with `BeanDefinitionOverrideException`). Contract:
+        docs/INTERFACES.md "v2.1z-dh"."""
+        from datetime import date
+
+        from .webxml_registrations import doc_text
+        names = [n for n, _ in servlets]
+        pats = sorted({p for _, ps in servlets for p in ps}, key=JSP_PATTERNS.index)
+        why = ""
+        if str(self._run_boot(c) or "").split(".", 1)[0] != "4":
+            why = "the result is not on Spring Boot 4"
+        elif not self._embedded_tomcat(c):
+            why = "the embedded server is not Tomcat"
+        cls = ""
+        if not why:
+            def taken(name: str) -> bool:
+                return any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{name}.java") for d in search)
+            cls = JSP_MAPPING_CLASS if not taken(JSP_MAPPING_CLASS) else "Sbmig" + JSP_MAPPING_CLASS
+            if taken(cls):
+                cls, why = "", f"the class names {JSP_MAPPING_CLASS} and Sbmig{JSP_MAPPING_CLASS} are both taken in {pkg}"
+        if cls:
+            rel = f"{boot}/src/main/java/{pkg_path}/{cls}.java"
+            c.write(rel, render("JspServletMappingForProject.java.j2", package=pkg, class_name=cls,
+                                bean=JSP_MAPPING_BEAN, date=date.today().isoformat(),
+                                servlets_doc=doc_text(", ".join(names)), patterns_doc=doc_text(", ".join(pats)),
+                                registrations=doc_text(registrations)))
+            c.note(f"{rel} lets the web.xml servlet(s) {', '.join(names)} take {', '.join(pats)} from the embedded "
+                   "Tomcat's JSP servlet")
+        c.followup(jsp_mapping_followup(names, pats, f"{pkg}.{cls}" if cls else "", why))
+        try:
+            c.ws.journal({"event": "jsp_pattern_servlet", "servlets": names, "patterns": pats,
+                          "class": f"{pkg}.{cls}" if cls else None, "why": why or None})
+        except (OSError, AttributeError) as e:  # pragma: no cover - journal unavailable (tests without a run dir)
+            log.debug("journal jsp_pattern_servlet skipped: %s", e)
 
     def _keep_response_open(self, c: _Ctx, plan: Any) -> bool:
         """생성 클래스에 응답을 forward 뒤에도 열어 두는 빈을 넣을지 반환한다.
@@ -3731,7 +3845,7 @@ class Restructurer(LegacyContextMixin):
         return roots, keep
 
     def _library_named_paths(self, c: _Ctx, comp: str, roots: list[tuple[str, str]]) -> dict[str, str]:
-        """웹 경로에 복사할 라이브러리 설정 파일이 가리키는 ``WEB-INF/…`` 경로와 그 파일의 웹 경로를 반환한다.
+        """웹 경로에 복사할 라이브러리 설정 파일이 가리키는 ``WEB-INF/…`` 경로와 그 파일의 as-is 경로를 반환한다.
         경로마다 처음 가리킨 파일을 쓴다. 없으면 빈 사전이다."""
         out: dict[str, str] = {}
         for wdir, target in roots:
@@ -3748,8 +3862,73 @@ class Restructurer(LegacyContextMixin):
                         or not library_webinf_xml(f, sub):
                     continue
                 for value in webinf_named_paths(f):
-                    out.setdefault(value, web)
+                    out.setdefault(value, c.old_location(c.ws.rel(f)))
         return out
+
+    def _webinf_keep(self, c: _Ctx, comp: str, roots: list[tuple[str, str]]) -> None:
+        """WEB-INF 아래 JSP를 옮기지 않아야 하는 이유를 찾아 ``c.kept_tops``와 ``c.kept_refs``를 정한다.
+        이유가 하나라도 있으면 WEB-INF/jsp 밖의 JSP를 하나도 옮기지 않는다. 옮길 JSP가 없으면 아무것도 읽지 않는다.
+
+        One decision per front module (every WAR module was merged into `comp` before): splitting what used to
+        move together breaks a view prefix over several folders and relative includes between folders, so the
+        answer is all or nothing (`KEEP_ALL` in `c.kept_tops`, read by `kept_top`). Reasons, each only when it
+        names something that would move (a top folder holding a JSP at web path `WEB-INF/<top>/…` outside
+        `WEB-INF/jsp`, or a JSP file directly under `WEB-INF`; folders are judged by WEB paths, so a `targetPath`
+        root counts): a copied library configuration file names it; a string literal of a `.java` file of the
+        upload outside Maven's test sources, an absolute path in a JSP / tag file or a `web.xml` param-value names it
+        (a file the build does not compile also counts: wrongly taken evidence only keeps the layout, wrongly
+        skipped evidence breaks pages);
+        such a literal ends at `WEB-INF/` or is `/WEB-INF` (the path is built at run time). Paths under
+        `WEB-INF/jsp`, `classes`, `lib` are no reasons. Contract: docs/INTERFACES.md "v2.1z-dg"."""
+        c.kept_tops, c.kept_refs = {}, None
+        tops: set[str] = set()
+        files: set[str] = set()
+        pages: list[tuple[str, Path]] = []
+        web_xmls: list[tuple[str, Path]] = []
+        for wdir, target in roots:
+            wabs = c.ws.abs(f"{comp}/{wdir}")
+            if not wabs.is_dir():
+                continue
+            for f in sorted(x for x in wabs.rglob("*") if x.is_file()):
+                rel_ws = c.ws.rel(f)
+                if is_build_output_path(rel_ws, c.ws.root):
+                    continue
+                rel = f.relative_to(wabs).as_posix()
+                web = posixpath.normpath(f"{target}/{rel}") if target else rel
+                parts = web.split("/")
+                if web == "WEB-INF/web.xml":
+                    web_xmls.append((c.old_location(rel_ws), f))
+                if f.name.lower().endswith(webinf_refs.PAGE_EXT):
+                    pages.append((c.old_location(rel_ws), f))
+                if parts[0] != "WEB-INF" or len(parts) < 2 or not f.name.lower().endswith(JSP_EXTS) \
+                        or parts[1] in webinf_refs.NOT_KEPT:
+                    continue
+                (tops if len(parts) >= 3 else files).add(parts[1])
+        if not tops and not files:
+            return
+        moving = tops | files
+        reasons = webinf_refs.KeepReasons()
+        for value, lib in self._library_named_paths(c, comp, roots).items():
+            parts = value.split("/")
+            if len(parts) >= 2 and parts[1] in moving and lib not in reasons.libs:
+                reasons.libs.append(lib)
+        base = c.base.rstrip("/")
+        # 테스트 소스가 아닌 java 파일은 모두 읽는다. 빌드가 컴파일하지 않는 파일이 근거가 되어도 JSP가 제자리에 남을 뿐이다
+        java = [(c.old_location(r), c.ws.abs(r)) for r in c.ws.java_files()
+                if not (base and not r.startswith(base + "/")) and not is_test_source(r)]
+        refs = webinf_refs.scan(java, pages, web_xmls)
+        for name, where in refs.tops.items():
+            if name in moving:
+                reasons.targets.append(f"/WEB-INF/{name}")
+                reasons.files += [w for w in where if w not in reasons.files]
+        reasons.runtime = list(refs.runtime)
+        reasons.targets.sort()
+        if refs.incomplete:
+            c.note("the search for paths under /WEB-INF/ in the project's own code stopped at its size limit; "
+                   "what it did not reach was not taken into account")
+        if reasons.found:
+            c.kept_tops = {KEEP_ALL: ""}
+            c.kept_refs = reasons
 
     def _populate_front(self, c: _Ctx, comp: str, boot: str, coords: GAV,
                         eds: list[PomEditor] | None = None) -> None:
@@ -3794,8 +3973,12 @@ class Restructurer(LegacyContextMixin):
         roots, keep = self._web_layout(c, list(eds or ()))
         web_dirs = [f"{comp}/{d}" for d, _ in roots]
         # 웹 경로에 복사할 라이브러리 설정 파일이 가리키는 /WEB-INF/ 경로. 그 아래 JSP는 옮기지 않는다
-        c.kept_tops = kept_tops(self._library_named_paths(c, comp, roots))
-        kept_by: dict[str, dict[str, int]] = {}          # 설정 파일: {WEB-INF 폴더: 옮기지 않은 JSP 수}
+        # 라이브러리 설정 파일이나 프로젝트 코드가 WEB-INF 경로를 가리키면 WEB-INF 아래 JSP를 하나도 옮기지 않는다
+        if c.boot_split and i >= 0:
+            c.kept_tops, c.kept_refs = {}, None
+        else:
+            self._webinf_keep(c, comp, roots)
+        kept_n = 0                                      # 자리를 지킨 WEB-INF 아래 JSP 수
         for wdir, target in roots:
             webapp = f"{comp}/{wdir}"
             wabs = c.ws.abs(webapp)
@@ -3887,10 +4070,9 @@ class Restructurer(LegacyContextMixin):
             else:
                 c.move(src, dst)
             moved[kind] += 1
-            lib = kept_top(c.kept_tops, web) if kind == "jsp" and not dst.startswith(jsp_dst + "/") else None
-            if lib is not None:
-                top = web.split("/", 2)[1]
-                kept_by.setdefault(lib, {})[top] = kept_by.setdefault(lib, {}).get(top, 0) + 1
+            if kind == "jsp" and not dst.startswith(jsp_dst + "/") and web.lower().endswith(JSP_EXTS) \
+                    and kept_top(c.kept_tops, web) is not None:
+                kept_n += 1
             if kind == "jsp" and src.lower().endswith(JSP_EXTS):
                 jsp_files += 1
         for d in (*web_dirs, *(f"{comp}/src/main/resources/{x}" for x in res_dirs)):
@@ -3904,7 +4086,6 @@ class Restructurer(LegacyContextMixin):
         self._write_front_pom(c, coords, front)
         custom = [d for d, _ in roots
                   if d != DEFAULT_WEBAPP and any(s_.startswith(f"{comp}/{d}/") for s_, _, _, _ in plan)]
-        kept_n = sum(sum(t.values()) for t in kept_by.values())
         c.note(f"front module {front}: {moved['static']} static web file(s) → {L.front_static_dir}, "
                f"{moved['jsp'] - kept_n} JSP file(s) → {L.front_jsp_dir} (META-INF/resources of the front jar)"
                + (f", {kept_n} kept at their web path" if kept_n else "")
@@ -3918,12 +4099,8 @@ class Restructurer(LegacyContextMixin):
             listed = ", ".join(copied[:10]) + (f" and {len(copied) - 10} more" if len(copied) > 10 else "")
             c.note(f"{moved['webpath']} WEB-INF XML file(s) that are no Spring bean files (a library reads them from "
                    f"its web path) also copied to {meta_dst}/WEB-INF/: {listed}")
-        for lib, tops in sorted(kept_by.items()):
-            n = sum(tops.values())
-            where = ", ".join(f"`/WEB-INF/{t}`" for t in sorted(tops))
-            line = (f"{n} JSP(s) under {where} keep their web path in {front}: the library configuration `/{lib}` "
-                    "names a path there, so the whole folder stays where it was (the file was copied to its web path "
-                    "unchanged)")
+        if kept_n and c.kept_refs is not None:
+            line = webinf_refs.keep_line(kept_n, front, c.kept_refs)
             c.note(line)
             c.followup(line)
         if kept_res:

@@ -1,0 +1,5 @@
+{
+  "note": "structure review of servlet-forward-pages (one call): verdict ok — the company layout (pagesite-boot WAR / pagesite-back / pagesite-front) is as the rules say",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Root on the base parent with the mandatory starters, pagesite-back and pagesite-front on the comp parent, pagesite-boot a war on the boot parent with the JSPs in pagesite-front and the web.xml registrations generated. Nothing to fix.\"\n}\n</review>"
+}

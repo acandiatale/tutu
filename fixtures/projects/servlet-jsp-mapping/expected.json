@@ -1,0 +1,121 @@
+{
+  "case_type": "servlet_tomcat",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "is_multi_module": false,
+  "libraries": [
+    "javax-servlet",
+    "jsp"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 1,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "web-xml-registered"
+    ],
+    "forbidden_flags": [
+      "restructure-failed",
+      "hollow-reactor",
+      "webxml-registration-disabled"
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-servlet-jsp-mapping"
+    },
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "jspsite-back",
+            "jspsite-front",
+            "jspsite-boot"
+          ],
+          "any_order": true
+        }
+      },
+      {
+        "file_exists": {
+          "path": "jspsite-front/src/main/resources/META-INF/resources/WEB-INF/pages/home.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "jspsite-front/src/main/resources/META-INF/resources/WEB-INF/pages/order/list.jsp"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "jspsite-front/src/main/resources/META-INF/resources/WEB-INF/jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "jspsite-boot/src/main/java/**/WebXmlRegistrations.java",
+          "contains": "new com.example.jspsite.PreviewServlet(), \"*.jsp\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "jspsite-boot/src/main/java/**/JspServletMappingForProject.java",
+          "contains": "wrapper.setOverridable(true);"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "jspsite-boot/src/main/java/**/JspServletMappingForProject.java",
+          "contains": "@ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\")"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "jspsite-boot/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "jspsite-boot/target/jspsite.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "jspsite-front/target/*.jar",
+          "present": [
+            "META-INF/resources/WEB-INF/pages/home\\.jsp",
+            "META-INF/resources/WEB-INF/pages/order/list\\.jsp"
+          ],
+          "absent": [
+            "META-INF/resources/WEB-INF/jsp/.*"
+          ]
+        }
+      }
+    ],
+    "followups_contains": [
+      "2 JSP(s) under /WEB-INF/ keep the web paths they had in jspsite-front and were not moved to /WEB-INF/jsp/: the project's own code points into `/WEB-INF/pages` (`src/main/java/com/example/jspsite/PreviewServlet.java`)",
+      "web.xml maps the servlet `preview` to `*.jsp`; Spring Boot's embedded Tomcat holds that pattern for its own JSP servlet and would silently ignore the project's mapping: sbmig added `com.example.jspsite.JspServletMappingForProject` so that the project's servlet answers `*.jsp` as on Tomcat (the embedded JSP engine then compiles no page reached through that pattern, forwards included, as on the as-is server)"
+    ]
+  }
+}

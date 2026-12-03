@@ -2090,7 +2090,7 @@ filter commented out as a "javax-only library" although SiteMesh 2.6.0 is a Jaka
 (`new FilterRegistrationBean<>(new …PageFilter())`: `cannot access javax.servlet.Filter`) and names no
 library, so the Jakarta lookup and the zero-LLM pre-try never ran. Starting the fixed result then showed
 three more defects, each a green build that did not serve its pages. Contract `docs/INTERFACES.md`
-"v2.1z-dd", operators `agent-doc/18-packaging-check.md`, fixture `servlet-sitemesh`.
+"v2.1z-dd", operators `agent-doc/19-web-registrations-and-jsp.md`, fixture `servlet-sitemesh`.
 
 | Item | What | Verification | State |
 |---|---|---|---|
@@ -2119,3 +2119,40 @@ Contract `docs/INTERFACES.md` "v2.1z-df", operators `agent-doc/18-packaging-chec
 | The fix loop of a remediation-only run | It had told the model "A Maven project is being migrated automatically to JDK 21, Spring Boot 4.1.0", "Target stack: `jakarta.*`", with the JDK 21 note. Now a scope of its own: the project stays as uploaded, only the listed library versions were raised, port the calling code; the prompt offers only what this loop's guard accepts (`replace` / `write` of existing files; no pom, no new file, no `<verify>`, no knowledge base). The full, reduced and upgrade prompts are pinned by hash | real Maven, JDK 8 project, Guava 20.0 raised to 32.1.3-jre: the answer in the prompt's format applied, rebuilt on JDK 8, SUCCEEDED, the fixed file in the change set and the report; the other scopes' real requests byte-identical | done |
 | What a reader is told | Korean: 「이 프로젝트는 작성된 Java 버전에 맞춰 JDK(버전 8)로 빌드했습니다.」, with its own sentences for "no Java version in the pom", the fallback, both attempts, a JDK that is gone. The first error is a real error line (a javac position, the goal line, an unresolvable dependency's coordinate). No setting name and no server path in the reports, the guide, the status or the served report file: the known folders of the server are masked whatever the path looks like (a Windows path with forward slashes, a `file:` address, a name with a space) | every served file of five cases searched for the JDK folder and the setting; the masking on crafted lines and on a real run | done |
 | Not covered | The standalone upload (`POST /api/remediations`, in-process only, not used by the page) chooses no JDK and keeps the migration's prompt; an image rollback while such a run waits (the older code does not know the stored JDK: let such runs finish first); a state written before `flow` existed and resumed without a report; the run's log and journal name the JDK folder and the setting | `docs/INTERFACES.md` "v2.1z-df" known limits | open |
+
+## Status — 2026-12-03, the JSPs under `WEB-INF` stay where the project's own code looks for them (v2.1z-dg)
+
+A company project built (`exit=0 build=ok`), started, served `/index.html`, and every page link answered 404:
+a servlet of the WAR reads its pages by a path it holds as a string (`"/WEB-INF/<folder>" + path`), and the
+restructure had moved the JSPs to `WEB-INF/jsp/<folder>/…` (the company layout). Nobody rewrites such a
+string. Contract `docs/INTERFACES.md` "v2.1z-dg", operators `agent-doc/19-web-registrations-and-jsp.md`,
+fixture `servlet-forward-pages`.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| All or nothing per front module | One decision: either every JSP under `WEB-INF` outside `WEB-INF/jsp` is relocated as before, or NONE is. "None" as soon as there is one reason. Every consumer asks the one decision function (the file plan, the JSP web path, the view prefix in properties and in the legacy XML copies, `jsp-file` servlets, error pages), so a prefix and the JSPs it resolves cannot be split | the first version kept only the named folder: in a two-folder Spring MVC project four requests that answered 200 on the code before answered 404 or 500 (a prefix `/WEB-INF/` still rewritten; relative includes across a kept and a moved folder); with the rule all six answer 200, started | done |
+| The reasons | A copied library configuration file names a `WEB-INF` path (the v2.1z-dd rule, which kept one folder: it now keeps everything too); a Java string literal, an absolute path in a JSP or tag file, or a `web.xml` param-value points into a top folder that would move or at a JSP file directly under `WEB-INF`; a Java literal ends at `WEB-INF/` (a path built at run time). Not a reason: `WEB-INF/jsp`, `classes`, `lib`, a prefix sbmig itself rewrites, test sources | started on both sides: a literal without a trailing slash, a constant, a read with `getResourceAsStream`, a file literal, a split constant, a Java `@Configuration` view resolver (404 before, 200 now), a non-standard source root, a source folder set in the parent pom, sources moved by the normalisation, two WARs merged | done |
+| What is read | Every `.java` file of the upload outside Maven's test sources, the JSP and tag files of the web roots, `web.xml`; one forward pass each, bounded (file size, file count, total), never raises; nothing is read when no JSP would move | 2 MiB of quotes 0.11 s, 50,001 files 3.2 s with "incomplete"; the Struts 1 check that shares the Java scanner unchanged | done |
+| What the reader is told | One hand-over line and one note per front module: the JSPs (count) keep the web paths they had and were not moved, each reason once with at most three upload paths | rendered English and Korean from real runs | done |
+| Without a reason | Everything moves as before | real Maven on both sides for four fixtures: trees, reports and guides identical | done |
+| Not covered | A value in a `.properties` file or another project file that code reads; Kotlin and Groovy sources; a text in an exception or a log message and a `.java` file the build does not compile also count (their only effect: the JSPs keep their place); a module that lists the SAME directory in two `webResources` entries inside the module is read with the first entry only (older gap: the JSPs then land at the web root); a non-Boot project's own `application.properties` view prefix is not rewritten when its JSPs move (older) | `docs/INTERFACES.md` "v2.1z-dg" known limits | open |
+
+## Status — 2026-12-03, a project servlet mapped to `*.jsp` answers under the embedded Tomcat (v2.1z-dh)
+
+Measured while reviewing v2.1z-dg, with the company project's exact shape (a `web.xml` that maps ONE servlet to
+`*.jsp`): the generated registration `new ServletRegistrationBean<>(new <Servlet>(), "*.jsp")` registers
+nothing under `java -jar`. Spring Boot's embedded Tomcat adds its own `jsp` servlet for `*.jsp` / `*.jspx`
+first and that wrapper is not overridable; Tomcat's `addMapping` returns the pattern as a conflict and maps
+nothing; Spring Boot drops the returned set. No warning; the start log even prints the mapping. On a plain
+Tomcat the container's mapping comes from the global `web.xml` and is overridable, so the as-is application
+works. The user decided to fix it: the company moves to executable WARs on the embedded Tomcat ("실행가능한
+war로 가서 내장톰캣을 주로 쓰게"). Contract `docs/INTERFACES.md` "v2.1z-dh", operators
+`agent-doc/19-web-registrations-and-jsp.md`, fixture `servlet-jsp-mapping`.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| The generated class | When the result registers a project servlet for `*.jsp` or `*.jspx` (Spring Boot 4, embedded Tomcat): `JspServletMappingForProject` in the boot module, a `TomcatContextCustomizer` that marks the context's `jsp` wrapper overridable; conditional on the Boot Tomcat class by NAME (an external Tomcat starts as before); the container's JSP servlet stays registered | started three times: `/home.jsp` 200 from the project's servlet, its own 404 for a missing page, `/` and `/index.html` 200; the code before: 404; with `server.servlet.jsp.registered=false` it starts without an exception; side by side with `KeepResponseOpenAfterForward` both work | done |
+| The bean's name | The bean method's name differs from the class's own bean name: with the same name the result does not start (`BeanDefinitionOverrideException`) | found by the reviewer's hand-made trial; a test asserts it | done |
+| What the reader is told | One line and one note: `web.xml` maps the servlet to the pattern, the embedded Tomcat would silently ignore it, sbmig added the class; from now on the embedded JSP engine compiles no page reached through that pattern, forwards included, as on the as-is server. Without the class (another server, Spring Boot 3, the name taken): the line says the mapping is ignored under `java -jar` and what to do | rendered English and Korean, singular and plural | done |
+| The whole real shape | One project with three `webResources` entries from two folders outside the module, one servlet on `*.jsp` that reads `"/WEB-INF/pages" + path`, a welcome file `index.html`, css at the WAR root and under `static/` | started on both sides: the page 404 before, 200 now; `/`, `/index.html`, both css and the js 200 on BOTH sides | done |
+| Not covered | A `@WebServlet("*.jsp")` (no annotation reader); Jetty and Undertow; the framework flows' own registration classes; an external Tomcat was not run (read from Tomcat's code); the user's two other symptoms on the real project (`/` does not open, css does not load) were NOT reproduced by this shape | `docs/INTERFACES.md` "v2.1z-dh" known limits | open |

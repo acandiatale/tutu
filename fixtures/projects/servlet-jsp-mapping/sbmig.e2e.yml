@@ -1,0 +1,17 @@
+# Per-fixture config override (appended after config/artifacts.local-e2e.yml): the company layout (defaults of
+# config/default.yml) with the local stand-in role parents, like servlet-sitemesh.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# v2 replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review only; the build needs no fix.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/servlet-jsp-mapping/replay"
+kb:
+  dir: out/e2e/kb-servlet-jsp-mapping

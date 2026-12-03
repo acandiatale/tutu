@@ -1,0 +1,5 @@
+{
+  "note": "structure review of servlet-jsp-mapping (one call): verdict ok — the company layout (jspsite-boot WAR / jspsite-back / jspsite-front) is as the rules say",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Root on the base parent with the mandatory starters, jspsite-back and jspsite-front on the comp parent, jspsite-boot a war on the boot parent with the JSPs in jspsite-front and the web.xml registrations generated. Nothing to fix.\"\n}\n</review>"
+}

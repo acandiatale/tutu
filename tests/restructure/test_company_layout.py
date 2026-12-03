@@ -318,12 +318,16 @@ def test_jsp_view_prefix_mapped_and_missing_resolver(tmp_path: Path, ccfg: Confi
     ws = make_ws(tmp_path, files, "jsp-views")
     res = Restructurer().apply(ws, _jsp_profile(ws), ccfg, mode="layout")
     assert res.ok, res.error
-    assert (ws.root / "shop-front/src/main/resources/META-INF/resources/WEB-INF/jsp/views/old.jsp").is_file()
+    # the Java resolver's prefix is a string sbmig does not rewrite: the folder keeps its web path, and the prefix
+    # stays what the class says (no "change it in that class" line)
+    assert (ws.root / "shop-front/src/main/resources/META-INF/resources/WEB-INF/views/old.jsp").is_file()
     props = (ws.root / "shop-boot/src/main/resources/application.properties").read_text()
-    assert "spring.mvc.view.prefix=/WEB-INF/jsp/views/\nspring.mvc.view.suffix=.jsp\n" in props
-    assert any(fu.startswith("view prefix /WEB-INF/views/ (shop-back/src/main/java/com/acme/shop/web/MvcConfig.java)"
-                             " maps to /WEB-INF/jsp/views/") for fu in res.manual_followups)
-    assert any("1 JSP(s) outside /WEB-INF/jsp/" in fu for fu in res.manual_followups)
+    assert "spring.mvc.view.prefix=/WEB-INF/views/\nspring.mvc.view.suffix=.jsp\n" in props
+    assert not any(fu.startswith("view prefix /WEB-INF/views/") for fu in res.manual_followups)
+    assert any(fu.startswith("1 JSP(s) under /WEB-INF/ keep the web paths they had in shop-front and were not moved "
+                             "to /WEB-INF/jsp/: the project's own code points into `/WEB-INF/views` "
+                             "(`src/main/java/com/acme/shop/web/MvcConfig.java`)")
+               for fu in res.manual_followups), res.manual_followups
     # no view resolver at all → follow-up, nothing written
     files = _jsp_files()
     del files["src/main/webapp/WEB-INF/dispatcher-servlet.xml"]

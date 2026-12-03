@@ -33,7 +33,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 from sbmig.core.models import Struts1Summary
 
@@ -346,6 +346,24 @@ def java_code_view(text: str) -> str:
 
     Shared with `sbmig.loop.webxml_disabled` (the end-of-run registration check)."""
     return _java_view(text)
+
+
+def java_string_literals(text: str) -> Iterator[str]:
+    """java 코드의 문자열 리터럴과 텍스트 블록의 내용을 차례로 반환한다. 주석과 문자 리터럴 안은 보지 않고 한 번만 훑는다.
+
+    The same scanner as `java_code_view` (one forward pass of `_JAVA_SKIP_RE`; an unclosed comment, string or text
+    block runs to its line end or to the end of the text, so no position is examined twice). Escapes are not decoded.
+    Used by `sbmig.restructure.webinf_refs` (a WEB-INF folder the project's code names)."""
+    for m in _JAVA_SKIP_RE.finditer(text):
+        s = m.group(0)
+        if s.startswith('"""'):
+            yield s[3:-3] if len(s) >= 6 and s.endswith('"""') else s[3:]
+        elif s.startswith('"'):
+            body = s[1:]
+            # 끝의 따옴표 앞 역슬래시가 짝수 개면 닫는 따옴표다. 홀수면 이스케이프된 따옴표로 끝난 닫히지 않은 문자열이다
+            if body.endswith('"') and (len(body) - 1 - len(body[:-1].rstrip("\\"))) % 2 == 0:
+                body = body[:-1]
+            yield body
 
 
 def _java_view(text: str) -> str:

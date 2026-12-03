@@ -23,9 +23,9 @@ What it proves:
   looks its Jakarta build up (`library_lookup`: 2.6.0) and the zero-LLM pre-try `sbmig-jakarta` swaps 2.4.2 for 2.6.0
   (`jakarta_try`) before any fix call. The only LLM call is the structure review.
 * `WEB-INF/decorators.xml` is no Spring bean file: besides the boot module's `asis-webinf/` copy it stays at its web
-  path in the front jar (`META-INF/resources/WEB-INF/decorators.xml`), where SiteMesh reads it, and the decorator it
-  names keeps its web path (`META-INF/resources/WEB-INF/decorators/main.jsp`) instead of moving under
-  `/WEB-INF/jsp/`; the old, unnamed decorator moves as before.
+  path in the front jar (`META-INF/resources/WEB-INF/decorators.xml`), where SiteMesh reads it. Because it names a
+  path under `WEB-INF`, no JSP under `WEB-INF` moves: the decorator keeps its web path
+  (`META-INF/resources/WEB-INF/decorators/main.jsp`); the JSPs already under `WEB-INF/jsp/` stay there.
 * The generated `KeepResponseOpenAfterForward` (a `TomcatContextCustomizer` bean under `@ConditionalOnClass(name =
   …)`) keeps the embedded Tomcat from finishing the response after a forward: Tomcat 11 would otherwise send
   `/listing` as an empty page, because SiteMesh writes the decorated page after the forward returned. The WAR's

@@ -155,7 +155,7 @@
     ],
     "followups_contains": [
       "regex:web\\.xml filter `sitemesh` \\(`com\\.opensymphony\\.module\\.sitemesh\\.filter\\.PageFilter`\\) runs on a library whose version this run changed: `opensymphony:sitemesh:2\\.4\\.2` → `opensymphony:sitemesh:2\\.6\\.0`; check its configuration and the pages it serves on the new version",
-      "regex:1 JSP\\(s\\) under `/WEB-INF/decorators` keep their web path in gallery-front: the library configuration `/WEB-INF/decorators\\.xml` names a path there.*",
+      "1 JSP(s) under /WEB-INF/ keep the web paths they had in gallery-front and were not moved to /WEB-INF/jsp/: the library configuration file `src/main/webapp/WEB-INF/decorators.xml` names a path there",
       "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `sitemesh` that may write after the chain \\(Tomcat 11 would send an empty page\\); on an external Tomcat 11 the WAR's META-INF/context\\.xml sets suspendWrappedResponseAfterForward=\\\"false\\\" .*"
     ]
   }

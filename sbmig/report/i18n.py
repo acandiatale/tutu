@@ -1437,6 +1437,55 @@ def _asis_context_xml_ko(m: re.Match[str]) -> str:
     return out
 
 
+_JSP_MAP_WHY = {"the result is not on Spring Boot 4": "결과가 Spring Boot 4가 아닙니다",
+                "the embedded server is not Tomcat": "내장 서버가 Tomcat이 아닙니다"}
+
+
+def _jsp_mapping_missing_ko(m: re.Match) -> str:
+    """프로젝트 서블릿이 *.jsp를 받게 하는 클래스를 만들지 못한 줄을 한국어로 반환한다."""
+    why = _JSP_MAP_WHY.get(m["why"])
+    if why is None:
+        t = re.match(r"^the class names (\S+) and (\S+) are both taken in (\S+)$", m["why"])
+        why = f"패키지(`{t[3]}`)에 같은 이름의 클래스(`{t[1]}`, `{t[2]}`)가 이미 있습니다" if t else m["why"]
+    return (f"web.xml이 프로젝트 서블릿({m['names']})을 {m['pats']} 패턴에 매핑하지만, 이 패턴을 내장 서버의 JSP 서블릿에서 "
+            f"넘겨받게 하는 클래스를 추가하지 못했습니다({why}). java -jar로 실행하면 프로젝트의 매핑은 무시되고 JSP 서블릿이 "
+            "이 주소에 답합니다. 내장 JSP 서블릿을 바꿀 수 있게 하거나(Tomcat: 컨텍스트의 `jsp` wrapper에 "
+            "`setOverridable(true)`) WAR를 외부 Tomcat에 배포해 주세요.")
+
+
+_KEEP_LIB = re.compile(r"^the library configuration files? (?P<l>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<k>\d+) more)? "
+                       r"names? a path there$")
+_KEEP_OWN = re.compile(r"^the project's own code points into (?P<t>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<tk>\d+) more)? "
+                       r"\((?P<l>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<k>\d+) more)?\)$")
+_KEEP_RUN = re.compile(r"^the project's code builds a path under /WEB-INF/ at run time "
+                       r"\((?P<l>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<k>\d+) more)?\)$")
+
+
+def _keep_list_ko(names: str, more: str | None) -> str:
+    """백틱으로 묶은 경로 목록에 나머지 개수를 붙인 한국어 목록을 반환한다."""
+    return names + (f" 외 {more}개" if more else "")
+
+
+def _webinf_keep_ko(m: re.Match) -> str:
+    """WEB-INF 아래 JSP의 자리를 지킨 줄을 한국어로 반환한다. 이유를 하나도 읽지 못하면 영어 줄을 그대로 반환한다."""
+    out: list[str] = []
+    for part in m["rest"].split("; the "):
+        part = part if part.startswith("the ") else "the " + part
+        lm, om, rm = _KEEP_LIB.match(part), _KEEP_OWN.match(part), _KEEP_RUN.match(part)
+        if lm:
+            out.append(f"라이브러리 설정 파일({_keep_list_ko(lm['l'], lm['k'])})이 그 아래 경로를 가리킵니다.")
+        elif om:
+            out.append(f"프로젝트 코드가 {_keep_list_ko(om['t'], om['tk'])} 경로를 직접 가리킵니다"
+                       f"({_keep_list_ko(om['l'], om['k'])}).")
+        elif rm:
+            out.append(f"프로젝트 코드가 실행 중에 /WEB-INF/ 아래 경로를 만듭니다({_keep_list_ko(rm['l'], rm['k'])}).")
+        else:
+            return m.group(0)
+    return (f"WEB-INF 아래 JSP {m['n']}개는 {m['front']} 모듈에서도 원래 웹 경로에 그대로 두었고 /WEB-INF/jsp/ 아래로 "
+            "옮기지 않았습니다. " + " ".join(out) + " sbmig는 코드와 설정 파일에 적힌 경로를 고치지 않으므로, 옮기면 "
+            "이 경로가 가리키는 JSP가 없어집니다.")
+
+
 def _keep_open_ko(m: re.Match[str]) -> str:
     """forward 뒤 응답을 열어 두게 했다는 줄을 한국어로 만든다. WAR일 때만 외부 Tomcat 이야기를 한다."""
     filters = (m.group("f") or m.group("f2")).replace(" and ", ", 그 밖 ").replace(" more", "개")
@@ -3207,6 +3256,25 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"라이브러리 설정 파일(`\g<lib>`)이 \g<tops> 안의 경로를 가리키므로 이 폴더는 통째로 웹 경로를 그대로 두었습니다. "
      r"그 아래 JSP \g<n>개는 \g<front> 모듈에서도 같은 웹 경로에 있습니다. 설정 파일은 바꾸지 않고 같은 웹 경로에 "
      r"복사했습니다."),
+    # 프로젝트 서블릿이 *.jsp를 받게 한 줄과 그러지 못한 줄. restructurer.py jsp_mapping_followup의 문구를 바꾸면 함께 바꾼다
+    (r"^web\.xml maps the servlets? (?P<names>`[^`]+`(?:, `[^`]+`)*) to (?P<pats>`[^`]+`(?:, `[^`]+`)*); Spring Boot's "
+     r"embedded Tomcat holds (?:that pattern|those patterns) for its own JSP servlet and would silently ignore the "
+     r"project's mapping: sbmig added `(?P<cls>[^`]+)` so that the project's (?:servlet answers|servlets answer) "
+     r"(?:`[^`]+`(?:, `[^`]+`)*) as on Tomcat \(the embedded JSP engine then compiles no page reached through "
+     r"(?:that pattern|those patterns), forwards included, as on the as-is server\)$",
+     r"web.xml이 프로젝트 서블릿(\g<names>)을 \g<pats> 패턴에 매핑합니다. Spring Boot 내장 Tomcat은 이 패턴을 자체 JSP "
+     r"서블릿에 쓰고 있어서 프로젝트의 매핑을 경고 없이 무시합니다. 그래서 sbmig가 클래스(`\g<cls>`)를 추가해, 기존 "
+     r"Tomcat에서처럼 프로젝트 서블릿이 이 패턴을 받게 했습니다. 이제 이 패턴에 맞는 주소는 forward를 포함해 내장 JSP "
+     r"엔진이 컴파일하지 않습니다. 기존 서버에서도 같았습니다."),
+    (r"^web\.xml maps the servlets? (?P<names>`[^`]+`(?:, `[^`]+`)*) to (?P<pats>`[^`]+`(?:, `[^`]+`)*), but no class was "
+     r"added to let the project's (?:servlet|servlets) take (?:that pattern|those patterns) from the embedded server's own "
+     r"JSP servlet \((?P<why>.+)\): "
+     r"under java -jar the project's mapping is ignored and the JSP servlet answers these addresses; mark the embedded "
+     r"JSP servlet replaceable \(Tomcat: `setOverridable\(true\)` on the context's `jsp` wrapper\) or deploy the WAR "
+     r"to an external Tomcat$", lambda m: _jsp_mapping_missing_ko(m)),
+    # WEB-INF 아래 JSP의 자리를 지킨 줄. sbmig/restructure/webinf_refs.py keep_line의 문구를 바꾸면 함께 바꾼다
+    (r"^(?P<n>\d+) JSP\(s\) under /WEB-INF/ keep the web paths they had in (?P<front>\S+) and were not moved to "
+     r"/WEB-INF/jsp/: (?P<rest>the .+)$", lambda m: _webinf_keep_ko(m)),
     # 생성한 등록 클래스에서 결과에서 확인하지 못한 web.xml 등록의 줄. sbmig/loop/webxml_disabled.py의 문구를 바꾸면 함께 바꾼다
     (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\) is NOT registered in the "
      r"result: (?:no @Bean method of `(?P<path>[^`]+)` creates it any more|its bean method `(?P<bm>[^`]+)` in "

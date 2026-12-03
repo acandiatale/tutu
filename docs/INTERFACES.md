@@ -15,7 +15,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
-| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only) |
+| restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only), v2.1z-dg (anything sbmig does not rewrite that points under WEB-INF keeps every JSP there in place), v2.1z-dh (a project servlet mapped to `*.jsp` keeps its mapping under the embedded Tomcat) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`); v2.1z-dd (the library of the class on a failing line: a `web.xml` filter / servlet / listener from a library) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
@@ -10744,6 +10744,10 @@ drops the "not registered" lines and the flag, which are written first. Nothing 
 written (SiteMesh 3.0.1 → 3.3.0 changed a default path and the pages answered `null`; the line asks the owners to
 check).
 
+**Corrected by v2.1z-dg:** a library file that names a path under `WEB-INF` no longer keeps only the named top
+folder: it is one of the reasons that keep EVERY JSP under `WEB-INF` of the front module where it was, and the
+per-folder hand-over line below is replaced by the one line of v2.1z-dg.
+
 **A library's file under WEB-INF stays at its web path** (`Restructurer._populate_front`,
 `restructurer.library_webinf_xml`). Measured on the fixture: with the swap the build passed and the started WAR
 answered 500 (`Cannot load excludes configuration file "/WEB-INF/decorators.xml"`): the restructure had moved every
@@ -11162,3 +11166,124 @@ anew). The run's `sbmig.log` and `journal.jsonl`, which the requester's page can
 setting: they are technical logs; the reports, the guide and the status message never do. The standalone upload `POST /api/remediations` (in-process mode only; the page never calls it) chooses no JDK
 and its fix loop keeps the migration's prompt. Not in this increment: a JDK older than 8 or other than the
 configured one, a JDK for the chained flow, raising Lombok or anything else during a remediation-only run.
+## v2.1z-dg — when anything sbmig does not rewrite points under WEB-INF, no JSP under WEB-INF moves
+
+The company layout moves the JSPs of `WEB-INF/<folder>/…` to `WEB-INF/jsp/<folder>/…`. A path that the project's own
+code holds as a string (a servlet doing `"/WEB-INF/pages" + path`, then a forward or `getResource`) is rewritten by
+nobody, so the migrated result built, started and answered 404 on every page. A rule that kept only the folder named
+broke what had worked: a view prefix `/WEB-INF/` over several folders was rewritten to `/WEB-INF/jsp/` while one
+folder stayed (its views answered 404), and a relative include between a kept and a moved folder answered 500 in
+both directions. So the decision is **all or nothing per front module** (every WAR module is merged into it before):
+either every JSP under `WEB-INF` outside `WEB-INF/jsp` is relocated as before, or none is, and every consumer asks
+the one decision function.
+
+**The decision** (`Restructurer._webinf_keep`, called by `_populate_front` before the file plan; not in a Boot split,
+where JSPs keep their web path anyway). It looks only when some JSP (`.jsp`, `.jspf`, `.jspx`) would move: a JSP at
+a web path `WEB-INF/<top>/…` with `<top>` not `jsp`, `classes`, `lib`, or a JSP file directly under `WEB-INF`.
+Folders are judged by WEB paths (web-root prefix + relative path), so a `<webResources>` root with
+`<targetPath>WEB-INF/pages</targetPath>` gives `pages` although no such directory exists. One reason is enough:
+(a) a copied library configuration file (v2.1z-dd: a `WEB-INF` XML that is no Spring bean file) names
+`/WEB-INF/<name>` and `<name>` is something that would move; (b) a string literal or text block of a `.java`
+file outside the test sources holds `WEB-INF/<name>` at its start or after a `/` (the text may go on or end right after the
+name: `"/WEB-INF/pages" + path`, `BASE = "/WEB-INF/pages"`, `"/WEB-INF/main.jsp"`), the text `/WEB-INF/<name>` stands
+in a JSP / tag file of a web root, or a `param-value` of the web roots' `WEB-INF/web.xml` (context-param, servlet or
+filter init-param: the generated registrations carry init-params unchanged) names it; (c) such a Java literal ENDS at
+`WEB-INF/` or `/WEB-INF` (`ROOT = "/WEB-INF/"` in one class, `+ "tpl/…"` in another: the folder is chosen at run
+time). Not a reason: paths under `WEB-INF/jsp`, `classes`, `lib`, names of nothing that would move, comments, test
+sources, a prefix sbmig rewrites (Spring XML, properties), the `jsp-file` and error-page locations of `web.xml`.
+
+**Which Java files.** Every `.java` file of the upload outside Maven's test sources (`src/test/java`,
+`src/test/resources`) is read (`Workspace.java_files`: build output, stray copies and files left outside the build
+are not listed). Whether the build compiles a file is not asked: under the all-or-nothing rule a file wrongly taken
+as evidence only keeps the layout, while evidence wrongly skipped breaks pages (a `<sourceDirectory>` set in a parent
+pom is easy to miss). The literals come from `sbmig.analyze.struts1.java_string_literals`, the same one-pass scanner
+that `java_code_view` uses.
+
+**One function.** A front module with a reason gets `_Ctx.kept_tops = {KEEP_ALL: ""}`; `kept_top` then answers
+"stays" for every `WEB-INF` path outside `WEB-INF/jsp`, `/WEB-INF/` itself included. The file plan (each such JSP goes
+to the front jar's `META-INF/resources/WEB-INF/<same path>`), `_jsp_web_path` and through it the
+`spring.mvc.view.prefix` and the view prefixes of the legacy-config XML copies, the `jsp-file` servlets and the error
+pages all ask it, so a prefix and the JSPs it resolves are never split. A view prefix set in a Java view resolver is a
+literal (reason b): its views stay and the line "view prefix … change it in that class" is not written.
+
+**Bounds.** Java files 2 MiB each; JSP / tag files 256 KiB; `web.xml` 2 MiB (`parse_web_xml`); 50,000 files per kind;
+256 MiB in all; a name is read for at most 256 characters; at most 200 names per text; one forward pass each. A scan
+that hit a limit decides with what it read and adds a note. Never raises.
+
+**What the reader is told.** One note and one hand-over line per front module (`webinf_refs.keep_line`):
+"<n> JSP(s) under /WEB-INF/ keep the web paths they had in <front> and were not moved to /WEB-INF/jsp/: <reasons>",
+the reasons joined by `; `, each once: "the library configuration file(s) <paths> name(s) a path there"; "the
+project's own code points into `/WEB-INF/<name>`, … (<paths>)"; "the project's code builds a path under /WEB-INF/ at
+run time (<paths>)" (at most three upload paths per list, then "and <k> more"; paths found by following the
+restructure's move record backwards, `_Ctx.old_location`). It replaces the per-folder line of v2.1z-dd; the Korean
+pattern of that old line stays in `sbmig/report/i18n.py` for stored reports. The front-module note says
+"…, <n> kept at their web path"; no relocated-JSP line is written when nothing moved. No flag, no journal event, no
+verdict.
+
+**Identity.** A project in which nothing of the above points under `WEB-INF` restructures byte for byte as before.
+Fixtures whose result changes: `servlet-sitemesh` (only its line: its sole JSP outside `WEB-INF/jsp` is the
+decorator the library file names) and the new `servlet-forward-pages`.
+
+Fixture `servlet-forward-pages` (`com.example:pagesite`): `VIEWS/` copied to `WEB-INF/pages` by `<targetPath>`, a
+servlet that forwards `/<name>.page` to `BASE + "/" + name + ".jsp"` and shows `/source/<path>` through
+`getResourceAsStream("/WEB-INF/pages" + path)`, a page that includes `/WEB-INF/pages/common/header.jspf`, a folder
+`WEB-INF/other/` nothing names (it stays too): `exit=0 build=ok`, every JSP at its web path in the front jar, the
+hand-over line; the started WAR answers both paths with 200 (with the code before: 404).
+
+Known limits (each costs at most that the JSPs keep their place, or that they move as before):
+- a literal inside an exception or log text is evidence (its only effect: the JSPs keep their place);
+- a `.java` file that the build does not compile also counts (its only effect: the JSPs keep their place);
+- a value in a `.properties` file or another project file that the code reads is not evidence;
+- Kotlin and Groovy sources are not read;
+- a folder named through pieces (`"/WEB-" + "INF"`) and JavaScript are not read; no path inside Java or JSP code is
+  rewritten;
+- a module that lists the SAME directory in two `<webResources>` entries is read with the first entry only
+  (`_web_layout` keeps one root per directory): with the JSP entry second, the JSPs land at the web root of the front
+  jar. This gap existed before and is NOT fixed here.
+
+## v2.1z-dh — a project servlet mapped to `*.jsp` keeps its mapping under the embedded Tomcat
+
+A project whose `web.xml` maps its own servlet to `*.jsp` (a servlet that shows a static preview of JSP files) got
+the generated registration `new ServletRegistrationBean<>(new <Servlet>(), "*.jsp")`, and under `java -jar` the
+servlet was never called: Spring Boot 4's `TomcatServletWebServerFactory.addJspServlet` maps `*.jsp` and `*.jspx`
+to its own `jsp` wrapper without `setOverridable(true)`, Tomcat's `ApplicationServletRegistration.addMapping` then
+returns the pattern as a conflict and maps nothing, and `ServletRegistrationBean.configure` drops the returned set
+(no warning; measured with `javap` on spring-boot 4.1.0 and tomcat-embed-core 11.0.22). On a plain Tomcat the
+container's JSP mapping comes from its global `web.xml`, whose servlets are overridable
+(`ContextConfig.getDefaultWebXmlFragment`), so the application's mapping won there.
+
+**When** (`Restructurer._jsp_pattern_servlets`, in `_write_registrations`): a servlet that the generated
+`WebXmlRegistrations` registers has the pattern `*.jsp` or `*.jspx` in its `servlet-mapping`. A servlet left to
+Spring Boot or to `@ServletComponentScan` is not one: the repository reads no `@WebServlet` patterns (known limit).
+Nothing else changes: a project without such a mapping restructures byte for byte as before.
+
+**What** (`Restructurer._write_jsp_mapping`, template `JspServletMappingForProject.java.j2`): beside the
+registrations, in the boot module and the same package, the class `JspServletMappingForProject` (`Sbmig` prefix when
+the name is taken; both taken = no class): `@Configuration(proxyBeanMethods = false)`,
+`@ConditionalOnClass(name = "org.springframework.boot.tomcat.TomcatContextCustomizer")` (an external Tomcat, where
+the Boot Tomcat types are only in `WEB-INF/lib-provided`, never loads it), one `@Bean TomcatContextCustomizer
+letProjectServletTakeJspPatterns()` that marks `context.findChild("jsp")` overridable. The bean method's name differs
+from the class's own bean name (`jspServletMappingForProject`): equal names stop the context with
+`BeanDefinitionOverrideException`. The `jsp` servlet stays registered (it keeps the other pattern and is reachable
+by name). Only for a run on Spring Boot 4 (`_run_boot`) whose embedded server is Tomcat (`_embedded_tomcat`, as
+v2.1z-dd). Then every `.jsp` dispatch, forwards and MVC JSP views included, reaches the project's servlet, as on the
+as-is Tomcat. Not chosen: `server.servlet.jsp.registered=false` (it removes the `jsp` servlet).
+
+**What the reader is told** (`restructurer.jsp_mapping_followup`, Korean in `sbmig/report/i18n.py`): one note and one
+hand-over line per run: "web.xml maps the servlet `<name>` to `*.jsp`; Spring Boot's embedded Tomcat holds that
+pattern for its own JSP servlet and would silently ignore the project's mapping: sbmig added `<fqcn>` so that the
+project's servlet answers `*.jsp` as on Tomcat (the embedded JSP engine then compiles no page reached through that
+pattern, forwards included, as on the as-is server)". Without the class (another Boot major, another embedded server,
+both names taken): "web.xml maps the servlet `<name>` to `*.jsp`, but no class was added … (<why>): under java -jar
+the project's mapping is ignored and the JSP servlet answers these addresses; mark the embedded JSP servlet
+replaceable … or deploy the WAR to an external Tomcat". Journal `jsp_pattern_servlet` (servlets, patterns, class,
+why). No flag, no verdict.
+
+Fixture `servlet-jsp-mapping` (`com.example:jspsite`): `web.xml` 4.0 with one servlet on `*.jsp` and the welcome
+file `index.html`; the servlet shows the text of `/WEB-INF/pages<servlet path>` (pages from `VIEWS/` through
+`<targetPath>`) and answers 404 itself for a missing file: `exit=0 build=ok`, the generated class, every JSP under
+`WEB-INF` kept (v2.1z-dg), the two lines; the started WAR answers `/`, `/index.html` and `/home.jsp` with 200, the
+last from the project's servlet (with the code before: 404).
+
+Known limits: a `@WebServlet` with `*.jsp` is not read; Jetty / Undertow get the line without a class; the framework
+flows' own registration classes are not covered; a servlet mapped to `/` or `/*` is another rule's business.

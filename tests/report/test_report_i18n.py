@@ -797,7 +797,9 @@ LEFT_OUT = {("^source encoding written: ", "p"),
             ("^the embedded Tomcat is told", "f"), ("^the embedded Tomcat is told", "ext"),
             ("^web\\.xml (?P<kind>", "what"), ("^META-INF/context", "g"), ("^(?:the embedded Tomcat is told", "f"),
             ("^(?:the embedded Tomcat is told", "f2"), ("^(?:the embedded Tomcat is told", "ext"),
-            ("^(?:the embedded Tomcat is told", "cls"), ("^(?:the embedded Tomcat is told", "pkg")}
+            ("^(?:the embedded Tomcat is told", "cls"), ("^(?:the embedded Tomcat is told", "pkg"),
+            # the JSPs kept under WEB-INF: each English reason becomes a Korean sentence with the same paths
+            ("^(?P<n>\\d+) JSP\\(s\\) under /WEB-INF/ keep", "rest")}
 
 
 def _wording_problems(text: str) -> list[str]:

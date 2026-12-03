@@ -1553,6 +1553,51 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   The implementer was stopped by accident in the middle of a fix list: a hand-over file for a NEW agent
   ("read `git diff`, find per item what is done, half done, not started; do not trust half-written code")
   finished it without loss.
+- **The JSPs under `WEB-INF` are relocated all together or not at all (2026-12-03, v2.1z-dg).** A company
+  project built, started and answered 404 on every page: a servlet of the WAR reads
+  `"/WEB-INF/<folder>" + path`, the restructure had moved the JSPs to `WEB-INF/jsp/<folder>`, and nobody
+  rewrites such a string. Now ONE decision per front module (`Restructurer._webinf_keep`,
+  `sbmig/restructure/webinf_refs.py`): as soon as there is one reason, no JSP under `WEB-INF` is relocated,
+  and every consumer asks the one decision function. Contract `docs/INTERFACES.md` "v2.1z-dg", fixture
+  `servlet-forward-pages`. Rules that are easy to break:
+  (1) **Never keep one folder and move another.** The first version did: in a two-folder Spring MVC project
+  it fixed one request and broke four that had answered 200 (a prefix `/WEB-INF/` over both folders was
+  still rewritten; relative includes across a kept and a moved folder answer 500). The v2.1z-dd rule for a
+  folder that a library file names had the same split and was brought under this rule.
+  (2) **Evidence is taken widely, never narrowed.** Under this rule a file that is wrongly taken as evidence
+  costs only the layout (the JSPs keep their place), a file that is wrongly skipped breaks pages. The PM's
+  own condition "only sources the build compiles" read each module's pom, missed a `sourceDirectory` set
+  in a parent pom and brought the 404 back; it was removed. Every `.java` file outside test sources
+  counts, and so does a literal that ends at `WEB-INF/` (a path built at run time) and a JSP file directly
+  under `WEB-INF`.
+  (3) Without a reason everything moves as before: byte-identical results (compared on real Maven).
+  (4) The scan is one bounded forward pass per file and reads nothing when no JSP would move.
+  Known limits are in the contract (`.properties` values, Kotlin / Groovy, the same directory in two
+  `webResources` entries inside a module).
+  **Lessons:** a bulk move keeps references valid because everything moves together; an exception for part
+  of it splits what the move kept together, so the safe exception is "do not move at all". "When the fix
+  of an automatic edit needs one more condition, ask first whether the edit is needed at all" applied twice
+  here, the second time against the PM's own added condition. And the PM's check of the last fix first
+  showed a different layout because the reviewer's script was run without its configuration argument: run
+  a reproduction exactly as its author did (read the wrapper).
+- **A registration that returns without an error is not a mapping: a project servlet on `*.jsp` (2026-12-03,
+  v2.1z-dh).** Measured with the same company shape: `new ServletRegistrationBean<>(servlet, "*.jsp")`
+  registers nothing under `java -jar`. Spring Boot's embedded Tomcat maps `*.jsp` / `*.jspx` to its own
+  `jsp` wrapper first, that wrapper is not overridable, Tomcat's `addMapping` RETURNS the conflict and maps
+  nothing, and Spring Boot drops the returned set; the start log still prints `urls=[*.jsp]`. On a plain
+  Tomcat the container's mapping is overridable and the application's wins. The user: fix it, the company
+  runs executable WARs on the embedded Tomcat. Now, when the result registers a project servlet for
+  `*.jsp` or `*.jspx`, the restructure writes `JspServletMappingForProject` into the boot module (a
+  `TomcatContextCustomizer` that marks the `jsp` wrapper overridable; conditional on the Boot Tomcat class
+  by NAME like `KeepResponseOpenAfterForward`; its bean method's name differs from the class's own bean
+  name, else the result does not start) and one line. Contract `docs/INTERFACES.md` "v2.1z-dh", fixture
+  `servlet-jsp-mapping`. **For the company: `java -jar` is the main way a result runs; a result that works
+  on an external Tomcat and not under `java -jar` is a defect, not a limit.**
+  **Lessons:** the defect was found only because the implementer was told to START the exact real shape and
+  to report, not to fix; the reviewer then tried the remedy by hand in a copy of a result before anything
+  was built into sbmig, and that trial found the bean-name trap. One project with the WHOLE real shape
+  (not the parts in separate fixtures) was the run that showed the user's page answering 200; it also
+  showed that two other symptoms of the real project (`/` and css) are not caused by this shape.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

@@ -271,7 +271,8 @@ def test_copies_are_not_counted_as_moves(tmp_path: Path, ccfg: Config) -> None:
 
 def test_a_jsp_that_a_copied_library_file_names_keeps_its_web_path(tmp_path: Path, ccfg: Config) -> None:
     """The common SiteMesh layout: decorators.xml says defaultdir="/WEB-INF/decorators"; its decorator JSP stays at
-    /WEB-INF/decorators/main.jsp in the front jar (not under /WEB-INF/jsp/); other WEB-INF JSPs move as before."""
+    /WEB-INF/decorators/main.jsp in the front jar, and so does every other JSP under WEB-INF (one decision per front
+    module); WEB-INF/jsp stays WEB-INF/jsp."""
     files = _files()
     files["STATIC/WEB-INF/decorators.xml"] = ('<decorators defaultdir="/WEB-INF/decorators"><decorator name="m" '
                                               'page="main.jsp"><pattern>/*</pattern></decorator></decorators>\n')
@@ -282,13 +283,12 @@ def test_a_jsp_that_a_copied_library_file_names_keeps_its_web_path(tmp_path: Pat
     front = ws.root / "ndirs-front/src/main/resources/META-INF/resources/WEB-INF"
     assert (front / "decorators/main.jsp").is_file() and (front / "decorators/parts/head.jsp").is_file()
     assert not (front / "jsp/decorators").exists()
-    assert (front / "jsp/views/list.jsp").is_file()                         # not named: moved as before
-    line = ("2 JSP(s) under `/WEB-INF/decorators` keep their web path in ndirs-front: the library configuration "
-            "`/WEB-INF/decorators.xml` names a path there, so the whole folder stays where it was (the file was copied "
-            "to its web path unchanged)")
+    assert (front / "views/list.jsp").is_file() and not (front / "jsp/views").exists()     # not named: kept too
+    assert (front / "jsp/report.jsp").is_file()
+    line = ("3 JSP(s) under /WEB-INF/ keep the web paths they had in ndirs-front and were not moved to /WEB-INF/jsp/: "
+            "the library configuration file `STATIC/WEB-INF/decorators.xml` names a path there")
     assert line in res.manual_followups and line in res.notes
-    relocated = [f for f in res.manual_followups if "now live under /WEB-INF/jsp/" in f]
-    assert relocated and relocated[0].startswith("1 JSP(s) outside /WEB-INF/jsp/") and "/WEB-INF/views/list.jsp" in relocated[0]
+    assert not any("now live under /WEB-INF/jsp/" in f for f in res.manual_followups)
 
 
 def test_nothing_named_nothing_changes(tmp_path: Path, ccfg: Config) -> None:
@@ -346,7 +346,7 @@ def test_a_kept_top_folder_keeps_the_view_prefix_too(tmp_path: Path, ccfg: Confi
     assert "spring.mvc.view.prefix=/WEB-INF/views/" in props
     assert not any("maps to" in f for f in res.manual_followups)
     assert not any("now live under /WEB-INF/jsp/" in f for f in res.manual_followups)
-    assert any(f.startswith("3 JSP(s) under `/WEB-INF/views` keep their web path") for f in res.manual_followups)
+    assert any(f.startswith("3 JSP(s) under /WEB-INF/ keep the web paths they had") for f in res.manual_followups)
     assert any(n.startswith("front module ndirs-front:") and ", 3 kept at their web path" in n for n in res.notes)
 
 

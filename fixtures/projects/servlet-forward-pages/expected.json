@@ -1,0 +1,119 @@
+{
+  "case_type": "servlet_tomcat",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "is_multi_module": false,
+  "libraries": [
+    "javax-servlet",
+    "jsp"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 1,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "web-xml-registered"
+    ],
+    "forbidden_flags": [
+      "restructure-failed",
+      "hollow-reactor",
+      "webxml-registration-disabled"
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-servlet-forward-pages"
+    },
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "pagesite-back",
+            "pagesite-front",
+            "pagesite-boot"
+          ],
+          "any_order": true
+        }
+      },
+      {
+        "file_exists": {
+          "path": "pagesite-front/src/main/resources/META-INF/resources/WEB-INF/pages/home.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "pagesite-front/src/main/resources/META-INF/resources/WEB-INF/pages/order/list.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "pagesite-front/src/main/resources/META-INF/resources/WEB-INF/pages/common/header.jspf"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "pagesite-front/src/main/resources/META-INF/resources/WEB-INF/jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "pagesite-front/src/main/resources/META-INF/resources/WEB-INF/other/about.jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pagesite-back/src/main/java/com/example/pagesite/PageServlet.java",
+          "contains": "private static final String BASE = \"/WEB-INF/pages\";"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "pagesite-boot/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "pagesite-boot/target/pagesite.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "pagesite-front/target/*.jar",
+          "present": [
+            "META-INF/resources/WEB-INF/pages/home\\.jsp",
+            "META-INF/resources/WEB-INF/pages/common/header\\.jspf",
+            "META-INF/resources/WEB-INF/other/about\\.jsp"
+          ],
+          "absent": [
+            "META-INF/resources/WEB-INF/jsp/.*"
+          ]
+        }
+      }
+    ],
+    "followups_contains": [
+      "4 JSP(s) under /WEB-INF/ keep the web paths they had in pagesite-front and were not moved to /WEB-INF/jsp/: the project's own code points into `/WEB-INF/pages` (`src/main/java/com/example/pagesite/PageServlet.java`, `VIEWS/home.jsp`, `VIEWS/order/list.jsp`)"
+    ]
+  }
+}

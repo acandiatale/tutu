@@ -253,6 +253,36 @@ LINES = [
      "resolve one"),
     ("confirm com.vendor:report 2.4.1 in shop-back/pom.xml: the as-is build did not resolve a version, so sbmig took the "
      "newest release the repository has"),
+    # a project servlet mapped to *.jsp (restructurer.jsp_mapping_followup; the real lines are asserted in
+    # tests/restructure/test_jsp_mapping.py)
+    ("web.xml maps the servlet `preview` to `*.jsp`; Spring Boot's embedded Tomcat holds that pattern for its own JSP "
+     "servlet and would silently ignore the project's mapping: sbmig added `com.example.JspServletMappingForProject` so "
+     "that the project's servlet answers `*.jsp` as on Tomcat (the embedded JSP engine then compiles no page reached "
+     "through that pattern, forwards included, as on the as-is server)"),
+    ("web.xml maps the servlets `preview`, `raw` to `*.jsp`, `*.jspx`; Spring Boot's embedded Tomcat holds those "
+     "patterns for its own JSP servlet and would silently ignore the project's mapping: sbmig added "
+     "`com.example.JspServletMappingForProject` so that the project's servlets answer `*.jsp`, `*.jspx` as on Tomcat "
+     "(the embedded JSP engine then compiles no page reached through those patterns, forwards included, as on the "
+     "as-is server)"),
+    ("web.xml maps the servlets `a`, `b` to `*.jsp`, `*.jspx`, but no class was added to let the project's servlets "
+     "take those patterns from the embedded server's own JSP servlet (the embedded server is not Tomcat): under java -jar the "
+     "project's mapping is ignored and the JSP servlet answers these addresses; mark the embedded JSP servlet replaceable "
+     "(Tomcat: `setOverridable(true)` on the context's `jsp` wrapper) or deploy the WAR to an external Tomcat"),
+    ("web.xml maps the servlet `a` to `*.jsp`, but no class was added to let the project's servlet take that pattern "
+     "from the embedded server's own JSP servlet (the class names JspServletMappingForProject and "
+     "SbmigJspServletMappingForProject are both taken in com.example): under java -jar the project's mapping is ignored "
+     "and the JSP servlet answers these addresses; mark the embedded JSP servlet replaceable (Tomcat: "
+     "`setOverridable(true)` on the context's `jsp` wrapper) or deploy the WAR to an external Tomcat"),
+    # the JSPs under WEB-INF kept where they were (the exact strings are asserted from the real restructure in
+    # tests/restructure/test_webinf_refs.py)
+    ("3 JSP(s) under /WEB-INF/ keep the web paths they had in shop-front and were not moved to /WEB-INF/jsp/: the "
+     "project's own code points into `/WEB-INF/pages` (`src/main/java/com/example/PageServlet.java`, "
+     "`src/main/webapp/WEB-INF/pages/home.jsp`)"),
+    ("7 JSP(s) under /WEB-INF/ keep the web paths they had in shop-front and were not moved to /WEB-INF/jsp/: the "
+     "library configuration files `src/main/webapp/WEB-INF/decorators.xml`, `src/main/webapp/WEB-INF/tiles.xml` name "
+     "a path there; the project's own code points into `/WEB-INF/main.jsp`, `/WEB-INF/views` (`a/A.java`, `a/B.java`, "
+     "`src/main/webapp/WEB-INF/web.xml` and 2 more); the project's code builds a path under /WEB-INF/ at run time "
+     "(`src/main/java/com/example/Paths.java`)"),
 ]
 
 

@@ -1,6 +1,6 @@
 # 18. 산출물 비교: 원래 빌드가 넣던 파일이 이관한 결과물에도 들어 있는가
 
-> 다루는 것: `packaged-content-missing` 표시와 보고서의 「결과물에 빠진 파일」 항목이 어떻게 만들어지는지, 설정, 볼 파일, web.xml이 등록한 라이브러리의 Jakarta 빌드.
+> 다루는 것: `packaged-content-missing` 표시와 보고서의 「결과물에 빠진 파일」 항목이 어떻게 만들어지는지, 설정, 볼 파일.
 > 언제 읽나: 빌드는 성공했는데 「결과물에 빠진 파일」이 나온 실행, 「결과물 비교」를 하지 못했다는 실행을 볼 때.
 > 함께 읽을 파일: [03-run-debug-and-logs.md](03-run-debug-and-logs.md), [06-company-rules-restructure.md](06-company-rules-restructure.md), [17-recipe-run-ladder.md](17-recipe-run-ladder.md).
 
@@ -223,38 +223,10 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
 빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`) 하나다. 계약: `docs/INTERFACES.md` "v2.1z-da".
 
-## web.xml이 등록한 라이브러리 필터, 서블릿, 리스너
+## web.xml 등록과 JSP 위치
 
-재구성은 web.xml의 등록을 생성 클래스 `WebXmlRegistrations`에 `new FilterRegistrationBean<>(new a.b.C())`처럼 전체 이름으로 쓴다.
-그 라이브러리가 아직 `javax.servlet`이면 빌드 오류는 `cannot access javax.servlet.Filter`라서 javac 문구에 라이브러리 이름이 없다.
-
-- 이런 오류는 오류 줄의 클래스(전체 이름, 또는 import로 풀리는 이름)로 라이브러리를 찾는다(`sbmig/build/class_provider.py`,
-  `BuildFixLoop._line_class_library`). 이름으로 빼는 것은 `java.`, `javax.`, `jakarta.`뿐이다. 오류가 javax 타입을 말하면
-  class 파일이 그 패키지(`javax/servlet/`)를 참조하는 클래스만 원인으로 본다. 그래서 Spring의 `FilterRegistrationBean`은
-  원인이 되지 않고, `com.sun.*`(JAX-WS 리스너, Jersey 1 서블릿)도 찾는다. 선언된 의존성의 로컬 저장소 jar, 동봉 jar 목록,
-  마지막으로 classpath 순서다. classpath는 결과와 상관없이 실행당 한 번만 구하고, 실패도 기억한다. 읽지 못하는 jar(CRC 오류,
-  깨진 압축)는 건너뛴다. 저널 `library_mapped`의 `how`가 찾은 방법이다.
-- 그다음은 이름이 나온 오류와 같다. `library_lookup`으로 Jakarta 빌드를 찾고, 있으면 LLM 없이 `sbmig-jakarta`가 바꾼다(`jakarta_try`).
-  없으면 프롬프트에 라이브러리, 버전, 클래스, 찾아본 결과와 표(`jakarta_since`)가 아는 첫 Jakarta 버전이 간다.
-- 실행 끝에 재구성의 등록 기록과 최종 생성 클래스를 비교한다(`sbmig/loop/webxml_disabled.py`). 주석, 문자열, 텍스트 블록을
-  지운 코드에서 등록마다 기록한 빈 메서드를 본다. 그 메서드가 있고 `@Bean`이며 `null`만 반환하지 않으면 등록된 것이다. 메서드가
-  없으면 다른 등록의 메서드가 아닌 `@Bean` 메서드가 그 클래스를 만들 때만 등록된 것이다. 등록되지 않았으면 등록마다
-  「확인해 주세요」 첫머리에 한 줄을 쓰고 `attn=…webxml-registration-disabled`를 붙인다. 이유는 `MIGRATION-TODO web.xml` 표시가
-  있거나 실행이 라이브러리를 찾았는데 Jakarta 빌드가 없을 때만 쓴다. 생성 클래스가 없거나 읽지 못하면 「확인하지 못했다」는 줄이
-  된다. 판정은 바뀌지 않는다.
-- 등록한 클래스의 라이브러리 버전을 이번 실행이 바꿨으면(사전 시도나 수정) 등록마다 설정과 화면을 새 버전에서 확인해 달라는
-  줄을 하나 쓴다(저널 `webxml_library_changed`, 플래그 없음).
-- WEB-INF 아래 XML 중 Spring 빈 파일(루트 요소 `beans`)과 `web.xml`이 아닌 것(SiteMesh `decorators.xml`, URL rewrite 설정)은
-  boot 보관 폴더(`asis-webinf/`)에 더해 front jar의 `META-INF/resources/WEB-INF/` 같은 경로에도 복사한다(이동으로 세지 않고,
-  노트에 파일 이름을 적는다). 그 파일이 `/WEB-INF/<폴더>/…`를 가리키면 `WEB-INF/<폴더>` 전체를 옮기지 않는다. 경로를 지키는지는
-  함수 하나(`kept_top`)가 정하고 JSP 배치, `spring.mvc.view.prefix`, legacy-config의 view prefix, `jsp-file` 서블릿, 오류 페이지가
-  모두 그 답을 쓴다(안내 줄 하나).
-- web.xml이 필터를 하나 이상 등록하고 Spring Boot 4(Tomcat 11)이며 내장 서버가 Tomcat이면(pom 모델로 판단, 주석과 꺼진 프로필은
-  보지 않는다) 별도 생성 클래스 `KeepResponseOpenAfterForward`를 만든다. `@ConditionalOnClass(name = …)`라서 외부 Tomcat에서는
-  읽히지 않는다. Tomcat 11은 forward가 끝나면 응답을 닫아서 SiteMesh처럼 체인 뒤에 쓰는 필터가 빈 화면(`200`,
-  `Content-Length: 0`)을 보내기 때문이다. 결과가 WAR면 boot 모듈 `src/main/webapp/META-INF/context.xml`에
-  `suspendWrappedResponseAfterForward="false"`를 쓴다(이미 있으면 고치지 않고 안내만). 실행 jar면 외부 Tomcat 이야기는 하지 않는다.
-  클래스나 빈이 사라지면 「설정했다」는 줄 대신 「없다」는 줄 하나만 남는다. 계약: `docs/INTERFACES.md` "v2.1z-dd".
+web.xml이 등록한 라이브러리(필터, 서블릿, 리스너)의 Jakarta 빌드, `*.jsp`에 매핑한 프로젝트 서블릿, WEB-INF 아래 JSP를
+옮기지 않는 경우는 [19-web-registrations-and-jsp.md](19-web-registrations-and-jsp.md)에 있다.
 
 ## 한계
 
