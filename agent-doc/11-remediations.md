@@ -35,7 +35,7 @@
 - 웹 파드는 상태·파일·재개만, 단독 업로드는 `in-process`만(5절, `<웹 out>/_remediations/<id>/`). IVAS 세 값은 Secret `sbmig-llm`
   (81 틀 `secretKeyRef`), 환경 대조 밖, 로그에서 지운다.
 - Maven 로컬 저장소는 파드의 자리 저장소(`repository-slot<k>`). `<local repo>-remediation`은 in-process 단독 업로드·재개용.
-- 시간: Job 기한(4시간)은 이관과 조치가 나눠 쓴다. `remediation.chain_budget_minutes`(90, 0 = 없음)만큼 돌면 다음 경계에서 STOPPED
+- 시간: Job 기한(4시간)은 이관과 조치가 나눠 쓴다. `remediation.chain_budget_minutes`(150, 0 = 없음)만큼 돌면 다음 경계에서 STOPPED
   `chain_budget`(저널 `remediation_budget`). 재개는 새 파드에서 다시 잰다.
 
 ### 1.2 취약점 해결만 — 실행 방식 `remediation`
@@ -241,7 +241,7 @@ false면 모듈은 잔여). 그 pom에 관리 항목이 이미 있으면: 최상
 | `foreign_repository` | pom이 승인 안 된 저장소를 선언할 때 |
 | `build_timeout_minutes` | 빌드 한 번 한도 |
 | `ivas_timeout_seconds`/`ivas_upload_timeout_seconds` | 요청 / 업로드 한도 |
-| `ivas_poll_seconds`/`ivas_analysis_timeout_minutes` | 조회 간격 / 분석 대기 한도(30분) |
+| `ivas_poll_seconds`/`ivas_analysis_timeout_minutes` | 조회 간격 / 분석 대기 한도(120분) |
 | `ivas_page_size`/`ivas_project_prefix` | 쪽 크기 / IVAS 프로젝트 이름 앞 |
 | `ivas_summary_check` | `exact`(기본) / `nonzero`. 2절 |
 | `file_components` | `report`(기본, 보고서에만) / `count`(잔여로 판정에). 2절 |

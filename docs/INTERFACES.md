@@ -5427,7 +5427,7 @@ It never touches the migration KB; since the later decision of the same day it i
   Everything it needs is on the shared volume: `state.json` carries `pending_receipt` (the IVAS `projectId` / `analysisId`), so a
   scan that was in flight is polled again and nothing is uploaded twice. For `AWAITING_CONFIRMATION` the web pod applies the
   request's `confirm` / `label` / `project_id` / `analysis_id` to `state.json` **before** the Job is created.
-- **Time budget** (`remediation.chain_budget_minutes`, default 90; 0 = none): `run_after_migration` and `resume` wrap the `stop`
+- **Time budget** (`remediation.chain_budget_minutes`, default 150; 0 = none): `run_after_migration` and `resume` wrap the `stop`
   check so it also turns true once this invocation has run that long in this pod (measured again by every resume). The graph stops
   at the next boundary as `STOPPED` with reason **`chain_budget`** (`chain.R_CHAIN_BUDGET`; a real stop request keeps
   `stop_requested`), journal `remediation_budget` once; resumable like any stop. A scan in flight keeps its receipt, so the resume
@@ -5448,9 +5448,9 @@ It never touches the migration KB; since the later decision of the same day it i
 - **Maven**: on this path the local repository is the pod's slot repository (slot 1 `/data/.m2/repository`, slot k `repository-slot<k>`);
   the `-remediation` suffix applies to the in-process standalone path only.
 - **Time**: the Job's `activeDeadlineSeconds` stays 14400. A chained remediation adds a baseline build, an IVAS upload + analysis
-  (≤ `remediation.ivas_analysis_timeout_minutes`, 30) and per round a candidate build + rescan; typical 20–75 min, worst case of the
+  (≤ `remediation.ivas_analysis_timeout_minutes`, 120) and per round a candidate build + rescan; typical 20–75 min, worst case of the
   configured caps ≈ 8 h (60-min builds, 30-min uploads and analyses, 3 rounds) — beyond any deadline, like the migration's own
-  240-min cap; `remediation.chain_budget_minutes` (90) bounds the chained part per pod (above). `deploy/README.md` §6.
+  240-min cap; `remediation.chain_budget_minutes` (150) bounds the chained part per pod (above). `deploy/README.md` §6.
 - **IVAS logins**: several logins / tokens at once work (the user tested three) — one login per pod is fine with three build pods.
 
 ### Hard rules (company, all bind)
@@ -5741,10 +5741,10 @@ readiness names it; set `SBMIG_REMEDIATION__TRUSTED_PROJECTS=true` explicitly), 
 `max_rounds` (3), `failed_candidate` (`include` default | `discard`, see "Failed candidate"), `ignore_actions` (default `[]`,
 see "IVAS action codes"; part of the policy hash), `inhouse_groups` (default `[mandatory, optional, parents]`; the resolved keys are
 part of the policy hash) and `inhouse_message` (the sentence the report puts over the in-house section), `severity_red` / `severity_orange` /
-`severity_yellow` (9.0 / 7.0 / 4.0: lower bounds of the report's severity marks; presentation only, not in the policy hash), `chain_budget_minutes` (90; 0 = none; chained path only), `project_maven_config` /
+`severity_yellow` (9.0 / 7.0 / 4.0: lower bounds of the report's severity marks; presentation only, not in the policy hash), `chain_budget_minutes` (150; 0 = none; chained path only), `project_maven_config` /
 `maven_wrapper` / `foreign_repository` (`refuse` | `ignore`), `allowed_repository_hosts`, `build_timeout_minutes`,
-`ivas_timeout_seconds`, `ivas_upload_timeout_seconds`, `ivas_poll_seconds`, `ivas_analysis_timeout_minutes` (default **30** =
-1,800 s; past it the scan is incomplete, never 0 findings), `ivas_page_size`, `ivas_project_prefix` (IVAS project name `<prefix>-<id>-<label>`),
+`ivas_timeout_seconds`, `ivas_upload_timeout_seconds`, `ivas_poll_seconds`, `ivas_analysis_timeout_minutes` (default **120**;
+past it the scan is incomplete, never 0 findings), `ivas_page_size`, `ivas_project_prefix` (IVAS project name `<prefix>-<id>-<label>`),
 `ivas_summary_check` (`exact` default | `nonzero`, see "Completeness"), and
 `policy.pins` / `policy.deny` / `policy.deny_versions` / `policy.allow_prerelease` / `policy.allow_major`.
 

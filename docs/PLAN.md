@@ -2031,3 +2031,15 @@ Four defects that the Struts measurement showed and that are not about Struts. C
 | The descriptor's version | the registration line and the generated class name the as-is `web.xml` version, or none | `servlet-javax-grid` (5.0 to 3.1), `company-eclipse-war` (no version) | done |
 | Review and suite | one independent reviewer, two passes: pass 1 (a version that went to the BOM still "kept"; the Cloud item still false; only the first of several rows; the advisories' Korean), pass 2 (Jersey 2.x still "Jakarta" through a dotted artifactId without a row: the rule now covers the whole shape; three small points); the last fixes checked by the PM with four lookups | whole suite 14,306 passed, 1 skipped (rebased onto v2.1z-cy) | done |
 | Not changed, the user's to decide | the zero-LLM pre-try raises `struts2-core` to 7.x, whose package rename leaves compile errors nobody fixes; recommended versions in `replacement_version` will age | — | open |
+
+## Status — 2026-12-03, the vulnerability scan waits longer for a large project
+
+A company run of a 900 MB project: the IVAS upload was answered and the analysis was still running after 30
+minutes (IVAS unpacks and builds the source itself). The user: defaults in `config/default.yml`, to be adjusted
+later ("기본값으로 이렇게 쓰고 나중에 필요하면 수정"), not a ConfigMap line.
+
+| Item | What | Verification | State |
+|---|---|---|---|
+| `remediation.ivas_analysis_timeout_minutes` | 30 to 120 (past it the scan is incomplete, which is final) | `tests/remediations`, `tests/core`, `tests/deploy`, `tests/docs` | done |
+| `remediation.chain_budget_minutes` | 90 to 150: the chained remediation's time in one build pod; past it `STOPPED` `chain_budget`, and a resume in a new pod goes on polling the SAME analysis. With the Job's 240-minute deadline this leaves 90 minutes for the migration | the same | done |
+| Not measured | how long IVAS needs for a project of that size; whether the Job deadline is met when a long migration is followed by two long analyses (then the pod ends by the deadline, the migration's report stays, the remediation is resumed) | the company cluster | open |

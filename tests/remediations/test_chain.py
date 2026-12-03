@@ -323,13 +323,13 @@ def test_budget_during_a_scan_keeps_the_receipt_and_resume_polls_without_upload(
     def in_flight(*, zip_path, zip_sha256, label, receipt, on_receipt):
         r = UploadReceipt(project_id="prj-1", analysis_id="anl-1", zip_sha256=zip_sha256, project_name="n")
         on_receipt(r)
-        clock.t = 91 * 60.0                      # the budget runs out while sbmig polls IVAS
+        clock.t = 151 * 60.0                     # the budget runs out while sbmig polls IVAS
         return ScanResult(label=label, zip_sha256=zip_sha256, complete=False, receipt=r,
                           incomplete_reasons=["stop_requested"])
     from .fakes import FakeScanner
     scan = FakeScanner({"baseline": [in_flight]})
     run_dir, root = project(tmp_path)
-    out, _ = go(run_dir, root, comps=one_fix_components(scan=scan))      # default budget: 90 minutes
+    out, _ = go(run_dir, root, comps=one_fix_components(scan=scan))      # default budget: 150 minutes
     assert out.status == STOPPED and out.reason == chain.R_CHAIN_BUDGET
     assert out.pending_receipt["baseline"]["analysis_id"] == "anl-1" and "polled again" in out.message
     scan2 = FakeScanner({"baseline": [scan_result(finding())], "final-r1": [scan_result()]})

@@ -340,8 +340,8 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_REVIEW__FIX_CRITICAL` | ConfigMap(선택) | `true` | 구조 리뷰의 critical 자동 수정을 끌 때 |
 | `SBMIG_FLEET__MIN_FREE_GB` | ConfigMap(선택) | `5` | 데이터 볼륨 여유 공간 하한(GB). 웹 파드가 업로드를 받기 전에 확인하고 모자라면 HTTP 507 로 거절한다(화면: "서버의 저장 공간이 부족해 시작하지 못했습니다"). `0` = 확인 안 함. 실행 폴더(`/data/out/<실행 id>`)는 저절로 지워지지 않는다 — 공간이 모자라면 운영자가 지운다 |
 | `SBMIG_REMEDIATION__AFTER_MIGRATION` | ConfigMap | `true` (켜서 내보냄; 코드 기본 false) | BUILD SUCCESS 뒤(사내 프레임워크 프로젝트는 빌드가 실패해도, §7) 빌드 파드에서 취약점 조치를 이어 돌릴지(§6). 끄면 `"false"` + 웹 파드 재시작 |
-| `SBMIG_REMEDIATION__FAILED_CANDIDATE` / `IVAS_ANALYSIS_TIMEOUT_MINUTES` | ConfigMap(선택) | `include` / `30` | 실패한 수정본·IVAS 분석 대기(§6). 40 에만 literal 로 넣지 않는다(Job 이 멈춘다) |
-| `SBMIG_REMEDIATION__CHAIN_BUDGET_MINUTES` / `IGNORE_ACTIONS` | ConfigMap(선택) | `90` / 비어 있음(예 `'["PC","IG"]'`) | 빌드 파드 안 조치의 시간 한도(0 = 없음)·계획에서 뺄 IVAS 조치 코드(기본 없음 = 모두 고칠 대상, §6) |
+| `SBMIG_REMEDIATION__FAILED_CANDIDATE` / `IVAS_ANALYSIS_TIMEOUT_MINUTES` | ConfigMap(선택) | `include` / `120` | 실패한 수정본·IVAS 분석 대기(§6). 40 에만 literal 로 넣지 않는다(Job 이 멈춘다) |
+| `SBMIG_REMEDIATION__CHAIN_BUDGET_MINUTES` / `IGNORE_ACTIONS` | ConfigMap(선택) | `150` / 비어 있음(예 `'["PC","IG"]'`) | 빌드 파드 안 조치의 시간 한도(0 = 없음)·계획에서 뺄 IVAS 조치 코드(기본 없음 = 모두 고칠 대상, §6) |
 | `SBMIG_REMEDIATION__FILE_COMPONENTS` | ConfigMap(선택) | `report` | IVAS 가 프로젝트 안 파일에서 찾은 취약점을 보고서에만 싣는다 / `count` = 판정에 넣는다(§6) |
 | `SBMIG_REMEDIATION__IVAS_SUMMARY_CHECK` | ConfigMap(선택) | `exact` | IVAS 요약 `components` 건수와 라이브러리 취약점 행 수를 같은지 대조 / `nonzero` = 0 인지만(§6) |
 
@@ -797,12 +797,12 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   훑고 ZIP(`original/source.zip`, `delivery/*.zip`)·프로젝트 트리(`accepted/`, `rounds/<n>/candidate/`)·`original/` 은 건드리지 않는다.
   IVAS 로그인은 파드마다 따로 해도 된다(여러 로그인이 동시에 유효함을 사용자가 세 개로 확인했다) — 빌드 파드 셋이 함께 돌아도 된다.
 * **시간**: Job 의 `activeDeadlineSeconds` 는 14400(4시간) 그대로다. 조치가 더하는 것: 기준 빌드 1회 + IVAS 업로드·분석(대기 한도
-  `remediation.ivas_analysis_timeout_minutes` 30분) + 라운드마다 후보 빌드 + 재검사(업로드·분석 다시). 보통(빌드 수 분, 분석 수십 분, 1라운드)은
-  20~75분이다. 최악은 설정 상한의 합 — 빌드 한 번 `remediation.build_timeout_minutes` 60분, 업로드 `ivas_upload_timeout_seconds` 30분, 분석 30분,
-  `max_rounds` 3 → 60 + 60 + 3 × 120 = 약 8시간 — 이고, 이관 자체의 상한(`loop.max_total_minutes` 240분)이 이미 4시간이라 최악끼리는 어떤 숫자로도
+  `remediation.ivas_analysis_timeout_minutes` 120분) + 라운드마다 후보 빌드 + 재검사(업로드·분석 다시). 보통(빌드 수 분, 분석 수십 분, 1라운드)은
+  20~75분이다. 최악은 설정 상한의 합 — 빌드 한 번 `remediation.build_timeout_minutes` 60분, 업로드 `ivas_upload_timeout_seconds` 30분, 분석 120분,
+  `max_rounds` 3 → 60 + 150 + 3 × 210 = 약 14시간 — 이고, 이관 자체의 상한(`loop.max_total_minutes` 240분)이 이미 4시간이라 최악끼리는 어떤 숫자로도
   다 담기지 않는다. 기한에 걸리면 Worker 가 종료 신호를 받아 exit 3 으로 끝나고(이관 보고서는 남는다; `job-status.json` 의 오류 글에 이관의
   `SBMIG-RESULT` 줄이 붙는다), 웹은 그 실행을 "중단" 으로 보인다. 큰 프로젝트가 기한에 자주 걸리면 81 의 숫자를 늘리고 이미지를
-  빌드 · push 한 뒤 웹 파드를 재시작한다. **조치의 시간 한도** `remediation.chain_budget_minutes`(기본 90분, 0 = 없음): 이 파드에서 조치가 그만큼
+  빌드 · push 한 뒤 웹 파드를 재시작한다. **조치의 시간 한도** `remediation.chain_budget_minutes`(기본 150분, 0 = 없음): 이 파드에서 조치가 그만큼
   돌면 다음 경계에서 `STOPPED`, 이유 **`chain_budget`** 으로 멈추고(저널 `remediation_budget`) 파드는 정상으로 끝난다 — 재개하면 새 빌드 파드가
   이어 간다(한도는 파드마다 다시 잰다). 진행 중이던 IVAS 분석은 IVAS 에서 계속 돌고 재개가 같은 분석을 이어서 조회한다. 바꾸려면
   `sbmig-env` 의 `SBMIG_REMEDIATION__CHAIN_BUDGET_MINUTES` 주석을 풀고 웹 파드를 재시작한다.

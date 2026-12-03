@@ -1106,7 +1106,7 @@ class RemediationConfig(BaseModel):
     after_failed_build: Literal["framework", "never"] = "framework"
     # 이어서 실행하는 조치가 빌드 파드에서 쓸 수 있는 시간(분). 넘으면 다음 단계 경계에서 STOPPED로 멈춘다
     # 재개하면 새 파드가 이어서 한다. 파드 수명 한도에 걸려 끝난 이관까지 중단된 것처럼 보이지 않게 한다. 0이면 한도 없음
-    chain_budget_minutes: int = 90
+    chain_budget_minutes: int = 150
     # 조치 대상에서 뺄 IVAS 조치 구분(action.actionDivCd) 값. 그 항목은 보고서에는 남지만 계획과 성공 판단에서 빠진다
     # 값: NE 조치 필요, NP 조치계획 미등록, PL 조치예정, OT 조치일 경과, PC 패치 완료, IG 조치 예외
     # 기본값은 빈 목록이다. 예외 처리한 항목을 빼려면 [PC, IG]처럼 쓴다
@@ -1155,7 +1155,7 @@ class RemediationConfig(BaseModel):
     ivas_timeout_seconds: int = 60           # 요청 하나의 시간 한도. 업로드는 ivas_upload_timeout_seconds를 쓴다
     ivas_upload_timeout_seconds: int = 1800
     ivas_poll_seconds: int = 15              # 분석 상태를 조회하는 간격
-    ivas_analysis_timeout_minutes: int = 30   # 이 시간 안에 끝나지 않으면 0건이 아니라 검사 미완료로 본다
+    ivas_analysis_timeout_minutes: int = 120  # 이 시간 안에 끝나지 않으면 0건이 아니라 검사 미완료로 본다
     ivas_page_size: int = 100
     ivas_project_prefix: str = "sbmig"       # IVAS projectNm = <prefix>-<작업 ID>-<baseline|final-rN>
     # 요약 대조 방식. exact는 요약의 components 건수와 라이브러리 취약점 상세 행 수가 같아야 검사 완료로 본다
