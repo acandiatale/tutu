@@ -3106,6 +3106,9 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
     tolerated = _tolerated_line(rem, lang)
     if tolerated:
         L.append(tolerated)
+    jdk = remediation_jdk_line_en(rem)
+    if jdk:
+        L.append(jdk)
     counts = rem.get("counts") or {}
     if counts:
         L.append(tr(lang, "- Counts: {counts}", counts=", ".join(f"{k} {v}" for k, v in sorted(counts.items()))))
@@ -3123,6 +3126,75 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
         L.append(tr(lang, "- Files: {files}", files=", ".join(f"`{_cell(v, 120)}`" for v in files.values())))
     L.append("")
     return L
+
+
+def _jdk_view(rem: dict) -> dict | None:
+    j = rem.get("jdk") if isinstance(rem, dict) else None
+    return j if isinstance(j, dict) else None
+
+
+def remediation_jdk_line_en(rem: dict) -> str:
+    """영어 보고서에 넣을, 조치만 하는 실행이 빌드에 쓴 JDK 한 줄을 만든다. JDK 정보가 없으면 빈 문자열을 반환한다.
+    설정 이름과 JDK 폴더 경로는 쓰지 않는다. 보고서는 화면에서 내려받을 수 있다.
+
+    From `chain.jdk_summary` (`rem["jdk"]`, `jdk.public_view`); present only in a remediation-only run with
+    `build.asis_java_home` set (docs/INTERFACES.md "v2.1z-df")."""
+    j = _jdk_view(rem)
+    if j is None:
+        return ""
+    tried = [t for t in (j.get("tried") or []) if t is not None]
+    oks = list(j.get("tried_ok") or [])
+    ended = list(j.get("tried_ended") or [True] * len(tried))
+    if j.get("reason") == "fallback" and tried:
+        first = f"the baseline build was tried first on Java {tried[0]} (the JDK for projects as uploaded) and failed"
+        if len(tried) > 1 and ended[-1:] == [False]:
+            return f"- JDK: {first}; the build on the server's Java {tried[-1]} did not finish (timed out)"
+        if len(tried) > 1 and oks[-1:] == [True]:
+            return (f"- JDK: {first}; it passed on the server's Java {tried[-1]}, and every build from then on used "
+                    f"Java {tried[-1]}")
+        if len(tried) > 1:
+            return f"- JDK: {first}; it failed on the server's Java {tried[-1]} too"
+        return f"- JDK: {first}; the next builds use the server's Java {j.get('server')}"
+    level = j.get("level")
+    level_text = f"project Java level {level}" if level is not None else "no Java level declared in the poms"
+    if rem.get("reason") == "not_ready":
+        # 빌드하지 않고 끝난 작업이다. 모든 빌드가 그 JDK였다고 쓰지 않는다
+        return (f"- JDK: this run builds with Java {j.get('major')} ({level_text}); it ended before a further build, "
+                "see the status line")
+    if j.get("source") == "asis":
+        return (f"- JDK: every build used Java {j.get('major')}, the JDK for projects as uploaded ({level_text}), not "
+                f"the server's Java {j.get('server')}")
+    if j.get("reason") == "level_above":
+        return (f"- JDK: every build used the server's Java {j.get('major')} (the project's Java level {level} is above "
+                f"Java {j.get('asis')} of the JDK for projects as uploaded)")
+    return (f"- JDK: every build used the server's Java {j.get('major')} (the JDK for projects as uploaded could not "
+            "be used: see the WARNING in sbmig.log)")
+
+
+def remediation_jdk_line_ko(rem: dict) -> str:
+    """한국어 보고서에 넣을, 프로젝트를 빌드한 JDK 한 문장을 만든다.
+    서버 JDK로 빌드했으면 빈 문자열을 반환한다. 조치 전 빌드가 두 JDK 모두에서 실패했으면 두 버전을 함께 쓴다."""
+    j = _jdk_view(rem)
+    # 저장된 JDK를 쓸 수 없어 빌드 없이 끝난 작업이면 빌드한 JDK를 말하지 않는다
+    if j is None or rem.get("reason") == "not_ready":
+        return ""
+    tried = [t for t in (j.get("tried") or []) if t is not None]
+    oks = list(j.get("tried_ok") or [])
+    ended = list(j.get("tried_ended") or [True] * len(tried))
+    if len(tried) > 1 and not any(oks) and ended[-1:] == [False]:
+        # 두 번째 시도는 실패가 아니라 시간 안에 끝나지 않았다. 둘 다 실패했다고 쓰지 않는다
+        return (f"JDK(버전 {tried[0]})로 한 빌드는 실패했고, JDK(버전 {tried[-1]})로 다시 한 빌드는 제한 시간 안에 "
+                "끝나지 않았습니다.")
+    if len(tried) > 1 and not any(oks):
+        return f"JDK(버전 {tried[0]})와 JDK(버전 {tried[-1]})로 각각 빌드해 보았지만 모두 실패했습니다."
+    if tried and not any(oks) and j.get("source") == "asis":
+        # 그 JDK로 한 빌드가 결론 없이 끝났다(시간 초과). 상태 문장이 그 JDK를 말한다. 빌드했다고 쓰지 않는다
+        return ""
+    if j.get("source") == "asis" and j.get("major") is not None:
+        if j.get("level") is None:
+            return f"이 프로젝트는 pom에 Java 버전이 적혀 있지 않아 JDK(버전 {j['major']})로 빌드했습니다."
+        return f"이 프로젝트는 작성된 Java 버전에 맞춰 JDK(버전 {j['major']})로 빌드했습니다."
+    return ""
 
 
 def _file_findings(counts: object) -> int:
@@ -3181,6 +3253,10 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
     tolerated = _tolerated_line(rem, "ko")
     if tolerated:
         L.append(tolerated)
+    jdk = remediation_jdk_line_ko(rem)
+    # 두 JDK 모두 실패한 경우는 아래 「상세」 줄이 같은 말을 한다. 한 번만 쓴다
+    if jdk and not (_shown_message(rem) and status == "FAILED" and "baseline_build_failed" in str(rem.get("reason"))):
+        L.append(f"- {jdk}")
     counts = rem.get("counts") or {}
     counts = counts if isinstance(counts, dict) else {}
     parts = [f"{name} {counts[key]:,}건" for key, name in (("baseline_findings", "조치 전"), ("fixed", "조치 완료"),

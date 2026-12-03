@@ -27,7 +27,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice) |
-| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames) |
+| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports) |
 
 ## Base contracts (in force; written before v2)
 
@@ -10996,3 +10996,169 @@ Known limits:
 - a jar repacked with a tool that rewrites the manifest is not taken (the manifest is compared byte for byte).
 
 Not checked: a real Nexus 3 (whether its `name` search ignores case, its page size, whether it honours `version`).
+
+## v2.1z-df — the remediation-only flow builds the project as uploaded with the JDK it was written for
+
+The flow `remediation` (no migration, the project as uploaded) built everything on the server's JDK 21. A Java 8
+project with an old Lombok then ended `FAILED baseline_build_failed` (`java.lang.IllegalAccessError: class
+lombok.javac.apt.LombokProcessor … cannot access class com.sun.tools.javac.processing.JavacProcessingEnvironment
+(in module jdk.compiler)`), although the full flow of the same project passes (the migration raises what has to
+be raised). The setting of v2.1z-dc (`build.asis_java_home`, Corretto 8 at `/opt/java8` in the image, set in
+manifests 40 / 80 / 81) is now used by that flow too.
+
+**One JDK per run, chosen once** (`sbmig/remediations/jdk.py choose`, called by `chain._choose_jdk` in
+`chain._start_only` right after the intake accepted the upload). With the setting null: no choice, `state.jdk` is
+None and absent from `state.json`, nothing below about the JDK happens. Otherwise the folder is checked by
+`asis_jdk.check` with the gateway's `mvn -v` probe (`ServerMaven.maven_probe` on a config copy whose
+`build.java_home` is that folder) and the project's Java level is read from the accepted tree's poms exactly as the
+analysis reads them (`pom_parser.parse_poms` -> `PomInfo.java_version`; the highest wins). No effective
+properties: the flow makes no Maven call before its baseline build and none is added for this, so a level that
+only a parent outside the tree declares is unknown; an unknown level means "the as-is JDK first", and the fallback
+below keeps a Java 17 project. The as-is JDK is chosen when it is usable and `asis_jdk.wanted(level, major)`; else
+the server's JDK. An unusable folder is a WARNING (`remediation: WARNING build.asis_java_home=… cannot be used:
+…`), never a stop. The choice is `RemediationState.jdk` (`BuildJdk`: `major`, `home` ("" = the server's JDK),
+`source` `asis` | `server`, `level`, `server_major` (= `build.require_java_major`), `asis_major`, `why`, `tried`)
+and journal `remediation_jdk` (`source`, `major`, `level`, `server_major`, `asis_major`, `setting`, `home`, `why`).
+The chained remediation after a migration never calls `choose` and is unchanged.
+
+**Every Maven call of the run uses that JDK.** `graph._Holder.__init__` gives `state.jdk.home` to
+`ServerMaven.use_java_home` (only for a readable record, `jdk.record_problem`); `ServerMaven._run` builds each child
+environment from a config copy with that `java_home` and logs `remediation mvn … (cwd=…, JAVA_HOME=<home>)`.
+
+| place | goal | JDK |
+|---|---|---|
+| `ServerMaven.readiness` -> `maven_probe` (`chain.readiness`, `_baseline_build`) | `mvn -v` | server (unchanged: "JDK 21 required" is about the server) |
+| `jdk.choose` -> `asis_jdk.check` -> probe | `mvn -v` | the as-is JDK (once per run, only with the setting) |
+| `jdk.recheck` (resume of a stored as-is JDK) | `mvn -v` | the stored JDK |
+| `_baseline_build` -> `ServerMaven.package` | `clean package` per build target | the run's JDK |
+| `_baseline_on_server_jdk` -> `package` | `clean package` | server (the one fallback) |
+| `_inventory` / `_build` -> `ServerMaven.resolve` | `dependency:tree`, again with `package` + skips in a reactor | the run's JDK |
+| `_build` -> `package` (candidate), `_confirm_fix` -> `package` (`build-fixed.log`) | `clean package` | the run's JDK |
+| `ServerMaven._run_with_update_retry` | the same command with `-U`; the pom-less stub rerun | the run's JDK |
+| `_run_fix` -> `fixer.run(h.build_cfg, …)` -> `MavenRunner`, the fix loop's own tree / effective / classpath calls | builds of the loop's work copy | the run's JDK |
+
+**One fallback** (`graph._record_asis_attempt`, `graph._baseline_on_server_jdk`). An attempt is recorded in
+`jdk.tried` (`major`, `source`, `ok`, first error, `log`) only when its build ran to an end (passed or failed); a
+stop before or during it leaves it "not built" and the resume builds it. A baseline that ran to an end on the as-is
+JDK and failed is recorded, the switch to the server's JDK is saved (journal `remediation_jdk_fallback`, one
+WARNING), and the build runs once more on the server's JDK from a fresh copy (journal `remediation_jdk_fallback_done`
+when it ran to an end). Each attempt keeps its own log: the as-is attempt `baseline/build.log`, the server attempt
+`baseline/build-jdk<N>.log`; a resume after the as-is attempt goes straight to the server attempt and never writes
+`baseline/build.log` again. The first error (`jdk.first_error`, never empty) is the first compile error of the
+attempt's log file read by the migration's reader (`normalize_step.compile_error_in_file`, the path relative to the
+project), else the log's first `Failed to execute goal` line plus, when one of the next ten lines is Maven's
+`dependency: <g:a:t:v> (<scope>)`, ` (dependency: <g:a:t:v>)`, else the summary's goal line, its first `[ERROR]` line
+that is not a header (`COMPILATION ERROR :`), its last line. Before it is stored the line goes through ONE masking
+function, `jdk.mask_paths`: the project folder made relative (literal prefix, both slash directions); then the KNOWN
+folders of the server replaced as literal prefixes by `…`, whatever the path looks like (the user's home folder,
+`build.local_repo`, the folder of `build.settings_file`, `build.java_home`, `build.asis_java_home`, the stored JDK
+home, the remediation folder and the run folder, given by `graph._server_roots`; each with `/` and `\`, with a
+`file:` / `file://` / `file:///` prefix, a drive path case-insensitively; a folder name with a space is covered;
+only where a path starts, never right after a host name or a word character, so a URL keeps its path; only an
+absolute folder, `~` expanded, a relative setting such as `src` is not a root);
+a UNC path under no known root by its own small pattern (`\\server\share\…\name` -> `…\name`); then
+`sbmig.rewrite.failure.clean_reason` (registered secrets and URL credentials removed, every other absolute path
+written `…/<file name>`; its patterns are not changed, so the migration's texts stay as they are); 400 characters
+at most. A javac line with its position, a repository URL and a coordinate are not changed. Every build summary
+the remediation stores (baseline, fallback, candidate: `_Holder.build_outcome`) goes through the same function with
+the same roots, `keep_lines=True` (the known roots and the UNC pattern only, no `clean_reason`): a summary without
+such a path is stored byte for byte as before; `summarize` itself is not changed.
+
+Each attempt records `ended` (true when Maven gave its verdict, false for a timeout; a record without the key is
+read as true). Both ended and failed: FAILED `baseline_build_failed`, message `the baseline build failed on both
+JDKs (Java 8, then Java 21) | Java 8: <first error> | Java 21: <first error>` (i18n rule `baseline_both_jdks`). The
+as-is attempt failed and the server attempt timed out: the same status and reason, message `the baseline build
+failed on Java 8, and the build on Java 21 did not finish within 60 minutes | Java 8: <first error> | Java 21: timed
+out after 3600 s` (i18n `baseline_jdk_failed_then_timeout`: 「JDK(버전 8)로 한 조치 전 빌드는 실패했고, JDK(버전 21)로
+다시 한 빌드는 제한 시간 60분 안에 끝나지 않았습니다.」, the head of `report.md`, with the step 「빌드 오류와 빌드 시간
+확인하기」 naming both logs); the public view then carries `tried_ended`, the Korean line says the two kinds, the
+English line ends "the build on the server's Java 21 did not finish (timed out)"; never "both failed".
+
+**No second try without Maven's verdict** (`graph._has_verdict`, `graph._asis_without_verdict`). The server's JDK is
+tried only when the as-is build ENDED and failed. An as-is build that timed out (or did not run: no exit code) is
+not about the JDK: one attempt is recorded (`timed out after <N> s`, else its first error), journal
+`remediation_jdk_no_verdict`, the JDK is not switched, and the run ends as a timed-out baseline ends without the
+setting: FAILED `baseline_build_failed`. A timeout's message is `the baseline build with Java 8 did not finish within
+1 minute` / `within <n> minutes | <the build summary>` (i18n `baseline_jdk_timeout`: 「JDK(버전 8)로 한 조치 전 빌드가 제한 시간 60분 안에
+끝나지 않았습니다.」, which is also the head sentence of `report.md`, with the step 「빌드 시간 확인하기」); no "built
+with" sentence, no "both failed".
+
+**Resume** (`graph._stored_jdk_unusable`, in `run_remediation`). A record that cannot be read (`jdk.record_problem`:
+not a `BuildJdk`, a major, level or attempt major that is not a number, a `tried` that is not a list of objects or
+an attempt whose `ok` / `ended` / `error` / `log` has another type, a relative `home`) ends the
+run FAILED `not_ready` with `JDK_RECORD_BAD` (i18n `jdk_record_bad`), whatever node it is at; no exception. A state
+that has run a node and stores an as-is home is checked by `jdk.recheck`: the STORED folder (not the current
+setting) is absolute, exists, holds `bin/javac`, its major equals the stored one, Maven starts with it; otherwise
+FAILED `not_ready` with `JDK_GONE` (i18n `jdk_gone`). Both: journal `remediation_jdk_unusable`, the report is
+written, no Maven call, never a silent switch of JDK between a baseline and a candidate.
+
+**The kind of run is in the state.** `chain._start_only` records `RemediationState.flow = "remediation"` (absent from
+`state.json` for a chained run) before the first save, and every later decision reads it: a resume's scope and
+baseline sentences (`chain._remediation_only`: the state first, the run's `report.json` only for a state written
+without the field; the orchestrator writes `report.json` at the END of a run, so a pod killed during the remediation
+leaves none), and `run_remediation` (`state.remediation_only`). Older code drops the key (`Record.from_dict`), falls
+back to `report.json` and, when it saves the state again, writes it without the key; the code of this section then
+falls back to `report.json` too.
+
+**The fix loop's prompt.** A remediation-only run (`chain._drive(chained=False)` -> `run_remediation(…,
+remediation_only=True)`, also on the server's JDK and with the setting null) gives the fix loop
+`fix_scope=("remediation", jdk.remediation_scope_facts(…))` (`RemediationFixer.run` -> `run_fix_loop` ->
+`BuildFixLoop(fix_scope=)`; `FixContext.scope = "remediation"`). The system prompt (`script_system_v1.md`, branch
+`scope == "remediation"`) offers only what this loop's edit guard accepts and names no target: the introduction
+without `<verify>`, part 4 "run on a work copy of this project; it is not kept for other projects" (this loop has no
+knowledge base), rule 1 without "a class to create once", rule 3 forbids pom edits, new, deleted or moved files and
+changes of the Java level, the JDK, parents, framework and plugin versions (`javax.*` imports stay), rule 8 "the
+project keeps its own libraries, frameworks and Java level", rule 10 "port the code that calls a raised library to
+its new API", rule 12's `<no_script>` case as `replace` / `write` edits of existing files, rule 14 "the raised
+versions stay; no dependency is added, removed, pinned or swapped", the edits table with `replace` and `write` (an
+existing file) only, the helper API table without the `p.create / p.delete / p.move` and `p.pom` rows
+(`fixer.REMEDIATION_REFUSED_API`), and examples that change an import and a call of a made-up raised library
+(`org.example.textkit.StrUtil` -> `org.example.textkit.util.StrUtil`, `capitalise` -> `capitalize`); no
+knowledge base, `<verify>`, Jakarta, Spring Boot or target stack. In the same scope the user template
+(`script_user_v1.md.j2`) loses "in other projects (stored for reuse", "for later projects", "and stores it" and
+`<verify>` (`fixer.REMEDIATION_USER_EDITS`). The user prompt has "Scope of this run" (the project's Java
+level, the JDK that builds it, the raised versions, what a fix may and must not do), no `| target:` part and no
+Migration note (`ContextPacker.pack_script`); the verify prompt's first sentence is `REMEDIATION_VERIFY_LEAD`. The
+chained remediation passes no scope: its prompts are the migration's, byte for byte (the full, the reduced and the
+upgraded renderings are pinned by hash in `tests/fix/test_prompt_scope.py` and
+`tests/fix/test_remediation_scope_prompt.py`).
+
+**What is said, and where the folder is.** The JDK folder and the setting name are in `remediation/state.json`
+(needed for a resume), the journals and `sbmig.log` / `remediation.log` only. Everything else a page can fetch holds
+the public view `jdk.public_view` (`major`, `source`, `server`, `level`, `reason` `asis` | `fallback` |
+`level_above` | `unusable`, `asis` for `level_above`, `tried` / `tried_ok` of the attempts that ran to an end):
+`chain.summary` -> the run's `report.json`, and `remediation/report.json` (`report._public_state` replaces the
+state's `jdk` by that view plus `attempts`). English report (`remediation_lines`): `- JDK: every build used Java 8,
+the JDK for projects as uploaded (project Java level 8), not the server's Java 21`, or `- JDK: the baseline build was
+tried first on Java 8 (the JDK for projects as uploaded) and failed; it passed on the server's Java 21, and every
+build from then on used Java 21`, or `…; it failed on the server's Java 21 too`, or the server sentences (level
+above, unusable: see sbmig.log), or, for a run that ended `not_ready`, `- JDK: this run builds with Java 8 (…); it
+ended before a further build, see the status line`. Korean (the run's guide and the remediation's `report.md`, only when the JDK that
+built is not the server's): 「이 프로젝트는 작성된 Java 버전에 맞춰 JDK(버전 8)로 빌드했습니다.」, without a declared level
+「이 프로젝트는 pom에 Java 버전이 적혀 있지 않아 JDK(버전 8)로 빌드했습니다.」; both failed: 「JDK(버전 8)와 JDK(버전
+21)로 각각 빌드해 보았지만 모두 실패했습니다.」 once (the guide's 「상세」 line says it, so the guide does not repeat it);
+a JDK lost on resume: 「이 작업을 시작할 때 쓴 JDK(버전 8)를 서버에서 더 이상 쓸 수 없어서 이어서 빌드하지 않았습니다.」 with
+its own next step, and no "built with" sentence. The served operator logs (`/api/runs/{id}/files/sbmig.log` and
+`journal.jsonl`, `/api/remediations/{id}/files/journal.jsonl` and `remediation.log`) and the admin page's per-run log
+ZIP (which includes `remediation/state.json`) do carry the folder and the setting name, like the other server paths
+they have always carried.
+
+**Not in the policy hash.** The hash identifies the server settings that decide WHAT is proposed (an approval and a
+resume plan against it); the JDK decides how the candidate is verified, is part of the run's own state and cannot
+drift between plan and resume (a resume refuses a changed JDK).
+
+Identity: with `build.asis_java_home` null every output of the chained flow is the one of before, and every output
+of the remediation-only flow but the fix loop's LLM requests (their scope above) and the key `"flow": "remediation"`
+in `state.json` and in `remediation/report.json`'s `state`. With the setting set the chained flow is the one of
+before.
+
+Known limits: an image rolled back while a remediation-only run with a non-server JDK waits (STOPPED,
+AWAITING_CONFIRMATION, INTERRUPTED) resumes on code that does not know `state.jdk` (`Record.from_dict` drops the
+key) and builds the candidate on JDK 21 after a JDK 8 baseline: let such runs finish before rolling the image back,
+and after the rollback do not resume one that is stopped, interrupted or waiting for a confirmation (each of those
+is a run the older code resumes). The older code also drops `flow` and decides the scope from `report.json` as before. A stop during the
+as-is build is not recorded: the resume builds that attempt again (one more build; `baseline/build.log` is written
+anew). The run's `sbmig.log` and `journal.jsonl`, which the requester's page can show, name the JDK folder and the
+setting: they are technical logs; the reports, the guide and the status message never do. The standalone upload `POST /api/remediations` (in-process mode only; the page never calls it) chooses no JDK
+and its fix loop keeps the migration's prompt. Not in this increment: a JDK older than 8 or other than the
+configured one, a JDK for the chained flow, raising Lombok or anything else during a remediation-only run.

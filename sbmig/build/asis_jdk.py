@@ -1,7 +1,8 @@
 """올린 그대로의 프로젝트를 빌드할 때만 쓰는 JDK(``build.asis_java_home``)를 점검하고 쓸지 정하는 모듈.
-이 JDK는 산출물 비교의 원래 빌드와 정규화의 증명 빌드에만 쓴다.
+이 JDK는 이관의 원래 빌드와 증명 빌드, 그리고 취약점 조치만 하는 실행의 빌드에 쓴다.
 
-Contract: docs/INTERFACES.md "v2.1z-dc". `check(cfg, run_mvn=...)` is the preflight: the folder exists, holds
+Contract: docs/INTERFACES.md "v2.1z-dc" (the migration's builds of the project as uploaded) and "v2.1z-df" (every
+Maven call of a remediation-only run, `sbmig.remediations.jdk`). `check(cfg, run_mvn=...)` is the preflight: the folder exists, holds
 `bin/javac`, its major is read from its `release` file (else from `mvn -v`, else from `bin/java -version`), and Maven starts on it (`mvn -v`
 with that `JAVA_HOME`); any failure is a `Problem` sentence, never an exception, and the run then behaves as
 with the setting null. `project_level(profile, effective_props)` is the project's Java level: the highest of
@@ -98,8 +99,16 @@ def java_version_major(home: Path) -> Optional[int]:
 
 
 def with_java_home(cfg: Any, home: str) -> Any:
-    """``build.java_home``만 ``home``으로 바꾼 설정 사본을 반환한다. 원래 설정은 바꾸지 않는다."""
-    return cfg.model_copy(update={"build": cfg.build.model_copy(update={"java_home": home})})
+    """``build.java_home``만 ``home``으로 바꾼 설정 복사본을 반환한다. 원래 설정은 바꾸지 않는다.
+
+    A config object without `model_copy` (a test namespace) is copied shallowly with the new `build`."""
+    build = cfg.build.model_copy(update={"java_home": home})
+    if hasattr(cfg, "model_copy"):
+        return cfg.model_copy(update={"build": build})
+    import copy
+    out = copy.copy(cfg)
+    out.build = build
+    return out
 
 
 def check(cfg: Any, *, run_mvn: Optional[Callable[[Any], tuple[bool, str]]] = None) -> AsisJdk | Problem | None:

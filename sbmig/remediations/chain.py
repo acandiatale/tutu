@@ -41,6 +41,7 @@ from .interfaces import Components, Journal, StopCheck
 from .models import (
     FAILED,
     R_INTERNAL_ERROR,
+    REMEDIATION_FLOW,
     TERMINAL,
     RemediationState,
     RunPaths,
@@ -952,8 +953,36 @@ def _start_only(paths: RunPaths, source: Path, cfg: Any, comps: Components, *, r
         return st
     state = graph_mod.new_state(run_id, name, cfg, result, [], policy_hash=policy)
     state.build_targets = targets
+    state.flow = REMEDIATION_FLOW              # 재개할 때 실행 종류를 state에서 읽는다(이관 report.json은 끝에만 쓴다)
+    state.jdk = _choose_jdk(paths, result, cfg, comps, jr, run_id)
     _saver(paths)(state)
     return _drive(paths, state, cfg, comps, jr=jr, stop=stop, budget=budget, real_stop=real_stop, chained=False)
+
+
+def _choose_jdk(paths: RunPaths, result: Any, cfg: Any, comps: Components, jr: Journal, run_id: str) -> Any:
+    """조치만 하는 실행이 빌드에 쓸 JDK를 한 번 정하고 저널 ``remediation_jdk``를 남긴다.
+    ``build.asis_java_home``이 없으면 None을 반환하고 아무것도 남기지 않는다.
+
+    docs/INTERFACES.md "v2.1z-df". The level is read from the accepted tree (the uploaded bytes)."""
+    from . import jdk as jdk_mod
+    project = paths.project(paths.accepted, getattr(result, "project_root", ".") or ".")
+    choice = jdk_mod.choose(cfg, project, getattr(comps.maven, "maven_probe", None))
+    if choice is not None:
+        jr({"event": "remediation_jdk", "remediation": run_id, "source": choice.source, "major": choice.major,
+            "level": choice.level, "server_major": choice.server_major, "asis_major": choice.asis_major,
+            "setting": jdk_mod.SETTING, "home": choice.home or None, "why": choice.why})
+    return choice
+
+
+def _remediation_only(state: RemediationState, run_dir: Path | str) -> bool:
+    """이 조치가 이관 없이 조치만 하는 실행이면 True를 반환한다. state에 기록된 실행 종류를 먼저 본다.
+    그 값이 없는 이전 state면 실행 폴더의 report.json을 본다.
+
+    docs/INTERFACES.md "v2.1z-df": `_start_only` records `flow` at the start; the run's `report.json` is written
+    only at the end of the run, so a pod killed during the remediation leaves none."""
+    if state.remediation_only:
+        return True
+    return _run_flow(Path(run_dir)) == REMEDIATION_FLOW
 
 
 def _run_flow(run_dir: Path) -> str:
@@ -994,7 +1023,9 @@ def _drive(paths: RunPaths, state: RemediationState, cfg: Any, comps: Components
            excluded: Iterable[str] = (), chained: bool = True) -> RemediationState:
     save = _saver(paths)
     try:
-        state = graph_mod.run_remediation(state, paths, cfg, comps, save=save, journal=jr, stop=stop)
+        # 이관 없이 조치만 하는 실행이면 그래프가 수정 루프에 그 범위를 알린다
+        state = graph_mod.run_remediation(state, paths, cfg, comps, save=save, journal=jr, stop=stop,
+                                          **({} if chained else {"remediation_only": True}))
     except Exception as e:  # noqa: BLE001 - 노드 오류는 run_remediation이 FAILED로 바꾼다. 여기서는 그 밖의 오류를 막는다
         return _error(paths, jr, e, state.id, state)
     if chained:                              # 이관 없이 실행한 조치에는 이관의 최종 빌드가 통과했다는 정보가 없다
@@ -1047,7 +1078,7 @@ def resume(run_dir: Path | str, cfg: Any, *, journal: Journal | None, stop: Stop
             jr({"event": "remediation_resume", "remediation": state.id, "next_node": state.next_node})
             real_stop = _safe_stop(stop)
             return _drive(paths, state, cfg, comps, jr=jr, stop=budget.wrap(real_stop), budget=budget,
-                          real_stop=real_stop, chained=_run_flow(Path(run_dir)) != "remediation")
+                          real_stop=real_stop, chained=not _remediation_only(state, run_dir))
         except Exception as e:  # noqa: BLE001 - 예외를 밖으로 던지지 않고 FAILED 상태로 저장한다
             return _error(paths, jr, e, state.id, state)
 
@@ -1100,4 +1131,17 @@ def summary(state: RemediationState | None, run_dir: Path | str, *, skipped: dic
     if state.baseline_build is not None:
         # 실행 방식이 remediation일 때 결과 줄의 build= 값이다. 업로드한 그대로의 빌드가 통과했는지 나타낸다
         out["baseline_build_ok"] = bool(state.baseline_build.ok)
+    jdk = jdk_summary(state.jdk)
+    if jdk is not None:
+        # 조치만 하는 실행이 빌드에 쓴 JDK다. 보고서가 서버 JDK가 아닐 때 한 줄로 알린다. 경로와 설정 이름은 넣지 않는다
+        out["jdk"] = jdk
     return out
+
+
+def jdk_summary(jdk: Any) -> dict[str, Any] | None:
+    """조치 요약에 넣을 JDK 정보를 만든다. 기록이 없거나 읽을 수 없으면 None을 반환한다.
+    모양은 ``jdk.public_view``와 같다. JDK 폴더 경로와 설정 이름은 넣지 않는다.
+
+    docs/INTERFACES.md "v2.1z-df"."""
+    from .jdk import public_view
+    return public_view(jdk)

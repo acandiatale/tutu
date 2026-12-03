@@ -903,6 +903,27 @@ RULES: list[_Rule] = [
        lambda g: f"서버에서 JDK {g['n']} 버전을 찾지 못했습니다. 서버 설정의 JAVA_HOME을 확인해야 합니다."),
     _r("ready_jdk_wrong", r"JDK (?P<n>\d+) required, found Java (?P<m>\S+)",
        lambda g: f"JDK {g['n']} 버전이 필요하지만 서버의 Java 버전은 {g['m']}입니다."),
+    # ---- 조치만 하는 실행의 JDK(graph.BOTH_JDKS_FAILED, graph.JDK_GONE)
+    _r("baseline_both_jdks", r"the baseline build failed on both JDKs \(Java (?P<a>\d+), then Java (?P<s>\d+)\)",
+       lambda g: f"조치 전 빌드가 JDK(버전 {g['a']})와 JDK(버전 {g['s']}) 모두에서 실패했습니다."),
+    _r("baseline_jdk_timeout",
+       r"the baseline build with Java (?P<m>\d+) did not finish within (?P<n>[\d.]+) minutes?",
+       lambda g: f"JDK(버전 {g['m']})로 한 조치 전 빌드가 제한 시간 {g['n']}분 안에 끝나지 않았습니다."),
+    _r("baseline_jdk_failed_then_timeout",
+       r"the baseline build failed on Java (?P<a>\d+), and the build on Java (?P<s>\d+) did not finish within "
+       r"(?P<n>[\d.]+) minutes?",
+       lambda g: (f"JDK(버전 {g['a']})로 한 조치 전 빌드는 실패했고, JDK(버전 {g['s']})로 다시 한 빌드는 제한 시간 "
+                  f"{g['n']}분 안에 끝나지 않았습니다.")),
+    _r("jdk_gone",
+       r"the JDK this run builds with \(Java (?P<m>\d+)\) can no longer be used; the run does not go on with another "
+       r"JDK \(the baseline and the candidates must be built with the same JDK\)",
+       lambda g: (f"이 작업을 시작할 때 쓴 JDK(버전 {g['m']})를 서버에서 더 이상 쓸 수 없습니다. 조치 전 빌드와 "
+                  "수정본은 같은 JDK로 빌드해야 해서 다른 JDK로 이어서 진행하지 않았습니다.")),
+    _r("jdk_record_bad",
+       r"the JDK this run builds with cannot be read from its saved state; the run does not go on with another JDK "
+       r"\(the baseline and the candidates must be built with the same JDK\)",
+       lambda g: ("이 작업이 빌드에 쓰던 JDK를 저장된 기록에서 읽을 수 없습니다. 조치 전 빌드와 수정본은 같은 JDK로 "
+                  "빌드해야 해서 다른 JDK로 이어서 진행하지 않았습니다.")),
     _r("ready_unsafe_args",
        r"build\.extra_args contains argument\(s\) the remediation never passes to Maven: (?P<a>.+?) \(insecure TLS / "
        r"settings / pom overrides\) — the migration's builds use them, so the remediation would not build like the "

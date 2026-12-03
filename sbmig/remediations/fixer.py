@@ -590,7 +590,8 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
                  deadline: float | None, journal: Callable[[dict[str, Any]], None] | None = None,
                  patch_file: Path | None = None, build_runner: Callable[[Any], Any] | None = None,
                  llm_fixer: Any = None, script_runner: Any = None, edit_applier: Any = None,
-                 profile: Any = None, outside_build: Iterable[str] = ()) -> FixResult:
+                 profile: Any = None, outside_build: Iterable[str] = (),
+                 fix_scope: tuple[str, list[str]] | None = None) -> FixResult:
     """수정본의 프로젝트 루트 ``tree``를 복사한 작업 폴더에서 빌드 오류 수정 루프를 실행하고 결과를 반환한다.
     ``tree``는 읽기만 한다. 고친 파일은 ``work_dir/fixed/``에 둔다.
     루프 안의 실패는 예외로 던지지 않고 결과로 반환한다.
@@ -606,7 +607,8 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
     build (paths relative to `tree`, read from the migration's `outside-build.json`): the work copy's workspace
     gets the list, so the loop never offers them, and they are not editable. The minimum loop time (`MIN_LOOP_SECONDS`) is checked by the graph, which knows the
     budget; this function refuses (`time budget used up`, `attempted: false`) only when `deadline` has already
-    passed."""
+    passed. `fix_scope` = `(scope, scope_facts)` of the loop's LLM requests (`BuildFixLoop(fix_scope=)`); the
+    remediation-only flow passes `("remediation", …)`, the chained one passes nothing (the migration's texts)."""
     tree = Path(tree).resolve()
     work_dir = Path(work_dir)
     work = work_dir / "tree"
@@ -697,6 +699,8 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
         kw: dict[str, Any] = {}
         if edit_applier is not None:
             kw["edit_applier"] = edit_applier
+        if fix_scope is not None:
+            kw["fix_scope"] = fix_scope
         loop = BuildFixLoop(cfg, ws, runner, Triager(cfg), fixer, NullKnowledgeBase(), profile,
                             plan_notes=plan_notes(applied), budget=budget, script_runner=scripts,
                             edit_guard=make_edit_guard(loops, editable), **kw)
@@ -786,11 +790,12 @@ class RemediationFixer:
     def run(self, cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: list[str], applied: list[Proposal],
             manifest_paths: list[str], first_outcome: BuildOutcome | None, stop: Callable[[], bool],
             deadline: float | None, journal: Callable[[dict[str, Any]], None] | None = None,
-            outside_build: Iterable[str] = ()) -> FixResult:
-        """수정본의 프로젝트 루트를 복사한 작업 폴더에서 빌드 오류 수정 루프를 실행한다."""
+            outside_build: Iterable[str] = (), fix_scope: tuple[str, list[str]] | None = None) -> FixResult:
+        """수정본의 프로젝트 루트를 복사한 작업 폴더에서 빌드 오류 수정 루프를 실행한다.
+        ``fix_scope``는 LLM 요청의 범위와 그 줄이다. 없으면 이관의 문구를 쓴다."""
         return run_fix_loop(cfg, tree, work_dir, run_id=run_id, targets=targets, applied=applied,
                             manifest_paths=manifest_paths, first_outcome=first_outcome, stop=stop, deadline=deadline,
-                            journal=journal, outside_build=outside_build)
+                            journal=journal, outside_build=outside_build, fix_scope=fix_scope)
 
 
 __all__ = ["MIN_LOOP_SECONDS", "R_INTERRUPTED", "R_USAGE_UNKNOWN", "RemediationFixer", "check_paths", "compare_trees",

@@ -186,6 +186,15 @@ class ServerMaven:
         self.maven_probe: MavenProbe = maven_probe or maven_available
         self.journal = journal
         self.last_log: Path | None = None               # 마지막으로 실행한 Maven 명령의 로그 경로
+        # 이 실행의 모든 Maven 호출에 쓰는 JDK 폴더. None이면 서버 설정(build.java_home)의 JDK다
+        self.java_home: str | None = None
+
+    def use_java_home(self, home: str | None) -> None:
+        """이후 모든 Maven 호출이 쓸 JDK 폴더를 정한다. None이나 빈 값이면 서버 설정의 JDK로 돌아간다.
+
+        Set by the graph from `RemediationState.jdk` (a remediation-only run, docs/INTERFACES.md "v2.1z-df");
+        `readiness` keeps judging the server's JDK."""
+        self.java_home = str(home) if home else None
 
     # ------------------------------------------------------------------ 준비 상태와 저장소 호스트
     def readiness(self) -> list[str]:
@@ -310,8 +319,15 @@ class ServerMaven:
 
     def _run(self, cmd: list[str], project: Path, log_path: Path, timeout_s: float) -> ProcessResult:
         # 이관의 빌드 로그와 비교할 수 있도록 실행한 명령과 폴더를 로그에 남긴다
-        log.info("remediation mvn %s (cwd=%s)", " ".join(cmd[1:]), Path(project).as_posix())
-        return self.runner(cmd, cwd=Path(project), env=build_env(self.cfg), log_path=Path(log_path), timeout_s=timeout_s)
+        if self.java_home:
+            from sbmig.build.asis_jdk import with_java_home
+            log.info("remediation mvn %s (cwd=%s, JAVA_HOME=%s)", " ".join(cmd[1:]), Path(project).as_posix(),
+                     self.java_home)
+            env = build_env(with_java_home(self.cfg, self.java_home))
+        else:
+            log.info("remediation mvn %s (cwd=%s)", " ".join(cmd[1:]), Path(project).as_posix())
+            env = build_env(self.cfg)
+        return self.runner(cmd, cwd=Path(project), env=env, log_path=Path(log_path), timeout_s=timeout_s)
 
     def _may_force_update(self, cmd: list[str]) -> bool:
         """``-U``를 붙여 다시 실행해도 되면 True를 반환한다.

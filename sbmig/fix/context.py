@@ -194,6 +194,11 @@ PROMPT_PLAN_NOTE_PREFIXES = ("transform", "restructure", "warning", "msa", "foll
 LAYOUT_FACTS_TITLE = "Project after the restructure"   # `FixContext.layout_facts` 절 제목. 이 절은 줄이지 않는다
 # 프레임워크 프로젝트(범위 jdk-jakarta)에서 위 절 대신 넣는 절의 제목. 이 절도 줄이지 않는다
 SCOPE_FACTS_TITLE = "Scope of this run"
+# 취약점 조치만 하는 실행의 범위 이름. 이관 목표, 재구성 정보, 이관 노트를 넣지 않는다
+REMEDIATION_SCOPE = "remediation"
+# 그 실행의 verify_guide system 프롬프트 첫 문장
+REMEDIATION_VERIFY_LEAD = ("A Maven project is kept exactly as uploaded: this run only raised the versions of "
+                           "vulnerable libraries, it does not migrate the project.")
 _FIRST_WORD_RE = re.compile(r"^\s*([^\s:\[]+)")
 
 
@@ -779,8 +784,11 @@ class ContextPacker:
         budget = budget or self.cfg.llm.max_context_chars
         summary = with_target(profile_summary or ctx.profile_summary, self.cfg)     # 목표 버전은 설정에서 가져온다
         reduced = getattr(ctx, "scope", "full") == "jdk-jakarta"
+        remediation = getattr(ctx, "scope", "full") == REMEDIATION_SCOPE
         if reduced and summary and TARGET_MARK in summary:   # 프레임워크 프로젝트는 Boot 목표가 없다
             summary = summary.rsplit(TARGET_MARK, 1)[0] + TARGET_MARK + scope_target_text(self.cfg, upgrade_of(ctx))
+        elif remediation and summary and TARGET_MARK in summary:   # 취약점 조치만 하는 실행은 이관 목표가 없다
+            summary = summary.rsplit(TARGET_MARK, 1)[0]
         if case_type is None:
             m = re.search(r"case=(\w+)", summary or "")
             case_type = m.group(1) if m else None
@@ -825,11 +833,11 @@ class ContextPacker:
         secs.append(_Section("header", "Case", "\n".join(header), 0, truncatable=False))
         # 재구성 뒤 프로젝트 정보(모듈 역할, 생성 파일, 사내 규칙)는 머리말 바로 뒤에 두고 줄이지 않는다
         # 프레임워크 프로젝트는 재구성을 하지 않는다. 그 자리에 이번 실행의 범위를 넣는다
-        if reduced and getattr(ctx, "scope_facts", None):
+        if (reduced or remediation) and getattr(ctx, "scope_facts", None):
             secs.append(_Section("scope_facts", SCOPE_FACTS_TITLE, "\n".join(
                 ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.scope_facts if str(ln).strip()),
                 0.5, truncatable=False))
-        elif ctx.layout_facts and not reduced:
+        elif ctx.layout_facts and not reduced and not remediation:
             secs.append(_Section("layout_facts", LAYOUT_FACTS_TITLE, "\n".join(
                 ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.layout_facts if str(ln).strip()),
                 0.5, truncatable=False))
@@ -923,6 +931,8 @@ class ContextPacker:
         # 수정 정책은 스크립트 시스템 프롬프트에 이미 있다. always 노트는 빼고 키워드로 고른 노트만 넣는다
         notes = [n for n in self.select_notes(error_text, case_type, ctx.phase.value, context=context_text)
                  if not n.always]
+        if remediation:
+            notes = []          # 이관 노트(JDK 21, Jakarta, Spring Boot)는 이관하지 않는 실행에 맞지 않는다
         for i, n in enumerate(notes):
             body = n.body()
             if body:

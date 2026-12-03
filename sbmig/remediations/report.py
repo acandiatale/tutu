@@ -374,7 +374,7 @@ def build_report_json(state: RemediationState, paths: RunPaths, *,
         if dropped:
             row["fix_discarded"] = [f.to_dict() if hasattr(f, "to_dict") else dict(f) for f in dropped]
         rounds.append(row)
-    data = {"schema": REPORT_SCHEMA, "state_schema": SCHEMA, "state": state.to_dict(),
+    data = {"schema": REPORT_SCHEMA, "state_schema": SCHEMA, "state": _public_state(state),
             "baseline_scan": _scan_summary(base, state.baseline_scan, ignore, mode),
             "final_scan": _scan_summary(final, state.final_scan, ignore, mode),
             "ignore_actions": sorted(ignore),
@@ -392,6 +392,21 @@ def build_report_json(state: RemediationState, paths: RunPaths, *,
                                  for f in sorted(_files(shown, mode), key=lambda x: (x.identifier, x.version, x.id, x.kind))]
         data["file_findings_complete"] = bool(shown.file_complete) if shown is not None else None
     return _clean_json(data, _roots(paths))
+
+
+def _public_state(state: RemediationState) -> dict[str, Any]:
+    """report.json에 넣을 state를 만든다. JDK 기록은 경로와 설정 이름이 없는 공개용으로 바꾼다.
+    report.json은 화면에서 내려받을 수 있다. 재개에 필요한 JDK 폴더는 state.json에만 남는다."""
+    from .jdk import public_attempts, public_view
+    data = state.to_dict()
+    if "jdk" in data:
+        view = public_view(state.jdk)
+        if view is not None:
+            attempts = public_attempts(state.jdk)
+            if attempts:
+                view = {**view, "attempts": attempts}
+        data["jdk"] = view
+    return data
 
 
 def _files_scan(base: ScanResult | None, final: ScanResult | None) -> tuple[ScanResult | None, bool]:
@@ -448,6 +463,27 @@ def _reason_text(state: RemediationState, code: str) -> tuple[str, str]:
         what, step = _boundary_text(state, what, step)
     if code == "baseline_build_failed" and _tolerated(state):
         what, step = _TOLERATED_KO
+    elif code == "not_ready" and str(state.message or "").startswith(JDK_LOST_PREFIX):
+        what, step = _jdk_lost_text(state)
+    elif code == "baseline_build_failed" and str(state.message or "").startswith(TIMED_OUT_PREFIX):
+        # 올린 그대로의 JDK로 한 빌드가 시간 안에 끝나지 않았다. 그 JDK와 제한 시간을 쓴다
+        head = str(state.message).split(" | ", 1)[0]
+        what = (f"{i18n.ko_text(head)} 빌드가 끝나지 않은 프로젝트는 검사하지 않습니다.")
+        step = ("**빌드 시간 확인하기** — `baseline/build.log` 파일을 확인해 빌드가 오래 걸리는 이유를 찾은 뒤 프로젝트를 다시 "
+                "올려 주세요. 빌드에 시간이 더 필요하면 운영 담당자에게 알려 주세요.")
+    elif code == "baseline_build_failed" and str(state.message or "").startswith(FAILED_THEN_TIMED_OUT_PREFIX):
+        # 처음 JDK는 실패했고 서버 JDK로 다시 한 빌드는 시간 안에 끝나지 않았다. 둘을 따로 쓴다
+        head = str(state.message).split(" | ", 1)[0]
+        a, s = (state.jdk.tried[0], state.jdk.tried[-1]) if _usable_jdk(state) and state.jdk.tried else ({}, {})
+        what = f"{i18n.ko_text(head)} 빌드되지 않는 프로젝트는 검사하지 않습니다."
+        step = (f"**빌드 오류와 빌드 시간 확인하기** — `{a.get('log') or 'baseline/build.log'}` 파일(JDK {a.get('major')})의 "
+                f"빌드 오류를 고치고, `{s.get('log')}` 파일(JDK {s.get('major')})에서 빌드가 오래 걸린 이유를 확인한 뒤 "
+                "프로젝트를 다시 올려 주세요.")
+    elif code == "baseline_build_failed" and _usable_jdk(state) and state.jdk.fell_back:
+        # 두 JDK로 빌드해 봤으면 로그도 두 개다
+        a, s = state.jdk.tried[0], state.jdk.tried[-1]
+        step = (f"**빌드 오류 고치기** — `{a.get('log') or 'baseline/build.log'}` 파일(JDK {a.get('major')})과 "
+                f"`{s.get('log')}` 파일(JDK {s.get('major')})을 확인해 빌드 오류를 고친 뒤 프로젝트를 다시 올려 주세요.")
     if code == "candidate_build_failed" and _failed_delivery(state):
         what, step = _FAILED_INCLUDED_KO
     elif _earlier_delivery(state) and code in ("candidate_build_failed", "text_only_violation", "resolution_mismatch"):
@@ -992,15 +1028,59 @@ def _result_lines(state: RemediationState, fx: _Facts) -> list[str]:
         body += [_reason_text(state, c)[0] for c in codes[:1]]
         if _tolerated(state):
             body += _new_error_lines(state)
+    jdk_line = _jdk_line(state)
+    if jdk_line:
+        body.append(jdk_line)
     from .graph import TOLERATED_HEAD  # 순환 import를 피하려고 함수 안에서 import한다
     # 조치 전 빌드 실패 문장과 읽을 수 없는 pom의 이유(_boundary_text)는 위에서 이미 썼다. 상세로 다시 쓰지 않는다
     pom_said = codes[:1] == ["execution_boundary_refused"] and any(b.code == "unparsable_pom" for b in state.boundary)
+    # 저장된 JDK를 쓸 수 없어 끝난 작업은 위 문장이 메시지와 같은 말을 한다
     if (state.message and not (set(codes) & set(_MESSAGE_ELSEWHERE)) and not pom_said
-            and not str(state.message).startswith(TOLERATED_HEAD)):
+            and not str(state.message).startswith(TOLERATED_HEAD)
+            and not str(state.message).startswith(JDK_LOST_PREFIX)):
         ko, _raw = _known_and_raw(state.message)
         if ko:
             body.append("상세: " + " ".join(ko))
     return out + ([" ".join(dict.fromkeys(body))] if body else [])
+
+
+# 저장된 JDK를 쓸 수 없어 끝난 작업의 상태 메시지 앞부분(graph.JDK_GONE, graph.JDK_RECORD_BAD)
+JDK_LOST_PREFIX = "the JDK this run builds with "
+# 올린 그대로의 JDK로 한 조치 전 빌드가 시간 안에 끝나지 않은 작업의 상태 메시지 앞부분(graph.BASELINE_TIMED_OUT)
+TIMED_OUT_PREFIX = "the baseline build with Java "
+# 처음 JDK는 실패하고 서버 JDK 빌드는 시간 안에 끝나지 않은 작업의 상태 메시지 앞부분(graph.FAILED_THEN_TIMED_OUT)
+FAILED_THEN_TIMED_OUT_PREFIX = "the baseline build failed on Java "
+
+
+def _usable_jdk(state: RemediationState) -> bool:
+    """state의 JDK 기록이 있고 읽을 수 있으면 True를 반환한다."""
+    from .jdk import record_problem
+    return state.jdk is not None and not record_problem(state.jdk)
+
+
+def _jdk_lost_text(state: RemediationState) -> tuple[str, str]:
+    """저장된 JDK를 쓸 수 없어 끝난 작업의 (결과 줄 설명, 해야 할 일)을 반환한다."""
+    major = state.jdk.major if _usable_jdk(state) else None
+    lost = f"이 작업을 시작할 때 쓴 JDK(버전 {major})를" if isinstance(major, int) else "이 작업을 시작할 때 쓴 JDK를"
+    what = f"{lost} 서버에서 더 이상 쓸 수 없어서 이어서 빌드하지 않았습니다."
+    step = ("**운영 담당자에게 알리기** — 서버에서 그 JDK를 다시 쓸 수 있게 해 달라고 요청해 주세요. 그 뒤에 이어서 "
+            "진행하거나 프로젝트를 다시 올려 주세요.")
+    return what, step
+
+
+def _jdk_line(state: RemediationState) -> str:
+    """프로젝트를 빌드한 JDK가 서버 JDK가 아니면 그 JDK를 알리는 한 문장을 만든다.
+    두 JDK 모두에서 조치 전 빌드가 실패했으면 두 버전을 함께 쓴다. 그 밖에는 빈 문자열을 반환한다."""
+    from .jdk import public_view
+    view = public_view(state.jdk)
+    # 저장된 JDK를 쓸 수 없어 빌드하지 않고 끝난 작업에는 빌드한 JDK 문장을 쓰지 않는다
+    if view is None or state.reason == "not_ready":
+        return ""
+    # 처음 JDK 실패와 서버 JDK 시간 초과는 결과 줄 설명이 이미 말한다
+    if str(state.message or "").startswith(FAILED_THEN_TIMED_OUT_PREFIX):
+        return ""
+    from sbmig.report.markdown import remediation_jdk_line_ko
+    return remediation_jdk_line_ko({"jdk": view})
 
 
 def _tolerated_lines(state: RemediationState, fx: _Facts, codes: list[str]) -> list[str]:
@@ -1713,7 +1793,20 @@ def _record_section(L: list[str], state: RemediationState, fx: _Facts, paths: Ru
     if bb is None:
         L.append(f"**{step}. 조치 전 빌드** — 실행하지 않음")
     else:
-        L.append(f"**{step}. 조치 전 빌드** — {_build_line(bb)}" + (f" · 로그 `{bb.log}`" if bb.log else "")
+        # 서버 JDK로 바꿔 다시 빌드했을 때만 앞 시도를 따로 쓴다. 바꾸지 않았으면 아래 줄이 그 시도다
+        asis_try = (next((a for a in state.jdk.tried if a.get("source") == "asis"), None)
+                    if _usable_jdk(state) and state.jdk.source == "server" else None)
+        if asis_try is not None:
+            # 올린 그대로의 JDK로 먼저 빌드했다가 실패했다. 그 시도를 먼저 쓴다
+            a = asis_try
+            L.append(f"**{step}. 조치 전 빌드 (JDK {a.get('major')})** — 실패"
+                     + (f" · 로그 `{a.get('log')}`" if a.get("log") else ""))
+            if a.get("error"):
+                _code_block(L, str(a.get("error")))
+            else:
+                L.append("")
+        jdk_tag = f" (JDK {state.jdk.major})" if _usable_jdk(state) and state.jdk.major is not None else ""
+        L.append(f"**{step}. 조치 전 빌드{jdk_tag}** — {_build_line(bb)}" + (f" · 로그 `{bb.log}`" if bb.log else "")
                  + (" · 빌드 오류가 있어도 검사를 이어서 진행함" if _tolerated(state) else ""))
         if bb.summary and not bb.ok:
             _code_block(L, bb.summary)

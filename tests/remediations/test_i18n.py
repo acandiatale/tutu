@@ -269,6 +269,17 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
     ("ready_no_jdk", ("JDK 21 not found (build.java_home / JAVA_HOME has no release file and Maven did not report a Java "
      "version)"), ["21"]),
     ("ready_jdk_wrong", "JDK 21 required, found Java 17", ["21", "17"]),
+    ("baseline_both_jdks", "the baseline build failed on both JDKs (Java 8, then Java 21)",
+     ["JDK(버전 8)", "JDK(버전 21)"]),
+    ("baseline_jdk_timeout", "the baseline build with Java 8 did not finish within 1 minute",
+     ["JDK(버전 8)", "1분"]),
+    ("baseline_jdk_failed_then_timeout",
+     "the baseline build failed on Java 8, and the build on Java 21 did not finish within 60 minutes",
+     ["JDK(버전 8)", "JDK(버전 21)", "60분"]),
+    ("jdk_gone", ("the JDK this run builds with (Java 8) can no longer be used; the run does not go on with another "
+                  "JDK (the baseline and the candidates must be built with the same JDK)"), ["JDK(버전 8)"]),
+    ("jdk_record_bad", ("the JDK this run builds with cannot be read from its saved state; the run does not go on with "
+                        "another JDK (the baseline and the candidates must be built with the same JDK)"), ["JDK"]),
     ("ready_unsafe_args", maven_mod._unsafe_problem(["-Dmaven.wagon.http.ssl.insecure", "-s"]),
      ["-Dmaven.wagon.http.ssl.insecure", "-s"]),
     ("ready_settings_unset", "server settings.xml not configured (build.settings_file)", []),

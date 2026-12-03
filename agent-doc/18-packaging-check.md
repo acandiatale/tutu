@@ -60,8 +60,52 @@ JDK(예: JDK 8, 이미지의 `/opt/java8`)를 주면 원래 빌드 두 가지(�
   없으면 셋 다 없다). 두 보고서는 목록이 그 설정의 JDK에서 왔을 때만 산출물 비교 부분에 두 JDK를 적는다.
 - 증명 빌드가 실패하면 안내 문장은 정해진 말만 쓴다(「빌드가 `플러그인:goal` 실행에서 멈췄습니다」). Maven 줄은 `sbmig.log`와 저널에만 있다. 정규화 거절 문장은 「on this JDK」 대신 그 JDK 이름을 쓴다.
 - 쓸 수 없는 설정(폴더 없음, `bin/javac` 없음, 버전을 읽지 못함, Maven이 그 JDK로 시작하지 않음)은 사전 점검의 경고
-  `preflight: WARNING build.asis_java_home=… cannot be used: …` 한 줄이고, 실행은 설정이 없을 때와 같다. 취약점 해결만 하는
-  실행은 이 설정을 보지 않는다. 변환, 이관 빌드, 수정 루프는 언제나 `build.java_home`의 JDK다.
+  `preflight: WARNING build.asis_java_home=… cannot be used: …` 한 줄이고, 실행은 설정이 없을 때와 같다. 변환, 이관 빌드,
+  수정 루프, 이관에 이어 하는 취약점 조치는 언제나 `build.java_home`의 JDK다. 취약점 해결만 하는 실행은 아래 절이다.
+
+### 취약점 해결만 하는 실행의 JDK
+
+실행 방식 `remediation`(화면의 취약점 해결, `--flow remediation`)은 올린 그대로의 프로젝트를 빌드한다. 계약:
+`docs/INTERFACES.md` "v2.1z-df", 코드 `sbmig/remediations/jdk.py`.
+
+- JDK는 실행마다 한 번 정한다(`chain._choose_jdk`, 접수 직후). 설정이 없으면 정하지 않고 모든 것이 예전과 같다. 설정을 쓸 수
+  있고(`asis_jdk.check`, 조치 게이트웨이의 `mvn -v`) 올린 pom의 Java 수준이 그 JDK 이하이거나 적혀 있지 않으면 그 JDK, 아니면
+  서버 JDK다. effective 속성은 보지 않는다(이 실행은 조치 전 빌드 앞에 Maven을 부르지 않는다). 쓸 수 없으면 WARNING
+  `remediation: WARNING build.asis_java_home=… cannot be used`.
+- 정한 JDK는 `remediation/state.json`의 `jdk`(폴더 `home`, `major`, `source`, `level`, `tried`)와 저널 `remediation_jdk`
+  (출처, 수준, 설정 이름, 폴더)에 남는다. 조치 전 빌드, `dependency:tree`, 수정본 빌드, 수정 루프와 그 확인 빌드, 다른 파드의
+  재개까지 모든 Maven 호출이 그 JDK다(`ServerMaven.use_java_home`, 로그 `remediation mvn … (cwd=…, JAVA_HOME=…)`).
+- 조치 전 빌드가 그 JDK에서 끝까지 돌고 실패하면 서버 JDK로 한 번 더 빌드한다(저널 `remediation_jdk_fallback`, `…_done`).
+  로그는 시도마다 따로다: 처음 시도 `baseline/build.log`, 서버 JDK `baseline/build-jdk21.log`(처음 로그는 다시 쓰지 않는다).
+  시도는 빌드가 끝까지 돌았을 때만(통과든 실패든) `tried`에 남는다. 그 사이 중지되면 그 시도는 「빌드 안 함」이고 재개가 빌드한다.
+  둘 다 실패하면 FAILED `baseline_build_failed`, 메시지 `the baseline build failed on both JDKs (Java 8, then Java 21) | Java 8:
+  <첫 오류> | Java 21: <첫 오류>`. 첫 오류는 로그의 첫 컴파일 오류 줄(`normalize_step.compile_error_in_file`, 프로젝트 기준
+  경로), 없으면 `Failed to execute goal` 줄이고 Maven이 그 아래에 찍은 `dependency:` 좌표를 붙인다. 비어 있는 일은 없다. 그 밖의
+  서버 경로(홈, 로컬 저장소, settings 폴더, JDK 폴더, 실행 폴더)는 `jdk.mask_paths`가 경로 모양(`C:/…`, `file:`, 띄어쓰기)과
+  관계없이 그 폴더를 `…`로 가린다. 그 밖의 절대 경로와 UNC 경로는 파일 이름만 남긴다.
+- 처음 JDK의 빌드가 시간 초과처럼 Maven의 결론 없이 끝나면 서버 JDK로 다시 빌드하지 않는다. 시도 하나(`timed out after <N> s`)를
+  남기고 FAILED `baseline_build_failed`, 메시지 `the baseline build with Java 8 did not finish within <n> minutes | …`,
+  보고서 「JDK(버전 8)로 한 조치 전 빌드가 제한 시간 <n>분 안에 끝나지 않았습니다.」, 저널 `remediation_jdk_no_verdict`.
+- 실행 종류는 `state.json`의 `flow`(`remediation`)에 시작할 때 남는다. 재개는 이 값으로 수정 루프의 범위와 조치 전 빌드 문장을
+  정한다. 이 값이 없는 이전 state만 실행의 `report.json`을 본다(그 파일은 실행이 끝날 때 쓰므로 죽은 파드는 남기지 않는다).
+- 재개 때 저장된 폴더(지금 설정이 아니다)를 다시 확인한다(`jdk.recheck`). 없거나, 버전이 다르거나, Maven이 시작하지 않거나,
+  기록을 읽을 수 없으면(상대 경로, 다른 모양의 값) 빌드 없이 FAILED `not_ready`(저널 `remediation_jdk_unusable`). 다른 JDK로
+  바꿔 이어 가지 않는다.
+- 수정 루프의 LLM 요청은 범위 `remediation`이다(`jdk.remediation_scope_facts`): 이관 목표, 재구성 정보, 이관 노트 없이
+  「Scope of this run」에 Java 수준, JDK, 올린 버전과 고쳐도 되는 것만 넣는다. system 프롬프트는 이 루프가 받는 것만
+  보여 준다(수정은 `replace`, `write`만, pom 편집과 파일 생성·삭제·이동 API 없음, KB·`<verify>`·Jakarta 문장 없음). 이관에 이어 하는 조치의 요청은 예전 그대로다.
+- 화면이 내려받는 파일(`remediation-report.json`, 실행의 `report.json`, 두 보고서)에는 JDK 폴더와 설정 이름이 없다. 메이저
+  버전과 이유(`reason`: asis, fallback, level_above, unusable)만 있다. 폴더는 재개에 필요해서 `state.json`, 저널, 로그에만 있다.
+- 보고서: 서버 JDK가 아닌 JDK로 빌드했으면 「이 프로젝트는 작성된 Java 버전에 맞춰 JDK(버전 8)로 빌드했습니다.」(수준이 없으면
+  「pom에 Java 버전이 적혀 있지 않아」), 둘 다 실패했으면 「JDK(버전 8)와 JDK(버전 21)로 각각 빌드해 보았지만 모두
+  실패했습니다.」, 재개 때 JDK가 없으면 「이 작업을 시작할 때 쓴 JDK(버전 8)를 서버에서 더 이상 쓸 수 없어서 이어서 빌드하지
+  않았습니다.」. 영어 보고서는 처음 시도한 JDK와 그 뒤 빌드의 JDK를 적는다.
+- 한계: 이런 실행이 기다리는 동안 이미지를 이전 것으로 되돌리면 이전 코드는 저장된 JDK를 모르고 수정본을 JDK 21로 빌드한다.
+  되돌리기 전에 그런 실행은 끝까지 돌게 두고, 되돌린 뒤에는 멈춘 실행, 끊긴 실행, 확인을 기다리는 실행을 재개하지 않는다(모두 이전
+  코드가 재개한다). 서버 JDK로 다시 한 빌드가 시간 초과면 「JDK(버전 8)로 한 조치 전 빌드는 실패했고, JDK(버전 21)로 다시 한
+  빌드는 제한 시간 <n>분 안에 끝나지 않았습니다.」라고 쓴다(시도마다 `ended`). 처음 JDK 빌드 도중에 멈추면 그 시도는 남지 않고 재개가 다시 빌드한다. 화면이 보여 주는 `sbmig.log`와 저널에는 JDK
+  폴더와 설정 이름이 있다(기술 로그다. 보고서와 상태 문장에는 없다). 단독 업로드 `POST /api/remediations`(in-process만, 화면은 쓰지 않는다)는 JDK를
+  정하지 않는다.
 
 원래 빌드에 쓰는 시간은 `timeout_minutes`까지이고, 실행에 시간 예산이 있으면 남은 시간의 `budget_share`까지다. 60초가
 안 남으면 빌드하지 않고 `unknown`으로 적는다. 산출물을 읽는 시간도 같은 상한 안에 든다.

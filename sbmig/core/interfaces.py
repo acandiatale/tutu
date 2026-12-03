@@ -375,7 +375,8 @@ class FixContext(BaseModel):
     # 이관 범위와 그 범위에서 LLM이 지켜야 할 사실. full이면 scope_facts는 빈 목록이다.
     # jdk-jakarta면 시스템 프롬프트가 범위를 줄인 실행용 소개를 쓴다. scope_facts는 "Project after the restructure" 대신
     # "Scope of this run" 절이 된다
-    scope: Literal["full", "jdk-jakarta"] = "full"
+    # remediation이면 취약점 조치만 하는 실행이다. 이관 목표와 이관 노트 없이 "Scope of this run" 절만 넣는다
+    scope: Literal["full", "jdk-jakarta", "remediation"] = "full"
     scope_facts: list[str] = Field(default_factory=list)
     # 이 케이스의 오류를 남긴 다른 케이스의 시도를 설명하는 절의 본문. 그런 시도가 없으면 빈 문자열이다.
     # `earlier_fix_text`가 길이를 제한해서 만든다. 패커는 자르지 않고 그대로 넣는다

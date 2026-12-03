@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 SCHEMA = 1
+REMEDIATION_FLOW = "remediation"         # 이관 없이 조치만 하는 실행의 `RemediationState.flow` 값
 REMEDIATIONS_DIR = "_remediations"       # 웹 출력 폴더 아래. `_`로 시작해서 이관 실행 목록에 나오지 않는다
 
 # ---------------------------------------------------------------------------- 상태
@@ -720,6 +721,31 @@ class RoundState(Record):
 
 
 @dataclass
+class BuildJdk(Record):
+    """취약점 조치만 하는 실행이 모든 Maven 호출에 쓰는 JDK를 담는 데이터 클래스.
+    ``home``이 비어 있으면 서버 설정의 JDK다.
+
+    Chosen once per remediation-only run (`sbmig.remediations.jdk.choose`) and stored in the state, so a resume
+    in another process builds with the same JDK. `source`: `asis` (the folder of `build.asis_java_home`) or
+    `server`. `tried` holds one entry per baseline attempt only when the baseline fell back from the as-is JDK
+    to the server's (`{"major", "source", "ok", "error", "log"}`). Contract: docs/INTERFACES.md "v2.1z-df"."""
+    major: int | None = None          # 지금 빌드에 쓰는 JDK의 메이저 버전
+    home: str = ""                    # 올린 그대로의 JDK 폴더. 비어 있으면 서버 JDK다
+    source: str = "server"            # asis 또는 server
+    level: int | None = None          # pom에서 읽은 프로젝트의 Java 수준. 선언이 없으면 None이다
+    server_major: int | None = None   # 서버 JDK의 메이저 버전
+    asis_major: int | None = None     # 쓸 수 있는 build.asis_java_home JDK의 메이저 버전
+    why: str = ""                     # 이렇게 고른 이유(영어, 운영자용)
+    tried: list[dict] = field(default_factory=list)
+    _omit_empty = ("tried",)
+
+    @property
+    def fell_back(self) -> bool:
+        """조치 전 빌드가 올린 그대로의 JDK에서 실패해 서버 JDK로 한 번 더 빌드했으면 True를 반환한다."""
+        return len(self.tried) > 1
+
+
+@dataclass
 class RemediationState(Record):
     """작업 하나의 상태 전체(``state.json``)를 담는 데이터 클래스.
     - ``next_node``: 재개할 때 처음부터 다시 실행할 노드
@@ -762,10 +788,21 @@ class RemediationState(Record):
     # 빌드 산출물을 뺐을 때 조치 전 검사에 올린 original/scan-source.zip의 sha256. 처음 만들 때 기록한다
     # 비어 있으면 JSON에 넣지 않는다. 그래서 이전 버전이 쓴 state와 모양이 같다
     scan_source_sha256: str = ""
+    # 조치만 하는 실행이 빌드에 쓰는 JDK. build.asis_java_home이 없거나 이관에 이어 실행하면 None이고 JSON에 넣지 않는다
+    jdk: BuildJdk | None = None
+    # 실행 종류. 이관 없이 조치만 하는 실행이면 시작할 때 "remediation"을 기록한다. 이관에 이어 실행하면 빈 값이고 JSON에 넣지 않는다
+    # 재개할 때 수정 루프의 범위와 조치 전 빌드 문장을 이 값으로 정한다
+    flow: str = ""
     schema: int = SCHEMA
     _nested = {"intake": IntakeResult, "boundary": BoundaryFinding, "baseline_build": BuildOutcome,
-               "rounds": RoundState, "delivery": DeliveryInfo, "residuals": Residual}
-    _omit_empty = ("scan_source_sha256",)
+               "rounds": RoundState, "delivery": DeliveryInfo, "residuals": Residual, "jdk": BuildJdk}
+    _omit_empty = ("scan_source_sha256", "flow")
+    _omit_none = ("jdk",)
+
+    @property
+    def remediation_only(self) -> bool:
+        """이관 없이 조치만 하는 실행으로 시작했으면 True를 반환한다. 이 값이 없는 이전 state면 False다."""
+        return self.flow == REMEDIATION_FLOW
 
 
 class RunPaths:

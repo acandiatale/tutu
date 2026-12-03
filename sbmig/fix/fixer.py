@@ -61,6 +61,8 @@ from sbmig.core.workspace import Workspace
 from .client import LLMError, RecordingClient, llm_call_in_flight, messages_hash, usage_from
 from .context import (
     ASIS_LABEL,
+    REMEDIATION_SCOPE,
+    REMEDIATION_VERIFY_LEAD,
     TARGET_MARK,
     ContextPacker,
     PackedContext,
@@ -87,6 +89,15 @@ from .script_protocol import (
 log = logging.getLogger("sbmig.fix.fixer")
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+# 취약점 조치만 하는 실행의 프롬프트에서 빼는 헬퍼 API 표의 줄. 그 실행의 수정 검사가 이 동작을 거절한다
+REMEDIATION_REFUSED_API = ("| `p.create(", "| `p.pom(")
+# 취약점 조치만 하는 실행의 user 템플릿에서 바꾸는 문구. 그 루프는 스크립트를 저장하지 않고 <verify>를 쓰지 않는다
+REMEDIATION_USER_EDITS = (
+    ("a `<script>` for the same case in other projects (stored for reuse; it must fix", "a `<script>` for the same case (it must fix"),
+    ("it replaces {{ base_label }} for later projects, so it must", "it replaces {{ base_label }}, so it must"),
+    ("The orchestrator runs the new script here and stores it;", "The orchestrator runs the new script here;"),
+    ("<verify> (only after a major upgrade), ", ""),
+)
 MAX_SERVED_FILES = 6
 SERVED_MIN_FILE_CHARS = 2000   # 요청 파일 하나에 보내는 최소 문자 수
 SERVED_RESERVE_CHARS = 4000    # 문맥 메시지에서 파일 밖(grep 결과, 안내 문구)에 남겨 두는 문자 수
@@ -161,6 +172,7 @@ def load_script_prompts(version: str = "v1", extra_imports: tuple[str, ...] = ()
     """수정 스크립트 요청의 system 프롬프트와 user 템플릿을 읽는다. 헬퍼 API 표와 허용 import도 채워 넣는다.
     목표 버전 `{{ target }}`은 프롬프트 파일에 쓰지 않고 `target` 인자로 채운다.
     ``scope``가 ``jdk-jakarta``이면 프레임워크 프로젝트용 소개와 규칙이 들어간다.
+    ``scope``가 ``remediation``이면 이관하지 않고 라이브러리 버전만 올린 실행용 소개와 규칙이 들어간다.
     ``upgrade``가 있으면 프레임워크 업그레이드를 적용한 실행용 문장이 들어간다.
 
     The helper API block comes from `sbmig.script.helper_api_doc` when provided, else from the table in
@@ -174,13 +186,23 @@ def load_script_prompts(version: str = "v1", extra_imports: tuple[str, ...] = ()
     if not sys_path.exists() or not user_path.exists():
         raise FileNotFoundError(f"script prompt version {version!r} not found in {PROMPTS_DIR}")
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
+    helper_api = script_helper_api_doc(extra_imports, timeout_s)
+    if scope == "remediation":
+        # 취약점 조치만 하는 실행은 pom 수정과 파일 생성, 삭제, 이동을 거절한다. 그 API 줄은 보여 주지 않는다
+        helper_api = "\n".join(ln for ln in helper_api.split("\n") if not ln.startswith(REMEDIATION_REFUSED_API))
+        helper_api = helper_api.replace(" (a new file: UTF-8, `\\n`)", "")
     system = env.from_string(sys_path.read_text(encoding="utf-8")).render(
-        helper_api=script_helper_api_doc(extra_imports, timeout_s),
+        helper_api=helper_api,
         allowed_imports=", ".join(f"`{m}`" for m in script_allowed_imports(extra_imports)),
         target=target or target_text(None), scope=scope or "full",
         java=java or str(TargetConfig().java_version),
         upgrade=tuple(plain_version(v) for v in upgrade) if upgrade and scope == "jdk-jakarta" else None)
-    user_t = env.from_string(user_path.read_text(encoding="utf-8"))
+    user_text = user_path.read_text(encoding="utf-8")
+    if scope == "remediation":
+        # 취약점 조치만 하는 실행은 스크립트를 KB에 두지 않고 <verify>도 받지 않는다. 그 문구를 뺀다
+        for old, new in REMEDIATION_USER_EDITS:
+            user_text = user_text.replace(old, new)
+    user_t = env.from_string(user_text)
     return system.strip() + "\n", user_t
 
 
@@ -397,6 +419,7 @@ class LLMFixer:
         self.script_checker = script_checker
         self._script_prompts: Optional[tuple[str, jinja2.Template]] = None
         self._reduced_prompts: Optional[tuple[str, jinja2.Template]] = None   # 범위 jdk-jakarta용 프롬프트
+        self._remediation_prompts: Optional[tuple[str, jinja2.Template]] = None   # 취약점 조치만 하는 실행용 프롬프트
         # 프레임워크를 업그레이드한 실행용 프롬프트. (올린 버전, Spring Boot 버전)마다 둔다
         self._upgrade_prompts: dict[tuple[str, str], tuple[str, jinja2.Template]] = {}
         # verify_guide는 텍스트만 반환한다. 그래서 사용량을 여기 남긴다. 수정 루프가 이 값을 예산에 반영한다
@@ -442,8 +465,11 @@ class LLMFixer:
         packed: Optional[PackedContext] = None
         try:
             # 프레임워크 프로젝트(범위 jdk-jakarta)는 재구성과 Boot 목표가 없는 system 프롬프트를 쓴다
-            system, user_t = (self.script_prompts("jdk-jakarta", upgrade_of(ctx))
-                              if getattr(ctx, "scope", "full") == "jdk-jakarta" else self.script_prompts())
+            # 취약점 조치만 하는 실행은 이관 목표가 없는 system 프롬프트를 쓴다
+            scope = getattr(ctx, "scope", "full")
+            system, user_t = (self.script_prompts("jdk-jakarta", upgrade_of(ctx)) if scope == "jdk-jakarta"
+                              else self.script_prompts(REMEDIATION_SCOPE) if scope == REMEDIATION_SCOPE
+                              else self.script_prompts())
             log.info("script prompt for %s (%s%s): packing %d error(s) (%d advisory hint(s), %d KB hint(s), %d "
                      "reference file(s)%s)", cluster.id, mode, f" of v{base.version}" if mode == "augment" and base
                      else "", len(cluster.errors), len(ctx.advisory_hints), len(ctx.kb_hints), len(ctx.reference_files),
@@ -675,8 +701,13 @@ class LLMFixer:
         lang = describe_language(self.cfg)
         # 프레임워크 프로젝트(범위 jdk-jakarta)에는 Boot 목표가 없다. Java와 jakarta만 목표로 쓴다
         reduced = ctx is not None and getattr(ctx, "scope", "full") == "jdk-jakarta"
+        # 취약점 조치만 하는 실행에는 이관 목표가 없다. 첫 문장을 바꾸고 요약의 목표 부분을 뺀다
+        remediation = ctx is not None and getattr(ctx, "scope", "full") == REMEDIATION_SCOPE
         target = scope_target_text(self.cfg, upgrade_of(ctx)) if reduced else target_text(self.cfg)
         system = load_verify_prompt(self.cfg.llm.prompt_version, target).replace("{{ language }}", lang)
+        if remediation:
+            system = system.replace(f"A Maven project is being migrated automatically to {target}.",
+                                    REMEDIATION_VERIFY_LEAD, 1)
         # 이 안내는 수정을 적용한 직후, 재빌드 전에 만든다. 빌드가 통과했다고 쓰면 안 된다
         parts = [("A fix applied to this project raised a dependency's major version or replaced a library. The "
                   "build has not been re-run yet; the runtime is unverified. Write the 운영자 확인 사항 for the "
@@ -685,6 +716,8 @@ class LLMFixer:
             summary = with_target(ctx.profile_summary, self.cfg)
             if reduced and TARGET_MARK in summary:
                 summary = summary.rsplit(TARGET_MARK, 1)[0] + TARGET_MARK + target
+            elif remediation and TARGET_MARK in summary:
+                summary = summary.rsplit(TARGET_MARK, 1)[0]
             parts.append(f"## Project\n{asis_line(summary)}")
         if cluster is not None:
             errors = dedupe_errors(cluster.errors)
@@ -717,6 +750,7 @@ class LLMFixer:
         """스크립트 요청의 system 프롬프트와 user 템플릿을 반환한다.
         처음 쓸 때 `llm.prompt_version`으로 읽고, 그 버전이 없으면 v1을 쓴다.
         ``scope``가 ``jdk-jakarta``이면 프레임워크 프로젝트용 프롬프트를 반환한다.
+        ``scope``가 ``remediation``이면 취약점 조치만 하는 실행용 프롬프트를 반환한다.
         ``upgrade``가 있으면 프레임워크를 업그레이드한 실행용 프롬프트를 반환한다.
 
         The reduced prompts are cached in `_reduced_prompts`, apart from `_script_prompts`; the upgraded ones per
@@ -734,6 +768,17 @@ class LLMFixer:
                     got = load_script_prompts("v1", extra, timeout, target_text(self.cfg), "jdk-jakarta", java, key)
                 self._upgrade_prompts[key] = got
             return self._upgrade_prompts[key]
+        if scope == REMEDIATION_SCOPE:
+            if self._remediation_prompts is None:
+                extra = tuple(self.cfg.script.extra_allowed_imports)
+                timeout = self.cfg.script.timeout_seconds
+                try:
+                    self._remediation_prompts = load_script_prompts(self.cfg.llm.prompt_version, extra, timeout,
+                                                                    target_text(self.cfg), REMEDIATION_SCOPE)
+                except FileNotFoundError:
+                    self._remediation_prompts = load_script_prompts("v1", extra, timeout, target_text(self.cfg),
+                                                                    REMEDIATION_SCOPE)
+            return self._remediation_prompts
         if scope == "jdk-jakarta":
             if self._reduced_prompts is None:
                 extra = tuple(self.cfg.script.extra_allowed_imports)

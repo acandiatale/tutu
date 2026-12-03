@@ -1518,6 +1518,41 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   that decides whether to replace somebody's binary must fail towards "leave it as it is". And the PM's own
   rule "a letter directly before the dot" made `commons-lang3.3.12.0.jar` unreadable: run a rule over real
   names before writing it into a fix list.
+- **A remediation-only run keeps the project as uploaded: the JDK that builds it, and what its fix loop is
+  told (2026-12-03, v2.1z-df).** The user ran "취약점 조치만" on a Java 8 project: `baseline_build_failed`,
+  an old Lombok's `IllegalAccessError` on JDK 21 ("Java 8버전 프로젝트다!"); the full flow had succeeded because
+  the migration raises Lombok. Now such a run chooses ONE JDK at its start (`sbmig/remediations/jdk.py`: the
+  JDK of `build.asis_java_home`, v2.1z-dc, when usable and wanted for the project's level, else the
+  server's), stores it in the remediation's state, and every Maven call of the run uses it. Contract
+  `docs/INTERFACES.md` "v2.1z-df", operators `agent-doc/18-packaging-check.md`. Rules that are easy to break:
+  (1) **A baseline and its candidate are never built on different JDKs.** A resume uses the stored JDK and
+  ends `not_ready` when it is gone; nothing switches silently. With the setting null and for the chained
+  remediation after a migration every output is identical to the code before.
+  (2) **The second attempt (the server's JDK) is made only after a build that ENDED and failed.** A timeout
+  says nothing about the JDK: the slow project then failed on JDK 21 for the old Lombok and the run said
+  "failed on both JDKs". Each attempt is recorded as what it was, keeps a log of its own, and every
+  sentence about two attempts is made from the two kinds.
+  (3) **The fix loop of this flow has a scope of its own.** It had told the model that the project is being
+  migrated to JDK 21, Spring Boot 4 and Jakarta (`<release>21</release>`, "Lombok >= 1.18.30") while the
+  run keeps a Java 8 project on JDK 8. The remediation-only prompt says what the run does and offers only
+  what this loop's guard accepts; the full, reduced and upgrade prompts are pinned by hash and were
+  compared byte for byte on real requests.
+  (4) **What kind of run it is lives in the remediation's own state** (`flow`): the run's `report.json` is
+  written at the END of a run, so a build pod killed during the remediation left none and the resumed run
+  got the migration's prompt.
+  (5) No setting name and no server path in a report, the guide, the status or a served file; a recorded
+  error is masked by the server's known folders as literal prefixes (a pattern alone missed `C:/Users/…`,
+  `file:` and a folder name with a space), only at a path start (a URL that contains such a folder keeps
+  its path).
+  Known limits are in the contract (the standalone upload, an image rollback while such a run waits, the
+  run's log and journal).
+  **Lessons:** the first review found the JDK of every Maven call RIGHT and eight defects in what the run
+  says, records and tells the model: for a change of "which tool runs", review what is said about it as
+  hard as the choice itself. "A fix loop that really fixes" was first run in the THIRD pass: two
+  implementers and the reviewer had only used a fake LLM that declines; ask for the success path by name.
+  The implementer was stopped by accident in the middle of a fix list: a hand-over file for a NEW agent
+  ("read `git diff`, find per item what is done, half done, not started; do not trust half-written code")
+  finished it without loss.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

@@ -335,6 +335,23 @@ class _Holder:
         self._unknown_noted: set[str] = set()
         # deliver_failed_candidate가 남겨 둔 이전 결과 ZIP이 빌드로 확인되지 않은 것이면 True
         self.kept_unconfirmed = False
+        # 이관 없이 조치만 하는 실행이면 True다. run_remediation이 정한다
+        self.remediation_only = False
+        self.apply_jdk()
+
+    def apply_jdk(self) -> None:
+        """state에 정한 JDK를 Maven 게이트웨이에 알린다. JDK를 정하지 않은 실행이면 아무것도 하지 않는다."""
+        jdk = self.state.jdk
+        use = getattr(getattr(self.c, "maven", None), "use_java_home", None)
+        # 읽을 수 없는 기록이면 JDK를 정하지 않는다. run_remediation이 그 작업을 빌드 없이 끝낸다
+        if jdk is not None and callable(use) and _jdk_usable(jdk):
+            use(jdk.home or None)
+
+    @property
+    def build_cfg(self) -> Any:
+        """수정 루프가 빌드에 쓸 설정을 반환한다. 이 실행의 JDK가 서버 JDK가 아니면 그 JDK로 바꾼 복사본이다."""
+        from .jdk import build_cfg
+        return build_cfg(self.cfg, self.state.jdk if _jdk_usable(self.state.jdk) else None)
 
     # -- plumbing
     def save(self) -> None:
@@ -431,6 +448,10 @@ class _Holder:
         given = Path(outcome.log) if getattr(outcome, "log", "") else None
         outcome.log = self.rel(given if given is not None and given.is_absolute() and given.exists() else log_path)
         outcome.summary = scrub_message(outcome.summary or "", self.paths.root, 4000)
+        if outcome.summary:
+            # Maven이 요약에 남긴 서버 폴더(홈, 로컬 저장소, JDK 등)를 가린다. 그런 경로가 없으면 요약은 그대로다
+            from .jdk import mask_paths
+            outcome.summary = mask_paths(outcome.summary, None, _server_roots(self), keep_lines=True)
         return outcome
 
     @property
@@ -1035,7 +1056,21 @@ def _baseline_build(h: _Holder) -> str | None:
     tree = h.baseline_tree
     _safe_rmtree(tree)
     c.intake.copy_tree(h.paths.accepted, tree, h.paths_list)
-    outcome = h.build_outcome(c.maven.package(h.project(tree), h.paths.baseline_log, h.stop, **h.target_kw), h.paths.baseline_log)
+    jdk = st.jdk if _jdk_usable(st.jdk) else None
+    if jdk is not None and jdk.source == "server" and any(a.get("source") == "asis" for a in jdk.tried):
+        # 올린 그대로의 JDK로 한 빌드는 이미 끝까지 실행되어 실패했다. 서버 JDK 시도만 한다(그 로그는 다시 쓰지 않는다)
+        outcome = _baseline_on_server_jdk(h, tree, fresh=False)
+    else:
+        outcome = h.build_outcome(c.maven.package(h.project(tree), h.paths.baseline_log, h.stop, **h.target_kw),
+                                  h.paths.baseline_log)
+        st.baseline_build = outcome
+        if not outcome.ok and jdk is not None and jdk.home and not h.stop():
+            if not _has_verdict(outcome):
+                # 시간 초과처럼 Maven의 결론 없이 끝난 빌드는 JDK 탓이 아니다. 다른 JDK로 다시 빌드하지 않는다
+                return _asis_without_verdict(h, outcome, tree)
+            # 올린 그대로의 JDK에서 실패했다. 서버 JDK로 한 번만 더 빌드한다(수준을 선언하지 않은 Java 17 프로젝트도 있다)
+            _record_asis_attempt(h, outcome, tree)
+            outcome = _baseline_on_server_jdk(h, tree, fresh=True)
     st.baseline_build = outcome
     if not outcome.ok:
         if h.stop():
@@ -1050,8 +1085,144 @@ def _baseline_build(h: _Holder) -> str | None:
             log.warning("remediation %s: the baseline build failed (%d error(s), %s); going on with the scan because "
                         "the failure is tolerated for this run", st.id, errors, outcome.log)
             return "baseline_scan"
+        if jdk is not None and jdk.fell_back:
+            return h.finish(FAILED, R_BASELINE_BUILD_FAILED, _both_jdks_failed(jdk, _timeout_seconds(h) / 60.0))
         return h.finish(FAILED, R_BASELINE_BUILD_FAILED, outcome.summary)
     return "baseline_scan"
+
+
+def _jdk_usable(jdk: Any) -> bool:
+    """state에 저장된 JDK 기록을 읽을 수 있으면 True를 반환한다. 없거나 모양이 다르면 False다."""
+    from .jdk import record_problem
+    return jdk is not None and not record_problem(jdk)
+
+
+def _has_verdict(outcome: Any) -> bool:
+    """빌드가 Maven의 결론(성공이나 실패)으로 끝났으면 True를 반환한다. 시간 초과나 실행하지 못한 빌드는 False다."""
+    return not outcome.timed_out and outcome.exit_code is not None
+
+
+# 올린 그대로의 JDK로 한 조치 전 빌드가 시간 안에 끝나지 않았을 때 상태 메시지의 첫 문장(i18n 규칙 baseline_jdk_timeout)
+BASELINE_TIMED_OUT = "the baseline build with Java {m} did not finish within {n}"
+# 서버 JDK로 한 두 번째 시도가 시간 안에 끝나지 않았을 때 상태 메시지의 첫 문장(i18n 규칙 baseline_jdk_failed_then_timeout)
+FAILED_THEN_TIMED_OUT = "the baseline build failed on Java {a}, and the build on Java {s} did not finish within {n}"
+
+
+def minutes_text(minutes: float) -> str:
+    """제한 시간을 영어로 쓴다. 1이면 "1 minute", 그 밖에는 "N minutes"다."""
+    n = f"{minutes:g}"
+    return f"{n} minute" if n == "1" else f"{n} minutes"
+
+
+def _timeout_seconds(h: _Holder) -> float:
+    """빌드 한 번의 제한 시간(초)을 반환한다."""
+    return float(getattr(h.cfg.remediation, "build_timeout_minutes", 0) or 0) * 60.0
+
+
+def _asis_without_verdict(h: _Holder, outcome: Any, tree: Path) -> str | None:
+    """올린 그대로의 JDK로 한 조치 전 빌드가 결론 없이 끝났을 때 시도 하나를 기록하고 FAILED로 끝낸다.
+    시간 초과면 그 JDK와 제한 시간을 상태 메시지에 넣는다. 다른 JDK로 다시 빌드하지 않는다.
+
+    Same status and reason as a timed-out baseline without the setting (`baseline_build_failed`, the build summary
+    in the message); the attempt's error is `timed out after N s`, else the first error line of the build."""
+    st, jdk = h.state, h.state.jdk
+    secs = _timeout_seconds(h)
+    err = f"timed out after {secs:.0f} s" if outcome.timed_out else _attempt_error(h, outcome, tree)
+    jdk.tried = [{"major": jdk.major, "source": "asis", "ok": False, "ended": False, "error": err, "log": outcome.log}]
+    h.journal({"event": "remediation_jdk_no_verdict", "major": jdk.major, "timed_out": bool(outcome.timed_out),
+               "error": err, "log": outcome.log})
+    log.warning("remediation %s: the baseline build on Java %s ended without a result from Maven (%s); the other JDK "
+                "is not tried", st.id, jdk.major, err)
+    if outcome.timed_out:
+        head = BASELINE_TIMED_OUT.format(m=jdk.major, n=minutes_text(secs / 60.0))
+        return h.finish(FAILED, R_BASELINE_BUILD_FAILED, " | ".join(x for x in (head, outcome.summary) if x))
+    return h.finish(FAILED, R_BASELINE_BUILD_FAILED, outcome.summary)
+
+
+def _attempt_error(h: _Holder, outcome: Any, tree: Path) -> str:
+    """끝까지 실행된 빌드 시도의 첫 오류 한 줄을 반환한다. 로그 파일의 첫 컴파일 오류가 먼저다."""
+    from .jdk import first_error
+    return first_error(h.paths.root / str(outcome.log or ""), h.project(tree), outcome.summary,
+                       known_roots=_server_roots(h))
+
+
+def _server_roots(h: _Holder) -> list[str]:
+    """오류 줄에서 가릴 서버 폴더 목록을 반환한다. 로컬 저장소, settings 파일의 폴더, JDK 폴더, 실행 폴더다.
+    홈 폴더는 ``jdk.mask_paths``가 늘 더한다."""
+    b = getattr(h.cfg, "build", None)
+    out = [getattr(b, "local_repo", None), getattr(b, "java_home", None), getattr(b, "asis_java_home", None)]
+    settings = getattr(b, "settings_file", None)
+    if settings:
+        out.append(str(Path(str(settings)).expanduser().parent))
+    jdk = h.state.jdk
+    if jdk is not None and isinstance(getattr(jdk, "home", None), str):
+        out.append(jdk.home)
+    out += [str(h.paths.root), str(h.paths.root.parent)]
+    return [str(x) for x in out if x]
+
+
+def _record_asis_attempt(h: _Holder, first: Any, tree: Path) -> None:
+    """끝까지 실행되어 실패한 올린 그대로의 JDK 빌드를 기록하고 이후 모든 Maven 호출을 서버 JDK로 바꾼다.
+    바꾼 상태를 바로 저장한다. 그 뒤에 끝나도 재개는 서버 JDK로만 빌드한다."""
+    from .jdk import SETTING
+    st, jdk = h.state, h.state.jdk
+    asis_major, server = jdk.major, jdk.server_major
+    err = _attempt_error(h, first, tree)
+    jdk.tried = [{"major": asis_major, "source": "asis", "ok": False, "ended": True, "error": err, "log": first.log}]
+    jdk.home, jdk.source, jdk.major = "", "server", server
+    jdk.why = f"the baseline build failed on Java {asis_major} of {SETTING}; tried once more on the server's JDK"
+    h.apply_jdk()
+    h.save()
+    h.journal({"event": "remediation_jdk_fallback", "from_major": asis_major, "to_major": server,
+               "setting": SETTING, "error": err, "log": first.log})
+    log.warning("remediation %s: the baseline build failed on Java %s (%s): %s; building once more on the server's "
+                "Java %s", st.id, asis_major, SETTING, err, server)
+
+
+def _baseline_on_server_jdk(h: _Holder, tree: Path, *, fresh: bool) -> Any:
+    """조치 전 빌드를 서버 JDK로 실행하고 그 결과를 반환한다. 로그는 ``baseline/build-jdk<N>.log``다.
+    빌드가 끝까지 실행되었을 때만(통과든 실패든) ``state.jdk.tried``에 기록한다. 중지로 끝나면 기록하지 않는다.
+
+    `fresh=False` = a resume after the as-is attempt was recorded: the copy made by the node is used as it is.
+    A stop before or during this build leaves the attempt "not built"; the resume builds it."""
+    st, c, jdk = h.state, h.c, h.state.jdk
+    server = jdk.server_major
+    if fresh:
+        # 첫 빌드가 남긴 결과물이 섞이지 않게 복사본을 새로 만든다
+        _safe_rmtree(tree)
+        c.intake.copy_tree(h.paths.accepted, tree, h.paths_list)
+    log_path = h.paths.baseline_log.with_name(f"build-jdk{server}.log")
+    outcome = h.build_outcome(c.maven.package(h.project(tree), log_path, h.stop, **h.target_kw), log_path)
+    if h.stop() and not outcome.ok:
+        return outcome
+    jdk.tried = [a for a in jdk.tried if a.get("source") != "server"]
+    ended = _has_verdict(outcome)
+    err = ("" if outcome.ok else _attempt_error(h, outcome, tree) if ended
+           else f"timed out after {_timeout_seconds(h):.0f} s" if outcome.timed_out else _attempt_error(h, outcome, tree))
+    jdk.tried.append({"major": server, "source": "server", "ok": bool(outcome.ok), "ended": ended, "error": err,
+                      "log": outcome.log})
+    h.journal({"event": "remediation_jdk_fallback_done", "major": server, "ok": bool(outcome.ok), "ended": ended,
+               **({} if outcome.ok else {"error": jdk.tried[-1]["error"]})})
+    if outcome.ok:
+        log.info("remediation %s: the baseline build passed on the server's Java %s; the run goes on with it",
+                 st.id, server)
+    return outcome
+
+
+# 두 JDK 모두에서 조치 전 빌드가 실패했을 때 상태 메시지의 첫 문장(i18n 규칙 baseline_both_jdks)
+BOTH_JDKS_FAILED = "the baseline build failed on both JDKs (Java {a}, then Java {s})"
+
+
+def _both_jdks_failed(jdk: Any, minutes: float = 0.0) -> str:
+    """두 JDK로 해 본 조치 전 빌드의 상태 메시지를 만든다. JDK마다 첫 오류를 붙인다. 설정 이름은 넣지 않는다.
+    두 번째 시도가 결론 없이 끝났으면(시간 초과) "실패"가 아니라 "제한 시간 안에 끝나지 않음"으로 쓴다."""
+    a, s = jdk.tried[0], jdk.tried[-1]
+    if s.get("ended", True) is False:
+        head = FAILED_THEN_TIMED_OUT.format(a=a.get("major"), s=s.get("major"), n=minutes_text(minutes))
+    else:
+        head = BOTH_JDKS_FAILED.format(a=a.get("major"), s=s.get("major"))
+    return " | ".join([head, f"Java {a.get('major')}: {a.get('error') or '-'}",
+                       f"Java {s.get('major')}: {s.get('error') or '-'}"])
 
 
 def _read_log(h: _Holder, outcome: Any) -> str:
@@ -2025,7 +2196,12 @@ def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
         kept = h.outside_build
         if kept and takes_keyword(c.fixer.run, "outside_build"):
             extra["outside_build"] = kept                 # 이관이 빌드 밖에 남겨 둔 파일은 수정 루프가 다루지 않는다
-        res = c.fixer.run(h.cfg, h.project(cand), work, run_id=f"{st.id}-fix-r{r}",
+        if h.remediation_only and takes_keyword(c.fixer.run, "fix_scope"):
+            # 이관하지 않는 실행이다. LLM에 이관 목표 대신 이 실행의 범위를 알린다
+            from .jdk import remediation_scope_facts
+            extra["fix_scope"] = ("remediation", remediation_scope_facts(h.cfg, st.jdk, h.project(cand),
+                                                                         _applied_proposals(h, r)))
+        res = c.fixer.run(h.build_cfg, h.project(cand), work, run_id=f"{st.id}-fix-r{r}",
                           targets=list(getattr(st, "build_targets", None) or []),
                           applied=_applied_proposals(h, r), manifest_paths=h.project_paths, first_outcome=outcome,
                           stop=h.stop, deadline=deadline, journal=h.journal, **extra)
@@ -2640,8 +2816,10 @@ def build_graph(holder: Any) -> Any:
 
 
 def run_remediation(state: RemediationState, paths: RunPaths, cfg: Any, components: Components, *,
-                    save: Callable[[RemediationState], None], journal: Journal, stop: StopCheck) -> RemediationState:
+                    save: Callable[[RemediationState], None], journal: Journal, stop: StopCheck,
+                    remediation_only: bool = False) -> RemediationState:
     """취약점 조치 하나를 ``state.next_node``부터 실행한다.
+    ``remediation_only``면 이관 없이 조치만 하는 실행이다. 수정 루프의 LLM 요청이 그 범위를 쓴다.
     끝 상태나 대기 상태(AWAITING_CONFIRMATION / STOPPED)가 되면 멈춘다.
     노드 경계마다 ``save``를 호출한다.
     - 이미 끝 상태면 결과 ZIP 기록과 남은 보고서만 맞추고 반환한다
@@ -2658,14 +2836,55 @@ def run_remediation(state: RemediationState, paths: RunPaths, cfg: Any, componen
         return state
     _recover_accepted(paths)
     holder = _Holder(state, paths, cfg, components, save, journal, stop)
+    # 조치만 하는 실행으로 시작한 state면 호출한 쪽이 알려 주지 않아도 그 범위를 쓴다
+    holder.remediation_only = bool(remediation_only) or state.remediation_only
     if state.status in RESUMABLE or state.status == QUEUED:
         state.reason, state.message = "", ""
+    if _stored_jdk_unusable(holder):
+        return holder.state
     graph = build_graph(holder)
     max_rounds = int(getattr(cfg.remediation, "max_rounds", 3) or 3)
     limit = RECURSION_BASE + RECURSION_PER_ROUND * max(1, max_rounds)
     graph.invoke(RemediationGraphState(id=state.id, node="", round=state.round, halt=False, next=""),
                  config={"recursion_limit": limit})
     return holder.state
+
+
+# 재개할 때 저장된 JDK를 쓸 수 없으면 남기는 상태 메시지(i18n 규칙 jdk_gone)
+JDK_GONE = ("the JDK this run builds with (Java {m}) can no longer be used; the run does not go on with another JDK "
+            "(the baseline and the candidates must be built with the same JDK)")
+# 저장된 JDK 기록을 읽을 수 없을 때의 상태 메시지(i18n 규칙 jdk_record_bad)
+JDK_RECORD_BAD = ("the JDK this run builds with cannot be read from its saved state; the run does not go on with "
+                  "another JDK (the baseline and the candidates must be built with the same JDK)")
+
+
+def _stored_jdk_unusable(h: _Holder) -> bool:
+    """이어서 실행하는 작업의 저장된 JDK를 더 이상 쓸 수 없으면 FAILED ``not_ready``로 끝내고 True를 반환한다.
+    처음 시작하는 작업(아직 실행한 노드가 없음)과 서버 JDK로 빌드하는 작업은 확인하지 않는다.
+    끝낼 때 보고서를 쓴다. 다른 JDK로 바꿔 이어 가지 않는다.
+
+    docs/INTERFACES.md "v2.1z-df". The check is `jdk.recheck` with the gateway's `mvn -v` probe."""
+    st = h.state
+    jdk = st.jdk
+    if jdk is None:
+        return False
+    from .jdk import SETTING, recheck, record_problem
+    bad = record_problem(jdk)
+    if not bad and (not jdk.home or not st.node):
+        return False
+    why = bad or recheck(h.cfg, jdk, getattr(h.c.maven, "maven_probe", None))
+    if not why:
+        return False
+    major = getattr(jdk, "major", None) if not bad else None
+    home = getattr(jdk, "home", None) if not bad else None
+    log.error("remediation %s: the stored JDK (Java %s, %s of %s) can no longer be used: %s; the run ends not_ready",
+              st.id, major, home, SETTING, why)
+    h.journal({"event": "remediation_jdk_unusable", "major": major, "home": home, "setting": SETTING, "why": why})
+    h.finish(FAILED, R_NOT_READY, JDK_RECORD_BAD if bad else JDK_GONE.format(m=major))
+    st.next_node = "report"
+    h.save()
+    write_pending_report(st, h.paths, h.cfg, save=h._save, journal=h._journal)
+    return True
 
 
 def report_written(paths: RunPaths, state: RemediationState) -> bool:

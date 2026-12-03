@@ -975,9 +975,14 @@ class BuildFixLoop:
                  locator: Any = None, advisories: Optional[list[AdvisoryFinding]] = None,
                  script_runner: Any = None, edit_applier: Optional[Callable[..., ScriptRunResult]] = None,
                  errors: Optional[RunErrors] = None,
-                 edit_guard: Optional[Callable[[Workspace, str, list[str]], Optional[str]]] = None):
+                 edit_guard: Optional[Callable[[Workspace, str, list[str]], Optional[str]]] = None,
+                 fix_scope: Optional[tuple[str, list[str]]] = None):
         """협력 객체와 실행 중 상태(시도 이력, 차단 목록, 플래그, LLM 장애 상태 등)를 준비한다.
-        ``history``는 같은 실행의 여러 루프가 공유할 수 있다. 시도 순서와 횟수 한도는 이 이력을 기준으로 한다."""
+        ``history``는 같은 실행의 여러 루프가 공유할 수 있다. 시도 순서와 횟수 한도는 이 이력을 기준으로 한다.
+        ``fix_scope``가 있으면 LLM 요청의 범위와 "Scope of this run" 줄을 그 값으로 쓴다.
+
+        `fix_scope` = `(scope, scope_facts)` of `FixContext`, given by the remediation-only flow
+        (`("remediation", […])`, docs/INTERFACES.md "v2.1z-df"); None keeps every request as before."""
         self.cfg = cfg
         self.ws = ws
         self.build_runner = build_runner
@@ -987,6 +992,7 @@ class BuildFixLoop:
         self.script_runner = script_runner
         self.edit_applier = edit_applier
         self.edit_guard = edit_guard
+        self._fix_scope = fix_scope
         self.errors: RunErrors = errors if errors is not None else RunErrors(None)
         self.profile = profile
         self.plan_notes = list(plan_notes or [])
@@ -3462,7 +3468,7 @@ class BuildFixLoop:
                          script_mode=mode, case_id=step.case_id, signature_generic=sig,
                          script_base=base if mode == "augment" else None, library_hints=lib_hints,
                          layout_facts=self._layout_facts(),
-                         scope="jdk-jakarta" if self._reduced_scope() else "full", scope_facts=self._scope_facts(),
+                         scope=self._prompt_scope(), scope_facts=self._prompt_scope_facts(),
                          earlier_fix=earlier, resolved_before=back)
         self._mark(f"fixer.propose_script for {c.id} ({mode}: prompt packing + LLM call)")
         try:
@@ -3972,8 +3978,10 @@ class BuildFixLoop:
                 and not self.dry_run and not self.llm_unavailable and self.budget.llm_allowed() \
                 and not self._halt_before_ask():
             ctx = FixContext(phase=st.phase, iteration=st.iteration, profile_summary=self._summary(),
-                             case_id=att.script_case_id, scope="jdk-jakarta" if self._reduced_scope() else "full")
-            if self._upgrade_versions() is not None:     # 업그레이드한 실행은 수정기가 목표 문구의 버전을 읽게 한다
+                             case_id=att.script_case_id, scope=self._prompt_scope())
+            if self._fix_scope is not None:
+                ctx.scope_facts = self._prompt_scope_facts()
+            elif self._upgrade_versions() is not None:     # 업그레이드한 실행은 수정기가 목표 문구의 버전을 읽게 한다
                 ctx.scope_facts = self._scope_facts()
             self._mark(f"fixer.verify_guide for {c.id}")
             got = ""
@@ -5364,6 +5372,18 @@ class BuildFixLoop:
         if u is None or not bool(getattr(u, "upgraded", False)):
             return None
         return (str(getattr(u, "to_version", "") or ""), str(getattr(u, "boot_version", "") or ""))
+
+    def _prompt_scope(self) -> str:
+        """LLM 요청에 넣을 범위를 반환한다. 루프를 만들 때 받은 범위가 있으면 그 값이다."""
+        if self._fix_scope is not None:
+            return self._fix_scope[0]
+        return "jdk-jakarta" if self._reduced_scope() else "full"
+
+    def _prompt_scope_facts(self) -> list[str]:
+        """LLM 요청의 "Scope of this run" 줄을 반환한다. 루프를 만들 때 받은 줄이 있으면 그 줄이다."""
+        if self._fix_scope is not None:
+            return list(self._fix_scope[1])
+        return self._scope_facts()
 
     def _scope_facts(self) -> list[str]:
         """프롬프트의 "Scope of this run" 절의 줄을 만든다. 범위를 줄인 실행이 아니면 빈 목록을 반환한다.
