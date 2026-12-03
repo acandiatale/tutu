@@ -329,3 +329,197 @@ def test_welcome_index_html_alone_needs_no_followup() -> None:
     text = "<web-app><welcome-file-list><welcome-file>index.html</welcome-file></welcome-file-list></web-app>"
     plan = plan_registrations(parse_web_xml(text, "w"), rules={}, lookup=lambda _: None, component_scan=True)
     assert plan.followups == []
+
+
+GEN = "legacy-boot/src/main/java/com/acme/WebXmlRegistrations.java"
+KEEP_CLS = "legacy-boot/src/main/java/com/acme/KeepResponseOpenAfterForward.java"
+CONTEXT = "legacy-boot/src/main/webapp/META-INF/context.xml"
+KEEP = ("    @Bean\n    public TomcatContextCustomizer keepWrappedResponseOpenAfterForward() {\n"
+        "        return context -> context.setSuspendWrappedResponseAfterForward(false);\n    }\n")
+
+
+def _with_filter(extra_pom: str = "", extra_files: dict[str, str] | None = None) -> dict[str, str]:
+    files = _files()
+    files["src/main/webapp/WEB-INF/web.xml"] = files["src/main/webapp/WEB-INF/web.xml"].replace(
+        "<web-app>\n", "<web-app>\n<filter><filter-name>deco</filter-name><filter-class>com.vendor.DecoFilter"
+        "</filter-class></filter>\n<filter-mapping><filter-name>deco</filter-name><url-pattern>/*</url-pattern>"
+        "</filter-mapping>\n", 1)
+    if extra_pom:
+        files["pom.xml"] = files["pom.xml"].replace("    </dependencies>", extra_pom + "    </dependencies>", 1)
+    files.update(extra_files or {})
+    return files
+
+
+def _run(tmp_path: Path, ccfg: Config, files: dict[str, str], name: str):
+    ws = make_ws(tmp_path, files, name)
+    res = Restructurer(commit=False).apply(ws, _profile(ws), ccfg, mode="layout")
+    assert res.ok, res.error
+    return ws, res
+
+
+def test_a_web_xml_filter_gets_the_response_kept_open_in_both_containers(tmp_path: Path, ccfg: Config) -> None:
+    """Tomcat 11 (Spring Boot 4) finishes the response after a forward: a filter that writes after the chain would
+    send an empty page. The embedded Tomcat is set by a class of its own, conditional on the Tomcat type by NAME (an
+    external Tomcat never loads it; the registration class holds no Tomcat type), and the WAR carries
+    META-INF/context.xml for an external Tomcat 11."""
+    ws, res = _run(tmp_path, ccfg, _with_filter(), "webxml-keep")
+    reg = (ws.root / GEN).read_text()
+    assert "Tomcat" not in reg.split("*/", 1)[1] and "boot.tomcat" not in reg
+    keep = (ws.root / KEEP_CLS).read_text()
+    assert '@ConditionalOnClass(name = "org.springframework.boot.tomcat.TomcatContextCustomizer")' in keep
+    assert "@Configuration(proxyBeanMethods = false)" in keep and KEEP in keep
+    assert "package com.acme;" in keep
+    assert (ws.root / CONTEXT).read_text().endswith('<Context suspendWrappedResponseAfterForward="false"/>\n')
+    assert res.web_xml_safeguard == KEEP_CLS
+    assert all(r["bean"] != "keepWrappedResponseOpenAfterForward" for r in res.web_xml_registrations)
+    line = ("the embedded Tomcat is told by the generated com.acme.KeepResponseOpenAfterForward not to finish the "
+            "response after a forward, because web.xml registers filter(s) `deco` that may write after the chain "
+            "(Tomcat 11 would send an empty page); on an external Tomcat 11 the WAR's META-INF/context.xml sets "
+            "suspendWrappedResponseAfterForward=\"false\" (a Host with deployXML=\"false\" ignores it: set it in the "
+            "server's own context configuration)")
+    assert line in res.manual_followups
+    assert any(n.startswith(f"{KEEP_CLS} keeps the embedded Tomcat") and n.endswith(
+        f"; {CONTEXT} sets the same for an external Tomcat 11") for n in res.notes)
+
+
+def test_an_own_context_xml_is_not_edited(tmp_path: Path, ccfg: Config) -> None:
+    """A context.xml already at the boot WAR's web root stays as it is; the line asks to add the attribute there."""
+    own = '<Context><Resource name="jdbc/x"/></Context>\n'
+    ws = make_ws(tmp_path, _with_filter(), "webxml-own")
+    (ws.root / "legacy-boot/src/main/webapp/META-INF").mkdir(parents=True)
+    (ws.root / CONTEXT).write_text(own)
+    res = Restructurer(commit=False).apply(ws, _profile(ws), ccfg, mode="layout")
+    assert res.ok, res.error
+    assert (ws.root / CONTEXT).read_text() == own
+    assert any(f.endswith(f"on an external Tomcat 11 add suspendWrappedResponseAfterForward=\"false\" to the <Context> "
+                          f"of the application's own {CONTEXT} (a Host with deployXML=\"false\" ignores it: set it "
+                          "in the server's own context configuration)") for f in res.manual_followups)
+
+
+def test_an_executable_jar_hears_nothing_about_an_external_tomcat(tmp_path: Path, ccfg: Config) -> None:
+    ccfg.layout.jsp_boot_packaging = "jar"
+    files = _with_filter()
+    files = {k: v for k, v in files.items() if not k.endswith(".jsp")}
+    files["src/main/webapp/WEB-INF/web.xml"] = files["src/main/webapp/WEB-INF/web.xml"].replace(
+        "<error-page><error-code>500</error-code><location>/WEB-INF/jsp/error.jsp</location></error-page>\n", "")
+    ws = make_ws(tmp_path, files, "webxml-jar")
+    prof = _profile(ws)
+    prof.source.jsp_count, prof.source.jsp_paths = 0, []
+    res = Restructurer(commit=False).apply(ws, prof, ccfg, mode="layout")
+    assert res.ok, res.error
+    assert (ws.root / KEEP_CLS).is_file() and not list(ws.root.rglob("context.xml"))
+    [line] = [f for f in res.manual_followups if f.startswith("the embedded Tomcat is told")]
+    assert line.endswith("(Tomcat 11 would send an empty page)") and "external" not in line
+
+
+def test_no_filter_no_class(tmp_path: Path, ccfg: Config) -> None:
+    ws, res = _run(tmp_path, ccfg, _files(), "webxml-nofilter")
+    assert not (ws.root / KEEP_CLS).exists() and not (ws.root / CONTEXT).exists() and res.web_xml_safeguard == ""
+    assert not any("finish the response after a forward" in f for f in res.manual_followups)
+
+
+def test_another_boot_major_gets_no_class(tmp_path: Path, ccfg: Config) -> None:
+    ccfg.target.spring_boot_version = "3.5.0"
+    ws, res = _run(tmp_path, ccfg, _with_filter(), "webxml-boot3")
+    assert not (ws.root / KEEP_CLS).exists() and res.web_xml_safeguard == ""
+
+
+JETTY = ("<dependency><groupId>org.springframework.boot</groupId>"
+         "<artifactId>spring-boot-starter-jetty</artifactId></dependency>\n")
+NO_TOMCAT = ("<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId>"
+             "<exclusions><exclusion><groupId>org.springframework.boot</groupId>"
+             "<artifactId>spring-boot-starter-tomcat</artifactId></exclusion></exclusions></dependency>\n")
+
+
+@pytest.mark.parametrize("server", [JETTY, NO_TOMCAT])
+def test_another_server_gets_no_class(tmp_path: Path, ccfg: Config, server: str) -> None:
+    ws, res = _run(tmp_path, ccfg, _with_filter(server), "webxml-jetty")
+    assert not (ws.root / KEEP_CLS).exists() and res.web_xml_safeguard == ""
+
+
+def _pom_with(extra: str) -> str:
+    return (HEAD + "    <groupId>com.acme</groupId>\n    <artifactId>legacy</artifactId>\n    <version>1.0</version>\n"
+            + extra + "</project>\n")
+
+
+@pytest.mark.parametrize("shape,other", [
+    ("<dependencies><!-- <dependency><artifactId>spring-boot-starter-jetty</artifactId></dependency> -->"
+     "</dependencies>\n", False),
+    ("<profiles><profile><id>j</id><dependencies><dependency><groupId>org.springframework.boot</groupId>"
+     "<artifactId>spring-boot-starter-jetty</artifactId></dependency></dependencies></profile></profiles>\n", False),
+    ("<dependencyManagement><dependencies><dependency><groupId>org.springframework.boot</groupId>"
+     "<artifactId>spring-boot-starter-web</artifactId><exclusions><exclusion><groupId>org.springframework.boot"
+     "</groupId><artifactId>spring-boot-starter-tomcat</artifactId></exclusion></exclusions></dependency>"
+     "</dependencies></dependencyManagement>\n", False),
+    ("<dependencies><dependency><groupId>org.springframework.boot</groupId>"
+     "<artifactId>spring-boot-starter-${server}</artifactId></dependency></dependencies>\n", False),
+    ("<profiles><profile><id>j</id><activation><activeByDefault>true</activeByDefault></activation><dependencies>"
+     "<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jetty</artifactId>"
+     "</dependency></dependencies></profile></profiles>\n", True),
+    ("<properties><server>jetty</server></properties><dependencies><dependency><groupId>org.springframework.boot"
+     "</groupId><artifactId>spring-boot-starter-${server}</artifactId></dependency></dependencies>\n", True),
+])
+def test_the_server_is_read_from_the_pom_model(tmp_path: Path, shape: str, other: bool) -> None:
+    """Comments, a profile that is not active by default, an exclusion only in dependencyManagement and an
+    unresolved artifactId are no other server; an active-by-default profile and a resolved property are."""
+    from sbmig.restructure.pom_editor import PomEditor
+    from sbmig.restructure.restructurer import other_server
+    f = tmp_path / "pom.xml"
+    f.write_text(_pom_with(shape))
+    assert other_server(PomEditor(f)) is other
+
+
+OWN_A = "package com.acme;\n\n// the project's own class\npublic class KeepResponseOpenAfterForward { int a; }\n"
+OWN_B = "package com.acme;\n\n// the project's own class too\npublic class SbmigKeepResponseOpenAfterForward { int b; }\n"
+
+
+def test_a_project_class_is_never_written_over(tmp_path: Path, ccfg: Config) -> None:
+    """Both names taken in the package: no class is written, the two files keep their bytes, nothing is checked at
+    the end (no safeguard path) and the line says what the owners have to add."""
+    ws, res = _run(tmp_path, ccfg, _with_filter(extra_files={
+        "src/main/java/com/acme/KeepResponseOpenAfterForward.java": OWN_A,
+        "src/main/java/com/acme/SbmigKeepResponseOpenAfterForward.java": OWN_B}), "webxml-taken")
+    found = {p.name: p.read_bytes() for p in ws.root.rglob("*KeepResponseOpenAfterForward.java")}
+    assert found == {"KeepResponseOpenAfterForward.java": OWN_A.encode(),
+                     "SbmigKeepResponseOpenAfterForward.java": OWN_B.encode()}
+    assert res.web_xml_safeguard == ""
+    assert (ws.root / CONTEXT).is_file()                     # a new file of its own: the WAR keeps it
+    line = ("the class that keeps the embedded Tomcat from finishing the response after a forward was NOT generated, "
+            "because KeepResponseOpenAfterForward and SbmigKeepResponseOpenAfterForward are both taken in com.acme: "
+            "web.xml registers filter(s) `deco` that may write after the chain (Tomcat 11 would send an empty page); "
+            "add a @Bean TomcatContextCustomizer returning context -> context.setSuspendWrappedResponseAfterForward"
+            "(false) under @ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\"); "
+            "on an external Tomcat 11 the WAR's META-INF/context.xml sets suspendWrappedResponseAfterForward=\"false\" "
+            "(a Host with deployXML=\"false\" ignores it: set it in the server's own context configuration)")
+    assert line in res.manual_followups
+    assert not any(f.startswith("the embedded Tomcat is told") for f in res.manual_followups)
+
+
+def test_one_name_taken_gives_the_prefixed_class(tmp_path: Path, ccfg: Config) -> None:
+    ws, res = _run(tmp_path, ccfg, _with_filter(extra_files={
+        "src/main/java/com/acme/KeepResponseOpenAfterForward.java": OWN_A}), "webxml-one")
+    [own] = [p for p in ws.root.rglob("KeepResponseOpenAfterForward.java")]
+    assert own.read_bytes() == OWN_A.encode()
+    assert res.web_xml_safeguard == "legacy-boot/src/main/java/com/acme/SbmigKeepResponseOpenAfterForward.java"
+    assert "class SbmigKeepResponseOpenAfterForward" in (ws.root / res.web_xml_safeguard).read_text()
+
+
+ASIS_CTX = '<Context><Resource name="jdbc/x" auth="Container" type="javax.sql.DataSource"/></Context>\n'
+
+
+@pytest.mark.parametrize("asis", [True, False])
+def test_the_asis_context_xml_line_names_the_generated_one(tmp_path: Path, ccfg: Config, asis: bool) -> None:
+    """The as-is web root's META-INF/context.xml stays behind with its own line; with a generated context.xml in the
+    boot module, that line also says an own file copied there must keep the attribute. No as-is file: no line."""
+    extra = {"src/main/webapp/META-INF/context.xml": ASIS_CTX} if asis else {}
+    ws, res = _run(tmp_path, ccfg, _with_filter(extra_files=extra), "webxml-asisctx")
+    lines = [f for f in res.manual_followups if f.startswith("META-INF/context.xml (")]
+    tail = (f"; the boot module's web root now holds a generated {CONTEXT}: an own context.xml copied there must "
+            "keep suspendWrappedResponseAfterForward=\"false\" on its <Context>")
+    if not asis:
+        assert lines == [] and not any(tail in f for f in res.manual_followups)
+        return
+    [line] = lines
+    assert line.endswith("entries are listed under 'Properties to set'" + tail)
+    assert sum(tail in f for f in res.manual_followups) == 1
+    assert (ws.root / CONTEXT).read_text().endswith('<Context suspendWrappedResponseAfterForward="false"/>\n')

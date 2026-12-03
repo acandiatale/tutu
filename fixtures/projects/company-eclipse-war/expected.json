@@ -135,7 +135,8 @@
     "followups_contains": [
       "maven-war-plugin webResources of `DEV/pom.xml` that went to WEB-INF/classes are copied into the classes of `tally-back` by the build now: `src` (copy-resources at process-resources; excludes `applicationContext.xml`; Java sources excluded `**/*.java`); `${project.build.directory}` (copy-resources at prepare-package; includes `applicationContext.xml`)",
       "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`",
-      "javax-era JSTL replaced in `tally-back/pom.xml`: `javax.servlet:jstl` by `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl`"
+      "javax-era JSTL replaced in `tally-back/pom.xml`: `javax.servlet:jstl` by `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl`",
+      "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `encodingFilter` that may write after the chain \\(Tomcat 11 would send an empty page\\); on an external Tomcat 11 the WAR's META-INF/context\\.xml sets suspendWrappedResponseAfterForward=\\\"false\\\" .*"
     ],
     "post_checks": [
       {
@@ -218,6 +219,23 @@
           "absent": [
             "WEB-INF/lib/jstl-.*\\.jar"
           ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tally-boot/src/main/java/**/KeepResponseOpenAfterForward.java",
+          "contains": "@ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tally-boot/src/main/java/**/WebXmlRegistrations.java",
+          "not_contains": "TomcatContextCustomizer"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "tally-boot/src/main/webapp/META-INF/context.xml"
         }
       }
     ]

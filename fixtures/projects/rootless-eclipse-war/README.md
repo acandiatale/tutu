@@ -31,3 +31,5 @@ As-is build (JDK 8 or 21; `-Dmaven.compiler.failOnError=false` is what sbmig add
 ```
 cd APP && JAVA_HOME=$JAVA8_HOME mvn -q -DskipTests package
 ```
+
+Forward safeguard (v2.1z-dd): the generated registrations register a filter from `web.xml`, so the result also gets the generated `module/boot-jar/…/KeepResponseOpenAfterForward.java` (a `TomcatContextCustomizer` bean under `@ConditionalOnClass(name = …)`: Tomcat 11 would otherwise finish the response after a forward) and one hand-over line. The result is an executable JAR: no `context.xml` is written and the line says nothing about an external Tomcat.

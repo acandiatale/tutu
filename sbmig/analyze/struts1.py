@@ -341,6 +341,13 @@ def _root_tag(head: str) -> str:
     return ""
 
 
+def java_code_view(text: str) -> str:
+    """주석, 문자열, 문자, 텍스트 블록을 공백으로 바꾼 java 코드를 반환한다. 줄 바꿈은 남기고 한 번만 훑는다.
+
+    Shared with `sbmig.loop.webxml_disabled` (the end-of-run registration check)."""
+    return _java_view(text)
+
+
 def _java_view(text: str) -> str:
     """주석, 문자열, 문자, 텍스트 블록을 공백으로 바꾼 java 코드를 반환한다. 줄 바꿈은 남긴다."""
     return _JAVA_SKIP_RE.sub(lambda m: " " + "\n" * m.group(0).count("\n"), text)

@@ -6873,6 +6873,207 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 안내 때문에 실행을 멈추지 않는다
             log.debug("pomless note failed: %s: %s", type(e).__name__, e)
 
+    def _webxml_record(self) -> tuple[str, list[dict[str, str]]] | None:
+        """재구성이 만든 등록 클래스의 경로와 등록 기록을 반환한다. 성공한 마지막 재구성의 것이고, 없으면 None이다."""
+        res = self._webxml_result()
+        return (str(res.web_xml_file), list(res.web_xml_registrations)) if res is not None else None
+
+    def _webxml_result(self) -> Any:
+        """등록 클래스를 만든 성공한 마지막 재구성 결과를 반환한다. 없으면 None이다."""
+        for res in reversed(list(getattr(self, "_restructure_results", None) or [])):
+            if getattr(res, "ok", True) and getattr(res, "web_xml_file", None) and \
+                    getattr(res, "web_xml_registrations", None):
+                return res
+        return None
+
+    def _finalize_webxml_disabled(self, report: RunReport) -> None:
+        """재구성이 web.xml에서 만든 등록이 결과 코드에 살아 있는지 확인하고, 아니면 등록마다 인수인계 줄과 플래그를 남긴다.
+        버전을 바꾼 라이브러리에서 오는 등록도 한 줄씩 알린다. 예외를 던지지 않는다.
+
+        Compares the restructure's record with the final generated class (`sbmig.loop.webxml_disabled`, each
+        registration by its own bean method). The reason of a missing registration comes from a `MIGRATION-TODO
+        web.xml` marker or from what the run knows (the class mapped to a library whose Jakarta lookup found
+        nothing); the library from the fix loop's line-class record, else a blocked item, else the marker text.
+        A class that is gone or unreadable makes every registration "could not be confirmed". Then, in its own
+        guard so that a failure there never drops those lines, every registration whose library version the run
+        changed gets one line (`_webxml_library_changes`).
+        Contract: `docs/INTERFACES.md` "v2.1z-dd"."""
+        if self._dry_run:
+            return
+        inserted = 0
+        try:
+            rec = self._webxml_record()
+            if rec is None:
+                return
+            path, record = rec
+            from sbmig.loop.notes import table_entry as _entry
+            from sbmig.loop.webxml_disabled import (FLAG, MAX_BYTES, UNCONFIRMED_GONE, UNCONFIRMED_UNREADABLE,
+                                                    check_registrations, handover_line)
+            loop = self.loop
+            known: dict[str, str] = {cls: g.coordinates
+                                     for cls, (g, _how) in (getattr(loop, "line_class_libraries", None) or {}).items()}
+            for it in self.blocked.items():
+                if it.owner_class and it.artifact is not None and it.owner_class not in known:
+                    known[it.owner_class] = it.artifact.coordinates
+            lookups: dict[str, list[str]] = dict(getattr(loop, "jakarta_lookups", None) or {})
+            text: str | None = None
+            why = ""
+            try:
+                p = self.ws.abs(path)
+                if not p.is_file():
+                    why = UNCONFIRMED_GONE.format(path=path)
+                elif p.stat().st_size > MAX_BYTES:
+                    why = UNCONFIRMED_UNREADABLE.format(path=path)
+                else:
+                    text = self.ws.read(path)
+            except Exception:  # noqa: BLE001 - 읽지 못한 파일은 확인하지 못한 것으로 둔다
+                text, why = None, UNCONFIRMED_UNREADABLE.format(path=path)
+            lines: list[str] = []
+            # 생성 클래스가 넣은 안전장치(forward 뒤 응답을 열어 두는 빈)는 등록이 아니지만, 사라지면 알린다
+            res = self._webxml_result() if hasattr(self, "_webxml_result") else None
+            guard = str(getattr(res, "web_xml_safeguard", "") or "") if res is not None else ""
+            guard_lines = self._webxml_guard_lines(guard, report) if guard else []
+            for f in check_registrations(text, record):
+                lib = known.get(f.cls) or (f.marker.library if f.marker is not None else "")
+                key = ":".join(lib.split(":")[:2]) if lib else ""
+                none_found = bool(key) and key in lookups and not lookups[key]
+                # 실행이 라이브러리를 찾았고 Jakarta 빌드가 없다는 것을 알면 그것이 이유다
+                reason = f.marker is not None or (bool(f.cls in known) and none_found)
+                entry = _entry(key, self.cfg) if key and reason else None
+                since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
+                lines.append(handover_line(f, path, lib, none_found=none_found, jakarta_since=since, why=why,
+                                           known=reason))
+            if lines:
+                self._flag(FLAG)
+                if FLAG not in report.flags:
+                    report.flags.append(FLAG)
+                self.ws.journal({"event": "webxml_registration_disabled", "lines": lines})
+            if guard_lines:
+                self.ws.journal({"event": "webxml_safeguard_missing", "lines": guard_lines})
+            first = [x for x in dict.fromkeys(lines + guard_lines) if x not in report.manual_followups]
+            report.manual_followups[:0] = first
+            inserted = len(first)
+        except Exception as e:  # noqa: BLE001 - 보고서는 반드시 남긴다
+            log.warning("web.xml registration check failed: %s: %s", type(e).__name__, e)
+            return
+        # 바뀐 라이브러리 줄은 따로 지킨다. 실패해도 위의 줄과 플래그는 남는다
+        try:
+            changed = self._webxml_library_changes(record)
+            if changed:
+                self.ws.journal({"event": "webxml_library_changed", "lines": changed})
+                new = [x for x in dict.fromkeys(changed) if x not in report.manual_followups]
+                report.manual_followups[inserted:inserted] = new
+        except Exception as e:  # noqa: BLE001 - 보고서는 반드시 남긴다
+            log.warning("web.xml library version check failed: %s: %s", type(e).__name__, e)
+
+    def _webxml_guard_lines(self, guard: str, report: RunReport) -> list[str]:
+        """생성한 안전장치 클래스(forward 뒤 응답을 열어 두는 빈)가 결과에 살아 있지 않으면 그 사실을 한 줄로 반환한다.
+        그때는 재구성이 남긴 「설정했다」는 줄을 지운다. 두 줄이 서로 다른 말을 하지 않게 하기 위해서다.
+
+        `guard` is the class's path (`RestructureResult.web_xml_safeguard`). Gone, unreadable, no `@Bean` method
+        of the recorded name, or a method that only returns `null`: one "missing" line. The `META-INF/context.xml`
+        for an external Tomcat is not checked."""
+        from sbmig.loop.webxml_disabled import MAX_BYTES, safeguard_line, safeguard_live
+        from sbmig.restructure.restructurer import KEEP_OPEN_BEAN, KEEP_OPEN_PREFIX
+        text: str | None = None
+        try:
+            p = self.ws.abs(guard)
+            if p.is_file() and p.stat().st_size <= MAX_BYTES:
+                text = self.ws.read(guard)
+        except Exception:  # noqa: BLE001 - 읽지 못한 파일은 없는 것으로 본다
+            text = None
+        if safeguard_live(text, KEEP_OPEN_BEAN):
+            return []
+        report.manual_followups[:] = [x for x in report.manual_followups if not str(x).startswith(KEEP_OPEN_PREFIX)]
+        return [safeguard_line(guard, KEEP_OPEN_BEAN)]
+
+    def _webxml_library_changes(self, record: list[dict[str, str]]) -> list[str]:
+        """web.xml이 등록한 클래스의 라이브러리 버전을 이번 실행이 바꿨으면 등록마다 한 줄을 반환한다. 예외를 던지지 않는다.
+
+        The old coordinates: the fix loop's line-class record, else the as-is declared dependency whose jar holds
+        the class. The new: the final poms' declaration of the same g:a (a managed one through the chain or the
+        target Boot BOM), else the `sbmig-jakarta` swap of that g:a when the final poms still declare it. Only
+        when both are known and differ. Contract: `docs/INTERFACES.md` "v2.1z-dd"."""
+        loop = self.loop
+        if loop is None or not record:
+            return []
+        from sbmig.build.class_provider import PLATFORM_PREFIXES, declared_provider
+        from sbmig.build.depchanges import major_of
+        from sbmig.core.models import GAV
+        from sbmig.loop.webxml_disabled import library_changed_line
+        from sbmig.triage.blocked import is_project_class
+        try:
+            from sbmig.build.mvn import local_repo_path
+            repo = local_repo_path(self.cfg)
+        except Exception:  # noqa: BLE001
+            repo = None
+        known = dict(getattr(loop, "line_class_libraries", None) or {})
+        swaps = dict(getattr(loop, "jakarta_swaps", None) or {})
+        final: dict[str, str | None] = {}
+        for pom, g in loop._declared_dependencies():
+            v = g.version
+            if v and "${" in v:
+                ed = loop._pom_editor(pom)
+                try:
+                    v = ed.resolve(v) if ed is not None else None
+                except Exception:  # noqa: BLE001
+                    v = None
+                v = None if v and "${" in v else v
+            if not v:
+                kv = loop._known_version(g.key, None)
+                v = kv[1] if kv else None
+            final.setdefault(g.key, v)
+        asis: list[GAV] | None = None
+        out: list[str] = []
+        for r in record:
+            cls = r.get("cls", "")
+            if not cls or cls.startswith(PLATFORM_PREFIXES) or is_project_class(self.ws, self.profile, cls):
+                continue
+            old = known[cls][0] if cls in known else None
+            if old is None:
+                if asis is None:
+                    asis = self._asis_declared(loop)
+                old = declared_provider(repo, asis, cls)
+            if old is None or not old.version:
+                continue
+            if old.key in final and final[old.key]:
+                new = GAV(group_id=old.group_id, artifact_id=old.artifact_id, version=final[old.key])
+            elif old.key in swaps:
+                try:
+                    new = GAV.parse(swaps[old.key])
+                except ValueError:
+                    continue
+                if new.key not in final:
+                    continue                             # 되돌려져 최종 pom에 없다
+                new = new.model_copy(update={"version": final[new.key] or new.version})
+            else:
+                continue
+            if not new.version or (new.key == old.key and new.version == old.version):
+                continue
+            major = major_of(old.version) is not None and major_of(new.version) is not None and \
+                major_of(old.version) != major_of(new.version)
+            out.append(library_changed_line(r.get("kind", ""), r.get("name", ""), cls, old.coordinates,
+                                            new.coordinates, major=major))
+        return out
+
+    def _asis_declared(self, loop: Any) -> list[Any]:
+        """as-is pom들이 선언한 의존성을 as-is 빌드의 버전으로 반환한다. 버전을 모르면 None으로 둔다."""
+        out: list[Any] = []
+        seen: set[str] = set()
+        for pi in [*(getattr(self.profile, "poms", None) or [])]:
+            for g in getattr(pi, "dependencies", None) or []:
+                if not g.group_id or not g.artifact_id or g.key in seen:
+                    continue
+                seen.add(g.key)
+                v = g.version if g.version and "${" not in g.version else None
+                if not v:
+                    try:
+                        v = loop._versions().asis_fact(g.key)[0]
+                    except Exception:  # noqa: BLE001
+                        v = None
+                out.append(g.model_copy(update={"version": v}))
+        return out
+
     def _flag(self, flag: str) -> None:
         if self.report is not None and flag not in self.report.flags:
             self.report.flags.append(flag)
@@ -7386,6 +7587,7 @@ class Orchestrator:
 
             report.flags.append(f"blocked-finalize-failed: {e}")
         report.unresolved = [e for e in unresolved if not self.blocked.is_blocked_error(e)]
+        self._finalize_webxml_disabled(report)
         self._no_fix_loop_followup(report)
         # 변환 실패 줄은 프레임워크 줄보다 앞에 와야 한다. 그래서 나중에 같은 위치에 넣는다
         self._rewrite_failed_followup(report)

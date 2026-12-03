@@ -547,6 +547,10 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "web.xml이 선언한 Spring 설정 파일이 이관한 프로젝트에 없고, 원래 빌드 산출물로도 어느 프로젝트 파일인지 알 수 "
         "없었습니다. 이 파일은 가져오지 않았으므로 파일을 마련하기 전까지 애플리케이션은 이 설정 없이 시작합니다. 안내 "
         "항목을 확인해 주세요. 이 내용은 실행 결과를 바꾸지 않습니다.",
+    "a filter, servlet or listener that web.xml declares is commented out in the generated WebXmlRegistrations: the "
+    "delivered application does not register it — see the Handover line per registration":
+        "web.xml이 선언한 필터, 서블릿, 리스너 가운데 생성한 WebXmlRegistrations에서 주석 처리된 것이 있습니다. 결과물 "
+        "애플리케이션은 이 등록 없이 시작합니다. 등록마다 적은 안내 항목을 확인해 주세요.",
     "a module built its artifact from folders outside itself: sbmig moved those files into the module's standard "
     "Maven folders, removed from its pom what reached outside, rebuilt the as-is artifact from the new layout and found "
     "it the same, and migrated that tree — the owners' folders were reorganised, see the Handover":
@@ -1420,6 +1424,101 @@ def _left_in_place_ko(m: re.Match[str]) -> str:
     if m.group("m"):
         out += f" 이 중 {m.group('m')}개는 자동 변환이 이미 바꾼 파일입니다."
     return out + " 필요한 파일이면 모듈로 옮겨 주세요."
+
+
+def _asis_context_xml_ko(m: re.Match[str]) -> str:
+    """as-is META-INF/context.xml 안내 줄을 한국어로 만든다. 생성한 context.xml이 있으면 그 이야기를 덧붙인다."""
+    out = (f"META-INF/context.xml 파일({m.group('x')})은 Tomcat 설정이라 내장 Tomcat(java -jar)이 읽지 않습니다. 이 파일의 "
+           "<Resource> / <Environment> 항목은 「실행 전에 설정할 프로퍼티」에 적었습니다.")
+    if m.group("g"):
+        out += (f" boot 모듈의 web root에는 sbmig가 생성한 context.xml 파일({m.group('g')})이 있습니다. 프로젝트의 "
+                "context.xml을 이 파일 대신 넣을 때는 <Context>에 suspendWrappedResponseAfterForward=\"false\" 속성을 "
+                "그대로 남겨 주세요.")
+    return out
+
+
+def _keep_open_ko(m: re.Match[str]) -> str:
+    """forward 뒤 응답을 열어 두게 했다는 줄을 한국어로 만든다. WAR일 때만 외부 Tomcat 이야기를 한다."""
+    filters = (m.group("f") or m.group("f2")).replace(" and ", ", 그 밖 ").replace(" more", "개")
+    out = (f"web.xml이 등록한 필터({filters})는 응답을 다음 단계로 넘긴 뒤에 화면을 쓸 수 있습니다. Tomcat 11은 forward가 "
+           "끝나면 응답을 닫아서 이런 필터가 빈 화면을 보냅니다.")
+    if m.group("cls"):
+        out = out[:-len("보냅니다.")] + (f"보내므로, 생성한 설정 클래스(`{m.group('cls')}`)가 내장 Tomcat이 forward 뒤에도 "
+                                        "응답을 닫지 않게 합니다.")
+    else:
+        out += (f" 패키지 {m.group('pkg')}에 KeepResponseOpenAfterForward와 SbmigKeepResponseOpenAfterForward 클래스가 "
+                "이미 있어서 이 설정 클래스를 생성하지 않았습니다. @ConditionalOnClass(name = \"org.springframework.boot."
+                "tomcat.TomcatContextCustomizer\") 아래에 context -> context.setSuspendWrappedResponseAfterForward(false)"
+                " 람다를 반환하는 TomcatContextCustomizer @Bean을 직접 넣어 주세요.")
+    if not m.group("ext"):
+        return out
+    if m.group("own"):
+        out += (f" 외부 Tomcat 11에 배포할 때는 애플리케이션의 context.xml(`{m.group('own')}`)의 <Context>에 "
+                "suspendWrappedResponseAfterForward=\"false\"를 더해 주세요.")
+    else:
+        out += (" 외부 Tomcat 11에 배포하면 WAR의 META-INF/context.xml이 같은 설정(suspendWrappedResponseAfterForward="
+                "\"false\")을 합니다.")
+    return out + (" Host가 deployXML=\"false\"이면 이 파일을 읽지 않으니 서버의 context 설정에 직접 넣어 주세요.")
+
+
+# web.xml 선언 종류의 한국어 이름과, 괄호 뒤에 붙는 조사
+_WEBXML_KIND_KO = {"filter": ("필터", "는"), "servlet": ("서블릿", "은"), "listener": ("리스너", "는")}
+
+
+def _webxml_disabled_ko(m: re.Match[str]) -> str:
+    """결과에서 확인하지 못한 web.xml 등록의 인수인계 줄을 한국어로 만든다. 이유와 할 일은 아는 만큼만 쓴다."""
+    noun, top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
+    if m.group("bm"):
+        how = "이 등록을 setEnabled(false)로 꺼 두었습니다" if m.group("what").startswith("disables") \
+            else "등록 대신 null을 반환합니다"
+        out = (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되지 않았습니다. "
+               f"생성 클래스(`{m.group('path2')}`)의 빈 메서드(`{m.group('bm')}`)가 {how}.")
+    else:
+        out = (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되지 않았습니다. "
+               f"생성 클래스(`{m.group('path')}`)의 @Bean 메서드에 이 등록이 더는 없습니다.")
+    if m.group("again"):
+        return out + " web.xml에 선언되어 있던 대로 다시 등록해 주세요."
+    if m.group("unknown"):
+        return out + (" 이 클래스를 제공하는 라이브러리를 알아내지 못했습니다. 그 라이브러리의 Jakarta 빌드를 구해 선언한 뒤 "
+                      "등록을 되살려 주세요.")
+    out += f" 라이브러리(`{m.group('lib')}`)의"
+    out += " Jakarta 빌드를 sbmig가 조회한 저장소에서 찾지 못했습니다." if m.group("none") else " Jakarta 빌드가 필요합니다."
+    if m.group("since"):
+        return out + f" 첫 Jakarta 버전(`{m.group('since')}`)을 저장소에 올리고 선언한 뒤 등록을 되살려 주세요."
+    return out + " 이 라이브러리의 Jakarta 빌드나 대체 라이브러리를 구해 선언한 뒤 등록을 되살려 주세요."
+
+
+# 생성 클래스를 확인하지 못한 이유. 앞에 「생성 클래스(`경로`)」가 온다
+_WEBXML_WHY_KO = {"is not in the result": "가 결과물에 없습니다", "could not be read": "를 읽을 수 없었습니다"}
+# 주어 조사. 괄호 앞 명사에 맞춘다
+_WEBXML_SUBJECT_KO = {"filter": "가", "servlet": "이", "listener": "가"}
+
+
+def _webxml_unconfirmed_ko(m: re.Match[str]) -> str:
+    """등록 여부를 확인하지 못한 web.xml 등록의 줄을 한국어로 만든다."""
+    noun, top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
+    if m.group("cbean"):
+        return (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되어 있는지 sbmig가 확인하지 "
+                f"못했습니다. 이 등록을 하는 빈 메서드(`{m.group('cbean')}`)에 조건 애너테이션(`@{m.group('ann')}`)이 있어 "
+                "설정에 따라 등록 여부가 달라집니다. 애플리케이션이 이 등록을 하는지 확인해 주세요.")
+    if m.group("bean"):
+        return (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되어 있는지 sbmig가 확인하지 "
+                f"못했습니다. 이 등록을 하던 빈 메서드(`{m.group('bean')}`)가 없고, 클래스는 @Bean 메서드가 아닌 곳에서 "
+                "만들어집니다. 애플리케이션이 이 등록을 하는지 확인해 주세요.")
+    return (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되어 있는지 sbmig가 확인하지 "
+            f"못했습니다. 생성 클래스(`{m.group('path')}`){_WEBXML_WHY_KO.get(m.group('why'), '를 확인할 수 없었습니다')}. "
+            "애플리케이션이 이 등록을 하는지 확인해 주세요.")
+
+
+def _webxml_changed_ko(m: re.Match[str]) -> str:
+    """버전을 바꾼 라이브러리에서 오는 web.xml 등록의 줄을 한국어로 만든다."""
+    noun, _top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
+    subj = _WEBXML_SUBJECT_KO.get(m.group("kind"), "이")
+    out = (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){subj} 쓰는 라이브러리의 버전을 이번 전환에서 "
+           f"바꿨습니다(`{m.group('old')}` → `{m.group('new')}`).")
+    if m.group("major"):
+        out += " 메이저 버전이 바뀌었으니 운영자 확인이 필요합니다."
+    return out + " 새 버전에서 이 라이브러리의 설정과 화면이 그대로 동작하는지 확인해 주세요."
 
 
 _CTX_WHY_KO = {
@@ -2778,9 +2877,9 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"web.xml의 context-param(\g<k>=\g<v>)은 \g<f>에 옮겼습니다. 기존 서버는 환경마다 다른 값을 주었을 수 있으니, 실행할 "
      r"때 SPRING_PROFILES_ACTIVE나 -D\g<k>=…로 값을 바꿔 주세요."),
     (r"^META-INF/context\.xml \((?P<x>[^)]+)\) is Tomcat configuration and is not read by the embedded Tomcat "
-     r"\(java -jar\) — its <Resource> / <Environment> entries are listed under 'Properties to set'$",
-     r"META-INF/context.xml(\g<x>)은 Tomcat 설정이라 내장 Tomcat(java -jar)이 읽지 않습니다. 이 파일의 <Resource> / "
-     r"<Environment> 항목은 「실행 전에 설정할 프로퍼티」에 적었습니다."),
+     r"\(java -jar\) — its <Resource> / <Environment> entries are listed under 'Properties to set'(?:; the boot "
+     r"module's web root now holds a generated (?P<g>\S+): an own context\.xml copied there must keep "
+     r"suspendWrappedResponseAfterForward=\"false\" on its <Context>)?$", _asis_context_xml_ko),
     (r"^Spring Boot does not register Tomcat's default servlet; sbmig set (?P<s>\S+) for <mvc:default-servlet-handler/> "
      r"in (?P<x>.+)$",
      r"Spring Boot는 Tomcat의 기본 서블릿을 등록하지 않습니다. \g<x> 파일의 <mvc:default-servlet-handler/>가 이 서블릿을 "
@@ -3084,6 +3183,47 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"사내 부모 pom 체인(\g<r>)은 Spring Boot \g<v> 버전을 관리하는데, 이 sbmig의 레시피는 Spring Boot \g<m> 버전으로 "
      r"이관합니다. 결과물에 두 버전이 섞이니, 결과물을 쓰기 전에 부모 pom을 Spring Boot \g<m> 버전으로 올리거나 sbmig를 "
      r"갱신해 주세요."),
+    # forward 뒤 응답을 열어 두는 빈의 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
+    (r"^(?:the embedded Tomcat is told by the generated (?P<cls>\S+) not to finish the response after a forward, "
+     r"because web\.xml registers filter\(s\) (?P<f>.+?) that may write after the chain \(Tomcat 11 would send an "
+     r"empty page\)|the class that keeps the embedded Tomcat from finishing the response after a forward was NOT "
+     r"generated, because \S+ and \S+ are both taken in (?P<pkg>\S+): web\.xml registers filter\(s\) (?P<f2>.+?) that "
+     r"may write after the chain \(Tomcat 11 would send an empty page\); add a @Bean TomcatContextCustomizer returning "
+     r"context -> context\.setSuspendWrappedResponseAfterForward\(false\) under @ConditionalOnClass\(name = "
+     r"\"org\.springframework\.boot\.tomcat\.TomcatContextCustomizer\"\))(?P<ext>; on an external Tomcat 11 (?:the WAR's META-INF/context\.xml sets "
+     r"suspendWrappedResponseAfterForward=\"false\"|add suspendWrappedResponseAfterForward=\"false\" to the <Context> of "
+     r"the application's own (?P<own>\S+)) \(a Host with deployXML=\"false\" ignores it: set it in the server's own "
+     r"context configuration\))?$", _keep_open_ko),
+    # 생성 클래스에서 forward 뒤 응답을 열어 두는 빈이 사라진 줄. sbmig/loop/webxml_disabled.py의 문구를 바꾸면 함께 바꾼다
+    (r"^the generated `(?P<p>[^`]+)` no longer keeps the embedded Tomcat from finishing the response after a forward "
+     r"\(bean `(?P<b>[^`]+)` is gone\): filters registered from web\.xml that write after the chain may send empty "
+     r"pages; restore the bean$",
+     r"생성 클래스(`\g<p>`)에 forward 뒤에도 응답을 닫지 않게 하는 빈(`\g<b>`)이 없습니다. web.xml에서 등록한 필터 가운데 "
+     r"다음 단계 뒤에 화면을 쓰는 필터가 빈 화면을 보낼 수 있으니 이 빈을 되살려 주세요."),
+    # 라이브러리 설정 파일이 가리켜서 웹 경로를 그대로 둔 JSP의 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
+    (r"^(?P<n>\d+) JSP\(s\) under (?P<tops>`/WEB-INF/[^`]+`(?:, `/WEB-INF/[^`]+`)*) keep their web path in "
+     r"(?P<front>\S+): the library configuration `(?P<lib>[^`]+)` names a path there, so the whole folder stays where "
+     r"it was \(the file was copied to its web path unchanged\)$",
+     r"라이브러리 설정 파일(`\g<lib>`)이 \g<tops> 안의 경로를 가리키므로 이 폴더는 통째로 웹 경로를 그대로 두었습니다. "
+     r"그 아래 JSP \g<n>개는 \g<front> 모듈에서도 같은 웹 경로에 있습니다. 설정 파일은 바꾸지 않고 같은 웹 경로에 "
+     r"복사했습니다."),
+    # 생성한 등록 클래스에서 결과에서 확인하지 못한 web.xml 등록의 줄. sbmig/loop/webxml_disabled.py의 문구를 바꾸면 함께 바꾼다
+    (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\) is NOT registered in the "
+     r"result: (?:no @Bean method of `(?P<path>[^`]+)` creates it any more|its bean method `(?P<bm>[^`]+)` in "
+     r"`(?P<path2>[^`]+)` (?P<what>disables it \(setEnabled\(false\)\)|returns null)); (?:(?P<again>register it again as web\.xml "
+     r"declared it)|(?P<unknown>the library that provides it is not known; find that library, obtain its Jakarta "
+     r"build, declare it and restore the bean)|library `(?P<lib>[^`]+)`(?P<none>: no Jakarta build was found in the "
+     r"repositories sbmig asked)?; (?:obtain `(?P<since>[^`]+)` \(its first Jakarta release\), declare it and restore "
+     r"the bean|obtain a Jakarta build of `(?P<key>[^`]+)` or a replacement, declare it and restore the bean))$",
+     _webxml_disabled_ko),
+    (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\): sbmig could not confirm "
+     r"that the result registers it \((?:the generated class `(?P<path>[^`]+)` (?P<why>is not in the result|could not be "
+     r"read)|its bean method `(?P<bean>[^`]+)` is gone and the class is created outside a @Bean method|its bean method "
+     r"`(?P<cbean>[^`]+)` carries @(?P<ann>\w+), so the configuration decides)\); check that "
+     r"the application registers it$", _webxml_unconfirmed_ko),
+    (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\) runs on a library whose "
+     r"version this run changed: `(?P<old>[^`]+)` → `(?P<new>[^`]+)`(?P<major>; a major upgrade — operator check)?; "
+     r"check its configuration and the pages it serves on the new version$", _webxml_changed_ko),
     # 재구성이 합친 모듈 폴더에 남겨 둔 파일의 인수인계 줄. sbmig/restructure/restructurer.py의 문구를 바꾸면 함께 바꾼다
     (r"^files kept in (?P<top>.+?), outside the migrated build: (?P<n>\d+) files?, e\.g\. (?P<l>.+?)"
      r"(?:; the automatic conversion had already changed (?P<m>\d+) of them)?$", _left_in_place_ko),

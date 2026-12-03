@@ -115,6 +115,28 @@ class RegistrationPlan:
         return bool(self.servlets or self.filters or self.listeners or self.error_pages)
 
 
+def registration_record(plan: RegistrationPlan) -> list[dict[str, str]]:
+    """만든 servlet, filter, listener 등록의 기록(종류, web.xml 이름, 클래스, 빈 메서드, ``new`` 뒤 클래스 이름)을 반환한다.
+    오류 페이지는 넣지 않는다.
+
+    `new` is what the generated bean method creates: the declared class, or `DelegatingFilterProxyRegistrationBean`
+    for a proxied filter. The end-of-run check (`sbmig.loop.webxml_disabled`) requires it in live code inside a
+    `@Bean` method."""
+    out: list[dict[str, str]] = []
+    for s in plan.servlets:
+        out.append({"kind": "servlet", "name": str(s.get("name", "")), "cls": str(s.get("cls", "")),
+                    "bean": str(s.get("bean", "")), "new": str(s.get("cls", ""))})
+    for f in plan.filters:
+        proxy = bool(f.get("proxy"))
+        out.append({"kind": "filter", "name": str(f.get("name", "")), "cls": str(f.get("cls", "")),
+                    "bean": str(f.get("bean", "")),
+                    "new": "DelegatingFilterProxyRegistrationBean" if proxy else str(f.get("cls", ""))})
+    for li in plan.listeners:
+        out.append({"kind": "listener", "name": str(li.get("cls", "")), "cls": str(li.get("cls", "")),
+                    "bean": str(li.get("bean", "")), "new": str(li.get("cls", ""))})
+    return out
+
+
 def load_skip_rules(path: Path) -> dict[str, SkipRule]:
     """skip 규칙 YAML을 읽어 {FQCN: SkipRule}로 반환한다.
     파일이 없거나 깨져 있으면 경고 로그를 남기고 빈 사전을 반환한다. 이때는 모든 선언을 등록한다."""

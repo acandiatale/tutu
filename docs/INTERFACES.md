@@ -17,10 +17,10 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only) |
 | structure review | v2 "Structure review (R)"; v2.1u … v2.1y (review prompt, invariant check, unsupported issues); v2.1z-h (review guard) |
-| verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`) |
+| verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`); v2.1z-dd (the library of the class on a failing line: a `web.xml` filter / servlet / listener from a library) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out) |
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
@@ -10651,6 +10651,204 @@ is judged by its output folder and the log; that its classes are not in the list
 **Not in this increment.** Raising `source` / `target` in the copy when no JDK 8 is configured; more than one extra
 JDK; any other use of it. Not measured: Windows, the company cluster, a JDK 7 home (Maven 3.9 needs Java 8, so it should end in
 the preflight warning), an old Lombok on JDK 8.
+
+## v2.1z-dd — the library behind a registered filter, servlet or listener is found, and its Jakarta build is taken
+
+A servlet project whose `web.xml` registers a library filter (SiteMesh 2's `PageFilter`, `opensymphony:sitemesh`
+2.4.2) ended BLOCKED `external_javax_api`: the generated line `new FilterRegistrationBean<>(new
+com.opensymphony.module.sitemesh.filter.PageFilter())` fails with `cannot access javax.servlet.Filter`, javac names no
+library, the blocked item had `artifact: null`, and neither the Jakarta lookup nor the pre-try `sbmig-jakarta` (v2.1z-e)
+ran, although the repository has the Jakarta build 2.6.0. The same holds for every filter, servlet or listener a
+`web.xml` registers from a library.
+
+**The class on the failing line** (`sbmig/build/class_provider.py`, `BuildFixLoop._line_class_library`). Only for a
+compile error whose javac text names no owner beyond an API type (`classpath.owner_fqcn` is None or starts with
+`class_provider.API_PREFIXES`); an error that names the library class keeps the attribution it had. The classes are
+read from the error line itself (first three compile errors with file and line; a source over 2 MiB is skipped):
+full names first (`a.b.C`, outside strings and `//` comments), then simple names an explicit import resolves. Only
+the platform's own packages (`PLATFORM_PREFIXES`: `java.`, `javax.`, `jakarta.`) and project classes are left out
+by name; `com.sun.*` (the JAX-WS listener, Jersey 1's servlet) and Spring libraries are candidates like any class.
+**Owner by evidence:** when the errors name a `javax.*` type (`missing_javax_packages`, e.g. `javax/servlet/`), a
+candidate is the owner only when its class file, or that of a superclass or interface in the same jar, holds that
+package text (`class_refers`: the bounded archive reader, each entry at most 4 MiB, at most 16 classes; SiteMesh 2's
+`PageFilter` names no javax type, its superclass `SiteMeshFilter` does); Spring's `FilterRegistrationBean` (it refers to `jakarta/servlet/`) beside
+a javax-era filter is therefore never the owner, and a Jakarta-era class alone is none. Errors without a javax type
+keep the presence test. The provider, cheapest first: (1) the jars of the dependencies the project poms declare
+(`<dependencies>` and `<dependencyManagement>`, own modules left out), at the declared version, a `${property}`
+resolved in that pom, else the as-is build's version, else the last three version folders of the local repository;
+at most 60 jars per class, each opened with the bounded archive reader of `sbmig.analyze.packaged` (64 MiB, entry
+count checked first); (2) the bundled-jar inventory (`ProjectProfile.bundled_jars`, by package, the jar inside the
+project checked); (3) the module classpath, only when (1) and (2) found nothing: resolved ONCE per run
+(`BuildFixLoop._line_classpath`, `locator.module_classpath`) whatever the outcome (a failure is remembered as "no
+classpath in this run", never retried for the next candidate or error), every candidate looked up in that one result
+(`classpath_provider`: jars outside the project, the evidence as above). A jar or entry that cannot be read (size,
+bad CRC, corrupt deflate stream, broken format) is skipped and the next jar is tried; `_line_class_library` never
+lets an exception out. An in-house artifact is not used. The result is cached per error lines and HEAD;
+`line_class_libraries` (class → coordinates, how) is kept for the report.
+
+**Then the existing path.** `_case_libraries` returns that library before its classpath step (javax cases only), with
+journal `library_mapped` (`how`: `declared dependency jar`, `bundled jar <path>`, `module classpath`); the jakarta
+pre-try plans with it, and `_jakarta_plan` journals `library_lookup` itself (one event per key, version and verified
+builds), so a case the pre-try fixes shows `library_lookup` and `jakarta_try` with no LLM call; an applied swap is
+recorded (`jakarta_swaps`, old g:a → new g:a:v). The blocked item (`external_javax_api`, and `needs_owner` on a
+javax case) carries the artifact and `owner_class` from the same lookup before the classpath attribution is tried.
+`_owner_from_source` reads full names on the line first and does not return API classes. Nothing about the
+lookup's rules, the error signatures or the case ids changed.
+
+**When no Jakarta build is found.** The prompt's dependency section gets, for an error in the generated
+`WebXmlRegistrations.java` whose library came from the line and has no verified build, the line "the generated
+WebXmlRegistrations registers `<class>` from `<g:a:v>` (<how>); no jakarta build of `<g:a>` was found in the
+repositories sbmig asked (<searched>)" (+ "sbmig's library table names `<g:a>:<jakarta_since>` as its first jakarta
+release — the owners have to publish it to the repository" when the table knows one) and the comment line to write.
+`knowledge/notes/servlet-to-boot.md` asks for `// MIGRATION-TODO web.xml <kind> <name> (<class>, <url patterns>):
+no jakarta build of <g:a> found in the repositories sbmig asked[; obtain <g:a>:<version>]` and never "javax-only".
+
+**A registration that is not in the result is never silent** (`sbmig/loop/webxml_disabled.py`,
+`Orchestrator._finalize_webxml_disabled`, after the blocked items at finalize). The restructure records what it
+generated (`RestructureResult.web_xml_file`, `web_xml_registrations`: kind, name, class, bean method, and the class
+`new` creates: the declared class, or `DelegatingFilterProxyRegistrationBean` for a proxied filter;
+`webxml_registrations.registration_record`). At the end of the run the final generated class is read (2 MiB cap)
+with comments, strings, characters and text blocks blanked (`sbmig.analyze.struts1.java_code_view`, one linear
+pass) and every registration is judged by its OWN recorded bean method (`members`: one pass over brace depth;
+array initialisers of annotations are no members): registered when that method exists, carries `@Bean` and its
+`return` statements are not all `return null;`; when the method is gone, registered only if another `@Bean` method
+that is the recorded method of no registration creates the class (`new C(` or `C::new`; the simple name after an
+import of the class or of its outer class). So a filter made in a private factory method, held in a field, made by
+`TraceFilter::new` or an inner class keeps its registration live; of two registrations of one class the deleted one
+is missing; a deleted method, a block comment, a commented `@Bean`, a bean returning `null` are missing; a marker
+inside a text block of an active bean is not. A missing registration
+is one hand-over line, put first: "web.xml <kind> `<name>` (`<class>`) is NOT registered in the result: no @Bean method
+of `<path>` creates it any more; …". The tail gives a reason only when one is known: a `// MIGRATION-TODO web.xml
+<kind> <name> …` marker, or the run itself mapped the class to a library whose Jakarta lookup found nothing; then
+"library `<g:a:v>`[: no Jakarta build was found in the repositories sbmig asked]; obtain
+`<g:a>:<jakarta_since>` (its first Jakarta release), declare it and restore the bean" (or "obtain a Jakarta build of
+`<g:a>` or a replacement, …", or "the library that provides it is not known; …"), the library from the loop's
+line-class record, else a blocked item, else the marker text; without a known reason, "register it again as
+web.xml declared it" (never said when the run knows the library has no Jakarta build: that would bring the compile
+error back). A generated class that is gone or over the cap: every registration gets
+"web.xml <kind> `<name>` (`<class>`): sbmig could not confirm that the result registers it (the generated class
+`<path>` is not in the result | could not be read); check that the application registers it". Korean in
+`sbmig/report/i18n.py` (`_webxml_disabled_ko`, `_webxml_unconfirmed_ko`); flag `webxml-registration-disabled` (an
+attention code, `FLAG_HELP` in both languages); journal `webxml_registration_disabled`. No verdict changes. The
+framework upgrade's own generated class (`sbmig/fwupgrade/skeleton.py`) has no record and is not checked.
+
+**A registration whose library version the run changed is named** (`Orchestrator._webxml_library_changes`). For
+every registration of the record whose class is no project or platform class: the old coordinates are the loop's
+line-class record, else the as-is declared dependency whose jar holds the class; the new are the final poms'
+declaration of that g:a (a managed one through the chain or the target Boot BOM), else the `sbmig-jakarta` swap of
+it when the final poms still declare the new coordinates. When both are known and differ, one hand-over line:
+"web.xml <kind> `<name>` (`<class>`) runs on a library whose version this run changed: `<old g:a:v>` → `<new
+g:a:v>`[; a major upgrade — operator check]; check its configuration and the pages it serves on the new version"
+(Korean `_webxml_changed_ko`; journal `webxml_library_changed`; no flag). This part has its own guard: a failure there is a log WARNING and never
+drops the "not registered" lines and the flag, which are written first. Nothing about a library's own defaults is
+written (SiteMesh 3.0.1 → 3.3.0 changed a default path and the pages answered `null`; the line asks the owners to
+check).
+
+**A library's file under WEB-INF stays at its web path** (`Restructurer._populate_front`,
+`restructurer.library_webinf_xml`). Measured on the fixture: with the swap the build passed and the started WAR
+answered 500 (`Cannot load excludes configuration file "/WEB-INF/decorators.xml"`): the restructure had moved every
+WEB-INF configuration file to the boot module's `asis-webinf/`. A WEB-INF `.xml` whose root element is not `beans`
+(any prefix) and that is not `web.xml` is now also copied to the front jar's `META-INF/resources/WEB-INF/<same
+path>`, where the ServletContext of the embedded Tomcat finds it; the stash copy stays as before. The root element is
+read from the first 64 KB by a linear scan past declarations, comments and a DOCTYPE (an unclosed one = not judged).
+The copy is not counted as a moved file (`_Ctx.copy(counted=False)`); one note lists the copied files (the first
+ten, then "and N more"). **A WEB-INF folder that such a file names keeps its web paths as a whole:** the values
+starting with `/WEB-INF/` in every copied file (first 256 KB, one pass, at most 200 values, no `..`;
+`webinf_named_paths`) give the top folders under `WEB-INF` (`kept_tops`: `/WEB-INF/views/layout` keeps all of
+`/WEB-INF/views/`; `/WEB-INF/<name>.jsp` keeps that file; `/WEB-INF/jsp/…` and `/WEB-INF/` alone keep nothing). ONE
+function (`kept_top`) answers "does this web path stay", and every consumer uses it: the file plan (a JSP of a kept
+tree goes to the front jar's `META-INF/resources/WEB-INF/<same path>`), `_jsp_web_path` and through it the
+`spring.mvc.view.prefix` written to `application.properties` and its follow-up (a prefix inside a kept tree keeps
+its value, and nothing is said about it), the view prefixes rewritten in the legacy-config XML copies, the
+`web.xml` `jsp-file` servlets and the error-page locations of the generated registrations; the relocated-JSP line and
+the front-module note count only what moved ("…, N kept at their web path"). One note and one hand-over line per
+library file: "<n> JSP(s) under `/WEB-INF/<top>`[, …] keep their web path in <front>: the library configuration
+`/<file>` names a path there, so the whole folder stays where it was (the file was copied to its web path
+unchanged)" (Korean pattern). Welcome files are not rewritten by the JSP rule. A project without a copied library file,
+or whose file names no path of a relocated JSP, restructures as before. Among the fixtures only `servlet-sitemesh`,
+`struts1-webapp` and `adf-jdev` (both refused before the restructure) hold such a file.
+
+Fixture `servlet-sitemesh` (the common SiteMesh layout: `defaultdir="/WEB-INF/decorators"`, decorator
+`WEB-INF/decorators/main.jsp`, SiteMesh 2.4.2 declared, `PageFilter` in `web.xml`, one servlet page): `exit=0
+build=ok`, `library_mapped` / `library_lookup` / `jakarta_try` 2.4.2 → 2.6.0, the structure review the only LLM
+call, the decorator kept at its web path, the line about the changed library; the started WAR serves the page
+decorated (checked by hand). Stand-in library `fixtures/libs/trace-filter` (`com.example.tracefilter:trace-filter:1.0.0`,
+javax only) for the no-Jakarta case.
+
+**The response stays open after a forward** (`Restructurer._keep_response_open`, `KEEP_OPEN_BEAN`). Spring Boot 4
+runs Tomcat 11, whose `org.apache.catalina.core.StandardContext` initialises `suspendWrappedResponseAfterForward` to
+TRUE (`tomcat-embed-core-11.0.27.jar`; FALSE in `10.1.42`, not initialised in `9.0.83`: `javap -p -c` of the
+constructor). With true, Tomcat finishes the real response when a forward returns, also when the forward ran on a
+wrapped response; a filter that buffers the output and writes it after `chain.doFilter` (SiteMesh's decoration) then
+writes into a finished response: `200`, `Content-Length: 0` (measured: a Spring MVC view forwarded to a JSP; a servlet
+that forwards to a JSP). When the generated class registers at least one filter from `web.xml`, the target Spring
+Boot major (`_run_boot`) is 4 and the result embeds Tomcat (`other_server`, read from the pom model as Maven reads
+it: the `<dependencies>` of each project pom and of its profiles active by default, with their `<exclusions>`; a
+Jetty / Undertow starter or an excluded `spring-boot-starter-tomcat` there means another server; comments, other
+profiles, `dependencyManagement` and an artifactId with an unresolved `${…}` do not), the generator
+(`_write_keep_open`) writes a class OF ITS OWN beside the registrations, `KeepResponseOpenAfterForward` (with an
+`Sbmig` prefix when the name is taken):
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.boot.tomcat.TomcatContextCustomizer")
+    public class KeepResponseOpenAfterForward {
+        @Bean
+        public TomcatContextCustomizer keepWrappedResponseOpenAfterForward() {
+            return context -> context.setSuspendWrappedResponseAfterForward(false);
+        }
+    }
+
+The condition names the type as a string, so it is read from the class's metadata: on an external Tomcat, where the
+executable WAR's `spring-boot-tomcat` stays in `WEB-INF/lib-provided`, the class is never loaded (the registration
+class itself holds no Tomcat type; the first version had put the bean there, and the WAR did not start on an
+external Tomcat 11: `NoClassDefFoundError: org/springframework/boot/tomcat/TomcatContextCustomizer`). When the result
+is a WAR (`_Ctx.boot_war`) the boot module also gets `src/main/webapp/META-INF/context.xml` (the WAR root's
+`META-INF/context.xml`) with `<Context suspendWrappedResponseAfterForward="false"/>`, which an external Tomcat 11
+reads unless its Host has `deployXML="false"`. A `context.xml` already at that place is not edited. The as-is
+`META-INF/context.xml` of the web root stays in the back module (`_populate_front` leaves `META-INF/`, with its own
+follow-up "META-INF/context.xml (…) is Tomcat configuration …") and does not reach the result; when sbmig generated
+the boot module's `META-INF/context.xml`, that same follow-up ends with "; the boot module's web root now holds a
+generated <path>: an own context.xml copied there must keep suspendWrappedResponseAfterForward="false" on its
+<Context>" (`context_xml_generated_tail`; Korean `_asis_context_xml_ko`), and without an as-is file nothing is added.
+A project file is never written over: when both `KeepResponseOpenAfterForward` and
+`SbmigKeepResponseOpenAfterForward` exist in the package, no class is written, `web_xml_safeguard` stays empty (the
+end-of-run check looks for nothing) and the line says "the class that keeps the embedded Tomcat from finishing the
+response after a forward was NOT generated, because … are both taken in <package>: … add a @Bean
+TomcatContextCustomizer returning context -> context.setSuspendWrappedResponseAfterForward(false) under
+@ConditionalOnClass(name = …)" (with the same WAR tail; the WAR's new `context.xml` is still written). One note and one hand-over line: "the embedded Tomcat is told by the
+generated `<pkg>.KeepResponseOpenAfterForward` not to finish the response after a forward, because web.xml registers
+filter(s) `<a>`, `<b>`, `<c>`[ and N more] that may write after the chain (Tomcat 11 would send an empty page)"
+followed, for a WAR only, by "; on an external Tomcat 11 the WAR's META-INF/context.xml sets
+suspendWrappedResponseAfterForward="false" (a Host with deployXML="false" ignores it: set it in the server's own
+context configuration)" or, with an own `context.xml`, "; on an external Tomcat 11 add
+suspendWrappedResponseAfterForward="false" to the <Context> of the application's own <path> (…)" (Korean
+`_keep_open_ko`). An executable JAR gets no `context.xml` and no word about an external Tomcat. Another Boot major
+or another server: nothing generated, nothing said. `RestructureResult.web_xml_safeguard` is the class's path; it
+is no registration. At the end of the run (`Orchestrator._webxml_guard_lines`) a class that is gone or unreadable,
+or a `keepWrappedResponseOpenAfterForward` that is no `@Bean` or only returns `null`, REPLACES the "is told" line by
+one "missing" line ("the generated `<path>` no longer keeps the embedded Tomcat from finishing the response after
+a forward (bean `…` is gone): …", Korean pattern; journal `webxml_safeguard_missing`; no flag). The removal of the
+`META-INF/context.xml` is not checked. Only this generator writes the class: the framework upgrade writes its own
+registration class (`sbmig/fwupgrade/skeleton.py`) and is unchanged; reduced (framework) runs generate no class.
+Fixtures whose result holds the class: `servlet-sitemesh`, `servlet-webxml-legacy`, `spring5-legacy-startup` (a
+proxied filter), `company-eclipse-war` (WARs with the `context.xml`), `servlet-tomcat` and `rootless-eclipse-war`
+(executable JARs, no `context.xml`); `legacy-external-config` and `spring5-xml` register only
+`CharacterEncodingFilter`, which Spring Boot provides (unchanged).
+
+**Registrations that register nothing.** Besides the rules above, a recorded bean method that is there with `@Bean`
+but calls `.setEnabled(false)` is "NOT registered … its bean method `<m>` in `<path>` disables it
+(setEnabled(false))", one whose `return`s are all `null` or a variable whose only assignments in the method are
+`null` is "… returns null"; a `@Conditional…` annotation on it is "could not be confirmed (its bean method `<m>`
+carries @<annotation>, so the configuration decides)".
+
+**Could not be confirmed.** A registration whose recorded method is gone, that no unrecorded `@Bean` method creates,
+but whose class is still created somewhere in the live code of the generated class (a field, a private factory
+method; not inside another registration's recorded method) is "could not be confirmed" with the reason "its bean
+method `<m>` is gone and the class is created outside a @Bean method" and the flag, not "NOT registered".
+
+Not done: looking the libraries of registered classes up before the first build; SiteMesh 3 configuration;
+non-XML WEB-INF files a library reads (`.properties`) stay in the stash only; a `new` wrapped onto the next line or a
+wildcard import leaves only the classpath step.
 
 ## v2.1z-de — a bundled jar with a hand-made file name is found in the repository by its name
 

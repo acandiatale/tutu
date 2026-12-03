@@ -23,3 +23,5 @@ in an executable jar (follow-up), JUnit 4 → 5, commons-io bump.
 
 Success, exit 0, **1 LLM call** (the structure review: one warning on the servlet-api scope), no fix script;
 commons-io → 2.19.0. The JUnit 4 tests are not compiled (`-Dmaven.test.skip=true`).
+
+Forward safeguard (v2.1z-dd): the generated registrations register a filter from `web.xml`, so the result also gets the generated `module/boot-jar/…/KeepResponseOpenAfterForward.java` (a `TomcatContextCustomizer` bean under `@ConditionalOnClass(name = …)`: Tomcat 11 would otherwise finish the response after a forward) and one hand-over line. The result is an executable JAR: no `context.xml` is written and the line says nothing about an external Tomcat.

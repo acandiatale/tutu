@@ -458,6 +458,25 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # a module built from folders outside itself, normalised or not (sbmig.restructure.normalize)
     from tests.report.test_normalize_lines_ko import normalize_lines
     lines += normalize_lines()
+    # a web.xml registration left commented out in the generated class (sbmig.loop.webxml_disabled)
+    from tests.loop.test_webxml_disabled import disabled_lines
+    lines += disabled_lines()
+    # the generated bean that keeps the response open after a forward (sbmig.restructure.restructurer)
+    from sbmig.restructure.restructurer import context_xml_generated_tail, keep_open_followup
+    lines += [keep_open_followup(["sitemesh"], "com.x.KeepResponseOpenAfterForward", war=True),
+              keep_open_followup(["a", "b", "c", "d"], "com.x.K", war=True,
+                                 own_context="x-boot/src/main/webapp/META-INF/context.xml"),
+              keep_open_followup(["a"], "com.x.K", war=False),
+              keep_open_followup(["a"], "", war=False, package="com.x"),
+              keep_open_followup(["a", "b"], "", war=True, package="com.x"),
+              ("META-INF/context.xml (x-back/src/main/webapp/META-INF/context.xml) is Tomcat configuration and is not "
+               "read by the embedded Tomcat (java -jar) — its <Resource> / <Environment> entries are listed under "
+               "'Properties to set'" + context_xml_generated_tail("x-boot/src/main/webapp/META-INF/context.xml"))]
+    # the JSPs a copied library file names keep their web path (the restructure; the exact string is asserted from the
+    # real code in tests/restructure/test_nonstandard_web_root.py)
+    lines.append("2 JSP(s) under `/WEB-INF/decorators`, `/WEB-INF/views` keep their web path in ndirs-front: the library "
+                 "configuration `/WEB-INF/decorators.xml` names a path there, so the whole folder stays where it was (the "
+                 "file was copied to its web path unchanged)")
     return lines
 
 
@@ -771,7 +790,14 @@ REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms
                     # the layout normalisation's lists of folders, Ant tasks, compiler settings and execution labels
                     "places", "tasks", "gone", "carried", "label", "did", "unknown"}
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
-LEFT_OUT = {("^source encoding written: ", "p")}
+LEFT_OUT = {("^source encoding written: ", "p"),
+            # a registration left commented out: the kind becomes a Korean noun, the two fixed clauses Korean sentences
+            ("^web\\.xml (?P<kind>", "kind"), ("^web\\.xml (?P<kind>", "none"), ("^web\\.xml (?P<kind>", "unknown"),
+            ("^web\\.xml (?P<kind>", "again"), ("^web\\.xml (?P<kind>", "major"),
+            ("^the embedded Tomcat is told", "f"), ("^the embedded Tomcat is told", "ext"),
+            ("^web\\.xml (?P<kind>", "what"), ("^META-INF/context", "g"), ("^(?:the embedded Tomcat is told", "f"),
+            ("^(?:the embedded Tomcat is told", "f2"), ("^(?:the embedded Tomcat is told", "ext"),
+            ("^(?:the embedded Tomcat is told", "cls"), ("^(?:the embedded Tomcat is told", "pkg")}
 
 
 def _wording_problems(text: str) -> list[str]:

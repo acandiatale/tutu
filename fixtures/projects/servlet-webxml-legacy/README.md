@@ -35,3 +35,5 @@ As-is build (JDK 8):
 ```bash
 JAVA_HOME=$JAVA8_HOME mvn -q -DskipTests package
 ```
+
+Forward safeguard (v2.1z-dd): the generated registrations register a filter from `web.xml`, so the result also gets the generated `legacy-boot/…/KeepResponseOpenAfterForward.java` (a `TomcatContextCustomizer` bean under `@ConditionalOnClass(name = …)`: Tomcat 11 would otherwise finish the response after a forward) and one hand-over line. The result is a WAR: `legacy-boot/src/main/webapp/META-INF/context.xml` sets `suspendWrappedResponseAfterForward="false"` for an external Tomcat 11, and the line says so.

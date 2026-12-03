@@ -78,7 +78,8 @@
       "regex:(?i)jsp-file servlet help .*help\\.jsp.*",
       "regex:(?i).*welcome-file-list \\(index\\.jsp\\).*",
       "regex:(?i).*mime-mapping \\(hwp .*application/x-hwp\\).*",
-      "regex:(?i)web\\.xml \\(2\\.3\\) .*WebXmlRegistrations: 2 servlet\\(s\\), 2 filter\\(s\\), 1 listener\\(s\\), 2 error page\\(s\\).*"
+      "regex:(?i)web\\.xml \\(2\\.3\\) .*WebXmlRegistrations: 2 servlet\\(s\\), 2 filter\\(s\\), 1 listener\\(s\\), 2 error page\\(s\\).*",
+      "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `encoding`,\\ `audit` that may write after the chain \\(Tomcat 11 would send an empty page\\); on an external Tomcat 11 the WAR's META-INF/context\\.xml sets suspendWrappedResponseAfterForward=\\\"false\\\" .*"
     ],
     "post_checks": [
       {
@@ -177,6 +178,23 @@
       {
         "file_exists": {
           "path": "legacy-boot/target/*.war"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "legacy-boot/src/main/java/**/KeepResponseOpenAfterForward.java",
+          "contains": "@ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "legacy-boot/src/main/java/**/WebXmlRegistrations.java",
+          "not_contains": "TomcatContextCustomizer"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "legacy-boot/src/main/webapp/META-INF/context.xml"
         }
       }
     ]

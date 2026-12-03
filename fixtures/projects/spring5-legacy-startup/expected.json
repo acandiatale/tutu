@@ -98,7 +98,8 @@
       "regex:^web\\.xml context-param spring\\.profiles\\.active=dev is written to .*",
       "regex:^log4j 1 configuration shop-back/src/main/resources/log4j\\.properties is not read.*",
       "regex:^the as-is WAR shop\\.war was served under the context path /shop .*server\\.servlet\\.context-path=/shop.*",
-      "regex:^the root \\(ContextLoaderListener\\) and DispatcherServlet contexts are one Spring Boot context now.*"
+      "regex:^the root \\(ContextLoaderListener\\) and DispatcherServlet contexts are one Spring Boot context now.*",
+      "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `xssFilter` that may write after the chain \\(Tomcat 11 would send an empty page\\); on an external Tomcat 11 the WAR's META-INF/context\\.xml sets suspendWrappedResponseAfterForward=\\\"false\\\" .*"
     ],
     "properties": {
       "absent": [
@@ -295,6 +296,23 @@
       {
         "file_exists": {
           "path": "shop-front/src/main/resources/META-INF/resources/WEB-INF/jsp/views/notice/list.jsp"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shop-boot/src/main/java/**/KeepResponseOpenAfterForward.java",
+          "contains": "@ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shop-boot/src/main/java/**/WebXmlRegistrations.java",
+          "not_contains": "TomcatContextCustomizer"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "shop-boot/src/main/webapp/META-INF/context.xml"
         }
       }
     ]

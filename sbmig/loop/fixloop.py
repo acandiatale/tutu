@@ -1093,6 +1093,16 @@ class BuildFixLoop:
         self._jakarta_plans: dict[str, Any] = {}     # 클러스터 id: sbmig-jakarta 계획. 라운드마다 한 번 계산한다
         self._javax_owner_libs: dict[str, list[GAV]] = {}   # 클러스터 id: classpath 없이 찾은 라이브러리
         self._javax_owner: dict[str, Optional[str]] = {}    # 클러스터 id: 그때 기준으로 삼은 클래스
+        # 오류 줄의 클래스로 찾은 라이브러리. (오류 키, HEAD): (좌표, 클래스, 찾은 방법) 또는 None
+        self._line_libs: dict[tuple, Optional[tuple[GAV, str, str]]] = {}
+        self._line_mapped: set[tuple[str, str]] = set()    # 저널에 남긴 (클러스터 id, 좌표)
+        self._lookups_journaled: set[tuple] = set()    # 저널에 남긴 library_lookup (g:a, 버전, 확인된 빌드)
+        # 오류 줄 클래스로 찾은 라이브러리 기록. 클래스 FQCN: (좌표, 찾은 방법). 보고서의 인수인계 줄이 읽는다
+        self.line_class_libraries: dict[str, tuple[GAV, str]] = {}
+        # jakarta 빌드를 찾아본 라이브러리와 확인된 빌드 좌표. 빈 목록이면 찾아봤지만 없었다
+        self.jakarta_lookups: dict[str, list[str]] = {}
+        # 사전 시도 sbmig-jakarta가 바꾼 선언. 이전 g:a: 새 g:a:v. 되돌렸을 수 있어 최종 pom으로 다시 확인한다
+        self.jakarta_swaps: dict[str, str] = {}
         # 프레임워크 아티팩트 자신이 javax로 컴파일되어 차단한 케이스와 그 프레임워크 좌표
         self._framework_blocks: dict[str, GAV] = {}
         self._cases = CaseScripts.of(kb)
@@ -1620,7 +1630,14 @@ class BuildFixLoop:
         required, found = cand.required_type, cand.found_type
         if reason in (BlockReason.EXTERNAL_JAVAX_API, BlockReason.EXTERNAL_API_INCOMPATIBLE):
             owner, required, found = self._classpath_hints(errs, owner, required, found)
-            artifact, owner, notes = attribute(self.locator, self.ws, self.cfg, owner, errs, c.module or target)
+            line_hit = self._line_class_library(errs, c.module or target) \
+                if reason == BlockReason.EXTERNAL_JAVAX_API and owner is None else None
+            if line_hit is not None:
+                # javac가 라이브러리를 말하지 않은 오류다. 오류 줄의 클래스로 찾은 라이브러리를 쓴다
+                artifact, owner = line_hit[0], line_hit[1]
+                notes = [f"library of {owner}: {artifact.coordinates} ({line_hit[2]})"]
+            else:
+                artifact, owner, notes = attribute(self.locator, self.ws, self.cfg, owner, errs, c.module or target)
         elif reason in (BlockReason.ARTIFACT_NOT_FOUND, BlockReason.PARENT_NOT_FOUND, BlockReason.REPOSITORY_UNREACHABLE):
             artifact = next((e.artifact for e in errs if e.artifact is not None), None)
         elif reason == BlockReason.NEEDS_OWNER:
@@ -1628,7 +1645,13 @@ class BuildFixLoop:
             artifact = next((e.artifact for e in errs if e.artifact is not None), None)
             if artifact is None and _mentions_javax(errs):
                 owner, required, found = self._classpath_hints(errs, owner, required, found)
-                artifact, owner, notes = attribute(self.locator, self.ws, self.cfg, owner, errs, c.module or target)
+                line_hit = self._line_class_library(errs, c.module or target) if owner is None else None
+                if line_hit is not None:
+                    artifact, owner = line_hit[0], line_hit[1]
+                    notes = [f"library of {owner}: {artifact.coordinates} ({line_hit[2]})"]
+                else:
+                    artifact, owner, notes = attribute(self.locator, self.ws, self.cfg, owner, errs,
+                                                       c.module or target)
         elif reason == BlockReason.REACTOR_DUPLICATE:
             # Maven 메시지에서 찾은 중복 프로젝트 좌표를 차단 표의 아티팩트 칸에 쓴다
             from sbmig.triage.blocked import errors_text, reactor_duplicate_coordinates
@@ -4031,7 +4054,7 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
             log.debug("case libraries for %s unavailable: %s: %s", c.id, type(e).__name__, e)
         facts = self._version_facts(c, libs) + self._chain_property_facts(c, libs) + self._package_facts(c) + \
-            self._resources_facts(c)
+            self._resources_facts(c) + self._registration_facts(c, libs)
         try:
             out: list[str] = list(facts)
             javax_case = _mentions_javax(c.errors)
@@ -4061,6 +4084,42 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
             log.debug("library hints for %s unavailable: %s: %s", c.id, type(e).__name__, e)
             return list(facts)
+
+    def _registration_facts(self, c: ErrorCluster, libs: list[GAV]) -> list[str]:
+        """생성한 WebXmlRegistrations의 오류이고 jakarta 빌드를 찾지 못한 라이브러리면 그 사실을 한 줄로 반환한다.
+        라이브러리, 버전, 클래스, 찾아본 결과와 표가 아는 첫 jakarta 버전을 쓴다. 주석 표시 줄의 모양도 알려 준다.
+
+        Only for a library the line-class lookup found (`_line_class_library`) and only when no verified jakarta
+        build exists (then the pre-try swaps it). Contract: `docs/INTERFACES.md` "v2.1z-dd"."""
+        try:
+            from sbmig.restructure.webxml_registrations import CLASS_NAME
+            if not libs or not _mentions_javax(c.errors) or not any(
+                    _norm_path(e.file or "").endswith(f"/{CLASS_NAME}.java") for e in c.errors):
+                return []
+            lib = libs[0]
+            owner = self._javax_owner.get(c.id) or ""
+            known = self.__dict__.get("line_class_libraries") or {}
+            if not owner or known.get(owner, (None, ""))[0] != lib:
+                return []
+            d = self._discover(lib.key, lib.version) if self._jakarta_enabled() else None
+            if d is not None and d.best() is not None:
+                return []
+            searched = d.searched_text() if d is not None else "no repository lookup"
+            entry = table_entry(lib.key, self.cfg)
+            since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
+            line = (f"the generated WebXmlRegistrations registers `{owner}` from {lib.coordinates} "
+                    f"({known[owner][1]}); no jakarta build of {lib.key} was found in the "
+                    f"repositories sbmig asked ({searched})")
+            if since:
+                line += (f"; sbmig's library table names {lib.key}:{since} as its first jakarta release — the owners "
+                         "have to publish it to the repository")
+            marker = f"no jakarta build of {lib.key} found in the repositories sbmig asked" + (
+                f"; obtain {lib.key}:{since}" if since else "")
+            return [line, f"comment line for that bean: `// MIGRATION-TODO web.xml <filter|servlet|listener> <name> "
+                          f"(<class>, <url patterns>): {marker}`"]
+        except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
+            log.debug("registration facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
+            return []
 
     def _lib_module(self, c: ErrorCluster) -> Optional[str]:
         """classpath에서 라이브러리를 찾을 모듈을 반환한다. 첫 컴파일 오류의 모듈이고, 없으면 클러스터의 모듈이다."""
@@ -4097,6 +4156,18 @@ class BuildFixLoop:
             found.setdefault(a.key, a)
             if len(found) >= cap:
                 return list(found.values())
+        if not found and _mentions_javax(c.errors):
+            # javac가 javax 타입만 말하는 오류다. 오류 줄의 클래스를 제공하는 라이브러리를 먼저 찾는다
+            hit = self._line_class_library(list(c.errors), self._lib_module(c))
+            if hit is not None:
+                g, owner, how = hit
+                self._javax_owner[c.id] = owner
+                mapped = self.__dict__.setdefault("_line_mapped", set())
+                if (c.id, g.coordinates) not in mapped:
+                    mapped.add((c.id, g.coordinates))
+                    self.ws.journal({"event": "library_mapped", "case": c.case_id or c.id, "owner_class": owner,
+                                     "key": g.key, "version": g.version, "how": how})
+                return [g]
         loc = self.locator
         if found or loc is None or not hasattr(loc, "locate_class"):
             if not found:
@@ -4209,8 +4280,12 @@ class BuildFixLoop:
             from sbmig.build.jakarta_discovery import discover_jakarta_builds
             self._mark(f"jakarta discovery {key}")
             g, _, a = key.partition(":")
-            return discover_jakarta_builds(lookup, g, a, current, table_entry=table_entry(key, self.cfg), cfg=self.cfg,
-                                           rv=rv if rv is not None else self._repo_facts.get(key))
+            d = discover_jakarta_builds(lookup, g, a, current, table_entry=table_entry(key, self.cfg), cfg=self.cfg,
+                                        rv=rv if rv is not None else self._repo_facts.get(key))
+            if d is not None:
+                self.__dict__.setdefault("jakarta_lookups", {})[key] = [
+                    b.coordinates for b in getattr(d, "verified", []) or []]
+            return d
         except Exception as e:  # noqa: BLE001 - 탐색은 보조 정보다
             log.debug("jakarta discovery %s failed: %s: %s", key, type(e).__name__, e)
             return None
@@ -4251,6 +4326,11 @@ class BuildFixLoop:
 
     def _journal_lookup(self, key: str, current: Optional[str], rv: Any, d: Any) -> None:
         """저널 ``library_lookup``을 남긴다. journal.jsonl만 보고도 저장소에서 무엇을 찾았는지 알 수 있게 하기 위해서다."""
+        verified = tuple(b.coordinates for b in getattr(d, "verified", [])) if d is not None else ()
+        seen = self.__dict__.setdefault("_lookups_journaled", set())
+        if (key, current, verified) in seen:
+            return                                     # 같은 결과를 이미 남겼다
+        seen.add((key, current, verified))
         try:
             self.ws.journal({"event": "library_lookup", "key": key, "current": current,
                              "source": getattr(rv, "source", "") if rv is not None else "no lookup",
@@ -4390,14 +4470,164 @@ class BuildFixLoop:
         self._javax_owner_libs[c.id] = out
         return out
 
+    def _declared_with_versions(self) -> list[GAV]:
+        """선언된 의존성을 버전을 풀어서 반환한다. 속성은 그 pom에서 풀고, 없으면 as-is 빌드의 버전을 쓴다.
+        풀지 못한 버전은 None으로 둔다. 그때는 로컬 저장소의 버전 폴더를 본다."""
+        out: list[GAV] = []
+        seen: set[str] = set()
+        for pom, g in self._declared_dependencies():
+            v = g.version
+            if v and "${" in v:
+                ed = self._pom_editor(pom)
+                try:
+                    v = ed.resolve(v) if ed is not None else None
+                except Exception:  # noqa: BLE001
+                    v = None
+                if v and "${" in v:
+                    v = None
+            if not v:
+                try:
+                    v = self._versions().asis_fact(g.key)[0]
+                except Exception:  # noqa: BLE001
+                    v = None
+            ident = f"{g.key}:{v or ''}:{g.classifier or ''}"
+            if ident in seen:
+                continue
+            seen.add(ident)
+            out.append(g.model_copy(update={"version": v}))
+        return out
+
+    def _line_class_library(self, errs: list[BuildError], module: Optional[str] = None
+                            ) -> Optional[tuple[GAV, str, str]]:
+        """javac 문구가 라이브러리를 말하지 않는 오류에서 오류 줄의 클래스를 제공하는 라이브러리를 찾는다.
+        (좌표, 클래스, 찾은 방법)을 반환하고, 찾지 못하거나 찾는 중에 실패하면 None을 반환한다. 예외를 던지지 않는다."""
+        try:
+            return self._line_class_library_inner(errs, module)
+        except Exception as e:  # noqa: BLE001 - 라이브러리 찾기는 보조 정보다. 실패해도 루프는 계속한다
+            log.warning("line class lookup failed: %s: %s", type(e).__name__, e)
+            return None
+
+    def _line_classpath(self, module: Optional[str]) -> list[Path]:
+        """오류 줄 클래스를 찾을 classpath 항목을 반환한다. 실행에서 한 번만 구하고, 실패하면 빈 목록을 기억한다.
+
+        One resolution per run whatever its outcome (`locator.module_classpath`); a failure is remembered as
+        "no classpath in this run" and never retried for the next candidate or error."""
+        if "_line_cp" in self.__dict__:
+            return self._line_cp
+        entries: list[Path] = []
+        loc = self.locator
+        if loc is not None and hasattr(loc, "module_classpath"):
+            self._mark("resolving the module classpath for the class on the error line")
+            try:
+                entries = [Path(x) for x in (loc.module_classpath(self.ws, self.cfg, module) or [])]
+            except Exception as e:  # noqa: BLE001 - classpath를 못 구하면 이 실행에서는 없는 것으로 둔다
+                log.debug("line class classpath unavailable: %s", e)
+                entries = []
+        self._line_cp = entries
+        return entries
+
+    def _line_class_library_inner(self, errs: list[BuildError], module: Optional[str] = None
+                                  ) -> Optional[tuple[GAV, str, str]]:
+        """``_line_class_library``의 본문이다. 선언된 의존성의 jar, 번들 jar 목록, classpath 순서로 본다.
+        classpath는 실행에서 한 번만 구한다(``_line_classpath``).
+        오류가 javax 타입을 말하면 그 패키지를 참조하는 class 파일의 클래스만 소유 클래스로 본다.
+
+        Only errors whose javac text names no owner beyond an API type (`owner_fqcn` None or `API_PREFIXES`)
+        are read: when javac names the library class, the existing attribution is right. Every class on the line
+        outside `java.` / `javax.` / `jakarta.` is a candidate; with a `javax.*` type in the error text, a
+        candidate is the owner only when its class file holds that package (`class_refers`), so Spring's
+        `FilterRegistrationBean` beside a javax-era filter never wins. Cached per error keys and HEAD. Contract:
+        `docs/INTERFACES.md` "v2.1z-dd"."""
+        try:
+            from sbmig.build.class_provider import (MAX_SOURCE_BYTES, bundled_provider, classpath_provider,
+                                                    declared_provider, is_api_class, line_classes,
+                                                    missing_javax_packages)
+            from sbmig.build.classpath import owner_fqcn
+            from sbmig.triage.blocked import is_project_class
+        except Exception as e:  # noqa: BLE001
+            log.debug("line class lookup unavailable: %s", e)
+            return None
+        todo = [e for e in errs if e.kind in (ErrorKind.COMPILE, ErrorKind.TEST_COMPILE) and e.file and e.line][:3]
+        if not todo:
+            return None
+        try:
+            head = self.ws.head()
+        except Exception:  # noqa: BLE001
+            head = ""
+        cache = self.__dict__.setdefault("_line_libs", {})
+        ck = (tuple(f"{_norm_path(e.file)}:{e.line}:{e.message}" for e in todo), head)
+        if ck in cache:
+            return cache[ck]
+        cache[ck] = None
+        classes: list[str] = []
+        for e in todo:
+            try:
+                named = owner_fqcn(e)
+            except Exception:  # noqa: BLE001
+                named = None
+            if named and not is_api_class(named):
+                continue                               # javac가 라이브러리 클래스를 말했다. 기존 방법이 맞다
+            rel = _norm_path(e.file)
+            try:
+                p = self.ws.abs(rel)
+                if not p.is_file() or p.stat().st_size > MAX_SOURCE_BYTES:
+                    continue
+                text = self.ws.read(rel)
+            except Exception:  # noqa: BLE001
+                continue
+            own = lambda fq: is_project_class(self.ws, self.profile, fq)  # noqa: E731
+            for fq in line_classes(text, int(e.line or 0), own=own):
+                if fq not in classes:
+                    classes.append(fq)
+        if not classes:
+            return None
+        refers = tuple(missing_javax_packages("\n".join(f"{e.message}\n{e.raw or ''}" for e in todo)))
+        hit: Optional[tuple[GAV, str, str]] = None
+        try:
+            from sbmig.build.mvn import local_repo_path
+            repo: Optional[Path] = local_repo_path(self.cfg)
+        except Exception:  # noqa: BLE001
+            repo = None
+        deps = self._declared_with_versions()
+        for fq in classes:
+            g = declared_provider(repo, deps, fq, refers)
+            if g is not None:
+                hit = (g, fq, "declared dependency jar")
+                break
+        if hit is None and self._bundled_enabled():
+            jars = list(getattr(self.profile, "bundled_jars", None) or [])
+            for fq in classes:
+                j = bundled_provider(self.ws.root, jars, fq, refers)
+                if j is not None and j.group_id and j.artifact_id:
+                    hit = (GAV(group_id=j.group_id, artifact_id=j.artifact_id, version=j.version or None), fq,
+                           f"bundled jar {j.path}")
+                    break
+        if hit is None:
+            # 싼 방법으로 찾지 못했을 때만 classpath를 쓴다. 실행에서 한 번만 구하고, 실패도 기억한다
+            entries = self._line_classpath(module)
+            for fq in classes:
+                g = classpath_provider(entries, repo, self.ws.root, fq, refers) if entries else None
+                if g is not None:
+                    hit = (g, fq, "module classpath")
+                    break
+        if hit is not None and is_in_house(hit[0], self.cfg):
+            hit = None
+        cache[ck] = hit
+        if hit is not None:
+            self.__dict__.setdefault("line_class_libraries", {})[hit[1]] = (hit[0], hit[2])
+            log.info("오류 줄의 클래스로 라이브러리 확인: %s → %s (%s)", hit[1], hit[0].coordinates, hit[2])
+        return hit
+
     def _owner_from_source(self, c: ErrorCluster) -> Optional[str]:
         """``incompatible types``처럼 소유 클래스를 알려 주지 않는 오류에서 오류 줄의 외부 클래스 FQCN을 반환한다.
-        오류 줄의 식별자를 그 파일의 import로 찾는다. JDK, javax, jakarta, 프로젝트 클래스는 뺀다.
+        오류 줄에 전체 이름으로 쓴 클래스를 먼저 보고, 다음에 식별자를 그 파일의 import로 찾는다.
+        JDK, javax, jakarta, Spring 같은 API 클래스와 프로젝트 클래스는 뺀다.
         찾지 못하면 None을 반환한다. 파일은 읽기만 한다."""
         try:
             from sbmig.triage.blocked import is_project_class
         except Exception:  # noqa: BLE001
             is_project_class = None  # type: ignore[assignment]
+        from sbmig.build.class_provider import API_PREFIXES
         for e in c.errors:
             if not e.file or not e.line:
                 continue
@@ -4412,14 +4642,18 @@ class BuildFixLoop:
             window = " ".join(lines[max(0, e.line - 2): e.line + 1])
 
             def external(fq: str) -> bool:
-                if not fq or fq.startswith(("java.", "javax.", "jakarta.")):
+                if not fq or fq.startswith(API_PREFIXES):
                     return False
                 try:
                     return not (is_project_class is not None and is_project_class(self.ws, self.profile, fq))
                 except Exception:  # noqa: BLE001
                     return True
 
-            # 오류 줄의 식별자를 먼저 본다. 필드나 지역 변수로 호출하면 이름이 안 보인다. 그때는 파일의 첫 외부 import를 쓴다
+            # 오류 줄에 전체 이름으로 쓴 클래스를 먼저 본다
+            for fq in re.findall(r"(?<![\w$.])((?:[a-z_][\w$]*\.)+[A-Z][\w$]*)", lines[e.line - 1]):
+                if external(fq):
+                    return fq
+            # 오류 줄의 식별자를 본다. 필드나 지역 변수로 호출하면 이름이 안 보인다. 그때는 파일의 첫 외부 import를 쓴다
             for ident in re.findall(r"\b([A-Z]\w*)\b", window):
                 fq = by_simple.get(ident)
                 if fq and external(fq):
@@ -4541,7 +4775,18 @@ class BuildFixLoop:
         protected = self._protected_version_keys()
         deps = self._declared_dependencies()
         for lib in libs:
-            d = self._discover(lib.key, lib.version)
+            rv = self._repo_facts.get(lib.key)
+            lookup = self._repository() if rv is None else None
+            if lookup is not None:
+                try:
+                    rv = lookup.candidates(lib.key, lib.version)
+                    self._repo_facts[lib.key] = rv
+                except Exception as e:  # noqa: BLE001 - 목록이 없으면 탐색이 직접 조회한다
+                    log.debug("repository lookup %s failed: %s: %s", lib.key, type(e).__name__, e)
+                    rv = None
+            d = self._discover(lib.key, lib.version, rv)
+            # 사전 시도가 LLM보다 먼저 실행되어도 저장소에서 무엇을 찾았는지 저널에 남긴다
+            self._journal_lookup(lib.key, lib.version, self._repo_facts.get(lib.key), d)
             if d is None:
                 plan["notes"].append(f"{lib.key}: no repository lookup")
                 continue
@@ -4634,6 +4879,8 @@ class BuildFixLoop:
                 ed.save()
                 if i["pom"] not in changed:
                     changed.append(i["pom"])
+                # 바꾼 좌표를 기록한다. 실행 끝에 최종 pom에 남았는지 다시 확인한 뒤에만 쓴다
+                self.__dict__.setdefault("jakarta_swaps", {})[i["old"]] = b.coordinates
             return ScriptRunResult(status="ok", changed_files=changed)
 
         applied = self._pre_attempt(

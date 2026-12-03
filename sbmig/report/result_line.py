@@ -77,6 +77,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다
                    "packaged-content-missing",       # 원래 산출물에 들던 파일 일부가 이관한 산출물에 없다
                    "legacy-context-not-found",       # web.xml이 선언한 컨텍스트 파일을 찾지 못해 가져오지 않았다
+                   "webxml-registration-disabled",   # web.xml의 필터, 서블릿, 리스너 등록이 결과에서 주석 처리되었다
                    "layout-normalized",              # 모듈 밖 폴더의 파일을 모듈의 표준 폴더로 옮겼다
                    "layout-not-normalized",          # 모듈 밖 폴더의 파일을 옮겨 보았지만 산출물이 달라져 되돌렸다
                    "remediation:not-ready")          # 조치만 하는 실행이 IVAS나 Maven 문제로 시작하지 못했다

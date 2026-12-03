@@ -261,6 +261,12 @@ class RestructureResult(BaseModel):
     duplicate_bean_ids: list[str] = Field(default_factory=list)    # "<id>: a.xml, b.xml"
     # 그 밖에 한 줄로 남길 정보(key별 str 또는 list[str]). 루프와 구조 검토가 "- <key>: <value>"로 보여 준다
     conversion_facts: dict[str, Any] = Field(default_factory=dict)
+    # web.xml에서 만든 등록 클래스의 상대 경로와 그 안의 등록 목록. 실행 끝에 결과 코드와 비교한다
+    # registration = {kind: filter | servlet | listener, name, cls, bean (메서드 이름), new (`new` 뒤에 오는 클래스 이름)}
+    web_xml_file: Optional[str] = None
+    web_xml_registrations: list[dict[str, str]] = Field(default_factory=list)
+    # 생성 클래스에 넣은, forward 뒤 응답을 열어 두는 빈의 메서드 이름. 넣지 않았으면 빈 문자열
+    web_xml_safeguard: str = ""
 
 
 @runtime_checkable

@@ -167,10 +167,10 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 | `verify`, `code_changes_base`(diff 기준 커밋), `verify_loop_start`, `loop_start`, `build`, `build_file_lock_retry`, `build_negative_cache_retry`, `pomless_stub`, `pomless_check`, `pomless_stub_used`(07) | 빌드 |
 | `triage` | 라운드의 케이스 목록과 순서 |
 | `decision` | 케이스별 SCRIPT / BLOCKED와 `rationale`(사다리 단계, KB 탐색 결과) |
-| `library_hints` (`lines` = LLM이 받은 사실), `library_lookup`, `library_mapped`, `library_unmapped` | 라이브러리 → 저장소 조회 |
+| `library_hints`(`lines` = LLM이 받은 사실), `library_lookup`, `library_mapped`, `library_unmapped` | 라이브러리 → 저장소 조회 |
 | `version_try`, `resources_try`, `jakarta_try`, `bundled_jar_wired` (`stage: loop`), `asis_parent_aligned` (`where: fix loop`) | LLM 없는 사전 시도 |
 | `scopes_restored`, `source_encodings` | [13](13-framework-projects.md) 4절 |
-| `llm_call`, `llm_script`, `llm_verify_guide`, `llm_cooldown`, `llm_unavailable`, `llm_config_error` | LLM 호출과 장애(`model` = 요청한 이름, `served` = 실제 모델) |
+| `llm_call`, `llm_script`, `llm_verify_guide`, `llm_cooldown`, `llm_unavailable`, `llm_config_error` | LLM 호출과 장애(`model` 요청한 이름, `served` 실제 모델) |
 | `attempt`, `attempt_scored`, `script_stored`, `script_credit`, `script_non_idempotent`, `framework_guard` | 시도, 재빌드 채점, KB 저장·실적 |
 | `revert`, `script_rollback`(`where: "loop end"` = 루프 끝에 도움 안 된 시도), `script_rollback_undone`, `reround` | 되돌림, 같은 빌드로 다음 단계 묻기 |
 | `stall`, `oscillation` (`count`, `stall_level`) | 같은 오류 집합 반복 / 예전 집합으로 되돌아감 |
@@ -189,7 +189,7 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 `crash`, `aborted[:<reason>]`, `owner-decision`(소유팀 결정 필요), `blocked:<reason>`(사유마다), `unresolved:<n>`,
 같은 이름의 플래그 `restructure-failed`, `llm-budget-exhausted`, `time-budget-exhausted`, `javax-api-on-classpath`, `tests-skipped`,
 `test-compile-skipped`, `tests-not-compiled`, `major-upgrade`, `jar-coordinates-unknown`, `parent-chain-no-boot-bom`, `hollow-reactor`,
-`adf-project`, `files-left-in-place`, `packaged-content-missing`, `legacy-context-not-found`([18](18-packaging-check.md)), 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
+`adf-project`, `files-left-in-place`, `packaged-content-missing`, `legacy-context-not-found`([18](18-packaging-check.md)), `webxml-registration-disabled`, 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
 
 `infra:http-blocked,aborted:http-blocked`(exit 3): Maven 3.8.1+의 차단 미러(`maven-default-http-blocker`)가 `http://` 저장소를 거부했다(`Blocked mirror for repositories`). 재시도와 LLM 없이 멈춘다. 「확인해 주세요」 첫 항목대로 settings를 고친다(https URL, 또는 차단 미러 `<mirrorOf>`에 `,!<저장소 ID>`). 그 id를 실제 주소로 재정의한 settings의 `Could not find … in maven-default-http-blocker (<실주소>)`는 차단이 아니다(`,!ID`로 뺀다). 저널 `maven_http_blocked`, 사전 점검 경고 `maven_http_blocker_active`.
 
@@ -197,9 +197,9 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 
 | 사유 | 뜻 | LLM 허용 |
 |---|---|---|
-| `external_javax_api` | 외부 라이브러리 API가 아직 javax 타입 | 2 (그 전에 `sbmig-jakarta`가 저장소의 jakarta 빌드로 교체 시도; 대체 노트 `replacement: true`가 맞으면 차단 없음) |
+| `external_javax_api` | 외부 라이브러리 API가 아직 javax 타입 | 2 (먼저 `sbmig-jakarta` 교체 시도([18](18-packaging-check.md)); `replacement: true` 노트면 차단 없음) |
 | `external_api_incompatible` | 의존성 API 변경(javax 아님) | 2 |
-| `artifact_not_found` | 의존성·플러그인이 어느 저장소에도 없음(저장소가 "없다" 고 답함) | 2 |
+| `artifact_not_found` | 의존성·플러그인이 어느 저장소에도 없음(저장소가 "없다"고 답함) | 2 |
 | `repository_unreachable` | 저장소가 답하지 않음(시간 초과, 연결 거부·끊김, 모르는 호스트, PKIX, 5xx; 401 / 403 아님). 저장 스크립트 재사용 전에 정해 KB 실적 없음. 저장소·네트워크를 보고 다시 실행 | 0 |
 | `plugin_incompatible` | JDK 21에서 깨지는 빌드 플러그인 | 2 |
 | `parent_not_found` | parent 해석 불가. 설정 버전이면 중단(`run aborted: Maven cannot resolve the parent <g:a:v>, which is the configured version …`), 사내 부모의 as-is 버전이면 `sbmig-parent`가 먼저 맞춘다(`openrewrite.unresolvable_asis_parent`) | 0 |
@@ -208,7 +208,7 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 | `file_lock` | Windows에서 `target/`이 잠김(재시도 `build.file_lock_retries` 뒤) | 0 → `infra:file-lock` |
 | `needs_owner` | LLM이 `<blocked>`로 "프로젝트 밖의 일" 이라고 거절 | `script.max_declines_per_case` 1 |
 | `repeated_failure` | 사다리 소진(LLM 요청 `script.max_llm_tries_per_case` 20, 직접 수정 `script.max_edit_tries_per_case` 4) | — |
-| `oscillation` | 예전 오류 집합으로 `loop.oscillation_limit`(2)번 되돌아감(`loop.oscillation_window` 4 안에서) | — |
+| `oscillation` | 예전 오류 집합으로 `loop.oscillation_limit`(2)번 되돌아감(`loop.oscillation_window` 4 안) | — |
 | `budget_exhausted` | 실행 시간 `loop.max_total_minutes`(240) 또는 `loop.max_llm_calls`(0 = 무제한) 소진 | — |
 | `llm_unavailable` | 전송·설정 실패 연속 2번(실행에서 처음이면 `llm.cooldown_seconds` 쉬고 한 번 더) | — |
 

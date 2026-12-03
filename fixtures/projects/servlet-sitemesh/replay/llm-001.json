@@ -1,0 +1,5 @@
+{
+  "note": "structure review of servlet-sitemesh (one call): verdict ok — the company layout (gallery-boot WAR / gallery-back / gallery-front) is as the rules say; whether the SiteMesh dependency is a jakarta build is the build's business",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Root on the base parent with the mandatory starters, gallery-back and gallery-front on the comp parent, gallery-boot a war on the boot parent with the JSP decorator in gallery-front and the web.xml registrations generated. opensymphony:sitemesh is a compile dependency of gallery-back; whether it is a jakarta build is decided by the build, not here. Nothing to fix.\"\n}\n</review>"
+}

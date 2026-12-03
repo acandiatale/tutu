@@ -55,3 +55,5 @@ JAVA_HOME=/Users/acandiatale/Library/Java/JavaVirtualMachines/corretto-1.8.0_362
 JAVA_TOOL_OPTIONS=-Dfile.encoding=MS949 \
   mvn -q -DskipTests package
 ```
+
+Forward safeguard (v2.1z-dd): the generated registrations register a filter from `web.xml`, so the result also gets the generated `shop-boot/…/KeepResponseOpenAfterForward.java` (a `TomcatContextCustomizer` bean under `@ConditionalOnClass(name = …)`: Tomcat 11 would otherwise finish the response after a forward) and one hand-over line. The result is a WAR: `shop-boot/src/main/webapp/META-INF/context.xml` sets `suspendWrappedResponseAfterForward="false"` for an external Tomcat 11, and the line says so.

@@ -157,6 +157,10 @@ FLAG_HELP = {
                                 "the as-is artifacts did not tell which project file it is: it is not imported, and "
                                 "the application starts without it until it is provided — see the Handover; exit code "
                                 "and `build=` are unchanged",
+    # 생성한 등록 클래스에서 web.xml 등록이 주석 처리된 채 결과에 남은 경우. 판정은 바꾸지 않는다
+    "webxml-registration-disabled": "a filter, servlet or listener that web.xml declares is commented out in the "
+                                    "generated WebXmlRegistrations: the delivered application does not register it "
+                                    "— see the Handover line per registration",
     # 모듈 밖 폴더에서 산출물을 만들던 모듈의 파일을 표준 폴더로 옮기고, 원래 산출물이 같음을 확인한 경우
     "layout-normalized": "a module built its artifact from folders outside itself: sbmig moved those files into the "
                          "module's standard Maven folders, removed from its pom what reached outside, rebuilt the "

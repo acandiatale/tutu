@@ -1393,6 +1393,50 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
   ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
   is there.
+- **The library behind a `web.xml` registration is found, and the migrated application must serve its pages
+  in every container the artifact claims to run in (2026-12-03, v2.1z-dd).** A company run ended
+  `attn=blocked:external_javax_api`, and the user saw the SiteMesh filter commented out as a "javax-only
+  library": "엥 sitemesh 2.6.0버전 있는데!". The compile error stood at sbmig's own generated registration line
+  (`cannot access javax.servlet.Filter`) and named no library, so the Jakarta lookup and the zero-LLM pre-try
+  (v2.1z-e) never ran, and a note told the LLM to comment the bean out. Contract `docs/INTERFACES.md`
+  "v2.1z-dd"; code `sbmig/build/class_provider.py`, `sbmig/loop/webxml_disabled.py`,
+  `Restructurer.kept_top` / `_write_keep_open`; fixture `servlet-sitemesh`. Rules that are easy to break:
+  (1) **The owner of a javax error is decided by evidence, not by a name.** The classes on the error line are
+  looked up in the declared dependencies' jars, the bundled-jar inventory and at most ONE classpath
+  resolution per run (a failure is remembered too); the owner is the class whose class file, or a
+  superclass in the same jar, refers to the missing `javax` package. Skipping `com.sun.` and
+  `org.springframework.` by prefix had hidden Jersey 1's servlet and the JAX-WS listener. An unreadable jar
+  is skipped, never an exception (a bad CRC brought the original defect back).
+  (2) **A `web.xml` registration that is not in the result is never silent, whatever the LLM wrote.** Do not
+  look for a marker; compare the generator's record with the live code of the final class, per bean method
+  (deleted, commented, `return null`, `setEnabled(false)`); say "could not be confirmed" when the code does
+  not let sbmig decide, and never "NOT registered" about a live bean. The reason in the line is what the
+  RUN knows (no Jakarta build found), not "register it again" (that brings the compile error back).
+  (3) **A file a library reads by its web path stays at that path, and so does what it names.** A `WEB-INF`
+  XML that is no Spring bean file is also copied to the front module's web path; a top folder under
+  `WEB-INF` that such a file names keeps its JSPs where they were, and ONE function answers "does this web
+  path stay" for the file plan, the view prefix, `jsp-file` servlets and error pages. Two functions gave a
+  kept JSP and a rewritten `spring.mvc.view.prefix`: every controller page 404 in a green run.
+  (4) **Tomcat 11 finishes the response when a forward returns** (`suspendWrappedResponseAfterForward` is
+  initialised to true in `tomcat-embed-core` 11.0.x, false in 10.1 and 9: read from the jars). A filter that
+  writes after the chain (SiteMesh, any hand-written decorator) then sends `200` with an empty body for
+  every Spring MVC view. When `web.xml` registers a filter the result gets a generated class
+  `KeepResponseOpenAfterForward` (`@ConditionalOnClass` by NAME on the Boot Tomcat type) and, as a WAR,
+  `META-INF/context.xml` with the same attribute.
+  (5) **Generated code must load in both containers.** The bean first stood in the shared registration
+  class; its type is in `spring-boot-tomcat`, which a WAR holds only in `WEB-INF/lib-provided`, and on an
+  external Tomcat the application did not start while the report said "an external Tomcat works too".
+  (6) A library that `web.xml` registers and whose version the run changed is named to the owners (SiteMesh
+  3.0.1 to 3.3.0 is the same major and serves other pages); "which server the result embeds" is read from
+  the pom model, not from pom text (a commented-out Jetty starter switched the safeguard off).
+  Not covered, recorded: the framework upgrade's own registration class (follow-up), a filter that reaches
+  a result without `web.xml`, a JAX-WS listener whose library the recipe raises with scope `provided`.
+  **Lessons:** four times a green build did not serve its page (500, 404, an empty body, no start on the
+  other container), and each was found only by STARTING the result, twice in a container nobody had asked
+  about. The first fix of each symptom broke the next thing because it was written for the case in front of
+  it; a rule about paths or containers has to be stated once and asked by everyone. And when a result is
+  wrong in a way no log shows (`200`, `Content-Length: 0`), read what the platform changed: one default in
+  a jar explained it.
 - **The project as uploaded is built with the JDK it was written for, and "it compiled" is read from the
   build's own output (2026-12-03, v2.1z-dc).** The JDK 21 compiler refuses source 6 and 7, so the two steps
   that build the project AS UPLOADED (the packaging check's listing, v2.1z-cv; the proof of the layout

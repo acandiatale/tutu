@@ -1,0 +1,162 @@
+{
+  "case_type": "servlet_tomcat",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "is_multi_module": false,
+  "libraries": [
+    "javax-servlet",
+    "jsp"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 1,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "web-xml-registered"
+    ],
+    "forbidden_flags": [
+      "restructure-failed",
+      "hollow-reactor",
+      "webxml-registration-disabled"
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "journal_events": [
+      {
+        "event": "library_mapped",
+        "owner_class": "com.opensymphony.module.sitemesh.filter.PageFilter",
+        "key": "opensymphony:sitemesh",
+        "version": "2.4.2",
+        "how": "declared dependency jar"
+      },
+      {
+        "event": "library_lookup",
+        "key": "opensymphony:sitemesh",
+        "current": "2.4.2"
+      },
+      {
+        "event": "jakarta_try"
+      },
+      {
+        "event": "webxml_library_changed"
+      }
+    ],
+    "scripts": {
+      "attempts": {
+        "new": 1,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "error_entries": {
+      "status_max": {
+        "unresolved": 0,
+        "blocked": 0
+      },
+      "cases": [
+        {
+          "l2": "compile|cannot_access|Filter",
+          "entries_min": 1,
+          "status": "resolved",
+          "sources": [
+            "sbmig-jakarta"
+          ],
+          "results": [
+            "build_ok"
+          ],
+          "llm_calls": 0
+        }
+      ]
+    },
+    "kb": {
+      "dir": "out/e2e/kb-servlet-sitemesh"
+    },
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "gallery-back",
+            "gallery-front",
+            "gallery-boot"
+          ],
+          "any_order": true
+        }
+      },
+      {
+        "file_contains": {
+          "path": "gallery-back/pom.xml",
+          "contains": "<version>2.6.0</version>",
+          "not_contains": "<version>2.4.2</version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "gallery-boot/src/main/java/**/WebXmlRegistrations.java",
+          "contains": "new FilterRegistrationBean<>(new com.opensymphony.module.sitemesh.filter.PageFilter())"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "gallery-front/src/main/resources/META-INF/resources/WEB-INF/decorators.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "gallery-front/src/main/resources/META-INF/resources/WEB-INF/decorators/main.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "gallery-front/src/main/resources/META-INF/resources/WEB-INF/jsp/decorators/main.jsp"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "gallery-boot/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "gallery-boot/target/*.war"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "gallery-boot/src/main/java/**/KeepResponseOpenAfterForward.java",
+          "contains": "@ConditionalOnClass(name = \"org.springframework.boot.tomcat.TomcatContextCustomizer\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "gallery-boot/src/main/java/**/WebXmlRegistrations.java",
+          "not_contains": "TomcatContextCustomizer"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "gallery-boot/src/main/webapp/META-INF/context.xml"
+        }
+      }
+    ],
+    "followups_contains": [
+      "regex:web\\.xml filter `sitemesh` \\(`com\\.opensymphony\\.module\\.sitemesh\\.filter\\.PageFilter`\\) runs on a library whose version this run changed: `opensymphony:sitemesh:2\\.4\\.2` → `opensymphony:sitemesh:2\\.6\\.0`; check its configuration and the pages it serves on the new version",
+      "regex:1 JSP\\(s\\) under `/WEB-INF/decorators` keep their web path in gallery-front: the library configuration `/WEB-INF/decorators\\.xml` names a path there.*",
+      "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `sitemesh` that may write after the chain \\(Tomcat 11 would send an empty page\\); on an external Tomcat 11 the WAR's META-INF/context\\.xml sets suspendWrappedResponseAfterForward=\\\"false\\\" .*"
+    ]
+  }
+}

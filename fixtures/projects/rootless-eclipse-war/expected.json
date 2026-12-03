@@ -141,7 +141,15 @@
     },
     "followups_contains": [
       "maven-war-plugin webResources of `DEV/pom.xml` that went to WEB-INF/classes are copied into the classes of `module/comp-jar` by the build now: `src` (copy-resources at process-resources; excludes `applicationContext.xml`; Java sources excluded `**/*.java`); `${project.build.directory}` (copy-resources at prepare-package; includes `applicationContext.xml`)",
-      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`"
+      "web.xml declares the root context `/WEB-INF/classes/applicationContext.xml`, a file the as-is build made: the as-is WAR packaged `DEV/src/applicationContextWeb.xml` there, so its copy is imported as `classpath:legacy-config/applicationContext.xml`",
+      "regex:the embedded Tomcat is told by the generated \\S+\\.KeepResponseOpenAfterForward not to finish the response after a forward, because web\\.xml registers filter\\(s\\) `[^`]+`(?:, `[^`]+`)* that may write after the chain \\(Tomcat 11 would send an empty page\\)$"
+    ],
+    "post_checks": [
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/webapp/META-INF/context.xml"
+        }
+      }
     ]
   }
 }
