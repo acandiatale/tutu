@@ -1393,6 +1393,48 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
   ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
   is there.
+- **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it
+  is the same jar (2026-12-03, v2.1z-de).** The user, from company projects: jars in `WEB-INF/lib` are renamed
+  by hand (a name, a dot or an underscore, a version, extra words); "그걸로 아티팩트 검색해서 가져오는 방법으로
+  가면 안되나? 이거 잘못써서 못쓰는경우까진 우리가 잡아줄 필요는 없고". A jar no pom declares already got
+  coordinates from its own `pom.properties`, the name table or a sha1 search (so a renamed jar with the SAME
+  bytes was always found); there was no search by name. Now `sbmig/analyze/jar_coords.py` reads more file
+  names and asks the repository by name as a last step. Contract `docs/INTERFACES.md` "v2.1z-de". Rules that
+  are easy to break:
+  (1) **A file name that has a version today keeps today's answer byte for byte.** The first new splitter cut
+  dotted tails everywhere and turned `itext-2.1.7.js6.jar` into version `2.1.7`, another real version of the
+  same library: a list of "version words" is never complete. The committed logic runs first and unchanged;
+  the `.` boundary is tried only for a name in which it finds no version. Checked against the committed
+  function on every jar name of a local Maven repository (3,658) and 44,117 generated names: 0 changed.
+  (2) **A jar from the repository replaces the bundled one only when the content is the same, both ways, the
+  manifest's bytes included.** Exactly one `groupId:artifactId` with that name (both spellings asked) and
+  that version; then every entry equal. Class NAMES alone (the first contract) would have silently replaced
+  a vendor jar the owners patched and let a look-alike be picked by its name. A manifest comparison with a
+  parser and a list of "harmless" attributes was built and removed again: the JVM reads a manifest
+  differently from any parser (a last line without a newline, a continuation in a value), and
+  `Implementation-Version` is read by code. Not taken = exactly the behaviour of before, and when something
+  was found the jar's hand-over line says why (several artifacts, no such version, content differs).
+  (3) **The name table gives a dotted name coordinates only on the terms a dashed name gets them**: nothing
+  but version words after the version. `log4j.1.2.17.patched.jar` got the trusted `log4j:log4j:1.2.17`
+  through the table, past the content rule that had just been written.
+  (4) **A project's jar NAMES are not sent to a public service unless the operator asks**
+  (`intake.jar_name_lookup: auto | on | off`, default `auto`: no name search on Maven Central; until now only
+  an opaque sha1 left the machine). At the company the repository is a Nexus, so nothing has to be set.
+  (5) **Values from outside are checked before anything uses them**: a groupId, artifactId or version from the
+  search answer, from a bundled jar's own `pom.properties` or from the sha1 answer that is not made of
+  coordinate characters is not used (a `</groupId>` went into the pom, a control character raised in the pom
+  writer).
+  (6) **No log line, note or record holds a repository URL's user info** (`sbmig/core/urls.py`), and the
+  helper cuts the user info by its text and changes nothing else: its first version re-built the URL and
+  lower-cased hosts, masked queries and changed recorded sources of URLs that held no secret.
+  Known limits are in the contract (a real Nexus 3 was not asked: the client filters by name and version
+  again and an answer cut by the page limit counts as "several"; on Maven Central a common name is rarely
+  unique; an Ant project gets no reason sentence; a hand-made dotted name can be read wrongly).
+  **Lessons:** three review passes, and every one found its defect in what the pass before had ADDED (the
+  name-table branch, the manifest parser, the URL re-build); the last answer was to remove code. A rule
+  that decides whether to replace somebody's binary must fail towards "leave it as it is". And the PM's own
+  rule "a letter directly before the dot" made `commons-lang3.3.12.0.jar` unreadable: run a rule over real
+  names before writing it into a fix list.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

@@ -1711,6 +1711,35 @@ def _profile_choose_ko(m: re.Match[str]) -> str:
             "application-<profile>.properties와 spring.profiles.active를 쓰는 방식이 일반적입니다.")
 
 
+def _count_ko(m: re.Match[str], name: str) -> str:
+    """영어 문장의 수 그룹(``12``, ``10,000 or more``)을 ``12개``, ``10,000개 이상``으로 바꾼다."""
+    more = m.string.startswith(" or more", m.end(name))
+    return f"{m.group(name)}개 이상" if more else f"{m.group(name)}개"
+
+
+def _name_search_several_ko(m: re.Match[str]) -> str:
+    """파일 이름으로 찾은 아티팩트가 여럿이라 쓰지 않았다는 문장을 한국어로 만든다."""
+    # 줄여 쓴 수 뒤에는 남은 수 대신 "and more"가 온다. "외 다수"로 쓴다
+    more = f" 외 {m.group('m')}개" if m.group("m") else (" 외 다수" if " and more)" in m.string else "")
+    listed = f"({m.group('l')}{more})" if m.group("l") else ""
+    return (f"파일 이름으로 저장소를 검색했더니 같은 이름(`{m.group('a')}`)의 아티팩트가 {_count_ko(m, 'k')}"
+            f"{listed} 있어, 이 jar가 어느 것인지 정할 수 없었습니다.")
+
+
+def _name_search_content_ko(m: re.Match[str]) -> str:
+    """파일 이름으로 찾은 jar의 내용이 달라 쓰지 않았다는 문장을 한국어로 만든다."""
+    return (f"파일 이름으로 저장소를 검색해 같은 이름과 버전의 jar({m.group('c')})를 찾았지만, 내용이 이 jar와 달라 쓰지 "
+            f"않았습니다(내용이 다른 항목: {_count_ko(m, 'd')}, 이 jar에만 있는 항목: {_count_ko(m, 'o')}, "
+            f"저장소 jar에만 있는 항목: {_count_ko(m, 't')}).")
+
+
+def _name_search_version_ko(m: re.Match[str]) -> str:
+    """파일 이름으로 찾은 아티팩트에 이 jar의 버전이 없다는 문장을 한국어로 만든다."""
+    has = f"저장소에 있는 버전: {m.group('h')}" if m.group("h") else "저장소에 버전 목록이 없습니다"
+    return (f"파일 이름으로 저장소를 검색해 아티팩트({m.group('ga')})를 찾았지만, 이 jar의 버전({m.group('v')})은 "
+            f"저장소에 없습니다({has}).")
+
+
 def _web_resources_ko(m: re.Match[str]) -> str:
     """war webResources를 빌드가 클래스에 복사하게 했다는 줄을 한국어로 만든다."""
     found = re.findall(r"`[^`]*` \([^()]*\)", m.group("items"))
@@ -2532,6 +2561,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 system 의존성으로 추가했습니다(임시 좌표 `\g<c>`. jar 안에 "
       r"pom.properties가 없고 jar 이름표에도 없어 Maven 좌표를 모릅니다). 기존 IDE 빌드가 쓰던 클래스를 Maven 빌드에서도 "
       r"쓸 수 있도록 sbmig가 추가한 것입니다. jar를 Nexus에 올리고(\g<cmd>) system 의존성을 실제 좌표로 바꿔 주세요.")),
+    ((r"^(?P<w>⚠ ?)?bundled jar `(?P<n>[^`]+)` \(Maven coordinates unknown — no pom\.properties; the jar name table has "
+      r"the name, but the file name carries another word after the version\) "
+      r"wired into `(?P<p>[^`]+)` as a system dependency `(?P<c>[^`]+)` — wired by sbmig so the build sees the classes the "
+      r"as-is IDE build saw; publish the jar to Nexus \((?P<cmd>`[^`]+`)\) and replace the system dependency with the real "
+      r"coordinates$"),
+     (r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 system 의존성으로 추가했습니다(임시 좌표 `\g<c>`. jar 안에 "
+      r"pom.properties가 없습니다. jar 이름표에 이름은 있지만 파일 이름의 버전 뒤에 다른 말이 붙어 있어 이름표로 좌표를 정하지 "
+      r"않았습니다). 기존 IDE 빌드가 쓰던 클래스를 Maven 빌드에서도 쓸 수 있도록 sbmig가 추가한 것입니다. jar를 Nexus에 "
+      r"올리고(\g<cmd>) system 의존성을 실제 좌표로 바꿔 주세요.")),
     ((r"^(?P<w>⚠ ?)?bundled jar `(?P<n>[^`]+)` \((?P<src>\w+) coordinates, not in the repository\) "
       r"wired into `(?P<p>[^`]+)` as a system dependency `(?P<c>[^`]+)` — wired by sbmig so the build sees the classes the "
       r"as-is IDE build saw; publish the jar to Nexus \((?P<cmd>`[^`]+`)\) and replace the system dependency with the real "
@@ -2539,6 +2577,31 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 system 의존성으로 추가했습니다(좌표 `\g<c>`, \g<src>에서 읽은 "
       r"좌표이지만 저장소에 없습니다). 기존 IDE 빌드가 쓰던 클래스를 Maven 빌드에서도 쓸 수 있도록 sbmig가 추가한 것입니다. "
       r"jar를 Nexus에 올리고(\g<cmd>) system 의존성을 실제 좌표로 바꿔 주세요.")),
+    ((r"^(?P<w>⚠ ?)?bundled jar `(?P<n>[^`]+)` wired into `(?P<p>[^`]+)` as a compile dependency `(?P<c>[^`]+)` "
+      r"\(found in the repository by its file name; its content is the same as the bundled jar's\)$"),
+     r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`). jar 안에 "
+     r"좌표 정보가 없어 파일 이름으로 저장소를 검색해서 찾았고, 저장소의 jar와 내용이 같습니다."),
+    # 파일 이름으로 저장소에서 찾았지만 받지 않은 이유. system 의존성 줄 뒤에 붙는다(_TAIL_SEPARATORS)
+    # sbmig/analyze/jar_coords.py의 Sha1Lookup._find_by_name을 바꾸면 함께 바꾼다
+    ((r"^the repository search by the file name found (?P<k>\d+|10,000)(?: or more)? artifacts named `(?P<a>[^`]+)`"
+      r"(?: \((?P<l>`[^`]+`(?:, `[^`]+`)*)(?: and (?:(?P<m>\d+) )?more)?\))?, so it is not clear which one "
+      r"this jar is$"),
+     _name_search_several_ko),
+    ((r"^the repository search by the file name found (?P<ga>`[^`]+`), but not this jar's version (?P<v>`[^`]+`) "
+      r"\((?:it has (?P<h>`[^`]+`(?:, `[^`]+`)*)|it lists no version)\)$"),
+     _name_search_version_ko),
+    ((r"^the repository search by the file name found (?P<c>`[^`]+`), but its content is not the same as this jar's "
+      r"\(entries that differ: (?P<d>\d+|10,000)(?: or more)?; only in this jar: (?P<o>\d+|10,000)(?: or more)?; "
+      r"only in the repository's jar: (?P<t>\d+|10,000)(?: or more)?\)$"),
+     _name_search_content_ko),
+    ((r"^the repository search by the file name for (?P<a>`[^`]+`) got an answer too long to read to the end, so it is "
+      r"not clear which artifact this jar is$"),
+     r"파일 이름(\g<a>)으로 저장소를 검색했지만 결과가 너무 많아 끝까지 읽지 못했습니다. 그래서 이 jar가 어느 아티팩트인지 "
+     r"정할 수 없었습니다."),
+    ((r"^the repository search by the file name found (?P<c>`[^`]+`), but its content could not be compared with this "
+      r"jar's \(too large or not readable\)$"),
+     r"파일 이름으로 저장소를 검색해 같은 이름과 버전의 jar(\g<c>)를 찾았지만, 크기 제한을 넘거나 읽을 수 없어 내용을 "
+     r"비교하지 못했습니다."),
     ((r"^(?P<w>⚠ ?)?bundled jar `(?P<n>[^`]+)` wired into `(?P<p>[^`]+)` as a compile dependency `(?P<c>[^`]+)` "
       r"\(the repository has it\)$"),
      r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`, 저장소에 "
@@ -3593,4 +3656,5 @@ def tr_line(lang: str, line: str) -> str:
 ABORT_PREFIX = "run aborted: "                 # Orchestrator._abort가 후속 조치 앞에 붙이는 문구
 ABORT_LABEL = {"ko": "실행 중단: "}
 
-_TAIL_SEPARATORS = ("; repository search for a jakarta build of ", "; the library behind ", "; EOL: ")
+_TAIL_SEPARATORS = ("; repository search for a jakarta build of ", "; the library behind ", "; EOL: ",
+                    "; the repository search by the file name ")

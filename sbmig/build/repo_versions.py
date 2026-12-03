@@ -40,6 +40,7 @@ from typing import Any, Optional
 
 from sbmig.core.config import Config
 from sbmig.core.models import RepositoryVersions, VersionCandidate
+from sbmig.core.urls import mask_url_secrets, shown_url, without_userinfo
 
 from .depchanges import major_of
 from .jakarta_api import api_verdict, in_table
@@ -249,7 +250,7 @@ def read_settings(path: Optional[str]) -> Optional[SettingsData]:
             url = _resolve_env(raw)
             mid = _txt(m, "id")
             if not url:
-                log.info("settings %s: mirror %s url %r has an unresolved variable — not used", p, mid, raw)
+                log.info("settings %s: mirror %s url %r has an unresolved variable — not used", p, mid, shown_url(raw))
                 continue
             data.mirrors.append((mid, _normalize_url(url), _txt(m, "mirrorOf") or "*", data.servers.get(mid)))
             if _txt(m, "blocked").strip().lower() == "true":
@@ -465,7 +466,7 @@ def mirror_from_settings(path: str) -> Optional[tuple[str, Optional[tuple[str, s
         url = _resolve_env(_txt(mirror, "url"))
         if not url:
             log.info("settings %s: mirror %s url %r has an unresolved variable — not used", p, _txt(mirror, "id"),
-                     _txt(mirror, "url"))
+                     shown_url(_txt(mirror, "url")))
             return None
         creds: Optional[tuple[str, str]] = None
         mid = _txt(mirror, "id")
@@ -483,7 +484,7 @@ def mirror_from_settings(path: str) -> Optional[tuple[str, Optional[tuple[str, s
                     creds = (ru, rp)
         return _normalize_url(url), creds
     except Exception as e:  # noqa: BLE001
-        log.debug("mirror_from_settings(%s): %s", path, e)
+        log.debug("mirror_from_settings(%s): %s", path, without_userinfo(str(e)))
         return None
 
 
@@ -875,18 +876,18 @@ class RepositoryLookup:
             return data.decode(charset, errors="replace")
         except urllib.error.HTTPError as e:
             self._last_error = f"HTTP {e.code}"
-            log.debug("release lookup %s → HTTP %s", url, e.code)
+            log.debug("release lookup %s → HTTP %s", shown_url(url), e.code)
         except TimeoutError as e:
             self._last_error = f"timeout after {timeout:.0f}s"
-            log.debug("release lookup %s → timeout (%s)", url, e)
+            log.debug("release lookup %s → timeout (%s)", shown_url(url), mask_url_secrets(url, str(e)))
         except urllib.error.URLError as e:
             reason = e.reason
             self._last_error = (f"timeout after {timeout:.0f}s" if isinstance(reason, (socket.timeout, TimeoutError))
-                                else f"unreachable ({reason})")
-            log.debug("release lookup %s → %s", url, reason)
+                                else mask_url_secrets(url, f"unreachable ({reason})"))
+            log.debug("release lookup %s → %s", shown_url(url), mask_url_secrets(url, str(reason)))
         except Exception as e:  # noqa: BLE001 - 잘못된 URL, OSError, http.client 오류
-            self._last_error = f"{type(e).__name__}: {e}"[:120]
-            log.debug("release lookup %s → %s", url, e)
+            self._last_error = mask_url_secrets(url, f"{type(e).__name__}: {e}")[:120]
+            log.debug("release lookup %s → %s", shown_url(url), mask_url_secrets(url, str(e)))
         return None
 
     def _urllib_fetch_bytes(self, url: str, credentials: Optional[tuple[str, str]], timeout: float,
@@ -912,8 +913,21 @@ class RepositoryLookup:
         except urllib.error.HTTPError as e:
             self._last_error = f"HTTP {e.code}"
         except Exception as e:  # noqa: BLE001
-            self._last_error = f"{type(e).__name__}: {e}"[:120]
-        log.debug("jar download %s → %s", url, self._last_error)
+            self._last_error = mask_url_secrets(url, f"{type(e).__name__}: {e}")[:120]
+        log.debug("jar download %s → %s", shown_url(url), self._last_error)
+        return None
+
+    def local_jar_bytes(self, group_id: str, artifact_id: str, version: str, *,
+                        max_bytes: int = 20 * 1024 * 1024) -> Optional[bytes]:
+        """로컬 저장소에 있는 jar의 바이트를 반환한다. 빌드가 쓰는 그 파일이다.
+        없거나 ``max_bytes``보다 크거나 읽지 못하면 None을 반환한다."""
+        d = self._local_dir(group_id, artifact_id)
+        f = d / version / f"{artifact_id}-{version}.jar" if d is not None else None
+        try:
+            if f is not None and f.is_file() and f.stat().st_size <= max_bytes:
+                return f.read_bytes()
+        except OSError as e:
+            log.debug("local jar %s:%s:%s: %s", group_id, artifact_id, version, e)
         return None
 
     def jar_bytes(self, group_id: str, artifact_id: str, version: str, classifier: Optional[str] = None, *,
@@ -940,7 +954,7 @@ class RepositoryLookup:
                 if f is not None and f.is_file() and f.stat().st_size <= max_bytes:
                     data = f.read_bytes()
         except Exception as e:  # noqa: BLE001
-            log.debug("jar_bytes(%s:%s:%s): %s", group_id, artifact_id, version, e)
+            log.debug("jar_bytes(%s:%s:%s): %s", group_id, artifact_id, version, without_userinfo(str(e)))
             data = None
         self._jars[key] = data or None
         return self._jars[key]
@@ -973,8 +987,9 @@ class RepositoryLookup:
         try:
             text = self._fetch_fn(url, credentials, self.timeout)
         except Exception as e:  # noqa: BLE001
-            self._last_error = ("timeout" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}")[:120]
-            log.debug("release lookup %s → %s", url, e)
+            self._last_error = ("timeout" if isinstance(e, TimeoutError)
+                                else mask_url_secrets(url, f"{type(e).__name__}: {e}"))[:120]
+            log.debug("release lookup %s → %s", shown_url(url), mask_url_secrets(url, str(e)))
             text = None
         if text:
             self._url_failures[base] = 0
@@ -987,12 +1002,12 @@ class RepositoryLookup:
             if base == self._url:
                 self._failures = n
             if n >= UNREACHABLE_LIMIT:
-                why = f"{base} did not answer ({self._last_error}); skipped for the rest of the run"
+                why = f"{shown_url(base)} did not answer ({self._last_error}); skipped for the rest of the run"
                 self._url_dead[base] = why
                 if base == self._url:
                     self._dead = why
                 log.info("release lookup: %s did not answer %d times in a row (%s) — not asked again in this run",
-                         base, n, self._last_error)
+                         shown_url(base), n, self._last_error)
         else:
             self._url_failures[base] = 0                          # 404, 401도 응답이다. 접속은 된다
             if base == self._url:
@@ -1138,9 +1153,11 @@ class RepositoryLookup:
                 seen.add(u)
                 uniq.append((u, c, o))
         self._sources = uniq
+        # 메모는 보고서와 로그로 나간다. URL의 사용자 정보는 뺀다
+        notes = [without_userinfo(n) for n in notes]
         self.url_notes = notes
         for u, _c, o in uniq:
-            log.info("repository lookup: %s (%s)", u, o)
+            log.info("repository lookup: %s (%s)", shown_url(u), o)
         for m in self.settings_missing:
             log.info("repository lookup: settings %s", m)
         if self.project_root is None:
@@ -1166,7 +1183,7 @@ class RepositoryLookup:
         if not remote or any(o.startswith("ok") for _u, o in remote):
             return ""
         bad = [(u, o) for u, o in remote if not o.startswith(("not found", "empty"))]
-        return ("remote repositories unreadable: " + ", ".join(f"{u} {o}" for u, o in bad)) if bad else ""
+        return ("remote repositories unreadable: " + ", ".join(f"{shown_url(u)} {o}" for u, o in bad)) if bad else ""
 
     def _local_dir(self, group_id: str, artifact_id: str) -> Optional[Path]:
         try:
@@ -1217,7 +1234,7 @@ class RepositoryLookup:
                 text = self._fetch(meta, creds, url)
                 got = _metadata_versions(text) if text else []
                 if got:
-                    versions, source = got, meta
+                    versions, source = got, shown_url(meta)
                     trace.append((url, f"ok ({len(got)} release(s))"))
                     self._answered[key] = url
                     break
@@ -1238,23 +1255,24 @@ class RepositoryLookup:
                 if not sources:
                     error = "no repository URL (offline)"
                 elif unreadable:
-                    error = "remote repositories unreadable: " + ", ".join(f"{u} {o}" for u, o in unreadable)
+                    error = "remote repositories unreadable: " + ", ".join(f"{shown_url(u)} {o}" for u, o in unreadable)
                 else:
-                    error = "maven-metadata.xml not found at " + ", ".join(u + rel for u, _o in trace[:3]) \
+                    error = "maven-metadata.xml not found at " + ", ".join(shown_url(u + rel) for u, _o in trace[:3]) \
                         + (f" (+{len(trace) - 3} more)" if len(trace) > 3 else "")
                 d = self._local_dir(group_id, artifact_id)
                 local = self._local_versions(d)
                 if local:
                     versions, source = local, str(d)
                     trace.append((str(d), f"ok ({len(local)} release(s), local repository)"))
-                    error = ("remote repositories unreadable: " + ", ".join(f"{u} {o}" for u, o in unreadable)
+                    error = ("remote repositories unreadable: " + ", ".join(f"{shown_url(u)} {o}" for u, o in unreadable)
                              + "; local repository only") if unreadable else ""
                 else:
                     trace.append((str(d) if d is not None else "local repository", "nothing"))
         except Exception as e:  # noqa: BLE001
-            log.debug("versions(%s:%s): %s", group_id, artifact_id, e)
-            error = error or f"{type(e).__name__}: {e}"[:120]
-        self._trace[key] = trace
+            log.debug("versions(%s:%s): %s", group_id, artifact_id, without_userinfo(str(e)))
+            error = error or without_userinfo(f"{type(e).__name__}: {e}")[:120]
+        # 사람이 읽는 기록이라 URL의 사용자 정보를 뺀다. 조회에는 쓰지 않는다
+        self._trace[key] = [(shown_url(u) if u.startswith(("http://", "https://")) else u, o) for u, o in trace]
         result = (_sorted_unique(versions), source, error)
         self._versions[key] = result
         return result
@@ -1275,7 +1293,7 @@ class RepositoryLookup:
             for url, creds, _o in self._ordered_sources(group_id, artifact_id):
                 text = self._fetch(f"{url}{rel}", creds, url)
                 if text:
-                    self._pom_sources[key] = url
+                    self._pom_sources[key] = shown_url(url)
                     break
             if not text:
                 d = self._local_dir(group_id, artifact_id)
@@ -1284,7 +1302,7 @@ class RepositoryLookup:
                     text = f.read_text(encoding="utf-8", errors="replace")
                     self._pom_sources[key] = "local repository"
         except Exception as e:  # noqa: BLE001
-            log.debug("pom_text(%s:%s:%s): %s", group_id, artifact_id, version, e)
+            log.debug("pom_text(%s:%s:%s): %s", group_id, artifact_id, version, without_userinfo(str(e)))
             text = None
         self._poms[key] = text or None
         return self._poms[key]
@@ -1338,16 +1356,16 @@ class RepositoryLookup:
                 if method == "HEAD" and code in (405, 501):
                     code, why = self._status_fn(f"{url}{rel}", creds, self.timeout, "RANGE")
                 if code in (200, 206):
-                    out.append((url, "ok", ""))
+                    out.append((shown_url(url), "ok", ""))
                     break
                 if code in (404, 410):
-                    out.append((url, "missing", why or f"HTTP {code}"))
+                    out.append((shown_url(url), "missing", why or f"HTTP {code}"))
                 elif code in (401, 403):
-                    out.append((url, "denied", why or f"HTTP {code}"))
+                    out.append((shown_url(url), "denied", why or f"HTTP {code}"))
                 else:
-                    out.append((url, "failed", why or (f"HTTP {code}" if code is not None else "no answer")))
+                    out.append((shown_url(url), "failed", mask_url_secrets(url, why) or (f"HTTP {code}" if code is not None else "no answer")))
         except Exception as e:  # noqa: BLE001
-            log.debug("file_answers(%s:%s:%s %s): %s", group_id, artifact_id, version, ext, e)
+            log.debug("file_answers(%s:%s:%s %s): %s", group_id, artifact_id, version, ext, without_userinfo(str(e)))
         return out
 
     def pom_source(self, group_id: str, artifact_id: str, version: str) -> Optional[str]:
@@ -1394,8 +1412,8 @@ class RepositoryLookup:
                          for m in higher_majors]
             self._check_poms(g, a, rv, by_major)
         except Exception as e:
-            log.debug("candidates(%s, %s): %s", key, current, e, exc_info=True)
-            rv.error = rv.error or f"{type(e).__name__}: {e}"[:120]
+            log.debug("candidates(%s, %s): %s", key, current, without_userinfo(str(e)), exc_info=True)
+            rv.error = rv.error or without_userinfo(f"{type(e).__name__}: {e}")[:120]
         return rv
 
     def _check_poms(self, g: str, a: str, rv: RepositoryVersions, by_major: dict[int, list[str]]) -> None:
@@ -1528,7 +1546,7 @@ def hint_lines(rv: RepositoryVersions, entry: Any = None) -> list[str]:
         if verdict:
             lines.append(verdict)
     except Exception as e:  # noqa: BLE001
-        log.debug("hint_lines(%s): %s", getattr(rv, "key", "?"), e)
+        log.debug("hint_lines(%s): %s", getattr(rv, "key", "?"), without_userinfo(str(e)))
     return lines
 
 
@@ -1581,5 +1599,5 @@ def _verdict_line(rv: RepositoryVersions, entry: Any = None) -> str:
                     f"version")
         return ""
     except Exception as e:  # noqa: BLE001
-        log.debug("_verdict_line(%s): %s", getattr(rv, "key", "?"), e)
+        log.debug("_verdict_line(%s): %s", getattr(rv, "key", "?"), without_userinfo(str(e)))
         return ""

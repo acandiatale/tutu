@@ -925,6 +925,10 @@ class IntakeConfig(BaseModel):
     bundled_jars: bool = True
     # 아직 좌표를 모르는 jar를 sha1로 저장소에서 조회한다. 네트워크가 막힌 곳에서만 끈다
     jar_lookup: bool = True
+    # 좌표를 모르는 jar를 파일 이름으로도 저장소에서 검색한다. jar_lookup이 꺼져 있으면 하지 않는다
+    # auto는 공개 Maven Central이 아닌 저장소(회사 Nexus 등)일 때만 한다. 파일 이름이 회사 밖으로 나가지 않게 한다
+    # on은 Central에서도 한다. off는 하지 않는다
+    jar_name_lookup: Literal["auto", "on", "off"] = "auto"
     jar_names_file: str = "knowledge/libraries/jar_names.yml"   # 기본 jar 이름과 좌표 대응표
     # 회사가 추가하는 같은 형식의 표. kb.dir 기준이다. 기본 표의 같은 항목을 덮어쓴다
     company_jar_names_file: str = "jar_names.yml"

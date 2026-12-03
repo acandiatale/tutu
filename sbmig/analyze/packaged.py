@@ -684,6 +684,47 @@ def _ignored_meta(path: str) -> str | None:
     return None
 
 
+def _not_compared(name: str) -> bool:
+    """두 jar의 내용을 비교할 때 빼는 항목이면 True를 반환한다.
+    디렉터리, INDEX.LIST, ``META-INF/maven/**``, ``META-INF/`` 바로 아래의 서명 파일이다. MANIFEST.MF는 비교한다."""
+    if name.endswith("/") or name == "META-INF/INDEX.LIST" or name.startswith("META-INF/maven/"):
+        return True
+    rest = name[len("META-INF/"):] if name.startswith("META-INF/") else None
+    # 끝이 대문자인 이름만 서명 파일로 본다. 소문자 `k.sf`는 비교한다(의심스러우면 비교하는 쪽을 택한다)
+    return rest is not None and "/" not in rest and rest.endswith((".SF", ".RSA", ".DSA", ".EC"))
+
+
+def jar_entry_digests(data: bytes, caps: Caps, label: str = "jar") -> dict[str, str]:
+    """jar 바이트의 항목마다 sha256을 구해 {경로: sha256}으로 반환한다. 두 jar의 내용이 같은지 볼 때 쓴다.
+    디렉터리, INDEX.LIST, ``META-INF/maven/**``, ``META-INF/`` 바로 아래의 서명 파일은 넣지 않는다.
+    MANIFEST.MF는 다른 항목처럼 바이트로 비교한다.
+    상한 안에서 다 읽지 못하면 ArchiveError를 던진다. 일부만 읽은 결과는 반환하지 않는다.
+
+    Uses the packaging check's bounded reader (`_open_zip`, `_Reader`): the entry count is counted before
+    `zipfile` sees the archive, every entry is read up to `caps.entry_bytes`, the sum up to
+    `caps.total_read_bytes`, and a suspicious compression ratio is not read. Signature files are only the ones
+    directly in `META-INF/` (`META-INF/services/p.SF` is compared); the packaging check's own `_ignored_meta`
+    is not used here and stays as it is. `META-INF/MANIFEST.MF` is an entry like any other: the JVM reads
+    loading switches from it (`Multi-Release`, `Sealed`, `Class-Path`) and programs read its
+    `Implementation-*` values, so only the same bytes count as the same. A name that occurs twice raises (two
+    entries under one name are not one content)."""
+    zf = _open_zip(io.BytesIO(data), len(data), caps, label)
+    reader = _Reader(caps)
+    out: dict[str, str] = {}
+    with zf:
+        for info in zf.infolist():
+            name = info.filename
+            if _not_compared(name):
+                continue
+            digest, _size, _body = reader.read(zf, info, keep=False)
+            if not digest:
+                raise ArchiveError(f"{label}: {name} not read ({reader.last_unread or 'unreadable'})")
+            if name in out:
+                raise ArchiveError(f"{label}: {name} occurs twice")
+            out[name] = digest
+    return out
+
+
 def _pom_props_keys(zf: zipfile.ZipFile) -> list[str]:
     keys: list[str] = []
     for n in zf.namelist():

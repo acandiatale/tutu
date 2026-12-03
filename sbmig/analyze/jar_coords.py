@@ -1,5 +1,5 @@
 """jar 파일 하나에 맞는 Maven 좌표를 찾는 모듈. pom에 선언되지 않은 jar와 Ant 프로젝트의 lib jar에 쓴다.
-jar 안의 ``pom.properties``, jar 이름 표, sha1 저장소 조회 순서로 찾는다.
+jar 안의 ``pom.properties``, jar 이름 표, sha1 저장소 조회, 파일 이름으로 저장소 검색 순서로 찾는다.
 
 Analyze's bundled-jar scan (``sbmig.analyze.bundled_jars``) calls :func:`resolve_jar_scan` for every jar no
 pom declares, in any Maven project.
@@ -19,6 +19,18 @@ Sha1 lookup assumptions: a `build.repository_url` / mirror of the form `<base>/r
 `GET <base>/service/rest/v1/search/assets?sha1=<hex>` (any other URL is used as the Nexus base as it is; Nexus 2 /
 Artifactory answer 404 → a failure note); Maven Central → `https://search.maven.org/solrsearch/select?q=1:"<sha1>"`.
 One base URL per run, like `RepositoryLookup`; two failures in a row → no more lookups in this run.
+
+Name search (docs/INTERFACES.md "v2.1z-de"), the last step, only with `intake.jar_lookup` on and nothing found
+before: the repository is searched for artifacts whose artifactId equals the file name's stem, ignoring case
+(Nexus 3: `service/rest/v1/search?repository=<r>&name=<stem>` through `jakarta_discovery.nexus_search_url` /
+`parse_nexus_search`; Central: `solrsearch/select?q=a:"<stem>"`, whose `a:` field is case-sensitive, so a stem
+with upper case letters is asked once more in lower case). Accepted only when exactly one g:a answers, that g:a
+has the file name's version, and the repository's jar of that version has the same content as the bundled jar
+(same entries, same bytes, both ways, the manifest included; signature files and `META-INF/maven` aside:
+`packaged.jar_entry_digests`). One search
+per distinct stem and run (cached); the name search has its own two-in-a-row failure rule (`name_dead`), the sha1
+lookup goes on; one jar download per candidate, bounded by `intake.max_jar_bytes_scan`. A candidate found and not
+taken leaves `found`, the sentence the hand-over line of the jar gains (`JarCoordinate.name_search`).
 """
 from __future__ import annotations
 
@@ -37,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmig.core.models import JarCoordinate
+from sbmig.core.urls import shown_url, without_userinfo
 from sbmig.core.workspace import detect_encoding
 
 from .webapp_inventory import JAR_NAMES_FILE, SKIP_DIRS, jar_names
@@ -50,6 +63,16 @@ LOOKUP_FAILURE_LIMIT = 2                 # sha1 조회가 연속으로 이만큼
 CENTRAL_HOSTS = ("repo1.maven.org", "repo.maven.apache.org", "central.maven.org")
 CENTRAL_SEARCH = "https://search.maven.org/solrsearch/select?q=1:%22{sha1}%22&rows=1&wt=json"
 NEXUS_SEARCH = "{base}service/rest/v1/search/assets?sha1={sha1}"
+CENTRAL_NAME_SEARCH = "https://search.maven.org/solrsearch/select?q=a:%22{name}%22&rows={rows}&wt=json"
+NAME_SEARCH_ROWS = 20                    # Central 이름 검색 한 번에 받는 g:a 수
+NAME_SEARCH_PAGES = 3                    # Nexus 이름 검색 한 번에 넘겨 보는 페이지 수
+MAX_SEARCH_NAME = 128                    # 이보다 긴 이름은 저장소에서 검색하지 않는다
+NAMES_SHOWN = 5                          # 메모에 보여 주는 후보, 버전, 클래스 수
+FOUND_SHOWN = 3                          # 인수인계 문장에 보여 주는 후보 수
+ENTRY_NAME_SHOWN = 80                    # 메모에 보여 주는 jar 항목 이름의 최대 길이
+COMPARE_READ_FACTOR = 4                  # 내용 비교에서 한쪽 jar를 풀어 읽는 양의 상한. jar 크기 상한의 배수다
+COUNT_SHOWN_MAX = 9_999                  # 문장에 그대로 쓰는 수의 상한. 넘으면 "10,000 or more"로 쓴다
+MAX_COORD_CHARS = 200                    # 저장소 응답의 groupId, artifactId, 버전 길이 상한
 
 # Tomcat이 제공하는 API는 WAR에 넣으면 안 된다. 그래서 provided로 둔다.
 # JSTL은 Tomcat이 제공하지 않아 WAR에 넣어야 한다. 그래서 여기 없다
@@ -78,6 +101,21 @@ PLUGIN_MARKERS = (("META-INF/services/", "META-INF/services"), ("META-INF/spring
 REF_TEXT_EXT = frozenset({".jsp", ".jspf", ".jspx", ".tag", ".tagx", ".xml", ".properties", ".tld"})
 
 _BOUNDARY_RE = re.compile(r"[-_](?=\d)")
+# 버전이 시작하는 점. `javax.servlet-api`의 점은 뒤가 글자라서 아니다
+_DOT_END_RE = re.compile(r"\.(?=[vV]?[0-9])|[-_](?=[vV][0-9])")
+# 경계 바로 앞 조각이 JDK 표기(`jdk1`, `jre8`, `java11`)면 그 경계에서 나누지 않는다. `crypto.jdk1.6`은 버전이 없다
+_JDK_SEGMENT_RE = re.compile(r"^(?:jdk|jre|java)[0-9]*$", re.IGNORECASE)
+# 이름 표에서 점으로 끝나는 stem을 찾을 때의 경계. `v` 없이 바로 숫자가 와야 한다
+_TABLE_DOT_RE = re.compile(r"\.(?=[0-9])")
+# 버전을 이루는 조각. 숫자 덩어리나 글자 덩어리이고 앞에 구분자가 하나 올 수 있다
+_VERSION_PART_RE = re.compile(r"([-_.]?)([A-Za-z]+|[0-9]+)")
+_ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
+# 저장소 검색에 넣는 이름. artifactId에 쓰는 문자만 받는다
+_SEARCH_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# 저장소 응답에서 받아들이는 좌표 값. 점이나 -로 시작하지 않고 `..`이 없어야 한다
+_VALID_COORD_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+# 버전에는 빌드 메타데이터의 `+`도 쓸 수 있다(`1.0.0+build.5`)
+_VALID_VERSION_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 _WORD_RE = re.compile(r"[A-Za-z]{2,}")
 _DATE_SUFFIX_RE = re.compile(r"^(\d[\w.]*?)-\d{8}$")          # poi-3.9-20121203의 버전은 3.9
 # 정규화된 이름의 패키지 부분. 소문자 조각 뒤에 클래스 이름이나 `*`가 오는 형태다
@@ -107,11 +145,26 @@ def _version_ok(between: str) -> bool:
     return all(w.lower() in VERSION_WORDS for w in _WORD_RE.findall(between))
 
 
-def stem_and_version(filename: str) -> tuple[str, str]:
-    """jar 파일 이름을 (stem, 버전)으로 나눈다. 이름에 버전이 없으면 버전은 빈 문자열이다.
-    ``commons-lang-2.6.jar``는 (commons-lang, 2.6)이 된다.
-    ``log4j-1.2-api-2.17.1.jar``는 (log4j-1.2-api, 2.17.1)이 된다."""
-    bare = _bare(filename)
+def _version_run(text: str) -> str:
+    """파일 이름의 버전 부분을 반환한다. 점 뒤에 버전 단어가 아닌 단어가 오면 그 점 앞에서 자른다.
+    ``1.8.object.info``는 ``1.8``이 된다. ``4.3.30.RELEASE``와 ``1.0-sources``는 그대로다.
+
+    Only a `.` followed by a non-version word ends the version: a `-` / `_` tail (`-sources`, `-tests`, a
+    build word) stays as the splitter always kept it, and so does anything the part pattern does not read."""
+    end = 0
+    for m in _VERSION_PART_RE.finditer(text):
+        if m.start() != end:
+            return text
+        sep, part = m.groups()
+        # 한 글자짜리(`M2`의 M)와 버전 단어는 버전의 일부다
+        if part.isalpha() and len(part) > 1 and part.lower() not in VERSION_WORDS:
+            return text[:m.start()] if sep == "." else text
+        end = m.end()
+    return text
+
+
+def _split_at_dash(bare: str) -> tuple[str, str]:
+    """파일 이름을 뒤에 숫자가 오는 `-`나 `_`에서 나눈다. 그런 자리가 없으면 버전은 빈 문자열이다."""
     bounds = [m.start() for m in _BOUNDARY_RE.finditer(bare)]
     for i, b in enumerate(bounds):
         if b == 0:
@@ -123,6 +176,61 @@ def stem_and_version(filename: str) -> tuple[str, str]:
     return bare, ""
 
 
+def _split_at_dot(bare: str) -> tuple[str, str] | None:
+    """버전이 없던 이름을 뒤에 숫자가 오는 첫 `.`에서 나눈다. 그런 자리가 없으면 None을 반환한다.
+    - 앞부분에 영문자가 있어야 한다. `1.2.3`은 나누지 않는다
+    - 경계 바로 앞 조각이 `jdk1`, `jre8`, `java11` 같은 JDK 표기면 그 경계와 바로 이어지는 숫자 경계는 건너뛴다
+    - 숫자 앞에 `v` 하나가 올 수 있다. `name-v1.2`, `sec.v1.2`는 버전 1.2다
+    - 버전 뒤에 점과 버전 단어가 아닌 단어가 오면 그 앞까지만 버전으로 본다
+
+    Called only when `_split_at_dash` found no version, so a `-` / `_` boundary here is always one followed by
+    `v` and a digit. A name may end with a digit (`commons-lang3.3.12.0` gives `commons-lang3`, `3.12.0`). The
+    preceding segment is the text since the previous `.`, `-` or `_` (or the start). After a skipped JDK
+    boundary, the boundaries that directly follow with a digits-only segment are skipped too
+    (`tool.java11.2.0` keeps no version)."""
+    letter = _ASCII_LETTER_RE.search(bare)
+    first_letter = letter.start() if letter else len(bare)
+    in_jdk = False                                  # 바로 앞 경계를 JDK 표기 때문에 건너뛰었는지
+    last = -1                                       # 바로 앞 경계의 위치
+    for m in _DOT_END_RE.finditer(bare):
+        b = m.start()
+        cut = max(bare.rfind(".", 0, b), bare.rfind("-", 0, b), bare.rfind("_", 0, b))
+        segment = bare[cut + 1:b]
+        # JDK 표기(`java11`) 뒤에 숫자만 이어지면(`java11.2.0`) 그것도 JDK 버전이다. 건너뛴다
+        continues = in_jdk and cut == last and segment.isdigit() and segment.isascii()
+        in_jdk, last = False, b
+        if b == 0 or first_letter > b:
+            continue
+        if _JDK_SEGMENT_RE.match(segment) or continues:
+            in_jdk = True
+            continue
+        rest = bare[b + 1:]
+        if rest[:1] in ("v", "V"):
+            rest = rest[1:]
+        return bare[:b], _clean_version(_version_run(rest))
+    return None
+
+
+def stem_and_version(filename: str) -> tuple[str, str]:
+    """jar 파일 이름을 (stem, 버전)으로 나눈다. 이름에 버전이 없으면 버전은 빈 문자열이다.
+    - 먼저 뒤에 숫자가 오는 `-`, `_`에서 나눈다. 여기서 버전이 나오면 그 답을 그대로 쓴다
+    - 버전이 안 나오면 뒤에 숫자가 오는 첫 `.`에서 나눈다. 버전 뒤에 점과 다른 단어가 오면 그 앞까지만 쓴다
+    ``commons-lang-2.6.jar``는 (commons-lang, 2.6)이 된다.
+    ``log4j-1.2-api-2.17.1.jar``는 (log4j-1.2-api, 2.17.1)이 된다.
+    ``AcmeFilter.1.8.object.info.jar``는 (AcmeFilter, 1.8)이 된다.
+
+    A name the `-` / `_` rule gives a version keeps that answer byte for byte (`itext-2.1.7.js6` stays
+    `2.1.7.js6`: a list of version words can never be complete). The `.` rule needs an ASCII letter somewhere
+    before the dot (`1.2.3.jar` stays whole), skips a dot after a JDK segment (`crypto.jdk1.6` stays whole) and
+    needs an ASCII digit after it, optionally after one `v` (`sec.v1.2` gives 1.2); a `-` / `_` followed by `v`
+    and a digit counts the same way."""
+    bare = _bare(filename)
+    stem, version = _split_at_dash(bare)
+    if version:
+        return stem, version
+    return _split_at_dot(bare) or (stem, version)
+
+
 def _table_hit(filename: str, table: dict[str, tuple[str, str]]) -> tuple[str, str, str] | None:
     """이름 표에서 파일 이름에 맞는 (groupId:artifactId, 버전, stem)을 찾는다. 없으면 None을 반환한다.
     파일 이름 전체를 먼저 찾고, 없으면 나머지가 버전처럼 보이는 가장 긴 stem을 쓴다.
@@ -132,6 +240,13 @@ def _table_hit(filename: str, table: dict[str, tuple[str, str]]) -> tuple[str, s
     if hit:
         return hit[0], "", bare
     for m in reversed(list(_BOUNDARY_RE.finditer(bare))):
+        stem, ver = bare[:m.start()], bare[m.end():]
+        hit = table.get(stem.lower()) if stem else None
+        if hit and _version_ok(ver):
+            return hit[0], _clean_version(ver), stem
+    # 점에서 끝나는 이름(`log4j.1.2.17`)도 찾는다. 버전 뒤에 버전 단어만 있을 때만이다.
+    # `log4j.1.2.17.patched`처럼 다른 말이 붙은 jar는 표로 정하지 않는다. 내용을 비교하는 단계로 넘긴다
+    for m in _TABLE_DOT_RE.finditer(bare):
         stem, ver = bare[:m.start()], bare[m.end():]
         hit = table.get(stem.lower()) if stem else None
         if hit and _version_ok(ver):
@@ -383,6 +498,79 @@ def parse_central_search(text: str) -> tuple[str, str, str] | None:
     return None
 
 
+def _first(names: list[str]) -> str:
+    """항목 이름 앞의 셋을 길이를 줄여 ``(a, b, c, …)`` 꼴로 반환한다. 없으면 빈 문자열을 반환한다."""
+    if not names:
+        return ""
+    shown = [n if len(n) <= ENTRY_NAME_SHOWN else n[:ENTRY_NAME_SHOWN] + "…" for n in names[:3]]
+    return " (" + ", ".join(shown) + (", …" if len(names) > 3 else "") + ")"
+
+
+def valid_coordinate(value: str, *, version: bool = False) -> bool:
+    """groupId, artifactId, 버전이 좌표로 쓸 수 있는 값이면 True를 반환한다.
+    영문자, 숫자, `_`, `.`, `-`만 쓰고, 점이나 -로 시작하지 않고, `..`이 없어야 한다.
+    ``version``이 True면 `+`도 받는다(빌드 메타데이터). groupId와 artifactId에는 받지 않는다."""
+    v = str(value or "")
+    rx = _VALID_VERSION_RE if version else _VALID_COORD_RE
+    return bool(v) and len(v) <= MAX_COORD_CHARS and ".." not in v and bool(rx.match(v))
+
+
+def _valid_gav(g: str, a: str, v: str) -> bool:
+    return valid_coordinate(g) and valid_coordinate(a) and valid_coordinate(v, version=True)
+
+
+def _count(n: int) -> str:
+    """문장에 쓸 수를 반환한다. 9,999를 넘으면 ``10,000 or more``다."""
+    return str(n) if n <= COUNT_SHOWN_MAX else "10,000 or more"
+
+
+def central_name_search_url(name: str) -> str:
+    """Maven Central에서 artifactId가 ``name``인 라이브러리를 찾는 검색 URL을 만든다."""
+    return CENTRAL_NAME_SEARCH.format(name=urllib.parse.quote(name, safe=""), rows=NAME_SEARCH_ROWS)
+
+
+def parse_central_name_answer(text: str) -> tuple[list[tuple[str, str]], int, int]:
+    """search.maven.org 이름 검색 응답에서 (jar가 있는 (groupId, artifactId) 목록, 전체 문서 수, 받은 문서 수)를 반환한다.
+    packaging이 pom인 문서는 jar가 아니라서 목록에 넣지 않는다. JSON이 아니면 ValueError를 던진다.
+
+    Shape seen on Central: `response.numFound` and `response.docs[]` with `id` (`g:a`), `g`, `a`, `p`
+    (packaging), `latestVersion`, `versionCount`, one document per g:a; the `a:` field matches case-sensitively.
+    A `numFound` that is not a number counts as the documents received."""
+    doc = json.loads(text)
+    if not isinstance(doc, dict):
+        raise ValueError("not a Central search answer")  # noqa: TRY004 - 호출하는 쪽은 ValueError로 응답 오류를 받는다
+    resp = doc.get("response") if isinstance(doc.get("response"), dict) else {}
+    docs = resp.get("docs") or []
+    docs = docs if isinstance(docs, list) else []
+    out: list[tuple[str, str]] = []
+    for d in docs:
+        if isinstance(d, dict) and d.get("g") and d.get("a") and str(d.get("p") or "").lower() != "pom":
+            out.append((str(d["g"]), str(d["a"])))
+    total = resp.get("numFound")
+    total = total if isinstance(total, int) and not isinstance(total, bool) and total >= len(docs) else len(docs)
+    return out, total, len(docs)
+
+
+def parse_central_name_search(text: str) -> list[tuple[str, str]]:
+    """search.maven.org 이름 검색 응답에서 jar가 있는 (groupId, artifactId) 목록을 반환한다.
+    JSON이 아니면 ValueError를 던진다."""
+    return parse_central_name_answer(text)[0]
+
+
+@dataclass
+class NameAnswer:
+    """저장소 이름 검색 한 번의 결과를 담는 클래스. 이름이 같은 g:a 목록과 검색 응답에 있던 버전을 담는다."""
+    pairs: list[tuple[str, str]] = field(default_factory=list)
+    versions: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    where: str = ""
+    failed: str = ""
+    # 응답이 받은 것보다 많은 문서가 있다고 하면 그 전체 수. 그 이름은 여럿으로 본다
+    more_than_read: int = 0
+    # 페이지 상한까지 읽었는데 다음 페이지가 남았으면 True다. 끝까지 읽지 못한 답이다
+    cut: bool = False
+    kind: str = ""                         # central 또는 nexus
+
+
 class Sha1Lookup:
     """sha1로 저장소에서 Maven 좌표를 조회하는 클래스.
     저장소 URL, 자격 증명, HTTP 요청은 ``RepositoryLookup``의 것을 쓴다.
@@ -400,8 +588,14 @@ class Sha1Lookup:
         self.note = ""
         self.asked = 0
         self._cache: dict[str, tuple[str, str, str] | None] = {}
+        self._names: dict[tuple[str, str], NameAnswer] = {}
+        self.name_failures = 0
+        self.name_dead = ""
+        self.found = ""                                       # 찾았지만 받지 않은 이유. 인수인계 문장
         build = getattr(cfg, "build", None)
         self.timeout = float(getattr(build, "repository_timeout_seconds", 10) or 10)
+        intake = getattr(cfg, "intake", None)
+        self.max_jar_bytes = int(getattr(intake, "max_jar_bytes_scan", DEFAULT_MAX_JAR_BYTES) or DEFAULT_MAX_JAR_BYTES)
 
     def _repository(self) -> Any:
         """``RepositoryLookup`` 인스턴스를 반환한다. 만들지 못하면 None을 반환한다.
@@ -412,7 +606,7 @@ class Sha1Lookup:
                 from sbmig.build import repo_versions
                 self._repo = repo_versions.RepositoryLookup(self.cfg)
             except Exception as e:  # noqa: BLE001 - 조회를 못 할 뿐 오류로 보지 않는다
-                log.debug("sha1 lookup: RepositoryLookup unavailable: %s", e)
+                log.debug("sha1 lookup: RepositoryLookup unavailable: %s", without_userinfo(str(e)))
                 self._repo = None
         return self._repo
 
@@ -422,7 +616,7 @@ class Sha1Lookup:
         try:
             return repo.repository_url() if repo is not None else None
         except Exception as e:  # noqa: BLE001
-            log.debug("sha1 lookup: repository_url: %s", e)
+            log.debug("sha1 lookup: repository_url: %s", without_userinfo(str(e)))
             return None
 
     def _get(self, url: str) -> tuple[str | None, str]:
@@ -432,14 +626,15 @@ class Sha1Lookup:
         if fetch is None:
             return None, "no HTTP client (offline)"
         creds = getattr(repo, "_creds", None)
+        log.debug("jar lookup: GET %s", shown_url(url))
         try:
             text = fetch(url, creds, self.timeout)
         except Exception as e:  # noqa: BLE001 - 주입한 fetch가 실패해도 pom 생성은 계속한다
             return None, (f"timeout after {self.timeout:.0f}s" if isinstance(e, TimeoutError)
-                          else f"{type(e).__name__}: {e}")[:160]
+                          else without_userinfo(f"{type(e).__name__}: {e}"))[:160]
         if text:
             return text, ""
-        return None, str(getattr(repo, "_last_error", "") or "no answer")
+        return None, without_userinfo(str(getattr(repo, "_last_error", "") or "no answer"))
 
     def find(self, sha1: str) -> tuple[str, str, str] | None:
         """sha1이 같은 jar의 (groupId, artifactId, version)을 반환한다.
@@ -467,26 +662,295 @@ class Sha1Lookup:
         if text is None:
             # 404는 검색 API가 없는 저장소(Nexus 2, Artifactory)라는 뜻이다. 실패로 센다.
             # Central과 Nexus 3는 결과가 없으면 빈 목록을 준다
-            failed = f"sha1 lookup {url} failed ({err})"
+            failed = f"sha1 lookup {shown_url(url)} failed ({without_userinfo(err)})"
         else:
             try:
                 hit = parse_central_search(text) if is_central(base) else parse_nexus_assets(text)
             except (ValueError, TypeError, AttributeError) as e:
-                failed = f"sha1 lookup {url}: answer is not the expected JSON ({type(e).__name__})"
+                failed = f"sha1 lookup {shown_url(url)}: answer is not the expected JSON ({type(e).__name__})"
         if failed:
             self.failures += 1
             self.note = failed
             if self.failures >= LOOKUP_FAILURE_LIMIT:
-                self.dead = (f"sha1 lookup skipped: {self.failures} failures in a row at {nexus_base(base)} "
-                             f"(last: {err or 'bad answer'})")
+                self.dead = (f"sha1 lookup skipped: {self.failures} failures in a row at {shown_url(nexus_base(base))} "
+                             f"(last: {without_userinfo(err) or 'bad answer'})")
                 log.info("jar sha1 lookup: %d failures in a row (%s) — not asked again in this run",
-                         self.failures, err or "bad answer")
+                         self.failures, without_userinfo(err) or "bad answer")
             return None
         self.failures = 0
         self._cache[sha1] = hit
         if hit is None:
-            self.note = f"sha1 not found in the repository ({nexus_base(base) if not is_central(base) else 'Central'})"
+            self.note = f"sha1 not found in the repository ({shown_url(nexus_base(base)) if not is_central(base) else 'Central'})"
         return hit
+
+    def _name_failed(self, err: str) -> None:
+        """이름 검색 실패 하나를 센다. 연속으로 ``LOOKUP_FAILURE_LIMIT``번 실패하면 이 실행에서는 이름 검색을 하지 않는다.
+        sha1 조회와 따로 센다. sha1 조회는 계속한다."""
+        self.name_failures += 1
+        if self.name_failures >= LOOKUP_FAILURE_LIMIT:
+            self.name_dead = (f"name search skipped: {self.name_failures} failures in a row (last: {err})")[:300]
+            log.info("jar name search: %d failures in a row (%s) — not asked again in this run",
+                     self.name_failures, err)
+
+    def _search_name(self, name: str, version: str, base: str) -> NameAnswer:
+        """저장소에서 artifactId가 ``name``인 라이브러리를 검색한다. 대소문자는 구분하지 않는다.
+        Central과 Nexus 3만 검색한다. 실패하면 ``failed``에 이유를 남긴다.
+        좌표로 쓸 수 없는 groupId, artifactId, 버전이 든 답은 후보로 세지 않는다.
+
+        Both spellings (as written and lower case) are asked whenever they differ, and the answers merged.
+        Central's `a:` is case-sensitive; Nexus 3 is asked with `name` and the file's `version` through
+        `jakarta_discovery.nexus_search_url` / `parse_nexus_search`, at most `NAME_SEARCH_PAGES` pages per
+        spelling; a continuation token left after the last page sets `cut`."""
+        from sbmig.build.jakarta_discovery import nexus_repository, nexus_search_url, parse_nexus_search
+
+        spellings = list(dict.fromkeys([name, name.lower()]))
+        ans = NameAnswer()
+        if is_central(base):
+            ans.where, ans.kind = "Central", "central"
+            for sp in spellings:
+                url = central_name_search_url(sp)
+                self.asked += 1
+                text, err = self._get(url)
+                if text is None:
+                    ans.failed = f"name search {shown_url(url)} failed ({without_userinfo(err)})"
+                    self._name_failed(err)
+                    return ans
+                try:
+                    found, total, read = parse_central_name_answer(text)
+                except (ValueError, TypeError, AttributeError) as e:
+                    ans.failed = f"name search {shown_url(url)}: answer is not the expected JSON ({type(e).__name__})"
+                    self._name_failed("bad answer")
+                    return ans
+                ans.pairs += [x for x in found if x not in ans.pairs and valid_coordinate(x[0])
+                              and valid_coordinate(x[1])]
+                if total > read:
+                    ans.more_than_read = max(ans.more_than_read, total)
+            self.name_failures = 0
+            return ans
+        br = nexus_repository(base)
+        if br is None:
+            ans.where = shown_url(nexus_base(base))
+            ans.failed = "name search: the repository is neither Maven Central nor a Nexus 3 repository URL"
+            return ans
+        nbase, repo = br
+        ans.where, ans.kind = shown_url(nbase + "/"), "nexus"
+        for sp in spellings:
+            token: str | None = None
+            for _page in range(NAME_SEARCH_PAGES):
+                url = nexus_search_url(nbase, repo, "name", sp, token, {"version": version})
+                self.asked += 1
+                text, err = self._get(url)
+                if text is None:
+                    ans.failed = f"name search {shown_url(url)} failed ({without_userinfo(err)})"
+                    self._name_failed(err)
+                    return ans
+                try:
+                    items, token = parse_nexus_search(text)
+                except (ValueError, TypeError, AttributeError) as e:
+                    ans.failed = f"name search {shown_url(url)}: answer is not the expected JSON ({type(e).__name__})"
+                    self._name_failed("bad answer")
+                    return ans
+                for it in items:
+                    g, a, v = str(it.get("group") or ""), str(it.get("name") or ""), str(it.get("version") or "")
+                    if not (valid_coordinate(g) and valid_coordinate(a)):
+                        continue
+                    if (g, a) not in ans.pairs:
+                        ans.pairs.append((g, a))
+                    if valid_coordinate(v, version=True) and v not in ans.versions.setdefault((g, a), []):
+                        ans.versions[(g, a)].append(v)
+                if not token:
+                    break
+            if token:
+                ans.cut = True
+        self.name_failures = 0
+        return ans
+
+    def name_search_allowed(self) -> bool:
+        """이 실행에서 파일 이름으로 저장소를 검색해도 되면 True를 반환한다.
+        ``intake.jar_name_lookup``이 off면 하지 않는다. auto는 공개 Maven Central이 아닌 저장소일 때만 한다.
+        조회할 저장소가 없으면 하지 않는다.
+
+        The file names of a project can be in-house or vendor product names: with `auto` they never leave for the
+        public Central. A search that is not allowed adds nothing to the jar's note."""
+        intake = getattr(self.cfg, "intake", None)
+        mode = str(getattr(intake, "jar_name_lookup", "auto") or "auto")
+        if mode == "off":
+            return False
+        base = self.base_url()
+        if not base:
+            return False
+        return mode == "on" or not is_central(base)
+
+    def find_by_name(self, name: str, version: str, data: bytes | None) -> tuple[str, str, str] | None:
+        """jar 파일 이름(``name``, ``version``)으로 저장소에서 라이브러리를 찾아 (g, a, v)를 반환한다.
+        아래를 모두 만족할 때만 받아들인다. 아니면 None을 반환하고 ``note``에 무엇을 찾았는지 남긴다.
+        - artifactId가 이름과 같은(대소문자 무시) g:a가 정확히 하나다
+        - 그 g:a에 파일 이름의 버전이 있다
+        - 저장소 jar와 동봉 jar(``data``)의 내용이 양쪽으로 같다. MANIFEST.MF도 바이트로 비교한다. 서명 파일은 뺀다
+        찾았지만 받지 않았으면 ``found``에 인수인계 문장을 남긴다. 같은 이름은 한 번만 검색한다. 예외를 던지지 않는다.
+
+        The search answer is cached per lower-cased name, failures included; the version list is the search
+        answer's plus `RepositoryLookup.versions`; one jar download per candidate that got this far. Content =
+        `packaged.jar_entry_digests` on both jars (same entries, same bytes); a jar that cannot be read within
+        the caps is "not taken, could not be compared". `found` holds only coordinate characters from the
+        repository's answer (`_coord`)."""
+        self.note = ""
+        self.found = ""
+        try:
+            return self._find_by_name(name, version, data)
+        except Exception as e:  # noqa: BLE001 - 이름 검색은 보조 단계라 좌표 찾기를 멈추지 않는다
+            self.note = without_userinfo(f"name search failed ({type(e).__name__}: {e})")[:200]
+            return None
+
+    def _caps(self) -> Any:
+        from .packaged import Caps
+        return Caps(archive_bytes=self.max_jar_bytes, entry_bytes=self.max_jar_bytes,
+                    total_read_bytes=self.max_jar_bytes * COMPARE_READ_FACTOR)
+
+    def _find_by_name(self, name: str, version: str, data: bytes | None) -> tuple[str, str, str] | None:
+        from .packaged import ArchiveError, jar_entry_digests
+
+        shown = name if len(name) <= 60 else name[:60] + "…"
+        if not name or len(name) > MAX_SEARCH_NAME or not _SEARCH_NAME_RE.match(name):
+            self.note = f"not looked up by its file name (`{shown}` is not an artifactId a repository search takes)"
+            return None
+        if not version:
+            self.note = "not looked up by its file name (the file name has no version)"
+            return None
+        if not valid_coordinate(version, version=True):
+            self.note = "not looked up by its file name (the version in the file name is not a Maven version)"
+            return None
+        if self.name_dead:
+            self.note = self.name_dead
+            return None
+        base = self.base_url()
+        if not base:
+            self.note = "name search: no repository URL (offline)"
+            return None
+        key = name.lower()
+        # Central의 검색에는 버전이 없다. 같은 이름은 한 번만 조회한다. Nexus 검색은 버전까지 담는다
+        cache_key = (key, "" if is_central(base) else version)
+        ans = self._names.get(cache_key)
+        if ans is None:
+            ans = self._names[cache_key] = self._search_name(name, version, base)
+        if ans.failed:
+            self.note = ans.failed
+            return None
+        head = "the repository search by the file name"
+        if ans.cut:
+            # 페이지 상한을 넘는 답은 끝까지 읽지 못했다. 하나뿐이라고 말할 수 없다
+            self.note = (f"the repository's answer for the name `{name}` was too long to read to the end "
+                         f"({NAME_SEARCH_PAGES} pages): not taken")
+            self.found = (f"{head} for `{name}` got an answer too long to read to the end, so it is not clear which "
+                          "artifact this jar is")
+            return None
+        named = [(g, a) for g, a in ans.pairs if a.lower() == key]
+        same = version.lower()
+        with_version = [p for p in named if any(v.lower() == same for v in ans.versions.get(p, []))]
+        # Nexus 답에는 버전이 있다. 이름과 버전이 모두 맞는 g:a만 센다. 버전 정보가 없으면 이름으로만 센다
+        cands = with_version if with_version else named
+        if not cands and not ans.more_than_read:
+            self.note = f"not found in the repository by its file name `{name}` ({ans.where})"
+            return None
+        # 응답이 일부만 보여 줬으면 받은 목록이 아니라 전체 수로 센다. 적게 세지 않는다
+        count = max(len(cands), ans.more_than_read)
+        if count > 1:
+            listed = ", ".join(f"{g}:{a}" for g, a in cands[:NAMES_SHOWN])
+            listed += " …" if count > min(len(cands), NAMES_SHOWN) else ""
+            self.note = (f"{_count(count)} artifacts in the repository are named `{name}` ({listed or 'none listed'}): "
+                         "not taken, the file name does not tell which")
+            shown_c = ", ".join(f"`{g}:{a}`" for g, a in cands[:FOUND_SHOWN])
+            rest = count - min(len(cands), FOUND_SHOWN)
+            # 수를 줄여 쓴 답이면 남은 수도 모른다. "and more"로 끝낸다
+            tail = "more" if count > COUNT_SHOWN_MAX else f"{rest} more"
+            inner = f"{shown_c} and {tail}" if shown_c and rest else shown_c
+            self.found = (f"{head} found {_count(count)} artifacts named `{name}`" + (f" ({inner})" if inner else "")
+                          + ", so it is not clear which one this jar is")
+            return None
+        g, a = cands[0]
+        ga = f"`{g}:{a}`"
+        repo = self._repository()
+        versions = list(ans.versions.get((g, a), []))
+        try:
+            more_v = list(repo.versions(g, a) or []) if repo is not None and hasattr(repo, "versions") else []
+        except Exception as e:  # noqa: BLE001 - 버전 목록을 못 읽으면 검색 응답의 버전만 본다
+            log.debug("name search: versions(%s:%s): %s", g, a, without_userinfo(str(e)))
+            more_v = []
+        versions += [v for v in more_v if v not in versions and valid_coordinate(str(v), version=True)]
+        match = next((v for v in versions if v == version), None) or \
+            next((v for v in versions if v.lower() == same), None)
+        if match is None:
+            has = ", ".join(versions[-NAMES_SHOWN:]) if versions else "none listed"
+            self.note = (f"`{g}:{a}` found by its file name, but the repository has no version {version} "
+                         f"(it has {has}): not taken")
+            listed = ", ".join(f"`{v}`" for v in versions[-NAMES_SHOWN:])
+            self.found = (f"{head} found {ga}, but not this jar's version `{version}` "
+                          + (f"(it has {listed})" if listed else "(it lists no version)"))
+            return None
+        gav = f"{g}:{a}:{match}"
+        not_compared = (f"{head} found `{gav}`, but its content could not be compared with this jar's "
+                        "(too large or not readable)")
+        if not data:
+            self.note = f"`{gav}` found by its file name, but the bundled jar could not be read: not taken"
+            self.found = not_compared
+            return None
+        try:
+            ours = jar_entry_digests(bytes(data), self._caps(), "the bundled jar")
+        except ArchiveError as e:
+            self.note = f"`{gav}` found by its file name, but the bundled jar could not be compared ({e}): not taken"[:400]
+            self.found = not_compared
+            return None
+        if not ours:
+            self.note = f"`{gav}` found by its file name, but the bundled jar holds nothing to compare: not taken"
+            self.found = not_compared
+            return None
+        theirs_bytes = self._repository_jar(repo, g, a, match)
+        if not theirs_bytes:
+            self.note = (f"`{gav}` found by its file name, but its jar could not be read from the repository "
+                         f"(at most {self.max_jar_bytes // (1024 * 1024)} MB) to compare the content: not taken")
+            self.found = not_compared
+            return None
+        try:
+            theirs = jar_entry_digests(bytes(theirs_bytes), self._caps(), "the repository's jar")
+        except ArchiveError as e:
+            self.note = f"`{gav}` found by its file name, but its jar could not be compared ({e}): not taken"[:400]
+            self.found = not_compared
+            return None
+        differ = sorted(k for k in ours if k in theirs and ours[k] != theirs[k])
+        only_ours = sorted(k for k in ours if k not in theirs)
+        only_theirs = sorted(k for k in theirs if k not in ours)
+        if differ or only_ours or only_theirs:
+            self.note = (f"`{gav}` found by its file name, but its content is not the same (entries that differ: "
+                         f"{_count(len(differ))}{_first(differ)}; only in the bundled jar: {_count(len(only_ours))}"
+                         f"{_first(only_ours)}; only in the repository's jar: {_count(len(only_theirs))}"
+                         f"{_first(only_theirs)}): not taken")
+            self.found = (f"{head} found `{gav}`, but its content is not the same as this jar's (entries that "
+                          f"differ: {_count(len(differ))}; only in this jar: {_count(len(only_ours))}; only in the "
+                          f"repository's jar: {_count(len(only_theirs))})")
+            return None
+        self.note = f"found in the repository by its file name: `{gav}` has the same content as the bundled jar"
+        return g, a, match
+
+    def _repository_jar(self, repo: Any, g: str, a: str, v: str) -> bytes | None:
+        """비교할 저장소 jar의 바이트를 반환한다. 빌드가 쓰는 로컬 저장소 파일을 먼저 보고, 없으면 내려받는다.
+        읽지 못하면 None을 반환한다."""
+        local = getattr(repo, "local_jar_bytes", None) if repo is not None else None
+        if callable(local):
+            try:
+                body = local(g, a, v, max_bytes=self.max_jar_bytes)
+            except Exception as e:  # noqa: BLE001
+                log.debug("name search: local jar %s:%s:%s: %s", g, a, v, without_userinfo(str(e)))
+                body = None
+            if body:
+                log.debug("jar lookup: the local repository's %s:%s:%s is compared", g, a, v)
+                return body
+        log.debug("jar lookup: download %s:%s:%s to compare the content", g, a, v)
+        try:
+            return repo.jar_bytes(g, a, v, max_bytes=self.max_jar_bytes) \
+                if repo is not None and hasattr(repo, "jar_bytes") else None
+        except Exception as e:  # noqa: BLE001
+            log.debug("name search: jar_bytes(%s:%s:%s): %s", g, a, v, without_userinfo(str(e)))
+            return None
 
 
 # ------------------------------------------------------------------------------------------------ 좌표 찾기
@@ -544,7 +1008,13 @@ def resolve_jar_scan(path: str, data: JarData, cfg: Any = None, lookup: Any = No
             notes.append(js.error)
     jc.packages = top_packages(js.packages)[:MAX_PACKAGES]
     stem, _file_version = stem_and_version(path)
-    # pom.properties 좌표를 먼저 본다. jar를 만든 Maven 빌드가 남긴 값이라 가장 믿을 만하다
+    # pom.properties 좌표를 먼저 본다. jar를 만든 Maven 빌드가 남긴 값이라 가장 믿을 만하다.
+    # 올린 파일 안의 값이라 Maven 좌표로 쓸 수 없는 값은 버린다
+    usable = [c for c in js.pom_properties if _valid_gav(*c)]
+    if len(usable) < len(js.pom_properties):
+        notes.append(f"{len(js.pom_properties) - len(usable)} pom.properties inside hold values that are not Maven "
+                     "coordinates: not used")
+    js.pom_properties = usable
     picked = _pick_pom_properties(js.pom_properties, stem)
     if picked:
         jc.group_id, jc.artifact_id, jc.version = picked
@@ -568,7 +1038,11 @@ def resolve_jar_scan(path: str, data: JarData, cfg: Any = None, lookup: Any = No
                 found = lk.find(sha1)
             except Exception as e:  # noqa: BLE001 - an injected lookup never breaks the synthesis
                 found = None
-                notes.append(f"sha1 lookup failed ({type(e).__name__}: {e})"[:200])
+                notes.append(without_userinfo(f"sha1 lookup failed ({type(e).__name__}: {e})")[:200])
+            if found and not _valid_gav(*(str(x) for x in found)):
+                # 저장소의 답이라도 Maven 좌표로 쓸 수 없는 값은 받지 않는다. 다음 단계로 넘어간다
+                notes.append("the sha1 search answered values that are not Maven coordinates: not used")
+                found = None
             if found:
                 jc.group_id, jc.artifact_id, jc.version = found
                 jc.source = "sha1_lookup"
@@ -576,8 +1050,25 @@ def resolve_jar_scan(path: str, data: JarData, cfg: Any = None, lookup: Any = No
                 why = str(getattr(lk, "note", "") or "")
                 if why:
                     notes.append(why)
+                # 마지막으로 파일 이름으로 저장소를 검색한다. 좌표를 전혀 모를 때만 한다
+                allowed = getattr(lk, "name_search_allowed", None)
+                if jc.source == "unknown" and callable(getattr(lk, "find_by_name", None)) \
+                        and (not callable(allowed) or allowed()):
+                    named = lk.find_by_name(stem, _file_version, body)
+                    why = str(getattr(lk, "note", "") or "")
+                    if named:
+                        jc.group_id, jc.artifact_id, jc.version = named
+                        jc.source = "name_lookup"
+                    else:
+                        jc.name_search = str(getattr(lk, "found", "") or "")
+                    if why and why not in notes:
+                        notes.append(why)
         if jc.source == "name_table" and not jc.version:
             notes.append("no version in the file name")
+        # 이름 표에 이름은 있는데 버전 뒤에 다른 말이 붙어서 표가 답하지 않은 jar. 인수인계 줄에 그렇게 쓴다
+        if jc.source == "unknown" and stem != _bare(path) and _file_version \
+                and stem.lower() in (table if table is not None else jar_name_table(cfg)):
+            jc.in_name_table = True
     # MANIFEST는 좌표가 아니다. 사람이 찾아볼 단서로만 메모에 남긴다
     if jc.source == "unknown" or not jc.version:
         mf = js.manifest
@@ -601,8 +1092,8 @@ def resolve_jar(path: str, data: JarData, cfg: Any = None, lookup: Any = None) -
     try:
         return resolve_jar_scan(path, data, cfg, lookup)[0]
     except Exception as e:  # jar 하나 때문에 pom 생성이 멈추면 안 된다
-        log.debug("resolve_jar(%s): %s", path, e, exc_info=True)
-        return JarCoordinate(path=path, note=f"could not be resolved ({type(e).__name__}: {e})"[:200])
+        log.debug("resolve_jar(%s): %s", path, without_userinfo(str(e)), exc_info=True)
+        return JarCoordinate(path=path, note=without_userinfo(f"could not be resolved ({type(e).__name__}: {e})")[:200])
 
 
 # ------------------------------------------------------------------------------------------------ 사용 여부

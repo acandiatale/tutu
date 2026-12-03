@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 VERDICTS = ("superseded", "container", "unused", "declared", "compile", "system", "skip")
 # 저장소에 조회할 만한 좌표 출처. 수정 루프의 BUNDLED_TRUSTED_SOURCES와 같아야 한다.
 # manifest로 추정한 좌표는 믿지 않는다
-TRUSTED_SOURCES = ("pom_properties", "sha1_lookup", "name_table")
+TRUSTED_SOURCES = ("pom_properties", "sha1_lookup", "name_lookup", "name_table")
 
 
 @dataclass

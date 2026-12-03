@@ -1280,7 +1280,8 @@ class Orchestrator:
         # 운영자가 화면을 보고 옮겨 쓰는 한 줄. manifest에서 찾은 좌표는 참고용이라 미상으로 센다
         log.info("접수: Ant build.xml → pom.xml 합성 (jar %d개: pom.properties %d · 이름표 %d · 조회 %d · 미상 %d)",
                  len(res.jars), counts.get("pom_properties", 0), counts.get("name_table", 0),
-                 counts.get("sha1_lookup", 0), counts.get("unknown", 0) + counts.get("manifest", 0))
+                 counts.get("sha1_lookup", 0) + counts.get("name_lookup", 0),
+                 counts.get("unknown", 0) + counts.get("manifest", 0))
         self.ws.journal({"event": "pom_synthesized", "pom": res.pom_path, "build_file": res.build_file,
                          "packaging": res.packaging, "jars": len(res.jars), "unknown": len(res.unknown_jars),
                          "dropped": len(res.dropped_jars), "warnings": len(res.warnings)})

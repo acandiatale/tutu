@@ -131,13 +131,14 @@ pre-9c 레이아웃(`module/boot-jar` + `module/comp-jar`, front 없음, Boot �
 | 항목 | 내용 |
 |---|---|
 | 무엇 | 트리 안에 있지만 어떤 pom도 선언하지 않은 jar(`WEB-INF/lib`의 벤더 암호화 / SSO jar 등). IDE 빌드는 봤고 Maven은 모른다 |
-| 스캔 | 분석 단계, 폴더 규칙이 아니라 내용 기반(`sbmig/analyze/bundled_jars.py`, `scan_bundled_jars`; 좌표는 jar의 pom.properties → `knowledge/libraries/jar_names.yml` + KB의 `jar_names.yml` → sha1 저장소 조회). 키 `intake.bundled_jars`. 플래그 `bundled-jars`, 저널 `bundled_jars`, `logs/bundled-jars.json` |
-| 판정 | `sbmig/restructure/bundled_jars.py`의 `plan_bundled_jars`(저장소 조회는 `repository_state_fn`: present / absent / unreadable), jar마다 하나: `superseded`(목표 체인 / Boot BOM이 그 g:a를 관리, 옛 spring-webmvc 4.x 같은 것; 연결 안 함) · `container`(서블릿 / JSP API 사본, Tomcat이 줌) · `unused`(소스·JSP·XML·properties 어디서도 참조 안 함; 인수인계에 이름만) · `declared`(대상 pom이 이미 선언) · `compile`(좌표를 알고 저장소에 있음 → 보통 의존성) · `system`(좌표 모름 / 저장소에 없음) · `skip`(`intake.unknown_jar: skip`, 연결 오류, 저장소 무응답 `skip: repository unreadable — <g:a:v> could not be looked up (…)`: 붙이지도 Nexus 등록을 청하지도 않음, 저장소가 답할 때 다시 실행) |
-| 연결 | **첫 빌드 전에** 재구성이 연결한다(`layout.wire_bundled_jars`, 쓰기는 `wire_bundled_jar` in `sbmig/restructure/system_jars.py`): `system`이면 jar를 `<module>/lib/<name>`으로 복사하고(그 이름에 다른 내용의 파일이 있으면 다음 후보 이름, 모두 차 있으면 오류 `cannot copy <src>: every candidate name under <lib>/ holds another file`) `${project.basedir}/lib/<name>` system scope로 선언 + boot 모듈 spring-boot-maven-plugin에 `includeSystemScope`. 좌표는 추측하지 않고 자리표시 좌표(프로젝트 groupId + 파일 stem, 버전 = 파일명 버전 또는 "0") |
+| 스캔 | 분석 단계, 폴더 규칙이 아니라 내용 기반(`sbmig/analyze/bundled_jars.py`, `scan_bundled_jars`; 좌표는 jar의 pom.properties → `knowledge/libraries/jar_names.yml` + KB의 `jar_names.yml` → sha1 저장소 조회 → 파일 이름 검색). 키 `intake.bundled_jars`. 플래그 `bundled-jars`, 저널 `bundled_jars`, `logs/bundled-jars.json` |
+| 이름 검색 | 앞에서 못 찾으면 파일 이름으로 저장소를 검색한다(`intake.jar_name_lookup`, auto면 Central 제외). 이름은 뒤에 숫자가 오는 `-`, `_`에서, 거기서 버전이 안 나오면 첫 `.`에서 나눈다. jar인 g:a가 하나, 그 버전이 있고 내용이 같을 때만 `name_lookup`. 찾고 안 받으면 인수인계 줄에 이유 |
+| 판정 | `sbmig/restructure/bundled_jars.py`의 `plan_bundled_jars`(저장소 조회는 `repository_state_fn`: present / absent / unreadable), jar마다 하나: `superseded`(목표 체인 / Boot BOM이 그 g:a를 관리, 연결 안 함) · `container`(서블릿 / JSP API 사본, Tomcat이 줌) · `unused`(어디서도 참조 안 함; 인수인계에 이름만) · `declared`(대상 pom이 이미 선언) · `compile`(좌표를 알고 저장소에 있음 → 보통 의존성) · `system`(좌표 모름 / 저장소에 없음) · `skip`(`intake.unknown_jar: skip`, 연결 오류, 저장소 무응답 `skip: repository unreadable …`: 붙이지도 Nexus 등록을 청하지도 않음) |
+| 연결 | **첫 빌드 전에** 재구성이 연결한다(`layout.wire_bundled_jars`, 쓰기는 `wire_bundled_jar` in `sbmig/restructure/system_jars.py`): `system`이면 jar를 `<module>/lib/<name>`으로 복사하고(그 이름에 다른 파일이 있으면 다음 후보 이름) `${project.basedir}/lib/<name>` system scope로 선언 + boot 모듈 spring-boot-maven-plugin에 `includeSystemScope`. 좌표는 추측하지 않고 자리표시 좌표(프로젝트 groupId + 파일 stem, 버전 = 파일명 버전 또는 "0") |
 | 왜 재구성에서 | 런타임 전용 jar(JDBC 드라이버, web.xml의 필터, taglib 구현)는 컴파일 오류를 내지 않아 빌드 오류를 기다리면 연결되지 않는다 |
-| 안전망 | 빌드 오류가 그 jar의 패키지를 필요로 하면 수정 루프의 사전 시도 `sbmig-bundled`(LLM 0회). LLM에게 "the project bundles `<jar>` which provides package `<p>`"를 알리고, 그런데도 좌표·라이브러리 없음으로 거절하면 기각(저널 `decline_rejected`) |
+| 안전망 | 빌드 오류가 그 jar의 패키지를 필요로 하면 수정 루프의 사전 시도 `sbmig-bundled`(LLM 0회). LLM에게 그 jar가 패키지를 준다고 알리고, 그래도 거절하면 기각(저널 `decline_rejected`) |
 | 금지 | **찾은 jar를 전부 연결하는 것은 안티패턴**(현업 지적). `superseded` jar는 절대 연결하지 않고, LLM에게도 다시 넣지 말라고 한다 |
-| 보고서 | 특수 절 「포함된 jar」(en: "Bundled jars", 구조 검토 바로 뒤)의 jar별 단계·상태, 인수인계 ⚠ "Nexus 에 올리고 system 항목을 바꿔 달라", 저널 `bundled_jar_wired`(stage restructure / fix), `bundled_jars_skipped` |
+| 보고서 | 특수 절 「포함된 jar」(en: "Bundled jars")의 jar별 단계·상태, 인수인계 ⚠ "Nexus 에 올리고 system 항목을 바꿔 달라", 저널 `bundled_jar_wired`(stage restructure / fix), `bundled_jars_skipped` |
 | fixture | `fixtures/projects/webapp-bundled-jar/` |
 
 ## 7. javax 시절 라이브러리와 jakarta 빌드 찾기

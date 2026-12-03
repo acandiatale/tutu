@@ -403,6 +403,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
                                                artifact_id="seed", version="2.3", scope="system")))
     lines.append(bundled_jar_followup(WiredJar(jar=real, module_pom="shop-back/pom.xml", group_id="com.acme",
                                                artifact_id="seed", version="2.3", scope="compile")))
+    # a jar found in the repository by its file name, and one found and not taken (every reason)
+    from tests.analyze.test_jar_name_search import LINES as NAME_SEARCH_LINES
+    lines += NAME_SEARCH_LINES
     lines.append(webinf_left_followup(["w/WEB-INF/lib/a.jar", "w/WEB-INF/classes/A.class"], "shop-back/src/main/webapp"))
     lines.append(webinf_left_followup(["w/WEB-INF/lib/a.jar"], "shop-back/src/main/webapp"))
     lines.append(webinf_left_followup(["w/META-INF/x.txt"], "shop-back/src/main/webapp"))

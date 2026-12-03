@@ -2130,13 +2130,18 @@ class JarCoordinate(BaseModel):
     group_id: str = ""
     artifact_id: str = ""
     version: str = ""
-    source: Literal["pom_properties", "name_table", "sha1_lookup", "manifest", "unknown"] = "unknown"
+    source: Literal["pom_properties", "name_table", "sha1_lookup", "name_lookup", "manifest", "unknown"] = "unknown"
     scope: str = "compile"                         # 컨테이너가 주는 servlet, jsp, el API면 provided
     used: Optional[bool] = None                    # 소스가 이 jar의 패키지를 import하는지. 확인하지 않았으면 None
     packages: list[str] = Field(default_factory=list)   # jar 안의 최상위 패키지. 개수 제한이 있는 표시용 목록
     note: str = ""
     # 클래스가 있는 모든 패키지. 제한이 없고, `bundled_jars.providers`가 패키지를 가진 jar를 찾을 때 쓴다
     provides: list[str] = Field(default_factory=list)
+    # 파일 이름으로 저장소에서 찾았지만 받지 않은 이유. 인수인계 줄에 붙는 영어 문장이다. 찾은 것이 없으면 빈 값이다.
+    # 같은 실행 안에서만 쓴다. JSON에는 쓰지 않아 기록 파일과 보고서가 이전과 같다
+    name_search: str = Field(default="", exclude=True)
+    # 이름 표에 이름은 있지만 파일 이름의 버전 뒤에 다른 말이 붙어 표가 답하지 않았으면 True다. 같은 실행 안에서만 쓴다
+    in_name_table: bool = Field(default=False, exclude=True)
 
     @property
     def key(self) -> str:

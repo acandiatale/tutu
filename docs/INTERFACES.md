@@ -12,7 +12,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | topic | sections |
 |---|---|
 | run directory & workspace | Base "Run directory and workspace"; v2.1z-h (`ignored_dirs`) |
-| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
+| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration) |
@@ -10474,3 +10474,150 @@ recipe had written, or "spec unknown"). Korean: 「web.xml(v)의 등록을 …�
 Not done: a version the lookup verified but did not apply is not shown in the item (the report does not carry
 `library_lookup`); the versions table shows one row per coordinate (the other poms are in `elsewhere`, which the
 item reads and the table does not show).
+
+## v2.1z-de — a bundled jar with a hand-made file name is found in the repository by its name
+
+Jars in `WEB-INF/lib` are often renamed by hand (shapes like `AcmeFilter.1.8.object.info.jar` or
+`SampleSecurity_1.4.jar`; the names here are made up). Such a jar has no `pom.properties`, is not in the name table,
+and its bytes differ from the published file, so the sha1 search (v2.1j) does not answer: it stayed "coordinates
+unknown" and was wired with `system` scope although the repository holds it.
+
+**The file name splitter** (`sbmig/analyze/jar_coords.py stem_and_version`). Step one is the rule of before, kept as
+it was (`_split_at_dash`: the name ends at a `-` / `_` followed by a digit, a candidate whose text up to the next such
+boundary holds a non-version word is skipped, `-bin` and an 8-digit date are cut). **When it finds a version, that
+answer is the answer, byte for byte**: `itext-2.1.7.js6`, `jetty-6.1.26.hwx`, `foo-1.0.SR1`,
+`android-json-0.0.20131108.vaadin1` keep their dotted tails (they are real versions, and a list of version words is
+never complete). Only a name in which step one finds no version goes to step two (`_split_at_dot`): the name ends at
+the first `.` followed by an ASCII digit, optionally after one `v` / `V` (a `-` / `_` followed by `v` and a digit
+counts the same way), provided the part before it holds an ASCII letter, and skipping a boundary whose preceding
+segment (the text since the previous `.`, `-` or `_`, or the start) is `jdk`, `jre` or `java` followed only by
+digits, and the boundaries that directly follow it with a digits-only segment (`tool.java11.2.0.jar` keeps no
+version). The `v` is not part of the version, and the version stops before a `.` followed by a word that is not a
+version word (`VERSION_WORDS`; one-letter parts count as version). A name may end with a digit:
+`commons-lang3.3.12.0.jar` gives (`commons-lang3`, `3.12.0`), `log4j2.2.17.1.jar` (`log4j2`, `2.17.1`),
+`h2.1.4.200.jar` (`h2`, `1.4.200`), `ojdbc6.11.2.0.4.jar` (`ojdbc6`, `11.2.0.4`), `AcmeFilter.1.8.object.info.jar`
+(`AcmeFilter`, `1.8`), `name-v1.2.jar` and `sec.v1.2.jar` `1.2`, `bcprov.jdk15on.1.70.jar` (`bcprov.jdk15on`, `1.70`);
+`1.2.3.jar` and `crypto.jdk1.6.jar` keep no version. Every jar
+name that the fixtures and the tests used when this changed, plus the names above, is recorded with the answer it
+gave before (`tests/analyze/jar_name_splits.json`) and must give it still; a jar name under `fixtures/` that the
+table lacks fails a test. Measured against the committed splitter: the distinct jar file names of a developer's
+`~/.m2/repository` (3,657) and 44,117 generated names: none that has a version by step one changed.
+
+**The name table and a dotted name** (`_table_hit`). After the rules of before, a name that ends at a `.` followed
+by a digit hits the table only when NOTHING but version words follows the version (the same `_version_ok` reading as
+the dashed path): `log4j.1.2.17.jar` and `ojdbc6.11.2.0.4.jar` hit the table; `log4j.1.2.17.patched.jar` and
+`commons-io.2.4.fixed.jar` do not (as `log4j-1.2.17-patched.jar` never did): such a jar goes on to the sha1 search and
+the name search, which compares the content, because a table entry is trusted without any comparison.
+
+**The name search** (`Sha1Lookup.find_by_name`), the last step of `resolve_jar_scan`: only when `pom.properties`, the
+name table and the sha1 search gave nothing (`source == "unknown"`), `intake.jar_lookup` is on and
+`intake.jar_name_lookup` allows it (`Sha1Lookup.name_search_allowed`): `off` never, `on` always, `auto` (the default)
+only when the repository asked is not the public Maven Central, because the sha1 search sends an opaque hash and the
+name search sends a project's jar names, which can be in-house or vendor product names. A search that is not allowed
+adds nothing to the jar's note: with `auto` on Central the bundled-jar records are the ones of before, except that a
+dotted name is split by step two (placeholder coordinates of a `system` jar) and may hit the name table as above.
+`auto` against a repository that is neither Central nor a Nexus 3 URL makes no name request and adds the note "name
+search: the repository is neither Maven Central nor a Nexus 3 repository URL". An unknown value is refused when the
+configuration is loaded. The repository of the sha1 search is asked; both spellings of the stem (as written and in
+lower case) are asked whenever they differ, and the answers are merged:
+
+| repository | request |
+|---|---|
+| Maven Central | `https://search.maven.org/solrsearch/select?q=a:"<stem>"&rows=20&wt=json`; one document per g:a (`g`, `a`, `p` = packaging, `latestVersion`, `versionCount`), and `numFound`. The `a:` field is case-sensitive (measured: `a:"Commons-Lang"` answers `numFound: 0`). A document with `p` = `pom` has no jar and is no candidate. When `numFound` is above the documents received, the name counts as several, with `numFound` as the count |
+| Nexus 3 (`<base>/repository/<name>/`) | `<base>/service/rest/v1/search?repository=<name>&name=<stem>&version=<file version>`, at most 3 pages per spelling; built and read by `jakarta_discovery.nexus_search_url` / `parse_nexus_search`, which the Jakarta stem search (v2.1z-e) uses too. The name and the version are filtered again on the client, so a server that ignores `version` gives the same result. A continuation token left after the third page: the answer was not read to the end, the jar is not taken |
+| anything else | not searched; the note says so |
+
+A stem with characters outside `[A-Za-z0-9._-]`, longer than 128 characters, a file name without a version, or a
+version outside the coordinate characters is not searched. A row of an answer whose groupId, artifactId or version
+is not a Maven coordinate (`[A-Za-z0-9_.-]`, a version also `+` for build metadata, at most 200 characters, not
+starting with `.` or `-`, no `..`) is no
+candidate and does not count towards "several" (`valid_coordinate`). The same check applies to the coordinates of
+every source `resolve_jar_scan` takes values from outside: a `pom.properties` inside the bundled jar (the upload)
+whose groupId, artifactId or version fails it is not used (note "N pom.properties inside hold values that are not
+Maven coordinates: not used", the values themselves are not printed), and a sha1 answer that fails it is not used
+(note "the sha1 search answered values that are not Maven coordinates: not used"); the next source is tried. The
+2,121 `pom.properties` of a developer's `~/.m2/repository` jars all pass. Accepted only when all hold:
+
+1. among everything the repository answered, read to the end, exactly one `groupId:artifactId` has that artifactId
+   (case-insensitive) and, where the answer lists versions (Nexus 3), that version; on Central the name alone counts;
+2. that g:a has the file name's version (the versions of the search answer plus `RepositoryLookup.versions`, exact
+   match first, then ignoring case; the repository's spelling is taken);
+3. **the two jars have the same content, both ways**: the same entry names with the same bytes
+   (`packaged.jar_entry_digests`, the packaging check's bounded reader: entry count counted first, each entry up to
+   `intake.max_jar_bytes_scan`, the decompressed sum up to four times that, a suspicious ratio not read; a name that
+   occurs twice is not readable). `META-INF/MANIFEST.MF` is one more entry, compared byte for byte like the others:
+   the JVM reads loading switches from it (`Multi-Release`, `Sealed`, `Class-Path`) and programs read its
+   `Implementation-*` values, and a comparison that must predict what a JVM does with a manifest's text cannot be
+   made safe. What this costs: a jar repacked with a tool that rewrites the manifest is not taken (it stays as it
+   is today). Not compared: directory entries, `META-INF/INDEX.LIST`, `META-INF/maven/**` and the signature files
+   directly in `META-INF/` (`*.SF`, `*.RSA`, `*.DSA`, `*.EC`; `META-INF/services/p.SF` is compared). The
+   repository's jar is the local repository's file when it exists (the copy the build will use,
+   `RepositoryLookup.local_jar_bytes`), else the downloaded one. A jar that cannot be read within the caps or a
+   bundled jar with nothing left to compare is not taken. Class names alone are not enough: a vendor jar the owners
+   patched has the same names and would be replaced by the stock jar.
+
+Then `JarCoordinate.source = "name_lookup"`, a jar with known coordinates from there on: the restructure's planner and
+the fix loop's `sbmig-bundled` trust the source (`TRUSTED_SOURCES`, `BUNDLED_TRUSTED_SOURCES`), a repository that has
+it gives a plain dependency, and the hand-over line (`system_jars.bundled_jar_followup`) ends "as a compile
+dependency `<g:a:v>` (found in the repository by its file name; its content is the same as the bundled jar's)"
+(Korean: 「… 일반(compile) 의존성으로 추가했습니다(좌표 `<g:a:v>`). jar 안에 좌표 정보가 없어 파일 이름으로 저장소를
+검색해서 찾았고, 저장소의 jar와 내용이 같습니다.」); the coordinates in it are checked values only.
+
+**Not accepted**: the behaviour of before. The jar's note (in `logs/bundled-jars.json`) names what was found: the
+candidates (up to 5), the versions the g:a has (up to 5), the entries that differ / are only in the bundled jar /
+only in the repository's jar (counts and the first three names of each, 80 characters each; a manifest that differs
+is the entry `META-INF/MANIFEST.MF`), or why nothing could be compared. When the search FOUND something and did not take it, the `system`
+hand-over line of that jar (the one that asks the owners to publish it) gains one sentence after `; `
+(`JarCoordinate.name_search`, set by the lookup's `found`; a runtime field, `exclude=True`, so no JSON record
+changes). A count above 9,999 reads "10,000 or more" / 「10,000개 이상」, and the list of candidates then ends "and
+more" / 「외 다수」:
+
+| case | English | Korean |
+|---|---|---|
+| several | the repository search by the file name found N artifacts named `<stem>` (`g:a`, `g:a`, `g:a` and M more), so it is not clear which one this jar is; without the brackets when no listed row has a jar | 파일 이름으로 저장소를 검색했더니 같은 이름(`<stem>`)의 아티팩트가 N개(…, … 외 M개) 있어, 이 jar가 어느 것인지 정할 수 없었습니다. |
+| answer not read to the end | the repository search by the file name for `<stem>` got an answer too long to read to the end, so it is not clear which artifact this jar is | 파일 이름(`<stem>`)으로 저장소를 검색했지만 결과가 너무 많아 끝까지 읽지 못했습니다. 그래서 이 jar가 어느 아티팩트인지 정할 수 없었습니다. |
+| no such version | … found `g:a`, but not this jar's version `<v>` (it has `v1`, … up to 5 / it lists no version) | … 아티팩트(`g:a`)를 찾았지만, 이 jar의 버전(`<v>`)은 저장소에 없습니다(저장소에 있는 버전: … / 저장소에 버전 목록이 없습니다). |
+| content differs | … found `g:a:v`, but its content is not the same as this jar's (entries that differ: D; only in this jar: B; only in the repository's jar: R) | … 같은 이름과 버전의 jar(`g:a:v`)를 찾았지만, 내용이 이 jar와 달라 쓰지 않았습니다(내용이 다른 항목: D개, 이 jar에만 있는 항목: B개, 저장소 jar에만 있는 항목: R개). |
+| not compared | … found `g:a:v`, but its content could not be compared with this jar's (too large or not readable) | … 같은 이름과 버전의 jar(`g:a:v`)를 찾았지만, 크기 제한을 넘거나 읽을 수 없어 내용을 비교하지 못했습니다. |
+
+Values in these sentences are checked coordinates, in backticks; no Korean particle whose form depends on the last sound follows a value. The Korean report
+translates the line and the sentence separately (`i18n._TAIL_SEPARATORS`). When the search found nothing, was not
+made or failed, the line is byte-identical to the line of before. One clause of that line changes for one case: a
+jar whose name the jar name table has but whose file name carries another word after the version
+(`commons-io.2.4.fixed.jar`, `commons-io-2.4-fixed.jar`; `JarCoordinate.in_name_table`, a runtime field like
+`name_search`) reads "(Maven coordinates unknown — no pom.properties; the jar name table has the name, but the file
+name carries another word after the version)" / 「jar 안에 pom.properties가 없습니다. jar 이름표에 이름은 있지만 파일
+이름의 버전 뒤에 다른 말이 붙어 있어 이름표로 좌표를 정하지 않았습니다」 instead of "not in the jar name table" (the
+`system` comment written into the pom is unchanged). The Ant pom synthesis's counts put `name_lookup` under
+"repository lookup" with `sha1_lookup`.
+
+**Bounds.** One search per run for a distinct lower-cased stem on Central (its request carries no version), and for
+a distinct lower-cased stem and version on Nexus 3 (its request does); `Sha1Lookup` is one per scan and the answer
+is cached, failures included. The name search has its own failure rule: a failed request or an answer that is not
+the expected JSON counts, an answered one resets the count, two in a row and no name search is made for the rest of
+the run (`name_dead`); the sha1 search goes on, and its own rule is unchanged. One jar read per candidate that passed
+the version check; nothing raises (`find_by_name` catches, the note says what failed). Not in this increment:
+guessing a version, searching by a class name, accepting a candidate of another version.
+
+**URLs in logs, notes and records** (`sbmig/core/urls.py`): every URL that `jar_coords.py` and
+`sbmig/build/repo_versions.py` log or put into a note, a trace, an error or a source goes through `shown_url`, which
+cuts the user info by its text (everything after `//` up to and including the last `@` before the next `/`, `?` or
+`#`) and changes nothing else: no parse, no re-build, so a URL without user info comes back as the same string (host
+case, port, query and fragment untouched) and every string `repo_versions.py` returns, records or logs for it is the
+one of before. An error text of the HTTP client goes through `mask_url_secrets` (Python's HTTP client reads
+`user:password@host` as a host with the port `password@host` and puts that into its error message). The request
+itself keeps the URL as configured.
+
+Known limits:
+- the Ant pom synthesis writes no per-jar hand-over line, so the reason sentence does not reach an Ant project (its
+  counts and install commands are as before);
+- the reason sentence and the name-table clause are carried in memory only (`JarCoordinate.name_search`,
+  `in_name_table` are excluded from JSON), so a profile reloaded from JSON between the analysis and the wiring would
+  lose them and the line would read as before;
+- a secret in a URL's query is not masked in logs and notes (credentials belong in the settings file's `<server>`);
+- a hand-made dotted name can be read wrongly (`Tomcat8.5`, `x86.64`, `sqljdbc4.2` give a version `5`, `64`, `2`);
+  such a reading only shapes placeholder coordinates and a search that needs that exact version and the same
+  content;
+- a jar repacked with a tool that rewrites the manifest is not taken (the manifest is compared byte for byte).
+
+Not checked: a real Nexus 3 (whether its `name` search ignores case, its page size, whether it honours `version`).

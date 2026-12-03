@@ -346,6 +346,36 @@ class _Verifier:
         return False, "pom silent, jar inconclusive"
 
 
+def nexus_repository(url: str) -> tuple[str, str] | None:
+    """Nexus 3 저장소 URL ``<base>/repository/<name>/``을 (base, 저장소 이름)으로 나눈다.
+    그 형식이 아니면 None을 반환한다."""
+    m = _NEXUS_RE.match(str(url or "").rstrip("/") + "/")
+    return (m.group("base"), m.group("repo")) if m else None
+
+
+def nexus_search_url(base: str, repo: str, field_name: str, pattern: str, token: str | None = None,
+                     extra: dict[str, str] | None = None) -> str:
+    """Nexus 3 검색 API(``service/rest/v1/search``)의 URL을 만든다. ``token``은 다음 페이지 표시다.
+    ``extra``는 더 붙일 검색 조건이다(예: ``version``)."""
+    q = {"repository": repo, field_name: pattern, **(extra or {})}
+    if token:
+        q["continuationToken"] = token
+    return f"{base}/service/rest/v1/search?{urllib.parse.urlencode(q)}"
+
+
+def parse_nexus_search(text: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Nexus 3 검색 응답에서 (컴포넌트 목록, 다음 페이지 표시)를 꺼낸다.
+    컴포넌트는 ``group``, ``name``, ``version``을 가진 dict다. JSON이 아니면 ValueError를 던진다.
+
+    Shared by the Jakarta stem search and the bundled-jar name search (`sbmig.analyze.jar_coords`)."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not a Nexus search answer")  # noqa: TRY004 - 호출하는 쪽은 ValueError로 응답 오류를 받는다
+    items = [it for it in (data.get("items") or []) if isinstance(it, dict)]
+    token = data.get("continuationToken") or None
+    return items, (str(token) if token else None)
+
+
 def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -> list[tuple[str, str]]:
     """Nexus 3 검색 API로 이름이 비슷한 라이브러리를 찾는다. 끝 숫자를 뗀 이름이나 groupId로 검색한다.
     현재 좌표는 빼고 최대 NEXUS_MAX_PAIRS개를 반환한다. 조회한 내용은 ``d.searched``에 남긴다."""
@@ -361,14 +391,14 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
     bases: list[tuple[str, str]] = []
     hosts: set[str] = set()
     for u in urls:
-        m = _NEXUS_RE.match(str(u).rstrip("/") + "/")
-        if m is None:
+        br = nexus_repository(u)
+        if br is None:
             continue
-        host = urllib.parse.urlsplit(m.group("base")).netloc
+        host = urllib.parse.urlsplit(br[0]).netloc
         if host in hosts:
             continue
         hosts.add(host)
-        bases.append((m.group("base"), m.group("repo")))
+        bases.append(br)
     if not bases:
         d.searched.append("Nexus search: no Nexus 3 repository URL (skipped)")
         return []
@@ -388,10 +418,7 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
         for field_name, pattern in queries:
             token: Optional[str] = None
             for _page in range(NEXUS_PAGES):
-                q = {"repository": repo, field_name: pattern}
-                if token:
-                    q["continuationToken"] = token
-                search = f"{base}/service/rest/v1/search?{urllib.parse.urlencode(q)}"
+                search = nexus_search_url(base, repo, field_name, pattern, token)
                 try:
                     text = lookup._fetch(search, None, base_url) if hasattr(lookup, "repository_urls") \
                         else lookup._fetch(search)
@@ -401,12 +428,12 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
                 if not text:
                     break
                 try:
-                    data = json.loads(text)
+                    items, next_token = parse_nexus_search(text)
                 except ValueError:
                     break
                 if base not in answered:
                     answered.append(base)
-                for item in data.get("items") or []:
+                for item in items:
                     g2, a2 = str(item.get("group") or ""), str(item.get("name") or "")
                     if not g2 or not a2 or (g2, a2) == (group, artifact) or (g2, a2) in pairs:
                         continue
@@ -415,7 +442,7 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
                     pairs.append((g2, a2))
                     if len(pairs) >= NEXUS_MAX_PAIRS:
                         break
-                token = data.get("continuationToken") or None
+                token = next_token
                 if not token or len(pairs) >= NEXUS_MAX_PAIRS:
                     break
     what = " / ".join(f"{f}={p}" for f, p in queries)

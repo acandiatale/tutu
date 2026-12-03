@@ -500,7 +500,7 @@ _PACKAGE_MISSING_RE = re.compile(r"package\s+([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)
 # `cannot find symbol … symbol: class X`에서 X를 찾는다. 패키지는 오류 파일의 import 줄에서 얻는다
 _SYMBOL_CLASS_RE = re.compile(r"symbol:\s+class\s+([A-Za-z_]\w*)")
 BUNDLED_READ_CHARS = 200_000                          # 번들 jar 확인에서 import를 찾으려고 읽는 오류 파일 길이
-BUNDLED_TRUSTED_SOURCES = ("pom_properties", "sha1_lookup", "name_table")   # 저장소에서 확인한 jar 좌표의 출처
+BUNDLED_TRUSTED_SOURCES = ("pom_properties", "sha1_lookup", "name_lookup", "name_table")   # 저장소에서 확인한 jar 좌표의 출처
 # 새 체인이나 목표 Boot BOM이 관리하는 라이브러리 줄의 끝 문장이다. 저장소 목록과 결과는 붙이지 않는다
 API_CHANGED_TAIL = " — the API changed, fix the code and leave the version"
 OTHER_ERRORS_CHARS = 4000                             # FixContext.other_errors_summary 길이. 줄 단위로 자른다

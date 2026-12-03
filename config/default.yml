@@ -67,6 +67,14 @@ intake:
   # pom.properties도 없고 이름 표에도 없는 jar를 sha1 값으로 저장소에서 조회할지 여부.
   # false면 저장소를 조회하지 않으므로 좌표를 못 찾는 jar가 늘어난다(네트워크가 막힌 곳에서만 끈다).
   jar_lookup: true
+  # 좌표를 못 찾은 jar를 파일 이름(예: AcmeFilter.1.8.jar의 AcmeFilter, 1.8)으로도 저장소에서 검색할지 여부.
+  # 이름이 같은 라이브러리가 하나뿐이고, 그 버전이 있고, jar 내용이 똑같을 때만 그 좌표를 쓴다.
+  # jar 이름에는 사내나 공급사 제품 이름이 들어 있을 수 있다. 그래서 기본값은 공개 저장소로 이름을 보내지 않는다.
+  #   auto: 회사가 정한 저장소(Nexus 등)일 때만 검색한다. 공개 Maven Central에는 보내지 않는다.
+  #   on: Maven Central이어도 검색한다.
+  #   off: 검색하지 않는다.
+  # jar_lookup이 false면 이 값과 상관없이 검색하지 않는다.
+  jar_name_lookup: auto
   # 어떤 pom도 선언하지 않았는데 트리 안에 들어 있는 jar(WEB-INF/lib, lib/ 등)를 찾을지 여부.
   # IDE 빌드는 이런 jar를 사용했지만 Maven은 알지 못한다. 여기서 찾은 jar는
   # layout.wire_bundled_jars가 true이면 재구성이 첫 빌드 전에 의존성으로 추가한다.

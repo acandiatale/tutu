@@ -37,6 +37,8 @@ SYSTEM_PATH_PREFIX = "${project.basedir}/lib/"
 BOOT_PLUGIN = ("org.springframework.boot", "spring-boot-maven-plugin")
 # pom 주석과 인수인계에 같은 문구가 나오도록 Ant 접수의 사유 문구를 그대로 쓴다
 UNKNOWN_WHY = "no pom.properties, not in the jar name table"
+TABLE_TAIL_WHY = ("no pom.properties; the jar name table has the name, but the file name carries another word after "
+                  "the version")
 WEBINF_JARS_SHOWN = 5
 
 
@@ -281,15 +283,26 @@ def ensure_include_system_scope(ws: Any, boot_pom: str) -> bool:
 def bundled_jar_followup(w: WiredJar) -> str:
     """jar 등록 한 건의 인수인계 문장을 만든다.
     system이면 좌표를 왜 못 찾았는지와 Nexus 등록 요청을 쓴다. compile이면 저장소에 있었다고 쓴다.
+    파일 이름으로 저장소에서 찾은 jar면 그렇게 찾았다고 쓴다.
+    찾았지만 받지 않은 jar면 system 문장 뒤에 그 이유를 붙인다(``JarCoordinate.name_search``).
 
     English text; the Korean report translates it through the i18n `PATTERNS` (change both together)."""
     name = posixpath.basename(w.copied_to or w.jar.path)
     gav = f"{w.group_id}:{w.artifact_id}:{w.version}"
     if w.scope != "system":
+        if w.jar.source == "name_lookup":
+            return (f"bundled jar `{name}` wired into `{w.module_pom}` as a compile dependency `{gav}` (found in the "
+                    "repository by its file name; its content is the same as the bundled jar's)")
         return f"bundled jar `{name}` wired into `{w.module_pom}` as a compile dependency `{gav}` (the repository has it)"
     why = (f"Maven coordinates unknown — {UNKNOWN_WHY}" if w.placeholder
            else f"{w.jar.source} coordinates, not in the repository")
-    return f"bundled jar `{name}` ({why}) wired into `{w.module_pom}` as a system dependency `{gav}` — {BUNDLED_TAIL}"
+    if w.placeholder and getattr(w.jar, "in_name_table", False):
+        # 이름 표가 이 이름을 알지만, 파일 이름의 버전 뒤에 다른 말이 붙어 표로 좌표를 정하지 않았다
+        why = f"Maven coordinates unknown — {TABLE_TAIL_WHY}"
+    line = f"bundled jar `{name}` ({why}) wired into `{w.module_pom}` as a system dependency `{gav}` — {BUNDLED_TAIL}"
+    # 파일 이름으로 저장소에서 찾았지만 받지 않았으면 그 이유를 한 문장 붙인다. 아니면 줄은 그대로다
+    found = str(getattr(w.jar, "name_search", "") or "")
+    return f"{line}; {found}" if found and w.placeholder else line
 
 
 def webinf_left_followup(left: list[str], where: str) -> str:

@@ -726,10 +726,12 @@ def install_file_command(path: str, group_id: str, jar: Any = None) -> str:
 
 def pom_synthesis_counts(ps: Any) -> dict[str, int]:
     """합성 pom의 jar 수와 좌표 출처별 개수를 반환한다.
-    manifest에서 얻은 값은 좌표가 아니다. 그래서 접수 로그처럼 unknown으로 센다."""
+    manifest에서 얻은 값은 좌표가 아니다. 그래서 접수 로그처럼 unknown으로 센다.
+    sha1 조회와 파일 이름 검색은 둘 다 저장소 조회라서 ``sha1_lookup``에 함께 센다."""
     c = dict(getattr(ps, "counts", None) or {})
     return {"jars": len(getattr(ps, "jars", None) or []), "pom_properties": c.get("pom_properties", 0),
-            "name_table": c.get("name_table", 0), "sha1_lookup": c.get("sha1_lookup", 0),
+            "name_table": c.get("name_table", 0),
+            "sha1_lookup": c.get("sha1_lookup", 0) + c.get("name_lookup", 0),
             "unknown": c.get("unknown", 0) + c.get("manifest", 0)}
 
 
