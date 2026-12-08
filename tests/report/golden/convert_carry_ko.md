@@ -72,21 +72,21 @@
 
 - `viewResolver` (클래스 `org.springframework.web.servlet.view.InternalResourceViewResolver`, 원본 `src/main/resources/applicationContext.xml`)
 
-**옛 프레임워크 클래스로 만든 Bean (1건)**
+**옛 프레임워크 클래스가 필요한 Bean (1건)**
 
-옛 프레임워크의 클래스로 만든 Bean이라 결과 프로젝트에서는 만들 수 없어 뺐습니다. 하던 일이 필요하면 다른 방법으로 다시 만들어 주세요.
+옛 프레임워크의 클래스로 만들었거나 속성 값으로 그 클래스를 지정한 Bean입니다. 결과 프로젝트에는 그 클래스가 없어서 뺐습니다. 하던 일이 필요하면 다른 방법으로 다시 만들어 주세요.
 
 - `okResult` (클래스 `com.example.fw.core.FwResult`, 원본 `src/main/resources/applicationContext.xml`)
 
-**옮기지 않은 클래스로 만든 Bean (1건)**
+**옮기지 않은 클래스가 필요한 Bean (1건)**
 
-클래스를 옮기지 않아서 Bean 정의도 뺐습니다. 그 클래스를 옮기면 이 Bean 정의도 다시 넣어 주세요.
+Bean의 클래스나 속성 값으로 지정한 클래스를 옮기지 않아서 Bean 정의도 뺐습니다. 그 클래스를 옮기면 이 Bean 정의도 다시 넣어 주세요.
 
 - `maskingService` (클래스 `com.example.shop.util.MaskingService`, 원본 `src/main/resources/applicationContext.xml`)
 
-**뺀 Bean을 참조하는 Bean (1건)**
+**결과에 없는 Bean을 참조하는 Bean (1건)**
 
-복사본에서 뺀 Bean을 참조하고 있어 함께 뺐습니다. 참조하는 Bean을 되살리면 이 Bean도 다시 넣을 수 있습니다.
+복사본에서 뺀 Bean을 참조하거나, 옮기지 않은 클래스가 어노테이션으로 등록하던 것으로 보이는 Bean을 참조하고 있어 함께 뺐습니다. 참조하는 Bean을 되살리거나 결과 프로젝트에 같은 이름의 Bean이 있으면 이 Bean도 다시 넣을 수 있습니다.
 
 - `fwAwareReporter` (클래스 `com.example.shop.web.FwAwareReporter`, 원본 `src/main/resources/applicationContext.xml`, 참조하는 Bean `okResult`)
 

@@ -967,9 +967,10 @@ CARRY_WHY_EN = {
     "bean:other-datasource": "a second datasource: the result keeps exactly one (with two, Spring Boot builds no "
                              "transaction manager or MyBatis setup); removed, set a second connection up by hand",
     "bean:web-layer": "web infrastructure (view resolver, handler mapping / adapter, multipart resolver); removed",
-    "bean:framework-class": "its class belongs to the old framework; removed",
-    "bean:class-left": "its class was left out; removed",
-    "bean:refers-to-left": "refers to a removed bean; removed too",
+    "bean:framework-class": "its class, or a class one of its values names, belongs to the old framework; removed",
+    "bean:class-left": "its class, or a class one of its values names, was left out; removed",
+    "bean:refers-to-left": "refers to a bean that is not in the result (a removed definition, or a name that a "
+                           "left-out class appears to have registered by annotation); removed too",
     "element:not-carried": "an element the copy does not keep (tx, aop, task, mvc, other namespaces); removed",
     "context:web-layer": "a servlet's context or an MVC infrastructure file; not carried",
     "context:not-declared": "a Spring bean file no declared location reaches; not carried",

@@ -1814,6 +1814,14 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   (7) The guard (`_conversion_guard_unsafe`) is a net for mistakes: a framework artifact declared, a carried class
   or bean file gone, a bean id or alias removed from a carried file. An emptied class and a definition changed in
   place pass.
+  (8) **A carried bean must not need what was left.** Beside its class, a definition is removed (and named) when
+  a value in it names a framework type or a left class (the whole value is type names: a sentence that mentions
+  a type is not one), and when it refers to a bean that no definition declares and that only a left class
+  registered by annotation (`OwnCarry.left_beans`: the default name and the name its stereotype is given; never
+  for a class without an annotation, never a name a carried class registers or the result provides itself).
+  Both stop the start-up otherwise, and the build notices neither. A component-scan filter that names a
+  framework annotation is left alone (a warning only). Both rules are assumptions about what a name means, so
+  the group sentences say "appears to" and tell the owner when to put the definition back.
   Known limits are in the contract; the ones a company run will meet first: an own class that is itself a
   `DataSource` (a routing datasource) beside a replaced definition stops the start-up also after
   `spring.datasource` was filled (said in the `replaced` group; exact detection needs the built classes, part 2);
@@ -1830,6 +1838,15 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   would have removed a working bean of the reviewer's own passing project, and the exact answer (what the class
   extends) is in the built classes. Ask of every detection rule which correct project it would break before
   asking which broken one it would catch.
+  The commit was ready (suite green, three review rounds) when the measurement for part 2 converted a project
+  with the WHOLE real shape (the framework's own stereotypes and injection annotation, a vendor jar, a DAO base
+  class) and it did not start, twice: the review projects had each been built to probe one rule. Before a push,
+  run one project that has everything at once. And the fixture `fw-convert-webxml`, written the same afternoon,
+  asserted that the project's own filter class is absent: the whole suite does not run fixtures, so a new
+  feature is checked against the expectations of the older ones only by the whole fixture check.
+  The review of the two rules then asked for the opposite failure in ONE project (every definition that must
+  survive, built and started beside the code before): it found two working beans removed, and both rules were
+  narrowed, not extended.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

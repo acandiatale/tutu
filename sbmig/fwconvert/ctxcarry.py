@@ -81,6 +81,10 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 # 이름 없는 속성 가운데 다른 빈의 이름을 가리키는 것
 _REF_ATTRS = frozenset({"ref", "factory-bean", "key-ref", "value-ref", "properties-ref", "replacer"})
 _NAME_REF_ELEMENTS = frozenset({"ref", "idref", "lookup-method"})
+# 값으로 보지 않는 속성. 클래스, 부모 빈, 이름, 다른 빈을 가리키는 속성이다
+_NOT_VALUES = _REF_ATTRS | {"class", "parent", "id", "name", "depends-on"}
+# 클래스 이름으로 보는 값. 두 조각 이상이고 마지막 조각이 대문자로 시작한다
+_TYPE_NAME = re.compile(r"^(?:[A-Za-z_$][\w$]*\.)+[A-Z][\w$]*$")
 _STANDARD_KEPT = frozenset({"description", "import", "alias", "bean"})
 # 스테레오타입 어노테이션이 함께 뜻하는 어노테이션. exclude-filter가 이 가운데 하나를 빼면 그 클래스도 빠진다
 _STEREO_PARENTS = {
@@ -1042,6 +1046,65 @@ class _Carry:
                 if ihit is not None and not (ds_family is not None and ihit[2] is ds_family):
                     d.keep, d.why, d.ref = False, ihit[0], ihit[1]
                     break
+            if d.keep and d.el.local == "bean":
+                vhit = self._value_rule(d)
+                if vhit is not None:
+                    d.keep, d.why, d.ref = False, vhit[0], vhit[1]
+
+    def _value_rule(self, d: _Decl) -> tuple[str, str] | None:
+        """빈 정의 안의 값이 결과에 없는 클래스를 가리키면 (이유, 그 클래스)를 반환한다. 없으면 None이다.
+        옮기지 않은 클래스는 ``class-left``, 프레임워크 타입은 ``framework-class``다. 문서 순서로 처음 찾은 것을 쓴다.
+
+        Values: attributes without a prefix other than ``class``, ``parent`` and the reference attributes, ``p:`` /
+        ``c:`` attributes that are not ``-ref``, and the text of ``<value>``, ``<prop>`` and ``<entry>``, inner beans
+        included. A value with a placeholder or SpEL is skipped; the rest is split like a name list, and the value is
+        judged only when every token is a whole qualified type name whose last segment starts with an upper-case
+        letter (a package name such as a ``basePackage`` value is no type, a sentence that mentions a type is no
+        value naming it). A family or web class named by a value is no hit."""
+        doc = d.file.doc
+        assert doc is not None
+        for cur in _descendants(d.el):
+            values: list[str] = []
+            for a in cur.attrs:
+                if a.qname.startswith("xmlns"):
+                    continue
+                if a.ns in (cx.P_NS, cx.C_NS):
+                    if not a.local.endswith("-ref"):
+                        values.append(a.value)
+                    continue
+                if a.prefix or a.local in _NOT_VALUES or (a.local in ("bean", "local")
+                                                          and cur.local in _NAME_REF_ELEMENTS):
+                    continue
+                values.append(a.value)
+            if cur.local in ("value", "prop", "entry") and not cur.children:
+                text, plain = cx.element_text(doc, cur)
+                if plain:
+                    values.append(text)
+            for value in values:
+                if "${" in value or "#{" in value:
+                    continue
+                # 모든 조각이 클래스 이름인 값만 본다. 다른 단어가 섞인 글은 클래스를 가리키는 값이 아니다
+                tokens = [t for t in _SPLIT.split(value) if t]
+                if not tokens or not all(_TYPE_NAME.match(t) for t in tokens):
+                    continue
+                for token in tokens:
+                    hit = self._type_hit(token)
+                    if hit is not None:
+                        return hit
+        return None
+
+    def _type_hit(self, token: str) -> tuple[str, str] | None:
+        if not _TYPE_NAME.match(token):
+            return None
+        head = token
+        while "." in head:
+            outer = head.split("$", 1)[0]
+            if self.own.is_own(outer):
+                return ("class-left", outer) if self.own.left_row(outer) is not None else None
+            head = head.rsplit(".", 1)[0]
+        if self.rules.family(token) is not None or self.rules.web(token):
+            return None
+        return ("framework-class", token) if self.fw.owns(token) else None
 
     def _datasource_rule(self, decls: list[_Decl], ds_family: _Family | None) -> set[int]:
         """결과에 데이터소스가 정확히 하나 남도록 데이터소스 선언을 정하고, 정한 선언의 id 집합을 반환한다.
@@ -1159,6 +1222,11 @@ class _Carry:
                 provided.add(d.stand_in)
                 provided.update(d.aliases)
         todo = [n for n in total if kept.get(n, 0) == 0]
+        # 어느 정의도 선언하지 않은 이름을 옮기지 않은 클래스가 어노테이션으로 등록했다면 그 이름도 없어진 것이다
+        # 대신 쓰는 빈의 이름(transactionManager 등)은 Spring Boot가 직접 등록하므로 옮기지 않은 클래스의 이름으로 보지 않는다
+        boot_names = {f.alias for f in self.rules.families if f.alias}
+        todo += [n for n in sorted(set(referrers) | set(heirs))
+                 if n not in total and n not in provided and n not in boot_names and n in self.own.left_beans]
         while todo:
             name = todo.pop()
             # 부모 빈 정의가 없어지면 대신 쓰는 빈이 있어도 물려받을 정의가 없다

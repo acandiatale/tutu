@@ -233,6 +233,8 @@ class OwnCarry:
     deps: list[LibraryDep] = field(default_factory=list)       # 옮긴 의존성의 선언. ``libraries``와 같은 순서다
     skipped: list[str] = field(default_factory=list)           # 보고서의 skipped 줄. 프레임워크 jar를 읽지 못한 경우 등
     jars: dict[str, str] = field(default_factory=dict)         # 옮긴 프로젝트 안 jar의 원본 경로와 결과 경로
+    # 옮기지 않은 클래스가 어노테이션으로 등록했을 빈 이름과 그 클래스 전체 이름
+    left_beans: dict[str, str] = field(default_factory=dict)
 
     def is_own(self, type_name: str) -> bool:
         """원본 프로젝트가 직접 정의한 클래스면 True를 반환한다. 옮겼는지는 따지지 않는다."""

@@ -11731,8 +11731,10 @@ it could have fixed (no per-proposal handling), and a second loop may then work 
 
 In framework mode `convert` the working tree is replaced by a generated Spring Boot project that has no `web.xml`.
 What the as-is descriptors declared (filters, servlets, listeners, error pages, a session timeout ...) is not carried,
-registered or generated, and the project's own classes are not carried either; the build passes because nothing in
-the generated project refers to them. Decided: **tell only**. Code `sbmig/fwconvert/webxml_left.py`,
+registered or generated; the build passes because nothing in the generated project refers to it. A class of the
+project that a declaration names is an own class like any other: the carry of own code ("v2.1z-do") brings it into
+the boot module or names it as left, and registers nothing. Decided: **tell only**. Code
+`sbmig/fwconvert/webxml_left.py`,
 `Orchestrator._convert_web_xml` / `_convert_done`, `sbmig/loop/convert.py` (`FLAG_WEBXML`, `web_xml_followup`), the
 renderers `guide_ko.web_xml_left_lines` / `markdown.web_xml_left_lines`.
 
@@ -11802,7 +11804,7 @@ renderers `guide_ko.web_xml_left_lines` / `markdown.web_xml_left_lines`.
   ordinary migration are not touched (the upgrade's own `web.xml` handling shares no code path with this).
 - Fixture `fixtures/projects/fw-convert-webxml` (a copy of `fw-convert-basic` plus a `web.xml` with a library filter, the
   project's own filter and servlet, `ContextLoaderListener`, an error page, a session timeout, two context-params whose
-  values are marker strings).
+  values are marker strings). The own filter and servlet are in the result's boot module, carried and not registered.
 
 ## v2.1z-dn — a framework project below the supported framework version is refused
 
@@ -12134,6 +12136,38 @@ The rules of contract section 3 and 4, with these decisions:
 - **Cascade.** Kept `util:*` and `<alias>` elements are removed too when they refer to a removed name (rows of kind
   `bean`); ids of removed non-bean elements (a `tx:advice`) count as removed names; a child bean whose `parent` was
   replaced is removed even when an alias keeps the name.
+- **A class named by a value.** A `<bean>` definition that the class rules would keep is still removed when a value
+  inside it names a class the result does not have: `bean:framework-class` (`ref` = the type) for a type
+  `FrameworkTypes.owns` accepts, `bean:class-left` (`ref` = the class) for a left own class; the first hit in document
+  order decides. A value is an attribute value (no prefix, or the `p:` / `c:` namespaces; `class`, `parent` and the
+  reference attributes are not values) or the text of a `<value>`, `<prop>` or `<entry>` element of the definition, inner
+  beans included; it is split like a name list (`,` `;` white space) and it counts only when EVERY token is a
+  qualified Java type name (two or more identifier segments, the last one starting with an upper-case letter: a
+  package name, as in a `basePackage` value, is no type): a sentence that mentions a type is no such value. A placeholder or SpEL value is never a hit, a class
+  family (`replaced`) or a web class named by a value is not one either, and neither is a carried own class.
+  Measured: a carried
+  `AutowiredAnnotationBeanPostProcessor` whose `autowiredAnnotationType` names the framework's injection annotation
+  stops the start-up with `Could not find class`. Only `<bean>` definitions are judged this way; a
+  `context:component-scan` type filter that names a framework annotation stays as written (Spring ignores a filter
+  whose class is missing and logs a warning), a type inside a longer text (a pointcut expression) is not seen.
+- **A bean that only a left class registered.** `OwnCarry.left_beans` maps a bean name to the left own class
+  (`uses-framework` or `refers-to-left`) that would have registered it by annotation: the class's default name (its
+  simple name decapitalised by `java.beans.Introspector.decapitalize`'s rule: unchanged when its first two letters are
+  upper case) and every string literal that is the single argument, or the `value` / `name` argument, of an annotation
+  on the class's main type (the name the framework's stereotype is given, `@{Fw}Service("orderService")`); with two
+  classes for one name the first by class name wins. A left class whose main type carries no annotation at all
+  registers nothing and has no entry. The annotations are read from the source with its comments
+  taken out (a comment that mentions the class or holds a `;` hides nothing), in the stretch before the type's
+  declaration, at most 64 KB. A name that a CARRIED class registers by a Spring stereotype (its default or
+  explicit name) is never in `left_beans`: that bean exists in the result. A reference the cascade follows, to a
+  name that NO definition of the read files declares (kept or removed), that no written alias or stand-in
+  provides, that is not the bean name of a `replaced` family (the `alias` of `context_beans.yml`:
+  `transactionManager`, `dataSource`, `sqlSessionFactory`, `sqlSessionTemplate`; the result provides those itself,
+  whatever a left class's annotation names), and that `left_beans` holds, removes the referring definition as
+  `bean:refers-to-left` (`ref` = the name), and the cascade goes on from the names it loses. Measured: a carried bean with `ref="orderService"`, registered in the source only by the
+  component scan of a class that uses the framework, stops the start-up with `Cannot resolve reference to bean`. A
+  reference to a name nothing in view declares and no left class would have registered stays as written (a bean of
+  a carried scanned class, of Spring Boot, or of the framework's own files: not known here).
 - **Properties files are carried byte for byte.** Nothing is masked and there is no `property:secret` row
   (`carry.WHY["property"]` = `file-missing`, `collision`): a masked value handed the literal `${…}` to everything that
   is not Spring's placeholder machinery. A file over 1 MB is not carried (an `errors` entry). With
@@ -12178,8 +12212,22 @@ The rules of contract section 3 and 4, with these decisions:
 - A library the project only got THROUGH a framework artifact is not declared in the result; a carried class that
   needs it reaches the fix loop as an ordinary missing-package error.
 - Literal secrets in kept XML beans (a mail password) are copied as written; properties files are carried as they are.
-- SpEL references, class names inside property values, `util:constant` with a left class, `default-autowire="byName"`
-  and a `p:basename` attribute are not checked; an undeclared UTF-16 Spring file gets no `not-declared` row.
+- SpEL references, a class name inside a longer property text, `util:constant` with a left class,
+  `default-autowire="byName"` and a `p:basename` attribute are not checked; an undeclared UTF-16 Spring file gets no
+  `not-declared` row.
+- A value that names a framework type or a left class only as text (a logger name, a map key) removes its bean like
+  a class-typed value does: the property's type is not known here, and the row names the type.
+- A left class with any class-level annotation counts with its default name, also when that annotation registers
+  nothing (`@SuppressWarnings`), and every string that a class-level annotation of it holds as its single, `value`
+  or `name` argument counts as a bean name of that class, also when the annotation names ANOTHER bean
+  (`@DependsOn("clock")`): a kept
+  definition that refers to that name, which no read file declares and no carried stereotyped class registers, is
+  removed also when an `@Bean` method of a carried class provides the bean. The row names the bean. A `;` inside a
+  string argument of a class-level annotation hides the annotations written before it: only the default name and
+  the later annotations are read then.
+- A reference to a bean name that nothing in view declares and that no left class would have registered (a bean of
+  the framework's own files, a name a left class got from an annotation attribute other than `value` / `name`) stays
+  as written and stops the start-up when nothing registers it.
 - An as-is `@Controller` under a carried component-scan that covers the generated package is scanned (it could answer
   an address a generated controller holds).
 - The fix loop's guard: an emptied carried class is not detected (a class rewritten in place passes), and neither is

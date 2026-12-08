@@ -22,6 +22,8 @@
     "unresolved_max": 0,
     "flags": [
       "framework-converted",
+      "own-code-carried",
+      "own-code-left",
       "webxml-not-carried"
     ],
     "forbidden_flags": [
@@ -65,6 +67,15 @@
         "counts.error-page": 1,
         "counts.session-timeout": 1,
         "counts.context-param": 2
+      },
+      {
+        "event": "convert_carry",
+        "carried.classes": 2,
+        "carried.context_files": 0,
+        "module": "shopApp-boot",
+        "counts.library:framework": 1,
+        "counts.library:container": 1,
+        "counts.bean:replaced": 1
       },
       {
         "event": "framework_check",
@@ -560,14 +571,14 @@
             "WEB-INF/lib/shopApp-store-1\\.0\\.0\\.jar",
             "WEB-INF/lib/mybatis-spring-boot-starter-.*\\.jar",
             "WEB-INF/lib/tomcat-embed-jasper-.*\\.jar",
-            "WEB-INF/lib/h2-.*\\.jar"
+            "WEB-INF/lib/h2-.*\\.jar",
+            "WEB-INF/classes/com/example/shop/web/LoginCheckFilter\\.class",
+            "WEB-INF/classes/com/example/shop/web/ExcelDownloadServlet\\.class"
           ],
           "absent": [
             "WEB-INF/lib/example-fw-.*\\.jar",
             "WEB-INF/lib/javax\\.servlet-api-.*\\.jar",
-            "WEB-INF/web\\.xml",
-            ".*LoginCheckFilter\\.class",
-            ".*ExcelDownloadServlet\\.class"
+            "WEB-INF/web\\.xml"
           ]
         }
       },
@@ -584,13 +595,27 @@
         }
       },
       {
-        "file_absent": {
-          "path": "**/LoginCheckFilter.java"
+        "file_exists": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/web/LoginCheckFilter.java"
         }
       },
       {
-        "file_absent": {
-          "path": "**/ExcelDownloadServlet.java"
+        "file_contains": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/web/LoginCheckFilter.java",
+          "contains": "import jakarta.servlet.",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/web/ExcelDownloadServlet.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/web/ExcelDownloadServlet.java",
+          "contains": "import jakarta.servlet.",
+          "not_contains": "javax.servlet"
         }
       }
     ],

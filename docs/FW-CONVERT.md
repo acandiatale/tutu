@@ -459,7 +459,8 @@ container API jar and a second jar of the same name are rows instead; an unresol
 file, an `mvc` element, a view resolver / handler mapping / handler adapter; a multipart resolver alone does not
 count) are carried to the boot module's classpath with the files their `<import>` reaches. A copy differs from its
 source only by removed spans (the datasource the conversion moved, beans of classes the generated project provides
-itself, web infrastructure, framework classes, left own classes, everything that refers to a removed name), the
+itself, web infrastructure, framework classes, left own classes, a bean with a value that names such a class,
+everything that refers to a removed name or to a bean that only a left class registered by annotation), the
 `dataSource` aliases written in their place and the locations the move breaks rewritten to `classpath:`. A JNDI lookup
 is a datasource only with evidence. Properties files the carried files name come with them byte for byte (nothing is
 masked). A file with nothing left in it is not carried. `ContextCarry.imports` (`classpath:<path>`, in declaration

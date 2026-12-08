@@ -38,11 +38,11 @@ Grouped by `kind:why`; names only, never a value. The full list is `convert/carr
   - `batchDs` (class `org.apache.commons.dbcp2.BasicDataSource`, file `src/main/resources/applicationContext.xml`)
 - `bean:web-layer` (1): web infrastructure (view resolver, handler mapping / adapter, multipart resolver); removed
   - `viewResolver` (class `org.springframework.web.servlet.view.InternalResourceViewResolver`, file `src/main/resources/applicationContext.xml`)
-- `bean:framework-class` (1): its class belongs to the old framework; removed
+- `bean:framework-class` (1): its class, or a class one of its values names, belongs to the old framework; removed
   - `okResult` (class `com.example.fw.core.FwResult`, file `src/main/resources/applicationContext.xml`)
-- `bean:class-left` (1): its class was left out; removed
+- `bean:class-left` (1): its class, or a class one of its values names, was left out; removed
   - `maskingService` (class `com.example.shop.util.MaskingService`, file `src/main/resources/applicationContext.xml`)
-- `bean:refers-to-left` (1): refers to a removed bean; removed too
+- `bean:refers-to-left` (1): refers to a bean that is not in the result (a removed definition, or a name that a left-out class appears to have registered by annotation); removed too
   - `fwAwareReporter` (class `com.example.shop.web.FwAwareReporter`, file `src/main/resources/applicationContext.xml`, ref `okResult`)
 - `element:not-carried` (1): an element the copy does not keep (tx, aop, task, mvc, other namespaces); removed
   - `tx:annotation-driven` (file `src/main/resources/applicationContext.xml`)

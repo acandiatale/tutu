@@ -710,8 +710,9 @@ def framework_skipped_line(fw: FrameworkTypes) -> str:
 # ---- 자바 소스 읽기 ------------------------------------------------------------------------
 
 
-def strip_java(text: str) -> str:
+def strip_java(text: str, keep_literals: bool = False) -> str:
     """주석, 문자열, 텍스트 블록, 문자 리터럴을 공백으로 바꾼 코드를 반환한다. 한 번만 훑는다.
+    ``keep_literals``가 True면 주석만 공백으로 바꾸고 리터럴은 그대로 둔다.
     닫히지 않은 주석과 텍스트 블록은 파일 끝까지, 닫히지 않은 문자열은 줄 끝까지로 본다."""
     out: list[str] = []
     i, n = 0, len(text)
@@ -747,7 +748,8 @@ def strip_java(text: str) -> str:
             i = _STR.match(text, j).end()
         else:
             i = _CHR.match(text, j).end()
-        out.append(" ")
+        is_comment = tok in ("/*", "//")
+        out.append(text[j:i] if keep_literals and not is_comment else " ")
     return "".join(out)
 
 
@@ -997,6 +999,66 @@ def stereotype_of(unit: JavaUnit) -> str:
     return ""
 
 
+BEAN_NAME_CAP = 200                     # 빈 이름으로 보는 문자열의 최대 길이
+ANNOT_REGION_CAP = 64 * 1024            # 주 타입 선언 앞에서 어노테이션을 찾는 범위
+_ANNOT_SINGLE = re.compile(r'@\s*[A-Za-z_$][\w$.]*\s*\(\s*"([^"\\\r\n]{1,' + str(BEAN_NAME_CAP) + r'})"\s*\)')
+_ANNOT_START = re.compile(r"@\s*[A-Za-z_$]")
+_ANNOT_NAMED = re.compile(r'(?<![\w$])(?:value|name)\s*=\s*"([^"\\\r\n]{1,' + str(BEAN_NAME_CAP) + r'})"')
+
+
+def decapitalize(name: str) -> str:
+    """클래스 단순 이름을 기본 빈 이름으로 바꾼다. 앞의 두 글자가 대문자면 그대로 둔다.
+
+    The rule of ``java.beans.Introspector.decapitalize``, which Spring's ``AnnotationBeanNameGenerator`` uses."""
+    if not name or (len(name) > 1 and name[0].isupper() and name[1].isupper()):
+        return name
+    return name[0].lower() + name[1:]
+
+
+def bean_names(unit: JavaUnit) -> list[str]:
+    """클래스가 어노테이션으로 등록했을 빈 이름을 반환한다. 기본 이름과 주 타입 어노테이션의 이름 문자열이다.
+    문자열은 어노테이션의 유일한 인수이거나 ``value``, ``name`` 인수인 것만 센다.
+    주 타입 앞에 어노테이션이 하나도 없거나 선언을 찾지 못하면 빈 목록을 반환한다.
+
+    Read from ``unit.text`` with the comments taken out and the literals kept (``strip_java(…, keep_literals=True)``;
+    ``unit.code`` has its strings stripped). Only the text between the last ``;`` (or a
+    ``}`` outside parentheses, the end of another type's body) before the main type's declaration and the
+    declaration is looked at, at most ``ANNOT_REGION_CAP`` characters,
+    with patterns whose work is linear in that text; a literal with a backslash or a line break, or longer than
+    ``BEAN_NAME_CAP``, is no name."""
+    if not unit.types:
+        return []
+    main = unit.types[0]
+    out = [decapitalize(main)]
+    # 주석을 뺀 글에서 찾는다. 주석 안의 class 이름이나 ;가 어노테이션을 가리지 않는다
+    text = strip_java(unit.text, keep_literals=True)
+    m = re.search(r"(?<![\w$])(?:class|interface|enum|record)\s+" + re.escape(main) + r"(?![\w$])", text)
+    if not m:
+        return []
+    end = m.start()
+    begin = max(text.rfind(";", 0, end), end - ANNOT_REGION_CAP - 1) + 1
+    region = text[begin:end]
+    # 앞에 다른 타입의 본문이 있으면 그 끝 뒤부터 본다. 괄호 안의 }는 어노테이션의 배열 값이다
+    depth, cut = 0, 0
+    for i, ch in enumerate(region):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "}" and depth == 0:
+            cut = i + 1
+    region = region[cut:]
+    # 어노테이션이 하나도 없는 클래스는 스캔으로 등록되지 않으므로 이름이 없다
+    if not _ANNOT_START.search(region):
+        return []
+    for rx in (_ANNOT_SINGLE, _ANNOT_NAMED):
+        for hit in rx.finditer(region):
+            name = hit.group(1).strip()
+            if name and name not in out:
+                out.append(name)
+    return out
+
+
 def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: FrameworkTypes,
                   converted: Iterable[str] = (), taken: Iterable[str] = ()) -> OwnCarry:
     """원본의 자바 클래스 가운데 옮길 것과 옮기지 않을 것을 정해 ``OwnCarry``로 반환한다. 파일은 쓰지 않는다.
@@ -1089,6 +1151,13 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
         if mark:
             res.stereotyped[fqn] = mark
     res.left = left
+    # 옮긴 클래스가 스캔으로 등록하는 이름은 결과에 있는 빈이다. 옮기지 않은 클래스의 이름으로 보지 않는다
+    registered = {name for fqn in res.stereotyped for name in bean_names(active[fqn])}
+    for fqn in sorted(left):
+        if left[fqn].why in ("uses-framework", "refers-to-left") and fqn in active:
+            for name in bean_names(active[fqn]):
+                if name not in registered:
+                    res.left_beans.setdefault(name, fqn)
     order = {"unreadable": 0, "duplicate": 1, "collision": 2, "uses-framework": 3, "refers-to-left": 4}
     res.rows = sorted(res.rows + rows, key=lambda r: (order.get(r.why, 9), r.name, r.file))
     return res
