@@ -111,6 +111,10 @@ ADF_FLAG = "adf-project"
 # sbmig.analyze.struts1의 PROJECT_PREFIX / STRUTS1_FLAG와 같아야 한다
 STRUTS1_PREFIX = "Struts 1 project:"
 STRUTS1_FLAG = "struts1-project"
+# 지원하지 않는 프레임워크 버전으로 거절한 프로젝트를 알아보는 문자열.
+# sbmig.analyze.framework_floor의 FLOOR_PREFIX / FLOOR_FLAG와 같아야 한다
+FLOOR_PREFIX = "framework version not supported:"
+FLOOR_FLAG = "framework-version-unsupported"
 # Maven의 HTTP 차단 미러로 중단된 실행을 알아보는 문자열.
 # sbmig.build.env_errors의 HTTP_BLOCKED_PREFIX / HTTP_BLOCKED_FLAG와 같아야 한다
 HTTP_BLOCKED_PREFIX = "Maven (3.8.1+) refuses the HTTP repositor"
@@ -847,6 +851,11 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
         first = next((m for m in report.manual_followups if m.startswith(STRUTS1_PREFIX)), None)
         if first:
             _dedupe_add(out, first)
+    # 지원하지 않는 프레임워크 버전으로 거절한 프로젝트도 찾은 버전을 앞에 둔다
+    if FLOOR_FLAG in (report.flags or []):
+        first = next((m for m in report.manual_followups if m.startswith(FLOOR_PREFIX)), None)
+        if first:
+            _dedupe_add(out, first)
     # 소스가 이관되지 않았다는 사실을 다른 무엇보다 먼저 알린다
     if HOLLOW_FLAG in (report.flags or []):
         first = next((m for m in report.manual_followups if m.startswith(HOLLOW_PREFIX)), None)
@@ -1360,20 +1369,31 @@ def _fill_properties(h: HandoverSummary, report: RunReport, cfg: Any, view: Any 
         log.debug("properties rows skipped: %s", e)
 
 
+def _refused_handover(report: RunReport) -> HandoverSummary:
+    """접수나 분석에서 거절한 실행의 짧은 인수인계를 만든다. ADF, Struts 1, 프레임워크 버전 줄과 중단 사유 순이다."""
+    flags = report.flags or []
+
+    def first(prefix: str, flag: str) -> list[str]:
+        return [m for m in report.manual_followups if m.startswith(prefix)][:1] if flag in flags else []
+    return HandoverSummary(from_here=first(ADF_PREFIX, ADF_FLAG) + first(STRUTS1_PREFIX, STRUTS1_FLAG)
+                           + first(FLOOR_PREFIX, FLOOR_FLAG)
+                           + [m for m in report.manual_followups if m.startswith("run aborted: ")][:1])
+
+
 def build_handover(profile: Optional[ProjectProfile], view: Any, report: RunReport,
                    effective: Optional[dict[str, Any]] = None, cfg: Any = None) -> HandoverSummary:
     """as-is pom, 최종 pom, 권고를 비교해서 인수인계 섹션(HandoverSummary)을 만든다.
     예외를 던지지 않는다. 프로필이 없으면 "handover unavailable" 메모만 담아 반환한다.
     비교가 실패해도 merge 충돌, 외부 설정, 할 일 목록은 따로 채운다. 담당 팀이 읽을 내용은 남긴다."""
+    flags = report.flags or []
+    # 지원하지 않는 프레임워크 버전으로 거절한 실행은 프로필이 있어도 찾은 곳과 중단 사유만 담는다
+    if FLOOR_FLAG in flags:
+        return _refused_handover(report)
     if profile is None:
         h = HandoverSummary(notes=["handover unavailable: no project profile (the run stopped before analyze)"])
         # 접수에서 거부한 Struts 1 프로젝트도 거부 사실과 규모를 할 일 맨 앞에 둔다. ADF이기도 하면 ADF 줄이 먼저다
-        if STRUTS1_FLAG in (report.flags or []):
-            h.notes = []
-            adf = [m for m in report.manual_followups if m.startswith(ADF_PREFIX)][:1] \
-                if ADF_FLAG in (report.flags or []) else []
-            h.from_here = (adf + [m for m in report.manual_followups if m.startswith(STRUTS1_PREFIX)][:1]
-                           + [m for m in report.manual_followups if m.startswith("run aborted: ")][:1])
+        if STRUTS1_FLAG in flags:
+            return _refused_handover(report)
         return h
     # 지원 종료 라이브러리의 할 일 문장을 최종 프로젝트에 해당하는 부분만 남긴다. 할 일 목록을 만들기 전에 한다
     from .eol import fit_followups

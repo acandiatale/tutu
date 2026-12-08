@@ -12,7 +12,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | topic | sections |
 |---|---|
 | run directory & workspace | Base "Run directory and workspace"; v2.1z-h (`ignored_dirs`) |
-| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake) |
+| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake); v2.1z-dn (a framework project below the supported framework version is refused) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only), v2.1z-dg (anything sbmig does not rewrite that points under WEB-INF keeps every JSP there in place), v2.1z-dh (a project servlet mapped to `*.jsp` keeps its mapping under the embedded Tomcat) |
@@ -11803,3 +11803,157 @@ renderers `guide_ko.web_xml_left_lines` / `markdown.web_xml_left_lines`.
 - Fixture `fixtures/projects/fw-convert-webxml` (a copy of `fw-convert-basic` plus a `web.xml` with a library filter, the
   project's own filter and servlet, `ContextLoaderListener`, an error page, a session timeout, two context-params whose
   values are marker strings).
+
+## v2.1z-dn — a framework project below the supported framework version is refused
+
+The company does not support projects whose in-house framework is below a version it names. `upgrade.min_version` gates
+the TARGET of the upgrade only; nothing refused such a project before. Code `sbmig/analyze/framework_floor.py` (the
+rule, the items, the sentences), `sbmig/loop/framework_floor_step.py` (where the orchestrator calls it).
+
+- **Setting.** `framework.min_supported_version: str = ""` (`FrameworkConfig`; a company value written in the company
+  file; never a number in code). Empty = no check, and so is an empty `framework.artifacts`. An integer typed without
+  quotes is read as its text (`4` -> `"4"`); an unquoted decimal fails the load with an error that names the key
+  (`framework.min_supported_version: write the version in quotes ("4.2"): YAML reads an unquoted 4.10 as 4.1`),
+  because YAML has already turned `4.10` into `4.1`; a boolean is not a number. The same holds for
+  `upgrade.min_version` and `upgrade.version` in a yml file. An environment override of these three keys
+  (`SBMIG_FRAMEWORK__MIN_SUPPORTED_VERSION`, `SBMIG_UPGRADE__MIN_VERSION`, `SBMIG_UPGRADE__VERSION`) is taken as
+  written, not read as YAML (surrounding whitespace and one pair of quotes stripped): `4.2` loads as `"4.2"`, `4.10`
+  as `"4.10"`; the format rule still applies; every other key's environment value is read as YAML as before. A key
+  written without a value (YAML null) is empty for all three. A non-empty floor must be digits and dots after
+  stripping: one to four dot-separated parts of 1 to 9 digits (`"2"`, `"4.2"`, `"4.2.0"`); anything else (`"4,0"`,
+  `"[4,5)"`, `"4.0.0-RELEASE"`, `"v4"`) fails the load with an error that names the key and shows an example, because
+  `below` could read no version against it and the check would be off without a word. The two settings are
+  independent: `upgrade.min_version` is the first version of the framework's Boot line (the upgrade's target), this
+  one is the lowest version an uploaded project may use. When the upgrade way is available (`upgrade.available()`) and
+  the floor is not below `upgrade.min_version`, every project that way could raise is refused (the floor judges the
+  version as uploaded): the first judgement of a run in mode `upgrade` logs ONE WARNING naming both keys and values
+  (no flag, no line, no verdict). The refusal in mode `upgrade` stays: the company supports a project only from the
+  floor on, in every way.
+- **"Below"** (`framework_floor.below(version, floor) -> Optional[bool]`): the leading numeric dot-separated components
+  of both (`3.9.9-RELEASE` -> 3,9,9; `4.0.0.RELEASE` -> 4,0,0), as many as the floor names (a missing component = 0),
+  compared as numbers. A qualifier never makes a version below (`4.0.0-SNAPSHOT`, `4.0.0-RC1` are not below `4`).
+  `None` (cannot tell) for an empty value, no leading digit (`v3`, `RELEASE`, `LATEST`), a `${` left, a range (`[`,
+  `(`, `,`), a component over 9 digits, more than 64 characters. Linear work on any input. Not `parse_version`
+  (`sbmig/build/repo_versions.py` orders `4.0.0-SNAPSHOT` before `4`).
+- **Items.** Only artifacts the patterns of `framework.artifacts` accept (`FrameworkConfig.matches` / `matches_key` /
+  `matches_jar`), never the framework's whole group; an artifact a pom of the tree builds is never an item. The LOWEST
+  deciding item below the floor refuses (a reactor with one module on a refused version is refused); with none below,
+  one deciding item that cannot be read makes the answer `unknown`; `ok` only when every deciding item was read. Every
+  item has the module it belongs to (`FloorItem.module`, a pom path, `""` = none): `direct` and `parent` their
+  `where`, `transitive` the pom whose g:a is the module key, `bundled` the nearest pom of the build above the jar
+  (`""` when that pom's packaging is `pom`: an aggregator packages nothing). A `bundled` item (a jar in the tree)
+  decides when Maven knows no framework item at all (`direct`, `parent`, `transitive`), or when its module is known
+  and no Maven-known item has the same module: a WAR that ships only an old jar is refused although a sibling module
+  declares a supported version; beside a declaration of its own module whose version cannot be read (a range,
+  `LATEST`) the answer is `unknown`; the journal still lists the jar. A declaration whose scope is `test` is no item
+  (sbmig never builds tests): its own `<scope>`, or when it has none, the scope of the management entry the tree's
+  chain holds for it. Results: `below` (refused), `ok`, `unknown` (not refused), `not-found`.
+- **A version read from pom text is readable only when nothing outside that text can change it**
+  (`framework_floor.text_facts`). It is unreadable (the item stays in the journal with what was read and a `why`; it
+  never decides) when the version text, as written, goes through a property (directly or through other properties)
+  that a `<profile>` of the declaring pom or of an ancestor pom inside the tree defines, whatever the activation; when
+  such a `<profile>` declares or manages the same artifact; or when the `.mvn/maven.config` sbmig's build reads (the one
+  folder `with_project_mvn` looks in from the project root; a module's own `.mvn` is never read) sets such a property
+  with `-D` (read by `sbmig.build.mvn.project_maven_settings`). A literal version with no such profile stays readable.
+  This applies to the text judgement at intake and to an analysis `direct` item for which the as-is capture has no
+  version. It only keeps the text from refusing: Maven then decides.
+- **When, mode `convert`** (flow `full`): at intake right after `_check_struts1` and before `_intake_convert`, because
+  the conversion replaces the tree. The pom text may only REFUSE; it never lets a project through on its own when
+  Maven can be asked. First the text judgement, no Maven call: the direct `<dependencies>` declarations as
+  `detect_framework` reads them (same matcher, same `where`; a `<parent>` that is itself a framework artifact is no
+  item), in the poms of the build as far as intake can tell (below). `below` refuses. Any other text answer, when the
+  upload has a root `pom.xml`, the run is not a dry run and a capture is possible (real Maven or an injected capture):
+  ONE capture of the as-is effective pom through `Orchestrator._capture_effective_named("depmgmt-floor.json",
+  "effective_depmgmt_floor", fresh=True)` (`logs/effective-depmgmt-floor.json`; never `logs/effective-depmgmt.json`,
+  which after a conversion describes the generated tree alone), then the analysis's own items
+  (`framework_floor.capture_items`: `detect_framework` on every pom with the capture and the tree's jars from
+  `scan_bundled_jars`, stray copies left out, then `analysis_items` with the build's poms and the text facts):
+  `direct` takes Maven's version, `parent` evidence (the artifact inherited from a parent outside the tree) and
+  `bundled` evidence exist, there is no `transitive` item. `below` refuses the same way; any other answer is the
+  intake answer. No capture (none possible, it failed, no root pom, a dry run) = the text answer stands; Maven failing
+  never refuses and never raises out of the check. The text judgement reads the root `pom.xml` and the poms its
+  `<modules>` reach; without a root pom what `plan_aggregator` would list (read-only) and the poms those reach; else
+  every pom `parse_poms` returns (stray pom copies are already left out there). Properties are interpolated as the pom
+  parser does; what is left as `${…}` is unreadable. A refusal leaves the tree byte-identical (nothing reaches `<run
+  dir>/convert/asis/`). When the conversion then replaces the tree, the intake answer is final (written after the
+  conversion, also when the conversion step ends the run); when it converts nothing (nothing to convert, dry run) the
+  analysis judges again.
+- **When, every other run of flow `full`** (modes `reduced`, `upgrade`, `convert` without a conversion): inside
+  `_check_framework`, after the transitive lookup and BEFORE the run is marked a framework run (`_mark_upgraded`, flag
+  `framework-project`, journal `framework_project`, the framework hand-over line); a refusal makes `_check_framework`
+  return True and `_step_analyze` return False as `_check_adf` does (no plan, no recipe run, no build, no LLM). Items:
+  the analyzer's own evidence (`profile.framework` as the analysis and the transitive lookup left it; never the
+  evidence `_mark_upgraded` fills in from the upgrade's facts, which carries the lowest version of the framework's
+  whole group) whose entries apply (`direct`, `parent`, `bundled` always; `transitive` only with
+  `framework.transitive: apply`), whatever `framework.scope` says. A `direct` item counts only when its pom belongs to
+  the build (the same selection as at intake; a `where` that is no pom of the tree, a module key of the dependency
+  tree, is kept). No item while the upgrade is planned for the run = `unknown`. A `direct` item takes the version Maven
+  resolved for its module in the as-is capture (`logs/effective-depmgmt.json`, `by_module[<module g:a>].direct[<g:a>]`,
+  or the single-module `direct`) when the capture has it; the parser's reading is the fallback. A run whose tree the
+  conversion replaced is not judged at analysis. The answer is computed once per run: a second analysis (after the
+  layout normalisation, on a report restored to its state before the first analysis) re-applies the flag and the lines
+  without a second journal event or log line.
+- **A refusal.** `_abort`, exit 3, flags `aborted` + `framework-version-unsupported` (an attention code,
+  `ATTENTION_FLAGS`; `SBMIG-RESULT … llm=0 attn=aborted,framework-version-unsupported`, no `scope=`: `run_scope` is
+  None for a report with the flag). A refused run is not a framework run for the reader: no framework block in either
+  report (`markdown.framework_lines` returns nothing), no 범위 / Scope line, the hand-over is the short one of a refused
+  run (`handover._refused_handover`: the found line, then the abort line; also when a profile exists), the page shows
+  no framework notice (`web.runs._framework_from_report` answers None; the run writes no `framework_project` event).
+  Both refusal paths read the same. The abort reason: `the project uses the <Name> framework <lowest> (<place>);
+  <Name> framework projects are supported from version <floor> — raise the framework to <floor> or later and submit
+  again (framework.min_supported_version)`; when the lowest item is a `bundled` jar: `the project holds a jar of the
+  <Name> framework <lowest> that no pom declares (<path>); <Name> framework projects are supported from version
+  <floor> — replace the jar with version <floor> or later, or remove it when it is a leftover, and submit again
+  (framework.min_supported_version)` / 「이 프로젝트에 pom이 선언하지 않은 <Name> 프레임워크 jar(버전 <lowest>)가 있습니다: `<path>`. <floor>
+  버전부터 지원합니다. 이 jar를 <floor> 버전 이상으로 바꾸거나, 쓰지 않는 jar라면 지운 뒤 다시 신청해 주세요.」 (the page shows it through the same
+  translation; `<Name>` = `Orchestrator._framework_name()`, `in-house` when empty). Korean of the first form
+  (`sbmig/report/i18n.py`, no setting, no location): 「이 프로젝트가 쓰는 <Name> 프레임워크 버전(<lowest>)은 지원하지 않습니다. <floor> 버전부터
+  지원합니다. 프레임워크를 <floor> 버전 이상으로 올린 뒤 다시 신청해 주세요.」(「사내」 for `in-house`). The first hand-over line (after an ADF /
+  Struts 1 first line, `_first_lines_end`; `handover.FLOOR_PREFIX` puts it first in "From here on" and in the
+  hand-over of a run refused before the analysis): `framework version not supported: <Name> framework below version
+  <floor> found at: <g:a> <version> (<place>), … and N more` (`<place>` = `<source>: <where>`, for a `parent` item
+  `parent of <where>`: `<where>` is the pom that inherits; Korean 「(`<where>`의 부모 pom)」; a `direct` item whose version
+  Maven resolved and whose own `<version>` text is not literally that version (a property, a profile, a management
+  entry, no `<version>`) reads `direct: <where>, resolved by Maven` / 「직접 선언: <where>, Maven이 정한 버전」) / 「지원하는
+  버전(<floor> 버전 이상)보다 낮은 <Name> 프레임워크를 찾은 곳: …[ 외 N건]」: at most 5 items, `where` a path of the upload, the abort
+  reason not repeated. Flag help in both languages.
+- **`unknown`.** The run goes on and ONE hand-over line says so, written when the answer is final (intake answer of a
+  converted run: after the conversion; otherwise at analysis): `framework version not judged: the <Name> framework
+  version could not be read at: <item>, … and N more, so whether it is supported (version <floor> or later) was not
+  judged`, each unread deciding item `<g:a> <version as written> (<place>; <why>)` (at most 5; `why` is the doubt's
+  reason or `not a plain version`) / 「<Name> 프레임워크 버전을 확인하지 못한 곳: …[ 외 N건]. 그래서 지원하는
+  버전(<floor> 버전 이상)인지 판단하지 않았습니다.」; without an item (the upgrade planned, nothing found) the line has
+  no `at:` part / 「<Name> 프레임워크 버전을 확인하지 못해 지원하는 버전(<floor> 버전 이상)인지 판단하지
+  않았습니다.」 No flag. Also the answer of a run the upgrade is planned for when the analyzer found no item:
+  the version the upgrade read for the framework's group is never judged.
+- **Journal and log.** `framework_floor {result: below|ok|unknown|not-found, floor, lowest|null, checked:
+  intake|analysis, items: [{artifact, version, source, where[, why]}] (at most 20)[, capture: true]}`: `why` only on
+  an item the pom text cannot tell, `capture` only when the intake answer came from the capture (key absent
+  otherwise). The intake capture also writes the ordinary `effective_pom` event (and `effective_pom_force_update`
+  after a `-U` retry) and its own log file (`logs/NNN-effective-pom-depmgmt-floor-root.log`) beside
+  `effective_depmgmt_floor`; a failing capture logs the ordinary WARNING about the as-is effective pom once per run
+  when the setting is set and the framework was looked for. One log line `framework floor (<checked>): <result> — …`:
+  ERROR for `below`, INFO otherwise.
+- **What does not move.** Setting empty (the shipped default): every output byte-identical (no event, no line, no
+  flag). Setting set and the project at or above it: one journal event and one INFO line more. The remediation-only flow
+  is never judged. No report section, no page change, no API field; no verdict word for a framework run that is not
+  refused.
+- **Known limits.**
+  - A declaration in a `pom`-packaging pom counts even when every module overrides it: the found line names that pom,
+    which is true and can be acted on.
+  - The text refusal at intake can differ from Maven when something outside the tree changes the version (a profile of
+    a parent outside the tree, `settings.xml`, `build.extra_args`).
+  - No dependency tree at intake: a framework that arrives only transitively is `not-found` in mode `convert`.
+  - Without a capture at intake the pom text decides and no jar is read.
+  - A jar whose nearest pom is an aggregator, or that lies outside every module of the build, is judged only when
+    Maven knows no framework item.
+  - Two `-D` options on one line of `.mvn/maven.config` are split as sbmig's own reader splits them (Maven 3.9 reads
+    the line as one argument).
+  - A run refused at analysis that has bundled jars shows the bundled-jar section every run refused there shows.
+  - A framework jar below the floor in a module that declares no framework itself refuses the project also when that
+    module gets a supported version through another module's dependency (the dependency tree is not read for this);
+    the abort reason names the jar.
+- Fixtures `fixtures/projects/fw-floor-refused` (default way, refused at analysis), `fw-floor-refused-convert` (mode
+  `convert`, refused at intake by the pom text: no `framework_converted`, no `effective_depmgmt`) and
+  `fw-floor-refused-profile` (mode `convert`, the version behind a property a profile can change: refused at intake
+  after the one capture, `capture: true`).

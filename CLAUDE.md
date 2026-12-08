@@ -1740,6 +1740,45 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   Known and told to the user, not built: beans of a Spring context file other than the datasource are not in the
   generated project either, and nothing says so; elements the reader does not read (`env-entry`, `jsp-config`)
   are not rows.
+- **A framework project below the supported framework version is refused (2026-12-08, v2.1z-dn).** The user:
+  "우리 <이름> 프레임워크 적용이 4미만은 오류를 뱉도록 되어있지!? 우리 4미만 버전은 지원 안해줄거라!" Nothing
+  refused such a project (`upgrade.min_version` gates only the upgrade's target). Now
+  `framework.min_supported_version` (a company value in `config/artifacts.yml`, `"4"` in quotes; empty = no check)
+  refuses it: exit 3, flags `aborted` + `framework-version-unsupported`, journal `framework_floor`. Code
+  `sbmig/analyze/framework_floor.py` (rule, items, sentences), `sbmig/loop/framework_floor_step.py`; contract
+  `docs/INTERFACES.md` "v2.1z-dn"; fixtures `fw-floor-refused`, `fw-floor-refused-convert`,
+  `fw-floor-refused-profile`. Rules that are easy to break:
+  (1) **With the setting empty every output is byte-identical**, and the number lives in the company file only.
+  A version setting is text: in yml an unquoted decimal fails the load (YAML reads `4.10` as 4.1), an
+  environment override of the three version keys is taken as written, a value that is not digits and dots fails
+  the load (a typo must not switch the check off).
+  (2) **The project is judged while the tree is still the upload**: mode `convert` at intake, before the
+  conversion replaces it; every other run of the full flow at analysis, before it is marked a framework run. A
+  refused run is not a framework run for the reader (no block, no scope, no notice on the page).
+  (3) **The pom text may only refuse; only Maven lets a project through.** A version that a profile or the
+  project's `.mvn/maven.config` can change is not read from the text, and when the text does not refuse the
+  as-is effective pom is captured once (its own file, never `logs/effective-depmgmt.json`). Maven failing never
+  refuses and never raises out of the check.
+  (4) **Only the artifacts of `framework.artifacts` are items**: never the framework's whole group (the upgrade's
+  own evidence carries the lowest version of the group), never an artifact the tree builds.
+  (5) **A jar in the tree decides only for a module in which Maven knows no framework item**; a jar outside every
+  module of the build is judged only when Maven knows none at all. A refusal that rests on a jar has its own
+  sentence (the poms may all show a supported version).
+  (6) **"Cannot tell" never refuses** and its line names what could not be read and why.
+  (7) What a requester reads holds no setting name and no path of the server; the abort reason has a Korean
+  pattern (`tests/report/test_abort_reasons_ko.py`).
+  Known limits: a below-floor jar in a module that declares no framework itself refuses the project also when
+  that module gets a supported version through another module's dependency (no dependency tree is read for
+  this); no dependency tree at intake, so a framework that arrives only transitively is not found in mode
+  `convert`; the text refusal can differ from Maven when something outside the tree changes the version. Asked
+  of the user, not answered: the remediation-only flow is not judged; the upgrade way refuses too (the floor
+  judges the version as uploaded), with a WARNING when the floor is not below `upgrade.min_version`. Not run: the
+  real framework, the Job worker. **Lessons:** the first rule trusted the pom text in both directions, and every
+  way round it that the reviewer found was something outside that text deciding the version (a profile, a `-D`
+  of `maven.config`, a parent outside the tree, a jar no pom declares); the answer was not one more reader but
+  the one-way rule: text may refuse, the build system passes. An environment value for a version went through
+  YAML and `4.10` became 4.1 without a word: a version is never a number. A sentence that tells the requester
+  what to do must be true for the evidence that decided ("raise the framework" was wrong for a leftover jar).
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

@@ -830,6 +830,12 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "Struts 1 근거가 있지만 Struts 1 프로젝트로 보지 않았습니다. 프로젝트 코드가 쓰지 않거나, 연결하거나 가져오는 "
         "것이 없습니다. 변환은 계속했으니 Struts 1을 아직 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
     "Struts 1 sizing": "Struts 1 규모",
+    # 지원하지 않는 프레임워크 버전으로 거절한 프로젝트의 플래그 설명
+    "the project uses the in-house framework at a version below the lowest one the company supports "
+    "(framework.min_supported_version): the run was refused before any conversion — see the framework line of the "
+    "Handover":
+        "회사가 지원하는 버전보다 낮은 사내 프레임워크를 쓰는 프로젝트입니다. 변환하기 전에 접수를 거절했습니다. "
+        "「확인해 주세요」의 프레임워크 버전 항목을 봐 주세요.",
     "Verdict: **Struts 1 project — not converted** (evidence: {fams}).":
         "판정: **Struts 1 프로젝트라 변환하지 않았습니다** (근거: {fams}).",
     "Verdict: **Struts 1 project** (evidence: {fams}) — intake.struts1_policy is continue, so this check did not stop "
@@ -1994,6 +2000,66 @@ def _struts1_project_ko(m: re.Match[str]) -> str:
             f"부분을 새로 만들어야 합니다(근거: {_struts1_fams_ko(m.group('sfams'))}; {_struts1_counts_ko(m)}).")
 
 
+_FLOOR_SOURCE_KO = {"direct": "직접 선언", "parent": "부모 pom", "bundled": "포함된 jar", "transitive": "간접 의존성"}
+_FLOOR_SOURCE_RE = re.compile(r"\((direct|parent|bundled|transitive): ")
+
+
+def _floor_name_ko(name: str) -> str:
+    return "사내" if name == "in-house" else name
+
+
+_FLOOR_PARENT_RE = re.compile(r"\(parent of ([^()]*)\)")
+
+
+# 판단하지 못한 항목의 이유(sbmig.analyze.framework_floor). 값 뒤에 받침에 따라 바뀌는 조사를 두지 않는다
+_FLOOR_WHY_KO = ((re.compile(r"; a <profile> sets (\$\{[^}]*\})\)"), r"; 프로필이 바꾸는 속성 `\1`)"),
+                 (re.compile(r"; a <profile> declares or manages [^()]*\)"), "; 프로필이 선언하거나 관리하는 아티팩트)"),
+                 (re.compile(r"; \.mvn/maven\.config sets (\$\{[^}]*\})\)"),
+                  r"; `.mvn/maven.config` 파일이 정하는 속성 `\1`)"),
+                 (re.compile(r"; not a plain version\)"), "; 버전 숫자로 읽을 수 없는 값)"),
+                 (re.compile(r", resolved by Maven\)"), ", Maven이 정한 버전)"))
+
+
+def _floor_items_ko(text: str) -> str:
+    # 부모에서 온 항목의 위치는 그것을 물려받은 pom이다
+    text = _FLOOR_PARENT_RE.sub(lambda m: f"(`{m.group(1)}`의 부모 pom)", text)
+    for rx, ko in _FLOOR_WHY_KO:
+        text = rx.sub(ko, text)
+    return _FLOOR_SOURCE_RE.sub(lambda m: f"({_FLOOR_SOURCE_KO[m.group(1)]}: ", text)
+
+
+def _floor_abort_ko(m: re.Match[str]) -> str:
+    """지원하지 않는 프레임워크 버전으로 거절한 중단 사유를 한국어로 만든다. 설정 키는 쓰지 않는다."""
+    f = m.group("floor")
+    return (f"이 프로젝트가 쓰는 {_floor_name_ko(m.group('name'))} 프레임워크 버전({m.group('v')})은 지원하지 않습니다. "
+            f"{f} 버전부터 지원합니다. 프레임워크를 {f} 버전 이상으로 올린 뒤 다시 신청해 주세요.")
+
+
+def _floor_refusal_ko(m: re.Match[str]) -> str:
+    """지원하지 않는 프레임워크 버전으로 거절한 인수인계 첫 줄을 한국어로 만든다."""
+    more = f" 외 {m.group('more')}건" if m.group("more") else ""
+    return (f"지원하는 버전({m.group('floor')} 버전 이상)보다 낮은 {_floor_name_ko(m.group('name'))} 프레임워크를 찾은 곳: "
+            f"{_floor_items_ko(m.group('items'))}{more}")
+
+
+def _floor_unknown_ko(m: re.Match[str]) -> str:
+    """프레임워크 버전을 읽지 못해 판단하지 않았다는 줄을 한국어로 만든다. 읽지 못한 곳이 있으면 함께 적는다."""
+    name, floor = _floor_name_ko(m.group("name")), m.group("floor")
+    if not m.group("items"):
+        return f"{name} 프레임워크 버전을 확인하지 못해 지원하는 버전({floor} 버전 이상)인지 판단하지 않았습니다."
+    more = f" 외 {m.group('more')}건" if m.group("more") else ""
+    return (f"{name} 프레임워크 버전을 확인하지 못한 곳: {_floor_items_ko(m.group('items'))}{more}. 그래서 지원하는 "
+            f"버전({floor} 버전 이상)인지 판단하지 않았습니다.")
+
+
+def _floor_jar_abort_ko(m: re.Match[str]) -> str:
+    """프로젝트 안의 jar 때문에 거절한 중단 사유를 한국어로 만든다. 설정 키는 쓰지 않는다."""
+    f = m.group("floor")
+    return (f"이 프로젝트에 pom이 선언하지 않은 {_floor_name_ko(m.group('name'))} 프레임워크 jar(버전 {m.group('v')})가 "
+            f"있습니다: `{m.group('jar')}`. {f} 버전부터 지원합니다. 이 jar를 {f} 버전 이상으로 바꾸거나, 쓰지 않는 jar라면 "
+            f"지운 뒤 다시 신청해 주세요.")
+
+
 def code_span_parts(text: str) -> list[tuple[bool, str]]:
     """문자열을 코드 스팬과 그 밖의 글로 나눈다. (스팬인지, 원문) 목록이다.
     여는 백틱 줄과 길이가 같은 백틱 줄이 나올 때까지를 스팬으로 본다. 닫히지 않으면 나머지를 글로 둔다."""
@@ -2721,6 +2787,19 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^Struts 1 project: (?P<shead>not converted|not stopped by this check \(intake\.struts1_policy: continue; not recommended\)) — "
      r"the project's code uses Struts 1, which is built on javax\.servlet only and has no Jakarta release; moving to "
      r"Spring MVC is a rewrite \(evidence: (?P<sfams>[^;]+); " + _STRUTS1_COUNTS + r"\)$", _struts1_project_ko),
+    # 지원하지 않는 프레임워크 버전의 중단 사유, 인수인계 첫 줄, 판단하지 않았다는 줄(sbmig.analyze.framework_floor)
+    (r"^the project uses the (?P<name>.+?) framework (?P<v>\S+) \((?P<where>.*)\); (?P=name) framework projects are "
+     r"supported from version (?P<floor>\S+) — raise the framework to (?P=floor) or later and submit again "
+     r"\(framework\.min_supported_version\)$", _floor_abort_ko),
+    (r"^framework version not supported: (?P<name>.+?) framework below version (?P<floor>\S+) found at: "
+     r"(?P<items>.+?)(?: and (?P<more>\d+) more)?$", _floor_refusal_ko),
+    (r"^framework version not judged: the (?P<name>.+?) framework version could not be read(?: at: (?P<items>.+?)"
+     r"(?: and (?P<more>\d+) more)?)?, so whether it is supported \(version (?P<floor>\S+) or later\) was not "
+     r"judged$", _floor_unknown_ko),
+    (r"^the project holds a jar of the (?P<name>.+?) framework (?P<v>\S+) that no pom declares \((?P<jar>[^()]*)\); "
+     r"(?P=name) framework projects are supported from version (?P<floor>\S+) — replace the jar with version "
+     r"(?P=floor) or later, or remove it when it is a leftover, and submit again "
+     r"\(framework\.min_supported_version\)$", _floor_jar_abort_ko),
     (r"^Struts 1 traces \(Struts 1 evidence that does not make a Struts 1 project: (?P<sreason>no code of the project "
      r"uses it(?:; only test sources do \((?P<tn>\d+) files\))?|the project's code uses it, but nothing wires or brings "
      r"it); evidence: (?P<sev>.*)\) — the conversion goes on; check whether Struts 1 is still used \(" + _STRUTS1_COUNTS

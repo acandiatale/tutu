@@ -1182,7 +1182,11 @@ def _framework_entry(src: Any) -> dict[str, Any] | None:
 
 
 def _framework_from_report(data: Any) -> dict[str, Any] | None:
-    """report.json의 ``profile.framework``에서 화면용 프레임워크 정보를 만든다."""
+    """report.json의 ``profile.framework``에서 화면용 프레임워크 정보를 만든다.
+    지원하지 않는 프레임워크 버전으로 거절한 실행이면 None을 반환한다. 적용한 것이 없다."""
+    flags = data.get("flags") if isinstance(data, dict) else None
+    if isinstance(flags, (list, tuple)) and "framework-version-unsupported" in flags:
+        return None
     prof = data.get("profile") if isinstance(data, dict) else None
     return _framework_entry(prof.get("framework") if isinstance(prof, dict) else None)
 

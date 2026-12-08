@@ -55,6 +55,7 @@ from .blocked_registry import BlockedRegistry, default_locator
 from .budget import LoopBudget
 from .callee import takes_keyword
 from .components import LazyFixer, LazyScriptRunner, MissingComponentError, NullKnowledgeBase, lazy_attr
+from . import framework_floor_step
 from .convert import parse_framework_mode
 from .entries import REVIEW_L2, CaseScripts, RunErrors
 from .fixloop import NOTES_LOGGED, BuildFixLoop, _restore_build_byproducts, _status_paths, refine_build
@@ -781,6 +782,7 @@ class Orchestrator:
         self._packaging_asis = None
         self._normalization = None
         self._pre_analyze = None
+        framework_floor_step.reset(self)
         self._build_marks = {}
         self._restructure_results = []
         self._restructure_modes = []
@@ -1144,10 +1146,17 @@ class Orchestrator:
         if edits and self._check_struts1(report):
             self._timed("intake", t)
             return False
-        # 사내 규정 전환은 as-is 스냅샷 뒤, 빌드 도구 확인 앞에서 작업 트리를 생성한 프로젝트로 바꾼다
-        if edits and not self._intake_convert(report):
+        # 전환할 실행은 트리를 바꾸기 전에 프레임워크 버전을 본다. 지원하지 않는 버전이면 거절한다
+        if edits and framework_floor_step.check_intake(self, report):
             self._timed("intake", t)
             return False
+        # 사내 규정 전환은 as-is 스냅샷 뒤, 빌드 도구 확인 앞에서 작업 트리를 생성한 프로젝트로 바꾼다
+        if edits and not self._intake_convert(report):
+            framework_floor_step.after_convert(self, report, ok=False)
+            self._timed("intake", t)
+            return False
+        if edits:
+            framework_floor_step.after_convert(self, report)
         if not self._check_build_tool(report, edits=edits):
             self._timed("intake", t)
             return False
@@ -2736,7 +2745,10 @@ class Orchestrator:
             return False
         self._check_hollow(report, profile)
         self._note_bundled_jars(profile)
-        self._check_framework(report, profile)
+        # 지원하지 않는 프레임워크 버전이면 ADF처럼 여기서 거절한다. 판단은 프레임워크 검사 안에서 한다
+        if self._check_framework(report, profile):
+            self._timed("analyze", t)
+            return False
         report.advisories = self._evaluate_advisories(profile)
         self._timed("analyze", t)
         if profile.build_tool != "maven":
@@ -3014,11 +3026,12 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 기록이 실패해도 실행은 계속한다
             log.warning("bundled-jar record skipped: %s: %s", type(e).__name__, e)
 
-    def _check_framework(self, report: RunReport, profile: ProjectProfile) -> None:
+    def _check_framework(self, report: RunReport, profile: ProjectProfile) -> bool:
         """분석 단계의 사내 프레임워크 검사 결과(``profile.framework``)를 기록한다. 예외를 던지지 않는다.
         - 아직 못 찾았으면 실제 Maven일 때만 ``dependency:tree``로 한 번 더 찾는다
         - 찾았으면 플래그 ``framework-project``와 인수인계 줄을 남긴다
         - 부모 pom도 의존성 트리도 읽지 못했으면 플래그 ``framework-unchecked``를 남긴다
+        - ``framework.min_supported_version``보다 낮은 버전이면 아무것도 표시하지 않고 True를 반환한다(거절)
 
         No-op when `profile.framework` is None (no patterns). The tree lookup needs `framework.transitive` !=
         off and no dry run; a failure only adds `transitive: <why>` to `unchecked`; then `decide_scope` again
@@ -3027,12 +3040,12 @@ class Orchestrator:
         `v2.1z-ak`."""
         use = getattr(profile, "framework", None)
         if use is None and not self.upgrade_planned:
-            return
+            return False
         try:
             fw = importlib.import_module("sbmig.analyze.framework")
         except ImportError as e:  # pragma: no cover - the module ships with sbmig
             log.warning("framework check skipped: %s", e)
-            return
+            return False
         try:
             fcfg = getattr(self.cfg, "framework", None)
             if use is not None and not use.found and str(getattr(fcfg, "transitive", "apply")) != "off" \
@@ -3047,6 +3060,9 @@ class Orchestrator:
                 use = fw.decide_scope(use, self.cfg)
                 profile.framework = use
                 self.ws.save_model("profile.json", profile)
+            # 지원하지 않는 버전이면 프레임워크 실행으로 표시하기 전에 거절한다. 업그레이드가 채운 근거는 판단하지 않는다
+            if framework_floor_step.check_analysis(self, report, profile, use):
+                return True
             # 업그레이드할 실행은 근거와 범위를 여기서 정한다. 분석이 근거를 못 찾았어도 프레임워크 실행이다
             use = self._mark_upgraded(report, profile, use)
             self._upgrade_not_applied(report, use)
@@ -3058,7 +3074,7 @@ class Orchestrator:
                     log.warning("분석: 사내 프레임워크 여부를 확인하지 못함 (%s)", "; ".join(use.unchecked)[:300])
                     if FRAMEWORK_UNCHECKED_LINE not in report.manual_followups:
                         report.manual_followups.insert(self._first_lines_end(report), FRAMEWORK_UNCHECKED_LINE)
-                return
+                return False
             self._flag(fw.FLAG)
             self.ws.journal({"event": "framework_project", "scope": use.scope, "artifacts": use.keys(),
                              "evidence": [e.model_dump() for e in use.evidence], "unchecked": list(use.unchecked),
@@ -3071,17 +3087,19 @@ class Orchestrator:
                 report.manual_followups.insert(self._first_lines_end(report), line)
         except Exception as e:  # noqa: BLE001 - 기록이 실패해도 실행은 계속한다
             log.warning("framework check record skipped: %s: %s", type(e).__name__, e)
+        return False
 
     @staticmethod
     def _first_lines_end(report: RunReport) -> int:
-        """인수인계 맨 앞의 ADF 줄, Struts 1 줄, 소스 없는 reactor 줄 바로 다음 위치를 반환한다.
+        """인수인계 맨 앞의 ADF 줄, Struts 1 줄, 프레임워크 버전 거절 줄, 소스 없는 reactor 줄 바로 다음 위치를 반환한다.
         프레임워크 줄이 여기 들어간다."""
         from sbmig.analyze.adf import ADF_PREFIX
+        from sbmig.analyze.framework_floor import FLOOR_PREFIX
         from sbmig.analyze.hollow import HOLLOW_PREFIX
         from sbmig.analyze.struts1 import PROJECT_PREFIX
         pos = 0
         for line in report.manual_followups:
-            if not line.startswith((ADF_PREFIX, PROJECT_PREFIX, HOLLOW_PREFIX)):
+            if not line.startswith((ADF_PREFIX, PROJECT_PREFIX, FLOOR_PREFIX, HOLLOW_PREFIX)):
                 break
             pos += 1
         return pos
@@ -7488,7 +7506,7 @@ class Orchestrator:
             report.manual_followups += [f for f in dict.fromkeys(fus) if f not in report.manual_followups]
         if self.profile is None:
             # 접수에서 거부한 Struts 1 프로젝트는 프로필이 없어도 거부 사실과 규모를 인수인계 맨 앞에 둔다
-            if "struts1-project" in report.flags:
+            if "struts1-project" in report.flags or "framework-version-unsupported" in report.flags:
                 from sbmig.report.handover import build_handover
                 report.handover = build_handover(None, self.ws, report, cfg=self.cfg)
             return

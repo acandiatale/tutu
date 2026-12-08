@@ -1,0 +1,15 @@
+# Per-fixture config override (fw-floor-refused-profile), appended after config/artifacts.local-e2e.yml.
+# A framework project below the supported framework version, run the conversion way: a profile that is never
+# activated also sets the version property, so the pom text cannot refuse it; the intake asks Maven once (the as-is
+# effective pom in its own file) and refuses before the conversion replaces the tree.
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+  min_supported_version: "2"
+# No LLM answer is expected (the run stops at intake); the fake provider answers "no fix" to any request.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-floor-refused-profile/replay"
+# Own KB; scripts/e2e.py clears it before the run.
+kb:
+  dir: out/e2e/kb-fw-floor-refused-profile

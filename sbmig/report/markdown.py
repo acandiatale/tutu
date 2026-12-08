@@ -55,6 +55,7 @@ from .i18n import normalize, tr, tr_line
 from .libversion import MAX_OUTCOMES_NAMED, Outcome, by_text, library_version, replacement_with_run_version, run_version
 from .libversion import same_coordinates
 from .result_line import (
+    FLOOR_FLAG,
     conversion_complete,
     conversion_only_failed,
     passed_build_veto,
@@ -221,6 +222,10 @@ FLAG_HELP = {
     "struts1-check-incomplete": "the Struts 1 check could not read every part of the tree, and what it found does not "
                                 "make a Struts 1 project: the run went on — check whether the project uses Struts 1 "
                                 "(see \"Struts 1 sizing\")",
+    # 회사가 지원하는 버전보다 낮은 사내 프레임워크를 쓰는 프로젝트는 변환하지 않는다
+    "framework-version-unsupported": "the project uses the in-house framework at a version below the lowest one the "
+                                     "company supports (framework.min_supported_version): the run was refused before "
+                                     "any conversion — see the framework line of the Handover",
     # parent_manages_spring_boot가 true인데 사내 부모 체인이 Boot BOM을 import하지 않는 경우
     "parent-chain-no-boot-bom": "artifacts.parent_manages_spring_boot is true but the in-house parent chain does not "
                                 "import the Spring Boot BOM: the versions it does not manage were pinned from the "
@@ -538,6 +543,9 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
     Contract: docs/INTERFACES.md "v2.1z-ak"."""
     use = getattr(getattr(r, "profile", None), "framework", None)
     if use is None or not list(getattr(use, "evidence", None) or []):
+        return []
+    # 지원하지 않는 프레임워크 버전으로 거절한 실행에는 이 절을 쓰지 않는다. 한 일이 없다
+    if FLOOR_FLAG in (r.flags or []):
         return []
     # 사내 규정으로 전환한 실행은 전환 절이 프레임워크 이야기를 한다
     if getattr(getattr(r, "conversion", None), "converted", False):

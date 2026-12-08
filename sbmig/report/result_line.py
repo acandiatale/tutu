@@ -72,6 +72,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "hollow-reactor",                 # reactor가 컴파일하는 소스가 없어 소스가 이관되지 않았다
                    "adf-project",                    # 변환 대상이 아닌 Oracle ADF 프로젝트다
                    "struts1-project",                # 변환 대상이 아닌 Struts 1 프로젝트다
+                   "framework-version-unsupported",  # 지원하지 않는 버전의 사내 프레임워크를 쓰는 프로젝트다
                    "version-tidy-unconfirmed",       # 버전 정리 뒤 실패한 빌드의 pom을 되돌리지 못했다
                    "library-completion-unconfirmed",  # 라이브러리 마무리의 실패한 시도를 되돌리지 못했다
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다
@@ -324,6 +325,8 @@ def conversion_only_failed(report: Any) -> bool:
 
 
 HOLLOW_REACTOR = "hollow-reactor"
+# 지원하지 않는 프레임워크 버전으로 거절한 실행의 플래그(sbmig.analyze.framework_floor.FLOOR_FLAG와 같은 값)
+FLOOR_FLAG = "framework-version-unsupported"
 
 
 def _field(obj: Any, name: str) -> Any:
@@ -396,7 +399,11 @@ def _kind(step: Any) -> str:
 
 def run_scope(report: Any) -> Optional[str]:
     """실행 범위를 반환한다. JDK와 jakarta만 적용한 실행이면 ``jdk-jakarta``, 그 밖은 None이다.
-    계획이 있으면 계획의 범위를 쓰고, 계획 전에 끝난 실행은 프로필의 검사 결과를 쓴다."""
+    계획이 있으면 계획의 범위를 쓰고, 계획 전에 끝난 실행은 프로필의 검사 결과를 쓴다.
+    지원하지 않는 프레임워크 버전으로 거절한 실행은 범위가 없어 None이다."""
+    flags = _field(report, "flags")
+    if isinstance(flags, (list, tuple)) and FLOOR_FLAG in flags:
+        return None
     plan = getattr(report, "plan", None)
     if plan is not None:
         return REDUCED_SCOPE if getattr(plan, "scope", "full") == REDUCED_SCOPE else None

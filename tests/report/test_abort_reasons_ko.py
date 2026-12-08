@@ -69,6 +69,24 @@ CASES = [
      "pom, so the repository must serve it (settings: default). Make the repository serve it and rerun",
      "부모 pom을 저장소에서 받지 못했습니다(com.example.fw:example-fw-parent:1.2.0). 프레임워크 프로젝트는 부모 pom을 바꾸지 "
      "않으므로 저장소에서 받을 수 있어야 합니다."),
+    # a framework project below the supported framework version (sbmig.analyze.framework_floor.abort_reason); the
+    # Korean names neither the setting nor where the version was read
+    ("the project uses the Example framework 1.0.0 (direct: web/pom.xml); Example framework projects are supported from "
+     "version 2 — raise the framework to 2 or later and submit again (framework.min_supported_version)",
+     "이 프로젝트가 쓰는 Example 프레임워크 버전(1.0.0)은 지원하지 않습니다. 2 버전부터 지원합니다. 프레임워크를 2 버전 "
+     "이상으로 올린 뒤 다시 신청해 주세요."),
+    ("the project uses the in-house framework 3.9.9-RELEASE (parent of APP/WEB/pom.xml); in-house framework projects are "
+     "supported from version 4.2 — raise the framework to 4.2 or later and submit again "
+     "(framework.min_supported_version)",
+     "이 프로젝트가 쓰는 사내 프레임워크 버전(3.9.9-RELEASE)은 지원하지 않습니다. 4.2 버전부터 지원합니다. 프레임워크를 "
+     "4.2 버전 이상으로 올린 뒤 다시 신청해 주세요."),
+    # a refusal that rests on a jar of the tree no pom declares: the jar is named, not the setting
+    ("the project holds a jar of the Example framework 1.0.0 that no pom declares (web/src/main/webapp/WEB-INF/"
+     "lib/example-fw-core-1.0.0.jar); Example framework projects are supported from version 2 — replace the jar with "
+     "version 2 or later, or remove it when it is a leftover, and submit again (framework.min_supported_version)",
+     "이 프로젝트에 pom이 선언하지 않은 Example 프레임워크 jar(버전 1.0.0)가 있습니다: "
+     "`web/src/main/webapp/WEB-INF/lib/example-fw-core-1.0.0.jar`. 2 버전부터 지원합니다. 이 jar를 2 버전 이상으로 "
+     "바꾸거나, 쓰지 않는 jar라면 지운 뒤 다시 신청해 주세요."),
 ]
 ANT_NOTICE = "Maven 변환 후 신청 부탁드립니다."
 
@@ -109,3 +127,16 @@ def test_the_struts1_sentence_passes_through(cfg):
     assert message == DEFAULT_MESSAGE and abort_reason(message) == message and abort_reason("  ") == DEFAULT_MESSAGE
     assert tr_line("ko", message) == message
     assert tr_line("ko", f"run aborted: {message}") == f"실행 중단: {message}"
+
+
+def test_the_framework_floor_sentence_is_built_by_the_module():
+    """The table's framework-floor reasons are the module's own wording (guards against drift)."""
+    from sbmig.analyze import framework_floor as ff
+    res = ff.judge([ff.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", "web/pom.xml")], "2", "analysis")
+    assert ff.abort_reason(res, "Example") in [c[0] for c in CASES]
+    res = ff.judge([ff.FloorItem("com.example.fw:example-fw-core", "3.9.9-RELEASE", "parent", "APP/WEB/pom.xml")],
+                   "4.2", "analysis")
+    assert ff.abort_reason(res, "") in [c[0] for c in CASES]
+    jar = ff.FloorItem("com.example.fw:example-fw-core", "1.0.0", "bundled",
+                       "web/src/main/webapp/WEB-INF/lib/example-fw-core-1.0.0.jar")
+    assert ff.abort_reason(ff.judge([jar], "2", "analysis"), "Example") in [c[0] for c in CASES]

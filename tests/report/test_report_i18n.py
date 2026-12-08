@@ -383,6 +383,33 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     s1_inv.unread = ["WEB-INF/web.xml"]
     lines.append(s1.incomplete_followup(s1_inv.summary()))
 
+    # the framework floor: the abort reason, the refusal first line (with and without a "more" tail) and the
+    # not-judged line
+    from sbmig.analyze import framework_floor as ffl
+    fl_items = [ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", "web/pom.xml"),
+                ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "parent", "batch/pom.xml")]
+    fl = ffl.judge(fl_items, "2", "analysis")
+    lines.append(ffl.abort_reason(fl, "Example"))
+    lines.append(ffl.refusal_followup(fl, "Example"))
+    fl_many = ffl.judge([ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", f"m{i}/pom.xml")
+                         for i in range(7)], "2", "analysis")
+    lines.append(ffl.refusal_followup(fl_many, "Example"))
+    lines.append(ffl.unknown_followup(ffl.judge([fl_items[0].__class__("com.example.fw:example-fw-core", "${v}",
+                                                                       "direct", "pom.xml")], "2", "analysis"),
+                                      "Example"))
+    # the not-judged line without a place (the upgrade planned, nothing found) and with many places and reasons
+    lines.append(ffl.unknown_followup(ffl.judge([], "2", "analysis"), "Example"))
+    unread = [ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", f"m{i}/pom.xml",
+                            why="a <profile> sets ${fw.version}", written="${fw.version}") for i in range(6)]
+    unread.append(ffl.FloorItem("com.example.fw:example-fw-core", "[1.0,3.0)", "direct", "x/pom.xml",
+                                why=ffl.NOT_PLAIN))
+    lines.append(ffl.unknown_followup(ffl.judge(unread, "2", "analysis"), "Example"))
+    # the abort reason of a refusal that rests on a jar of the tree, and a version Maven resolved
+    jar = ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "bundled", "web/WEB-INF/lib/example-fw-core-1.0.0.jar")
+    lines.append(ffl.abort_reason(ffl.judge([jar], "2", "analysis"), "Example"))
+    resolved = ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", "pom.xml", maven=True)
+    lines.append(ffl.refusal_followup(ffl.judge([resolved], "2", "analysis"), "Example"))
+
     # v2.1z-h: the stray pom copy follow-up, inside the module's directory and beside it (orchestrator.stray_pom_followup)
     from sbmig.analyze.pom_parser import StrayPom
     from sbmig.loop.orchestrator import stray_pom_followup
@@ -801,7 +828,12 @@ LEFT_OUT = {("^source encoding written: ", "p"),
             ("^(?:the embedded Tomcat is told", "f2"), ("^(?:the embedded Tomcat is told", "ext"),
             ("^(?:the embedded Tomcat is told", "cls"), ("^(?:the embedded Tomcat is told", "pkg"),
             # the JSPs kept under WEB-INF: each English reason becomes a Korean sentence with the same paths
-            ("^(?P<n>\\d+) JSP\\(s\\) under /WEB-INF/ keep", "rest")}
+            ("^(?P<n>\\d+) JSP\\(s\\) under /WEB-INF/ keep", "rest"),
+            # the framework floor's abort reason: the requester's Korean names the version, not where it was read
+            ("^the project uses the (?P<name>", "where"),
+            # "in-house" (no framework name) becomes 사내: the abort reasons of tests/report/test_abort_reasons_ko.py
+            # (taken into handover_lines) hold one such reason
+            ("^the project uses the (?P<name>", "name")}
 
 
 def _wording_problems(text: str) -> list[str]:

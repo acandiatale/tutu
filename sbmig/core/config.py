@@ -960,6 +960,26 @@ class IntakeConfig(BaseModel):
 _FRAMEWORK_ROLE_WORDS = frozenset({"core", "framework", "fw", "starter", "parent", "bom", "boot", "common", "base", "api"})
 
 
+# 지원 버전 하한의 모양. 점으로 나눈 1~4개 부분, 부분마다 숫자 1~9자리
+_FLOOR_RE = re.compile(r"\d{1,9}(?:\.\d{1,9}){0,3}")
+
+
+def number_text(v: Any, key: str = "") -> Any:
+    """YAML에 따옴표 없이 쓴 정수를 글자로 바꾼다. 소수는 설정 오류로 본다. 다른 값은 그대로 반환한다.
+    true, false는 숫자로 보지 않는다.
+
+    `4` -> "4". An unquoted decimal raises: YAML has already read `4.10` as the float 4.1, and taking it would
+    lower a floor (or a version) without a word."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, float):
+        raise ValueError(f"{key or 'version'}: write the version in quotes (\"4.2\"): YAML reads an unquoted 4.10 "
+                         f"as 4.1")
+    if isinstance(v, int):
+        return str(v)
+    return v
+
+
 class FrameworkConfig(BaseModel):
     """사내 프레임워크를 쓰는 프로젝트를 찾아 이관 범위를 줄이는 설정 클래스.
     ``artifacts``의 아티팩트가 의존성에 있으면 JDK와 jakarta만 올리고 빌드한다. 재구성과 구조 검토는 하지 않는다.
@@ -984,6 +1004,21 @@ class FrameworkConfig(BaseModel):
     # 업그레이드나 전환을 쓸 수 없는 서버에서는 고르지 않은 실행을 reduced로 실행한다
     # reduced는 JDK와 jakarta만 올리고, convert는 사내 규정의 Spring Boot 프로젝트로 전환한다
     mode: Literal["reduced", "convert", "upgrade"] = "upgrade"
+    # 회사 값. 지원하는 프레임워크의 가장 낮은 버전. 이보다 낮은 버전을 쓰는 프로젝트는 접수하지 않는다
+    # 비우면 검사하지 않는다
+    min_supported_version: str = ""
+
+    @field_validator("min_supported_version", mode="before")
+    @classmethod
+    def _floor_text(cls, v: Any) -> Any:
+        """따옴표 없이 쓴 숫자를 글자로 바꾸고, 숫자와 점이 아닌 값은 설정 오류로 본다. 값이 없으면 빈 값이다.
+
+        A typo must not switch the check off silently (`4,0`, `[4,5)`, `4.0.0-RELEASE` raise)."""
+        v = "" if v is None else number_text(v, "framework.min_supported_version")
+        if isinstance(v, str) and v.strip() and not _FLOOR_RE.fullmatch(v.strip()):
+            raise ValueError(f"framework.min_supported_version: '{v.strip()}' is not a version of digits and dots "
+                             f"(one to four parts, e.g. \"2\" or \"4.2\"; empty = no check)")
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("recipe_sets")
     @classmethod
@@ -1260,6 +1295,12 @@ class UpgradeConfig(BaseModel):
     # 규칙 파일(knowledge/fwupgrade/rules.yml)에 덧씌울 값
     rules: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("version", "min_version", mode="before")
+    @classmethod
+    def _version_text(cls, v: Any, info: ValidationInfo) -> Any:
+        """따옴표 없이 쓴 정수 버전을 글자로 바꾼다. 소수는 설정 오류다. 값이 없으면 빈 값이다."""
+        return "" if v is None else number_text(v, f"upgrade.{info.field_name}")
+
     def available(self) -> bool:
         """업그레이드를 쓸 수 있으면 True를 반환한다. ``enabled``이고 ``min_version``이 있어야 한다.
 
@@ -1391,8 +1432,22 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+# 환경 변수 값을 YAML로 읽지 않고 쓰인 그대로 받는 버전 키. 4.10이 4.1로 바뀌지 않게 한다
+_VERSION_TEXT_KEYS = frozenset({("framework", "min_supported_version"), ("upgrade", "min_version"),
+                                ("upgrade", "version")})
+
+
+def _env_text(val: str) -> str:
+    """환경 변수 값을 버전 글로 반환한다. 앞뒤 공백과 감싼 따옴표 한 쌍을 뗀다."""
+    v = val.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    return v
+
+
 def _apply_env_overrides(data: dict) -> dict:
-    """`SBMIG_A__B=값` 환경 변수를 data["a"]["b"]에 넣는다. 밑줄 두 개가 한 단계 아래를 뜻한다. 값은 YAML로 해석한다."""
+    """`SBMIG_A__B=값` 환경 변수를 data["a"]["b"]에 넣는다. 밑줄 두 개가 한 단계 아래를 뜻한다. 값은 YAML로 해석한다.
+    버전 키(``framework.min_supported_version``, ``upgrade.min_version``, ``upgrade.version``)는 쓰인 그대로 받는다."""
     for key, val in os.environ.items():
         if not key.startswith("SBMIG_"):
             continue
@@ -1405,7 +1460,7 @@ def _apply_env_overrides(data: dict) -> dict:
             if not isinstance(cur, dict):
                 break
         else:
-            cur[path[-1]] = yaml.safe_load(val)
+            cur[path[-1]] = _env_text(val) if tuple(path) in _VERSION_TEXT_KEYS else yaml.safe_load(val)
     return data
 
 

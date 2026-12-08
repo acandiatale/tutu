@@ -68,7 +68,10 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
              "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
-             "fw-upgrade-decorated"]                     # v2.1z-di: the upgrade way with a page decorator and a *.jsp servlet
+             "fw-upgrade-decorated",                     # v2.1z-di: the upgrade way with a page decorator and a *.jsp servlet
+             "fw-floor-refused",                         # v2.1z-dn: framework below the supported version, refused at analysis
+             "fw-floor-refused-convert",                 # v2.1z-dn: the same in mode convert, refused at intake
+             "fw-floor-refused-profile"]                 # v2.1z-dn: mode convert, a profile doubt, refused after one capture
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -151,6 +154,9 @@ BUILD_MATRIX = [
     ("servlet-forward-pages", ".", "8", ""),           # v2.1z-dg: VIEWS/ copied to WEB-INF/pages by <targetPath>
     ("servlet-jsp-mapping", ".", "8", ""),             # v2.1z-dh: a project servlet on *.jsp
     ("fw-upgrade-decorated", ".", "8", "libs"),        # v2.1z-di: fw-upgrade-basic + a page decorator + a *.jsp servlet
+    ("fw-floor-refused", ".", "8", "libs"),            # v2.1z-dn: example-fw-core 1.0.0, below the supported version
+    ("fw-floor-refused-convert", ".", "8", "libs"),    # v2.1z-dn: the same plus a service XML (mode convert)
+    ("fw-floor-refused-profile", ".", "8", "libs"),    # v2.1z-dn: the same with ${fw.version} and an inactive profile
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -162,6 +168,10 @@ FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"ar
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
                        "fw-transitive": {"artifacts", "recipe_sets", "fix_loop"},             # + servlet_jakarta_10
                        "fw-transitive-note": {"artifacts", "transitive", "fix_loop"}}
+# v2.1z-dn: framework projects below the supported framework version: refused before any LLM call (no replay/ dir)
+FLOOR_OVERRIDES = {"fw-floor-refused": {"framework": {"artifacts", "min_supported_version"}},
+                   "fw-floor-refused-convert": {"framework": {"artifacts", "mode", "min_supported_version"}},
+                   "fw-floor-refused-profile": {"framework": {"artifacts", "mode", "min_supported_version"}}}
 # v2.1z-cl: framework projects handled the conversion way (framework.mode convert): the override names the framework,
 # the mode and the company layout with role parents; post_checks name files of the generated project
 # (`<project>-boot|domain|service|store/…`), which the as-is tree does not have
@@ -942,12 +952,21 @@ def test_fixture_config_override_keeps_8_optionals():
         assert cfg.upgrade.min_version == "2.0.0", name                   # the stand-in's Boot line starts there
         assert cfg.upgrade.xmlns_base.startswith("http://www.example.invalid/"), name
         assert len(cfg.artifacts.optional) == 8, name
+    for name, keys in FLOOR_OVERRIDES.items():                      # v2.1z-dn: the framework floor
+        raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
+        assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
+        cfg = _effective_cfg(name)
+        assert cfg.framework.min_supported_version == "2" and cfg.framework.display_name() == "Example", name
+        assert cfg.framework.mode == ("convert" if "mode" in keys["framework"] else "upgrade"), name
+        assert not cfg.upgrade.available(), name                     # the default way runs as reduced
+        assert len(cfg.artifacts.optional) == 8, name
     for name, mode in PACKAGING_OVERRIDES.items():                  # v2.1z-cv: the packaging check's mode only
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
         assert set(raw) - LLM_KB == {"packaging_check"} and raw["packaging_check"] == {"mode": mode}, name
         assert _effective_cfg(name).packaging_check.mode == mode, name
     plain = set(NAMES) - set(OVERRIDES) - set(COMPANY_OVERRIDES) - set(REWRITE_ONLY_OVERRIDES) - DISCOVERY_OFF_OVERRIDES \
-        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES) - set(UPGRADE_OVERRIDES) - set(PACKAGING_OVERRIDES)
+        - set(FRAMEWORK_OVERRIDES) - set(CONVERT_OVERRIDES) - set(UPGRADE_OVERRIDES) - set(PACKAGING_OVERRIDES) \
+        - set(FLOOR_OVERRIDES)
     for name in plain:                                              # nothing but the replayed LLM and the own KB
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
         assert set(raw) == LLM_KB, name
@@ -996,7 +1015,8 @@ def test_v2_replay_entries_are_valid_answers(name: str):
 
     entries = _replay(name)
     # v2.1z-ak: no review planned, the build passes after the recipes; v2.1z-aw: no fix loop either: no answer
-    if name in FRAMEWORK_REDUCED:
+    # v2.1z-dn: refused at intake or analysis before any LLM call: no answer either
+    if name in FRAMEWORK_REDUCED or name in FLOOR_OVERRIDES:
         assert not entries and Expected.model_validate(_expected(name)).expect.max_llm_calls == 0, name
         return
     assert entries and entries[0]["replay_role"] == "structure_review" and "match" not in entries[0]

@@ -132,6 +132,11 @@ pom 이 있다).
 `aborted:convert-failed` 는 끝에 `the project was left as uploaded`(as-is 커밋으로 되돌림) 또는 `the as-is tree could not be
 restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 새로 시작한다.
 
+`framework.min_supported_version` 이 있으면 전환 전에(Struts 1 검사 다음) 빌드의 pom 선언을 보고, 그것으로 거절할 수
+없으면 Maven 에 한 번 묻는다. 가장 낮은 버전이 그 값보다 낮으면 플래그 `framework-version-unsupported`, 종료 코드 3 으로
+멈추고 트리는 올린 그대로다(저널 `framework_floor` 의 `checked: intake`). 버전을 못 읽었으면 멈추지 않는다. 전환한 실행은
+분석에서 보지 않고, 전환하지 않은 실행은 분석에서 본다([00](00-what-sbmig-is.md)).
+
 ## 7. 옮기지 않는 것
 
 - 원본 web.xml 의 선언(필터, 서블릿, 리스너, 오류 페이지, 세션 만료 시간, 컨텍스트 설정 등). 생성한 프로젝트에는 web.xml 이 없고, 옮기지도 등록하지도 만들지도 않는다. 대신 알린다: 트리를 바꾸기 전에 원본의 `WEB-INF/web.xml`(분석과 같은 방법으로 찾고, 접수가 무시하는 IDE 복사본 폴더는 뺀다)을 `sbmig/analyze/webxml.py` 로 읽어 선언마다 한 행을 `conversion.web_xml` 에 남긴다. 초기 설정과 컨텍스트 설정은 이름만 남기고 값은 어디에도 쓰지 않는다. 읽지 못한 파일은 「읽지 못한 파일」 행이 된다. Spring 의 `DispatcherServlet` 과 `ContextLoaderListener`(전체 이름)만 "Spring Boot 가 직접 시작한다"는 메모가 붙는다. 행은 200건까지(필터, 서블릿, 리스너를 먼저 남긴다), 행 안의 목록은 20개까지다. 판정(종료 코드, `build=`, 결과 ZIP, 오류 목록, KB)은 바뀌지 않는다.

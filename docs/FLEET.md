@@ -121,7 +121,7 @@ SBMIG-RESULT run=<id> exit=<n> build=<ok|FAIL> unresolved=<n> blocked=<n> open=<
 codes (`sbmig/report/result_line.py`), most important first: `infra:<kind>`, `skipped:<why>`, `crash`,
 `aborted[:<reason>]`, `owner-decision`, `blocked:<reason>`, `unresolved:<n>`, then the flags `restructure-failed`,
 `llm-budget-exhausted`, `time-budget-exhausted`, `javax-api-on-classpath`, `tests-not-compiled`, `major-upgrade`,
-`jar-coordinates-unknown`, `parent-chain-no-boot-bom`, `hollow-reactor`, `adf-project`, `struts1-project`, … and `incomplete` (exit 2
+`jar-coordinates-unknown`, `parent-chain-no-boot-bom`, `hollow-reactor`, `adf-project`, `struts1-project`, `framework-version-unsupported`, … and `incomplete` (exit 2
 with none of the above). A green run never gets `infra:`. They fill `summary.csv`'s `attention` column, "Needs
 attention" in `summary.md`, and `sbmig fleet status --attention`.
 
