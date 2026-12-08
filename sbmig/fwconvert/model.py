@@ -4,8 +4,9 @@ Contract: docs/FW-CONVERT.md section 8. Plain dataclasses without I/O. A field g
 that no module breaks. Paths are POSIX strings relative to the root they name (source root or output root)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 from sbmig.fwconvert.naming import kebab, package_path
 
@@ -329,6 +330,17 @@ class ConvertOptions:
     versions: dict[str, str] = field(default_factory=dict)
     # 벤더 이름과 JDBC 드라이버 좌표("g:a" 또는 "g:a:v")
     jdbc_drivers: dict[str, str] = field(default_factory=dict)
+    # True면 원본의 클래스, 라이브러리, 빈 설정을 결과에 옮긴다. False면 옮기지 않고 결과는 예전과 같다
+    carry_own: bool = False
+    framework_packages: tuple[str, ...] = ()        # 프레임워크 패키지 앞부분(convert.framework_packages)
+    # 프레임워크 아티팩트인지 판단하는 함수(groupId, artifactId). 보통 FrameworkConfig.matches다
+    framework_match: Optional[Callable[[str, str], bool]] = None
+    local_repo: str = ""                            # 로컬 Maven 저장소 폴더. 프레임워크 jar를 파일로 찾는다
+    # 저장소에서 jar 바이트를 읽는 함수(groupId, artifactId, version). 없거나 실패하면 None을 반환한다
+    jar_bytes: Optional[Callable[[str, str, str], Optional[bytes]]] = None
+    carry_rules: Optional[dict[str, Any]] = None    # knowledge/fwconvert/carry.yml 내용. None이면 파일을 읽는다
+    # 어떤 pom도 선언하지 않은 프로젝트 안 jar의 경로(원본 루트 기준). None이면 전환이 직접 찾는다
+    bundled_jars: Optional[tuple[str, ...]] = None
 
 
 @dataclass
@@ -356,3 +368,7 @@ class ConvertResult:
     unexposed: list[str] = field(default_factory=list)      # 노출하지 않은 REST 주소
     skipped: list[str] = field(default_factory=list)        # 읽지 않은 파일과 이유
     errors: list[str] = field(default_factory=list)
+    # 원본에서 옮긴 것(sbmig.fwconvert.carry). 옮기기를 끈 실행이면 None이다
+    own: Any = None                                         # OwnCarry
+    context: Any = None                                     # ContextCarry
+    framework_types: Any = None                             # FrameworkTypes

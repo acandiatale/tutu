@@ -1,0 +1,1456 @@
+"""사내 규정 전환에서 원본의 스프링 빈 설정 XML과 properties 파일을 결과 프로젝트로 옮기는 모듈.
+옮길 수 없는 빈과 요소는 빼고 이유와 함께 행으로 남긴다.
+
+Contract: docs/INTERFACES.md "v2.1z-do" (sections 3 and 4). Reads only ``src_root``; returns bytes to write, never
+writes. The vocabulary (class families, web classes, kept elements, limits) is ``knowledge/fwconvert/context_beans.yml``.
+
+Order of work (``carry_context``):
+1. one bounded walk of the tree (``inventory.SKIP_DIRS``, test sources left out, no link followed): classpath roots
+   (``src/main/resources``, ``WEB-INF/classes``, an Eclipse ``src`` without ``main``), webapp roots (the parent of a
+   ``WEB-INF`` folder), every ``.xml`` / ``.properties`` file;
+2. declared root locations from every ``WEB-INF/web.xml`` (``analyze.webxml.parse_web_xml``): the
+   ``contextConfigLocation`` context-param, the listener default ``/WEB-INF/applicationContext.xml``, any other
+   ``param-value`` that names an existing Spring bean file and is not a dispatcher's; with none, the datasource file,
+   else a classpath-root or ``WEB-INF`` ``applicationContext.xml``. Dispatcher files (``webplan.dispatcher_servlets``)
+   and what they import are web contexts;
+3. the reached files are parsed by ``fwupgrade.contextxml.parse_xml`` (no DTD, no entity, byte offsets); a file with
+   an ``mvc`` element or a view resolver / handler mapping / handler adapter bean is a web context; a multipart
+   resolver alone is only a bean rule (a root context often holds one);
+4. bean rules 1 to 6 over every top-level declaration (also inside nested ``<beans>``), inner beans included, then the
+   cascade with a work list (linear): a name is removed only when every definition of it in the carried files is
+   removed and no written alias or stand-in provides it;
+5. span edits only: removed element spans (whole line when alone on it), aliases written in place of a replaced
+   bean, rewritten ``resource`` / ``location`` / ``basename`` values of moved files;
+6. properties files named by kept elements, carried byte for byte (no value ever stands in a row).
+
+Locations follow Spring: an ``<import>`` without a prefix is relative to the importing file (a leading ``/`` is
+ignored, ``StringUtils.applyRelativePath``); a ``web.xml`` location without a prefix is relative to the webapp root.
+After the move everything is on the boot module's classpath, where a location without a prefix is looked up on the
+classpath. Nothing raises: a bad file is a row, an internal failure is an ``errors`` entry."""
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from sbmig.analyze.pom_parser import pom_encoding
+from sbmig.analyze.webxml import parse_web_xml
+from sbmig.fwupgrade import contextxml as cx
+from sbmig.fwupgrade import webplan
+from sbmig.fwupgrade.model import SpanEdit
+
+from .carry import (
+    KIND_BEAN,
+    KIND_CLASS,
+    KIND_CONTEXT,
+    KIND_ELEMENT,
+    KIND_PROPERTY,
+    CarriedBytes,
+    ContextCarry,
+    FrameworkTypes,
+    LeftRow,
+    OwnCarry,
+)
+from .datasource import DatasourceScan, may_carry_credentials
+from .inventory import _walk
+
+RULES_FILE = "knowledge/fwconvert/context_beans.yml"
+CONTEXT_NS = cx.SCHEMA_BASE + "context"
+JEE_NS = cx.SCHEMA_BASE + "jee"
+JNDI_CLASS = "org.springframework.jndi.JndiObjectFactoryBean"
+CONTEXT_PARAM = "contextConfigLocation"
+LOADER_SUFFIX = "ContextLoaderListener"
+DEFAULT_ROOT = "/WEB-INF/applicationContext.xml"
+ROOT_NAME = "applicationContext.xml"
+SNIFF_BYTES = 64 * 1024
+WEB_XML_BYTES = 1024 * 1024
+MAX_PATTERN = 512
+NAME_CAP = 200
+
+# 이름 목록을 나누는 문자. Spring이 name, depends-on을 나누는 방식과 같다
+_SPLIT = re.compile(r"[,;\s]+")
+_LIST_SEP = re.compile(r"(\s*,\s*)")
+_PLACEHOLDER = re.compile(r"\$\{[^${}]*\}")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+# 이름 없는 속성 가운데 다른 빈의 이름을 가리키는 것
+_REF_ATTRS = frozenset({"ref", "factory-bean", "key-ref", "value-ref", "properties-ref", "replacer"})
+_NAME_REF_ELEMENTS = frozenset({"ref", "idref", "lookup-method"})
+_STANDARD_KEPT = frozenset({"description", "import", "alias", "bean"})
+# 스테레오타입 어노테이션이 함께 뜻하는 어노테이션. exclude-filter가 이 가운데 하나를 빼면 그 클래스도 빠진다
+_STEREO_PARENTS = {
+    "RestController": ("Controller", "Component"), "Controller": ("Component",), "Service": ("Component",),
+    "Repository": ("Component",), "Configuration": ("Component",), "ControllerAdvice": ("Component",),
+    "RestControllerAdvice": ("ControllerAdvice", "Component"),
+}
+
+
+# ---- 규칙 -------------------------------------------------------------------------------
+
+
+def load_context_rules(path: str | Path | None = None) -> dict[str, Any]:
+    """빈 설정 옮기기 표(``context_beans.yml``)를 읽어 반환한다. 읽지 못하면 빈 dict를 반환한다."""
+    if path is None:
+        from sbmig.core.config import PACKAGE_ROOT
+        path = PACKAGE_ROOT / RULES_FILE
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@dataclass
+class _Family:
+    name: str
+    stands_in: str
+    alias: str
+    classes: frozenset[str]
+    prefixes: tuple[str, ...]
+
+    def matches(self, cls: str) -> bool:
+        return cls in self.classes or any(cls.startswith(p) for p in self.prefixes if p)
+
+
+class _Rules:
+    """표의 값을 읽기 쉬운 모양으로 바꾼 클래스."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        def strs(v: Any) -> list[str]:
+            return [str(x) for x in v] if isinstance(v, (list, tuple)) else []
+
+        def section(key: str) -> dict[str, Any]:
+            v = data.get(key)
+            return v if isinstance(v, dict) else {}
+
+        self.families: list[_Family] = []
+        for f in data.get("replaced") or []:
+            if isinstance(f, dict):
+                self.families.append(_Family(str(f.get("family") or ""), str(f.get("stands_in") or ""),
+                                             str(f.get("alias") or ""), frozenset(strs(f.get("classes"))),
+                                             tuple(strs(f.get("prefixes")))))
+        web = section("web_layer")
+        self.web_classes = frozenset(strs(web.get("classes")))
+        self.web_prefixes = tuple(strs(web.get("prefixes")))
+        self.web_suffixes = tuple(strs(web.get("suffixes")))
+        self.file_suffixes = tuple(strs(web.get("file_suffixes")))
+        self.kept: dict[str, frozenset[str]] = {str(k): frozenset(strs(v))
+                                                for k, v in section("kept_elements").items()}
+        self.web_namespaces = frozenset(strs(data.get("web_namespaces")))
+        pb, mb = section("properties_beans"), section("message_beans")
+        self.prop_classes = frozenset(strs(pb.get("classes")))
+        self.prop_props = frozenset(strs(pb.get("props")) or ["location", "locations"])
+        self.msg_classes = frozenset(strs(mb.get("classes")))
+        self.msg_props = frozenset(strs(mb.get("props")) or ["basename", "basenames"])
+        jndi = section("jndi")
+        self.jndi_family = str(jndi.get("family") or "datasource")
+        self.jndi_classes = frozenset(strs(jndi.get("classes")) or [JNDI_CLASS])
+        self.jndi_types = frozenset(strs(jndi.get("expected_types")) or ["javax.sql.DataSource"])
+        self.jndi_words = tuple(w.lower() for w in (strs(jndi.get("name_words")) or ["jdbc"]))
+        lim = section("limits")
+
+        def num(key: str, default: int) -> int:
+            try:
+                return max(1, int(lim.get(key, default)))
+            except (TypeError, ValueError):
+                return default
+
+        self.max_xml_kb = num("max_xml_kb", cx.DEFAULT_MAX_XML_KB)
+        self.max_properties = num("max_properties_kb", 1024) * 1024
+        self.max_files = num("max_files", 2000)
+        self.max_entries = num("max_walk_entries", 200_000)
+        self.max_depth = num("max_parent_depth", 32)
+        self.xml = {"files.max_xml_kb": self.max_xml_kb}
+
+    def family(self, cls: str) -> _Family | None:
+        return next((f for f in self.families if f.matches(cls)), None)
+
+    def web(self, cls: str) -> bool:
+        simple = cls.rsplit(".", 1)[-1]
+        return (cls in self.web_classes or any(cls.startswith(p) for p in self.web_prefixes if p)
+                or any(simple.endswith(s) for s in self.web_suffixes if s))
+
+    def web_file_class(self, cls: str) -> bool:
+        simple = cls.rsplit(".", 1)[-1]
+        return cls in self.web_classes or any(simple.endswith(s) for s in self.file_suffixes if s)
+
+    def kept_element(self, el: cx.XmlElement) -> bool:
+        names = self.kept.get(el.ns)
+        return bool(names) and ("*" in names or el.local in names)
+
+
+class _NoRules:
+    """``webplan.dispatcher_servlets``에 넘기는 빈 규칙. 기본 DispatcherServlet 클래스만 쓴다."""
+
+    def strs(self, path: str) -> list[str]:
+        return []
+
+
+# ---- 프로젝트 순회 -------------------------------------------------------------------------
+
+
+class _Tree:
+    """원본 프로젝트의 파일 목록과 classpath, webapp 위치를 담는 클래스."""
+
+    def __init__(self, root: Path, rules: _Rules, errors: list[str]) -> None:
+        self.root = root
+        self.files: list[str] = []
+        walk_errors: list[str] = []
+        seen = 0
+        for path, is_link_dir in _walk(root, walk_errors):
+            seen += 1
+            if seen > rules.max_entries:
+                errors.append(f"the walk of the source tree stopped after {rules.max_entries} entries; files past "
+                              "that point were not looked at")
+                break
+            if is_link_dir:
+                continue
+            rel = path.relative_to(root).as_posix()
+            if _test_path(rel) or not rel.lower().endswith((".xml", ".properties")):
+                continue
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    continue
+            except OSError:
+                continue
+            self.files.append(rel)
+        self.files.sort()
+        self.fileset = frozenset(self.files)
+        errors += walk_errors
+        dirs = {posixpath.dirname(f) for f in self.files}
+        parents: set[str] = set()
+        for d in dirs:
+            while d:
+                parents.add(d)
+                d = posixpath.dirname(d)
+        roots = []
+        for d in parents:
+            base = posixpath.basename(d)
+            if d == "src/main/resources" or d.endswith(("/src/main/resources", "WEB-INF/classes")):
+                roots.append(d)
+            elif base == "src" and d + "/main" not in parents:
+                # Eclipse 꼴 프로젝트의 src 폴더다. 그 안의 설정 파일도 classpath에 있다
+                roots.append(d)
+        # 긴 경로부터 본다. WEB-INF/classes는 webapp보다 먼저 classpath로 본다
+        self.cp_roots = sorted(roots, key=lambda r: (-len(r), r))
+        self.webapps = sorted({d[:-len("WEB-INF")].rstrip("/") for d in parents
+                               if d == "WEB-INF" or d.endswith("/WEB-INF")}, key=lambda r: (-len(r), r))
+        self.by_cp: dict[str, list[str]] = {}
+        self.by_web: dict[tuple[str, str], str] = {}
+        for f in self.files:
+            cp = self.cp_of(f)
+            if cp is not None:
+                self.by_cp.setdefault(cp, []).append(f)
+            w = self.web_of(f)
+            if w is not None:
+                self.by_web[w] = f
+        self.web_xmls = [f for f in self.files if f == "WEB-INF/web.xml" or f.endswith("/WEB-INF/web.xml")]
+
+    def cp_of(self, rel: str) -> str | None:
+        for r in self.cp_roots:
+            if rel.startswith(r + "/"):
+                return rel[len(r) + 1:]
+        return None
+
+    def web_of(self, rel: str) -> tuple[str, str] | None:
+        for w in self.webapps:
+            if not w:
+                return "", rel
+            if rel.startswith(w + "/"):
+                return w, rel[len(w) + 1:]
+        return None
+
+    def path(self, rel: str) -> Path:
+        return self.root.joinpath(*rel.split("/"))
+
+
+def _test_path(rel: str) -> bool:
+    return rel.startswith("src/test/") or "/src/test/" in rel
+
+
+def _read_capped(path: Path, limit: int, head: bool = False) -> bytes | None:
+    """링크와 일반 파일이 아닌 것은 열지 않고 한도까지만 읽는다. 넘거나 읽지 못하면 None이다.
+    ``head``가 True면 넘어도 앞부분을 반환한다."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "rb") as fh:
+            data = fh.read(limit + 1)
+    except OSError:
+        return None
+    if len(data) > limit:
+        return data[:limit] if head else None
+    return data
+
+
+def _sniff_beans(head: bytes) -> bool:
+    """앞부분만 보고 루트 요소가 Spring의 ``<beans>``이면 True를 반환한다. 선형으로 본다."""
+    data = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
+    i, n, doctype = 0, len(data), b""
+    while i < n:
+        while i < n and data[i:i + 1] in b" \t\r\n":
+            i += 1
+        if data.startswith(b"<?", i):
+            j = data.find(b"?>", i)
+            if j < 0:
+                return False
+            i = j + 2
+        elif data.startswith(b"<!--", i):
+            j = data.find(b"-->", i)
+            if j < 0:
+                return False
+            i = j + 3
+        elif data.startswith(b"<!", i):
+            close = data.find(b">", i)
+            bracket = data.find(b"[", i)
+            end = data.find(b"]>", bracket) + 2 if 0 <= bracket < close else close + 1
+            if end <= i:
+                return False
+            doctype = data[i:end]
+            i = end
+        else:
+            break
+    m = re.match(rb"<([A-Za-z_][\w.\-]*:)?beans[\s>/]", data[i:i + 4096])
+    if not m:
+        return False
+    end = data.find(b">", i)
+    if end < 0:
+        return False
+    tag = data[i:end]
+    prefix = (m.group(1) or b"")[:-1]
+    want = rb"xmlns" + (b":" + re.escape(prefix) if prefix else b"") + rb"\s*=\s*[\"']([^\"']*)[\"']"
+    ns = re.search(want, tag)
+    if ns:
+        return ns.group(1).decode("ascii", "replace") == cx.BEANS_NS
+    return b"spring" in doctype.lower()
+
+
+# ---- 읽은 파일과 선언 ----------------------------------------------------------------------
+
+
+@dataclass
+class _Import:
+    decl: _Decl
+    written: str
+    targets: list[str] = field(default_factory=list)
+    state: str = "ok"                   # ok, pattern, placeholder, unresolved
+
+
+@dataclass
+class _File:
+    rel: str
+    doc: cx.XmlDoc | None = None
+    problem: str = ""
+    web: str = ""                       # servlet: 서블릿이 선언한 파일, content: 내용이 웹 계층인 파일
+    root: bool = False                  # 루트 위치에서 닿은 파일
+    order: int = 0
+    imports: list[_Import] = field(default_factory=list)
+    decls: list[_Decl] = field(default_factory=list)
+    out: str = ""                       # 출력 루트 기준 경로
+    cp: str = ""                        # 옮긴 뒤의 classpath 경로
+    carried: bool = False
+    index: dict[int, int] = field(default_factory=dict)
+
+
+@dataclass
+class _Decl:
+    file: _File
+    el: cx.XmlElement
+    kind: str                           # bean, alias, import, kept, removed
+    names: list[str] = field(default_factory=list)
+    cls: str = ""
+    keep: bool = True
+    why: str = ""
+    ref: str = ""
+    row_kind: str = KIND_BEAN
+    refs: list[str] = field(default_factory=list)
+    parents: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list)     # 이 빈 대신 쓰는 빈의 별칭으로 남길 이름
+    stand_in: str = ""                                   # 별칭이 가리킬 이름
+
+    @property
+    def label(self) -> str:
+        return self.names[0] if self.names else (self.cls or self.el.qname)
+
+
+def _bean_names(el: cx.XmlElement) -> list[str]:
+    names = cx.split_names(el.get("name"))
+    first = el.get("id").strip()
+    out = [first] if first else []
+    return out + [n for n in names if n not in out]
+
+
+def _top_elements(doc: cx.XmlDoc) -> list[cx.XmlElement]:
+    """``<beans>`` 바로 아래 요소와 중첩된 ``<beans>`` 안의 요소를 문서 순서대로 반환한다."""
+    root, out = doc.root, []
+    todo = list(reversed(root.children))
+    while todo:
+        el = todo.pop()
+        if el.ns == root.ns and el.local == "beans":
+            todo += list(reversed(el.children))
+            continue
+        out.append(el)
+    return out
+
+
+def _descendants(el: cx.XmlElement):
+    todo = [el]
+    while todo:
+        cur = todo.pop()
+        yield cur
+        todo += reversed(cur.children)
+
+
+def _clean(value: str) -> str:
+    v = value.strip()
+    return "" if not v or "${" in v or "#{" in v else v
+
+
+def _refs_of(el: cx.XmlElement) -> tuple[list[str], list[str]]:
+    """요소와 그 안의 모든 요소가 가리키는 빈 이름을 (참조, 부모 빈) 목록으로 반환한다.
+    플레이스홀더와 SpEL 값은 뺀다. 부모 빈은 빈 정의를 물려받으므로 따로 반환한다."""
+    out: list[str] = []
+    parents: list[str] = []
+    for cur in _descendants(el):
+        for a in cur.attrs:
+            if a.ns in (cx.P_NS, cx.C_NS):
+                if a.local.endswith("-ref") and _clean(a.value):
+                    out.append(_clean(a.value))
+                continue
+            if a.prefix:
+                continue
+            if a.local == "parent" and _clean(a.value):
+                (out if cur.local == "ref" else parents).append(_clean(a.value))
+            elif a.local == "depends-on":
+                out += [n for n in (_clean(x) for x in _SPLIT.split(a.value)) if n]
+            elif a.local in _REF_ATTRS or (a.local in ("bean", "local") and cur.local in _NAME_REF_ELEMENTS):
+                v = _clean(a.value)
+                if v:
+                    out.append(v)
+    return out, parents
+
+
+# ---- 위치 찾기 ---------------------------------------------------------------------------
+
+
+def _ant(pattern: str) -> re.Pattern[str] | None:
+    if len(pattern) > MAX_PATTERN or pattern.count("*") > 16:
+        return None
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        if pattern.startswith("**/", i):
+            out.append("(?:[^/]*/)*")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def _norm(path: str) -> str | None:
+    """경로를 정리해서 반환한다. 비었거나 위로 벗어나면 None이다."""
+    p = posixpath.normpath(path) if path else ""
+    if not p or p in (".", "..") or p.startswith(("../", "/")):
+        return None
+    return p
+
+
+def _split_prefix(loc: str) -> tuple[str, str]:
+    for pre in ("classpath*:", "classpath:"):
+        if loc.startswith(pre):
+            return pre, loc[len(pre):]
+    if _SCHEME.match(loc) and not re.match(r"^[A-Za-z]:[\\/]", loc):
+        return "other", loc
+    return "", loc
+
+
+class _Resolver:
+    """위치 문자열을 Spring과 같은 규칙으로 프로젝트의 파일에 맞춘다."""
+
+    def __init__(self, tree: _Tree) -> None:
+        self.tree = tree
+
+    def _cp(self, path: str) -> list[str]:
+        p = _norm(path.lstrip("/"))
+        if p is None:
+            return []
+        if "*" in p or "?" in p:
+            rx = _ant(p)
+            return sorted(f for cp, fs in self.tree.by_cp.items() if rx and rx.match(cp) for f in fs)
+        return list(self.tree.by_cp.get(p, []))
+
+    def _web(self, webapp: str, path: str) -> list[str]:
+        p = _norm(path.lstrip("/"))
+        if p is None:
+            return []
+        if "*" in p or "?" in p:
+            rx = _ant(p)
+            return sorted(f for (w, wp), f in self.tree.by_web.items() if w == webapp and rx and rx.match(wp))
+        hit = self.tree.by_web.get((webapp, p))
+        return [hit] if hit else []
+
+    def from_web(self, loc: str, webapp: str) -> tuple[list[str], str]:
+        """web.xml에 쓰인 위치를 파일로 찾는다. 접두사가 없으면 webapp 루트 기준이다."""
+        loc = loc.strip()
+        if not loc or "${" in loc:
+            return [], "placeholder" if loc else "unresolved"
+        pre, rest = _split_prefix(loc)
+        if pre == "other":
+            return [], "unresolved"
+        hits = self._cp(rest) if pre else self._web(webapp, rest)
+        return hits, ("ok" if hits else "unresolved")
+
+    def from_file(self, loc: str, importer: str) -> tuple[list[str], str]:
+        """``<import resource>``를 파일로 찾는다. 접두사가 없으면 가져오는 파일의 폴더 기준이다."""
+        loc = loc.strip()
+        if not loc or "${" in loc:
+            return [], "placeholder" if loc else "unresolved"
+        pre, rest = _split_prefix(loc)
+        if pre == "other":
+            return [], "unresolved"
+        if pre:
+            hits = self._cp(rest)
+            return hits, ("ok" if hits else "unresolved")
+        tail = rest.lstrip("/")
+        cp = self.tree.cp_of(importer)
+        if cp is not None:
+            joined = _norm(posixpath.join(posixpath.dirname(cp), tail))
+            hits = self._cp(joined) if joined else []
+        else:
+            w = self.tree.web_of(importer)
+            if w is not None:
+                joined = _norm(posixpath.join(posixpath.dirname(w[1]), tail))
+                hits = self._web(w[0], joined) if joined else []
+            else:
+                joined = _norm(posixpath.join(posixpath.dirname(importer), tail))
+                hits = [joined] if joined and joined in self.tree.fileset else []
+        return hits, ("ok" if hits else "unresolved")
+
+    def resource(self, loc: str) -> list[str]:
+        """properties 위치를 파일로 찾는다. 접두사가 없으면 webapp에서 먼저 찾고 다음에 classpath에서 찾는다.
+        ``${…}``는 아무 이름으로 보고 맞는 파일을 모두 반환한다."""
+        loc = _PLACEHOLDER.sub("*", loc.strip())
+        if not loc or "${" in loc:
+            return []
+        pre, rest = _split_prefix(loc)
+        if pre == "other":
+            return []
+        if pre:
+            return self._cp(rest)
+        for w in self.tree.webapps:
+            hits = self._web(w, rest)
+            if hits:
+                return hits
+        return self._cp(rest)
+
+
+# ---- 진입점 ---------------------------------------------------------------------------
+
+
+def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource: DatasourceScan, *,
+                  boot_module: str, taken: frozenset[str] = frozenset(),
+                  rules: dict[str, Any] | None = None) -> ContextCarry:
+    """원본 트리의 빈 설정 파일과 그 파일이 가리키는 properties 파일을 옮길 내용으로 만든다.
+    ``own``은 옮긴 클래스와 옮기지 않은 클래스다. ``taken``은 결과 프로젝트에 이미 있는 경로다.
+    파일 경로는 출력 루트 기준이고 ``boot_module`` 아래다. 옮길 것이 없으면 빈 결과를 반환한다.
+    예외를 던지지 않는다. 내부에서 실패하면 ``errors``에 남긴 빈 결과를 반환한다.
+    표(``rules``)가 dict가 아니거나 표의 항목이 빠져 있으면 빠진 항목은 기본 표에서 읽는다.
+    기본 표도 읽지 못하면 아무것도 옮기지 않고 ``errors``에 남긴다."""
+    try:
+        table = _complete_rules(rules)
+        if table is None:
+            reason = f"the context carry table {RULES_FILE} could not be read; no bean definition file was carried"
+            return ContextCarry(errors=[reason])
+        with cx.gc_paused():
+            return _Carry(Path(src_root), own, fw, datasource, boot_module, taken, _Rules(table)).run()
+    except Exception as e:  # noqa: BLE001 - 프로젝트 파일 때문에 전환 전체를 멈추지 않는다
+        return ContextCarry(errors=[f"context carry stopped: {e.__class__.__name__}"])
+
+
+REQUIRED_KEYS = ("replaced", "web_layer", "kept_elements", "web_namespaces", "properties_beans", "message_beans",
+                 "jndi", "limits")
+
+
+def _complete_rules(rules: Any) -> dict[str, Any] | None:
+    """받은 표에 빠진 항목을 기본 표로 채워 반환한다. 필요한데 기본 표를 읽지 못하면 None이다.
+
+    A table without ``kept_elements`` would remove every placeholder and scan element, so a missing key is never
+    read as "empty": it comes from the shipped file."""
+    given = rules if isinstance(rules, dict) else {}
+    if all(k in given for k in REQUIRED_KEYS):
+        return given
+    default = load_context_rules()
+    if not all(k in default for k in REQUIRED_KEYS):
+        return None
+    return {**default, **{k: v for k, v in given.items() if k in REQUIRED_KEYS}}
+
+
+class _Carry:
+    """빈 설정 옮기기 한 번의 상태를 담는 클래스."""
+
+    def __init__(self, root: Path, own: OwnCarry, fw: FrameworkTypes, ds: DatasourceScan, boot: str,
+                 taken: frozenset[str], rules: _Rules) -> None:
+        self.root, self.own, self.fw, self.ds, self.rules = root, own, fw, ds, rules
+        self.res_dir = posixpath.join(boot.strip("/"), "src/main/resources") if boot.strip("/") else "src/main/resources"
+        self.used: set[str] = set(taken)
+        self.result = ContextCarry()
+        self.rows = self.result.rows
+        self.tree = _Tree(root, rules, self.result.errors)
+        self.resolve = _Resolver(self.tree)
+        self.files: dict[str, _File] = {}
+        self.order = 0
+        self.root_order: list[str] = []
+        self.kept_datasource: _Decl | None = None
+
+    # ---- 행 -------------------------------------------------------------------------------
+
+    def row(self, kind: str, name: str, why: str, *, cls: str = "", file: str = "", ref: str = "") -> None:
+        self.rows.append(LeftRow(kind=kind, name=_shown(name), why=why, cls=cls[:NAME_CAP], file=file,
+                                 ref=_shown(ref)))
+
+    # ---- 파일 읽기 -------------------------------------------------------------------------
+
+    def read(self, rel: str) -> _File:
+        f = self.files.get(rel)
+        if f is not None:
+            return f
+        self.order += 1
+        f = self.files[rel] = _File(rel=rel, order=self.order)
+        data, problem = cx.read_xml_bytes(self.tree.path(rel), self.rules.xml)
+        if data is None:
+            f.problem = problem
+            return f
+        doc, problem = cx.parse_xml(data, self.rules.xml)
+        if doc is None:
+            f.problem = problem
+            return f
+        if not cx.beans_root(doc):
+            f.problem = "not-beans-root"
+            return f
+        f.doc = doc
+        f.index = {id(el): i for i, el in enumerate(doc.elements)}
+        if any(el.ns in self.rules.web_namespaces for el in doc.elements):
+            f.web = "content"
+        else:
+            for el in _top_elements(doc):
+                if el.local == "bean" and el.ns == doc.root.ns and self.rules.web_file_class(el.get("class").strip()):
+                    f.web = "content"
+                    break
+        return f
+
+    # ---- 루트 위치 -------------------------------------------------------------------------
+
+    def _web_models(self) -> list[tuple[str, str, Any]]:
+        out = []
+        for rel in self.tree.web_xmls:
+            data = _read_capped(self.tree.path(rel), WEB_XML_BYTES)
+            if data is None:
+                self.result.errors.append(f"{rel}: could not be read; the contexts it declares were not looked at")
+                continue
+            try:
+                text = data.decode(pom_encoding(data), "replace")
+            except LookupError:
+                text = data.decode("utf-8", "replace")
+            webapp = rel[:-len("WEB-INF/web.xml")].rstrip("/")
+            out.append((rel, webapp, parse_web_xml(text, rel)))
+        return out
+
+    def _spring_file(self, rel: str) -> bool:
+        if not rel.lower().endswith(".xml"):
+            return False
+        # 앞부분만 읽어 본다. 큰 파일도 앞부분으로 판단한다
+        data = _read_capped(self.tree.path(rel), SNIFF_BYTES, head=True)
+        return data is not None and _sniff_beans(data)
+
+    def roots(self) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
+        """루트 위치에서 찾은 파일과 dispatcher가 선언한 파일을 반환한다. 찾지 못한 위치는 행으로 남긴다.
+        첫 목록은 (파일, 쓰인 위치, 선언한 파일)이다."""
+        found: list[tuple[str, str, str]] = []
+        web_files: list[tuple[str, str]] = []
+        declared = False
+        norules = _NoRules()
+        for rel, webapp, model in self._web_models():
+            dispatchers = webplan.dispatcher_servlets(model, norules)
+            dispatcher_names = {name for name, _loc in dispatchers}
+            for _servlet, loc in dispatchers:
+                hits, _state = self.resolve.from_web(loc, webapp)
+                web_files += [(h, rel) for h in hits]
+            locs: list[str] = []
+            if CONTEXT_PARAM in model.context_params:
+                locs = [x for x in _SPLIT.split(model.context_params[CONTEXT_PARAM]) if x]
+            elif any(str(cls).strip().endswith(LOADER_SUFFIX) for cls in model.listeners):
+                locs = [DEFAULT_ROOT]
+            # 다른 param-value가 Spring 빈 설정 파일을 가리키면 그 파일도 루트로 본다
+            others: list[str] = []
+            for key, value in model.context_params.items():
+                if key != CONTEXT_PARAM:
+                    others += [x for x in _SPLIT.split(value or "")]
+            for s in model.servlets:
+                if s.name not in dispatcher_names:
+                    others += [x for v in s.init_params.values() for x in _SPLIT.split(v or "")]
+            for flt in model.filters:
+                others += [x for v in flt.init_params.values() for x in _SPLIT.split(v or "")]
+            for loc in locs:
+                declared = True
+                hits, _state = self.resolve.from_web(loc, webapp)
+                if not hits:
+                    self.row(KIND_CONTEXT, loc, "unresolved", file=rel)
+                found += [(h, loc, rel) for h in hits]
+            for token in others:
+                if not token.lower().endswith(".xml") or "${" in token:
+                    continue
+                hits, _state = self.resolve.from_web(token, webapp)
+                hits = [h for h in hits if self._spring_file(h) and h not in {w for w, _ in web_files}]
+                if hits:
+                    declared = True
+                    found += [(h, token, rel) for h in hits]
+        if not declared:
+            found += self._fallback_roots()
+        return found, web_files
+
+    def _fallback_roots(self) -> list[tuple[str, str, str]]:
+        ds = self.ds.bean_file or self.ds.info.source
+        if ds and ds in self.tree.fileset and ds.lower().endswith(".xml") and self._spring_file(ds):
+            return [(ds, ds, "")]
+        out = []
+        for rel in self.tree.files:
+            cp, w = self.tree.cp_of(rel), self.tree.web_of(rel)
+            named = cp == ROOT_NAME or (w is not None and w[1] == "WEB-INF/" + ROOT_NAME)
+            if named and self._spring_file(rel):
+                out.append((rel, rel, ""))
+        return out
+
+    # ---- 따라가기 --------------------------------------------------------------------------
+
+    def follow(self, starts: list[str], web: bool) -> None:
+        """파일과 그 파일이 가져오는 파일을 모두 읽는다. ``web``이면 서블릿 컨텍스트로 표시한다."""
+        todo = list(starts)
+        seen: set[str] = set()
+        while todo:
+            rel = todo.pop(0)
+            if rel in seen:
+                continue
+            seen.add(rel)
+            if len(self.files) >= self.rules.max_files and rel not in self.files:
+                self.result.errors.append(f"more than {self.rules.max_files} bean definition files are reached; "
+                                          "the rest was not read")
+                break
+            f = self.read(rel)
+            if web:
+                if f.root:
+                    continue
+                f.web = "servlet"
+            else:
+                f.root = True
+            if f.doc is None:
+                continue
+            if not f.decls:
+                self.declare(f)
+            for imp in f.imports:
+                todo += [t for t in imp.targets if t not in seen]
+
+    def declare(self, f: _File) -> None:
+        """파일의 최상위 요소를 선언으로 만든다. ``<import>``는 가리키는 파일도 찾는다."""
+        doc = f.doc
+        assert doc is not None
+        rns = doc.root.ns
+        for el in _top_elements(doc):
+            if el.ns == rns and el.local in _STANDARD_KEPT:
+                if el.local == "bean":
+                    d = _Decl(f, el, "bean", names=_bean_names(el), cls=el.get("class").strip())
+                elif el.local == "alias":
+                    alias = el.get("alias").strip()
+                    d = _Decl(f, el, "alias", names=[alias] if alias else [])
+                    target = _clean(el.get("name"))
+                    d.refs = [target] if target else []
+                elif el.local == "import":
+                    d = _Decl(f, el, "import", row_kind=KIND_CONTEXT)
+                    written = el.get("resource")
+                    hits, state = self.resolve.from_file(written, f.rel)
+                    if state == "ok" and ("*" in written or "?" in written):
+                        state = "pattern"
+                    f.imports.append(_Import(d, written, hits, state))
+                else:
+                    d = _Decl(f, el, "kept")
+            elif el.ns == JEE_NS and el.local == "jndi-lookup":
+                d = _Decl(f, el, "bean", names=[el.get("id").strip()] if el.get("id").strip() else [],
+                          cls=JNDI_CLASS)
+            elif self.rules.kept_element(el):
+                d = _Decl(f, el, "kept", names=[el.get("id").strip()] if el.get("id").strip() else [])
+            else:
+                d = _Decl(f, el, "removed", names=[el.get("id").strip()] if el.get("id").strip() else [],
+                          keep=False, why="not-carried", row_kind=KIND_ELEMENT)
+            if d.kind in ("bean", "kept"):
+                d.refs, d.parents = _refs_of(el)
+            f.decls.append(d)
+
+    # ---- 배치 -----------------------------------------------------------------------------
+
+    def place(self, rel: str, allow_prefix: bool) -> tuple[str, str, str]:
+        """옮겨 갈 출력 경로와 새 classpath 경로를 정한다. 못 옮기면 (빈 값, 빈 값, 이유)를 반환한다."""
+        cp = self.tree.cp_of(rel)
+        if cp is not None:
+            out = posixpath.join(self.res_dir, cp)
+            if out in self.used:
+                return "", "", "collision"
+            self.used.add(out)
+            return out, cp, ""
+        w = self.tree.web_of(rel)
+        if w is None:
+            return "", "", "unresolved"
+        under = w[1].removeprefix("WEB-INF/")
+        d, name = posixpath.split(under)
+        cand, i = under, 1
+        while posixpath.join(self.res_dir, cand) in self.used:
+            if not allow_prefix:
+                return "", "", "collision"
+            prefix = "webinf-" if i == 1 else f"webinf{i}-"
+            cand = posixpath.join(d, prefix + name) if d else prefix + name
+            i += 1
+        out = posixpath.join(self.res_dir, cand)
+        self.used.add(out)
+        return out, cand, ""
+
+    # ---- 실행 -----------------------------------------------------------------------------
+
+    def run(self) -> ContextCarry:
+        found, web_files = self.roots()
+        starts: list[str] = []
+        for rel, _loc, _by in found:
+            if rel not in starts:
+                starts.append(rel)
+        self.follow(starts, web=False)
+        self.follow([w for w, _ in web_files], web=True)
+        reached = sorted(self.files.values(), key=lambda f: f.order)
+        for f in reached:
+            if f.doc is None:
+                self.row(KIND_CONTEXT, f.rel, "unreadable", file=f.rel)
+            elif f.web:
+                self.row(KIND_CONTEXT, f.rel, "web-layer", file=f.rel)
+            else:
+                out, cp, why = self.place(f.rel, allow_prefix=True)
+                if why:
+                    self.row(KIND_CONTEXT, f.rel, why, file=f.rel)
+                else:
+                    f.out, f.cp, f.carried = out, cp, True
+        carried = [f for f in reached if f.carried]
+        self._not_declared()
+        if carried:
+            decls = [d for f in carried for d in f.decls]
+            self._imports(carried)
+            self._bean_rules(decls)
+            self._cascade(decls)
+            self._decl_rows(decls)
+            kept = self.kept_datasource
+            if kept is not None and kept.keep:
+                self.result.datasource_kept = {"name": kept.names[0] if kept.names else "", "file": kept.file.rel}
+            carried = self._drop_empty(carried)
+            prop_edits = self._properties(carried, [d for f in carried for d in f.decls])
+            self._outputs(carried, prop_edits)
+            self.result.imports = [f"classpath:{f.cp}" for f in self._tops(carried)]
+            self._not_scanned(carried)
+        else:
+            self._not_scanned([])
+        c = self.result.counts
+        c.setdefault("context_files", len(carried))
+        c["beans"] = sum(1 for f in carried for d in f.decls if d.kind == "bean" and d.keep
+                         and d.el.local == "bean")
+        c.setdefault("properties", 0)
+        c.setdefault("aliases", 0)
+        return self.result
+
+    # ---- 가져오기 --------------------------------------------------------------------------
+
+    def _imports(self, carried: list[_File]) -> None:
+        """옮긴 파일의 ``<import>``를 정리한다. 가리키는 파일을 옮기지 않으면 그 요소를 뺀다."""
+        for f in carried:
+            for imp in f.imports:
+                d = imp.decl
+                if imp.state in ("placeholder", "unresolved"):
+                    d.keep, d.why = False, "unresolved"
+                    self.row(KIND_CONTEXT, imp.written, "unresolved", file=f.rel)
+                    continue
+                if imp.state == "pattern":
+                    continue
+                if not any(self.files[t].carried for t in imp.targets if t in self.files):
+                    # 가리키는 파일에는 이미 행이 있다. 요소만 뺀다
+                    d.keep, d.why, d.row_kind = False, "", ""
+
+    def _has_content(self, f: _File) -> bool:
+        """옮긴 뒤에도 하는 일이 있는 선언이 파일에 남아 있으면 True를 반환한다.
+        남은 빈, 남긴 별칭, 남은 이름공간 요소와 ``<alias>``, 옮기는 파일을 가져오는 ``<import>``가 그렇다."""
+        for d in f.decls:
+            # 대신 쓰는 빈의 별칭은 다른 파일의 참조를 풀어 준다
+            if d.aliases:
+                return True
+            if not d.keep or (d.kind == "kept" and d.el.local == "description"):
+                continue
+            if d.kind == "import":
+                imp = next((i for i in f.imports if i.decl is d), None)
+                if imp is None or not any(self.files[t].carried for t in imp.targets if t in self.files):
+                    continue
+            return True
+        return False
+
+    def _drop_empty(self, carried: list[_File]) -> list[_File]:
+        """남는 선언도 남긴 별칭도 없는 파일은 옮기지 않고, 그 파일을 가져오던 ``<import>``도 뺀다.
+        더 바뀌지 않을 때까지 반복한다. 빠진 빈마다 이미 행이 있으므로 파일에는 행을 남기지 않는다."""
+        changed = True
+        while changed:
+            changed = False
+            for f in carried:
+                if not f.carried or self._has_content(f):
+                    continue
+                f.carried = False
+                self.used.discard(f.out)
+                changed = True
+            for f in carried:
+                for imp in f.imports:
+                    d = imp.decl
+                    if d.keep and imp.state == "ok" and not any(
+                            self.files[t].carried for t in imp.targets if t in self.files):
+                        d.keep, d.why, d.row_kind = False, "", ""
+                        changed = True
+        return [f for f in carried if f.carried]
+
+    def _tops(self, carried: list[_File]) -> list[_File]:
+        """애플리케이션 클래스가 불러올 파일을 반환한다. 옮긴 다른 파일이 가져오지 않는 루트 파일이다."""
+        edges: dict[str, list[str]] = {}
+        imported: set[str] = set()
+        for f in carried:
+            for imp in f.imports:
+                if not imp.decl.keep:
+                    continue
+                for t in imp.targets:
+                    tf = self.files.get(t)
+                    if tf is not None and tf.carried:
+                        edges.setdefault(f.rel, []).append(t)
+                        imported.add(t)
+        tops = [f for f in carried if f.rel not in imported]
+        reach: set[str] = set()
+
+        def visit(start: str) -> None:
+            todo = [start]
+            while todo:
+                cur = todo.pop()
+                if cur in reach:
+                    continue
+                reach.add(cur)
+                todo += edges.get(cur, [])
+
+        for f in tops:
+            visit(f.rel)
+        # 서로 가져오는 파일만 남은 고리는 처음 읽은 파일을 불러온다
+        for f in carried:
+            if f.rel not in reach:
+                tops.append(f)
+                visit(f.rel)
+        return tops
+
+    # ---- 빈 규칙 ---------------------------------------------------------------------------
+
+    def _class_of(self, el: cx.XmlElement, by_name: dict[str, cx.XmlElement]) -> str:
+        cur, depth = el, 0
+        while cur is not None and depth < self.rules.max_depth:
+            cls = cur.get("class").strip()
+            if cls:
+                return cls
+            parent = _clean(cur.get("parent"))
+            cur = by_name.get(parent) if parent else None
+            depth += 1
+        return ""
+
+    def _class_rule(self, cls: str) -> tuple[str, str, _Family | None] | None:
+        if not cls:
+            return None
+        family = self.rules.family(cls)
+        if family is not None:
+            return "replaced", family.stands_in, family
+        if self.rules.web(cls):
+            return "web-layer", cls, None
+        outer = cls.split("$", 1)[0]
+        if self.own.is_own(outer):
+            return ("class-left", outer, None) if self.own.left_row(outer) is not None else None
+        if self.fw.owns(cls):
+            return "framework-class", cls, None
+        return None
+
+    def _is_chosen(self, d: _Decl, el: cx.XmlElement) -> bool:
+        """데이터소스 단계가 고른 선언이면 True를 반환한다. application.yml에 옮겼는지는 따지지 않는다."""
+        ds = self.ds
+        if not ds.bean_file or d.file.rel != ds.bean_file:
+            return False
+        if ds.bean_ordinal >= 0:
+            return d.file.index.get(id(el), -1) == ds.bean_ordinal
+        return bool(ds.bean_id) and ds.bean_id in _bean_names(el)
+
+    def _bean_rules(self, decls: list[_Decl]) -> None:
+        by_name: dict[str, cx.XmlElement] = {}
+        for d in decls:
+            if d.kind == "bean":
+                for n in d.names:
+                    by_name.setdefault(n, d.el)
+        for d in decls:
+            if d.kind == "bean" and d.el.local == "bean":
+                d.cls = self._class_of(d.el, by_name)
+        ds_family = next((f for f in self.rules.families if f.name == self.rules.jndi_family), None)
+        done = self._datasource_rule(decls, ds_family)
+        first_of: set[str] = set()
+        for d in decls:
+            if d.kind != "bean" or id(d) in done or d.cls in self.rules.jndi_classes:
+                continue
+            hit = self._class_rule(d.cls)
+            if hit is not None and hit[2] is ds_family and ds_family is not None:
+                # 데이터소스 묶음은 위에서 정했다. 여기 오는 것은 남길 선언이다
+                continue
+            if hit is not None:
+                d.keep, d.why, d.ref = False, hit[0], hit[1]
+                family = hit[2]
+                if family is not None and family.alias:
+                    d.stand_in = family.alias
+                    if family.name not in first_of:
+                        first_of.add(family.name)
+                        d.aliases = [n for n in d.names if n != family.alias]
+                continue
+            # 안쪽 빈이 빠지면 바깥 빈도 함께 뺀다. 안쪽 데이터소스는 빈으로 등록되지 않으므로 그대로 둔다
+            for inner in _descendants(d.el):
+                if inner is d.el or inner.local != "bean" or inner.ns != d.el.ns:
+                    continue
+                ihit = self._class_rule(self._class_of(inner, by_name))
+                if ihit is not None and not (ds_family is not None and ihit[2] is ds_family):
+                    d.keep, d.why, d.ref = False, ihit[0], ihit[1]
+                    break
+
+    def _datasource_rule(self, decls: list[_Decl], ds_family: _Family | None) -> set[int]:
+        """결과에 데이터소스가 정확히 하나 남도록 데이터소스 선언을 정하고, 정한 선언의 id 집합을 반환한다.
+        application.yml에 DB 연결이 있으면 데이터소스 단계가 고른 선언을 빼고 별칭을 남긴다.
+        없으면 프로젝트가 연결하는 선언 하나를 그대로 두고 ``datasource_kept``에 남긴다.
+        그 선언이 JNDI 조회면 남기지 않고 ``spring.datasource`` 설정으로 대신한다고 기록한다.
+        나머지 데이터소스 선언은 ``other-datasource``로 뺀다.
+
+        Spring Boot creates its own datasource, and the beans that depend on a single datasource (transaction
+        manager, JdbcTemplate, MyBatis session factory), only when exactly one ``DataSource`` bean exists; a second
+        definition beside the one of application.yml would switch that off. So a definition is ``replaced`` only
+        when application.yml holds the replacement (``info.configured``, ``ref`` = ``application.yml``). Without it the
+        primary is the definition the datasource step chose (a JNDI lookup only with evidence, ``_jndi_datasource``),
+        else the first datasource-family definition in file order. A primary that is not a JNDI lookup stays as
+        written and is recorded in ``datasource_kept``. A JNDI primary cannot work on the embedded Tomcat, so it is
+        removed like the configured case with ``ref`` = ``spring.datasource`` (what the requester fills) and nothing
+        is recorded. Every other one is ``other-datasource`` with no related name and no alias. Inner
+        beans are never registered as beans, so an inner datasource is not counted here."""
+        as_datasource = self._datasource_uses(decls)
+        jndi = self.rules.jndi_classes
+
+        def is_datasource(d: _Decl) -> bool:
+            if d.cls in jndi:
+                return ds_family is not None and self._jndi_datasource(d, as_datasource)
+            if self._is_chosen(d, d.el):
+                return True
+            return ds_family is not None and ds_family.matches(d.cls)
+
+        found = [d for d in decls if d.kind == "bean" and is_datasource(d)]
+        chosen = next((d for d in found if self._is_chosen(d, d.el)), None)
+        configured = self.ds.info.configured
+        primary = chosen if configured else (chosen or (found[0] if found else None))
+        # JNDI 조회는 내장 Tomcat에서 동작하지 않는다. 남기지 않고 spring.datasource 설정으로 대신한다
+        if configured:
+            replaced_by = "application.yml"
+        elif primary is not None and primary.cls in jndi:
+            replaced_by = "spring.datasource"
+        else:
+            replaced_by = ""
+        for d in found:
+            if d is primary and replaced_by:
+                d.keep, d.why, d.ref = False, "replaced", replaced_by
+                d.stand_in = "dataSource"
+                d.aliases = [n for n in d.names if n != d.stand_in]
+            elif d is primary:
+                self.kept_datasource = d
+            else:
+                d.keep, d.why, d.ref = False, "other-datasource", ""
+                if replaced_by:
+                    # 대신 쓰는 데이터소스가 dataSource라는 이름으로 등록된다
+                    d.stand_in = "dataSource"
+        return {id(d) for d in found}
+
+    def _datasource_uses(self, decls: list[_Decl]) -> set[str]:
+        """데이터소스로 쓰이는 빈 이름을 반환한다.
+        ``dataSource``라는 속성이나 생성자 인수로 넘기는 이름과 대신 쓰는 빈 묶음의 빈이 가리키는 이름이다."""
+        out: set[str] = set()
+        for d in decls:
+            if d.kind not in ("bean", "kept"):
+                continue
+            if d.cls and d.cls not in self.rules.jndi_classes and self.rules.family(d.cls) is not None:
+                out.update(d.refs)
+            for el in _descendants(d.el):
+                for a in el.attrs:
+                    if a.ns in (cx.P_NS, cx.C_NS) and a.local == "dataSource-ref" and _clean(a.value):
+                        out.add(_clean(a.value))
+                if el.local in ("property", "constructor-arg") and el.get("name") == "dataSource":
+                    ref = _clean(el.get("ref"))
+                    for ch in el.children:
+                        if ch.local == "ref":
+                            ref = ref or _clean(ch.get("bean") or ch.get("local"))
+                    if ref:
+                        out.add(ref)
+        return out
+
+    def _jndi_datasource(self, d: _Decl, as_datasource: set[str]) -> bool:
+        """JNDI 조회 빈이 데이터소스라는 근거가 있으면 True를 반환한다.
+        기대 타입이 ``javax.sql.DataSource``이거나, JNDI 이름에 ``jdbc``가 있거나, 데이터소스로 넘겨지는 경우다."""
+        el = d.el
+        values: dict[str, str] = {a.local: a.value.strip() for a in el.attrs if not a.prefix}
+        for p in el.children:
+            if p.local == "property" and p.get("name"):
+                v = p.get("value")
+                if not v:
+                    v = next((cx.element_text(d.file.doc, ch)[0] for ch in p.children if ch.local == "value"), "")
+                values[p.get("name")] = v.strip()
+        for key in ("expected-type", "expectedType", "proxy-interface", "proxyInterface"):
+            if values.get(key) in self.rules.jndi_types:
+                return True
+        name = (values.get("jndi-name") or values.get("jndiName") or "").lower()
+        if any(w in name for w in self.rules.jndi_words):
+            return True
+        return any(n in as_datasource for n in d.names)
+
+    # ---- 연쇄 제거 -------------------------------------------------------------------------
+
+    def _cascade(self, decls: list[_Decl]) -> None:
+        """빠진 빈을 가리키는 선언을 더 바뀌지 않을 때까지 뺀다. 작업 목록으로 한 번씩만 본다."""
+        kept: dict[str, int] = {}
+        total: dict[str, int] = {}
+        referrers: dict[str, list[_Decl]] = {}
+        heirs: dict[str, list[_Decl]] = {}
+        provided: set[str] = set()
+        for d in decls:
+            for n in d.names:
+                total[n] = total.get(n, 0) + 1
+                if d.keep:
+                    kept[n] = kept.get(n, 0) + 1
+            for r in d.refs:
+                referrers.setdefault(r, []).append(d)
+            for r in d.parents:
+                heirs.setdefault(r, []).append(d)
+            if not d.keep and d.stand_in:
+                # 생성한 프로젝트가 같은 이름의 빈을 제공한다
+                provided.add(d.stand_in)
+                provided.update(d.aliases)
+        todo = [n for n in total if kept.get(n, 0) == 0]
+        while todo:
+            name = todo.pop()
+            # 부모 빈 정의가 없어지면 대신 쓰는 빈이 있어도 물려받을 정의가 없다
+            users = list(heirs.get(name, ()))
+            if name not in provided:
+                users += referrers.get(name, ())
+            for d in users:
+                if not d.keep:
+                    continue
+                d.keep, d.why, d.ref = False, "refers-to-left", name
+                for n in d.names:
+                    kept[n] -= 1
+                    if kept[n] == 0:
+                        todo.append(n)
+
+    def _decl_rows(self, decls: list[_Decl]) -> None:
+        for d in decls:
+            if d.keep or not d.row_kind or d.why == "unresolved":
+                continue
+            file = d.file.rel
+            if d.row_kind == KIND_ELEMENT:
+                self.row(KIND_ELEMENT, d.el.qname, "not-carried", file=file)
+            else:
+                self.row(KIND_BEAN, d.label, d.why, cls=d.cls, file=file, ref=d.ref)
+            if d.aliases:
+                self.result.counts["aliases"] = self.result.counts.get("aliases", 0) + len(d.aliases)
+
+    # ---- properties -----------------------------------------------------------------------
+
+    def _properties(self, carried: list[_File], decls: list[_Decl]) -> dict[str, list[SpanEdit]]:
+        """남는 요소가 가리키는 properties 파일을 옮기고, 옮긴 파일을 가리키는 값을 고칠 편집을 반환한다."""
+        edits: dict[str, list[SpanEdit]] = {}
+        moved: dict[str, str] = {}              # 원본 파일과 새 classpath 경로
+        carried_props: list[str] = []
+
+        def carry(rel: str, allow_prefix: bool) -> str:
+            if rel in moved:
+                return moved[rel]
+            out, cp, why = self.place(rel, allow_prefix)
+            if why:
+                self.row(KIND_PROPERTY, rel, why, file=rel)
+                moved[rel] = ""
+                return ""
+            moved[rel] = cp
+            data = _read_capped(self.tree.path(rel), self.rules.max_properties)
+            if data is None:
+                self.used.discard(out)
+                self.result.errors.append(f"{rel}: larger than {self.rules.max_properties} bytes or unreadable; "
+                                          "not carried")
+                moved[rel] = ""
+                return ""
+            # 프로젝트의 파일이므로 바이트를 그대로 옮긴다. 값은 어떤 행에도 쓰지 않는다
+            self.result.files.append(CarriedBytes(path=out, text=data.decode("latin-1"), data=data))
+            carried_props.append(rel)
+            return cp
+
+        for src in self._prop_sources(decls):
+            f, doc = src.file, src.file.doc
+            assert doc is not None
+            tokens = _LIST_SEP.split(src.value)
+            changed = False
+            for i in range(0, len(tokens), 2):
+                tok = tokens[i].strip()
+                if not tok:
+                    continue
+                new = self._prop_token(tok, src, carry)
+                if new is not None and new != tok:
+                    tokens[i] = tokens[i].replace(tok, new)
+                    changed = True
+            if not changed:
+                continue
+            value = "".join(tokens)
+            if src.attr is not None:
+                edits.setdefault(f.rel, []).append(SpanEdit(src.attr.vstart, src.attr.vend,
+                                                            cx.xml_attr_bytes(value, doc.encoding)))
+            elif src.el is not None:
+                esc = value.replace("&", "&amp;").replace("<", "&lt;").encode(doc.encoding, "xmlcharrefreplace")
+                edits.setdefault(f.rel, []).append(SpanEdit(src.el.tag_end, src.el.close_start, esc))
+        self.result.counts["properties"] = len(carried_props)
+        return edits
+
+    def _prop_token(self, tok: str, src: _PropSource, carry) -> str | None:
+        """위치 하나를 옮기고 새 위치를 반환한다. 고칠 필요가 없으면 None이다."""
+        if src.bundle:
+            return self._bundle_token(tok, src, carry)
+        hits = [h for h in self.resolve.resource(tok) if h.lower().endswith(".properties")]
+        if not hits:
+            if not src.ignore_missing:
+                self.row(KIND_PROPERTY, tok, "file-missing", file=src.file.rel)
+            return None
+        pre, rest = _split_prefix(tok)
+        if "${" in tok:
+            cps = [carry(h, allow_prefix=False) for h in hits]
+            path = rest.lstrip("/")
+            # 플레이스홀더가 든 webapp 위치는 WEB-INF를 뗀 classpath 위치로 바꾼다
+            if (not pre and all(cps) and path.startswith("WEB-INF/")
+                    and all(self.tree.cp_of(h) is None for h in hits)):
+                return "classpath:" + path[len("WEB-INF/"):]
+            return None
+        cps = [carry(h, allow_prefix=len(hits) == 1) for h in hits]
+        if len(hits) != 1 or not cps[0]:
+            return None
+        after = _norm(rest.lstrip("/")) if pre in ("", "classpath:", "classpath*:") else None
+        return None if after == cps[0] else f"classpath:{cps[0]}"
+
+    def _bundle_token(self, tok: str, src: _PropSource, carry) -> str | None:
+        pre, rest = _split_prefix(tok)
+        if pre == "other" or "${" in tok:
+            return None
+        base = rest.lstrip("/")
+        if src.bundle == "rb" and "/" not in base:
+            base = base.replace(".", "/")
+        rx = re.compile(re.escape(base) + r"(?:_[^/]*)?\.properties\Z")
+        hits: list[str] = []
+        web = False
+        if not pre and src.bundle == "rr":
+            for w in self.tree.webapps:
+                hits = sorted(f for (wa, wp), f in self.tree.by_web.items() if wa == w and rx.match(wp))
+                if hits:
+                    web = self.tree.cp_of(hits[0]) is None
+                    break
+        if not hits:
+            hits = sorted(f for cp, fs in self.tree.by_cp.items() if rx.match(cp) for f in fs)
+        if not hits:
+            self.row(KIND_PROPERTY, tok, "file-missing", file=src.file.rel)
+            return None
+        cps = [carry(h, allow_prefix=False) for h in hits]
+        if not web or not all(cps):
+            return None
+        return "classpath:" + base.removeprefix("WEB-INF/")
+
+    def _prop_sources(self, decls: list[_Decl]) -> list[_PropSource]:
+        out: list[_PropSource] = []
+        for d in decls:
+            if not d.keep or d.kind not in ("bean", "kept"):
+                continue
+            el, f = d.el, d.file
+            if el.ns in (CONTEXT_NS, cx.SCHEMA_BASE + "util") and el.local in ("property-placeholder", "properties",
+                                                                                "property-override"):
+                a = el.attr("location")
+                if a is not None and a.plain:
+                    out.append(_PropSource(f, a.value, attr=a,
+                                           ignore_missing=_truthy(el.get("ignore-resource-not-found"))))
+                continue
+            for bean in _descendants(el):
+                if bean.local != "bean" or bean.ns != f.doc.root.ns:
+                    continue
+                cls = bean.get("class").strip()
+                bundle = ""
+                if cls in self.rules.msg_classes:
+                    bundle, names = ("rb" if cls.endswith(".ResourceBundleMessageSource") else "rr"), self.rules.msg_props
+                elif cls in self.rules.prop_classes:
+                    names = self.rules.prop_props
+                else:
+                    continue
+                ignore = any(p.local == "property" and p.get("name") == "ignoreResourceNotFound"
+                             and _truthy(p.get("value")) for p in bean.children)
+                for p in bean.children:
+                    if p.local != "property" or p.get("name") not in names:
+                        continue
+                    a = p.attr("value")
+                    if a is not None:
+                        if a.plain:
+                            out.append(_PropSource(f, a.value, attr=a, bundle=bundle, ignore_missing=ignore))
+                        continue
+                    for v in _descendants(p):
+                        if v.local == "value" and not v.children:
+                            text, plain = cx.element_text(f.doc, v)
+                            if plain and b"<![CDATA[" not in f.doc.data[v.tag_end:v.close_start]:
+                                out.append(_PropSource(f, text.strip(), el=v, bundle=bundle, ignore_missing=ignore))
+        return out
+
+    # ---- 출력 -----------------------------------------------------------------------------
+
+    def _outputs(self, carried: list[_File], prop_edits: dict[str, list[SpanEdit]]) -> None:
+        for f in carried:
+            doc = f.doc
+            assert doc is not None
+            removed: list[tuple[int, int]] = []
+            edits: list[SpanEdit] = []
+            for d in f.decls:
+                if d.keep:
+                    continue
+                if d.aliases:
+                    pairs = [(cx.xml_attr_bytes(d.stand_in, doc.encoding), cx.xml_attr_bytes(n, doc.encoding))
+                             for n in d.aliases]
+                    edits.append(SpanEdit(d.el.start, d.el.end, cx.alias_bytes(doc.root, doc.data, d.el.start, pairs)))
+                    removed.append((d.el.start, d.el.end))
+                else:
+                    s, e = cx.removal_span(doc.data, d.el.start, d.el.end)
+                    edits.append(SpanEdit(s, e, b""))
+                    removed.append((s, e))
+            inside = cx.SpanIndex(removed)
+            for imp in f.imports:
+                if imp.decl.keep and imp.state == "ok":
+                    new = self._import_value(f, imp)
+                    a = imp.decl.el.attr("resource")
+                    if new is not None and a is not None:
+                        edits.append(SpanEdit(a.vstart, a.vend, cx.xml_attr_bytes(new, doc.encoding)))
+            edits += [e for e in prop_edits.get(f.rel, []) if not inside.inside(e.start)]
+            data = cx.apply_spans(doc.data, edits)
+            self.result.files.append(CarriedBytes(path=f.out, text=data.decode(doc.encoding, "replace"), data=data))
+        self.result.counts["context_files"] = len(carried)
+
+    def _import_value(self, f: _File, imp: _Import) -> str | None:
+        """옮긴 뒤에도 같은 파일을 가리키면 None을, 아니면 새 ``classpath:`` 위치를 반환한다."""
+        target = next((self.files[t] for t in imp.targets if t in self.files and self.files[t].carried), None)
+        if target is None:
+            return None
+        pre, rest = _split_prefix(imp.written.strip())
+        if pre:
+            after = _norm(rest.lstrip("/"))
+        else:
+            after = _norm(posixpath.join(posixpath.dirname(f.cp), rest.lstrip("/")))
+        return None if after == target.cp else f"classpath:{target.cp}"
+
+    # ---- 선언되지 않은 파일과 스캔되지 않는 클래스 -----------------------------------------------
+
+    def _not_declared(self) -> None:
+        for rel in self.tree.files:
+            if rel in self.files or not rel.lower().endswith(".xml") or rel in self.tree.web_xmls:
+                continue
+            if self._spring_file(rel):
+                self.row(KIND_CONTEXT, rel, "not-declared", file=rel)
+
+    def _not_scanned(self, carried: list[_File]) -> None:
+        scans: list[tuple[list[re.Pattern[str]], list[str]]] = []
+        for f in carried:
+            for d in f.decls:
+                el = d.el
+                if not d.keep or el.ns != CONTEXT_NS or el.local != "component-scan":
+                    continue
+                if el.get("use-default-filters").strip().lower() == "false":
+                    continue
+                pats = [p for p in (_package_rx(b) for b in _SPLIT.split(el.get("base-package")) if b) if p]
+                excluded = [ch.get("expression").strip().rsplit(".", 1)[-1] for ch in el.children
+                            if ch.local == "exclude-filter" and ch.get("type", "annotation") == "annotation"]
+                scans.append((pats, excluded))
+        for fqn, annotation in sorted(self.own.stereotyped.items()):
+            pkg = fqn.rsplit(".", 1)[0] if "." in fqn else ""
+            simple = annotation.lstrip("@").rsplit(".", 1)[-1]
+            kinds = {simple, *_STEREO_PARENTS.get(simple, ())}
+            covered = any(any(p.match(pkg) for p in pats) and not kinds & set(excluded) for pats, excluded in scans)
+            if not covered:
+                self.row(KIND_CLASS, fqn, "not-scanned", file=self.own.carried.get(fqn, ""), ref=annotation)
+
+
+@dataclass
+class _PropSource:
+    file: _File
+    value: str
+    attr: cx.XmlAttr | None = None
+    el: cx.XmlElement | None = None
+    bundle: str = ""                    # rb: ResourceBundleMessageSource, rr: Reloadable…
+    ignore_missing: bool = False
+
+
+def _truthy(value: str) -> bool:
+    return (value or "").strip().lower() == "true"
+
+
+def _package_rx(base: str) -> re.Pattern[str] | None:
+    """component-scan의 base-package 하나를 패키지 이름에 맞추는 정규식으로 바꾼다. 플레이스홀더는 None이다."""
+    b = base.strip().rstrip(".")
+    if not b or "${" in b or len(b) > MAX_PATTERN:
+        return None
+    out, i = [], 0
+    while i < len(b):
+        if b.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif b[i] == "*":
+            out.append("[^.]*")
+            i += 1
+        else:
+            out.append(re.escape(b[i]))
+            i += 1
+    return re.compile("".join(out) + r"(?:\..*)?\Z")
+
+
+def _shown(name: str) -> str:
+    """행에 쓸 이름을 반환한다. 인증 정보로 보이는 것이 있으면 이름 대신 정해진 문구를 쓴다."""
+    n = (name or "").strip()
+    if not n:
+        return ""
+    if ("@" in n and ":" in n) or _credential_url(n):
+        return "(name withheld)"
+    return n[:NAME_CAP]
+
+
+def _credential_url(value: str) -> bool:
+    v = value.strip()
+    if not _SCHEME.match(v) or not ("//" in v or v.lower().startswith("jdbc:")):
+        return False
+    return may_carry_credentials(v)

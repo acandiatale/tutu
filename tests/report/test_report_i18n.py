@@ -667,6 +667,8 @@ def _loop_followup_lines() -> list[str]:
         *_convert_abort_lines(),
         # the conversion step's hand-over lines: nothing to convert, duplicate request mappings (sbmig/loop/convert.py)
         *_convert_followup_lines(),
+        # the two lines about the project's own code the conversion carried or left (sbmig.fwconvert.carry)
+        *_carry_lines(),
         # the framework upgrade's abort reasons and hand-over line (sbmig/loop/upgrade.py, Orchestrator._intake_upgrade)
         *_upgrade_lines(),
         # v2.1z-ax: libraries whose repository has the jar but no pom (sbmig.build.pomless.handover_line)
@@ -708,6 +710,11 @@ def _boot_split_lines(tmp_path, cfg) -> list[str]:
 def _convert_abort_lines() -> list[str]:
     from tests.report.test_convert_abort_reasons_ko import CASES
     return [reason for reason, _ in CASES]
+
+
+def _carry_lines() -> list[str]:
+    from tests.report.test_convert_carry_report import handover_lines as carry_handover_lines
+    return carry_handover_lines()
 
 
 def _convert_followup_lines() -> list[str]:
@@ -809,7 +816,7 @@ ALLOWED = ("차단 미러",)                  # Maven's own term (maven-default-
 GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역", "해결하지 못한 오류", "진행하지 않은 항목", "참고",
                   "운영자 확인 필요", "Ant 프로젝트의 pom.xml 생성", "ADF 규모", "프로젝트에 포함된 jar",
                   "클래스패스에 남은 javax API jar", "실행 전에 설정할 프로퍼티", "사내 프레임워크 프로젝트",
-                  "옮기지 않은 web.xml 설정",
+                  "옮기지 않은 web.xml 설정", "원본에서 옮긴 코드와 설정", "옮기지 않은 원본 코드와 설정",
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류", "Struts 1 규모", "모듈 밖 폴더 정리")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)

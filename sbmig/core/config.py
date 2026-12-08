@@ -1249,6 +1249,10 @@ class ConvertConfig(BaseModel):
     jdbc_drivers: dict[str, str] = Field(default_factory=_default_jdbc_drivers)
     # 규칙 파일(knowledge/fwconvert/rules.yml)에 덧씌울 값. 회사 activity 클래스, 외부 호출 낱말 등을 여기에 둔다
     rules: dict[str, Any] = Field(default_factory=dict)
+    # true면 원본의 클래스, 라이브러리, 빈 설정, properties를 결과 프로젝트에 옮긴다. false면 옮기지 않는다
+    carry_own: bool = True
+    # 프레임워크가 제공하는 클래스의 패키지 앞부분. 프레임워크 jar를 읽지 못하는 환경에서만 적는다
+    framework_packages: list[str] = Field(default_factory=list)
 
     def available(self) -> bool:
         """전환을 쓸 수 있으면 True를 반환한다. ``enabled``만 본다."""

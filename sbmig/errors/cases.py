@@ -111,6 +111,8 @@ SCOPE_COMPLETION = "eol-completion"
 COMPLETION_PREFIX = "eol-"
 # 프레임워크 검사 문장의 시작 부분. sbmig.loop.fixloop.FRAMEWORK_GUARD_PREFIX와 같아야 한다
 GUARD_NOTE = "framework project:"
+# 사내 규정 전환으로 만든 프로젝트의 검사 문장 머리. sbmig.fix.context와 수정 루프가 이 값을 가져다 쓴다
+CONVERSION_GUARD_NOTE = "converted project:"
 # 업그레이드를 적용한 실행의 프레임워크 검사 문장 머리(sbmig.loop.fixloop의 검사 문장). GUARD_NOTE로 시작한다
 UPGRADED_GUARD_NOTE = "framework project: upgraded to its Spring Boot line;"
 TEXT_CHARS = 4000
@@ -1532,7 +1534,8 @@ class CaseStore:
         if any(x in note for x in _NOT_RUN):
             return None
         # 프레임워크 검사가 되돌린 시도는 범위를 줄인 실행에서만 생긴다(_rebuild_runs가 범위를 정한다)
-        if t.result == "apply_failed" and GUARD_NOTE in note:
+        # 전환한 프로젝트의 검사가 되돌린 시도도 같다. 그 실행은 전체 범위다
+        if t.result == "apply_failed" and (GUARD_NOTE in note or CONVERSION_GUARD_NOTE in note):
             return OUT_OF_SCOPE
         return t.result
 
@@ -1599,10 +1602,15 @@ class CaseStore:
     def _rollback_scope(run_id: str, t: FixTry, upgraded: set[str]) -> str:
         """errors.jsonl에서 다시 만든, 프레임워크 검사가 되돌린 실행의 범위를 정한다.
         그 실행이 업그레이드를 적용한 실행으로 보이면 fw-upgrade, 아니면 jdk-jakarta다.
+        전환한 프로젝트의 검사가 되돌린 실행은 full이다.
 
         Upgraded = the try's note carries `UPGRADED_GUARD_NOTE` (the loop's guard sentence of an applied upgrade)
         or the case's own records name the run with scope `fw-upgrade`. Everything else keeps `SCOPE_REDUCED`, the
-        value every rebuilt rollback had before, so the records of runs that are not upgraded stay byte-identical."""
+        value every rebuilt rollback had before, so the records of runs that are not upgraded stay byte-identical.
+        A roll-back by the converted run's guard (`CONVERSION_GUARD_NOTE`, docs/INTERFACES.md "v2.1z-do") comes from
+        a full-scope run: `SCOPE_FULL`, as `credit` records it from the loop."""
+        if CONVERSION_GUARD_NOTE in (t.note or "") and GUARD_NOTE not in (t.note or ""):
+            return SCOPE_FULL
         if UPGRADED_GUARD_NOTE in (t.note or "") or (run_id and run_id in upgraded):
             return SCOPE_UPGRADED
         return SCOPE_REDUCED

@@ -5,7 +5,7 @@
 > 함께 읽을 파일: [13-framework-projects.md](13-framework-projects.md)(첫 번째 방법과 프레임워크 찾기), [06-company-rules-restructure.md](06-company-rules-restructure.md)(전환 뒤의 구조 정리), [03-run-debug-and-logs.md](03-run-debug-and-logs.md), [07-config-and-knowledge.md](07-config-and-knowledge.md)
 
 전환 규칙 전체(파일 종류, activity 분류, 이름 규칙, 생성하는 클래스, 확인 항목)는 `docs/FW-CONVERT.md` 에 있다. 이 파일은
-운영자가 실행을 읽고 진단하는 데 필요한 것만 쓴다. 프레임워크의 실제 이름은 저장소 어디에도 쓰지 않는다. 예시는 `Example`,
+운영자가 실행을 진단하는 데 필요한 것만 쓴다. 프레임워크의 실제 이름은 저장소 어디에도 쓰지 않는다. 예시는 `Example`,
 패키지는 `com.example` 이다.
 
 ## 1. 두 가지 처리 방법과 누가 고르나
@@ -30,20 +30,18 @@
 `_intake_convert`, 도우미는 `sbmig/loop/convert.py`, 변환기는 `sbmig/fwconvert/pipeline.py` `convert_project` 다.
 
 1. 쓸 수 있는지 본다: `convert.enabled`, 프레임워크 이름(`framework.name` 또는 아티팩트에서 만든 이름), 이름의 출처(3절). 안 되면 멈춘다(6절).
-2. `convert.versions` 에서 값이 빈 좌표는 저장소에서 최신 정식 릴리스를 찾는다(수정 루프의 버전 사전 시도와 같은 저장소 집합). 못 찾으면 멈춘다.
+2. `convert.versions` 에서 값이 빈 좌표는 저장소에서 최신 정식 릴리스를 찾는다. 못 찾으면 멈춘다.
 3. 규칙을 읽는다: `knowledge/fwconvert/rules.yml` 에 `convert.rules` 와 이름 설정을 덧씌운다.
 4. 변환기를 실행한다. 원본 트리는 읽기만 하고, 결과는 `out/<run id>/convert/out/` 에 쓴다. 순서는 파일 분류 → 이름 정하기 → SQL 파일을 MyBatis mapper 로 → 서비스 XML 을 서비스·저장소·컨트롤러 클래스로 → 화면이 부르는 주소 읽기 → Java 생성 → DB 연결 정보 읽기 → 뼈대(pom 다섯 개, 애플리케이션 클래스, Web MVC 설정, `application.yml`) → 화면 파일 복사, JSP 경로와 ajax 주소 고치기 → 화면 컨트롤러 → 경계 검사(받는 컨트롤러 없는 ajax 호출, 겹치는 주소, 복사되지 않은 화면 파일).
 5. 전환할 것이 없으면(서비스 XML 도 SQL 파일도 없음) 트리를 그대로 두고 `reduced` 처럼 계속한다(5절).
-6. 전환했으면 원본 web.xml 의 선언을 모은 뒤(7절) 작업 트리를 생성한 프로젝트로 바꾼다. `.git` 과 sbmig 의 실행 파일만 남고 as-is 파일은 모두 지워진다(as-is 는 첫 커밋에 남아 있다). 그리고 커밋 `convert: generated Spring Boot project` 를 만든다.
+6. 전환했으면 원본 web.xml 의 선언을 모은 뒤(7절) 작업 트리를 생성한 프로젝트로 바꾼다. as-is 는 첫 커밋에 남는다. 그리고 커밋 `convert: generated Spring Boot project` 를 만든다.
 
 그 뒤는 보통 이관이다. 분석은 모듈이 여럿인 Spring Boot 프로젝트(`SPRING_BOOT`)를 보고, 계획은 `transform.rewrite`(jdk21 +
 Spring Boot 4) → `restructure.boot_pom`(루트는 회사 부모와 필수 아티팩트, boot 모듈은 boot 부모, 나머지는 comp 부모) →
 `restructure.review` → `verify.build` 와 수정 루프 → 마무리 → 이어지는 취약점 조치다. 트리에 프레임워크가 없으므로 범위
-`jdk-jakarta` 도 프레임워크 플래그도 붙지 않는다. 루트 pom 이 없는 프레임워크 프로젝트도 이 방법으로는 받는다(생성한 트리에
-pom 이 있다).
+`jdk-jakarta` 도 프레임워크 플래그도 붙지 않는다. 루트 pom 이 없는 프레임워크 프로젝트도 이 방법으로는 받는다.
 
-코드 변경 화면(`codediff/`)과 `changes.patch` 는 전환 커밋을 기준으로 비교한다. 그래서 생성한 파일 수천 개가 아니라 그 뒤
-이관이 바꾼 것만 보인다.
+코드 변경 화면(`codediff/`)과 `changes.patch` 는 전환 커밋을 기준으로 비교하므로 그 뒤 이관이 바꾼 것만 보인다.
 
 ## 3. 이름은 어디서 오나
 
@@ -64,6 +62,8 @@ pom 이 있다).
 | `convert.versions` | MyBatis starter 하나, 값 `""` | 부모 pom 이 관리하지 않아 버전을 적어야 하는 의존성. 빈 값은 저장소의 최신 릴리스 |
 | `convert.jdbc_drivers` | 벤더별 드라이버 좌표 | 찾은 DB 의 드라이버를 boot 모듈에 넣는다. 없는 벤더는 확인 항목 `[DATASOURCE_DRIVER]` |
 | `convert.rules` | `{}` | `knowledge/fwconvert/rules.yml` 에 덧씌울 회사 값(회사 activity 클래스, 외부 호출 낱말 등, `docs/FW-CONVERT.md` 1절) |
+| `convert.carry_own` | `true` | 원본의 클래스, 라이브러리, Bean 설정 XML, properties 를 옮긴다(7절). `false` 면 이 기능 전과 같은 결과 |
+| `convert.framework_packages` | `[]` | 프레임워크 클래스의 패키지 앞부분. 프레임워크 jar 를 읽지 못하는 환경에서만 적는다 |
 | `framework.mode` | `upgrade` | 화면·CLI 가 고르지 않았을 때의 처리 방법(쓸 수 없는 서버에서는 `reduced`) |
 
 회사 값은 회사 `config/artifacts.yml` 에 적고 이미지를 다시 굽는다. 생성 pom 에는 안내서의 버전을 쓰지 않는다. Spring Boot
@@ -74,18 +74,18 @@ pom 이 있다).
 | 어디 | 무엇 |
 |---|---|
 | git | 두 번째 커밋 `convert: generated Spring Boot project`. 그 앞은 as-is, 그 뒤는 보통 이관의 커밋들 |
-| 플래그 | `framework-converted`(주의 코드가 아니다. 결과 줄의 `attn=` 에 들어가지 않는다). 원본 web.xml 에 결과에 없는 선언이 있으면 `webxml-not-carried`(역시 주의 코드가 아니다) |
+| 플래그 | `framework-converted`(주의 코드가 아니다. 결과 줄의 `attn=` 에 들어가지 않는다). 원본 web.xml 에 결과에 없는 선언이 있으면 `webxml-not-carried`. 원본 코드를 옮겼으면 `own-code-carried`, 결과에 없는 것이 있으면 `own-code-left`(모두 주의 코드가 아니다) |
 | 저널 | `framework_mode`, `framework_converted {framework, project, package, modules, counts, queue, errors, datasource, commit, removed}`. 전환할 것이 없으면 `framework_convert_skipped`(reason `nothing to convert`), dry run 이면 같은 이벤트에 reason `dry_run`. 전환했으면 `convert_web_xml {files, rows, counts}`(원본 web.xml 파일 수와 종류별 선언 수. 값은 없다) |
 | 로그 | `접수: 사내 규정 전환 시작 (…)`, `접수: 사내 규정 전환 완료 - <프로젝트> (<패키지>), 모듈 …, 확인 항목 N건, 오류 N건` |
-| 파일 | `out/<run id>/convert/queue.json`(확인 항목 전부, 원본 발췌 2,000자까지), `out/<run id>/convert/summary.json`(`report.json` 의 `conversion` 과 같은 내용) |
-| 교체 중 표시 | 작업 트리를 바꾸는 동안에만 `out/<run id>/convert/swap.json` 이 있다. 원본은 지우지 않고 `out/<run id>/convert/asis/` 로 옮겨 두었다가, 커밋이 끝나면 그 폴더를 없앤다. 실패하면 원본을 되돌린다. 실행이 끝났는데 이 파일이 남아 있으면 교체 도중 프로세스가 죽은 것이다: `state` 가 `moving` 이나 `incomplete` 이고, 원본 파일은 `asis_dir` 에 있다 |
-| `report.json` | `framework_mode`, `conversion`: `converted`, `framework`, `project`, `package`, `modules`, `commit`, `counts`, `datasource`(`configured:<벤더>`, `not_found`, `jndi`, `unknown_vendor`, `unresolved`), `queue`(발췌 없이 200건까지), `queue_total`, `unexposed`, `skipped`, `errors`, `web_xml`(원본 web.xml 선언 행, 200건까지), `web_xml_total` |
-| 한국어 보고서 | 머리 표 바로 아래 「<이름> 프레임워크 프로젝트를 사내 규정으로 전환했습니다」: 만든 프로젝트, 개수 표, 그 뒤에 실제로 한 단계(계획에 있던 단계만. 최종 빌드까지 갔으면 한 단계를, 그 빌드가 실패했으면 성공처럼 읽히지 않게 한 단계만 쓰고 결과는 머리 표에 맡긴다. 중간에 끝났으면 한 단계와 하지 않은 단계, 아무것도 못 했으면 그렇다고. `markdown.conversion_stages`), DB 연결, 「직접 확인해 주세요」(확인 항목을 종류별로 묶어 묶음마다 한 문장과 항목 20개까지), 「노출하지 않은 주소」(화면이 부르지 않아 뺀 주소), 「주소가 없는 서비스 기능」(`unexposed` 의 `no address: …` 줄: 서비스 클래스에는 있지만 주소가 없는 메서드와 그 이유), 「읽지 않은 파일」, 「전환 중 남은 오류」. DB 연결 다음에 「옮기지 않은 web.xml 설정」(원본 web.xml 선언 표와 할 일, 선언이 있을 때만). 「확인해 주세요」의 첫 항목이 이 절을 가리킨다. web.xml 선언이 있으면 그 줄(종류별 개수)이 전환 항목 가운데 먼저다 |
-| 영어 보고서 | 머리 표 아래 `## Framework conversion`(같은 사실, 이유 꼬리표별 묶음, `### web.xml declarations not carried`) |
+| 파일 | `out/<run id>/convert/queue.json`(확인 항목 전부, 원본 발췌 2,000자까지), `out/<run id>/convert/summary.json`(`report.json` 의 `conversion` 과 같은 내용), `out/<run id>/convert/carry.json`(옮기지 않은 행 전부) |
+| 교체 중 표시 | 작업 트리를 바꾸는 동안에만 `out/<run id>/convert/swap.json` 이 있다. 원본은 `out/<run id>/convert/asis/` 로 옮겨 두었다가 커밋 뒤 그 폴더를 없애고, 실패하면 되돌린다. 실행이 끝났는데 이 파일이 남아 있으면 교체 도중 프로세스가 죽은 것이다: `state` 가 `moving` 이나 `incomplete` 이고, 원본 파일은 `asis_dir` 에 있다 |
+| `report.json` | `framework_mode`, `conversion`: `converted`, `framework`, `project`, `package`, `modules`, `commit`, `counts`, `datasource`(`configured:<벤더>`, `not_found`, `jndi`, `unknown_vendor`, `unresolved`), `queue`(발췌 없이 200건까지), `queue_total`, `unexposed`, `skipped`, `errors`, `web_xml`(원본 web.xml 선언 행, 200건까지), `web_xml_total`, `carried`(개수), `carried_libraries`, `context_imports`, `own_module`, `own_left`(행, 200건까지, 종류마다 하나는 남긴다), `own_left_total`, `own_left_counts`(`종류:이유` 별 전체 개수) |
+| 한국어 보고서 | 머리 표 바로 아래 「<이름> 프레임워크 프로젝트를 사내 규정으로 전환했습니다」: 만든 프로젝트, 개수 표, 그 뒤에 실제로 한 단계(중간에 끝났으면 하지 않은 단계도, 결과는 머리 표에. `markdown.conversion_stages`), DB 연결, 「원본에서 옮긴 코드와 설정」, 「옮기지 않은 원본 코드와 설정」(7절), 「옮기지 않은 web.xml 설정」(원본 선언 표와 할 일, 선언이 있을 때만), 「직접 확인해 주세요」(확인 항목을 종류별로 묶어 묶음마다 한 문장과 항목 20개까지), 「노출하지 않은 주소」(화면이 부르지 않아 뺀 주소), 「주소가 없는 서비스 기능」(`unexposed` 의 `no address: …` 줄: 서비스 클래스에는 있지만 주소가 없는 메서드와 그 이유), 「읽지 않은 파일」, 「전환 중 남은 오류」. 「확인해 주세요」의 첫 항목이 이 절을 가리키고, web.xml 줄(종류별 개수)과 원본 코드 두 줄이 전환 항목 가운데 먼저다 |
+| 영어 보고서 | 머리 표 아래 `## Framework conversion`(같은 사실, 이유 꼬리표별 묶음, `### Own code carried over`, `### Own code not carried over`, `### web.xml declarations not carried`) |
 | 화면 | 실행·결과 카드의 안내 「<이름> 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.」, 재구성·구조 검토 단계는 「하지 않음」으로 표시하지 않는다(실제로 돈다) |
 
-전환할 것이 없던 실행은 보고서에 전환 절이 없고, 「확인해 주세요」에 「사내 규정 전환은 하지 않았습니다. 이 프로젝트에는
-사내 프레임워크의 서비스 XML도 SQL 파일도 없어서 …」 한 줄이 나온다. 생성한 컨트롤러에 주소가 겹치면 「겹치는 주소」 한 줄이
+전환할 것이 없던 실행은 보고서에 전환 절이 없고, 「확인해 주세요」에 「사내 규정 전환은 하지 않았습니다. …」
+한 줄이 나온다. 생성한 컨트롤러에 주소가 겹치면 「겹치는 주소」 한 줄이
 「확인해 주세요」 앞쪽에 나온다(겹친 채로는 애플리케이션이 시작하지 않는다).
 
 ### 확인 항목의 종류 (보고서의 묶음)
@@ -95,13 +95,13 @@ pom 이 있다).
 
 | 꼬리표 | 보고서 묶음 | 사람이 할 일 |
 |---|---|---|
-| `[DATASOURCE]` | DB 연결 설정 | `spring.datasource` 값을 직접 넣는다 |
+| `[DATASOURCE]` | DB 연결 설정 | `spring.datasource` 값을 넣는다(원본 정의를 옮겼으면 그 정의가 쓰는 값을 둔다) |
 | `[DATASOURCE_PASSWORD]` | DB 비밀번호 | 실행 환경에 `SPRING_DATASOURCE_PASSWORD` 를 넣는다 |
 | `[DATASOURCE_DRIVER]` | JDBC 드라이버 | boot 모듈 pom 에 드라이버를 넣거나 `convert.jdbc_drivers` 에 벤더를 더한다 |
 | `[STUB_SPRING_LOGIC]` | 빈 구현으로 남긴 서비스 | router 만 있고 SQL 문이 없는 서비스를 직접 구현한다 |
 | `[java_only]`, `[2b]`, `[3]` | Java 코드로만 동작하는 기능 / SQL 문을 알 수 없는 DB 기능 / 원본 클래스를 확인하지 못한 기능 | 빈 구현으로 남은 메서드를 원본 클래스를 보고 채운다 |
-| `[AMBIGUOUS_SQL_KEY]` | 어느 SQL 문인지 정할 수 없는 기능 | `sql-key` 를 SQL 파일 둘 이상이 정의한다. 메서드에 SQL 문이 연결되지 않아 호출하면 오류가 난다. 쓸 SQL 문을 정해 연결한다 |
-| `[NO_SQL_KEY]` | SQL 키가 없는 DB 기능 | 프레임워크의 DB activity 가 SQL 문을 적지 않았다. 메서드가 부를 것이 없어 호출하면 오류가 난다. 원본 서비스 정의를 보고 SQL 문을 연결한다 |
+| `[AMBIGUOUS_SQL_KEY]` | 어느 SQL 문인지 정할 수 없는 기능 | `sql-key` 를 SQL 파일 둘 이상이 정의해 SQL 문이 연결되지 않았다(호출하면 오류). 쓸 SQL 문을 정해 연결한다 |
+| `[NO_SQL_KEY]` | SQL 키가 없는 DB 기능 | 프레임워크의 DB activity 가 SQL 문을 적지 않았다(호출하면 오류). 원본 서비스 정의를 보고 SQL 문을 연결한다 |
 | `[UNKNOWN_SQL_KEY]` | SQL 문을 찾지 못한 기능 | `sql-key` 가 어느 SQL 파일과 mapper 의 SQL 문도 가리키지 않는다. 키를 확인하고 SQL 문을 연결한다 |
 | 그 밖의 `[<꼬리표>]` | 외부 시스템 호출 | 호출 방식을 정해 구현한다(꼬리표는 `convert.rules` 의 외부 호출 분류) |
 | `[CUSTOM_ACTIVITY]` | 프로젝트에서 만든 activity 클래스 | SQL 호출 하나로 바뀐 클래스의 빠진 로직을 확인한다 |
@@ -111,11 +111,11 @@ pom 이 있다).
 | `[JSP_PATH]`, `FRONTEND_MISSING` | 경로를 고치지 못한 JSP / 복사되지 않은 화면 파일 | 빠진 파일과 경로를 확인한다 |
 | `risk_score>=0.7` | 직접 검토가 필요한 클래스 | 리플렉션·스레드·배치 코드를 어떻게 옮길지 정한다 |
 
-`MAVEN_BUILD` 묶음 문장도 있지만 지금 변환기는 이 꼬리표를 쓰지 않는다(생성한 프로젝트의 빌드는 이관의 빌드가 한다).
+`MAVEN_BUILD` 묶음 문장도 있지만 지금 변환기는 이 꼬리표를 쓰지 않는다.
 
 ## 6. 멈추는 경우와 할 일
 
-두 플래그 모두 접수에서 멈추고 종료 코드 3, 빌드는 하지 않는다. 두 거부 모두 전환할 프레임워크 파일(서비스 XML 이나 SQL 파일)이 있는 프로젝트에서만 생긴다. 전환할 것이 없는 업로드는 설정과 상관없이 손대지 않고 그대로 계속한다(5절). 중단 이유는 영어로 저장되고 보고서·화면에는 한국어로
+두 플래그 모두 접수에서 멈추고 종료 코드 3, 빌드는 하지 않는다. 두 거부 모두 전환할 프레임워크 파일(서비스 XML 이나 SQL 파일)이 있는 프로젝트에서만 생긴다. 중단 이유는 영어로 저장되고 보고서·화면에는 한국어로
 나온다(`sbmig/report/i18n.py`).
 
 | 플래그 | 중단 이유(앞부분 `framework conversion is not available:` / `framework conversion failed:`) | 할 일 |
@@ -139,12 +139,24 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 
 ## 7. 옮기지 않는 것
 
-- 원본 web.xml 의 선언(필터, 서블릿, 리스너, 오류 페이지, 세션 만료 시간, 컨텍스트 설정 등). 생성한 프로젝트에는 web.xml 이 없고, 옮기지도 등록하지도 만들지도 않는다. 대신 알린다: 트리를 바꾸기 전에 원본의 `WEB-INF/web.xml`(분석과 같은 방법으로 찾고, 접수가 무시하는 IDE 복사본 폴더는 뺀다)을 `sbmig/analyze/webxml.py` 로 읽어 선언마다 한 행을 `conversion.web_xml` 에 남긴다. 초기 설정과 컨텍스트 설정은 이름만 남기고 값은 어디에도 쓰지 않는다. 읽지 못한 파일은 「읽지 못한 파일」 행이 된다. Spring 의 `DispatcherServlet` 과 `ContextLoaderListener`(전체 이름)만 "Spring Boot 가 직접 시작한다"는 메모가 붙는다. 행은 200건까지(필터, 서블릿, 리스너를 먼저 남긴다), 행 안의 목록은 20개까지다. 판정(종료 코드, `build=`, 결과 ZIP, 오류 목록, KB)은 바뀌지 않는다.
-- 원본의 Java 클래스. 서비스·저장소·컨트롤러는 서비스 XML 과 SQL 파일에서 새로 만들고, 유틸·엔티티·프록시 같은 나머지 클래스와 그 어노테이션 매핑(`docs/FW-CONVERT.md` 3.8)은 아직 없다.
+- 원본 web.xml 의 선언(필터, 서블릿, 리스너, 오류 페이지, 세션 만료 시간, 컨텍스트 설정 등). 생성한 프로젝트에는 web.xml 이 없고 등록도 하지 않는다. 대신 트리를 바꾸기 전에 원본의 `WEB-INF/web.xml`(분석과 같은 방법으로 찾고, 접수가 무시하는 IDE 복사본 폴더는 뺀다)을 `sbmig/analyze/webxml.py` 로 읽어 선언마다 한 행을 `conversion.web_xml` 에 남긴다. 초기 설정과 컨텍스트 설정은 이름만 남기고 값은 어디에도 쓰지 않는다. 읽지 못한 파일은 「읽지 못한 파일」 행이 된다. Spring 의 `DispatcherServlet` 과 `ContextLoaderListener`(전체 이름)만 "Spring Boot 가 직접 시작한다"는 메모가 붙는다. 행은 200건까지(필터, 서블릿, 리스너를 먼저 남긴다), 행 안의 목록은 20개까지다. 판정(종료 코드, `build=`, 결과 ZIP, 오류 목록, KB)은 바뀌지 않는다.
+- 원본 코드 중 옛 프레임워크와 얽힌 것. 아래 「원본 코드 옮기기」를 본다. 옮긴 클래스의 어노테이션 매핑(`docs/FW-CONVERT.md` 3.8)과 javax 이름 바꾸기는 하지 않는다(뒤의 레시피가 한다).
+
 - 안내서 도구의 검증 게이트(LLM 검사 + 빌드 + 화면 파일 비교): 빌드는 이관의 빌드가 하고, 화면 파일 비교는 확인 항목 `FRONTEND_MISSING` 이 된다.
 - 뼈대에서 만들지 않는 것: 예외 처리기, HTTP 메서드 필터, Gson 변환기, OpenAPI, 인증·요청 로그 인터셉터, H2 데모 설정과 H2 용 SQL 바꾸기.
 - `docs/FW-CONVERT.md` 5절: 애플리케이션 시작·종료, 포트 검사, 데모 화면, 목록 값(LOV) 컨트롤러의 데모 열, 빌드 때의 mapper `resultType` 고치기.
-- `docs/FW-CONVERT.md` 6절의 열린 결정: DB 를 못 찾은 경우(D3), 인증(D7, 모두 손님), 외부 호출과 배치 클래스(D8, D9, 확인 항목), 응답 JSON 모양(D10), 목록 값 컨트롤러(D13) 등. 이 값들은 회사와 정하기 전까지 지금 동작 그대로다.
+- `docs/FW-CONVERT.md` 6절의 열린 결정: DB 를 못 찾은 경우(D3), 인증(D7, 모두 손님), 외부 호출과 배치 클래스(D8, D9, 확인 항목), 응답 JSON 모양(D10), 목록 값 컨트롤러(D13) 등. 회사와 정하기 전까지 지금 동작 그대로다.
+
+### 원본 코드 옮기기 (`convert.carry_own`)
+
+코드: `sbmig/fwconvert/owncarry.py`(클래스, 라이브러리), `sbmig/fwconvert/ctxcarry.py`(XML, properties), `sbmig/fwconvert/carry.py`(행, 인계 줄), 목록 `knowledge/fwconvert/carry.yml`, `knowledge/fwconvert/context_beans.yml`.
+
+- 옮기는 것(boot 모듈로): main 소스의 Java 클래스(텍스트 그대로), pom 의존성(버전은 적힌 값이나 트리 안에서 풀리는 값만), `web.xml` 루트 컨텍스트에서 `<import>` 로 닿는 Bean XML(`@ImportResource`, Bean 덮어쓰기 허용), 그 XML 이 읽는 properties 파일. 옮긴 XML 과 properties 는 값(비밀번호도)까지 원본 그대로라, 보고서는 비밀번호를 "`application.yml` 에 넣지 않았다"고 쓴다.
+- 어떤 pom 도 선언하지 않은 업로드의 jar 는 boot 모듈 `lib` 폴더에 그대로 복사하고 선언하지 않는다(개수 `carried["jars"]`, 경로 `carried_jars`). 빌드에 필요한 것은 뒤의 bundled jar 처리가 연결한다. 프레임워크 jar 와 컨테이너 API jar 는 복사하지 않고(`library:framework` / `library:container`), 같은 이름의 두 번째 jar 는 `library:collision` 이다.
+- 옮기지 않은 것은 `종류:이유` 행 하나씩, 이름만 남는다(코드는 `sbmig/fwconvert/carry.py` 의 `WHY`, 문장은 `CARRY_WHY_KO` / `CARRY_WHY_EN`). `class:not-scanned` 는 옮겼지만 Bean 으로 등록되지 않은 클래스라 「옮긴」 쪽에 나오고 옮기지 않은 개수(`carry.left_count`)에 들지 않는다. 이름 `(name withheld)` 는 인증 정보가 있을 수 있는 위치다.
+- 데이터 소스는 하나: `application.yml` 에 넣었으면 그것(원본 Bean 은 `bean:replaced`), 아니면 원본 풀 정의를 그대로 옮기고 `datasource_kept` 에 남긴다(그 `${…}` 키의 `__SET_ME__` 가 서버 파일보다 먼저 적용된다). JNDI 조회는 옮기지 않는다(`bean:replaced`, ref `spring.datasource`). 다른 데이터 소스 Bean 은 `bean:other-datasource`.
+- 보고서는 이유별로 행을 모두 보이고, 상한에 걸린 묶음의 나머지는 `own_left_counts` 로 센다.
+- 시작은 해 보지 않는다. 시작 때 Bean 실패의 흔한 원인: 결과에 없는 라이브러리(`library:*` 행), 대상 버전에 없는 클래스, 원래 서버가 주던 값(JNDI, 시스템 속성, 프로젝트 밖 파일).
 
 ## 8. 증상별로 볼 곳
 
@@ -159,8 +171,9 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 화면 파일이 없다 | 확인 항목 `FRONTEND_MISSING`, 「읽지 않은 파일」 | `WEB-INF` 안의 정적 파일(일부러 복사하지 않음), 이름 충돌 |
 | 기능을 부르면 `UnsupportedOperationException` | 확인 항목 `[STUB_SPRING_LOGIC]`, `[java_only]`, `[2b]`, `[3]`, `[AMBIGUOUS_SQL_KEY]`, `[UNKNOWN_SQL_KEY]`, `[NO_SQL_KEY]`, 외부 호출 | 빈 구현으로 남긴 메서드다. `convert/queue.json` 의 `excerpt` 에 원본이 있다 |
 | 빌드가 실패한다 | 보통 이관과 같다([03](03-run-debug-and-logs.md), [04](04-cases-scripts-kb.md)) | 생성 코드가 아니라 회사 부모·버전 쪽이 많다. 생성 코드 문제면 `sbmig/fwconvert/` 를 고친다 |
-| 빌드는 되는데 로그인 확인 같은 필터가 돌지 않는다, 오류 페이지나 세션 시간이 다르다 | 보고서 「옮기지 않은 web.xml 설정」, `conversion.web_xml`, 저널 `convert_web_xml` | 원본 web.xml 의 선언은 옮기지 않는다. 표에 적힌 것을 Spring Boot 에 직접 등록하고, 클래스 원본이 적힌 클래스는 원본에서 가져와 `jakarta.servlet` 으로 바꾼다 |
+| 빌드는 되는데 로그인 확인 같은 필터가 돌지 않는다, 오류 페이지나 세션 시간이 다르다 | 보고서 「옮기지 않은 web.xml 설정」, `conversion.web_xml`, 저널 `convert_web_xml` | 원본 web.xml 의 선언은 옮기지 않는다. 표에 적힌 것을 Spring Boot 에 직접 등록한다(클래스가 결과에 있는지는 보고서가 말한다) |
 | 「옮기지 않은 web.xml 설정」에 「읽지 못한 파일」이 있다 | 그 행의 메모 | 파일이 크거나(분석의 XML 크기 상한), 읽을 수 없거나, `<web-app>` 을 찾지 못했거나, 형식이 깨져 일부만 읽었다. 원본 파일을 직접 본다 |
+| 시작할 때 `BeanCreationException`, `CannotLoadBeanClassException` | 보고서 「옮기지 않은 원본 코드와 설정」, `convert/carry.json` | 7절 「원본 코드 옮기기」의 흔한 원인. 옮긴 클래스 때문에 빌드가 막히면 `convert.carry_own: false` |
 | 코드 변경 화면이 비어 있다 | `report.json` 의 `code_changes_base` | 기준이 전환 커밋이라 전환이 만든 파일은 보이지 않는다(정상) |
 
 ## 9. 고칠 자리
@@ -172,6 +185,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 보고서의 전환 절 | `sbmig/report/guide_ko.py`(`framework_conversion_lines`, `CONVERT_GROUPS`), `sbmig/report/markdown.py`(`framework_conversion_lines`). 둘 다 고친다 |
 | 변환 단계 순서, 경계 검사, 개수 | `sbmig/fwconvert/pipeline.py` |
 | 원본 web.xml 선언 행(종류, 상한, 메모) | `sbmig/fwconvert/webxml_left.py`, 접수의 호출은 `sbmig/loop/orchestrator.py`(`_convert_web_xml`, `_convert_done`), 보고서 절은 `sbmig/report/guide_ko.py` 와 `sbmig/report/markdown.py` 의 `web_xml_left_lines` |
+| 옮긴 것과 옮기지 않은 것의 보고서 절 | `sbmig/report/guide_ko.py`·`sbmig/report/markdown.py` 의 `carry_lines`, 인계 줄 한국어는 `sbmig/report/i18n.py`(테스트 `tests/report/test_convert_carry_report.py`) |
 | pom·애플리케이션 클래스·`application.yml` | `sbmig/fwconvert/skeleton.py`, DB 연결 읽기는 `sbmig/fwconvert/datasource.py` |
 | SQL 파일, 서비스 XML, 생성 클래스, 화면 복사, ajax | `sbmig/fwconvert/` 의 해당 모듈(`docs/FW-CONVERT.md` 8절 표) |
 | 회사 낱말(activity 클래스, 외부 호출 낱말, 위험 점수) | 회사 yml 의 `convert.rules`(코드가 아니다) |

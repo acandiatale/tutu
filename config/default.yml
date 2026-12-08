@@ -216,6 +216,13 @@ convert:
   # 변환 규칙 파일(knowledge/fwconvert/rules.yml)에 덧씌울 값.
   # 프레임워크 이름이 붙지 않은 회사 클래스와 낱말을 여기에 지정한다(docs/FW-CONVERT.md 1절).
   rules: {}
+  # true면 원본 프로젝트가 직접 만든 클래스, pom의 라이브러리, 스프링 빈 설정 XML, properties 파일을
+  # 결과 프로젝트에 옮긴다. 옛 프레임워크를 쓰는 클래스와 빈은 옮기지 않고 보고서에 목록으로 알린다.
+  # false면 아무것도 옮기지 않는다. 옮긴 클래스 때문에 빌드가 막힐 때 끄면 전과 같은 결과가 나온다.
+  carry_own: true
+  # 프레임워크가 제공하는 클래스의 패키지 앞부분(예: com.example.fw).
+  # 보통은 비워 둔다. 프레임워크 jar를 읽어서 스스로 알아낸다. jar를 읽지 못하는 환경에서만 적는다.
+  framework_packages: []
 
 # 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값.
 # 처리 방법이 upgrade인 실행에 쓴다(화면의 "프레임워크 업그레이드", --framework-mode upgrade, framework.mode: upgrade).

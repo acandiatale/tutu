@@ -2220,6 +2220,20 @@ class ConversionInfo(BaseModel):
     # 설정 값은 넣지 않고 이름만 넣는다(sbmig.fwconvert.webxml_left)
     web_xml: list[dict[str, str]] = Field(default_factory=list)
     web_xml_total: int = 0                         # 목록을 줄이기 전의 전체 행 수
+    # 원본에서 그대로 옮긴 것의 개수. 키는 classes, libraries, context_files, beans, properties, aliases, jars다
+    carried: dict[str, int] = Field(default_factory=dict)
+    carried_libraries: list[str] = Field(default_factory=list)   # 옮긴 의존성의 g:a
+    # 어떤 pom에도 선언되지 않아 그대로 복사한 프로젝트 안 jar. 결과 프로젝트 기준 경로다
+    carried_jars: list[str] = Field(default_factory=list)
+    context_imports: list[str] = Field(default_factory=list)     # 애플리케이션이 불러오는 빈 설정 위치
+    own_module: str = ""                           # 옮긴 클래스를 둔 모듈 디렉터리
+    # 원본에 있지만 옮기지 않은 것. 행마다 kind, name, why, cls, file, ref를 둔다. 값은 넣지 않고 이름만 넣는다
+    # 종류와 이유 코드는 sbmig.fwconvert.carry에 있다
+    own_left: list[dict[str, str]] = Field(default_factory=list)
+    own_left_total: int = 0                        # 목록을 줄이기 전의 전체 행 수
+    own_left_counts: dict[str, int] = Field(default_factory=dict)   # "종류:이유"별 전체 개수
+    # application.yml에 DB 연결을 넣지 못해서 원본 그대로 옮긴 데이터소스 정의. 키는 name, file이다. 없으면 빈 dict다
+    datasource_kept: dict[str, str] = Field(default_factory=dict)
 
 
 class UpgradeInfo(BaseModel):

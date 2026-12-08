@@ -1022,6 +1022,15 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "see \"web.xml declarations not carried\" under \"Framework conversion\"":
         "원본 web.xml에 선언된 필터, 서블릿, 리스너나 설정 가운데 결과 프로젝트에 없는 것이 있습니다. 보고서 맨 위 전환 "
         "안내의 「옮기지 않은 web.xml 설정」에 목록이 있습니다.",
+    "the conversion carried the project's own classes, libraries, Spring bean files or properties files into the "
+    "generated project; start-up was not tried — see \"Own code carried over\" under \"Framework conversion\"":
+        "사내 규정 전환에서 원본 프로젝트가 직접 만든 클래스, 라이브러리, Bean 설정 파일, properties 파일을 결과 프로젝트에 "
+        "옮겼습니다. 애플리케이션은 시작해 보지 않았습니다. 보고서 맨 위 전환 안내의 「원본에서 옮긴 코드와 설정」에 내용이 "
+        "있습니다.",
+    "some of the project's own classes, libraries, bean definitions or settings were not carried over — see "
+    "\"Framework conversion\" for the list by reason":
+        "원본 프로젝트가 직접 만든 클래스, 라이브러리, Bean 정의, 설정 가운데 결과 프로젝트에 옮기지 않은 것이 있습니다. "
+        "보고서 맨 위 전환 안내에 이유별 목록이 있습니다.",
     " — renamed by sbmig in JSP / tag files (page imports, useBean, scriptlets); OpenRewrite does not parse JSPs":
         " — sbmig가 JSP / 태그 파일(page import, useBean, 스크립틀릿)의 이름을 바꿨습니다. OpenRewrite는 JSP를 읽지 "
         "않습니다.",
@@ -1367,6 +1376,23 @@ WEBXML_KIND_KO = {"filter": "필터", "servlet": "서블릿", "listener": "리�
                   "session-timeout": "세션 만료 시간", "welcome-file": "시작 페이지", "context-param": "컨텍스트 설정",
                   "security": "보안 설정", "resource-ref": "자원 참조", "mime-mapping": "파일 형식(MIME)",
                   "unreadable": "읽지 못한 파일"}
+
+
+# 옮기지 않은 행의 종류(sbmig.fwconvert.carry.KINDS)를 보고서에 쓰는 이름
+CARRY_KIND_KO = {"class": "클래스", "bean": "Bean 정의", "element": "설정 요소", "context": "Bean 설정 파일",
+                 "library": "라이브러리", "property": "properties 항목"}
+
+
+def _carry_kinds_ko(kinds: str) -> str:
+    """``3 class, 2 bean`` 꼴의 종류별 개수를 한국어 목록으로 바꾼다. 모르는 종류는 코드를 그대로 쓴다."""
+    out = []
+    for part in kinds.split(","):
+        n, _, kind = part.strip().partition(" ")
+        if n.isdigit():
+            out.append(f"{CARRY_KIND_KO.get(kind, kind)} {n}건")
+        elif part.strip():
+            out.append(part.strip())
+    return ", ".join(out)
 
 
 def _webxml_kinds_ko(kinds: str) -> str:
@@ -2550,6 +2576,16 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("원본 프로젝트의 web.xml에 선언된 설정 " + m.group("n") + "건(" + _webxml_kinds_ko(m.group("kinds"))
                 + ")이 결과 프로젝트에는 없습니다. 빌드는 이 설정 없이도 통과하므로 차이는 애플리케이션을 실행할 때에만 "
                 "드러납니다. 위 사내 규정 전환 안내의 「옮기지 않은 web.xml 설정」에서 종류별 목록을 확인해 주세요.")),
+    # 사내 규정 전환이 원본 코드를 옮긴 결과의 인계 줄 두 개(sbmig.fwconvert.carry.carried_line, left_line)
+    (r"^own code carried over: (?P<c>\d+) classes, (?P<l>\d+) libraries, (?P<f>\d+) bean definition files with "
+     r"(?P<b>\d+) beans, (?P<p>\d+) properties files \(module (?P<m>.+)\)$",
+     r"원본 프로젝트가 직접 만든 코드와 설정을 결과 프로젝트의 모듈(`\g<m>`)에 옮겼습니다. 클래스 \g<c>개, 라이브러리 \g<l>개, "
+     r"Bean 설정 파일 \g<f>개(Bean \g<b>개), properties 파일 \g<p>개입니다. 애플리케이션은 시작해 보지 않았습니다. 위 "
+     r"사내 규정 전환 안내에서 옮긴 내용과 시작할 때 확인할 것을 봐 주세요."),
+    (r"^own code not carried over: (?P<n>\d+) items \((?P<kinds>[^()]*)\); the conversion section lists them$",
+     lambda m: ("원본 프로젝트가 직접 만든 코드와 설정 가운데 결과 프로젝트에 옮기지 않은 것이 " + m.group("n") + "건"
+                + (f"({_carry_kinds_ko(m.group('kinds'))})" if m.group("kinds").strip() else "")
+                + " 있습니다. 위 사내 규정 전환 안내에서 이유별 목록을 확인해 주세요.")),
     (r"^framework conversion failed: (?P<e>.+) — the project was left as uploaded$",
      r"사내 규정 전환 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 올린 그대로입니다."),
     (r"^framework conversion failed: (?P<e>.+) — the project was put back as uploaded$",

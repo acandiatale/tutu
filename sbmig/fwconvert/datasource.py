@@ -121,6 +121,10 @@ class DatasourceScan:
     notes: list[str] = field(default_factory=list)             # 함께 찾은 다른 데이터소스, 읽지 못한 파일
     password_files: list[str] = field(default_factory=list)    # 비밀번호가 적혀 있던 파일. 원본 루트 기준
     url_withheld: bool = False      # 인증 정보가 남아 있을 수 있어서 URL을 쓰지 않았으면 True
+    # 고른 데이터소스 선언이 있는 파일, 그 id(없으면 name의 첫 이름), 파일 안 요소 순서(0부터, 주석 제외)
+    bean_file: str = ""
+    bean_id: str = ""
+    bean_ordinal: int = -1
 
 
 @dataclass
@@ -129,6 +133,8 @@ class _Candidate:
     source: str
     label: str
     props: dict[str, str] = field(default_factory=dict)
+    bean_id: str = ""
+    ordinal: int = -1
 
 
 # ---- 파일 읽기 -------------------------------------------------------------------
@@ -331,21 +337,27 @@ def _candidates(root: Path, rel: str, notes: list[str]) -> list[_Candidate]:
         return []
     wanted = set(URL_KEYS + DRIVER_KEYS + USER_KEYS + PASSWORD_KEYS)
     found: list[_Candidate] = []
+    ordinal = -1
     for el in doc.iter():
+        if isinstance(el.tag, str):
+            ordinal += 1
         local = _local(el.tag)
         label = f"{rel}#{el.get('id') or el.get('name') or el.get('jndi-name') or local}"
+        # 빈 설정 옮기기가 이 선언을 찾을 수 있게 id와 요소 순서를 함께 남긴다
+        bean_id = (el.get("id") or "").strip() or next(
+            (x for x in re.split(r"[,;\s]+", el.get("name") or "") if x), "")
         if local == "jndi-lookup":
-            found.append(_Candidate("jndi", rel, label))
+            found.append(_Candidate("jndi", rel, label, bean_id=bean_id, ordinal=ordinal))
             continue
         if local != "bean":
             continue
         simple = (el.get("class") or "").strip().rsplit(".", 1)[-1].lower()
         if simple.endswith("jndiobjectfactorybean"):
-            found.append(_Candidate("jndi", rel, label))
+            found.append(_Candidate("jndi", rel, label, bean_id=bean_id, ordinal=ordinal))
         elif simple.endswith("datasource"):
             props = _bean_props(el, wanted)
             if any(props.get(k, "").strip() for k in URL_KEYS):
-                found.append(_Candidate("bean", rel, label, props))
+                found.append(_Candidate("bean", rel, label, props, bean_id=bean_id, ordinal=ordinal))
     return found
 
 
@@ -482,6 +494,7 @@ def scan_datasource(src_root: Path, db_config_files: list[str], rules: ConvertRu
         scan.info = DatasourceInfo(reason="not_found")
         return scan
     first, others = found[0], found[1:]
+    scan.bean_file, scan.bean_id, scan.bean_ordinal = first.source, first.bean_id, first.ordinal
     for o in others:
         scan.notes.append(f"another datasource {o.label} ({o.kind}) was found and not used; "
                           f"{first.label} is the first in file order")

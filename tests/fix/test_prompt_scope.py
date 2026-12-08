@@ -81,10 +81,25 @@ def test_user_prompt_shows_the_scope_section_instead_of_the_layout(cfg, ws, put)
     header = dict(reduced.sections)["Case"]
     assert target_text(cfg) not in header and f"JDK {cfg.target.java_version} and jakarta.* only" in header
     full = ContextPacker(cfg).pack_script(ws, case(errs_for(F, [5])), sctx(
-        scope_facts=SCOPE_FACTS, layout_facts=LAYOUT, profile_summary=summary))
+        layout_facts=LAYOUT, profile_summary=summary))
     titles = [t for t, _ in full.sections]
     assert titles[:2] == ["Case", LAYOUT_FACTS_TITLE] and SCOPE_FACTS_TITLE not in titles
     assert target_text(cfg) in dict(full.sections)["Case"]
+
+
+def test_a_full_scope_with_facts_shows_both_sections(cfg, ws, put):
+    """A converted run (full scope) carries scope facts: they follow the layout section, the target stays Boot's."""
+    put(F, big_java("D0", n=20))
+    summary = "case=spring_boot java=21" + TARGET_MARK + target_text(cfg)
+    full = ContextPacker(cfg).pack_script(ws, case(errs_for(F, [5])), sctx(
+        scope_facts=SCOPE_FACTS, layout_facts=LAYOUT, profile_summary=summary))
+    titles = [t for t, _ in full.sections]
+    assert titles[:3] == ["Case", LAYOUT_FACTS_TITLE, SCOPE_FACTS_TITLE]
+    assert dict(full.sections)[SCOPE_FACTS_TITLE] == "\n".join(f"- {x}" for x in SCOPE_FACTS)
+    assert target_text(cfg) in dict(full.sections)["Case"]
+    only = ContextPacker(cfg).pack_script(ws, case(errs_for(F, [5])), sctx(scope_facts=SCOPE_FACTS,
+                                                                            profile_summary=summary))
+    assert [t for t, _ in only.sections][:2] == ["Case", SCOPE_FACTS_TITLE]
 
 
 def test_the_scope_section_is_never_truncated(cfg, ws, put):
@@ -117,3 +132,17 @@ def test_verify_guide_prompt_target_follows_the_scope(cfg):
     assert f"migrated automatically to {scope_target_text(cfg)}." in red[0].content
     assert target_text(cfg) not in red[0].content and target_text(cfg) not in red[1].content
     assert scope_target_text(cfg) in red[1].content
+
+
+def test_only_a_conversion_rollback_reason_is_shown_among_previous_attempts():
+    """The previous-attempt line of a script / edits attempt never showed apply errors; a converted run's rollback
+    reason is the one exception (no other run writes that prefix, so their prompts stay as they were)."""
+    from sbmig.core.models import FixAttempt, Phase
+    from sbmig.fix.context import CONVERSION_GUARD_PREFIX, summarize_script_attempt
+    plain = FixAttempt.model_construct(id="a1", phase=Phase.VERIFY, iteration=1, script_mode="new",
+                                       outcome="apply_failed", apply_errors=["framework project: the attempt changed the version …", "edits error: x"])
+    line = summarize_script_attempt(plain)
+    assert "rolled back" not in line and "framework project" not in line
+    why = f"{CONVERSION_GUARD_PREFIX} the attempt deleted the carried class a.B (x/B.java) — nothing of it was kept."
+    conv = plain.model_copy(update={"apply_errors": [why]})
+    assert f"    rolled back: {why}" in summarize_script_attempt(conv)

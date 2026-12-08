@@ -25,6 +25,7 @@ from typing import Any, Iterable, Optional
 from sbmig.analyze import packaged
 from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview
 from sbmig.errors.entries import resolved_text
+from sbmig.fwconvert.carry import NOT_SCANNED
 
 from .eol import LIBRARIES as EOL_LIBRARIES
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
@@ -240,6 +241,12 @@ FLAG_HELP = {
     "webxml-not-carried": "the source web.xml declared filters, servlets, listeners or settings that the generated "
                           "project does not have — see \"web.xml declarations not carried\" under \"Framework "
                           "conversion\"",
+    # 전환이 원본의 클래스, 라이브러리, 빈 설정을 옮긴 경우와 옮기지 않은 것이 있는 경우. 둘 다 주의 코드가 아니다
+    "own-code-carried": "the conversion carried the project's own classes, libraries, Spring bean files or "
+                        "properties files into the generated project; start-up was not tried — see \"Own code "
+                        "carried over\" under \"Framework conversion\"",
+    "own-code-left": "some of the project's own classes, libraries, bean definitions or settings were not carried "
+                     "over — see \"Framework conversion\" for the list by reason",
     # 업그레이드의 종류(upgrade_kind)와 상관없이 맞는 말만 쓴다. 무엇을 했는지는 업그레이드 절이 말한다
     "framework-upgraded": "the in-house framework upgrade was applied after the recipes — what it changed is in "
                           "\"Framework upgraded\" at the top of the report",
@@ -767,6 +774,27 @@ def _then_line(r: RunReport) -> str:
     return f"- Then: {', '.join(names[k] for k in ran)} ran{tail} (see Result at the top)"
 
 
+def _own_classes_en(r: RunReport) -> str:
+    """전환 절 첫 문단에서 원본의 Java 클래스를 어떻게 했는지 말하는 구절을 기록에서 만든다."""
+    if not carry_recorded(r):
+        return "the project's own Java classes (utilities, entities) were not carried over"
+    carried, left = carry_class_state(r)
+    if carried and left:
+        return (f"{carried} of the project's own Java classes were carried over as written and {left} were not "
+                f"(see \"{CARRIED_TITLE}\" and \"{LEFT_TITLE}\")")
+    if carried:
+        return f"the project's own Java classes ({carried}) were carried over as written (see \"{CARRIED_TITLE}\")"
+    if left:
+        return f"none of the project's own Java classes could be carried over ({left}, see \"{LEFT_TITLE}\")"
+    return "the project had no own Java class to carry over"
+
+
+def _webxml_own_class_en() -> str:
+    return ("A class with a source path is the project's own: it is in the result when it is not listed under "
+            f"\"{LEFT_TITLE}\" (carried classes are not registered: register what you need); a listed one is not in "
+            "the result: bring it over from the source project and move it to the `jakarta.servlet` names.")
+
+
 def framework_conversion_lines(r: RunReport) -> list[str]:
     """사내 규정으로 전환한 실행의 영어 절을 만든다. 전환하지 않은 실행이면 빈 목록을 반환한다.
     머리 표 바로 아래에 둔다. 한국어 안내서의 전환 절과 같은 사실을 짧게 쓴다.
@@ -783,7 +811,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     L = [f"## {CONVERSION_TITLE}", ""]
     L.append(f"The project on {fw} was converted at intake into a generated Spring Boot project; the rest of this "
              "report is about the generated project. Services, stores and controllers were generated from the service "
-             "XML and the SQL files; the project's own Java classes (utilities, entities) were not carried over; the "
+             f"XML and the SQL files; {_own_classes_en(r)}; the "
              "screen files were copied with their ajax addresses and JSP paths rewritten.")
     L.append("")
     if c.project:
@@ -796,13 +824,39 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         L.append("- Counts: " + ", ".join(f"{md_text(k, 40)} {int(v)}" for k, v in c.counts.items()))
     ds = str(c.datasource or "")
     if ds.startswith("configured:"):
-        L.append(f"- Datasource: {md_text(ds.split(':', 1)[1] or 'unknown vendor', 40)}; the password is not carried "
-                 "over (`application.yml` reads `${SPRING_DATASOURCE_PASSWORD:}`)")
+        if settings_carried(r):
+            L.append(f"- Datasource: {md_text(ds.split(':', 1)[1] or 'unknown vendor', 40)}; the password is not "
+                     "written into `application.yml` (it reads `${SPRING_DATASOURCE_PASSWORD:}`)")
+        else:
+            L.append(f"- Datasource: {md_text(ds.split(':', 1)[1] or 'unknown vendor', 40)}; the password is not "
+                     "carried over (`application.yml` reads `${SPRING_DATASOURCE_PASSWORD:}`)")
     elif ds:
-        L.append(f"- Datasource: not configured ({md_text(ds, 40)}); `application.yml` has no `spring.datasource` "
-                 "keys and the application does not start without them")
+        kept = getattr(c, "datasource_kept", None) or {}
+        if isinstance(kept, dict) and kept:
+            name, file = str(kept.get("name") or "").strip(), str(kept.get("file") or "").strip()
+            what = " ".join(x for x in ((md_span(name, 200) if name else ""), (f"({md_span(file, 200)})" if file else ""))
+                            if x)
+            L.append(f"- Datasource: not configured ({md_text(ds, 40)}); `application.yml` has no `spring.datasource` "
+                     f"keys; the project's own datasource definition {what + ' ' if what else ''}was carried as written "
+                     "and the application connects with it; `spring.datasource` values are not used while it is there; "
+                     + ("values it takes through `${…}` that the project's own files do not define stand in "
+                        "`application.properties` with the temporary value `__SET_ME__` (see \"Properties to set before "
+                        "running\"), which is applied before a properties file on the server, so the server file alone "
+                        "is not enough: set the real values by environment variable or `-D`, or delete those lines to "
+                        "use the server file's values" if kept_placeholders(r) else
+                        "the values it uses must exist where the application runs"))
+        elif carried_counts(r)["libraries"]:
+            # 옮긴 라이브러리에 내장 DB가 있으면 빈 내장 DB로 시작할 수 있다. 두 경우를 함께 쓴다
+            L.append(f"- Datasource: not configured ({md_text(ds, 40)}); `application.yml` has no `spring.datasource` "
+                     "keys: without them the application does not start, or, when an embedded database (H2, HSQLDB, "
+                     "Derby) is among the carried libraries, it starts on an empty embedded database and the first "
+                     "query fails; fill them either way")
+        else:
+            L.append(f"- Datasource: not configured ({md_text(ds, 40)}); `application.yml` has no `spring.datasource` "
+                     "keys and the application does not start without them")
     L.append(_then_line(r))
     L.append("")
+    L += carry_lines(r)
     L += web_xml_left_lines(r)
     queue = [q for q in (c.queue or []) if isinstance(q, dict)]
     total = max(int(c.queue_total or 0), len(queue))
@@ -886,9 +940,270 @@ def web_xml_left_lines(r: RunReport) -> list[str]:
           f"declaration only: {kinds}; any other declaration of the file was not read: check it in the source file. "
           "In Spring Boot they are registered with `FilterRegistrationBean`, `ServletRegistrationBean`, "
           "`ServletListenerRegistrationBean` and `ErrorPageRegistrar`; the session timeout is a setting of the "
-          "application. A class with a source path is the project's own: bring it over from the source project and move "
-          "it to the `jakarta.servlet` names."]
+          "application. " + (_webxml_own_class_en() if carry_recorded(r) else
+                             "A class with a source path is the project's own: bring it over from the source project "
+                             "and move it to the `jakarta.servlet` names.")]
     return L + [""]
+
+
+# ---- 원본 코드를 옮긴 결과(사내 규정 전환) -------------------------------------------------------
+CARRY_FILE = "convert/carry.json"             # 실행 폴더 안의 옮기지 않은 것 전체 목록
+CARRY_LIBRARIES_MAX = 30                      # 옮긴 라이브러리를 이름으로 보여 줄 최대 개수
+CARRY_NAME_MAX = 200                          # 행의 이름 한 칸의 최대 글자 수
+WITHHELD_NAME = "(name withheld)"             # 인증 정보가 있을 수 있어 이름 대신 쓴 문구(sbmig.fwconvert.ctxcarry)
+CARRIED_TITLE = "Own code carried over"
+LEFT_TITLE = "Own code not carried over"
+# 이유 묶음 키마다 영어 한 문장. 보고서는 이 순서(carry.KINDS, carry.WHY 순서)대로 묶는다
+CARRY_WHY_EN = {
+    "class:uses-framework": "refers to a type of the old framework, so it does not compile in the result",
+    "class:refers-to-left": "refers to an own class that was left out (the closure)",
+    "class:duplicate": "another file declares the same fully qualified type; the first by upload path was carried",
+    "class:collision": "a generated file stands at the same path; the generated file was kept",
+    "class:unreadable": "the file could not be read, or no package and type could be found in it",
+    "class:converted": "an activity class the conversion turned into generated service code (see the hand-over items)",
+    "class:not-scanned": "carried, but no carried component scan covers its package: it is not registered as a bean "
+                         "(file = its place in the result)",
+    "bean:replaced": "the generated project provides this bean itself; removed from the copy",
+    "bean:other-datasource": "a second datasource: the result keeps exactly one (with two, Spring Boot builds no "
+                             "transaction manager or MyBatis setup); removed, set a second connection up by hand",
+    "bean:web-layer": "web infrastructure (view resolver, handler mapping / adapter, multipart resolver); removed",
+    "bean:framework-class": "its class belongs to the old framework; removed",
+    "bean:class-left": "its class was left out; removed",
+    "bean:refers-to-left": "refers to a removed bean; removed too",
+    "element:not-carried": "an element the copy does not keep (tx, aop, task, mvc, other namespaces); removed",
+    "context:web-layer": "a servlet's context or an MVC infrastructure file; not carried",
+    "context:not-declared": "a Spring bean file no declared location reaches; not carried",
+    "context:unresolved": "a declared location that names no file here, or holds a pattern / `${…}` that cannot be "
+                          "resolved; not imported",
+    "context:unreadable": "the file could not be parsed; not carried",
+    "context:collision": "a generated file stands at the target path; not carried",
+    "library:framework": "an artifact of the old framework",
+    "library:container": "a container API (servlet, JSP, EL); the embedded server provides it",
+    "library:test": "scope test",
+    "library:system": "scope system (a file path)",
+    "library:unreadable": "the pom (or a jar of the project) could not be read",
+    "library:collision": "a jar of the project whose name is already taken in the result's lib folder; not copied",
+    "property:file-missing": "a bean file names this properties file and the tree does not hold it",
+    "property:collision": "a generated file stands at the target path; not carried",
+}
+
+
+def _int(v: object) -> int:
+    try:
+        return max(int(v), 0)                              # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+
+
+def carry_recorded(r: RunReport) -> bool:
+    """전환 기록에 원본 코드를 옮긴 결과가 있으면 True를 반환한다. 없으면 보고서는 전과 같은 문장을 쓴다.
+
+    False for `carry_own: false` and for a run where nothing was carried and nothing left (all fields at their
+    defaults): the reports then render byte for byte as before the carry existed."""
+    c = getattr(r, "conversion", None)
+    if c is None:
+        return False
+    carried = getattr(c, "carried", None) or {}
+    return (any(_int(v) for v in carried.values()) if isinstance(carried, dict) else False) \
+        or bool(getattr(c, "own_left", None)) or _int(getattr(c, "own_left_total", 0)) > 0 \
+        or bool(getattr(c, "own_left_counts", None)) or bool(getattr(c, "carried_libraries", None)) \
+        or bool(getattr(c, "context_imports", None)) or bool(getattr(c, "carried_jars", None))
+
+
+def carried_counts(r: RunReport) -> dict[str, int]:
+    """옮긴 것의 개수를 키마다 정수로 반환한다. 없는 키는 0이다."""
+    from sbmig.fwconvert import carry as fwcarry
+    raw = getattr(getattr(r, "conversion", None), "carried", None) or {}
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: _int(raw.get(k)) for k in (*fwcarry.CARRIED_KEYS, "aliases", "jars")}
+
+
+def kept_placeholders(r: RunReport) -> bool:
+    """이 실행이 `application.properties`에 임시 값을 넣은 키가 있으면 True를 반환한다. 표준 데이터 소스 키는 세지 않는다.
+
+    `RunReport.properties.placeholders_written` (the same record the "Properties to set" section is built from). The
+    `spring.datasource.*` keys are left out: they are not values a kept definition reads through `${…}`."""
+    inv = getattr(r, "properties", None)
+    keys = [str(k) for k in (getattr(inv, "placeholders_written", None) or [])]
+    return any(not k.startswith("spring.datasource.") for k in keys)
+
+
+def settings_carried(r: RunReport) -> bool:
+    """Bean 설정 파일이나 properties 파일을 하나라도 옮겼으면 True를 반환한다.
+    그러면 그 파일에 적힌 값(비밀번호도)이 결과에 그대로 있다.
+
+    Decides the wording of the three password sentences: False keeps them byte for byte as before."""
+    if not carry_recorded(r):
+        return False
+    n = carried_counts(r)
+    return n["context_files"] > 0 or n["properties"] > 0
+
+
+def carry_rows(r: RunReport) -> list[dict[str, str]]:
+    """보고서에 담긴 옮기지 않은 행을 문자열 사전으로 반환한다. 모양이 맞지 않는 행은 뺀다."""
+    c = getattr(r, "conversion", None)
+    out = []
+    for x in (getattr(c, "own_left", None) or []) if c is not None else []:
+        if isinstance(x, dict):
+            out.append({k: str(x.get(k) or "").strip() for k in ("kind", "name", "why", "cls", "file", "ref")})
+    return out
+
+
+def carry_key(row: dict[str, str]) -> str:
+    """행의 묶음 키(종류:이유)를 반환한다."""
+    return f"{row.get('kind', '')}:{row.get('why', '')}"
+
+
+def carry_groups(r: RunReport) -> list[tuple[str, int, list[dict[str, str]]]]:
+    """옮기지 않은 행을 이유별로 묶어 (키, 전체 개수, 보고서의 행)의 목록으로 반환한다.
+    아는 키는 정해진 순서로, 모르는 키는 그 뒤에 이름순으로 둔다. 개수는 줄이기 전의 개수다.
+
+    A group is listed when the uncapped counts name it or a row carries it, so a reason the cap cut entirely still
+    shows its number. A group's number is never smaller than its rows."""
+    from sbmig.fwconvert import carry as fwcarry
+    c = getattr(r, "conversion", None)
+    counts_raw = getattr(c, "own_left_counts", None) or {}
+    counts = {str(k): _int(v) for k, v in counts_raw.items()} if isinstance(counts_raw, dict) else {}
+    rows = carry_rows(r)
+    by_key: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        by_key.setdefault(carry_key(row), []).append(row)
+    known = [f"{k}:{w}" for k in fwcarry.KINDS for w in fwcarry.WHY.get(k, ())]
+    keys = [k for k in known if k in by_key or counts.get(k)]
+    keys += sorted(k for k in set(by_key) | {k for k, v in counts.items() if v} if k not in known)
+    return [(k, max(counts.get(k, 0), len(by_key.get(k, []))), by_key.get(k, [])) for k in keys]
+
+
+def carry_left_total(r: RunReport) -> int:
+    """결과에 없는 것의 전체 개수를 반환한다. 옮겼지만 등록되지 않는 클래스는 세지 않는다.
+
+    The same number as `carry.left_line` / `carry.left_count` for a consistent record."""
+    from sbmig.fwconvert import carry as fwcarry
+    c = getattr(r, "conversion", None)
+    groups = carry_groups(r)
+    total = max(_int(getattr(c, "own_left_total", 0)), sum(n for _, n, _ in groups))
+    return fwcarry.left_count(total, {k: n for k, n, _ in groups})
+
+
+def carry_class_state(r: RunReport) -> tuple[int, int]:
+    """(옮긴 클래스 수, 옮기지 않은 클래스 수)를 반환한다. 등록되지 않는 클래스는 옮긴 쪽이다."""
+    left = sum(n for k, n, _ in carry_groups(r) if k.startswith("class:") and k != NOT_SCANNED)
+    return carried_counts(r)["classes"], left
+
+
+def _carry_row_en(row: dict[str, str]) -> str:
+    parts = []
+    if row.get("cls"):
+        parts.append(f"class {md_span(row['cls'], CARRY_NAME_MAX)}")
+    if row.get("file") and row["file"] != row.get("name"):
+        parts.append(f"file {md_span(row['file'], CARRY_NAME_MAX)}")
+    if row.get("ref") and row["ref"] not in (row.get("cls"), row.get("name")):
+        parts.append(f"ref {md_span(row['ref'], CARRY_NAME_MAX)}")
+    # 이름 대신 쓴 문구는 경로처럼 보이지 않도록 코드 구간으로 쓰지 않는다
+    name = WITHHELD_NAME if row.get("name") == WITHHELD_NAME else md_span(row.get("name"), CARRY_NAME_MAX)
+    return f"  - {name}" + (f" ({', '.join(parts)})" if parts else "")
+
+
+JNDI_STAND_IN = "spring.datasource"           # JNDI로 찾던 데이터 소스 Bean 행의 ref(sbmig.fwconvert.ctxcarry)
+# 데이터 소스 Bean을 대신하는 것의 이름. application.yml은 context_beans.yml의 데이터 소스 묶음만 쓴다
+DATASOURCE_STAND_INS = ("application.yml", JNDI_STAND_IN)
+OWN_DATASOURCE_EN = ("if the carried bean files still hold a bean whose class is the project's own datasource class (a "
+                     "routing datasource that picks one of several databases, for example), Spring Boot creates no "
+                     "datasource from `spring.datasource` and start-up stops with an error that names the bean "
+                     "`dataSource`: define the datasource that bean wrapped in the project by hand, or remove the "
+                     "wrapper bean when it wrapped only one")
+
+
+def _carry_group_en(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
+    why = CARRY_WHY_EN.get(key)
+    if key == "bean:replaced" and any(x.get("ref") == JNDI_STAND_IN for x in rows):
+        why = (why or "") + (f"; a row whose stand-in is `{JNDI_STAND_IN}` looked the datasource up in the server's "
+                             "JNDI and the embedded Tomcat has no JNDI, so it was not carried: fill "
+                             f"`{JNDI_STAND_IN}` (see the Datasource line); on a server that has JNDI, "
+                             "`spring.datasource.jndi-name` takes the original JNDI name")
+    if key == "bean:replaced" and any(x.get("ref") in DATASOURCE_STAND_INS for x in rows):
+        why = (why or "") + "; " + OWN_DATASOURCE_EN
+    L = [f"- {md_span(key, 80)} ({n})" + (f": {why}" if why else "")]
+    L += [_carry_row_en(x) for x in rows]
+    if n > len(rows):
+        L.append(f"  - (+{n - len(rows)} more, in `{CARRY_FILE}`)")
+    return L
+
+
+def carry_lines(r: RunReport) -> list[str]:
+    """전환이 원본에서 옮긴 것과 옮기지 않은 것을 영어 절 두 개로 만든다. 기록이 없으면 빈 목록을 반환한다.
+
+    Data: `ConversionInfo.carried`, `carried_libraries`, `context_imports`, `own_module`, `own_left` (capped rows),
+    `own_left_total`, `own_left_counts` (uncapped). Names only, never a value. The Korean twin is
+    `guide_ko.carry_lines`. Contract: docs/INTERFACES.md "v2.1z-do"."""
+    if not carry_recorded(r):
+        return []
+    c = r.conversion
+    n = carried_counts(r)
+    module = md_span(c.own_module, 200) if str(c.own_module or "").strip() else "the boot module"
+    groups = carry_groups(r)
+    scanned = [g for g in groups if g[0] == NOT_SCANNED]
+    left = [g for g in groups if g[0] != NOT_SCANNED]
+    L: list[str] = []
+    if any(n.values()) or scanned:
+        L += [f"### {CARRIED_TITLE}", "",
+              "Carried as written (no rewrite at carry time; later stages treat them like any other file of the "
+              "result). `convert.carry_own: false` turns this off.", "",
+              f"- Classes: {n['classes']}, into {module} under `src/main/java`, in their original packages"]
+        libs = [str(x) for x in (c.carried_libraries or []) if str(x).strip()]
+        line = f"- Libraries: {n['libraries']}, into the pom of {module}"
+        if libs:
+            line += ": " + ", ".join(md_span(x, 200) for x in libs[:CARRY_LIBRARIES_MAX])
+            if len(libs) > CARRY_LIBRARIES_MAX:
+                line += f" (+{len(libs) - CARRY_LIBRARIES_MAX} more)"
+        L.append(line)
+        L.append(f"- Spring bean files: {n['context_files']} with {n['beans']} beans, on the classpath of {module}")
+        imports = [str(x) for x in (c.context_imports or []) if str(x).strip()]
+        if imports:
+            L.append("- Imported by the application class (`@ImportResource`): "
+                     + ", ".join(md_span(x, 300) for x in imports)
+                     + "; `spring.main.allow-bean-definition-overriding: true` is set as in a classic XML context")
+        if n["aliases"]:
+            L.append(f"- Aliases written for removed beans: {n['aliases']}")
+        if n["properties"]:
+            L.append(f"- Properties files: {n['properties']}")
+        jars = [str(x) for x in (getattr(c, "carried_jars", None) or []) if str(x).strip()]
+        if n["jars"] or jars:
+            line = (f"- Project jars: {max(n['jars'], len(jars))}, jars the project kept in its own folders with no pom "
+                    f"declaring them, copied byte for byte into the `lib` folder of {module}")
+            if jars:
+                line += ": " + ", ".join(md_span(x, 200) for x in jars[:CARRY_LIBRARIES_MAX])
+                if len(jars) > CARRY_LIBRARIES_MAX:
+                    line += f" (+{len(jars) - CARRY_LIBRARIES_MAX} more)"
+            line += ("; the build connects only those a class of the result needs, the rest lie there unused (the "
+                     "Handover's bundled-jar lines name the connected ones)")
+            L.append(line)
+        if settings_carried(r):
+            L += ["", "Values written in the carried bean definition and properties files, passwords included, are "
+                  "in the result as they were in the upload: handle the result like the upload."]
+            if scanned:
+                L.append("")
+        for g in scanned:
+            L += _carry_group_en(*g)
+        if n["classes"]:
+            L += ["", "A file a carried class reads by itself (a properties or other file no bean definition file names) "
+                  "was not carried and is in no list; it is in the original project."]
+        L += ["", "Start-up was not tried. When a bean fails at start, the usual causes are a library missing from "
+              "the result, a class that no longer exists on the target line, a value the application used to get "
+              "from its server (JNDI, a system property, a file outside the project)"
+              + (", and a carried class that takes (`@Autowired`, `@Qualifier`, `@Resource`) a bean listed below."
+                 if left else "."), ""]
+    if left:
+        total = carry_left_total(r)
+        shown = sum(len(rows) for _, _, rows in left)
+        cap = "" if shown >= total else f", {shown} in this report"
+        L += [f"### {LEFT_TITLE} ({total}{cap})", "",
+              f"Grouped by `kind:why`; names only, never a value. The full list is `{CARRY_FILE}` in the run "
+              "directory.", ""]
+        for g in left:
+            L += _carry_group_en(*g)
+        L.append("")
+    return L
 
 
 UPGRADE_TITLE = "Framework upgraded"

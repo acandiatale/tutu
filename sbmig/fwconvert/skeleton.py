@@ -22,11 +22,18 @@ the Java version, the MyBatis starter's version, an empty value for a key that i
 ``generate_skeleton`` writes NO pom at all, so a pom with an empty ``<version>`` never exists.
 
 Every resource handler gets a resolver that refuses ``.jsp`` paths: the handlers map top folders of the static
-folder, which may hold JSPs, and a JSP must be rendered, never served as text."""
+folder, which may hold JSPs, and a JSP must be rendered, never served as text.
+
+Carried own code (docs/INTERFACES.md "v2.1z-do"): ``imports`` (``ContextCarry.imports``) become one
+``@ImportResource({...})`` on the application class and ``spring.main.allow-bean-definition-overriding: true`` in
+``application.yml``; ``libraries`` (``OwnCarry.deps``) are appended to the boot pom's dependencies as declared
+(version only when known). Both empty = the skeleton of a run without the carry, byte for byte."""
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
+from typing import Any
 from xml.sax.saxutils import escape
 
 from sbmig.fwconvert.javagen import java_string
@@ -187,7 +194,32 @@ def _root_pom(layout: Layout, options: ConvertOptions) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo) -> list[GeneratedFile]:
+def _carried_dep(dep: Any) -> list[str]:
+    lines = ["        <dependency>", f"            <groupId>{_x(dep.group_id)}</groupId>",
+             f"            <artifactId>{_x(dep.artifact_id)}</artifactId>"]
+    if dep.version:
+        lines.append(f"            <version>{_x(dep.version)}</version>")
+    if dep.type:
+        lines.append(f"            <type>{_x(dep.type)}</type>")
+    if dep.classifier:
+        lines.append(f"            <classifier>{_x(dep.classifier)}</classifier>")
+    if dep.scope:
+        lines.append(f"            <scope>{_x(dep.scope)}</scope>")
+    if dep.optional:
+        lines.append("            <optional>true</optional>")
+    if dep.exclusions:
+        lines.append("            <exclusions>")
+        for ex in dep.exclusions:
+            eg, _, ea = str(ex).partition(":")
+            lines += ["                <exclusion>", f"                    <groupId>{_x(eg)}</groupId>",
+                      f"                    <artifactId>{_x(ea)}</artifactId>", "                </exclusion>"]
+        lines.append("            </exclusions>")
+    lines.append("        </dependency>")
+    return lines
+
+
+def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
+          libraries: Sequence[Any] = ()) -> list[GeneratedFile]:
     m = layout.identity.modules
     gid = group_id(layout, options)
     files = [GeneratedFile("pom.xml", _root_pom(layout, options))]
@@ -206,6 +238,8 @@ def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo) -
     driver, driver_version = driver_coordinate(options, datasource)
     if driver:
         deps += _dep(driver, options, version=driver_version, scope="runtime")
+    for lib in libraries:
+        deps += _carried_dep(lib)
     pg, pa = BOOT_PLUGIN.split(":")
     plugin_version = str(options.versions.get(BOOT_PLUGIN) or "").strip()
     build = ["    <build>", f"        <finalName>{_x(layout.identity.project_name)}</finalName>",
@@ -221,17 +255,22 @@ def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo) -
 # ---- 자바 클래스 ------------------------------------------------------------------------
 
 
-def _application(layout: Layout) -> GeneratedFile:
+def _application(layout: Layout, imports: Sequence[str] = ()) -> GeneratedFile:
     name = application_class(layout)
+    head = ["import org.springframework.boot.SpringApplication;",
+            "import org.springframework.boot.autoconfigure.SpringBootApplication;",
+            "import org.springframework.boot.builder.SpringApplicationBuilder;",
+            "import org.springframework.boot.web.servlet.support.SpringBootServletInitializer;"]
+    notes = ["@SpringBootApplication"]
+    if imports:
+        head.append("import org.springframework.context.annotation.ImportResource;")
+        notes.append("@ImportResource({" + ", ".join(java_string(str(i)) for i in imports) + "})")
     text = "\n".join([
         f"package {layout.pkg};",
         "",
-        "import org.springframework.boot.SpringApplication;",
-        "import org.springframework.boot.autoconfigure.SpringBootApplication;",
-        "import org.springframework.boot.builder.SpringApplicationBuilder;",
-        "import org.springframework.boot.web.servlet.support.SpringBootServletInitializer;",
+        *head,
         "",
-        "@SpringBootApplication",
+        *notes,
         f"public class {name} extends SpringBootServletInitializer {{",
         "",
         "    @Override",
@@ -314,9 +353,12 @@ def _yaml_str(text: str) -> str:
     return json.dumps(str(text), ensure_ascii=False)
 
 
-def _application_yml(datasource: DatasourceInfo) -> str:
+def _application_yml(datasource: DatasourceInfo, overriding: bool = False) -> str:
     lines = ["spring:", "  servlet:", "    encoding:", "      charset: UTF-8", "      enabled: true",
              "      force: true"]
+    if overriding:
+        # 옮긴 빈 설정 XML은 뒤의 정의가 앞의 정의를 덮어쓰는 것을 전제로 한다
+        lines += ["  main:", "    allow-bean-definition-overriding: true"]
     if datasource.configured and datasource.url:
         lines += ["  datasource:", f"    url: {_yaml_str(datasource.url)}"]
         if datasource.driver_class:
@@ -333,15 +375,18 @@ def _application_yml(datasource: DatasourceInfo) -> str:
 
 
 def generate_skeleton(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo, rules: ConvertRules,
-                      static_top: list[str]) -> list[GeneratedFile]:
+                      static_top: list[str], *, imports: Sequence[str] = (),
+                      libraries: Sequence[Any] = ()) -> list[GeneratedFile]:
     """루트 pom, 네 모듈의 pom, 애플리케이션 클래스, Web MVC 설정, ``application.yml``을 만들어 반환한다.
     ``check_options``가 pom을 막는 문제를 찾으면 pom은 하나도 만들지 않는다.
-    ``static_top``은 정적 파일의 최상위 폴더 이름들이다. 폴더마다 리소스 핸들러를 하나씩 만든다."""
+    ``static_top``은 정적 파일의 최상위 폴더 이름들이다. 폴더마다 리소스 핸들러를 하나씩 만든다.
+    ``imports``가 있으면 애플리케이션 클래스가 그 빈 설정 파일을 불러오고 빈 덮어쓰기를 켠다.
+    ``libraries``는 원본에서 옮긴 의존성이다. boot 모듈 pom 끝에 선언된 그대로 넣는다."""
     files: list[GeneratedFile] = []
     if not _pom_blocking(check_options(options, datasource)):
-        files += _poms(layout, options, datasource)
-    files.append(_application(layout))
+        files += _poms(layout, options, datasource, libraries)
+    files.append(_application(layout, imports))
     files.append(_web_config(layout, static_top))
     files.append(GeneratedFile(f"{layout.identity.modules.boot}/src/main/resources/application.yml",
-                               _application_yml(datasource)))
+                               _application_yml(datasource, bool(imports))))
     return sorted(files, key=lambda f: f.path)

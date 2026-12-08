@@ -21,13 +21,15 @@
     "blocked": [],
     "unresolved_max": 0,
     "flags": [
-      "framework-converted"
+      "framework-converted",
+      "own-code-left"
     ],
     "forbidden_flags": [
       "regex:aborted.*",
       "framework-project",
       "restructure-failed",
-      "hollow-reactor"
+      "hollow-reactor",
+      "own-code-carried"
     ],
     "journal_events": [
       {
@@ -53,6 +55,13 @@
         "counts.resources": 3,
         "counts.pages": 3,
         "counts.js_rewritten": 2
+      },
+      {
+        "event": "convert_carry",
+        "carried.classes": 0,
+        "carried.context_files": 0,
+        "imports": 0,
+        "left": 3
       },
       {
         "event": "framework_check",
@@ -562,6 +571,23 @@
           "absent": [
             ".*Controller\\.class"
           ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/shopApp/ShopAppApplication.java",
+          "not_contains": "@ImportResource"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shopApp-boot/src/main/resources/application.yml",
+          "not_contains": "allow-bean-definition-overriding"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "shopApp-boot/src/main/resources/applicationContext.xml"
         }
       }
     ]

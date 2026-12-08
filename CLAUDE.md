@@ -1779,6 +1779,57 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   the one-way rule: text may refuse, the build system passes. An environment value for a version went through
   YAML and `4.10` became 4.1 without a word: a version is never a number. A sentence that tells the requester
   what to do must be true for the evidence that decided ("raise the framework" was wrong for a leftover jar).
+- **The conversion carries the project's own classes, libraries and context beans, and names the rest
+  (2026-12-08, v2.1z-do; part 1 of the answer to the user's request).** The user: "XML빈은 LLM을 이용해서 만들건 해서
+  만들어 줘야하는거 아냐? 기본 로직이 bean인데??" Measured first: the project a conversion generated held none of the
+  project's own classes, none of its XML beans (only the datasource), no properties file and no library of its pom.
+  Part 1, no LLM: what is not entangled with the old framework is carried as written, everything else is a row with
+  its reason. Part 2 (the LLM ports the classes that use the framework, the build decides, their beans come back) is
+  next. Switch `convert.carry_own` (default true; false = the result of before, byte for byte); code
+  `sbmig/fwconvert/carry.py` (records, closed code lists), `owncarry.py` (framework types, classes, libraries, jars),
+  `ctxcarry.py` (bean definition and properties files), facts and guard in `sbmig/loop/fixloop.py`; contract
+  `docs/INTERFACES.md` "v2.1z-do", rules `docs/FW-CONVERT.md` 3.8 / 4.2; fixture `fw-convert-beans`. Rules that are
+  easy to break:
+  (1) **Carried means unchanged.** A class is written with its text as it is into the boot module under its own
+  package, a properties file byte for byte (masking a value handed the literal `${…}` to everything that is not
+  Spring's placeholder machinery). Nothing about a carried class is rewritten by the conversion.
+  (2) **When unsure, leave and name.** A reference that might point at a left class is assumed; a framework type is
+  any package of the framework's jars, of what the framework's poms and their PARENTS bring, and of every jar of the
+  tree the jar rule calls a framework jar. A wrongly left class is a row, a wrongly carried one is a build that the
+  fix loop may not repair (it may neither declare the framework nor delete a carried class).
+  (3) **The result has exactly one datasource.** `application.yml` configured: the chosen definition is `replaced`.
+  Not configured: a primary that is not a JNDI lookup is carried as written and connects; a JNDI lookup is never
+  kept (the embedded Tomcat has no JNDI, and while it is there Spring Boot creates no datasource); every other
+  datasource definition is `other-datasource` and the cascade removes what refers to it. Spring Boot builds the
+  transaction manager and MyBatis only on exactly one `DataSource` bean.
+  (4) **No value in anything sbmig writes about the carry** (a row, a log line, a journal event, `carry.json`, an
+  error line): names only. A carried file is the project's own and keeps its values, so no sentence may say a
+  value was "not carried" when a carried file holds it.
+  (5) **A sentence about starting is true for the run it stands in.** "Does not start without `spring.datasource`"
+  is false once an embedded database is among the carried libraries (it starts on an empty one); the two-case
+  sentence is used only when libraries were carried, and a run without the carry renders as before.
+  (6) **Never a verdict.** The one consequence, told to the user: a carried class that does not compile is an
+  ordinary build error, so a conversion that built with the class absent can now fail; `carry_own: false` is the
+  way back.
+  (7) The guard (`_conversion_guard_unsafe`) is a net for mistakes: a framework artifact declared, a carried class
+  or bean file gone, a bean id or alias removed from a carried file. An emptied class and a definition changed in
+  place pass.
+  Known limits are in the contract; the ones a company run will meet first: an own class that is itself a
+  `DataSource` (a routing datasource) beside a replaced definition stops the start-up also after
+  `spring.datasource` was filled (said in the `replaced` group; exact detection needs the built classes, part 2);
+  a kept JNDI lookup that is not a datasource stops the embedded Tomcat; a `${…}` key of a kept definition gets the
+  temporary value `__SET_ME__`, which is applied before a properties file on the server (the shared
+  externalized-settings step, not changed here); a framework jar that shades third-party packages leaves the
+  classes that use the real library. Start-up is not tried by the run. Not checked: a real framework project, the
+  company's parents and repository, Job mode. Mine, told to the user: the boot module as the place of carried
+  classes, and "JNDI never kept" (it follows "실행가능한 war … 내장톰캣을 주로 쓰게").
+  **Lessons:** three review rounds on real Maven with the results STARTED found 12, then 4, then 2 real defects,
+  and almost every one was a border with a step that already existed (the datasource step, the bundled-jar step,
+  the externalized-settings step, Spring Boot's own auto-configuration): a carry changes what those steps see.
+  The last finding was answered by a sentence, not a rule: recognising a wrapper datasource by its property name
+  would have removed a working bean of the reviewer's own passing project, and the exact answer (what the class
+  extends) is in the built classes. Ask of every detection rule which correct project it would break before
+  asking which broken one it would catch.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

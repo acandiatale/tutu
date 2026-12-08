@@ -180,10 +180,12 @@ def test_corpus_of_repository_files_is_unchanged_except_real_secrets():
             if out != text:
                 changed[rel] = out
     assert sorted(changed) == ["fixtures/projects/fw-convert-basic/src/main/resources/jdbc.properties",
+                               "fixtures/projects/fw-convert-beans/src/main/resources/jdbc.properties",
                                "fixtures/projects/fw-convert-webxml/WebContent/WEB-INF/web.xml",
                                "fixtures/projects/fw-convert-webxml/src/main/resources/jdbc.properties",
                                "fixtures/projects/fw-upgrade-reactor/stock-web/src/main/resources/stock-dao.xml"]
     assert f"jdbc.password={T}" in changed["fixtures/projects/fw-convert-basic/src/main/resources/jdbc.properties"]
+    assert f"jdbc.password={T}" in changed["fixtures/projects/fw-convert-beans/src/main/resources/jdbc.properties"]
     web = changed["fixtures/projects/fw-convert-webxml/WebContent/WEB-INF/web.xml"]
     assert web.count(f"<param-value>{T}</param-value>") == 2 and "FIXTURE-" not in web
     assert f'<property name="password" value="{T}"/>' in changed[sorted(changed)[-1]]
@@ -338,7 +340,7 @@ def test_prompts_without_anything_to_mask_are_byte_identical(cfg, tmp_path, monk
     assert len(plain) >= 40 and plain.keys() == masked.keys()
     differ = sorted(k for k in plain if plain[k] != masked[k])
     # only the projects that hold a real secret value differ, and there only by the token
-    assert set(differ) <= {"fw-convert-basic", "fw-convert-webxml", "fw-upgrade-reactor"}
+    assert set(differ) <= {"fw-convert-basic", "fw-convert-beans", "fw-convert-webxml", "fw-upgrade-reactor"}
     assert sum(len("".join(v)) for v in plain.values()) > 1_000_000         # a real corpus went through
     for k in differ:
         assert any(T in msg for msg in masked[k])

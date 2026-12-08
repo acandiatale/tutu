@@ -55,6 +55,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "company-boot-wrap",                        # v2.1z-bf: single-module Boot app, boot_single_module: wrap
              "fw-convert-basic",                         # v2.1z-cl: framework project, framework.mode convert
              "fw-convert-webxml",                        # v2.1z-dm: the same conversion with a web.xml that declares things
+             "fw-convert-beans",                         # v2.1z-do: the conversion carries own classes, libraries, beans
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
              "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
@@ -140,6 +141,7 @@ BUILD_MATRIX = [
     ("fw-convert-basic", ".", "8", "convert"),         # v2.1z-cl: the stand-in framework has no activity classes; the
                                                       # conversion never builds the as-is tree (no as-is build here)
     ("fw-convert-webxml", ".", "8", "convert"),        # v2.1z-dm: fw-convert-basic + web.xml declarations (same reason)
+    ("fw-convert-beans", ".", "8", "convert"),         # v2.1z-do: fw-convert-basic + own classes and beans (same reason)
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
@@ -177,9 +179,10 @@ FLOOR_OVERRIDES = {"fw-floor-refused": {"framework": {"artifacts", "min_supporte
 # (`<project>-boot|domain|service|store/…`), which the as-is tree does not have
 CONVERT_OVERRIDES = {n: {"framework": {"artifacts", "mode"},
                          "layout": {"module_dir", "boot_module", "comp_module", "front_module", "boot_as_is"},
-                         "artifacts": {"boot_parent", "comp_parent"}} for n in ("fw-convert-basic", "fw-convert-webxml")}
+                         "artifacts": {"boot_parent", "comp_parent"}} for n in ("fw-convert-basic", "fw-convert-webxml",
+                                                                                 "fw-convert-beans")}
 # the generated project's name (camelCase of the root artifactId)
-CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp"}
+CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp"}
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
@@ -694,6 +697,8 @@ def test_poms_parse_and_readme(name: str):
         f"{name}: README lacks the as-is build command"
     java_files = list((FIXTURES / name).rglob("*.java"))
     limit = 10 if name in SCENARIOS else 12       # scenario fixtures: ≤ 10 Java files
+    # v2.1z-do: the carry of a project's own code needs a project's worth of classes behind its XML beans
+    limit = {"fw-convert-beans": 30}.get(name, limit)
     assert 0 < len(java_files) <= limit, f"{name}: {len(java_files)} java files"
     assert not list((FIXTURES / name).rglob("target")), f"{name}: stray target/ directory"
 

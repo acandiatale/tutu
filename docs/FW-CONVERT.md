@@ -35,7 +35,7 @@ stay as refinements. Tests and fixtures use `Example`, `com.example`.
 
 | kind | recognised by | what happens |
 |---|---|---|
-| `java` | `*.java` | classified (2.4); DAO / service / controller code is regenerated from the service XML and the mappers, not converted |
+| `java` | `*.java` | classified (2.4); DAO / service / controller code is regenerated from the service XML and the mappers, not converted; with `convert.carry_own` every other class under a main source root is carried as it is or named (3.8) |
 | `jsp` | `*.jsp` | copied unchanged |
 | `static` | `.css .js .png .jpg .jpeg .gif .ico .svg .bmp .webp .woff .woff2 .ttf .otf .eot .map` | copied; a non-JSP file inside `WEB-INF` is refused and listed |
 | `sql` | `*.{fw}_sql` (root element `queryMap`) | converted into a MyBatis mapper (4.1) |
@@ -200,9 +200,12 @@ rounds; vendors `oracle`, `mysql`, `mariadb`, `postgresql`, `sqlserver`, `tibero
 └─ {p}-store/    (jar)   store/(*MybatisStore)
 ```
 
-Dependencies: `boot → service, store, domain`; `service → domain`; `store → domain`; `domain` → the Jakarta
-annotation API only. Never in the result: a `javax.*` EE import, a class of the framework, a changed public signature
-of code that was carried over. JSP / JS / CSS / images are copied, never given to an LLM.
+Dependencies: `boot → service, store, domain`; `service → domain`; `store → domain`; `domain` → the Jakarta annotation
+API only. *sbmig*: what is carried from the source (3.8) goes into `{p}-boot` only, the module that depends on every
+other one and already has Spring MVC, the servlet API, JDBC and transactions: the project's own classes at
+`src/main/java/<their own package>/`, the carried bean definition and properties files under `src/main/resources/`,
+the carried libraries at the end of its pom. Never in the result: a `javax.*` EE import, a class of the framework, a
+changed public signature of code that was carried over. JSP / JS / CSS / images are copied, never given to an LLM.
 
 ### 3.2 Names
 
@@ -342,28 +345,29 @@ counts as insert.
 ### 3.7 Skeleton, datasource, gate, build
 
 **What sbmig generates** (`skeleton.py`, `datasource.py`): a root pom (packaging pom, parent
-`spring-boot-starter-parent` at the target Boot version, the four modules; the restructure replaces this parent by
-the company parent afterwards), the module poms (domain: Jakarta annotation API only; store: domain, the MyBatis
-starter, Spring context; service: domain, Spring Web MVC, Spring TX, slf4j; boot, a war: the three modules,
-`spring-boot-starter-webmvc`, the JDBC starter, the MyBatis starter, embedded Jasper and JSTL without a second
-servlet API jar, the vendor's JDBC driver when the datasource was found, `spring-boot-maven-plugin`), the application
-class, one Web MVC configuration class (view prefix and suffix, one resource handler per top folder of the copied
-static files, never serving a `.jsp` as text) and `application.yml` (`spring.servlet.encoding`, the MyBatis mapper
-location, and the datasource URL / driver / user name when found). A version is written only for what the Boot
-parent does not manage (the MyBatis starter: `convert.versions`, an empty value = the newest release the repository
-has). The password is NEVER carried over: `application.yml` holds `${SPRING_DATASOURCE_PASSWORD:}` and a hand-over
-item `[DATASOURCE_PASSWORD]` names the file it was in. The rule for everything else of the datasource is "write only
-what cannot hold a secret": credentials inside the JDBC URL are stripped (`user/pw@`, `//user:pw@host`, password
-parameters, for every vendor and wrapper prefix), then a wall judges a normalised copy of the URL (percent-decoded,
-NFKC, case-folded) and withholds the whole URL when it still shows a password-like word, a token / key word, an
-`@` other than the first one of an Oracle scheme, a `user` key with a value that is not a plain name, whitespace,
-or a parameter name that was encoded (`datasource.may_carry_credentials`); a user name is written only when it is a
-plain name, a driver class only when it looks like one. A withheld URL appears nowhere. No datasource found, or the
-URL withheld = no datasource keys and `[DATASOURCE]`;
-a vendor without a driver coordinate (`convert.jdbc_drivers`) = `[DATASOURCE_DRIVER]`. Not generated: the Gson
-converter, OpenAPI, the method filter, the interceptors, the exception handler, any H2 demo configuration. The
-guide's gate is not ported as such: the screen check is part of the pipeline (`FRONTEND_MISSING`), the build and
-the LLM check are sbmig's own build gate, fix loop and structure review on the generated project.
+`spring-boot-starter-parent` at the target Boot version, the four modules; the restructure replaces this parent by the
+company parent afterwards), the module poms (domain: Jakarta annotation API only; store: domain, the MyBatis starter,
+Spring context; service: domain, Spring Web MVC, Spring TX, slf4j; boot, a war: the three modules,
+`spring-boot-starter-webmvc`, the JDBC starter, the MyBatis starter, embedded Jasper and JSTL without a second servlet
+API jar, the vendor's JDBC driver when the datasource was found, `spring-boot-maven-plugin`), the application class,
+one Web MVC configuration class (view prefix and suffix, one resource handler per top folder of the copied static
+files, never serving a `.jsp` as text) and `application.yml` (`spring.servlet.encoding`, the MyBatis mapper location,
+and the datasource URL / driver / user name when found). A version is written only for what the Boot parent does not
+manage (the MyBatis starter: `convert.versions`, an empty value = the newest release the repository has). The password
+is NEVER written into `application.yml`: it holds `${SPRING_DATASOURCE_PASSWORD:}` and a hand-over item
+`[DATASOURCE_PASSWORD]` names the file it was in. When the conversion carried bean definition or properties files
+(3.8), those files keep their values as written, and the item says so instead of "not carried over". The rule for
+everything else of the datasource is "write only what cannot hold a secret": credentials inside the JDBC URL are
+stripped (`user/pw@`, `//user:pw@host`, password parameters, for every vendor and wrapper prefix), then a wall judges
+a normalised copy of the URL (percent-decoded, NFKC, case-folded) and withholds the whole URL when it still shows a
+password-like word, a token / key word, an `@` other than the first one of an Oracle scheme, a `user` key with a value
+that is not a plain name, whitespace, or a parameter name that was encoded (`datasource.may_carry_credentials`); a
+user name is written only when it is a plain name, a driver class only when it looks like one. A withheld URL appears
+nowhere. No datasource found, or the URL withheld = no datasource keys and `[DATASOURCE]`; a vendor without a driver
+coordinate (`convert.jdbc_drivers`) = `[DATASOURCE_DRIVER]`. Not generated: the Gson converter, OpenAPI, the method
+filter, the interceptors, the exception handler, any H2 demo configuration. The guide's gate is not ported as such:
+the screen check is part of the pipeline (`FRONTEND_MISSING`), the build and the LLM check are sbmig's own build gate,
+fix loop and structure review on the generated project.
 
 **The earlier tool's rules, for reference:**
 
@@ -390,20 +394,99 @@ the LLM check are sbmig's own build gate, fix loop and structure review on the g
   (3) no source `.jsp` / `.js` / `.css` missing under `static/{p}/`. The gate is never relaxed.
 - Build of the earlier tool: `mvn -q -DskipTests -f <parent pom> package`, 600 s. sbmig builds with its own runner.
 
-### 3.8 Annotation mapping for carried-over classes (next increment)
+### 3.8 Carried own code (`convert.carry_own`, default on)
 
-Applies only to classes that are carried over (utility, entity, proxy), never to DAO / service / controller code:
-`@{Fw}Service` / `@{Fw}Repository` / `@{Fw}Component` (with or without a name) → the Spring annotation;
-`@{Fw}Controller("/p")` → `@Controller` + `@RequestMapping("/p")`; `@{Fw}Action(path="/x", method="GET"|"POST")` →
-`@GetMapping("/x")` / `@PostMapping("/x")`; `@{Fw}Inject` → `@Autowired`; `@{Fw}Transaction[(readOnly = true)]` →
-`@Transactional[(readOnly = true)]`; `@{Fw}Scheduled(cron="…")` → `@Scheduled(cron = "…")`; `extends {Fw}BaseDao` →
-removed, a `JdbcTemplate` field injected, `queryForList(` → `jdbcTemplate.query(`, `queryForObject(` /
-`queryForInt(` → `jdbcTemplate.queryForObject(`, `update(` → `jdbcTemplate.update(`; `{Fw}Model` / `{Fw}Request` /
-`{Fw}Exception` → `Model` / `HttpServletRequest` (jakarta) / `RuntimeException` (imports only).
-Defects of the earlier tool that must not be repeated: the imports of `@GetMapping` / `@PostMapping` /
-`@RequestMapping` were not added; an action with method `PUT` / `DELETE` stayed unconverted with its import gone; the
-name of `@{Fw}Inject("name")` was dropped without a `@Qualifier`; the DAO method rename left argument lists that do
-not fit `JdbcTemplate`.
+*sbmig* (the guide carries nothing of this; the user: "the beans are the basic logic, they must be made, not only
+told"). Contract: docs/INTERFACES.md "v2.1z-do". `owncarry.py` decides, `ctxcarry.py` carries the context files,
+`pipeline.py` writes, `skeleton.py` wires. `carry_own: false` = the generated tree of a run before this rule existed,
+byte for byte. No LLM; nothing about a carried class is rewritten here (the recipes and the fix loop come later).
+
+**Framework types.** The framework's artifacts are the source poms' dependencies (and management entries) that
+`framework.artifacts` matches, plus every artifact of the same groupId; an artifact a pom of the tree builds is never
+one; the artifacts their own poms in the local Maven repository bring are added, the poms' parents included (no
+network, at most 50, 5 levels; a version nobody names: every version the local repository holds, at most 20). Their
+jars are read from the tree (a bundled `*.jar`, by file name or by its `pom.properties`), else from the Maven local
+repository as a file, else through sbmig's repository client (20 MB per jar); the packages of their `.class` entries
+are the framework's packages (50,000 entries and 64 MB per jar), and `convert.framework_packages` adds prefixes. Every
+jar of the tree that is a framework jar by its `pom.properties` or its name adds its packages as well, before any
+class is judged (the same rule names its `library:framework` row). Only when no jar could be read and nothing is
+configured, the framework's name decides (a package segment equal to the lower-case name, or a class name that starts
+with the name) and one `skipped` line says so; with no name either, no class is set aside for the framework and the
+line says that.
+
+**Own classes.** Candidates are the `.java` files under a main source root of a pom of the tree
+(`<build><sourceDirectory>` or `src/main/java`; test sources, build output, links and the folders the inventory
+skips are out); package and types are read from the code with comments, strings, text blocks and character
+literals removed. An activity class a service XML names is the conversion's own business: not carried, no row,
+but left for the closure. A candidate is left, one row each, when it
+- cannot be read, is larger than 4 MB, is not text in UTF-8, MS949 or Latin-1 (`encoding`), has no package
+  declaration or no type (`unreadable`); a `package-info.java` is judged like a class of its package;
+- declares a fully qualified type an earlier file (by path) declares, or lands on the same target path ignoring case
+  (`duplicate`);
+- lands where a generated file stands (`collision`; the generated file wins);
+- refers to a framework type through any import form or a fully qualified name in the code (`uses-framework`);
+- refers to a left own class (`refers-to-left`): imports of own types, fully qualified own names, and simple names of
+  own classes of its own package or of an own package it imports on demand, found as words in the code (a name the
+  file declares itself, nested types included, does not count). When unsure the reference is assumed: a wrongly left
+  class is named, a wrongly carried one is a build error.
+
+Everything else is written to `{p}-boot/src/main/java/<package>/<file name>` with its text unchanged (a file in a
+legacy encoding is written as UTF-8, a UTF-8 BOM dropped; both counted). A carried class with a Spring stereotype
+(`@Component`, `@Service`, `@Repository`, `@Controller`, `@RestController`, `@Configuration`, `@ControllerAdvice`,
+`@RestControllerAdvice`, only when imported from Spring or written fully qualified) lies outside the generated
+package: when no carried `context:component-scan` covers it the context carry gives it a row (`not-scanned`); nothing
+scans it automatically.
+
+**Libraries.** The `<dependencies>` of every source pom (not management, not profiles), first declaration of a g:a
+wins, are appended to the boot pom as declared (scope, classifier, type, optional, exclusions). Not carried and no
+row: a module of the tree, a g:a a generated pom already declares. Not carried, one row each: the framework's
+artifacts (`framework`), servlet / JSP / EL / Java EE APIs (`container`, `knowledge/fwconvert/carry.yml`), scope `test`
+and `system`, a pom that cannot be read or a coordinate that cannot be resolved (`unreadable`). The version is the
+literal, a `${…}` resolved through the properties of the pom and its parent chain inside the tree, or the version that
+chain's `<dependencyManagement>` gives; otherwise none is written (the ordinary flow fills or manages it). A groupId
+of `unversioned_groups` never gets one; the list is empty because the ordinary flow already brings an old Spring
+artifact onto the target line (measured: `spring-context-support` 4.3.30 → raised by the recipes → explicit version
+dropped by the restructure → 7.0.8 managed).
+
+**Jars of the upload.** A `*.jar` of the upload that no pom declares (the analysis' rule for bundled jars), and the
+jar of a `system` dependency whose `<systemPath>` resolves inside the tree, is copied byte for byte to
+`{p}-boot/lib/<name>` and declared nowhere: the ordinary analysis finds it after the conversion and the restructure
+(`layout.wire_bundled_jars`) or the fix loop's `sbmig-bundled` wires it when the build needs it. A framework jar, a
+container API jar and a second jar of the same name are rows instead; an unresolved `system` jar stays the row
+`library:system`; a `system` dependency on a framework artifact is one `library:framework` row.
+
+**Context files** (`ctxcarry.py`). The declared root bean definition files that are not web contexts (a servlet's
+file, an `mvc` element, a view resolver / handler mapping / handler adapter; a multipart resolver alone does not
+count) are carried to the boot module's classpath with the files their `<import>` reaches. A copy differs from its
+source only by removed spans (the datasource the conversion moved, beans of classes the generated project provides
+itself, web infrastructure, framework classes, left own classes, everything that refers to a removed name), the
+`dataSource` aliases written in their place and the locations the move breaks rewritten to `classpath:`. A JNDI lookup
+is a datasource only with evidence. Properties files the carried files name come with them byte for byte (nothing is
+masked). A file with nothing left in it is not carried. `ContextCarry.imports` (`classpath:<path>`, in declaration
+order) becomes one `@ImportResource({...})` on the application class and
+`spring.main.allow-bean-definition-overriding: true` in `application.yml`; no import = neither. The full rules are in
+docs/INTERFACES.md "v2.1z-do", part 3.
+
+**The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`,
+`carried_libraries`, `context_imports`, `own_module`, `own_left` (at most 200 rows, every kind before any is cut),
+`own_left_total`, `own_left_counts`, writes every row to `<run dir>/convert/carry.json` (with the carried jars), and
+adds the flags `own-code-carried` / `own-code-left`, one hand-over line each (4.2) and the journal event
+`convert_carry`. "Not carried" counts only what is not in the result: a `not-scanned` class is in it. A row holds
+names only, never a value. In the fix loop that follows, a converted run gets four facts in its prompt and a guard
+that rolls back a try which declares a framework artifact, deletes a carried class, deletes a carried bean definition
+file or removes a bean id or alias from one (INTERFACES "v2.1z-do", part 4). A carry that raises is one error line and
+the conversion goes on without it.
+
+**Not done here (part 2):** porting a class that uses the framework, the guide's annotation mapping
+(`@{Fw}Service` → `@Service`, `@{Fw}Inject` → `@Autowired`, `extends {Fw}BaseDao` → a `JdbcTemplate`), a
+library the project only got through the framework (a carried class that needs it reaches the fix loop as a
+missing package). Known limits of the carry (INTERFACES "v2.1z-do"): a scanned carried class that injects a bean the
+carry did not keep, and a carried bean whose class no longer exists on the target line, stop the start-up; a
+resource file a carried class reads by itself is not carried; a `system` jar outside the tree is not carried; a
+carried class that needs something left out cannot be repaired by the fix loop, and `convert.carry_own: false` gives
+the conversion without the carry; a shaded framework jar makes its third-party packages count as the framework's,
+and a project jar named like the framework is taken for it; a JNDI datasource is not carried, so an embedded database
+on the classpath is started instead until `spring.datasource` is filled.
 
 ## 4. Hand-over items
 
@@ -441,6 +524,13 @@ result does not have it; the one note is the plain fact that Spring Boot starts 
 cannot be read is a row of its own, never "nothing declared". Both reports show the rows (「옮기지 않은 web.xml 설정」,
 "web.xml declarations not carried"), with a hand-over line, the flag `webxml-not-carried` and the journal event
 `convert_web_xml`; nothing of the run's verdict changes. Contract: docs/INTERFACES.md "v2.1z-dm".
+
+### 4.2 What was carried and what was not
+
+Not queue items: the rows of 3.8 (`kind`, `name`, `why`, `cls`, `file`, `ref`) stand in the conversion section of
+both reports. The two hand-over lines are built only by `carry.carried_line` ("own code carried over: N classes, …
+(module {p}-boot)") and `carry.left_line` ("own code not carried over: N items (…); the conversion section lists
+them"); the Korean patterns are written against these two functions.
 
 ## 5. Not ported from the earlier tool
 
@@ -519,6 +609,9 @@ is no three-part gate, a failed build is the run's own failure.
 | `datasource.py`, `skeleton.py` | the datasource of the source project, the poms and the three skeleton files | `read_datasource`, `scan_datasource`, `generate_skeleton` |
 | `pipeline.py` | the steps in order, the border checks, the screen check; whether there is anything to convert | `convert_project`, `has_convertible`, `convertible_summary` |
 | `webxml_left.py` | what the source `web.xml` declared and the result does not have (4.1), read by the run before the swap | `collect`, `rows_of`, `capped` |
+| `carry.py` | the shared records and closed code lists of the carry (3.8), the flags and the two hand-over lines | `LeftRow`, `FrameworkTypes`, `OwnCarry`, `LibraryDep`, `ContextCarry`, `cap_rows`, `carried_line`, `left_line` |
+| `owncarry.py` | framework types, own classes, libraries (3.8) | `carry_own`, `framework_types`, `carry_classes`, `carry_libraries`, `read_poms`, `strip_java` |
+| `ctxcarry.py` | the bean definition and properties files (3.8) | `carry_context` |
 
 Generators return `GeneratedFile` records (path under the output root + text) and write nothing themselves, except
 the front-end copy, the JSP path fix-up and the ajax rewrite, which work on files. Project files are untrusted
@@ -531,7 +624,9 @@ file lists from it.
 
 ## 9. Not built yet
 
-Carried-over classes with the annotation mapping (3.8): the project's own Java classes (utilities, entities) are not
-in the generated project, and both reports say so. The source `web.xml` declarations are told, not carried (4.1). The other way of handling a framework project (the framework
-upgraded in place) waits for its document. `convert/queue.json` (every hand-over item with its source excerpt) is
-in the run folder only, not in a download. Not run: a real framework project, the company cluster.
+Part 2 of the carry (3.8): the classes that use the framework are named, not ported, and the annotation mapping is not
+applied. A library the project only got through a framework artifact is not declared in the result (an own class that
+needs it does not compile and the fix loop gets the case). Start-up of the result is not tried by the run. The source
+`web.xml` declarations are told, not carried (4.1). The other way of handling a framework project (the framework
+upgraded in place) waits for its document. `convert/queue.json` (every hand-over item with its source excerpt) is in
+the run folder only, not in a download. Not run: a real framework project, the company cluster.

@@ -72,6 +72,11 @@ from .markdown import (
     framework_lines,
     intake_notice_lines,
     conversion_stages,
+    carry_class_state,
+    carry_groups,
+    carry_left_total,
+    carry_recorded,
+    carried_counts,
     md_cell_span,
     md_span,
     md_text,
@@ -108,6 +113,11 @@ from .markdown import (
 from .markdown import upgraded as md_upgraded
 from .markdown import normalization_lines
 from .markdown import safeguards_written
+from .markdown import NOT_SCANNED as CARRY_NOT_SCANNED
+from .markdown import WITHHELD_NAME as CARRY_WITHHELD
+from .markdown import settings_carried, kept_placeholders
+from .markdown import JNDI_STAND_IN as CARRY_JNDI_STAND_IN
+from .markdown import DATASOURCE_STAND_INS as CARRY_DATASOURCE_STAND_INS
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
 
@@ -547,6 +557,31 @@ CONVERT_GROUPS = (
      "위 종류에 들지 않는 항목이니, 항목마다 적힌 내용을 보고 확인해 주세요."),
 )
 _KNOWN_TAGS = {k for k, _, _ in CONVERT_GROUPS} - {"external", "risk", "other"}
+# 원본의 Bean 설정 파일이나 properties 파일을 옮긴 실행의 DB 비밀번호 묶음 문장. 옮긴 파일에 비밀번호가 남아 있을 수 있다
+# application.yml에 DB 연결을 넣지 못해 원본의 데이터 소스 정의를 그대로 옮긴 실행의 DB 연결 묶음 문장
+DATASOURCE_KEPT_KO = ("원본 설정에서 DB 연결 정보를 읽지 못해 `application.yml`에 DB 연결 설정을 넣지 않았습니다. 대신 원본의 "
+                      "데이터 소스 정의를 그대로 옮겼으니, 위 DB 연결 문단을 보고 그 정의가 쓰는 값을 넣어 주세요.")
+# 옮긴 데이터 소스 정의가 `${…}`로 받는 값에 임시 값을 넣은 실행의 문장. 임시 값이 서버 파일보다 먼저 적용된다
+KEPT_PLACEHOLDERS_KO = ("이 정의가 `${…}`로 받는 값 가운데 프로젝트 파일에 없는 값은 `application.properties`에 임시 값 "
+                        "`__SET_ME__`로 들어 있습니다. 키는 아래 「실행 전에 설정할 프로퍼티」에 있습니다. 이 임시 값은 서버에 둔 "
+                        "properties 파일보다 먼저 적용되므로 서버 파일만으로는 DB에 연결되지 않습니다. 실제 값을 환경 변수나 "
+                        "`-D` 옵션으로 넣거나, 서버 파일의 값을 쓰려면 `application.properties`에서 그 줄을 지워 주세요.")
+# 원본 라이브러리를 옮긴 실행에서 DB 연결 설정이 없을 때의 두 경우
+DB_TWO_CASES_KO = ("DB 연결 설정이 없으면 애플리케이션은 시작하지 않습니다. 다만 옮긴 라이브러리에 내장 DB(H2, HSQLDB, "
+                   "Derby)가 있으면 빈 내장 DB로 시작하고, 첫 조회에서 오류가 납니다. 어느 쪽이든 `spring.datasource` "
+                   "값을 직접 넣어 주세요.")
+# 데이터 소스 Bean을 대신한 행이 있을 때. 프로젝트의 데이터 소스 클래스로 만든 Bean이 남으면 시작이 멈춘다
+OWN_DATASOURCE_KO = ("옮긴 Bean 설정 파일에 프로젝트가 직접 만든 데이터 소스 클래스(예: 여러 DB 가운데 하나를 고르는 라우팅 "
+                     "데이터 소스)로 만든 Bean이 남아 있으면, Spring Boot는 `spring.datasource`로 데이터 소스를 만들지 "
+                     "않습니다. 그러면 `dataSource` Bean이 없다는 오류로 시작이 멈춥니다. 이때는 그 Bean이 감싸던 데이터 "
+                     "소스를 프로젝트에 직접 정의하거나, 하나만 감쌌다면 감싸는 Bean을 지워 주세요.")
+# 대신 쓰는 설정이 spring.datasource인 행. 서버의 JNDI에서 데이터 소스를 찾던 Bean이다
+JNDI_REPLACED_KO = ("이 가운데 대신 쓰는 설정이 `spring.datasource`인 Bean은 서버의 JNDI에서 데이터 소스를 찾던 정의입니다. "
+                    "결과 프로젝트가 실행되는 내장 Tomcat에는 JNDI가 없어 옮기지 않았습니다. 위 DB 연결 문단대로 "
+                    "`spring.datasource` 값을 넣어 주세요. JNDI가 있는 서버에서 실행한다면 `spring.datasource.jndi-name`에 "
+                    "원래 JNDI 이름을 넣으면 됩니다.")
+DATASOURCE_PASSWORD_CARRIED_KO = ("DB 비밀번호는 `application.yml`에 넣지 않았으니, 실행 환경에서 "
+                                  "`SPRING_DATASOURCE_PASSWORD` 환경 변수로 넣어 주세요.")
 _TAG_RE = re.compile(r"^\[(?P<tag>[^\]\s]+)\]")
 _DUPLICATE_ERROR_RE = re.compile(r": claimed by | differ only in case: ")
 _UNEXPOSED_RE = re.compile(r"^(?P<addr>.+?)\s+\((?P<who>[^()]+)\)$")
@@ -584,19 +619,45 @@ def _more(n: int) -> str:
     return f"- 외 {n}건"
 
 
-def _db_lines(ds: str) -> list[str]:
-    """DB 연결 정보를 찾았는지와 할 일을 한 문단으로 만든다."""
+def _db_lines(ds: str, files_carried: bool = False, kept: Optional[dict] = None,
+              placeholders: bool = False, libs_carried: bool = False) -> list[str]:
+    """DB 연결 정보를 찾았는지와 할 일을 한 문단으로 만든다.
+    원본의 Bean 설정 파일이나 properties 파일을 옮겼으면 비밀번호가 그 파일에 남아 있을 수 있어 문장이 달라진다.
+    ``application.yml``에 넣지 못해 원본의 데이터 소스 정의를 그대로 옮겼으면(``kept``) 그 정의로 연결한다고 쓴다."""
     ds = str(ds or "").strip()
+    kept = kept if isinstance(kept, dict) else {}
+    if kept and not ds.startswith("configured:"):
+        return [_kept_db_line(ds, kept, placeholders), ""]
     if not ds:
         return []
     if ds.startswith("configured:"):
         vendor = ds.split(":", 1)[1]
         name = DB_VENDOR_KO.get(vendor.lower()) or md_text(vendor or "DB", 40)
+        if files_carried:
+            return [f"**DB 연결**: 원본 설정에서 {name} 연결 정보를 찾아 `application.yml`에 넣었습니다. 비밀번호는 "
+                    "`application.yml`에 넣지 않았으니 실행 환경에서 `SPRING_DATASOURCE_PASSWORD` 환경 변수로 넣어 "
+                    "주세요.", ""]
         return [f"**DB 연결**: 원본 설정에서 {name} 연결 정보를 찾아 `application.yml`에 넣었습니다. 비밀번호는 옮기지 "
                 "않았으니 실행 환경에서 `SPRING_DATASOURCE_PASSWORD` 환경 변수로 넣어 주세요.", ""]
     why = DB_MISSING_KO.get(ds, f"DB 연결 정보를 쓸 수 없었습니다({md_span(ds, 60)}).")
+    if libs_carried:
+        # 옮긴 라이브러리에 내장 DB가 있으면 빈 내장 DB로 시작할 수 있다. 두 경우를 함께 쓴다
+        return [f"**DB 연결**: {why} 그래서 `application.yml`에 DB 연결 설정을 넣지 않았습니다. {DB_TWO_CASES_KO}", ""]
     return [f"**DB 연결**: {why} 그래서 `application.yml`에 DB 연결 설정을 넣지 않았습니다. 애플리케이션은 DB 연결 설정이 "
             "있어야 시작하므로 `spring.datasource` 값을 직접 넣어 주세요.", ""]
+
+
+def _kept_db_line(ds: str, kept: dict, placeholders: bool = False) -> str:
+    """원본의 데이터 소스 정의를 그대로 옮긴 실행의 DB 연결 문단을 만든다. 이름과 파일만 쓴다."""
+    why = DB_MISSING_KO.get(ds, f"DB 연결 정보를 쓸 수 없었습니다({md_span(ds, 60)}).") if ds else ""
+    name, file = str(kept.get("name") or "").strip(), str(kept.get("file") or "").strip()
+    what = ", ".join(x for x in ((f"이름 {md_span(name, 200)}" if name else ""),
+                                  (f"원본 {md_span(file, 200)}" if file else "")) if x)
+    lead = (why + " 그래서 ") if why else ""
+    return (f"**DB 연결**: {lead}`application.yml`에 DB 연결 설정을 넣지 않았습니다. 대신 원본의 데이터 소스 정의를 그대로 "
+            f"옮겼습니다{f'({what})' if what else ''}. 애플리케이션은 이 정의로 DB에 연결합니다. 이 정의가 있는 동안에는 "
+            "`spring.datasource` 아래에 넣은 값을 쓰지 않습니다. "
+            + (KEPT_PLACEHOLDERS_KO if placeholders else "이 정의가 쓰는 값은 애플리케이션을 실행하는 곳에 있어야 합니다."))
 
 
 def _queue_item(q: dict) -> str:
@@ -629,6 +690,10 @@ def conversion_check_lines(r: RunReport) -> list[str]:
         for k in sorted(names):
             items = groups[k]
             head = f"{title}: {md_span(k.split(':', 1)[1], 80)}" if key == "external" else title
+            if key == "DATASOURCE_PASSWORD" and settings_carried(r):
+                sentence = DATASOURCE_PASSWORD_CARRIED_KO
+            if key == "DATASOURCE" and (getattr(c, "datasource_kept", None) or {}):
+                sentence = DATASOURCE_KEPT_KO
             L += [f"**{head} ({len(items)}건)**", "", sentence, ""]
             for q in items[:CONVERT_GROUP_MAX]:
                 line = _queue_item(q)
@@ -790,6 +855,18 @@ def _web_xml_row_ko(row: dict) -> str:
     return f"| {WEBXML_KIND_KO.get(kind, _cell(kind, 40))} | {_web_xml_name_ko(row)} | {cls} | {mapping} | {where} |"
 
 
+def _webxml_own_class_ko(r: RunReport) -> str:
+    """web.xml 표의 클래스 원본이 결과에 있는지를 기록에 맞게 말하는 문장을 만든다."""
+    if not carry_recorded(r):
+        return ("원본 위치에 클래스 원본 파일이 적힌 클래스는 이 프로젝트에서 만든 클래스여서 결과 프로젝트에 없습니다. 원본 "
+                "프로젝트에서 가져온 뒤, 결과 프로젝트는 Jakarta 기준이므로 클래스 안의 `javax.servlet` 이름을 "
+                "`jakarta.servlet` 이름으로 바꿔 주세요.")
+    return ("원본 위치에 클래스 원본 파일이 적힌 클래스는 이 프로젝트에서 만든 클래스입니다. 「옮기지 않은 원본 코드와 설정」에 "
+            "없는 클래스는 결과 프로젝트에 옮겼지만 등록하지는 않았으니 앞에서 말한 등록 클래스로 등록해 주세요. 그 목록에 있는 클래스는 "
+            "결과 프로젝트에 없으니 원본 프로젝트에서 가져온 뒤 클래스 안의 `javax.servlet` 이름을 `jakarta.servlet` 이름으로 "
+            "바꿔 주세요.")
+
+
 def web_xml_left_lines(r: RunReport) -> list[str]:
     """원본 web.xml에 선언되어 있었지만 전환 결과에 없는 것을 「옮기지 않은 web.xml 설정」으로 만든다.
     행이 없으면 빈 목록을 반환한다. 설정 값은 쓰지 않는다.
@@ -816,9 +893,265 @@ def web_xml_left_lines(r: RunReport) -> list[str]:
           f"{kinds}. 그 밖의 선언은 읽지 않았으니 원본 web.xml에서 확인해 주세요.", "",
           "필요한 것은 Spring Boot 애플리케이션에 직접 등록해 주세요. 등록에 쓰는 클래스는 필터 `FilterRegistrationBean`, "
           "서블릿 `ServletRegistrationBean`, 리스너 `ServletListenerRegistrationBean`, 오류 페이지 `ErrorPageRegistrar`입니다. "
-          "세션 만료 시간은 애플리케이션 설정 파일에 지정합니다. 원본 위치에 클래스 원본 파일이 적힌 클래스는 이 프로젝트에서 "
-          "만든 클래스여서 결과 프로젝트에 없습니다. 원본 프로젝트에서 가져온 뒤, 결과 프로젝트는 Jakarta 기준이므로 클래스 "
-          "안의 `javax.servlet` 이름을 `jakarta.servlet` 이름으로 바꿔 주세요.", ""]
+          "세션 만료 시간은 애플리케이션 설정 파일에 지정합니다. " + _webxml_own_class_ko(r), ""]
+    return L
+
+
+# ---- 원본 코드를 옮긴 결과 --------------------------------------------------------------------------
+CARRIED_TITLE_KO = "원본에서 옮긴 코드와 설정"
+LEFT_TITLE_KO = "옮기지 않은 원본 코드와 설정"
+CARRY_LIBRARIES_MAX_KO = 30                  # 옮긴 라이브러리를 이름으로 보여 줄 최대 개수
+# 이유 묶음 키마다 (제목, 무슨 뜻이고 무엇을 하면 되는지, 행의 ref 칸 이름). 모르는 키는 코드를 그대로 쓴다
+CARRY_WHY_KO: dict[str, tuple[str, str, str]] = {
+    "class:uses-framework": (
+        "옛 프레임워크를 쓰는 클래스",
+        "옛 프레임워크의 클래스를 쓰고 있어 결과 프로젝트에서는 컴파일되지 않습니다. 그래서 옮기지 않았습니다. 이 클래스가 "
+        "하던 일이 필요하면 프레임워크 없이 다시 작성해 주세요.", "쓰는 프레임워크 클래스"),
+    "class:refers-to-left": (
+        "옮기지 않은 클래스를 쓰는 클래스",
+        "옮기지 않은 다른 클래스를 쓰고 있어 함께 남겼습니다. 쓰는 클래스를 먼저 옮기면 이 클래스도 옮길 수 있습니다.",
+        "쓰는 클래스"),
+    "class:duplicate": (
+        "패키지와 이름이 겹치는 클래스",
+        "같은 패키지에 같은 이름의 클래스가 원본에 둘 이상 있습니다. 올린 파일의 경로 순서로 첫 번째 것만 옮겼으니, "
+        "옮기지 않은 쪽이 맞는 파일이면 바꿔 넣어 주세요.", "관련 이름"),
+    "class:collision": (
+        "전환이 만든 파일과 경로가 겹친 클래스",
+        "전환이 만든 파일이 같은 경로에 있어 그 파일을 남기고 원본 클래스는 옮기지 않았습니다. 두 파일을 비교해 필요한 "
+        "내용을 합쳐 주세요.", "관련 이름"),
+    "class:unreadable": (
+        "읽지 못한 클래스 파일",
+        "파일을 읽을 수 없거나 패키지와 클래스 이름을 찾지 못해 옮기지 않았습니다. 원본 파일을 직접 확인해 주세요.",
+        "관련 이름"),
+    "class:converted": (
+        "전환이 서비스로 바꾼 activity 클래스",
+        "서비스 XML이 쓰는 activity 클래스라 전환이 만든 서비스 코드로 바꿨습니다. 전환 안내의 확인 항목을 봐 주세요.",
+        "관련 이름"),
+    "class:not-scanned": (
+        "옮겼지만 Bean으로 등록되지 않는 클래스",
+        "결과 프로젝트에 옮겼지만 애플리케이션이 이 패키지를 찾아보지 않아 Bean으로 등록되지 않습니다. 필요한 클래스는 직접 "
+        "등록해 주세요. 원본 화면 주소를 받는 컨트롤러는 새로 만든 컨트롤러와 주소가 겹칠 수 있으니 확인한 뒤 등록해 주세요.",
+        "어노테이션"),
+    "bean:replaced": (
+        "결과 프로젝트가 대신 만드는 Bean",
+        "데이터 소스, 트랜잭션 관리자, MyBatis 설정처럼 결과 프로젝트가 직접 만드는 Bean입니다. 둘이 되면 안 되므로 "
+        "복사본에서 뺐습니다. 원본 정의에 있던 옵션 가운데 새 설정에 없는 것이 있는지 확인해 주세요.", "대신 쓰는 설정"),
+    "bean:other-datasource": (
+        "두 번째 데이터 소스 Bean",
+        "결과 프로젝트는 데이터 소스를 하나만 둡니다. 데이터 소스가 둘이면 Spring Boot가 데이터 소스 하나를 전제로 만드는 "
+        "트랜잭션 관리자와 MyBatis 설정을 만들지 않으므로 복사본에서 뺐습니다. 두 번째 DB 연결이 필요하면 원본 정의를 보고 "
+        "직접 설정해 주세요.", "관련 이름"),
+    "bean:web-layer": (
+        "화면 처리용 Bean",
+        "뷰 리졸버, 핸들러 매핑처럼 화면 요청을 처리하는 Bean입니다. Spring Boot와 새로 만든 화면 설정이 이 일을 하므로 "
+        "옮기지 않았습니다. 같은 동작이 필요하면 새 설정에 직접 넣어 주세요.", "관련 이름"),
+    "bean:framework-class": (
+        "옛 프레임워크 클래스로 만든 Bean",
+        "옛 프레임워크의 클래스로 만든 Bean이라 결과 프로젝트에서는 만들 수 없어 뺐습니다. 하던 일이 필요하면 다른 방법으로 "
+        "다시 만들어 주세요.", "관련 이름"),
+    "bean:class-left": (
+        "옮기지 않은 클래스로 만든 Bean",
+        "클래스를 옮기지 않아서 Bean 정의도 뺐습니다. 그 클래스를 옮기면 이 Bean 정의도 다시 넣어 주세요.", "클래스"),
+    "bean:refers-to-left": (
+        "뺀 Bean을 참조하는 Bean",
+        "복사본에서 뺀 Bean을 참조하고 있어 함께 뺐습니다. 참조하는 Bean을 되살리면 이 Bean도 다시 넣을 수 있습니다.",
+        "참조하는 Bean"),
+    "element:not-carried": (
+        "옮기지 않은 설정 요소",
+        "트랜잭션, AOP, 스케줄 같은 설정 요소는 복사본에서 뺐습니다. 같은 기능이 필요하면 Spring Boot 방식으로 다시 설정해 "
+        "주세요.", "관련 이름"),
+    "context:web-layer": (
+        "화면 처리용 Bean 설정 파일",
+        "서블릿이 읽던 파일이거나 화면 처리 설정만 담은 파일이라 옮기지 않았습니다. 그대로 불러오면 화면 요청을 새 컨트롤러 "
+        "대신 이 설정이 처리할 수 있습니다. 파일에 적힌 클래스 가운데 옮길 수 있는 것은 클래스로 옮겼습니다.", "관련 이름"),
+    "context:not-declared": (
+        "어디서도 불러오지 않는 Bean 설정 파일",
+        "web.xml이나 다른 설정 파일이 불러오지 않는 파일이라 옮기지 않았습니다. 코드에서 직접 읽던 파일이면 직접 옮겨 "
+        "주세요.", "관련 이름"),
+    "context:unresolved": (
+        "찾지 못한 설정 위치",
+        "원본에 적힌 위치가 가리키는 파일이 없거나, 실행할 때 값이 정해지는 위치라서 불러오지 않았습니다. 그 위치의 파일이 "
+        "필요하면 직접 옮기고 불러오도록 설정해 주세요.", "관련 이름"),
+    "context:unreadable": (
+        "읽지 못한 Bean 설정 파일",
+        "XML 형식이 올바르지 않거나 파일이 너무 커서 읽지 못해 옮기지 않았습니다. 원본 파일을 확인해 주세요.", "관련 이름"),
+    "context:collision": (
+        "전환이 만든 파일과 경로가 겹친 Bean 설정 파일",
+        "전환이 만든 파일이 같은 경로에 있어 원본 파일은 옮기지 않았습니다. 두 파일을 비교해 필요한 내용을 합쳐 주세요.",
+        "관련 이름"),
+    "library:framework": ("옛 프레임워크 라이브러리", "옛 프레임워크의 라이브러리라 넣지 않았습니다.", "관련 이름"),
+    "library:container": (
+        "서버가 제공하는 API",
+        "서블릿, JSP 같은 API는 내장 Tomcat과 Spring Boot가 제공하므로 넣지 않았습니다.", "관련 이름"),
+    "library:test": ("테스트용 라이브러리", "테스트 범위의 의존성이라 넣지 않았습니다. 테스트를 옮길 때 함께 넣어 주세요.",
+                     "관련 이름"),
+    "library:system": (
+        "파일 경로로 지정한 라이브러리",
+        "pom에서 파일 경로로 지정한 의존성(system 범위)이라 넣지 않았습니다. 사내 저장소에 올린 뒤 일반 의존성으로 넣어 "
+        "주세요.", "관련 이름"),
+    "library:collision": (
+        "결과의 lib 폴더에서 이름이 겹친 jar",
+        "프로젝트에 들어 있던 jar를 결과 프로젝트의 lib 폴더로 옮기다가 같은 이름의 파일이 이미 있어 옮기지 않았습니다. 두 "
+        "jar가 같은 라이브러리인지 확인하고, 다르면 이름을 바꿔 넣어 주세요.", "이름이 겹친 파일"),
+    "library:unreadable": ("읽지 못한 pom이나 jar", "pom이나 프로젝트 안의 jar를 읽지 못해 결과에 넣지 못했습니다. 원본 파일을 "
+                           "확인해 주세요.",
+                           "관련 이름"),
+    "property:file-missing": (
+        "찾지 못한 properties 파일",
+        "Bean 설정 파일이 읽는 properties 파일이 원본에 없습니다. 실행 환경에서 따로 주던 파일이면 결과 프로젝트에도 같은 "
+        "방법으로 넣어 주세요.", "관련 이름"),
+    "property:collision": (
+        "전환이 만든 파일과 경로가 겹친 properties 파일",
+        "전환이 만든 파일이 같은 경로에 있어 원본 파일은 옮기지 않았습니다. 두 파일을 비교해 필요한 키를 합쳐 주세요.",
+        "관련 이름"),
+}
+def _carry_row_ko(key: str, row: dict[str, str]) -> str:
+    """옮기지 않은 행 하나를 목록 한 줄로 만든다. 이름만 쓰고 값은 쓰지 않는다."""
+    parts = []
+    if row.get("cls"):
+        parts.append(f"클래스 {md_span(row['cls'], 200)}")
+    if row.get("file") and row["file"] != row.get("name"):
+        # 옮겼지만 등록되지 않는 클래스의 파일은 결과 프로젝트의 경로다. 나머지는 원본의 경로다
+        where = "결과 파일" if key == CARRY_NOT_SCANNED else "원본"
+        parts.append(f"{where} {md_span(row['file'], 200)}")
+    if row.get("ref") and row["ref"] not in (row.get("cls"), row.get("name")):
+        label = CARRY_WHY_KO.get(key, ("", "", "관련 이름"))[2]
+        parts.append(f"{label} {md_span(row['ref'], 200)}")
+    if row.get("name") == CARRY_WITHHELD:
+        # 인증 정보가 있을 수 있어 이름을 쓰지 않은 행이다. 경로처럼 보이지 않게 코드 구간으로 쓰지 않는다
+        head = "(인증 정보가 들어 있을 수 있어 이름을 적지 않았습니다)"
+    else:
+        head = md_span(row.get("name"), 200) if row.get("name") else "(이름 없음)"
+    return f"- {head}" + (f" ({', '.join(parts)})" if parts else "")
+
+
+def _carry_group_ko(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
+    known = CARRY_WHY_KO.get(key)
+    if known:
+        L = [f"**{known[0]} ({n}건)**", "", known[1], ""]
+        if key == "bean:replaced" and any(x.get("ref") == CARRY_JNDI_STAND_IN for x in rows):
+            L[-2] += " " + JNDI_REPLACED_KO
+        if key == "bean:replaced" and any(x.get("ref") in CARRY_DATASOURCE_STAND_INS for x in rows):
+            L[-2] += " " + OWN_DATASOURCE_KO
+    else:
+        # 모르는 이유 코드는 코드를 그대로 보여 준다
+        kind, _, why = key.partition(":")
+        code = (kind or "-") + ":" + (why or "-")
+        L = [f"**분류 {md_span(code, 80)} ({n}건)**", ""]
+    L += [_carry_row_ko(key, x) for x in rows]
+    if n > len(rows):
+        L.append(_more(n - len(rows)))
+    return L + [""]
+
+
+def _own_classes_ko(r: RunReport) -> str:
+    """전환 절 첫 문단에서 원본의 Java 클래스를 어떻게 했는지 말하는 문장을 기록에서 만든다."""
+    if not carry_recorded(r):
+        return "원본의 Java 클래스(유틸, 엔티티 등)는 옮기지 않았습니다."
+    carried, left = carry_class_state(r)
+    if carried and left:
+        return (f"원본 프로젝트가 직접 만든 Java 클래스 가운데 {carried}개는 그대로 옮겼고 {left}개는 옮기지 않았습니다. "
+                f"아래 「{CARRIED_TITLE_KO}」과 「{LEFT_TITLE_KO}」에 적었습니다.")
+    if carried:
+        return (f"원본 프로젝트가 직접 만든 Java 클래스(유틸, 엔티티 등) {carried}개는 그대로 옮겼습니다. 아래 "
+                f"「{CARRIED_TITLE_KO}」에 적었습니다.")
+    if left:
+        return (f"원본 프로젝트가 직접 만든 Java 클래스 {left}개는 모두 옮기지 못했습니다. 이유는 아래 "
+                f"「{LEFT_TITLE_KO}」에 적었습니다.")
+    return "원본 프로젝트에는 옮길 Java 클래스가 없었습니다."
+
+
+def _lead_classes_ko(r: RunReport) -> str:
+    # 기록이 없으면 전과 한 글자도 다르지 않은 문장을 쓴다
+    if not carry_recorded(r):
+        return ("서비스, 저장소, 컨트롤러 클래스는 서비스 XML과 SQL 파일에서 새로 만들었고, 원본의 Java 클래스(유틸, 엔티티 "
+                "등)는 옮기지 않았습니다.")
+    return "서비스, 저장소, 컨트롤러 클래스는 서비스 XML과 SQL 파일에서 새로 만들었습니다. " + _own_classes_ko(r)
+
+
+def carry_lines(r: RunReport) -> list[str]:
+    """전환이 원본에서 옮긴 것과 옮기지 않은 것을 소제목 두 개로 만든다. 기록이 없으면 빈 목록을 반환한다.
+    값은 쓰지 않고 이름만 쓴다. 옮기지 않은 것은 이유별로 묶는다.
+
+    Data and grouping: `markdown.carry_groups` (uncapped counts, capped rows). The English twin is
+    `markdown.carry_lines`. A requester's guide names no setting and no server path. Contract: docs/INTERFACES.md
+    "v2.1z-do"."""
+    if not carry_recorded(r):
+        return []
+    c = r.conversion
+    n = carried_counts(r)
+    module = f"모듈({md_span(c.own_module, 200)})" if str(c.own_module or "").strip() else "boot 모듈"
+    groups = carry_groups(r)
+    scanned = [g for g in groups if g[0] == CARRY_NOT_SCANNED]
+    left = [g for g in groups if g[0] != CARRY_NOT_SCANNED]
+    L: list[str] = []
+    if any(n.values()) or scanned:
+        L += [f"### {CARRIED_TITLE_KO}", "",
+              "원본 프로젝트가 직접 만든 클래스와 설정 가운데 옛 프레임워크와 얽히지 않은 것을 결과 프로젝트에 옮겼습니다. 옮길 "
+              "때 클래스의 내용은 바꾸지 않았습니다.", ""]
+        if n["classes"]:
+            L.append(f"- Java 클래스 {n['classes']}개: {module}의 `src/main/java` 아래에 원래 패키지 그대로 두었습니다.")
+        libs = [str(x) for x in (c.carried_libraries or []) if str(x).strip()]
+        if n["libraries"] or libs:
+            line = f"- 라이브러리 {max(n['libraries'], len(libs))}개: 원본 pom에 선언된 의존성을 {module}의 pom에 넣었습니다."
+            if libs:
+                shown = ", ".join(md_span(x, 200) for x in libs[:CARRY_LIBRARIES_MAX_KO])
+                more = f" 외 {len(libs) - CARRY_LIBRARIES_MAX_KO}개" if len(libs) > CARRY_LIBRARIES_MAX_KO else ""
+                line += f" 넣은 의존성: {shown}{more}"
+            L.append(line)
+        imports = [str(x) for x in (c.context_imports or []) if str(x).strip()]
+        if n["context_files"] or imports:
+            line = (f"- Spring Bean 설정 파일 {n['context_files']}개(Bean {n['beans']}개): {module}의 클래스패스로 "
+                    "옮겼습니다.")
+            if imports:
+                line += (" 애플리케이션 클래스가 `@ImportResource`로 다음 위치를 불러옵니다: "
+                         + ", ".join(md_span(x, 300) for x in imports) + ". 기존 XML 설정처럼 같은 이름의 Bean은 나중 "
+                         "정의가 앞의 정의를 덮어쓰도록 해 두었습니다.")
+            L.append(line)
+        if n["aliases"]:
+            L.append(f"- 뺀 Bean의 이름을 계속 쓸 수 있도록 별칭(alias) {n['aliases']}개를 넣었습니다.")
+        if n["properties"]:
+            L.append(f"- properties 파일 {n['properties']}개: Bean 설정 파일이 읽는 파일을 같은 클래스패스로 옮겼습니다.")
+        jars = [str(x) for x in (getattr(c, "carried_jars", None) or []) if str(x).strip()]
+        if n["jars"] or jars:
+            line = (f"- 프로젝트 안 jar {max(n['jars'], len(jars))}개: 어떤 pom에도 선언되지 않고 프로젝트 폴더에 들어 있던 "
+                    f"jar를 {module}의 `lib` 폴더에 그대로 복사했습니다.")
+            if jars:
+                shown = ", ".join(md_span(x, 200) for x in jars[:CARRY_LIBRARIES_MAX_KO])
+                more = f" 외 {len(jars) - CARRY_LIBRARIES_MAX_KO}개" if len(jars) > CARRY_LIBRARIES_MAX_KO else ""
+                line += f" 복사한 jar: {shown}{more}."
+            line += (" 빌드에는 결과 프로젝트의 클래스가 쓰는 jar만 연결하고, 나머지는 연결하지 않은 채 그 폴더에 둡니다. 연결한 "
+                     "jar가 있으면 「확인해 주세요」의 「프로젝트에 포함된 jar」 항목에 적혀 있습니다.")
+            L.append(line)
+        L.append("")
+        if settings_carried(r):
+            L += ["옮긴 Bean 설정 파일과 properties 파일에 적힌 값은 비밀번호까지 올린 파일 그대로 결과에 들어 있습니다. 결과 "
+                  "프로젝트도 올린 프로젝트와 같은 방법으로 다뤄 주세요.", ""]
+        if n["classes"]:
+            L += ["옮긴 클래스가 스스로 읽는 파일(어떤 Bean 설정 파일도 이름을 적지 않은 properties 파일이나 다른 파일)은 "
+                  "옮기지 않았고 어느 목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다.", ""]
+        for g in scanned:
+            L += _carry_group_ko(*g)
+        L += ["**애플리케이션은 시작해 보지 않았습니다.** 옮긴 클래스와 Bean 설정이 실제로 동작하는지는 애플리케이션을 "
+              "시작해야 알 수 있습니다. "
+              + ("시작할 때 Bean을 만들지 못하면 보통 넷 가운데 하나입니다. 결과 프로젝트에 없는 라이브러리, 새 버전에서 "
+                 "없어진 클래스, 원래 서버에서 받던 값(JNDI, 시스템 속성, 프로젝트 밖의 파일), 아래 목록의 Bean을 "
+                 "`@Autowired`, `@Qualifier`, `@Resource`로 주입받는 옮긴 클래스입니다. " if left else
+                 "시작할 때 Bean을 만들지 못하면 보통 셋 가운데 하나입니다. 결과 프로젝트에 없는 라이브러리, 새 버전에서 "
+                 "없어진 클래스, 원래 서버에서 받던 값(JNDI, 시스템 속성, 프로젝트 밖의 파일)입니다. ")
+              + ("오류 메시지에 나온 Bean과 클래스 이름으로 아래 목록을 먼저 찾아 보고, 없으면 원본 pom과 원본 설정 파일을 "
+                 "확인해 주세요." if left else "오류 메시지에 나온 Bean과 클래스 이름으로 원본 pom과 원본 설정 파일을 확인해 "
+                 "주세요."), ""]
+    if left:
+        total = carry_left_total(r)
+        shown = sum(len(rows) for _, _, rows in left)
+        lead = (f"원본에 있었지만 결과 프로젝트에 넣지 않은 것이 {total}건 있습니다. 이유별로 묶었고, 값은 적지 않고 이름만 "
+                "적었습니다.")
+        if shown < total:
+            lead += f" 보고서에는 {shown}건만 이름을 적고 나머지는 개수만 적었습니다. 전체 목록은 운영 담당자에게 요청해 주세요."
+        L += [f"### {LEFT_TITLE_KO}", "", lead, ""]
+        for g in left:
+            L += _carry_group_ko(*g)
     return L
 
 
@@ -835,9 +1168,8 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     fw = f"{name} 프레임워크" if name else "사내 프레임워크"
     L = [f"## {_conv_title(r)}", ""]
     L += [f"{fw}로 만든 프로젝트를 사내 규정의 Spring Boot 프로젝트로 새로 만들었습니다. 결과 프로젝트에는 {fw}가 남아 "
-          "있지 않습니다. 서비스, 저장소, 컨트롤러 클래스는 서비스 XML과 SQL 파일에서 새로 만들었고, 원본의 Java 클래스(유틸, "
-          "엔티티 등)는 옮기지 않았습니다. 화면 파일(JSP, JS, CSS, 이미지)은 복사하고, 그 안의 ajax 호출 주소와 JSP 경로를 새 "
-          "구조에 맞게 고쳤습니다.", ""]
+          "있지 않습니다. " + _lead_classes_ko(r) + " 화면 파일(JSP, JS, CSS, 이미지)은 복사하고, 그 안의 ajax 호출 주소와 JSP "
+          "경로를 새 구조에 맞게 고쳤습니다.", ""]
     facts = []
     if c.project:
         facts.append(f"- 프로젝트 이름: {md_span(c.project, 200)}")
@@ -855,7 +1187,9 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     if r.code_changes:
         after += " 「코드 수정 내역」에는 전환으로 만든 파일이 아니라 그 뒤에 바뀐 내용만 있습니다."
     L += [after, ""]
-    L += _db_lines(c.datasource)
+    L += _db_lines(c.datasource, settings_carried(r), getattr(c, "datasource_kept", None) or {}, kept_placeholders(r),
+                   carried_counts(r)["libraries"] > 0)
+    L += carry_lines(r)
     L += web_xml_left_lines(r)
     L += conversion_check_lines(r)
     L += _plain_list("노출하지 않은 주소",
@@ -2393,6 +2727,8 @@ def _merge_item(lines: list[str]) -> str:
 
 
 _REVIEW_LINES = (("structure review warning — ", "구조 점검에서 나온 주의 사항"),)
+CARRIED_LEAD_KO = "옮긴 원본 코드"            # 원본 코드를 옮긴 인계 줄의 머리
+LEFT_LEAD_KO = "옮기지 않은 원본 코드"        # 원본 코드를 옮기지 않은 인계 줄의 머리
 # tr_line으로 옮기는 영어 줄 가운데 첫머리로 종류를 확실히 알 수 있는 줄에만 굵은 머리를 붙인다
 UNCONVERTED_LEAD = "변환되지 않은 파일"       # OpenRewrite가 읽지 못해 변환되지 않은 파일 항목의 머리
 _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not compile)"), "테스트"),
@@ -2409,7 +2745,9 @@ _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not comp
           (re.compile("^" + re.escape(POM_CHARSET_PREFIX)), "pom 글자 인코딩"),
           (re.compile(r"^framework conversion found nothing to convert "), "사내 규정 전환"),
           (re.compile(r"^framework conversion: duplicate request mappings "), "겹치는 주소"),
-          (re.compile(r"^framework conversion: the generated project has no web\.xml; "), WEBXML_LEFT_TITLE))
+          (re.compile(r"^framework conversion: the generated project has no web\.xml; "), WEBXML_LEFT_TITLE),
+          (re.compile(r"^own code carried over: "), CARRIED_LEAD_KO),
+          (re.compile(r"^own code not carried over: "), LEFT_LEAD_KO))
 
 
 def _review_item(line: str, r: RunReport) -> Optional[str]:
@@ -2550,6 +2888,10 @@ def check_items(r: RunReport) -> list[str]:
     dups = [x for x in items if x.startswith("**겹치는 주소**")]
     # 옮기지 않은 web.xml 설정은 전환 항목 가운데 첫 항목이다. 빌드로는 드러나지 않기 때문이다
     webxml = [x for x in items if x.startswith(f"**{WEBXML_LEFT_TITLE}**")]
+    # 원본 코드를 옮긴 항목과 옮기지 않은 항목은 web.xml 항목 바로 뒤에 둔다. 둘 다 시작할 때에만 드러난다
+    carry = [x for x in items if x.startswith((f"**{LEFT_LEAD_KO}**", f"**{CARRIED_LEAD_KO}**"))]
+    carry.sort(key=lambda x: not x.startswith(f"**{LEFT_LEAD_KO}**"))
+    webxml += carry
     if conv or dups or webxml:
         rest = [x for x in items[len(failed):] if x not in dups and x not in webxml]
         items = failed + webxml + ([conv] if conv else []) + dups + rest

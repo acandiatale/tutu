@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd"
+       default-autowire="byName">
+
+  <!-- B14 parent / abstract pair -->
+  <bean id="baseNotifier" abstract="true">
+    <property name="sender" value="shop@example.com"/>
+  </bean>
+  <bean id="emailNotifier" class="com.example.shop.support.EmailNotifier" parent="baseNotifier">
+    <property name="subjectPrefix" value="[shop]"/>
+  </bean>
+
+  <!-- B15 relies on default-autowire="byName": taxPolicy and greetingService are not written here -->
+  <bean id="orderAuditor" class="com.example.shop.support.OrderAuditor"/>
+</beans>

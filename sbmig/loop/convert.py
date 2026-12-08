@@ -4,6 +4,10 @@ Used by `Orchestrator._intake_convert` (docs/INTERFACES.md "v2.1z-cl" and "v2.1z
 Pure helpers: the run value `framework_mode`, the names read from the as-is root pom, the working-tree swap and the
 summary records. Nothing here calls Maven or the network; the repository lookup is passed in.
 
+Carry of the project's own code (docs/INTERFACES.md "v2.1z-do"): `apply_carry` fills the carry fields of
+`ConversionInfo` from `ConvertResult.own` / `.context` (rows capped by `carry.cap_rows`, counts uncapped);
+`carry_record` is the whole list for `<run dir>/convert/carry.json`, every string through `scrub_text`.
+
 Working-tree swap (`TreeSwap`): nothing of the as-is tree is deleted before the conversion commit exists. Every entry
 of the project root except `.git` and `.sbmig` is renamed into `<run dir>/convert/asis/` (one `os.rename` per
 top-level entry: same file system, no copy, ignored and untracked files included), the generated files are moved in
@@ -578,6 +582,92 @@ def result_problem(result: Any) -> str:
         return f"the output folder was refused ({hit})" if hit else ""
     hit = next((e for e in errors if "no pom written" in e), "")
     return f"the generated project has no poms ({hit})" if hit else ""
+
+
+CARRY_FILE = "carry.json"                         # 실행 폴더의 convert/ 안에 두는, 옮긴 것과 옮기지 않은 것의 전체 목록
+
+
+def carry_rows(result: Any) -> list[Any]:
+    """전환 결과에서 옮기지 않은 것의 행을 모두 반환한다. 클래스와 라이브러리 행이 먼저이고 빈 설정 행이 뒤다."""
+    own, ctx = getattr(result, "own", None), getattr(result, "context", None)
+    return list(getattr(own, "rows", None) or []) + list(getattr(ctx, "rows", None) or [])
+
+
+def carry_counts(result: Any) -> dict[str, int]:
+    """전환 결과에서 옮긴 것의 개수를 반환한다. 옮기기를 하지 않았으면 빈 사전이다.
+    키는 classes, libraries, context_files, beans, properties, aliases, jars다."""
+    own, ctx = getattr(result, "own", None), getattr(result, "context", None)
+    if own is None and ctx is None:
+        return {}
+    counts = {"classes": len(getattr(own, "carried", None) or {}),
+              "libraries": len(getattr(own, "libraries", None) or [])}
+    from sbmig.fwconvert.carry import CARRIED_KEYS
+    ctx_counts = dict(getattr(ctx, "counts", None) or {})
+    for key in (*CARRIED_KEYS[2:], "aliases"):
+        counts[key] = int(ctx_counts.get(key, 0) or 0)
+    counts["jars"] = len(getattr(own, "jars", None) or {})
+    return counts
+
+
+def _scrubbed_row(row: Any, cfg: Any = None) -> dict[str, str]:
+    d = row.as_dict() if hasattr(row, "as_dict") else {k: str(getattr(row, k, "") or "") for k in
+                                                       ("kind", "name", "why", "cls", "file", "ref")}
+    return {k: scrub_text(str(v or ""), cfg) for k, v in d.items()}
+
+
+def apply_carry(info: ConversionInfo, result: Any, cfg: Any = None) -> None:
+    """옮긴 것과 옮기지 않은 것을 ``ConversionInfo``에 채운다. 아무것도 옮기지 않았고 행도 없으면 그대로 둔다.
+    행은 ``carry.cap_rows``로 줄여서 넣고, 전체 수와 "종류:이유"별 개수는 줄이지 않고 넣는다.
+    ``info.web_xml``이 이름으로 가리키는 클래스의 행은 줄이지 않는다. 먼저 ``web_xml``을 채운 뒤에 호출한다."""
+    from sbmig.fwconvert import carry
+    counts = carry_counts(result)
+    rows = carry_rows(result)
+    if not rows and not any(counts.values()):
+        return
+    own, ctx = getattr(result, "own", None), getattr(result, "context", None)
+    info.carried = counts
+    info.carried_libraries = [str(x) for x in getattr(own, "libraries", None) or []]
+    info.carried_jars = sorted(scrub_text(str(v), cfg) for v in (getattr(own, "jars", None) or {}).values())
+    info.context_imports = [str(x) for x in getattr(ctx, "imports", None) or []]
+    info.own_module = str(getattr(own, "module", "") or "")
+    # web.xml 행이 이름으로 가리키는 클래스의 행은 줄이지 않는다
+    keep = {str(r.get("cls") or "") for r in (info.web_xml or []) if isinstance(r, dict)}
+    info.own_left = [_scrubbed_row(r, cfg) for r in carry.cap_rows(rows, keep=keep)]
+    kept = dict(getattr(ctx, "datasource_kept", None) or {}) if ctx is not None else {}
+    if kept:
+        info.datasource_kept = {str(k): scrub_text(str(v or ""), cfg) for k, v in kept.items()}
+    info.own_left_total = len(rows)
+    by_key: dict[str, int] = {}
+    for r in rows:
+        k = carry.count_key(r)
+        by_key[k] = by_key.get(k, 0) + 1
+    info.own_left_counts = dict(sorted(by_key.items()))
+
+
+def carry_record(result: Any, cfg: Any = None) -> dict[str, Any]:
+    """convert/carry.json에 쓸 전체 목록을 반환한다. 값은 담지 않고 이름만 담는다. 비밀 값은 가린다."""
+    own, ctx = getattr(result, "own", None), getattr(result, "context", None)
+    fw = getattr(result, "framework_types", None)
+    return {
+        "carried": carry_counts(result),
+        "module": str(getattr(own, "module", "") or ""),
+        "classes": {scrub_text(k, cfg): scrub_text(v, cfg) for k, v in sorted((getattr(own, "carried", None) or {})
+                                                                            .items())},
+        "stereotyped": {scrub_text(k, cfg): v for k, v in sorted((getattr(own, "stereotyped", None) or {}).items())},
+        "libraries": [{"key": d.key, "version": d.version, "scope": d.scope, "source": d.source}
+                      for d in getattr(own, "deps", None) or []],
+        "reencoded": int(getattr(own, "reencoded", 0) or 0),
+        "jars": {"count": len(getattr(own, "jars", None) or {}),
+                 "files": {scrub_text(k, cfg): scrub_text(v, cfg)
+                           for k, v in sorted((getattr(own, "jars", None) or {}).items())}},
+        "context_imports": [scrub_text(str(x), cfg) for x in getattr(ctx, "imports", None) or []],
+        "framework": {"packages": len(getattr(fw, "packages", None) or ()),
+                      "prefixes": list(getattr(fw, "prefixes", None) or ()),
+                      "by_name": bool(getattr(fw, "by_name", False)),
+                      "jars": [scrub_text(str(x), cfg) for x in getattr(fw, "sources", None) or []],
+                      "notes": [scrub_text(str(x), cfg) for x in getattr(fw, "notes", None) or []]},
+        "rows": [_scrubbed_row(r, cfg) for r in carry_rows(result)],
+    }
 
 
 def conversion_info(result: Any, framework: str, commit: str = "") -> ConversionInfo:

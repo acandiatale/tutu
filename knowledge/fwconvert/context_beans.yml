@@ -1,0 +1,134 @@
+# 사내 규정 전환에서 원본의 스프링 빈 설정 XML을 결과 프로젝트로 옮길 때 쓰는 표다.
+# 클래스는 전체 이름(classes)이나 앞부분(prefixes)으로 찾는다. 앞부분은 점으로 끝나면 패키지다.
+# 같은 클래스가 여러 묶음에 맞으면 위에 있는 묶음을 쓴다.
+
+# 생성한 프로젝트가 직접 제공해서 하나만 있어야 하는 빈의 묶음이다. 원본의 빈은 빼고 이유를 남긴다.
+# stands_in: 대신 쓰는 것. 보고서의 행에 이 이름이 나온다.
+# alias: 대신 쓰는 빈의 이름이 확실할 때만 쓴다. 그 묶음의 첫 빈 이름을 이 빈의 별칭으로 남겨서 참조가 계속 풀리게 한다.
+replaced:
+  - family: transaction-manager
+    stands_in: spring-boot transactionManager
+    alias: transactionManager
+    classes:
+      - org.springframework.jdbc.datasource.DataSourceTransactionManager
+      - org.springframework.jdbc.support.JdbcTransactionManager
+      - org.springframework.orm.jpa.JpaTransactionManager
+      - org.springframework.transaction.jta.JtaTransactionManager
+      - org.springframework.orm.hibernate3.HibernateTransactionManager
+      - org.springframework.orm.hibernate4.HibernateTransactionManager
+      - org.springframework.orm.hibernate5.HibernateTransactionManager
+    prefixes: []
+  - family: datasource
+    stands_in: application.yml
+    alias: dataSource
+    classes:
+      - org.springframework.jdbc.datasource.DriverManagerDataSource
+      - org.springframework.jdbc.datasource.SimpleDriverDataSource
+      - org.springframework.jdbc.datasource.SingleConnectionDataSource
+      - org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
+      - org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy
+      - oracle.jdbc.pool.OracleDataSource
+      - oracle.jdbc.xa.client.OracleXADataSource
+      - com.mysql.cj.jdbc.MysqlDataSource
+      - org.h2.jdbcx.JdbcDataSource
+    prefixes:
+      - org.apache.commons.dbcp.
+      - org.apache.commons.dbcp2.
+      - org.apache.tomcat.dbcp.
+      - org.apache.tomcat.jdbc.pool.
+      - com.zaxxer.hikari.
+      - com.mchange.v2.c3p0.
+      - com.alibaba.druid.pool.
+      - oracle.ucp.jdbc.
+      - net.sf.log4jdbc.
+      - com.p6spy.engine.spy.
+  - family: mybatis-session-factory
+    stands_in: mybatis-spring-boot sqlSessionFactory
+    alias: sqlSessionFactory
+    classes:
+      - org.mybatis.spring.SqlSessionFactoryBean
+    prefixes: []
+  - family: mybatis-session-template
+    stands_in: mybatis-spring-boot sqlSessionTemplate
+    alias: sqlSessionTemplate
+    classes:
+      - org.mybatis.spring.SqlSessionTemplate
+    prefixes: []
+  - family: mybatis-mapper-scanner
+    stands_in: generated store module
+    alias: ""
+    classes:
+      - org.mybatis.spring.mapper.MapperScannerConfigurer
+    prefixes: []
+  - family: ibatis
+    stands_in: mybatis-spring-boot sqlSessionFactory
+    alias: ""
+    classes: []
+    prefixes:
+      - org.springframework.orm.ibatis.
+      - com.ibatis.
+
+# JNDI 조회 빈이다. 데이터소스라는 근거가 있을 때만 family 묶음으로 보고 뺀다. 근거가 없으면 그대로 둔다.
+# 근거: 기대 타입(expected-type, proxy-interface)이 expected_types 가운데 하나이거나, JNDI 이름에 name_words의 단어가 있거나,
+# 다른 빈이 dataSource라는 이름으로 넘기거나, replaced 묶음의 빈이 가리키는 경우다.
+jndi:
+  family: datasource
+  classes:
+    - org.springframework.jndi.JndiObjectFactoryBean
+  expected_types:
+    - javax.sql.DataSource
+  name_words:
+    - jdbc
+
+# 웹 계층의 클래스다. 이런 빈은 빼고 이유를 남긴다.
+# file_suffixes에 맞는 빈이 하나라도 있는 파일은 dispatcher의 설정으로 보고 파일째 옮기지 않는다.
+# suffixes는 클래스 이름의 끝부분이다. 어느 패키지의 클래스든 맞는다.
+web_layer:
+  classes:
+    - org.springframework.web.servlet.mvc.annotation.AnnotationMethodHandlerAdapter
+    - org.springframework.web.servlet.mvc.annotation.DefaultAnnotationHandlerMapping
+  prefixes:
+    - org.springframework.web.multipart.
+  suffixes:
+    - ViewResolver
+    - HandlerMapping
+    - HandlerAdapter
+    - MultipartResolver
+  file_suffixes:
+    - ViewResolver
+    - HandlerMapping
+    - HandlerAdapter
+
+# 옮긴 파일에 그대로 두는 최상위 요소다. 이름공간 주소와 요소 이름이다. "*"는 그 이름공간의 모든 요소다.
+kept_elements:
+  "http://www.springframework.org/schema/util": ["*"]
+  "http://www.springframework.org/schema/context": ["property-placeholder", "component-scan", "annotation-config"]
+
+# 이 이름공간의 요소가 있는 파일은 dispatcher의 설정으로 보고 파일째 옮기지 않는다.
+web_namespaces:
+  - http://www.springframework.org/schema/mvc
+
+# properties 파일을 가리키는 빈의 클래스와 그 속성 이름이다.
+properties_beans:
+  classes:
+    - org.springframework.beans.factory.config.PropertyPlaceholderConfigurer
+    - org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+    - org.springframework.beans.factory.config.PreferencesPlaceholderConfigurer
+    - org.springframework.beans.factory.config.PropertiesFactoryBean
+    - org.springframework.beans.factory.config.PropertyOverrideConfigurer
+  props: [location, locations]
+
+# 메시지 묶음을 가리키는 빈의 클래스와 그 속성 이름이다. 이름 뒤의 _<언어> 파일도 함께 옮긴다.
+message_beans:
+  classes:
+    - org.springframework.context.support.ResourceBundleMessageSource
+    - org.springframework.context.support.ReloadableResourceBundleMessageSource
+  props: [basename, basenames]
+
+# 읽는 한도다.
+limits:
+  max_xml_kb: 4096          # 이보다 큰 XML 파일은 읽지 않는다
+  max_properties_kb: 1024   # 이보다 큰 properties 파일은 옮기지 않는다
+  max_files: 2000           # 따라가는 빈 설정 파일 수
+  max_walk_entries: 200000  # 프로젝트를 순회하며 보는 파일과 폴더 수
+  max_parent_depth: 32      # 부모 빈을 따라가는 깊이

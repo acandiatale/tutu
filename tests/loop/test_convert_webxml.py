@@ -82,6 +82,9 @@ def test_declarations_are_told_everywhere_and_no_value_is_written(cfg, tmp_path,
 
 
 def test_a_descriptor_that_declares_nothing_changes_nothing(cfg, tmp_path):
+    # the context carry reads web.xml for the declared root contexts on purpose: this test is about the record alone
+    cfg = cfg.model_copy(deep=True)
+    cfg.convert.carry_own = False
     plain = _run(cfg, _ws(tmp_path, '<web-app version="3.1"><display-name>shop-app</display-name></web-app>\n', "a"))
     none = _run(cfg, ws_none := _ws(tmp_path, None, "b"))
     full = _run(cfg, ws_full := _ws(tmp_path, WEB_XML, "c"))
@@ -101,3 +104,17 @@ def test_a_descriptor_that_declares_nothing_changes_nothing(cfg, tmp_path):
     assert len(full.error_entries or []) == len(none.error_entries or [])
     tracked = ["ls-files"]
     assert ws_full._git(*tracked).stdout == ws_none._git(*tracked).stdout
+
+
+def test_queue_json_holds_the_password_item_of_what_was_carried(cfg, tmp_path):
+    """The real converter on the beans fixture: convert/queue.json holds the item text the conversion decided; with
+    carried settings files it never says the password was not carried over."""
+    import shutil
+    src = tmp_path / "src" / "shop-app"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "fixtures/projects/fw-convert-beans", src)
+    ws = Workspace.from_input(src, tmp_path / "out", run_id="t-conv-pw")
+    report = _run(cfg, ws)
+    assert report.conversion is not None and report.conversion.converted
+    queue = json.loads((ws.run_dir / "convert" / "queue.json").read_text(encoding="utf-8"))
+    [item] = [q["reason"] for q in queue if q["reason"].startswith("[DATASOURCE_PASSWORD]")]
+    assert "keep their values as written" in item and "not carried over" not in item and "example-only" not in item

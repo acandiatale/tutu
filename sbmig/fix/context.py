@@ -42,6 +42,7 @@ from sbmig.core.config import Config, TargetConfig
 from sbmig.core.interfaces import FixContext
 from sbmig.core.models import BuildError, ErrorCluster, ErrorKind, FixAttempt, ScriptBase
 from sbmig.core.workspace import Workspace
+from sbmig.errors.cases import CONVERSION_GUARD_NOTE as CONVERSION_GUARD_PREFIX
 from sbmig.fix.prompt_mask import mask_section
 
 log = logging.getLogger("sbmig.fix.context")
@@ -366,6 +367,9 @@ SCRIPT_TRUNCATE_ORDER = ("other_errors", "plan_notes", "notes", "previous_attemp
                          "reference_files",
                          "advisory_hints", "reference_notes", "library_hints", "related_files", "files", "pom",
                          "base_result")
+# 사내 규정 전환으로 만든 프로젝트에서 수정 루프의 검사가 되돌린 시도의 이유를 프롬프트에 넣는 길이
+# 이유 문장의 머리말(CONVERSION_GUARD_PREFIX)은 KB 기록과 같은 값을 쓴다
+CONVERSION_REASON_CHARS = 900
 ATTEMPT_ANALYSIS_CHARS = 300         # 이전 시도 분석의 최대 길이. 단어 경계에서 자르고 "…"를 붙인다
 
 
@@ -420,6 +424,9 @@ def summarize_script_attempt(a: FixAttempt) -> str:
     if r is not None:
         lines.append(f"    run: {r.status}" + (f", {len(r.changed_files)} file(s) changed" if r.changed_files else "")
                      + (f" — {r.error.strip()[:300]}" if r.error else ""))
+    # 전환한 프로젝트의 검사가 되돌린 시도는 그 이유를 보여 준다. 다른 실행의 시도에는 이 머리말이 없다
+    for err in [e for e in a.apply_errors if str(e).startswith(CONVERSION_GUARD_PREFIX)][:2]:
+        lines.append(f"    rolled back: {shorten(err, CONVERSION_REASON_CHARS)}")
     if a.analysis:
         lines.append(f"    analysis: {shorten(a.analysis, ATTEMPT_ANALYSIS_CHARS)}")
     for ie in a.introduced_errors[:5]:
@@ -837,10 +844,16 @@ class ContextPacker:
             secs.append(_Section("scope_facts", SCOPE_FACTS_TITLE, "\n".join(
                 ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.scope_facts if str(ln).strip()),
                 0.5, truncatable=False))
-        elif ctx.layout_facts and not reduced and not remediation:
-            secs.append(_Section("layout_facts", LAYOUT_FACTS_TITLE, "\n".join(
-                ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.layout_facts if str(ln).strip()),
-                0.5, truncatable=False))
+        elif not reduced and not remediation:
+            if ctx.layout_facts:
+                secs.append(_Section("layout_facts", LAYOUT_FACTS_TITLE, "\n".join(
+                    ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.layout_facts if str(ln).strip()),
+                    0.5, truncatable=False))
+            # 사내 규정 전환으로 만든 프로젝트는 전체 범위라도 범위 사실이 있다. 다른 전체 범위 실행은 비어 있다
+            if getattr(ctx, "scope_facts", None):
+                secs.append(_Section("scope_facts", SCOPE_FACTS_TITLE, "\n".join(
+                    ln if ln.lstrip().startswith("- ") else f"- {ln}" for ln in ctx.scope_facts if str(ln).strip()),
+                    0.5, truncatable=False))
         err_cap = max(2000, int(budget * SCRIPT_ERRORS_SHARE))
         err_lines: list[str] = []
         used = 0

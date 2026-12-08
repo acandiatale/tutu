@@ -1,0 +1,23 @@
+# 사내 규정 전환에서 원본 pom의 라이브러리를 결과 프로젝트로 옮길 때 쓰는 목록(docs/FW-CONVERT.md 3.8).
+# 회사마다 바꿀 값은 없다. 목록에 넣거나 빼려면 실제 실행의 최종 pom을 보고 정한다.
+
+# 이 groupId의 라이브러리는 버전 없이 옮긴다. 결과 프로젝트의 부모 pom(Spring Boot)이 버전을 정한다.
+# 원본에 적힌 옛 버전이 그대로 남으면 목표 버전과 섞여서 실행 중에 깨진다.
+unversioned_groups: []
+
+# 서블릿 컨테이너가 주는 API다. 내장 Tomcat에 이미 있으므로 옮기지 않는다(javax와 jakarta 모두).
+container_artifacts:
+  - javax.servlet:servlet-api
+  - javax.servlet:javax.servlet-api
+  - jakarta.servlet:jakarta.servlet-api
+  - javax.servlet:jsp-api
+  - javax.servlet.jsp:jsp-api
+  - javax.servlet.jsp:javax.servlet.jsp-api
+  - jakarta.servlet.jsp:jakarta.servlet.jsp-api
+  - javax.el:el-api
+  - javax.el:javax.el-api
+  - jakarta.el:jakarta.el-api
+  - javax:javaee-api
+  - javax:javaee-web-api
+  - jakarta.platform:jakarta.jakartaee-api
+  - jakarta.platform:jakarta.jakartaee-web-api

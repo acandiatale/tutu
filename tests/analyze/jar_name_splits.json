@@ -74,6 +74,7 @@
   "example-fw-core.jar": ["example-fw-core", ""],
   "example-fw-corex.jar": ["example-fw-corex", ""],
   "example-fw-util-1.0-RELEASE.jar": ["example-fw-util", "1.0-RELEASE"],
+  "example-seal-1.0.jar": ["example-seal", "1.0"],
   "example-util-1.0.jar": ["example-util", "1.0"],
   "ext.jar": ["ext", ""],
   "extra.jar": ["extra", ""],

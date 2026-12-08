@@ -40,6 +40,7 @@ import os
 import re
 import stat
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from sbmig.fwconvert.ajax import transform_ajax
 from sbmig.fwconvert.apimap import extract_api_map, scan_skipped
@@ -222,9 +223,20 @@ def static_tops(inv: Inventory, rules: ConvertRules) -> tuple[list[str], list[st
     return sorted(tops), sorted(loose)
 
 
-def _datasource_queue(scan: DatasourceScan, options: ConvertOptions) -> list[QueueItem]:
+def settings_carried(context: Any) -> bool:
+    """이번 전환이 빈 설정 파일이나 properties 파일을 결과에 옮겼으면 True를 반환한다.
+    옮기기를 끈 실행이거나 옮긴 설정 파일이 없으면 False다.
+
+    The same condition as `sbmig.report.markdown.settings_carried` (context_files or properties above 0)."""
+    counts = dict(getattr(context, "counts", None) or {}) if context is not None else {}
+    return int(counts.get("context_files", 0) or 0) > 0 or int(counts.get("properties", 0) or 0) > 0
+
+
+def _datasource_queue(scan: DatasourceScan, options: ConvertOptions, carried: bool = False,
+                      kept: dict[str, str] | None = None) -> list[QueueItem]:
     info = scan.info
     items: list[QueueItem] = []
+    kept = kept or {}
     if not info.configured:
         why = {"not_found": "no datasource bean (a class ending in DataSource with a URL) in the project's "
                             "configuration files",
@@ -235,8 +247,13 @@ def _datasource_queue(scan: DatasourceScan, options: ConvertOptions) -> list[Que
                               "password parameter that could not be taken out safely)" if scan.url_withheld else
                               "the JDBC URL keeps a placeholder that no properties file of the project defines"),
                }.get(info.reason, info.reason or "unknown")
+        tail = ""
+        if kept.get("name"):
+            # 원본의 datasource 정의를 그대로 옮겼으면 애플리케이션은 그 정의로 연결한다
+            tail = (f"; the project's own datasource definition {kept.get('name')} ({kept.get('file', '')}) is "
+                    "carried as written and is what the application connects with")
         items.append(QueueItem(component="datasource", reason=f"[DATASOURCE] {info.reason}: {why}; "
-                               "application.yml has no spring.datasource keys", source_path=info.source))
+                               f"application.yml has no spring.datasource keys{tail}", source_path=info.source))
     elif not driver_coordinate(options, info)[0]:
         items.append(QueueItem(component="datasource",
                                reason=f"[DATASOURCE_DRIVER] vendor {info.vendor} has no JDBC driver coordinate in "
@@ -244,10 +261,15 @@ def _datasource_queue(scan: DatasourceScan, options: ConvertOptions) -> list[Que
                                source_path=info.source))
     if info.has_password:
         where = ", ".join(scan.password_files) or info.source
-        items.append(QueueItem(component="datasource",
-                               reason=f"[DATASOURCE_PASSWORD] a database password is written in {where}; it was not "
-                                      "carried over, application.yml reads ${SPRING_DATASOURCE_PASSWORD:}",
-                               source_path=info.source))
+        if carried:
+            # 옮긴 설정 파일은 값까지 원본 그대로다. 보고서가 길이를 잘라도 남도록 파일 목록을 맨 뒤에 둔다
+            reason = ("[DATASOURCE_PASSWORD] application.yml does not hold the database password (it reads "
+                      "${SPRING_DATASOURCE_PASSWORD:}); the carried bean and properties files keep their values as "
+                      f"written; the password is written in {where}")
+        else:
+            reason = (f"[DATASOURCE_PASSWORD] a database password is written in {where}; it was not "
+                      "carried over, application.yml reads ${SPRING_DATASOURCE_PASSWORD:}")
+        items.append(QueueItem(component="datasource", reason=reason, source_path=info.source))
     return items
 
 
@@ -274,6 +296,95 @@ def _screen_check(inv: Inventory, out_root: Path, copied: list[tuple[str, str]],
     for rel in sorted(refused):
         skipped.append(f"{rel}: a static file inside WEB-INF, not copied (refused on purpose)")
     return items, skipped
+
+
+def activity_sources(services: list[Any], java_files: list[str]) -> set[str]:
+    """activity 형식 서비스가 이름으로 가리키는 프로젝트 클래스의 원본 경로를 반환한다.
+    전환이 이 클래스들을 직접 바꾸므로 원본 클래스로 옮기지 않는다."""
+    from sbmig.fwconvert.servicexml import _class_source, _JavaIndex
+    index = _JavaIndex(java_files)
+    out: set[str] = set()
+    for svc in services:
+        if getattr(svc, "dialect", "") != "activity":
+            continue
+        for act in svc.activities:
+            if act.class_name.strip():
+                src, _simple = _class_source(index, act.class_name)
+                if src:
+                    out.add(src)
+    return out
+
+
+def _declared(files: list[GeneratedFile]) -> set[str]:
+    # 생성한 pom들이 선언한 의존성의 g:a. 원본 라이브러리와 겹치면 생성한 선언이 이긴다
+    from sbmig.fwconvert.owncarry import parse_pom
+    out: set[str] = set()
+    for f in files:
+        if f.path == "pom.xml" or f.path.endswith("/pom.xml"):
+            pom = parse_pom(f.text.encode("utf-8"), f.path)
+            out |= {f"{d.group_id or pom.eff_group}:{d.artifact_id}" for d in pom.deps}
+    return out
+
+
+def _write_exact(out_root: Path, files: list[GeneratedFile]) -> list[str]:
+    """옮긴 파일을 글자 그대로 UTF-8로 쓴다. 줄 끝도 바꾸지 않는다. 이미 있는 파일은 덮어쓰지 않는다.
+    파일에 ``data`` 바이트가 있으면 글 대신 그 바이트를 쓴다."""
+    errors: list[str] = []
+    root = Path(out_root).resolve()
+    for f in files:
+        rel = str(f.path).replace("\\", "/")
+        parts = rel.split("/")
+        if not rel or rel.startswith("/") or ".." in parts or any(p in ("", ".") for p in parts):
+            errors.append(f"{rel}: refused, the path leaves the output folder")
+            continue
+        target = root / rel
+        try:
+            if target.exists() or target.is_symlink():
+                errors.append(f"{rel}: not written, the path exists already")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if root not in target.parent.resolve().parents and target.parent.resolve() != root:
+                errors.append(f"{rel}: refused, the path leaves the output folder")
+                continue
+            data = getattr(f, "data", None)
+            with open(target, "xb") as fh:
+                fh.write(data if isinstance(data, (bytes, bytearray)) else str(f.text).encode("utf-8"))
+        except OSError as e:
+            errors.append(f"{rel}: cannot write ({e.strerror or e})")
+    return errors
+
+
+def _carry(src: Path, out: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
+           services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str], tops: list[str],
+           result: ConvertResult) -> tuple[list[GeneratedFile], list[str], list[str]]:
+    """원본의 클래스, 라이브러리, 빈 설정을 옮길 내용을 정하고 쓴다. 옮긴 것을 반영한 뼈대를 반환한다.
+    (뼈대, 오류 줄, skipped 줄)을 반환한다. 옮기다 예외가 나면 오류 한 줄을 남기고 옮기지 않은 뼈대를 반환한다."""
+    from sbmig.fwconvert import ctxcarry
+    from sbmig.fwconvert.owncarry import carry_own
+    boot = layout.identity.modules.boot
+    try:
+        own, fw = carry_own(src, boot_module=boot, match=options.framework_match, prefixes=options.framework_packages,
+                            name=rules.name, local_repo=Path(options.local_repo) if options.local_repo else None,
+                            jar_bytes=options.jar_bytes, converted=activity_sources(services.services, inv.java),
+                            taken=taken, generated_deps=_declared(skeleton), carry_rules=options.carry_rules,
+                            bundled=options.bundled_jars)
+    except Exception as e:  # noqa: BLE001 - 옮기기의 버그가 전환을 멈추게 하지 않는다
+        return skeleton, [f"carry: own classes were not carried ({type(e).__name__}: {e})"], []
+    result.own, result.framework_types = own, fw
+    errors: list[str] = list(own.errors)
+    try:
+        ctx = ctxcarry.carry_context(src, own, fw, scan, boot_module=boot,
+                                     taken=frozenset(taken) | frozenset(own.carried.values()), rules=None)
+    except Exception as e:  # noqa: BLE001
+        from sbmig.fwconvert.carry import ContextCarry
+        ctx = ContextCarry(errors=[f"carry: the bean definition files were not carried ({type(e).__name__}: {e})"])
+    result.context = ctx
+    errors += list(ctx.errors)
+    errors += _write_exact(out, own.files)
+    errors += _write_exact(out, ctx.files)
+    new = generate_skeleton(layout, options, scan.info, rules, tops, imports=list(ctx.imports),
+                            libraries=list(own.deps))
+    return new, errors, list(own.skipped)
 
 
 def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertResult:
@@ -319,8 +430,13 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     result.datasource = datasource
     tops, loose = static_tops(inv, rules)
     option_errors = check_options(options, datasource)
-    files += generate_skeleton(layout, options, datasource, rules, tops)
-    write_errors = write_generated(out, files)
+    skeleton = generate_skeleton(layout, options, datasource, rules, tops)
+    if options.carry_own:
+        # 옮기기가 켜져 있으면 뼈대는 옮길 것을 정한 뒤에 다시 만들어 쓴다
+        write_errors = write_generated(out, files)
+    else:
+        files += skeleton
+        write_errors = write_generated(out, files)
 
     copied = copy_frontend(src, out, layout, rules, front)
     moved = fix_jsp_paths(out, layout, rules, copied.copied)
@@ -328,24 +444,35 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     static = layout.static_dir + "/"
     jsps = sorted(t[len(static):] for _, t in copied.copied if t.startswith(static) and t.endswith(".jsp"))
     pages = generate_page_controllers(api_map, jsps, layout, rules,
-                                      reserved=[PurePosixPath(f.path).stem for f in files if f.path.endswith(".java")])
+                                      reserved=[PurePosixPath(f.path).stem for f in files
+                                                + (skeleton if options.carry_own else []) if f.path.endswith(".java")])
     page_errors = write_generated(out, pages.files)
     all_files = files + pages.files
 
+    carry_errors: list[str] = []
+    carry_skipped: list[str] = []
+    if options.carry_own:
+        taken = [f.path for f in all_files + skeleton] + [t for _, t in copied.copied]
+        skeleton, carry_errors, carry_skipped = _carry(src, out, layout, options, rules, scan, services, inv,
+                                                       skeleton, taken, tops, result)
+        write_errors += write_generated(out, skeleton)
+        files += skeleton
+        all_files = files + pages.files
     queue += moved.queue + ajax.queue + ajax_targets_without_controller(ajax.services, resources, rules)
     missing, refused = _screen_check(inv, out, copied.copied, copied.rejected_web_inf, copied.errors)
-    queue += missing + _datasource_queue(scan, options)
+    queue += missing + _datasource_queue(scan, options, settings_carried(result.context),
+                                         getattr(result.context, "datasource_kept", None) or {})
     clashes = duplicate_mappings(all_files)
 
     result.errors = (option_errors + clashes + inv.errors + mapped.errors + services.errors + write_errors
-                     + copied.errors + moved.errors + ajax.errors + page_errors + scan.notes)
+                     + copied.errors + moved.errors + ajax.errors + page_errors + scan.notes + carry_errors)
     result.queue = queue
     result.unexposed = unexposed_endpoints(resources, rules)
     # 주소가 아예 없는 메서드도 함께 남긴다. 앞에 붙인 말로 두 경우를 구별한다
     result.unexposed += [f"no address: {line}" for line in unreachable_methods(resources, rules)]
     result.skipped = (scan_skipped(src, rules, front) + refused
                       + [f"{rel}: lands at the top of the static folder; no resource handler serves it" for rel in loose]
-                      + [f"page: {s}" for s in pages.skipped])
+                      + [f"page: {s}" for s in pages.skipped] + carry_skipped)
     failed = {e.split(":", 1)[0] for e in write_errors + page_errors}
     java = {f.path for f in all_files if f.path.endswith(".java") and f.path not in failed}
     result.counts = {

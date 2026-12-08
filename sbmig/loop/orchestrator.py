@@ -1417,7 +1417,8 @@ class Orchestrator:
             source_name=source, domain=domain, override=override,
             java_version=str(getattr(target, "java_version", "21") or "21"),
             boot_version=str(getattr(target, "spring_boot_version", "") or ""), group_id=group_id,
-            version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}))
+            version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}),
+            **self._carry_options(ccfg, lookup))
         conv_dir = self.ws.run_dir / cv.CONVERT_DIR
         out_root = conv_dir / "out"
         try:
@@ -1441,6 +1442,51 @@ class Orchestrator:
         # 원본 web.xml은 트리를 바꾸기 전에 읽는다. 바꾼 뒤에는 as-is 파일이 작업 트리에 없다
         self._webxml_left = self._convert_web_xml()
         return self._swap_and_commit(report, result, fw_name, out_root)
+
+    def _carry_options(self, ccfg: Any, lookup: Any) -> dict[str, Any]:
+        """원본 코드를 옮기는 데 필요한 전환 옵션을 반환한다. ``convert.carry_own``이 꺼져 있으면 끈 값만 반환한다.
+        프레임워크 jar는 로컬 Maven 저장소 파일과 저장소 조회기로 찾는다. 조회기는 처음 쓸 때 만든다.
+
+        Keys of `ConvertOptions`: `carry_own`, `framework_packages`, `framework_match` (`FrameworkConfig.matches`),
+        `local_repo` (`mvn.local_repo_path`), `jar_bytes` (`RepositoryLookup.jar_bytes`, 20 MB cap). Contract:
+        docs/INTERFACES.md "v2.1z-do"."""
+        if not bool(getattr(ccfg, "carry_own", False)):
+            return {"carry_own": False}
+        fcfg = getattr(self.cfg, "framework", None)
+        match = getattr(fcfg, "matches", None) if fcfg is not None else None
+        try:
+            from sbmig.build.mvn import local_repo_path
+            local = str(local_repo_path(self.cfg))
+        except Exception:  # noqa: BLE001 - 경로를 모르면 로컬 저장소에서는 찾지 않는다
+            local = ""
+        holder: dict[str, Any] = {"lookup": lookup}
+
+        def jar_bytes(g: str, a: str, v: str) -> Optional[bytes]:
+            if holder["lookup"] is None:
+                holder["lookup"] = self._convert_version_lookup() or False
+            fn = getattr(holder["lookup"], "jar_bytes", None)
+            return fn(g, a, v) if callable(fn) else None
+
+        return {"carry_own": True, "framework_packages": tuple(str(p) for p in ccfg.framework_packages or []),
+                "framework_match": match if callable(match) else None, "local_repo": local, "jar_bytes": jar_bytes,
+                "bundled_jars": self._convert_bundled_jars()}
+
+    def _convert_bundled_jars(self) -> Optional[tuple[str, ...]]:
+        """어떤 pom도 선언하지 않은 as-is 프로젝트 안 jar의 경로를 반환한다. 분석 단계의 동봉 jar와 같은 기준이다.
+        찾지 못하면 None을 반환하고 전환이 직접 찾는다.
+
+        The candidate rule of `sbmig.analyze.bundled_jars.scan_bundled_jars` (every `*.jar` the workspace's finder
+        sees, build output and ignored dirs left out, minus the jars a pom's system dependency points at), without
+        its coordinates lookup."""
+        try:
+            from sbmig.analyze.bundled_jars import _skipped, declared_system_jars
+            from sbmig.analyze.pom_parser import parse_poms
+            poms, _ = parse_poms(self.ws)
+            declared = declared_system_jars(self.ws, poms)
+            return tuple(r for r in sorted(self.ws.glob("*.jar")) if not _skipped(self.ws, r) and r not in declared)
+        except Exception as e:  # noqa: BLE001 - 찾지 못하면 전환이 직접 찾는다
+            log.debug("framework conversion: bundled jars not listed: %s", type(e).__name__)
+            return None
 
     def _convert_web_xml(self) -> Any:
         """전환 결과에 없을 원본 web.xml 선언을 모은다. 값은 담지 않는다. 예외를 던지지 않는다.
@@ -1718,6 +1764,8 @@ class Orchestrator:
         if left is not None:
             info.web_xml = [dict(r) for r in left.rows]
             info.web_xml_total = int(left.total)
+        # web.xml 행을 먼저 채운다. 그 행이 가리키는 클래스는 옮기지 않은 목록에서 줄이지 않는다
+        cv.apply_carry(info, result, self.cfg)
         report.conversion = info
         self._flag(cv.FLAG_CONVERTED)
         self.ws.change_base_commit = sha
@@ -1728,8 +1776,11 @@ class Orchestrator:
             (conv_dir / "queue.json").write_text(json.dumps(cv.safe_queue(result, self.cfg), ensure_ascii=False,
                                                             indent=2), encoding="utf-8")
             (conv_dir / "summary.json").write_text(info.model_dump_json(indent=2), encoding="utf-8")
+            if getattr(result, "own", None) is not None or getattr(result, "context", None) is not None:
+                (conv_dir / cv.CARRY_FILE).write_text(json.dumps(cv.carry_record(result, self.cfg), ensure_ascii=False,
+                                                                 indent=2), encoding="utf-8")
         except OSError as e:
-            log.warning("framework conversion: convert/queue.json or summary.json not written: %s", e)
+            log.warning("framework conversion: convert/queue.json, summary.json or carry.json not written: %s", e)
         # 웹 화면이 report.json보다 먼저 읽는 줄이다. 모양은 웹과 맞춘 정해진 형태다(queue와 errors는 개수)
         self.ws.journal({"event": "framework_converted", "framework": info.framework, "project": info.project,
                          "package": info.package, "modules": list(info.modules), "counts": dict(info.counts),
@@ -1737,6 +1788,7 @@ class Orchestrator:
                          "commit": sha, "removed": removed})
         log.info("접수: 사내 규정 전환 완료 - %s (%s), 모듈 %s, 확인 항목 %d건, 오류 %d건", info.project, info.package,
                  ", ".join(info.modules), info.queue_total, len(info.errors))
+        self._convert_carry_notes(report, info)
         line = cv.duplicate_followup(info.errors)
         if line and line not in report.manual_followups:
             report.manual_followups.insert(0, line)
@@ -1752,6 +1804,32 @@ class Orchestrator:
                 if webxml not in report.manual_followups:
                     report.manual_followups.insert(1 if line and line in report.manual_followups else 0, webxml)
         return True
+
+    def _convert_carry_notes(self, report: RunReport, info: Any) -> None:
+        """원본 코드를 옮긴 결과를 플래그, 인수인계 두 줄, 저널 한 줄로 남긴다. 옮긴 것도 행도 없으면 아무것도 하지 않는다.
+        문장은 ``carry.carried_line``과 ``carry.left_line``이 만든다."""
+        from sbmig.fwconvert import carry
+        carried = dict(getattr(info, "carried", None) or {})
+        total = int(getattr(info, "own_left_total", 0) or 0)
+        if not any(carried.values()) and not total:
+            return
+        # 옮겼지만 빈으로 등록되지 않는 클래스는 결과에 있으므로 옮기지 않은 것으로 세지 않는다
+        left = carry.left_count(total, dict(info.own_left_counts))
+        if any(carried.values()):
+            self._flag(carry.FLAG_CARRIED)
+            line = carry.carried_line(carried, info.own_module)
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+        if left:
+            self._flag(carry.FLAG_LEFT)
+            line = carry.left_line(total, dict(info.own_left_counts))
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+        self.ws.journal({"event": "convert_carry", "carried": {k: int(v) for k, v in carried.items()},
+                         "module": info.own_module, "imports": len(info.context_imports), "left": left,
+                         "counts": {k: int(v) for k, v in info.own_left_counts.items()}})
+        log.info("접수: 사내 규정 전환 - 원본 코드 옮김 (%s), 옮기지 않음 %d건",
+                 ", ".join(f"{k} {v}" for k, v in carried.items()), left)
 
     # ------------------------------------------------------------------ 프레임워크 업그레이드(접수에서 결정, 변환 단계에서 적용)
     def _intake_upgrade(self, report: RunReport) -> bool:
@@ -3217,6 +3295,10 @@ class Orchestrator:
                                  script_runner=self.script_runner, edit_applier=self._edit_applier,
                                  errors=self.errors, edit_guard=outside_build_guard())
         self._handoff_restructure()        # 재구성 뒤에 만든 루프도 재구성 결과를 받게 한다
+        # 사내 규정 전환을 한 실행이면 전환 기록을 수정 루프에 넘긴다
+        conversion = getattr(report, "conversion", None)
+        if conversion is not None and bool(getattr(conversion, "converted", False)):
+            self.loop.conversion = conversion
         steps = list(plan.steps)
         # 계획에 최종 빌드가 없어도 always_final_verify가 켜져 있으면 verify.build를 덧붙인다. 최종 빌드는 반드시 한다
         if self.cfg.loop.always_final_verify and not any(s.kind == StepKind.BUILD and s.phase == Phase.VERIFY
@@ -3634,6 +3716,10 @@ class Orchestrator:
                              advisories=list((self.report.advisories if self.report else None) or []),
                              script_runner=self.script_runner, edit_applier=self._edit_applier)
         eng.edit_guard = outside_build_guard(eng.edit_guard)     # 빌드 밖에 남겨 둔 파일은 고치지 않는다
+        # 사내 규정 전환을 한 실행이면 마무리 루프도 전환 기록을 받아 수정 루프와 같은 검사를 한다
+        conversion = getattr(self.loop, "conversion", None) if self.loop is not None else None
+        if conversion is not None:
+            eng.conversion = conversion
         if self.loop is not None:
             eng.restructure_results = list(getattr(self.loop, "restructure_results", []) or [])
             eng.restructure_modes = list(getattr(self.loop, "restructure_modes", []) or [])

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:util="http://www.springframework.org/schema/util"
+       xmlns:p="http://www.springframework.org/schema/p"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+                           http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd
+                           http://www.springframework.org/schema/util http://www.springframework.org/schema/util/spring-util.xsd">
+
+  <!-- X1 placeholder: ${...} values filled from the project's properties files -->
+  <context:property-placeholder location="classpath:jdbc.properties,classpath:shop.properties"
+                                ignore-unresolvable="true"/>
+
+  <!-- X2 component-scan over the own package (finds @Service greetingService) -->
+  <context:component-scan base-package="com.example.shop.service"/>
+
+  <!-- B1 datasource (fixture) -->
+  <bean id="dataSource" class="org.apache.commons.dbcp2.BasicDataSource" destroy-method="close">
+    <property name="driverClassName" value="${jdbc.driver}"/>
+    <property name="url" value="${jdbc.url}"/>
+    <property name="username" value="${jdbc.user}"/>
+    <property name="password" value="${jdbc.password}"/>
+  </bean>
+
+  <!-- B2 bean of an old-framework class (static factory of FwResult) -->
+  <bean id="okResult" class="com.example.fw.core.FwResult" factory-method="ok">
+    <constructor-arg value="ready"/>
+  </bean>
+
+  <!-- B3 Spring class beans -->
+  <bean id="messageSource" class="org.springframework.context.support.ResourceBundleMessageSource">
+    <property name="basename" value="messages"/>
+    <property name="defaultEncoding" value="UTF-8"/>
+  </bean>
+  <bean id="taskExecutor" class="org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor">
+    <property name="corePoolSize" value="2"/>
+    <property name="maxPoolSize" value="4"/>
+    <property name="threadNamePrefix" value="shop-exec-"/>
+  </bean>
+
+  <!-- B4 own bean with value properties, placeholder, list / map / props, p: namespace -->
+  <bean id="shopSettings" class="com.example.shop.support.ShopSettings"
+        p:currency="KRW" p:maxItems="${shop.maxItems}">
+    <property name="shopName" value="${shop.name}"/>
+    <property name="channels">
+      <list>
+        <value>web</value>
+        <value>mobile</value>
+      </list>
+    </property>
+    <property name="limits">
+      <map>
+        <entry key="daily" value="10"/>
+        <entry key="monthly" value="100"/>
+      </map>
+    </property>
+    <property name="flags">
+      <props>
+        <prop key="giftWrap">on</prop>
+        <prop key="coupons">off</prop>
+      </props>
+    </property>
+  </bean>
+
+  <!-- B5 constructor-arg by index and by type; alias -->
+  <bean id="taxPolicy" class="com.example.shop.support.TaxPolicy">
+    <constructor-arg index="0" value="0.1"/>
+    <constructor-arg type="java.lang.String" value="KR"/>
+  </bean>
+  <alias name="taxPolicy" alias="defaultTax"/>
+
+  <!-- B6 own bean with ref to another own bean (through the alias), inner bean, depends-on -->
+  <bean id="orderCalculator" class="com.example.shop.support.OrderCalculator" depends-on="cacheWarmer">
+    <property name="taxPolicy" ref="defaultTax"/>
+    <property name="formatter">
+      <bean class="com.example.shop.support.MoneyFormatter">
+        <property name="symbol" value="KRW"/>
+      </bean>
+    </property>
+  </bean>
+
+  <!-- B7 own bean, javax @PostConstruct (needs annotation config: component-scan) -->
+  <bean id="cacheWarmer" class="com.example.shop.support.CacheWarmer"/>
+
+  <!-- B8 own bean with ref to an old-framework bean (entangled) -->
+  <bean id="fwAwareReporter" class="com.example.shop.support.FwAwareReporter">
+    <property name="result" ref="okResult"/>
+  </bean>
+
+  <!-- B9 own bean whose class uses the old framework -->
+  <bean id="maskingService" class="com.example.shop.support.MaskingService">
+    <property name="keep" value="3"/>
+  </bean>
+
+  <!-- B10 factory-method + init-method / destroy-method -->
+  <bean id="sequenceGenerator" class="com.example.shop.support.SequenceGenerator" factory-method="create"
+        init-method="start" destroy-method="stop">
+    <constructor-arg value="ORD-"/>
+  </bean>
+
+  <!-- B11 prototype scope -->
+  <bean id="shoppingCart" class="com.example.shop.support.ShoppingCart" scope="prototype"/>
+
+  <!-- B12 lazy-init -->
+  <bean id="reportBuilder" class="com.example.shop.support.ReportBuilder" lazy-init="true"/>
+
+  <!-- B13 util:properties -->
+  <util:properties id="featureFlags" location="classpath:features.properties"/>
+
+  <!-- own bean whose class uses a vendor jar of WEB-INF/lib that no pom declares -->
+  <bean id="sealService" class="com.example.shop.vendor.SealService"/>
+
+  <!-- second file -->
+  <import resource="classpath:context-shop.xml"/>
+</beans>
