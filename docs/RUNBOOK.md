@@ -441,7 +441,7 @@ cannot be resumed); the rows are merged now and `scans/<label>.json` notes say `
 final scan no longer reports (a change whose finding is still reported shows 「-」).
 When the candidate build fails after versions were raised and the baseline build passed, the build fix loop tries to
 fix the source (`remediation.fix_loop`, default true; `remediation.fix_loop_max_iterations`, 10, 1–50;
-`remediation.fix_loop_max_minutes`, 30, 1–240). It runs on a work copy (`remediation/rounds/<r>/fixloop/tree/`, without
+`remediation.fix_loop_max_minutes`, 30, 1–240). A version chosen without a patched version stays in the candidate the loop works on (`remediation.no_hint_fix_loop`, default true); when the loop does not get the build to pass, those versions are taken back and the round is built again (`false` takes them back before any loop; `docs/INTERFACES.md` "v2.1z-dl"). It runs on a work copy (`remediation/rounds/<r>/fixloop/tree/`, without
 any `.git` path of the upload), never on the candidate: it may change existing source files only — never a pom (also
 one Maven reads under another name), a path with a segment starting with `.`, `mvnw` / shell / batch scripts or a
 jar / war / ear / class / zip file — and creates or deletes no file; it uses no stored script and records nothing in

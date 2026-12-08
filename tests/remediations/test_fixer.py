@@ -519,3 +519,20 @@ def test_the_migrations_list_makes_a_kept_source_neither_listed_nor_editable(rcf
     assert not (fixloop(tree) / "fixed" / KEPT).exists()
     assert (tree / KEPT).read_text(encoding="utf-8") == "class Old {}\n"
     assert (fixloop(tree) / "outside-build.json").read_text(encoding="utf-8").count(KEPT) == 1
+
+
+# ------------------------------------------------------------------------------------------------ source_built
+def test_a_loop_whose_every_try_is_refused_built_no_source_change(rcfg, tmp_path):
+    tree = make_tree(tmp_path)
+    tries = [write_script({"pom.xml": f"<project>{i}</project>\n", FOO: "class Foo { ok }\n"}) for i in range(6)]
+    res = run(rcfg, tree, scripts=tries)
+    assert res.attempted and not res.fixed and res.attempts >= 1
+    assert res.source_built is False and "source_built" not in res.to_dict()
+
+
+def test_a_loop_with_one_applied_try_that_did_not_help_built_a_source_change(rcfg, tmp_path):
+    tree = make_tree(tmp_path)
+    tries = [write_script({FOO: f"class Foo {{ broken {i} }}\n"}) for i in range(6)]
+    res = run(rcfg, tree, scripts=tries)
+    assert res.attempted and not res.fixed
+    assert res.source_built is True and res.to_dict()["source_built"] is True

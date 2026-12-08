@@ -63,11 +63,24 @@ proxy 저장소가 가진 버전이 "저장소에 없다"로 나왔다. 원격 �
 - **다른 라이브러리와 함께 쓰는 property는 바꾸지 않는다**: 버전을 property로 정하고 그 property를 다른 아티팩트도 쓰면(직접이든
   dependencyManagement 항목이든) 잔여 `why=no_hint_shared`(「…property(`${…}`)는 다른 라이브러리(…)의 버전도 정합니다」)다. 같은
   property의 다른 라이브러리에 힌트가 있으면 그쪽 목표가 정하고, 힌트 없는 목표가 그 목표를 올리지 않는다.
-- **빌드를 깨뜨리면 먼저 되돌린다**: 수정본 빌드가 실패하고 바꾼 것 가운데 힌트 없이 고른 버전이 있으면, 수정 루프와 LLM보다
-  먼저 그 제안을 되돌리고(`decision: taken_back`, 저널 `no_hint_taken_back`) 나머지로 수정본을 다시 만들어 한 번 더 빌드한다
-  (`rounds/<n>/build-without-newest.log`, 저널 `no_hint_rebuilt`). 통과하면 라운드를 이어 가고, 되돌린 라이브러리는 잔여
-  `why=no_hint_broke_build`(올려 본 버전과 첫 오류)다. 이 실행에서는 다시 제안하지 않는다. 그래도 실패하면 예전과 같다(수정
-  루프, `candidate_build_failed`).
+- **빌드를 깨뜨리면 수정 루프가 먼저, 못 고치면 되돌린다** (`remediation.no_hint_fix_loop`, 기본 true, 정책 해시에 들어가지
+  않는다): 수정본 빌드가 실패하고 바꾼 것 가운데 힌트 없이 고른 버전이 있으면, 그 버전을 둔 채 빌드 오류 수정 루프가 수정본 전체를
+  고친다(한도는 `fix_loop_max_iterations` / `fix_loop_max_minutes` 그대로). 실행 시간 한도가 있으면 첫 루프는 되돌린 뒤의 빌드와
+  그다음 루프가 쓸 시간을 먼저 남기고 남는 시간만 쓴다(`first_loop_seconds`: 남은 시간에서 예비 시간과 수정본 빌드 한 번을 뺀 값
+  `after`, 한도 `cap`이면 `min(cap, after − min(cap, after))`). 1분이 안 되면 첫 루프는 시작하지 않고 바로 되돌린다. 시작하지 않은
+  루프는 버린 결과로 남기지 않는다(저널 `not_started`와 실제 사유만 남고, 라운드 기록과 보고서는 스위치를 끈 실행과 같다). 고쳐서 확인
+  빌드가 통과하면 모든 제안을 그대로 두고 라운드를 이어 간다(저널 `no_hint_kept_by_fix`, 보고서 블록의 「빌드: 이 버전을 넣은
+  수정본의 빌드가 실패해, 소스 파일을 자동으로 고쳐 빌드를 통과시켰습니다. …」 줄. 「어느 버전이 빌드를 깨뜨렸는지는 나누어 확인하지
+  않았습니다.」는 라운드에 적용한 제안이 둘 이상일 때만 붙는다). 그 밖의 끝(못 고침, 고친 내용을 쓸 수 없음, 확인 빌드 실패)이면 그 루프의 결과를 버린 결과로
+  옮기고(사유 `versions chosen without a patched version were taken back`, 폴더 `rounds/<n>/fixloop-before-take-back/`) 라운드의
+  힌트 없는 제안을 모두 되돌린다(`decision: taken_back`, 저널 `no_hint_taken_back`에 `after_fix_loop`) 나머지로 수정본을 다시
+  만들어 한 번 더 빌드한다(`rounds/<n>/build-without-newest.log`, 저널 `no_hint_rebuilt`). 통과하면 라운드를 이어 가고, 되돌린
+  라이브러리는 잔여 `why=no_hint_broke_build`(올려 본 버전과 첫 오류, 루프의 시도가 소스 파일을 실제로 바꾸고 빌드까지 했으면
+  `fix_tried`와 「되돌리기 전에 소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다.」. 모든 시도가 거절되었으면 둘 다 없다)다.
+  되돌린 뒤의 빌드는 재개해도 `build-without-newest.log`에 쓰고, 버전을 넣고 실패한 `build.log`는 덮어쓰지 않는다. 이 실행에서는 다시 제안하지 않는다. 그래도 실패하면 힌트 없는 버전이
+  빠진 수정본으로 수정 루프가 한 번 더 돌 수 있고, 그다음은 예전과 같다(`candidate_build_failed`). 루프를 실행할 수 없거나
+  (`fix_loop: false`, 조치 전 빌드 실패) `no_hint_fix_loop: false`면 루프 없이 바로 되돌린다. 버전이 여럿이면 함께 되돌리며, 그중
+  하나만 고칠 수 있었어도 나누어 다루지 않는다. 계약: `docs/INTERFACES.md` "v2.1z-dl".
 - 이 값은 정책 해시에 들어간다(`policy_hash`, `remediation.policy` 전체). 이전 코드로 멈춘 실행은 이어 갈 때 해시가 달라 그 라운드를
   다시 계획한다.
 

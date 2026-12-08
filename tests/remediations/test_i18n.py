@@ -64,6 +64,12 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
     ("no_hint_taken_back", ("no patched version known (IVAS gave none); the newest release 1.2.0 broke the candidate "
      "build and was put back: src/main/java/App.java:[5,9] cannot find symbol; not proposed again in this run"),
      ["1.2.0", "src/main/java/App.java:[5,9] cannot find symbol"]),
+    ("no_hint_taken_back", ("no patched version known (IVAS gave none); the newest release 1.2.0 broke the candidate "
+     "build and was put back after an automatic source fix did not make it pass: src/main/java/App.java:[5,9] cannot "
+     "find symbol"), ["1.2.0", "src/main/java/App.java:[5,9] cannot find symbol"]),
+    ("no_hint_taken_back_group", ("no patched version known (IVAS gave none); the newest release 1.6.1 was put back "
+     "together with com.example:util-lite after the candidate build failed after an automatic source fix did not make "
+     "it pass"), ["1.6.1", "com.example:util-lite"]),
     ("major_not_hinted", ("only other major versions are available (2.0.0, 20030203.000550 (date-stamped)) and no IVAS "
      "patched hint names that major (hint 1.2.5)"), ["2.0.0", "20030203.000550", "1.2.5"]),
     ("dated_current", ("the current version 20030203.000550 is date-stamped and cannot be compared with the IVAS patched "
@@ -675,3 +681,18 @@ def test_a_hinted_version_that_could_not_be_confirmed_is_not_called_missing():
                              "on the 1.x line")[0] == "no_hint_newest"
     assert i18n.label(i18n.RISK_KO, "no_hint") == "패치 버전 정보 없이 최신 버전으로 올림"
     assert i18n.label(i18n.RISK_KO, "partial") == "일부 취약점만 해결하는 버전"
+
+
+def test_a_version_taken_back_after_an_automatic_fix_says_so_once():
+    """The detail of a version chosen without a patched version that was taken back after the build fix loop tried
+    it, and the reason of that loop's set-aside result."""
+    out = i18n.ko_text("no patched version known (IVAS gave none); the newest release 1.2.0 broke the candidate build "
+                       "and was put back after an automatic source fix did not make it pass: App.java:[5,9] cannot "
+                       "find symbol")
+    assert out.count("소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다.") == 1
+    assert "automatic" not in out and out.endswith("첫 오류: `App.java:[5,9] cannot find symbol`.")
+    plain = i18n.ko_text("no patched version known (IVAS gave none); the newest release 1.2.0 broke the candidate build "
+                         "and was put back")
+    assert "자동으로 고쳐" not in plain
+    assert i18n.fix_reason_ko("versions chosen without a patched version were taken back") == (
+        "패치 버전 정보 없이 고른 버전을 되돌림", "")

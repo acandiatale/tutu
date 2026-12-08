@@ -537,6 +537,9 @@ _FIX_REASONS: tuple[tuple[re.Pattern[str], Callable[[dict[str, str]], str], str]
     (re.compile(r"error: confirming build failed"), lambda g: "고친 뒤 다시 한 빌드가 실패함", ""),
     (re.compile(r"discarded: the candidate was remade"), lambda g: "수정본을 다시 만들어 이전 수정은 버림", ""),
     (re.compile(r"discarded: the stored fix is not usable"), lambda g: "저장해 둔 수정을 쓸 수 없어 버림", ""),
+    # 패치 버전 정보 없이 고른 버전을 둔 채 실행한 루프가 빌드를 통과시키지 못해 그 버전을 되돌린 경우다
+    (re.compile(r"versions chosen without a patched version were taken back"),
+     lambda g: "패치 버전 정보 없이 고른 버전을 되돌림", ""),
     # 수정 루프 도중에 실행이 끝난 경우다. LLM 호출 수를 알 수 없는 형태는 보고서가 따로 알린다
     (re.compile(r"interrupted: the run ended during the loop(?: \(usage unknown\))?"),
      lambda g: "실행이 수정 도중에 끝남", ""),
@@ -725,16 +728,20 @@ RULES: list[_Rule] = [
                   "않습니다."), "no_hint_shared"),
     _r("no_hint_taken_back_group",
        r"no patched version known \(IVAS gave none\); the newest release (?P<t>\S+) was put back together with "
-       r"(?P<o>.+?) after the candidate build failed(?:: (?P<err>.+?))?(?P<again>; not proposed again in this run)?",
+       r"(?P<o>.+?) after the candidate build failed(?P<tried> after an automatic source fix did not make it pass)?"
+       r"(?:: (?P<err>.+?))?(?P<again>; not proposed again in this run)?",
        lambda g: (f"IVAS가 패치 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올렸지만(버전 {g['t']}), 패치 버전 정보 없이 "
                   f"올린 다른 라이브러리({g['o']})와 함께 수정본 빌드가 실패해 모두 원래 버전으로 되돌렸습니다."
+                  + (" 소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다." if g.get("tried") else "")
                   + (f" 첫 오류: `{g['err']}`." if g.get("err") else "")
                   + (" 이 실행에서는 다시 올리지 않습니다." if g.get("again") else "")), "no_hint_broke"),
     _r("no_hint_taken_back",
        r"no patched version known \(IVAS gave none\); the newest release (?P<t>\S+) broke the candidate build and was "
-       r"put back(?:: (?P<err>.+?))?(?P<again>; not proposed again in this run)?",
+       r"put back(?P<tried> after an automatic source fix did not make it pass)?(?:: (?P<err>.+?))?"
+       r"(?P<again>; not proposed again in this run)?",
        lambda g: (f"IVAS가 패치 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올려 보았지만, 그 버전({g['t']})에서는 "
                   "수정본 빌드가 실패해 원래 버전으로 되돌렸습니다."
+                  + (" 소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다." if g.get("tried") else "")
                   + (f" 첫 오류: `{g['err']}`." if g.get("err") else "")
                   + (" 이 실행에서는 다시 올리지 않습니다." if g.get("again") else "")), "no_hint_broke"),
     _r("no_evidence", r"the repository gave no evidence for (?P<t>\S+)",

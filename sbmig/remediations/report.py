@@ -886,11 +886,17 @@ class _Facts:
         self.files = _files(self.files_scan, mode)
         self.plans = {rs.round: _load_plan(paths, rs.round) for rs in state.rounds}
         self.committed = []
+        # 패치 버전 정보 없이 고른 버전으로 빌드가 실패했지만 소스를 자동으로 고쳐 그대로 둔 제안이다
+        # 값은 그 라운드에 적용한 제안이 여럿인지다. 여럿일 때만 어느 버전이 깨뜨렸는지 모른다고 쓴다
+        self.kept_by_fix: dict[str, bool] = {}
         for rs in sorted(state.rounds, key=lambda x: x.round):
             pl = self.plans.get(rs.round)
             if rs.committed and pl is not None:
                 ids = set(rs.applied)
                 self.committed += [p for p in pl.proposals if p.id in ids]
+                if _changed_fix(_fix_of(rs)):
+                    self.kept_by_fix.update({p.id: len(ids) > 1 for p in pl.proposals
+                                             if p.id in ids and "no_hint" in p.risks})
         self.inhouse = [r for r in state.residuals if r.reason == R_INHOUSE_ARTIFACT]
         self.manual = [r for r in state.residuals if r.reason != R_INHOUSE_ARTIFACT]
         self.final_ok = self.final is not None and self.final.complete
@@ -1360,6 +1366,15 @@ def _left_why(fx: _Facts, u: list[Proposal]) -> str:
     return text
 
 
+# 수정본에 함께 넣은 다른 변경이 빌드를 깨뜨렸을 수도 있다. 그래서 이 버전 때문에 실패했다고 쓰지 않는다
+KEPT_BY_FIX_KO = ("빌드: 이 버전을 넣은 수정본의 빌드가 실패해, 소스 파일을 자동으로 고쳐 빌드를 통과시켰습니다. 어느 버전이 "
+                  "빌드를 깨뜨렸는지는 나누어 확인하지 않았습니다. 이 버전은 그대로 두었습니다. 고친 파일은 「빌드 오류 수정」에 "
+                  "있습니다.")
+# 라운드에 적용한 제안이 이것 하나면 빌드를 깨뜨린 버전을 안다. 그래서 나누어 확인하지 않았다는 문장을 뺀다
+KEPT_BY_FIX_ONE_KO = ("빌드: 이 버전을 넣은 수정본의 빌드가 실패해, 소스 파일을 자동으로 고쳐 빌드를 통과시켰습니다. 이 버전은 "
+                      "그대로 두었습니다. 고친 파일은 「빌드 오류 수정」에 있습니다.")
+
+
 def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal], *, left: bool = False) -> None:
     """적용한 제안을 라이브러리마다 한 행으로 쓰고, 그 아래에 라이브러리별 설명을 쓴다.
     같은 라이브러리(g:a, 원래 버전)의 제안은 여러 pom을 고쳤어도 한 행이다.
@@ -1424,6 +1439,10 @@ def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal], *, left: 
                 sub: list[str] = []
                 _proposal_notes(sub, x)
                 L += [line for line in sub[1:] if line not in L[start:]]
+        if any(x.id in fx.kept_by_fix for x in u):
+            # 고른 버전으로 깨진 빌드를 소스 수정으로 통과시켰다. 고친 파일은 「빌드 오류 수정」 절에 있다
+            many = any(fx.kept_by_fix.get(x.id) for x in u)
+            L.append(f"  - {KEPT_BY_FIX_KO if many else KEPT_BY_FIX_ONE_KO}")
         if left:
             # 머리 줄 바로 아래에 둔다. 담당자의 할 일이 있으면 그 세 줄이 남은 까닭까지 말하므로 「남은 까닭」은 쓰지 않는다
             rows = [r for r in fx.manual if ga_key(r.ga) == ga_key(p.ga)]
@@ -1864,6 +1883,9 @@ def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
         else:
             text = ("IVAS가 고친 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올려 보았지만, 그 버전에서는 빌드가 실패해 "
                     f"원래 버전으로 되돌렸습니다(올려 본 버전 {target}).")
+        if f.get("fix_tried"):
+            # 되돌리기 전에 그 버전을 둔 채 소스 자동 수정을 시도한 경우다. 한 마디만 덧붙인다
+            text += " 되돌리기 전에 소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다."
         todo = ("새 버전에서 바뀐 API에 맞게 코드를 고칠 수 있는지 담당 팀에서 확인해 주세요. IVAS 담당자에게 고친 버전을 "
                 "확인해도 됩니다.")
         if with_:
@@ -2460,6 +2482,10 @@ def _discarded_line(L: list[str], fix: Any) -> None:
         calls = ("LLM 호출 수는 알 수 없음" if reason.endswith(USAGE_UNKNOWN_SUFFIX) or _usage_unknown(fix)
                  else _calls_ko(fix))
         L.append(f"- 빌드 오류 자동 수정: 버린 수정({ko or '실행이 수정 도중에 끝남'}) · {calls}")
+        return
+    if not getattr(fix, "attempted", False):
+        # 고른 버전을 되돌리기 전에 루프를 시작하지 못한 경우다. 버린 수정은 없다
+        L.append("- 빌드 오류 자동 수정: 시작하지 않음" + (f"({ko})" if ko else "") + (f" · {_md_cell(raw)}" if raw else ""))
         return
     files = getattr(fix, "discarded_changed", None) or getattr(fix, "changed", None) or []
     L.append("- 빌드 오류 자동 수정: 버린 수정" + (f"({ko})" if ko else "") + f" · 파일 {_num(len(files))}개 · "

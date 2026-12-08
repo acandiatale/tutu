@@ -721,6 +721,10 @@ def run_fix_loop(cfg: Any, tree: Path, work_dir: Path, *, run_id: str, targets: 
                 break
         res.iterations = sum(int(pr.iterations or 0) for pr in results)
         res.attempts = sum(len(pr.attempts) for pr in results)
+        # 소스를 실제로 바꾸고 그 변경으로 빌드한 시도가 있었는지 남긴다. 거절되거나 아무것도 바꾸지 못한 시도는 세지 않는다
+        res.source_built = any(bool(getattr(a, "applied", False)) and bool(getattr(a, "changes", None))
+                               and getattr(a, "errors_after", None) is not None
+                               for pr in results for a in pr.attempts)
         (res.llm_calls, res.input_tokens, res.output_tokens, res.models, res.usage,
          res.currency) = _usage(results, loop.budget.llm_calls, cfg)
         res.remaining = len(results[-1].remaining_errors) if results and not all_ok else 0

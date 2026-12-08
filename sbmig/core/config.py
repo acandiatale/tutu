@@ -1151,6 +1151,10 @@ class RemediationConfig(BaseModel):
     fix_loop_max_iterations: int = Field(default=10, ge=1, le=50)
     # 수정 루프가 한 라운드에서 쓸 수 있는 시간 한도(분). 실행의 남은 시간이 더 짧으면 그 시간까지만 쓴다
     fix_loop_max_minutes: int = Field(default=30, ge=1, le=240)
+    # IVAS가 패치 버전을 알려 주지 않아 고른 버전으로 빌드가 실패했을 때의 순서
+    # true면 그 버전을 둔 채 수정 루프를 먼저 실행한다. 고치지 못하면 그때 그 버전을 되돌린다
+    # false면 수정 루프 없이 바로 되돌린다. 제안은 바뀌지 않으므로 정책 해시에 들어가지 않는다
+    no_hint_fix_loop: bool = True
     # IVAS가 프로젝트 안의 파일에서 찾은 취약점(파일 컴포넌트)의 처리. 어느 쪽이든 고치지는 않는다
     # report는 보고서에만 싣고 결과 판단에 넣지 않는다. count는 직접 확인 항목으로 남겨 판단에 넣는다
     file_components: Literal["report", "count"] = "report"

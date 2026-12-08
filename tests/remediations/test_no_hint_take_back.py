@@ -1,8 +1,10 @@
-"""graph.py: a version chosen without a patched version that breaks the candidate build is taken back first.
+"""graph.py: a version chosen without a patched version that breaks the candidate build is taken back at once when
+the build fix loop does not run first (`remediation.no_hint_fix_loop` off, or no loop possible).
 
 The proposals made without a hint are put back (no LLM), the round is applied and built again without them, and
 each becomes a residual saying that the newest release broke the build. Only when that build fails too does the
-round go on as before (the build fix loop, `candidate_build_failed`)."""
+round go on as before (the build fix loop, `candidate_build_failed`). The loop-first order is in
+`test_no_hint_fix_first.py`."""
 from __future__ import annotations
 
 import json
@@ -63,7 +65,7 @@ def _run(tmp_path, outcomes, final):
         plan=ScriptedPlanner([RoundPlan(round=1, source_tree_hash="", policy_hash="", proposals=_props())]),
         fixer=fixer)
     rec = Recorder()
-    cfg = make_cfg(max_rounds=1)
+    cfg = make_cfg(max_rounds=1, no_hint_fix_loop=False)
     out = graph.run_remediation(state, paths, cfg, comps, save=rec.save, journal=rec.journal, stop=rec.stop)
     return out, paths, rec, fixer
 

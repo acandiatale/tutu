@@ -669,7 +669,10 @@ class FixResult(Record):
     `fixer.fix_usage` reports it as `calls_unknown`. `ended_round` (left out when False; older JSON reads False): this
     discarded result ended its round as not fixed (a stored fix the loop had just returned that could not be
     applied), so the node's next entry does not run the loop again; set only on that path by
-    `graph._discard_fix`.
+    `graph._discard_fix`. `source_built` (left out when False): at least one attempt changed a file and a build ran
+    with it (`FixAttempt.applied`, `changes`, `errors_after`); an attempt the guard refused or that changed nothing
+    does not count; `graph` keeps it only on the loop that runs with the versions chosen without a patched version
+    in, and reads it for the `fix_tried` fact ("v2.1z-dl").
     Contract: `docs/INTERFACES.md` "v2.1z-bj"."""
     attempted: bool = False
     fixed: bool = False
@@ -700,9 +703,11 @@ class FixResult(Record):
     usage_unknown: bool = False
     # 이 결과를 버리면서 라운드를 고치지 못함으로 끝냈다. 다음 진입에서 루프를 다시 실행하지 않는다
     ended_round: bool = False
+    # 시도 하나 이상이 소스 파일을 실제로 바꿨고 그 변경으로 빌드가 실행되었다. 모든 시도가 거절되었으면 False다
+    source_built: bool = False
     _nested = {"usage": FixUsage}
     _omit_empty = ("usage", "currency", "fixed_dir", "tree_hash", "discarded_changed", "loop_id")
-    _omit_false = ("retry_passed", "usage_unknown", "ended_round")
+    _omit_false = ("retry_passed", "usage_unknown", "ended_round", "source_built")
 
 
 # ---------------------------------------------------------------------------- 작업 상태

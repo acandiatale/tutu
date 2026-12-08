@@ -1693,6 +1693,31 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   set that fails as a whole): when a feature adds a less certain kind of change, decide what happens when
   it is wrong before shipping it. And three counts all called 조치 완료 (changed, resolved findings, clean
   libraries) had lived side by side: a word a reader counts with needs one definition and one function.
+- **The remediation: a version chosen without a patched version that breaks the build goes to the fix loop
+  first (2026-12-08, v2.1z-dl).** The user, hours after v2.1z-dk: "버전업 했을때 깨지는건 llm 수정 루프로 보내서
+  수정하도록 하는게 좋지 않을까? 빌드 실패한 서명은 남을테니, 그것 기준으로 수정해 나가기엔 너무 방대해지나?" The
+  loop existed (v2.1z-bi: at most 10 rounds and 30 minutes, existing source files only, never a pom); dk had
+  put the take-back BEFORE it, which was my choice. Now `graph._run_build` runs the loop on the whole candidate
+  first; fixed and confirmed = every proposal stays (`no_hint_kept_by_fix`); any other end = the loop's result
+  is set aside (`fix_discarded`, folder `fixloop-before-take-back/`), the versions are taken back and built
+  once, and the loop may run once more on what is left. Switch `remediation.no_hint_fix_loop` (default true;
+  false = dk's order). Contract `docs/INTERFACES.md` "v2.1z-dl". Rules that are easy to break:
+  (1) **A round without such a version, and any run with the switch off, are identical to dk** (stored
+  state, journal events, `report.md`): prove it by running the same inputs on both codes. A new stored field
+  counts: the fixer set `source_built` on every loop's result, so it is kept on the first loop's result only.
+  (2) **The take-back is never skipped**: not for time, not because a loop ran; it is what keeps the hinted
+  fixes of the round deliverable.
+  (3) **The first loop's folder is never removed**: a second loop does not start when it cannot be moved aside.
+  (4) **The report says only what happened.** Which version broke the build is unknown when the round applied
+  several proposals, and the kept-version line then says so; "tried to fix the source" is said only when a
+  source file was changed and built; a first loop that never started is not a discarded fix (no record, no
+  count, no line).
+  (5) **The first loop never takes time from what follows the take-back**: with a time limit its allowance is
+  what is left after the reserve, one more candidate build and a whole loop; too little = no first loop. The
+  first cut gave it everything, and a run with a tight limit ended `FAILED` where dk had delivered the fixes.
+  Known: one version the loop cannot fix takes every such version of the round back, the fixable ones too.
+  **Lesson:** a step put IN FRONT of an existing one is paid for by that one: ask what the old order could
+  still do when the new step uses its whole allowance and fails, and run that input on both codes.
 - **A conversion tells what the source `web.xml` declared and the generated project does not have
   (2026-12-08, v2.1z-dm).** A reviewer's real run had shown that a `web.xml` filter and its class are silently
   absent from the generated project while the build passes; the user asked "web.xml의 필터를 안옮겨줘도 빌드가

@@ -84,7 +84,7 @@
 | `inventory` | 빌드 대상마다 `dependency:tree`, 발견 항목→`Inventory`(출처 판정) | 해석·인벤토리 불완전→INCOMPLETE `manual_review` |
 | `plan` | 제안·잔여, 위험 부류, 해시 세 개. 트리·정책 해시가 바뀐 옛 계획은 `rounds/<n>/plan.stale.json`으로 두고 새로 만든다 | 적용할 것 없음→`evaluate` |
 | `apply` | `accepted/`→후보 사본, 계획의 제안 전부 적용, `rounds/<n>/candidate.patch`, "계획한 것만 바뀌었나" 검사 | 위반→FAILED `text_only_violation` |
-| `build` | 후보 빌드, 다시 해석, 산출물 안 jar 목록, "해석 결과 = 계획" 검사(적용 범위), 통과→`accepted/`로 확정. 완성 증명(아래)이 없으면 `apply`로 | 빌드 실패→(견딜 때는 1.1 비교) 힌트 없는 버전 되돌림(20)→수정 루프(아래), 못 고치면 FAILED `candidate_build_failed`(2절 "실패한 후보"), 불일치→`resolution_mismatch` |
+| `build` | 후보 빌드, 다시 해석, 산출물 안 jar 목록, "해석 결과 = 계획" 검사(적용 범위), 통과→`accepted/`로 확정. 완성 증명(아래)이 없으면 `apply`로 | 빌드 실패→(견딜 때는 1.1 비교) 수정 루프→실패면 힌트 없는 버전 되돌림(20)→그래도 실패면 FAILED `candidate_build_failed`(2절 "실패한 후보"), 불일치→`resolution_mismatch` |
 | `freeze_delivery` | `accepted/`로 결정적인 전달 ZIP(아래 "결과 ZIP 교체") | 못 씀→FAILED `internal_error` |
 | `rescan` | 전달 ZIP sha256 재확인, 같은 바이트를 IVAS 검사(라벨 `final-r<n>`) | 미완료→INCOMPLETE, sha 다름→FAILED `zip_hash_mismatch`, 불확실→AWAITING_CONFIRMATION |
 | `evaluate` | 조치 대상 취약점이 남았고 이번 라운드가 확정됐고 라운드 < `remediation.max_rounds`→다음 라운드 | `inventory`로 돌아가거나 성공 판정 |

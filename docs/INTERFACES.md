@@ -27,7 +27,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
-| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library) |
+| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it) |
 
 ## Base contracts (in force; written before v2)
 
@@ -11566,8 +11566,9 @@ Operators: `agent-doc/20-remediation-versions.md`, `docs/RUNBOOK.md` §6; settin
   version known (IVAS gave none) and the version property ${p} (<pom>) also sets the version of <others>: a version chosen
   without a patched version does not change a shared property". In `_merge` a `no_hint` change never decides the target of
   a group that has a hinted change.
-- **A no-hint bump that breaks the build is taken back first** (`graph._take_back_no_hint`, in `_run_build` after the first
-  failed candidate build, before the build fix loop, no LLM): every applied `no_hint` proposal gets decision `taken_back`
+- **A no-hint bump that breaks the build is taken back** (`graph._take_back_no_hint`, in `_run_build` after the first
+  failed candidate build; since "v2.1z-dl" only after the build fix loop did not get the build to pass, or at once when the
+  loop cannot run or `remediation.no_hint_fix_loop` is false): every applied `no_hint` proposal gets decision `taken_back`
   (`graph.D_TAKEN_BACK`; `to_apply` leaves it out), a `manual_review` residual with facts `why=no_hint_broke_build`,
   `target`, `error` (the first error line, server folders written `…`) and detail "no patched version known (IVAS gave
   none); the newest release <t> broke the candidate build and was put back: <error>"; journal `no_hint_taken_back` per
@@ -11631,6 +11632,100 @@ Operators: `agent-doc/20-remediation-versions.md`, `docs/RUNBOOK.md` §6; settin
   {final_libraries}개」 (「→ 검사 전」 without a complete rescan) and 「조치 완료 {fixed_libraries}개」 when above 0, or 「버전 변경
   {changed_libraries}개」 when `fixed_libraries` is absent; nothing fixed after a rescan = no second chip; a state without
   `baseline_libraries` (saved by an older version) keeps the old chips 「취약점 N건 → M건」 / 「적용 N건」.
+
+## v2.1z-dl — a version chosen without a patched version that breaks the build goes to the build fix loop first
+
+A version the remediation chose because IVAS named no patched version (risk `no_hint`, "v2.1z-dk") stays in the
+candidate when the round's first candidate build fails: the build fix loop works on the whole candidate first, and the
+version is taken back only when the loop does not get the build to pass. The loop's bounds do not change
+(`remediation.fix_loop_max_iterations`, `fix_loop_max_minutes`, existing source files only, no pom, nothing in the KB).
+
+**Switch.** `remediation.no_hint_fix_loop: bool = True` (`config/default.yml`, Korean comment). `false` = the order of
+"v2.1z-dk" (taken back at once, no loop before the take-back). It changes no proposal: not in `planner.policy_hash`,
+no env line in `deploy/`.
+
+**The order** (`graph._run_build`; applies after a round's first candidate build failed and the failure is not "the
+baseline's errors only"):
+
+| Situation | What happens |
+|---|---|
+| No `no_hint` proposal applied in the round | As before this increment (the build fix loop, `candidate_build_failed`) |
+| Applied, the loop can run (`_fix_wanted`) and the switch is on | The loop runs on the candidate with every proposal |
+| ... fixed, confirming build passes | The round goes on with every proposal; journal `no_hint_kept_by_fix` per such proposal (`round`, `proposal`, `ga`, `from`, `to`, `changed` = files the loop changed) |
+| ... any other end (not fixed for any reason other than a stop still pending, not started for lack of time, a fix that cannot be applied, a failed confirming build) | The loop's result is set aside, then all `no_hint` proposals of the round are taken back together (`_take_back_no_hint`, "v2.1z-dk": `taken_back`, residuals, not proposed again in the run) and the round is built once |
+| ... that build passes (or fails with the baseline's errors only) | The round goes on |
+| ... that build fails | The loop may run once more on the candidate without those versions; then the rules of "v2.1z-bj" |
+| Applied, the loop cannot run (switch `remediation.fix_loop` off, no fixer, baseline failed or tolerated) or `no_hint_fix_loop: false` | Taken back at once, as in "v2.1z-dk" |
+| A stop pending after the first loop | `_fix_not_applied` (STOPPED `stop requested during the round <r> build fix`); a resume runs the loop again |
+
+A round takes versions back at most once; nothing but `no_hint` proposals is ever taken back. The take-back and its
+build are never skipped because the first loop used the time (worst case two loops in one round, once per run).
+
+**Time.** With a time limit the first loop uses only time the order without it could not have used
+(`graph.first_loop_seconds`): `after = time_left − reserve − one candidate build` (the take-back's build, estimated
+from the round's first candidate build as the reserve is; reserve as in `fix_loop_seconds`) and `cap =
+fix_loop_max_minutes × 60`; the first loop's allowance is `min(cap, after − min(cap, after))`. Below
+`MIN_LOOP_SECONDS` it does not start (not started, `time budget used up`) and the versions are taken back at once, as
+with the switch off. The loop after the take-back keeps `fix_loop_seconds`, so it gets what the switch-off order would
+have given it. Without a limit (`time_left` None) the first loop gets the cap. With the shipped values (limit 150
+minutes, cap 30) an ordinary run keeps the full cap for the first loop.
+
+**Records.**
+- The first loop's `FixResult` is moved to `rs.fix_discarded` with reason `graph.R_FIX_TAKEN_BACK` ("versions chosen
+  without a patched version were taken back"), `ended_round` false (usage still counted; the loop may run again in the
+  round; a fix of it in `discarded_changed`), journal `remediation_fix_discarded`. Its folder `rounds/<r>/fixloop/` is
+  renamed `rounds/<r>/fixloop-before-take-back/` (journal and logs kept, work copy removed; `_keep_first_loop`); the
+  second loop never removes it (a folder that could not be moved keeps the second loop from starting: not started,
+  `error: RuntimeError: …`).
+- A first loop that did not start (`attempted` false, whatever the reason: time, a folder that could not be prepared)
+  is not a discarded fix: nothing is set aside (no `fix_discarded` entry, no folder, no record line). `rs.fix` is
+  cleared in memory and saved by the take-back's own save, so the round's `fix` / `fix_discarded` and `report.md` are
+  those of the switch-off order; what remains is the journal's `remediation_fix_loop` `not_started` with the real
+  reason and `after_fix_loop: false`. A kill before that save leaves the not-started result in the state, which is not
+  forgotten while those versions are applied: the resume takes them back without a loop.
+- Journal `no_hint_taken_back` gets `after_fix_loop: true | false` (a loop started on the candidate with those versions)
+  while the switch is on; with the switch off the key is not written (the journal stays as before).
+- The taken-back residual's facts get `fix_tried: "true"` (facts are strings) only when at least one attempt of the
+  set-aside loop changed a source file and a build ran with it (`FixResult.source_built`, written by the fixer from
+  the attempts' `applied`, `changes`, `errors_after` and stored only on the result of the loop that runs with those
+  versions in: the stored result of every other loop is what it was; a fix whose confirming build failed counts
+  too); a loop whose
+  every edit was refused or changed nothing is no tried fix (its record and usage stay). Its detail then reads "…broke the candidate build and was put back after an automatic source fix did not make it
+  pass: <error>" (`graph.TAKEN_BACK_TRIED`, the group form likewise).
+
+**Re-entry** (each row ends as the uninterrupted run; the rows are in `_run_build`'s docstring and in
+`tests/remediations/test_no_hint_fix_first.py`): killed in the first loop → settled as interrupted, the loop runs again;
+after the loop's result is saved → build, set aside, take back (a first loop that did not start for lack of time is not
+forgotten while those versions are applied); after a saved fix → confirm, kept or taken back; after a failed confirming
+build is saved → set aside, take back; after the set-aside save (`_set_aside_pending`: the last discarded result has
+`R_FIX_TAKEN_BACK`) → take back without a loop, the folder renamed if it was not; after the take-back's save →
+`apply` makes the candidate without those versions.
+
+**What the reader sees.** A kept version's library block (in whichever group `libcount.split` puts it) has the line
+「빌드: 이 버전을 넣은 수정본의 빌드가 실패해, 소스 파일을 자동으로 고쳐 빌드를 통과시켰습니다. 어느 버전이 빌드를 깨뜨렸는지는
+나누어 확인하지 않았습니다. 이 버전은 그대로 두었습니다. 고친 파일은 「빌드 오류 수정」에 있습니다.」 (`report.KEPT_BY_FIX_KO`; the
+second sentence only when the round applied more than one proposal, hinted ones included; with exactly one the line is
+the same without it, `report.KEPT_BY_FIX_ONE_KO`; it never says that this version broke the build); the 참고 line says that IVAS named no patched version and which version was chosen;
+the files are in 「빌드 오류 수정」, the step 「자동으로 고친 소스 확인하기」 covers them. A version taken back after a
+loop gets ONE more sentence 「되돌리기 전에 소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다.」 (the record:
+「소스를 자동으로 고쳐 보았지만 빌드가 통과하지 않았습니다.」); taken back without a loop: the "v2.1z-dk" text. The
+record line of the set-aside result: 「빌드 오류 자동 수정: 버린 수정(패치 버전 정보 없이 고른 버전을 되돌림) · …」; a first loop
+that never started has none. A kept version can end `SUCCEEDED` (the head then says 「조치를 마쳤습니다」);
+`libcount.py` is unchanged: a kept version is a changed library like any other. The page needs no change: its chips
+count libraries ("v2.1z-dk") and the fix chip counts the fixed source files.
+
+**Logs after a take-back.** Once the round's plan records the take-back (`D_TAKEN_BACK`), every later first build of
+that round without those versions writes `rounds/<r>/build-without-newest.log` (`graph._first_build_log`), also after
+a resume (a kill during the take-back's build); `rs.build.log` and the report name that file, and the `build.log` of
+the build that failed with the versions is never overwritten. This holds with the switch off too (the take-back's own
+path; "v2.1z-dk" rebuilt into `build.log` on such a resume); `_drop_ineffective` keeps writing `build.log`, so an
+uninterrupted run stays as it was. Known limit: in a round with both a take-back and a dropped ineffective override
+entry, that rebuild writes `build.log` as before, so the log of the failure with the versions in is not kept in that
+case (its first error stays in the residual's detail and in the journal's `no_hint_taken_back`).
+
+**Several versions in one round.** The loop works on the whole candidate. When it fixes the build every version stays;
+when it cannot fix all errors, all `no_hint` versions of the round are taken back together, also one whose errors alone
+it could have fixed (no per-proposal handling), and a second loop may then work on what is left.
 
 ## v2.1z-dm — a conversion tells what the source `web.xml` declared and the generated project does not have
 

@@ -1957,8 +1957,9 @@ def _sync_candidate(h: _Holder, r: int, cand: Path, *, with_fix: bool = True,
     return missing, changed
 
 
-def _run_build(h: _Holder, r: int, cand: Path) -> tuple[Any | None, str | None]:
+def _run_build(h: _Holder, r: int, cand: Path, *, first_log: Path | None = None) -> tuple[Any | None, str | None]:
     """수정본을 빌드한다. 실패하면 빌드 오류 수정 루프와 확인 빌드까지 실행한다.
+    힌트 없이 고른 버전이 있으면 그 버전을 둔 채 수정 루프를 먼저 실행하고, 고치지 못하면 그 버전을 되돌린다.
     라운드를 이어 가면 (빌드 결과, None)을, 여기서 끝내면 (None, 다음 노드)를 반환한다.
 
     `_build` re-entry rules (v2.1z-bj): `rs.fix` is never cleared here. A recorded fixed result → overlay
@@ -1975,11 +1976,43 @@ def _run_build(h: _Holder, r: int, cand: Path) -> tuple[Any | None, str | None]:
     round (`FixResult.ended_round`: a fix the loop had just returned that could not be applied) does not run
     the loop again at the node's entry (a kill right after the discard's state save re-enters here; the
     uninterrupted run ended the round as not fixed). The calls right after a stored fix of an earlier entry
-    was found not usable on this one discard it with `ended_round` False, so the loop may run again."""
+    was found not usable on this one discard it with `ended_round` False, so the loop may run again.
+
+    Versions chosen without a patched version (`_no_hint_applied`, contract `docs/INTERFACES.md` "v2.1z-dl").
+    With `remediation.no_hint_fix_loop` on, a failed first build with such versions applied runs the loop on the
+    whole candidate first (when `_fix_wanted`); fixed and confirmed → the round goes on with every proposal
+    (journal `no_hint_kept_by_fix` per such proposal); any other end with those versions still applied → the
+    loop's result is set aside (`_set_aside_first_loop`: `rs.fix_discarded`, `R_FIX_TAKEN_BACK`, folder
+    `fixloop-before-take-back/`), the versions are taken back (`_take_back_no_hint`, `after_fix_loop`) and built
+    once; still failing → the loop may run once more on the candidate without them, then the rules above. Loop
+    not possible → taken back at once. Switch off → taken back at once, journal without `after_fix_loop`
+    (the order before the switch existed). A stop pending after the first loop → `_fix_not_applied` (STOPPED).
+    Re-entry rows of this order (each one ends as the run without the kill would):
+    - killed during the first loop → the leftover `fixloop/` is settled as interrupted (`fix_discarded`); the
+      entry builds, fails and runs the loop again (as for any interrupted loop);
+    - after `rs.fix` of the first loop is saved, not fixed → build, fails → set aside, take back;
+    - after a first loop that did not start is saved (not started for time; such a result is not forgotten while
+      those versions are applied) → build, fails → take back. A loop that did not start is never set aside:
+      `rs.fix` is cleared in memory and saved by the take-back's own save, so the round's `fix` / `fix_discarded`
+      are those of the switch-off order; a stop that halts before that save leaves no record either, as there;
+    - after `rs.fix` is saved fixed → `_confirm_fix(fresh=False, take_back=True)`: passes → kept; fails →
+      set aside, take back;
+    - after a failed confirming build is saved (`error: confirming build failed`) → build, fails → set aside;
+    - after the set-aside save, before the take-back's save (`_set_aside_pending`) → build, fails → take back
+      without a loop (the folder is renamed if the kill came before that);
+    - after the take-back's save (`next_node=apply`, the versions out of `rs.applied`) → `apply` makes the
+      candidate again and this node runs as for a round without such versions; once the plan records the
+      take-back, the node's first build writes `build-without-newest.log` (`_first_build_log`), so the log of the
+      build that failed with those versions stays. `first_log` overrides it (`_drop_ineffective`: `build.log`).
+
+    The first loop gets `first_loop_seconds` (the time the order without it could not have used)."""
     rs = h.round_state(r)
     _settle_leftover_loop(h, r)
     fix = rs.fix
-    if fix is not None and not fix.fixed and not fix.attempted and fix.reason in (R_FIX_STOP, R_FIX_TIME):
+    guesses = bool(_no_hint_applied(h, r))
+    loop_first = guesses and _no_hint_loop_first(h)
+    if fix is not None and not fix.fixed and not fix.attempted and fix.reason in (R_FIX_STOP, R_FIX_TIME) \
+            and not (loop_first and fix.reason == R_FIX_TIME):
         rs.fix = fix = None
     if fix is not None and fix.attempted and not fix.fixed and fix.reason == R_FIX_STOP:
         # 중지 요청으로 멈춘 루프는 결과로 보지 않는다. 버린 결과로 옮기고 다시 실행할 수 있게 한다. 사용량은 계속 센다
@@ -1988,19 +2021,52 @@ def _run_build(h: _Holder, r: int, cand: Path) -> tuple[Any | None, str | None]:
         h.save()
         h.journal({"event": "remediation_fix_discarded", "round": r, "reason": R_FIX_STOP, "changed": 0})
         log.info("remediation round %s: the build fix loop stopped on request earlier; it may run again", r)
+    unusable = fix is None and bool(rs.fix_discarded) and rs.fix_discarded[-1].ended_round
+    take = False
     if fix is not None and fix.fixed:
-        return _confirm_fix(h, r, cand, fresh=False)
-    outcome = _package(h, r, cand, h.paths.build_log(r))
-    if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
-        return outcome, None
-    if fix is None and _no_hint_applied(h, r):
-        # 힌트 없이 고른 버전이 있으면 수정 루프보다 먼저 그 버전을 되돌리고 다시 빌드한다. LLM은 호출하지 않는다
-        ended, outcome = _take_back_no_hint(h, r, cand, outcome)
+        if not loop_first:
+            return _confirm_fix(h, r, cand, fresh=False)
+        outcome, nxt = _confirm_fix(h, r, cand, fresh=False, take_back=True)
+        if nxt != TAKE_BACK:
+            return _kept_by_fix(h, r, outcome, nxt)
+        take, outcome = True, rs.build
+    else:
+        outcome = _package(h, r, cand, first_log or _first_build_log(h, r))
+        if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
+            return outcome, None
+        if guesses and not loop_first:
+            # 수정 루프를 먼저 실행하지 않는 설정이다. 고른 버전을 바로 되돌린다. LLM은 호출하지 않는다
+            take = fix is None
+        elif loop_first:
+            take = True
+            if fix is None and not _set_aside_pending(rs) and not unusable and _fix_wanted(h, r):
+                # 고른 버전을 둔 채 수정 루프를 먼저 실행한다. 고치지 못하면 그다음에 되돌린다
+                _run_fix(h, r, outcome, cand, first_loop=True)
+                if rs.fix is not None and rs.fix.fixed:
+                    confirmed, nxt = _confirm_fix(h, r, cand, fresh=True, take_back=True)
+                    if nxt != TAKE_BACK:
+                        return _kept_by_fix(h, r, confirmed, nxt)
+                    outcome = rs.build or outcome
+                elif h.stop():
+                    return None, _fix_not_applied(h, r, outcome)
+    if take:
+        first = rs.fix
+        if loop_first and first is not None and not first.attempted:
+            # 고른 버전을 둔 채 시작하지 못한 루프는 버린 결과가 아니다. 기록을 지우고 되돌리기가 저장할 때 함께 저장한다
+            # 그 전에 끝나면 저장된 결과가 남아 재개도 루프 없이 되돌린다
+            rs.fix, rs.fix_first_build = None, None
+            gone = None
+        else:
+            gone = _set_aside_first_loop(h, r) if loop_first else None
+        after = (gone is not None and gone.attempted) if loop_first else None
+        tried = gone is not None and gone.attempted and (gone.source_built or bool(gone.discarded_changed))
+        ended, outcome = _take_back_no_hint(h, r, cand, outcome, after_fix_loop=after, fix_tried=tried)
         if outcome is None:
             return None, ended
         if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
             return outcome, None
-    unusable = fix is None and bool(rs.fix_discarded) and rs.fix_discarded[-1].ended_round
+        fix = rs.fix
+        unusable = fix is None and bool(rs.fix_discarded) and rs.fix_discarded[-1].ended_round
     if fix is None and not unusable and _fix_wanted(h, r):
         _run_fix(h, r, outcome, cand)
     if rs.fix is None or not rs.fix.fixed:
@@ -2013,6 +2079,32 @@ def _run_build(h: _Holder, r: int, cand: Path) -> tuple[Any | None, str | None]:
     return _confirm_fix(h, r, cand, fresh=True)
 
 
+def _first_build_log(h: _Holder, r: int) -> Path:
+    """라운드의 첫 수정본 빌드가 쓸 로그 경로를 반환한다.
+    힌트 없이 고른 버전을 되돌린 라운드면 ``build-without-newest.log``다. 그 버전을 넣고 실패한 빌드의 로그를 덮어쓰지 않는다.
+
+    The round's plan marks the take-back (`D_TAKEN_BACK`) before the candidate without those versions is made; a
+    resume that rebuilds that candidate (a kill during the take-back's build) writes `TAKEN_BACK_LOG` again, and
+    `rs.build.log` names it. `_drop_ineffective` passes its own `first_log` (the round's `build.log`, as before)."""
+    plan = h.load_plan(r)
+    if plan is not None and any(x.decision == D_TAKEN_BACK for x in plan.proposals):
+        return h.paths.round_dir(r) / TAKEN_BACK_LOG
+    return h.paths.build_log(r)
+
+
+def _kept_by_fix(h: _Holder, r: int, outcome: Any, nxt: str | None) -> tuple[Any | None, str | None]:
+    """수정 루프가 고쳐서 확인 빌드가 통과했으면 힌트 없이 고른 버전마다 남긴다는 저널을 쓴다. 받은 값을 그대로 반환한다."""
+    if outcome is not None and nxt is None:
+        rs = h.round_state(r)
+        n = len(rs.fix.changed) if rs.fix is not None else 0
+        for x in _no_hint_applied(h, r):
+            h.journal({"event": "no_hint_kept_by_fix", "round": r, "proposal": x.id, "ga": x.ga,
+                       "from": x.from_version, "to": x.to_version, "changed": n})
+            log.info("remediation round %s: %s %s -> %s (no patched version known) stays: the build fix loop made the "
+                     "build pass (%d file(s) changed)", r, x.ga, x.from_version, x.to_version, n)
+    return outcome, nxt
+
+
 FIX_LOG = "build-fixed.log"             # 수정 루프가 고친 수정본을 다시 빌드한 로그(rounds/<r>/ 아래)
 FIX_DIR = "fixloop"                     # 수정 루프의 저널과 로그를 두는 폴더(rounds/<r>/ 아래)
 R_FIX_CONFIRM_FAILED = "error: confirming build failed"
@@ -2023,6 +2115,11 @@ R_FIX_UNUSABLE = "discarded: the stored fix is not usable"
 LOOP_FILE = "loop.json"                 # 루프를 시작하기 전에 fixloop/에 쓰는 표시 파일
 INTERRUPTED_DIR = "fixloop-interrupted-{n}"
 R_FIX_STOP = "stop requested"
+# 힌트 없이 고른 버전을 둔 채 실행한 수정 루프가 빌드를 통과시키지 못해 그 버전을 되돌렸을 때 버린 결과의 사유
+R_FIX_TAKEN_BACK = "versions chosen without a patched version were taken back"
+FIRST_LOOP_DIR = "fixloop-before-take-back"   # 되돌리기 전에 실행한 수정 루프의 저널과 로그를 남기는 폴더(rounds/<r>/ 아래)
+TAKEN_BACK_TRIED = " after an automatic source fix did not make it pass"   # 되돌린 항목의 detail에 붙이는 말
+TAKE_BACK = "\x00take-back"       # _confirm_fix가 고른 버전을 되돌리라고 호출한 쪽에 돌려주는 값. 노드 이름이 아니다
 FIX_NO_ATTEMPT = "automatic build fix made no attempt"   # 루프는 시작했지만 소스 수정을 한 번도 시도하지 않았다
 R_FIX_TIME = "time budget used up"
 FIX_STOPPED = "stop requested during the round {r} build fix"   # 수정 루프 도중에 중지 요청을 받았을 때의 STOPPED 문장
@@ -2067,14 +2164,35 @@ def fix_loop_seconds(h: _Holder, first: Any) -> float:
 
     v2.1z-bj: `min(fix_loop_max_minutes × 60, time_left − reserve)`, `reserve = max(300, 2 × the round's first
     candidate build, 2 × the baseline build)` in seconds; `time_left` None → the cap alone."""
-    cap = float(getattr(h.rcfg, "fix_loop_max_minutes", 30) or 30) * 60.0
-    left = h.time_left()
+    cap, left, reserve = _fix_time(h, first)
     if left is None:
         return cap
+    return min(cap, left - reserve)
+
+
+def _fix_time(h: _Holder, first: Any) -> tuple[float, float | None, float]:
+    """수정 루프의 시간 한도(초), 실행의 남은 시간(없으면 None), 남겨 둘 시간(초)을 반환한다."""
+    cap = float(getattr(h.rcfg, "fix_loop_max_minutes", 30) or 30) * 60.0
     bb = h.state.baseline_build
     reserve = max(FIX_RESERVE_MIN_SECONDS, 2.0 * float(getattr(first, "seconds", 0.0) or 0.0),
                   2.0 * float(getattr(bb, "seconds", 0.0) or 0.0) if bb is not None else 0.0)
-    return min(cap, left - reserve)
+    return cap, h.time_left(), reserve
+
+
+def first_loop_seconds(h: _Holder, first: Any) -> float:
+    """힌트 없이 고른 버전을 둔 채 실행하는 첫 수정 루프에 줄 시간(초)을 계산한다.
+    되돌린 뒤의 빌드와 그다음 수정 루프가 쓸 시간은 먼저 남겨 둔다.
+
+    With a time limit the first loop may use only time the order without it could not have used:
+    `after = time_left − reserve − one candidate build` (the take-back's build, estimated from the round's first
+    candidate build as the reserve is) and `min(cap, after − min(cap, after))`; below `MIN_LOOP_SECONDS` it does
+    not start and the versions are taken back at once. Without a limit the cap alone, as `fix_loop_seconds`.
+    Contract: `docs/INTERFACES.md` "v2.1z-dl"."""
+    cap, left, reserve = _fix_time(h, first)
+    if left is None:
+        return cap
+    after = left - reserve - float(getattr(first, "seconds", 0.0) or 0.0)
+    return min(cap, after - min(cap, after))
 
 
 def _settle_old_loop(h: _Holder, r: int, work: Path, *, remove_recorded: bool = True) -> None:
@@ -2114,6 +2232,10 @@ def _settle_old_loop(h: _Holder, r: int, work: Path, *, remove_recorded: bool = 
         except OSError:
             token = ""
     hit = next((f for f in recorded if token and f.loop_id == token), None)
+    if hit is not None and hit.reason == R_FIX_TAKEN_BACK:
+        # 되돌리기 전에 실행한 루프의 폴더는 지우지 않고 이름을 바꿔 남긴다
+        _keep_first_loop(h, r, work)
+        return
     if hit is not None and not str(hit.reason or "").startswith(R_INTERRUPTED):
         if remove_recorded:
             _safe_rmtree(work)
@@ -2144,6 +2266,38 @@ def _settle_old_loop(h: _Holder, r: int, work: Path, *, remove_recorded: bool = 
     _drop_work_copy(h, r, dst)
 
 
+def _keep_first_loop(h: _Holder, r: int, work: Path) -> None:
+    """되돌리기 전에 실행한 수정 루프의 폴더를 ``fixloop-before-take-back/``으로 옮긴다. 작업 복사본은 지운다.
+
+    Called for a `fixloop/` whose token is on the round's `R_FIX_TAKEN_BACK` result, both right after that result
+    is saved and when a later entry finds the folder (a kill between the save and the rename), so the second loop
+    of the round never removes it. A folder of that name that already exists stays; the new one then gets
+    `fixloop-before-take-back-<n>/`. A failed rename leaves `fixloop/` as it is (WARNING); the next loop's
+    `_settle_old_loop` then tries again before it prepares its folder."""
+    rd = h.paths.round_dir(r)
+    dst = rd / FIRST_LOOP_DIR
+    n = 2
+    while dst.exists() or dst.is_symlink():
+        dst = rd / f"{FIRST_LOOP_DIR}-{n}"
+        n += 1
+    try:
+        fsops.replace(work, dst)
+    except OSError as e:
+        log.warning("remediation round %s: the folder of the fix loop before the take-back was not renamed: %s", r, e)
+        return
+    _drop_work_copy(h, r, dst)
+
+
+def _first_loop_token(h: _Holder, r: int, work: Path) -> bool:
+    """``fixloop/``이 되돌리기 전에 실행한 루프의 폴더이면 True를 반환한다."""
+    if work.is_symlink() or not work.is_dir():
+        return False
+    data = read_json(work / LOOP_FILE)
+    token = str(data.get("loop") or "") if isinstance(data, dict) else ""
+    rs = h.round_state(r)
+    return bool(token) and any(f.loop_id == token and f.reason == R_FIX_TAKEN_BACK for f in rs.fix_discarded)
+
+
 def _drop_work_copy(h: _Holder, r: int, folder: Path) -> None:
     """사용량을 기록하고 저장한 중단된 루프 폴더에서 작업 복사본(``tree/``)을 지운다. 저널과 로그는 남긴다.
 
@@ -2170,7 +2324,7 @@ def _settle_leftover_loop(h: _Holder, r: int) -> None:
         _settle_old_loop(h, r, work, remove_recorded=False)
 
 
-def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
+def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path, *, first_loop: bool = False) -> None:
     """실패한 수정본 빌드에 빌드 오류 수정 루프를 실행한다. 결과는 ``rs.fix``에 넣고 바로 state를 저장한다.
     고쳤으면 처음 실패한 빌드를 ``rs.fix_first_build``로 남긴다. 수정본은 건드리지 않는다.
 
@@ -2185,7 +2339,8 @@ def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
     rs = h.round_state(r)
     rd = p.round_dir(r)
     work = rd / FIX_DIR
-    seconds = fix_loop_seconds(h, outcome)
+    # 고른 버전을 둔 채 실행하는 첫 루프는 되돌린 뒤의 루프가 쓸 시간을 남긴다
+    seconds = first_loop_seconds(h, outcome) if first_loop else fix_loop_seconds(h, outcome)
     if seconds < MIN_LOOP_SECONDS or h.stop():
         rs.fix = FixResult(attempted=False, reason=R_FIX_TIME if seconds < MIN_LOOP_SECONDS else R_FIX_STOP)
         log.info("remediation round %s: the build fix loop was not started (%s)", r, rs.fix.reason)
@@ -2196,6 +2351,9 @@ def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
     try:
         if work.exists() or work.is_symlink():
             _settle_old_loop(h, r, work)
+        if _first_loop_token(h, r, work):
+            # 되돌리기 전 루프의 폴더를 옮기지 못했다. 지우지 않고 이 루프를 시작하지 않는다
+            raise RuntimeError("the folder of the fix loop before the take-back could not be moved")
         _safe_rmtree(work)
         work.mkdir(parents=True, exist_ok=True)
         write_json_atomic(work / LOOP_FILE, {"loop": token, "round": r})
@@ -2239,6 +2397,8 @@ def _run_fix(h: _Holder, r: int, outcome: Any, cand: Path) -> None:
         h.save()
         _fix_journal_end(h, r, rs.fix)
         return
+    if not first_loop:
+        res.source_built = False       # 첫 루프의 결과에서만 읽는 값이다. 그 밖의 루프 기록에는 남기지 않는다
     if res.patch:
         res.patch = h.rel(Path(res.patch))
     if res.fixed_dir:
@@ -2368,7 +2528,8 @@ def _discard_fix(h: _Holder, r: int, reason: str, *, ends_round: bool = False) -
     log.info("remediation round %s: the build fix was discarded (%s)", r, reason)
 
 
-def _confirm_fix(h: _Holder, r: int, cand: Path, *, fresh: bool) -> tuple[Any | None, str | None]:
+def _confirm_fix(h: _Holder, r: int, cand: Path, *, fresh: bool,
+                 take_back: bool = False) -> tuple[Any | None, str | None]:
     """기록된 수정 내용을 수정본에 덮어쓰고 확인 빌드를 실행한다.
     - 통과하면 (확인 빌드 결과, None)을 반환한다
     - 실패하면 덮어쓴 파일을 되돌리고 고치지 못한 것으로 끝낸다
@@ -2385,7 +2546,12 @@ def _confirm_fix(h: _Holder, r: int, cand: Path, *, fresh: bool) -> tuple[Any | 
     `next_node = build`, and a resume confirms again. Only a confirming build that failed with no stop pending
     discards the fix: the overlay is undone first, then the state is saved (`fixed = False`, `reason: error:
     confirming build failed`, `changed` → `discarded_changed`), and only then are `fix.patch` and `fixed/`
-    removed; `rs.build` = the first failed build again; then `_candidate_failed`."""
+    removed; `rs.build` = the first failed build again; then `_candidate_failed`.
+
+    `take_back` (versions chosen without a patched version are applied and the loop ran first): the two endings
+    that would end the round as not fixed (a fresh fix that cannot be applied, a failed confirming build) do their
+    clean-up as described and return `(None, TAKE_BACK)` instead, with `rs.build` = the first failed build, so the
+    caller takes those versions back. A fresh fix that cannot be applied is discarded as `R_FIX_TAKEN_BACK`."""
     rs = h.round_state(r)
     fix = rs.fix
     assert fix is not None
@@ -2394,6 +2560,12 @@ def _confirm_fix(h: _Holder, r: int, cand: Path, *, fresh: bool) -> tuple[Any | 
         if not _overlay_fix(h, r):
             log.warning("remediation round %s: the recorded build fix cannot be applied to the candidate", r)
             first = rs.fix_first_build or rs.build
+            if take_back and fresh:
+                # 고른 버전을 되돌릴 라운드다. 이 결과는 되돌리기 전 루프의 결과로 버린다
+                _discard_fix(h, r, R_FIX_TAKEN_BACK)
+                _sync_candidate(h, r, cand, record=False)
+                rs.build = first or rs.build
+                return None, TAKE_BACK
             _discard_fix(h, r, R_FIX_UNUSABLE, ends_round=fresh and first is not None)
             _sync_candidate(h, r, cand, record=False)
             if fresh and first is not None:
@@ -2445,6 +2617,8 @@ def _confirm_fix(h: _Holder, r: int, cand: Path, *, fresh: bool) -> tuple[Any | 
     h.save()
     _drop_fix_files(h, old)
     _fix_journal_end(h, r, fix)
+    if take_back:
+        return None, TAKE_BACK
     return None, _fix_not_applied(h, r, first)
 
 
@@ -2584,8 +2758,8 @@ def _drop_ineffective(h: _Holder, r: int, applied: list[Proposal], drop: list[Pr
         return h.finish(FAILED, R_TEXT_ONLY_VIOLATION, "; ".join(violations[:5]))
     _write_expected(h, r, _store_applied(h, r, cand, result, keep))
     h.mark_candidate(r)
-    # 다시 만든 수정본의 빌드가 실패하면 같은 조건에서 수정 루프를 한 번 더 실행할 수 있다
-    outcome, nxt = _run_build(h, r, cand)
+    # 다시 만든 수정본의 빌드가 실패하면 같은 조건에서 수정 루프를 한 번 더 실행할 수 있다. 로그 이름은 예전 그대로다
+    outcome, nxt = _run_build(h, r, cand, first_log=h.paths.build_log(r))
     if outcome is None:
         return nxt
     lines = _verify(h, r, cand, keep)
@@ -2609,7 +2783,46 @@ def _no_hint_applied(h: _Holder, r: int) -> list[Proposal]:
     return [x for x in _applied_proposals(h, r) if RISK_NO_HINT in x.risks]
 
 
-def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[str | None, Any]:
+def _no_hint_loop_first(h: _Holder) -> bool:
+    """힌트 없이 고른 버전으로 빌드가 실패했을 때 수정 루프를 먼저 실행하는 설정인지 확인한다."""
+    return bool(getattr(h.rcfg, "no_hint_fix_loop", True))
+
+
+def _set_aside_pending(rs: RoundState) -> bool:
+    """되돌리기 전 루프의 결과를 버린 뒤 아직 되돌리지 않았으면 True를 반환한다."""
+    return bool(rs.fix_discarded) and rs.fix_discarded[-1].reason == R_FIX_TAKEN_BACK
+
+
+def _set_aside_first_loop(h: _Holder, r: int) -> FixResult | None:
+    """고른 버전을 되돌리기 전에 그 버전을 둔 채 실행한 수정 루프의 결과를 버린 결과로 옮긴다.
+    그 루프의 폴더는 ``fixloop-before-take-back/``으로 남긴다. 옮긴 결과를 반환한다. 루프 기록이 없으면 None이다.
+
+    `rs.fix` (not fixed, or a fix discarded on the way) is appended to `rs.fix_discarded` with reason
+    `R_FIX_TAKEN_BACK` and `ended_round` False (usage still counted; the loop may run again in the round), SAVED,
+    then its fix files are removed and journal `remediation_fix_discarded` is written; the loop's folder is renamed
+    last (`_keep_first_loop`). Called again after a kill, it only renames the folder and returns the recorded
+    result."""
+    rs = h.round_state(r)
+    fix = rs.fix
+    if fix is not None:
+        gone = FixResult.from_dict(fix.to_dict())
+        gone.fixed, gone.reason, gone.retry_passed, gone.ended_round = False, R_FIX_TAKEN_BACK, False, False
+        gone.discarded_changed = sorted(set(gone.discarded_changed) | set(gone.changed))
+        gone.changed, gone.patch, gone.fixed_dir, gone.tree_hash = [], "", "", ""
+        rs.fix_discarded = [*rs.fix_discarded, gone]
+        rs.fix, rs.fix_first_build = None, None
+        h.save()
+        _drop_fix_files(h, fix)
+        h.journal({"event": "remediation_fix_discarded", "round": r, "reason": R_FIX_TAKEN_BACK,
+                   "changed": len(gone.discarded_changed)})
+    work = h.paths.round_dir(r) / FIX_DIR
+    if _first_loop_token(h, r, work):
+        _keep_first_loop(h, r, work)
+    return rs.fix_discarded[-1] if _set_aside_pending(rs) else None
+
+
+def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any, *, after_fix_loop: bool | None = None,
+                       fix_tried: bool = False) -> tuple[str | None, Any]:
     """힌트 없이 고른 버전의 제안을 되돌리고 수정본을 다시 만들어 한 번 더 빌드한다.
     (끝낼 때의 다음 노드, 새 빌드 결과)를 반환한다. 빌드했으면 다음 노드는 None이고, 여기서 끝내면 빌드 결과가 None이다.
 
@@ -2619,7 +2832,12 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[st
     `no_hint_taken_back` per proposal and `no_hint_rebuilt` for the second build. The candidate is made again
     from accepted/ with the remaining proposals (the same steps as `_drop_ineffective`: save with
     `next_node=apply` first) and built once more into `TAKEN_BACK_LOG`; the first build's log stays. Nothing
-    left → the round ends like a round with nothing to apply. A stop first → STOPPED as for any build."""
+    left → the round ends like a round with nothing to apply. A stop first → STOPPED as for any build.
+
+    `after_fix_loop` (None = `remediation.no_hint_fix_loop` off: the key is left out of the journal) is written
+    into every `no_hint_taken_back` event; `fix_tried` adds `fix_tried: true` to the residuals' facts (a loop made
+    at least one attempt on the candidate with those versions) and `TAKEN_BACK_TRIED` to their detail, before the
+    error line."""
     st, c, p = h.state, h.c, h.paths
     rs = h.round_state(r)
     if h.stop():
@@ -2636,19 +2854,23 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[st
         # 여럿을 함께 되돌렸으면 어느 것이 빌드를 깨뜨렸는지 모른다. 문장도 그렇게 쓴다
         others = sorted({y.ga for y in back if y.ga != x.ga})
         it = items.get((ga_key(x.ga), version_key(x.from_version)))
-        h.journal({"event": "no_hint_taken_back", "round": r, "proposal": x.id, "ga": x.ga, "from": x.from_version,
-                   "to": x.to_version, "error": error})
+        ev = {"event": "no_hint_taken_back", "round": r, "proposal": x.id, "ga": x.ga, "from": x.from_version,
+              "to": x.to_version, "error": error}
+        if after_fix_loop is not None:
+            ev["after_fix_loop"] = bool(after_fix_loop)
+        h.journal(ev)
         log.info("remediation round %s: the candidate build failed; %s %s -> %s (no patched version known) is put "
                  "back and the round is built again", r, x.ga, x.from_version, x.to_version)
         detail = ((TAKEN_BACK_GROUP.format(t=x.to_version, o=", ".join(others)) if others
-                   else TAKEN_BACK_DETAIL.format(t=x.to_version)) + (f": {error}" if error else ""))
+                   else TAKEN_BACK_DETAIL.format(t=x.to_version)) + (TAKEN_BACK_TRIED if fix_tried else "")
+                  + (f": {error}" if error else ""))
         residuals.append(Residual(
             ga=x.ga, version=x.from_version, origin=it.origin if it is not None else "proposal", reason=R_MANUAL_REVIEW,
             detail=detail, finding_ids=list(x.finding_ids), modules=sorted(set(x.modules) | set(x.also_modules)),
             sources=list(x.sources) or (list(it.sources or []) if it is not None else []),
             reported_version=(it.reported_version or "") if it is not None else "",
             facts={"why": "no_hint_broke_build", "target": x.to_version, **({"error": error} if error else {}),
-                   **({"with": ", ".join(others)} if others else {})}))
+                   **({"with": ", ".join(others)} if others else {}), **({"fix_tried": "true"} if fix_tried else {})}))
     _merge_residuals(st, residuals)
     keep = [x for x in applied if x.id not in gone]
     rs.applied = [x.id for x in keep]
