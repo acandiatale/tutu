@@ -52,11 +52,11 @@ def test_succeeded_report(tmp_path):
     md = paths.report_md.read_text(encoding="utf-8")
     lines = md.splitlines()
     assert lines[0].startswith("# 취약점 조치 결과")
-    assert lines[2] == "> ✅ **조치를 마쳤습니다.**" and lines[3].startswith("> 취약점 1건을 모두 조치했고")
+    assert lines[2] == "> ✅ **조치를 마쳤습니다.**" and lines[3].startswith("> 라이브러리 1개, 취약점 1건을 모두 조치했고")
     assert "## 해야 할 일" in md and "1. **결과 ZIP 받기** — " in md
     assert "**3. 라운드 1**" in md and "`example:lib`" in md and "1.0 → 1.1" in md and "자동 적용" in md
     assert "저장소 nexus.invalid" in md and "repository:nexus.invalid" not in md
-    assert "## 조치 완료 — 1건" in md and "| `example:lib` | 1.0 → 1.1 | `pom.xml` " in md
+    assert "## 조치 완료 — 라이브러리 1개" in md and "| `example:lib` | 1.0 → 1.1 | `pom.xml` " in md
     assert f"sha256 `{out.delivery.sha256}`" in md
     assert "재검사한 파일과 일치" in md and "결과 파일: 결과 ZIP — 빌드 성공, 재검사 완료" in md
     assert "## 변경하지 않은 것" in md and "`SUCCEEDED`" in md
@@ -125,7 +125,7 @@ def test_risk_labels_stay_as_facts_and_nothing_speaks_of_approval(tmp_path):
     md = paths.report_md.read_text(encoding="utf-8")
     done = md.split("## 조치 완료", 1)[1].split("\n## ", 1)[0]
     assert "| 주의 |" in done and "메이저 버전 변경" in done               # the label is a fact about the change
-    assert "**자동으로 적용한 변경 확인하기 (1건)** — 적용한 변경 가운데 주의가 필요한 항목입니다" in md
+    assert "**자동으로 적용한 변경 확인하기 (라이브러리 1개)** — 적용한 변경 가운데 주의가 필요한 라이브러리입니다" in md
     for gone in ("승인", "선택하지 않", "「선택한 N건 적용」", "적용할 변경 고르기"):
         assert gone not in md, gone
     data = json.loads(paths.report_json.read_text(encoding="utf-8"))
@@ -151,7 +151,8 @@ def test_failed_candidate_included_report_says_so_first(tmp_path):
     assert lines[0].startswith("# 취약점 조치 결과")
     head = "\n".join(lines[1:9])              # the result lines, then the warning block right under them
     assert lines[2] == "> ❌ **조치하지 못했습니다.**" and lines[5].startswith("> **주의:** 결과 ZIP")
-    assert "빌드에 실패한 수정본" in head and "라운드 1" in head and "p-1-1" in head
+    assert "빌드에 실패한 수정본" in head and "라운드 1" in head and "p-1-1" not in head   # ids only in the record
+    assert "(버전을 바꾼 라이브러리 1개)" in head
     assert "rounds/1/build.log" in head and "재검사는 하지 않았습니다" in head and "source.zip" in head
     assert "빌드 실패 · 재검사하지 않음" in md and "⚠️ 빌드에 실패한 수정본, 재검사하지 않음" in md
     assert "결과 ZIP은 만들지 않았고" not in md
@@ -210,9 +211,9 @@ def test_ignored_findings_table_uses_the_given_codes(tmp_path):
     out, paths = _run(tmp_path, **{**_fixing(), "scan": scan, "cfg": make_cfg(ignore_actions=["PC", "IG"])})
     assert out.status == SUCCEEDED and out.counts["final_ignored"] == 1
     md = paths.report_md.read_text(encoding="utf-8")
-    assert "취약점 1건 (제외 1건 별도)" in md and "## 조치 대상에서 제외한 항목 — 1건" in md
-    assert "| CVE-2026-0009 | `example:patched` | 1.0 | 패치 완료 (PC) |" in md
-    assert "| 조치 대상에서 제외 | 1건 | - |" in md
+    assert "취약점 1건 (제외 1건 별도)" in md and "## 조치 대상에서 제외한 항목 — 라이브러리 1개" in md
+    assert "| - | `example:patched` | 1.0 | 1건: CVE-2026-0009 | 패치 완료 (PC) |" in md
+    assert "조치 대상에서 제외한 라이브러리 1개는 위 합계에 넣지 않았습니다." in md
     data = report.build_report_json(out, paths, ignore_actions=["PC", "IG"])
     assert data["ignored_findings"][0]["meaning"] == "패치 완료"
     # without codes (the service renders report.json without the cfg) the default is the empty list: nothing ignored
@@ -331,44 +332,47 @@ def test_section_order_and_result_line(tmp_path):
     state, paths = _company(tmp_path)
     md = report.build_report_md(state, paths)
     heads = [ln for ln in md.splitlines() if ln.startswith("## ")]
-    assert heads == ["## 요약", "## 해야 할 일", "## 조치 완료 — 1건", "## 사내 라이브러리에서 발생한 취약점 — 3건",
-                     "## 직접 확인이 필요한 취약점 — 4건", "## 변경하지 않은 것", "## 처리 기록"]
+    assert heads == ["## 요약", "## 해야 할 일", "## 조치 완료 — 라이브러리 1개", "## 사내 라이브러리에서 발생한 취약점 — 라이브러리 3개",
+                     "## 직접 확인이 필요한 취약점 — 라이브러리 4개", "## 변경하지 않은 것", "## 처리 기록"]
     lines = md.splitlines()
     assert lines[2] == "> ⚠️ **일부만 조치되었습니다.**"
-    assert lines[3] == ("> 취약점 8건 가운데 1건을 조치했고 7건이 남았습니다. 남은 7건 중 3건은 사내 라이브러리 담당자에게 "
-                        "요청해야 하고, 4건은 프로젝트에서 직접 확인해야 합니다.")
+    assert lines[3] == ("> 라이브러리 8개(취약점 8건) 가운데 1개를 조치했습니다. 재검사에서 라이브러리 7개(취약점 7건)가 "
+                        "아직 보고됩니다. 조치하지 못한 7개 중 3개는 사내 라이브러리 담당자에게 요청해야 하고, 4개는 "
+                        "프로젝트에서 직접 확인해야 합니다.")
     glance = _section(md, "요약")
-    assert "| 사내 라이브러리 담당자 요청 | 3건 | 3개 |" in glance and "| 직접 확인 필요 | 4건 | 4개 |" in glance
-    assert "| 조치 후 남은 취약점 | 7건 | - |" in glance and "| 승인 대기 |" not in glance
+    assert glance.lstrip().startswith("조치 전 검사에서 라이브러리 8개, 취약점 8건을 찾았습니다. 조치 후 남은 것은 "
+                                      "라이브러리 7개, 취약점 7건입니다.")
+    assert "| 사내 라이브러리 담당자 요청 | 3개 |" in glance and "| 직접 확인 필요 | 4개 |" in glance
+    assert "| 합계 (조치 전) | 8개 |" in glance and "| 승인 대기 |" not in glance
+    rows = [int(m.group(1)) for ln in glance.splitlines() if not ln.startswith("| 합계")
+            if (m := re.match(r"\| [^|]+ \| (\d+)개 \|$", ln))]
+    assert sum(rows) == 8                                                    # every library counted once
+    assert "구분" not in glance and "건 |" not in glance                     # libraries only in the tables
     assert "결과 파일: 결과 ZIP — 빌드 성공, 재검사 완료" in glance
-    assert "| 🔴 심각 | 9.0 이상 | 1건 | 1건 |" in glance and "| 🟠 높음 | 7.0 이상 | 6건 | 6건 |" in glance
-    assert "| 낮음·점수 없음 | 4.0 미만 | 1건 | 0건 |" in glance and "제외" not in glance
+    assert "| 🔴 심각 | 9.0 이상 | 1개 | 1개 |" in glance and "| 🟠 높음 | 7.0 이상 | 6개 | 6개 |" in glance
+    assert "| 낮음·점수 없음 | 4.0 미만 | 1개 | 0개 |" in glance and "제외" not in glance
     steps = _section(md, "해야 할 일")
     numbered = [ln for ln in steps.splitlines() if re.match(r"\d+\. ", ln)]
     assert len(numbered) == 2                                   # manual_review + residual_findings = ONE step
-    assert numbered[0].startswith("1. **사내 라이브러리 담당자에게 요청하기 (3건)**") and "아키텍처 담당자" in numbered[0]
-    assert numbered[1].startswith("2. **직접 확인하기 (4건)**") and numbered[1].endswith("해 주세요.")
+    assert numbered[0].startswith("1. **사내 라이브러리 담당자에게 요청하기 (라이브러리 3개)**") and "아키텍처 담당자" in numbered[0]
+    assert numbered[1].startswith("2. **직접 확인하기 (라이브러리 4개)**") and numbered[1].endswith("해 주세요.")
     assert "`manual_review`" not in md.split("## 처리 기록", 1)[0]             # codes only in the folded record
 
 
-def test_company_case_groups_the_repeated_detail_once(tmp_path):
+def test_company_case_reads_by_library_with_what_why_and_what_to_do(tmp_path):
     state, paths = _company(tmp_path)
     people = _section(report.build_report_md(state, paths), "직접 확인이 필요한 취약점")
-    assert people.count("### ") == 2
-    assert "### 모듈 pom에 직접 지정해야 하는 버전 — 라이브러리 3개" in people
-    assert people.count("이 모듈들은 프로젝트 최상위 pom.xml이 아니라 회사 부모 pom에서 설정을 물려받습니다") == 1
-    assert "상속" not in people
-    assert "do not inherit" not in people and "override entry" not in people
-    assert "| 위험도 | 라이브러리 | 버전 | 사용 모듈 | 취약점 |" in people          # origin lifted: the same on every row
-    assert "아래 항목은 모두 간접 의존성입니다." in people
-    assert "| `org.example:m2` | 1.0 | app-a, app-b, app-c 외 2개 |" in people        # long module list cut
+    assert people.count("\n### ") == 4                                       # one block per library
+    assert "| 위험도 | 라이브러리 | 지금 버전 | 필요한 버전 | 취약점 |" in people
+    assert "| 🟠 7.5 | `org.example:m1` | 1.0 | 알 수 없음 | 1건: 🟠 CVE-2026-0201 (7.5) |" in people
+    assert "| 🟠 7.5 | `org.example:netty` (linux) | 4.1 | 알 수 없음 | 1건: 🟠 CVE-2026-0300 (7.5) |" in people
+    m2 = people.split("### `org.example:m2` 1.0", 1)[1].split("### ", 1)[0]
+    assert "- 조치하지 못한 이유: 이 모듈들은 프로젝트 최상위 pom.xml이 아니라 회사 부모 pom에서 설정을 물려받습니다." in m2
+    assert "- 해야 할 일: 해당 모듈의 pom.xml에서 dependencyManagement에 조치된 버전을 추가하거나" in m2
+    assert "- 사용 모듈: `app-a`, `app-b`, `app-c` 외 2개" in m2                   # long module list cut
+    for gone in ("상속", "do not inherit", "override entry", "| 구분 |", "구분:", "내용:", "아래 항목"):
+        assert gone not in people, gone
     assert "일부 모듈은 사내 라이브러리에서 가져옴" not in people               # the item is split by module now
-    assert "| 🟠 7.5 | `org.example:m1` | 1.0 | app-c | 🟠 CVE-2026-0201 (7.5) |" in people
-    assert "들어온 경로" not in people                                # no module sources: no list
-    variant = people.split("### classifier가 붙은 의존성 — 라이브러리 1개", 1)[1]
-    assert "아래 항목은 모두" not in variant and "내용:" not in variant      # a one-row group lifts nothing
-    assert "| 위험도 | 라이브러리 | 버전 | 구분 | 사용 모듈 | 취약점 |" in variant
-    assert "| 🟠 7.5 | `org.example:netty` (linux) | 4.1 | 간접 의존성 | app-a | 🟠 CVE-2026-0300 (7.5) |" in variant
 
 
 def test_inhouse_section_groups_by_artifact(tmp_path):
@@ -382,7 +386,7 @@ def test_inhouse_section_groups_by_artifact(tmp_path):
     assert sec.count("`org.example:json`") == 2                       # one library under two artifacts
     assert "inhouse-core → json |" in sec and "최고" not in sec    # artifactIds only, versions in their own column
     assert "사용 모듈: `app-store`" in sec                            # the same modules on every row: said once
-    assert "| 🟠 7.5 | `org.example:spring-web` | 6.0 | 부모 pom에서 버전 지정 | 🟠 CVE-2026-0103 (7.5) |" in sec
+    assert "| 🟠 7.5 | `org.example:spring-web` | 6.0 | 부모 pom에서 버전 지정 | 1건: 🟠 CVE-2026-0103 (7.5) |" in sec
     core = sec.split(f"### `{CORE}`", 1)[1].split("### ", 1)[0]
     assert core.index("`org.example:json`") < core.index("`org.example:yaml`")     # 9.8 before 7.5
     assert "org.example:json" not in _section(md, "직접 확인이 필요한 취약점")
@@ -405,7 +409,7 @@ def test_old_state_shape_renders(tmp_path):
     md = report.build_report_md(state, paths)
     sec = _section(md, "사내 라이브러리에서 발생한 취약점")
     assert f"### `{CORE}` — 라이브러리 2개" in sec and f"### `{WEB}` — 라이브러리 1개" in sec   # read from the old detail
-    assert "| 🟠 7.5 | `org.example:yaml` | 1.3 | - | 🟠 CVE-2026-0102 (7.5) |" in sec       # no modules: no column
+    assert "| 🟠 7.5 | `org.example:yaml` | 1.3 | - | 1건: 🟠 CVE-2026-0102 (7.5) |" in sec       # no modules: no column
     assert "적용 범위" not in md
     assert "상세: 조치 후 검사가 끝나지 않았습니다(사유: 결과 페이지 누락)." in md      # state.message translated
 
@@ -439,8 +443,8 @@ def test_counts_and_categories_have_korean_labels_and_long_tables_fold(tmp_path)
         assert row in record, row
     assert "종류별" not in md and "library=8" not in md                 # only libraries: no breakdown line
     lines = md.splitlines()
-    i = lines.index("<details><summary>남은 취약점 전체 목록 — 7건</summary>")
-    assert lines[i + 1] == "" and lines[i + 2].startswith("| 위험도 | 취약점 | 라이브러리 |") and "</details>" in lines[i + 3:i + 15]
+    i = lines.index("<details><summary>남은 취약점 전체 목록 — 라이브러리 7개, 취약점 7건</summary>")
+    assert lines[i + 1] == "" and lines[i + 2].startswith("| 위험도 | 라이브러리 | 버전 | 취약점 |") and "</details>" in lines[i + 3:i + 15]
     end = lines.index("</details>", i)
     assert lines[end - 1] == ""
 
@@ -451,11 +455,15 @@ def test_counts_and_categories_have_korean_labels_and_long_tables_fold(tmp_path)
     final.findings += ignored
     write_json_atomic(paths.scan("final-r1"), final.to_dict())
     md = report.build_report_md(state, paths, ignore_actions=["PC"])
-    assert "<details><summary>제외한 항목 전체 — 11건</summary>" in md
-    final.findings = final.findings[:-10]
+    assert "## 조치 대상에서 제외한 항목 — 라이브러리 1개" in md and "11건: CVE-2026-9000" in md   # one library row
+    assert "제외한 항목 전체" not in md
+    many = [Finding(id=f"CVE-2026-8{n:03d}", kind="library", identifier=f"org.example:p{n}", version="1.0",
+                    action="PC") for n in range(11)]
+    final.findings = final.findings[:-11] + many
     write_json_atomic(paths.scan("final-r1"), final.to_dict())
     md = report.build_report_md(state, paths, ignore_actions=["PC"])
-    assert "제외한 항목 전체" not in md and "| CVE-2026-9000 | `org.example:patched` |" in md
+    assert "<details><summary>제외한 항목 전체 — 라이브러리 11개</summary>" in md
+    assert "| - | `org.example:p0` | 1.0 | 1건: CVE-2026-8000 | 패치 완료 (PC) |" in md
 
 
 def test_next_steps_order():
@@ -520,17 +528,18 @@ def test_rows_sorted_by_severity_with_per_cve_marks_and_cut(tmp_path):
     rows = [ln for ln in people.splitlines() if ln.startswith("| ") and "`org.example:" in ln]
     assert [r.split("`")[1] for r in rows] == ["org.example:many", "org.example:mid", "org.example:low", "org.example:none"]
     assert rows[0].startswith("| 🔴 9.8 |") and rows[2].startswith("| 3.0 |") and rows[3].startswith("| - |")
-    assert "| 🔴 CVE-2026-0002 (9.8), 🟠 CVE-2026-0004 (8.1), 🟡 CVE-2026-0001 (5.0) 외 2건 |" in rows[0]
-    assert "| CVE-2026-0010 (3.0) |" in rows[2] and "| CVE-2026-0020 |" in rows[3]
+    assert "| 5건: 🔴 CVE-2026-0002 (9.8), 🟠 CVE-2026-0004 (8.1), 🟡 CVE-2026-0001 (5.0) 외 2건 |" in rows[0]
+    assert "| 1건: CVE-2026-0010 (3.0) |" in rows[2] and "| 1건: CVE-2026-0020 |" in rows[3]
     glance = _section(md, "요약")
-    for row in ("| 🔴 심각 | 9.0 이상 | 1건 | - |", "| 🟠 높음 | 7.0 이상 | 2건 | - |", "| 🟡 보통 | 4.0 이상 | 1건 | - |",
-                "| 낮음·점수 없음 | 4.0 미만 | 4건 | - |"):
+    # libraries counted by the worst score of each
+    for row in ("| 🔴 심각 | 9.0 이상 | 1개 | - |", "| 🟠 높음 | 7.0 이상 | 1개 | - |", "| 🟡 보통 | 4.0 이상 | 0개 | - |",
+                "| 낮음·점수 없음 | 4.0 미만 | 2개 | - |"):
         assert row in glance, row
     assert md == report.build_report_md(state, paths)
 
     custom = report.build_report_md(state, paths, severity=(5.0, 3.0, 1.0))
-    assert "| 🔴 심각 | 5.0 이상 | 4건 | - |" in custom and "| 🟠 높음 | 3.0 이상 | 1건 | - |" in custom
-    assert "| 🟡 보통 | 1.0 이상 | 1건 | - |" in custom and "| 낮음·점수 없음 | 1.0 미만 | 2건 | - |" in custom
+    assert "| 🔴 심각 | 5.0 이상 | 2개 | - |" in custom and "| 🟠 높음 | 3.0 이상 | 1개 | - |" in custom
+    assert "| 🟡 보통 | 1.0 이상 | 0개 | - |" in custom and "| 낮음·점수 없음 | 1.0 미만 | 1개 | - |" in custom
     assert "| 🟠 3.0 | `org.example:low`" in custom
 
 
@@ -539,7 +548,7 @@ def test_no_scores_anywhere_gives_no_marks(tmp_path):
     md = report.build_report_md(state, paths)
     body = md.split("## 해야 할 일", 1)[1]                            # everything after the summary tables
     assert not any(m in body for m in ("🔴", "🟠", "🟡"))
-    assert "| 낮음·점수 없음 | 4.0 미만 | 1건 | - |" in md and "| - | `org.example:b` |" in md
+    assert "| 낮음·점수 없음 | 4.0 미만 | 1개 | - |" in md and "| - | `org.example:b` |" in md
     data = report.build_report_json(state, paths)
     assert data["severity"]["baseline"] == {"red": 0, "orange": 0, "yellow": 0, "none": 1}
 
@@ -556,7 +565,8 @@ def test_report_json_severity_and_marked_tables(tmp_path):
     md = paths.report_md.read_text(encoding="utf-8")
     folded = md.split("<details><summary>남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]
     rows = [ln for ln in folded.splitlines() if ln.startswith("| ") and "CVE" in ln]
-    assert rows[0].startswith("| 🔴 9.8 | CVE-2026-0101 |") and rows[1].startswith("| 🟡 7.5 |")
+    assert rows[0].startswith("| 🔴 9.8 | `org.example:json` | 2.0 | 1건: 🔴 CVE-2026-0101 (9.8) |")
+    assert rows[1].startswith("| 🟡 7.5 |")
     fixed = _section(md, "조치 완료")
     assert "| 위험도 | 라이브러리 |" in fixed and "| - | `org.example:log` |" in fixed   # no score in any scan
 
@@ -703,7 +713,7 @@ def test_summary_has_no_approval_row(tmp_path):
     state, paths = _company(tmp_path)
     glance = _section(report.build_report_md(state, paths), "요약")
     assert "| 승인 대기 |" not in glance and "| 조치 전 |" in glance and "| 조치 완료 |" in glance
-    assert "| 조치 후 남은 취약점 |" in glance
+    assert "| 합계 (조치 전) |" in glance
 
 
 def test_mvn_folder_not_used_is_one_calm_line_in_the_record(tmp_path):
@@ -754,12 +764,13 @@ def test_a_merged_finding_whose_rows_disagree_shows_its_representative_code(tmp_
     write_json_atomic(paths.scan("final-r1"), final.to_dict())
     md = report.build_report_md(state, paths, ignore_actions=["IG"])
     remaining = md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]
-    assert "| CVE-2026-0301 | `org.example:twice` | 1.0 | 조치 필요 (NE) |" in remaining
-    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in remaining
+    assert "| `org.example:twice` | 1.0 | 1건: 🟠 CVE-2026-0301 (7.5) | 조치 필요 (NE) |" in remaining
+    assert "| `org.example:closed` | 2.0 | 1건: 🟠 CVE-2026-0302 (7.5) | 패치 완료 (PC) |" in remaining
     # the representative PC alone would be ignored under [PC]; the IG row is still in scope
     md = report.build_report_md(state, paths, ignore_actions=["PC"])
-    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in \
+    assert "| `org.example:closed` | 2.0 | 1건: 🟠 CVE-2026-0302 (7.5) | 패치 완료 (PC) |" in \
         md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]
     md = report.build_report_md(state, paths, ignore_actions=["IG", "PC"])
-    assert "| CVE-2026-0302 | `org.example:closed` | 2.0 | 패치 완료 (PC) |" in md.split("## 조치 대상에서 제외한 항목", 1)[1]
+    assert "| `org.example:closed` | 2.0 | 1건: 🟠 CVE-2026-0302 (7.5) | 패치 완료 (PC) |" in \
+        md.split("## 조치 대상에서 제외한 항목", 1)[1]
     assert "CVE-2026-0301" in md.split("남은 취약점 전체 목록", 1)[1].split("</details>", 1)[0]

@@ -65,6 +65,7 @@ from .inventory import is_file_residual
 from .ivas import files_reported, split_files
 from .matching import finding_key, ga_key, version_key
 from .models import (
+    RISK_NO_HINT,
     AWAITING_CONFIRMATION,
     FAILED,
     INCOMPLETE,
@@ -117,6 +118,9 @@ from .models import (
 
 # 효과가 없어 수정본에서 다시 뺀 override 제안의 decision 값이다. 적용한 뒤 빌드 결과로 정해진다
 D_INEFFECTIVE = "ineffective"
+# 힌트 없이 고른 버전이 수정본 빌드를 깨뜨려 되돌린 제안의 decision 값이다
+D_TAKEN_BACK = "taken_back"
+TAKEN_BACK_LOG = "build-without-newest.log"     # 되돌린 뒤 다시 한 수정본 빌드의 로그(rounds/<r>/ 아래)
 log = logging.getLogger("sbmig.remediations.graph")
 
 ROUTE = "route"
@@ -811,7 +815,9 @@ class _Holder:
           into an in-house part and a project part left for review is two rows, one per section.
         - `residual_inhouse`: the `inhouse_artifact` rows among them (one per in-house item).
         - `proposals` / `proposals_applied`: proposals of every round and the applied ones; a variant override is its
-          own proposal."""
+          own proposal.
+        - `*_libraries` (`libcount.counts`): the same libraries the report counts, one group each; only with a
+          complete baseline scan."""
         st = self.state
         base = self.load_scan(st.baseline_scan)
         final = self.load_scan(st.final_scan)
@@ -856,6 +862,13 @@ class _Holder:
                 counts["fixed"] = len({k(f) for f in base_act} - left)
         if unread:
             counts["file_lists_unread"] = unread
+        if base is not None and base.complete:
+            # 화면과 이관 보고서가 라이브러리 수로 보여 줄 수 있도록 보고서와 같은 규칙으로 센다
+            from . import libcount
+            by_id = {x.id: x for x in props}
+            committed = [by_id[pid] for rs in st.rounds if rs.committed for pid in rs.applied if pid in by_id]
+            final_act = self.split(final)[0] if final is not None and final.complete else None
+            counts.update(libcount.counts(libcount.split(base_act, final_act, committed, st.residuals)))
         st.counts = counts
 
     # -- file components (remediation.file_components)
@@ -1397,6 +1410,9 @@ def _plan(h: _Holder) -> str | None:
     else:
         rejected = {_ineffective_key(x) for k in range(1, r) if (pl := h.load_plan(k)) is not None
                     for x in pl.proposals if x.decision == D_INEFFECTIVE}
+        # 힌트 없이 고른 버전이 앞 라운드에서 빌드를 깨뜨렸으면 이 실행에서는 다시 제안하지 않는다
+        rejected |= {(planner_taken_back(), x.ga, x.to_version) for k in range(1, r)
+                     if (pl := h.load_plan(k)) is not None for x in pl.proposals if x.decision == D_TAKEN_BACK}
         if existing is not None:
             # 소스 해시나 정책 해시가 달라진 낡은 계획이다. 기록으로만 남기고 새로 만든다
             rejected |= {_ineffective_key(x) for x in existing.proposals if x.decision == D_INEFFECTIVE}
@@ -1977,6 +1993,13 @@ def _run_build(h: _Holder, r: int, cand: Path) -> tuple[Any | None, str | None]:
     outcome = _package(h, r, cand, h.paths.build_log(r))
     if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
         return outcome, None
+    if fix is None and _no_hint_applied(h, r):
+        # 힌트 없이 고른 버전이 있으면 수정 루프보다 먼저 그 버전을 되돌리고 다시 빌드한다. LLM은 호출하지 않는다
+        ended, outcome = _take_back_no_hint(h, r, cand, outcome)
+        if outcome is None:
+            return None, ended
+        if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
+            return outcome, None
     unusable = fix is None and bool(rs.fix_discarded) and rs.fix_discarded[-1].ended_round
     if fix is None and not unusable and _fix_wanted(h, r):
         _run_fix(h, r, outcome, cand)
@@ -2573,6 +2596,101 @@ def _drop_ineffective(h: _Holder, r: int, applied: list[Proposal], drop: list[Pr
         return h.finish(FAILED, R_RESOLUTION_MISMATCH,
                         "; ".join(again[:5]) + f" | after removing the ineffective override entr(ies) {ids}")
     return _commit_round(h, r, cand)
+
+
+def planner_taken_back() -> str:
+    """planner가 되돌린 제안을 알아보는 rejected 키의 첫 값을 반환한다."""
+    from .planner import TAKEN_BACK
+    return TAKEN_BACK
+
+
+def _no_hint_applied(h: _Holder, r: int) -> list[Proposal]:
+    """이 라운드에 적용한 제안 가운데 힌트 없이 고른 버전(``no_hint``)의 제안을 반환한다."""
+    return [x for x in _applied_proposals(h, r) if RISK_NO_HINT in x.risks]
+
+
+def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[str | None, Any]:
+    """힌트 없이 고른 버전의 제안을 되돌리고 수정본을 다시 만들어 한 번 더 빌드한다.
+    (끝낼 때의 다음 노드, 새 빌드 결과)를 반환한다. 빌드했으면 다음 노드는 None이고, 여기서 끝내면 빌드 결과가 None이다.
+
+    The proposals of `_no_hint_applied` are marked `D_TAKEN_BACK` in the plan (so `to_apply` leaves them out and
+    the next rounds' planner gets them in `rejected`), each becomes a `manual_review` residual with facts
+    `why=no_hint_broke_build`, `target`, `error` (the first error line of the failed build), journal
+    `no_hint_taken_back` per proposal and `no_hint_rebuilt` for the second build. The candidate is made again
+    from accepted/ with the remaining proposals (the same steps as `_drop_ineffective`: save with
+    `next_node=apply` first) and built once more into `TAKEN_BACK_LOG`; the first build's log stays. Nothing
+    left → the round ends like a round with nothing to apply. A stop first → STOPPED as for any build."""
+    st, c, p = h.state, h.c, h.paths
+    rs = h.round_state(r)
+    if h.stop():
+        h.halt(STOPPED, R_STOP_REQUESTED, "build", f"stop requested during the round {r} candidate build")
+        return None, None
+    back = _no_hint_applied(h, r)
+    applied = _applied_proposals(h, r)
+    gone = {x.id for x in back}
+    error = _attempt_error(h, outcome, cand)
+    items = _inventory_items(h, r)
+    from .planner import TAKEN_BACK_DETAIL, TAKEN_BACK_GROUP
+    residuals: list[Residual] = []
+    for x in back:
+        # 여럿을 함께 되돌렸으면 어느 것이 빌드를 깨뜨렸는지 모른다. 문장도 그렇게 쓴다
+        others = sorted({y.ga for y in back if y.ga != x.ga})
+        it = items.get((ga_key(x.ga), version_key(x.from_version)))
+        h.journal({"event": "no_hint_taken_back", "round": r, "proposal": x.id, "ga": x.ga, "from": x.from_version,
+                   "to": x.to_version, "error": error})
+        log.info("remediation round %s: the candidate build failed; %s %s -> %s (no patched version known) is put "
+                 "back and the round is built again", r, x.ga, x.from_version, x.to_version)
+        detail = ((TAKEN_BACK_GROUP.format(t=x.to_version, o=", ".join(others)) if others
+                   else TAKEN_BACK_DETAIL.format(t=x.to_version)) + (f": {error}" if error else ""))
+        residuals.append(Residual(
+            ga=x.ga, version=x.from_version, origin=it.origin if it is not None else "proposal", reason=R_MANUAL_REVIEW,
+            detail=detail, finding_ids=list(x.finding_ids), modules=sorted(set(x.modules) | set(x.also_modules)),
+            sources=list(x.sources) or (list(it.sources or []) if it is not None else []),
+            reported_version=(it.reported_version or "") if it is not None else "",
+            facts={"why": "no_hint_broke_build", "target": x.to_version, **({"error": error} if error else {}),
+                   **({"with": ", ".join(others)} if others else {})}))
+    _merge_residuals(st, residuals)
+    keep = [x for x in applied if x.id not in gone]
+    rs.applied = [x.id for x in keep]
+    h.unmark_candidate(r)
+    st.next_node = "apply"
+    h.save()
+    plan = h.load_plan(r)
+    if plan is not None:
+        for x in plan.proposals:
+            if x.id in gone:
+                x.decision = D_TAKEN_BACK
+        write_json_atomic(p.plan(r), plan.to_dict())
+    _safe_rmtree(cand)
+    _safe_rmtree(_applied_dir(h, r))
+    _safe_rmtree(_expected_path(h, r))
+    if not keep:
+        # 남은 변경이 없으면 적용할 것이 없던 라운드와 같이 끝낸다
+        if st.delivery is None:
+            h.deliver_original()
+        return "evaluate", None
+    c.intake.copy_tree(p.accepted, cand, h.paths_list)
+    result = c.apply.apply_proposals(h.project(cand), keep)
+    p.patch(r).write_text(result.patch or "", encoding="utf-8")
+    write_json_atomic(p.round_dir(r) / "apply.json", result.to_dict())
+    if result.skipped or list(result.applied) != rs.applied:
+        h.discard_candidate(r)
+        return h.finish(FAILED, R_CANDIDATE_BUILD_FAILED,
+                        f"the round {r} candidate without the version(s) chosen without a patched version could not "
+                        "be made again: " + "; ".join(f"{k}: {v}" for k, v in sorted(result.skipped.items()))), None
+    violations = list(c.apply.verify_text_only(h.project(p.accepted), h.project(cand), keep, h.project_paths))
+    if violations:
+        rs.verify_problems = violations
+        h.discard_candidate(r)
+        return h.finish(FAILED, R_TEXT_ONLY_VIOLATION, "; ".join(violations[:5])), None
+    _write_expected(h, r, _store_applied(h, r, cand, result, keep))
+    h.mark_candidate(r)
+    st.next_node = "build"
+    h.save()
+    again = _package(h, r, cand, p.round_dir(r) / TAKEN_BACK_LOG)
+    h.journal({"event": "no_hint_rebuilt", "round": r, "ok": bool(again.ok), "applied": list(rs.applied),
+               "taken_back": sorted(gone)})
+    return None, again
 
 
 def _freeze_delivery(h: _Holder) -> str | None:

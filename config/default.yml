@@ -1256,3 +1256,10 @@ remediation:
     deny_versions: {}              # "g:a": [버전, ...] 형식. 후보에서 뺀다
     allow_prerelease: false        # 시험판(alpha, beta, RC, SNAPSHOT)을 후보로 쓸지 여부
     allow_major: true              # false면 메이저 변경은 제안하지 않고 직접 확인으로 남긴다
+    # IVAS가 패치 버전을 알려 주지 않은 라이브러리에 올릴 버전.
+    #   same_major: 지금 쓰는 메이저 버전 안에서 저장소에 있는 가장 새 릴리스로 올린다.
+    #               Java 8이나 Spring 5 프로젝트가 다음 메이저 버전 때문에 실행되지 않는 일을 막는다.
+    #   latest: 메이저와 상관없이 가장 새 릴리스로 올린다. allow_major가 true일 때만 그렇게 하고, 아니면 same_major와 같다.
+    #   off: 올리지 않고 직접 확인으로 남긴다.
+    # 재검사에서 그 버전에도 취약점이 남으면, 저장소에 더 새 버전이 생기기 전까지 다시 올리지 않는다.
+    no_hint_target: same_major

@@ -735,7 +735,7 @@ def test_ignored_action_codes_are_not_planned_and_not_remaining(tmp_path):
     # the scan files keep every finding
     assert len(ScanResult.from_dict(read_json(paths.root / out.final_scan)).findings) == 2
     md = paths.report_md.read_text(encoding="utf-8")
-    assert "## 조치 대상에서 제외한 항목 — 2건" in md and "| 패치 완료 (PC) |" in md and "| 조치 예외 (IG) |" in md
+    assert "## 조치 대상에서 제외한 항목 — 라이브러리 2개" in md and "| 패치 완료 (PC) |" in md and "| 조치 예외 (IG) |" in md
     rj = json.loads(paths.report_json.read_text(encoding="utf-8"))
     assert rj["ignore_actions"] == ["IG", "PC"] and len(rj["ignored_findings"]) == 2
     assert rj["final_scan"]["actionable"] == 0 and rj["final_scan"]["ignored"] == 2

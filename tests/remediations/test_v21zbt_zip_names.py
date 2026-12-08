@@ -217,7 +217,7 @@ def test_failed_delivery_warning(tmp_path):
     assert out.status == FAILED and out.reason == "candidate_build_failed" and out.delivery is not None
     md = paths.report_md.read_text(encoding="utf-8")
     reader = _reader_part(md)
-    assert "> **주의:** 결과 ZIP에는 라운드 1에서 빌드에 실패한 수정본(" in reader
+    assert "> **주의:** 결과 ZIP에는 라운드 1에서 빌드에 실패한 수정본이 들어 있고(버전을 바꾼 라이브러리 1개)" in reader
     assert "결과 파일: 결과 ZIP — ⚠️ 빌드에 실패한 수정본, 재검사하지 않음" in reader
     assert "delivery/result.zip" not in reader
 

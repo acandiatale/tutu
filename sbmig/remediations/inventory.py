@@ -944,6 +944,8 @@ def build_inventory(project: Path, findings: list[Finding], resolved: ResolvedMo
         # 원소 하나가 취약점 하나의 힌트다. 원소끼리는 AND, 원소 안의 여러 버전은 대안(OR)이다.
         # 그래서 하나의 목록으로 펼치지 않고 원소별로 묶어 둔다
         it.patched_versions = sorted({", ".join(alts) for f in fs if (alts := split_patched_versions(f.patched_version))})
+        # 일부만 해결하는 버전을 고를 때 어느 취약점이 남는지 알 수 있도록 취약점별 힌트를 남긴다
+        it.finding_hints = {f.id: ", ".join(split_patched_versions(f.patched_version)) for f in fs if f.id}
         return it
 
     for (_gk, vkey), pairs in sorted(lib_groups.items()):

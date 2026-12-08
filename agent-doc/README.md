@@ -38,6 +38,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [17-recipe-run-ladder.md](17-recipe-run-ladder.md) | 올린 그대로는 JDK 21에서 빌드되지 않는 프로젝트의 자동 변환(OpenRewrite): 네 가지 실행 방식과 쓰는 때, `openrewrite.ladder` / `skip_retries` / `skip_properties`, 건너뛰기 표, 저널 `rung` / `tolerated` / `tried`, 로그 줄, 진단. 지원 종료 라이브러리(Hystrix, Sleuth, Springfox)의 마무리 단계: `completion` 설정, `library_completions`의 `state` / `why` / `by`, 레시피 버전과 빠진 묶음 | 변환이 실패했거나 일부만 된 실행을 볼 때, 권고가 「교체 완료」가 아닐 때 |
 | [18-packaging-check.md](18-packaging-check.md) | 산출물 비교: 원래 빌드가 war / jar에 넣던 파일이 이관한 결과물에도 들어 있는지 보는 단계, `packaged-content-missing`, 보고서의 「결과물에 빠진 파일」, `packaging_check` 설정, `logs/asis-artifacts.json`, 올린 그대로 빌드하는 JDK(`build.asis_java_home`, 취약점 해결만 하는 실행의 JDK 포함) | 빌드는 성공했는데 설정 파일이나 JSP가 결과물에 없다는 실행을 볼 때 |
 | [19-web-registrations-and-jsp.md](19-web-registrations-and-jsp.md) | web.xml이 등록한 라이브러리 필터·서블릿·리스너의 Jakarta 빌드와 Tomcat 11 안전장치(`KeepResponseOpenAfterForward`), `*.jsp`에 매핑한 프로젝트 서블릿(`JspServletMappingForProject`), 프로젝트 코드가 WEB-INF 아래 경로를 가리킬 때 JSP를 옮기지 않는 규칙 | 빌드와 기동은 되는데 화면이 404, 빈 화면, 장식 없는 화면으로 나오는 실행을 볼 때 |
+| [20-remediation-versions.md](20-remediation-versions.md) | 취약점 조치가 고르는 버전: 저장소 전체 목록과 직접 확인(「저장소에 없다」는 모두 답했을 때만), 한 라이브러리의 여러 취약점, 패치 버전이 없을 때(`remediation.policy.no_hint_target`), 라이브러리마다 한 행인 보고서와 직접 확인 절의 필요한 조치·이유·할 일 | 조치가 고른 버전이나 직접 확인 절을 볼 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 
@@ -52,8 +53,8 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | 코드 고치기 전 온보딩 | 00, 01, 02, 08 |
 | 설치·배포·쿠버네티스 | 00, 09 (+ `deploy/README.md`) |
 | "왜 이렇게 만들었나" 배경 | 00, 10 (+ `docs/v2/PLAN-v2.md`) |
-| 취약점 조치 작업 진단·규칙 변경 | 00, 11 (+ 실행 폴더의 `state.json`, `journal.jsonl`, 검사 파일 발췌), 배포는 + 09 |
-| 조치 보고서 읽기, 사내 라이브러리 안내·보고서 문장 변경 | 00, 11, 12 (+ 실행 폴더의 `remediation/report.md`) |
+| 취약점 조치 작업 진단·규칙 변경 | 00, 11 (+ 실행 폴더의 `state.json`, `journal.jsonl`, 검사 파일 발췌), 고른 버전은 + 20, 배포는 + 09 |
+| 조치 보고서 읽기, 사내 라이브러리 안내·보고서 문장 변경 | 00, 11, 12, 20 (+ 실행 폴더의 `remediation/report.md`) |
 | 사내 프레임워크 프로젝트의 실행 진단·규칙 변경 | 00, 13, 03 (+ 저널의 `framework_project` / `framework_check` 줄), 조치 쪽은 + 12 |
 | 사내 규정으로 전환한 실행의 진단·전환 규칙 변경 | 00, 15, 13, 03 (+ 실행 폴더의 `convert/queue.json`, 저널의 `framework_converted` 줄), 규칙은 + `docs/FW-CONVERT.md` |
 

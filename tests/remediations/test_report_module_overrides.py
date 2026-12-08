@@ -21,6 +21,13 @@ from sbmig.remediations.models import (
 from .test_report import BANNED_WORDS, _company, _detached, _section
 
 WEB_CORE = "org.example.web:web-core:2.1"
+RAISED = "버전을 올렸지만 취약점이 남은 라이브러리"
+
+
+def _applied(md):
+    """The applied changes: 조치 완료 and the section of libraries raised but still reported (the company state keeps
+    org.example:json in the rescan)."""
+    return "\n".join(_section(md, t) for t in ("조치 완료", RAISED) if f"## {t}" in md)
 
 
 def _override(pid, pom, modules, *, ga="org.example:json", frm="2.0", to="2.1", classifier="", decision=D_AUTO,
@@ -67,22 +74,23 @@ def _state(tmp_path, decision=D_AUTO):
 def test_applied_module_overrides_are_grouped_per_library_with_one_line_per_pom(tmp_path):
     state, paths = _state(tmp_path)
     md = report.build_report_md(state, paths)
-    sec = _section(md, "조치 완료")
+    sec = _applied(md)
     assert "## 승인 대기" not in md
     rows = [ln for ln in sec.splitlines() if ln.startswith("| ") and "`org.example:" in ln]
     assert len(rows) == 2                                      # one row per library, not per pom
     json_row = next(r for r in rows if "`org.example:json`" in r)
     assert "`app-back/pom.xml`, `app-front/pom.xml`, 최상위 pom.xml" in json_row
-    assert "- **`json` 2.0 → 2.1** (제안 4건)" in sec and "  - 수정한 pom:" in sec
-    assert (f"    - `app-back/pom.xml`에 버전 지정 추가 (제안 `p-1-1`) · 항목 `org.example:json:2.1` · "
+    assert "- **`json` 2.0 → 2.1** (pom 4곳)" in sec and "  - 수정한 pom:" in sec
+    assert "p-1-" not in sec                                  # proposal ids only in the folded record
+    assert (f"    - `app-back/pom.xml`에 버전 지정 추가 · 항목 `org.example:json:2.1` · "
             f"`app-back` 모듈: `{WEB_CORE}` 경로로 가져옴") in sec
-    assert ("    - `app-back/pom.xml`에 버전 지정 추가 (제안 `p-1-3`) · 항목 `org.example:json:2.1` classifier `jakarta` · "
+    assert ("    - `app-back/pom.xml`에 버전 지정 추가 · 항목 `org.example:json:2.1` classifier `jakarta` · "
             f"`app-back` 모듈: `{WEB_CORE}` 경로로 가져옴, 사용 형태 2가지(일반 jar, classifier `jakarta`)") in sec
-    assert ("    - `app-front/pom.xml`에 버전 지정 추가 (제안 `p-1-2`) · 항목 `org.example:json:2.1` · `app-front` 모듈: "
+    assert ("    - `app-front/pom.xml`에 버전 지정 추가 · 항목 `org.example:json:2.1` · `app-front` 모듈: "
             "`app-front/pom.xml` 22행에 선언, `com.example:comp-jar:4.0.0`에서 버전 지정") in sec
-    assert "    - 최상위 pom.xml에 버전 지정 추가 (제안 `p-1-4`)" in sec
+    assert "    - 최상위 pom.xml에 버전 지정 추가 · 항목" in sec
     # one proposal for a library: no sub-list
-    assert ("- **`xml` 1.4 → 1.5** (제안 `p-1-5`)\n  - 버전 확인: 저장소 nexus.invalid\n"
+    assert ("- **`xml` 1.4 → 1.5**\n  - 버전 확인: 저장소 nexus.invalid\n"
             "  - 수정 방식: dependencyManagement에 버전 지정 추가\n  - `app-back/pom.xml`에 버전 지정 추가") in sec
 
 
@@ -94,7 +102,7 @@ def test_a_root_override_of_an_older_state_keeps_its_form(tmp_path):
     plan.proposals = [p for p in plan.proposals if p.edits[0].pom == "pom.xml"]
     write_json_atomic(paths.plan(1), plan.to_dict())
     state.rounds[0].applied = ["p-1-4"]
-    sec = _section(report.build_report_md(state, paths), "조치 완료")
+    sec = _applied(report.build_report_md(state, paths))
     assert "| `pom.xml` 30행 앞에 추가 |" in sec and "수정한 pom" not in sec and "최상위 pom.xml에" not in sec
 
 
@@ -118,13 +126,16 @@ def test_an_ineffective_entry_is_not_applied_and_sits_under_manual_review(tmp_pa
                               declared=PomLocation(pom="app-back/pom.xml", line=44, text="2.0"))]))
     md = report.build_report_md(state, paths)
     assert "선택하지 않아 적용하지 않은 변경" not in md
-    done = _section(md, "조치 완료")
-    assert "(제안 `p-1-1`)" not in done and "(제안 `p-1-2`)" in done
-    people = _section(md, "직접 확인이 필요한 취약점")
-    group = people.split("### 버전 지정을 넣어도 바뀌지 않는 버전", 1)[1].split("### ", 1)[0]
-    assert "다시 뺐습니다" in group and "선언 위치 `app-back/pom.xml` 44행" in group
+    done = _applied(md)
+    assert "`app-back/pom.xml`에 버전 지정 추가 · 항목 `org.example:json:2.1` ·" not in done
+    assert "`app-front/pom.xml`에 버전 지정 추가 · 항목 `org.example:json:2.1`" in done
+    # json comes in through an in-house artifact too: its project part is written in the in-house section
+    people = _section(md, "사내 라이브러리에서 발생한 취약점")
+    group = people.split("### `org.example:json` 2.0 — 프로젝트에서 할 일", 1)[1].split("### ", 1)[0]
+    assert "- 조치하지 못한 이유: 버전 지정을 넣었지만 실제 버전이 바뀌지 않아 다시 뺐습니다." in group
+    assert "선언 위치 `app-back/pom.xml` 44행" in group
     record = md.split("## 처리 기록", 1)[1]
-    assert "| p-1-1 |" in record and "효과가 없어 다시 뺌" in record
+    assert "| p-1-1, p-1-2, p-1-3, p-1-4 |" in record and "효과가 없어 다시 뺌" in record
     assert "- 적용한 제안: p-1-2, p-1-3, p-1-4, p-1-5" in record
     assert _detached(md) == []
 
@@ -201,7 +212,7 @@ def test_done_table_without_any_flag_is_unchanged(tmp_path):
     sec = _section(report.build_report_md(state, paths), "조치 완료")
     rows = _table(sec)
     assert rows == [DONE_HEAD_TODAY, "|---|---|---|---|---|",
-                    "| - | `org.example:log` | 2.25.4 → 2.25.5 | `app-boot/pom.xml` 41행 | CVE-2026-0001 |"]
+                    "| - | `org.example:log` | 2.25.4 → 2.25.5 | `app-boot/pom.xml` 41행 | 1건: CVE-2026-0001 |"]
     assert "주의" not in sec
     # the same proposals without flags: the old five columns, no step
     props = _auto_props()
@@ -219,9 +230,10 @@ def test_auto_applied_risky_changes_get_a_step_after_the_result_zip(tmp_path):
     md = report.build_report_md(state, paths)
     steps = [ln for ln in _section(md, "해야 할 일").splitlines() if ln[:1].isdigit()]
     assert steps[0].startswith("1. **결과 ZIP 받기**")
-    assert steps[1] == ("2. **자동으로 적용한 변경 확인하기 (4건)** — 적용한 변경 가운데 주의가 필요한 "
-                        "항목입니다(메이저 버전 변경 2건, dependencyManagement 항목 추가 3건). 「조치 완료」 표의 「주의」 열에서 "
-                        "해당 라이브러리를 확인하고 애플리케이션 동작을 점검해 주세요.")
+    # counted by library: the two module-pom entries of org.example:json are one library
+    assert steps[1] == ("2. **자동으로 적용한 변경 확인하기 (라이브러리 3개)** — 적용한 변경 가운데 주의가 필요한 "
+                        "라이브러리입니다(메이저 버전 변경 2개, dependencyManagement 항목 추가 2개). 「조치 완료」 표의 "
+                        "「주의」 열과 그 아래 설명을 확인하고 애플리케이션 동작을 점검해 주세요.")
     assert len(steps) == 2
     assert "## 승인 대기" not in md and "승인을 기다리" not in md
 
@@ -229,7 +241,7 @@ def test_auto_applied_risky_changes_get_a_step_after_the_result_zip(tmp_path):
 def test_auto_step_leaves_out_a_class_without_proposals():
     props = _auto_props()
     step = report._auto_risky_step([props[1]])
-    assert "(1건)" in step and "(메이저 버전 변경 1건)" in step and "dependencyManagement" not in step
+    assert "(라이브러리 1개)" in step and "(메이저 버전 변경 1개)" in step and "dependencyManagement" not in step
 
 
 def test_auto_step_comes_after_a_failure_step_and_before_manual_review(tmp_path):
@@ -248,7 +260,7 @@ def test_auto_step_comes_after_a_failure_step_and_before_manual_review(tmp_path)
                                 detail="WEB-INF/lib|jar", finding_ids=["CVE-2026-0800"])]
     steps = report._next_steps(state, report._Facts(state, paths, frozenset()))
     assert steps[0] == report._reason_text(state, "candidate_build_failed")[1]
-    assert steps[1].startswith("**자동으로 적용한 변경 확인하기 (4건)**")     # round 2 was not committed
+    assert steps[1].startswith("**자동으로 적용한 변경 확인하기 (라이브러리 3개)**")     # round 2 was not committed
     assert steps[2].startswith(report._REASON_KO["manual_review"][1].split("** — ")[0])
     assert len(steps) == 3
     assert not any("자동으로 적용한" in s for s in report._next_steps(state))   # no facts, no step
@@ -266,8 +278,8 @@ def test_approved_risky_changes_of_an_older_plan_get_no_step_but_keep_the_column
     props[1].decision = "approved"
     state, paths = _auto_state(tmp_path / "mixed", props=props)
     md = report.build_report_md(state, paths)
-    assert ("**자동으로 적용한 변경 확인하기 (3건)** — 적용한 변경 가운데 주의가 필요한 항목입니다"
-            "(메이저 버전 변경 1건, dependencyManagement 항목 추가 3건).") in md
+    assert ("**자동으로 적용한 변경 확인하기 (라이브러리 2개)** — 적용한 변경 가운데 주의가 필요한 라이브러리입니다"
+            "(메이저 버전 변경 1개, dependencyManagement 항목 추가 2개).") in md
 
 
 def test_report_json_is_unchanged_by_the_caution_column(tmp_path):

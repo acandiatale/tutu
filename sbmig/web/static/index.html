@@ -2136,6 +2136,21 @@
     stopRemPoll();
     if (remActive(st)) rem.poll = setTimeout(() => { if (current === runId) loadRemediation(runId); }, REM_POLL_MS);
   }
+  // 조치 결과 칩 두 개의 [클래스, 글]을 반환한다. 라이브러리 수가 있으면 라이브러리로, 없으면(이전 버전의 상태) 취약점 건수로 센다
+  function remCountChips(c) {
+    const out = [];
+    if (c.baseline_libraries != null) {
+      out.push(['chip', `취약 라이브러리 ${c.baseline_libraries}개 → ${c.final_libraries != null ? c.final_libraries + '개' : '검사 전'}`]);
+      // 재검사가 끝나지 않았으면 조치 완료 대신 버전을 바꾼 라이브러리 수를 보인다
+      if (Number(c.fixed_libraries) > 0) out.push(['chip ok', `조치 완료 ${c.fixed_libraries}개`]);
+      else if (c.fixed_libraries == null && Number(c.changed_libraries) > 0) out.push(['chip ok', `버전 변경 ${c.changed_libraries}개`]);
+      return out;
+    }
+    if (c.baseline_findings != null) out.push(['chip', `취약점 ${c.baseline_findings}건 → ${c.final_findings != null ? c.final_findings + '건' : '검사 전'}`]);
+    if (c.proposals_applied) out.push(['chip ok', `적용 ${c.proposals_applied}건`]);
+    return out;
+  }
+
   function renderRemediation(runId, st, force) {
     $('remed').hidden = false;
     rem.last = st;
@@ -2150,8 +2165,7 @@
     if (solo && lastState === 'finished') { const t = remTitle(st.status); if (t) setTitle(t.cls, t.text, t.text === REM_TITLE.RUNNING[1]); }
     const c = st.counts || {}, counts = $('remed-counts');
     counts.replaceChildren();
-    if (c.baseline_findings != null) counts.appendChild(el('span', 'chip', `취약점 ${c.baseline_findings}건 → ${c.final_findings != null ? c.final_findings + '건' : '검사 전'}`));
-    if (c.proposals_applied) counts.appendChild(el('span', 'chip ok', `적용 ${c.proposals_applied}건`));
+    for (const [cls, text] of remCountChips(c)) counts.appendChild(el('span', cls, text));
     // 버전을 올린 뒤 실패한 빌드를 자동으로 고쳤으면 고친 소스 수를 칩으로 보인다
     const fixChip = remFixChip(st.fix);
     if (fixChip) counts.appendChild(el('span', 'chip warn', fixChip));

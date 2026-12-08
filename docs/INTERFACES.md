@@ -27,7 +27,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
-| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports) |
+| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library) |
 
 ## Base contracts (in force; written before v2)
 
@@ -5667,14 +5667,14 @@ changes are proposed only when the server pins that parent / BOM itself in `poli
 `parent_version` / `bom_version` route, never an override).
 
 Managed-version override (user decision 2026-11-11): a `transitive`, `parent_managed` or `bom_managed` finding whose manager is
-not pinned gets a target by the same rules as a direct dependency (an IVAS patched-version hint is required unless a policy pin
-names the g:a, evidence from the policy or an approved repository host, same-major preferred, `policy.deny` /
+not pinned gets a target by the same rules as a direct dependency (an IVAS patched-version hint was required unless a policy pin
+names the g:a; since "v2.1z-dk" a finding without a usable hint gets the newest release of its line, evidence from the policy or an approved repository host, same-major preferred, `policy.deny` /
 `deny_versions` / `allow_major` apply) and then `managed_override` proposals: one `op="insert"` edit per target pom (the root
 pom, or a non-inheriting module's own pom, v2.1z-an) and management key (v2.1z-am) (shape in "Hard rules"); findings of the
 same g:a share one entry per pom and key. When the target pom already has a `<dependencyManagement>` entry
 for that g:a, no second entry is ever added: a single top-level entry whose version text (literal or project property) equals the
 resolved version takes the replace route (`own_management_version` / `property_version`), anything else is residual. Residual
-(`manual_review` / `no_candidate_version`) instead of an override when: no hint / no candidate version; the resolved dependency
+(`manual_review` / `no_candidate_version`) instead of an override when: no hint (with `no_hint_target: off`, see "v2.1z-dk") / no candidate version; the resolved dependency
 is a non-jar type or has a classifier (an override entry without type / classifier would not govern it); a module holding it does
 not inherit from the root pom and `remediation.module_overrides` is false; a module declares the dependency with its own version (a declared version wins over management);
 no safe insertion line (the anchor tag not on its own line, e.g. single-line XML; more than one `<dependencyManagement>`); the
@@ -11461,3 +11461,173 @@ for the default to upgrade. A hand-edited `hidden` on `#fwpick` is no longer nee
 Tests: `tests/web/test_page_fw_question.py` (the card's code run under node: order, the three cases of what is sent,
 reset, flow switching, the line under the question, 예 alone per server default, the notice per way), `tests/web/test_framework_mode_upgrade.py`
 (`/api/configs` → `mode`), `tests/loop/test_intake_upgrade.py::test_the_shipped_default_way_is_the_upgrade`.
+
+
+## v2.1z-dk — the remediation picks a version when the scanner names none, finds what the repository has, and its report reads by library
+
+Five requests after the user read real remediation reports: a version when IVAS names no patched version; one target
+that covers every finding of a library; a version the repository has was reported as "not in the repository"; the
+report by library; the section for the owners in plain Korean.
+
+**The cause of "not in the repository" (proved by `tests/remediations/test_repository_set.py`).** The remediation read
+its version list through `RepositoryLookup.versions`, i.e. `_lookup`, which stops at the FIRST repository of the set
+whose `maven-metadata.xml` answers. A hosted repository that holds a few hand-uploaded versions answers first; the
+version IVAS asks for, which the proxy behind it serves, was then "not in the repository". A second way to the same
+sentence: every remote unreadable (401, time-out) and a local repository list present: the planner compared with the
+local list and said "not in the repository". A stale `maven-metadata.xml` (the version's pom is there, the list lacks
+it) was a third.
+
+**What "the repository has" (`sbmig/build/repo_versions.py`, `sbmig/remediations/planner.py`).**
+- `RepositoryLookup.listing(g, a) -> RepositoryListing {versions: version -> [shown URL], asked, unreadable}`: every
+  repository of `repository_urls()`; a URL skipped after earlier failures, a time-out, a refused connection, 401 / 403
+  count as unreadable; local repository versions are not part of it. Cached per (g, a).
+- `RepositoryLookup.probe(g, a, v) -> (shown URL or "", [unreadable shown URLs])`: a GET of `<a>-<v>.pom` per repository,
+  in set order, stops at the first 200 / 206. Cached per (g, a, v).
+- Neither writes `_versions`, `_answered` or `_trace`: `versions`, `candidates`, `lookup_trace`, `pom_text` and every
+  migration caller (recipe versions, the Jakarta lookup, the version fill, `sbmig repo-probe`) answer byte for byte as
+  before (`test_the_migration_callers_get_the_same_answers_after_the_listing`). They share the per-URL failure counter
+  of `_fetch`: a repository that times out twice in the remediation's lookup is skipped by that instance afterwards
+  (the remediation builds its own instance; the migration's are separate).
+- `RepositoryVersionSource`: `versions` = the union of the listing (a lookup without `listing`, the tests' fakes, keeps
+  the first-answer list; an empty remote union falls back to it as before) plus versions `confirm` found; `evidence` =
+  the first repository in set order that lists the version and whose host is approved, else a confirmed probe;
+  `confirm(g, a, v)` probes at most `PROBE_LIMIT` (3) versions per library; `unreadable(g, a)` lists the shown URLs that
+  could not be read; `answers_everywhere`.
+- Planner: a hinted version newer than the current one that no list holds is probed (highest first) before the
+  candidates are computed. The detail of the residual ends "; the hinted X is not in the repository" only when no
+  repository was unreadable; else "; the hinted X could not be confirmed: <shown URLs> could not be read".
+
+**Several findings of one library.** Unchanged when a repository version meets every finding's hint: the lowest one
+(same major first; another major only with `policy.allow_major` and a hint naming it; per-line alternatives inside one
+hint stay). New when none does: the newest version newer than the current one that meets at least one hint (same major
+first, the same major rule), risk `partial`, `Proposal.uncovered` = the finding ids whose hints it does not meet
+(from `InventoryItem.finding_hints`, id -> that finding's hint as `patched_versions` writes it), note "no repository
+version meets every IVAS patched hint (<hints joined by ' and '>); <t> is the newest that meets some: not met <hints>
+(<ids>); the rescan decides what is left". Nothing that meets no hint is proposed.
+
+**No usable hint (`remediation.policy.no_hint_target`: `same_major` default | `latest` | `off`).** A library whose
+findings carry no hint, or only texts that are not versions: `same_major` = the newest release of the current major in
+the union; `latest` = the newest release overall when `policy.allow_major`, else as `same_major`; never a pre-release
+without `allow_prerelease`, never a date-stamped version against a normal current one, never a `deny_versions` entry;
+evidence as for every proposal. Risk `no_hint`, note "no patched version known (IVAS gave none): the newest release
+<t> of the <n>.x line is proposed; the rescan shows whether it fixes the finding" (`overall` for `latest`; "the IVAS
+patched hint '<h>' is not a plain version" when the texts were not versions). Nothing newer: residual
+`no_candidate_version` "… and the repository has nothing newer than <cur> on the <n>.x line" (+ " (<URLs> could not be
+read)"). The next round plans from the raised version, so a library the rescan still reports is raised again only when
+a newer release exists. Mixed findings (some with a plain hint): the plain hints decide, the others are named in the note
+"IVAS patched hint(s) … are not plain versions and were not used; …". `off` = the residuals of before ("no patched
+version known (IVAS gave none) and no policy pin", "IVAS patched version hint(s) … are not plain versions; …"). The
+setting is a field of `RemediationPolicyConfig`, so it is in `policy_hash`: every policy hash changes once; a run the
+code before left stopped / waiting replans its round on resume (the graph's hash comparison), an approval recorded
+under the old hash does not match.
+
+**Residual facts.** `Residual.facts: dict[str, str]` (omitted when empty): `why` (`repo_short`, `only_major`,
+`major_not_hinted`, `no_hint_nothing_newer`, `no_hint_off`, `hint_not_plain`, `meets_hint`, `dated`, `pin`,
+`no_evidence`), `need` (the lowest version meeting every hint: the highest of each finding's lowest alternative),
+`repo_max`, `line`, `unreadable`. `detail` stays the English sentence of before. New optional fields omitted when empty:
+`Proposal.uncovered` (not in `proposal_hash`), `InventoryItem.finding_hints`, `Residual.facts`; `Record` omits an empty
+dict of `_omit_empty`. A plan of the code before reads unchanged.
+
+**report.md by library (`sbmig/remediations/report.py`).** A library = (g:a, version), case-folded. Every table has
+one row per library: 조치 완료 (all proposals of a library in one row, places listed), 사내 (rows of one library under one
+owner merged), 직접 확인, 조치 대상에서 제외, the record's round table (`라이브러리 / 버전 변경 / 제안 / …`) and the
+folded list of what is left. The vulnerability cell is "N건: <id> (<score>), …" (three shown, "외 N건"). 요약: one sentence
+with libraries and vulnerabilities before / after, table `결과 / 라이브러리` (조치 전, 조치 완료 = no finding of that
+library left, 일부만 조치(취약점이 남음), 사내 라이브러리 담당자 요청, 직접 확인 필요, 조치 대상에서 제외, 조치 후 남은 라이브러리),
+the severity table counts libraries by their worst score. The result block, the steps and every heading count
+libraries ("라이브러리 N개"). No column or heading 「구분」. 「직접 확인이 필요한 취약점」: table `위험도 / 라이브러리 / 지금
+버전 / 필요한 버전 / 취약점`, then per library a `###` heading (the library and its version) with 「필요한 조치」 (「<need> 이상으로 올려야
+합니다(지금 <cur>).」; unknown need: 「IVAS가 고친 버전을 알려 주지 않았습니다(지금 <cur>).」), one 「조치하지 못한 이유」 per
+distinct reason, 「해야 할 일」, 「들어온 경로」 or 「사용 모듈」 (`_why_todo`: facts first, else the `GROUPS` text of the
+detail's group, the translated detail for memo groups except `no_repo_version` / `variant`). The repository listing
+sentence (「저장소에 있는 버전 … 필요한 버전: … 보다 높고 …」) appears only in the record's new list 「조치하지 못한 항목의
+원래 기록」. `report.json`, `state.json` and the API keep their shape (the new optional fields aside). New i18n rules:
+`no_hint_proposed`, `no_hint_nothing_newer` (group `no_hint_newest`), `partial_target`, `hints_unused`; `repo_listed`
+reads the "could not be confirmed" ending; `RISK_KO` `no_hint` / `partial`.
+
+**Both flows.** The chained remediation and the remediation-only flow use `graph.default_components`, whose
+`RepositoryVersionSource` builds a real `RepositoryLookup`: both use the new rules. Not in this increment: a retry of a
+round without the no-hint proposals when the candidate build fails (the change set fails as a whole, as before); the page.
+
+Operators: `agent-doc/20-remediation-versions.md`, `docs/RUNBOOK.md` §6; settings: `config/default.yml`
+`remediation.policy.no_hint_target`.
+
+**Follow-up rules of v2.1z-dk (after an independent review with real Maven runs).**
+- **Candidates only from approved hosts.** `RepositoryVersionSource.versions` is the union of what an APPROVED host lists
+  (`approved(url)`: host in `allowed_hosts`) plus what `confirm` found on an approved host; a lookup with `listing` no longer
+  falls back to the first-answer list (it may be the local repository). `confirm` asks only approved repositories
+  (`RepositoryLookup.probe(…, accept=…)`), `unreadable` names approved repositories only. Every choice (hinted, partial, no
+  hint) takes the first version of its order that has evidence; a version without evidence is skipped, never the residual
+  of its own. Identity, accepted: the same proposal as before when the approved set adds no lower version that also meets
+  the hints.
+- **A version chosen without a hint never changes what other libraries share.** A `property_version` change (direct, or an
+  existing `<dependencyManagement>` entry written with a property) of a `no_hint` choice whose property another artifact
+  also uses is a `manual_review` residual, facts `why=no_hint_shared`, `property`, `others`, `target`; detail "no patched
+  version known (IVAS gave none) and the version property ${p} (<pom>) also sets the version of <others>: a version chosen
+  without a patched version does not change a shared property". In `_merge` a `no_hint` change never decides the target of
+  a group that has a hinted change.
+- **A no-hint bump that breaks the build is taken back first** (`graph._take_back_no_hint`, in `_run_build` after the first
+  failed candidate build, before the build fix loop, no LLM): every applied `no_hint` proposal gets decision `taken_back`
+  (`graph.D_TAKEN_BACK`; `to_apply` leaves it out), a `manual_review` residual with facts `why=no_hint_broke_build`,
+  `target`, `error` (the first error line, server folders written `…`) and detail "no patched version known (IVAS gave
+  none); the newest release <t> broke the candidate build and was put back: <error>"; journal `no_hint_taken_back` per
+  proposal; the candidate is made again from `accepted/` with the rest (saved with `next_node=apply` first, as
+  `_drop_ineffective`) and built once more into `rounds/<r>/build-without-newest.log` (journal `no_hint_rebuilt {ok}`).
+  Passed: the round goes on (verify, commit, freeze, rescan). Failed: as before (the build fix loop, `candidate_build_failed`).
+  Nothing left: like a round with nothing to apply. Later rounds get (`planner.TAKEN_BACK`, g:a, version) in `rejected`:
+  the same choice is a residual "…; not proposed again in this run".
+- **The flavour stays.** A choice without a hint, and a partial choice, consider only versions whose qualifier
+  (`planner._qualifier`: the text after the numbers, a separated build number and pre-release words removed; `-jre`,
+  `jakarta`, `redhat`, `v`) equals the current one's.
+- **Several findings, none covering all:** the version that covers the MOST findings (counted per finding through
+  `finding_hints`), then the LOWEST; eligible: the current major, or a higher major named by a hint with `allow_major`. A
+  finding whose hint is empty or not a version beside findings with plain hints is listed in `uncovered`, the proposal is
+  `partial`, note "finding(s) <ids> name no plain patched version (<hints>): <t> is not known to fix them; the rescan
+  decides". The partial note lists hints with ", " ("… (1.2.5, 2.0.4); <t> meets the most: not met …").
+- **Probes are bounded per plan.** A probe's time-out or refused connection counts towards the repository's failure count
+  as a listing's does (skipped for the rest of the run after `UNREACHABLE_LIMIT`); `PROBE_LIMIT` (3) per library and
+  `PROBE_PLAN_LIMIT` (30) per plan (`RepositoryVersionSource.begin_plan`, called by `plan_round`).
+- **Library groups (`sbmig/remediations/libcount.py`).** Every baseline library (g:a, version) is in exactly one group:
+  fixed (no finding of its g:a in the complete rescan), in-house, manual, raised (a committed proposal changed it, still
+  reported), other. Residuals and proposals are matched by g:a. `state.counts` gets `baseline_libraries`,
+  `changed_libraries`, `inhouse_libraries`, `manual_libraries` and, with a complete rescan, `final_libraries`,
+  `fixed_libraries`, `raised_libraries`, `other_libraries` (the page and the migration report read them; the Korean
+  migration report writes 「- 라이브러리: 조치 전 N개(취약점 M건), 조치 완료 …, 조치 후 남은 라이브러리 …」).
+- **report.md.** 「조치 완료」 = libraries with nothing left after the rescan (no rescan: 「적용한 변경」); libraries raised
+  but still reported have 「버전을 올렸지만 취약점이 남은 라이브러리」 (table with 「남은 취약점」; per library the owner's three lines right under the head line when it has an owner residual, else a 「남은 까닭」 line: partial,
+  no hint, or the hint's version still reported). The summary table lists the groups and 「합계 (조치 전)」; the head
+  sentence splits what is left the same way (「남은 1개는 …」 without 모두). No proposal id and no bare `.` (「프로젝트 루트」)
+  before the folded record. A date-stamped current version: 「<need> 이상의 일반 버전이 필요합니다」. A library already raised
+  to the newest release and still reported: 「IVAS 담당자에게 … 확인해야 합니다」. Nothing asks the requester to fix the
+  server: an unreadable repository or an unconfirmed version says 「운영 담당자에게 … 알려 주세요」. 「변경하지 않은 것」 is built
+  from the delivered change set (a failed candidate's override entry included).
+
+**Second follow-up of v2.1z-dk.**
+- **One partition** (`libcount.split`): fixed = a committed proposal changed the library AND the complete rescan reports
+  nothing for its g:a; then in-house; raised = changed and still reported; manual = not changed, a residual left (also when
+  the rescan no longer reports it: the block says so); other = the rest. A library nothing was changed for is never fixed.
+  The summary rows, the one section a library is listed in, the section headings' numbers, the head ("모두 조치" only when
+  every library is fixed), the steps, the migration report's block and `fixed_libraries` / `inhouse_libraries` /
+  `raised_libraries` / `manual_libraries` / `other_libraries` (adding up to `baseline_libraries`; `other_libraries` also
+  without a rescan) all come from it. A raised library's owner sentences are in the raised section; the project part of an
+  in-house library is in the in-house section ("… — 프로젝트에서 할 일").
+- **True sentences instead of "not in the repository":** a repository set without an approved host → residual
+  `why=no_approved_host` ("no approved repository host in the repository set (<urls>): the versions could not be checked");
+  a hinted version not probed because a per-library or per-plan limit was reached → "; the hinted <v> could not be
+  confirmed: the check limit of this run was reached" (`facts.unchecked`, `RepositoryVersionSource.unchecked`); no hint and
+  newer releases that are not eligible → `why=no_hint_not_eligible` ("… no newer release of the repository is eligible: the
+  newest, <v>, is <cause>", causes: another flavour, a pre-release by its version text, another major, date-stamped, denied);
+  a version whose major cannot be read has no "<n>.x" line. `_qualifier` drops a numeric build tail (`_362`).
+- **A round that still fails:** the head names the number of libraries of the failed change set, no proposal id; the step
+  points at the log of the build that decided the round (`rounds/<r>/build-without-newest.log` after a take-back).
+- **Steps name sections that exist** (「조치 완료」 and / or 「버전을 올렸지만 취약점이 남은 라이브러리」, 「적용한 변경」
+  without a rescan; a raised-library step of its own).
+- **Taken back together:** the to-do asks to raise the versions one at a time, starting with the library the first error's
+  file uses, or to ask the scanner's owners; it never asks the owner of a possibly innocent library to port code.
+- **Decided as it is:** with approval switched on, a no-hint proposal a person approved is taken back like any other when
+  the candidate build breaks. The hinted path may still take a version of another flavour, as before this increment.
+- **The page's count chips count libraries** (`remCountChips` in `sbmig/web/static/index.html`, fed by `counts` of
+  `GET /api/remediations/<run id>`, unfiltered for chained and remediation-only runs): 「취약 라이브러리 {baseline_libraries}개 →
+  {final_libraries}개」 (「→ 검사 전」 without a complete rescan) and 「조치 완료 {fixed_libraries}개」 when above 0, or 「버전 변경
+  {changed_libraries}개」 when `fixed_libraries` is absent; nothing fixed after a rescan = no second chip; a state without
+  `baseline_libraries` (saved by an older version) keeps the old chips 「취약점 N건 → M건」 / 「적용 N건」.

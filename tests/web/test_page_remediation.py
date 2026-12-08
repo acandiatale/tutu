@@ -3,13 +3,20 @@
 (404 → no block). Static checks on the page source, like `test_page_queue.py`."""
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 import sbmig.web
 
 PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 
 def _function(name: str) -> str:
@@ -45,7 +52,13 @@ def test_status_labels_counts_and_downloads() -> None:
                           ("SUCCEEDED", "조치 완료"), ("INCOMPLETE", "일부만 조치됨"), ("FAILED", "실패")):
         assert f"{status}: '{label}'" in SCRIPT, status
     render = _function("renderRemediation")
-    for token in ("c.baseline_findings", "c.final_findings", "c.proposals_applied", "st.reasons",
+    # the two count chips come from remCountChips: library counts, and the old finding counts for an older state
+    assert "remCountChips(c)" in render
+    chips = _function("remCountChips")
+    for token in ("c.baseline_libraries", "c.final_libraries", "c.fixed_libraries", "c.changed_libraries",
+                  "c.baseline_findings", "c.final_findings", "c.proposals_applied"):
+        assert token in chips, token
+    for token in ("st.reasons",
                   "'report.md'", "'result.zip'", "'result-verified.zip'", "'빌드 실패본'", "st.delivery.build_ok === false",
                   "st.resume", "rs.note", "st.stale", "st.message_ko || st.message"):
         assert token in render, token
@@ -133,3 +146,34 @@ def test_an_old_waiting_state_is_shown_as_ended() -> None:
     assert "(REM_KO[st.status] || st.status)" in render and "(REM_CLS[st.status] || '')" in render
     # the admin page: the same neutral word
     assert "awaiting_approval: ['', '조치 미완료']" in ADMIN
+
+
+@needs_node
+def test_count_chips_count_libraries_and_keep_the_old_chips_for_an_old_state(tmp_path):
+    states = [
+        # a complete rescan: 7 vulnerable libraries before, 2 after, 5 fixed
+        {"baseline_libraries": 7, "changed_libraries": 6, "final_libraries": 2, "fixed_libraries": 5,
+         "baseline_findings": 20, "final_findings": 4, "proposals_applied": 9},
+        # no complete rescan yet: no final count, the changed libraries instead of fixed ones
+        {"baseline_libraries": 7, "changed_libraries": 3, "baseline_findings": 20, "proposals_applied": 4},
+        # a complete rescan with nothing fixed: one chip only
+        {"baseline_libraries": 4, "changed_libraries": 2, "final_libraries": 4, "fixed_libraries": 0,
+         "baseline_findings": 6, "final_findings": 6, "proposals_applied": 2},
+        # a state saved by an older version: the two old chips exactly
+        {"baseline_findings": 20, "final_findings": 4, "proposals_applied": 9},
+        {"baseline_findings": 20, "proposals_applied": 0},
+        {},
+    ]
+    js = tmp_path / "chips.js"
+    js.write_text(_function("remCountChips") + "\nconst states = " + json.dumps(states) + ";\n"
+                  "process.stdout.write(JSON.stringify(states.map(remCountChips)));\n", encoding="utf-8")
+    p = subprocess.run([NODE, str(js)], check=False, capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert p.returncode == 0, p.stderr
+    assert json.loads(p.stdout) == [
+        [["chip", "취약 라이브러리 7개 → 2개"], ["chip ok", "조치 완료 5개"]],
+        [["chip", "취약 라이브러리 7개 → 검사 전"], ["chip ok", "버전 변경 3개"]],
+        [["chip", "취약 라이브러리 4개 → 4개"]],
+        [["chip", "취약점 20건 → 4건"], ["chip ok", "적용 9건"]],
+        [["chip", "취약점 20건 → 검사 전"]],
+        [],
+    ]

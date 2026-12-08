@@ -3345,16 +3345,21 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
         L.append(f"- {jdk}")
     counts = rem.get("counts") or {}
     counts = counts if isinstance(counts, dict) else {}
-    parts = [f"{name} {counts[key]:,}건" for key, name in (("baseline_findings", "조치 전"), ("fixed", "조치 완료"),
-                                                         ("final_findings", "조치 후 남은 취약점"))
-             if isinstance(counts.get(key), int)]
-    if parts:
-        L.append("- 취약점: " + ", ".join(parts))
+    libs = _remediation_libraries_ko(counts)
+    if libs:
+        # 조치 보고서와 같은 라이브러리 수로 쓴다. 취약점 수는 괄호 안에 함께 쓴다
+        L.append(libs)
+    else:
+        parts = [f"{name} {counts[key]:,}건" for key, name in (("baseline_findings", "조치 전"), ("fixed", "조치 완료"),
+                                                             ("final_findings", "조치 후 남은 취약점"))
+                 if isinstance(counts.get(key), int)]
+        if parts:
+            L.append("- 취약점: " + ", ".join(parts))
     n_files = _file_findings(counts)
     if n_files:
         # 파일에서 찾은 취약점은 조치 대상이 아니다. 위 개수와 섞지 않고 한 줄로만 알린다
         L.append(f"- 프로젝트 파일에서 찾은 취약점 {n_files:,}건은 위 개수에 넣지 않고 자세한 결과에 따로 적었습니다.")
-    n_inhouse = counts.get("residual_inhouse")
+    n_inhouse = counts.get("inhouse_libraries", counts.get("residual_inhouse"))
     if isinstance(n_inhouse, int) and n_inhouse > 0:
         L.append(tr("ko", "- In-house artifacts (exception possible, contact their owners): {n}", n=n_inhouse))
     if _shown_message(rem):
@@ -3370,6 +3375,24 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
             L.append("- 다른 파일: " + ", ".join(f"`{_cell(received_name(v), 120)}`" for v in others))
     L.append("")
     return L
+
+
+def _remediation_libraries_ko(counts: dict) -> str:
+    """조치 결과를 라이브러리 수로 한 줄에 쓴다. 라이브러리 수가 없는 이전 기록이면 빈 문자열을 반환한다."""
+    def n(key: str) -> int | None:
+        v = counts.get(key)
+        return v if isinstance(v, int) else None
+    before = n("baseline_libraries")
+    if before is None:
+        return ""
+    parts = [f"조치 전 {before:,}개" + (f"(취약점 {n('baseline_findings'):,}건)" if n("baseline_findings") is not None
+                                        else "")]
+    if n("fixed_libraries") is not None:
+        parts.append(f"조치 완료 {n('fixed_libraries'):,}개")
+        left = n("final_libraries") or 0
+        parts.append(f"조치 후 남은 라이브러리 {left:,}개"
+                     + (f"(취약점 {n('final_findings'):,}건)" if n("final_findings") is not None else ""))
+    return "- 라이브러리: " + ", ".join(parts)
 
 
 ANT_FLAG = "unsupported-build-tool:ant"

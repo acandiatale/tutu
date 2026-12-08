@@ -503,6 +503,20 @@ total 「(버린 시도까지 알려진 것만 T회)」); the migration's `repor
 `deploy/README.md` §6; flow, states, API and diagnosis: `agent-doc/11-remediations.md`; `sbmig remediation-resume
 --run-dir <dir>` resumes outside Kubernetes.
 
+**Which version is chosen, and what the report says about it.** The remediation reads the version list of EVERY
+repository of the set (settings mirrors, `build.repository_url`, the poms' repositories, Central) and probes the `.pom` of
+a version IVAS asks for that no list holds (at most three per library); the migration's own lookups and `sbmig
+repo-probe` still show the first repository that answers. 「저장소에 없습니다」 is written only when every repository
+answered; a repository that could not be read is named instead (「읽지 못한 저장소가 있어(<URL>) … 확인하지 못했습니다」:
+check that repository's URL and credentials). Several findings of one library: the lowest version that meets all of them;
+when none does, the newest that meets some (주의 「일부 취약점만 해결하는 버전」, `uncovered` in `plan.json`). No
+patched version from IVAS: the newest release of the current major line (`remediation.policy.no_hint_target`,
+`same_major` default, `latest`, `off`; 주의 「패치 버전 정보 없이 최신 버전으로 올림」); a rescan that still reports
+it leaves it alone until a newer release exists. Every table of `report.md` has one row per library and the summary counts
+libraries; 「직접 확인이 필요한 취약점」 says per library what is needed, why sbmig did not do it and what to do, and the
+raw listing (「저장소에 있는 버전 / 제외한 버전」) is only in the folded record. Details: `agent-doc/20-remediation-versions.md`,
+`docs/INTERFACES.md` "v2.1z-dk".
+
 **Run folder and the scanned bytes.** `remediation/` holds `original/source.zip` (the upload, never changed; served as
 `source.zip`), `original/manifest.json`, `accepted/`, `baseline/`, `rounds/<n>/`, `scans/`, `delivery/` (`result.zip`,
 `delivery.json`, a kept `result-r<k>-verified.zip` + `.json`), `state.json`, `journal.jsonl`, `remediation.log`, the two reports and

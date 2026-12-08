@@ -35,6 +35,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -819,6 +820,19 @@ def newest_stable_release(lookup: Any, group_id: str, artifact_id: str) -> tuple
         return None, f"{type(e).__name__}: {e}"
 
 
+@dataclass
+class RepositoryListing:
+    """저장소 전체에 물어본 버전 목록을 담는 클래스. 버전마다 그 버전을 목록에 준 저장소 URL을 담는다.
+
+    `versions`: version -> shown URLs (set order) whose `maven-metadata.xml` lists it. `asked`: (shown URL,
+    outcome) per repository of the set. `unreadable`: shown URLs that neither answered nor said "not found"
+    (timeout, refused connection, 401 / 403, a URL skipped after earlier failures). Local repository versions
+    are not part of it: a local copy is no evidence of what the repository serves."""
+    versions: dict[str, list[str]] = field(default_factory=dict)
+    asked: list[tuple[str, str]] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
+
+
 class RepositoryLookup:
     """저장소에서 릴리스 목록과 후보 pom을 조회하는 클래스.
     실행마다 하나를 만들고 조회 결과는 인스턴스에 캐시한다.
@@ -853,6 +867,9 @@ class RepositoryLookup:
         self._url_dead: dict[str, str] = {}                       # URL별로 이번 실행에서 다시 조회하지 않는 이유
         self._trace: dict[tuple[str, str], list[tuple[str, str]]] = {}   # (g, a)별 [(url, 결과), …]
         self._answered: dict[tuple[str, str], str] = {}           # (g, a)의 버전 목록을 준 URL
+        # 취약점 조치가 쓰는 조회 결과. 저장소 전체의 버전 목록과 버전별 pom 확인 결과다
+        self._listings: dict[tuple[str, str], RepositoryListing] = {}
+        self._probes: dict[tuple[str, str, str, bool], tuple[str, list[str]]] = {}
         self.settings_files: list[str] = []                       # 읽은 settings.xml 파일
         self.settings_missing: list[str] = []                     # 찾았지만 없거나 읽지 못한 settings 파일
         self.url_notes: list[str] = []                            # URL을 넣거나 뺀 이유
@@ -1280,6 +1297,92 @@ class RepositoryLookup:
     def versions(self, group_id: str, artifact_id: str) -> list[str]:
         """저장소나 로컬 저장소에 있는 그 아티팩트의 모든 버전을 오래된 것부터 반환한다."""
         return list(self._lookup(group_id, artifact_id)[0])
+
+    def listing(self, group_id: str, artifact_id: str) -> RepositoryListing:
+        """저장소 전체에 버전 목록을 물어보고 합친 결과를 반환한다. 버전마다 목록을 준 저장소를 기록한다.
+        읽지 못한 저장소는 ``unreadable``에 남긴다. 로컬 저장소는 보지 않는다. 예외를 던지지 않는다.
+
+        Asks the `maven-metadata.xml` of EVERY repository of `repository_urls()` (a URL skipped after earlier
+        failures counts as unreadable). Beside `_lookup`, which stops at the first repository that answers and
+        serves the migration's callers: this method never writes `_versions`, `_answered` or `_trace`, so their
+        answers do not change; it shares the per-URL failure counters (`_fetch`), so a repository that times out
+        twice here is skipped by later calls of either. Cached per (g, a). Contract: docs/INTERFACES.md
+        "v2.1z-dk"."""
+        key = (group_id, artifact_id)
+        if key in self._listings:
+            return self._listings[key]
+        out = RepositoryListing()
+        try:
+            rel = f"{group_id.replace('.', '/')}/{artifact_id}/maven-metadata.xml"
+            for url, creds, _origin in self.repository_urls():
+                shown = shown_url(url)
+                if self._url_dead.get(url):
+                    out.asked.append((shown, "skipped: did not answer earlier in this run"))
+                    out.unreadable.append(shown)
+                    continue
+                text = self._fetch(f"{url}{rel}", creds, url)
+                got = _metadata_versions(text) if text else []
+                if got:
+                    out.asked.append((shown, f"ok ({len(got)} release(s))"))
+                    for v in _sorted_unique(got):
+                        out.versions.setdefault(v, []).append(shown)
+                elif text or not self._last_error or self._last_error.startswith("HTTP 404"):
+                    out.asked.append((shown, "empty maven-metadata.xml" if text else "not found"))
+                else:
+                    out.asked.append((shown, self._last_error))
+                    out.unreadable.append(shown)
+        except Exception as e:  # noqa: BLE001 - 조회 실패는 읽지 못한 것으로 남긴다
+            log.debug("listing(%s:%s): %s", group_id, artifact_id, without_userinfo(str(e)))
+            out.unreadable.append("repository set")
+        self._listings[key] = out
+        return out
+
+    def probe(self, group_id: str, artifact_id: str, version: str, *,
+              accept: Optional[Callable[[str], bool]] = None) -> tuple[str, list[str]]:
+        """버전 하나의 pom을 저장소마다 직접 받아 보고 (그 pom을 준 저장소 URL, 읽지 못한 저장소 목록)을 반환한다.
+        찾으면 거기서 멈춘다. 아무 곳에도 없으면 URL은 빈 문자열이다. 예외를 던지지 않는다.
+        ``accept``를 주면 그 함수가 True를 돌려주는 저장소만 확인한다.
+
+        A GET of `<a>-<v>.pom` per repository in set order (what Maven asks first; a stale `maven-metadata.xml`
+        does not hide a version whose files are there), `build.repository_timeout_seconds` each. A time-out or a
+        refused connection counts towards the repository's failure count exactly as in `_fetch` (after
+        `UNREACHABLE_LIMIT` in a row it is skipped for the rest of the run, by the listing too); a skipped URL
+        counts as unreadable. Cached per (g, a, v, with or without `accept`); the caller bounds how many versions
+        it probes. URLs are shown without user info."""
+        key = (group_id, artifact_id, version, accept is not None)
+        if key in self._probes:
+            return self._probes[key]
+        found, unreadable = "", []
+        try:
+            rel = f"{group_id.replace('.', '/')}/{artifact_id}/{version}/{artifact_id}-{version}.pom"
+            for url, creds, _o in self.repository_urls():
+                shown = shown_url(url)
+                if accept is not None and not accept(url):
+                    continue
+                if self._url_dead.get(url):
+                    unreadable.append(shown)
+                    continue
+                code, why = self._status_fn(f"{url}{rel}", creds, self.timeout, "GET")
+                if code is None and str(why or "").startswith(("timeout", "unreachable")):
+                    # 목록 조회와 같이 연속 실패를 센다. 한도에 닿으면 이 실행에서 그 저장소를 다시 조회하지 않는다
+                    n = self._url_failures.get(url, 0) + 1
+                    self._url_failures[url] = n
+                    if n >= UNREACHABLE_LIMIT:
+                        self._url_dead[url] = (f"{shown} did not answer ({why}); skipped for the rest of the run")
+                        log.info("release lookup: %s did not answer %d times in a row (%s) — not asked again in this "
+                                 "run", shown, n, why)
+                elif code is not None:
+                    self._url_failures[url] = 0
+                if code in (200, 206):
+                    found = shown
+                    break
+                if code not in (404, 410):
+                    unreadable.append(shown)
+        except Exception as e:  # noqa: BLE001 - 확인하지 못한 것으로 남긴다
+            log.debug("probe(%s:%s:%s): %s", group_id, artifact_id, version, without_userinfo(str(e)))
+            unreadable.append("repository set")
+        self._probes[key] = (found, unreadable)
+        return self._probes[key]
 
     def pom_text(self, group_id: str, artifact_id: str, version: str) -> Optional[str]:
         """후보 버전의 pom 텍스트를 저장소 URL에서, 없으면 로컬 저장소에서 읽어 반환한다.

@@ -1096,6 +1096,9 @@ class RemediationPolicyConfig(BaseModel):
     deny_versions: dict[str, list[str]] = Field(default_factory=dict)   # "g:a"별로 후보에서 뺄 버전
     allow_prerelease: bool = False                            # 사전 릴리스(alpha, beta, RC, SNAPSHOT)를 후보로 쓸지 여부
     allow_major: bool = True                                  # false면 메이저 변경은 제안하지 않는다
+    # IVAS가 패치 버전을 알려 주지 않은 라이브러리에 제안할 버전. same_major는 지금 메이저의 가장 새 릴리스다
+    # latest는 allow_major가 true일 때 전체에서 가장 새 릴리스다. off면 제안하지 않고 직접 확인으로 남긴다
+    no_hint_target: Literal["same_major", "latest", "off"] = "same_major"
 
 
 class RemediationConfig(BaseModel):

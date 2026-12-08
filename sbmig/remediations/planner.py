@@ -33,6 +33,7 @@ from . import apply as _apply
 from . import inventory as _inv
 from .inhouse import inhouse_keys
 from .inventory import split_patched_versions as split_hints
+from .matching import ga_key as ga_key_of
 from .matching import same_ga, same_version
 from .models import (
     D_AUTO,
@@ -60,7 +61,9 @@ from .models import (
     RISK_BOM,
     RISK_MAJOR,
     RISK_MANAGED_OVERRIDE,
+    RISK_NO_HINT,
     RISK_PARENT,
+    RISK_PARTIAL,
     Inventory,
     InventoryItem,
     ModuleSource,
@@ -76,6 +79,17 @@ from .models import (
 log = logging.getLogger("sbmig.remediations.planner")
 
 EVIDENCE_PINS = "policy:pins"
+# 힌트 없이 고른 버전이 수정본 빌드를 깨뜨려 되돌렸다는 표시. 그래프가 rejected 키의 첫 값으로 넘긴다
+TAKEN_BACK = "no_hint_taken_back"
+TAKEN_BACK_DETAIL = ("no patched version known (IVAS gave none); the newest release {t} broke the candidate build "
+                     "and was put back")
+# 같은 라운드에서 힌트 없이 고른 버전 여럿을 함께 되돌렸을 때의 문장. 어느 것이 빌드를 깨뜨렸는지는 나누어 보지 않는다
+TAKEN_BACK_GROUP = ("no patched version known (IVAS gave none); the newest release {t} was put back together with {o} "
+                    "after the candidate build failed")
+# 목록에 없는 버전을 저장소에 직접 확인하는 수. 라이브러리마다 이만큼만 확인한다
+PROBE_LIMIT = 3
+# 계획 하나에서 하는 직접 확인의 총수. 라이브러리가 많아도 계획이 오래 걸리지 않게 한다
+PROBE_PLAN_LIMIT = 30
 # override 제안의 note에 항상 넣는 문장이다.
 # 넣은 항목은 이후 부모, BOM, 직접 의존성을 올려도 바뀌지 않는다는 경고다
 OVERRIDE_WARNING = ("later upgrades of the parent / BOM / direct dependency will NOT move this version any more — "
@@ -142,6 +156,11 @@ class RepositoryVersionSource:
         self._lookup = lookup
         self._allowed_src = allowed_hosts
         self._allowed: set[str] | None = None
+        self._confirmed: dict[tuple[str, str, str], str] = {}        # 직접 확인한 버전의 근거. 없으면 빈 문자열
+        self._probe_count: dict[tuple[str, str], int] = {}
+        self._plan_probes = 0                                         # 이 계획에서 한 직접 확인 수
+        self._unchecked: dict[tuple[str, str], set[str]] = {}          # 한도 때문에 확인하지 않은 버전
+        self._probe_unreadable: dict[tuple[str, str], list[str]] = {}
 
     @property
     def lookup(self) -> Any:
@@ -172,38 +191,152 @@ class RepositoryVersionSource:
             self._allowed = {str(h).strip().lower() for h in hosts if str(h).strip()}
         return self._allowed
 
-    def versions(self, group_id: str, artifact_id: str) -> list[str]:
-        """저장소에 있는 버전 목록을 중복 없이 ``parse_version`` 오름차순으로 반환한다.
-        조회에 실패하면 빈 목록을 반환한다."""
+    def _listing(self, group_id: str, artifact_id: str) -> Any:
+        """조회 객체가 저장소 전체 목록을 줄 수 있으면 그 결과를, 아니면 None을 반환한다."""
+        fn = getattr(self.lookup, "listing", None)
+        if not callable(fn):
+            return None
         try:
-            got = list(self.lookup.versions(group_id, artifact_id) or [])
-        except Exception as e:  # noqa: BLE001 - an unreadable repository is "no evidence", never a crash
-            log.warning("remediation versions(%s:%s): %s", group_id, artifact_id, type(e).__name__)
-            return []
+            return fn(group_id, artifact_id)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 저장소는 근거가 없는 것으로 본다
+            log.warning("remediation listing(%s:%s): %s", group_id, artifact_id, type(e).__name__)
+            return None
+
+    def _host(self, url: str) -> str:
+        try:
+            return (urlsplit(url).hostname or "").lower()
+        except ValueError:
+            return ""
+
+    def approved(self, url: str) -> bool:
+        """저장소 주소의 호스트가 승인된 호스트면 True를 반환한다."""
+        host = self._host(url)
+        return bool(host) and host in self.allowed_hosts()
+
+    def versions(self, group_id: str, artifact_id: str) -> list[str]:
+        """승인된 저장소에 있는 버전 목록을 중복 없이 ``parse_version`` 오름차순으로 반환한다.
+        승인되지 않은 호스트만 가진 버전과 로컬 저장소에만 있는 버전은 넣지 않는다. 조회에 실패하면 빈 목록이다.
+
+        With a lookup that has `listing` (the real `RepositoryLookup`): the versions an APPROVED host lists, plus the
+        versions `confirm` found on an approved host; a host that is not approved never decides a target. A lookup
+        without `listing` (test fakes) keeps its `versions` (their `evidence` decides)."""
+        got: list[str] = []
+        listing = self._listing(group_id, artifact_id)
+        if listing is not None:
+            got = [v for v, urls in listing.versions.items() if any(self.approved(u) for u in urls)]
+        else:
+            try:
+                got = list(self.lookup.versions(group_id, artifact_id) or [])
+            except Exception as e:  # noqa: BLE001 - an unreadable repository is "no evidence", never a crash
+                log.warning("remediation versions(%s:%s): %s", group_id, artifact_id, type(e).__name__)
+                got = []
+        got += [v for (g, a, v), ev in self._confirmed.items() if (g, a) == (group_id, artifact_id) and ev]
         return sorted(dict.fromkeys(v for v in got if v), key=parse_version)
+
+    def _host_evidence(self, url: str, group_id: str, artifact_id: str, version: str) -> str:
+        host = self._host(url)
+        if not host:
+            return ""
+        if host not in self.allowed_hosts():
+            log.warning("remediation: %s:%s:%s served by an unapproved repository host %s — no evidence",
+                        group_id, artifact_id, version, host)
+            return ""
+        return f"repository:{host}"
 
     def evidence(self, group_id: str, artifact_id: str, version: str) -> str:
         """``version``의 근거 "repository:<host>"를 반환한다.
-        승인된 호스트가 그 버전을 목록에 줬을 때만 반환한다. 아니면 빈 문자열이다.
+        승인된 호스트가 그 버전을 목록에 줬거나 직접 확인에서 pom을 줬을 때만 반환한다. 아니면 빈 문자열이다.
 
-        The answering URL is read from `lookup._answered[(g, a)]`."""
+        Listing first (the first approved repository of the set whose list holds the version), then a version
+        `confirm` found. A lookup without `listing` reads the answering URL from `lookup._answered[(g, a)]`."""
+        hit = self._confirmed.get((group_id, artifact_id, version))
+        if hit:
+            return hit
+        listing = self._listing(group_id, artifact_id)
+        if listing is not None:
+            url = next((u for u in listing.versions.get(version, []) if self.approved(u)), "")
+            return f"repository:{self._host(url)}" if url else ""
         if version not in self.versions(group_id, artifact_id):
             return ""
         answered = getattr(self.lookup, "_answered", {}) or {}
         url = answered.get((group_id, artifact_id))
         if not url:
             return ""          # 로컬 저장소나 출처를 모르는 목록은 근거로 인정하지 않는다
+        return self._host_evidence(url, group_id, artifact_id, version)
+
+    def begin_plan(self) -> None:
+        """계획 하나를 시작할 때 호출한다. 직접 확인 수를 계획마다 다시 센다."""
+        self._plan_probes = 0
+        self._probe_count = {}
+        self._unchecked = {}
+
+    def unchecked(self, group_id: str, artifact_id: str) -> set[str]:
+        """확인 횟수 한도 때문에 이 계획에서 직접 확인하지 않은 버전을 반환한다."""
+        return set(self._unchecked.get((group_id, artifact_id), set()))
+
+    def no_approved_host(self, group_id: str, artifact_id: str) -> list[str]:
+        """저장소 목록에 저장소는 있는데 승인된 호스트가 하나도 없으면 조회한 저장소 주소 목록을 반환한다.
+        승인된 저장소가 하나라도 있거나 목록을 알 수 없으면 빈 목록이다."""
+        listing = self._listing(group_id, artifact_id)
+        asked = [u for u, _o in (getattr(listing, "asked", []) or [])] if listing is not None else []
+        if not asked or any(self.approved(u) for u in asked):
+            return []
+        return asked
+
+    def confirm(self, group_id: str, artifact_id: str, version: str) -> str:
+        """목록에 없는 버전 하나를 승인된 저장소마다 직접 확인한다(pom을 받아 본다). 찾으면 근거를, 아니면 빈 문자열을 반환한다.
+        라이브러리마다 ``PROBE_LIMIT``개, 계획 하나에 ``PROBE_PLAN_LIMIT``개까지만 확인한다.
+        조회 객체가 확인을 지원하지 않으면 빈 문자열이다.
+
+        Only approved repositories are asked (`probe(…, accept=…)`); the found version then counts in `versions`
+        and `evidence`. Probes that could not read an approved repository are remembered for `unreadable`. A
+        repository whose probes time out is skipped for the rest of the run like one whose listing did
+        (`RepositoryLookup.probe`)."""
+        key = (group_id, artifact_id, version)
+        if key in self._confirmed:
+            return self._confirmed[key]
+        fn = getattr(self.lookup, "probe", None)
+        if not callable(fn):
+            return ""
+        done = self._probe_count.get((group_id, artifact_id), 0)
+        if done >= PROBE_LIMIT or self._plan_probes >= PROBE_PLAN_LIMIT:
+            # 한도 때문에 확인하지 않았다. 나중에 "저장소에 없다"고 쓰지 않도록 기억해 둔다
+            self._unchecked.setdefault((group_id, artifact_id), set()).add(version)
+            return ""
+        self._probe_count[(group_id, artifact_id)] = done + 1
+        self._plan_probes += 1
         try:
-            host = (urlsplit(url).hostname or "").lower()
-        except ValueError:
-            host = ""
-        if not host:
-            return ""
-        if host not in self.allowed_hosts():
-            log.warning("remediation: %s:%s:%s listed by an unapproved repository host %s — no evidence",
-                        group_id, artifact_id, version, host)
-            return ""
-        return f"repository:{host}"
+            try:
+                url, unread = fn(group_id, artifact_id, version, accept=self.approved)
+            except TypeError:
+                url, unread = fn(group_id, artifact_id, version)
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 근거가 없다
+            log.warning("remediation probe(%s:%s:%s): %s", group_id, artifact_id, version, type(e).__name__)
+            url, unread = "", ["repository set"]
+        for u in unread or []:
+            if u != "repository set" and not self.approved(u):
+                continue
+            got = self._probe_unreadable.setdefault((group_id, artifact_id), [])
+            if u not in got:
+                got.append(u)
+        ev = self._host_evidence(url, group_id, artifact_id, version) if url else ""
+        self._confirmed[key] = ev
+        return ev
+
+    def unreadable(self, group_id: str, artifact_id: str) -> list[str]:
+        """이 라이브러리를 조회할 때 읽지 못한 승인된 저장소의 주소(계정 정보 없음) 목록을 반환한다. 모두 읽었으면 빈 목록이다.
+        승인되지 않은 저장소는 넣지 않는다. 조회 객체가 저장소 전체 목록을 주지 않으면 빈 목록이다."""
+        listing = self._listing(group_id, artifact_id)
+        out = [u for u in (getattr(listing, "unreadable", []) or []) if u == "repository set" or self.approved(u)] \
+            if listing is not None else []
+        for u in self._probe_unreadable.get((group_id, artifact_id), []):
+            if u not in out:
+                out.append(u)
+        return out
+
+    def answers_everywhere(self, group_id: str, artifact_id: str) -> bool:
+        """저장소 전체에 물어볼 수 있는 조회 객체면 True를 반환한다. 그래야 "저장소에 없다"고 말할 수 있다."""
+        return callable(getattr(self.lookup, "listing", None))
 
 
 # ---------------------------------------------------------------------------------------------------- 도우미
@@ -296,6 +429,8 @@ class _Change:
     # 조치하지 못한 항목이 될 때 보고서에 넘길 모듈별 경로와 IVAS 쪽 버전 표기다. plan_round가 채운다
     sources: list[ModuleSource] = field(default_factory=list)
     reported_version: str = ""
+    # 이 버전으로 해결되지 않는 취약점 ID. 모두 해결하는 버전이 없어 일부만 해결하는 버전을 고른 경우다
+    uncovered: list[str] = field(default_factory=list)
 
 
 def _scope(item: InventoryItem) -> tuple[list[str], list[str]]:
@@ -329,7 +464,7 @@ def _variant_sources(item: InventoryItem, variant: str | None) -> list[ModuleSou
 
 
 def _residual(item: InventoryItem, reason: str, detail: str, *, variant: str | None = None,
-              modules: list[str] | None = None) -> Residual:
+              modules: list[str] | None = None, facts: dict[str, str] | None = None) -> Residual:
     # 사내 아티팩트 g:a는 inhouse_artifact 항목에만 남긴다. 다른 사유의 항목은 프로젝트가 고칠 몫이다
     # modules를 주면 그 모듈(pom 하나가 다루는 모듈)만의 항목으로 만든다
     mods = sorted(set(item.modules or [])) if modules is None else sorted(set(modules))
@@ -340,15 +475,15 @@ def _residual(item: InventoryItem, reason: str, detail: str, *, variant: str | N
                     finding_ids=list(item.finding_ids), modules=mods,
                     via=list(item.via or []),
                     inhouse=sorted(set(item.inhouse or [])) if reason == R_INHOUSE_ARTIFACT else [],
-                    sources=srcs, reported_version=item.reported_version or "")
+                    sources=srcs, reported_version=item.reported_version or "", facts=dict(facts or {}))
 
 
-def _change_residual(c: _Change, reason: str, detail: str) -> Residual:
+def _change_residual(c: _Change, reason: str, detail: str, facts: dict[str, str] | None = None) -> Residual:
     """제안이 되지 못한 변경을 조치하지 못한 항목으로 바꾼다."""
     return Residual(ga=c.ga, version=c.from_version, origin=c.origin, reason=reason, detail=detail,
                     finding_ids=list(c.finding_ids), modules=sorted(set(c.modules) | set(c.also_modules)),
                     via=list(c.via), inhouse=sorted(set(c.inhouse)) if reason == R_INHOUSE_ARTIFACT else [],
-                    sources=list(c.sources), reported_version=c.reported_version)
+                    sources=list(c.sources), reported_version=c.reported_version, facts=dict(facts or {}))
 
 
 def _inhouse_residual(item: InventoryItem) -> Residual | None:
@@ -392,102 +527,388 @@ def _fixes(v: str, alternatives: list[str]) -> bool:
     return False
 
 
-def _choose_target(item: InventoryItem, policy: Any, source: Any, current: str) -> tuple[str, str, str, list[str]]:
-    """새 버전을 고르고 (버전, 근거, 사유 코드, 메모)를 반환한다.
-    버전이 빈 문자열이면 고르지 못한 것이다. 이때 사유 코드와 설명이 함께 온다.
+@dataclass
+class _Choice:
+    """새 버전을 고른 결과를 담는 클래스. ``target``이 비어 있으면 고르지 못한 것이고 ``reason``과 ``notes``가 이유다.
+    ``facts``는 보고서가 담당자에게 쓸 문장의 재료다(필요한 버전, 저장소의 최고 버전, 읽지 못한 저장소)."""
+    target: str = ""
+    evidence: str = ""
+    reason: str = ""
+    notes: list[str] = field(default_factory=list)
+    risks: list[str] = field(default_factory=list)
+    uncovered: list[str] = field(default_factory=list)      # 이 버전으로 해결되지 않는 취약점 ID
+    facts: dict[str, str] = field(default_factory=dict)
+
+
+def _no(reason: str, note: str, **facts: str) -> _Choice:
+    return _Choice(reason=reason, notes=[note], facts={k: v for k, v in facts.items() if v})
+
+
+def _need(groups: list[list[str]]) -> str:
+    """모든 힌트를 만족하려면 적어도 필요한 버전을 반환한다. 힌트마다 가장 낮은 대안을 구해 그중 가장 높은 것이다."""
+    lows = [min(alts, key=parse_version) for alts in groups if alts]
+    return max(lows, key=parse_version) if lows else ""
+
+
+def _risks(ch: _Choice, target: str, current: str) -> list[str]:
+    """고른 버전의 주의 표시 목록을 만든다. 메이저가 바뀌면 ``major``를 더한다."""
+    out = [r for r in ch.risks if r != RISK_MAJOR]
+    return out + ([RISK_MAJOR] if _major(target) != _major(current) else [])
+
+
+def _no_hint_mode(policy: Any) -> str:
+    mode = str(getattr(policy, "no_hint_target", "same_major") or "same_major")
+    return mode if mode in ("same_major", "latest", "off") else "same_major"
+
+
+def _usable(v: str, current: str, cur_dated: bool, deny_versions: set[str], policy: Any) -> str:
+    """후보 버전이 쓸 수 있는지 보고, 쓸 수 없으면 제외 사유를, 쓸 수 있으면 빈 문자열을 반환한다.
+    현재 이하 버전은 "older"를 반환한다."""
+    if not _newer(v, current):
+        return "older"
+    if _dated(v) and not cur_dated:
+        return "date-stamped"
+    if v in deny_versions:
+        return "deny_versions"
+    if is_prerelease(v) and not policy.allow_prerelease:
+        return "prerelease"
+    return ""
+
+
+def _uncovered_ids(item: InventoryItem, groups: list[list[str]], target: str) -> list[str]:
+    """``target``이 만족하지 못하는 힌트의 취약점 ID를 반환한다. 취약점별 힌트를 모르면 빈 목록이다."""
+    out = []
+    for fid, hint in sorted((item.finding_hints or {}).items()):
+        alts = split_hints(hint)
+        if alts and alts in groups and not _fixes(target, alts):
+            out.append(fid)
+    return out
+
+
+def _probe_hints(source: Any, g: str, a: str, current: str, groups: list[list[str]], listed: list[str]) -> list[str]:
+    """IVAS가 알려 준 버전 중 목록에 없는 것을 저장소에 직접 확인한다. 찾은 버전을 더한 목록을 반환한다.
+    높은 버전부터 확인한다. 몇 개까지 확인할지는 ``source``가 정한다."""
+    confirm = getattr(source, "confirm", None)
+    if not callable(confirm):
+        return listed
+    asked = sorted({h for alts in groups for h in alts if _newer(h, current)
+                    and not any(same_version(h, v) for v in listed)}, key=parse_version, reverse=True)
+    found = [h for h in asked if confirm(g, a, h)]
+    return sorted(dict.fromkeys(listed + found), key=parse_version) if found else listed
+
+
+def _hosts(source: Any, g: str, a: str) -> list[str]:
+    fn = getattr(source, "unreadable", None)
+    try:
+        return list(fn(g, a) or []) if callable(fn) else []
+    except Exception:  # noqa: BLE001 - 모르면 모두 읽은 것으로 본다
+        return []
+
+
+def _missing_words(source: Any, g: str, a: str, missing: list[str]) -> str:
+    """IVAS가 알려 준 버전이 목록에 없을 때 쓰는 문장을 만든다.
+    저장소를 하나라도 읽지 못했으면 "없다"가 아니라 "확인하지 못했다"고 쓴다."""
+    if not missing:
+        return ""
+    unread = _hosts(source, g, a)
+    skipped = [h for h in missing if h in _unchecked(source, g, a)]
+    checked = [h for h in missing if h not in skipped]
+    out = ""
+    if checked:
+        names = ", ".join(checked)
+        if unread:
+            out += f"; the hinted {names} could not be confirmed: {', '.join(unread)} could not be read"
+        else:
+            out += f"; the hinted {names} {'is' if len(checked) == 1 else 'are'} not in the repository"
+    if skipped:
+        # 확인 횟수를 넘어 직접 확인하지 않은 버전은 "없다"고 하지 않는다
+        out += f"; the hinted {', '.join(skipped)} could not be confirmed: the check limit of this run was reached"
+    return out
+
+
+_NO_APPROVED = "no approved repository host in the repository set ({h}): the versions could not be checked"
+
+
+def _no_approved(source: Any, g: str, a: str) -> list[str]:
+    """저장소 목록에 저장소는 있는데 승인된 호스트가 하나도 없으면 조회한 저장소 주소 목록을 반환한다. 아니면 빈 목록이다."""
+    fn = getattr(source, "no_approved_host", None)
+    try:
+        return list(fn(g, a) or []) if callable(fn) else []
+    except Exception:  # noqa: BLE001 - 모르면 승인된 저장소가 있다고 본다
+        return []
+
+
+def _unchecked(source: Any, g: str, a: str) -> set[str]:
+    """확인 횟수 한도 때문에 직접 확인하지 않은 버전 집합을 반환한다."""
+    fn = getattr(source, "unchecked", None)
+    try:
+        return set(fn(g, a) or []) if callable(fn) else set()
+    except Exception:  # noqa: BLE001 - 모르면 모두 확인한 것으로 본다
+        return set()
+
+
+_QUAL_TAIL = re.compile(r"(?:[.\-_][\d.\-_]*|(?<=^v)\d+)$")
+_PRE_WORD = re.compile(r"(?:^|[.\-_])(?:alpha|beta|rc|cr|m|milestone|snapshot|preview|pre|ea|dev|a|b)[\d.\-_]*$")
+
+
+def _qualifier(v: str) -> str:
+    """버전의 숫자 부분 뒤에 붙은 한정어를 소문자로 반환한다. 한정어 끝의 빌드 번호는 뺀다. 없으면 빈 문자열이다.
+    예: "33.0.0-jre"는 "jre", "1.4.2.redhat-00003"은 "redhat", "1.3.0"은 ""."""
+    head = re.match(r"\d+(?:\.\d+)*", (v or "").strip())
+    rest = (v or "").strip()[head.end():] if head else (v or "")
+    # 숫자만 있는 꼬리(_362, -00003)는 빌드 번호다. 한정어로 보지 않는다
+    q = _QUAL_TAIL.sub("", _QUAL_TAIL.sub("", rest.lower()).lstrip(".-_"))
+    # 사전 릴리스 표시(rc1, beta2 등)는 한정어로 보지 않는다. 사전 릴리스를 쓸지는 allow_prerelease가 정한다
+    return _QUAL_TAIL.sub("", _PRE_WORD.sub("", q)).strip(".-_")
+
+
+def _first_with_evidence(source: Any, g: str, a: str, versions: list[str]) -> tuple[str, str]:
+    """주어진 순서대로 근거가 있는 첫 버전과 그 근거를 반환한다. 없으면 빈 문자열 두 개다."""
+    for v in versions:
+        ev = source.evidence(g, a, v)
+        if ev:
+            return v, ev
+    return "", ""
+
+
+def _unknown_hint_ids(item: InventoryItem) -> list[str]:
+    """버전으로 읽을 수 있는 힌트가 없는 취약점 ID를 반환한다(힌트 없음, 범위, 문장)."""
+    out = []
+    for fid, hint in sorted((item.finding_hints or {}).items()):
+        alts = split_hints(hint)
+        if not alts or not all(_apply.is_version_text(h) for h in alts):
+            out.append(fid)
+    return out
+
+
+def _no_hint_choice(item: InventoryItem, policy: Any, source: Any, current: str, mode: str,
+                    deny_versions: set[str], bad: list[str]) -> _Choice:
+    """IVAS가 패치 버전을 알려 주지 않은 라이브러리의 버전을 고른다.
+    ``same_major``면 지금 메이저의 가장 새 릴리스, ``latest``면 ``allow_major``일 때 전체에서 가장 새 릴리스다.
+    지금 버전과 한정어가 같은 버전만 본다(``-jre``는 ``-jre``, 한정어 없는 버전은 한정어 없는 버전).
+    지금보다 새 버전이 없으면 조치하지 못한 항목의 사유를 반환한다."""
+    g, a = _ga_parts(item.ga)
+    cur_dated = _dated(current)
+    listed = list(source.versions(g, a))
+    qual = _qualifier(current)
+    cands = [v for v in listed if not _usable(v, current, cur_dated, deny_versions, policy) and _qualifier(v) == qual]
+    cur_major = _major(current)
+    whole = mode == "latest" and policy.allow_major
+    pool = cands if whole else [v for v in cands if _major(v) == cur_major]
+    # 메이저 번호를 읽을 수 없는 버전(r09 등)은 버전 라인을 쓰지 않는다
+    line = "" if whole or cur_major is None or cur_dated else f"{cur_major}.x"
+    why_hint = ("the IVAS patched hint " + ", ".join(repr(h) for h in bad) + " is not a plain version"
+                if bad else "no patched version known (IVAS gave none)")
+    unread = _hosts(source, g, a)
+    if not pool:
+        nobody = [] if listed else _no_approved(source, g, a)
+        if nobody:
+            return _no(R_NO_CANDIDATE_VERSION, _NO_APPROVED.format(h=", ".join(nobody)), why="no_approved_host",
+                       hosts=", ".join(nobody))
+        newer = [v for v in listed if _newer(v, current)]
+        if newer:
+            # 새 릴리스는 있지만 고를 수 없었다. 가장 새 것과 그 까닭을 쓴다
+            # 날짜형 번호는 숫자로 가장 커 보인다. 일반 버전이 있으면 그중 가장 새 것을 쓴다
+            top = max([v for v in newer if not _dated(v)] or newer, key=parse_version)
+            cause = _not_eligible(top, current, qual, cur_dated, deny_versions, policy, whole)
+            return _no(R_NO_CANDIDATE_VERSION,
+                       f"{why_hint} and no newer release of the repository is eligible: the newest, {top}, is {cause}",
+                       why="no_hint_not_eligible", newest=top, cause=cause.split(" (", 1)[0].replace(" ", "_"),
+                       flavour=_qualifier(top), current_flavour=qual, line=line)
+        where = f" on the {line} line" if line else ""
+        note = f"{why_hint} and the repository has nothing newer than {current}{where}"
+        if unread:
+            note += f" ({', '.join(unread)} could not be read)"
+        return _no(R_NO_CANDIDATE_VERSION, note, why="no_hint_nothing_newer", line=line,
+                   unreadable=", ".join(unread))
+    target, evidence = _first_with_evidence(source, g, a, sorted(pool, key=parse_version, reverse=True))
+    if not evidence:
+        return _no(R_NO_CANDIDATE_VERSION, f"the repository gave no evidence for {max(pool, key=parse_version)}",
+                   why="no_evidence")
+    where = f"of the {line} line" if line else "overall"
+    risks = [RISK_NO_HINT] + ([RISK_MAJOR] if _major(target) != cur_major else [])
+    return _Choice(target=target, evidence=evidence, risks=risks,
+                   notes=[f"{why_hint}: the newest release {target} {where} is proposed; the rescan shows whether "
+                          "it fixes the finding"])
+
+
+def _not_eligible(v: str, current: str, qual: str, cur_dated: bool, deny_versions: set[str], policy: Any,
+                  whole: bool) -> str:
+    """지금보다 새 릴리스 ``v``를 고르지 않은 까닭을 영어 한 구절로 반환한다."""
+    if v in deny_versions:
+        return "denied by the policy"
+    if _dated(v) and not cur_dated:
+        return "date-stamped"
+    if cur_dated:
+        return "not comparable with the date-stamped current version"
+    if _qualifier(v) != qual:
+        return f"of another flavour ({_qualifier(v) or 'none'} instead of {qual or 'none'})"
+    if is_prerelease(v) and not policy.allow_prerelease:
+        return "a pre-release by its version text"
+    if not whole and _major(v) != _major(current):
+        return f"on another major ({_major(v)}.x)" if _major(v) is not None else "on another version line"
+    return "not usable"
+
+
+def _cover(v: str, item: InventoryItem, groups: list[list[str]]) -> int:
+    """``v``가 해결하는 취약점 수를 센다. 취약점별 힌트를 모르면 만족하는 힌트 줄 수다."""
+    per = [split_hints(h) for h in (item.finding_hints or {}).values()]
+    per = [alts for alts in per if alts and all(_apply.is_version_text(h) for h in alts)]
+    if per:
+        return sum(1 for alts in per if _fixes(v, alts))
+    return sum(1 for alts in groups if _fixes(v, alts))
+
+
+def _choose_target(item: InventoryItem, policy: Any, source: Any, current: str) -> _Choice:
+    """새 버전을 고른다. 고르지 못하면 ``target``이 빈 결과에 사유 코드와 설명이 담긴다.
     1. ``policy.pins``에 있으면 그 버전을 쓴다
-    2. 없으면 승인된 저장소의 버전 중 IVAS 힌트를 모두 만족하는 가장 낮은 버전을 고른다.
+    2. 없으면 승인된 저장소의 버전 중 모든 취약점의 IVAS 힌트를 만족하는 가장 낮은 버전을 고른다.
        같은 메이저를 먼저 찾고, ``allow_major``일 때만 힌트가 가리키는 더 높은 메이저를 찾는다
+    3. 모두를 만족하는 버전이 없으면 가장 많은 취약점을 해결하는 버전 중 가장 낮은 것을 고르고, 해결하지 못하는 취약점을 기록한다
+    4. 쓸 수 있는 힌트가 없으면 ``policy.no_hint_target``에 따라 가장 새 릴리스를 고른다
     예: 현재 2.12.3, 힌트 "2.12.7.1, 2.13.4.2"면 2.12.7.1 이상인 2.12.x를 먼저, 없으면 2.13.4.2 이상을 고른다.
 
     Hints: different findings AND together; the versions inside one finding's hint are per-line alternatives
     (OR): the highest alternative or above, or >= another alternative on that alternative's major.minor line
-    (`_fixes`). Residuals: a non-plain hint (a range), a date-stamped current version against normal hints, no
-    hint and no pin -> `no_candidate_version`; a current version that already meets every hint ->
-    `manual_review` (ask IVAS)."""
+    (`_fixes`). Candidates are the versions an approved host serves (`source.versions`); the first of the order
+    with evidence wins (a candidate without evidence is skipped, never a residual of its own). A hinted version
+    the listing lacks is probed (`source.confirm`) before it is called missing; "not in the repository" is
+    written only when every approved repository answered. A finding without a readable hint beside findings with
+    plain ones is listed as not covered (`partial`). Residuals: a date-stamped current version against normal
+    hints -> `no_candidate_version`; a current version that already meets every hint -> `manual_review` (ask
+    IVAS). `no_hint_target: off` restores the residuals for a missing / non-plain hint."""
     g, a = _ga_parts(item.ga)
     deny_versions = set((policy.deny_versions or {}).get(item.ga, []) or [])
     pin = (policy.pins or {}).get(item.ga)
     groups = [alts for alts in (split_hints(h) for h in item.patched_versions or []) if alts]
     if pin:
         if not _newer(pin, current):
-            return "", "", R_NO_CANDIDATE_VERSION, [f"policy pin {pin} is not newer than the current {current}"]
+            return _no(R_NO_CANDIDATE_VERSION, f"policy pin {pin} is not newer than the current {current}", why="pin")
         if pin in deny_versions:
-            return "", "", R_NO_CANDIDATE_VERSION, [f"policy pin {pin} is also listed in policy.deny_versions"]
+            return _no(R_NO_CANDIDATE_VERSION, f"policy pin {pin} is also listed in policy.deny_versions", why="pin")
         if _major(pin) != _major(current) and not policy.allow_major:
             # allow_major가 false면 서버 pin이어도 메이저 변경은 제안하지 않는다
-            return "", "", R_NO_CANDIDATE_VERSION, [f"policy pin {pin} is a major change and policy.allow_major is false"]
+            return _no(R_NO_CANDIDATE_VERSION, f"policy pin {pin} is a major change and policy.allow_major is false",
+                       why="pin")
         notes = []
         unmet = [", ".join(alts) for alts in groups
                  if all(_apply.is_version_text(h) for h in alts) and not _fixes(pin, alts)]
         if unmet:
             notes.append(f"policy pin {pin} is below the IVAS patched hint {'; '.join(unmet)}")
-        return pin, EVIDENCE_PINS, "", notes
-    if not groups:
-        return "", "", R_NO_CANDIDATE_VERSION, ["no patched version known (IVAS gave none) and no policy pin"]
+        return _Choice(target=pin, evidence=EVIDENCE_PINS, notes=notes)
+    mode = _no_hint_mode(policy)
     bad = [h for alts in groups for h in alts if not _apply.is_version_text(h)]
-    if bad:
-        # 범위나 문장을 버전으로 읽으면 엉뚱한 버전을 고른다. 사람이 확인하도록 남긴다
-        return "", "", R_NO_CANDIDATE_VERSION, [
-            "IVAS patched version hint(s) " + ", ".join(repr(h) for h in bad) + " are not plain versions; "
-            "not chosen automatically"]
+    plain = [alts for alts in groups if all(_apply.is_version_text(h) for h in alts)]
+    if mode == "off" or not plain:
+        if not groups:
+            if mode == "off":
+                return _no(R_NO_CANDIDATE_VERSION, "no patched version known (IVAS gave none) and no policy pin",
+                           why="no_hint_off")
+            return _no_hint_choice(item, policy, source, current, mode, deny_versions, [])
+        if bad:
+            if mode == "off":
+                # 범위나 문장을 버전으로 읽으면 엉뚱한 버전을 고른다. 사람이 확인하도록 남긴다
+                return _no(R_NO_CANDIDATE_VERSION,
+                           "IVAS patched version hint(s) " + ", ".join(repr(h) for h in bad) + " are not plain "
+                           "versions; not chosen automatically", why="hint_not_plain")
+            return _no_hint_choice(item, policy, source, current, mode, deny_versions, bad)
+    # 읽을 수 있는 힌트가 있는 취약점이 있으면 그 힌트로 고른다. 힌트를 읽을 수 없는 취약점은 해결했다고 보지 않는다
+    unknown = _unknown_hint_ids(item) if mode != "off" else []
+    groups = plain
     shown = "; ".join(", ".join(alts) for alts in groups)
+    need = _need(groups)
     cur_dated = _dated(current)
     if cur_dated and not any(_dated(h) for alts in groups for h in alts):
         # 날짜형 버전은 숫자로는 어떤 힌트보다 높아 보인다. 비교하지 않고 사람이 정하도록 남긴다
-        return "", "", R_NO_CANDIDATE_VERSION, [
-            f"the current version {current} is date-stamped and cannot be compared with the IVAS patched hint "
-            f"{shown}; not chosen automatically"]
+        return _no(R_NO_CANDIDATE_VERSION,
+                   f"the current version {current} is date-stamped and cannot be compared with the IVAS patched hint "
+                   f"{shown}; not chosen automatically", why="dated", need=need)
     if all(_fixes(current, alts) for alts in groups):
         # 현재 버전이 이미 힌트를 만족하면 올릴 근거가 없다. 라운드마다 올리지 않도록 IVAS 확인 요청 항목으로 남긴다
-        return "", "", R_MANUAL_REVIEW, [
-            f"IVAS still reports {current} although it meets the patched hint {shown}: ask the IVAS team to check "
-            "the finding"]
-    listed = list(source.versions(g, a))
+        return _no(R_MANUAL_REVIEW,
+                   f"IVAS still reports {current} although it meets the patched hint {shown}: ask the IVAS team to check "
+                   "the finding", why="meets_hint", need=need)
+    listed = _probe_hints(source, g, a, current, groups, list(source.versions(g, a)))
     excluded: list[str] = []
     cands: list[str] = []
+    some: list[str] = []                                 # 힌트를 하나라도 만족하는 버전
     for v in listed:
-        if not _newer(v, current):
+        why = _usable(v, current, cur_dated, deny_versions, policy)
+        if why == "older":
             continue                                     # 현재 이하 버전은 제외 목록에도 넣지 않는다
-        if _dated(v) and not cur_dated:
-            excluded.append(f"{v} (date-stamped)")
-        elif v in deny_versions:
-            excluded.append(f"{v} (deny_versions)")
-        elif is_prerelease(v) and not policy.allow_prerelease:
-            excluded.append(f"{v} (prerelease)")
+        if why:
+            excluded.append(f"{v} ({why})")
         elif not all(_fixes(v, alts) for alts in groups):
             excluded.append(f"{v} (< patched hint {shown})")
+            if any(_fixes(v, alts) for alts in groups):
+                some.append(v)
         else:
             cands.append(v)
     cands.sort(key=parse_version)
     cur_major = _major(current)
+    named = {_major(h) for alts in groups for h in alts}
     same = [v for v in cands if _major(v) == cur_major]
-    if same:
-        target = same[0]
-    else:
-        higher = [v for v in cands if (_major(v) or 0) > (cur_major or 0)]
-        if higher and not policy.allow_major:
-            return "", "", R_NO_CANDIDATE_VERSION, [
-                f"only major upgrades are available ({_cap(higher)}) and policy.allow_major is false"]
-        # 다른 메이저로 올리는 것은 IVAS 힌트가 그 메이저를 가리킬 때만 한다
-        named = {_major(h) for alts in groups for h in alts}
-        if higher and not [v for v in higher if _major(v) in named]:
-            return "", "", R_NO_CANDIDATE_VERSION, [
-                f"only other major versions are available ({_cap(higher)}) and no IVAS patched hint names that "
-                f"major (hint {shown})"]
-        higher = [v for v in higher if _major(v) in named]
-        if not higher:
-            facts = (f"repository listed {_cap(listed)}; excluded: {_cap(excluded)}; "
-                     f"needed > {current} and ≥ patched hint {shown}")
-            missing = [h for alts in groups for h in alts if not any(same_version(h, v) for v in listed)]
-            if missing:
-                facts += f"; the hinted {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not in the repository"
-            return "", "", R_NO_CANDIDATE_VERSION, [facts]
-        target = higher[0]
-    evidence = source.evidence(g, a, target)
-    if not evidence:
-        return "", "", R_NO_CANDIDATE_VERSION, [f"the repository gave no evidence for {target}"]
-    return target, evidence, "", []
+    higher_all = [v for v in cands if (_major(v) or 0) > (cur_major or 0)]
+    higher = [v for v in higher_all if _major(v) in named] if policy.allow_major else []
+    top = max(listed, key=parse_version) if listed else ""
+    same_top = max((v for v in listed if _major(v) == cur_major), key=parse_version, default="")
+    unread = ", ".join(_hosts(source, g, a))
+    target, evidence = _first_with_evidence(source, g, a, same + higher)
+    if target:
+        if not unknown:
+            return _Choice(target=target, evidence=evidence)
+        return _Choice(target=target, evidence=evidence, risks=[RISK_PARTIAL], uncovered=list(unknown),
+                       notes=[_unknown_note(item, unknown, target)])
+    # 모든 취약점을 해결하는 버전이 없다. 가장 많은 취약점을 해결하는 버전 중 가장 낮은 것을 고른다.
+    # 다른 메이저는 allow_major이고 힌트가 그 메이저를 가리킬 때만 본다. 한정어는 지금 버전과 같은 것만 본다
+    qual = _qualifier(current)
+    allowed = [v for v in some if _qualifier(v) == qual and (
+        _major(v) == cur_major or (policy.allow_major and (_major(v) or 0) > (cur_major or 0) and _major(v) in named))]
+    allowed.sort(key=lambda v: (-_cover(v, item, groups), parse_version(v)))
+    target, evidence = _first_with_evidence(source, g, a, allowed)
+    if target:
+        left = [alts for alts in groups if not _fixes(target, alts)]
+        ids = _uncovered_ids(item, groups, target)
+        every = ", ".join(", ".join(x) for x in groups)
+        notes = [f"no repository version meets every IVAS patched hint ({every}); {target} meets the most: not met "
+                 f"{', '.join(', '.join(x) for x in left)}" + (f" ({', '.join(ids)})" if ids else "")
+                 + "; the rescan decides what is left"]
+        if unknown:
+            notes.append(_unknown_note(item, unknown, target))
+        risks = [RISK_PARTIAL] + ([RISK_MAJOR] if _major(target) != cur_major else [])
+        return _Choice(target=target, evidence=evidence, notes=notes, risks=risks,
+                       uncovered=sorted(dict.fromkeys(ids + unknown)))
+    if higher_all and not policy.allow_major:
+        return _no(R_NO_CANDIDATE_VERSION,
+                   f"only major upgrades are available ({_cap(higher_all)}) and policy.allow_major is false",
+                   why="only_major", need=need, repo_max=same_top, line=f"{cur_major}.x")
+    if higher_all and not higher:
+        return _no(R_NO_CANDIDATE_VERSION,
+                   f"only other major versions are available ({_cap(higher_all)}) and no IVAS patched hint names that "
+                   f"major (hint {shown})", why="major_not_hinted", need=need, repo_max=same_top, line=f"{cur_major}.x")
+    if same or higher:
+        return _no(R_NO_CANDIDATE_VERSION, f"the repository gave no evidence for {(same + higher)[0]}",
+                   why="no_evidence")
+    if not listed:
+        nobody = _no_approved(source, g, a)
+        if nobody:
+            return _no(R_NO_CANDIDATE_VERSION, _NO_APPROVED.format(h=", ".join(nobody)), why="no_approved_host",
+                       need=need, hosts=", ".join(nobody))
+    facts = (f"repository listed {_cap(listed)}; excluded: {_cap(excluded)}; "
+             f"needed > {current} and ≥ patched hint {shown}")
+    missing = [h for alts in groups for h in alts if not any(same_version(h, v) for v in listed)]
+    facts += _missing_words(source, g, a, missing)
+    unchecked = [h for h in missing if h in _unchecked(source, g, a)]
+    return _no(R_NO_CANDIDATE_VERSION, facts, why="repo_short", need=need, repo_max=top, unreadable=unread,
+               unchecked=", ".join(unchecked))
+
+
+def _unknown_note(item: InventoryItem, ids: list[str], target: str) -> str:
+    """버전으로 읽을 수 있는 힌트가 없는 취약점을 알리는 메모를 만든다."""
+    hints = [(item.finding_hints or {}).get(i, "") for i in ids]
+    shown = ", ".join(repr(h) for h in hints if h) or "none"
+    return (f"finding(s) {', '.join(ids)} name no plain patched version ({shown}): {target} is not known to fix "
+            "them; the rescan decides")
 
 
 # 버전 property를 쓰는 곳으로 세는 요소. 이 요소의 <version>이 property를 쓰면 그 g:a도 같은 값으로 바뀐다
@@ -522,6 +943,25 @@ def _property_users(pp: Any, loc: PomLocation) -> list[tuple[str, str, Any]]:
             a = pp.interp(pf, _inv._text(_inv._kid(holder, "artifactId")))
             out.append((f"{g}:{a}", (el.text or "").strip(), pf))
     return out
+
+
+def _property_others(poms: _Poms, loc: PomLocation, ga: str) -> list[str] | None:
+    """``loc``의 버전 property를 함께 쓰는 다른 아티팩트의 g:a 목록을 반환한다.
+    pom 모델을 읽지 못하면 확인할 수 없으므로 ["(unknown)"]을 반환한다. 그러면 바꾸지 않는다."""
+    if not loc.property:
+        return []
+    try:
+        users = _property_users(poms.pp, loc)
+    except Exception as e:  # noqa: BLE001 - 확인하지 못하면 함께 쓴다고 본다
+        log.warning("remediation: users of ${%s} not determined: %s", loc.property, type(e).__name__)
+        return ["(unknown)"]
+    return sorted({u for u, _t, _pf in users if not same_ga(u, ga)})
+
+
+def _no_hint_shared(loc: PomLocation, others: list[str]) -> str:
+    return (f"no patched version known (IVAS gave none) and the version property ${{{loc.property}}} ({loc.pom}) also "
+            f"sets the version of {', '.join(others)}: a version chosen without a patched version does not change a "
+            "shared property")
 
 
 def _shared_property_problem(poms: _Poms, loc: PomLocation, ga: str, target: str, policy: Any, source: Any) -> str:
@@ -606,9 +1046,10 @@ def _change_for_one(project: Path, item: InventoryItem, policy: Any, source: Any
     if stale:
         return _residual(item, R_STALE_LOCATION, stale)
     current = item.version or loc.text
-    target, evidence, reason, notes = _choose_target(item, policy, source, current)
-    if not target:
-        return _residual(item, reason, "; ".join(notes))
+    ch = _choose_target(item, policy, source, current)
+    if not ch.target:
+        return _residual(item, ch.reason, "; ".join(ch.notes), facts=ch.facts)
+    target, evidence, notes = ch.target, ch.evidence, list(ch.notes)
     if item.origin == O_DIRECT_LITERAL:
         kind = K_DIRECT_VERSION
     elif item.origin == O_DIRECT_PROPERTY or loc.property:
@@ -616,6 +1057,13 @@ def _change_for_one(project: Path, item: InventoryItem, policy: Any, source: Any
     else:
         kind = K_OWN_MANAGEMENT_VERSION
     if kind == K_PROPERTY_VERSION:
+        # 힌트 없이 고른 버전은 다른 아티팩트도 쓰는 property를 바꾸지 않는다
+        if RISK_NO_HINT in ch.risks:
+            others = _property_others(poms, loc, item.ga)
+            if others:
+                return _residual(item, R_MANUAL_REVIEW, _no_hint_shared(loc, others),
+                                 facts={"why": "no_hint_shared", "property": loc.property, "others": ", ".join(others),
+                                        "target": target})
         # property를 함께 쓰는 아티팩트 중 목표 버전이 없는 것이 있으면 바꾸지 않는다. 직접 확인 항목으로 남긴다
         shared = _shared_property_problem(poms, loc, item.ga, target, policy, source)
         if shared:
@@ -628,11 +1076,11 @@ def _change_for_one(project: Path, item: InventoryItem, policy: Any, source: Any
         # 검증에서 실패로 치지 않는다. 다음 라운드에서 다시 계획한다
         notes.append(f"also resolved in {', '.join(also)} through another origin; this edit may not govern them — "
                      f"whatever stays at {current} is planned in the next round")
-    risks = [RISK_MAJOR] if _major(target) != _major(current) else []
+    risks = _risks(ch, target, current)
     return _Change(ga=item.ga, from_version=current, to_version=target, kind=kind,
                    edit=TextEdit(pom=loc.pom, line=loc.line, old=loc.text, new=target), evidence=evidence,
                    finding_ids=list(item.finding_ids), risks=risks, notes=notes, origin=item.origin,
-                   modules=governed, also_modules=also)
+                   modules=governed, also_modules=also, uncovered=list(ch.uncovered))
 
 
 def _managed_change(project: Path, item: InventoryItem, policy: Any) -> _Change | Residual | None:
@@ -805,22 +1253,30 @@ def _existing_entry_change(project: Path, item: InventoryItem, policy: Any, sour
     stale = _stale(project, loc)
     if stale:
         return _residual(item, R_STALE_LOCATION, stale, variant=variant, modules=scope)
-    target, evidence, reason, notes = _choose_target(item, policy, source, item.version)
-    if not target:
-        return _residual(item, reason, "; ".join(notes), variant=variant, modules=scope)
+    ch = _choose_target(item, policy, source, item.version)
+    if not ch.target:
+        return _residual(item, ch.reason, "; ".join(ch.notes), variant=variant, modules=scope, facts=ch.facts)
+    target, evidence, notes = ch.target, ch.evidence, list(ch.notes)
     kind = K_PROPERTY_VERSION if loc.property else K_OWN_MANAGEMENT_VERSION
     if loc.property:
+        # 힌트 없이 고른 버전은 다른 아티팩트도 쓰는 property를 바꾸지 않는다
+        if RISK_NO_HINT in ch.risks:
+            others = _property_others(_PomsOf(pp), loc, item.ga)
+            if others:
+                return _residual(item, R_MANUAL_REVIEW, _no_hint_shared(loc, others), variant=variant, modules=scope,
+                                 facts={"why": "no_hint_shared", "property": loc.property,
+                                        "others": ", ".join(others), "target": target})
         shared = _shared_property_problem(_PomsOf(pp), loc, item.ga, target, policy, source)
         if shared:
             return _residual(item, R_MANUAL_REVIEW, shared, variant=variant, modules=scope)
         notes.append(f"property ${{{loc.property}}} may govern other artifacts")
     notes.append(f"uses the existing <dependencyManagement> entry of {where_pom}")
-    risks = [RISK_MAJOR] if _major(target) != _major(item.version) else []
+    risks = _risks(ch, target, item.version)
     modules = _key_modules(item, variant, scope)
     return _Change(ga=item.ga, from_version=item.version, to_version=target, kind=kind,
                    edit=TextEdit(pom=loc.pom, line=loc.line, old=loc.text, new=target), evidence=evidence,
                    finding_ids=list(item.finding_ids), risks=risks, notes=notes, origin=item.origin,
-                   modules=modules, sources=_scoped_sources(item, variant, modules))
+                   modules=modules, sources=_scoped_sources(item, variant, modules), uncovered=list(ch.uncovered))
 
 
 def _override_note(item: InventoryItem, target: str, where: str = "the root pom.xml") -> str:
@@ -959,11 +1415,12 @@ def _override_change(project: Path, item: InventoryItem, policy: Any, source: An
     current = item.version
     if not _apply.is_version_text(current or ""):
         return out + [_residual(item, R_MANUAL_REVIEW, f"resolved version {current!r} is not a plain version")]
-    target, evidence, reason, notes = _choose_target(item, policy, source, current)
-    if not target:
-        return out + [_residual(item, reason, "; ".join(notes))]
+    ch = _choose_target(item, policy, source, current)
+    if not ch.target:
+        return out + [_residual(item, ch.reason, "; ".join(ch.notes), facts=ch.facts)]
+    target, evidence, notes = ch.target, ch.evidence, list(ch.notes)
     g, a = _ga_parts(item.ga)
-    risks = [RISK_MANAGED_OVERRIDE] + ([RISK_MAJOR] if _major(target) != _major(current) else [])
+    risks = [RISK_MANAGED_OVERRIDE] + _risks(ch, target, current)
     for tg, key in ready:
         t, c = _split_variant(key)
         try:
@@ -978,7 +1435,8 @@ def _override_change(project: Path, item: InventoryItem, policy: Any, source: An
                            evidence=evidence, finding_ids=list(item.finding_ids), risks=list(risks), origin=item.origin,
                            notes=[_override_note(item, target, _pom_words(pp, tg.pf)), *extra, *notes,
                                   OVERRIDE_WARNING],
-                           modules=modules, variant=key, sources=_scoped_sources(item, key, modules)))
+                           modules=modules, variant=key, sources=_scoped_sources(item, key, modules),
+                           uncovered=list(ch.uncovered)))
     return out
 
 
@@ -988,7 +1446,9 @@ def _merge(group: list[_Change], project: Path | None = None) -> _Change:
     first = group[0]
     if len(group) == 1:
         return first
-    best = max(group, key=lambda c: parse_version(c.to_version))
+    # 힌트 없이 고른 목표는 힌트가 있는 변경과 합칠 때 가장 높은 목표를 정하는 데 끼지 않는다
+    hinted = [c for c in group if RISK_NO_HINT not in c.risks]
+    best = max(hinted or group, key=lambda c: parse_version(c.to_version))
     ids: list[str] = []
     for c in group:
         ids += [i for i in c.finding_ids if i not in ids]
@@ -999,7 +1459,8 @@ def _merge(group: list[_Change], project: Path | None = None) -> _Change:
                  f"({'same artifact' if insert else 'same version line'})")
     if best is not first:
         notes.append(f"target {best.to_version} chosen for {best.ga} (highest of the merged targets)")
-    risks = sorted({r for c in group for r in c.risks if r != RISK_MAJOR})
+    risks = sorted({r for c in group for r in c.risks if r not in (RISK_MAJOR, RISK_PARTIAL, RISK_NO_HINT)}
+                   | {r for r in best.risks if r in (RISK_PARTIAL, RISK_NO_HINT)})
     if _major(best.to_version) != _major(first.from_version):
         risks.append(RISK_MAJOR)
     if insert:
@@ -1023,7 +1484,8 @@ def _merge(group: list[_Change], project: Path | None = None) -> _Change:
                    evidence=best.evidence, finding_ids=ids, risks=sorted(risks), notes=notes, origin=first.origin,
                    modules=governed, also_modules=also, via=list(first.via),
                    inhouse=sorted({x for ch in group for x in ch.inhouse}), variant=first.variant,
-                   sources=[sources[k] for k in sorted(sources)], reported_version=first.reported_version)
+                   sources=[sources[k] for k in sorted(sources)], reported_version=first.reported_version,
+                   uncovered=list(best.uncovered))
 
 
 def _governed_sources(change: _Change) -> list[ModuleSource]:
@@ -1054,7 +1516,9 @@ def plan_round(project: Path, inventory: Inventory, cfg: Any, source: Any, *, ro
     인벤토리가 불완전하면 아무것도 제안하지 않는다. 모든 항목을 ``inventory_incomplete``로 남긴다.
 
     `rejected` holds (g:a, to_version, variant, pom) for an override entry the graph dropped as ineffective in
-    this run (variant = `apply.override_variant`, "" for a plain jar); shorter keys match nothing."""
+    this run (variant = `apply.override_variant`, "" for a plain jar), and (`TAKEN_BACK`, g:a, to_version) for
+    a version chosen without a hint that the graph took back because the candidate build failed: such a
+    change is a residual (`no_hint_broke_build`), never proposed again in this run."""
     project = Path(project)
     rem = _rem(cfg)
     policy = rem.policy
@@ -1074,10 +1538,20 @@ def plan_round(project: Path, inventory: Inventory, cfg: Any, source: Any, *, ro
         return plan
     changes: list[_Change] = []
     poms = _Poms(project)
+    begin = getattr(source, "begin_plan", None)
+    if callable(begin):
+        begin()
+    taken_back = {(ga_key_of(x[1]), x[2]) for x in rejected if len(x) == 3 and x[0] == TAKEN_BACK}
     for item in items:
         for got in _change_for(project, item, policy, source, poms, parents=parents, module_overrides=module_overrides):
             if isinstance(got, Residual):
                 plan.residuals.append(got)
+                continue
+            if RISK_NO_HINT in got.risks and (ga_key_of(got.ga), got.to_version) in taken_back:
+                # 이 실행의 앞 라운드에서 빌드를 깨뜨려 되돌린 버전이다. 다시 제안하지 않는다
+                plan.residuals.append(_change_residual(
+                    got, R_MANUAL_REVIEW, f"{TAKEN_BACK_DETAIL.format(t=got.to_version)}; not proposed again in this run",
+                    facts={"why": "no_hint_broke_build", "target": got.to_version}))
                 continue
             # 나중에 diff 실패 등으로 남게 되어도 보고서가 경로와 모듈별 출처를 보여 줄 수 있도록 옮겨 둔다
             got.via, got.inhouse = list(item.via or []), sorted(set(item.inhouse or []))
@@ -1126,7 +1600,7 @@ def plan_round(project: Path, inventory: Inventory, cfg: Any, source: Any, *, ro
                      finding_ids=list(change.finding_ids), edits=[change.edit], diff=diff,
                      source_tree_hash=source_tree_hash, policy_hash=phash, note="; ".join(change.notes),
                      modules=list(change.modules), also_modules=list(change.also_modules),
-                     sources=_governed_sources(change))
+                     sources=_governed_sources(change), uncovered=list(change.uncovered))
         p.proposal_hash = p.compute_hash()
         plan.proposals.append(p)
     plan.residuals.sort(key=lambda r: (r.ga, r.version, r.reason))

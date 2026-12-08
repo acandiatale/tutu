@@ -200,9 +200,9 @@ def test_report_a_one_fixed_library_and_one_js_file(tmp_path):
     run(state, paths, lib_and_js(final_files=[js_finding()], baseline_extra=[js_finding()]))
     text = md(paths)
     head = text.split("## 요약")[0]
-    assert "취약점 1건을 모두 조치했고" in head and "jquery" not in head
+    assert "라이브러리 1개, 취약점 1건을 모두 조치했고" in head and "jquery" not in head
     summary = text.split("## 요약")[1].split("## 해야 할 일")[0]
-    assert "| 조치 전 | 1건 | 1개 |" in summary
+    assert "| 합계 (조치 전) | 1개 |" in summary
     assert ("프로젝트 파일에서 찾은 취약점 1건은 위 개수에 넣지 않고 아래 「프로젝트 파일에서 찾은 취약점」에 따로 "
             "적었습니다.") in summary
     assert "| 조치 전 프로젝트 파일 취약점 (따로 적음) | 1 |" in text
@@ -228,7 +228,7 @@ def test_report_c_file_lists_unreadable(tmp_path):
     sec = text.split("## 프로젝트 파일에서 찾은 취약점")[1].split("\n## ")[0]
     assert "파일에서 찾은 취약점 목록을 IVAS에서 읽지 못했습니다" in sec and "|" not in sec
     assert "따로 적었" not in text                                              # nothing counted, no summary line
-    assert "취약점 1건을 모두 조치했고" in text
+    assert "라이브러리 1개, 취약점 1건을 모두 조치했고" in text
     assert "프로젝트 파일 쪽 목록은 IVAS에서 끝까지 읽지 못했습니다" in text
     assert "baseline_file_findings" not in out.counts and out.counts["file_lists_unread"] == 2
 

@@ -41,6 +41,29 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
      "1.4); needed > 1.0 and ≥ patched hint 1.3, 2.0; 1.4; the hinted 1.3, 1.4 are not in the repository"),
      ["1.0", "1.1", "1.2", "1.3", "2.0", "1.4"]),
     ("no_evidence", "the repository gave no evidence for 1.2.6", ["1.2.6"]),
+    ("no_hint_proposed", ("no patched version known (IVAS gave none): the newest release 1.9.2 of the 1.x line is "
+     "proposed; the rescan shows whether it fixes the finding"), ["1.9.2", "1.x"]),
+    ("no_hint_nothing_newer", ("the IVAS patched hint '[1.2,2.0)' is not a plain version and the repository has nothing "
+     "newer than 1.4.0 on the 1.x line (https://nexus.invalid/repository/releases/ could not be read)"),
+     ["[1.2,2.0)", "1.4.0", "1.x", "https://nexus.invalid/repository/releases/"]),
+    ("partial_target", ("no repository version meets every IVAS patched hint (1.2.5, 2.0.4); 1.9.0 meets the most: "
+     "not met 2.0.4 (CVE-2026-0002); the rescan decides what is left"),
+     ["1.2.5", "2.0.4", "1.9.0", "CVE-2026-0002"]),
+    ("unknown_hints", ("finding(s) CVE-2026-0003 name no plain patched version ('[1.3,)'): 1.2.5 is not known to fix "
+     "them; the rescan decides"), ["CVE-2026-0003", "1.2.5"]),
+    ("no_hint_shared", ("no patched version known (IVAS gave none) and the version property ${kit.version} (pom.xml) "
+     "also sets the version of com.example:kit-extra: a version chosen without a patched version does not change a "
+     "shared property"), ["${kit.version}", "pom.xml", "com.example:kit-extra"]),
+    ("no_approved_host", ("no approved repository host in the repository set (http://127.0.0.1:8081/a/): the "
+     "versions could not be checked"), ["http://127.0.0.1:8081/a/"]),
+    ("no_hint_not_eligible", ("no patched version known (IVAS gave none) and no newer release of the repository is "
+     "eligible: the newest, 42.7.4, is of another flavour (none instead of jre7)"), ["42.7.4", "jre7"]),
+    ("no_hint_taken_back_group", ("no patched version known (IVAS gave none); the newest release 1.6.1 was put back "
+     "together with com.example:util-lite after the candidate build failed: App.java:[7,51] cannot find symbol"),
+     ["1.6.1", "com.example:util-lite", "App.java:[7,51] cannot find symbol"]),
+    ("no_hint_taken_back", ("no patched version known (IVAS gave none); the newest release 1.2.0 broke the candidate "
+     "build and was put back: src/main/java/App.java:[5,9] cannot find symbol; not proposed again in this run"),
+     ["1.2.0", "src/main/java/App.java:[5,9] cannot find symbol"]),
     ("major_not_hinted", ("only other major versions are available (2.0.0, 20030203.000550 (date-stamped)) and no IVAS "
      "patched hint names that major (hint 1.2.5)"), ["2.0.0", "20030203.000550", "1.2.5"]),
     ("dated_current", ("the current version 20030203.000550 is date-stamped and cannot be compared with the IVAS patched "
@@ -640,3 +663,15 @@ def test_fix_reasons_of_the_second_review():
     assert "새로 만들 수 없는 파일: app/Extra.java" in out and "must not be created" not in out
     # a loop that never started never reads as reverted, whatever the reason
     assert "되돌렸" not in i18n.ko_text("automatic build fix not started: discarded: the stored fix is not usable")
+
+
+def test_a_hinted_version_that_could_not_be_confirmed_is_not_called_missing():
+    out = i18n.ko_text("repository listed 1.0.1; excluded: nothing; needed > 1.0.1 and ≥ patched hint 1.0.5; the hinted "
+                       "1.0.5 could not be confirmed: https://nexus.invalid/repository/releases/ could not be read")
+    assert "저장소에 없습니다" not in out
+    assert out.endswith("IVAS가 알려 준 버전 중 1.0.5 버전은 읽지 못한 저장소(https://nexus.invalid/repository/releases/)가 "
+                        "있어 있는지 확인하지 못했습니다.")
+    assert i18n.detail_group("no patched version known (IVAS gave none) and the repository has nothing newer than 1.4.0 "
+                             "on the 1.x line")[0] == "no_hint_newest"
+    assert i18n.label(i18n.RISK_KO, "no_hint") == "패치 버전 정보 없이 최신 버전으로 올림"
+    assert i18n.label(i18n.RISK_KO, "partial") == "일부 취약점만 해결하는 버전"

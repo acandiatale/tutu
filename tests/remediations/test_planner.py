@@ -120,9 +120,9 @@ def test_highest_hint_wins_with_several_cves(project):
     assert plan.proposals[0].to_version == "1.2.7"
 
 
-def test_no_hint_is_no_candidate(project):
+def test_no_hint_is_no_candidate_with_the_no_hint_setting_off(project):
     src = FakeSource({"example:lib": ["1.2.4"]})
-    plan = _plan(project, [_direct(hints=())], source=src)
+    plan = _plan(project, [_direct(hints=())], cfg=_cfg(policy={"no_hint_target": "off"}), source=src)
     assert not plan.proposals
     assert plan.residuals[0].reason == "no_candidate_version" and "no patched version known" in plan.residuals[0].detail
 
@@ -396,9 +396,9 @@ def test_split_hint_shapes(project):
     assert _plan(project, [item], source=src).proposals[0].to_version == "1.2.9"
 
 
-def test_range_hint_is_no_candidate_naming_the_raw_hint(project):
+def test_range_hint_is_no_candidate_naming_the_raw_hint_with_the_no_hint_setting_off(project):
     item = _direct(version="1.2.3", hints=("[1.2.5,2.0)",))
-    plan = _plan(project, [item], source=FakeSource({"example:lib": ["1.2.5"]}))
+    plan = _plan(project, [item], cfg=_cfg(policy={"no_hint_target": "off"}), source=FakeSource({"example:lib": ["1.2.5"]}))
     assert not plan.proposals
     r = plan.residuals[0]
     assert r.reason == "no_candidate_version" and "[1.2.5,2.0)" in r.detail
@@ -500,7 +500,7 @@ def test_override_major_flag(tmp_path):
 
 def test_override_without_hint_or_candidate_is_residual(tmp_path):
     proj = _write(tmp_path, DM_POM)
-    plan = _plan(proj, [_trans(hints=())], source=FakeSource({"example:t": ["1.1"]}))
+    plan = _plan(proj, [_trans(hints=())], cfg=_cfg(policy={"no_hint_target": "off"}), source=FakeSource({"example:t": ["1.1"]}))
     assert not plan.proposals and plan.residuals[0].reason == "no_candidate_version"
     plan = _plan(proj, [_trans(hints=("1.2",))], source=FakeSource({"example:t": ["1.1"]}))
     assert not plan.proposals and plan.residuals[0].reason == "no_candidate_version"

@@ -103,13 +103,13 @@ def _plain(v: Any) -> Any:
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
         # ``_omit_none`` 필드는 None이면 넣지 않는다. 이전 버전이 쓴 JSON과 같게 두기 위해서다
         omit = getattr(v, "_omit_none", ())
-        # ``_omit_empty`` 필드는 빈 목록이나 빈 문자열이면 넣지 않는다
+        # ``_omit_empty`` 필드는 빈 목록, 빈 문자열, 빈 dict면 넣지 않는다
         empty = getattr(v, "_omit_empty", ())
         # ``_omit_false`` 필드는 False면 넣지 않는다
         false = getattr(v, "_omit_false", ())
         return {f.name: _plain(getattr(v, f.name)) for f in dataclasses.fields(v)
                 if not (f.name in omit and getattr(v, f.name) is None)
-                and not (f.name in empty and getattr(v, f.name) in ([], ""))
+                and not (f.name in empty and getattr(v, f.name) in ([], "", {}))
                 and not (f.name in false and getattr(v, f.name) is False)}
     if isinstance(v, (list, tuple)):
         return [_plain(x) for x in v]
@@ -467,7 +467,10 @@ class InventoryItem(Record):
     reported_version: str = ""
     # 이 버전으로 해석된 의존성의 "<type>/<classifier>" 목록. 일반 jar만 있으면 비어 있다
     variants: list[str] = field(default_factory=list)
+    # 취약점 ID별 패치 버전 힌트(``patched_versions``의 한 줄과 같은 표기). 힌트가 없으면 빈 문자열이다
+    finding_hints: dict[str, str] = field(default_factory=dict)
     _nested = {"location": PomLocation, "manager_location": PomLocation, "sources": ModuleSource}
+    _omit_empty = ("finding_hints",)
 
 
 @dataclass
@@ -489,6 +492,10 @@ K_PARENT_VERSION = "parent_version"               # <parent><version>
 K_BOM_VERSION = "bom_version"                     # import한 BOM의 <version>
 # 제안의 위험 표시. 보고서가 주의할 변경으로 보여 준다
 RISK_MAJOR, RISK_PARENT, RISK_BOM, RISK_MANAGED_OVERRIDE = "major", "parent", "bom", "managed_override"
+# IVAS가 패치 버전을 알려 주지 않아 저장소의 가장 새 릴리스를 고른 제안
+RISK_NO_HINT = "no_hint"
+# 모든 취약점을 해결하는 버전이 없어 일부만 해결하는 버전을 고른 제안. 해결하지 못하는 ID는 ``Proposal.uncovered``다
+RISK_PARTIAL = "partial"
 
 # 제안의 결정 상태. 계획의 제안은 모두 적용한다
 D_AUTO = "auto"
@@ -548,7 +555,10 @@ class Proposal(Record):
     also_modules: list[str] = field(default_factory=list)
     # 모듈마다 라이브러리가 들어온 경로. 보고서에 쓰며 ``proposal_hash``에 넣지 않는다
     sources: list["ModuleSource"] = field(default_factory=list)
+    # 이 버전으로 해결되지 않는 취약점 ID. 일부만 해결하는 제안(``partial``)에만 있다. 해시에 넣지 않는다
+    uncovered: list[str] = field(default_factory=list)
     _nested = {"edits": TextEdit, "sources": ModuleSource}
+    _omit_empty = ("uncovered",)
 
     def compute_hash(self) -> str:
         """``proposal_hash``를 계산한다. decision / note / modules / also_modules는 해시에 넣지 않는다."""
@@ -575,7 +585,10 @@ class Residual(Record):
     # 모듈마다 들어온 경로(``InventoryItem.sources``의 복사본)와 IVAS 쪽 버전 표기
     sources: list[ModuleSource] = field(default_factory=list)
     reported_version: str = ""
+    # 보고서가 담당자용 문장을 만들 때 쓰는 정보(why, need, repo_max, line, unreadable). 비어 있으면 저장하지 않는다
+    facts: dict[str, str] = field(default_factory=dict)
     _nested = {"sources": ModuleSource}
+    _omit_empty = ("facts",)
 
 
 @dataclass

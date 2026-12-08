@@ -46,8 +46,10 @@ KIND_KO: dict[str, str] = {
 }
 RISK_KO: dict[str, str] = {
     "major": "메이저 버전 변경", "parent": "부모 pom 변경", "bom": "BOM 변경", "managed_override": "dependencyManagement 항목 추가",
+    "no_hint": "패치 버전 정보 없이 최신 버전으로 올림", "partial": "일부 취약점만 해결하는 버전",
 }
-DECISION_KO: dict[str, str] = {"auto": "자동 적용", "ineffective": "효과가 없어 다시 뺌"}
+DECISION_KO: dict[str, str] = {"auto": "자동 적용", "ineffective": "효과가 없어 다시 뺌",
+                               "taken_back": "빌드가 실패해 되돌림"}
 # 사유 코드(models.R_*와 chain_budget)의 짧은 한국어 이름.
 # 표, 묶음 제목, 화면 표시에 쓰며 자세한 설명은 report._REASON_KO에 있다
 REASON_KO: dict[str, str] = {
@@ -75,6 +77,10 @@ COUNT_KO: dict[str, str] = {
     "baseline_file_findings": "조치 전 프로젝트 파일 취약점 (따로 적음)",
     "final_file_findings": "조치 후 프로젝트 파일 취약점 (따로 적음)",
     "file_lists_unread": "프로젝트 파일 목록을 읽지 못한 검사",
+    "baseline_libraries": "조치 전 라이브러리", "changed_libraries": "버전을 바꾼 라이브러리",
+    "fixed_libraries": "조치 완료 라이브러리", "raised_libraries": "버전을 올렸지만 취약점이 남은 라이브러리",
+    "inhouse_libraries": "사내 라이브러리 담당자 요청 라이브러리", "manual_libraries": "직접 확인 필요 라이브러리",
+    "other_libraries": "그 밖에 남은 라이브러리", "final_libraries": "조치 후 남은 라이브러리",
 }
 FINDING_KIND_KO: dict[str, str] = {
     "library": "라이브러리", "file_component": "파일 컴포넌트", "file_component_potential": "파일 컴포넌트(추정)",
@@ -323,6 +329,20 @@ class _Rule:
     group: str = ""
 
 
+def _cause_ko(c: str) -> str:
+    """새 릴리스를 고르지 않은 까닭(planner._not_eligible의 영어 구절)을 한국어로 바꾼다."""
+    m = re.fullmatch(r"of another flavour \((?P<a>[^ ]+) instead of (?P<b>[^ )]+)\)", c)
+    if m:
+        return f"형식이 다름, 지금은 {m['b']}, 새 릴리스는 {m['a']}".replace("none", "한정어 없음")
+    m = re.fullmatch(r"on another major \((?P<m>\S+)\)", c)
+    if m:
+        return f"다른 메이저 버전 {m['m']}"
+    return {"denied by the policy": "서버 정책에서 금지한 버전", "date-stamped": "날짜로 번호를 매긴 버전",
+            "not comparable with the date-stamped current version": "지금 버전이 날짜 번호라 비교할 수 없음",
+            "a pre-release by its version text": "버전 표기로 보아 정식 릴리스가 아님",
+            "on another version line": "다른 버전 라인"}.get(c, c)
+
+
 GROUPS: dict[str, _Group] = {
     "not_auto_origin": _Group("자동 수정 대상이 아님",
                               "이 항목은 자동으로 수정하지 않습니다. 담당 팀에서 직접 확인해 주세요.", False),
@@ -362,6 +382,13 @@ GROUPS: dict[str, _Group] = {
                              "pom의 dependencies 한 곳에 같은 의존성이 두 번 이상 선언되어 있어 자동으로 수정하지 않았습니다. "
                              "중복된 선언 하나를 지운 뒤 버전을 올려 주세요."),
     "no_repo_version": _Group("저장소에 올릴 수 있는 버전 없음", "승인된 저장소에 패치 버전 조건을 만족하는 버전이 없습니다."),
+    "no_hint_shared": _Group("여러 라이브러리가 함께 쓰는 버전 property (패치 버전 정보 없음)",
+                             "IVAS가 패치 버전을 알려 주지 않았고, 버전을 정하는 property를 다른 라이브러리도 씁니다."),
+    "no_hint_broke": _Group("가장 새 릴리스에서 빌드 실패",
+                            "패치 버전 정보 없이 올린 가장 새 릴리스에서 빌드가 실패해 원래 버전으로 되돌렸습니다."),
+    "no_approved_host": _Group("승인된 저장소 없음", "버전을 확인할 승인된 저장소가 없습니다.", False),
+    "no_hint_newest": _Group("패치 버전 정보도 새 버전도 없음",
+                             "IVAS가 패치 버전을 알려 주지 않았고, 저장소에 지금보다 새 릴리스도 없습니다.", False),
     "no_evidence": _Group("저장소에서 버전 확인 실패", "올릴 버전은 정했지만 승인된 저장소에서 그 버전을 확인하지 못했습니다."),
     "parent_pin_no_text": _Group("서버 정책의 부모 pom·BOM 버전을 적용할 곳 없음",
                                  "서버 정책이 부모 pom 또는 BOM의 버전을 지정했지만, 프로젝트 pom에 그 버전 표기가 없습니다."),
@@ -639,10 +666,77 @@ RULES: list[_Rule] = [
                   f"{g['miss']}의 {g['t']} 버전이 없어 property를 자동으로 바꾸지 않았습니다."), "shared_property"),
     _r("repo_listed",
        r"repository listed (?P<listed>.+?); excluded: (?P<excl>.+?); needed > (?P<cur>\S+) and ≥ patched hint (?P<hint>.+?)"
-       r"(?:; the hinted (?P<miss>.+) (?:is|are) not in the repository)?",
+       r"(?:; the hinted (?P<miss>.+?) (?:is|are) not in the repository"
+       r"|; the hinted (?P<unc>.+?) could not be confirmed: (?P<u>.+?) could not be read)?"
+       r"(?:; the hinted (?P<lim>.+?) could not be confirmed: the check limit of this run was reached)?",
        lambda g: (f"저장소에 있는 버전: {_vlist(g['listed'])}. 제외한 버전: {_vlist(g['excl'])}. 필요한 버전: {g['cur']} 보다 "
                   f"높고 패치 버전 {g['hint']} 이상."
-                  + (f" IVAS가 알려 준 버전 중 {g['miss']} 버전은 저장소에 없습니다." if g.get("miss") else "")), "no_repo_version"),
+                  + (f" IVAS가 알려 준 버전 중 {g['miss']} 버전은 저장소에 없습니다." if g.get("miss") else "")
+                  + (f" IVAS가 알려 준 버전 중 {g['unc']} 버전은 읽지 못한 저장소({g['u']})가 있어 있는지 확인하지 "
+                     "못했습니다." if g.get("unc") else "")
+                  + (f" IVAS가 알려 준 버전 중 {g['lim']} 버전은 이번 실행의 확인 횟수를 넘어 저장소에 있는지 확인하지 "
+                     "못했습니다." if g.get("lim") else "")), "no_repo_version"),
+    _r("no_approved_host",
+       r"no approved repository host in the repository set \((?P<h>.+)\): the versions could not be checked",
+       lambda g: (f"조회한 저장소({g['h']}) 가운데 승인된 호스트가 하나도 없어 버전을 확인하지 못했습니다."),
+       "no_approved_host"),
+    _r("no_hint_not_eligible",
+       r"(?:no patched version known \(IVAS gave none\)|the IVAS patched hint (?P<h>.+?) is not a plain version) and "
+       r"no newer release of the repository is eligible: the newest, (?P<t>\S+), is (?P<c>.+)",
+       lambda g: ((f"IVAS가 알려 준 패치 버전({g['h']})이 버전 형식이 아니고," if g.get("h")
+                   else "IVAS가 패치 버전을 알려 주지 않았고,")
+                  + f" 저장소의 더 새 릴리스 가운데 고를 수 있는 것이 없었습니다(가장 새 것 {g['t']}: {_cause_ko(g['c'])})."),
+       "no_hint_newest"),
+    _r("no_hint_proposed",
+       r"(?:no patched version known \(IVAS gave none\)|the IVAS patched hint (?P<h>.+?) is not a plain version): "
+       r"the newest release (?P<t>\S+) (?:of the (?P<line>\S+) line|overall) is proposed; the rescan shows whether it "
+       r"fixes the finding",
+       lambda g: ((f"IVAS가 알려 준 패치 버전({g['h']})이 버전 형식이 아니어서" if g.get("h")
+                   else "IVAS가 패치 버전을 알려 주지 않아")
+                  + (f" 지금 쓰는 {g['line']} 버전 중 저장소에 있는 가장 새 릴리스({g['t']})로 올렸습니다." if g.get("line")
+                     else f" 저장소에 있는 가장 새 릴리스({g['t']})로 올렸습니다.")
+                  + " 이 버전에서 취약점이 해결되었는지는 재검사 결과로 확인합니다.")),
+    _r("no_hint_nothing_newer",
+       r"(?:no patched version known \(IVAS gave none\)|the IVAS patched hint (?P<h>.+?) is not a plain version) and "
+       r"the repository has nothing newer than (?P<cur>\S+)(?: on the (?P<line>\S+) line)?"
+       r"(?: \((?P<u>.+) could not be read\))?",
+       lambda g: ((f"IVAS가 알려 준 패치 버전({g['h']})이 버전 형식이 아니고," if g.get("h")
+                   else "IVAS가 패치 버전을 알려 주지 않았고,")
+                  + f" 저장소에 지금 버전({g['cur']})보다 새 "
+                  + (f"{g['line']} 릴리스가 없습니다." if g.get("line") else "릴리스가 없습니다.")
+                  + (f" 읽지 못한 저장소가 있습니다({g['u']})." if g.get("u") else "")), "no_hint_newest"),
+    _r("partial_target",
+       r"no repository version meets every IVAS patched hint \((?P<all>.+?)\); (?P<t>\S+) meets the most: not met "
+       r"(?P<left>.+?)(?: \((?P<ids>[^()]+)\))?; the rescan decides what is left",
+       lambda g: (f"IVAS가 알려 준 패치 버전({g['all']})을 모두 만족하는 버전이 저장소에 없어, 가장 많은 취약점을 해결하는 "
+                  f"버전({g['t']})으로 올렸습니다. 만족하지 못한 패치 버전: {g['left']}"
+                  + (f"({g['ids']})" if g.get("ids") else "") + ". 남는 취약점은 재검사 결과로 확인합니다.")),
+    _r("unknown_hints",
+       r"finding\(s\) (?P<ids>{A}) name no plain patched version \((?P<h>.+?)\): (?P<t>\S+) is not known to fix them; "
+       r"the rescan decides",
+       lambda g: (f"패치 버전을 버전으로 읽을 수 없는 취약점({g['ids']})은 이 버전({g['t']})으로 해결되는지 알 수 없습니다. "
+                  "재검사 결과로 확인합니다.")),
+    _r("no_hint_shared",
+       r"no patched version known \(IVAS gave none\) and the version property \$\{(?P<p>[^}]*)\} \((?P<pom>\S+)\) also "
+       r"sets the version of (?P<others>.+): a version chosen without a patched version does not change a shared "
+       r"property",
+       lambda g: (f"IVAS가 패치 버전을 알려 주지 않았고, {g['pom']}의 버전 property(${{{g['p']}}})는 다른 라이브러리"
+                  f"({g['others']})의 버전도 정합니다. 패치 버전 정보 없이 고른 버전으로는 이 property를 바꾸지 "
+                  "않습니다."), "no_hint_shared"),
+    _r("no_hint_taken_back_group",
+       r"no patched version known \(IVAS gave none\); the newest release (?P<t>\S+) was put back together with "
+       r"(?P<o>.+?) after the candidate build failed(?:: (?P<err>.+?))?(?P<again>; not proposed again in this run)?",
+       lambda g: (f"IVAS가 패치 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올렸지만(버전 {g['t']}), 패치 버전 정보 없이 "
+                  f"올린 다른 라이브러리({g['o']})와 함께 수정본 빌드가 실패해 모두 원래 버전으로 되돌렸습니다."
+                  + (f" 첫 오류: `{g['err']}`." if g.get("err") else "")
+                  + (" 이 실행에서는 다시 올리지 않습니다." if g.get("again") else "")), "no_hint_broke"),
+    _r("no_hint_taken_back",
+       r"no patched version known \(IVAS gave none\); the newest release (?P<t>\S+) broke the candidate build and was "
+       r"put back(?:: (?P<err>.+?))?(?P<again>; not proposed again in this run)?",
+       lambda g: (f"IVAS가 패치 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올려 보았지만, 그 버전({g['t']})에서는 "
+                  "수정본 빌드가 실패해 원래 버전으로 되돌렸습니다."
+                  + (f" 첫 오류: `{g['err']}`." if g.get("err") else "")
+                  + (" 이 실행에서는 다시 올리지 않습니다." if g.get("again") else "")), "no_hint_broke"),
     _r("no_evidence", r"the repository gave no evidence for (?P<t>\S+)",
        lambda g: f"승인된 저장소에서 {g['t']} 버전을 확인하지 못했습니다.", "no_evidence"),
     _r("parent_pin_no_text",

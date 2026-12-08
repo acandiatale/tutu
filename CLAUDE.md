@@ -1643,6 +1643,56 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   company: switch `upgrade.enabled` / `convert.enabled` on again after the demo and drop the hand-edited
   `hidden`. **Lesson:** the page was checked by the PM in a real browser (Playwright) and by a reviewer with
   one; the node-run page tests alone had passed with the "예 sends another way than the default" defect in.
+- **The remediation: the newest release when the scanner names no patched version, one lookup over every
+  approved repository, and a report that counts libraries (2026-12-08, v2.1z-dk).** The user after the demo:
+  "IVAS에 패치 버전 정보 없으면, nexus에서 최신 버전 적용 하도록", "적용해야 할 버전중에 제일 높은버전으로",
+  "저장소에 있는데 저장소에 없다고 표시되는 버그가 있는거 같은데", "취약점 구분도 라이브버리 기준으로만 표시하자.
+  보는 나도 햇갈려", and about the owners' section "필요한 버전 보다 높고 패치 버전이상. 이런게 뭘 말하는지
+  모르겠어". Contract `docs/INTERFACES.md` "v2.1z-dk", operators `agent-doc/20-remediation-versions.md`.
+  Rules that are easy to break:
+  (1) **"Not in the repository" is said only after it was looked for.** The bug was real: the lookup took
+  the version list of the FIRST repository that answered. Now `planner.RepositoryVersionSource` joins the
+  lists of every APPROVED host, asks for the pom of a version a list lacks (`RepositoryLookup.probe`,
+  bounded per plan), and has its own sentences for a repository that could not be read, a set without any
+  approved host, and a library past the check limit. The migration's callers of `RepositoryLookup._lookup`
+  are untouched.
+  (2) **A version only an unapproved host lists is never a candidate**, not even to be "confirmed" by an
+  approved one afterwards.
+  (3) **A version chosen without a hint is a guess and is treated as one**
+  (`remediation.policy.no_hint_target: same_major | latest | off`, default `same_major`, in the policy
+  hash): the same flavour only (`planner._qualifier`), never a pre-release, never a property another
+  artifact shares, never the reason a hinted sibling moves; risk `no_hint` and a marked row in the report.
+  (4) **A guess that breaks the candidate build is put back before anything else**
+  (`graph._take_back_no_hint`: after the first failed candidate build, before the fix loop, no LLM; all
+  no-hint proposals of the round together; one more build; never proposed again in the run). Before this
+  one breaking guess sank a round that held a 9.1 fix. Nothing that was put back is recorded as applied,
+  and such a run never ends `SUCCEEDED`.
+  (5) **Several findings: the highest hint; when nothing meets all, the version that meets the most, then
+  the lowest**, marked `partial` with the findings it does not cover.
+  (6) **One partition of the libraries** (`sbmig/remediations/libcount.py` `split`) feeds the summary, the
+  ONE section a library stands in, the headings, the head sentence, the steps, the migration report's block,
+  `state.counts.*_libraries` and the page's two chips. In this order: `fixed` (changed by this run AND
+  nothing reported by a complete rescan), `inhouse`, `raised` (changed, still reported), `manual` (not
+  changed, something left for the owners), `other`; they add up to `baseline_libraries`. A library nothing
+  was changed for is never 조치 완료, also when the rescan no longer reports it.
+  (7) **"Not in the repository" has three neighbours with their own sentences**: no approved host in the
+  repository set, the check limit of the run reached, a newer release that is not eligible (the cause is
+  named: another major, another flavour, a pre-release, a date-stamped number, a denied version).
+  (8) **A reader never meets a proposal id or the same reason twice.** Ids live in the collapsed record;
+  a raised library with something for the owners shows their three lines and no 「남은 까닭」 line.
+  Known limits: the guesses of a round are put back together (the report says the culprit was not
+  identified and tells the owners to raise them one by one); with approval switched on an approved guess
+  is put back like any other; a library whose CURRENT version looks like a pre-release is never raised
+  without a hint; a library counted in-house for some modules and changed for others still shows its
+  applied change in the raised section; the group `other` has a summary row and no section; no real Nexus
+  was asked; the union may choose a lower version than the first repository alone would have.
+  **Lessons:** the user's "it is there and you say it is not" was a one-line cause (`_lookup` returns at
+  the first answering repository) that three weeks of remediation reviews had not found, because every test
+  repository was a single one: a fake with ONE of something cannot show a rule about several. The review's
+  most valuable finding was not in the new code but in what the new feature meets (a guess inside a change
+  set that fails as a whole): when a feature adds a less certain kind of change, decide what happens when
+  it is wrong before shipping it. And three counts all called 조치 완료 (changed, resolved findings, clean
+  libraries) had lived side by side: a word a reader counts with needs one definition and one function.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

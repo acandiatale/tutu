@@ -26,7 +26,7 @@ from typing import Any
 
 from sbmig.core import scrub as _scrub
 
-from . import fsops, i18n
+from . import fsops, i18n, libcount
 from .inhouse import FRAMEWORK_GROUP
 from .matching import finding_key, ga_key
 from .i18n import (
@@ -48,6 +48,8 @@ from .i18n import (
     severity_thresholds,
 )
 from .models import (
+    RISK_NO_HINT,
+    RISK_PARTIAL,
     AWAITING_CONFIRMATION,
     D_AUTO,
     E_INSERT,
@@ -120,8 +122,8 @@ _REASON_KO: dict[str, tuple[str, str]] = {
                           "**남은 취약점 확인하기** — 「처리 기록」의 남은 취약점 전체 목록을 확인하고 담당 팀에서 조치해 "
                           "주세요."),
     "manual_review": ("자동으로 조치할 수 없는 항목이 있습니다.",
-                      "**직접 확인하기** — 「직접 확인이 필요한 취약점」의 항목은 자동으로 조치할 수 없습니다. 항목별 사유를 "
-                      "확인하고 담당 팀에서 조치해 주세요."),
+                      "**직접 확인하기** — 「직접 확인이 필요한 취약점」의 라이브러리는 자동으로 조치하지 못했습니다. "
+                      "라이브러리마다 적은 「해야 할 일」대로 조치해 주세요."),
     "no_candidate_version": ("승인된 저장소나 서버 정책에서 올릴 수 있는 버전을 찾지 못한 항목이 있습니다.",
                              "**올릴 버전 정하기** — 버전을 찾지 못한 항목은 담당 팀에서 버전을 정하거나, 운영 담당자에게 "
                              "서버 정책에 버전 지정을 추가해 달라고 요청해 주세요."),
@@ -494,6 +496,11 @@ def _reason_text(state: RemediationState, code: str) -> tuple[str, str]:
         what = (f"라운드 {_last_round(state)}의 {head} 그 라운드의 변경은 버렸습니다. 결과 ZIP은 라운드 {d.round}에서 "
                 "빌드와 재검사를 마친 상태이며, 실패한 변경은 들어 있지 않습니다.")
     n = str(_last_round(state))
+    if code == "candidate_build_failed":
+        # 라운드를 끝낸 빌드의 로그를 가리킨다. 힌트 없이 올린 버전을 되돌린 뒤 다시 빌드했으면 그 로그다
+        rs = next((x for x in state.rounds if x.round == _last_round(state)), None)
+        if rs is not None and rs.build is not None and rs.build.log:
+            step = step.replace("`rounds/<n>/build.log`", f"`{rs.build.log}`")
     return what.replace("<n>", n), step.replace("<n>", n)
 
 
@@ -645,12 +652,12 @@ def _unfixed_line(state: RemediationState) -> str:
     return i18n.fix_failed_ko(getattr(fix, "reason", ""))
 
 
-def _with_count(step: str, count: int | None, unit: str = "건") -> str:
-    """할 일 제목 뒤에 "(N건)"을 붙인다. 개수를 모르거나 0이면 제목을 그대로 반환한다."""
+def _with_count(step: str, count: int | None, unit: str = "건", noun: str = "") -> str:
+    """할 일 제목 뒤에 "(N건)"이나 "(라이브러리 N개)"를 붙인다. 개수를 모르거나 0이면 제목을 그대로 반환한다."""
     if not count:
         return step
     head, sep, rest = step.partition("** — ")
-    return f"{head} ({count}{unit}){sep}{rest}" if sep else step
+    return f"{head} ({noun}{count}{unit}){sep}{rest}" if sep else step
 
 
 def _next_steps(state: RemediationState, fx: "_Facts | None" = None) -> list[str]:
@@ -675,26 +682,48 @@ def _next_steps(state: RemediationState, fx: "_Facts | None" = None) -> list[str
         if state.delivery is not None and state.delivery.build_tolerated and state.delivery.round > 0:
             out.append(_TOLERATED_BUILD_STEP)
         codes = [c for c in codes if c != "baseline_build_failed"]
-    others = [_reason_text(state, c)[1] for c in codes
-              if c not in (R_INHOUSE_ARTIFACT, "manual_review", "residual_findings")]
+    # 버전을 찾지 못한 라이브러리는 직접 확인 절의 라이브러리별 「해야 할 일」이 안내한다. 같은 할 일을 따로 두지 않는다
+    covered = (R_INHOUSE_ARTIFACT, "manual_review", "residual_findings") + (("no_candidate_version",) if manual else ())
+    others = [_reason_text(state, c)[1] for c in codes if c not in covered]
     if state.status in (FAILED, STOPPED, INTERRUPTED, AWAITING_CONFIRMATION):
         # 실패, 중단, 확인 대기는 원인부터 해결해야 다음 단계로 갈 수 있다. 그래서 앞에 둔다
         out += others
         others = []
     if fx is not None:
-        auto = _auto_risky_step(fx.committed)
+        auto = _auto_risky_step(fx.committed, fx)
         if auto:
             out.append(auto)
-    if inhouse or R_INHOUSE_ARTIFACT in codes:
-        # 사유 코드에 빠져 있어도 사내 아티팩트 항목이 있으면 항상 담당자 연락이 필요하다
-        out.append(_with_count(_reason_text(state, R_INHOUSE_ARTIFACT)[1],
-                               fx.matching(fx.inhouse) if fx is not None else None))
-    if manual or "manual_review" in codes:
-        out.append(_with_count(_reason_text(state, "manual_review")[1],
-                               fx.matching(fx.manual) if fx is not None else None))
-    elif "residual_findings" in codes:
-        out.append(_with_count(_reason_text(state, "residual_findings")[1],
-                               len(fx.f_act) if fx is not None and fx.final_ok else None))
+        # 할 일은 보고서에 있는 절만 가리킨다. 라이브러리 수는 그 절의 수다
+        if fx.shown_in(fx.inhouse, "inhouse"):
+            out.append(_with_count(_reason_text(state, R_INHOUSE_ARTIFACT)[1],
+                                   fx.lib_count(fx.shown_in(fx.inhouse, "inhouse")), "개", "라이브러리 "))
+        raised = [p for p in fx.committed if fx.group_of(p.ga) == "raised"]
+        if raised:
+            out.append(f"**버전을 올렸지만 남은 취약점 확인하기 (라이브러리 {_num(fx.lib_count(raised))}개)** — 「버전을 "
+                       "올렸지만 취약점이 남은 라이브러리」에 라이브러리마다 취약점이 남은 이유와 해야 할 일을 적었습니다. 그대로 조치해 "
+                       "주세요.")
+        shown = fx.shown_in(fx.manual, "manual", "other")
+        if shown:
+            out.append(_with_count(_reason_text(state, "manual_review")[1], fx.lib_count(shown), "개", "라이브러리 "))
+        elif "residual_findings" in codes and not raised and fx.final_ok:
+            out.append(_with_count(_reason_text(state, "residual_findings")[1], len(fx.left_libs() or ()), "개",
+                                   "라이브러리 "))
+        # 남은 항목이 하나도 기록되지 않은 상태(사유 코드만 있음)는 사유마다 한 줄이다
+        if not state.residuals:
+            if R_INHOUSE_ARTIFACT in codes:
+                out.append(_reason_text(state, R_INHOUSE_ARTIFACT)[1])
+            if "manual_review" in codes:
+                out.append(_reason_text(state, "manual_review")[1])
+            elif "residual_findings" in codes and not fx.final_ok:
+                out.append(_reason_text(state, "residual_findings")[1])
+    else:
+        # 사실 정보 없이 할 일만 만들 때는 사유마다 한 줄이다
+        if inhouse or R_INHOUSE_ARTIFACT in codes:
+            out.append(_reason_text(state, R_INHOUSE_ARTIFACT)[1])
+        if manual or "manual_review" in codes:
+            out.append(_reason_text(state, "manual_review")[1])
+        elif "residual_findings" in codes:
+            out.append(_reason_text(state, "residual_findings")[1])
     out += others
     if state.status == INTERRUPTED and not out:
         out.append("**이어서 진행하기** — 상태를 확인한 뒤 조치 화면에서 「이어서 진행」을 눌러 주세요.")
@@ -704,10 +733,10 @@ def _next_steps(state: RemediationState, fx: "_Facts | None" = None) -> list[str
     return list(dict.fromkeys(out)) or ["**처리 기록 확인하기** — 「처리 기록」과 `remediation.log` 파일을 확인해 주세요."]
 
 
-_RISK_ORDER = ("major", "parent", "bom", "managed_override")
+_RISK_ORDER = ("no_hint", "partial", "major", "parent", "bom", "managed_override")
 
 
-def _auto_risky_step(committed: list[Proposal]) -> str:
+def _auto_risky_step(committed: list[Proposal], fx: "_Facts | None" = None) -> str:
     """적용한 변경 가운데 주의 항목이 있으면 확인을 요청하는 할 일을 만든다. 없으면 빈 문자열을 반환한다.
 
     The step for committed proposals with decision `auto` and a risk flag; one count per proposal, one per class."""
@@ -716,9 +745,24 @@ def _auto_risky_step(committed: list[Proposal]) -> str:
         return ""
     kinds = [r for r in _RISK_ORDER if any(r in p.risks for p in props)]
     kinds += sorted({r for p in props for r in p.risks} - set(_RISK_ORDER))
-    counts = ", ".join(f"{label(RISK_KO, r)} {sum(1 for p in props if r in p.risks)}건" for r in kinds)
-    return (f"**자동으로 적용한 변경 확인하기 ({len(props)}건)** — 적용한 변경 가운데 주의가 필요한 "
-            f"항목입니다({counts}). 「조치 완료」 표의 「주의」 열에서 해당 라이브러리를 확인하고 애플리케이션 동작을 "
+    def n(xs: list[Proposal]) -> int:
+        return fx.lib_count(xs) if fx is not None else len(_Facts.libs(xs))
+    n_libs = n(props)
+    counts = ", ".join(f"{label(RISK_KO, r)} {n([p for p in props if r in p.risks])}개" for r in kinds)
+    where = "「조치 완료」"
+    if fx is not None:
+        # 주의 열이 있는 절의 이름을 쓴다. 재검사가 없으면 절 이름은 「적용한 변경」이다
+        if fx.groups.get("fixed") is None:
+            where = "「적용한 변경」"
+        else:
+            names = []
+            if any(fx.group_of(p.ga) == "fixed" for p in props):
+                names.append("「조치 완료」")
+            if any(fx.group_of(p.ga) != "fixed" for p in props):
+                names.append("「버전을 올렸지만 취약점이 남은 라이브러리」")
+            where = "와 ".join(names) if names else where
+    return (f"**자동으로 적용한 변경 확인하기 (라이브러리 {n_libs}개)** — 적용한 변경 가운데 주의가 필요한 "
+            f"라이브러리입니다({counts}). {where} 표의 「주의」 열과 그 아래 설명을 확인하고 애플리케이션 동작을 "
             "점검해 주세요.")
 
 
@@ -773,13 +817,29 @@ def _cut(items: Iterable[str], unit: str = "개", limit: int = 4, show: int = 3)
 
 
 def _mods(mods: Iterable[str]) -> str:
-    return _cut(sorted(set(mods)))
+    return _cut([ROOT_KO if m == "." else m for m in sorted(set(mods))])
+
+
+ROOT_KO = "프로젝트 루트"
+
+
+def _mod_word(m: str) -> str:
+    """모듈 이름 하나를 본문에 쓸 말로 바꾼다. 프로젝트 루트(".")는 「프로젝트 루트」로 쓴다."""
+    return ROOT_KO if m in (".", "") else f"`{m}`"
+
+
+def _who(mods: Iterable[str]) -> str:
+    """하위 항목 앞에 쓸 모듈 이름을 만든다. "`a`, `b` 모듈", 프로젝트 루트만이면 「프로젝트 루트」다."""
+    xs = [m for m in mods if m is not None]
+    if all(m in (".", "") for m in xs):
+        return ROOT_KO
+    return ", ".join(_mod_word(_md_cell(m)) for m in xs) + " 모듈"
 
 
 def _mods_code(mods: Iterable[str]) -> str:
-    """본문에 쓸 모듈 목록을 `a`, `b`, `c` 외 N개 형식으로 만든다."""
+    """본문에 쓸 모듈 목록을 `a`, `b`, `c` 외 N개 형식으로 만든다. 프로젝트 루트는 「프로젝트 루트」다."""
     xs = sorted(set(m for m in mods if m))
-    shown = [f"`{m}`" for m in xs[:3]] if len(xs) > 4 else [f"`{m}`" for m in xs]
+    shown = [_mod_word(m) for m in xs[:3]] if len(xs) > 4 else [_mod_word(m) for m in xs]
     return ", ".join(shown) + (f" 외 {len(xs) - 3}개" if len(xs) > 4 else "") if xs else "-"
 
 
@@ -834,6 +894,9 @@ class _Facts:
         self.inhouse = [r for r in state.residuals if r.reason == R_INHOUSE_ARTIFACT]
         self.manual = [r for r in state.residuals if r.reason != R_INHOUSE_ARTIFACT]
         self.final_ok = self.final is not None and self.final.complete
+        # 라이브러리마다 결과 묶음 하나다. 요약, 결과 문장, 할 일, 상태 집계가 같은 수를 쓴다
+        self.groups = libcount.split(self.b_act, self.f_act if self.final_ok else None, self.committed,
+                                     state.residuals)
         # 완료된 조치 후 검사에 남은 취약점이다. 버전과 상관없이 같은 라이브러리에 남아 있으면 조치하지 않은 것으로 본다
         self._left = {finding_key(f.kind, f.id, f.identifier) for f in self.f_act} if self.final_ok else set()
         self._left_ids = ({(f.id, ga_key(":".join(str(f.identifier or "").split(":")[:2]))) for f in self.f_act}
@@ -913,17 +976,105 @@ class _Facts:
         mark = severity_of(score, self.th)[1]
         return f"{mark} {score:.1f}" if mark else f"{score:.1f}"
 
-    def cve_cell(self, ga: str, version: str, ids: Iterable[str]) -> str:
-        """취약점 칸의 문자열을 만든다. 점수가 높은 순으로 "ID (점수)"를 세 개까지 쓰고 나머지는 "외 N건"으로 줄인다."""
+    def cve_cell(self, ga: str, version: str, ids: Iterable[str], *, show: int = 3) -> str:
+        """취약점 칸의 문자열을 "N건: ID (점수), …" 형식으로 만든다.
+        점수가 높은 순으로 ``show``개까지 쓰고 나머지는 "외 N건"으로 줄인다. ``show``가 0이면 모두 쓴다."""
         scored = [(i, self.cve_score(i, ga, version)) for i in sorted(set(ids))]
         if not scored:
             return "-"
         scored.sort(key=lambda x: (x[1] is None, -(x[1] or 0.0), x[0]))
+        cut = scored[:show] if show else scored
         parts = []
-        for cve, sc in scored[:3]:
+        for cve, sc in cut:
             mark = severity_of(sc, self.th)[1]
             parts.append(" ".join(x for x in (mark, cve, f"({sc:.1f})" if sc is not None else "") if x))
-        return ", ".join(parts) + (f" 외 {len(scored) - 3}건" if len(scored) > 3 else "")
+        rest = len(scored) - len(cut)
+        return f"{len(scored)}건: " + ", ".join(parts) + (f" 외 {rest}건" if rest else "")
+
+    # ------------------------------------------------------------------ 라이브러리 단위 집계
+    @staticmethod
+    def libs(items: Iterable[Any]) -> set[tuple[str, str]]:
+        """항목, 제안, 취약점의 라이브러리 키(g:a, 버전) 집합을 반환한다. 대소문자는 구분하지 않는다."""
+        out = set()
+        for x in items:
+            if hasattr(x, "identifier"):
+                out.add(_fold(x.identifier, x.version))
+            else:
+                out.add(_fold(getattr(x, "ga", ""), getattr(x, "version", None) or getattr(x, "from_version", "")))
+        return out
+
+    def base_libs(self) -> set[tuple[str, str]]:
+        """조치 전 검사의 조치 대상 라이브러리 키 집합을 반환한다."""
+        return self.libs(self.b_act)
+
+    def left_libs(self) -> set[tuple[str, str]] | None:
+        """조치 전 라이브러리 가운데 완료된 재검사에 남은 것을 반환한다. 재검사가 끝나지 않았으면 None이다."""
+        return self.groups["left"]
+
+    def fixed_libs(self) -> set[tuple[str, str]] | None:
+        """조치 전 라이브러리 가운데 완료된 재검사에서 그 라이브러리(g:a)의 취약점이 하나도 남지 않은 것을 반환한다.
+        재검사가 끝나지 않았으면 None을 반환한다."""
+        return self.groups["fixed"] if self.base is not None else None
+
+    def raised(self, ga: str, version: str) -> bool:
+        """이 라이브러리를 이 실행에서 이미 올렸고, ``version``이 조치 전 버전이 아니면 True를 반환한다."""
+        keys = self.lib_of(ga)
+        return bool(keys & (self.groups["changed"] or set())) and all(k[1] != str(version).casefold() for k in keys)
+
+    def lib_count(self, items: Iterable[Any]) -> int:
+        """항목이나 제안이 가리키는 라이브러리 수를 센다. 조치 전 검사에 있는 라이브러리는 g:a로 맞춘다."""
+        keys: set[tuple[str, str]] = set()
+        for x in items:
+            ks = self.lib_of(getattr(x, "ga", ""))
+            keys |= ks or {_fold(getattr(x, "ga", ""), getattr(x, "version", None) or getattr(x, "from_version", ""))}
+        return len(keys)
+
+    def shown_in(self, rows: Iterable[Residual], *groups: str) -> list[Residual]:
+        """묶음이 ``groups`` 가운데 하나인 라이브러리의 항목만 반환한다. 조치 전 검사에 없는 라이브러리는 넣는다."""
+        return [r for r in rows if self.group_of(r.ga) in (*groups, "")]
+
+    def manual_keys(self) -> set[tuple[str, str]]:
+        """직접 확인 항목이 있는 조치 전 라이브러리 키를 반환한다."""
+        gas = {ga_key(r.ga) for r in self.manual}
+        return {k for k in self.base_libs() if ga_key(k[0]) in gas}
+
+    def group_of(self, ga: str) -> str:
+        """g:a의 조치 전 라이브러리가 속한 묶음 이름을 반환한다. 조치 전 검사에 없으면 빈 문자열이다."""
+        keys = self.lib_of(ga)
+        for name in ("fixed", "inhouse", "raised", "manual", "other"):
+            if keys & (self.groups.get(name) or set()):
+                return name
+        return ""
+
+    def lib_of(self, ga: str) -> set[tuple[str, str]]:
+        """g:a가 같은 조치 전 라이브러리 키를 반환한다."""
+        g = ga_key(ga)
+        return {k for k in self.base_libs() if ga_key(k[0]) == g}
+
+    def lib_scores(self, findings: Iterable[Any]) -> dict[tuple[str, str], float | None]:
+        """라이브러리마다 가장 높은 점수를 반환한다. 점수가 하나도 없으면 None이다."""
+        out: dict[tuple[str, str], float | None] = {}
+        for f in findings:
+            k = _fold(f.identifier, f.version)
+            cur = out.get(k)
+            if f.score is not None and (cur is None or f.score > cur):
+                out[k] = f.score
+            else:
+                out.setdefault(k, cur)
+        return out
+
+    def lib_sev_counts(self, findings: Iterable[Any]) -> dict[str, int]:
+        """라이브러리를 가장 높은 점수의 위험도로 세어 반환한다."""
+        counts = {"red": 0, "orange": 0, "yellow": 0, "none": 0}
+        for sc in self.lib_scores(findings).values():
+            counts[severity_of(sc, self.th)[0]] += 1
+        return counts
+
+    def hints_of(self, ga: str, version: str) -> list[str]:
+        """조치 전 검사에서 이 라이브러리의 취약점마다 IVAS가 알려 준 패치 버전을 반환한다(빈 값 제외)."""
+        k = _fold(ga, version)
+        return sorted({f.patched_version for f in (self.base.findings if self.base is not None else [])
+                       if _fold(f.identifier, f.version) == k and f.patched_version})
 
     def order(self, score: float | None, ga: str, version: str) -> tuple:
         """표의 행 정렬 키를 만든다. 점수가 높은 순(점수 없음은 맨 뒤), 그다음 g:a, 버전 순이다."""
@@ -962,7 +1113,7 @@ _NUMBERS_EXPLAIN = ("manual_review", "residual_findings", R_INHOUSE_ARTIFACT)
 
 
 def _numbers(state: RemediationState, fx: _Facts) -> list[str]:
-    """결과 블록에 쓸 숫자 문장들을 만든다. 조치 전 검사가 끝났을 때만 만든다."""
+    """결과 블록에 쓸 숫자 문장들을 만든다. 조치 전 검사가 끝났을 때만 만든다. 라이브러리 수로 센다."""
     if fx.base is None or not fx.base.complete:
         return []
     total = len(fx.b_act)
@@ -970,34 +1121,43 @@ def _numbers(state: RemediationState, fx: _Facts) -> list[str]:
         # 파일에서 찾은 취약점은 아래 절에 따로 있다. 그래서 라이브러리 취약점이 없다고 밝힌다
         return ["조치 전 검사에서 조치할 라이브러리 취약점이 없었습니다." if fx.files
                 else "조치 전 검사에서 조치할 취약점이 없었습니다."]
-    fixed = fx.fixed()
-    left = len(fx.f_act) if fx.final_ok else None
+    libs = len(fx.base_libs())
+    fixed = fx.fixed_libs()
+    left = fx.left_libs()
+    head = f"라이브러리 {_num(libs)}개(취약점 {_num(total)}건)"
+    g = fx.groups
     if fixed is None:
-        out = [f"조치 전 검사에서 취약점 {_num(total)}건을 찾았습니다."]
-    elif left == 0:
-        out = [f"취약점 {_num(total)}건을 모두 조치했고, 재검사에서 남은 취약점이 없습니다."]
-    elif fixed == 0:
-        out = [f"취약점 {_num(total)}건 가운데 조치한 취약점은 없고 {_num(left or 0)}건이 남았습니다."]
+        out = [f"조치 전 검사에서 라이브러리 {_num(libs)}개, 취약점 {_num(total)}건을 찾았습니다."]
+    elif len(fixed) == libs:
+        out = [f"라이브러리 {_num(libs)}개, 취약점 {_num(total)}건을 모두 조치했고, 재검사에서 남은 취약점이 없습니다."]
     else:
-        out = [f"취약점 {_num(total)}건 가운데 {_num(fixed)}건을 조치했고 {_num(left or 0)}건이 남았습니다."]
-    n_in, n_man = fx.matching(fx.inhouse), fx.matching(fx.manual)
-    both = fx.overlap()
-    if n_in or n_man:
-        whole = left is not None and left == n_in + n_man - both
-        lead = f"남은 {_num(left or 0)}건" if whole else "남은 취약점"
-        to_in = f"{_num(n_in)}건은 사내 라이브러리 담당자에게 요청해야" if n_in else ""
-        to_man = f"{_num(n_man)}건은 프로젝트에서 직접 확인해야" if n_man else ""
-        if n_in and n_man:
-            out.append(f"{lead} 중 {to_in} 하고, {to_man} 합니다.")
-        elif whole:
-            out.append(f"{lead}은 모두 " + ("사내 라이브러리 담당자에게 요청해야 합니다." if n_in
-                                            else "프로젝트에서 직접 확인해야 합니다."))
+        first = (f"{head} 가운데 {_num(len(fixed))}개를 조치했습니다." if fixed
+                 else f"{head} 가운데 조치를 마친 라이브러리는 없습니다.")
+        first += (f" 재검사에서 라이브러리 {_num(len(left))}개(취약점 {_num(len(fx.f_act))}건)가 아직 보고됩니다." if left
+                  else " 재검사에서 남은 취약점은 없습니다.")
+        out = [first]
+    # 조치를 마치지 못한 라이브러리는 묶음 하나씩에만 넣어 센다. 묶음의 합이 조치하지 못한 수와 같다
+    parts = [(len(g["inhouse"] or ()), "사내 라이브러리 담당자에게 요청해야 하고", "사내 라이브러리 담당자에게 요청해야 합니다"),
+             (len(g["raised"] or ()), "버전을 올렸지만 재검사에서 아직 보고되고", "버전을 올렸지만 재검사에서 아직 보고됩니다"),
+             (len(g["manual"] or ()), "프로젝트에서 직접 확인해야 하고", "프로젝트에서 직접 확인해야 합니다"),
+             (len(g["other"] or ()), "이번 실행에서 다루지 않았고", "이번 실행에서 다루지 않았습니다")]
+    parts = [x for x in parts if x[0]]
+    if fixed is not None and len(fixed) == libs:
+        parts = []
+    if parts:
+        rest = sum(x[0] for x in parts)
+        lead = "조치하지 못한" if fixed is not None else "그중"
+        if len(parts) == 1:
+            # 하나뿐이면 「모두」를 붙이지 않는다
+            out.append(f"{lead} {_num(rest)}개는 " + ("모두 " if rest > 1 else "") + parts[0][2] + ".")
         else:
-            out.append(f"{lead} 중 {to_in or to_man} 합니다.")
-        if both:
-            # 모듈에 따라 나뉜 항목의 취약점은 두 절에 모두 나온다. 그 건수를 따로 밝힌다
-            out.append(f"그중 {_num(both)}건은 모듈에 따라 사내 라이브러리 담당자와 프로젝트 양쪽에서 조치해야 해서 두 절에 "
-                       "모두 나옵니다.")
+            text = ", ".join(f"{_num(n)}개는 {mid}" for n, mid, _e in parts[:-1])
+            out.append(f"{lead} {_num(rest)}개 중 {text}, {_num(parts[-1][0])}개는 {parts[-1][2]}.")
+    both = len((g["inhouse"] or set()) & fx.manual_keys())
+    if both:
+        # 모듈에 따라 나뉜 라이브러리는 사내 절에서 프로젝트의 할 일까지 함께 적는다
+        out.append(f"사내 라이브러리로 센 것 가운데 {_num(both)}개는 모듈에 따라 프로젝트에서도 조치해야 합니다. 「사내 "
+                   "라이브러리에서 발생한 취약점」에 함께 적었습니다.")
     return out
 
 
@@ -1172,7 +1332,7 @@ def _sources_words(p: Any) -> str:
     """제안이나 항목의 모듈별 들어온 경로를 한 줄로 만든다. 경로가 없으면 적용 범위를 쓴다."""
     groups = _row_sources(p)
     if groups:
-        return "; ".join((f"{', '.join(f'`{_md_cell(m)}`' for m in mods)} 모듈: " if mods else "") + text
+        return "; ".join((f"{_who(mods)}: " if mods else "") + text
                          for mods, text in groups)
     mods = getattr(p, "modules", None) or []
     return f"적용 범위 {_mods_code(mods)}" if mods else ""
@@ -1181,88 +1341,122 @@ def _sources_words(p: Any) -> str:
 def _pom_line(p: Proposal) -> str:
     """pom 하나에 버전 지정을 추가하는 제안을 한 줄로 만든다. 수정할 pom, 추가할 항목, 들어온 경로를 담는다."""
     pom = p.edits[0].pom if p.edits else ""
-    parts = [f"{_pom_words(pom)}에 버전 지정 추가 (제안 `{_md_cell(p.id)}`)", f"항목 {_entry_words(p)}"]
+    parts = [f"{_pom_words(pom)}에 버전 지정 추가", f"항목 {_entry_words(p)}"]
     src = _sources_words(p)
     if src:
         parts.append(src)
     return " · ".join(parts)
 
 
-def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal]) -> None:
-    """적용한 제안의 표와 제안별 설명을 쓴다. 버전 지정 추가 제안은 라이브러리별로 묶고 pom마다 한 줄로 쓴다.
+def _left_why(fx: _Facts, u: list[Proposal]) -> str:
+    """버전을 올렸지만 취약점이 남은 라이브러리의 까닭을 한 문장으로 만든다."""
+    risks = {r for x in u for r in x.risks}
+    if RISK_PARTIAL in risks:
+        text = "모든 취약점을 해결하는 버전이 저장소에 없어, 가장 많은 취약점을 해결하는 버전으로 올렸습니다."
+    elif RISK_NO_HINT in risks:
+        text = "IVAS가 고친 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올렸지만, 재검사에서 아직 보고됩니다."
+    else:
+        text = "IVAS가 알려 준 패치 버전으로 올렸지만, 재검사에서 아직 보고됩니다."
+    return text
 
-    Grouping key of the `_by_pom` proposals: (library, from, to); one table row, then one line per pom."""
-    # 주의 항목이 있을 때만 조치 완료 표에 주의 열을 넣는다
+
+def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal], *, left: bool = False) -> None:
+    """적용한 제안을 라이브러리마다 한 행으로 쓰고, 그 아래에 라이브러리별 설명을 쓴다.
+    같은 라이브러리(g:a, 원래 버전)의 제안은 여러 pom을 고쳤어도 한 행이다.
+    ``left``면 버전을 올렸지만 취약점이 남은 라이브러리의 표다. 남은 취약점 칸과 남은 까닭을 더한다.
+
+    Unit = (g:a, from version), case-folded. A unit of `_by_pom` proposals keeps the per-pom lines; any other unit
+    lists each proposal's notes under one library line. Proposal ids are not shown (the record has them)."""
+    # 주의 항목이 있을 때만 표에 주의 열을 넣는다
     risky_done = any(p.risks for p in props)
-    head = _DONE_HEAD
+    head = list(_DONE_HEAD)
     if risky_done:
         head = head[:-1] + ["주의"] + head[-1:]
+    if left:
+        head.append("남은 취약점")
     L.append("| " + " | ".join(head) + " |")
     L.append("|" + "---|" * len(head))
-    units: list[list[Proposal]] = []
-    grouped: dict[tuple[str, str, str], list[Proposal]] = {}
+    units: dict[tuple[str, str], list[Proposal]] = {}
     for p in props:
-        if _by_pom(p):
-            key = (p.ga, p.from_version, p.to_version)
-            if key not in grouped:
-                grouped[key] = []
-                units.append(grouped[key])
-            grouped[key].append(p)
-        else:
-            units.append([p])
-    for u in units:
+        units.setdefault(_fold(p.ga, p.from_version), []).append(p)
+    groups = list(units.values())
+    for u in groups:
         u.sort(key=lambda p: (p.edits[0].pom if p.edits else "", p.id))
 
     def ids(u: list[Proposal]) -> list[str]:
-        return [i for p in u for i in p.finding_ids]
+        return list(dict.fromkeys(i for p in u for i in p.finding_ids))
 
-    scores = {id(u): fx.row_score(ids(u), u[0].ga, u[0].from_version) for u in units}
-    units.sort(key=lambda u: (*fx.order(scores[id(u)], u[0].ga, u[0].from_version), u[0].id))
-    for u in units:
+    scores = {id(u): fx.row_score(ids(u), u[0].ga, u[0].from_version) for u in groups}
+    groups.sort(key=lambda u: (*fx.order(scores[id(u)], u[0].ga, u[0].from_version), u[0].id))
+    for u in groups:
         p = u[0]
-        if _by_pom(p):
-            poms = list(dict.fromkeys(_pom_words(x.edits[0].pom) for x in u))
-            place = _cut(poms, unit="곳")
-        else:
-            place = _place(p)
+        places = []
+        for x in u:
+            places.append(_pom_words(x.edits[0].pom) if _by_pom(x) else _place(x))
+        targets = list(dict.fromkeys(x.to_version for x in u))
         cells = [fx.sev_cell(scores[id(u)]), f"`{_md_cell(p.ga)}`",
-                 f"{_md_cell(p.from_version)} → {_md_cell(p.to_version)}", place]
+                 f"{_md_cell(p.from_version)} → {_md_cell(', '.join(targets))}",
+                 _cut(list(dict.fromkeys(places)), unit="곳")]
         if risky_done:
-            risks = sorted({r for x in u for r in x.risks})
+            risks = [r for r in _RISK_ORDER if any(r in x.risks for x in u)]
+            risks += sorted({r for x in u for r in x.risks} - set(_RISK_ORDER))
             cells.append(_md_cell(", ".join(label(RISK_KO, r) for r in risks) or "-"))
-        # 조치 완료 표의 해결된 취약점은 완료된 재검사에서 사라진 것만 쓴다
+        # 해결된 취약점은 완료된 재검사에서 사라진 것만 쓴다
         shown = fx.resolved_ids(p.ga, ids(u))
         cells.append(_md_cell(fx.cve_cell(p.ga, p.from_version, shown)))
+        if left:
+            g = ga_key(p.ga)
+            rest = [f for f in fx.f_act if ga_key(":".join(str(f.identifier or "").split(":")[:2])) == g]
+            cells.append(_md_cell(_cve_list(fx, rest) if rest else "-"))
         L.append("| " + " | ".join(cells) + " |")
     L.append("")
-    for u in units:
+    for u in groups:
         p = u[0]
-        if not _by_pom(p):
+        start = len(L)
+        if len(u) == 1 and not _by_pom(p):
             _proposal_notes(L, p)
-            continue
-        ref = f"제안 `{_md_cell(p.id)}`" if len(u) == 1 else f"제안 {len(u)}건"
-        L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}** ({ref})")
-        if p.evidence:
-            L.append(f"  - 버전 확인: {_md_cell(evidence_ko(p.evidence))}")
-        L.append(f"  - 수정 방식: {_md_cell(label(KIND_KO, p.kind))}")
-        if len(u) == 1:
-            L.append(f"  - {_md_cell(_pom_line(p))}")
+        elif all(_by_pom(x) for x in u):
+            _by_pom_notes(L, u)
         else:
-            # 이미 적용한 변경이라 과거형으로 쓴다
-            L.append("  - 수정한 pom:")
-            L += [f"    - {_md_cell(_pom_line(x))}" for x in u]
-        notes = list(dict.fromkeys(n for x in u for n in (_note_lines(x.note) if x.note else [])))
-        if len(notes) == 1:
-            L.append(f"  - 참고: {_md_cell(notes[0])}")
-        elif notes:
-            L.append("  - 참고:")
-            L += [f"    - {_md_cell(n)}" for n in notes]
+            L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → "
+                     f"{_md_cell(', '.join(dict.fromkeys(x.to_version for x in u)))}**")
+            for x in u:
+                sub: list[str] = []
+                _proposal_notes(sub, x)
+                L += [line for line in sub[1:] if line not in L[start:]]
+        if left:
+            # 머리 줄 바로 아래에 둔다. 담당자의 할 일이 있으면 그 세 줄이 남은 까닭까지 말하므로 「남은 까닭」은 쓰지 않는다
+            rows = [r for r in fx.manual if ga_key(r.ga) == ga_key(p.ga)]
+            lines = (["  " + ln for ln in _owner_lines(fx, rows)] if rows
+                     else [f"  - 남은 까닭: {_md_cell(_left_why(fx, u))}"])
+            L[start + 1:start + 1] = lines
+
+
+def _by_pom_notes(L: list[str], u: list[Proposal]) -> None:
+    """pom마다 버전 지정을 추가한 제안 묶음의 설명을 쓴다."""
+    p = u[0]
+    ref = "" if len(u) == 1 else f" (pom {len(u)}곳)"
+    L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}**{ref}")
+    if p.evidence:
+        L.append(f"  - 버전 확인: {_md_cell(evidence_ko(p.evidence))}")
+    L.append(f"  - 수정 방식: {_md_cell(label(KIND_KO, p.kind))}")
+    if len(u) == 1:
+        L.append(f"  - {_md_cell(_pom_line(p))}")
+    else:
+        # 이미 적용한 변경이라 과거형으로 쓴다
+        L.append("  - 수정한 pom:")
+        L += [f"    - {_md_cell(_pom_line(x))}" for x in u]
+    notes = list(dict.fromkeys(n for x in u for n in (_note_lines(x.note) if x.note else [])))
+    if len(notes) == 1:
+        L.append(f"  - 참고: {_md_cell(notes[0])}")
+    elif notes:
+        L.append("  - 참고:")
+        L += [f"    - {_md_cell(n)}" for n in notes]
 
 
 def _proposal_notes(L: list[str], p: Proposal) -> None:
     """제안 하나의 설명 줄(버전 확인, 수정 방식, 적용 범위, 참고)을 쓴다."""
-    L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}** "
-             f"(제안 `{_md_cell(p.id)}`)")
+    L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}**")
     if p.evidence:
         L.append(f"  - 버전 확인: {_md_cell(evidence_ko(p.evidence))}")
     if p.kind and p.kind != K_DIRECT_VERSION:
@@ -1437,19 +1631,38 @@ def _sources_block(L: list[str], rows: list[Residual], *, beside_path: bool = Fa
             continue
         L.append(head)
         for mods, text in groups:
-            who = ", ".join(f"`{_md_cell(m)}`" for m in mods)
-            L.append(f"  - {who} 모듈: {text}" if who else f"  - {text}")
+            L.append(f"  - {_who(mods)}: {text}" if mods else f"  - {text}")
+
+
+def _merged(rows: list[Residual]) -> list[Residual]:
+    """같은 라이브러리(g:a, 버전)의 행을 하나로 합친다. 취약점 ID, 모듈, 들어온 경로를 모은다.
+    첫 행의 출처와 경로를 쓴다. 원래 항목은 바꾸지 않는다."""
+    out: dict[tuple[str, str], Residual] = {}
+    for r in rows:
+        k = _fold(r.ga, r.version)
+        if k not in out:
+            out[k] = Residual.from_dict(r.to_dict())
+            continue
+        m = out[k]
+        m.finding_ids = list(dict.fromkeys(m.finding_ids + r.finding_ids))
+        m.modules = sorted(set(m.modules) | set(r.modules))
+        m.inhouse = sorted(set(m.inhouse) | set(r.inhouse))
+        m.via = m.via or list(r.via)
+        seen = {(x.module, x.variant, x.how) for x in m.sources}
+        m.sources += [x for x in r.sources if (x.module, x.variant, x.how) not in seen]
+    return list(out.values())
 
 
 def _inhouse_section(L: list[str], fx: _Facts, message: str, inhouse: Mapping[str, str] | None = None) -> None:
-    L.append(f"## 사내 라이브러리에서 발생한 취약점 — {_num(fx.matching(fx.inhouse))}건")
+    shown = fx.shown_in(fx.inhouse, "inhouse")
+    L.append(f"## 사내 라이브러리에서 발생한 취약점 — 라이브러리 {_num(fx.lib_count(shown))}개")
     L.append("")
     L.append(f"> {message}")
     L.append("")
     L.append("사내 라이브러리가 가져오는 의존성이거나, 회사 부모 pom에서 버전을 지정하는 라이브러리입니다. 사내 라이브러리의 "
              "pom은 담당자만 수정할 수 있어 이 프로젝트에서는 변경하지 않았습니다.")
     groups: dict[str, list[Residual]] = {}
-    for r in fx.inhouse:
+    for r in shown:
         for ga in _inhouse_of(r):
             groups.setdefault(ga, []).append(r)
     framework = {ga for ga in groups if _framework_ga(ga, inhouse)}
@@ -1457,8 +1670,9 @@ def _inhouse_section(L: list[str], fx: _Facts, message: str, inhouse: Mapping[st
         L.append("")
         L.append(f"{INHOUSE_GROUP_KO[FRAMEWORK_GROUP]}의 버전은 바꾸지 않습니다. 프레임워크와 프레임워크가 가져오는 "
                  "라이브러리의 취약점은 프레임워크 담당자가 조치해야 합니다.")
-    for ga in sorted(groups, key=lambda g: (-len(groups[g]), g)):
-        rows = sorted(groups[ga], key=lambda r: fx.order(fx.row_score(r.finding_ids, r.ga, r.version), r.ga, r.version))
+    for ga in sorted(groups, key=lambda g: (-len(_merged(groups[g])), g)):
+        rows = sorted(_merged(groups[ga]),
+                      key=lambda r: fx.order(fx.row_score(r.finding_ids, r.ga, r.version), r.ga, r.version))
         L.append("")
         if ga in framework:
             tag = f" ({INHOUSE_GROUP_KO[FRAMEWORK_GROUP]})"
@@ -1481,81 +1695,281 @@ def _inhouse_section(L: list[str], fx: _Facts, message: str, inhouse: Mapping[st
             cells.append(_md_cell(fx.cve_cell(r.ga, r.version, r.finding_ids)))
             L.append("| " + " | ".join(cells) + " |")
         _sources_block(L, rows, beside_path=True)
+    # 모듈에 따라 프로젝트에서도 할 일이 있는 사내 라이브러리는 이 절에 프로젝트의 할 일을 함께 쓴다
+    both: dict[tuple[str, str], list[Residual]] = {}
+    for r in fx.manual:
+        if fx.group_of(r.ga) == "inhouse":
+            both.setdefault(_fold(r.ga, r.version), []).append(r)
+    for rs in both.values():
+        L.append("")
+        L.append(f"### `{_md_cell(rs[0].ga)}` {_md_cell(rs[0].version)} — 프로젝트에서 할 일")
+        L.append("")
+        L += _owner_lines(fx, rs)
+        L += _paths_lines(rs)
+
+
+# 담당자에게 할 일을 알려 주는 문장. 조치하지 못한 사유의 묶음 키별로 둔다
+_TODO: dict[str, str] = {
+    "no_repo_version": "저장소 담당자에게 필요한 버전을 저장소에 올려 달라고 요청해 주세요. 올라온 뒤 다시 실행하면 sbmig가 그 "
+                       "버전으로 올립니다.",
+    "no_evidence": "운영 담당자에게 승인된 저장소에서 이 버전을 확인하지 못했다고 알려 주세요.",
+    "no_hint": "올릴 버전을 담당 팀에서 정한 뒤 pom의 버전을 직접 올려 주세요.",
+    "no_hint_newest": "IVAS 담당자에게 이 취약점을 고친 버전을 확인해 달라고 요청해 주세요.",
+    "hint_not_plain": "올릴 버전을 담당 팀에서 정한 뒤 pom의 버전을 직접 올려 주세요.",
+    "only_major": "메이저 버전을 올려도 되는지 담당 팀에서 확인한 뒤 pom의 버전을 직접 올려 주세요.",
+    "pin_unusable": "운영 담당자에게 서버 정책에 지정한 버전을 확인해 달라고 요청해 주세요.",
+    "policy_deny": "변경을 금지한 이유를 운영 담당자에게 확인해 주세요.",
+    "stale": "다시 실행해 주세요. 다시 실행하면 새로 계획합니다.",
+    "inventory_incomplete": "빌드 로그를 확인한 뒤 다시 실행해 주세요.",
+    "declared_wins": "아래 들어온 경로에 적힌 모듈 pom에서 버전을 직접 올려 주세요.",
+    "root_entry_exists": "pom.xml의 dependencyManagement에 있는 기존 항목의 버전을 직접 올려 주세요.",
+    "external_manager": "버전을 지정하는 부모 pom이나 BOM의 담당자에게 버전을 올려 달라고 요청하거나, 프로젝트 pom에 버전을 "
+                        "직접 지정해 주세요.",
+}
+_TODO_DEFAULT = "담당 팀에서 확인한 뒤 pom의 버전을 직접 올려 주세요."
+# 행마다 다른 원래 설명 대신 묶음 설명을 쓰는 묶음. 원래 설명은 저장소 버전 목록이나 내부 표기라 처리 기록에만 둔다
+_GROUP_TEXT_ONLY = {"no_repo_version", "variant"}
+# 묶음 설명이 "아래 항목" 같은 표 기준 문장이라 라이브러리 하나에 맞게 다시 쓴 이유와 할 일
+_WHY_BY_GROUP: dict[str, tuple[str, str]] = {
+    "variant": ("이 라이브러리는 classifier(같은 버전의 jar를 용도별로 나누는 이름, 예: jakarta)가 붙어 있거나 jar가 아닌 "
+                "형식이라, dependencyManagement에 버전 지정을 추가하는 방식으로는 조치할 수 없습니다.",
+                "이 라이브러리를 가져오는 의존성의 버전을 올리거나, 담당 팀에서 pom에 버전을 직접 지정해 주세요."),
+}
+# 사유 정보(Residual.facts)의 why 값별로 쓰는 묶음 키. 할 일 문장을 _TODO에서 찾는다
+_WHY_GROUP = {"repo_short": "no_repo_version", "no_evidence": "no_evidence", "no_hint_off": "no_hint",
+              "no_hint_nothing_newer": "no_hint_newest", "hint_not_plain": "hint_not_plain", "only_major": "only_major",
+              "major_not_hinted": "only_major", "meets_hint": "meets_hint", "dated": "dated_current",
+              "pin": "pin_unusable"}
+
+
+def _split_todo(text: str) -> tuple[str, str]:
+    """설명 문장들을 (이유 문장, "~해 주세요."로 끝나는 부탁 문장)으로 나눈다."""
+    why, todo = [], []
+    for sent in re.split(r"(?<=[.])\s+", (text or "").strip()):
+        if sent:
+            (todo if sent.endswith("주세요.") else why).append(sent)
+    return " ".join(why), " ".join(todo)
+
+
+def _need_of(fx: _Facts, rows: list[Residual]) -> str:
+    """이 라이브러리를 고치려면 적어도 필요한 버전을 반환한다. 사유 정보에 없으면 조치 전 검사의 패치 버전으로 구한다.
+    모르면 빈 문자열을 반환한다."""
+    from sbmig.build.repo_versions import parse_version
+    from .inventory import split_patched_versions
+    for r in rows:
+        need = (r.facts or {}).get("need", "")
+        if need:
+            return need
+    groups = [alts for h in fx.hints_of(rows[0].ga, rows[0].version) if (alts := split_patched_versions(h))]
+    groups = [alts for alts in groups if all(re.fullmatch(r"[0-9][0-9A-Za-z.\-_]*", h) for h in alts)]
+    lows = [min(alts, key=parse_version) for alts in groups]
+    return max(lows, key=parse_version) if lows else ""
+
+
+def _need_words(fx: _Facts, rows: list[Residual]) -> tuple[str, str]:
+    """(표의 필요한 버전 칸, 필요한 조치 문장)을 반환한다."""
+    from sbmig.build.repo_versions import parse_version
+    cur = rows[0].version
+    need = _need_of(fx, rows)
+    whys = {(r.facts or {}).get("why", "") for r in rows}
+    if need and "dated" in whys:
+        # 날짜로 번호를 매긴 버전은 숫자로 비교하지 않는다
+        return f"{_md_cell(need)} 이상", f"{_md_cell(need)} 이상의 일반 버전이 필요합니다(지금 {_md_cell(cur)})."
+    if not need:
+        if fx.raised(rows[0].ga, cur):
+            return "알 수 없음", (f"IVAS 담당자에게 이 취약점을 고친 버전을 확인해야 합니다(지금 {_md_cell(cur)}, "
+                                 "저장소의 가장 새 릴리스).")
+        return "알 수 없음", f"IVAS 담당자에게 이 취약점을 고친 버전을 확인해야 합니다(지금 {_md_cell(cur)})."
+    if parse_version(need) <= parse_version(cur):
+        return (f"{_md_cell(need)} 이상",
+                f"IVAS가 알려 준 패치 버전({_md_cell(need)})보다 지금 버전({_md_cell(cur)})이 이미 높거나 같습니다.")
+    return f"{_md_cell(need)} 이상", f"{_md_cell(need)} 이상으로 올려야 합니다(지금 {_md_cell(cur)})."
+
+
+def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
+    """조치하지 못한 항목 하나의 (조치하지 못한 이유, 해야 할 일)을 담당자가 읽을 문장으로 만든다.
+
+    `Residual.facts` (written by the planner) first; an older state without facts falls back to the `GROUPS` text of
+    the detail's group (a memo group: the translated detail itself, except `no_repo_version`, whose raw listing stays
+    in the record); an untranslatable detail is shown as `ko_display` (with its 원문 part)."""
+    f = r.facts or {}
+    why = f.get("why", "")
+    need, top, unread, line = (_md_cell(f[k]) if f.get(k) else "" for k in ("need", "repo_max", "unreadable", "line"))
+    if why == "no_approved_host":
+        hosts = _md_cell(f["hosts"]) if f.get("hosts") else "-"
+        return (f"버전을 확인할 승인된 저장소가 없습니다. 조회한 저장소({hosts})는 승인된 호스트가 아닙니다.",
+                f"운영 담당자에게 어느 저장소 호스트를 승인해야 하는지 알려 주세요(조회한 저장소: {hosts}). 승인된 뒤 "
+                "다시 실행해 주세요.")
+    if why == "repo_short" and f.get("unchecked") and not top:
+        return (f"{need} 이상 버전이 저장소에 있는지 확인하지 못했습니다(이번 실행의 확인 횟수를 넘음).",
+                "다시 실행해 주세요. 다시 실행해도 같으면 운영 담당자에게 알려 주세요.")
+    if why == "repo_short" and f.get("unchecked"):
+        return (f"저장소 목록에는 {top}까지 있고, {need} 이상 버전은 이번 실행의 확인 횟수를 넘어 저장소에 있는지 확인하지 "
+                "못했습니다.",
+                "다시 실행해 주세요. 다시 실행해도 같으면 운영 담당자에게 알려 주세요.")
+    if why == "no_hint_not_eligible":
+        newest = _md_cell(f["newest"]) if f.get("newest") else "-"
+        cause = {"of_another_flavour": (f"지금 쓰는 버전의 형식({_md_cell(f.get('current_flavour') or '한정어 없음')})과 "
+                                         f"새 릴리스의 형식({_md_cell(f.get('flavour') or '한정어 없음')})이 달라"),
+                 "a_pre-release_by_its_version_text": "버전 표기로 보아 정식 릴리스가 아니어서",
+                 "on_another_major": "다른 메이저 버전이어서", "on_another_version_line": "다른 버전 라인이어서",
+                 "date-stamped": "날짜로 번호를 매긴 버전이어서", "denied_by_the_policy": "서버 정책에서 금지한 버전이어서",
+                 "not_comparable_with_the_date-stamped_current_version": "지금 버전이 날짜 번호라 비교할 수 없어서",
+                 }.get(f.get("cause", ""), "고를 수 있는 버전이 아니어서")
+        return (f"IVAS가 고친 버전을 알려 주지 않았습니다. 저장소에 더 새 릴리스(가장 새 것: {newest})가 있지만, {cause} "
+                "자동으로 올리지 않았습니다.",
+                "그 버전으로 올려도 되는지 담당 팀에서 확인한 뒤 pom의 버전을 직접 올려 주세요. IVAS 담당자에게 고친 버전을 "
+                "확인해도 됩니다.")
+    if why == "repo_short":
+        if unread:
+            return (f"읽지 못한 저장소가 있어({unread}) {need} 이상 버전이 있는지 확인하지 못했습니다.",
+                    f"운영 담당자에게 저장소를 읽지 못했다고 알려 주세요({unread}). 저장소를 다시 읽을 수 있게 되면 "
+                    "다시 실행해 주세요.")
+        text = (f"저장소에 {need} 이상 버전이 없습니다. 저장소에는 {top}까지 있습니다." if top
+                else "저장소에서 이 라이브러리의 버전 목록을 찾지 못했습니다.")
+        return text, (f"저장소 담당자에게 {need} 이상 버전을 저장소에 올려 달라고 요청해 주세요. 올라온 뒤 다시 실행하면 "
+                      "sbmig가 그 버전으로 올립니다.")
+    if why == "only_major":
+        return (f"고친 버전({need} 이상)이 다음 메이저 버전에만 있고, 서버 정책이 메이저 버전 변경을 허용하지 않습니다."
+                + (f" 지금 쓰는 {line} 버전은 저장소에 {top}까지 있습니다." if top and line else ""), _TODO["only_major"])
+    if why == "major_not_hinted":
+        return ((f"지금 쓰는 {line} 버전에는 고친 버전이 없고 다른 메이저 버전에만 있습니다." if line
+                 else "고친 버전이 다른 메이저 버전에만 있습니다.")
+                + " 메이저 버전은 IVAS가 그 메이저 버전의 패치 버전을 알려 준 경우에만 자동으로 올립니다.", _TODO["only_major"])
+    if why == "no_hint_nothing_newer":
+        tail = f" 읽지 못한 저장소가 있습니다({unread})." if unread else ""
+        also = " 읽지 못한 저장소는 운영 담당자에게 알려 주세요." if unread else ""
+        if fx is not None and fx.raised(r.ga, r.version):
+            return ("IVAS가 고친 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 이미 올렸지만"
+                    f"(지금 {_md_cell(r.version)}), 재검사에서 아직 보고됩니다. 저장소에 더 새 릴리스는 없습니다." + tail,
+                    "IVAS 담당자에게 어느 버전에서 이 취약점이 고쳐졌는지 확인해 주세요. 그 버전이 저장소에 올라오면 다시 "
+                    "실행해 주세요." + also)
+        return ("IVAS가 고친 버전을 알려 주지 않았고, 저장소에도 지금보다 새 릴리스가 없습니다." + tail,
+                _TODO["no_hint_newest"] + also)
+    if why == "no_hint_shared":
+        others = _md_cell(f.get("others", ""))
+        return (f"IVAS가 고친 버전을 알려 주지 않았습니다. 이 라이브러리의 버전을 정하는 property(`${{{_md_cell(f.get('property', ''))}}}`)는 "
+                f"다른 라이브러리({others})의 버전도 정합니다. 패치 버전 정보 없이 고른 버전으로는 여러 라이브러리가 "
+                "함께 쓰는 property를 바꾸지 않습니다.",
+                "이 property를 쓰는 라이브러리가 함께 올라가도 되는지 담당 팀에서 확인한 뒤 버전을 정해 주세요. IVAS "
+                "담당자에게 고친 버전을 확인해도 됩니다.")
+    if why == "no_hint_broke_build":
+        err = f.get("error", "")
+        target = _md_cell(f["target"]) if f.get("target") else ""
+        with_ = _md_cell(f["with"]) if f.get("with") else ""
+        if with_:
+            text = (f"IVAS가 고친 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올렸습니다(올려 본 버전 {target}). 같은 "
+                    f"라운드에서 패치 버전 정보 없이 올린 다른 라이브러리({with_})와 함께 수정본 빌드가 실패해, 이 버전들을 "
+                    "모두 원래 버전으로 되돌렸습니다. 어느 버전이 빌드를 깨뜨렸는지는 나누어 확인하지 않았습니다.")
+        else:
+            text = ("IVAS가 고친 버전을 알려 주지 않아 저장소의 가장 새 릴리스로 올려 보았지만, 그 버전에서는 빌드가 실패해 "
+                    f"원래 버전으로 되돌렸습니다(올려 본 버전 {target}).")
+        todo = ("새 버전에서 바뀐 API에 맞게 코드를 고칠 수 있는지 담당 팀에서 확인해 주세요. IVAS 담당자에게 고친 버전을 "
+                "확인해도 됩니다.")
+        if with_:
+            # 이 라이브러리가 빌드를 깨뜨렸는지는 모른다. 코드를 고치라고 하지 않는다
+            todo = ("되돌린 버전을 하나씩 올려 빌드해 보고, 어느 버전이 빌드를 깨뜨리는지 확인해 주세요. 첫 오류가 난 파일이 "
+                    "쓰는 라이브러리부터 올려 보면 빠릅니다. 이 라이브러리의 고친 버전은 IVAS 담당자에게 확인해도 됩니다.")
+        return (text + (f" 첫 오류: `{_md_cell(err).replace('`', chr(39))}`" if err else ""), todo)
+    if why == "no_hint_off":
+        return ("IVAS가 고친 버전을 알려 주지 않았습니다. 서버 설정에 따라 이런 라이브러리는 자동으로 올리지 않습니다.",
+                _TODO["no_hint"])
+    if why == "hint_not_plain":
+        return ("IVAS가 알려 준 패치 버전이 버전 형식이 아니어서(범위 등) 자동으로 고르지 않았습니다.", _TODO["hint_not_plain"])
+    if why == "meets_hint":
+        return ("지금 버전이 IVAS가 알려 준 패치 버전 이상인데도 IVAS가 계속 취약점으로 보고합니다.",
+                "IVAS 담당자에게 검사 결과 확인을 요청해 주세요.")
+    if why == "no_evidence":
+        return ("올릴 버전은 정했지만 승인된 저장소에서 그 버전을 확인하지 못했습니다.", _TODO["no_evidence"])
+    if why in ("pin", "dated"):
+        text, todo = _split_todo(i18n.ko_text(r.detail) if why == "pin" else i18n.GROUPS["dated_current"].text)
+        return text, todo or _TODO.get(_WHY_GROUP[why], _TODO_DEFAULT)
+    key, group_text = i18n.detail_group(r.detail)
+    keys = [k for k in key.split("+") if k in i18n.GROUPS] if key else []
+    if keys and len(keys) == len(key.split("+")) and keys[0] in _WHY_BY_GROUP:
+        return _WHY_BY_GROUP[keys[0]]
+    if keys and len(keys) == len(key.split("+")):
+        memo = any(i18n.GROUPS[k].memo for k in keys) and not set(keys) & _GROUP_TEXT_ONLY
+        text = i18n.ko_text(r.detail) if memo else group_text
+        why_text, todo = _split_todo(text)
+        if memo and not todo:
+            todo = _split_todo(group_text)[1]
+        return why_text or group_text, _TODO.get(keys[0]) or todo or _TODO_DEFAULT
+    if r.reason in REASON_KO and not r.detail:
+        return f"{label(REASON_KO, r.reason)}.", _TODO_DEFAULT
+    return ko_display(r.detail) or label(REASON_KO, r.reason), _TODO_DEFAULT
+
+
+def _paths_lines(rows: list[Residual]) -> list[str]:
+    """라이브러리 블록의 "들어온 경로" 줄을 만든다. 모듈마다 경로가 다르면 모듈별 하위 줄로 쓴다."""
+    groups: dict[str, list[str]] = {}
+    for r in rows:
+        for mods, text in _row_sources(r):
+            got = groups.setdefault(text, [])
+            got += [m for m in mods if m not in got]
+    if not groups:
+        mods = sorted({m for r in rows for m in r.modules})
+        return [f"- 사용 모듈: {_md_cell(_mods_code(mods))}"] if mods and mods != ["."] else []
+    if len(groups) == 1:
+        return [f"- 들어온 경로: {next(iter(groups))}"]
+    out = ["- 들어온 경로:"]
+    for text, mods in groups.items():
+        out.append(f"  - {_who(mods)}: {text}" if mods else f"  - {text}")
+    return out
 
 
 def _manual_section(L: list[str], fx: _Facts) -> None:
-    L.append(f"## 직접 확인이 필요한 취약점 — {_num(fx.matching(fx.manual))}건")
-    groups: dict[tuple[str, str], list[Residual]] = {}
-    texts: dict[tuple[str, str], str] = {}
-    for r in fx.manual:
-        key, text = i18n.detail_group(r.detail)
-        groups.setdefault((r.reason, key), []).append(r)
-        texts[(r.reason, key)] = text
-    order = sorted(groups, key=lambda k: (-len(groups[k]), k[0], k[1]))
-    titles: dict[tuple[str, str], str] = {}
-    other_n = 0
-    for gk in order:
-        title = i18n.group_meta(gk[1])[0]
-        if not title:
-            if gk[0] != "manual_review" and gk[0] in REASON_KO:
-                title = label(REASON_KO, gk[0])
-            else:
-                other_n += 1
-                title = "기타 사유"
-        titles[gk] = title
-    if other_n > 1:
-        n = 0
-        for gk in order:
-            if titles[gk] == "기타 사유":
-                n += 1
-                titles[gk] = f"기타 사유 {n}"
-    dup = {t for t in titles.values() if list(titles.values()).count(t) > 1}
-    for gk in order:
-        reason, key = gk
-        rows = sorted(groups[gk], key=lambda r: (*fx.order(fx.row_score(r.finding_ids, r.ga, r.version), r.ga, r.version),
-                                                 r.origin))
-        title = titles[gk] + (f" ({label(REASON_KO, reason)})" if titles[gk] in dup else "")
-        memo = i18n.group_meta(key)[1]
+    """직접 확인이 필요한 라이브러리를 한 행씩 표로 쓰고, 라이브러리마다 필요한 조치, 이유, 할 일을 쓴다.
+
+    One unit per library (g:a, version, case-folded) whatever reasons, origins or modules its residuals have;
+    the reasons of one unit are listed once each. Raw details stay in the record section."""
+    units: dict[tuple[str, str], list[Residual]] = {}
+    # 이 절에는 버전을 바꾸지 않은 라이브러리만 나온다. 올린 라이브러리와 사내 라이브러리는 자기 절에 할 일을 쓴다
+    for r in fx.shown_in(fx.manual, "manual", "other"):
+        units.setdefault(_fold(r.ga, r.version), []).append(r)
+    rows = list(units.values())
+
+    def ids(rs: list[Residual]) -> list[str]:
+        return list(dict.fromkeys(i for r in rs for i in r.finding_ids))
+
+    scores = {id(rs): fx.row_score(ids(rs), rs[0].ga, rs[0].version) for rs in rows}
+    rows.sort(key=lambda rs: fx.order(scores[id(rs)], rs[0].ga, rs[0].version))
+    L.append(f"## 직접 확인이 필요한 취약점 — 라이브러리 {_num(fx.lib_count(r[0] for r in rows))}개")
+    L.append("")
+    L.append("자동으로 조치하지 못한 라이브러리입니다. 라이브러리마다 필요한 버전, 조치하지 못한 이유, 해야 할 일을 "
+             "적었습니다.")
+    L.append("")
+    L.append("| 위험도 | 라이브러리 | 지금 버전 | 필요한 버전 | 취약점 |")
+    L.append("|---|---|---|---|---|")
+    for rs in rows:
+        r = rs[0]
+        L.append(f"| {fx.sev_cell(scores[id(rs)])} | {_lib_cell(r)} | {_version_cell(r)} | {_need_words(fx, rs)[0]} "
+                 f"| {_md_cell(fx.cve_cell(r.ga, r.version, ids(rs)))} |")
+    for rs in rows:
+        r = rs[0]
         L.append("")
-        L.append(f"### {title} — 라이브러리 {len(rows)}개")
+        L.append(f"### `{_md_cell(r.ga)}` {_md_cell(r.version)}")
         L.append("")
-        L.append(_md_cell(texts[gk] or "-"))
-        # 모든 행이 같은 값인 칸은 표에서 빼고 표 위에 한 번만 쓴다
-        origins = {r.origin for r in rows}
-        # 모듈별 경로가 행의 출처와 다르면 "모두 간접 의존성" 같은 문장이 틀린다. 그래서 표 위로 올리지 않는다
-        lift_origin = len(rows) > 1 and len(origins) == 1 and not any(_mixed_origin(r) for r in rows)
-        common = _common_modules(rows) if len(rows) > 1 else None
-        no_mods = all(not r.modules for r in rows)
-        memos = [i18n.row_memo(r.detail) if memo else "" for r in rows]
-        memo_col = memo and len(set(memos)) > 1
-        above: list[str] = []
-        if lift_origin:
-            o = next(iter(origins))
-            above.append(ORIGIN_ALL_KO.get(o, f"구분: {label(ORIGIN_KO, o)}"))
-        if common:
-            above.append(f"사용 모듈: {common}")
-        if memo and not memo_col and memos and memos[0]:
-            above.append(f"내용: {memos[0]}")
-        for a in above:
-            L.append("")
-            L.append(_md_cell(a))
-        cols = ["위험도", "라이브러리", "버전"] + ([] if lift_origin else ["구분"])
-        cols += [] if (common is not None or no_mods) else ["사용 모듈"]
-        cols += ["취약점"] + (["내용"] if memo_col else [])
-        L.append("")
-        L.append("| " + " | ".join(cols) + " |")
-        L.append("|" + "---|" * len(cols))
-        for r, m in zip(rows, memos):
-            cells = [fx.sev_cell(fx.row_score(r.finding_ids, r.ga, r.version)), _lib_cell(r), _version_cell(r)]
-            if not lift_origin:
-                cells.append("모듈마다 다름 (들어온 경로 참고)" if _mixed_origin(r) else _md_cell(label(ORIGIN_KO, r.origin)))
-            if common is None and not no_mods:
-                cells.append(_md_cell(_mods(r.modules)))
-            cells.append(_md_cell(fx.cve_cell(r.ga, r.version, r.finding_ids)))
-            if memo_col:
-                cells.append(_md_cell(m))
-            L.append("| " + " | ".join(cells) + " |")
-        _sources_block(L, rows)
+        L += _owner_lines(fx, rs)
+        L += _paths_lines(rs)
+
+
+def _owner_lines(fx: _Facts, rs: list[Residual]) -> list[str]:
+    """라이브러리 하나의 필요한 조치, 조치하지 못한 이유, 해야 할 일 줄을 만든다.
+    재검사가 그 라이브러리를 더 이상 보고하지 않았으면 그 사실을 덧붙인다."""
+    out = [f"- 필요한 조치: {_need_words(fx, rs)[1]}"]
+    reasons = list(dict.fromkeys(_why_todo(x, fx) for x in rs))
+    for why, _todo in reasons:
+        out.append(f"- 조치하지 못한 이유: {_md_cell(why)}")
+    for todo in dict.fromkeys(t for _w, t in reasons):
+        out.append(f"- 해야 할 일: {_md_cell(todo)}")
+    keys = fx.lib_of(rs[0].ga)
+    left = fx.groups.get("left")
+    if keys and left is not None and not keys & left and not keys & (fx.groups.get("changed") or set()):
+        # 버전을 바꾸지 않았는데 재검사에 나오지 않았다. 조치한 것이 아니므로 그대로 알린다
+        out.append("- 참고: 이번 재검사에서는 이 라이브러리가 보고되지 않았습니다. 버전은 바꾸지 않았으니 다음 검사 결과도 "
+                   "확인해 주세요.")
+    return out
 
 
 def _ivas_action(code: str) -> str:
@@ -1571,29 +1985,47 @@ def _ident_cell(identifier: str, kind: str) -> str:
 
 
 def _excluded_section(L: list[str], state: RemediationState, fx: _Facts, ignore: frozenset[str]) -> None:
+    """IVAS 조치 상태 때문에 조치 대상에서 뺀 항목을 라이브러리마다 한 행으로 쓴다."""
     shown = fx.final if fx.final is not None else fx.base
-    rows = _ignored_rows(shown, ignore, fx.mode)
-    if not rows:
+    found = _split(shown, ignore, fx.mode)[1]
+    if not found:
         return
     from .ivas import action_meaning
-    L.append(f"## 조치 대상에서 제외한 항목 — {_num(len(rows))}건")
+    units: dict[tuple[str, str, str], list[Any]] = {}
+    for f in found:
+        units.setdefault((*_fold(f.identifier, f.version), f.kind), []).append(f)
+    L.append(f"## 조치 대상에서 제외한 항목 — 라이브러리 {_num(len(units))}개")
     L.append("")
     codes = ", ".join(f"{action_meaning(c)}({c})" for c in sorted(ignore))
     L.append(f"IVAS 조치 상태가 {codes} 인 항목은 조치 대상에서 제외했습니다. 검사 결과에는 남아 있지만 남은 취약점으로 세지 "
              "않습니다.")
-    table = ["| 위험도 | 취약점 | 라이브러리 | 버전 | IVAS 조치 상태 |", "|---|---|---|---|---|"]
-    ign_scores: dict[tuple[str, str, str, str], float] = {}
-    for f in _split(shown, ignore, fx.mode)[1]:
-        if f.score is not None:
-            k = (f.id, f.kind, f.identifier, f.version)
-            ign_scores[k] = max(ign_scores.get(k, f.score), f.score)
-    keyed = [(ign_scores.get((r["id"], r["kind"], r["identifier"], r["version"])), r) for r in rows]
-    keyed.sort(key=lambda x: (*fx.order(x[0], x[1]["identifier"], x[1]["version"]), x[1]["id"], x[1]["kind"]))
-    for sc, r in keyed:
-        table.append(f"| {fx.sev_cell(sc)} | {_md_cell(r['id'])} | {_ident_cell(r['identifier'], r['kind'])} "
-                     f"| {_md_cell(r['version'])} | {_md_cell(_ivas_action(r['action']))} |")
-    _folded(L, table, f"제외한 항목 전체 — {_num(len(rows))}건" if len(rows) > 10 else "")
+    table = ["| 위험도 | 라이브러리 | 버전 | 취약점 | IVAS 조치 상태 |", "|---|---|---|---|---|"]
+    rows = []
+    for fs in units.values():
+        f0 = fs[0]
+        score = max((f.score for f in fs if f.score is not None), default=None)
+        acts = ", ".join(dict.fromkeys(_ivas_action(f.action) for f in fs))
+        cves = _cve_list(fx, fs)
+        rows.append((fx.order(score, f0.identifier, f0.version),
+                     f"| {fx.sev_cell(score)} | {_ident_cell(f0.identifier, f0.kind)} | {_md_cell(f0.version)} "
+                     f"| {_md_cell(cves)} | {_md_cell(acts)} |"))
+    table += [r for _k, r in sorted(rows, key=lambda x: x[0])]
+    _folded(L, table, f"제외한 항목 전체 — 라이브러리 {_num(len(units))}개" if len(units) > 10 else "")
     L.append("")
+
+
+def _cve_list(fx: _Facts, fs: list[Any], show: int = 3) -> str:
+    """검사 결과 항목들의 취약점 칸을 "N건: ID (점수), …"로 만든다. 항목 자신의 점수를 쓴다."""
+    best: dict[str, float | None] = {}
+    for f in fs:
+        cur = best.get(f.id)
+        best[f.id] = f.score if cur is None else (max(cur, f.score) if f.score is not None else cur)
+    scored = sorted(best.items(), key=lambda x: (x[1] is None, -(x[1] or 0.0), x[0]))
+    cut = scored[:show] if show else scored
+    parts = [" ".join(x for x in (severity_of(sc, fx.th)[1], cve, f"({sc:.1f})" if sc is not None else "") if x)
+             for cve, sc in cut]
+    rest = len(scored) - len(cut)
+    return f"{len(scored)}건: " + ", ".join(parts) + (f" 외 {rest}건" if rest else "")
 
 
 FILES_TITLE = "프로젝트 파일에서 찾은 취약점"
@@ -1656,47 +2088,58 @@ def _files_section(L: list[str], fx: _Facts) -> None:
 
 
 def _summary_section(L: list[str], state: RemediationState, fx: _Facts, paths: RunPaths) -> None:
+    """요약을 쓴다. 결과마다 라이브러리 수를 세고, 취약점 수는 첫 문장에 한 번만 쓴다.
+    라이브러리는 (g:a, 버전) 하나다. 위험도 표도 라이브러리마다 가장 높은 점수로 센다."""
     base, final = fx.base, fx.final
     L.append("## 요약")
     L.append("")
     if base is None:
         L.append("조치 전 검사를 하지 않아 취약점 개수를 알 수 없습니다.")
     else:
-        libs = len({_key(f) for f in fx.b_act})
-        found = f"{_num(len(fx.b_act))}건" + ("" if base.complete else " (검사 미완료)")
-        fixed = fx.fixed()
-        fixed_n = fixed if fixed is not None else fx.matching(fx.committed)
-        L.append("| 구분 | 취약점 | 라이브러리 |")
-        L.append("|---|---|---|")
-        L.append(f"| 조치 전 | {found} | {_num(libs)}개 |")
-        # 재검사에서 취약점이 하나도 사라지지 않은 변경의 라이브러리는 조치 완료로 세지 않는다
-        n_lib = len({p.ga for p in fx.committed if fx.resolved_ids(p.ga, p.finding_ids)})
-        L.append(f"| 조치 완료 | {_num(fixed_n)}건 | " + (f"{_num(n_lib)}개 |" if n_lib else "- |"))
-        if fx.inhouse:
-            L.append(f"| 사내 라이브러리 담당자 요청 | {_num(fx.matching(fx.inhouse))}건 | {_num(len(fx.inhouse))}개 |")
-        if fx.manual:
-            L.append(f"| 직접 확인 필요 | {_num(fx.matching(fx.manual))}건 | {_num(len(fx.manual))}개 |")
-        n_ign = len(fx.f_ign if final is not None else fx.b_ign)
-        if n_ign:
-            L.append(f"| 조치 대상에서 제외 | {_num(n_ign)}건 | - |")
+        libs = fx.base_libs()
+        left = fx.left_libs()
+        first = (f"조치 전 검사에서 라이브러리 {_num(len(libs))}개, 취약점 {_num(len(fx.b_act))}건을 찾았습니다"
+                 + ("(검사 미완료)" if not base.complete else ""))
         if final is None:
-            left = "재검사하지 않음"
+            first += ". 재검사는 하지 않았습니다."
         elif not final.complete:
-            left = "재검사 미완료"
+            first += ". 재검사는 끝나지 않았습니다."
         else:
-            left = f"{_num(len(fx.f_act))}건"
-        L.append(f"| 조치 후 남은 취약점 | {left} | - |")
+            first += (f". 조치 후 남은 것은 라이브러리 {_num(len(left or ()))}개, 취약점 {_num(len(fx.f_act))}건입니다."
+                      if fx.f_act else ". 조치 후 남은 취약점은 없습니다.")
+        L.append(first)
+        L.append("")
+        g = fx.groups
+        # 행마다 라이브러리를 한 번씩만 센다. 마지막 합계 행이 조치 전 라이브러리 수와 같다
+        L.append("| 결과 | 라이브러리 |")
+        L.append("|---|---|")
+        if g["fixed"] is not None:
+            L.append(f"| 조치 완료 | {_num(len(g['fixed']))}개 |")
+        rows = [("사내 라이브러리 담당자 요청", g["inhouse"]), ("버전을 올렸지만 취약점이 남음", g["raised"]),
+                ("직접 확인 필요", g["manual"]),
+                ("그 밖의 라이브러리" if g["fixed"] is not None
+                 else ("재검사하지 않음" if final is None else "재검사 미완료"), g["other"])]
+        for name, keys in rows:
+            if keys:
+                L.append(f"| {name} | {_num(len(keys))}개 |")
+        L.append(f"| 합계 (조치 전) | {_num(len(libs))}개 |")
+        ign = fx.f_ign if final is not None else fx.b_ign
+        if ign:
+            L.append("")
+            L.append(f"조치 대상에서 제외한 라이브러리 {_num(len(fx.libs(ign)))}개는 위 합계에 넣지 않았습니다.")
         L.append("")
         red, orange, yellow = fx.th
-        bc = fx.sev_counts(fx.b_act)
-        fc = fx.sev_counts(fx.f_act) if fx.final_ok else None
+        bc = fx.lib_sev_counts(fx.b_act)
+        fc = fx.lib_sev_counts(fx.f_act) if fx.final_ok else None
         L.append("| 위험도 | 기준 (IVAS 점수) | 조치 전 | 조치 후 |")
         L.append("|---|---|---|---|")
         for (key, mark, name), bound in zip(i18n.SEVERITY_LEVELS, (red, orange, yellow)):
-            after = f"{_num(fc[key])}건" if fc is not None else "-"
-            L.append(f"| {mark} {name} | {bound:.1f} 이상 | {_num(bc[key])}건 | {after} |")
-        after = f"{_num(fc['none'])}건" if fc is not None else "-"
-        L.append(f"| {SEVERITY_NONE_KO} | {yellow:.1f} 미만 | {_num(bc['none'])}건 | {after} |")
+            after = f"{_num(fc[key])}개" if fc is not None else "-"
+            L.append(f"| {mark} {name} | {bound:.1f} 이상 | {_num(bc[key])}개 | {after} |")
+        after = f"{_num(fc['none'])}개" if fc is not None else "-"
+        L.append(f"| {SEVERITY_NONE_KO} | {yellow:.1f} 미만 | {_num(bc['none'])}개 | {after} |")
+        L.append("")
+        L.append("라이브러리 수입니다. 라이브러리마다 취약점 가운데 가장 높은 점수로 셉니다.")
         if fx.files:
             L.append("")
             L.append(f"{FILES_TITLE} {_num(len(fx.files))}건은 위 개수에 넣지 않고 아래 「{FILES_TITLE}」에 따로 "
@@ -1728,13 +2171,21 @@ def _delivery_text(state: RemediationState, final: ScanResult | None) -> str:
     return text
 
 
+class _FactsLite:
+    """``_delivered``에 넘길 라운드별 계획만 읽어 두는 클래스."""
+
+    def __init__(self, state: RemediationState, paths: RunPaths):
+        self.plans = {rs.round: _load_plan(paths, rs.round) for rs in state.rounds}
+
+
 def _failed_delivery_block(L: list[str], state: RemediationState, paths: RunPaths) -> None:
     d = state.delivery
     rs = next((x for x in state.rounds if x.round == d.round), None)
-    ids = ", ".join(rs.applied) if rs and rs.applied else "-"
+    n_libs = len({ga_key(p.ga) for p in _delivered(state, _FactsLite(state, paths))})
+    what = f"(버전을 바꾼 라이브러리 {n_libs}개)" if n_libs else ""
     blog = (rs.build.log if rs and rs.build and rs.build.log else f"rounds/{d.round}/build.log")
     L.append(">")
-    L.append(f"> **주의:** 결과 ZIP에는 라운드 {d.round}에서 빌드에 실패한 수정본(제안 {ids})이 들어 있고, "
+    L.append(f"> **주의:** 결과 ZIP에는 라운드 {d.round}에서 빌드에 실패한 수정본이 들어 있고{what}, "
              f"재검사는 하지 않았습니다. 빌드 로그는 `{blog}`에 있습니다. 이 ZIP을 그대로 배포하지 마세요.")
     L.append("> 원본은 `original/source.zip`에 그대로 보관합니다(내려받기 이름 source.zip).")
     kept = _verified_kept(paths)
@@ -1847,14 +2298,30 @@ def _record_section(L: list[str], state: RemediationState, fx: _Facts, paths: Ru
         L.append("")
         shown_codes = ", ".join("빈 값" if c == "(empty)" else c for c in unknown)
         L.append(f"- 알 수 없는 IVAS 조치 상태 코드({shown_codes})는 조치 대상으로 처리했습니다.")
+    if state.residuals:
+        # 담당자용 절에는 쓰지 않는 원래 설명(저장소에 있는 버전, 제외한 버전 등)을 여기에 남긴다
+        L.append("")
+        L.append("조치하지 못한 항목의 원래 기록:")
+        L.append("")
+        for r in sorted(state.residuals, key=lambda x: (x.ga, x.version, x.reason)):
+            L.append(f"- `{_md_cell(r.ga)}` {_md_cell(r.version)} · `{r.reason}` · {_md_cell(ko_display(r.detail) or '-')}")
     L.append("")
     L.append("</details>")
     if final is not None and fx.f_act:
-        table = ["| 위험도 | 취약점 | 라이브러리 | 버전 | IVAS 조치 상태 |", "|---|---|---|---|---|"]
-        for f in sorted(fx.f_act, key=lambda x: (*fx.order(x.score, x.identifier, x.version), x.id, x.kind)):
-            table.append(f"| {fx.sev_cell(f.score)} | {_md_cell(f.id)} | {_ident_cell(f.identifier, f.kind)} "
-                         f"| {_md_cell(f.version)} | {_md_cell(_ivas_action(f.action))} |")
-        _folded(L, table, f"남은 취약점 전체 목록 — {_num(len(fx.f_act))}건")
+        units: dict[tuple[str, str, str], list[Any]] = {}
+        for f in fx.f_act:
+            units.setdefault((*_fold(f.identifier, f.version), f.kind), []).append(f)
+        table = ["| 위험도 | 라이브러리 | 버전 | 취약점 | IVAS 조치 상태 |", "|---|---|---|---|---|"]
+        rows = []
+        for fs in units.values():
+            f0 = fs[0]
+            score = max((f.score for f in fs if f.score is not None), default=None)
+            acts = ", ".join(dict.fromkeys(_ivas_action(f.action) for f in fs))
+            rows.append((fx.order(score, f0.identifier, f0.version),
+                         f"| {fx.sev_cell(score)} | {_ident_cell(f0.identifier, f0.kind)} | {_md_cell(f0.version)} "
+                         f"| {_md_cell(_cve_list(fx, fs, show=0))} | {_md_cell(acts)} |"))
+        table += [r for _k, r in sorted(rows, key=lambda x: x[0])]
+        _folded(L, table, f"남은 취약점 전체 목록 — 라이브러리 {_num(len(units))}개, 취약점 {_num(len(fx.f_act))}건")
     L.append("")
 
 
@@ -1871,15 +2338,22 @@ def _round_block(L: list[str], state: RemediationState, fx: _Facts, rs: RoundSta
         L.append("- 제안 없음")
     else:
         risky = any(p.risks for p in plan.proposals)
-        cols = ["제안", "라이브러리", "버전 변경", "수정 방식", "처리", "버전 확인"] + (["주의"] if risky else [])
+        cols = ["라이브러리", "버전 변경", "제안", "수정 방식", "처리", "버전 확인"] + (["주의"] if risky else [])
         L.append("| " + " | ".join(cols) + " |")
         L.append("|" + "---|" * len(cols))
+        # 라이브러리마다 한 행이다. 여러 pom을 고친 제안은 제안 칸에 모두 쓴다
+        units: dict[tuple[str, str], list[Proposal]] = {}
         for p in plan.proposals:
-            cells = [_md_cell(p.id), f"`{_md_cell(p.ga)}`", f"{_md_cell(p.from_version)} → {_md_cell(p.to_version)}",
-                     _md_cell(label(KIND_KO, p.kind)), _md_cell(label(DECISION_KO, p.decision)),
-                     _md_cell(evidence_ko(p.evidence))]
+            units.setdefault(_fold(p.ga, p.from_version), []).append(p)
+        for u in units.values():
+            p = u[0]
+            uniq = lambda xs: ", ".join(dict.fromkeys(x for x in xs if x)) or "-"  # noqa: E731
+            cells = [f"`{_md_cell(p.ga)}`", f"{_md_cell(p.from_version)} → {_md_cell(uniq(x.to_version for x in u))}",
+                     _md_cell(", ".join(x.id for x in u)), _md_cell(uniq(label(KIND_KO, x.kind) for x in u)),
+                     _md_cell(uniq(label(DECISION_KO, x.decision) for x in u)),
+                     _md_cell(uniq(evidence_ko(x.evidence) for x in u))]
             if risky:
-                cells.append(_md_cell(", ".join(label(RISK_KO, r) for r in sorted(p.risks))))
+                cells.append(_md_cell(uniq(label(RISK_KO, r) for x in u for r in sorted(x.risks))))
             L.append("| " + " | ".join(cells) + " |")
         L.append("")
         # 감사 기록이라 모듈 목록을 줄이지 않는다
@@ -2141,6 +2615,22 @@ def _fix_calls_sentence(rs: RoundState, fix: Any) -> str:
     return head + "." + (" LLM 사용량 일부는 알 수 없습니다." if unknown else "")
 
 
+def _delivered(state: RemediationState, fx: _Facts) -> list[Proposal]:
+    """결과 ZIP에 들어간 제안을 반환한다. 결과 ZIP의 라운드까지 확정한 라운드와, 결과 ZIP이 그 라운드의 수정본이면
+    그 라운드에 적용한 제안이다."""
+    d = state.delivery
+    if d is None:
+        return []
+    out: list[Proposal] = []
+    for rs in sorted(state.rounds, key=lambda x: x.round):
+        pl = fx.plans.get(rs.round)
+        if pl is None or rs.round > d.round or not (rs.committed or rs.round == d.round):
+            continue
+        ids = set(rs.applied)
+        out += [p for p in pl.proposals if p.id in ids]
+    return out
+
+
 def _unchanged_section(L: list[str], state: RemediationState, fx: _Facts) -> None:
     L.append("## 변경하지 않은 것")
     L.append("")
@@ -2160,7 +2650,8 @@ def _unchanged_section(L: list[str], state: RemediationState, fx: _Facts) -> Non
         L.append("- 결과 ZIP은 원본 ZIP에서 빌드 산출물만 뺀 것입니다." if left_out and not same_as_upload
                  else "- 결과 ZIP은 원본 ZIP과 같은 파일입니다.")
     elif state.delivery is not None:
-        override = any(p.kind == K_MANAGED_OVERRIDE for p in fx.committed)
+        # 결과 ZIP에 실제로 들어간 변경으로 판단한다. 빌드에 실패한 수정본을 내보냈으면 그 라운드의 변경도 들어 있다
+        override = any(p.kind == K_MANAGED_OVERRIDE for p in _delivered(state, fx))
         if n_fixed:
             # 조사가 앞 단어의 받침에 따라 바뀐다. 그래서 덧붙일 것이 있으면 쉼표로 잇는다
             extra = (", dependencyManagement에 추가한 버전 지정과" if override else "와") + f" 고친 소스 {_num(n_fixed)}개"
@@ -2217,29 +2708,44 @@ def build_report_md(state: RemediationState, paths: RunPaths, *, ignore_actions:
         L.append(f"{i}. {s}")
     L.append("")
 
-    # 4. 조치 완료
+    # 4. 조치 완료(재검사에서 남은 취약점이 없는 라이브러리)와 버전을 올렸지만 취약점이 남은 라이브러리
     if fx.committed:
-        fixed = fx.fixed()
-        n = fixed if fixed is not None else fx.matching(fx.committed)
-        L.append(f"## 조치 완료 — {_num(n)}건")
-        L.append("")
-        if any(not fx.resolved_ids(p.ga, p.finding_ids) for p in fx.committed):
-            L.append("「해결된 취약점」 칸이 「-」인 변경은 적용했지만 재검사에서 같은 취약점이 아직 보고됩니다. 남은 취약점은 "
-                     "「처리 기록」의 남은 취약점 목록에서 확인해 주세요.")
+        g = fx.groups
+        if g["fixed"] is None:
+            # 재검사 결과가 없으면 조치 완료라고 하지 않는다
+            L.append(f"## 적용한 변경 — 라이브러리 {_num(len(fx.libs(fx.committed)))}개")
             L.append("")
-        _proposal_section(L, fx, fx.committed)
-        L.append("")
+            L.append("재검사를 마치지 못해 이 변경으로 취약점이 해결되었는지는 아직 알 수 없습니다.")
+            L.append("")
+            _proposal_section(L, fx, fx.committed)
+            L.append("")
+        else:
+            done = [p for p in fx.committed if fx.group_of(p.ga) == "fixed"]
+            rest = [p for p in fx.committed if p not in done]
+            if done:
+                L.append(f"## 조치 완료 — 라이브러리 {_num(fx.lib_count(done))}개")
+                L.append("")
+                _proposal_section(L, fx, done)
+                L.append("")
+            if rest:
+                L.append(f"## 버전을 올렸지만 취약점이 남은 라이브러리 — 라이브러리 {_num(fx.lib_count(rest))}개")
+                L.append("")
+                L.append("버전은 올렸지만 재검사에서 같은 라이브러리의 취약점이 아직 보고됩니다. 라이브러리마다 취약점이 "
+                         "남은 이유와 해야 할 일을 적었습니다.")
+                L.append("")
+                _proposal_section(L, fx, rest, left=True)
+                L.append("")
 
     # 4-1. 빌드 오류 수정(버전을 올린 뒤 실패한 빌드를 자동으로 고친 라운드)
     _fix_section(L, state)
 
-    # 5. 사내 라이브러리에서 발생한 취약점
-    if fx.inhouse:
+    # 5. 사내 라이브러리에서 발생한 취약점. 라이브러리는 자기 묶음의 절 하나에만 나온다
+    if fx.shown_in(fx.inhouse, "inhouse"):
         _inhouse_section(L, fx, message, inhouse)
         L.append("")
 
     # 6. 직접 확인이 필요한 취약점
-    if fx.manual:
+    if fx.shown_in(fx.manual, "manual", "other"):
         _manual_section(L, fx)
         L.append("")
 
