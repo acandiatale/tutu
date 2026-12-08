@@ -106,7 +106,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 | 데이터소스 | dbcp `BasicDataSource` 하나이고 비밀번호가 값으로 적혀 있지 않고 URL 에 계정이 없을 때만 `spring.datasource.*` 로 옮긴다(다른 속성은 `DATASOURCE_OPTIONS`, 못 옮기면 `DATASOURCE_KEPT`). 값으로 적힌 비밀번호는 쓰지 않는다 | `sbmig/fwupgrade/datasource.py`(`candidate`, `decide`) |
 | 남는 XML 고치기 | 필요 없는 고침은 하지 않는다: 새 버전에 없는 클래스만 바꾼다. Jackson 1 JSON 뷰는 속성이 없는 Bean 만 지금의 뷰로(`json-view-replaced`, 속성이 있으면 `json-view-kept`), quartz `*Bean` 을 `*FactoryBean` 으로, `<ref local>` 을 `<ref bean>` 으로, `mongo-ref` 를 `mongo-client-ref` 로. 연결 풀과 `MappingJackson2JsonView` 는 그대로 두고, 남긴 XML 이 쓰는 클래스의 라이브러리를 모듈이 선언하지 않으면 pom 에 넣는다(`boot.kept_class_libraries`, 못 찾으면 `RUNTIME_DEPENDENCY`). logback 의 `<level value>` 하나뿐인 logger 를 `level` 속성으로 | `sbmig/fwupgrade/xmlfix.py`(`fix_spring_xml`, `fix_logback`) |
 | 네임스페이스 | `upgrade.xmlns_base` 가 있으면 네임스페이스가 없는 서비스 XML·SQL 파일 루트에 넣는다. 없으면 `XMLNS` | `sbmig/fwupgrade/xmlns.py`(`missing_namespace`, `add_namespace`) |
-| 생성 파일 | `<Name>Application.java`(`@ImportResource` 는 다른 파일이 불러오지 않는 루트 컨텍스트 파일만, 패키지는 루트 groupId 에 `.boot`), `WebXmlRegistrations.java`, `application.properties`(없는 키만 덧붙인다) | `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
+| 생성 파일 | `<Name>Application.java`(`@ImportResource` 는 다른 파일이 불러오지 않는 루트 컨텍스트 파일만, 패키지는 루트 groupId 에 `.boot`), `WebXmlRegistrations.java`, Tomcat 보완 클래스(19), `application.properties`(없는 키만) | `sbmig/fwupgrade/skeleton.py`, `templates/Application.java.j2` |
 
 Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항목 `single-dispatcher` 가 있다: 예전에는 dispatcher 마다 자기 url-pattern 만 받았고, 이제는 `/` 의 dispatcher 하나가 정적 파일, Bean 인 어노테이션 컨트롤러, `WEB-INF` 밖의 JSP 를 모두 자기 주소에서 낸다. 다른 주소 항목은 그 세부다.
 

@@ -245,6 +245,7 @@ Goes through `sbmig.restructure.webxml_registrations.plan_registrations` with th
 | `{Fw}CacheClearServlet` | `{fw}.web.cache-clear.*`, same rule |
 | `ContextLoaderListener` + `contextConfigLocation` | the named files join the root context files (6) |
 | other filters, servlets, listeners, error pages | registration beans in a generated class, as in a restructure |
+| a filter the generated class registers; a project servlet it registers for `*.jsp` / `*.jspx` | the Tomcat safeguards of the ordinary flow, from the same code (`sbmig/restructure/tomcat_safeguards.py`, decided after the pom plan): `KeepResponseOpenAfterForward` when the Boot major is 4 and the web module's pom chain, as the edits leave it, runs the embedded Tomcat (no Jetty / Undertow declared; an excluded Tomcat starter alone does not count, the pom plan adds it back), plus `META-INF/context.xml` in the web root when the build packages it (`src/main/webapp` or the war plugin's `warSourceDirectory`; an existing one is not changed); `JspServletMappingForProject` for the servlet. Items `keep-open-written`, `context-xml-written` (`context-xml-written-alone` without the class), `jsp-mapping-written` and, when a class is missing, `keep-open-names-taken`, `context-xml-extend`, `jsp-mapping-names-taken`, `jsp-mapping-not-tomcat`, `jsp-mapping-not-boot-4` (docs/INTERFACES.md "v2.1z-di") |
 | a filter mapped by `<servlet-name>` to a servlet nobody registers afterwards (a `DispatcherServlet`, a servlet Spring Boot or the framework replaces) | mapped to that servlet's url-patterns as `web.xml` wrote them: a mapping by servlet name applies to the requests the servlet got. Its own url-patterns and dispatcher types stay. **A dispatcher on `/`**: the filter is mapped by servlet name to Spring Boot's own dispatcher (`web.boot_dispatcher_name`), because for a filter the pattern `/` matches the root address only; when other dispatchers were merged into that servlet, item `filter-scope-wider` says the filter now also sees their requests. When the named servlet has no url-pattern and nothing else is left, the filter is not registered (without a mapping it would run for every address) and item `WEB_FOLLOWUP` says `filter-on-replaced-servlet` |
 | several `<filter-mapping>`s of one filter with different dispatcher types | one registration with the **union** of the patterns and of the dispatcher types (a mapping without types counts as `REQUEST`), read from the raw `web.xml`: the filter never runs on fewer requests than before; item `filter-dispatcher-types` says it may run on more. (The shared parser merges the mappings and keeps one set of types; the restructure's generator is unchanged) |
 | the order of the filters | as the servlet specification runs them: filters matched by url-pattern first, then those matched by servlet name. A filter that had only servlet-name mappings and is now mapped by url-pattern is ordered after every filter with a url-pattern mapping of its own. A filter that has both kinds keeps its place (one registration has one place, a second would be a second filter instance); when a url-pattern filter is declared after it, item `filter-order-differs` says that for the requests it matched only by servlet name it now runs earlier |
@@ -424,6 +425,8 @@ value: nothing is added, one item `XMLNS` with the counts.
 |---|---|
 | `<package>/<Name>Application.java` | `@SpringBootApplication`, `@ImportResource` of the kept files, `extends SpringBootServletInitializer`. Package = the root pom's group id + `.boot`, so that the class scans **nothing** the classic context did not load (*sbmig*); `<Name>` = the artifact id in camel case |
 | `<package>/WebXmlRegistrations.java` | only when 5.2 left something to register |
+| `<package>/KeepResponseOpenAfterForward.java`, `<webapp>/META-INF/context.xml` | only when the registrations register a filter and the result runs the embedded Tomcat of Spring Boot 4 (5.2); the class name gets `Sbmig` in front when it is taken, no class when both are taken; `context.xml` only in a web root the build packages (`src/main/webapp` or the war plugin's `warSourceDirectory`), an existing one stays as it is |
+| `<package>/JspServletMappingForProject.java` | only when the registrations register a project servlet for `*.jsp` / `*.jspx` (5.2); same name rule |
 | `src/main/resources/application.properties` | the keys of sections 5 and 6, escaped as `java.util.Properties` writes them; an existing file keeps every line it has, new keys are appended, and a key it already defines with another value becomes item `WEB_FOLLOWUP` (the existing line wins) |
 
 `{fw}.config.path` is **not** written (it belongs to the environment, and `-DCONFIG_PATH` keeps working): item
@@ -571,6 +574,14 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
   may still use it.
 - The order of the framework's own Boot filter relative to the project's filters is the framework's.
 - MSA layouts, an external servlet container, and Job mode with this value were not run end to end.
+- The Tomcat safeguards (5.2) are sbmig's, not the fix loop's: the run records the digest of each file it writes,
+  the fix loop's guard rolls back any attempt after which one is not byte for byte as written, and the end-of-run
+  check of the ordinary flow reports one that is no longer as written (`keep-open-removed`, `jsp-mapping-removed`,
+  `context-xml-removed` in the group "Generated Tomcat files no longer as written", flag `tomcat-safeguard-changed`).
+  A fix that changes the generated application class so that a safeguard is no longer scanned is not seen. A web module that gets Jetty or Undertow only
+  through a sibling module still gets the keep-open class (harmless). The registrations class comes from a
+  template of its own that lacks parts of the ordinary flow's. A filter the framework registers without `web.xml`
+  and `@WebServlet("*.jsp")` are not seen.
 - **Merging a carried dispatcher's context into the application's is not equivalent to the classic layout**
   (5.1). Named, not solved: view resolvers of two dispatchers with different JSP folders, two strict placeholder
   configurers, beans of one class in the root and in a dispatcher, addresses that Spring Boot's own handler

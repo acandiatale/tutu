@@ -267,6 +267,11 @@ class RestructureResult(BaseModel):
     web_xml_registrations: list[dict[str, str]] = Field(default_factory=list)
     # 생성 클래스에 넣은, forward 뒤 응답을 열어 두는 빈의 메서드 이름. 넣지 않았으면 빈 문자열
     web_xml_safeguard: str = ""
+    # 그 클래스를 쓴 바이트의 SHA-256 값. 실행 끝에 파일이 쓴 그대로인지 비교한다. 없으면 빈 문자열
+    web_xml_safeguard_sha256: str = ""
+    # 만든 내장 Tomcat 보완 파일마다 {kind: keep-open | jsp-mapping | context-xml, path, bean, sha256}.
+    # 실행 끝에 각 파일이 쓴 그대로인지 비교한다. 업그레이드의 UpgradeInfo.safeguards와 같은 모양이다
+    safeguards: list[dict[str, str]] = Field(default_factory=list)
 
 
 @runtime_checkable

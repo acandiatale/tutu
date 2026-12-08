@@ -363,3 +363,6 @@ class UpgradeResult:
     # 읽고 남겨 둔 Spring XML 파일의 업그레이드 뒤 경로(모든 모듈, 정렬). 패턴으로 닿은 파일과 옮긴 파일도 넣는다
     xml_files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # 등록 클래스마다 {file, registrations}와 만든 보완 파일 {kind, path, bean}. 실행 끝에 살아 있는지 비교한다
+    web_xml: list[dict[str, Any]] = field(default_factory=list)
+    safeguards: list[dict[str, str]] = field(default_factory=list)

@@ -14,12 +14,14 @@ import pytest
 from sbmig.core.models import GAV, CaseType, RunReport, utcnow
 from sbmig.loop.orchestrator import Orchestrator
 from sbmig.loop.webxml_disabled import (FLAG, UNCONFIRMED_GONE, Disabled, Finding, bean_bodies, check_registrations,
-                                        handover_line, library_changed_line)
+                                        handover_line, library_changed_line, safeguard_changed_line)
 from sbmig.report.i18n import tr_line
 from sbmig.report.result_line import attention_codes
 
 PATH = "demo-boot/src/main/java/com/x/WebXmlRegistrations.java"
 GUARD_PATH = "demo-boot/src/main/java/com/x/KeepResponseOpenAfterForward.java"
+JSP_PATH = "demo-boot/src/main/java/com/x/JspServletMappingForProject.java"
+CTX_PATH = "demo-boot/src/main/webapp/META-INF/context.xml"
 TRACE = "com.example.tracefilter.TraceFilter"
 RECORD = [{"kind": "filter", "name": "trace", "cls": TRACE, "bean": "traceFilter", "new": TRACE},
           {"kind": "servlet", "name": "hello", "cls": "com.x.web.HelloServlet", "bean": "helloServlet",
@@ -118,7 +120,7 @@ def _stub(tmp_path: Path, text: str | None, record=RECORD, blocked=(), guard: st
     stub._webxml_result = lambda: Orchestrator._webxml_result(stub)
     stub._webxml_record = lambda: Orchestrator._webxml_record(stub)
     stub._webxml_library_changes = lambda rec: []
-    stub._webxml_guard_lines = lambda g, rep: Orchestrator._webxml_guard_lines(stub, g, rep)
+    stub._webxml_guard_lines = lambda g, rep, sha="": Orchestrator._webxml_guard_lines(stub, g, rep, sha)
     return stub, report, journal
 
 
@@ -259,7 +261,10 @@ def disabled_lines() -> list[str]:
                           "com.example.tracefilter:trace-filter:1.0.0", none_found=True, known=True),
             handover_line(Finding("filter", "trace", TRACE, "unconfirmed",
                                   why="its bean method `traceFilter` carries @ConditionalOnProperty, so the configuration "
-                                      "decides"), PATH)]
+                                      "decides"), PATH),
+            "the generated `" + GUARD_PATH + "` is no longer as the run wrote it (changed or removed): filters registered "
+            "from web.xml that write after the chain may send empty pages under java -jar; put it back as generated",
+            safeguard_changed_line(JSP_PATH, "jsp-mapping"), safeguard_changed_line(CTX_PATH, "context-xml")]
 
 
 def test_the_lines_in_korean():
@@ -398,3 +403,259 @@ def test_a_recorded_method_that_registers_nothing(tmp_path, cfg, shape):
     [line] = [x for x in report.manual_followups if x.startswith("web.xml filter `trace`")]
     assert part in line and FLAG in report.flags
     assert tr_line("ko", line) != line
+
+
+# ---------------------------------------------------------------- the framework upgrade's record and safeguards
+UP_REG = "src/main/java/com/x/boot/WebXmlRegistrations.java"
+UP_KEEP = "src/main/java/com/x/boot/KeepResponseOpenAfterForward.java"
+UP_CTX = "src/main/webapp/META-INF/context.xml"
+UP_REG_TEXT = HEAD.replace("package com.x;", "package com.x.boot;") + BEAN + "}\n"
+
+
+def _keep_text() -> str:
+    from sbmig.restructure import tomcat_safeguards as tsg
+    return tsg.keep_open_source("com.x.boot", "KeepResponseOpenAfterForward", ["trace"], "com.x.boot.WebXmlRegistrations",
+                                war=True)
+
+
+def _upgrade_stub(tmp_path: Path, *, keep: str | None, reg_text: str = UP_REG_TEXT, ctx: str | None = "as written",
+                  module: str = "."):
+    """An upgrade run's end: the record carries the digest of what the upgrade wrote; ``keep`` / ``ctx`` are what
+    the files hold at the end (``"as written"``, other text, or None = gone)."""
+    from sbmig.core.models import UpgradeInfo
+    from sbmig.restructure import tomcat_safeguards as tsg
+    stub, report, journal = _stub(tmp_path, None)
+    stub._restructure_results = []                       # an upgrade run has no restructure
+    stub._upgrade_safeguards_gone = lambda rep: Orchestrator._upgrade_safeguards_gone(stub, rep)
+    stub._safeguards_not_as_written = lambda rows: Orchestrator._safeguards_not_as_written(stub, rows)
+    root = tmp_path / "project"
+    written = {UP_KEEP: _keep_text(), UP_CTX: tsg.KEEP_OPEN_CONTEXT_XML}
+    for rel, text in ((UP_REG, reg_text), (UP_KEEP, written[UP_KEEP] if keep == "as written" else keep),
+                      (UP_CTX, written[UP_CTX] if ctx == "as written" else ctx)):
+        if text is not None:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+    items = [{"code": "WEB_FOLLOWUP", "file": "src/main/resources/application.properties", "what": "single-dispatcher"},
+             {"code": "WEB_FOLLOWUP", "file": UP_KEEP, "what": "keep-open-written: trace"},
+             {"code": "WEB_FOLLOWUP", "file": UP_CTX, "what": "context-xml-written"}]
+    rows = [{"kind": "keep-open", "path": UP_KEEP, "bean": tsg.KEEP_OPEN_BEAN, "module": module,
+             "sha256": tsg.digest(written[UP_KEEP].encode("utf-8"))},
+            {"kind": "context-xml", "path": UP_CTX, "bean": "", "module": module,
+             "sha256": tsg.digest(written[UP_CTX].encode("utf-8"))}]
+    report.upgrade = UpgradeInfo(upgraded=True, framework="Example", items=list(items), items_total=len(items),
+                                 web_xml=[{"file": UP_REG, "registrations": list(RECORD)}], safeguards=rows)
+    return stub, report, journal
+
+
+def test_an_upgrade_whose_safeguards_are_as_written_is_left_as_it_is(tmp_path, cfg):
+    stub, report, journal = _upgrade_stub(tmp_path, keep="as written")
+    stub.cfg = cfg
+    before = report.upgrade.model_dump()
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert report.upgrade.model_dump() == before and report.flags == [] and journal == []
+    assert report.manual_followups == []
+
+
+NOOP = _keep_text().replace("return context -> context.setSuspendWrappedResponseAfterForward(false);",
+                            "return context -> { };")
+
+
+@pytest.mark.parametrize("keep, ctx, gone", [
+    (None, None, ["keep-open", "context-xml"]),                                      # deleted
+    (NOOP, "as written", ["keep-open"]),                                             # bean body made a no-op
+    ("as written", '<Context suspendWrappedResponseAfterForward="true"/>\n', ["context-xml"]),   # attribute true
+    (_keep_text().replace("@Configuration(proxyBeanMethods = false)\n", ""), "as written", ["keep-open"]),
+    (_keep_text() + "\n", "as written", ["keep-open"]),                              # even a trailing line
+])
+def test_a_safeguard_not_as_written_is_said_in_both_languages(tmp_path, cfg, keep, ctx, gone):
+    from sbmig.loop.webxml_disabled import SAFEGUARD_FLAG
+    from sbmig.report import guide_ko, markdown
+    stub, report, journal = _upgrade_stub(tmp_path, keep=keep, ctx=ctx)
+    stub.cfg = cfg
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    paths = {"keep-open": UP_KEEP, "context-xml": UP_CTX}
+    got = [(i["file"], i["what"]) for i in report.upgrade.items if i["what"].endswith("-removed")]
+    assert got == [(paths[k], f"{k}-removed") for k in gone]
+    # its own flag; a registration flag only when a registration is gone (none is here)
+    assert report.flags == [SAFEGUARD_FLAG] and FLAG not in report.flags
+    assert journal[-1]["event"] == "webxml_safeguard_missing"
+    assert [g["path"] for g in journal[-1]["upgrade"]] == [paths[k] for k in gone]
+    if "keep-open" in gone:
+        assert markdown.safeguards_written(report.upgrade) == []
+        if "context-xml" not in gone:
+            # the class is there or not; either way it is not as generated, and the item says exactly that
+            assert (UP_CTX, "context-xml-class-changed") in [(i["file"], i["what"]) for i in report.upgrade.items]
+            ctx_item = {"code": "WEB_FOLLOWUP", "file": UP_CTX, "what": "context-xml-class-changed"}
+            assert "is not as generated (changed or removed)" in markdown.upgrade_item(ctx_item)
+            assert "업그레이드가 만든 뒤에 바뀌었거나 지워졌습니다" in guide_ko._upgrade_item_ko(ctx_item, "WEB_FOLLOWUP")
+            assert "not in the result" not in markdown.upgrade_item(ctx_item)
+    it = next(i for i in report.upgrade.items if i["what"].endswith("-removed"))
+    en, ko = markdown.upgrade_item(it), guide_ko._upgrade_item_ko(it, "WEB_FOLLOWUP")
+    assert "is no longer as the upgrade wrote it (changed or removed)" in en
+    assert "업그레이드가 만든 뒤에 바뀌었거나 지워졌습니다" in ko and "쓴 그대로" not in ko
+    assert list(markdown.upgrade_groups(report.upgrade))[-1] == "WEB_SAFEGUARD"
+
+
+def test_a_removed_registration_keeps_its_own_flag(tmp_path, cfg):
+    from sbmig.loop.webxml_disabled import SAFEGUARD_FLAG
+    stub, report, _journal = _upgrade_stub(tmp_path, keep=None, reg_text=UP_REG_TEXT.replace(BEAN, ""))
+    stub.cfg = cfg
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert sorted(report.flags) == sorted([FLAG, SAFEGUARD_FLAG])
+    assert any(x.startswith("web.xml filter `trace`") and UP_REG in x for x in report.manual_followups)
+
+
+def test_only_the_context_xml_of_the_same_web_module_is_reworded(tmp_path, cfg):
+    from sbmig.restructure import tomcat_safeguards as tsg
+    stub, report, _journal = _upgrade_stub(tmp_path, keep=None, module="web")
+    stub.cfg = cfg
+    # a second web module whose class and context.xml are as written
+    root = tmp_path / "project"
+    other_keep, other_ctx = "admin/" + UP_KEEP, "admin/" + UP_CTX
+    for rel, text in ((other_keep, _keep_text()), (other_ctx, tsg.KEEP_OPEN_CONTEXT_XML)):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    report.upgrade.safeguards += [
+        {"kind": "keep-open", "path": other_keep, "bean": tsg.KEEP_OPEN_BEAN, "module": "admin",
+         "sha256": tsg.digest(_keep_text().encode("utf-8"))},
+        {"kind": "context-xml", "path": other_ctx, "bean": "", "module": "admin",
+         "sha256": tsg.digest(tsg.KEEP_OPEN_CONTEXT_XML.encode("utf-8"))}]
+    report.upgrade.items += [{"code": "WEB_FOLLOWUP", "file": other_keep, "what": "keep-open-written: trace"},
+                             {"code": "WEB_FOLLOWUP", "file": other_ctx, "what": "context-xml-written"}]
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    whats = {i["file"]: i["what"] for i in report.upgrade.items}
+    assert whats[UP_CTX] == "context-xml-class-changed"
+    assert whats[other_ctx] == "context-xml-written" and whats[other_keep] == "keep-open-written: trace"
+
+
+def test_a_record_without_a_digest_is_judged_as_before(tmp_path, cfg):
+    """A report written by the code before has no digest: a live bean method is live, a deleted file is not."""
+    stub, report, _journal = _upgrade_stub(tmp_path, keep=_keep_text() + "// a comment\n")
+    stub.cfg = cfg
+    for row in report.upgrade.safeguards:
+        row.pop("sha256")
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert report.flags == []
+
+
+def test_the_restructure_safeguard_changed_is_said_with_its_flag(tmp_path, cfg):
+    """The ordinary flow: a recorded digest makes any change of KeepResponseOpenAfterForward a line and the flag."""
+    from sbmig.loop.webxml_disabled import SAFEGUARD_FLAG, safeguard_changed_line
+    from sbmig.restructure import tomcat_safeguards as tsg
+    stub, report, journal = _stub(tmp_path, HEAD + BEAN + "}\n", guard=GUARD_PATH)
+    stub.cfg = cfg
+    stub._restructure_results[0].web_xml_safeguard_sha256 = tsg.digest(_keep_text().encode("utf-8"))
+    (tmp_path / "project" / GUARD_PATH).write_text(NOOP, encoding="utf-8")
+    report.manual_followups.append(tsg.KEEP_OPEN_PREFIX + "com.x.KeepResponseOpenAfterForward not to finish …")
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert report.manual_followups == [safeguard_changed_line(GUARD_PATH)]
+    assert report.flags == [SAFEGUARD_FLAG] and journal[-1]["lines"] == [safeguard_changed_line(GUARD_PATH)]
+    # as written: nothing said, no flag
+    stub2, report2, _ = _stub(tmp_path / "b", HEAD + BEAN + "}\n", guard=GUARD_PATH)
+    stub2.cfg = cfg
+    stub2._restructure_results[0].web_xml_safeguard_sha256 = tsg.digest(_keep_text().encode("utf-8"))
+    (tmp_path / "b" / "project" / GUARD_PATH).write_text(_keep_text(), encoding="utf-8")
+    Orchestrator._finalize_webxml_disabled(stub2, report2)
+    assert report2.flags == [] and report2.manual_followups == []
+
+
+# ---------------------------------------------------------------- the ordinary flow's rows: all three files it wrote
+def _jsp_text() -> str:
+    from sbmig.restructure import tomcat_safeguards as tsg
+    return tsg.jsp_mapping_source("com.x", "JspServletMappingForProject", ["front"], ["*.jsp"],
+                                  "com.x.WebXmlRegistrations", date="2026-12-08")
+
+
+def _ordinary_rows_stub(tmp_path: Path, changes: dict[str, str | None]):
+    """An ordinary run's end with the rows the restructure writes; ``changes`` maps a path to its final text
+    (None = removed). Every other file is as written."""
+    from sbmig.restructure import tomcat_safeguards as tsg
+    from sbmig.restructure.tomcat_safeguards import JSP_MAPPING_CLASS, KEEP_OPEN_PREFIX, jsp_mapping_followup
+    keep = tsg.keep_open_source("com.x", "KeepResponseOpenAfterForward", ["trace"], "com.x.WebXmlRegistrations",
+                                war=True, date="2026-12-08")
+    written = {GUARD_PATH: keep, JSP_PATH: _jsp_text(), CTX_PATH: tsg.KEEP_OPEN_CONTEXT_XML}
+    stub, report, journal = _stub(tmp_path, HEAD + BEAN + "}\n", guard=GUARD_PATH)
+    root = tmp_path / "project"
+    for rel, text in written.items():
+        final = changes.get(rel, text) if rel in changes else text
+        if final is not None:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(final, encoding="utf-8")
+    res = stub._restructure_results[0]
+    res.web_xml_safeguard_sha256 = tsg.digest(keep.encode("utf-8"))
+    res.safeguards = [{"kind": k, "path": rel, "bean": b, "sha256": tsg.digest(written[rel].encode("utf-8"))}
+                      for k, rel, b in (("keep-open", GUARD_PATH, tsg.KEEP_OPEN_BEAN),
+                                        ("context-xml", CTX_PATH, ""),
+                                        ("jsp-mapping", JSP_PATH, tsg.JSP_MAPPING_BEAN))]
+    stub._safeguards_not_as_written = lambda rows: Orchestrator._safeguards_not_as_written(stub, rows)
+    stub._restructure_safeguard_lines = lambda rows, rep: Orchestrator._restructure_safeguard_lines(stub, rows, rep)
+    from sbmig.restructure.tomcat_safeguards import keep_open_followup
+    keep_line = keep_open_followup(["trace"], "com.x.KeepResponseOpenAfterForward", war=True)
+    assert keep_line.startswith(KEEP_OPEN_PREFIX)
+    jsp_line = jsp_mapping_followup(["front"], ["*.jsp"], "com.x." + JSP_MAPPING_CLASS)
+    report.manual_followups += [keep_line, jsp_line]
+    return stub, report, journal, keep_line, jsp_line
+
+
+def test_an_ordinary_run_whose_safeguards_are_as_written_says_nothing(tmp_path, cfg):
+    stub, report, journal, keep_line, jsp_line = _ordinary_rows_stub(tmp_path, {})
+    stub.cfg = cfg
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert report.manual_followups == [keep_line, jsp_line] and report.flags == [] and journal == []
+
+
+@pytest.mark.parametrize("path, kind", [(GUARD_PATH, "keep-open"), (JSP_PATH, "jsp-mapping"), (CTX_PATH, "context-xml")])
+@pytest.mark.parametrize("how", ["changed", "removed"])
+def test_each_file_an_ordinary_run_wrote_is_said_when_not_as_written(tmp_path, cfg, path, kind, how):
+    from sbmig.loop.webxml_disabled import SAFEGUARD_FLAG
+    stub, report, journal, keep_line, jsp_line = _ordinary_rows_stub(tmp_path, {path: None if how == "removed" else
+                                                                                 "// edited by a fix\n"})
+    stub.cfg = cfg
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    line = safeguard_changed_line(path, kind)
+    assert report.manual_followups[0] == line and report.flags == [SAFEGUARD_FLAG]
+    assert journal[-1] == {"event": "webxml_safeguard_missing", "lines": [line]}
+    # the line that claimed the file is withdrawn; the other one stays
+    assert (jsp_line in report.manual_followups) is (kind != "jsp-mapping")
+    keep_now = [x for x in report.manual_followups if x.startswith("the embedded Tomcat is told")]
+    if kind == "keep-open":
+        assert keep_now == []
+    elif kind == "context-xml":
+        # the class is as written: its line stays, without what the changed context.xml would set
+        assert keep_now == [keep_line.split("; on an external Tomcat 11 ", 1)[0]]
+        assert "META-INF/context.xml sets" not in " ".join(report.manual_followups)
+        ko_keep = tr_line("ko", keep_now[0])
+        assert ko_keep != keep_now[0] and "context.xml" not in ko_keep
+    else:
+        assert keep_now == [keep_line]
+    ko = tr_line("ko", line)
+    assert ko != line and "만든 뒤에 바뀌었거나 지워졌습니다" in ko and f"`{path}`" in ko
+
+
+def test_an_ordinary_result_of_the_code_before_is_judged_as_before(tmp_path, cfg):
+    """A result with the single field and no rows: the keep-open class by its bean method, nothing else."""
+    stub, report, journal, keep_line, jsp_line = _ordinary_rows_stub(tmp_path, {JSP_PATH: None})
+    stub.cfg = cfg
+    res = stub._restructure_results[0]
+    res.safeguards, res.web_xml_safeguard_sha256 = [], ""
+    Orchestrator._finalize_webxml_disabled(stub, report)
+    assert report.flags == [] and report.manual_followups == [keep_line, jsp_line]
+
+
+def test_the_flag_description_is_true_for_both_flows():
+    from sbmig.report.i18n import tr
+    from sbmig.report.markdown import FLAG_HELP
+    en = FLAG_HELP["tomcat-safeguard-changed"]
+    ko = tr("ko", en)
+    assert en.endswith("see the Handover line (in a framework upgrade, the upgrade's check items)")
+    assert ko != en and ko.endswith("안내 항목(프레임워크 업그레이드에서는 업그레이드 확인 항목)을 봐 주세요.")
+    assert "쓴 그대로" not in ko
+
+
+def test_the_korean_group_reads_naturally():
+    from sbmig.report.guide_ko import UPGRADE_GROUPS_KO, UPGRADE_REASONS_KO
+    title, intro = next((ti, s) for k, ti, s in UPGRADE_GROUPS_KO if k == "WEB_SAFEGUARD")
+    assert title == "바뀌었거나 지워진 Tomcat 보완 파일"
+    for text in (intro, *(UPGRADE_REASONS_KO[r] for r in ("keep-open-removed", "jsp-mapping-removed",
+                                                          "context-xml-removed", "context-xml-class-changed"))):
+        assert "쓴 그대로" not in text and "바뀌었거나 지워" in text, text

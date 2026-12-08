@@ -2242,6 +2242,10 @@ class UpgradeInfo(BaseModel):
     # 업그레이드가 읽고 남겨 둔 Spring XML 파일(업그레이드 뒤의 경로). 수정 루프가 이 파일들을 지키는 데 쓴다
     xml_files: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
+    # 업그레이드가 web.xml에서 만든 등록 클래스마다 {file, registrations}. 실행 끝에 결과 코드에 살아 있는지 비교한다
+    web_xml: list[dict[str, Any]] = Field(default_factory=list)
+    # 업그레이드가 만든 내장 Tomcat 보완 파일 {kind, path, bean}. kind는 keep-open, jsp-mapping, context-xml이다
+    safeguards: list[dict[str, str]] = Field(default_factory=list)
 
 
 class LibraryCompletion(BaseModel):

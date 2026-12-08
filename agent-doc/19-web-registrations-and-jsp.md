@@ -31,12 +31,14 @@
   boot 보관 폴더(`asis-webinf/`)에 더해 front jar의 `META-INF/resources/WEB-INF/` 같은 경로에도 복사한다(이동으로 세지 않고,
   노트에 파일 이름을 적는다). 그 파일이 옮겨질 JSP가 있는 `/WEB-INF/<폴더>/…`를 가리키면 WEB-INF 아래 JSP를 하나도 옮기지
   않는다(아래 절).
-- web.xml이 필터를 하나 이상 등록하고 Spring Boot 4(Tomcat 11)이며 내장 서버가 Tomcat이면(pom 모델로 판단, 주석과 꺼진 프로필은
+- web.xml이 필터를 하나 이상 등록하고 Spring Boot 4(Tomcat 11)이며 내장 서버가 Tomcat이면(pom 모델로 판단, Jetty나 Undertow
+  선언이 없으면 Tomcat으로 본다. Tomcat starter를 exclusion으로 뺀 것만으로는 다른 서버가 아니다. 주석과 꺼진 프로필은
   보지 않는다) 별도 생성 클래스 `KeepResponseOpenAfterForward`를 만든다. `@ConditionalOnClass(name = …)`라서 외부 Tomcat에서는
   읽히지 않는다. Tomcat 11은 forward가 끝나면 응답을 닫아서 SiteMesh처럼 체인 뒤에 쓰는 필터가 빈 화면(`200`,
   `Content-Length: 0`)을 보내기 때문이다. 결과가 WAR면 boot 모듈 `src/main/webapp/META-INF/context.xml`에
   `suspendWrappedResponseAfterForward="false"`를 쓴다(이미 있으면 고치지 않고 안내만). 실행 jar면 외부 Tomcat 이야기는 하지 않는다.
-  클래스나 빈이 사라지면 「설정했다」는 줄 대신 「없다」는 줄 하나만 남는다. 계약: `docs/INTERFACES.md` "v2.1z-dd".
+  실행 끝에 이 클래스나 생성한 `context.xml`이 쓴 그대로가 아니면(SHA-256 비교) 「설정했다」는 줄 대신 그 파일마다 줄 하나와
+  플래그 `tomcat-safeguard-changed`를 남긴다. 예전 실행의 결과는 빈 메서드로 판단한다. 계약: `docs/INTERFACES.md` "v2.1z-dd".
 
 ## `*.jsp`에 매핑한 프로젝트 서블릿
 
@@ -49,7 +51,40 @@ Spring Boot 4 내장 Tomcat은 `*.jsp`, `*.jspx`를 자체 JSP 서블릿에 먼�
 - `KeepResponseOpenAfterForward`처럼 `@ConditionalOnClass(name = …)`로 막아 외부 Tomcat은 읽지 않는다. Spring Boot 4와 내장
   Tomcat일 때만 만들고, 아니면 java -jar에서 매핑이 무시된다는 줄만 쓴다.
 - 이제 `.jsp` 주소와 forward는 모두 프로젝트 서블릿이 받는다. 기존 Tomcat과 같다. `@WebServlet`의 패턴은 읽지 않는다.
+- 실행 끝에 이 클래스가 쓴 그대로가 아니면 「더했다」는 줄을 빼고 서블릿이 호출되지 않을 수 있다는 줄과 플래그
+  `tomcat-safeguard-changed`를 남긴다.
   계약: `docs/INTERFACES.md` "v2.1z-dh".
+
+## 프레임워크 업그레이드에서도 같은 두 클래스를 만든다
+
+업그레이드 방식(`framework.mode: upgrade`)은 자기 템플릿으로 `WebXmlRegistrations`를 만든다. 그 결과에도 위의 두 클래스가 필요하다.
+판단, 이름 규칙, 소스, `context.xml` 내용은 한 곳(`sbmig/restructure/tomcat_safeguards.py`)에 있고 재구성과 업그레이드가 함께 쓴다.
+
+- 언제: 등록 클래스가 web.xml 필터를 하나 이상 등록하고, Spring Boot 4이고, 웹 모듈과 트리 안 부모 pom이 업그레이드 뒤에
+  Jetty나 Undertow를 쓰지 않으면 `KeepResponseOpenAfterForward`를 만든다. 등록 클래스가 `*.jsp`나 `*.jspx`에 매핑된 프로젝트
+  서블릿을 등록하면 `JspServletMappingForProject`를 만든다. pom 계획이 끝난 뒤에 정한다(`pipeline._safeguards`).
+- 어디에: 등록 클래스 옆, 애플리케이션 패키지다. 이름이 있으면 `Sbmig`를 붙이고 둘 다 있으면 만들지 않는다. 덮어쓰지 않는다.
+  필터가 있으면 웹 루트(`WEB-INF/web.xml`이 있는 폴더)에 `META-INF/context.xml`도 쓴다. 빌드가 WAR에 담는 웹 루트
+  (`src/main/webapp`이나 war 플러그인의 `warSourceDirectory`)일 때만 쓴다. 이미 있으면 고치지 않는다.
+- 알림: 업그레이드 보고서의 `WEB_FOLLOWUP` 항목이다. `keep-open-written`, `context-xml-written`, `jsp-mapping-written`은 만든 것,
+  `keep-open-names-taken`, `jsp-mapping-names-taken`, `jsp-mapping-not-tomcat`, `jsp-mapping-not-boot-4`는 만들지 못한 것,
+  `context-xml-extend`는 기존 `context.xml`에 속성을 더해 달라는 것이다. 클래스 없이 `context.xml`만 만들었으면
+  `context-xml-written-alone`이다. 업그레이드 절 첫 문단도 만든 클래스를 말한다.
+- 생성한 보완 파일은 수정 루프가 바꿀 것이 아니다. 파일을 쓸 때 바이트의 SHA-256 값을 기록한다(업그레이드
+  `UpgradeInfo.safeguards`, 재구성 `RestructureResult.safeguards`. 두 흐름 모두 만든 파일마다 한 줄이다. 클래스 둘과
+  `context.xml`이다). 내용을 해석하지 않고 그 값과만 비교한다. 프로젝트에 원래 있던 `context.xml`은 기록하지 않는다.
+- 실행 끝 확인: 두 흐름이 같은 코드(`Orchestrator._finalize_webxml_disabled`)를 쓴다. 업그레이드의 등록 기록(`UpgradeInfo.web_xml`)도
+  본다. 보완 파일이 쓴 그대로가 아니면 「만들었다」는 항목을 빼고 `keep-open-removed`, `jsp-mapping-removed`, `context-xml-removed`
+  항목(묶음 「바뀌었거나 지워진 Tomcat 보완 파일」)을 남긴다. 같은 웹 모듈의 `context.xml` 항목만 `context-xml-class-changed`로
+  바꾼다. 재구성은 파일마다 안내 줄 하나를 남기고(빈 화면, 서블릿이 호출되지 않음, 외부 Tomcat의 빈 화면), 그 파일을 만들었다는
+  줄은 뺀다. `context.xml`만 바뀌었으면 클래스 줄에서 WAR의 `context.xml` 이야기만 뺀다. 두 흐름 모두 플래그 `tomcat-safeguard-changed`를 붙인다. `webxml-registration-disabled`는 등록이 빠졌을 때만이다.
+- 수정 루프의 업그레이드 검사(`_upgrade_guard_unsafe`)는 보완 파일이 쓴 그대로가 아니게 되는 시도를 모두 되돌리고 그 저장 버전을
+  다시 쓰지 않는다. 지우기, 옮기기, 서식 바꾸기도 같다. 등록 클래스는 검사하지 않는다(실행 끝 확인이 알린다).
+  생성한 애플리케이션 클래스를 고쳐 보완 클래스를 스캔하지 않게 하는 수정은 보지 못한다.
+- 이런 필터나 서블릿이 없는 업그레이드는 결과가 전과 같다. 생성 클래스에는 날짜를 쓰지 않는다.
+- 하지 않는 것: 전환 방식(`convert`), 축소 방식, `web.xml` 없이 프레임워크가 등록하는 필터, `@WebServlet("*.jsp")`.
+  형제 모듈을 통해서만 Jetty나 Undertow가 들어오는 웹 모듈도 클래스를 받는다(그 서버에서는 쓰이지 않는다).
+  업그레이드의 등록 클래스는 자기 템플릿이라 재구성 템플릿의 일부(등록하지 않은 이유, 메모)가 없다. 계약: `docs/INTERFACES.md` "v2.1z-di".
 
 ## WEB-INF 아래 경로를 가리키는 코드가 있으면 JSP를 옮기지 않는다
 

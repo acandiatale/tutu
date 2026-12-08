@@ -1598,6 +1598,39 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   was built into sbmig, and that trial found the bean-name trap. One project with the WHOLE real shape
   (not the parts in separate fixtures) was the run that showed the user's page answering 200; it also
   showed that two other symptoms of the real project (`/` and css) are not caused by this shape.
+- **The framework upgrade flow has the two Tomcat safeguards, through one implementation, and a generated
+  safeguard is judged by its bytes (2026-12-08, v2.1z-di).** The upgrade writes its registration class from
+  a template of its own, so `KeepResponseOpenAfterForward` (v2.1z-dd) and `JspServletMappingForProject`
+  (v2.1z-dh) never reached it: an upgraded project with a page decorator filter answered `200` with
+  `Content-Length: 0`. The user after the demo: "이거 작업 시작하자!!". Now both flows call
+  `sbmig/restructure/tomcat_safeguards.py`. Contract `docs/INTERFACES.md` "v2.1z-di", fixture
+  `fw-upgrade-decorated`. Rules that are easy to break:
+  (1) **The condition is the ordinary flow's and is not narrowed**: the registration class registers ANY
+  filter from `web.xml` (whether a filter writes after the chain cannot be read from `web.xml`), so nearly
+  every upgraded framework project gets the class and `context.xml`.
+  (2) **"Another server" is a declared Jetty or Undertow, nothing else.** The clause "the Tomcat starter is
+  excluded" was wrong in BOTH flows (the result still runs on Tomcat and the page came back empty); it was
+  removed, not given one more condition. A class written for a result that is not on Tomcat is harmless
+  (`@ConditionalOnClass` by name).
+  (3) **A generated safeguard is not the fix loop's to change.** Both flows record a digest of each
+  safeguard file when it is written; the end-of-run check of both flows says a file that is not
+  byte-identical (flag `tomcat-safeguard-changed`, the "in place" sentence withdrawn); in an upgrade run the
+  guard rolls back any attempt that changes one. The first version judged "live" by looking for the `@Bean`
+  method and was bypassed four ways (a no-op body, the attribute set to `true`, `@Configuration` removed,
+  the call commented out), each ending `exit=0` with an empty page. There is no "harmless edit" rule: do
+  not teach the check Java.
+  (4) `META-INF/context.xml` is written only into a web root the build packages, and a project's own file
+  is never touched or recorded.
+  Known limits are in the contract (a sibling module's Jetty, the application class's scan, the upgrade's
+  own registration template). Measured and left to the user: the convention conversion flow reads no
+  `web.xml`, so a filter of the source project silently is in no result of that flow.
+  **Lessons:** "bring feature X to flow B" was written as "ONE implementation for both": cutting the shared
+  code out showed two defects of the ORDINARY flow that had been pushed five days earlier (the exclusion
+  clause; only one of the three files was checked at the end). The implementer found a contradiction in
+  the contract on its first day (every upgrade fixture has a filter) and went on with the right reading
+  after saying so: a brief should invite that. And on the developer's Mac: the lid was closed, the machine
+  slept 41 times that morning and work moved only in the wake-ups; `pmset -g log` shows it, `caffeinate`
+  does not prevent lid-closed sleep.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

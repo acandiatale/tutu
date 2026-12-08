@@ -547,6 +547,12 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "web.xml이 선언한 Spring 설정 파일이 이관한 프로젝트에 없고, 원래 빌드 산출물로도 어느 프로젝트 파일인지 알 수 "
         "없었습니다. 이 파일은 가져오지 않았으므로 파일을 마련하기 전까지 애플리케이션은 이 설정 없이 시작합니다. 안내 "
         "항목을 확인해 주세요. 이 내용은 실행 결과를 바꾸지 않습니다.",
+    "a class or `META-INF/context.xml` that sbmig generated so that the embedded or an external Tomcat 11 serves the "
+    "pages as before is no longer as the run wrote it (changed or removed): pages may come back empty or a servlet may "
+    "not be called — see the Handover line (in a framework upgrade, the upgrade's check items)":
+        "내장 Tomcat이나 외부 Tomcat 11이 예전처럼 화면을 내도록 sbmig가 만든 클래스나 `META-INF/context.xml`이 실행 중에 "
+        "바뀌었거나 지워졌습니다. 화면이 비어서 나가거나 서블릿이 호출되지 않을 수 있으니, 안내 항목(프레임워크 업그레이드에서는 "
+        "업그레이드 확인 항목)을 봐 주세요.",
     "a filter, servlet or listener that web.xml declares is commented out in the generated WebXmlRegistrations: the "
     "delivered application does not register it — see the Handover line per registration":
         "web.xml이 선언한 필터, 서블릿, 리스너 가운데 생성한 WebXmlRegistrations에서 주석 처리된 것이 있습니다. 결과물 "
@@ -3243,6 +3249,24 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"suspendWrappedResponseAfterForward=\"false\"|add suspendWrappedResponseAfterForward=\"false\" to the <Context> of "
      r"the application's own (?P<own>\S+)) \(a Host with deployXML=\"false\" ignores it: set it in the server's own "
      r"context configuration\))?$", _keep_open_ko),
+    # 생성한 forward 뒤 응답 유지 클래스가 실행이 쓴 그대로가 아닌 줄. sbmig/loop/webxml_disabled.py의 문구를 바꾸면 함께 바꾼다
+    (r"^the generated `(?P<p>[^`]+)` is no longer as the run wrote it \(changed or removed\): filters registered from "
+     r"web\.xml that write after the chain may send empty pages under java -jar; put it back as generated$",
+     r"forward 뒤에도 응답을 닫지 않게 하려고 만든 생성 클래스(`\g<p>`)가 만든 뒤에 바뀌었거나 지워졌습니다. "
+     r"web.xml에서 등록한 필터 가운데 다음 단계 뒤에 화면을 쓰는 필터가 java -jar에서 빈 화면을 보낼 수 "
+     r"있으니, 생성된 그대로 되돌려 주세요."),
+    # 생성한 JSP 매핑 클래스와 생성한 context.xml이 실행이 쓴 그대로가 아닌 줄. webxml_disabled.py의 문구와 같이 바꾼다
+    (r"^the generated `(?P<p>[^`]+)` is no longer as the run wrote it \(changed or removed\): the project's servlet "
+     r"mapped to \*\.jsp / \*\.jspx may not be called under java -jar; put it back as generated$",
+     r"프로젝트 서블릿이 JSP 주소를 받게 하려고 만든 생성 클래스(`\g<p>`)가 만든 뒤에 바뀌었거나 지워졌습니다. "
+     r"java -jar에서 `*.jsp`, `*.jspx`에 매핑한 프로젝트 서블릿이 호출되지 않을 수 있으니, 생성된 그대로 "
+     r"되돌려 주세요."),
+    (r"^the generated `(?P<p>[^`]+)` is no longer as the run wrote it \(changed or removed\): an external Tomcat 11 may "
+     r"finish the response after a forward, so filters registered from web\.xml that write after the chain may send "
+     r"empty pages there; put it back as generated$",
+     r"외부 Tomcat 11에서 쓰도록 만든 생성 파일(`\g<p>`)이 만든 뒤에 바뀌었거나 지워졌습니다. 외부 "
+     r"Tomcat 11이 forward 뒤에 응답을 마쳐서, web.xml에서 등록한 필터 가운데 다음 단계 뒤에 화면을 쓰는 필터가 빈 화면을 "
+     r"보낼 수 있으니, 생성된 그대로 되돌려 주세요."),
     # 생성 클래스에서 forward 뒤 응답을 열어 두는 빈이 사라진 줄. sbmig/loop/webxml_disabled.py의 문구를 바꾸면 함께 바꾼다
     (r"^the generated `(?P<p>[^`]+)` no longer keeps the embedded Tomcat from finishing the response after a forward "
      r"\(bean `(?P<b>[^`]+)` is gone\): filters registered from web\.xml that write after the chain may send empty "

@@ -16,7 +16,10 @@ Order inside ``upgrade_project`` (each part reads the state the earlier ones lef
    registrations class and the merged ``application.properties``;
 2. per other module: section 7 on every Spring XML file of its resource roots (``NOT_WEB`` comes from pomplan);
 3. the whole tree: logback fixes, namespaces (section 8), ``MONGO_OPTIONAL``, one ``CONFIG_PATH`` item;
-4. the poms (``plan_poms``) with ``PomFacts.datasource_moved``.
+4. the poms (``plan_poms``) with ``PomFacts.datasource_moved``;
+5. per web module whose registrations class registers a web.xml filter or a servlet on ``*.jsp`` / ``*.jspx``:
+   the Tomcat safeguard classes of the ordinary flow (``_safeguards``, docs/INTERFACES.md "v2.1z-di"), decided
+   after the pom plan because the embedded server is read from the poms as they will be.
 
 Decisions where the document is silent or would break the run (*sbmig*):
 - ``@ImportResource`` names only the root context files that no other file of the set imports: Spring loads an
@@ -70,7 +73,9 @@ from sbmig.fwupgrade.model import (
     UpgradeOptions,
     UpgradeResult,
 )
-from sbmig.restructure.webxml_registrations import CLASS_NAME, ClassInfo, RegistrationFacts
+from sbmig.restructure import tomcat_safeguards as tsg
+from sbmig.restructure.pom_editor import PomEditor
+from sbmig.restructure.webxml_registrations import CLASS_NAME, ClassInfo, RegistrationFacts, registration_record
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +109,22 @@ PIPELINE_REASONS = (
     "annotated-controllers",  # 트리의 소스에 어노테이션 컨트롤러가 있다. Spring Boot가 그 주소를 연다
     "annotated-controllers-unchecked",  # 소스가 많아 어노테이션 컨트롤러가 있는지 다 보지 못했다
     "shape-may-open",       # Boot 방식 모듈의 프레임워크 버전이 Boot 라인을 넘어 올라간다. 웹 처리기가 기본으로 켜진다
+    # 내장 Tomcat 보완 클래스(forward 뒤 응답 유지, 프로젝트 서블릿의 *.jsp). 이름은 필터, 서블릿, 패턴이다
+    "keep-open-written",    # forward 뒤에도 응답을 열어 두는 클래스를 만들었다. 이름은 필터(세 개까지, 나머지는 +<n>)
+    "keep-open-names-taken",  # 두 클래스 이름이 다 쓰여 있어 그 클래스를 만들지 못했다
+    "context-xml-written",  # 외부 Tomcat이 읽는 META-INF/context.xml을 만들었다
+    "context-xml-written-alone",  # 위와 같다. 다만 같은 일을 하는 클래스는 이름이 다 쓰여 있어 만들지 못했다
+    "context-xml-class-changed",  # 위와 같다. 다만 같은 일을 하는 클래스가 실행 끝에 만든 그대로가 아니다(Orchestrator가 바꾼다)
+    # 실행 끝에 사라진 보완 파일. 수정 루프 뒤에 결과에 없거나 하는 일을 잃은 것이다(Orchestrator가 넣는다)
+    "keep-open-removed", "jsp-mapping-removed", "context-xml-removed",
+    "context-xml-extend",   # 프로젝트의 META-INF/context.xml이 이미 있다. 고치지 않았다
+    "jsp-mapping-written",  # 프로젝트 서블릿이 *.jsp 주소를 받게 하는 클래스를 만들었다. 이름은 서블릿, 그다음 패턴
+    "jsp-mapping-names-taken",  # 두 클래스 이름이 다 쓰여 있어 그 클래스를 만들지 못했다
+    "jsp-mapping-not-tomcat",   # 내장 서버가 Tomcat이 아니라 만들지 않았다
+    "jsp-mapping-not-boot-4",   # Spring Boot 4가 아니라 만들지 않았다
 )
+# 보완 클래스를 만들지 못한 이유(tomcat_safeguards.server_block)의 사유 코드
+_JSP_BLOCK_REASONS = {tsg.WHY_NOT_BOOT_4: "jsp-mapping-not-boot-4", tsg.WHY_NOT_TOMCAT: "jsp-mapping-not-tomcat"}
 # 이 모듈이 UNREADABLE에 쓰는 코드. contextxml.UNREADABLE_REASONS와 위 코드에서 고른다
 _READ_REASON = {"symbolic link": "not-regular-file", "not a regular file": "not-regular-file",
                 "a parent of the path is not a folder": "not-regular-file", "missing": "missing"}
@@ -354,6 +374,9 @@ class _State:
         self.root_locations: dict[str, list[str]] = {}   # 웹 모듈별 web.xml의 컨텍스트 위치
         self.controller_seen: dict[tuple[str, ...], str] = {}   # 소스 폴더 묶음별 컨트롤러 검사 결과
         self.survey: _Survey | None = None      # 트리 전체의 Spring XML(7절 고침을 한 번에 정하는 범위)
+        self.safeguards: list[_Safeguard] = []  # pom 계획 뒤에 내장 Tomcat 보완 클래스를 정할 웹 모듈
+        self.web_xml: list[dict[str, Any]] = []   # 등록 클래스마다 경로와 등록 기록. 실행 끝에 살아 있는지 비교한다
+        self.safeguard_files: list[dict[str, str]] = []   # 만든 보완 파일(종류, 경로, 빈 이름)
 
     # ---- 항목 ----
     def item(self, code: str, file: str, what: str) -> None:
@@ -1296,6 +1319,12 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             st.errors.append(f"{reg_path}: the registrations class would overwrite an existing file")
             return
         st.write(reg_path, reg.encode("utf-8"))
+        regs = wplan.registrations
+        filters = [str(f.get("name", "")) for f in regs.filters]
+        jsp = tsg.jsp_pattern_servlets(model, regs.servlets)
+        # 내장 서버는 pom 계획이 끝나야 알 수 있다. 판단과 쓰기는 그 뒤에 한다
+        st.safeguards.append(_Safeguard(m, pkg, src_dir, reg_path, f"{pkg}.{CLASS_NAME}", filters, jsp,
+                                        registration_record(regs)))
     taken_packages.add(pkg)
     for loc in imports_of_app:
         if loc not in st.kept_xml:
@@ -1305,6 +1334,150 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     _merge_props(st, _join(res_dir, "application.properties"),
                  [_xml_import_props(rules) if imports_of_app else [], cplan.props, wplan.props, extra])
     st.web_datasource[m.dir] = cplan.datasource
+
+
+# ---------------------------------------------------------------------------
+# 내장 Tomcat 보완 클래스
+# ---------------------------------------------------------------------------
+@dataclasses.dataclass
+class _Safeguard:
+    """등록 클래스를 만든 웹 모듈 하나에서 보완 클래스를 정할 때 쓰는 사실."""
+    module: Module
+    package: str
+    src_dir: str
+    registrations_path: str
+    registrations: str
+    filters: list[str]
+    jsp: list[tuple[str, list[str]]]
+    record: list[dict[str, str]]
+
+
+def _item_names(names: Iterable[str], cap: int = 0) -> str:
+    """항목에 쓸 수 있는 이름만 쉼표로 이어 반환한다. ``cap``이 있으면 그 수까지 쓰고 나머지는 ``+<n>``으로 쓴다."""
+    names = list(names)
+    shown = [n for n in (_safe_label(x) for x in names) if n]
+    shown = shown[:cap] if cap else shown
+    # 줄인 이름과 항목에 쓸 수 없는 이름은 수로만 센다
+    more = len(names) - len(shown) if cap else 0
+    return ", ".join([*shown, f"+{more}"] if more else shown)
+
+
+def _safeguard_row(kind: str, path: str, bean: str, st: _State, m: Module) -> dict[str, str]:
+    """만든 보완 파일 하나의 기록을 반환한다. 종류, 경로, 빈 이름, 웹 모듈 폴더, 쓴 바이트의 SHA-256 값이다."""
+    return {"kind": kind, "path": path, "bean": bean, "module": m.dir, "sha256": tsg.digest(st.writes[path])}
+
+
+def _chain_editors(st: _State, tree: Any, m: Module) -> list[PomEditor]:
+    """웹 모듈의 pom부터 트리 안 부모 pom까지, 업그레이드 뒤의 내용으로 편집기를 만들어 반환한다. 읽지 못한 pom은 뺀다."""
+    out: list[PomEditor] = []
+    for rel in tree.chain(m.pom):
+        data, _why = st.read(rel)
+        if data is None:
+            continue
+        try:
+            out.append(PomEditor(rel, text=data.decode(pom_encoding(data), errors="replace")))
+        except Exception:  # noqa: BLE001 - 읽지 못한 pom은 판단에 쓰지 않는다
+            continue
+    return out
+
+
+def _pom_server_tomcat(st: _State, tree: Any, m: Module) -> bool:
+    """웹 모듈의 pom과 트리 안 부모 pom이 업그레이드 뒤에 Jetty나 Undertow를 쓰지 않으면 True를 반환한다.
+    읽지 못한 pom은 판단에 쓰지 않는다.
+
+    The poms as the edits leave them (`st.writes` first). The rule is `tomcat_safeguards.other_server`, the one
+    the ordinary flow asks; only the module's own chain counts, because another module's server does not
+    run this WAR (a server that arrives through a sibling module is a known limit)."""
+    return not any(tsg.other_server(ed) for ed in _chain_editors(st, tree, m))
+
+
+_BASEDIR_PREFIXES = ("${basedir}/", "${project.basedir}/")
+
+
+def _packaged_web_root(st: _State, tree: Any, m: Module) -> bool:
+    """웹 모듈의 웹 루트를 빌드가 WAR에 담으면 True를 반환한다.
+    war 플러그인의 ``warSourceDirectory``가 있으면 그 폴더, 없으면 ``src/main/webapp``이 WAR에 담기는 폴더다.
+    값에 풀 수 없는 ``${…}``가 있으면 담는다고 보지 않는다.
+
+    Read from the poms as the edits leave them, the module's own first (a parent's setting is relative to the
+    module's folder). Contract: docs/INTERFACES.md "v2.1z-di"."""
+    wsd = ""
+    for ed in _chain_editors(st, tree, m):
+        for el in ed.find_plugins(*pomplan.WAR_PLUGIN):
+            wsd = (ed.text_of(ed.child(el, "configuration"), "warSourceDirectory") or "").strip()
+            if wsd:
+                break
+        if wsd:
+            break
+    if not wsd:
+        return m.webapp == _join(m.dir, "src/main/webapp")
+    for pre in _BASEDIR_PREFIXES:
+        if wsd.startswith(pre):
+            wsd = wsd[len(pre):]
+    if "${" in wsd or wsd.startswith("/") or ":" in wsd:
+        return False
+    return posixpath.normpath(_join(m.dir, wsd)) == posixpath.normpath(m.webapp)
+
+
+def _safeguards(st: _State, tree: Any, boot_version: str, source_dirs: list[str]) -> None:
+    """등록 클래스가 web.xml 필터나 ``*.jsp`` 서블릿을 등록하는 웹 모듈에 일반 이관과 같은 보완 클래스를 만든다.
+    - forward 뒤 응답 유지: 필터가 있고, Spring Boot 4이고, 내장 서버가 Tomcat이면 만든다. 웹 루트에 context.xml도 쓴다
+    - 프로젝트 서블릿의 ``*.jsp``: 만들거나, 만들지 못한 이유를 항목으로 남긴다
+    - 클래스 이름이 이미 있으면 ``Sbmig``를 붙인다. 둘 다 있으면 만들지 않고 항목으로 알린다
+
+    The decision, the names, the sources and the context.xml text are `sbmig.restructure.tomcat_safeguards`; only
+    the places, `st.write` / `st.taken` and the items are this flow's. The class doc carries no date (the upgrade's
+    generated files are deterministic). Contract: docs/INTERFACES.md "v2.1z-di"."""
+    for sg in st.safeguards:
+        m = sg.module
+        st.web_xml.append({"file": sg.registrations_path, "registrations": list(sg.record)})
+        if not sg.filters and not sg.jsp:
+            continue
+        pkg_dir = "/".join(sg.package.split("."))
+        dirs = list(dict.fromkeys([sg.src_dir, *source_dirs]))
+
+        def taken(name: str, dirs: list[str] = dirs, pkg_dir: str = pkg_dir) -> bool:
+            return any(st.taken(_join(d, f"{pkg_dir}/{name}.java")) for d in dirs)
+
+        def path(name: str, sg: _Safeguard = sg, pkg_dir: str = pkg_dir) -> str:
+            return _join(sg.src_dir, f"{pkg_dir}/{name}.java")
+
+        # Boot 메이저가 4가 아니면 pom을 읽지 않는다
+        why = tsg.server_block(boot_version, True) or tsg.server_block(boot_version, _pom_server_tomcat(st, tree, m))
+        filters = _item_names(sg.filters, tsg.LISTED_FILTERS)
+        if tsg.keep_open_needed(sg.filters, boot_version, not why):
+            cls = tsg.free_class_name(tsg.KEEP_OPEN_CLASS, taken)
+            if cls:
+                st.write(path(cls), tsg.keep_open_source(sg.package, cls, sg.filters, sg.registrations,
+                                                         war=True).encode("utf-8"))
+                st.item("WEB_FOLLOWUP", path(cls), _named("keep-open-written", filters))
+                st.safeguard_files.append(_safeguard_row("keep-open", path(cls), tsg.KEEP_OPEN_BEAN, st, m))
+            else:
+                st.item("WEB_FOLLOWUP", sg.registrations_path, _named("keep-open-names-taken", filters))
+            # WAR에 담기는 웹 루트에만 쓴다. 다른 폴더에 쓴 파일은 어느 결과물에도 들어가지 않는다
+            context = _join(m.webapp, tsg.CONTEXT_XML)
+            if _packaged_web_root(st, tree, m):
+                if st.taken(context):
+                    st.item("WEB_FOLLOWUP", context, "context-xml-extend")   # 프로젝트의 context.xml은 고치지 않는다
+                else:
+                    st.write(context, tsg.KEEP_OPEN_CONTEXT_XML.encode("utf-8"))
+                    st.item("WEB_FOLLOWUP", context, "context-xml-written" if cls else "context-xml-written-alone")
+                    st.safeguard_files.append(_safeguard_row("context-xml", context, "", st, m))
+        if not sg.jsp:
+            continue
+        names = [n for n, _ in sg.jsp]
+        pats = tsg.jsp_patterns(sg.jsp)
+        # 이름은 서블릿 다음에 그 서블릿들이 받는 JSP 패턴을 쓴다
+        label = ", ".join(x for x in (_item_names(names), _item_names(pats)) if x)
+        cls = "" if why else tsg.free_class_name(tsg.JSP_MAPPING_CLASS, taken)
+        if cls:
+            st.write(path(cls), tsg.jsp_mapping_source(sg.package, cls, names, pats, sg.registrations)
+                     .encode("utf-8"))
+            st.item("WEB_FOLLOWUP", path(cls), _named("jsp-mapping-written", label))
+            st.safeguard_files.append(_safeguard_row("jsp-mapping", path(cls), tsg.JSP_MAPPING_BEAN, st, m))
+        else:
+            reason = _JSP_BLOCK_REASONS.get(why, "jsp-mapping-names-taken")
+            st.item("WEB_FOLLOWUP", sg.registrations_path, _named(reason, label))
 
 
 # ---------------------------------------------------------------------------
@@ -1710,6 +1883,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     st.add_items(pplan.items)
     for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept"):
         st.count(k, pplan.counts.get(k, 0))
+    _safeguards(st, tree, facts.boot_version, source_dirs)
     _counts_finish(st)
     res.edits = st.edits()
     if tree.generated:
@@ -1721,6 +1895,8 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     res.counts = dict(st.counts)
     res.kept_xml = list(st.kept_xml)
     res.xml_files = _loadable_xml(st, list(summary.modules), tree)
+    res.web_xml = list(st.web_xml)
+    res.safeguards = list(st.safeguard_files)
     # 모듈마다 이번 계획의 편집이 그 모듈의 파일을 건드리는지 적는다
     touched: set[str] = set()
     for e in res.edits:

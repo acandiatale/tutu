@@ -26,7 +26,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
-| framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice) |
+| framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports) |
 
 ## Base contracts (in force; written before v2)
@@ -10787,9 +10787,10 @@ wrapped response; a filter that buffers the output and writes it after `chain.do
 writes into a finished response: `200`, `Content-Length: 0` (measured: a Spring MVC view forwarded to a JSP; a servlet
 that forwards to a JSP). When the generated class registers at least one filter from `web.xml`, the target Spring
 Boot major (`_run_boot`) is 4 and the result embeds Tomcat (`other_server`, read from the pom model as Maven reads
-it: the `<dependencies>` of each project pom and of its profiles active by default, with their `<exclusions>`; a
-Jetty / Undertow starter or an excluded `spring-boot-starter-tomcat` there means another server; comments, other
-profiles, `dependencyManagement` and an artifactId with an unresolved `${…}` do not), the generator
+it: the `<dependencies>` of each project pom and of its profiles active by default; a Jetty / Undertow starter there
+means another server; an excluded `spring-boot-starter-tomcat` alone does not (v2.1z-di: the framework upgrade adds
+that starter back, and the class is never loaded where the Boot Tomcat type is missing); comments, other profiles,
+`dependencyManagement` and an artifactId with an unresolved `${…}` do not), the generator
 (`_write_keep_open`) writes a class OF ITS OWN beside the registrations, `KeepResponseOpenAfterForward` (with an
 `Sbmig` prefix when the name is taken):
 
@@ -10831,9 +10832,14 @@ or another server: nothing generated, nothing said. `RestructureResult.web_xml_s
 is no registration. At the end of the run (`Orchestrator._webxml_guard_lines`) a class that is gone or unreadable,
 or a `keepWrappedResponseOpenAfterForward` that is no `@Bean` or only returns `null`, REPLACES the "is told" line by
 one "missing" line ("the generated `<path>` no longer keeps the embedded Tomcat from finishing the response after
-a forward (bean `…` is gone): …", Korean pattern; journal `webxml_safeguard_missing`; no flag). The removal of the
-`META-INF/context.xml` is not checked. Only this generator writes the class: the framework upgrade writes its own
-registration class (`sbmig/fwupgrade/skeleton.py`) and is unchanged; reduced (framework) runs generate no class.
+a forward (bean `…` is gone): …", Korean pattern; journal `webxml_safeguard_missing`). Since v2.1z-di the
+restructure records one row per safeguard file it wrote (`RestructureResult.safeguards`: this class, the generated
+`META-INF/context.xml`, `JspServletMappingForProject` of v2.1z-dh; `{kind, path, bean, sha256}`, as the upgrade's
+rows) and every file must be byte for byte as written: a changed or removed one gives `safeguard_changed_line`
+(per kind) and the flag `tomcat-safeguard-changed`. A result with the single field and no rows is judged as above;
+a project's own `context.xml` is never a row. The
+framework upgrade writes the same classes through the same code since v2.1z-di; reduced (framework) runs generate no
+class.
 Fixtures whose result holds the class: `servlet-sitemesh`, `servlet-webxml-legacy`, `spring5-legacy-startup` (a
 proxied filter), `company-eclipse-war` (WARs with the `context.xml`), `servlet-tomcat` and `rootless-eclipse-war`
 (executable JARs, no `context.xml`); `legacy-external-config` and `spring5-xml` register only
@@ -11277,7 +11283,10 @@ pattern, forwards included, as on the as-is server)". Without the class (another
 both names taken): "web.xml maps the servlet `<name>` to `*.jsp`, but no class was added … (<why>): under java -jar
 the project's mapping is ignored and the JSP servlet answers these addresses; mark the embedded JSP servlet
 replaceable … or deploy the WAR to an external Tomcat". Journal `jsp_pattern_servlet` (servlets, patterns, class,
-why). No flag, no verdict.
+why). No flag, no verdict. Since v2.1z-di the class is a row of `RestructureResult.safeguards`: when it is not byte
+for byte as written at the end, the "sbmig added" line is withdrawn and `safeguard_changed_line(path, "jsp-mapping")`
+("… the project's servlet mapped to *.jsp / *.jspx may not be called under java -jar; put it back as generated")
+and the flag `tomcat-safeguard-changed` take its place.
 
 Fixture `servlet-jsp-mapping` (`com.example:jspsite`): `web.xml` 4.0 with one servlet on `*.jsp` and the welcome
 file `index.html`; the servlet shows the text of `/WEB-INF/pages<servlet path>` (pages from `VIEWS/` through
@@ -11286,4 +11295,118 @@ file `index.html`; the servlet shows the text of `/WEB-INF/pages<servlet path>` 
 last from the project's servlet (with the code before: 404).
 
 Known limits: a `@WebServlet` with `*.jsp` is not read; Jetty / Undertow get the line without a class; the framework
-flows' own registration classes are not covered; a servlet mapped to `/` or `/*` is another rule's business.
+conversion's own registration classes are not covered (the upgrade's are since v2.1z-di); a servlet mapped to `/` or `/*` is another rule's business.
+
+## v2.1z-di — the framework upgrade gets the Tomcat safeguards of the ordinary flow
+
+The ordinary flow writes two generated classes found by starting results: `KeepResponseOpenAfterForward`
+(v2.1z-dd: Tomcat 11 finishes the response when a forward returns, so a filter that writes after the chain sends
+`200` with an empty body) and `JspServletMappingForProject` (v2.1z-dh: the embedded Tomcat keeps `*.jsp` / `*.jspx`
+for its own `jsp` wrapper and drops a project servlet's mapping without a warning). The framework upgrade
+(v2.1z-cn) writes its registrations class from a template of its own and got neither: an upgraded project with a
+page decorator in `web.xml` built and showed empty pages, a servlet on `*.jsp` was never called under `java -jar`.
+
+**One implementation** (`sbmig/restructure/tomcat_safeguards.py`): the decision (`keep_open_needed`,
+`jsp_pattern_servlets`, `server_block`, `other_server`), the name rule (`free_class_name`: the plain name, `Sbmig` +
+name when it is taken, none when both are taken), the class sources (`keep_open_source`, `jsp_mapping_source`, the
+templates `KeepResponseOpenAfterForward.java.j2` / `JspServletMappingForProject.java.j2` of the restructure), the
+`context.xml` text (`KEEP_OPEN_CONTEXT_XML`) and the restructure's English lines (`keep_open_followup`,
+`jsp_mapping_followup`). The restructurer imports every name it had from there (old import paths keep working) and
+its output is byte-identical; the templates' date is optional (`Generated by sbmig on <date>:` for the restructure,
+`Generated by sbmig:` for the upgrade, whose generated files carry no date).
+
+**When, in the upgrade** (`pipeline._safeguards`, after `plan_poms`, per web module whose registrations class was
+written): (a) keep-open: the registrations register at least one `web.xml` filter, `PomFacts.boot_version` is on
+major 4, and no pom of the web module's chain inside the tree, as the upgrade's edits leave it, declares Jetty or
+Undertow (`other_server`, the ordinary flow's rule, in both flows: an excluded Tomcat starter alone is no other
+server, the pom plan adds that starter as `provided`). Another server or another Boot major: no class, no item (neither finishes the response
+after a forward). (b) JSP mapping: the registrations register a project servlet whose `servlet-mapping` has
+`*.jsp` or `*.jspx`. Nothing else: an upgrade without such a filter or servlet is byte-identical. A framework filter
+that becomes a setting (the encoding filter) is no reason.
+
+**What is written**: the class(es) beside `WebXmlRegistrations`, in the application package, `@ConditionalOnClass(name
+= …TomcatContextCustomizer)`; the names are checked against every module's source folder (`st.taken`). For
+keep-open also `<web root>/META-INF/context.xml` (`Module.webapp`, the folder that holds `WEB-INF/web.xml`), even
+when the class could not be written, but only when the build packages that web root into the WAR: the resolved
+`warSourceDirectory` of the war plugin in the module's pom chain (`${basedir}/` / `${project.basedir}/` stripped; any
+other `${…}` = not packaged), else `src/main/webapp` (`pipeline._packaged_web_root`). A web root the build does not
+package gets no file and no `context.xml` item (the class still covers `java -jar`). An existing `context.xml` is
+not changed. The
+upgrade does not touch a project's own `META-INF/context.xml`; the war plugin packages the web root, so the file is
+in the WAR as before.
+
+**What the reader is told**: `WEB_FOLLOWUP` items (`pipeline.PIPELINE_REASONS`), English in `markdown.UPGRADE_REASONS_EN`,
+Korean in `guide_ko.UPGRADE_REASONS_KO`:
+
+| item `what` | file | group |
+|---|---|---|
+| `keep-open-written: <filters>` (three names, the rest `+<n>`) | the class | check |
+| `keep-open-names-taken: <filters>` | the registrations class | not converted |
+| `context-xml-written` (`context-xml-written-alone` when the class could not be written because its names are taken; `context-xml-class-changed` when the end-of-run check finds the class not as written) | the generated `context.xml` | check |
+| `context-xml-extend` | the existing `context.xml` | check |
+| `jsp-mapping-written: <servlets>, <patterns>` | the class | check |
+| `jsp-mapping-names-taken` / `jsp-mapping-not-tomcat` / `jsp-mapping-not-boot-4`: `<servlets>, <patterns>` | the registrations class | not converted |
+| `keep-open-removed` / `jsp-mapping-removed` / `context-xml-removed` (end of run, see below) | the file | not converted |
+
+The first paragraph of the upgrade section names the written classes among the generated files
+(`markdown.safeguards_written`). No flag, no verdict, no journal event of their own (the files are in the upgrade
+commit and in `counts.files_written`).
+
+Fixture `fw-upgrade-decorated` (`fw-upgrade-basic` + `PageDecoratorFilter` on `*.mvc`, which writes the frame after
+the chain, and `JspFrontServlet` on `*.jsp`, which answers a browser request with `JSP-FRONT <path>` and passes a
+forward on to the container's `jsp` servlet by name). Started with `java -jar`: with the code before, `/order/list.mvc`
+answered `200` with `Content-Length: 0` and a `.jsp` address was answered by the JSP engine (`404`); now the page
+comes inside the frame and the `.jsp` address answers `JSP-FRONT`. `fw-upgrade-basic`, `fw-upgrade-reactor` and
+`fw-upgrade-rootless` register a project filter each, so their results now hold `KeepResponseOpenAfterForward` and
+`META-INF/context.xml` and two more items; everything else is byte-identical.
+
+**A generated safeguard is not the fix loop's to change: "live" means "the file is what the run wrote".** When a
+safeguard file is written, the run records the SHA-256 of its bytes (`tomcat_safeguards.digest`): the upgrade in
+`UpgradeInfo.safeguards` rows `{kind: keep-open | jsp-mapping | context-xml, path, bean, module, sha256}`, the
+restructure in `RestructureResult.safeguards` rows of the same shape without `module` (one per file it wrote: the
+keep-open class, the generated `context.xml`, the JSP mapping class; not part of `report.json`; the older single
+field `web_xml_safeguard_sha256` stays for the keep-open class). One function walks the rows of either flow
+(`Orchestrator._safeguards_not_as_written`). Its content is never
+interpreted: a no-op bean body, `true` for the attribute, `@Configuration` removed, a reformatted line are all "not
+as written". A record without a digest (a report of an older run) is judged as before (`safeguard_live`: the
+`@Bean` method of the recorded name, not only `null`; `context_xml_live`: the root `<Context>` with the attribute
+`false`).
+
+**After the fix loop** (`Orchestrator._finalize_webxml_disabled`, the same code for both flows): the upgrade keeps
+the same kind of record as the restructure (`UpgradeInfo.web_xml`: per registrations class `{file, registrations}`
+from `registration_record`). Every registration is checked in the final class as in v2.1z-dd (the same hand-over
+lines and the flag `webxml-registration-disabled`, which keeps that meaning only). A safeguard whose bytes no
+longer have their digest (`webxml_disabled.as_written`):
+- upgrade: its `*-written` items are withdrawn from `report.upgrade.items` and `upgrade/items.json`, one item
+  `<kind>-removed` takes their place ("is no longer as the upgrade wrote it (changed or removed)", group
+  `WEB_SAFEGUARD` "Generated Tomcat files no longer as written" / 「바뀌었거나 지워진 Tomcat 보완 파일」), and the
+  `context-xml-written` item of the SAME web module (`module`) becomes `context-xml-class-changed` ("The class that
+  does the same under `java -jar` is not as generated (changed or removed)") when that module's keep-open class is
+  not as written; journal `webxml_safeguard_missing` carries `upgrade: [{kind, path}]`;
+- restructure (`_restructure_safeguard_lines`): one hand-over line per file, `webxml_disabled.safeguard_changed_line(path,
+  kind)` ("the generated `<path>` is no longer as the run wrote it (changed or removed): <what follows>; put it back
+  as generated"; what follows: empty pages under `java -jar` / the project's servlet not called under `java -jar` /
+  empty pages on an external Tomcat 11), Korean patterns in `sbmig/report/i18n.py`; a changed keep-open class
+  withdraws the "told Tomcat" line, a changed JSP mapping class the "sbmig added" line, a changed `context.xml` (with
+  the class as written) cuts the "told Tomcat" line before what the WAR's `context.xml` sets
+  (`KEEP_OPEN_WAR_TAIL`), so the two lines never contradict each other; journal
+  `webxml_safeguard_missing` (`lines`). A result without rows (made by the code before) is judged as before.
+  The ordinary flow has no fix-loop guard for these files.
+Both set the flag **`tomcat-safeguard-changed`** (an attention code; `FLAG_HELP`, Korean in `sbmig/report/i18n.py`;
+its description points to the hand-over line and, in a framework upgrade, to the upgrade's check items).
+No verdict changes.
+
+**The fix loop's guard** (`fixloop._upgrade_guard_unsafe` → `_safeguard_losses`): ANY attempt after which a
+safeguard file of a row with a digest is not byte-identical to what the upgrade wrote (deleted, renamed, moved,
+emptied, reformatted, an import added: all the same) is rolled back like the guard's other cases and its stored
+version is retired. The guard's sentence tells the model that these files are sbmig's and must stay byte for byte
+as generated. The registrations class is not guarded (a fix may have to change it; the end-of-run check reports
+it). A rolled-back script is stored as a `retired` version and never chosen again.
+
+Known limits: a fix that changes the generated application class so that a safeguard is no longer scanned is not
+seen (the guard is a net for mistakes, not a wall); a web module that gets Jetty or Undertow only through a sibling module it depends on still gets the
+keep-open class and its item (harmless: the bean is never used on that server); the upgrade's registrations class
+comes from a template of its own (`sbmig/fwupgrade/templates/WebXmlRegistrations.java.j2`), which lacks parts of
+the ordinary flow's (the per-class "not registered" reasons, the notes, the `@ServletComponentScan` text); the
+conversion flow (`sbmig/fwconvert/`) and the reduced framework mode are not covered; a filter the framework registers
+without `web.xml` and `@WebServlet("*.jsp")` are not seen.

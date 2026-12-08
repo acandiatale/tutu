@@ -59,6 +59,9 @@ def test_the_class_lets_the_project_servlet_take_the_pattern(tmp_path: Path, ccf
     assert line in res.manual_followups, res.manual_followups
     assert any(n.startswith(f"{CLS} lets the web.xml servlet(s) front take *.jsp") for n in res.notes)
     assert tr_line("ko", line).startswith("web.xml이 프로젝트 서블릿(`front`)을 `*.jsp` 패턴에 매핑합니다.")
+    from sbmig.restructure.tomcat_safeguards import JSP_MAPPING_BEAN, digest
+    assert [(r["kind"], r["path"], r["bean"]) for r in res.safeguards] == [("jsp-mapping", CLS, JSP_MAPPING_BEAN)]
+    assert res.safeguards[0]["sha256"] == digest((ws.root / CLS).read_bytes())
 
 
 def test_no_such_mapping_no_class(tmp_path: Path, ccfg: Config) -> None:

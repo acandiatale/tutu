@@ -37,6 +37,8 @@ ITEMS = [
     {"code": "WEB_INIT_PARAM", "file": "src/main/webapp/WEB-INF/web.xml", "what": "no-key: receiver, mode"},
     {"code": "WEB_FOLLOWUP", "file": "src/main/webapp/WEB-INF/web.xml", "what": "welcome-file: index.jsp"},
     {"code": "WEB_FOLLOWUP", "file": "src/main/webapp/WEB-INF/web.xml", "what": "dispatcher-path: receiver"},
+    {"code": "WEB_FOLLOWUP", "file": "src/main/java/com/example/shop/boot/KeepResponseOpenAfterForward.java",
+     "what": "keep-open-removed"},
     {"code": "REMOVED_MODULE", "file": "pom.xml", "what": "com.example.fw:example-fw-ui"},
     {"code": "PARENT_KEPT", "file": "pom.xml", "what": "com.example.corp:corp-parent"},
     {"code": "BOM_PIN_KEPT", "file": "pom.xml", "what": "org.springframework.boot:spring-boot-dependencies"},
@@ -96,7 +98,7 @@ def section(md: str, head: str) -> str:
 def test_every_item_code_has_a_group_in_both_languages():
     for table in (UPGRADE_GROUPS_EN, UPGRADE_GROUPS_KO):
         keys = [k for k, _, _ in table]
-        assert sorted(k for k in keys if k not in ("(other)", "WEB_CHECK")) == sorted(ITEM_CODES)
+        assert sorted(k for k in keys if k not in ("(other)", "WEB_CHECK", "WEB_SAFEGUARD")) == sorted(ITEM_CODES)
         assert keys[-1] == "(other)"
     assert [k for k, _, _ in UPGRADE_GROUPS_EN] == [k for k, _, _ in UPGRADE_GROUPS_KO]
 
@@ -969,7 +971,7 @@ def test_a_run_that_was_not_upgraded_keeps_its_properties_section():
 def test_every_pipeline_code_has_an_explicit_group():
     from sbmig.fwupgrade.pipeline import PIPELINE_REASONS
     assert set(PIPELINE_REASONS) <= set(markdown.PIPELINE_GROUPS)
-    assert set(markdown.PIPELINE_GROUPS.values()) <= {"check", "not-converted"}
+    assert set(markdown.PIPELINE_GROUPS.values()) <= {"check", "not-converted", "safeguard"}
 
 
 def test_boot_app_present_is_not_converted_and_says_what_to_do():

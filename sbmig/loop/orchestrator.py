@@ -469,6 +469,10 @@ def outside_build_guard(inner: Callable[[Any, str, list[str]], str | None] | Non
         return inner(ws, pre, touched) if inner is not None else None
     return guard
 
+# 업그레이드가 만든 내장 Tomcat 보완 파일의 종류(UpgradeInfo.safeguards의 kind)
+SAFEGUARD_KINDS = ("keep-open", "jsp-mapping", "context-xml")
+
+
 class Orchestrator:
     """프로젝트 하나의 이관을 실행하는 클래스. ``step_*`` 단계를 차례로 실행하고 마지막에 반드시 보고서를 남긴다.
     분석기, Maven, fixer, KB, LLM 같은 협력 객체는 처음 쓸 때 만든다.
@@ -6901,14 +6905,23 @@ class Orchestrator:
         if self._dry_run:
             return
         inserted = 0
+        records: list[dict[str, str]] = []
         try:
+            # 재구성의 등록 클래스와, 업그레이드가 만든 웹 모듈마다의 등록 클래스를 같은 방법으로 확인한다
+            targets: list[tuple[str, list[dict[str, str]]]] = []
             rec = self._webxml_record()
-            if rec is None:
+            if rec is not None:
+                targets.append(rec)
+            u = getattr(report, "upgrade", None)
+            if u is not None and getattr(u, "upgraded", False):
+                targets += [(str(w.get("file", "")), list(w.get("registrations") or []))
+                            for w in list(getattr(u, "web_xml", None) or []) if isinstance(w, dict) and w.get("file")]
+            upgrade_safeguards = bool(u is not None and getattr(u, "upgraded", False) and getattr(u, "safeguards", None))
+            if not targets and not upgrade_safeguards:
                 return
-            path, record = rec
             from sbmig.loop.notes import table_entry as _entry
-            from sbmig.loop.webxml_disabled import (FLAG, MAX_BYTES, UNCONFIRMED_GONE, UNCONFIRMED_UNREADABLE,
-                                                    check_registrations, handover_line)
+            from sbmig.loop.webxml_disabled import (FLAG, MAX_BYTES, SAFEGUARD_FLAG, UNCONFIRMED_GONE,
+                                                    UNCONFIRMED_UNREADABLE, check_registrations, handover_line)
             loop = self.loop
             known: dict[str, str] = {cls: g.coordinates
                                      for cls, (g, _how) in (getattr(loop, "line_class_libraries", None) or {}).items()}
@@ -6916,40 +6929,53 @@ class Orchestrator:
                 if it.owner_class and it.artifact is not None and it.owner_class not in known:
                     known[it.owner_class] = it.artifact.coordinates
             lookups: dict[str, list[str]] = dict(getattr(loop, "jakarta_lookups", None) or {})
-            text: str | None = None
-            why = ""
-            try:
-                p = self.ws.abs(path)
-                if not p.is_file():
-                    why = UNCONFIRMED_GONE.format(path=path)
-                elif p.stat().st_size > MAX_BYTES:
-                    why = UNCONFIRMED_UNREADABLE.format(path=path)
-                else:
-                    text = self.ws.read(path)
-            except Exception:  # noqa: BLE001 - 읽지 못한 파일은 확인하지 못한 것으로 둔다
-                text, why = None, UNCONFIRMED_UNREADABLE.format(path=path)
             lines: list[str] = []
+            for path, record in targets:
+                records += record
+                text: str | None = None
+                why = ""
+                try:
+                    p = self.ws.abs(path)
+                    if not p.is_file():
+                        why = UNCONFIRMED_GONE.format(path=path)
+                    elif p.stat().st_size > MAX_BYTES:
+                        why = UNCONFIRMED_UNREADABLE.format(path=path)
+                    else:
+                        text = self.ws.read(path)
+                except Exception:  # noqa: BLE001 - 읽지 못한 파일은 확인하지 못한 것으로 둔다
+                    text, why = None, UNCONFIRMED_UNREADABLE.format(path=path)
+                for f in check_registrations(text, record):
+                    lib = known.get(f.cls) or (f.marker.library if f.marker is not None else "")
+                    key = ":".join(lib.split(":")[:2]) if lib else ""
+                    none_found = bool(key) and key in lookups and not lookups[key]
+                    # 실행이 라이브러리를 찾았고 Jakarta 빌드가 없다는 것을 알면 그것이 이유다
+                    reason = f.marker is not None or (bool(f.cls in known) and none_found)
+                    entry = _entry(key, self.cfg) if key and reason else None
+                    since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
+                    lines.append(handover_line(f, path, lib, none_found=none_found, jakarta_since=since, why=why,
+                                               known=reason))
             # 생성 클래스가 넣은 안전장치(forward 뒤 응답을 열어 두는 빈)는 등록이 아니지만, 사라지면 알린다
             res = self._webxml_result() if hasattr(self, "_webxml_result") else None
             guard = str(getattr(res, "web_xml_safeguard", "") or "") if res is not None else ""
-            guard_lines = self._webxml_guard_lines(guard, report) if guard else []
-            for f in check_registrations(text, record):
-                lib = known.get(f.cls) or (f.marker.library if f.marker is not None else "")
-                key = ":".join(lib.split(":")[:2]) if lib else ""
-                none_found = bool(key) and key in lookups and not lookups[key]
-                # 실행이 라이브러리를 찾았고 Jakarta 빌드가 없다는 것을 알면 그것이 이유다
-                reason = f.marker is not None or (bool(f.cls in known) and none_found)
-                entry = _entry(key, self.cfg) if key and reason else None
-                since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
-                lines.append(handover_line(f, path, lib, none_found=none_found, jakarta_since=since, why=why,
-                                           known=reason))
+            sha = str(getattr(res, "web_xml_safeguard_sha256", "") or "") if res is not None else ""
+            rows = list(getattr(res, "safeguards", None) or []) if res is not None else []
+            # 보완 파일 기록이 있으면 그 기록을 본다. 예전 실행의 결과에는 클래스 경로 하나만 있다
+            if rows:
+                guard_lines = self._restructure_safeguard_lines(rows, report)
+            else:
+                guard_lines = self._webxml_guard_lines(guard, report, sha) if guard else []
+            gone = self._upgrade_safeguards_gone(report) if upgrade_safeguards else []
+            # 등록이 빠진 것과 보완 파일이 바뀐 것은 플래그가 따로 있다
+            for flag, hit in ((FLAG, bool(lines)), (SAFEGUARD_FLAG, bool(guard_lines or gone))):
+                if hit:
+                    self._flag(flag)
+                    if flag not in report.flags:
+                        report.flags.append(flag)
             if lines:
-                self._flag(FLAG)
-                if FLAG not in report.flags:
-                    report.flags.append(FLAG)
                 self.ws.journal({"event": "webxml_registration_disabled", "lines": lines})
-            if guard_lines:
-                self.ws.journal({"event": "webxml_safeguard_missing", "lines": guard_lines})
+            if guard_lines or gone:
+                self.ws.journal({"event": "webxml_safeguard_missing", "lines": guard_lines,
+                                 **({"upgrade": gone} if gone else {})})
             first = [x for x in dict.fromkeys(lines + guard_lines) if x not in report.manual_followups]
             report.manual_followups[:0] = first
             inserted = len(first)
@@ -6958,7 +6984,7 @@ class Orchestrator:
             return
         # 바뀐 라이브러리 줄은 따로 지킨다. 실패해도 위의 줄과 플래그는 남는다
         try:
-            changed = self._webxml_library_changes(record)
+            changed = self._webxml_library_changes(records) if records else []
             if changed:
                 self.ws.journal({"event": "webxml_library_changed", "lines": changed})
                 new = [x for x in dict.fromkeys(changed) if x not in report.manual_followups]
@@ -6966,26 +6992,147 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 보고서는 반드시 남긴다
             log.warning("web.xml library version check failed: %s: %s", type(e).__name__, e)
 
-    def _webxml_guard_lines(self, guard: str, report: RunReport) -> list[str]:
-        """생성한 안전장치 클래스(forward 뒤 응답을 열어 두는 빈)가 결과에 살아 있지 않으면 그 사실을 한 줄로 반환한다.
+    def _safeguards_not_as_written(self, rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """보완 파일 기록을 차례로 보고, 결과에 쓴 그대로 있지 않은 파일을 {kind, path, module} 목록으로 반환한다.
+        재구성과 업그레이드가 같은 기록 모양을 쓰고, 이 함수 하나로 판단한다. 예외를 던지지 않는다.
+
+        A row with `sha256` is as written only when the file's bytes still have that digest (`as_written`); a
+        generated safeguard is never interpreted. A row without one (a record of an older run) is judged by
+        `safeguard_live` (class) / `context_xml_live` (`context.xml`). Contract: docs/INTERFACES.md "v2.1z-di"."""
+        from sbmig.loop.webxml_disabled import MAX_BYTES, as_written, context_xml_live, safeguard_live
+        gone: list[dict[str, str]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            path, kind, bean = str(row.get("path", "")), str(row.get("kind", "")), str(row.get("bean", ""))
+            if not path or kind not in SAFEGUARD_KINDS:
+                continue
+            data: bytes | None = None
+            try:
+                p = self.ws.abs(path)
+                if p.is_file() and p.stat().st_size <= MAX_BYTES:
+                    data = p.read_bytes()
+            except Exception:  # noqa: BLE001 - 읽지 못한 파일은 없는 것으로 본다
+                data = None
+            sha = str(row.get("sha256", "") or "")
+            if sha:
+                live = as_written(data, sha)
+            else:
+                # 예전 실행의 기록에는 해시가 없다. 그때는 내용으로 판단한다
+                text = data.decode("utf-8", errors="replace") if data is not None else None
+                live = context_xml_live(text) if kind == "context-xml" else safeguard_live(text, bean)
+            if not live:
+                gone.append({"kind": kind, "path": path, "module": str(row.get("module", "") or "")})
+        return gone
+
+    def _restructure_safeguard_lines(self, rows: list[dict[str, Any]], report: RunReport) -> list[str]:
+        """재구성이 만든 보완 파일 가운데 결과에 쓴 그대로 있지 않은 파일마다 인수인계 줄 하나를 반환한다.
+        그 파일을 「만들었다」고 하는 재구성의 줄은 뺀다. 두 줄이 서로 다른 말을 하지 않게 하기 위해서다.
+
+        Rows of `RestructureResult.safeguards`, walked by `_safeguards_not_as_written`. A changed keep-open class
+        withdraws the line starting `KEEP_OPEN_PREFIX`, a changed JSP mapping class the line that says sbmig added
+        it; a changed `context.xml` adds its own line and cuts the keep-open line before what the WAR's
+        `context.xml` sets (`KEEP_OPEN_WAR_TAIL`), so the two lines never contradict each other."""
+        from sbmig.loop.webxml_disabled import safeguard_changed_line
+        from sbmig.restructure.tomcat_safeguards import JSP_MAPPING_CLASS, KEEP_OPEN_PREFIX, KEEP_OPEN_WAR_TAIL
+        gone = self._safeguards_not_as_written(rows)
+        kinds = {g["kind"] for g in gone}
+        if "keep-open" in kinds:
+            report.manual_followups[:] = [x for x in report.manual_followups if not str(x).startswith(KEEP_OPEN_PREFIX)]
+        elif "context-xml" in kinds:
+            # 클래스는 그대로다. 그 줄에서 바뀐 context.xml이 무엇을 정한다는 뒷부분만 뺀다
+            report.manual_followups[:] = [str(x).split(KEEP_OPEN_WAR_TAIL, 1)[0] if str(x).startswith(KEEP_OPEN_PREFIX)
+                                          and KEEP_OPEN_WAR_TAIL in str(x) else x for x in report.manual_followups]
+        if "jsp-mapping" in kinds:
+            # 「sbmig가 클래스를 더했다」는 *.jsp 줄만 뺀다. 만들지 못했다는 줄은 남는다
+            report.manual_followups[:] = [x for x in report.manual_followups
+                                          if not (str(x).startswith("web.xml maps ") and "sbmig added `" in str(x)
+                                                  and JSP_MAPPING_CLASS in str(x))]
+        return [safeguard_changed_line(g["path"], g["kind"]) for g in gone]
+
+    def _upgrade_safeguards_gone(self, report: RunReport) -> list[dict[str, str]]:
+        """업그레이드가 만든 보완 파일이 결과에 쓴 그대로 있지 않으면 그 파일들을 반환한다.
+        그 파일을 「만들었다」고 하는 확인 항목은 빼고, 그대로가 아니라는 항목을 하나씩 넣는다. 예외를 던지지 않는다.
+
+        A row with `sha256` is as written only when the file's bytes still have that digest (`as_written`): a
+        generated safeguard is not the fix loop's to change, so its content is never interpreted. A row without
+        one (a record of an older run) is judged as before: `safeguard_live` for a class, `context_xml_live` for
+        `context.xml`. A gone row: its `*-written` items are withdrawn from `report.upgrade.items` (the first
+        paragraph's list of generated classes reads them), one item `<kind>-removed` takes their place, and the
+        `context-xml-written` item of the SAME web module (`module`) becomes `context-xml-class-changed` when that
+        module's keep-open class is not as written. `upgrade/items.json` gets the same changes. Contract:
+        docs/INTERFACES.md "v2.1z-di"."""
+        u = report.upgrade
+        rows = [r for r in list(getattr(u, "safeguards", None) or []) if isinstance(r, dict)]
+        gone = self._safeguards_not_as_written(rows)
+        if not gone:
+            return []
+        paths = {g["path"] for g in gone}
+        # 클래스가 사라진 웹 모듈의 context.xml만 말을 바꾼다
+        modules = {g["module"] for g in gone if g["kind"] == "keep-open" and g["module"]}
+        alone = {str(r.get("path", "")) for r in rows if r.get("kind") == "context-xml"
+                 and str(r.get("module", "") or "") in modules and str(r.get("path", "")) not in paths}
+        written = ("keep-open-written", "jsp-mapping-written", "context-xml-written", "context-xml-written-alone",
+                   "context-xml-class-changed")
+
+        def withdrawn(it: Any) -> bool:
+            return (isinstance(it, dict) and it.get("code") == "WEB_FOLLOWUP" and str(it.get("file", "")) in paths
+                    and str(it.get("what", "") or "").split(": ", 1)[0] in written)
+
+        def reword(items: list[Any]) -> None:
+            for it in items:
+                if isinstance(it, dict) and it.get("code") == "WEB_FOLLOWUP" and it.get("what") == \
+                        "context-xml-written" and str(it.get("file", "")) in alone:
+                    it["what"] = "context-xml-class-changed"
+
+        kept = [it for it in list(u.items or []) if not withdrawn(it)]
+        dropped = len(u.items or []) - len(kept)
+        reword(kept)
+        added = [{"code": "WEB_FOLLOWUP", "file": g["path"], "what": f"{g['kind']}-removed"} for g in gone]
+        u.items = kept + added
+        u.items_total = max(0, int(u.items_total or 0) - dropped + len(added))
+        # 실행 폴더의 전체 항목 목록도 같게 고친다. 실패해도 보고서는 그대로 간다
+        try:
+            from sbmig.loop import upgrade as up
+            f = self.ws.run_dir / up.UPGRADE_DIR / up.ITEMS_FILE
+            if f.is_file():
+                listed = [r for r in json.loads(f.read_text(encoding="utf-8")) if not withdrawn(r)]
+                reword(listed)
+                f.write_text(json.dumps(listed + added, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001 - 목록 파일을 고치지 못해도 보고서는 남긴다
+            log.debug("upgrade items.json not updated: %s: %s", type(e).__name__, e)
+        log.warning("업그레이드가 만든 보완 파일이 쓴 그대로가 아님: %s", ", ".join(sorted(paths)))
+        return [{"kind": g["kind"], "path": g["path"]} for g in gone]
+
+    def _webxml_guard_lines(self, guard: str, report: RunReport, sha256: str = "") -> list[str]:
+        """생성한 안전장치 클래스(forward 뒤 응답을 열어 두는 빈)가 결과에 쓴 그대로 있지 않으면 그 사실을 한 줄로 반환한다.
         그때는 재구성이 남긴 「설정했다」는 줄을 지운다. 두 줄이 서로 다른 말을 하지 않게 하기 위해서다.
 
-        `guard` is the class's path (`RestructureResult.web_xml_safeguard`). Gone, unreadable, no `@Bean` method
-        of the recorded name, or a method that only returns `null`: one "missing" line. The `META-INF/context.xml`
-        for an external Tomcat is not checked."""
-        from sbmig.loop.webxml_disabled import MAX_BYTES, safeguard_line, safeguard_live
+        `guard` is the class's path (`RestructureResult.web_xml_safeguard`). With `sha256`
+        (`RestructureResult.web_xml_safeguard_sha256`) the file must still have exactly those bytes; a changed or
+        removed file gives `safeguard_changed_line`. Without it (a result of an older run): gone, unreadable, no
+        `@Bean` method of the recorded name, or a method that only returns `null` gives `safeguard_line`. The
+        `META-INF/context.xml` for an external Tomcat is not checked."""
+        from sbmig.loop.webxml_disabled import (MAX_BYTES, as_written, safeguard_changed_line, safeguard_line,
+                                                safeguard_live)
         from sbmig.restructure.restructurer import KEEP_OPEN_BEAN, KEEP_OPEN_PREFIX
-        text: str | None = None
+        data: bytes | None = None
         try:
             p = self.ws.abs(guard)
             if p.is_file() and p.stat().st_size <= MAX_BYTES:
-                text = self.ws.read(guard)
+                data = p.read_bytes()
         except Exception:  # noqa: BLE001 - 읽지 못한 파일은 없는 것으로 본다
-            text = None
-        if safeguard_live(text, KEEP_OPEN_BEAN):
-            return []
+            data = None
+        if sha256:
+            if as_written(data, sha256):
+                return []
+            line = safeguard_changed_line(guard)
+        else:
+            if safeguard_live(data.decode("utf-8", errors="replace") if data is not None else None, KEEP_OPEN_BEAN):
+                return []
+            line = safeguard_line(guard, KEEP_OPEN_BEAN)
         report.manual_followups[:] = [x for x in report.manual_followups if not str(x).startswith(KEEP_OPEN_PREFIX)]
-        return [safeguard_line(guard, KEEP_OPEN_BEAN)]
+        return [line]
 
     def _webxml_library_changes(self, record: list[dict[str, str]]) -> list[str]:
         """web.xml이 등록한 클래스의 라이브러리 버전을 이번 실행이 바꿨으면 등록마다 한 줄을 반환한다. 예외를 던지지 않는다.

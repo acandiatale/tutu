@@ -158,6 +158,11 @@ FLAG_HELP = {
                                 "the application starts without it until it is provided — see the Handover; exit code "
                                 "and `build=` are unchanged",
     # 생성한 등록 클래스에서 web.xml 등록이 주석 처리된 채 결과에 남은 경우. 판정은 바꾸지 않는다
+    # 생성한 내장 Tomcat 보완 파일이 실행이 쓴 그대로가 아닌 경우(두 흐름 모두). 판정은 바꾸지 않는다
+    "tomcat-safeguard-changed": "a class or `META-INF/context.xml` that sbmig generated so that the embedded or an "
+                                "external Tomcat 11 serves the pages as before is no longer as the run wrote it "
+                                "(changed or removed): pages may come back empty or a servlet may not be called — "
+                                "see the Handover line (in a framework upgrade, the upgrade's check items)",
     "webxml-registration-disabled": "a filter, servlet or listener that web.xml declares is commented out in the "
                                     "generated WebXmlRegistrations: the delivered application does not register it "
                                     "— see the Handover line per registration",
@@ -819,6 +824,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
 
 UPGRADE_TITLE = "Framework upgraded"
 WEB_CHECK = "WEB_CHECK"                       # WEB_FOLLOWUP 가운데 옮기지 않은 선언이 아니라 확인할 것만 모은 묶음
+WEB_SAFEGUARD = "WEB_SAFEGUARD"               # WEB_FOLLOWUP 가운데 쓴 그대로가 아닌 생성 보완 파일을 모은 묶음
 
 
 # 파이프라인 사유 코드(pipeline.PIPELINE_REASONS)가 들어갈 묶음. "not-converted"는 옮기지 않은 선언, "check"는 확인할 설정이다
@@ -830,7 +836,16 @@ PIPELINE_GROUPS: dict[str, str] = {
     "shape-may-open": "check",
     # Spring Boot가 그 모듈의 web.xml을 읽지 않으니 선언이 하나도 옮겨지지 않은 것과 같다
     "boot-app-present": "not-converted",
+    # 내장 Tomcat 보완 클래스. 만든 것은 확인할 것이고, 만들지 못한 것은 담당자가 손으로 할 일이다
+    "keep-open-written": "check", "context-xml-written": "check", "context-xml-extend": "check",
+    "context-xml-written-alone": "check", "context-xml-class-changed": "check",
+    "keep-open-removed": "safeguard", "jsp-mapping-removed": "safeguard", "context-xml-removed": "safeguard",
+    "jsp-mapping-written": "check",
+    "keep-open-names-taken": "not-converted", "jsp-mapping-names-taken": "not-converted",
+    "jsp-mapping-not-tomcat": "not-converted", "jsp-mapping-not-boot-4": "not-converted",
 }
+# 보완 클래스를 만들었다는 사유. 업그레이드 절의 첫 문단이 생성한 파일로 함께 말한다
+SAFEGUARD_WRITTEN = ("keep-open-written", "jsp-mapping-written")
 
 
 def _web_not_converted() -> frozenset[str]:
@@ -884,6 +899,9 @@ UPGRADE_GROUPS_EN = (
     ("WEB_FOLLOWUP", "web.xml declarations not converted",
      "These `web.xml` declarations did not become Spring Boot configuration or a registration: decide whether each is "
      "still needed and, if so, move it by hand."),
+    (WEB_SAFEGUARD, "Generated Tomcat files no longer as written",
+     "sbmig generated these files so that the application serves its pages as before; at the end of the run they "
+     "were no longer as the upgrade wrote them (changed or removed): put each back as the upgrade wrote it."),
     (WEB_CHECK, "web.xml and dispatcher settings to check",
      "These settings changed or were left as they are during the upgrade (the reason is given per item): check that "
      "they still behave as before."),
@@ -926,7 +944,7 @@ def upgraded(r: RunReport) -> bool:
 
 def upgrade_groups(u: Any) -> dict[str, list[dict]]:
     """확인 항목을 코드별로 묶어 반환한다. 모르는 코드는 ``(other)``로 묶는다."""
-    known = {k for k, _, _ in UPGRADE_GROUPS_EN} - {"(other)", WEB_CHECK}
+    known = {k for k, _, _ in UPGRADE_GROUPS_EN} - {"(other)", WEB_CHECK, WEB_SAFEGUARD}
     out: dict[str, list[dict]] = {}
     for it in getattr(u, "items", None) or []:
         if not isinstance(it, dict):
@@ -936,7 +954,9 @@ def upgrade_groups(u: Any) -> dict[str, list[dict]]:
         if code == "WEB_FOLLOWUP":
             # 선언을 옮기지 않은 항목과 확인만 하면 되는 항목은 할 일이 달라서 묶음을 나눈다
             reasons = [c for c, _ in upgrade_item_parts(str(it.get("what", "") or "")) if c]
-            if not reasons or reasons[0] not in _web_not_converted():
+            if reasons and PIPELINE_GROUPS.get(reasons[0]) == "safeguard":
+                key = WEB_SAFEGUARD
+            elif not reasons or reasons[0] not in _web_not_converted():
                 key = WEB_CHECK
         out.setdefault(key, []).append(it)
     return out
@@ -1132,7 +1152,55 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "kept-as-context": "dispatcher file kept as a context file", "yaml-overridden": "application.yml in the same "
     "folder (the generated properties win)", "entry-limit": "files past the entry limit not looked at",
     "pattern-as-written": "classpath pattern imported as written", "imported-as-written": "unreadable context file "
-    "imported unchanged", "boot-app-present": "this module is already a Spring Boot application, so Spring "
+    "imported unchanged",
+    # 내장 Tomcat 보완 클래스(pipeline._safeguards)
+    "keep-open-written": "Tomcat 11 finishes the response when a forward returns, so a filter that writes after the "
+                         "chain (a page decorator) would send an empty page under `java -jar`. This generated class "
+                         "keeps the response open, as the old container did. Check the pages these filters write to.",
+    "keep-open-names-taken": "the class that keeps the response open after a forward was not generated: the names "
+                             "`KeepResponseOpenAfterForward` and `SbmigKeepResponseOpenAfterForward` are both taken in "
+                             "the application's package. Tomcat 11 finishes the response when a forward returns, so "
+                             "these filters send an empty page if they write after the chain. Add a "
+                             "`TomcatContextCustomizer` bean that calls `setSuspendWrappedResponseAfterForward(false)`.",
+    "context-xml-written": "generated for an external Tomcat 11: it keeps the response open after a forward, as the "
+                           "generated class does under `java -jar`. A server whose host ignores the application's "
+                           "`context.xml` needs the same setting in its own context configuration.",
+    "context-xml-written-alone": "generated for an external Tomcat 11: it keeps the response open after a "
+                                 "forward. The class that would do the same under `java -jar` was not generated "
+                                 "because its names are taken: see the item on the registrations class.",
+    "context-xml-class-changed": "generated for an external Tomcat 11: it keeps the response open after a forward. "
+                                 "The class that does the same under `java -jar` is not as generated (changed or "
+                                 "removed): see its own item.",
+    "keep-open-removed": "the generated class that keeps the response open after a forward is no longer as the "
+                         "upgrade wrote it (changed or removed). Under `java -jar` a filter that writes after the "
+                         "chain may send an empty page: put the class back as the upgrade wrote it.",
+    "jsp-mapping-removed": "the generated class that lets the project's servlet take its JSP addresses is no longer "
+                           "as the upgrade wrote it (changed or removed). Under `java -jar` the project's servlet may "
+                           "not be called for `*.jsp` / `*.jspx`: put the class back as the upgrade wrote it.",
+    "context-xml-removed": "the generated `context.xml` is no longer as the upgrade wrote it (changed or removed). On "
+                           "an external Tomcat 11 a filter that writes after the chain may send an empty page: put "
+                           "the file back as the upgrade wrote it.",
+    "context-xml-extend": "the project's own `context.xml` was left as it is. Add "
+                          "`suspendWrappedResponseAfterForward=\"false\"` to its `<Context>`: without it an external "
+                          "Tomcat 11 sends an empty page where a filter writes after the chain.",
+    "jsp-mapping-written": "Spring Boot's embedded Tomcat keeps `*.jsp` and `*.jspx` for its own JSP servlet and "
+                           "ignores a project servlet mapped there without a warning. This generated class lets the "
+                           "project's servlet take its patterns under `java -jar`, as on the old server; the "
+                           "embedded JSP engine then compiles no page reached through those patterns, forwards "
+                           "included, as on the old server. Check the servlet and its addresses.",
+    "jsp-mapping-names-taken": "Spring Boot's embedded Tomcat keeps `*.jsp` and `*.jspx` for its own JSP servlet "
+                               "and ignores the project servlet's mapping without a warning. The class that lets the "
+                               "servlet take them was not generated: the names `JspServletMappingForProject` and "
+                               "`SbmigJspServletMappingForProject` are both taken in the application's package. Mark "
+                               "the embedded `jsp` servlet replaceable (`setOverridable(true)` in a "
+                               "`TomcatContextCustomizer` bean) or run the WAR on an external Tomcat.",
+    "jsp-mapping-not-tomcat": "the embedded server is not Tomcat, so no class was generated to let the project's "
+                              "servlet take its JSP patterns. Check under `java -jar` that the servlet answers them "
+                              "and not the server's own JSP handling.",
+    "jsp-mapping-not-boot-4": "the result is not on Spring Boot 4, so no class was generated to let the project's "
+                              "servlet take its JSP patterns. Check under `java -jar` that the servlet answers them "
+                              "and not the server's own JSP servlet.",
+    "boot-app-present": "this module is already a Spring Boot application, so Spring "
     "Boot does not read its web.xml: the filters, servlets and addresses of that web.xml do not exist when the "
     "application runs. Move them to Spring Boot configuration by hand.",
 }
@@ -1403,6 +1471,23 @@ def version_unknown(u: Any) -> bool:
     return str(getattr(u, "from_version", "") or "") in ("", UNKNOWN_VERSION)
 
 
+def safeguards_written(u: Any) -> list[str]:
+    """업그레이드가 만든 내장 Tomcat 보완 클래스의 사유 코드를 ``SAFEGUARD_WRITTEN`` 순서로 반환한다. 없으면 빈 목록이다.
+    확인 항목에서 읽는다. 첫 부분의 사유가 그 코드인 ``WEB_FOLLOWUP`` 항목이 있으면 만든 것이다."""
+    seen: set[str] = set()
+    for it in getattr(u, "items", None) or []:
+        if isinstance(it, dict) and it.get("code") == "WEB_FOLLOWUP":
+            head = str(it.get("what", "") or "").split("; ", 1)[0].split(": ", 1)[0].strip()
+            if head in SAFEGUARD_WRITTEN:
+                seen.add(head)
+    return [c for c in SAFEGUARD_WRITTEN if c in seen]
+
+
+# 업그레이드 절 첫 문단에서 생성한 보완 클래스를 부르는 말
+SAFEGUARD_FILES_EN = {"keep-open-written": "a class that keeps the response open after a forward",
+                      "jsp-mapping-written": "a class that lets the project's servlet take its JSP addresses"}
+
+
 def upgrade_paragraph_en(u: Any, fw: str) -> str:
     """업그레이드 절의 첫 문단을 영어로 만든다. 업그레이드 기록이 말하는 일만 쓴다."""
     kept = version_kept(u)
@@ -1414,9 +1499,10 @@ def upgrade_paragraph_en(u: Any, fw: str) -> str:
         who = ("the project became a Spring Boot application" if whole_project_made(u) else
                ("the web module " if len(made) == 1 else "the web modules ") + md_span(", ".join(made), 200)
                + (" became a Spring Boot application" if len(made) == 1 else " became Spring Boot applications"))
+        generated = "".join(f", {SAFEGUARD_FILES_EN[c]}" for c in safeguards_written(u))
         text = (f"The project keeps {fw}: after the recipes (OpenRewrite) the framework {raised} {who} in place. "
                 f"`web.xml`{dispatchers} became Spring Boot configuration "
-                "(`application.properties`, a generated application class)")
+                f"(`application.properties`, a generated application class{generated})")
         text += ("; the application context XML stays and is imported." if u.kept_xml else ".")
     else:
         fixes = int((u.counts or {}).get("xml_fixes") or 0) + int((u.counts or {}).get("logback_fixes") or 0)

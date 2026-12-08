@@ -5783,14 +5783,55 @@ class BuildFixLoop:
             path = _norm_path(str(item or ""))
             if path and at_pre(path) is None and self.ws.exists(path):
                 problems.append(f"brought {path} back")
+        problems += self._safeguard_losses(pre, changed)
         if not problems:
             return ""
         shown = "; ".join(problems[:4]) + (f"; … (+{len(problems) - 4})" if len(problems) > 4 else "")
         return self._guard_sentence(
             f"{FRAMEWORK_GUARD_PREFIX} the attempt {shown} — nothing of it was kept. {UPGRADE_GUARD_MARK} a fix must "
             "not bring web.xml back, change the @ImportResource list, delete or move the imported XML files, remove "
-            "bean definitions from them or change the resource of their <import> elements, or replace the XML bean "
-            "definitions imported with @ImportResource by Java configuration; fix the code instead")
+            "bean definitions from them or change the resource of their <import> elements, replace the XML bean "
+            "definitions imported with @ImportResource by Java configuration, or change the generated Tomcat "
+            "classes (KeepResponseOpenAfterForward, JspServletMappingForProject) or the generated "
+            "META-INF/context.xml in any way: they are sbmig's, no build fix needs them changed, and they must stay "
+            "byte for byte as generated; fix the code instead")
+
+    def _safeguard_losses(self, pre: str, changed: list[str]) -> list[str]:
+        """업그레이드가 만든 내장 Tomcat 보완 파일 가운데 이 시도 뒤에 쓴 그대로가 아닌 것을 문장으로 반환한다.
+        생성한 보완 파일은 수정 루프가 바꿀 것이 아니다. 지우기, 옮기기, 고치기, 서식 바꾸기가 모두 같다.
+
+        Rows of `UpgradeInfo.safeguards`. A row with `sha256`: the file must have exactly those bytes
+        (`webxml_disabled.as_written`); only files the attempt touched or that are missing are read. A row without
+        one (a record of an older run): a file that existed at `pre` is judged by `safeguard_live` /
+        `context_xml_live` as before. The registrations class is not guarded here (a fix may have to change it;
+        the end-of-run check reports it). Contract: docs/INTERFACES.md "v2.1z-di"."""
+        from sbmig.loop.webxml_disabled import MAX_BYTES, as_written, context_xml_live, safeguard_live
+        out: list[str] = []
+        touched = set(changed)
+        for row in list(getattr(self.upgrade, "safeguards", None) or []):
+            if not isinstance(row, dict):
+                continue
+            path = _norm_path(str(row.get("path", "") or ""))
+            if not path or (path not in touched and self.ws.exists(path)):
+                continue
+            sha = str(row.get("sha256", "") or "")
+            if not sha and not self._bytes_at(pre, path)[0]:
+                continue                                    # 시도 전에 없던 파일은 지킬 것이 없다
+            data: Optional[bytes] = None
+            try:
+                if self.ws.exists(path) and self.ws.abs(path).stat().st_size <= MAX_BYTES:
+                    data = self.ws.abs(path).read_bytes()
+            except OSError:
+                data = None
+            if sha:
+                ok = as_written(data, sha)
+            else:
+                text = data.decode("utf-8", errors="replace") if data is not None else None
+                kind = str(row.get("kind", "") or "")
+                ok = context_xml_live(text) if kind == "context-xml" else safeguard_live(text, str(row.get("bean", "")))
+            if not ok:
+                out.append(f"{'deleted' if data is None else 'changed'} the generated {path}")
+        return out
 
     def _xml_entry(self, pre: str, path: str) -> tuple[Optional[bytes], Optional[tuple]]:
         """커밋 ``pre``의 XML 파일 바이트와 그 사실(``_xml_facts``)을 반환한다. 읽지 못하면 사실이 None이다."""

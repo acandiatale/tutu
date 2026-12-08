@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<service name="order">
+    <transaction id="SH1A10">
+        <activity name="findOrders" class="query" key="order.findOrders"/>
+    </transaction>
+</service>

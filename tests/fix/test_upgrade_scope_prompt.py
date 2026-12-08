@@ -1131,3 +1131,59 @@ def test_named_definitions_and_aliases_are_protected(cfg, tmp_path, after, words
     ws, loop = _guard5(cfg, tmp_path, files)
     why = _why(loop, ws, lambda w: w.write(path, UTIL_NS.format(body=after)))
     assert (words in why) if words else why == "", why
+
+
+# ---------------------------------------------------------------- the guard protects the generated Tomcat classes
+KEEP_JAVA = "src/main/java/com/example/shop/boot/KeepResponseOpenAfterForward.java"
+JSP_JAVA = "src/main/java/com/example/shop/boot/JspServletMappingForProject.java"
+CONTEXT_XML = "src/main/webapp/META-INF/context.xml"
+
+
+def _safeguard_loop(cfg, tmp_path, store, codes):
+    from sbmig.restructure import tomcat_safeguards as tsg
+    ws, loop = _guard_loop(cfg, tmp_path, store, codes)
+    reg = "com.example.shop.boot.WebXmlRegistrations"
+    ws.write(KEEP_JAVA, tsg.keep_open_source("com.example.shop.boot", "KeepResponseOpenAfterForward", ["deco"], reg,
+                                             war=True))
+    ws.write(JSP_JAVA, tsg.jsp_mapping_source("com.example.shop.boot", "JspServletMappingForProject", ["front"],
+                                              ["*.jsp"], reg))
+    ws.write(CONTEXT_XML, tsg.KEEP_OPEN_CONTEXT_XML)
+    ws.commit("upgrade: framework on Spring Boot")
+    loop.upgrade.safeguards = [
+        {"kind": kind, "path": path, "bean": bean, "module": ".", "sha256": tsg.digest(ws.abs(path).read_bytes())}
+        for kind, path, bean in (("keep-open", KEEP_JAVA, tsg.KEEP_OPEN_BEAN),
+                                 ("jsp-mapping", JSP_JAVA, tsg.JSP_MAPPING_BEAN), ("context-xml", CONTEXT_XML, ""))]
+    return ws, loop
+
+
+DEL_KEEP = "def fix(p):\n" + _fixed_foo() + f"    p.delete({KEEP_JAVA!r})\n"
+EMPTY_JSP = ("def fix(p):\n" + _fixed_foo() + f"    t = p.read({JSP_JAVA!r})\n"
+             f"    p.write({JSP_JAVA!r}, t.replace('@Bean', '// @Bean'))\n")
+CTX_ATTR = ("def fix(p):\n" + _fixed_foo() + f"    t = p.read({CONTEXT_XML!r})\n"
+            f"    p.write({CONTEXT_XML!r}, t.replace(' suspendWrappedResponseAfterForward=\"false\"', ''))\n")
+
+
+@pytest.mark.parametrize("code, what", [(DEL_KEEP, f"deleted the generated {KEEP_JAVA}"),
+                                        (EMPTY_JSP, f"changed the generated {JSP_JAVA}"),
+                                        (CTX_ATTR, f"changed the generated {CONTEXT_XML}")])
+def test_an_attempt_that_removes_a_tomcat_safeguard_is_rolled_back_and_retired(cfg, tmp_path, code, what):
+    from sbmig.errors import CaseStore
+    from sbmig.loop.fixloop import UPGRADE_GUARD_MARK
+    store = CaseStore(tmp_path / "kb", None)
+    ws, loop = _safeguard_loop(cfg, tmp_path / "p", store, [code, LEGIT])
+    pr = loop.run(Phase.VERIFY, "package", 4)
+    first, second = pr.attempts[:2]
+    assert first.outcome == "apply_failed"
+    assert any(what in e and UPGRADE_GUARD_MARK in e for e in first.apply_errors), first.apply_errors
+    assert ws.exists(KEEP_JAVA) and "@Bean" in ws.read(JSP_JAVA) and "false" in ws.read(CONTEXT_XML)
+    assert second.outcome == "build_ok" and pr.ok
+    assert _versions(store)[first.script_version].status == "retired"
+
+
+def test_an_attempt_that_changes_the_registrations_class_is_not_guarded_here(cfg, tmp_path):
+    from sbmig.errors import CaseStore
+    reg = "src/main/java/com/example/shop/boot/WebXmlRegistrations.java"
+    code = "def fix(p):\n" + _fixed_foo() + f"    p.write({reg!r}, 'package com.example.shop.boot;\\n')\n"
+    ws, loop = _safeguard_loop(cfg, tmp_path / "p", CaseStore(tmp_path / "kb", None), [code])
+    pr = loop.run(Phase.VERIFY, "package", 4)
+    assert pr.attempts[0].outcome == "build_ok"

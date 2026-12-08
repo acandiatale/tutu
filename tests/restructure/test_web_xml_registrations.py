@@ -372,6 +372,11 @@ def test_a_web_xml_filter_gets_the_response_kept_open_in_both_containers(tmp_pat
     assert (ws.root / CONTEXT).read_text().endswith('<Context suspendWrappedResponseAfterForward="false"/>\n')
     assert res.web_xml_safeguard == KEEP_CLS
     assert all(r["bean"] != "keepWrappedResponseOpenAfterForward" for r in res.web_xml_registrations)
+    # one row per safeguard file this run wrote, with the digest of its bytes (the end-of-run check compares them)
+    from sbmig.restructure.tomcat_safeguards import digest
+    assert [(r["kind"], r["path"], r["bean"]) for r in res.safeguards] == [
+        ("keep-open", KEEP_CLS, "keepWrappedResponseOpenAfterForward"), ("context-xml", CONTEXT, "")]
+    assert all(r["sha256"] == digest((ws.root / r["path"]).read_bytes()) for r in res.safeguards)
     line = ("the embedded Tomcat is told by the generated com.acme.KeepResponseOpenAfterForward not to finish the "
             "response after a forward, because web.xml registers filter(s) `deco` that may write after the chain "
             "(Tomcat 11 would send an empty page); on an external Tomcat 11 the WAR's META-INF/context.xml sets "
@@ -391,6 +396,7 @@ def test_an_own_context_xml_is_not_edited(tmp_path: Path, ccfg: Config) -> None:
     res = Restructurer(commit=False).apply(ws, _profile(ws), ccfg, mode="layout")
     assert res.ok, res.error
     assert (ws.root / CONTEXT).read_text() == own
+    assert [r["kind"] for r in res.safeguards] == ["keep-open"]         # the project's own file is never a row
     assert any(f.endswith(f"on an external Tomcat 11 add suspendWrappedResponseAfterForward=\"false\" to the <Context> "
                           f"of the application's own {CONTEXT} (a Host with deployXML=\"false\" ignores it: set it "
                           "in the server's own context configuration)") for f in res.manual_followups)
@@ -431,10 +437,16 @@ NO_TOMCAT = ("<dependency><groupId>org.springframework.boot</groupId><artifactId
              "<artifactId>spring-boot-starter-tomcat</artifactId></exclusion></exclusions></dependency>\n")
 
 
-@pytest.mark.parametrize("server", [JETTY, NO_TOMCAT])
-def test_another_server_gets_no_class(tmp_path: Path, ccfg: Config, server: str) -> None:
-    ws, res = _run(tmp_path, ccfg, _with_filter(server), "webxml-jetty")
+def test_another_server_gets_no_class(tmp_path: Path, ccfg: Config) -> None:
+    ws, res = _run(tmp_path, ccfg, _with_filter(JETTY), "webxml-jetty")
     assert not (ws.root / KEEP_CLS).exists() and res.web_xml_safeguard == ""
+
+
+def test_an_excluded_tomcat_starter_alone_is_no_other_server(tmp_path: Path, ccfg: Config) -> None:
+    """Without Jetty or Undertow the exclusion says nothing about the server: the class is written (it is never
+    loaded where the Boot Tomcat type is missing)."""
+    ws, res = _run(tmp_path, ccfg, _with_filter(NO_TOMCAT), "webxml-no-tomcat")
+    assert (ws.root / KEEP_CLS).is_file() and res.web_xml_safeguard == KEEP_CLS
 
 
 def _pom_with(extra: str) -> str:
@@ -453,6 +465,7 @@ def _pom_with(extra: str) -> str:
      "</dependencies></dependencyManagement>\n", False),
     ("<dependencies><dependency><groupId>org.springframework.boot</groupId>"
      "<artifactId>spring-boot-starter-${server}</artifactId></dependency></dependencies>\n", False),
+    ("<dependencies>" + NO_TOMCAT + "</dependencies>\n", False),
     ("<profiles><profile><id>j</id><activation><activeByDefault>true</activeByDefault></activation><dependencies>"
      "<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jetty</artifactId>"
      "</dependency></dependencies></profile></profiles>\n", True),
@@ -460,8 +473,8 @@ def _pom_with(extra: str) -> str:
      "</groupId><artifactId>spring-boot-starter-${server}</artifactId></dependency></dependencies>\n", True),
 ])
 def test_the_server_is_read_from_the_pom_model(tmp_path: Path, shape: str, other: bool) -> None:
-    """Comments, a profile that is not active by default, an exclusion only in dependencyManagement and an
-    unresolved artifactId are no other server; an active-by-default profile and a resolved property are."""
+    """Comments, a profile that is not active by default, an excluded Tomcat starter (in the dependencies or in
+    dependencyManagement) and an unresolved artifactId are no other server; an active-by-default profile and a resolved property are."""
     from sbmig.restructure.pom_editor import PomEditor
     from sbmig.restructure.restructurer import other_server
     f = tmp_path / "pom.xml"

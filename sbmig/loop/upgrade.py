@@ -768,7 +768,10 @@ def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> 
         removed=[str(x) for x in getattr(result, "removed", None) or []],
         moved=[str(x) for x in getattr(result, "moved", None) or []],
         xml_files=[str(x) for x in getattr(result, "xml_files", None) or []],
-        errors=[str(x) for x in getattr(result, "errors", None) or []])
+        errors=[str(x) for x in getattr(result, "errors", None) or []],
+        web_xml=[{"file": str(w.get("file", "")), "registrations": [dict(r) for r in w.get("registrations") or []]}
+                 for w in getattr(result, "web_xml", None) or [] if isinstance(w, dict)],
+        safeguards=[{str(k): str(v) for k, v in dict(s).items()} for s in getattr(result, "safeguards", None) or []])
 
 
 PIN_KEPT_CODE = "BOM_PIN_KEPT"

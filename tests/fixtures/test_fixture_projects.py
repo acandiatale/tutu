@@ -66,7 +66,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "company-outside-sources-undone",           # v2.1z-da: the same with a second jar: the proof fails, undone
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
-             "servlet-jsp-mapping"]                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
+             "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
+             "fw-upgrade-decorated"]                     # v2.1z-di: the upgrade way with a page decorator and a *.jsp servlet
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -147,12 +148,13 @@ BUILD_MATRIX = [
     ("servlet-sitemesh", ".", "8", ""),                # v2.1z-dd: opensymphony:sitemesh 2.4.2 from Maven Central
     ("servlet-forward-pages", ".", "8", ""),           # v2.1z-dg: VIEWS/ copied to WEB-INF/pages by <targetPath>
     ("servlet-jsp-mapping", ".", "8", ""),             # v2.1z-dh: a project servlet on *.jsp
+    ("fw-upgrade-decorated", ".", "8", "libs"),        # v2.1z-di: fw-upgrade-basic + a page decorator + a *.jsp servlet
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
-                     "fw-upgrade-rootless"}
+                     "fw-upgrade-rootless", "fw-upgrade-decorated"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -169,13 +171,17 @@ CONVERT_PROJECTS = {"fw-convert-basic": "shopApp"}   # the generated project's n
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
-                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless")}
+                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated")}
 UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
                                                     r"java/com/example/shop/boot/\w+\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
                                                       r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)"),
                      "fw-upgrade-rootless": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
-                                                       r"java/com/example/ledger/boot/\w+\.java)")}
+                                                       r"java/com/example/ledger/boot/\w+\.java)"),
+                     # v2.1z-di: the Tomcat safeguards and the WAR's context.xml
+                     "fw-upgrade-decorated": re.compile(r"src/main/(?:resources/application\.properties|"
+                                                        r"java/com/example/shop/boot/\w+\.java|"
+                                                        r"webapp/META-INF/context\.xml)")}
 REQUIRED_KEYS = {
     "case_type": str, "java_version": (str, type(None)), "spring_boot_version": (str, type(None)),
     "spring_version": (str, type(None)), "packaging": str, "libraries": list,

@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass
 
 FLAG = "webxml-registration-disabled"
+# 생성한 내장 Tomcat 보완 파일이 실행이 쓴 그대로가 아닐 때의 플래그(두 흐름 모두)
+SAFEGUARD_FLAG = "tomcat-safeguard-changed"
 LINE_PREFIX = "web.xml "
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -279,6 +281,31 @@ def safeguard_line(path: str, bean: str) -> str:
             "restore the bean")
 
 
+def as_written(data: bytes | None, sha256: str) -> bool:
+    """생성 파일의 바이트가 쓴 때와 같은 SHA-256 값이면 True를 반환한다. 파일이 없으면 False다.
+    생성한 보완 파일은 수정 루프가 바꿀 것이 아니다. 그래서 내용을 해석하지 않고 바이트로만 비교한다."""
+    if data is None or not sha256:
+        return False
+    import hashlib
+    return hashlib.sha256(data).hexdigest() == sha256
+
+
+# 보완 파일 종류마다, 쓴 그대로가 아니면 무엇이 일어나는지
+_CHANGED_EFFECT = {
+    "keep-open": "filters registered from web.xml that write after the chain may send empty pages under java -jar",
+    "jsp-mapping": "the project's servlet mapped to *.jsp / *.jspx may not be called under java -jar",
+    "context-xml": "an external Tomcat 11 may finish the response after a forward, so filters registered from web.xml "
+                   "that write after the chain may send empty pages there",
+}
+
+
+def safeguard_changed_line(path: str, kind: str = "keep-open") -> str:
+    """생성한 보완 파일이 실행이 쓴 그대로가 아니라는 인수인계 줄(영어)을 만든다. 종류마다 그 결과를 함께 쓴다.
+    종류를 모르면 forward 뒤 응답 유지 클래스의 문장을 쓴다."""
+    effect = _CHANGED_EFFECT.get(kind, _CHANGED_EFFECT["keep-open"])
+    return f"the generated `{path}` is no longer as the run wrote it (changed or removed): {effect}; put it back as generated"
+
+
 def safeguard_live(text: str | None, bean: str) -> bool:
     """생성 클래스에 그 이름의 ``@Bean`` 메서드가 있고 ``null``만 반환하지 않으면 True를 반환한다."""
     if text is None or not bean:
@@ -286,3 +313,38 @@ def safeguard_live(text: str | None, bean: str) -> bool:
     from sbmig.analyze.struts1 import java_code_view
     code = java_code_view(text[:MAX_BYTES])
     return any(m.name == bean and m.bean and not _returns_only_null(code[m.start:m.end]) for m in members(code))
+
+
+_CONTEXT_TAG_RE = re.compile(r"<\s*Context\b")
+_CONTEXT_ATTR_RE = re.compile(r"""\bsuspendWrappedResponseAfterForward\s*=\s*["']false["']""")
+MAX_TAG_CHARS = 64 * 1024                      # <Context> 시작 태그 하나에서 읽는 최대 글자 수
+
+
+def _without_xml_comments(text: str) -> str:
+    """XML 주석을 뺀 글을 반환한다. 글을 한 번만 훑는다. 닫히지 않은 주석은 끝까지 주석으로 본다."""
+    out: list[str] = []
+    i = 0
+    while True:
+        j = text.find("<!--", i)
+        if j < 0:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:j])
+        k = text.find("-->", j + 4)
+        if k < 0:
+            return "".join(out)
+        i = k + 3
+
+
+def context_xml_live(text: str | None) -> bool:
+    """``context.xml``의 ``<Context>``가 forward 뒤 응답을 열어 두는 속성(값 ``false``)을 지니면 True를 반환한다.
+    주석 안의 글은 보지 않는다. 파일이 없으면 False다."""
+    if text is None:
+        return False
+    code = _without_xml_comments(text[:MAX_BYTES])
+    # 루트 요소인 첫 <Context> 시작 태그만 본다
+    m = _CONTEXT_TAG_RE.search(code)
+    if m is None:
+        return False
+    end = code.find(">", m.end(), m.end() + MAX_TAG_CHARS)
+    return end >= 0 and bool(_CONTEXT_ATTR_RE.search(code, m.end(), end))

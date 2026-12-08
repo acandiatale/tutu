@@ -189,7 +189,7 @@ verify_guide …), `metadata`(run_id, 케이스 등). 키·헤더는 없다. 재
 `crash`, `aborted[:<reason>]`, `owner-decision`(소유팀 결정 필요), `blocked:<reason>`(사유마다), `unresolved:<n>`,
 같은 이름의 플래그 `restructure-failed`, `llm-budget-exhausted`, `time-budget-exhausted`, `javax-api-on-classpath`, `tests-skipped`,
 `test-compile-skipped`, `tests-not-compiled`, `major-upgrade`, `jar-coordinates-unknown`, `parent-chain-no-boot-bom`, `hollow-reactor`,
-`adf-project`, `files-left-in-place`, `packaged-content-missing`, `legacy-context-not-found`([18](18-packaging-check.md)), `webxml-registration-disabled`, 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
+`adf-project`, `files-left-in-place`, `packaged-content-missing`, `legacy-context-not-found`(18번 문서), `webxml-registration-disabled`, `tomcat-safeguard-changed`, 그 밖 `incomplete`. 플릿은 `skipped:<why>`도 쓴다.
 
 `infra:http-blocked,aborted:http-blocked`(exit 3): Maven 3.8.1+의 차단 미러(`maven-default-http-blocker`)가 `http://` 저장소를 거부했다(`Blocked mirror for repositories`). 재시도와 LLM 없이 멈춘다. 「확인해 주세요」 첫 항목대로 settings를 고친다(https URL, 또는 차단 미러 `<mirrorOf>`에 `,!<저장소 ID>`). 그 id를 실제 주소로 재정의한 settings의 `Could not find … in maven-default-http-blocker (<실주소>)`는 차단이 아니다(`,!ID`로 뺀다). 저널 `maven_http_blocked`, 사전 점검 경고 `maven_http_blocker_active`.
 

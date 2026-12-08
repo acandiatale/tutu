@@ -87,6 +87,7 @@ from .markdown import (
     tidy_removed_keys,
     tidied_change,
     WEB_CHECK,
+    WEB_SAFEGUARD,
     item_line,
     upgrade_groups,
     upgrade_end,
@@ -105,6 +106,7 @@ from .markdown import (
 )
 from .markdown import upgraded as md_upgraded
 from .markdown import normalization_lines
+from .markdown import safeguards_written
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
 
@@ -837,6 +839,9 @@ UPGRADE_GROUPS_KO = (
     ("WEB_FOLLOWUP", "`web.xml`에서 옮기지 않은 선언",
      "`web.xml`에 선언되어 있었지만 Spring Boot 설정이나 등록으로 옮기지 않은 것이니, 이 기능이 아직 필요한지 확인하고 "
      "필요하면 Spring Boot 설정이나 컨테이너 설정으로 직접 옮겨 주세요."),
+    (WEB_SAFEGUARD, "바뀌었거나 지워진 Tomcat 보완 파일",
+     "애플리케이션이 예전처럼 화면을 내도록 sbmig가 새로 만든 파일인데 실행이 끝날 때 바뀌었거나 지워져 있었으니, "
+     "업그레이드가 만든 그대로 되돌려 주세요."),
     (WEB_CHECK, "`web.xml`과 dispatcher에서 확인할 설정",
      "업그레이드하면서 달라졌거나 그대로 둔 설정이니, 항목마다 적은 이유를 보고 예전처럼 동작하는지 확인해 주세요."),
     ("RUNTIME_DEPENDENCY", "추가하지 못한 실행용 라이브러리",
@@ -1086,6 +1091,53 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "imported-as-written": "읽지 못해 고치지 않고 그대로 불러오는 컨텍스트 파일",
     "boot-app-present": "이 모듈은 이미 Spring Boot 애플리케이션이라 Spring Boot가 `web.xml`을 읽지 않습니다. 애플리케이션이 "
                         "실행될 때 `web.xml`의 필터, 서블릿, 주소는 없으니 Spring Boot 설정으로 직접 옮겨 주세요",
+    # 내장 Tomcat 보완 클래스
+    "keep-open-written": "Tomcat 11은 forward가 끝나면 응답을 마칩니다. 그래서 다음 처리가 끝난 뒤에 내용을 쓰는 필터(화면을 "
+                         "꾸미는 필터 등)가 있으면 `java -jar`로 실행할 때 빈 화면이 나갑니다. 새로 만든 이 클래스가 예전 "
+                         "서버처럼 응답을 열어 둡니다. 이 필터가 내용을 쓰는 화면이 제대로 나오는지 확인해 주세요",
+    "keep-open-names-taken": "forward 뒤에도 응답을 열어 두는 클래스를 만들지 못했습니다. 애플리케이션 패키지에 "
+                             "`KeepResponseOpenAfterForward`, `SbmigKeepResponseOpenAfterForward` 파일이 모두 있습니다. "
+                             "Tomcat 11은 forward가 끝나면 응답을 마치므로, 다음 처리가 끝난 뒤에 내용을 쓰는 필터가 있으면 "
+                             "빈 화면이 나갑니다. `setSuspendWrappedResponseAfterForward(false)`를 호출하는 "
+                             "`TomcatContextCustomizer` Bean을 직접 추가해 주세요",
+    "context-xml-written": "외부 Tomcat 11에서 실행할 때 쓰도록 새로 만든 파일입니다. `java -jar`에서 새 클래스가 하는 것처럼 "
+                           "forward 뒤에도 응답을 열어 둡니다. 서버가 애플리케이션의 `context.xml`을 읽지 않게 설정되어 "
+                           "있으면 같은 설정을 서버 쪽 설정에 넣어 주세요",
+    "context-xml-written-alone": "외부 Tomcat 11에서 실행할 때 쓰도록 새로 만든 파일입니다. forward 뒤에도 응답을 열어 "
+                                 "둡니다. `java -jar`에서 같은 일을 할 클래스는 이름이 이미 쓰여 있어 만들지 "
+                                 "못했습니다. 등록 클래스에 붙은 항목을 봐 주세요",
+    "context-xml-class-changed": "외부 Tomcat 11에서 실행할 때 쓰도록 새로 만든 파일입니다. forward 뒤에도 응답을 열어 "
+                                 "둡니다. `java -jar`에서 같은 일을 하는 클래스는 업그레이드가 만든 뒤에 바뀌었거나 "
+                                 "지워졌습니다. 그 클래스에 대한 항목을 봐 주세요",
+    "keep-open-removed": "forward 뒤에도 응답을 열어 두도록 새로 만든 클래스가 업그레이드가 만든 뒤에 바뀌었거나 "
+                         "지워졌습니다. 이대로면 `java -jar`로 실행할 때 다음 처리가 끝난 뒤에 내용을 쓰는 필터의 "
+                         "화면이 빈 화면으로 나갈 수 있습니다. 업그레이드가 만든 그대로 클래스를 되돌려 주세요",
+    "jsp-mapping-removed": "프로젝트 서블릿이 JSP 주소를 받게 하도록 새로 만든 클래스가 업그레이드가 만든 뒤에 "
+                           "바뀌었거나 지워졌습니다. 이대로면 `java -jar`로 실행할 때 `*.jsp`, `*.jspx` 주소에 "
+                           "프로젝트 서블릿이 호출되지 않을 수 있습니다. 업그레이드가 만든 그대로 클래스를 되돌려 주세요",
+    "context-xml-removed": "새로 만든 `context.xml`이 업그레이드가 만든 뒤에 바뀌었거나 지워졌습니다. 이대로면 "
+                           "외부 Tomcat 11에서 다음 처리가 끝난 뒤에 내용을 쓰는 필터의 화면이 빈 화면으로 나갈 수 "
+                           "있습니다. 업그레이드가 만든 그대로 파일을 되돌려 주세요",
+    "context-xml-extend": "프로젝트에 이미 있던 `context.xml`이라 고치지 않았습니다. `<Context>`에 "
+                          "`suspendWrappedResponseAfterForward=\"false\"`를 추가해 주세요. 없으면 외부 Tomcat 11에서 다음 "
+                          "처리가 끝난 뒤에 내용을 쓰는 필터의 화면이 빈 화면으로 나갑니다",
+    "jsp-mapping-written": "Spring Boot의 내장 Tomcat은 `*.jsp`, `*.jspx` 주소를 자기 JSP 서블릿에 먼저 연결하고, 같은 주소에 "
+                           "연결한 프로젝트 서블릿은 알림 없이 무시합니다. 새로 만든 이 클래스가 `java -jar`에서도 예전 "
+                           "서버처럼 프로젝트 서블릿이 그 주소를 받게 합니다. 그 주소로 오는 화면은 forward를 포함해 "
+                           "내장 JSP 엔진이 처리하지 않습니다. 예전 서버에서도 같았습니다. 괄호 안의 서블릿과 주소 패턴이 "
+                           "제대로 응답하는지 확인해 주세요",
+    "jsp-mapping-names-taken": "Spring Boot의 내장 Tomcat은 `*.jsp`, `*.jspx` 주소를 자기 JSP 서블릿에 먼저 연결하고, 프로젝트 "
+                               "서블릿의 연결은 알림 없이 무시합니다. 프로젝트 서블릿이 그 주소를 받게 하는 클래스는 만들지 "
+                               "못했습니다. 애플리케이션 패키지에 `JspServletMappingForProject`, "
+                               "`SbmigJspServletMappingForProject` 파일이 모두 있습니다. 내장 `jsp` 서블릿을 바꿀 수 있게 "
+                               "표시하는 `TomcatContextCustomizer` Bean(`setOverridable(true)`)을 직접 추가하거나 외부 "
+                               "Tomcat에서 실행해 주세요. 괄호 안은 서블릿과 주소 패턴입니다",
+    "jsp-mapping-not-tomcat": "내장 서버가 Tomcat이 아니라서 프로젝트 서블릿이 JSP 주소를 받게 하는 클래스는 만들지 않았습니다. "
+                              "`java -jar`로 실행했을 때 그 주소에 서버의 JSP 처리가 아니라 프로젝트 서블릿이 응답하는지 "
+                              "확인해 주세요. 괄호 안은 서블릿과 주소 패턴입니다",
+    "jsp-mapping-not-boot-4": "결과가 Spring Boot 4가 아니라서 프로젝트 서블릿이 JSP 주소를 받게 하는 클래스는 만들지 "
+                              "않았습니다. `java -jar`로 실행했을 때 그 주소에 서버의 JSP 서블릿이 아니라 프로젝트 서블릿이 "
+                              "응답하는지 확인해 주세요. 괄호 안은 서블릿과 주소 패턴입니다",
 }
 # 영어 낱말 네 개 이상이 이어지면 이름이 아니라 문장으로 본다
 _ENGLISH_RUN = re.compile(r"[A-Za-z][A-Za-z'-]*(?:[\s,;:()]+[A-Za-z][A-Za-z'-]*){3}")
@@ -1146,6 +1198,11 @@ def module_how_ko(u: Any, m: dict) -> str:
     return "버전과 XML 설정에서 필요한 부분만 고침"
 
 
+# 업그레이드 절 첫 문단에서 새로 만든 보완 클래스를 부르는 말(markdown.SAFEGUARD_FILES_EN과 같은 키)
+SAFEGUARD_FILES_KO = {"keep-open-written": "forward 뒤에도 응답을 열어 두는 클래스",
+                      "jsp-mapping-written": "프로젝트 서블릿이 JSP 주소를 받게 하는 클래스"}
+
+
 def _upgrade_paragraph(u: Any, fw: str) -> str:
     """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``)."""
     kept = version_kept(u)
@@ -1157,8 +1214,9 @@ def _upgrade_paragraph(u: Any, fw: str) -> str:
         what = "`web.xml`과 dispatcher 설정은" if int(counts.get("dispatcher_files") or 0) else "`web.xml`은"
         made = made_applications(u)
         who = ("프로젝트를" if whole_project_made(u) else f"웹 모듈({md_span(', '.join(made), 200)})을")
+        generated = "".join(f", {SAFEGUARD_FILES_KO[c]}" for c in safeguards_written(u))
         text = (f"{first} 프로젝트 구조는 그대로 둔 채 {who} Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot "
-                "설정(`application.properties`, 새로 만든 애플리케이션 클래스)으로 옮겼습니다.")
+                f"설정(`application.properties`, 새로 만든 애플리케이션 클래스{generated})으로 옮겼습니다.")
         if u.kept_xml:
             text += " 애플리케이션 컨텍스트 XML은 그대로 두고 애플리케이션 클래스에서 불러옵니다."
     else:
