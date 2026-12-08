@@ -291,6 +291,62 @@
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
  },
+ "fw-convert-port/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "fw-convert-port/replay/llm-002.json": {
+  "assumptions": 2,
+  "files": "1b7b56c5dd86760d",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-port/replay/llm-003.json": {
+  "assumptions": 1,
+  "files": "c5ff2001a2b47b9d",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-port/replay/llm-004.json": {
+  "assumptions": 1,
+  "files": "574f5ab281cd7c58",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-port/replay/llm-005.json": {
+  "assumptions": 1,
+  "files": "75a0b8c9c15f6993",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-port/replay/llm-006.json": {
+  "assumptions": 1,
+  "files": "c6d0ccf16a0dc155",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-port/replay/llm-007.json": {
+  "assumptions": 0,
+  "files": "44136fa355b3678a",
+  "registration": false,
+  "role": "port",
+  "status": "blocked"
+ },
+ "fw-convert-port/replay/llm-008.json": {
+  "assumptions": 2,
+  "files": "9c227aebec70bc18",
+  "registration": true,
+  "role": "port",
+  "status": "ported"
+ },
  "fw-convert-webxml/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 0,

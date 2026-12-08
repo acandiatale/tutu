@@ -1,0 +1,6 @@
+{
+  "note": "port of AuditBridge: blocked (the framework wrote the audit line; nothing replaces that)",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.desk\\.support\\.AuditBridge$",
+  "response": "<blocked>The audit line is written by the framework's transaction log when the returned envelope reaches it at the end of a service call; nothing in Spring Boot does that.</blocked>\n"
+}

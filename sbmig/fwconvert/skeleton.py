@@ -27,7 +27,13 @@ folder, which may hold JSPs, and a JSP must be rendered, never served as text.
 Carried own code (docs/INTERFACES.md "v2.1z-do"): ``imports`` (``ContextCarry.imports``) become one
 ``@ImportResource({...})`` on the application class and ``spring.main.allow-bean-definition-overriding: true`` in
 ``application.yml``; ``libraries`` (``OwnCarry.deps``) are appended to the boot pom's dependencies as declared
-(version only when known). Both empty = the skeleton of a run without the carry, byte for byte."""
+(version only when known). Both empty = the skeleton of a run without the carry, byte for byte.
+
+Edits of a generated text (docs/INTERFACES.md "v2.1z-dp"): ``import_resource_edit`` and ``overriding_edit`` take the
+application class / ``application.yml`` as found in a tree and return the text ``generate_skeleton`` would produce with
+another import list. They first prove the text is in the generated shape by regenerating it from what they parsed
+(package, class name, the current locations; the datasource keys of the yml) and comparing byte for byte; any other
+text (a reordered or hand-edited annotation, an added line, other line ends) is ``None``. Linear in the text."""
 from __future__ import annotations
 
 import json
@@ -257,6 +263,10 @@ def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
 
 def _application(layout: Layout, imports: Sequence[str] = ()) -> GeneratedFile:
     name = application_class(layout)
+    return GeneratedFile(layout.java_path(layout.pkg, name), _application_text(layout.pkg, name, imports))
+
+
+def _application_text(pkg: str, name: str, imports: Sequence[str] = ()) -> str:
     head = ["import org.springframework.boot.SpringApplication;",
             "import org.springframework.boot.autoconfigure.SpringBootApplication;",
             "import org.springframework.boot.builder.SpringApplicationBuilder;",
@@ -265,8 +275,8 @@ def _application(layout: Layout, imports: Sequence[str] = ()) -> GeneratedFile:
     if imports:
         head.append("import org.springframework.context.annotation.ImportResource;")
         notes.append("@ImportResource({" + ", ".join(java_string(str(i)) for i in imports) + "})")
-    text = "\n".join([
-        f"package {layout.pkg};",
+    return "\n".join([
+        f"package {pkg};",
         "",
         *head,
         "",
@@ -283,7 +293,6 @@ def _application(layout: Layout, imports: Sequence[str] = ()) -> GeneratedFile:
         "    }",
         "}",
     ]) + "\n"
-    return GeneratedFile(layout.java_path(layout.pkg, name), text)
 
 
 def _clean_tops(static_top: list[str]) -> list[str]:
@@ -390,3 +399,108 @@ def generate_skeleton(layout: Layout, options: ConvertOptions, datasource: Datas
     files.append(GeneratedFile(f"{layout.identity.modules.boot}/src/main/resources/application.yml",
                                _application_yml(datasource, bool(imports))))
     return sorted(files, key=lambda f: f.path)
+
+
+# ---- 생성한 글 고치기 ---------------------------------------------------------------------
+
+_PACKAGE_LINE = re.compile(r"package ([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*);")
+_CLASS_LINE = re.compile(r"public class ([A-Za-z_$][\w$]*) extends SpringBootServletInitializer \{")
+# 생성한 @ImportResource 줄의 모양. 자바 문자열 리터럴을 쉼표와 공백 하나로 잇는다
+_LITERAL = r'"(?:[^"\\\r\n]|\\(?:[\\"nrt]|[0-7]{3}|u[0-9a-fA-F]{4}))*"'
+_ANNOTATION_LINE = re.compile(r"@ImportResource\(\{(" + _LITERAL + r"(?:, " + _LITERAL + r")*)\}\)")
+_LITERAL_RX = re.compile(_LITERAL)
+_ESCAPES = {"\\\\": "\\", '\\"': '"', "\\n": "\n", "\\r": "\r", "\\t": "\t"}
+
+
+def _unquote(literal: str) -> str:
+    body = literal[1:-1]
+    out: list[str] = []
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        nxt = body[i + 1]
+        if nxt == "u":
+            out.append(chr(int(body[i + 2:i + 6], 16)))
+            i += 6
+        elif nxt in "01234567":
+            out.append(chr(int(body[i + 1:i + 4], 8)))
+            i += 4
+        else:
+            out.append(_ESCAPES["\\" + nxt])
+            i += 2
+    return "".join(out)
+
+
+def import_resource_edit(source: str, imports: Sequence[str]) -> str | None:
+    """생성한 애플리케이션 클래스의 ``@ImportResource`` 목록을 ``imports``로 바꾼 글을 반환한다.
+    글이 생성한 모양과 한 글자라도 다르면 None을 반환한다. ``imports``가 비어 있으면 어노테이션을 뺀다.
+
+    The text must be exactly what ``generate_skeleton`` writes for its package, class name and current list (parsed
+    from the text and regenerated for the comparison)."""
+    try:
+        text = str(source)
+        if len(text) > 1_000_000:
+            return None
+        lines = text.split("\n")
+        pkg = _PACKAGE_LINE.fullmatch(lines[0]) if lines else None
+        cls = next((m for m in (_CLASS_LINE.fullmatch(ln) for ln in lines) if m), None)
+        if pkg is None or cls is None:
+            return None
+        current: list[str] = []
+        for ln in lines:
+            m = _ANNOTATION_LINE.fullmatch(ln)
+            if m:
+                current = [_unquote(lit) for lit in _LITERAL_RX.findall(m.group(1))]
+                break
+        if _application_text(pkg.group(1), cls.group(1), current) != text:
+            return None
+        return _application_text(pkg.group(1), cls.group(1), [str(i) for i in imports])
+    except Exception:  # noqa: BLE001 - 모양을 알 수 없는 글은 고치지 않는다
+        return None
+
+
+_YML_HEAD = ["spring:", "  servlet:", "    encoding:", "      charset: UTF-8", "      enabled: true", "      force: true"]
+_YML_KEYS = (("url", "url"), ("driver-class-name", "driver_class"), ("username", "username"))
+
+
+def overriding_edit(yml: str) -> str | None:
+    """생성한 ``application.yml``에 빈 덮어쓰기 허용 설정을 넣은 글을 반환한다. 이미 있으면 같은 글을 반환한다.
+    글이 생성한 모양과 한 글자라도 다르면 None을 반환한다.
+
+    The datasource keys are parsed back (JSON strings) and the whole text regenerated with ``_application_yml``
+    for the comparison, with and without the overriding key."""
+    try:
+        text = str(yml)
+        if len(text) > 1_000_000:
+            return None
+        lines = text.split("\n")
+        if lines[:6] != _YML_HEAD:
+            return None
+        ds = DatasourceInfo()
+        if "  datasource:" in lines:
+            at = lines.index("  datasource:")
+            values: dict[str, str] = {}
+            for ln in lines[at + 1:]:
+                if not ln.startswith("    ") or ln.startswith("     "):
+                    break
+                key, sep, raw = ln[4:].partition(": ")
+                if not sep:
+                    return None
+                value = json.loads(raw)
+                if not isinstance(value, str):
+                    return None
+                values[key] = value
+            if not values.get("url"):
+                return None
+            ds = DatasourceInfo(configured=True, url=values["url"], driver_class=values.get("driver-class-name", ""),
+                                username=values.get("username", ""))
+        for overriding in (False, True):
+            if _application_yml(ds, overriding) == text:
+                return _application_yml(ds, True)
+        return None
+    except Exception:  # noqa: BLE001 - 모양을 알 수 없는 글은 고치지 않는다
+        return None

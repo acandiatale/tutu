@@ -3,7 +3,8 @@
 `fw-convert-basic` plus what a real framework project holds beside its service XML and SQL files: its own classes,
 the beans its Spring XML defines, properties files and libraries. Intake converts it as in `fw-convert-basic` and
 carries what is not entangled with the framework into `shopApp-boot` (docs/FW-CONVERT.md 3.8, docs/INTERFACES.md
-"v2.1z-do"). Made-up names only.
+"v2.1z-do"). Made-up names only. Its `sbmig.e2e.yml` sets `convert: {port: false}`: the fixture stays the comparison
+without the LLM step that rewrites the classes left for using the framework (`fw-convert-port` runs that step).
 
 As-is tree, beyond `fw-convert-basic`:
 
@@ -11,7 +12,9 @@ As-is tree, beyond `fw-convert-basic`:
   component-scan (`service/GreetingService`), a servlet filter and an MVC interceptor (`web/`), a base class and its
   subclass, classes that use the framework (`support/MaskingService`, `support/FwAwareReporter`: `uses-framework`), a
   class that only refers to one of them without an import (`support/ReportPrinter`: `refers-to-left`), an annotated
-  class no scan covers (`extra/AuditTrail`: carried, `not-scanned`) and the bean class of the second context
+  class no scan covers (`extra/AuditTrail`: carried, `not-scanned`), an annotated class inside the package the generated application
+  scans that `applicationContext.xml` also defines as bean `clock` (`shopApp/support/ShopClock`: carried,
+  `registered-twice`) and the bean class of the second context
   (`batch/BatchSettings`).
 * `src/main/resources/applicationContext.xml` (placeholder, component-scan, the datasource, a framework bean, beans
   of every shape: values, `p:`, list / map / props, constructor-args, an alias, an inner bean, `depends-on`,
@@ -52,7 +55,8 @@ JAVA_HOME=<a JDK 8 home> mvn -q -DskipTests package
 
 ## Expected sbmig outcome (asserted by `scripts/e2e.py`, see `expected.json` → `expect`)
 
-As `fw-convert-basic`, plus: flags `own-code-carried` and `own-code-left`, journal `convert_carry` (21 classes, 3
+As `fw-convert-basic`, plus: flags `own-code-carried` and `own-code-left`, the rows `class:not-scanned` (AuditTrail) and
+`class:registered-twice` (ShopClock, the result still starts: both beans of the class are created), journal `convert_carry` (22 classes, 3
 libraries, 1 jar, module `shopApp-boot`); the vendor jar is copied to `shopApp-boot/lib/example-seal-1.0.jar` and the
 restructure wires it (`system` scope, the WAR holds it under `WEB-INF/lib-provided/`); the carried classes in the WAR and the framework users not; `spring-context-support`
 in the WAR on the target's line (7.x, the restructure drops the explicit version the recipes raised), never 4.x.

@@ -321,6 +321,33 @@ def _remove_artifact(out: Path) -> None:
     shutil.rmtree(out, ignore_errors=True)
 
 
+PORT_RECORD = ("convert", "carry.json")     # 실행 폴더 안의 옮겨 쓰기 기록(키 port)
+
+
+def _port_origins(ws: Any, final: Entries, origins: dict[str, str]) -> dict[str, tuple[str, str, str]]:
+    """옮겨 쓴 클래스 파일마다 올린 프로젝트의 원본 파일을 (원본 경로, 모드, blob sha)로 반환한다.
+    반영한 옮겨 쓰기가 아니거나, 원본을 모르거나, 첫 커밋에 일반 파일로 없거나, 읽지 못하면 그 파일은 넣지 않는다.
+
+    Rows come from `<run dir>/convert/carry.json` key `port` (uncapped, `ported[].file` / `source`); only a final
+    file no other rule gave an origin is taken, so every other entry is exactly as before. Never raises."""
+    try:
+        path = ws.run_dir.joinpath(*PORT_RECORD)
+        if not path.is_file() or path.stat().st_size > CONTENT_LIMIT:
+            return {}
+        port = json.loads(path.read_text(encoding="utf-8")).get("port") or {}
+        if not isinstance(port, dict) or port.get("status") != "applied" or not port.get("commit"):
+            return {}
+        from sbmig.report.changes import port_sources
+        wanted = {f: s for f, s in port_sources(port.get("ported")).items() if f in final and origins.get(f) is None}
+        if not wanted:
+            return {}
+        first = ws.tree_entries(ws.first_commit())
+    except Exception as e:  # noqa: BLE001 - 원본 없이 지금까지처럼 비교한다
+        log.info("code diff: rewritten classes not compared with their originals: %s", e)
+        return {}
+    return {f: (s, first[s][0], first[s][1]) for f, s in wanted.items() if s in first}
+
+
 def write_code_diff(ws: Any, cfg: Any, *, run_id: Optional[str] = None) -> Optional[dict[str, Any]]:
     """실행 폴더에 codediff/(patch.bin, summary.json, index.json)를 쓰고 summary를 반환한다.
     - ``report.code_diff``가 꺼져 있거나 git 저장소가 없거나 바뀐 파일이 없으면 쓰지 않고 None을 반환한다
@@ -383,8 +410,12 @@ def _build(ws: Any, cfg: Any, out: Path, raws: list[Path], run_id: str, t0: floa
     origins, deleted, deleted_enc = compute_origins(
         asis, final, lambda shas: ws._cat_blobs(shas, CONTENT_LIMIT), tuple(ws.encoding_candidates))
 
+    # 옮겨 쓴 클래스는 올린 프로젝트의 원본 파일(첫 커밋)과 비교한다. 전환 커밋에는 원본이 없다
+    port = _port_origins(ws, final, origins)
+
     # 최종 경로 기준 diff 한 번, 삭제된 파일 diff 한 번만 실행한다
-    base_tree = ws.make_tree((final[f][0], asis[origins[f]][1], f) for f in sorted(origins))
+    base_tree = ws.make_tree([(final[f][0], asis[origins[f]][1], f) for f in sorted(origins)]
+                             + [(final[f][0], port[f][2], f) for f in sorted(port)])
     new_tree = ws.make_tree((final[f][0], final[f][1], f) for f in sorted(final))
     d1 = _run_diff(ws, base_tree, new_tree, context, raws[0])
     d2: Optional[_Diff] = None
@@ -398,7 +429,9 @@ def _build(ws: Any, cfg: Any, out: Path, raws: list[Path], run_id: str, t0: floa
         if a == f and asis[a][1] == final[f][1]:
             continue                                        # 바뀌지 않은 파일. 권한만 바뀐 경우도 포함한다
         e: dict[str, Any] = {"path": f, "old_path": None, "changed": True}
-        if a is None:
+        if f in port:
+            e.update(status="moved", old_path=port[f][0], changed=port[f][2] != final[f][1])
+        elif a is None:
             e["status"] = "added"
         elif a == f:
             e["status"] = "modified"

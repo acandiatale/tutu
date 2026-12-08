@@ -204,7 +204,97 @@ def collect_code_changes(ws: Any, report: Any, base_sha: Optional[str], cfg: Any
                               added=int(added or 0), removed=int(removed or 0),
                               notes=list(notes.get(path, [])), reasons=list(reasons.get(path, [])),
                               diff=diff, truncated=truncated))
+    _mark_port_files(ws, report, out)
+    _port_origins(ws, report, out, clean, set(_norm(p) for p, *_ in files[:DIFF_FILES]))
     report.code_changes = out
     report.code_changes_total = len(files)
     report.code_changes_base = str(base_sha)
+
+
+def port_source(value: Any) -> str:
+    """옮겨 쓴 클래스의 원본 경로를 검사해서 반환한다. 비었거나 절대 경로, ``..``, 역슬래시가 있으면 빈 문자열이다."""
+    s = str(value or "").strip()
+    if not s or s.startswith("/") or "\\" in s or ":" in s or any(p in ("", ".", "..") for p in s.split("/")):
+        return ""
+    return s
+
+
+def port_sources(rows: Any) -> dict[str, str]:
+    """옮겨 쓴 클래스 행에서 결과 파일 경로마다 원본 경로를 모아 반환한다. 원본을 모르는 행은 뺀다."""
+    out: dict[str, str] = {}
+    for x in rows or []:
+        if isinstance(x, dict) and x.get("how") in ("ported", "unchanged", "renamed", "adapted"):
+            src, dest = port_source(x.get("source")), _norm(x.get("file"))
+            if src and dest:
+                out[dest] = src
+    return out
+
+
+def _port_origins(ws: Any, report: Any, changes: list[CodeChange], clean: Any, with_diff: set[str]) -> None:
+    """옮겨 쓴 클래스 파일을 올린 프로젝트의 원본 파일(첫 커밋)과 비교한 결과로 바꾼다.
+    원본을 모르거나, 첫 커밋에 일반 파일로 없거나, git이 실패하면 그 파일은 그대로 둔다. 예외는 던지지 않는다.
+
+    The base of the list (the conversion commit) does not hold the as-is sources; the run's first commit does. Two
+    trees holding only these files (the as-is blob and the final blob at the final path) are compared, so the
+    numbers and the hunks follow the same rules as every other file. Contract: docs/INTERFACES.md "v2.1z-dp"
+    part 5 ("A rewritten class is shown against its original")."""
+    c = getattr(report, "conversion", None)
+    if c is None or str(getattr(c, "port_status", "") or "") != "applied":
+        return
+    sources = port_sources(getattr(c, "ported", None))
+    targets = [x for x in changes if x.by == "port" and _norm(x.path) in sources]
+    if not targets:
+        return
+    try:
+        from sbmig.report.codediff import _numstat
+        asis = ws.tree_entries(ws.first_commit())
+        final = ws.tree_entries(ws.snapshot_tree())
+        pairs = [(x, _norm(x.path), sources[_norm(x.path)]) for x in targets]
+        pairs = [(x, p, s) for x, p, s in pairs if s in asis and p in final]
+        if not pairs:
+            return
+        base = ws.make_tree((final[p][0], asis[s][1], p) for _, p, s in pairs)
+        new = ws.make_tree((final[p][0], final[p][1], p) for _, p, _ in pairs)
+        stats = {p: (a, r) for p, a, r in _numstat(ws._git_bytes("diff", "--no-renames", "--numstat", "-z", base,
+                                                                 new).stdout or b"")}
+    except Exception as e:  # noqa: BLE001 - 비교하지 못하면 지금까지의 행을 그대로 둔다
+        log.warning("code changes: rewritten classes not compared with their originals: %s", e)
+        return
+    for x, p, s in pairs:
+        a, r = stats.get(p, (None, None))
+        if p not in stats or a is None or r is None:
+            continue                                        # 바이너리이거나 git이 말하지 않은 파일은 그대로 둔다
+        diff, truncated = "", False
+        if p in with_diff:
+            try:
+                raw = ws._git_bytes("diff", "--no-color", "--no-renames", base, new, "--", p).stdout or b""
+                lines = hunks_only(_decode(ws, p, raw))
+                if len(lines) > DIFF_LINES:
+                    lines, truncated = lines[:DIFF_LINES], True
+                diff = clean("\n".join(lines)) if lines else ""
+            except Exception as e:  # noqa: BLE001 - 이 파일은 지금까지의 행을 그대로 둔다
+                log.debug("code changes: %s not compared with %s: %s", p, s, e)
+                continue
+        x.status = "modified"
+        x.origin = clean(s) or s
+        x.added, x.removed, x.diff, x.truncated = int(a), int(r), diff, truncated
+
+
+def _mark_port_files(ws: Any, report: Any, changes: list[CodeChange]) -> None:
+    """프레임워크를 쓰던 클래스를 옮겨 쓴 커밋이 담은 파일에 ``by = "port"``를 적는다.
+    커밋이 없으면 아무것도 하지 않는다. 커밋의 파일 목록을 읽지 못하면 WARNING 한 줄을 남기고 표시하지 않는다.
+
+    The file list is the commit's own (`git diff <sha>^ <sha>`), never guessed from names; a file the commit holds
+    and a later step changed stays a port file. Contract: docs/INTERFACES.md "v2.1z-dp" part 5."""
+    sha = str(getattr(getattr(report, "conversion", None), "port_commit", "") or "").strip()
+    if not sha:
+        return
+    try:
+        files = {_norm(p) for p in ws.changed_between(f"{sha}^", sha)}
+    except Exception as e:  # noqa: BLE001 - 표시 없이 보고서를 만든다
+        log.warning("code changes: files of the port commit %s not read: %s", sha[:10], e)
+        return
+    for c in changes:
+        if _norm(c.path) in files:
+            c.by = "port"
 

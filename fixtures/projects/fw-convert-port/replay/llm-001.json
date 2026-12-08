@@ -1,0 +1,5 @@
+{
+  "note": "structure review of fw-convert-port (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Generated multi-module Spring Boot project: the root aggregator inherits the configured parent and lists deskApp-domain, deskApp-store, deskApp-service and deskApp-boot; deskApp-boot inherits the boot parent and packages a WAR, the three others the comp parent; the mandatory starters are in the root; Java 21.\"\n}\n</review>\n"
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap desc="tickets" xmlns="http://example.invalid/query">
+  <query id="desk.getList" isNamed="true"><![CDATA[ SELECT TICKET_ID, TITLE FROM TB_TICKET WHERE OWNER = :owner ]]></query>
+</queryMap>

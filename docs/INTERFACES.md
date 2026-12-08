@@ -25,7 +25,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
-| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest) |
+| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it) |
 
@@ -8804,7 +8804,7 @@ pom is accepted in this mode.
 5. Converted: the tree swap. Nothing is deleted before the commit exists: every top-level entry of the working tree
    (ignored files included; not `.git`, not sbmig's own folder) is renamed into `<run dir>/convert/asis/`, the
    generated files are moved in, commit **`convert: generated Spring Boot project`** (the second commit), then the
-   folder is removed. A marker `<run dir>/convert/swap.json` (`state: moving`, the entries) exists while the swap
+   folder is removed (it stays until the end of the run when the LLM step of v2.1z-dp may run). A marker `<run dir>/convert/swap.json` (`state: moving`, the entries) exists while the swap
    runs. On any failure, an interrupt included, the generated entries are removed and everything is moved back; the
    abort reason says "put back as uploaded" only after the folder was seen empty, otherwise it names the folder and
    what is in it (marker `state: incomplete`). After a successful swap: flag `framework-converted`
@@ -12207,8 +12207,8 @@ The rules of contract section 3 and 4, with these decisions:
 
 ### Known limits
 
-- A class that uses the framework is named, not ported; the guide's annotation mapping is not applied (part 2 of
-  the work).
+- The carry itself never rewrites a class that uses the framework: it names it. The LLM step of v2.1z-dp rewrites
+  such classes after the build passed (`convert.port`).
 - A library the project only got THROUGH a framework artifact is not declared in the result; a carried class that
   needs it reaches the fix loop as an ordinary missing-package error.
 - Literal secrets in kept XML beans (a mail password) are copied as written; properties files are carried as they are.
@@ -12281,3 +12281,442 @@ The rules of contract section 3 and 4, with these decisions:
 - Fixture `fixtures/projects/fw-convert-beans` (own classes on and off the framework, XML beans of every shape, a
   second root context under `WEB-INF` with a `/WEB-INF/…` placeholder location, an old `spring-context-support`, an
   annotated class no scan covers, a class that only refers to a framework user).
+
+## v2.1z-dp — the classes left for using the framework are rewritten by the LLM after the build passed, and their beans come back
+
+In framework mode `convert` a class that uses the framework, every class that refers to it and every bean definition
+of those classes stay out of the result (v2.1z-do). Now, after the run's last build passed, one step asks the LLM to
+rewrite each such class for the target without the framework, recomputes the carry **with the conversion's own code**
+on the as-is tree with the rewritten sources in place, puts the classes and the bean definitions that became
+carriable into the result, and keeps all of it only when the planned final builds pass. The step never changes a
+verdict (one exception, part 2). The application is not started: every class the step brings is listed in both
+reports as "check its behaviour", with what the LLM said it assumed.
+
+Code: `sbmig/fwconvert/port.py` (pure: folders and bytes; no workspace, LLM or Maven), `pipeline.recarry`,
+`skeleton.import_resource_edit` / `overriding_edit`, `owncarry` (`withheld`), `sbmig/port/` (`ask.py`,
+`signatures.py`, `prompts/port_system_v1.md`), `sbmig/loop/port_step.py`, `Orchestrator._convert_port`,
+`sbmig/loop/convert.py` (`apply_port`, `port_record`), both report renderers.
+
+### Part 1: switch, the as-is view, gate, place
+
+- **Switch.** `convert.port` (default `true`), `convert.port_max_classes` (30: classes asked per run),
+  `convert.port_max_source_kb` (64: a larger source file is not asked); both are at least 1, a configuration
+  that sets less is refused when it is loaded (the switch is `convert.port`). With `convert.port: false` or
+  `convert.carry_own: false` a run is the run of v2.1z-do byte for byte (tree, both reports, `report.json` apart from
+  run ids, times and the empty `port*` fields of `conversion`, `convert/carry.json`, journal), and the as-is view
+  is not kept. One correction of v2.1z-do applies with the step off too: the scan rows of part 3 (no `not-scanned`
+  row for a class that the generated application registers or that a kept bean definition defines, and the row
+  `registered-twice`).
+- **The as-is view.** The tree swap moves the as-is entries to `<run dir>/convert/asis/` and removes that folder
+  after the conversion commit, except when the step may run: both switches on, flow `full`, not a dry run, and the
+  conversion's carry left at least one class with why `uses-framework`. Then the folder is KEPT. The view is exactly what the
+  conversion read (ignored and untracked files included; the as-is commit in git may lack those). The port step
+  removes it on every exit; `_finalize` removes it when it still exists. Removing it may fail with a WARNING only.
+  Nothing else reads the folder. The conversion's `rules` and `ConvertOptions` objects are kept on the orchestrator
+  for the step (the same process runs intake and the step).
+- **Place.** `Orchestrator.step_finish`, before `_library_completion` (the completion, the version tidy and the
+  packaging comparison then see the final sources). Timing key `convert_port`.
+- **Gate** (`_port_not_for(report, stop_after) -> str`, `""` = run). Without any trace (no journal event, every
+  port field empty): `off`, `flow`, `dry-run`, `not-converted` (no conversion record), `nothing-left` (no
+  `class:uses-framework` in `own_left_counts`). With a trace (`port_status = "skipped"`, `port_reason`, journal
+  `convert_port`): `stopped` (`--stop-after`, an aborted run or a stop request), `build-not-passed`
+  (`build_succeeded(report)` is false), `no-view` (the folder or the kept inputs are missing), `no-llm`
+  (`loop.max_llm_calls` is -1, the LLM is unavailable or misconfigured, or the budget allows no call),
+  `time-budget`.
+
+### Part 2: the step (`sbmig/loop/port_step.py`)
+
+`run_port(orch, report) -> PortOutcome` (never raises; any exception inside = the roll-back path). In order:
+
+1. `head0 = ws.head()`; a dirty tree = skipped `tree-dirty`.
+2. `first = pipeline.recarry(view, rules, options, scratch=<run dir>/convert/port/first)`. `cv.carry_record(
+   first.result, cfg)` must equal the stored `convert/carry.json` (its `port` key aside), else skipped
+   `view-differs`; every result path of `classes` and every carried context file of that record must still be a
+   file of the tree, else skipped `layout-changed`; `first.errors` non-empty = skipped `recarry-failed`.
+3. `cands = port.candidates(view, first)`: every class row `uses-framework`, in ask order (a candidate another
+   candidate's source refers to comes first; ties and cycles by name). Not asked: beyond `port_max_classes`
+   (`not-asked-cap`), a source over `port_max_source_kb` (`not-asked-size`), a source that cannot be decoded
+   (`not-asked-unreadable`), a source the prompt mask changes (`not-asked-masked`: it holds a value that is
+   never sent, and a rewrite made without it would lose it silently; no ask, no LLM call).
+4. **Asking**, one candidate after another. Before each ask: `_tidy_stop_reason()` non-empty = this and every later
+   candidate `not-asked-time`; `budget.llm_allowed()` false = `not-asked-budget`; a candidate whose as-is source
+   refers to a candidate that already ended not ported = `needs-left-class` (note: that class), not asked. A class is
+   asked at most TWICE in the whole step (the first ask and one more: after a rewrite that failed a check or was not
+   valid, or after a build that failed in it; a class that ended `blocked` or without a usable response is not asked
+   again). An answer is taken when, in this order: its format is valid (`sbmig.port.ask`), the
+   files can be put into the view (`port.View.put`: placement rules, part 3), the class and its helper files no
+   longer refer to a framework type or to a left class (`port.still_uses`; a candidate that still WAITS for its ask
+   is not a left class here, so candidates that refer to each other are each judged with the other in place, and
+   the recompute of step 5 leaves out whatever still refers to a class that ended not ported), and the class still has every member its
+   bean definitions name (`port.bean_mismatch`). A failed check with an ask left = the second ask, carrying the
+   problems (whole sentences that say what to change, never a bare name) and the previous files; without one = the class is not ported (`invalid-answer`,
+   `still-uses-framework`, `bean-mismatch`) and `View.drop` puts its as-is bytes back. `<blocked>` = `blocked` (note:
+   the LLM's reason); no usable response = `no-answer`; `not-sent` (nothing was sent, it
+   is no ask and no LLM call) = `not-asked-masked` when the mask changes the source (`reason` =
+   `ask.REASON_MASKED`), else `not-asked-unreadable`. No class ported = status `nothing` (no build), with the stop
+   reason as its `reason` when a stop reason ended the asking. In every ask
+   of mode `port` the request's `source` is the AS-IS text of the class, also when the view holds an answer for it:
+   that answer travels as `previous`. A `View.drop` that cannot put the as-is bytes back ends the step through the
+   roll-back path (`apply-failed`).
+5. **Recompute and apply**, at most three rounds. `now = pipeline.recarry(view, rules, options, scratch=…,
+   withheld=W)`; `plan = port.plan(view, first, now, view.ported())`. A ported class that `now` does not carry is
+   dropped (`needs-left-class` when its row is `refers-to-left`, else `still-uses-framework`) and the recompute is
+   repeated (no build). A plan with `problems` = roll back (`recarry-failed`). An empty plan = `nothing`. `applied =
+   port.apply(ws.root, plan, baseline=<bytes of a path at the conversion commit>)`; a class skipped as `collision` =
+   the tree goes back to `head0`, the class is withheld (`W[name] = "collision"`, left `collision`) and the
+   recompute is repeated without a build; ONE commit `port: classes rewritten from the framework` holding exactly
+   `applied.written`; then every planned final build (`mvn clean package`, the verify step's command; label
+   `port<n>`; journal `convert_port_build`, never the error list, the fix loop or the KB).
+   - Passed: status `applied` (part 5).
+   - Failed: `names, clear = port.blame(plan, <error files>)`. Not `clear` (an error in a file the step did not
+     write, or no file at all) = roll back with reason `build-unclear`. Else each blamed class with an ask left is asked once more with its
+     compiler errors (mode `port` for a candidate, `adapt` for a class that only became carriable); without one it
+     is dropped (`build-failed`): a candidate by `View.drop`, another class by `W[name] = "port-failed"`. The tree
+     goes back to `head0` and the next round starts. A third failed build, or a build that could not run = roll
+     back with reason `build-failed`.
+   `_tidy_stop_reason()` non-empty before a build = roll back (`time-budget` / `stopped`).
+6. **Roll back** = `ws.revert_to(head0)`, then the tree must be clean at `head0`. When a port build had run, the
+   planned final builds run once more (`port-base`) if no stop reason holds, so that the artifacts on disk are those
+   of the delivered tree; its result is journalled and changes nothing else. Status `rolled-back`, every class the
+   step had brought in (rewritten or not) = `rolled-back` in `port_left`. **The one verdict change:** a tree that is not clean at `head0`
+   after two tries = status `unconfirmed`, flag `convert-port-unconfirmed` (an attention code; `final_builds_passed`
+   and `build_succeeded` are false: `exit=2 build=FAIL`), a first hand-over line naming the commit, like the
+   library completion's.
+7. **Applied**: the port's passing build results replace the verify results (`_verify_results`,
+   `report.final_build`); the record (part 5); the view is removed.
+
+The step runs no fix loop, stores no script and writes no KB record. A stop request or SIGTERM during the step ends
+it through the roll-back path.
+
+### Part 3: `sbmig/fwconvert` (the pure part)
+
+- `pipeline.recarry(src_root: Path, rules, options: ConvertOptions, *, scratch: Path, withheld: Mapping[str, str] |
+  None = None) -> Recarry` with `Recarry(result: ConvertResult, skeleton: list[GeneratedFile], boot_module: str,
+  errors: list[str], taken: frozenset[str])`: the carry of `convert_project` on that tree and nothing else
+  (`convert_project` and `recarry` share their stages; `taken` = the result paths the carry was given as used). `result.own`,
+  `result.context`, `result.framework_types`, `result.identity` and the skeleton (generated after the carry) are
+  what `convert_project(src_root, <a folder>, rules, options)` computes; pinned by a test that compares both on
+  `fw-convert-beans` and `fw-convert-basic`. It writes only under `scratch` (created by it, removed by it), never
+  raises, and copies no front-end bytes (an empty placeholder stands at each front-end target, so that the copy
+  plan gets the same "path exists" answers). `scratch` must not exist. `errors` holds FAILURES only (the scratch
+  folder exists or cannot be made, the carry is switched off, nothing to convert, a carry raised); the carry's
+  ordinary error lines (a file over the size cap, the walk cap) stay in `result.errors` as `convert_project`
+  reports them. `withheld` (class FQN → why; a why that is not a class why, or `converted` / `not-scanned`, counts
+  as `port-failed`) is passed to `owncarry.carry_own(..., withheld=…)`: those classes are left with
+  that why before the `refers-to-left` closure, so the closure and the context carry (`class-left`) follow by the
+  conversion's own rules. An empty or missing `withheld` changes nothing, byte for byte.
+- New why values in `carry.py`: class `port-failed` (a class that became carriable and did not pass the build),
+  bean `not-restored` (part 4), class `registered-twice` (below). Count keys `class:port-failed`,
+  `bean:not-restored`, `class:registered-twice`.
+- **The generated application scans its own package** (`@SpringBootApplication` on the generated application class:
+  that class's package and everything below it). `ctxcarry` takes that scan into account, in the conversion's carry
+  and in every recompute: a carried class with a registering annotation that lies in that package tree IS
+  registered, so it gets no `not-scanned` row (v2.1z-do wrote the row and its sentence was false for such a class).
+  Nor does a class, wherever it lies, that a kept `bean` definition of a carried context file names as its `class`
+  (an `abstract` definition and one with `factory-bean` aside: neither makes a bean of that class): it is a bean
+  through that definition, so "not registered" would be false; it gets no other row either. When a class of that
+  package tree is registered ONLY by the generated application's scan (no carried `component-scan` covers it: the
+  registration is new in the result) and a kept bean definition of a carried context file defines the same class
+  under another bean name than the scan gives it (the annotation's value, else the decapitalised simple name), the
+  class is a bean twice where the as-is root context had it once: one row class `registered-twice` (`ref` = the
+  definition's bean names, `file` = the class file), names only. Nothing is changed for it: the class is carried and
+  its definition is kept; an injection by type then finds two beans and can stop the start-up, which the row's
+  sentence says with the two ways out (remove the annotation from the class, or the definition). The package the
+  application scans is read from the skeleton's own facts, never guessed: `ctxcarry.carry_context(...,
+  app_package=None)` takes it from the pipeline (the layout's package, in the conversion's carry and in `recarry`);
+  `None` = not known = the rows of v2.1z-do. The name the scan gives a class is `owncarry.scan_name(unit, mark)`
+  (the registering annotation's own value, never a string of another annotation), kept in `OwnCarry.scan_names`;
+  `""` = not known (the value is not ONE plain string literal: a constant, a concatenation; or the class carries two
+  registering annotations): a class whose scan name is not known gets no `registered-twice` row. A registering
+  annotation here is what it is for the `not-scanned` row (one of Spring's, by its import or its full name: an own
+  annotation of the same simple name is none), and text inside another annotation's arguments is no annotation. An
+  `abstract` definition makes no bean and is not counted, nor is a definition with `factory-bean` (Spring does not
+  read its `class`). A definition under the SAME name as the scan's is no row: the generated application allows bean
+  definition overriding whenever it imports a context file, and the definition of the imported file replaces the
+  scanned one. `carry.IN_RESULT` names the two class rows that are notices about a class that IS in the result
+  (`not-scanned`, `registered-twice`): neither is counted as left.
+- `port.Candidate(name, file, source_root, size, refs, framework_types, beans)`: `file` and `source_root` relative
+  to the view, POSIX; `refs` = the other candidates its source refers to; `framework_types` = the framework type
+  names it refers to (sorted, at most 40); `beans` = `BeanFact(file, name, properties, constructor_args,
+  init_method, destroy_method, factory_method, constructor_names, lookup_methods, cls, factory_bean)` of every
+  bean definition
+  of the class or of a type nested in it (`cls` = the class the definition names, `Name$Inner` for a nested type;
+  key `class` of `as_dict()`) in the reached context files: names and counts only, never a value.
+- `port.candidates(view, first) -> list[Candidate]` (ask order, part 2.3). `port.class_target(view, carry, name) ->
+  Candidate | None` gives the same shape for a class that is not a candidate (a carried class, or one left by
+  `carry`), so that the step can put an `adapt` answer into the view. `BeanFact.as_dict()` is the dict of the
+  prompt.
+- `port.View(root, first)`: `put(cand, files: Mapping[str, str]) -> list[str]` writes the class file in place of
+  the as-is file and each helper file as a NEW file in the same source root, all or nothing; it returns the
+  problems and writes nothing when there is one. **Placement rules:** every path is the package path of the type it
+  declares; the class file keeps its name and package; a helper may not exist in the view, may not lie in the
+  generated package root, in a package the framework owns (`FrameworkTypes.owns`) or outside the source root, and
+  its result path may not be taken by the first carry or a generated file. `drop(name) -> list[str]` restores the
+  as-is bytes and removes the class's helper files (the list names what could not be put back; empty = done).
+  `ported() -> dict[str, list[str]]` (class → view paths written, the class file first). The as-is
+  bytes are kept in memory; the view is never left half-written. A helper file declares exactly ONE top-level
+  type; the class file declares exactly the top-level types its as-is file declared. Every path the module reads
+  or writes is resolved first and must lie inside the view (a symlinked folder that leads out is refused).
+- `port.still_uses(view, cand, first, waiting=()) -> list[str]`: the framework types and left classes the class
+  file and its helper files still refer to, by the reference scan the carry itself uses (`[]` = clean);
+  `waiting` = the names of candidates not asked yet, which do not count as left. A string literal of these files
+  that is exactly the full name of a framework type (`Class.forName`) counts as a use. A file that cannot be
+  read gives one line `<path>: <reason>`, which also counts as not clean. `port.uses_split(names, first)` (or an
+  equivalent the module documents) tells the step which returned names are left classes. **Every scan over a
+  source text is linear in its length** (a dotted name of any length included): the as-is cap is 4 MiB and an
+  answer file 256 KiB, and the same scan runs at every recompute.
+- `port.bean_mismatch(view, cand) -> list[str]`: what the bean definitions need and the rewritten class no longer
+  DECLARES (a call of the name is not a declaration): per property a `public` `set<Name>` with exactly one
+  parameter, not `static` (Spring writes a property only through a public setter); for N constructor arguments a
+  constructor with exactly N parameters (a varargs constructor passes), not `private`, whose parameter names include
+  the argument names the definition gives; an `init-method` / `destroy-method` without parameters; a `static`
+  `factory-method`; a `lookup-method` / `replaced-method` name. A definition with `factory-bean` asks nothing of the
+  class by its constructor arguments or its `factory-method`: another bean's method makes the object. **A member
+  other than a constructor may be inherited:** it counts as declared when the type or a superclass declares it. A
+  superclass is read when it is a source file of the view (a helper file of this answer, a class of the project),
+  found from the `extends` clause by a full name or as Java resolves a simple name there (another top-level type of
+  the file, the file's single-type import, the file's own package, then an on-demand import whose package holds the
+  file under a source root; a nested type of the class itself is not in scope in its own `extends` clause), at most
+  8 levels up, each file once. `extends Object` is no superclass. When a superclass of that chain is NOT a file of
+  the view (a library class), a member the read files lack is judged against the as-is class: a finding when the
+  as-is class had the member within the view (in its own file or in a superclass read the same way, each file as it
+  was before this step put an answer in its place), no finding when it did not (the member came from the framework
+  or from a library, and whether the new chain supplies it cannot be read). A class whose `extends` clause is
+  unchanged gets no finding for a member its as-is text did not declare either. **And without reading the shape of a
+  definition:** EVERY candidate, with a bean fact or without, keeps every setter its as-is file declares (`public`
+  `set…` with one parameter; found in the class or in a superclass that is a file of the view: a library superclass
+  never stands in for it): the definition of a subclass that only waited for the candidate is restored as it stands
+  and may set an inherited property, and no build sees that. A candidate that has a bean fact (its own definition,
+  or one of a nested type `Name$Inner`) also keeps every constructor parameter count its as-is file declares.
+  Together that covers what the facts do not hold (a child definition through `parent=`, autowiring by name or type,
+  the `p:` / `c:` forms of another file, a definition of a subclass). Not part of what must stay: an as-is setter or
+  constructor with a parameter whose type is a framework type (the parameter's own type, type arguments aside; a
+  qualified name is compared whole; it cannot be kept as it is; what a definition of the facts needs of it is asked
+  by the rules above). A parameter's TYPE may change. The sentence of such a finding states the rule (for a
+  candidate with a bean fact: the port keeps the setters and constructors of a class that is a bean; for another
+  candidate: a bean definition of a subclass or another XML file may set the property), never that a definition uses
+  the member. A candidate without a bean fact gets no other finding.
+- `port.plan(view, first, now, ported) -> PortPlan` = the difference between the first carry and the recomputed
+  one. `PortPlan(classes, context, imports, left, result)`: `classes` = `PlanClass(name, dest, how, data, helpers,
+  beans, source)` (`source` = the class's as-is file, relative to the view, POSIX; `""` when not known) for every
+  class `now` carries and `first` did not: `how` `ported` (the LLM rewrote a candidate),
+  `unchanged` (as-is bytes), `renamed` (as-is text with the javax EE names of the analyzer's Jakarta table renamed,
+  because such a class missed the recipe run), `adapted` (the LLM changed a non-candidate after a compile error);
+  `dest` relative to the result root; `helpers` = `(dest, data)` pairs; `beans` = the bean names this class's
+  definitions restore. `context` = `PlanFile(dest, data, kind, beans, first)` for every context or properties file
+  whose bytes differ from the first carry's (`kind` `replace`) or that the first carry did not write (`new`).
+  `imports` = the recomputed `@ImportResource` list. `left` = `{name, why, note}` of the classes `now` still
+  leaves that were candidates or carriable in an earlier round. `result` = `now.result`. Further fields:
+  `first_imports`, `boot_module`, `app_path`, `yml_path`, `restored` (`RestoredBean(name, cls, file, dest, owner)`),
+  `first_result`, the property `empty` (nothing to apply) and `problems`: lines that say why the plan must not be
+  applied (the computation failed; a new class without text; a class or context file of the first carry that the
+  recomputed carry no longer holds at the same path). `plan` never raises; the step rolls back on `problems`.
+  `port.rename_javax(text) -> tuple[str, int]` is the rename of a `renamed` class: the whole source text, comments
+  and string literals included, never inside a longer identifier.
+- `port.apply(tree, plan, *, baseline: Callable[[str], bytes | None]) -> Applied` with `Applied(written, skipped,
+  beans, context_files)`; `skipped` rows are `{kind: "class", name, why: "collision", dest}` and `{kind: "bean",
+  name, why: "not-restored", cls, file, dest}`. It only CREATES `.java` files (exclusive create; an existing path =
+  the class is skipped with why `collision`, and the caller withholds it and recomputes). **The context part is
+  written whole or not at all**, because carried XML files refer to each other through `<import>` and bean
+  references and the build never starts them: `new` = exclusive create, byte for byte; `replace` = the tree's bytes
+  must equal `baseline(dest)`; when `imports` differ from the first carry's, the generated application class and
+  `application.yml` are edited by `skeleton.import_resource_edit(source, imports) -> str | None` and
+  `skeleton.overriding_edit(yml) -> str | None` (`None` = the file is not in the generated shape). A `replace` file
+  that differs from its baseline or whose baseline is unknown, a `new` path that exists, a skeleton edit that
+  returns `None`, or any skipped class = no context file and no skeleton edit is written and every restored bean is
+  skipped with why `not-restored`; the classes are still created. Nothing that exists in the tree is deleted or
+  renamed; no pom, no settings file other than that one key, no file outside the boot module is touched. A plan
+  with `problems` is refused, and a failure half-way removes what the call created; both raise `PortApplyError`.
+- `port.blame(plan, files: Iterable[str]) -> tuple[list[str], bool]` (part 2.5).
+- `port.final_result(plan, applied) -> ConvertResult`: `plan.result` made true for the tree: a skipped class moves
+  from `carried` to a `class:collision` row; when the context part was not written, the context files, imports and
+  counts are the first carry's and each restored bean is one `not-restored` row. It is what `cv.apply_carry` and
+  `cv.carry_record` are given after an applied port.
+- `port.framework_jars(first) -> list[Path]`: the framework jar FILES the first carry read (existing regular files
+  only; a jar read as bytes from the repository has none).
+- Every function reads project files as untrusted input: only regular files inside its root, the size caps of
+  `owncarry`, linear scans, no exception leaves the module except `PortApplyError`.
+
+### Part 4: `sbmig/port` (asking)
+
+- Role `port` (`LLMRole`). The step's client is `_BudgetedLLM(llm_client(), budget, sink=_port_usage,
+  default_model=cfg.llm.model)`; `_finalize` adds `_port_usage` to `report.llm_usage`. Metadata `{run_id, project,
+  phase: "verify", step: "convert.port"}`. A replay entry matches with `replay_role: "port"` and `match: "port:
+  <FQN>"` (the user message starts with the line `port: <FQN>`, or `adapt: <FQN>`).
+- `PortRequest(name, path, source, mode="port", framework="", framework_types=(), signatures="", beans=(),
+  mapping="", context=(), target={}, language="en", previous=(), problems=())`: `path` = the class's package path
+  (`com/example/Foo.java`); `signatures` = public signatures of the framework types (`""` = not available, said so
+  in the prompt); `beans` = the `BeanFact`s as dicts; `mapping` = the guide's annotation mapping when the rules hold
+  one; `context` = `PortFile(path, text)` of other sources the class refers to (classes taken in this run first,
+  then carried classes; at most 8 files and 48,000 characters in all); `target` = `{java, boot}`; `language` =
+  `report.language` (the language of the assumptions); `previous` / `problems` on the second ask.
+- `PortAnswer(status, files, assumptions, registration, reason)`: `status` `ported` | `blocked` | `invalid` |
+  `no-answer` | `llm-error` | `not-sent`. `files` maps path to text, the class file first, and is empty unless the
+  status is `ported`. `reason` holds the LLM's blocked reason (at most 300 characters) or sbmig's own short reason;
+  it never echoes file content. `not-sent` = nothing was sent, and the step does not ask again: the source could not be
+  checked for secrets or the request could not be built (`not-asked-unreadable`), or the mask changes the
+  request's `source` (`reason` = `ask.REASON_MASKED`; `not-asked-masked`): `ask` never sends a class whose own
+  text holds a masked value, in either mode. Masked values in `context` and `previous` are sent masked.
+  `llm-error` = the client raised or returned no text; `no-answer` = an empty response or the replay client's
+  "nothing matches" response.
+- `build_messages(request, cfg) -> list[dict]`, `parse_answer(text, request) -> PortAnswer`, `ask(llm, cfg,
+  request, *, metadata) -> PortAnswer` (never raises).
+- **Answer format.** `<file path="com/example/Foo.java">…</file>` once for the class and once per helper type;
+  `<assumptions>` (one per line: what the rewrite assumes about behaviour the framework provided); optionally
+  `<registration>` (one line: what the framework itself called and nobody calls now, such as an interceptor, a
+  scheduled job, a listener or a filter; the class is rewritten and NOT registered); or only `<blocked>reason
+  </blocked>`. **Format rules:** exactly one file with `path == request.path`; every path relative, POSIX, ending
+  in `.java`, without `..`; at most 8 helper files; a file at most 256 KiB, all files at most 1 MiB; one code
+  fence around a file's text is removed; at most 8 assumptions of at most 300 characters; an answer holding the
+  mask token is `invalid` (reason `mask-token`). `<file path="…">` starts a line and `</file>` stands alone on its
+  line (a `</file>` inside Java text on a line with other code belongs to the file); a line that starts with
+  `<file ` inside an open file means a missing close tag (`invalid`); the other three blocks are read only outside
+  files. Also `invalid`: a NUL character, an empty file, a path segment that is not a Java identifier, an answer
+  longer than the file limits allow (refused before it is scanned). A multi-line `<registration>` is collapsed to
+  one line of at most 300 characters. An invalid answer that was cut at the output token limit says so in its
+  reason. The prompt's rules: Java 21, the run's Spring Boot line,
+  `jakarta.*`; keep the public members other classes and the bean definitions use; no pom, XML or settings change;
+  no registration code; a behaviour that cannot be kept without the framework is an assumption line or `<blocked>`.
+- **Masking.** `source`, `context` and `previous` go through `sbmig.fix.prompt_mask.mask_file_text` before they are
+  sent, `problems`, `signatures` and `mapping` through `mask_text`. Bean facts hold names only. This is the fix
+  loop's masking: in a `.java` file it covers passwords inside URLs, not a string literal assigned to a
+  secret-looking name (Known limits).
+- `signatures.public_signatures(java_home: str, jars: Sequence[Path], types: Sequence[str], *, timeout_s=20.0,
+  max_chars=12000) -> str`: `javap -public` of at most 40 types on those jars with `build.java_home`'s JDK, no
+  shell, bounded output (cut at a line and marked when longer; the child's process group is killed); `""` when
+  there is no JDK, type or jar, on a timeout and when nothing was printed. A non-zero exit WITH output keeps the
+  output (`javap` exits 1 when one of several types is missing).
+
+### Part 5: record and signals
+
+- `ConversionInfo`: `port_status` (`""` | `applied` | `nothing` | `rolled-back` | `skipped` | `unconfirmed`),
+  `port_reason` (`no-llm`, `no-view`, `view-differs`, `layout-changed`, `tree-dirty`, `recarry-failed`,
+  `build-not-passed`, `stopped`, `time-budget`, `build-failed`, `build-unclear`, `apply-failed`, `commit-failed`,
+  `rollback-failed`), `port` (counts `candidates`, `asked`, `ported`, `unlocked`, `left`, `builds`, `llm_calls`,
+  `beans`, `context_files`, and of the classes brought in `helpers` = files the LLM created beside a class,
+  `renamed`, `adapted`; `unlocked` = every class brought in without a rewrite, whatever its `how`), `ported` (rows `{name, file, source, how, helpers, assumptions, registration, beans}`; `source` = the class's
+  path in the uploaded tree, POSIX, a name like `file`; at
+  most `carry.ROWS_CAP`, `ported_total`), `port_left` (rows `{name, why, note}`, capped, `port_left_total`; why:
+  `blocked`, `no-answer`, `invalid-answer`, `still-uses-framework`, `bean-mismatch`, `needs-left-class`,
+  `build-failed`, `collision`, `not-asked-cap`, `not-asked-size`, `not-asked-unreadable`, `not-asked-masked`,
+  `not-asked-budget`, `not-asked-time`, `rolled-back`), `port_commit`. The LLM's text (assumptions, registration,
+  a blocked reason) is scrubbed (`sbmig.core.scrub`) and capped before it is recorded. A left row's `note` may
+  hold names an answer used (a type, a package, a path the placement refused), scrubbed and capped the same
+  way. Nothing else of an answer is kept in the record, the journal or a log line. The rewritten classes
+  themselves are files of the delivered tree: the code-change view, `changes.patch` and the `code_changes` of
+  `report.json` show them like every other changed file. A status other than `applied` holds no `port_commit`
+  and no `ported` row.
+- After an applied port the SAME `ConversionInfo` object is updated in place by `cv.apply_carry(info,
+  port.final_result(plan, applied), cfg)` and `cv.apply_port(info, outcome, cfg)`: `carried*`, `own_left*`,
+  `context_imports` describe the final tree, so the completion step's conversion facts and guard (which hold that
+  object) name the classes still left and protect the ported ones. `convert/carry.json` is rewritten from
+  `cv.carry_record(...)` plus the key `port` (`cv.port_record(outcome)`); `convert/summary.json` is rewritten. Any
+  other status leaves the carry record as it was and adds the `port` key only.
+- Flags `own-code-ported` (applied; not an attention code) and `convert-port-unconfirmed`. Hand-over lines
+  (English, Korean pattern in `sbmig/report/i18n.py`): applied = `framework conversion: <n> class(es) that used the
+  framework were rewritten by the LLM and <m> more were brought into <module>; the application was not started:
+  check each class listed under "Classes rewritten from the framework"`; with `m` 0 the words `and <m> more
+  were` are left out (`… were rewritten by the LLM and brought into <module>; …`); unconfirmed = the first line. An
+  applied port is never silent: `port_status`, `port_commit`, the flag and the applied line are written first,
+  each on its own, and when the rest of the record cannot be written one more line says that the record of the
+  rewrite is incomplete and names the commit (a constant beside `PORT_UNCONFIRMED_LINE`, with its Korean form).
+- **A rewritten class is shown against its original.** For a file of the port commit whose `ported` row has a
+  `source` that the run's first commit holds, the code-change list (`CodeChange`: `status` `modified`, `origin` =
+  that path, `added` / `removed` / `diff` from that comparison) and the code-change view (`codediff/`: the file's
+  origin is that as-is file, like a file the restructure moved) compare the final file with the as-is source,
+  so that the reader sees what the rewrite changed. A helper file, a file without a readable source and the
+  context files are compared as every other file (against the commit after the automatic conversion).
+- Journal: `convert_port` {status, reason, counts, seconds, commit}, `convert_port_try` {name, n, mode, status,
+  why}, `convert_port_build` {label, step, target, ok, errors, log}. Names, codes and counts only. `status` of a
+  try is what the step did with it: `taken` (the answer passed every check and is in the view), `refused` (a
+  rewrite that failed a check; `why` names the check), else the answer's own status (`blocked`, `invalid`,
+  `no-answer`, `llm-error`).
+- **After an applied port the carry sentences count by kind.** `carried.classes` is every own class of the final
+  tree; of these `port.ported` were rewritten, `port.helpers` are new files, `port.renamed` and `port.adapted`
+  were changed on the way in, and the rest are as written. No sentence says "as written" or "not changed" about
+  the whole number. `CodeChange.by` is `port` for a file of the port commit (set at finalize from the commit's
+  own file list); both reports list those files apart from the files the review and the fix loop changed, and
+  the sentence about what ran after the conversion names the rewrite step when the step ran and never counts its
+  builds or LLM calls as the fix loop's.
+- **Reports** (both renderers; no section when `port_status` is empty, so earlier reports are unchanged byte for
+  byte): English "Classes rewritten from the framework", Korean 「프레임워크를 쓰던 클래스를 옮겨 쓴 결과」, after
+  the carry sections. Applied: what was done in one sentence with the counts, that the application was not started
+  and that each class needs its behaviour checked; per rewritten class its result path, the LLM's assumptions
+  (marked as the LLM's own statements), the registration note, the helper files and the beans put back; the classes
+  brought in without a rewrite (`unchanged`, `renamed`, `adapted`) with their beans; the classes not ported, grouped
+  by why with the explanation once per group. Rolled back, skipped, unconfirmed: one paragraph that says what
+  happened and that the result is the conversion without those classes, then the not-ported groups when there are
+  any. The LLM's text is data: rendered escaped, never as Markdown or HTML of its own.
+
+### Known limits
+
+- The result is not started. A rewritten class compiles and keeps its bean members; whether it behaves like the
+  framework-backed one is the owner's check (the report lists every class). A restored bean definition or a newly
+  scanned class can stop the start-up of a result that started without the port.
+- A context file that changed after the conversion commit (a recipe or the fix loop edited it) is not rewritten;
+  its beans stay out (`not-restored`) although their classes are in the result.
+- A class that became carriable missed the recipe run: only the javax EE names are renamed; anything else that
+  does not compile gets one LLM ask.
+- A class whose source holds a value the prompt mask hides (a password inside a URL) is never sent and stays
+  left (`not-asked-masked`); an answer that carries the mask token is refused. The mask is the fix loop's:
+  in a `.java` file it does not cover a string literal assigned to a secret-looking name, so such a literal is
+  sent as the fix loop sends it.
+- A class the framework called (an interceptor, a job, a listener) is rewritten and not registered; the
+  registration note names it.
+- The framework's public signatures are read only from jar files on disk; a framework jar that was read from the
+  repository as bytes gives the LLM the class source alone.
+- Cyclic references between candidates are asked in name order, each judged with the waiting ones in place; a
+  cycle one member of which is not ported loses the others (`needs-left-class`), and the asks spent on them.
+- A framework type that a rewritten class names only inside a longer or a built string (a concatenated class
+  name, a value of a properties file) or with a unicode escape is not seen: the build passes and the class fails
+  when the name is loaded.
+- The bean check compares declarations by name and parameter count. Not checked: parameter types, SpEL,
+  annotation-driven wiring, an `abstract` template's own properties when its children are classes of another file. A
+  member that the as-is class took from outside the view (a framework or library superclass) is not judged when the
+  answer's chain leaves the view too: an answer that takes a library superclass without that member passes, and the
+  application stops when Spring sets the property. The other way round, a member the as-is class had within the view
+  must stay within the view: an answer that relies on a library superclass's own member of that name (a `final`
+  setter it may not override) is refused. A superclass beyond 8 levels or over the size cap of a source file counts
+  as a library class. A definition of a class that is NOT rewritten is not checked against a rewritten superclass:
+  its inherited setters are protected by the rule that every candidate keeps them, but an `init-method`, a
+  `destroy-method` or a lookup method that such a definition names and the rewritten superclass no longer declares,
+  and a property whose as-is setter took a framework type (the one setter an answer may drop), stop the start-up
+  unnamed. A constructor the as-is class declares stays even when no definition calls it: an answer that replaces it
+  by a static factory is refused. A public setter of the as-is file stays in the same way, also one that nothing
+  uses and one of a nested type: an answer that removes it is refused and costs the class one of its two asks.
+- A class that the generated application's scan registers and a carried definition defines under another name is
+  named (`registered-twice`), not prevented: an injection by type stops the start-up of such a result. Seen only
+  through the registering annotations the carry knows by name; an own annotation that is itself annotated with one
+  is not seen. Not judged: a registering annotation whose name is not one plain string literal, a class with two of
+  Spring's registering annotations (which name applies is not read), a child definition that takes the class through
+  `parent=`, a definition with `factory-bean` (Spring does not read its `class`), a static `factory-method` that
+  returns another type than its class (counted as a bean of the class). A definition inside a `<beans profile>` is
+  counted whatever the active profiles, in both scan rows: with the profile off, a `registered-twice` row names a
+  class that is a bean once (its sentence says so), and a class outside every scan gets no `not-scanned` row
+  although it is no bean then.
+- A helper type whose simple name hides a type that another class of its package uses through an on-demand
+  import (or a `java.lang` type) fails the build in a file the step did not write: the whole step is rolled
+  back (`build-unclear`).
+- A string literal that is exactly a dotted name with a capitalised last segment under a framework package is
+  refused as a framework type even when no such type exists.
+- An answer near the size cap of one file (1 MiB) is slow after the step: the redaction of the code changes
+  at the end of the run took about 73 s for one such file (measured), and that pass has no time-budget check.
+- The `source` of a `ported` row is read from the run's own record. A record written by hand that names another regular file of the first commit is accepted, and both
+  code-change views then compare the class with that file.
+- When the carry refresh itself fails after an applied port, the port part of the record is written and the
+  carry part stays as the conversion wrote it: the reports' lines about carried and not-carried items are then
+  those of before the step, beside the port section; the hand-over line says that the record is incomplete and
+  names the commit.
+- Measured: OpenRewrite renames a `javax` class name inside a carried context file (a bean of class
+  `javax.validation.Validation`); the file then differs from the conversion commit's and NONE of its beans is
+  restored (`not-restored`), also those of rewritten classes.
+- After a rolled-back port whose confirming build did not run or did not pass, the artifacts on disk are those of
+  the last port build (the library completion has the same gap).
+- A pod killed between the conversion commit and the end of the run leaves `convert/asis/` in the run folder.
+- The port and the library completion share the run's LLM budget (`loop.max_llm_calls`) and the port asks first:
+  with a limited budget a completion after it has fewer calls left. A run in which the port made a call is not
+  flagged `llm-budget-exhausted` for the calls the port spent.
+- Stubs the conversion generated for a left class's callers, classpath resources a class reads by itself and
+  `web.xml` registrations are not handled.
+- Fixture `fixtures/projects/fw-convert-port`; `fw-convert-beans` runs with `convert: {port: false}` and stays the
+  comparison of v2.1z-do.

@@ -223,6 +223,15 @@ convert:
   # 프레임워크가 제공하는 클래스의 패키지 앞부분(예: com.example.fw).
   # 보통은 비워 둔다. 프레임워크 jar를 읽어서 스스로 알아낸다. jar를 읽지 못하는 환경에서만 적는다.
   framework_packages: []
+  # true면 옛 프레임워크를 써서 옮기지 못한 클래스를 빌드가 통과한 뒤 LLM으로 옮겨 쓰고, 그 클래스의 빈 정의를 되살린다.
+  # 옮겨 쓴 클래스는 보고서에 가정과 함께 목록으로 나온다. 애플리케이션을 띄워 보지는 않으므로 동작은 담당자가 확인해야 한다.
+  # false면 옮겨 쓰지 않는다. carry_own이 false일 때도 하지 않는다.
+  port: true
+  # 한 실행에서 LLM에 맡기는 클래스 수의 상한. 넘는 클래스는 맡기지 않고 보고서에 이유와 함께 남긴다.
+  # LLM 호출은 클래스마다 많아야 두 번이다. 1 이상이어야 한다. 옮겨 쓰기를 끄려면 위의 port를 false로 둔다.
+  port_max_classes: 30
+  # 소스 파일이 이 크기(KB)를 넘으면 LLM에 맡기지 않는다. 1 이상이어야 한다.
+  port_max_source_kb: 64
 
 # 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값.
 # 처리 방법이 upgrade인 실행에 쓴다(화면의 "프레임워크 업그레이드", --framework-mode upgrade, framework.mode: upgrade).

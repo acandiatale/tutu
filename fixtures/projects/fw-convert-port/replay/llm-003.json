@@ -1,0 +1,6 @@
+{
+  "note": "port of StatusReporter, first ask: still imports the framework's FwResult (not taken: still uses the framework)",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.desk\\.support\\.StatusReporter$",
+  "response": "<file path=\"com/example/desk/support/StatusReporter.java\">\npackage com.example.desk.support;\n\nimport com.example.fw.core.FwResult;\n\n/** Returns the framework's result envelope. Bean statusReporter: one constructor argument. */\npublic class StatusReporter {\n    private final String component;\n\n    public StatusReporter(String component) {\n        this.component = component;\n    }\n\n    public FwResult<String> check(boolean up) {\n        return up ? FwResult.ok(component) : FwResult.fail(\"DOWN\");\n    }\n\n    public String line(boolean up) {\n        return check(up).isOk() ? \"UP \" + component : \"DOWN \" + component;\n    }\n}\n</file>\n<assumptions>\nline() no longer prints the envelope's code; it prints DOWN as the code was DOWN.\n</assumptions>\n"
+}

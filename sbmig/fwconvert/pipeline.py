@@ -33,19 +33,36 @@ Counts: ``services`` (service definitions read), ``mappers`` (mapper files), ``s
 ``resources``, ``java_files`` (distinct ``.java`` paths generated and written), ``jsp`` / ``static`` (files copied),
 ``js_rewritten`` (JS and JSP files the ajax rewrite changed), ``pages`` (page controllers), ``queue``.
 
-``unexposed`` = the ``unexposed_endpoints`` lines, then the ``unreachable_methods`` lines prefixed ``no address: ``."""
+``unexposed`` = the ``unexposed_endpoints`` lines, then the ``unreachable_methods`` lines prefixed ``no address: ``.
+
+``recarry`` (docs/INTERFACES.md "v2.1z-dp", part 3) runs the same stages as ``convert_project`` (``_stages``, the
+carry's own ``_carry_plan``) on a tree and returns the carry and the skeleton without writing a result. The generated
+files are written into a folder under ``scratch`` only so that the front-end copy plan (``_copy_plan``) meets the
+same "path exists" answers as the real copy; the front-end files themselves are not copied: an empty placeholder
+stands at each target. ``scratch`` must not exist; the function creates it and removes it on every exit."""
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sbmig.fwconvert.ajax import transform_ajax
 from sbmig.fwconvert.apimap import extract_api_map, scan_skipped
 from sbmig.fwconvert.datasource import DatasourceScan, scan_datasource
-from sbmig.fwconvert.frontcopy import copy_frontend, file_kind, fix_jsp_paths, target_rel
+from sbmig.fwconvert.frontcopy import (
+    _clean_rel,
+    _inside,
+    copy_frontend,
+    file_kind,
+    fix_jsp_paths,
+    is_regular,
+    target_rel,
+)
 from sbmig.fwconvert.identity import derive_identity
 from sbmig.fwconvert.inventory import SKIP_DIRS, Inventory, risk_queue, scan_tree
 from sbmig.fwconvert.javagen import (
@@ -354,37 +371,239 @@ def _write_exact(out_root: Path, files: list[GeneratedFile]) -> list[str]:
     return errors
 
 
-def _carry(src: Path, out: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
-           services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str], tops: list[str],
-           result: ConvertResult) -> tuple[list[GeneratedFile], list[str], list[str]]:
-    """원본의 클래스, 라이브러리, 빈 설정을 옮길 내용을 정하고 쓴다. 옮긴 것을 반영한 뼈대를 반환한다.
-    (뼈대, 오류 줄, skipped 줄)을 반환한다. 옮기다 예외가 나면 오류 한 줄을 남기고 옮기지 않은 뼈대를 반환한다."""
+def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
+                services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str],
+                withheld: Mapping[str, str] | None = None) -> tuple[Any, Any, Any, list[str], bool]:
+    """원본의 클래스, 라이브러리, 빈 설정 가운데 옮길 것을 정한다. 파일은 쓰지 않는다.
+    (OwnCarry, FrameworkTypes, ContextCarry, 오류 줄, 실패 여부)를 반환한다. 클래스 옮기기가 예외를 던지면 셋 다 None이다.
+
+    ``withheld`` goes to ``owncarry.carry_own`` (not passed at all when empty, so a stand-in ``carry_own`` of a test
+    keeps working). The failure flag is True when either carry raised; its one error line is in the error list."""
     from sbmig.fwconvert import ctxcarry
     from sbmig.fwconvert.owncarry import carry_own
     boot = layout.identity.modules.boot
+    kw: dict[str, Any] = {"withheld": dict(withheld)} if withheld else {}
     try:
         own, fw = carry_own(src, boot_module=boot, match=options.framework_match, prefixes=options.framework_packages,
                             name=rules.name, local_repo=Path(options.local_repo) if options.local_repo else None,
                             jar_bytes=options.jar_bytes, converted=activity_sources(services.services, inv.java),
                             taken=taken, generated_deps=_declared(skeleton), carry_rules=options.carry_rules,
-                            bundled=options.bundled_jars)
+                            bundled=options.bundled_jars, **kw)
     except Exception as e:  # noqa: BLE001 - 옮기기의 버그가 전환을 멈추게 하지 않는다
-        return skeleton, [f"carry: own classes were not carried ({type(e).__name__}: {e})"], []
-    result.own, result.framework_types = own, fw
-    errors: list[str] = list(own.errors)
+        return None, None, None, [f"carry: own classes were not carried ({type(e).__name__}: {e})"], True
+    failed = False
     try:
+        # 생성한 애플리케이션 클래스가 있는 패키지를 알려 준다. 그 클래스의 스캔이 이 패키지 아래를 등록한다
         ctx = ctxcarry.carry_context(src, own, fw, scan, boot_module=boot,
-                                     taken=frozenset(taken) | frozenset(own.carried.values()), rules=None)
+                                     taken=frozenset(taken) | frozenset(own.carried.values()), rules=None,
+                                     app_package=layout.pkg)
     except Exception as e:  # noqa: BLE001
         from sbmig.fwconvert.carry import ContextCarry
         ctx = ContextCarry(errors=[f"carry: the bean definition files were not carried ({type(e).__name__}: {e})"])
-    result.context = ctx
-    errors += list(ctx.errors)
+        failed = True
+    return own, fw, ctx, list(own.errors) + list(ctx.errors), failed
+
+
+def _carry(src: Path, out: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
+           services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str], tops: list[str],
+           result: ConvertResult) -> tuple[list[GeneratedFile], list[str], list[str]]:
+    """원본의 클래스, 라이브러리, 빈 설정을 옮길 내용을 정하고 쓴다. 옮긴 것을 반영한 뼈대를 반환한다.
+    (뼈대, 오류 줄, skipped 줄)을 반환한다. 옮기다 예외가 나면 오류 한 줄을 남기고 옮기지 않은 뼈대를 반환한다."""
+    own, fw, ctx, errors, _failed = _carry_plan(src, layout, options, rules, scan, services, inv, skeleton, taken)
+    if own is None:
+        return skeleton, errors, []
+    result.own, result.framework_types, result.context = own, fw, ctx
     errors += _write_exact(out, own.files)
     errors += _write_exact(out, ctx.files)
     new = generate_skeleton(layout, options, scan.info, rules, tops, imports=list(ctx.imports),
                             libraries=list(own.deps))
     return new, errors, list(own.skipped)
+
+
+@dataclass
+class _Stages:
+    """전환의 앞 단계들이 만든 것. 출력 폴더에 쓰기 전의 상태다."""
+    inv: Inventory
+    layout: Layout
+    mapped: Any
+    services: Any
+    api_map: Any
+    resources: list[Any]
+    files: list[GeneratedFile]
+    queue: list[QueueItem]
+    scan: DatasourceScan
+    tops: list[str]
+    loose: list[str]
+    option_errors: list[str]
+    skeleton: list[GeneratedFile]
+    front: list[str]
+
+
+def _stages(src: Path, rules: ConvertRules, options: ConvertOptions) -> tuple[_Stages | None, ConvertResult | None]:
+    """출력 폴더에 쓰기 전까지의 전환 단계를 실행한다. 전환할 것이 없으면 (None, 반환할 결과)다."""
+    inv = scan_tree(src, rules)
+    identity = derive_identity(options.source_name, rules, domain=options.domain, override=options.override)
+    layout = Layout(identity)
+    mapped = convert_mappers(src, inv.sql, inv.mapper, layout, rules)
+    index = MapperIndex(mapped.mappers)
+    services = decompose_services(src, inv.service_xml, inv.java, index, rules)
+    # 변환기가 실제로 읽은 것이 없으면 전환하지 않는다. 복사할 MyBatis mapper만 있는 것은 프레임워크 프로젝트가 아니다
+    activity_services = [d for d in services.services if d.dialect == "activity" and d.activities]
+    converted_statements = sum(len(m.statements) for m in mapped.mappers if m.origin == "converted")
+    if not activity_services and not converted_statements:
+        return None, ConvertResult(errors=inv.errors + mapped.errors + services.errors)
+    front = inv.jsp + inv.static
+    api_map = extract_api_map(src, rules, front)
+    resources = build_resources(services.services, index, api_map, rules)
+    files: list[GeneratedFile] = list(mapped.files)
+    queue: list[QueueItem] = risk_queue(inv.components, src, rules) + list(services.queue)
+    for res in resources:
+        made, items = generate_resource(res, layout, rules)
+        files += made
+        queue += items
+    scan = scan_datasource(src, inv.db_config, rules)
+    tops, loose = static_tops(inv, rules)
+    option_errors = check_options(options, scan.info)
+    skeleton = generate_skeleton(layout, options, scan.info, rules, tops)
+    return _Stages(inv, layout, mapped, services, api_map, resources, files, queue, scan, tops, loose, option_errors,
+                   skeleton, front), None
+
+
+def _page_reserved(files: list[GeneratedFile]) -> list[str]:
+    return [PurePosixPath(f.path).stem for f in files if f.path.endswith(".java")]
+
+
+def _copy_plan(src_root: Path, out_root: Path, layout: Layout, rules: ConvertRules,
+               files: list[str]) -> list[tuple[str, str]]:
+    """프론트엔드 복사가 만들 (원본 경로, 대상 경로) 목록을 복사하지 않고 구한다.
+    대상 자리에는 빈 파일을 만들어 실제 복사와 같은 겹침 판단을 받는다. 원본은 열어 보기만 한다.
+
+    Mirrors ``frontcopy.copy_frontend`` decision by decision (same candidates, kinds, WEB-INF refusal, target rule,
+    case-insensitive collisions, the source-inside-root and regular-file checks, a readable source, an exclusive
+    create of the target). The recarry equality test pins that both give the same list."""
+    candidates = sorted({c for c in (_clean_rel(rel) for rel in files) if c is not None})
+    static_dir = layout.static_dir.strip("/")
+    taken: dict[str, str] = {}
+    out: list[tuple[str, str]] = []
+    for rel in candidates:
+        kind = file_kind(rel, rules)
+        if kind is None:
+            continue
+        parts = rel.split("/")
+        if kind == "static" and any(p.upper() == "WEB-INF" for p in parts[:-1]):
+            continue
+        inner = target_rel(rel, rules)
+        target = f"{static_dir}/{inner}" if static_dir else inner
+        dest = out_root / target
+        if not inner or not _inside(dest, out_root):
+            continue
+        key = target.lower()
+        if key in taken:
+            continue
+        src = src_root / rel
+        if not _inside(src, src_root):
+            continue
+        try:
+            if not is_regular(src):
+                continue
+            with open(src, "rb") as fh:
+                fh.read(1)
+        except OSError:
+            continue
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(dest, "xb"):
+                pass
+        except OSError:
+            continue
+        taken[key] = rel
+        out.append((rel, target))
+    return out
+
+
+@dataclass
+class Recarry:
+    """전환 코드로 다시 계산한 옮기기 결과. 결과 폴더에는 아무것도 쓰지 않는다."""
+    result: ConvertResult                       # own, context, framework_types, identity, datasource만 채운다
+    skeleton: list[GeneratedFile] = field(default_factory=list)  # 옮긴 것을 반영해 다시 만든 뼈대
+    boot_module: str = ""
+    errors: list[str] = field(default_factory=list)              # 다시 계산하지 못한 이유. 비어 있으면 성공이다
+    # 생성한 파일과 복사할 프론트엔드 파일이 차지하는 결과 경로. 옮기기가 받은 taken과 같다
+    taken: frozenset[str] = frozenset()
+
+
+def recarry(src_root: Path, rules: ConvertRules, options: ConvertOptions, *, scratch: Path,
+            withheld: Mapping[str, str] | None = None) -> Recarry:
+    """``convert_project``가 그 트리에서 계산할 옮기기 결과와 뼈대를 다시 계산해 반환한다. 결과 폴더는 만들지 않는다.
+    ``scratch``는 없는 폴더여야 한다. 이 함수가 만들고 끝날 때 지운다. 그 밖에는 아무것도 쓰지 않는다.
+    ``withheld``의 클래스는 주어진 이유로 옮기지 않는다. 예외를 던지지 않고 실패는 ``errors``에 남긴다.
+
+    Errors (the caller treats any as "recarry failed"): ``scratch`` exists or cannot be made, nothing to convert, the
+    carry switched off, a raise in either carry, any other exception. The carry's own error lines (a file too large,
+    the walk cap) stay in ``result.errors`` as ``convert_project`` reports them."""
+    src = Path(src_root)
+    scratch = Path(scratch)
+    rec = Recarry(result=ConvertResult())
+    try:
+        if os.path.lexists(scratch):
+            rec.errors.append("recarry: the scratch folder exists already")
+            return rec
+        scratch.mkdir(parents=True)
+    except OSError as e:
+        rec.errors.append(f"recarry: cannot create the scratch folder ({e.__class__.__name__})")
+        return rec
+    try:
+        _recarry_into(src, rules, options, scratch / "out", withheld, rec)
+    except Exception as e:  # noqa: BLE001 - 다시 계산하다 난 오류는 실패로 돌려준다
+        rec.result.own = None
+        rec.errors.append(f"recarry: stopped ({e.__class__.__name__}: {e})")
+    finally:
+        # 이 함수가 만든 scratch 폴더만 지운다
+        try:
+            shutil.rmtree(scratch)
+        except OSError as e:
+            rec.errors.append(f"recarry: the scratch folder could not be removed ({e.__class__.__name__})")
+    return rec
+
+
+def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: Path,
+                  withheld: Mapping[str, str] | None, rec: Recarry) -> None:
+    if not options.carry_own:
+        rec.errors.append("recarry: the carry is switched off (ConvertOptions.carry_own)")
+        return
+    if not has_convertible(src, rules):
+        rec.errors.append("recarry: nothing to convert in the tree")
+        return
+    st, early = _stages(src, rules, options)
+    if st is None:
+        rec.errors.append("recarry: nothing to convert in the tree")
+        rec.result.errors = list(early.errors if early is not None else [])
+        return
+    result = rec.result
+    result.converted = True
+    result.identity = st.layout.identity
+    result.datasource = st.scan.info
+    rec.boot_module = st.layout.identity.modules.boot
+    out.mkdir()
+    write_generated(out, st.files)
+    copied = _copy_plan(src, out, st.layout, rules, st.front)
+    static = st.layout.static_dir + "/"
+    jsps = sorted(t[len(static):] for _, t in copied if t.startswith(static) and t.endswith(".jsp"))
+    pages = generate_page_controllers(st.api_map, jsps, st.layout, rules,
+                                      reserved=_page_reserved(st.files + st.skeleton))
+    taken = [f.path for f in st.files + pages.files + st.skeleton] + [t for _, t in copied]
+    rec.taken = frozenset(taken)
+    own, fw, ctx, errors, failed = _carry_plan(src, st.layout, options, rules, st.scan, st.services, st.inv,
+                                               st.skeleton, taken, withheld)
+    result.errors = list(errors)
+    if failed:
+        rec.errors.extend(e for e in errors if e.startswith("carry: "))
+    if own is None:
+        return
+    result.own, result.framework_types, result.context = own, fw, ctx
+    result.skipped = list(own.skipped)
+    rec.skeleton = generate_skeleton(st.layout, options, st.scan.info, rules, st.tops, imports=list(ctx.imports),
+                                     libraries=list(own.deps))
 
 
 def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertResult:
@@ -401,36 +620,16 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     # 프레임워크의 SQL 파일이나 activity 형식 서비스가 없으면 전환하지 않는다. 출력 폴더도 만들지 않는다
     if not has_convertible(src, rules):
         return result
-    inv = scan_tree(src, rules)
-    identity = derive_identity(options.source_name, rules, domain=options.domain, override=options.override)
-    layout = Layout(identity)
+    st, early = _stages(src, rules, options)
+    if st is None:
+        return early if early is not None else ConvertResult()
+    inv, layout, mapped, services, api_map = st.inv, st.layout, st.mapped, st.services, st.api_map
+    resources, files, queue, scan, tops, loose = st.resources, st.files, st.queue, st.scan, st.tops, st.loose
+    option_errors, skeleton, front = st.option_errors, st.skeleton, st.front
     result.converted = True
-    result.identity = identity
-
-    mapped = convert_mappers(src, inv.sql, inv.mapper, layout, rules)
-    index = MapperIndex(mapped.mappers)
-    services = decompose_services(src, inv.service_xml, inv.java, index, rules)
-    # 변환기가 실제로 읽은 것이 없으면 전환하지 않는다. 복사할 MyBatis mapper만 있는 것은 프레임워크 프로젝트가 아니다
-    activity_services = [d for d in services.services if d.dialect == "activity" and d.activities]
-    converted_statements = sum(len(m.statements) for m in mapped.mappers if m.origin == "converted")
-    if not activity_services and not converted_statements:
-        return ConvertResult(errors=inv.errors + mapped.errors + services.errors)
-    front = inv.jsp + inv.static
-    api_map = extract_api_map(src, rules, front)
-    resources = build_resources(services.services, index, api_map, rules)
-    files: list[GeneratedFile] = list(mapped.files)
-    queue: list[QueueItem] = risk_queue(inv.components, src, rules) + list(services.queue)
-    for res in resources:
-        made, items = generate_resource(res, layout, rules)
-        files += made
-        queue += items
-
-    scan = scan_datasource(src, inv.db_config, rules)
+    result.identity = layout.identity
     datasource: DatasourceInfo = scan.info
     result.datasource = datasource
-    tops, loose = static_tops(inv, rules)
-    option_errors = check_options(options, datasource)
-    skeleton = generate_skeleton(layout, options, datasource, rules, tops)
     if options.carry_own:
         # 옮기기가 켜져 있으면 뼈대는 옮길 것을 정한 뒤에 다시 만들어 쓴다
         write_errors = write_generated(out, files)
@@ -444,8 +643,7 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     static = layout.static_dir + "/"
     jsps = sorted(t[len(static):] for _, t in copied.copied if t.startswith(static) and t.endswith(".jsp"))
     pages = generate_page_controllers(api_map, jsps, layout, rules,
-                                      reserved=[PurePosixPath(f.path).stem for f in files
-                                                + (skeleton if options.carry_own else []) if f.path.endswith(".java")])
+                                      reserved=_page_reserved(files + (skeleton if options.carry_own else [])))
     page_errors = write_generated(out, pages.files)
     all_files = files + pages.files
 

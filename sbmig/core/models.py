@@ -2119,6 +2119,10 @@ class CodeChange(BaseModel):
     # 이 파일의 변환 직후부터 최종까지 unified diff. 크기 제한 초과, 바이너리, 읽기 실패면 빈 문자열
     diff: str = ""
     truncated: bool = False                        # `diff`가 줄 수 제한에서 잘렸는지
+    # 이 파일을 넣은 단계. 프레임워크를 쓰던 클래스를 옮겨 쓴 커밋의 파일이면 port, 그 밖에는 빈 문자열이다
+    by: str = ""
+    # 이 diff가 비교한 원본 파일의 경로. 옮겨 쓴 클래스이면 올린 프로젝트에서의 경로, 그 밖에는 빈 문자열이다
+    origin: str = ""
 
 
 class JarCoordinate(BaseModel):
@@ -2234,6 +2238,21 @@ class ConversionInfo(BaseModel):
     own_left_counts: dict[str, int] = Field(default_factory=dict)   # "종류:이유"별 전체 개수
     # application.yml에 DB 연결을 넣지 못해서 원본 그대로 옮긴 데이터소스 정의. 키는 name, file이다. 없으면 빈 dict다
     datasource_kept: dict[str, str] = Field(default_factory=dict)
+    # 프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과. 옮겨 쓰기를 하지 않은 실행이면 아래 값이 모두 비어 있다
+    # 상태는 applied(반영함), nothing(반영할 것이 없음), rolled-back(되돌림), skipped(하지 않음), unconfirmed(되돌리지 못함)다
+    port_status: str = ""
+    port_reason: str = ""                          # 하지 않았거나 되돌린 이유 코드. 코드는 sbmig.fwconvert.port에 있다
+    # 개수. 키는 candidates, asked, ported, unlocked, left, builds, llm_calls, beans, context_files,
+    # helpers(LLM이 함께 만든 파일), renamed(javax 이름만 바꿔 넣은 클래스), adapted(넣은 뒤 LLM이 고친 클래스)다
+    port: dict[str, int] = Field(default_factory=dict)
+    # 결과에 새로 넣은 클래스. 행마다 name, file, how(ported, unchanged, renamed, adapted), helpers(함께 만든 파일),
+    # assumptions(LLM이 밝힌 가정), registration(직접 등록해야 하는 것), beans(되살린 빈 이름)를 둔다
+    ported: list[dict[str, Any]] = Field(default_factory=list)
+    ported_total: int = 0                          # 목록을 줄이기 전의 전체 행 수
+    # 옮겨 쓰지 못한 클래스. 행마다 name, why, note를 둔다. 이유 코드는 sbmig.fwconvert.port에 있다
+    port_left: list[dict[str, str]] = Field(default_factory=list)
+    port_left_total: int = 0                       # 목록을 줄이기 전의 전체 행 수
+    port_commit: str = ""                          # 옮겨 쓴 결과를 담은 커밋. 반영하지 않았으면 빈 문자열이다
 
 
 class UpgradeInfo(BaseModel):

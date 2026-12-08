@@ -1031,6 +1031,15 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "\"Framework conversion\" for the list by reason":
         "원본 프로젝트가 직접 만든 클래스, 라이브러리, Bean 정의, 설정 가운데 결과 프로젝트에 옮기지 않은 것이 있습니다. "
         "보고서 맨 위 전환 안내에 이유별 목록이 있습니다.",
+    "after the build passed, the LLM rewrote classes that used the framework and they came into the result with their "
+    "beans; start-up was not tried — see \"Classes rewritten from the framework\" under \"Framework conversion\"":
+        "빌드가 성공한 뒤 옛 프레임워크를 쓰던 클래스를 LLM이 다시 작성해, 그 클래스와 Bean 정의를 결과 프로젝트에 "
+        "넣었습니다. 애플리케이션은 시작해 보지 않았습니다. 보고서 맨 위 전환 안내의 「프레임워크를 쓰던 클래스를 옮겨 쓴 "
+        "결과」에서 클래스마다 동작을 확인해 주세요.",
+    "the LLM rewrite of the framework classes was rolled back and the tree could not be put back to the commit before "
+    "it: the delivered tree was not confirmed by any build — see Manual follow-ups":
+        "LLM이 다시 작성한 클래스를 되돌렸지만 프로젝트를 다시 작성하기 전 상태로 되돌리지 못했습니다. 결과는 어느 "
+        "빌드로도 확인되지 않았습니다. 「확인해 주세요」의 첫 항목을 봐 주세요.",
     " — renamed by sbmig in JSP / tag files (page imports, useBean, scriptlets); OpenRewrite does not parse JSPs":
         " — sbmig가 JSP / 태그 파일(page import, useBean, 스크립틀릿)의 이름을 바꿨습니다. OpenRewrite는 JSP를 읽지 "
         "않습니다.",
@@ -2586,6 +2595,25 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("원본 프로젝트가 직접 만든 코드와 설정 가운데 결과 프로젝트에 옮기지 않은 것이 " + m.group("n") + "건"
                 + (f"({_carry_kinds_ko(m.group('kinds'))})" if m.group("kinds").strip() else "")
                 + " 있습니다. 위 사내 규정 전환 안내에서 이유별 목록을 확인해 주세요.")),
+    # 빌드가 성공한 뒤 프레임워크를 쓰던 클래스를 LLM이 옮겨 쓴 결과의 인계 줄 두 개(반영함, 되돌리지 못함)
+    (r"^framework conversion: (?P<n>\d+) class\(es\) that used the framework were rewritten by the LLM and "
+     r"(?:(?P<k>\d+) more were )?brought into (?P<mod>.+); the application was not started: check each class listed under "
+     r"\"Classes rewritten from the framework\"$",
+     lambda m: ("옛 프레임워크를 쓰던 클래스 " + m.group("n") + "개를 LLM이 프레임워크 없이 다시 작성해 결과 프로젝트의 "
+                f"모듈(`{m.group('mod')}`)에 넣었습니다. "
+                + (f"그 덕분에 옮길 수 있게 된 클래스 {m.group('k')}개도 함께 넣었습니다. "
+                   if m.group("k") not in (None, "0") else "")
+                + "애플리케이션은 시작해 보지 않았습니다. 위 사내 규정 전환 안내의 「프레임워크를 쓰던 클래스를 옮겨 쓴 "
+                "결과」에서 클래스마다 동작을 확인해 주세요.")),
+    (r"^framework conversion: the tree could not be put back to commit (?P<sha>[0-9a-f]+) after the LLM rewrite of the "
+     r"framework classes was rolled back; no build confirmed the delivered tree: compare it with that commit$",
+     r"옛 프레임워크를 쓰던 클래스를 LLM이 다시 작성한 내용을 되돌렸지만, 프로젝트를 다시 작성하기 전 상태(커밋 \g<sha>)로 "
+     r"되돌리지 못했습니다. 그래서 결과는 어느 빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 그 커밋과 비교해 주세요."),
+    (r"^framework conversion: the record of the LLM rewrite of the framework classes is incomplete \(it could not be "
+     r"written in full\); the rewritten classes are in commit (?P<sha>[0-9a-f]+): check them against that commit$",
+     r"결과 프로젝트에는 옛 프레임워크를 쓰던 클래스를 LLM이 다시 작성한 클래스가 들어 있지만, 그 기록을 다 남기지 "
+     r"못했습니다. 그래서 이 보고서의 다시 작성한 클래스 목록에는 빠진 것이 있을 수 있습니다. 다시 작성한 클래스는 모두 "
+     r"커밋 \g<sha>에 있으니, 그 커밋의 파일을 확인해 주세요."),
     (r"^framework conversion failed: (?P<e>.+) — the project was left as uploaded$",
      r"사내 규정 전환 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 올린 그대로입니다."),
     (r"^framework conversion failed: (?P<e>.+) — the project was put back as uploaded$",

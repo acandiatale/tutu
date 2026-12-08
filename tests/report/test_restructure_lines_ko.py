@@ -283,6 +283,17 @@ LINES = [
      "a path there; the project's own code points into `/WEB-INF/main.jsp`, `/WEB-INF/views` (`a/A.java`, `a/B.java`, "
      "`src/main/webapp/WEB-INF/web.xml` and 2 more); the project's code builds a path under /WEB-INF/ at run time "
      "(`src/main/java/com/example/Paths.java`)"),
+    # the framework conversion's LLM rewrite of the classes left for using the framework (sbmig/loop/convert.py)
+    ("framework conversion: 3 class(es) that used the framework were rewritten by the LLM and 2 more were brought into "
+     "shopApp-boot; the application was not started: check each class listed under \"Classes rewritten from the "
+     "framework\""),
+    ("framework conversion: the tree could not be put back to commit 0a1b2c3d4e5f after the LLM rewrite of the "
+     "framework classes was rolled back; no build confirmed the delivered tree: compare it with that commit"),
+    ("framework conversion: 1 class(es) that used the framework were rewritten by the LLM and brought into "
+     "shopApp-boot; the application was not started: check each class listed under \"Classes rewritten from the "
+     "framework\""),
+    ("framework conversion: the record of the LLM rewrite of the framework classes is incomplete (it could not be "
+     "written in full); the rewritten classes are in commit 0a1b2c3d4e5f: check them against that commit"),
 ]
 
 

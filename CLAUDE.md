@@ -1847,6 +1847,86 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   The review of the two rules then asked for the opposite failure in ONE project (every definition that must
   survive, built and started beside the code before): it found two working beans removed, and both rules were
   narrowed, not extended.
+- **The classes a conversion left for using the framework are rewritten by the LLM, and their beans come back
+  (2026-12-09, v2.1z-dp; part 2 of the answer to the user's request).** After the run's last build passed, one
+  step (`Orchestrator._convert_port` in `step_finish`, before the library completion and the version tidy;
+  `sbmig/loop/port_step.py`) asks the LLM to rewrite each class the carry left as `uses-framework` without the
+  framework (`sbmig/port/`: prompt, answer format, mask), puts the answers into the kept as-is tree
+  (`<run dir>/convert/asis/`), computes the carry AGAIN with the conversion's own code (`pipeline.recarry`;
+  `sbmig/fwconvert/port.py`: candidates, view, checks, plan, apply, blame), commits what became carriable (the
+  rewritten classes, the classes that only waited for them, their bean definitions in the carried context
+  files, helper files) as ONE commit and runs the planned final builds. Passed = kept; anything else = the tree
+  of before. Switch `convert.port` (default true; off = the run of v2.1z-do), `convert.port_max_classes` (30),
+  `convert.port_max_source_kb` (64). Contract `docs/INTERFACES.md` "v2.1z-dp", rules `docs/FW-CONVERT.md` 3.9,
+  operators `agent-doc/21-framework-port.md`, fixture `fw-convert-port`. Rules that are easy to break:
+  (1) **Only a whole passing build keeps anything.** A class is asked at most twice. A failed port build is put
+  down to the step's classes only when every error names a file the step wrote (`port.blame`); else the whole
+  step is rolled back (`build-unclear`), and so is a third failed build (`build-failed`). The step runs no fix
+  loop, stores no script and writes no KB record or error entry.
+  (2) **Never a verdict**, with one exception: a tree that cannot be put back is `unconfirmed`
+  (`convert-port-unconfirmed`, `exit=2 build=FAIL`), like the library completion's.
+  (3) **There is no second implementation of the carry.** What comes back is the difference between two runs
+  of the conversion's own carry on the as-is tree (as uploaded, and with the rewritten sources in place), and
+  the step refuses when the first of them does not equal the stored record (`view-differs`).
+  (4) **An answer is checked before it is believed**: its format; its placement (a helper file declares exactly
+  one top-level type, the class file exactly the top-level types of its as-is file, every path inside the
+  view); no framework type and no left class any more (`port.still_uses`); and every member its bean
+  definitions need is still DECLARED with its shape (`port.bean_mismatch`). A call of a name is not a
+  declaration; a member may be inherited from a superclass that is a source file of the view (a helper of
+  the answer, a class of the project); under a library superclass a missing member is a finding only when the
+  as-is class had it within the view (what the as-is took from the framework cannot be judged); the as-is
+  side is read from the files as they were before the step put any answer in. Every candidate
+  keeps the public setters of its as-is file (the definition of a subclass that only waited is restored as
+  it stands and may set an inherited property; no build sees that), a class that is a bean also its
+  constructor parameter counts, except one whose parameter is a framework type. **The check asks only for what Spring needs**: every rule beyond that
+  refused a correct answer (a setter moved to a new base class, a framework-injected setter removed).
+  (5) **A source that holds a value the prompt mask hides is never sent** (`not-asked-masked`, no LLM call): a
+  rewrite made without the value would lose it silently.
+  (6) **The application is not started.** So every class the step brings is listed in both reports as "check
+  its behaviour" with what the LLM said it assumed; an interceptor or a scheduler is rewritten but not
+  registered, and named; and an applied port is never silent (a record that could not be written in full
+  still leaves a hand-over line naming the commit).
+  (7) **A status other than `applied` holds no commit and no row of a rewritten class**, and every class the
+  step had brought in or was about to (rewritten or not) is `rolled-back`, also when the step ended before
+  anything was applied: the reports say "not kept", never "put in and taken out".
+  (8) **A rewritten class is shown against its original.** The `ported` rows carry `source` (the path in the
+  upload) and the code-change list and view compare with the first commit's file; "new file, +80" for a class
+  with one changed import told the reader nothing.
+  (9) **The generated application scans its own package.** A carried class with a registering annotation under
+  it IS registered: no `not-scanned` row (this corrects v2.1z-do, also with the port off), and none for a
+  class that a kept bean definition defines, wherever it lies. When a kept
+  definition of a carried context file defines such a class under another bean name, the class is a bean
+  twice and an injection by type stops the start-up: the row `registered-twice` names it with the two ways
+  out. The scan's name is known only from ONE plain string literal (or the default name): a constant, a
+  concatenation or two registering annotations is "not known" and gives no row, and an `abstract`
+  or `factory-bean` definition is no bean of the class. Named, not prevented: keeping XML-defined classes out of the generated
+  application's scan was put to the user as the next piece of work.
+  Known limits are in the contract; the ones a company run will meet first: OpenRewrite renames a `javax`
+  class name inside a carried context file, the file then differs from the conversion commit's and NONE of
+  its beans is restored (`not-restored`); a framework type named only inside a built string or with a unicode
+  escape passes the checks; `target/` of a rolled-back step is stale when the base build could not run. Not
+  checked: a real LLM (every run here replays answers), a real framework project, Job mode, the chained
+  remediation after a roll-back. Mine, told to the user and not answered yet: every rewritten class is
+  「동작 확인 필요」, a helper type may stand in for a public framework type, interceptors and schedulers are
+  not registered, 30 classes and two asks per class, and no start check inside the run (theirs to switch on).
+  **Lessons:** the reviewer who STARTED a project with the whole real shape found the one start failure, and
+  its cause lay in part 1: the carry forgot the scan that the GENERATED application does by itself. When a
+  step adds something that registers, scans or imports, list first what the generated side already does on
+  its own. Each check on an LLM answer that a fix round made stricter refused correct answers in the next
+  pass: after tightening such a check, ask the reviewer for the correct answers it now refuses. A rule that
+  reads source text knows only the plain shape (one string literal); everything else is "not known", and not
+  known writes no row. Every "confirm it and pin it by a test" item of a fix list found a real defect (a
+  roll-back list that missed the classes which only came in, a `factory-bean` definition asked for a static
+  method). The last findings were sentences, found by reading the rendered reports of runs that ended early:
+  a sentence about a roll-back must be true when nothing was ever applied. A fix list sent while a reviewer
+  measures makes part of its report about older code: send it, and weigh the report by the time of the
+  change. A fixture change broke five tests in three other owners' files, and a README sentence was changed
+  by the very mask it described: a brief that changes a fixture names every test that reads it. A rule
+  "not judged when X cannot be read" must ask who decides X: my first rule let an ANSWER switch the setter
+  check off by naming any library superclass, and the side a check compares against was read from a tree the
+  step itself had already changed (a rewritten superclass). Judge against the as-is, and read the as-is from
+  what it was. The last gap came from asking who else depends on what an answer may change: a class that is
+  NOT rewritten inherits from one that is, and its bean definition comes back as it stands.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

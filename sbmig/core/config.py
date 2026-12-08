@@ -1253,6 +1253,12 @@ class ConvertConfig(BaseModel):
     carry_own: bool = True
     # 프레임워크가 제공하는 클래스의 패키지 앞부분. 프레임워크 jar를 읽지 못하는 환경에서만 적는다
     framework_packages: list[str] = Field(default_factory=list)
+    # true면 프레임워크를 써서 옮기지 못한 클래스를 빌드가 통과한 뒤 LLM으로 옮겨 쓰고 그 빈 정의를 되살린다
+    port: bool = True
+    # 한 실행에서 LLM에 맡기는 클래스 수의 상한. 1보다 작은 값은 설정을 읽을 때 거절한다
+    port_max_classes: int = Field(default=30, ge=1)
+    # 이 크기(KB)를 넘는 소스 파일은 LLM에 맡기지 않는다. 1보다 작은 값은 설정을 읽을 때 거절한다
+    port_max_source_kb: int = Field(default=64, ge=1)
 
     def available(self) -> bool:
         """전환을 쓸 수 있으면 True를 반환한다. ``enabled``만 본다."""

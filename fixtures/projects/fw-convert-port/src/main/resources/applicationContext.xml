@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+  <!-- the datasource: moved to application.yml by the conversion -->
+  <bean id="dataSource" class="org.apache.commons.dbcp2.BasicDataSource" destroy-method="close">
+    <property name="driverClassName" value="${jdbc.driver}"/>
+    <property name="url" value="${jdbc.url}"/>
+    <property name="username" value="${jdbc.user}"/>
+    <property name="password" value="${jdbc.password}"/>
+  </bean>
+
+  <!-- carried by the conversion: plain classes -->
+  <bean id="greetingFormatter" class="com.example.desk.support.GreetingFormatter">
+    <property name="prefix" value="("/>
+    <property name="suffix" value=")"/>
+  </bean>
+  <bean id="counterStore" class="com.example.desk.support.CounterStore">
+    <property name="start" value="1000"/>
+  </bean>
+
+  <!-- left by the conversion (their classes use the framework or refer to such a class); the port step brings them back -->
+  <bean id="maskingService" class="com.example.desk.service.MaskingService">
+    <property name="formatter" ref="greetingFormatter"/>
+    <property name="keep" value="2"/>
+  </bean>
+  <bean id="statusReporter" class="com.example.desk.support.StatusReporter">
+    <constructor-arg value="desk"/>
+  </bean>
+  <bean id="invoiceNumberer" class="com.example.desk.support.InvoiceNumberer">
+    <property name="prefix" value="DSK"/>
+    <property name="counter" ref="counterStore"/>
+  </bean>
+  <bean id="loginCheckHook" class="com.example.desk.web.LoginCheckHook">
+    <property name="headerName" value="X-Desk-User"/>
+  </bean>
+  <bean id="maskedUserResolver" class="com.example.desk.web.MaskedUserResolver">
+    <property name="masking" ref="maskingService"/>
+  </bean>
+
+  <!-- left by the conversion and still left after the port step (the LLM declines AuditBridge) -->
+  <bean id="auditBridge" class="com.example.desk.support.AuditBridge">
+    <property name="channel" value="audit"/>
+  </bean>
+  <bean id="auditReport" class="com.example.desk.support.AuditReport">
+    <property name="bridge" ref="auditBridge"/>
+  </bean>
+</beans>

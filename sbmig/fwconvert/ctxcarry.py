@@ -575,20 +575,23 @@ class _Resolver:
 
 def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource: DatasourceScan, *,
                   boot_module: str, taken: frozenset[str] = frozenset(),
-                  rules: dict[str, Any] | None = None) -> ContextCarry:
+                  rules: dict[str, Any] | None = None, app_package: str | None = None) -> ContextCarry:
     """원본 트리의 빈 설정 파일과 그 파일이 가리키는 properties 파일을 옮길 내용으로 만든다.
     ``own``은 옮긴 클래스와 옮기지 않은 클래스다. ``taken``은 결과 프로젝트에 이미 있는 경로다.
     파일 경로는 출력 루트 기준이고 ``boot_module`` 아래다. 옮길 것이 없으면 빈 결과를 반환한다.
     예외를 던지지 않는다. 내부에서 실패하면 ``errors``에 남긴 빈 결과를 반환한다.
     표(``rules``)가 dict가 아니거나 표의 항목이 빠져 있으면 빠진 항목은 기본 표에서 읽는다.
-    기본 표도 읽지 못하면 아무것도 옮기지 않고 ``errors``에 남긴다."""
+    기본 표도 읽지 못하면 아무것도 옮기지 않고 ``errors``에 남긴다.
+    ``app_package``는 생성한 애플리케이션 클래스의 패키지다. 그 아래 클래스는 그 애플리케이션의 스캔이 등록한다.
+    None이면 모르는 것으로 보고 그 스캔을 세지 않는다."""
     try:
         table = _complete_rules(rules)
         if table is None:
             reason = f"the context carry table {RULES_FILE} could not be read; no bean definition file was carried"
             return ContextCarry(errors=[reason])
         with cx.gc_paused():
-            return _Carry(Path(src_root), own, fw, datasource, boot_module, taken, _Rules(table)).run()
+            return _Carry(Path(src_root), own, fw, datasource, boot_module, taken, _Rules(table),
+                          app_package=app_package).run()
     except Exception as e:  # noqa: BLE001 - 프로젝트 파일 때문에 전환 전체를 멈추지 않는다
         return ContextCarry(errors=[f"context carry stopped: {e.__class__.__name__}"])
 
@@ -615,8 +618,9 @@ class _Carry:
     """빈 설정 옮기기 한 번의 상태를 담는 클래스."""
 
     def __init__(self, root: Path, own: OwnCarry, fw: FrameworkTypes, ds: DatasourceScan, boot: str,
-                 taken: frozenset[str], rules: _Rules) -> None:
+                 taken: frozenset[str], rules: _Rules, app_package: str | None = None) -> None:
         self.root, self.own, self.fw, self.ds, self.rules = root, own, fw, ds, rules
+        self.app_package = app_package
         self.res_dir = posixpath.join(boot.strip("/"), "src/main/resources") if boot.strip("/") else "src/main/resources"
         self.used: set[str] = set(taken)
         self.result = ContextCarry()
@@ -1280,6 +1284,7 @@ class _Carry:
                 return ""
             # 프로젝트의 파일이므로 바이트를 그대로 옮긴다. 값은 어떤 행에도 쓰지 않는다
             self.result.files.append(CarriedBytes(path=out, text=data.decode("latin-1"), data=data))
+            self.result.sources[out] = rel
             carried_props.append(rel)
             return cp
 
@@ -1429,6 +1434,7 @@ class _Carry:
             edits += [e for e in prop_edits.get(f.rel, []) if not inside.inside(e.start)]
             data = cx.apply_spans(doc.data, edits)
             self.result.files.append(CarriedBytes(path=f.out, text=data.decode(doc.encoding, "replace"), data=data))
+            self.result.sources[f.out] = f.rel
         self.result.counts["context_files"] = len(carried)
 
     def _import_value(self, f: _File, imp: _Import) -> str | None:
@@ -1470,8 +1476,42 @@ class _Carry:
             simple = annotation.lstrip("@").rsplit(".", 1)[-1]
             kinds = {simple, *_STEREO_PARENTS.get(simple, ())}
             covered = any(any(p.match(pkg) for p in pats) and not kinds & set(excluded) for pats, excluded in scans)
-            if not covered:
-                self.row(KIND_CLASS, fqn, "not-scanned", file=self.own.carried.get(fqn, ""), ref=annotation)
+            app = self.app_package
+            # 생성한 애플리케이션 클래스의 패키지 아래는 그 애플리케이션의 스캔이 등록한다
+            by_app = bool(app) and (pkg == app or pkg.startswith(app + "."))
+            if not covered and not by_app:
+                # 남긴 빈 정의가 이 클래스를 정의하면 XML로 등록되는 빈이다
+                if not self._definitions(carried, fqn):
+                    self.row(KIND_CLASS, fqn, "not-scanned", file=self.own.carried.get(fqn, ""), ref=annotation)
+            elif by_app and not covered:
+                names = self._defined_elsewhere(carried, fqn)
+                if names:
+                    self.row(KIND_CLASS, fqn, "registered-twice", file=self.own.carried.get(fqn, ""),
+                             ref=", ".join(names))
+
+    def _definitions(self, carried: list[_File], fqn: str) -> list[_Decl]:
+        """옮긴 파일에 남긴 빈 정의 가운데 클래스가 ``fqn``이고 abstract가 아닌 것을 반환한다.
+        profile이 붙은 ``<beans>`` 안의 정의도 센다. factory-bean이 있는 정의는 그 class로 빈을 만들지 않으므로 세지 않는다."""
+        out: list[_Decl] = []
+        for f in carried:
+            for d in f.decls:
+                if (d.keep and d.kind == "bean" and d.el.local == "bean" and d.el.get("class").strip() == fqn
+                        and d.el.get("abstract").strip().lower() != "true" and not d.el.get("factory-bean").strip()):
+                    out.append(d)
+        return out
+
+    def _defined_elsewhere(self, carried: list[_File], fqn: str) -> list[str]:
+        """남긴 빈 정의 가운데 클래스가 ``fqn``이고 스캔이 주는 이름과 다른 이름으로 정의한 것의 이름을 반환한다.
+        스캔과 같은 이름으로 정의한 것은 같은 빈이므로 세지 않는다. abstract 정의는 빈을 만들지 않으므로 세지 않는다.
+        스캔이 주는 이름을 모르면 빈 목록이다."""
+        scan = self.own.scan_names.get(fqn, "")
+        if not scan:
+            return []
+        names: set[str] = set()
+        for d in self._definitions(carried, fqn):
+            if scan not in d.names:
+                names.update(d.names or [d.label])
+        return sorted(n[:NAME_CAP] for n in names)
 
 
 @dataclass

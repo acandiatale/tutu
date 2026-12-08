@@ -30,7 +30,8 @@
       "regex:aborted.*",
       "framework-project",
       "restructure-failed",
-      "hollow-reactor"
+      "hollow-reactor",
+      "own-code-ported"
     ],
     "journal_events": [
       {
@@ -59,14 +60,16 @@
       },
       {
         "event": "convert_carry",
-        "carried.classes": 21,
+        "carried.classes": 22,
         "carried.libraries": 3,
         "module": "shopApp-boot",
         "counts.class:uses-framework": 2,
         "counts.class:refers-to-left": 1,
         "counts.library:framework": 1,
         "counts.library:container": 1,
-        "carried.jars": 1
+        "carried.jars": 1,
+        "counts.class:registered-twice": 1,
+        "counts.class:not-scanned": 1
       },
       {
         "event": "framework_check",
@@ -115,6 +118,15 @@
       },
       {
         "event": "verify_loop_start"
+      },
+      {
+        "event": "convert_port"
+      },
+      {
+        "event": "convert_port_try"
+      },
+      {
+        "event": "convert_port_build"
       }
     ],
     "journal_sequence": [
@@ -647,6 +659,50 @@
             "WEB-INF/lib-provided/example-seal-1\\.0\\.jar"
           ],
           "absent": []
+        }
+      },
+      {
+        "file_exists": {
+          "path": "shopApp-boot/src/main/java/com/example/shop/shopApp/support/ShopClock.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shopApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"clock\" class=\"com.example.shop.shopApp.support.ShopClock\"/>"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "shopApp-boot/target/shopApp.war",
+          "present": [
+            "WEB-INF/classes/com/example/shop/shopApp/support/ShopClock\\.class",
+            "WEB-INF/classes/com/example/shop/extra/AuditTrail\\.class"
+          ],
+          "absent": []
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `class:registered-twice` (1): carried and registered twice: the generated application's component scan registers it and a carried bean definition defines the same class under another name"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "  - `com.example.shop.shopApp.support.ShopClock` (file `shopApp-boot/src/main/java/com/example/shop/shopApp/support/ShopClock.java`, ref `clock`)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "  - `com.example.shop.extra.AuditTrail` (file `shopApp-boot/src/main/java/com/example/shop/extra/AuditTrail.java`, ref `@Component`)"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "../convert/port"
         }
       }
     ]

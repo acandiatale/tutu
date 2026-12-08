@@ -134,6 +134,13 @@ FLAG_TIDY_UNCONFIRMED = "version-tidy-unconfirmed"
 UNRESOLVED_NOTE_RE = re.compile(r"(?:recipe sets? (?P<sets>[\w ,/.-]{1,200}?) )?left out: (?P<ga>[\w.-]+:[\w.-]+) "
                                 r"(?:not found|did not answer|could not be resolved)")
 FLAG_COMPLETION_UNCONFIRMED = "library-completion-unconfirmed"
+# 프레임워크를 쓰던 클래스를 옮겨 쓴 결과를 되돌리지 못했을 때의 플래그(sbmig.loop.convert와 같은 값)
+FLAG_PORT_UNCONFIRMED = "convert-port-unconfirmed"
+# 옮겨 쓰기를 하지 않은 이유 가운데 기록을 남기지 않는 것
+PORT_NO_TRACE = frozenset({"off", "flow", "dry-run", "not-converted", "nothing-left"})
+# 옮겨 쓰기 단계 앞의 검사가 반환하는 이유 전체. 기록을 남기지 않는 것도 포함한다
+PORT_GATE_REASONS = ("off", "flow", "dry-run", "not-converted", "nothing-left", "stopped", "build-not-passed",
+                     "no-view", "no-llm", "time-budget")
 COMPLETION_UNCONFIRMED_IGNORED_LINE = (
     "end-of-life library completion: {files} could not be put back after a failed try: the project's ignore rules "
     "hide {them} and sbmig keeps no copy of ignored files above the shield's limits, so {files} still {hold} what "
@@ -530,6 +537,11 @@ class Orchestrator:
         self._rewrite_failures: list[tuple[str, list[str], str]] = []   # 실패한 변환 단계, 레시피 세트, 원인
         self._review_usage: dict[str, LLMUsage] = {}       # 구조 검토의 모델별 LLM 사용량
         self._completion_attempts: list[Any] = []          # 지원 종료 라이브러리 마무리의 시도. LLM 사용량에만 센다
+        self._port_usage: dict[str, LLMUsage] = {}         # 프레임워크 클래스 옮겨 쓰기의 모델별 LLM 사용량
+        self._port_unconfirmed = False
+        self._convert_rules: Any = None                    # 전환에 쓴 규칙. 옮겨 쓰기 단계가 다시 쓴다
+        self._convert_options: Any = None                  # 전환에 쓴 ConvertOptions
+        self._convert_view: Optional[Path] = None          # 남겨 둔 as-is 사본 폴더(convert/asis)
         self._review_commit_pre: str | None = None          # 구조 검토 커밋 직전의 HEAD
         self._review_guide_source = ""                     # 구조 검토 안내를 쓴 쪽, "llm" 또는 "sbmig"
         self._restructure_results: list[Any] = []          # 이번 실행의 RestructureResult 목록, 구조 검토의 입력
@@ -778,6 +790,10 @@ class Orchestrator:
         self._completion_attempts = []
         self._completion_unconfirmed = False
         self._llm_exhausted_before_completion = False
+        self._port_usage = {}
+        self._port_unconfirmed = False
+        self._convert_rules = self._convert_options = None
+        self._convert_view = None
         self._packaging = None
         self._packaging_asis = None
         self._normalization = None
@@ -951,6 +967,7 @@ class Orchestrator:
         return self.final_builds_passed() \
             and "restructure-failed" not in flags and "hollow-reactor" not in flags \
             and FLAG_TIDY_UNCONFIRMED not in flags and FLAG_COMPLETION_UNCONFIRMED not in flags \
+            and FLAG_PORT_UNCONFIRMED not in flags \
             and not (self.reduced_scope and self.conversion_failed) \
             and not _aborted(flags)
 
@@ -963,7 +980,8 @@ class Orchestrator:
         # 빌드 뒤 버전 정리가 pom을 되돌리지 못했으면 결과 트리를 확인한 빌드가 없다
         return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
             and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False) \
-            and not getattr(self, "_completion_unconfirmed", False)
+            and not getattr(self, "_completion_unconfirmed", False) \
+            and not getattr(self, "_port_unconfirmed", False)
 
     @property
     def conversion_failed(self) -> bool:
@@ -1419,6 +1437,8 @@ class Orchestrator:
             boot_version=str(getattr(target, "spring_boot_version", "") or ""), group_id=group_id,
             version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}),
             **self._carry_options(ccfg, lookup))
+        # 같은 프로세스가 빌드 뒤 옮겨 쓰기 단계에서 같은 규칙과 옵션으로 다시 계산한다
+        self._convert_rules, self._convert_options = rules, options
         conv_dir = self.ws.run_dir / cv.CONVERT_DIR
         out_root = conv_dir / "out"
         try:
@@ -1541,7 +1561,8 @@ class Orchestrator:
 
         `cv.TreeSwap`: every top-level entry except `.git` / `.sbmig` is renamed into `<run dir>/convert/asis/`,
         the generated files are moved in, the ignore lines go to `.git/info/exclude`, the commit is made, and
-        only then the aside folder is removed. On a failure (any BaseException): generated entries removed,
+        only then the aside folder is removed (kept for the port step when `_port_may_run`, docs/INTERFACES.md
+        "v2.1z-dp"; removed by that step or `_finalize`). On a failure (any BaseException): generated entries removed,
         entries renamed back, `.git/info/exclude` restored, the index reset to the as-is commit (`git reset -q
         <as-is>`, working tree untouched), the abort recorded; a non-Exception (KeyboardInterrupt, SystemExit) is
         raised again after that. Marker `<run dir>/convert/swap.json` (written before the first rename): `state`
@@ -1596,10 +1617,14 @@ class Orchestrator:
         except OSError as e:
             log.warning("framework conversion: %s was not removed: %s", marker, e)
         cv.remove_empty_dirs(out_root)
-        try:
-            swap.finish()
-        except OSError as e:
-            log.warning("framework conversion: the moved-aside as-is files were not removed from %s: %s", aside, e)
+        if self._port_may_run(result):
+            # 빌드 뒤 옮겨 쓰기 단계가 전환이 읽은 그대로의 트리를 다시 읽는다. 그 단계나 _finalize가 지운다
+            self._convert_view = aside
+        else:
+            try:
+                swap.finish()
+            except OSError as e:
+                log.warning("framework conversion: the moved-aside as-is files were not removed from %s: %s", aside, e)
         return self._convert_done(report, result, fw_name, sha, removed)
 
     def _swap_failed(self, report: RunReport, err: BaseException, swap: Any, asis: str, aside: Path, marker: Path,
@@ -3366,6 +3391,8 @@ class Orchestrator:
         구조를 유지하는 실행이면 접수가 만든 임시 루트 pom을 여기서 지운다. 이어지는 취약점 조치보다 먼저다."""
         if stop_after is not None and stop_after != Phase.VERIFY:
             self._stop(stop_after, stop_after)
+        # 프레임워크 클래스 옮겨 쓰기가 먼저다. 마무리, 버전 정리, 산출물 비교가 최종 소스를 본다
+        self._convert_port(report, stop_after)
         # 라이브러리 마무리는 의존성을 더할 수 있어서 버전 정리보다 먼저 한다. 둘 다 임시 루트 pom을 지우기 전에 한다
         self._library_completion(report, stop_after)
         # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
@@ -3784,6 +3811,303 @@ class Orchestrator:
         self.ws.journal({"event": "library_completion_unconfirmed", "base": base, "files": files[:20]})
         log.error("library completion: %s could not be put back; no build confirmed the delivered tree",
                   ", ".join(files) or "the project")
+
+    # ------------------------------------------------------------------ 프레임워크를 쓰던 클래스 옮겨 쓰기
+    def _port_may_run(self, result: Any) -> bool:
+        """전환 커밋 직후 as-is 사본을 남겨 둘지 정한다. 옮겨 쓰기 단계가 돌 수 있을 때만 True다.
+
+        docs/INTERFACES.md "v2.1z-dp" part 1: both switches on, flow `full`, not a dry run, and the carry left at
+        least one class with why `uses-framework`."""
+        ccfg = getattr(self.cfg, "convert", None)
+        if ccfg is None or not bool(getattr(ccfg, "port", False)) or not bool(getattr(ccfg, "carry_own", False)):
+            return False
+        if self._flow != FLOW_FULL or self._dry_run:
+            return False
+        own = getattr(result, "own", None)
+        return any(getattr(r, "kind", "") == "class" and getattr(r, "why", "") == "uses-framework"
+                   for r in list(getattr(own, "rows", None) or []))
+
+    def _remove_port_view(self) -> None:
+        """남겨 둔 as-is 사본 폴더를 지운다. 지우지 못하면 WARNING만 남긴다."""
+        view = getattr(self, "_convert_view", None)
+        if view is None:
+            return
+        self._convert_view = None
+        try:
+            from sbmig.loop import convert as cv
+            if view.exists() or view.is_symlink():
+                cv.TreeSwap(self.ws.root, view).finish()
+        except OSError as e:
+            log.warning("framework port: the as-is copy %s was not removed: %s", view, e)
+
+    def _port_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
+        """이 실행이 옮겨 쓰기를 하지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+        ``off``, ``flow``, ``dry-run``, ``not-converted``, ``nothing-left``는 기록을 남기지 않는 이유다.
+
+        Order and codes: docs/INTERFACES.md "v2.1z-dp" part 1 (gate)."""
+        ccfg = getattr(self.cfg, "convert", None)
+        if ccfg is None or not bool(getattr(ccfg, "port", False)) or not bool(getattr(ccfg, "carry_own", False)):
+            return "off"
+        if self._flow != FLOW_FULL:
+            return "flow"
+        if self._dry_run or "dry-run" in report.flags:
+            return "dry-run"
+        conv = report.conversion
+        if conv is None or not getattr(conv, "converted", False):
+            return "not-converted"
+        if not int((getattr(conv, "own_left_counts", None) or {}).get("class:uses-framework", 0) or 0):
+            return "nothing-left"
+        if stop_after is not None or self.abort_reason is not None or _aborted(report.flags):
+            return "stopped"
+        fn = getattr(self.ws, "stop_requested", None)
+        try:
+            if callable(fn) and fn():
+                return "stopped"
+        except Exception:  # noqa: BLE001 - 확인하지 못하면 멈춘 것으로 본다
+            return "stopped"
+        if not self.build_succeeded(report):
+            return "build-not-passed"
+        from sbmig.loop import convert as cv
+        view = self._convert_view
+        if view is None or not view.is_dir() or view.is_symlink() or self._convert_rules is None \
+                or self._convert_options is None \
+                or not (self.ws.run_dir / cv.CONVERT_DIR / cv.CARRY_FILE).is_file():
+            return "no-view"
+        loop = self.loop
+        if self.budget.llm_off or not self.budget.llm_allowed() or (
+                loop is not None and (loop.llm_unavailable or loop.llm_config_error)):
+            return "no-llm"
+        if self.budget.time_exceeded():
+            return "time-budget"
+        return ""
+
+    def _port_llm(self) -> Any:
+        """옮겨 쓰기에 쓸 LLM 클라이언트를 만든다. 호출마다 실행 예산에서 1회를 빼고 사용량을 따로 모은다."""
+        return _BudgetedLLM(self.llm_client(), self.budget, sink=self._port_usage, default_model=self.cfg.llm.model)
+
+    def _port_build(self, label: str) -> tuple[bool, list[BuildResult]]:
+        """계획한 최종 빌드를 검증 단계와 같은 명령과 대상으로 한 번씩 다시 실행한다. 모두 통과하면 (True, 결과)다.
+        결과는 오류 목록, 수정 루프, KB에 넣지 않는다. 로그와 저널(``convert_port_build``)에만 남긴다."""
+        results: list[BuildResult] = []
+        for step in self._verify_steps():
+            _goal, _flags, build = self._verify_builder(step, label=label)
+            res = build()
+            results.append(res)
+            log.info("프레임워크 클래스 옮겨 쓰기: 다시 빌드 %s (%s): %s", label, step.id,
+                     "BUILD SUCCESS" if res.ok else f"{res.error_count} error(s)")
+            self.ws.journal({"event": "convert_port_build", "label": label, "step": step.id,
+                             "target": step.target, "ok": res.ok, "errors": res.error_count, "log": res.log_path})
+            if not res.ok:
+                return False, results
+        return bool(results), results
+
+    def _convert_port(self, report: RunReport, stop_after: Phase | None) -> None:
+        """빌드가 통과한 전환 실행에서 프레임워크를 써서 남은 클래스를 LLM으로 옮겨 쓴다. 예외를 던지지 않는다.
+        계획한 최종 빌드가 통과할 때만 결과를 남기고, 아니면 되돌린다. 실행의 성공 여부는 바꾸지 않는다.
+        트리를 되돌리지 못한 경우에만 실행이 성공이 아니다(``convert-port-unconfirmed``).
+
+        docs/INTERFACES.md "v2.1z-dp" parts 1, 2 and 5. A reason of `PORT_NO_TRACE` leaves no record at all; the
+        other gate reasons are `port_status = "skipped"` with the journal event `convert_port`."""
+        try:
+            why = self._port_not_for(report, stop_after)
+        except Exception as e:  # noqa: BLE001 - 옮겨 쓰기 때문에 실행 결과가 바뀌지 않게 한다
+            log.warning("framework port not started: %s: %s", type(e).__name__, e)
+            self._remove_port_view()
+            return
+        if why in PORT_NO_TRACE:
+            self._remove_port_view()
+            return
+        from .port_step import PortOutcome, run_port
+        t0 = self.clock()
+        outcome: Any = None
+        try:
+            if why:
+                outcome = PortOutcome(status="skipped", reason=why)
+            else:
+                with stage("verify"):
+                    outcome = run_port(self, report)
+            self._port_record(report, outcome)
+        except Exception as e:  # noqa: BLE001 - 옮겨 쓰기 때문에 실행 결과가 바뀌지 않게 한다
+            try:
+                log.warning("framework port failed: %s: %s", type(e).__name__, e)
+                # 기록하다 실패해도 되돌리지 못한 트리의 판정은 남긴다
+                if getattr(outcome, "status", "") == "unconfirmed":
+                    self._port_verdict(report, outcome)
+            except Exception:  # noqa: BLE001 - 이 처리기는 어떤 경우에도 예외를 던지지 않는다
+                self._port_unconfirmed = self._port_unconfirmed or getattr(outcome, "status", "") == "unconfirmed"
+        finally:
+            self._remove_port_view()
+            self._timed("convert_port", t0)
+
+    def _port_record(self, report: RunReport, outcome: Any) -> None:
+        """옮겨 쓰기 결과를 ``report.conversion``, convert/carry.json, summary.json, 플래그, 인수인계 줄, 저널에 남긴다.
+        반영한 경우에는 옮긴 것과 옮기지 않은 것의 기록도 최종 트리 기준으로 다시 채운다.
+        반영한 결과의 기본 사실(상태, 커밋, 플래그, 인수인계 줄)은 나머지 기록보다 먼저 하나씩 따로 남긴다.
+
+        docs/INTERFACES.md "v2.1z-dp" part 5. When the rest of the record of an applied port cannot be written, one
+        more hand-over line (`cv.PORT_RECORD_INCOMPLETE_LINE`) names the commit; no status or verdict changes."""
+        from sbmig.loop import convert as cv
+        info = report.conversion
+        # 판정과 넘겨줄 빌드 결과는 기록 파일을 쓰기 전에 정한다
+        if outcome.status == "unconfirmed":
+            self._port_verdict(report, outcome)
+        applied = outcome.status == "applied" and outcome.final_result is not None
+        if applied:
+            self._port_applied_facts(report, info, outcome)
+        complete = True
+        try:
+            if info is not None:
+                complete = self._port_record_rest(report, info, outcome, applied)
+        except Exception as e:  # noqa: BLE001 - 나머지 기록이 실패해도 반영한 사실은 남긴다
+            log.warning("framework port: the record was not completed: %s: %s", type(e).__name__, e)
+            complete = False
+        if applied:
+            if not complete:
+                self._port_guarded(lambda: self._port_line(report, cv.port_record_incomplete_line(outcome.commit)))
+            # 반영한 줄은 늘 마지막 줄이다
+            self._port_guarded(lambda: self._port_last_line(report, info, outcome))
+        counts = cv.port_counts(outcome)
+        self._port_guarded(lambda: self.ws.journal({
+            "event": "convert_port", "status": outcome.status, "reason": outcome.reason, "counts": counts,
+            "seconds": outcome.seconds, "commit": outcome.commit}))
+        log.info("프레임워크 클래스 옮겨 쓰기: %s%s (옮겨 씀 %d, 함께 들어감 %d, 남음 %d, 빌드 %d, LLM %d회)",
+                 outcome.status, f" ({outcome.reason})" if outcome.reason else "", counts["ported"],
+                 counts["unlocked"], counts["left"], counts["builds"], counts["llm_calls"])
+
+    @staticmethod
+    def _port_guarded(fn: Callable[[], Any]) -> bool:
+        """한 부분을 실행하고 성공했는지 반환한다. 실패해도 예외를 던지지 않는다."""
+        try:
+            fn()
+            return True
+        except Exception as e:  # noqa: BLE001 - 한 문장이 실패해도 다음 문장은 실행한다
+            log.warning("framework port: a part of the record failed: %s: %s", type(e).__name__, e)
+            return False
+
+    def _port_last_line(self, report: RunReport, info: Any, outcome: Any) -> None:
+        from sbmig.loop import convert as cv
+        module = str(getattr(info, "own_module", "") or "") or str(outcome.module or "")
+        line = cv.port_applied_line(outcome, module)
+        lines = report.manual_followups
+        while line in lines:
+            lines.remove(line)
+        lines.append(line)
+
+    def _port_line(self, report: RunReport, line: str) -> None:
+        if line not in report.manual_followups:
+            report.manual_followups.append(line)
+
+    def _port_applied_facts(self, report: RunReport, info: Any, outcome: Any) -> None:
+        """반영한 옮겨 쓰기의 기본 사실을 하나씩 따로 남긴다. 한 가지가 실패해도 나머지는 남는다."""
+        from sbmig.loop import convert as cv
+
+        def results() -> None:
+            if outcome.results:
+                self._verify_results = list(outcome.results)
+                report.final_build = outcome.results[-1]
+
+        def facts() -> None:
+            info.port_status, info.port_commit = "applied", str(outcome.commit or "")
+
+        module = str(getattr(info, "own_module", "") or "") or str(outcome.module or "")
+        self._port_guarded(results)
+        if info is not None:
+            self._port_guarded(facts)
+        self._port_guarded(lambda: self._flag(cv.FLAG_PORTED))
+        self._port_guarded(lambda: self._port_line(report, cv.port_applied_line(outcome, module)))
+
+    def _port_record_rest(self, report: RunReport, info: Any, outcome: Any, applied: bool) -> bool:
+        """옮겨 쓰기의 나머지 기록을 부분마다 따로 남긴다. 모두 남겼으면 True를 반환한다.
+        한 부분이 실패해도 나머지 부분은 남긴다. 옮긴 것의 기록을 새로 만들지 못하면 carry.json은 있던 기록을 둔다."""
+        from sbmig.fwconvert import carry
+        from sbmig.loop import convert as cv
+        ok = True
+        old: dict[str, str] = {}
+
+        def lines_before() -> None:
+            old["carried"] = carry.carried_line(dict(info.carried), info.own_module) \
+                if any(info.carried.values()) else ""
+            old["left"] = carry.left_line(int(info.own_left_total), dict(info.own_left_counts)) \
+                if carry.left_count(int(info.own_left_total), dict(info.own_left_counts)) else ""
+
+        carry_ok = False
+        if applied:
+            ok &= self._port_guarded(lines_before)
+            carry_ok = self._port_guarded(lambda: cv.apply_carry(info, outcome.final_result, self.cfg))
+            ok &= carry_ok
+        ok &= self._port_guarded(lambda: cv.apply_port(info, outcome, self.cfg))
+        if carry_ok and "carried" in old:
+            ok &= self._port_guarded(lambda: self._port_carry_lines(report, info, old["carried"], old["left"]))
+        conv_dir = self.ws.run_dir / cv.CONVERT_DIR
+        path = conv_dir / cv.CARRY_FILE
+        record: dict[str, Any] = {}
+
+        def existing() -> None:
+            if path.is_file():
+                record.update(json.loads(path.read_text(encoding="utf-8")))
+
+        def fresh() -> None:
+            made = cv.carry_record(outcome.final_result, self.cfg)
+            record.clear()
+            record.update(made)
+
+        # 옮긴 것의 기록을 새로 만들지 못하면 있던 기록을 그대로 두고 port만 바꾼다
+        ok &= self._port_guarded(existing)
+        if carry_ok:
+            ok &= self._port_guarded(fresh)
+
+        def port_key() -> None:
+            record["port"] = cv.port_record(outcome, self.cfg)
+
+        ok &= self._port_guarded(port_key)
+        ok &= self._port_guarded(lambda: path.write_text(json.dumps(record, ensure_ascii=False, indent=2),
+                                                         encoding="utf-8"))
+        ok &= self._port_guarded(lambda: (conv_dir / "summary.json").write_text(info.model_dump_json(indent=2),
+                                                                               encoding="utf-8"))
+        return bool(ok)
+
+    def _port_verdict(self, report: RunReport, outcome: Any) -> None:
+        """되돌리지 못한 옮겨 쓰기를 판정에 남긴다. 플래그와 맨 앞 인수인계 줄을 남기고 실행은 성공이 아니다.
+        판정을 먼저 정하고, 나머지는 하나씩 따로 남긴다. 예외를 던지지 않는다."""
+        self._port_unconfirmed = True
+        head0 = str(getattr(outcome, "head0", "") or "")
+
+        def flag() -> None:
+            from sbmig.loop import convert as cv
+            self._flag(cv.FLAG_PORT_UNCONFIRMED)
+
+        def line() -> None:
+            from sbmig.loop import convert as cv
+            text = cv.port_unconfirmed_line(head0)
+            if text not in report.manual_followups:
+                report.manual_followups.insert(0, text)
+        self._port_guarded(flag)
+        self._port_guarded(line)
+        self._port_guarded(lambda: log.error("framework port: the tree could not be put back to %s; no build "
+                                             "confirmed the delivered tree", (head0 or "?")[:12]))
+
+    def _port_carry_lines(self, report: RunReport, info: Any, old_carried: str, old_left: str) -> None:
+        """옮겨 쓴 뒤 옮긴 것과 옮기지 않은 것의 인수인계 줄을 최종 트리 기준으로 바꾼다. 같은 자리에 넣는다."""
+        from sbmig.fwconvert import carry
+        lines = report.manual_followups
+        new_carried = carry.carried_line(dict(info.carried), info.own_module) if any(info.carried.values()) else ""
+        left_n = carry.left_count(int(info.own_left_total), dict(info.own_left_counts))
+        new_left = carry.left_line(int(info.own_left_total), dict(info.own_left_counts)) if left_n else ""
+        for old, new in ((old_carried, new_carried), (old_left, new_left)):
+            if not old or old == new or old not in lines:
+                continue
+            at = lines.index(old)
+            if new:
+                lines[at] = new
+            else:
+                del lines[at]
+        # 전환 때 옮긴 것이 없었으면 옮긴 것의 줄과 플래그를 새로 남긴다
+        if new_carried and not old_carried:
+            self._flag(carry.FLAG_CARRIED)
+            if new_carried not in lines:
+                lines.append(new_carried)
+        if not left_n and carry.FLAG_LEFT in report.flags:
+            report.flags.remove(carry.FLAG_LEFT)
 
     # ------------------------------------------------------------------ 빌드 뒤 버전 정리
     TIDY_CAPTURE_FILE = "depmgmt-final.json"
@@ -7684,6 +8008,8 @@ class Orchestrator:
             acc(plan_usage, self.cfg.llm.recipe_model or self.cfg.llm.model)
         for k, u in self._review_usage.items():
             acc(u, k or self.cfg.llm.model)
+        for k, u in self._port_usage.items():
+            acc(u, k or self.cfg.llm.model)
         return list(by.values())
 
     def _infra_flags(self, report: RunReport) -> None:
@@ -7798,6 +8124,7 @@ class Orchestrator:
             self._packaging_record(report, rec)
         # 중단되거나 멈춘 실행은 step_finish를 거치지 않는다. 마지막 빌드 뒤인 여기서 임시 루트 pom을 판단한다
         self._remove_generated_root(report)
+        self._remove_port_view()                   # 옮겨 쓰기 단계를 거치지 않은 실행이 남긴 as-is 사본
         self._finalize_normalization(report)
         report.finished_at = utcnow()
         usage = LLMUsage()
@@ -7807,6 +8134,8 @@ class Orchestrator:
         for a in self._completion_attempts:        # 지원 종료 라이브러리 마무리
             usage = usage.add(a.llm_usage)
         for u in self._review_usage.values():      # 구조 검토
+            usage = usage.add(u.model_copy(update={"model": usage.model}))
+        for u in self._port_usage.values():        # 프레임워크 클래스 옮겨 쓰기
             usage = usage.add(u.model_copy(update={"model": usage.model}))
         usage.calls = max(usage.calls, self.budget.llm_calls)
         plan_usage = getattr(getattr(self, "plan", None), "llm_usage", None)
@@ -7835,6 +8164,8 @@ class Orchestrator:
         # 호출 상한(loop.max_llm_calls > 0)에 닿았거나, -1(플릿 전체 예산 소진)인데 LLM이 필요한 케이스가 있었다
         # 마무리 단계가 마지막 남은 호출을 썼으면 그 단계 전에는 다 쓰지 않았다. 그 실행에는 플래그를 붙이지 않는다
         by_completion = bool(self._completion_attempts) and not self._llm_exhausted_before_completion
+        # 옮겨 쓰기는 예산이 남았을 때만 묻는다. 그 단계가 마지막 호출을 썼어도 플래그를 붙이지 않는다
+        by_completion = by_completion or any(u.calls for u in self._port_usage.values())
         if (self.budget.llm_limited and self.budget.llm_exhausted() and not by_completion) or (
                 self.budget.llm_off and any(it.reason.value == "budget_exhausted" for it in self.blocked.items())):
             self._flag("llm-budget-exhausted")

@@ -1,0 +1,6 @@
+{
+  "note": "port of InvoiceNumberer, second ask with the compiler error: String.format, compiles",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.desk\\.support\\.InvoiceNumberer$",
+  "response": "<file path=\"com/example/desk/support/InvoiceNumberer.java\">\npackage com.example.desk.support;\n\n/** Numbers invoices. Bean invoiceNumberer: property prefix, counter (ref counterStore). */\npublic class InvoiceNumberer {\n    private String prefix = \"INV\";\n    private CounterStore counter;\n\n    public void setPrefix(String prefix) {\n        this.prefix = prefix;\n    }\n\n    public void setCounter(CounterStore counter) {\n        this.counter = counter;\n    }\n\n    public String next() {\n        String p = (prefix == null || prefix.trim().isEmpty()) ? \"INV\" : prefix.trim();\n        return p + \"-\" + String.format(\"%08d\", counter.next());\n    }\n}\n</file>\n<assumptions>\nThe framework's defaultIfBlank returned the trimmed prefix or INV for a blank one; the rewrite does the same.\n</assumptions>\n"
+}

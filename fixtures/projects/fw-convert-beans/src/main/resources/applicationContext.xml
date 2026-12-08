@@ -111,6 +111,10 @@
   <!-- own bean whose class uses a vendor jar of WEB-INF/lib that no pom declares -->
   <bean id="sealService" class="com.example.shop.vendor.SealService"/>
 
+  <!-- own @Component class inside the generated application's package tree, defined here under another name: in the
+       result the generated application's scan registers it too (class:registered-twice) -->
+  <bean id="clock" class="com.example.shop.shopApp.support.ShopClock"/>
+
   <!-- second file -->
   <import resource="classpath:context-shop.xml"/>
 </beans>

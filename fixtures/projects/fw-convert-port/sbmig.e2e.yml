@@ -1,0 +1,27 @@
+# Per-fixture config override (fw-convert-port), appended after config/artifacts.local-e2e.yml.
+# A framework project handled the conversion way whose own classes partly use the framework: intake converts and
+# carries what is not entangled with the framework; after the last passing build the port step (convert.port, on by
+# default, not set here) asks the LLM to rewrite the classes left for using the framework and puts back what became
+# carriable.
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+# The company layout with role parents, as fw-convert-beans.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role structure_review);
+# llm-002 … llm-008 answer the port step (replay_role port, match "^port: <FQN>$"; two entries with the same match are
+# served in file order: the first ask, then the second).
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-convert-port/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-convert-port

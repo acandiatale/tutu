@@ -1,0 +1,634 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 8,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-converted",
+      "own-code-carried",
+      "own-code-left",
+      "own-code-ported"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-project",
+      "restructure-failed",
+      "hollow-reactor",
+      "convert-port-unconfirmed",
+      "webxml-not-carried",
+      "llm-budget-exhausted"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "convert"
+      },
+      {
+        "event": "framework_converted",
+        "framework": "Example",
+        "project": "deskApp",
+        "package": "com.example.desk.deskApp",
+        "modules": [
+          "deskApp-boot",
+          "deskApp-domain",
+          "deskApp-service",
+          "deskApp-store"
+        ],
+        "errors": 0,
+        "datasource": "configured:h2",
+        "counts.services": 1,
+        "counts.mappers": 1,
+        "counts.java_files": 8
+      },
+      {
+        "event": "convert_carry",
+        "carried.classes": 2,
+        "carried.context_files": 1,
+        "carried.beans": 2,
+        "module": "deskApp-boot",
+        "imports": 1,
+        "left": 18,
+        "counts.class:uses-framework": 6,
+        "counts.class:refers-to-left": 2,
+        "counts.bean:class-left": 7,
+        "counts.bean:replaced": 1,
+        "counts.library:framework": 1,
+        "counts.library:container": 1
+      },
+      {
+        "event": "framework_check",
+        "found": false
+      },
+      {
+        "event": "plan",
+        "scope": "full",
+        "steps": [
+          "transform.rewrite",
+          "restructure.boot_pom",
+          "restructure.review",
+          "verify.build"
+        ]
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.service.MaskingService",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.AuditBridge",
+        "n": 1,
+        "mode": "port",
+        "status": "blocked",
+        "why": "blocked"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.InvoiceNumberer",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.StatusReporter",
+        "n": 1,
+        "mode": "port",
+        "status": "refused",
+        "why": "still-uses-framework"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.StatusReporter",
+        "n": 2,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.web.LoginCheckHook",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port1",
+        "step": "verify.build",
+        "ok": false,
+        "errors": 1
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.InvoiceNumberer",
+        "n": 2,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port2",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "convert_port",
+        "status": "applied",
+        "reason": "",
+        "counts.candidates": 6,
+        "counts.asked": 5,
+        "counts.ported": 4,
+        "counts.unlocked": 1,
+        "counts.left": 2,
+        "counts.builds": 2,
+        "counts.llm_calls": 7,
+        "counts.beans": 5,
+        "counts.context_files": 1,
+        "counts.helpers": 1,
+        "counts.renamed": 1,
+        "counts.adapted": 0
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_project"
+      },
+      {
+        "event": "framework_convert_skipped"
+      },
+      {
+        "event": "framework_convert_failed"
+      },
+      {
+        "event": "framework_convert_unavailable"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port3"
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port-base"
+      },
+      {
+        "event": "convert_port_try",
+        "mode": "adapt"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.AuditReport"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.web.MaskedUserResolver"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.AuditBridge",
+        "n": 2
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.FileDropClient"
+      },
+      {
+        "event": "convert_carry",
+        "counts.class:not-scanned": 1
+      },
+      {
+        "event": "convert_carry",
+        "counts.class:registered-twice": 1
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "convert_carry",
+        "carried.classes": 2
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.service.MaskingService",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.AuditBridge",
+        "n": 1,
+        "mode": "port",
+        "status": "blocked",
+        "why": "blocked"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.InvoiceNumberer",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.StatusReporter",
+        "n": 1,
+        "mode": "port",
+        "status": "refused",
+        "why": "still-uses-framework"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.StatusReporter",
+        "n": 2,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.web.LoginCheckHook",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port1",
+        "step": "verify.build",
+        "ok": false,
+        "errors": 1
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.desk.support.InvoiceNumberer",
+        "n": 2,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port2",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "convert_port",
+        "status": "applied",
+        "reason": "",
+        "counts.candidates": 6,
+        "counts.asked": 5,
+        "counts.ported": 4,
+        "counts.unlocked": 1,
+        "counts.left": 2,
+        "counts.builds": 2,
+        "counts.llm_calls": 7,
+        "counts.beans": 5,
+        "counts.context_files": 1,
+        "counts.helpers": 1,
+        "counts.renamed": 1,
+        "counts.adapted": 0
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-convert-port",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "deskApp-domain",
+            "deskApp-store",
+            "deskApp-service",
+            "deskApp-boot"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<artifactId>deskApp</artifactId>",
+          "not_contains": "example-fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/pom.xml",
+          "not_contains": "example-fw"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/support/GreetingFormatter.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/support/CounterStore.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/service/MaskingService.java",
+          "contains": "TextMask.mask(",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/service/TextMask.java",
+          "contains": "public final class TextMask",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/support/StatusReporter.java",
+          "contains": "Optional<String> check(",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/support/InvoiceNumberer.java",
+          "contains": "String.format(\"%08d\"",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/support/InvoiceNumberer.java",
+          "not_contains": "padStart"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/web/LoginCheckHook.java",
+          "contains": "implements HandlerInterceptor",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/web/MaskedUserResolver.java",
+          "contains": "import jakarta.servlet.http.HttpServletRequest;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "**/AuditBridge.java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "**/AuditReport.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"maskingService\"",
+          "not_contains": "id=\"auditBridge\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"statusReporter\"",
+          "not_contains": "id=\"auditReport\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"invoiceNumberer\"",
+          "not_contains": "id=\"dataSource\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"loginCheckHook\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"maskedUserResolver\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"greetingFormatter\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"counterStore\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "deskApp-boot/src/main/java/com/example/desk/deskApp/DeskAppApplication.java",
+          "contains": "@ImportResource({\"classpath:applicationContext.xml\"})"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "deskApp-boot/target/deskApp.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "deskApp-boot/target/deskApp.war",
+          "present": [
+            "WEB-INF/classes/com/example/desk/service/MaskingService\\.class",
+            "WEB-INF/classes/com/example/desk/service/TextMask\\.class",
+            "WEB-INF/classes/com/example/desk/support/StatusReporter\\.class",
+            "WEB-INF/classes/com/example/desk/support/InvoiceNumberer\\.class",
+            "WEB-INF/classes/com/example/desk/support/GreetingFormatter\\.class",
+            "WEB-INF/classes/com/example/desk/support/CounterStore\\.class",
+            "WEB-INF/classes/com/example/desk/web/LoginCheckHook\\.class",
+            "WEB-INF/classes/com/example/desk/web/MaskedUserResolver\\.class",
+            "WEB-INF/classes/applicationContext\\.xml"
+          ],
+          "absent": [
+            "WEB-INF/classes/com/example/desk/support/AuditBridge\\.class",
+            "WEB-INF/classes/com/example/desk/support/AuditReport\\.class",
+            "WEB-INF/lib/example-fw-.*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "### Classes rewritten from the framework"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "the LLM rewrote 4 of the 6 classes left for using the framework (5 asked, 7 LLM calls) and 1 more class came into `deskApp-boot` with them; 5 bean definitions were put back"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "framework conversion: 4 class(es) that used the framework were rewritten by the LLM and 1 more were brought into deskApp-boot; the application was not started: check each class listed under \"Classes rewritten from the framework\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"status\": \"applied\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"source\": \"src/main/java/com/example/desk/service/MaskingService.java\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"source\": \"src/main/java/com/example/desk/support/InvoiceNumberer.java\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"source\": \"src/main/java/com/example/desk/support/StatusReporter.java\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"source\": \"src/main/java/com/example/desk/web/LoginCheckHook.java\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"source\": \"src/main/java/com/example/desk/web/MaskedUserResolver.java\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "contains": "\"why\": \"not-asked-masked\""
+        }
+      },
+      {
+        "file_absent": {
+          "path": "**/FileDropClient.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `not-asked-masked` (1): not asked: the source holds a value sbmig never sends to an LLM",
+          "not_contains": "not-a-real-secret"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "not_contains": "not-a-real-secret"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../journal.jsonl",
+          "not_contains": "not-a-real-secret"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "not_contains": "not-a-real-secret"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../sbmig.log",
+          "not_contains": "not-a-real-secret"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "../convert/port"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "../convert/asis"
+        }
+      }
+    ]
+  }
+}

@@ -36,7 +36,12 @@ that chain; else none. A group of ``unversioned_groups`` never gets a version.
 
 Jars (``carry_jars``): every ``*.jar`` of the upload that no pom declares (the caller's list from the analysis' rule,
 else ``bundled_candidates``) is copied byte for byte to ``<boot>/lib/<name>`` as ``CarriedBytes`` and declared
-nowhere; framework jars, container API jars and a second jar of the same name are rows."""
+nowhere; framework jars, container API jars and a second jar of the same name are rows.
+
+Withheld classes (``carry_classes(..., withheld=…)``, docs/INTERFACES.md "v2.1z-dp"): a carriable class named there
+is left with the given class why (``port-failed`` when the why is not a class why) after the ``uses-framework`` rows
+and BEFORE the ``refers-to-left`` closure, so the closure and the context carry follow by the ordinary rules. An
+empty or missing mapping changes nothing."""
 from __future__ import annotations
 
 import io
@@ -45,7 +50,7 @@ import posixpath
 import re
 import stat
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -55,6 +60,7 @@ import yaml
 from sbmig.fwconvert.carry import (
     KIND_CLASS,
     KIND_LIBRARY,
+    WHY,
     FrameworkTypes,
     LeftRow,
     LibraryDep,
@@ -636,12 +642,13 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
     coords: dict[str, set[str]] = {}       # 프로젝트 안 jar의 pom.properties 좌표. 한 번만 읽는다
     for g, a, v in arts:
         data, where = None, ""
+        where_file: Path | None = None      # 읽은 jar가 파일이면 그 경로다
         for rel, path in bundled:
             stem = PurePosixPath(rel).name[:-4]
             if stem == a or (v and stem == f"{a}-{v}") or re.fullmatch(re.escape(a) + r"-\d[\w.\-]*", stem):
                 data, err = _read_capped(path, JAR_MAX_BYTES)
                 if data is not None:
-                    where = rel
+                    where, where_file = rel, path
                     break
                 fw.notes.append(f"{rel}: {err}")
         if data is None:
@@ -652,13 +659,14 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
                 if f"{g}:{a}" in coords[rel]:
                     data, err = _read_capped(path, JAR_MAX_BYTES)
                     if data is not None:
-                        where = rel
+                        where, where_file = rel, path
                         break
         if data is None and v and local_repo is not None:
             f = Path(local_repo) / g.replace(".", "/") / a / v / f"{a}-{v}.jar"
             if _regular(f):
                 data, err = _read_capped(f, JAR_MAX_BYTES)
                 where = f"{a}-{v}.jar (local repository)" if data is not None else ""
+                where_file = f if data is not None else None
                 if data is None:
                     fw.notes.append(f"{g}:{a}:{v}: the local repository file {err}")
         if data is None and v and jar_bytes is not None:
@@ -679,6 +687,8 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
         if pkgs:
             packages |= pkgs
             fw.sources.append(where)
+            if where_file is not None:
+                fw.jar_files.append(str(where_file))
     # 프로젝트 안 jar 가운데 jar 규칙이 프레임워크 jar로 보는 것은 모두 패키지를 보탠다
     for rel, path in bundled:
         if rel in fw.sources:
@@ -692,6 +702,7 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
         if pkgs:
             packages |= pkgs
             fw.sources.append(rel)
+            fw.jar_files.append(str(path))
     fw.packages = frozenset(packages)
     return fw
 
@@ -800,7 +811,15 @@ def read_unit(path: Path, rel: str) -> JavaUnit:
         # UTF-16처럼 NUL이 섞인 파일은 시도한 인코딩으로 읽을 수 없다
         unit.error = "encoding: not readable as text in UTF-8, MS949 or Latin-1"
         return unit
-    unit.text, unit.reencode = _decode_java(data)
+    text, reencode = _decode_java(data)
+    return parse_unit(rel, text, reencode)
+
+
+def parse_unit(rel: str, text: str, reencode: bool = False) -> JavaUnit:
+    """자바 소스 글에서 패키지, 최상위 타입, 임포트를 찾아 ``JavaUnit``으로 반환한다. 파일은 읽지 않는다.
+    패키지나 타입이 없으면 ``error``에 이유가 있다."""
+    unit = JavaUnit(path=rel)
+    unit.text, unit.reencode = text, reencode
     code = strip_java(unit.text)
     unit.code = code
     m = _PACKAGE.search(code)
@@ -903,6 +922,20 @@ def find_candidates(src_root: Path, roots: list[str]) -> tuple[list[tuple[str, P
 class _Refs:
     own: list[str] = field(default_factory=list)       # 참조하는 프로젝트 타입
     fw: str = ""                                        # 처음 찾은 프레임워크 타입
+    fws: list[str] = field(default_factory=list)       # 모은 프레임워크 타입. 모으라고 했을 때만 채운다
+
+
+SEGMENTS_CAP = 64                       # 타입이나 패키지 이름으로 보는 이름의 최대 조각 수
+
+
+def _head(name: str, k: int = SEGMENTS_CAP) -> str:
+    """점으로 이은 이름의 앞 ``k``조각을 반환한다. 이름 길이에 비례하는 시간만 쓴다."""
+    i = -1
+    for _ in range(k):
+        i = name.find(".", i + 1)
+        if i < 0:
+            return name
+    return name[:i]
 
 
 def _own_prefix(name: str, own_types: set[str]) -> str:
@@ -928,12 +961,26 @@ def _in_own_package(name: str, own_pkgs: set[str]) -> bool:
 
 
 def _references(unit: JavaUnit, own_types: set[str], own_pkgs: set[str], by_pkg: dict[str, dict[str, str]],
-                fw: FrameworkTypes) -> _Refs:
+                fw: FrameworkTypes, collect: int = 0) -> _Refs:
     refs = _Refs()
     own: set[str] = set()
     wild_pkgs: list[str] = []
-    for _static, name in unit.imports:
-        wildcard = name.endswith(".*")
+    # 조각이 SEGMENTS_CAP개를 넘는 이름은 그 앞부분으로 판단한다. 그보다 긴 패키지나 타입은 없다
+
+    def found(name: str) -> None:
+        # 처음 찾은 이름은 행에 쓰고, 모으라고 했으면 한도까지 더 모은다
+        if not refs.fw:
+            refs.fw = name
+        if collect and len(refs.fws) < collect and name not in refs.fws:
+            refs.fws.append(name)
+
+    def wanted() -> bool:
+        return not refs.fw or (collect > 0 and len(refs.fws) < collect)
+
+    for _static, full in unit.imports:
+        # 패키지가 가질 수 있는 조각 수보다 긴 이름은 앞부분만 본다. 한 이름에 드는 시간이 길이에 비례한다
+        name = _head(full)
+        wildcard = full.endswith(".*") and name == full
         base = name[:-2] if wildcard else name
         hit = _own_prefix(base, own_types)
         if hit:
@@ -944,11 +991,11 @@ def _references(unit: JavaUnit, own_types: set[str], own_pkgs: set[str], by_pkg:
             continue
         if _in_own_package(base, own_pkgs):
             continue
-        if not refs.fw and fw.known and fw.owns(name):
-            refs.fw = name
+        if wanted() and fw.known and fw.owns(name):
+            found(name)
     body = _PACKAGE.sub(" ", _IMPORT.sub(" ", unit.code))
     for m in _DOTTED.finditer(body):
-        name = m.group(0)
+        name = _head(m.group(0))
         hit = _own_prefix(name, own_types)
         if hit:
             own.add(hit)
@@ -958,10 +1005,10 @@ def _references(unit: JavaUnit, own_types: set[str], own_pkgs: set[str], by_pkg:
             continue
         if _in_own_package(name, own_pkgs):
             continue
-        if not refs.fw and fw.known and fw.owns(name):
+        if wanted() and fw.known and fw.owns(name):
             # 행에는 메서드나 필드를 뺀 타입 이름까지만 남긴다
             cut = next(i for i, p in enumerate(parts) if p[:1].isupper())
-            refs.fw = ".".join(parts[:cut + 1])
+            found(".".join(parts[:cut + 1]))
     # 파일이 직접 선언한 이름은 같은 패키지 클래스를 가리키지 않는다
     tokens = set(_TOKEN.findall(body)) - unit.declared
     for pkg in [unit.package, *wild_pkgs]:
@@ -973,9 +1020,9 @@ def _references(unit: JavaUnit, own_types: set[str], own_pkgs: set[str], by_pkg:
     return refs
 
 
-def stereotype_of(unit: JavaUnit) -> str:
-    """클래스에 붙은 스프링 스테레오타입 어노테이션을 ``@이름``으로 반환한다. 없으면 빈 문자열이다.
-    단순 이름은 스프링 패키지에서 임포트한 경우에만 센다."""
+def _spring_stereotype(unit: JavaUnit) -> Callable[[str, str], bool]:
+    """어노테이션의 (한정자, 단순 이름)이 스프링의 등록 어노테이션인지 판단하는 함수를 반환한다.
+    단순 이름은 스프링 패키지에서 임포트한 경우에만 센다. 전체 이름은 스프링 패키지와 같아야 한다."""
     imported: dict[str, str] = {}
     wild: set[str] = set()
     for static, name in unit.imports:
@@ -985,17 +1032,24 @@ def stereotype_of(unit: JavaUnit) -> str:
             wild.add(name[:-2])
         else:
             imported[name.rsplit(".", 1)[-1]] = name.rsplit(".", 1)[0] if "." in name else ""
-    for m in _ANNOT.finditer(unit.code):
-        qual, simple = m.group(1).rstrip("."), m.group(2)
+
+    def registering(qual: str, simple: str) -> bool:
         pkg = STEREOTYPES.get(simple)
         if not pkg:
-            continue
+            return False
         if qual:
-            if qual == pkg:
-                return f"@{simple}"
-            continue
-        if imported.get(simple) == pkg or (simple not in imported and pkg in wild):
-            return f"@{simple}"
+            return qual == pkg
+        return imported.get(simple) == pkg or (simple not in imported and pkg in wild)
+    return registering
+
+
+def stereotype_of(unit: JavaUnit) -> str:
+    """클래스에 붙은 스프링 스테레오타입 어노테이션을 ``@이름``으로 반환한다. 없으면 빈 문자열이다.
+    단순 이름은 스프링 패키지에서 임포트한 경우에만 센다."""
+    registering = _spring_stereotype(unit)
+    for m in _ANNOT.finditer(unit.code):
+        if registering(m.group(1).rstrip("."), m.group(2)):
+            return f"@{m.group(2)}"
     return ""
 
 
@@ -1028,13 +1082,29 @@ def bean_names(unit: JavaUnit) -> list[str]:
     ``BEAN_NAME_CAP``, is no name."""
     if not unit.types:
         return []
+    out = [decapitalize(unit.types[0])]
+    region = _main_region(unit)
+    if region is None:
+        return []
+    # 어노테이션이 하나도 없는 클래스는 스캔으로 등록되지 않으므로 이름이 없다
+    if not _ANNOT_START.search(region):
+        return []
+    for rx in (_ANNOT_SINGLE, _ANNOT_NAMED):
+        for hit in rx.finditer(region):
+            name = hit.group(1).strip()
+            if name and name not in out:
+                out.append(name)
+    return out
+
+
+def _main_region(unit: JavaUnit) -> str | None:
+    """주 타입 선언 바로 앞의 어노테이션 자리를 주석을 뺀 글로 반환한다. 선언을 찾지 못하면 None이다."""
     main = unit.types[0]
-    out = [decapitalize(main)]
     # 주석을 뺀 글에서 찾는다. 주석 안의 class 이름이나 ;가 어노테이션을 가리지 않는다
     text = strip_java(unit.text, keep_literals=True)
     m = re.search(r"(?<![\w$])(?:class|interface|enum|record)\s+" + re.escape(main) + r"(?![\w$])", text)
     if not m:
-        return []
+        return None
     end = m.start()
     begin = max(text.rfind(";", 0, end), end - ANNOT_REGION_CAP - 1) + 1
     region = text[begin:end]
@@ -1047,23 +1117,132 @@ def bean_names(unit: JavaUnit) -> list[str]:
             depth = max(0, depth - 1)
         elif ch == "}" and depth == 0:
             cut = i + 1
-    region = region[cut:]
-    # 어노테이션이 하나도 없는 클래스는 스캔으로 등록되지 않으므로 이름이 없다
-    if not _ANNOT_START.search(region):
-        return []
-    for rx in (_ANNOT_SINGLE, _ANNOT_NAMED):
-        for hit in rx.finditer(region):
-            name = hit.group(1).strip()
-            if name and name not in out:
-                out.append(name)
+    return region[cut:]
+
+
+def withheld_why(why: str) -> str:
+    """보류할 클래스의 이유 코드를 반환한다. 클래스의 이유 코드가 아니면 ``port-failed``다."""
+    why = str(why or "").strip()
+    return why if why in WHY[KIND_CLASS] and why not in ("converted", "not-scanned", "registered-twice") \
+        else "port-failed"
+
+
+_ANNOT_AT = re.compile(r"@\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)")
+
+
+def _top_annotations(region: str) -> list[re.Match[str]]:
+    """어노테이션 자리에서 다른 어노테이션의 인수 안이나 문자열 안이 아닌 어노테이션을 찾아 반환한다. 한 번만 훑는다."""
+    out: list[re.Match[str]] = []
+    depth, quote, i = 0, "", 0
+    while i < len(region):
+        ch = region[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth = max(0, depth - 1)
+        elif ch == "@" and depth == 0:
+            m = _ANNOT_AT.match(region, i)
+            if m:
+                out.append(m)
+        i += 1
     return out
+_NAMED_ARG = re.compile(r"\s*([A-Za-z_$][\w$]*)\s*=(?!=)")
+_PLAIN_LITERAL = re.compile(r'"((?:[^"\\\r\n]|\\.)*)"')
+
+
+def _annotation_args(region: str, at: int) -> list[str] | None:
+    """``at``에서 시작하는 어노테이션 인수를 최상위 쉼표로 나눠 반환한다. 괄호가 없으면 None이다.
+    문자열 안의 쉼표와 괄호는 나누지 않는다. 한 번만 훑는다."""
+    i = at
+    while i < len(region) and region[i].isspace():
+        i += 1
+    if i >= len(region) or region[i] != "(":
+        return None
+    depth, quote, start, args = 0, "", i + 1, []
+    j = i
+    while j < len(region):
+        ch = region[j]
+        if quote:
+            if ch == "\\":
+                j += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+            if depth == 0:
+                args.append(region[start:j])
+                return [a for a in args if a.strip()] if any(a.strip() for a in args) else []
+        elif ch == "," and depth == 1:
+            args.append(region[start:j])
+            start = j + 1
+        j += 1
+    return []
+
+
+def scan_name(unit: JavaUnit, mark: str) -> str:
+    """컴포넌트 스캔이 클래스에 주는 빈 이름을 반환한다. 등록 어노테이션의 value 값, 없으면 기본 이름이다.
+    value가 문자열 리터럴 하나가 아니거나(상수, 이어 붙인 문자열 등) 등록 어노테이션이 둘 이상이면 모르는 것으로 보고
+    빈 문자열을 반환한다. 인수가 없거나 ``()``, ``("")``이면 기본 이름이다.
+
+    The registering annotations are those ``stereotype_of`` counts (``_spring_stereotype``: Spring's by import or
+    full name), outside the arguments of other annotations and outside strings, read in the region
+    ``bean_names`` reads (comments out, literals kept, at most ``ANNOT_REGION_CAP`` before the main type's
+    declaration); the value is the single positional argument or ``value = …``, as Spring's
+    ``AnnotationBeanNameGenerator`` reads it. A literal with an escape is not taken as a plain name (``""``)."""
+    if not unit.types:
+        return ""
+    default = decapitalize(unit.types[0])
+    region = _main_region(unit)
+    if region is None:
+        return default
+    registering = _spring_stereotype(unit)
+    hits = [m for m in _top_annotations(region)
+            if registering(re.sub(r"\s+", "", m.group(1)).rstrip("."), m.group(2))]
+    if len(hits) >= 2:
+        return ""
+    if not hits:
+        return default
+    args = _annotation_args(region, hits[0].end())
+    if not args:
+        return default
+    value = None
+    for arg in args:
+        named = _NAMED_ARG.match(arg)
+        if named is None:
+            value = arg if value is None else value
+        elif named.group(1) == "value":
+            value = arg[named.end():]
+    if value is None:
+        return default
+    lit = _PLAIN_LITERAL.fullmatch(value.strip())
+    if lit is None or value.strip().startswith('"""'):
+        return ""
+    body = lit.group(1)
+    if "\\" in body or len(body) > BEAN_NAME_CAP:
+        return ""
+    return body.strip() or default
 
 
 def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: FrameworkTypes,
-                  converted: Iterable[str] = (), taken: Iterable[str] = ()) -> OwnCarry:
+                  converted: Iterable[str] = (), taken: Iterable[str] = (),
+                  withheld: Mapping[str, str] | None = None) -> OwnCarry:
     """원본의 자바 클래스 가운데 옮길 것과 옮기지 않을 것을 정해 ``OwnCarry``로 반환한다. 파일은 쓰지 않는다.
     ``converted``는 전환이 직접 바꾼 activity 클래스의 원본 경로다. 행을 만들지 않는다.
-    ``taken``은 결과 프로젝트에 이미 있는 경로다. 대소문자를 가리지 않고 비교한다."""
+    ``taken``은 결과 프로젝트에 이미 있는 경로다. 대소문자를 가리지 않고 비교한다.
+    ``withheld``의 클래스는 옮길 수 있어도 주어진 이유로 옮기지 않는다. 참조를 따라 빼기 전에 정한다."""
     res = OwnCarry(module=boot_module)
     root = Path(src_root)
     candidates, links = find_candidates(root, source_roots(tree))
@@ -1121,6 +1300,14 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
             row = LeftRow(KIND_CLASS, fqn, "uses-framework", file=unit.path, ref=r.fw)
             left[fqn] = row
             rows.append(row)
+    # 보류한 클래스는 참조를 따라 빼기 전에 옮기지 않을 클래스로 둔다
+    held: set[str] = set()
+    for fqn, why in sorted(dict(withheld or {}).items()):
+        if fqn in active and fqn not in left:
+            row = LeftRow(KIND_CLASS, fqn, withheld_why(why), file=active[fqn].path)
+            left[fqn] = row
+            rows.append(row)
+            held.add(fqn)
     # 옮기지 않은 클래스를 참조하는 클래스도 옮기지 않는다. 더 바뀌지 않을 때까지 반복한다
     users: dict[str, list[str]] = {}
     for src, targets in refs.items():
@@ -1150,15 +1337,17 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
         mark = stereotype_of(unit)
         if mark:
             res.stereotyped[fqn] = mark
+            res.scan_names[fqn] = scan_name(unit, mark)
     res.left = left
     # 옮긴 클래스가 스캔으로 등록하는 이름은 결과에 있는 빈이다. 옮기지 않은 클래스의 이름으로 보지 않는다
     registered = {name for fqn in res.stereotyped for name in bean_names(active[fqn])}
     for fqn in sorted(left):
-        if left[fqn].why in ("uses-framework", "refers-to-left") and fqn in active:
+        if (left[fqn].why in ("uses-framework", "refers-to-left") or fqn in held) and fqn in active:
             for name in bean_names(active[fqn]):
                 if name not in registered:
                     res.left_beans.setdefault(name, fqn)
-    order = {"unreadable": 0, "duplicate": 1, "collision": 2, "uses-framework": 3, "refers-to-left": 4}
+    order = {"unreadable": 0, "duplicate": 1, "collision": 2, "uses-framework": 3, "refers-to-left": 4,
+             "port-failed": 5}
     res.rows = sorted(res.rows + rows, key=lambda r: (order.get(r.why, 9), r.name, r.file))
     return res
 
@@ -1350,13 +1539,16 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
               jar_bytes: Callable[[str, str, str], bytes | None] | None = None, converted: Iterable[str] = (),
               taken: Iterable[str] = (), generated_deps: Iterable[str] = (),
               carry_rules: dict[str, Any] | None = None,
-              bundled: Iterable[str] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
+              bundled: Iterable[str] | None = None,
+              withheld: Mapping[str, str] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
     """원본의 클래스와 라이브러리를 옮길 내용을 만들어 ``(OwnCarry, FrameworkTypes)``로 반환한다.
-    프레임워크 타입을 먼저 정하고, 클래스와 라이브러리를 차례로 판단한다. 파일은 쓰지 않는다."""
+    프레임워크 타입을 먼저 정하고, 클래스와 라이브러리를 차례로 판단한다. 파일은 쓰지 않는다.
+    ``withheld``는 클래스 전체 이름과 이유다. 그 클래스는 옮기지 않고 그 이유로 남긴다."""
     tree = PomTree(read_poms(src_root))
     fw = framework_types(src_root, tree, match=match, prefixes=prefixes, name=name, local_repo=local_repo,
                          jar_bytes=jar_bytes)
-    own = carry_classes(src_root, tree, boot_module=boot_module, fw=fw, converted=converted, taken=taken)
+    own = carry_classes(src_root, tree, boot_module=boot_module, fw=fw, converted=converted, taken=taken,
+                        withheld=withheld)
     found_system, _missing = system_jars(src_root, tree)
     # system 의존성이 프레임워크 아티팩트면 library:framework 행 하나만 남긴다. jar로 다시 판단하지 않는다
     fw_groups = {g for g, _a, _v in framework_artifacts(tree, match)}

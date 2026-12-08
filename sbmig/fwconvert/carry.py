@@ -32,10 +32,14 @@ KINDS = (KIND_CLASS, KIND_BEAN, KIND_ELEMENT, KIND_CONTEXT, KIND_LIBRARY, KIND_P
 WHY = {
     # not-scanned은 옮겼지만 빈으로 등록되지 않는 클래스다. 나머지는 옮기지 않은 클래스다
     # converted는 전환이 직접 바꾼 activity 클래스다. 행으로 남기지 않고 OwnCarry.left에만 둔다
+    # port-failed는 옮겨 쓴 뒤에 옮길 수 있게 됐지만 빌드를 통과하지 못한 클래스다
+    # registered-twice는 옮겼지만 생성한 애플리케이션의 스캔과 빈 설정 파일이 함께 등록하는 클래스다
     KIND_CLASS: ("uses-framework", "refers-to-left", "duplicate", "collision", "unreadable", "not-scanned",
-                 "converted"),
+                 "converted", "port-failed", "registered-twice"),
     # other-datasource는 application.yml의 데이터소스와 함께 둘 수 없어서 뺀 다른 데이터소스다
-    KIND_BEAN: ("replaced", "other-datasource", "web-layer", "framework-class", "class-left", "refers-to-left"),
+    # not-restored는 클래스를 옮겨 썼지만 설정 파일을 고칠 수 없어서 되살리지 못한 빈이다
+    KIND_BEAN: ("replaced", "other-datasource", "web-layer", "framework-class", "class-left", "refers-to-left",
+                "not-restored"),
     KIND_ELEMENT: ("not-carried",),
     KIND_CONTEXT: ("web-layer", "not-declared", "unresolved", "unreadable", "collision"),
     # collision은 프로젝트 안 jar를 결과의 lib 폴더로 옮길 때 이름이 겹친 경우다
@@ -44,6 +48,10 @@ WHY = {
 }
 # 옮겼지만 빈으로 등록되지 않는 클래스의 묶음 키. 결과에 있는 클래스라서 "옮기지 않은 것"으로 세지 않는다
 NOT_SCANNED = f"{KIND_CLASS}:not-scanned"
+# 옮겼지만 빈으로 두 번 등록되는 클래스의 묶음 키. 결과에 있는 클래스다
+REGISTERED_TWICE = f"{KIND_CLASS}:registered-twice"
+# 결과에 있는 클래스에 대한 알림이라서 "옮기지 않은 것"으로 세지 않는 묶음 키
+IN_RESULT = (NOT_SCANNED, REGISTERED_TWICE)
 
 ROWS_CAP = 200                  # 보고서에 넣는 행 수의 한도. 전체는 실행 폴더의 파일에 둔다
 
@@ -63,19 +71,20 @@ def carried_line(carried: dict[str, int], module: str) -> str:
 
 
 def left_count(total: int, counts: dict[str, int]) -> int:
-    """결과에 없는 것의 개수를 반환한다. 옮겼지만 빈으로 등록되지 않는 클래스는 뺀다.
+    """결과에 없는 것의 개수를 반환한다. 결과에 있는 클래스에 대한 알림(등록되지 않음, 두 번 등록됨)은 뺀다.
     ``total``은 행 전체의 개수고 ``counts``는 "종류:이유"별 개수다."""
-    return max(int(total or 0) - int((counts or {}).get(NOT_SCANNED, 0) or 0), 0)
+    counts = counts or {}
+    return max(int(total or 0) - sum(int(counts.get(k, 0) or 0) for k in IN_RESULT), 0)
 
 
 def left_line(total: int, counts: dict[str, int]) -> str:
     """옮기지 않은 것을 알리는 인계 문장을 만든다. 종류별 개수만 넣는다.
-    ``total``은 행 전체의 개수고 ``counts``는 "종류:이유"별 개수다. 옮겼지만 등록되지 않는 클래스는 세지 않는다.
+    ``total``은 행 전체의 개수고 ``counts``는 "종류:이유"별 개수다. 결과에 있는 클래스에 대한 알림은 세지 않는다.
 
     Callers write the line (and `FLAG_LEFT`) only when `left_count` is above 0."""
     by_kind = dict.fromkeys(KINDS, 0)
     for key, value in (counts or {}).items():
-        if str(key) == NOT_SCANNED:
+        if str(key) in IN_RESULT:
             continue
         kind = str(key).split(":", 1)[0]
         if kind in by_kind:
@@ -151,6 +160,7 @@ class FrameworkTypes:
     name: str = ""                              # 프레임워크 표시 이름. jar도 설정도 없을 때만 쓴다
     sources: list[str] = field(default_factory=list)    # 읽은 jar의 파일 이름
     notes: list[str] = field(default_factory=list)      # 읽지 못한 jar와 이유
+    jar_files: list[str] = field(default_factory=list)  # 읽은 jar 가운데 파일로 있는 것의 경로
 
     @property
     def by_package(self) -> bool:
@@ -235,6 +245,8 @@ class OwnCarry:
     jars: dict[str, str] = field(default_factory=dict)         # 옮긴 프로젝트 안 jar의 원본 경로와 결과 경로
     # 옮기지 않은 클래스가 어노테이션으로 등록했을 빈 이름과 그 클래스 전체 이름
     left_beans: dict[str, str] = field(default_factory=dict)
+    # 스테레오타입이 붙은 옮긴 클래스와, 컴포넌트 스캔이 그 클래스에 주는 빈 이름
+    scan_names: dict[str, str] = field(default_factory=dict)
 
     def is_own(self, type_name: str) -> bool:
         """원본 프로젝트가 직접 정의한 클래스면 True를 반환한다. 옮겼는지는 따지지 않는다."""
@@ -265,3 +277,5 @@ class ContextCarry:
     errors: list[str] = field(default_factory=list)
     # application.yml에 DB 연결이 없어서 원본 그대로 둔 데이터소스 정의. 키는 name, file(원본 기준 경로)이다
     datasource_kept: dict[str, str] = field(default_factory=dict)
+    # 쓸 파일의 결과 경로와 그 파일을 만든 원본 파일의 경로
+    sources: dict[str, str] = field(default_factory=dict)

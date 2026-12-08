@@ -114,8 +114,12 @@ from .markdown import upgraded as md_upgraded
 from .markdown import normalization_lines
 from .markdown import safeguards_written
 from .markdown import NOT_SCANNED as CARRY_NOT_SCANNED
+from .markdown import IN_RESULT_KEYS as CARRY_IN_RESULT, REGISTERED_TWICE as CARRY_REGISTERED_TWICE
 from .markdown import WITHHELD_NAME as CARRY_WITHHELD
 from .markdown import settings_carried, kept_placeholders
+from .markdown import (PORT_ASSUMPTIONS_MAX, PORT_LIST_MAX, PORT_TEXT_MAX, not_restored_count, port_counts,
+                       port_left_groups, port_recorded, port_rows, port_shown_totals)
+from .markdown import carried_class_kinds, fix_loop_ran, llm_text, port_ran
 from .markdown import JNDI_STAND_IN as CARRY_JNDI_STAND_IN
 from .markdown import DATASOURCE_STAND_INS as CARRY_DATASOURCE_STAND_INS
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
@@ -764,12 +768,26 @@ STAGES_KO = {"rewrite": "자동 변환(OpenRewrite)", "restructure": "구조 정
              "review": "구조 검토", "build": "빌드와 빌드 오류 수정"}
 
 
+PORT_STAGE_KO = "프레임워크를 쓰던 클래스를 LLM으로 다시 작성하는 단계"
+
+
+def stage_names_ko(r: RunReport) -> dict[str, str]:
+    """전환 뒤 단계의 한국어 이름을 순서대로 반환한다. 옮겨 쓰기 단계를 실행한 실행만 빌드 이름을 실제로 한 일에 맞춘다."""
+    names = dict(STAGES_KO)
+    if port_ran(r):
+        if not fix_loop_ran(r):
+            names["build"] = "빌드"
+        names["port"] = PORT_STAGE_KO
+    return names
+
+
 def _after_sentence(r: RunReport) -> str:
     """전환 뒤에 실제로 실행한 단계를 한두 문장으로 만든다.
     최종 빌드까지 갔으면 모든 단계를, 중간에 끝났으면 실행한 단계와 하지 않은 단계를, 아무것도 안 했으면 그렇다고 쓴다."""
     ran, complete = conversion_stages(r)
+    names = stage_names_ko(r)
     if complete:
-        done = ", ".join(STAGES_KO[k] for k in STAGES_KO if k in ran)
+        done = ", ".join(names[k] for k in names if k in ran)
         if r.final_build is not None and not r.final_build.ok:
             # 최종 빌드가 실패했다. 한 단계만 쓰고 결과는 머리 표에 맡긴다
             return f"만든 프로젝트는 이어서 {done}{_object(done)} 진행했습니다. 그 결과는 맨 위 표의 결과 칸을 봐 주세요."
@@ -778,8 +796,8 @@ def _after_sentence(r: RunReport) -> str:
     if not ran:
         return (f"만든 프로젝트는 그 뒤 단계({', '.join(STAGES_KO.values())})를 하나도 진행하지 못하고 실행이 "
                 f"끝났습니다. {why}")
-    done = ", ".join(STAGES_KO[k] for k in STAGES_KO if k in ran)
-    left = [STAGES_KO[k] for k in STAGES_KO if k not in ran]
+    done = ", ".join(names[k] for k in names if k in ran)
+    left = [names[k] for k in STAGES_KO if k not in ran]
     if not left:
         return f"만든 프로젝트는 이어서 {done}까지 진행했지만 실행이 중간에 끝났습니다. {why}"
     rest = ", ".join(left)
@@ -932,6 +950,17 @@ CARRY_WHY_KO: dict[str, tuple[str, str, str]] = {
         "결과 프로젝트에 옮겼지만 애플리케이션이 이 패키지를 찾아보지 않아 Bean으로 등록되지 않습니다. 필요한 클래스는 직접 "
         "등록해 주세요. 원본 화면 주소를 받는 컨트롤러는 새로 만든 컨트롤러와 주소가 겹칠 수 있으니 확인한 뒤 등록해 주세요.",
         "어노테이션"),
+    "class:registered-twice": (
+        "Bean이 두 번 등록되는 클래스",
+        "결과 프로젝트에 옮긴 클래스입니다. 새로 만든 애플리케이션이 이 클래스를 어노테이션을 보고 Bean으로 등록하고, 옮긴 "
+        "Bean 설정 파일도 같은 클래스를 다른 이름으로 정의합니다. 그래서 같은 클래스의 Bean이 둘이 되고, 이 클래스를 타입으로 "
+        "주입받는 곳이 있으면 애플리케이션이 시작하지 않을 수 있습니다. 설정 파일의 그 정의가 프로필(`<beans profile>`) "
+        "안에 있으면 그 프로필을 켰을 때에만 둘이 됩니다. 클래스에서 어노테이션을 지우거나 설정 파일에서 그 "
+        "Bean 정의를 지워, 둘 가운데 하나만 남겨 주세요.", "설정 파일의 Bean 이름"),
+    "class:port-failed": (
+        "옮길 수 있게 됐지만 빌드를 통과하지 못한 클래스",
+        "다른 클래스를 LLM이 다시 작성하면서 옮길 수 있게 된 클래스입니다. 결과 프로젝트에 넣고 빌드했더니 컴파일 오류가 "
+        "나서 뺐습니다. 필요하면 원본을 보고 직접 고쳐 넣어 주세요.", "관련 이름"),
     "bean:replaced": (
         "결과 프로젝트가 대신 만드는 Bean",
         "데이터 소스, 트랜잭션 관리자, MyBatis 설정처럼 결과 프로젝트가 직접 만드는 Bean입니다. 둘이 되면 안 되므로 "
@@ -958,6 +987,11 @@ CARRY_WHY_KO: dict[str, tuple[str, str, str]] = {
         "복사본에서 뺀 Bean을 참조하거나, 옮기지 않은 클래스가 어노테이션으로 등록하던 것으로 보이는 Bean을 참조하고 있어 "
         "함께 뺐습니다. 참조하는 Bean을 되살리거나 결과 프로젝트에 같은 이름의 Bean이 있으면 이 Bean도 다시 넣을 수 "
         "있습니다.", "참조하는 Bean"),
+    "bean:not-restored": (
+        "클래스는 넣었지만 다시 넣지 못한 Bean 정의",
+        "Bean의 클래스는 이제 결과 프로젝트에 있습니다. 그런데 이 Bean을 정의하던 설정 파일이 전환 뒤에 바뀌어서, 바뀐 "
+        "내용을 덮어쓰지 않도록 정의를 다시 넣지 않았습니다. 원본 설정 파일을 보고 이 Bean 정의를 직접 넣어 주세요.",
+        "클래스"),
     "element:not-carried": (
         "옮기지 않은 설정 요소",
         "트랜잭션, AOP, 스케줄 같은 설정 요소는 복사본에서 뺐습니다. 같은 기능이 필요하면 Spring Boot 방식으로 다시 설정해 "
@@ -1014,7 +1048,7 @@ def _carry_row_ko(key: str, row: dict[str, str]) -> str:
         parts.append(f"클래스 {md_span(row['cls'], 200)}")
     if row.get("file") and row["file"] != row.get("name"):
         # 옮겼지만 등록되지 않는 클래스의 파일은 결과 프로젝트의 경로다. 나머지는 원본의 경로다
-        where = "결과 파일" if key == CARRY_NOT_SCANNED else "원본"
+        where = "결과 파일" if key in CARRY_IN_RESULT else "원본"
         parts.append(f"{where} {md_span(row['file'], 200)}")
     if row.get("ref") and row["ref"] not in (row.get("cls"), row.get("name")):
         label = CARRY_WHY_KO.get(key, ("", "", "관련 이름"))[2]
@@ -1027,10 +1061,16 @@ def _carry_row_ko(key: str, row: dict[str, str]) -> str:
     return f"- {head}" + (f" ({', '.join(parts)})" if parts else "")
 
 
-def _carry_group_ko(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
+def _carry_group_ko(key: str, n: int, rows: list[dict[str, str]], port_tried: bool = False) -> list[str]:
     known = CARRY_WHY_KO.get(key)
     if known:
         L = [f"**{known[0]} ({n}건)**", "", known[1], ""]
+        if key == "class:uses-framework" and port_tried:
+            # 옮겨 쓰기를 거친 뒤에도 남은 클래스다. 손으로 다시 작성하라는 말 앞에 그 사실을 둔다
+            tried = (" 빌드가 성공한 뒤 LLM으로 다시 작성하는 단계를 실행했지만 이 클래스들은 결과에 넣지 못했습니다. 클래스마다 "
+                     f"까닭은 「{PORT_TITLE_KO}」에 있습니다.")
+            head, sep, tail = L[-2].partition(" 이 클래스가 하던 일이")
+            L[-2] = head + tried + sep + tail
         if key == "bean:replaced" and any(x.get("ref") == CARRY_JNDI_STAND_IN for x in rows):
             L[-2] += " " + JNDI_REPLACED_KO
         if key == "bean:replaced" and any(x.get("ref") in CARRY_DATASOURCE_STAND_INS for x in rows):
@@ -1046,11 +1086,29 @@ def _carry_group_ko(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
     return L + [""]
 
 
+# 옮겨 쓰기를 반영한 실행에서 결과에 둔 원본 클래스의 종류 이름(markdown.carried_class_kinds의 키)
+CLASS_KIND_KO = {"written": "그대로 옮긴 클래스", "ported": "LLM이 다시 작성한 클래스",
+                 "renamed": "javax 이름만 바꿔 넣은 클래스", "adapted": "넣은 뒤 LLM이 고친 클래스",
+                 "helpers": "LLM이 새로 만든 파일"}
+
+
+def class_kinds_ko(kinds: list[tuple[str, int]]) -> str:
+    """종류별 개수를 한국어 목록 한 줄로 만든다."""
+    return ", ".join(f"{CLASS_KIND_KO[k]} {v}개" for k, v in kinds)
+
+
 def _own_classes_ko(r: RunReport) -> str:
     """전환 절 첫 문단에서 원본의 Java 클래스를 어떻게 했는지 말하는 문장을 기록에서 만든다."""
     if not carry_recorded(r):
         return "원본의 Java 클래스(유틸, 엔티티 등)는 옮기지 않았습니다."
     carried, left = carry_class_state(r)
+    kinds = carried_class_kinds(r)
+    if kinds is not None and carried:
+        # 옮겨 쓰기를 반영했으면 결과에 둔 클래스를 종류별로 나눠 말한다
+        where = f"「{CARRIED_TITLE_KO}」, " + (f"「{LEFT_TITLE_KO}」, " if left else "") + f"「{PORT_TITLE_KO}」"
+        return (f"결과 프로젝트에 둔 Java 클래스는 {carried}개입니다. {class_kinds_ko(kinds)}입니다. "
+                + (f"원본 프로젝트가 직접 만든 클래스 가운데 결과에 넣지 못한 것은 {left}개입니다. " if left else "")
+                + f"아래 {where}에 적었습니다.")
     if carried and left:
         return (f"원본 프로젝트가 직접 만든 Java 클래스 가운데 {carried}개는 그대로 옮겼고 {left}개는 옮기지 않았습니다. "
                 f"아래 「{CARRIED_TITLE_KO}」과 「{LEFT_TITLE_KO}」에 적었습니다.")
@@ -1084,14 +1142,25 @@ def carry_lines(r: RunReport) -> list[str]:
     n = carried_counts(r)
     module = f"모듈({md_span(c.own_module, 200)})" if str(c.own_module or "").strip() else "boot 모듈"
     groups = carry_groups(r)
-    scanned = [g for g in groups if g[0] == CARRY_NOT_SCANNED]
-    left = [g for g in groups if g[0] != CARRY_NOT_SCANNED]
+    scanned = [g for g in groups if g[0] in CARRY_IN_RESULT]
+    left = [g for g in groups if g[0] not in CARRY_IN_RESULT]
     L: list[str] = []
     if any(n.values()) or scanned:
-        L += [f"### {CARRIED_TITLE_KO}", "",
-              "원본 프로젝트가 직접 만든 클래스와 설정 가운데 옛 프레임워크와 얽히지 않은 것을 결과 프로젝트에 옮겼습니다. 옮길 "
-              "때 클래스의 내용은 바꾸지 않았습니다.", ""]
-        if n["classes"]:
+        kinds = carried_class_kinds(r)
+        if kinds is None:
+            L += [f"### {CARRIED_TITLE_KO}", "",
+                  "원본 프로젝트가 직접 만든 클래스와 설정 가운데 옛 프레임워크와 얽히지 않은 것을 결과 프로젝트에 옮겼습니다. "
+                  "옮길 때 클래스의 내용은 바꾸지 않았습니다.", ""]
+        else:
+            # 옮겨 쓰기를 반영했으면 바꾸지 않았다는 말은 그대로 옮긴 클래스에만 한다
+            L += [f"### {CARRIED_TITLE_KO}", "",
+                  "원본 프로젝트가 직접 만든 클래스와 설정 가운데 옛 프레임워크와 얽히지 않은 것을 결과 프로젝트에 옮겼고, "
+                  "그대로 옮긴 클래스는 내용을 바꾸지 않았습니다. 빌드가 성공한 뒤 LLM이 다시 작성하거나 함께 넣은 클래스도 "
+                  f"있습니다. 그 클래스들은 「{PORT_TITLE_KO}」에 따로 적었습니다.", ""]
+        if n["classes"] and kinds is not None:
+            L.append(f"- Java 클래스 {n['classes']}개({class_kinds_ko(kinds)}): {module}의 `src/main/java` 아래에 "
+                     "패키지에 맞춰 두었습니다.")
+        elif n["classes"]:
             L.append(f"- Java 클래스 {n['classes']}개: {module}의 `src/main/java` 아래에 원래 패키지 그대로 두었습니다.")
         libs = [str(x) for x in (c.carried_libraries or []) if str(x).strip()]
         if n["libraries"] or libs:
@@ -1136,6 +1205,8 @@ def carry_lines(r: RunReport) -> list[str]:
             L += _carry_group_ko(*g)
         L += ["**애플리케이션은 시작해 보지 않았습니다.** 옮긴 클래스와 Bean 설정이 실제로 동작하는지는 애플리케이션을 "
               "시작해야 알 수 있습니다. "
+              + ("시작하기 전에 위의 Bean이 두 번 등록되는 클래스부터 정리해 주세요. "
+                 if any(g[0] == CARRY_REGISTERED_TWICE for g in scanned) else "")
               + ("시작할 때 Bean을 만들지 못하면 보통 넷 가운데 하나입니다. 결과 프로젝트에 없는 라이브러리, 새 버전에서 "
                  "없어진 클래스, 원래 서버에서 받던 값(JNDI, 시스템 속성, 프로젝트 밖의 파일), 아래 목록의 Bean을 "
                  "`@Autowired`, `@Qualifier`, `@Resource`로 주입받는 옮긴 클래스입니다. " if left else
@@ -1153,8 +1224,250 @@ def carry_lines(r: RunReport) -> list[str]:
             lead += f" 보고서에는 {shown}건만 이름을 적고 나머지는 개수만 적었습니다. 전체 목록은 운영 담당자에게 요청해 주세요."
         L += [f"### {LEFT_TITLE_KO}", "", lead, ""]
         for g in left:
-            L += _carry_group_ko(*g)
+            L += _carry_group_ko(*g, port_tried=port_ran(r))
     return L
+
+
+# ---- 프레임워크를 쓰던 클래스를 옮겨 쓴 결과 ---------------------------------------------------------
+PORT_TITLE_KO = "프레임워크를 쓰던 클래스를 옮겨 쓴 결과"
+PORT_CHECK_KO = "동작 확인 필요"              # 결과에 새로 들어온 클래스 목록의 이름
+# 옮겨 쓰지 못한 이유마다 (제목, 무슨 뜻이고 무엇을 하면 되는지). 모르는 이유는 코드를 그대로 쓴다
+PORT_LEFT_WHY_KO: dict[str, tuple[str, str]] = {
+    "rolled-back": ("다시 작성했지만 결과에 남기지 않은 클래스",
+                    "이 단계에서 LLM이 다시 작성했거나 그와 함께 넣으려던 클래스입니다. 단계를 되돌렸거나 결과에 넣기 전에 "
+                    "단계가 끝나서 결과에 남기지 않았습니다. 까닭은 위 문단에 적었습니다."),
+    "blocked": ("LLM이 옮겨 쓸 수 없다고 답한 클래스",
+                "프레임워크 없이는 같은 동작을 지킬 수 없다고 LLM이 판단했습니다. 클래스마다 LLM이 밝힌 이유를 적었습니다."),
+    "no-answer": ("LLM의 답을 받지 못한 클래스",
+                  "LLM이 쓸 수 있는 답을 주지 않았습니다. 다시 신청하면 옮겨 쓸 수도 있습니다."),
+    "invalid-answer": ("LLM의 답을 쓸 수 없었던 클래스",
+                       "LLM의 답이 정해진 형식에 맞지 않았거나, 만들면 안 되는 위치에 파일을 만들려고 했습니다. 다시 물어도 "
+                       "마찬가지여서 넣지 않았습니다."),
+    "still-uses-framework": ("다시 작성해도 프레임워크를 쓰는 클래스",
+                             "LLM이 다시 작성한 코드에도 옛 프레임워크의 클래스나 결과에 없는 클래스가 남아 있어 넣지 "
+                             "않았습니다."),
+    "bean-mismatch": ("Bean 설정과 맞지 않게 된 클래스",
+                      "다시 작성한 클래스에 Bean 설정 파일이 쓰는 속성, 생성자, 메서드나 원본에 있던 public setter가 빠져 "
+                      "있어 넣지 않았습니다."),
+    "needs-left-class": ("옮겨 쓰지 못한 클래스를 쓰는 클래스",
+                         "이 클래스가 쓰는 다른 클래스를 옮겨 쓰지 못해 함께 남겼습니다. 그 클래스를 먼저 옮기면 이 클래스도 "
+                         "옮길 수 있습니다."),
+    "build-failed": ("빌드를 통과하지 못한 클래스",
+                     "다시 작성한 코드를 넣고 빌드했더니 컴파일 오류가 나서 뺐습니다."),
+    "collision": ("같은 경로에 이미 파일이 있는 클래스",
+                  "결과 프로젝트의 같은 경로에 이미 다른 파일이 있어 넣지 않았습니다. 두 파일을 비교해 주세요."),
+    "not-asked-cap": ("한 번에 맡길 수 있는 수를 넘은 클래스",
+                      "한 번 실행에 LLM에 맡기는 클래스 수에 한도가 있어 묻지 않았습니다."),
+    "not-asked-size": ("파일이 커서 맡기지 않은 클래스", "원본 파일이 너무 커서 LLM에 맡기지 않았습니다."),
+    "not-asked-unreadable": ("읽지 못해 맡기지 않은 클래스", "원본 파일의 글자를 읽지 못해 LLM에 맡기지 않았습니다."),
+    "not-asked-masked": ("보내면 안 되는 값이 있어 맡기지 않은 클래스",
+                         "원본 소스에 LLM에 보내지 않는 값(주소 안에 든 비밀번호 같은 값)이 있어 이 클래스는 LLM에 보내지 "
+                         "않았습니다. 그 값을 빼고 다시 작성하면 그 값이 아무 표시 없이 사라지기 때문입니다. "
+                         "클래스를 직접 다시 작성하고, 그 값은 소스에서 빼서 애플리케이션 설정이나 비밀 값 저장소로 옮겨 "
+                         "주세요."),
+    "not-asked-budget": ("LLM 호출 한도로 맡기지 않은 클래스",
+                         "이번 실행에 쓸 수 있는 LLM 호출을 모두 써서 묻지 않았습니다."),
+    "not-asked-time": ("시간이 모자라 맡기지 않은 클래스",
+                       "실행 시간 한도에 가까워졌거나 실행을 멈추라는 요청이 있어 묻지 않았습니다."),
+}
+# 하지 않았거나 되돌린 까닭. 뒤에 「~했습니다」가 오도록 「~해서」로 끝낸다
+PORT_REASON_KO = {
+    "no-llm": "이번 실행에서는 LLM을 쓸 수 없어서",
+    "no-view": "다시 작성하는 데 필요한 원본 사본이 남아 있지 않아서",
+    "view-differs": "원본을 다시 읽은 결과가 전환할 때와 달라서",
+    "layout-changed": "전환 뒤 단계에서 옮긴 파일의 위치가 바뀌어서",
+    "tree-dirty": "결과 프로젝트에 저장되지 않은 변경이 있어서",
+    "recarry-failed": "원본을 다시 읽다가 오류가 나서",
+    "build-not-passed": "최종 빌드가 성공하지 않아서",
+    "stopped": "실행이 중간에 멈춰서",
+    "time-budget": "실행 시간 한도에 가까워져서",
+    "build-failed": "다시 작성한 클래스를 넣은 빌드가 세 번째에도 통과하지 못했거나 빌드를 실행할 수 없어서",
+    "build-unclear": "다시 작성한 클래스를 넣은 빌드에서 오류가 났는데 그 오류가 어느 클래스 때문인지 가릴 수 없어서",
+    "apply-failed": "결과 프로젝트에 파일을 넣다가 오류가 나서",
+    "commit-failed": "바꾼 내용을 저장하다가 오류가 나서",
+    "rollback-failed": "바꾼 내용을 되돌리다가 오류가 나서",
+}
+# 다시 작성하지 않고 넣은 방법
+PORT_HOW_KO = {
+    "unchanged": "원본 그대로 옮겼습니다.",
+    "renamed": "원본에서 javax 이름만 jakarta 이름으로 바꿨습니다.",
+    "adapted": ("결과에 넣은 뒤 컴파일 오류가 나서 LLM이 컴파일되도록 고쳤습니다. LLM이 손댄 클래스이니 동작도 확인해 "
+                "주세요."),
+}
+_PORT_UNCONFIRMED_LINE = re.compile(r"^framework conversion: the tree could not be put back to commit "
+                                    r"(?P<sha>[0-9a-f]+) after the LLM rewrite")
+
+
+def _port_names_ko(values: list[str]) -> str:
+    shown = ", ".join(md_span(x, 200) for x in values[:PORT_LIST_MAX])
+    return shown + (f" 외 {len(values) - PORT_LIST_MAX}개" if len(values) > PORT_LIST_MAX else "")
+
+
+def _port_row_ko(row: dict) -> list[str]:
+    """새로 들어온 클래스 하나를 목록으로 만든다. LLM이 쓴 문장은 이스케이프해서 그대로 보이게 한다."""
+    L = [f"- {md_span(row['name'], 200)}"]
+    if row["file"]:
+        L.append(f"  - 결과 파일: {md_span(row['file'], 200)}")
+    if row["how"] != "ported":
+        L.append("  - 넣은 방법: " + (PORT_HOW_KO.get(row["how"]) or f"분류 {md_span(row['how'] or '-', 40)}"))
+    if row["helpers"]:
+        L.append(f"  - 함께 만든 파일: {_port_names_ko(row['helpers'])}")
+    if row["beans"]:
+        L.append(f"  - 다시 넣은 Bean: {_port_names_ko(row['beans'])}")
+    if row["registration"]:
+        L.append("  - **직접 등록 필요**: 옛 프레임워크가 직접 호출하던 클래스입니다. 다시 작성했지만 아무 곳에도 등록하지 "
+                 "않았으니, 이 일이 필요하면 직접 등록해 주세요. LLM의 설명: " + llm_text(row["registration"], PORT_TEXT_MAX))
+    if row["assumptions"]:
+        L.append("  - LLM이 밝힌 가정:")
+        L += [f"    - {llm_text(a, PORT_TEXT_MAX)}" for a in row["assumptions"][:PORT_ASSUMPTIONS_MAX]]
+        if len(row["assumptions"]) > PORT_ASSUMPTIONS_MAX:
+            L.append(f"    - 외 {len(row['assumptions']) - PORT_ASSUMPTIONS_MAX}개")
+    elif row["how"] == "ported":
+        L.append("  - LLM이 밝힌 가정: 없음")
+    return L
+
+
+# 되돌리지 못한 실행(unconfirmed)의 rolled-back 묶음. 클래스가 넘겨드린 파일에 남아 있을 수 있다
+ROLLED_BACK_UNCONFIRMED_KO = (
+    "결과에서 빼려고 한 클래스",
+    "이 단계에서 LLM이 다시 작성했거나 그와 함께 넣으려던 클래스입니다. 결과에서 빼려고 했지만 프로젝트를 되돌리지 "
+    "못해서, 넘겨드린 파일에 남아 있을 수 있습니다. 위 문단을 먼저 확인해 주세요.")
+
+
+def _port_left_ko(why: str, rows: list[dict], status: str = "") -> list[str]:
+    known = PORT_LEFT_WHY_KO.get(why)
+    if why == "rolled-back" and status == "unconfirmed":
+        known = ROLLED_BACK_UNCONFIRMED_KO
+    L = ([f"**{known[0]} ({len(rows)}개)**", "", known[1], ""] if known
+         else [f"**분류 {md_span(why or '-', 60)} ({len(rows)}개)**", ""])
+    for x in rows:
+        line = f"- {md_span(x['name'], 200)}"
+        if x["note"] and why == "needs-left-class":
+            line += f" (먼저 옮겨야 하는 클래스: {md_span(x['note'], 200)})"
+        elif x["note"]:
+            line += (" (LLM이 밝힌 이유: " if why == "blocked" else " (참고: ") + llm_text(x["note"], PORT_TEXT_MAX) + ")"
+        L.append(line)
+    return L + [""]
+
+
+def port_lines(r: RunReport) -> list[str]:
+    """프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과를 소제목 하나로 만든다. 기록이 없으면 빈 목록을 반환한다.
+    반영했으면 새로 들어온 클래스마다 동작을 확인할 것을, 아니면 무슨 일이 있었는지를 한 문단으로 적는다.
+
+    Data: `markdown.port_counts` (sentences), `port_rows` / `port_left_groups` (lists). A rolled-back or skipped
+    rewrite is never worded as a failure of the run. The English twin is `markdown.port_lines`. Contract:
+    docs/INTERFACES.md "v2.1z-dp" part 5."""
+    if not port_recorded(r):
+        return []
+    c = r.conversion
+    status = str(c.port_status).strip()
+    code = str(c.port_reason or "").strip()
+    n = port_counts(r)
+    rows = port_rows(r)
+    shown, total, left_shown, left_total = port_shown_totals(r)
+    without = ("사내 규정 전환은 끝났고, 결과 프로젝트는 옛 프레임워크를 쓰던 클래스를 뺀 전환 결과 그대로입니다. 빠진 "
+               f"클래스는 「{LEFT_TITLE_KO}」에도 있습니다. 하던 일이 필요하면 프레임워크 없이 직접 작성해 주세요.")
+    why = PORT_REASON_KO.get(code) or (f"까닭({md_span(code, 60)}) 때문에" if code else "")
+    L = [f"### {PORT_TITLE_KO}", ""]
+    if status == "applied":
+        lead = (f"옛 프레임워크를 써서 결과 프로젝트에 넣지 못했던 클래스 {n['candidates']}개 가운데 {n['ported']}개를 "
+                "LLM이 프레임워크 없이 다시 작성해 넣었습니다.")
+        if n["unlocked"]:
+            lead += f" 이와 함께 옮길 수 있게 된 클래스 {n['unlocked']}개도 넣었습니다."
+        if n["beans"]:
+            lead += f" 이 클래스들의 Bean 정의 {n['beans']}개도 다시 넣었습니다."
+        lead += " 이렇게 넣은 상태로 최종 빌드가 성공했습니다."
+        L += [lead, "",
+              "**애플리케이션은 시작해 보지 않았습니다.** 빌드가 성공했다는 것은 컴파일이 된다는 뜻이고, 원래와 똑같이 "
+              f"동작한다는 뜻은 아닙니다. 아래 목록의 클래스는 모두 동작을 확인해 주세요. 클래스마다 적은 LLM의 가정은 "
+              "LLM이 스스로 적은 내용이고 sbmig가 확인한 사실이 아닙니다. 옛 프레임워크가 해 주던 일을 어떻게 "
+              "가정했는지 원본과 비교해 봐 주세요.", "", f"**{PORT_CHECK_KO}**", ""]
+        ported = [x for x in rows if x["how"] == "ported"]
+        brought = [x for x in rows if x["how"] != "ported"]
+        if ported:
+            L += ["LLM이 다시 작성한 클래스입니다.", ""]
+            for x in ported:
+                L += _port_row_ko(x)
+            L.append("")
+        if brought:
+            L += ["옛 프레임워크를 직접 쓰지는 않았지만, 결과에 없던 클래스를 쓰고 있어서 함께 남았던 클래스입니다. 위 "
+                  "클래스를 결과에 넣으면서 이 클래스들도 넣을 수 있게 되었습니다.", ""]
+            for x in brought:
+                L += _port_row_ko(x)
+            L.append("")
+        if total > shown:
+            L += [f"이번에 결과에 넣은 클래스 {total}개 가운데 {shown}개만 적었습니다. 전체 목록은 운영 담당자에게 요청해 주세요.",
+                  ""]
+        if not_restored_count(r):
+            L += [f"Bean 정의 {not_restored_count(r)}개는 클래스는 결과에 들어왔지만, 정의하던 설정 파일이 전환 뒤에 바뀌어 "
+                  f"다시 넣지 않았습니다. 「{LEFT_TITLE_KO}」에서 이 Bean 정의를 확인하고 직접 "
+                  "넣어 주세요.", ""]
+    elif status == "unconfirmed":
+        m = next((m for m in (_PORT_UNCONFIRMED_LINE.match(str(x)) for x in r.manual_followups or []) if m), None)
+        text = ("LLM이 다시 작성한 클래스를 되돌리는 중에, 프로젝트를 다시 작성하기 전 상태로 되돌리지 못했습니다. 그래서 "
+                "결과는 어느 빌드로도 확인되지 않았고, 이번 실행은 성공이 아닙니다.")
+        text += (f" 다시 작성하기 전의 프로젝트는 커밋 {md_span(m.group('sha'), 60)}에 있습니다. 결과를 쓰기 전에 그 커밋과 "
+                 "비교해 주세요." if m else " 결과를 쓰기 전에 빌드해 확인해 주세요.")
+        text += (" 옮긴 코드와 옮기지 않은 코드를 적은 다른 절은 다시 작성하기 전의 프로젝트를 기준으로 합니다. 하지만 결과 "
+                 "파일에는 LLM이 다시 작성한 클래스가 남아 있을 수 있습니다.")
+        L += [text, ""]
+    elif status == "rolled-back":
+        L += [((why + " ") if why else "") + "LLM이 다시 작성한 클래스는 결과에 남기지 않았습니다. " + without, ""]
+    elif status == "nothing" and why and not n["asked"]:
+        # 멈추라는 요청이나 시간 한도로 한 클래스도 묻지 못했다
+        L += [f"옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하려 했지만, {why} 한 클래스도 LLM에 맡기지 못했습니다. "
+              + without, ""]
+    elif status == "nothing" and why:
+        L += [f"옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하려 했습니다. LLM에 클래스 {n['asked']}개를 맡겼지만 결과에 "
+              f"넣을 수 있게 다시 작성된 클래스가 없었고, {why} 나머지 클래스는 맡기지 못했습니다. " + without, ""]
+    elif status == "nothing":
+        asked = (f"LLM에 클래스 {n['asked']}개를 맡겼지만 " if n["asked"] else "")
+        L += [f"옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하려 했습니다. {asked}결과에 넣을 수 있게 다시 작성된 클래스가 "
+              "없었습니다. " + without, ""]
+    elif status == "skipped":
+        L += [((why + " ") if why else "") + "옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하지 않았습니다. " + without, ""]
+    else:
+        L += [f"옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하는 단계의 결과는 {md_span(status, 40)}입니다. " + without, ""]
+    groups = port_left_groups(r)
+    if groups:
+        lead = (f"되돌리려던 클래스와 옮겨 쓰지 못한 클래스는 {left_total}개입니다. 이유별로 묶었습니다."
+                if status == "unconfirmed" else
+                f"옮겨 쓰지 못해 결과 프로젝트에 넣지 않은 클래스는 {left_total}개입니다. 이유별로 묶었습니다.")
+        if left_total > left_shown:
+            lead += f" 보고서에는 {left_shown}개만 적었습니다. 전체 목록은 운영 담당자에게 요청해 주세요."
+        L += [lead, ""]
+        for g in groups:
+            L += _port_left_ko(*g, status=status)
+    return L
+
+
+TWICE_LEAD_KO = "Bean이 두 번 등록되는 클래스"
+
+
+def registered_twice_item(r: RunReport) -> Optional[str]:
+    """옮긴 클래스 가운데 Bean이 두 번 등록되는 것이 있으면 확인 항목을 만든다. 없으면 None을 반환한다."""
+    if not carry_recorded(r):
+        return None
+    n = sum(k for key, k, _ in carry_groups(r) if key == CARRY_REGISTERED_TWICE)
+    if not n:
+        return None
+    return (f"**{TWICE_LEAD_KO} {n}건** — 결과 프로젝트에 옮긴 클래스 가운데 Bean이 두 번 등록되어 애플리케이션이 "
+            f"시작하지 않을 수 있는 클래스가 있습니다. 시작하기 전에 위 「{CARRIED_TITLE_KO}」에서 클래스마다 어노테이션과 "
+            "Bean 정의 가운데 하나를 지워 주세요.")
+
+
+def port_unconfirmed_item(r: RunReport) -> Optional[str]:
+    """옮겨 쓴 클래스를 되돌린 뒤 프로젝트를 되돌리지 못한 실행의 확인 항목을 만든다. 그런 실행이 아니면 None을 반환한다."""
+    c = getattr(r, "conversion", None)
+    if "convert-port-unconfirmed" not in (r.flags or []) and \
+            str(getattr(c, "port_status", "") or "").strip() != "unconfirmed":
+        return None
+    m = next((m for m in (_PORT_UNCONFIRMED_LINE.match(str(x)) for x in r.manual_followups or []) if m), None)
+    where = (f" 다시 작성하기 전의 프로젝트는 커밋 {_code(m.group('sha'))}에 있습니다. 결과를 쓰기 전에 그 커밋과 비교하거나, "
+             "결과를 빌드해 확인해 주세요." if m else " 결과를 쓰기 전에 빌드해 확인해 주세요.")
+    return (f"**{UNCONFIRMED_LEAD}** — 최종 빌드가 성공한 뒤 옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성했다가 "
+            "되돌렸는데, 프로젝트를 다시 작성하기 전 상태로 되돌리지 못했습니다. 그래서 결과는 어느 빌드로도 확인되지 "
+            "않았고, 이번 실행은 성공이 아닙니다." + where)
 
 
 def framework_conversion_lines(r: RunReport) -> list[str]:
@@ -1192,6 +1505,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     L += _db_lines(c.datasource, settings_carried(r), getattr(c, "datasource_kept", None) or {}, kept_placeholders(r),
                    carried_counts(r)["libraries"] > 0)
     L += carry_lines(r)
+    L += port_lines(r)
     L += web_xml_left_lines(r)
     L += conversion_check_lines(r)
     L += _plain_list("노출하지 않은 주소",
@@ -2731,6 +3045,7 @@ def _merge_item(lines: list[str]) -> str:
 _REVIEW_LINES = (("structure review warning — ", "구조 점검에서 나온 주의 사항"),)
 CARRIED_LEAD_KO = "옮긴 원본 코드"            # 원본 코드를 옮긴 인계 줄의 머리
 LEFT_LEAD_KO = "옮기지 않은 원본 코드"        # 원본 코드를 옮기지 않은 인계 줄의 머리
+PORTED_LEAD_KO = "LLM이 다시 작성한 클래스"    # 프레임워크를 쓰던 클래스를 옮겨 쓴 인계 줄의 머리
 # tr_line으로 옮기는 영어 줄 가운데 첫머리로 종류를 확실히 알 수 있는 줄에만 굵은 머리를 붙인다
 UNCONVERTED_LEAD = "변환되지 않은 파일"       # OpenRewrite가 읽지 못해 변환되지 않은 파일 항목의 머리
 _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not compile)"), "테스트"),
@@ -2749,7 +3064,8 @@ _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not comp
           (re.compile(r"^framework conversion: duplicate request mappings "), "겹치는 주소"),
           (re.compile(r"^framework conversion: the generated project has no web\.xml; "), WEBXML_LEFT_TITLE),
           (re.compile(r"^own code carried over: "), CARRIED_LEAD_KO),
-          (re.compile(r"^own code not carried over: "), LEFT_LEAD_KO))
+          (re.compile(r"^own code not carried over: "), LEFT_LEAD_KO),
+          (re.compile(r"^framework conversion: \d+ class\(es\) that used the framework were rewritten "), PORTED_LEAD_KO))
 
 
 def _review_item(line: str, r: RunReport) -> Optional[str]:
@@ -2853,6 +3169,8 @@ def check_items(r: RunReport) -> list[str]:
             continue                              # 맨 앞의 버전 정리 항목이 같은 내용을 말한다
         if (_EOL_UNCONFIRMED_LINE.match(line) or _EOL_IGNORED_LINE.match(line)) and completion_unconfirmed_item(r):
             continue                              # 맨 앞의 지원 종료 라이브러리 항목이 같은 내용을 말한다
+        if _PORT_UNCONFIRMED_LINE.match(line) and port_unconfirmed_item(r):
+            continue                              # 맨 앞의 옮겨 쓰기 항목이 같은 내용을 말한다
         if line.startswith(PACKAGING_MISSING_PREFIX) and packaging_missing_item(r):
             continue                              # 맨 앞의 결과물에 빠진 파일 항목이 같은 내용을 말한다
         if _pointer(line, r) is not None:
@@ -2891,14 +3209,16 @@ def check_items(r: RunReport) -> list[str]:
     # 옮기지 않은 web.xml 설정은 전환 항목 가운데 첫 항목이다. 빌드로는 드러나지 않기 때문이다
     webxml = [x for x in items if x.startswith(f"**{WEBXML_LEFT_TITLE}**")]
     # 원본 코드를 옮긴 항목과 옮기지 않은 항목은 web.xml 항목 바로 뒤에 둔다. 둘 다 시작할 때에만 드러난다
-    carry = [x for x in items if x.startswith((f"**{LEFT_LEAD_KO}**", f"**{CARRIED_LEAD_KO}**"))]
-    carry.sort(key=lambda x: not x.startswith(f"**{LEFT_LEAD_KO}**"))
-    webxml += carry
+    carry = [x for x in items if x.startswith((f"**{LEFT_LEAD_KO}**", f"**{CARRIED_LEAD_KO}**", f"**{PORTED_LEAD_KO}**"))]
+    carry.sort(key=lambda x: (not x.startswith(f"**{LEFT_LEAD_KO}**"), x.startswith(f"**{PORTED_LEAD_KO}**")))
+    # 두 번 등록되는 클래스는 시작을 막을 수 있어 옮긴 코드 항목들 가운데 맨 앞에 둔다
+    twice = registered_twice_item(r)
+    webxml += ([twice] if twice else []) + carry
     if conv or dups or webxml:
         rest = [x for x in items[len(failed):] if x not in dups and x not in webxml]
         items = failed + webxml + ([conv] if conv else []) + dups + rest
     # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
-    for unconfirmed in (completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
+    for unconfirmed in (port_unconfirmed_item(r), completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
         if unconfirmed:
             items = [unconfirmed] + items
     # 산출물 비교는 맞지 않으면 첫 항목, 하지 못했으면 마지막 항목이다. 둘 다 판정은 바꾸지 않는다
@@ -3005,6 +3325,10 @@ def auto_lines(r: RunReport) -> list[str]:
 
 
 def _change_head(c: Any) -> str:
+    origin = str(getattr(c, "origin", "") or "")
+    if origin:
+        # 옮겨 쓴 클래스는 올린 프로젝트의 원본 파일과 비교했다
+        return f"{_code(c.path)} (원본 파일({_code(origin)})과 비교, +{c.added} −{c.removed})"
     if c.status == "added":
         stat = f"새 파일, +{c.added}"
     elif c.status == "deleted":
@@ -3028,12 +3352,34 @@ def code_change_lines(r: RunReport) -> list[str]:
     if not total:
         return L
     tidied = tidied_poms(r)
-    lead = "자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일입니다."
-    if tidied & {c.path for c in changes}:
-        lead = ("자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일과, 최종 빌드가 성공한 뒤 버전 "
-                "표기를 정리한 pom입니다.")
-    L += [f"### 직접 수정한 파일 — {total}개", "",
-          f"{lead} 아래 diff는 자동 변환 직후와 최종 결과를 비교한 것입니다.", ""]
+    # 옮겨 쓰기 커밋의 파일은 따로 묶는다. 첫 목록의 개수는 나머지 파일만 센다
+    ported = [c for c in changes if getattr(c, "by", "") == "port"]
+    changes = [c for c in changes if getattr(c, "by", "") != "port"]
+    total -= len(ported)
+    if total > 0:
+        lead = "자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일입니다."
+        if tidied & {c.path for c in changes}:
+            lead = ("자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일과, 최종 빌드가 성공한 뒤 버전 "
+                    "표기를 정리한 pom입니다.")
+        L += [f"### 직접 수정한 파일 — {total}개", "",
+              f"{lead} 아래 diff는 자동 변환 직후와 최종 결과를 비교한 것입니다.", ""]
+        L += _change_file_lines(changes, total, tidied)
+    if ported:
+        L += [f"### 프레임워크를 쓰던 클래스를 옮겨 쓴 파일 — {len(ported)}개", "",
+              "빌드가 성공한 뒤 옛 프레임워크를 쓰던 클래스를 LLM으로 다시 작성하는 단계에서 결과에 넣은 파일입니다. LLM이 "
+              "다시 작성하거나 함께 넣은 클래스, LLM이 새로 만든 파일, Bean 정의를 다시 넣은 설정 파일을 이 목록에 "
+              "모았습니다. "
+              f"클래스마다 확인할 것은 위 「{PORT_TITLE_KO}」에 적었습니다. "
+              + ("원본 파일을 적은 클래스는 올린 프로젝트의 원본 파일과 비교했고, 나머지 diff는 자동 변환 직후와 최종 결과를 "
+                 "비교한 것입니다." if any(getattr(c, "origin", "") for c in ported) else
+                 "아래 diff는 자동 변환 직후와 최종 결과를 비교한 것입니다."), ""]
+        L += _change_file_lines(ported, len(ported), tidied)
+    return L
+
+
+def _change_file_lines(changes: list, total: int, tidied: set) -> list[str]:
+    """수정한 파일 목록을 diff와 함께 만든다. diff가 없는 파일과 목록에 없는 파일은 표와 개수로 적는다."""
+    L: list[str] = []
     with_diff = [c for c in changes if (c.diff or "").strip()]
     without = [c for c in changes if not (c.diff or "").strip()]
     for c in with_diff:
@@ -3060,6 +3406,8 @@ def code_change_lines(r: RunReport) -> list[str]:
             L += ["| 파일 | 변경 |", "|---|---|"]
             for c in without:
                 stat = ("새 파일" if c.status == "added" else "삭제" if c.status == "deleted" else "") or ""
+                if getattr(c, "origin", ""):
+                    stat = f"원본 파일({_code(_cell(c.origin, 300))})과 비교"
                 nums = f"+{c.added} −{c.removed}"
                 L.append(f"| {_code(_cell(c.path, 300))} | {stat + ', ' if stat else ''}{nums} |")
             L.append("")
@@ -3198,6 +3546,8 @@ def reference_lines(r: RunReport) -> list[str]:
     executed = [sid for pr in r.phases or [] for sid in pr.step_ids]
     if executed:
         names = list(dict.fromkeys(STEP_KO.get(s.split("@", 1)[0], f"`{s}`") for s in executed))
+        if port_ran(r):
+            names.append("프레임워크를 쓰던 클래스 다시 작성")
         info.append("- 실행 단계: " + " → ".join(names))
     recipes = list(dict.fromkeys(x for pr in r.phases or [] for rw in pr.rewrite_results for x in rw.recipes))
     if recipes:

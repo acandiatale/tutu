@@ -56,6 +56,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-convert-basic",                         # v2.1z-cl: framework project, framework.mode convert
              "fw-convert-webxml",                        # v2.1z-dm: the same conversion with a web.xml that declares things
              "fw-convert-beans",                         # v2.1z-do: the conversion carries own classes, libraries, beans
+             "fw-convert-port",                          # v2.1z-dp: the LLM rewrites the classes left for the framework
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
              "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
@@ -142,6 +143,7 @@ BUILD_MATRIX = [
                                                       # conversion never builds the as-is tree (no as-is build here)
     ("fw-convert-webxml", ".", "8", "convert"),        # v2.1z-dm: fw-convert-basic + web.xml declarations (same reason)
     ("fw-convert-beans", ".", "8", "convert"),         # v2.1z-do: fw-convert-basic + own classes and beans (same reason)
+    ("fw-convert-port", ".", "8", "convert"),          # v2.1z-dp: own classes on the framework, rewritten by the LLM (same reason)
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
@@ -180,9 +182,14 @@ FLOOR_OVERRIDES = {"fw-floor-refused": {"framework": {"artifacts", "min_supporte
 CONVERT_OVERRIDES = {n: {"framework": {"artifacts", "mode"},
                          "layout": {"module_dir", "boot_module", "comp_module", "front_module", "boot_as_is"},
                          "artifacts": {"boot_parent", "comp_parent"}} for n in ("fw-convert-basic", "fw-convert-webxml",
-                                                                                 "fw-convert-beans")}
+                                                                                 "fw-convert-beans", "fw-convert-port")}
+# v2.1z-dp: fw-convert-beans stays the comparison without the LLM step (convert.port: false); fw-convert-port runs it
+# with the default
+CONVERT_OVERRIDES["fw-convert-beans"]["convert"] = {"port"}
+CONVERT_PORT = {"fw-convert-basic": True, "fw-convert-webxml": True, "fw-convert-beans": False, "fw-convert-port": True}
 # the generated project's name (camelCase of the root artifactId)
-CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp"}
+CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp",
+                    "fw-convert-port": "deskApp"}
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
@@ -745,7 +752,9 @@ def test_post_check_paths_exist_in_fixture(name: str):
             if spec["path"].startswith("../"):
                 # the run directory's files beside the migrated project/ (v2.1z-co: the delivered patch and diff view)
                 assert spec["path"] in ("../report.md", "../errors.md", "../changes.patch", "../codediff/index.json",
-                                        "../upgrade/items.json"), spec["path"]
+                                        "../upgrade/items.json",
+                                        "../convert/carry.json", "../report.json", "../journal.jsonl",
+                                        "../sbmig.log"), spec["path"]
                 continue
             if re.fullmatch(r"module/(comp|boot)-jar/pom\.xml", spec["path"]):
                 assert (FIXTURES / name / "pom.xml").exists()
@@ -941,6 +950,7 @@ def test_fixture_config_override_keeps_8_optionals():
         assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
         cfg = _effective_cfg(name)
         assert cfg.framework.mode == "convert" and cfg.convert.enabled, name
+        assert cfg.convert.port is CONVERT_PORT[name], name
         assert cfg.framework.matches("com.example.fw", "example-fw-core") and cfg.framework.display_name() == "Example"
         assert all(v == "" for v in cfg.convert.versions.values()), name     # looked up in the repository set
         for key in keys["layout"]:
@@ -1031,6 +1041,9 @@ def test_v2_replay_entries_are_valid_answers(name: str):
     if rv.script:
         assert check_script(rv.script) == [], name
     for e in entries[1:]:
+        if e["replay_role"] == "port":                # v2.1z-dp: answers of the port step (fixture fw-convert-port)
+            _check_port_answer(name, e)
+            continue
         assert e["replay_role"] == "fix" and CASE_MATCH.match(e["match"]) and e["note"], (name, e.get("match"))
         parsed = parse_script_response(e["response"])
         assert parsed.analysis and not parsed.warnings, (name, e["match"])
@@ -1038,6 +1051,60 @@ def test_v2_replay_entries_are_valid_answers(name: str):
             assert check_script(parsed.code) == [], (name, e["match"])
         else:
             assert "<script>" not in e["response"], (name, e["match"])
+
+
+# v2.1z-dp: a port answer is matched by the first line of the port step's user message
+PORT_MATCH = re.compile(r"^\^port: (?:[a-z]\w*\\\.)+[A-Z]\w*\$$")
+PORT_FILE = re.compile(r'<file path="([^"]+)">\n(.*?)\n</file>', re.S)
+
+
+def _check_port_answer(name: str, e: dict) -> None:
+    """One replayed answer of the port step: `^port: <FQN>$`, a note, and either only `<blocked>` or the class file
+    at its package path (helper files at theirs) with no framework import; at most 8 assumption lines."""
+    assert name in PORT_FIXTURES and PORT_MATCH.match(e["match"]) and e["note"], (name, e.get("match"))
+    fqn = e["match"][len("^port: "):-1].replace("\\.", ".")
+    text = e["response"]
+    if text.lstrip().startswith("<blocked>"):
+        assert text.strip().endswith("</blocked>") and "<file" not in text and "\n" not in text.strip(), e["match"]
+        return
+    files = dict(PORT_FILE.findall(text))
+    assert fqn.replace(".", "/") + ".java" in files and len(files) <= 9, (e["match"], sorted(files))
+    for path, body in files.items():
+        pkg = re.search(r"^package ([\w.]+);", body, re.M)
+        assert pkg and path == pkg.group(1).replace(".", "/") + "/" + path.rsplit("/", 1)[-1], path
+        assert re.search(rf"\b(?:class|interface|enum|record) {re.escape(path.rsplit('/', 1)[-1][:-5])}\b", body), path
+        assert "javax." not in body and "__SBMIG_MASKED_SECRET__" not in body, path
+    m = re.search(r"<assumptions>\n(.*?)\n</assumptions>", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    assert len(lines) <= 8 and all(0 < len(x) <= 300 for x in lines), e["match"]
+
+
+PORT_FIXTURES = {"fw-convert-port"}
+
+
+def test_port_replay_shapes():
+    """v2.1z-dp: fw-convert-port's replay holds the shapes its README names, in the order the step asks them: one
+    answer per class, two for the class whose first answer still imports the framework and for the class whose first
+    answer does not compile (served in file order), one `<blocked>`, one `<registration>`, one helper file."""
+    entries = _replay("fw-convert-port")[1:]
+    by = {}
+    for e in entries:
+        by.setdefault(e["match"], []).append(e["response"])
+    fq = lambda n: "^port: " + n.replace(".", "\\.") + "$"                       # noqa: E731
+    mask, status, invoice = (by[fq("com.example.desk." + n)] for n in ("service.MaskingService",
+                                                                      "support.StatusReporter",
+                                                                      "support.InvoiceNumberer"))
+    assert len(mask) == 1 and 'path="com/example/desk/service/TextMask.java"' in mask[0]
+    assert mask[0].count("\n", mask[0].index("<assumptions>"), mask[0].index("</assumptions>")) == 3
+    assert len(status) == 2 and "import com.example.fw.core.FwResult;" in status[0] and "com.example.fw" not in status[1]
+    assert len(invoice) == 2 and ".padStart(" in invoice[0] and ".padStart(" not in invoice[1]
+    assert by[fq("com.example.desk.support.AuditBridge")][0].startswith("<blocked>")
+    assert "<registration>" in by[fq("com.example.desk.web.LoginCheckHook")][0]
+    for cls in ("support/AuditReport", "web/MaskedUserResolver"):          # never asked: no answer for them
+        assert not any(cls.replace("/", "\\.") in m for m in by), cls
+    src = FIXTURES / "fw-convert-port" / "src/main/java/com/example/desk"
+    assert "import javax.servlet.http.HttpServletRequest;" in (src / "web/MaskedUserResolver.java").read_text()
+    assert "com.example.fw" not in (src / "support/AuditReport.java").read_text()
 
 
 def _run_script(code: str, root: Path, errors: list[dict]):

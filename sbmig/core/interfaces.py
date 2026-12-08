@@ -86,7 +86,8 @@ class LLMResponse(BaseModel):
 
 # 사내 게이트웨이가 목적별로 라우팅과 예산을 나눌 수 있도록 호출 목적을 요청에 넣는다.
 # 수정 스크립트는 fix / fix_escalation, 구조 검토는 structure_review, 계획 보조는 plan_advisor를 쓴다
-LLMRole = Literal["fix", "fix_escalation", "plan_advisor", "structure_review", "verify_guide", "other"]
+# 프레임워크를 쓰던 클래스를 옮겨 쓰는 호출은 port를 쓴다
+LLMRole = Literal["fix", "fix_escalation", "plan_advisor", "structure_review", "verify_guide", "port", "other"]
 
 
 class LLMRequest(BaseModel):

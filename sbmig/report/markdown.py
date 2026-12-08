@@ -25,7 +25,8 @@ from typing import Any, Iterable, Optional
 from sbmig.analyze import packaged
 from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview
 from sbmig.errors.entries import resolved_text
-from sbmig.fwconvert.carry import NOT_SCANNED
+from sbmig.fwconvert.carry import IN_RESULT as IN_RESULT_KEYS
+from sbmig.fwconvert.carry import NOT_SCANNED, REGISTERED_TWICE
 
 from .eol import LIBRARIES as EOL_LIBRARIES
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
@@ -247,6 +248,14 @@ FLAG_HELP = {
                         "carried over\" under \"Framework conversion\"",
     "own-code-left": "some of the project's own classes, libraries, bean definitions or settings were not carried "
                      "over — see \"Framework conversion\" for the list by reason",
+    # 프레임워크를 쓰던 클래스를 LLM이 옮겨 써서 결과에 넣은 경우. 주의 코드가 아니다
+    "own-code-ported": "after the build passed, the LLM rewrote classes that used the framework and they came into "
+                       "the result with their beans; start-up was not tried — see \"Classes rewritten from the "
+                       "framework\" under \"Framework conversion\"",
+    # 옮겨 쓴 클래스를 되돌린 뒤 프로젝트를 원래대로 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
+    "convert-port-unconfirmed": "the LLM rewrite of the framework classes was rolled back and the tree could not be "
+                                "put back to the commit before it: the delivered tree was not confirmed by any build "
+                                "— see Manual follow-ups",
     # 업그레이드의 종류(upgrade_kind)와 상관없이 맞는 말만 쓴다. 무엇을 했는지는 업그레이드 절이 말한다
     "framework-upgraded": "the in-house framework upgrade was applied after the recipes — what it changed is in "
                           "\"Framework upgraded\" at the top of the report",
@@ -743,7 +752,34 @@ def conversion_stages(r: RunReport) -> tuple[list[str], bool]:
     if r.final_build is not None:
         ran.add("build")
     complete = r.final_build is not None and not _aborted_run(r)
-    return [k for k, _ in CONVERSION_STAGES if k in ran], complete
+    out = [k for k, _ in CONVERSION_STAGES if k in ran]
+    # 옮겨 쓰기 단계는 빌드가 성공한 뒤에 실행한다. 실행했을 때에만 빌드 뒤에 둔다
+    if port_ran(r):
+        out.append("port")
+    return out, complete
+
+
+PORT_STAGE_EN = "the LLM rewrite of the framework classes (`convert.port`)"
+
+
+def fix_loop_ran(r: RunReport) -> bool:
+    """빌드 오류 수정 루프가 시도를 하나라도 남겼으면 True를 반환한다. 옮겨 쓰기 단계의 빌드와 LLM 호출은 세지 않는다.
+
+    The port step writes no attempt, error entry or fix-loop record (docs/INTERFACES.md "v2.1z-dp" part 2), so a
+    phase's `attempts` are the fix loop's alone."""
+    return any(pr.attempts for pr in r.phases or [])
+
+
+def stage_names_en(r: RunReport) -> dict[str, str]:
+    """전환 뒤 단계의 영어 이름을 반환한다. 옮겨 쓰기 단계를 실행한 실행만 빌드 이름을 실제로 한 일에 맞춘다.
+
+    Without the port step the names are `CONVERSION_STAGES` byte for byte (the build stage keeps its old name)."""
+    names = dict(CONVERSION_STAGES)
+    if port_ran(r):
+        names["port"] = PORT_STAGE_EN
+        if not fix_loop_ran(r):
+            names["build"] = "the build"
+    return names
 
 
 def _conversion_tag(reason: str) -> str:
@@ -760,7 +796,7 @@ def _capped(rows: list[str], limit: int, render: Any = md_text) -> list[str]:
 
 def _then_line(r: RunReport) -> str:
     ran, complete = conversion_stages(r)
-    names = dict(CONVERSION_STAGES)
+    names = stage_names_en(r)
     if complete:
         done = ", ".join(names[k] for k in ran)
         if r.final_build is not None and not r.final_build.ok:
@@ -779,6 +815,13 @@ def _own_classes_en(r: RunReport) -> str:
     if not carry_recorded(r):
         return "the project's own Java classes (utilities, entities) were not carried over"
     carried, left = carry_class_state(r)
+    kinds = carried_class_kinds(r)
+    if kinds is not None and carried:
+        return (f"the result holds {carried} Java classes ({class_kinds_en(kinds)})"
+                + (f" and {left} of the project's own {'class is' if left == 1 else 'classes are'} not in it"
+                   if left else "")
+                + f" (see \"{CARRIED_TITLE}\"" + (f", \"{LEFT_TITLE}\"" if left else "")
+                + f" and \"{PORT_TITLE}\")")
     if carried and left:
         return (f"{carried} of the project's own Java classes were carried over as written and {left} were not "
                 f"(see \"{CARRIED_TITLE}\" and \"{LEFT_TITLE}\")")
@@ -857,8 +900,9 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     L.append(_then_line(r))
     L.append("")
     L += carry_lines(r)
+    L += port_lines(r)
     L += web_xml_left_lines(r)
-    queue = [q for q in (c.queue or []) if isinstance(q, dict)]
+    queue =[q for q in (c.queue or []) if isinstance(q, dict)]
     total = max(int(c.queue_total or 0), len(queue))
     if queue:
         shown = "" if total == len(queue) else f", {len(queue)} in this report"
@@ -963,6 +1007,14 @@ CARRY_WHY_EN = {
     "class:converted": "an activity class the conversion turned into generated service code (see the hand-over items)",
     "class:not-scanned": "carried, but no carried component scan covers its package: it is not registered as a bean "
                          "(file = its place in the result)",
+    "class:registered-twice": "carried and registered twice: the generated application's component scan registers "
+                              "it and a carried bean definition defines the same class under another name (ref = the "
+                              "definition's names; a definition inside a `<beans profile>` element makes the second "
+                              "bean only while that profile is active): an injection by type finds two beans and can "
+                              "stop the start-up: "
+                              "remove the annotation from the class, or the definition",
+    "class:port-failed": "became carriable after the LLM rewrote another class, but did not pass the port build; not in "
+                         "the result",
     "bean:replaced": "the generated project provides this bean itself; removed from the copy",
     "bean:other-datasource": "a second datasource: the result keeps exactly one (with two, Spring Boot builds no "
                              "transaction manager or MyBatis setup); removed, set a second connection up by hand",
@@ -971,6 +1023,8 @@ CARRY_WHY_EN = {
     "bean:class-left": "its class, or a class one of its values names, was left out; removed",
     "bean:refers-to-left": "refers to a bean that is not in the result (a removed definition, or a name that a "
                            "left-out class appears to have registered by annotation); removed too",
+    "bean:not-restored": "its class is in the result now (rewritten by the LLM or carried with it), but its bean file "
+                         "was changed after the conversion, so the definition was not put back: add it by hand",
     "element:not-carried": "an element the copy does not keep (tx, aop, task, mvc, other namespaces); removed",
     "context:web-layer": "a servlet's context or an MVC infrastructure file; not carried",
     "context:not-declared": "a Spring bean file no declared location reaches; not carried",
@@ -1088,7 +1142,7 @@ def carry_left_total(r: RunReport) -> int:
 
 def carry_class_state(r: RunReport) -> tuple[int, int]:
     """(옮긴 클래스 수, 옮기지 않은 클래스 수)를 반환한다. 등록되지 않는 클래스는 옮긴 쪽이다."""
-    left = sum(n for k, n, _ in carry_groups(r) if k.startswith("class:") and k != NOT_SCANNED)
+    left = sum(n for k, n, _ in carry_groups(r) if k.startswith("class:") and k not in IN_RESULT_KEYS)
     return carried_counts(r)["classes"], left
 
 
@@ -1115,7 +1169,7 @@ OWN_DATASOURCE_EN = ("if the carried bean files still hold a bean whose class is
                      "wrapper bean when it wrapped only one")
 
 
-def _carry_group_en(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
+def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_groups: bool = False) -> list[str]:
     why = CARRY_WHY_EN.get(key)
     if key == "bean:replaced" and any(x.get("ref") == JNDI_STAND_IN for x in rows):
         why = (why or "") + (f"; a row whose stand-in is `{JNDI_STAND_IN}` looked the datasource up in the server's "
@@ -1124,6 +1178,9 @@ def _carry_group_en(key: str, n: int, rows: list[dict[str, str]]) -> list[str]:
                              "`spring.datasource.jndi-name` takes the original JNDI name")
     if key == "bean:replaced" and any(x.get("ref") in DATASOURCE_STAND_INS for x in rows):
         why = (why or "") + "; " + OWN_DATASOURCE_EN
+    if key == "class:uses-framework" and port_ran_for_groups:
+        why = (why or "") + (f"; the LLM rewrite step ran after the build and did not bring these classes in: the reason "
+                             f"for each is under \"{PORT_TITLE}\"")
     L = [f"- {md_span(key, 80)} ({n})" + (f": {why}" if why else "")]
     L += [_carry_row_en(x) for x in rows]
     if n > len(rows):
@@ -1143,14 +1200,24 @@ def carry_lines(r: RunReport) -> list[str]:
     n = carried_counts(r)
     module = md_span(c.own_module, 200) if str(c.own_module or "").strip() else "the boot module"
     groups = carry_groups(r)
-    scanned = [g for g in groups if g[0] == NOT_SCANNED]
-    left = [g for g in groups if g[0] != NOT_SCANNED]
+    scanned = [g for g in groups if g[0] in IN_RESULT_KEYS]
+    left = [g for g in groups if g[0] not in IN_RESULT_KEYS]
     L: list[str] = []
     if any(n.values()) or scanned:
-        L += [f"### {CARRIED_TITLE}", "",
-              "Carried as written (no rewrite at carry time; later stages treat them like any other file of the "
-              "result). `convert.carry_own: false` turns this off.", "",
-              f"- Classes: {n['classes']}, into {module} under `src/main/java`, in their original packages"]
+        kinds = carried_class_kinds(r)
+        if kinds is None:
+            L += [f"### {CARRIED_TITLE}", "",
+                  "Carried as written (no rewrite at carry time; later stages treat them like any other file of the "
+                  "result). `convert.carry_own: false` turns this off.", "",
+                  f"- Classes: {n['classes']}, into {module} under `src/main/java`, in their original packages"]
+        else:
+            # 옮겨 쓰기를 반영했으면 그대로 옮긴 것만 "as written"이다. 나머지는 옮겨 쓰기 절을 가리킨다
+            L += [f"### {CARRIED_TITLE}", "",
+                  "Carried as written at the conversion (no rewrite at carry time; later stages treat them like any "
+                  "other file of the result); after the build the LLM rewrite step brought more classes in, listed under "
+                  f"\"{PORT_TITLE}\". `convert.carry_own: false` turns this off.", "",
+                  f"- Classes: {n['classes']} ({class_kinds_en(kinds)}), into {module} under `src/main/java`, in the "
+                  "package of each class"]
         libs = [str(x) for x in (c.carried_libraries or []) if str(x).strip()]
         line = f"- Libraries: {n['libraries']}, into the pom of {module}"
         if libs:
@@ -1202,7 +1269,348 @@ def carry_lines(r: RunReport) -> list[str]:
               f"Grouped by `kind:why`; names only, never a value. The full list is `{CARRY_FILE}` in the run "
               "directory.", ""]
         for g in left:
-            L += _carry_group_en(*g)
+            L += _carry_group_en(*g, port_ran_for_groups=port_ran(r))
+        L.append("")
+    return L
+
+
+# ---- 프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과 ---------------------------------------------------
+PORT_TITLE = "Classes rewritten from the framework"
+PORT_LIST_MAX = 20                            # 함께 만든 파일과 되살린 Bean을 한 클래스에 보여 줄 최대 개수
+PORT_ASSUMPTIONS_MAX = 8                      # 한 클래스에 보여 줄 LLM의 가정 최대 개수
+PORT_TEXT_MAX = 300                           # LLM이 쓴 문장 하나의 최대 글자 수
+PORT_COUNT_KEYS = ("candidates", "asked", "ported", "unlocked", "left", "builds", "llm_calls", "beans",
+                   "context_files", "helpers", "renamed", "adapted")
+PORT_RAN = ("applied", "nothing", "rolled-back", "unconfirmed")   # 옮겨 쓰기 단계를 실제로 실행한 상태
+# 옮겨 쓰지 못한 이유 코드. 보고서는 이 순서로 묶는다
+PORT_LEFT_WHY_EN = {
+    "rolled-back": "rewritten by the step, or due to come in with a rewritten class, and not kept: the step was rolled "
+                   "back or ended before it was applied (see the reason above)",
+    "blocked": "the LLM answered that the class cannot be rewritten without the framework (its reason per class)",
+    "no-answer": "no usable response from the LLM",
+    "invalid-answer": "the answer could not be used (format or file placement), also after the second ask",
+    "still-uses-framework": "the rewritten code still referred to a framework type or a class that stays out",
+    "bean-mismatch": ("the rewritten class lacked a member its bean definitions name or a public setter of its "
+                      "original"),
+    "needs-left-class": "refers to a class that was not ported (note = that class), so it was not asked or dropped",
+    "build-failed": "did not compile in the port build, with no ask left",
+    "collision": "a file already stands at its result path",
+    "not-asked-cap": "not asked: beyond `convert.port_max_classes`",
+    "not-asked-size": "not asked: the source is larger than `convert.port_max_source_kb`",
+    "not-asked-unreadable": "not asked: the source could not be decoded",
+    "not-asked-masked": "not asked: the source holds a value sbmig never sends to an LLM (a password inside an "
+                        "address, for example), and a rewrite without it would lose it silently: rewrite the class by "
+                        "hand and move the value out of the source",
+    "not-asked-budget": "not asked: the LLM budget allowed no further call",
+    "not-asked-time": "not asked: the time budget or a stop request ended the asking",
+}
+# 되돌리지 못한 실행(unconfirmed)의 rolled-back 묶음 설명. 클래스가 넘겨준 파일에 남아 있을 수 있다
+ROLLED_BACK_UNCONFIRMED_EN = ("rewritten by the step, or due to come in with a rewritten class; the step meant to take "
+                              "them out, but the tree could not be put back: the delivered files may still hold them "
+                              "(see above)")
+# 하지 않았거나 되돌린 이유 코드
+PORT_REASON_EN = {
+    "no-llm": "the LLM was not available (switched off, unavailable, misconfigured, or no call left in the budget)",
+    "no-view": "the as-is view (`convert/asis/`) or the kept conversion inputs were missing",
+    "view-differs": "the carry recomputed on the as-is view differed from `convert/carry.json`",
+    "layout-changed": "a carried class or context file is no longer at its result path",
+    "tree-dirty": "the tree had uncommitted changes",
+    "recarry-failed": "recomputing the carry raised errors",
+    "build-not-passed": "the run's build did not pass",
+    "stopped": "the run was stopped (`--stop-after`, an abort or a stop request)",
+    "time-budget": "the time budget ran out",
+    "build-failed": "the port build still failed at the third try, or could not run",
+    "build-unclear": "the port build failed with an error that cannot be put down to one of the rewritten classes (an "
+                     "error in a file the step did not write, or one that names no file)",
+    "apply-failed": "writing the rewritten classes into the tree failed",
+    "commit-failed": "the port commit failed",
+    "rollback-failed": "the roll-back could not restore the tree",
+}
+# 결과에 넣은 방법
+PORT_HOW_EN = {
+    "ported": "rewritten by the LLM",
+    "unchanged": "as it was",
+    "renamed": "only the javax names were renamed",
+    "adapted": "edited by the LLM because it did not compile once it came in: check its behaviour too",
+}
+
+
+def _count_en(n: int, noun: str, plural: str = "") -> str:
+    """개수와 명사를 수에 맞춰 붙인다. 1이면 단수, 아니면 복수다."""
+    return f"{n} {noun if n == 1 else (plural or noun + 's')}"
+
+
+def port_recorded(r: RunReport) -> bool:
+    """전환 기록에 옮겨 쓰기 결과가 있으면 True를 반환한다. 없으면 두 보고서 모두 이 절을 쓰지 않는다."""
+    return bool(str(getattr(getattr(r, "conversion", None), "port_status", "") or "").strip())
+
+
+def port_status(r: RunReport) -> str:
+    """옮겨 쓰기 상태를 반환한다. 기록이 없으면 빈 문자열이다."""
+    return str(getattr(getattr(r, "conversion", None), "port_status", "") or "").strip()
+
+
+def port_ran(r: RunReport) -> bool:
+    """옮겨 쓰기 단계를 실제로 실행했으면 True를 반환한다. 하지 않은 실행(skipped)과 기록이 없는 실행은 False다."""
+    return port_status(r) in PORT_RAN
+
+
+def carried_class_kinds(r: RunReport) -> Optional[list[tuple[str, int]]]:
+    """옮겨 쓰기를 반영한 실행에서 결과에 둔 원본 클래스를 종류별 개수로 반환한다. 반영하지 않았으면 None이다.
+    종류는 written(그대로), ported(다시 작성), renamed(javax 이름만), adapted(넣은 뒤 고침), helpers(새 파일)이고
+    개수가 0인 종류는 뺀다.
+
+    `carried.classes` counts every own class of the final tree; the as-written ones are what is left after the port's
+    kinds (docs/INTERFACES.md "v2.1z-dp" part 5)."""
+    if port_status(r) != "applied":
+        return None
+    n = port_counts(r)
+    total = carried_counts(r)["classes"]
+    written = max(total - n["ported"] - n["helpers"] - n["renamed"] - n["adapted"], 0)
+    kinds = (("written", written), ("ported", n["ported"]), ("renamed", n["renamed"]), ("adapted", n["adapted"]),
+             ("helpers", n["helpers"]))
+    return [(k, v) for k, v in kinds if v]
+
+
+CLASS_KIND_EN = {"written": ("carried over as written", "carried over as written"),
+                 "ported": ("rewritten by the LLM", "rewritten by the LLM"),
+                 "renamed": ("brought in with only the javax names changed",
+                             "brought in with only the javax names changed"),
+                 "adapted": ("brought in and edited by the LLM", "brought in and edited by the LLM"),
+                 "helpers": ("new file the LLM created", "new files the LLM created")}
+
+
+def class_kinds_en(kinds: list[tuple[str, int]]) -> str:
+    """종류별 개수를 영어 목록 한 줄로 만든다."""
+    return ", ".join(f"{v} {CLASS_KIND_EN[k][0 if v == 1 else 1]}" for k, v in kinds)
+
+
+_CARRIED_CLASSES_RE = re.compile(r"^(own code carried over: )(\d+)( classes, )")
+
+
+def settled_port_report(r: RunReport) -> RunReport:
+    """옮겨 쓰기를 반영한 실행이면 원본 코드를 옮긴 인계 줄의 클래스 수를 그대로 옮긴 클래스 수로 바꾼 사본을 반환한다.
+    그 밖의 실행은 그대로 반환한다.
+
+    The step's own line counts the rewritten classes; the carry line must not count them again."""
+    kinds = carried_class_kinds(r)
+    if kinds is None:
+        return r
+    written = dict(kinds).get("written", 0)
+
+    def fix(lines: list[str]) -> list[str]:
+        return [_CARRIED_CLASSES_RE.sub(lambda m: f"{m.group(1)}{written}{m.group(3)}", str(x), count=1)
+                for x in lines]
+
+    upd: dict[str, Any] = {"manual_followups": fix(list(r.manual_followups or []))}
+    if r.handover is not None:
+        upd["handover"] = r.handover.model_copy(update={"from_here": fix(list(r.handover.from_here or []))})
+    return r.model_copy(update=upd)
+
+
+def port_counts(r: RunReport) -> dict[str, int]:
+    """옮겨 쓰기 개수를 키마다 정수로 반환한다. 없는 키는 0이다."""
+    raw = getattr(getattr(r, "conversion", None), "port", None) or {}
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: _int(raw.get(k)) for k in PORT_COUNT_KEYS}
+
+
+def _texts(v: object) -> list[str]:
+    """목록이거나 문자열인 값을 비지 않은 문자열 목록으로 만든다."""
+    items = v if isinstance(v, (list, tuple)) else ([v] if v else [])
+    return [s for s in (str(x).strip() for x in items if x is not None) if s]
+
+
+def port_rows(r: RunReport) -> list[dict[str, Any]]:
+    """결과에 새로 넣은 클래스 행을 정리해 반환한다. 모양이 맞지 않는 행은 뺀다."""
+    c = getattr(r, "conversion", None)
+    out: list[dict[str, Any]] = []
+    for x in (getattr(c, "ported", None) or []) if c is not None else []:
+        if not isinstance(x, dict) or not str(x.get("name") or "").strip():
+            continue
+        out.append({"name": str(x.get("name")).strip(), "file": str(x.get("file") or "").strip(),
+                    "how": str(x.get("how") or "").strip(), "helpers": _texts(x.get("helpers")),
+                    "assumptions": _texts(x.get("assumptions")),
+                    "registration": " ".join(_texts(x.get("registration"))), "beans": _texts(x.get("beans"))})
+    return out
+
+
+def port_left_groups(r: RunReport) -> list[tuple[str, list[dict[str, str]]]]:
+    """옮겨 쓰지 못한 클래스를 이유별로 묶어 (이유, 행)의 목록으로 반환한다.
+    아는 이유는 정해진 순서로, 모르는 이유는 그 뒤에 이름순으로 둔다."""
+    c = getattr(r, "conversion", None)
+    by: dict[str, list[dict[str, str]]] = {}
+    for x in (getattr(c, "port_left", None) or []) if c is not None else []:
+        if isinstance(x, dict) and str(x.get("name") or "").strip():
+            row = {k: str(x.get(k) or "").strip() for k in ("name", "why", "note")}
+            by.setdefault(row["why"], []).append(row)
+    keys = [k for k in PORT_LEFT_WHY_EN if k in by] + sorted(k for k in by if k not in PORT_LEFT_WHY_EN)
+    return [(k, by[k]) for k in keys]
+
+
+def port_shown_totals(r: RunReport) -> tuple[int, int, int, int]:
+    """(보고서의 넣은 행 수, 전체 넣은 행 수, 보고서의 못 넣은 행 수, 전체 못 넣은 행 수)를 반환한다."""
+    c = r.conversion
+    rows = len(port_rows(r))
+    left = sum(len(x) for _, x in port_left_groups(r))
+    return rows, max(_int(getattr(c, "ported_total", 0)), rows), left, \
+        max(_int(getattr(c, "port_left_total", 0)), left)
+
+
+def not_restored_count(r: RunReport) -> int:
+    """클래스는 결과에 있지만 설정 파일이 바뀌어 다시 넣지 못한 Bean 정의 수를 반환한다."""
+    raw = getattr(getattr(r, "conversion", None), "own_left_counts", None) or {}
+    return _int(raw.get("bean:not-restored")) if isinstance(raw, dict) else 0
+
+
+# 자동 링크가 되는 주소와 메일 주소. GitHub는 이런 글자를 감싸지 않아도 링크로 바꾼다
+_AUTOLINK_RE = re.compile(r"(?:https?://|ftp://|www\.)[^\s`<>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
+_LINK_TAIL = ".,;:!?)]}'\""                      # 주소 끝에 붙어도 주소가 아닌 글자
+
+
+def llm_text(text: object, limit: int = 300) -> str:
+    """LLM이 쓴 문장을 본문에 그대로 보이게 만든다. ``md_text``처럼 이스케이프하고, 주소는 코드 구간으로 감싸 링크가 되지 않게 한다.
+
+    GitHub-style auto-linking turns a bare `http://…`, `https://…`, `www.…` or a mail address into a link even
+    after `md_text`; inside a code span it stays text. The rest of the text gets `md_text`'s escapes."""
+    s = _visible(str(text if text is not None else ""))
+    if len(s) > limit:
+        s = s[: limit - 1] + "…"
+    parts: list[str] = []
+    at = 0
+    for m in _AUTOLINK_RE.finditer(s):
+        url = m.group(0).rstrip(_LINK_TAIL)
+        if not url or (url.lower().startswith(("http", "ftp", "www")) and len(url) < 5):
+            continue
+        parts.append(_MD_SPECIAL_RE.sub(r"\\\1", s[at:m.start()]))
+        parts.append(f"`{url}`")
+        at = m.start() + len(url)
+    parts.append(_MD_SPECIAL_RE.sub(r"\\\1", s[at:]))
+    out = "".join(parts)
+    out = _MD_ORDERED_RE.sub(r"\1\\\2", out, count=1)          # 1. 이나 1) 로 시작하면 번호 목록이 된다
+    return ("\\" + out) if _MD_BLOCK_START_RE.match(out) else (out or "-")
+
+
+def _names(values: list[str]) -> str:
+    shown = ", ".join(md_span(x, CARRY_NAME_MAX) for x in values[:PORT_LIST_MAX])
+    return shown + (f" (+{len(values) - PORT_LIST_MAX} more)" if len(values) > PORT_LIST_MAX else "")
+
+
+def _port_row_en(row: dict[str, Any]) -> list[str]:
+    how = PORT_HOW_EN.get(row["how"]) or f"how {md_span(row['how'] or '-', 40)}"
+    head = f"- {md_span(row['name'], CARRY_NAME_MAX)}"
+    head += f": {md_span(row['file'], CARRY_NAME_MAX)}" if row["file"] else ""
+    L = [head + ("" if row["how"] == "ported" else f", {how}")]
+    if row["helpers"]:
+        L.append(f"  - helper files: {_names(row['helpers'])}")
+    if row["beans"]:
+        L.append(f"  - beans put back: {_names(row['beans'])}")
+    if row["registration"]:
+        # LLM이 쓴 문장은 Markdown이나 HTML이 되지 않도록 이스케이프한다
+        L.append("  - not registered (the LLM's note on what the framework called and nobody calls now; the class is "
+                 f"rewritten, not registered): {llm_text(row['registration'], PORT_TEXT_MAX)}")
+    if row["assumptions"]:
+        L.append("  - assumptions (the LLM's own statements, not checked by sbmig):")
+        L += [f"    - {llm_text(a, PORT_TEXT_MAX)}" for a in row["assumptions"][:PORT_ASSUMPTIONS_MAX]]
+        if len(row["assumptions"]) > PORT_ASSUMPTIONS_MAX:
+            L.append(f"    - (+{len(row['assumptions']) - PORT_ASSUMPTIONS_MAX} more)")
+    elif row["how"] == "ported":
+        L.append("  - assumptions: none stated by the LLM")
+    return L
+
+
+def _port_left_note_en(why: str, note: str) -> str:
+    if not note:
+        return ""
+    if why == "needs-left-class":
+        return f": needs {md_span(note, CARRY_NAME_MAX)}"
+    label = "the LLM's reason" if why == "blocked" else "note"
+    return f": {label}: {llm_text(note, PORT_TEXT_MAX)}"
+
+
+def port_lines(r: RunReport) -> list[str]:
+    """프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과를 영어 절 하나로 만든다. 기록이 없으면 빈 목록을 반환한다.
+
+    Data: `ConversionInfo.port_status`, `port_reason`, `port` (counts for sentences), `ported` / `port_left` (capped
+    rows for lists), `ported_total`, `port_left_total`, `port_commit`. The LLM's text (assumptions, registration, a
+    blocked reason) is escaped by `md_text`. The Korean twin is `guide_ko.port_lines`. Contract:
+    docs/INTERFACES.md "v2.1z-dp" part 5."""
+    if not port_recorded(r):
+        return []
+    c = r.conversion
+    status = str(c.port_status).strip()
+    code = str(c.port_reason or "").strip()
+    reason = PORT_REASON_EN.get(code) or (f"reason {md_span(code, 60)}" if code else "")
+    n = port_counts(r)
+    module = md_span(c.own_module, 200) if str(c.own_module or "").strip() else "the boot module"
+    rows = port_rows(r)
+    shown, total, left_shown, left_total = port_shown_totals(r)
+    L = [f"### {PORT_TITLE}", ""]
+    if status == "applied":
+        sha = str(c.port_commit or "").strip()
+        L += [f"`convert.port`: the LLM rewrote {n['ported']} of the {_count_en(n['candidates'], 'class', 'classes')} "
+              f"left for using the framework ({n['asked']} asked, {_count_en(n['llm_calls'], 'LLM call')})"
+              + (f" and {n['unlocked']} more {'class' if n['unlocked'] == 1 else 'classes'} came into {module} with "
+                 "them; " if n["unlocked"] else f", into {module}; ")
+              + f"{_count_en(n['beans'], 'bean definition')} {'was' if n['beans'] == 1 else 'were'} put back "
+              f"({_count_en(n['context_files'], 'bean file')} written). The planned final builds passed on this tree "
+              f"({_count_en(n['builds'], 'port build')}"
+              + (f", commit {md_span(sha[:12], 60)}" if sha else "") + ").", "",
+              "**The application was not started.** Check the behaviour of every class listed here: a passing build "
+              "shows that a class compiles and keeps the members its bean definitions name, not that it behaves like "
+              "the framework-backed class. The assumptions are the LLM's own statements, not findings of sbmig.", ""]
+        ported = [x for x in rows if x["how"] == "ported"]
+        brought = [x for x in rows if x["how"] != "ported"]
+        if ported:
+            L += [f"Rewritten by the LLM ({len(ported)} in this report):", ""]
+            for x in ported:
+                L += _port_row_en(x)
+            L.append("")
+        if brought:
+            L += ["Came in with them: classes that did not use the framework themselves but were left out with the "
+                  f"classes above and could come in once those were rewritten ({len(brought)} in this report):", ""]
+            for x in brought:
+                L += _port_row_en(x)
+            L.append("")
+        if total > shown:
+            L += [f"Showing {shown} of the {_count_en(total, 'class', 'classes')} brought in; the full list is the "
+                  "`port` key of "
+                  f"`{CARRY_FILE}`.", ""]
+        if not_restored_count(r):
+            k = not_restored_count(r)
+            L += [f"{_count_en(k, 'bean definition')} of classes now in the result {'was' if k == 1 else 'were'} not "
+                  "put back because the bean file changed after the conversion (`bean:not-restored` under \"Own code "
+                  "not carried over\").", ""]
+    else:
+        what = {"skipped": "the step did not run",
+                "nothing": "no class could be rewritten and brought into the result",
+                "rolled-back": "none of the rewritten classes was kept",
+                "unconfirmed": "the step tried to take the rewritten classes out, but the tree could not be put back to the "
+                               "commit before the step: no build confirmed the delivered tree (flag "
+                               "`convert-port-unconfirmed`, see Manual follow-ups)"}.get(status)
+        head = f"`convert.port` status {md_span(status, 40)}" + (f", reason {md_span(code, 60)}" if code else "")
+        text = head + ": " + (what or "status not known to this report")
+        if reason:
+            text += f"; {reason}"
+        text += (". The delivered tree may still hold part of the rewrite: compare it with the commit named in "
+                 "Manual follow-ups. The other sections (own code carried and not carried) describe the project "
+                 "before the rewrite, while the delivered files may still hold the rewritten classes."
+                 if status == "unconfirmed" else
+                 ". The result is the conversion without the classes that use the framework; they are listed under "
+                 "\"Own code not carried over\".")
+        L += [text, ""]
+    groups = port_left_groups(r)
+    if groups:
+        cap = "" if left_shown >= left_total else f", {left_shown} in this report"
+        L += [f"Not ported ({left_total}{cap}), by `why`:", ""]
+        for why, items in groups:
+            text = PORT_LEFT_WHY_EN.get(why)
+            if why == "rolled-back" and status == "unconfirmed":
+                text = ROLLED_BACK_UNCONFIRMED_EN
+            L.append(f"- {md_span(why or '-', 60)} ({len(items)})" + (f": {text}" if text else ""))
+            L += [f"  - {md_span(x['name'], CARRY_NAME_MAX)}{_port_left_note_en(why, x['note'])}" for x in items]
+        if left_total > left_shown:
+            L.append(f"- (+{left_total - left_shown} more, in the `port` key of `{CARRY_FILE}`)")
         L.append("")
     return L
 
@@ -3976,7 +4384,7 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
 
     "What we changed" order: the intake's pom synthesis, plan steps, OpenRewrite runs, the JSP rename."""
     lang = normalize(language)
-    r = settled_upgrade_report(report)
+    r = settled_port_report(settled_upgrade_report(report))
     if getattr(r, "flow", "full") == "remediation":
         return render_remediation_flow(r, lang)
     # 한국어 보고서는 줄마다 번역하지 않고 요청 담당자용 안내서(guide_ko)를 따로 만든다

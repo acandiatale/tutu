@@ -8,6 +8,11 @@ Carry of the project's own code (docs/INTERFACES.md "v2.1z-do"): `apply_carry` f
 `ConversionInfo` from `ConvertResult.own` / `.context` (rows capped by `carry.cap_rows`, counts uncapped);
 `carry_record` is the whole list for `<run dir>/convert/carry.json`, every string through `scrub_text`.
 
+Port of the classes left for using the framework (docs/INTERFACES.md "v2.1z-dp" part 5): `apply_port` fills the
+`port*` / `ported*` fields, `port_record` is the `port` key of carry.json; the LLM's text goes through `port_text`
+only (scrubbed, newlines to spaces, 300 characters, 8 assumptions per class). `apply_carry` may run a second time on
+the same `ConversionInfo` after an applied port: every field it fills is replaced, `web_xml` is read, not written.
+
 Working-tree swap (`TreeSwap`): nothing of the as-is tree is deleted before the conversion commit exists. Every entry
 of the project root except `.git` and `.sbmig` is renamed into `<run dir>/convert/asis/` (one `os.rename` per
 top-level entry: same file system, no copy, ignored and untracked files included), the generated files are moved in
@@ -618,7 +623,8 @@ def _scrubbed_row(row: Any, cfg: Any = None) -> dict[str, str]:
 def apply_carry(info: ConversionInfo, result: Any, cfg: Any = None) -> None:
     """옮긴 것과 옮기지 않은 것을 ``ConversionInfo``에 채운다. 아무것도 옮기지 않았고 행도 없으면 그대로 둔다.
     행은 ``carry.cap_rows``로 줄여서 넣고, 전체 수와 "종류:이유"별 개수는 줄이지 않고 넣는다.
-    ``info.web_xml``이 이름으로 가리키는 클래스의 행은 줄이지 않는다. 먼저 ``web_xml``을 채운 뒤에 호출한다."""
+    ``info.web_xml``이 이름으로 가리키는 클래스의 행은 줄이지 않는다. 먼저 ``web_xml``을 채운 뒤에 호출한다.
+    같은 객체에 다시 호출하면 채우는 값을 모두 새 결과로 바꾼다."""
     from sbmig.fwconvert import carry
     counts = carry_counts(result)
     rows = carry_rows(result)
@@ -634,8 +640,8 @@ def apply_carry(info: ConversionInfo, result: Any, cfg: Any = None) -> None:
     keep = {str(r.get("cls") or "") for r in (info.web_xml or []) if isinstance(r, dict)}
     info.own_left = [_scrubbed_row(r, cfg) for r in carry.cap_rows(rows, keep=keep)]
     kept = dict(getattr(ctx, "datasource_kept", None) or {}) if ctx is not None else {}
-    if kept:
-        info.datasource_kept = {str(k): scrub_text(str(v or ""), cfg) for k, v in kept.items()}
+    # 두 번째 호출에서도 앞 호출의 값이 남지 않게 늘 새로 채운다
+    info.datasource_kept = {str(k): scrub_text(str(v or ""), cfg) for k, v in kept.items()}
     info.own_left_total = len(rows)
     by_key: dict[str, int] = {}
     for r in rows:
@@ -686,3 +692,144 @@ def conversion_info(result: Any, framework: str, commit: str = "") -> Conversion
         unexposed=[str(u) for u in getattr(result, "unexposed", None) or []],
         skipped=[str(s) for s in getattr(result, "skipped", None) or []],
         errors=[str(e) for e in getattr(result, "errors", None) or []])
+
+
+# ---- 프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과 ------------------------------------------------------
+
+PORT_COMMIT = "port: classes rewritten from the framework"
+FLAG_PORTED = "own-code-ported"                  # 주의 코드가 아니다
+FLAG_PORT_UNCONFIRMED = "convert-port-unconfirmed"
+PORT_TEXT_CAP = 300                              # LLM이 쓴 문장 하나의 길이 상한
+PORT_ASSUMPTIONS_CAP = 8                         # 클래스 하나에 남기는 가정 수의 상한
+PORT_APPLIED_LINE = ('framework conversion: {n} class(es) that used the framework were rewritten by the LLM and {m} '
+                     'more were brought into {module}; the application was not started: check each class listed '
+                     'under "Classes rewritten from the framework"')
+# 다시 작성한 클래스 말고 함께 들어간 클래스가 없을 때의 문장
+PORT_APPLIED_ALONE_LINE = ('framework conversion: {n} class(es) that used the framework were rewritten by the LLM and '
+                           'brought into {module}; the application was not started: check each class listed under '
+                           '"Classes rewritten from the framework"')
+PORT_UNCONFIRMED_LINE = ('framework conversion: the tree could not be put back to commit {sha} after the LLM rewrite '
+                         'of the framework classes was rolled back; no build confirmed the delivered tree: compare it '
+                         'with that commit')
+PORT_RECORD_INCOMPLETE_LINE = ('framework conversion: the record of the LLM rewrite of the framework classes is '
+                               'incomplete (it could not be written in full); the rewritten classes are in commit {sha}: '
+                               'check them against that commit')
+PORT_COUNT_KEYS = ("candidates", "asked", "ported", "unlocked", "left", "builds", "llm_calls", "beans",
+                   "context_files", "helpers", "renamed", "adapted")
+
+
+def port_text(text: Any, cfg: Any = None) -> str:
+    """LLM이 쓴 문장 하나를 기록할 수 있게 만든다. 비밀 값을 가리고 줄바꿈을 공백으로 바꾼 뒤 300자로 자른다.
+
+    The only way the LLM's text (an assumption, a registration note, a blocked reason) reaches a record
+    (docs/INTERFACES.md "v2.1z-dp" part 5)."""
+    raw = str(text or "").replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    out = scrub_text(raw, cfg).replace("\r", " ").replace("\n", " ").strip()
+    return out[:PORT_TEXT_CAP]
+
+
+def _port_name(text: Any, cfg: Any = None) -> str:
+    return scrub_text(str(text or ""), cfg)[:PORT_TEXT_CAP]
+
+
+def port_source(value: Any) -> str:
+    """올린 트리 안의 원본 경로를 기록할 수 있는 모양으로 반환한다. 절대 경로, ``..``, 역슬래시가 있으면 빈 문자열이다."""
+    text = str(value or "")
+    if not text or "\\" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        return ""
+    if any(part in ("..", "") for part in text.split("/")):
+        return ""
+    return text
+
+
+def _port_row(row: Any, cfg: Any = None) -> dict[str, Any]:
+    d = row if isinstance(row, dict) else dict(getattr(row, "__dict__", {}) or {})
+    assumptions = [port_text(a, cfg) for a in list(d.get("assumptions") or [])[:PORT_ASSUMPTIONS_CAP]]
+    return {"name": _port_name(d.get("name"), cfg), "file": _port_name(d.get("file"), cfg),
+            "source": _port_name(port_source(d.get("source")), cfg),
+            "how": _port_name(d.get("how"), cfg),
+            "helpers": [_port_name(h, cfg) for h in list(d.get("helpers") or [])],
+            "assumptions": [a for a in assumptions if a],
+            "registration": port_text(d.get("registration"), cfg),
+            "beans": [_port_name(b, cfg) for b in list(d.get("beans") or [])]}
+
+
+def _port_left_row(row: Any, cfg: Any = None) -> dict[str, str]:
+    d = row if isinstance(row, dict) else dict(getattr(row, "__dict__", {}) or {})
+    return {"name": _port_name(d.get("name"), cfg), "why": _port_name(d.get("why"), cfg),
+            "note": port_text(d.get("note"), cfg)}
+
+
+def _cap_by(rows: list[dict[str, Any]], key: str, cap: int) -> list[dict[str, Any]]:
+    # 묶음마다 돌아가며 뽑아서 어느 이유도 통째로 빠지지 않게 한다. 남긴 행은 받은 순서 그대로다
+    if len(rows) <= cap:
+        return list(rows)
+    groups: dict[str, list[int]] = {}
+    for i, r in enumerate(rows):
+        groups.setdefault(str(r.get(key, "")), []).append(i)
+    picked: set[int] = set()
+    at = 0
+    while len(picked) < cap:
+        moved = False
+        for idx in groups.values():
+            if at < len(idx) and len(picked) < cap:
+                picked.add(idx[at])
+                moved = True
+        if not moved:
+            break
+        at += 1
+    return [r for i, r in enumerate(rows) if i in picked]
+
+
+def port_counts(outcome: Any) -> dict[str, int]:
+    """옮겨 쓰기 결과의 개수를 정해진 키 순서로 반환한다. 없는 키는 0이다."""
+    counts = dict(getattr(outcome, "counts", None) or {})
+    return {k: int(counts.get(k, 0) or 0) for k in PORT_COUNT_KEYS}
+
+
+def apply_port(info: ConversionInfo, outcome: Any, cfg: Any = None) -> None:
+    """옮겨 쓰기 결과를 ``ConversionInfo``의 ``port*``와 ``ported*`` 값에 채운다.
+    행은 ``carry.ROWS_CAP``개까지만 넣고 전체 수는 따로 넣는다. LLM이 쓴 문장은 가리고 자른 뒤에만 넣는다.
+
+    Applied ports call `apply_carry(info, port.final_result(plan, applied), cfg)` first (docs/INTERFACES.md
+    "v2.1z-dp" part 5); this function touches only the port fields."""
+    from sbmig.fwconvert import carry
+    ported = [_port_row(r, cfg) for r in list(getattr(outcome, "ported", None) or [])]
+    left = [_port_left_row(r, cfg) for r in list(getattr(outcome, "left", None) or [])]
+    info.port_status = str(getattr(outcome, "status", "") or "")
+    info.port_reason = str(getattr(outcome, "reason", "") or "")
+    info.port = port_counts(outcome)
+    info.ported = ported[:carry.ROWS_CAP]
+    info.ported_total = len(ported)
+    info.port_left = _cap_by(left, "why", carry.ROWS_CAP)
+    info.port_left_total = len(left)
+    info.port_commit = str(getattr(outcome, "commit", "") or "")
+
+
+def port_record(outcome: Any, cfg: Any = None) -> dict[str, Any]:
+    """convert/carry.json의 ``port`` 키에 쓸 전체 기록을 반환한다. 행은 줄이지 않는다.
+    이름과 코드, 개수만 담는다. LLM이 쓴 문장은 가리고 자른 것만 담는다."""
+    return {"status": str(getattr(outcome, "status", "") or ""),
+            "reason": str(getattr(outcome, "reason", "") or ""),
+            "counts": port_counts(outcome),
+            "commit": str(getattr(outcome, "commit", "") or ""),
+            "ported": [_port_row(r, cfg) for r in list(getattr(outcome, "ported", None) or [])],
+            "left": [_port_left_row(r, cfg) for r in list(getattr(outcome, "left", None) or [])]}
+
+
+def port_applied_line(outcome: Any, module: str) -> str:
+    """옮겨 쓰기를 반영했을 때의 인수인계 문장을 반환한다."""
+    c = port_counts(outcome)
+    if not c["unlocked"]:
+        return PORT_APPLIED_ALONE_LINE.format(n=c["ported"], module=module or "the boot module")
+    return PORT_APPLIED_LINE.format(n=c["ported"], m=c["unlocked"], module=module or "the boot module")
+
+
+def port_record_incomplete_line(sha: str) -> str:
+    """반영한 옮겨 쓰기의 기록을 다 쓰지 못했을 때의 인수인계 문장을 반환한다. 커밋을 이름으로 말한다."""
+    return PORT_RECORD_INCOMPLETE_LINE.format(sha=(sha or "?")[:12])
+
+
+def port_unconfirmed_line(sha: str) -> str:
+    """옮겨 쓴 결과를 되돌리지 못했을 때의 인수인계 문장을 반환한다. 인수인계 목록의 맨 앞에 넣는다."""
+    return PORT_UNCONFIRMED_LINE.format(sha=(sha or "?")[:12])

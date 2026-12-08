@@ -1,0 +1,6 @@
+{
+  "note": "port of StatusReporter, second ask: clean (Optional instead of the envelope), constructor kept",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.desk\\.support\\.StatusReporter$",
+  "response": "<file path=\"com/example/desk/support/StatusReporter.java\">\npackage com.example.desk.support;\n\nimport java.util.Optional;\n\n/** Reports whether a component is up. Bean statusReporter: one constructor argument. */\npublic class StatusReporter {\n    private final String component;\n\n    public StatusReporter(String component) {\n        this.component = component;\n    }\n\n    public Optional<String> check(boolean up) {\n        return up ? Optional.ofNullable(component) : Optional.empty();\n    }\n\n    public String line(boolean up) {\n        return check(up).map(c -> \"UP \" + c).orElse(\"DOWN \" + component);\n    }\n}\n</file>\n<assumptions>\ncheck() returned the framework's envelope with the code OK or DOWN; it now returns an Optional that is empty for DOWN. No class of the project read the code.\n</assumptions>\n"
+}

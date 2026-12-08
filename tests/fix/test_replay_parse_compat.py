@@ -1,7 +1,9 @@
 """Every recorded LLM answer of the replay fixtures (`fixtures/projects/*/replay/llm-*.json`) still parses to what
 the parsers accepted before the K1 / K3 / K8 changes: same script text, same edits, same review verdict and issue
 count. The golden file `data/replay_parse_golden.json` was written by the parsers of commit f0a2599 (hashes of the
-script text and of the edits' model dumps); a new replay file must be added to it."""
+script text and of the edits' model dumps); a new replay file must be added to it. Answers of the port step (role
+`port`, fixture `fw-convert-port`) are parsed by `sbmig.port.ask.parse_answer`: status, a hash of the files, the number
+of assumptions and whether a registration line was read."""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from sbmig.fix.script_protocol import parse_script_response
+from sbmig.port.ask import PortRequest, parse_answer
 from sbmig.review.parse import parse_review_answer
 
 REPO = Path(__file__).resolve().parents[2]
@@ -32,6 +35,11 @@ def test_a_replay_answer_parses_as_before(path: Path):
     entry = json.loads(path.read_text(encoding="utf-8"))
     want = GOLDEN[str(path.relative_to(REPO / "fixtures" / "projects"))]
     assert entry["replay_role"] == want["role"]
+    if want["role"] == "port":
+        p = _port_answer(entry)
+        assert p.status == want["status"] and _h(p.files) == want["files"]
+        assert len(p.assumptions) == want["assumptions"] and bool(p.registration) == want["registration"]
+        return
     if want["role"] == "fix":
         p = parse_script_response(entry["response"])
         assert _h(p.code) == want["code"] and _h([e.model_dump() for e in p.edits]) == want["edits"]
@@ -40,3 +48,9 @@ def test_a_replay_answer_parses_as_before(path: Path):
         p = parse_review_answer(entry["response"], "stop")
         assert p.ok == want["ok"] and len(p.issues) == want["issues"]
         assert _h(p.script) == want["script"] and _h([e.model_dump() for e in p.edits]) == want["edits"]
+
+
+def _port_answer(entry: dict):
+    """A port answer parsed for the class its `match` names (`^port: <escaped FQN>$`)."""
+    fqn = entry["match"][len("^port: "):-1].replace("\\.", ".")
+    return parse_answer(entry["response"], PortRequest(name=fqn, path=fqn.replace(".", "/") + ".java", source=""))

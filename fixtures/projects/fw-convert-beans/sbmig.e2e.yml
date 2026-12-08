@@ -4,6 +4,10 @@
 framework:
   artifacts: ["example-fw-core"]
   mode: convert
+# The LLM step that rewrites the classes left for using the framework is off: this fixture stays the conversion with
+# the carry alone (fw-convert-port runs the step).
+convert:
+  port: false
 # convert.versions keeps the default (the MyBatis starter's value is empty): the newest release is looked up in the
 # repository set at intake, so the fixture needs the network like every other e2e fixture.
 # The company layout with role parents (the local e2e config pins the older layout for the older fixtures). A Spring
