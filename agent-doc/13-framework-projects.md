@@ -6,7 +6,7 @@
 
 ## 1. 규칙
 
-사내 프레임워크 아티팩트(`framework.artifacts`)를 의존성으로 가진 프로젝트는 회사 레이아웃과 Spring Boot 4로 옮기지 않는다.
+처리 방법 `reduced`(업그레이드를 쓸 수 없는 서버의 기본값, [16](16-framework-upgrade.md))에서는 사내 프레임워크 아티팩트(`framework.artifacts`)를 쓰는 프로젝트를 회사 레이아웃과 Spring Boot 4로 옮기지 않는다.
 JDK 21과 javax에서 jakarta로의 변환만 하고, 빌드를 한 번 해서 결과를 알리고, 변환한 트리를 내려준다. 빌드 오류는 고치지 않는다.
 사내 프레임워크·라이브러리가 얽힌 오류는 LLM이 풀기 어렵고 담당자가 손대야 할 때가 많아서다. 취약점 조치는 빌드가
 통과해도 실패해도 이어서 돈다(오픈소스 라이브러리 검사라서. `remediation.after_failed_build`, 8절). 이 범위를 `jdk-jakarta`라고 부른다.
@@ -27,7 +27,7 @@ JDK 21과 javax에서 jakarta로의 변환만 하고, 빌드를 한 번 해서 �
 
 ## 2. 켜는 법
 
-검사는 `framework.artifacts`가 비어 있으면 꺼져 있다. 실제 아티팩트 이름은 회사 좌표라 회사 `config/artifacts.yml`에만 적는다.
+검사는 `framework.artifacts`가 비어 있으면 꺼져 있다. 실제 아티팩트 이름과 프레임워크 이름은 회사 값이라 회사 `config/artifacts.yml`에만 적는다.
 
 ```yaml
 framework:
@@ -52,8 +52,8 @@ framework:
 프레임워크 이름(`FrameworkConfig.display_name`): `framework.name`이 있으면 그 값이다. 비어 있으면 프로젝트에서 찾은 아티팩트,
 그다음 설정한 패턴의 artifactId에서 만든다(`*`가 든 패턴은 건너뜀). `-`, `_`, `.`로 나눈 끝 낱말 가운데 `core`, `framework`, `fw`,
 `starter`, `parent`, `bom`, `boot`, `common`, `base`, `api`를 떼고 첫 글자를 대문자로 바꾼다. 예: `example-fw-core` → `Example`.
-만들 수 없으면 이름 없이 "사내 프레임워크"로 적는다. 회사 할 일: 만든 이름이 맞으면 할 것이 없다. 틀리면 회사 `config/artifacts.yml`의
-`framework:` 아래에 `name` 한 줄을 넣고 이미지를 다시 빌드한다(파일이 이미지에 들어 있다). 실제 이름은 회사 이름이라 이 저장소에 적지 않는다.
+만들 수 없으면 이름 없이 "사내 프레임워크"로 적는다. 회사 할 일: 만든 이름이 틀리면 회사 `config/artifacts.yml`의
+`framework:` 아래에 `name` 한 줄을 넣고 이미지를 다시 빌드한다(파일이 이미지에 들어 있다).
 `framework.fix_loop`는 회사가 프레임워크 프로젝트의 빌드 오류도 자동으로 고치기로 정했을 때만 `true`로 바꾼다.
 
 서블릿 API의 높이는 회사가 정할 스위치다. 기본 `jakarta` 세트는 서블릿 API를 Jakarta EE 9 기준(서블릿 5.0)으로 올린다. Tomcat 10.1 이상에서
@@ -149,7 +149,7 @@ profile·속성 선언)는 `direct`로 적고, 더 깊은 노드는 `transitive`
 
 | 자리 | 줄인 실행에서 보이는 것 |
 |---|---|
-| `SBMIG-RESULT` 줄 | `major=` 뒤, `flow=`·`remediation=` 앞에 ` scope=jdk-jakarta`. 전체 이관에는 이 토큰이 없다. 수정 루프가 꺼져 있으면 이관 몫의 LLM 호출 0(`llm=`에는 조치의 수정 루프 호출만), 빌드가 실패하면 `exit=2 build=FAIL`과 함께 `remediation=INCOMPLETE`(이어 돈 조치가 버전을 바꿨을 때) |
+| `SBMIG-RESULT` 줄 | `major=` 뒤, `flow=`·`remediation=` 앞에 ` scope=jdk-jakarta`. 수정 루프가 꺼져 있으면 이관 몫의 LLM 호출 0(`llm=`에는 조치의 수정 루프 호출만), 빌드가 실패하면 `exit=2 build=FAIL`과 함께 `remediation=INCOMPLETE`(이어 돈 조치가 버전을 바꿨을 때) |
 | 변환 실패(`rewrite-failed`) | 빌드가 통과해도 성공이 아니다: `exit=2 build=ok … attn=rewrite-failed`, 머리 표 「❌ 변환 실패 (빌드는 통과)」, 프레임워크 절은 변환을 한 일에서 뺀다. 조치는 그래도 이어진다([00](00-what-sbmig-is.md)) |
 | `report.md` 머리 표 | 한국어 안내서는 `SBMIG-RESULT` 줄의 `scope=jdk-jakarta`. en 보고서는 `Scope` 줄 "JDK 21 and jakarta only (in-house framework project)" |
 | `report.md` 머리 표 바로 아래 | 절 `## <이름> 프레임워크 프로젝트`(이름이 없으면 `## 사내 프레임워크 프로젝트`). 첫 줄이 위 문장(굵게), 이어서 근거마다 한 줄(직접 선언, 부모 pom에서 상속, jar 파일로 포함, 다른 라이브러리를 통해 들어옴), 한 일(JDK 21, Jakarta 변환, 빌드, 수정 루프가 켜져 있으면 빌드 오류 수정, 조치가 돌았으면 취약점 조치), 하지 않은 일(구조 정리, 구조 검토, 꺼져 있으면 빌드 오류 자동 수정. 부모 pom과 프레임워크 버전은 그대로), "확인하지 못한 곳". en 보고서는 `## <Name> framework project`, 첫 줄 "**<Name> framework projects get JDK 21 and Jakarta only.**" |
@@ -157,7 +157,7 @@ profile·속성 선언)는 `direct`로 적고, 더 깊은 노드는 `transitive`
 | 변환 단계의 pom 정정 | pom 인코딩, 소스 인코딩, scope 정정은 빌드 오류가 아니다. 한국어 안내서는 「코드 수정 내역」의 자동 변환에 "sbmig가 변환 단계에서 직접 고친 pom" 으로 적는다. `errors.md` 에서는 `seen` `transform` 항목이다(en: Error list의 "transform — pom corrections by sbmig, …", Handover의 `pom corrections by sbmig`). 고친 시도가 없었던 버전 행의 비고는 "OpenRewrite 레시피"(en: `recipe`)다 |
 | 찾았지만 전체 이관 | 절 제목이 `## 사내 프레임워크`, 설정(`framework.scope: full` 또는 `framework.transitive: note`)에 따라 전체 이관했다는 한 줄 |
 | 「확인해 주세요」(인수인계) | 사내 프레임워크 프로젝트라는 줄(근거, JDK 21과 jakarta만, 재구성·구조 검토 없음, 부모 pom·프레임워크 버전 유지). 수정 루프가 꺼져 있으면 빌드 오류를 고치지 않았다는 한 줄이 더 붙는다 |
-| 웹 화면 | 실행 카드(저널이 알리는 즉시)와 결과 카드에 강조한 안내 상자: 위 문장을 굵게, 그 아래 하지 않는 일. 단계 줄의 재구성·구조 검토는 점선 원과 `하지 않음`으로 보인다(저널 `framework_project`나 `plan`의 `scope`를 받으면 켜짐). 서버 기본 설정에 `framework.artifacts`가 있고 `framework.scope`가 `jdk-jakarta`면 올리기 카드에도 늘 보인다. `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가 `framework`면(수정 루프 설정과 무관) 안내에 「취약점 조치는 빌드 결과와 관계없이 이어서 합니다.」가 붙는다. 조치 표시는 8절 |
+| 웹 화면 | 실행 카드와 결과 카드에 강조한 안내 상자: 위 문장을 굵게, 그 아래 하지 않는 일. 단계 줄의 재구성·구조 검토는 점선 원과 `하지 않음`으로 보인다(저널 `framework_project`나 `plan`의 `scope`를 받으면 켜짐). 서버 기본 설정에 `framework.artifacts`가 있고 `framework.scope`가 `jdk-jakarta`면 올리기 카드에는 처리 방법에 맞는 안내가 보인다. `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가 `framework`면(수정 루프 설정과 무관) 안내에 「취약점 조치는 빌드 결과와 관계없이 이어서 합니다.」가 붙는다. 조치 표시는 8절 |
 | HTTP | `GET /api/configs`의 `framework: {configured, name, fix_loop, remediation_always}`(`remediation_always` = 위 조건), `GET /api/runs/{id}`의 `framework: {name, scope, fix_loop}`(줄인 범위로 돈 실행만)와 `remediation`의 `baseline_tolerated`, `reasons` |
 | 저장 파일 | `profile.json`과 `report.json`의 `framework`에 `name`, `fix_loop` |
 

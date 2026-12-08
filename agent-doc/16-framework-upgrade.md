@@ -4,7 +4,7 @@
 > 언제 읽나: 플래그에 `framework-upgraded` 가 있을 때, 보고서의 「…프레임워크를 업그레이드했습니다」 절을 설명해야 할 때, 업그레이드한 프로젝트가 빌드되지 않거나 시작하지 않을 때, 업그레이드 규칙을 바꾸기 전에.
 > 함께 읽을 파일: [13-framework-projects.md](13-framework-projects.md)(프레임워크 찾기와 줄인 범위), [15-framework-conversion.md](15-framework-conversion.md)(두 번째 방법), [03-run-debug-and-logs.md](03-run-debug-and-logs.md), [07-config-and-knowledge.md](07-config-and-knowledge.md)
 
-규칙 전체는 `docs/FW-UPGRADE.md` 에 있고 이 파일의 절 번호 "FW n절" 은 그 문서의 절이다. 이 파일은 운영자가 실행을 읽고
+규칙 전체는 `docs/FW-UPGRADE.md` 에 있고 이 파일의 절 번호 "FW n절" 은 그 문서의 절이다. 이 파일은 운영자가 실행을
 진단하는 데 필요한 것만 쓴다. 프레임워크의 실제 이름, 패키지, groupId, XML 네임스페이스는 회사 값이라 저장소 어디에도 쓰지
 않는다. 예시는 `Example`(키는 `example.cache.type` 처럼 소문자), 패키지는 `com.example` 이다.
 
@@ -25,13 +25,13 @@
 
 ## 2. 누가 고르나
 
-- 화면: 프레임워크가 설정되어 있고 업그레이드나 전환 가운데 하나라도 쓸 수 있으면 「<이름> 프레임워크 프로젝트 처리 방법」 이 보인다. 선택지 순서는 「프레임워크 업그레이드」(업그레이드를 쓸 수 있을 때, 아니면 그 자리에 「JDK 21, Jakarta만 적용」), 그다음 「사내 규정으로 전환」(전환을 쓸 수 있을 때). 미리 고른 값은 서버 기본값이 보이는 선택지에 있으면 그것, 아니면 첫 선택지다. 취약점 해결 흐름을 고르면 숨는다. `GET /api/configs` 의 `framework` 에 `upgrade_available`, `upgrade_fix_loop` 가 있고, `mode` 는 실제로 쓰일 기본값이다(쓸 수 없는 기본값은 `reduced`, `sbmig/web/runs.py` 의 `effective_default_mode`).
+- 화면: 프레임워크가 설정되고 업그레이드나 전환을 쓸 수 있으면 프로젝트명 아래에 「<이름> 프레임워크 프로젝트인가요?」(예 / 아니요, 처음엔 고르지 않음)가 보이고, 예일 때만 그 아래 처리 방법이 나온다. 선택지는 「프레임워크 업그레이드」(쓸 수 없으면 「JDK 21, Jakarta만 적용」)와 「사내 규정으로 전환」(쓸 수 있을 때)이고, 서버 기본값이 그중에 없으면 더한다. 미리 고른 값은 늘 서버 기본값이다. 아니요나 답이 없으면 값을 보내지 않고 안내 상자는 「…를 쓰는 프로젝트는」으로 쓴다. 취약점 해결 흐름이면 숨는다. `GET /api/configs` 의 `framework` 에서 `upgrade_available`, `upgrade_fix_loop`, `mode`(실제로 쓰일 기본값, `sbmig/web/runs.py` 의 `effective_default_mode`)를 읽는다.
 - CLI: `sbmig run <프로젝트> --framework-mode upgrade`.
-- 서버 기본값: `framework.mode`. 고르지 않았는데 업그레이드를 쓸 수 없으면 `reduced` 로 실행하고 저널 `framework_mode` 에 `fallback` 을 적는다(전환과 같다). 화면에서 쓸 수 없는 `upgrade` 를 보내면 업로드 단계에서 400 으로 거절한다. CLI 로 직접 골랐는데 쓸 수 없으면 접수에서 `aborted:upgrade-unavailable` 로 멈춘다.
+- 서버 기본값: `framework.mode`(기본 `upgrade`). 고르지 않았는데 업그레이드를 쓸 수 없으면 `reduced` 로 실행하고 저널 `framework_mode` 에 `fallback` 을 적는다. 화면에서 쓸 수 없는 `upgrade` 를 보내면 업로드에서 400 으로 거절한다. CLI 로 직접 골랐는데 쓸 수 없으면 접수에서 `aborted:upgrade-unavailable` 로 멈춘다.
 
 업그레이드를 쓸 수 있는지는 `upgrade.enabled`, `upgrade.min_version`(Boot 줄의 첫 버전, 회사 값)과 프레임워크 이름
 (`FrameworkConfig.display_name`)이 정한다. `UpgradeConfig.available` 이 앞의 둘을 보고, 엔진(`Orchestrator.upgrade_available`)과
-화면(`sbmig/web/runs.py` 의 `upgrade_available`)이 이름까지 본다. `upgrade.min_version` 이 비어 있으면 업그레이드는 쓸 수 없다.
+화면(`sbmig/web/runs.py` 의 `upgrade_available`)이 이름까지 본다.
 
 ## 3. 접수에서 정하고, 레시피 다음 단계에서 올린다
 

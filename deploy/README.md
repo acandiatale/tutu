@@ -919,7 +919,15 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
 
 ## 7. 사내 프레임워크 프로젝트 — 켜는 법
 
-사내 프레임워크 아티팩트를 쓰는 프로젝트는 회사 레이아웃과 Boot 4로 옮기지 않고 JDK 21과 jakarta만 올린 뒤 빌드하고 결과를 알린다.
+사내 프레임워크 프로젝트의 처리 방법은 셋이다: 프레임워크 업그레이드(`upgrade`, `agent-doc/16-framework-upgrade.md`), JDK 21, Jakarta만 적용
+(`reduced`, 이 절), 사내 규정으로 전환(`convert`, `agent-doc/15-framework-conversion.md`). 요청자가 고르지 않으면 `framework.mode`(기본
+`upgrade`)를 쓰고, 업그레이드를 쓸 수 없는 서버(`upgrade.min_version`이 비었거나 `upgrade.enabled: false`)에서는 `reduced`로 처리한다.
+화면의 올리기 카드는 프로젝트명 아래에서 「<이름> 프레임워크 프로젝트인가요?」를 묻는다(처음에는 답이 없다). 예를 고른 경우에만 처리 방법
+선택이 나오고(미리 고른 값은 늘 서버 기본값이고, 선택지에 없으면 더해서 보여 준다) 그 값을 보낸다. 아니요나 답이 없으면 값을 보내지 않고 서버 기본값으로 처리하며, 질문 아래 한 줄이 그 기본값을 알려 준다(예를 고르면 숨는다).
+**시연 때문에 회사 설정에서 `upgrade.enabled: false`나 `convert.enabled: false`로 꺼 두었다면 다시 켠다.** 그래야 화면에 선택이 나오고
+기본값이 업그레이드로 돈다. `#fwpick`에 손으로 넣은 `hidden`은 이제 필요 없다(화면이 정한다).
+
+`reduced`로 처리하는 프로젝트는 회사 레이아웃과 Boot 4로 옮기지 않고 JDK 21과 jakarta만 올린 뒤 빌드하고 결과를 알린다.
 빌드 오류는 고치지 않는다(LLM 호출 없음, `framework.fix_loop: false`, 기본). 빌드가 실패하면 exit 2이고 변환한 트리와 남은 오류 목록을
 내려준다. 취약점 조치는 빌드가 통과해도 실패해도 이어 돈다(범위 `jdk-jakarta`, 재구성·구조 검토·빌드 오류 수정 없음, 부모 pom과 프레임워크 버전은 그대로). 화면과 보고서에는
 `<이름> 프레임워크는 JDK 21, Jakarta만 적용합니다.`가 눈에 띄게 나온다. 이 프로젝트는 변환까지가 작업 범위라서, 변환이 끝난 실행은 빌드가
@@ -949,8 +957,8 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   * `framework.recipe_sets`: 돌릴 레시피 세트(기본 `[jdk21, jakarta]`). 기본 jakarta 세트는 서블릿 API를 서블릿 5.0 기준으로 올린다.
     Tomcat 10.1 이상에 올릴 프로젝트면 `servlet_jakarta_10`을 더한다. 회사가 정할 값이다.
 * 확인: 프레임워크를 쓰는 작은 프로젝트를 올리면 Job 파드 로그의 결과 줄에 `scope=jdk-jakarta`와 `llm=0`이 붙고(`llm=`에는 이어 돈 조치의 수정 루프 호출도 들어간다), 화면의 실행 카드와 결과 카드에
-  프레임워크 이름이 든 안내 상자가 나오며 재구성·구조 검토 단계가 `하지 않음`으로 보인다. 올리기 카드에도 같은 문장이 늘 보인다
-  (`framework.scope: jdk-jakarta`일 때). `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가
+  프레임워크 이름이 든 안내 상자가 나오며 재구성·구조 검토 단계가 `하지 않음`으로 보인다. 올리기 카드에는 고른 처리 방법의 안내가,
+  고르지 않았으면 서버 기본값의 안내가 「<이름> 프레임워크를 쓰는 프로젝트는 …」으로 보인다(`framework.scope: jdk-jakarta`일 때). `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가
   `framework`면(수정 루프 설정과 상관없다) 안내에 「취약점 조치는 빌드 결과와 관계없이 이어서 합니다.」가 붙는다. 빌드가 실패한 뒤 버전을 바꾼 조치는 「조치함 · 빌드 미확인」,
   결과 ZIP에 「빌드 미확인」 표시(새 빌드 오류를 만든 수정본이면 「빌드 실패본」)로 보인다.
   이름이 틀리면 위 `framework.name`을 적는다. 붙지 않으면 저널의 `framework_check` 줄이 확인하지 못한 곳(`unchecked`)을 알려 준다.

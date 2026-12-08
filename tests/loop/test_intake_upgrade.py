@@ -215,6 +215,21 @@ def test_an_unavailable_server_default_runs_as_reduced(cfg, tmp_path, change):
         assert "upgrade is not available" in ev["fallback"]
 
 
+def test_the_shipped_default_way_is_the_upgrade(cfg, tmp_path):
+    """Nothing chosen and nothing configured for `framework.mode`: a server set up for the upgrade upgrades."""
+    import yaml
+
+    from sbmig.core.config import DEFAULT_CONFIG_PATH, FrameworkConfig
+    shipped = yaml.safe_load(Path(DEFAULT_CONFIG_PATH).read_text(encoding="utf-8"))
+    assert FrameworkConfig().mode == "upgrade" and shipped["framework"]["mode"] == "upgrade"
+    cfg.framework.mode = FrameworkConfig().mode
+    ws = _ws(tmp_path)
+    report = _orch(cfg, ws).run(stop_after=Phase.INTAKE)
+    ev = _events(ws, "framework_mode")[0]
+    assert report.framework_mode == "upgrade" and ev["chosen"] is False and "fallback" not in ev
+    assert _events(ws, "framework_upgrade_planned")
+
+
 def test_mode_upgrade_default_and_explicit(cfg, tmp_path):
     ws = _ws(tmp_path)
     report = _orch(cfg, ws).run(stop_after=Phase.INTAKE)

@@ -617,7 +617,32 @@
         <span><span class="nm">취약점 해결</span><span class="ds">이미 이관된 프로젝트의 취약점만 조치합니다</span></span>
       </label>
     </fieldset>
-    <!-- 서버가 프레임워크 업그레이드나 사내 규정 전환을 쓸 수 있을 때만 보인다. 취약점 해결을 고르면 숨긴다 -->
+    <div class="projfield">
+      <label class="plabel" for="project">프로젝트명<span class="req" aria-hidden="true">*</span></label>
+      <input type="text" id="project" name="project" required maxlength="30" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,29}"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="레포지토리 이름"
+             aria-describedby="project-hint">
+      <p class="pmsg" id="project-msg" hidden></p>
+      <div class="phint" id="project-hint">
+        <p class="pmain">6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요.</p>
+        <p class="prule">영문, 숫자, _, - 만 쓸 수 있고 공백 없이 30자까지입니다.</p>
+      </div>
+    </div>
+    <!-- 서버가 프레임워크 처리 방법을 고르게 할 때만 보인다. 취약점 해결을 고르면 숨긴다 -->
+    <!-- 처음에는 아무것도 고르지 않은 상태다. 예를 고르면 아래에 처리 방법이 나오고, 아니요나 답이 없으면 서버 기본값으로 처리한다 -->
+    <fieldset class="flowpick" id="fwask" hidden>
+      <legend id="fwask-title">사내 프레임워크 프로젝트인가요?</legend>
+      <label class="flowopt" for="fwask-yes">
+        <input type="radio" name="fw_project" id="fwask-yes" value="yes" autocomplete="off">
+        <span><span class="nm">예</span></span>
+      </label>
+      <label class="flowopt" for="fwask-no">
+        <input type="radio" name="fw_project" id="fwask-no" value="no" autocomplete="off">
+        <span><span class="nm">아니요</span></span>
+      </label>
+      <p class="picknote" id="fwask-note"></p>
+    </fieldset>
+    <!-- 위 질문에 예를 고른 경우에만 보인다 -->
     <!-- 업그레이드를 쓸 수 있으면 JDK 21, Jakarta만 적용 대신 업그레이드를 보여 준다 -->
     <fieldset class="flowpick" id="fwpick" hidden>
       <legend id="fwpick-title">사내 프레임워크 프로젝트 처리 방법</legend>
@@ -635,17 +660,6 @@
       </label>
       <p class="picknote">프레임워크 프로젝트가 아니면 이 선택은 쓰이지 않습니다.</p>
     </fieldset>
-    <div class="projfield">
-      <label class="plabel" for="project">프로젝트명<span class="req" aria-hidden="true">*</span></label>
-      <input type="text" id="project" name="project" required maxlength="30" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,29}"
-             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="레포지토리 이름"
-             aria-describedby="project-hint">
-      <p class="pmsg" id="project-msg" hidden></p>
-      <div class="phint" id="project-hint">
-        <p class="pmain">6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요.</p>
-        <p class="prule">영문, 숫자, _, - 만 쓸 수 있고 공백 없이 30자까지입니다.</p>
-      </div>
-    </div>
     <label class="drop" id="drop" for="zip">
       <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" aria-label="프로젝트 ZIP 파일">
       <svg class="icon" viewBox="0 0 44 44" fill="none" aria-hidden="true">
@@ -954,6 +968,7 @@
     setDropLimit();
     fwRemAlways = !!(d.framework && d.framework.remediation_always === true);
     fwCfg = d.framework && typeof d.framework === 'object' ? d.framework : null;
+    setFwAnswer('');                                  // 프레임워크 프로젝트인가요?는 답하지 않은 상태로 시작한다
     setFwChoice(fwDefault());                         // 브라우저가 되살린 선택 대신 서버 기본값으로 시작한다
     renderFramework();
     $('envhint').textContent = d.out_dir ? `결과 폴더 ${d.out_dir}` : '';
@@ -1004,27 +1019,46 @@
 
   // ---- 사내 프레임워크 프로젝트 처리 방법: 프레임워크 업그레이드(upgrade) 또는 JDK 21, Jakarta만 적용(reduced),
   // 그리고 사내 규정으로 전환(convert). 서버 설정(/api/configs의 framework)이 프레임워크를 지정하고
-  // 업그레이드나 전환 가운데 하나라도 쓸 수 있을 때만 보여 준다. 업그레이드를 쓸 수 있으면 reduced 대신 보여 준다
+  // 업그레이드나 전환 가운데 하나라도 쓸 수 있을 때만 "프레임워크 프로젝트인가요?"를 묻는다
+  // 예를 고른 경우에만 처리 방법을 보여 주고 보낸다. 아니요나 답이 없으면 보내지 않고 서버 기본값으로 처리한다
   const FW_REDUCED = 'reduced', FW_CONVERT = 'convert', FW_UPGRADE = 'upgrade';
+  // 안내 문장에 넣을 처리 방법 이름이다. 받침에 맞는 조사까지 함께 둔다
+  const FW_LABEL_TO = { upgrade: "'프레임워크 업그레이드'로", reduced: "'JDK 21, Jakarta만 적용'으로", convert: "'사내 규정으로 전환'으로" };
   let fwCfg = null;
   function fwUpgradeOn() { return !!(fwCfg && fwCfg.upgrade_available === true); }
   function fwConvertOn() { return !!(fwCfg && fwCfg.convert_available === true); }
   function fwChoiceOn() { return !!(fwCfg && fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())); }
-  // 화면에 보이는 선택지를 순서대로 반환한다. 첫째는 업그레이드나 JDK 21, Jakarta만 적용이다
+  // 화면에 보이는 선택지를 화면 순서대로 반환한다. 업그레이드나 JDK 21, Jakarta만 적용, 그리고 전환이다
+  // 서버 기본값이 그 안에 없으면 더한다. 예만 고르고 보내도 서버 기본값과 다른 방법이 되지 않게 한다
   function fwShown() {
     const out = [fwUpgradeOn() ? FW_UPGRADE : FW_REDUCED];
     if (fwConvertOn()) out.push(FW_CONVERT);
-    return out;
+    if (!out.includes(fwServerMode())) out.push(fwServerMode());
+    return [FW_UPGRADE, FW_REDUCED, FW_CONVERT].filter((m) => out.includes(m));
   }
-  // 미리 고를 값이다. 서버 기본값이 보이는 선택지면 그 값을, 아니면 첫째 선택지를 쓴다
+  // 미리 고를 값이다. 언제나 서버 기본값이다(fwShown이 그 선택지를 보여 준다)
   function fwDefault() {
     const shown = fwShown();
-    return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];
+    return shown.includes(fwServerMode()) ? fwServerMode() : shown[0];
   }
   function fwCfgName() { return fwCfg && typeof fwCfg.name === 'string' ? fwCfg.name.trim() : ''; }
-  // 보낼 값이다. 선택이 보이지 않거나 취약점 해결이면 빈 문자열이고, 그때는 보내지 않는다
+  // 처리 방법을 보내지 않은 업로드에 서버가 쓸 값이다(/api/configs의 framework.mode). 모르는 값이면 reduced로 본다
+  function fwServerMode() { return fwCfg && Object.hasOwn(FW_LABEL_TO, fwCfg.mode) ? fwCfg.mode : FW_REDUCED; }
+  // 프레임워크 프로젝트인가요? 질문이 보이면 true를 반환한다. 전체 진행이고 서버가 처리 방법을 고르게 할 때만 보인다
+  function fwAskShown() { return fwChoiceOn() && chosenFlow() !== FLOW_REM; }
+  // 프레임워크 프로젝트인가요?의 답이다. 예는 yes, 아니요는 no, 답하지 않았으면 빈 문자열이다
+  function fwAnswer() {
+    const r = document.querySelector('input[name="fw_project"]:checked');
+    if (!r) return '';
+    return r.value === 'yes' ? 'yes' : 'no';
+  }
+  function setFwAnswer(v) {
+    for (const r of document.querySelectorAll('input[name="fw_project"]')) r.checked = r.value === v;
+    syncFwMode();
+  }
+  // 보낼 값이다. 질문이 보이지 않거나 예를 고르지 않았으면 빈 문자열이고, 그때는 보내지 않는다
   function chosenFwMode() {
-    if (!fwChoiceOn() || chosenFlow() === FLOW_REM) return '';
+    if (!fwAskShown() || fwAnswer() !== 'yes') return '';
     const r = document.querySelector('input[name="framework_mode"]:checked');
     const shown = fwShown();
     return r && shown.includes(r.value) ? r.value : shown[0];
@@ -1045,8 +1079,15 @@
       const first = $('fwmode-' + fwDefault());
       if (first) { first.checked = true; first.closest('.flowopt').classList.add('on'); }
     }
-    $('fwpick').hidden = !fwChoiceOn() || chosenFlow() === FLOW_REM;
+    // 답은 숨겨도 지우지 않는다. 취약점 해결에서 전체 진행으로 돌아오면 고른 답과 처리 방법이 그대로 보인다
+    const ask = fwAskShown();
+    $('fwask').hidden = !ask;
+    for (const r of document.querySelectorAll('input[name="fw_project"]')) r.closest('.flowopt').classList.toggle('on', r.checked);
+    $('fwpick').hidden = !ask || fwAnswer() !== 'yes';
+    $('fwask-note').hidden = fwAnswer() === 'yes';      // 예를 고르면 처리 방법과 그 안내가 대신 보인다
     const name = fwCfgName();
+    setText('fwask-title', name ? `${name} 프레임워크 프로젝트인가요?` : '사내 프레임워크 프로젝트인가요?');
+    setText('fwask-note', `아니요를 고르거나 답하지 않아도 프레임워크 프로젝트로 확인되면 ${FW_LABEL_TO[fwServerMode()]} 처리합니다.`);
     setText('fwpick-title', name ? `${name} 프레임워크 프로젝트 처리 방법` : '사내 프레임워크 프로젝트 처리 방법');
     setText('fwmode-reduced-ds', fwCfg && fwCfg.fix_loop === true ? '프레임워크는 그대로 둡니다. 빌드 오류도 고칩니다.'
                                                                   : '프레임워크는 그대로 둡니다. 빌드 오류는 고치지 않습니다.');
@@ -1056,6 +1097,7 @@
     setUploadFramework(fwCfg);                        // 업로드 카드의 안내가 선택을 따른다
   }
   for (const r of document.querySelectorAll('input[name="framework_mode"]')) r.addEventListener('change', syncFwMode);
+  for (const r of document.querySelectorAll('input[name="fw_project"]')) r.addEventListener('change', syncFwMode);
 
   // ---- 프로젝트명: 서버(runs.PROJECT_RE)와 같은 규칙이다. 입력을 막거나 고치지 않고 값을 검사해 옆에 알린다
   const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$/;
@@ -1135,9 +1177,10 @@
     q.set('project', projectValue());
     q.set('flow', flow);                                     // full | remediation
     const fwMode = chosenFwMode();
-    if (fwMode) q.set('framework_mode', fwMode);             // upgrade | reduced | convert. 선택이 보일 때만 보낸다
+    if (fwMode) q.set('framework_mode', fwMode);             // upgrade | reduced | convert. 예를 고른 경우에만 보낸다
     $('start').disabled = true; drop.classList.add('busy');
     uploading = true; $('flowpick').disabled = true; $('flowpick').classList.add('locked');
+    $('fwask').disabled = true; $('fwask').classList.add('locked');
     $('fwpick').disabled = true; $('fwpick').classList.add('locked');
     $('startlabel').textContent = '올리는 중…';
     try {
@@ -1156,6 +1199,7 @@
       toast(uploadToast(st), false, st.state === 'queued' ? 8000 : 0);   // 대기 안내는 조금 더 오래 보여 준다(화면에도 남는다)
       setFile(null); $('zip').value = '';
       $('project').value = ''; showProjectMsg('');           // 다음 업로드는 새 이름으로 시작한다
+      setFwAnswer('');                                       // 다음 업로드는 질문에 다시 답한다
       setFwChoice(fwDefault());                              // 처리 방법도 서버 기본값으로 되돌린다
       attach(d.run_id, false, st.flow || flow, st.upload || upName, st.project || proj);
       if (st.state) setStatus(st);                     // SSE 연결 전에도 '대기 중'을 바로 표시한다(같은 status가 다시 와도 결과는 같다)
@@ -1164,6 +1208,7 @@
       toast('서버에 보내지 못했습니다: ' + e, true);
     } finally {
       uploading = false; $('flowpick').disabled = false; $('flowpick').classList.remove('locked');
+      $('fwask').disabled = false; $('fwask').classList.remove('locked');
       $('fwpick').disabled = false; $('fwpick').classList.remove('locked');
       drop.classList.remove('busy'); $('startlabel').textContent = startLabel(); $('start').disabled = !canStart();
     }
@@ -1726,15 +1771,20 @@
     $('fwupload').hidden = !on;
     if (!on) return;
     const name = typeof f.name === 'string' ? f.name.trim() : '';
-    const mode = chosenFwMode();
+    // 고른 처리 방법을, 고르지 않았으면 서버가 쓸 값을 안내한다. 취약점 해결이면 예전처럼 reduced 문장이다
+    // 예를 고르지 않았으면 이 프로젝트가 프레임워크 프로젝트인지 모르므로 "프레임워크를 쓰는 프로젝트는"으로 쓴다
+    const picked = chosenFwMode();
+    const mode = chosenFlow() === FLOW_REM ? '' : (picked || fwServerMode());
+    const users = name ? `${name} 프레임워크를 쓰는 프로젝트는` : '사내 프레임워크를 쓰는 프로젝트는';
     if (mode === FW_CONVERT) {                         // 사내 규정으로 전환을 골랐다
-      setText('fwupload-head', convHead(name));
+      setText('fwupload-head', picked ? convHead(name) : `${users} 사내 규정의 Spring Boot 프로젝트로 전환합니다.`);
       setText('fwupload-body', 'Spring Boot 프로젝트로 다시 만든 뒤 사내 부모 pom을 적용하고, 구조 검토와 빌드 오류 수정까지 진행합니다.');
       return;
     }
     if (mode === FW_UPGRADE) {                         // 프레임워크 업그레이드를 골랐다
-      setText('fwupload-head', name ? `${name} 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.`
-                                    : '사내 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.');
+      const head = name ? `${name} 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.`
+                        : '사내 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.';
+      setText('fwupload-head', picked ? head : `${users} 프레임워크를 Spring Boot를 지원하는 버전으로 올립니다.`);
       setText('fwupload-body', (f.upgrade_fix_loop === false
         ? '프로젝트를 그 자리에서 Spring Boot 방식으로 바꿉니다. 사내 부모 pom은 적용하지 않고, 빌드 오류 자동 수정도 하지 않습니다.'
         : '프로젝트를 그 자리에서 Spring Boot 방식으로 바꾸고 빌드 오류를 고칩니다. 사내 부모 pom은 적용하지 않습니다.')

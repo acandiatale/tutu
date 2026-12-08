@@ -159,11 +159,13 @@ framework:
   #   true: 다른 프로젝트처럼 빌드가 통과할 때까지 고친다(프레임워크 버전과 부모 pom은 건드리지 않는다).
   # 어느 쪽이든 빌드가 끝내 실패해도 취약점 조치는 이어서 한다(remediation.after_failed_build).
   fix_loop: false
-  # 올릴 때 처리 방법을 고르지 않은 프레임워크 프로젝트에 쓰는 방법.
+  # 요청자가 처리 방법을 고르지 않았을 때 프레임워크 프로젝트를 처리하는 방법.
+  # 화면에서 "프레임워크 프로젝트인가요?"에 답하지 않았거나 아니요를 고른 경우, CLI에서 --framework-mode를 주지 않은 경우다.
+  #   upgrade: 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 그 자리에서 Boot 방식으로 바꾼다(아래 upgrade 절).
   #   reduced: 프레임워크를 그대로 두고 JDK와 jakarta만 올린다.
   #   convert: 사내 규정의 Spring Boot 프로젝트로 전환한 뒤 다른 프로젝트처럼 이관을 이어 간다(아래 convert 절).
-  #   upgrade: 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 그 자리에서 Boot 방식으로 바꾼다(아래 upgrade 절).
-  mode: reduced
+  # 이 값의 방법을 이 서버에서 쓸 수 없으면(upgrade.min_version이 비었거나 upgrade.enabled: false인 서버) reduced로 처리한다.
+  mode: upgrade
   # jdk-jakarta 범위에서 실행할 레시피 세트. 아래 openrewrite.recipes의 세트 이름을 쓴다.
   # 기본은 JDK 21(jdk21)과 javax -> jakarta(jakarta) 두 가지다.
   # jakarta 세트는 서블릿 API를 Jakarta EE 9 기준(서블릿 5.0)으로 올린다. Servlet 6에서 없어진 API까지

@@ -22,11 +22,11 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
 | report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out) |
 | fleet | Base "Fleet" |
-| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`) |
+| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
-| framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`) |
+| framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports) |
 
 ## Base contracts (in force; written before v2)
@@ -8774,7 +8774,7 @@ that cannot convert → HTTP 400 with `message_ko`; ignored in flow `remediation
 Job, in `contract.RUN_ENV`, compared by the Worker with `request.json`; not in the 81 template), the Worker's
 `sbmig run --framework-mode`, CLI `--framework-mode`, `sbmig.api.migrate(framework_mode=)`,
 `Orchestrator.run(framework_mode=)` / `stream_graph(framework_mode=)`. Not chosen = the server default
-`framework.mode` (`reduced`). `RunReport.framework_mode`, journal `framework_mode`. `GET /api/configs` →
+`framework.mode` (`reduced` here; `upgrade` by "v2.1z-dj"). `RunReport.framework_mode`, journal `framework_mode`. `GET /api/configs` →
 `framework.convert_available` (`convert.enabled` and a framework name) and `framework.mode`;
 `GET /api/runs/{id}` → `framework_mode` and, for a converted run, `conversion`
 (`project`, `package`, `modules`, `counts`, `queue_total`, `datasource`, `framework`).
@@ -11410,3 +11410,54 @@ comes from a template of its own (`sbmig/fwupgrade/templates/WebXmlRegistrations
 the ordinary flow's (the per-class "not registered" reasons, the notes, the `@ServletComponentScan` text); the
 conversion flow (`sbmig/fwconvert/`) and the reduced framework mode are not covered; a filter the framework registers
 without `web.xml` and `@WebServlet("*.jsp")` are not seen.
+
+## v2.1z-dj — a framework project is upgraded by default, and the upload card asks first whether it is one
+
+**Default.** `framework.mode` defaults to `upgrade` (`FrameworkConfig.mode`, `config/default.yml`). A run that chose
+no way (the page without `framework_mode`, `POST /api/runs` without it, `sbmig run` without `--framework-mode`,
+`sbmig.api.migrate(framework_mode=None)`) therefore upgrades a framework project on a server where the upgrade is
+available (`upgrade.enabled` and `upgrade.min_version` and a framework name, "v2.1z-cn"). The fallback is unchanged:
+where the upgrade is not available the run is `reduced` and the journal event `framework_mode` carries `chosen:
+false` and `fallback` ("framework.mode is upgrade but the framework upgrade is not available (<cause>): …"), with one
+INFO line in `sbmig.log`. Consequence: on such a server EVERY full run that chose nothing now writes that `fallback`
+(before, with the default `reduced`, nothing was written); the outcome of the run is the same. `GET /api/configs` →
+`framework.mode` is the effective default (`effective_default_mode`): `upgrade` where available, else `reduced`
+(or `convert` where that is the configured and available default). A company configuration that names
+`framework.mode: reduced` keeps the old behaviour.
+
+**The API is unchanged.** `framework_mode` omitted = not chosen; no new parameter, no new value.
+
+**The upload card** (`sbmig/web/static/index.html`). Order: 진행 방식 (`#flowpick`), the project name (`.projfield`),
+the question (`#fwask`), the picker (`#fwpick`), the drop zone. The question is a fieldset of the page's
+`.flowpick` / `.flowopt` style with two radios `name="fw_project"` (`yes` 예, `no` 아니요), none checked at load and
+after each successful upload; its legend is 「<name> 프레임워크 프로젝트인가요?」 (「사내 프레임워크 프로젝트인가요?」
+without a name; the name comes from `/api/configs` → `framework.name`, written as text). It is shown when the picker
+used to be (`fwAskShown`: `framework.configured` and `upgrade_available` or `convert_available`, and the flow is
+전체 진행). The picker is shown only below 예. Its options (`fwShown()`) are the upgrade or, where it is not
+available, 「JDK 21, Jakarta만 적용」, then 사내 규정으로 전환 where available, PLUS the server's effective default way
+when it is not among them (a server whose default is `reduced` while the upgrade is available shows all three); the
+pre-selected option (`fwDefault()`) is always the server's effective default, so answering 예 alone never sends a way
+other than the server's default (default `upgrade` → `upgrade`, `reduced` → `reduced`, `convert` → `convert`). What is sent
+(`chosenFwMode`): with 예 the picked way as `framework_mode`; with 아니요, with no answer, with the question hidden or
+in flow 취약점 해결: nothing. The line under the question (`#fwask-note`) names the server's effective default by its
+label: 「아니요를 고르거나 답하지 않아도 프레임워크 프로젝트로 확인되면 '<label>'(으)로 처리합니다.」 (the labels of
+`upgrade`, `reduced`, `convert`); it is hidden while 예 is picked (the picker and its own note stand there) and shown
+again after 아니요. The notice at the top of the card (`#fwupload`) describes the picked way after 예; without 예 it
+describes the server's default conditionally, 「<name> 프레임워크를 쓰는 프로젝트는 …」 (「…프레임워크를 Spring Boot를
+지원하는 버전으로 올립니다.」, 「…사내 규정의 Spring Boot 프로젝트로 전환합니다.」, 「…JDK 21, Jakarta만 적용합니다.」),
+because the requester has not said that this project is one (flow 취약점 해결: the `reduced` text, as before). Switching the flow hides the
+question and the picker and keeps the answer and the picked way; switching back shows them as they were. Both
+fieldsets are locked while an upload is sent. The summary beside the start button (`#cfgnote`) never named the
+framework way and still does not.
+
+**What 아니요 is not.** It does not say "treat this project as not a framework project": the server still detects the
+framework and applies its default. A value for that, remembering the answer per user, and the remediation's result
+block are not part of this increment.
+
+**Operators.** A company configuration that switched the upgrade or the conversion off for the demo
+(`upgrade.enabled: false`, `convert.enabled: false`) must switch them on again for the page to offer the choice and
+for the default to upgrade. A hand-edited `hidden` on `#fwpick` is no longer needed: the page decides.
+
+Tests: `tests/web/test_page_fw_question.py` (the card's code run under node: order, the three cases of what is sent,
+reset, flow switching, the line under the question, 예 alone per server default, the notice per way), `tests/web/test_framework_mode_upgrade.py`
+(`/api/configs` → `mode`), `tests/loop/test_intake_upgrade.py::test_the_shipped_default_way_is_the_upgrade`.

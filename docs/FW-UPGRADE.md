@@ -12,8 +12,10 @@ application context XML stays and is imported. This is the third way a framework
 
 `upgrade` is available only on a server that has set `upgrade.min_version` (the first version of the framework's
 Spring Boot line), with `upgrade.enabled` on (the default) and a framework configured (`framework.artifacts` or
-`framework.name`). There the page offers it in the place of `reduced`; `reduced` stays a valid value for a server
-default and for old records, and is what a run falls back to when there is nothing to upgrade. A server without
+`framework.name`). There the page offers it in the place of `reduced` (after the requester answered 예 to the card's question
+whether the project is a framework project), and it is the default way of a run that chose none (`framework.mode`,
+default `upgrade`, `docs/INTERFACES.md` "v2.1z-dj"); `reduced` stays a valid value for a server default and for old
+records, and is what a run falls back to when there is nothing to upgrade or the upgrade is not available. A server without
 that value looks and behaves as before this way existed. What differs there is listed in `docs/INTERFACES.md`
 "v2.1z-cn" ("Other things this increment changed"): a request that names `upgrade` is refused with its own
 sentence instead of "unknown value", and a few fields that are empty for such a server appear in answers and in

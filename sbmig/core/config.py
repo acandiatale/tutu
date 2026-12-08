@@ -980,10 +980,10 @@ class FrameworkConfig(BaseModel):
     # false면 변환 뒤 빌드를 한 번만 하고 남은 오류를 알린다. 사전 시도, 저장된 스크립트, LLM은 실행하지 않는다
     # true면 다른 프로젝트처럼 빌드 오류를 고친다(부모 pom과 프레임워크 버전은 건드리지 않는다)
     fix_loop: bool = False
-    # 올릴 때 처리 방법을 고르지 않은 실행에 쓰는 방법. reduced는 JDK와 jakarta만 올린다
-    # convert는 사내 규정의 Spring Boot 프로젝트로 전환한다(convert 절의 값이 있어야 한다)
-    # upgrade는 프레임워크를 Spring Boot를 지원하는 버전으로 올린다(upgrade 절)
-    mode: Literal["reduced", "convert", "upgrade"] = "reduced"
+    # 올릴 때 처리 방법을 고르지 않은 실행에 쓰는 방법. 기본은 upgrade로 프레임워크를 Spring Boot를 지원하는 버전으로 올린다
+    # 업그레이드나 전환을 쓸 수 없는 서버에서는 고르지 않은 실행을 reduced로 실행한다
+    # reduced는 JDK와 jakarta만 올리고, convert는 사내 규정의 Spring Boot 프로젝트로 전환한다
+    mode: Literal["reduced", "convert", "upgrade"] = "upgrade"
 
     @field_validator("recipe_sets")
     @classmethod

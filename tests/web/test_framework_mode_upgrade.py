@@ -117,7 +117,8 @@ def test_configs_report_each_availability_combination(tmp_path: Path, site: str,
     fw = _fw(tmp_path, site)
     assert fw["configured"] is True and fw["name"] == "Example"
     assert fw["upgrade_available"] is upgrade and fw["convert_available"] is convert
-    assert fw["mode"] == "reduced"                                 # default.yml's framework.mode
+    # default.yml's framework.mode is upgrade; a server that cannot upgrade reads reduced
+    assert fw["mode"] == ("upgrade" if upgrade else "reduced")
     # default.yml's upgrade.fix_loop is true; it reads false while the upgrade is not available
     assert fw["upgrade_fix_loop"] is upgrade
 

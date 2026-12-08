@@ -394,24 +394,30 @@ def test_page_offers_the_choice_like_the_flow_choice():
                  "프레임워크 프로젝트가 아니면 이 선택은 쓰이지 않습니다."):
         assert text in pick, text
     assert pick.count('class="flowopt') == 3 and "<select" not in pick     # upgrade, reduced, convert
-    # below the flow choice, below the notice
-    assert intake.index('id="fwupload"') < intake.index('id="flowpick"') < intake.index('id="fwpick"')
+    # below the notice, the flow choice, the project name and the question
+    assert (intake.index('id="fwupload"') < intake.index('id="flowpick"') < intake.index('class="projfield"')
+            < intake.index('id="fwask"') < intake.index('id="fwpick"'))
 
 
 def test_page_choice_rules():
-    # shown only when the server names a framework and can upgrade or convert, hidden for the remediation flow
+    # the question is shown only when the server names a framework and can upgrade or convert, hidden for the
+    # remediation flow; the picker only below a 예 (tests/web/test_page_fw_question.py runs it)
     assert "fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())" in SCRIPT
-    assert "$('fwpick').hidden = !fwChoiceOn() || chosenFlow() === FLOW_REM;" in SCRIPT
+    assert "function fwAskShown() { return fwChoiceOn() && chosenFlow() !== FLOW_REM; }" in SCRIPT
+    assert "$('fwpick').hidden = !ask || fwAnswer() !== 'yes';" in SCRIPT
     assert "setDropLimit(); describeConfigs(); syncFwMode();" in SCRIPT
-    # preselected = the server default when shown, else the first shown option, also after a successful start
-    assert "return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];" in SCRIPT
+    # preselected = the server's effective default, which is always among the shown options, also after a successful
+    # start (tests/web/test_page_fw_question.py runs it)
+    assert "if (!out.includes(fwServerMode())) out.push(fwServerMode());" in SCRIPT
+    assert "return shown.includes(fwServerMode()) ? fwServerMode() : shown[0];" in SCRIPT
     assert SCRIPT.count("setFwChoice(fwDefault());") == 2
     # the title and the reduced sub-line follow the configuration
     assert "`${name} 프레임워크 프로젝트 처리 방법`" in SCRIPT
     assert "'프레임워크는 그대로 둡니다. 빌드 오류도 고칩니다.'" in SCRIPT
-    # sent only when shown, locked while uploading
+    # sent only after a 예, locked while uploading
     assert "if (fwMode) q.set('framework_mode', fwMode);" in SCRIPT
-    assert "if (!fwChoiceOn() || chosenFlow() === FLOW_REM) return '';" in SCRIPT
+    assert "if (!fwAskShown() || fwAnswer() !== 'yes') return '';" in SCRIPT
+    assert "$('fwask').disabled = true; $('fwask').classList.add('locked');" in SCRIPT
     assert "$('fwpick').disabled = true; $('fwpick').classList.add('locked');" in SCRIPT
     assert "$('fwpick').disabled = false; $('fwpick').classList.remove('locked');" in SCRIPT
     # the server's refusal of the choice is a toast, not a message under the project name
@@ -425,7 +431,7 @@ def test_page_notices_of_a_conversion():
     assert "'사내 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.'" in SCRIPT
     # the upload notice follows the choice
     upload = SCRIPT.split("function setUploadFramework(f) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (mode === FW_CONVERT) {" in upload and "setText('fwupload-head', convHead(name));" in upload
+    assert "if (mode === FW_CONVERT) {" in upload and "picked ? convHead(name) :" in upload
     # the run and result cards: from the status and from the journal event
     assert "if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);" in SCRIPT
     assert "if (name === 'framework_converted') setConversion(ev);" in SCRIPT
@@ -471,7 +477,7 @@ def test_an_explicit_convert_is_still_refused_where_the_default_says_convert(tmp
 
 
 def test_page_preselects_from_the_reported_default():
-    assert "return fwCfg && shown.includes(fwCfg.mode) ? fwCfg.mode : shown[0];" in SCRIPT
+    assert "return shown.includes(fwServerMode()) ? fwServerMode() : shown[0];" in SCRIPT
 
 
 @pytest.mark.parametrize("changes,named", [({"framework_mode": "bogus"}, "framework_mode"),

@@ -17,9 +17,9 @@
 
 정하는 곳은 셋이고 앞의 것이 이긴다.
 
-1. 화면: 올리기 카드의 「<이름> 프레임워크 프로젝트 처리 방법」(이름이 없으면 「사내 프레임워크 프로젝트 처리 방법」). 프레임워크 검사가 줄인 범위로 설정되어 있고(`framework.artifacts` 가 있고 `framework.scope: jdk-jakarta`) 전환을 쓸 수 있을 때(`convert.enabled` 가 켜져 있고 프레임워크 이름이 있음)만 보인다(`GET /api/configs` 응답의 `framework` 안 `convert_available`). 취약점 해결 흐름을 고르면 숨는다. 고른 값은 `POST /api/runs?framework_mode=` 로 간다. Job 모드에서는 Job 환경 변수 `SBMIG_FRAMEWORK_MODE` 와 Worker 의 `--framework-mode` 로 이어진다.
+1. 화면: 올리기 카드에서 프로젝트명 아래 「<이름> 프레임워크 프로젝트인가요?」(이름이 없으면 「사내 프레임워크 프로젝트인가요?」)에 예를 고르면 그 아래에 나오는 「<이름> 프레임워크 프로젝트 처리 방법」. 아니요를 고르거나 답하지 않으면 값을 보내지 않고 3의 서버 기본값을 쓴다. 질문은 프레임워크 검사가 줄인 범위로 설정되어 있고(`framework.artifacts` 가 있고 `framework.scope: jdk-jakarta`) 전환이나 업그레이드를 쓸 수 있을 때(전환은 `convert.enabled` 가 켜져 있고 프레임워크 이름이 있을 때)만 보인다(`GET /api/configs` 응답의 `framework` 안 `convert_available`, `upgrade_available`). 취약점 해결 흐름을 고르면 숨는다. 고른 값은 `POST /api/runs?framework_mode=` 로 간다. Job 모드에서는 Job 환경 변수 `SBMIG_FRAMEWORK_MODE` 와 Worker 의 `--framework-mode` 로 이어진다.
 2. CLI: `sbmig run <프로젝트> --framework-mode reduced|convert`. 빈 값은 주지 않은 것과 같다.
-3. 서버 기본값: `framework.mode`(기본 `reduced`). 화면이 고르지 않은 요청과 CLI 에서 값을 주지 않은 실행이 쓴다. 이 값이 `convert` 인데 전환을 쓸 수 없는 서버(위 조건이 맞지 않음)라면, 아무것도 고르지 않은 업로드는 `reduced` 로 처리한다.
+3. 서버 기본값: `framework.mode`(기본 `upgrade`, [16](16-framework-upgrade.md)). 화면이 고르지 않은 요청과 CLI 에서 값을 주지 않은 실행이 쓴다. 이 값의 방법을 쓸 수 없는 서버(`convert` 는 위 조건, `upgrade` 는 `upgrade.min_version` 이 없거나 `upgrade.enabled: false`)라면, 아무것도 고르지 않은 업로드는 `reduced` 로 처리한다.
 
 `convert` 는 흐름 `full` 에서만 뜻이 있다. 프레임워크 프로젝트가 아닌 업로드에서는 이 선택을 쓰지 않는다. 고른 값은
 `report.json` 의 `framework_mode` 와 저널 `framework_mode` 에 남는다.
@@ -64,7 +64,7 @@ pom 이 있다).
 | `convert.versions` | MyBatis starter 하나, 값 `""` | 부모 pom 이 관리하지 않아 버전을 적어야 하는 의존성. 빈 값은 저장소의 최신 릴리스 |
 | `convert.jdbc_drivers` | 벤더별 드라이버 좌표 | 찾은 DB 의 드라이버를 boot 모듈에 넣는다. 없는 벤더는 확인 항목 `[DATASOURCE_DRIVER]` |
 | `convert.rules` | `{}` | `knowledge/fwconvert/rules.yml` 에 덧씌울 회사 값(회사 activity 클래스, 외부 호출 낱말 등, `docs/FW-CONVERT.md` 1절) |
-| `framework.mode` | `reduced` | 화면·CLI 가 고르지 않았을 때의 처리 방법 |
+| `framework.mode` | `upgrade` | 화면·CLI 가 고르지 않았을 때의 처리 방법(쓸 수 없는 서버에서는 `reduced`) |
 
 회사 값은 회사 `config/artifacts.yml` 에 적고 이미지를 다시 굽는다. 생성 pom 에는 안내서의 버전을 쓰지 않는다. Spring Boot
 버전은 sbmig 의 목표(`target.spring_boot_version`), Java 는 `target.java_version` 이다.
@@ -145,7 +145,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 증상 | 먼저 볼 것 | 보통 원인 |
 |---|---|---|
 | `framework_mode=convert` 인데 전환 커밋이 없다 | 저널 `framework_convert_skipped` 의 reason | `nothing to convert`(서비스 XML 이 `*-service.xml` 이 아니거나 SQL 파일 확장자가 `*.{fw}_sql` 이 아니다), `dry_run` |
-| 화면에 처리 방법 선택이 없다 | `GET /api/configs` 응답의 `framework` 안 `configured`, `convert_available` | `framework.artifacts` 가 비었거나 `convert.enabled` 가 꺼졌거나 프레임워크 이름이 없다 |
+| 화면에 「…프레임워크 프로젝트인가요?」나 처리 방법 선택이 없다 | `GET /api/configs` 응답의 `framework` 안 `configured`, `convert_available`, `upgrade_available` | `framework.artifacts` 가 비었거나, 전환(`convert.enabled`)과 업그레이드(`upgrade.enabled`, `upgrade.min_version`)를 모두 쓸 수 없거나, 프레임워크 이름이 없다. 처리 방법은 질문에 예를 고른 뒤에만 보인다 |
 | 패키지·모듈 이름이 이상하다 | 로그 `접수: 사내 규정 전환 시작 (…, 이름: …, 출처: …)` | 출처가 `root pom` 이면 루트 pom 의 groupId / artifactId, `convert.package_root` 면 3절 두 번째 규칙 |
 | 애플리케이션이 시작하지 않는다(DataSource 설정 오류) | 보고서 「DB 연결」 줄, `conversion.datasource` | 원본에서 DB 를 못 찾았다(`not_found`, `jndi`, `unknown_vendor`, `unresolved`) |
 | 애플리케이션이 시작하지 않는다(같은 매핑 두 번) | 「확인해 주세요」의 「겹치는 주소」, `conversion.errors` | 생성한 컨트롤러 두 개가 같은 주소를 받는다 |

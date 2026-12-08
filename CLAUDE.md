@@ -1631,6 +1631,18 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   after saying so: a brief should invite that. And on the developer's Mac: the lid was closed, the machine
   slept 41 times that morning and work moved only in the wake-ups; `pmset -g log` shows it, `caffeinate`
   does not prevent lid-closed sleep.
+- **A framework project is upgraded by default, and the upload card asks first (2026-12-08, v2.1z-dj).** The
+  user after the demo: "선택 안하고 그냥 접수하면 default 동작으로는 프레임워크 업그레이드로 돌면 되고", with a
+  예 / 아니오 question under the project name and the picker only after 예. `framework.mode` defaults to
+  `upgrade`; the fallback to `reduced` on a server without the upgrade way is untouched. On the page
+  (`sbmig/web/static/index.html`: `#fwask`, `#fwpick`) 아니요 or no answer sends NO `framework_mode`: the
+  answer is a gate for the picker, not a statement the server acts on (the server finds the framework by
+  itself). Contract `docs/INTERFACES.md` "v2.1z-dj". Rules that are easy to break: answering 예 alone must
+  give the server's default way (the picker always holds that way and pre-selects it); until 예 the notice
+  at the top speaks conditionally (「… 프레임워크를 쓰는 프로젝트는 …」); the answer word is 「아니요」. For the
+  company: switch `upgrade.enabled` / `convert.enabled` on again after the demo and drop the hand-edited
+  `hidden`. **Lesson:** the page was checked by the PM in a real browser (Playwright) and by a reviewer with
+  one; the node-run page tests alone had passed with the "예 sends another way than the default" defect in.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a
