@@ -2216,6 +2216,10 @@ class ConversionInfo(BaseModel):
     unexposed: list[str] = Field(default_factory=list)     # 프론트엔드가 호출하지 않아 노출하지 않은 REST 주소
     skipped: list[str] = Field(default_factory=list)       # 읽지 않은 파일과 그 이유
     errors: list[str] = Field(default_factory=list)        # 전환 중 남은 오류 문장
+    # 원본 web.xml이 선언했지만 결과 프로젝트에 없는 것. 행마다 kind, name, cls, mapping, params, file, source, note를 둔다
+    # 설정 값은 넣지 않고 이름만 넣는다(sbmig.fwconvert.webxml_left)
+    web_xml: list[dict[str, str]] = Field(default_factory=list)
+    web_xml_total: int = 0                         # 목록을 줄이기 전의 전체 행 수
 
 
 class UpgradeInfo(BaseModel):

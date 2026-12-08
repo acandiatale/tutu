@@ -1012,6 +1012,10 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "\"Framework conversion\" at the top of the report":
         "사내 프레임워크 프로젝트를 접수 단계에서 사내 규정의 Spring Boot 프로젝트로 새로 만들었습니다. 자세한 내용은 보고서 "
         "맨 위의 전환 안내에 있습니다.",
+    "the source web.xml declared filters, servlets, listeners or settings that the generated project does not have — "
+    "see \"web.xml declarations not carried\" under \"Framework conversion\"":
+        "원본 web.xml에 선언된 필터, 서블릿, 리스너나 설정 가운데 결과 프로젝트에 없는 것이 있습니다. 보고서 맨 위 전환 "
+        "안내의 「옮기지 않은 web.xml 설정」에 목록이 있습니다.",
     " — renamed by sbmig in JSP / tag files (page imports, useBean, scriptlets); OpenRewrite does not parse JSPs":
         " — sbmig가 JSP / 태그 파일(page import, useBean, 스크립틀릿)의 이름을 바꿨습니다. OpenRewrite는 JSP를 읽지 "
         "않습니다.",
@@ -1350,6 +1354,25 @@ def _rewrite_tried_ko(tried: str | None) -> str:
 _DUP_CLAIMED = re.compile(r"^(?P<addr>.+?): claimed by (?P<who>.+)$")
 _DUP_CASE = re.compile(r"^(?P<addrs>.+?) differ only in case: (?P<who>.+)$")
 _DUP_MORE = re.compile(r"^\(\+(?P<n>\d+) more\)$")
+
+
+# 옮기지 않은 web.xml 선언의 종류(sbmig.fwconvert.webxml_left.KINDS)를 보고서에 쓰는 이름
+WEBXML_KIND_KO = {"filter": "필터", "servlet": "서블릿", "listener": "리스너", "error-page": "오류 페이지",
+                  "session-timeout": "세션 만료 시간", "welcome-file": "시작 페이지", "context-param": "컨텍스트 설정",
+                  "security": "보안 설정", "resource-ref": "자원 참조", "mime-mapping": "파일 형식(MIME)",
+                  "unreadable": "읽지 못한 파일"}
+
+
+def _webxml_kinds_ko(kinds: str) -> str:
+    """``filter 2, servlet 1`` 모양의 종류별 개수를 ``필터 2건, 서블릿 1건``으로 바꾼다. 모르는 종류는 그대로 둔다."""
+    out = []
+    for part in kinds.split(","):
+        word, _, n = part.strip().rpartition(" ")
+        if not word or not n.isdigit():
+            out.append(part.strip())
+            continue
+        out.append(f"{WEBXML_KIND_KO.get(word, word)} {n}건")
+    return ", ".join(x for x in out if x)
 
 
 def _duplicates_ko(tail: str) -> str:
@@ -2455,6 +2478,12 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("사내 규정 전환으로 만든 컨트롤러에 여러 메서드가 함께 받는 주소가 " + m.group("n") + "건 있습니다. "
                 "메서드를 하나만 남기기 전에는 애플리케이션이 시작하지 않으니, 담당 팀에서 남길 메서드를 정해 주세요. "
                 + _duplicates_ko(m.group("tail")))),
+    (r"^framework conversion: the generated project has no web\.xml; (?P<n>\d+) declarations of the source web\.xml "
+     r"\((?P<kinds>[^()]*)\) are not in the result and were not carried over: the build passes without them and the "
+     r"difference shows only when the application runs \(see \"web\.xml declarations not carried\"\)$",
+     lambda m: ("원본 프로젝트의 web.xml에 선언된 설정 " + m.group("n") + "건(" + _webxml_kinds_ko(m.group("kinds"))
+                + ")이 결과 프로젝트에는 없습니다. 빌드는 이 설정 없이도 통과하므로 차이는 애플리케이션을 실행할 때에만 "
+                "드러납니다. 위 사내 규정 전환 안내의 「옮기지 않은 web.xml 설정」에서 종류별 목록을 확인해 주세요.")),
     (r"^framework conversion failed: (?P<e>.+) — the project was left as uploaded$",
      r"사내 규정 전환 중 오류가 나서 멈췄습니다(\g<e>). 프로젝트는 올린 그대로입니다."),
     (r"^framework conversion failed: (?P<e>.+) — the project was put back as uploaded$",

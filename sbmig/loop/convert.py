@@ -47,6 +47,21 @@ def unreadable_line(candidates: int) -> str:
 
 
 DUPLICATE_LINE_HEAD = "framework conversion: duplicate request mappings in the generated controllers"
+FLAG_WEBXML = "webxml-not-carried"               # 주의 코드가 아니다
+WEBXML_LINE_HEAD = "framework conversion: the generated project has no web.xml"
+WEBXML_SECTION = "web.xml declarations not carried"   # 영어 보고서의 절 제목
+
+
+def web_xml_followup(total: int, counts: dict[str, int]) -> str:
+    """원본 web.xml의 선언이 결과에 없다는 인수인계 문장을 반환한다. 행이 없으면 빈 문자열이다.
+    종류별 개수만 쓰고 값은 쓰지 않는다."""
+    if total <= 0:
+        return ""
+    from sbmig.fwconvert.webxml_left import KINDS
+    kinds = ", ".join(f"{k} {int(counts[k])}" for k in KINDS if counts.get(k))
+    return (f"{WEBXML_LINE_HEAD}; {total} declarations of the source web.xml ({kinds}) are not in the result and "
+            "were not carried over: the build passes without them and the difference shows only when the "
+            f"application runs (see \"{WEBXML_SECTION}\")")
 
 _JAVA_PACKAGE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _ARTIFACT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")

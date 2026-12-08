@@ -1693,6 +1693,28 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   set that fails as a whole): when a feature adds a less certain kind of change, decide what happens when
   it is wrong before shipping it. And three counts all called 조치 완료 (changed, resolved findings, clean
   libraries) had lived side by side: a word a reader counts with needs one definition and one function.
+- **A conversion tells what the source `web.xml` declared and the generated project does not have
+  (2026-12-08, v2.1z-dm).** A reviewer's real run had shown that a `web.xml` filter and its class are silently
+  absent from the generated project while the build passes; the user asked "web.xml의 필터를 안옮겨줘도 빌드가
+  돼?" and decided: "일단은 web.xml은 일단 알리기만으로 가고". So nothing is carried, registered or generated
+  (do not build carrying unasked). At intake, before the tree is replaced, `sbmig/fwconvert/webxml_left.py` reads
+  every `WEB-INF/web.xml` of the as-is tree with the existing reader and makes one row per declaration
+  (`ConversionInfo.web_xml` / `web_xml_total`); the Korean guide gets the section 「옮기지 않은 web.xml 설정」 and
+  the first conversion item of 「확인해 주세요」, the English report its twin, plus one hand-over line, the flag
+  `webxml-not-carried` (not an attention code) and the journal event `convert_web_xml`. Contract
+  `docs/INTERFACES.md` "v2.1z-dm", fixture `fw-convert-webxml`. Rules that are easy to break:
+  (1) **No VALUE of an init-param or a context-param is stored, logged or printed**, names only (a value can be
+  a secret); the parser's warnings are not stored either, they may quote the file.
+  (2) **Never a verdict**, and a conversion whose `web.xml` declares nothing renders the same `report.md` as
+  before.
+  (3) **A row states what the source declared and that the result lacks it**; it never says an entry is
+  unnecessary. The one note is a plain fact for Spring's own `DispatcherServlet` / `ContextLoaderListener`
+  (full names): Spring Boot starts its own. No table of framework classes exists (they are company names).
+  (4) A file that cannot be read is a row saying so, never "nothing declared".
+  (5) The rows are taken BEFORE the swap: afterwards the as-is tree exists only in git history.
+  Known and told to the user, not built: beans of a Spring context file other than the datasource are not in the
+  generated project either, and nothing says so; elements the reader does not read (`env-entry`, `jsp-config`)
+  are not rows.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

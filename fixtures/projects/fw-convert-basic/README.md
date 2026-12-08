@@ -28,7 +28,7 @@ conversion never builds the as-is tree. The command a framework owner would use:
 
 ```bash
 fixtures/libs/install.sh            # once: example-fw-core into the local repository
-JAVA_HOME=/Users/acandiatale/Library/Java/JavaVirtualMachines/corretto-1.8.0_362/Contents/Home mvn -q -DskipTests package
+JAVA_HOME=<a JDK 8 home> mvn -q -DskipTests package
 ```
 
 ## Expected sbmig outcome (asserted by `scripts/e2e.py`, see `expected.json` → `expect`)

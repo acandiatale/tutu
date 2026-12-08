@@ -272,6 +272,16 @@ def _glob_plain(ws: WorkspaceView, pattern: str) -> list[str]:
             and not is_build_output_path(p)]
 
 
+def project_files(ws: WorkspaceView, pattern: str) -> list[str]:
+    """이름이 ``pattern``에 맞는 프로젝트 파일 경로를 반환한다. node_modules, .git, Maven 빌드 출력은 제외한다."""
+    return _glob_plain(ws, pattern)
+
+
+def web_xml_paths(ws: WorkspaceView) -> list[str]:
+    """프로젝트의 ``WEB-INF/web.xml`` 경로를 반환한다. 분석이 web.xml을 찾는 방법과 같다."""
+    return [p for p in _glob_plain(ws, "web.xml") if p.endswith("WEB-INF/web.xml")]
+
+
 def web_static_root(rel: str, web_dirs: Iterable[str] = (), resource_dirs: Iterable[str] = ()) -> Optional[str]:
     """``rel``이 정적 웹 파일이면 그 웹 루트를, 아니면 None을 반환한다. front 모듈로 옮길 파일을 고를 때 쓴다.
     웹 루트는 ``src/main/webapp``(WEB-INF 제외), ``src/main/resources/{static,public,templates}``,
@@ -506,7 +516,7 @@ def scan_sources(ws: WorkspaceView, poms: Optional[Iterable[PomInfo]] = None) ->
         except OSError as e:  # pragma: no cover - unreadable file
             log.warning("cannot read %s: %s", rel, e)
     res.kotlin_files = _glob_plain(ws, "*.kt")
-    res.web_xml_paths = [p for p in _glob_plain(ws, "web.xml") if p.endswith("WEB-INF/web.xml")]
+    res.web_xml_paths = web_xml_paths(ws)
     for rel in res.web_xml_paths:
         try:
             text = ws.read(rel)

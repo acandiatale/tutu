@@ -231,6 +231,10 @@ FLAG_HELP = {
                          "block at the top of the report for where it was found and what this run did",
     "framework-converted": "the in-house framework project was converted at intake into a generated Spring Boot "
                            "project — see \"Framework conversion\" at the top of the report",
+    # 원본 web.xml의 선언이 전환 결과에 없는 경우. 옮기지 않고 알리기만 한다
+    "webxml-not-carried": "the source web.xml declared filters, servlets, listeners or settings that the generated "
+                          "project does not have — see \"web.xml declarations not carried\" under \"Framework "
+                          "conversion\"",
     # 업그레이드의 종류(upgrade_kind)와 상관없이 맞는 말만 쓴다. 무엇을 했는지는 업그레이드 절이 말한다
     "framework-upgraded": "the in-house framework upgrade was applied after the recipes — what it changed is in "
                           "\"Framework upgraded\" at the top of the report",
@@ -791,6 +795,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
                  "keys and the application does not start without them")
     L.append(_then_line(r))
     L.append("")
+    L += web_xml_left_lines(r)
     queue = [q for q in (c.queue or []) if isinstance(q, dict)]
     total = max(int(c.queue_total or 0), len(queue))
     if queue:
@@ -820,6 +825,62 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         if rows:
             L += [f"### {title} ({len(rows)})", ""] + _capped(rows, limit, render) + [""]
     return L
+
+
+# 옮기지 않은 web.xml 선언의 종류(sbmig.fwconvert.webxml_left.KINDS와 같은 순서)
+WEB_XML_KINDS = ("filter", "servlet", "listener", "error-page", "session-timeout", "welcome-file", "context-param",
+                 "security", "resource-ref", "mime-mapping", "unreadable")
+WEB_XML_LEFT_TITLE = "web.xml declarations not carried"   # sbmig.loop.convert.WEBXML_SECTION과 같은 제목
+
+
+def _web_xml_row(row: dict) -> str:
+    """옮기지 않은 web.xml 선언 한 행을 영어 표의 한 줄로 만든다."""
+    kind = str(row.get("kind", "") or "")
+    name = str(row.get("name", "") or "")
+    if kind == "session-timeout" and name:
+        name_cell = f"{_cell(name, 20)} minutes"
+    elif kind == "security":
+        name_cell = f"{_cell(name or '0', 20)} security-constraint(s)"
+    else:
+        name_cell = md_cell_span(name, 200) if name else "-"
+    note = str(row.get("note", "") or "")
+    cells = [md_text(kind, 40), name_cell,
+             md_cell_span(row.get("cls"), 200) if row.get("cls") else "-",
+             md_cell_span(row.get("mapping"), 300) if row.get("mapping") else "-",
+             md_cell_span(row.get("params"), 300) if row.get("params") else "-",
+             md_cell_span(row.get("file"), 200) if row.get("file") else "-",
+             md_cell_span(row.get("source"), 200) if row.get("source") else "-",
+             _cell(md_text(note, 200), 240) if note else "-"]
+    return "| " + " | ".join(cells) + " |"
+
+
+def web_xml_left_lines(r: RunReport) -> list[str]:
+    """원본 web.xml이 선언했지만 전환 결과에 없는 것을 영어 절로 만든다. 행이 없으면 빈 목록을 반환한다.
+
+    Data: `ConversionInfo.web_xml` / `web_xml_total` (`sbmig.fwconvert.webxml_left`): names only, never a value.
+    The Korean twin is `guide_ko.web_xml_left_lines`. Contract: docs/INTERFACES.md "v2.1z-dm"."""
+    c = getattr(r, "conversion", None)
+    rows = [x for x in (getattr(c, "web_xml", None) or []) if isinstance(x, dict)] if c is not None else []
+    if not rows:
+        return []
+    total = max(int(getattr(c, "web_xml_total", 0) or 0), len(rows))
+    shown = "" if total == len(rows) else f", {len(rows)} in this report; the rest is in the source web.xml"
+    L = [f"### {WEB_XML_LEFT_TITLE} ({total}{shown})", "",
+         "The generated project has no `web.xml`. The source project declared what follows and the result does not "
+         "have it: nothing was carried, registered or generated for it. The build passes without it; the difference "
+         "shows only when the application runs. Init-parameter values are not shown (names only).", "",
+         "| Kind | Name | Class | Mapping | Init-param names | File | Source | Note |",
+         "|---|---|---|---|---|---|---|---|"]
+    L += [_web_xml_row(x) for x in rows]
+    kinds = ", ".join(k for k in WEB_XML_KINDS if k != "unreadable")
+    L += ["", "Addresses and paths in the table are those of the source project: the conversion moved the pages, so a "
+          "setting that names a path (an error page) needs the result's path. The table holds these kinds of "
+          f"declaration only: {kinds}; any other declaration of the file was not read: check it in the source file. "
+          "In Spring Boot they are registered with `FilterRegistrationBean`, `ServletRegistrationBean`, "
+          "`ServletListenerRegistrationBean` and `ErrorPageRegistrar`; the session timeout is a setting of the "
+          "application. A class with a source path is the project's own: bring it over from the source project and move "
+          "it to the `jakarta.servlet` names."]
+    return L + [""]
 
 
 UPGRADE_TITLE = "Framework upgraded"

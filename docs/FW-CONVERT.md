@@ -427,6 +427,21 @@ reports show it. `last_error` and `excerpt` may hold project text; they are scru
 | `[DATASOURCE]`, `[DATASOURCE_PASSWORD]`, `[DATASOURCE_DRIVER]` | `datasource` | datasource step |
 | `FRONTEND_MISSING` | `frontend::{file}` | the pipeline's screen check |
 
+### 4.1 The source `web.xml` is told, not carried
+
+*sbmig* (the guide is silent; the user decided "tell only"): the generated project has no `web.xml`, and nothing the
+source descriptors declared (filters, servlets, listeners, error pages, a session timeout, welcome files,
+context-params, security constraints, resource references, MIME mappings) is carried, registered or generated. The
+run reads every `WEB-INF/web.xml` of the as-is tree before the tree is swapped (`webxml_left.collect`, the analysis's
+finder and parser, stray IDE copies left out) and records one row per declaration in `ConversionInfo.web_xml`: kind,
+name, class, mapping, init-param NAMES, the file, the class's source file when the tree holds one, a note. A VALUE of
+an init-param or a context-param is never stored, logged or printed. A row says what the source declared and that the
+result does not have it; the one note is the plain fact that Spring Boot starts its own `DispatcherServlet` /
+`ContextLoaderListener` (full Spring names only) and did not read the settings the declaration names. A file that
+cannot be read is a row of its own, never "nothing declared". Both reports show the rows (「옮기지 않은 web.xml 설정」,
+"web.xml declarations not carried"), with a hand-over line, the flag `webxml-not-carried` and the journal event
+`convert_web_xml`; nothing of the run's verdict changes. Contract: docs/INTERFACES.md "v2.1z-dm".
+
 ## 5. Not ported from the earlier tool
 
 Starting / stopping the application, port checks, opening a browser; its demo paths; Windows-only process handling;
@@ -503,6 +518,7 @@ is no three-part gate, a failed build is the run's own failure.
 | `frontcopy.py`, `apimap.py`, `ajax.py` | front-end copy and JSP path fix-up, page routes and REST calls, ajax rewrite | `copy_frontend`, `fix_jsp_paths`, `extract_api_map`, `scan_skipped`, `transform_ajax` |
 | `datasource.py`, `skeleton.py` | the datasource of the source project, the poms and the three skeleton files | `read_datasource`, `scan_datasource`, `generate_skeleton` |
 | `pipeline.py` | the steps in order, the border checks, the screen check; whether there is anything to convert | `convert_project`, `has_convertible`, `convertible_summary` |
+| `webxml_left.py` | what the source `web.xml` declared and the result does not have (4.1), read by the run before the swap | `collect`, `rows_of`, `capped` |
 
 Generators return `GeneratedFile` records (path under the output root + text) and write nothing themselves, except
 the front-end copy, the JSP path fix-up and the ajax rewrite, which work on files. Project files are untrusted
@@ -516,6 +532,6 @@ file lists from it.
 ## 9. Not built yet
 
 Carried-over classes with the annotation mapping (3.8): the project's own Java classes (utilities, entities) are not
-in the generated project, and both reports say so. The other way of handling a framework project (the framework
+in the generated project, and both reports say so. The source `web.xml` declarations are told, not carried (4.1). The other way of handling a framework project (the framework
 upgraded in place) waits for its document. `convert/queue.json` (every hand-over item with its source excerpt) is
 in the run folder only, not in a download. Not run: a real framework project, the company cluster.

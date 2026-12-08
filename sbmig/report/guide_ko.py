@@ -46,7 +46,7 @@ from .handover import (
     pom_synthesis_counts,
     tr_reason,
 )
-from .i18n import code_span_parts, tr, tr_line
+from .i18n import WEBXML_KIND_KO, code_span_parts, tr, tr_line
 from .markdown import (
     ABORT_PREFIX,
     ANT_DETAIL_PREFIX,
@@ -72,6 +72,7 @@ from .markdown import (
     framework_lines,
     intake_notice_lines,
     conversion_stages,
+    md_cell_span,
     md_span,
     md_text,
     no_fix_loop,
@@ -733,6 +734,94 @@ def _topic(word: str) -> str:
     return "는"
 
 
+WEBXML_LEFT_TITLE = "옮기지 않은 web.xml 설정"
+# 원본 web.xml 행의 note 문장(sbmig.fwconvert.webxml_left)을 한국어로 옮긴 것
+WEBXML_NOTES_KO = {
+    "Spring Boot starts its own; the settings this declaration names were not read from web.xml":
+        "Spring Boot가 같은 것을 직접 시작합니다. 이 선언에 적힌 설정은 web.xml에서 읽지 않았습니다.",
+    "the file is larger than the reader takes": "파일이 너무 커서 읽지 않았습니다.",
+    "the file could not be read": "파일을 읽지 못했습니다.",
+    "no <web-app> element could be read in the file": "파일에서 web.xml 내용을 읽지 못했습니다.",
+    "the file is not well-formed: it was read leniently and its rows may be incomplete":
+        "파일 형식이 올바르지 않아 읽을 수 있는 부분만 읽었습니다. 이 파일의 목록은 빠진 것이 있을 수 있습니다.",
+    "the search for web.xml files did not finish: whether the source declared anything is unknown":
+        "web.xml 파일을 끝까지 찾지 못했습니다. 원본에 선언된 것이 있는지 알 수 없습니다.",
+}
+WEBXML_LOGIN_HEAD = "login-config "          # security 행 note의 머리(webxml_left.LOGIN_NOTE)
+
+
+def _web_xml_name_ko(row: dict) -> str:
+    """옮기지 않은 web.xml 행의 이름 칸을 종류에 맞게 만든다."""
+    kind = str(row.get("kind", "") or "")
+    name = str(row.get("name", "") or "")
+    note = str(row.get("note", "") or "")
+    if kind == "unreadable":
+        return _cell(WEBXML_NOTES_KO.get(note, note), 300)
+    if kind == "session-timeout":
+        return f"{_cell(name, 20)}분" if name else "-"
+    if kind == "error-page":
+        if name.isdigit():
+            return f"오류 코드 {name}"
+        return f"예외 {md_cell_span(name, 200)}" if name else "기본 오류 페이지"
+    if kind == "security":
+        parts = [f"보안 제약 {_cell(name or '0', 20)}건"]
+        if note.startswith(WEBXML_LOGIN_HEAD):
+            parts.append(f"로그인 방식 {md_cell_span(note[len(WEBXML_LOGIN_HEAD):], 40)}")
+        return ", ".join(parts)
+    if kind == "mime-mapping":
+        return f"확장자 {md_cell_span(name, 40)}, 형식 {md_cell_span(row.get('mapping'), 120)}"
+    cell = md_cell_span(name, 200) if name else "-"
+    if row.get("params"):
+        cell += f" (설정 이름: {md_cell_span(row.get('params'), 300)})"
+    return cell
+
+
+def _web_xml_row_ko(row: dict) -> str:
+    """옮기지 않은 web.xml 선언 한 행을 표의 한 줄로 만든다."""
+    kind = str(row.get("kind", "") or "")
+    cls = md_cell_span(row.get("cls"), 200) if row.get("cls") else "-"
+    note = str(row.get("note", "") or "")
+    if note and kind != "unreadable" and not note.startswith(WEBXML_LOGIN_HEAD):
+        cls += f" ({_cell(WEBXML_NOTES_KO.get(note, note), 200)})"
+    mapping = "-" if kind == "mime-mapping" or not row.get("mapping") else md_cell_span(row.get("mapping"), 300)
+    where = md_cell_span(row.get("file"), 200) if row.get("file") else "-"
+    if row.get("source"):
+        where += f", 클래스 원본 {md_cell_span(row.get('source'), 200)}"
+    return f"| {WEBXML_KIND_KO.get(kind, _cell(kind, 40))} | {_web_xml_name_ko(row)} | {cls} | {mapping} | {where} |"
+
+
+def web_xml_left_lines(r: RunReport) -> list[str]:
+    """원본 web.xml에 선언되어 있었지만 전환 결과에 없는 것을 「옮기지 않은 web.xml 설정」으로 만든다.
+    행이 없으면 빈 목록을 반환한다. 설정 값은 쓰지 않는다.
+
+    Data: `ConversionInfo.web_xml` / `web_xml_total` (`sbmig.fwconvert.webxml_left`). The English twin is
+    `markdown.web_xml_left_lines`. Contract: docs/INTERFACES.md "v2.1z-dm"."""
+    c = getattr(r, "conversion", None)
+    rows = [x for x in (getattr(c, "web_xml", None) or []) if isinstance(x, dict)] if c is not None else []
+    if not rows:
+        return []
+    total = max(int(getattr(c, "web_xml_total", 0) or 0), len(rows))
+    lead = ("만든 프로젝트에는 web.xml이 없습니다. 아래 표는 원본 프로젝트의 web.xml에 선언되어 있었지만 결과 프로젝트에는 "
+            "없는 것입니다. 이 설정은 옮기지도, 새로 만들지도 않았습니다. 빌드는 이 설정 없이도 통과하므로 차이는 "
+            "애플리케이션을 실행할 때에만 드러납니다. 설정 값은 적지 않았으니 원본 파일에서 확인해 주세요.")
+    if total > len(rows):
+        lead += (f" 전체 {total}건 가운데 필터, 서블릿, 리스너를 먼저 담아 {len(rows)}건만 보여 드립니다. 나머지는 원본 "
+                 "web.xml에서 확인해 주세요.")
+    L = [f"### {WEBXML_LEFT_TITLE}", "", lead, "", "| 종류 | 이름 | 클래스 | 적용 주소 | 원본 위치 |",
+         "|---|---|---|---|---|"]
+    L += [_web_xml_row_ko(x) for x in rows]
+    kinds = ", ".join(v for k, v in WEBXML_KIND_KO.items() if k != "unreadable")
+    L += ["", f"표의 주소와 경로는 원본 프로젝트 기준입니다. 전환하면서 화면 파일의 위치가 바뀌었으므로, 오류 페이지처럼 경로를 "
+          "적는 설정은 결과 프로젝트의 경로로 바꿔 지정해 주세요. 이 표에는 web.xml의 선언 가운데 다음 종류만 담았습니다: "
+          f"{kinds}. 그 밖의 선언은 읽지 않았으니 원본 web.xml에서 확인해 주세요.", "",
+          "필요한 것은 Spring Boot 애플리케이션에 직접 등록해 주세요. 등록에 쓰는 클래스는 필터 `FilterRegistrationBean`, "
+          "서블릿 `ServletRegistrationBean`, 리스너 `ServletListenerRegistrationBean`, 오류 페이지 `ErrorPageRegistrar`입니다. "
+          "세션 만료 시간은 애플리케이션 설정 파일에 지정합니다. 원본 위치에 클래스 원본 파일이 적힌 클래스는 이 프로젝트에서 "
+          "만든 클래스여서 결과 프로젝트에 없습니다. 원본 프로젝트에서 가져온 뒤, 결과 프로젝트는 Jakarta 기준이므로 클래스 "
+          "안의 `javax.servlet` 이름을 `jakarta.servlet` 이름으로 바꿔 주세요.", ""]
+    return L
+
+
 def framework_conversion_lines(r: RunReport) -> list[str]:
     """사내 규정으로 전환한 실행의 절을 만든다. 전환하지 않은 실행이면 빈 목록을 반환한다.
     머리 표 바로 아래에 둔다. 만든 프로젝트, 개수 표, 그 뒤에 한 일, DB 연결, 확인 항목을 담는다.
@@ -767,6 +856,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         after += " 「코드 수정 내역」에는 전환으로 만든 파일이 아니라 그 뒤에 바뀐 내용만 있습니다."
     L += [after, ""]
     L += _db_lines(c.datasource)
+    L += web_xml_left_lines(r)
     L += conversion_check_lines(r)
     L += _plain_list("노출하지 않은 주소",
                      "화면에서 부르지 않는 기능이라 주소를 만들지 않은 것들입니다. 화면에서 404 오류가 나면 이 목록을 먼저 봐 "
@@ -2318,7 +2408,8 @@ _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not comp
           (re.compile("^" + re.escape(REWRITE_FAILED_PREFIX)), "자동 변환 실패"),
           (re.compile("^" + re.escape(POM_CHARSET_PREFIX)), "pom 글자 인코딩"),
           (re.compile(r"^framework conversion found nothing to convert "), "사내 규정 전환"),
-          (re.compile(r"^framework conversion: duplicate request mappings "), "겹치는 주소"))
+          (re.compile(r"^framework conversion: duplicate request mappings "), "겹치는 주소"),
+          (re.compile(r"^framework conversion: the generated project has no web\.xml; "), WEBXML_LEFT_TITLE))
 
 
 def _review_item(line: str, r: RunReport) -> Optional[str]:
@@ -2457,9 +2548,11 @@ def check_items(r: RunReport) -> list[str]:
     # 생성한 컨트롤러의 주소 중복은 애플리케이션이 시작하지 않는 문제라 그 바로 뒤에 둔다
     conv = conversion_pointer(r) or upgrade_pointer(r)
     dups = [x for x in items if x.startswith("**겹치는 주소**")]
-    if conv or dups:
-        rest = [x for x in items[len(failed):] if x not in dups]
-        items = failed + ([conv] if conv else []) + dups + rest
+    # 옮기지 않은 web.xml 설정은 전환 항목 가운데 첫 항목이다. 빌드로는 드러나지 않기 때문이다
+    webxml = [x for x in items if x.startswith(f"**{WEBXML_LEFT_TITLE}**")]
+    if conv or dups or webxml:
+        rest = [x for x in items[len(failed):] if x not in dups and x not in webxml]
+        items = failed + webxml + ([conv] if conv else []) + dups + rest
     # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
     for unconfirmed in (completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
         if unconfirmed:

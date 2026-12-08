@@ -782,13 +782,15 @@ ALLOWED = ("차단 미러",)                  # Maven's own term (maven-default-
 GUIDE_SECTIONS = ("전환 내용", "확인해 주세요", "코드 수정 내역", "해결하지 못한 오류", "진행하지 않은 항목", "참고",
                   "운영자 확인 필요", "Ant 프로젝트의 pom.xml 생성", "ADF 규모", "프로젝트에 포함된 jar",
                   "클래스패스에 남은 javax API jar", "실행 전에 설정할 프로퍼티", "사내 프레임워크 프로젝트",
+                  "옮기지 않은 web.xml 설정",
                   "LLM 사용량과 비용", "변환 뒤 남은 빌드 오류", "남은 빌드 오류", "Struts 1 규모", "모듈 밖 폴더 정리")
 # named groups whose value a rule rewrites on purpose (a location phrase, a fixed English list, a path joined with ">")
 # "poms" is a comma-separated list the rule backticks path by path (test_left_out_poms_read_in_korean)
 REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms", "gen", "mods", "tried", "files", "state", "items", "skipped", "prop",
                     "sfams", "sev", "shead", "sreason", "sunread",   # Struts 1: family words and the policy head in Korean
                     # the layout normalisation's lists of folders, Ant tasks, compiler settings and execution labels
-                    "places", "tasks", "gone", "carried", "label", "did", "unknown"}
+                    "places", "tasks", "gone", "carried", "label", "did", "unknown",
+                    "kinds"}                                        # web.xml declarations: kind words in Korean
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p"),
             # a registration left commented out: the kind becomes a Korean noun, the two fixed clauses Korean sentences

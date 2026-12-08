@@ -794,6 +794,7 @@ class Orchestrator:
         self._change_base = ""
         self._upgrade_pending = None
         self._upgrade_not_planned = ""
+        self._webxml_left = None
         self._generated_root = None
         self._root_removed = ""
         self._root_removal_checked = False
@@ -1331,6 +1332,7 @@ class Orchestrator:
         journal `framework_converted`, `report.conversion`, `convert/queue.json` (excerpts scrubbed) +
         `convert/summary.json`, `ws.change_base_commit` = that commit (codediff / changes.patch base).
         Contract: docs/INTERFACES.md "v2.1z-cm"."""
+        self._webxml_left = None
         if self._flow != FLOW_FULL or self._framework_mode != FRAMEWORK_MODE_CONVERT:
             return True
         from sbmig.loop import convert as cv
@@ -1427,7 +1429,28 @@ class Orchestrator:
             return self._convert_failed(report, broken, "kept")
         if not getattr(result, "converted", False):
             return self._convert_skipped(report, result, fw_name)
+        # 원본 web.xml은 트리를 바꾸기 전에 읽는다. 바꾼 뒤에는 as-is 파일이 작업 트리에 없다
+        self._webxml_left = self._convert_web_xml()
         return self._swap_and_commit(report, result, fw_name, out_root)
+
+    def _convert_web_xml(self) -> Any:
+        """전환 결과에 없을 원본 web.xml 선언을 모은다. 값은 담지 않는다. 예외를 던지지 않는다.
+        IDE 복사본 폴더는 접수가 무시하는 것과 같게 뺀다. 모으다 실패하면 모른다는 행 하나를 반환한다.
+
+        Rows: `sbmig.fwconvert.webxml_left.collect` on the as-is tree (read before `_swap_and_commit`; after the
+        commit the aside folder is removed). Contract: docs/INTERFACES.md "v2.1z-dm"."""
+        from sbmig.fwconvert import webxml_left
+        try:
+            from sbmig.analyze.pom_parser import find_stray_pom_copies
+            strays = [st.dir for st in find_stray_pom_copies(self.ws) if st.dir]
+        except Exception as e:  # noqa: BLE001 - 복사본을 못 찾으면 빼지 않고 읽는다
+            log.debug("stray pom detection failed: %s", type(e).__name__)
+            strays = []
+        try:
+            return webxml_left.collect(self.ws, skip_dirs=strays)
+        except Exception as e:  # noqa: BLE001 - 모으지 못하면 없다고 하지 않는다
+            log.warning("framework conversion: web.xml declarations not collected: %s", type(e).__name__)
+            return webxml_left.unknown()
 
     def _framework_name(self) -> str:
         """화면과 보고서에 쓰는 사내 프레임워크 이름을 반환한다. 설정하지 않았으면 빈 문자열이다."""
@@ -1682,6 +1705,10 @@ class Orchestrator:
         코드 변경 화면과 changes.patch의 기준 커밋을 전환 커밋으로 정한다."""
         from sbmig.loop import convert as cv
         info = cv.conversion_info(result, fw_name, sha)
+        left = getattr(self, "_webxml_left", None)
+        if left is not None:
+            info.web_xml = [dict(r) for r in left.rows]
+            info.web_xml_total = int(left.total)
         report.conversion = info
         self._flag(cv.FLAG_CONVERTED)
         self.ws.change_base_commit = sha
@@ -1704,6 +1731,17 @@ class Orchestrator:
         line = cv.duplicate_followup(info.errors)
         if line and line not in report.manual_followups:
             report.manual_followups.insert(0, line)
+        if left is not None:
+            # 원본 web.xml의 선언 가운데 결과에 없는 것. 종류별 개수만 남기고 값은 남기지 않는다
+            self.ws.journal({"event": "convert_web_xml", "files": len(left.files), "rows": int(left.total),
+                             "counts": {k: int(v) for k, v in left.counts.items()}})
+            webxml = cv.web_xml_followup(int(left.total), dict(left.counts))
+            if webxml:
+                self._flag(cv.FLAG_WEBXML)
+                log.info("접수: 사내 규정 전환 - 원본 web.xml 선언 %d건은 결과 프로젝트에 없음 (%s)", left.total,
+                         ", ".join(f"{k} {v}" for k, v in left.counts.items()))
+                if webxml not in report.manual_followups:
+                    report.manual_followups.insert(1 if line and line in report.manual_followups else 0, webxml)
         return True
 
     # ------------------------------------------------------------------ 프레임워크 업그레이드(접수에서 결정, 변환 단계에서 적용)

@@ -25,7 +25,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
-| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice) |
+| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library) |
 
@@ -11631,3 +11631,80 @@ Operators: `agent-doc/20-remediation-versions.md`, `docs/RUNBOOK.md` §6; settin
   {final_libraries}개」 (「→ 검사 전」 without a complete rescan) and 「조치 완료 {fixed_libraries}개」 when above 0, or 「버전 변경
   {changed_libraries}개」 when `fixed_libraries` is absent; nothing fixed after a rescan = no second chip; a state without
   `baseline_libraries` (saved by an older version) keeps the old chips 「취약점 N건 → M건」 / 「적용 N건」.
+
+## v2.1z-dm — a conversion tells what the source `web.xml` declared and the generated project does not have
+
+In framework mode `convert` the working tree is replaced by a generated Spring Boot project that has no `web.xml`.
+What the as-is descriptors declared (filters, servlets, listeners, error pages, a session timeout ...) is not carried,
+registered or generated, and the project's own classes are not carried either; the build passes because nothing in
+the generated project refers to them. Decided: **tell only**. Code `sbmig/fwconvert/webxml_left.py`,
+`Orchestrator._convert_web_xml` / `_convert_done`, `sbmig/loop/convert.py` (`FLAG_WEBXML`, `web_xml_followup`), the
+renderers `guide_ko.web_xml_left_lines` / `markdown.web_xml_left_lines`.
+
+- **When.** A run in mode `convert` whose conversion really ran (`ConversionInfo.converted`). The rows are taken at
+  intake from the AS-IS tree, after `convert_project` returned and before `_swap_and_commit` (after the commit the
+  moved-aside as-is entries are removed; only git history would still hold them). Files are found as the analysis finds
+  them (`source_scanner.web_xml_paths`: `WEB-INF/web.xml`, build output, `.git`, `node_modules` left out); the folders
+  of stray pom copies (`find_stray_pom_copies`, the ones the intake ignores later) are left out; several web modules =
+  several files, each told. Parser: `sbmig.analyze.webxml.parse_web_xml` (no DTD, no entities, no network); a file over
+  `source_scanner.MAX_XML_BYTES` is not read.
+- **Record.** `ConversionInfo.web_xml: list[dict[str, str]]` (rows `{kind, name, cls, mapping, params, file, source,
+  note}`) and `web_xml_total: int` (rows before the cap). Kinds and what the fields hold:
+
+  | kind | name | cls | mapping |
+  |---|---|---|---|
+  | `filter` | filter name | class | url patterns and `servlet: <name>`; chain order (first `<filter-mapping>`), unmapped last |
+  | `servlet` | servlet name | class or JSP file | url patterns |
+  | `listener` | | class | |
+  | `error-page` | error code or exception type | | location |
+  | `session-timeout` | minutes | | |
+  | `welcome-file` | the files | | |
+  | `context-param` | param name | | |
+  | `security` | number of `<security-constraint>` | | (note `login-config <method>`) |
+  | `resource-ref` | reference name | | |
+  | `mime-mapping` | extension | | MIME type |
+  | `unreadable` | | | (note says why) |
+
+  `params` = the init-param NAMES; `file` = the descriptor's path in the upload; `source` = the upload path of the
+  class's `.java` when the as-is tree holds one (a nested class: its outer file; several = the one under
+  `src/main/java`). Lists inside a row: at most 20 items, then ` (+N)`. Rows: at most 200 (`ROWS_CAP`); filters,
+  servlets, listeners and `unreadable` rows are kept before any other kind is cut. Without rows both fields stay
+  empty (`[]`, `0`) in `report.json` and `convert/summary.json`.
+- **No value that can be a secret.** The VALUE of an init-param or a context-param is never stored, logged or printed;
+  the parser's warnings are never stored. Locations, url patterns, class names, a session timeout and welcome file names
+  are shown.
+- **What a row may claim.** What the source declared and that the result does not have it. One note only, a plain
+  fact, for `org.springframework.web.servlet.DispatcherServlet` and `org.springframework.web.context.ContextLoaderListener`
+  (full names): Spring Boot starts its own and the settings the declaration names were not read from `web.xml`. No other
+  class gets a note; there is no table of framework classes.
+- **Unreadable.** A file that cannot be read (size, I/O, decoding) or whose `<web-app>` cannot be found = one
+  `unreadable` row naming it; a file read only by the recovering parser = its rows plus an `unreadable` row
+  ("may be incomplete"); a search that did not finish = one `unreadable` row without a file ("unknown"). Never
+  "nothing declared".
+- **Where the reader meets it** (only when there is at least one row):
+  - flag `webxml-not-carried` (a plain flag, not an attention code: `attn=` unchanged);
+  - one hand-over line, right after the duplicate-mappings line when there is one:
+    `framework conversion: the generated project has no web.xml; <N> declarations of the source web.xml (<kind> <n>,
+    ...) are not in the result and were not carried over: the build passes without them and the difference shows only
+    when the application runs (see "web.xml declarations not carried")`; Korean in `sbmig/report/i18n.py`, pinned by
+    `tests/report/test_convert_followups_ko.py`;
+  - Korean guide: section 「옮기지 않은 web.xml 설정」 in the conversion block, after the database paragraph: lead, one
+    table (종류, 이름, 클래스, 적용 주소, 원본 위치), then a paragraph on its scope (paths are the source project's;
+    only the ten kinds above are read, anything else is to be checked in the source file) and what to do (the
+    registration classes `FilterRegistrationBean`, `ServletRegistrationBean`, `ServletListenerRegistrationBean`,
+    `ErrorPageRegistrar`; the session timeout as a setting; the project's classes brought over and moved to
+    `jakarta.servlet`); a cut list says the rest is in the source `web.xml`; the hand-over line is the FIRST conversion item of
+    「확인해 주세요」 (before the pointer to 「직접 확인해 주세요」) with the counts by kind;
+  - English report: `### web.xml declarations not carried (<total>[, <shown> in this report])` in "Framework
+    conversion", after the "Then" line (a cut list adds `; the rest is in the source web.xml`), a table with every
+    field and the same closing paragraph;
+  - journal `convert_web_xml {files, rows, counts}` for every converted run (also `files: 0`), no value;
+  - log line `접수: 사내 규정 전환 - 원본 web.xml 선언 N건은 결과 프로젝트에 없음 (...)`;
+  - the page: nothing new.
+- **Never a verdict.** Exit code, `build=`, `success`, the result ZIP, the error list and the KB do not move. A
+  conversion whose `web.xml` declares nothing but a display name, or that has no `web.xml`: no flag, no line, no section,
+  `report.md` byte-identical to before (journal `convert_web_xml` with `rows: 0`). Modes `reduced` / `upgrade` and the
+  ordinary migration are not touched (the upgrade's own `web.xml` handling shares no code path with this).
+- Fixture `fixtures/projects/fw-convert-webxml` (a copy of `fw-convert-basic` plus a `web.xml` with a library filter, the
+  project's own filter and servlet, `ContextLoaderListener`, an error page, a session timeout, two context-params whose
+  values are marker strings).
