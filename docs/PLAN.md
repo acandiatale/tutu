@@ -2366,6 +2366,6 @@ checked once more server to server (validcheck; first comma field `Unauthenticat
 | A wrong path lets nobody in | negative control with a random value before a positive verdict is trusted; verdicts remembered 60 s; one remote call per value in flight | `tests/web/test_sso.py` | done |
 | The session value stays out of every output | no log line, page, redirect address or response body holds it; the access log hides the query of `/valid` | `tests/web/test_sso.py` (log records and bodies searched) | done |
 | Operator tools | `sbmig sso-probe [--login]` (set / unset, the answer's shape, exit 0 / 1 / 3); log lines `sso return: …` with the NAMES that arrived | `tests/web/test_sso.py` | done |
-| Deploy | six `CHANGE_ME_*` keys in `sbmig-env` (20), optional ones commented; web pod only (no line in 81, no env pin) | `tests/deploy/test_manifests.py`, `tests/web/test_sso.py` | done |
+| Deploy | five `CHANGE_ME_*` keys in `sbmig-env` (20), optional ones commented; web pod only (no line in 81, no env pin) | `tests/deploy/test_manifests.py`, `tests/web/test_sso.py` | done |
 | Not checked | the real SSO: the form field's name, the answer's fields, the HTTP method of validcheck, TLS trust and proxy from the pod, a real browser on the cross-site return | the first company attempt (`sbmig sso-probe`, the `sso return:` lines) | open |
 | Not built | who signed on (per-account run lists); the admin page keeps its own password | not asked | open |

@@ -44,8 +44,8 @@
 | `SBMIG_MAX_UPLOAD_MB` | `1024` | 업로드 zip 상한(MB). 기본 512, `0` = 없음 |
 | `SBMIG_SSO_BASE_URL` | `http://CHANGE_ME_SSO_HOST` (자리표시) | 회사 SSO 서버 기본 주소(http/https). 웹 파드가 세션을 확인할 때 이 뒤에 경로를 붙여 POST 한다. **`SBMIG_SSO_` 줄이 하나라도 값이 있으면 SSO 가 켜지고 SSO 로그인이 유일한 출입구가 된다**(화면·API 모두, 이 PC 도 예외 아님; `SBMIG_WEB_OPEN` / `SBMIG_WEB_TOKEN` 은 접근에 쓰이지 않는다). `CHANGE_ME` 가 남았거나 필수 값이 빠졌거나 http/https 가 아니면 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않는다. 끄려면 `SBMIG_SSO_` 줄을 모두 지우고 재시작. 웹 파드만 읽는다(81 틀 · 대조 대상 아님). 확인: `python -m sbmig.cli sso-probe` (README §2 "SSO 로그인") |
 | `SBMIG_SSO_VALID_PATH` | `CHANGE_ME_SSO_VALID_PATH` (자리표시) | 세션 확인(validcheck) 경로. 기본 주소 뒤에 붙는다. 필수 |
-| `SBMIG_SSO_LOGIN_PATH` | `CHANGE_ME_SSO_LOGIN_PATH` (자리표시) | logincheck 경로(`sso-probe --login` 만 쓴다). `SBMIG_SSO_REDIRECT_URL` 이 없으면 기본 주소 + 이 경로가 브라우저 로그인 주소다 |
-| `SBMIG_SSO_REDIRECT_URL` | `http://CHANGE_ME_SSO_HOST/CHANGE_ME_SSO_LOGIN_PAGE` (자리표시) | 브라우저를 보낼 로그인 화면 주소. 뒤에 `?redir_url=<돌아올 주소>`(이미 `?` 가 있으면 `&`)가 붙는다. `SBMIG_SSO_LOGIN_PATH` 가 없으면 필수 |
+| `SBMIG_SSO_LOGIN_PATH` | `CHANGE_ME_SSO_LOGIN_PATH` (자리표시) | 브라우저를 보낼 로그인 경로. 경로만 적는다: 기본 주소 뒤에 붙고, 그 뒤의 `?redir_url=<돌아올 주소>` 는 sbmig 가 붙인다. logincheck(`sso-probe --login`)도 이 경로다. `SBMIG_SSO_REDIRECT_URL` 을 적지 않으면 필수 |
+| `SBMIG_SSO_REDIRECT_URL` | (없음) → 기본 주소 + `SBMIG_SSO_LOGIN_PATH` | 로그인 화면이 그 주소가 아닐 때만 적는 전체 주소. 뒤에 `?redir_url=<돌아올 주소>`(이미 `?` 가 있으면 `&`)가 붙는다 |
 | `SBMIG_SSO_COOKIE` | `CHANGE_ME_SSO_COOKIE` (자리표시) | SSO 세션 쿠키 이름(회사 값, 코드에 기본값 없음). 필수 |
 | `SBMIG_SSO_RETURN_URL` | `http://CHANGE_ME_HOST/valid` (자리표시) | 로그인 뒤 돌아올 이 화면의 `/valid` 주소(브라우저 주소창의 호스트). 줄을 지우면 요청의 Host 로 만든다(호스트에 이상한 문자가 있으면 400 안내). `https` 면 우리 쿠키 `sbmig_sso` 에 `Secure` 가 붙는다 |
 | `SBMIG_SSO_TOKEN_FIELD` | (없음) → `SBMIG_SSO_COOKIE` 의 값 | SSO 가 로그인 뒤 `/valid` 로 돌려보내는 POST 폼(`application/x-www-form-urlencoded`)에서 세션 값을 싣는 필드 이름. 같은 이름의 쿼리 파라미터도 읽는다. 찾는 순서는 브라우저의 SSO 쿠키, 이 이름의 폼 필드(같은 이름이 여러 번이면 처음 값), 이 이름의 쿼리. `[A-Za-z0-9_.-]` 1~64 자가 아니면 웹 파드가 뜨지 않는다 |

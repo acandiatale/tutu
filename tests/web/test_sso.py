@@ -842,7 +842,7 @@ def test_the_shipped_configmap_carries_placeholders_that_refuse_to_start(tmp_pat
     cm = next(d for d in yaml.safe_load_all((PACKAGE_ROOT / "deploy" / "k8s" / "20-configmap.yaml").read_text(
         encoding="utf-8")) if d and d["metadata"]["name"] == "sbmig-env")["data"]
     keys = {k: v for k, v in cm.items() if k.startswith("SBMIG_SSO_")}
-    assert set(keys) == {sso.BASE_URL_ENV, sso.VALID_PATH_ENV, sso.LOGIN_PATH_ENV, sso.REDIRECT_URL_ENV, sso.COOKIE_ENV,
+    assert set(keys) == {sso.BASE_URL_ENV, sso.VALID_PATH_ENV, sso.LOGIN_PATH_ENV, sso.COOKIE_ENV,
                          sso.RETURN_URL_ENV}
     assert keys[sso.BASE_URL_ENV] == "http://CHANGE_ME_SSO_HOST" and keys[sso.COOKIE_ENV] == "CHANGE_ME_SSO_COOKIE"
     for k, v in keys.items():

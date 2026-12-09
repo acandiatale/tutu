@@ -13115,8 +13115,8 @@ names the SSO (host, paths, cookie key, field name) is a company value and has n
 |---|---|---|
 | `SBMIG_SSO_BASE_URL` | required | base URL of the SSO server (`http` / `https`) for the server-to-server calls |
 | `SBMIG_SSO_VALID_PATH` | required | path appended to the base URL for validcheck |
-| `SBMIG_SSO_LOGIN_PATH` | optional | path for logincheck (`SsoClient.login_check`, `sso-probe --login`); also the login address when `SBMIG_SSO_REDIRECT_URL` is unset |
-| `SBMIG_SSO_REDIRECT_URL` | required unless the login path is set | where the BROWSER is sent to sign on |
+| `SBMIG_SSO_LOGIN_PATH` | required unless the redirect URL is set | path of the login address the BROWSER is sent to (base URL + this path; the path only, the return parameter is appended by the code); also the path of logincheck (`SsoClient.login_check`, `sso-probe --login`) |
+| `SBMIG_SSO_REDIRECT_URL` | optional | a whole login address for the browser, when it is not base URL + login path |
 | `SBMIG_SSO_COOKIE` | required | key of the SSO session cookie |
 | `SBMIG_SSO_TOKEN_FIELD` | optional | name of the form field / query parameter that carries the session at `/valid`; default = the cookie key |
 | `SBMIG_SSO_RETURN_URL` | optional | public URL of our `/valid`, sent as the return address; unset = `<scheme>://<Host>/valid` of the request |
@@ -13186,7 +13186,7 @@ and `sso return: session from <cookie|form|query|none>, verdict <v> (candidates:
 field is the reject word, then `negative control: PASS | FAIL`. Exit 0 = the control passed, 1 = it did not, 3 =
 SSO is not configured or its settings are refused.
 
-**Deploy.** The six main keys are active `CHANGE_ME_*` lines of ConfigMap `sbmig-env` (20) and the optional ones are
+**Deploy.** The five main keys (base URL, the two paths, cookie key, return URL) are active `CHANGE_ME_*` lines of ConfigMap `sbmig-env` (20) and the optional ones are
 commented; the web pod does not start while a `CHANGE_ME` is left, and removing every `SBMIG_SSO_*` line switches
 SSO off. The keys are web-pod only: no line in the Job template (81), no env pin. No secret is among them.
 

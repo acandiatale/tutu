@@ -257,7 +257,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 `SBMIG_WEB_TOKEN` 은 접근에 쓰이지 않는다(설정되어 있으면 시작 로그에 그렇다는 한 줄). 다른 사이트에서 온 상태 변경 요청의 403 은 그대로다.
 
 * **채우는 법**: `SBMIG_SSO_BASE_URL`(SSO 서버 기본 주소), `SBMIG_SSO_VALID_PATH`(세션 확인 경로), `SBMIG_SSO_COOKIE`(세션 쿠키 이름),
-  `SBMIG_SSO_REDIRECT_URL`(브라우저를 보낼 로그인 화면; 비우면 기본 주소 + `SBMIG_SSO_LOGIN_PATH`), `SBMIG_SSO_RETURN_URL`(로그인 뒤 돌아올
+  `SBMIG_SSO_LOGIN_PATH`(브라우저를 보낼 로그인 경로. 경로만 적고 `?redir_url=` 은 sbmig 가 붙인다; 로그인 화면이 다른 주소면 `SBMIG_SSO_REDIRECT_URL` 에 전체 주소), `SBMIG_SSO_RETURN_URL`(로그인 뒤 돌아올
   이 화면의 `/valid` 주소, 브라우저 주소창의 호스트로). 회사 샘플 코드에 있는 값이다. `CHANGE_ME` 가 하나라도 남았거나 필수 값이 빠졌거나
   주소가 http/https 가 아니면 웹 파드가 뜨지 않고 로그에 `SSO_CONFIG_INVALID: …` 한 문장이 키 이름을 알려 준다(값은 찍지 않는다).
   https SSO 서버가 사내 CA 를 쓰면 `SBMIG_SSO_CA_FILE`(없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순).
@@ -350,7 +350,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_WEB_CONFIGS` | ConfigMap | `artifacts.yml` | 업로드가 돌 설정 파일 — 이미지 `/app/config/` 아래 이름(쉼표로 여러 개) |
 | `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN`. SSO 를 켜면 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | ConfigMap | `1024` (기본 512) | 큰 프로젝트 zip 이 거절될 때. 0 = 없음 |
-| `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_REDIRECT_URL` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
+| `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | ConfigMap(선택) | 프록시 주소 / 게이트웨이·Nexus 호스트 | 클러스터에서 프록시로 나가야 할 때만 |
 | `LLM_GATEWAY` | ConfigMap | `agent` | 게이트웨이 모양이 바뀔 때(옛 모양 = 지움) |
 | `LLM_BASE_URL` | ConfigMap | `https://…/agents/{asset_id}/chat/completions` | 게이트웨이 주소 변경 |

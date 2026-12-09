@@ -23,8 +23,8 @@
 |---|---|---|
 | `SBMIG_SSO_BASE_URL` | 예 | SSO 서버 기본 주소(http/https) |
 | `SBMIG_SSO_VALID_PATH` | 예 | 기본 주소 뒤에 붙는 validcheck 경로 |
-| `SBMIG_SSO_LOGIN_PATH` | 아니오 | logincheck 경로(`sso-probe --login` 만 부른다) |
-| `SBMIG_SSO_REDIRECT_URL` | `LOGIN_PATH` 가 없으면 예 | 브라우저를 보낼 로그인 주소. 없으면 기본 주소 + `LOGIN_PATH` |
+| `SBMIG_SSO_LOGIN_PATH` | `REDIRECT_URL` 이 없으면 예 | 브라우저를 보낼 로그인 경로(경로만. `?redir_url=` 은 코드가 붙인다). logincheck(`sso-probe --login`)도 이 경로 |
+| `SBMIG_SSO_REDIRECT_URL` | `LOGIN_PATH` 가 없으면 예 | 로그인 화면이 기본 주소 + `LOGIN_PATH` 가 아닐 때 적는 전체 주소 |
 | `SBMIG_SSO_COOKIE` | 예 | SSO 세션 쿠키 이름(회사 값, 코드에 기본값 없음) |
 | `SBMIG_SSO_RETURN_URL` | 아니오 | `redir_url=` 에 싣는 우리 `/valid` 주소. 없으면 `<scheme>://<Host>/valid` |
 | `SBMIG_SSO_TOKEN_FIELD` | 아니오 | `/valid` 에서 세션 값을 싣는 폼 필드와 쿼리 파라미터 이름. 기본은 `SBMIG_SSO_COOKIE` 의 값. `[A-Za-z0-9_.-]` 1~64 자 |
@@ -47,7 +47,7 @@
 ## 3. 브라우저가 지나는 길
 
 1. 세션 없이 화면(`/`, `/index.html`, `/admin` 의 GET)을 열면 303 으로 로그인 주소에 보낸다.
-   주소는 `REDIRECT_URL` + `?`(이미 `?` 가 있으면 `&`) + `redir_url=<인코딩한 돌아올 주소>` 다. 이미 남은 `sbmig_sso` 쿠키는 지운다.
+   주소는 로그인 주소(기본 주소 + `LOGIN_PATH`. `REDIRECT_URL` 이 있으면 그 값) + `?`(이미 `?` 가 있으면 `&`) + `redir_url=<인코딩한 돌아올 주소>` 다. 이미 남은 `sbmig_sso` 쿠키는 지운다.
 2. SSO 는 로그인 뒤 브라우저를 `/valid` 로 돌려보낸다. 회사 SSO 는 `application/x-www-form-urlencoded` 폼 POST 로 보낸다(GET 도 받는다).
    `/valid` 는 `SsoGuard` 가 직접 처리하고 앱이나 다른 사이트 검사에 가지 않는다.
    후보는 브라우저의 SSO 쿠키, `SBMIG_SSO_TOKEN_FIELD` 이름(기본은 쿠키 이름)의 폼 필드, 같은 이름의 쿼리 파라미터 순이다(쓸 수 있는
