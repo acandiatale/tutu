@@ -17,7 +17,7 @@
 정하는 곳은 셋이고 앞의 것이 이긴다.
 
 1. 화면: 올리기 카드의 「<이름> 프레임워크 프로젝트인가요?」에 예를 고르면 나오는 「<이름> 프레임워크 프로젝트 처리 방법」. 아니요나 무응답이면 값을 보내지 않는다. 질문은 `framework.artifacts` 가 있고 `framework.scope: jdk-jakarta` 이며 전환(`convert.enabled` 와 프레임워크 이름)이나 업그레이드를 쓸 수 있을 때만 보이고(`GET /api/configs` 의 `framework` 안 `convert_available`, `upgrade_available`), 취약점 해결 흐름에서는 숨는다. 값은 `POST /api/runs?framework_mode=`, Job 모드에서는 `SBMIG_FRAMEWORK_MODE` 와 Worker 의 `--framework-mode` 로 간다.
-2. CLI: `sbmig run <프로젝트> --framework-mode reduced|convert`. 빈 값은 주지 않은 것과 같다.
+2. CLI: `sbmig run <프로젝트> --framework-mode reduced|upgrade|convert`. 빈 값은 주지 않은 것과 같다.
 3. 서버 기본값: `framework.mode`(기본 `upgrade`, [16](16-framework-upgrade.md)). 그 방법을 쓸 수 없는 서버라면 아무것도 고르지 않은 업로드는 `reduced` 로 처리한다.
 
 `convert` 는 흐름 `full` 에서만 뜻이 있다. 고른 값은 `report.json` 과 저널의 `framework_mode` 에 남는다.

@@ -12,6 +12,8 @@
 | 구조 검토(재구성 뒤, 첫 빌드 전 한 번) | `sbmig/review/reviewer.py` | `structure_review` |
 | 운영자 확인 안내(메이저 업그레이드가 `<verify>` 없이 적용됐을 때 한 번, `libraries.verify_guide_llm`) | `LLMFixer.verify_guide` | `verify_guide` |
 | 계획 조언(`plan.advisor: llm` 일 때만, 기본 none) | `sbmig/plan/planner.py` | `plan_advisor` |
+| 사내 규정 전환에서 프레임워크를 쓰던 클래스 옮겨 쓰기(`convert.port`, 빌드가 통과한 뒤 클래스마다) | `sbmig/port/ask.py` `ask` | `port` |
+| 게이트웨이 확인(`sbmig llm-probe`, 플릿 preflight) | `sbmig/fix/company.py` `probe_llm` | `other`(company provider는 실제 실행과 같은 본문을 직접 한 번 보냄) |
 
 모든 호출은 `make_llm_client(cfg)`(`sbmig/fix/client.py`)가 만든 클라이언트 하나를 지난다. `llm.record_dir` 가 있으면 `RecordingClient` 로 감싸
 호출마다 기록한다(§8).

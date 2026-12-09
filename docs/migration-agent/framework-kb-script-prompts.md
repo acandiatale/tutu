@@ -555,7 +555,7 @@ flowchart TD
 | 지원 종료 라이브러리 마무리 | 스크립트 프롬프트(scope `full`) | `CompletionLoop` 가 `LLMFixer.propose_script` 호출, 마무리 안내와 노트 절(`note_section`) | 남은 흔적 행, `knowledge/notes/spring-cloud.md` 의 마무리 절 | 스크립트 또는 편집, 바꿀 것이 없으면 `<blocked>` | `completion.enabled`, `completion.max_llm_tries`(2) | `fix` |
 | 취약점 조치 후보의 빌드 오류 | 스크립트 프롬프트. 흐름 `remediation` 은 scope `remediation` 문장 | `run_fix_loop` (`sbmig/remediations/fixer.py`)가 `BuildFixLoop` 로 `propose_script` | 올린 버전(`plan_notes`), pom 을 고치지 말라는 규칙 | 소스 편집 | `remediation.fix_loop`, `remediation.fix_loop_max_iterations`(10) | `fix` |
 | 계획 조언 | 코드 안 문장 "You are a senior Java/Spring migration planner. …" | `_advisor_prompt` (`sbmig/plan/planner.py`) | 프로필 요약, 규칙 기반 계획, 더할 수 있는 레시피 목록 | JSON(더할 레시피, 우려) | `plan.advisor: llm`(기본 `none`). 범위 `jdk-jakarta` 계획은 바꾸지 않음 | `plan_advisor` / `llm.recipe_model` |
-| 게이트웨이 확인 | "You are a helpful assistant."(`--no-system` 이면 없음) | `probe_messages`, `probe_llm` (`sbmig/fix/company.py`), `PROBE_PROMPT` | "Reply with the single word: pong" | 아무 답 | `sbmig llm-probe`, 플릿 preflight | `other` |
+| 게이트웨이 확인 | "You are a helpful assistant."(`--no-system` 이면 없음) | `probe_messages`, `probe_llm` (`sbmig/fix/company.py`), `PROBE_PROMPT` | "Reply with the single word: pong" | 아무 답 | `sbmig llm-probe`, 플릿 preflight | `other`(company provider 는 실제 실행과 같은 본문을 직접 한 번 보냄) |
 
 ### 5.2 스크립트 프롬프트의 네 가지 문장
 

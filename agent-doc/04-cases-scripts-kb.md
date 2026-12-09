@@ -152,7 +152,7 @@ LLM이 적용한 시도도 커밋 전에 `_fill_versions`가 버전 없는 의�
   내장 `open` `exec` `eval` `compile` `__import__` `globals` `locals` `vars` `getattr` `setattr` `delattr` `input` `breakpoint` `help`
   `memoryview` 금지; `_`로 시작하는 속성 금지. 코드 길이 `script.max_code_chars`(30000).
 - **실행**(`runner.py` `ScriptRunner`): 새 임시 폴더(프로젝트 밖)에서 `<python> -I -X utf8 sbmig/script/harness.py <payload>`, 자기 프로세스 그룹,
-  `script.timeout_seconds`(60) 넘으면 프로세스 트리째 죽임(Windows `taskkill /T /F`). 자식 환경에서 KEY / TOKEN / SECRET / `LLM_*` 변수는 뺀다.
+  `script.timeout_seconds`(60) 넘으면 프로세스 트리째 죽임(Windows `taskkill /T /F`). 자식 환경에서 KEY, TOKEN, SECRET, PASSW, CREDENTIAL, AUTH, `LLM_*` 변수는 뺀다.
   상태 `ScriptRunStatus`: `ok` / `error` / `timeout` / `rejected`. 변경은 커밋하지 않고 남긴다(커밋·되돌리기는 루프 몫).
 - **멱등성 검사**(`script.idempotency_check`): `ok` 직후 한 번 더 돌려 또 바뀌면 non_idempotent → 재사용 안 함(`script_non_idempotent`).
 - **직접 수정**도 같은 길: `sbmig/script/edits.py`가 `<edits>`를 리터럴만 든 `def fix(p)`로 합성해 같은 러너로 돌린다.
@@ -162,7 +162,7 @@ LLM이 적용한 시도도 커밋 전에 `_fill_versions`가 버전 없는 의�
 
 | API | 하는 일 |
 |---|---|
-| `p.errors` | 이 케이스의 모든 오류 dict 목록(`file`, `line`, `column`, `message`, `symbol`, `location`, `kind`, `module`, `signature`, `signature_generic`) — 프롬프트에 안 보인 것까지 |
+| `p.errors` | 이 케이스의 오류 dict 전부(`file`, `line`, `column`, `message`, `symbol`, `location`, `kind`, `module`, `signature`, `signature_generic`, `artifact`). 프롬프트에 안 보인 것도 |
 | `p.files(glob)` | 맞는 파일의 정렬된 경로(`.git/`, `node_modules/`, Maven 빌드 출력 제외) |
 | `p.exists(path)` / `p.read(path)` | 있는지 / 감지한 인코딩으로 읽은 텍스트(줄끝 `\n`) |
 | `p.write(path, text)` | 원래 인코딩·줄끝·BOM을 지켜 씀(새 파일은 UTF-8) |
@@ -189,7 +189,7 @@ KB는 파일뿐이다(DB 금지). 위치 `kb.dir`(기본 `kb-v2`). 원본은 `er
 | `kb-v2/kb.json` | `{"sig": <규칙 버전>, "skipped": {…}}` — 이 KB가 어느 규칙까지 재서명됐는지, 건너뛴 케이스와 이유. 재서명 도중에만 `resign-pending.json`이 옆에 생긴다 |
 | `kb-v2/libraries.yml`, `kb-v2/jar_names.yml` | 사람이 더하는 라이브러리 표 / jar 이름 표(`libraries.company_file`, `intake.company_jar_names_file`) |
 
-`scripts[]` 한 칸 = `CaseScript`: `version`, `file`, `status`(`unverified` 저장 시 → `proven` 만든 프로젝트가 **아닌** 곳에서 재사용으로 해결했을 때 → `retired`
+`scripts[]` 한 칸 = `CaseScript`: `version`, `file`, `status`(`unverified` 저장 시 → `proven` 만든 프로젝트가 아닌 곳에서 해결했을 때 → `retired`
 사람이 끔), `source`, `created_by`, `project`, `successes`, `failures`, `projects`, `last_result`, `parent`(보강의 원본 버전), `reason`, `last_failure`,
 `runs[]`(실행 기록, `errors.script_runs` 30개, 기록마다 `scope`), `non_idempotent`, `round_trip`(6절; 같은 코드의 LLM 답이 자기 범위에서 다시 성공하거나 `activate`로 풀림), `scope`(만든 실행의 범위). 비밀 값이 든 스크립트는 가려서 저장하고 곧바로 retired. 마스킹 규칙 `kb.redact_file`.
 `reviews.jsonl`, `fix_attempts.jsonl`, catalog, views, audit, quarantine, `scripts/*/meta.json`은 읽지도 쓰지도 않는다.
