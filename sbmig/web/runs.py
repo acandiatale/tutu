@@ -772,7 +772,8 @@ def _conversion_entry(src: Any) -> dict[str, Any] | None:
     """전환을 실행한 기록이면 화면에 보낼 전환 요약을 반환한다. 아니면 None이다.
     report.json의 ``conversion``이나 저널의 ``framework_converted`` 이벤트를 받는다. 모양이 맞지 않는 값은 뺀다.
 
-    Keys: framework, project, package, modules, counts, queue_total, datasource. The report's object carries
+    Keys: framework, project, package, modules, counts, queue_total, datasource, and `forced` (bool) /
+    `names_from` (str) when the source carries them (docs/INTERFACES.md "v2.1z-dq"). The report's object carries
     `converted`; a journal event is written only for a converted tree, so a missing `converted` means converted.
     `queue_total` falls back to the length (or the number) of `queue`."""
     if not isinstance(src, dict) or src.get("converted", True) is not True:
@@ -783,11 +784,52 @@ def _conversion_entry(src: Any) -> dict[str, Any] | None:
     if not (type(total) is int and total >= 0):
         total = len(queue) if isinstance(queue, list) else (queue if type(queue) is int and queue >= 0 else 0)
     modules = src.get("modules")
-    return {"framework": _str_of(src.get("framework")), "project": _str_of(src.get("project")),
-            "package": _str_of(src.get("package")),
-            "modules": [m for m in modules if isinstance(m, str)][:20] if isinstance(modules, list) else [],
-            "counts": ({str(k): v for k, v in counts.items() if type(v) is int} if isinstance(counts, dict) else {}),
-            "queue_total": total, "datasource": _str_of(src.get("datasource"))}
+    out = {"framework": _str_of(src.get("framework")), "project": _str_of(src.get("project")),
+           "package": _str_of(src.get("package")),
+           "modules": [m for m in modules if isinstance(m, str)][:20] if isinstance(modules, list) else [],
+           "counts": ({str(k): v for k, v in counts.items() if type(v) is int} if isinstance(counts, dict) else {}),
+           "queue_total": total, "datasource": _str_of(src.get("datasource"))}
+    # 서비스 정의 없이 전환했는지와 이름을 가져온 곳은 기록에 있을 때만 넘긴다
+    if isinstance(src.get("forced"), bool):
+        out["forced"] = src["forced"]
+    if _str_of(src.get("names_from")):
+        out["names_from"] = _str_of(src.get("names_from"))[:300]
+    return out
+
+
+# 전환하지 않고 넘어간 이유 코드(sbmig.loop.convert의 SKIP_*). dry run은 넘어간 전환이 아니다
+CONVERT_SKIP_REASONS = ("nothing to convert", "nothing readable", "carry off", "nothing to carry")
+
+
+def _convert_skipped_entry(ev: Any) -> dict[str, Any] | None:
+    """저널의 ``framework_convert_skipped`` 이벤트로 화면에 보낼 ``{reason, chosen}``을 반환한다.
+    dry run이거나 모르는 이유면 None을 반환한다."""
+    if not isinstance(ev, dict) or ev.get("reason") not in CONVERT_SKIP_REASONS:
+        return None
+    # 설정이 정하지 않은 건너뜀(policy: false)은 고른 전환을 하지 않은 것으로 알리지 않는다. 보고서도 그렇게 쓴다
+    return {"reason": ev["reason"], "chosen": ev.get("chosen") is True and ev.get("policy") is not False}
+
+
+def _convert_skipped_from_report(data: Any) -> dict[str, Any] | None:
+    """report.json의 인수인계 줄에서 전환하지 않고 넘어간 기록을 찾아 ``{reason, chosen}``을 반환한다. 없으면 None이다.
+    저널을 읽지 못할 때 쓴다. 고르지 않은 실행의 이유는 줄에서 다 구분되지 않는다.
+
+    Reads the exact lines of sbmig/loop/convert.py (`chosen_skipped_line`, `SKIPPED_LINE`, `unreadable_line`)."""
+    from sbmig.loop import convert as cv
+    lines = data.get("manual_followups") if isinstance(data, dict) else None
+    for x in lines if isinstance(lines, list) else []:
+        line = " ".join(str(x or "").split())
+        if line.startswith(cv.CHOSEN_SKIPPED_HEAD):
+            for code in (cv.SKIP_NOTHING, cv.SKIP_CARRY_OFF, cv.SKIP_NO_CARRY):
+                if line == cv.chosen_skipped_line(code):
+                    return {"reason": code, "chosen": True}
+            return {"reason": cv.SKIP_UNREADABLE if " look like framework files " in line else cv.SKIP_NOTHING,
+                    "chosen": True}
+        if line == cv.SKIPPED_LINE:
+            return {"reason": cv.SKIP_NOTHING, "chosen": False}
+        if line.startswith(cv.UNREADABLE_LINE_HEAD) and line.endswith("as with the way 'reduced'"):
+            return {"reason": cv.SKIP_UNREADABLE, "chosen": False}
+    return None
 
 
 # 화면에 보내는 업그레이드 상태. 접수에서 정함, 변환 단계에서 올림, 올리지 않음, 실패해서 멈춤,
@@ -1281,6 +1323,7 @@ class _JournalScan:
     offset: int = 0
     raw: dict[str, Any] | None = None
     conversion: dict[str, Any] | None = None    # 접수에서 기록한 framework_converted 이벤트
+    skipped: dict[str, Any] | None = None       # 접수에서 기록한 framework_convert_skipped 이벤트
     # 업그레이드 이벤트(예정, 올림, 건너뜀, 멈춤). 이벤트 이름마다 마지막 것을 둔다
     upgrade: dict[str, dict[str, Any]] = field(default_factory=dict)
     plan_seen: bool = False            # plan 이벤트를 지났다
@@ -1659,6 +1702,11 @@ class RunManager:
         scan = self._scan_journal(run_id, rd)
         return _conversion_entry(scan.conversion)
 
+    def _journal_convert_skipped(self, run_id: str, rd: Path) -> dict[str, Any] | None:
+        """저널의 ``framework_convert_skipped`` 이벤트로 전환하지 않고 넘어간 기록을 반환한다. 없으면 None이다."""
+        scan = self._scan_journal(run_id, rd)
+        return _convert_skipped_entry(scan.skipped)
+
     def _journal_upgrade(self, run_id: str, rd: Path) -> dict[str, Any] | None:
         """report.json이 아직 없는 실행의 업그레이드 상태를 저널의 업그레이드 이벤트에서 찾아 반환한다."""
         scan = self._scan_journal(run_id, rd)
@@ -1683,6 +1731,7 @@ class RunManager:
                     size = -1
                 if 0 <= size < scan.offset:        # 다시 만든 파일이면 처음부터 읽는다
                     scan.offset, scan.raw, scan.conversion, scan.upgrade = 0, None, None, {}
+                    scan.skipped = None
                     scan.plan_seen = False
                 while 0 <= scan.offset < size and not scan.done:
                     with open(path, "rb") as fh:
@@ -1697,7 +1746,8 @@ class RunManager:
                     scan.offset += end + 1
                     for line in chunk[:end].split(b"\n"):
                         if (b'"framework_project"' not in line and b'"plan"' not in line
-                                and b'"framework_converted"' not in line and b'"framework_upgrade' not in line):
+                                and b'"framework_converted"' not in line and b'"framework_upgrade' not in line
+                                and b'"framework_convert_skipped"' not in line):
                             continue
                         try:
                             ev = json.loads(line)
@@ -1707,6 +1757,9 @@ class RunManager:
                             continue
                         if ev.get("event") == "framework_converted":
                             scan.conversion = ev
+                            continue
+                        if ev.get("event") == "framework_convert_skipped":
+                            scan.skipped = ev
                             continue
                         if ev.get("event") in _UPGRADE_EVENTS:
                             scan.upgrade[ev["event"]] = ev
@@ -3052,6 +3105,7 @@ class RunManager:
             info["remediation_job"] = rjob
         framework: dict[str, Any] | None = None
         conversion: dict[str, Any] | None = None
+        skipped: dict[str, Any] | None = None
         upgrade: dict[str, Any] | None = None
         from_report = False
         # 실행 방식을 찾을 때 이미 읽은 보고서면 그 내용을 쓴다. 객체가 아닌 JSON은 읽지 못한 보고서로 본다
@@ -3063,6 +3117,14 @@ class RunManager:
                 from_report = True
                 # 사내 규정으로 전환한 실행이면 전환 요약을 담는다
                 conversion = _conversion_entry(data.get("conversion"))
+                # 전환하지 않고 넘어간 실행이면 그 기록을 담는다. 이유는 저널이 정확하다
+                if conversion is None and info.get("flow") != FLOW_REMEDIATION:
+                    skipped = _convert_skipped_from_report(data)
+                    if skipped is not None:
+                        try:
+                            skipped = self._journal_convert_skipped(run_id, rd) or skipped
+                        except Exception:  # noqa: BLE001 - 저널을 읽지 못하면 보고서의 기록을 쓴다
+                            log.debug("conversion skip of %s not readable from the journal", run_id, exc_info=True)
                 # 프레임워크를 업그레이드한 실행이면 업그레이드 요약을 담는다
                 upgrade = _upgrade_from_report(data)
                 info["success"] = data.get("success")
@@ -3114,7 +3176,7 @@ class RunManager:
             # 보고서가 없어지면 저널을 처음부터 다시 읽는다
             with self._fw_lock:
                 scan = self._fw_scans.get(run_id)
-                if scan is not None and not scan.upgrade:
+                if scan is not None and not scan.upgrade and scan.skipped is None:
                     self._fw_scans.pop(run_id, None)
         # 보고서가 아직 없으면 저널의 framework_project, plan 이벤트에서 찾는다. 다른 실행에는 이 키가 없다
         if not from_report and info.get("flow") != FLOW_REMEDIATION:
@@ -3128,10 +3190,18 @@ class RunManager:
             except Exception:  # noqa: BLE001 - 상태 응답은 전환 요약 때문에 실패하면 안 된다
                 log.debug("conversion of %s not readable from the journal", run_id, exc_info=True)
                 conversion = None
+            try:
+                skipped = self._journal_convert_skipped(run_id, rd)
+            except Exception:  # noqa: BLE001 - 상태 응답은 전환 기록 때문에 실패하면 안 된다
+                log.debug("conversion skip of %s not readable from the journal", run_id, exc_info=True)
+                skipped = None
         if framework is not None:
             info["framework"] = framework
         if conversion is not None and info.get("flow") != FLOW_REMEDIATION:
             info["conversion"] = conversion
+        # 전환하지 않고 넘어간 실행이면 이유와 직접 골랐는지를 담는다. 전환한 실행에는 이 키가 없다
+        if skipped is not None and conversion is None and info.get("flow") != FLOW_REMEDIATION:
+            info["conversion_skipped"] = skipped
         # 사람이 중지해서 결과 없이 끝난 실행은 화면에 실패가 아니라 주의 색으로 보여 준다
         if info.get("state") == "finished" and info.get("exit_code") in (EXIT_ABORTED, None) and (
                 info.get("stop_requested") or info.get("control") == RunState.STOPPED.value

@@ -7,7 +7,7 @@ framework project is handled; the first (the framework stays, JDK 21 and jakarta
 **State of the code.** `sbmig/fwconvert/` holds the converters and `pipeline.convert_project`, which runs them in
 order and writes the generated project. A run uses it in mode `convert` (`docs/INTERFACES.md` "v2.1z-cm"): intake
 replaces the uploaded tree by the generated project, and the run goes on as an ordinary migration of a multi-module
-Spring Boot project. What is still missing is in section 9.
+Spring Boot project. Which trees are converted is section 2.7. What is still missing is in section 9.
 
 **Where the rules come from.** The company's guide to an earlier in-house tool that does this conversion (Java 17,
 Spring Boot 3.5.13). The guide is the specification; that tool's source is not available here. Rules marked
@@ -26,7 +26,7 @@ So `@{Fw}Service` is the framework's service annotation and `*.{fw}_sql` its SQL
 `knowledge/fwconvert/rules.yml`; `sbmig.fwconvert.rules.load_rules(name, overlay)` expands the tokens. Company values
 that are not derived from the name come in through the overlay (`ConvertConfig.overlay()`: the `convert` section of
 the config). **A company has to set none of them**: the package and the project name come from the uploaded project's
-root pom, and a project's own activity classes are handled from evidence inside the project (2.2). The overlay keys
+root pom or, without one, its top pom (3.2), and a project's own activity classes are handled from evidence inside the project (2.2). The overlay keys
 stay as refinements. Tests and fixtures use `Example`, `com.example`.
 
 ## 2. Input
@@ -35,7 +35,7 @@ stay as refinements. Tests and fixtures use `Example`, `com.example`.
 
 | kind | recognised by | what happens |
 |---|---|---|
-| `java` | `*.java` | classified (2.4); DAO / service / controller code is regenerated from the service XML and the mappers, not converted; with `convert.carry_own` every other class under a main source root is carried as it is or named (3.8) |
+| `java` | `*.java` | classified (2.4); DAO / service / controller code is regenerated from the service XML and the mappers, not converted; with `convert.carry_own` every other class under the carry's source folders is carried as it is or named (3.8) |
 | `jsp` | `*.jsp` | copied unchanged |
 | `static` | `.css .js .png .jpg .jpeg .gif .ico .svg .bmp .webp .woff .woff2 .ttf .otf .eot .map` | copied; a non-JSP file inside `WEB-INF` is refused and listed |
 | `sql` | `*.{fw}_sql` (root element `queryMap`) | converted into a MyBatis mapper (4.1) |
@@ -186,6 +186,52 @@ Datasource (next increment): a `<bean class="…DataSource">` with `url|jdbcUrl`
 rounds; vendors `oracle`, `mysql`, `mariadb`, `postgresql`, `sqlserver`, `tibero`, `h2`. A JNDI lookup
 (`jee:jndi-lookup`), no datasource or an unknown vendor changes nothing and gives `configured=false`.
 
+### 2.7 Which trees are converted
+
+*sbmig*. Contracts: docs/INTERFACES.md "v2.1z-cm" (the mode) and "v2.1z-dq" (trees without framework files). The
+conversion runs at intake, before the first Maven call and before intake would generate a root pom, in mode
+`convert` only. Mode `convert` is **chosen** for a run when the run was given it (the page's pick,
+`sbmig run --framework-mode convert`); a run that has it only as the server's default (`framework.mode`) is not.
+
+**Framework files.** `pipeline.convertible_summary` reads the tree by content before anything is touched: a SQL file
+of the framework (first element `queryMap` with a `query` after it) or a service XML (`service` with an `activity`
+after it) makes the tree convertible; a Spring file named like a service XML does not. It also counts the files that
+are named like framework files (`candidates`).
+
+**A tree with framework files** is converted. **A tree without them** depends on `convert.force`:
+
+| `convert.force` | chosen run | run with the server's default |
+|---|---|---|
+| `chosen` (default) | converted | left as uploaded |
+| `always` | converted | converted |
+| `never` | left as uploaded | left as uploaded |
+
+Any other value is refused when the configuration is read. Such a conversion is **forced**, and it needs the carry:
+with `convert.carry_own: false` the result would hold the pages only and the project's code would be gone, so the
+tree is left as uploaded (reason `carry off`). A forced tree that holds no Java source and no JSP or static file
+either is left as uploaded too (`nothing to carry`); a dry run decides this the same way, read-only
+(`pipeline.nothing_to_carry`), and never reports a forced conversion the real run would skip. A tree left as uploaded
+goes on like a `reduced` run (JDK 21 and Jakarta only).
+
+**What a forced result holds** (`ConvertResult.forced`: converted, and no activity service and no converted SQL
+statement): the skeleton and the four modules, the pages and static files, the MyBatis mappers the project already
+had, and everything the carry brings (3.8); no generated service, mapper or REST address. The port step (3.9) runs as
+for any conversion. Flag `convert-forced` (not an attention code), `ConversionInfo.forced`, journal
+`framework_converted` with `forced: true`, and the hand-over line right after the conversion's first line says that
+nothing was generated from service definitions. When files named like framework files could not be read as one, the
+hand-over also names how many. The forced head of both reports names the screen files and the ajax rewrite only when the
+counts show them, and says how many of the project's own controllers were carried but are not registered, so that
+their addresses do not answer in the result; the Korean 「확인해 주세요」 gives those controllers an item of their own.
+The placements of 3.6 and 3.8 (an inferred source folder, a file taken by
+its path, a static file outside every web root) are listed under "Files placed without a declared location" /
+「둘 곳을 짐작해 정한 파일」.
+
+**A chosen run left as uploaded** is told first in the hand-over (「사내 규정으로 전환을 선택했지만 전환하지
+않았습니다.」 with the reason), and the journal event `framework_convert_skipped` carries `chosen` and `reason`
+(`nothing to convert`, `nothing readable`: both only with `convert.force: never`; `carry off`; `nothing to carry`;
+`dry_run`). A run that was not chosen keeps its line at the end of the hand-over. Nothing here changes a verdict,
+an exit code or `SBMIG-RESULT`.
+
 ## 3. Output
 
 ### 3.1 Layout
@@ -211,9 +257,9 @@ changed public signature of code that was carried over. JSP / JS / CSS / images 
 
 | what | rule |
 |---|---|
-| project name `{p}` | *sbmig*, the user's rule: the root pom's artifactId in camelCase (`shop-app` → `shopApp`). Only a project without a readable root pom falls back to the guide's rule: the name without extension; one prefix of `naming.name_prefixes` and one suffix of `naming.name_suffixes` removed; kebab → camelCase; `Project` appended |
-| domain | not used when the names come from the pom. Fallback: one of `naming.domains`, else `naming.default_domain` |
-| package `{pkg}` | the root pom's groupId + `.{p}`. Fallback: `{naming.package_root}.{domain}.{p}` (`convert.package_root`; empty = such a project is refused) |
+| project name `{p}` | *sbmig*, the user's rule: the artifactId of the project's pom (below) in camelCase (`shop-app` → `shopApp`). Only a project whose root pom and top pom give no names falls back to the guide's rule: the name without extension; one prefix of `naming.name_prefixes` and one suffix of `naming.name_suffixes` removed; kebab → camelCase; `Project` appended |
+| domain | not used when the names come from a pom. Fallback: one of `naming.domains`, else `naming.default_domain` |
+| package `{pkg}` | the groupId of the project's pom (its parent's when it has none; `${…}` filled from its own properties) + `.{p}`. Fallback: `{naming.package_root}.{domain}.{p}` (`convert.package_root`; empty = the run stops, `aborted:convert-unavailable`) |
 | interfaces | `{X}Service` in `{pkg}.domain.spec`, `{X}Store` in `{pkg}.domain.store` |
 | implementations | `{X}Logic` (plain class, `{pkg}.domain.logic`), `{X}SpringLogic` (`{pkg}.logic`, service module), `{X}MybatisStore` (`{pkg}.store`, store module) |
 | controllers | `{X}Controller` (REST), `{X}PageController` (`.mvc`), both in `{pkg}.rest` |
@@ -222,6 +268,17 @@ changed public signature of code that was carried over. JSP / JS / CSS / images 
 | mapper file | `{kebab}-mapper.xml` |
 | statement id | with a `.` in it only the last part is used; the original id stays as a comment |
 | router URL | `/api/{service name without -service, as written}/{transition}` |
+
+**The project's pom** (`sbmig.loop.convert.read_names`, docs/INTERFACES.md "v2.1z-dq", part 2): `<upload root>/pom.xml`
+when it is a regular file (the root pom). Otherwise the project's top pom: the poms no other pom lists as a module,
+stray IDE copies left out, ordered by depth then path (`sbmig.analyze.aggregator.top_poms`); one top pom is that one,
+several give the one that aggregates other poms when exactly one of them does (the rule intake's generated root pom
+follows). The company layout (`APP` / `DB` / `DEV` / `STATIC`, no root pom) takes its names from `APP/pom.xml`. The
+groupId must be usable as a package and the artifactId as a project name; otherwise the sentence of the problem names
+the pom (`the top pom APP/pom.xml has no groupId`, …) and the fallback of the table applies. Where the names came from
+is the journal's `names_from` (`root pom` or `top pom <path>`) and, for a top pom, one sentence of both reports. The
+generated project has a root pom of its own, so intake generates none afterwards (no `aggregator-generated` for a
+converted run).
 
 ### 3.3 Methods of a resource
 
@@ -332,9 +389,21 @@ counts as insert.
 
 ### 3.6 Front-end copy
 
-- The path after `WebContent` or `webapp`; a leading `WEB-INF` and a following `jsp/` are dropped
-  (`WEB-INF/jsp/p/z.jsp` → `static/{p}/p/z.jsp`). Without either folder only the file name is kept (two files may
-  collide; the second is an error entry, not an overwrite — *sbmig*).
+- The path after a web root; a leading `WEB-INF` and a following `jsp/` are dropped
+  (`WEB-INF/jsp/p/z.jsp` → `static/{p}/p/z.jsp`). The listed web roots are the folders named in
+  `files.webapp_roots` (`WebContent`, `webapp`), by name. *sbmig*, a fallback: only when no listed root holds a file
+  the copy would copy (`pipeline.listed_front`), every folder that holds a `WEB-INF` child (name compared without
+  case; not the tree root, not under a skipped folder such as `target`, not a listed root) is a detected root for the
+  whole conversion: `DEV/public_html` of the company layout. A detected root is a folder PATH
+  (`files.webapp_root_paths`, only in the rules a run derives): a file is under it only when its path starts with that
+  folder's path; a folder with a `WEB-INF` child inside another detected root is no root (the outermost one decides,
+  and the inner folder's files keep their paths under it). One helper (`frontcopy.root_index`) answers
+  for the front-end copy, the copy plan of the port step and the JSP path fix; the page controllers are built from the
+  copied targets. When two files have the same target, a detected root without a backup-like path segment (the word
+  list of 3.8) comes before one with, then the root with more files, then the path order; the loser is an error entry
+  naming the winner. Outside every web root only the file name is kept (two files may collide; the second is an error
+  entry, not an overwrite — *sbmig*): static files of a folder like `STATIC/` land at the top of the static folder,
+  where no resource handler serves them.
 - Target: `{p}-boot/src/main/webapp/WEB-INF/static/{p}/`. Bytes are copied unchanged; a file the ajax transformer
   rewrites keeps its encoding. A file reached through a symbolic link that leaves the source root is not copied.
 - *sbmig*: after the copy, an absolute path in `<%@ include file>`, `<jsp:include page>`, `<jsp:forward page>` and
@@ -414,10 +483,35 @@ configured, the framework's name decides (a package segment equal to the lower-c
 with the name) and one `skipped` line says so; with no name either, no class is set aside for the framework and the
 line says that.
 
-**Own classes.** Candidates are the `.java` files under a main source root of a pom of the tree
-(`<build><sourceDirectory>` or `src/main/java`; test sources, build output, links and the folders the inventory
-skips are out); package and types are read from the code with comments, strings, text blocks and character
-literals removed. An activity class a service XML names is the conversion's own business: not carried, no row,
+**Own classes.** Candidates are the `.java` files under the carry's source folders, in this order (docs/INTERFACES.md
+"v2.1z-dq", part 3):
+1. the folders the poms of the tree declare: `<build><sourceDirectory>` (else `src/main/java`), the
+   `compileSourceRoots` of a `maven-compiler-plugin` configuration or execution and the `<sources>` of
+   `build-helper-maven-plugin:add-source`, resolved with the properties of the pom and its parents inside the tree (a
+   value that leaves the tree, is absolute or keeps a `${…}` is skipped);
+2. inferred folders, only when no application pom compiles a `.java` file through the folders of 1 (the application
+   poms are the `war` poms, else every pom of the tree): for every `.java` file that lies under no declared test
+   folder (`<testSourceDirectory>`, else `src/test/java`; any `/src/test/` path) and outside the skipped folders, the
+   folder its `package` line puts it in (its path minus the package folders: `src/com/example/x/A.java` in package
+   `com.example.x` → `src`). A file whose path does not end with its package's folders is its own `unreadable` row,
+   never guessed. Inferred folders are ordered: a folder without a backup-like path segment first, then by the number
+   of `.java` files they hold (most first), then by path. Backup-like (`naming.backup_like`): a segment of the folder's
+   path above the package folders that, lower-cased and split at every character that is no letter or digit, has a
+   token of the rules' `files.backup_words` (`old`, `bak`, `backup`, `backups`, `copy`, `archive`, `archived`,
+   `orig`, `tmp`, `temp`, 백업, 복사본, 이전, 구버전; an overlay appends), such a word followed only by digits
+   (`bak2`, `backup01`) or a token of six or more digits
+   (`old_src`, `src.bak`, `src_20240101` match; `oldsrc` does not). A folder the carry took a class from is named once
+   in `ConvertResult.skipped`: `<folder>: <n> Java source(s) outside the Maven source folders were treated as the
+   project's sources`; a folder whose files all lost as `duplicate` gets no line.
+
+When an application pom does compile `.java` files (the compiler execution of `DEV/src` in the company layout counts),
+nothing outside the declared folders is read: a backup or example copy elsewhere in the tree (`DEV/backup/src`) is
+neither carried nor listed, and the sources an IDE compiled from another folder of a WAR module that holds even one
+`.java` file of its own are not found either. Among the folders that are read, a class found in an earlier folder wins and a later
+copy is a `duplicate` row naming the winner. The walk is bounded as the declared one (file cap, links never followed,
+regular files only, one read of a file's head for the
+package line). Build output, links and the folders the inventory skips are out. Package and types are read from the
+code with comments, strings, text blocks and character literals removed. An activity class a service XML names is the conversion's own business: not carried, no row,
 but left for the closure. A candidate is left, one row each, when it
 - cannot be read, is larger than 4 MB, is not text in UTF-8, MS949 or Latin-1 (`encoding`), has no package
   declaration or no type (`unreadable`); a `package-info.java` is judged like a class of its package;
@@ -482,6 +576,26 @@ masked). A file with nothing left in it is not carried. `ContextCarry.imports` (
 order) becomes one `@ImportResource({...})` on the application class and
 `spring.main.allow-bean-definition-overriding: true` in `application.yml`; no import = neither. The full rules are in
 docs/INTERFACES.md "v2.1z-do", part 3.
+
+*sbmig*, where the files lie (docs/INTERFACES.md "v2.1z-dq", part 3): a file named `web.xml` whose root element is
+`web-app` outside every `WEB-INF` folder (a project that assembles its WAR with antrun keeps it in `DEV/config/web/`)
+is read, by the context carry and by the `web.xml` rows of 4.1, only when both hold: no regular `web.xml` (one under a
+`WEB-INF` folder) counts, where one counts when it declares a `servlet`, `filter`, `listener` or `context-param` or
+cannot be read; and the rules of before find no root context on their own (the datasource step's bean file, an
+`applicationContext.xml` at a classpath root or in `WEB-INF`). One function decides for both
+(`ctxcarry.loose_web_xmls_allowed`). Among the loose files a backup loses to a file that declares something: when at least one loose `web.xml` in a
+folder without a backup-like path segment (the word list of the Java sources) declares a servlet, filter, listener or
+context-param, one in a folder with such a segment is
+not read by either module and is named once in `skipped`: `<file>: a web.xml outside WEB-INF in a backup-like
+folder, not read` (listed under "Files not read" / 「읽지 않은 파일」); when every loose `web.xml` lies in such a
+folder, or the ones outside declare nothing (a stub), they are all read. A declared location the usual rules (classpath folders, the web
+root) resolve to no file is looked up once more by its path alone: the files of the tree whose path ends with the
+location's path (`classpath:a/b.xml` → `…/a/b.xml`; `/WEB-INF/a/b.xml`, or a location of a `web.xml` that lies in
+no web root, → the same without the leading `WEB-INF/`; `/WEB-INF/classes/` read as the classpath). **Exactly one**
+such file is the file, carried to the place its location names; none or several stay `unresolved`. A location with a
+pattern (`*`, `?`) or a `${…}` is not looked up this way, and the lookup never changes a location the usual rules
+resolve, nor takes a file that lies inside a classpath or web folder. Every file found this way and carried is named
+once in `skipped`: `<file>: taken for <location> by its path; no classpath or web folder of the tree holds it`.
 
 **The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`,
 `carried_libraries`, `context_imports`, `own_module`, `own_left` (at most 200 rows, every kind before any is cut),
@@ -730,8 +844,9 @@ reports show it. `last_error` and `excerpt` may hold project text; they are scru
 *sbmig* (the guide is silent; the user decided "tell only"): the generated project has no `web.xml`, and nothing the
 source descriptors declared (filters, servlets, listeners, error pages, a session timeout, welcome files,
 context-params, security constraints, resource references, MIME mappings) is carried, registered or generated. The
-run reads every `WEB-INF/web.xml` of the as-is tree before the tree is swapped (`webxml_left.collect`, the analysis's
-finder and parser, stray IDE copies left out) and records one row per declaration in `ConversionInfo.web_xml`: kind,
+run reads every `web.xml` of the as-is tree whose root element is `web-app`, inside a `WEB-INF` folder or not
+(`DEV/config/web/web.xml`), before the tree is swapped (`webxml_left.collect`, the analysis's parser, stray IDE
+copies left out; `source` is the file's path) and records one row per declaration in `ConversionInfo.web_xml`: kind,
 name, class, mapping, init-param NAMES, the file, the class's source file when the tree holds one, a note. A VALUE of
 an init-param or a context-param is never stored, logged or printed. A row says what the source declared and that the
 result does not have it; the one note is the plain fact that Spring Boot starts its own `DispatcherServlet` /
@@ -781,6 +896,12 @@ mapper `resultType` correction at build time (generation and build stay apart).
 | — | mapper detection | an existing mapper outside a path that contains `mybatis` is not recognised |
 | — | memory | the work budget bounds time, not memory: a hostile 4 MB script file (brackets or quotes only) peaks near 450 MiB while it is scanned |
 | — | router controllers take `@RequestParam` only | an upsert's `rows` never arrives as a list from a form post |
+| — | static files outside a web root | a folder such as `STATIC/` (the web server's files): its files land at the top of the static folder by file name (3.6) |
+| — | folders no rule reads | `DB/` and the like are in the run's first commit only, not in the result |
+| — | own controllers of a forced conversion | carried but not registered when their component scan stood in the dispatcher's context file (rows `class:not-scanned`, `context:web-layer`): their addresses answer 404 in the result; the forced head of both reports says so |
+| — | a kept bean whose class exists nowhere | a bean definition of a carried context file whose class neither the sources nor a library provides stops the start (`ClassNotFoundException`); the build passes and no row names it |
+| — | backup copies by name only | a backup of the sources, of the web root or of the configuration folder is told from the live folder by `files.backup_words`; under another name (`src_prev`) the folder with more files wins and every loose `web.xml` is read; a live folder whose own name is backup-like (`temp1`, `old`) comes after such a copy, however small |
+| — | a JSP under no web root (older than this increment, every conversion) | it lands at the top of the static folder by file name; when a page under a web root has the same file name, the generated page controller of that name renders the top-level copy |
 
 ## 7. Acceptance scenarios
 
@@ -802,9 +923,17 @@ mapper `resultType` correction at build time (generation and build stay apart).
 | A14 | all of it with real Maven | the four-module reactor builds, `{p}-boot/target/{p}.war` exists |
 | A15 | one gate part fails | gate fails, hand-over items and the check report exist |
 
-A1 to A13 are unit tests of `tests/fwconvert/` (A13 holds for a project without a root pom; with one the names
-come from the pom). A14: `tests/fwconvert/test_pipeline_maven.py` (integration) and the fixture
-`fixtures/projects/fw-convert-basic`, a whole run with real Maven. A15 as the guide states it does not apply: there
+A1 to A13 are unit tests of `tests/fwconvert/` (A13 holds for a project whose root pom and top pom give no
+names; otherwise the names come from that pom, 3.2). A14: `tests/fwconvert/test_pipeline_maven.py` (integration) and the fixture
+`fixtures/projects/fw-convert-basic`, a whole run with real Maven. The company layout without a root pom:
+`fixtures/projects/fw-convert-rootless` (framework files, names from `APP/pom.xml`) and
+`fixtures/projects/fw-convert-outside` (no service XML and no SQL file, sources in `DEV/src` compiled by a custom
+compiler execution, settings in `DEV/config`, pages in `DEV/public_html`, a forced conversion with the port step).
+Both are whole runs with real Maven (exit 0, one passing build each, the port step's build passing in the second),
+and both WARs were started by hand: in the first the page, its css and js answer 200 and the generated REST
+addresses reach MyBatis (500: the embedded H2 database holds no table); in the second the two generated page
+controllers and the css and js answer 200, while the addresses of the project's own controllers answer 404
+(they are carried but not registered, row `not-scanned`), and so does `/index.jsp`. A15 as the guide states it does not apply: there
 is no three-part gate, a failed build is the run's own failure.
 
 ## 8. Modules (`sbmig/fwconvert/`)
@@ -822,7 +951,7 @@ is no three-part gate, a failed build is the run's own failure.
 | `javagen.py` | every generated Java class | `generate_resource`, `generate_page_controllers`, `duplicate_mappings`, `write_generated` |
 | `frontcopy.py`, `apimap.py`, `ajax.py` | front-end copy and JSP path fix-up, page routes and REST calls, ajax rewrite | `copy_frontend`, `fix_jsp_paths`, `extract_api_map`, `scan_skipped`, `transform_ajax` |
 | `datasource.py`, `skeleton.py` | the datasource of the source project, the poms and the three skeleton files | `read_datasource`, `scan_datasource`, `generate_skeleton` |
-| `pipeline.py` | the steps in order, the border checks, the screen check; whether there is anything to convert | `convert_project`, `has_convertible`, `convertible_summary` |
+| `pipeline.py` | the steps in order, the border checks, the screen check; whether the tree holds framework files (2.7) | `convert_project`, `has_convertible`, `convertible_summary` |
 | `webxml_left.py` | what the source `web.xml` declared and the result does not have (4.1), read by the run before the swap | `collect`, `rows_of`, `capped` |
 | `carry.py` | the shared records and closed code lists of the carry (3.8), the flags and the two hand-over lines | `LeftRow`, `FrameworkTypes`, `OwnCarry`, `LibraryDep`, `ContextCarry`, `cap_rows`, `carried_line`, `left_line` |
 | `owncarry.py` | framework types, own classes, libraries (3.8) | `carry_own`, `framework_types`, `carry_classes`, `carry_libraries`, `read_poms`, `strip_java` |
@@ -843,6 +972,6 @@ file lists from it.
 A class that uses the framework is rewritten only by the LLM step of 3.9, after the build passed; whether it behaves
 like the framework-backed one is not checked (the result is not started). A library the project only got through a framework artifact is not declared in the result (an own class that
 needs it does not compile and the fix loop gets the case). Start-up of the result is not tried by the run. The source
-`web.xml` declarations are told, not carried (4.1). The other way of handling a framework project (the framework
-upgraded in place) waits for its document. `convert/queue.json` (every hand-over item with its source excerpt) is in
+`web.xml` declarations are told, not carried (4.1). Static files outside a web root and folders no rule reads are
+not placed (section 6). `convert/queue.json` (every hand-over item with its source excerpt) is in
 the run folder only, not in a download. Not run: a real framework project, the company cluster.

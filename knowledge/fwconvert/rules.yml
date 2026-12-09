@@ -23,6 +23,8 @@ files:
   mapper_path_word: mybatis
   mapper_extensions: [.xml, .mapper]
   webapp_roots: [WebContent, webapp]
+  # 백업 폴더로 보는 낱말. 폴더 이름을 글자와 숫자가 아닌 문자로 나눈 조각이 이 낱말이면 백업 폴더로 본다(낱말 뒤에 숫자만 붙은 조각과 여섯 자리 이상 숫자도)
+  backup_words: [old, bak, backup, backups, copy, archive, archived, orig, tmp, temp, 백업, 복사본, 이전, 구버전]
   db_config_names: ["applicationContext.xml", "*-context.xml", "*datasource*.xml", "*.properties"]
   ignored_names: [web.xml]
 

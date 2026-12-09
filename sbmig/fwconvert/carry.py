@@ -279,3 +279,5 @@ class ContextCarry:
     datasource_kept: dict[str, str] = field(default_factory=dict)
     # 쓸 파일의 결과 경로와 그 파일을 만든 원본 파일의 경로
     sources: dict[str, str] = field(default_factory=dict)
+    # 보고서에 남길 줄. classpath, webapp 폴더 밖에서 경로 끝으로 찾은 파일마다 한 줄이다
+    skipped: list[str] = field(default_factory=list)

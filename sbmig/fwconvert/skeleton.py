@@ -225,7 +225,7 @@ def _carried_dep(dep: Any) -> list[str]:
 
 
 def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
-          libraries: Sequence[Any] = ()) -> list[GeneratedFile]:
+          libraries: Sequence[Any] = (), database: bool = True) -> list[GeneratedFile]:
     m = layout.identity.modules
     gid = group_id(layout, options)
     files = [GeneratedFile("pom.xml", _root_pom(layout, options))]
@@ -233,13 +233,15 @@ def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
         layout, options, m.domain, "jar", _dep(ANNOTATION_API, options))))
     files.append(GeneratedFile(f"{m.store}/pom.xml", _module_pom(
         layout, options, m.store, "jar",
-        _module_dep(gid, m.domain) + _dep(MYBATIS_STARTER, options) + _dep(SPRING_CONTEXT, options))))
+        _module_dep(gid, m.domain) + (_dep(MYBATIS_STARTER, options) if database else [])
+        + _dep(SPRING_CONTEXT, options))))
     files.append(GeneratedFile(f"{m.service}/pom.xml", _module_pom(
         layout, options, m.service, "jar",
         _module_dep(gid, m.domain) + _dep(SPRING_WEBMVC, options) + _dep(SPRING_TX, options)
         + _dep(SLF4J, options))))
     deps = (_module_dep(gid, m.service) + _module_dep(gid, m.store) + _module_dep(gid, m.domain)
-            + _dep(WEB_STARTER, options) + _dep(JDBC_STARTER, options) + _dep(MYBATIS_STARTER, options)
+            + _dep(WEB_STARTER, options)
+            + ((_dep(JDBC_STARTER, options) + _dep(MYBATIS_STARTER, options)) if database else [])
             + _dep(JASPER, options) + _dep(JSTL_API, options, exclude=(SERVLET_API,)) + _dep(JSTL_IMPL, options))
     driver, driver_version = driver_coordinate(options, datasource)
     if driver:
@@ -385,15 +387,21 @@ def _application_yml(datasource: DatasourceInfo, overriding: bool = False) -> st
 
 def generate_skeleton(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo, rules: ConvertRules,
                       static_top: list[str], *, imports: Sequence[str] = (),
-                      libraries: Sequence[Any] = ()) -> list[GeneratedFile]:
+                      libraries: Sequence[Any] = (), database: bool = True) -> list[GeneratedFile]:
     """루트 pom, 네 모듈의 pom, 애플리케이션 클래스, Web MVC 설정, ``application.yml``을 만들어 반환한다.
     ``check_options``가 pom을 막는 문제를 찾으면 pom은 하나도 만들지 않는다.
     ``static_top``은 정적 파일의 최상위 폴더 이름들이다. 폴더마다 리소스 핸들러를 하나씩 만든다.
     ``imports``가 있으면 애플리케이션 클래스가 그 빈 설정 파일을 불러오고 빈 덮어쓰기를 켠다.
-    ``libraries``는 원본에서 옮긴 의존성이다. boot 모듈 pom 끝에 선언된 그대로 넣는다."""
+    ``libraries``는 원본에서 옮긴 의존성이다. boot 모듈 pom 끝에 선언된 그대로 넣는다.
+    ``database``가 False면 JDBC 스타터와 MyBatis 스타터를 넣지 않는다. 연결할 데이터베이스가 없는 프로젝트다.
+
+    ``database=False`` is the forced conversion without any mapper and without a configured datasource
+    (docs/INTERFACES.md "v2.1z-dq"): with the JDBC starter on the classpath and no URL, Boot's datasource
+    auto-configuration stops the application at start (measured: "Failed to configure a DataSource"), and the MyBatis
+    starter brings the JDBC starter with it. ``application.yml`` is unchanged."""
     files: list[GeneratedFile] = []
     if not _pom_blocking(check_options(options, datasource)):
-        files += _poms(layout, options, datasource, libraries)
+        files += _poms(layout, options, datasource, libraries, database)
     files.append(_application(layout, imports))
     files.append(_web_config(layout, static_top))
     files.append(GeneratedFile(f"{layout.identity.modules.boot}/src/main/resources/application.yml",

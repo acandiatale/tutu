@@ -291,6 +291,27 @@
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
  },
+ "fw-convert-outside/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "fw-convert-outside/replay/llm-002.json": {
+  "assumptions": 2,
+  "files": "d75c419de6e79917",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
+ "fw-convert-outside/replay/llm-003.json": {
+  "assumptions": 1,
+  "files": "737d1c842d6b345b",
+  "registration": false,
+  "role": "port",
+  "status": "ported"
+ },
  "fw-convert-port/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 0,
@@ -346,6 +367,13 @@
   "registration": true,
   "role": "port",
   "status": "ported"
+ },
+ "fw-convert-rootless/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
  },
  "fw-convert-webxml/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",

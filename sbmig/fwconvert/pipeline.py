@@ -1,13 +1,26 @@
 """사내 프레임워크 프로젝트 하나를 Spring Boot 프로젝트로 전환하는 모듈.
 변환 단계를 차례로 호출하고 생성한 프로젝트를 출력 폴더에 쓴 뒤 요약을 반환한다.
 
-Contract: docs/FW-CONVERT.md sections 3 and 4, docs/INTERFACES.md "v2.1z-cm" (the step order).
+Contract: docs/FW-CONVERT.md sections 3 and 4, docs/INTERFACES.md "v2.1z-cm" (the step order) and "v2.1z-dq"
+(``ConvertOptions.force``, the web roots of the tree).
 
 ``convert_project`` never writes under ``src_root``. It refuses an ``out_root`` that is a file, is not empty, or
-lies inside ``src_root`` (an error, nothing written). Nothing to convert (``has_convertible``: no SQL file whose root is
-the query-map element with a query, no service file with an ``activity`` inside a ``service``; a Spring context named
-``*-service.xml`` or a bean-dialect file does not count): ``converted=False`` and ``out_root`` is not touched (not
-even created). ``has_convertible`` (the bool of ``convertible_summary``) is a tolerant textual test, like the converters'
+lies inside ``src_root`` (an error, nothing written). Without ``options.force``, nothing to convert
+(``has_convertible``: no SQL file whose root is the query-map element with a query, no service file with an
+``activity`` inside a ``service``; a Spring context named ``*-service.xml`` or a bean-dialect file does not count;
+or the converters read no activity service and no SQL statement): ``converted=False`` and ``out_root`` is not
+touched (not even created). With ``options.force`` both checks are passed over and the tree is converted without
+generated services (``ConvertResult.forced``); the one return left is "nothing to carry": no JSP or static file in
+the inventory and no ``.java`` file the carry would look at (``owncarry.has_java_sources``: under a declared source
+root, or anywhere outside the test folders and ``SKIP_DIRS``); then ``converted=False`` and ``out_root`` is not
+touched. ``forced`` = converted, no activity service with activities and no converted SQL statement.
+
+Web roots (``run_rules``), a fallback: only when no listed web root (``files.webapp_roots``, by name) holds a file
+the front-end copy would copy, every folder below the tree root that holds a ``WEB-INF`` folder is a web root for
+the run by its PATH (``files.webapp_root_paths``), in ``convert_project`` and in ``recarry``, before any stage reads
+the rules. Otherwise the rules object is the one received and the conversion is the one from before.
+
+``has_convertible`` (the bool of ``convertible_summary``) is a tolerant textual test, like the converters'
 readers: comments are removed, a SQL file counts when its first start tag has the query-map local name (any prefix)
 and a ``query`` start tag follows anywhere (nested too); a service file counts when an ``activity`` start tag follows
 a ``service`` start tag. Bad XML, undefined entities, a DOCTYPE do not matter. It examines ``HEAD_BYTES`` of text
@@ -42,6 +55,7 @@ same "path exists" answers as the real copy; the front-end files themselves are 
 stands at each target. ``scratch`` must not exist; the function creates it and removes it on every exit."""
 from __future__ import annotations
 
+import copy
 import os
 import re
 import shutil
@@ -56,14 +70,18 @@ from sbmig.fwconvert.apimap import extract_api_map, scan_skipped
 from sbmig.fwconvert.datasource import DatasourceScan, scan_datasource
 from sbmig.fwconvert.frontcopy import (
     _clean_rel,
+    DETECTED_KEY,
     _inside,
     copy_frontend,
+    copy_order,
+    root_index,
     file_kind,
     fix_jsp_paths,
     is_regular,
     target_rel,
 )
 from sbmig.fwconvert.identity import derive_identity
+from sbmig.fwconvert.naming import BACKUP_WORDS, backup_words
 from sbmig.fwconvert.inventory import SKIP_DIRS, Inventory, risk_queue, scan_tree
 from sbmig.fwconvert.javagen import (
     duplicate_mappings,
@@ -204,6 +222,94 @@ def has_convertible(src_root: Path, rules: ConvertRules) -> bool:
     SQL 파일은 첫 태그가 query-map 요소이고 그 뒤에 query 태그가 있어야 한다.
     서비스 XML은 ``service`` 태그 뒤에 ``activity`` 태그가 있어야 한다. Spring 설정 파일, bean 형식, 빈 파일은 세지 않는다."""
     return convertible_summary(src_root, rules)[0]
+
+
+DIR_CAP = 200_000                       # 웹 루트를 찾을 때 살펴보는 폴더 수의 상한
+
+
+FILE_CAP = 500_000                      # 적힌 웹 루트의 화면 파일을 찾을 때 살펴보는 파일 수의 상한
+
+
+def web_roots(src_root: Path) -> list[str]:
+    """``WEB-INF`` 폴더를 바로 아래에 둔 폴더의 경로를 원본 루트 기준으로 반환한다. 트리 루트는 넣지 않는다.
+    건너뛰는 폴더와 링크에는 들어가지 않고 예외를 던지지 않는다."""
+    root = Path(src_root)
+    found: list[str] = []
+    seen = 0
+    try:
+        for cur, dirs, _files in os.walk(root, followlinks=False):
+            here = Path(cur)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
+            seen += 1
+            if seen > DIR_CAP:
+                break
+            if here != root and any(d.upper() == "WEB-INF" for d in dirs):
+                found.append(here.relative_to(root).as_posix())
+    except OSError:
+        pass
+    return sorted(found)
+
+
+def listed_front(src_root: Path, rules: ConvertRules) -> bool:
+    """규칙에 적힌 웹 루트 아래에 복사할 JSP나 정적 파일이 하나라도 있으면 True를 반환한다.
+    무시할 이름의 파일과 ``WEB-INF`` 안의 정적 파일은 세지 않는다. 처음 찾으면 멈추고 링크는 따라가지 않는다."""
+    root = Path(src_root)
+    ignored = {n.lower() for n in rules.strs("files.ignored_names")}
+    seen = 0
+    try:
+        for cur, dirs, files in os.walk(root, followlinks=False):
+            here = Path(cur)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
+            for f in sorted(files):
+                seen += 1
+                if seen > FILE_CAP:
+                    return False
+                rel = (here / f).relative_to(root).as_posix()
+                parts = rel.split("/")
+                kind = file_kind(rel, rules)
+                if kind is None or f.lower() in ignored or root_index(parts, rules, detected=False) < 0:
+                    continue
+                if kind == "static" and _in_web_inf(rel):
+                    continue
+                # 링크는 따라가지 않는다. 링크 자체가 일반 파일일 때만 센다
+                if stat.S_ISREG(os.lstat(here / f).st_mode):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _inside_folder(path: str, folder: str) -> bool:
+    """``path``가 ``folder`` 안의 경로면 True를 반환한다. 경로 조각으로 비교한다."""
+    a, b = path.split("/"), folder.split("/")
+    return len(a) > len(b) and a[:len(b)] == b
+
+
+def run_rules(src_root: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertRules:
+    """이번 전환에 쓸 규칙을 반환한다. 적힌 웹 루트에 복사할 화면 파일이 없을 때만 트리의 웹 루트를 찾아 더한다.
+    찾아낸 웹 루트는 이름이 아니라 폴더 경로로 더한다. 더할 것이 없으면 받은 규칙을 그대로 반환한다.
+
+    Detection is a fallback (docs/INTERFACES.md "v2.1z-dq", part 3): a tree whose listed roots (``files.webapp_roots``,
+    by name) hold a file the copy would copy gets the same rules object, so its conversion is the one from before.
+    A detected root is exact by its path (``files.webapp_root_paths``, read through ``frontcopy.root_index``); a
+    folder named like a listed root is not added (it is a listed root already); a folder inside another detected
+    root is not added either (the outermost one decides; compared by path segments). The generated static folder's own
+    web path is computed from the listed names only, so no detected path can move it. ``options`` is not read."""
+    if listed_front(src_root, rules):
+        return rules
+    names = {r.lower() for r in rules.strs("files.webapp_roots")}
+    paths = [p for p in web_roots(src_root) if p.rsplit("/", 1)[-1].lower() not in names]
+    # 다른 웹 루트 안의 WEB-INF는 그 웹 애플리케이션의 내용이다. 가장 바깥 루트만 남긴다
+    paths = [p for p in paths if not any(_inside_folder(p, q) for q in paths if q != p)]
+    if not paths:
+        return rules
+    data = copy.deepcopy(rules.data)
+    files = data.setdefault("files", {})
+    if not isinstance(files, dict):
+        return rules
+    # 찾아낸 웹 루트는 폴더 경로로 적는다. 같은 이름의 다른 폴더는 웹 루트가 아니다
+    files[DETECTED_KEY.split(".", 1)[1]] = paths
+    return ConvertRules(name=rules.name, data=data)
 
 
 def _out_root_problem(src_root: Path, out_root: Path) -> str:
@@ -383,6 +489,10 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
     from sbmig.fwconvert.owncarry import carry_own
     boot = layout.identity.modules.boot
     kw: dict[str, Any] = {"withheld": dict(withheld)} if withheld else {}
+    words = backup_words(rules)
+    if [w.lower() for w in words] != [w.lower() for w in BACKUP_WORDS]:
+        # 회사가 낱말을 더했을 때만 넘긴다. 시험의 대역 carry_own도 그대로 쓸 수 있다
+        kw["backup_words"] = words
     try:
         own, fw = carry_own(src, boot_module=boot, match=options.framework_match, prefixes=options.framework_packages,
                             name=rules.name, local_repo=Path(options.local_repo) if options.local_repo else None,
@@ -394,9 +504,11 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
     failed = False
     try:
         # 생성한 애플리케이션 클래스가 있는 패키지를 알려 준다. 그 클래스의 스캔이 이 패키지 아래를 등록한다
+        # 회사가 백업 낱말을 더했을 때만 넘긴다. 시험의 대역 carry_context도 그대로 쓸 수 있다
+        ctx_kw: dict[str, Any] = {"backup_words": kw["backup_words"]} if "backup_words" in kw else {}
         ctx = ctxcarry.carry_context(src, own, fw, scan, boot_module=boot,
                                      taken=frozenset(taken) | frozenset(own.carried.values()), rules=None,
-                                     app_package=layout.pkg)
+                                     app_package=layout.pkg, **ctx_kw)
     except Exception as e:  # noqa: BLE001
         from sbmig.fwconvert.carry import ContextCarry
         ctx = ContextCarry(errors=[f"carry: the bean definition files were not carried ({type(e).__name__}: {e})"])
@@ -406,7 +518,7 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
 
 def _carry(src: Path, out: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
            services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str], tops: list[str],
-           result: ConvertResult) -> tuple[list[GeneratedFile], list[str], list[str]]:
+           result: ConvertResult, database: bool = True) -> tuple[list[GeneratedFile], list[str], list[str]]:
     """원본의 클래스, 라이브러리, 빈 설정을 옮길 내용을 정하고 쓴다. 옮긴 것을 반영한 뼈대를 반환한다.
     (뼈대, 오류 줄, skipped 줄)을 반환한다. 옮기다 예외가 나면 오류 한 줄을 남기고 옮기지 않은 뼈대를 반환한다."""
     own, fw, ctx, errors, _failed = _carry_plan(src, layout, options, rules, scan, services, inv, skeleton, taken)
@@ -416,8 +528,8 @@ def _carry(src: Path, out: Path, layout: Layout, options: ConvertOptions, rules:
     errors += _write_exact(out, own.files)
     errors += _write_exact(out, ctx.files)
     new = generate_skeleton(layout, options, scan.info, rules, tops, imports=list(ctx.imports),
-                            libraries=list(own.deps))
-    return new, errors, list(own.skipped)
+                            libraries=list(own.deps), database=database)
+    return new, errors, list(own.skipped) + list(ctx.skipped)
 
 
 @dataclass
@@ -437,10 +549,41 @@ class _Stages:
     option_errors: list[str]
     skeleton: list[GeneratedFile]
     front: list[str]
+    forced: bool = False
+    # False면 뼈대에 JDBC와 MyBatis 스타터를 넣지 않는다. 강제 전환에 mapper도 datasource도 없는 경우다
+    database: bool = True
+
+
+def _nothing_to_carry(src: Path, inv: Inventory) -> bool:
+    """JSP와 정적 파일이 없고 옮기기가 살펴볼 자바 소스도 없으면 True를 반환한다."""
+    from sbmig.fwconvert.owncarry import has_java_sources
+    return not inv.jsp and not inv.static and not has_java_sources(src)
+
+
+def nothing_to_carry(src_root: Path, rules: ConvertRules) -> bool:
+    """강제 전환이 이 트리를 "옮길 것이 없음"으로 건너뛸지 반환한다. 아무것도 쓰지 않고 예외를 던지지 않는다.
+    전환할 서비스와 SQL 문이 없고, 옮길 자바 소스와 화면 파일도 없을 때만 True다.
+    판단하지 못하면 False를 반환한다. 옮길 것이 없다고 잘못 말하지 않는다.
+
+    The same decision as ``convert_project`` with ``ConvertOptions.force`` (``_stages``): it runs the inventory and,
+    only when that finds nothing to carry, the read-only converter stages up to the gate. Bounded like the
+    converters' readers (``scan_tree``, ``has_java_sources``); for the dry run of a forced conversion."""
+    try:
+        src = Path(src_root)
+        if not src.is_dir():
+            return False
+        inv = scan_tree(src, rules)
+        if not _nothing_to_carry(src, inv):
+            return False
+        st, _early = _stages(src, rules, ConvertOptions(source_name="project", force=True))
+        return st is None
+    except Exception:  # noqa: BLE001 - 모르면 옮길 것이 없다고 말하지 않는다
+        return False
 
 
 def _stages(src: Path, rules: ConvertRules, options: ConvertOptions) -> tuple[_Stages | None, ConvertResult | None]:
-    """출력 폴더에 쓰기 전까지의 전환 단계를 실행한다. 전환할 것이 없으면 (None, 반환할 결과)다."""
+    """출력 폴더에 쓰기 전까지의 전환 단계를 실행한다. 전환할 것이 없으면 (None, 반환할 결과)다.
+    ``options.force``면 서비스와 SQL 문이 없어도 이어 간다. 옮길 자바 소스와 화면 파일도 없을 때만 멈춘다."""
     inv = scan_tree(src, rules)
     identity = derive_identity(options.source_name, rules, domain=options.domain, override=options.override)
     layout = Layout(identity)
@@ -450,7 +593,8 @@ def _stages(src: Path, rules: ConvertRules, options: ConvertOptions) -> tuple[_S
     # 변환기가 실제로 읽은 것이 없으면 전환하지 않는다. 복사할 MyBatis mapper만 있는 것은 프레임워크 프로젝트가 아니다
     activity_services = [d for d in services.services if d.dialect == "activity" and d.activities]
     converted_statements = sum(len(m.statements) for m in mapped.mappers if m.origin == "converted")
-    if not activity_services and not converted_statements:
+    forced = not activity_services and not converted_statements
+    if forced and (not options.force or _nothing_to_carry(src, inv)):
         return None, ConvertResult(errors=inv.errors + mapped.errors + services.errors)
     front = inv.jsp + inv.static
     api_map = extract_api_map(src, rules, front)
@@ -464,9 +608,10 @@ def _stages(src: Path, rules: ConvertRules, options: ConvertOptions) -> tuple[_S
     scan = scan_datasource(src, inv.db_config, rules)
     tops, loose = static_tops(inv, rules)
     option_errors = check_options(options, scan.info)
-    skeleton = generate_skeleton(layout, options, scan.info, rules, tops)
+    database = not (forced and not mapped.mappers and not scan.info.configured)
+    skeleton = generate_skeleton(layout, options, scan.info, rules, tops, database=database)
     return _Stages(inv, layout, mapped, services, api_map, resources, files, queue, scan, tops, loose, option_errors,
-                   skeleton, front), None
+                   skeleton, front, forced, database), None
 
 
 def _page_reserved(files: list[GeneratedFile]) -> list[str]:
@@ -481,7 +626,7 @@ def _copy_plan(src_root: Path, out_root: Path, layout: Layout, rules: ConvertRul
     Mirrors ``frontcopy.copy_frontend`` decision by decision (same candidates, kinds, WEB-INF refusal, target rule,
     case-insensitive collisions, the source-inside-root and regular-file checks, a readable source, an exclusive
     create of the target). The recarry equality test pins that both give the same list."""
-    candidates = sorted({c for c in (_clean_rel(rel) for rel in files) if c is not None})
+    candidates = copy_order(sorted({c for c in (_clean_rel(rel) for rel in files) if c is not None}), rules)
     static_dir = layout.static_dir.strip("/")
     taken: dict[str, str] = {}
     out: list[tuple[str, str]] = []
@@ -538,8 +683,8 @@ def recarry(src_root: Path, rules: ConvertRules, options: ConvertOptions, *, scr
     ``scratch``는 없는 폴더여야 한다. 이 함수가 만들고 끝날 때 지운다. 그 밖에는 아무것도 쓰지 않는다.
     ``withheld``의 클래스는 주어진 이유로 옮기지 않는다. 예외를 던지지 않고 실패는 ``errors``에 남긴다.
 
-    Errors (the caller treats any as "recarry failed"): ``scratch`` exists or cannot be made, nothing to convert, the
-    carry switched off, a raise in either carry, any other exception. The carry's own error lines (a file too large,
+    Errors (the caller treats any as "recarry failed"): ``scratch`` exists or cannot be made, nothing to convert
+    (with ``options.force``: nothing to carry, same sentence), the carry switched off, a raise in either carry, any other exception. The carry's own error lines (a file too large,
     the walk cap) stay in ``result.errors`` as ``convert_project`` reports them."""
     src = Path(src_root)
     scratch = Path(scratch)
@@ -553,7 +698,7 @@ def recarry(src_root: Path, rules: ConvertRules, options: ConvertOptions, *, scr
         rec.errors.append(f"recarry: cannot create the scratch folder ({e.__class__.__name__})")
         return rec
     try:
-        _recarry_into(src, rules, options, scratch / "out", withheld, rec)
+        _recarry_into(src, run_rules(src, rules, options), options, scratch / "out", withheld, rec)
     except Exception as e:  # noqa: BLE001 - 다시 계산하다 난 오류는 실패로 돌려준다
         rec.result.own = None
         rec.errors.append(f"recarry: stopped ({e.__class__.__name__}: {e})")
@@ -571,7 +716,7 @@ def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: 
     if not options.carry_own:
         rec.errors.append("recarry: the carry is switched off (ConvertOptions.carry_own)")
         return
-    if not has_convertible(src, rules):
+    if not options.force and not has_convertible(src, rules):
         rec.errors.append("recarry: nothing to convert in the tree")
         return
     st, early = _stages(src, rules, options)
@@ -581,6 +726,7 @@ def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: 
         return
     result = rec.result
     result.converted = True
+    result.forced = st.forced
     result.identity = st.layout.identity
     result.datasource = st.scan.info
     rec.boot_module = st.layout.identity.modules.boot
@@ -601,15 +747,16 @@ def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: 
     if own is None:
         return
     result.own, result.framework_types, result.context = own, fw, ctx
-    result.skipped = list(own.skipped)
+    result.skipped = list(own.skipped) + list(ctx.skipped)
     rec.skeleton = generate_skeleton(st.layout, options, st.scan.info, rules, st.tops, imports=list(ctx.imports),
-                                     libraries=list(own.deps))
+                                     libraries=list(own.deps), database=st.database)
 
 
 def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertResult:
     """원본 프로젝트를 읽어 생성한 Spring Boot 프로젝트를 ``out_root``에 쓰고 요약을 반환한다.
     원본 폴더에는 쓰지 않는다. 출력 폴더가 비어 있지 않거나 원본 안에 있으면 아무것도 쓰지 않고 오류를 남긴다.
-    서비스 XML과 SQL 파일이 하나도 없으면 ``converted``가 False이고 출력 폴더는 건드리지 않는다.
+    전환할 서비스와 SQL 문이 없으면 ``converted``가 False이고 출력 폴더는 건드리지 않는다.
+    ``options.force``면 그래도 전환한다. 옮길 자바 소스와 화면 파일도 없을 때만 전환하지 않는다.
     옵션에 Boot 버전이나 MyBatis 스타터 버전이 없으면 pom 없이 나머지만 쓰고 오류에 남긴다."""
     src, out = Path(src_root), Path(out_root)
     result = ConvertResult()
@@ -618,8 +765,10 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
         result.errors.append(problem)
         return result
     # 프레임워크의 SQL 파일이나 activity 형식 서비스가 없으면 전환하지 않는다. 출력 폴더도 만들지 않는다
-    if not has_convertible(src, rules):
+    if not options.force and not has_convertible(src, rules):
         return result
+    # 트리의 웹 루트 이름을 이번 전환의 규칙에 더한다. 모든 단계가 같은 규칙을 읽는다
+    rules = run_rules(src, rules, options)
     st, early = _stages(src, rules, options)
     if st is None:
         return early if early is not None else ConvertResult()
@@ -627,6 +776,7 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     resources, files, queue, scan, tops, loose = st.resources, st.files, st.queue, st.scan, st.tops, st.loose
     option_errors, skeleton, front = st.option_errors, st.skeleton, st.front
     result.converted = True
+    result.forced = st.forced
     result.identity = layout.identity
     datasource: DatasourceInfo = scan.info
     result.datasource = datasource
@@ -652,7 +802,7 @@ def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options
     if options.carry_own:
         taken = [f.path for f in all_files + skeleton] + [t for _, t in copied.copied]
         skeleton, carry_errors, carry_skipped = _carry(src, out, layout, options, rules, scan, services, inv,
-                                                       skeleton, taken, tops, result)
+                                                       skeleton, taken, tops, result, st.database)
         write_errors += write_generated(out, skeleton)
         files += skeleton
         all_files = files + pages.files

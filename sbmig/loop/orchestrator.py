@@ -581,6 +581,9 @@ class Orchestrator:
         self._parse_problem_files: set[str] = set()   # 변환되지 않은 파일로 이미 알린 소스 파일
         self._flow = FLOW_FULL                 # 현재 실행 방식(full 또는 remediation). _run_guard가 정한다
         self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
+        self._framework_mode_chosen = False    # 이번 실행이 처리 방법을 직접 골랐는지. _run_guard가 정한다
+        self._convert_names_from = ""          # 전환 이름을 가져온 곳(root pom, top pom <경로>, convert.package_root)
+        self._convert_candidates = 0           # 이름은 프레임워크 파일 같지만 읽지 못한 파일 수
         self._upgrade_pending: Any = None      # 접수에서 정한 프레임워크 업그레이드(sbmig.loop.upgrade.PendingUpgrade)
         self._generated_root: Optional[dict[str, Any]] = None   # 접수가 이번 실행에서 만든 루트 pom의 경로, 모듈, 인수인계 줄
         self._root_removed = ""                # 마무리 전에 지운 임시 루트 pom이 나열하던 모듈 폴더. 지우지 않았으면 빈 값이다
@@ -779,6 +782,9 @@ class Orchestrator:
         self._dry_run = dry_run
         self._flow = parse_flow(flow)
         self._framework_mode = mode if self._flow == FLOW_FULL else ""
+        self._framework_mode_chosen = chosen
+        self._convert_names_from = ""
+        self._convert_candidates = 0
         self.abort_reason = None
         # 같은 객체로 두 번 실행해도 앞 실행의 결과가 보이지 않도록 실행별 상태를 비운다
         self._verify_results = []
@@ -1346,11 +1352,14 @@ class Orchestrator:
         1. `convert.enabled` and a framework name, else refuse (an unchosen server default never gets here: the run
            guard turns it into `reduced`);
         2. the rules (`load_rules(name, convert.overlay())`), else refuse;
-        3. `pipeline.has_convertible(ws.root, rules)`: False -> `_convert_skipped`, no refusal whatever else the
-           configuration lacks;
-        4. the names: the as-is root pom's groupId / artifactId, else `convert.package_root` + the entered project
-           name, else refuse with what the root pom lacks;
-        5. dry run stops here (journal `framework_convert_skipped` reason `dry_run`, the tree is never written);
+        3. `pipeline.convertible_summary(ws.root, rules)`: False and not forced -> `_convert_skipped`, no refusal
+           whatever else the configuration lacks. Forced (`convert.force` `always`, or `chosen` and the way was
+           chosen for this run) needs `convert.carry_own`, else skipped with reason `carry off`; a forced run passes
+           `ConvertOptions(force=True)`. A convertible tree never gets `force=True`;
+        4. the names (`cv.read_names`): the as-is root pom, else the project's top pom, else `convert.package_root`
+           + the entered project name, else refuse with what the pom lacks;
+        5. dry run stops here (journal `framework_convert_skipped` reason `dry_run`, the tree is never written; a
+           forced tree that `pipeline.nothing_to_carry` calls empty ends as the real run would, `nothing to carry`);
         6. versions (empty values of `convert.versions` from the repository set), else refuse;
         7. `convert_project(ws.root, <run dir>/convert/out, rules, options)`, then `_swap_and_commit`.
         Refusals: flag `aborted:convert-unavailable`, reason `framework conversion is not available: …`. A raise of
@@ -1358,7 +1367,8 @@ class Orchestrator:
         Converted: commit `convert: generated Spring Boot project` (the second commit), flag `framework-converted`,
         journal `framework_converted`, `report.conversion`, `convert/queue.json` (excerpts scrubbed) +
         `convert/summary.json`, `ws.change_base_commit` = that commit (codediff / changes.patch base).
-        Contract: docs/INTERFACES.md "v2.1z-cm"."""
+        A forced result with `converted=False` is skipped with reason `nothing to carry`.
+        Contract: docs/INTERFACES.md "v2.1z-cm" and "v2.1z-dq"."""
         self._webxml_left = None
         if self._flow != FLOW_FULL or self._framework_mode != FRAMEWORK_MODE_CONVERT:
             return True
@@ -1385,17 +1395,27 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 판단하지 못하면 전환 실패로 멈춘다. 트리는 그대로다
             log.exception("framework conversion: the convertible check failed")
             return self._convert_failed(report, e, "kept")
+        self._convert_candidates = candidates
+        forced = False
         if not convertible:
-            return self._convert_skipped(report, None, fw_name, candidates=candidates)
+            policy = str(getattr(ccfg, "force", "chosen") or "chosen")
+            forced = policy == "always" or (policy == "chosen" and self._framework_mode_chosen)
+            if not forced:
+                return self._convert_skipped(report, None, fw_name, candidates=candidates,
+                                             reason=cv.SKIP_UNREADABLE if candidates > 0 else cv.SKIP_NOTHING)
+            if not bool(getattr(ccfg, "carry_own", False)):
+                # 옮길 코드가 없으면 화면만 남으므로 강제로 전환하지 않는다
+                return self._convert_skipped(report, None, fw_name, candidates=candidates, reason=cv.SKIP_CARRY_OFF)
+            log.info("접수: 사내 규정 전환 - 서비스 XML과 SQL 파일이 없지만 전환함 (convert.force: %s)", policy)
         overlay = dict(ccfg.overlay())
-        names, problem = cv.read_root_pom(self.ws.root)
+        names, problem, names_source = cv.read_names(self.ws)
         if names is not None:
             # 루트 pom의 groupId가 패키지 앞부분이다. 도메인은 groupId에 이미 들어 있다
             from sbmig.fwconvert.naming import camel
             overlay["naming"] = {**(overlay.get("naming") or {}), "package_root": names.group_id, "domains": [],
                                  "default_domain": ""}
             source, domain, override, group_id = names.artifact_id, "", camel(names.artifact_id), names.group_id
-            how = "root pom"
+            how = names_source
             try:
                 rules = load_rules(fw_name, overlay)
             except Exception as e:  # noqa: BLE001
@@ -1406,13 +1426,16 @@ class Orchestrator:
             return self._convert_unavailable(report, f"{problem} and convert.package_root is not set",
                                              "set convert.package_root")
         else:
-            log.info("접수: 사내 규정 전환 - 루트 pom의 이름을 쓰지 못해 convert.package_root를 씀 (%s)", problem)
+            log.info("접수: 사내 규정 전환 - pom의 이름을 쓰지 못해 convert.package_root를 씀 (%s)", problem)
             source = self._entered_project_name()
             domain = cv.project_domain(source, ccfg.domains)
             override, group_id, how = "", ccfg.group_id.strip(), "convert.package_root"
         if self._dry_run:
-            self.ws.journal({"event": "framework_convert_skipped", "reason": "dry_run", "source_name": source,
-                             "names_from": how})
+            if forced and self._dry_nothing_to_carry(pipeline, rules):
+                # 실제 실행이라도 옮길 것이 없어 건너뛸 트리다. 실제 실행과 같은 줄과 저널을 남긴다
+                return self._convert_skipped(report, None, fw_name, candidates=candidates, reason=cv.SKIP_NO_CARRY)
+            self.ws.journal({"event": "framework_convert_skipped", "reason": cv.SKIP_DRY_RUN, "source_name": source,
+                             "names_from": how, "forced": forced, "chosen": self._framework_mode_chosen})
             log.info("접수: 사내 규정 전환 - dry run이라 작업 트리를 바꾸지 않음")
             return True
         versions: dict[str, str] = {}
@@ -1436,7 +1459,8 @@ class Orchestrator:
             java_version=str(getattr(target, "java_version", "21") or "21"),
             boot_version=str(getattr(target, "spring_boot_version", "") or ""), group_id=group_id,
             version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}),
-            **self._carry_options(ccfg, lookup))
+            force=forced, **self._carry_options(ccfg, lookup))
+        self._convert_names_from = how
         # 같은 프로세스가 빌드 뒤 옮겨 쓰기 단계에서 같은 규칙과 옵션으로 다시 계산한다
         self._convert_rules, self._convert_options = rules, options
         conv_dir = self.ws.run_dir / cv.CONVERT_DIR
@@ -1458,10 +1482,30 @@ class Orchestrator:
             log.error("framework conversion: %s", broken)
             return self._convert_failed(report, broken, "kept")
         if not getattr(result, "converted", False):
-            return self._convert_skipped(report, result, fw_name)
+            if forced:
+                return self._convert_skipped(report, result, fw_name, candidates=candidates, reason=cv.SKIP_NO_CARRY)
+            # 전환할 것이 있다고 본 트리에서 파이프라인이 아무것도 만들지 않은 경우다. 문장은 이전과 같다
+            return self._convert_skipped(report, result, fw_name, reason=cv.SKIP_NOTHING, policy=False)
         # 원본 web.xml은 트리를 바꾸기 전에 읽는다. 바꾼 뒤에는 as-is 파일이 작업 트리에 없다
-        self._webxml_left = self._convert_web_xml()
+        self._webxml_left = self._convert_web_xml(rules)
         return self._swap_and_commit(report, result, fw_name, out_root)
+
+    def _dry_nothing_to_carry(self, pipeline: Any, rules: Any) -> bool:
+        """dry run에서 강제 전환할 트리에 옮길 것이 없는지 파이프라인에 묻는다. 읽기만 한다.
+        파이프라인에 확인 함수가 없거나 확인이 실패하면 False를 반환한다.
+
+        `pipeline.nothing_to_carry(root, rules)`: the same decision as the forced conversion's own `converted=False`
+        (no Java source, no JSP / static file). Only the dry run asks; a real run learns it from `convert_project`
+        (no second scan). `rules` is what the real run would pass at this point on either name path (root / top pom:
+        reloaded with the pom's package; `convert.package_root`: the rules loaded first)."""
+        fn = getattr(pipeline, "nothing_to_carry", None)
+        if not callable(fn):
+            return False
+        try:
+            return fn(self.ws.root, rules) is True
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 dry run 저널을 그대로 남긴다
+            log.debug("framework conversion: nothing_to_carry failed: %s", type(e).__name__)
+            return False
 
     def _carry_options(self, ccfg: Any, lookup: Any) -> dict[str, Any]:
         """원본 코드를 옮기는 데 필요한 전환 옵션을 반환한다. ``convert.carry_own``이 꺼져 있으면 끈 값만 반환한다.
@@ -1508,12 +1552,15 @@ class Orchestrator:
             log.debug("framework conversion: bundled jars not listed: %s", type(e).__name__)
             return None
 
-    def _convert_web_xml(self) -> Any:
+    def _convert_web_xml(self, rules: Any = None) -> Any:
         """전환 결과에 없을 원본 web.xml 선언을 모은다. 값은 담지 않는다. 예외를 던지지 않는다.
         IDE 복사본 폴더는 접수가 무시하는 것과 같게 뺀다. 모으다 실패하면 모른다는 행 하나를 반환한다.
+        백업 폴더로 보는 낱말은 전환에 쓴 규칙에서 읽는다. 읽지 못하면 낱말 없이 모은다.
 
         Rows: `sbmig.fwconvert.webxml_left.collect` on the as-is tree (read before `_swap_and_commit`; after the
-        commit the aside folder is removed). Contract: docs/INTERFACES.md "v2.1z-dm"."""
+        commit the aside folder is removed). `backup_words` = `naming.backup_words(rules)` of the rules passed to
+        `convert_project`, so that the carry and `collect` agree on which loose `web.xml` is a backup; when the
+        words cannot be read, `collect` runs without the keyword. Contract: docs/INTERFACES.md "v2.1z-dm" and "v2.1z-dq" part 3."""
         from sbmig.fwconvert import webxml_left
         try:
             from sbmig.analyze.pom_parser import find_stray_pom_copies
@@ -1521,8 +1568,15 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 복사본을 못 찾으면 빼지 않고 읽는다
             log.debug("stray pom detection failed: %s", type(e).__name__)
             strays = []
+        extra: dict[str, Any] = {}
         try:
-            return webxml_left.collect(self.ws, skip_dirs=strays)
+            from sbmig.fwconvert.naming import backup_words
+            extra["backup_words"] = list(backup_words(rules))
+        except Exception as e:  # noqa: BLE001 - 낱말을 읽지 못하면 낱말 없이 모은다
+            log.debug("framework conversion: backup words not read: %s", type(e).__name__)
+            extra = {}
+        try:
+            return webxml_left.collect(self.ws, skip_dirs=strays, **extra)
         except Exception as e:  # noqa: BLE001 - 모으지 못하면 없다고 하지 않는다
             log.warning("framework conversion: web.xml declarations not collected: %s", type(e).__name__)
             return webxml_left.unknown()
@@ -1757,24 +1811,44 @@ class Orchestrator:
         self.ws.journal(ev)
         return False
 
-    def _convert_skipped(self, report: RunReport, result: Any, fw_name: str, *, candidates: int = 0) -> bool:
-        """전환할 파일이 없어서 트리를 그대로 두고 계속한다. 저널 한 줄과 인수인계 한 줄을 남긴다.
-        이름은 프레임워크 파일 같은데 하나도 읽지 못했으면(``candidates``) 그 사실을 그대로 적는다."""
+    def _convert_skipped(self, report: RunReport, result: Any, fw_name: str, *, candidates: int = 0,
+                         reason: str = "", policy: bool = True) -> bool:
+        """전환하지 않고 트리를 그대로 둔 채 계속한다. 저널 한 줄과 인수인계 한 줄을 남긴다.
+        처리 방법을 직접 고른 실행이면 왜 전환하지 않았는지 말하는 문장을 인수인계 맨 앞에 넣는다.
+        고르지 않은 실행은 이전과 같은 문장을 끝에 붙인다.
+
+        `reason`: one of `cv.SKIP_NOTHING`, `SKIP_UNREADABLE`, `SKIP_CARRY_OFF`, `SKIP_NO_CARRY` (empty = derived from
+        `candidates` as before). `policy=False` = the skip was not the force decision (a convertible tree whose
+        pipeline produced nothing): the old line is written even for a chosen run, because the chosen sentence
+        would claim a setting that did not decide. Journal `framework_convert_skipped` with `chosen` (the run chose
+        the way) and `policy` (the force decision skipped it; the page shows its chosen notice only for both). Contract:
+        docs/INTERFACES.md "v2.1z-dq" part 4."""
         from sbmig.loop import convert as cv
         if result is not None:
             report.conversion = cv.conversion_info(result, fw_name)
         cv.remove_empty_dirs(self.ws.run_dir / cv.CONVERT_DIR)
         unreadable = candidates > 0
-        self.ws.journal({"event": "framework_convert_skipped",
-                         "reason": "nothing readable" if unreadable else "nothing to convert",
+        if not reason:
+            reason = cv.SKIP_UNREADABLE if unreadable else cv.SKIP_NOTHING
+        chosen = bool(self._framework_mode_chosen)
+        self.ws.journal({"event": "framework_convert_skipped", "reason": reason, "chosen": chosen, "policy": policy,
                          "candidates": candidates,
                          "counts": dict(getattr(result, "counts", None) or {}),
                          "errors": [str(e) for e in getattr(result, "errors", None) or []][:50]})
-        if unreadable:
+        if reason == cv.SKIP_CARRY_OFF:
+            log.info("접수: 사내 규정 전환 - 서비스 XML과 SQL 파일이 없고 convert.carry_own이 꺼져 있어 프로젝트를 그대로 둠")
+        elif reason == cv.SKIP_NO_CARRY:
+            log.info("접수: 사내 규정 전환 - 서비스 XML, SQL 파일, 옮길 소스와 화면 파일이 없어 프로젝트를 그대로 둠")
+        elif unreadable:
             log.info("접수: 사내 규정 전환 - 프레임워크 파일로 보이는 파일 %d개를 하나도 읽지 못해 프로젝트를 그대로 둠",
                      candidates)
         else:
             log.info("접수: 사내 규정 전환 - 전환할 서비스 XML과 SQL 파일이 없어 프로젝트를 그대로 둠")
+        if chosen and policy:
+            line = cv.chosen_skipped_line(reason, candidates)
+            if line not in report.manual_followups:
+                report.manual_followups.insert(0, line)
+            return True
         line = cv.unreadable_line(candidates) if unreadable else cv.SKIPPED_LINE
         if line not in report.manual_followups:
             report.manual_followups.append(line)
@@ -1784,7 +1858,8 @@ class Orchestrator:
         """전환한 결과를 기록한다. 플래그, 저널, ``report.conversion``, convert/queue.json과 summary.json을 남긴다.
         코드 변경 화면과 changes.patch의 기준 커밋을 전환 커밋으로 정한다."""
         from sbmig.loop import convert as cv
-        info = cv.conversion_info(result, fw_name, sha)
+        before = list(report.manual_followups)
+        info = cv.conversion_info(result, fw_name, sha, names_from=self._convert_names_from)
         left = getattr(self, "_webxml_left", None)
         if left is not None:
             info.web_xml = [dict(r) for r in left.rows]
@@ -1793,6 +1868,8 @@ class Orchestrator:
         cv.apply_carry(info, result, self.cfg)
         report.conversion = info
         self._flag(cv.FLAG_CONVERTED)
+        if info.forced:
+            self._flag(cv.FLAG_FORCED)
         self.ws.change_base_commit = sha
         conv_dir = self.ws.run_dir / cv.CONVERT_DIR
         try:
@@ -1810,7 +1887,8 @@ class Orchestrator:
         self.ws.journal({"event": "framework_converted", "framework": info.framework, "project": info.project,
                          "package": info.package, "modules": list(info.modules), "counts": dict(info.counts),
                          "queue": int(info.queue_total), "errors": len(info.errors), "datasource": info.datasource,
-                         "commit": sha, "removed": removed})
+                         "commit": sha, "removed": removed, "forced": bool(info.forced),
+                         "names_from": info.names_from})
         log.info("접수: 사내 규정 전환 완료 - %s (%s), 모듈 %s, 확인 항목 %d건, 오류 %d건", info.project, info.package,
                  ", ".join(info.modules), info.queue_total, len(info.errors))
         self._convert_carry_notes(report, info)
@@ -1828,7 +1906,23 @@ class Orchestrator:
                          ", ".join(f"{k} {v}" for k, v in left.counts.items()))
                 if webxml not in report.manual_followups:
                     report.manual_followups.insert(1 if line and line in report.manual_followups else 0, webxml)
+        if info.forced:
+            self._forced_lines(report, before)
         return True
+
+    def _forced_lines(self, report: RunReport, before: list[str]) -> None:
+        """서비스 XML과 SQL 파일 없이 전환한 실행의 인수인계 문장을 전환의 첫 문장 바로 뒤에 넣는다.
+        이름만 프레임워크 파일 같은 파일이 있었으면 그 사실을 말하는 문장을 이어서 넣는다.
+        전환이 남긴 문장이 없으면 끝에 붙인다."""
+        from sbmig.loop import convert as cv
+        lines = [cv.FORCED_LINE]
+        if self._convert_candidates > 0:
+            lines.append(cv.forced_unreadable_line(self._convert_candidates))
+        lines = [ln for ln in lines if ln not in report.manual_followups]
+        seen = set(before)
+        first = next((i for i, ln in enumerate(report.manual_followups) if ln not in seen), None)
+        at = len(report.manual_followups) if first is None else first + 1
+        report.manual_followups[at:at] = lines
 
     def _convert_carry_notes(self, report: RunReport, info: Any) -> None:
         """원본 코드를 옮긴 결과를 플래그, 인수인계 두 줄, 저널 한 줄로 남긴다. 옮긴 것도 행도 없으면 아무것도 하지 않는다.

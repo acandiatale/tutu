@@ -112,8 +112,8 @@ def test_guide_block_holds_the_facts_counts_steps_and_database():
     s = section(render_markdown(report(), "ko"), TITLE)
     for x in ("`myShop`", "`com.example.myShop`", "`myShop-boot`, `myShop-domain`, `myShop-service`, `myShop-store`",
               "| 서비스 | 4 |", "| SQL 묶음(mapper) | 3 |", "| SQL 문 | 27 |", "| 화면(JSP) | 12 |", "| 정적 파일 | 40 |",
-              "| 주소를 바꾼 스크립트 | 6 |", "| 화면 컨트롤러 | 3 |",
-              "구조 정리(사내 부모 pom과 필수 아티팩트 적용), 구조 검토, 빌드와 빌드 오류 수정",
+              "| 주소를 바꾼 스크립트 | 6 |", "| 새로 만든 화면 컨트롤러 | 3 |",
+              "구조 정리(사내 부모 pom과 필수 아티팩트 적용), 구조 검토, 빌드",
               "Oracle 연결 정보를 찾아", "`SPRING_DATASOURCE_PASSWORD`", "`convert/queue.json`"):
         assert x in s, x
     assert "resources" not in s and "| queue" not in s
@@ -299,6 +299,7 @@ from sbmig.core.models import BuildResult, Phase, PhaseResult  # noqa: E402
 
 COMPLETE_KO = ("만든 프로젝트는 이어서 다른 Spring Boot 프로젝트와 같은 순서로 처리했습니다. 순서는 자동 변환(OpenRewrite), "
                "구조 정리(사내 부모 pom과 필수 아티팩트 적용), 구조 검토, 빌드와 빌드 오류 수정입니다.")
+COMPLETE_NO_FIX_KO = COMPLETE_KO.replace("빌드와 빌드 오류 수정입니다.", "빌드입니다.")
 
 
 def _build(ok: bool = True) -> BuildResult:
@@ -306,16 +307,25 @@ def _build(ok: bool = True) -> BuildResult:
                        log_path="")
 
 
-def _phases(*steps: str) -> list[PhaseResult]:
-    return [PhaseResult(phase=Phase.TRANSFORM, step_ids=list(steps))]
+def _phases(*steps: str, fix: bool = False) -> list[PhaseResult]:
+    from sbmig.core.models import DecisionKind, FixAttempt, TriageDecision
+    att = [FixAttempt(id="a1", phase=Phase.VERIFY, iteration=1, cluster_id="case:c1", outcome="build_ok",
+                      decision=TriageDecision(cluster_id="case:c1", kind=DecisionKind.SCRIPT))] if fix else []
+    return [PhaseResult(phase=Phase.TRANSFORM, step_ids=list(steps), attempts=att)]
 
 
 def test_complete_run_keeps_the_full_sentence():
-    r = report(final_build=_build(), phases=_phases("transform.rewrite", "restructure.boot_pom", "restructure.review",
-                                                    "verify.build"))
+    steps = ("transform.rewrite", "restructure.boot_pom", "restructure.review", "verify.build")
+    r = report(final_build=_build(), phases=_phases(*steps, fix=True))
     assert COMPLETE_KO in render_markdown(r, "ko")
     assert "- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), structure review, build and " \
            "fix loop, as for any multi-module Spring Boot project" in render_markdown(r, "en")
+    # no fix-loop attempt: the build stage is named as what ran (rule 6 of v2.1z-cm)
+    r = report(final_build=_build(), phases=_phases(*steps))
+    ko, en = render_markdown(r, "ko"), render_markdown(r, "en")
+    assert COMPLETE_NO_FIX_KO in ko and "빌드 오류 수정" not in ko.split("## 확인해 주세요")[0]
+    assert "- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), structure review, the build, " \
+           "as for any multi-module Spring Boot project" in en
 
 
 def test_stopped_run_names_what_ran_and_what_did_not():
@@ -341,8 +351,8 @@ def test_aborted_after_a_build_says_it_ended_early():
     r = report(success=False, final_build=_build(False), flags=["framework-converted", "aborted"],
                phases=_phases("transform.rewrite", "restructure.boot_pom", "restructure.review@svc", "verify.build"),
                manual_followups=["run aborted: internal error: x"])
-    assert ("만든 프로젝트는 이어서 자동 변환(OpenRewrite), 구조 정리(사내 부모 pom과 필수 아티팩트 적용), 구조 검토, 빌드와 "
-            "빌드 오류 수정까지 진행했지만 실행이 중간에 끝났습니다.") in render_markdown(r, "ko")
+    assert ("만든 프로젝트는 이어서 자동 변환(OpenRewrite), 구조 정리(사내 부모 pom과 필수 아티팩트 적용), 구조 검토, "
+            "빌드까지 진행했지만 실행이 중간에 끝났습니다.") in render_markdown(r, "ko")
     assert "the run ended early (see Result at the top)" in render_markdown(r, "en")
 
 
@@ -403,16 +413,16 @@ def test_generated_project_row_replaces_as_is_in_a_converted_run():
 def test_partial_sentence_particle_follows_the_last_stage():
     r = report(success=False, final_build=None, phases=_phases("transform.rewrite", "restructure.boot_pom", "verify.build"),
                flags=["framework-converted", "aborted"], manual_followups=["run aborted: stop requested"])
-    assert "빌드와 빌드 오류 수정까지 진행했고, 구조 검토는 하지 않은 채 실행이 끝났습니다." in render_markdown(r, "ko")
+    assert "빌드까지 진행했고, 구조 검토는 하지 않은 채 실행이 끝났습니다." in render_markdown(r, "ko")
 
 
 def test_complete_run_without_a_review_step_lists_only_what_ran():
     r = report(final_build=_build(), phases=_phases("transform.rewrite", "restructure.boot_pom", "verify.build"))
     ko, en = render_markdown(r, "ko"), render_markdown(r, "en")
     assert ("만든 프로젝트는 이어서 다른 Spring Boot 프로젝트와 같은 순서로 처리했습니다. 순서는 자동 변환(OpenRewrite), 구조 "
-            "정리(사내 부모 pom과 필수 아티팩트 적용), 빌드와 빌드 오류 수정입니다.") in ko
+            "정리(사내 부모 pom과 필수 아티팩트 적용), 빌드입니다.") in ko
     then = next(x for x in en.splitlines() if x.startswith("- Then:"))
-    assert then == ("- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), build and fix loop, as "
+    assert then == ("- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), the build, as "
                     "for any multi-module Spring Boot project")
 
 
@@ -422,10 +432,10 @@ def test_complete_run_with_a_failed_final_build_does_not_read_as_a_success():
     ko, en = render_markdown(r, "ko"), render_markdown(r, "en")
     sentence = next(x for x in ko.splitlines() if x.startswith("만든 프로젝트는"))
     assert sentence.startswith("만든 프로젝트는 이어서 자동 변환(OpenRewrite), 구조 정리(사내 부모 pom과 필수 아티팩트 적용), "
-                               "구조 검토, 빌드와 빌드 오류 수정을 진행했습니다. 그 결과는 맨 위 표의 결과 칸을 봐 주세요.")
+                               "구조 검토, 빌드를 진행했습니다. 그 결과는 맨 위 표의 결과 칸을 봐 주세요.")
     for word in ("처리했습니다", "같은 순서", "통과", "성공"):
         assert word not in sentence, word
     then = next(x for x in en.splitlines() if x.startswith("- Then:"))
-    assert then == ("- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), structure review, build "
-                    "and fix loop ran (the outcome is in Result at the top)")
+    assert then == ("- Then: OpenRewrite, company restructure (parent pom, mandatory artifacts), structure review, the "
+                    "build ran (the outcome is in Result at the top)")
     assert "as for any" not in then

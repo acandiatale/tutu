@@ -1,0 +1,32 @@
+# Per-fixture config override (fw-convert-outside), appended after config/artifacts.local-e2e.yml.
+# The hard company shape WITHOUT framework files, handled the conversion way: no pom.xml at the project root,
+# APP/WEB/pom.xml compiles ../../DEV/src through a custom compiler execution and assembles the WAR with antrun from
+# DEV/config and DEV/public_html. A pom declares the framework core, but the tree holds no service XML and no SQL file
+# of the framework (docs/INTERFACES.md "v2.1z-dq").
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+# The fixture runner passes no --framework-mode, so the way is only the server's default here: `always` converts the
+# tree anyway (`chosen`, the default, would leave it as uploaded). The carry (convert.carry_own) and the port step
+# (convert.port) keep their defaults (on).
+convert:
+  force: always
+# The company layout with role parents, as fw-convert-port.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role structure_review);
+# llm-002 / llm-003 answer the port step (replay_role port, match "^port: <FQN>$") for the two classes that use the
+# framework (BadgePrinter, HealthProbe).
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-convert-outside/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-convert-outside

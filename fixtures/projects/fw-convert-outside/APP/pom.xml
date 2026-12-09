@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Aggregator; there is no pom at the project root. The conversion takes the generated project's names from this
+       top pom: groupId com.example.roster, artifactId roster-app -> project rosterApp, package com.example.roster.rosterApp. -->
+  <groupId>com.example.roster</groupId><artifactId>roster-app</artifactId><version>1.0.0</version><packaging>pom</packaging>
+  <modules>
+    <module>WEB</module>
+  </modules>
+</project>

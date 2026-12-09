@@ -57,6 +57,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-convert-webxml",                        # v2.1z-dm: the same conversion with a web.xml that declares things
              "fw-convert-beans",                         # v2.1z-do: the conversion carries own classes, libraries, beans
              "fw-convert-port",                          # v2.1z-dp: the LLM rewrites the classes left for the framework
+             "fw-convert-rootless",                      # v2.1z-dq: the conversion on the company layout, names from APP/pom.xml
+             "fw-convert-outside",                       # v2.1z-dq: no service XML / SQL file (forced), sources in DEV/src
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
              "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
@@ -144,6 +146,8 @@ BUILD_MATRIX = [
     ("fw-convert-webxml", ".", "8", "convert"),        # v2.1z-dm: fw-convert-basic + web.xml declarations (same reason)
     ("fw-convert-beans", ".", "8", "convert"),         # v2.1z-do: fw-convert-basic + own classes and beans (same reason)
     ("fw-convert-port", ".", "8", "convert"),          # v2.1z-dp: own classes on the framework, rewritten by the LLM (same reason)
+    ("fw-convert-rootless", "APP", "21", "libs"),      # v2.1z-dq: no activity class of the project: builds as uploaded
+    ("fw-convert-outside", "APP", "21", "libs"),       # v2.1z-dq: APP/WEB compiles ../../DEV/src (FwStrings / FwResult only)
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
@@ -182,14 +186,22 @@ FLOOR_OVERRIDES = {"fw-floor-refused": {"framework": {"artifacts", "min_supporte
 CONVERT_OVERRIDES = {n: {"framework": {"artifacts", "mode"},
                          "layout": {"module_dir", "boot_module", "comp_module", "front_module", "boot_as_is"},
                          "artifacts": {"boot_parent", "comp_parent"}} for n in ("fw-convert-basic", "fw-convert-webxml",
-                                                                                 "fw-convert-beans", "fw-convert-port")}
+                                                                                 "fw-convert-beans", "fw-convert-port",
+                                                                                 "fw-convert-rootless",
+                                                                                 "fw-convert-outside")}
 # v2.1z-dp: fw-convert-beans stays the comparison without the LLM step (convert.port: false); fw-convert-port runs it
 # with the default
 CONVERT_OVERRIDES["fw-convert-beans"]["convert"] = {"port"}
-CONVERT_PORT = {"fw-convert-basic": True, "fw-convert-webxml": True, "fw-convert-beans": False, "fw-convert-port": True}
-# the generated project's name (camelCase of the root artifactId)
+# v2.1z-dq: fw-convert-outside has no framework file and the fixture runner passes no --framework-mode: force always
+CONVERT_OVERRIDES["fw-convert-outside"]["convert"] = {"force"}
+CONVERT_PORT = {"fw-convert-basic": True, "fw-convert-webxml": True, "fw-convert-beans": False, "fw-convert-port": True,
+                "fw-convert-rootless": True, "fw-convert-outside": True}
+CONVERT_FORCE = {"fw-convert-outside": "always"}           # every other conversion fixture keeps the default `chosen`
+# the generated project's name (camelCase of the root artifactId; v2.1z-dq: of the top pom APP/pom.xml without one)
 CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp",
-                    "fw-convert-port": "deskApp"}
+                    "fw-convert-port": "deskApp", "fw-convert-rootless": "parcelApp", "fw-convert-outside": "rosterApp"}
+# v2.1z-dq: no pom at the upload root: the names come from this top pom
+CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": "APP/pom.xml"}
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
@@ -728,6 +740,9 @@ def test_post_check_paths_exist_in_fixture(name: str):
                 continue
             if generated and generated.fullmatch(spec["path"]):
                 continue                  # v2.1z-cl: a file of the generated project, written at intake
+            if generated and spec["path"] == "pom.xml" and name in CONVERT_TOP_POMS:
+                assert not (FIXTURES / name / "pom.xml").exists(), name
+                continue                  # v2.1z-dq: no as-is root pom; the generated project's root pom
             if name in UPGRADE_GENERATED and UPGRADE_GENERATED[name].fullmatch(spec["path"]):
                 continue                  # v2.1z-cn: written by the framework upgrade at intake
             if kind == "file_same_as":
@@ -753,7 +768,8 @@ def test_post_check_paths_exist_in_fixture(name: str):
                 # the run directory's files beside the migrated project/ (v2.1z-co: the delivered patch and diff view)
                 assert spec["path"] in ("../report.md", "../errors.md", "../changes.patch", "../codediff/index.json",
                                         "../upgrade/items.json",
-                                        "../convert/carry.json", "../report.json", "../journal.jsonl",
+                                        "../convert/carry.json", "../convert/queue.json",
+                                        "../convert/summary.json", "../report.json", "../journal.jsonl",
                                         "../sbmig.log"), spec["path"]
                 continue
             if re.fullmatch(r"module/(comp|boot)-jar/pom\.xml", spec["path"]):
@@ -951,6 +967,7 @@ def test_fixture_config_override_keeps_8_optionals():
         cfg = _effective_cfg(name)
         assert cfg.framework.mode == "convert" and cfg.convert.enabled, name
         assert cfg.convert.port is CONVERT_PORT[name], name
+        assert cfg.convert.force == CONVERT_FORCE.get(name, "chosen") and cfg.convert.carry_own, name
         assert cfg.framework.matches("com.example.fw", "example-fw-core") and cfg.framework.display_name() == "Example"
         assert all(v == "" for v in cfg.convert.versions.values()), name     # looked up in the repository set
         for key in keys["layout"]:
@@ -1079,7 +1096,7 @@ def _check_port_answer(name: str, e: dict) -> None:
     assert len(lines) <= 8 and all(0 < len(x) <= 300 for x in lines), e["match"]
 
 
-PORT_FIXTURES = {"fw-convert-port"}
+PORT_FIXTURES = {"fw-convert-port", "fw-convert-outside"}
 
 
 def test_port_replay_shapes():
@@ -1105,6 +1122,55 @@ def test_port_replay_shapes():
     src = FIXTURES / "fw-convert-port" / "src/main/java/com/example/desk"
     assert "import javax.servlet.http.HttpServletRequest;" in (src / "web/MaskedUserResolver.java").read_text()
     assert "com.example.fw" not in (src / "support/AuditReport.java").read_text()
+
+
+def test_convert_top_pom_fixtures():
+    """v2.1z-dq: the two conversion fixtures without a root pom: the upload root holds no pom.xml, APP/pom.xml is the one
+    top pom (it aggregates WEB) and its groupId / artifactId give the generated project's names; fw-convert-rootless
+    holds framework files (a service XML, a SQL file), fw-convert-outside none at all."""
+    from sbmig.analyze.aggregator import top_poms
+    from sbmig.analyze.analyzer import PathView
+
+    for name, top in CONVERT_TOP_POMS.items():
+        d = FIXTURES / name
+        assert not (d / "pom.xml").exists(), name
+        assert [tp.path for tp in top_poms(PathView(d))] == [top], name
+        root = etree.parse(str(d / top)).getroot()
+        assert [m.text for m in root.iterfind("m:modules/m:module", NS)] == ["WEB"], name
+        gid, aid = root.findtext("m:groupId", namespaces=NS), root.findtext("m:artifactId", namespaces=NS)
+        project = CONVERT_PROJECTS[name]
+        assert aid.split("-")[0] + "App" == project and gid == "com.example." + aid.split("-")[0], name
+        assert {"top pom " + top} == {e["names_from"] for e in Expected.model_validate(_expected(name)).expect
+                                      .journal_events if e.get("event") == "framework_converted"}, name
+        for f in ("DB/01-schema.sql", "STATIC/index.html", "STATIC/css/common.css"):
+            assert (d / f).is_file(), (name, f)
+    framework_files = lambda d: [p for p in d.rglob("*") if p.name.endswith(("-service.xml", ".example_sql"))]  # noqa
+    assert len(framework_files(FIXTURES / "fw-convert-rootless")) == 2
+    assert framework_files(FIXTURES / "fw-convert-outside") == []
+    assert "example-fw-core" in (FIXTURES / "fw-convert-outside/APP/WEB/pom.xml").read_text(encoding="utf-8")
+
+
+def test_outside_replay_shapes():
+    """v2.1z-dq: fw-convert-outside's port answers: exactly the two classes of DEV/src that import the framework, one
+    answer each, both clean; the six other classes and the backup copy are never asked. The backup NameUtil under
+    DEV/backup/src differs from the DEV/src one the compiler execution builds: the WAR module compiles DEV/src, so no
+    folder is inferred and the backup is never looked at (expected.json pins that no row and no file names it)."""
+    src = FIXTURES / "fw-convert-outside" / "DEV/src"
+    users = sorted(p.relative_to(src).with_suffix("").as_posix().replace("/", ".") for p in src.rglob("*.java")
+                   if "import com.example.fw." in p.read_text(encoding="utf-8"))
+    assert users == ["com.example.roster.support.BadgePrinter", "com.example.roster.support.HealthProbe"]
+    assert len(list(src.rglob("*.java"))) - len(users) >= 5
+    entries = _replay("fw-convert-outside")[1:]
+    fq = lambda n: "^port: " + n.replace(".", "\\.") + "$"                       # noqa: E731
+    assert sorted(e["match"] for e in entries) == sorted(fq(u) for u in users)
+    for e in entries:
+        assert "com.example.fw" not in e["response"] and "<blocked>" not in e["response"], e["match"]
+    pom = (FIXTURES / "fw-convert-outside/APP/WEB/pom.xml").read_text(encoding="utf-8")
+    assert "<compileSourceRoot>${DIR_SRC}</compileSourceRoot>" in pom and "<DIR_SRC>${DIR_DEV}/src</DIR_SRC>" in pom
+    backup = FIXTURES / "fw-convert-outside/DEV/backup/src/com/example/roster/util/NameUtil.java"
+    real = src / "com/example/roster/util/NameUtil.java"
+    assert backup.read_bytes() != real.read_bytes() and "OLD-BACKUP" in backup.read_text(encoding="utf-8")
+    assert "package com.example.roster.util;" in backup.read_text(encoding="utf-8")
 
 
 def _run_script(code: str, root: Path, errors: list[dict]):

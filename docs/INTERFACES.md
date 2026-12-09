@@ -12754,20 +12754,34 @@ Code: `sbmig/loop/orchestrator.py` (`_run_guard`, `_intake_convert`, `_convert_s
 - **A forced conversion needs the carry.** With `convert.carry_own: false` the result would hold the pages only and
   the project's code would be gone, so such a tree is never forced: it is left as uploaded (reason `carry off`).
 - `ConvertOptions.force: bool = False`. With it `pipeline.convert_project`, `pipeline._stages` and
-  `pipeline._recarry_into` no longer return on "no SQL file and no activity service". One return stays: a tree that
-  also has no Java source and no JSP / static file gives `converted=False` (`nothing to carry`). Without `force`
-  every result is byte-identical to the one before (rule 1 of v2.1z-cm is unchanged for those runs).
+  `pipeline._recarry_into` no longer return on "no SQL file and no activity service". One return stays: a tree
+  whose inventory holds no JSP and no static file and that has no `.java` file the carry would look at
+  (`owncarry.has_java_sources`: under a declared source folder, or anywhere outside the test folders and
+  `SKIP_DIRS`) gives `converted=False` and the output folder is not touched (`nothing to carry`; `recarry` answers
+  with its existing error `recarry: nothing to convert in the tree`). The rule does not depend on `carry_own`: the
+  orchestrator never forces without it. Without `force` every result is byte-identical to the one before (rule 1
+  of v2.1z-cm is unchanged for those runs).
 - `ConvertResult.forced: bool`: True when the tree was converted and had no activity service and no converted SQL
   statement. What such a result holds: the skeleton and the four modules, the pages and static files, MyBatis
   mappers the project already had, and everything the carry brings (v2.1z-do); no generated service, mapper or REST
   address. The port step (v2.1z-dp) runs as for any conversion: it reuses the run's `ConvertOptions`, so `recarry`
   is not stopped either.
+- **A forced project without a database gets no database starters.** When the conversion is forced, no MyBatis
+  mapper exists and the datasource step found nothing configured, the skeleton leaves the JDBC starter and the
+  MyBatis starter out of the boot pom and the store pom (`generate_skeleton(..., database=False)`): with them and
+  no URL the application stops at start-up ("Failed to configure a DataSource"), which was measured on a made-up
+  tree. `application.yml` is unchanged. Every other conversion keeps both starters.
 - Flag `convert-forced` (not an attention code). `ConversionInfo.forced`. Journal `framework_converted` gains
   `forced` and `names_from` (part 2).
 - Order inside `_intake_convert`, unchanged up to the check: `convertible, candidates = _has_convertible(...)`;
-  not convertible and not forced → `_convert_skipped`; forced → go on with `force=True`. `candidates > 0` (files
-  named like framework files that could not be read as one) still adds `unreadable_line(candidates)` to the
-  hand-over of a forced conversion.
+  not convertible and not forced → `_convert_skipped`; forced → go on with `force=True` (`force=True` is passed
+  only for a tree that is not convertible). `candidates > 0` (files named like framework files that could not be
+  read as one) adds `forced_unreadable_line(candidates)` to the hand-over of a forced conversion, directly after
+  `FORCED_LINE`: `framework conversion: <n> files look like framework files by name, but none could be read as one;
+  nothing was generated from them` (`unreadable_line` says the tree was left as uploaded, which is false here).
+- A convertible tree whose pipeline still returns `converted=False` is skipped as before (`SKIPPED_LINE` at the end
+  of the hand-over, also in a chosen run): no setting decided that skip, so the chosen sentence would be false.
+  Journal `framework_convert_skipped` carries `policy: false` for exactly this case (part 4).
 
 ### Part 2: the names of a project without a root pom
 
@@ -12786,7 +12800,9 @@ Code: `sbmig/loop/orchestrator.py` (`_run_guard`, `_intake_convert`, `_convert_s
   `the top pom <path> cannot be read (<what>)`; `the top pom <path> has no artifactId`;
   `the top pom <path> has no groupId`; `the top pom <path>'s groupId '<g>' cannot be used as a package`;
   `the top pom <path>'s artifactId '<a>' cannot be used as a project name`.
-  The root pom's own sentences are unchanged.
+  The root pom's own sentences are unchanged. `top_poms` leaves out a pom the parser cannot read, so through a
+  run an unparsable top pom shows as "no root pom" (or its modules as separate top poms); the "cannot be read
+  (not well-formed XML)" form is reached only for a pom that parses for the reactor and not for the names.
 - On a problem `convert.package_root` is the fallback as before, and without it the run stops as before
   (`aborted:convert-unavailable`, `<problem> and convert.package_root is not set`). The three name settings are now
   for a project whose root pom AND top pom give no names.
@@ -12795,30 +12811,118 @@ Code: `sbmig/loop/orchestrator.py` (`_run_guard`, `_intake_convert`, `_convert_s
 
 ### Part 3: the carry finds what lies outside the folders the poms name
 
-All of it is inside the pure pipeline and applies to every conversion with `ConvertOptions.carry_own`; a tree whose
-files all lie where its poms say gives the same result as before.
+All of it is inside the pure pipeline and applies to every conversion with `ConvertOptions.carry_own`. **The three
+searches below (inferred source folders, detected web roots, loose `web.xml` files) are fallbacks for a tree whose
+build does not say where the thing is. In a tree whose WAR module compiles its sources, whose pages lie under a
+listed web root and whose `web.xml` declares something (or whose root context the rules of before find), none of
+the three runs and the conversion is the one of before, whatever else lies in the tree.** What still applies to
+every tree: the source roots a pom declares for the compiler (first point, (a)) and the lookup of an otherwise
+unresolved location by its path (last point). Why they are fallbacks: the first version of this part read
+everything wherever it lay, and measured beside the code before, a backup folder of an ordinary project then put
+an old `@Controller` into the result, imported a backup context file into the application and replaced a real page
+by its backup copy, and a stray `WEB-INF` folder under a documentation folder moved the application's own pages.
+What the code before already did with a backup folder of an ordinary tree is unchanged by this part (see "Not
+handled"). Inside a fallback, a folder with a backup-like name loses (sources, web roots, loose `web.xml` files).
 
 - **Java sources.** The carry's source folders are, in this order: (a) the folders the poms declare (as before:
   `<sourceDirectory>`, else `src/main/java`), plus the `compileSourceRoots` of a `maven-compiler-plugin`
   configuration or execution and the `<sources>` of `build-helper-maven-plugin:add-source`, resolved with the
   properties of the pom and its parents inside the tree (a value that leaves the tree, is absolute or keeps a
-  `${…}` is skipped); (b) **inferred folders**: for every `.java` file under none of (a), under no declared test
+  `${…}` is skipped); (b) **inferred folders, only when the poms do not say where the application's sources are**:
+  when a pom with packaging `war` (when the tree has none: any pom; `owncarry.application_compiles`) has a regular
+  `.java` file under one of its own declared main source folders, nothing is inferred and no file outside the
+  declared folders is read. Otherwise (every WAR
+  module compiles nothing: the IDE or Ant compiled the sources; a jar module beside it may have sources of its
+  own): for every `.java` file under none of (a), under no declared test
   folder (`<testSourceDirectory>`, else `src/test/java`; the existing `/src/test/` rule) and outside `SKIP_DIRS`,
   the folder its `package` line puts it in (path minus the package folders; a file whose path does not end with
-  its package's folders is its own row `unreadable`, never guessed). Inferred folders are ordered by the number of
-  `.java` files they hold, most first, then by path. A class found in an earlier folder wins; later copies are
-  `duplicate` rows naming the winner (as before).
-  Every inferred folder is named once in `ConvertResult.skipped`:
-  `<folder>: <n> Java source(s) outside the Maven source folders were treated as the project's sources`.
-  Bounded as the declared walk is (`JAVA_CAP`, links never followed, regular files only, one read of each file's
-  head for the package line with the existing size cap).
-- **Web roots.** A folder that holds a `WEB-INF` child (name compared without case, outside `SKIP_DIRS`, not the
-  tree root) is a web root for the whole conversion, beside the names of `files.webapp_roots`: its NAME is added to
-  that list for this run before any stage reads the rules (`convert_project` and `recarry` both), so the front-end
-  copy, the JSP path fix, the address map and the page controllers agree.
-- **`web.xml`.** A file named `web.xml` whose root element is `web-app` is read wherever it lies (a project that
-  assembles its WAR with antrun keeps it outside `WEB-INF`): by the context carry (its web root is unknown, see the
-  next point) and by `webxml_left.collect` (rows as for any other `web.xml`; `source` is its path).
+  its package's folders is its own row `unreadable`, never guessed). Inferred folders are ordered: a folder without
+  a backup-like path segment before a folder with one, then by the number of `.java` files they hold (most first),
+  then by path. A class found in an earlier folder wins; later copies are `duplicate` rows naming the winner (as
+  before). Backup-like (`naming.backup_like`): a segment of the inferred folder's path (the path above the package
+  folders, never a package folder) that, lower-cased and split at every character that is no letter or digit, has
+  a token of the rules' `files.backup_words` (shipped and built-in: `old`, `bak`, `backup`, `backups`, `copy`,
+  `archive`, `archived`, `orig`, `tmp`, `temp`, 백업, 복사본, 이전, 구버전; an overlay appends), a token that is
+  such a word followed only by digits (`backup2`, `bak01`, `old1`: numbered copies), or a token of six or
+  more digits (`old_src`, `src.bak`, `src_20240101`, `Copy of src`, `src_bak2` match; `oldsrc`, `golden`, `v2`
+  do not). Measured
+  with size alone: an old copy of the sources that held more files than the live folder won every class. Classes
+  that exist only in the backup-like folder are still carried, and that folder's line (below) says how many.
+  Every inferred folder the carry took a class from is named once in `ConvertResult.skipped`:
+  `<folder>: <n> Java source(s) outside the Maven source folders were treated as the project's sources`
+  (`<folder>` is `.` for the tree root). `<n>` counts the folder's files the carry took as the project's classes
+  (a carried class, or a class left with a row other than `duplicate` / `unreadable`); a folder where that is 0
+  gets no line, its rows already say what happened (a backup copy of the sources is such a folder). The row of a
+  file whose path does not end with its package's folders has the `ref`
+  `the package declaration does not match the file's folder`.
+  `${basedir}`, `${project.basedir}` and `${pom.basedir}` mean the pom's own folder; a value longer than 4096
+  characters after resolving is skipped; a compiler execution with phase `none` and a test-compile execution are
+  not read. Bounded as the declared walk is (`JAVA_CAP` files read, at most 500,000 files looked at, links never
+  followed, regular files only, one read of each file's first 256 KB for the package line). The port step sees the
+  same folders (`owncarry.carry_roots`).
+- **Web roots.** The names of `files.webapp_roots` are the "listed" roots, by name, as before. **A web root is
+  looked for only when no listed root holds a file the front-end copy would copy** (`pipeline.listed_front`: a JSP
+  or static file by `file_kind`, not an ignored name, not a static file inside `WEB-INF`, a regular file; the walk
+  stops at the first one, follows no link and looks at no more than 500,000 files). Then every folder that holds a
+  `WEB-INF` child (name compared without case, outside `SKIP_DIRS`, not the tree root, not already a listed root;
+  at most 200,000 folders, links never followed) is a "detected" root for the whole conversion (`convert_project`
+  and `recarry` both, through `pipeline.run_rules`). With a listed root that holds such a file, `run_rules` returns
+  the rules object it was given and the conversion is the one of before, whatever other folder has a `WEB-INF`
+  (a backup copy of the web root then lands at the top of the static folder by file name, as before; what that
+  does to a page of the same file name is in "Not handled"). **A detected
+  root is a folder path, not a name** (`files.webapp_root_paths`, only in rules a run derived): a file is under it
+  only when its path starts with that folder's path; a folder of the same name elsewhere, or inside another root,
+  is no root. A folder with a `WEB-INF` child that lies INSIDE another detected root is not a root either: the
+  outermost one decides and the inner folder's files keep their paths under it (measured with the deepest root
+  deciding: the inner folder's pages took the outer root's targets and were not copied). One helper finds a path's
+  web root
+  (`frontcopy.root_index`: listed by name, detected by path); the front-end copy, `recarry`'s copy plan and the JSP
+  path fix use it, and the page controllers are built from the copied targets. The generated static folder's own
+  web path is computed from the listed names alone, so a detected path cannot move it. When two files have the
+  same target, files under no root keep the order of before and come first; among detected roots a root without a
+  backup-like path segment (the rule of the Java sources) comes before one with, then the root with more files,
+  then the path order (`frontcopy.copy_order`). The loser is an `errors` entry naming the winner (`same target …
+  not copied`).
+- **`web.xml`.** When no regular `web.xml` of the tree says how the application is wired, a file named `web.xml`
+  whose root element is `web-app` is read wherever it lies (a project that assembles its WAR with antrun keeps the
+  real one outside `WEB-INF`, often beside a module `web.xml` that holds a display name and a welcome file only).
+  A regular `web.xml` is one under a `WEB-INF` folder, where the code before reads it (not under test sources or a
+  `SKIP_DIRS` folder); it counts when it declares a `servlet`, `filter`, `listener` or `context-param`, and also
+  when it cannot be read or parsed (unknown is never "declares nothing"). With one that counts, no other `web.xml`
+  is looked at and both modules give the result of before. **The same holds when the rules of before find a root
+  context on their own**: with no regular file that counts, the carry of before still takes its fallback roots (the
+  datasource step's bean file, an `applicationContext.xml` at a classpath root or in `WEB-INF`); when one of them
+  exists in a classpath or web folder, no loose `web.xml` is read (measured: a backup `web.xml` beside a stub module
+  file replaced the application's real context by the backup's). The context carry and `webxml_left.collect` take
+  the decision through one function (`ctxcarry.loose_web_xmls_allowed(root)`: the element rule
+  `reads_loose_web_xmls` and no such root; it answers False on any failure; `collect` uses it whether the carry
+  runs or not); they find the regular files with their own finders, so a regular file that exists only inside a
+  stray IDE copy folder counts for the carry alone, and the carry also knows the datasource step's real file, so a
+  datasource file found only through a name pattern a company added keeps the carry's result of before while
+  `collect` may still list the loose file's rows (rows only). **Among the loose files a backup loses, to a file that declares something**: when at
+  least one loose `web.xml` in a folder without a backup-like path segment (the rule of the Java sources,
+  `naming.backup_like` on the file's folder) DECLARES something (a servlet, filter, listener or context-param as a
+  direct child of `web-app`: the test of condition (a); a file that cannot be read or parsed does not count
+  here), a loose `web.xml` in a folder with such a segment is not read by either module:
+  no row, no location, no import, no lookup comes from it, and the carry names it once in `ContextCarry.skipped` /
+  `ConvertResult.skipped`: `<file>: a web.xml outside WEB-INF in a backup-like folder, not read` (shown under
+  "Files not read"). In every other case all loose files are read, as without the rule: every loose `web.xml` lies
+  in such a folder, or the ones outside declare nothing (a stub with a display name and welcome files beside the
+  real file in a folder called `web_orig`: measured, the first form of the rule read the stub alone and the
+  application lost its root context), or nothing can be said about them. Files in folders that are not
+  backup-like are looked at first, so the limit of 200 files looked at falls on the backup copies; the rule is
+  applied before the cut to 50, and the files read keep their path order. One function decides for both modules
+  (`ctxcarry.backup_web_xmls`). The word list is the one of the run's rules
+  (`backup_words` of `carry_context` and of `webxml_left.collect`, passed by the pipeline and the orchestrator;
+  without it the built-in list). Measured without the rule: a copy of the configuration folder (`config_old`) with
+  its own `web.xml` had its root context imported into the application beside the real one. A loose
+  file is read by the context carry (its web root is unknown, see the
+  next point) and by `webxml_left.collect` (rows as for any other `web.xml`; `source` is its path). Only the head
+  of such a file is read to see its root element; at most 200 files named `web.xml` outside `WEB-INF` are looked at
+  and at most 50 are read as one (past either bound: one `errors` entry, `more than 200 files named web.xml lie
+  outside WEB-INF; only the first 200 were looked at` / `more than 50 web.xml files lie outside WEB-INF; the rest
+  was not read`). Test sources and the build output folders are left out. Two `web.xml` files with the same
+  declarations give two rows; nothing is merged.
 - **Context and properties files by their declared path.** When a location resolves to no file by the existing
   rules (classpath folders, the web root), it is looked up once more by its path alone: the files of the tree whose
   path ends with the location's path (`classpath:a/b.xml` → `…/a/b.xml`; a web location `/WEB-INF/a/b.xml`, or one
@@ -12827,10 +12931,40 @@ files all lie where its poms say gives the same result as before.
   several: `unresolved` as before. No pattern (`*`, `?`) and no `${…}` is looked up this way. Every file found this
   way is named once in `ContextCarry.skipped` / `ConvertResult.skipped`:
   `<file>: taken for <location> by its path; no classpath or web folder of the tree holds it`.
-  The lookup never changes a location the existing rules resolve.
+  The lookup never changes a location the existing rules resolve. Only a file that lies outside every classpath
+  folder and every web folder of the tree can be taken this way (a file inside one is where the existing rules
+  already look). A location deeper than 16 path segments is not looked up. A relative import inside a taken file
+  resolves against the place the file lands. The line is written only for a file that was actually carried: a
+  dispatcher's file found by its path keeps its `web-layer` row and gets no line. The names in the line are masked
+  like every other name the carry prints.
 - **Not handled, said to the user:** static files under a folder that is no web root (`STATIC/…`) still land at the
   top of the static folder by file name (v2.1z-cm), and folders no rule reads (`DB/`) are in the run's first commit
-  only.
+  only. A WAR module that holds even one `.java` file of its own keeps the carry inside the declared folders: the
+  sources an IDE compiled from another folder of such a project are not found. Two loose `web.xml` files that name
+  the same location, each with its own file beside it, resolve nothing (`unresolved` rows name both). A backup copy
+  of the sources, of the web root or of the configuration folder is told from the live folder by its name alone
+  (`files.backup_words`); under a name the list does not know (`src_prev`, `src_2024`), the folder with more files
+  still wins and every loose `web.xml` is read, so the contexts each of them names are imported. The other way
+  round: a real `web.xml` in a folder with a backup-like name is not read when another loose `web.xml` declares
+  something, also when that other file declares no context (the line under "Files not read" names the file);
+  and a LIVE folder whose name is backup-like (`temp1`, `copy2`, `old`) comes after a copy under a name the list
+  does not know, however small that copy is (measured: the copy's class is carried and the live file is the
+  `duplicate` row; the copy's page takes the target and the live page is a `same target` line). The readers see
+  it only in those rows and in the line of the folder the sources were taken from. More than 200 loose `web.xml`
+  files outside backup-like folders: the ones past the limit are not looked at (the error line says so).
+  **As before this
+  increment, in every conversion:** a JSP under no web root lands at the top of the static folder by file name,
+  and when a page under a web root has the same file name, the generated page controller of that name renders the
+  top-level copy (measured on an ordinary tree with `src/main/webapp` and a copy `src/main/webapp_bak`, identical
+  with the code before: the backup's page answers at the page address, the real page lies under its folder and no
+  controller renders it). **The project's own controllers of a forced
+  conversion are carried but not registered when their component scan stood in the dispatcher's context file**
+  (rows `class:not-scanned` and `context:web-layer`, as in every conversion since the class carry): their addresses
+  answer 404 in the result (measured by starting `fw-convert-outside`), and the forced head of both reports says
+  so (part 4). A bean definition kept in a carried context file whose class neither the tree's sources nor a
+  library provides stops the application at start (measured on a tree with pages and settings and no sources:
+  the build passes, `ClassNotFoundException` at start); the standing sentence about starting covers it, no row
+  names the class.
 
 ### Part 4: what a reader is told
 
@@ -12838,27 +12972,77 @@ files all lie where its poms say gives the same result as before.
   names no setting):
   - `FORCED_LINE`, directly after the conversion's first line, when `ConversionInfo.forced`. Korean:
     「이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없어서 서비스 정의로 만든 코드는 없습니다. 프로젝트의
-    클래스, 라이브러리, 빈 설정, 화면 파일을 옮겨 Spring Boot 프로젝트로 만들었습니다.」
+    클래스, 라이브러리, Bean 설정, 화면 파일을 옮겨 Spring Boot 프로젝트로 만들었습니다.」 When there were
+    unreadable candidates, `forced_unreadable_line(n)` follows it: 「이름으로는 프레임워크 파일로 보이는 파일이 N개
+    있었지만 하나도 프레임워크 파일로 읽지 못해, 그 파일에서는 아무것도 만들지 않았습니다.」 "The conversion's first
+    line" = the first hand-over line this conversion added; when it added none, both go to the end.
   - `chosen_skipped_line(reason, candidates)`, FIRST in the hand-over, when the way was chosen for the run and
     the tree was left as uploaded. Four variants by reason (`nothing to convert` and `nothing readable` only with
     `convert.force: never`; `carry off`; `nothing to carry`). Korean, the common frame:
     「사내 규정으로 전환을 선택했지만 전환하지 않았습니다. <이유> 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법과
     같이 처리했습니다.」 with <이유> = 「이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없고, 이 서버는 그런
-    프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이름이 프레임워크 파일 같은 파일이 N개 있지만 하나도 읽지 못했고,
-    이 서버는 그런 프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이 프로젝트에는 사내 프레임워크의 서비스 XML도
+    프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이름으로는 프레임워크 파일로 보이는 파일이 N개 있지만 하나도
+    읽지 못했고, 이 서버는 그런 프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이 프로젝트에는 사내 프레임워크의 서비스 XML도
     SQL 파일도 없고, 이 서버는 프로젝트의 코드를 옮기지 않도록 설정되어 있습니다.」 / 「이 프로젝트에는 사내
     프레임워크의 서비스 XML도 SQL 파일도 없고, 옮길 자바 소스와 화면 파일도 없습니다.」
   - An unchosen run keeps `SKIPPED_LINE` / `unreadable_line` at their place (the end), unchanged.
-- Journal `framework_convert_skipped`: `chosen` (bool) and `reason` = `nothing to convert` | `nothing readable` |
-  `carry off` | `nothing to carry` | `dry_run`.
+- Journal `framework_convert_skipped`: `chosen` (bool: the run chose the way), `policy` (bool: the force decision
+  skipped it; false only for a convertible tree whose pipeline produced nothing) and `reason` = `nothing to
+  convert` | `nothing readable` | `carry off` | `nothing to carry` | `dry_run`. The dry-run event has no `policy`
+  and carries `forced` and `names_from` instead. A dry run never says `forced: true` for a tree the real run
+  would skip: when the conversion would be forced it asks `pipeline.nothing_to_carry(root, rules)` (read-only,
+  writes nothing, False on any failure: the same decision as the forced `convert_project`'s `converted=False`)
+  and on True ends like the real run, with the `nothing to carry` event and hand-over line. The one difference:
+  the dry run made no conversion result, so its event's `counts` and `errors` are empty and `report.conversion`
+  stays unset, where the real run fills them from the pipeline's result. A reader counts a
+  skip as "chosen and not done" only with `chosen` true and `policy` not false.
+- The abort reason for a project without any pom reads 「패키지 이름을 가져올 pom.xml을 프로젝트에서 찾지 못했고
+  convert.package_root도 설정되어 있지 않습니다. convert.package_root를 설정해 주세요.」 (it said 「루트 pom.xml이
+  프로젝트에 없고」 while only the root pom was read).
 - Reports (both renderers): the conversion section says in one sentence that nothing was generated from service
   definitions when `forced`; the English layout prints `names_from`, the Korean guide says where the names came
   from only for a top pom (「패키지와 프로젝트 이름은 `APP/pom.xml`에서 가져왔습니다.」). The Korean guide names no
-  setting.
+  setting. The conversion's `skipped` lines are shown as two lists: the lines of part 3 and the line of a static
+  file outside every web root (`… lands at the top of the static folder; no resource handler serves it`: the file
+  IS in the result) under "Files placed without a declared location" / 「둘 곳을 짐작해 정한 파일」
+  (`markdown.split_skipped`; translated in the guide), the rest under "Files not read" as before; the guide
+  translates the lines it has a pattern for (the framework-jar line `framework library: …: no jar found …` too)
+  and its lead says so when a line stays in English. A forced conversion's count table leaves out the counts that
+  are 0 (`markdown.conversion_counts`). **The forced head says what the run's record shows and no more**: the
+  screen files are named only when the counts hold a JSP or static file, the ajax sentence only with rewritten
+  scripts (`markdown.forced_screen_counts`), no JSP path claim (nothing records it); and when the carry left
+  controllers of the project unregistered (`class:not-scanned` rows whose annotation is `Controller` or
+  `RestController`; `markdown.forced_controllers_left`), the head says that N controllers were carried, are not
+  registered as beans and that their addresses do not answer in the result, with the reason sentence only when a
+  `context:web-layer` row exists (Korean: 「프로젝트가 직접 만든 컨트롤러 N개는 결과 프로젝트에 옮겼지만 아직
+  Bean으로 등록되지 않습니다. 그래서 이 컨트롤러가 받던 주소는 지금 결과에서 응답하지 않습니다. …」). The Korean
+  guide's 「확인해 주세요」 then has an item of its own, 「등록되지 않은 컨트롤러」, before the items
+  「옮기지 않은 원본 코드」 and 「옮긴 원본 코드」 (`guide_ko.forced_controllers_item`: the count, that the addresses do not answer, what
+  to do, where the list is; with generated page controllers it asks to compare the addresses first); a
+  conversion that is not forced, or a forced one without such a controller, keeps the checklist unchanged. The
+  English layout has no conversion checklist; its lead carries the sentence. The line of a loose `web.xml` in a
+  backup-like folder (part 3) is translated and stands under 「읽지 않은 파일」. In a forced
+  run the explanation of the not-registered group speaks of the generated page controllers (only when there are
+  any) instead of controllers generated from service definitions. The flag `convert-forced` has its sentence in
+  both reports' flag list. The stage sentence of every converted run names the build stage 「빌드」 / "the build"
+  when the fix loop left no attempt and 「빌드와 빌드 오류 수정」 / "build and fix loop" only when it did
+  (`markdown.fix_loop_ran`). A run whose way was chosen and whose tree was left as uploaded gets its own bold
+  head in the framework block instead of the reduced-scope sentence (the guide prints the translated hand-over
+  line there and does not repeat it under 「확인해 주세요」); it is found by the hand-over line
+  (`markdown.conversion_chosen_skipped`), so a stored report needs no new field.
+- Two older wordings changed because they are false or misleading once sources come from several folders: the
+  `class:duplicate` group no longer says "the first by upload path was carried" (the copy in the earlier SOURCE
+  FOLDER wins: declared folders, then inferred ones) but "only the file named under ref was carried" /
+  「같은 패키지에 같은 이름의 클래스가 원본에 둘 이상 있어 하나만 옮겼습니다. 옮긴 파일은 관련 이름에 적었습니다. 여기 적힌
+  파일이 맞는 쪽이면 결과 프로젝트의 파일을 바꿔 주세요.」; the Korean count row 「화면 컨트롤러」 is 「새로 만든 화면
+  컨트롤러」 (it counts the generated page controllers, not the project's own).
 - Page: the conversion notice of a forced run adds one sentence (no service XML / SQL file: pages and the project's
   code were carried); a run whose way was chosen and whose tree was left as uploaded shows a notice that says so
   and why, in the caution colour, in place of the plain reduced-scope notice (data: the run status
-  `conversion_skipped: {reason, chosen}` from the journal event, and the event itself while the run is live).
+  `conversion_skipped: {reason, chosen}` from the journal event, and the event itself while the run is live; once
+  `report.json` exists the field is given only when the report has a skip line, the reason from the journal first;
+  a remediation-only run never has it). The status's `conversion` object passes `forced` and `names_from` through
+  when the record has them.
 - Nothing here changes a verdict, an exit code or `SBMIG-RESULT`.
 
 ### Fixtures

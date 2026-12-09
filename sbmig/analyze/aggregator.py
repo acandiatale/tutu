@@ -17,6 +17,8 @@ or notes.
   dropped); `..\\DEV` module paths are normalised. Profile `<modules>` are not followed (the restructure /
   analyzer do not either): a module only reachable through a profile is listed by the aggregator and the
   profile duplicate goes through `dedupe_reactor`. Contract: `v2.1k`.
+* `top_poms(ws)` — the top poms `_plan` works from, each with the number of poms its `<modules>` reach; the
+  conversion takes a rootless project's names from them (docs/INTERFACES.md "v2.1z-dq" part 2).
 * `write_aggregator(ws, plan)` — writes `pom.xml` (packaging pom, `<modules>`, property `sbmig.project-name`).
 * `ear_without_modules(ws)` — the root pom is an EAR whose WAR / EJB / same-group modules are not in the tree:
   the reason to reject the run at intake, else None.
@@ -110,6 +112,33 @@ def _top_poms(poms: list[PomInfo]) -> list[PomInfo]:
     프로필 안의 ``<modules>``는 보지 않는다. 그래서 생기는 중복은 :func:`dedupe_reactor`가 지운다."""
     referenced = {_module_path(p, m) for p in poms for m in p.modules}
     return [p for p in poms if p.path not in referenced]
+
+
+@dataclass
+class TopPom:
+    """다른 pom이 모듈로 나열하지 않은 최상위 pom 하나를 담는 클래스.
+    ``reach``는 그 pom에서 ``<modules>``를 따라 도달하는 pom 수이고 자신도 센다."""
+    path: str                                 # 프로젝트 루트 기준 pom 경로
+    pom: PomInfo
+    reach: int
+
+    @property
+    def aggregates(self) -> bool:
+        """다른 pom을 모듈로 묶으면 True를 반환한다."""
+        return self.reach > 1
+
+
+def top_poms(ws: Any) -> list[TopPom]:
+    """프로젝트의 최상위 pom 목록을 깊이, 경로 순으로 반환한다. 루트 집계 pom을 계획할 때와 같은 기준이다.
+    IDE가 만든 모듈 복사본과 파싱하지 못한 pom은 빠진다.
+
+    Same set and order as `_plan` (`parse_poms`, `_top_poms`, sorted by depth then path); `reach` is the size of
+    `_subtree`. A root `pom.xml`, when the tree has one, is in the list like any other top pom: callers that look
+    for the top pom of a rootless tree leave it out. Raises what `parse_poms` raises."""
+    poms, _ = parse_poms(ws)
+    by_path = {p.path: p for p in poms}
+    tops = sorted(_top_poms(poms), key=lambda p: (p.path.count("/"), p.path))
+    return [TopPom(path=t.path, pom=t, reach=len(_subtree(t, by_path))) for t in tops]
 
 
 _EAR_SUFFIX_RE = re.compile(r"(?i)[-_.]?ear$")

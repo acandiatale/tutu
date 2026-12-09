@@ -174,7 +174,8 @@ def test_collect_reads_the_as_is_tree_and_leaves_stray_copies_and_build_output_o
                                                  "</listener></web-app>",
         "bin/WebContent/WEB-INF/web.xml": WEB_XML,
         "target/shop/WEB-INF/web.xml": WEB_XML,
-        "docs/web.xml": WEB_XML,
+        # a web.xml outside WEB-INF is read only when its root is web-app (test_webxml_left_outside.py)
+        "docs/web.xml": "<?xml version='1.0'?>\n<faces-config/>\n",
     })
     left = wl.collect(ws, skip_dirs=["bin"])
     assert left.files == ["WebContent/WEB-INF/web.xml", "admin/src/main/webapp/WEB-INF/web.xml"]

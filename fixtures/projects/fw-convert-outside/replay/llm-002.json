@@ -1,0 +1,6 @@
+{
+  "note": "port of BadgePrinter (one ask): the framework's string helpers written inline, setter kept",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.roster\\.support\\.BadgePrinter$",
+  "response": "<file path=\"com/example/roster/support/BadgePrinter.java\">\npackage com.example.roster.support;\n\n/** Prints a badge with the start of a name and the rest masked. Bean badgePrinter: keep. */\npublic class BadgePrinter {\n    private int keep = 2;\n\n    public void setKeep(int keep) {\n        this.keep = keep;\n    }\n\n    public String badge(String name) {\n        String shown = (name == null || name.isBlank()) ? \"guest\" : name.trim();\n        if (shown.length() > keep) {\n            shown = shown.substring(0, keep) + \"*\".repeat(shown.length() - keep);\n        }\n        return \"[\" + shown + \"]\";\n    }\n}\n</file>\n<assumptions>\nThe framework's defaultIfBlank treated a text of spaces as blank; String.isBlank also counts other Unicode white space as blank.\nThe framework's mask kept the first keep characters and replaced every other character by '*'; the inline code does the same.\n</assumptions>\n"
+}

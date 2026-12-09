@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+                           http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd">
+
+  <context:property-placeholder location="classpath:jdbc.properties,classpath:parcel.properties"
+                                ignore-unresolvable="true"/>
+
+  <!-- the datasource: moved to application.yml by the conversion -->
+  <bean id="dataSource" class="org.apache.commons.dbcp2.BasicDataSource" destroy-method="close">
+    <property name="driverClassName" value="${jdbc.driver}"/>
+    <property name="url" value="${jdbc.url}"/>
+    <property name="username" value="${jdbc.user}"/>
+    <property name="password" value="${jdbc.password}"/>
+  </bean>
+
+  <!-- own beans of plain classes: carried by the conversion -->
+  <bean id="trackingFormatter" class="com.example.parcel.support.TrackingFormatter">
+    <property name="prefix" value="PCL"/>
+  </bean>
+  <bean id="parcelSettings" class="com.example.parcel.support.ParcelSettings">
+    <property name="depot" value="${parcel.depot}"/>
+    <property name="maxWeight" value="${parcel.maxWeight}"/>
+  </bean>
+</beans>

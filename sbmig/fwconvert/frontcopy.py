@@ -3,10 +3,11 @@
 
 Contract: docs/FW-CONVERT.md sections 2.1 and 3.6 (scenario A12). Which files: ``*.jsp`` (``files.jsp_extensions``,
 default ``[.jsp]``, not in the shared rules file yet) and ``files.static_extensions``. The target path is the part after
-the LAST path segment named like one of ``files.webapp_roots`` (compared without case); a leading ``WEB-INF`` and a
+the LAST path segment named like one of ``files.webapp_roots`` (compared without case) or ending a folder path of
+``files.webapp_root_paths`` (the run's detected roots, exact by path; ``root_index``); a leading ``WEB-INF`` and a
 ``jsp`` folder directly after it are dropped; without a webapp root only the file name is kept. Everything lands under
 ``layout.static_dir``. A static file (not a JSP) inside ``WEB-INF`` is refused. Two sources with the same target (the
-comparison ignores case, because the result is opened on Windows and macOS too): the first in sorted order wins, the
+comparison ignores case, because the result is opened on Windows and macOS too): the first in ``copy_order`` wins, the
 next is an error entry; a file already on disk is never overwritten (exclusive create). Bytes are copied unchanged.
 A file whose real path (symbolic links resolved) leaves the source root is refused. Bad input never raises: it
 becomes an ``errors`` entry. ``decode_source`` is the one decoding rule of the brief, ``scan_limit``
@@ -27,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from sbmig.fwconvert.model import Layout, QueueItem
+from sbmig.fwconvert.naming import backup_like, backup_words
 from sbmig.fwconvert.rules import ConvertRules
 
 # 직접 순회할 때 들어가지 않는 폴더. 버전 관리, 빌드 결과, IDE 설정 폴더다
@@ -117,8 +119,7 @@ def target_rel(rel: str, rules: ConvertRules) -> str:
     webapp 루트 폴더가 여러 번 나오면 마지막 것 뒤의 경로를 쓴다. 바로 뒤의 ``WEB-INF``와 그 뒤의 ``jsp`` 폴더는 뺀다.
     webapp 루트 폴더가 없으면 파일 이름만 남긴다."""
     parts = [p for p in rel.split("/") if p]
-    roots = {r.lower() for r in rules.strs("files.webapp_roots")}
-    last = max((i for i, p in enumerate(parts[:-1]) if p.lower() in roots), default=-1)
+    last = root_index(parts, rules)
     if last < 0:
         return parts[-1] if parts else ""
     tail = parts[last + 1:]
@@ -128,6 +129,59 @@ def target_rel(rel: str, rules: ConvertRules) -> str:
         if len(tail) > 1 and tail[0] == "jsp":
             tail = tail[1:]
     return "/".join(tail)
+
+
+DETECTED_KEY = "files.webapp_root_paths"
+
+
+def detected_roots(rules: ConvertRules) -> list[str]:
+    """이번 전환에서 찾아낸 웹 루트 폴더의 경로를 반환한다. 원본 루트 기준이고 없으면 빈 목록이다."""
+    return [p.strip("/") for p in rules.strs(DETECTED_KEY) if p.strip("/")]
+
+
+def root_index(parts: list[str], rules: ConvertRules, detected: bool = True) -> int:
+    """경로 조각에서 마지막 웹 루트 폴더의 위치를 반환한다. 웹 루트가 없으면 -1이다.
+    규칙에 적힌 웹 루트는 이름으로 찾고, 찾아낸 웹 루트는 경로가 그 폴더로 시작할 때만 본다.
+
+    Every reader that turns a source path into a web path goes through here (``target_rel``, ``_web_path``,
+    ``copy_order``, the pipeline's ``static_tops`` and ``_copy_plan``). ``detected=False`` is for a path of the
+    generated tree (the static folder's own web path), which no detected root of the source tree may move."""
+    names = {r.lower() for r in rules.strs("files.webapp_roots")}
+    last = max((i for i, p in enumerate(parts[:-1]) if p.lower() in names), default=-1)
+    if detected:
+        for root in detected_roots(rules):
+            n = root.count("/") + 1
+            if n < len(parts) and "/".join(parts[:n]) == root:
+                last = max(last, n - 1)
+    return last
+
+
+def copy_order(candidates: list[str], rules: ConvertRules) -> list[str]:
+    """대상 경로가 겹칠 때 먼저 차지할 순서로 후보를 반환한다. 앞의 파일이 대상을 차지한다.
+    찾아낸 웹 루트가 없으면 받은 순서 그대로다. 있으면 찾아낸 웹 루트 밖의 파일이 먼저다.
+    찾아낸 웹 루트의 파일은 그 뒤에 온다. 백업 이름이 아닌 루트, 파일이 많은 루트, 경로 순서다.
+
+    Detected roots exist only when no listed web root holds a file the copy would copy (``pipeline.run_rules``), so
+    the files before them are files under no root (or files of a listed root the copy refuses anyway)."""
+    roots = detected_roots(rules)
+    if not roots:
+        return list(candidates)
+    first: list[str] = []
+    later: list[tuple[str, str]] = []
+    count: dict[str, int] = {}
+    for rel in candidates:
+        parts = [p for p in rel.split("/") if p]
+        i = root_index(parts, rules)
+        folder = "/".join(parts[:i + 1]) if i >= 0 else ""
+        if folder in roots:
+            later.append((folder, rel))
+            count[folder] = count.get(folder, 0) + 1
+        else:
+            first.append(rel)
+    words = backup_words(rules)
+    # 백업 이름의 루트는 크기와 상관없이 뒤로 간다
+    later.sort(key=lambda fr: (backup_like(fr[0], words), -count[fr[0]], fr[0], fr[1]))
+    return first + [rel for _f, rel in later]
 
 
 def _walk(src_root: Path) -> list[str]:
@@ -162,7 +216,7 @@ def copy_frontend(src_root: Path, out_root: Path, layout: Layout, rules: Convert
                   files: Optional[list[str]] = None) -> CopyResult:
     """원본의 JSP와 정적 파일을 ``layout.static_dir`` 아래로 복사한다.
     ``files``가 None이면 ``src_root``를 직접 순회한다. ``.git``, ``target`` 같은 폴더는 건너뛴다.
-    대상 경로가 겹치면 정렬 순서로 먼저 온 파일만 복사하고 나머지는 ``errors``에 남긴다.
+    대상 경로가 겹치면 ``copy_order``로 먼저 온 파일만 복사하고 나머지는 ``errors``에 남긴다.
     이미 있는 파일은 덮어쓰지 않는다. 읽지 못한 파일도 ``errors``에 남기고 계속 진행한다."""
     src_root, out_root = Path(src_root), Path(out_root)
     result = CopyResult()
@@ -179,6 +233,8 @@ def copy_frontend(src_root: Path, out_root: Path, layout: Layout, rules: Convert
                 continue
             candidates.append(clean)
         candidates = sorted(set(candidates))
+    # 찾아낸 웹 루트의 파일은 규칙에 적힌 웹 루트의 파일에게 대상을 내준다
+    candidates = copy_order(candidates, rules)
 
     static_dir = layout.static_dir.strip("/")
     taken: dict[str, str] = {}      # 대소문자를 무시한 대상 경로와 그 경로를 차지한 원본 경로
@@ -249,11 +305,10 @@ class JspPathResult:
     errors: list[str] = field(default_factory=list)
 
 
-def _web_path(rel: str, rules: ConvertRules) -> Optional[str]:
+def _web_path(rel: str, rules: ConvertRules, detected: bool = True) -> Optional[str]:
     """webapp 루트 폴더 기준의 웹 경로를 ``/``로 시작하게 반환한다. webapp 루트가 없으면 None이다."""
     parts = [p for p in rel.split("/") if p]
-    roots = {r.lower() for r in rules.strs("files.webapp_roots")}
-    last = max((i for i, p in enumerate(parts[:-1]) if p.lower() in roots), default=-1)
+    last = root_index(parts, rules, detected)
     if last < 0:
         return None
     return "/" + "/".join(parts[last + 1:])
@@ -293,7 +348,8 @@ def fix_jsp_paths(out_root: Path, layout: Layout, rules: ConvertRules,
     out_root = Path(out_root)
     result = JspPathResult()
     static_dir = layout.static_dir.strip("/")
-    static_web = _web_path(static_dir + "/x", rules)
+    # 생성한 정적 폴더의 경로라서 규칙에 적힌 웹 루트만 본다
+    static_web = _web_path(static_dir + "/x", rules, detected=False)
     if static_web is None:
         result.errors.append(f"{static_dir}: no webapp folder in the static folder's path")
         return result

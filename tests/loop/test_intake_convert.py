@@ -331,8 +331,8 @@ def test_refused_without_root_pom_and_package_root(cfg, tmp_path, pipeline):
     fake = pipeline()
     ws = _ws(tmp_path, pom=None)
     report = _orch(cfg, ws).run()
-    _assert_refused(report, ws, fake, "패키지 이름을 가져올 루트 pom.xml이 프로젝트에 없고 convert.package_root도 설정되어 "
-                                      "있지 않습니다. convert.package_root를 설정해 주세요.")
+    _assert_refused(report, ws, fake, "패키지 이름을 가져올 pom.xml을 프로젝트에서 찾지 못했고 convert.package_root도 "
+                                      "설정되어 있지 않습니다. convert.package_root를 설정해 주세요.")
 
 
 def test_empty_version_resolved_through_the_lookup(cfg, tmp_path, pipeline):
@@ -598,9 +598,13 @@ def test_a_generated_tree_without_root_pom_is_a_failed_conversion(cfg, tmp_path,
 # ---------------------------------------------------------------- review follow-up: order of the checks
 
 
-def test_a_project_without_the_framework_is_never_stopped(cfg, tmp_path, pipeline):
-    """Nothing to convert: a root pom whose groupId is no package, no package root, versions to look up, an
-    unreachable repository: the run goes on untouched, no name or version check runs."""
+@pytest.mark.parametrize("chosen", [False, True])
+def test_a_project_without_the_framework_is_never_stopped(cfg, tmp_path, pipeline, chosen):
+    """Nothing to convert and not forced (unchosen with `convert.force: chosen`, or chosen with `never`): a root pom
+    whose groupId is no package, no package root, versions to look up, an unreachable repository: the run goes on
+    untouched, no name or version check runs (a chosen run that IS forced: tests/loop/test_intake_convert_force.py)."""
+    from sbmig.loop import convert as cv
+    cfg.convert.force = "never" if chosen else "chosen"
     cfg.convert.package_root = ""
     cfg.convert.versions = {MYBATIS: ""}
     fake = pipeline(convertible=False)
@@ -612,11 +616,14 @@ def test_a_project_without_the_framework_is_never_stopped(cfg, tmp_path, pipelin
         raise AssertionError("no version lookup for a project with nothing to convert")
 
     orch._convert_version_lookup = no_lookup
-    report = orch.run(stop_after=Phase.INTAKE, framework_mode="convert")
+    report = orch.run(stop_after=Phase.INTAKE, framework_mode="convert" if chosen else None)
     assert not any(f.startswith("aborted") for f in report.flags), report.flags
     assert fake.checked == [ws.root] and fake.calls == []
-    assert _asis_kept(ws, before) and SKIPPED_LINE in report.manual_followups
-    assert _events(ws, "framework_convert_skipped")[0]["reason"] == "nothing to convert"
+    line = cv.chosen_skipped_line(cv.SKIP_NOTHING) if chosen else SKIPPED_LINE
+    assert _asis_kept(ws, before) and line in report.manual_followups
+    assert (SKIPPED_LINE in report.manual_followups) is not chosen
+    ev = _events(ws, "framework_convert_skipped")[0]
+    assert ev["reason"] == "nothing to convert" and ev["chosen"] is chosen
     assert not (ws.run_dir / "convert").exists()
 
 

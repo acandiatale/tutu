@@ -181,13 +181,22 @@ def test_corpus_of_repository_files_is_unchanged_except_real_secrets():
                 changed[rel] = out
     assert sorted(changed) == ["fixtures/projects/fw-convert-basic/src/main/resources/jdbc.properties",
                                "fixtures/projects/fw-convert-beans/src/main/resources/jdbc.properties",
+                               "fixtures/projects/fw-convert-outside/DEV/config/connection/db.properties",
                                "fixtures/projects/fw-convert-port/src/main/java/com/example/desk/support/"
                                "FileDropClient.java",
+                               "fixtures/projects/fw-convert-rootless/APP/WEB/src/main/resources/jdbc.properties",
                                "fixtures/projects/fw-convert-webxml/WebContent/WEB-INF/web.xml",
                                "fixtures/projects/fw-convert-webxml/src/main/resources/jdbc.properties",
                                "fixtures/projects/fw-upgrade-reactor/stock-web/src/main/resources/stock-dao.xml"]
     assert f"jdbc.password={T}" in changed["fixtures/projects/fw-convert-basic/src/main/resources/jdbc.properties"]
     assert f"jdbc.password={T}" in changed["fixtures/projects/fw-convert-beans/src/main/resources/jdbc.properties"]
+    # v2.1z-dq: the made-up passwords of the two company-layout conversion fixtures, masked only at the value
+    rootless = "fixtures/projects/fw-convert-rootless/APP/WEB/src/main/resources/jdbc.properties"
+    outside = "fixtures/projects/fw-convert-outside/DEV/config/connection/db.properties"
+    for rel, key, secret in ((rootless, "jdbc", "parcel-example-only"), (outside, "db", "roster-example-only")):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert secret in text and secret not in changed[rel], rel
+        assert changed[rel] == text.replace(f"{key}.password={secret}", f"{key}.password={T}"), rel
     client = changed["fixtures/projects/fw-convert-port/src/main/java/com/example/desk/support/FileDropClient.java"]
     assert T in client and "not-a-real-secret" not in client      # a password inside an address in a source file
     web = changed["fixtures/projects/fw-convert-webxml/WebContent/WEB-INF/web.xml"]
@@ -345,7 +354,7 @@ def test_prompts_without_anything_to_mask_are_byte_identical(cfg, tmp_path, monk
     differ = sorted(k for k in plain if plain[k] != masked[k])
     # only the projects that hold a real secret value differ, and there only by the token
     assert set(differ) <= {"fw-convert-basic", "fw-convert-beans", "fw-convert-port", "fw-convert-webxml",
-                           "fw-upgrade-reactor"}
+                           "fw-upgrade-reactor", "fw-convert-rootless", "fw-convert-outside"}
     assert sum(len("".join(v)) for v in plain.values()) > 1_000_000         # a real corpus went through
     for k in differ:
         assert any(T in msg for msg in masked[k])

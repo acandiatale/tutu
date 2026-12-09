@@ -259,12 +259,15 @@ def test_convert_refuses_at_intake_before_the_conversion(cfg, tmp_path, pipeline
 
 def test_convert_passes_at_intake_then_nothing_to_convert_and_analysis_refuses(cfg, tmp_path, pipeline):
     """Intake reads the build's poms only (no framework declared: not-found); the analysis also sees the framework
-    jar in the tree, which decides because Maven knows no framework item at all."""
+    jar in the tree, which decides because Maven knows no framework item at all. `convert.force: never` keeps the
+    chosen run from converting a tree without framework files (docs/INTERFACES.md "v2.1z-dq")."""
     pipeline(convertible=False)
     files = _files("1.0.0")
     files["pom.xml"] = files["pom.xml"].replace("example-fw-core", "other-lib")
     ws = _with_jar(tmp_path, files, "conv-jar")
-    _, report, calls = _run(_cfg(cfg), ws, framework_mode="convert")
+    c = _cfg(cfg)
+    c.convert.force = "never"
+    _, report, calls = _run(c, ws, framework_mode="convert")
     assert "framework-version-unsupported" in report.flags and calls == []
     ev = _events(ws, "framework_floor")
     assert len(ev) == 1 and ev[0]["checked"] == "analysis" and ev[0]["lowest"] == "1.0.0"

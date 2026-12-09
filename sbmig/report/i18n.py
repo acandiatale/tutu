@@ -963,6 +963,10 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "a value that file defines needs nothing more; set only the others.":
         "업그레이드한 프레임워크는 시작할 때 설정 폴더(`-DCONFIG_PATH`)의 프레임워크 설정 파일을 직접 읽습니다. 그 파일에 "
         "있는 값은 따로 넣지 않아도 되니, 나머지 값만 넣어 주세요.",
+    "**The conversion to a generated Spring Boot project was chosen for this run but not done: the project was left "
+    "as uploaded and got JDK 21 and Jakarta only (the reason is in Manual follow-ups).**":
+        "**사내 규정으로 전환을 선택했지만 이번 실행에서는 전환하지 않았습니다. 올린 그대로 두고 JDK 21, Jakarta만 "
+        "적용했습니다. 이유는 「확인해 주세요」에 있습니다.**",
     "**The {name} framework upgrade was chosen but not applied in this run (see Manual follow-ups).**":
         "**{name} 프레임워크 업그레이드를 골랐지만 이번 실행에서는 업그레이드하지 않았습니다. 이유는 「확인해 주세요」에 "
         "있습니다.**",
@@ -1027,6 +1031,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "사내 규정 전환에서 원본 프로젝트가 직접 만든 클래스, 라이브러리, Bean 설정 파일, properties 파일을 결과 프로젝트에 "
         "옮겼습니다. 애플리케이션은 시작해 보지 않았습니다. 보고서 맨 위 전환 안내의 「원본에서 옮긴 코드와 설정」에 내용이 "
         "있습니다.",
+    "the project has no service XML and no SQL file of the framework: the conversion generated no code from service "
+    "definitions and carried the project's classes, libraries, bean settings and pages — see \"Framework "
+    "conversion\" at the top of the report":
+        "이 프로젝트에는 프레임워크의 서비스 XML과 SQL 파일이 없어서, 서비스 정의로 코드를 만들지 않고 프로젝트의 클래스, "
+        "라이브러리, Bean 설정, 화면 파일만 옮겨 전환했습니다. 자세한 내용은 보고서 맨 위의 전환 안내에 있습니다.",
     "some of the project's own classes, libraries, bean definitions or settings were not carried over — see "
     "\"Framework conversion\" for the list by reason":
         "원본 프로젝트가 직접 만든 클래스, 라이브러리, Bean 정의, 설정 가운데 결과 프로젝트에 옮기지 않은 것이 있습니다. "
@@ -1414,6 +1423,29 @@ def _webxml_kinds_ko(kinds: str) -> str:
             continue
         out.append(f"{WEBXML_KIND_KO.get(word, word)} {n}건")
     return ", ".join(x for x in out if x)
+
+
+# 전환을 고르고도 하지 않은 이유(sbmig/loop/convert.py _CHOSEN_WHY와 같은 문장)의 한국어
+_NO_FW_FILES_KO = "이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없고,"
+CHOSEN_WHY_KO = {
+    "no service XML and no SQL file of the framework, and converting such a project is switched off":
+        f"{_NO_FW_FILES_KO} 이 서버는 그런 프로젝트를 전환하지 않도록 설정되어 있습니다.",
+    "no service XML and no SQL file of the framework, and carrying the project's own code is switched off":
+        f"{_NO_FW_FILES_KO} 이 서버는 프로젝트의 코드를 옮기지 않도록 설정되어 있습니다.",
+    "no service XML and no SQL file of the framework, and no Java source or page to carry":
+        f"{_NO_FW_FILES_KO} 옮길 자바 소스와 화면 파일도 없습니다.",
+}
+_CHOSEN_UNREADABLE = re.compile(r"^(?P<n>\d+) files look like framework files by name but none could be read as one, "
+                                r"and converting such a project is switched off$")
+
+
+def _chosen_why_ko(why: str) -> str:
+    """전환을 고르고도 하지 않은 이유를 한국어 문장으로 바꾼다. 모르는 이유는 원문 그대로 괄호에 넣는다."""
+    m = _CHOSEN_UNREADABLE.match(why)
+    if m:
+        return (f"이름으로는 프레임워크 파일로 보이는 파일이 {m.group('n')}개 있지만 하나도 읽지 못했고, 이 서버는 그런 "
+                "프로젝트를 전환하지 않도록 설정되어 있습니다.")
+    return CHOSEN_WHY_KO.get(why, f"이유: {why}.")
 
 
 def _duplicates_ko(tail: str) -> str:
@@ -2563,7 +2595,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"사내 규정 전환에 쓸 프레임워크 이름이 없습니다. framework.name이나 framework.artifacts를 설정해 주세요."),
     (r"^framework conversion is not available: the project has no root pom to take the package from and "
      r"convert\.package_root is not set — .*$",
-     r"패키지 이름을 가져올 루트 pom.xml이 프로젝트에 없고 convert.package_root도 설정되어 있지 않습니다. "
+     r"패키지 이름을 가져올 pom.xml을 프로젝트에서 찾지 못했고 convert.package_root도 설정되어 있지 않습니다. "
      r"convert.package_root를 설정해 주세요."),
     (r"^framework conversion is not available: no version for (?P<k>\S+) \(.*$",
      r"\g<k>의 버전을 저장소에서 찾지 못했습니다. convert.versions에 버전을 지정해 주세요."),
@@ -2574,6 +2606,43 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"was left as uploaded and migrated as with the way 'reduced'$",
      r"사내 규정 전환은 하지 않았습니다. 이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없어서, 올린 그대로 두고 "
      r"JDK 21, Jakarta만 적용하는 방법과 같이 처리했습니다."),
+    # 서비스 XML과 SQL 파일이 없는 프로젝트를 전환한 실행의 인수인계 줄(sbmig/loop/convert.py FORCED_LINE)
+    (r"^framework conversion: the project has no service XML and no SQL file of the framework, so nothing was "
+     r"generated from service definitions: the result holds the project's own classes, libraries, bean settings and "
+     r"pages as they were carried over$",
+     r"이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없어서 서비스 정의로 만든 코드는 없습니다. 프로젝트의 "
+     r"클래스, 라이브러리, Bean 설정, 화면 파일을 옮겨 Spring Boot 프로젝트로 만들었습니다."),
+    # 전환을 직접 고른 실행이 전환하지 않고 넘어간 경우의 첫 인수인계 줄(sbmig/loop/convert.py chosen_skipped_line)
+    (r"^framework conversion was chosen for this run but was not done \((?P<why>.+)\): the project was left as "
+     r"uploaded and migrated as with the way 'reduced'$",
+     lambda m: ("사내 규정으로 전환을 선택했지만 전환하지 않았습니다. " + _chosen_why_ko(m.group("why"))
+                + " 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법과 같이 처리했습니다.")),
+    # 전환한 프로젝트에 이름만 프레임워크 파일 같은 파일이 있던 경우(Orchestrator._intake_convert)
+    (r"^framework conversion: (?P<n>\d+) files look like framework files by name, but none could be read as one; "
+     r"nothing was generated from them$",
+     r"이름으로는 프레임워크 파일로 보이는 파일이 \g<n>개 있었지만 하나도 프레임워크 파일로 읽지 못해, 그 파일에서는 "
+     r"아무것도 만들지 않았습니다."),
+    # 전환이 자리를 짐작해 다룬 파일(ConvertResult.skipped). 한국어 안내서의 「위치를 짐작해 옮긴 파일」에 쓴다
+    (r"^(?P<f>.+?): (?P<n>\d+) Java source\(s\) outside the Maven source folders were treated as the project's "
+     r"sources$",
+     r"\g<f>: Maven 소스 폴더 밖에 있는 Java 소스 \g<n>개도 프로젝트의 소스로 다뤘습니다."),
+    (r"^(?P<f>.+?): taken for (?P<l>.+) by its path; no classpath or web folder of the tree holds it$",
+     r"\g<f>: 설정이 가리키는 \g<l> 파일이 클래스패스나 웹 폴더에 없어서, 경로 끝이 같은 이 파일을 그 파일로 보고 "
+     r"옮겼습니다."),
+    # 웹 루트 밖의 정적 파일을 정적 파일 폴더 맨 위에 둔 경우(sbmig/fwconvert/pipeline.py)
+    (r"^(?P<f>.+?): lands at the top of the static folder; no resource handler serves it$",
+     r"\g<f>: 웹 루트 밖에 있는 정적 파일이라 폴더 구조 없이 정적 파일 폴더 맨 위에 두었습니다. 이 파일을 내려주는 주소는 "
+     r"아직 없습니다."),
+    # 백업 폴더로 보이는 곳의 web.xml을 읽지 않은 경우(sbmig/fwconvert/ctxcarry.py)
+    (r"^(?P<f>.+?): a web\.xml outside WEB-INF in a backup-like folder, not read$",
+     r"\g<f>: 백업 폴더로 보이는 곳에 있는 web.xml 파일이라 읽지 않았습니다. WEB-INF 밖에 있는 다른 web.xml 파일을 "
+     r"읽었습니다."),
+    # 프레임워크 jar를 찾지 못해 그 안의 패키지를 읽지 못한 경우(sbmig/fwconvert/owncarry.py)
+    (r"^framework library: (?P<k>\S+): no jar found under its artifact name or coordinates(?: \(no version to look "
+     r"it up by\))?$",
+     lambda m: ("프레임워크 라이브러리(" + m.group("k") + "): 아티팩트 이름이나 좌표로 jar 파일을 찾지 못했습니다."
+                + (" 버전이 적혀 있지 않아 찾을 수 없었습니다." if m.group(0).endswith("(no version to look it up by)")
+                   else ""))),
     (r"^framework conversion: duplicate request mappings in the generated controllers \((?P<n>\d+)\): two handlers "
      r"answer the same address and the application does not start until the owners keep one of them — (?P<tail>.+)$",
      lambda m: ("사내 규정 전환으로 만든 컨트롤러에 여러 메서드가 함께 받는 주소가 " + m.group("n") + "건 있습니다. "
@@ -2790,6 +2859,31 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"and convert\.package_root is not set — .*$",
      r"루트 pom.xml의 artifactId(\g<a>)는 프로젝트 이름으로 쓸 수 없고 convert.package_root도 설정되어 있지 않습니다. "
      r"convert.package_root를 설정해 주세요."),
+    # 루트 pom이 없는 프로젝트에서 최상위 pom으로 이름을 가져오지 못한 경우(sbmig/loop/convert.py read_names)
+    (r"^framework conversion is not available: the project has no root pom and (?P<n>\d+) separate top poms "
+     r"\((?P<p>.*?)\); the package cannot be taken from one of them and convert\.package_root is not set — .*$",
+     r"루트 pom.xml이 없고 서로 묶이지 않은 최상위 pom이 \g<n>개(\g<p>) 있어서 패키지 이름을 가져올 pom을 정할 수 없고 "
+     r"convert.package_root도 설정되어 있지 않습니다. convert.package_root를 설정해 주세요."),
+    (r"^framework conversion is not available: the top pom (?P<p>.+?) cannot be read \((?P<e>[^)]*)\) and "
+     r"convert\.package_root is not set — .*$",
+     r"최상위 pom(\g<p>)을 읽지 못했고(\g<e>) convert.package_root도 설정되어 있지 않습니다. pom을 고치거나 "
+     r"convert.package_root를 설정해 주세요."),
+    (r"^framework conversion is not available: the top pom (?P<p>.+?) has no groupId and convert\.package_root is not "
+     r"set — .*$",
+     r"최상위 pom(\g<p>)에 groupId가 없고 convert.package_root도 설정되어 있지 않습니다. groupId를 넣거나 "
+     r"convert.package_root를 설정해 주세요."),
+    (r"^framework conversion is not available: the top pom (?P<p>.+?) has no artifactId and convert\.package_root is "
+     r"not set — .*$",
+     r"최상위 pom(\g<p>)에 artifactId가 없고 convert.package_root도 설정되어 있지 않습니다. artifactId를 넣거나 "
+     r"convert.package_root를 설정해 주세요."),
+    (r"^framework conversion is not available: the top pom (?P<p>.+?)'s groupId '(?P<g>.*)' cannot be used as a "
+     r"package and convert\.package_root is not set — .*$",
+     r"최상위 pom(\g<p>)의 groupId(\g<g>)는 자바 패키지 이름으로 쓸 수 없고 convert.package_root도 설정되어 있지 "
+     r"않습니다. convert.package_root를 설정해 주세요."),
+    (r"^framework conversion is not available: the top pom (?P<p>.+?)'s artifactId '(?P<a>.*)' cannot be used as a "
+     r"project name and convert\.package_root is not set — .*$",
+     r"최상위 pom(\g<p>)의 artifactId(\g<a>)는 프로젝트 이름으로 쓸 수 없고 convert.package_root도 설정되어 있지 "
+     r"않습니다. convert.package_root를 설정해 주세요."),
     (r"^internal error: (?P<e>.+)$", r"내부 오류로 멈췄습니다: \g<e>"),
     (r"^missing component: (?P<e>.+)$", r"필요한 구성 요소가 없어 멈췄습니다: \g<e>"),
     (r"^pom\.xml is an EAR \((?P<a>[^,]+), packaging ear\) that packages modules which are not in this directory: "

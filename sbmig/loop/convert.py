@@ -79,6 +79,13 @@ def chosen_skipped_line(reason: str, candidates: int = 0) -> str:
     return f"{CHOSEN_SKIPPED_HEAD}{why}{CHOSEN_SKIPPED_TAIL}"
 
 
+def forced_unreadable_line(candidates: int) -> str:
+    """서비스 XML과 SQL 파일 없이 전환했는데 이름이 프레임워크 파일 같은 파일을 하나도 읽지 못했을 때의 문장을 반환한다.
+    전환한 실행에 쓰는 문장이다. 전환하지 않은 실행에는 :func:`unreadable_line`을 쓴다."""
+    return (f"framework conversion: {int(candidates)} files look like framework files by name, but none could be "
+            "read as one; nothing was generated from them")
+
+
 def unreadable_line(candidates: int) -> str:
     """이름은 프레임워크 파일 같지만 하나도 읽지 못했을 때의 인수인계 문장을 반환한다."""
     return (f"{UNREADABLE_LINE_HEAD}{candidates} files that look like framework files by name, but none could be read "
@@ -133,6 +140,12 @@ def _legal_package(name: str) -> bool:
     return not any(seg in JAVA_KEYWORDS for seg in name.split("."))
 
 
+NO_ROOT_POM = "the project has no root pom to take the package from"
+ROOT_POM_SOURCE = "root pom"                     # 이름을 루트 pom에서 가져왔을 때의 출처
+TOP_POM_SOURCE = "top pom "                      # 이름을 최상위 pom에서 가져왔을 때의 출처 앞부분. 뒤에 경로가 온다
+SEPARATE_TOPS_SHOWN = 5                          # "separate top poms" 문장에 쓰는 경로 수 상한
+
+
 def read_root_pom(root: Path) -> tuple[PomNames | None, str]:
     """프로젝트 루트 pom.xml의 groupId와 artifactId를 읽는다. Maven은 호출하지 않는다.
     groupId가 없으면 ``<parent>``의 groupId를 쓴다. 속성은 그 pom의 ``<properties>``로만 푼다.
@@ -142,30 +155,85 @@ def read_root_pom(root: Path) -> tuple[PomNames | None, str]:
     "the root pom cannot be read (<why>)", "the root pom has no groupId", "the root pom's groupId '<g>' cannot be used
     as a package", "the root pom has no artifactId", "the root pom's artifactId '<a>' cannot be used as a project
     name". A Java keyword segment (`new`) is not a legal package."""
-    from sbmig.analyze.pom_parser import interpolate, parse_pom_text
     p = Path(root) / "pom.xml"
     try:
         if p.is_symlink() or not p.is_file():
-            return None, "the project has no root pom to take the package from"
-        data = p.read_bytes()
+            return None, NO_ROOT_POM
     except OSError as e:
         return None, f"the root pom cannot be read ({type(e).__name__})"
+    return _read_pom_names(p, "pom.xml", "the root pom")
+
+
+def _read_pom_names(p: Path, label: str, subject: str) -> tuple[PomNames | None, str]:
+    """pom 파일 하나에서 groupId와 artifactId를 읽어 패키지와 프로젝트 이름으로 쓸 수 있는지 확인한다.
+    쓸 수 있으면 (이름, 빈 문자열)을, 쓸 수 없으면 (None, ``subject``로 시작하는 이유)를 반환한다.
+
+    The one set of reading rules for the root pom and a top pom: groupId else the parent's, `${…}` from the pom's
+    own `<properties>` only, the groupId must be a legal Java package, the artifactId a legal project name."""
+    from sbmig.analyze.pom_parser import interpolate, parse_pom_text
     try:
-        raw = parse_pom_text(data, "pom.xml")
+        if p.is_symlink() or not p.is_file():
+            return None, f"{subject} cannot be read (not a regular file)"
+        data = p.read_bytes()
+    except OSError as e:
+        return None, f"{subject} cannot be read ({type(e).__name__})"
+    try:
+        raw = parse_pom_text(data, label)
     except ValueError as e:
         if "missing <artifactId>" in str(e):
-            return None, "the root pom has no artifactId"
-        return None, "the root pom cannot be read (not well-formed XML)"
+            return None, f"{subject} has no artifactId"
+        return None, f"{subject} cannot be read (not well-formed XML)"
     props = dict(raw.properties or {})
     group = (interpolate(raw.eff_group, props) or "").strip()
     artifact = (interpolate(raw.artifact_id, props) or "").strip()
     if not group:
-        return None, "the root pom has no groupId"
+        return None, f"{subject} has no groupId"
     if not _legal_package(group):
-        return None, f"the root pom's groupId '{group[:80]}' cannot be used as a package"
+        return None, f"{subject}'s groupId '{group[:80]}' cannot be used as a package"
     if not _ARTIFACT_RE.match(artifact):
-        return None, f"the root pom's artifactId '{artifact[:80]}' cannot be used as a project name"
+        return None, f"{subject}'s artifactId '{artifact[:80]}' cannot be used as a project name"
     return PomNames(group_id=group, artifact_id=artifact), ""
+
+
+def read_names(ws: Any) -> tuple[PomNames | None, str, str]:
+    """전환에 쓸 패키지와 프로젝트 이름을 프로젝트의 pom에서 읽는다. Maven은 호출하지 않는다.
+    루트 pom이 있으면 루트 pom에서, 없으면 최상위 pom에서 읽는다.
+    최상위 pom이 여럿이면 다른 pom을 묶는 pom이 하나뿐일 때 그 pom을 쓴다.
+    (이름, 문제, 출처)를 반환한다. 쓸 수 없으면 이름은 None이고 문제에 이유가 있다. 예외를 던지지 않는다.
+
+    Source: "root pom" or "top pom <path>". The root pom path is `read_root_pom` unchanged. A top pom is read by
+    the same rules with the subject "the top pom <path>"; several top poms and not exactly one that aggregates =
+    "the project has no root pom and <n> separate top poms (<up to 5 paths>); the package cannot be taken from one
+    of them". Top poms come from `sbmig.analyze.aggregator.top_poms` (stray copies and unparsable poms left out).
+    Never reads a generated aggregator: the conversion runs before intake writes one. Contract:
+    docs/INTERFACES.md "v2.1z-dq" part 2."""
+    root = Path(ws.root)
+    p = root / "pom.xml"
+    try:
+        regular = p.is_file() and not p.is_symlink()
+    except OSError:
+        regular = False
+    if regular:
+        names, problem = read_root_pom(root)
+        return names, problem, ROOT_POM_SOURCE
+    try:
+        from sbmig.analyze.aggregator import top_poms
+        tops = [t for t in top_poms(ws) if t.path != "pom.xml"]
+    except Exception:  # noqa: BLE001 - pom 목록을 만들지 못하면 루트 pom이 없는 것과 같게 본다
+        tops = []
+    if not tops:
+        return None, NO_ROOT_POM, ""
+    if len(tops) == 1:
+        top = tops[0]
+    else:
+        aggregating = [t for t in tops if t.aggregates]
+        if len(aggregating) != 1:
+            shown = ", ".join(t.path for t in tops[:SEPARATE_TOPS_SHOWN])
+            return (None, f"the project has no root pom and {len(tops)} separate top poms ({shown}); the package "
+                          "cannot be taken from one of them", "")
+        top = aggregating[0]
+    names, problem = _read_pom_names(root / top.path, top.path, f"the top pom {top.path}")
+    return names, problem, f"{TOP_POM_SOURCE}{top.path}"
 
 
 def root_pom_names(root: Path) -> PomNames | None:
@@ -706,15 +774,18 @@ def carry_record(result: Any, cfg: Any = None) -> dict[str, Any]:
     }
 
 
-def conversion_info(result: Any, framework: str, commit: str = "") -> ConversionInfo:
-    """전환 결과로 report.json의 ``conversion``을 만든다. 확인 항목은 발췌 없이 ``QUEUE_CAP``개까지 넣는다."""
+def conversion_info(result: Any, framework: str, commit: str = "", *, names_from: str = "") -> ConversionInfo:
+    """전환 결과로 report.json의 ``conversion``을 만든다. 확인 항목은 발췌 없이 ``QUEUE_CAP``개까지 넣는다.
+    ``names_from``은 패키지와 프로젝트 이름을 가져온 곳이다."""
     ident = getattr(result, "identity", None)
     mods = getattr(ident, "modules", None)
     queue = queue_dicts(result, with_excerpt=False)
     counts = {str(k): int(v) for k, v in dict(getattr(result, "counts", None) or {}).items()
               if isinstance(v, (int, float)) and not isinstance(v, bool)}
     return ConversionInfo(
-        converted=bool(getattr(result, "converted", False)), framework=framework,
+        converted=bool(getattr(result, "converted", False)),
+        forced=bool(getattr(result, "converted", False) and getattr(result, "forced", False)),
+        names_from=str(names_from or ""), framework=framework,
         project=str(getattr(ident, "project_name", "") or ""), package=str(getattr(ident, "package_base", "") or ""),
         modules=[str(m) for m in ((mods.boot, mods.domain, mods.service, mods.store) if mods is not None else ())],
         commit=commit, counts=counts, datasource=datasource_text(result) if getattr(result, "converted", False) else "",

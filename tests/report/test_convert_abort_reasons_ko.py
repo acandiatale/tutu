@@ -16,7 +16,7 @@ CASES = [
      "사내 규정 전환에 쓸 프레임워크 이름이 없습니다. framework.name이나 framework.artifacts를 설정해 주세요."),
     ("framework conversion is not available: the project has no root pom to take the package from and "
      "convert.package_root is not set — set convert.package_root",
-     "패키지 이름을 가져올 루트 pom.xml이 프로젝트에 없고 convert.package_root도 설정되어 있지 않습니다. "
+     "패키지 이름을 가져올 pom.xml을 프로젝트에서 찾지 못했고 convert.package_root도 설정되어 있지 않습니다. "
      "convert.package_root를 설정해 주세요."),
     ("framework conversion is not available: no version for org.mybatis.spring.boot:mybatis-spring-boot-starter "
      "(convert.versions has no value for it and the repository set has no release of it) — set "
@@ -63,10 +63,36 @@ CASES = [
      "convert.package_root is not set — set convert.package_root",
      "루트 pom.xml의 artifactId(${app})는 프로젝트 이름으로 쓸 수 없고 convert.package_root도 설정되어 있지 않습니다. "
      "convert.package_root를 설정해 주세요."),
+    # a project without a root pom: the names come from its top pom (docs/INTERFACES.md "v2.1z-dq" part 2)
+    ("framework conversion is not available: the project has no root pom and 3 separate top poms (APP/pom.xml, "
+     "BATCH/pom.xml, WEB/pom.xml); the package cannot be taken from one of them and convert.package_root is not set "
+     "— set convert.package_root",
+     "루트 pom.xml이 없고 서로 묶이지 않은 최상위 pom이 3개(APP/pom.xml, BATCH/pom.xml, WEB/pom.xml) 있어서 패키지 이름을 "
+     "가져올 pom을 정할 수 없고 convert.package_root도 설정되어 있지 않습니다. convert.package_root를 설정해 주세요."),
+    ("framework conversion is not available: the top pom APP/pom.xml cannot be read (not well-formed XML) and "
+     "convert.package_root is not set — set convert.package_root",
+     "최상위 pom(APP/pom.xml)을 읽지 못했고(not well-formed XML) convert.package_root도 설정되어 있지 않습니다. pom을 "
+     "고치거나 convert.package_root를 설정해 주세요."),
+    ("framework conversion is not available: the top pom APP/pom.xml has no artifactId and convert.package_root is "
+     "not set — set convert.package_root",
+     "최상위 pom(APP/pom.xml)에 artifactId가 없고 convert.package_root도 설정되어 있지 않습니다. artifactId를 넣거나 "
+     "convert.package_root를 설정해 주세요."),
+    ("framework conversion is not available: the top pom APP/pom.xml has no groupId and convert.package_root is not "
+     "set — set convert.package_root",
+     "최상위 pom(APP/pom.xml)에 groupId가 없고 convert.package_root도 설정되어 있지 않습니다. groupId를 넣거나 "
+     "convert.package_root를 설정해 주세요."),
+    ("framework conversion is not available: the top pom APP/pom.xml's groupId 'kr.co.my-corp' cannot be used as a "
+     "package and convert.package_root is not set — set convert.package_root",
+     "최상위 pom(APP/pom.xml)의 groupId(kr.co.my-corp)는 자바 패키지 이름으로 쓸 수 없고 convert.package_root도 설정되어 "
+     "있지 않습니다. convert.package_root를 설정해 주세요."),
+    ("framework conversion is not available: the top pom APP/pom.xml's artifactId '${app}' cannot be used as a "
+     "project name and convert.package_root is not set — set convert.package_root",
+     "최상위 pom(APP/pom.xml)의 artifactId(${app})는 프로젝트 이름으로 쓸 수 없고 convert.package_root도 설정되어 있지 "
+     "않습니다. convert.package_root를 설정해 주세요."),
 ]
 
 
-@pytest.mark.parametrize("reason,korean", CASES, ids=[c[0][38:80] for c in CASES])
+@pytest.mark.parametrize("reason,korean", CASES, ids=[c[0][38:110] for c in CASES])
 def test_convert_abort_reason_has_korean_in_both_forms(reason, korean):
     assert tr_line("ko", reason) == korean
     assert tr_line("ko", f"run aborted: {reason}") == f"실행 중단: {korean}"

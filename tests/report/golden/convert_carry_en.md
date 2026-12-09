@@ -26,7 +26,7 @@ Grouped by `kind:why`; names only, never a value. The full list is `convert/carr
   - `com.example.shop.util.MaskingService` (file `src/MaskingService.java`, ref `com.example.fw.core.FwStrings`)
 - `class:refers-to-left` (1): refers to an own class that was left out (the closure)
   - `com.example.shop.web.FwAwareReporter` (file `src/FwAwareReporter.java`, ref `com.example.shop.util.MaskingService`)
-- `class:duplicate` (1): another file declares the same fully qualified type; the first by upload path was carried
+- `class:duplicate` (1): another file declares the same fully qualified type; only the file named under ref was carried
   - `com.example.shop.domain.ProductVO` (file `backup/ProductVO.java`)
 - `class:collision` (1): a generated file stands at the same path; the generated file was kept
   - `com.example.shop.shopApp.ShopAppApplication` (file `src/ShopAppApplication.java`)

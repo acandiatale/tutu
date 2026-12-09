@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Packages the workspace in ../../DEV: sources, settings, pages. The module folder holds nothing of its own. -->
+  <groupId>com.example.roster</groupId><artifactId>roster-web</artifactId><version>1.0.0</version><packaging>war</packaging>
+  <properties>
+    <maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <spring.version>5.3.39</spring.version>
+    <DIR_DEV>${basedir}/../../DEV</DIR_DEV>
+    <DIR_SRC>${DIR_DEV}/src</DIR_SRC>
+    <DIR_WEBCONTENT>${DIR_DEV}/public_html</DIR_WEBCONTENT>
+    <DIR_CONFIG>${DIR_DEV}/config</DIR_CONFIG>
+    <DIR_WORK>${project.build.directory}/${project.build.finalName}</DIR_WORK>
+    <DIR_DEV_CLASSES>${project.build.directory}/dev-classes</DIR_DEV_CLASSES>
+  </properties>
+  <build>
+    <finalName>roster</finalName>
+    <plugins>
+      <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.8.1</version>
+        <executions>
+          <execution><id>default-compile</id><phase>none</phase></execution>
+          <execution>
+            <id>compile-dev</id><phase>compile</phase><goals><goal>compile</goal></goals>
+            <configuration>
+              <compileSourceRoots><compileSourceRoot>${DIR_SRC}</compileSourceRoot></compileSourceRoots>
+              <outputDirectory>${DIR_DEV_CLASSES}</outputDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>assemble-dev</id><phase>prepare-package</phase><goals><goal>run</goal></goals>
+            <configuration><target>
+              <copy todir="${DIR_WORK}"><fileset dir="${DIR_WEBCONTENT}"/></copy>
+              <copy todir="${DIR_WORK}/WEB-INF"><fileset dir="${DIR_CONFIG}/web"/></copy>
+              <copy todir="${DIR_WORK}/WEB-INF/classes">
+                <fileset dir="${DIR_CONFIG}">
+                  <include name="connection/**"/>
+                  <include name="*.xml"/>
+                  <include name="*.properties"/>
+                </fileset>
+              </copy>
+              <mkdir dir="${DIR_WORK}/WEB-INF/lib"/>
+              <jar destfile="${DIR_WORK}/WEB-INF/lib/roster-dev.jar" basedir="${DIR_DEV_CLASSES}"/>
+            </target></configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin><artifactId>maven-war-plugin</artifactId><version>3.4.0</version></plugin>
+    </plugins>
+  </build>
+  <dependencies>
+    <dependency><groupId>com.example.fw</groupId><artifactId>example-fw-core</artifactId><version>1.0.0</version></dependency>
+    <dependency><groupId>javax.servlet</groupId><artifactId>javax.servlet-api</artifactId><version>3.1.0</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId><version>${spring.version}</version></dependency>
+    <dependency><groupId>javax.annotation</groupId><artifactId>javax.annotation-api</artifactId><version>1.3.2</version></dependency>
+    <dependency><groupId>org.apache.commons</groupId><artifactId>commons-dbcp2</artifactId><version>2.14.0</version></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>1.4.200</version><scope>runtime</scope></dependency>
+  </dependencies>
+</project>

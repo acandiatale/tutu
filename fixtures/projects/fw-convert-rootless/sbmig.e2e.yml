@@ -1,0 +1,26 @@
+# Per-fixture config override (fw-convert-rootless), appended after config/artifacts.local-e2e.yml.
+# The company shape WITH framework files, handled the conversion way: no pom.xml at the project root, APP/pom.xml is
+# the parent and aggregator of APP/WEB (war: a service XML, a SQL file, JSPs, own classes, an H2 datasource);
+# DB/, STATIC/ and DEV/ hold no pom. The conversion runs before intake would generate a root pom and takes the
+# generated project's names from the top pom APP/pom.xml (docs/INTERFACES.md "v2.1z-dq", part 2).
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+# The company layout with role parents, as fw-convert-beans.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role structure_review).
+# No own class uses the framework, so the port step has nothing to ask.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-convert-rootless/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-convert-rootless

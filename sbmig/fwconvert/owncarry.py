@@ -15,7 +15,12 @@ decides (``FrameworkTypes.by_name``), with ONE skipped line; with no name either
 says so.
 
 Own classes (``carry_classes``): candidates = ``.java`` files under a main source root of a pom of the tree
-(``<build><sourceDirectory>`` or ``src/main/java``; ``inventory.SKIP_DIRS`` and links never entered). Package and
+(``<build><sourceDirectory>`` or ``src/main/java``, then the ``compileSourceRoots`` of a ``maven-compiler-plugin``
+configuration or execution and the ``<sources>`` of ``build-helper-maven-plugin:add-source``, resolved with the
+properties of the pom and its parents in the tree, ``${basedir}`` = the pom's folder; ``inventory.SKIP_DIRS`` and links
+never entered), then the files of the inferred folders (``source_plan``, docs/INTERFACES.md "v2.1z-dq" part 3: a
+``.java`` file outside those roots and the test roots lies in the folder its package line names; a file whose path
+does not end with its package's folders is an ``unreadable`` row; each folder is one ``skipped`` line). Package and
 types come from the code with comments, strings, text blocks and char literals removed (one pass, linear). Left, in
 this order: ``unreadable`` (cannot be read, larger than ``inventory.MAX_JAVA_BYTES``, no package declaration, no
 type), ``converted`` (an activity class the conversion handles itself: in ``left``, never a row), ``duplicate`` (a
@@ -68,6 +73,7 @@ from sbmig.fwconvert.carry import (
 )
 from sbmig.fwconvert.inventory import MAX_JAVA_BYTES, SKIP_DIRS
 from sbmig.fwconvert.model import GeneratedFile
+from sbmig.fwconvert.naming import backup_like
 
 CARRY_FILE = "knowledge/fwconvert/carry.yml"
 POM_MAX_BYTES = 2 * 1024 * 1024         # 이보다 큰 pom은 읽지 않는다
@@ -152,6 +158,10 @@ class AsisPom:
     managed: list[PomDep] = field(default_factory=list)
     source_dir: str = ""                        # <build><sourceDirectory> 값. 없으면 빈 문자열
     error: str = ""                             # 읽지 못한 이유. 읽었으면 빈 문자열
+    # 컴파일 플러그인의 compileSourceRoots와 build-helper add-source 폴더. 속성은 풀지 않은 그대로다
+    compile_roots: list[str] = field(default_factory=list)
+    test_dir: str = ""                          # <build><testSourceDirectory> 값. 없으면 빈 문자열
+    packaging: str = ""                         # <packaging> 값. 없으면 빈 문자열
 
     @property
     def dir(self) -> str:
@@ -253,6 +263,45 @@ def _dep(el: Any) -> PomDep | None:
                   system_path=_text(el, "systemPath"))
 
 
+COMPILE_ROOTS_CAP = 50                  # pom 하나에서 읽는 추가 소스 폴더 수의 상한
+_COMPILER = "maven-compiler-plugin"
+_HELPER = "build-helper-maven-plugin"
+
+
+def _goals(ex: Any) -> list[str]:
+    return [(g.text or "").strip() for g in _children(_child(ex, "goals"), "goal") if isinstance(g.text, str)]
+
+
+def _compile_roots(build: Any) -> list[str]:
+    """빌드의 컴파일 플러그인 compileSourceRoots와 build-helper add-source 폴더를 적힌 순서로 반환한다.
+    단계가 none인 실행과 테스트 컴파일 실행은 보지 않는다."""
+    out: list[str] = []
+
+    def add(parent: Any, name: str) -> None:
+        holder = _child(parent, name)
+        for c in (list(holder) if holder is not None else []):
+            # 주석 같은 요소가 아닌 마디는 건너뛴다
+            if not _local(c):
+                continue
+            v = (c.text or "").strip() if isinstance(c.text, str) else ""
+            if v and v not in out and len(out) < COMPILE_ROOTS_CAP:
+                out.append(v)
+    for pl in _children(_child(build, "plugins"), "plugin"):
+        aid = _text(pl, "artifactId")
+        if aid == _COMPILER:
+            add(_child(pl, "configuration"), "compileSourceRoots")
+            for ex in _children(_child(pl, "executions"), "execution"):
+                goals = _goals(ex)
+                if _text(ex, "phase") == "none" or _text(ex, "id") == "default-testCompile" or "testCompile" in goals:
+                    continue
+                add(_child(ex, "configuration"), "compileSourceRoots")
+        elif aid == _HELPER:
+            for ex in _children(_child(pl, "executions"), "execution"):
+                if "add-source" in _goals(ex) and _text(ex, "phase") != "none":
+                    add(_child(ex, "configuration"), "sources")
+    return out
+
+
 def parse_pom(data: bytes, rel: str) -> AsisPom:
     """pom 바이트를 읽어 ``AsisPom``을 반환한다. 엔터티를 풀지 않는다. 읽지 못하면 ``error``에 이유가 있다."""
     pom = AsisPom(path=rel)
@@ -265,6 +314,7 @@ def parse_pom(data: bytes, rel: str) -> AsisPom:
         pom.error = "the root element is not <project>"
         return pom
     pom.group_id, pom.artifact_id, pom.version = _text(root, "groupId"), _text(root, "artifactId"), _text(root, "version")
+    pom.packaging = _text(root, "packaging")
     parent = _child(root, "parent")
     if parent is not None:
         pom.parent = (_text(parent, "groupId"), _text(parent, "artifactId"), _text(parent, "version"))
@@ -278,7 +328,10 @@ def parse_pom(data: bytes, rel: str) -> AsisPom:
     pom.deps = [d for d in (_dep(e) for e in _children(_child(root, "dependencies"), "dependency")) if d]
     mgmt = _child(_child(root, "dependencyManagement"), "dependencies")
     pom.managed = [d for d in (_dep(e) for e in _children(mgmt, "dependency")) if d]
-    pom.source_dir = _text(_child(root, "build"), "sourceDirectory")
+    build = _child(root, "build")
+    pom.source_dir = _text(build, "sourceDirectory")
+    pom.test_dir = _text(build, "testSourceDirectory")
+    pom.compile_roots = _compile_roots(build)
     if not pom.artifact_id:
         pom.error = "no artifactId"
     return pom
@@ -852,29 +905,123 @@ def parse_unit(rel: str, text: str, reencode: bool = False) -> JavaUnit:
     return unit
 
 
+_BASEDIRS = ("basedir", "project.basedir", "pom.basedir")
+RESOLVE_CHARS = 4096                    # 속성을 푼 경로 값의 최대 길이
+
+
+def _join_rel(base_dir: str, raw: str) -> str | None:
+    """pom 폴더 기준 경로를 트리 루트 기준 경로로 바꾼다. 절대 경로이거나 트리를 벗어나면 None이다."""
+    if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    parts: list[str] = [p for p in base_dir.split("/") if p]
+    for seg in raw.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(seg)
+    return "/".join(parts)
+
+
+def _resolve_path(tree: PomTree, pom: AsisPom, raw: str) -> str | None:
+    """pom에 적힌 폴더 값을 속성으로 풀어 트리 루트 기준 경로로 반환한다.
+    ``${basedir}``와 ``${project.basedir}``는 그 pom의 폴더다. 풀지 못하거나 트리를 벗어나면 None이다."""
+    text = (raw or "").strip().replace("\\", "/")
+    if "${" in text:
+        props = tree.properties(pom)
+        props.update({k: "." for k in _BASEDIRS})
+        for _ in range(10):
+            new = _PROP.sub(lambda m: props.get(m.group(1).strip(), m.group(0)), text)
+            if new == text or len(new) > RESOLVE_CHARS:
+                text = new
+                break
+            text = new
+        if len(text) > RESOLVE_CHARS or "${" in text:
+            return None
+        text = text.replace("\\", "/")
+    return _join_rel(pom.dir, text)
+
+
 def source_roots(tree: PomTree) -> list[str]:
     """원본 트리의 main 소스 폴더를 반환한다. pom의 sourceDirectory, 없으면 ``src/main/java``다.
-    루트를 벗어나는 폴더와 test 폴더는 넣지 않는다. pom이 없으면 루트의 ``src/main/java``다."""
+    컴파일 플러그인의 compileSourceRoots와 build-helper add-source 폴더를 그 뒤에 더한다.
+    속성은 pom과 트리 안의 부모 pom 값으로 푼다. 루트를 벗어나거나 풀지 못한 폴더와 test 폴더는 넣지 않는다.
+    pom이 없으면 루트의 ``src/main/java``다."""
     roots: list[str] = []
     for pom in tree.poms or [AsisPom(path="pom.xml")]:
-        raw = (pom.source_dir or "src/main/java").replace("\\", "/")
-        raw = re.sub(r"^\$\{(?:project\.)?basedir\}/?", "", raw)
-        if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or "${" in raw:
-            continue
-        parts: list[str] = [p for p in pom.dir.split("/") if p]
-        ok = True
-        for seg in raw.split("/"):
-            if seg in ("", "."):
-                continue
-            if seg == "..":
-                if not parts:
-                    ok = False
-                    break
-                parts.pop()
-            else:
-                parts.append(seg)
-        rel = "/".join(parts)
-        if ok and "/src/test/" not in f"/{rel}/" and rel not in roots:
+        rel = _main_root(tree, pom)
+        if rel is not None and rel not in roots:
+            roots.append(rel)
+    for pom in tree.poms:
+        for rel in _compile_root_list(tree, pom):
+            if rel not in roots:
+                roots.append(rel)
+    return roots
+
+
+def _main_root(tree: PomTree, pom: AsisPom) -> str | None:
+    raw = (pom.source_dir or "src/main/java").replace("\\", "/")
+    raw = re.sub(r"^\$\{(?:project\.)?basedir\}/?", "", raw)
+    rel = _resolve_path(tree, pom, raw) if "${" in raw else _join_rel(pom.dir, raw)
+    return rel if rel is not None and "/src/test/" not in f"/{rel}/" else None
+
+
+def _compile_root_list(tree: PomTree, pom: AsisPom) -> list[str]:
+    out: list[str] = []
+    for raw in pom.compile_roots:
+        rel = _resolve_path(tree, pom, raw)
+        if rel is not None and "/src/test/" not in f"/{rel}/" and rel not in out:
+            out.append(rel)
+    return out
+
+
+def pom_source_roots(tree: PomTree, pom: AsisPom) -> list[str]:
+    """pom 하나가 정한 main 소스 폴더를 반환한다. sourceDirectory나 기본 폴더 뒤에 추가 소스 폴더가 온다."""
+    main = _main_root(tree, pom)
+    return ([main] if main is not None else []) + [r for r in _compile_root_list(tree, pom) if r != main]
+
+
+def _holds_java(base: Path) -> bool:
+    """폴더 아래에 일반 ``.java`` 파일이 하나라도 있으면 True를 반환한다. 링크와 건너뛰는 폴더에는 들어가지 않는다."""
+    seen = 0
+    try:
+        if base.is_symlink() or not base.is_dir():
+            return False
+        for cur, dirs, files in os.walk(base, followlinks=False):
+            here = Path(cur)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
+            for f in files:
+                seen += 1
+                if seen > WALK_CAP:
+                    return False
+                if f.endswith(".java") and _regular(here / f):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def application_compiles(src_root: Path, tree: PomTree) -> bool:
+    """애플리케이션 pom이 정한 소스 폴더 가운데 자바 파일이 있는 폴더가 있으면 True를 반환한다.
+    애플리케이션 pom은 packaging이 war인 pom이다. war pom이 없으면 트리의 모든 pom이다."""
+    root = Path(src_root)
+    apps = [p for p in tree.poms if p.packaging.strip() == "war"] or tree.poms or [AsisPom(path="pom.xml")]
+    for pom in apps:
+        for rel in pom_source_roots(tree, pom):
+            if _holds_java(root / rel if rel else root):
+                return True
+    return False
+
+
+def test_roots(tree: PomTree) -> list[str]:
+    """원본 트리의 test 소스 폴더를 반환한다. pom의 testSourceDirectory, 없으면 ``src/test/java``다."""
+    roots: list[str] = []
+    for pom in tree.poms or [AsisPom(path="pom.xml")]:
+        rel = _resolve_path(tree, pom, pom.test_dir or "src/test/java")
+        if rel is not None and rel not in roots:
             roots.append(rel)
     return roots
 
@@ -913,6 +1060,152 @@ def find_candidates(src_root: Path, roots: list[str]) -> tuple[list[tuple[str, P
                 if len(found) < JAVA_CAP:
                     found.setdefault(rel, p)
     return sorted(found.items()), sorted(set(links))
+
+
+INFER_HEAD_BYTES = 256 * 1024           # 패키지 줄을 찾으려고 읽는 파일 앞부분의 크기
+WALK_CAP = 500_000                      # 소스 폴더 밖 자바 파일을 찾을 때 살펴보는 파일 수의 상한
+INFERRED_LINE = "{folder}: {n} Java source(s) outside the Maven source folders were treated as the project's sources"
+PACKAGE_MISMATCH = "the package declaration does not match the file's folder"
+
+
+@dataclass
+class SourcePlan:
+    """옮기기가 살펴볼 자바 소스. pom이 정한 폴더와, 그 밖에서 패키지 줄로 찾은 폴더다."""
+    declared: list[str] = field(default_factory=list)          # pom이 정한 main 소스 폴더
+    # 패키지 줄로 찾은 폴더와 그 폴더의 파일. 파일 수가 많은 폴더가 앞이다
+    inferred: list[tuple[str, list[tuple[str, Path]]]] = field(default_factory=list)
+    rows: list[LeftRow] = field(default_factory=list)           # 폴더를 정하지 못한 파일
+
+    def roots(self) -> list[str]:
+        """pom이 정한 폴더 뒤에 찾은 폴더를 이어 반환한다."""
+        return self.declared + [f for f, _files in self.inferred if f not in self.declared]
+
+    def skipped(self, taken: set[str] | None = None) -> list[str]:
+        """찾은 폴더마다 보고서의 skipped 줄 하나를 반환한다.
+        ``taken``이 있으면 그 경로의 파일만 세고, 센 파일이 없는 폴더는 줄을 만들지 않는다."""
+        out: list[str] = []
+        for f, files in self.inferred:
+            n = len(files) if taken is None else sum(1 for rel, _p in files if rel in taken)
+            if n:
+                out.append(INFERRED_LINE.format(folder=f or ".", n=n))
+        return out
+
+
+def _read_head(path: Path, limit: int) -> tuple[bytes | None, str]:
+    """일반 파일의 앞부분을 ``limit``까지 읽는다. (바이트, 오류)를 반환한다. 링크는 따라가지 않는다."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as e:
+        return None, f"cannot read ({e.strerror or e})"
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "not a regular file"
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            return fh.read(limit), ""
+    except OSError as e:
+        return None, f"cannot read ({e.strerror or e})"
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def inferred_folder(path: Path, rel: str) -> tuple[str | None, str]:
+    """파일의 패키지 줄로 소스 폴더를 정한다. (폴더, 오류)를 반환한다. 정하지 못하면 폴더는 None이다.
+    폴더는 파일 경로에서 패키지 폴더를 뺀 앞부분이다. 경로가 패키지 폴더로 끝나지 않으면 정하지 않는다."""
+    data, err = _read_head(path, INFER_HEAD_BYTES)
+    if data is None:
+        return None, err
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in data:
+        return None, "encoding: not readable as text in UTF-8, MS949 or Latin-1"
+    text, _re = _decode_java(data)
+    m = _PACKAGE.search(strip_java(text))
+    if not m:
+        return None, "no package declaration"
+    segs = re.sub(r"\s+", "", m.group(1)).split(".")
+    dirs = rel.split("/")[:-1]
+    if len(segs) > SEGMENTS_CAP or len(segs) > len(dirs) or dirs[len(dirs) - len(segs):] != segs:
+        return None, PACKAGE_MISMATCH
+    return "/".join(dirs[:len(dirs) - len(segs)]), ""
+
+
+def _under(rel: str, roots: Iterable[str]) -> bool:
+    return any(r == "" or rel.startswith(r + "/") for r in roots)
+
+
+def source_plan(src_root: Path, tree: PomTree, backup_words: Iterable[str] | None = None) -> SourcePlan:
+    """옮기기가 살펴볼 자바 소스 폴더를 정한다. 파일은 쓰지 않고 예외를 던지지 않는다.
+    pom이 정한 폴더와 test 폴더 밖의 ``.java`` 파일은 패키지 줄로 폴더를 정한다. 폴더를 정하지 못한 파일은 행으로 남긴다.
+
+    Inference runs only when no application pom compiles a ``.java`` file (``application_compiles``: the ``war``
+    poms, else every pom, else the default root of a tree without poms; a declared folder of the pom itself holding a
+    regular ``.java`` file counts). Otherwise nothing outside the declared folders is read and the plan is the
+    declared folders alone, as before the inference existed.
+
+    Inferred folders (docs/INTERFACES.md "v2.1z-dq", part 3): every regular ``.java`` file outside ``SKIP_DIRS``,
+    under no declared main root, no declared test root and no ``/src/test/`` path; its head (``INFER_HEAD_BYTES``) is
+    read once; links are never followed; at most ``WALK_CAP`` files are looked at and ``JAVA_CAP`` of them read.
+    Folders are ordered: a folder without a backup-like segment (``naming.backup_like`` with ``backup_words``, default
+    ``naming.BACKUP_WORDS``) before one with it, then by the number of files, most first, then by path."""
+    plan = SourcePlan(declared=source_roots(tree))
+    root = Path(src_root)
+    # 애플리케이션의 소스 폴더를 pom이 알려 주면 그 밖의 파일은 읽지 않는다. 백업이나 예제 폴더를 더하지 않는다
+    if application_compiles(root, tree):
+        return plan
+    tests = test_roots(tree)
+    by_folder: dict[str, list[tuple[str, Path]]] = {}
+    seen = read = 0
+    try:
+        for cur, dirs, files in os.walk(root, followlinks=False):
+            here = Path(cur)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
+            for f in sorted(files):
+                seen += 1
+                if seen > WALK_CAP or read >= JAVA_CAP:
+                    return _finish(plan, by_folder, backup_words)
+                if not f.endswith(".java"):
+                    continue
+                path = here / f
+                rel = path.relative_to(root).as_posix()
+                if (_under(rel, plan.declared) or _under(rel, tests) or "/src/test/" in f"/{rel}"
+                        or not _regular(path)):
+                    continue
+                read += 1
+                folder, err = inferred_folder(path, rel)
+                if folder is None:
+                    plan.rows.append(LeftRow(KIND_CLASS, rel, "unreadable", file=rel, ref=err))
+                else:
+                    by_folder.setdefault(folder, []).append((rel, path))
+    except OSError:
+        pass
+    return _finish(plan, by_folder, backup_words)
+
+
+def _finish(plan: SourcePlan, by_folder: dict[str, list[tuple[str, Path]]], words=None) -> SourcePlan:
+    # 백업 이름의 폴더는 크기와 상관없이 뒤로 간다. 그다음 파일이 많은 폴더, 그다음 경로 순서다
+    plan.inferred = [(f, sorted(by_folder[f])) for f in sorted(
+        by_folder, key=lambda k: (backup_like(k, words), -len(by_folder[k]), k))]
+    return plan
+
+
+def has_java_sources(src_root: Path) -> bool:
+    """옮기기가 살펴볼 자바 소스가 하나라도 있으면 True를 반환한다. 예외를 던지지 않는다."""
+    try:
+        tree = PomTree(read_poms(src_root))
+        plan = source_plan(src_root, tree)
+        if plan.inferred or plan.rows:
+            return True
+        found, links = find_candidates(Path(src_root), plan.declared)
+        return bool(found or links)
+    except Exception:  # noqa: BLE001 - 모르면 살펴볼 것이 있다고 본다
+        return True
+
+
+def carry_roots(src_root: Path) -> list[str]:
+    """옮기기가 쓰는 소스 폴더를 반환한다. pom이 정한 폴더 뒤에 패키지 줄로 찾은 폴더가 온다."""
+    tree = PomTree(read_poms(src_root))
+    return source_plan(src_root, tree).roots()
 
 
 # ---- 자바 클래스 옮기기 ----------------------------------------------------------------------
@@ -1238,16 +1531,22 @@ def scan_name(unit: JavaUnit, mark: str) -> str:
 
 def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: FrameworkTypes,
                   converted: Iterable[str] = (), taken: Iterable[str] = (),
-                  withheld: Mapping[str, str] | None = None) -> OwnCarry:
+                  withheld: Mapping[str, str] | None = None,
+                  backup_words: Iterable[str] | None = None) -> OwnCarry:
     """원본의 자바 클래스 가운데 옮길 것과 옮기지 않을 것을 정해 ``OwnCarry``로 반환한다. 파일은 쓰지 않는다.
     ``converted``는 전환이 직접 바꾼 activity 클래스의 원본 경로다. 행을 만들지 않는다.
     ``taken``은 결과 프로젝트에 이미 있는 경로다. 대소문자를 가리지 않고 비교한다.
     ``withheld``의 클래스는 옮길 수 있어도 주어진 이유로 옮기지 않는다. 참조를 따라 빼기 전에 정한다."""
     res = OwnCarry(module=boot_module)
     root = Path(src_root)
-    candidates, links = find_candidates(root, source_roots(tree))
+    plan = source_plan(root, tree, backup_words)
+    candidates, links = find_candidates(root, plan.declared)
+    # pom이 정한 폴더의 파일이 먼저다. 같은 클래스가 뒤에 또 있으면 뒤의 것은 duplicate 행이 된다
+    for _folder, files in plan.inferred:
+        candidates += files[:max(0, JAVA_CAP - len(candidates))]
     for rel in links:
         res.rows.append(LeftRow(KIND_CLASS, rel, "unreadable", file=rel, ref="symbolic link, not followed"))
+    res.rows.extend(plan.rows)
     conv = {str(p).replace("\\", "/") for p in converted}
     taken_low = {str(t).replace("\\", "/").lower() for t in taken}
     units = [read_unit(path, rel) for rel, path in candidates]
@@ -1339,6 +1638,10 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
             res.stereotyped[fqn] = mark
             res.scan_names[fqn] = scan_name(unit, mark)
     res.left = left
+    # 찾은 폴더의 줄은 프로젝트 클래스로 받아들인 파일만 센다. 중복이나 읽지 못한 파일뿐인 폴더는 줄이 없다
+    accepted = {active[fqn].path for fqn in res.carried}
+    accepted |= {row.file for row in left.values() if row.why not in ("duplicate", "unreadable")}
+    res.skipped.extend(plan.skipped(accepted))
     # 옮긴 클래스가 스캔으로 등록하는 이름은 결과에 있는 빈이다. 옮기지 않은 클래스의 이름으로 보지 않는다
     registered = {name for fqn in res.stereotyped for name in bean_names(active[fqn])}
     for fqn in sorted(left):
@@ -1540,7 +1843,8 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
               taken: Iterable[str] = (), generated_deps: Iterable[str] = (),
               carry_rules: dict[str, Any] | None = None,
               bundled: Iterable[str] | None = None,
-              withheld: Mapping[str, str] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
+              withheld: Mapping[str, str] | None = None,
+              backup_words: Iterable[str] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
     """원본의 클래스와 라이브러리를 옮길 내용을 만들어 ``(OwnCarry, FrameworkTypes)``로 반환한다.
     프레임워크 타입을 먼저 정하고, 클래스와 라이브러리를 차례로 판단한다. 파일은 쓰지 않는다.
     ``withheld``는 클래스 전체 이름과 이유다. 그 클래스는 옮기지 않고 그 이유로 남긴다."""
@@ -1548,7 +1852,7 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
     fw = framework_types(src_root, tree, match=match, prefixes=prefixes, name=name, local_repo=local_repo,
                          jar_bytes=jar_bytes)
     own = carry_classes(src_root, tree, boot_module=boot_module, fw=fw, converted=converted, taken=taken,
-                        withheld=withheld)
+                        withheld=withheld, backup_words=backup_words)
     found_system, _missing = system_jars(src_root, tree)
     # system 의존성이 프레임워크 아티팩트면 library:framework 행 하나만 남긴다. jar로 다시 판단하지 않는다
     fw_groups = {g for g, _a, _v in framework_artifacts(tree, match)}

@@ -1927,6 +1927,67 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   step itself had already changed (a rewritten superclass). Judge against the as-is, and read the as-is from
   what it was. The last gap came from asking who else depends on what an answer may change: a class that is
   NOT rewritten inherits from one that is, and its bean definition comes back as it stands.
+- **A chosen conversion converts a framework project that has none of the framework's files, and a project
+  without a root pom (2026-12-09, v2.1z-dq).** A company sample project ended `hollow-reactor` although 「사내
+  규정으로 전환」 had been picked, and the user: "모든 <이름> 프로젝트가 위 내용들을 다 가지고 있는건 아니니까. 자기들
+  입맛대로 쓰는곳도 있잖아? <이름>인 경우는 일단 변환 진행이 되어야하는데", and "왜 다른 프로젝트들 돌리는데 다 root
+  pom이 없다고 에러를 뱉지? … APP, DB,DEV,STATIC 구성에 APP 안에 pom.xml 루트pom도 존재하는데". Two gaps of mode
+  `convert`: a tree with no service XML and no SQL file was left as uploaded (rule 1 of v2.1z-cm), and the
+  names were read only from `<upload root>/pom.xml` while the conversion runs BEFORE intake generates the root
+  pom, so every project in the company layout stopped `aborted:convert-unavailable`. Now: `convert.force:
+  chosen | always | never` (default `chosen`: forced when the way was picked for THIS run; a server default of
+  `convert` still leaves a plain project untouched), `ConvertOptions.force`, `ConvertResult.forced`, flag
+  `convert-forced`; `sbmig.loop.convert.read_names` takes the top pom (`aggregator.top_poms`) when there is no
+  root pom; the carry finds sources, pages, `web.xml` and context files outside the folders the poms name.
+  Contract `docs/INTERFACES.md` "v2.1z-dq", rules `docs/FW-CONVERT.md`, operators
+  `agent-doc/15-framework-conversion.md`, fixtures `fw-convert-outside` (forced, the company layout) and
+  `fw-convert-rootless`. Rules that are easy to break:
+  (1) **Nothing changes for a run that did not choose the way, and nothing for an ordinary tree.** Without
+  `force` every pipeline result is byte-identical to the one before. A forced conversion needs
+  `convert.carry_own` (else the result would hold the pages only): such a tree is left as uploaded, and so is a
+  tree with nothing to carry; a chosen run that was left as uploaded says so FIRST in the hand-over, with the
+  reason.
+  (2) **Every search outside the folders the build names is a FALLBACK, switched on by what the build does not
+  say.** Sources are inferred from `package` lines only when no application pom compiles sources; a web root is
+  detected only when no listed root holds a copyable file; a `web.xml` outside `WEB-INF` is read only when no
+  regular one declares anything AND the rules of before find no root context on their own. A tree whose build
+  says where things are gets the conversion of before, whatever else lies in it.
+  (3) **A found thing is exact, and a backup loses in EVERY fallback.** A detected web root is a folder PATH,
+  never a name, and a `WEB-INF` inside a detected root makes no second root (the outermost decides). Among
+  inferred source folders and detected web roots a folder with a backup-like name (`files.backup_words`, a
+  numbered copy such as `bak2`, a date) comes after the others whatever its size; a `web.xml` outside `WEB-INF` in such a folder is not read
+  when another one that DECLARES something exists (a stub beside it does not count).
+  (4) **One decision, one function, on every border**: `ctxcarry.loose_web_xmls_allowed` for the carry and for
+  `webxml_left.collect`; `pipeline.nothing_to_carry` for the dry run and the real run; `frontcopy.root_index`
+  for the copy, `recarry` and the JSP path fix.
+  (5) **The forced head of both reports says what the record shows and no more**, and it says the unwelcome
+  part: the project's own controllers are carried but NOT registered when their component scan stood in the
+  dispatcher's context file (not carried since v2.1z-do), so their addresses answer 404 in the result.
+  (6) A forced project without a database gets no JDBC / MyBatis starter (with them and no URL it stops at
+  start-up).
+  Not built, the user decides: registering a forced conversion's own controllers (the dispatcher's component
+  scan and its view paths). Known limits: files under `STATIC/` land by file name, `DB/` is not read, several
+  unlinked top poms still need `convert.package_root`, a WAR module with even one `.java` of its own keeps the
+  carry inside the declared folders, the backup rule knows names only (an old copy under an unknown name is
+  not recognised, and a live folder called `old` or `temp1` comes after it). Older than this increment and found by
+  its review, in every conversion: a JSP under no web root lands at the top by file name, and the generated page
+  controller of that name then renders IT instead of the page under the web root (a `webapp_bak` copy answers
+  at the page address).
+  **Lessons:** my first contract said "find it wherever it lies", and on ordinary trees a backup folder then put
+  an old `@Controller` into the result, imported a backup context and replaced a real page; each search had to
+  become a fallback. When a search is widened for one layout, write down for which trees it runs and prove
+  every other tree identical beside the code before. A fallback's condition is "what the code before would
+  have found", not "what looks absent": my first `web.xml` condition switched the feature off for the company
+  shape (a stub module file), the second let a backup replace the application's real context. Finding by NAME
+  moved an ordinary project's pages (a stray `WEB-INF` under a documentation folder made `demo` a root name);
+  "most files first" let an old copy of the sources win every class. And a forced result built, started and
+  served its generated pages while every address of the project's own controllers answered 404: start the
+  result and request the PROJECT'S addresses, not the ones the tool generated. The backup rule was written for
+  the sources, and the next review pass found the same hole in the web roots, and the one after in the loose
+  `web.xml` files: a guard added to one of several sibling searches belongs on all of them in the same round.
+  And the guard itself was wrong in its first form ("another file exists"): a stub with nothing in it made the
+  rule skip the application's only real `web.xml`. A rule that lets one file win over another must ask what
+  the winner HOLDS, as the fallback condition for a regular `web.xml` already did.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

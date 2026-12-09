@@ -9,6 +9,14 @@ generated. This module only TELLS it: `collect` reads the as-is tree before the 
 Rules:
 - Files are found the way the analysis finds them (`source_scanner.web_xml_paths`: `WEB-INF/web.xml`, build output
   and `.git` / `node_modules` left out); folders of stray IDE copies (`skip_dirs`) are left out too.
+- A file named `web.xml` outside `WEB-INF` (a WAR assembled by antrun keeps it in a settings folder) is read only
+  when no regular one declares a servlet, filter, listener or context-param (a stub with a display name and welcome
+  files only does not count) and the tree holds no root context the earlier rules find
+  (`ctxcarry.loose_web_xmls_allowed`, the decision the context carry makes on the same tree) and when
+  its head shows the root element `web-app` (`loose_web_xmls`: the workspace's own finder, test sources left out, at
+  most `MAX_LOOSE` files kept and `MAX_LOOSE_SNIFFED` heads of `SNIFF_BYTES` read); one whose head cannot be read is
+  an `unreadable` row. Its rows are like any other file's. The same declaration in two files gives two rows (one per `file`); nothing is
+  merged (docs/INTERFACES.md "v2.1z-dq", part 3).
 - Every file is parsed by `sbmig.analyze.webxml.parse_web_xml` (no DTD, no entities, no network); a file over
   `MAX_XML_BYTES` is not read. A file that cannot be read, or whose `<web-app>` cannot be found, gives ONE row of kind
   `unreadable` naming it, never "nothing declared"; a file read only leniently gives its rows plus such a row.
@@ -50,6 +58,9 @@ NOTE_NO_ROOT = "no <web-app> element could be read in the file"
 NOTE_LENIENT = "the file is not well-formed: it was read leniently and its rows may be incomplete"
 NOTE_SEARCH_FAILED = "the search for web.xml files did not finish: whether the source declared anything is unknown"
 LOGIN_NOTE = "login-config "         # security 행의 note 머리. 뒤에 인증 방식이 온다
+MAX_LOOSE = 50                       # WEB-INF 밖에서 읽는 web.xml의 상한
+MAX_LOOSE_SNIFFED = 200              # WEB-INF 밖에서 앞부분을 읽어 보는 web.xml의 상한
+SNIFF_BYTES = 64 * 1024              # 루트 요소를 볼 때 읽는 앞부분의 크기
 
 
 @dataclass
@@ -179,12 +190,58 @@ def unknown() -> WebXmlLeft:
     return WebXmlLeft(rows=[row], total=1, counts={"unreadable": 1})
 
 
-def collect(ws: Any, skip_dirs: Iterable[str] = (), max_bytes: int | None = None) -> WebXmlLeft:
+def _test_source(rel: str) -> bool:
+    return rel.startswith("src/test/") or "/src/test/" in rel
+
+
+def loose_web_xmls(ws: Any, kept: Any = None, backup_words: Any = None) -> tuple[list[str], list[str]]:
+    """``WEB-INF`` 밖에 있는 ``web.xml`` 가운데 루트 요소가 ``web-app``인 파일을 찾는다.
+    (읽을 파일, 앞부분을 읽지 못한 파일)을 반환한다. 워크스페이스의 찾기 함수로만 찾는다.
+    백업 폴더의 파일은 다른 파일이 있으면 읽지 않는다(``ctxcarry.backup_web_xmls``).
+
+    At most ``MAX_LOOSE_SNIFFED`` heads are read (files outside backup-like folders first, ``backup_first_last``)
+    and ``MAX_LOOSE`` files returned in path order, the backup rule applied before the cut; build output and test sources are left out; the head is read with a cap and sniffed without a parse
+    (``ctxcarry.root_name``)."""
+    from sbmig.analyze.source_scanner import project_files
+    from sbmig.fwconvert.ctxcarry import _read_capped, backup_first_last, backup_web_xmls, root_name
+    found: list[str] = []
+    bad: list[str] = []
+    sniffed = 0
+    named = [rel for rel in sorted(project_files(ws, "web.xml"))
+             if not (posixpath.basename(rel) != "web.xml" or rel == "WEB-INF/web.xml" or rel.endswith("/WEB-INF/web.xml")
+                     or _test_source(rel) or (kept is not None and not kept(rel)))]
+    # 백업 폴더가 아닌 곳의 파일을 먼저 본다. 살펴볼 수의 한도가 백업 복사본에 걸린다
+    for rel in backup_first_last(named, backup_words):
+        if sniffed >= MAX_LOOSE_SNIFFED:
+            log.warning("more than %d files named web.xml outside WEB-INF; only the first %d were looked at",
+                        MAX_LOOSE_SNIFFED, MAX_LOOSE_SNIFFED)
+            break
+        sniffed += 1
+        # 링크와 일반 파일이 아닌 것은 열지 않는다
+        head = _read_capped(ws.abs(rel), SNIFF_BYTES, head=True)
+        if head is None:
+            bad.append(rel)
+            continue
+        if root_name(head) == "web-app":
+            found.append(rel)
+    # 백업 폴더의 파일은 다른 파일이 있으면 읽지 않는다. 자르기 전에 고른다
+    found, _dropped = backup_web_xmls(found, backup_words, ws.abs)
+    bad.sort()
+    if len(found) > MAX_LOOSE:
+        log.warning("more than %d web.xml files outside WEB-INF; the rest was not read", MAX_LOOSE)
+        found = found[:MAX_LOOSE]
+    return found, bad
+
+
+def collect(ws: Any, skip_dirs: Iterable[str] = (), max_bytes: int | None = None,
+            backup_words: Iterable[str] | None = None) -> WebXmlLeft:
     """원본 트리에서 web.xml을 찾아 선언마다 행을 만든다. 예외를 던지지 않는다.
     ``skip_dirs`` 아래의 파일(IDE 복사본 폴더)은 보지 않는다.
+    ``backup_words``는 백업 폴더로 볼 낱말 목록이다. None이면 기본 목록이다.
     읽지 못한 파일은 ``unreadable`` 행으로 남긴다."""
     from sbmig.analyze.source_scanner import MAX_XML_BYTES, project_files, web_xml_paths
     from sbmig.analyze.webxml import parse_web_xml
+    from sbmig.fwconvert.ctxcarry import loose_web_xmls_allowed
     limit = MAX_XML_BYTES if max_bytes is None else max_bytes
     skips = tuple(d.strip("/") + "/" for d in skip_dirs if str(d or "").strip("/"))
 
@@ -192,19 +249,24 @@ def collect(ws: Any, skip_dirs: Iterable[str] = (), max_bytes: int | None = None
         return not (skips and rel.startswith(skips))
 
     out = WebXmlLeft()
+    unread: list[str] = []
     try:
         out.files = [p for p in web_xml_paths(ws) if kept(p)]
+        # 보통의 web.xml이 하나도 없을 때만 WEB-INF 밖의 web.xml을 읽는다. 빈 설정 옮기기와 같은 판단이다
+        if loose_web_xmls_allowed(ws.abs(".")):
+            loose, unread = loose_web_xmls(ws, kept, backup_words)
+            out.files += loose
     except Exception as e:  # noqa: BLE001 - 찾다가 실패하면 없다고 하지 않고 모른다고 남긴다
         log.warning("web.xml search failed: %s", type(e).__name__)
         return unknown()
-    if not out.files:
+    if not out.files and not unread:
         return out
     index: dict[str, list[str]] = {}
     try:
         index = source_index(p for p in project_files(ws, "*.java") if kept(p))
     except Exception as e:  # noqa: BLE001 - 원본 파일을 못 찾아도 행은 만든다
         log.warning("java source index failed: %s", type(e).__name__)
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, str]] = [_row("unreadable", rel, note=NOTE_NOT_READ) for rel in unread]
     for rel in out.files:
         try:
             size = ws.abs(rel).stat().st_size
@@ -224,6 +286,7 @@ def collect(ws: Any, skip_dirs: Iterable[str] = (), max_bytes: int | None = None
         except Exception as e:  # noqa: BLE001 - 행을 만들지 못한 파일은 읽지 못한 파일로 말한다
             log.warning("web.xml %s: rows not built: %s", rel, type(e).__name__)
             rows.append(_row("unreadable", rel, note=NOTE_NOT_READ))
+    out.files += unread
     rows = ordered(rows, out.files)
     out.total = len(rows)
     for r in rows:

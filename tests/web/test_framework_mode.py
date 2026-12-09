@@ -367,6 +367,89 @@ def test_status_of_a_converted_run_from_the_journal_before_the_report(tmp_path: 
     assert "conversion" not in mgr.status("plain")
 
 
+def test_status_passes_forced_and_names_from(tmp_path: Path, repo: Path):
+    mgr = RunManager(tmp_path / "out", repo)
+    rd = _run_dir(tmp_path, "forced")
+    (rd / "report.json").write_text(json.dumps({"success": True, "framework_mode": "convert", "conversion": {
+        **CONVERSION, "forced": True, "names_from": "top pom APP/pom.xml"}}), encoding="utf-8")
+    assert mgr.status("forced")["conversion"] == {**SHOWN, "forced": True, "names_from": "top pom APP/pom.xml"}
+    # the journal event carries them too (written before the report)
+    live = _run_dir(tmp_path, "forced-live")
+    ev = {"event": "framework_converted", "project": "myShop", "forced": True, "names_from": "root pom"}
+    (live / "journal.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
+    conv = mgr.status("forced-live")["conversion"]
+    assert conv["forced"] is True and conv["names_from"] == "root pom"
+    # wrong shapes are left out
+    bad = _run_dir(tmp_path, "forced-bad")
+    (bad / "journal.jsonl").write_text(json.dumps({**ev, "forced": "yes", "names_from": 3}) + "\n", encoding="utf-8")
+    conv = mgr.status("forced-bad")["conversion"]
+    assert "forced" not in conv and "names_from" not in conv
+
+
+def _skip_event(reason: str, chosen: bool) -> dict:
+    return {"event": "framework_convert_skipped", "reason": reason, "chosen": chosen, "candidates": 0,
+            "counts": {}, "errors": []}
+
+
+@pytest.mark.parametrize("reason", ["nothing to convert", "nothing readable", "carry off", "nothing to carry"])
+def test_status_of_a_skipped_conversion_from_the_journal(tmp_path: Path, repo: Path, reason: str):
+    mgr = RunManager(tmp_path / "out", repo)
+    rd = _run_dir(tmp_path, "skip")
+    with open(rd / "journal.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"event": "intake"}) + "\n" + json.dumps(_skip_event(reason, True)) + "\n")
+    st = mgr.status("skip")
+    assert st["conversion_skipped"] == {"reason": reason, "chosen": True} and "conversion" not in st
+    # read on past it until the plan, as the other intake events
+    with open(rd / "journal.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"event": "plan", "steps": []}) + "\n")
+    assert mgr.status("skip")["conversion_skipped"] == {"reason": reason, "chosen": True}
+
+
+def test_status_of_a_skipped_conversion_after_the_report(tmp_path: Path, repo: Path):
+    from sbmig.loop import convert as cv
+    mgr = RunManager(tmp_path / "out", repo)
+    rd = _run_dir(tmp_path, "skip-done")
+    (rd / "journal.jsonl").write_text(json.dumps(_skip_event("carry off", True)) + "\n"
+                                      + json.dumps({"event": "plan", "steps": []}) + "\n", encoding="utf-8")
+    (rd / "report.json").write_text(json.dumps({"success": False, "framework_mode": "convert", "manual_followups": [
+        cv.chosen_skipped_line(cv.SKIP_CARRY_OFF), "other"]}), encoding="utf-8")
+    # the journal's reason, also on the next poll (the scan stays)
+    for _ in range(2):
+        assert mgr.status("skip-done")["conversion_skipped"] == {"reason": "carry off", "chosen": True}
+    # without the journal the report's line decides
+    (rd / "journal.jsonl").unlink()
+    mgr2 = RunManager(tmp_path / "out", repo)
+    assert mgr2.status("skip-done")["conversion_skipped"] == {"reason": "carry off", "chosen": True}
+    for code in (cv.SKIP_NOTHING, cv.SKIP_NO_CARRY, cv.SKIP_UNREADABLE):
+        (rd / "report.json").write_text(json.dumps({"success": False, "manual_followups": [
+            cv.chosen_skipped_line(code, 4)]}), encoding="utf-8")
+        assert RunManager(tmp_path / "out", repo).status("skip-done")["conversion_skipped"] == {
+            "reason": code, "chosen": True}
+    (rd / "report.json").write_text(json.dumps({"success": False, "manual_followups": [cv.SKIPPED_LINE]}),
+                                    encoding="utf-8")
+    assert RunManager(tmp_path / "out", repo).status("skip-done")["conversion_skipped"] == {
+        "reason": "nothing to convert", "chosen": False}
+
+
+def test_a_skip_the_setting_did_not_decide_is_not_called_chosen(tmp_path: Path, repo: Path):
+    """The engine writes the old hand-over line when the skip was not the force decision; the page follows it."""
+    mgr = RunManager(tmp_path / "out", repo)
+    rd = _run_dir(tmp_path, "nopolicy")
+    (rd / "journal.jsonl").write_text(json.dumps({**_skip_event("nothing to convert", True), "policy": False}) + "\n",
+                                      encoding="utf-8")
+    assert mgr.status("nopolicy")["conversion_skipped"] == {"reason": "nothing to convert", "chosen": False}
+
+
+def test_a_dry_run_or_a_converted_run_has_no_skip_field(tmp_path: Path, repo: Path):
+    mgr = RunManager(tmp_path / "out", repo)
+    rd = _run_dir(tmp_path, "dry")
+    (rd / "journal.jsonl").write_text(json.dumps(_skip_event("dry_run", True)) + "\n", encoding="utf-8")
+    assert "conversion_skipped" not in mgr.status("dry")
+    rd = _run_dir(tmp_path, "conv-after-skip")
+    (rd / "report.json").write_text(json.dumps({"success": True, "conversion": CONVERSION}), encoding="utf-8")
+    assert "conversion_skipped" not in mgr.status("conv-after-skip")
+
+
 def test_old_runs_read_as_before(tmp_path: Path, repo: Path):
     """A run written before the choice existed: no `framework_mode` anywhere, no `conversion`."""
     mgr = RunManager(tmp_path / "out", repo)
@@ -379,7 +462,7 @@ def test_old_runs_read_as_before(tmp_path: Path, repo: Path):
     (in_proc / "web-status.json").write_text(json.dumps({"exit_code": 0, "flow": "full"}), encoding="utf-8")
     for rid in ("web-old", "inproc-old"):
         st = mgr.status(rid)
-        assert "framework_mode" not in st and "conversion" not in st, rid
+        assert "framework_mode" not in st and "conversion" not in st and "conversion_skipped" not in st, rid
 
 
 # ---------------------------------------------------------------- the page
@@ -436,7 +519,7 @@ def test_page_notices_of_a_conversion():
     assert "if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);" in SCRIPT
     assert "if (name === 'framework_converted') setConversion(ev);" in SCRIPT
     render = SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "$(id).hidden = !fwReduced && !fwConv && !fwUp;" in render
+    assert "$(id).hidden = !fwReduced && !fwConv && !fwUp && !skip;" in render
     assert "fwConv ? convHead(fwConv.name)" in render and "fwConv ? convBody(fwConv)" in render
     # a converted run runs 재구성 / 구조 검토: no reduced scope, so placeSkipped draws nothing
     conv = SCRIPT.split("function setConversion(src) {", 1)[1].split("\n  }\n", 1)[0]

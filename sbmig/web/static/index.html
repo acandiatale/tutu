@@ -174,6 +174,10 @@
   .fwnote .fwbody { margin: 3px 0 0; font-size: 13px; color: var(--ink); }
   /* 업그레이드를 멈춘 사유 전문. 긴 경로도 카드 안에서 줄을 바꾼다 */
   .fwnote .fwbody.why { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+  /* 고른 전환을 하지 않은 실행의 안내. 잘못된 것은 아니므로 빨간색 대신 주의 색으로 보여 준다 */
+  .fwnote.caution { border-color: var(--warn-tint); border-left-color: var(--warn); background: var(--warn-tint); }
+  .fwnote.caution .fwhead { color: var(--warn); }
+  .fwnote.caution::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23B8730E' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='8.2'/%3E%3Cpath d='M10 9v5'/%3E%3Ccircle cx='10' cy='6.2' r='.4' fill='%23B8730E'/%3E%3C/svg%3E"); }
   .intake .fwnote { margin: 0 0 14px; }
   .result .fwnote { margin: 0 0 16px; }
   /* 빌드 파드가 시작하지 못한 이유 안내. 파드 단계 아래에 두고 파드가 시작하면 숨긴다 */
@@ -1378,6 +1382,8 @@
     if (st.framework && typeof st.framework === 'object' && st.framework.scope === 'jdk-jakarta') setFramework(fwFrom(st.framework, fwInfo));
     // 사내 규정으로 전환한 실행이면 서버가 보고서나 저널에서 찾은 전환 요약으로 안내를 바꾼다
     if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);
+    // 사내 규정 전환을 고르고도 전환하지 않은 실행이면 그 이유로 안내를 바꾼다
+    if (st.conversion_skipped && typeof st.conversion_skipped === 'object') setConvertSkipped(st.conversion_skipped);
     // 프레임워크를 업그레이드한 실행이면 서버가 보고서나 저널에서 찾은 업그레이드 요약으로 안내를 바꾼다
     if (st.upgrade && typeof st.upgrade === 'object') setUpgrade(st.upgrade);
     setFwEnd(st);                                     // 끝난 실행의 안내는 한 일로 쓴다
@@ -1552,6 +1558,8 @@
   function convBody(c) {
     let s = '';
     if (c.project) s = `만든 프로젝트는 ${c.project}입니다` + (c.modules.length ? `(모듈 ${c.modules.join(', ')}). ` : '. ');
+    // 서비스 XML과 SQL 파일이 없는 프로젝트를 전환한 실행이다. 서비스 정의 없이 옮긴 것을 알린다
+    if (c.forced) s += `이 프로젝트에는 ${fwName(c.name)}의 서비스 XML과 SQL 파일이 없어서, 프로젝트의 클래스와 설정, 화면 파일을 옮겨 만들었습니다. `;
     s += '재구성, 구조 검토, 빌드 오류 수정은 다른 Spring Boot 프로젝트처럼 진행합니다.';
     if (c.queueTotal > 0) s += ` 직접 확인할 항목 ${c.queueTotal}건은 보고서에 있습니다.`;
     return s;
@@ -1564,7 +1572,8 @@
       const modules = Array.isArray(src.modules) ? src.modules.filter((m) => typeof m === 'string').slice(0, 20) : [];
       let total = Number.isInteger(src.queue_total) && src.queue_total >= 0 ? src.queue_total
         : (Array.isArray(src.queue) ? src.queue.length : (Number.isInteger(src.queue) && src.queue >= 0 ? src.queue : 0));
-      c = { name: str(src.framework) || fwCfgName(), project: str(src.project), modules, queueTotal: total };
+      c = { name: str(src.framework) || fwCfgName(), project: str(src.project), modules, queueTotal: total,
+            forced: src.forced === true };
     }
     if (JSON.stringify(c) === JSON.stringify(fwConv)) return;
     fwConv = c;
@@ -1572,6 +1581,30 @@
     renderFramework();
     placeSkipped();
     markVerify();
+  }
+  // 사내 규정 전환을 고르고도 전환하지 않은 실행이다. { name, reason }. 그런 실행이 아니면 null이다
+  let fwSkip = null;
+  const CONVERT_SKIP_REASONS = ['nothing to convert', 'nothing readable', 'carry off', 'nothing to carry'];
+  function skipHead() { return '사내 규정으로 전환을 선택했지만 전환하지 않았습니다.'; }
+  function skipBody(k) {
+    const fw = fwName(k.name);
+    const why = k.reason === 'nothing to carry' ? '이 프로젝트에는 옮길 자바 소스와 화면 파일이 없어 전환하지 않았습니다.'
+      : (k.reason === 'nothing readable' ? `이 프로젝트에는 읽을 수 있는 ${fw}의 서비스 XML과 SQL 파일이 없고, 서버 설정에 따라 전환하지 않았습니다.`
+        : `이 프로젝트에는 ${fw}의 서비스 XML과 SQL 파일이 없고, 서버 설정에 따라 전환하지 않았습니다.`);
+    // 진행 중이면 할 일로, 끝났으면 한 일로 쓴다. 자동 변환까지 갔는지는 모르므로 적용했다고 쓰지 않는다
+    return `${why} ` + (fwEnd ? '올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.'
+                              : '올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행합니다.');
+  }
+  // 상태의 conversion_skipped나 저널의 framework_convert_skipped 이벤트를 받는다. 직접 고르고 설정이 정한 건너뜀만 남긴다
+  function setConvertSkipped(src) {
+    let k = null;
+    if (src && typeof src === 'object' && src.chosen === true && src.policy !== false
+        && CONVERT_SKIP_REASONS.includes(src.reason)) {
+      k = { name: (fwInfo && fwInfo.name) || fwCfgName(), reason: src.reason };
+    }
+    if (JSON.stringify(k) === JSON.stringify(fwSkip)) return;
+    fwSkip = k;
+    renderFramework();
   }
   // 프레임워크 업그레이드를 고른 실행의 상태다(GET /api/runs/{id}의 upgrade, 저널의 업그레이드 이벤트)
   // state: planned(접수에서 정함) / upgraded(변환 단계에서 올림) / skipped(올리지 않음) / failed(올리지 못해 멈춤)
@@ -1754,13 +1787,15 @@
     renderFramework();
   }
   // 실행 카드와 결과 카드의 안내 문장을 쓴다. 설정 정보가 늦게 오면 다시 호출한다
-  // 전환한 실행, 업그레이드한 실행, 줄인 범위로만 실행한 실행 순으로 본다
+  // 전환한 실행, 고른 전환을 하지 않은 실행, 업그레이드한 실행, 줄인 범위로만 실행한 실행 순으로 본다
   function renderFramework() {
+    const skip = !fwConv && fwSkip ? { ...fwSkip, name: (fwInfo && fwInfo.name) || fwSkip.name } : null;
     for (const id of ['fwnote', 'fwresult']) {
-      $(id).hidden = !fwReduced && !fwConv && !fwUp;
-      const up = !fwConv && fwUp ? upText(fwUp, fwInfo) : null;
-      setText(id + '-head', fwConv ? convHead(fwConv.name) : (up ? up[0] : (fwReduced ? fwHead(fwInfo) : '')));
-      setText(id + '-body', fwConv ? convBody(fwConv) : (up ? up[1] : (fwReduced ? fwBody(fwInfo) : '')));
+      $(id).hidden = !fwReduced && !fwConv && !fwUp && !skip;
+      $(id).classList.toggle('caution', !!skip);
+      const up = !fwConv && !skip && fwUp ? upText(fwUp, fwInfo) : null;
+      setText(id + '-head', fwConv ? convHead(fwConv.name) : (skip ? skipHead() : (up ? up[0] : (fwReduced ? fwHead(fwInfo) : ''))));
+      setText(id + '-body', fwConv ? convBody(fwConv) : (skip ? skipBody(skip) : (up ? up[1] : (fwReduced ? fwBody(fwInfo) : ''))));
       $(id + '-body').classList.toggle('why', !!(up && up[2]));   // 사유 전문이면 긴 경로도 줄을 바꾼다
     }
     refreshAbortNote();                               // 레일 안내 줄의 중단 사유도 같은 한국어 사유를 따른다
@@ -1913,6 +1948,8 @@
     if ((name === 'framework_project' || name === 'plan') && ev.scope === 'jdk-jakarta') setFramework(fwFrom(ev, fwInfo));
     // 접수에서 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환했다
     if (name === 'framework_converted') setConversion(ev);
+    // 접수에서 고른 전환을 하지 않고 프로젝트를 올린 그대로 두었다
+    if (name === 'framework_convert_skipped') setConvertSkipped(ev);
     // 프레임워크 업그레이드: 접수에서 정함, 변환 단계에서 올림, 올리지 않음, 올리지 못해 멈춤
     if (Object.hasOwn(UP_EVENTS, name)) {
       const st = UP_EVENTS[name];
@@ -3833,7 +3870,7 @@
     $('timeline').innerHTML = ''; $('log').replaceChildren(); closeReport(); rv.files = []; if (rp.run !== runId) remPreviewReset(); setReportText(''); $('logfull').hidden = true;
     setTitle('', resume ? '다시 연결하는 중…' : '연결하는 중…', false); statusKey = '';
     $('stop').disabled = true;                         // 이전 실행의 상태가 남지 않도록 이 실행의 status가 오기 전에는 비활성화한다
-    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; fwAbort = ''; runRem = null; lastRunSt = null; remLlm = null;
+    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; setConvertSkipped(null); fwAbort = ''; runRem = null; lastRunSt = null; remLlm = null;
     stopAsked = false; stopNoteKo = ''; $('stop').classList.remove('asked');
     try { history.replaceState(null, '', '#' + encodeURIComponent(runId)); } catch (e) {}
     const src = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);

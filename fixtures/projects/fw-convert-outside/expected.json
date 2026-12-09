@@ -1,0 +1,582 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-converted",
+      "convert-forced",
+      "own-code-carried",
+      "own-code-left",
+      "webxml-not-carried",
+      "own-code-ported"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-project",
+      "hollow-reactor",
+      "restructure-failed",
+      "aggregator-generated",
+      "convert-port-unconfirmed"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "convert",
+        "chosen": false
+      },
+      {
+        "event": "framework_converted",
+        "framework": "Example",
+        "project": "rosterApp",
+        "package": "com.example.roster.rosterApp",
+        "modules": [
+          "rosterApp-boot",
+          "rosterApp-domain",
+          "rosterApp-service",
+          "rosterApp-store"
+        ],
+        "errors": 0,
+        "datasource": "configured:h2",
+        "names_from": "top pom APP/pom.xml",
+        "forced": true,
+        "queue": 1,
+        "counts.services": 0,
+        "counts.mappers": 0,
+        "counts.statements": 0,
+        "counts.resources": 0,
+        "counts.java_files": 4,
+        "counts.jsp": 3,
+        "counts.static": 3,
+        "counts.js_rewritten": 0,
+        "counts.pages": 2
+      },
+      {
+        "event": "convert_carry",
+        "module": "rosterApp-boot",
+        "carried.classes": 6,
+        "carried.libraries": 2,
+        "carried.context_files": 1,
+        "carried.beans": 1,
+        "carried.properties": 2,
+        "imports": 1,
+        "counts.bean:class-left": 2,
+        "counts.bean:replaced": 1,
+        "counts.class:not-scanned": 2,
+        "counts.class:uses-framework": 2,
+        "counts.context:web-layer": 1,
+        "counts.library:container": 1,
+        "counts.library:framework": 1
+      },
+      {
+        "event": "convert_web_xml",
+        "files": 1,
+        "rows": 4
+      },
+      {
+        "event": "framework_check",
+        "found": false
+      },
+      {
+        "event": "plan",
+        "scope": "full",
+        "steps": [
+          "transform.rewrite",
+          "restructure.boot_pom",
+          "restructure.review",
+          "verify.build"
+        ]
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite",
+        "ok": true,
+        "rung": "tolerant"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.roster.support.BadgePrinter",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.roster.support.HealthProbe",
+        "n": 1,
+        "mode": "port",
+        "status": "taken",
+        "why": ""
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port1",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "convert_port",
+        "status": "applied",
+        "reason": "",
+        "counts.unlocked": 0,
+        "counts.left": 0,
+        "counts.builds": 1,
+        "counts.llm_calls": 2,
+        "counts.beans": 2,
+        "counts.context_files": 1,
+        "counts.helpers": 0,
+        "counts.renamed": 0,
+        "counts.adapted": 0
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_project"
+      },
+      {
+        "event": "framework_convert_skipped"
+      },
+      {
+        "event": "framework_convert_failed"
+      },
+      {
+        "event": "framework_convert_unavailable"
+      },
+      {
+        "event": "aggregator_removed"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port2"
+      },
+      {
+        "event": "convert_port_try",
+        "n": 2
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.roster.util.NameUtil"
+      },
+      {
+        "event": "convert_carry",
+        "counts.class:unreadable": 1
+      },
+      {
+        "event": "convert_carry",
+        "counts.class:duplicate": 1
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_mode"
+      },
+      {
+        "event": "framework_converted",
+        "forced": true
+      },
+      {
+        "event": "convert_carry",
+        "carried.classes": 6
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite"
+      },
+      {
+        "event": "restructure",
+        "mode": "boot_pom"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.roster.support.BadgePrinter"
+      },
+      {
+        "event": "convert_port_try",
+        "name": "com.example.roster.support.HealthProbe"
+      },
+      {
+        "event": "convert_port_build",
+        "label": "port1",
+        "ok": true
+      },
+      {
+        "event": "convert_port",
+        "status": "applied"
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-convert-outside",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "rosterApp-domain",
+            "rosterApp-store",
+            "rosterApp-service",
+            "rosterApp-boot"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "pom.xml",
+          "contains": "<artifactId>rosterApp</artifactId>",
+          "not_contains": "example-fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/pom.xml",
+          "not_contains": "example-fw"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/target/rosterApp.war"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/web/MemberController.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/web/TeamController.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/service/MemberService.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/vo/MemberVO.java"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/util/NameUtil.java",
+          "contains": "return \"guest\";",
+          "not_contains": "OLD-BACKUP"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/web/MemberController.java",
+          "contains": "import jakarta.servlet.http.HttpServletRequest;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/support/BadgePrinter.java",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/java/com/example/roster/support/HealthProbe.java",
+          "contains": "Optional<String> probe(",
+          "not_contains": "import com.example.fw"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"rosterSettings\"",
+          "not_contains": "id=\"dataSource\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"badgePrinter\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "id=\"healthProbe\""
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "rosterApp-boot/target/rosterApp.war",
+          "present": [
+            "WEB-INF/classes/com/example/roster/web/MemberController\\.class",
+            "WEB-INF/classes/com/example/roster/util/NameUtil\\.class",
+            "WEB-INF/classes/com/example/roster/support/BadgePrinter\\.class",
+            "WEB-INF/classes/com/example/roster/support/HealthProbe\\.class",
+            "WEB-INF/classes/applicationContext\\.xml"
+          ],
+          "absent": [
+            "WEB-INF/lib/example-fw-.*\\.jar",
+            "WEB-INF/lib/roster-dev\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../journal.jsonl",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../sbmig.log",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "../convert/asis"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "../convert/port"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "rosterApp-store/src/main/java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "rosterApp-boot/src/main/resources/mybatis"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/webapp/WEB-INF/static/rosterApp/member/member-list.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/webapp/WEB-INF/static/rosterApp/index.jsp"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/webapp/WEB-INF/static/rosterApp/css/roster.css"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/resources/connection/db.properties"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "rosterApp-boot/src/main/resources/roster.properties"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DB"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "STATIC"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "rosterApp-boot/src/main/resources/application.yml",
+          "contains": "password: \"${SPRING_DATASOURCE_PASSWORD:}\"",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Names taken from: the top pom `APP/pom.xml` (the project has no root pom)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "The project has no service XML and no SQL file of the framework, so nothing was generated from service definitions"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "contains": "DEV/config/applicationContext.xml: taken for classpath:applicationContext.xml by its path; no classpath or web folder of the tree holds it"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "contains": "DEV/config/connection/db.properties: taken for classpath:connection/db.properties by its path; no classpath or web folder of the tree holds it"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "contains": "DEV/config/roster.properties: taken for classpath:roster.properties by its path; no classpath or web folder of the tree holds it"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "contains": "STATIC/css/common.css: lands at the top of the static folder; no resource handler serves it"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "not_contains": "Java source(s) outside the Maven source folders"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/queue.json",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/summary.json",
+          "not_contains": "roster-example-only"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "rosterApp-boot/target/rosterApp.war",
+          "present": [
+            "WEB-INF/classes/connection/db\\.properties",
+            "WEB-INF/classes/roster\\.properties",
+            "WEB-INF/static/rosterApp/member/member-list\\.jsp"
+          ],
+          "absent": [
+            "WEB-INF/lib/javax\\.servlet-api-.*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "2 controller class(es) of the project were carried but are not registered as beans, so the addresses they served do not answer in the result."
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "### Files placed without a declared location (4)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "not_contains": "ajax addresses"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../convert/carry.json",
+          "not_contains": "DEV/backup/src"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "not_contains": "DEV/backup/src"
+        }
+      }
+    ],
+    "max_llm_calls": 3
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "note": "port of HealthProbe (one ask): Optional instead of the framework's envelope, setter kept",
+  "replay_role": "port",
+  "match": "^port: com\\.example\\.roster\\.support\\.HealthProbe$",
+  "response": "<file path=\"com/example/roster/support/HealthProbe.java\">\npackage com.example.roster.support;\n\nimport java.util.Optional;\n\n/** Reports whether the application is up. Bean healthProbe: name. */\npublic class HealthProbe {\n    private String name = \"roster\";\n\n    public void setName(String name) {\n        this.name = name;\n    }\n\n    public Optional<String> probe(boolean up) {\n        return up ? Optional.ofNullable(name) : Optional.empty();\n    }\n\n    public String line(boolean up) {\n        return probe(up).map(n -> \"UP \" + n).orElse(\"DOWN \" + name);\n    }\n}\n</file>\n<assumptions>\nprobe() returned the framework's envelope with the code OK or DOWN; it now returns an Optional that is empty for DOWN. No class of the project read the code.\n</assumptions>\n"
+}

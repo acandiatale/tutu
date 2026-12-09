@@ -85,3 +85,38 @@ def camel_keep(name: str) -> str:
 def package_path(package: str) -> str:
     """패키지 이름을 디렉터리 경로로 바꾼다. 예: ``com.example.shop``은 ``com/example/shop``."""
     return str(package or "").replace(".", "/")
+
+
+# 백업 폴더로 보는 낱말. 규칙 파일의 files.backup_words가 없을 때 쓴다
+BACKUP_WORDS = ("old", "bak", "backup", "backups", "copy", "archive", "archived", "orig", "tmp", "temp",
+                "백업", "복사본", "이전", "구버전")
+_TOKEN_SPLIT = re.compile(r"[\W_]+")
+
+
+def _backup_token(tok: str, vocab: set[str]) -> bool:
+    """토큰이 낱말, 낱말 뒤에 숫자만 붙은 것, 여섯 자리 이상의 숫자 가운데 하나면 True를 반환한다."""
+    if tok.isdigit():
+        return len(tok) >= 6
+    # 끝의 숫자만 떼고 남은 부분을 낱말 목록에서 찾는다. 토큰 길이에 비례하는 시간만 쓴다
+    return tok.rstrip("0123456789") in vocab
+
+
+def backup_like(folder: str, words=None) -> bool:
+    """폴더 경로의 한 조각이 백업 폴더 이름처럼 보이면 True를 반환한다.
+    조각을 소문자로 바꿔 글자와 숫자가 아닌 문자에서 나누고, 낱말 목록에 있는 토큰이나 여섯 자리 이상의 숫자가 있는지 본다.
+
+    Tokens only: ``old_src``, ``src.bak``, ``src_bak2``, ``src_20240101``, ``WebContent_old``, ``Copy of src``
+    match; ``oldsrc``, ``golden``, ``template``, ``2old``, ``v2`` do not. A token counts when it is a word of the
+    list, such a word followed only by digits (``backup000``, ``백업2``), or six or more digits. ``words`` defaults to ``BACKUP_WORDS`` (the rules key ``files.backup_words``)."""
+    vocab = {str(w).lower() for w in (BACKUP_WORDS if words is None else words)}
+    for seg in str(folder or "").replace("\\", "/").split("/"):
+        for tok in _TOKEN_SPLIT.split(seg.lower()):
+            if tok and _backup_token(tok, vocab):
+                return True
+    return False
+
+
+def backup_words(rules) -> list[str]:
+    """규칙의 ``files.backup_words``를 반환한다. 키가 없으면 기본 낱말 목록이다."""
+    got = rules.get("files.backup_words") if rules is not None else None
+    return [str(w) for w in got] if isinstance(got, (list, tuple)) else list(BACKUP_WORDS)

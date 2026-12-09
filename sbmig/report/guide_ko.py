@@ -121,6 +121,9 @@ from .markdown import (PORT_ASSUMPTIONS_MAX, PORT_LIST_MAX, PORT_TEXT_MAX, not_r
                        port_left_groups, port_recorded, port_rows, port_shown_totals)
 from .markdown import carried_class_kinds, fix_loop_ran, llm_text, port_ran
 from .markdown import JNDI_STAND_IN as CARRY_JNDI_STAND_IN
+from sbmig.loop.convert import FORCED_LINE
+from .markdown import conversion_chosen_skipped, conversion_counts, names_top_pom, split_skipped
+from .markdown import forced_controllers_left, forced_screen_counts, web_layer_left
 from .markdown import DATASOURCE_STAND_INS as CARRY_DATASOURCE_STAND_INS
 from sbmig.restructure.pom_charset import HANDOVER_PREFIX as POM_CHARSET_PREFIX
 from sbmig.rewrite.failure import FLAG as REWRITE_FAILED, HANDOVER_PREFIX as REWRITE_FAILED_PREFIX
@@ -484,9 +487,10 @@ CONVERT_LIST_MAX = 20                         # 노출하지 않은 주소, 읽�
 CONVERT_QUEUE_FILE = "convert/queue.json"     # 실행 폴더 안의 전체 확인 항목 파일
 
 # 전환 결과의 개수 키와 표에 쓸 이름. 이 순서대로 보여 준다
+PLACED_TITLE_KO = "둘 곳을 짐작해 정한 파일"   # markdown.PLACED_TITLE의 한국어 제목
 CONVERT_COUNTS_KO = (("services", "서비스"), ("mappers", "SQL 묶음(mapper)"), ("statements", "SQL 문"),
                      ("java_files", "생성한 Java 파일"), ("jsp", "화면(JSP)"), ("static", "정적 파일"),
-                     ("js_rewritten", "주소를 바꾼 스크립트"), ("pages", "화면 컨트롤러"))
+                     ("js_rewritten", "주소를 바꾼 스크립트"), ("pages", "새로 만든 화면 컨트롤러"))
 DB_VENDOR_KO = {"oracle": "Oracle", "mysql": "MySQL", "mariadb": "MariaDB", "postgresql": "PostgreSQL",
                 "sqlserver": "SQL Server", "tibero": "Tibero", "h2": "H2"}
 # DB 연결 정보를 찾지 못한 이유(DatasourceInfo.reason)를 문장으로 바꾼다
@@ -772,11 +776,11 @@ PORT_STAGE_KO = "프레임워크를 쓰던 클래스를 LLM으로 다시 작성�
 
 
 def stage_names_ko(r: RunReport) -> dict[str, str]:
-    """전환 뒤 단계의 한국어 이름을 순서대로 반환한다. 옮겨 쓰기 단계를 실행한 실행만 빌드 이름을 실제로 한 일에 맞춘다."""
+    """전환 뒤 단계의 한국어 이름을 순서대로 반환한다. 빌드 오류 수정을 시도하지 않은 실행은 빌드 단계를 「빌드」라고만 쓴다."""
     names = dict(STAGES_KO)
+    if not fix_loop_ran(r):
+        names["build"] = "빌드"
     if port_ran(r):
-        if not fix_loop_ran(r):
-            names["build"] = "빌드"
         names["port"] = PORT_STAGE_KO
     return names
 
@@ -797,7 +801,8 @@ def _after_sentence(r: RunReport) -> str:
         return (f"만든 프로젝트는 그 뒤 단계({', '.join(STAGES_KO.values())})를 하나도 진행하지 못하고 실행이 "
                 f"끝났습니다. {why}")
     done = ", ".join(names[k] for k in names if k in ran)
-    left = [names[k] for k in STAGES_KO if k not in ran]
+    # 하지 않은 단계는 원래 이름으로 쓴다. 빌드 오류 수정도 하지 않은 일이다
+    left = [STAGES_KO[k] for k in STAGES_KO if k not in ran]
     if not left:
         return f"만든 프로젝트는 이어서 {done}까지 진행했지만 실행이 중간에 끝났습니다. {why}"
     rest = ", ".join(left)
@@ -931,8 +936,8 @@ CARRY_WHY_KO: dict[str, tuple[str, str, str]] = {
         "쓰는 클래스"),
     "class:duplicate": (
         "패키지와 이름이 겹치는 클래스",
-        "같은 패키지에 같은 이름의 클래스가 원본에 둘 이상 있습니다. 올린 파일의 경로 순서로 첫 번째 것만 옮겼으니, "
-        "옮기지 않은 쪽이 맞는 파일이면 바꿔 넣어 주세요.", "관련 이름"),
+        "같은 패키지에 같은 이름의 클래스가 원본에 둘 이상 있어 하나만 옮겼습니다. 옮긴 파일은 관련 이름에 적었습니다. "
+        "여기 적힌 파일이 맞는 쪽이면 결과 프로젝트의 파일을 바꿔 주세요.", "관련 이름"),
     "class:collision": (
         "전환이 만든 파일과 경로가 겹친 클래스",
         "전환이 만든 파일이 같은 경로에 있어 그 파일을 남기고 원본 클래스는 옮기지 않았습니다. 두 파일을 비교해 필요한 "
@@ -1121,6 +1126,31 @@ def _own_classes_ko(r: RunReport) -> str:
     return "원본 프로젝트에는 옮길 Java 클래스가 없었습니다."
 
 
+def _forced_screens_ko(screens: int, scripts: int) -> str:
+    """서비스 정의 없이 전환한 실행의 화면 파일 문장을 개수대로 반환한다. 화면 파일이 없으면 빈 문자열이다."""
+    if not screens:
+        return ""
+    if scripts:
+        return (f"화면 파일(JSP, JS, CSS, 이미지)은 복사했고, 스크립트 {scripts}개에 있는 ajax 호출 주소를 새 구조에 맞게 "
+                "고쳤습니다.")
+    return "화면 파일(JSP, JS, CSS, 이미지)은 복사했습니다."
+
+
+def _forced_controllers_ko(r: RunReport) -> str:
+    """서비스 정의 없이 전환한 실행에서 등록되지 않는 컨트롤러가 있으면 그 사실과 확인할 곳을 반환한다. 없으면 빈 문자열이다.
+    반환하는 문장은 공백으로 끝난다."""
+    n = forced_controllers_left(r)
+    if not n:
+        return ""
+    out = (f"프로젝트가 직접 만든 컨트롤러 {n}개는 결과 프로젝트에 옮겼지만 아직 Bean으로 등록되지 않습니다. 그래서 이 "
+           "컨트롤러가 받던 주소는 지금 결과에서 응답하지 않습니다. ")
+    if web_layer_left(r):
+        return (out + "컨트롤러를 찾던 설정이 화면 처리용 Bean 설정 파일에 있었고, 그 파일은 옮기지 않았기 때문입니다. "
+                f"아래 「{CARRY_WHY_KO['class:not-scanned'][0]}」와 「{LEFT_TITLE_KO}」의 화면 처리용 Bean 설정 파일을 "
+                "확인해 주세요. ")
+    return out + f"아래 「{CARRY_WHY_KO['class:not-scanned'][0]}」를 확인해 주세요. "
+
+
 def _lead_classes_ko(r: RunReport) -> str:
     # 기록이 없으면 전과 한 글자도 다르지 않은 문장을 쓴다
     if not carry_recorded(r):
@@ -1202,7 +1232,14 @@ def carry_lines(r: RunReport) -> list[str]:
             L += ["옮긴 클래스가 스스로 읽는 파일(어떤 Bean 설정 파일도 이름을 적지 않은 properties 파일이나 다른 파일)은 "
                   "옮기지 않았고 어느 목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다.", ""]
         for g in scanned:
-            L += _carry_group_ko(*g)
+            group = _carry_group_ko(*g)
+            if g[0] == "class:not-scanned" and getattr(c, "forced", False) and len(group) > 2:
+                # 서비스 정의로 만든 컨트롤러가 없는 실행이다. 겹칠 수 있는 것은 새로 만든 화면 컨트롤러뿐이다
+                head, _, _ = group[2].partition(" 원본 화면 주소를 받는 컨트롤러는")
+                pages = int(conversion_counts(r).get("pages", 0) or 0)
+                group[2] = head + (" JSP 화면을 보여 주려고 새로 만든 화면 컨트롤러가 있으니, 그 컨트롤러와 같은 주소를 "
+                                   "받는지 확인한 뒤 등록해 주세요." if pages > 0 else "")
+            L += group
         L += ["**애플리케이션은 시작해 보지 않았습니다.** 옮긴 클래스와 Bean 설정이 실제로 동작하는지는 애플리케이션을 "
               "시작해야 알 수 있습니다. "
               + ("시작하기 전에 위의 Bean이 두 번 등록되는 클래스부터 정리해 주세요. "
@@ -1482,9 +1519,22 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     name = md_text(c.framework, 80) if str(c.framework or "").strip() else ""
     fw = f"{name} 프레임워크" if name else "사내 프레임워크"
     L = [f"## {_conv_title(r)}", ""]
-    L += [f"{fw}로 만든 프로젝트를 사내 규정의 Spring Boot 프로젝트로 새로 만들었습니다. 결과 프로젝트에는 {fw}가 남아 "
-          "있지 않습니다. " + _lead_classes_ko(r) + " 화면 파일(JSP, JS, CSS, 이미지)은 복사하고, 그 안의 ajax 호출 주소와 JSP "
-          "경로를 새 구조에 맞게 고쳤습니다.", ""]
+    if getattr(c, "forced", False):
+        # 서비스 XML과 SQL 파일이 없는 프로젝트다. 서비스 정의로 만든 것이 없다고 먼저 쓴다
+        screens, scripts = forced_screen_counts(r)
+        L += [(f"{fw}로 만든 프로젝트를 사내 규정의 Spring Boot 프로젝트로 새로 만들었습니다. 결과 프로젝트에는 {fw}가 "
+               f"남아 있지 않습니다. 이 프로젝트에는 {fw}의 서비스 XML도 SQL 파일도 없어서 서비스 정의로 만든 코드는 "
+               "없습니다. 대신 프로젝트의 클래스, 라이브러리, Bean 설정" + (", 화면 파일" if screens else "")
+               + "을 옮겨 Spring Boot 프로젝트로 만들었습니다. " + (_own_classes_ko(r) + " " if carry_recorded(r) else "")
+               + _forced_controllers_ko(r) + _forced_screens_ko(screens, scripts)).rstrip(), ""]
+    else:
+        L += [f"{fw}로 만든 프로젝트를 사내 규정의 Spring Boot 프로젝트로 새로 만들었습니다. 결과 프로젝트에는 {fw}가 "
+              "남아 있지 않습니다. " + _lead_classes_ko(r) + " 화면 파일(JSP, JS, CSS, 이미지)은 복사하고, 그 안의 ajax 호출 "
+              "주소와 JSP 경로를 새 구조에 맞게 고쳤습니다.", ""]
+    top = names_top_pom(c)
+    if top:
+        # 루트 pom이 없는 프로젝트다. 이름을 가져온 최상위 pom을 쓴다
+        L += [f"패키지와 프로젝트 이름은 {md_span(top, 200)}에서 가져왔습니다.", ""]
     facts = []
     if c.project:
         facts.append(f"- 프로젝트 이름: {md_span(c.project, 200)}")
@@ -1494,7 +1544,7 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         facts.append(f"- 모듈: {', '.join(md_span(m, 200) for m in c.modules)}")
     if facts:
         L += facts + [""]
-    counts = dict(c.counts or {})
+    counts = conversion_counts(r)
     rows = [(label, counts[k]) for k, label in CONVERT_COUNTS_KO if k in counts]
     if rows:
         L += ["| 전환한 것 | 개수 |", "|---|---|"] + [f"| {label} | {n} |" for label, n in rows] + [""]
@@ -1515,8 +1565,19 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
                      "생성한 서비스 클래스에는 있지만 화면에서 부를 주소가 없는 기능입니다. 화면에서 이 기능이 필요하면 그 "
                      "서비스의 컨트롤러에 주소를 직접 추가해 주세요.", [u for u in (c.unexposed or []) if no_address(u)],
                      _no_address_line, NO_ADDRESS_MAX)
-    L += _plain_list("읽지 않은 파일", "전환하면서 읽지 않았거나 결과에 넣지 않은 파일입니다. 이유는 원문 그대로 적었습니다.",
-                     list(c.skipped or []))
+    placed, not_read = split_skipped(c.skipped)
+    L += _plain_list(PLACED_TITLE_KO, "Maven 설정이나 웹 폴더로는 결과에 둘 곳이 정해지지 않아, 패키지 선언이나 파일 경로, "
+                     "파일 이름을 보고 둘 곳을 정한 파일입니다. 줄마다 어떻게 두었는지 적었으니, 결과 프로젝트에서 알맞은 "
+                     "곳에 들어갔는지 확인해 주세요.", placed, lambda x: f"- {md_text(tr_line(LANG, x), 400)}")
+    # 한국어 문장이 있는 줄은 옮겨 쓰고, 없는 줄만 원문 그대로 둔다
+    said = [tr_line(LANG, x) for x in not_read]
+    raw = sum(1 for x, k in zip(not_read, said) if k == str(x))
+    lead = "전환하면서 읽지 않았거나 결과에 넣지 않은 파일입니다."
+    if raw == len(said):
+        lead += " 이유는 원문 그대로 적었습니다."
+    elif raw:
+        lead += " 한국어로 옮기지 못한 이유는 원문 그대로 적었습니다."
+    L += _plain_list("읽지 않은 파일", lead, said)
     # 주소 중복은 「확인해 주세요」에 한국어 항목으로 이미 있다
     errors = [e for e in (c.errors or []) if not _DUPLICATE_ERROR_RE.search(str(e))]
     L += _plain_list("전환 중 남은 오류", "전환하면서 처리하지 못한 오류입니다. 원문 그대로 적었습니다.", errors)
@@ -3061,6 +3122,9 @@ _LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not comp
           (re.compile("^" + re.escape(REWRITE_FAILED_PREFIX)), "자동 변환 실패"),
           (re.compile("^" + re.escape(POM_CHARSET_PREFIX)), "pom 글자 인코딩"),
           (re.compile(r"^framework conversion found nothing to convert "), "사내 규정 전환"),
+          (re.compile(r"^framework conversion was chosen for this run but was not done "), "사내 규정 전환"),
+          (re.compile(r"^framework conversion: the project has no service XML and no SQL file "), "사내 규정 전환"),
+          (re.compile(r"^framework conversion: \d+ files look like framework files by name, "), "사내 규정 전환"),
           (re.compile(r"^framework conversion: duplicate request mappings "), "겹치는 주소"),
           (re.compile(r"^framework conversion: the generated project has no web\.xml; "), WEBXML_LEFT_TITLE),
           (re.compile(r"^own code carried over: "), CARRIED_LEAD_KO),
@@ -3105,6 +3169,28 @@ def _lead_line(line: str, limit: int) -> str:
         if rx.search(line):
             return f"**{lead}** — {text}"
     return text
+
+
+FORCED_CONTROLLERS_LEAD_KO = "등록되지 않은 컨트롤러"   # 서비스 정의 없이 전환한 실행의 컨트롤러 항목 머리
+
+
+def forced_controllers_item(r: RunReport) -> Optional[str]:
+    """서비스 정의 없이 전환한 실행에서 등록되지 않는 컨트롤러가 있으면 「확인해 주세요」 항목을 만든다. 없으면 None을 반환한다."""
+    n = forced_controllers_left(r)
+    if not n:
+        return None
+    pages = int(conversion_counts(r).get("pages", 0) or 0)
+    todo = ("새로 만든 화면 컨트롤러와 같은 주소를 받는지 확인한 뒤 Bean으로 등록해 주세요." if pages > 0
+            else "필요한 컨트롤러를 Bean으로 등록해 주세요.")
+    return (f"**{FORCED_CONTROLLERS_LEAD_KO}** — 프로젝트가 직접 만든 컨트롤러 {n}개는 결과 프로젝트에 옮겼지만 Bean으로 "
+            f"등록되지 않아, 이 컨트롤러가 받던 주소는 지금 결과에서 응답하지 않습니다. {todo} 목록은 위 사내 규정 전환 "
+            f"안내의 「{CARRY_WHY_KO['class:not-scanned'][0]}」에 있습니다.")
+
+
+def _chosen_skip_in_head(r: RunReport, line: str) -> bool:
+    """전환을 고르고도 하지 않았다는 문장이 프레임워크 절 머리에 이미 있으면 True를 반환한다."""
+    head = f"**{tr_line(LANG, line)}**"
+    return any(x == head for x in framework_lines(r, LANG))
 
 
 def check_items(r: RunReport) -> list[str]:
@@ -3173,6 +3259,10 @@ def check_items(r: RunReport) -> list[str]:
             continue                              # 맨 앞의 옮겨 쓰기 항목이 같은 내용을 말한다
         if line.startswith(PACKAGING_MISSING_PREFIX) and packaging_missing_item(r):
             continue                              # 맨 앞의 결과물에 빠진 파일 항목이 같은 내용을 말한다
+        if line == conversion_chosen_skipped(r) and _chosen_skip_in_head(r, line):
+            continue                              # 프레임워크 절의 첫 문장이 같은 내용을 말한다
+        if line == FORCED_LINE and converted(r) and getattr(r.conversion, "forced", False):
+            continue                              # 전환 절의 첫 문단이 같은 내용을 말한다
         if _pointer(line, r) is not None:
             add_pointer(line)
             continue
@@ -3213,7 +3303,9 @@ def check_items(r: RunReport) -> list[str]:
     carry.sort(key=lambda x: (not x.startswith(f"**{LEFT_LEAD_KO}**"), x.startswith(f"**{PORTED_LEAD_KO}**")))
     # 두 번 등록되는 클래스는 시작을 막을 수 있어 옮긴 코드 항목들 가운데 맨 앞에 둔다
     twice = registered_twice_item(r)
-    webxml += ([twice] if twice else []) + carry
+    # 서비스 정의 없이 전환한 실행에서 응답하지 않는 컨트롤러는 옮긴 코드의 일반 항목보다 앞에 둔다
+    ctl = forced_controllers_item(r)
+    webxml += ([twice] if twice else []) + ([ctl] if ctl else []) + carry
     if conv or dups or webxml:
         rest = [x for x in items[len(failed):] if x not in dups and x not in webxml]
         items = failed + webxml + ([conv] if conv else []) + dups + rest

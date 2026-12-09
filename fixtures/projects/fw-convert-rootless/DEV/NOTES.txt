@@ -1,0 +1,1 @@
+Workspace notes of the parcel team. No build reads this folder.

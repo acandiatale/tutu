@@ -246,6 +246,10 @@ FLAG_HELP = {
     "own-code-carried": "the conversion carried the project's own classes, libraries, Spring bean files or "
                         "properties files into the generated project; start-up was not tried — see \"Own code "
                         "carried over\" under \"Framework conversion\"",
+    # 서비스 XML과 SQL 파일이 없는 프로젝트를 전환한 경우. 주의 코드가 아니다
+    "convert-forced": "the project has no service XML and no SQL file of the framework: the conversion generated no "
+                      "code from service definitions and carried the project's classes, libraries, bean settings "
+                      "and pages — see \"Framework conversion\" at the top of the report",
     "own-code-left": "some of the project's own classes, libraries, bean definitions or settings were not carried "
                      "over — see \"Framework conversion\" for the list by reason",
     # 프레임워크를 쓰던 클래스를 LLM이 옮겨 써서 결과에 넣은 경우. 주의 코드가 아니다
@@ -546,6 +550,22 @@ def conversion_ran(r: RunReport) -> bool:
 _conversion_ran = conversion_ran
 
 
+def conversion_chosen_skipped(r: RunReport) -> str:
+    """사내 규정 전환을 고르고도 전환하지 않은 실행이면 그 인수인계 줄을 반환한다. 아니면 빈 문자열을 반환한다.
+    전환한 실행이면 늘 빈 문자열이다.
+
+    Read from the hand-over line `sbmig.loop.convert.chosen_skipped_line` writes (docs/INTERFACES.md "v2.1z-dq"
+    part 4), so a stored report needs no new field."""
+    from sbmig.loop.convert import CHOSEN_SKIPPED_HEAD
+    if getattr(getattr(r, "conversion", None), "converted", False):
+        return ""
+    for x in r.manual_followups or []:
+        line = " ".join(str(x or "").split())
+        if line.startswith(CHOSEN_SKIPPED_HEAD):
+            return line
+    return ""
+
+
 def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
     """사내 프레임워크 아티팩트를 찾은 실행의 절을 만든다. 찾지 못했으면 빈 목록을 반환한다.
     머리 표 바로 아래에 둔다. 담는 내용은 아래와 같다.
@@ -619,6 +639,14 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
                  name=name) if name else
               tr(lang, "**The in-house framework was upgraded to its Spring Boot line; JDK 21 and Jakarta were "
                        "applied.**"), ""]
+    elif reduced and conversion_chosen_skipped(r):
+        # 사내 규정 전환을 고르고도 하지 않은 실행이다. 적용 범위 문장 대신 고른 길을 하지 않았다고 쓴다
+        if lang == "en":
+            L += [tr(lang, "**The conversion to a generated Spring Boot project was chosen for this run but not done: "
+                           "the project was left as uploaded and got JDK 21 and Jakarta only (the reason is in Manual "
+                           "follow-ups).**"), ""]
+        else:
+            L += [f"**{tr_line(lang, conversion_chosen_skipped(r))}**", ""]
     elif reduced:
         L += [tr(lang, "**{name} framework projects get JDK 21 and Jakarta only.**", name=name) if name else
               tr(lang, "**In-house framework projects get JDK 21 and Jakarta only.**"), ""]
@@ -684,6 +712,94 @@ CONVERSION_GROUP_MAX = 20                     # 이유 꼬리표마다 보여 �
 CONVERSION_LIST_MAX = 20                      # 노출하지 않은 주소, 읽지 않은 파일, 남은 오류의 최대 줄 수
 CONVERSION_NO_ADDRESS_MAX = 30                # 주소가 없는 서비스 메서드의 최대 줄 수
 NO_ADDRESS_PREFIX = "no address: "            # 주소를 받지 못한 서비스 메서드 줄의 머리(resources.unexposed_endpoints)
+PLACED_TITLE = "Files placed without a declared location"   # 선언된 자리 없이 둘 곳을 정한 파일 목록의 제목
+TOP_POM_PREFIX = "top pom "                   # ConversionInfo.names_from이 최상위 pom일 때의 머리
+# 전환이 자리를 짐작해 다룬 파일의 줄(ConvertResult.skipped). 읽지 않은 파일과 따로 보여 준다
+_PLACED_RES = (re.compile(r"^.+?: \d+ Java source\(s\) outside the Maven source folders were treated as the "
+                          r"project's sources$"),
+               re.compile(r"^.+?: taken for .+ by its path; no classpath or web folder of the tree holds it$"),
+               re.compile(r"^.+?: lands at the top of the static folder; no resource handler serves it$"))
+CONTROLLER_STEREOTYPES = ("Controller", "RestController")   # 주소를 받는 클래스의 어노테이션(단순 이름)
+
+
+def _carry_rows_of(r: RunReport, key: str) -> list[dict[str, str]]:
+    return [row for k, _, rows in carry_groups(r) if k == key for row in rows]
+
+
+def forced_controllers_left(r: RunReport) -> int:
+    """서비스 정의 없이 전환한 실행에서 옮겼지만 Bean으로 등록되지 않는 컨트롤러 수를 반환한다. 그런 실행이 아니면 0이다.
+    어노테이션은 단순 이름으로 본다. ``@``와 패키지는 있어도 없어도 된다."""
+    if not getattr(getattr(r, "conversion", None), "forced", False):
+        return 0
+    n = 0
+    for row in _carry_rows_of(r, "class:not-scanned"):
+        names = {x.strip().lstrip("@").rsplit(".", 1)[-1] for x in str(row.get("ref") or "").split(",")}
+        if names & set(CONTROLLER_STEREOTYPES):
+            n += 1
+    return n
+
+
+def forced_screen_counts(r: RunReport) -> tuple[int, int]:
+    """(복사한 화면 파일 수, ajax 주소를 고친 스크립트 수)를 전환 기록의 개수에서 반환한다."""
+    counts = dict(getattr(getattr(r, "conversion", None), "counts", None) or {})
+
+    def num(key: str) -> int:
+        v = counts.get(key)
+        return v if type(v) is int and v > 0 else 0
+    return num("jsp") + num("static"), num("js_rewritten")
+
+
+def web_layer_left(r: RunReport) -> bool:
+    """화면 처리용 Bean 설정 파일을 옮기지 않은 행이 있으면 True를 반환한다."""
+    return any(k == "context:web-layer" and n > 0 for k, n, _ in carry_groups(r))
+
+
+def split_skipped(rows: Iterable[Any]) -> tuple[list[str], list[str]]:
+    """전환의 ``skipped`` 줄을 자리를 짐작해 다룬 파일과 읽지 않은 파일로 나눈다. 순서는 그대로 둔다."""
+    placed: list[str] = []
+    rest: list[str] = []
+    for x in rows or []:
+        s = str(x)
+        (placed if any(rx.match(" ".join(s.split())) for rx in _PLACED_RES) else rest).append(s)
+    return placed, rest
+
+
+def conversion_counts(r: RunReport) -> dict[str, int]:
+    """전환 절에 보여 줄 개수를 반환한다. 서비스 정의 없이 전환한 실행은 0인 개수를 빼서 실패처럼 읽히지 않게 한다."""
+    c = getattr(r, "conversion", None)
+    counts = dict(getattr(c, "counts", None) or {})
+    if getattr(c, "forced", False):
+        return {k: v for k, v in counts.items() if int(v or 0)}
+    return counts
+
+
+def names_top_pom(c: Any) -> str:
+    """패키지와 프로젝트 이름을 최상위 pom에서 가져왔으면 그 pom의 경로를 반환한다. 아니면 빈 문자열을 반환한다."""
+    src = str(getattr(c, "names_from", "") or "").strip()
+    return src[len(TOP_POM_PREFIX):].strip() if src.startswith(TOP_POM_PREFIX) else ""
+
+
+def _forced_controllers_en(r: RunReport) -> str:
+    """서비스 정의 없이 전환한 실행에서 등록되지 않는 컨트롤러가 있으면 그 사실을 영어 문장으로 반환한다. 없으면 빈 문자열이다."""
+    n = forced_controllers_left(r)
+    if not n:
+        return ""
+    out = (f" {n} controller class(es) of the project were carried but are not registered as beans, so the addresses "
+           "they served do not answer in the result.")
+    if web_layer_left(r):
+        out += " The dispatcher's context file that scanned them is not carried (rows `context:web-layer`)."
+    return out
+
+
+def _names_from_en(src: str) -> str:
+    """``names_from`` 값을 영어 보고서의 한 구절로 만든다. 경로와 설정 이름은 코드 표기로 쓴다."""
+    if src.startswith(TOP_POM_PREFIX):
+        return f"the top pom {md_span(src[len(TOP_POM_PREFIX):].strip(), 200)} (the project has no root pom)"
+    if src == "root pom":
+        return "the root pom"
+    if src == "convert.package_root":
+        return "the setting `convert.package_root` (no pom of the project gave usable names)"
+    return md_span(src, 200)
 _CONVERSION_TAG_RE = re.compile(r"^(\[[^\]\s]+\]|risk_score>=\S+|[A-Z][A-Z_]+\b)")
 _MD_SPECIAL_RE = re.compile(r"([\\`*_\[\]<>|#~!])")
 _MD_BLOCK_START_RE = re.compile(r"^[-+=>]")
@@ -771,14 +887,15 @@ def fix_loop_ran(r: RunReport) -> bool:
 
 
 def stage_names_en(r: RunReport) -> dict[str, str]:
-    """전환 뒤 단계의 영어 이름을 반환한다. 옮겨 쓰기 단계를 실행한 실행만 빌드 이름을 실제로 한 일에 맞춘다.
+    """전환 뒤 단계의 영어 이름을 반환한다. 빌드 오류 수정을 시도하지 않은 실행은 빌드 단계를 the build라고만 쓴다.
 
-    Without the port step the names are `CONVERSION_STAGES` byte for byte (the build stage keeps its old name)."""
+    The stage sentence lists only what ran (docs/INTERFACES.md "v2.1z-cm" rule 6), so "build and fix loop" needs a
+    fix-loop attempt (`fix_loop_ran`)."""
     names = dict(CONVERSION_STAGES)
     if port_ran(r):
         names["port"] = PORT_STAGE_EN
-        if not fix_loop_ran(r):
-            names["build"] = "the build"
+    if not fix_loop_ran(r):
+        names["build"] = "the build"
     return names
 
 
@@ -805,7 +922,8 @@ def _then_line(r: RunReport) -> str:
         return f"- Then: {done}, as for any multi-module Spring Boot project"
     if not ran:
         return "- Then: the run ended before any later stage ran (see Result at the top)"
-    left = [names[k] for k, _ in CONVERSION_STAGES if k not in ran]
+    # 하지 않은 단계는 원래 이름으로 쓴다
+    left = [label for k, label in CONVERSION_STAGES if k not in ran]
     tail = f"; the run ended before {', '.join(left)}" if left else "; the run ended early"
     return f"- Then: {', '.join(names[k] for k in ran)} ran{tail} (see Result at the top)"
 
@@ -852,19 +970,35 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         return []
     fw = f"the {md_text(c.framework, 80)} framework" if c.framework else "the in-house framework"
     L = [f"## {CONVERSION_TITLE}", ""]
-    L.append(f"The project on {fw} was converted at intake into a generated Spring Boot project; the rest of this "
-             "report is about the generated project. Services, stores and controllers were generated from the service "
-             f"XML and the SQL files; {_own_classes_en(r)}; the "
-             "screen files were copied with their ajax addresses and JSP paths rewritten.")
+    if getattr(c, "forced", False):
+        # 서비스 XML과 SQL 파일이 없는 프로젝트를 전환했다. 서비스 정의로 만든 것이 없다고 쓴다
+        screens, scripts = forced_screen_counts(r)
+        L.append(f"The project on {fw} was converted at intake into a generated Spring Boot project; the rest of this "
+                 "report is about the generated project. The project has no service XML and no SQL file of the "
+                 "framework, so nothing was generated from service definitions: the project's classes, libraries, bean "
+                 + ("settings and pages were carried over" if screens else "settings were carried over")
+                 + (f"; {_own_classes_en(r)}" if carry_recorded(r) else "")
+                 + (("; the screen files were copied" + (f" and the ajax addresses of {scripts} script file(s) were "
+                                                         "rewritten" if scripts else "") + ".") if screens else ".")
+                 + _forced_controllers_en(r))
+    else:
+        L.append(f"The project on {fw} was converted at intake into a generated Spring Boot project; the rest of this "
+                 "report is about the generated project. Services, stores and controllers were generated from the "
+                 f"service XML and the SQL files; {_own_classes_en(r)}; the "
+                 "screen files were copied with their ajax addresses and JSP paths rewritten.")
     L.append("")
     if c.project:
         L.append(f"- Project: {md_span(c.project, 200)}" + (f", package {md_span(c.package, 200)}" if c.package else ""))
+    names_from = str(getattr(c, "names_from", "") or "").strip()
+    if names_from:
+        L.append(f"- Names taken from: {_names_from_en(names_from)}")
     if c.modules:
         L.append(f"- Modules: {', '.join(md_span(m, 200) for m in c.modules)}")
     if c.commit:
         L.append(f"- Commit: {md_span(c.commit[:12])} (base of the code changes)")
-    if c.counts:
-        L.append("- Counts: " + ", ".join(f"{md_text(k, 40)} {int(v)}" for k, v in c.counts.items()))
+    counts = conversion_counts(r)
+    if counts:
+        L.append("- Counts: " + ", ".join(f"{md_text(k, 40)} {int(v)}" for k, v in counts.items()))
     ds = str(c.datasource or "")
     if ds.startswith("configured:"):
         if settings_carried(r):
@@ -923,10 +1057,12 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
         L.append("")
     unexposed = [u for u in (c.unexposed or []) if not str(u).strip().startswith(NO_ADDRESS_PREFIX)]
     no_address = [u for u in (c.unexposed or []) if str(u).strip().startswith(NO_ADDRESS_PREFIX)]
+    placed, not_read = split_skipped(c.skipped)
     for title, rows, limit, render in (
             ("Endpoints not exposed (no screen calls them)", unexposed, CONVERSION_LIST_MAX, md_span),
             ("Service methods without an address", no_address, CONVERSION_NO_ADDRESS_MAX, md_span),
-            ("Files not read", list(c.skipped or []), CONVERSION_LIST_MAX, md_text),
+            (PLACED_TITLE, placed, CONVERSION_LIST_MAX, md_text),
+            ("Files not read", not_read, CONVERSION_LIST_MAX, md_text),
             ("Conversion errors", list(c.errors or []), CONVERSION_LIST_MAX, md_text)):
         if rows:
             L += [f"### {title} ({len(rows)})", ""] + _capped(rows, limit, render) + [""]
@@ -1001,7 +1137,7 @@ LEFT_TITLE = "Own code not carried over"
 CARRY_WHY_EN = {
     "class:uses-framework": "refers to a type of the old framework, so it does not compile in the result",
     "class:refers-to-left": "refers to an own class that was left out (the closure)",
-    "class:duplicate": "another file declares the same fully qualified type; the first by upload path was carried",
+    "class:duplicate": "another file declares the same fully qualified type; only the file named under ref was carried",
     "class:collision": "a generated file stands at the same path; the generated file was kept",
     "class:unreadable": "the file could not be read, or no package and type could be found in it",
     "class:converted": "an activity class the conversion turned into generated service code (see the hand-over items)",

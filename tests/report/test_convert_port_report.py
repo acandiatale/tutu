@@ -508,9 +508,9 @@ def test_the_stage_sentence_names_the_rewrite_and_not_a_fix_loop_that_did_not_ru
 def test_a_skipped_port_leaves_the_stage_sentence_as_it_was():
     r = full_run(port_report(skipped()), fix_loop=False)
     ko = render_markdown(r, "ko")
-    assert "구조 검토, 빌드와 빌드 오류 수정입니다." in ko and "실행 단계: OpenRewrite 변환 → Spring Boot 프로젝트 pom 정리 → " \
+    assert "구조 검토, 빌드입니다." in ko and "실행 단계: OpenRewrite 변환 → Spring Boot 프로젝트 pom 정리 → " \
         "구조 점검 → 최종 빌드\n" in ko
-    assert "structure review, build and fix loop, as for any" in render_markdown(r, "en")
+    assert "structure review, the build, as for any" in render_markdown(r, "en")
 
 
 def test_the_port_files_are_listed_apart():

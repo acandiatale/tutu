@@ -269,7 +269,8 @@ def _fw(first: Any) -> Any:
 
 def _roots(view: Path) -> list[str]:
     try:
-        return oc.source_roots(oc.PomTree(oc.read_poms(Path(view))))
+        # pom이 정한 폴더 뒤에 패키지 줄로 찾은 폴더도 넣는다. 옮기기와 같은 폴더를 본다
+        return oc.carry_roots(Path(view))
     except Exception:  # noqa: BLE001 - 읽지 못한 pom은 기본 소스 폴더로 본다
         return ["src/main/java"]
 
@@ -512,13 +513,14 @@ class View:
     def helper_names(self) -> set[str]:
         """새 파일로 만든 타입의 전체 이름을 반환한다."""
         out: set[str] = set()
+        roots = _roots(self.root)
         for rels in self._helpers.values():
             for rel in rels:
-                out.add(self._fqn_of(rel))
+                out.add(self._fqn_of(rel, roots))
         return {n for n in out if n}
 
-    def _fqn_of(self, rel: str) -> str:
-        roots = _roots(self.root)
+    def _fqn_of(self, rel: str, roots: list[str] | None = None) -> str:
+        roots = _roots(self.root) if roots is None else roots
         root = _source_root(rel, roots)
         tail = rel[len(root) + 1:] if root else rel
         return tail[:-5].replace("/", ".") if tail.endswith(".java") else ""
@@ -547,7 +549,9 @@ class View:
         gen_pkg = getattr(ident, "package_base", "") or ""
         fw = _fw(self.first)
         uni = _Universe(self.first, self.helper_names())
-        own_helpers = {self._fqn_of(r) for r in self._helpers.get(cand.name, [])}
+        helpers = self._helpers.get(cand.name, [])
+        roots = _roots(self.root) if helpers else []
+        own_helpers = {self._fqn_of(r, roots) for r in helpers}
         taken = self._taken()
         seen_low: set[str] = set()
         if cand.path not in files:

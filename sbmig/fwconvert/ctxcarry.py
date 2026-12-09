@@ -8,7 +8,8 @@ Order of work (``carry_context``):
 1. one bounded walk of the tree (``inventory.SKIP_DIRS``, test sources left out, no link followed): classpath roots
    (``src/main/resources``, ``WEB-INF/classes``, an Eclipse ``src`` without ``main``), webapp roots (the parent of a
    ``WEB-INF`` folder), every ``.xml`` / ``.properties`` file;
-2. declared root locations from every ``WEB-INF/web.xml`` (``analyze.webxml.parse_web_xml``): the
+2. declared root locations from every ``WEB-INF/web.xml`` and every other ``web.xml`` whose root element is
+   ``web-app`` (such a file has no webapp root; ``analyze.webxml.parse_web_xml``): the
    ``contextConfigLocation`` context-param, the listener default ``/WEB-INF/applicationContext.xml``, any other
    ``param-value`` that names an existing Spring bean file and is not a dispatcher's; with none, the datasource file,
    else a classpath-root or ``WEB-INF`` ``applicationContext.xml``. Dispatcher files (``webplan.dispatcher_servlets``)
@@ -23,12 +24,21 @@ Order of work (``carry_context``):
    bean, rewritten ``resource`` / ``location`` / ``basename`` values of moved files;
 6. properties files named by kept elements, carried byte for byte (no value ever stands in a row).
 
+Lookup by declared path (docs/INTERFACES.md "v2.1z-dq", part 3): a root, dispatcher, import or properties location
+the rules below do not resolve is looked up once more by ``_lookup_key`` (``classpath:`` path; a web location without
+its leading ``WEB-INF/``, ``WEB-INF/classes/`` read as the classpath; a relative import beside the importer's place
+after the move). Exactly one file of the tree ending with that path at a segment boundary, lying outside every
+classpath and webapp folder, is taken (``_Tree.by_path``, one suffix index), carried to that path and named once in
+``ContextCarry.skipped``; none, several, a pattern, a ``${…}`` or another scheme stay as before. A file the rules
+resolve is never looked up, so a tree whose files lie where the rules find them gives the same result.
+
 Locations follow Spring: an ``<import>`` without a prefix is relative to the importing file (a leading ``/`` is
 ignored, ``StringUtils.applyRelativePath``); a ``web.xml`` location without a prefix is relative to the webapp root.
 After the move everything is on the boot module's classpath, where a location without a prefix is looked up on the
 classpath. Nothing raises: a bad file is a row, an internal failure is an ``errors`` entry."""
 from __future__ import annotations
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -58,7 +68,7 @@ from .carry import (
     OwnCarry,
 )
 from .datasource import DatasourceScan, may_carry_credentials
-from .inventory import _walk
+from .inventory import SKIP_DIRS, _walk
 
 RULES_FILE = "knowledge/fwconvert/context_beans.yml"
 CONTEXT_NS = cx.SCHEMA_BASE + "context"
@@ -72,6 +82,15 @@ SNIFF_BYTES = 64 * 1024
 WEB_XML_BYTES = 1024 * 1024
 MAX_PATTERN = 512
 NAME_CAP = 200
+# 위치가 가리키는 파일이 없을 때 경로 끝으로 찾는다. 색인에 넣는 경로 끝의 최대 조각 수다
+SUFFIX_DEPTH = 16
+# WEB-INF 밖에서 읽는 web.xml의 최대 개수
+MAX_LOOSE_WEB_XMLS = 50
+# WEB-INF 밖에서 앞부분을 읽어 보는 web.xml의 최대 개수
+MAX_LOOSE_SNIFFED = 200
+WEB_XML = "web.xml"
+TAKEN_LINE = "{file}: taken for {location} by its path; no classpath or web folder of the tree holds it"
+BACKUP_WEB_XML_LINE = "{file}: a web.xml outside WEB-INF in a backup-like folder, not read"
 
 # 이름 목록을 나누는 문자. Spring이 name, depends-on을 나누는 방식과 같다
 _SPLIT = re.compile(r"[,;\s]+")
@@ -201,9 +220,15 @@ class _NoRules:
 class _Tree:
     """원본 프로젝트의 파일 목록과 classpath, webapp 위치를 담는 클래스."""
 
-    def __init__(self, root: Path, rules: _Rules, errors: list[str]) -> None:
+    def __init__(self, root: Path, rules: _Rules, errors: list[str], *, ds_root: str = "",
+                 sniff_loose: bool = True, backup_words: Any = None) -> None:
         self.root = root
+        self.backup_words = backup_words
+        # 다른 web.xml이 있어서 읽지 않은 백업 폴더의 web.xml
+        self.backup_web_xmls: list[str] = []
         self.files: list[str] = []
+        # 일반 파일이 아닌 보통의 web.xml. 읽지 않지만 web.xml이 있다는 판단에는 센다
+        self.irregular_web_xmls: list[str] = []
         walk_errors: list[str] = []
         seen = 0
         for path, is_link_dir in _walk(root, walk_errors):
@@ -218,9 +243,12 @@ class _Tree:
             if _test_path(rel) or not rel.lower().endswith((".xml", ".properties")):
                 continue
             try:
-                if not stat.S_ISREG(os.lstat(path).st_mode):
-                    continue
+                regular = stat.S_ISREG(os.lstat(path).st_mode)
             except OSError:
+                regular = False
+            if not regular:
+                if _standard_web_xml(rel):
+                    self.irregular_web_xmls.append(rel)
                 continue
             self.files.append(rel)
         self.files.sort()
@@ -253,7 +281,91 @@ class _Tree:
             w = self.web_of(f)
             if w is not None:
                 self.by_web[w] = f
-        self.web_xmls = [f for f in self.files if f == "WEB-INF/web.xml" or f.endswith("/WEB-INF/web.xml")]
+        self.web_xmls = [f for f in self.files if _standard_web_xml(f)]
+        # WEB-INF 밖의 web.xml은 보통의 web.xml도 루트 컨텍스트도 없을 때만 읽는다. 그 파일에는 webapp 루트가 없다
+        self.loose_allowed = (reads_loose_web_xmls(self.web_xmls + self.irregular_web_xmls, self.path)
+                              and not self.conventional_root(ds_root))
+        self.loose_web_xmls = self._loose_web_xmls(errors) if self.loose_allowed and sniff_loose else []
+        self.web_xmls += self.loose_web_xmls
+        self._suffixes: dict[str, list[str]] | None = None
+
+    def _loose_web_xmls(self, errors: list[str]) -> list[str]:
+        found: list[str] = []
+        sniffed = 0
+        named = [f for f in self.files if posixpath.basename(f) == WEB_XML and not _standard_web_xml(f)]
+        # 백업 폴더가 아닌 곳의 파일을 먼저 본다. 살펴볼 수의 한도가 백업 복사본에 걸린다
+        unread: list[str] = []
+        capped = False
+        for f in backup_first_last(named, self.backup_words):
+            if sniffed >= MAX_LOOSE_SNIFFED:
+                capped = True
+                break
+            sniffed += 1
+            head = _read_capped(self.path(f), SNIFF_BYTES, head=True)
+            if head is None:
+                unread.append(f)
+                continue
+            if root_name(head) == "web-app":
+                found.append(f)
+        # 오류는 경로 순서로 남긴다. 백업 폴더가 없는 트리는 규칙 전과 같은 순서다
+        errors += [f"{f}: could not be read; the contexts it declares were not looked at" for f in sorted(unread)]
+        if capped:
+            errors.append(f"more than {MAX_LOOSE_SNIFFED} files named web.xml lie outside WEB-INF; only the first "
+                          f"{MAX_LOOSE_SNIFFED} were looked at")
+        # 백업 폴더의 web.xml은 다른 web.xml이 있으면 읽지 않는다. 50개로 자르기 전에 고른다
+        found, self.backup_web_xmls = backup_web_xmls(found, self.backup_words, self.path)
+        if len(found) > MAX_LOOSE_WEB_XMLS:
+            errors.append(f"more than {MAX_LOOSE_WEB_XMLS} web.xml files lie outside WEB-INF; the rest was not read")
+            found = found[:MAX_LOOSE_WEB_XMLS]
+        return found
+
+    def conventional_root(self, ds_root: str = "") -> bool:
+        """WEB-INF 밖의 web.xml 없이도 루트 컨텍스트를 찾을 수 있으면 True를 반환한다.
+        classpath, webapp 폴더 안에서 이름이 루트 컨텍스트나 DB 설정 파일 같은 Spring 빈 설정 파일이 있으면 그렇다.
+
+        The fallback of ``_Carry._fallback_roots`` takes the datasource step's file (named like
+        ``files.db_config_names``: ``applicationContext.xml``, ``*-context.xml``, ``*datasource*.xml``) or an
+        ``applicationContext.xml`` at a classpath root / ``WEB-INF``; only a file in a classpath or webapp folder can
+        be carried. This check is a superset that needs no datasource scan, so the carry and ``webxml_left`` can make
+        the same decision; the carry also passes its datasource file (``ds_root``), so a company name pattern the
+        defaults miss still keeps the earlier result in the carry. Reads only file heads (``SNIFF_BYTES``)."""
+        names = ("applicationcontext.xml", "*-context.xml", "*datasource*.xml")
+        for f in self.files:
+            if not f.lower().endswith(".xml") or not self.held(f):
+                continue
+            base = posixpath.basename(f).lower()
+            if f != ds_root and not any(fnmatch.fnmatchcase(base, g) for g in names):
+                continue
+            head = _read_capped(self.path(f), SNIFF_BYTES, head=True)
+            if head is not None and _sniff_beans(head):
+                return True
+        return False
+
+    def held(self, rel: str) -> bool:
+        """classpath 폴더나 webapp 폴더 안의 파일이면 True를 반환한다."""
+        return self.cp_of(rel) is not None or self.web_of(rel) is not None
+
+    def by_path(self, key: str) -> str | None:
+        """경로가 ``key``로 끝나는 파일이 트리에 하나뿐이고 classpath, webapp 폴더 밖에 있으면 그 파일을 반환한다.
+        없거나 여럿이면 None을 반환한다. 색인은 처음 부를 때 한 번 만든다.
+
+        The index maps every trailing path of up to ``SUFFIX_DEPTH`` segments to at most two files (one is enough
+        to tell "several"), so one lookup costs the length of the key whatever the size of the tree."""
+        if not key or key.count("/") >= SUFFIX_DEPTH:
+            return None
+        if self._suffixes is None:
+            idx: dict[str, list[str]] = {}
+            for f in self.files:
+                parts = f.split("/")
+                for k in range(1, min(len(parts), SUFFIX_DEPTH) + 1):
+                    hits = idx.setdefault("/".join(parts[-k:]), [])
+                    if len(hits) < 2:
+                        hits.append(f)
+            self._suffixes = idx
+        hits = self._suffixes.get(key, [])
+        if len(hits) != 1 or self.held(hits[0]):
+            return None
+        return hits[0]
 
     def cp_of(self, rel: str) -> str | None:
         for r in self.cp_roots:
@@ -275,6 +387,125 @@ class _Tree:
 
 def _test_path(rel: str) -> bool:
     return rel.startswith("src/test/") or "/src/test/" in rel
+
+
+def _standard_web_xml(rel: str) -> bool:
+    return rel == "WEB-INF/web.xml" or rel.endswith("/WEB-INF/web.xml")
+
+
+# 보통의 web.xml이 선언으로 치는 web-app의 자식 요소
+WEB_XML_DECLARATIONS = frozenset({"servlet", "filter", "listener", "context-param"})
+# 선언이 있는지 열어 보는 보통의 web.xml의 최대 개수. 넘으면 선언이 있다고 본다
+MAX_REGULAR_CHECKED = 200
+
+
+def _regular_web_xml(rel: str) -> bool:
+    return _standard_web_xml(rel) and not _test_path(rel) and not SKIP_DIRS.intersection(rel.split("/"))
+
+
+def web_xml_declares(path: Path) -> bool | None:
+    """web.xml 하나가 서블릿, 필터, 리스너, context-param 가운데 하나라도 선언하는지 반환한다.
+    선언이 있으면 True, 없으면 False다. 읽지 못하거나, 크기 한도를 넘거나, 해석하지 못하거나, 루트가 web-app이
+    아니면 모르는 것이므로 None이다.
+
+    Read with ``cx.read_xml_bytes`` (regular files only, no link, ``WEB_XML_BYTES`` cap) and parsed with
+    ``cx.parse_xml`` (no DTD, no entity, no network, linear). Only direct children of ``web-app`` are looked at,
+    by local name in any namespace. Nothing raises."""
+    try:
+        rules = {"files.max_xml_kb": WEB_XML_BYTES // 1024}
+        data, _problem = cx.read_xml_bytes(path, rules)
+        if data is None:
+            return None
+        doc, _problem = cx.parse_xml(data, rules)
+        if doc is None or doc.root.local != "web-app":
+            return None
+        return any(el.local in WEB_XML_DECLARATIONS for el in doc.root.children)
+    except Exception:  # noqa: BLE001 - 모르는 것으로 본다
+        return None
+
+
+def regular_declares(path: Path) -> bool:
+    """보통의 web.xml 하나가 서블릿, 필터, 리스너, context-param 가운데 하나라도 선언하면 True를 반환한다.
+    모르는 파일(``web_xml_declares``가 None)도 True다."""
+    return web_xml_declares(path) is not False
+
+
+def backup_first_last(paths: list[str], words: Any = None) -> list[str]:
+    """백업 폴더가 아닌 곳의 web.xml을 먼저, 백업 폴더의 web.xml을 나중에 놓은 목록을 반환한다. 이름만 본다.
+    살펴볼 파일 수의 한도가 백업 복사본에 걸리도록 하는 순서다. 판단하지 못하면 받은 순서 그대로다."""
+    try:
+        from .naming import backup_like
+        flags = [backup_like(posixpath.dirname(p), words) for p in paths]
+    except Exception:  # noqa: BLE001 - 판단하지 못하면 받은 순서 그대로 본다
+        return list(paths)
+    return [p for p, f in zip(paths, flags) if not f] + [p for p, f in zip(paths, flags) if f]
+
+
+def backup_web_xmls(candidates: list[str], words: Any = None, locate: Any = None) -> tuple[list[str], list[str]]:
+    """``WEB-INF`` 밖의 web.xml 가운데 읽지 않을 백업 폴더의 파일을 고른다. (읽을 파일, 읽지 않을 파일)을 반환한다.
+    백업 폴더가 아닌 곳의 파일 가운데 선언이 있는 파일이 하나라도 있을 때만 백업 폴더의 파일을 읽지 않는다.
+    그 밖에는 모두 읽는다. 읽을 파일은 경로 순서다. 빈 설정 옮기기와 web.xml 선언 목록이 같은 판단을 쓴다.
+
+    Backup-like = ``naming.backup_like`` on the file's folder with ``words`` (None = the built-in list), the rule
+    of the Java sources (docs/INTERFACES.md "v2.1z-dq", part 3, "Among the loose files a backup loses, to a file
+    that declares something"). Declaring = ``web_xml_declares(locate(path)) is True``; an unknown file does not
+    count. It is asked only when both kinds are present, at most once per non-backup candidate. Without ``locate``,
+    or on any failure, every candidate is kept, as without the rule. Nothing raises."""
+    ordered = sorted(candidates)
+    try:
+        from .naming import backup_like
+        backup = [c for c in ordered if backup_like(posixpath.dirname(c), words)]
+        if not backup or len(backup) == len(ordered) or locate is None:
+            return ordered, []
+        dropped = set(backup)
+        if not any(web_xml_declares(Path(locate(c))) is True for c in ordered if c not in dropped):
+            return ordered, []
+    except Exception:  # noqa: BLE001 - 판단하지 못하면 규칙 전과 같이 모두 읽는다
+        return ordered, []
+    return [c for c in ordered if c not in dropped], backup
+
+
+def loose_web_xmls_allowed(root: Path) -> bool:
+    """트리에서 ``WEB-INF`` 밖의 web.xml을 읽을지 정한다. 빈 설정 옮기기와 같은 판단이다.
+    선언이 있는 보통의 web.xml이 없고, 그 파일 없이 찾을 루트 컨텍스트도 없을 때만 True다. 예외를 던지지 않는다.
+
+    The same ``_Tree`` code as the carry (file-system walk, ``SKIP_DIRS``, test sources out), without the
+    carry's datasource file and without sniffing loose files. ``webxml_left.collect`` uses it, also when the
+    carry is switched off."""
+    try:
+        table = _complete_rules(None)
+        rules = _Rules(table or {})
+        return _Tree(Path(root), rules, [], sniff_loose=False).loose_allowed
+    except Exception:  # noqa: BLE001 - 모르면 읽지 않는다
+        return False
+
+
+def reads_loose_web_xmls(paths: Any, locate: Any) -> bool:
+    """``WEB-INF`` 밖의 web.xml을 읽을지 정한다. 선언이 있는 보통의 ``WEB-INF/web.xml``이 하나도 없을 때만 True다.
+    ``locate``는 경로를 파일 위치로 바꾼다. 빈 설정 옮기기와 web.xml 선언 목록이 같은 판단을 쓴다.
+
+    A loose ``web.xml`` is a fallback (docs/INTERFACES.md "v2.1z-dq", part 3): beside a regular one that declares
+    something it may be a backup copy, and reading it would add a context to an application whose own ``web.xml``
+    is known. Regular = ``…/WEB-INF/web.xml`` outside test sources and outside every ``inventory.SKIP_DIRS``
+    folder. A regular file counts when ``regular_declares`` says so (unknown counts); a stub (display name, welcome
+    files only) does not, which is the company shape where antrun copies the real file in. Past
+    ``MAX_REGULAR_CHECKED`` regular files the answer is False (unknown counts). Each caller passes the list it read
+    before loose files existed, so a tree with a counting regular file gives the earlier result."""
+    checked = 0
+    for rel in paths:
+        rel = str(rel).replace("\\", "/")
+        if not _regular_web_xml(rel):
+            continue
+        if checked >= MAX_REGULAR_CHECKED:
+            return False
+        checked += 1
+        try:
+            where = locate(rel)
+        except Exception:  # noqa: BLE001 - 찾지 못하면 선언이 있는 것으로 본다
+            return False
+        if regular_declares(Path(where)):
+            return False
+    return True
 
 
 def _read_capped(path: Path, limit: int, head: bool = False) -> bytes | None:
@@ -300,9 +531,8 @@ def _read_capped(path: Path, limit: int, head: bool = False) -> bytes | None:
     return data
 
 
-def _sniff_beans(head: bytes) -> bool:
-    """앞부분만 보고 루트 요소가 Spring의 ``<beans>``이면 True를 반환한다. 선형으로 본다."""
-    data = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
+def _prolog_end(data: bytes) -> tuple[int, bytes] | None:
+    """XML 선언, 주석, DOCTYPE을 건너뛴 위치와 DOCTYPE을 반환한다. 끝나지 않은 것이 있으면 None이다. 선형으로 본다."""
     i, n, doctype = 0, len(data), b""
     while i < n:
         while i < n and data[i:i + 1] in b" \t\r\n":
@@ -310,23 +540,45 @@ def _sniff_beans(head: bytes) -> bool:
         if data.startswith(b"<?", i):
             j = data.find(b"?>", i)
             if j < 0:
-                return False
+                return None
             i = j + 2
         elif data.startswith(b"<!--", i):
             j = data.find(b"-->", i)
             if j < 0:
-                return False
+                return None
             i = j + 3
         elif data.startswith(b"<!", i):
             close = data.find(b">", i)
             bracket = data.find(b"[", i)
             end = data.find(b"]>", bracket) + 2 if 0 <= bracket < close else close + 1
             if end <= i:
-                return False
+                return None
             doctype = data[i:end]
             i = end
         else:
             break
+    return i, doctype
+
+
+def root_name(head: bytes) -> str:
+    """파일 앞부분만 보고 루트 요소의 이름(접두사 뺀 이름)을 반환한다. 찾지 못하면 빈 문자열이다.
+
+    Linear in the head; no parse, no DTD, no entity. Used to pick ``web.xml`` files outside ``WEB-INF``."""
+    data = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
+    pos = _prolog_end(data)
+    if pos is None:
+        return ""
+    m = re.match(rb"<(?:[A-Za-z_][\w.\-]*:)?([A-Za-z_][\w.\-]*)[\s>/]", data[pos[0]:pos[0] + 4096])
+    return m.group(1).decode("ascii", "replace") if m else ""
+
+
+def _sniff_beans(head: bytes) -> bool:
+    """앞부분만 보고 루트 요소가 Spring의 ``<beans>``이면 True를 반환한다. 선형으로 본다."""
+    data = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
+    pos = _prolog_end(data)
+    if pos is None:
+        return False
+    i, doctype = pos
     m = re.match(rb"<([A-Za-z_][\w.\-]*:)?beans[\s>/]", data[i:i + 4096])
     if not m:
         return False
@@ -490,6 +742,28 @@ def _split_prefix(loc: str) -> tuple[str, str]:
     return "", loc
 
 
+def _lookup_key(loc: str, web: bool) -> str | None:
+    """찾지 못한 위치를 경로 끝으로 찾을 때 쓸 경로를 반환한다. 패턴, 플레이스홀더, 다른 스킴이면 None이다.
+    classpath 위치는 그 경로다. 웹 위치(``web``)는 앞의 ``WEB-INF/``를 떼고, ``WEB-INF/classes/``는 classpath로 본다.
+
+    The key is also the classpath path the file is carried to, so the location still names it after the move."""
+    loc = loc.strip()
+    if not loc or "${" in loc or "*" in loc or "?" in loc:
+        return None
+    pre, rest = _split_prefix(loc)
+    if pre == "other":
+        return None
+    p = _norm(rest.lstrip("/"))
+    if p is None:
+        return None
+    if not pre and web:
+        for head in ("WEB-INF/classes/", "WEB-INF/"):
+            if p.startswith(head):
+                p = p[len(head):]
+                break
+    return p or None
+
+
 class _Resolver:
     """위치 문자열을 Spring과 같은 규칙으로 프로젝트의 파일에 맞춘다."""
 
@@ -505,7 +779,7 @@ class _Resolver:
             return sorted(f for cp, fs in self.tree.by_cp.items() if rx and rx.match(cp) for f in fs)
         return list(self.tree.by_cp.get(p, []))
 
-    def _web(self, webapp: str, path: str) -> list[str]:
+    def _web(self, webapp: str | None, path: str) -> list[str]:
         p = _norm(path.lstrip("/"))
         if p is None:
             return []
@@ -515,8 +789,9 @@ class _Resolver:
         hit = self.tree.by_web.get((webapp, p))
         return [hit] if hit else []
 
-    def from_web(self, loc: str, webapp: str) -> tuple[list[str], str]:
-        """web.xml에 쓰인 위치를 파일로 찾는다. 접두사가 없으면 webapp 루트 기준이다."""
+    def from_web(self, loc: str, webapp: str | None) -> tuple[list[str], str]:
+        """web.xml에 쓰인 위치를 파일로 찾는다. 접두사가 없으면 webapp 루트 기준이다.
+        ``webapp``이 None이면 webapp 루트가 없는 web.xml이고 접두사 없는 위치는 찾지 못한다."""
         loc = loc.strip()
         if not loc or "${" in loc:
             return [], "placeholder" if loc else "unresolved"
@@ -575,7 +850,8 @@ class _Resolver:
 
 def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource: DatasourceScan, *,
                   boot_module: str, taken: frozenset[str] = frozenset(),
-                  rules: dict[str, Any] | None = None, app_package: str | None = None) -> ContextCarry:
+                  rules: dict[str, Any] | None = None, app_package: str | None = None,
+                  backup_words: Any = None) -> ContextCarry:
     """원본 트리의 빈 설정 파일과 그 파일이 가리키는 properties 파일을 옮길 내용으로 만든다.
     ``own``은 옮긴 클래스와 옮기지 않은 클래스다. ``taken``은 결과 프로젝트에 이미 있는 경로다.
     파일 경로는 출력 루트 기준이고 ``boot_module`` 아래다. 옮길 것이 없으면 빈 결과를 반환한다.
@@ -583,7 +859,8 @@ def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource:
     표(``rules``)가 dict가 아니거나 표의 항목이 빠져 있으면 빠진 항목은 기본 표에서 읽는다.
     기본 표도 읽지 못하면 아무것도 옮기지 않고 ``errors``에 남긴다.
     ``app_package``는 생성한 애플리케이션 클래스의 패키지다. 그 아래 클래스는 그 애플리케이션의 스캔이 등록한다.
-    None이면 모르는 것으로 보고 그 스캔을 세지 않는다."""
+    None이면 모르는 것으로 보고 그 스캔을 세지 않는다.
+    ``backup_words``는 백업 폴더로 볼 낱말 목록이다. None이면 기본 목록이다."""
     try:
         table = _complete_rules(rules)
         if table is None:
@@ -591,7 +868,7 @@ def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource:
             return ContextCarry(errors=[reason])
         with cx.gc_paused():
             return _Carry(Path(src_root), own, fw, datasource, boot_module, taken, _Rules(table),
-                          app_package=app_package).run()
+                          app_package=app_package, backup_words=backup_words).run()
     except Exception as e:  # noqa: BLE001 - 프로젝트 파일 때문에 전환 전체를 멈추지 않는다
         return ContextCarry(errors=[f"context carry stopped: {e.__class__.__name__}"])
 
@@ -618,25 +895,67 @@ class _Carry:
     """빈 설정 옮기기 한 번의 상태를 담는 클래스."""
 
     def __init__(self, root: Path, own: OwnCarry, fw: FrameworkTypes, ds: DatasourceScan, boot: str,
-                 taken: frozenset[str], rules: _Rules, app_package: str | None = None) -> None:
+                 taken: frozenset[str], rules: _Rules, app_package: str | None = None,
+                 backup_words: Any = None) -> None:
         self.root, self.own, self.fw, self.ds, self.rules = root, own, fw, ds, rules
         self.app_package = app_package
         self.res_dir = posixpath.join(boot.strip("/"), "src/main/resources") if boot.strip("/") else "src/main/resources"
         self.used: set[str] = set(taken)
         self.result = ContextCarry()
         self.rows = self.result.rows
-        self.tree = _Tree(root, rules, self.result.errors)
+        self.tree = _Tree(root, rules, self.result.errors, ds_root=ds.bean_file or ds.info.source,
+                          backup_words=backup_words)
         self.resolve = _Resolver(self.tree)
         self.files: dict[str, _File] = {}
         self.order = 0
         self.root_order: list[str] = []
         self.kept_datasource: _Decl | None = None
+        # 경로 끝으로 찾은 파일과 옮겨 갈 classpath 경로
+        self.placed: dict[str, str] = {}
+        # 경로 끝으로 찾은 파일과 그 파일을 가리킨 위치. 결과에 옮긴 파일만 skipped 줄을 남긴다
+        self.taken: list[tuple[str, str]] = []
 
     # ---- 행 -------------------------------------------------------------------------------
 
     def row(self, kind: str, name: str, why: str, *, cls: str = "", file: str = "", ref: str = "") -> None:
         self.rows.append(LeftRow(kind=kind, name=_shown(name), why=why, cls=cls[:NAME_CAP], file=file,
                                  ref=_shown(ref)))
+
+    # ---- 경로 끝으로 찾기 ---------------------------------------------------------------------
+
+    def take(self, rel: str, key: str, location: str) -> None:
+        """classpath, webapp 폴더 밖의 파일을 ``key`` 위치로 옮기기로 한다."""
+        if rel in self.placed:
+            return
+        self.placed[rel] = key
+        self.taken.append((rel, location))
+
+    def _taken_lines(self) -> None:
+        """경로 끝으로 찾아 결과에 옮긴 파일마다 skipped 줄을 한 번 남긴다. 옮기지 않은 파일은 줄을 남기지 않는다.
+
+        A file found by its path and then not carried (a dispatcher file, a collision, a dropped empty file) keeps
+        only its row; the row's ``file`` is its path in the tree."""
+        written = set(self.result.sources.values())
+        self.result.skipped = [BACKUP_WEB_XML_LINE.format(file=_shown(rel)) for rel in self.tree.backup_web_xmls]
+        self.result.skipped += [TAKEN_LINE.format(file=_shown(rel), location=_shown(loc))
+                               for rel, loc in self.taken if rel in written]
+
+    def by_path(self, location: str, key: str | None) -> list[str]:
+        """``key``로 끝나는 파일이 하나뿐이면 그 파일을 옮기기로 하고 목록으로 반환한다. 아니면 빈 목록이다."""
+        if not key:
+            return []
+        rel = self.tree.by_path(key)
+        if rel is None:
+            return []
+        self.take(rel, key, location)
+        return [rel]
+
+    def from_web(self, loc: str, webapp: str | None) -> list[str]:
+        """web.xml의 위치를 찾는다. 기존 규칙으로 못 찾으면 경로 끝으로 한 번 더 찾는다."""
+        hits, state = self.resolve.from_web(loc, webapp)
+        if hits or state != "unresolved":
+            return hits
+        return self.by_path(loc, _lookup_key(loc, web=True))
 
     # ---- 파일 읽기 -------------------------------------------------------------------------
 
@@ -670,7 +989,7 @@ class _Carry:
 
     # ---- 루트 위치 -------------------------------------------------------------------------
 
-    def _web_models(self) -> list[tuple[str, str, Any]]:
+    def _web_models(self) -> list[tuple[str, str | None, Any]]:
         out = []
         for rel in self.tree.web_xmls:
             data = _read_capped(self.tree.path(rel), WEB_XML_BYTES)
@@ -681,7 +1000,7 @@ class _Carry:
                 text = data.decode(pom_encoding(data), "replace")
             except LookupError:
                 text = data.decode("utf-8", "replace")
-            webapp = rel[:-len("WEB-INF/web.xml")].rstrip("/")
+            webapp = rel[:-len("WEB-INF/web.xml")].rstrip("/") if _standard_web_xml(rel) else None
             out.append((rel, webapp, parse_web_xml(text, rel)))
         return out
 
@@ -703,7 +1022,7 @@ class _Carry:
             dispatchers = webplan.dispatcher_servlets(model, norules)
             dispatcher_names = {name for name, _loc in dispatchers}
             for _servlet, loc in dispatchers:
-                hits, _state = self.resolve.from_web(loc, webapp)
+                hits = self.from_web(loc, webapp)
                 web_files += [(h, rel) for h in hits]
             locs: list[str] = []
             if CONTEXT_PARAM in model.context_params:
@@ -722,7 +1041,7 @@ class _Carry:
                 others += [x for v in flt.init_params.values() for x in _SPLIT.split(v or "")]
             for loc in locs:
                 declared = True
-                hits, _state = self.resolve.from_web(loc, webapp)
+                hits = self.from_web(loc, webapp)
                 if not hits:
                     self.row(KIND_CONTEXT, loc, "unresolved", file=rel)
                 found += [(h, loc, rel) for h in hits]
@@ -796,7 +1115,7 @@ class _Carry:
                 elif el.local == "import":
                     d = _Decl(f, el, "import", row_kind=KIND_CONTEXT)
                     written = el.get("resource")
-                    hits, state = self.resolve.from_file(written, f.rel)
+                    hits, state = self._import_hits(written, f.rel)
                     if state == "ok" and ("*" in written or "?" in written):
                         state = "pattern"
                     f.imports.append(_Import(d, written, hits, state))
@@ -814,10 +1133,57 @@ class _Carry:
                 d.refs, d.parents = _refs_of(el)
             f.decls.append(d)
 
+    def _import_hits(self, written: str, importer: str) -> tuple[list[str], str]:
+        """``<import resource>``를 찾는다. 기존 규칙으로 못 찾으면 옮긴 뒤의 위치를 경로 끝으로 한 번 더 찾는다.
+
+        After the move every carried file is on the boot module's classpath, so a relative import names the path
+        beside the importer's classpath path. An importer that was itself taken by its path keeps its relative
+        imports exact: a file the tree-relative rule finds outside every root is carried beside it."""
+        hits, state = self.resolve.from_file(written, importer)
+        pre, rest = _split_prefix(written.strip())
+        base = self._placed_dir(importer)
+        if hits:
+            if not pre and importer in self.placed:
+                key = _norm(posixpath.join(base or "", rest.strip().lstrip("/")))
+                for h in hits:
+                    if key and not self.tree.held(h):
+                        self.take(h, key, written)
+            return hits, state
+        if state != "unresolved":
+            return hits, state
+        if pre:
+            key = _lookup_key(written, web=False)
+        elif base is None:
+            return hits, state
+        else:
+            key = None if ("*" in rest or "?" in rest) else _norm(posixpath.join(base, rest.strip().lstrip("/")))
+        found = self.by_path(written, key)
+        return found, ("ok" if found else state)
+
+    def _placed_dir(self, rel: str) -> str | None:
+        """파일이 옮겨 갈 classpath 경로의 폴더를 반환한다. 옮겨 갈 곳을 모르면 None이다."""
+        if rel in self.placed:
+            return posixpath.dirname(self.placed[rel])
+        cp = self.tree.cp_of(rel)
+        if cp is not None:
+            return posixpath.dirname(cp)
+        w = self.tree.web_of(rel)
+        if w is not None:
+            return posixpath.dirname(w[1].removeprefix("WEB-INF/"))
+        return None
+
     # ---- 배치 -----------------------------------------------------------------------------
 
     def place(self, rel: str, allow_prefix: bool) -> tuple[str, str, str]:
         """옮겨 갈 출력 경로와 새 classpath 경로를 정한다. 못 옮기면 (빈 값, 빈 값, 이유)를 반환한다."""
+        key = self.placed.get(rel)
+        if key is not None:
+            # 경로 끝으로 찾은 파일은 위치가 가리키는 곳으로 옮긴다
+            out = posixpath.join(self.res_dir, key)
+            if out in self.used:
+                return "", "", "collision"
+            self.used.add(out)
+            return out, key, ""
         cp = self.tree.cp_of(rel)
         if cp is not None:
             out = posixpath.join(self.res_dir, cp)
@@ -881,6 +1247,7 @@ class _Carry:
             self._not_scanned(carried)
         else:
             self._not_scanned([])
+        self._taken_lines()
         c = self.result.counts
         c.setdefault("context_files", len(carried))
         c["beans"] = sum(1 for f in carried for d in f.decls if d.kind == "bean" and d.keep
@@ -1318,6 +1685,10 @@ class _Carry:
         if src.bundle:
             return self._bundle_token(tok, src, carry)
         hits = [h for h in self.resolve.resource(tok) if h.lower().endswith(".properties")]
+        if not hits:
+            # properties 위치만 경로 끝으로 찾는다. 다른 파일을 properties로 옮기지 않는다
+            key = _lookup_key(tok, web=True) if tok.lower().endswith(".properties") else None
+            hits = self.by_path(tok, key)
         if not hits:
             if not src.ignore_missing:
                 self.row(KIND_PROPERTY, tok, "file-missing", file=src.file.rel)
