@@ -55,7 +55,10 @@ def test_login_messages_and_password_handling() -> None:
     # the password goes from the field into the body, is never kept, stored or put in a URL
     assert "JSON.stringify({ password: pw.value })" in SCRIPT
     assert "pw.value = '';" in SCRIPT
-    assert "localStorage" not in SCRIPT and "sessionStorage" not in SCRIPT and "document.cookie" not in SCRIPT
+    assert "localStorage" not in SCRIPT and "document.cookie" not in SCRIPT
+    # sessionStorage holds only the time of the SSO wrapper's last redirect (sbmig.web.sso), never the password
+    assert re.findall(r"sessionStorage\.\w+\('[^']*'", SCRIPT) == ["sessionStorage.getItem('sbmig-sso-redirect'",
+                                                                  "sessionStorage.setItem('sbmig-sso-redirect'"]
     assert not re.search(r"(?:let|const|var)\s+\w*(?:password|passwd)\w*\s*=", SCRIPT, re.I)
 
 

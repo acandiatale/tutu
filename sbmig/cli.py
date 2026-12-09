@@ -1,7 +1,7 @@
 """운영자가 쓰는 `sbmig` 명령을 모두 정의하는 모듈(Typer).
 
-Commands: run (one project), fleet (batch), serve (web UI), llm-probe (gateway check), repo-probe (repository
-lookup), analyze / plan (read-only views), inventory (describes a pom-less tree), build / parse-log / rewrite
+Commands: run (one project), fleet (batch), serve (web UI), llm-probe (gateway check), sso-probe (SSO check),
+repo-probe (repository lookup), analyze / plan (read-only views), inventory (describes a pom-less tree), build / parse-log / rewrite
 (debugging), clean (disk cleanup), kb / recipes / advisories (sub-apps), version.
 The first paragraph of a command's docstring is its `sbmig --help` text, so its first Korean line stays short.
 No square brackets in docstrings: rich may read them as markup.
@@ -582,6 +582,7 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
     127.0.0.1이 아닌 주소로 열려면 토큰(SBMIG_WEB_TOKEN 또는 --token)이 필요하다.
     토큰이 없으면 네트워크의 누구나 result.zip(회사 소스)을 받을 수 있으므로 시작을 거부한다.
     사내망 전용 페이지는 --open(또는 SBMIG_WEB_OPEN=1)으로 토큰 없이 열고 시작할 때 경고 한 줄을 남긴다.
+    SBMIG_SSO_*로 회사 SSO를 켜면 SSO 로그인만 접근을 허용하고 토큰과 --open은 접근에 쓰지 않는다.
 
     One-page web UI (FastAPI on uvicorn): upload a project zip, run the migration in-process (LangGraph engine,
     one worker thread per run), watch graph nodes / journal / log live (SSE), download report.md / result.zip.
@@ -606,10 +607,18 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
         resolve_max_upload,
     )
 
+    from sbmig.web.sso import SsoConfigError, SsoSettings
+
     load_dotenv_files()                       # 서버용으로 여기서 한 번 읽고, 실행마다 다시 읽는다
     token = (token or os.environ.get(TOKEN_ENV, "")).strip() or None
     open_network = bool(open_network or open_network_requested())
-    if not token and not open_network and not is_loopback_host(host):
+    # SSO 설정이 틀리면 서버를 띄우지 않는다. 켜져 있으면 SSO 로그인만 접근을 허용한다
+    try:
+        sso = SsoSettings.from_env()
+    except SsoConfigError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(2)
+    if sso is None and not token and not open_network and not is_loopback_host(host):
         typer.secho(f"refusing to serve on {host} without a token: anyone on the network could download result.zip "
                     f"(company source code) or upload a pom whose plugins Maven runs here. Set {TOKEN_ENV}=<a long "
                     f"random value> in .env or the shell (or pass --token), bind to 127.0.0.1, or — on a trusted "
@@ -622,14 +631,18 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
     default_configs = [c for c in (config or []) if c] or None
     typer.echo(f"sbmig web UI: http://{host}:{port}   runs: {Path(out).resolve()}   configs: {root / 'config'}   "
                f"upload limit: {describe_max_upload(resolve_max_upload(max_upload_mb))}")
-    if token:
+    if sso is not None:
+        typer.echo("access: company SSO sign-on (SBMIG_SSO_*) for every client, loopback included"
+                   + (f"; {' / '.join(n for n, on in ((TOKEN_ENV, token), (OPEN_ENV, open_network)) if on)} not used "
+                      f"for access" if token or open_network else ""))
+    elif token:
         typer.echo(f"access token required ({TOKEN_ENV}): open http://{host}:{port}/?token=<token> once per browser; "
                    f"API clients send 'Authorization: Bearer <token>'")
     elif open_network and not is_loopback_host(host):
         typer.secho(f"no access token: the UI is open to everyone who reaches http://{host}:{port} (--open / {OPEN_ENV}) "
                     f"— trusted intranet only", fg=typer.colors.YELLOW)
     env_limit = f" {MAX_UPLOAD_ENV}={max_upload_mb}" if max_upload_mb is not None else ""
-    env_token = f" {TOKEN_ENV}=<token>" if token else (f" {OPEN_ENV}=1" if open_network else "")
+    env_token = "" if sso is not None else (f" {TOKEN_ENV}=<token>" if token else (f" {OPEN_ENV}=1" if open_network else ""))
     env_cfg = f" {CONFIGS_ENV}={','.join(default_configs)}" if default_configs else ""
     typer.echo(f"(same app under plain uvicorn: SBMIG_WEB_OUT={out} SBMIG_WEB_REPO_ROOT={root}{env_limit}{env_token}"
                f"{env_cfg} uvicorn sbmig.web.app:app --host {host} --port {port} --timeout-graceful-shutdown "
@@ -642,6 +655,38 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
                     host=host, port=port, log_level="info", timeout_graceful_shutdown=graceful_timeout)
     finally:
         detach_file_log(web_log, None)
+
+
+@app.command("sso-probe")
+def sso_probe(login: bool = typer.Option(False, "--login", help="also call logincheck (SBMIG_SSO_LOGIN_PATH)")) -> None:
+    """회사 SSO 서버에 임의 세션 값을 보내 답의 모양을 확인한다. SSO를 켠 웹 파드에서 처음 실행한다.
+
+    설정은 set / unset만 출력하고 주소, 경로, 값은 출력하지 않는다.
+    종료 코드는 대조 확인이 통과하면 0, 아니면 1, SSO 설정이 없거나 틀리면 3이다.
+
+    Print which SBMIG_SSO_* settings are set (set / unset, the URL scheme), then call validcheck with a random session
+    value and print status, number of comma fields and whether the first field is the reject word (with --login also
+    logincheck). A transport failure prints a class of reason only (timeout, dns, refused, tls-verify,
+    other:<ExceptionClass>). Exit 0 when the negative control passes (the endpoint refuses the random value), 1
+    otherwise, 3 when SSO is not configured or its settings are refused."""
+    from sbmig.core.config import load_dotenv_files
+    from sbmig.web import sso as sso_mod
+
+    load_dotenv_files()
+    for line in sso_mod.settings_lines():
+        typer.echo(line)
+    try:
+        settings = sso_mod.SsoSettings.from_env()
+    except sso_mod.SsoConfigError as e:
+        typer.echo(str(e))
+        raise typer.Exit(3)
+    if settings is None:
+        typer.echo("SSO is not configured: none of " + ", ".join(sso_mod.SWITCH_ENVS) + " is set")
+        raise typer.Exit(3)
+    lines, code = sso_mod.run_probe(settings, login=login)
+    for line in lines:
+        typer.echo(line)
+    raise typer.Exit(code)
 
 
 @app.command("llm-probe")

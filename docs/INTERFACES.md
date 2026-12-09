@@ -22,7 +22,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
 | report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out) |
 | fleet | Base "Fleet" |
-| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way) |
+| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way); v2.1z-ds (company SSO sign-on: `SBMIG_SSO_*`, the guard, `/valid`, `sbmig sso-probe`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name) |
@@ -13100,3 +13100,100 @@ new way. The operator's rule is the `ivas_vs_maven` row in section 5 of `agent-d
 lists, a pre-release, while the build resolves 2.26.1), and whether the real scanner writes its locations with a
 leading `/` (then the location line does not appear). Tests: `tests/remediations/test_report_ivas_mismatch.py`,
 `tests/remediations/test_i18n.py`.
+
+## v2.1z-ds — company SSO sign-on for the web UI
+
+The web UI can require a session of the company's SSO for every page and every API request. Code `sbmig/web/sso.py`
+(`SsoSettings`, `SsoClient`, `SsoChecker`, `SsoGuard`), wiring in `create_app` (`sbmig/web/app.py`), CLI
+`sbmig sso-probe`. Operators: `agent-doc/22-web-sso.md`, `deploy/README.md` §2 「SSO 로그인」, `deploy/ENV.md` §2.
+What the SSO does was told by the user from the company's sample code; nothing here was run against it.
+
+**Settings.** Environment only, read by the web pod at startup (after `load_dotenv_files()`); every value that
+names the SSO (host, paths, cookie key, field name) is a company value and has no default in the code.
+
+| Name | When on | Meaning |
+|---|---|---|
+| `SBMIG_SSO_BASE_URL` | required | base URL of the SSO server (`http` / `https`) for the server-to-server calls |
+| `SBMIG_SSO_VALID_PATH` | required | path appended to the base URL for validcheck |
+| `SBMIG_SSO_LOGIN_PATH` | optional | path for logincheck (`SsoClient.login_check`, `sso-probe --login`); also the login address when `SBMIG_SSO_REDIRECT_URL` is unset |
+| `SBMIG_SSO_REDIRECT_URL` | required unless the login path is set | where the BROWSER is sent to sign on |
+| `SBMIG_SSO_COOKIE` | required | key of the SSO session cookie |
+| `SBMIG_SSO_TOKEN_FIELD` | optional | name of the form field / query parameter that carries the session at `/valid`; default = the cookie key |
+| `SBMIG_SSO_RETURN_URL` | optional | public URL of our `/valid`, sent as the return address; unset = `<scheme>://<Host>/valid` of the request |
+| `SBMIG_SSO_REDIR_PARAM` | optional | name of the return-address parameter, default `redir_url` |
+| `SBMIG_SSO_REJECT_WORD` | optional | first field of a validcheck answer that means "not signed on", default `Unauthenticated` |
+| `SBMIG_SSO_RECHECK_SECONDS` | optional | how long a positive verdict is remembered, default 60 |
+| `SBMIG_SSO_SELF_CHECK` | optional | `0` switches the negative control off |
+| `SBMIG_SSO_CA_FILE` | optional | CA bundle for an `https` SSO server; else `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, else the default |
+
+SSO is ON when any of `BASE_URL`, `VALID_PATH`, `LOGIN_PATH`, `REDIRECT_URL` is non-empty. On with a required key
+missing, a value that still holds `CHANGE_ME`, a URL that is not http(s) with a host and without a fragment, or a
+name that is not a legal cookie / field / parameter name: `create_app` raises `SsoConfigError`
+(`SSO_CONFIG_INVALID: …`, one sentence that names keys, never a value) and `sbmig serve` prints it and exits 2.
+OFF: nothing changes anywhere (`TokenGuard` with the token / open settings as before).
+
+**The only door.** With SSO on, `SBMIG_WEB_TOKEN` / `SBMIG_WEB_OPEN` (`--token` / `--open`) open nothing and loopback
+clients are not exempt. `TokenGuard` runs with `token=None, open_network=True` (only its cross-site refusal is left)
+and `SsoGuard` is the outermost middleware. `app.state.sso` holds the checker; `token_required` / `open_network` are
+false. Startup lines: the ready line says `access by company SSO sign-on (SBMIG_SSO_*)`; `sso sign-on on: …` (scheme
+and set / unset only); `sso sign-on is the only way in: … not used for access …` when a token or open mode is set.
+
+**validcheck / logincheck.** `SsoClient._post(path, sid)`: `POST <base URL>/<path>` with
+`Content-Type: application/x-www-form-urlencoded` and `Cookie: <cookie key>=<session value>`, an empty body,
+`httpx.Timeout(connect=2.0, read=4.0, write=4.0, pool=2.0)`, no redirects followed, at most 64 KiB of the answer
+read, TLS always verified, proxies from the environment, a cookie jar that stores nothing. A failure is an answer
+with a reason class (`timeout`, `dns`, `refused`, `tls-verify`, `other:<ExceptionClass>`), never an exception.
+
+**Verdict** (`judge`): `valid` = HTTP 200 and a first comma field (BOM and white space stripped) that is non-empty,
+is not the reject word (case ignored) and does not start with `<`; the reject word = `invalid`; everything else
+(another status, an empty body, markup, a transport failure) = `unavailable`. `SsoChecker` remembers a verdict by
+`sha256(session value)`: `valid` for the recheck seconds, `invalid` for at most 10 s, `unavailable` never; at most
+10,000 entries; requests with the same value share one remote call. **Negative control**: before the first positive
+verdict is trusted, validcheck is asked about a random value; unless that answer is `invalid` the endpoint cannot
+tell sessions apart (a wrong path, a page that answers 200 to everything) and every verdict is `unavailable` until a
+later control passes (retried at most every 30 s). So a misconfigured check lets nobody in, never everybody.
+
+**The session value** is used only when every character is an RFC 6265 cookie octet and it is 1 to 4096 long
+(otherwise it is treated as absent and never sent). It appears in no log line, exception text, page, redirect
+address or response body; uvicorn's access log shows `/valid?<hidden>`.
+
+**Requests** (`SsoGuard`, pure ASGI, so event streams pass untouched; a websocket without a session is closed 1008):
+
+| Request | Session | Answer |
+|---|---|---|
+| `GET` / `POST /valid` (handled by the guard; never reaches the app or the cross-site check) | candidates in order: the browser's SSO cookie, the form field (`application/x-www-form-urlencoded`, parameters after `;` allowed, first value of a repeated field, body ≤ 64 KiB and UTF-8), the query parameter; the first `valid` one wins | 303 to `/?sso=ok`; when the winner was not the SSO cookie, also `Set-Cookie: sbmig_sso=<value>; HttpOnly; Path=/; SameSite=Lax` (+ `Secure` on https) |
+| the same | no candidate is valid and one was `unavailable` | 503 page |
+| the same | none valid | 303 to the login address; the third such return of one client within 60 s gets a 403 page instead (no redirect loop against the SSO) |
+| any other request | the SSO cookie or `sbmig_sso` is `valid` | passed to the app; a page request that still carries `sso=ok` is answered 303 to the same address without that parameter |
+| any other request | a candidate was `unavailable` | 503 (page: Korean HTML; API: JSON `{"error", "sso": true}`) |
+| page request (`GET` on a page path) | none | 303 to `<login address>?<redir param>=<URL-encoded return address>` (`&` when the address has a query); with `sso=ok` in the query a 403 page instead (the browser did not keep the sign-on); a Host header that is not a plain host name and no `SBMIG_SSO_RETURN_URL`: a 400 page |
+| any other request | none | 401 JSON `{"error", "sso": true}` |
+
+Redirect targets are only the configured login address, `/?sso=ok` and the request's own address without the
+marker; nothing else from a request decides a target. The pages (`index.html`, `admin.html`) wrap `fetch` once: a
+401 whose JSON has `sso: true` sends the browser to `/`, at most once per 10 s. The requester's pages are fixed
+Korean sentences (503 「SSO 서버에 연결하지 못했습니다」, 403 「SSO 로그인을 확인하지 못했습니다」, 403 「브라우저에
+로그인 정보가 저장되지 않았습니다」, 400 「요청 주소를 확인하지 못했습니다」) with a link 「다시 시도」; they name no
+setting and no server path.
+
+**Operator's log** (`sbmig.web.sso`, names and verdicts only): per return
+`sso return: method=<M> content_type=<form|other|none> cookie=<present|absent|unusable> form=[names] query=[names]`
+and `sso return: session from <cookie|form|query|none>, verdict <v> (candidates: <n>)`; `sso self-check passed: …` /
+`sso self-check FAILED: …`; `sso: sign-on could not be checked (<reason>) …` at most every 30 s.
+
+**`sbmig sso-probe [--login]`** prints every setting as `set` / `unset` (a URL's scheme only), calls validcheck
+(with `--login` also logincheck) with a random value and prints status, number of fields and whether the first
+field is the reject word, then `negative control: PASS | FAIL`. Exit 0 = the control passed, 1 = it did not, 3 =
+SSO is not configured or its settings are refused.
+
+**Deploy.** The six main keys are active `CHANGE_ME_*` lines of ConfigMap `sbmig-env` (20) and the optional ones are
+commented; the web pod does not start while a `CHANGE_ME` is left, and removing every `SBMIG_SSO_*` line switches
+SSO off. The keys are web-pod only: no line in the Job template (81), no env pin. No secret is among them.
+
+**Not built.** Who signed on is not read or stored (no per-account run lists); the admin page keeps its own password.
+
+**Not known** (the first company attempt tells): the name of the form field the SSO posts (the `sso return:` line
+shows the names that arrived); the fields after the first of a valid answer; whether validcheck is a POST on the
+real server; whether the pod needs a company CA bundle or a proxy exception for the SSO host; whether a browser
+keeps a `SameSite=Lax` cookie set on the cross-site POST return (the 403 page 「브라우저에 로그인 정보가 저장되지
+않았습니다」 would say so). Tests: `tests/web/test_sso.py` (a fake SSO through `httpx.MockTransport`).

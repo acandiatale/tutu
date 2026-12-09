@@ -268,6 +268,27 @@
 <script>
 (() => {
   'use strict';
+  // SSO 로그인이 풀려서 API가 401과 sso: true를 돌려주면 첫 화면으로 보내 다시 로그인하게 한다.
+  // 되돌아오는 고리가 생기지 않게 10초에 한 번까지만 보낸다. 그 밖의 응답은 원래 처리로 넘긴다
+  if (typeof window.fetch === 'function') {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const resp = await nativeFetch(...args);
+      if (resp.status === 401) {
+        try {
+          const body = await resp.clone().json();
+          if (body && body.sso === true) {
+            const last = Number(sessionStorage.getItem('sbmig-sso-redirect') || 0);
+            if (!(Date.now() - last < 10000)) {
+              sessionStorage.setItem('sbmig-sso-redirect', String(Date.now()));
+              location.assign('/');
+            }
+          }
+        } catch (e) { /* JSON이 아니거나 저장소를 쓸 수 없으면 원래 처리로 넘긴다 */ }
+      }
+      return resp;
+    };
+  }
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   // 모델 이름 칸. 요청한 이름을 쓰고 실제로 응답한 모델은 옆에 흐리게 붙인다

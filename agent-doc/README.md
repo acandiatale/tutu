@@ -40,6 +40,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [19-web-registrations-and-jsp.md](19-web-registrations-and-jsp.md) | web.xml이 등록한 라이브러리 필터·서블릿·리스너의 Jakarta 빌드와 Tomcat 11 안전장치(`KeepResponseOpenAfterForward`), `*.jsp`에 매핑한 프로젝트 서블릿(`JspServletMappingForProject`), 프로젝트 코드가 WEB-INF 아래 경로를 가리킬 때 JSP를 옮기지 않는 규칙 | 빌드와 기동은 되는데 화면이 404, 빈 화면, 장식 없는 화면으로 나오는 실행을 볼 때 |
 | [20-remediation-versions.md](20-remediation-versions.md) | 취약점 조치가 고르는 버전: 저장소 전체 목록과 직접 확인(「저장소에 없다」는 모두 답했을 때만), 한 라이브러리의 여러 취약점, 패치 버전이 없을 때(`remediation.policy.no_hint_target`), 라이브러리마다 한 행인 보고서와 직접 확인 절의 필요한 조치·이유·할 일 | 조치가 고른 버전이나 직접 확인 절을 볼 때 |
 | [21-framework-port.md](21-framework-port.md) | 사내 규정 전환에서 사내 프레임워크를 쓴다고 남긴 클래스를 빌드가 통과한 뒤 LLM 이 다시 쓰고 그 클래스와 Bean 정의를 되돌려 넣는 단계(`convert.port`): 언제 도는지, LLM 에 주는 것과 가리는 것, 클래스마다 두 번 묻기, 빌드와 되돌리기, 기록·저널·보고서 절, 이유 코드와 할 일, 픽스처로 실행 확인하는 법, 알려진 한계 | `own-code-ported` 플래그가 있거나 옮겨 쓴 클래스를 볼 때 |
+| [22-web-sso.md](22-web-sso.md) | 웹 화면의 회사 SSO 로그인(`SBMIG_SSO_*`): 켜고 끄기, 설정 값, SSO 가 유일한 출입구인 것, 브라우저가 지나는 길(`/valid`), validcheck 와 판정, 대조 확인과 판정 기억, 요청자 화면과 `sso return:` 로그, `sbmig sso-probe`, 알려진 한계 | 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않거나 로그인이 오갈 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 
@@ -52,7 +53,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | 회사 규칙(부모 pom, 모듈, 버전, jar) 을 바꾸기 | 00, 06, 07, 08, 01 (모듈 하나인 Boot 앱은 + 14) |
 | 설정만 바꾸기 | 00, 07 (+ `config/default.yml` 의 해당 절 — 주석이 한국어 설명이다) |
 | 코드 고치기 전 온보딩 | 00, 01, 02, 08 |
-| 설치·배포·쿠버네티스 | 00, 09 (+ `deploy/README.md`) |
+| 설치·배포·쿠버네티스 | 00, 09 (+ `deploy/README.md`), SSO 로그인은 + 22 |
 | "왜 이렇게 만들었나" 배경 | 00, 10 (+ `docs/v2/PLAN-v2.md`) |
 | 취약점 조치 작업 진단·규칙 변경 | 00, 11 (+ 실행 폴더의 `state.json`, `journal.jsonl`, 검사 파일 발췌), 고른 버전은 + 20, 배포는 + 09 |
 | 조치 보고서 읽기, 사내 라이브러리 안내·보고서 문장 변경 | 00, 11, 12, 20 (+ 실행 폴더의 `remediation/report.md`) |

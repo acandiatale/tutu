@@ -40,8 +40,20 @@
 | 변수 | 값 | 언제 바꾸나 |
 |---|---|---|
 | `SBMIG_WEB_CONFIGS` | `artifacts.yml` | 모든 업로드가 이 설정으로 돈다(= `sbmig serve --config`). 이미지 `/app/config/` 아래 파일 이름, 쉼표로 여러 개 |
-| `SBMIG_WEB_OPEN` | `1` | 사내망 전용 페이지라 토큰 없이 연다. 토큰 보호를 켜려면 이 변수를 지우고 Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 |
+| `SBMIG_WEB_OPEN` | `1` | 사내망 전용 페이지라 토큰 없이 연다. 토큰 보호를 켜려면 이 변수를 지우고 Secret 의 `SBMIG_WEB_TOKEN` 을 채운다. SSO(`SBMIG_SSO_BASE_URL` 아래)를 켜면 이 값과 토큰은 접근에 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | `1024` | 업로드 zip 상한(MB). 기본 512, `0` = 없음 |
+| `SBMIG_SSO_BASE_URL` | `http://CHANGE_ME_SSO_HOST` (자리표시) | 회사 SSO 서버 기본 주소(http/https). 웹 파드가 세션을 확인할 때 이 뒤에 경로를 붙여 POST 한다. **`SBMIG_SSO_` 줄이 하나라도 값이 있으면 SSO 가 켜지고 SSO 로그인이 유일한 출입구가 된다**(화면·API 모두, 이 PC 도 예외 아님; `SBMIG_WEB_OPEN` / `SBMIG_WEB_TOKEN` 은 접근에 쓰이지 않는다). `CHANGE_ME` 가 남았거나 필수 값이 빠졌거나 http/https 가 아니면 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않는다. 끄려면 `SBMIG_SSO_` 줄을 모두 지우고 재시작. 웹 파드만 읽는다(81 틀 · 대조 대상 아님). 확인: `python -m sbmig.cli sso-probe` (README §2 "SSO 로그인") |
+| `SBMIG_SSO_VALID_PATH` | `CHANGE_ME_SSO_VALID_PATH` (자리표시) | 세션 확인(validcheck) 경로. 기본 주소 뒤에 붙는다. 필수 |
+| `SBMIG_SSO_LOGIN_PATH` | `CHANGE_ME_SSO_LOGIN_PATH` (자리표시) | logincheck 경로(`sso-probe --login` 만 쓴다). `SBMIG_SSO_REDIRECT_URL` 이 없으면 기본 주소 + 이 경로가 브라우저 로그인 주소다 |
+| `SBMIG_SSO_REDIRECT_URL` | `http://CHANGE_ME_SSO_HOST/CHANGE_ME_SSO_LOGIN_PAGE` (자리표시) | 브라우저를 보낼 로그인 화면 주소. 뒤에 `?redir_url=<돌아올 주소>`(이미 `?` 가 있으면 `&`)가 붙는다. `SBMIG_SSO_LOGIN_PATH` 가 없으면 필수 |
+| `SBMIG_SSO_COOKIE` | `CHANGE_ME_SSO_COOKIE` (자리표시) | SSO 세션 쿠키 이름(회사 값, 코드에 기본값 없음). 필수 |
+| `SBMIG_SSO_RETURN_URL` | `http://CHANGE_ME_HOST/valid` (자리표시) | 로그인 뒤 돌아올 이 화면의 `/valid` 주소(브라우저 주소창의 호스트). 줄을 지우면 요청의 Host 로 만든다(호스트에 이상한 문자가 있으면 400 안내). `https` 면 우리 쿠키 `sbmig_sso` 에 `Secure` 가 붙는다 |
+| `SBMIG_SSO_TOKEN_FIELD` | (없음) → `SBMIG_SSO_COOKIE` 의 값 | SSO 가 로그인 뒤 `/valid` 로 돌려보내는 POST 폼(`application/x-www-form-urlencoded`)에서 세션 값을 싣는 필드 이름. 같은 이름의 쿼리 파라미터도 읽는다. 찾는 순서는 브라우저의 SSO 쿠키, 이 이름의 폼 필드(같은 이름이 여러 번이면 처음 값), 이 이름의 쿼리. `[A-Za-z0-9_.-]` 1~64 자가 아니면 웹 파드가 뜨지 않는다 |
+| `SBMIG_SSO_REDIR_PARAM` | (없음) → `redir_url` | 로그인 주소에 돌아올 주소를 싣는 파라미터 이름 |
+| `SBMIG_SSO_REJECT_WORD` | (없음) → `Unauthenticated` | validcheck 답의 첫 쉼표 항목이 이 단어면(대소문자 무시) 로그인하지 않은 세션이다 |
+| `SBMIG_SSO_RECHECK_SECONDS` | (없음) → `60` | 통과한 세션을 다시 묻기까지의 초. 거절은 최대 10 초 기억한다 |
+| `SBMIG_SSO_SELF_CHECK` | (없음) → 켬 | `0` = 처음 한 번 임의 세션 값으로 하는 대조 확인을 끈다(권하지 않는다: 그 확인이 무엇에든 200 을 주는 잘못된 경로를 잡는다) |
+| `SBMIG_SSO_CA_FILE` | (없음) | https SSO 서버의 사내 CA 묶음 파일. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순, 그것도 없으면 기본 CA. 적었는데 파일이 없으면 웹 파드가 뜨지 않는다 |
 | `SBMIG_WEB_ALLOWED_ORIGINS` | (없음) | 다른 호스트의 화면에서 이 페이지의 API 를 써야 할 때만: `호스트` 또는 `호스트:포트` 를 쉼표로 나열. 업로드가 `cross-site request refused` (403) 로 막히는데 주소는 맞다면(앞단 프록시가 Host 를 바꾸는 경우) 브라우저 주소창의 호스트를 적는다. `*` 는 검사를 끈다 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | `http://<프록시 호스트>:<포트>` | 클러스터에서 프록시로 나가야 할 때만(웹 파드와 Job 파드가 같이 읽는다) |
 | `NO_PROXY` | `<게이트웨이 호스트>,<nexus 호스트>,localhost,127.0.0.1` | 프록시를 켰을 때 사내 주소를 빼는 목록 |

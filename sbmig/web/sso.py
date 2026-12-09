@@ -1,0 +1,793 @@
+"""회사 SSO에 로그인한 사람만 웹 화면과 API를 쓰게 하는 모듈.
+
+SSO is ON when any of `SBMIG_SSO_BASE_URL`, `SBMIG_SSO_VALID_PATH`, `SBMIG_SSO_LOGIN_PATH`, `SBMIG_SSO_REDIRECT_URL` is
+non-empty (`SsoSettings.from_env`); ON but incomplete, a `CHANGE_ME` left, or a non-http(s) URL raises `SsoConfigError`
+(`SSO_CONFIG_INVALID: ...`, one sentence naming the keys, never a value), and the web server does not start.
+
+Pieces:
+* `SsoClient`: the server-to-server calls. `_post(path, sid)` is shared by `valid_check` (validcheck) and `login_check`
+  (logincheck): POST `base_url + path`, headers `Content-Type: application/x-www-form-urlencoded` and
+  `Cookie: <key>=<sid>`, `httpx.Timeout(connect=2, read=4, write=4, pool=2)`, no redirects, body read capped at 64 KiB,
+  TLS always verified (CA bundle `SBMIG_SSO_CA_FILE`, else `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`), env
+  proxies as httpx does, a cookie jar that keeps nothing (an answer's Set-Cookie never reaches the next user's call).
+* `judge(answer)`: valid only for status 200 + a first comma field (BOM / spaces stripped) that is non-empty, not the
+  reject word (case-insensitive) and not markup (`<`); the reject word = invalid; anything else = unavailable.
+* `SsoChecker`: verdicts cached by sha256(sid) (valid `RECHECK_SECONDS`, invalid min(recheck, 10), unavailable never, at
+  most 10,000), one remote call per sid in flight, and the negative control: before the first positive verdict is
+  trusted, validcheck is asked about a random value; unless that answer is "invalid", the endpoint cannot tell sessions
+  apart and every verdict is unavailable until a later control passes (retried at most every 30 s).
+  `SBMIG_SSO_SELF_CHECK=0` switches the control off.
+* `SsoGuard`: pure ASGI middleware, outermost (added after `TokenGuard`). `/valid` (GET / POST) is handled here and
+  never reaches the app or the cross-site check (session: the SSO cookie, else the first form field, else the first
+  query parameter named `SBMIG_SSO_TOKEN_FIELD`, default the cookie key; a body that is not a form, over 64 KiB or not
+  UTF-8 counts as no form, and the `sso return:` line says `content_type=<form|other|none>`); other requests need a valid SSO cookie or our `sbmig_sso` cookie.
+  Redirect targets are only the configured login address and `/?sso=ok`.
+
+The session value (sid) never appears in a log line, an exception text, a page, a redirect URL or a response body: log
+lines carry names, counts and verdicts only. `install_access_log_filter` hides the query string of `/valid` in uvicorn's
+access log for the same reason.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import http.cookiejar
+import logging
+import os
+import re
+import secrets
+import socket
+import ssl
+import time
+from collections import OrderedDict, deque
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+
+import httpx
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+log = logging.getLogger("sbmig.web.sso")
+
+BASE_URL_ENV = "SBMIG_SSO_BASE_URL"
+VALID_PATH_ENV = "SBMIG_SSO_VALID_PATH"
+LOGIN_PATH_ENV = "SBMIG_SSO_LOGIN_PATH"
+REDIRECT_URL_ENV = "SBMIG_SSO_REDIRECT_URL"
+COOKIE_ENV = "SBMIG_SSO_COOKIE"
+RETURN_URL_ENV = "SBMIG_SSO_RETURN_URL"
+REDIR_PARAM_ENV = "SBMIG_SSO_REDIR_PARAM"
+REJECT_WORD_ENV = "SBMIG_SSO_REJECT_WORD"
+RECHECK_ENV = "SBMIG_SSO_RECHECK_SECONDS"
+SELF_CHECK_ENV = "SBMIG_SSO_SELF_CHECK"
+CA_FILE_ENV = "SBMIG_SSO_CA_FILE"
+TOKEN_FIELD_ENV = "SBMIG_SSO_TOKEN_FIELD"   # /valid에서 세션 값을 싣는 폼 필드와 쿼리 파라미터 이름. 없으면 쿠키 이름
+# 이 중 하나라도 값이 있으면 SSO를 켠 것으로 본다
+SWITCH_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV)
+ALL_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV, COOKIE_ENV, RETURN_URL_ENV,
+            REDIR_PARAM_ENV, REJECT_WORD_ENV, RECHECK_ENV, SELF_CHECK_ENV, CA_FILE_ENV, TOKEN_FIELD_ENV)
+URL_ENVS = (BASE_URL_ENV, REDIRECT_URL_ENV, RETURN_URL_ENV)
+# 서버가 쓰는 CA 묶음을 찾는 순서. requests가 읽는 두 변수도 따른다
+CA_ENVS = (CA_FILE_ENV, "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+
+CONFIG_ERROR = "SSO_CONFIG_INVALID"       # 시작을 거부할 때 메시지 앞에 붙인다. 운영자가 로그에서 이 값으로 찾는다
+DEFAULT_REDIR_PARAM = "redir_url"
+DEFAULT_REJECT_WORD = "Unauthenticated"
+DEFAULT_RECHECK_S = 60
+VALID_PATH = "/valid"                     # SSO가 로그인 뒤 브라우저를 돌려보내는 우리 주소
+OWN_COOKIE = "sbmig_sso"                  # 세션 값이 쿠키가 아니라 폼이나 쿼리로 왔을 때 우리가 남기는 쿠키
+OK_TARGET = "/?sso=ok"
+TIMEOUT = httpx.Timeout(connect=2.0, read=4.0, write=4.0, pool=2.0)
+MAX_BODY = 64 * 1024                      # SSO 응답과 /valid 폼 본문을 이만큼까지만 읽는다
+MAX_SID = 4096
+CACHE_MAX = 10_000
+INVALID_TTL_MAX_S = 10
+CONTROL_RETRY_S = 30.0
+LOOP_WINDOW_S = 60.0
+LOOP_LIMIT = 3                            # 같은 주소에서 60초 안에 이만큼 실패하면 SSO로 다시 보내지 않는다
+LOOP_TABLE_MAX = 10_000
+UNAVAILABLE_LOG_S = 30.0
+MAX_LOGGED_NAMES = 20
+MAX_NAME_LEN = 40
+
+VALID, INVALID, UNAVAILABLE = "valid", "invalid", "unavailable"
+
+_SID_RE = re.compile(rf"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{{1,{MAX_SID}}}")   # RFC 6265 cookie-octet
+_TOKEN_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}")                         # RFC 7230 token (쿠키 이름)
+_FIELD_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")                                     # /valid 폼 필드 이름
+_HOST_RE = re.compile(r"[A-Za-z0-9.:\-\[\]]{1,255}")
+_NAME_SAFE = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+class SsoConfigError(ValueError):
+    """SSO 설정이 켜져 있는데 빠졌거나 틀린 값이 있을 때 던지는 예외. 메시지에는 키 이름만 있고 값은 없다."""
+
+
+def valid_sid(value: str | None) -> bool:
+    """세션 값으로 쓸 수 있는지 확인한다. 쿠키에 쓸 수 있는 문자만 있고 길이가 1~4096자여야 한다."""
+    return bool(value) and _SID_RE.fullmatch(value) is not None
+
+
+def _env(environ: Mapping[str, str], name: str) -> str:
+    return (environ.get(name) or "").strip()
+
+
+def _join(base: str, path: str) -> str:
+    """기본 주소 뒤에 경로를 붙인다. 사이의 슬래시는 하나만 남긴다."""
+    if not path:
+        return base
+    return base.rstrip("/") + "/" + path.lstrip("/")
+
+
+@dataclass(frozen=True)
+class SsoSettings:
+    """환경 변수에서 읽은 SSO 설정. ``from_env``가 만든다.
+
+    Values are never logged or printed; `describe()` names which are set."""
+
+    base_url: str
+    valid_path: str
+    login_path: str
+    redirect_url: str
+    cookie: str
+    return_url: str
+    redir_param: str = DEFAULT_REDIR_PARAM
+    reject_word: str = DEFAULT_REJECT_WORD
+    recheck_seconds: int = DEFAULT_RECHECK_S
+    self_check: bool = True
+    ca_file: str | None = None
+    token_field: str = ""
+    ca_source: str = "default"
+
+    @staticmethod
+    def enabled(environ: Mapping[str, str] | None = None) -> bool:
+        """SSO를 켰는지 확인한다. 켜는 네 변수 중 하나라도 값이 있으면 참이다."""
+        env = os.environ if environ is None else environ
+        return any(_env(env, n) for n in SWITCH_ENVS)
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> SsoSettings | None:
+        """환경 변수에서 SSO 설정을 읽는다. SSO를 켜지 않았으면 None을 반환한다.
+        켰는데 필수 값이 없거나, ``CHANGE_ME``가 남았거나, 주소가 http/https가 아니면 SsoConfigError를 던진다."""
+        env = os.environ if environ is None else environ
+        if not cls.enabled(env):
+            return None
+        v = {n: _env(env, n) for n in ALL_ENVS}
+        missing = [n for n in (BASE_URL_ENV, VALID_PATH_ENV, COOKIE_ENV) if not v[n]]
+        if not v[REDIRECT_URL_ENV] and not v[LOGIN_PATH_ENV]:
+            missing.append(f"{REDIRECT_URL_ENV} (or {LOGIN_PATH_ENV})")
+        placeholder = [n for n in ALL_ENVS if "CHANGE_ME" in v[n].upper()]
+        bad_url = []
+        for n in URL_ENVS:
+            if v[n] and n not in placeholder:
+                parts = urlsplit(v[n])
+                if parts.scheme.lower() not in ("http", "https") or not parts.netloc or parts.fragment:
+                    bad_url.append(n)
+        bad: list[str] = []
+        if v[COOKIE_ENV] and COOKIE_ENV not in placeholder and not _TOKEN_RE.fullmatch(v[COOKIE_ENV]):
+            bad.append(f"{COOKIE_ENV} (not a cookie name)")
+        if v[TOKEN_FIELD_ENV] and TOKEN_FIELD_ENV not in placeholder and not _FIELD_RE.fullmatch(v[TOKEN_FIELD_ENV]):
+            bad.append(f"{TOKEN_FIELD_ENV} (not a field name of [A-Za-z0-9_.-], 1 to 64 characters)")
+        if v[REDIR_PARAM_ENV] and not _TOKEN_RE.fullmatch(v[REDIR_PARAM_ENV]):
+            bad.append(f"{REDIR_PARAM_ENV} (not a parameter name)")
+        recheck = DEFAULT_RECHECK_S
+        if v[RECHECK_ENV]:
+            if re.fullmatch(r"\d{1,6}", v[RECHECK_ENV]):
+                recheck = int(v[RECHECK_ENV])
+            else:
+                bad.append(f"{RECHECK_ENV} (not a whole number of seconds)")
+        self_check = v[SELF_CHECK_ENV].lower() not in ("0", "false", "no", "off")
+        ca_file, ca_source = None, "default"
+        for n in CA_ENVS:
+            path = _env(env, n)
+            if not path:
+                continue
+            if os.path.isfile(path):
+                ca_file, ca_source = path, n
+                break
+            if n == CA_FILE_ENV:
+                bad.append(f"{CA_FILE_ENV} (no such file)")
+                break
+        problems = []
+        if missing:
+            problems.append("missing " + ", ".join(missing))
+        if placeholder:
+            problems.append("still CHANGE_ME in " + ", ".join(placeholder))
+        if bad_url:
+            problems.append("not an http(s) URL with a host and no #fragment in " + ", ".join(bad_url))
+        if bad:
+            problems.append("bad value in " + ", ".join(bad))
+        if problems:
+            on = [n for n in SWITCH_ENVS if v[n]]
+            raise SsoConfigError(f"{CONFIG_ERROR}: SSO sign-on is switched on ({', '.join(on)} set) but "
+                                 f"{'; '.join(problems)}: fill these keys, or remove every SBMIG_SSO_* line to switch "
+                                 f"SSO off")
+        redirect = v[REDIRECT_URL_ENV] or _join(v[BASE_URL_ENV], v[LOGIN_PATH_ENV])
+        return cls(base_url=v[BASE_URL_ENV], valid_path=v[VALID_PATH_ENV], login_path=v[LOGIN_PATH_ENV],
+                   redirect_url=redirect, cookie=v[COOKIE_ENV], return_url=v[RETURN_URL_ENV],
+                   redir_param=v[REDIR_PARAM_ENV] or DEFAULT_REDIR_PARAM,
+                   reject_word=v[REJECT_WORD_ENV] or DEFAULT_REJECT_WORD, recheck_seconds=recheck,
+                   self_check=self_check, ca_file=ca_file, ca_source=ca_source,
+                   token_field=v[TOKEN_FIELD_ENV] or v[COOKIE_ENV])
+
+    def url(self, path: str) -> str:
+        """SSO 기본 주소 뒤에 경로를 붙인 주소를 반환한다."""
+        return _join(self.base_url, path)
+
+    def login_address(self, return_url: str) -> str:
+        """브라우저를 보낼 로그인 주소를 만든다. 돌아올 주소는 인코딩해서 붙인다."""
+        sep = "&" if "?" in self.redirect_url else "?"
+        return f"{self.redirect_url}{sep}{self.redir_param}={quote(return_url, safe='')}"
+
+    def describe(self) -> str:
+        """시작 로그에 남길 설정 요약을 만든다. 주소, 경로, 값은 넣지 않는다."""
+        return (f"validcheck {urlsplit(self.base_url).scheme}, logincheck "
+                f"{'set' if self.login_path else 'unset'}, return URL "
+                f"{'from ' + RETURN_URL_ENV if self.return_url else 'from the request Host'}, recheck "
+                f"{self.recheck_seconds} s, form field "
+                f"{'from ' + TOKEN_FIELD_ENV if self.token_field != self.cookie else 'named like the cookie'}, self-check {'on' if self.self_check else 'off'}, CA bundle {self.ca_source}")
+
+
+@dataclass(frozen=True)
+class SsoAnswer:
+    """SSO 서버의 답 하나. 연결에 실패하면 status가 None이고 error에 실패 종류가 들어 있다."""
+
+    status: int | None
+    body: bytes = b""
+    error: str | None = None
+
+    def first_field(self) -> str:
+        """본문의 첫 번째 쉼표 항목을 반환한다. BOM과 앞뒤 공백은 지운다."""
+        text = self.body.decode("utf-8", errors="replace").lstrip("﻿").strip()
+        return text.split(",")[0].strip().lstrip("﻿").strip()
+
+    def fields(self) -> int:
+        """본문의 쉼표 항목 수를 반환한다. 본문이 비었으면 0이다."""
+        text = self.body.decode("utf-8", errors="replace").lstrip("﻿").strip()
+        return len(text.split(",")) if text else 0
+
+    def reason(self) -> str:
+        """판정이 unavailable일 때 운영자 로그에 남길 이유를 반환한다."""
+        if self.error:
+            return f"transport={self.error}"
+        if self.status != 200:
+            return f"status={self.status}"
+        first = self.first_field()
+        return "empty body" if not first else ("markup body" if first.startswith("<") else "answer")
+
+
+def judge(answer: SsoAnswer, reject_word: str = DEFAULT_REJECT_WORD) -> str:
+    """validcheck 답을 판정한다. valid, invalid, unavailable 중 하나를 반환한다.
+    - 거절 단어(대소문자 무시)면 invalid다
+    - 200이고 첫 항목이 비지 않았고 마크업이 아니면 valid다
+    - 그 밖의 답(다른 상태 코드, 빈 본문, HTML, 연결 실패)은 unavailable이다"""
+    if answer.error or answer.status != 200:
+        return UNAVAILABLE
+    first = answer.first_field()
+    if not first:
+        return UNAVAILABLE
+    if first.casefold() == reject_word.casefold():
+        return INVALID
+    if first.startswith("<"):
+        return UNAVAILABLE
+    return VALID
+
+
+def transport_reason(exc: BaseException) -> str:
+    """연결 실패의 종류를 반환한다. 호스트나 주소는 넣지 않는다.
+    timeout, dns, refused, tls-verify 중 하나이고, 모르는 실패는 ``other:<예외 클래스>``다."""
+    seen: list[BaseException] = []
+    cur: BaseException | None = exc
+    while cur is not None and cur not in seen and len(seen) < 10:
+        seen.append(cur)
+        cur = cur.__cause__ or cur.__context__
+    for e in seen:
+        if isinstance(e, (httpx.TimeoutException, TimeoutError, socket.timeout)):
+            return "timeout"
+    for e in seen:
+        if isinstance(e, ssl.SSLCertVerificationError):
+            return "tls-verify"
+        if isinstance(e, socket.gaierror):
+            return "dns"
+        if isinstance(e, ConnectionRefusedError):
+            return "refused"
+    return f"other:{type(exc).__name__}"
+
+
+def ca_verify(settings: SsoSettings) -> ssl.SSLContext | bool:
+    """SSO 서버 인증서를 검사할 TLS 설정을 반환한다. CA 묶음이 지정되지 않았으면 기본 설정(True)을 쓴다."""
+    if settings.ca_file:
+        return ssl.create_default_context(cafile=settings.ca_file)
+    return True
+
+
+class SsoClient:
+    """SSO 서버에 validcheck와 logincheck를 보내는 클래스. httpx 클라이언트는 처음 쓸 때 만든다.
+
+    One AsyncClient per event loop (a test client may run each request in a new loop); `aclose()` from the app's
+    lifespan."""
+
+    def __init__(self, settings: SsoSettings, transport: httpx.AsyncBaseTransport | None = None):
+        self.settings = settings
+        self.transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._loop is not loop:
+            # 받은 Set-Cookie를 다음 사람의 요청에 붙이지 않도록 아무것도 저장하지 않는 쿠키 저장소를 쓴다
+            jar = http.cookiejar.CookieJar(policy=http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+            kwargs: dict = {"timeout": TIMEOUT, "follow_redirects": False, "cookies": jar}
+            if self.transport is not None:
+                kwargs["transport"] = self.transport
+            else:
+                kwargs["verify"] = ca_verify(self.settings)
+            self._client = httpx.AsyncClient(**kwargs)
+            self._loop = loop
+        return self._client
+
+    async def _post(self, path: str, sid: str) -> SsoAnswer:
+        """SSO 서버의 ``path``에 세션 값을 쿠키로 붙여 POST를 보낸다. 실패해도 예외를 던지지 않는다.
+        쓸 수 없는 세션 값은 보내지 않는다."""
+        if not valid_sid(sid):
+            return SsoAnswer(None, b"", "bad-session-value")
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Cookie": f"{self.settings.cookie}={sid}"}
+        try:
+            client = self._get_client()
+            async with client.stream("POST", self.settings.url(path), headers=headers, content=b"") as resp:
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body += chunk
+                    if len(body) >= MAX_BODY:
+                        break
+                return SsoAnswer(resp.status_code, bytes(body[:MAX_BODY]))
+        except Exception as e:  # noqa: BLE001 - 연결 실패는 판정 unavailable이다. 예외 문장은 남기지 않는다
+            return SsoAnswer(None, b"", transport_reason(e))
+
+    async def valid_check(self, sid: str) -> SsoAnswer:
+        """validcheck를 보낸다(기본 주소 + ``SBMIG_SSO_VALID_PATH``)."""
+        return await self._post(self.settings.valid_path, sid)
+
+    async def login_check(self, sid: str) -> SsoAnswer:
+        """logincheck를 보낸다(기본 주소 + ``SBMIG_SSO_LOGIN_PATH``). 경로가 없으면 보내지 않는다."""
+        if not self.settings.login_path:
+            return SsoAnswer(None, b"", "not-configured")
+        return await self._post(self.settings.login_path, sid)
+
+    async def aclose(self) -> None:
+        """열린 httpx 클라이언트를 닫는다."""
+        client, self._client, self._loop = self._client, None, None
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception as e:  # noqa: BLE001 - 다른 이벤트 루프에서 만든 클라이언트는 닫지 못할 수 있다
+                log.debug("sso: client not closed (%s)", type(e).__name__)
+
+
+def _sid_key(sid: str) -> str:
+    return hashlib.sha256(sid.encode("utf-8")).hexdigest()
+
+
+class SsoChecker:
+    """세션 값의 판정을 기억하고 같은 값의 동시 확인을 한 번으로 묶는 클래스. 첫 통과 전에 대조 확인을 한다.
+
+    `clock` is a seam for tests (monotonic seconds)."""
+
+    def __init__(self, settings: SsoSettings, client: SsoClient, clock: Callable[[], float] = time.monotonic):
+        self.settings = settings
+        self.client = client
+        self.clock = clock
+        self._cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
+        self._inflight: dict[str, asyncio.Future] = {}
+        self._control_ok = not settings.self_check
+        self._control_at: float | None = None
+        self._control_task: asyncio.Future | None = None
+        self._unavailable_logged = -1e18
+        self.remote_calls = 0
+
+    async def verdict(self, sid: str) -> str:
+        """세션 값 하나를 판정한다. 기억한 판정이 있으면 SSO 서버에 묻지 않는다."""
+        if not valid_sid(sid):
+            return INVALID
+        key = _sid_key(sid)
+        hit = self._cache.get(key)
+        if hit is not None:
+            if hit[1] > self.clock():
+                return hit[0]
+            self._cache.pop(key, None)
+        loop = asyncio.get_running_loop()
+        task = self._inflight.get(key)
+        if task is None or task.get_loop() is not loop:
+            task = asyncio.ensure_future(self._check(key, sid))
+            self._inflight[key] = task
+            task.add_done_callback(lambda t, k=key: self._inflight.pop(k, None) if self._inflight.get(k) is t else None)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 확인 중 예상하지 못한 실패는 unavailable로 본다
+            return UNAVAILABLE
+
+    async def _check(self, key: str, sid: str) -> str:
+        self.remote_calls += 1
+        answer = await self.client.valid_check(sid)
+        v = judge(answer, self.settings.reject_word)
+        if v == VALID and not await self._control_passed():
+            v = UNAVAILABLE
+            self._note_unavailable("the self-check has not passed (validcheck cannot tell sessions apart)")
+        elif v == UNAVAILABLE:
+            self._note_unavailable(answer.reason())
+        self._store(key, v)
+        return v
+
+    def _store(self, key: str, v: str) -> None:
+        ttl = {VALID: self.settings.recheck_seconds,
+               INVALID: min(self.settings.recheck_seconds, INVALID_TTL_MAX_S)}.get(v, 0)
+        if ttl <= 0:
+            return
+        now = self.clock()
+        if len(self._cache) >= CACHE_MAX:
+            for k in [k for k, (_, exp) in self._cache.items() if exp <= now]:
+                del self._cache[k]
+            while len(self._cache) >= CACHE_MAX:
+                self._cache.popitem(last=False)
+        self._cache[key] = (v, now + ttl)
+        self._cache.move_to_end(key)
+
+    def _note_unavailable(self, reason: str) -> None:
+        now = self.clock()
+        if now - self._unavailable_logged >= UNAVAILABLE_LOG_S:
+            self._unavailable_logged = now
+            log.warning("sso: sign-on could not be checked (%s): requests get 503 until the SSO server answers "
+                        "(this line repeats at most every %d s)", reason, int(UNAVAILABLE_LOG_S))
+
+    async def _control_passed(self) -> bool:
+        if self._control_ok:
+            return True
+        loop = asyncio.get_running_loop()
+        task = self._control_task
+        if task is None or task.done() or task.get_loop() is not loop:
+            if self._control_at is not None and self.clock() - self._control_at < CONTROL_RETRY_S:
+                return False
+            self._control_at = self.clock()
+            task = self._control_task = asyncio.ensure_future(self._run_control())
+        try:
+            return bool(await asyncio.shield(task))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 대조 확인이 실패하면 통과하지 못한 것으로 본다
+            return False
+
+    async def _run_control(self) -> bool:
+        self.remote_calls += 1
+        answer = await self.client.valid_check(secrets.token_urlsafe(24))
+        v = judge(answer, self.settings.reject_word)
+        if v == INVALID:
+            self._control_ok = True
+            log.info("sso self-check passed: validcheck refuses a random session value (status=%s, fields=%d)",
+                     answer.status, answer.fields())
+            return True
+        log.warning("sso self-check FAILED: validcheck answered %s for a random session value (%s, fields=%d, first "
+                    "field is the reject word: no): the endpoint cannot tell sessions apart (wrong %s?) and nobody is "
+                    "let in until a later check passes (retried at most every %d s)", v, answer.reason(),
+                    answer.fields(), VALID_PATH_ENV, int(CONTROL_RETRY_S))
+        return False
+
+
+# ── 요청자에게 보여 주는 한국어 안내 페이지 ──
+PAGE_UNAVAILABLE = ("SSO 서버에 연결하지 못했습니다", "잠시 뒤에 다시 시도해 주시기 바랍니다.")
+PAGE_LOOP = ("SSO 로그인을 확인하지 못했습니다", "1분 정도 기다린 뒤 다시 시도해 주시기 바랍니다.")
+PAGE_NOT_KEPT = ("브라우저에 로그인 정보가 저장되지 않았습니다",
+                 "브라우저의 쿠키 차단 설정을 확인한 뒤 다시 시도해 주시기 바랍니다.")
+PAGE_BAD_HOST = ("요청 주소를 확인하지 못했습니다", "주소창에 이 화면의 주소를 다시 입력해 주시기 바랍니다.")
+API_UNAVAILABLE = "the SSO server could not be reached to check your sign-on: try again shortly"
+API_REQUIRED = "SSO sign-on required: open the page in a browser to sign on"
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def korean_page(page: tuple[str, str], status: int) -> HTMLResponse:
+    """고정 문장으로 된 한국어 안내 페이지를 만든다. 요청에서 온 값은 넣지 않는다."""
+    title, what_to_do = page
+    html = (f"<!doctype html><html lang='ko'><meta charset='utf-8'><title>{title}</title>"
+            f"<body style='font-family:sans-serif;padding:2em'><h3>{title}</h3><p>{what_to_do}</p>"
+            f"<p><a href='/'>다시 시도</a></p></body></html>")
+    return HTMLResponse(html, status_code=status, headers=NO_STORE)
+
+
+def _parse_cookies(raw: str) -> dict[str, str]:
+    """Cookie 헤더를 이름과 원래 값으로 나눈다. 같은 이름이 여러 번 오면 처음 값을 쓴다."""
+    out: dict[str, str] = {}
+    for part in raw.split(";"):
+        name, sep, value = part.partition("=")
+        name = name.strip()
+        if sep and name and name not in out:
+            out[name] = value.strip()
+    return out
+
+
+def _safe_names(names: list[str]) -> list[str]:
+    out: list[str] = []
+    for n in names:
+        s = _NAME_SAFE.sub("_", n)[:MAX_NAME_LEN]
+        if s not in out:
+            out.append(s)
+        if len(out) >= MAX_LOGGED_NAMES:
+            break
+    return out
+
+
+def _set_own_cookie(sid: str, secure: bool) -> tuple[bytes, bytes]:
+    # SimpleCookie는 '=' 같은 문자를 따옴표로 감싸므로 헤더를 직접 쓴다. 세션 값은 쿠키 문자만 들어 있다
+    value = f"{OWN_COOKIE}={sid}; HttpOnly; Path=/; SameSite=Lax" + ("; Secure" if secure else "")
+    return b"set-cookie", value.encode("latin-1")
+
+
+_DELETE_OWN = (b"set-cookie", f"{OWN_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax".encode("latin-1"))
+
+
+class SsoGuard:
+    """SSO 로그인을 확인하는 미들웨어 클래스. 가장 바깥에 두고 /valid는 직접 처리한다.
+    응답 본문을 감싸지 않는 순수 ASGI라서 SSE 스트림이 그대로 지나간다."""
+
+    def __init__(self, app: ASGIApp, settings: SsoSettings, checker: SsoChecker,
+                 page_paths: tuple[str, ...] = ("/",)):
+        self.app = app
+        self.settings = settings
+        self.checker = checker
+        self.page_paths = tuple(page_paths)
+        self._failures: OrderedDict[str, deque] = OrderedDict()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """요청 하나를 검사한다. 로그인이 확인되면 앱으로 넘기고, 아니면 로그인 주소로 보내거나 거부한다."""
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and scope.get("path") == VALID_PATH:
+            await self._valid(scope, receive, send)
+            return
+        conn = HTTPConnection(scope)
+        cookies = _parse_cookies(conn.headers.get("cookie", ""))
+        candidates: list[str] = []
+        for name in (self.settings.cookie, OWN_COOKIE):
+            value = cookies.get(name)
+            if valid_sid(value) and value not in candidates:
+                candidates.append(value)
+        any_unavailable = False
+        for sid in candidates:
+            v = await self.checker.verdict(sid)
+            if v == VALID:
+                marker = self._without_marker(scope)
+                if marker is not None:
+                    await marker(scope, receive, send)
+                    return
+                await self.app(scope, receive, send)
+                return
+            any_unavailable = any_unavailable or v == UNAVAILABLE
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        req = Request(scope)
+        is_page = req.method == "GET" and req.url.path in self.page_paths
+        if any_unavailable:
+            resp: Response = (korean_page(PAGE_UNAVAILABLE, 503) if is_page
+                              else JSONResponse({"error": API_UNAVAILABLE, "sso": True}, 503, headers=NO_STORE))
+        elif not is_page:
+            resp = JSONResponse({"error": API_REQUIRED, "sso": True}, 401, headers=NO_STORE)
+        elif req.query_params.get("sso") == "ok":
+            # 방금 SSO에서 돌아왔는데 세션이 없으면 다시 보내지 않는다. 브라우저가 쿠키를 저장하지 않은 경우다
+            log.warning("sso: the browser came back from /valid without a usable session cookie (cookie blocked, or "
+                        "the cookie is not sent to this host): 403 page, no redirect")
+            resp = korean_page(PAGE_NOT_KEPT, 403)
+        else:
+            resp = self._to_login(scope, req)
+        if OWN_COOKIE in cookies and resp.status_code in (303, 403):
+            resp.raw_headers.append(_DELETE_OWN)
+        await resp(scope, receive, send)
+
+    def _without_marker(self, scope: Scope) -> Response | None:
+        """로그인된 화면 요청의 주소에 ``sso=ok``가 남아 있으면 그 파라미터만 뺀 같은 주소로 보내는 응답을 만든다.
+        다시 읽을 때 세션이 끝났으면 403 안내 대신 로그인 화면으로 가게 하기 위해서다. 해당하지 않으면 None을 반환한다."""
+        if scope["type"] != "http" or scope.get("method") != "GET":
+            return None
+        path = next((p for p in self.page_paths if p == scope.get("path")), None)
+        if path is None:
+            return None
+        pairs = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+        if ("sso", "ok") not in pairs:
+            return None
+        rest = urlencode([(k, v) for k, v in pairs if (k, v) != ("sso", "ok")])
+        return Response(status_code=303, headers={"Location": path + (f"?{rest}" if rest else ""), **NO_STORE})
+
+    def _return_url(self, scope: Scope, req: Request) -> str | None:
+        if self.settings.return_url:
+            return self.settings.return_url
+        host = req.headers.get("host", "")
+        if not _HOST_RE.fullmatch(host):
+            return None
+        scheme = "https" if scope.get("scheme") == "https" else "http"
+        return f"{scheme}://{host}{VALID_PATH}"
+
+    def _to_login(self, scope: Scope, req: Request) -> Response:
+        back = self._return_url(scope, req)
+        if back is None:
+            log.warning("sso: the request's Host header is not a plain host name: 400 page (set %s to avoid "
+                        "deriving the return address from the request)", RETURN_URL_ENV)
+            return korean_page(PAGE_BAD_HOST, 400)
+        return Response(status_code=303, headers={"Location": self.settings.login_address(back), **NO_STORE})
+
+    def _secure(self, scope: Scope) -> bool:
+        if self.settings.return_url:
+            return urlsplit(self.settings.return_url).scheme.lower() == "https"
+        return scope.get("scheme") == "https"
+
+    def _client_key(self, req: Request) -> str:
+        # 앞단 프록시 뒤에서는 모두 같은 주소로 보이므로 X-Forwarded-For의 첫 값도 함께 쓴다
+        client = req.client.host if req.client else "-"
+        fwd = req.headers.get("x-forwarded-for", "").split(",")[0].strip()[:64]
+        return f"{client}|{fwd}"
+
+    def _failure_count(self, key: str) -> int:
+        now = self.checker.clock()
+        times = self._failures.get(key)
+        if times is None:
+            if len(self._failures) >= LOOP_TABLE_MAX:
+                for k in [k for k, d in self._failures.items() if not d or now - d[-1] > LOOP_WINDOW_S]:
+                    del self._failures[k]
+                while len(self._failures) >= LOOP_TABLE_MAX:
+                    self._failures.popitem(last=False)
+            times = self._failures[key] = deque(maxlen=LOOP_LIMIT)
+        while times and now - times[0] > LOOP_WINDOW_S:
+            times.popleft()
+        times.append(now)
+        self._failures.move_to_end(key)
+        return len(times)
+
+    async def _read_form(self, receive: Receive) -> tuple[list[tuple[str, str]], str]:
+        body = bytearray()
+        too_big = False
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                break
+            if not too_big:
+                body += message.get("body", b"")
+                if len(body) > MAX_BODY:
+                    too_big, body = True, bytearray()
+            if not message.get("more_body", False):
+                break
+        if too_big:
+            return [], " (form body over 64 KiB: ignored)"
+        try:
+            text = bytes(body).decode("utf-8")
+            pairs = parse_qsl(text, keep_blank_values=True, max_num_fields=500, errors="replace")
+        except ValueError:
+            # UnicodeDecodeError도 ValueError다. 폼이 아닌 본문은 세션이 없는 것으로 본다
+            return [], " (form body not decodable: ignored)"
+        return pairs, ""
+
+    async def _valid(self, scope: Scope, receive: Receive, send: Send) -> None:
+        req = Request(scope)
+        method = req.method
+        if method not in ("GET", "POST"):
+            await JSONResponse({"error": "use GET or POST on /valid", "sso": True}, 405,
+                               headers={"Allow": "GET, POST", **NO_STORE})(scope, receive, send)
+            return
+        field = self.settings.token_field or self.settings.cookie
+        cookies = _parse_cookies(req.headers.get("cookie", ""))
+        raw_cookie = cookies.get(self.settings.cookie)
+        form: list[tuple[str, str]] = []
+        form_note = ""
+        # Content-Type의 charset 같은 파라미터는 무시하고 종류만 본다
+        raw_ctype = req.headers.get("content-type")
+        ctype = (raw_ctype or "").split(";")[0].strip().lower()
+        content_type = "none" if not ctype else ("form" if ctype == "application/x-www-form-urlencoded" else "other")
+        if method == "POST" and content_type == "form":
+            form, form_note = await self._read_form(receive)
+        query = req.query_params.multi_items()
+        cookie_state = "absent" if raw_cookie is None else ("present" if valid_sid(raw_cookie) else "unusable")
+        # 후보는 SSO 쿠키, 폼 필드, 쿼리 순이다. 같은 이름이 여러 번 오면 처음 값을 쓴다
+        # 브라우저에 지난 쿠키가 남아 있어도 폼의 새 값을 확인하도록 통과하는 첫 후보를 쓴다
+        candidates: list[tuple[str, str]] = []
+        for where, value in (("cookie", raw_cookie),
+                             ("form", next((v for n, v in form if n == field), None)),
+                             ("query", next((v for n, v in query if n == field), None))):
+            if valid_sid(value) and value not in [c for _, c in candidates]:
+                candidates.append((where, value))
+        sid, source, verdict = None, "none", INVALID
+        seen_unavailable = False
+        for where, value in candidates:
+            v = await self.checker.verdict(value)
+            if v == VALID:
+                sid, source, verdict = value, where, VALID
+                break
+            seen_unavailable = seen_unavailable or v == UNAVAILABLE
+        if verdict != VALID and seen_unavailable:
+            verdict = UNAVAILABLE
+        log.info("sso return: method=%s content_type=%s cookie=%s form=[%s] query=[%s]%s", method, content_type,
+                 cookie_state, ", ".join(_safe_names([n for n, _ in form])),
+                 ", ".join(_safe_names([n for n, _ in query])), form_note)
+        log.info("sso return: session from %s, verdict %s (candidates: %d)", source, verdict, len(candidates))
+        if verdict == VALID:
+            resp = Response(status_code=303, headers={"Location": OK_TARGET, **NO_STORE})
+            if source != "cookie":
+                resp.raw_headers.append(_set_own_cookie(sid, self._secure(scope)))
+        elif verdict == UNAVAILABLE:
+            resp = korean_page(PAGE_UNAVAILABLE, 503)
+        elif self._failure_count(self._client_key(req)) >= LOOP_LIMIT:
+            log.warning("sso return: %d failed returns from one client within %d s: 403 page instead of another "
+                        "redirect to the SSO login (a redirect loop would hammer the SSO server)", LOOP_LIMIT,
+                        int(LOOP_WINDOW_S))
+            resp = korean_page(PAGE_LOOP, 403)
+        else:
+            resp = self._to_login(scope, req)
+        await resp(scope, receive, send)
+
+
+class _HideValidQuery(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) \
+                and args[2].startswith(VALID_PATH + "?"):
+            record.args = args[:2] + (VALID_PATH + "?<hidden>",) + args[3:]
+        return True
+
+
+def install_access_log_filter() -> None:
+    """uvicorn 접근 로그에서 /valid 주소의 쿼리를 가린다. 세션 값이 쿼리로 올 수 있기 때문이다."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _HideValidQuery) for f in access.filters):
+        access.addFilter(_HideValidQuery())
+
+
+# ── sbmig sso-probe ──
+PROBE_TRANSPORT: httpx.AsyncBaseTransport | None = None     # 테스트가 가짜 전송을 넣는 자리
+
+
+def settings_lines(environ: Mapping[str, str] | None = None) -> list[str]:
+    """설정마다 set / unset만 적은 줄을 반환한다. 주소는 scheme만 보여 준다."""
+    env = os.environ if environ is None else environ
+    parts = []
+    for n in ALL_ENVS:
+        value = _env(env, n)
+        shown = "set" if value else "unset"
+        if value and n in URL_ENVS:
+            shown += f" ({urlsplit(value).scheme or '?'})"
+        parts.append(f"{n}={shown}")
+    return ["sso settings: " + " ".join(parts)]
+
+
+async def _probe_async(settings: SsoSettings, login: bool,
+                       transport: httpx.AsyncBaseTransport | None) -> tuple[list[str], int]:
+    client = SsoClient(settings, transport=transport)
+    lines: list[str] = [f"ca bundle: {settings.ca_source}"]
+    try:
+        checks = [("validcheck", client.valid_check)]
+        if login:
+            checks.append(("logincheck", client.login_check))
+        control_ok = False
+        for name, call in checks:
+            answer = await call(secrets.token_urlsafe(24))
+            if answer.error:
+                lines.append(f"{name} (random session value): transport={answer.error}")
+            else:
+                reject = answer.first_field().casefold() == settings.reject_word.casefold()
+                lines.append(f"{name} (random session value): status={answer.status} fields={answer.fields()} "
+                             f"first field is the reject word: {'yes' if reject else 'no'}")
+            if name == "validcheck":
+                v = judge(answer, settings.reject_word)
+                control_ok = v == INVALID
+                lines.append(f"negative control: {'PASS' if control_ok else 'FAIL'} (verdict {v})"
+                             + ("" if control_ok else ": the endpoint does not refuse an unknown session, so sign-on "
+                                "would let nobody in (check SBMIG_SSO_BASE_URL / SBMIG_SSO_VALID_PATH)"))
+        return lines, 0 if control_ok else 1
+    finally:
+        await client.aclose()
+
+
+def run_probe(settings: SsoSettings, login: bool = False,
+              transport: httpx.AsyncBaseTransport | None = None) -> tuple[list[str], int]:
+    """validcheck(``--login``이면 logincheck도)에 임의 값을 보내 답의 모양을 보여 준다.
+    대조 확인이 통과하면 0, 아니면 1을 함께 반환한다."""
+    return asyncio.run(_probe_async(settings, login, transport if transport is not None else PROBE_TRANSPORT))

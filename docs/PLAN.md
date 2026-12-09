@@ -2351,3 +2351,21 @@ use: 지금 버전 was the scanner's value and the to-do said to raise the versi
 | The three stored sentences read as data | `i18n.ivas_mismatch` / `IvasMismatch`, on the display rules' own patterns; a text of several pieces or with a version holding white space is not read | `tests/remediations/test_i18n.py` | done |
 | The unit's cells and lines | 지금 버전 = the Maven versions with the scanner's value in brackets; 필요한 버전 = the hint or 「확인 필요」; 필요한 조치 and 해야 할 일 ask the scanner's owners; the line 「IVAS가 찾은 위치」 (relative paths, five at most) | `tests/remediations/test_report_ivas_mismatch.py` (other units asserted literally as before) | done |
 | Not checked | The real scanner's location format (a leading `/` hides the line); why the scanner reports the version | the user asks the scanner's team | open |
+
+## Status — 2026-12-09, company SSO sign-on for the web UI (v2.1z-ds)
+
+The user asked for the company's SSO at the entry of the page: the browser is sent to a login address from the
+environment with the return address in `redir_url`, the SSO posts the browser back to our `/valid`, and the session is
+checked once more server to server (validcheck; first comma field `Unauthenticated` = not signed on). Contract
+`docs/INTERFACES.md` "v2.1z-ds", operators `agent-doc/22-web-sso.md`, `deploy/README.md` §2, `deploy/ENV.md` §2.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| Settings and the switch | `SBMIG_SSO_*` (environment only, no company value in the code); on with a missing key or a `CHANGE_ME` left = the web server does not start; off = nothing changes | `tests/web/test_sso.py`, the existing `tests/web` unchanged | done |
+| The guard | pages and API need a valid session; SSO on = the only door (token and open mode open nothing); `/valid` takes the session as cookie, form field or query parameter; page = redirect to the login, API = 401 with `sso: true`, SSO unreachable = 503 | `tests/web/test_sso.py` | done |
+| A wrong path lets nobody in | negative control with a random value before a positive verdict is trusted; verdicts remembered 60 s; one remote call per value in flight | `tests/web/test_sso.py` | done |
+| The session value stays out of every output | no log line, page, redirect address or response body holds it; the access log hides the query of `/valid` | `tests/web/test_sso.py` (log records and bodies searched) | done |
+| Operator tools | `sbmig sso-probe [--login]` (set / unset, the answer's shape, exit 0 / 1 / 3); log lines `sso return: …` with the NAMES that arrived | `tests/web/test_sso.py` | done |
+| Deploy | six `CHANGE_ME_*` keys in `sbmig-env` (20), optional ones commented; web pod only (no line in 81, no env pin) | `tests/deploy/test_manifests.py`, `tests/web/test_sso.py` | done |
+| Not checked | the real SSO: the form field's name, the answer's fields, the HTTP method of validcheck, TLS trust and proxy from the pod, a real browser on the cross-site return | the first company attempt (`sbmig sso-probe`, the `sso return:` lines) | open |
+| Not built | who signed on (per-account run lists); the admin page keeps its own password | not asked | open |

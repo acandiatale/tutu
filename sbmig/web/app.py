@@ -95,7 +95,10 @@ Access:
 * in every mode a state-changing request (not GET / HEAD / OPTIONS) that carries an `Origin` of another host
   or `Sec-Fetch-Site: cross-site` is refused with 403 (a page of another site could otherwise upload a ZIP,
   stop a run or resume a remediation through an employee's browser); clients that send neither header (curl,
-  scripts) are unaffected.
+  scripts) are unaffected;
+* company SSO (`sbmig.web.sso`, env `SBMIG_SSO_*`): when switched on it is the ONLY door. `TokenGuard` runs with
+  token=None / open_network=True (its cross-site refusal stays), `SsoGuard` is outermost and handles `/valid`;
+  `SBMIG_WEB_TOKEN` / `SBMIG_WEB_OPEN` do not open anything then, loopback clients are not exempt.
 """
 from __future__ import annotations
 
@@ -134,6 +137,7 @@ from .runs import (
     check_flow,
     check_project,
 )
+from .sso import SsoChecker, SsoClient, SsoGuard, SsoSettings, install_access_log_filter
 
 log = logging.getLogger("sbmig.web")
 
@@ -462,12 +466,16 @@ async def _stream(events: Iterator[tuple[str, Any]]) -> AsyncIterator[bytes]:
 def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int | None = None,
                token: str | None = None, default_configs: list[str] | None = None,
                open_network: bool | None = None, mode: str | None = None, job_client: Any = None,
-               max_parallel: int | None = None) -> FastAPI:
+               max_parallel: int | None = None, sso_transport: Any = None) -> FastAPI:
     """웹 앱을 만든다. 실행 관리자, 업로드 상한, 토큰, 라우트, 정적 파일, 시작과 종료 처리를 구성한다.
     - 인자가 None이면 환경 변수를 쓴다. ``token``은 ``SBMIG_WEB_TOKEN``, ``open_network``는 ``SBMIG_WEB_OPEN``이다
     - ``default_configs``는 ``SBMIG_WEB_CONFIGS``, ``max_parallel``은 ``SBMIG_JOB_MAX_PARALLEL``이다
-    - 토큰 없이 열린 모드로 시작하면 WARNING을 한 번 남긴다"""
+    - 토큰 없이 열린 모드로 시작하면 WARNING을 한 번 남긴다
+    - ``SBMIG_SSO_*``로 SSO를 켜면 SSO 로그인만 접근을 허용한다. 설정이 틀리면 SsoConfigError를 던진다
+    - ``sso_transport``는 테스트가 SSO 서버 대신 넣는 httpx 전송이다"""
     load_dotenv_files()        # 서버 시작 변수(SBMIG_MAX_UPLOAD_MB 등)는 .env에 있어도 된다. 셸 값이 우선한다
+    # SSO 설정은 실행 관리자를 만들기 전에 검사한다. 틀리면 서버를 띄우지 않는다
+    sso_settings = SsoSettings.from_env()
     if default_configs is None:
         default_configs = [c.strip() for c in os.environ.get(CONFIGS_ENV, "").split(",") if c.strip()]
     mgr = RunManager(Path(out_dir), Path(repo_root), default_configs=default_configs, mode=mode, job_client=job_client,
@@ -481,7 +489,12 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
     max_upload = resolve_max_upload(max_upload_mb)       # 바이트, 0이면 상한 없음
     token = (token if token is not None else os.environ.get(TOKEN_ENV, "")).strip() or None
     open_network = open_network_requested() if open_network is None else bool(open_network)
-    if token:
+    sso_client = SsoClient(sso_settings, transport=sso_transport) if sso_settings is not None else None
+    # SSO를 켜면 토큰과 열린 모드는 접근에 쓰지 않는다. 설정되어 있으면 시작 로그에 한 줄 남긴다
+    sso_token_or_open = [n for n, on in ((TOKEN_ENV, bool(token)), (OPEN_ENV, bool(open_network))) if on]
+    if sso_settings is not None:
+        access = "access by company SSO sign-on (SBMIG_SSO_*)"
+    elif token:
         access = f"access token required ({TOKEN_ENV})"
     elif open_network:
         access = f"no token, open to every client ({OPEN_ENV}: trusted intranet only)"
@@ -499,11 +512,18 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
                  mgr.out_dir, mgr.repo_root, ",".join(mgr.default_configs()) or "- (default.yml only)",
                  describe_max_upload(max_upload), access, mgr.effective_mode,
                  f" — job template {mgr.job_template}" if mgr.effective_mode in ("k8s-job", "local-job") else "")
-        if open_network and not token:
+        if sso_settings is not None:
+            log.info("sso sign-on on: %s", sso_settings.describe())
+            if sso_token_or_open:
+                log.info("sso sign-on is the only way in: %s not used for access while SBMIG_SSO_* is set",
+                         " / ".join(sso_token_or_open))
+        elif open_network and not token:
             log.warning("sbmig web UI is open to the network WITHOUT a token (%s): anyone who reaches it can download "
                         "result.zip (company source) and upload poms whose plugins Maven runs here — trusted intranet only",
                         OPEN_ENV)
         yield
+        if sso_client is not None:
+            await sso_client.aclose()
         # 조치를 먼저 정리한다. 뒤의 RunManager.shutdown이 남은 Maven을 종료하기 때문이다
         log.info("remediations shut down: %s", rem_mgr.shutdown())
         info = mgr.shutdown()
@@ -515,7 +535,18 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
     app.state.max_upload_bytes = max_upload
     app.state.token_required = bool(token)
     app.state.open_network = bool(open_network and not token)
-    app.add_middleware(TokenGuard, token=token, open_network=open_network)
+    app.state.sso = None
+    if sso_settings is None:
+        app.add_middleware(TokenGuard, token=token, open_network=open_network)
+    else:
+        # SSO가 유일한 출입구다. 토큰 검사는 끄고 다른 사이트 요청 거부만 남긴다.
+        # 나중에 추가한 미들웨어가 바깥에 놓이므로 SsoGuard가 먼저 요청을 받는다
+        app.state.token_required = False
+        app.state.open_network = False
+        app.add_middleware(TokenGuard, token=None, open_network=True)
+        app.state.sso = SsoChecker(sso_settings, sso_client)
+        app.add_middleware(SsoGuard, settings=sso_settings, checker=app.state.sso, page_paths=PAGE_PATHS)
+        install_access_log_filter()
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(create_remediation_router(rem_mgr))
     # 관리자 페이지(프로젝트별 토큰 사용량, 로그 ZIP)는 사이트 토큰 검사 뒤에서 자기 로그인을 한 번 더 요구한다

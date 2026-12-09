@@ -250,6 +250,34 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 * `sbmig serve` 가 **곧 uvicorn** 이다(안에서 `uvicorn.run`). 워커는 하나여야 한다 — 실행 큐가 프로세스 안에 있어 `--workers 2` 나
   gunicorn 은 큐를 갈라 놓는다.
 
+### SSO 로그인 — 회사 SSO 를 통과한 사람만 화면과 API 를 쓴다
+
+`sbmig-env` 의 `SBMIG_SSO_` 줄(20-configmap.yaml 그룹 1)이 켠다. 웹 파드만 읽고 Job 파드(81)에는 줄이 없다. 켜면 **SSO 로그인이 유일한
+출입구**다: 화면·API·SSE 모두 SSO 세션을 확인한 요청만 받고, 이 PC(루프백)에서 온 요청도 예외가 아니며, `SBMIG_WEB_OPEN` /
+`SBMIG_WEB_TOKEN` 은 접근에 쓰이지 않는다(설정되어 있으면 시작 로그에 그렇다는 한 줄). 다른 사이트에서 온 상태 변경 요청의 403 은 그대로다.
+
+* **채우는 법**: `SBMIG_SSO_BASE_URL`(SSO 서버 기본 주소), `SBMIG_SSO_VALID_PATH`(세션 확인 경로), `SBMIG_SSO_COOKIE`(세션 쿠키 이름),
+  `SBMIG_SSO_REDIRECT_URL`(브라우저를 보낼 로그인 화면; 비우면 기본 주소 + `SBMIG_SSO_LOGIN_PATH`), `SBMIG_SSO_RETURN_URL`(로그인 뒤 돌아올
+  이 화면의 `/valid` 주소, 브라우저 주소창의 호스트로). 회사 샘플 코드에 있는 값이다. `CHANGE_ME` 가 하나라도 남았거나 필수 값이 빠졌거나
+  주소가 http/https 가 아니면 웹 파드가 뜨지 않고 로그에 `SSO_CONFIG_INVALID: …` 한 문장이 키 이름을 알려 준다(값은 찍지 않는다).
+  https SSO 서버가 사내 CA 를 쓰면 `SBMIG_SSO_CA_FILE`(없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순).
+* **확인**: 채우고 재시작한 뒤 `kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli sso-probe` (`--login` 이면 logincheck 도). 설정마다 `set` / `unset`,
+  임의 세션 값에 대한 validcheck 의 상태 코드·항목 수·첫 항목이 거절 단어인지를 찍고, `negative control: PASS` 면 종료 코드 0 이다. FAIL 이면
+  그 경로가 세션을 구분하지 못한다(경로가 틀렸거나 무엇에든 200 을 주는 페이지): 그 상태로는 아무도 들어오지 못한다(503). 연결 실패는
+  `timeout` / `dns` / `refused` / `tls-verify` / `other:<예외>` 로만 찍힌다.
+* **로그 `sso return:`**: 로그인 뒤 브라우저가 `/valid` 로 돌아올 때마다 INFO 두 줄이 남는다.
+  `sso return: method=POST content_type=form cookie=absent form=[EXAMPLE-SESSION-ID] query=[]` 와 `sso return: session from form, verdict valid (candidates: 1)`.
+  `content_type=other` / `none` 이면 폼이 아닌 본문이 왔고, 64 KiB 를 넘거나 UTF-8 이 아닌 폼은 줄 끝에 `(… ignored)` 가 붙는다(모두 세션이 없는 것으로 본다).
+  SSO 는 로그인 뒤 `/valid` 로 폼 POST 를 보낸다. 세션 값의 필드 이름이 쿠키 이름과 다르면 `SBMIG_SSO_TOKEN_FIELD` 에 적는다.
+  쿠키, 폼 필드, 쿼리의 값을 이 순서로 확인해 처음 통과한 것을 쓴다(지난 쿠키가 남아 있어도 폼의 새 값으로 들어온다; `candidates` = 확인한 값 수).
+  SSO 가 세션을 도메인 쿠키로 주는지(`cookie=present`, `session from cookie`), 폼 필드나 쿼리로 주는지(`form=[…]` / `query=[…]` 에 쿠키 이름)가
+  여기서 보인다. 값은 어느 로그에도 남지 않는다. 폼·쿼리로 온 세션은 이 화면의 쿠키 `sbmig_sso`(HttpOnly, SameSite=Lax)로 기억한다.
+* **요청자에게 보이는 것**: 세션이 없으면 로그인 화면으로 이동하고, 돌아온 뒤에도 브라우저에 세션이 없으면 「브라우저에 로그인 정보가 저장되지
+  않았습니다」(403), 같은 주소에서 1분에 세 번 실패하면 SSO 로 다시 보내지 않고 「SSO 로그인을 확인하지 못했습니다」(403), SSO 서버가 답하지
+  않으면 「SSO 서버에 연결하지 못했습니다」(503). 운영자 쪽 이유는 영어로 로그에 남는다. 통과한 세션은 `SBMIG_SSO_RECHECK_SECONDS`(기본 60 초)
+  동안 다시 묻지 않는다. 로그인 뒤 주소창의 `?sso=ok` 는 화면이 열릴 때 바로 지워진다(그 표시를 뺀 같은 주소로 한 번 이동).
+* **끄는 법**: `SBMIG_SSO_` 줄을 모두 지우거나 주석 처리하고 apply, 웹 파드 재시작. 그러면 예전 접근 방식(`SBMIG_WEB_OPEN` / 토큰)으로 돌아간다.
+
 ### 관리자 페이지 — `/admin` (프로젝트별 토큰 사용량, 로그 내려받기, 올린 원본 받기)
 
 `http://<host>:8765/admin` (메인 화면에는 링크가 없다 — 주소는 운영자만 안다). 비밀번호는 **이미지에 내장**되어 있어 설정할 것이 없다
@@ -320,8 +348,9 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | 변수 | 어디에 | 기본 / 예 | 언제 바꾸나 |
 |---|---|---|---|
 | `SBMIG_WEB_CONFIGS` | ConfigMap | `artifacts.yml` | 업로드가 돌 설정 파일 — 이미지 `/app/config/` 아래 이름(쉼표로 여러 개) |
-| `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN` |
+| `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN`. SSO 를 켜면 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | ConfigMap | `1024` (기본 512) | 큰 프로젝트 zip 이 거절될 때. 0 = 없음 |
+| `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_REDIRECT_URL` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | ConfigMap(선택) | 프록시 주소 / 게이트웨이·Nexus 호스트 | 클러스터에서 프록시로 나가야 할 때만 |
 | `LLM_GATEWAY` | ConfigMap | `agent` | 게이트웨이 모양이 바뀔 때(옛 모양 = 지움) |
 | `LLM_BASE_URL` | ConfigMap | `https://…/agents/{asset_id}/chat/completions` | 게이트웨이 주소 변경 |
