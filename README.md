@@ -140,7 +140,7 @@ Tests: `python -m pytest -m "not integration"` (offline), `python -m pytest -m i
 
 | doc | content |
 |---|---|
-| `CLAUDE.md` | working notes: constraints, invariants, current status |
+| `CLAUDE.md` | working notes: constraints, invariants, an index of `docs/notes/` (status, follow-ups, the notes per area) |
 | `docs/v2/PLAN-v2.md` | the business request, the decisions, the step table (Korean) |
 | `docs/migration-agent/README.md` | the design per flow / node with diagrams (Korean) + `migration-agent.pptx` |
 | `docs/INTERFACES.md` | contracts between packages, config keys (section "v2 — flow-v2") |

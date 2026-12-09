@@ -1,0 +1,184 @@
+# Framework upgrade
+
+Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original order.
+
+### Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).
+- **Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).** The user sent the
+  vendor's upgrade guides and decided: go to the framework's Spring Boot line ("6까지 가자"), JDK 21, the way takes
+  the place of 「JDK 21, Jakarta만 적용」 on the page, the company parents are NOT applied here, a JSP project stays
+  a war, beans a project wrote into XML stay there and are imported ("임포트 리소스는 하고 가이드에 명시해서
+  확인하라구 해야지뭐!"), only the datasource options the guide maps move to Hikari. `framework_mode: upgrade`
+  (`sbmig/fwupgrade/`, `sbmig/loop/upgrade.py`, config section `upgrade`); rules `docs/FW-UPGRADE.md`, contract
+  `docs/INTERFACES.md` "v2.1z-cn", operators `agent-doc/16-framework-upgrade.md`, fixtures `fw-upgrade-basic` and
+  `fw-upgrade-reactor`, stand-in of the framework's Boot line `fixtures/libs/example-fw/*/v2.0.0`
+  (`tests/fwupgrade/standin.py` builds and STARTS an upgraded project). The way exists only on a server whose
+  config sets `upgrade.min_version` (the first version of the framework's Boot line, a company value like
+  `upgrade.xmlns_base`): without it nothing changes. Order of a run: intake decides and gathers facts, the recipes
+  run on the tree as uploaded, the plan step `transform.framework_upgrade` raises the framework and makes the
+  project a Spring Boot application (commit `upgrade: framework on Spring Boot`), then build, fix loop
+  (`upgrade.fix_loop`, default on: my choice) and remediation. Rules that are easy to break:
+  (1) The upgrade runs AFTER the recipes (raised first, `javax` sources do not compile against the framework's
+  jakarta line and the forked recipe run fails). A step that is skipped (`nothing to change`, `recipes did not
+  run`) makes the run a `reduced` run for what FOLLOWS, and its line names the recipes that already ran.
+  (2) On incomplete evidence the project's own definition stays and an item names it; nothing a `web.xml` or a
+  context file declares disappears silently; a location is imported as written when it cannot be resolved here.
+  (3) An application that imports XML keeps classic bean overriding
+  (`spring.main.allow-bean-definition-overriding=true`).
+  (4) **A dispatcher file that is not one of the framework's shapes is "carried": merged into the one application
+  context, and equivalence with the classic layout is not promised.** Every hazard that can be seen is named in
+  its item (`dispatcher.DISPATCHER_CARRIED_REASONS`); the alternative (its own servlet with a child context) was
+  measured and is not exact either. Read section 5.1 before "fixing" one more difference of that merge.
+  (5) **An edit that is not needed is not made.** The connection pool class and `MappingJackson2JsonView` are never
+  renamed and no fix renames a property, although the vendor's guide does: three review rounds each found another
+  application that the rename stopped (a child bean, `getMaxActive`, `#{pool.maxActive}`, a
+  `PropertyOverrideConfigurer`, a file the survey did not see), and every one started with the bean left alone.
+  The library of a kept class stays on the classpath instead (`boot.kept_class_libraries`). Only classes that no
+  longer exist on the target line are renamed. Spring's classes are matched by full name. A core bean is removed
+  and the datasource moved only with every Spring XML file of the tree in view (`contextxml.TreeFacts`), and the
+  datasource only when every bean that takes it is a Spring or framework class. A Boot-style module's
+  `application.properties` is never edited. What the tree builds itself is the project's, whatever its name: an
+  artifact a pom of the tree builds is never a framework artifact, and a class the tree holds a source or class
+  file for is never a framework class (`TreeFacts.own_classes`), in every place that recognises a framework
+  class by its simple name. **When the fix of an automatic edit needs one more condition, ask
+  first whether the edit is needed at all.**
+  (6) **Addresses are named, not solved.** Several classic dispatchers answered only their own url-patterns; one
+  dispatcher on `/` answers everything. Every web module that is made a Spring Boot application gets the standing
+  item `single-dispatcher`, with `root-files-open`, `annotated-controllers`, `addresses-may-open` and
+  `shape-may-open` where more is known. Do not try to detect every way an address can open.
+  (7) No value that can be a secret is written: a literal datasource password keeps the bean in the XML, item
+  texts hold names only.
+  (8) A file the upgrade creates is in its commit even under a path the project's ignore rules hide; an existing
+  ignored file is never force-added; the step stops before writing when it would have to change such a file.
+  (9) Every sentence about the upgrade is built from what the run did (`markdown.upgrade_kind`, the module rows'
+  `boot_style` / `changed`), and a setting is named only when it governed.
+  (10) The fix loop's guard (`fixloop._upgrade_guard_unsafe`) protects the upgrade's own list of XML
+  (`UpgradeInfo.xml_files`), every definition with an id and every alias. It is a net for mistakes, not a wall.
+  Framework and vendor names never enter the repository (tokens `{Fw}` / `{fw}`). Not built: XML beans to Java
+  configuration by the LLM (the user asked whether it would cause errors; I recommended against it as a default
+  because start-up-only errors pass the build gate; not decided). Not checked: the real framework, the company
+  repository and cluster, Job mode, MSA. Seven review rounds; the last three were narrow and still found serious
+  defects, all of two kinds (an edit of ours in a kept XML file stops an application; an address opens unnamed),
+  and each was answered by doing less. I then closed the reviewing with a round that only verified the fixes
+  (every reproduction of rounds 5 to 7 clean; two defects in what round 7 itself had added, fixed):
+  equivalence for arbitrary classic applications cannot be proven on a stand-in, and the next thing that tells
+  more is a real framework project at the company. Lessons: when a feature MERGES things that were separate
+  (contexts, dispatchers), list what each side could see of the other before building, measure the alternative
+  that keeps them apart, and write the boundary into the specification on day one; a classic application is only
+  compared honestly by running it beside the upgraded one (the round-3 reviewer did, in an embedded Tomcat, and
+  found eight differences that 12,000 green tests had not); an automatic edit that follows a vendor guide is still
+  ours to justify case by case.
+
+### A generated root pom is not delivered when the run keeps the project's structure (2026-11-30, v2.1z-co).
+- **A generated root pom is not delivered when the run keeps the project's structure (2026-11-30, v2.1z-co).**
+  Company framework projects are often `APP` / `DB` / `STATIC` / `DEV` at the top with `APP/pom.xml` aggregating
+  `APP/BATCH`, `APP/EAR`, `APP/WEB` and no root pom. The user saw the root pom intake generates (v2.1k) in an
+  upgrade's result and asked whether the guide or Spring Boot wants it. Neither does (it exists because Maven and
+  sbmig's readers start at the upload root and a full migration's company layout needs one), so: "업그레이드 같은
+  경우는 결과물에 안넣는게 좋겠어!" The rule (`docs/INTERFACES.md` "v2.1z-co"): a root pom generated for a SINGLE
+  top pom is used while the run works and removed before anything is delivered, when the plan's scope is
+  `jdk-jakarta` (modes `reduced` and `upgrade`: my reading of "업그레이드 같은 경우", told to the user). A full
+  migration, mode `convert`, a dry run, a tree with several top poms, a run stopped before a plan exists keep it;
+  so does a root that a pom names as `<parent>` or whose `<modules>` were changed during the run
+  (`aggregator_kept`). Commit `finalize: generated root pom removed (<dir>)`, flag `aggregator-removed`, journal
+  `aggregator_removed`; the report's name becomes the top pom's artifactId. Rules that are easy to break:
+  (1) the removal happens at the end of the last phase step, because the chained remediation runs BEFORE
+  `_finalize` in the graph engine; (2) nothing may start Maven at the root afterwards: the javax inventory is
+  taken just before the file goes (the first cut lost `javax-api-on-classpath` in every removed run), and a new
+  Maven call or root-pom reader in `_finalize` must be checked against a run that keeps the file; (3) what the
+  report lists and counts after a removal is the project's own (profile poms, recipe results, operator checks,
+  code changes, the error list's name), while `profile.json` and the journal stay as recorded; (4) the upgrade is
+  told through `UpgradeOptions.generated_root` and then never edits, lists or names that pom: the project's top
+  pom stands in. With it came: module rows carry `edited` beside `changed` (a module changed only through its
+  parent pom is worded as such), an EAR module's `NOT_WEB` item says that its WAR is now a Spring Boot application
+  on Jakarta Servlet 6 (`ear-packaging`; no application server was tried). Fixture
+  `fixtures/projects/fw-upgrade-rootless`. **Open, do not design before the user's facts arrive:** the vendor's
+  guides describe one standard project and say nothing about layouts (seven files searched: no modules, antrun,
+  packaging). At the company `WEB` sometimes has no pom, some projects copy `DEV`'s content into `WEB` with
+  antrun at build time, some list `DEV` as a module (with a `web.xml` of its own), `APP/pom.xml` may list only
+  `WEB` or only `DEV`. Today a web module is one whose own folder holds `web.xml` under `src/main/webapp`,
+  `WebContent` or `webapp`: an antrun project gets its versions raised only, and two modules with a `web.xml`
+  are both made applications (a jar `DEV` would become a war). The user will send the directory layouts in one
+  go. Lessons: when a step removes or renames something at the end of a run, list every reader and every tool
+  call that comes after it before writing the step (one independent reviewer found the lost inventory by
+  running the same tree with the file kept); a fixture's report read top to bottom by its author found five
+  false lines that 13,000 green tests had not.
+
+### The framework upgrade flow has the two Tomcat safeguards, through one implementation, and a generated safeguard is judged by its bytes (2026-12-08, v2.1z-di).
+- **The framework upgrade flow has the two Tomcat safeguards, through one implementation, and a generated
+  safeguard is judged by its bytes (2026-12-08, v2.1z-di).** The upgrade writes its registration class from
+  a template of its own, so `KeepResponseOpenAfterForward` (v2.1z-dd) and `JspServletMappingForProject`
+  (v2.1z-dh) never reached it: an upgraded project with a page decorator filter answered `200` with
+  `Content-Length: 0`. The user after the demo: "이거 작업 시작하자!!". Now both flows call
+  `sbmig/restructure/tomcat_safeguards.py`. Contract `docs/INTERFACES.md` "v2.1z-di", fixture
+  `fw-upgrade-decorated`. Rules that are easy to break:
+  (1) **The condition is the ordinary flow's and is not narrowed**: the registration class registers ANY
+  filter from `web.xml` (whether a filter writes after the chain cannot be read from `web.xml`), so nearly
+  every upgraded framework project gets the class and `context.xml`.
+  (2) **"Another server" is a declared Jetty or Undertow, nothing else.** The clause "the Tomcat starter is
+  excluded" was wrong in BOTH flows (the result still runs on Tomcat and the page came back empty); it was
+  removed, not given one more condition. A class written for a result that is not on Tomcat is harmless
+  (`@ConditionalOnClass` by name).
+  (3) **A generated safeguard is not the fix loop's to change.** Both flows record a digest of each
+  safeguard file when it is written; the end-of-run check of both flows says a file that is not
+  byte-identical (flag `tomcat-safeguard-changed`, the "in place" sentence withdrawn); in an upgrade run the
+  guard rolls back any attempt that changes one. The first version judged "live" by looking for the `@Bean`
+  method and was bypassed four ways (a no-op body, the attribute set to `true`, `@Configuration` removed,
+  the call commented out), each ending `exit=0` with an empty page. There is no "harmless edit" rule: do
+  not teach the check Java.
+  (4) `META-INF/context.xml` is written only into a web root the build packages, and a project's own file
+  is never touched or recorded.
+  Known limits are in the contract (a sibling module's Jetty, the application class's scan, the upgrade's
+  own registration template). Measured and left to the user: the convention conversion flow reads no
+  `web.xml`, so a filter of the source project silently is in no result of that flow.
+  **Lessons:** "bring feature X to flow B" was written as "ONE implementation for both": cutting the shared
+  code out showed two defects of the ORDINARY flow that had been pushed five days earlier (the exclusion
+  clause; only one of the three files was checked at the end). The implementer found a contradiction in
+  the contract on its first day (every upgrade fixture has a filter) and went on with the right reading
+  after saying so: a brief should invite that. And on the developer's Mac: the lid was closed, the machine
+  slept 41 times that morning and work moved only in the wake-ups; `pmset -g log` shows it, `caffeinate`
+  does not prevent lid-closed sleep.
+
+### A framework project is upgraded by default, and the upload card asks first (2026-12-08, v2.1z-dj).
+- **A framework project is upgraded by default, and the upload card asks first (2026-12-08, v2.1z-dj).** The
+  user after the demo: "선택 안하고 그냥 접수하면 default 동작으로는 프레임워크 업그레이드로 돌면 되고", with a
+  예 / 아니오 question under the project name and the picker only after 예. `framework.mode` defaults to
+  `upgrade`; the fallback to `reduced` on a server without the upgrade way is untouched. On the page
+  (`sbmig/web/static/index.html`: `#fwask`, `#fwpick`) 아니요 or no answer sends NO `framework_mode`: the
+  answer is a gate for the picker, not a statement the server acts on (the server finds the framework by
+  itself). Contract `docs/INTERFACES.md` "v2.1z-dj". Rules that are easy to break: answering 예 alone must
+  give the server's default way (the picker always holds that way and pre-selects it); until 예 the notice
+  at the top speaks conditionally (「… 프레임워크를 쓰는 프로젝트는 …」); the answer word is 「아니요」. For the
+  company: switch `upgrade.enabled` / `convert.enabled` on again after the demo and drop the hand-edited
+  `hidden`. **Lesson:** the page was checked by the PM in a real browser (Playwright) and by a reviewer with
+  one; the node-run page tests alone had passed with the "예 sends another way than the default" defect in.
+
+### The framework upgrade keeps the XML's transaction declaration when several transaction managers exist (2026-12-09, v2.1z-dt).
+- **The framework upgrade keeps the XML's transaction declaration when several transaction managers exist
+  (2026-12-09, v2.1z-dt).** A side finding of the measurement of LLM rewrites of kept XML beans (measured only,
+  not decided, nothing built); the user: "엣지케이스가 나왔으면 해결해야지!" Measured on Spring Boot 4.1.0 with
+  started applications: Boot's `TransactionAutoConfiguration` registers its advisor under the bean name
+  `<tx:annotation-driven>` uses and replaces it under classic overriding, and its interceptor asks for the one
+  `TransactionManager` by type. Two managers = every `@Transactional` call fails
+  (`NoUniqueBeanDefinitionException`, the application starts) or runs silently on the `primary` one. Now
+  (`sbmig/fwupgrade/transactions.py` `survey` / `decide`, `pipeline._transaction_props`; rules
+  `docs/FW-UPGRADE.md` 6.4, contract `docs/INTERFACES.md` "v2.1z-dt", operators
+  `agent-doc/25-framework-upgrade-transactions.md`, fixture `fw-upgrade-txmanagers`): per web module the upgrade
+  makes an application, two or more seen managers and a declaration = `spring.autoconfigure.exclude` with
+  `boot.tx_declared_excludes` in the generated `application.properties` plus ONE item `TX_MANAGERS`; nothing
+  when the one `primary` manager is the one every declaration names; the item only when there is no declaration
+  or the line cannot be written. Rules that are easy to break:
+  (1) **No XML edit, no `primary`, no generated class.** Switching the auto-configuration off gives the classic
+  behaviour back, so a miscount of managers cannot make anything worse than before the rule.
+  (2) One `spring.autoconfigure.exclude` key, shared with the "no datasource" exclusion; a key the project
+  already sets is never edited.
+  (3) An overlay's list is ADDED to the shipped one (`fwconvert.rules._merge`): the rule is switched off with
+  `null`, not `[]`.
+  (4) **The hazard needs the auto-configuration on the classpath** (`spring-boot-jdbc`: the JDBC starter, which
+  the upgrade adds only when it MOVES the datasource, or JPA). With the datasources kept in the XML the upgrade
+  adds `spring-jdbc` only and the declaration is in force without the line (measured; start test (vii)). The
+  line is written all the same: whether the real framework's Boot line or a MyBatis / JPA starter brings
+  `spring-boot-jdbc` is not known here, and excluding an absent class is accepted by Boot.
+  Not built, told to the user: one manager and NO declaration makes `@Transactional` active on Boot where the
+  classic application ignored it. **Lesson:** I told the user "two managers = an exception at every call" from
+  a hand-built reproduction that had the JDBC starter in its pom; the project the upgrade produces for two
+  datasources does not have it. Measure on what the tool produces, not on a project built for the measurement.

@@ -1,0 +1,88 @@
+# Intake refusals and bundled jars
+
+Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original order.
+
+### A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).
+- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).** The user had seen Struts projects at the
+  company ("Struts쓰는곳도 잇더라구!"); measured first: Struts 1 is compiled against `javax.servlet`, Apache
+  published no Jakarta build, and both made-up Struts 1 projects ended `exit=2 build=FAIL` with every error
+  blocked after the recipes and the restructure had run; Struts 2 has a Jakarta line (7.x) and is a different
+  framework. The user: "1은 거절하자 일단!" (Struts 2 is NOT decided: no rule set is built for it.) Now
+  `sbmig/analyze/struts1.py` reads the tree as uploaded for three evidence families (`code`: the project's own
+  Java imports and JSP taglibs; `wiring`: `ActionServlet` in `web.xml`, any XML whose root element is
+  `struts-config`; `build`: dependencies, jar names, `spring-struts`), and `Orchestrator._check_struts1` stops
+  a project that has `code` plus one of the other two: exit 3, flag `struts1-project`, the sentence
+  `intake.struts1_message` (「Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다.」),
+  a section "Struts 1 sizing" with the counts and example files the owners need to estimate the rewrite
+  (`intake.struts1_policy: stop | continue`). Less than that is `struts1-traces` and a note; a scan that could
+  not finish is `struts1-check-incomplete`, never "traces". Contract `docs/INTERFACES.md` "v2.1z-cz", fixture
+  `struts1-webapp`. Rules that are easy to break:
+  (1) **The check runs at INTAKE, before the first Maven call on the project and before mode `convert`
+  replaces the tree** (the effective-pom capture of intake is a Maven call; an ADF refusal still happens at
+  analysis). A refused project costs about three seconds; before, 36 s and a failed build.
+  (2) **Evidence is content, not names**: a configuration is recognised by its root element whatever the file
+  is called (a servlet subclass from a jar with `config=/WEB-INF/conf/actions.xml` got through as a trace),
+  an import counts only as a real import (not in a comment, a string or a text block, not after the first type
+  declaration), test sources (`src/test/java/`, `src/test/resources/`: what Maven calls one, not any path with
+  `src/test/`) are never evidence, and a stray IDE copy the intake ignores is left out.
+  (3) **Every scanner does linear work on any input, each part of the scan is confined, and a path that comes
+  from the tree's text is checked before the file system is asked.** A lazy `<!--.*?-->` took 23 s on a
+  crafted 160 KB `web.xml` (about an hour at the read cap); one 300-character init-param value raised in
+  `is_file()` and turned a refused project into a trace.
+  (4) **When two refusals apply the reader learns of both**, and the abort reason is the one that stands
+  first: Oracle ADF, then the build tool, then Struts 1 (an ADF plus Struts project was told to move to
+  Spring MVC, and would then have been refused as ADF).
+  (5) What a requester reads never holds an exception text or an absolute path of the server.
+  Known limits are listed in the contract (UTF-16, a `.java` file in a documentation folder still counts, the
+  community fork below 2). Shared with every aborted run and left as it is: the lead that speaks of running
+  again, the English "NOT BUILDING (final `mvn clean package`)", the empty "Versions replaced" block, the
+  artifacts block that offers `project/` and a result ZIP for a project nothing was done to.
+  **Lessons:** the implementer moved the check from analysis (my contract: "exactly like ADF") to intake
+  because the journal showed Maven calls before analysis; a contract that says "like X" should be checked
+  against what X really does. Each fix round of a hand-written scanner over untrusted text brought a new
+  defect of the same family (a quadratic expression, then a raise on a long path, then memory): bound the
+  work, confine each part and count while reading from the first version on.
+
+### A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it is the same jar (2026-12-03, v2.1z-de).
+- **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it
+  is the same jar (2026-12-03, v2.1z-de).** The user, from company projects: jars in `WEB-INF/lib` are renamed
+  by hand (a name, a dot or an underscore, a version, extra words); "그걸로 아티팩트 검색해서 가져오는 방법으로
+  가면 안되나? 이거 잘못써서 못쓰는경우까진 우리가 잡아줄 필요는 없고". A jar no pom declares already got
+  coordinates from its own `pom.properties`, the name table or a sha1 search (so a renamed jar with the SAME
+  bytes was always found); there was no search by name. Now `sbmig/analyze/jar_coords.py` reads more file
+  names and asks the repository by name as a last step. Contract `docs/INTERFACES.md` "v2.1z-de". Rules that
+  are easy to break:
+  (1) **A file name that has a version today keeps today's answer byte for byte.** The first new splitter cut
+  dotted tails everywhere and turned `itext-2.1.7.js6.jar` into version `2.1.7`, another real version of the
+  same library: a list of "version words" is never complete. The committed logic runs first and unchanged;
+  the `.` boundary is tried only for a name in which it finds no version. Checked against the committed
+  function on every jar name of a local Maven repository (3,658) and 44,117 generated names: 0 changed.
+  (2) **A jar from the repository replaces the bundled one only when the content is the same, both ways, the
+  manifest's bytes included.** Exactly one `groupId:artifactId` with that name (both spellings asked) and
+  that version; then every entry equal. Class NAMES alone (the first contract) would have silently replaced
+  a vendor jar the owners patched and let a look-alike be picked by its name. A manifest comparison with a
+  parser and a list of "harmless" attributes was built and removed again: the JVM reads a manifest
+  differently from any parser (a last line without a newline, a continuation in a value), and
+  `Implementation-Version` is read by code. Not taken = exactly the behaviour of before, and when something
+  was found the jar's hand-over line says why (several artifacts, no such version, content differs).
+  (3) **The name table gives a dotted name coordinates only on the terms a dashed name gets them**: nothing
+  but version words after the version. `log4j.1.2.17.patched.jar` got the trusted `log4j:log4j:1.2.17`
+  through the table, past the content rule that had just been written.
+  (4) **A project's jar NAMES are not sent to a public service unless the operator asks**
+  (`intake.jar_name_lookup: auto | on | off`, default `auto`: no name search on Maven Central; until now only
+  an opaque sha1 left the machine). At the company the repository is a Nexus, so nothing has to be set.
+  (5) **Values from outside are checked before anything uses them**: a groupId, artifactId or version from the
+  search answer, from a bundled jar's own `pom.properties` or from the sha1 answer that is not made of
+  coordinate characters is not used (a `</groupId>` went into the pom, a control character raised in the pom
+  writer).
+  (6) **No log line, note or record holds a repository URL's user info** (`sbmig/core/urls.py`), and the
+  helper cuts the user info by its text and changes nothing else: its first version re-built the URL and
+  lower-cased hosts, masked queries and changed recorded sources of URLs that held no secret.
+  Known limits are in the contract (a real Nexus 3 was not asked: the client filters by name and version
+  again and an answer cut by the page limit counts as "several"; on Maven Central a common name is rarely
+  unique; an Ant project gets no reason sentence; a hand-made dotted name can be read wrongly).
+  **Lessons:** three review passes, and every one found its defect in what the pass before had ADDED (the
+  name-table branch, the manifest parser, the URL re-build); the last answer was to remove code. A rule
+  that decides whether to replace somebody's binary must fail towards "leave it as it is". And the PM's own
+  rule "a letter directly before the dot" made `commons-lang3.3.12.0.jar` unreadable: run a rule over real
+  names before writing it into a fix list.

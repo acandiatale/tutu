@@ -1,0 +1,72 @@
+# Web UI and admin page
+
+Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original order.
+
+### Run flows and the page (v2.1z-aj, 2026-11-12)
+- **Run flows and the page (v2.1z-aj, 2026-11-12)**: a run is `full` (the migration, then the chained remediation) or
+  `remediation` (no migration — the user: already-migrated projects are checked against IVAS again later, "이때는 마이그레이션을
+  안타고 remediation만"): `sbmig run --flow remediation`, `POST /api/runs?flow=remediation`, on the page 전체 진행 (default) /
+  취약점 해결. The remediation flow runs intake without any edit (preflight + build-tool check only) → `chain.run_only` on the
+  uploaded ZIP's own bytes → a short report; graph nodes `intake → remediation → finalize`; no LLM, no KB; neither
+  `remediation.after_migration` nor `trusted_projects` is asked; files under `<run dir>/remediation/` like a chained run, so
+  status / approvals / resume are the chained ones. Result: `… flow=remediation remediation=<STATUS>`, exit 0 SUCCEEDED / 2
+  any other saved status / 3 not started (`remediation:not-ready`), `build=` = what was built (FAIL only for a failed or
+  missing build). A full run's result line is unchanged. Web: the flow is a run value like `stop_after`
+  (`RequestRecord.flow`, Job env `SBMIG_FLOW` set by Main, nothing in the 81 template). Page: name `panacea-remediating-oss`
+  (temporary, the user's), no description, no footer; a web run's id is `<slug of the uploaded file name>-YYYYMMDD-HHMMSS-<hex>`
+  (24 characters, `[a-z0-9-]`, `web` when no letter is left — the id is the Kubernetes Job name) and the list shows the file
+  name as uploaded ("어떤 프로젝트가 올라간지 모르겠어"; SSO with per-account lists comes later). Abort reasons reach the page in
+  Korean through `sbmig.report.i18n.tr_line` (`abort_reason_ko`): a new `_abort(...)` reason at intake needs a pattern
+  (`tests/report/test_abort_reasons_ko.py`). Limits: a ZIP nested two or more folders deep is not accepted by the remediation
+  flow; not run in the cluster or against the real IVAS yet. The user announced one more feature after this.
+
+### An upload names its project (2026-11-19, v2.1z-be)
+- **An upload names its project (2026-11-19, v2.1z-be)**: `POST /api/runs?…&project=<name>` is required, checked on the
+  page and on the server before the body is read (`runs.PROJECT_RE` = `^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$`; the user:
+  "영어랑 _, - 로만 … 리눅스에서 쉘 접속 했을때 치기 귀찮아서! 공백도 비허용!"). A web run's id, and so its folder under the
+  output root, is `<project>-YYYYmmdd-HHMMSS-<hex6>`; older notes in this file that say `run-…` or "a slug of the file
+  name" describe older folders, which keep working. Two things the new prefix exposed: the Job name cut the TAIL of a
+  long id (the unique part) and `sbmig clean`'s upload pattern knew lower-case letters only. When an identifier gets a
+  new alphabet or length, grep every pattern and every truncation that reads it, in every package, before shipping.
+
+### The safe sweep (2026-11-22, v2.1z-br)
+- **The safe sweep (2026-11-22, v2.1z-br)**: small defects, unused code, repeated reads, what enters the image
+  (`docs/INTERFACES.md` "v2.1z-br" is the list a reviewer checks it against). Two things to keep: (1) `GET /api/runs` has a
+  per-row net: an unexpected error while one row is built logs one WARNING (`run list: the row of run <id> could not be
+  built …`) and lists that run as unreadable, so one damaged run folder never makes the list answer 500 (the single-run
+  status has no net on purpose); (2) the retry-on-`TypeError` shims around builder calls are gone:
+  `sbmig/loop/callee.py::takes_keyword` decides from the callee's signature, once, whether to pass a newer keyword, so a
+  `TypeError` raised inside a build is never answered by a second build. Use it for any new optional keyword.
+  **Same day, v2.1z-bs:** `sbmig/web/jsonsafe.py` is the place for answers and events that carry a file's content
+  (a `NaN` / `Infinity` in a run file goes out as `null`, never as a 500 or a bare `NaN`).
+
+### Company convention (2026-10-20): agents run on LangGraph under uvicorn.
+- **Company convention (2026-10-20): agents run on LangGraph under uvicorn.** `loop.engine: graph` (default) drives
+  the phases from a LangGraph `StateGraph` (`sbmig/graph/`, nodes intake → analyze → plan → phase×N → finalize;
+  `inline` is the old loop, reports are identical by test); the web UI is FastAPI (`uvicorn sbmig.web.app:app` or
+  `sbmig serve`), runs migrations in-process through `stream_graph` (one worker thread per run, per-run `sbmig.log`
+  by thread filter) and streams `node` / `journal` / `log` / `report` events over SSE to `sbmig/web/static/index.html`
+  (one file, vanilla HTML / CSS / JS, no web font or CDN — the company network is offline; redesigned 2026-11-05 in the
+  company's blue: drop zone → stage rail → 진행 기록 / 로그 tabs → two download buttons report.md / result.zip; the log
+  pane keeps a ring buffer and renders ≤ 1,500 lines, the fix for the browser lag). The config files every upload runs with
+  are the server's choice (`sbmig serve --config` / `SBMIG_WEB_CONFIGS`, else `artifacts.yml` / `artifacts.local-e2e.yml`;
+  `GET /api/configs` → `default`); the page no longer shows 고급 설정 or the list of other run files (hidden / removed 2026-11-20; logs and other files come from the admin page). Stop takes effect between graph nodes
+  only. In-process: one migration at a time, further uploads are `queued`; Job mode: `SBMIG_JOB_MAX_PARALLEL` at a time (v2.1z-ae).
+
+### Admin page (v2.1z-ao, 2026-11-17)
+- **Admin page (v2.1z-ao, 2026-11-17)**, the user: "현재까지 프로젝트 별로 사용된 토큰량 볼 수 있는 페이지가 필요한데, 하드코딩으로
+  [a fixed password]으로 접속 할 수 있는 url하나 fastapi에 붙여서 해당 비밀번호로 접속해서 볼 수 있도록 하나 하자. 그리고 총 로그들
+  다운로드 받을 수 있도록도 하고!" → `GET /admin` (`static/admin.html`, not linked from the main page) + `/admin/api/*`
+  (`sbmig/web/admin.py`). The password contains a company name, so it is built in as a salted PBKDF2 hash
+  (`admin.ADMIN_PASSWORD_PBKDF2`); **the plain password never goes into the repo** (code, tests, docs, commit text) — tests
+  monkeypatch the hash with a test password; a non-empty `SBMIG_ADMIN_PASSWORD` (Secret, web pod only, a secret name, dropped
+  from a `local-job` child) replaces it. Session = random token in process memory, cookie `sbmig_admin` (HttpOnly, SameSite=Strict,
+  Path=/admin, 12 h; a restart logs out); 5 failures per client address in 10 min → 429. Usage is read from the run folders on
+  disk at every request (report.json's `llm_usage` / `llm_usage_by_model` / `llm_cost`; a run without a report counts the
+  `llm call … in=… out=…` lines of its sbmig.log), grouped by the entered project name (the uploaded file name for runs without one); a cost sum is null when any run in it is
+  unpriced. Log ZIPs (`sbmig.log`, `journal.jsonl`, `control/request.json`; `remediation/remediation.log` only when nothing
+  can still write it — the remediation API's own withholding rule, an active resume pod included) are built in the web pod's
+  LOCAL temp dir, never on `/data`: one build at a time (409 `busy`), 2 GiB total cap (413), 1 GiB free-space floor (507), a
+  single file over 512 MiB is left out and listed in `SKIPPED.txt`, a growing log is copied up to its size at the start; the
+  page asks `…/logs/check` first and says why in Korean. The site token guard still applies in front. Contract:
+  `docs/INTERFACES.md` "v2.1z-ao" / "v2.1z-ap".

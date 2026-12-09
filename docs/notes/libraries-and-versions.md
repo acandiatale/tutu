@@ -1,0 +1,218 @@
+# Libraries, versions and the Boot target
+
+Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original order.
+
+### After the build passes, versions the parent chain manages are not written (2026-12-01, v2.1z-cq).
+- **After the build passes, versions the parent chain manages are not written (2026-12-01, v2.1z-cq).** The user,
+  after company runs: "빌드 성공 이후 각 페어런트들이랑 spring boot나 dependency management에서 버전 관리하는 애들은
+  version 명시 안하도록 변경가능하지?", "라이브러리 변경은 전부 boot 호환 안정화 버전으로 변경하도록 하자", and on
+  the remediation's deliberate versions "이런 강제버전 붙는거 안좋아하는데 필요는 할거 같고" (they stay). The
+  restructure's clean-up before the first build stays (`layout.drop_managed_versions: gte`); a second one runs
+  after the migration's last build (`layout.final_version_tidy: any`, `sbmig/restructure/version_tidy.py`,
+  `Orchestrator._version_tidy`, record `RunReport.version_tidy`; a full migration and an applied upgrade, not a
+  reduced run). Rules that are easy to break: (1) **the build decides**: rows are `same` / `older` / `newer` /
+  `unknown`; all removed and built; then the newer ones put back and built; then the older ones too; then
+  everything put back without a build. Always `clean package` (the compiler plugin does not recompile for a
+  changed classpath). A failed tidy build leaves no error entry, attempt or KB record. (2) **An edit the tidy
+  cannot fully account for, or that no build of the run can confirm, is not made**: profiles, plugin versions, a
+  management entry with a scope or exclusions, own management of a pom chain that imports a BOM, a dependency a
+  plugin of the same pom names with a version. (3) **The record is measured, not predicted**: after the
+  confirming build the effective versions are captured again and the rows are written from what Maven says;
+  the reviewer twice found rows whose "now uses" version was a wrong prediction, and fixing the formula case by
+  case would have found a third. (4) When the poms cannot be put back the run is NOT a success (`unconfirmed`,
+  exit 2): the one case where the tidy changes a verdict. Fixture `fixtures/projects/versions-tidy` ends
+  `partial` by a real failed build. What I explained to the user about Jackson: Boot 4 manages both lines,
+  `jackson-annotations` stays `com.fasterxml` by design, a library that only takes Jackson 2 keeps it; the
+  defect was the explicit version, not the group id. **Next, known and reproduced:** a multi-module project that
+  does not compile on JDK 21 as uploaded loses its WHOLE recipe run (the `runNoFork` retry cannot resolve a
+  sibling module that was never built), which is why Springfox, Hystrix and half of Jackson stayed unconverted
+  in a company run; measured ways around it are in the scratch brief `out/scratch/rewriteladder/BRIEF.md`
+  (compile errors tolerated in the forked run; the failing plugin skipped; sibling stubs in a run-private local
+  repository in front of the shared one). After that: Hystrix, `spring-cloud-sleuth-zipkin` and Springfox are
+  replaced by the fix loop too when they are still in the project after the recipes (the user: "레시피로만
+  판단말고 LLM에서도 변환을 시도해야"). A measurement that cost time: OpenRewrite skips files an enclosing git
+  repository ignores, so a copy of a project under `out/` without its own `.git` shows a recipe that "passes and
+  changes nothing".
+
+### An end-of-life library is finished, not only listed (2026-12-02, v2.1z-cs).
+- **An end-of-life library is finished, not only listed (2026-12-02, v2.1z-cs).** The user: "hystrix, sleuth는
+  레시피로만 판단말고 LLM에서도 변환을 시도해야 할거 같은데"; Springfox in a Boot project had the same shape. Three
+  layers for `hystrix`, `sleuth`, `springfox`: (A) recipe sets planned by detected library (`springfox_ui`,
+  `hystrix_aspectj`, `sleuth_micrometer`, `springfox_legacy`, `springfox_springdoc`, `starter_logging_exclusion`,
+  beside the older `hystrix_resilience4j`); (B) a completion step after the last build passed and before the
+  version tidy (`sbmig/loop/completion.py`, detectors `sbmig/analyze/leftovers.py`, rules
+  `knowledge/libraries/completion.yml`, settings `completion`): stale management entries removed without the LLM,
+  then the stored script, then at most `max_llm_tries` asks, each followed by the planned final builds and the
+  detectors, kept only when the build passes and the leftovers are a strict subset; (C) the report built from the
+  record `RunReport.library_completions` and the final tree (`sbmig/report/eol.py`). Contract
+  `docs/INTERFACES.md` "v2.1z-cs", recipes `docs/RECIPES.md`, operators `agent-doc/17-recipe-run-ladder.md`.
+  Rules that are easy to break:
+  (1) **A recipe run leaves every pom loadable.** An MSA plan runs the recipes once per service and Maven reads
+  every module's pom each time. No composite removes a `<version>`; none holds `latest.release` (it takes release
+  candidates, and Boot 4.2.0 in a project without a Boot parent).
+  (2) **sbmig resolves every version a composite writes, before the run** (catalog `versions`: `target-boot` or
+  `repository-release`), and the values travel with the plan step. Nothing is cached in the process: `sbmig fleet`
+  and the web server run many projects in one process, and a remembered failed lookup switched the library
+  recipes off for every later project. Unresolvable = the library's sets are left out, with a plan note, and the
+  completion step does not ask about that library either.
+  (3) **No composite touches a `<dependencyManagement>` entry of the old libraries or the value of a project
+  property.** Both are shared by poms a per-service run cannot see. The upstream
+  `ChangeDependencyGroupIdAndArtifactId` rewrites a version property (`${springfox.version}`, in the parent pom
+  too), after which the next service asked for `springfox-boot-starter:3.2.1`: a swap is therefore an XML edit of
+  the ONE declared entry (own groupId and artifactId, no classifier, the literal version) under a model
+  precondition (`DependencyInsight`, `onlyDirect`) that holds only for poms of the run's selection.
+  (4) **An undeclared management entry is removed, by sbmig or by any try, only when a COMPLETE dependency tree
+  of the final builds shows that nothing resolves its artifact.** It may pin a transitive dependency. Complete =
+  every module any pom names (profile modules too) is printed; the tree is read without `-Dincludes`, because
+  with it a module without a match prints nothing. A resolving entry is held, one behind an unknown tree is left
+  (`held-management:` / `unchecked-management:` in `why`); neither is asked about and a try that removes one is
+  rolled back, a stored script included.
+  (5) **A completion try may change, and is sent, only poms and `.java` / `.kt` / `.groovy`.** Setting files are
+  never edited and never put into its prompt; setting keys are report-only (`property` rows).
+  (6) **Never a verdict, with one exception**: a tree that cannot be put back is `unconfirmed`
+  (`library-completion-unconfirmed`, `exit=2 build=FAIL`), like the version tidy's.
+  (7) **A scan that did not finish is "unknown", not "nothing left".** Detectors read only what git tracks.
+  (8) **Framework runs plan none of the library-driven sets** and run no completion step (no restructure and no
+  Spring Cloud BOM to carry a swapped starter). The commit before planned the Hystrix set for `upgrade`; that
+  run blocked. If the user wants it there, import the Spring Cloud BOM in that way first.
+  (9) **Every sentence about these libraries comes from the record and the final tree**; "applied" only when a
+  final pom declares the replacement; a held or unchecked entry never stands under "change the rest".
+  Found in shared machinery and fixed for EVERY fix loop: a roll-back deleted files the project's ignore rules
+  hide (now `Workspace.shield_ignored()` and a restore inside `revert_to`; a change is attributed to a try's own
+  write window with `shield_mark()`, because my first rule blamed a try for what the build wrote); fix prompts
+  carried credentials (`sbmig/fix/prompt_mask.py`; a try that would write the mask token into the tree is
+  rejected). Known and not fixed: a reactor with a shared root planned per service (the UPSTREAM Boot recipes
+  still change the root; the fix is one recipe run for a shared root), the structure review's unmasked poms, and
+  the list in section 5 of the contract. Nine fix rounds after two independent reviewers. **Lessons:** I
+  reversed my own decisions four times on the reviewers' evidence (twice the version rule, the unknown-tree
+  rule, the `-Dincludes` call), each time because I had decided from how a tool reads instead of running the
+  shape that hurts (per-service runs; a repository that lists pre-releases; a module that prints nothing): run
+  the hostile shape before deciding. "Nothing uses X" is a claim about the BUILD: ask the build system, check
+  that its answer is complete, and protect X when it is not; three rounds went into learning that for one
+  automatic removal. What is shared across modules (a management entry, a property, a root pom) is not a
+  recipe's to change in a per-service plan. An agent's LAST message is the only one the PM receives, and even
+  the completion notice can be lost (twice the work stood still for hours while a finished report lay in the
+  transcript): the brief says "your last message is your own report", and while agents run the PM keeps a
+  background watcher on their transcripts and reads a transcript instead of waiting. Five agents with
+  `pytest -n auto` and Maven each took the machine to a load of 100: `-n 4` and one Maven pipeline per agent.
+  **Next, approved:** facts first from Maven on the final build, then an LLM judgement of pom consistency as
+  report items; the folder layouts (`../DEV` as the WAR module, the Eclipse layout, antrun) join it: the LLM
+  reads the build files, Maven resolves the paths, and one check compares what the as-is build packaged with
+  what the result packages (memories `sbmig-versions-and-eol-libraries`, `company-layout-photos-2026-12-02`).
+
+### A full migration replaces the javax-era JSTL in place, and the restructure's hand-over lines read in Korean (2026-12-02 night, v2.1z-cx).
+- **A full migration replaces the javax-era JSTL in place, and the restructure's hand-over lines read in
+  Korean (2026-12-02 night, v2.1z-cx).** After a full migration a JSP that uses JSTL answered 500 at run time
+  (`ClassNotFoundException: javax.servlet.jsp.tagext.TagLibraryValidator`) while the build was green: the
+  restructure adds the Jakarta JSTL to the boot module and the as-is `javax.servlet:jstl` stayed in the back
+  module. Now a javax-era JSTL declaration (ONE list for the full migration and the framework upgrade:
+  `knowledge/libraries/jstl.yml`, `sbmig/core/jstl.py`) is replaced IN THE SAME POM by
+  `jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api` and `org.glassfish.web:jakarta.servlet.jsp.jstl`
+  (`Restructurer._drop_javax_jstl`; no version, the removed entry's scope; modes `layout`, `boot_pom`,
+  `msa_pom`), only when that pom's parent chain manages both versions; else it is left and a line says so.
+  Contract `docs/INTERFACES.md` "v2.1z-cx". Rules that are easy to break:
+  (1) **The rule is local.** The first version removed the javax jar from every pom when SOME pom of the pass
+  declared the Jakarta one: an MSA service lost its only JSTL because another service had it, and a module
+  whose Java code calls `org.apache.taglibs.standard.functions.Functions` stopped compiling. Replace where it
+  is declared; never decide for one pom on evidence from another.
+  (2) No version is written; when the chain does not manage the pair, nothing is replaced.
+  (3) A javax-era JSTL that arrives only transitively is not handled (the javax inventory names the library).
+  **The Korean lines:** every hand-over line the restructure can write has a Korean pattern in
+  `sbmig/report/i18n.py` (a census found 124 lines, 31 with a Korean form before). A new English hand-over
+  line needs its pattern and a line in `tests/report/test_restructure_lines_ko.py`; the patterns depend on
+  the exact English wording. **No particle whose form depends on the last sound (은/는, 이/가, 을/를, 로/으로,
+  와/과) follows a value**: put the value in brackets or before a noun (「라이브러리(`g:a`)가」, 「`/app` 값을」);
+  a guard test reads `i18n.py`, `guide_ko.py`, `sbmig/remediations/i18n.py` and `report.py` and has an allow
+  list for Korean noun phrases the code builds.
+  **Running a night unattended** (the user: "서브에이전트 대기하다가 끝났는데도 못받고 멈추는 경우 없이"):
+  a `CronCreate` heartbeat that fires while the session is idle, a ledger on disk
+  (`out/scratch/<run>/STATE.md`: rules, a task table with the next step, a log), and a status script that
+  reads the END of each agent's transcript. Agents cannot write report files (the harness refuses: "Subagents
+  should return findings as text"); a `SendMessage` to a RUNNING agent moves its current tool call to the
+  background; `Agent(isolation: "worktree")` makes the worktree from the repository's default branch
+  (`main`), not from the current one: make worktrees by hand (`git worktree add --detach <dir> HEAD`). Times
+  in a ledger are read from the clock in the same command, never estimated.
+
+### The Spring Boot version of a run is the one its parent chain manages, and the Spring Cloud train follows it (2026-12-03, v2.1z-cy).
+- **The Spring Boot version of a run is the one its parent chain manages, and the Spring Cloud train follows
+  it (2026-12-03, v2.1z-cy).** The user: the company's top parent was raised to Spring Boot 4.2.0 ("최근 boot
+  4.2.0 이 나와서 4.2.0으로 올렸거든"), and later the same night: "클라우드도 따로 부모에 버전 들어있어!
+  프로퍼티스에!". sbmig already wrote no Boot version when the chain manages Boot, so the BUILD followed the
+  parent; but `target.spring_boot_version` (4.1.0) was still used as a fact in four places, and nobody at the
+  company would know to raise it. Now ONE function (`sbmig/build/target_boot.py`) answers "which Spring Boot
+  does this run migrate to": the version a role parent's own chain manages (boot parent, then parent, then
+  comp parent), otherwise the setting; computed once per run. Its answer feeds the versions the library
+  recipes write, the report's "after" value, the prompts' target text (Boot, and the Framework version of
+  the same chain), and the Spring Cloud train lookup. Contract `docs/INTERFACES.md` "v2.1z-cy". Rules that
+  are easy to break:
+  (1) **With a chain at the setting's version every output is byte-identical** (six fixtures, each review
+  pass). When they differ: one plan note, one journal event `target_boot`, one WARNING at plan time; no flag,
+  no verdict; nothing at intake (the remediation-only flow and framework runs make no chain read for this).
+  (2) **The plan step's title names what the recipes do** ("Spring Boot 4.1"), not the answer. A chain on
+  ANOTHER MAJOR than the recipes (a parent still at 3.x, or already at 5.x) is a problem of its own: a note,
+  a WARNING and the first hand-over line, and the recipe versions and the Cloud lookup then keep the setting
+  (following the chain there wrote `5.0.0` into a pom).
+  (3) **A green build is not a running application: the Cloud train must belong to the Boot line.** With the
+  parent at 4.2.0 a Boot project that uses Spring Cloud built and did not start: the upstream recipe writes
+  `spring-cloud-dependencies` 2025.1.x into the project's pom and the restructure returned on "the project
+  manages it". Now one pass over the final poms (`Restructurer._cloud_trains`) judges every Cloud BOM import
+  a project pom holds, by that pom's own chain: the parent manages or imports Spring Cloud: the project's
+  import is removed; the parent defines the version property: the import becomes `${name}`; neither: the
+  table row for the run's Boot line (`knowledge/config/spring_cloud_bom.yml`; 4.2 pairs with 2026.0.0, read
+  from Maven Central; a train on another line is set to the row's, also downwards: 2026.0.0 does not start
+  on Boot 4.1.0; never lowered within a line).
+  (4) **When the parent decides the train, no project pom under it may define a property the train is read
+  through** (the known names and the names the chain's own import is written with): Maven fills the
+  INHERITED `${spring-cloud.version}` of the parent's import from the child's property, so a kept project
+  property silently brought the old train back. Every such definition is removed whatever references it, a
+  coordinate outside Spring Cloud that used it keeps the value that was in effect in its own pom (written
+  literally and named), the poms are read again, and "the parent decides" is claimed only when none is left
+  (a profile is named, never edited).
+  (5) A chain that only IMPORTS the Cloud BOM manages Spring Cloud (`ParentChainFacts.root_imports`): the
+  2026.0.0 BOM itself only imports other BOMs, and the reader saw nothing managed.
+  For the company: with a parent that imports the Cloud BOM nothing has to be configured, whatever the
+  property is called; with a parent that only defines the property, its name must be one of
+  `layout.bom_version_properties.spring_cloud` (the user brings the name).
+  **Lessons:** every finding of the three review passes came from STARTING the result, not from the build:
+  a migration tool's "target version" has more consumers than its author lists (four were in the contract,
+  the Cloud train and the Framework text were found by the reviewer). And a property is not local to the pom
+  that defines it: Maven interpolates a parent's expressions with the child's values, so "remove what the
+  project does not need" must look at who reads the name upstream.
+
+### What sbmig says about a library is what it found and what it did (2026-12-03, v2.1z-db).
+- **What sbmig says about a library is what it found and what it did (2026-12-03, v2.1z-db).** The Struts
+  measurement of that night showed four defects that are not about Struts. Contract `docs/INTERFACES.md`
+  "v2.1z-db". Rules that are easy to break:
+  (1) **A pom is Jakarta evidence only by an API version that carries the `jakarta.*` packages.** The lookup
+  of a library's Jakarta build trusted any `jakarta.*` API dependency, also `jakarta.servlet-api` 4.0.x (the
+  Jakarta EE 8 release with `javax.servlet` classes), and the zero-LLM pre-try `sbmig-jakarta` swapped
+  declarations on that. Measured on real libraries with the code before: cxf 3.5.5 "found" 3.6.13,
+  hibernate-validator 6.2.0 "found" 6.2.6, jersey 2.35 "found" 2.48, primefaces 8.0 "found" 10.0.30: all
+  javax jars. Now `knowledge/libraries/jakarta_api_floors.yml` gives per API artifact the first version with
+  `jakarta.*` classes (`null` = no such version); every row was written from two jars opened on Maven
+  Central, and the file says so. A version the lookup cannot resolve from the pom, its parents and imported
+  BOMs is NO evidence, and a dotted `jakarta.<api>` artifactId that the table does not know is no evidence
+  either (`org.glassfish.hk2.external:jakarta.inject` 2.6.1 holds `javax.inject`): the jar scan decides.
+  A new row is never written from memory.
+  (2) **A sentence about a library's version is written from the final tree** (`sbmig/report/libversion.py`,
+  from the report's versions table): `kept`, `changed` (from, to, by what), `managed` (the explicit version
+  was removed and the parent or a BOM decides: never "kept"), `mixed` (the outcomes differ by module:
+  `VersionChange.elsewhere`), `gone`. The guide had said 「기존 버전(2.5.33)을 그대로 두었습니다」 over a pom
+  that a pre-try had raised to 7.5.1, and "kept" beside a table row that said the parent decides. A BOM that
+  a final pom imports counts as a declared replacement.
+  (3) **"The build passed" is said only when it did**: every such sentence reads
+  `result_line.report_build_ok` and has a wording for the failed case.
+  (4) **No advisory text calls a version the newest from memory.** "The last release is X, none since" is
+  allowed as a dated fact read from Maven Central's metadata (`docs/ADVISORIES.md`); a recommended version
+  in `replacement_version` stays a recommendation, and the item shows the run's own version when the run
+  verified or applied one.
+  (5) The `web.xml` version in the registration line and in the generated class is the as-is file's, or
+  none: never the header a recipe wrote.
+  Left as it is, the user's to decide: the pre-try raises `struts2-core` to 7.x, whose package rename leaves
+  20 compile errors nobody fixes automatically (no Struts 2 rule set is built); the reports now say so.
+  **Lessons:** a rule that trusts a NAME (`jakarta` in a coordinate) is wrong on the day the name outlives
+  its meaning; the fix is a fact per coordinate that somebody looked at, and "unknown" as an allowed answer.
+  The reviewer found the same defect a third time in a coordinate the first two tables missed: after fixing
+  one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
+  ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
+  is there.

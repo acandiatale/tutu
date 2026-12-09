@@ -1,0 +1,294 @@
+# Restructure, layouts and packaging
+
+Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original order.
+
+### The restructure deletes only what it accounts for, and what it keeps is outside the migrated build (2026-12-02, v2.1z-ct; part 1 of the work on projects without a root pom).
+- **The restructure deletes only what it accounts for, and what it keeps is outside the migrated build
+  (2026-12-02, v2.1z-ct; part 1 of the work on projects without a root pom).** The user's company layouts
+  (`APP` / `DB` / `DEV` / `STATIC`, no root pom) were rebuilt with made-up names in two shapes and run in the
+  three ways (`out/scratch/layout/`): one of six results behaves as before. Shape A: `APP/pom.xml` lists
+  `../DEV`, and `DEV` IS the WAR module (Eclipse layout: `src` with resources inside, `WebContent`, antrun
+  picking one `applicationContext<Variant>.xml`). Shape B: `APP/WEB/pom.xml` compiles `../../DEV/src` through a
+  custom compiler execution and copies DEV's pages and settings with antrun. Found on the way and fixed first:
+  the merge removed a merged module's folder WHOLE, with a sub-folder whose pom no aggregator lists, and the
+  report said its main class was "kept". Rules that are easy to break:
+  (1) A file leaves its place only when it was moved, merged into a written file, lost a `first-wins`
+  collision (saved under the run folder), or is a by-product directly under a merged module
+  (`sbmig/restructure/file_accounting.py`); the rest stays byte-identical; a removal without a reason is put
+  back from the start commit.
+  (2) **"Stays where it is" is only half a rule.** Every later step saw the kept files as part of the
+  application: a kept bean XML was imported by the generated application (build ok, start-up failed, where the
+  commit before had started), the structure review edited a kept pom, Maven was started on it. The other half:
+  ONE predicate `Workspace.is_outside_build` (persisted in `<run dir>/outside-build.json`); `Workspace.glob`
+  hides kept files from every finder, `walk()` / `zip_result` do not; the fix loop and the completion loop
+  refuse an edit to one. A new reader of project files goes through the workspace's finders, not `os.walk`.
+  (3) Sentences are written from where the files are after the merge, never from the analysis.
+  Flag `files-left-in-place` (attention code). **Measured, for the parts still open:** the full migration of
+  shape A builds and does not start (resources of `src` and the pages of `WebContent` are in no artifact, every
+  context variant is imported); all three ways fail on shape B (the recipes never read `DEV/src`); the upgrade
+  stops on a non-standard web root; a project that does not compile still yields a complete as-is war with
+  `-Dmaven.compiler.failOnError=false`, so "what was packaged before" can be OBSERVED instead of derived from
+  plugin settings (the generic check the user asked for: "일단 범용적으로 가는게 제일 좋아보이는데"). The user also
+  showed that an LLM reads such build files well (it found the hidden `DIR_DEV` link a person had missed) and
+  wants it used for the structure; agreed division: the LLM reads, Maven's effective pom resolves the paths,
+  the disk and the build confirm. **Lessons:** before telling the user that sbmig lacks something, grep for it
+  (I said "no ADF check"; `sbmig/analyze/adf.py` has refused ADF projects since v2.1z-d); a fixture can hold a
+  defect as its expectation (`rootless-unlisted-module` asserted the deletion): when a rule changes, read what
+  the old expectations asserted; a reviewer who runs the commit before beside the change finds regressions
+  that 13,000 green tests do not.
+
+### What the as-is build packaged is in what the result packages: a check (2026-12-02, v2.1z-cv; part 2 of the work on projects without a root pom).
+- **What the as-is build packaged is in what the result packages: a check (2026-12-02, v2.1z-cv; part 2 of the
+  work on projects without a root pom).** A full migration of the company layout builds and cannot start: the
+  as-is WAR held 9 classpath resources and 6 web files through the war plugin's `webResources` /
+  `warSourceDirectory`, the result's artifacts hold one. The user on the method: "그랭 저방식이 맞겠다 언제 빌드
+  플러그인 분석 파악하고 난리부르스 치는것보다 이렇게 결과물 맞추는게 맞겠다": the ARTIFACTS are compared, plugin
+  settings are not interpreted. At the end of planning the project is copied into the run folder and packaged
+  once (tests skipped, compile errors tolerated), the artifacts are listed (`logs/asis-artifacts.json`), the
+  copy is deleted; after the last passing build the result's artifacts are listed and every as-is entry that
+  no result artifact holds is reported: `RunReport.packaging`, flag `packaged-content-missing`, the Korean
+  guide's FIRST item 「결과물에 빠진 파일」, the English section "Packaged content". Nothing is carried yet (the
+  next part). Code `sbmig/analyze/packaged.py`, `Orchestrator._packaging_observe` / `_packaging_compare`,
+  settings `packaging_check`; contract `docs/INTERFACES.md` "v2.1z-cv", operators
+  `agent-doc/18-packaging-check.md`, fixture `rootless-eclipse-war`. Rules that are easy to break:
+  (1) **Never a verdict.** Exit code, `build=`, the result ZIP, the error list and the KB are identical with the
+  check off; the as-is side takes at most `budget_share` of the run's time left (it once used all of it and a
+  passing run ended `time-budget-exhausted`).
+  (2) **"Missing" is said only about an entry that was really compared.** An entry that could not be read
+  (size, ratio, read budget, time) and that no rule finds is `uncompared`; nothing missing and something
+  uncompared is `unknown`, never `ok`.
+  (3) **An entry is found by FOLLOWING THE FILE, not by comparing names and bytes**: same path; else the final
+  file its `source` became (the code-change view's origin map, `codediff.compute_origins`) packaged where Maven
+  maps it or with its content; else same content. One result entry credits one as-is entry. My first rules
+  (same path, `legacy-config/<same name>`, the same sha256 anywhere) reported a JSP as missing that the run had
+  moved AND converted to jakarta, in the first item of the guide, and called unrelated files found.
+  (4) **The project is never built or edited for this**; adjustments (`unpinned`: the failing version's pin of
+  a default-lifecycle plugin removed in the COPY; `skipped`: the recipe ladder's skip property) touch the copy
+  and that one Maven call, and are recorded only when the next build no longer fails there.
+  (5) The as-is build writes no `build` journal event (the page lists those as the run's builds), and a SIGTERM
+  during it removes the copy and is then delivered again, so the run ends as at any other moment.
+  (6) The archive reader is bounded by what it reads, not by what an archive claims (the central directory is
+  counted before `zipfile` sees it).
+  **Measured facts worth keeping:** `maven-war-plugin` 2.2 cannot load its mojo on JDK 21 (no WAR), and with
+  the `<version>` removed Maven uses the version of its own bindings and the WAR is complete; an old Lombok
+  crashes javac 21 even with `failOnError=false`, and `-Dmaven.main.skip=true` then fails in
+  `spring-boot-maven-plugin:repackage` (no main class): such projects end `unknown`; a standard-layout project
+  is `skipped` in `auto`, so this costs nothing there. Found by the check on an ordinary fixture and left for
+  the next part: `src/main/webapp/META-INF/context.xml` is in no artifact after a full migration. Seen and not
+  in scope: five restructure follow-up sentences have no Korean form and appear in English in the Korean guide.
+  **Lessons:** three review passes (12, 6, 1 reproduced findings), and the worst one was the PM's contract, not
+  the implementation: a rule that compares what two things LOOK like (name, bytes) fails as soon as the run
+  changes both, which is what a migration does; ask "what did this file become" instead. A patch rule added to
+  silence one false alarm (`legacy-config/<same name>`) made a false silence. "Observe at intake" made a
+  refused project pay for a build: put a costly step after the last cheap refusal. The reviewer found the time
+  budget defect by running the same project with the feature on and off; that comparison belongs in every
+  brief for a feature that "changes nothing".
+
+### What the war plugin copied into the classes is still copied, and a declared context is imported only when the result is known to have it (2026-12-02, v2.1z-cw; part 3 of the work on projects without a root pom).
+- **What the war plugin copied into the classes is still copied, and a declared context is imported only when
+  the result is known to have it (2026-12-02, v2.1z-cw; part 3 of the work on projects without a root pom).**
+  The packaging check was run on the made-up company project with the COMPANY module layout (`{name}-boot` /
+  `-back` / `-front`): web files 6 of 6 (the front module), classpath resources 0 of 9, root Spring context
+  not loaded. The as-is WAR module puts its resources on the classpath through `<webResources>` (target
+  `WEB-INF/classes`), one of them a file an antrun execution makes at build time, and `web.xml` names that
+  build-made file. Now: `sbmig/restructure/web_resources.py` turns each unfiltered classpath-bound webResource
+  into ONE `maven-resources-plugin:copy-resources` execution of the module that keeps the folder, and
+  `sbmig/restructure/legacy_apply.py` resolves a declared context that the tree does not hold through this
+  run's copy steps and the as-is listing of v2.1z-cv. Contract `docs/INTERFACES.md` "v2.1z-cw", operators
+  `agent-doc/18-packaging-check.md`, fixtures `company-eclipse-war` (new, the company layout: packaging `ok`,
+  starts with the root context) and `rootless-eclipse-war`. Rules that are easy to break:
+  (1) **The translation is the literal one: a copy at build time.** `<build><resources>` is never written
+  (declaring it replaces what a parent pom declares), nothing that exists in a pom is moved (a moved
+  `maven-resources-plugin` entry failed a passing build), and web content is decided exactly as before (a
+  folder-prefix rule made a standard WAR lose its front module: `/index.jsp` 200 to 404).
+  (2) **What cannot be translated faithfully is named, not approximated**: a filtered webResource, one inside
+  a profile, an unresolved path, a `prepare-package` copy whose plugin entry is not the last, a module whose
+  resources plugin has a plugin-level configuration.
+  (3) **A declared context is imported only when sbmig KNOWS the result provides it** (the tree after
+  substituting a `web.xml` context-param; a file on a folder this run's copy step copies; the listing names
+  its source; a build-directory copy step selects the name; a pattern), and every import INSIDE such a context
+  must be known too. Else it is not imported, as before, with the flag `legacy-context-not-found` and a line
+  that claims no more than is known. **"Not checked" is never "resolved"** (a skipped `classpath:` import and
+  a 50-file limit both returned "resolved" once).
+  (4) **This increment may never turn an application that started into one that does not.** A context found
+  in the tree's usual places keeps the earlier behaviour byte for byte; the 51 fixtures with a root pom
+  restructure identically.
+  **Measured facts worth keeping:** with the code before, an Eclipse-layout WAR whose context is the real file
+  `src/spring/context-main.xml`, declared `classpath:spring/context-main.xml`, started WITHOUT that context
+  and without a line; Maven runs the executions of one phase in pom order, so a copy at `prepare-package`
+  runs after the antrun that makes the file only when its plugin entry comes later; a plugin-level
+  `<configuration>` of a plugin merges into every execution of it. Seen then and fixed the same night (v2.1z-cx): JSTL 1.2 (the `javax`
+  taglib jar) stayed declared after a full migration and a JSP that uses it answered 500 at run time; five
+  restructure follow-up sentences had no Korean form. **Lessons:** I measured the gap first on the older
+  local layout (`config/artifacts.local-e2e.yml`: `module/boot-jar` + `module/comp-jar`, no front module) and
+  told the user numbers twice as bad as the company's layout gives: measure on the layout the company runs.
+  My first rule translated the war plugin's settings into the "idiomatic" Maven form and needed condition
+  after condition; the literal translation of what the plugin DID needed none. My fix for a silent gap
+  ("import what `web.xml` names as written") made three applications fail at start-up: when replacing a
+  silent omission, the safe replacement is "the same omission, said aloud", and anything more needs proof
+  that it works. Every regression was found by building and STARTING the same tree with the code before
+  beside the change; the fixtures showed none of them.
+
+### A module that builds from folders outside itself is normalised before the migration, and the artifact proves it (2026-12-03, v2.1z-da; part 4 of the work on projects without a root pom).
+- **A module that builds from folders outside itself is normalised before the migration, and the artifact
+  proves it (2026-12-03, v2.1z-da; part 4 of the work on projects without a root pom).** One company layout
+  failed in every way sbmig has, and in a real company run: `APP/WEB/pom.xml` holds no sources, a compiler
+  execution compiles `../../DEV/src`, an antrun execution copies DEV's pages, settings and `web.xml` into the
+  WAR; the recipes never read `DEV/src`, the restructure moves the module so that `../../DEV` points outside
+  the project, the run ends `exit=2 build=FAIL` with `hollow-reactor`. Measured first by hand: moving every
+  source of the as-is listing (v2.1z-cv) into the module's standard Maven folders and making the pom standard
+  gives the same WAR, and the ORDINARY migration of that tree builds, starts and serves its pages. So a full
+  migration now does that itself (`sbmig/restructure/normalize.py`, `sbmig/loop/normalize_step.py`, setting
+  `normalize.mode: auto | off`): at the end of planning it moves the files the listing names, removes from the
+  module's pom what read from outside, builds the original artifact once more and compares; passed = flag
+  `layout-normalized`, analysis and planning are repeated once on the new tree and the run goes on as usual;
+  not passed = everything is put back, flag `layout-not-normalized`, the run goes on exactly as before.
+  Contract `docs/INTERFACES.md` "v2.1z-da", operators `agent-doc/18-packaging-check.md`, fixtures
+  `company-outside-sources` (normalised: packaging `ok`, starts) and `company-outside-sources-undone`. Rules
+  that are easy to break:
+  (1) **The proof is two-way and compares content.** Nothing lost, nothing CHANGED (classes by their bytes
+  too), nothing ADDED. The first version only checked "nothing lost": an old controller lying in the module's
+  own `src/main/java` joined the build when the switched-off default compile came back, and the delivered
+  application did not start; a backup copy of a class elsewhere in the tree was moved instead of the real
+  source and the result served old code.
+  (2) **Nothing is removed from a pom unless the listing accounts for what it compiled.** A project at
+  `source` 1.6 compiles nothing in the as-is build on JDK 21 (tolerated), both listings hold no class, the
+  proof passes, and the compile execution would be removed with the sources still outside. Every `.java`
+  under a root the removal stops compiling must be the source of a class entry (files the execution's own
+  `<excludes>` leave out aside); else the step is refused before anything moves, with a sentence that is true
+  for the case (a compile error in the as-is log, no class from the folder at all, or a file without a class
+  of its own name).
+  (3) **The source of a class is the file the module's build compiled** (the roots of the effective pom, for
+  a nested reactor jar the roots of that jar's module); several candidates and no decision = refused. This
+  also corrected the pushed packaging check's listing, which named a stray IDE copy as a class's source.
+  (4) **Only what reads from outside is removed, and only what belongs to the build as a whole is carried.**
+  An antrun execution that only WRITES outside (a deploy copy) stays; a removed compile execution's own
+  settings go to the plugin level (a different value there = refused), but never its `<includes>` /
+  `<excludes>`: carried, the pattern travelled with the pom and the restructure's merge applied it to another
+  module's sources.
+  (5) **Every path a reader sees is a path of the upload or of the result** (the lines are written at the
+  end of the run from the record and the final tree), nothing is cut (the section lists every removed task,
+  every left file), and no line holds a path of the server.
+  (6) Manifest and `META-INF/maven/**` never take part in a comparison (old archivers write a timestamp into
+  `pom.properties`).
+  Known limits, recorded for the user: a project whose sources do not compile on JDK 21 as uploaded is not
+  normalised (most old source levels; a way would be to raise `source` / `target` in the COPY for the
+  observation, which would also give the packaging check its classes); a packaged file with a build-time
+  value (a filtered timestamp) keeps a project from being normalised; a write-only antrun execution breaks
+  the migrated build after the restructure moved its module (the same with the code before); the framework
+  ways and `STATIC/`-like folders no pom names are not covered.
+  **Lessons:** a proof that passes proves only what it compares: ask of every proof "what would it say if
+  the thing were absent on both sides" (no classes on either side passed twice here). Every fix round found
+  its defect in what the round before had ADDED (the one-way proof, then the dropped compiler settings, then
+  the accounting rule's false refusals, then the carried excludes): four rounds, each answered by comparing
+  more or by doing less. The reviewer who built and STARTED each variant found what 14,000 green tests did
+  not; "nothing lost" and "identical" were both wrong as first definitions of "the same artifact".
+
+### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
+- **The library behind a `web.xml` registration is found, and the migrated application must serve its pages
+  in every container the artifact claims to run in (2026-12-03, v2.1z-dd).** A company run ended
+  `attn=blocked:external_javax_api`, and the user saw the SiteMesh filter commented out as a "javax-only
+  library": "엥 sitemesh 2.6.0버전 있는데!". The compile error stood at sbmig's own generated registration line
+  (`cannot access javax.servlet.Filter`) and named no library, so the Jakarta lookup and the zero-LLM pre-try
+  (v2.1z-e) never ran, and a note told the LLM to comment the bean out. Contract `docs/INTERFACES.md`
+  "v2.1z-dd"; code `sbmig/build/class_provider.py`, `sbmig/loop/webxml_disabled.py`,
+  `Restructurer.kept_top` / `_write_keep_open`; fixture `servlet-sitemesh`. Rules that are easy to break:
+  (1) **The owner of a javax error is decided by evidence, not by a name.** The classes on the error line are
+  looked up in the declared dependencies' jars, the bundled-jar inventory and at most ONE classpath
+  resolution per run (a failure is remembered too); the owner is the class whose class file, or a
+  superclass in the same jar, refers to the missing `javax` package. Skipping `com.sun.` and
+  `org.springframework.` by prefix had hidden Jersey 1's servlet and the JAX-WS listener. An unreadable jar
+  is skipped, never an exception (a bad CRC brought the original defect back).
+  (2) **A `web.xml` registration that is not in the result is never silent, whatever the LLM wrote.** Do not
+  look for a marker; compare the generator's record with the live code of the final class, per bean method
+  (deleted, commented, `return null`, `setEnabled(false)`); say "could not be confirmed" when the code does
+  not let sbmig decide, and never "NOT registered" about a live bean. The reason in the line is what the
+  RUN knows (no Jakarta build found), not "register it again" (that brings the compile error back).
+  (3) **A file a library reads by its web path stays at that path, and so does what it names.** A `WEB-INF`
+  XML that is no Spring bean file is also copied to the front module's web path; a top folder under
+  `WEB-INF` that such a file names keeps its JSPs where they were, and ONE function answers "does this web
+  path stay" for the file plan, the view prefix, `jsp-file` servlets and error pages. Two functions gave a
+  kept JSP and a rewritten `spring.mvc.view.prefix`: every controller page 404 in a green run.
+  (4) **Tomcat 11 finishes the response when a forward returns** (`suspendWrappedResponseAfterForward` is
+  initialised to true in `tomcat-embed-core` 11.0.x, false in 10.1 and 9: read from the jars). A filter that
+  writes after the chain (SiteMesh, any hand-written decorator) then sends `200` with an empty body for
+  every Spring MVC view. When `web.xml` registers a filter the result gets a generated class
+  `KeepResponseOpenAfterForward` (`@ConditionalOnClass` by NAME on the Boot Tomcat type) and, as a WAR,
+  `META-INF/context.xml` with the same attribute.
+  (5) **Generated code must load in both containers.** The bean first stood in the shared registration
+  class; its type is in `spring-boot-tomcat`, which a WAR holds only in `WEB-INF/lib-provided`, and on an
+  external Tomcat the application did not start while the report said "an external Tomcat works too".
+  (6) A library that `web.xml` registers and whose version the run changed is named to the owners (SiteMesh
+  3.0.1 to 3.3.0 is the same major and serves other pages); "which server the result embeds" is read from
+  the pom model, not from pom text (a commented-out Jetty starter switched the safeguard off).
+  Not covered, recorded: the framework upgrade's own registration class (follow-up), a filter that reaches
+  a result without `web.xml`, a JAX-WS listener whose library the recipe raises with scope `provided`.
+  **Lessons:** four times a green build did not serve its page (500, 404, an empty body, no start on the
+  other container), and each was found only by STARTING the result, twice in a container nobody had asked
+  about. The first fix of each symptom broke the next thing because it was written for the case in front of
+  it; a rule about paths or containers has to be stated once and asked by everyone. And when a result is
+  wrong in a way no log shows (`200`, `Content-Length: 0`), read what the platform changed: one default in
+  a jar explained it.
+
+### The JSPs under `WEB-INF` are relocated all together or not at all (2026-12-03, v2.1z-dg).
+- **The JSPs under `WEB-INF` are relocated all together or not at all (2026-12-03, v2.1z-dg).** A company
+  project built, started and answered 404 on every page: a servlet of the WAR reads
+  `"/WEB-INF/<folder>" + path`, the restructure had moved the JSPs to `WEB-INF/jsp/<folder>`, and nobody
+  rewrites such a string. Now ONE decision per front module (`Restructurer._webinf_keep`,
+  `sbmig/restructure/webinf_refs.py`): as soon as there is one reason, no JSP under `WEB-INF` is relocated,
+  and every consumer asks the one decision function. Contract `docs/INTERFACES.md` "v2.1z-dg", fixture
+  `servlet-forward-pages`. Rules that are easy to break:
+  (1) **Never keep one folder and move another.** The first version did: in a two-folder Spring MVC project
+  it fixed one request and broke four that had answered 200 (a prefix `/WEB-INF/` over both folders was
+  still rewritten; relative includes across a kept and a moved folder answer 500). The v2.1z-dd rule for a
+  folder that a library file names had the same split and was brought under this rule.
+  (2) **Evidence is taken widely, never narrowed.** Under this rule a file that is wrongly taken as evidence
+  costs only the layout (the JSPs keep their place), a file that is wrongly skipped breaks pages. The PM's
+  own condition "only sources the build compiles" read each module's pom, missed a `sourceDirectory` set
+  in a parent pom and brought the 404 back; it was removed. Every `.java` file outside test sources
+  counts, and so does a literal that ends at `WEB-INF/` (a path built at run time) and a JSP file directly
+  under `WEB-INF`.
+  (3) Without a reason everything moves as before: byte-identical results (compared on real Maven).
+  (4) The scan is one bounded forward pass per file and reads nothing when no JSP would move.
+  Known limits are in the contract (`.properties` values, Kotlin / Groovy, the same directory in two
+  `webResources` entries inside a module).
+  **Lessons:** a bulk move keeps references valid because everything moves together; an exception for part
+  of it splits what the move kept together, so the safe exception is "do not move at all". "When the fix
+  of an automatic edit needs one more condition, ask first whether the edit is needed at all" applied twice
+  here, the second time against the PM's own added condition. And the PM's check of the last fix first
+  showed a different layout because the reviewer's script was run without its configuration argument: run
+  a reproduction exactly as its author did (read the wrapper).
+
+### A registration that returns without an error is not a mapping: a project servlet on `*.jsp` (2026-12-03, v2.1z-dh).
+- **A registration that returns without an error is not a mapping: a project servlet on `*.jsp` (2026-12-03,
+  v2.1z-dh).** Measured with the same company shape: `new ServletRegistrationBean<>(servlet, "*.jsp")`
+  registers nothing under `java -jar`. Spring Boot's embedded Tomcat maps `*.jsp` / `*.jspx` to its own
+  `jsp` wrapper first, that wrapper is not overridable, Tomcat's `addMapping` RETURNS the conflict and maps
+  nothing, and Spring Boot drops the returned set; the start log still prints `urls=[*.jsp]`. On a plain
+  Tomcat the container's mapping is overridable and the application's wins. The user: fix it, the company
+  runs executable WARs on the embedded Tomcat. Now, when the result registers a project servlet for
+  `*.jsp` or `*.jspx`, the restructure writes `JspServletMappingForProject` into the boot module (a
+  `TomcatContextCustomizer` that marks the `jsp` wrapper overridable; conditional on the Boot Tomcat class
+  by NAME like `KeepResponseOpenAfterForward`; its bean method's name differs from the class's own bean
+  name, else the result does not start) and one line. Contract `docs/INTERFACES.md` "v2.1z-dh", fixture
+  `servlet-jsp-mapping`. **For the company: `java -jar` is the main way a result runs; a result that works
+  on an external Tomcat and not under `java -jar` is a defect, not a limit.**
+  **Lessons:** the defect was found only because the implementer was told to START the exact real shape and
+  to report, not to fix; the reviewer then tried the remedy by hand in a copy of a result before anything
+  was built into sbmig, and that trial found the bean-name trap. One project with the WHOLE real shape
+  (not the parts in separate fixtures) was the run that showed the user's page answering 200; it also
+  showed that two other symptoms of the real project (`/` and css) are not caused by this shape.
+
+### A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)
+- **A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)** — the user: "parent가 spring boot로 시작하는
+  프로젝트가 xxx-boot만 생성되었는데 여기 정적자원이랑 다 있거든!? … 이 케이스를 생각을 못했네!" The sentence in "Company
+  constraints" above ("a single-module Boot app is wrapped into `{name}-boot`") now holds only for
+  `layout.boot_single_module: wrap`; the default `split` sends such a project through the layout split of non-Boot
+  projects (plan step `restructure.apply`, mode `layout`, `boot_single`; `planner.boot_single_split`,
+  `Restructurer._boot_single_split`): application class + Boot configuration in `{name}-boot`, every other source in
+  the source module, static folders / web root / JSPs (at their web path) / templates in the front module. Projects
+  with several modules and MSA keep their directories. The module NAMES come from `layout.comp_module` /
+  `front_module` (the user first wrote `xxx-comp-jar` / `xxx-front-jar` and corrected it the same day: `xxx-boot` /
+  `xxx-back` / `xxx-front`, which is what the settings give). Fixtures:
+  `company-boot-single` (split; its built jar is started in the check), `company-boot-wrap`. Contract and limits:
+  `docs/INTERFACES.md` "v2.1z-bf".

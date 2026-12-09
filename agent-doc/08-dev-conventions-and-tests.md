@@ -112,7 +112,7 @@ ruff check sbmig/loop/fixloop.py
 |---|---|
 | 무엇이든 한 라운드 | `docs/PLAN.md` — 맨 아래에 그 라운드의 Status 표(또는 행) |
 | 계약(모델 필드, 설정 키, CLI, 보고서 섹션, 로그 줄, 저널 이벤트) | `docs/INTERFACES.md` — 새 절 |
-| 결정·현황·후속 과제 | `CLAUDE.md` |
+| 결정·현황·후속 과제 | `docs/notes/` 의 주제 파일, `CLAUDE.md` 에는 색인 한 줄 |
 | 운영자 텍스트 | `docs/RUNBOOK.md`, 배포는 `deploy/README.md` |
 | 진행 내역 체크리스트 | `docs/PROGRESS.md` (큰 작업을 마칠 때) |
 
@@ -157,7 +157,7 @@ ruff check sbmig/loop/fixloop.py
 3. 손댄 패키지의 테스트 + `tests/docs` + 빠른 스위트 전체(결과를 파일로 받아 종료 코드 확인).
 4. 흐름이 바뀌면 관련 픽스처로 `scripts/e2e.sh --only <이름>`.
 5. 손댄 파일만 `ruff check`.
-6. `docs/PLAN.md` 행, 계약 변경이면 `docs/INTERFACES.md`, 결정이면 `CLAUDE.md`.
+6. `docs/PLAN.md` 행, 계약 변경이면 `docs/INTERFACES.md`, 결정이면 `docs/notes/` 의 주제 파일과 `CLAUDE.md` 색인 한 줄.
 7. 커밋 전에 diff 에 비밀값·실제 좌표·버전 하드코딩이 없는지 본다.
 
 ## 확인하는 법

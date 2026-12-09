@@ -19,7 +19,7 @@
 | `coding/` | 같은 게이트웨이 계약을 쓰는 독립 코딩 에이전트(`coding/agent.py`, `coding/README.md`). `sbmig` 의 일부가 아니다 |
 | `examples/` | 어댑터 예제: `examples/adapters/company_gateway_adapter.py`(1단 LLM), `examples/adapters/agent_fixer.py`(2단 수정기) |
 | `agent-doc/` | 이 문서 묶음(사내 LLM 용 한국어) |
-| `CLAUDE.md`, `README.md`, `pyproject.toml`, `.env.example` | 작업 메모(결정의 원본), 소개, 패키지 정의, 환경 변수 예(실제 `.env` 는 git 에 없음) |
+| `CLAUDE.md`, `README.md`, `pyproject.toml`, `.env.example` | 작업 메모(요약과 색인, 긴 본문은 `docs/notes/`), 소개, 패키지 정의, 환경 변수 예(실제 `.env` 는 git 에 없음) |
 
 실행 중에 생기는 트리(저장소에 커밋하지 않음):
 
