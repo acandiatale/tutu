@@ -6,6 +6,7 @@
 
 더 자세한 것은 주제별로 있습니다: 단계별 코드 위치·저널·플래그 `agent-doc/02-flow-and-nodes.md`, 케이스·스크립트·KB `agent-doc/04-cases-scripts-kb.md`,
 회사 규칙과 재구성 `agent-doc/06-company-rules-restructure.md`, 배포 `deploy/README.md`, 계약 `docs/INTERFACES.md`, 결정 기록 `docs/v2/PLAN-v2.md`.
+사내 프레임워크 처리 방법, KB 구동과 매칭, 수정 스크립트 API, 상황별 프롬프트는 [framework-kb-script-prompts.md](framework-kb-script-prompts.md) 에 모았습니다.
 
 ## 목차
 
