@@ -1233,7 +1233,7 @@ class ConvertConfig(BaseModel):
     """사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 전환할 때 쓰는 값을 담는 설정 클래스.
     패키지와 프로젝트 이름은 올라온 프로젝트의 루트 pom(groupId, artifactId)에서 가져온다."""
     enabled: bool = True
-    # 루트 pom이 없거나 groupId를 읽지 못한 프로젝트에만 쓰는 패키지 앞부분. 그런 프로젝트를 받지 않으면 비워 둔다
+    # 루트 pom과 최상위 pom에서 이름을 읽지 못한 프로젝트에만 쓰는 패키지 앞부분. 그런 프로젝트를 받지 않으면 비워 둔다
     package_root: str = ""
     # 쓸 수 있는 도메인 코드와, 목록에 없을 때 쓰는 코드. 비우면 패키지에 도메인을 넣지 않는다
     domains: list[str] = Field(default_factory=list)
@@ -1251,6 +1251,9 @@ class ConvertConfig(BaseModel):
     rules: dict[str, Any] = Field(default_factory=dict)
     # true면 원본의 클래스, 라이브러리, 빈 설정, properties를 결과 프로젝트에 옮긴다. false면 옮기지 않는다
     carry_own: bool = True
+    # 프레임워크의 서비스 XML과 SQL 파일이 없는 프로젝트를 전환할지 정한다
+    # chosen이면 처리 방법을 전환으로 직접 고른 실행만, always면 모든 실행을 전환한다. never면 전환하지 않는다
+    force: Literal["chosen", "always", "never"] = "chosen"
     # 프레임워크가 제공하는 클래스의 패키지 앞부분. 프레임워크 jar를 읽지 못하는 환경에서만 적는다
     framework_packages: list[str] = Field(default_factory=list)
     # true면 프레임워크를 써서 옮기지 못한 클래스를 빌드가 통과한 뒤 LLM으로 옮겨 쓰고 그 빈 정의를 되살린다

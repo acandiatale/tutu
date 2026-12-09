@@ -25,7 +25,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
-| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`) |
+| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it) |
 
@@ -12720,3 +12720,152 @@ it through the roll-back path.
   `web.xml` registrations are not handled.
 - Fixture `fixtures/projects/fw-convert-port`; `fw-convert-beans` runs with `convert: {port: false}` and stays the
   comparison of v2.1z-do.
+
+## v2.1z-dq — a chosen conversion converts a framework project that has no service XML and no SQL file, and a project without a root pom
+
+Two company runs showed what mode `convert` did not cover. A framework project that keeps no service XML and no
+SQL file of the framework (teams use the framework their own way) was not converted at all: the run went on like a
+`reduced` run and ended `hollow-reactor`. And every project in the company layout (`APP` / `DB` / `DEV` / `STATIC`,
+the top pom at `APP/pom.xml`, no pom at the upload root) that DID have such files stopped with "the project has no
+root pom to take the package from", because the conversion runs before intake generates the root pom and read the
+names only from `<upload root>/pom.xml`. The user: for a framework project the conversion has to go on.
+
+Measured on made-up trees before anything was decided (`out/scratch/convforce/m/measure.py`): with the two
+"nothing to convert" returns switched off the pipeline writes a complete project for a tree without framework files
+(4 modules, pages, the own classes, the libraries, the context files); with the sources under a folder no pom names
+(`DEV/src`, compiled by a custom compiler execution or by Ant) the carry found no class at all and said nothing;
+context files under `DEV/config` and pages under `DEV/public_html` were not found at their places either.
+
+Code: `sbmig/loop/orchestrator.py` (`_run_guard`, `_intake_convert`, `_convert_skipped`, `_convert_done`),
+`sbmig/loop/convert.py` (`read_names`, the lines), `sbmig/analyze/aggregator.py` (`top_poms`),
+`sbmig/fwconvert/pipeline.py`, `owncarry.py`, `ctxcarry.py`, `webxml_left.py`, `rules.py`, both report renderers,
+`sbmig/report/i18n.py`, the page.
+
+### Part 1: when a tree without framework files is converted
+
+- **Setting `convert.force`: `chosen` (default) | `always` | `never`.** It decides what happens when
+  `pipeline.convertible_summary` finds no SQL file and no activity service of the framework. `chosen`: the tree is
+  converted when the way was chosen for THIS run (the page's pick, `sbmig run --framework-mode convert`); a run
+  that got `convert` only as the server's default is left as uploaded, as before. `always`: converted in both
+  cases. `never`: the behaviour before this increment. Any other value is refused when the configuration is read.
+- **Chosen** = `Orchestrator.run(framework_mode=…)` received a non-empty value. `_run_guard` keeps it as
+  `self._framework_mode_chosen` (reset with the other per-run state; the journal event `framework_mode` already
+  carries `chosen`).
+- **A forced conversion needs the carry.** With `convert.carry_own: false` the result would hold the pages only and
+  the project's code would be gone, so such a tree is never forced: it is left as uploaded (reason `carry off`).
+- `ConvertOptions.force: bool = False`. With it `pipeline.convert_project`, `pipeline._stages` and
+  `pipeline._recarry_into` no longer return on "no SQL file and no activity service". One return stays: a tree that
+  also has no Java source and no JSP / static file gives `converted=False` (`nothing to carry`). Without `force`
+  every result is byte-identical to the one before (rule 1 of v2.1z-cm is unchanged for those runs).
+- `ConvertResult.forced: bool`: True when the tree was converted and had no activity service and no converted SQL
+  statement. What such a result holds: the skeleton and the four modules, the pages and static files, MyBatis
+  mappers the project already had, and everything the carry brings (v2.1z-do); no generated service, mapper or REST
+  address. The port step (v2.1z-dp) runs as for any conversion: it reuses the run's `ConvertOptions`, so `recarry`
+  is not stopped either.
+- Flag `convert-forced` (not an attention code). `ConversionInfo.forced`. Journal `framework_converted` gains
+  `forced` and `names_from` (part 2).
+- Order inside `_intake_convert`, unchanged up to the check: `convertible, candidates = _has_convertible(...)`;
+  not convertible and not forced → `_convert_skipped`; forced → go on with `force=True`. `candidates > 0` (files
+  named like framework files that could not be read as one) still adds `unreadable_line(candidates)` to the
+  hand-over of a forced conversion.
+
+### Part 2: the names of a project without a root pom
+
+- `sbmig.loop.convert.read_names(ws) -> tuple[PomNames | None, str, str]` = `(names, problem, source)` replaces the
+  direct call of `read_root_pom` in `_intake_convert`.
+  1. `<upload root>/pom.xml` is a regular file: `read_root_pom` exactly as before, source `"root pom"`.
+  2. Otherwise the project's top pom: `sbmig.analyze.aggregator.top_poms(ws)` (the poms no other pom lists as a
+     module, stray IDE copies left out as everywhere, ordered by depth then path). One top pom: that one. Several:
+     the one that aggregates other poms, when exactly one of them does (the rule intake's generated root pom
+     follows, v2.1k). Source `"top pom <path>"`.
+  3. The chosen pom is read by the rules of `read_root_pom` (groupId, else the parent's; `${…}` filled from the
+     pom's own properties; the groupId must be usable as a package, the artifactId as a project name).
+- Problems (English, exact; each needs its Korean pattern):
+  `the project has no root pom to take the package from` (no pom at all; unchanged);
+  `the project has no root pom and <n> separate top poms (<up to 5 paths>); the package cannot be taken from one of them`;
+  `the top pom <path> cannot be read (<what>)`; `the top pom <path> has no artifactId`;
+  `the top pom <path> has no groupId`; `the top pom <path>'s groupId '<g>' cannot be used as a package`;
+  `the top pom <path>'s artifactId '<a>' cannot be used as a project name`.
+  The root pom's own sentences are unchanged.
+- On a problem `convert.package_root` is the fallback as before, and without it the run stops as before
+  (`aborted:convert-unavailable`, `<problem> and convert.package_root is not set`). The three name settings are now
+  for a project whose root pom AND top pom give no names.
+- The generated project has a root pom of its own, so intake generates none afterwards (`aggregator-generated` is
+  not set for a converted run).
+
+### Part 3: the carry finds what lies outside the folders the poms name
+
+All of it is inside the pure pipeline and applies to every conversion with `ConvertOptions.carry_own`; a tree whose
+files all lie where its poms say gives the same result as before.
+
+- **Java sources.** The carry's source folders are, in this order: (a) the folders the poms declare (as before:
+  `<sourceDirectory>`, else `src/main/java`), plus the `compileSourceRoots` of a `maven-compiler-plugin`
+  configuration or execution and the `<sources>` of `build-helper-maven-plugin:add-source`, resolved with the
+  properties of the pom and its parents inside the tree (a value that leaves the tree, is absolute or keeps a
+  `${…}` is skipped); (b) **inferred folders**: for every `.java` file under none of (a), under no declared test
+  folder (`<testSourceDirectory>`, else `src/test/java`; the existing `/src/test/` rule) and outside `SKIP_DIRS`,
+  the folder its `package` line puts it in (path minus the package folders; a file whose path does not end with
+  its package's folders is its own row `unreadable`, never guessed). Inferred folders are ordered by the number of
+  `.java` files they hold, most first, then by path. A class found in an earlier folder wins; later copies are
+  `duplicate` rows naming the winner (as before).
+  Every inferred folder is named once in `ConvertResult.skipped`:
+  `<folder>: <n> Java source(s) outside the Maven source folders were treated as the project's sources`.
+  Bounded as the declared walk is (`JAVA_CAP`, links never followed, regular files only, one read of each file's
+  head for the package line with the existing size cap).
+- **Web roots.** A folder that holds a `WEB-INF` child (name compared without case, outside `SKIP_DIRS`, not the
+  tree root) is a web root for the whole conversion, beside the names of `files.webapp_roots`: its NAME is added to
+  that list for this run before any stage reads the rules (`convert_project` and `recarry` both), so the front-end
+  copy, the JSP path fix, the address map and the page controllers agree.
+- **`web.xml`.** A file named `web.xml` whose root element is `web-app` is read wherever it lies (a project that
+  assembles its WAR with antrun keeps it outside `WEB-INF`): by the context carry (its web root is unknown, see the
+  next point) and by `webxml_left.collect` (rows as for any other `web.xml`; `source` is its path).
+- **Context and properties files by their declared path.** When a location resolves to no file by the existing
+  rules (classpath folders, the web root), it is looked up once more by its path alone: the files of the tree whose
+  path ends with the location's path (`classpath:a/b.xml` → `…/a/b.xml`; a web location `/WEB-INF/a/b.xml`, or one
+  of a `web.xml` without a web root → the same with the leading `WEB-INF/` dropped, and `/WEB-INF/classes/` read as
+  the classpath). **Exactly one** such file: it is the file, carried to the place its location names. None or
+  several: `unresolved` as before. No pattern (`*`, `?`) and no `${…}` is looked up this way. Every file found this
+  way is named once in `ContextCarry.skipped` / `ConvertResult.skipped`:
+  `<file>: taken for <location> by its path; no classpath or web folder of the tree holds it`.
+  The lookup never changes a location the existing rules resolve.
+- **Not handled, said to the user:** static files under a folder that is no web root (`STATIC/…`) still land at the
+  top of the static folder by file name (v2.1z-cm), and folders no rule reads (`DB/`) are in the run's first commit
+  only.
+
+### Part 4: what a reader is told
+
+- Hand-over lines (`sbmig/loop/convert.py`; each variant has a Korean pattern in `sbmig/report/i18n.py`, which
+  names no setting):
+  - `FORCED_LINE`, directly after the conversion's first line, when `ConversionInfo.forced`. Korean:
+    「이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없어서 서비스 정의로 만든 코드는 없습니다. 프로젝트의
+    클래스, 라이브러리, 빈 설정, 화면 파일을 옮겨 Spring Boot 프로젝트로 만들었습니다.」
+  - `chosen_skipped_line(reason, candidates)`, FIRST in the hand-over, when the way was chosen for the run and
+    the tree was left as uploaded. Four variants by reason (`nothing to convert` and `nothing readable` only with
+    `convert.force: never`; `carry off`; `nothing to carry`). Korean, the common frame:
+    「사내 규정으로 전환을 선택했지만 전환하지 않았습니다. <이유> 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법과
+    같이 처리했습니다.」 with <이유> = 「이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없고, 이 서버는 그런
+    프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이름이 프레임워크 파일 같은 파일이 N개 있지만 하나도 읽지 못했고,
+    이 서버는 그런 프로젝트를 전환하지 않도록 설정되어 있습니다.」 / 「이 프로젝트에는 사내 프레임워크의 서비스 XML도
+    SQL 파일도 없고, 이 서버는 프로젝트의 코드를 옮기지 않도록 설정되어 있습니다.」 / 「이 프로젝트에는 사내
+    프레임워크의 서비스 XML도 SQL 파일도 없고, 옮길 자바 소스와 화면 파일도 없습니다.」
+  - An unchosen run keeps `SKIPPED_LINE` / `unreadable_line` at their place (the end), unchanged.
+- Journal `framework_convert_skipped`: `chosen` (bool) and `reason` = `nothing to convert` | `nothing readable` |
+  `carry off` | `nothing to carry` | `dry_run`.
+- Reports (both renderers): the conversion section says in one sentence that nothing was generated from service
+  definitions when `forced`; the English layout prints `names_from`, the Korean guide says where the names came
+  from only for a top pom (「패키지와 프로젝트 이름은 `APP/pom.xml`에서 가져왔습니다.」). The Korean guide names no
+  setting.
+- Page: the conversion notice of a forced run adds one sentence (no service XML / SQL file: pages and the project's
+  code were carried); a run whose way was chosen and whose tree was left as uploaded shows a notice that says so
+  and why, in the caution colour, in place of the plain reduced-scope notice (data: the run status
+  `conversion_skipped: {reason, chosen}` from the journal event, and the event itself while the run is live).
+- Nothing here changes a verdict, an exit code or `SBMIG-RESULT`.
+
+### Fixtures
+
+- `fixtures/projects/fw-convert-rootless`: the company layout with framework files (`APP/pom.xml` aggregating
+  `APP/WEB`, `DB/`, `STATIC/`); names from the top pom; a whole real-Maven run.
+- `fixtures/projects/fw-convert-outside`: no root pom, no service XML and no SQL file, sources under `DEV/src`
+  compiled by a custom compiler execution, settings and `web.xml` under `DEV/config`, pages under
+  `DEV/public_html`; `convert.force: always` in its `sbmig.e2e.yml` (the fixture runner passes no
+  `--framework-mode`); a whole real-Maven run with the port step replayed, and the result started by hand.

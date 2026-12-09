@@ -47,6 +47,36 @@ FAILED_PREFIX = "framework conversion failed: "
 SKIPPED_LINE = ("framework conversion found nothing to convert (no service XML and no SQL file of the framework): the "
                 "project was left as uploaded and migrated as with the way 'reduced'")
 UNREADABLE_LINE_HEAD = "framework conversion found "
+FLAG_FORCED = "convert-forced"                   # 주의 코드가 아니다
+# 프레임워크의 서비스 XML과 SQL 파일이 없는 프로젝트를 전환했을 때의 인수인계 문장
+FORCED_LINE = ("framework conversion: the project has no service XML and no SQL file of the framework, so nothing "
+               "was generated from service definitions: the result holds the project's own classes, libraries, bean "
+               "settings and pages as they were carried over")
+# 전환하지 않고 넘어간 이유 코드. 저널 framework_convert_skipped의 reason이다
+SKIP_NOTHING, SKIP_UNREADABLE, SKIP_CARRY_OFF, SKIP_NO_CARRY, SKIP_DRY_RUN = (
+    "nothing to convert", "nothing readable", "carry off", "nothing to carry", "dry_run")
+CHOSEN_SKIPPED_HEAD = "framework conversion was chosen for this run but was not done ("
+CHOSEN_SKIPPED_TAIL = "): the project was left as uploaded and migrated as with the way 'reduced'"
+_CHOSEN_WHY = {
+    SKIP_NOTHING: "no service XML and no SQL file of the framework, and converting such a project is switched off",
+    SKIP_CARRY_OFF: ("no service XML and no SQL file of the framework, and carrying the project's own code is "
+                     "switched off"),
+    SKIP_NO_CARRY: "no service XML and no SQL file of the framework, and no Java source or page to carry",
+}
+
+
+def chosen_skipped_line(reason: str, candidates: int = 0) -> str:
+    """전환을 직접 고른 실행이 전환하지 않고 넘어갔을 때의 인수인계 문장을 반환한다.
+    모르는 이유 코드면 "nothing to convert"의 문장을 쓴다.
+
+    Contract: docs/INTERFACES.md "v2.1z-dq" part 4. The Korean patterns of sbmig/report/i18n.py depend on the exact
+    wording of every variant."""
+    if reason == SKIP_UNREADABLE:
+        why = (f"{int(candidates)} files look like framework files by name but none could be read as one, and "
+               "converting such a project is switched off")
+    else:
+        why = _CHOSEN_WHY.get(reason, _CHOSEN_WHY[SKIP_NOTHING])
+    return f"{CHOSEN_SKIPPED_HEAD}{why}{CHOSEN_SKIPPED_TAIL}"
 
 
 def unreadable_line(candidates: int) -> str:

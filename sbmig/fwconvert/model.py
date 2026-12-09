@@ -341,6 +341,8 @@ class ConvertOptions:
     carry_rules: Optional[dict[str, Any]] = None    # knowledge/fwconvert/carry.yml 내용. None이면 파일을 읽는다
     # 어떤 pom도 선언하지 않은 프로젝트 안 jar의 경로(원본 루트 기준). None이면 전환이 직접 찾는다
     bundled_jars: Optional[tuple[str, ...]] = None
+    # True면 프레임워크의 서비스 XML과 SQL 파일이 없어도 전환한다. 옮길 자바 소스도 화면 파일도 없으면 전환하지 않는다
+    force: bool = False
 
 
 @dataclass
@@ -361,6 +363,8 @@ class DatasourceInfo:
 class ConvertResult:
     """전환 한 번의 결과. 생성한 파일은 출력 폴더에 있고 여기에는 요약만 둔다."""
     converted: bool = False         # 전환할 파일(서비스 XML, SQL 파일)이 하나도 없으면 False다. 출력 폴더는 비어 있다
+    # 전환했지만 프레임워크의 서비스와 SQL 문이 하나도 없었으면 True다. ConvertOptions.force로 전환한 경우다
+    forced: bool = False
     identity: Optional[ProjectIdentity] = None
     counts: dict[str, int] = field(default_factory=dict)
     datasource: Optional[DatasourceInfo] = None

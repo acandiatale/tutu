@@ -2207,6 +2207,10 @@ class ConversionInfo(BaseModel):
     """사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 전환한 결과 요약을 담는 데이터 클래스.
     전환을 실행한 실행의 report.json에만 있다. 원본 소스의 내용은 넣지 않는다."""
     converted: bool = False                        # 전환할 파일이 없어서 건너뛰었으면 False
+    # 프레임워크의 서비스 XML과 SQL 파일이 없는 프로젝트를 전환했으면 True다. 서비스 정의로 만든 코드가 없다
+    forced: bool = False
+    # 패키지와 프로젝트 이름을 가져온 곳. "root pom", "top pom <경로>", "convert.package_root" 가운데 하나다
+    names_from: str = ""
     framework: str = ""                            # 프레임워크 이름
     project: str = ""                              # 생성한 프로젝트 이름
     package: str = ""                              # 생성한 기본 패키지
