@@ -268,7 +268,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 * **로그 `sso return:`**: 로그인 뒤 브라우저가 `/valid` 로 돌아올 때마다 INFO 두 줄이 남는다.
   `sso return: method=POST content_type=form cookie=absent form=[EXAMPLE-SESSION-ID] query=[]` 와 `sso return: session from form, verdict valid (candidates: 1)`.
   `content_type=other` / `none` 이면 폼이 아닌 본문이 왔고, 64 KiB 를 넘거나 UTF-8 이 아닌 폼은 줄 끝에 `(… ignored)` 가 붙는다(모두 세션이 없는 것으로 본다).
-  SSO 는 로그인 뒤 `/valid` 로 폼 POST 를 보낸다. 세션 값의 필드 이름이 쿠키 이름과 다르면 `SBMIG_SSO_TOKEN_FIELD` 에 적는다.
+  SSO 는 로그인 뒤 `/valid` 로 폼 POST 를 보낸다. 그 폼에서 세션 토큰을 싣는 필드 이름을 `SBMIG_SSO_TOKEN_FIELD` 에 적는다(`form=[…]` 에 보이는 이름. 틀리면 `candidates: 0` 이 되고 로그인 화면과 이 화면 사이를 세 번 오간 뒤 403 이다).
   쿠키, 폼 필드, 쿼리의 값을 이 순서로 확인해 처음 통과한 것을 쓴다(지난 쿠키가 남아 있어도 폼의 새 값으로 들어온다; `candidates` = 확인한 값 수).
   SSO 가 세션을 도메인 쿠키로 주는지(`cookie=present`, `session from cookie`), 폼 필드나 쿼리로 주는지(`form=[…]` / `query=[…]` 에 쿠키 이름)가
   여기서 보인다. 값은 어느 로그에도 남지 않는다. 폼·쿼리로 온 세션은 이 화면의 쿠키 `sbmig_sso`(HttpOnly, SameSite=Lax)로 기억한다.
@@ -350,7 +350,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_WEB_CONFIGS` | ConfigMap | `artifacts.yml` | 업로드가 돌 설정 파일 — 이미지 `/app/config/` 아래 이름(쉼표로 여러 개) |
 | `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN`. SSO 를 켜면 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | ConfigMap | `1024` (기본 512) | 큰 프로젝트 zip 이 거절될 때. 0 = 없음 |
-| `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
+| `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` / `SBMIG_SSO_TOKEN_FIELD` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | ConfigMap(선택) | 프록시 주소 / 게이트웨이·Nexus 호스트 | 클러스터에서 프록시로 나가야 할 때만 |
 | `LLM_GATEWAY` | ConfigMap | `agent` | 게이트웨이 모양이 바뀔 때(옛 모양 = 지움) |
 | `LLM_BASE_URL` | ConfigMap | `https://…/agents/{asset_id}/chat/completions` | 게이트웨이 주소 변경 |

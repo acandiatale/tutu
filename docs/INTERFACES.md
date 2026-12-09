@@ -13186,7 +13186,7 @@ and `sso return: session from <cookie|form|query|none>, verdict <v> (candidates:
 field is the reject word, then `negative control: PASS | FAIL`. Exit 0 = the control passed, 1 = it did not, 3 =
 SSO is not configured or its settings are refused.
 
-**Deploy.** The five main keys (base URL, the two paths, cookie key, return URL) are active `CHANGE_ME_*` lines of ConfigMap `sbmig-env` (20) and the optional ones are
+**Deploy.** The six main keys (base URL, the two paths, cookie key, return URL, token field) are active `CHANGE_ME_*` lines of ConfigMap `sbmig-env` (20) and the optional ones are
 commented; the web pod does not start while a `CHANGE_ME` is left, and removing every `SBMIG_SSO_*` line switches
 SSO off. The keys are web-pod only: no line in the Job template (81), no env pin. No secret is among them.
 

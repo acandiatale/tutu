@@ -48,7 +48,7 @@
 | `SBMIG_SSO_REDIRECT_URL` | (없음) → 기본 주소 + `SBMIG_SSO_LOGIN_PATH` | 로그인 화면이 그 주소가 아닐 때만 적는 전체 주소. 뒤에 `?redir_url=<돌아올 주소>`(이미 `?` 가 있으면 `&`)가 붙는다 |
 | `SBMIG_SSO_COOKIE` | `CHANGE_ME_SSO_COOKIE` (자리표시) | SSO 세션 쿠키 이름(회사 값, 코드에 기본값 없음). 필수 |
 | `SBMIG_SSO_RETURN_URL` | `http://CHANGE_ME_HOST/valid` (자리표시) | 로그인 뒤 돌아올 이 화면의 `/valid` 주소(브라우저 주소창의 호스트). 줄을 지우면 요청의 Host 로 만든다(호스트에 이상한 문자가 있으면 400 안내). `https` 면 우리 쿠키 `sbmig_sso` 에 `Secure` 가 붙는다 |
-| `SBMIG_SSO_TOKEN_FIELD` | (없음) → `SBMIG_SSO_COOKIE` 의 값 | SSO 가 로그인 뒤 `/valid` 로 돌려보내는 POST 폼(`application/x-www-form-urlencoded`)에서 세션 값을 싣는 필드 이름. 같은 이름의 쿼리 파라미터도 읽는다. 찾는 순서는 브라우저의 SSO 쿠키, 이 이름의 폼 필드(같은 이름이 여러 번이면 처음 값), 이 이름의 쿼리. `[A-Za-z0-9_.-]` 1~64 자가 아니면 웹 파드가 뜨지 않는다 |
+| `SBMIG_SSO_TOKEN_FIELD` | `CHANGE_ME_SSO_TOKEN_FIELD` (자리표시) | 줄을 지우면 `SBMIG_SSO_COOKIE` 의 값을 이름으로 쓴다. SSO 가 로그인 뒤 `/valid` 로 돌려보내는 POST 폼(`application/x-www-form-urlencoded`)에서 세션 값을 싣는 필드 이름. 같은 이름의 쿼리 파라미터도 읽는다. 찾는 순서는 브라우저의 SSO 쿠키, 이 이름의 폼 필드(같은 이름이 여러 번이면 처음 값), 이 이름의 쿼리. `[A-Za-z0-9_.-]` 1~64 자가 아니면 웹 파드가 뜨지 않는다 |
 | `SBMIG_SSO_REDIR_PARAM` | (없음) → `redir_url` | 로그인 주소에 돌아올 주소를 싣는 파라미터 이름 |
 | `SBMIG_SSO_REJECT_WORD` | (없음) → `Unauthenticated` | validcheck 답의 첫 쉼표 항목이 이 단어면(대소문자 무시) 로그인하지 않은 세션이다 |
 | `SBMIG_SSO_RECHECK_SECONDS` | (없음) → `60` | 통과한 세션을 다시 묻기까지의 초. 거절은 최대 10 초 기억한다 |

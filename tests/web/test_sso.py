@@ -843,7 +843,7 @@ def test_the_shipped_configmap_carries_placeholders_that_refuse_to_start(tmp_pat
         encoding="utf-8")) if d and d["metadata"]["name"] == "sbmig-env")["data"]
     keys = {k: v for k, v in cm.items() if k.startswith("SBMIG_SSO_")}
     assert set(keys) == {sso.BASE_URL_ENV, sso.VALID_PATH_ENV, sso.LOGIN_PATH_ENV, sso.COOKIE_ENV,
-                         sso.RETURN_URL_ENV}
+                         sso.RETURN_URL_ENV, sso.TOKEN_FIELD_ENV}
     assert keys[sso.BASE_URL_ENV] == "http://CHANGE_ME_SSO_HOST" and keys[sso.COOKIE_ENV] == "CHANGE_ME_SSO_COOKIE"
     for k, v in keys.items():
         monkeypatch.setenv(k, v)
