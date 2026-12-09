@@ -696,3 +696,33 @@ def test_a_version_taken_back_after_an_automatic_fix_says_so_once():
     assert "자동으로 고쳐" not in plain
     assert i18n.fix_reason_ko("versions chosen without a patched version were taken back") == (
         "패치 버전 정보 없이 고른 버전을 되돌림", "")
+
+
+# ---------------------------------------------------------------------------- ivas_mismatch (the group ivas_vs_maven)
+@pytest.mark.parametrize("text, kind, reported, resolved", [
+    ("IVAS reports 3.0.0-beta3, Maven resolves 2.26.1", "version", "3.0.0-beta3", ("2.26.1",)),
+    ("IVAS reports 3.0, Maven resolves 2.1, 2.5", "version", "3.0", ("2.1", "2.5")),
+    (f"IVAS reports {GA} without a version", "no_version", "", ()),
+    (f"IVAS reports {GA} without a version; Maven resolves 1.0, 1.1", "no_version", "", ("1.0", "1.1")),
+    (f"IVAS reports {GA} 1.2.3, Maven does not resolve {GA} in any module", "absent", "1.2.3", ()),
+])
+def test_ivas_mismatch_reads_the_three_sentences(text, kind, reported, resolved):
+    got = i18n.ivas_mismatch(text)
+    assert got == i18n.IvasMismatch(kind=kind, reported=reported, resolved=resolved, incomplete=False)
+    inc = i18n.ivas_mismatch(text + " (resolution incomplete)")
+    assert inc == i18n.IvasMismatch(kind=kind, reported=reported, resolved=resolved, incomplete=True)
+    # the helper and the display rule agree: the same rule translates the sentence
+    assert i18n.rule_keys(text) == [{"version": "ivas_vs_maven", "no_version": "ivas_no_version",
+                                     "absent": "ivas_not_resolved"}[kind]]
+
+
+@pytest.mark.parametrize("text", [
+    "", None, 3,
+    "IVAS reports 1.0, Maven resolves 1.1; plugin: not changed automatically",
+    "IVAS reports 1.0, Maven resolves 1.1 | IVAS reports 1.0, Maven resolves 1.2",
+    f"{GA} matches policy.deny",
+    "version of com.example:lib comes from the built-in property project.version",
+    "IVAS reports 1.0, Maven resolves 1.1 (resolution incomplete) trailing",
+])
+def test_ivas_mismatch_ignores_other_text(text):
+    assert i18n.ivas_mismatch(text) is None

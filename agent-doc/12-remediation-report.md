@@ -20,7 +20,7 @@
 
 ## 2. 절 순서와 읽는 사람이 할 일
 
-빈 절은 쓰지 않는다(조치한 것이 없으면 "조치 완료" 절이 없다). 상태·사유 코드는 접힌 "처리 기록" 에만 있다.
+빈 절은 쓰지 않는다. 상태·사유 코드는 접힌 "처리 기록" 에만 있다.
 
 | 절 | 담는 것 | 할 일 |
 |---|---|---|
@@ -115,7 +115,7 @@ pom·BOM·classifier·dependencyManagement·property·scope·jar는 영어 그�
 - 넣은 버전 지정 항목이 실제 버전을 바꾸지 못하면(직접 적힌 버전이 이 pom이든 부모 pom이든
   dependencyManagement보다 우선) 그 항목만 빼고 수정본을 한 번 더 빌드한다(다른 변경은 그대로). 그 라이브러리는 "직접 확인"에
   들어온 경로와 함께 나온다(그 선언의 버전을 직접 올려야 한다). `decision`은 `ineffective`, 처리 기록에는 "효과가 없어 다시 뺌".
-  버전 표기를 바꾸는 제안이 실제 버전을 바꾸지 못한 것은 `resolution_mismatch` 다(4절: 그 라운드의 수정본을 버린다).
+  버전 표기 제안이 버전을 바꾸지 못하면 `resolution_mismatch`(4절).
 
 ## 3. 사내 라이브러리 안내 (이유 코드 `inhouse_artifact`)
 
@@ -142,8 +142,8 @@ pom·BOM·classifier·dependencyManagement·property·scope·jar는 영어 그�
 - 예외 하나: 회사 부모 몫인 관리 버전인데 서버 정책이 그 부모를 pin 했으면(`remediation.policy.pins`) 부모 버전을 올리는 제안(아키텍처
   담당이 고친 부모를 내놓았을 때, 위험 부류 `parent`).
 - 직접 선언한 외부 라이브러리와 그것이 가져온 것은 사내 몫이 아니다(조치하거나 직접 확인).
-- `framework` 그룹: 그 자체와 그것이 가져오는 라이브러리는 사내 몫이고, 버전은 어떤
-  경우에도 제안하지 않는다(pin 예외도 없다). 패턴이므로 목록에 g:a가 들어가지 않는다(`InhouseKeys`).
+- `framework` 그룹: 그 자체와 그것이 가져오는 라이브러리는 사내 몫이고, 버전은
+  제안하지 않는다(pin 예외도 없다). 패턴이므로 목록에 g:a가 들어가지 않는다(`InhouseKeys`).
   보고서는 그 묶음 제목에 '사내 프레임워크'를 붙이고 "사내 프레임워크의 버전은 바꾸지 않습니다."로 시작하는 안내 한 줄을 더한다.
   `remediation/report.json`의 사내 묶음 가운데 프레임워크 것만 `"group": "framework"`를 가진다. 이관 쪽 이야기는 [13](13-framework-projects.md).
 - 사내 아티팩트 목록(과 `framework` 패턴, `inhouse_framework`)이 바뀌면 정책 해시가 바뀌어 다시 계획한다.
@@ -159,7 +159,7 @@ pom·BOM·classifier·dependencyManagement·property·scope·jar는 영어 그�
 
 ## 4. 제안의 적용 범위
 
-같은 라이브러리의 같은 버전을 모듈마다 다른 경로로 가져올 수 있다. 그래서 제안은 **자기 버전 표기가 적용되는 모듈(적용 범위)**만 책임진다(코드: `modules`).
+같은 라이브러리의 같은 버전을 모듈마다 다른 경로로 가져올 수 있다. 그래서 제안은 **자기 버전 표기가 적용되는 모듈(적용 범위)**만 책임진다.
 
 - 인벤토리 항목의 `modules`는 그 버전을 사용하는 모든 모듈, `also_modules`는 그 버전 표기가 적용된다고 볼 근거가 없는 모듈.
 - 제안의 `modules` = 적용 범위, `also_modules` = 적용되지 않을 수 있는 모듈. 둘 다 제안 해시에 들어가지 않는다.
@@ -184,6 +184,7 @@ pom·BOM·classifier·dependencyManagement·property·scope·jar는 영어 그�
 | 꺼진 프로필에만 있는 선언 (`profile_only`) / 같은 의존성을 두 번 선언 (`declared_twice`) | 기본으로 꺼진 프로필에만 선언이 있거나, 한 `<dependencies>`에 같은 g:a가 두 번 있다(출처 `unmapped`) | 프로필을 확인하거나 중복을 지운 뒤 버전을 올린다 |
 | 모듈 pom에서 버전을 직접 지정 | 직접 지정한 버전이 dependencyManagement보다 우선 | 프로젝트 담당이 그 버전을 고친다 |
 | 빌드 플러그인 / 프로젝트에 포함된 jar 파일 | 자동 수정 대상이 아니다 | 프로젝트 담당 |
+| IVAS 버전과 Maven 버전이 다름 (`ivas_vs_maven`) | IVAS 버전이 Maven 빌드에 없다. 모든 항목이 이 문장이고 분석이 완전하면 지금 버전 "<Maven 버전> (IVAS 보고: <값>)", 필요한 버전 = 패치 힌트 또는 「확인 필요」, 끝에 「IVAS가 찾은 위치」(상대 경로, 5곳까지) | IVAS 담당에게 검출 위치를 묻는다 |
 
 전체 묶음 표는 `sbmig/remediations/i18n.py`의 `GROUPS` 다.
 
@@ -210,7 +211,6 @@ pom·BOM·classifier·dependencyManagement·property·scope·jar는 영어 그�
 | 프레임워크 패턴 판정 | `sbmig/remediations/inhouse.py` (`InhouseKeys`, `framework_patterns`), 정책 해시는 `sbmig/remediations/planner.py` (`policy_hash`) |
 | "사내에서 왔다"의 판정(경로, 부모 파생) | `sbmig/remediations/inhouse.py`, `sbmig/remediations/inventory.py` (`_parent_inhouse`, `_fill_inhouse`) |
 | 사내 몫을 잔여로 둘지 제안할지, pin 예외 | `sbmig/remediations/planner.py` (`_inhouse_residual`, `_change_for`) |
-| 안내 문구 | `remediation.inhouse_message` |
 | 위험도 표시의 기준 점수·표시 글자 | `remediation.severity_red` 등 세 키, `sbmig/remediations/i18n.py` (`severity_of`, `SEVERITY_LEVELS`) |
 | 보고서의 절·표·줄임 규칙 | `sbmig/remediations/report.py` (`build_report_md`) |
 | 한국어 라벨·문장·묶음 | `sbmig/remediations/i18n.py` |

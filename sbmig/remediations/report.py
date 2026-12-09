@@ -1963,28 +1963,129 @@ def _manual_section(L: list[str], fx: _Facts) -> None:
     L.append("")
     L.append("| 위험도 | 라이브러리 | 지금 버전 | 필요한 버전 | 취약점 |")
     L.append("|---|---|---|---|---|")
+    # IVAS 버전을 Maven 빌드에서 찾지 못한 라이브러리는 IVAS 쪽에서 확인할 일로 따로 쓴다
+    mms = {id(rs): _mismatch_of(rs) for rs in rows}
     for rs in rows:
         r = rs[0]
-        L.append(f"| {fx.sev_cell(scores[id(rs)])} | {_lib_cell(r)} | {_version_cell(r)} | {_need_words(fx, rs)[0]} "
+        mm = mms[id(rs)]
+        version = _version_cell(r) if mm is None else _mismatch_version_cell(r, mm)
+        need = _need_words(fx, rs)[0] if mm is None else _mismatch_need_cell(fx, rs)
+        L.append(f"| {fx.sev_cell(scores[id(rs)])} | {_lib_cell(r)} | {version} | {need} "
                  f"| {_md_cell(fx.cve_cell(r.ga, r.version, ids(rs)))} |")
     for rs in rows:
         r = rs[0]
         L.append("")
         L.append(f"### `{_md_cell(r.ga)}` {_md_cell(r.version)}")
         L.append("")
-        L += _owner_lines(fx, rs)
+        L += _owner_lines(fx, rs, mms[id(rs)])
         L += _paths_lines(rs)
 
 
-def _owner_lines(fx: _Facts, rs: list[Residual]) -> list[str]:
+def _mismatch_of(rs: list[Residual]) -> i18n.IvasMismatch | None:
+    """라이브러리의 모든 항목이 IVAS 버전을 Maven 빌드에서 찾지 못했다는 문장 하나씩이면 합친 내용을 반환한다.
+    다른 사유가 섞였거나 Maven 의존성 분석이 완전하지 않은 항목이 있으면 None을 반환한다.
+
+    Maven versions are the union over the residuals in first-seen order; a unit holding a "version" sentence is
+    worded as "version"."""
+    got = [i18n.ivas_mismatch(r.detail) for r in rs]
+    if not got or any(m is None or m.incomplete for m in got):
+        return None
+    ms = [m for m in got if m is not None]
+    kinds = [m.kind for m in ms]
+    return i18n.IvasMismatch(kind="version" if "version" in kinds else kinds[0],
+                             reported=next((m.reported for m in ms if m.reported), ""),
+                             resolved=tuple(dict.fromkeys(v for m in ms for v in m.resolved)), incomplete=False)
+
+
+def _mismatch_version_cell(r: Residual, mm: i18n.IvasMismatch) -> str:
+    """지금 버전 칸을 Maven 빌드가 사용하는 버전으로 만들고 IVAS가 보고한 값은 괄호에 쓴다."""
+    ys = _md_cell(", ".join(mm.resolved))
+    if mm.kind == "absent":
+        return f"Maven 빌드에 없음 (IVAS 보고: {_md_cell(mm.reported)})"
+    if mm.kind == "no_version":
+        return f"{ys} (IVAS 보고: 버전 없음)" if mm.resolved else _version_cell(r)
+    return f"{ys} (IVAS 보고: {_md_cell(mm.reported)})"
+
+
+def _mismatch_need_cell(fx: _Facts, rs: list[Residual]) -> str:
+    """필요한 버전 칸을 만든다. IVAS가 알려 준 패치 버전이 없으면 "확인 필요"다."""
+    need = _need_of(fx, rs)
+    return f"{_md_cell(need)} 이상" if need else "확인 필요"
+
+
+def _mismatch_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch) -> list[str]:
+    """IVAS 버전을 Maven 빌드에서 찾지 못한 라이브러리의 필요한 조치, 이유, 해야 할 일, IVAS가 찾은 위치 줄을 만든다."""
+    x, ys, need = _md_cell(mm.reported), _md_cell(", ".join(mm.resolved)), _need_of(fx, rs)
+    used = f" Maven 빌드가 사용하는 버전: {ys}." if mm.resolved else ""
+    if mm.kind == "version":
+        action = f"IVAS 담당자에게 이 라이브러리를 어느 파일에서 {x} 버전으로 찾았는지 확인해야 합니다." + used
+        todo = (f"IVAS 담당자에게 {x} 버전이 검출된 위치를 확인해 주세요. 지금 사용하는 버전({ys})에도 같은 취약점이 "
+                "있는지 함께 확인해 주세요.")
+    elif mm.kind == "no_version":
+        action = "IVAS가 이 라이브러리를 버전 없이 보고했습니다. IVAS 담당자에게 어느 파일에서 찾았는지 확인해야 합니다." + used
+        todo = "IVAS 담당자에게 이 라이브러리가 검출된 위치와 버전을 확인해 주세요."
+    else:
+        action = ("IVAS 담당자에게 이 라이브러리를 어느 파일에서 찾았는지 확인해야 합니다. Maven 빌드는 이 라이브러리를 "
+                  "사용하지 않습니다.")
+        todo = f"IVAS 담당자에게 {x} 버전이 검출된 위치를 확인해 주세요."
+    if need and mm.kind == "version":
+        action += f" IVAS가 알려 준 패치 버전: {_md_cell(need)}."
+    out = [f"- 필요한 조치: {action}"]
+    whys: list[str] = []
+    for r in rs:
+        why = _md_cell(_why_todo(r, fx)[0])
+        own = i18n.ivas_mismatch(r.detail)
+        if own is not None and own.kind == "version":
+            # 다른 버전을 보고한 경우다. 바꿀 곳이 없는 까닭을 덧붙인다
+            why += f" Maven 빌드에 {_md_cell(own.reported)} 버전이 없어 바꿀 곳을 찾지 못했습니다."
+        if why not in whys:
+            whys.append(why)
+    out += [f"- 조치하지 못한 이유: {w}" for w in whys]
+    out.append(f"- 해야 할 일: {todo}")
+    return out + _ivas_locations(fx, rs)
+
+
+def _ivas_locations(fx: _Facts, rs: list[Residual], cap: int = 5) -> list[str]:
+    """조치 전 검사에서 IVAS가 이 라이브러리를 찾은 위치 줄을 만든다. 안전한 상대 경로만 쓰고, 없으면 빈 목록이다.
+
+    The unit's findings are matched like `hints_of` (g:a, version case-folded) and by the unit's finding ids.
+    IVAS's order, de-duplicated, `cap` shown then 「외 N곳」. An absolute path and anything `inventory._safe_rel`
+    rejects (`..`, a drive letter) are left out silently."""
+    from .inventory import _safe_rel
+    if fx.base is None:
+        return []
+    key = _fold(rs[0].ga, rs[0].version)
+    ids = {i for r in rs for i in r.finding_ids}
+    seen: list[str] = []
+    for f in fx.base.findings:
+        if _fold(f.identifier, f.version) != key or (ids and f.id not in ids):
+            continue
+        for loc in f.locations:
+            raw = str(loc or "")
+            if raw.replace("\\", "/").startswith("/"):
+                continue
+            rel = _safe_rel(raw)
+            if rel and rel not in seen:
+                seen.append(rel)
+    if not seen:
+        return []
+    shown = ", ".join(f"`{_md_cell(x).replace('`', chr(39))}`" for x in seen[:cap])
+    more = len(seen) - cap
+    return [f"- IVAS가 찾은 위치: {shown}" + (f" 외 {more}곳" if more > 0 else "")]
+
+
+def _owner_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch | None = None) -> list[str]:
     """라이브러리 하나의 필요한 조치, 조치하지 못한 이유, 해야 할 일 줄을 만든다.
-    재검사가 그 라이브러리를 더 이상 보고하지 않았으면 그 사실을 덧붙인다."""
-    out = [f"- 필요한 조치: {_need_words(fx, rs)[1]}"]
-    reasons = list(dict.fromkeys(_why_todo(x, fx) for x in rs))
-    for why, _todo in reasons:
-        out.append(f"- 조치하지 못한 이유: {_md_cell(why)}")
-    for todo in dict.fromkeys(t for _w, t in reasons):
-        out.append(f"- 해야 할 일: {_md_cell(todo)}")
+    ``mm``이 있으면 IVAS 쪽에서 확인할 일로 쓴다. 재검사가 그 라이브러리를 더 이상 보고하지 않았으면 그 사실을 덧붙인다."""
+    if mm is not None:
+        out = _mismatch_lines(fx, rs, mm)
+    else:
+        out = [f"- 필요한 조치: {_need_words(fx, rs)[1]}"]
+        reasons = list(dict.fromkeys(_why_todo(x, fx) for x in rs))
+        for why, _todo in reasons:
+            out.append(f"- 조치하지 못한 이유: {_md_cell(why)}")
+        for todo in dict.fromkeys(t for _w, t in reasons):
+            out.append(f"- 해야 할 일: {_md_cell(todo)}")
     keys = fx.lib_of(rs[0].ga)
     left = fx.groups.get("left")
     if keys and left is not None and not keys & left and not keys & (fx.groups.get("changed") or set()):

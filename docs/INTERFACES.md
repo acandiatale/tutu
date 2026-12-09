@@ -27,7 +27,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project) |
-| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it) |
+| remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it); v2.1z-dr (a library whose IVAS version Maven does not resolve: the cells, the lines and 「IVAS가 찾은 위치」) |
 
 ## Base contracts (in force; written before v2)
 
@@ -13053,3 +13053,50 @@ handled"). Inside a fallback, a folder with a backup-like name loses (sources, w
   compiled by a custom compiler execution, settings and `web.xml` under `DEV/config`, pages under
   `DEV/public_html`; `convert.force: always` in its `sbmig.e2e.yml` (the fixture runner passes no
   `--framework-mode`); a whole real-Maven run with the port step replayed, and the result started by hand.
+
+## v2.1z-dr — a library whose IVAS version Maven does not resolve is worded as a question for the scanner's owners
+
+A requester read the row of `org.apache.logging.log4j:log4j-core` in 「직접 확인이 필요한 취약점」: 지금 버전 `3.0.0-beta3`,
+필요한 버전 「알 수 없음」, "IVAS는 3.0.0-beta3 버전을 보고했지만, Maven은 2.26.1 버전을 사용합니다", and a to-do that said to
+raise the version in the pom. The build uses 2.26.1; 3.0.0-beta3 is only what the scanner reported. The row said "now
+3.0.0-beta3" although sbmig knew the version in use, and the to-do named a step nobody can take.
+
+**Which rows.** A unit of that section (the rows of one library) ALL of whose residuals are exactly one of the
+inventory's sentences for a version it could not map (`inventory._unresolved`), none of them with
+` (resolution incomplete)`:
+
+| Kind | Stored sentence |
+|---|---|
+| `version` | `IVAS reports <X>, Maven resolves <Y>[, <Z>…]` |
+| `no_version` | `IVAS reports <g:a> without a version[; Maven resolves <Y>[, …]]` |
+| `absent` | `IVAS reports <g:a> <X>, Maven does not resolve <g:a> in any module` |
+
+`i18n.ivas_mismatch(detail)` reads one such sentence with the patterns of the display rules (`IvasMismatch`: `kind`,
+`reported`, `resolved`, `incomplete`; `None` for any other text, for a text of several pieces and for a captured version
+that holds white space). `report._mismatch_of` joins the residuals of a unit (the Maven versions in first-seen order).
+Every other unit (another reason, a mix of reasons, an incomplete resolution) renders as before, byte for byte.
+
+**What is written** (`report._mismatch_version_cell`, `_mismatch_need_cell`, `_mismatch_lines`, `_ivas_locations`;
+`<Ys>` = the Maven versions):
+
+| Place | `version` | `no_version` | `absent` |
+|---|---|---|---|
+| 지금 버전 | `<Ys> (IVAS 보고: <X>)` | `<Ys> (IVAS 보고: 버전 없음)`; the earlier cell when Maven resolves none | `Maven 빌드에 없음 (IVAS 보고: <X>)` |
+| 필요한 버전 | `<need> 이상` when an IVAS patched-version hint names one (`_need_of`), else 「확인 필요」 | the same | the same |
+| 필요한 조치 | ask the scanner's owners in which file the library was found at `<X>`; the versions the Maven build uses; the hinted patched version when there is one | the library was reported without a version; ask where it was found; the Maven versions when known | ask where it was found; the Maven build does not use the library |
+| 조치하지 못한 이유 | the stored sentence in Korean, then: the Maven build holds no `<X>`, so there was no place to change | the stored sentence in Korean | the stored sentence in Korean |
+| 해야 할 일 | ask where `<X>` was detected and whether the version in use has the same vulnerability | ask for the place and the version | ask where `<X>` was detected |
+
+After these lines comes 「- IVAS가 찾은 위치: …」: the locations IVAS gave for the unit's findings in the scan before the
+remediation (`Finding.locations` of the findings with the unit's g:a, version and `finding_ids`), in IVAS's order,
+without repeats, five at most and then 「외 N곳」. Only relative paths are shown: a location that starts with `/` or a backslash
+and one that `inventory._safe_rel` rejects are left out, and there is no line when none is left.
+
+**Unchanged.** What is stored (residuals, state, policy hash, API), the texts of the display rules, 처리 기록, the page,
+the unit's heading (`### <g:a> <IVAS version>`), the order and the counts. The report of an earlier run renders the
+new way. The operator's rule is the `ivas_vs_maven` row in section 5 of `agent-doc/12-remediation-report.md`.
+
+**Not known.** Why the scanner reports such a version (in the run above its value is the highest version the repository
+lists, a pre-release, while the build resolves 2.26.1), and whether the real scanner writes its locations with a
+leading `/` (then the location line does not appear). Tests: `tests/remediations/test_report_ivas_mismatch.py`,
+`tests/remediations/test_i18n.py`.

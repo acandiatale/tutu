@@ -1454,6 +1454,44 @@ def rule_keys(text: Any) -> list[str]:
     return [r.key for part in text.split(" | ") for _c, r, _k in _pieces(part) if r is not None]
 
 
+@dataclass(frozen=True)
+class IvasMismatch:
+    """IVAS가 보고한 버전을 Maven 빌드에서 찾지 못했다는 문장 하나를 읽은 결과를 담는 클래스.
+    ``kind``는 version(다른 버전), no_version(버전 없이 보고), absent(Maven이 쓰지 않음) 가운데 하나다."""
+    kind: str
+    reported: str
+    resolved: tuple[str, ...]
+    incomplete: bool
+
+
+# ivas_vs_maven 묶음의 규칙 키별 종류
+_MISMATCH_KINDS = {"ivas_vs_maven": "version", "ivas_no_version": "no_version", "ivas_not_resolved": "absent"}
+
+
+def ivas_mismatch(detail: Any) -> IvasMismatch | None:
+    """설명이 ivas_vs_maven 묶음의 문장 하나뿐이면 그 내용을 반환한다. 다른 문장이 섞였거나 모르는 문장이면 None이다.
+
+    Uses the same `_pieces` / rule patterns as the translation: the whole text must be ONE piece matched by one of
+    the three rules (sentence B holds "; " itself, so `_pieces` is what keeps it whole)."""
+    if not isinstance(detail, str) or not detail or " | " in detail:
+        return None
+    pieces = _pieces(detail)
+    if len(pieces) != 1 or pieces[0][1] is None or pieces[0][1].key not in _MISMATCH_KINDS:
+        return None
+    rule = pieces[0][1]
+    m = rule.rx.fullmatch(detail)
+    if m is None:
+        return None
+    g = {k: (v or "") for k, v in m.groupdict().items()}
+    kind = _MISMATCH_KINDS[rule.key]
+    seen = tuple(v.strip() for v in g.get("seen", "").split(", ") if v.strip())
+    reported = "" if kind == "no_version" else g.get("v", "").strip()
+    if any(re.search(r"\s", v) for v in (reported, *seen)):
+        # 버전에는 공백이 없다. 규칙 패턴이 뒤에 붙은 다른 말까지 잡은 경우라 읽지 않는다
+        return None
+    return IvasMismatch(kind=kind, reported=reported, resolved=seen, incomplete=bool(g.get("inc")))
+
+
 def detail_group(text: str) -> tuple[str, str]:
     """조치하지 못한 항목의 설명 한 줄을 (묶음 키, 묶음 설명)으로 바꾼다.
     모든 조각이 묶음이 있는 규칙에 맞으면 키는 묶음 이름을 "+"로 이은 것이다. 설명은 ``GROUPS``의 문장이다.
