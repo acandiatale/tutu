@@ -73,6 +73,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
              "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
              "fw-upgrade-decorated",                     # v2.1z-di: the upgrade way with a page decorator and a *.jsp servlet
+             "fw-upgrade-txmanagers",                    # v2.1z-dt: two transaction managers, the declaration kept
              "fw-floor-refused",                         # v2.1z-dn: framework below the supported version, refused at analysis
              "fw-floor-refused-convert",                 # v2.1z-dn: the same in mode convert, refused at intake
              "fw-floor-refused-profile"]                 # v2.1z-dn: mode convert, a profile doubt, refused after one capture
@@ -162,6 +163,7 @@ BUILD_MATRIX = [
     ("servlet-forward-pages", ".", "8", ""),           # v2.1z-dg: VIEWS/ copied to WEB-INF/pages by <targetPath>
     ("servlet-jsp-mapping", ".", "8", ""),             # v2.1z-dh: a project servlet on *.jsp
     ("fw-upgrade-decorated", ".", "8", "libs"),        # v2.1z-di: fw-upgrade-basic + a page decorator + a *.jsp servlet
+    ("fw-upgrade-txmanagers", ".", "8", "libs"),       # v2.1z-dt: two transaction managers and a tx:annotation-driven
     ("fw-floor-refused", ".", "8", "libs"),            # v2.1z-dn: example-fw-core 1.0.0, below the supported version
     ("fw-floor-refused-convert", ".", "8", "libs"),    # v2.1z-dn: the same plus a service XML (mode convert)
     ("fw-floor-refused-profile", ".", "8", "libs"),    # v2.1z-dn: the same with ${fw.version} and an inactive profile
@@ -170,7 +172,7 @@ BUILD_MATRIX = [
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
-                     "fw-upgrade-rootless", "fw-upgrade-decorated"}
+                     "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -205,7 +207,8 @@ CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": 
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
-                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated")}
+                     for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
+                               "fw-upgrade-txmanagers")}
 UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
                                                     r"java/com/example/shop/boot/\w+\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
@@ -215,7 +218,10 @@ UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/appl
                      # v2.1z-di: the Tomcat safeguards and the WAR's context.xml
                      "fw-upgrade-decorated": re.compile(r"src/main/(?:resources/application\.properties|"
                                                         r"java/com/example/shop/boot/\w+\.java|"
-                                                        r"webapp/META-INF/context\.xml)")}
+                                                        r"webapp/META-INF/context\.xml)"),
+                     # v2.1z-dt: the application class and the properties with the exclusion line
+                     "fw-upgrade-txmanagers": re.compile(r"src/main/(?:resources/application\.properties|"
+                                                         r"java/com/example/ledger/boot/\w+\.java)")}
 REQUIRED_KEYS = {
     "case_type": str, "java_version": (str, type(None)), "spring_boot_version": (str, type(None)),
     "spring_version": (str, type(None)), "packaging": str, "libraries": list,

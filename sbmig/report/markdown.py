@@ -1805,6 +1805,10 @@ UPGRADE_GROUPS_EN = (
     ("DATASOURCE_OPTIONS", "Datasource options to check",
      "The datasource moved to `spring.datasource.*`, but these options were not carried or fall back to the pool's "
      "default: set the ones you need as `spring.datasource.hikari.*` keys."),
+    ("TX_MANAGERS", "Several transaction managers",
+     "The kept XML defines more than one transaction manager, and Spring Boot's transaction auto-configuration can "
+     "take the place of its `<tx:annotation-driven>` declaration: check, per item, that `@Transactional` methods run "
+     "on the same manager as before."),
     ("XML_BEANS_KEPT", "Beans kept in the XML",
      "These XML files stay as they were and the application class imports them: check that their beans still work."),
     ("CORE_BEAN_KEPT", "Framework beans kept in the XML",
@@ -2068,6 +2072,23 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "referenced-otherwise": "referenced by name elsewhere", "not-carried": "options not carried",
     "pool-size-default": "pool size left to the default", "pool-unlimited": "unlimited pool size",
     "min-idle-default": "minimum idle left to the default",
+    # 트랜잭션 관리자(transactions.TX_REASONS)
+    "declaration-kept": "Spring Boot's transaction auto-configuration was switched off "
+                        "(`spring.autoconfigure.exclude` in `application.properties`) so that the manager the "
+                        "`<tx:annotation-driven>` declaration names is used as before. Check that `@Transactional` "
+                        "methods run on the same manager as before.",
+    "declaration-replaced": "Spring Boot's transaction auto-configuration could not be switched off. When the result "
+                            "has Spring Boot's JDBC starter or JPA, it takes the place of the "
+                            "`<tx:annotation-driven>` declaration, so a `@Transactional` call fails or runs on the "
+                            "manager marked `primary`. Add Spring Boot's transaction auto-configuration class "
+                            "(`TransactionAutoConfiguration`) to `spring.autoconfigure.exclude`.",
+    "declarations-differ": "The `<tx:annotation-driven>` declarations name different managers. The upgraded "
+                           "application has one context, so only the declaration read first applies: check which "
+                           "one does.",
+    "no-declaration": "No `<tx:annotation-driven>` declaration. When the result has Spring Boot's JDBC starter or "
+                      "JPA, `@Transactional` annotations, which the classic application ignored, apply, and a call "
+                      "fails when no single manager can be chosen. Where code uses `@Transactional`, name the "
+                      "manager.",
     # pom과 모듈(modules.UNREADABLE_REASONS)
     "missing": "file missing", "symbolic-link": "symbolic link", "not-regular": "not a regular file",
     "not-parsed": "not parsed", "outside-project": "outside the project",
@@ -2186,7 +2207,7 @@ UPGRADE_NAMES_EN = {
     "DATASOURCE_KEPT": "datasource bean", "DATASOURCE_OPTIONS": "datasource bean", "DISPATCHER_CARRIED": "beans carried",
     "DISPATCHER_NOT_CARRIED": "beans", "WEB_INIT_PARAM": "names", "WEB_FOLLOWUP": "names", "REMOVED_MODULE": "module",
     "PARENT_KEPT": "parent", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "library", "XMLNS": "files", "CONFIG_PATH": "properties file",
-    "NOT_WEB": "module", "MONGO_OPTIONAL": "activity", "UNREADABLE": "detail",
+    "NOT_WEB": "module", "MONGO_OPTIONAL": "activity", "UNREADABLE": "detail", "TX_MANAGERS": "transaction managers",
 }
 # 네임스페이스 항목의 파일 종류(rules의 xmlns.kinds 값)
 XMLNS_KINDS_EN = {"service": "service XML files", "query": "SQL files"}

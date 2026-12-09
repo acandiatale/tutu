@@ -118,6 +118,7 @@
 - Spring Boot 4 의 내장 Tomcat 보완 클래스를 일반 이관과 같은 규칙으로 만든다([19](19-web-registrations-and-jsp.md)).
 - 주소에 관한 상시 항목 `single-dispatcher` 를 웹 모듈마다 남긴다. 예전 dispatcher 는 자기 url-pattern 만 받았고 이제 하나가 모든 주소를 받는다는 뜻이다.
 - 확인 항목 코드로 사람이 할 일을 묶어 보고서에 쓴다([16](16-framework-upgrade.md) 8절).
+- XML 에 트랜잭션 관리자가 여럿이고 `<tx:annotation-driven>` 선언이 있으면 Spring Boot 의 트랜잭션 자동 설정을 꺼서 선언이 예전처럼 쓰이게 하고 항목 `TX_MANAGERS` 를 남긴다([25](25-framework-upgrade-transactions.md)).
 - 실패하면 바뀐 파일을 실행 폴더에 복사해 둔 것으로 되돌린다. 무시 규칙에 가려진 기존 파일을 고쳐야 하면 쓰기 전에 멈춘다.
 - 빌드는 반드시 한다. 빌드 오류는 수정 루프가 고치고, 수정 루프의 보호가 불러오는 XML, `@ImportResource`, 빈 정의를 줄이는 시도를 되돌린다(`sbmig/loop/fixloop.py` 의 `_upgrade_guard_unsafe`).
 

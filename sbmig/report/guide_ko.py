@@ -1618,6 +1618,9 @@ UPGRADE_GROUPS_KO = (
     ("DATASOURCE_OPTIONS", "확인할 DB 연결 옵션",
      "DB 연결은 `spring.datasource` 설정으로 옮겼지만 여기 적은 옵션은 옮기지 않았거나 연결 풀의 기본값으로 바뀌었으니, "
      "필요한 값은 `spring.datasource.hikari` 설정으로 직접 넣어 주세요."),
+    ("TX_MANAGERS", "XML에 여러 개 있는 트랜잭션 관리자",
+     "XML에 트랜잭션 관리자가 여러 개 있으면 Spring Boot의 트랜잭션 자동 설정이 XML의 `<tx:annotation-driven>` 선언을 "
+     "대신할 수 있으니, 항목마다 적은 내용을 보고 `@Transactional` 메서드가 예전과 같은 관리자로 실행되는지 확인해 주세요."),
     ("XML_BEANS_KEPT", "XML 설정 파일에 남겨 둔 Bean",
      "XML 설정 파일에 그대로 남겨 두고 애플리케이션 클래스에서 불러오는 Bean이니, 예전처럼 동작하는지 확인해 주세요."),
     ("CORE_BEAN_KEPT", "XML에 남긴 프레임워크 기본 Bean",
@@ -1869,6 +1872,21 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     "pool-size-default": "최대 연결 수를 기본값으로 둠",
     "pool-unlimited": "최대 연결 수 제한이 없음",
     "min-idle-default": "최소 유휴 연결 수를 기본값으로 둠",
+    # 트랜잭션 관리자(transactions.TX_REASONS)
+    "declaration-kept": "`<tx:annotation-driven>` 선언이 가리키는 관리자를 예전처럼 쓰도록 Spring Boot의 트랜잭션 자동 "
+                        "설정을 껐습니다(`application.properties`의 `spring.autoconfigure.exclude`). `@Transactional` "
+                        "메서드가 예전과 같은 관리자로 실행되는지 확인해 주세요",
+    "declaration-replaced": "Spring Boot의 트랜잭션 자동 설정을 끄지 못했습니다. 결과물에 Spring Boot의 JDBC 스타터나 "
+                            "JPA가 있으면 `<tx:annotation-driven>` 선언 대신 Spring Boot의 설정이 적용되어, "
+                            "`@Transactional` 메서드를 호출할 때 오류가 나거나 `primary` 속성을 지정한 관리자가 쓰입니다. "
+                            "`spring.autoconfigure.exclude` 설정에 Spring Boot의 트랜잭션 자동 설정 "
+                            "클래스(`TransactionAutoConfiguration`)를 추가해 주세요",
+    "declarations-differ": "`<tx:annotation-driven>` 선언이 서로 다른 관리자를 가리킵니다. 업그레이드한 애플리케이션은 "
+                           "컨텍스트가 하나라서 먼저 읽힌 선언만 적용되니, 어느 선언이 적용되는지 확인해 주세요",
+    "no-declaration": "`<tx:annotation-driven>` 선언이 없습니다. 결과물에 Spring Boot의 JDBC 스타터나 JPA가 있으면 "
+                      "예전에는 적용되지 않던 `@Transactional` 어노테이션이 적용되는데, 관리자를 하나로 정하지 못하면 "
+                      "호출할 때 오류가 납니다. `@Transactional` 어노테이션을 쓰는 코드가 있으면 관리자 이름을 지정해 "
+                      "주세요",
     # pom과 모듈
     "missing": "파일이 없음",
     "symbolic-link": "심볼릭 링크",
@@ -1964,7 +1982,7 @@ UPGRADE_NAMES_KO = {
     "DATASOURCE_KEPT": "DB 연결 Bean", "DATASOURCE_OPTIONS": "DB 연결 Bean", "DISPATCHER_CARRIED": "옮긴 Bean",
     "DISPATCHER_NOT_CARRIED": "겹치는 Bean", "WEB_INIT_PARAM": "이름", "WEB_FOLLOWUP": "이름", "REMOVED_MODULE": "모듈",
     "PARENT_KEPT": "부모 pom", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
-    "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용",
+    "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용", "TX_MANAGERS": "트랜잭션 관리자",
 }
 XMLNS_KINDS_KO = {"service": "서비스 XML 파일", "query": "SQL 파일"}
 

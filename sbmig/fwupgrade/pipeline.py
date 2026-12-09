@@ -53,7 +53,7 @@ from typing import Any
 
 from sbmig.analyze.pom_parser import pom_encoding
 from sbmig.analyze.webxml import parse_web_xml
-from sbmig.fwupgrade import contextxml, dispatcher, modules, pomplan, skeleton, webplan, xmlfix, xmlns
+from sbmig.fwupgrade import contextxml, dispatcher, modules, pomplan, skeleton, transactions, webplan, xmlfix, xmlns
 from sbmig.fwupgrade import model as model_mod
 from sbmig.fwupgrade.model import (
     COUNT_KEYS,
@@ -1109,6 +1109,55 @@ def _merge_props(st: _State, rel: str, groups: list[list[Prop]]) -> None:
             st.item("WEB_FOLLOWUP", yml, _named("yaml-overridden", name))
 
 
+# 트랜잭션 자동 설정을 끄는 줄의 설명. 데이터소스 자동 설정도 함께 끄면 둘을 한 줄로 말한다
+TX_EXCLUDE_COMMENT = "트랜잭션 관리자가 여럿이라 XML의 tx:annotation-driven 선언을 쓰도록 트랜잭션 자동 설정을 끈다"
+BOTH_EXCLUDE_COMMENT = ("DataSource 빈이 없어서 datasource 자동 설정을 끄고, 트랜잭션 관리자가 여럿이라 XML의 "
+                        "tx:annotation-driven 선언을 쓰도록 트랜잭션 자동 설정을 끈다")
+
+
+def _exclude_value(st: _State, rel: str, groups: list[list[Prop]]) -> str | None:
+    """``spring.autoconfigure.exclude``에 이미 정해진 값을 반환한다. 기존 파일이 이기고, 그다음은 앞선 묶음이다.
+    정해진 값이 없으면 None이다."""
+    existing, _why = st.read(rel)
+    have = skeleton.property_value(existing, skeleton.EXCLUDE_KEY)
+    if have is not None:
+        return have
+    for g in groups[:-1]:
+        for p in g:
+            if p.key == skeleton.EXCLUDE_KEY:
+                return p.value
+    return None
+
+
+def _transaction_props(st: _State, rel: str, groups: list[list[Prop]], tx: Any) -> list[Prop]:
+    """트랜잭션 판단을 마지막 속성 묶음에 더해 반환하고 ``TX_MANAGERS`` 항목을 남긴다.
+
+    docs/FW-UPGRADE.md section 6.4. Nothing to do: the last group is returned as it is (byte-identical result).
+    ``spring.autoconfigure.exclude`` is one key: with the "no datasource" exclusion in the group the result is one
+    property, its classes first. When the key is already set elsewhere (the project's file, an earlier group) with
+    a value that lacks a class of ours, nothing is written for it and the item says ``declaration-replaced``; a
+    value that already holds every class keeps the declaration (``declaration-kept``)."""
+    last = list(groups[-1])
+    if not tx.reason:
+        return last
+    reason = tx.reason
+    if tx.excludes:
+        have = _exclude_value(st, rel, groups)
+        if have is not None:
+            present = {x.strip() for x in have.split(",") if x.strip()}
+            reason = "declaration-kept" if all(c in present for c in tx.excludes) else "declaration-replaced"
+        else:
+            mine = next((p for p in last if p.key == skeleton.EXCLUDE_KEY), None)
+            if mine is None:
+                last.append(Prop(skeleton.EXCLUDE_KEY, ",".join(tx.excludes), TX_EXCLUDE_COMMENT))
+            else:
+                classes = [x.strip() for x in mine.value.split(",") if x.strip()]
+                classes += [c for c in tx.excludes if c not in classes]
+                last[last.index(mine)] = Prop(skeleton.EXCLUDE_KEY, ",".join(classes), BOTH_EXCLUDE_COMMENT)
+    st.item(transactions.ITEM_CODE, tx.file or rel, tx.what(reason))
+    return last
+
+
 def _xml_import_props(rules: Any) -> list[Prop]:
     """XML을 가져오는 애플리케이션에 넣을 속성(``boot.xml_import_props``)을 반환한다.
     예전 Spring처럼 같은 이름의 빈 정의는 나중 것이 이긴다."""
@@ -1215,6 +1264,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     for p in sorted(raw):
         if p in dest:
             st.moves[p] = (dest[p], b"")                # 내용은 건드리지 않고 자리만 옮긴다
+    seen: list[tuple[str, bytes]] = []                 # 컨텍스트에 남는 읽은 파일의 마지막 내용(6.4절)
     for f in files:
         if f.path not in readable:
             continue
@@ -1223,6 +1273,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             continue
         new = cplan.files.get(f.path, f.data)
         new = _rewrite_imports(st, new, f.path, dest.get(f.path, f.path), imports.get(f.path, []), dest, roots)
+        seen.append((dest.get(f.path, f.path), new))
         if f.path in dest:
             st.move(f.path, dest[f.path], new)
         else:
@@ -1293,6 +1344,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
         else:
             st.write(target, content)
         st.xml_kept.add(target)                         # 옮긴 dispatcher 파일은 새 경로로 남는다
+        seen.append((target, content))
         rel = _resource_rel(roots, target)
         if rel is not None:
             imports_of_app.append("classpath:" + rel)
@@ -1331,8 +1383,10 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
             st.kept_xml.append(loc)
     # 읽지 못한 위치가 있으면 datasource가 있는지 모른다. 그때는 datasource 자동 설정을 끄지 않는다
     extra = skeleton.no_datasource_props(rules) if cplan.datasource == "none" and not ctx.unknown else []
-    _merge_props(st, _join(res_dir, "application.properties"),
-                 [_xml_import_props(rules) if imports_of_app else [], cplan.props, wplan.props, extra])
+    groups = [_xml_import_props(rules) if imports_of_app else [], cplan.props, wplan.props, extra]
+    props_rel = _join(res_dir, "application.properties")
+    groups[-1] = _transaction_props(st, props_rel, groups, transactions.decide(transactions.survey(seen, rules), rules))
+    _merge_props(st, props_rel, groups)
     st.web_datasource[m.dir] = cplan.datasource
 
 

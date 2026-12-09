@@ -2369,3 +2369,19 @@ checked once more server to server (validcheck; first comma field `Unauthenticat
 | Deploy | six `CHANGE_ME_*` keys in `sbmig-env` (20), optional ones commented; web pod only (no line in 81, no env pin) | `tests/deploy/test_manifests.py`, `tests/web/test_sso.py` | done |
 | Not checked | the real SSO: the form field's name, the answer's fields, the HTTP method of validcheck, TLS trust and proxy from the pod, a real browser on the cross-site return | the first company attempt (`sbmig sso-probe`, the `sso return:` lines) | open |
 | Not built | who signed on (per-account run lists); the admin page keeps its own password | not asked | open |
+
+## Status — 2026-12-09, the framework upgrade keeps the XML's transaction declaration when several transaction managers exist (v2.1z-dt)
+
+In `framework_mode: upgrade` Spring Boot's transaction auto-configuration replaced an imported
+`<tx:annotation-driven>`; with two managers every `@Transactional` call failed or ran on the `primary` one (measured
+on Spring Boot 4.1.0 with the JDBC starter on the classpath; with `spring-jdbc` only, nothing replaces the declaration). Rules `docs/FW-UPGRADE.md` section 6.4, contract `docs/INTERFACES.md` "v2.1z-dt", operators
+`agent-doc/25-framework-upgrade-transactions.md`.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| Survey and decision | `sbmig/fwupgrade/transactions.py`: managers by class suffix, by `tx:annotation-driven` / `tx:advice`, by a `transactionManager` reference; aliases and names one manager; JTA provider objects not counted; `tx:` by namespace; on what `contextxml.parse_xml` read | `tests/fwupgrade/test_transactions.py` (31) | done |
+| The line and the item | `spring.autoconfigure.exclude` = `boot.tx_declared_excludes` and `TX_MANAGERS` `declaration-kept`; `declaration-replaced` when the line cannot be written; `no-declaration` without a declaration; one key with the "no datasource" exclusion; fewer than two managers = the same edits as without the rule | `tests/fwupgrade/test_transactions_pipeline.py` (11) | done |
+| Started applications | built and started, the manager that began a `@Transactional` call: the named one in (i), (ii), (iii), (iv), (vi); (v) starts with the item; switched off: (i) `NoUniqueBeanDefinitionException`, (ii) the other manager; (vii) without the JDBC starter the named one also when switched off | `tests/fwupgrade/test_pipeline_boot_tx.py` (9, integration) | done |
+| Reports | group and four sentences in both renderers | `tests/report/test_upgrade_transactions_report.py` (7) | done |
+| Fixture | `fw-upgrade-txmanagers` on the real pipeline (exit 0, 0 LLM, the line, the item, the war starts); `fw-upgrade-basic` unchanged | `scripts/e2e.py --only …` PASS both | done |
+| Not checked | real framework projects (JPA, JTA, a project that already names its manager in `@Transactional`) | the first company runs | open |

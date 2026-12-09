@@ -1988,6 +1988,35 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
   And the guard itself was wrong in its first form ("another file exists"): a stub with nothing in it made the
   rule skip the application's only real `web.xml`. A rule that lets one file win over another must ask what
   the winner HOLDS, as the fallback condition for a regular `web.xml` already did.
+- **The framework upgrade keeps the XML's transaction declaration when several transaction managers exist
+  (2026-12-09, v2.1z-dt).** A side finding of the measurement of LLM rewrites of kept XML beans (measured only,
+  not decided, nothing built); the user: "엣지케이스가 나왔으면 해결해야지!" Measured on Spring Boot 4.1.0 with
+  started applications: Boot's `TransactionAutoConfiguration` registers its advisor under the bean name
+  `<tx:annotation-driven>` uses and replaces it under classic overriding, and its interceptor asks for the one
+  `TransactionManager` by type. Two managers = every `@Transactional` call fails
+  (`NoUniqueBeanDefinitionException`, the application starts) or runs silently on the `primary` one. Now
+  (`sbmig/fwupgrade/transactions.py` `survey` / `decide`, `pipeline._transaction_props`; rules
+  `docs/FW-UPGRADE.md` 6.4, contract `docs/INTERFACES.md` "v2.1z-dt", operators
+  `agent-doc/25-framework-upgrade-transactions.md`, fixture `fw-upgrade-txmanagers`): per web module the upgrade
+  makes an application, two or more seen managers and a declaration = `spring.autoconfigure.exclude` with
+  `boot.tx_declared_excludes` in the generated `application.properties` plus ONE item `TX_MANAGERS`; nothing
+  when the one `primary` manager is the one every declaration names; the item only when there is no declaration
+  or the line cannot be written. Rules that are easy to break:
+  (1) **No XML edit, no `primary`, no generated class.** Switching the auto-configuration off gives the classic
+  behaviour back, so a miscount of managers cannot make anything worse than before the rule.
+  (2) One `spring.autoconfigure.exclude` key, shared with the "no datasource" exclusion; a key the project
+  already sets is never edited.
+  (3) An overlay's list is ADDED to the shipped one (`fwconvert.rules._merge`): the rule is switched off with
+  `null`, not `[]`.
+  (4) **The hazard needs the auto-configuration on the classpath** (`spring-boot-jdbc`: the JDBC starter, which
+  the upgrade adds only when it MOVES the datasource, or JPA). With the datasources kept in the XML the upgrade
+  adds `spring-jdbc` only and the declaration is in force without the line (measured; start test (vii)). The
+  line is written all the same: whether the real framework's Boot line or a MyBatis / JPA starter brings
+  `spring-boot-jdbc` is not known here, and excluding an absent class is accepted by Boot.
+  Not built, told to the user: one manager and NO declaration makes `@Transactional` active on Boot where the
+  classic application ignored it. **Lesson:** I told the user "two managers = an exception at every call" from
+  a hand-built reproduction that had the JDBC starter in its pom; the project the upgrade produces for two
+  datasources does not have it. Measure on what the tool produces, not on a project built for the measurement.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository
   for the pom; "not found" everywhere is a warning, but ONE repository answering with an error (the Central proxy of a

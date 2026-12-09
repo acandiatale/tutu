@@ -43,6 +43,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [22-web-sso.md](22-web-sso.md) | 웹 화면의 회사 SSO 로그인(`SBMIG_SSO_*`): 켜고 끄기, 설정 값, SSO 가 유일한 출입구인 것, 브라우저가 지나는 길(`/valid`), validcheck 와 판정, 대조 확인과 판정 기억, 요청자 화면과 `sso return:` 로그, `sbmig sso-probe`, 알려진 한계 | 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않거나 로그인이 오갈 때 |
 | [23-framework-upgrade-guide-map.md](23-framework-upgrade-guide-map.md) | 벤더의 프레임워크 업그레이드 가이드(1단계, 2단계 사용자용)의 항목마다 처리 방법 `upgrade` 가 하는 일: 구분(자동 적용, 일부 자동 + 확인, 확인 항목으로 안내, 다르게 적용, 하지 않음, 해당 없음), 근거 파일, 가이드와 다르게 한 것과 이유, 가이드에 없지만 하는 일, 사람이 확인할 것 | 산출물 양식에 가이드 적용 내용을 적을 때 |
 | [24-framework-upgrade-guide-map-modules.md](24-framework-upgrade-guide-map-modules.md) | 같은 대응표의 모듈별 가이드 다섯(MyBatis, MongoDB, UI 연계 모듈, Redis, EAI 연계 모듈): 항목마다 sbmig 가 하는 일, 구분, 근거 | 산출물 양식에 모듈별 가이드 적용 내용을 적을 때 |
+| [25-framework-upgrade-transactions.md](25-framework-upgrade-transactions.md) | 처리 방법 `upgrade` 에서 XML 에 트랜잭션 관리자가 여러 개일 때: Spring Boot 의 트랜잭션 자동 설정이 `<tx:annotation-driven>` 선언을 대신하는 문제(잰 결과), 관리자와 선언을 세는 규칙, 설정 한 줄(`spring.autoconfigure.exclude`)과 확인 항목 `TX_MANAGERS`, 규칙 키, 보고서 문장, 진단 | 항목 `TX_MANAGERS` 가 있거나 `@Transactional` 호출이 실패할 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 

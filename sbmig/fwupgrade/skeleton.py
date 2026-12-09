@@ -208,6 +208,13 @@ def defined_keys(data: bytes) -> set[str]:
     return set(_entries(data))
 
 
+def property_value(existing: bytes | None, key: str) -> str | None:
+    """properties 파일에서 ``key``의 값을 이스케이프를 푼 뒤 반환한다. 파일이 없거나 키가 없으면 None이다."""
+    if not existing:
+        return None
+    return _entries(existing).get(key)
+
+
 def conflicting_keys(existing: bytes | None, props: list[Prop]) -> list[str]:
     """기존 파일이 다른 값으로 이미 정의한 키를 ``props`` 순서대로 반환한다. 같은 값으로 정의된 키는 넣지 않는다.
     파일이 없으면 빈 목록을 반환한다. 값은 이스케이프를 푼 뒤에 비교한다."""

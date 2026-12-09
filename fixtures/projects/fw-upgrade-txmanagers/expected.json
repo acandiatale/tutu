@@ -1,0 +1,221 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "war",
+  "libraries": [
+    "spring-webmvc",
+    "javax-servlet",
+    "dbcp1"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-upgraded",
+      "framework-project"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "framework-converted",
+      "restructure-failed",
+      "hollow-reactor",
+      "rewrite-failed",
+      "rewrite-parse-problems",
+      "javax-api-on-classpath"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "upgrade"
+      },
+      {
+        "event": "framework_upgrade_planned",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0"
+      },
+      {
+        "event": "framework_upgraded",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0",
+        "modules.0.path": ".",
+        "modules.0.web": "true",
+        "modules.0.packaging": "war",
+        "errors": 0,
+        "kept_xml": [
+          "classpath:applicationContext.xml"
+        ]
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_upgrade_skipped"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "framework_upgrade_unavailable"
+      },
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "verify_loop_start"
+      },
+      {
+        "event": "verify_loop_skipped"
+      },
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "asis_parent_aligned"
+      },
+      {
+        "event": "rewrite",
+        "ok": false
+      }
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-txmanagers",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "pom_parent": {
+          "path": "pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_dependency_present": {
+          "path": "pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-jdbc"
+          ]
+        }
+      },
+      {
+        "file_absent": {
+          "path": "src/main/webapp/WEB-INF/web.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.autoconfigure.exclude=org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.datasource.url=${db.url}"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/application.properties",
+          "contains": "spring.main.allow-bean-definition-overriding=true"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<tx:annotation-driven transaction-manager=\"transactionManager\"/>",
+          "not_contains": "primary="
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"auditTransactionManager\" class=\"org.springframework.jdbc.datasource.DataSourceTransactionManager\">",
+          "not_contains": "BasicDataSource"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_exists": {
+          "path": "target/ledger-web.war"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "target/ledger-web.war",
+          "present": [
+            "WEB-INF/classes/application\\.properties",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/com/example/ledger/tx/LedgerService\\.class",
+            "WEB-INF/lib/spring-boot-transaction-.*\\.jar",
+            "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar"
+          ],
+          "absent": [
+            "WEB-INF/web\\.xml"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "`TX_MANAGERS`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Spring Boot's transaction auto-configuration was switched off"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../upgrade/items.json",
+          "contains": "declaration-kept: transactionManager, auditTransactionManager"
+        }
+      }
+    ]
+  }
+}

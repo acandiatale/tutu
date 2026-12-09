@@ -273,6 +273,19 @@ boot:
   bom: {group_id: org.springframework.boot, artifact_id: spring-boot-dependencies}
   # 업그레이드 뒤 DataSource 빈이 하나도 없을 때 끄는 자동 설정(단순 이름). 전체 이름은 대상 Boot에서 찾는다
   no_datasource_excludes: [DataSourceAutoConfiguration, DataSourceTransactionManagerAutoConfiguration]
+  # XML에 트랜잭션 관리자가 여럿이고 <tx:annotation-driven> 선언이 있을 때 끄는 자동 설정(전체 이름).
+  # 켜 두면 Spring Boot의 트랜잭션 설정이 XML 선언을 대신해서, @Transactional을 호출할 때 오류가 나거나 다른 관리자가 쓰인다.
+  # 끈 상태에서는 XML 선언이 예전처럼 동작한다. 값을 비우면(null) 끄지 않고 확인 항목만 남긴다
+  tx_declared_excludes: [org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration]
+
+# 6.4절. XML에서 트랜잭션 관리자를 찾는 기준
+transactions:
+  # 클래스 단순 이름이 이 낱말로 끝나는 빈을 트랜잭션 관리자로 센다
+  manager_class_suffixes: [TransactionManager]
+  # 다른 빈이 이 이름의 속성으로 가리키는 빈도 트랜잭션 관리자로 센다
+  manager_ref_properties: [transactionManager]
+  # 이 클래스(단순 이름 끝)가 transactionManager, userTransaction 속성이나 생성자로 받는 빈은 JTA 서버의 객체라서 세지 않는다
+  jta_wrappers: [JtaTransactionManager]
 
 # 10절. MONGO_OPTIONAL을 남기는 activity 클래스
 activities:

@@ -48,6 +48,8 @@ ITEMS = [
     {"code": "NOT_WEB", "file": "batch/pom.xml", "what": "batch"},
     {"code": "MONGO_OPTIONAL", "file": "src/main/resources/service/order-service.xml", "what": "ExampleMongoFind"},
     {"code": "UNREADABLE", "file": "src/main/resources/huge.xml", "what": "too-large"},
+    {"code": "TX_MANAGERS", "file": "src/main/resources/applicationContext.xml",
+     "what": "declaration-kept: mainTx, auditTx"},
 ]
 COUNTS = {"poms": 2, "family_versions": 3, "managed_versions": 5, "context_files": 2, "beans_removed": 4,
           "beans_kept": 3, "dispatcher_files": 2, "dispatcher_carried": 1, "registrations": 2, "properties": 9,

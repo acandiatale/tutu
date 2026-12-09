@@ -382,6 +382,74 @@ beans still find it. A datasource that does not move stays in the XML (item `DAT
 code, never a value) and gets the XML fixes of section 7. No datasource bean at all: the datasource
 auto-configuration is excluded in `application.properties`.
 
+### 6.4 Transaction managers
+
+*sbmig* (the guides are silent). An upgraded application imports its XML under classic overriding (section 6).
+Spring Boot's `TransactionAutoConfiguration` then applies `@EnableTransactionManagement`, whose advisor has the
+bean name that `<tx:annotation-driven>` registers (`org.springframework.transaction.config.internalTransactionAdvisor`)
+and replaces it. Boot's interceptor names no manager: it asks the context for the one `TransactionManager` by type.
+Measured on Spring Boot 4.1.0 (a started application, a `@Transactional` call, the manager that began the
+transaction):
+
+| XML | without a rule, the auto-configuration on the classpath | with `TransactionAutoConfiguration` excluded |
+|---|---|---|
+| one manager, the declaration names it | Boot's advisor, that manager | the XML's advisor, that manager |
+| two managers, none `primary`, the declaration names one | `NoUniqueBeanDefinitionException` on every call (the application starts); with overriding switched off the context does not start | the named manager |
+| two managers, the OTHER one `primary` | the other manager, silently | the named manager |
+| two managers, the named one `primary` | the named manager | the named manager |
+| two managers, no declaration | `NoUniqueBeanDefinitionException` (the classic application ignored the annotation) | not transactional, as the classic application |
+
+The auto-configuration is only on the classpath when the war has `spring-boot-jdbc` (the JDBC starter, section
+6.3) or JPA; excluding a class that is not there is accepted by Boot. Measured on an upgraded project
+whose two datasources stayed in the XML (the upgrade then adds `spring-jdbc` only, section 6.3): the
+auto-configuration is absent and the XML's declaration is in force without the line, also with the other
+manager `primary`. The line is written all the same: what else brings `spring-boot-jdbc` (the framework's
+Boot line, a MyBatis or JPA starter) is not known at the upgrade.
+
+**Scope.** Every web module the upgrade makes a Spring Boot application. A module that already was one is not
+looked at. **Seen files** are the Spring XML files that end up in that application's one context and that the
+upgrade read, in their final content: the kept root files with what they import inside the module, and the carried
+dispatcher files. A file imported as written without being read (unreadable, outside the module, a pattern) is not
+seen; the decision is made on what is seen.
+
+**A seen transaction manager** is a named bean definition (top level or inside a nested `<beans>` profile; not an
+inner bean, not `abstract="true"`) for which (a) the simple name of its class ends with an entry of
+`transactions.manager_class_suffixes` (`TransactionManager`), or (b) a `tx:annotation-driven` or `tx:advice` names it
+in `transaction-manager` (absent = `transactionManager`), or (c) another bean refers to it through a property of
+`transactions.manager_ref_properties` (`transactionManager`; `<property ref>`, `<ref bean>`, `p:â€¦-ref`). An `<alias>`
+and the `name` attribute are the same manager. What a bean of `transactions.jta_wrappers` (`JtaTransactionManager`,
+matched at the end of the simple name) takes as `transactionManager`, `userTransaction` or by constructor is the JTA
+provider's object, not a Spring manager (the classic Atomikos shape counts one manager). A name (b) or (c) gives
+that no seen file defines counts (a manager defined elsewhere). `<tx:jta-transaction-manager/>` defines
+`transactionManager`. `tx:` is decided by the namespace URI, never by the prefix. A name holding `${` or `#{` is
+not followed. A name defined twice: the later definition decides, as under classic overriding. Nothing is read
+outside what `contextxml.parse_xml` parsed (the XML limits of section 6 apply).
+
+**A declaration** is a `tx:annotation-driven` element of a seen file, with the manager it names.
+
+| managers (M), declarations (D) | result |
+|---|---|
+| M < 2 | nothing: no property, no item; the result is byte-identical to the upgrade without this rule |
+| M >= 2, D >= 1, exactly one manager `primary="true"` and every declaration names it | nothing (Boot's choice by type is the declaration's) |
+| M >= 2, D >= 1, otherwise | `spring.autoconfigure.exclude` with the classes of `boot.tx_declared_excludes` (the full name of `TransactionAutoConfiguration`) in `application.properties`; item `TX_MANAGERS` `declaration-kept: <managers>`, plus `declarations-differ: <names>` when the declarations name different managers (one context: the declaration read first decides) |
+| the same, but the line cannot be written | item `declaration-replaced: <managers>`: the rules list is empty (`boot.tx_declared_excludes: null` in an overlay; an empty list does not switch it off, because the overlay adds list entries), or the project's `application.properties` (or an earlier part of the upgrade) already sets the key with a value that lacks a class of ours, which section 9 leaves alone; a value that already holds every class keeps the declaration (`declaration-kept`) |
+| M >= 2, D = 0 | no property; item `no-declaration: <managers>` |
+
+`spring.autoconfigure.exclude` is one key: when the "no datasource" exclusion of section 6.3 applies too, the
+result is one property whose value holds both lists (the datasource classes first) under one comment that is true
+for both. The item points at the file of the first declaration (or of the first manager).
+
+**Why the exclusion, not an edit.** No XML file is edited for this, no bean gets `primary` and no Java class is
+generated. An edit of a kept XML file is the change that stops applications where the survey does not see
+everything (section 7: an edit that is not needed is not made); a generated `TransactionManagementConfigurer` fails
+when the framework or the project already has one. With the exclusion the XML's own declaration works as in the classic
+application, so a false "two managers" costs nothing that the classic application did not have; a miss leaves the
+behaviour of the table's middle column.
+
+Doubtful shapes, decided: a bean with a `parent` and no class is not a manager by (a); a manager wired only through
+a constructor argument of a non-JTA bean is not counted by (c); `mode="aspectj"` is a declaration like any other; a
+declaration inside a profile counts; a `ChainedTransactionManager` counts with its members.
+
 ## 7. Fixes in kept XML and in logging configuration
 
 Applied to every Spring XML file that stays (root context, carried dispatcher files, files they import, the
@@ -445,7 +513,8 @@ consists of name characters and is short. Codes: `XML_BEANS_KEPT`, `CORE_BEAN_KE
 `RUNTIME_DEPENDENCY`, `XMLNS`, `CONFIG_PATH`, `NOT_WEB`, `MONGO_OPTIONAL` (a service XML uses the framework's MongoDB
 find activity: its result is an `Optional` from the first jakarta version on, which no build shows),
 `UNREADABLE` (a file that could not be parsed and was left alone), `PARENT_KEPT` (a parent pom outside the tree
-may manage versions older than Spring Boot's).
+may manage versions older than Spring Boot's), `TX_MANAGERS` (several transaction managers, section 6.4; reasons
+`transactions.TX_REASONS`).
 
 **An item's text never stops a run and is never read as something else.** `pipeline.check_result` repairs an item
 whose text breaks the form (it keeps the reason code and drops the names) and goes on; only a structural problem
@@ -690,6 +759,7 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 | U13 | service XML without a namespace, `upgrade.xmlns_base` set | root element gets the namespace; nothing else in the file changes |
 | U14 | a dbcp (not dbcp2) datasource that stays | its class and properties are untouched; the old pool library is on the classpath |
 | U15 | hostile XML (entities, huge file, symlink, FIFO) | refused or skipped within a time budget, the run goes on |
+| U53 | two transaction managers and a `<tx:annotation-driven>` that names one (none, or the other, `primary`); the named one `primary`; one manager; two and no declaration; two with no datasource bean | the exclusion line and `declaration-kept`, and a `@Transactional` call begins on the named manager in the started application (without the line it fails, or runs on the other one); nothing written; nothing written; the item `no-declaration` only and the application starts; one `spring.autoconfigure.exclude` key holding both lists (fixture `fw-upgrade-txmanagers`, `tests/fwupgrade/test_pipeline_boot_tx.py`) |
 
 ## 14. Modules and state
 
@@ -699,6 +769,7 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 | `modules.py` | walks the tree, finds modules and family dependencies, `upgradable_summary` | 3 |
 | `pomplan.py` | `plan_poms`: P2 to P6 | 4 |
 | `contextxml.py`, `datasource.py` | reads Spring XML with byte offsets, `plan_context`: core beans, placeholder configurer, datasource | 6 |
+| `transactions.py` | `survey` / `decide`: transaction managers and declarations of the seen files, the exclusion and item `TX_MANAGERS` | 6.4 |
 | `dispatcher.py` | `read_dispatcher`: the shapes of a dispatcher file | 5.1 |
 | `xmlfix.py`, `xmlns.py` | the fixes in kept XML and logback files; the framework's namespaces | 7, 8 |
 | `webplan.py` | `plan_web`: `web.xml` to properties, registrations, carried files | 5 |
@@ -709,4 +780,5 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is ã€
 The intake decision is `Orchestrator._intake_upgrade`, the step `Orchestrator._step_framework_upgrade`; the plan of an upgraded run is in `sbmig/plan/planner.py`
 (`upgraded_profile`). The stand-in for the framework's Boot line and the helper that builds and starts an upgraded
 project are `fixtures/libs/example-fw/*/v2.0.0` and `tests/fwupgrade/standin.py`; the end-to-end fixtures are
-`fixtures/projects/fw-upgrade-basic` (U1) and `fixtures/projects/fw-upgrade-reactor` (U16, U21 to U23).
+`fixtures/projects/fw-upgrade-basic` (U1), `fixtures/projects/fw-upgrade-reactor` (U16, U21 to U23) and
+`fixtures/projects/fw-upgrade-txmanagers` (U53).
