@@ -53,6 +53,8 @@ class FakeSso:
         self.calls: list[httpx.Request] = []
         self.delay = 0.0
         self.down_sids: set[str] = set()      # these session values time out, the others are answered
+        self.valid_body: str | bytes = "user01,Kim,DEV"     # the answer for a signed-on session (text or raw bytes)
+        self.content_type: str | None = None                # the answer's Content-Type for a signed-on session
         self.transport = httpx.MockTransport(self.handle)
 
     def sids(self) -> list[str]:
@@ -70,7 +72,11 @@ class FakeSso:
             return httpx.Response(200, text="OK,someone")
         key, _, sid = request.headers.get("cookie", "").partition("=")
         if key == KEY and sid in self.sessions:
-            return httpx.Response(200, text="user01,Kim,DEV")
+            if isinstance(self.valid_body, bytes) or self.content_type:
+                body = self.valid_body if isinstance(self.valid_body, bytes) else self.valid_body.encode("utf-8")
+                headers = {"content-type": self.content_type} if self.content_type else {}
+                return httpx.Response(200, content=body, headers=headers)
+            return httpx.Response(200, text=self.valid_body)
         return httpx.Response(200, text=f"{REJECT},")
 
 
@@ -343,12 +349,12 @@ def test_valid_by_form_field_or_query_sets_our_cookie(tmp_path, repo, sso_env, h
 def test_token_field_names_the_form_field(tmp_path, repo, sso_env, monkeypatch, logs):
     app, _ = _app(tmp_path, repo, FakeSso())
     assert _client(app).post("/valid", data={KEY: GOOD}).headers["location"] == "/?sso=ok"     # default: the cookie key
-    monkeypatch.setenv(sso.TOKEN_FIELD_ENV, "ssoToken")
+    monkeypatch.setenv(sso.TOKEN_FIELD_ENV, "exToken")
     app2, _ = _app(tmp_path / "2", repo, FakeSso())
     c = _client(app2)
-    r = c.post("/valid", data={"ssoToken": GOOD})
+    r = c.post("/valid", data={"exToken": GOOD})
     assert r.headers["location"] == "/?sso=ok" and r.headers["set-cookie"].startswith(f"sbmig_sso={GOOD};")
-    assert c.get(f"/valid?ssoToken={GOOD}").headers["location"] == "/?sso=ok"
+    assert c.get(f"/valid?exToken={GOOD}").headers["location"] == "/?sso=ok"
     # the cookie key is no longer the field name; the SSO cookie itself is still read first
     assert c.post("/valid", data={KEY: GOOD}).headers["location"].startswith(LOGIN)
     assert c.post("/valid", headers=_cookie(GOOD)).headers["location"] == "/?sso=ok"
@@ -790,12 +796,22 @@ def test_sso_probe_passes_and_prints_no_host_path_or_value(monkeypatch, sso_env)
     r, out = _probe(monkeypatch, fake, "--login")
     assert r.exit_code == 0, out
     assert f"{sso.BASE_URL_ENV}=set (https)" in out and f"{sso.RETURN_URL_ENV}=unset" in out
-    assert f"{sso.TOKEN_FIELD_ENV}=unset" in out
+    assert f"{sso.TOKEN_FIELD_ENV}=unset" in out and f"{sso.USER_FIELDS_ENV}=unset" in out
     assert "validcheck (random session value): status=200 fields=2 first field is the reject word: yes" in out
     assert "logincheck (random session value): status=200" in out
     assert "negative control: PASS" in out
     assert "sso.example.invalid" not in out and "/api/validcheck" not in out and KEY not in out
     assert len(fake.calls) == 2 and str(fake.calls[1].url).endswith("/api/logincheck")
+
+
+def test_sso_probe_names_the_user_fields_key_and_nothing_else_changes(monkeypatch, sso_env):
+    fake = FakeSso()
+    fake.valid_body = "kim01,E0000001"
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id,2=emp_no")
+    r, out = _probe(monkeypatch, fake)
+    assert r.exit_code == 0, out
+    assert f"{sso.USER_FIELDS_ENV}=set" in out and "user_id" not in out and "sso user:" not in out
+    assert "negative control: PASS" in out and len(fake.calls) == 1
 
 
 def test_sso_probe_fails_when_the_endpoint_never_rejects(monkeypatch, sso_env):
@@ -855,3 +871,255 @@ def test_the_shipped_configmap_carries_placeholders_that_refuse_to_start(tmp_pat
     from sbmig.web import contract
     assert not [n for n in contract.env_pins(PACKAGE_ROOT, ["artifacts.local-e2e.yml"], dict(keys))
                 if n.startswith("SBMIG_SSO_")]
+
+
+# ── user fields in the operator log ───────────────────────────────────────────────────────────────────────────────
+
+FIELD = "exToken"
+USER_LINE = "sso user: "
+
+
+def _user_lines(records: list[logging.LogRecord]) -> list[str]:
+    # the fixture listens on several loggers of one hierarchy: a propagated record arrives more than once
+    unique = list({id(r): r for r in records}.values())
+    return [m for m in _messages(unique) if m.startswith(USER_LINE)]
+
+
+def _settings(**kw) -> SsoSettings:
+    return SsoSettings(base_url=BASE, valid_path="/v", login_path="", redirect_url=LOGIN, cookie=KEY, return_url="",
+                       **kw)
+
+
+def test_user_fields_setting_good_value_keeps_the_order(sso_env, monkeypatch):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, " 3 = dept_name , 1=user_id,2= emp_no ,12=mail, ")
+    s = SsoSettings.from_env()
+    assert s.user_fields == ((3, "dept_name"), (1, "user_id"), (2, "emp_no"), (12, "mail"))
+    assert s.describe().endswith(", user fields 4")
+    assert sso.USER_FIELDS_ENV in sso.ALL_ENVS and sso.USER_FIELDS_ENV not in sso.SWITCH_ENVS
+
+
+@pytest.mark.parametrize("value", [
+    "0=verdict", "x=user_id", "100=user_id", "1=user id", "1=" + "a" * 41, "1=user_id,1=emp_no",
+    "1=user_id,2=USER_ID", ",".join(f"{i}=f{i}" for i in range(1, 34)), "1=user_id,dept_name", "1=", "=user_id",
+    "１=user_id", "1=사번",
+])
+def test_user_fields_setting_refusals_name_the_key_never_the_value(sso_env, monkeypatch, value):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, value)
+    with pytest.raises(SsoConfigError) as e:
+        SsoSettings.from_env()
+    msg = str(e.value)
+    assert sso.USER_FIELDS_ENV in msg and sso.USER_FIELDS_RULE in msg and msg.count("\n") == 0
+    assert value not in msg
+    for part in value.split(","):
+        label = part.partition("=")[2]
+        if len(label) > 2:
+            assert label not in msg, label
+
+
+def test_user_fields_setting_placeholder_and_alone(sso_env, monkeypatch):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "CHANGE_ME_SSO_USER_FIELDS")
+    with pytest.raises(SsoConfigError, match=f"still CHANGE_ME in .*{sso.USER_FIELDS_ENV}") as e:
+        SsoSettings.from_env()
+    assert "CHANGE_ME_SSO_USER_FIELDS" not in str(e.value)
+    # alone it does not switch SSO on
+    for k in sso_env:
+        monkeypatch.delenv(k)
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
+    assert SsoSettings.from_env() is None
+    # 32 entries are allowed, an empty value is off
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, ",".join(f"{i}=f{i}" for i in range(1, 33)))
+    for k, v in sso_env.items():
+        monkeypatch.setenv(k, v)
+    assert len(SsoSettings.from_env().user_fields) == 32
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "  ")
+    assert SsoSettings.from_env().user_fields == ()
+
+
+def test_user_fields_unset_writes_no_user_line(tmp_path, repo, sso_env, logs):
+    assert SsoSettings.from_env().describe().endswith(", user fields off")
+    app, _ = _app(tmp_path, repo, FakeSso())
+    c = _client(app)
+    assert c.get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    assert c.post("/valid", data={KEY: SECRET}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == [] and app.state.sso.settings.user_fields == ()
+
+
+def test_user_line_once_per_session_through_valid(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.TOKEN_FIELD_ENV, FIELD)
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "3=dept_name,1=user_id,4=mail")
+    fake = FakeSso(sessions={GOOD, "good-session-2"})
+    fake.valid_body = "OK,kim01,E0000001,개발1팀,someone@example.invalid"
+    app, clock = _app(tmp_path, repo, fake)
+    c = _client(app)
+    assert c.post("/valid", data={FIELD: GOOD}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == [
+        "sso user: dept_name=개발1팀, user_id=kim01, mail=someone@example.invalid (answer items: 5)"]
+    rec = next(r for r in logs if r.getMessage().startswith(USER_LINE))
+    assert rec.name == "sbmig.web.sso" and rec.levelno == logging.INFO
+    # the same session again, and after the remembered verdict expired: no second line
+    assert c.post("/valid", data={FIELD: GOOD}).headers["location"] == "/?sso=ok"
+    assert c.get("/api/runs", headers=_cookie(GOOD, "sbmig_sso")).status_code == 200
+    clock.now += 61
+    assert c.get("/api/runs", headers=_cookie(GOOD, "sbmig_sso")).status_code == 200
+    assert fake.sids().count(GOOD) == 2 and len(_user_lines(logs)) == 1
+    # another session writes its own line
+    assert c.post("/valid", data={FIELD: "good-session-2"}).headers["location"] == "/?sso=ok"
+    assert len(_user_lines(logs)) == 2
+
+
+def test_user_line_once_per_session_through_the_sso_cookie(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
+    fake = FakeSso()
+    fake.valid_body = "OK,kim01"
+    app, clock = _app(tmp_path, repo, fake)
+    c = _client(app)
+    for _ in range(3):
+        assert c.get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    clock.now += 61
+    assert c.get("/", headers=_cookie(GOOD)).status_code == 200
+    assert _user_lines(logs) == ["sso user: user_id=kim01 (answer items: 2)"]
+    assert c.get("/api/runs", headers=_cookie(SECRET)).status_code == 200
+    assert len(_user_lines(logs)) == 2
+
+
+def test_user_info_absent_and_empty():
+    a = SsoAnswer(200, b"OK,kim01,  ,")
+    assert sso.user_info(a, ((1, "user_id"), (2, "emp_no"), (3, "dept_name"), (9, "mail"))) == [
+        ("user_id", "kim01"), ("emp_no", "(empty)"), ("dept_name", "(empty)"), ("mail", "(absent)")]
+    assert sso.user_info(a, ()) == []
+    assert sso.user_info(SsoAnswer(200, b""), ((1, "user_id"),)) == [("user_id", "(absent)")]
+
+
+def test_user_info_items_that_name_themselves_lose_the_name():
+    a = SsoAnswer(200, "OK, user_id=kim01 ,Mail : someone@example.invalid,emp_no=,dept_name:개발1팀=x".encode())
+    assert sso.user_info(a, ((1, "user_id"), (2, "mail"), (3, "emp_no"), (4, "dept_name"), (1, "Other"))) == [
+        ("user_id", "kim01"), ("mail", "someone@example.invalid"), ("emp_no", "(empty)"), ("dept_name", "개발1팀=x"),
+        ("Other", "user_id=kim01")]
+
+
+def test_user_info_keeps_one_line(tmp_path, repo, sso_env, monkeypatch, logs):
+    a = SsoAnswer(200, "OK,a\r\nb\x1bc\u2028d\u202ee\x00f,".encode() + ("가" * 500).encode())
+    pairs = sso.user_info(a, ((1, "user_id"), (2, "dept_name")))
+    assert pairs[0] == ("user_id", "a??b?c?d?e?f")
+    assert pairs[1] == ("dept_name", "가" * 120 + "…")
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
+    fake = FakeSso()
+    fake.valid_body = "OK,kim\r\n01 INFO forged line\u2028x"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    line, = _user_lines(logs)
+    assert "\n" not in line and "\r" not in line and "\u2028" not in line
+    assert line == "sso user: user_id=kim??01 INFO forged line?x (answer items: 2)"
+
+
+@pytest.mark.parametrize("raw, charset, expected", [
+    ("OK,kim01,개발1팀".encode(), None, "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), None, "개발1팀"),
+    ("OK,kim01,개발1팀".encode("euc-kr"), "euc-kr", "개발1팀"),
+    ("OK,kim01,개발1팀".encode(), "iso-8859-1", "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), "ISO-8859-1", "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), "windows-1252", "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), "us-ascii", "개발1팀"),
+    ("OK,kim01,개발1팀".encode(), "euc-kr", "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), "x-no-such-codec", "개발1팀"),
+    ("OK,kim01,개발1팀".encode("cp949"), "undefined", "개발1팀"),
+    (b"OK,kim01,\xff\xfe\xff", "undefined", "\ufffd"),
+    ("OK,kim01,개발1팀".encode("utf-8-sig"), None, "개발1팀"),
+    (b"OK,kim01,\xff\xfe\xff", None, "\ufffd"),
+])
+def test_user_info_decoding(raw, charset, expected):
+    pairs = sso.user_info(SsoAnswer(200, raw, charset=charset), ((2, "dept_name"),))
+    assert expected in pairs[0][1]
+
+
+def test_user_info_never_raises_on_a_codec_that_refuses_to_decode():
+    assert sso.user_info(SsoAnswer(200, b"OK,a,b", None, "undefined"), ((1, "x"),)) == [("x", "a")]
+
+
+def test_user_info_bytes_no_codec_takes_give_replacement_characters():
+    pairs = sso.user_info(SsoAnswer(200, b"OK,\xff\xff\xff"), ((1, "dept_name"),))
+    assert pairs == [("dept_name", "\ufffd\ufffd\ufffd")]
+
+
+@pytest.mark.parametrize("ctype, kept", [
+    ("text/plain; charset=EUC-KR", "euc-kr"),
+    ("text/plain; charset=x-no-such-codec", None),
+    ("text/plain", None),
+    (None, None),
+])
+def test_the_answer_keeps_a_known_declared_charset(ctype, kept):
+    def handle(request):
+        return httpx.Response(200, content="OK,kim01,개발1팀".encode("euc-kr"),
+                              headers={"content-type": ctype} if ctype else {})
+
+    client = SsoClient(_settings(), transport=httpx.MockTransport(handle))
+    a = asyncio.run(client.valid_check(GOOD))
+    assert a.charset == kept
+    # an unknown declared charset falls back (CP949 reads the bytes); judge is unchanged
+    assert sso.user_info(a, ((2, "dept_name"),)) == [("dept_name", "개발1팀")] and judge(a) == VALID
+
+
+def test_user_line_end_to_end_with_a_container_default_charset(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "2=dept_name")
+    fake = FakeSso()
+    fake.valid_body = "OK,kim01,개발1팀".encode("cp949")
+    fake.content_type = "text/plain;charset=ISO-8859-1"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    assert _user_lines(logs) == ["sso user: dept_name=개발1팀 (answer items: 3)"]
+
+
+def test_user_line_end_to_end_with_a_declared_charset(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "2=dept_name")
+    fake = FakeSso()
+    fake.valid_body = "OK,kim01,개발1팀".encode("euc-kr")
+    fake.content_type = "text/plain;charset=euc-kr"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    assert _user_lines(logs) == ["sso user: dept_name=개발1팀 (answer items: 3)"]
+
+
+@pytest.mark.parametrize("case", ["rejected", "unavailable", "self-check"])
+def test_no_user_line_without_a_final_valid_verdict(tmp_path, repo, sso_env, monkeypatch, logs, case):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
+    fake = FakeSso()
+    if case == "unavailable":
+        fake.mode = "down"
+    elif case == "self-check":
+        fake.mode = "always"
+    app, _ = _app(tmp_path, repo, fake)
+    c = _client(app)
+    sid = "unknown-session" if case == "rejected" else GOOD
+    assert c.get("/api/runs", headers=_cookie(sid)).status_code in (401, 503)
+    assert c.post("/valid", data={KEY: sid}).status_code in (303, 503)
+    assert _user_lines(logs) == []
+
+
+def test_the_session_value_echoed_in_a_named_item_is_never_logged(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id,2=sid_copy,3=sid_inside,4=sid_named")
+    fake = FakeSso()
+    fake.valid_body = f"OK,kim01,{SECRET},x{SECRET}y,sid_named={SECRET}"
+    app, _ = _app(tmp_path, repo, fake)
+    c = _client(app)
+    assert c.post("/valid", data={KEY: SECRET}).headers["location"] == "/?sso=ok"
+    expected = ("sso user: user_id=kim01, sid_copy=(session value), sid_inside=x(session value)y, "
+                "sid_named=(session value) (answer items: 5)")
+    assert _user_lines(logs) == [expected]
+    text = "\n".join(_messages(logs)) + "\n".join(str(r.args) for r in logs) + "\n".join(str(r.msg) for r in logs)
+    assert SECRET not in text
+
+
+def test_a_failure_inside_the_extraction_keeps_the_verdict_valid(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
+
+    def boom(*a, **k):
+        raise RuntimeError("kim01 must not show")
+
+    monkeypatch.setattr(sso, "user_info", boom)
+    app, _ = _app(tmp_path, repo, FakeSso())
+    c = _client(app)
+    assert c.get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    assert c.post("/valid", data={KEY: GOOD}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == []
+    assert "sso: user fields not written (RuntimeError)" in _messages(logs)
+    assert not any("kim01" in m for m in _messages(logs))

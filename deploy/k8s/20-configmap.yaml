@@ -85,6 +85,7 @@ data:
   # SBMIG_SSO_RECHECK_SECONDS: "60"            # 통과한 세션을 다시 확인하기까지의 초. 그동안은 SSO 서버에 묻지 않는다
   # SBMIG_SSO_SELF_CHECK: "1"                  # 0 = 처음 한 번 임의 값으로 하는 대조 확인을 끈다(권하지 않는다)
   # SBMIG_SSO_CA_FILE: "/etc/ssl/company-ca.pem"   # https SSO 서버의 사내 CA 묶음. 없으면 REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, SSL_CERT_FILE 순
+  # SBMIG_SSO_USER_FIELDS: "1=user_id,2=dept_name"   # 로그인한 사람의 validcheck 답 항목을 웹 파드 로그 `sso user:` 줄에 남긴다(<번호>=<이름>, 세션마다 한 번). 개인정보라 필요할 때만 적는다
   # 클러스터에서 프록시로 나가야 할 때만(웹 파드와 Job 파드가 같이 읽는다). 사내 게이트웨이 / Nexus 는 보통 NO_PROXY 에 둔다
   # HTTP_PROXY: "http://<프록시 호스트>:<포트>"
   # HTTPS_PROXY: "http://<프록시 호스트>:<포트>"

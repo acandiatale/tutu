@@ -2385,3 +2385,20 @@ on Spring Boot 4.1.0 with the JDBC starter on the classpath; with `spring-jdbc` 
 | Reports | group and four sentences in both renderers | `tests/report/test_upgrade_transactions_report.py` (7) | done |
 | Fixture | `fw-upgrade-txmanagers` on the real pipeline (exit 0, 0 LLM, the line, the item, the war starts); `fw-upgrade-basic` unchanged | `scripts/e2e.py --only …` PASS both | done |
 | Not checked | real framework projects (JPA, JTA, a project that already names its manager in `@Transactional`) | the first company runs | open |
+
+## Status — 2026-12-10, the SSO answer's user fields in the operator log (v2.1z-du)
+
+The user, after the first tries at the company: the validcheck answer of a signed-on session carries the person's
+attributes after the verdict item, and chosen ones should be visible in the log ("이거 추출해서 로그로 좀 보여지게 해줘").
+Which item is what is the company's layout, so it is a setting and the code holds no attribute name. Contract
+`docs/INTERFACES.md` "v2.1z-du", operators `agent-doc/22-web-sso.md` §1 / §6, `deploy/ENV.md`.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| Setting | `SBMIG_SSO_USER_FIELDS` = `<index>=<label>,…` (index 1 to 99, the operator's own labels, at most 32); a bad value refuses the start naming the key and the rule, never the value; alone it does not switch SSO on; unset = everything as before | `tests/web/test_sso.py` | done |
+| Extraction | `user_info`: UTF-8 first, then a declared charset that is not a container default, then CP949; `(absent)` / `(empty)`; an item that names itself loses the name; one line stays one line (control and format characters `?`, 120 characters) | `tests/web/test_sso.py`; the PM's probes (17 declared charsets, 64 KiB bodies) | done |
+| The log line | `sso user: <label>=<value>, … (answer items: n)` once per session value per process, only for a final valid verdict; a failure inside the extraction leaves the verdict valid | `tests/web/test_sso.py` | done |
+| The session value | an echoed session value reads `(session value)`, also inside a longer item | `tests/web/test_sso.py` | done |
+| Deploy and docs | a commented optional line in `sbmig-env` (20), `deploy/ENV.md`, `.env.example`, `agent-doc/22-web-sso.md` | `tests/deploy`, `tests/docs` | done |
+| Not checked | the real answer: whether its items carry their names, its charset, whether an item echoes the session | the next company try (the `sso user:` line) | open |
+| Not built | the person on the page, in a run or a report; per-account run lists | not asked | open |

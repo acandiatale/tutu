@@ -22,14 +22,19 @@ Pieces:
   query parameter named `SBMIG_SSO_TOKEN_FIELD`, default the cookie key; a body that is not a form, over 64 KiB or not
   UTF-8 counts as no form, and the `sso return:` line says `content_type=<form|other|none>`); other requests need a valid SSO cookie or our `sbmig_sso` cookie.
   Redirect targets are only the configured login address and `/?sso=ok`.
+* User fields (optional, `SBMIG_SSO_USER_FIELDS` = `<index>=<label>,...`): `user_info(answer, fields)` reads the named
+  comma items of a validcheck answer (UTF-8, else the declared charset unless a single-byte default, else CP949); `SsoChecker` writes them as one
+  `sso user: ...` line once per session value per process, only for a final verdict valid; a value equal to the sid
+  reads `(session value)`. Unset: no extra decode, no extra line.
 
 The session value (sid) never appears in a log line, an exception text, a page, a redirect URL or a response body: log
-lines carry names, counts and verdicts only. `install_access_log_filter` hides the query string of `/valid` in uvicorn's
+lines carry names, counts and verdicts, plus the answer items an operator named in `SBMIG_SSO_USER_FIELDS`. `install_access_log_filter` hides the query string of `/valid` in uvicorn's
 access log for the same reason.
 """
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import http.cookiejar
 import logging
@@ -39,6 +44,7 @@ import secrets
 import socket
 import ssl
 import time
+import unicodedata
 from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -63,10 +69,12 @@ RECHECK_ENV = "SBMIG_SSO_RECHECK_SECONDS"
 SELF_CHECK_ENV = "SBMIG_SSO_SELF_CHECK"
 CA_FILE_ENV = "SBMIG_SSO_CA_FILE"
 TOKEN_FIELD_ENV = "SBMIG_SSO_TOKEN_FIELD"   # /valid에서 세션 값을 싣는 폼 필드와 쿼리 파라미터 이름. 없으면 쿠키 이름
+USER_FIELDS_ENV = "SBMIG_SSO_USER_FIELDS"   # 로그에 남길 validcheck 답 항목. `<번호>=<이름>`을 쉼표로 나열한다
 # 이 중 하나라도 값이 있으면 SSO를 켠 것으로 본다
 SWITCH_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV)
 ALL_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV, COOKIE_ENV, RETURN_URL_ENV,
-            REDIR_PARAM_ENV, REJECT_WORD_ENV, RECHECK_ENV, SELF_CHECK_ENV, CA_FILE_ENV, TOKEN_FIELD_ENV)
+            REDIR_PARAM_ENV, REJECT_WORD_ENV, RECHECK_ENV, SELF_CHECK_ENV, CA_FILE_ENV, TOKEN_FIELD_ENV,
+            USER_FIELDS_ENV)
 URL_ENVS = (BASE_URL_ENV, REDIRECT_URL_ENV, RETURN_URL_ENV)
 # 서버가 쓰는 CA 묶음을 찾는 순서. requests가 읽는 두 변수도 따른다
 CA_ENVS = (CA_FILE_ENV, "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
@@ -90,6 +98,11 @@ LOOP_TABLE_MAX = 10_000
 UNAVAILABLE_LOG_S = 30.0
 MAX_LOGGED_NAMES = 20
 MAX_NAME_LEN = 40
+MAX_USER_FIELDS = 32
+MAX_USER_INDEX = 99
+MAX_USER_VALUE = 120                      # 로그 줄에 남기는 항목 값의 최대 글자 수. 넘으면 자르고 …를 붙인다
+USER_FIELDS_RULE = ("not a list of <index>=<label>: index 1 to 99, label of [A-Za-z0-9_.-] 1 to 40 characters, "
+                    "no index or label twice, at most 32")
 
 VALID, INVALID, UNAVAILABLE = "valid", "invalid", "unavailable"
 
@@ -98,6 +111,12 @@ _TOKEN_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}")                    
 _FIELD_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")                                     # /valid 폼 필드 이름
 _HOST_RE = re.compile(r"[A-Za-z0-9.:\-\[\]]{1,255}")
 _NAME_SAFE = re.compile(r"[^A-Za-z0-9_.-]")
+_LABEL_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+_INDEX_RE = re.compile(r"[0-9]{1,2}")
+# 로그 한 줄을 깨거나 숨은 글자를 넣을 수 있는 문자 종류. 모두 ?로 바꾼다
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
+# 서블릿 컨테이너가 스스로 붙이는 1바이트 charset. 어떤 바이트든 읽혀서 한글이 깨지므로 선언되어 있어도 쓰지 않는다
+SINGLE_BYTE_DEFAULTS = frozenset({"iso8859-1", "ascii", "cp1252"})
 
 
 class SsoConfigError(ValueError):
@@ -111,6 +130,31 @@ def valid_sid(value: str | None) -> bool:
 
 def _env(environ: Mapping[str, str], name: str) -> str:
     return (environ.get(name) or "").strip()
+
+
+def parse_user_fields(value: str) -> tuple[tuple[int, str], ...] | None:
+    """``SBMIG_SSO_USER_FIELDS`` 값을 (번호, 이름) 목록으로 읽는다. 규칙에 맞지 않으면 None을 반환한다.
+    - 항목은 쉼표로 나누고 `<번호>=<이름>` 모양이다. 앞뒤 공백과 빈 항목은 무시한다
+    - 번호는 1~99, 이름은 `[A-Za-z0-9_.-]` 1~40자다
+    - 같은 번호나 같은 이름(대소문자 무시)이 두 번 오거나 32개를 넘으면 틀린 값이다"""
+    out: list[tuple[int, str]] = []
+    labels: set[str] = set()
+    for entry in value.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        index, sep, label = entry.partition("=")
+        index, label = index.strip(), label.strip()
+        if not sep or not _INDEX_RE.fullmatch(index) or not _LABEL_RE.fullmatch(label):
+            return None
+        n = int(index)
+        if not 1 <= n <= MAX_USER_INDEX or n in {i for i, _ in out} or label.casefold() in labels:
+            return None
+        out.append((n, label))
+        labels.add(label.casefold())
+        if len(out) > MAX_USER_FIELDS:
+            return None
+    return tuple(out)
 
 
 def _join(base: str, path: str) -> str:
@@ -139,6 +183,7 @@ class SsoSettings:
     ca_file: str | None = None
     token_field: str = ""
     ca_source: str = "default"
+    user_fields: tuple[tuple[int, str], ...] = ()
 
     @staticmethod
     def enabled(environ: Mapping[str, str] | None = None) -> bool:
@@ -171,6 +216,13 @@ class SsoSettings:
             bad.append(f"{TOKEN_FIELD_ENV} (not a field name of [A-Za-z0-9_.-], 1 to 64 characters)")
         if v[REDIR_PARAM_ENV] and not _TOKEN_RE.fullmatch(v[REDIR_PARAM_ENV]):
             bad.append(f"{REDIR_PARAM_ENV} (not a parameter name)")
+        user_fields: tuple[tuple[int, str], ...] = ()
+        if v[USER_FIELDS_ENV] and USER_FIELDS_ENV not in placeholder:
+            parsed = parse_user_fields(v[USER_FIELDS_ENV])
+            if parsed is None:
+                bad.append(f"{USER_FIELDS_ENV} ({USER_FIELDS_RULE})")
+            else:
+                user_fields = parsed
         recheck = DEFAULT_RECHECK_S
         if v[RECHECK_ENV]:
             if re.fullmatch(r"\d{1,6}", v[RECHECK_ENV]):
@@ -209,7 +261,7 @@ class SsoSettings:
                    redir_param=v[REDIR_PARAM_ENV] or DEFAULT_REDIR_PARAM,
                    reject_word=v[REJECT_WORD_ENV] or DEFAULT_REJECT_WORD, recheck_seconds=recheck,
                    self_check=self_check, ca_file=ca_file, ca_source=ca_source,
-                   token_field=v[TOKEN_FIELD_ENV] or v[COOKIE_ENV])
+                   token_field=v[TOKEN_FIELD_ENV] or v[COOKIE_ENV], user_fields=user_fields)
 
     def url(self, path: str) -> str:
         """SSO 기본 주소 뒤에 경로를 붙인 주소를 반환한다."""
@@ -226,7 +278,8 @@ class SsoSettings:
                 f"{'set' if self.login_path else 'unset'}, return URL "
                 f"{'from ' + RETURN_URL_ENV if self.return_url else 'from the request Host'}, recheck "
                 f"{self.recheck_seconds} s, form field "
-                f"{'from ' + TOKEN_FIELD_ENV if self.token_field != self.cookie else 'named like the cookie'}, self-check {'on' if self.self_check else 'off'}, CA bundle {self.ca_source}")
+                f"{'from ' + TOKEN_FIELD_ENV if self.token_field != self.cookie else 'named like the cookie'}, self-check {'on' if self.self_check else 'off'}, CA bundle {self.ca_source}, "
+                f"user fields {len(self.user_fields) or 'off'}")
 
 
 @dataclass(frozen=True)
@@ -236,6 +289,7 @@ class SsoAnswer:
     status: int | None
     body: bytes = b""
     error: str | None = None
+    charset: str | None = None
 
     def first_field(self) -> str:
         """본문의 첫 번째 쉼표 항목을 반환한다. BOM과 앞뒤 공백은 지운다."""
@@ -272,6 +326,69 @@ def judge(answer: SsoAnswer, reject_word: str = DEFAULT_REJECT_WORD) -> str:
     if first.startswith("<"):
         return UNAVAILABLE
     return VALID
+
+
+def _answer_items(answer: SsoAnswer) -> list[str]:
+    """답 본문을 글자로 읽어 쉼표 항목으로 나눈다. UTF-8, 선언된 charset, CP949 순으로 읽는다.
+    선언된 charset이 컨테이너 기본값 같은 1바이트 charset이면 건너뛴다. 모두 안 되면 깨진 글자를 바꿔 읽는다."""
+    text = None
+    for enc in ("utf-8", _declared_charset(answer.charset), "cp949"):
+        if not enc:
+            continue
+        try:
+            text = answer.body.decode(enc)
+            break
+        except (ValueError, LookupError):
+            # UnicodeError도 ValueError다. 다음 방법으로 읽는다
+            continue
+    if text is None:
+        text = answer.body.decode("utf-8", errors="replace")
+    text = text.lstrip("\ufeff").strip()
+    return text.split(",") if text else []
+
+
+def _declared_charset(name: str | None) -> str | None:
+    if not name:
+        return None
+    try:
+        return None if codecs.lookup(name).name in SINGLE_BYTE_DEFAULTS else name
+    except (LookupError, ValueError, TypeError):
+        return None
+
+
+def _clean_value(value: str) -> str:
+    out = "".join("?" if unicodedata.category(ch) in _UNSAFE_CATEGORIES else ch for ch in value)
+    return out if len(out) <= MAX_USER_VALUE else out[:MAX_USER_VALUE] + "…"
+
+
+def user_info(answer: SsoAnswer, fields: tuple[tuple[int, str], ...] | list[tuple[int, str]],
+              sid: str | None = None) -> list[tuple[str, str]]:
+    """validcheck 답에서 운영자가 이름 붙인 항목을 (이름, 값) 목록으로 꺼낸다. 예외를 던지지 않는다.
+    - 항목이 없으면 `(absent)`, 비었으면 `(empty)`다
+    - 항목이 `<이름>=값`이나 `<이름>: 값` 모양이면 이름 부분을 뗀다
+    - 줄바꿈이나 제어 문자는 ?로 바꾸고 120자를 넘으면 자른다
+    - 값이 세션 값(``sid``)과 같으면 `(session value)`로 쓴다"""
+    if not fields:
+        return []
+    items = _answer_items(answer)
+    out: list[tuple[str, str]] = []
+    for index, label in fields:
+        if index >= len(items):
+            out.append((label, "(absent)"))
+            continue
+        item = items[index].strip().lstrip("\ufeff").strip()
+        named = re.match(rf"{re.escape(label)}\s*[=:]", item, re.IGNORECASE)
+        if named:
+            item = item[named.end():].strip()
+        if not item:
+            value = "(empty)"
+        elif sid and item == sid:
+            value = "(session value)"
+        else:
+            # 세션 값이 값 안에 섞여 와도 로그에는 남기지 않는다
+            value = _clean_value(item.replace(sid, "(session value)") if sid else item)
+        out.append((label, value))
+    return out
 
 
 def transport_reason(exc: BaseException) -> str:
@@ -342,7 +459,7 @@ class SsoClient:
                     body += chunk
                     if len(body) >= MAX_BODY:
                         break
-                return SsoAnswer(resp.status_code, bytes(body[:MAX_BODY]))
+                return SsoAnswer(resp.status_code, bytes(body[:MAX_BODY]), charset=_known_charset(resp))
         except Exception as e:  # noqa: BLE001 - 연결 실패는 판정 unavailable이다. 예외 문장은 남기지 않는다
             return SsoAnswer(None, b"", transport_reason(e))
 
@@ -366,6 +483,18 @@ class SsoClient:
                 log.debug("sso: client not closed (%s)", type(e).__name__)
 
 
+def _known_charset(resp: httpx.Response) -> str | None:
+    """응답 Content-Type의 charset을 소문자로 반환한다. 없거나 Python이 모르는 이름이면 None이다."""
+    try:
+        name = resp.charset_encoding
+        if not name:
+            return None
+        codecs.lookup(name)
+        return name.strip().lower()
+    except (LookupError, ValueError, TypeError):
+        return None
+
+
 def _sid_key(sid: str) -> str:
     return hashlib.sha256(sid.encode("utf-8")).hexdigest()
 
@@ -385,6 +514,7 @@ class SsoChecker:
         self._control_at: float | None = None
         self._control_task: asyncio.Future | None = None
         self._unavailable_logged = -1e18
+        self._users_logged: OrderedDict[str, None] = OrderedDict()   # 사용자 줄을 이미 남긴 세션 값의 sha256
         self.remote_calls = 0
 
     async def verdict(self, sid: str) -> str:
@@ -419,8 +549,25 @@ class SsoChecker:
             self._note_unavailable("the self-check has not passed (validcheck cannot tell sessions apart)")
         elif v == UNAVAILABLE:
             self._note_unavailable(answer.reason())
+        if v == VALID and self.settings.user_fields:
+            self._note_user(key, sid, answer)
         self._store(key, v)
         return v
+
+    def _note_user(self, key: str, sid: str, answer: SsoAnswer) -> None:
+        # 세션 값마다 프로세스에서 한 번만 남긴다. 실패해도 판정은 그대로 valid다
+        if key in self._users_logged:
+            return
+        try:
+            pairs = user_info(answer, self.settings.user_fields, sid=sid)
+            items = len(_answer_items(answer))
+            log.info("sso user: %s (answer items: %d)", ", ".join(f"{label}={value}" for label, value in pairs), items)
+        except Exception as e:  # noqa: BLE001 - 항목을 못 읽어도 로그인은 막지 않는다. 예외 종류만 남긴다
+            log.debug("sso: user fields not written (%s)", type(e).__name__)
+            return
+        while len(self._users_logged) >= CACHE_MAX:
+            self._users_logged.popitem(last=False)
+        self._users_logged[key] = None
 
     def _store(self, key: str, v: str) -> None:
         ttl = {VALID: self.settings.recheck_seconds,

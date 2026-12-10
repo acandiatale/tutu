@@ -14,7 +14,7 @@ split a file that grows past that.
 | `working-rules.md` | reading order and document rules, working mode, tests, disk walls, Korean comments, review lessons |
 | `status-and-follow-ups.md` | the status of 2026-10-27 and the known follow-ups the user decides |
 | `deploy.md` | image, Kubernetes manifests, Job dispatch, Main and Worker, image pulls |
-| `web-ui.md` | run flows on the page, upload names, LangGraph engine and web UI, admin page, safe sweep |
+| `web-ui.md` | run flows on the page, upload names, LangGraph engine and web UI, admin page, safe sweep, company SSO sign-on |
 | `reports.md` | Korean guide, code-change view, the `build=` token, report and download names |
 | `build-and-llm.md` | Maven settings and the HTTP blocker, the LLM client, recipe ladder, as-is JDK, pomless jars |
 | `intake-checks.md` | Struts 1 refusal, bundled jars found by name |

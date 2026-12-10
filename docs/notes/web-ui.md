@@ -70,3 +70,25 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   single file over 512 MiB is left out and listed in `SKIPPED.txt`, a growing log is copied up to its size at the start; the
   page asks `…/logs/check` first and says why in Korean. The site token guard still applies in front. Contract:
   `docs/INTERFACES.md` "v2.1z-ao" / "v2.1z-ap".
+
+### Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)
+- **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**, the
+  user: "SSO 처리를 하자" and, after the first tries at the company, "valid path로 인증조회를 하면 사용자 정보를 주네 … 이거
+  추출해서 로그로 좀 보여지게 해줘". `sbmig/web/sso.py` is the whole feature (settings `SBMIG_SSO_*`, `SsoClient`, `judge`,
+  `SsoChecker`, `SsoGuard`, `sbmig sso-probe`); contract `docs/INTERFACES.md` "v2.1z-ds" / "v2.1z-du", operators
+  `agent-doc/22-web-sso.md`. Rules: (1) **every company value is a setting**: the SSO host, the paths, the cookie key,
+  the form field that carries the session, and which answer item is what (`SBMIG_SSO_USER_FIELDS=<index>=<label>,…`,
+  the labels are the operator's words). The code, the tests and the docs hold none of them (tests use
+  `EXAMPLE-SESSION-ID`, `exToken`, `*.example.invalid`, labels like `user_id`). (2) **The session value appears in no
+  log line, exception text, page, redirect or body.** An answer item is logged only when the operator named it, once
+  per session value per process, cleaned to one line; an echoed session value reads `(session value)`. The key unset
+  = the behaviour of before, byte for byte. (3) SSO on is the only door and fails closed: a missing key or a
+  `CHANGE_ME` left refuses the start, and a positive verdict is trusted only after validcheck refused a random value.
+  (4) Text from the SSO server is read as UTF-8 first, then by a declared charset that is not a container default,
+  then as CP949: a declared single-byte charset decodes any bytes without an error and would turn Korean into
+  noise before a fallback is reached. (5) `user_info` and its log line are all there is of identity: nothing is
+  stored, shown on the page or attached to a run (per-account run lists are not built: not asked). Seen at the
+  company: the session came back to `/valid` as a form field, not as a browser cookie, and the `sso return:` line
+  (names and counts only) is what told us. **Lesson:** for an outside system nobody here can call, ship the log
+  line that shows the SHAPE of what arrived with the first version; each company try then answers the next
+  question without a new build, and the operator's next request (these fields) came from reading one.
