@@ -1195,3 +1195,73 @@ def test_a_failure_inside_the_extraction_keeps_the_verdict_valid(tmp_path, repo,
     assert _user_lines(logs) == []
     assert "sso: user fields not written (RuntimeError)" in _messages(logs)
     assert not any("kim01" in m for m in _messages(logs))
+
+
+# ── percent-encoded items in the user line ───────────────────────────────────────────────────────────────────────
+
+
+def _pct(text: str, encoding: str = "utf-8") -> str:
+    """Every byte as %XX (what a server sends for a value it percent-encodes whole)."""
+    return "".join(f"%{b:02X}" for b in text.encode(encoding))
+
+
+DEPT = "개발1팀"
+
+
+def test_percent_encoded_korean_reads_as_korean_in_both_modes():
+    a = SsoAnswer(200, f"OK,{_pct(DEPT)},dept_name={_pct(DEPT)},{_pct(DEPT, 'cp949')},A%20B,a+b".encode())
+    assert sso.all_user_info(a) == [("1", DEPT), ("2", f"dept_name={DEPT}"), ("3", DEPT), ("4", "A B"), ("5", "a+b")]
+    assert sso.user_info(a, ((1, "dept"), (2, "dept_name"), (3, "dept_cp949"))) == [
+        ("dept", DEPT), ("dept_name", DEPT), ("dept_cp949", DEPT)]
+
+
+@pytest.mark.parametrize("item, shown", [
+    ("100%", "100%"),
+    ("50% off", "50% off"),
+    ("%zz", "%zz"),
+    ("%E", "%E"),
+    ("%41%", "%41%"),
+    ("%FF%FE%FD", "%FF%FE%FD"),          # bytes neither UTF-8 nor CP949 takes stay raw
+    ("%2541", "%41"),                    # decoded once
+    ("a+b%2Bc", "a+b+c"),                # not form encoding
+])
+def test_percent_decoding_rules(item, shown):
+    assert sso.all_user_info(SsoAnswer(200, f"OK,{item}".encode())) == [("1", shown)]
+
+
+def test_percent_encoded_control_characters_end_as_question_marks(tmp_path, repo, sso_env, logs):
+    a = SsoAnswer(200, b"OK,a%0D%0Ab%1Bc%E2%80%A8d%00e")
+    assert sso.all_user_info(a) == [("1", "a??b?c?d?e")]
+    assert sso.all_user_info(SsoAnswer(200, f"OK,{_pct('가' * 500)}".encode())) == [("1", "가" * 120 + "…")]
+    fake = FakeSso()
+    fake.valid_body = "OK,kim%0D%0A01 INFO forged%E2%80%A8x"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    line, = _user_lines(logs)
+    assert line == "sso user: 1=kim??01 INFO forged?x (answer items: 2)"
+    assert not any("\n" in r.getMessage() or "\r" in r.getMessage() for r in logs if r.name == "sbmig.web.sso")
+
+
+def test_a_percent_encoded_session_value_is_masked(tmp_path, repo, sso_env, monkeypatch, logs):
+    assert sso.all_user_info(SsoAnswer(200, f"OK,{_pct(SECRET)}".encode()), sid=SECRET) == [("1", "(session value)")]
+    fake = FakeSso()
+    fake.valid_body = f"OK,kim01,{_pct(SECRET)},x{_pct(SECRET)}y,{quote(SECRET, safe='')}"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).post("/valid", data={KEY: SECRET}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == [
+        "sso user: 1=kim01, 2=(session value), 3=x(session value)y, 4=(session value) (answer items: 5)"]
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "2=sid_copy")
+    app2, _ = _app(tmp_path / "2", repo, fake)
+    assert _client(app2).get("/api/runs", headers=_cookie(SECRET)).status_code == 200
+    assert "sso user: sid_copy=(session value) (answer items: 5)" in _user_lines(logs)
+    text = "\n".join(_messages(logs)) + "\n".join(str(r.args) for r in logs) + "\n".join(str(r.msg) for r in logs)
+    assert SECRET not in text and _pct(SECRET) not in text and quote(SECRET, safe="") not in text
+
+
+def test_percent_encoded_items_end_to_end_through_valid(tmp_path, repo, sso_env, logs):
+    fake = FakeSso()
+    fake.valid_body = f"OK,kim01,{_pct(DEPT)},{_pct('someone@example.invalid')},100%"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).post("/valid", data={KEY: GOOD}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == [
+        f"sso user: 1=kim01, 2={DEPT}, 3=someone@example.invalid, 4=100% (answer items: 5)"]

@@ -86,7 +86,9 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `CHANGE_ME` left refuses the start, and a positive verdict is trusted only after validcheck refused a random value.
   (4) Text from the SSO server is read as UTF-8 first, then by a declared charset that is not a container default,
   then as CP949: a declared single-byte charset decodes any bytes without an error and would turn Korean into
-  noise before a fallback is reached. (5) `user_info` and its log line are all there is of identity: nothing is
+  noise before a fallback is reached. The real answer carried its Korean values percent-encoded (`cn=%ED…`): an
+  item is decoded only when every `%` is well-formed, once, BEFORE the cleaning (an encoded line break must still
+  end as `?`) and with the session value masked before and after the decoding. (5) `user_info` and its log line are all there is of identity: nothing is
   stored, shown on the page or attached to a run (per-account run lists are not built: not asked). Seen at the
   company: the session came back to `/valid` as a form field, not as a browser cookie, and the `sso return:` line
   (names and counts only) is what told us. **Lesson:** for an outside system nobody here can call, ship the log

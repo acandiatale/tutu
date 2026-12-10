@@ -26,7 +26,8 @@ Pieces:
   verdict item as one `sso user: ...` line, once per session value per process. `SBMIG_SSO_USER_FIELDS` unset or empty:
   every item (at most 32) labelled by its index (`all_user_info`); `<index>=<label>,...`: only the named items
   (`user_info`); `off`: no line, no extra decode. The answer is read as UTF-8, else the declared charset unless a
-  single-byte default, else CP949; a value holding the sid reads `(session value)`.
+  single-byte default, else CP949. An item that is well-formed percent-encoding is decoded once (bytes as UTF-8, else
+  CP949, else left as it arrived) before the cleaning; a value holding the sid, raw or decoded, reads `(session value)`.
 
 The session value (sid) never appears in a log line, an exception text, a page, a redirect URL or a response body: log
 lines carry names, counts and verdicts, plus the answer items of the `sso user:` line (`SBMIG_SSO_USER_FIELDS=off`
@@ -50,7 +51,7 @@ import unicodedata
 from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote_to_bytes, urlencode, urlsplit
 
 import httpx
 from starlette.requests import HTTPConnection, Request
@@ -115,6 +116,8 @@ _HOST_RE = re.compile(r"[A-Za-z0-9.:\-\[\]]{1,255}")
 _NAME_SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 _LABEL_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 _INDEX_RE = re.compile(r"[0-9]{1,2}")
+_PCT_MALFORMED = re.compile(r"%(?![0-9A-Fa-f]{2})")   # 뒤에 16진수 두 자리가 없는 %
+SID_MASK = "(session value)"
 # 로그 한 줄을 깨거나 숨은 글자를 넣을 수 있는 문자 종류. 모두 ?로 바꾼다
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
 # 서블릿 컨테이너가 스스로 붙이는 1바이트 charset. 어떤 바이트든 읽혀서 한글이 깨지므로 선언되어 있어도 쓰지 않는다
@@ -366,18 +369,39 @@ def _clean_value(value: str) -> str:
     return out if len(out) <= MAX_USER_VALUE else out[:MAX_USER_VALUE] + "…"
 
 
+def _percent_decode(item: str) -> str:
+    """퍼센트 인코딩된 항목을 한 번 풀어서 반환한다. 풀 수 없으면 받은 그대로 반환한다.
+    - 모든 `%` 뒤에 16진수 두 자리가 있을 때만 푼다. `100%` 같은 값은 그대로 둔다
+    - 풀린 바이트는 UTF-8, CP949 순으로 읽는다. `+`는 공백으로 바꾸지 않는다"""
+    if "%" not in item or _PCT_MALFORMED.search(item):
+        return item
+    raw = unquote_to_bytes(item)
+    for enc in ("utf-8", "cp949"):
+        try:
+            return raw.decode(enc)
+        except (ValueError, LookupError):
+            continue
+    return item
+
+
+def _mask_sid(text: str, sid: str | None) -> str:
+    # 세션 값이 값 안에 섞여 와도 로그에는 남기지 않는다
+    if not sid:
+        return text
+    return SID_MASK if text == sid else text.replace(sid, SID_MASK)
+
+
 def _user_value(item: str, sid: str | None, label: str | None = None) -> str:
     item = item.strip().lstrip("\ufeff").strip()
     if label is not None:
         named = re.match(rf"{re.escape(label)}\s*[=:]", item, re.IGNORECASE)
         if named:
             item = item[named.end():].strip()
-    if not item:
+    # 세션 값은 받은 글자에서 한 번, 퍼센트 인코딩을 푼 뒤에 한 번 더 가린다
+    value = _mask_sid(_percent_decode(_mask_sid(item, sid)), sid)
+    if not value:
         return "(empty)"
-    if sid and item == sid:
-        return "(session value)"
-    # 세션 값이 값 안에 섞여 와도 로그에는 남기지 않는다
-    return _clean_value(item.replace(sid, "(session value)") if sid else item)
+    return _clean_value(value)
 
 
 def all_user_info(answer: SsoAnswer, sid: str | None = None) -> list[tuple[str, str]]:

@@ -13288,19 +13288,26 @@ any kind, `UnicodeError` included, moves to the next). Why: a container default 
 CP949 is the common mislabel and a single-byte charset decodes any bytes, while valid UTF-8 is strong evidence on its
 own (Korean CP949 / EUC-KR text is practically never valid UTF-8). Then the BOM / space strip of `first_field`, then split by `,`. Per `(index, label)` in order, the item
 stripped of spaces and a BOM:
-- index beyond the last item: `(absent)`;
-- an item that starts with the label (case-insensitive) followed by `=` or `:` (spaces allowed before the
-  separator) loses that prefix and is stripped again;
-- empty then: `(empty)`; equal to `sid`: `(session value)`; containing `sid`: each occurrence replaced by
-  `(session value)` (an addition to the contract: a cut to 120 characters would otherwise leave a piece of a long
-  echoed sid);
-- cleaned: every character of category `Cc`, `Cf`, `Zl`, `Zp`, `Cs`, `Co`, `Cn` becomes `?`; over 120 characters
-  it is cut to 120 and `…` appended.
+- index beyond the last item: `(absent)`; otherwise the steps, in this order (`_user_value`):
+1. an item that starts with the label (case-insensitive) followed by `=` or `:` (spaces allowed before the
+   separator) loses that prefix and is stripped again (on the raw item);
+2. the sid is masked in the raw text: equal to `sid` = `(session value)`; containing `sid` = each occurrence
+   replaced by `(session value)` (an addition to the contract: a cut to 120 characters would otherwise leave a piece
+   of a long echoed sid);
+3. percent-decoding (`_percent_decode`): only an item holding at least one `%` where EVERY `%` is followed by two hex
+   digits (`100%`, `50% off`, `%zz`, `%E` stay as they arrived); `urllib.parse.unquote_to_bytes` (so `+` stays `+`,
+   it is not form encoding), then the bytes as UTF-8 strict, else CP949 strict, else the item stays as it arrived
+   (still encoded); decoded ONCE (`%2541` reads `%41`). The answer items arrive percent-encoded for some values (the
+   first real answer: the Korean ones);
+4. the sid is masked again in the decoded text (an echo may itself arrive encoded);
+5. empty then: `(empty)`;
+6. cleaned: every character of category `Cc`, `Cf`, `Zl`, `Zp`, `Cs`, `Co`, `Cn` becomes `?` (so `%0D%0A`, `%1B`,
+   `%E2%80%A8` end as `?`); over 120 characters it is cut to 120 and `…` appended.
 Labels come back exactly as configured.
 
 **`all_user_info(answer, sid=None) -> list[tuple[str, str]]`** (pure, never raises): mode all. The same decode and
 split; items 1 to 32 after the verdict item, labelled `"1"`, `"2"`, ...; each value as above (`(empty)`, the sid
-masking, the cleaning, the 120 cut) but WITHOUT the prefix rule: an item `name=value` is shown whole, so the operator
+masking, the percent-decoding, the cleaning, the 120 cut) but WITHOUT the prefix rule (step 1): an item `name=value` is shown whole, so the operator
 sees the names the server sends.
 
 **The log line.** In `SsoChecker._check`, only when the final verdict is `VALID` (the self-check passed) and the line
@@ -13335,4 +13342,8 @@ items that name themselves; one line stays one line (`\r\n`, ESC, U+2028, U+202E
 (UTF-8, CP949 undeclared, declared `euc-kr`, UTF-8 with declared `euc-kr`, UTF-8 / CP949 with declared
 `iso-8859-1` / `windows-1252` / `us-ascii`, an unknown or `undefined` declared charset, bytes no codec takes; end to
 end CP949 under `charset=ISO-8859-1`); the charset kept by the client; no line for a rejected, an unavailable or a
-self-check-failed session; the echoed sid; an exception inside the extraction; `sso-probe` naming the key.
+self-check-failed session; the echoed sid; an exception inside the extraction; `sso-probe` naming the key; percent-encoded items: UTF-8
+Korean in both modes (also behind a `label=` prefix), CP949 Korean, `A%20B`, `+` kept, malformed (`100%`, `50% off`,
+`%zz`, `%E`, `%41%`) untouched, `%FF%FE%FD` raw, decoded once (`%2541`), encoded CR LF / ESC / U+2028 / NUL as `?`
+and no line break in any record, 500 encoded characters cut after decoding, the sid percent-encoded whole and inside
+a longer item masked in both modes with no record holding it, one end-to-end case through `/valid`.
