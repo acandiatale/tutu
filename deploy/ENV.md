@@ -53,7 +53,7 @@
 | `SBMIG_SSO_REJECT_WORD` | (없음) → `Unauthenticated` | validcheck 답의 첫 쉼표 항목이 이 단어면(대소문자 무시) 로그인하지 않은 세션이다 |
 | `SBMIG_SSO_RECHECK_SECONDS` | (없음) → `60` | 통과한 세션을 다시 묻기까지의 초. 거절은 최대 10 초 기억한다 |
 | `SBMIG_SSO_SELF_CHECK` | (없음) → 켬 | `0` = 처음 한 번 임의 세션 값으로 하는 대조 확인을 끈다(권하지 않는다: 그 확인이 무엇에든 200 을 주는 잘못된 경로를 잡는다) |
-| `SBMIG_SSO_USER_FIELDS` | (없음) | 적으면 로그인이 확인된 세션마다 한 번 validcheck 답의 항목을 웹 파드 로그에 `sso user: user_id=…, dept_name=… (answer items: n)` 한 줄로 남긴다. `<번호>=<이름>` 을 쉼표로 나열한다(예 `1=user_id,2=dept_name`. 번호는 답의 쉼표 항목 순서이고 0 은 판정 항목이라 안 된다). 번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름 두 번 안 됨, 32 개까지. 틀리면 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않는다. 값은 로그인한 사람의 개인정보다: 필요한 사람이 없으면 적지 않는다 |
+| `SBMIG_SSO_USER_FIELDS` | (없음) → 모든 항목 | 로그인이 확인된 세션마다 한 번 validcheck 답의 항목을 웹 파드 로그에 `sso user: …` 한 줄로 남긴다. 줄이 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다(`sso user: 1=…, 2=… (answer items: n)`, 32 개까지). `<번호>=<이름>` 을 쉼표로 나열하면(예 `1=user_id,2=dept_name`. 번호는 답의 쉼표 항목 순서이고 0 은 판정 항목이라 안 된다) 그 항목만 그 이름으로 남긴다(번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름 두 번 안 됨, 32 개까지). `off` 면 줄을 남기지 않는다. 그 밖의 값이면 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않는다. 값은 로그인한 사람의 개인정보다: 이 줄을 원하지 않으면 `off` 로 둔다 |
 | `SBMIG_SSO_CA_FILE` | (없음) | https SSO 서버의 사내 CA 묶음 파일. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순, 그것도 없으면 기본 CA. 적었는데 파일이 없으면 웹 파드가 뜨지 않는다 |
 | `SBMIG_WEB_ALLOWED_ORIGINS` | (없음) | 다른 호스트의 화면에서 이 페이지의 API 를 써야 할 때만: `호스트` 또는 `호스트:포트` 를 쉼표로 나열. 업로드가 `cross-site request refused` (403) 로 막히는데 주소는 맞다면(앞단 프록시가 Host 를 바꾸는 경우) 브라우저 주소창의 호스트를 적는다. `*` 는 검사를 끈다 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | `http://<프록시 호스트>:<포트>` | 클러스터에서 프록시로 나가야 할 때만(웹 파드와 Job 파드가 같이 읽는다) |

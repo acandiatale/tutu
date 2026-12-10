@@ -33,7 +33,7 @@
 | `SBMIG_SSO_RECHECK_SECONDS` | 아니오 | 기본 60. 통과 판정을 기억하는 초 |
 | `SBMIG_SSO_SELF_CHECK` | 아니오 | `0` 이면 대조 확인을 끈다 |
 | `SBMIG_SSO_CA_FILE` | 아니오 | https SSO 서버의 CA 묶음. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순 |
-| `SBMIG_SSO_USER_FIELDS` | 아니오 | 운영자 로그에 남길 validcheck 답 항목. `<번호>=<이름>` 을 쉼표로 나열한다(예 `1=user_id,2=dept_name`). 번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름(대소문자 무시) 두 번 안 됨, 32 개까지. 이것만으로는 SSO 가 켜지지 않는다. 없으면 사용자 줄을 남기지 않는다(6 절) |
+| `SBMIG_SSO_USER_FIELDS` | 아니오 | 운영자 로그의 `sso user:` 줄(6 절)에 남길 validcheck 답 항목. 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다. `<번호>=<이름>` 을 쉼표로 나열하면(예 `1=user_id,2=dept_name`) 그 항목만 그 이름으로 남긴다(번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름(대소문자 무시) 두 번 안 됨, 32 개까지). `off` 면 줄을 남기지 않는다. 이것만으로는 SSO 가 켜지지 않는다 |
 
 ## 2. SSO 가 유일한 출입구다
 
@@ -81,7 +81,7 @@
   - **통과**: 상태 200, 첫 쉼표 항목(BOM 과 공백 제거)이 비지 않았고, 거절 단어가 아니고(대소문자 무시), `<` 로 시작하지 않는다.
   - **거절**: 첫 항목이 거절 단어다.
   - **확인할 수 없음**: 그 밖의 모든 답(다른 상태 코드, 빈 본문, HTML, 연결 실패, 시간 초과).
-- 판정에는 첫 항목만 쓴다. 두 번째 항목부터는 판정에 쓰지 않는다(`SBMIG_SSO_USER_FIELDS` 로 이름 붙인 항목을 로그에 남길 때만 읽는다).
+- 판정에는 첫 항목만 쓴다. 두 번째 항목부터는 판정에 쓰지 않는다(운영자 로그의 `sso user:` 줄에 남길 때만 읽는다).
 - 세션 값은 모든 문자가 RFC 6265 쿠키 문자이고 길이가 1~4096 일 때만 쓴다. 아니면 없는 것으로 보고 보내지 않는다(`;`, 줄바꿈이 든 값 포함).
 
 ## 5. 대조 확인과 판정 기억
@@ -113,12 +113,18 @@
 - `sso return: session from form, verdict valid (candidates: 2)`: 통과한 값이 어디서 왔는지(없으면 `none`), 판정, 확인한 후보 수.
 - `sso: sign-on could not be checked (status=502)` 같은 줄: 확인할 수 없음의 이유(30 초에 한 번까지).
 - uvicorn 접근 로그의 `/valid?…` 는 쿼리를 `<hidden>` 으로 가린다(세션 값이 쿼리로 올 수 있다).
-- `sso user: user_id=kim01, dept_name=개발1팀 (answer items: 5)`: `SBMIG_SSO_USER_FIELDS` 를 적었을 때만 남는다(위 예는 `1=user_id,2=dept_name`).
+- `sso user: 1=kim01, 2=E0000001, 3=개발1팀 (answer items: 4)`: 로그인한 사람의 validcheck 답 항목이다.
   최종 판정이 통과(대조 확인까지 통과)인 세션 값마다 프로세스에서 한 번만 남는다. 기억이 끝나 다시 물어도 같은 세션 값이면 다시 남기지 않는다.
-  이름은 적은 순서대로이고 `answer items` 는 답의 쉼표 항목 수(첫 항목 포함)다. 답에 그 번호의 항목이 없으면 `(absent)`, 비었으면 `(empty)` 다.
-  항목이 `user_id=kim01` 이나 `user_id: kim01` 처럼 제 이름을 달고 오면 이름 부분을 떼고 값만 남긴다. 답의 글자는 UTF-8, 선언된 charset, CP949 순으로 읽는다. 선언된 charset 이 ISO-8859-1, ASCII, windows-1252 처럼 컨테이너가 스스로 붙이는 1바이트 charset 이면 건너뛴다(어떤 바이트든 읽혀서 한글이 깨진다).
+  `answer items` 는 답의 쉼표 항목 수(첫 항목 포함)다. 비어 있는 항목은 `(empty)` 다.
+  - `SBMIG_SSO_USER_FIELDS` 가 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다. 앞에서부터 32 개까지이고, 더 있으면 끝이 `(answer items: 41, first 32 written)` 처럼 된다.
+    첫 항목뿐인 답은 `sso user: (no items after the verdict) (answer items: 1)` 이다. `user_id=kim01` 처럼 제 이름을 달고 온 항목도 그대로 남겨서 서버가 보내는 이름이 보인다.
+  - `<번호>=<이름>` 목록(예 `1=user_id,2=dept_name`)을 적으면 그 항목만 적은 순서대로 `sso user: user_id=kim01, dept_name=E0000001 (answer items: 4)` 처럼 남긴다.
+    답에 그 번호의 항목이 없으면 `(absent)` 다. 항목이 `user_id=kim01` 이나 `user_id: kim01` 처럼 제 이름을 달고 오면 이름 부분을 떼고 값만 남긴다.
+  - `off` 면 이 줄을 남기지 않는다.
+
+  답의 글자는 UTF-8, 선언된 charset, CP949 순으로 읽는다. 선언된 charset 이 ISO-8859-1, ASCII, windows-1252 처럼 컨테이너가 스스로 붙이는 1바이트 charset 이면 건너뛴다(어떤 바이트든 읽혀서 한글이 깨진다).
   줄바꿈과 제어 문자는 `?` 로 바꾸고 120 자를 넘는 값은 잘라 `…` 를 붙인다. 값이 세션 값이면 `(session value)` 로 쓴다.
-  이 값들은 로그인한 사람의 개인정보다. 로그를 그에 맞게 다루고, 이 줄이 필요한 사람이 없으면 키를 비워 둔다.
+  이 값들은 로그인한 사람의 개인정보다. 로그를 그에 맞게 다루고, 이 줄을 원하지 않는 곳에서는 `SBMIG_SSO_USER_FIELDS=off` 로 둔다.
 
 ## 7. `sbmig sso-probe`
 

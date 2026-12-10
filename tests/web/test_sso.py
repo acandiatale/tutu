@@ -901,7 +901,7 @@ def test_user_fields_setting_good_value_keeps_the_order(sso_env, monkeypatch):
 @pytest.mark.parametrize("value", [
     "0=verdict", "x=user_id", "100=user_id", "1=user id", "1=" + "a" * 41, "1=user_id,1=emp_no",
     "1=user_id,2=USER_ID", ",".join(f"{i}=f{i}" for i in range(1, 34)), "1=user_id,dept_name", "1=", "=user_id",
-    "１=user_id", "1=사번",
+    "１=user_id", "1=사번", "offf", "off,1=user_id", "disabled",
 ])
 def test_user_fields_setting_refusals_name_the_key_never_the_value(sso_env, monkeypatch, value):
     monkeypatch.setenv(sso.USER_FIELDS_ENV, value)
@@ -926,22 +926,94 @@ def test_user_fields_setting_placeholder_and_alone(sso_env, monkeypatch):
         monkeypatch.delenv(k)
     monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id")
     assert SsoSettings.from_env() is None
-    # 32 entries are allowed, an empty value is off
+    # 32 entries are allowed, an empty value is the default (every item)
     monkeypatch.setenv(sso.USER_FIELDS_ENV, ",".join(f"{i}=f{i}" for i in range(1, 33)))
     for k, v in sso_env.items():
         monkeypatch.setenv(k, v)
     assert len(SsoSettings.from_env().user_fields) == 32
     monkeypatch.setenv(sso.USER_FIELDS_ENV, "  ")
-    assert SsoSettings.from_env().user_fields == ()
+    s = SsoSettings.from_env()
+    assert s.user_fields == () and s.user_line_off is False
 
 
-def test_user_fields_unset_writes_no_user_line(tmp_path, repo, sso_env, logs):
-    assert SsoSettings.from_env().describe().endswith(", user fields off")
+def test_describe_names_the_three_modes(sso_env, monkeypatch):
+    assert SsoSettings.from_env().describe().endswith(", user fields all")
+    assert _settings().describe().endswith(", user fields all")          # built directly = the unset environment
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, "1=user_id,2=dept_name")
+    assert SsoSettings.from_env().describe().endswith(", user fields 2")
+    for off in ("off", "OFF", " off "):
+        monkeypatch.setenv(sso.USER_FIELDS_ENV, off)
+        s = SsoSettings.from_env()
+        assert s.describe().endswith(", user fields off") and s.user_line_off and s.user_fields == ()
+
+
+@pytest.mark.parametrize("off", ["off", "OFF", " off "])
+def test_user_fields_off_writes_no_user_line(tmp_path, repo, sso_env, monkeypatch, logs, off):
+    monkeypatch.setenv(sso.USER_FIELDS_ENV, off)
     app, _ = _app(tmp_path, repo, FakeSso())
     c = _client(app)
     assert c.get("/api/runs", headers=_cookie(GOOD)).status_code == 200
     assert c.post("/valid", data={KEY: SECRET}).headers["location"] == "/?sso=ok"
-    assert _user_lines(logs) == [] and app.state.sso.settings.user_fields == ()
+    assert _user_lines(logs) == [] and len(app.state.sso._users_logged) == 0
+
+
+def test_unset_writes_every_item_by_its_number_through_valid(tmp_path, repo, sso_env, monkeypatch, logs):
+    monkeypatch.setenv(sso.TOKEN_FIELD_ENV, FIELD)
+    fake = FakeSso(sessions={GOOD, "good-session-2"})
+    fake.valid_body = "OK,kim01,E0000001,개발1팀,,someone@example.invalid"
+    app, clock = _app(tmp_path, repo, fake)
+    c = _client(app)
+    assert c.post("/valid", data={FIELD: GOOD}).headers["location"] == "/?sso=ok"
+    expected = "sso user: 1=kim01, 2=E0000001, 3=개발1팀, 4=(empty), 5=someone@example.invalid (answer items: 6)"
+    assert _user_lines(logs) == [expected]
+    assert c.post("/valid", data={FIELD: GOOD}).headers["location"] == "/?sso=ok"
+    clock.now += 61
+    assert c.get("/api/runs", headers=_cookie(GOOD, "sbmig_sso")).status_code == 200
+    assert fake.sids().count(GOOD) == 2 and _user_lines(logs) == [expected]
+    assert c.post("/valid", data={FIELD: "good-session-2"}).headers["location"] == "/?sso=ok"
+    assert len(_user_lines(logs)) == 2
+
+
+def test_unset_writes_every_item_through_the_sso_cookie(tmp_path, repo, sso_env, logs):
+    fake = FakeSso()
+    fake.valid_body = "OK,user_id=kim01,Mail : someone@example.invalid"
+    app, clock = _app(tmp_path, repo, fake)
+    c = _client(app)
+    for _ in range(3):
+        assert c.get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    clock.now += 61
+    assert c.get("/", headers=_cookie(GOOD)).status_code == 200
+    # items that name themselves are shown whole: the operator sees the names the server sends
+    assert _user_lines(logs) == ["sso user: 1=user_id=kim01, 2=Mail : someone@example.invalid (answer items: 3)"]
+
+
+def test_unset_with_a_verdict_only_answer(tmp_path, repo, sso_env, logs):
+    fake = FakeSso()
+    fake.valid_body = "OK"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    assert _user_lines(logs) == ["sso user: (no items after the verdict) (answer items: 1)"]
+
+
+def test_unset_writes_the_first_32_items_of_a_long_answer(tmp_path, repo, sso_env, logs):
+    fake = FakeSso()
+    fake.valid_body = "OK," + ",".join(f"v{i}" for i in range(1, 41))
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).get("/api/runs", headers=_cookie(GOOD)).status_code == 200
+    line, = _user_lines(logs)
+    assert line == ("sso user: " + ", ".join(f"{i}=v{i}" for i in range(1, 33))
+                    + " (answer items: 41, first 32 written)")
+    assert sso.all_user_info(SsoAnswer(200, b"OK,a\r\nb, ,x")) == [("1", "a??b"), ("2", "(empty)"), ("3", "x")]
+
+
+def test_unset_masks_the_echoed_session_value(tmp_path, repo, sso_env, logs):
+    fake = FakeSso()
+    fake.valid_body = f"OK,kim01,{SECRET},sid={SECRET}"
+    app, _ = _app(tmp_path, repo, fake)
+    assert _client(app).post("/valid", data={KEY: SECRET}).headers["location"] == "/?sso=ok"
+    assert _user_lines(logs) == ["sso user: 1=kim01, 2=(session value), 3=sid=(session value) (answer items: 4)"]
+    text = "\n".join(_messages(logs)) + "\n".join(str(r.args) for r in logs) + "\n".join(str(r.msg) for r in logs)
+    assert SECRET not in text
 
 
 def test_user_line_once_per_session_through_valid(tmp_path, repo, sso_env, monkeypatch, logs):

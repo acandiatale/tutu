@@ -179,7 +179,7 @@ docs/notes/status-and-follow-ups.md.
 - **The safe sweep (2026-11-22, v2.1z-br)**: `GET /api/runs` keeps its per-row net; a new optional keyword goes through `callee.takes_keyword`, never a retry on `TypeError`; file content goes out through `jsonsafe`
 - **Company convention (2026-10-20): agents run on LangGraph under uvicorn.**: the page is one offline file (no CDN, no web font); the server chooses the configs; stop takes effect only between graph nodes
 - **Admin page (v2.1z-ao, 2026-11-17)**: the plain admin password never enters the repo (hash only, tests monkeypatch it); log ZIPs are built in local temp with caps, never on `/data`
-- **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; an answer item is logged only when the operator named it
+- **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; the `sso user:` line shows answer items by number (names only through the setting, `off` silences it)
 
 ### Reports (`sbmig/report/**`): read docs/notes/reports.md first
 - **The Korean report.md is a guide for the requester (2026-11-18, v2.1z-as).**: a new report section goes into BOTH renderers; the `en` layout stays byte for byte (golden); Korean for a reader is written as a colleague would and read before shipping

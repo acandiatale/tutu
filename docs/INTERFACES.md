@@ -13125,7 +13125,7 @@ names the SSO (host, paths, cookie key, field name) is a company value and has n
 | `SBMIG_SSO_RECHECK_SECONDS` | optional | how long a positive verdict is remembered, default 60 |
 | `SBMIG_SSO_SELF_CHECK` | optional | `0` switches the negative control off |
 | `SBMIG_SSO_CA_FILE` | optional | CA bundle for an `https` SSO server; else `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, else the default |
-| `SBMIG_SSO_USER_FIELDS` | optional | `<index>=<label>,...`: answer items written once per session to the operator log as `sso user: ...` (v2.1z-du); alone it does not switch SSO on |
+| `SBMIG_SSO_USER_FIELDS` | optional | the `sso user: ...` line, once per signed-on session (v2.1z-du): unset = every answer item after the verdict by its index, `<index>=<label>,...` = the named items, `off` = no line; alone it does not switch SSO on |
 
 SSO is ON when any of `BASE_URL`, `VALID_PATH`, `LOGIN_PATH`, `REDIRECT_URL` is non-empty. On with a required key
 missing, a value that still holds `CHANGE_ME`, a URL that is not http(s) with a host and without a fragment, or a
@@ -13255,21 +13255,26 @@ real line were not started.
 ## v2.1z-du — the SSO answer's user fields in the operator log
 
 For a signed-on session, items 1 and up of the company SSO's validcheck answer (comma text; item 0 is the verdict
-word) are attributes of the signed-on person. The operator wants to SEE chosen items in the web pod's log, nothing
-else: no identity in the API, the page, a run or a report. Which item is what is the company's layout, so the
-operator names the items in a setting; the code holds no attribute name. Code `sbmig/web/sso.py`, tests
-`tests/web/test_sso.py`, operators `agent-doc/22-web-sso.md` §1 / §6, `deploy/ENV.md` §2.
+word) are attributes of the signed-on person. The web pod's log shows them, nothing else does: no identity in the API,
+the page, a run or a report. Which item is what is the company's layout, so the code holds no attribute name: by
+default every item is written by its index; the operator may name and choose items in a setting, or switch the line
+off. Code `sbmig/web/sso.py`, tests `tests/web/test_sso.py`, operators `agent-doc/22-web-sso.md` §1 / §6,
+`deploy/ENV.md` §2.
 
 **Setting.** `SBMIG_SSO_USER_FIELDS` (`sso.USER_FIELDS_ENV`), in `ALL_ENVS` (so `sso-probe`'s settings line shows
-`=set` / `=unset` and a `CHANGE_ME` left in it refuses the start), not in `SWITCH_ENVS`. Value: entries separated by
-`,`, each `<index>=<label>`; spaces around entries and parts are ignored, an empty entry is ignored. `<index>` is
-1 to 99 in ASCII digits (0, the verdict item, is refused); `<label>` is `[A-Za-z0-9_.-]`, 1 to 40 characters, the
-operator's own word. At most 32 entries; an index or a label (case-insensitive) twice is refused. A bad value adds
-`SBMIG_SSO_USER_FIELDS (not a list of <index>=<label>: index 1 to 99, label of [A-Za-z0-9_.-] 1 to 40 characters,
-no index or label twice, at most 32)` to the `SSO_CONFIG_INVALID` sentence (never the value). Parsed by
-`parse_user_fields(value) -> tuple | None` into `SsoSettings.user_fields: tuple[tuple[int, str], ...] = ()`, in the
-order written. `describe()` (the `sso sign-on on:` startup line) ends with `, user fields <n>` or `, user fields
-off` (a count, never a label).
+`=set` / `=unset` and a `CHANGE_ME` left in it refuses the start), not in `SWITCH_ENVS`. Three modes:
+- unset or empty (also a value of only commas and spaces): mode all, the default;
+- `off` (case-insensitive, spaces stripped): no line (`SsoSettings.user_line_off = True`);
+- a list: entries separated by `,`, each `<index>=<label>`; spaces around entries and parts are ignored, an empty
+  entry is ignored. `<index>` is 1 to 99 in ASCII digits (0, the verdict item, is refused); `<label>` is
+  `[A-Za-z0-9_.-]`, 1 to 40 characters, the operator's own word. At most 32 entries; an index or a label
+  (case-insensitive) twice is refused. Parsed by `parse_user_fields(value) -> tuple | None` into
+  `SsoSettings.user_fields: tuple[tuple[int, str], ...]`, in the order written.
+Any other value adds `SBMIG_SSO_USER_FIELDS (not `off` and not a list of <index>=<label>: index 1 to 99, label of
+[A-Za-z0-9_.-] 1 to 40 characters, no index or label twice, at most 32)` to the `SSO_CONFIG_INVALID` sentence (never
+the value). `SsoSettings` built directly with its defaults (`user_fields=()`, `user_line_off=False`) is mode all, like
+the unset environment. `describe()` (the `sso sign-on on:` startup line) ends with `, user fields all`,
+`, user fields <n>` or `, user fields off` (a count, never a label).
 
 **The answer keeps its declared charset.** `SsoAnswer.charset: str | None = None` (after `error`). `SsoClient._post`
 fills it from the response's `Content-Type` charset parameter, lower-cased, when `codecs.lookup` knows the name, else
@@ -13293,29 +13298,41 @@ stripped of spaces and a BOM:
   it is cut to 120 and `…` appended.
 Labels come back exactly as configured.
 
-**The log line.** In `SsoChecker._check`, only when the final verdict is `VALID` (the self-check passed) and
-`user_fields` is not empty, and once per session value per process (`SsoChecker._users_logged`, an `OrderedDict`
-of `_sid_key(sid)`, at most `CACHE_MAX`, oldest dropped): `log.info` on `sbmig.web.sso`,
-`sso user: <label>=<value>, ... (answer items: <n>)`, `<n>` = the answer's comma items with the verdict item. A
-recheck of the same session after the cache expired writes nothing; another session writes its own line. A
+**`all_user_info(answer, sid=None) -> list[tuple[str, str]]`** (pure, never raises): mode all. The same decode and
+split; items 1 to 32 after the verdict item, labelled `"1"`, `"2"`, ...; each value as above (`(empty)`, the sid
+masking, the cleaning, the 120 cut) but WITHOUT the prefix rule: an item `name=value` is shown whole, so the operator
+sees the names the server sends.
+
+**The log line.** In `SsoChecker._check`, only when the final verdict is `VALID` (the self-check passed) and the line
+is not `off`, and once per session value per process (`SsoChecker._users_logged`, an `OrderedDict` of
+`_sid_key(sid)`, at most `CACHE_MAX`, oldest dropped): `log.info` on `sbmig.web.sso`,
+`sso user: <label>=<value>, ... (answer items: <n>)`, `<n>` = the answer's comma items with the verdict item. Mode
+all: labels are the indices (`sso user: 1=kim01, 2=E0000001 (answer items: 3)`); more than 32 items after the
+verdict: the suffix is `(answer items: <n>, first 32 written)`; only the verdict item: `sso user: (no items after the
+verdict) (answer items: <n>)`. Mode list: the named items in the written order, `(absent)` beyond the last item.
+A recheck of the same session after the cache expired writes nothing; another session writes its own line. A
 failure inside the extraction is caught: the verdict stays `VALID`, a `log.debug` names the exception class only,
 and the key is not remembered. Nothing else is stored (no user table, nothing on the request, response or cookie).
 
-**What does not change.** Unset or empty: no extra decode, no extra line, every other behaviour as before (the
-memo stays empty). `sbmig sso-probe` (`_probe_async`) sends a random value and shows no person; only its settings
-line names the new key. The session value still appears in no log line, exception text, page, redirect or body.
+**What does not change.** `off`: no extra decode, no extra line, nothing remembered, every other behaviour exactly as
+before this section. In every mode the verdict, the cache and the redirects are unchanged. `sbmig sso-probe`
+(`_probe_async`) sends a random value and shows no person; only its settings line names the key. The session value
+still appears in no log line, exception text, page, redirect or body.
 
-**Deploy.** `deploy/k8s/20-configmap.yaml`: a commented optional line (`1=user_id,2=dept_name`) next to the other
-optional SSO keys (the web Deployment takes `sbmig-env` through `envFrom`, no reference needed); `deploy/ENV.md` row;
-`.env.example` commented line.
+**Deploy.** `deploy/k8s/20-configmap.yaml`: a commented optional line (`"off"`, the Korean comment shows the list
+form `1=user_id,2=dept_name` too) next to the other optional SSO keys (the web Deployment takes `sbmig-env` through
+`envFrom`, no reference needed); `deploy/ENV.md` row; `.env.example` commented line.
 
-**Tests.** `tests/web/test_sso.py`: the setting (good value with spaces and a trailing comma; index 0, not a number,
-a full-width digit, 100, bad labels, 41 characters, index or label twice, 33 entries, an entry without `=`, an empty
-label or index, `CHANGE_ME`: the key and the rule named, the value never; alone it does not switch SSO on); unset
-writes no line; one line per session through `/valid` (form field `exToken`) and through the SSO cookie, none on a
-second request or a recheck, its own line for a second session; `(absent)` / `(empty)`; items that name themselves;
-one line stays one line (`\r\n`, ESC, U+2028, U+202E, NUL; the 120 cut); decoding (UTF-8, CP949 undeclared, declared
-`euc-kr`, UTF-8 with declared `euc-kr`, UTF-8 / CP949 with declared `iso-8859-1` / `windows-1252` / `us-ascii`, an
-unknown or `undefined` declared charset, bytes no codec takes; end to end CP949 under `charset=ISO-8859-1`); the charset kept by the client; no line for a
-rejected, an unavailable or a self-check-failed session; the echoed sid; an exception inside the extraction;
-`sso-probe` naming the key.
+**Tests.** `tests/web/test_sso.py`: the setting (a list with spaces and a trailing comma; `off` / `OFF` / ` off `;
+refused: index 0, not a number, a full-width digit, 100, bad labels, 41 characters, index or label twice, 33 entries,
+an entry without `=`, an empty label or index, `offf`, `off,1=user_id`, another word, `CHANGE_ME`: the key and the
+rule named, the value never; alone it does not switch SSO on); `describe()` for the three modes and for settings
+built directly; mode all: one numbered line per session through `/valid` (form field `exToken`) and through the SSO
+cookie with every item, none on a second request or a recheck, its own line for a second session, a verdict-only
+answer, 40 items after the verdict (first 32 and the suffix), `name=value` items shown whole, the echoed sid masked;
+`off` writes nothing and remembers nothing; mode list: the same once-per-session checks, `(absent)` / `(empty)`,
+items that name themselves; one line stays one line (`\r\n`, ESC, U+2028, U+202E, NUL; the 120 cut); decoding
+(UTF-8, CP949 undeclared, declared `euc-kr`, UTF-8 with declared `euc-kr`, UTF-8 / CP949 with declared
+`iso-8859-1` / `windows-1252` / `us-ascii`, an unknown or `undefined` declared charset, bytes no codec takes; end to
+end CP949 under `charset=ISO-8859-1`); the charset kept by the client; no line for a rejected, an unavailable or a
+self-check-failed session; the echoed sid; an exception inside the extraction; `sso-probe` naming the key.

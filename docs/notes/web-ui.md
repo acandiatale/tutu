@@ -80,9 +80,9 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the form field that carries the session, and which answer item is what (`SBMIG_SSO_USER_FIELDS=<index>=<label>,…`,
   the labels are the operator's words). The code, the tests and the docs hold none of them (tests use
   `EXAMPLE-SESSION-ID`, `exToken`, `*.example.invalid`, labels like `user_id`). (2) **The session value appears in no
-  log line, exception text, page, redirect or body.** An answer item is logged only when the operator named it, once
-  per session value per process, cleaned to one line; an echoed session value reads `(session value)`. The key unset
-  = the behaviour of before, byte for byte. (3) SSO on is the only door and fails closed: a missing key or a
+  log line, exception text, page, redirect or body.** The answer items after the verdict are logged once per session
+  value per process, cleaned to one line: by their NUMBER when the key is unset, by the operator's labels when the
+  key lists items, not at all with `off`; an echoed session value reads `(session value)`. (3) SSO on is the only door and fails closed: a missing key or a
   `CHANGE_ME` left refuses the start, and a positive verdict is trusted only after validcheck refused a random value.
   (4) Text from the SSO server is read as UTF-8 first, then by a declared charset that is not a container default,
   then as CP949: a declared single-byte charset decodes any bytes without an error and would turn Korean into
@@ -91,4 +91,7 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   company: the session came back to `/valid` as a form field, not as a browser cookie, and the `sso return:` line
   (names and counts only) is what told us. **Lesson:** for an outside system nobody here can call, ship the log
   line that shows the SHAPE of what arrived with the first version; each company try then answers the next
-  question without a new build, and the operator's next request (these fields) came from reading one.
+  question without a new build, and the operator's next request (these fields) came from reading one. The first
+  version of the user line was opt-in behind the setting; the user: "이거 로그 찍는건데 그냥 설정값이 굳이 필요해!? 찍다가
+  나중에 지우면 되지!". A diagnostic line the operator asked for is ON without a setting (numbers instead of the
+  company's names keep the code free of company values); the setting only narrows or silences it.
