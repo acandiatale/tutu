@@ -136,6 +136,8 @@ UNRESOLVED_NOTE_RE = re.compile(r"(?:recipe sets? (?P<sets>[\w ,/.-]{1,200}?) )?
 FLAG_COMPLETION_UNCONFIRMED = "library-completion-unconfirmed"
 # 프레임워크를 쓰던 클래스를 옮겨 쓴 결과를 되돌리지 못했을 때의 플래그(sbmig.loop.convert와 같은 값)
 FLAG_PORT_UNCONFIRMED = "convert-port-unconfirmed"
+# XML 빈 정의를 Java 설정으로 옮긴 결과를 되돌리지 못했을 때의 플래그(sbmig.loop.beanjava_step과 같은 값)
+FLAG_BEAN_JAVA_UNCONFIRMED = "bean-java-unconfirmed"
 # 옮겨 쓰기를 하지 않은 이유 가운데 기록을 남기지 않는 것
 PORT_NO_TRACE = frozenset({"off", "flow", "dry-run", "not-converted", "nothing-left"})
 # 옮겨 쓰기 단계 앞의 검사가 반환하는 이유 전체. 기록을 남기지 않는 것도 포함한다
@@ -539,6 +541,11 @@ class Orchestrator:
         self._completion_attempts: list[Any] = []          # 지원 종료 라이브러리 마무리의 시도. LLM 사용량에만 센다
         self._port_usage: dict[str, LLMUsage] = {}         # 프레임워크 클래스 옮겨 쓰기의 모델별 LLM 사용량
         self._port_unconfirmed = False
+        self._bean_java_usage: dict[str, LLMUsage] = {}    # XML 빈 정의를 Java 설정으로 옮기는 단계의 모델별 LLM 사용량
+        self._bean_java_unconfirmed = False
+        self._bean_java_apps: list[str] = []               # 이번 실행이 만든 애플리케이션 클래스 후보(Java 파일 경로)
+        self._bean_java_accounted: dict[str, list[str]] = {}   # 옮기고 지운 XML의 원래 파일 -> 만든 Java 파일
+        self._bean_java_conv_pins: dict[str, set[str]] = {}    # 전환이 원본 그대로 옮겼다고 알린 빈(XML 경로 -> 이름)
         self._convert_rules: Any = None                    # 전환에 쓴 규칙. 옮겨 쓰기 단계가 다시 쓴다
         self._convert_options: Any = None                  # 전환에 쓴 ConvertOptions
         self._convert_view: Optional[Path] = None          # 남겨 둔 as-is 사본 폴더(convert/asis)
@@ -798,6 +805,11 @@ class Orchestrator:
         self._llm_exhausted_before_completion = False
         self._port_usage = {}
         self._port_unconfirmed = False
+        self._bean_java_usage = {}
+        self._bean_java_unconfirmed = False
+        self._bean_java_apps = []
+        self._bean_java_accounted = {}
+        self._bean_java_conv_pins = {}
         self._convert_rules = self._convert_options = None
         self._convert_view = None
         self._packaging = None
@@ -973,7 +985,7 @@ class Orchestrator:
         return self.final_builds_passed() \
             and "restructure-failed" not in flags and "hollow-reactor" not in flags \
             and FLAG_TIDY_UNCONFIRMED not in flags and FLAG_COMPLETION_UNCONFIRMED not in flags \
-            and FLAG_PORT_UNCONFIRMED not in flags \
+            and FLAG_PORT_UNCONFIRMED not in flags and FLAG_BEAN_JAVA_UNCONFIRMED not in flags \
             and not (self.reduced_scope and self.conversion_failed) \
             and not _aborted(flags)
 
@@ -987,7 +999,8 @@ class Orchestrator:
         return bool(self._verify_results) and all(r.ok for r in self._verify_results) \
             and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False) \
             and not getattr(self, "_completion_unconfirmed", False) \
-            and not getattr(self, "_port_unconfirmed", False)
+            and not getattr(self, "_port_unconfirmed", False) \
+            and not getattr(self, "_bean_java_unconfirmed", False)
 
     @property
     def conversion_failed(self) -> bool:
@@ -1868,6 +1881,12 @@ class Orchestrator:
         cv.apply_carry(info, result, self.cfg)
         report.conversion = info
         self._flag(cv.FLAG_CONVERTED)
+        # 전환이 만든 애플리케이션 클래스. XML 빈 정의를 옮기는 단계가 읽는다
+        self._bean_java_note_apps(lambda: [cv.generated_app_class(result)])
+        try:
+            self._bean_java_conv_pins = cv.bean_java_pinned(result)
+        except Exception as e:  # noqa: BLE001 - 고정하지 못해도 전환은 그대로 간다
+            log.debug("bean definitions as Java: the conversion's kept datasource was not read (%s)", type(e).__name__)
         if info.forced:
             self._flag(cv.FLAG_FORCED)
         self.ws.change_base_commit = sha
@@ -2395,6 +2414,8 @@ class Orchestrator:
         info = up.upgrade_info(result, sha, up.item_cap(rules))
         report.upgrade = info
         self._flag(up.FLAG_UPGRADED)
+        # 업그레이드가 만든 애플리케이션 클래스. XML 빈 정의를 옮기는 단계가 읽는다
+        self._bean_java_note_apps(lambda: up.generated_app_classes(result))
         udir = self.ws.run_dir / up.UPGRADE_DIR
         try:
             udir.mkdir(parents=True, exist_ok=True)
@@ -3487,6 +3508,8 @@ class Orchestrator:
             self._stop(stop_after, stop_after)
         # 프레임워크 클래스 옮겨 쓰기가 먼저다. 마무리, 버전 정리, 산출물 비교가 최종 소스를 본다
         self._convert_port(report, stop_after)
+        # XML 빈 정의를 Java 설정으로 옮기기도 마무리, 버전 정리, 산출물 비교보다 먼저다. 그 단계들이 최종 소스를 본다
+        self._bean_java(report, stop_after)
         # 라이브러리 마무리는 의존성을 더할 수 있어서 버전 정리보다 먼저 한다. 둘 다 임시 루트 pom을 지우기 전에 한다
         self._library_completion(report, stop_after)
         # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
@@ -4202,6 +4225,302 @@ class Orchestrator:
                 lines.append(new_carried)
         if not left_n and carry.FLAG_LEFT in report.flags:
             report.flags.remove(carry.FLAG_LEFT)
+
+    # ------------------------------------------------------------------ XML 빈 정의를 Java 설정으로 옮기기
+    def _bean_java_note_apps(self, paths: Callable[[], list[str]]) -> None:
+        """흐름이 만든 애플리케이션 클래스 후보를 기록한다. 실패해도 실행은 그대로 간다."""
+        try:
+            seen = getattr(self, "_bean_java_apps", None)
+            if seen is None:
+                seen = self._bean_java_apps = []
+            for p in paths() or []:
+                p = str(p or "").replace("\\", "/").strip("/")
+                if p and p not in seen:
+                    seen.append(p)
+        except Exception as e:  # noqa: BLE001 - 기록하지 못한 클래스는 옮기기 단계가 보지 않는다
+            log.debug("bean definitions as Java: an application class was not recorded (%s)", type(e).__name__)
+
+    def _bean_java_app_classes(self) -> list[str]:
+        """이번 실행이 만든 애플리케이션 클래스 가운데 지금 ``@ImportResource``로 XML을 불러오는 것의 경로를 반환한다.
+
+        docs/INTERFACES.md "v2.1z-dv" part 1: the candidates are the flows' own records (`_bean_java_note_apps`:
+        the upgrade's written `.java` edits holding `@ImportResource`, the restructure's generated `.java` files,
+        the conversion's application path); a candidate counts when it is a regular file (no link) of at most
+        `beanjava_step.APP_MAX_BYTES` whose `@ImportResource` names at least one literal."""
+        from .beanjava_step import APP_MAX_BYTES, import_literals
+        out: list[str] = []
+        root = Path(self.ws.root)
+        for rel in list(getattr(self, "_bean_java_apps", None) or []):
+            try:
+                p = root / rel
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > APP_MAX_BYTES:
+                    continue
+                if import_literals(p.read_bytes().decode("utf-8", "replace")):
+                    out.append(rel)
+            except OSError:
+                continue
+        return out
+
+    def _bean_java_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
+        """이 실행이 XML 빈 정의를 옮기지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+        ``switch-off``, ``not-a-migration``, ``no-application``은 기록을 남기지 않는 이유다.
+
+        Order and codes: docs/INTERFACES.md "v2.1z-dv" part 1 (gate). `not-a-migration` also covers any
+        `--stop-after`, an aborted run and a stop request (the port step's `stopped`)."""
+        bcfg = getattr(self.cfg, "beanjava", None)
+        if bcfg is None or not bool(getattr(bcfg, "enabled", False)):
+            return "switch-off"
+        if self._flow != FLOW_FULL or self._dry_run or "dry-run" in report.flags:
+            return "not-a-migration"
+        if stop_after is not None or self.abort_reason is not None or _aborted(report.flags):
+            return "not-a-migration"
+        fn = getattr(self.ws, "stop_requested", None)
+        try:
+            if callable(fn) and fn():
+                return "not-a-migration"
+        except Exception:  # noqa: BLE001 - 확인하지 못하면 멈춘 것으로 본다
+            return "not-a-migration"
+        if not self._bean_java_app_classes():
+            return "no-application"
+        if not self.build_succeeded(report):
+            return "build-not-passed"
+        loop = self.loop
+        if self.budget.llm_off or not self.budget.llm_allowed() or (
+                loop is not None and (loop.llm_unavailable or loop.llm_config_error)):
+            return "no-llm"
+        return ""
+
+    def _bean_java_llm(self) -> Any:
+        """옮기기에 쓸 LLM 클라이언트를 만든다. 호출마다 실행 예산에서 1회를 빼고 사용량을 따로 모은다."""
+        return _BudgetedLLM(self.llm_client(), self.budget, sink=self._bean_java_usage,
+                            default_model=self.cfg.llm.model)
+
+    def _bean_java_pinned(self) -> dict[str, set[str]]:
+        """업그레이드와 전환이 XML에 남겼다고 알린 빈을 XML 경로마다 반환한다. 없으면 빈 dict다.
+
+        docs/INTERFACES.md "v2.1z-dv" (follow-up 2): the full item list `upgrade/items.json` (the record's `items`
+        are capped), else `report.upgrade.items`, read by `upgrade.bean_java_pinned`; plus the conversion's kept
+        datasource (`convert.bean_java_pinned`, taken at the conversion); plus the full migration's JNDI datasources
+        the restructure told the reader to remove (`layout_facts.bean_java_pinned`)."""
+        from sbmig.loop import layout_facts as lf
+        from sbmig.loop import upgrade as up
+        out: dict[str, set[str]] = {k: set(v) for k, v in dict(getattr(self, "_bean_java_conv_pins", None) or {}).items()}
+        for path, names in lf.bean_java_pinned(list(getattr(self, "_restructure_results", None) or [])).items():
+            out.setdefault(path, set()).update(names)
+        report = self.report
+        info = getattr(report, "upgrade", None) if report is not None else None
+        if info is None or not getattr(info, "upgraded", False):
+            return out
+        items: list[Any] = []
+        try:
+            loaded = json.loads((self.ws.run_dir / up.UPGRADE_DIR / up.ITEMS_FILE).read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                items = [x for x in loaded if isinstance(x, dict)]
+        except (OSError, ValueError):
+            items = []
+        for path, names in up.bean_java_pinned(items or list(info.items or [])).items():
+            out.setdefault(path, set()).update(names)
+        return out
+
+    def _bean_java_origins(self) -> dict[str, str] | None:
+        """결과 트리의 파일마다 올린 프로젝트의 원래 파일을 반환한다. 정하지 못하면 None이다.
+        원래 파일이 없는 파일은 내용이 같은 다른 결과 파일의 원래 파일을 쓴다. 산출물 비교도 내용으로 찾는다.
+
+        `_final_origins` pairs one final file with one as-is file. A copy (the restructure copies the context XML into
+        `legacy-config/` while the as-is file moves elsewhere) gets no origin there, yet the packaging check credits
+        the as-is entry through the copy's bytes (`moved` by sha). So a final file without an origin takes the origin
+        of a final file with the same blob, the first in path order."""
+        found = self._final_origins()
+        if found is None:
+            return None
+        try:
+            entries = self.ws.tree_entries(self.ws.head())
+        except Exception as e:  # noqa: BLE001 - 내용으로 찾지 못하면 이름 짝만 쓴다
+            log.debug("bean definitions as Java: the tree entries were not read (%s)", type(e).__name__)
+            return dict(found)
+        by_sha: dict[str, str] = {}
+        for f in sorted(found):
+            v = entries.get(f)
+            if v is not None:
+                by_sha.setdefault(v[1], found[f])
+        out = dict(found)
+        for f in sorted(entries):
+            if f not in out and entries[f][1] in by_sha:
+                out[f] = by_sha[entries[f][1]]
+        return out
+
+    def _bean_java_build(self, label: str) -> tuple[bool, list[BuildResult]]:
+        """계획한 최종 빌드를 검증 단계와 같은 명령과 대상으로 한 번씩 다시 실행한다. 모두 통과하면 (True, 결과)다.
+        결과는 오류 목록, 수정 루프, KB에 넣지 않는다. 로그와 저널(``bean_java_build``)에만 남긴다."""
+        results: list[BuildResult] = []
+        for step in self._verify_steps():
+            _goal, _flags, build = self._verify_builder(step, label=label)
+            res = build()
+            results.append(res)
+            log.info("XML 빈 정의 옮기기: 다시 빌드 %s (%s): %s", label, step.id,
+                     "BUILD SUCCESS" if res.ok else f"{res.error_count} error(s)")
+            self.ws.journal({"event": "bean_java_build", "label": label, "step": step.id,
+                             "target": step.target, "ok": res.ok, "errors": res.error_count, "log": res.log_path})
+            if not res.ok:
+                return False, results
+        return bool(results), results
+
+    def _bean_java_source_dirs(self) -> list[str]:
+        """프로젝트 모듈마다의 ``src/main/java`` 폴더를 반환한다. 질문에 클래스 시그니처를 붙일 때 쓴다."""
+        from sbmig.analyze.pom_parser import find_pom_files
+        out: list[str] = []
+        root = Path(self.ws.root)
+        for pom in find_pom_files(self.ws):
+            d = posixpath.dirname(str(pom))
+            rel = f"{d}/src/main/java" if d else "src/main/java"
+            p = root / rel
+            if p.is_dir() and not p.is_symlink() and not self.ws.is_outside_build(rel) and rel not in out:
+                out.append(rel)
+        return out
+
+    def _bean_java(self, report: RunReport, stop_after: Phase | None) -> None:
+        """빌드가 통과한 실행에서 이번 실행이 만든 애플리케이션 클래스가 불러오는 XML의 빈 정의를 LLM으로 옮긴다.
+        다시 한 빌드가 통과한 XML 파일만 남기고, 아니면 되돌린다. 예외를 던지지 않는다.
+        트리를 되돌리지 못한 경우에만 실행이 성공이 아니다(``bean-java-unconfirmed``).
+
+        docs/INTERFACES.md "v2.1z-dv" parts 1, 5 and 6. A reason of `beanjava_step.NO_TRACE` leaves one journal
+        event `bean_java` (`status: none`) and nothing else; the other gate reasons are `status: skipped`."""
+        from . import beanjava_step as bjs
+        try:
+            why = self._bean_java_not_for(report, stop_after)
+        except Exception as e:  # noqa: BLE001 - 옮기기 때문에 실행 결과가 바뀌지 않게 한다
+            log.warning("bean definitions as Java not started: %s", type(e).__name__)
+            return
+        if why in bjs.NO_TRACE:
+            self._port_guarded(lambda: self.ws.journal({"event": "bean_java", "status": "none", "reason": why}))
+            return
+        t0 = self.clock()
+        outcome: Any = None
+        try:
+            if why:
+                outcome = bjs.BeanJavaOutcome(status="skipped", reason=why)
+            else:
+                with stage("verify"):
+                    outcome = bjs.run_bean_java(self, report, self._bean_java_app_classes())
+            self._bean_java_record(report, outcome)
+        except Exception as e:  # noqa: BLE001 - 옮기기 때문에 실행 결과가 바뀌지 않게 한다
+            try:
+                log.warning("bean definitions as Java failed: %s", type(e).__name__)
+                # 기록하다 실패해도 되돌리지 못한 트리의 판정은 남긴다
+                if getattr(outcome, "status", "") == "unconfirmed":
+                    self._bean_java_verdict(outcome, report)
+            except Exception:  # noqa: BLE001 - 이 처리기는 어떤 경우에도 예외를 던지지 않는다
+                self._bean_java_unconfirmed = self._bean_java_unconfirmed or \
+                    getattr(outcome, "status", "") == "unconfirmed"
+        finally:
+            self._timed("bean_java", t0)
+
+    def _bean_java_verdict(self, outcome: Any, report: Any = None) -> None:
+        """되돌리지 못한 옮기기를 판정에 남긴다. 플래그와 맨 앞 인수인계 줄을 남기고 실행은 성공이 아니다. 예외를 던지지 않는다."""
+        from .beanjava_step import FLAG_UNCONFIRMED, UNCONFIRMED_LINE
+        self._bean_java_unconfirmed = True
+        head0 = str(getattr(outcome, "head0", "") or "")
+        self._port_guarded(lambda: self._flag(FLAG_UNCONFIRMED))
+
+        def line() -> None:
+            target = report if report is not None else self.report
+            text = UNCONFIRMED_LINE.format(sha=(head0 or "?")[:12])
+            if target is not None and text not in target.manual_followups:
+                target.manual_followups.insert(0, text)
+        self._port_guarded(line)
+        self._port_guarded(lambda: log.error("bean definitions as Java: the tree could not be put back to %s; no "
+                                             "build confirmed the delivered tree", (head0 or "?")[:12]))
+
+    def _bean_java_record(self, report: RunReport, outcome: Any) -> None:
+        """옮기기 결과를 ``report.bean_java``, beanjava/record.json과 summary.json, 플래그, 인수인계 줄, 저널에 남긴다.
+        반영했으면 흐름의 기록(업그레이드, 전환, 재구성)을 최종 트리에 맞춘다. 부분마다 따로 남긴다.
+
+        docs/INTERFACES.md "v2.1z-dv" part 6. The verdict and the build results are set before any file is
+        written; the hand-over line of an applied step is the last line."""
+        from sbmig.core.models import BeanJavaInfo
+
+        from . import beanjava_step as bjs
+        if outcome.status == "unconfirmed":
+            self._bean_java_verdict(outcome, report)
+        applied = outcome.status == "applied"
+        if applied:
+            def results() -> None:
+                if outcome.results:
+                    self._verify_results = list(outcome.results)
+                    report.final_build = outcome.results[-1]
+            self._port_guarded(results)
+            self._port_guarded(lambda: self._flag(bjs.FLAG_APPLIED))
+            self._port_guarded(lambda: self._bean_java_flows(report, outcome))
+            self._port_guarded(lambda: self._bean_java_accounted_files(outcome))
+        info = BeanJavaInfo(status=str(outcome.status or ""), reason=str(outcome.reason or ""),
+                            commit=str(outcome.commit or "") if applied else "", asks=int(outcome.asks or 0),
+                            builds=int(outcome.builds or 0), files=[dict(r) for r in outcome.files or []],
+                            counts={str(k): int(v) for k, v in dict(outcome.counts or {}).items()},
+                            unresolved=int(outcome.unresolved or 0))
+        report.bean_java = info
+        folder = self.ws.run_dir / bjs.RECORD_DIR
+
+        def files() -> None:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / bjs.RECORD_FILE).write_text(info.model_dump_json(indent=2), encoding="utf-8")
+            (folder / bjs.SUMMARY_FILE).write_text(json.dumps(
+                {"bean_java": {"status": info.status, "reason": info.reason, "counts": dict(info.counts)}},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+        self._port_guarded(files)
+        if applied:
+            def line() -> None:
+                text = bjs.applied_line(info.files)
+                lines = report.manual_followups
+                while text in lines:
+                    lines.remove(text)
+                lines.append(text)
+            self._port_guarded(line)
+        self._port_guarded(lambda: self.ws.journal({
+            "event": "bean_java", "status": info.status, "reason": info.reason, "counts": dict(info.counts),
+            "asks": info.asks, "builds": info.builds, "unresolved": info.unresolved,
+            "seconds": float(getattr(outcome, "seconds", 0.0) or 0.0), "commit": info.commit}))
+        moved = sum(1 for r in info.files if r.get("state") == "moved")
+        log.info("XML 빈 정의 옮기기: %s%s (XML 파일 %d개 중 옮김 %d, LLM %d회, 빌드 %d회)", info.status,
+                 f" ({info.reason})" if info.reason else "", len(info.files), moved, info.asks, info.builds)
+
+    def _bean_java_accounted_files(self, outcome: Any) -> None:
+        """반영한 옮기기가 지운 XML의 원래 파일과 만든 Java 파일을 산출물 비교에 넘긴다.
+        원래 파일을 정하지 못한 파일은 넘기지 않고 로그에만 남긴다. 그 파일은 산출물 비교가 전처럼 본다."""
+        java = {str(r.get("xml", "")): [str(j) for j in r.get("java") or []]
+                for r in list(outcome.files or []) if isinstance(r, dict)}
+        unknown: list[str] = []
+        for xml, origin in dict(getattr(outcome, "deleted_origins", None) or {}).items():
+            if origin:
+                have = self._bean_java_accounted.setdefault(origin, [])
+                have += [j for j in java.get(xml, []) if j not in have]
+            else:
+                unknown.append(xml)
+        if unknown:
+            log.info("XML 빈 정의 옮기기: 지운 XML %d개는 원래 파일을 정하지 못해 산출물 비교가 전처럼 봅니다: %s",
+                     len(unknown), ", ".join(unknown[:10]))
+
+    def _bean_java_flows(self, report: RunReport, outcome: Any) -> None:
+        """반영한 옮기기 뒤 업그레이드, 전환, 재구성의 기록을 최종 트리에 맞춘다. 흐름마다 따로 고친다."""
+        from sbmig.loop import convert as cv
+        from sbmig.loop import layout_facts as lf
+        from sbmig.loop import upgrade as up
+        rows = [r for r in list(outcome.files or []) if isinstance(r, dict)]
+        deleted = [str(r.get("xml", "")) for r in rows if r.get("xml_state") == "deleted"]
+        moved = {str(r.get("xml", "")): {str(n) for n in r.get("beans_java") or []}
+                 for r in rows if r.get("state") == "moved"}
+        removed = [str(x) for x in list(outcome.removed_locations or [])]
+        u = report.upgrade
+        if u is not None:
+            self._port_guarded(lambda: up.after_bean_java(u, self.ws, deleted, removed, moved))
+        c = report.conversion
+        if c is not None and getattr(c, "converted", False):
+            def conversion() -> None:
+                if cv.after_bean_java(c, removed):
+                    (self.ws.run_dir / cv.CONVERT_DIR / "summary.json").write_text(c.model_dump_json(indent=2),
+                                                                                   encoding="utf-8")
+            self._port_guarded(conversion)
+        self._port_guarded(lambda: lf.after_bean_java(list(getattr(self, "_restructure_results", None) or []),
+                                                      report.manual_followups, deleted, removed))
 
     # ------------------------------------------------------------------ 빌드 뒤 버전 정리
     TIDY_CAPTURE_FILE = "depmgmt-final.json"
@@ -5454,7 +5773,8 @@ class Orchestrator:
             found_by: list[dict[str, str]] = []
             out = pk.compare(self._packaging_asis, idx, web_xml_registered="web-xml-registered" in report.flags,
                              max_listed=int(getattr(pc, "max_missing_listed", 200) or 200), mode=rec.mode,
-                             evidence=list(rec.evidence), final_files=final_files, found_by=found_by)
+                             evidence=list(rec.evidence), final_files=final_files, found_by=found_by,
+                             accounted=dict(getattr(self, "_bean_java_accounted", None) or {}) or None)
             notes = list(out.notes) + ([origin_note] if origin_note else [])
             out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "asis_jdk": rec.asis_jdk,
                                          "asis_from": rec.asis_from, "migration_jdk": rec.migration_jdk,
@@ -6454,6 +6774,10 @@ class Orchestrator:
         pr.notes += res.notes
         self._jsp_jakarta_note(pr, step, res)
         self._restructure_results.append(res)            # 구조 검토의 입력
+        if getattr(res, "ok", True):
+            # 재구성이 만든 Java 파일은 XML 빈 정의를 옮기는 단계가 애플리케이션 클래스를 찾는 기록이다
+            self._bean_java_note_apps(lambda: [str(g) for g in list(getattr(res, "generated_files", None) or [])
+                                               if str(g).endswith(".java")])
         self._restructure_modes.append(mode)
         self._restructure_notes += [f"{step.id}: {n}" for n in res.notes]
         merged = list(getattr(res, "merged_modules", None) or [])
@@ -8104,6 +8428,8 @@ class Orchestrator:
             acc(u, k or self.cfg.llm.model)
         for k, u in self._port_usage.items():
             acc(u, k or self.cfg.llm.model)
+        for k, u in getattr(self, "_bean_java_usage", {}).items():
+            acc(u, k or self.cfg.llm.model)
         return list(by.values())
 
     def _infra_flags(self, report: RunReport) -> None:
@@ -8231,6 +8557,8 @@ class Orchestrator:
             usage = usage.add(u.model_copy(update={"model": usage.model}))
         for u in self._port_usage.values():        # 프레임워크 클래스 옮겨 쓰기
             usage = usage.add(u.model_copy(update={"model": usage.model}))
+        for u in self._bean_java_usage.values():   # XML 빈 정의를 Java 설정으로 옮기기
+            usage = usage.add(u.model_copy(update={"model": usage.model}))
         usage.calls = max(usage.calls, self.budget.llm_calls)
         plan_usage = getattr(getattr(self, "plan", None), "llm_usage", None)
         if plan_usage is not None and plan_usage.calls:
@@ -8259,7 +8587,8 @@ class Orchestrator:
         # 마무리 단계가 마지막 남은 호출을 썼으면 그 단계 전에는 다 쓰지 않았다. 그 실행에는 플래그를 붙이지 않는다
         by_completion = bool(self._completion_attempts) and not self._llm_exhausted_before_completion
         # 옮겨 쓰기는 예산이 남았을 때만 묻는다. 그 단계가 마지막 호출을 썼어도 플래그를 붙이지 않는다
-        by_completion = by_completion or any(u.calls for u in self._port_usage.values())
+        by_completion = by_completion or any(u.calls for u in self._port_usage.values()) \
+            or any(u.calls for u in self._bean_java_usage.values())
         if (self.budget.llm_limited and self.budget.llm_exhausted() and not by_completion) or (
                 self.budget.llm_off and any(it.reason.value == "budget_exhausted" for it in self.blocked.items())):
             self._flag("llm-budget-exhausted")

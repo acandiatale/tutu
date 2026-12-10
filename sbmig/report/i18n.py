@@ -481,6 +481,10 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "State {state}{why}.": "상태 {state}{why}.",
     "| kind | as-is | found | missing |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 |",
     "| kind | as-is | found | missing | not compared |": "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | 비교하지 않음 |",
+    "| kind | as-is | found | missing | moved to Java configuration |":
+        "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | Java 설정으로 옮김 |",
+    "| kind | as-is | found | missing | moved to Java configuration | not compared |":
+        "| 종류 | 원래 산출물 | 결과에 있음 | 결과에 없음 | Java 설정으로 옮김 | 비교하지 않음 |",
     "Compared because of: {list}": "비교한 근거: {list}",
     "As-is artifacts: {list}": "원래 산출물: {list}",
     "Result artifacts: {list}": "결과 산출물: {list}",
@@ -1049,6 +1053,15 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "it: the delivered tree was not confirmed by any build — see Manual follow-ups":
         "LLM이 다시 작성한 클래스를 되돌렸지만 프로젝트를 다시 작성하기 전 상태로 되돌리지 못했습니다. 결과는 어느 "
         "빌드로도 확인되지 않았습니다. 「확인해 주세요」의 첫 항목을 봐 주세요.",
+    "after the build passed, the LLM rewrote bean definitions of the imported Spring XML as Java configuration classes; "
+    "start-up was not tried — see \"Bean definitions as Java configuration\"":
+        "빌드가 통과한 뒤 애플리케이션 클래스가 불러오던 XML의 빈 정의를 LLM이 Java 설정 클래스로 옮겼습니다. "
+        "애플리케이션은 띄워 보지 않았습니다. 「XML 빈 설정을 Java 설정으로 옮겼습니다」와 「확인해 주세요」를 봐 주세요.",
+    "the step that rewrote the XML bean definitions as Java configuration could not put the tree back to the commit "
+    "before it: the delivered tree may hold part of the rewrite and was not confirmed by any build — see Manual "
+    "follow-ups":
+        "XML 빈 설정을 Java 설정으로 옮겼다가 되돌리려 했지만 되돌리지 못했습니다. 넘겨드린 결과에 옮긴 내용 일부가 "
+        "남아 있을 수 있고, 어느 빌드로도 확인되지 않았습니다. 「확인해 주세요」의 첫 항목을 봐 주세요.",
     " — renamed by sbmig in JSP / tag files (page imports, useBean, scriptlets); OpenRewrite does not parse JSPs":
         " — sbmig가 JSP / 태그 파일(page import, useBean, 스크립틀릿)의 이름을 바꿨습니다. OpenRewrite는 JSP를 읽지 "
         "않습니다.",
@@ -1446,6 +1459,14 @@ def _chosen_why_ko(why: str) -> str:
         return (f"이름으로는 프레임워크 파일로 보이는 파일이 {m.group('n')}개 있지만 하나도 읽지 못했고, 이 서버는 그런 "
                 "프로젝트를 전환하지 않도록 설정되어 있습니다.")
     return CHOSEN_WHY_KO.get(why, f"이유: {why}.")
+
+
+def _bean_java_ko(m: re.Match[str]) -> str:
+    """XML 빈 정의를 Java 설정으로 옮긴 단계의 인계 줄을 한국어 확인 항목으로 만든다. 클래스 이름은 코드 구간으로 쓴다."""
+    names = ", ".join(f"`{x.strip().replace('`', '')}`" for x in m.group("items").split(",") if x.strip())
+    return ("XML 파일에 있던 빈 정의 " + m.group("n") + "개를 LLM이 Java 설정 클래스 " + m.group("m") + "개로 옮겼습니다. "
+            "빌드는 통과했지만 애플리케이션을 띄워 보지는 않았습니다. 띄워서 빈이 모두 만들어지는지, 주요 기능이 전과 "
+            "같은지 확인해 주세요. 옮긴 클래스: " + names)
 
 
 def _duplicates_ko(tail: str) -> str:
@@ -2695,6 +2716,17 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"\((?P<d>.*)\)$",
      r"사내 규정 전환 중 오류가 나서 멈췄습니다(\g<e>). 올린 파일은 모두 되돌렸지만 정리하지 못한 것이 있습니다: "
      r"\g<d>"),
+    # XML 빈 정의를 LLM이 Java 설정 클래스로 옮긴 단계의 인계 줄(sbmig/loop/beanjava_step.py, 계약 9a)
+    (r"^Spring XML bean definitions were rewritten as Java configuration by the LLM \((?P<n>\d+) definition\(s\) in "
+     r"(?P<m>\d+) class\(es\)\); the build passed and the application was not started: start it and check these "
+     r"classes: (?P<items>.+)$", _bean_java_ko),
+    (r"^bean definitions as Java configuration: the tree could not be put back to commit (?P<sha>[0-9a-f]+|\?) "
+     r"(?:after the step was taken back|when the step tried to take its changes back); no build confirmed the "
+     r"delivered tree: compare it with that commit$",
+     lambda m: ("XML 빈 설정을 Java 설정으로 옮겼다가 되돌리려 했지만, 옮기기 전 상태로 되돌리지 못했습니다. 넘겨드린 "
+                "결과에 옮긴 내용 일부가 남아 있을 수 있고, 어느 빌드로도 확인되지 않았습니다. "
+                + (f"옮기기 전의 프로젝트는 커밋 {m.group('sha')}에 있으니, 결과를 쓰기 전에 그 커밋과 비교해 주세요."
+                   if m.group("sha") != "?" else "결과를 쓰기 전에 빌드해 확인해 주세요."))),
     # 프레임워크 업그레이드를 쓸 수 없거나 실패해서 멈춘 경우와 올릴 것이 없던 경우(sbmig/loop/upgrade.py, _intake_upgrade)
     (r"^framework upgrade is not available: upgrade\.enabled is false — .*$",
      r"프레임워크 업그레이드가 꺼져 있습니다(upgrade.enabled). 다른 처리 방법으로 다시 신청하거나 설정을 켜 주세요."),

@@ -25,3 +25,6 @@ llm:
 # Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
 kb:
   dir: out/e2e/kb-fw-convert-port
+# The rewrite of XML bean definitions as Java configuration is switched off: this fixture shows the run without it.
+beanjava:
+  enabled: false

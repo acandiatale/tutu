@@ -1,0 +1,6 @@
+{
+  "note": "fw-upgrade-beanjava, first ask of applicationContext.xml: the answer forgets the offered bean entryFormatter (refused by the checks: bean-missing, class-missing); ledgerSequence kept with <keep-xml>",
+  "replay_role": "beanjava",
+  "match": "^beanjava: src/main/resources/applicationContext\\.xml$",
+  "response": "src/main/java/com/example/ledger/boot/ApplicationContextBeanConfig.java\n```java\npackage com.example.ledger.boot;\n\nimport javax.sql.DataSource;\n\nimport com.example.ledger.dao.LedgerDao;\nimport org.springframework.beans.factory.annotation.Qualifier;\nimport org.springframework.context.annotation.Bean;\nimport org.springframework.context.annotation.Configuration;\n\n@Configuration\npublic class ApplicationContextBeanConfig {\n\n    @Bean(name = \"ledgerDao\")\n    public LedgerDao ledgerDao(@Qualifier(\"ledgerDataSource\") DataSource dataSource) {\n        LedgerDao dao = new LedgerDao();\n        dao.setDataSource(dataSource);\n        dao.setTableName(\"TB_LEDGER\");\n        return dao;\n    }\n}\n```\n\n<keep-xml bean=\"ledgerSequence\">A Spring incrementer on the pool that stays in the XML; its setters are not listed, so it stays as written.</keep-xml>\n"
+}

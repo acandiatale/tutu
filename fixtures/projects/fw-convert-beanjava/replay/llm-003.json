@@ -1,0 +1,6 @@
+{
+  "note": "fw-convert-beanjava, first ask of context-common.xml: the answer writes the literal KRW where the XML has ${trip.currency:KRW} (refused by the checks: placeholder-lost)",
+  "replay_role": "beanjava",
+  "match": "^beanjava: tripApp-boot/src/main/resources/context-common\\.xml$",
+  "response": "tripApp-boot/src/main/java/com/example/travel/tripApp/ContextCommonBeanConfig.java\n```java\npackage com.example.travel.tripApp;\n\nimport com.example.travel.support.FareCalculator;\nimport com.example.travel.support.RouteFormatter;\nimport org.springframework.context.annotation.Bean;\nimport org.springframework.context.annotation.Configuration;\n\n@Configuration\npublic class ContextCommonBeanConfig {\n\n    @Bean(name = \"fareCalculator\")\n    public FareCalculator fareCalculator() {\n        FareCalculator calculator = new FareCalculator(\"KRW\");\n        calculator.setRate(1.1);\n        return calculator;\n    }\n\n    @Bean(name = \"routeFormatter\")\n    public RouteFormatter routeFormatter() {\n        RouteFormatter formatter = new RouteFormatter();\n        formatter.setSeparator(\" > \");\n        return formatter;\n    }\n}\n```\n"
+}

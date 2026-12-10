@@ -1,0 +1,289 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet",
+    "spring-webmvc",
+    "dbcp1"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 2,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-upgraded",
+      "framework-project",
+      "bean-java-applied"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "bean-java-unconfirmed",
+      "packaged-content-missing",
+      "framework-converted",
+      "restructure-failed",
+      "rewrite-failed"
+    ],
+    "journal_events": [
+      {
+        "event": "framework_upgraded",
+        "errors": 0,
+        "kept_xml": [
+          "classpath:applicationContext.xml"
+        ]
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "src/main/resources/applicationContext.xml",
+        "n": 1,
+        "status": "refused",
+        "findings": [
+          "attribute-lost",
+          "bean-missing",
+          "class-missing"
+        ]
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "src/main/resources/applicationContext.xml",
+        "n": 2,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "bean_java",
+        "status": "applied",
+        "reason": "",
+        "asks": 2,
+        "builds": 1,
+        "unresolved": 0,
+        "counts.files": 1,
+        "counts.files_moved": 1,
+        "counts.files_unchanged": 0,
+        "counts.xml_deleted": 0,
+        "counts.xml_reduced": 1,
+        "counts.java_files": 1,
+        "counts.beans_java": 2,
+        "counts.beans_xml": 5,
+        "counts.beans_model_kept": 1
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "bean_java_try",
+        "status": "taken",
+        "n": 1
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_upgraded"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 1
+      },
+      {
+        "event": "bean_java_try",
+        "n": 2
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1"
+      },
+      {
+        "event": "bean_java",
+        "status": "applied"
+      }
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-beanjava",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"ledgerDataSource\" class=\"org.apache.commons.dbcp.BasicDataSource\" destroy-method=\"close\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<property name=\"maxActive\" value=\"10\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"ledgerSequence\" class=\"org.springframework.jdbc.support.incrementer.H2SequenceMaxValueIncrementer\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<context:annotation-config/>",
+          "not_contains": "id=\"ledgerDao\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"queryManager\" class=\"com.example.fw.query.ExampleQueryManagerImpl\">",
+          "not_contains": "id=\"entryFormatter\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/resources/applicationContext.xml",
+          "not_contains": "The project's own beans."
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/ledger/boot/ApplicationContextBeanConfig.java",
+          "contains": "public class ApplicationContextBeanConfig {"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/ledger/boot/ApplicationContextBeanConfig.java",
+          "contains": "@Bean(name = \"entryFormatter\", initMethod = \"init\", destroyMethod = \"\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/ledger/boot/ApplicationContextBeanConfig.java",
+          "contains": "public LedgerDao ledgerDao(@Qualifier(\"ledgerDataSource\") DataSource dataSource) {",
+          "not_contains": "@ImportResource"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_exists": {
+          "path": "src/main/java/com/example/ledger/boot/ApplicationContextBeanConfig.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "src/main/resources/applicationContext.xml"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "target/ledger-web.war",
+          "present": [
+            "WEB-INF/classes/com/example/ledger/boot/ApplicationContextBeanConfig\\.class",
+            "WEB-INF/classes/com/example/ledger/boot/LedgerWebApplication\\.class",
+            "WEB-INF/classes/applicationContext\\.xml"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Bean definitions as Java configuration"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `src/main/resources/applicationContext.xml` | `moved` | `reduced` | `ApplicationContextBeanConfig` | 2 | 5 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `ledgerDataSource` in `src/main/resources/applicationContext.xml`: an earlier step of this run kept it in the XML and says so in its own section: never offered"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `ledgerSequence` in `src/main/resources/applicationContext.xml`: offered; the LLM kept it in the XML"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `context:annotation-config` in `src/main/resources/applicationContext.xml`: an element of another namespace"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "  - `src/main/resources/applicationContext.xml`: referenced by name elsewhere — `ledgerDataSource`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "beans kept `queryLoader, queryManager, ledgerDataSource, ledgerSequence`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Spring XML bean definitions were rewritten as Java configuration by the LLM (2 definition(s) in 1 class(es)); the build passed and the application was not started: start it and check these classes: ApplicationContextBeanConfig"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../beanjava/record.json",
+          "contains": "\"status\": \"applied\""
+        }
+      }
+    ]
+  }
+}

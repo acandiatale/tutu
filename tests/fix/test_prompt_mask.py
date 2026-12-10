@@ -117,6 +117,48 @@ def test_xml_values():
         assert v not in out
 
 
+def test_xml_prop_text_and_key_value_lines():
+    # v2.1z-dv review: <prop> values and K=V lines in <value> / <props> text were sent unmasked
+    text = ('<util:properties id="p"><prop key="db.password">PropPw1</prop><prop key="db.url">jdbc:h2:mem</prop>'
+            '</util:properties>\n<bean id="sf"><property name="hibernateProperties"><props>\n'
+            '  <prop key="hibernate.connection.password">HibPw2</prop>\n  <prop key="hibernate.dialect">D</prop>\n'
+            '</props></property></bean>\n'
+            '<bean id="c"><property name="properties"><value>\nuser=app\npassword=LinePw3\n</value></property>'
+            '</bean>\n<value><![CDATA[secret.key=CdataPw4]]></value>\n<props>api.token=PropsPw5</props>\n'
+            '<prop key="password">${DB_PW}</prop>\n<prop key="password"><![CDATA[CdPw6]]></prop>\n')
+    out = mask_file_text("ctx.xml", text)
+    for v in ("PropPw1", "HibPw2", "LinePw3", "CdataPw4", "PropsPw5", "CdPw6"):
+        assert v not in out
+    assert '<prop key="db.url">jdbc:h2:mem</prop>' in out and "<prop key=\"hibernate.dialect\">D</prop>" in out
+    assert "user=app" in out and '<prop key="password">${DB_PW}</prop>' in out
+    assert f'<prop key="db.password">{T}</prop>' in out and f"password={T}" in out
+
+
+def test_xml_connection_string_parts_and_names_holding_a_secret_word():
+    # v2.1z-dv second review: spellings the last-words key rule does not see
+    text = ('<bean id="conn" p:connectionString="Server=h;User Id=u;Password=CsPw1;" />\n'
+            '<bean id="o" p:clientSecretValue="SecPw2" p:key="RmKey3" p:passwordEncoder-ref="enc" '
+            'p:csrfTokenName="_csrf" p:keyGenerator-ref="kg"/>\n'
+            '<property name="passwordHash" value="Hash4"/><property name="key" value="Key5"/>\n'
+            '<property name="passwordEncoder" ref="pe"/><property name="tokenName" value="tok"/>\n'
+            '<property name="clientSecret"><value>Cs6</value></property>\n'
+            '<value>Server=h;Pwd=ValPw7;Database=d</value>\n')
+    out = mask_file_text("ctx.xml", text)
+    for v in ("CsPw1", "SecPw2", "RmKey3", "Hash4", "Key5", "Cs6", "ValPw7"):
+        assert v not in out
+    for keep in ('p:passwordEncoder-ref="enc"', 'p:csrfTokenName="_csrf"', 'p:keyGenerator-ref="kg"',
+                 '<property name="passwordEncoder" ref="pe"/>', '<property name="tokenName" value="tok"/>',
+                 "Server=h;User Id=u;Password=", "Database=d"):
+        assert keep in out
+
+
+def test_xml_values_masked_before_are_still_masked():
+    text = ('<bean><property name="password" value="A1"/><property name="password"><value>B2</value></property>'
+            '<entry key="password" value="C3"/><entry key="token"><value>D4</value></entry></bean>')
+    out = mask_file_text("ctx.xml", text)
+    assert out.count(T) == 4 and not any(v in out for v in ("A1", "B2", "C3", "D4"))
+
+
 @pytest.mark.parametrize("path", ["src/main/java/a/Db.java", "web/app.js", "src/main/webapp/x.jsp", "build.gradle",
                                   "README.md", "Dockerfile", ".env"])
 def test_secret_keys_in_sources_stay(path):

@@ -1,0 +1,5 @@
+{
+  "note": "structure review of spring-xml-beanjava (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Root pom inherits the configured parent and aggregates module/comp-jar and module/boot-jar; both modules inherit the root, the boot module depends on the comp module and the webmvc starter; the mandatory starters sit in the root only; Java level 21 via maven.compiler.release; no Spring Framework version pins left. Nothing to report.\"\n}\n</review>\n"
+}

@@ -1332,6 +1332,18 @@ class UpgradeConfig(BaseModel):
         return out
 
 
+class BeanJavaConfig(BaseModel):
+    """Spring XML의 빈 정의를 Java 설정 클래스로 옮기는 단계에 쓰는 값을 담는 클래스.
+
+    Contract: docs/INTERFACES.md "v2.1z-dv" part 1."""
+    # true면 빌드가 통과한 뒤 결과가 불러오는 XML의 빈 정의를 LLM으로 Java 설정 클래스에 옮긴다
+    enabled: bool = True
+    # 한 실행에서 LLM에 맡기는 XML 파일 수의 상한. 1보다 작은 값은 설정을 읽을 때 거절한다
+    max_files: int = Field(default=40, ge=1)
+    # 이 크기(KB)를 넘는 XML 파일은 LLM에 맡기지 않는다. 1보다 작은 값은 설정을 읽을 때 거절한다
+    max_xml_kb: int = Field(default=64, ge=1)
+
+
 class Config(BaseModel):
     """전체 설정을 담는 클래스. load_config가 default.yml, --config yml, SBMIG_* 환경 변수, overrides를 차례로 합친 결과다.
     회사 고유 값은 yml에 있다."""
@@ -1342,6 +1354,7 @@ class Config(BaseModel):
     framework: FrameworkConfig = Field(default_factory=FrameworkConfig)   # 사내 프레임워크 프로젝트 판별
     convert: ConvertConfig = Field(default_factory=ConvertConfig)         # 프레임워크 프로젝트의 전환에 쓰는 값
     upgrade: UpgradeConfig = Field(default_factory=UpgradeConfig)         # 프레임워크 업그레이드에 쓰는 값
+    beanjava: BeanJavaConfig = Field(default_factory=BeanJavaConfig)      # XML 빈 정의를 Java 설정으로 옮길 때 쓰는 값
     openrewrite: OpenRewriteConfig = Field(default_factory=OpenRewriteConfig)
     build: BuildConfig = Field(default_factory=BuildConfig)
     loop: LoopConfig = Field(default_factory=LoopConfig)

@@ -3,7 +3,9 @@ the parsers accepted before the K1 / K3 / K8 changes: same script text, same edi
 count. The golden file `data/replay_parse_golden.json` was written by the parsers of commit f0a2599 (hashes of the
 script text and of the edits' model dumps); a new replay file must be added to it. Answers of the port step (role
 `port`, fixture `fw-convert-port`) are parsed by `sbmig.port.ask.parse_answer`: status, a hash of the files, the number
-of assumptions and whether a registration line was read."""
+of assumptions and whether a registration line was read. Answers of the step that rewrites XML bean definitions as
+Java configuration (role `beanjava`, fixtures `*-beanjava`) are parsed by `sbmig.beanjava.answer.parse_answer` for the
+XML file their `match` names: status, a hash of the files and the names kept with `<keep-xml>`."""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from sbmig.beanjava.answer import parse_answer as parse_beanjava_answer
+from sbmig.beanjava.model import XmlFile
 from sbmig.fix.script_protocol import parse_script_response
 from sbmig.port.ask import PortRequest, parse_answer
 from sbmig.review.parse import parse_review_answer
@@ -40,6 +44,10 @@ def test_a_replay_answer_parses_as_before(path: Path):
         assert p.status == want["status"] and _h(p.files) == want["files"]
         assert len(p.assumptions) == want["assumptions"] and bool(p.registration) == want["registration"]
         return
+    if want["role"] == "beanjava":
+        p = _beanjava_answer(entry)
+        assert p.status == want["status"] and _h(p.files) == want["files"] and list(p.kept) == want["kept"]
+        return
     if want["role"] == "fix":
         p = parse_script_response(entry["response"])
         assert _h(p.code) == want["code"] and _h([e.model_dump() for e in p.edits]) == want["edits"]
@@ -54,3 +62,9 @@ def _port_answer(entry: dict):
     """A port answer parsed for the class its `match` names (`^port: <escaped FQN>$`)."""
     fqn = entry["match"][len("^port: "):-1].replace("\\.", ".")
     return parse_answer(entry["response"], PortRequest(name=fqn, path=fqn.replace(".", "/") + ".java", source=""))
+
+
+def _beanjava_answer(entry: dict):
+    """A beanjava answer parsed for the XML file its `match` names (`^beanjava: <escaped xml path>$`)."""
+    xml = entry["match"][len("^beanjava: "):-1].replace("\\.", ".")
+    return parse_beanjava_answer(entry["response"], XmlFile(path=xml, app="", module=""))

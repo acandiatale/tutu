@@ -299,7 +299,9 @@ incomplete; it only keeps the "no datasource" exclusion from being written.
 **Nothing of the project's own is rewritten into Java.** (*sbmig*; the guide registers DAO and transaction beans in
 a `@Configuration` class. Left in the imported XML they are the same definitions, with every property, serializer
 and destroy method they had; the real samples carry more than the guide's examples do. Item `XML_BEANS_KEPT` lists
-the files and bean counts for the owners to check.)
+the files and bean counts for the owners to check.) The upgrade itself writes no `@Configuration` class; after the
+run's last build passed, the step of section 11 "Bean definitions as Java configuration" may move the definitions
+it can check into one, and the beans this section's items name stay in the XML.
 
 Edits are **span edits on the original text** (the bytes of one element are cut or replaced); nothing is
 re-serialised, comments and layout stay (also a comment above a removed bean). A declaration inside a nested
@@ -613,6 +615,28 @@ another framework version.
 `report.max_items`). The reports get the section "Framework upgraded" /
 「<이름> 프레임워크를 업그레이드했습니다」. A run whose conversion is done is worded as done even when the build
 does not pass (`result_line.conversion_complete`, as for every framework run).
+
+**Bean definitions as Java configuration** (`docs/INTERFACES.md` "v2.1z-dv"; `beanjava.enabled`, default on). After
+the run's last build passed, the step `Orchestrator._bean_java` (in `step_finish`, before the library completion)
+asks the LLM per XML file that the upgrade's generated application class imports (a `classpath:` location inside
+the web module's `src/main/resources`, and what it imports there) to rewrite the definitions it may move as one
+`@Configuration` class beside the application class (`<Stem>BeanConfig`), cuts them out of the XML, and keeps the
+result only when the final build passes again (one commit `beanjava: XML bean definitions as Java configuration`).
+**What stays in the XML and why**: every bean the upgrade's own items say it kept is pinned (stay reason
+`kept-by-run`: the items `DATASOURCE_KEPT`, `CORE_BEAN_KEPT`, `PLACEHOLDER_KEPT` and `TX_MANAGERS`, read by
+`upgrade.bean_java_pinned`), so the datasource, the framework's core beans, the placeholder configurer and the
+transaction managers of section 6 stay where the upgrade's reasoning put them; namespace elements (`tx:`,
+`context:`, the framework's), anonymous, parent / child and FactoryBean-reference definitions are never offered;
+the model may keep more. A file reached through a pattern or a placeholder location, a file the application class
+of a Boot-style module imports, and a file with file-wide defaults stay whole. An emptied file is deleted and its
+literal leaves the generated `@ImportResource` list (the annotation goes with the last one). After an applied
+step the upgrade record follows the final tree (`upgrade.after_bean_java`): `kept_xml` and `xml_files` (the fix-loop
+guard list) lose what went, an `XML_BEANS_KEPT` item loses the moved names, and any other item whose file was
+deleted is kept and shown with the original file as its place. A reader sees the upgrade section's sentence that the
+LLM moved `<n>` bean definitions, the section "Bean definitions as Java configuration" / 「XML 빈 설정을 Java 설정으로
+옮겼습니다」 (per file: XML file, Java class, beans moved, beans left; the beans left with a reason), and one hand-over
+item: the build passed, the application was not started, start it and check the listed classes. A run where nothing
+was moved reads 「XML 빈 설정」 with one line: the XML is imported as before.
 
 **A sentence about the upgrade is built from what the upgrade did** (`markdown.upgrade_kind`: `application` when
 a web module was made a Spring Boot application, `versions` when only the framework's version, poms and XML fixes

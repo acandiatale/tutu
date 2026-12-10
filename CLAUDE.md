@@ -238,6 +238,9 @@ docs/notes/status-and-follow-ups.md.
 - **The classes a conversion left for using the framework are rewritten by the LLM, and their beans come back (2026-12-09, v2.1z-dp; part 2 of the answer to the user's request).**: only a whole passing build keeps a port; there is no second carry implementation; an answer is checked before it is believed; a masked source is never sent
 - **A chosen conversion converts a framework project that has none of the framework's files, and a project without a root pom (2026-12-09, v2.1z-dq).**: nothing changes for a run that did not choose the way; every search outside the build's folders is a fallback; a backup loses in every fallback
 
+### XML beans as Java configuration (`sbmig/beanjava/**`, `sbmig/loop/beanjava_step.py`, `sbmig/report/beanjava.py`): read docs/notes/bean-java.md first
+- **XML bean definitions are rewritten as Java configuration by the LLM (2026-12-10, v2.1z-dv).**: only a whole passing build keeps it and the application is not started; a bean an earlier step said it kept in XML is pinned; the flows' records are corrected once, at the step's end; a prompt sentence is behaviour: measure a change with a real model
+
 ### Remediation: flow, IVAS, report (`sbmig/remediations/**`, `/api/remediations`): read docs/notes/remediation.md first
 - **Vulnerability remediation (2026-11-11, `sbmig/remediations/`, `/api/remediations`)**: only Maven version text changes, plus the one `managed_override` entry; an uncertain upload is never re-sent; an incomplete scan is never "0 findings"
 - **Remediation, first real-Maven runs (2026-11-11, ~15 chained runs on fixtures with a fake IVAS server)**: unusable `build.extra_args` are a readiness problem, never dropped; every `remediation mvn …` call is logged

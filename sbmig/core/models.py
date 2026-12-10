@@ -2289,6 +2289,25 @@ class UpgradeInfo(BaseModel):
     safeguards: list[dict[str, str]] = Field(default_factory=list)
 
 
+class BeanJavaInfo(BaseModel):
+    """Spring XML의 빈 정의를 Java 설정 클래스로 옮긴 단계의 결과 요약을 담는 데이터 클래스.
+    단계가 LLM에 물었거나 건너뛴 이유를 남길 때만 report.json에 있다. 원본 파일의 줄이나 값은 넣지 않는다.
+
+    Contract: docs/INTERFACES.md "v2.1z-dv" part 6. `status`: `applied`, `not-applied`, `skipped`, `unconfirmed`.
+    `files` rows: `{xml, app, state, why, xml_state, java, beans_java, beans_xml, asks}`; names and paths only."""
+    status: str = ""                               # 단계의 상태
+    reason: str = ""                               # 상태의 이유 코드. applied면 빈 문자열이다
+    commit: str = ""                               # 옮긴 결과를 담은 커밋. applied일 때만 있다
+    asks: int = 0                                  # LLM에 물은 횟수
+    builds: int = 0                                # 단계가 실행한 빌드 수
+    # XML 파일마다 한 줄. 옮긴 빈 이름, XML에 남은 빈 이름과 이유, 만든 Java 파일 경로를 둔다
+    files: list[dict[str, Any]] = Field(default_factory=list)
+    # 종류별 개수. 키는 sbmig.beanjava.model.COUNT_KEYS에 있다
+    counts: dict[str, int] = Field(default_factory=dict)
+    # 읽을 수 없어서 건드리지 않은 위치의 개수. 위치 글자는 넣지 않는다
+    unresolved: int = 0
+
+
 class LibraryCompletion(BaseModel):
     """지원 종료 라이브러리 하나를 끝까지 교체하려 한 결과를 담는 클래스.
 
@@ -2444,6 +2463,7 @@ class RunReport(BaseModel):
     # 접수에서 Struts 1 프로젝트를 거부하면서 찾은 ADF 판단. 분석까지 가지 않아 프로필이 없을 때만 채운다
     adf: Optional[AdfSummary] = None
     upgrade: Optional[UpgradeInfo] = None          # 프레임워크 업그레이드를 실행했을 때만 채운다
+    bean_java: Optional[BeanJavaInfo] = None       # XML 빈 정의를 Java 설정으로 옮기는 단계가 기록을 남겼을 때만 채운다
     run_id: str
     project_name: str
     case_type: CaseType

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The one service the conversion turns into a controller: a router with one transition; URL /api/trip/{transition}. -->
+<service name="trip-service">
+  <activity name="list" class="com.example.fw.activity.ExampleMyBatisSearch">
+    <property name="sql-key" value="trip.getList"/>
+    <property name="result-key" value="rows"/>
+  </activity>
+  <activity name="router" class="com.example.fw.activity.ExampleDefaultRouter">
+    <transition name="find" value="list"/>
+  </activity>
+</service>

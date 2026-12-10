@@ -44,6 +44,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [23-framework-upgrade-guide-map.md](23-framework-upgrade-guide-map.md) | 벤더의 프레임워크 업그레이드 가이드(1단계, 2단계 사용자용)의 항목마다 처리 방법 `upgrade` 가 하는 일: 구분(자동 적용, 일부 자동 + 확인, 확인 항목으로 안내, 다르게 적용, 하지 않음, 해당 없음), 근거 파일, 가이드와 다르게 한 것과 이유, 가이드에 없지만 하는 일, 사람이 확인할 것 | 산출물 양식에 가이드 적용 내용을 적을 때 |
 | [24-framework-upgrade-guide-map-modules.md](24-framework-upgrade-guide-map-modules.md) | 같은 대응표의 모듈별 가이드 다섯(MyBatis, MongoDB, UI 연계 모듈, Redis, EAI 연계 모듈): 항목마다 sbmig 가 하는 일, 구분, 근거 | 산출물 양식에 모듈별 가이드 적용 내용을 적을 때 |
 | [25-framework-upgrade-transactions.md](25-framework-upgrade-transactions.md) | 처리 방법 `upgrade` 에서 XML 에 트랜잭션 관리자가 여러 개일 때: Spring Boot 의 트랜잭션 자동 설정이 `<tx:annotation-driven>` 선언을 대신하는 문제(잰 결과), 관리자와 선언을 세는 규칙, 설정 한 줄(`spring.autoconfigure.exclude`)과 확인 항목 `TX_MANAGERS`, 규칙 키, 보고서 문장, 진단 | 항목 `TX_MANAGERS` 가 있거나 `@Transactional` 호출이 실패할 때 |
+| [26-xml-beans-to-java.md](26-xml-beans-to-java.md) | 실행이 만든 애플리케이션 클래스가 불러오는 Spring XML 의 빈 정의를 빌드가 통과한 뒤 LLM 이 Java 설정 클래스로 옮기고 빌드가 다시 통과할 때만 남기는 단계(`beanjava.enabled`): 세 처리 방법에서 언제 돌고 언제 흔적이 없는지, 맡기는 파일과 XML 에 남는 빈의 이유, 답 검사, 빌드와 되돌리기, `record.json` 읽는 법, 이유 표, 끄는 법, 결과에서 확인할 것(띄워 보지 않음), 코드 자리, 픽스처 추가 | `bean-java-applied` 플래그가 있거나 어떤 빈이 왜 XML 에 남았는지 볼 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 
@@ -62,6 +63,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | 조치 보고서 읽기, 사내 라이브러리 안내·보고서 문장 변경 | 00, 11, 12, 20 (+ 실행 폴더의 `remediation/report.md`) |
 | 사내 프레임워크 프로젝트의 실행 진단·규칙 변경 | 00, 13, 03 (+ 저널의 `framework_project` / `framework_check` 줄), 조치 쪽은 + 12 |
 | 사내 규정으로 전환한 실행의 진단·전환 규칙 변경 | 00, 15, 13, 03 (+ 실행 폴더의 `convert/queue.json`, 저널의 `framework_converted` 줄), 규칙은 + `docs/FW-CONVERT.md`, LLM 으로 옮겨 쓴 클래스는 + 21 |
+| XML 빈 정의를 Java 설정으로 옮긴 결과 진단 | 00, 26, 03 (+ 실행 폴더의 `beanjava/record.json`, 저널의 `bean_java` / `bean_java_try` 줄), 처리 방법별 배경은 + 16, 15, 06 |
 
 Haiku 급 모델은 한 번에 세 파일 안팎이 안전하고, Sonnet / GPT 급은 묶음 전체를 넣어도 된다.
 

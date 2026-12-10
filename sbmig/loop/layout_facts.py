@@ -290,3 +290,77 @@ def layout_fact_lines(results: Iterable[Any], cfg: Any, *, modes: list[str | Non
 
         log.debug("layout facts unavailable: %s: %s", type(e).__name__, e)
         return []
+
+
+# 재구성이 남기는 불러오는 XML의 인수인계 줄 앞부분(sbmig.restructure.legacy_apply)
+IMPORTED_LINE_HEAD = "XML bean configs imported via @ImportResource ("
+
+
+def after_bean_java(results: Iterable[Any], lines: list[str], deleted: Iterable[str], removed: Iterable[str]) -> bool:
+    """XML 빈 정의를 Java 설정으로 옮긴 뒤 재구성 결과와 인수인계 줄을 최종 트리에 맞춘다. 바꾼 것이 있으면 True다.
+    지운 위치는 불러오는 목록과 줄에서 빼고, 지운 XML 복사본은 생성한 파일 목록에서 뺀다.
+
+    docs/INTERFACES.md "v2.1z-dv" part 6: `RestructureResult.xml_imports` loses the removed `@ImportResource`
+    literals and `generated_files` the deleted paths (the `generated:` fact line reads both); the restructure's
+    hand-over line `XML bean configs imported via @ImportResource (<locations>)…` keeps its shape with the
+    remaining locations, and goes when none is left."""
+    gone = {str(p).replace("\\", "/") for p in deleted if p}
+    lits = {str(x) for x in removed if x}
+    changed = False
+    for res in results:
+        try:
+            imports = [str(x) for x in (getattr(res, "xml_imports", None) or [])]
+            kept = [x for x in imports if x not in lits]
+            if kept != imports:
+                res.xml_imports, changed = kept, True
+            gen = [str(x) for x in (getattr(res, "generated_files", None) or [])]
+            left = [x for x in gen if x.replace("\\", "/") not in gone]
+            if left != gen:
+                res.generated_files, changed = left, True
+        except Exception as e:  # noqa: BLE001 - 고치지 못한 결과는 그대로 둔다
+            log.debug("restructure result not corrected after the bean step: %s", type(e).__name__)
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if not line.startswith(IMPORTED_LINE_HEAD):
+            continue
+        inner, sep, tail = line[len(IMPORTED_LINE_HEAD):].partition(")")
+        if not sep:
+            continue
+        items = inner.split(", ")
+        kept_items = [x for x in items if x not in lits]
+        if kept_items == items:
+            continue
+        changed = True
+        if kept_items:
+            lines[i] = IMPORTED_LINE_HEAD + ", ".join(kept_items) + ")" + tail
+        else:
+            del lines[i]
+    return changed
+
+
+def bean_java_pinned(results: Iterable[Any]) -> dict[str, set[str]]:
+    """재구성이 담당 팀에 지우라고 알린 JNDI 데이터소스 빈을 legacy-config 복사본 경로마다 반환한다. 없으면 빈 dict다.
+
+    The restructure's own record: `conversion_facts["jndi_beans"]` rows `"<id> (<copy path under the resources
+    folder>)"` (`sbmig.restructure.legacy_apply`, the same fact the hand-over line "JNDI DataSource <id> has no JNDI
+    in embedded Tomcat: remove the bean …" is written from), the copy found in `generated_files` by its
+    `src/main/resources/<copy path>` suffix. Read by the bean-definitions step (docs/INTERFACES.md "v2.1z-dv",
+    follow-up 2): the reader is sent to that bean in that XML, so it never moves."""
+    out: dict[str, set[str]] = {}
+    for res in results:
+        if not getattr(res, "ok", True):
+            continue
+        facts = getattr(res, "conversion_facts", None) or {}
+        rows = facts.get("jndi_beans") if isinstance(facts, dict) else None
+        if not isinstance(rows, list):
+            continue
+        gen = [str(g).replace("\\", "/") for g in (getattr(res, "generated_files", None) or [])]
+        for row in rows:
+            bid, sep, rest = str(row or "").rpartition(" (")
+            cp = rest[:-1] if sep and rest.endswith(")") else ""
+            if not bid or not cp:
+                continue
+            for path in gen:
+                if path.endswith("/src/main/resources/" + cp) or path == "src/main/resources/" + cp:
+                    out.setdefault(path, set()).add(bid.strip())
+    return out

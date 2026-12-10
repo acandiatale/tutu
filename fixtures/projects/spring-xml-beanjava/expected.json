@@ -1,0 +1,259 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.31",
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet",
+    "spring-context"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 3,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "web-xml-registered",
+      "bean-java-applied"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "bean-java-unconfirmed",
+      "packaged-content-missing",
+      "restructure-failed",
+      "rewrite-failed"
+    ],
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "warnings_max": 0
+    },
+    "journal_events": [
+      {
+        "event": "legacy_xml_imports"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/services.xml",
+        "n": 1,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/repositories.xml",
+        "n": 1,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "bean_java",
+        "status": "applied",
+        "reason": "",
+        "asks": 2,
+        "builds": 1,
+        "unresolved": 0,
+        "counts.files": 3,
+        "counts.files_moved": 2,
+        "counts.files_unchanged": 1,
+        "counts.xml_deleted": 3,
+        "counts.xml_reduced": 0,
+        "counts.java_files": 2,
+        "counts.beans_java": 6,
+        "counts.beans_xml": 0,
+        "counts.beans_model_kept": 0
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/applicationContext.xml"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 2
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 1
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1"
+      },
+      {
+        "event": "bean_java",
+        "status": "applied"
+      },
+      {
+        "event": "packaging_check",
+        "side": "result"
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "packaging": {
+      "state": "ok",
+      "counts": {
+        "class": {
+          "asis": 4,
+          "found": 4,
+          "missing": 0
+        },
+        "page": {
+          "asis": 3,
+          "missing": 0,
+          "accounted": 3
+        }
+      },
+      "evidence_contains": [
+        "maven-war-plugin warSourceDirectory WebContent"
+      ],
+      "missing_absent": [
+        {
+          "kind": "page",
+          "path": "regex:WEB-INF/.*\\.xml"
+        }
+      ]
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-spring-xml-beanjava",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_exists": {
+          "path": "module/boot-jar/src/main/java/com/example/library/Application.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "module/boot-jar/src/main/java/com/example/library/ServicesBeanConfig.java"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "module/boot-jar/src/main/java/com/example/library/RepositoriesBeanConfig.java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/applicationContext.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/services.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/repositories.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/*.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "module/comp-jar/WebContent/WEB-INF/web.xml"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "module/boot-jar/target/book-catalog.jar",
+          "present": [
+            "BOOT-INF/classes/com/example/library/Application\\.class",
+            "BOOT-INF/classes/com/example/library/ServicesBeanConfig\\.class",
+            "BOOT-INF/classes/com/example/library/RepositoriesBeanConfig\\.class",
+            "BOOT-INF/lib/book-catalog-comp-1\\.0\\.0-SNAPSHOT\\.jar"
+          ],
+          "absent": [
+            "BOOT-INF/classes/legacy-config/.*"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Bean definitions as Java configuration"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `module/boot-jar/src/main/resources/legacy-config/applicationContext.xml` | `unchanged` | `deleted` | - | - | - | only imported other files; deleted with the files it imported |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `module/boot-jar/src/main/resources/legacy-config/services.xml` | `moved` | `deleted` | `ServicesBeanConfig` | 3 | 0 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `module/boot-jar/src/main/resources/legacy-config/repositories.xml` | `moved` | `deleted` | `RepositoriesBeanConfig` | 3 | 0 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Spring XML bean definitions were rewritten as Java configuration by the LLM (6 definition(s) in 2 class(es)); the build passed and the application was not started: start it and check these classes: ServicesBeanConfig, RepositoriesBeanConfig"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../changes.patch",
+          "contains": "+@SpringBootApplication",
+          "not_contains": "+@ImportResource("
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../beanjava/record.json",
+          "contains": "\"status\": \"applied\""
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+# Per-fixture config override (spring-xml-beanjava), appended by scripts/e2e.py after config/artifacts.local-e2e.yml.
+# An ordinary Spring 5 web project (no Boot) taken through the full migration: the restructure copies the root
+# context and the files it imports to <boot module>/src/main/resources/legacy-config/ and the generated
+# Application imports the root with @ImportResource; after the last passing build the step "bean definitions as
+# Java configuration" (beanjava.enabled, on by default, not set here) asks the replayed LLM to rewrite them.
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role
+# structure_review); the other entries answer the step (replay_role beanjava, match "beanjava: <xml path>").
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/spring-xml-beanjava/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-spring-xml-beanjava

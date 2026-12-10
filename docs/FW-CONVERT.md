@@ -817,6 +817,24 @@ the step did not write, and the whole step is rolled back (`build-unclear`); a s
 name with a capitalised last segment under a framework package is refused as a framework type even when no such type
 exists. Fixture `fixtures/projects/fw-convert-port`.
 
+**After the port: bean definitions as Java configuration** (`docs/INTERFACES.md` "v2.1z-dv"; `beanjava.enabled`,
+default on). The next step of `step_finish` (`Orchestrator._bean_java`, after `_convert_port`) reads the generated
+application class's one-line `@ImportResource({...})` list (the carried context files of 3.8 under the boot module's
+`src/main/resources`, and what they import there), asks the LLM per file to rewrite the definitions it may move as one
+`@Configuration` class beside the application class (`<Stem>BeanConfig`), cuts them out of the carried copy, and
+keeps the result only when the final build passes again (one commit `beanjava: XML bean definitions as Java
+configuration`). Never offered, so they stay in the XML: namespace elements, anonymous beans, parent / child
+definitions, a definition that refers to a FactoryBean itself (`&name`), one with a value the prompt mask withholds,
+a name defined twice; the model may keep more. The kept datasource bean of 3.7 (`datasource_kept`) is pinned in
+every carried context file (stay reason `kept-by-run`). A carried file left empty is deleted
+and its literal leaves the list (`skeleton.import_resource_edit`; with the last one the annotation goes);
+`ConversionInfo.context_imports` follows the final tree (`convert.after_bean_java`), while the carried counts and
+`convert/carry.json` keep what the conversion carried. A reader sees the section "Bean definitions as Java
+configuration" / 「XML 빈 설정을 Java 설정으로 옮겼습니다」 beside the conversion section (per file: XML file, Java class,
+beans moved, beans left, with a reason per bean left) and one hand-over item: the build passed, the application was
+not started, start it and check the listed classes. A run where nothing was moved reads 「XML 빈 설정」 with one line:
+the context files are imported as before.
+
 ## 4. Hand-over items
 
 One record per thing a person must look at: `component`, `reason`, `source_path`, `last_error`, `excerpt` (at most

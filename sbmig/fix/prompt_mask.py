@@ -9,7 +9,12 @@ What is masked, and only this:
 * the VALUE of a key whose name says secret (``sbmig.kb.redact.Redactor.is_secret_key``: ``password``,
   ``passwd``, ``pwd``, ``secret``, ``token``, ``api-key``, ``private-key``, ``credential`` …, plus the exact
   names of ``SECRET_KEY_NAMES`` such as ``sonar.login``) in settings files (``.properties``, ``.yml``,
-  ``.yaml``) and XML (``.xml``: poms, Maven settings, Spring XML), never in Java or other sources
+  ``.yaml``) and XML (``.xml``: poms, Maven settings, Spring XML; in XML also the text of an element whose
+  ``key`` / ``name`` / ``property`` attribute is secret, ``<prop key="db.password">x</prop>``, and ``K=V`` lines
+  inside ``<value>`` / ``<props>`` text, CDATA included; a ``;``-separated ``Key=Value`` part of an attribute value
+  or element text whose key is secret, ``Password=x;``; the literal value of a ``property`` / ``constructor-arg`` /
+  ``entry`` or ``p:`` / ``c:`` attribute whose name holds password, passwd, pwd, secret, credential(s) or
+  passphrase anywhere among its words, or is exactly ``key``; never a ``ref``), never in Java or other sources
   (:func:`mask_file_text`, :func:`mask_diff`, :func:`mask_section`).
 
 A placeholder value (``${…}``, ``#{…}``, ``@…@``, empty; ``sbmig.kb.redact._PLACEHOLDER_RE``) is not a secret.
@@ -52,6 +57,15 @@ _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012
 _KEY_ATTRS = frozenset({"name", "key", "property"})
 _VALUE_TAGS = frozenset({"value", "param-value"})
 _NAME_TAGS = frozenset({"param-name", "name", "key"})
+# 글이 key=value 줄일 수 있는 요소. Spring의 <value>와 <props>다
+_LINES_TAGS = frozenset({"value", "props"})
+# 이름 안 어디에 있어도 비밀번호를 뜻하는 단어. 글자 값을 가진 속성에만 쓴다
+_SECRET_WORDS_ANYWHERE = frozenset({"password", "passwd", "pwd", "secret", "credential", "credentials",
+                                    "passphrase"})
+# 이름이 이 단어들을 품거나 정확히 key인 속성의 글자 값을 가리는 요소
+_PROPERTY_TAGS = frozenset({"property", "constructor-arg", "entry"})
+_PC_PREFIXES = frozenset({"p", "c"})
+_KV_KEY_MAX = 64
 _LANG_KIND = {"xml": "xml", "yaml": "yaml", "yml": "yaml", "properties": "properties"}
 _SCHEME_MAX = 32
 _AUTH_MAX = 4096
@@ -285,7 +299,8 @@ def _settings_line(text: str, s: int, e: int, spans: list[tuple[int, int]], yaml
 def _xml_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
     """XML의 비밀 값을 구간으로 더한다.
     ``<password>x</password>``, ``<property name="password" value="x"/>``, ``password="x"`` 속성,
-    ``<property name="password"><value>x</value>``, ``<param-name>password</param-name><param-value>x``를 본다."""
+    ``<property name="password"><value>x</value>``, ``<param-name>password</param-name><param-value>x``를 본다.
+    ``<prop key="password">x</prop>``의 글과 ``<value>``, ``<props>`` 글 안의 ``password=x`` 줄도 본다."""
     n = len(text)
     i = 0
     pending = False                                 # 다음 <value> / <param-value>의 내용이 비밀 값이다
@@ -328,11 +343,14 @@ def _xml_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
         if pending and local not in _VALUE_TAGS:
             pending = False
         key_attr, value_span = _xml_attrs(text, j, k - 1 if self_closing else k, b, spans)
-        if key_attr is not None and _secret_key(key_attr, b):
+        own_secret = False                          # <prop key="password">x</prop>: 이 요소의 글이 비밀 값이다
+        if key_attr is not None and (_secret_key(key_attr, b) or (
+                local in _PROPERTY_TAGS and (key_attr.strip() == "key" or _word_secret(key_attr, b)))):
             if value_span is not None:
                 _add(spans, text, value_span[0], value_span[1])
             elif not self_closing:
                 pending = True
+                own_secret = True
         i = k + 1
         if self_closing:
             continue
@@ -340,7 +358,18 @@ def _xml_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
         b.charge((close if close >= 0 else n) - k)
         if close < 0:
             continue
-        secret_elem = _secret_key(local, b) or (pending and local in _VALUE_TAGS)
+        secret_elem = _secret_key(local, b) or (pending and local in _VALUE_TAGS) or own_secret
+        if not secret_elem and text.startswith("</", close):
+            _kv_parts(text, k + 1, close, b, spans)
+        if not secret_elem and local in _LINES_TAGS:
+            # <value>와 <props>의 글은 key=value 줄일 수 있다. 줄마다 비밀 키의 값을 가린다
+            if text.startswith("</", close):
+                _settings_in(text, k + 1, close, b, spans)
+            elif text.startswith("<![CDATA[", close) and not text[k + 1:close].strip():
+                cd = text.find("]]>", close + 9)
+                b.charge((cd if cd >= 0 else n) - close)
+                if cd >= 0:
+                    _settings_in(text, close + 9, cd, b, spans)
         if secret_elem:
             if text.startswith("</", close):
                 _add(spans, text, k + 1, close)
@@ -353,6 +382,13 @@ def _xml_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
                 pending = False
         elif local in _NAME_TAGS and text.startswith("</", close) and _secret_key(text[k + 1:close], b):
             pending = True
+
+
+def _settings_in(text: str, s: int, e: int, b: _Budget, spans: list[tuple[int, int]]) -> None:
+    """``text[s:e]``를 설정 파일 줄로 보고 비밀 키의 값 구간을 더한다."""
+    sub: list[tuple[int, int]] = []
+    _settings_spans(text[s:e], b, sub, False)
+    spans.extend((a + s, z + s) for a, z in sub)
 
 
 def _xml_attrs(text: str, s: int, e: int, b: _Budget,
@@ -392,7 +428,13 @@ def _xml_attrs(text: str, s: int, e: int, b: _Budget,
             while p < e and not text[p].isspace():
                 p += 1
             ve = p
-        local = attr.rsplit(":", 1)[-1].lower()
+        _kv_parts(text, vs, ve, b, spans)
+        raw_local = attr.rsplit(":", 1)[-1]
+        local = raw_local.lower()
+        if ":" in attr and attr.split(":", 1)[0] in _PC_PREFIXES and not local.endswith("-ref") \
+                and (local == "key" or _word_secret(raw_local, b)):
+            # p:clientSecretValue="x", p:key="x": 이름 안에 비밀 단어가 있는 속성의 글자 값이다
+            _add(spans, text, vs, ve)
         if local in _KEY_ATTRS:
             key_attr = text[vs:ve] if ve - vs <= _KEY_MAX else ""
         elif local == "value":
@@ -400,6 +442,32 @@ def _xml_attrs(text: str, s: int, e: int, b: _Budget,
         elif _secret_key(attr, b):
             _add(spans, text, vs, ve)
     return key_attr, value_span
+
+
+def _word_secret(key: str, b: _Budget) -> bool:
+    """키의 단어 가운데 하나라도 비밀번호를 뜻하는 단어면 True를 반환한다. token, key만 든 이름은 아니다."""
+    if not 0 < len(key) <= _KEY_MAX:
+        return False
+    b.charge(len(key))
+    return any(w in _SECRET_WORDS_ANYWHERE for w in key_words(key))
+
+
+def _kv_parts(text: str, s: int, e: int, b: _Budget, spans: list[tuple[int, int]]) -> None:
+    """``;``로 나뉜 ``Key=Value`` 조각에서 키가 비밀이면 값을 구간으로 더한다. 연결 문자열의 ``Password=x;``다."""
+    if text.find("=", s, e) < 0:
+        return
+    b.charge(e - s)
+    pos = s
+    while pos < e:
+        semi = text.find(";", pos, e)
+        end = e if semi < 0 else semi
+        eq = text.find("=", pos, end)
+        if eq > pos:
+            key = text[pos:eq].strip()
+            if key and "\n" not in key and len(key) <= _KV_KEY_MAX and _secret_key(key, b):
+                vend = text.find("\n", eq, end)
+                _add(spans, text, eq + 1, end if vend < 0 else vend)
+        pos = end + 1
 
 
 # ---- 공개 함수

@@ -38,6 +38,7 @@
   "billing-dev.jar": ["billing-dev", ""],
   "billing-web-1.0-SNAPSHOT.jar": ["billing-web", "1.0-SNAPSHOT"],
   "bomb.jar": ["bomb", ""],
+  "book-catalog.jar": ["book-catalog", ""],
   "boot-1.jar": ["boot", "1"],
   "broken.jar": ["broken", ""],
   "c-1.0.jar": ["c", "1.0"],

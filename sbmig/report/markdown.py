@@ -260,6 +260,14 @@ FLAG_HELP = {
     "convert-port-unconfirmed": "the LLM rewrite of the framework classes was rolled back and the tree could not be "
                                 "put back to the commit before it: the delivered tree was not confirmed by any build "
                                 "— see Manual follow-ups",
+    # XML 빈 정의를 LLM이 Java 설정 클래스로 옮긴 경우. 주의 코드가 아니다
+    "bean-java-applied": "after the build passed, the LLM rewrote bean definitions of the imported Spring XML as Java "
+                         "configuration classes; start-up was not tried — see \"Bean definitions as Java "
+                         "configuration\"",
+    # 옮긴 것을 되돌린 뒤 프로젝트를 원래대로 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
+    "bean-java-unconfirmed": "the step that rewrote the XML bean definitions as Java configuration could not put the "
+                             "tree back to the commit before it: the delivered tree may hold part of the rewrite and "
+                             "was not confirmed by any build — see Manual follow-ups",
     # 업그레이드의 종류(upgrade_kind)와 상관없이 맞는 말만 쓴다. 무엇을 했는지는 업그레이드 절이 말한다
     "framework-upgraded": "the in-house framework upgrade was applied after the recipes — what it changed is in "
                           "\"Framework upgraded\" at the top of the report",
@@ -1361,7 +1369,9 @@ def carry_lines(r: RunReport) -> list[str]:
             if len(libs) > CARRY_LIBRARIES_MAX:
                 line += f" (+{len(libs) - CARRY_LIBRARIES_MAX} more)"
         L.append(line)
-        L.append(f"- Spring bean files: {n['context_files']} with {n['beans']} beans, on the classpath of {module}")
+        from .beanjava import carried_tail_en
+        L.append(f"- Spring bean files: {n['context_files']} with {n['beans']} beans, on the classpath of {module}"
+                 + carried_tail_en(r))
         imports = [str(x) for x in (c.context_imports or []) if str(x).strip()]
         if imports:
             L.append("- Imported by the application class (`@ImportResource`): "
@@ -2477,7 +2487,10 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     u = r.upgrade
     fw = f"the {md_text(u.framework, 80)} framework" if str(u.framework or "").strip() else "the in-house framework"
     L = [f"## {UPGRADE_TITLE}", ""]
-    L.append(upgrade_paragraph_en(u, fw))
+    from .beanjava import GONE_PLACE_EN, kept_group_tail_en, upgrade_tail_en
+    from .beanjava import gone_item as bean_java_gone_item
+    from .beanjava import gone_line as bean_java_gone_line
+    L.append(upgrade_paragraph_en(u, fw) + upgrade_tail_en(r))
     L.append("")
     if u.to_version and version_kept(u):
         L.append(f"- Framework version: {md_span(u.to_version, 60)} (unchanged)")
@@ -2513,7 +2526,8 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     if u.commit:
         L.append(f"- Upgrade commit: {md_span(u.commit[:12])}")
     counts = dict(u.counts or {})
-    shown = [(label, counts[k]) for k, label in UPGRADE_COUNTS_EN if int(counts.get(k) or 0)]
+    from .beanjava import count_label_en
+    shown = [(count_label_en(r, k, label), counts[k]) for k, label in UPGRADE_COUNTS_EN if int(counts.get(k) or 0)]
     if shown:
         L.append("- Counts: " + ", ".join(f"{label} {int(v)}" for label, v in shown))
     L.append(_upgrade_then(r))
@@ -2533,10 +2547,16 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
             items = groups.get(code)
             if not items:
                 continue
-            L.append(f"- {md_span(code, 40)} {title} ({len(items)}): {sentence}")
-            L += ["  - " + item_line(it, UPGRADE_REASONS_EN, UPGRADE_NAMES_EN, XMLNS_KINDS_EN,
-                                     with_code=code == "(other)", sub_indent="    ", fw=str(u.framework or ""))
-                  for it in items[:UPGRADE_GROUP_MAX]]
+            tail = kept_group_tail_en(r) if code == "XML_BEANS_KEPT" else ""
+            L.append(f"- {md_span(code, 40)} {title} ({len(items)}): {sentence}{tail}")
+            for it in items[:UPGRADE_GROUP_MAX]:
+                # 옮긴 단계가 지운 파일을 가리키는 항목은 원래 파일이라고 밝힌다. 그 밖의 항목은 그대로다
+                shown, gone = bean_java_gone_item(r, it)
+                line = item_line(shown, UPGRADE_REASONS_EN, UPGRADE_NAMES_EN, XMLNS_KINDS_EN,
+                                 with_code=code == "(other)", sub_indent="    ", fw=str(u.framework or ""))
+                if gone:
+                    line = bean_java_gone_line(GONE_PLACE_EN.format(path=md_span(gone, 200)), line)
+                L.append("  - " + line)
             if len(items) > UPGRADE_GROUP_MAX:
                 L.append(f"  - (+{len(items) - UPGRADE_GROUP_MAX} more)")
         L.append("")
@@ -3661,14 +3681,23 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
     if pc.counts:
         # 크기나 시간 상한 때문에 읽지 못한 항목이 있는 종류가 있을 때만 그 칸을 둔다
         unread = any(isinstance(c, dict) and int(c.get("uncompared", 0) or 0) > 0 for c in pc.counts.values())
-        L += ([tr(lang, "| kind | as-is | found | missing | not compared |"), "|---|---|---|---|---|"] if unread else
-              [tr(lang, "| kind | as-is | found | missing |"), "|---|---|---|---|"])
+        # XML 빈 설정을 Java로 옮기며 지운 파일의 항목(accounted)이 있을 때만 그 칸을 둔다. 있음도 없음도 아니다
+        moved = any(isinstance(c, dict) and int(c.get("accounted", 0) or 0) > 0 for c in pc.counts.values())
+        if moved and unread:
+            L += [tr(lang, "| kind | as-is | found | missing | moved to Java configuration | not compared |"),
+                  "|---|---|---|---|---|---|"]
+        elif moved:
+            L += [tr(lang, "| kind | as-is | found | missing | moved to Java configuration |"), "|---|---|---|---|---|"]
+        else:
+            L += ([tr(lang, "| kind | as-is | found | missing | not compared |"), "|---|---|---|---|---|"] if unread
+                  else [tr(lang, "| kind | as-is | found | missing |"), "|---|---|---|---|"])
         for k in packaged_kinds(pc):
             c = pc.counts.get(k)
             if not isinstance(c, dict):
                 continue
             L.append(f"| {_cell(k, 40)} | {int(c.get('asis', 0) or 0)} | {int(c.get('found', 0) or 0)} | "
                      f"{int(c.get('missing', 0) or 0)} |"
+                     + (f" {int(c.get('accounted', 0) or 0)} |" if moved else "")
                      + (f" {int(c.get('uncompared', 0) or 0)} |" if unread else ""))
         L.append("")
     def arts(names: list[str]) -> str:
@@ -4541,6 +4570,7 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
 
     "What we changed" order: the intake's pom synthesis, plan steps, OpenRewrite runs, the JSP rename."""
     lang = normalize(language)
+    from .beanjava import note_text as bean_java_note
     r = settled_port_report(settled_upgrade_report(report))
     if getattr(r, "flow", "full") == "remediation":
         return render_remediation_flow(r, lang)
@@ -4618,6 +4648,9 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
     L += framework_conversion_lines(r)
     L += framework_upgrade_lines(r)
     L += framework_lines(r, lang)
+    # XML 빈 정의를 Java 설정으로 옮긴 단계. 기록이 없는 실행에는 아무것도 쓰지 않는다
+    from .beanjava import lines_en as bean_java_lines_en
+    L += bean_java_lines_en(r)
 
     # ---- 인수인계. 담당 팀은 보고서에서 이 섹션만 읽는다. 그래서 앞에 둔다
     L += handover_lines(r, lang, cfg)
@@ -4717,9 +4750,9 @@ def render_markdown(report: RunReport, language: str = "en", cfg: Any = None) ->
         L.append(tr(lang, "## Notes"))
         L.append("")
         for n in (r.plan.notes if r.plan else []):
-            L.append(tr(lang, "- plan: {note}", note=_cell(n, 400)))
+            L.append(tr(lang, "- plan: {note}", note=_cell(bean_java_note(r, n), 400)))
         for ph, n in notes:
-            L.append(f"- {ph}: {_cell(n, 400)}")
+            L.append(f"- {ph}: {_cell(bean_java_note(r, n), 400)}")
         L.append("")
 
     if r.outputs:

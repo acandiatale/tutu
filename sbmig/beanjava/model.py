@@ -1,0 +1,209 @@
+"""XML 빈 정의를 Java 설정으로 옮기는 단계의 기록 클래스와 이유 코드를 모은 모듈.
+값은 담지 않고 경로, 이름, 바이트 위치만 담는다.
+
+Contract: docs/INTERFACES.md "v2.1z-dv" parts 2, 3, 4, 6 and 9. The step (``sbmig/loop/beanjava_step.py``) reads
+only the public fields named in part 9; the fields after them are the package's own working data (original bytes,
+spans) that ``plan_edits`` needs to stay pure.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+# 파일을 LLM에 묻지 않은 이유. 앞의 일곱 개는 조사가, 뒤의 것은 단계가 정한다
+SURVEY_FILE_REASONS = ("unreadable", "too-large", "over-limit", "shared", "root-defaults", "not-checked-for-secrets",
+                       "nothing-offered")
+FILE_REASONS = SURVEY_FILE_REASONS + ("no-answer", "llm-error", "answer-rejected", "build-blamed", "rolled-back",
+                                      "model-kept")
+# 최상위 요소가 규칙으로 XML에 남는 이유. kept-by-run은 앞 단계가 XML에 남겼다고 알린 빈이다
+STAY_REASONS = ("kept-by-run", "alias-target-stays", "namespace-element", "no-name", "nested-beans", "parent-child",
+                "factory-reference", "namespace-inside", "method-injection", "autowire", "masked-value", "name-defined-twice")
+# 모델이 남기겠다고 한 요소의 이유
+MODEL_KEPT = "model-kept"
+# 답 검사의 결과 코드
+FINDING_CODES = ("format", "unknown-keep", "path-taken", "bean-missing", "bean-extra", "class-missing",
+                 "placeholder-lost", "attribute-lost", "destroy-lost", "adds-behaviour", "mask-token", "factory-call")
+# 답의 상태
+ANSWER_STATUSES = ("ok", "invalid", "no-answer", "llm-error", "not-sent")
+# 행 목록을 센 값의 키
+COUNT_KEYS = ("files", "files_moved", "files_unchanged", "xml_deleted", "xml_reduced", "java_files", "beans_java",
+              "beans_xml", "beans_model_kept")
+
+
+@dataclass(frozen=True)
+class Target:
+    """XML 파일 하나를 옮겨 쓸 Java 설정 클래스의 패키지, 이름, 경로를 담는 클래스."""
+    package: str = ""
+    class_name: str = ""
+    java_path: str = ""
+
+    @property
+    def folder(self) -> str:
+        """클래스 파일이 들어갈 폴더를 반환한다."""
+        return self.java_path.rsplit("/", 1)[0] if "/" in self.java_path else ""
+
+
+@dataclass(frozen=True)
+class Element:
+    """XML 파일의 최상위 요소 하나를 담는 클래스. 모델에 맡기는지와 남는 이유를 함께 둔다.
+
+    ``index`` is the 1-based number shown to the model (``<import>`` and ``<description>`` are never listed).
+    ``names``: id and each name of ``name`` for a ``<bean>``, the ``alias`` of an ``<alias>``, the id of a ``util:``
+    element. ``start`` / ``end``: byte offsets of the element in the original bytes. ``cls``: the ``class`` attribute
+    (decoded) or "". ``placeholders``: every ``${…}`` / ``#{…}`` text inside the element. ``target``: the ``name`` an
+    ``<alias>`` points to. ``classes``: every ``class`` attribute inside the element, its own first (inner beans).
+    ``factory``: the element's class is known to be a FactoryBean (a Spring class ``org.springframework.…FactoryBean``
+    or a project source under the module's ``src/main/java`` whose declaration extends / implements ``FactoryBean``,
+    ``SmartFactoryBean`` or ``AbstractFactoryBean`` directly). ``attrs``: the element's own ``scope``, ``lazy-init``,
+    ``primary``, ``depends-on``, ``init-method``, ``destroy-method``, ``factory-method``, ``factory-bean`` (decoded).
+    ``closeable``: the class's own source declares it ``implements AutoCloseable`` or ``Closeable`` directly.
+    ``factory_methods``: ``(factory-bean, class, factory-method)`` of the element and of every inner bean that names
+    a ``factory-method``, for the signatures block."""
+    index: int
+    tag: str
+    names: tuple[str, ...]
+    offered: bool
+    stay_why: str
+    start: int = 0
+    end: int = 0
+    cls: str = ""
+    placeholders: tuple[str, ...] = ()
+    target: str = ""
+    classes: tuple[str, ...] = ()
+    factory: bool = False
+    attrs: tuple[tuple[str, str], ...] = ()
+    closeable: bool = False
+    factory_methods: tuple[tuple[str, str, str], ...] = ()
+
+    @property
+    def key(self) -> str:
+        """``<keep-xml>``와 기록에 쓰는 이름을 반환한다. 이름이 없으면 태그다."""
+        return self.names[0] if self.names else self.tag
+
+
+@dataclass(frozen=True)
+class Importer:
+    """XML 파일을 가져오는 곳 하나를 담는 클래스. 애플리케이션 클래스이거나 다른 XML 파일의 ``<import>``다.
+
+    ``kind``: "app" or "xml". ``location``: the literal as written. ``editable``: the literal can be removed where it
+    is written (the application class has its generated shape; an ``<import>`` element always can). ``start`` /
+    ``end``: byte span of the ``<import>`` element in the importing XML file. ``target``: in ``XmlFile.imports``, the
+    file the ``<import>`` resolved to ("" = unresolved)."""
+    kind: str
+    path: str
+    location: str
+    editable: bool
+    start: int = 0
+    end: int = 0
+    target: str = ""
+
+
+@dataclass(frozen=True)
+class AppClass:
+    """이 실행이 만든 애플리케이션 클래스 하나를 담는 클래스. 원래 글과 가져오는 위치를 둔다.
+
+    ``shape``: "convert" (one line, ``sbmig/fwconvert/skeleton.py``), "template" (the upgrade's and the restructure's
+    multi-line list) or "" (not a generated shape: nothing is edited). ``locations``: the literals in order.
+    ``unresolved``: how many of them (or of the ``<import>`` locations below them) were not resolved."""
+    path: str
+    module: str
+    package: str
+    text: str
+    shape: str
+    locations: tuple[str, ...] = ()
+    unresolved: int = 0
+
+
+@dataclass
+class XmlFile:
+    """조사한 XML 파일 하나를 담는 클래스. ``why``가 비어 있으면 LLM에 물을 수 있다."""
+    path: str
+    app: str
+    module: str
+    why: str = ""
+    elements: list[Element] = field(default_factory=list)
+    target: Target = field(default_factory=Target)
+    importers: list[Importer] = field(default_factory=list)
+    deletable: bool = False
+    data: bytes = b""
+    encoding: str = ""
+    masked: str = ""
+    imports: list[Importer] = field(default_factory=list)
+
+    @property
+    def offered(self) -> list[Element]:
+        """모델에 맡기는 요소 목록을 반환한다."""
+        return [e for e in self.elements if e.offered]
+
+
+@dataclass
+class Survey:
+    """조사 결과 전체를 담는 클래스. 파일은 찾은 순서대로 있다.
+
+    ``names``: every bean name and alias the survey saw (for the target class name and for validating names in the
+    record). ``taken``: per folder, the lower-case file names that exist there (a target is never written over one)."""
+    files: list[XmlFile] = field(default_factory=list)
+    unresolved: int = 0
+    apps: dict[str, AppClass] = field(default_factory=dict)
+    names: frozenset[str] = frozenset()
+    taken: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    def file(self, path: str) -> XmlFile | None:
+        """경로의 파일을 반환한다. 없으면 None이다."""
+        for f in self.files:
+            if f.path == path:
+                return f
+        return None
+
+
+@dataclass(frozen=True)
+class Answer:
+    """LLM 답을 읽은 결과를 담는 클래스. ``files``는 경로에서 Java 글로 가고 주 클래스 파일이 맨 앞이다.
+
+    ``kept``: the names of the ``<keep-xml>`` tags in the order written. ``reason``: sbmig's short reason for a status
+    other than ``ok`` (for ``invalid`` a sub-code of the ``format`` finding)."""
+    status: str
+    reason: str = ""
+    files: Mapping[str, str] = field(default_factory=dict)
+    kept: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Finding:
+    """답 검사에서 나온 문제 하나. 코드와 이름만 담고 값은 담지 않는다."""
+    code: str
+    names: tuple[str, ...] = ()
+    count: int = 0
+
+
+@dataclass(frozen=True)
+class Edit:
+    """트리에 쓸 파일이나 지울 파일 하나를 담는 클래스. ``kind``는 write 또는 delete다."""
+    path: str
+    kind: str
+    data: bytes = b""
+
+
+@dataclass
+class Plan:
+    """받아들인 답으로 만든 편집 계획. 쓰고 지울 파일, 파일마다의 기록 행, 만든 Java 파일의 주인 XML을 담는다."""
+    edits: list[Edit] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    owner: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Blame:
+    """빌드 오류를 만든 XML 파일을 가린 결과. 단계가 쓰지 않은 파일을 가리키는 오류가 있으면 ``unclear``다."""
+    unclear: bool
+    xml: tuple[str, ...] = ()
+
+
+def kept_elements(f: XmlFile, kept: tuple[str, ...] | list[str]) -> tuple[set[int], set[int]]:
+    """``<keep-xml>`` 이름으로 모델이 남긴 요소 번호와, 대상이 남아서 함께 남는 별칭 번호를 반환한다.
+    이름은 요소의 어느 이름이든 받는다."""
+    by_name = {n: e for e in f.offered for n in e.names}
+    model = {by_name[k].index for k in kept if k in by_name}
+    stay_names = {n for e in f.offered if e.index in model for n in e.names}
+    alias = {e.index for e in f.offered if e.target and e.target in stay_names and e.index not in model}
+    return model, alias

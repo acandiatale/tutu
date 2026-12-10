@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+  <!-- plain beans: every one of them moves to Java configuration -->
+  <bean id="fareCalculator" class="com.example.travel.support.FareCalculator">
+    <constructor-arg value="${trip.currency:KRW}"/>
+    <property name="rate" value="1.1"/>
+  </bean>
+  <bean id="routeFormatter" class="com.example.travel.support.RouteFormatter">
+    <property name="separator" value=" > "/>
+  </bean>
+</beans>

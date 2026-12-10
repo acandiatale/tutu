@@ -1,0 +1,304 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet",
+    "spring-context"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 4,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-converted",
+      "own-code-carried",
+      "bean-java-applied"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "bean-java-unconfirmed",
+      "packaged-content-missing",
+      "own-code-ported",
+      "restructure-failed",
+      "rewrite-failed"
+    ],
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "warnings_max": 0
+    },
+    "journal_events": [
+      {
+        "event": "convert_carry",
+        "carried.classes": 8,
+        "carried.context_files": 3,
+        "carried.beans": 8,
+        "imports": 1,
+        "module": "tripApp-boot"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "tripApp-boot/src/main/resources/context-common.xml",
+        "n": 1,
+        "status": "refused",
+        "findings": [
+          "placeholder-lost"
+        ]
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "tripApp-boot/src/main/resources/context-common.xml",
+        "n": 2,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "tripApp-boot/src/main/resources/context-booking.xml",
+        "n": 1,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "bean_java",
+        "status": "applied",
+        "reason": "",
+        "asks": 3,
+        "builds": 1,
+        "unresolved": 0,
+        "counts.files": 3,
+        "counts.files_moved": 2,
+        "counts.files_unchanged": 1,
+        "counts.xml_deleted": 1,
+        "counts.xml_reduced": 2,
+        "counts.java_files": 2,
+        "counts.beans_java": 5,
+        "counts.beans_xml": 4,
+        "counts.beans_model_kept": 0
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "tripApp-boot/src/main/resources/applicationContext.xml"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "tripApp-boot/src/main/resources/context-booking.xml",
+        "n": 2
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "framework_converted"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 1
+      },
+      {
+        "event": "bean_java_try",
+        "n": 2
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1"
+      },
+      {
+        "event": "bean_java",
+        "status": "applied"
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-convert-beanjava",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/java/com/example/travel/tripApp/TripAppApplication.java",
+          "contains": "@ImportResource({\"classpath:applicationContext.xml\"})"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "<import resource=\"classpath:context-booking.xml\"/>",
+          "not_contains": "context-common.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/applicationContext.xml",
+          "contains": "<!-- the project's own beans -->",
+          "not_contains": "<bean "
+        }
+      },
+      {
+        "file_absent": {
+          "path": "tripApp-boot/src/main/resources/context-common.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "contains": "<bean id=\"baseNotifier\" class=\"com.example.travel.support.MailNotifier\" abstract=\"true\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "contains": "<bean id=\"mailNotifier\" parent=\"baseNotifier\">"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "contains": "<bean class=\"com.example.travel.support.StartupBanner\"/>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "contains": "<property name=\"factory\" ref=\"&amp;seatPool\"/>",
+          "not_contains": "id=\"seatPool\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "not_contains": "id=\"bookingService\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/resources/context-booking.xml",
+          "not_contains": "util:list id=\"cabinClasses\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/java/com/example/travel/tripApp/ContextCommonBeanConfig.java",
+          "contains": "@Value(\"${trip.currency:KRW}\") String currency"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/java/com/example/travel/tripApp/ContextBookingBeanConfig.java",
+          "contains": "@Qualifier(\"seatPool\") SeatPool seatPool"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "tripApp-boot/src/main/java/com/example/travel/tripApp/ContextBookingBeanConfig.java",
+          "contains": "public SeatPoolFactoryBean seatPool() {",
+          "not_contains": "seatPool());"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "tripApp-boot/target/tripApp.war",
+          "present": [
+            "WEB-INF/classes/com/example/travel/tripApp/ContextCommonBeanConfig\\.class",
+            "WEB-INF/classes/com/example/travel/tripApp/ContextBookingBeanConfig\\.class",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/context-booking\\.xml"
+          ],
+          "absent": [
+            "WEB-INF/classes/context-common\\.xml"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `tripApp-boot/src/main/resources/applicationContext.xml` | `unchanged` | `reduced` | - | - | - | no element could be offered; its `<import>` of a deleted file was cut |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `tripApp-boot/src/main/resources/context-common.xml` | `moved` | `deleted` | `ContextCommonBeanConfig` | 2 | 0 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `tripApp-boot/src/main/resources/context-booking.xml` | `moved` | `reduced` | `ContextBookingBeanConfig` | 3 | 4 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `seatChecker` in `tripApp-boot/src/main/resources/context-booking.xml`: it refers to a FactoryBean itself"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `bean` in `tripApp-boot/src/main/resources/context-booking.xml`: a bean without id and name: never offered"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `baseNotifier` in `tripApp-boot/src/main/resources/context-booking.xml`: an abstract or parent / child definition: never offered"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Spring XML bean definitions were rewritten as Java configuration by the LLM (5 definition(s) in 2 class(es)); the build passed and the application was not started: start it and check these classes: ContextCommonBeanConfig, ContextBookingBeanConfig"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../beanjava/record.json",
+          "contains": "\"status\": \"applied\""
+        }
+      }
+    ]
+  }
+}

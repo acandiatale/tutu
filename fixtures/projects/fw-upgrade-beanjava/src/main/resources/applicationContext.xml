@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd
+                           http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context-3.0.xsd">
+
+    <!-- Settings of the framework: db.* come from example.properties in the configuration folder. -->
+    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="location" value="file:${CONFIG_PATH}/example.properties"/>
+    </bean>
+
+    <context:annotation-config/>
+
+    <!-- Framework core beans (default settings). -->
+    <bean id="cacheManager" class="com.example.fw.cache.ExampleEhCacheManager"/>
+    <bean id="serviceLoader" class="com.example.fw.service.ExampleServiceLoader"/>
+    <bean id="serviceManager" class="com.example.fw.service.ExampleServiceManagerImpl">
+        <property name="cacheManager" ref="cacheManager"/>
+        <property name="serviceLoader" ref="serviceLoader"/>
+    </bean>
+    <bean id="queryLoader" class="com.example.fw.query.ExampleQueryLoader"/>
+    <bean id="queryManager" class="com.example.fw.query.ExampleQueryManagerImpl">
+        <property name="cacheManager" ref="cacheManager"/>
+        <property name="queryLoader" ref="queryLoader"/>
+    </bean>
+
+    <!-- Connection pool: the project's own DAO takes it, so it stays in this file. -->
+    <bean id="ledgerDataSource" class="org.apache.commons.dbcp.BasicDataSource" destroy-method="close">
+        <property name="driverClassName" value="${db.driver}"/>
+        <property name="url" value="${db.url}"/>
+        <property name="username" value="${db.username}"/>
+        <property name="password" value="${db.password}"/>
+        <property name="maxActive" value="10"/>
+    </bean>
+
+    <!-- The project's own beans. -->
+    <bean id="ledgerDao" class="com.example.ledger.dao.LedgerDao">
+        <property name="dataSource" ref="ledgerDataSource"/>
+        <property name="tableName" value="TB_LEDGER"/>
+    </bean>
+    <bean id="entryFormatter" class="com.example.ledger.support.EntryFormatter" init-method="init">
+        <constructor-arg value="LDG-"/>
+        <property name="width" value="8"/>
+    </bean>
+    <bean id="ledgerSequence" class="org.springframework.jdbc.support.incrementer.H2SequenceMaxValueIncrementer">
+        <property name="dataSource" ref="ledgerDataSource"/>
+        <property name="incrementerName" value="SEQ_LEDGER"/>
+    </bean>
+</beans>

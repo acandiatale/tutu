@@ -917,3 +917,154 @@ __all__ = [
     "upgrade_info",
     "web_starter",
 ]
+
+
+def generated_app_classes(result: Any) -> list[str]:
+    """업그레이드가 쓴 Java 파일 가운데 ``@ImportResource``를 담은 파일의 경로를 반환한다. 만든 애플리케이션 클래스다.
+
+    The upgrade's own edits (`EDIT_WRITE` of a `.java` path whose bytes hold `@ImportResource`, the filter
+    `sbmig.fwupgrade.pipeline` applies to its generated application class); a Boot-style module's own class is
+    never written by the upgrade, so it is never listed. Read by the bean-definitions step (docs/INTERFACES.md
+    "v2.1z-dv" part 1)."""
+    out: list[str] = []
+    for e in list(getattr(result, "edits", None) or []):
+        path = str(getattr(e, "path", "") or "").replace("\\", "/")
+        data = getattr(e, "data", b"") or b""
+        if getattr(e, "kind", "") == EDIT_WRITE and path.endswith(".java") and isinstance(data, bytes) \
+                and b"@ImportResource" in data and path not in out:
+            out.append(path)
+    return out
+
+
+# XML_BEANS_KEPT 항목은 이름 목록과 "<이유>: <이름 목록>" 부분을 "; "로 잇는다
+_BEANS_KEPT_CODE = "XML_BEANS_KEPT"
+
+
+def _names_left(what: str, moved: set[str]) -> str:
+    """``XML_BEANS_KEPT`` 항목의 글에서 Java로 옮긴 이름을 뺀다. 첫 이름 목록이 비면 빈 문자열이다."""
+    parts = str(what or "").split("; ")
+    first = [n for n in parts[0].split(", ") if n and n not in moved]
+    if not first:
+        return ""
+    rest: list[str] = []
+    for part in parts[1:]:
+        head, sep, names = part.partition(": ")
+        if not sep:
+            rest.append(part)
+            continue
+        kept = [n for n in names.split(", ") if n and n not in moved]
+        rest.append(f"{head}: {', '.join(kept)}" if kept else head)
+    return "; ".join([", ".join(first), *rest])
+
+
+def after_bean_java(info: UpgradeInfo, ws: Any, deleted: Iterable[str], removed: Iterable[str],
+                    moved: dict[str, set[str]]) -> bool:
+    """XML 빈 정의를 Java 설정으로 옮긴 뒤 업그레이드 기록을 최종 트리에 맞춘다. 바꾼 것이 있으면 True다.
+    지운 XML은 불러오는 목록과 수정 루프가 지키는 목록에서 빼고, 옮긴 빈 이름은 남긴 빈 항목에서 뺀다.
+
+    docs/INTERFACES.md "v2.1z-dv" part 6: `kept_xml` loses the `@ImportResource` literals the step removed,
+    `xml_files` the deleted paths; an `XML_BEANS_KEPT` item of a deleted file goes, one of a reduced file loses the
+    moved names (and goes when none is left). An item of any other code stays, also on a deleted file: its matter
+    (an option not carried, a check for the reader) is still there; the reports name the place as the original
+    file.
+    `items` keeps its cap (`items_total` is the full count); `upgrade/items.json` and `summary.json` are rewritten.
+    `moved` / `removed` lists and every count stay as recorded (contract 11.11): `counts.beans_kept` is the
+    upgrade's count of the `<bean>` declarations it did not act on (`contextxml`, its `handled` set and its own file
+    list), which cannot be recounted on the final files without running the upgrade's reading again; the reports
+    say the count was taken before the move."""
+    if not info.upgraded:
+        return False
+    gone = {str(p).replace("\\", "/") for p in deleted if p}
+    lits = {str(x) for x in removed if x}
+    changed = False
+    kept = [x for x in info.kept_xml if x not in lits]
+    if kept != info.kept_xml:
+        info.kept_xml, changed = kept, True
+    files = [x for x in info.xml_files if str(x).replace("\\", "/") not in gone]
+    if files != info.xml_files:
+        info.xml_files, changed = files, True
+    udir = Path(ws.run_dir) / UPGRADE_DIR
+    full: list[dict[str, str]] = []
+    try:
+        loaded = json.loads((udir / ITEMS_FILE).read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            full = [dict(x) for x in loaded if isinstance(x, dict)]
+    except (OSError, ValueError):
+        full = []
+    capped = info.items_total > len(info.items)
+    if not full:
+        full = [dict(x) for x in info.items]
+
+    def fix(items: list[dict[str, str]]) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        for it in items:
+            path = str(it.get("file", "") or "").replace("\\", "/")
+            if it.get("code") != _BEANS_KEPT_CODE:
+                out.append(it)                           # 다른 종류의 항목은 파일을 지워도 남는다
+                continue
+            if path in gone:
+                continue                                 # XML에 남긴 빈 항목은 지운 파일과 함께 없어진다
+            if not moved.get(path):
+                out.append(it)
+                continue
+            what = _names_left(str(it.get("what", "") or ""), moved.get(path) or set())
+            if what:
+                out.append({**it, "what": what})
+        return out
+
+    new_full = fix(full)
+    items_changed = new_full != full
+    if items_changed:
+        dropped = len(full) - len(new_full)
+        cap = len(info.items) if capped else len(new_full)
+        info.items = new_full[:cap]
+        info.items_total = max(0, int(info.items_total) - dropped)
+        changed = True
+    if changed:
+        try:
+            udir.mkdir(parents=True, exist_ok=True)
+            if items_changed:
+                (udir / ITEMS_FILE).write_text(json.dumps(new_full, ensure_ascii=False, indent=2), encoding="utf-8")
+            (udir / SUMMARY_FILE).write_text(info.model_dump_json(indent=2), encoding="utf-8")
+        except OSError:
+            pass
+    return changed
+
+
+# 업그레이드가 일부러 XML에 남겼다고 보고서가 말하는 빈의 항목. DATASOURCE_OPTIONS는 업그레이드가 옮긴 빈이라 넣지 않는다
+PINNED_CODES = ("DATASOURCE_KEPT", "CORE_BEAN_KEPT", "PLACEHOLDER_KEPT", "TX_MANAGERS")
+_PIN_NAME = re.compile(r"[A-Za-z_][\w.\-]{0,63}")
+
+
+def bean_java_pinned(result: Any) -> dict[str, set[str]]:
+    """업그레이드가 XML에 남겼다고 알린 빈을 XML 경로마다 반환한다. XML 빈 정의를 옮기는 단계가 이 빈을 옮기지 않는다.
+
+    docs/INTERFACES.md "v2.1z-dv" (follow-up): items of `PINNED_CODES` (rows `{code, file, what}` or objects with
+    those fields; `result` may be the items themselves, an `UpgradeInfo` or the pipeline result). `what` is parts
+    joined by "; ", each `<reason>: <first name>[, details]` (`contextxml.item_what`): the first name of each part
+    is the bean id. `TX_MANAGERS` names every transaction manager of its first part (`transactions.TxDecision.what`)
+    and every name of a `declarations-differ` part, all bean names. A part without names, an item without a file
+    and a name that is not a bean name pin nothing (a class's simple name pins nothing: a nameless bean is never
+    offered)."""
+    items = result if isinstance(result, (list, tuple)) else list(getattr(result, "items", None) or [])
+    out: dict[str, set[str]] = {}
+    for it in items:
+        get = it.get if isinstance(it, dict) else (lambda k, d=None, _it=it: getattr(_it, k, d))
+        code = str(get("code", "") or "")
+        path = str(get("file", "") or "").replace("\\", "/").strip("/")
+        # 경로 없는 DATASOURCE_KEPT는 아무도 읽지 못한 파일에 대한 문장이라 조사한 파일의 빈과 관계없다. 고정하지 않는다
+        if code not in PINNED_CODES or not path:
+            continue
+        names: set[str] = set()
+        for part in str(get("what", "") or "").split("; "):
+            _head, sep, rest = part.partition(": ")
+            if not sep:
+                continue
+            found = [n.strip() for n in rest.split(",") if n.strip()]
+            if code == "TX_MANAGERS":
+                names |= {n for n in found if _PIN_NAME.fullmatch(n)}
+            elif found and _PIN_NAME.fullmatch(found[0]):
+                names.add(found[0])
+        if names:
+            out.setdefault(path, set()).update(names)
+    return out

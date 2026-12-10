@@ -33,7 +33,7 @@ import struct
 import time
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1274,10 +1274,15 @@ def _bounded(missing: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
     return picked
 
 
+# 빈 정의를 Java 설정으로 옮기고 지운 XML 항목을 찾은 방법 칸에 쓰는 말
+FOUND_BY_MOVED = "moved-to-java"
+
+
 def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bool = False,
             max_listed: int = 200, mode: str = "", evidence: list[str] | None = None,
             final_files: dict[str, list[tuple[Any, ...]]] | None = None,
-            found_by: list[dict[str, str]] | None = None) -> PackagingCheck:
+            found_by: list[dict[str, str]] | None = None,
+            accounted: Mapping[str, Sequence[str]] | None = None) -> PackagingCheck:
     """변환 전 목록과 결과 산출물을 비교해 기록을 반환한다. 빠진 것이 있으면 state는 missing, 없으면 ok다.
     ``final_files``는 {원래 프로젝트 파일: [(최종 파일, sha256, 산출물 안 (자리, 경로) 목록)]}다.
     읽지 못한 항목을 어느 규칙으로도 찾지 못하면 빠졌다고 하지 않고 ``uncompared``로 센다. ``found_by``를 주면 찾은 항목마다
@@ -1285,8 +1290,13 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
 
     `missing` is bounded by `max_listed` (`_bounded`), sorted by kind, folder and path; `counts[kind]` has the
     totals for every kind the as-is artifacts held. Entries with a source are judged before the ones without, so
-    the content rule's one-credit-per-result-entry never takes a result file a source-backed entry follows to."""
+    the content rule's one-credit-per-result-entry never takes a result file a source-backed entry follows to.
+    `accounted` = {as-is source: Java class paths}: the XML files the bean-definitions step deleted on purpose after
+    moving their definitions to Java configuration (docs/INTERFACES.md "v2.1z-dv"). An entry whose `source` is
+    there is neither missing nor found: `counts[kind]["accounted"]` (the key exists only when above 0) and
+    `found_by` with `by = FOUND_BY_MOVED`. Without `accounted` the record is what it was."""
     counts: dict[str, dict[str, int]] = {}
+    gone = {str(k) for k in (accounted or {}) if k}
     missing: list[dict[str, Any]] = []
     uncompared: list[dict[str, Any]] = []
     credited: set[tuple[str, str, str]] = set()
@@ -1302,6 +1312,12 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
         kind = str(e.get("kind") or "")
         c = counts.setdefault(kind, {"asis": 0, "found": 0, "missing": 0})
         c["asis"] += 1
+        if gone and str(e.get("source") or "") in gone:
+            # 빈 정의를 Java 설정으로 옮기고 일부러 지운 XML이다. 빠진 것도 찾은 것도 아니다
+            c["accounted"] = c.get("accounted", 0) + 1
+            if found_by is not None:
+                found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": FOUND_BY_MOVED})
+            continue
         by = _found_by(e, result, web_xml_registered, final_files or {}, credited)
         if by:
             c["found"] += 1

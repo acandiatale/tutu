@@ -23,5 +23,6 @@ split a file that grows past that.
 | `framework-projects.md` | framework detection, reduced scope, the done label, the version floor |
 | `fw-upgrade.md` | the framework upgraded in place, generated root pom, Tomcat safeguards, transactions |
 | `fw-convert.md` | conversion into a generated Spring Boot project, carry, LLM port, forced conversion |
+| `bean-java.md` | XML bean definitions rewritten as Java configuration by the LLM: gate, pins, record corrections |
 | `remediation.md` | the remediation flow, IVAS, in-house artifacts, the Korean remediation report |
 | `remediation-fix-and-versions.md` | remediation JDK, versions without a hint, the remediation fix loop and its rules |

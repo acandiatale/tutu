@@ -76,7 +76,10 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-upgrade-txmanagers",                    # v2.1z-dt: two transaction managers, the declaration kept
              "fw-floor-refused",                         # v2.1z-dn: framework below the supported version, refused at analysis
              "fw-floor-refused-convert",                 # v2.1z-dn: the same in mode convert, refused at intake
-             "fw-floor-refused-profile"]                 # v2.1z-dn: mode convert, a profile doubt, refused after one capture
+             "fw-floor-refused-profile",                 # v2.1z-dn: mode convert, a profile doubt, refused after one capture
+             "fw-upgrade-beanjava",                      # v2.1z-dv: the upgrade way, then XML beans as Java configuration
+             "fw-convert-beanjava",                      # v2.1z-dv: the conversion way, then XML beans as Java configuration
+             "spring-xml-beanjava"]                      # v2.1z-dv: the full migration, then XML beans as Java configuration
 NAMES = HAPPY + SCENARIOS
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
@@ -167,12 +170,16 @@ BUILD_MATRIX = [
     ("fw-floor-refused", ".", "8", "libs"),            # v2.1z-dn: example-fw-core 1.0.0, below the supported version
     ("fw-floor-refused-convert", ".", "8", "libs"),    # v2.1z-dn: the same plus a service XML (mode convert)
     ("fw-floor-refused-profile", ".", "8", "libs"),    # v2.1z-dn: the same with ${fw.version} and an inactive profile
+    ("fw-upgrade-beanjava", ".", "8", "libs"),         # v2.1z-dv: classic war on example-fw-core 1.0.0 with own beans
+    ("fw-convert-beanjava", ".", "8", "convert"),      # v2.1z-dv: the stand-in framework has no activity classes (as above)
+    ("spring-xml-beanjava", ".", "8", ""),             # v2.1z-dv: Spring 5 war (WebContent), root context + two bean files
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
-                     "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers"}
+                     "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers",
+                     "fw-upgrade-beanjava"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -190,26 +197,29 @@ CONVERT_OVERRIDES = {n: {"framework": {"artifacts", "mode"},
                          "artifacts": {"boot_parent", "comp_parent"}} for n in ("fw-convert-basic", "fw-convert-webxml",
                                                                                  "fw-convert-beans", "fw-convert-port",
                                                                                  "fw-convert-rootless",
-                                                                                 "fw-convert-outside")}
+                                                                                 "fw-convert-outside",
+                                                                                 "fw-convert-beanjava")}
 # v2.1z-dp: fw-convert-beans stays the comparison without the LLM step (convert.port: false); fw-convert-port runs it
 # with the default
 CONVERT_OVERRIDES["fw-convert-beans"]["convert"] = {"port"}
 # v2.1z-dq: fw-convert-outside has no framework file and the fixture runner passes no --framework-mode: force always
 CONVERT_OVERRIDES["fw-convert-outside"]["convert"] = {"force"}
 CONVERT_PORT = {"fw-convert-basic": True, "fw-convert-webxml": True, "fw-convert-beans": False, "fw-convert-port": True,
-                "fw-convert-rootless": True, "fw-convert-outside": True}
+                "fw-convert-rootless": True, "fw-convert-outside": True, "fw-convert-beanjava": True}
 CONVERT_FORCE = {"fw-convert-outside": "always"}           # every other conversion fixture keeps the default `chosen`
 # the generated project's name (camelCase of the root artifactId; v2.1z-dq: of the top pom APP/pom.xml without one)
 CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp",
-                    "fw-convert-port": "deskApp", "fw-convert-rootless": "parcelApp", "fw-convert-outside": "rosterApp"}
+                    "fw-convert-port": "deskApp", "fw-convert-rootless": "parcelApp", "fw-convert-outside": "rosterApp",
+                    "fw-convert-beanjava": "tripApp"}
 # v2.1z-dq: no pom at the upload root: the names come from this top pom
 CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": "APP/pom.xml"}
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
                      for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
-                               "fw-upgrade-txmanagers")}
-UPGRADE_GENERATED = {"fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
+                               "fw-upgrade-txmanagers", "fw-upgrade-beanjava")}
+UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
+                     "fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
                                                     r"java/com/example/shop/boot/\w+\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
                                                       r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)"),
@@ -581,7 +591,8 @@ class PackagingExpect(BaseModel):
     state: Literal["ok", "missing", "unknown", "skipped", "absent"] | None = None
     why: str | None = None
     counts: dict[Literal["class", "resource", "page", "descriptor", "deliverable"],
-                 dict[Literal["asis", "found", "missing"], int]] = Field(default_factory=dict)
+                 # v2.1z-dv: `accounted` = an as-is entry whose file the bean step deleted (moved to Java)
+                 dict[Literal["asis", "found", "missing", "accounted"], int]] = Field(default_factory=dict)
     missing_contains: list[PackagingMissingExpect] = Field(default_factory=list)
     missing_absent: list[PackagingMissingExpect] = Field(default_factory=list)
     evidence_contains: list[str] = Field(default_factory=list)
@@ -776,7 +787,7 @@ def test_post_check_paths_exist_in_fixture(name: str):
                                         "../upgrade/items.json",
                                         "../convert/carry.json", "../convert/queue.json",
                                         "../convert/summary.json", "../report.json", "../journal.jsonl",
-                                        "../sbmig.log"), spec["path"]
+                                        "../sbmig.log", "../beanjava/record.json"), spec["path"]
                 continue
             if re.fullmatch(r"module/(comp|boot)-jar/pom\.xml", spec["path"]):
                 assert (FIXTURES / name / "pom.xml").exists()
@@ -888,6 +899,17 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
 SHARED_KB = {"pure-java": "out/e2e/kb-jaxb", "java6-legacy": "out/e2e/kb-jaxb"}
 LLM_KB = {"llm", "kb"}                              # v2: every fixture replays its LLM answers into its own KB
+# v2.1z-dv: fixtures whose run would reach the step that rewrites XML bean definitions as Java configuration with
+# something to ask; they switch it off (`beanjava: {enabled: false}`) so that they keep showing the run without it
+BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-sources", "fw-convert-beans",
+                "fw-convert-outside", "fw-convert-port", "fw-convert-rootless", "fw-upgrade-basic",
+                "fw-upgrade-decorated", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-txmanagers",
+                "spring5-legacy-startup", "spring5-xml"}
+
+
+def _plain_keys(name: str) -> set[str]:
+    """The keys of a fixture's sbmig.e2e.yml that every override test leaves aside: llm, kb and the beanjava pin."""
+    return LLM_KB | ({"beanjava"} if name in BEANJAVA_OFF else set())
 # v2.1z-e: fixtures that switch the jakarta build discovery off (their local libs hold jakarta builds the `sbmig-jakarta`
 # pre-try would apply; they keep the "LLM declines → BLOCKED external_javax_api" path under test)
 DISCOVERY_OFF_OVERRIDES = {"boot2-javax-lib"}
@@ -901,7 +923,7 @@ def test_fixture_config_override_keeps_8_optionals():
     company = LayoutConfig()                                       # the company layout = the code defaults
     for name, keys in COMPANY_OVERRIDES.items():
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
-        assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
+        assert {k: set(v) for k, v in raw.items() if k not in _plain_keys(name)} == keys, name
         cfg = _effective_cfg(name)
         for key in keys["layout"]:
             want = NON_DEFAULT_LAYOUT.get((name, key), getattr(company, key))
@@ -969,7 +991,7 @@ def test_fixture_config_override_keeps_8_optionals():
     company = LayoutConfig()
     for name, keys in CONVERT_OVERRIDES.items():                    # v2.1z-cl: the conversion way
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
-        assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
+        assert {k: set(v) for k, v in raw.items() if k not in _plain_keys(name)} == keys, name
         cfg = _effective_cfg(name)
         assert cfg.framework.mode == "convert" and cfg.convert.enabled, name
         assert cfg.convert.port is CONVERT_PORT[name], name
@@ -982,7 +1004,7 @@ def test_fixture_config_override_keeps_8_optionals():
         assert cfg.artifacts.boot_parent.key == cfg.artifacts.comp_parent.key == cfg.artifacts.parent.key, name
     for name, keys in UPGRADE_OVERRIDES.items():                    # v2.1z-cn: the upgrade way
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
-        assert {k: set(v) for k, v in raw.items() if k not in LLM_KB} == keys, name
+        assert {k: set(v) for k, v in raw.items() if k not in _plain_keys(name)} == keys, name
         cfg = _effective_cfg(name)
         assert cfg.framework.mode == "upgrade" and cfg.upgrade.available(), name
         assert cfg.framework.matches("com.example.fw", "example-fw-core") and cfg.framework.display_name() == "Example"
@@ -1007,8 +1029,16 @@ def test_fixture_config_override_keeps_8_optionals():
         - set(FLOOR_OVERRIDES)
     for name in plain:                                              # nothing but the replayed LLM and the own KB
         raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
-        assert set(raw) == LLM_KB, name
+        assert set(raw) - (_plain_keys(name) - LLM_KB) == LLM_KB, name
         assert len(_effective_cfg(name).artifacts.optional) == 8, name
+    for name in NAMES:                                              # v2.1z-dv: the step's switch, pinned or default
+        raw = yaml.safe_load((FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8"))
+        text = (FIXTURES / name / "sbmig.e2e.yml").read_text(encoding="utf-8")
+        if name in BEANJAVA_OFF:
+            assert raw["beanjava"] == {"enabled": False} and "this fixture shows the run without it" in text, name
+        else:
+            assert "beanjava" not in raw, name
+        assert _effective_cfg(name).beanjava.enabled is (name not in BEANJAVA_OFF), name
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -1052,10 +1082,16 @@ def test_v2_replay_entries_are_valid_answers(name: str):
     from sbmig.script import check_script
 
     entries = _replay(name)
+    # v2.1z-dv: answers of the step that rewrites XML bean definitions as Java configuration (fixtures *-beanjava)
+    bean = [e for e in entries if e.get("replay_role") == "beanjava"]
+    for e in bean:
+        _check_beanjava_answer(name, e)
+    entries = [e for e in entries if e.get("replay_role") != "beanjava"]
+    assert bool(bean) == name.endswith("-beanjava"), name
     # v2.1z-ak: no review planned, the build passes after the recipes; v2.1z-aw: no fix loop either: no answer
     # v2.1z-dn: refused at intake or analysis before any LLM call: no answer either
     if name in FRAMEWORK_REDUCED or name in FLOOR_OVERRIDES:
-        assert not entries and Expected.model_validate(_expected(name)).expect.max_llm_calls == 0, name
+        assert not entries and Expected.model_validate(_expected(name)).expect.max_llm_calls == len(bean), name
         return
     assert entries and entries[0]["replay_role"] == "structure_review" and "match" not in entries[0]
     rv = parse_review_answer(entries[0]["response"])
@@ -1103,6 +1139,27 @@ def _check_port_answer(name: str, e: dict) -> None:
 
 
 PORT_FIXTURES = {"fw-convert-port", "fw-convert-outside"}
+BEANJAVA_MATCH = re.compile(r"^\^beanjava: [\w/-]+(?:\\\.[\w-]+)*\\\.xml\$$")
+
+
+def _check_beanjava_answer(name: str, e: dict) -> None:
+    """v2.1z-dv: a beanjava answer names its XML file in `match` (`^beanjava: <escaped path>$`, the first line of the
+    step's question) and is one or two fenced Java files, the first the `<Stem>BeanConfig` class with `@Configuration`,
+    in the format `sbmig.beanjava.answer.parse_answer` reads."""
+    from sbmig.beanjava.answer import parse_answer
+    from sbmig.beanjava.model import XmlFile
+
+    assert name.endswith("-beanjava") and BEANJAVA_MATCH.match(e["match"]) and e["note"], (name, e.get("match"))
+    xml = e["match"][len("^beanjava: "):-1].replace("\\.", ".")
+    assert any((FIXTURES / name).rglob(xml.rsplit("/", 1)[-1])), xml
+    ans = parse_answer(e["response"], XmlFile(path=xml, app="", module=""))
+    assert ans.status == "ok" and 1 <= len(ans.files) <= 2, (name, e["match"], ans.reason)
+    main, body = next(iter(ans.files.items()))
+    assert main.endswith("BeanConfig.java") and "@Configuration" in body, (name, main)
+    for path, text in ans.files.items():
+        pkg = re.search(r"^package ([\w.]+);", text, re.M)
+        assert pkg and path.endswith("/" + pkg.group(1).replace(".", "/") + "/" + path.rsplit("/", 1)[-1]), path
+        assert "@ImportResource" not in text and "@ComponentScan" not in text and "javax.servlet" not in text, path
 
 
 def test_port_replay_shapes():

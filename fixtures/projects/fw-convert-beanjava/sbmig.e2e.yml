@@ -1,0 +1,27 @@
+# Per-fixture config override (fw-convert-beanjava), appended after config/artifacts.local-e2e.yml.
+# A framework project handled the conversion way: intake converts it and carries its context files to the boot
+# module (the generated application class imports them with @ImportResource); after the last passing build the step
+# "bean definitions as Java configuration" (beanjava.enabled, on by default, not set here) asks the replayed LLM to
+# rewrite their bean definitions. The port step has no class to rewrite (no own class uses the framework).
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+# The company layout with role parents, as fw-convert-beans.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role structure_review);
+# the other entries answer the step (replay_role beanjava, match "beanjava: <xml path>"; two entries with the same
+# match are served in file order: the first ask, then the second).
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-convert-beanjava/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-convert-beanjava

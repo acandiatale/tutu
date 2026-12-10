@@ -46,6 +46,7 @@ from .handover import (
     pom_synthesis_counts,
     tr_reason,
 )
+from . import beanjava as bean_java
 from .i18n import WEBXML_KIND_KO, code_span_parts, tr, tr_line
 from .markdown import (
     ABORT_PREFIX,
@@ -1203,7 +1204,7 @@ def carry_lines(r: RunReport) -> list[str]:
         imports = [str(x) for x in (c.context_imports or []) if str(x).strip()]
         if n["context_files"] or imports:
             line = (f"- Spring Bean 설정 파일 {n['context_files']}개(Bean {n['beans']}개): {module}의 클래스패스로 "
-                    "옮겼습니다.")
+                    "옮겼습니다." + bean_java.carried_tail_ko(r, "아래"))
             if imports:
                 line += (" 애플리케이션 클래스가 `@ImportResource`로 다음 위치를 불러옵니다: "
                          + ", ".join(md_span(x, 300) for x in imports) + ". 기존 XML 설정처럼 같은 이름의 Bean은 나중 "
@@ -2074,8 +2075,15 @@ def upgrade_check_lines(r: RunReport) -> list[str]:
         items = groups.get(code)
         if not items:
             continue
-        L += [f"**{title} ({len(items)}건)**", "", sentence, ""]
-        L += [_upgrade_item_ko(it, code, str(u.framework or "")) for it in items[:UPGRADE_GROUP_MAX]]
+        tail = bean_java.kept_group_tail_ko(r) if code == "XML_BEANS_KEPT" else ""
+        L += [f"**{title} ({len(items)}건)**", "", sentence + tail, ""]
+        for it in items[:UPGRADE_GROUP_MAX]:
+            # 옮긴 단계가 지운 파일을 가리키는 항목은 원래 파일이라고 밝힌다. 그 밖의 항목은 그대로다
+            shown, gone = bean_java.gone_item(r, it)
+            line = _upgrade_item_ko(shown, code, str(u.framework or ""))
+            if gone:
+                line = "- " + bean_java.gone_line(bean_java.GONE_PLACE_KO.format(path=md_span(gone, 200)), line[2:])
+            L.append(line)
         if len(items) > UPGRADE_GROUP_MAX:
             L.append(_more(len(items) - UPGRADE_GROUP_MAX))
         L.append("")
@@ -2094,7 +2102,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     u = r.upgrade
     fw = _upgrade_fw(r)
     L = [f"## {_upgrade_title(r)}", ""]
-    L += [_upgrade_paragraph(u, fw), ""]
+    L += [_upgrade_paragraph(u, fw) + bean_java.upgrade_tail_ko(r), ""]
     facts = []
     if u.to_version and version_kept(u):
         facts.append(f"- 프레임워크 버전: {md_span(u.to_version, 60)}(바뀌지 않았습니다)")
@@ -2134,7 +2142,8 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
         L.append("")
     counts = dict(u.counts or {})
     # 0인 줄은 빼고 보여 준다. 하지 않은 일을 하나씩 세면 읽기만 어렵다
-    rows = [(label, counts[k]) for k, label in UPGRADE_COUNTS_KO if int(counts.get(k) or 0)]
+    rows = [(bean_java.count_label_ko(r, k, label), counts[k]) for k, label in UPGRADE_COUNTS_KO
+            if int(counts.get(k) or 0)]
     if rows:
         L += ["| 업그레이드한 것 | 개수 |", "|---|---|"] + [f"| {label} | {int(n)} |" for label, n in rows] + [""]
     L += [_upgrade_after(r), ""]
@@ -3275,6 +3284,8 @@ def check_items(r: RunReport) -> list[str]:
             continue                              # 맨 앞의 지원 종료 라이브러리 항목이 같은 내용을 말한다
         if _PORT_UNCONFIRMED_LINE.match(line) and port_unconfirmed_item(r):
             continue                              # 맨 앞의 옮겨 쓰기 항목이 같은 내용을 말한다
+        if bean_java.UNCONFIRMED_RE.match(line) and bean_java.unconfirmed_item_ko(r):
+            continue                              # 맨 앞의 XML 빈 설정 항목이 같은 내용을 말한다
         if line.startswith(PACKAGING_MISSING_PREFIX) and packaging_missing_item(r):
             continue                              # 맨 앞의 결과물에 빠진 파일 항목이 같은 내용을 말한다
         if line == conversion_chosen_skipped(r) and _chosen_skip_in_head(r, line):
@@ -3328,7 +3339,8 @@ def check_items(r: RunReport) -> list[str]:
         rest = [x for x in items[len(failed):] if x not in dups and x not in webxml]
         items = failed + webxml + ([conv] if conv else []) + dups + rest
     # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
-    for unconfirmed in (port_unconfirmed_item(r), completion_unconfirmed_item(r), version_tidy_unconfirmed_item(r)):
+    for unconfirmed in (bean_java.unconfirmed_item_ko(r), port_unconfirmed_item(r), completion_unconfirmed_item(r),
+                        version_tidy_unconfirmed_item(r)):
         if unconfirmed:
             items = [unconfirmed] + items
     # 산출물 비교는 맞지 않으면 첫 항목, 하지 못했으면 마지막 항목이다. 둘 다 판정은 바꾸지 않는다
@@ -3338,6 +3350,10 @@ def check_items(r: RunReport) -> list[str]:
     unknown = packaging_unknown_item(r)
     if unknown:
         items.append(unknown)
+    # 옮긴 원본 코드 항목의 Bean 설정 파일 수는 전환 때의 수다. 그 뒤 Java 설정으로 옮겼으면 그렇다고 덧붙인다
+    tail = bean_java.carried_tail_ko(r, "위")
+    if tail:
+        items = [x + tail if x.startswith(f"**{CARRIED_LEAD_KO}**") else x for x in items]
     return [x for x in dict.fromkeys(items) if x]
 
 
@@ -3692,8 +3708,8 @@ def reference_lines(r: RunReport) -> list[str]:
         outs.append(f"- 마지막 빌드 로그: {_code(_rel(r.final_build.log_path, r))}")
     if outs:
         blocks += _details("산출물", outs)
-    diag = [f"- plan: {_cell(n, 400)}" for n in (r.plan.notes if r.plan else [])]
-    diag += [f"- {pr.phase.value}: {_cell(n, 400)}" for pr in r.phases or [] for n in pr.notes
+    diag = [f"- plan: {_cell(bean_java.note_text(r, n), 400)}" for n in (r.plan.notes if r.plan else [])]
+    diag += [f"- {pr.phase.value}: {_cell(bean_java.note_text(r, n), 400)}" for pr in r.phases or [] for n in pr.notes
              if not is_jsp_jakarta_note(n)]
     if r.handover is not None:
         diag += [f"- handover: {_cell(n, 400)}" for n in r.handover.notes]
@@ -3721,6 +3737,7 @@ def render_guide_ko(report: RunReport, cfg: Any = None) -> str:
     L += framework_lines(r, LANG)
     L += purpose_lines(r)
     L += conversion_lines(r)
+    L += bean_java.lines_ko(r)
     L += check_lines(r)
     L += code_change_lines(r)
     L += open_error_lines(r)

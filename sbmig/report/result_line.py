@@ -76,6 +76,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "version-tidy-unconfirmed",       # 버전 정리 뒤 실패한 빌드의 pom을 되돌리지 못했다
                    "library-completion-unconfirmed",  # 라이브러리 마무리의 실패한 시도를 되돌리지 못했다
                    "convert-port-unconfirmed",       # 옮겨 쓴 클래스를 되돌린 뒤 프로젝트를 되돌리지 못했다
+                   "bean-java-unconfirmed",          # Java 설정으로 옮긴 빈을 되돌린 뒤 프로젝트를 되돌리지 못했다
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다
                    "packaged-content-missing",       # 원래 산출물에 들던 파일 일부가 이관한 산출물에 없다
                    "legacy-context-not-found",       # web.xml이 선언한 컨텍스트 파일을 찾지 못해 가져오지 않았다

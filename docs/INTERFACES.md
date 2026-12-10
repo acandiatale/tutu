@@ -27,6 +27,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
 | framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project); v2.1z-dt (several transaction managers: Spring Boot's transaction auto-configuration excluded so that the XML's `<tx:annotation-driven>` stays in force, item `TX_MANAGERS`) |
+| bean definitions as Java configuration | v2.1z-dv (after the last build passed, the LLM rewrites the bean definitions of the Spring XML a generated application class imports as one `@Configuration` class per file; section `beanjava`; what is never offered; builds, take-back, record, the flows' records corrected) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it); v2.1z-dr (a library whose IVAS version Maven does not resolve: the cells, the lines and 「IVAS가 찾은 위치」) |
 
 ## Base contracts (in force; written before v2)
@@ -13347,3 +13348,330 @@ Korean in both modes (also behind a `label=` prefix), CP949 Korean, `A%20B`, `+`
 `%zz`, `%E`, `%41%`) untouched, `%FF%FE%FD` raw, decoded once (`%2541`), encoded CR LF / ESC / U+2028 / NUL as `?`
 and no line break in any record, 500 encoded characters cut after decoding, the sid percent-encoded whole and inside
 a longer item masked in both modes with no record holding it, one end-to-end case through `/valid`.
+
+## v2.1z-dv — bean definitions of the Spring XML a generated application class imports are rewritten as Java configuration by the LLM
+
+A run that generated a Spring Boot application class importing the project's Spring bean definition XML with
+`@ImportResource` (the framework upgrade, the full migration's restructure, the framework conversion) holds those
+definitions as Java configuration where it can: after the run's last build passed, one step asks the LLM per XML
+file to rewrite the offered definitions as ONE `@Configuration` class, cuts them out of the XML, and keeps the result
+only when the run's own final build passes again. Two principles: what can go wrong without a compile error is never
+offered to the model (it stays in the XML by rule, mechanically), and only a passing build keeps anything, per XML
+file. The application is NOT started by sbmig. The step never changes `success`, the exit code or `build=`, with one
+exception (`unconfirmed`, part 5).
+
+Code: `sbmig/beanjava/` (pure: `survey.py`, `appclass.py`, `prompt.py`, `prompts/beanjava_system_v1.md`, `ask.py`,
+`answer.py`, `checks.py`, `plan.py`, `model.py`; no Maven, git or network), `sbmig/loop/beanjava_step.py`
+(`run_bean_java`, `BeanJavaDeps`, `BeanJavaOutcome`), `Orchestrator._bean_java` and its helpers, the flows' record
+corrections (`sbmig/loop/upgrade.py` `after_bean_java` / `bean_java_pinned` / `generated_app_classes`,
+`sbmig/loop/convert.py` `after_bean_java` / `generated_app_class`, `sbmig/loop/layout_facts.py` `after_bean_java`),
+`sbmig/analyze/packaged.py` (`accounted`), `sbmig/report/beanjava.py` and both renderers.
+
+### Part 1: settings, place, gate
+
+Section `beanjava` (`BeanJavaConfig`; `config/default.yml`):
+
+| key | default | meaning |
+|---|---|---|
+| `beanjava.enabled` | `true` | the step runs |
+| `beanjava.max_files` | `40` | XML files asked per run (at least 1); the rest are `over-limit` |
+| `beanjava.max_xml_kb` | `64` | a larger file is `too-large` (at least 1) |
+
+Fixed in code: a file is asked at most 2 times in total (`beanjava_step.MAX_ASKS`); the step runs at most 3 builds
+(`MAX_BUILDS`).
+
+**Place.** `Orchestrator.step_finish`: after `_convert_port`, before `_library_completion` (the completion, the
+version tidy and the packaging comparison see the final sources). Timing key `bean_java`; LLM calls count in
+`SBMIG-RESULT … llm=` (usage kept apart in `_bean_java_usage`, every call takes one from the run's LLM budget).
+
+**The application classes** are the ones THIS run generated, taken from the flows' own records
+(`_bean_java_note_apps`): the upgrade's written `.java` edits holding `@ImportResource`
+(`upgrade.generated_app_classes`), the restructure's generated `.java` files (`RestructureResult.generated_files`),
+the conversion's application class path (`convert.generated_app_class`). A candidate counts when it is a regular file
+(no link) of at most 256 KB whose `@ImportResource` names at least one string literal. A project's own class with
+`@ImportResource` (a Spring Boot project as uploaded, an upgrade's Boot-style module) is never a candidate.
+
+**Gate** (`_bean_java_not_for`, in this order). "No trace" = `report.bean_java` stays `None`, no file, no flag, no
+report text; one journal event `bean_java` with `status: "none"` and the reason (`beanjava_step.NO_TRACE`):
+
+| reason | when | trace |
+|---|---|---|
+| `switch-off` | `beanjava.enabled` false | no trace |
+| `not-a-migration` | flow `remediation`, a dry run, `--stop-after`, an aborted run, a stop request | no trace |
+| `no-application` | no candidate application class (above) | no trace |
+| `build-not-passed` | `build_succeeded(report)` is false | `skipped` |
+| `no-llm` | the LLM is off, unavailable or misconfigured, or the budget allows no call | `skipped` |
+
+Inside the step, before anything is touched: `tree-dirty` (no HEAD or uncommitted changes), `no-llm` (the client
+cannot be made), `no-module` (the package `sbmig.beanjava` cannot be imported); all three `skipped`. A run the gate
+leaves without trace has the outputs of a run without the step; `report.json` holds `bean_java: null`.
+
+### Part 2: the survey (`survey(root, app_classes, *, cfg, resource_roots=None, pinned=None) -> Survey`)
+
+Pure, reads files under the workspace root, never raises (a failure is an empty `Survey`). Project files are
+untrusted input: every path through `sbmig.fwconvert.port._safe` (no link on the way, a regular file inside the
+root), bytes through `contextxml.read_xml_bytes` (size cap before decoding) and `parse_xml` (no entity, DTD or
+network; byte offsets from the linear scanner, nothing re-serialised), a work budget charged per file and per
+resolved `<import>` (resolutions cached per module, importer folder and location; when it runs out the files not yet
+read are `unreadable`), a budget of its own for the element pass, at most 2,000 files followed.
+
+**Locations.** For each application class, the string literals of its `@ImportResource`. A location is followed only
+when it is `classpath:<p>` or `classpath*:<p>` without `*`, `?`, `${` or `#{` and `<p>` is a regular file under a
+resource root of the class's OWN module (the nearest folder above the class with a `pom.xml`; resource root =
+`<module>/src/main/resources`; the step passes no other root). `classpath*:` must match exactly one root. Inside a
+followed file each `<import resource>` is followed the same way; a location without a prefix is relative to the
+importing file's classpath path. A leading `/`, another prefix and an `<import>` inside a nested `<beans>` are not
+followed. Everything not followed is counted (`Survey.unresolved`), never opened or edited.
+
+**File reasons** (`XmlFile.why`; empty = askable; the file stays byte for byte otherwise), in the order decided:
+`unreadable` (not well-formed, not a `beans` root, not decodable, over the work budget), `too-large`,
+`not-checked-for-secrets` (the prompt mask answers `WITHHELD`, or the element-by-element masked pieces do not join
+to the masked whole), `shared` (reached from two application classes), `root-defaults` (the root sets `profile` or
+any of `default-lazy-init`, `default-autowire`, `default-merge` to a non-default value, or `default-init-method`,
+`default-destroy-method`, `default-autowire-candidates` at all), `nothing-offered`, `over-limit`.
+
+**Elements.** `<import>` and `<description>` are not definitions: never listed, always stay. Every other top-level
+element is numbered (`Element.index`, from 1) and is OFFERED when it is a `<bean>` of the root's namespace with an
+`id` or `name`, an `<alias>`, or a `util:` element with an `id`, and no stay reason holds. Stay reasons
+(`model.STAY_REASONS`, first that holds wins):
+
+| reason | the element |
+|---|---|
+| `kept-by-run` | an earlier step of the run told the reader it kept this bean in the XML (below) |
+| `nested-beans` | a nested `<beans>` |
+| `namespace-element` | any other element of another namespace (`context:`, `tx:`, `aop:`, `mvc:`, the framework's, …) |
+| `no-name` | a `<bean>` without `id` and `name`, a `util:` element without `id` |
+| `parent-child` | `abstract="true"`, a `parent` attribute, or a bean another definition of any surveyed file names as its `parent` |
+| `factory-reference` | any attribute token or `<value>` text inside it that starts with `&` |
+| `namespace-inside` | it contains an element of a namespace other than beans / util, or a prefixed attribute other than `p:` / `c:` |
+| `method-injection` | a `<lookup-method>` or `<replaced-method>` |
+| `autowire` | an `autowire` attribute other than `no` / `default` |
+| `masked-value` | the prompt mask changes the element's text: a literal secret; the text of an element whose `key` / `name` / `property` attribute names a secret (`<prop key="db.password">`); a `K=V` line with a secret key inside `<value>` / `<props>` text (CDATA included); a `;`-separated `Key=Value` part with a secret key in an attribute value or text (`Password=x;`); the literal value of a property, constructor-arg, entry or `p:` / `c:` attribute whose name holds `password`, `passwd`, `pwd`, `secret`, `credential(s)` or `passphrase` among its words (`clientSecretValue`, `passwordHash`; never a `ref` / `-ref`; `token` or `key` alone do not count); a property named exactly `key` with a literal value. So `passwordParameter` or `passwordMinLength` with a literal value stay in the XML |
+| `name-defined-twice` | one of its names (id, each name, an alias's `alias`, a name inside a nested `<beans>`) is defined by another element of ANY surveyed file; both are marked, and the mark spreads along alias links |
+| `alias-target-stays` | an `<alias>` whose target is not an offered element of the SAME file (decided last, after every other reason) |
+
+**Pinned beans** (`pinned`: XML path to names, `Orchestrator._bean_java_pinned`): beans an earlier step told the
+reader it kept in the XML. The upgrade pins the beans named by its items `DATASOURCE_KEPT`, `CORE_BEAN_KEPT`,
+`PLACEHOLDER_KEPT` and `TX_MANAGERS` (`upgrade.PINNED_CODES`, read by `upgrade.bean_java_pinned` from
+`<run dir>/upgrade/items.json`, else `report.upgrade.items`; the first name of each part, every manager name of
+`TX_MANAGERS`; an item without a file pins nothing). The conversion pins its kept datasource bean
+(`ConversionInfo.datasource_kept`, `convert.bean_java_pinned`) in every carried context file. The full migration pins
+the JNDI datasource beans the restructure told the owners to remove (`RestructureResult.conversion_facts
+["jndi_beans"]`, `layout_facts.bean_java_pinned`) in their `legacy-config/` copy. An element is pinned when one of its names is in its file's set, or when an `<alias>` (of any
+surveyed file) whose `alias` is pinned points at it; an `<alias>` that points at a pinned name is pinned too.
+
+**Target class** (`Target`): package = the application class's package, folder = its folder; name = CamelCase of the
+XML file's stem + `BeanConfig` (`applicationContext-dao.xml` → `ApplicationContextDaoBeanConfig`; a stem starting
+with a digit gets `Xml` in front); a number is appended while a file of that name (case ignored) exists in the folder,
+another XML file of the run took it, or the decapitalised name equals a bean name the survey saw. An offered element
+whose class is known to be a FactoryBean (a Spring class ending in `FactoryBean`, or a project source in the module's
+`src/main/java` whose declaration extends / implements `FactoryBean`, `SmartFactoryBean` or `AbstractFactoryBean`)
+is marked `factory` for the checks. `XmlFile.deletable`: every importer is an editable literal and the application
+class has no unresolved location.
+
+### Part 3: the ask (`ask`, `prompt`, `answer`, `checks`)
+
+One request per askable file; role `beanjava` (an `LLMRole` value: a tier-1 adapter receives it as such); metadata `run_id`, `project`, `phase: verify`, `step: beanjava`;
+`model` / `max_tokens` / `temperature` from `llm.*`. The system prompt is `sbmig/beanjava/prompts/beanjava_system_v1.md`
+(eight rules: write the given class with `@Configuration` for the offered elements only; keep names, aliases, scope,
+laziness, primary, init / destroy, depends-on, arguments and references, with the shutdown rule: no `destroyMethod`
+for an `AutoCloseable` / `Closeable` class (the XML closes it), `destroyMethod = ""` for a class with a public
+`close()` / `shutdown()` that is not closeable, the name of a `destroy-method="m"`; for a library class no
+`destroyMethod` unless the model knows it has a public `close()` / `shutdown()` without being closeable; placeholders stay as written; add no
+behaviour; never call a FactoryBean's `@Bean` method where the XML means its product; decline with a tag; bean names
+in `@Bean` are string literals, every `@Bean` method sits directly in the given class, no `\uXXXX` escape anywhere;
+answer format). The user message's first line is `beanjava: <xml path>` (replay entries use `replay_role: beanjava` and a
+`match` on that line); then the class path, package and name; the masked XML text, never cut; the numbered element
+list, each `offered` or `stays (<reason>)`; every XML comment of the text is sent as an empty `<!---->` (the cuts are
+computed on the original bytes); for each project class an offered element names (source found under the
+modules' `src/main/java` folders that are inside the build): its package, its import lines, the signatures of its
+public constructors and setters, its `extends` name and `implements` list, whether it declares a public `close()` /
+`shutdown()`, and the signatures of an offered element's `factory-method` (static in its class, or on the
+`factory-bean`'s class when that bean is in the same file), the produced type's facts when a factory method returns
+a project class, and the factory methods inner beans name (at most 30 classes, 80 lines each, 24,000 characters, masked again with
+`mask_text`). A second ask adds the previous answer (masked) and the problems. Every ask lists the paths of the folder that
+answers already accepted in this step write (`ask(..., written=())`).
+
+**Statuses** (`Answer.status`): `ok`, `invalid` (a sub-code of `format` in `reason`), `no-answer` (empty, or the
+replay client's "no fix"), `llm-error` (the client raised or returned no text), `not-sent` (nothing to send: not
+askable, no masked text; not counted as an ask).
+
+**Answer format.** One fenced `java` block whose preceding line is the given path (markdown decoration removed), or
+the path alone as the first line inside the fence; optionally ONE more `java` file in the same folder; per declined
+offered element one `<keep-xml bean="NAME">reason</keep-xml>` (or `<keep-xml bean="NAME"/>`) outside fences, NAME =
+the element's id or one of its names, an alias's `alias`. Blocks of another language are ignored; the reason text is
+logged at DEBUG (masked) and goes nowhere else.
+
+**Checks** (`check_answer -> list[Finding]`; `Finding(code, names, count)`, never a value). A finding = asked ONCE
+more with `problems_text(findings)`; a second answer with a finding = `answer-rejected`.
+`check_answer(survey, file, answer, written=())` takes the paths already accepted answers write.
+
+| code | the answer … |
+|---|---|
+| `format` | names one sub-code (`answer.ANSWER_PROBLEMS`): unclosed fence, no path, more than two files, a path outside the given folder or taken by an existing file or another target, not exactly one top-level type named like its file, another package, no `@Configuration` on the given class, the main file missing, any `\uXXXX` escape (`unicode-escape`), a `@Bean` method inside a nested type (`nested-bean`), … |
+| `path-taken` | the answer writes a path an already accepted answer of this step writes (one re-ask, as any finding) |
+| `unknown-keep` | a `<keep-xml>` names neither an offered nor a staying element |
+| `bean-missing` | the names of a moved element (id, each name, the aliases pointing at it) are not all on ONE `@Bean` declaration of the main class (method name, `@Bean("x")`, `name =` / `value =`, arrays; a `static final String` constant declared with a literal in
+the main class, `X`, or in the helper, `Helper.X`); an alias on a method of its own or a name that cannot be resolved
+counts as missing, and the problem text asks for bean names as string literals |
+| `bean-extra` | a `@Bean` declaration of the main class names a bean that is no moving element's name |
+| `class-missing` | a moved element's `class` does not appear by its simple name (code or literal) |
+| `placeholder-lost` | a `${…}` / `#{…}` text of a moved element is not in a string literal verbatim (count); a single `${key}` / `${key:default}` also counts when `key` is the first literal argument of `getProperty` / `getRequiredProperty`, with a second argument exactly when there is a default (its text is not checked) |
+| `attribute-lost` | a mention check, not a proof: for a scope other than singleton, `lazy-init="true"`, `primary="true"`, `depends-on`, `init-method` and a `destroy-method` other than `close` / `shutdown`, the main class does not mention the scope word, `Lazy` (`@Lazy(false)` does not count), `Primary`, each depends-on name (in a literal), or the method name (a literal or an identifier) |
+| `destroy-lost` | a moved element without `destroy-method` whose class source directly implements `AutoCloseable` / `Closeable` has `destroyMethod = ""` on its `@Bean` |
+| `adds-behaviour` | `@ComponentScan(s)`, `@ImportResource`, `@Import`, `@PropertySource(s)`, `@Profile`, `@Conditional…`, `@SpringBootApplication`, `@EnableAutoConfiguration`, any `@Enable…`; a static initializer, an instance initializer in the top-level class body, `Runtime.getRuntime`, `ProcessBuilder`, `System.exit`; any Spring annotation on the helper file |
+| `mask-token` | the mask token is in the Java text |
+| `factory-call` | a string literal starting with `&`, `FACTORY_BEAN_PREFIX`, or a call (with or without arguments) of a sibling `@Bean` method whose declared return type is `FactoryBean` / `SmartFactoryBean` or the class of a moved element marked `factory`, not followed by `.getObject()` |
+
+Comments do not count; a name inside a literal counts only as a literal. Not caught by `factory-call`: a factory
+method declared to return `Object` (or another type), a method reference `this::m`, `'&' + "x"` with a char literal,
+a FactoryBean injected as a parameter, a FactoryBean only through a superclass the survey did not read.
+
+### Part 4: the plan (`plan_edits(survey, accepted) -> Plan`)
+
+Pure and total; taking a file back = planning again without it. An accepted answer whose offered elements are all
+kept is `model-kept` (file reason); one naming a Java path that exists in the folder is `answer-rejected`, and so is
+a later answer (survey order) that writes a path an earlier accepted answer writes (a backstop behind `path-taken`).
+When the model keeps an element,
+the aliases pointing at it stay too (`alias-target-stays` in the row), without another ask.
+
+- The Java file(s) are written as answered (UTF-8, `\n`); an existing path is never overwritten.
+- The XML file is its ORIGINAL bytes minus the spans of the moved elements: a span takes the one comment directly
+  above the element (only white space with at most one line break between) and, when the element stands alone on
+  its lines, the indentation and the line break; encoding, declaration, namespaces and staying elements are byte for
+  byte.
+- A file left with no element (a `<description>` may stay) and no `<import>` is DELETED when it is `deletable` and
+  every importing XML file is itself rewritten, deleted or `nothing-offered`. A `nothing-offered` file is an editable
+  importer: its `<import>` of a deleted file is cut (row `unchanged` / `nothing-offered`, `xml_state` `reduced`), and
+  it is deleted itself when that leaves it empty. This runs to a fixpoint. A file that was empty before is never
+  deleted.
+- The deleted file's literal leaves the application class (`appclass.remove_locations`): shape `convert` (the
+  conversion's one-line list, re-generated by `skeleton.import_resource_edit`) or `template` (the upgrade's and the
+  restructure's `Application.java.j2` list; an emptied list removes the annotation, its import line and the template's
+  one Javadoc line, so the class equals the template rendered without imports). A class of any other shape is read but
+  never edited, so none of its files is deleted.
+
+### Part 5: builds, blame, take-back (`run_bean_java`)
+
+Never raises; any exception inside takes the take-back path (`apply-failed`); a `KeyboardInterrupt` / `SystemExit` is
+taken back and raised again. Stop requests and the time budget (`_tidy_stop_reason`: `stopped`, `time-budget`) are
+read before each ask, apply and build; the LLM budget before each ask (file reason `llm-budget`).
+
+1. Ask every askable file (part 3). No build follows, status `not-applied`, when: no file was sent and no stop
+   came (every surveyed file `nothing-offered` or withheld as `not-checked-for-secrets`): `nothing-to-ask`; files
+   were asked and no answer was accepted, or every accepted answer kept everything in the XML: `nothing-accepted`; a
+   stop request or the time budget ended the asks: `stopped` / `time-budget`.
+2. Apply the plan (paths checked: inside the tree, no `..`, `.git`, `.sbmig` or link), commit ONE commit
+   `beanjava: XML bean definitions as Java configuration`, build with the run's own final build command(s)
+   (`_bean_java_build`, labels `beanjava1` … `beanjava3`; journal `bean_java_build`).
+3. Passed: `applied`; the build results become the run's final build.
+4. Failed: every error must name a file the step wrote (`blame`); one that names another file or no file =
+   `build-unclear`. The tree is put back to the start commit; after the FIRST build a blamed file asked once is asked
+   again with its own compile errors (`compile_problems`: path, line and the masked message, of its own generated
+   files only)
+   and the checks; any other blamed file is taken back (`build-blamed`). Plan, apply, commit and build again.
+5. Nothing left after a failed build, or a third failed build = `build-failed`. `build-unclear`, `build-failed`,
+   `apply-failed`, `commit-failed` and a stop: everything is taken back to the start commit (checked: HEAD there, no
+   uncommitted change, nothing the step created left), file reason `rolled-back` for the files still accepted,
+   status `not-applied`; after a build, one confirming build `beanjava-base` puts the artifacts on disk back in line.
+6. A tree that cannot be put back (two tries): status `unconfirmed`, reason `rollback-failed`; every file the step
+   touched gets `xml_state` `unknown` and why `rollback-failed` (the record does not say what state it is in); flag
+   `bean-java-unconfirmed`, `beanjava_step.UNCONFIRMED_LINE` (`bean definitions as Java configuration: the tree could not
+   be put back to commit <sha> when the step tried to take its changes back; no build confirmed the delivered tree:
+   compare it with that commit`) inserted first in the hand-over, the run is not a success
+   (`exit=2`, `build=FAIL`).
+
+No fix loop, no stored script, no KB record, no error entry.
+
+### Part 6: the record
+
+`report.bean_java` (`BeanJavaInfo`): `status` (`applied`, `not-applied`, `skipped`, `unconfirmed`), `reason`,
+`commit` (applied only), `asks`, `builds`, `files`, `counts` (`model.COUNT_KEYS`: `files`, `files_moved`,
+`files_unchanged`, `xml_deleted`, `xml_reduced`, `java_files`, `beans_java`, `beans_xml`, `beans_model_kept`),
+`unresolved`. One row per surveyed file:
+
+```
+{"xml": "<path before the step>", "app": "<application class path>",
+ "state": "moved" | "unchanged", "why": "<file reason, empty for moved>",
+ "xml_state": "deleted" | "reduced" | "kept" | "unknown",
+ "java": ["<path>", ...], "beans_java": ["<name>", ...],
+ "beans_xml": [{"name": "<name or tag>", "why": "<stay reason | model-kept>"}, ...],
+ "asks": 0, "unnamed": 0}
+```
+
+`beans_xml` is filled for `moved` rows only; a nameless staying element is listed by its tag; a name that is not one
+the survey saw (or not a safe XML name) is `(element N)` in the plan and dropped by the step, counted in `unnamed`
+(present only when above 0). File reasons: those of part 2, `model-kept`, `no-answer`, `llm-error`,
+`answer-rejected`, `build-blamed`, `rolled-back` (written, then taken back), `stopped`, `time-budget`,
+`llm-budget`, `rollback-failed` (with `xml_state` `unknown`, only after `unconfirmed`). No value, no line of a
+source, no text the model wrote.
+
+Also: `<run dir>/beanjava/record.json` (the same content), `<run dir>/beanjava/summary.json`
+(`{"bean_java": {status, reason, counts}}`), journal events `bean_java` (status, reason, counts, asks, builds,
+unresolved, seconds, commit), `bean_java_try` (`xml`, `n`, `status` `taken` / `refused` / `invalid` / `no-answer` /
+`llm-error`, `findings` codes) and `bean_java_build`; flags `bean-java-applied` (not an attention flag) and
+`bean-java-unconfirmed`. An applied step appends ONE hand-over line (`beanjava_step.APPLIED_LINE`):
+`Spring XML bean definitions were rewritten as Java configuration by the LLM (<n> definition(s) in <m> class(es)); the
+build passed and the application was not started: start it and check these classes: <simple names>`; its Korean
+pattern is in `sbmig/report/i18n.py`.
+
+**The flows' records after an applied step** are corrected by the step (`_bean_java_flows`), so that no sentence names
+a deleted XML file as imported:
+- upgrade (`upgrade.after_bean_java`): `kept_xml` loses the removed literals, `xml_files` (the fix-loop guard list)
+  the deleted paths; an `XML_BEANS_KEPT` item of a deleted file goes, one of a reduced file loses the moved names (and
+  goes when none is left); every other item stays, also on a deleted file, and the reports name its place as the
+  original file; `counts` (`beans_kept` included) and the `moved` / `removed` lists stay as recorded: they say what
+  the upgrade did; `items.json` and `summary.json` are rewritten;
+- conversion (`convert.after_bean_java`): `context_imports` loses the removed literals; the carried counts and
+  `convert/carry.json` stay as recorded;
+- restructure (`layout_facts.after_bean_java`): `xml_imports` loses the removed literals, `generated_files` the
+  deleted copies, and the hand-over line `XML bean configs imported via @ImportResource (…)` keeps its shape with the
+  remaining locations (gone when none is left). The restructure's phase note and the comment it wrote in
+  `application.properties` are not changed.
+
+**Packaging check.** A deleted XML file whose as-is origin is known (taken before the delete: `_final_origins`, and
+for a copy that no rename pairs, the origin of a final file with identical content, `_bean_java_origins`) is
+"accounted": `counts[kind]["accounted"]`, `found_by` `moved-to-java` (`packaged.FOUND_BY_MOVED`), never missing. A
+deleted file whose origin cannot be decided is compared as before (logged). A reduced file is followed as before.
+
+### Part 7: reports
+
+Both renderers, only when `report.bean_java` is not `None`. English (after the framework sections): "Bean
+definitions as Java configuration" with status and reason, counts, one row per file, the staying beans with their
+reasons. Korean: 「XML 빈 설정을 Java 설정으로 옮겼습니다」 (table XML 파일 / Java 클래스 / 옮긴 빈 / XML에 남은 빈, then
+「XML에 그대로 둔 빈」, 「함께 고친 XML 파일」, 「그대로 둔 XML 파일」) and one item under 「확인해 주세요」 (the build passed,
+the application was not started, start it and check the listed classes); `skipped` / `not-applied` / `unconfirmed`
+use the heading 「XML 빈 설정」 and one line (the XML is imported as before; never worded as a failure). The upgrade
+section gets one more sentence and its kept-beans group a pointer when beans moved. Sentences per code:
+`sbmig/report/beanjava.py` (`STAY_WHY_*`, `FILE_WHY_*`, `REASON_*`).
+
+### Part 8: limits
+
+- The application is not started: an error that shows only at start-up or at a call passes.
+- Definition order changes: the `@Bean` methods of the scanned configuration class are registered before the XML the
+  application class imports; the start-up order of singletons can differ.
+- A name defined outside what the survey sees (an unresolved location, a library's XML, the framework) can collide
+  with a moved bean under classic overriding.
+- The XML text is untrusted input and can hold text written to steer the model; the generated class is checked for
+  what part 3 lists only.
+- Swapped constructor arguments are not detected when their types allow it.
+- An unnamed literal `<constructor-arg value="…"/>` cannot be judged by a name, so a secret given that way is sent to
+  the model unmasked.
+- The checks guard against mistakes and are no sandbox: an initializer inside a nested class, `new Thread(...)` or a
+  file deletion inside a `@Bean` method body is not refused.
+- A reference to another bean replaced by a new instance (`new Beta()` instead of the bean `b`) passes the checks.
+- Shutdown calls are checked only for a class whose own source implements `AutoCloseable` or `Closeable` (finding
+  `destroy-lost`); for a class from a jar, the Java bean may get a `close()` or `shutdown()` call at shutdown that the
+  XML bean did not get.
+- The prompt mask (`sbmig/fix/prompt_mask.py`) is shared: masking the text of secret-named elements and `K=V` secret
+  lines also changes what the fix loop and the port step send.
+- Not offered: namespace elements, anonymous beans, parent / child definitions, XML outside the application class's
+  module, locations with patterns or placeholders.
+- The comment the full migration wrote above the two `spring.main.*` properties in the boot module's
+  `application.properties` still names `@ImportResource` after every import is gone; it is left on purpose (the two
+  properties are still wanted for the same definitions, now in Java, and the build does not need the edit).
+
+**Tests.** `tests/beanjava/` (survey, answer, ask, checks, plan, hostile input; `test_integration_start.py`, marked
+`integration`, builds and STARTS an upgraded stand-in project after `plan_edits`), `tests/loop/test_beanjava_step.py`
+(every branch of part 5 on fakes), `tests/loop/test_beanjava_step_orch.py` (gate, records, flows' corrections),
+`tests/report/test_bean_java_report.py`.

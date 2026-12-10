@@ -453,3 +453,25 @@ def test_a_sigterm_during_the_as_is_build_reaches_the_previous_handler(cfg, tmp_
     assert got == [signal.SIGTERM]
     assert not (Path(ws.run_dir) / "packaging-asis").exists()
     assert report.packaging.state == "unknown" and report.packaging.why.startswith(UNKNOWN_HEADS[0])
+
+
+def test_an_xml_the_bean_step_deleted_is_accounted_and_not_flagged(cfg, tmp_path):
+    """The step's record (`_bean_java_accounted`: as-is source -> Java classes) reaches the comparison: the as-is
+    entry of the deleted file is neither missing nor found, and the run is not flagged (docs/INTERFACES.md
+    "v2.1z-dv", follow-up 1)."""
+    ws = _ws(tmp_path, LAYOUT)
+    result = {k: v for k, v in ASIS_WAR.items() if k != "WEB-INF/classes/app.properties"}
+    orch = make_orch(cfg, ws, build=FakeBuildRunner(ws, fn=_result_build(result)), asis_packager=Packager())
+    orch._bean_java = lambda report, stop_after: orch._bean_java_accounted.update(
+        {"DEV/src/app.properties": ["DEV/src/com/example/AppBeanConfig.java"]})
+    report = orch.run()
+    rec = report.packaging
+    assert rec is not None and rec.state == "ok" and rec.missing == []
+    assert rec.counts["resource"] == {"asis": 1, "found": 0, "missing": 0, "accounted": 1}
+    assert "packaged-content-missing" not in report.flags
+    logged = json.loads((Path(ws.run_dir) / "logs" / "result-artifacts.json").read_text(encoding="utf-8"))
+    assert {"kind": "resource", "path": "app.properties", "by": "moved-to-java"} in logged["found_by"]
+    # the same run without the step's record is missing that file, as before
+    ws2 = _ws(tmp_path / "plain", LAYOUT)
+    _o, plain = _run(cfg, ws2, Packager(), result)
+    assert plain.packaging.state == "missing" and "packaged-content-missing" in plain.flags

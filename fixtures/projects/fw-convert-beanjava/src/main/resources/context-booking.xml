@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:util="http://www.springframework.org/schema/util"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+                           http://www.springframework.org/schema/util http://www.springframework.org/schema/util/spring-util.xsd">
+
+  <!-- a parent / child pair: stays in the XML by rule -->
+  <bean id="baseNotifier" class="com.example.travel.support.MailNotifier" abstract="true">
+    <property name="sender" value="trips@example.com"/>
+  </bean>
+  <bean id="mailNotifier" parent="baseNotifier">
+    <property name="subjectPrefix" value="[trip]"/>
+  </bean>
+
+  <!-- a bean without a name: stays in the XML by rule -->
+  <bean class="com.example.travel.support.StartupBanner"/>
+
+  <!-- a FactoryBean, and a bean that takes the factory itself ("&"): the second stays in the XML by rule -->
+  <bean id="seatPool" class="com.example.travel.support.SeatPoolFactoryBean">
+    <property name="size" value="40"/>
+  </bean>
+  <bean id="seatChecker" class="com.example.travel.support.SeatChecker">
+    <property name="factory" ref="&amp;seatPool"/>
+  </bean>
+
+  <!-- moves: a util list and a bean that refers to a staying bean by name -->
+  <util:list id="cabinClasses">
+    <value>economy</value>
+    <value>business</value>
+  </util:list>
+  <bean id="bookingService" class="com.example.travel.support.BookingService">
+    <property name="notifier" ref="mailNotifier"/>
+    <property name="fareCalculator" ref="fareCalculator"/>
+    <property name="cabinClasses" ref="cabinClasses"/>
+    <property name="seatPool" ref="seatPool"/>
+  </bean>
+</beans>

@@ -2406,3 +2406,28 @@ company's layout and stays out of the code: a list in the setting names and choo
 | Deploy and docs | a commented optional line in `sbmig-env` (20), `deploy/ENV.md`, `.env.example`, `agent-doc/22-web-sso.md` | `tests/deploy`, `tests/docs` | done |
 | Not checked | the real answer: whether its items carry their names, its charset, whether an item echoes the session | the next company try (the `sso user:` line) | open |
 | Not built | the person on the page, in a run or a report; per-account run lists | not asked | open |
+
+## Status — 2026-12-10, XML bean definitions rewritten as Java configuration by the LLM (v2.1z-dv)
+
+The user: "우리 xml을 자바 코드로 변경해주는걸 현업이 요청했다!!". Chosen by the user: the Spring bean configuration XML;
+all three ways a run generates an application class that imports XML (the framework upgraded in place, the full
+migration of an ordinary Spring project, the framework conversion); always on (`beanjava.enabled`, a server
+setting). After the last passing build one step asks the LLM, per imported XML file, for one `@Configuration`
+class; only a whole passing build keeps the result, and the application is not started: every report says so.
+Contract `docs/INTERFACES.md` "v2.1z-dv", rules `docs/FW-UPGRADE.md` 6 / `docs/FW-CONVERT.md` 3.9, hand-over
+`agent-doc/26-xml-beans-to-java.md`, notes `docs/notes/bean-java.md`.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| Gate | runs only for a migration whose last build passed, with an LLM, a clean tree and an application class this run generated; `switch-off`, `not-a-migration`, `no-application` leave no trace | `tests/loop/test_beanjava_step_orch.py`; the reviewer's four whole runs | done |
+| Survey | the XML files the generated class imports (`classpath:` literals, `<import>` followed); per element: offered or stays, with a reason; hostile trees end inside a work budget | `tests/beanjava/test_survey.py`, `test_hostile.py` | done |
+| Pinned beans | a bean an earlier step said it kept in the XML stays (`kept-by-run`): the upgrade's kept datasource, core beans, placeholder configurer and transaction managers, the conversion's carried datasource, the full migration's JNDI datasource | `tests/loop/test_beanjava_step_orch.py` (also on a real upgrade result); fixture `fw-upgrade-beanjava` | done |
+| The ask and the checks | one class and `<keep-xml>` tags, never XML; checks decided by the text (names, classes, placeholders, added behaviour, lifecycle attributes, shutdown of a closeable class, escapes, paths another answer writes); one re-ask per finding | `tests/beanjava/test_answer.py`, `test_checks.py`, `test_ask.py` | done |
+| Secrets | an element the prompt mask changes stays; no comment text is sent; compile errors are masked before a re-ask; the mask's wider key rules also serve the fix loop and the port | `tests/beanjava`, `tests/fix`; the reviewer's recorded messages | done |
+| Edits and builds | moved elements are cut from the original bytes; an emptied file and an import-only file above it are deleted and their imports cut; a file the compiler blames is asked once more, then taken back alone; one commit, or everything put back; `unconfirmed` when the tree cannot be put back | `tests/beanjava/test_plan.py`, `tests/loop/test_beanjava_step.py`, `tests/beanjava/test_integration_start.py` (real Maven, started and stopped) | done |
+| Records | `report.bean_java`, `<run dir>/beanjava/`, journal `bean_java`, flags `bean-java-applied` / `bean-java-unconfirmed`; the flows' records are corrected once; the packaging check counts a deleted XML as `accounted` | `tests/loop`, `tests/analyze/test_packaged_beanjava.py` | done |
+| Reports | both renderings: what moved, what stayed and why, files edited along; one calm line when nothing moved; earlier sentences about the XML are qualified after a move | `tests/report/test_bean_java_report.py`; read on the real runs | done |
+| Fixtures | `fw-upgrade-beanjava`, `fw-convert-beanjava`, `spring-xml-beanjava` on real Maven, before and after trees started with equal beans; older fixtures pin the switch off or pass through the quiet paths | `scripts/e2e.py`; `tests/fixtures`, `tests/fix/data/replay_parse_golden.json` | done |
+| Real models | 47 calls to two models: every first answer accepted, no false refusal; the prompt's shutdown rule corrected twice from what the runs showed; damaged answers repaired at the second ask | the PM's runs under `out/` (`docs/notes/bean-java.md`) | done |
+| Not checked by the run | the application is not started; swapped constructor arguments, a reference replaced by a new instance, shutdown of a class from a jar, an unnamed literal constructor argument | stated in both reports and in the contract's limits | open |
+| Not built | signatures of classes that come from jars (beans of framework classes are moved without them, or stay in the XML) | to decide after real projects | open |

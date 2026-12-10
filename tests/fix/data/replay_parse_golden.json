@@ -284,6 +284,31 @@
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
  },
+ "fw-convert-beanjava/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "fw-convert-beanjava/replay/llm-002.json": {
+  "files": "faec37ee45929b4c",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
+ },
+ "fw-convert-beanjava/replay/llm-003.json": {
+  "files": "274d40c88b6d78aa",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
+ },
+ "fw-convert-beanjava/replay/llm-004.json": {
+  "files": "0a209db02ba8d269",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
+ },
  "fw-convert-beans/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 0,
@@ -388,6 +413,22 @@
   "ok": true,
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
+ },
+ "fw-upgrade-beanjava/replay/llm-001.json": {
+  "files": "c767d9ef489e7c97",
+  "kept": [
+   "ledgerSequence"
+  ],
+  "role": "beanjava",
+  "status": "ok"
+ },
+ "fw-upgrade-beanjava/replay/llm-002.json": {
+  "files": "ab8f38a6032ff6fd",
+  "kept": [
+   "ledgerSequence"
+  ],
+  "role": "beanjava",
+  "status": "ok"
  },
  "hollow-reactor/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
@@ -609,6 +650,25 @@
   "ok": true,
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
+ },
+ "spring-xml-beanjava/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "spring-xml-beanjava/replay/llm-002.json": {
+  "files": "d03b9e8f5aeea3df",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
+ },
+ "spring-xml-beanjava/replay/llm-003.json": {
+  "files": "88099bfb7c9887ce",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
  },
  "spring5-legacy-startup/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",

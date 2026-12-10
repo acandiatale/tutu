@@ -934,3 +934,54 @@ def port_record_incomplete_line(sha: str) -> str:
 def port_unconfirmed_line(sha: str) -> str:
     """옮겨 쓴 결과를 되돌리지 못했을 때의 인수인계 문장을 반환한다. 인수인계 목록의 맨 앞에 넣는다."""
     return PORT_UNCONFIRMED_LINE.format(sha=(sha or "?")[:12])
+
+
+# ---- XML 빈 정의를 Java 설정으로 옮긴 뒤의 전환 기록 ------------------------------------------------------
+
+def generated_app_class(result: Any) -> str:
+    """전환이 만든 애플리케이션 클래스의 경로를 반환한다. 전환하지 않았거나 이름을 모르면 빈 문자열이다.
+
+    The same path `sbmig.fwconvert.port` computes (`Layout.java_path(pkg, skeleton.application_class(layout))`);
+    read by the bean-definitions step (docs/INTERFACES.md "v2.1z-dv" part 1)."""
+    ident = getattr(result, "identity", None)
+    if ident is None or not getattr(result, "converted", False):
+        return ""
+    try:
+        from sbmig.fwconvert.model import Layout
+        from sbmig.fwconvert.skeleton import application_class
+        layout = Layout(ident)
+        return str(layout.java_path(layout.pkg, application_class(layout)))
+    except Exception:  # noqa: BLE001 - 이름을 모르면 옮기기 단계가 이 클래스를 보지 않는다
+        return ""
+
+
+def after_bean_java(info: ConversionInfo, removed: Iterable[str]) -> bool:
+    """XML 빈 정의를 Java 설정으로 옮긴 뒤 전환 기록의 불러오는 위치 목록에서 지운 위치를 뺀다. 바꿨으면 True다.
+
+    docs/INTERFACES.md "v2.1z-dv" part 6. `carried` counts and `convert/carry.json` stay: they say what the
+    conversion carried; the reports read `report.bean_java` beside them."""
+    lits = {str(x) for x in removed if x}
+    kept = [x for x in info.context_imports if x not in lits]
+    if kept == info.context_imports:
+        return False
+    info.context_imports = kept
+    return True
+
+
+def bean_java_pinned(result: Any) -> dict[str, set[str]]:
+    """전환이 원본 그대로 옮겼다고 알린 데이터소스 빈을 옮긴 XML 경로마다 반환한다. 없으면 빈 dict다.
+
+    `ConversionInfo.datasource_kept` names the bean and its AS-IS file only, so the name is pinned in every carried
+    context file of the result (`ContextCarry.files`, result paths); a file that does not define it pins nothing.
+    Read by the bean-definitions step (docs/INTERFACES.md "v2.1z-dv", follow-up 2)."""
+    ctx = getattr(result, "context", None)
+    kept = getattr(ctx, "datasource_kept", None) or {}
+    name = str(kept.get("name", "") or "").strip() if isinstance(kept, dict) else ""
+    if not name:
+        return {}
+    out: dict[str, set[str]] = {}
+    for f in list(getattr(ctx, "files", None) or []):
+        path = str(getattr(f, "path", "") or "").replace("\\", "/").strip("/")
+        if path.lower().endswith(".xml"):
+            out.setdefault(path, set()).add(name)
+    return out
