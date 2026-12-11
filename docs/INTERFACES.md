@@ -13675,3 +13675,187 @@ section gets one more sentence and its kept-beans group a pointer when beans mov
 `integration`, builds and STARTS an upgraded stand-in project after `plan_edits`), `tests/loop/test_beanjava_step.py`
 (every branch of part 5 on fakes), `tests/loop/test_beanjava_step_orch.py` (gate, records, flows' corrections),
 `tests/report/test_bean_java_report.py`.
+
+## v2.1z-dw — the port shows the LLM what the framework members a class uses hold and do
+
+The framework port (v2.1z-dp) gave the LLM `javap -public` signatures of the framework types a class refers to: no
+constant value and no method body. On a company project a framework util's separator constant is `"|"`; the
+rewritten class tokenised with `","`. It compiled, so nothing caught it. The port's LLM has no tools, so sbmig reads
+the class files itself and puts three things into the prompt: constant values, the bodies of the framework members
+the class uses, and a rule that what is not shown is never guessed silently. No new tool: `javap` of
+`build.java_home`, plus a bounded read of the class files' String constants. The rule of the whole increment: a
+wrong fact shown as a fact is worse than an honest "not shown", so what cannot be proven is named, not shown.
+
+Measured before building (made-up framework, two models, two runs each, every answer compiled WITHOUT the framework
+jar and run against the original's outputs, 8 behaviours): today's block 3/8 (all four runs wrote `","`); a
+stricter rule alone 2 to 3/8; constant values 4 to 5/8; constant values and `javap -c` of the called methods 8/8 in
+all four runs. The measurement with the built modules is in `docs/PLAN.md` (Status of this increment).
+
+Code: `sbmig/port/signatures.py` (`public_signatures`, the shared runner `run_javap`, `JAVAP_MODES`, `UTF8_OPTIONS`,
+`prints_exact_constants`, `valid_type_names`, `valid_jar_paths`, `javap_tool`, `JavapOutput`), `sbmig/port/members.py` (`MemberFacts`,
+`used_members`), `sbmig/port/ask.py` (`PortRequest.members`, `MEMBERS_TITLE`, `MEMBERS_HEADING`),
+`sbmig/port/prompts/port_system_v1.md` (rule 6), `sbmig/loop/port_step.py` (`PortDeps.members`, `_Step._members`),
+`sbmig/loop/convert.py` (`_port_row`), `sbmig/core/config.py` / `config/default.yml` (two keys),
+`sbmig/report/markdown.py` (`port_members`, `PORT_MEMBERS_MAX`) and `sbmig/report/guide_ko.py`.
+
+### Part 1: constant values (`sbmig/port/signatures.py`)
+
+- `public_signatures(java_home, jars, types, *, timeout_s=20.0, max_chars=12000) -> str` keeps its signature and
+  every guarantee of v2.1z-dp part 4. The command is now `javap <UTF8_OPTIONS> -public -constants -cp <jars>
+  <types…>`: a compile-time constant reads `public static final java.lang.String NAME = "|";` (`javap` prints a
+  constant's value quoted, non-ASCII as `\uXXXX`). A static without a constant value (an array, a computed value)
+  still has none: its value is in the static initializer (part 2).
+- Values are asked for only from a `javap` that prints them as an unambiguous Java literal
+  (`prints_exact_constants`: the JDK has `lib/modules`, that is JDK 9 or later; measured on JDK 11, 18, 19 and 21
+  with a backslash, a control character, an apostrophe, a trailing blank, a non-BMP character and a lone
+  surrogate). JDK 8's `javap` prints a backslash raw (`"a\b"` for a-backslash-b), so with `build.java_home` on
+  JDK 8 the command is `-public` alone (mode `public-no-values`) and the signatures hold no value.
+- `UTF8_OPTIONS` = `-J-Dfile.encoding=UTF-8 -J-Dsun.stdout.encoding=UTF-8 -J-Dstdout.encoding=UTF-8`: under
+  `LC_ALL=C` a Korean literal otherwise prints as `?` (JDK 8 needs the first, JDK 18 and later the last; measured
+  on JDK 8, 11, 18, 19 and 21).
+- One bounded runner serves both modules: `run_javap(javap, mode, classpath, names, *, timeout_s, max_bytes) ->
+  JavapOutput`. The options come only from `JAVAP_MODES` (`"public"`, `"public-no-values"`, `"bodies"` = `-v -p`),
+  never from input. The
+  process handling (no shell, stdin closed, a reader thread with a byte cap, the process group killed on a timeout
+  or a full buffer) exists once.
+
+### Part 2: the bodies of the members a class uses (`sbmig/port/members.py`)
+
+`used_members(java_home, jars, types, source, *, timeout_s=20.0, max_chars=24000, max_member_chars=6000,
+cache=None) -> MemberFacts`; `MemberFacts(text="", shown=(), not_shown=())` (frozen). Never raises, never leaves a
+child, `MemberFacts()` when the first read fails (no JDK, jar or type, a timeout, unreadable output). `timeout_s` is
+ONE deadline for the call and every phase checks it (the jar lists, the source scan, the parse, the class-file
+read, the selection, the text); past it the result is `MemberFacts()`. At most 4 `javap` children per call, each
+capped at 8 MiB of output (a capped output loses its last class); a child after the first leaves `min(1 s, 10% of
+timeout_s)` for the selection and the text. `cache` is a dict the caller owns.
+
+- **Labels.** `Simple.name` for a method (overloads share one label and are shown or hidden together),
+  `Simple.<init>`, `Simple.<clinit>`; sorted, unique, at most 40 per tuple, a label cut at 200 characters. The
+  books are kept per (type, member); when two types the call met share an innermost simple name (`a.Util` and
+  `b.Util`, `Outer$Inner` and another `Inner`), their labels carry the fully qualified name. One more label, `Simple.*`,
+  stands for every member of a type whose class could not be shown at all (below).
+- **What is used.** `source` is the class's Java text with comments and literals stripped
+  (`owncarry.strip_java`). For a framework type `T` (simple name `S`): a method `m` when the source holds `m`
+  directly followed by `(` or as `::m` (the names every object has, `equals` / `hashCode` / `toString` / `getClass`
+  / `wait` / `notify` / `notifyAll` / `clone` / `finalize`, only as `S.m(`); the constructors when the source holds
+  `new S(` or the class declaration itself extends `S` (`<T extends S>` and `? extends S` do not count); the static initializer when the source names a static field of `T`
+  without a constant value or a kept body reads or writes a static field of its own type; the closure to depth 3
+  (a same-type method a kept body invokes, also the `lambda$…` method an `invokedynamic` names; the closure also
+  runs inside other framework types, never inside the JDK); a used name `T` does not declare is looked for in
+  `T`'s superclasses and superinterfaces that are in the jars, level by level up to 3 levels (the superclass
+  first); a method of ANOTHER type a kept body invokes when its
+  owner's class file is in `jars`, depth 1 across types. Owners outside the jars are never followed and never
+  listed. An abstract or native method is neither shown nor not shown.
+- **Budget.** Order: methods written as `S.m(`, constructors, the other name matches by first occurrence, the
+  closure, other framework types, static initializers. A member that does not fit in `max_chars`, or whose block is
+  longer than `max_member_chars`, is never cut into the text: it is `not_shown`. So is a body beyond the depth
+  limits that a shown body calls, a member in a class a later child could not read (labelled with the owner
+  the bytecode names), a member whose block has a line longer than 2,000 characters, and every used member of a
+  class that also exists under `META-INF/versions/<N>/` in any of the jars (which body runs depends on the
+  runtime).
+- **The text.** One `// <fully qualified type>` line per type, then its kept blocks as `javap` printed them, in
+  `javap`'s order (exception tables and switch blocks belong to their method). Below a block that holds
+  `invokedynamic`: one line per bootstrap entry, `  bootstrap #N: <method> <arguments>` (the recipe of a string
+  concatenation, the target of a lambda). No `Compiled from`, line tables, variable tables, stack maps or constant
+  pool. The last line `Not shown: a, b, …` names at most 20 labels, then `(+N more)` (only this line is ever cut).
+  `len(text) <= max_chars` always.
+- **Strings.** `javap` trims trailing blanks from every line it prints (`""` and `" "` both print as `// String`)
+  and escapes differently from version to version (JDK 8 prints a backslash and most control characters raw), so
+  what it prints after `// String` is never used as a value. A string operand and a String bootstrap argument are
+  written from the class file's own constant-pool entry, by the index `javap` names (`#N`), as `// String
+  "<literal>"`. The literal is one rendering of sbmig's own: `\"`, `\\`, `\n`, `\t`, `\r`, `\b`, `\f`; a character
+  is written as itself only when it is the blank U+0020 or its general category starts with L, N, P or S (Korean,
+  an emoji) and it is not one of the blank look-alikes U+115F, U+1160, U+3164, U+FFA0, U+2800; everything else
+  (a no-break space, a zero-width space, a combining mark, a control character, a lone surrogate) is `\uXXXX`.
+- **A class is shown from proven text or not at all.** `javap` prints some of a class file's text raw (the
+  SourceFile name, member names, on JDK 8 also string operands), so a class file could put lines of its own into
+  the output: a second checksum line, a made-up method. Hence the order of work. (1) Before `javap` sees a type,
+  its class file is read from the jar (a stored or deflated entry of at most 8 MiB; the end record is found as
+  the JDK finds it) and must be clean: no Utf8 constant that `javap` prints raw holds a control character (below
+  0x20, 0x7F to 0x9F, U+2028, U+2029). On a `javap` that escapes string operands (`prints_exact_constants`) a
+  Utf8 entry that only String constants refer to may hold the characters `javap` escapes; on JDK 8 every entry
+  counts. Not clean either: a field or method name, or the name of a name-and-type entry, that is neither
+  `<init>`, `<clinit>` nor a Java identifier; a `SourceDebugExtension` attribute; an annotation that refers to a
+  Utf8 entry with a control character (the annotation attributes, type annotations included, are parsed, and one
+  that does not parse to its end makes the class unreadable); the index of such a string occurring in the bytes of
+  an attribute the reader still does not know. A type that cannot be read, is not clean or is named twice in one
+  jar is never given to `javap`; it gets `Simple.*` in `not_shown`. (2) A child's output is
+  believed only when every class in it was asked, is complete and unique, carries, on the line directly
+  after `Last modified`, the checksum of the bytes read in (1) (SHA-256 on JDK 18 and later, MD5 on JDK 8 and
+  11), and prints as many fields and methods as the class file holds, the k-th with the k-th descriptor.
+  Otherwise the whole output is dropped and each of its types gets `Simple.*`. (3) A member's name and kind
+  (`<init>`, `<clinit>`, method, field) come from the checked class file by position; the header line `javap`
+  prints (built from the `Signature` text, which no JVM checks) is display text only. So does a type a capped
+  child lost. The superclass and the interfaces of a class come from the checked class file. The output is split
+  into lines at `\n` only. A bootstrap method handle is read in both forms `javap` prints (`REF_invokeStatic …`,
+  on JDK 8 `invokestatic …`); a handle that cannot be read makes the member that holds the `invokedynamic`
+  `not_shown`.
+- **Untrusted input.** The jars come from an uploaded project. Regular files of at most 256 MiB, a file list of at
+  most 300,000 entries read from the central directory (ZIP64 handled), types that are Java names, work linear in
+  the bytes read, no exception out of the module.
+
+### Part 3: the prompt (`sbmig/port/ask.py`, `port_system_v1.md`)
+
+- `PortRequest` gains `members: str = ""` after `signatures`. In mode `port`, when `members.strip()`, the user
+  message has, directly after the signatures section, `## What the framework members this class uses do (bytecode
+  of the framework's class files, `javap -c`)` and the text through `mask_text` in a fence. With `members == ""`
+  and in mode `adapt` the user message is byte for byte that of v2.1z-dp for the same request.
+- Rule 6 of the system prompt (the only change): use the shown facts exactly (a constant's value; the bodies'
+  separators, limits, defaults, null handling and trimming; every string and number operand read from the
+  bytecode); a member after `Not shown:` is used but not shown; every framework member the class uses whose value
+  or body is NOT shown gets one `<assumptions>` line that names it and says what was assumed.
+
+### Part 4: the step, the settings, the record
+
+- Settings under `convert:`: `port_bodies` (default `true`; `false` = the prompt of v2.1z-dp apart from the
+  constant values of part 1) and `port_bodies_max_kb` (default 24, 1 to 256; `max_chars = kb * 1000`). No company
+  setting has to change.
+- `PortDeps.members` (= `used_members`; `None` in a deps object that predates it). For a class whose question is
+  built in mode `port` (also one that is then not sent because its source holds a masked value), with the setting
+  on and framework jars on disk, the step calls it once (the second ask reuses the text) with the
+  class's `framework_types`, its as-is source and one cache dict for the run. An exception or an empty result = no
+  section; the class is asked all the same.
+- Log, INFO, only with the setting on: `framework port: <FQN>: framework members shown=<n> not_shown=<m>
+  chars=<k>` (zeros when the read failed or found nothing).
+- The row of a class TAKEN in mode `port` gains `members_not_shown: [labels]` (at most 40, each through
+  `_port_name`; the key is absent when empty). It reaches `convert/carry.json`, `report.json` / `summary.json` and
+  the reports. The journal never holds a label, and no bytecode is written to any file sbmig keeps (the LLM record
+  under `llm.record_dir` holds the prompt as before).
+
+### Part 5: the reports
+
+A taken class with `members_not_shown` gets one more line below its assumptions in both renderers (at most 10
+labels through `md_span`, then the rest as a count): en `  - framework members whose content sbmig could not show
+to the LLM (their behaviour may be guessed): …`; ko `  - 내용을 LLM에 보여 주지 못한 프레임워크 멤버: …. 이 부분은 추측으로
+옮겼을 수 있습니다. 원본과 꼭 비교해 주세요.` No line without labels: every earlier golden is unchanged.
+
+### Limits
+
+- Still not started: sbmig does not run the rewritten class against the original. The bodies make a faithful
+  rewrite likely, not proven; the report's "check the behaviour" list is unchanged.
+- No bodies in mode `adapt`, in the fix loop or in the bean-java step. No decompiler.
+- A framework jar that exists only as bytes read from the repository (no file on disk) gives neither signatures
+  nor bodies, as before; the prompt says the signatures are not available.
+- What a class file's constant holds is sent as it is, after `mask_text` (the mask's rules for plain text).
+- Selection is by name: a local method named like a framework method pulls that body in (harmless), and a member
+  reached only through reflection or a string is not found.
+- On JDK 8 and 11 the proof that a class file is the one `javap` read is an MD5 checksum (all those versions
+  print). With `build.java_home` on JDK 8 (not the JDK of a migrated build) a class with a control character in
+  any string, a `"\n"` or a concatenation recipe included, is only named (`Simple.*`).
+- The pre-check names some honest classes instead of showing them. Measured on real library jars with a JDK 21
+  `javap`: 0 of 1,890 classes of three plain Java libraries, 6 of 8,325 of one large one, about 1 to 5 % of
+  three jars that carry Kotlin classes (names that are not Java identifiers, `SourceDebugExtension`).
+- The checks are a guard against accidents and against the tricks three review passes found (a checksum line,
+  a method, a member name put into `javap`'s output by a class file's own text), not a proof against a
+  determined author of a class file. Such a file can mislead only the rewrite of the project that brought it. A jar that holds an entry named with `..` stops `javap` there (measured on JDK 21): a type found in that
+  jar or in a later one on the classpath gets neither signatures nor bodies, and its class is asked all the same.
+
+**Tests.** `tests/port/test_signatures.py`, `tests/port/test_members.py` (real `javap` on jars built in the test,
+five JDKs under `LC_ALL=C`: an apostrophe, an emoji, U+0085, a lone surrogate and look-alike blanks beside strings
+that end in blanks, two types of one simple name, a multi-release jar, a 200 KB hostile source inside the
+deadline; hand-made class files on JDK 8 and 21 for a checksum forged through SourceFile, a fake end record in
+the jar comment, a member name with line breaks or `(`, a `Signature` that names another method, hostile
+annotations, a lambda of JDK 8 and a type lost to the cap; an honest class of 120 annotated methods; fake `javap` pages
+that carry the real files' checksums for the remaining hostile cases), `tests/port/test_ask_members.py`,
+`tests/loop/test_port_step_members.py`, `tests/loop/test_port_members_border.py` (a class from the step through
+`port_record` to both reports), `tests/report/test_port_members_report.py`.

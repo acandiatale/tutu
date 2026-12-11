@@ -846,13 +846,20 @@ def port_source(value: Any) -> str:
 def _port_row(row: Any, cfg: Any = None) -> dict[str, Any]:
     d = row if isinstance(row, dict) else dict(getattr(row, "__dict__", {}) or {})
     assumptions = [port_text(a, cfg) for a in list(d.get("assumptions") or [])[:PORT_ASSUMPTIONS_CAP]]
-    return {"name": _port_name(d.get("name"), cfg), "file": _port_name(d.get("file"), cfg),
-            "source": _port_name(port_source(d.get("source")), cfg),
-            "how": _port_name(d.get("how"), cfg),
-            "helpers": [_port_name(h, cfg) for h in list(d.get("helpers") or [])],
-            "assumptions": [a for a in assumptions if a],
-            "registration": port_text(d.get("registration"), cfg),
-            "beans": [_port_name(b, cfg) for b in list(d.get("beans") or [])]}
+    out = {"name": _port_name(d.get("name"), cfg), "file": _port_name(d.get("file"), cfg),
+           "source": _port_name(port_source(d.get("source")), cfg),
+           "how": _port_name(d.get("how"), cfg),
+           "helpers": [_port_name(h, cfg) for h in list(d.get("helpers") or [])],
+           "assumptions": [a for a in assumptions if a],
+           "registration": port_text(d.get("registration"), cfg),
+           "beans": [_port_name(b, cfg) for b in list(d.get("beans") or [])]}
+    raw = d.get("members_not_shown")
+    # 보여 주지 못한 프레임워크 멤버 라벨은 40개까지 남긴다. 비어 있으면 키를 두지 않아서 기록과 보고서가 전과 같다
+    hidden = [h for h in (_port_name(x, cfg) for x in (list(raw) if isinstance(raw, (list, tuple)) else [])[:40]
+                          if x is not None) if h]
+    if hidden:
+        out["members_not_shown"] = hidden
+    return out
 
 
 def _port_left_row(row: Any, cfg: Any = None) -> dict[str, str]:

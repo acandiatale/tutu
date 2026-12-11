@@ -630,7 +630,9 @@ decided by the conversion's own rules.
 **When.** In `Orchestrator.step_finish`, after the run's last passing build and before the library completion, the
 version tidy and the packaging comparison (they see the final sources). Settings: `convert.port` (default `true`),
 `convert.port_max_classes` (30 classes asked per run), `convert.port_max_source_kb` (64: a larger source is not asked);
-both are at least 1 (a smaller value is refused when the configuration is loaded; `convert.port: false` is the switch).
+both are at least 1 (a smaller value is refused when the configuration is loaded; `convert.port: false` is the switch);
+`convert.port_bodies` (default `true`: the bodies of the framework members a class uses go into the prompt) and
+`convert.port_bodies_max_kb` (24, from 1 to 256).
 With `convert.port: false` or `convert.carry_own: false` a run is the run of 3.8 byte for byte (3.8 includes the
 scan rows: no `not-scanned` row for a class the generated application registers or a kept bean definition defines,
 and the `registered-twice` row). The step needs the
@@ -670,17 +672,25 @@ budget without calls (`not-asked-budget`); a candidate whose as-is source refers
 not ported is `needs-left-class` and is not asked.
 
 **What the LLM is given** (`sbmig/port/ask.py`, role `port`, the user message starts with `port: <FQN>`): the class
-source and its package path; the public signatures of the framework types it refers to (`javap -public` on the
-framework jar files the carry read, with `build.java_home`'s JDK, at most 40 types and 12,000 characters; none when no
-jar file exists, and the prompt says so); its bean definitions as names and counts only (properties,
+source and its package path; the public signatures of the framework types it refers to, constants with their
+values (`javap -public -constants` on the framework jar files the carry read, with `build.java_home`'s JDK, at most 40
+types and 12,000 characters; no values from a JDK 8 `javap`; none when no jar file exists, and the prompt says so); the bodies of the framework
+members the class uses, as `javap -c` bytecode (`sbmig/port/members.py`: the methods the source calls, the
+constructors of a type it extends or creates, the static initializer behind a static without a constant value, what
+those bodies call in the framework's own classes, superclasses and superinterfaces included; a string operand is
+written from the class file's own constant, quoted, with its blanks kept, and only when the class file is proven to
+be the one `javap` read; at most `convert.port_bodies_max_kb` KB; a member that does not fit, or whose strings cannot
+be proven, is named after `Not shown:` instead of being cut or guessed); its bean definitions as names and counts only (properties,
 constructor-args, init / destroy / factory methods; never a value); an annotation mapping only when the rules carry
 one under `annotation_mapping` (the shipped `knowledge/fwconvert/rules.yml` holds none, so no mapping is sent today);
 at most 8 other sources it refers to (classes taken in this run first, then carried classes; 48,000
 characters in all); the target (Java 21, the run's Spring Boot line, `jakarta.*`); the report language for the
 assumptions. Source, context and previous answer go through `sbmig.fix.prompt_mask.mask_file_text` first,
-problems, signatures and mapping through `mask_text`; in a `.java` file the mask covers passwords inside URLs, not a
+problems, signatures, member bodies and mapping through `mask_text`; in a `.java` file the mask covers passwords inside URLs, not a
 string literal assigned to a secret-looking name. The rules of the prompt: keep the public members other classes and the bean definitions use; no pom, XML or settings change;
-no registration code; a behaviour that cannot be kept without the framework is an assumption line or `<blocked>`.
+no registration code; a behaviour that cannot be kept without the framework is an assumption line or `<blocked>`;
+a shown constant value or body is reproduced exactly (separators, limits, defaults, null handling, trimming), and a
+framework member the class uses whose value or body is not shown is never guessed silently: it gets an assumption line.
 
 **The answer.** `<file path="<package path>.java">` once for the class and once per helper type (at most 8 helpers),
 `<assumptions>` (at most 8 lines of 300 characters: what the rewrite assumes about behaviour the framework provided),
@@ -768,7 +778,8 @@ class the step had brought in is then a `rolled-back` row.
 `port_reason`, `port` (twelve counts: `candidates`, `asked`, `ported`, `unlocked` (every class brought in without a
 rewrite), `left`, `builds`, `llm_calls`, `beans`, `context_files`, `helpers` (files the LLM created beside a class),
 `renamed`, `adapted`), `ported` (`name`, `file`, `source` = the class's file in the uploaded tree, `how`, `helpers`,
-`assumptions`, `registration`, `beans`), `port_left`
+`assumptions`, `registration`, `beans`, and `members_not_shown` only when the bodies of some framework members the
+class uses could not be shown to the LLM: their labels, at most 40), `port_left`
 (`name`, `why`, `note`), `port_commit`. The left whys (`port_step.LEFT_WHYS`): `blocked`, `no-answer`,
 `invalid-answer`, `still-uses-framework`, `bean-mismatch`, `needs-left-class` (it refers to a candidate that was not
 ported; note: that class), `build-failed`, `collision`, `not-asked-cap`, `not-asked-size`, `not-asked-unreadable`,
@@ -779,7 +790,8 @@ status, why}, `convert_port_build` {label, step, target, ok, errors, log}: names
 **Reports.** Both renderers, after the carry sections, only when `port_status` is set: "Classes rewritten from the
 framework" / 「프레임워크를 쓰던 클래스를 옮겨 쓴 결과」. Applied: one sentence with the counts, that the
 application was not started and that each class needs its behaviour checked; per rewritten class its result path, the
-LLM's assumptions (marked as the LLM's own statements), the registration note, the helper files and the beans put
+LLM's assumptions (marked as the LLM's own statements), the framework members whose content could not be shown to the
+LLM (only when there are some: their behaviour may be guessed), the registration note, the helper files and the beans put
 back; the classes brought in without a rewrite with their beans; the classes not ported, grouped by why. Other
 statuses: one paragraph (the result is the conversion without those classes), then the not-ported groups. The LLM's
 text is rendered escaped. After an applied port the carry sentences count the classes of the final tree by kind (as

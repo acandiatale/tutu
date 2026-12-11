@@ -2431,3 +2431,43 @@ Contract `docs/INTERFACES.md` "v2.1z-dv", rules `docs/FW-UPGRADE.md` 6 / `docs/F
 | Real models | 47 calls to two models: every first answer accepted, no false refusal; the prompt's shutdown rule corrected twice from what the runs showed; damaged answers repaired at the second ask | the PM's runs under `out/` (`docs/notes/bean-java.md`) | done |
 | Not checked by the run | the application is not started; swapped constructor arguments, a reference replaced by a new instance, shutdown of a class from a jar, an unnamed literal constructor argument | stated in both reports and in the contract's limits | open |
 | Not built | signatures of classes that come from jars (beans of framework classes are moved without them, or stay in the XML) | to decide after real projects | open |
+
+## Status — 2026-12-11, the port shows the LLM what the framework members a class uses hold and do (v2.1z-dw)
+
+The user, reading the files of a converted company project: a framework util's separator constant decompiles to
+`"|"`, and the class the LLM rewrote tokenises with `","` ("해당 class 파일을 던져주고 decompile해서 보라고
+알려줘야하나?"). Cause: the port's prompt held only `javap -public` signatures (no constant value, no body), the
+port's LLM has no tools, and the rewrite compiled. Now sbmig reads the framework's class files itself and puts the
+constant values and the bytecode of the members the class uses into the question; what it cannot show it names, and
+the prompt demands an assumption line for it. No decompiler, no new dependency, no company setting to change.
+Contract `docs/INTERFACES.md` "v2.1z-dw", rules `docs/FW-CONVERT.md` 3.9, hand-over
+`agent-doc/21-framework-port.md`, notes `docs/notes/fw-convert.md`.
+
+Measured with real models on a made-up framework: every answer was compiled WITHOUT the framework jar and run
+against the original's outputs; two models, two runs each per row.
+
+| Measurement | What the prompt held | Behaviours equal to the original |
+|---|---|---|
+| 1, before building (8 behaviours of one util) | signatures only, the prompt before | 3 of 8 in all four runs; each wrote `","` |
+| | the prompt before with a stricter rule | 2 to 3 of 8 |
+| | constant values | 4 to 5 of 8 |
+| | constant values and the bytecode of the called methods | 8 of 8 in all four runs |
+| 2, the built modules (11 behaviours: a base class chain, a call into another framework type, a static table, Korean literals, one ending in a blank; class files of Java 8 and of Java 17) | the prompt before | 1 to 2 of 11 in four runs, three answers did not compile, one refused |
+| | the built prompt | 11 of 11 in all eight runs |
+| 2 again, after the first and after the third fix round | the built prompt | 11 of 11 in all eight runs, both times; the final code gives the same text byte for byte |
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| Constant values | `public_signatures` asks `javap -public -constants`; a JDK 8 `javap` prints a backslash raw, so it is asked for signatures without values | `tests/port/test_signatures.py` (JDK 8 and 21) | done |
+| Member bodies | `used_members`: the methods the source calls, constructors, the static initializer, what those bodies call (same type to depth 3, another framework type to depth 1), superclasses and superinterfaces to 3 levels; a member that does not fit the budget is named, never cut | `tests/port/test_members.py` (real `javap`, five JDKs under `LC_ALL=C`) | done |
+| Strings | a value is the class file's constant-pool entry at the index `javap` names, never `javap`'s printed text (it trims trailing blanks and escapes differently per version); one literal rendering, look-alike blanks escaped | `tests/port/test_members.py`; the reviewer's jars re-run on JDK 8 and 21 | done |
+| Proven text or nothing | a class file is read and checked before `javap` sees it (no control character in text `javap` prints raw, member names are identifiers, annotations parsed); a child's output is believed only when every class in it carries the checked bytes' checksum at its fixed place and the class file's members in order; a member's name comes from the class file; otherwise the type is named `Simple.*`, not shown | `tests/port/test_members.py` (hand-made class files: a checksum forged through SourceFile, a fake end record, a member name with line breaks, a `Signature` naming another method, hostile annotations) | done |
+| Uploaded input | one deadline for the call in every phase, linear scans, caps on jar size, entries, children and output; a class with a multi-release twin and two types of one simple name are told apart | `tests/port/test_members.py`; the reviewer's hostile jars | done |
+| Prompt | `PortRequest.members`, one section after the signatures, rule 6 (shown facts exactly; an assumption line per member not shown); without members the message is byte for byte the earlier one | `tests/port/test_ask_members.py` | done |
+| Step, settings, record | `convert.port_bodies`, `convert.port_bodies_max_kb`; one call per class, reused by the second ask; an INFO line; `members_not_shown` in the row of a taken class | `tests/loop/test_port_step_members.py`, `tests/loop/test_port_members_border.py` | done |
+| Reports | one line below a class's assumptions in both renderings, only when a member could not be shown | `tests/report/test_port_members_report.py` | done |
+| Fixtures on real Maven | `fw-convert-port` and `fw-convert-outside` pass with the section in the prompt | `scripts/e2e.py --only fw-convert-port,fw-convert-outside` on the final code: both `exit=0 build=ok`; the logs hold `framework members shown=` for eight classes, none hidden | done |
+| Review | pass 1: the first build quoted `javap`'s trimmed text as exact whenever one string of a class held an apostrophe or an emoji, and the source scan was quadratic; pass 2: the checksum proof could be forged by a class file's own text; the PM's probe: the new pre-check was quadratic (131 s, then 0.18 s); pass 3: a crafted `Signature` moved a body under another method's name, and an honest class of 120 annotated methods was hidden whole; the PM ran the reviewer's reproductions and its 22,667-case fuzz on the final code | the reviewer's reports under `out/` (`docs/notes/fw-convert.md`) | done |
+| Not checked by the run | the rewritten class is not run against the original; the numbers above are for two public models, not for the company's model | stated in the contract's limits and in the reports' check list | open |
+| Honest classes only named | the pre-check names instead of showing: 0 of 1,890 classes of three plain Java libraries, 6 of 8,325 of one large one, about 1 to 5 % of three jars with Kotlin classes (JDK 21 `javap`); on a JDK 8 `javap` nearly every class with a `"\n"` string | the PM's measurement on real jars | open |
+| Not built | bodies in mode `adapt`, in the fix loop and in the bean-java step; a decompiler; anything for a framework jar that exists only as bytes read from the repository | to decide after real projects | open |

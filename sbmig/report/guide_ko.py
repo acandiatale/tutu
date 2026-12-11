@@ -119,7 +119,7 @@ from .markdown import IN_RESULT_KEYS as CARRY_IN_RESULT, REGISTERED_TWICE as CAR
 from .markdown import WITHHELD_NAME as CARRY_WITHHELD
 from .markdown import settings_carried, kept_placeholders
 from .markdown import (PORT_ASSUMPTIONS_MAX, PORT_LIST_MAX, PORT_TEXT_MAX, not_restored_count, port_counts,
-                       port_left_groups, port_recorded, port_rows, port_shown_totals)
+                       port_left_groups, port_members, port_recorded, port_rows, port_shown_totals)
 from .markdown import carried_class_kinds, fix_loop_ran, llm_text, port_ran
 from .markdown import JNDI_STAND_IN as CARRY_JNDI_STAND_IN
 from sbmig.loop.convert import FORCED_LINE
@@ -1362,6 +1362,9 @@ def _port_row_ko(row: dict) -> list[str]:
             L.append(f"    - 외 {len(row['assumptions']) - PORT_ASSUMPTIONS_MAX}개")
     elif row["how"] == "ported":
         L.append("  - LLM이 밝힌 가정: 없음")
+    if row.get("members_not_shown"):
+        L.append("  - 내용을 LLM에 보여 주지 못한 프레임워크 멤버: " + port_members(row["members_not_shown"], " 외 {n}개")
+                 + ". 이 부분은 추측으로 옮겼을 수 있습니다. 원본과 꼭 비교해 주세요.")
     return L
 
 

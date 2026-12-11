@@ -4,7 +4,9 @@
 Contract: docs/INTERFACES.md "v2.1z-dp", part 4.
 * `build_messages` -> system prompt (prompts/port_system_v1.md) + one user message whose first line is
   `port: <FQN>` / `adapt: <FQN>` (replay entries match it). `source`, `context`, `previous` go through
-  `mask_file_text`; problems and signatures through `mask_text`. Context is capped at 8 files / 48,000 chars.
+  `mask_file_text`; problems, signatures and members through `mask_text`. Mode `port` with a non-blank
+  `members` gets the section `MEMBERS_HEADING` directly after the signatures (v2.1z-dw); `members == ""` leaves
+  the user message byte for byte as before. Context is capped at 8 files / 48,000 chars.
 * `parse_answer` is a line scanner, linear on any input, never raises. Rules of the answer format:
   - `<file path="…">` must START a line and `</file>` must stand ALONE on a line (whitespace around allowed);
     everything between is the file. A `</file>` inside Java text is therefore only a problem when it stands
@@ -65,6 +67,9 @@ _SEGMENT_RE = re.compile(r"[^\W\d][\w$]*|\$[\w$]*")
 _BEAN_NAME_RE = re.compile(r"[\w.$#:/-]{1,200}")
 _TYPE_NAME_RE = re.compile(r"(?:[^\W\d]|\$)[\w$]*(?:\.(?:[^\W\d]|\$)[\w$]*)*")
 _LANG_NAME = {"ko": "Korean", "en": "English"}
+# 프레임워크 멤버의 바이트코드 절 제목. 시스템 프롬프트 규칙 6이 앞부분을 그대로 인용한다
+MEMBERS_TITLE = "What the framework members this class uses do"
+MEMBERS_HEADING = f"## {MEMBERS_TITLE} (bytecode of the framework's class files, `javap -c`)"
 
 
 @dataclass(frozen=True)
@@ -79,7 +84,8 @@ class PortRequest:
     """클래스 하나를 다시 써 달라는 요청에 들어가는 자료를 담는 클래스.
     `path`는 패키지 경로(`com/example/Foo.java`)이고, 두 번째 요청이면 `previous`와 `problems`가 채워진다.
 
-    `signatures == ""` means not available (the prompt says so). `beans` are `BeanFact` dicts (names and
+    `signatures == ""` means not available (the prompt says so). `members` is `MemberFacts.text` of
+    `sbmig.port.members` (bytecode of the framework members the class uses); `""` = no section. `beans` are `BeanFact` dicts (names and
     counts only). `target` = `{java, boot}`. `language` = the language of the assumption lines."""
     name: str
     path: str
@@ -88,6 +94,7 @@ class PortRequest:
     framework: str = ""
     framework_types: Sequence[str] = ()
     signatures: str = ""
+    members: str = ""
     beans: Sequence[Mapping[str, Any]] = ()
     mapping: str = ""
     context: Sequence[PortFile] = ()
@@ -244,6 +251,10 @@ def build_messages(request: PortRequest, cfg: Any = None) -> list[dict]:
         lines.append("Public signatures of the framework types are not available. Do not invent their members "
                      "silently: for every framework member whose behaviour you had to guess, add an <assumptions> "
                      "line that says what you assumed.")
+    members = (request.members or "").strip()
+    if mode == "port" and members:
+        # 비어 있으면 절을 넣지 않는다. 그때 user 메시지는 이 절이 생기기 전과 바이트까지 같다
+        lines += ["", MEMBERS_HEADING, _block(mask_text(members), "text")]
     beans = [b for b in (request.beans or ()) if isinstance(b, Mapping)]
     if beans:
         lines += ["", "## Bean definitions of this class (they stay in the XML and must still work)",

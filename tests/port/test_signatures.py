@@ -10,14 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from sbmig.port.signatures import public_signatures
+from sbmig.port.signatures import UTF8_OPTIONS, javap_tool, public_signatures, run_javap
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake javap scripts are POSIX shell")
 
 
-def _fake_jdk(root: Path, script: str) -> Path:
+def _fake_jdk(root: Path, script: str, *, modular: bool = True) -> Path:
     home = root / "jdk"
     (home / "bin").mkdir(parents=True)
+    if modular:
+        (home / "lib").mkdir()
+        (home / "lib" / "modules").write_bytes(b"")
     javap = home / "bin" / "javap"
     javap.write_text("#!/bin/sh\n" + script, encoding="utf-8")
     javap.chmod(javap.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -55,15 +58,24 @@ def test_output_is_returned_and_arguments_are_passed(tmp_path):
     out = public_signatures(str(home), [jar], ["com.example.fw.Base", "com.example.fw.Base", "-version", "a b",
                                                 "com.example.fw.Inner$Part"])
     assert out == "public abstract class com.example.fw.Base {\n}"
-    assert args.read_text().splitlines() == ["-public", "-cp", str(jar.absolute()), "com.example.fw.Base",
-                                             "com.example.fw.Inner$Part"]
+    assert args.read_text().splitlines() == [*UTF8_OPTIONS, "-public", "-constants", "-cp", str(jar.absolute()),
+                                             "com.example.fw.Base", "com.example.fw.Inner$Part"]
+
+
+def test_a_jdk_8_runtime_is_not_asked_for_constant_values(tmp_path):
+    # JDK 8's javap prints a backslash inside a value raw ("a\b" for a-backslash-b): no -constants there
+    args = tmp_path / "args.txt"
+    home = _fake_jdk(tmp_path, f'printf "%s\\n" "$@" > "{args}"\necho ok\n', modular=False)
+    jar = _jar(tmp_path)
+    assert public_signatures(str(home), [jar], ["a.B"]) == "ok"
+    assert args.read_text().splitlines() == [*UTF8_OPTIONS, "-public", "-cp", str(jar.absolute()), "a.B"]
 
 
 def test_at_most_forty_types(tmp_path):
     args = tmp_path / "args.txt"
     home = _fake_jdk(tmp_path, f'printf "%s\\n" "$@" > "{args}"\necho ok\n')
     public_signatures(str(home), [_jar(tmp_path)], [f"com.example.T{i}" for i in range(60)])
-    assert len(args.read_text().splitlines()) == 3 + 40
+    assert len(args.read_text().splitlines()) == len(UTF8_OPTIONS) + 4 + 40
 
 
 @pytest.mark.parametrize("case", ["no-home", "no-javap", "no-jar", "dir-jar", "no-types", "exit1"])
@@ -91,8 +103,9 @@ def test_sleeping_javap_is_killed_with_its_children(tmp_path):
     pids = tmp_path / "pids"
     home = _fake_jdk(tmp_path, f'sleep 60 &\necho "$$ $!" > "{pids}"\nwait\n')
     t0 = time.monotonic()
-    assert public_signatures(str(home), [_jar(tmp_path)], ["a.B"], timeout_s=1.0) == ""
-    assert time.monotonic() - t0 < 10
+    # 3 s: under a loaded parallel run the shell may need more than 1 s to write its pids before it is killed
+    assert public_signatures(str(home), [_jar(tmp_path)], ["a.B"], timeout_s=3.0) == ""
+    assert time.monotonic() - t0 < 12
     for pid in map(int, pids.read_text().split()):
         assert _gone(pid), f"process {pid} still running"
 
@@ -143,3 +156,51 @@ def test_real_javap_reads_a_jar_built_here(tmp_path):
     assert "public abstract java.lang.String execute(java.lang.String);" in out
     assert "hidden" not in out
     assert "Compiled from" not in out
+
+
+def test_the_runner_takes_only_its_own_option_lists(tmp_path):
+    args = tmp_path / "args.txt"
+    home = _fake_jdk(tmp_path, f'printf "%s\\n" "$@" > "{args}"\necho ok\n')
+    javap = javap_tool(str(home))
+    assert javap is not None
+    assert run_javap(javap, "-version", [str(_jar(tmp_path))], ["a.B"], timeout_s=5, max_bytes=100).started is False
+    assert not args.exists()
+    out = run_javap(javap, "bodies", [str(_jar(tmp_path))], ["a.B"], timeout_s=5, max_bytes=100)
+    assert out.started and out.data == b"ok\n" and out.returncode == 0
+    assert args.read_text().splitlines()[len(UTF8_OPTIONS):len(UTF8_OPTIONS) + 2] == ["-v", "-p"]
+
+
+def test_real_javap_prints_constants_and_utf8_under_the_c_locale(tmp_path, monkeypatch):
+    home = _real_jdk()
+    if not home:
+        pytest.skip("no JDK 21 found by /usr/libexec/java_home")
+    src = tmp_path / "src" / "com" / "example" / "fw"
+    src.mkdir(parents=True)
+    (src / "FwText.java").write_text(
+        "package com.example.fw;\n"
+        "public final class FwText {\n"
+        "    public static final String SEP = \"|\";\n"
+        "    public static final String EMPTY = \"\";\n"
+        "    public static final String BLANK = \" \";\n"
+        "    public static final int LIMIT = 64;\n"
+        "    public static final String[] SEPS = {\"|\"};\n"
+        "    public static String \ud55c\uae00(String s) { return s + \"\uac00\"; }\n"
+        "}\n", encoding="utf-8")
+    classes = tmp_path / "classes"
+    bin_ = Path(home) / "bin"
+    subprocess.run([str(bin_ / "javac"), "-encoding", "UTF-8", "-d", str(classes), str(src / "FwText.java")],
+                   check=True, timeout=120, capture_output=True)
+    jar = tmp_path / "example-fw-core.jar"
+    subprocess.run([str(bin_ / "jar"), "cf", str(jar), "-C", str(classes), "."], check=True, timeout=120,
+                   capture_output=True)
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("LANG", "C")
+    out = public_signatures(home, [jar], ["com.example.fw.FwText"], timeout_s=60.0)
+    assert 'public static final java.lang.String SEP = "|";' in out
+    assert 'public static final java.lang.String EMPTY = "";' in out
+    assert 'public static final java.lang.String BLANK = " ";' in out
+    assert "public static final int LIMIT = 64;" in out
+    assert "public static final java.lang.String[] SEPS;" in out
+    # a method name in Korean is printed as itself, never as "?", whatever the locale is
+    assert "public static java.lang.String \ud55c\uae00(java.lang.String);" in out
+    assert "?" not in out

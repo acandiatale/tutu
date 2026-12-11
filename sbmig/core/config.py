@@ -1262,6 +1262,10 @@ class ConvertConfig(BaseModel):
     port_max_classes: int = Field(default=30, ge=1)
     # 이 크기(KB)를 넘는 소스 파일은 LLM에 맡기지 않는다. 1보다 작은 값은 설정을 읽을 때 거절한다
     port_max_source_kb: int = Field(default=64, ge=1)
+    # true면 클래스가 쓰는 프레임워크 멤버의 바이트코드를 LLM 질문에 함께 넣는다. false면 공개 시그니처만 보낸다
+    port_bodies: bool = True
+    # 바이트코드 절의 크기 상한(KB, 1KB는 1000자). 1부터 256까지만 받는다
+    port_bodies_max_kb: int = Field(default=24, ge=1, le=256)
 
     def available(self) -> bool:
         """전환을 쓸 수 있으면 True를 반환한다. ``enabled``만 본다."""

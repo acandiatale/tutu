@@ -305,3 +305,69 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   And the guard itself was wrong in its first form ("another file exists"): a stub with nothing in it made the
   rule skip the application's only real `web.xml`. A rule that lets one file win over another must ask what
   the winner HOLDS, as the fallback condition for a regular `web.xml` already did.
+
+### The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).
+- **The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).** The user, reading the files of a converted company project: a framework util's separator constant
+  decompiles to `"|"`, and the class the LLM rewrote tokenises with `","` ("이건 <이름>쪽 프로젝트면 해당 class 파일을
+  던져주고 decompile해서 보라고 알려줘야하나?"). The port's LLM has no tools, and the prompt held only `javap
+  -public` signatures: no constant value, no body. The rewrite compiled, so nothing caught it. Now sbmig reads
+  the framework's class files itself: constants with their values in the signatures (`javap -public
+  -constants`), the bodies of the framework members the class uses as `javap -c` bytecode
+  (`sbmig/port/members.py` `used_members`), rule 6 of the prompt (shown facts are reproduced exactly; one
+  assumption line per used member that is not shown), the labels of the members that could not be shown in the
+  record (`members_not_shown`) and one line for them in both reports. Settings `convert.port_bodies` (true) and
+  `convert.port_bodies_max_kb` (24); no company setting changes. Contract `docs/INTERFACES.md` "v2.1z-dw",
+  rules `docs/FW-CONVERT.md` 3.9, operators `agent-doc/21-framework-port.md`. Measured with real models on a
+  made-up framework (answers compiled WITHOUT the framework jar and run against the original; `docs/PLAN.md`
+  Status 2026-12-11): the prompt before 3 of 8 behaviours (every run wrote `","`), a stricter rule alone 2 to 3,
+  constant values 4 to 5, values and bytecode 8 of 8; with the built modules on a harder sample 11 of 11 in
+  all eight runs against 1 to 2 of 11. Rules that are easy to break:
+  (1) **A wrong fact shown as a fact is worse than an honest "not shown".** A member is shown whole or named
+  after `Not shown:`: never cut, never shown from text that cannot be proven. Whoever adds a case decides which
+  of the two it is; "show what we have" is the wrong default.
+  (2) **A string's value comes from the class file, never from what `javap` prints.** `javap` trims trailing
+  blanks from every line (`""` and `" "` print the same), escapes differently from version to version (JDK 8
+  prints a backslash raw, so a JDK 8 `javap` is not asked for constant values at all), and under `LC_ALL=C`
+  prints Korean as `?` without the three options of `UTF8_OPTIONS`. The value is the constant-pool entry at the
+  index `javap` names. The rendering is ours (one Java literal form; a character that looks like a blank or
+  like nothing is `\uXXXX`).
+  (2b) **A class is shown from proven text or not at all, and it is checked BEFORE `javap` sees it.** `javap`
+  prints the SourceFile name and member names raw, so a class file can put lines of its own into the output
+  (a second checksum line, a made-up method). The class file is read first and must hold no control character
+  in text `javap` prints raw; a child's output is believed only when every class in it carries the checked
+  bytes' checksum at its fixed place in the header and the class file's members in order; a member's NAME
+  comes from the class file, the printed header is display text. Anything else is one label `Simple.*`. Never
+  parse a tool's output of untrusted bytes and then look for the proof inside that same output. It is a guard
+  against accidents and known tricks, not a proof against a determined author of a class file.
+  (3) **The jars and the source are uploaded input.** One deadline for the whole call, checked in every phase;
+  scans linear in what they read; caps on jar size, entry count, child output and children; no exception out
+  of the module; an exception or an empty result in the step means "no section", and the class is asked all
+  the same.
+  (4) **Nothing changes where nothing is shown.** `members == ""` and mode `adapt` give the user message of
+  v2.1z-dp byte for byte (pinned by hash); the report line and the record key exist only with labels (every
+  golden unchanged); `convert.port_bodies: false` calls nothing and logs nothing. The port's settings live
+  under `convert:`, not `framework:`.
+  (5) **This is not a behaviour check.** The rewritten class is not run against the original; the bodies make a
+  faithful rewrite likely, not proven. No decompiler, no bodies in mode `adapt`, the fix loop or the bean-java
+  step; a framework jar that exists only as bytes from the repository gives neither signatures nor bodies.
+  **Lessons:** the measurement BEFORE building chose the design: constants alone and a stricter rule alone did
+  not reach half, so the bytecode was built. The first build proved "same string" by emulating `javap`'s
+  escaping and fell back to `javap`'s text for the whole class on one mismatch; the reviewer who STARTED it
+  showed that an apostrophe or an emoji anywhere in a class turned `"| "` into `"|"` in every method of it,
+  all counted as shown: the increment's own defect, one level down. Do not emulate another tool's output to
+  prove equality: prove identity (a checksum) and read the value at its source. A fallback that keeps showing
+  is the dangerous kind. Two facts of my contract were wrong and were found by the implementers measuring
+  instead of believing: "a blank prints as a blank" (`javap` trims it) and the settings' section. The same
+  review found the source scan quadratic (57 s against a 2 s deadline on a 200 KB hostile source) although
+  the contract said linear: a bound that is stated is not a bound until a hostile input is timed against it.
+  The second pass then forged the checksum line through a SourceFile name with line breaks: the proof was
+  read from text the class controls. And the fix of THAT (a class-file pre-check) held a quadratic scan the
+  PM found by timing a hostile class (131 s, then 0.18 s): every round's worst defect sat in what the round
+  before had added, so a fix that adds a parser gets its own hostile timing before it goes back to the
+  reviewer. The third pass moved a body under another method's name through a `Signature` (the header line
+  is built from it) and showed that the byte-pair shortcut for unknown attributes hid an honest class of 120
+  annotated methods: after three such rounds the answer was to stop reading facts from the printed text at
+  all (names by position from the class file) and to parse the annotation structures instead of guessing. A defence against hostile input also costs honest input: measure on real jars how many classes
+  the check now refuses (here 6 of 10,215 classes of four plain Java libraries) before accepting it.
+  And even the prompt before told the truth in its own way: the models wrote an assumption line for the
+  separator they guessed. The report already carried the warning; nobody had been pointed at it.

@@ -7,6 +7,11 @@ through `deps=PortDeps(...)`. What the step needs from the orchestrator: `ws`, `
 `_convert_view`, `_convert_rules`, `_convert_options`, `_tidy_stop_reason()`, `_port_build(label)`,
 `_port_llm()`, `_framework_name()`, `_remove_port_view()`. The LLM's text never reaches a log line or a journal
 event here; the record goes through `sbmig.loop.convert.port_text` only.
+
+v2.1z-dw: with `convert.port_bodies` on, a class asked in mode `port` also gets `deps.members(...)`
+(`sbmig.port.members.used_members`) once per class, with the run's cache; the text goes into `PortRequest.members`
+(no section when empty or on any exception), one INFO line per class gives the counts, and a taken class's row
+carries `members_not_shown` (at most 40 labels, key absent when empty). No bytecode is written by the step.
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ MAX_BUILDS = 3                   # 옮겨 쓴 결과를 빌드하는 횟수의 �
 CONTEXT_FILES = 8                # 질문에 함께 보내는 다른 소스 파일 수의 상한
 CONTEXT_CHARS = 48_000           # 함께 보내는 소스의 전체 글자 수 상한
 PROBLEM_CHARS = 4_000            # 다시 물을 때 보내는 문제 설명의 글자 수 상한
+MEMBERS_NOT_SHOWN_CAP = 40       # 기록에 남기는 보여 주지 못한 멤버 라벨 수의 상한
 
 # 단계가 옮겨 쓰지 못한 클래스에 남기는 이유 코드. 두 보고서가 모두 설명한다
 LEFT_WHYS = ("blocked", "no-answer", "invalid-answer", "still-uses-framework", "bean-mismatch", "needs-left-class",
@@ -51,6 +57,7 @@ class PortDeps:
     port: Any                            # sbmig.fwconvert.port 모듈
     ask: Any                             # sbmig.port.ask 모듈 (PortRequest, PortFile, ask)
     signatures: Callable[..., str]       # sbmig.port.signatures.public_signatures
+    members: Callable[..., Any] | None = None   # sbmig.port.members.used_members. 없으면 바이트코드 절을 넣지 않는다
 
 
 def load_deps() -> PortDeps:
@@ -59,7 +66,9 @@ def load_deps() -> PortDeps:
     port = importlib.import_module("sbmig.fwconvert.port")
     ask = importlib.import_module("sbmig.port.ask")
     sig = importlib.import_module("sbmig.port.signatures")
-    return PortDeps(recarry=pipeline.recarry, port=port, ask=ask, signatures=sig.public_signatures)
+    members = importlib.import_module("sbmig.port.members")
+    return PortDeps(recarry=pipeline.recarry, port=port, ask=ask, signatures=sig.public_signatures,
+                    members=members.used_members)
 
 
 @dataclass
@@ -149,6 +158,8 @@ class _Step:
         ccfg = getattr(self.cfg, "convert", None)
         self.max_classes = int(getattr(ccfg, "port_max_classes", 30) or 0)
         self.max_bytes = int(getattr(ccfg, "port_max_source_kb", 64) or 0) * 1024
+        self.bodies = bool(getattr(ccfg, "port_bodies", True))
+        self.bodies_chars = min(max(int(getattr(ccfg, "port_bodies_max_kb", 24) or 24), 1), 256) * 1000
         self.view_root = Path(orch._convert_view)
         self.rules, self.options = orch._convert_rules, orch._convert_options
         self.port_dir = Path(self.ws.run_dir) / "convert" / "port"
@@ -167,6 +178,8 @@ class _Step:
         self.by_name: dict[str, Any] = {}
         self.jars: list[Path] | None = None
         self.sigs: dict[tuple[str, ...], str] = {}
+        self.member_cache: dict[Any, Any] = {}           # used_members가 클래스 사이에 다시 쓰는 캐시
+        self.facts: dict[str, tuple[str, tuple[str, ...]]] = {}   # 클래스마다 (바이트코드 절, 보여 주지 못한 라벨)
         self.created: set[str] = set()                   # 반영이 새로 만들고 아직 되돌리지 않은 결과 경로
         self.brought: set[str] = set()                   # 결과 트리에 들여온 클래스(다시 쓴 것과 그대로인 것)
         self.ask_stop = ""                               # 묻기를 끝낸 멈춤 이유(stopped, time-budget)
@@ -279,6 +292,9 @@ class _Step:
         except OSError:
             return None
 
+    def _java_home(self) -> str:
+        return str(getattr(getattr(self.cfg, "build", None), "java_home", "") or "")
+
     def _signatures(self, cand: Any) -> str:
         types = tuple(getattr(cand, "framework_types", None) or ())
         if not types:
@@ -287,13 +303,40 @@ class _Step:
             try:
                 if self.jars is None:
                     self.jars = list(self.deps.port.framework_jars(self.first) or [])
-                java_home = str(getattr(getattr(self.cfg, "build", None), "java_home", "") or "")
-                self.sigs[types] = str(self.deps.signatures(java_home, self.jars, list(types)) or "") \
+                self.sigs[types] = str(self.deps.signatures(self._java_home(), self.jars, list(types)) or "") \
                     if self.jars else ""
             except Exception as e:  # noqa: BLE001 - 시그니처가 없으면 소스만 보낸다
                 log.debug("framework port: signatures not read (%s)", type(e).__name__)
                 self.sigs[types] = ""
         return self.sigs[types]
+
+    def _members(self, cand: Any, source: str) -> tuple[str, tuple[str, ...]]:
+        """클래스가 쓰는 프레임워크 멤버의 바이트코드 절과 보여 주지 못한 라벨을 반환한다. 클래스마다 한 번만 읽는다.
+        설정이 꺼져 있거나 읽지 못하면 빈 절이다. 그래도 클래스는 묻는다."""
+        name = cand.name
+        if name in self.facts:
+            return self.facts[name]
+        text, shown, hidden = "", (), ()
+        types = list(getattr(cand, "framework_types", None) or ())
+        fn = self.deps.members
+        if self.bodies and callable(fn):
+            try:
+                if self.jars is None:
+                    self.jars = list(self.deps.port.framework_jars(self.first) or [])
+                if self.jars and types:
+                    facts = fn(self._java_home(), self.jars, types, source, max_chars=self.bodies_chars,
+                               cache=self.member_cache)
+                    text = _get(facts, "text", "")
+                    text = text if isinstance(text, str) else ""
+                    shown = tuple(str(x) for x in (_get(facts, "shown", None) or ()))
+                    hidden = tuple(str(x) for x in (_get(facts, "not_shown", None) or ()))
+            except Exception as e:  # noqa: BLE001 - 바이트코드가 없으면 절 없이 묻는다
+                log.debug("framework port: members not read (%s)", type(e).__name__)
+                text, shown, hidden = "", (), ()
+            log.info("framework port: %s: framework members shown=%d not_shown=%d chars=%d", name, len(shown),
+                     len(hidden), len(text))
+        self.facts[name] = (text, hidden[:MEMBERS_NOT_SHOWN_CAP])
+        return self.facts[name]
 
     def _context(self, cand: Any, source: str) -> tuple[Any, ...]:
         mk = self.deps.ask.PortFile
@@ -341,7 +384,14 @@ class _Step:
         language = str(getattr(self.report, "language", "")
                        or getattr(getattr(self.cfg, "report", None), "language", "") or "en")
         prev = tuple(self.deps.ask.PortFile(str(p), str(t)) for p, t in (previous or {}).items())
+        extra: dict[str, Any] = {}
+        if mode == "port":
+            members = self._members(cand, source)[0]
+            # 절이 없으면 요청 모양을 전과 같게 둔다
+            if members.strip() and _takes(self.deps.ask.PortRequest, "members"):
+                extra["members"] = members
         return self.deps.ask.PortRequest(
+            **extra,
             name=cand.name, path=_package_path(cand.name), source=source, mode=mode,
             framework=str(self.orch._framework_name() or ""),
             framework_types=tuple(getattr(cand, "framework_types", None) or ()),
@@ -474,6 +524,9 @@ class _Step:
             if not why:
                 self.taken[name] = {"assumptions": list(_get(ans, "assumptions", None) or []),
                                     "registration": str(_get(ans, "registration", "") or ""), "mode": mode}
+                hidden = self.facts.get(name, ("", ()))[1] if mode == "port" else ()
+                if hidden:
+                    self.taken[name]["members_not_shown"] = list(hidden)
                 return True, "", ""
             last = (why, note)
             problems = self._uses_problems(uses) if why == "still-uses-framework" else (note[:PROBLEM_CHARS],)
@@ -645,6 +698,9 @@ class _Step:
                                     "helpers": helpers, "assumptions": list(info.get("assumptions") or []),
                                     "registration": str(info.get("registration") or ""),
                                     "beans": [b for b in list(_get(pc, "beans", None) or []) if b not in skipped_beans]})
+            if info.get("members_not_shown"):
+                # 비어 있으면 키를 두지 않는다. 그래서 기록과 보고서가 전과 같다
+                rows[-1]["members_not_shown"] = list(info["members_not_shown"])[:MEMBERS_NOT_SHOWN_CAP]
             helpers_n += len(helpers)
             by_how[how] = by_how.get(how, 0) + 1
             if how == "ported":

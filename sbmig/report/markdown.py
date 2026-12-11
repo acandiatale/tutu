@@ -1425,6 +1425,7 @@ PORT_TITLE = "Classes rewritten from the framework"
 PORT_LIST_MAX = 20                            # 함께 만든 파일과 되살린 Bean을 한 클래스에 보여 줄 최대 개수
 PORT_ASSUMPTIONS_MAX = 8                      # 한 클래스에 보여 줄 LLM의 가정 최대 개수
 PORT_TEXT_MAX = 300                           # LLM이 쓴 문장 하나의 최대 글자 수
+PORT_MEMBERS_MAX = 10                         # 내용을 보여 주지 못한 프레임워크 멤버를 한 클래스에 보여 줄 최대 개수
 PORT_COUNT_KEYS = ("candidates", "asked", "ported", "unlocked", "left", "builds", "llm_calls", "beans",
                    "context_files", "helpers", "renamed", "adapted")
 PORT_RAN = ("applied", "nothing", "rolled-back", "unconfirmed")   # 옮겨 쓰기 단계를 실제로 실행한 상태
@@ -1577,7 +1578,8 @@ def port_rows(r: RunReport) -> list[dict[str, Any]]:
         out.append({"name": str(x.get("name")).strip(), "file": str(x.get("file") or "").strip(),
                     "how": str(x.get("how") or "").strip(), "helpers": _texts(x.get("helpers")),
                     "assumptions": _texts(x.get("assumptions")),
-                    "registration": " ".join(_texts(x.get("registration"))), "beans": _texts(x.get("beans"))})
+                    "registration": " ".join(_texts(x.get("registration"))), "beans": _texts(x.get("beans")),
+                    "members_not_shown": _texts(x.get("members_not_shown"))})
     return out
 
 
@@ -1662,7 +1664,17 @@ def _port_row_en(row: dict[str, Any]) -> list[str]:
             L.append(f"    - (+{len(row['assumptions']) - PORT_ASSUMPTIONS_MAX} more)")
     elif row["how"] == "ported":
         L.append("  - assumptions: none stated by the LLM")
+    if row.get("members_not_shown"):
+        # 라벨은 올라온 jar에서 온 이름이라 코드 구간으로만 쓴다. 목록이 비면 줄이 없다
+        L.append("  - framework members whose content sbmig could not show to the LLM (their behaviour may be "
+                 f"guessed): {port_members(row['members_not_shown'])}")
     return L
+
+
+def port_members(values: list[str], more: str = " (+{n} more)") -> str:
+    """보여 주지 못한 프레임워크 멤버 라벨을 코드 구간으로 이어 반환한다. 10개를 넘으면 나머지는 개수로 쓴다."""
+    shown = ", ".join(md_span(x, CARRY_NAME_MAX) for x in values[:PORT_MEMBERS_MAX])
+    return shown + (more.format(n=len(values) - PORT_MEMBERS_MAX) if len(values) > PORT_MEMBERS_MAX else "")
 
 
 def _port_left_note_en(why: str, note: str) -> str:

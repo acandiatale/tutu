@@ -239,6 +239,12 @@ convert:
   port_max_classes: 30
   # 소스 파일이 이 크기(KB)를 넘으면 LLM에 맡기지 않는다. 1 이상이어야 한다.
   port_max_source_kb: 64
+  # true면 클래스가 쓰는 프레임워크 메서드와 생성자의 바이트코드(javap -c)를 LLM 질문에 함께 넣는다.
+  # 구분자나 기본값 같은 프레임워크의 동작을 LLM이 짐작하지 않고 그대로 옮기게 하려는 것이다.
+  # 보여 주지 못한 멤버는 보고서에 이름이 나온다. false면 공개 시그니처와 상수 값만 보낸다.
+  port_bodies: true
+  # 바이트코드 절의 크기 상한(KB, 1KB는 1000자). 넘는 멤버는 보여 주지 않고 이름만 남긴다. 1부터 256까지다.
+  port_bodies_max_kb: 24
 
 # 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값.
 # 처리 방법이 upgrade인 실행에 쓴다(화면의 "프레임워크 업그레이드", --framework-mode upgrade, framework.mode: upgrade).
