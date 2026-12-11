@@ -912,17 +912,29 @@ def apply_port(info: ConversionInfo, outcome: Any, cfg: Any = None) -> None:
     info.port_left = _cap_by(left, "why", carry.ROWS_CAP)
     info.port_left_total = len(left)
     info.port_commit = str(getattr(outcome, "commit", "") or "")
+    info.port_facts_unread = port_facts_unread(outcome)
+
+
+def port_facts_unread(outcome: Any) -> str:
+    """프레임워크에서 아무것도 읽지 못한 이유(no-jar, no-javap)를 반환한다. 읽었거나 모르는 값이면 빈 문자열이다."""
+    value = str(getattr(outcome, "facts_unread", "") or "")
+    return value if value in ("no-jar", "no-javap") else ""
 
 
 def port_record(outcome: Any, cfg: Any = None) -> dict[str, Any]:
     """convert/carry.json의 ``port`` 키에 쓸 전체 기록을 반환한다. 행은 줄이지 않는다.
-    이름과 코드, 개수만 담는다. LLM이 쓴 문장은 가리고 자른 것만 담는다."""
-    return {"status": str(getattr(outcome, "status", "") or ""),
-            "reason": str(getattr(outcome, "reason", "") or ""),
-            "counts": port_counts(outcome),
-            "commit": str(getattr(outcome, "commit", "") or ""),
-            "ported": [_port_row(r, cfg) for r in list(getattr(outcome, "ported", None) or [])],
-            "left": [_port_left_row(r, cfg) for r in list(getattr(outcome, "left", None) or [])]}
+    이름과 코드, 개수만 담는다. LLM이 쓴 문장은 가리고 자른 것만 담는다.
+    프레임워크에서 아무것도 읽지 못했으면 ``facts_unread``를 더한다. 읽었으면 키가 없다."""
+    out = {"status": str(getattr(outcome, "status", "") or ""),
+           "reason": str(getattr(outcome, "reason", "") or ""),
+           "counts": port_counts(outcome),
+           "commit": str(getattr(outcome, "commit", "") or ""),
+           "ported": [_port_row(r, cfg) for r in list(getattr(outcome, "ported", None) or [])],
+           "left": [_port_left_row(r, cfg) for r in list(getattr(outcome, "left", None) or [])]}
+    unread = port_facts_unread(outcome)
+    if unread:
+        out["facts_unread"] = unread
+    return out
 
 
 def port_applied_line(outcome: Any, module: str) -> str:

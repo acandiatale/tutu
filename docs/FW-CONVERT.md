@@ -673,14 +673,18 @@ not ported is `needs-left-class` and is not asked.
 
 **What the LLM is given** (`sbmig/port/ask.py`, role `port`, the user message starts with `port: <FQN>`): the class
 source and its package path; the public signatures of the framework types it refers to, constants with their
-values (`javap -public -constants` on the framework jar files the carry read, with `build.java_home`'s JDK, at most 40
-types and 12,000 characters; no values from a JDK 8 `javap`; none when no jar file exists, and the prompt says so); the bodies of the framework
+values (`javap -public -constants` on the framework jar files the carry read and on a jar the local repository holds
+under the classifier the pom declares, with the build's JDK (`build.java_home`, else `JAVA_HOME`), at most 40
+types and 12,000 characters; a framework type the class reaches through `import static` or a wildcard import is
+asked by the class name the jars hold, when the source's own import lines say which; no values from a JDK 8
+`javap`; none when no jar file exists: the prompt says so, and the
+log, the record (`facts_unread`) and one line of both reports say that nothing of the framework was read); the bodies of the framework
 members the class uses, as `javap -c` bytecode (`sbmig/port/members.py`: the methods the source calls, the
 constructors of a type it extends or creates, the static initializer behind a static without a constant value, what
 those bodies call in the framework's own classes, superclasses and superinterfaces included; a string operand is
 written from the class file's own constant, quoted, with its blanks kept, and only when the class file is proven to
 be the one `javap` read; at most `convert.port_bodies_max_kb` KB; a member that does not fit, or whose strings cannot
-be proven, is named after `Not shown:` instead of being cut or guessed); its bean definitions as names and counts only (properties,
+be proven, or a type that none of the jars holds, is named after `Not shown:` instead of being cut or guessed); its bean definitions as names and counts only (properties,
 constructor-args, init / destroy / factory methods; never a value); an annotation mapping only when the rules carry
 one under `annotation_mapping` (the shipped `knowledge/fwconvert/rules.yml` holds none, so no mapping is sent today);
 at most 8 other sources it refers to (classes taken in this run first, then carried classes; 48,000

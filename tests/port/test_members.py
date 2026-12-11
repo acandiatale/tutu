@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from sbmig.port.members import MemberFacts, used_members
+from sbmig.port.members import MemberFacts, resolve_types, used_members
+from sbmig.port.signatures import MAX_TYPES
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake javap scripts are POSIX shell")
 
@@ -313,7 +314,12 @@ def test_nothing_is_started_without_a_type_in_a_jar(tmp_path, case):
         bad = tmp_path / "bad.jar"
         bad.write_bytes(b"PK\x05\x06" + b"\xff" * 18 + b"x" * 100)
         jars = [bad]
-    assert used_members(str(home) if str(home) else "", jars, types, APP) == MemberFacts()
+    f = used_members(str(home) if str(home) else "", jars, types, APP)
+    if case == "type-not-in-jar":
+        # the jar's file list was read and the type is not in it: named, never silent (v2.1z-dx)
+        assert f == MemberFacts(text="Not shown: Missing.*", not_shown=("Missing.*",))
+    else:
+        assert f == MemberFacts()
     assert _calls(tmp_path) == 0
 
 
@@ -322,6 +328,70 @@ def test_exit_one_with_output_keeps_the_output(tmp_path):
     (tmp_path / "out" / f"{UTIL}.txt").write_text(UTIL_TXT, encoding="utf-8")
     f = used_members(str(home), [_jar(tmp_path, [UTIL])], [UTIL], APP)
     assert "FwUtil.split" in f.shown
+
+
+# ---------------------------------------------------------------- a requested type in none of the jars
+
+OTHER = "com.example.other"
+
+
+def test_an_absent_requested_type_is_named_beside_a_shown_one(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    (tmp_path / "out" / f"{UTIL}.txt").write_text(UTIL_TXT, encoding="utf-8")
+    jar = _jar(tmp_path, [UTIL])
+    src = APP.replace("plan(s);", "plan(s); Absent.go(s);")
+    base = used_members(str(home), [jar], [UTIL], src)
+    f = used_members(str(home), [jar], [UTIL, f"{OTHER}.Absent"], src)
+    assert f.shown == base.shown == ("FwUtil.each", "FwUtil.helper", "FwUtil.sep", "FwUtil.split", "FwUtil.trim")
+    assert base.not_shown == () and f.not_shown == ("Absent.*",)
+    assert f.text == base.text + "\n\nNot shown: Absent.*"
+    assert _calls(tmp_path) == 2              # one child per call: the absent type is never given to javap
+
+
+def test_every_requested_type_absent_gives_only_the_not_shown_line(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    jar = _jar(tmp_path, [UTIL])
+    f = used_members(str(home), [jar], [f"{OTHER}.Gone", f"{OTHER}.Lost"],
+                     "class A { void a() { Gone.go(); Lost.go(); } }")
+    assert f == MemberFacts(text="Not shown: Gone.*, Lost.*", not_shown=("Gone.*", "Lost.*"))
+    assert "Code:" not in f.text
+    assert _calls(tmp_path) == 0
+
+
+def test_absent_types_with_one_simple_name_are_fully_qualified(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    f = used_members(str(home), [_jar(tmp_path, [UTIL])], [f"{OTHER}.a.Gone", f"{OTHER}.b.Gone"],
+                     "class A { void a() { Gone.go(); } }")
+    assert f.shown == ()
+    assert f.not_shown == (f"{OTHER}.a.Gone.*", f"{OTHER}.b.Gone.*")
+    assert f.text == f"Not shown: {OTHER}.a.Gone.*, {OTHER}.b.Gone.*"
+
+
+def test_an_absent_type_reached_only_through_a_shown_body_is_not_named(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    a = f"{FW}.A"
+    (tmp_path / "out" / f"{a}.txt").write_text(_class(a, [_method("public static void m();", [
+        "invokestatic  #4                  // Method com/example/other/Zed.x:()V", "return"])]), encoding="utf-8")
+    f = used_members(str(home), [_jar(tmp_path, [a])], [a], "class Z { void z() { A.m(); Zed.x(); } }")
+    assert f.shown == ("A.m",) and f.not_shown == ()
+    assert "Not shown" not in f.text and "Zed.*" not in f.text
+
+
+def test_absent_types_share_the_label_caps(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    jar = _jar(tmp_path, [UTIL])
+    gone = [f"{OTHER}.Gone{i:02d}" for i in range(40)]
+    f = used_members(str(home), [jar], gone, "class A { }")
+    assert len(f.not_shown) == 40 and f.not_shown == tuple(sorted(f.not_shown))
+    assert f.text == "Not shown: " + ", ".join(f"Gone{i:02d}.*" for i in range(20)) + " (+20 more)"
+    # with the labels of a shown type's members: 45 + 5 labels, 40 kept, the line counts the rest
+    root = tmp_path / "many"
+    root.mkdir()
+    many, src = _many(root, 45)
+    jar2 = _jar(root, [f"{FW}.FwMany"])
+    g = used_members(str(many), [jar2], [f"{FW}.FwMany", *gone[:5]], src, max_member_chars=10)
+    assert g.shown == () and len(g.not_shown) == 40
+    assert g.text.endswith(" (+30 more)") and g.text.count(", ") == 19
 
 
 def _chain(root: Path) -> list[str]:
@@ -1209,3 +1279,163 @@ def test_hostile_annotations_are_refused_in_time():
     many = struct.pack(">H", 30) + array[2:] * 30          # about 6 MB of element values
     with pytest.raises(_Deadline):
         _class_info(_annotation_class(many), True, time.monotonic() + 0.05)
+
+
+# ---------------------------------------------------------------- resolve_types: imports as written -> classes
+
+PKG = f"{FW}.util"
+PU = f"{PKG}.FwParamUtil"
+
+
+def _imp(*lines: str, body: str = "") -> str:
+    return "package com.acme;\n" + "".join(f"import {x};\n" for x in lines) + f"class A {{ {body} }}"
+
+
+def test_resolve_a_class_stays_itself_and_all_classes_are_unchanged(tmp_path):
+    jar = _jar(tmp_path, [PU, f"{PKG}.FwDate", f"{FW}.Outer$Inner"])
+    given = (PU, f"{PKG}.FwDate", f"{FW}.Outer.Inner", f"{FW}.Outer$Inner")
+    assert resolve_types([jar], given, "class A {}") == given
+    assert resolve_types([jar], given, "") == given
+
+
+def test_resolve_a_static_import_only_with_its_import_line(tmp_path):
+    jar = _jar(tmp_path, [PU, f"{FW}.Outer$Inner"])
+    names = [f"{PU}.PARAM_DELIMS", f"{PU}.splitParams", f"{FW}.Outer.Inner.CONST", f"{PU}.*"]
+    src = _imp(*(f"static {n}" for n in names), body="String s = PARAM_DELIMS;")
+    # duplicates after resolution are kept once, in the order given
+    assert resolve_types([jar], names, src) == (PU, f"{FW}.Outer.Inner")
+    # the same names without the import lines (or without a source) stay as given
+    assert resolve_types([jar], names, _imp(body="String s = PARAM_DELIMS;")) == tuple(names)
+    assert resolve_types([jar], names, "") == tuple(names)
+    # a non-static import of the same name is no evidence of a static one
+    assert resolve_types([jar], [f"{PU}.PARAM_DELIMS"], _imp(f"{PU}.PARAM_DELIMS")) == (f"{PU}.PARAM_DELIMS",)
+
+
+def test_resolve_an_absent_nested_type_keeps_its_name_and_its_label(tmp_path):
+    home = _per_class_jdk(tmp_path)
+    outer = f"{FW}.Outer"
+    jar = _jar(tmp_path, [outer])
+    src = _imp(f"{outer}.Inner", body="int f() { return Inner.size(); }")
+    names = resolve_types([jar], [f"{outer}.Inner"], src)
+    assert names == (f"{outer}.Inner",)
+    assert used_members(str(home), [jar], names, src).not_shown == ("Inner.*",)
+
+
+def test_resolve_a_package_wildcard_gives_the_classes_the_source_names(tmp_path):
+    names = [f"{PKG}.Fw{c}" for c in "ABCDEFGHIJ"]
+    jar = _jar(tmp_path, [*names, f"{PKG}.FwA$Nested", f"{PKG}.sub.FwB"])
+    src = (f"import {PKG}.*;\nclass X {{ void x() {{ FwC.go(); new FwA(); FwJ.y(); Nested.z();\n"
+           '  // FwD.go();\n  String s = "FwE"; } }')
+    assert resolve_types([jar], [f"{PKG}.*"], src) == (f"{PKG}.FwA", f"{PKG}.FwC", f"{PKG}.FwJ")
+    # without the import line the wildcard is not expanded
+    assert resolve_types([jar], [f"{PKG}.*"], src.replace(f"import {PKG}.*;", "")) == (f"{PKG}.*",)
+    # a package with no class in the jars stays as given
+    assert resolve_types([jar], [f"{FW}.none.*"], f"import {FW}.none.*; class X {{ FwA a; }}") == (f"{FW}.none.*",)
+
+
+def test_resolve_a_package_wildcard_refuses_every_doubt(tmp_path):
+    jar = _jar(tmp_path, [PU, f"{PKG}.Util", f"{PKG}.Log", f"{PKG}.Date", f"{PKG}.Mode", f"{PKG}.Kind"])
+    body = ("MyLog Log; void f(int Mode) { Util.one(); Log.info(); FwParamUtil.split(); Date.now(); Mode.x(); "
+            "Kind.y(); } class Kind {}")
+    src = _imp(f"{PKG}.*", "org.other.Date", body=body)
+    # Util: a class of the source's own package; Log: a field; Date: imported from elsewhere; Mode: a parameter;
+    # Kind: a type the source declares
+    assert resolve_types([jar], [f"{PKG}.*"], src, own=("Util", "A")) == (PU,)
+    # the class imported by name from the framework itself is taken
+    src2 = _imp(f"{PKG}.*", f"{PKG}.Date", body="void f() { Date.now(); }")
+    assert resolve_types([jar], [f"{PKG}.*"], src2) == (f"{PKG}.Date",)
+
+
+def test_resolve_two_wildcards_with_one_simple_name_take_neither(tmp_path):
+    jar = _jar(tmp_path, [f"{FW}.a.Util", f"{FW}.b.Util", f"{FW}.a.OnlyA"])
+    src = _imp(f"{FW}.a.*", f"{FW}.b.*", body="void f() { Util.one(); OnlyA.two(); }")
+    assert resolve_types([jar], [f"{FW}.a.*", f"{FW}.b.*"], src) == (f"{FW}.a.OnlyA",)
+
+
+def test_resolve_a_class_wildcard_gives_its_named_member_classes(tmp_path):
+    outer = f"{FW}.Outer"
+    jar = _jar(tmp_path, [outer, f"{outer}$Inner", f"{outer}$Other", f"{outer}$Inner$Deep", f"{outer}$1"])
+    src = _imp(f"{outer}.*", body="void f() { Inner.go(); Deep.go(); }")
+    assert resolve_types([jar], [f"{outer}.*"], src) == (f"{outer}$Inner",)
+
+
+def test_resolve_a_class_and_a_package_of_one_dotted_name(tmp_path):
+    # com.example.fw.util is both a class (in package com.example.fw) and a package: the class wins
+    jar = _jar(tmp_path, [f"{FW}.util", f"{FW}.util$Member", PU])
+    src = _imp(f"{FW}.util.*", body="void f() { FwParamUtil.x(); Member.y(); }")
+    assert resolve_types([jar], [f"{FW}.util.*"], src) == (f"{FW}.util$Member",)
+    assert resolve_types([jar], [f"{FW}.util"], "") == (f"{FW}.util",)
+
+
+def test_resolve_the_bound_cuts_only_wildcard_classes(tmp_path):
+    many = [f"{FW}.p0.C{i:03d}" for i in range(60)]
+    explicit = [f"{FW}.p1.E{i}" for i in range(5)]
+    jar = _jar(tmp_path, [*many, *explicit])
+    src = _imp(f"{FW}.p0.*", *explicit, body=" ".join(f"C{i:03d}.x();" for i in range(60)))
+    got = resolve_types([jar], [f"{FW}.p0.*", *explicit, f"{FW}.gone.Missing"], src)
+    assert len(got) == MAX_TYPES
+    assert got[:6] == (*explicit, f"{FW}.gone.Missing")
+    assert got[6:] == tuple(many[:MAX_TYPES - 6])
+
+
+def test_resolve_an_unreadable_jar_beside_a_good_one(tmp_path):
+    bad = tmp_path / "bad.jar"
+    bad.write_bytes(b"PK\x05\x06" + b"\xff" * 18 + b"x" * 100)
+    jar = _jar(tmp_path, [PU])
+    src = _imp(f"static {PU}.PARAM_DELIMS")
+    assert resolve_types([bad, jar], [f"{PU}.PARAM_DELIMS"], src) == (PU,)
+    # no jar could be listed: the names as given, duplicates and all
+    given = [f"{PU}.PARAM_DELIMS", f"{PU}.PARAM_DELIMS", f"{PKG}.*"]
+    assert resolve_types([bad], given, src) == tuple(given)
+    assert resolve_types([tmp_path / "missing.jar"], given, src) == tuple(given)
+
+
+def test_resolve_the_deadline_and_hostile_input(tmp_path, monkeypatch):
+    jar = _jar(tmp_path, [PU])
+    given = [f"{PU}.PARAM_DELIMS", f"{PKG}.*"]
+    src = _imp(f"static {PU}.PARAM_DELIMS", f"{PKG}.*", body="FwParamUtil p;")
+    assert resolve_types([jar], given, src, timeout_s=0) == tuple(given)
+    import sbmig.port.members as members_mod
+    real_check = members_mod._check
+    calls = {"n": 0}
+
+    def late(deadline):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise members_mod._Deadline
+        real_check(deadline)
+    monkeypatch.setattr(members_mod, "_check", late)
+    assert resolve_types([jar], given, src) == tuple(given)
+    monkeypatch.setattr(members_mod, "_check", real_check)
+    assert resolve_types([jar], ["x" * 600, 7, f"{PU}.A"], src) == ("x" * 600, "7", f"{PU}.A")
+    assert resolve_types([jar], None, src) == ()
+    # a long line of declarator-like tokens and an endless import stay linear
+    hostile = "import " + "a." * 200_000 + "b;\nclass A { " + "X Y, " * 200_000 + "}"
+    t0 = time.monotonic()
+    assert resolve_types([jar], given, hostile) == tuple(given)
+    assert time.monotonic() - t0 < 5.0
+
+
+def test_resolve_a_source_over_the_limit_applies_only_rule_one(tmp_path):
+    jar = _jar(tmp_path, [PU])
+    src = _imp(f"{PKG}.*", f"static {PU}.*", body="FwParamUtil p;") + " " * (2 * 1024 * 1024)
+    t0 = time.monotonic()
+    assert resolve_types([jar], [f"{PKG}.*", f"{PU}.*", PU], src) == (f"{PKG}.*", f"{PU}.*", PU)
+    assert time.monotonic() - t0 < 5.0
+
+
+def test_resolve_lists_a_jar_once_through_the_shared_cache(tmp_path, monkeypatch):
+    import sbmig.port.members as members_mod
+    home = _per_class_jdk(tmp_path)
+    (tmp_path / "out" / f"{UTIL}.txt").write_text(UTIL_TXT, encoding="utf-8")
+    jar = _jar(tmp_path, [UTIL])
+    listed = []
+    real_jar_classes = members_mod._jar_classes
+    monkeypatch.setattr(members_mod, "_jar_classes", lambda p, d: listed.append(p) or real_jar_classes(p, d))
+    cache: dict = {}
+    src = f"import static {UTIL}.SEP;\n" + APP
+    names = resolve_types([jar], [f"{UTIL}.SEP"], src, cache=cache)
+    assert names == (UTIL,)
+    f = used_members(str(home), [jar], names, src, cache=cache)
+    assert "FwUtil.split" in f.shown
+    assert len(listed) == 1

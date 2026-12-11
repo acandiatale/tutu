@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -302,6 +302,208 @@ def test_a_jar_with_100000_entries_is_capped(tmp_path, monkeypatch):
     tree = _fw_tree(tmp_path, {"lib/example-fw-core.jar": _jar(names)})
     fw = framework_types(tmp_path, tree, match=match)
     assert 0 < len(fw.packages) <= 100 and any("more than 1000 entries" in n for n in fw.notes)
+
+
+# ---- classifier jars (v2.1z-dx part 1) ---------------------------------------------------
+
+VDIR = "com/example/fw/example-fw-core/1.0.0/"
+
+
+def _cls_dep(classifier: str) -> str:
+    return FW_DEP.replace("</version>", f"</version><classifier>{classifier}</classifier>")
+
+
+def _cls_case(root: Path, deps: str, repo_files: dict[str, bytes], props: str = "") -> tuple[FrameworkTypes, Path]:
+    repo = root / "repo"
+    repo.mkdir(parents=True, exist_ok=True)
+    _write(repo, {VDIR + rel: data for rel, data in repo_files.items()})
+    body = (f"<properties>{props}</properties>" if props else "") + f"<dependencies>{deps}</dependencies>"
+    _write(root / "p", {"pom.xml": POM.format(body=body)})
+    tree = PomTree(read_poms(root / "p"))
+    return framework_types(root / "p", tree, match=match, name="Example", local_repo=repo), repo
+
+
+NOTE_NONE = "com.example.fw:example-fw-core:1.0.0: no jar found under its artifact name or coordinates"
+
+
+def test_a_classifier_only_local_repository_gives_the_path_and_nothing_else(tmp_path):
+    jar = _jar(["com/example/fw/util/FwParamUtil.class"])
+    fw, repo = _cls_case(tmp_path / "a", _cls_dep("RELEASE"), {"example-fw-core-1.0.0-RELEASE.jar": jar})
+    before, _ = _cls_case(tmp_path / "b", _cls_dep("RELEASE"), {})
+    path = repo / VDIR / "example-fw-core-1.0.0-RELEASE.jar"
+    assert fw.classifier_jars == [str(path)]
+    assert fw.packages == frozenset() and fw.sources == [] and fw.jar_files == []
+    assert (fw.by_name, fw.by_package) == (before.by_name, before.by_package) == (True, False)
+    assert framework_skipped_line(fw) == framework_skipped_line(before)
+    assert fw.notes == [("com.example.fw:example-fw-core:1.0.0: no plain jar read; the local repository holds "
+                         "example-fw-core-1.0.0-RELEASE.jar (declared classifier), given to the port's readers")]
+    assert before.notes == [NOTE_NONE] and before.classifier_jars == []
+    # the classifier jar never makes a class the framework's
+    assert fw.owns("com.example.fw.util.FwParamUtil") == before.owns("com.example.fw.util.FwParamUtil")
+
+
+def test_a_plain_jar_present_gives_the_same_result_as_before(tmp_path):
+    plain = _jar(["com/example/fw/a/A.class"])
+    variant = _jar(["com/example/fw/t/T.class"])
+    files = {"example-fw-core-1.0.0.jar": plain, "example-fw-core-1.0.0-RELEASE.jar": variant}
+    fw, repo = _cls_case(tmp_path, _cls_dep("RELEASE"), files)
+    assert fw.packages == frozenset({"com.example.fw.a"})
+    assert fw.sources == ["example-fw-core-1.0.0.jar (local repository)"]
+    assert fw.jar_files == [str(repo / VDIR / "example-fw-core-1.0.0.jar")]
+    assert fw.notes == [] and fw.by_package and not fw.by_name
+    assert fw.classifier_jars == [] and framework_skipped_line(fw) == ""
+
+
+def test_no_declared_classifier_takes_nothing(tmp_path):
+    fw, _ = _cls_case(tmp_path, FW_DEP, {"example-fw-core-1.0.0-x.jar": _jar(["com/example/fw/x/X.class"])})
+    assert fw.classifier_jars == [] and fw.notes == [NOTE_NONE]
+
+
+@pytest.mark.parametrize("classifier, file", [
+    ("sub/x", "example-fw-core-1.0.0-sub/x.jar"),
+    ("a\\b", "example-fw-core-1.0.0-a\\b.jar"),
+    ("a..b", "example-fw-core-1.0.0-a..b.jar"),
+    ("..", "example-fw-core-1.0.0-...jar"),
+    ("${missing}", "example-fw-core-1.0.0-${missing}.jar"),
+    ("${missing}", "example-fw-core-1.0.0-.jar"),
+    ("-lead", "example-fw-core-1.0.0--lead.jar"),
+    ("x" * 65, "example-fw-core-1.0.0-" + "x" * 65 + ".jar"),
+])
+def test_a_classifier_that_could_leave_the_folder_or_does_not_resolve_takes_nothing(tmp_path, classifier, file):
+    fw, _ = _cls_case(tmp_path, _cls_dep(classifier), {file: _jar(["com/example/fw/x/X.class"])})
+    assert fw.classifier_jars == [] and fw.notes == [NOTE_NONE]
+
+
+def test_a_classifier_property_that_resolves_is_taken(tmp_path):
+    fw, repo = _cls_case(tmp_path, _cls_dep("${fw.classifier}"),
+                         {"example-fw-core-1.0.0-RELEASE.jar": _jar(["com/example/fw/x/X.class"])},
+                         props="<fw.classifier>RELEASE</fw.classifier>")
+    assert fw.classifier_jars == [str(repo / VDIR / "example-fw-core-1.0.0-RELEASE.jar")]
+
+
+def test_a_symlinked_or_oversized_classifier_jar_is_not_taken(tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere.jar"
+    elsewhere.write_bytes(_jar(["com/example/fw/x/X.class"]))
+    vdir = tmp_path / "repo" / VDIR
+    vdir.mkdir(parents=True)
+    (vdir / "example-fw-core-1.0.0-RELEASE.jar").symlink_to(elsewhere)
+    fw, _ = _cls_case(tmp_path, _cls_dep("RELEASE"), {})
+    assert fw.classifier_jars == [] and fw.notes == [NOTE_NONE]
+    monkeypatch.setattr(owncarry, "JAR_MAX_BYTES", 10)
+    fw, _ = _cls_case(tmp_path / "big", _cls_dep("RELEASE"),
+                      {"example-fw-core-1.0.0-RELEASE.jar": _jar(["com/example/fw/x/X.class"])})
+    assert fw.classifier_jars == [] and fw.notes == [NOTE_NONE]
+
+
+def test_two_declared_classifiers_are_both_taken_sorted(tmp_path):
+    jar = _jar(["com/example/fw/x/X.class"])
+    deps = _cls_dep("zeta")
+    _write(tmp_path / "p", {"mod/pom.xml": POM.format(body=(
+        "<dependencyManagement><dependencies>" + _cls_dep("alpha") + "</dependencies></dependencyManagement>"
+    )).replace("shop-app", "shop-mod")})
+    fw, repo = _cls_case(tmp_path, deps, {"example-fw-core-1.0.0-zeta.jar": jar,
+                                          "example-fw-core-1.0.0-alpha.jar": jar,
+                                          "example-fw-core-1.0.0-other.jar": jar})
+    assert fw.classifier_jars == [str(repo / VDIR / f"example-fw-core-1.0.0-{c}.jar") for c in ("alpha", "zeta")]
+    assert fw.notes == [("com.example.fw:example-fw-core:1.0.0: no plain jar read; the local repository holds "
+                         "example-fw-core-1.0.0-alpha.jar, example-fw-core-1.0.0-zeta.jar (declared classifier), "
+                         "given to the port's readers")]
+    assert owncarry.declared_classifiers(PomTree(read_poms(tmp_path / "p"))) == \
+        {"com.example.fw:example-fw-core": {"alpha", "zeta"}}
+
+
+def _unguarded(repo: Path, g: str, a: str, v: str, classifier: str) -> Path:
+    """The path the lookup would build without the coordinate guard."""
+    tail = f"-{classifier}" if classifier else ""
+    return repo / g.replace(".", "/") / a / v / f"{a}-{v}{tail}.jar"
+
+
+def _coords_case(root: Path, g: str, a: str, v: str, classifier: str):
+    repo = root / "repo"
+    repo.mkdir(parents=True)
+    target = Path(os.path.normpath(_unguarded(repo, g, a, v, classifier)))
+    planted = target.is_relative_to(root)
+    if planted:  # without the guard this file WOULD be found
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_jar(["com/example/fw/x/X.class"]))
+    dep = (f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+           + (f"<classifier>{classifier}</classifier>" if classifier else "") + "</dependency>")
+    _write(root / "p", {"pom.xml": POM.format(body=f"<dependencies>{dep}</dependencies>")})
+    tree = PomTree(read_poms(root / "p"))
+    assert [(x[1], x[2]) for x in owncarry.framework_artifacts(tree, lambda _g, _a: True)] == [(a, v)]
+    fw = framework_types(root / "p", tree, match=lambda _g, _a: True, local_repo=repo)
+    return fw, planted
+
+
+@pytest.mark.parametrize("classifier", ["", "RELEASE"])
+def test_a_group_id_starting_with_a_dot_never_leaves_the_local_repository(tmp_path, classifier):
+    outside = tmp_path / "outside" / "folder"
+    if "." in str(outside):
+        pytest.skip("the temporary folder's path holds a dot")
+    g = str(outside).replace("/", ".")          # ".<tmp>.outside.folder" -> "/<tmp>/outside/folder"
+    assert _unguarded(tmp_path / "repo", g, "example-fw-core", "1.0.0", classifier).is_relative_to(outside)
+    fw, planted = _coords_case(tmp_path, g, "example-fw-core", "1.0.0", classifier)
+    assert planted
+    assert fw.jar_files == [] and fw.classifier_jars == [] and fw.packages == frozenset() and fw.sources == []
+
+
+@pytest.mark.parametrize("classifier", ["", "RELEASE"])
+@pytest.mark.parametrize("g, a, v", [
+    ("..", "example-fw-core", "1.0.0"),
+    ("com..example", "example-fw-core", "1.0.0"),
+    ("com.example.", "example-fw-core", "1.0.0"),
+    ("com.example.fw", ".", "1.0.0"),
+    ("com.example.fw", "..", "1.0.0"),
+    ("com.example.fw", "sub/core", "1.0.0"),
+    ("com.example.fw", "example-fw-core", "."),
+    ("com.example.fw", "example-fw-core", ".."),
+    ("com.example.fw", "example-fw-core", "1/0"),
+])
+def test_coordinates_that_could_leave_the_version_folder_read_nothing(tmp_path, classifier, g, a, v):
+    fw, _planted = _coords_case(tmp_path, g, a, v, classifier)
+    assert fw.jar_files == [] and fw.classifier_jars == [] and fw.packages == frozenset() and fw.sources == []
+    assert not owncarry._repo_coords(g, a, v)
+
+
+@pytest.mark.parametrize("g, a, v", [
+    ("C:.x", "example-fw-core", "1.0.0"),
+    ("com.example.fw", "C:", "1.0.0"),
+    ("com.example.fw", "example-fw-core", "C:"),
+])
+def test_a_windows_drive_in_the_coordinates_is_refused(g, a, v):
+    # under Windows path rules a part that starts with a drive replaces the whole path on the left
+    repo = PureWindowsPath("D:/m2/repository")
+    unguarded = repo / g.replace(".", "/") / a / v / f"{a}-{v}-RELEASE.jar"
+    assert not unguarded.is_relative_to(repo)
+    assert not owncarry._repo_coords(g, a, v)
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\x1f", "\x7f", "\n"])
+def test_a_control_character_in_the_coordinates_is_refused(bad):
+    assert not owncarry._repo_coords("com.example.fw", "example-fw-core", "1.0" + bad)
+    assert not owncarry._repo_coords("com.example" + bad + ".fw", "example-fw-core", "1.0.0")
+    assert not owncarry._repo_coords("com.example.fw", "core" + bad, "1.0.0")
+
+
+def test_the_lstat_callers_never_raise_on_a_nul(tmp_path, monkeypatch):
+    assert owncarry._regular(tmp_path / "a\x00.jar") is False
+    monkeypatch.setattr(owncarry, "_repo_coords", lambda *_: True)     # reach the lstat past the guard
+    assert owncarry._classifier_jars(tmp_path, "com.example.fw", "core\x00", "1.0", ["RELEASE"]) == []
+
+
+def test_a_nul_in_the_version_through_a_tree_reads_nothing(tmp_path, monkeypatch):
+    # a pom cannot carry a NUL (XML refuses it), so the artifact list is faked
+    monkeypatch.setattr(owncarry, "framework_artifacts",
+                        lambda tree, match: [("com.example.fw", "example-fw-core", "1.0\x00")])
+    monkeypatch.setattr(owncarry, "transitive_artifacts", lambda arts, match, repo: (arts, []))
+    tree = _fw_tree(tmp_path / "p")
+    fw = framework_types(tmp_path / "p", tree, match=match, local_repo=tmp_path / "repo")
+    assert fw.jar_files == [] and fw.classifier_jars == [] and fw.packages == frozenset()
+
+
+def test_ordinary_coordinates_pass_the_guard():
+    assert owncarry._repo_coords("com.example.fw", "example-fw-core", "1.0.0")
+    assert owncarry._repo_coords("fw", "core_x", "1.0.0-RELEASE")
 
 
 def test_an_artifact_the_tree_builds_is_never_the_framework(tmp_path):

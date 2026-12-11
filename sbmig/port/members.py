@@ -1295,6 +1295,182 @@ def _render(classes: dict[str, _Class], requested: list[str], sel: _Selection, m
                        not_shown=tuple(labels[:MAX_LABELS]))
 
 
+# ---------------------------------------------------------------- the names to ask for
+
+def resolve_types(jars: Sequence[Path], types: Sequence[str], source: str = "", *, own: Sequence[str] = (),
+                  timeout_s: float = 5.0, cache: dict | None = None) -> tuple[str, ...]:
+    """import 문 그대로 적힌 이름을 jar에 실제로 있는 클래스 이름으로 바꾼다.
+    소스의 import 줄에 근거가 있을 때만 바꾸고, 조금이라도 의심스러우면 그 이름은 고르지 않는다.
+
+    Rules (contract CONTRACT-DX "Part 4, revised"): 1. a class of the jars stays itself; 2. a name the source
+    imports with `static` (`X.*` or `X.member`) gives `X` when `X` is a class of the jars; 3. `B.*` that the source
+    imports without `static`: the top-level classes of package B (or the direct member classes of class B) whose
+    simple name N is an identifier of the source, except when N is single-imported from elsewhere, is in `own` (the
+    simple names of the classes of the source's own package), is declared by the source, or is a class of a second
+    wildcard of this call; 4. anything else is kept as given. Rules 1, 2 and 4 come first in the order given, rule
+    3's classes after them, sorted, and only they are cut to keep the result within `MAX_TYPES` valid names. Without
+    a source (or over `MAX_SOURCE`) only rule 1 applies. On a failure, or when no jar can be listed, the names come
+    back as given. `cache` is the dict `used_members` takes (the same listing keys). Never raises."""
+    try:
+        return _resolve(jars, types, str(source or ""), own, float(timeout_s),
+                        cache if isinstance(cache, dict) else {})
+    except Exception as e:  # noqa: BLE001 - 바꾸지 못하면 받은 이름 그대로 묻는다
+        log.debug("framework type names not resolved (%s)", type(e).__name__)
+        return tuple(types or ())
+
+
+# a token before N that is not a type: N after it is a use, not a declaration
+_NOT_TYPE = frozenset({"return", "new", "throw", "case", "instanceof", "else", "import", "package", "extends",
+                       "implements", "throws", "yield", "assert", "default", "do", "try", "finally"})
+_TYPE_DECL = frozenset({"class", "interface", "enum", "record"})
+
+
+@dataclass
+class _Imports:
+    statics: set[str] = field(default_factory=set)            # `import static` names as written, `.*` kept
+    wildcards: set[str] = field(default_factory=set)          # `import a.b.*;` bases
+    singles: dict[str, str] = field(default_factory=dict)     # simple name -> full name of `import a.b.C;`
+    idents: set[str] = field(default_factory=set)             # identifier tokens of the code
+    declared: set[str] = field(default_factory=set)           # names the source declares (types, variables)
+
+
+def _imports(source: str, deadline: float) -> _Imports:
+    # 주석과 리터럴을 지운 소스의 토큰을 한 번 훑어 import 줄과 선언된 이름을 모은다
+    out = _Imports()
+    code = strip_java(source)
+    _check(deadline)
+    toks = [m.group(0) for m in _TOKEN.finditer(code)]
+    n = len(toks)
+    i = 0
+    while i < n:
+        if i % 16384 == 0:
+            _check(deadline)
+        t = toks[i]
+        prev = toks[i - 1] if i > 0 else ""
+        if t == "import" and prev != ".":
+            j = i + 1
+            static = j < n and toks[j] == "static"
+            if static:
+                j += 1
+            parts: list[str] = []
+            while j < n and len(parts) < _NAME_PARTS * 4:
+                if _ident(toks[j]) or (toks[j] == "*" and parts and parts[-1] == "."):
+                    parts.append(toks[j])
+                    j += 1
+                    if parts[-1] == "*":
+                        break
+                    if j < n and toks[j] == ".":
+                        parts.append(".")
+                        j += 1
+                        continue
+                break
+            if j < n and toks[j] == ";" and parts and parts[-1] != ".":
+                name = "".join(parts)
+                if static:
+                    out.statics.add(name)
+                elif name.endswith(".*"):
+                    out.wildcards.add(name[:-2])
+                elif "." in name:
+                    out.singles[name.rpartition(".")[2]] = name
+            i = max(j, i + 1)
+            continue
+        if _ident(t):
+            out.idents.add(t)
+            nxt = toks[i + 1] if i + 1 < n else ""
+            if prev in _TYPE_DECL and (i < 2 or toks[i - 2] != "."):
+                out.declared.add(t)
+            elif prev == "interface" and i > 1 and toks[i - 2] == "@":
+                out.declared.add(t)
+            elif ((_ident(prev) and prev not in _NOT_TYPE) or prev in (">", "]")) and nxt in ("=", ";", ",", ")", ":"):
+                out.declared.add(t)
+        i += 1
+    return out
+
+
+def _resolve(jars: Sequence[Path], types: Sequence[str], source: str, own: Sequence[str], timeout_s: float,
+             cache: dict) -> tuple[str, ...]:
+    given = tuple(types or ())
+    if timeout_s <= 0 or not given:
+        return given
+    deadline = time.monotonic() + timeout_s
+    cp = []
+    for p in valid_jar_paths(jars):
+        try:
+            if os.stat(p).st_size <= MAX_JAR_BYTES:
+                cp.append(p)
+        except OSError:
+            continue
+    if not cp:
+        return given
+    listing = _listing(cp, deadline, cache)
+    if not listing.where:
+        return given
+
+    def binary(name: str) -> str | None:
+        b = _binary_name(name, listing) if len(name) <= 512 else None
+        return b if b and valid_type_names([b]) == [b] else None
+
+    imp = _imports(source, deadline) if source and len(source) <= MAX_SOURCE else None
+    own_names = {str(x) for x in list(own or ())[:10_000]}
+    first: dict[str, None] = {}
+    wild: list[str] = []                        # rule 3 names, in the order given
+    for k, raw in enumerate(given):
+        if k % 256 == 0:
+            _check(deadline)
+        name = str(raw)
+        if name in first or name in wild:
+            continue
+        if binary(name):
+            first.setdefault(name, None)                        # 1
+        elif imp is not None and name in imp.statics:
+            owner = name[:-2] if name.endswith(".*") else name.rpartition(".")[0]
+            first.setdefault(owner if owner and binary(owner) else name, None)     # 2
+        elif imp is not None and name.endswith(".*") and name[:-2] in imp.wildcards:
+            wild.append(name)
+        else:
+            first.setdefault(name, None)                        # 4
+    if not wild or imp is None:
+        return tuple(first)
+    # 3. 와일드카드 하나마다 후보 클래스를 모은다. 목록은 한 번만, 길이에 비례해 훑는다
+    packages: dict[str, list[str]] = {}
+    nested: dict[str, list[str]] = {}
+    for i, cls in enumerate(listing.where):
+        if i % 16384 == 0:
+            _check(deadline)
+        pkg, _, simple = cls.rpartition(".")
+        if "$" not in simple:
+            packages.setdefault(pkg, []).append(cls)
+        else:
+            outer, _, inner = cls.rpartition("$")
+            if _ident(inner) and not inner[0] == "$":
+                nested.setdefault(outer, []).append(cls)
+    candidates: dict[str, list[tuple[str, str]]] = {}            # wildcard -> [(simple, class)]
+    for name in wild:
+        base = name[:-2]
+        b = binary(base)
+        found = nested.get(b, []) if b else packages.get(base, [])
+        if not found and not b:
+            first.setdefault(name, None)                        # neither a package nor a class of the jars
+            continue
+        candidates[name] = [(c.rpartition("$")[2] if b else c.rpartition(".")[2], c) for c in found]
+    seen: dict[str, int] = {}
+    for pairs in candidates.values():
+        for simple in {s for s, _ in pairs}:
+            seen[simple] = seen.get(simple, 0) + 1
+    taken: set[str] = set()
+    for pairs in candidates.values():
+        _check(deadline)
+        for simple, cls in pairs:
+            single = imp.singles.get(simple)
+            if (simple in imp.idents and seen[simple] == 1 and simple not in own_names
+                    and simple not in imp.declared and (single is None or single == cls.replace("$", "."))
+                    and valid_type_names([cls]) == [cls]):
+                taken.add(cls)
+    room = MAX_TYPES - len(valid_type_names(list(first)))
+    extra = [c for c in sorted(taken) if c not in first][:max(0, room)]
+    return (*first, *extra)
+
+
 # ---------------------------------------------------------------- the call
 
 def used_members(java_home: str, jars: Sequence[Path], types: Sequence[str], source: str, *,
@@ -1337,11 +1513,14 @@ def _used(java_home: str, jars: Sequence[Path], types: Sequence[str], source: st
         return MemberFacts()
     listing = _listing(cp, deadline, cache)
     requested: list[str] = []
+    missing: list[str] = []           # requested, but in none of the jars: "Simple.*" like an opaque type
     for t in names:
         b = _binary_name(t, listing)
         if b and b not in requested and valid_type_names([b]) == [b]:
             requested.append(b)
-    if not requested:
+        elif b is None and t not in missing and listing.where:
+            missing.append(t)         # only when some jar's file list was read: an unreadable jar says nothing
+    if not requested and not missing:
         return MemberFacts()
     src = _source_facts(str(source or ""), deadline)
     stamp = (str(javap), tuple((p, os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in cp))
@@ -1428,6 +1607,8 @@ def _used(java_home: str, jars: Sequence[Path], types: Sequence[str], source: st
     # 마지막 자식 뒤에도 읽지 못한 클래스는 읽지 못한 채로 두고 고른다
     sel = _select(src, requested, classes, absent | opaque, listing, deadline)
     sel.unresolved.update((t, "*") for t in opaque)
+    # 어느 jar에도 없는 요청 타입도 보여 주지 못한 타입으로 적는다
+    sel.unresolved.update((t, "*") for t in missing)
     facts = _render(classes, requested, sel, max_chars, max_member_chars, deadline)
     log.debug("framework members: shown=%d not_shown=%d chars=%d javap=%d", len(facts.shown), len(facts.not_shown),
               len(facts.text), children)

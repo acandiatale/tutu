@@ -2257,6 +2257,7 @@ class ConversionInfo(BaseModel):
     port_left: list[dict[str, str]] = Field(default_factory=list)
     port_left_total: int = 0                       # 목록을 줄이기 전의 전체 행 수
     port_commit: str = ""                          # 옮겨 쓴 결과를 담은 커밋. 반영하지 않았으면 빈 문자열이다
+    port_facts_unread: str = ""                    # 프레임워크 jar에서 아무것도 읽지 못한 이유(no-jar, no-javap). 읽었으면 빈 문자열이다
 
 
 class UpgradeInfo(BaseModel):

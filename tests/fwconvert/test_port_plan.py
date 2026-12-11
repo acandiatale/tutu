@@ -232,3 +232,62 @@ def test_framework_jars_are_existing_regular_files_only(tmp_path):
     link.symlink_to(jars[0])
     s.first.result.framework_types.jar_files.append(str(link))
     assert port.framework_jars(s.first) == jars
+
+
+def test_framework_jars_add_the_classifier_jars_after_without_duplicates(tmp_path):
+    s = Setup(tmp_path)
+    jars = port.framework_jars(s.first)
+    fw = s.first.result.framework_types
+    variant = tmp_path / "repo/com/example/fw/example-fw-core/1.0.0/example-fw-core-1.0.0-RELEASE.jar"
+    variant.write_bytes(b"PK\x05\x06" + b"\0" * 18)
+    fw.classifier_jars = [str(variant), str(jars[0]), str(variant), str(tmp_path / "missing.jar")]
+    assert port.framework_jars(s.first) == jars + [variant]
+    # a path that stopped being a regular file is dropped
+    variant.rename(variant.with_name("moved.jar"))
+    variant.mkdir()
+    assert port.framework_jars(s.first) == jars
+
+
+# ---------------------------------------------------------------- own_names (v2.1z-dx part 4b, pb-step)
+from types import SimpleNamespace  # noqa: E402
+
+
+def _first(carried=None, left=None):
+    return SimpleNamespace(result=SimpleNamespace(own=SimpleNamespace(carried=carried or {}, left=left or {})))
+
+
+def test_own_names_unite_the_carried_and_the_left_classes_of_one_package():
+    first = _first({"com.acme.web.A": "mod-a/src/main/java/com/acme/web/A.java",
+                    "com.acme.web.B": "mod-b/src/main/java/com/acme/web/B.java",
+                    "com.acme.other.C": "mod-a/src/main/java/com/acme/other/C.java"},
+                   {"com.acme.web.D": object(), "com.acme.webx.E": object(), "com.acme.web.sub.F": object()})
+    assert port.own_names(first, "com.acme.web") == ("A", "B", "D")
+    assert port.own_names(first, "com.acme.other") == ("C",)
+    assert port.own_names(first, "com.acme") == ()
+
+
+def test_own_names_of_the_default_package():
+    first = _first({"Main": "src/Main.java", "com.acme.A": "src/com/acme/A.java"})
+    assert port.own_names(first, "") == ("Main",)
+    assert port.own_names(first, "com.acme") == ("A",)
+
+
+@pytest.mark.parametrize("first", [None, object(), SimpleNamespace(result=None),
+                                   SimpleNamespace(result=SimpleNamespace(own=SimpleNamespace(carried=7, left="x")))])
+def test_own_names_of_a_broken_first_are_empty(first):
+    assert port.own_names(first, "com.acme") == ()
+
+
+def test_own_names_are_capped(monkeypatch):
+    monkeypatch.setattr(port, "OWN_NAMES_CAP", 3)
+    first = _first({f"p.C{i}": "x" for i in range(10)})
+    assert port.own_names(first, "p") == ("C0", "C1", "C2")
+
+
+def test_own_names_on_a_real_first_carry(tmp_path):
+    s = Setup(tmp_path)
+    own = s.first.result.own
+    names = set(own.carried) | set(own.left)
+    pkg = sorted(names)[0].rpartition(".")[0]
+    assert port.own_names(s.first, pkg) == tuple(sorted(n.rpartition(".")[2] for n in names
+                                                        if n.rpartition(".")[0] == pkg))

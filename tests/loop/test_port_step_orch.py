@@ -313,7 +313,7 @@ def test_a_skipped_port_ends_exactly_as_the_run_with_the_switch_off(cfg, tmp_pat
             d.pop(k, None)
         conv = d.get("conversion") or {}
         for k in ("port_status", "port_reason", "port", "ported", "ported_total", "port_left", "port_left_total",
-                  "port_commit"):
+                  "port_commit", "port_facts_unread"):
             conv.pop(k, None)
         return _normal(d, roots)
 

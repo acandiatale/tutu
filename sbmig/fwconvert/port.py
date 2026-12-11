@@ -1859,10 +1859,13 @@ def final_result(plan: PortPlan, applied: Applied) -> ConvertResult:
 
 def framework_jars(first: Any) -> list[Path]:
     """첫 옮기기가 읽은 프레임워크 jar 가운데 파일로 있는 것의 경로를 반환한다.
-    저장소에서 바이트로 읽은 jar는 파일이 없으므로 넣지 않는다."""
+    저장소에서 바이트로 읽은 jar는 파일이 없으므로 넣지 않는다.
+    분류자가 붙은 로컬 저장소 jar는 읽은 jar 뒤에 넣는다. 보통 파일만 넣고 같은 경로는 한 번만 넣는다."""
     out: list[Path] = []
     try:
-        for raw in getattr(_fw(first), "jar_files", None) or []:
+        fw = _fw(first)
+        raws = list(getattr(fw, "jar_files", None) or []) + list(getattr(fw, "classifier_jars", None) or [])
+        for raw in raws:
             p = Path(str(raw))
             try:
                 if stat.S_ISREG(os.lstat(p).st_mode) and p not in out:
@@ -1872,6 +1875,32 @@ def framework_jars(first: Any) -> list[Path]:
     except Exception:  # noqa: BLE001
         return out
     return out
+
+
+OWN_NAMES_CAP = 5_000            # own_names가 돌려주는 이름 수의 상한
+
+
+def own_names(first: Any, package: str) -> tuple[str, ...]:
+    """첫 옮기기가 아는 프로젝트 클래스 가운데 패키지가 ``package``인 것의 단순 이름을 반환한다.
+    옮긴 클래스와 남긴 클래스를 모두 본다. 이름순이고 5,000개까지다. 읽지 못하면 빈 튜플이다.
+
+    The same two maps `_Universe` reads (`first.result.own.carried` / `.left`, keys = full class names); a
+    package of "" means the default package (names without a dot)."""
+    try:
+        want = str(package)
+        own = _own(first)
+        names: set[str] = set()
+        for part in (getattr(own, "carried", None), getattr(own, "left", None)):
+            if not isinstance(part, Mapping):
+                continue
+            for full in part:
+                full = str(full)
+                pkg, _, simple = full.rpartition(".")
+                if pkg == want and simple:
+                    names.add(simple)
+        return tuple(sorted(names)[:OWN_NAMES_CAP])
+    except Exception:  # noqa: BLE001 - 읽지 못하면 아무 이름도 주지 않는다
+        return ()
 
 
 def adapt_candidate(view: Any, now: Any, name: str) -> Candidate | None:

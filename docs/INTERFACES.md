@@ -13835,7 +13835,7 @@ to the LLM (their behaviour may be guessed): …`; ko `  - 내용을 LLM에 보�
   rewrite likely, not proven; the report's "check the behaviour" list is unchanged.
 - No bodies in mode `adapt`, in the fix loop or in the bean-java step. No decompiler.
 - A framework jar that exists only as bytes read from the repository (no file on disk) gives neither signatures
-  nor bodies, as before; the prompt says the signatures are not available.
+  nor bodies, as before; the prompt says the signatures are not available (v2.1z-dx: the report says so too).
 - What a class file's constant holds is sent as it is, after `mask_text` (the mask's rules for plain text).
 - Selection is by name: a local method named like a framework method pulls that body in (harmless), and a member
   reached only through reflection or a string is not found.
@@ -13859,3 +13859,118 @@ annotations, a lambda of JDK 8 and a type lost to the cap; an honest class of 12
 that carry the real files' checksums for the remaining hostile cases), `tests/port/test_ask_members.py`,
 `tests/loop/test_port_step_members.py`, `tests/loop/test_port_members_border.py` (a class from the step through
 `port_record` to both reports), `tests/report/test_port_members_report.py`.
+
+## v2.1z-dx — the port finds the framework jar under its declared classifier, and a run that read nothing of the framework says so
+
+**Why.** A report of a real conversion showed the port's LLM guessing a constant's value and even return types:
+nothing of the framework had reached the question, with v2.1z-dw's readers in place or not. Three facts of the
+code, each silent:
+
+1. `sbmig/fwconvert/owncarry.py` `framework_types` looked for a framework artifact's jar in the local Maven
+   repository only under `<artifactId>-<version>.jar`. A project that declares the framework's modules with a
+   `<classifier>` has `<artifactId>-<version>-<classifier>.jar` there and no plain jar in any repository: no file
+   was found, and the port asked without signatures and without members.
+2. `sbmig/loop/port_step.py` read `build.java_home` only. With that setting blank, Maven runs with the
+   environment's `JAVA_HOME` and the port found no `javap`.
+3. Neither case left a log line, a record key or a report line.
+
+**Part 1: the classifier jar is a file the port may read.** `FrameworkTypes.classifier_jars`
+(`sbmig/fwconvert/carry.py`) holds the paths of jar files of the local Maven repository that carry a classifier a
+pom of the tree declares for a framework artifact whose jar `framework_types` did not find. Looked for only in the
+branch that found nothing for `(g, a, v)`, with a version and a local repository: for every classifier declared for
+`g:a` (dependency and dependencyManagement entries, properties resolved; a name of letters, digits, `.`, `_`, `-`,
+at most 64 characters, no `..`) the file `<local repository>/<g as folders>/<a>/<v>/<a>-<v>-<classifier>.jar`, taken
+when it is a regular file (no symlink) of at most the module's jar size limit. The artifact's note in
+`convert/carry.json` (`framework.notes`) then reads `<g>:<a>:<v>: no plain jar read; the local repository holds
+<a>-<v>-<classifier>.jar (declared classifier), given to the port's readers` (several jars taken for one
+artifact are named in that one note, joined by a comma). Any declared classifier is taken, `sources` or `tests`
+included: the readers find a class by its full name or do not. Coordinates that could take the path out of the
+repository are not looked up there at all, in this lookup and in the plain-jar lookup above it (`_repo_coords`: a
+groupId with an empty segment; an artifactId or version that is `.` or holds `..`; `/`, `\`, `:` or a control
+character in any of the three): a groupId that starts with a dot would otherwise become an absolute path, and on
+Windows so would a part that starts with a drive letter.
+`sbmig/fwconvert/port.py` `framework_jars` returns `jar_files`, then `classifier_jars` (regular files, no
+duplicate). **Nothing else changes:** which packages are the framework's (`packages`, `sources`, `by_package`,
+`by_name`), the report line about a framework library that could not be read, and what the carry leaves or carries
+are exactly as before, with one exception that follows from the guard: coordinates it refuses (a groupId such as
+`com.example..fw`, which the file system used to forgive) are no longer read from the local repository. A classifier jar is a variant of an artifact (it may hold tests or sources): the port may
+read a class file it finds there by its full name, but the framework's packages are not taken from it.
+
+**Part 2: the build's JDK, one log line, and the record and reports of a run that read nothing.**
+- `_java_home()`: `build.java_home`; when blank, `JAVA_HOME` of `build.env`, then of the process environment (the
+  JDK Maven then runs with).
+- One INFO line per run, when the step first resolves the jars:
+  `framework port: framework jars on disk=<n> javap=<found|missing>`. Always on.
+- The run-level port record (`port` of `convert/carry.json`) gets `facts_unread`: `"no-jar"` (no jar file) or
+  `"no-javap"` (jar files, no `javap`), only when a question in mode `port` was built for a class that has framework
+  types and the step could read neither signatures nor members for that reason. Absent otherwise; a run that read
+  the jar keeps its record and both reports byte for byte. `convert.port_bodies: false` alone does not set it
+  (signatures are still read when a jar and `javap` exist); without a jar file the key is set whatever that setting
+  says. The
+  reports read it from `ConversionInfo.port_facts_unread` (`sbmig/core/models.py`, `conversion` of report.json;
+  `""` when the jar was read, and a report.json written before this field renders as before).
+- Both reports, one line in the port section before the rewritten classes, only with that key. `en`:
+  `- sbmig could not read the framework's class files (<no framework jar on disk|no javap found for the build's
+  JDK>): the LLM was shown neither the signatures nor the contents of the framework's members and rewrote from the
+  source alone`. `ko` (the same text for both values): 「프레임워크 jar를 읽지 못해 프레임워크 클래스의 시그니처와
+  내용을 LLM에 보여 주지 못했습니다. LLM은 원본 소스만 보고 옮겨 썼습니다. 다시 작성한 클래스가 있다면 프레임워크가
+  해 주던 일을 추측으로 옮겼을 수 있으니 원본과 꼭 비교해 주세요.」 The line holds for every status of the port,
+  also when no rewritten class was kept.
+
+**Part 3: a requested type that no jar holds is named.** `sbmig/port/members.py` `used_members`: a type the caller
+asked for that is in none of the given jars (a type counted as the framework's that lives in another library) gets
+the label `Simple.*` in `not_shown`, like a type whose class file cannot be shown, and stands after `Not shown:` in
+the section. Before, such a class was asked without a word and its row in both reports looked like one where
+everything had been shown. A call in which every requested type is in a jar returns exactly what it returned.
+
+**Part 4: the readers are asked for the types behind a static import and a wildcard import.** A class's framework
+types are the names the carry's reference scan collected, an import as written: `pkg.Type.MEMBER` (a single static
+import), `pkg.Type.*` (a static wildcard import) or `pkg.*` (a package wildcard import) are not class names, so
+`javap` found nothing for them and the class was asked without a fact of the framework (present since v2.1z-dp
+for signatures). `sbmig/port/members.py` `resolve_types(jars, types, source="", *, own=(), timeout_s=5.0,
+cache=None)` turns such a name into class names of the jars, and only on evidence in the source's own import
+lines, which it reads itself: a name that is a class in the jars stays; a name the source imports with `static`
+(`Type.*`, `Type.MEMBER`) becomes `Type` when that is a class in the jars; a `base.*` the source imports with a
+plain `import base.*;` becomes the top-level classes of the package `base` (or the member classes of the class `base`) that
+the jars hold and whose simple name is an identifier of the source (comments and literals stripped), except a name
+the source means differently: one it imports by name from elsewhere, one of the project's classes in its own
+package (`own`, which the step fills from the `.java` files beside the class and from the carry's list of the
+project's classes: `sbmig/fwconvert/port.py` `own_names`), one the source declares as a type,
+a field, a variable or a parameter, or one that two wildcard packages both hold. Any other name stays as given, so
+a type that no jar holds keeps its `Simple.*` label, a nested one included. The names that were classes or static
+imports come first and are never cut; the result holds at most the 40 names both readers take.
+`sbmig/loop/port_step.py` resolves a class's names once (`PortDeps.types`) and asks both readers with the result.
+The carry's scan and decisions are not changed, and a class whose names are all class names gives both readers exactly the arguments it gave.
+
+### Limits
+
+- Still silent: `javap` failing or running out of time for a class (the log shows `shown=0 not_shown=0`, the prompt
+  says the signatures are not available, the reports say nothing), and a type no jar holds while
+  `convert.port_bodies` is false (no labels are made then); a wildcard import of a package that no jar holds,
+  and a class of a wildcard package that the source uses and no jar holds (its name cannot be told apart from
+  any other identifier); a class of a wildcard package that the evidence rules refuse (also a real use written
+  only after `? super` or `permits`); a class with more than 40 framework types (the readers take the first
+  40). A static import of a member of a class that no jar holds is labelled `MEMBER.*`, as if it were a type.
+- A wildcard import can still take a framework class where the source means something else of that simple
+  name that the source's own text does not show: a member type the class inherits from a supertype, a type
+  parameter, a lambda parameter, an array-form declarator (`String Util[]`) or an enum constant. The class's
+  signatures, and any member whose name the source calls on that name, are then shown under the framework's
+  name. All of these shapes need a wildcard import of a framework package that holds a class of exactly that
+  name.
+- The classifier jar must already be a file of the local Maven repository (an earlier Maven build of a project
+  that uses it put it there; the conversion's own build does not depend on the framework and downloads nothing
+  of it). A jar that no file holds is not downloaded: the run then says `facts_unread: no-jar`.
+- A framework dependency whose version the tree's poms cannot resolve (inherited from a parent outside the tree)
+  is not looked up at all (`no version to look it up by` in `framework.notes`): no version is guessed.
+- The framework's packages are still not taken from a classifier jar: a project whose framework jar is found only
+  that way keeps recognising framework classes by the configured packages or by name.
+- The readers of poms and version folders of the local repository (`_repo_pom` and the version listing behind
+  `transitive_artifacts`) still build their path from a pom's coordinates without the guard: they read a pom or
+  list a folder and hand no jar to `javap`.
+
+**Tests.** `tests/fwconvert/test_owncarry.py`, `tests/fwconvert/test_port_plan.py`, `tests/port/test_members.py`, `tests/port/test_import_forms_border.py` (a real
+JDK: the three import forms give the constant's value and the method's body),
+`tests/port/test_classifier_jar_border.py` (a real JDK: from a pom that declares a classifier, through
+`framework_types` and `framework_jars`, to signatures that hold the constant's value and the member text of the
+method), `tests/loop/test_port_step*.py`, `tests/loop/test_port_members_border.py`,
+`tests/report/test_port_members_report.py`.

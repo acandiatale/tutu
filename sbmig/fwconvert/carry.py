@@ -161,6 +161,7 @@ class FrameworkTypes:
     sources: list[str] = field(default_factory=list)    # 읽은 jar의 파일 이름
     notes: list[str] = field(default_factory=list)      # 읽지 못한 jar와 이유
     jar_files: list[str] = field(default_factory=list)  # 읽은 jar 가운데 파일로 있는 것의 경로
+    classifier_jars: list[str] = field(default_factory=list)  # 분류자가 붙은 jar 파일의 경로. 패키지는 읽지 않는다
 
     @property
     def by_package(self) -> bool:

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from sbmig.loop import convert as cv
 
 from ..report.test_convert_port_report import COUNTS, LEFT, en_part, ko_part, port_record, port_report
@@ -87,3 +89,24 @@ def test_an_empty_list_renders_both_reports_byte_for_byte_as_without_the_key(tmp
     assert _render(with_empty) == _render(without)
     en, ko = _render(without)
     assert "framework members whose" not in en and "프레임워크 멤버:" not in ko
+
+
+# ---------------------------------------------------------------- v2.1z-dx: nothing of the framework was read
+from sbmig.core.models import ConversionInfo  # noqa: E402
+
+
+
+def test_a_run_without_a_jar_reaches_both_reports_through_the_real_record(tmp_path, pcfg):
+    s = _scenario(tmp_path, pcfg, Members(), jars=())
+    s.answers[F0] = [ans()]
+    out = s.run()
+    assert out.facts_unread == "no-jar" and cv.port_record(out)["facts_unread"] == "no-jar"
+    info = ConversionInfo()
+    cv.apply_port(info, out)
+    assert info.port_facts_unread == "no-jar"
+    r = port_report(port_record(info.port_status, info.port_reason, ported=info.ported, left=info.port_left,
+                                counts=info.port, port_facts_unread=info.port_facts_unread))
+    assert ("- sbmig could not read the framework's class files (no framework jar on disk): the LLM was shown neither "
+            "the signatures nor the contents of the framework's members and rewrote from the source alone") \
+        in en_part(r).splitlines()
+    assert any(x.startswith("- 프레임워크 jar를 읽지 못해") for x in ko_part(r).splitlines())

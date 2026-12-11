@@ -119,7 +119,8 @@ from .markdown import IN_RESULT_KEYS as CARRY_IN_RESULT, REGISTERED_TWICE as CAR
 from .markdown import WITHHELD_NAME as CARRY_WITHHELD
 from .markdown import settings_carried, kept_placeholders
 from .markdown import (PORT_ASSUMPTIONS_MAX, PORT_LIST_MAX, PORT_TEXT_MAX, not_restored_count, port_counts,
-                       port_left_groups, port_members, port_recorded, port_rows, port_shown_totals)
+                       port_facts_unread, port_left_groups, port_members, port_recorded, port_rows,
+                       port_shown_totals)
 from .markdown import carried_class_kinds, fix_loop_ran, llm_text, port_ran
 from .markdown import JNDI_STAND_IN as CARRY_JNDI_STAND_IN
 from sbmig.loop.convert import FORCED_LINE
@@ -1336,6 +1337,12 @@ _PORT_UNCONFIRMED_LINE = re.compile(r"^framework conversion: the tree could not 
                                     r"(?P<sha>[0-9a-f]+) after the LLM rewrite")
 
 
+# 프레임워크 jar에서 아무것도 읽지 못한 실행에 붙이는 한 줄
+PORT_FACTS_UNREAD_KO = ("- 프레임워크 jar를 읽지 못해 프레임워크 클래스의 시그니처와 내용을 LLM에 보여 주지 못했습니다. LLM은 "
+                        "원본 소스만 보고 옮겨 썼습니다. 다시 작성한 클래스가 있다면 프레임워크가 해 주던 일을 추측으로 "
+                        "옮겼을 수 있으니 원본과 꼭 비교해 주세요.")
+
+
 def _port_names_ko(values: list[str]) -> str:
     shown = ", ".join(md_span(x, 200) for x in values[:PORT_LIST_MAX])
     return shown + (f" 외 {len(values) - PORT_LIST_MAX}개" if len(values) > PORT_LIST_MAX else "")
@@ -1410,6 +1417,9 @@ def port_lines(r: RunReport) -> list[str]:
                f"클래스는 「{LEFT_TITLE_KO}」에도 있습니다. 하던 일이 필요하면 프레임워크 없이 직접 작성해 주세요.")
     why = PORT_REASON_KO.get(code) or (f"까닭({md_span(code, 60)}) 때문에" if code else "")
     L = [f"### {PORT_TITLE_KO}", ""]
+    if port_facts_unread(r):
+        # 이유 코드는 기록과 로그에만 남긴다. 신청자에게는 같은 문장 하나로 알린다
+        L += [PORT_FACTS_UNREAD_KO, ""]
     if status == "applied":
         lead = (f"옛 프레임워크를 써서 결과 프로젝트에 넣지 못했던 클래스 {n['candidates']}개 가운데 {n['ported']}개를 "
                 "LLM이 프레임워크 없이 다시 작성해 넣었습니다.")

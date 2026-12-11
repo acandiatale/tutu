@@ -371,3 +371,33 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the check now refuses (here 6 of 10,215 classes of four plain Java libraries) before accepting it.
   And even the prompt before told the truth in its own way: the models wrote an assumption line for the
   separator they guessed. The report already carried the warning; nobody had been pointed at it.
+  **Corrected the same day (v2.1z-dx): the readers were right and nothing reached them.** The user sent the
+  report of the real conversion: the LLM had guessed even return types. Three silent facts of the code: the
+  framework jar was looked for in the local repository only as `<a>-<v>.jar`, and the company's poms declare
+  the framework's modules with a `<classifier>` (a fact that stood in my own notes since 2026-11-26); the step
+  read `build.java_home` only, although Maven falls back to `JAVA_HOME`; and no log line, record key or report
+  line said that the port had asked without any fact of the framework. Rules: (6) a jar the local repository
+  holds under the classifier a pom declares is a FILE THE PORT MAY READ (`FrameworkTypes.classifier_jars`),
+  never evidence for which packages are the framework's (a classifier jar is a variant: tests, sources);
+  nothing about the carry changes. (7) Coordinates from a pom are untrusted when they become a path: a
+  groupId that starts with a dot made `local_repo / g.replace(".", "/")` an absolute path (review found it in
+  the new lookup AND in the plain-jar lookup that had fed `javap` since v2.1z-dp). (8) A run that read nothing
+  says so in three places: `framework port: framework jars on disk=<n> javap=<found|missing>`, `facts_unread`
+  in the record, one line at the top of the port section of both reports; a run that read the jar keeps every
+  byte. (9) A requested type that no jar holds is NAMED (`Simple.*`), like a type that cannot be shown: the
+  reviewer followed one such class to the end and found the prompt saying "not available" and both reports
+  saying nothing, the very silence this increment was for, one case over. Still silent, and written as a
+  limit: a `javap` failure or timeout for a class, and labels with `convert.port_bodies` off. (10) What the
+  readers are asked for must be CLASS names: the carry's scan hands over imports as written, and a static
+  import (`Type.MEMBER`, `Type.*`) or a package wildcard is no class; `resolve_types` turns it into classes
+  of the jars ONLY on evidence in the source's own import lines, and a doubt means the name is not taken. Its
+  first build decided by the jars' class lists alone and the reviewer showed three wrong facts within
+  minutes (an absent nested type became its outer class; a wildcard took a framework class where the source
+  meant the project's own class of that name, or a field of that name): a fix for "nothing shown" is where a
+  wrong fact gets in, so rule (1) is checked again on every such fix. The carry's scan stays as it is. Not built:
+  downloading a jar no file holds, guessing a version the tree cannot resolve.
+  **Lesson:** v2.1z-dw was measured on a made-up framework whose jar lay where the code looked, reviewed three
+  times for hostile class files, and shipped without one question: does the company's jar reach the reader?
+  When a feature reads something from the user's environment, trace the path from that environment's known
+  shape (my notes had it) to the reader's input before building the reader, and make "nothing was read" loud
+  from the first version. The border test of this increment starts at a pom, not at a jar path.

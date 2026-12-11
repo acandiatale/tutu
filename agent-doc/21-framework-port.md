@@ -43,19 +43,19 @@
 ## 3. LLM 에 주는 것과 가리는 것
 
 요청의 role 값은 `port` 하나다. 사용자 메시지 첫 줄은 `port: <클래스 전체 이름>`(빌드 오류 뒤 옮길 수 있게 된 다른 클래스를 고칠 때는
-`adapt: <이름>`)이다. 재생 픽스처는 `replay_role: port` 값, 그리고 이 줄을 찾는 `match` 값으로 답을 고른다.
+`adapt: <이름>`). 재생 픽스처는 `replay_role: port` 와 이 줄을 찾는 `match` 로 답을 고른다.
 
 - 클래스 소스와 패키지 경로(`com/example/Foo.java`).
-- 쓰는 프레임워크 타입의 공개 시그니처와 상수 값: 옮기기가 읽은 jar 파일에 `build.java_home` 의 JDK 로
-  `javap -public -constants` 실행, 타입 40개, 12,000자까지. jar 파일이 없으면(저장소에서 바이트로 읽음) 주지 않고 프롬프트가
-  그렇다고 말한다.
+- 쓰는 프레임워크 타입의 공개 시그니처와 상수 값: 읽은 jar 파일과 로컬 저장소의 분류자 jar(pom 의 `<classifier>`)에
+  빌드 JDK 로 `javap -public -constants` 실행, 타입 40개, 12,000자까지. static, 와일드카드 임포트는 jar 의 클래스로
+  풀어 묻는다. jar 파일이 없으면 주지 않고 보고서와 로그 `framework jars on disk=` 가 알린다.
 - 클래스가 쓰는 프레임워크 멤버의 본문(`javap -c` 바이트코드, `convert.port_bodies`): 소스가 부르는 메서드, 생성자, static
-  초기화, 그 본문이 부르는 프레임워크 메서드. 문자열 값은 클래스 파일에서 읽는다. 상한을 넘거나 확인하지 못한 멤버는 `Not shown:` 줄에
-  이름만 둔다(클래스째면 `타입.*`).
-- 그 클래스의 Bean 정의: 이름과 개수만(속성 이름, 생성자 인자 수, init / destroy / factory 메서드). 값은 주지 않는다.
-- 어노테이션 대응표는 규칙에 `annotation_mapping` 항목이 있을 때만 보낸다. 지금 기본 규칙(`knowledge/fwconvert/rules.yml`)에는
-  그 항목이 없어서 보내지 않는다.
-- 그 클래스가 가리키는 다른 소스 8개까지(이번 실행에서 받아들인 클래스 먼저, 다음에 옮긴 클래스, 모두 합쳐 48,000자).
+  초기화, 그 본문이 부르는 프레임워크 메서드. 문자열 값은 클래스 파일에서 읽는다. 상한을 넘거나 확인하지 못했거나 jar 에 없는
+  멤버는 `Not shown:` 줄에 이름만 둔다(클래스째면 `타입.*`).
+- 그 클래스의 Bean 정의: 이름과 개수만(속성 이름, 생성자 인자 수, init / destroy / factory 메서드). 값은 없다.
+- 어노테이션 대응표는 규칙에 `annotation_mapping` 항목이 있을 때만 보낸다. 기본 규칙(`knowledge/fwconvert/rules.yml`)에는
+  없다.
+- 그 클래스가 가리키는 다른 소스 8개까지(이번 실행에서 받아들인 클래스 먼저, 다음에 옮긴 클래스, 모두 48,000자).
 - 대상: Java 21, 실행의 Spring Boot 버전, `jakarta.*`. 가정 문장의 언어는 보고서 언어다.
 - 소스, 다른 소스, 앞 답은 `sbmig/fix/prompt_mask.py` 의 `mask_file_text` 함수를, 문제 문장과 시그니처는 `mask_text`
   함수를 거친다(가리는 모양은 10절).
@@ -232,7 +232,7 @@
   보고 답을 받지 않는다.
 - 레시피가 옮긴 Bean 설정 파일 안의 `javax` 클래스 이름을 바꾸면(예: `javax.validation.Validation`) 그 파일이 전환
   커밋과 달라져 Bean 은 하나도 되살리지 않는다.
-- 프레임워크 시그니처와 멤버 본문은 디스크의 jar 파일에서만 읽는다. 본문을 줘도 동작이 같다는 보장은 아니다.
+- 시그니처와 멤버 본문은 디스크의 jar 파일에서만 읽는다. 본문을 줘도 동작이 같다는 보장은 아니다.
 - 되돌린 뒤 확인 빌드가 돌지 않았거나 통과하지 않았으면 디스크의 산출물은 마지막 포트 빌드의 것이다.
 - 전환 커밋과 실행 끝 사이에 파드가 죽으면 `convert/asis/` 폴더가 실행 폴더에 남는다.
 - 전환이 남긴 클래스의 호출부용 생성 코드, 클래스가 스스로 읽는 classpath 자원, `web.xml` 등록은 다루지 않는다.
@@ -275,7 +275,7 @@
 | 클래스는 들어왔는데 Bean 이 없다 | `own_left` 의 `bean:not-restored` | 레시피나 수정 루프가 그 설정 파일을 바꿨다 |
 | 시작할 때 Bean 오류 | 「프레임워크를 쓰던 클래스를 옮겨 쓴 결과」, LLM 의 가정 | 되살린 Bean 이 참조하는 것이 결과에 없다 |
 | `convert-port-unconfirmed` | 인계 첫 줄의 커밋 | 되돌리기 뒤 트리가 깨끗하지 않았다 |
-| 구분자나 기본값이 원본과 다르다 | 보고서의 「보여 주지 못한 프레임워크 멤버」 줄, 로그 `framework members shown=` | 본문이 상한을 넘었거나 jar 가 디스크에 없다 |
+| 구분자나 기본값이 원본과 다르다 | 보고서의 「보여 주지 못한 프레임워크 멤버」 줄, 로그 `framework jars on disk=` | 본문이 상한을 넘었거나 jar 가 디스크에 없다 |
 
 ## 14. 고칠 자리
 
@@ -295,6 +295,6 @@
 
 ```
 grep -n "REASONS\|LEFT_WHYS\|def run_port" sbmig/loop/port_step.py   # 이유 코드와 단계 순서
-grep -n "members shown" sbmig/loop/port_step.py   # 멤버 본문 로그 줄
+grep -n "jars on disk" sbmig/loop/port_step.py   # jar 로그 줄
 grep -n "convert_port" sbmig/loop/*.py   # 저널 이벤트
 ```

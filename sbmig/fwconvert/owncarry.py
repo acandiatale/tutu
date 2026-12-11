@@ -10,7 +10,9 @@ plus every artifact of the same groupId; an artifact a pom of the tree builds is
 from the tree (a bundled ``*.jar`` by file name or by its ``pom.properties``), else the Maven local repository as a
 file, else the caller's ``jar_bytes`` (``RepositoryLookup.jar_bytes``: the repository set, 20 MB cap). The packages of
 the ``.class`` entries are the framework's packages (``ENTRY_CAP`` entries per jar, ``JAR_MAX_BYTES`` per file);
-``framework_packages`` prefixes are added. Only when no jar was read and nothing is configured the display name
+``framework_packages`` prefixes are added. An artifact found nowhere whose pom declares a ``<classifier>`` gets the
+path of ``<a>-<v>-<classifier>.jar`` of the local repository in ``classifier_jars`` (the port's ``javap`` input only,
+never package evidence). Only when no jar was read and nothing is configured the display name
 decides (``FrameworkTypes.by_name``), with ONE skipped line; with no name either nothing is set aside and the line
 says so.
 
@@ -192,7 +194,7 @@ def _walk(root: Path) -> Iterable[tuple[str, Path]]:
 def _regular(path: Path) -> bool:
     try:
         return stat.S_ISREG(os.lstat(path).st_mode)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -511,6 +513,60 @@ def framework_artifacts(tree: PomTree, match: Callable[[str, str], bool] | None)
     return [(k.split(":", 1)[0], k.split(":", 1)[1], v) for k, v in sorted(seen.items())]
 
 
+_CLASSIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def declared_classifiers(tree: PomTree) -> dict[str, set[str]]:
+    """트리의 pom이 의존성마다 선언한 분류자를 ``groupId:artifactId``별로 모아 반환한다.
+    풀리지 않는 값과 이름 규칙에 맞지 않는 값은 넣지 않는다.
+
+    Dependency and dependencyManagement entries of every pom, resolved with ``tree.resolve`` like
+    ``framework_artifacts``; a name must match ``_CLASSIFIER`` and hold no ``..`` (a pom is untrusted input)."""
+    out: dict[str, set[str]] = {}
+    for pom in tree.poms:
+        for d in pom.deps + pom.managed:
+            c = tree.resolve(pom, (getattr(d, "classifier", None) or "").strip()).strip()
+            if not c or ".." in c or not _CLASSIFIER.fullmatch(c):
+                continue
+            g, a = tree.resolve(pom, d.group_id), tree.resolve(pom, d.artifact_id)
+            if a:
+                out.setdefault(f"{g}:{a}", set()).add(c)
+    return out
+
+
+def _repo_coords(g: str, a: str, v: str) -> bool:
+    """좌표로 만든 로컬 저장소 경로가 그 버전 폴더 안에 머물면 True를 반환한다.
+    pom은 믿을 수 없는 입력이라 빈 조각과 경로 구분자와 상위 폴더 표기를 막는다.
+
+    ``g``: non-empty, every ``.``-separated segment non-empty without ``/`` or ``\\`` (a leading, trailing or double
+    dot would make an absolute path or ``//``); ``a`` and ``v``: non-empty, not ``.``, without ``/``, ``\\`` or
+    ``..``; none of the three holds ``:`` (a Windows drive) or a control character (a NUL makes ``os.lstat`` raise)."""
+    if any(":" in x or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in x) for x in (g, a, v)):
+        return False
+    if not g or any(not seg or "/" in seg or "\\" in seg for seg in g.split(".")):
+        return False
+    return all(part and part != "." and "/" not in part and "\\" not in part and ".." not in part for part in (a, v))
+
+
+def _classifier_jars(local_repo: Path, g: str, a: str, v: str, classifiers: Iterable[str]) -> list[Path]:
+    """로컬 저장소의 버전 폴더에서 선언된 분류자가 붙은 jar 파일을 분류자 이름 순서로 반환한다.
+    링크가 아닌 보통 파일이고 크기가 상한 이하인 것만 넣는다. 파일 내용은 읽지 않는다."""
+    if not _repo_coords(g, a, v):
+        return []
+    out: list[Path] = []
+    for c in sorted(set(classifiers)):
+        if ".." in c or not _CLASSIFIER.fullmatch(c):
+            continue
+        f = local_repo / g.replace(".", "/") / a / v / f"{a}-{v}-{c}.jar"
+        try:
+            st = os.lstat(f)
+        except (OSError, ValueError):
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_size <= JAR_MAX_BYTES:
+            out.append(f)
+    return out
+
+
 def _safe_match(match: Callable[[str, str], bool], g: str, a: str) -> bool:
     try:
         return bool(match(g, a))
@@ -684,7 +740,17 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
                     jar_bytes: Callable[[str, str, str], bytes | None] | None = None) -> FrameworkTypes:
     """프레임워크가 제공하는 패키지를 찾아 ``FrameworkTypes``로 반환한다.
     프레임워크 jar를 프로젝트 안, 로컬 Maven 저장소, 저장소 조회기 순서로 찾아 읽는다.
-    읽은 jar도 설정한 패키지도 없으면 이름으로 판단하는 결과를 반환한다. 예외를 던지지 않는다."""
+    읽은 jar도 설정한 패키지도 없으면 이름으로 판단하는 결과를 반환한다. 예외를 던지지 않는다.
+    jar를 찾지 못한 아티팩트는 pom이 선언한 분류자가 붙은 로컬 저장소 jar의 경로만 ``classifier_jars``에 남긴다.
+    분류자 jar는 테스트나 소스를 담은 변형일 수 있어서 프레임워크 패키지는 그 jar에서 읽지 않는다.
+
+    Classifier jars (docs/INTERFACES.md "v2.1z-dx" part 1): only when nothing was read for ``(g, a, v)``, ``v`` and
+    ``local_repo`` are given, every classifier the tree's poms declare for ``g:a`` (``declared_classifiers``) names
+    ``<local_repo>/<g as folders>/<a>/<v>/<a>-<v>-<classifier>.jar``; a regular file (no link) not larger than
+    ``JAR_MAX_BYTES`` is appended to ``classifier_jars`` and the artifact's note says so. Its content is not read here:
+    the port may read a class file it finds there by its full name (``sbmig.port.signatures`` / ``members`` treat
+    every jar as hostile input), but ``packages``, ``sources``, ``jar_files`` and the by-name decision never come
+    from it."""
     fw = FrameworkTypes(prefixes=tuple(sorted({str(p).strip().rstrip(".") for p in prefixes if str(p).strip()})),
                         name=str(name or "").strip())
     arts, notes = transitive_artifacts(framework_artifacts(tree, match), match, local_repo)
@@ -693,6 +759,7 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
     root = Path(src_root)
     bundled = _bundled_jars(root) if (arts or match is not None) else []
     coords: dict[str, set[str]] = {}       # 프로젝트 안 jar의 pom.properties 좌표. 한 번만 읽는다
+    classifiers = declared_classifiers(tree) if (arts and local_repo is not None) else {}
     for g, a, v in arts:
         data, where = None, ""
         where_file: Path | None = None      # 읽은 jar가 파일이면 그 경로다
@@ -714,7 +781,7 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
                     if data is not None:
                         where, where_file = rel, path
                         break
-        if data is None and v and local_repo is not None:
+        if data is None and v and local_repo is not None and _repo_coords(g, a, v):
             f = Path(local_repo) / g.replace(".", "/") / a / v / f"{a}-{v}.jar"
             if _regular(f):
                 data, err = _read_capped(f, JAR_MAX_BYTES)
@@ -731,6 +798,14 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
             where = f"{a}-{v}.jar (repository)" if data else ""
         if data is None:
             # 다른 파일 이름으로 들어 있는 jar는 아래에서 jar 규칙으로 따로 읽는다
+            found = _classifier_jars(Path(local_repo), g, a, v, classifiers.get(f"{g}:{a}", set())) \
+                if (v and local_repo is not None) else []
+            if found:
+                fw.classifier_jars.extend(str(f) for f in found)
+                fw.notes.append(f"{g}:{a}:{v}: no plain jar read; the local repository holds "
+                                + ", ".join(f.name for f in found)
+                                + " (declared classifier), given to the port's readers")
+                continue
             fw.notes.append(f"{g}:{a}{':' + v if v else ''}: no jar found under its artifact name or coordinates"
                             + ("" if v else " (no version to look it up by)"))
             continue

@@ -1425,6 +1425,10 @@ PORT_TITLE = "Classes rewritten from the framework"
 PORT_LIST_MAX = 20                            # 함께 만든 파일과 되살린 Bean을 한 클래스에 보여 줄 최대 개수
 PORT_ASSUMPTIONS_MAX = 8                      # 한 클래스에 보여 줄 LLM의 가정 최대 개수
 PORT_TEXT_MAX = 300                           # LLM이 쓴 문장 하나의 최대 글자 수
+# 프레임워크 jar에서 아무것도 읽지 못한 실행의 한 줄과 그 이유
+PORT_FACTS_UNREAD_EN = ("- sbmig could not read the framework's class files ({why}): the LLM was shown neither the "
+                        "signatures nor the contents of the framework's members and rewrote from the source alone")
+PORT_FACTS_UNREAD_WHY_EN = {"no-jar": "no framework jar on disk", "no-javap": "no javap found for the build's JDK"}
 PORT_MEMBERS_MAX = 10                         # 내용을 보여 주지 못한 프레임워크 멤버를 한 클래스에 보여 줄 최대 개수
 PORT_COUNT_KEYS = ("candidates", "asked", "ported", "unlocked", "left", "builds", "llm_calls", "beans",
                    "context_files", "helpers", "renamed", "adapted")
@@ -1560,6 +1564,12 @@ def port_counts(r: RunReport) -> dict[str, int]:
     raw = getattr(getattr(r, "conversion", None), "port", None) or {}
     raw = raw if isinstance(raw, dict) else {}
     return {k: _int(raw.get(k)) for k in PORT_COUNT_KEYS}
+
+
+def port_facts_unread(r: RunReport) -> str:
+    """프레임워크에서 아무것도 읽지 못한 이유(no-jar, no-javap)를 반환한다. 읽었거나 모르는 값이면 빈 문자열이다."""
+    value = getattr(getattr(r, "conversion", None), "port_facts_unread", "")
+    return value if isinstance(value, str) and value in PORT_FACTS_UNREAD_WHY_EN else ""
 
 
 def _texts(v: object) -> list[str]:
@@ -1704,6 +1714,9 @@ def port_lines(r: RunReport) -> list[str]:
     rows = port_rows(r)
     shown, total, left_shown, left_total = port_shown_totals(r)
     L = [f"### {PORT_TITLE}", ""]
+    unread = port_facts_unread(r)
+    if unread:
+        L += [PORT_FACTS_UNREAD_EN.format(why=PORT_FACTS_UNREAD_WHY_EN[unread]), ""]
     if status == "applied":
         sha = str(c.port_commit or "").strip()
         L += [f"`convert.port`: the LLM rewrote {n['ported']} of the {_count_en(n['candidates'], 'class', 'classes')} "

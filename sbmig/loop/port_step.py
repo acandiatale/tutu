@@ -12,6 +12,22 @@ v2.1z-dw: with `convert.port_bodies` on, a class asked in mode `port` also gets 
 (`sbmig.port.members.used_members`) once per class, with the run's cache; the text goes into `PortRequest.members`
 (no section when empty or on any exception), one INFO line per class gives the counts, and a taken class's row
 carries `members_not_shown` (at most 40 labels, key absent when empty). No bytecode is written by the step.
+
+v2.1z-dx: `_java_home` falls back to `build.env` `JAVA_HOME`, then the process's `JAVA_HOME` (the JDK Maven runs
+with). The jars are resolved once per run (`_framework_jars`), which logs `framework jars on disk=<n>
+javap=<found|missing>`. When a question in mode `port` is built for a class with framework types and there is no
+jar file (`no-jar`) or no `javap` (`no-javap`), `PortOutcome.facts_unread` says so; `port_record` and the reports
+show it. `PortDeps.javap` = `sbmig.port.signatures.javap_tool`; a `PortDeps` built without it uses that real
+function too (it only looks at a folder).
+
+v2.1z-dx part 4b: a candidate's `framework_types` are import names as written (a static import of a member, a
+`.*` form). `_types` asks `PortDeps.types` (`sbmig.port.members.resolve_types`) once per class for the type names
+behind them, with the class source, the run's jars and `member_cache`; `_signatures` and `_members` both read
+that result. No resolver, no jar file or an exception = the names as given. `PortRequest.framework_types`,
+`_note_unread`, the log lines and the record keep the names as given. A resolver that takes `own` also gets the
+simple names of the project's classes of the class's package (`_own_names`): the `.java` files beside the as-is
+file (helper files an answer added there left out) united with `port.own_names(first, package)` when the port
+module has it (a split package across roots or modules); at most `OWN_NAMES_CAP`; either half may fail alone.
 """
 from __future__ import annotations
 
@@ -20,10 +36,11 @@ import importlib
 import inspect
 import json
 import logging
+import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -33,6 +50,7 @@ MAX_BUILDS = 3                   # 옮겨 쓴 결과를 빌드하는 횟수의 �
 CONTEXT_FILES = 8                # 질문에 함께 보내는 다른 소스 파일 수의 상한
 CONTEXT_CHARS = 48_000           # 함께 보내는 소스의 전체 글자 수 상한
 PROBLEM_CHARS = 4_000            # 다시 물을 때 보내는 문제 설명의 글자 수 상한
+OWN_NAMES_CAP = 5_000           # 같은 패키지 클래스 이름을 resolve_types에 넘기는 수의 상한
 MEMBERS_NOT_SHOWN_CAP = 40       # 기록에 남기는 보여 주지 못한 멤버 라벨 수의 상한
 
 # 단계가 옮겨 쓰지 못한 클래스에 남기는 이유 코드. 두 보고서가 모두 설명한다
@@ -45,6 +63,8 @@ REASONS = ("tree-dirty", "no-llm", "recarry-failed", "view-differs", "layout-cha
 HOWS = ("ported", "unchanged", "renamed", "adapted")       # 클래스가 결과에 들어간 방법
 # convert_port_try 저널의 status 값. taken과 refused는 단계가 답을 어떻게 했는지, 나머지는 답 자체의 상태다
 TRY_STATUSES = ("taken", "refused", "blocked", "invalid", "no-answer", "llm-error")
+# 프레임워크에서 아무것도 읽지 못한 이유. no-jar는 jar 파일이 없을 때, no-javap는 javap가 없을 때다
+FACTS_UNREAD = ("no-jar", "no-javap")
 # 다시 계산한 옮기기가 클래스를 남긴 이유와 단계의 이유 코드. 나머지는 invalid-answer로 남긴다
 _ROW_WHY = {"refers-to-left": "needs-left-class", "uses-framework": "still-uses-framework",
             "collision": "collision", "port-failed": "build-failed"}
@@ -58,6 +78,8 @@ class PortDeps:
     ask: Any                             # sbmig.port.ask 모듈 (PortRequest, PortFile, ask)
     signatures: Callable[..., str]       # sbmig.port.signatures.public_signatures
     members: Callable[..., Any] | None = None   # sbmig.port.members.used_members. 없으면 바이트코드 절을 넣지 않는다
+    javap: Callable[[str], Any] | None = None   # sbmig.port.signatures.javap_tool. 없으면 그 함수를 직접 찾는다
+    types: Callable[..., Sequence[str]] | None = None   # sbmig.port.members.resolve_types. 없으면 이름을 그대로 쓴다
 
 
 def load_deps() -> PortDeps:
@@ -68,7 +90,8 @@ def load_deps() -> PortDeps:
     sig = importlib.import_module("sbmig.port.signatures")
     members = importlib.import_module("sbmig.port.members")
     return PortDeps(recarry=pipeline.recarry, port=port, ask=ask, signatures=sig.public_signatures,
-                    members=members.used_members)
+                    members=members.used_members, javap=sig.javap_tool,
+                    types=getattr(members, "resolve_types", None))
 
 
 @dataclass
@@ -88,6 +111,7 @@ class PortOutcome:
     results: list[Any] = field(default_factory=list)
     final_result: Any = None
     seconds: float = 0.0
+    facts_unread: str = ""                               # FACTS_UNREAD 가운데 하나. 읽었거나 묻지 않았으면 빈 문자열
 
 
 class _Abort(Exception):
@@ -96,6 +120,11 @@ class _Abort(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def _takes_keyword(fn: Any, name: str) -> bool:
+    from sbmig.loop.callee import takes_keyword
+    return takes_keyword(fn, name)
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
@@ -178,6 +207,8 @@ class _Step:
         self.by_name: dict[str, Any] = {}
         self.jars: list[Path] | None = None
         self.sigs: dict[tuple[str, ...], str] = {}
+        self.javap_found: bool | None = None             # 이번 실행의 JDK에 javap가 있는지. 처음 jar를 찾을 때 정한다
+        self.resolved: dict[str, tuple[str, ...]] = {}    # 클래스마다 두 읽기에 넘길 타입 이름
         self.member_cache: dict[Any, Any] = {}           # used_members가 클래스 사이에 다시 쓰는 캐시
         self.facts: dict[str, tuple[str, tuple[str, ...]]] = {}   # 클래스마다 (바이트코드 절, 보여 주지 못한 라벨)
         self.created: set[str] = set()                   # 반영이 새로 만들고 아직 되돌리지 않은 결과 경로
@@ -293,18 +324,125 @@ class _Step:
             return None
 
     def _java_home(self) -> str:
-        return str(getattr(getattr(self.cfg, "build", None), "java_home", "") or "")
+        """javap를 찾을 JDK 폴더를 반환한다. build.java_home이 비어 있으면 Maven이 쓰는 JAVA_HOME을 쓴다."""
+        build = getattr(self.cfg, "build", None)
 
-    def _signatures(self, cand: Any) -> str:
-        types = tuple(getattr(cand, "framework_types", None) or ())
+        def given(value: Any) -> str:
+            text = str(value or "").strip() if isinstance(value, (str, os.PathLike)) or value is None else ""
+            return "" if text.lower() == "null" else text
+        home = given(getattr(build, "java_home", None))
+        if not home:
+            env = getattr(build, "env", None)
+            home = given(env.get("JAVA_HOME")) if isinstance(env, Mapping) else ""
+        return home or given(os.environ.get("JAVA_HOME"))
+
+    def _framework_jars(self) -> list[Path]:
+        """프레임워크 jar 파일 목록을 반환한다. 실행마다 한 번만 찾고, 찾을 때 jar 수와 javap가 있는지를 로그에 남긴다."""
+        if self.jars is None:
+            try:
+                self.jars = list(self.deps.port.framework_jars(self.first) or [])
+            except Exception as e:  # noqa: BLE001 - jar를 찾지 못하면 jar가 없는 것으로 본다
+                log.debug("framework port: framework jars not resolved (%s)", type(e).__name__)
+                self.jars = []
+            self.javap_found = self._javap_found()
+            log.info("framework port: framework jars on disk=%d javap=%s", len(self.jars),
+                     "found" if self.javap_found else "missing")
+        return self.jars
+
+    def _javap_found(self) -> bool:
+        fn = self.deps.javap
+        try:
+            if not callable(fn):
+                fn = importlib.import_module("sbmig.port.signatures").javap_tool
+            return fn(self._java_home()) is not None
+        except Exception as e:  # noqa: BLE001 - 찾지 못하면 javap가 없는 것으로 본다
+            log.debug("framework port: javap not looked up (%s)", type(e).__name__)
+            return False
+
+    def _note_unread(self, cand: Any) -> None:
+        """port 모드 질문을 만들 때 프레임워크에서 아무것도 읽을 수 없으면 그 이유를 결과에 남긴다."""
+        if self.out.facts_unread or not tuple(getattr(cand, "framework_types", None) or ()):
+            return
+        jars = self._framework_jars()
+        if not jars:
+            self.out.facts_unread = "no-jar"
+        elif not self.javap_found:
+            self.out.facts_unread = "no-javap"
+
+    def _types(self, cand: Any, source: str) -> tuple[str, ...]:
+        """시그니처와 바이트코드를 물을 프레임워크 타입 이름을 반환한다. 클래스마다 한 번만 정한다.
+        static import나 `.*` import로 적힌 이름은 jar에 있는 클래스 이름으로 바꾼다. 바꾸지 못하면 적힌 그대로다."""
+        name = cand.name
+        if name in self.resolved:
+            return self.resolved[name]
+        given = tuple(str(x) for x in (getattr(cand, "framework_types", None) or ()))
+        out = given
+        fn = self.deps.types
+        if given and callable(fn):
+            try:
+                jars = self._framework_jars()
+                if jars:
+                    kw: dict[str, Any] = {"cache": self.member_cache}
+                    if _takes_keyword(fn, "own"):
+                        kw["own"] = self._own_names(cand)
+                    got = tuple(str(x) for x in (fn(jars, list(given), source, **kw) or ()))
+                    out = got or given
+            except Exception as e:  # noqa: BLE001 - 바꾸지 못하면 적힌 이름을 그대로 쓴다
+                log.debug("framework port: framework types not resolved (%s)", type(e).__name__)
+                out = given
+        self.resolved[name] = out
+        return out
+
+    def _own_names(self, cand: Any) -> tuple[str, ...]:
+        """클래스와 같은 패키지에 있는 프로젝트 클래스의 단순 이름을 반환한다.
+        as-is 파일 옆의 `.java` 파일과 옮기기가 아는 같은 패키지 클래스를 합친다. 한쪽을 읽지 못해도 다른 쪽은 쓴다."""
+        names = set(self._folder_names(cand))
+        fn = getattr(self.deps.port, "own_names", None)
+        if callable(fn):
+            name = str(cand.name)
+            try:
+                names.update(str(x) for x in (fn(self.first, name.rpartition(".")[0]) or ()))
+            except Exception as e:  # noqa: BLE001 - 옮기기 목록을 읽지 못하면 폴더 목록만 쓴다
+                log.debug("framework port: own names not read from the carry (%s)", type(e).__name__)
+        return tuple(sorted(n for n in names if n)[:OWN_NAMES_CAP])
+
+    def _folder_names(self, cand: Any) -> tuple[str, ...]:
+        """클래스의 as-is 파일과 같은 폴더에 있는 `.java` 파일의 이름(확장자 뺀 것)을 반환한다.
+        답이 새로 만든 파일은 뺀다. 폴더를 읽지 못하면 빈 튜플이다."""
+        try:
+            rel = PurePosixPath(str(cand.file).replace("\\", "/"))
+            folder = self.view_root / rel.parent
+            if folder.is_symlink() or not folder.is_dir():
+                return ()
+            added: set[str] = set()
+            ported = getattr(self.view, "ported", None)
+            if callable(ported):
+                for rels in (ported() or {}).values():
+                    added.update(str(r) for r in list(rels)[1:])
+            names: set[str] = set()
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    if len(names) >= OWN_NAMES_CAP:
+                        break
+                    if not e.name.endswith(".java") or len(e.name) <= 5:
+                        continue
+                    if str(rel.parent / e.name) in added or not e.is_file(follow_symlinks=False):
+                        continue
+                    names.add(e.name[:-5])
+            return tuple(sorted(names))
+        except (OSError, ValueError) as e:
+            log.debug("framework port: own package not listed (%s)", type(e).__name__)
+            return ()
+
+    def _signatures(self, cand: Any, source: str) -> str:
+        types = self._types(cand, source)
         if not types:
             return ""
         if types not in self.sigs:
             try:
-                if self.jars is None:
-                    self.jars = list(self.deps.port.framework_jars(self.first) or [])
-                self.sigs[types] = str(self.deps.signatures(self._java_home(), self.jars, list(types)) or "") \
-                    if self.jars else ""
+                jars = self._framework_jars()
+                self.sigs[types] = str(self.deps.signatures(self._java_home(), jars, list(types)) or "") \
+                    if jars else ""
             except Exception as e:  # noqa: BLE001 - 시그니처가 없으면 소스만 보낸다
                 log.debug("framework port: signatures not read (%s)", type(e).__name__)
                 self.sigs[types] = ""
@@ -317,14 +455,13 @@ class _Step:
         if name in self.facts:
             return self.facts[name]
         text, shown, hidden = "", (), ()
-        types = list(getattr(cand, "framework_types", None) or ())
+        types = list(self._types(cand, source))
         fn = self.deps.members
         if self.bodies and callable(fn):
             try:
-                if self.jars is None:
-                    self.jars = list(self.deps.port.framework_jars(self.first) or [])
-                if self.jars and types:
-                    facts = fn(self._java_home(), self.jars, types, source, max_chars=self.bodies_chars,
+                jars = self._framework_jars()
+                if jars and types:
+                    facts = fn(self._java_home(), jars, types, source, max_chars=self.bodies_chars,
                                cache=self.member_cache)
                     text = _get(facts, "text", "")
                     text = text if isinstance(text, str) else ""
@@ -386,6 +523,7 @@ class _Step:
         prev = tuple(self.deps.ask.PortFile(str(p), str(t)) for p, t in (previous or {}).items())
         extra: dict[str, Any] = {}
         if mode == "port":
+            self._note_unread(cand)
             members = self._members(cand, source)[0]
             # 절이 없으면 요청 모양을 전과 같게 둔다
             if members.strip() and _takes(self.deps.ask.PortRequest, "members"):
@@ -395,7 +533,7 @@ class _Step:
             name=cand.name, path=_package_path(cand.name), source=source, mode=mode,
             framework=str(self.orch._framework_name() or ""),
             framework_types=tuple(getattr(cand, "framework_types", None) or ()),
-            signatures=self._signatures(cand) if mode == "port" else "",
+            signatures=self._signatures(cand, source) if mode == "port" else "",
             beans=tuple(_as_dict(b) for b in (getattr(cand, "beans", None) or ())),
             mapping=self._mapping(),
             context=self._context(cand, source), target=target, language=language,
