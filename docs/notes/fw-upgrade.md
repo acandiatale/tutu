@@ -182,3 +182,33 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   classic application ignored it. **Lesson:** I told the user "two managers = an exception at every call" from
   a hand-built reproduction that had the JDBC starter in its pom; the project the upgrade produces for two
   datasources does not have it. Measure on what the tool produces, not on a project built for the measurement.
+
+### The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).
+- **The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).** A real
+  run on a framework project of the company shape (no root pom, `APP/pom.xml` aggregating `../DEV`; `DEV` a war
+  with `<sourceDirectory>src</sourceDirectory>`, `warSourceDirectory` `WebContent`, `webResources` copying `src` to
+  `WEB-INF/classes`) stopped before writing anything: `framework upgrade failed: the generated <Name>Application.java
+  would import classpath:dispatcher-servlet.xml, which does not exist after the upgrade (+2 more)`. Reproduced on a
+  made-up project of that shape, with and without `UpgradeOptions.generated_root`: one problem per moved context
+  file. The plan was right (class under `DEV/src/...` from `_source_dir`, context files moved to
+  `DEV/src/main/resources` from `_resource_roots`); `check_result` found the class's module by cutting its path at
+  the text `/src/main/java/` (none: the tree root) and looked under the literal `src/main/resources` there. Now
+  the pipeline records the resource roots of every application class it writes (`UpgradeResult.app_resource_roots`)
+  and the wall looks there; the record is believed only when the innermost module row holding each recorded
+  root is the class's own module (the innermost row holding the class, row paths normalised; a nested child's
+  folder does not count), otherwise (or with no record) the
+  wall takes that module's roots through the same `_resource_roots`. For a result the pipeline made, under the
+  default rules, both answers are equal (a test pins it). Tests: `tests/fwupgrade/test_source_dir_layout.py` (the wall passes on
+  the shape, a really missing import and a file only another module has still stop it; an integration test builds
+  `APP/` offline, runs `java -jar` on the war and gets the JSP through the dispatcher). Rules for later work:
+  (1) **The wall asks the parts, it never repeats their rules.** A fact the wall needs travels in the result record;
+  a folder name or a second derivation in the wall drifts from the part the next time the part learns a layout.
+  (2) **Every upgrade feature is tried on a module whose pom sets `sourceDirectory`** (and a `WebContent` web
+  root), not only on the Maven default layout; until this run no `tests/fwupgrade` test did.
+  Found and not built (decisions for the PM): `_resource_roots` follows the rules only, never the pom's
+  `<build><resources>`, so on a pom that declares `<resources><directory>src</directory>` the moved files land
+  in the war under `WEB-INF/classes/main/resources/`, the build passes and the application does not start
+  (measured); a context file in `src` (reached at run time through `webResources` or `<resources>`) is called
+  `outside-module`, which makes the context "not complete" and keeps the datasource and core beans in the XML;
+  with `webResources` copying `src`, the moved files are packaged twice (`WEB-INF/classes/` and
+  `WEB-INF/classes/main/resources/`).

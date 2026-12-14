@@ -2527,3 +2527,22 @@ classifier and was never given one; it now is, and the jar it returns is kept as
 | A version the tree cannot resolve | no lookup, no guess (`no version to look it up by`) | unchanged | open |
 | Checksum | the fetched bytes are not checked against a checksum file; the readers treat every jar as hostile | stated in the contract's limits | open |
 | Packages from a classifier jar | not taken, fetched or local | unchanged | open (the user decides) |
+
+## Status — 2026-12-14, the wall between the upgrade's parts looks for an imported file where the pipeline put it (v2.1z-dz)
+
+A real upgrade run on a project of the company shape (no root pom, a war module whose pom sets `sourceDirectory`,
+web root `WebContent`) stopped before writing anything: the wall said the generated application class would import
+context files that do not exist after the upgrade. The plan was right and the wall looked in the wrong folder.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| The stop, reproduced | a made-up project of that shape gives the same sentence, one problem per moved context file, with and without a generated root | `tests/fwupgrade/test_source_dir_layout.py` | built |
+| The wall asks the pipeline | `UpgradeResult.app_resource_roots` records the resource folders of every application class written; `check_result` looks only there (a hand-made result: its module rows through `_resource_roots`) | the same file | built |
+| Still a wall | a really missing import, a moved file another edit removes, a file only another module or the tree root holds: stopped | the same file | built |
+| The record is believed only inside the class's module (review) | a recorded folder whose innermost module row is not the class's own module (a sibling, a nested child) is ignored and the module's own folders are used; a test pins that the record and the module rows agree on the pipeline's results | the same file | built |
+| The result runs | `APP/` built offline with real Maven, `java -jar` on the war, the JSP answered through the dispatcher | the file's integration test | built |
+| A pom that declares `<build><resources>` | the resource folders come from the rules only; with `<resources>` on `src` and no `webResources` the moved files are packaged at a sub-path and the application does not start (measured) | `docs/INTERFACES.md` v2.1z-dz Limits | open |
+| A context file under `sourceDirectory` | called `outside-module`: the datasource and the core beans stay in the XML | measured | open |
+| Moved files packaged twice | with `webResources` copying `src` | measured, harmless | open |
+| The steps after the upgrade on this layout | `sbmig/beanjava/survey.py` and `sbmig/loop/layout_facts.py` name `src/main/java` / `src/main/resources` themselves | read, not run | open (measure next) |
+| The real run | the user's run on the fixed code | not run yet | open (the user) |

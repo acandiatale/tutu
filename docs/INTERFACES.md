@@ -14136,3 +14136,64 @@ Unicode format characters; ordinary coordinates pass; the pipeline passes `jar_f
 `framework jars on disk=1`), `tests/fwconvert/test_owncarry.py` also with 10 declared classifiers (8 looked at, and
 the note) and with 8 (no note), `tests/port/test_fetched_jar_border.py` (real JDK and the real lookup over a local
 HTTP server, parametrized: Central closed or silent).
+
+## v2.1z-dz — the wall between the upgrade's parts looks for an imported file where the pipeline put it
+
+**Why.** A real upgrade run stopped before writing anything with `framework upgrade failed: the generated
+<Name>Application.java would import classpath:dispatcher-servlet.xml, which does not exist after the upgrade (+2
+more)`. The project had the company shape: no root pom, `APP/pom.xml` aggregating `../DEV`; `DEV` a war module whose
+pom sets `<sourceDirectory>src</sourceDirectory>`, the war plugin's `warSourceDirectory` `WebContent` and a
+`<webResources>` entry copying `src` to `WEB-INF/classes`; the context files under `WebContent/WEB-INF`. Reproduced
+on a made-up project of that shape, with and without `UpgradeOptions.generated_root`: one problem per context file
+the plan moves. The plan was right: the application class goes under the folder the pom's `sourceDirectory` names
+(`_source_dir`) and the context files move to the module's resource folder (`_resource_roots`). The wall was wrong:
+`check_result` found the class's module by cutting the class path at the text `/src/main/java/` (absent on this
+shape, so: the tree root) and looked for the import under the literal `src/main/resources` there.
+
+### The contract
+
+- `sbmig/fwupgrade/model.py`: `UpgradeResult.app_resource_roots: dict[str, list[str]]` (default empty). Key: the
+  tree-relative path of an application class the pipeline writes; value: the resource folders of that class's
+  module (tree-relative), exactly the list the pipeline moved the context files by.
+- `sbmig/fwupgrade/pipeline.py`: `_web_module` records the entry when it writes the application class;
+  `upgrade_project` copies the record into the result.
+- `check_result(root, result, rules=None)`: for every written `.java` file that holds `@ImportResource`, each
+  `classpath:` location must exist after the edits in one of the folders of `_import_roots(result, path, rules)`.
+  The class's module is the innermost row of `result.modules` whose folder holds the class path (the tree root
+  when none does; a row path is compared without a leading `./` or a trailing `/`). The recorded list for that
+  path is used only when, for every folder of it, the innermost row that holds the folder is that same module (a
+  nested child module's folder is not the parent's); otherwise, and for a result without the record (made by
+  hand), the folders are `_resource_roots(rules, module)`. So for a result with module rows a record cannot make
+  the wall accept a file that only another module holds, and the wall holds no folder name of its own. Unchanged: a wildcard location and a
+  location no folder holds are accepted only when a `WEB_FOLLOWUP` item names the location as written; a
+  placeholder location is left to its `placeholder-location` item; the order of the wall's checks; every problem
+  sentence.
+- `_resource_roots(rules, m)` accepts `rules=None` (the default folder `src/main/resources`).
+- A result the pipeline made on a tree of the Maven default layout, under the default rules, gets the same answer
+  as before: the recorded folder is the folder the literal named. Different from before: a hand-made result
+  without module rows (its class counts as the tree root's), and rules that list several resource folders (a
+  location in any of them is accepted: the rules say which folders reach the classpath).
+
+### Limits
+
+- The resource folders are those of `files.resource_roots` in `knowledge/fwupgrade/rules.yml`; a pom's own
+  `<build><resources>` is not read. Measured on a pom that declares `<resources><resource><directory>src` and has no
+  `webResources`: the moved context files are packaged under `WEB-INF/classes/main/resources/`, the build passes and
+  the application does not start (`class path resource [applicationContext.xml]` not found). The wall does not see
+  this.
+- A context file under the pom's `sourceDirectory` that the web.xml names with `classpath:` is still called
+  `outside-module`: the context counts as not complete, so the datasource and the core beans stay in the XML
+  (`DATASOURCE_KEPT` / `CORE_BEAN_KEPT context-not-complete`). The result runs; the upgrade does less than on the
+  default layout.
+- With `webResources` copying `src`, the moved files are packaged twice (`WEB-INF/classes/` and
+  `WEB-INF/classes/main/resources/`).
+- Not looked at in this increment: the steps after the upgrade that name `src/main/java` or `src/main/resources`
+  themselves (`sbmig/beanjava/survey.py`, `sbmig/loop/layout_facts.py`).
+
+**Tests.** `tests/fwupgrade/test_source_dir_layout.py`: the wall passes on the shape with and without the generated
+root and without rules; a really missing import still stops the plan; a moved file another edit removes is missing;
+a file only another module, the tree root or a non-resource folder holds is not accepted; a hand-made result
+without the record uses its module rows; a record that names another module's folder is not believed; the record
+and the module rows give the same folders for the pipeline's own results (this shape and a default-layout tree); a
+row path written `./DEV2` or `DEV2/` is the same module; one integration test builds `APP/` offline with real Maven, runs
+`java -jar` on the war and gets the JSP through the dispatcher.

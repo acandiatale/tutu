@@ -49,6 +49,7 @@ import re
 import stat
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sbmig.analyze.pom_parser import pom_encoding
@@ -377,6 +378,7 @@ class _State:
         self.safeguards: list[_Safeguard] = []  # pom 계획 뒤에 내장 Tomcat 보완 클래스를 정할 웹 모듈
         self.web_xml: list[dict[str, Any]] = []   # 등록 클래스마다 경로와 등록 기록. 실행 끝에 살아 있는지 비교한다
         self.safeguard_files: list[dict[str, str]] = []   # 만든 보완 파일(종류, 경로, 빈 이름)
+        self.app_roots: dict[str, list[str]] = {}  # 만든 애플리케이션 클래스마다 그 모듈의 리소스 폴더
 
     # ---- 항목 ----
     def item(self, code: str, file: str, what: str) -> None:
@@ -510,8 +512,10 @@ def _ignored(rules: Any) -> tuple[str, ...]:
     return tuple(p.strip("/") for p in rules.strs("files.ignored_paths") if p and p.strip("/"))
 
 
-def _resource_roots(rules: Any, m: Module) -> list[str]:
-    roots = [r.strip("/") for r in rules.strs("files.resource_roots")] or ["src/main/resources"]
+def _resource_roots(rules: Any, m: Any) -> list[str]:
+    """모듈의 리소스 폴더(``files.resource_roots``)를 프로젝트 기준 경로로 반환한다. 규칙이 없으면 기본 폴더다."""
+    roots = [r.strip("/") for r in (rules.strs("files.resource_roots") if rules is not None else [])] \
+        or ["src/main/resources"]
     return [_join(m.dir, r) for r in roots]
 
 
@@ -1364,6 +1368,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
         st.errors.append(f"{app_path}: the application class would overwrite an existing file")
         return
     st.write(app_path, skeleton.application_source(pkg, cls, imports_of_app, war=True).encode("utf-8"))
+    st.app_roots[app_path] = list(roots)           # 벽(check_result)은 가져오는 위치를 이 폴더들에서 찾는다
     reg = skeleton.registrations_source(pkg, wplan)
     if reg:
         reg_path = _join(src_dir, "/".join([*pkg.split("."), f"{CLASS_NAME}.java"]))
@@ -1951,6 +1956,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     res.xml_files = _loadable_xml(st, list(summary.modules), tree)
     res.web_xml = list(st.web_xml)
     res.safeguards = list(st.safeguard_files)
+    res.app_resource_roots = {k: list(v) for k, v in st.app_roots.items()}
     # 모듈마다 이번 계획의 편집이 그 모듈의 파일을 건드리는지 적는다
     touched: set[str] = set()
     for e in res.edits:
@@ -2095,10 +2101,50 @@ def cap_item_names(what: str, cap: int) -> str:
     return "; ".join(parts)
 
 
+def _row_dir(path: Any) -> str:
+    """모듈 행의 폴더를 비교할 꼴로 바꿔 반환한다. 앞의 ``./``와 뒤의 ``/``를 떼고, 트리 루트는 빈 문자열이다."""
+    d = str(path or "").strip()
+    while d.startswith("./"):
+        d = d[2:]
+    d = d.rstrip("/")
+    return "" if d in ("", ".") else d
+
+
+def _inside(d: str, rel: str) -> bool:
+    """``rel``이 폴더 ``d`` 안의 경로면 True다. 트리 루트(빈 문자열)는 모든 경로를 품는다."""
+    return not d or rel == d or rel.startswith(d + "/")
+
+
+def _owner_dir(result: UpgradeResult, rel: str) -> str:
+    """``rel``을 품는 가장 안쪽 모듈 행의 폴더를 반환한다. 품는 행이 없으면 트리 루트(빈 문자열)다."""
+    best = ""
+    for row in result.modules:
+        d = _row_dir(row.get("path"))
+        if d and _inside(d, rel) and len(d) > len(best):
+            best = d
+    return best
+
+
+def _import_roots(result: UpgradeResult, path: str, rules: Any) -> list[str]:
+    """생성 Java 파일이 가져오는 ``classpath:`` 위치를 찾을 리소스 폴더를 반환한다.
+
+    The class's module is the innermost row of `result.modules` whose folder holds the file (the tree root when
+    none does). The pipeline records, for every application class it writes, the resource roots of that module
+    (`UpgradeResult.app_resource_roots`); the record is believed only when the innermost row holding each
+    recorded root is that same module (a nested child module's folder, or a child's folder for a class of the
+    tree root, is not). Otherwise (no record, or a record that points elsewhere) the module's roots come from the
+    same `_resource_roots` the pipeline uses: the wall repeats no folder rule of its own."""
+    best = _owner_dir(result, path)
+    recorded = (getattr(result, "app_resource_roots", None) or {}).get(path)
+    if recorded and all(_owner_dir(result, _row_dir(r)) == best for r in recorded):
+        return list(recorded)
+    return _resource_roots(rules, SimpleNamespace(dir=best or "."))
+
+
 def check_result(root: Path, result: UpgradeResult, rules: Any = None) -> list[str]:
     """업그레이드 결과를 쓰기 전에 부품 사이의 약속을 확인하고 문제 문장 목록을 반환한다. 비어 있으면 괜찮다.
     - 경로 하나에 편집은 하나이고, 모든 경로가 트리 안의 일반 파일 자리다
-    - 애플리케이션 클래스가 가져오는 ``classpath:`` 위치는 편집 뒤에 있어야 한다
+    - 애플리케이션 클래스가 가져오는 ``classpath:`` 위치는 편집 뒤에 그 클래스 모듈의 리소스 폴더에 있어야 한다
     - 다른 편집이 지우는 파일을 쓰는 편집이 없다
     - 확인 항목의 코드는 아는 코드다. 글의 형식이 맞지 않는 항목은 멈추지 않고 고친다(``_repair_item``)
     - 항목 한 부분의 이름은 ``report.max_names``개까지만 남긴다. ``rules``가 없으면 20개다"""
@@ -2148,17 +2194,14 @@ def check_result(root: Path, result: UpgradeResult, rules: Any = None) -> list[s
     for e in result.edits:
         if e.kind != EDIT_WRITE or not e.path.endswith(".java") or b"@ImportResource" not in e.data:
             continue
-        head, sep, _tail = e.path.partition("/src/main/java/")
-        mdir = head if sep else "."
-        if not sep and not e.path.startswith("src/main/java/"):
-            mdir = "."
+        roots = _import_roots(result, e.path, rules)
         for m in _CLASSPATH_LITERAL.finditer(e.data):
             loc = m.group(1).decode("utf-8", "replace").lstrip("/")
             as_written = m.group(0).decode("utf-8", "replace").strip('"')
             if "${" in loc and any((it.what or "").startswith("placeholder-location")
                                    for it in result.items if it.code == "WEB_FOLLOWUP"):
                 continue                                 # 자리표시자 위치는 실행 때 정해진다. 항목이 그 사실을 알린다
-            if _WILDCARD.search(loc) or not exists_after(_join(mdir, f"src/main/resources/{loc}")):
+            if _WILDCARD.search(loc) or not any(exists_after(_join(r, loc)) for r in roots):
                 # 모듈 안에 없는 위치는 그 위치를 이름으로 든 항목이 있어야 한다(쓰인 그대로 가져온 것)
                 if any(as_written in (it.what or "") for it in result.items if it.code == "WEB_FOLLOWUP"):
                     continue

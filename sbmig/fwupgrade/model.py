@@ -366,3 +366,5 @@ class UpgradeResult:
     # 등록 클래스마다 {file, registrations}와 만든 보완 파일 {kind, path, bean}. 실행 끝에 살아 있는지 비교한다
     web_xml: list[dict[str, Any]] = field(default_factory=list)
     safeguards: list[dict[str, str]] = field(default_factory=list)
+    # 만든 애플리케이션 클래스의 경로마다 그 클래스 모듈의 리소스 폴더(프로젝트 기준). check_result가 가져오는 위치를 여기서 찾는다
+    app_resource_roots: dict[str, list[str]] = field(default_factory=dict)
