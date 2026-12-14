@@ -1,6 +1,6 @@
 # 프레임워크를 쓰던 클래스를 LLM 으로 옮겨 쓰기 (`convert.port`)
 
-> 다루는 것: 사내 규정 전환(`convert`)에서 사내 프레임워크를 쓴다는 이유로 결과에 넣지 않은 원본 클래스를, 빌드가 통과한 뒤 LLM 이 프레임워크 없이 다시 쓰고 그 클래스와 Bean 정의를 결과에 되돌려 넣는 단계. LLM 에 주는 것, 묻기와 되돌리기, 기록과 보고서, 이유 코드, 설정 키, 한계.
+> 다루는 것: 사내 규정 전환(`convert`)에서 사내 프레임워크를 쓴다고 결과에 넣지 않은 원본 클래스를, 빌드 통과 뒤 LLM 이 프레임워크 없이 다시 쓰고 Bean 정의와 함께 되돌려 넣는 단계. 주는 것, 묻기와 되돌리기, 기록, 이유 코드, 설정 키, 한계.
 > 언제 읽나: `own-code-ported` 플래그나 `convert-port-unconfirmed` 플래그가 보일 때, 보고서의 「프레임워크를 쓰던 클래스를 옮겨 쓴 결과」 절을 설명해야 할 때, 옮겨 쓴 클래스가 왜 빠졌는지 볼 때.
 > 함께 읽을 파일: [15-framework-conversion.md](15-framework-conversion.md)(전환과 원본 코드 옮기기), [05-llm-gateway-and-prompts.md](05-llm-gateway-and-prompts.md), [03-run-debug-and-logs.md](03-run-debug-and-logs.md)
 
@@ -19,7 +19,7 @@
 4. 빌드가 통과할 때만 남긴다. 아니면 되돌린다.
 
 판정(종료 코드, `build=`, `success`)은 바꾸지 않는다. 예외는 하나(5절 `unconfirmed`)다. 애플리케이션은 띄워 보지
-않는다. 그래서 들어온 클래스는 모두 보고서에 「동작을 확인할 것」으로 나오고, LLM 이 무엇을 가정했는지가 같이 나온다. 코드 자리는 14절에 있다.
+않는다. 그래서 들어온 클래스는 모두 보고서에 「동작을 확인할 것」으로 나오고, LLM 이 무엇을 가정했는지가 같이 나온다.
 
 ## 2. 언제 돌고 언제 돌지 않나
 
@@ -43,12 +43,12 @@
 ## 3. LLM 에 주는 것과 가리는 것
 
 요청의 role 값은 `port` 하나다. 사용자 메시지 첫 줄은 `port: <클래스 전체 이름>`(빌드 오류 뒤 옮길 수 있게 된 다른 클래스를 고칠 때는
-`adapt: <이름>`). 재생 픽스처는 `replay_role: port` 와 이 줄을 찾는 `match` 로 답을 고른다.
+`adapt: <이름>`).
 
 - 클래스 소스와 패키지 경로(`com/example/Foo.java`).
-- 쓰는 프레임워크 타입의 공개 시그니처와 상수 값: 읽은 jar 파일과 로컬 저장소의 분류자 jar(pom 의 `<classifier>`)에
-  빌드 JDK 로 `javap -public -constants` 실행, 타입 40개, 12,000자까지. static, 와일드카드 임포트는 jar 의 클래스로
-  풀어 묻는다. jar 파일이 없으면 주지 않고 보고서와 로그 `framework jars on disk=` 가 알린다.
+- 쓰는 프레임워크 타입의 공개 시그니처와 상수 값: 프레임워크 jar 파일(찾는 곳은 아래)에 빌드 JDK 로
+  `javap -public -constants` 실행, 타입 40개, 12,000자까지. static, 와일드카드 임포트는 jar 의 클래스로 풀어 묻는다.
+  jar 파일이 없으면 주지 않고 보고서와 로그 `framework jars on disk=` 줄이 알린다.
 - 클래스가 쓰는 프레임워크 멤버의 본문(`javap -c` 바이트코드, `convert.port_bodies`): 소스가 부르는 메서드, 생성자, static
   초기화, 그 본문이 부르는 프레임워크 메서드. 문자열 값은 클래스 파일에서 읽는다. 상한을 넘거나 확인하지 못했거나 jar 에 없는
   멤버는 `Not shown:` 줄에 이름만 둔다(클래스째면 `타입.*`).
@@ -62,7 +62,14 @@
 - **가림에 걸리는 소스는 보내지 않는다.** 클래스 자기 소스에 가림이 바꾸는 값(주소 안의 비밀번호 등)이 있으면 그 클래스는
   묻지 않는다(`not-asked-masked`, 묻기도 LLM 호출도 아님). 그 값을 뺀 채 다시 쓰면 값이 아무 표시 없이 사라지기 때문이다.
   다른 소스와 앞 답 안의 그런 값은 가린 채 보낸다.
-  가림 검사를 끝내지 못한 소스는 행 `not-asked-unreadable` 에 남는다.
+
+프레임워크 jar 는 좌표마다 이 순서로 찾는다. 프로젝트에 든 jar, 로컬 Maven 저장소(링크가 아닌 파일만), 빌드의 저장소.
+분류자 없는 jar 를 못 읽었으면 pom 이 선언한 분류자마다(8개까지) 같은 순서로 찾는다. 로컬 저장소에 그 이름이 어떤
+모양으로든 있으면 받지 않는다. 저장소에서 받은 jar 는 실행 폴더의 `convert/fwjars/` 아래에만 두고 같은 실행에서 다시
+쓴다. 로컬 Maven 저장소에는 쓰지 않는다. 받는 것은 프레임워크 자기 jar 뿐이다. zip 이 아닌 답은 버린다. jar 하나는
+20 MB 까지다. 한 실행에서 받는 파일 수, 전체 크기, 조회 횟수, 조회 시간에 상한이 있다(`docs/FW-CONVERT.md` 3.8).
+받을 때마다 로그에 INFO 한 줄이 남는다(`… fetched from the repository for the port (<n> bytes)` 또는
+`… not fetched for the port (<이유>)`). 설정 `convert.port` 값이 켜져 있으면 늘 받는다(따로 끄는 설정 없음).
 
 프롬프트의 규칙: 다른 클래스와 Bean 정의가 쓰는 공개 멤버를 지킨다. pom, XML, 설정 파일은 바꾸지 않는다. 등록 코드를
 쓰지 않는다. 프레임워크 없이 지킬 수 없는 동작은 가정 한 줄로 쓰거나 `<blocked>` 블록 하나로 답한다. 보여 준 상수 값과
@@ -73,10 +80,10 @@
 ## 4. 클래스마다 두 번 묻기
 
 묻는 순서: 다른 후보의 소스가 가리키는 후보가 먼저, 나머지와 순환은 이름순. 아직 차례를 기다리는 후보는 「남긴 클래스」로
-치지 않으므로, 서로 가리키는 후보 둘도 모두 옮겨 쓸 수 있다(하나가 끝내 옮겨지지 않으면 다른 쪽은 다시 계산에서 빠진다).
+치지 않으므로, 서로 가리키는 후보 둘도 모두 옮겨 쓸 수 있다.
 한 클래스는 단계 전체에서 **많아야 두 번** 묻는다(빌드 오류 뒤에 다시 묻는 것도 포함).
 
-묻기마다 저널 `convert_port_try` 한 줄이 남는다: `n`(몇 번째), `mode`(`port` 또는 `adapt`), `status`, `why`.
+묻기마다 저널 `convert_port_try` 한 줄이 남는다(필드는 7절).
 
 | `status` | 뜻 |
 |---|---|
@@ -100,13 +107,11 @@
    정의면 생성자와 factory 는 안 봄), lookup / replaced 이름. 생성자 말고는 물려받아도 된다: 부모가 도우미나 프로젝트
    소스면 8단계까지 읽고, 라이브러리 부모 아래에서 없는 멤버는 원본이 프로젝트 안에 갖고 있던 것만 따진다. 후보는 모두 원본의
    `public` setter 를 지키고(자식 클래스의 Bean 정의가 쓸 수 있다), Bean 인 후보는 생성자 매개변수 수도 지킨다.
-   프레임워크 타입 매개변수를 받는 것은 예외다. 매개변수
-   타입은 바뀌어도 되고, `extends` 부분이 그대로면 원본에도 없던 멤버는 묻지 않는다.
+   프레임워크 타입 매개변수를 받는 것은 예외다. 매개변수 타입은 바뀌어도 되고, `extends` 부분이 그대로면 원본에도 없던 멤버는 묻지 않는다.
 
 두 번째 질문은 답이 잘못됐거나 위 검사에 걸렸을 때만 한다. 원본 소스를 다시 보내고, 문제 문장과 받지 않은 답의 파일을
 붙인다. 질문이 남지 않았으면 그 클래스는 옮겨 쓰지 않고(`invalid-answer`, `still-uses-framework`, `bean-mismatch`) 원본
-바이트를 as-is 보기에 되돌린다. `<blocked>` 답, 쓸 만한 답이 없는 응답, 클라이언트 오류는 다시 묻지 않고 끝난다(`blocked`,
-`no-answer`). 하나도 받아들이지 못했으면 상태 `nothing` 이고 빌드는 하지 않는다. 멈춤 이유가
+바이트를 as-is 보기에 되돌린다. 하나도 받아들이지 못했으면 상태 `nothing` 이고 빌드는 하지 않는다. 멈춤 이유가
 묻기를 끝냈으면 그 이유(`stopped`, `time-budget`)가 `nothing` 옆의 `port_reason` 에 남는다.
 
 ## 5. 다시 계산, 적용, 빌드, 되돌리기
@@ -145,7 +150,6 @@
 | 그 클래스들의 Bean 정의(설정 파일이 모두 전환 커밋 때 그대로이고 빠진 클래스가 없을 때) | 위 조건이 하나라도 깨지면 Bean 전부(`bean:not-restored`) |
 | 필요한 `@ImportResource` 항목 | 프레임워크가 직접 부르던 것의 등록(인터셉터, 리스너, 작업): `<registration>` 문장으로만 알린다 |
 
-적용하면 전환 기록이 최종 트리를 말하도록 그 자리에서 고쳐져, 마무리 단계의 가드가 옮겨 쓴 클래스도 지킨다.
 `convert/carry.json` 파일에는 어느 상태든 `port` 키가 붙는다.
 
 ## 7. 실행에 남는 것
@@ -158,7 +162,7 @@
 | 인계 줄 | 적용: `framework conversion: <n> class(es) that used the framework were rewritten by the LLM and <m> more were brought into <module>; …`(함께 들어온 클래스가 없으면 `and <m> more were` 부분이 없다). 적용했는데 기록을 다 쓰지 못하면 한 줄 더(`… the record of the LLM rewrite of the framework classes is incomplete …`)와 커밋. 상태 `unconfirmed` 에서는 되돌리지 못한 커밋을 적은 첫 줄. 한국어 패턴은 `sbmig/report/i18n.py` |
 | 보고서 | 한국어 「프레임워크를 쓰던 클래스를 옮겨 쓴 결과」, 영어 "Classes rewritten from the framework", 옮기기 절 뒤. `port_status` 값이 비면 절이 없다 |
 | LLM 사용량 | `llm_usage` 에 이 단계의 호출이 더해진다(메타데이터 `step: convert.port`) |
-| 코드 변경 | 단계 커밋의 파일은 보고서 둘 다 따로 묶는다. 다시 쓴 클래스는 `source` 의 원본 파일과 비교해 보여 준다(코드 변경 화면에서는 옮겨진 파일처럼 보인다). 도우미 파일과 설정 파일은 자동 변환 직후와 비교한다 |
+| 코드 변경 | 단계 커밋의 파일은 보고서 둘 다 따로 묶는다. 다시 쓴 클래스는 `source` 의 원본 파일과 비교해 보여 준다. 도우미 파일과 설정 파일은 자동 변환 직후와 비교한다 |
 
 보고서 절은 적용했으면 개수 문장, 클래스마다 결과 경로와 LLM 의 가정(LLM 이 한 말이라고 표시), 내용을 보여 주지 못한 프레임워크 멤버, 등록 메모, 도우미 파일,
 되살린 Bean, 다시 쓰지 않고 들어온 클래스, 옮겨 쓰지 않은 클래스의 이유별 묶음을 보인다. 다른 상태는 문단 하나와 그 묶음이다.
@@ -232,7 +236,7 @@
   보고 답을 받지 않는다.
 - 레시피가 옮긴 Bean 설정 파일 안의 `javax` 클래스 이름을 바꾸면(예: `javax.validation.Validation`) 그 파일이 전환
   커밋과 달라져 Bean 은 하나도 되살리지 않는다.
-- 시그니처와 멤버 본문은 디스크의 jar 파일에서만 읽는다. 본문을 줘도 동작이 같다는 보장은 아니다.
+- 멤버 본문을 줘도 동작이 같다는 보장은 아니다.
 - 되돌린 뒤 확인 빌드가 돌지 않았거나 통과하지 않았으면 디스크의 산출물은 마지막 포트 빌드의 것이다.
 - 전환 커밋과 실행 끝 사이에 파드가 죽으면 `convert/asis/` 폴더가 실행 폴더에 남는다.
 - 전환이 남긴 클래스의 호출부용 생성 코드, 클래스가 스스로 읽는 classpath 자원, `web.xml` 등록은 다루지 않는다.
@@ -262,9 +266,8 @@
 
 스캔 이름은 등록 어노테이션 값이 문자열 하나일 때(없으면 기본 이름)만 안다. 상수, 이어 붙인 문자열, 어노테이션 두 개면
 행이 없다. 같은 이름의 정의, `abstract` 정의, `factory-bean` 정의는 세지 않고, `<beans profile>` 안의 정의는 센다. 두 행은
-포트를 꺼도 나온다. 한국어 보고서는 `registered-twice` 묶음을 확인 항목 맨 앞에 둔다. 픽스처
-`fixtures/projects/fw-convert-beans` 에 둘 다 있다: AuditTrail `not-scanned`, ShopClock `registered-twice`(Bean 은
-`shopClock`, `clock` 둘, 타입 주입이 없어 시작한다).
+포트를 꺼도 나온다. 픽스처
+`fixtures/projects/fw-convert-beans` 에 둘 다 있다: AuditTrail `not-scanned`, ShopClock `registered-twice`.
 
 ## 13. 증상별로 볼 곳
 
@@ -288,7 +291,7 @@
 | 기록, `convert/carry.json` 의 `port` 키 | `sbmig/loop/convert.py` |
 | 보고서 절 | `sbmig/report/guide_ko.py`, `sbmig/report/markdown.py`(둘 다 고친다), 인계 줄 한국어는 `sbmig/report/i18n.py` |
 
-픽스처는 `fixtures/projects/fw-convert-port`(아홉 가지 모양, 재생 답 7개, 그 README 의 표), 비교용은 `fixtures/projects/fw-convert-beans`
+픽스처는 `fixtures/projects/fw-convert-port`(그 README 의 표), 비교용은 `fixtures/projects/fw-convert-beans`
 (`convert: {port: false}`). 규칙을 바꾸면 `docs/FW-CONVERT.md` 3.9 를 같이 고친다.
 
 ## 확인하는 법

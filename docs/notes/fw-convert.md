@@ -401,3 +401,43 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   When a feature reads something from the user's environment, trace the path from that environment's known
   shape (my notes had it) to the reader's input before building the reader, and make "nothing was read" loud
   from the first version. The border test of this increment starts at a pom, not at a jar path.
+
+### A framework jar that no file holds is fetched from the build's repositories into the run folder (2026-12-14, v2.1z-dy).
+- **A framework jar that no file holds is fetched from the build's repositories into the run folder (2026-12-14, v2.1z-dy).**
+  The report that led to it: in the real environment the project declares every framework module with a
+  `<classifier>` and a version held in the tree, the repository holds only `<a>-<v>-<classifier>.jar` (no pom, no
+  plain jar), and the converting machine's local Maven repository does not hold that version at all. A conversion
+  never builds the original project, so its local repository holds the framework only by accident: v2.1z-dx's
+  classifier lookup found nothing there, the run said `framework jars on disk=0` / `facts_unread: no-jar`, and
+  every rewrite rested on the source alone. The fact that decided the shape: the repository lookup the conversion
+  already used (`RepositoryLookup.jar_bytes`, the build's repositories through the settings' mirrors) ALREADY took
+  a classifier, and nobody passed one; it also kept no file, and the port's readers read only files. So: no Maven
+  call (`dependency:get`) and no resolution of the original's whole dependency set, which would make the
+  conversion depend on an old tree resolving; only the framework's own jars, the plain one and the ones under a
+  classifier a pom declares, asked through that lookup (`ConvertOptions.jar_file`, `framework_types(...,
+  jar_file=)`, the closure of `sbmig/loop/orchestrator.py` `_carry_options`), on whenever `convert.port` is on.
+  Contract `docs/INTERFACES.md` "v2.1z-dy", rules `docs/FW-CONVERT.md` 3.8 ("The framework's jar files"),
+  operators `agent-doc/21-framework-port.md` 3. Rules for later work: (1) a jar fetched only so that sbmig can
+  READ it lives in the run folder (`<run dir>/convert/fwjars/<g>/<a>-<v>[-<classifier>].jar`), never in the local
+  Maven repository, which belongs to the builds; (2) a fetch is logged whether it worked or not, one INFO line
+  per jar (`framework conversion: <file> fetched from the repository for the port (<n> bytes)` / `… not fetched
+  for the port (<why>)`), never with user info or a credential; (3) bytes from a repository count as a jar only
+  when they are a zip (a repository manager may answer an HTML page with status 200); (4) coordinates and
+  classifiers from a pom are checked again where they become a path, inside the run folder (ASCII coordinate
+  characters only, the group's first segment no Windows device name, no link followed, reuse only under the exact name); (5) count ASKS, not
+  only writes: per run `FW_FETCH_MAX_ASKS` 120 lookup calls, `FW_FETCH_MAX_SECONDS` 180 s inside them, at most 8
+  declared classifiers per `g:a`, `FW_FETCH_MAX_FILES` 60, `FW_FETCH_MAX_TOTAL_BYTES` 256 MB (review: 300 declared
+  classifiers made 903 requests); (6) a name the local repository holds in any form is never fetched: the lookup's
+  own local fallback follows links, and the review had a linked local jar come back "fetched from the repository". Still not done: a
+  version the tree cannot resolve, a checksum check, the framework's packages from a classifier jar. Measured by
+  the border test with the real lookup and the real settings shape (mirror `external:http:*,!some-id`, two
+  `http://` profile repositories): both repositories collapse into the mirror, and Central (`https`) is outside
+  the mirror and asked directly. `jar_bytes` skips an address that the version and pom lookups already marked
+  dead for the run, but a jar download that times out never marks one, so where Central does not answer every
+  jar request to it waits `build.repository_timeout_seconds` (per read: a slow server holds one request longer).
+  The time cap covers only the fetcher's own lookup calls, not the carry's plain-jar request (as before this
+  increment); one slow request is bounded only by the per-read timeout. Check this on the company PC first. The
+  cap of eight classifiers and its note apply only when a fetch is possible (`jar_file` given), so the carry
+  without it stays HEAD's value for value. Known gaps: the time budget is spent in artifact order (later jars get
+  `out of time`), and a writer inside the run folder can swap the group folder at the open (no `dir_fd` form on
+  Windows).

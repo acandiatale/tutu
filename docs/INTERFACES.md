@@ -13974,3 +13974,165 @@ JDK: the three import forms give the constant's value and the method's body),
 `framework_types` and `framework_jars`, to signatures that hold the constant's value and the member text of the
 method), `tests/loop/test_port_step*.py`, `tests/loop/test_port_members_border.py`,
 `tests/report/test_port_members_report.py`.
+
+## v2.1z-dy — a framework jar that no file holds is fetched from the build's repositories into the run folder
+
+**Why.** v2.1z-dx handed the port's readers only jars that are files: a jar bundled in the project, `<a>-<v>.jar`
+or `<a>-<v>-<classifier>.jar` of the local Maven repository. A conversion never builds the original project, so
+nothing puts the original framework version's jar into the local repository. Known from a real environment: the
+project declares every framework module with a `<classifier>` and a version held in the tree; the repository holds
+only `<a>-<v>-<classifier>.jar` (no pom, no plain jar); the converting machine's local repository does not hold
+that version at all. Result: `framework jars on disk=0`, `facts_unread: no-jar`, every rewrite rests on the source
+alone. The repository lookup the conversion already used, `sbmig/build/repo_versions.py`
+`RepositoryLookup.jar_bytes(group_id, artifact_id, version, classifier=None, *, max_bytes=20 MB)`, takes a
+classifier and asks every repository of `repository_urls()` (settings active-profile repositories, project pom
+repositories, Central, each mapped through the settings mirrors by Maven's rules) before the local repository
+file; the conversion's closure never passed a classifier and kept no file. Decision (with the user): fetch ONLY the
+framework's own jars, through that lookup, and keep them as files of the RUN folder. No Maven call, no resolution
+of the original project's dependency set, nothing written into the local Maven repository.
+
+**Part 1: `framework_types` asks for a file.** `ConvertOptions.jar_file` (`sbmig/fwconvert/model.py`):
+`Optional[Callable[[str, str, str, str], Optional[Path | str]]] = None`, called as `(groupId, artifactId, version,
+classifier)`, returns the path of a regular file that holds that jar (fetched if needed) or None; `classifier ==
+""` means the plain jar `<a>-<v>.jar`. `sbmig/fwconvert/owncarry.py` `framework_types(..., jar_file=None)` and
+`carry_own(..., jar_file=None)` take it keyword only; `sbmig/fwconvert/pipeline.py` `_carry_plan` passes the
+option. With None the result is HEAD's, value for value.
+- The callable is untrusted like every other input of the module. A returned path counts only when it is a regular
+  file by the module's own rule (`os.lstat`, no symlink) of at most `JAR_MAX_BYTES`; anything else is ignored with
+  a note. An exception of the callable becomes the note `<g>:<a>:<v>: the repository download failed
+  (<ExceptionType>)`; `framework_types` still never raises.
+- It is called only with coordinates that pass `_repo_coords(g, a, v)` and, for a classifier, a name of
+  `declared_classifiers` (the classifier pattern, no `..`). Never without a version.
+- **Plain jar.** When the jar's bytes came from `jar_bytes` (`<a>-<v>.jar (repository)`), `jar_file(g, a, v, "")`
+  is asked for a file; the packages still come from the bytes, and an accepted path goes to `jar_files` like a
+  local file.
+- **Classifier jar.** When nothing was read for `(g, a, v)`: for each of the first `CLASSIFIERS_MAX = 8` declared
+  classifiers of `g:a` in sorted order (more give the note `<g>:<a>: <n> more declared classifiers not looked at`,
+  once per `g:a`; the bound holds for the local lookup too, and both the bound and its note apply only when
+  `jar_file` is given, so with `jar_file=None` the result stays HEAD's value for value), the local file of the local repository, else `jar_file(g, a, v, classifier)`. Every accepted path goes to
+  `FrameworkTypes.classifier_jars`, each once, in the order found. When every jar taken is local, the note is
+  v2.1z-dx's; when at least one was fetched: `<g>:<a>:<v>: no plain jar read; <names> fetched from the repository
+  (declared classifier), given to the port's readers`; when both: one sentence, `<g>:<a>:<v>: no plain jar read;
+  the local repository holds <names> (declared classifier); <names> fetched from the repository (declared
+  classifier), given to the port's readers`. Nothing taken: the `no jar found …` note, unchanged.
+- A refused answer of the callable: `<g>:<a>:<v>: the downloaded <file name> was not used (<why>)`, `<why>` one of
+  `no such file`, `not a regular file`, `larger than 64 MB`, `not a path` (private helper `_jar_file_path`).
+  `_carry_plan` passes `jar_file` only when the option is set.
+- The packages, `sources` and the by-name decision still never come from a classifier jar.
+
+**Part 2: the orchestrator's closure writes the file.** `sbmig/loop/orchestrator.py` `_carry_options` returns
+`"jar_file"` only when `convert.carry_own` and `convert.port` are both on (with the port off nothing reads the
+files, so nothing is fetched): `JarFetcher(<run dir>/convert, lookup_of, local_repo=None, clock=time.monotonic)` of
+the new module `sbmig/loop/fwfetch.py`, given the same local repository path the carry uses (`mvn.local_repo_path`)
+(constants `FETCH_DIR = "fwjars"`, `FW_FETCH_MAX_FILES`, `FW_FETCH_MAX_TOTAL_BYTES`, `FW_FETCH_MAX_ASKS`,
+`FW_FETCH_MAX_SECONDS`, `VALUE_MAX = 200`, the longest value of each of the four); `jar_bytes` and `jar_file` share
+one lazily made lookup. For `(g, a, v, classifier)` it:
+1. validates the four values again: each ASCII from `[A-Za-z0-9_][A-Za-z0-9_.+-]*` (the group per dot-separated
+   segment), none ending with a dot or holding `..`, the group id's FIRST dot-separated segment not a reserved
+   Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`9`, `LPT1`-`9`, any case; only that segment, because the
+   group is one folder named `<g>` and the file name always starts with `<a>-`: `con.example` is refused,
+   `com.example.aux`, artifact `con` or classifier `PRN` are accepted), the classifier also `owncarry._CLASSIFIER`, at most `VALUE_MAX`
+   characters each: a hostile value builds no path and reaches no lookup;
+   then, when `<local repo>/<g as folders>/<a>/<v>/<file name>` exists in any form (file, link, folder:
+   `os.path.lexists`), it asks nothing (`the local repository holds that name as a link, not used`, `… as a folder,
+   not used`, `… as a file, not used`, `… as a special file, not used`, by `os.lstat` of the entry; a dangling link
+   is `a link`): `framework_types` already took or
+   refused that file by its own `lstat` rule, and the lookup's local fallback follows links;
+2. targets `<run dir>/convert/fwjars/<g>/<a>-<v>[-<classifier>].jar` (`<g>` is ONE folder named by the group id
+   with its dots); the resolved target must stay inside `<run dir>/convert/fwjars/`; `fwjars/` and the group folder
+   must not be links (`lstat`, checked before the write and again right before the open), and after `os.replace` the
+   target's real path is checked once more and a file that landed outside is unlinked (`write failed: outside the
+   folder`);
+3. returns an existing regular file at the target as it is (the carry is computed more than once per run: no
+   second download), but only when the folder's listing holds exactly that name; a name that differs only by case
+   gives `name taken` and nothing is fetched (case-insensitive file systems); a miss is remembered for the run, and
+   the same key is not asked of the lookup again;
+4. else asks `lookup.jar_bytes(g, a, v, classifier or None)` through the same lazily made lookup as the `jar_bytes`
+   closure, and accepts only bytes that are not empty and are a zip (`zipfile.is_zipfile`: a repository manager
+   may answer an HTML page with status 200); an answer over 64 MB (`owncarry.JAR_MAX_BYTES`) is `too large` (the
+   lookup's own cap is 20 MB);
+5. writes them under a temporary name beside the target (opened with `O_BINARY` where the platform has it,
+   `O_NOFOLLOW` where it exists, `os.fsync` on the file) and renames into place (`os.replace`): a failure leaves no
+   partial file under the final name; only portable calls, no directory descriptor;
+6. per run: at most `FW_FETCH_MAX_ASKS = 120` lookup calls (a reused file or a remembered miss does not count),
+   `FW_FETCH_MAX_SECONDS = 180` seconds summed inside lookup calls (monotonic clock; once used up nothing more is
+   asked), `FW_FETCH_MAX_FILES = 60` files written and `FW_FETCH_MAX_TOTAL_BYTES = 256 MB`; past a cap it
+   returns None, and every key it stops gets its own log line;
+7. never raises.
+
+Log, always on, INFO, logger `sbmig.loop.fwfetch`, once per `(g, a, v, classifier)`:
+`framework conversion: <file name> fetched from the repository for the port (<n> bytes)` or
+`framework conversion: <file name> not fetched for the port (<why>)`, `<why>` one of `no repository lookup`,
+`the local repository holds that name as <a link | a folder | a file | a special file>, not used`, `name taken`, `not in the repositories`, `not in the repositories (<the lookup's last error, user info cut, control characters
+blanked, 120 characters>)`, `not in the repositories (lookup failed: <ExceptionType>)` (a lookup that raises),
+`not a jar`, `too large`, `too many requests`, `out of time`, `too many files`, `too large in total`, `write failed:
+<ExceptionType>`, `write failed: outside the folder`. Every key a cap stops (`too many requests`, `out of time`,
+`too many files`, `too large in total`) gets its own line. Refused values: `framework conversion: <g>:<a> not fetched
+for the port (coordinates refused)` when the group id and the artifact id both pass the character rule and
+`VALUE_MAX`, else `framework conversion: a framework jar not fetched for the port (coordinates refused)`, without
+values. No URL with user info, no credential.
+
+Nothing else of the run changes: the port step's `framework jars on disk=<n>` counts the fetched files (`framework_jars`
+returns `jar_files` then `classifier_jars`); `facts_unread` is unchanged and now shows only when the repositories had
+nothing either. The fetched files stay in the run folder (a later carry of the same run reuses them) and reach no
+archive a person downloads: the result ZIP (`Workspace.zip_result`) walks only the project tree; the admin page's
+one-run log ZIP (`admin.plan_run_logs_zip`, `run_diagnostic_files`) takes top-level text files, `logs/` and
+`remediation/`; the all-runs ZIP (`admin.plan_logs_zip`, `run_log_files`) has fixed members; `/api/runs/{id}/files/
+{name}` serves only `runs.SERVED_FILES`.
+
+**Part 3: the chain test.** `tests/port/test_fetched_jar_border.py` (a real JDK, skips without one): a pom that
+declares `com.example.fw:example-fw-core:<v>` with `<classifier>RELEASE</classifier>`, an empty local Maven
+repository, an in-process HTTP server on `127.0.0.1` that serves ONLY
+`com/example/fw/example-fw-core/<v>/example-fw-core-<v>-RELEASE.jar`, a settings file of the real environment's
+shape (one mirror `mirrorOf` `external:http:*,!some-id` pointing at the server, one active profile with two
+`http://` repositories on made-up hosts), the real `RepositoryLookup`: through the closure, `framework_types` and
+`framework_jars` to the port's readers, the signatures hold the constant's value and the member text holds the
+method; the fetched file lies under `<run dir>/convert/fwjars/`, the local repository is still empty, and the
+server saw the request for the classifier jar. Measured there: `repository_urls()` = the mirror URL (both
+`http://` repositories of the profile collapse into it) and Central; Central (`https`) is not covered by
+`external:http:*`, so it is asked directly. The test runs twice, with Central on a closed port and with a Central
+that accepts the connection and never answers (timeout 1 s): the plain jar is asked of the mirror (404), then of
+Central, and waits one timeout per read there; the classifier jar answers from the mirror.
+
+### Limits
+
+- A jar over 20 MB is not fetched (the lookup's cap).
+- A framework dependency whose version the tree cannot resolve is still not looked up (`no version to look it up
+  by`): no version is guessed.
+- Only classifiers a pom of the tree declares are asked for, at most eight per `g:a` (the first eight by name).
+- One request is bounded by the lookup's per-read timeout (`build.repository_timeout_seconds`) and its 20 MB cap,
+  not by a deadline: the 180 s budget is checked between requests, so one slow request can overrun it.
+- The lookup's repository set is the build's (`repository_urls()`): a repository that only the original project's
+  own build reaches in another way is not asked.
+- The fetched bytes are not checked against a checksum file (the readers treat every jar as hostile and only read
+  class files by full name).
+- This replaces v2.1z-dx's limit that the classifier jar must already be a file of the local Maven repository.
+  The framework's packages are still not taken from a classifier jar, fetched or local.
+- Central is asked directly whenever no mirror covers it. `jar_bytes` skips an address that the version and pom
+  lookups (`_fetch`) already marked dead for the run, but a jar download that times out never marks one: on a
+  machine where Central does not answer, every jar request to it waits `build.repository_timeout_seconds`. That
+  timeout applies to each read, so a server that answers a little at a time holds one request longer.
+  `FW_FETCH_MAX_SECONDS` covers only the fetcher's own lookup calls: the carry's plain-jar request
+  (`jar_bytes(g, a, v)`, as before this increment) to each repository is not bounded by it.
+- The time budget is spent in the order of the artifacts: after many misses on a slow repository, later jars are not
+  asked at all, each with its own `out of time` line.
+- The last race window of the write stays open: a party that can already write inside the run folder can swap the
+  group folder at the moment of the open (no `dir_fd` code, because it has no Windows form). The real path is
+  checked again after `os.replace` and a file that landed outside is removed; a file of the same name that was
+  already there is overwritten and removed with it.
+- There is no setting: the fetch is on whenever `convert.port` (and `convert.carry_own`) is on. The fetched files
+  are not removed at the end of the run.
+
+**Tests.** `tests/fwconvert/test_owncarry.py` (stand-in callables: fetched when no local file; a local file wins
+and the callable is not asked for that classifier; one local and one fetched; the plain jar read as bytes becomes a
+`jar_files` entry; a missing path, a directory, a symlink, a file over the cap, a raising callable: ignored with a
+note; hostile classifiers and coordinates never reach the callable; no version: not called; `jar_file=None`:
+identical to HEAD), `tests/loop/test_fwfetch.py` (a fake lookup: both file names, no second lookup, HTML / empty /
+None bytes, hostile values, the caps, a raising lookup, `convert.port: false`, no credential in the log,
+`test_the_fetched_jars_reach_no_downloaded_archive`; a local name in four forms; the reviewer's linked local jar
+through the real lookup; the asks cap; the time cap with a fake clock; too large; a name that differs only by case;
+`fwjars/` itself a link; the group folder swapped before the open and during the rename; Windows device names and
+Unicode format characters; ordinary coordinates pass; the pipeline passes `jar_file` and the port step logs
+`framework jars on disk=1`), `tests/fwconvert/test_owncarry.py` also with 10 declared classifiers (8 looked at, and
+the note) and with 8 (no note), `tests/port/test_fetched_jar_border.py` (real JDK and the real lookup over a local
+HTTP server, parametrized: Central closed or silent).

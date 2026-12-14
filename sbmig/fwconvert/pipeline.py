@@ -484,7 +484,8 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
     (OwnCarry, FrameworkTypes, ContextCarry, 오류 줄, 실패 여부)를 반환한다. 클래스 옮기기가 예외를 던지면 셋 다 None이다.
 
     ``withheld`` goes to ``owncarry.carry_own`` (not passed at all when empty, so a stand-in ``carry_own`` of a test
-    keeps working). The failure flag is True when either carry raised; its one error line is in the error list."""
+    keeps working); ``options.jar_file`` likewise, only when set (docs/INTERFACES.md "v2.1z-dy"). The failure flag
+    is True when either carry raised; its one error line is in the error list."""
     from sbmig.fwconvert import ctxcarry
     from sbmig.fwconvert.owncarry import carry_own
     boot = layout.identity.modules.boot
@@ -493,6 +494,9 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
     if [w.lower() for w in words] != [w.lower() for w in BACKUP_WORDS]:
         # 회사가 낱말을 더했을 때만 넘긴다. 시험의 대역 carry_own도 그대로 쓸 수 있다
         kw["backup_words"] = words
+    if options.jar_file is not None:
+        # 함수가 있을 때만 넘긴다. 시험의 대역 carry_own도 그대로 쓸 수 있다
+        kw["jar_file"] = options.jar_file
     try:
         own, fw = carry_own(src, boot_module=boot, match=options.framework_match, prefixes=options.framework_packages,
                             name=rules.name, local_repo=Path(options.local_repo) if options.local_repo else None,

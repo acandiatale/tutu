@@ -1859,8 +1859,10 @@ def final_result(plan: PortPlan, applied: Applied) -> ConvertResult:
 
 def framework_jars(first: Any) -> list[Path]:
     """첫 옮기기가 읽은 프레임워크 jar 가운데 파일로 있는 것의 경로를 반환한다.
-    저장소에서 바이트로 읽은 jar는 파일이 없으므로 넣지 않는다.
-    분류자가 붙은 로컬 저장소 jar는 읽은 jar 뒤에 넣는다. 보통 파일만 넣고 같은 경로는 한 번만 넣는다."""
+    저장소에서 받아 실행 폴더에 파일로 둔 jar도 넣는다.
+    분류자가 붙은 jar는 로컬 저장소의 것이든 받은 것이든 읽은 jar 뒤에 넣는다. 보통 파일만 넣고 같은 경로는 한 번만 넣는다.
+
+    Members: ``FrameworkTypes.jar_files`` then ``classifier_jars`` (docs/INTERFACES.md "v2.1z-dx", "v2.1z-dy")."""
     out: list[Path] = []
     try:
         fw = _fw(first)

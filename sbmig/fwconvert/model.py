@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 from sbmig.fwconvert.naming import kebab, package_path
@@ -338,6 +339,9 @@ class ConvertOptions:
     local_repo: str = ""                            # 로컬 Maven 저장소 폴더. 프레임워크 jar를 파일로 찾는다
     # 저장소에서 jar 바이트를 읽는 함수(groupId, artifactId, version). 없거나 실패하면 None을 반환한다
     jar_bytes: Optional[Callable[[str, str, str], Optional[bytes]]] = None
+    # 프레임워크 jar 파일의 경로를 주는 함수(groupId, artifactId, version, 분류자). 빈 분류자는 분류자 없는 jar다
+    # 필요하면 저장소에서 받아 파일로 둔다. 없거나 실패하면 None을 반환한다
+    jar_file: Optional[Callable[[str, str, str, str], Optional[Path | str]]] = None
     carry_rules: Optional[dict[str, Any]] = None    # knowledge/fwconvert/carry.yml 내용. None이면 파일을 읽는다
     # 어떤 pom도 선언하지 않은 프로젝트 안 jar의 경로(원본 루트 기준). None이면 전환이 직접 찾는다
     bundled_jars: Optional[tuple[str, ...]] = None

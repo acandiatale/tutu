@@ -837,3 +837,268 @@ def test_a_system_dependency_on_a_framework_jar_is_one_row(tmp_path):
     own, fw = carry_own(tmp_path, boot_module=BOOT, match=match)
     assert [(r.name, r.why) for r in own.rows] == [("com.example.fw:example-fw-core", "framework")]
     assert own.jars == {} and "com.example.fw.core" in fw.packages
+
+
+# ---- fetched framework jars (v2.1z-dy part 1) ---------------------------------------------
+
+
+class _Fetch:
+    """A stand-in `jar_file`: writes a small jar under `store` for every question, or answers what a test sets."""
+
+    def __init__(self, store: Path, answer=None):
+        self.store = store
+        self.asked: list[tuple[str, str, str, str]] = []
+        self.answer = answer
+
+    def __call__(self, g, a, v, classifier):
+        self.asked.append((g, a, v, classifier))
+        if self.answer is not None:
+            return self.answer(g, a, v, classifier)
+        self.store.mkdir(parents=True, exist_ok=True)
+        f = self.store / (f"{a}-{v}" + (f"-{classifier}" if classifier else "") + ".jar")
+        f.write_bytes(_jar(["com/example/fw/x/X.class"]))
+        return f
+
+
+def _fetch_case(root: Path, deps: str, repo_files: dict[str, bytes], jar_file, **kw) -> tuple[FrameworkTypes, Path]:
+    repo = root / "repo"
+    repo.mkdir(parents=True, exist_ok=True)
+    _write(repo, {VDIR + rel: data for rel, data in repo_files.items()})
+    _write(root / "p", {"pom.xml": POM.format(body=f"<dependencies>{deps}</dependencies>")})
+    tree = PomTree(read_poms(root / "p"))
+    return framework_types(root / "p", tree, match=match, name="Example", local_repo=repo, jar_file=jar_file,
+                           **kw), repo
+
+
+FETCH_NOTE = ("com.example.fw:example-fw-core:1.0.0: no plain jar read; example-fw-core-1.0.0-RELEASE.jar fetched "
+              "from the repository (declared classifier), given to the port's readers")
+
+
+def test_a_classifier_jar_no_file_holds_is_fetched(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    fw, _ = _fetch_case(tmp_path, _cls_dep("RELEASE"), {}, fetch)
+    got = tmp_path / "run" / "example-fw-core-1.0.0-RELEASE.jar"
+    assert fetch.asked == [("com.example.fw", "example-fw-core", "1.0.0", "RELEASE")]
+    assert fw.classifier_jars == [str(got)] and fw.notes == [FETCH_NOTE]
+    # never package evidence: the by-name decision stays what it was without the file
+    assert fw.packages == frozenset() and fw.sources == [] and fw.jar_files == [] and fw.by_name
+
+
+def test_a_classifier_jar_is_fetched_without_a_local_repository(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    _write(tmp_path / "p", {"pom.xml": POM.format(body=f"<dependencies>{_cls_dep('RELEASE')}</dependencies>")})
+    fw = framework_types(tmp_path / "p", PomTree(read_poms(tmp_path / "p")), match=match, jar_file=fetch)
+    assert fw.classifier_jars == [str(tmp_path / "run" / "example-fw-core-1.0.0-RELEASE.jar")]
+    assert fw.notes == [FETCH_NOTE]
+
+
+def test_a_local_classifier_file_wins_and_the_callable_is_not_asked(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    fw, repo = _fetch_case(tmp_path, _cls_dep("RELEASE"),
+                           {"example-fw-core-1.0.0-RELEASE.jar": _jar(["com/example/fw/x/X.class"])}, fetch)
+    assert fetch.asked == []
+    assert fw.classifier_jars == [str(repo / VDIR / "example-fw-core-1.0.0-RELEASE.jar")]
+    # the local-only note is the note of the code before
+    assert fw.notes == [("com.example.fw:example-fw-core:1.0.0: no plain jar read; the local repository holds "
+                         "example-fw-core-1.0.0-RELEASE.jar (declared classifier), given to the port's readers")]
+
+
+def test_two_classifiers_one_local_one_fetched(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    _write(tmp_path / "p", {"mod/pom.xml": POM.format(body=(
+        "<dependencyManagement><dependencies>" + _cls_dep("alpha") + "</dependencies></dependencyManagement>"
+    )).replace("shop-app", "shop-mod")})
+    fw, repo = _fetch_case(tmp_path, _cls_dep("zeta"),
+                           {"example-fw-core-1.0.0-zeta.jar": _jar(["com/example/fw/x/X.class"])}, fetch)
+    assert fetch.asked == [("com.example.fw", "example-fw-core", "1.0.0", "alpha")]
+    assert fw.classifier_jars == [str(tmp_path / "run" / "example-fw-core-1.0.0-alpha.jar"),
+                                  str(repo / VDIR / "example-fw-core-1.0.0-zeta.jar")]
+    assert fw.notes == [("com.example.fw:example-fw-core:1.0.0: no plain jar read; the local repository holds "
+                         "example-fw-core-1.0.0-zeta.jar (declared classifier); example-fw-core-1.0.0-alpha.jar "
+                         "fetched from the repository (declared classifier), given to the port's readers")]
+
+
+def test_the_plain_jar_read_as_bytes_becomes_a_jar_file(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    fw, _ = _fetch_case(tmp_path, FW_DEP, {}, fetch, jar_bytes=lambda g, a, v: _jar(["com/example/fw/b/B.class"]))
+    assert fetch.asked == [("com.example.fw", "example-fw-core", "1.0.0", "")]
+    assert fw.packages == {"com.example.fw.b"} and fw.sources == ["example-fw-core-1.0.0.jar (repository)"]
+    assert fw.jar_files == [str(tmp_path / "run" / "example-fw-core-1.0.0.jar")] and fw.classifier_jars == []
+    assert fw.notes == []
+
+
+def test_the_plain_jar_bytes_still_count_when_the_file_is_refused(tmp_path):
+    fetch = _Fetch(tmp_path / "run", answer=lambda *_: tmp_path / "missing.jar")
+    fw, _ = _fetch_case(tmp_path, FW_DEP, {}, fetch, jar_bytes=lambda g, a, v: _jar(["com/example/fw/b/B.class"]))
+    assert fw.packages == {"com.example.fw.b"} and fw.jar_files == []
+    assert fw.notes == ["com.example.fw:example-fw-core:1.0.0: the downloaded example-fw-core-1.0.0.jar was not used "
+                        "(no such file)"]
+
+
+def _answers(tmp_path: Path, monkeypatch):
+    d = tmp_path / "answers"
+    d.mkdir()
+    (d / "dir.jar").mkdir()
+    real = d / "real.jar"
+    real.write_bytes(_jar(["com/example/fw/x/X.class"]))
+    (d / "link.jar").symlink_to(real)
+    big = d / "big.jar"
+    big.write_bytes(b"x" * 64)
+    return {
+        "missing": (lambda *_: d / "missing.jar", "no such file"),
+        "directory": (lambda *_: d / "dir.jar", "not a regular file"),
+        "symlink": (lambda *_: d / "link.jar", "not a regular file"),
+        "too large": (lambda *_: big, "larger than 0 MB"),
+        "not a path": (lambda *_: 42, "not a path"),
+        "nul": (lambda *_: str(d / "a\x00.jar"), "no such file"),
+    }
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "symlink", "too large", "not a path", "nul"])
+def test_a_refused_answer_is_ignored_with_a_note(tmp_path, monkeypatch, kind):
+    answer, why = _answers(tmp_path, monkeypatch)[kind]
+    if kind == "too large":
+        monkeypatch.setattr(owncarry, "JAR_MAX_BYTES", 10)
+    fw, _ = _fetch_case(tmp_path, _cls_dep("RELEASE"), {}, _Fetch(tmp_path / "run", answer=answer))
+    assert fw.classifier_jars == [] and fw.jar_files == []
+    assert fw.notes == [f"com.example.fw:example-fw-core:1.0.0: the downloaded example-fw-core-1.0.0-RELEASE.jar "
+                        f"was not used ({why})", NOTE_NONE]
+
+
+def test_a_callable_that_raises_is_a_note_and_never_an_exception(tmp_path):
+    def boom(*_):
+        raise RuntimeError("secret://user:pw@host")
+    fw, _ = _fetch_case(tmp_path, _cls_dep("RELEASE"), {}, _Fetch(tmp_path / "run", answer=boom))
+    assert fw.classifier_jars == []
+    assert fw.notes == ["com.example.fw:example-fw-core:1.0.0: the repository download failed (RuntimeError)",
+                        NOTE_NONE]
+    fw, _ = _fetch_case(tmp_path / "plain", FW_DEP, {}, _Fetch(tmp_path / "run", answer=boom),
+                        jar_bytes=lambda g, a, v: _jar(["com/example/fw/b/B.class"]))
+    assert fw.packages == {"com.example.fw.b"} and fw.jar_files == []
+    assert fw.notes == ["com.example.fw:example-fw-core:1.0.0: the repository download failed (RuntimeError)"]
+
+
+def test_the_same_path_twice_is_held_once(tmp_path):
+    one = tmp_path / "one.jar"
+    one.write_bytes(_jar(["com/example/fw/x/X.class"]))
+    _write(tmp_path / "p", {"mod/pom.xml": POM.format(body=(
+        "<dependencies>" + _cls_dep("alpha") + "</dependencies>")).replace("shop-app", "shop-mod")})
+    fw, _ = _fetch_case(tmp_path, _cls_dep("zeta"), {}, _Fetch(tmp_path / "run", answer=lambda *_: one))
+    assert fw.classifier_jars == [str(one)]
+
+
+@pytest.mark.parametrize("classifier", ["sub/x", "a\\b", "a..b", "..", "${missing}", "-lead", "x" * 65, "C:x"])
+def test_a_hostile_classifier_never_reaches_the_callable(tmp_path, classifier):
+    fetch = _Fetch(tmp_path / "run")
+    fw, _ = _fetch_case(tmp_path, _cls_dep(classifier), {}, fetch)
+    assert fetch.asked == [] and fw.classifier_jars == [] and fw.notes == [NOTE_NONE]
+
+
+@pytest.mark.parametrize("classifier", ["", "RELEASE"])
+@pytest.mark.parametrize("g, a, v", [
+    ("..", "example-fw-core", "1.0.0"),
+    ("com..example", "example-fw-core", "1.0.0"),
+    (".com.example", "example-fw-core", "1.0.0"),
+    ("com.example.fw", "..", "1.0.0"),
+    ("com.example.fw", "sub/core", "1.0.0"),
+    ("com.example.fw", "example-fw-core", "../1"),
+    ("com.example.fw", "example-fw-core", "1\\0"),
+    ("C:.x", "example-fw-core", "1.0.0"),
+])
+def test_hostile_coordinates_never_reach_the_callable(tmp_path, classifier, g, a, v):
+    fetch = _Fetch(tmp_path / "run")
+    dep = (f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+           + (f"<classifier>{classifier}</classifier>" if classifier else "") + "</dependency>")
+    _write(tmp_path / "p", {"pom.xml": POM.format(body=f"<dependencies>{dep}</dependencies>")})
+    tree = PomTree(read_poms(tmp_path / "p"))
+    fw = framework_types(tmp_path / "p", tree, match=lambda _g, _a: True, local_repo=tmp_path / "repo",
+                         jar_bytes=lambda *_: _jar(["com/example/fw/b/B.class"]), jar_file=fetch)
+    assert fetch.asked == [] and fw.classifier_jars == [] and fw.jar_files == []
+
+
+def test_a_control_character_never_reaches_the_callable(tmp_path, monkeypatch):
+    monkeypatch.setattr(owncarry, "framework_artifacts",
+                        lambda tree, match: [("com.example.fw", "example-fw-core", "1.0\x00")])
+    monkeypatch.setattr(owncarry, "transitive_artifacts", lambda arts, match, repo: (arts, []))
+    monkeypatch.setattr(owncarry, "declared_classifiers",
+                        lambda tree: {"com.example.fw:example-fw-core": {"RELEASE"}})
+    fetch = _Fetch(tmp_path / "run")
+    fw = framework_types(tmp_path / "p", _fw_tree(tmp_path / "p"), match=match, local_repo=tmp_path / "repo",
+                         jar_bytes=lambda *_: _jar(["com/example/fw/b/B.class"]), jar_file=fetch)
+    assert fetch.asked == [] and fw.classifier_jars == [] and fw.jar_files == []
+
+
+def test_no_version_never_asks_the_callable(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    dep = FW_DEP.replace("<version>1.0.0</version>", "").replace("</artifactId>",
+                                                                  "</artifactId><classifier>RELEASE</classifier>")
+    fw, _ = _fetch_case(tmp_path, dep, {}, fetch)
+    assert fetch.asked == [] and fw.classifier_jars == []
+
+
+def _comparable(fw: FrameworkTypes) -> tuple:
+    return (fw.packages, fw.sources, fw.jar_files, fw.classifier_jars, fw.notes, fw.by_name, fw.by_package)
+
+
+@pytest.mark.parametrize("deps, files, with_bytes", [
+    ("TEN", {f"example-fw-core-1.0.0-c{i:02d}.jar": None for i in range(10)}, False),
+    ("RELEASE", {}, False),
+    ("RELEASE", {"example-fw-core-1.0.0-RELEASE.jar": None}, False),
+    ("RELEASE", {"example-fw-core-1.0.0.jar": None}, False),
+    ("", {}, True),
+    ("", {}, False),
+    ("RELEASE", {}, True),
+])
+def test_jar_file_none_is_the_code_before_value_for_value(tmp_path, deps, files, with_bytes):
+    jar = _jar(["com/example/fw/x/X.class"])
+    files = {k: jar for k in files}
+    dep = ("".join(_cls_dep(f"c{i:02d}") for i in range(10)) if deps == "TEN"
+           else _cls_dep(deps) if deps else FW_DEP)
+    kw = {"jar_bytes": (lambda g, a, v: jar)} if with_bytes else {}
+    without, _ = _fetch_case(tmp_path / "a", dep, files, None, **kw)
+    _write(tmp_path / "b" / "repo", {VDIR + rel: data for rel, data in files.items()})
+    _write(tmp_path / "b" / "p", {"pom.xml": POM.format(body=f"<dependencies>{dep}</dependencies>")})
+    plain = framework_types(tmp_path / "b" / "p", PomTree(read_poms(tmp_path / "b" / "p")), match=match,
+                            name="Example", local_repo=tmp_path / "b" / "repo", **kw)
+    norm = lambda fw, base: tuple(str(x).replace(str(base), "<root>") for x in _comparable(fw))  # noqa: E731
+    assert norm(without, tmp_path / "a") == norm(plain, tmp_path / "b")
+
+
+def test_carry_own_passes_jar_file_through(tmp_path):
+    fetch = _Fetch(tmp_path / "run")
+    _write(tmp_path / "p", {"pom.xml": POM.format(body=f"<dependencies>{_cls_dep('RELEASE')}</dependencies>")})
+    _own, fw = carry_own(tmp_path / "p", boot_module=BOOT, match=match, jar_file=fetch)
+    assert fw.classifier_jars == [str(tmp_path / "run" / "example-fw-core-1.0.0-RELEASE.jar")]
+    assert fetch.asked == [("com.example.fw", "example-fw-core", "1.0.0", "RELEASE")]
+
+
+def _many_classifiers(root: Path, n: int, local: bool, jar_file=None):
+    deps = "".join(_cls_dep(f"c{i:02d}") for i in range(n))
+    files = {f"example-fw-core-1.0.0-c{i:02d}.jar": _jar(["com/example/fw/x/X.class"]) for i in range(n)} \
+        if local else {}
+    return _fetch_case(root, deps, files, jar_file)
+
+
+def test_without_jar_file_every_declared_classifier_is_looked_at_as_before(tmp_path):
+    # the notes go into convert/carry.json: a run with the port off must write what it wrote before
+    fw, repo = _many_classifiers(tmp_path / "local", 10, local=True)
+    names = [f"example-fw-core-1.0.0-c{i:02d}.jar" for i in range(10)]
+    assert fw.classifier_jars == [str(repo / VDIR / n) for n in names]
+    assert fw.notes == ["com.example.fw:example-fw-core:1.0.0: no plain jar read; the local repository holds "
+                        + ", ".join(names) + " (declared classifier), given to the port's readers"]
+
+
+def test_at_most_eight_declared_classifiers_are_looked_at_with_jar_file(tmp_path):
+    fw, repo = _many_classifiers(tmp_path / "local", 10, local=True, jar_file=_Fetch(tmp_path / "unused"))
+    assert fw.classifier_jars == [str(repo / VDIR / f"example-fw-core-1.0.0-c{i:02d}.jar") for i in range(8)]
+    assert fw.notes[0] == "com.example.fw:example-fw-core: 2 more declared classifiers not looked at"
+    fetch = _Fetch(tmp_path / "run")
+    fw, _ = _many_classifiers(tmp_path / "fetch", 10, local=False, jar_file=fetch)
+    assert [c for *_x, c in fetch.asked] == [f"c{i:02d}" for i in range(8)]
+    assert len(fw.classifier_jars) == 8
+    assert fw.notes[0] == "com.example.fw:example-fw-core: 2 more declared classifiers not looked at"
+
+
+def test_eight_declared_classifiers_give_no_note(tmp_path):
+    fw, _ = _many_classifiers(tmp_path, 8, local=True)
+    assert len(fw.classifier_jars) == 8 and not any("not looked at" in n for n in fw.notes)

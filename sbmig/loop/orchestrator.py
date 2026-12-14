@@ -1526,7 +1526,8 @@ class Orchestrator:
 
         Keys of `ConvertOptions`: `carry_own`, `framework_packages`, `framework_match` (`FrameworkConfig.matches`),
         `local_repo` (`mvn.local_repo_path`), `jar_bytes` (`RepositoryLookup.jar_bytes`, 20 MB cap). Contract:
-        docs/INTERFACES.md "v2.1z-do"."""
+        docs/INTERFACES.md "v2.1z-do". With `convert.port` on too, `jar_file` = `sbmig.loop.fwfetch.JarFetcher`
+        over the same lazily made lookup (docs/INTERFACES.md "v2.1z-dy" part 2)."""
         if not bool(getattr(ccfg, "carry_own", False)):
             return {"carry_own": False}
         fcfg = getattr(self.cfg, "framework", None)
@@ -1538,15 +1539,24 @@ class Orchestrator:
             local = ""
         holder: dict[str, Any] = {"lookup": lookup}
 
-        def jar_bytes(g: str, a: str, v: str) -> Optional[bytes]:
+        def lookup_of() -> Any:
             if holder["lookup"] is None:
                 holder["lookup"] = self._convert_version_lookup() or False
-            fn = getattr(holder["lookup"], "jar_bytes", None)
+            return holder["lookup"]
+
+        def jar_bytes(g: str, a: str, v: str) -> Optional[bytes]:
+            fn = getattr(lookup_of(), "jar_bytes", None)
             return fn(g, a, v) if callable(fn) else None
 
-        return {"carry_own": True, "framework_packages": tuple(str(p) for p in ccfg.framework_packages or []),
-                "framework_match": match if callable(match) else None, "local_repo": local, "jar_bytes": jar_bytes,
-                "bundled_jars": self._convert_bundled_jars()}
+        out = {"carry_own": True, "framework_packages": tuple(str(p) for p in ccfg.framework_packages or []),
+               "framework_match": match if callable(match) else None, "local_repo": local, "jar_bytes": jar_bytes,
+               "bundled_jars": self._convert_bundled_jars()}
+        if bool(getattr(ccfg, "port", False)):
+            # 옮겨 쓰기가 켜져 있을 때만 프레임워크 jar를 받아 실행 폴더에 둔다. 읽을 단계가 없으면 받지 않는다
+            from sbmig.loop import convert as cv
+            from sbmig.loop.fwfetch import JarFetcher
+            out["jar_file"] = JarFetcher(self.ws.run_dir / cv.CONVERT_DIR, lookup_of, local_repo=local or None)
+        return out
 
     def _convert_bundled_jars(self) -> Optional[tuple[str, ...]]:
         """어떤 pom도 선언하지 않은 as-is 프로젝트 안 jar의 경로를 반환한다. 분석 단계의 동봉 jar와 같은 기준이다.

@@ -84,6 +84,7 @@ JAR_MAX_BYTES = 64 * 1024 * 1024        # 읽는 jar 파일 크기의 상한
 JAR_CAP = 500                           # 프로젝트 안에서 살펴보는 jar 수의 상한
 ENTRY_CAP = 50_000                      # jar 하나에서 보는 항목 수의 상한
 JAVA_CAP = 50_000                       # 후보 자바 파일 수의 상한
+CLASSIFIERS_MAX = 8                     # jar를 받을 때 아티팩트 하나에서 살펴보는 선언된 분류자 수의 상한
 
 # 스프링 스테레오타입 어노테이션과 그 패키지
 STEREOTYPES = {
@@ -735,9 +736,43 @@ def _bundled_jars(root: Path) -> list[tuple[str, Path]]:
     return out
 
 
+def _jar_file_path(jar_file: Callable[[str, str, str, str], Any], g: str, a: str, v: str, classifier: str,
+                   notes: list[str]) -> str | None:
+    """호출자의 함수에 jar 파일 경로를 묻는다. 링크가 아닌 보통 파일이고 크기가 상한 이하일 때만 경로를 반환한다.
+    받아들이지 않은 답과 함수의 예외는 메모에 남기고 None을 반환한다. 예외를 던지지 않는다.
+
+    The callable is untrusted like every other input of this module (docs/INTERFACES.md "v2.1z-dy" part 1): a
+    ``str`` or ``os.PathLike`` answer counts only when ``os.lstat`` names a regular file (no link) not larger than
+    ``JAR_MAX_BYTES``; ``None`` is a silent "not found"."""
+    label = f"{a}-{v}" + (f"-{classifier}" if classifier else "") + ".jar"
+    try:
+        raw = jar_file(g, a, v, classifier)
+    except Exception as e:  # noqa: BLE001 - 내려받기 실패는 찾지 못한 것으로 본다
+        notes.append(f"{g}:{a}:{v}: the repository download failed ({type(e).__name__})")
+        return None
+    if raw is None:
+        return None
+    why = "not a path"
+    try:
+        if isinstance(raw, (str, os.PathLike)):
+            p = Path(raw)
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode):
+                why = "not a regular file"
+            elif st.st_size > JAR_MAX_BYTES:
+                why = f"larger than {JAR_MAX_BYTES // (1024 * 1024)} MB"
+            else:
+                return str(p)
+    except (OSError, ValueError, TypeError):
+        why = "no such file"
+    notes.append(f"{g}:{a}:{v}: the downloaded {label} was not used ({why})")
+    return None
+
+
 def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str], bool] | None = None,
                     prefixes: Iterable[str] = (), name: str = "", local_repo: Path | None = None,
-                    jar_bytes: Callable[[str, str, str], bytes | None] | None = None) -> FrameworkTypes:
+                    jar_bytes: Callable[[str, str, str], bytes | None] | None = None,
+                    jar_file: Callable[[str, str, str, str], Any] | None = None) -> FrameworkTypes:
     """프레임워크가 제공하는 패키지를 찾아 ``FrameworkTypes``로 반환한다.
     프레임워크 jar를 프로젝트 안, 로컬 Maven 저장소, 저장소 조회기 순서로 찾아 읽는다.
     읽은 jar도 설정한 패키지도 없으면 이름으로 판단하는 결과를 반환한다. 예외를 던지지 않는다.
@@ -750,7 +785,16 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
     ``JAR_MAX_BYTES`` is appended to ``classifier_jars`` and the artifact's note says so. Its content is not read here:
     the port may read a class file it finds there by its full name (``sbmig.port.signatures`` / ``members`` treat
     every jar as hostile input), but ``packages``, ``sources``, ``jar_files`` and the by-name decision never come
-    from it."""
+    from it.
+
+    Fetched files (docs/INTERFACES.md "v2.1z-dy" part 1), only with ``jar_file`` and only for coordinates that pass
+    ``_repo_coords`` with a version: a plain jar read as bytes through ``jar_bytes`` also asks
+    ``jar_file(g, a, v, "")`` and an accepted path goes to ``jar_files`` like a local file (the packages still come
+    from the bytes); in the nothing-read branch the first ``CLASSIFIERS_MAX`` declared classifiers, in sorted order,
+    take the local file, else ``jar_file(g, a, v, classifier)`` (more are named in one note
+    ``<g>:<a>: <n> more declared classifiers not looked at``); accepted paths go to ``classifier_jars`` once each.
+    ``jar_file=None`` gives what the code before it gave, value for value: every declared classifier is looked at
+    and no new note is written."""
     fw = FrameworkTypes(prefixes=tuple(sorted({str(p).strip().rstrip(".") for p in prefixes if str(p).strip()})),
                         name=str(name or "").strip())
     arts, notes = transitive_artifacts(framework_artifacts(tree, match), match, local_repo)
@@ -759,7 +803,7 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
     root = Path(src_root)
     bundled = _bundled_jars(root) if (arts or match is not None) else []
     coords: dict[str, set[str]] = {}       # 프로젝트 안 jar의 pom.properties 좌표. 한 번만 읽는다
-    classifiers = declared_classifiers(tree) if (arts and local_repo is not None) else {}
+    classifiers = declared_classifiers(tree) if (arts and (local_repo is not None or jar_file is not None)) else {}
     for g, a, v in arts:
         data, where = None, ""
         where_file: Path | None = None      # 읽은 jar가 파일이면 그 경로다
@@ -796,15 +840,47 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
                 fw.notes.append(f"{g}:{a}:{v}: the repository lookup failed ({type(e).__name__})")
                 data = None
             where = f"{a}-{v}.jar (repository)" if data else ""
+            if data and jar_file is not None and _repo_coords(g, a, v):
+                # 바이트로 읽은 jar도 파일로 받아 두면 옮겨 쓰기의 리더가 읽는다. 패키지는 바이트에서 읽는다
+                got = _jar_file_path(jar_file, g, a, v, "", fw.notes)
+                where_file = Path(got) if got is not None else None
         if data is None:
             # 다른 파일 이름으로 들어 있는 jar는 아래에서 jar 규칙으로 따로 읽는다
-            found = _classifier_jars(Path(local_repo), g, a, v, classifiers.get(f"{g}:{a}", set())) \
-                if (v and local_repo is not None) else []
-            if found:
-                fw.classifier_jars.extend(str(f) for f in found)
-                fw.notes.append(f"{g}:{a}:{v}: no plain jar read; the local repository holds "
-                                + ", ".join(f.name for f in found)
-                                + " (declared classifier), given to the port's readers")
+            names = sorted(classifiers.get(f"{g}:{a}", set()))
+            if jar_file is not None and len(names) > CLASSIFIERS_MAX:
+                # 받기가 켜져 있을 때만 수를 줄인다. 꺼져 있으면 전과 같이 모두 본다
+                more = f"{g}:{a}: {len(names) - CLASSIFIERS_MAX} more declared classifiers not looked at"
+                if more not in fw.notes:
+                    fw.notes.append(more)
+                names = names[:CLASSIFIERS_MAX]
+            found = _classifier_jars(Path(local_repo), g, a, v, names) if (v and local_repo is not None) else []
+            taken_paths = [str(f) for f in found]
+            fetched: list[str] = []                 # 받은 jar의 좌표로 만든 파일 이름
+            if jar_file is not None and v and _repo_coords(g, a, v):
+                # 분류자 이름 순서로 로컬 파일을 먼저 쓰고, 없을 때만 받는다
+                local = {f.name: str(f) for f in found}
+                taken_paths = []
+                for c in sorted(set(names)):
+                    label = f"{a}-{v}-{c}.jar"
+                    if ".." in c or not _CLASSIFIER.fullmatch(c):
+                        continue
+                    if label in local:
+                        taken_paths.append(local[label])
+                        continue
+                    got = _jar_file_path(jar_file, g, a, v, c, fw.notes)
+                    if got is not None:
+                        taken_paths.append(got)
+                        fetched.append(label)
+            if taken_paths:
+                for p in taken_paths:
+                    if p not in fw.classifier_jars:
+                        fw.classifier_jars.append(p)
+                held = ("the local repository holds " + ", ".join(f.name for f in found)
+                        + " (declared classifier)") if found else ""
+                got_names = (", ".join(fetched)
+                             + " fetched from the repository (declared classifier)") if fetched else ""
+                fw.notes.append(f"{g}:{a}:{v}: no plain jar read; " + "; ".join(x for x in (held, got_names) if x)
+                                + ", given to the port's readers")
                 continue
             fw.notes.append(f"{g}:{a}{':' + v if v else ''}: no jar found under its artifact name or coordinates"
                             + ("" if v else " (no version to look it up by)"))
@@ -1919,13 +1995,15 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
               carry_rules: dict[str, Any] | None = None,
               bundled: Iterable[str] | None = None,
               withheld: Mapping[str, str] | None = None,
-              backup_words: Iterable[str] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
+              backup_words: Iterable[str] | None = None,
+              jar_file: Callable[[str, str, str, str], Any] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
     """원본의 클래스와 라이브러리를 옮길 내용을 만들어 ``(OwnCarry, FrameworkTypes)``로 반환한다.
     프레임워크 타입을 먼저 정하고, 클래스와 라이브러리를 차례로 판단한다. 파일은 쓰지 않는다.
-    ``withheld``는 클래스 전체 이름과 이유다. 그 클래스는 옮기지 않고 그 이유로 남긴다."""
+    ``withheld``는 클래스 전체 이름과 이유다. 그 클래스는 옮기지 않고 그 이유로 남긴다.
+    ``jar_file``은 ``framework_types``에 그대로 넘긴다."""
     tree = PomTree(read_poms(src_root))
     fw = framework_types(src_root, tree, match=match, prefixes=prefixes, name=name, local_repo=local_repo,
-                         jar_bytes=jar_bytes)
+                         jar_bytes=jar_bytes, jar_file=jar_file)
     own = carry_classes(src_root, tree, boot_module=boot_module, fw=fw, converted=converted, taken=taken,
                         withheld=withheld, backup_words=backup_words)
     found_system, _missing = system_jars(src_root, tree)

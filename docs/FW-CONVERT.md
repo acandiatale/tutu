@@ -483,6 +483,39 @@ configured, the framework's name decides (a package segment equal to the lower-c
 with the name) and one `skipped` line says so; with no name either, no class is set aside for the framework and the
 line says that.
 
+**The framework's jar files.** The port's readers (3.9) read only jar FILES, never bytes held in memory. For each
+framework artifact with a version (`<g>:<a>:<v>`) they are looked for in this order: a jar bundled in the project;
+the local Maven repository (a regular file only); the repositories of the build (`sbmig.build.repo_versions`
+`repository_urls()`: the settings' active-profile repositories, the project poms' repositories, Central, each
+through the settings' mirrors), fetched into the run folder. This order holds for the plain jar `<a>-<v>.jar` and,
+when no plain jar was read at all, for every classifier a pom of the tree declares for `g:a` (in name order, at most
+eight when a fetch is possible; more give the note `<g>:<a>: <n> more declared classifiers not looked at`; with the
+port off neither the bound nor the note applies), `<a>-<v>-<classifier>.jar`. A name the local repository holds in any form (a link, a folder) is never
+fetched (`the local repository holds that name as a link, not used`, or as a folder, a file, a special file). A jar fetched from a repository is written to
+`<run dir>/convert/fwjars/<g>/<a>-<v>[-<classifier>].jar` (never into the local Maven repository) and reused by a
+later carry of the same run, only under its exact name (a name that differs only by case is `name taken`). The values
+are ASCII Maven-coordinate characters only (no `..`; the group id's first segment is no Windows device name), and no write follows a link. A
+repository's answer is taken only when it is a zip (`not a jar`) of at most 20 MB (the lookup's cap; over 64 MB the
+fetcher says `too large`). Per run at most 120 lookup calls, 180 seconds spent inside them, 60 files written and
+256 MB. Every fetch leaves one INFO line in the log:
+`framework conversion: <file name> fetched from the repository for the port (<n> bytes)` or
+`framework conversion: <file name> not fetched for the port (<why>)` (`no repository lookup`, `the local repository
+holds that name as <form>, not used`, `name taken`, `not in the repositories` with the repository's answer or `(lookup failed: <type>)`,
+`not a jar`, `too large`, `too many requests`, `out of time`, `too many files`, `too large in total`, `write failed:
+<type>`, `write failed: outside the folder`; every key a cap stops gets its own line; refused values:
+`<g>:<a> not fetched for the port (coordinates refused)`, or `a framework jar …` when even those two are refused). A miss is not asked again in the same run. Central
+is asked directly when no mirror covers it. The lookup skips an address that its version and pom lookups already
+found dead in the run, but a jar download that times out marks none: where Central does not answer, every jar
+request to it waits `build.repository_timeout_seconds`, a timeout per read (a server that answers a little at a time
+holds one request longer). The 180 seconds cover only the fetcher's own lookup calls, not the carry's request for
+the plain jar; one request is bounded by that timeout and the 20 MB cap, not by a deadline, and once the seconds are
+used up later jars are not asked (`out of time`). Only the framework's own jars are fetched: no Maven call and no other dependency of the original project.
+The fetch is on whenever `convert.port` is on (and off with it); there is no setting of its own. A fetched or
+local classifier jar is given to the readers only: the framework's packages above never come from a classifier
+jar. A dependency whose version the tree cannot resolve is not looked up (`no version to look it up by` in
+`framework.notes`), and the fetched bytes are not checked against a checksum file. The fetched files stay in the
+run folder and are in no download.
+
 **Own classes.** Candidates are the `.java` files under the carry's source folders, in this order (docs/INTERFACES.md
 "v2.1z-dq", part 3):
 1. the folders the poms of the tree declare: `<build><sourceDirectory>` (else `src/main/java`), the
@@ -673,8 +706,8 @@ not ported is `needs-left-class` and is not asked.
 
 **What the LLM is given** (`sbmig/port/ask.py`, role `port`, the user message starts with `port: <FQN>`): the class
 source and its package path; the public signatures of the framework types it refers to, constants with their
-values (`javap -public -constants` on the framework jar files the carry read and on a jar the local repository holds
-under the classifier the pom declares, with the build's JDK (`build.java_home`, else `JAVA_HOME`), at most 40
+values (`javap -public -constants` on the framework's jar files, found as "The framework's jar files" in 3.8 says,
+with the build's JDK (`build.java_home`, else `JAVA_HOME`), at most 40
 types and 12,000 characters; a framework type the class reaches through `import static` or a wildcard import is
 asked by the class name the jars hold, when the source's own import lines say which; no values from a JDK 8
 `javap`; none when no jar file exists: the prompt says so, and the
