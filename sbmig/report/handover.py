@@ -1292,12 +1292,51 @@ def _upgrade_files(view: Any, report: RunReport) -> Optional[set[str]]:
 _BOOT_PROPS = "src/main/resources/application.properties"
 
 
-def _boot_properties_text(view: Any) -> dict[str, str]:
-    """HEAD의 모듈별 ``application.properties`` 내용을 반환한다. 열쇠는 모듈 폴더(루트는 "")다. 읽지 못하면 빈 사전이다."""
+def _upgrade_moves(report: RunReport) -> dict[str, str]:
+    """업그레이드가 옮긴 파일의 원래 경로마다 새 경로를 반환한다. 옮긴 쌍을 적지 않은 예전 기록이면 빈 사전이다."""
+    u = getattr(report, "upgrade", None)
+    if u is None or not getattr(u, "upgraded", False):
+        return {}
+    out: dict[str, str] = {}
+    for x in getattr(u, "moves", None) or []:
+        if isinstance(x, dict) and x.get("from") and x.get("to"):
+            out[str(x["from"]).replace("\\", "/")] = str(x["to"]).replace("\\", "/")
+    return out
+
+
+def _upgrade_module_dirs(report: RunReport) -> list[str]:
+    """업그레이드 기록의 모듈 폴더를 ``"DEV/"`` 꼴로 반환한다. 루트 모듈은 빈 글이다. 기록이 없으면 빈 목록이다."""
+    u = getattr(report, "upgrade", None)
+    dirs: list[str] = []
+    for m in (getattr(u, "modules", None) or []) if u is not None else []:
+        p = str(m.get("path", "") if isinstance(m, dict) else "").replace("\\", "/").strip("/")
+        d = "" if p in ("", ".") else p + "/"
+        if d not in dirs:
+            dirs.append(d)
+    return dirs
+
+
+def _boot_properties_text(view: Any, modules: Optional[list[str]] = None) -> dict[str, str]:
+    """HEAD의 모듈별 ``application.properties`` 내용을 반환한다. 열쇠는 모듈 폴더(루트는 "")다. 읽지 못하면 빈 사전이다.
+    모듈 폴더 목록을 받으면 파일이 든 가장 깊은 모듈 폴더가 열쇠다. 목록이 없으면 경로에서 리소스 폴더 앞부분을 쓴다.
+
+    `modules` are the upgrade's module rows (`_upgrade_module_dirs`): with `sourceDirectory` layouts the part of
+    the path before `src/main/resources` need not be the module. A file in no listed module is left out; when two
+    files fall in one module the one at `<module>src/main/resources/` wins."""
     try:
         head = view.head()
-        paths = [p for p in view.tree_entries(head) if p == _BOOT_PROPS or p.endswith("/" + _BOOT_PROPS)]
-        return {p[: -len(_BOOT_PROPS)]: view.file_at(head, p) or "" for p in paths}
+        paths = sorted(p for p in view.tree_entries(head) if p == _BOOT_PROPS or p.endswith("/" + _BOOT_PROPS))
+        if not modules:
+            return {p[: -len(_BOOT_PROPS)]: view.file_at(head, p) or "" for p in paths}
+        out: dict[str, str] = {}
+        for p in paths:
+            owners = [m for m in modules if p.startswith(m)]
+            if not owners:
+                continue
+            m = max(owners, key=len)
+            if m not in out or p == m + _BOOT_PROPS:
+                out[m] = view.file_at(head, p) or ""
+        return out
     except Exception:  # noqa: BLE001
         return {}
 
@@ -1308,28 +1347,141 @@ def _module_props(path: str, boot_props: dict[str, str]) -> str:
     return boot_props[max(owners, key=len)] if owners else ""
 
 
-def mark_upgraded_refs(rows: list[str], touched: set[str], boot_props: Any) -> list[str]:
+def _reads_key(text: str, key: str) -> bool:
+    """글이 ``${key}``나 ``${key:기본값}`` 꼴로 그 키를 읽는지 확인한다."""
+    return bool(key) and ("${" + key + "}" in text or "${" + key + ":" in text)
+
+
+def _placeholder_lines(path: str, text: str, key: str) -> Optional[list[int]]:
+    """최종 파일에서 그 키를 읽는 줄 번호를 차례대로 반환한다. 줄을 셀 수 없는 파일이면 None이다.
+    XML은 분석기와 같이 주석을 빼고 본다. 한 줄에 두 번 읽어도 한 줄이다.
+
+    Same reader as the rows' places: `sbmig.analyze.properties.scan_xml` (comments blanked keeping their newlines,
+    then `iter_placeholders`, a nested default included). A file of another kind gives None: its rows keep no line."""
+    from sbmig.analyze.properties import _Lines, _strip_xml_comments, iter_placeholders
+    if not path.lower().endswith(".xml"):
+        return None
+    src = _strip_xml_comments(text)
+    where = _Lines(src)
+    return sorted({where.line(off) for k, _d, off in iter_placeholders(src) if k == key})
+
+
+def _unique_parts(parts: list[str]) -> list[str]:
+    """참조 위치 칸의 조각에서 같은 위치를 한 번만 남긴다. 잘린 칸의 ``(+N more)``는 마지막 조각에 붙인다."""
+    tail = ""
+    out: list[str] = []
+    for p in parts:
+        m = re.search(r" \(\+\d+ more\)$", p)
+        if m:
+            tail, p = m.group(0), p[: m.start()]
+        if p not in out:
+            out.append(p)
+    if tail and out:
+        out[-1] += tail
+    return out
+
+
+_REF_PART = re.compile(r"^(?P<f>.+?)(?::\d+)?(?P<more> \(\+\d+ more\))?$")
+
+
+def mark_upgraded_refs(rows: list[str], touched: set[str], boot_props: Any,
+                       moves: Optional[dict[str, str]] = None,
+                       final: Optional[Any] = None) -> list[str]:
     """업그레이드가 고친 파일을 가리키는 참조 위치에서 줄 번호를 빼고 표시를 붙인다.
     그 위치가 든 모듈의 ``application.properties``가 그 키를 읽으면 그렇게 적는다. 다른 칸은 그대로 둔다.
-    ``boot_props``는 모듈 폴더별 내용이다(글 하나면 루트 모듈의 것으로 본다)."""
+    ``boot_props``는 모듈 폴더별 내용이다(글 하나면 루트 모듈의 것으로 본다).
+    업그레이드가 옮긴 파일(``moves``의 원래 경로)은 결과의 새 경로로 적는다. 줄 번호는 최종 파일의 줄일 때만 붙인다.
+
+    `final(path)` returns the text of a file in the final tree, or None when the file is not there. A moved file:
+    - gone from the result (or no `final`): the original path with the marker, as an edited file;
+    - in the result but not readable (`UNREADABLE`: a link, not a regular file, over the analyzer's size cap):
+      `<to>` without a line number;
+    - in the result and holding the key's placeholder (outside XML comments, `_placeholder_lines`) on as many
+      lines as the row names the original file (and the cell has no `(+N more)`): `<to>:<line>`, the k-th place
+      of the file taking the k-th line of the final file;
+    - holding the placeholder otherwise: `<to>` without a line number;
+    - not holding it: the original path with the marker and no line number, as an edited file (the marker says
+      where the place was before the upgrade; `application.properties` of the destination's module decides which).
+    Without `moves` (a record written before the pairs were kept) the rows are exactly as before."""
     props = {"": boot_props} if isinstance(boot_props, str) else dict(boot_props or {})
+    moves = dict(moves or {})
     out = []
     for row in rows:
         cells = split_property_row(row)
         key = cells[0]
+        raw = [p.strip() for p in cells[2].split(", ")]
+        matches = [_REF_PART.match(p) for p in raw]
+        files = [m.group("f") if m else p for m, p in zip(matches, raw)]
+        more_in_cell = any(m is not None and m.group("more") for m in matches)
+        seen: dict[str, int] = {}
         parts = []
-        for part in [p.strip() for p in cells[2].split(", ")]:
-            m = re.match(r"^(?P<f>.+?)(?::\d+)?(?P<more> \(\+\d+ more\))?$", part)
-            f = m.group("f") if m else part
-            if f in touched:
-                text = _module_props(f, props)
-                moved = bool(key) and ("${" + key + "}" in text or "${" + key + ":" in text)
-                part = f + (NOW_IN_PROPERTIES if moved else BEFORE_UPGRADE) + ((m.group("more") or "") if m else "")
-            if part not in parts:
-                parts.append(part)
-        cells[2] = ", ".join(parts)
+        for part, m, f in zip(raw, matches, files):
+            more = (m.group("more") or "") if m else ""
+            if f in moves:
+                to = moves[f]
+                text = final(to) if final is not None else None
+                if text == UNREADABLE:
+                    part = to + more
+                elif text is None:
+                    part = f + (NOW_IN_PROPERTIES if _reads_key(_module_props(f, props), key) else BEFORE_UPGRADE) + more
+                else:
+                    lines = _placeholder_lines(to, text, key)
+                    k = seen.get(f, 0)
+                    seen[f] = k + 1
+                    if lines is None:
+                        part = to + more
+                    elif lines and not more_in_cell and len(lines) == files.count(f):
+                        part = f"{to}:{lines[k]}" + more
+                    elif lines:
+                        part = to + more
+                    else:
+                        # 표시는 업그레이드 전에 참조가 있던 곳을 말하므로 원래 경로에 붙인다
+                        part = f + (NOW_IN_PROPERTIES if _reads_key(_module_props(to, props), key)
+                                    else BEFORE_UPGRADE) + more
+            elif f in touched:
+                part = f + (NOW_IN_PROPERTIES if _reads_key(_module_props(f, props), key) else BEFORE_UPGRADE) + more
+            parts.append(part)
+        cells[2] = ", ".join(_unique_parts(parts))
         out.append(PROPERTY_SEP.join(cells))
     return out
+
+
+# 최종 파일을 읽을 수 없다는 표시. 링크, 크기 제한을 넘는 파일, 일반 파일이 아닌 것이다. 그 행은 새 경로만 적는다
+UNREADABLE = "\0unreadable"
+
+
+def _final_reader(view: Any) -> Optional[Any]:
+    """최종 트리(HEAD)의 파일 내용을 읽는 함수를 반환한다. 파일이 없으면 그 함수는 None을 반환한다. 읽지 못하면 None이다.
+    링크나 일반 파일이 아닌 것, 분석기의 크기 제한을 넘는 파일이면 ``UNREADABLE``을 반환한다.
+
+    The cap is the analyzer's own (`sbmig.analyze.properties.MAX_FILE_BYTES`, the bound `_read` puts on what
+    `scan_xml` reads). The size comes from `git cat-file -s` on the tree's blob, so a file over the cap is never
+    read; a path that is in HEAD but not a regular file (`tree_entries` keeps modes 100644 / 100755 only) is
+    UNREADABLE, never read as text."""
+    from sbmig.analyze.properties import MAX_FILE_BYTES
+    try:
+        head = view.head()
+        entries = dict(view.tree_entries(head))
+    except Exception:  # noqa: BLE001
+        return None
+
+    def read(path: str) -> Optional[str]:
+        if path not in entries:
+            # 일반 파일 목록에 없어도 HEAD에 있으면(링크, 폴더) 읽지 않는다
+            try:
+                return UNREADABLE if view.file_at(head, path) is not None else None
+            except Exception:  # noqa: BLE001
+                return None
+        try:
+            cp = view._git("cat-file", "-s", str(entries[path][1]), check=False)  # noqa: SLF001 - 크기만 묻는다
+            size = int(str(cp.stdout).strip()) if cp.returncode == 0 else -1
+        except Exception:  # noqa: BLE001
+            size = -1
+        if size < 0 or size > MAX_FILE_BYTES:
+            return UNREADABLE
+        text = view.file_at(head, path)
+        return UNREADABLE if text is None else text
+    return read
 
 
 # 업그레이드한 실행의 JNDI 안내. 남긴 XML에 JNDI 조회가 있다고 업그레이드 항목이 말할 때만 쓴다
@@ -1363,7 +1515,10 @@ def _fill_properties(h: HandoverSummary, report: RunReport, cfg: Any, view: Any 
         h.properties_to_set = property_rows(_inventory(report), cfg)
         touched = _upgrade_files(view, report) if h.properties_to_set else None
         if touched:
-            h.properties_to_set = mark_upgraded_refs(h.properties_to_set, touched, _boot_properties_text(view))
+            moves = _upgrade_moves(report)
+            h.properties_to_set = mark_upgraded_refs(
+                h.properties_to_set, touched, _boot_properties_text(view, _upgrade_module_dirs(report)),
+                moves=moves, final=_final_reader(view) if moves else None)
         h.properties_guide = property_guide(cfg) if h.properties_to_set else []
     except Exception as e:  # pragma: no cover
         log.debug("properties rows skipped: %s", e)

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.ledger.dao.LedgerDao">
+    <select id="findEntries" resultType="map">
+        SELECT ENTRY_NO, ACCOUNT, AMOUNT FROM LEDGER_ENTRY WHERE STATUS = #{status}
+    </select>
+</mapper>

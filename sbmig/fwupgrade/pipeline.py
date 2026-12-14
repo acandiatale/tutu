@@ -519,14 +519,6 @@ def _resource_roots(rules: Any, m: Any) -> list[str]:
     return [_join(m.dir, r) for r in roots]
 
 
-def _source_dir(tp: Any) -> str:
-    """pom의 ``build/sourceDirectory``가 쓸 수 있는 값이면 그것을, 아니면 ``src/main/java``를 반환한다."""
-    sd = modules.text(modules.child(tp.root, "build"), "sourceDirectory") if tp is not None else ""
-    if sd and "${" not in sd and not sd.startswith("/") and ".." not in sd.split("/") and "\\" not in sd:
-        return sd.strip("/")
-    return "src/main/java"
-
-
 # ---------------------------------------------------------------------------
 # 웹 모듈
 # ---------------------------------------------------------------------------
@@ -1361,7 +1353,7 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
         st.delete(p)
     # 생성 파일
     tp = tree.poms.get(m.pom)
-    src_dir = _join(m.dir, _source_dir(tp))
+    src_dir = _join(m.dir, modules.source_dir(tp))
     pkg, cls = skeleton.application_names(root_group or m.group_id, m.artifact_id, taken_packages, rules)
     app_path = _join(src_dir, "/".join([*pkg.split("."), f"{cls}.java"]))
     if st.taken(app_path):
@@ -1701,7 +1693,7 @@ def _boot_import_resources(st: _State, m: Module, tree: Any) -> list[str]:
     An application class is a main-source class annotated with one of `files.boot_annotations`. Comments are
     removed before the annotations are looked for (a commented-out `@ImportResource` imports nothing). Same walls
     as `_has_controller`: `_walk`, `modules.safe_file`, `read_capped` (4 MiB a file) and the file budget."""
-    src = _join(m.dir, _source_dir(tree.poms.get(m.pom) if tree is not None else None))
+    src = _join(m.dir, modules.source_dir(tree.poms.get(m.pom) if tree is not None else None))
     names = [w for w in (st.rules.strs("files.boot_annotations") or ["SpringBootApplication"])
              if re.fullmatch(r"[A-Za-z_]\w*", w)]
     boot = re.compile(rb"@(?:[\w$]+\.)*(?:" + "|".join(names).encode() + rb")(?![\w$])")
@@ -1893,7 +1885,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     root_tp = tree.poms.get(tree.top_pom)
     root_group = root_tp.group_id if root_tp is not None else ""
     taken_packages = {p for m in summary.modules for p in m.packages}
-    source_dirs = [_join(m.dir, _source_dir(tree.poms.get(m.pom))) for m in summary.modules]
+    source_dirs = [_join(m.dir, modules.source_dir(tree.poms.get(m.pom))) for m in summary.modules]
     artifacts: set[str] = set()
     for rel, tp in tree.poms.items():
         for el, _managed in modules.dependency_elements(tp.root):

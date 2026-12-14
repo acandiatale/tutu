@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd"
+         version="3.1">
+
+    <display-name>ledger-web</display-name>
+
+    <!-- Root context: the file under WEB-INF and one more beside the Java sources. -->
+    <context-param>
+        <param-name>contextConfigLocation</param-name>
+        <param-value>/WEB-INF/applicationContext.xml, classpath:context-extra.xml</param-value>
+    </context-param>
+    <listener>
+        <listener-class>org.springframework.web.context.ContextLoaderListener</listener-class>
+    </listener>
+
+    <!-- The project's own filter. -->
+    <filter>
+        <filter-name>requestLogFilter</filter-name>
+        <filter-class>com.example.ledger.web.RequestLogFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>requestLogFilter</filter-name>
+        <url-pattern>*.mvc</url-pattern>
+    </filter-mapping>
+
+    <!-- Pages: /WEB-INF/action-servlet.xml (the default context file of the servlet "action"). -->
+    <servlet>
+        <servlet-name>action</servlet-name>
+        <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class>
+        <load-on-startup>1</load-on-startup>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>action</servlet-name>
+        <url-pattern>*.mvc</url-pattern>
+    </servlet-mapping>
+
+    <session-config>
+        <session-timeout>30</session-timeout>
+    </session-config>
+</web-app>

@@ -27,6 +27,10 @@ log = logging.getLogger(__name__)
 MAX_ASKS = 2                     # 한 XML 파일에 LLM을 묻는 횟수의 상한
 MAX_BUILDS = 3                   # 옮긴 결과를 빌드하는 횟수의 상한
 APP_MAX_BYTES = 256 * 1024       # 애플리케이션 클래스를 읽는 크기 상한
+MAX_UNRESOLVED_NAMES = 50        # 기록에 남기는 풀지 못한 위치 글자 수의 상한
+MAX_LOCATION_CHARS = 200         # 위치 글자 하나를 기록하는 길이 상한. 더 길면 세기만 한다
+# 기록해도 되는 위치 글자. classpath: 또는 classpath*: 앞머리(없어도 된다) 뒤에 이름 글자만 온다
+_PLAIN_LOCATION = re.compile(r"(?:classpath\*?:)?[A-Za-z0-9_./*${}\-]+")
 COMMIT_MESSAGE = "beanjava: XML bean definitions as Java configuration"
 FLAG_APPLIED = "bean-java-applied"              # 주의 코드가 아니다
 FLAG_UNCONFIRMED = "bean-java-unconfirmed"
@@ -102,6 +106,10 @@ class BeanJavaOutcome:
     files: list[dict[str, Any]] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     unresolved: int = 0
+    # 풀지 못한 위치 가운데 이름 글자만으로 된 것. 가린 뒤 MAX_UNRESOLVED_NAMES개까지 남긴다
+    unresolved_locations: list[str] = field(default_factory=list)
+    # 풀지 못한 위치 가운데 위 이름에 들지 않은 수. 같은 이름을 두 번 풀지 못한 것은 더하지 않는다
+    unresolved_unnamed: int = 0
     head0: str = ""
     removed_locations: list[str] = field(default_factory=list)
     # 지운 XML 파일마다 올린 프로젝트의 원래 파일. 정하지 못한 파일은 빈 문자열이다(산출물 비교가 읽는다)
@@ -144,6 +152,53 @@ def applied_line(files: Sequence[Mapping[str, Any]]) -> str:
             if simple not in names:
                 names.append(simple)
     return APPLIED_LINE.format(n=n, m=len(names), classes=", ".join(names))
+
+
+def unresolved_names(locations: Any) -> list[str]:
+    """조사가 풀지 못한 위치 가운데 기록해도 되는 이름만 반환한다. 나머지 위치는 개수로만 남는다.
+    이름은 ``classpath:``나 ``classpath*:`` 앞머리 뒤에 영문자, 숫자, ``_ . / * $ { } -``만 있는 200자 이하의 글자다.
+
+    The record was written without project text on purpose: a location is kept as text only when it is such
+    a plain name (another scheme such as ``file:`` or ``http:``, an ``@``, a ``?``, a space or a longer text
+    is not: the renderers count it). What is kept is still passed through ``mask_text``; at most
+    ``MAX_UNRESOLVED_NAMES`` entries, each once."""
+    return unresolved_record(0, locations, None)[0]
+
+
+def unresolved_record(total: Any, locations: Any, times: Any) -> tuple[list[str], int]:
+    """기록할 위치 이름과, 그 이름에 들지 않은 풀지 못한 위치 수를 반환한다.
+    같은 위치를 여러 파일이 불러와 여러 번 풀지 못해도 이름이 기록되면 나머지 수에 더하지 않는다.
+
+    ``total``: the survey's ``unresolved``; ``times``: per location text, how many failed imports it stands
+    for (missing = 1). The second number is ``total`` minus the failures of every location whose name is recorded
+    (not one literal, not a plain name, or past the cap): never below 0."""
+    from sbmig.fix.prompt_mask import mask_text
+    out: list[str] = []
+    covered = 0
+    if isinstance(locations, (str, bytes)) or not isinstance(locations, Sequence):
+        locations = []
+    if not isinstance(times, Mapping):
+        times = {}
+    for raw in locations:
+        if not isinstance(raw, str):
+            continue
+        x = raw.strip()
+        if len(x) > MAX_LOCATION_CHARS or not _PLAIN_LOCATION.fullmatch(x):
+            continue
+        text = mask_text(x)
+        if not text:
+            continue
+        if text not in out:
+            if len(out) >= MAX_UNRESOLVED_NAMES:
+                continue
+            out.append(text)
+        n = times.get(raw, 1)
+        covered += n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
+    try:
+        total_n = int(total or 0)
+    except (TypeError, ValueError):
+        total_n = 0
+    return out, max(0, total_n - covered)
 
 
 def _takes(fn: Any, name: str) -> bool:
@@ -264,6 +319,10 @@ class _Step:
         self.out.head0 = self.head0
         self.out.asks, self.out.builds = self.asks_total, self.builds
         self.out.unresolved = int(_get(self.survey, "unresolved", 0) or 0) if self.survey is not None else 0
+        if self.survey is not None:
+            self.out.unresolved_locations, self.out.unresolved_unnamed = unresolved_record(
+                self.out.unresolved, _get(self.survey, "unresolved_locations", None),
+                _get(self.survey, "unresolved_times", None))
         if self.survey is not None:
             self.out.files = self._rows(status)
             try:

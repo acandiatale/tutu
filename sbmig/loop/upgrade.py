@@ -752,6 +752,16 @@ def item_dicts(result: Any) -> list[dict[str, str]]:
             for i in list(getattr(result, "items", None) or [])]
 
 
+def move_pairs(result: Any) -> list[dict[str, str]]:
+    """업그레이드가 옮긴 파일마다 원래 경로와 새 경로를 ``{from, to}``로 반환한다. 새 경로 순서다.
+
+    Read from the result's `move` edits (`Edit.path` -> `Edit.dest`), the same source as `moved` (the destinations
+    of `pipeline`'s move set), so the `to` values equal `moved` one for one."""
+    pairs = {str(e.dest): str(e.path) for e in getattr(result, "edits", None) or []
+             if getattr(e, "kind", "") == EDIT_MOVE and getattr(e, "dest", "") and getattr(e, "path", "")}
+    return [{"from": pairs[d], "to": d} for d in sorted(pairs)]
+
+
 def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> UpgradeInfo:
     """업그레이드 결과로 report.json의 ``upgrade``를 만든다. 확인 항목은 ``cap``개까지 넣는다."""
     items = item_dicts(result)
@@ -767,6 +777,7 @@ def upgrade_info(result: Any, commit: str = "", cap: int = DEFAULT_ITEM_CAP) -> 
         kept_xml=[str(x) for x in getattr(result, "kept_xml", None) or []],
         removed=[str(x) for x in getattr(result, "removed", None) or []],
         moved=[str(x) for x in getattr(result, "moved", None) or []],
+        moves=move_pairs(result),
         xml_files=[str(x) for x in getattr(result, "xml_files", None) or []],
         errors=[str(x) for x in getattr(result, "errors", None) or []],
         web_xml=[{"file": str(w.get("file", "")), "registrations": [dict(r) for r in w.get("registrations") or []]}

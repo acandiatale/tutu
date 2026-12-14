@@ -82,15 +82,15 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 ## 4. 보고서가 순간을 따르는 곳
 
 - 분석은 업로드한 트리를 보고 인수인계는 그것과 최종 pom 을 비교한다. 「전환 내용」 에는 업그레이드가 바꾼 버전도 있고, 비고는 업그레이드 커밋이 바꾼 버전을 「프레임워크 업그레이드」 로 쓴다(`sbmig/report/handover.py` 의 `_upgrade_touches`).
-- 사내 프레임워크 절의 「한 일」 은 실제로 한 것만 쓴다. 아무것도 못 했으면 「아직 없습니다」.
-- 분석 때 쓴 예정 문장(`framework_followup`)은 보고서를 만들 때 지난 문장으로 바뀐다(`sbmig/analyze/framework.py` 의 `settle_upgrade_line`).
+- 사내 프레임워크 절의 「한 일」 은 실제로 한 것만 쓴다. 없으면 「아직 없습니다」.
+- 분석 때 쓴 예정 문장(`framework_followup`)은 보고서에서 지난 문장으로 바뀐다(`sbmig/analyze/framework.py` 의 `settle_upgrade_line`).
 - 골랐지만 올리지 않은 실행은 굵은 문장이 이유를 말한다(이유 줄, dry run, 단계 전에 끝남: `markdown.upgrade_end`).
-- 빌드 전에 끝난 실행은 빌드 결과를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다. 전 버전은 트리에서 가장 낮은 버전이고, 모듈마다 다르면 모듈 표에 모듈별 버전(`modules[].from_version`)을 함께 쓴다.
+- 빌드 전에 끝난 실행은 빌드 결과를 가리키지 않는다. 전 버전을 못 읽었으면(`unknown`) 그렇다고 쓴다. 전 버전은 트리에서 가장 낮은 버전이고, 모듈마다 다르면 모듈 표에 버전(`modules[].from_version`)도 쓴다.
 - 변환이 끝난 실행은 빌드가 실패해도 완료로 표시한다(`conversion_complete`, [13](13-framework-projects.md)).
 - 적용한 업그레이드를 말하는 모든 글(첫 문단, 굵은 문장, 인수인계 줄 `upgrade_outcome_line(..., kind=, raised=, whole=)`, 플래그 설명)은 `markdown.upgrade_kind`(없앤 파일에 `web.xml` 이 있으면 `application`, 아니면 `versions`), 버전이 움직였는지, 모든 모듈을 바꿨는지(`whole_project_made`, 일부면 웹 모듈 이름)를 따른다. 화면의 `upgrade.kind` 와 `converted` 도 같다. 「한 일」 의 변환은 성공한 OpenRewrite 결과가 있을 때만 쓴다(`conversion_ran`). 수정 루프 설정 이름은 `analyze.framework.fix_loop_key`(건너뛴 실행은 `framework.fix_loop`).
-- 외부 설정 표에서 업그레이드가 고친 파일의 위치는 줄 번호 없이 「업그레이드 전 위치」 이고, 그 위치가 든 모듈의 `application.properties` 가 키를 읽으면 그렇다고 쓴다(`handover.mark_upgraded_refs`).
+- 외부 설정 표에서 옮긴 파일은 결과 경로로 쓰고(줄 번호는 알 때만), 고친 파일, 키나 파일이 사라진 곳은 「업그레이드 전 위치」 로 쓴다. 모듈의 `application.properties` 가 키를 읽으면 그렇다고 쓴다(`handover.mark_upgraded_refs`).
 - 쓸 수 없어 멈춘 사유는 「이 서버의 설정으로는 … 운영 담당자에게 전달해 주세요.」 로 시작한다.
-- 중단·건너뛴 이유와 경계 검사 문장은 영어로 저장되고 보고서(ko)와 화면에서는 `sbmig/report/i18n.py` 패턴으로 한국어가 된다.
+- 중단·건너뛴 이유와 경계 검사 문장은 영어로 남고 보고서(ko)와 화면에서는 `sbmig/report/i18n.py` 패턴으로 한국어가 된다.
 
 ## 5. 업그레이드가 바꾸는 것 (FW 4 to 9절)
 
@@ -140,7 +140,7 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 | 저널 | `framework_upgrade_planned`, `framework_upgraded`(버전, 모듈, 개수, `moved`, `commit`), `framework_upgrade_facts`. 건너뛰면 `framework_upgrade_skipped {reason, framework, detail}`(`sbmig/loop/upgrade.py` 의 `SKIP_REASONS`). 멈추면 `framework_upgrade_unavailable` 또는 `framework_upgrade_failed {reason, tree, after_recipes, interrupted}` |
 | 파일 | `out/<run id>/upgrade/summary.json`(`report.json` 의 `upgrade`), `upgrade/items.json`(확인 항목 전부). `asis/` 와 `apply.json` 은 되돌리기가 다 끝나지 않았을 때만 남는다 |
 | 화면 | `GET /api/runs/{id}` 의 `upgrade`: `state`(`planned`, `upgraded`, `skipped`, `failed`, `not_applied`, `unavailable`), `reason`, `detail`, `kind`, `dry_run`, 멈춘 곳(`after_recipes`, `tree`, `interrupted`), 버전, `modules`, `items_total`, `ended`, `built`, `converted`. 멈춘 실행의 카드는 한국어 사유 전체를 보여 준다 |
-| `report.json` | `upgrade`(`UpgradeInfo`): `upgraded`, 버전(`from_version` 이 `unknown` 이면 못 읽음), `modules`, `commit`, `counts`(`COUNT_KEYS`), `items`(상한까지), `items_total`, `kept_xml`, `moved`, `removed`(없앤 파일만), `errors` |
+| `report.json` | `upgrade`(`UpgradeInfo`): `upgraded`, 버전(`from_version` 이 `unknown` 이면 못 읽음), `modules`, `commit`, `counts`(`COUNT_KEYS`), `items`(상한까지), `items_total`, `kept_xml`, `moved`, `moves`, `removed`(없앤 파일만), `errors` |
 | 보고서 | 머리 표 아래 「<이름> 프레임워크를 업그레이드했습니다」 / `## Framework upgraded`: 버전, 모듈, 개수(0 은 빼고), 불러오는 XML, 옮긴 파일, 없앤 파일, 「직접 확인해 주세요」(코드별 묶음, 묶음마다 할 일 한 문장). 「확인해 주세요」 의 첫 항목이 이 절을 가리킨다 |
 
 건너뛴 업그레이드는 업그레이드 절이 없다. 항목의 `what` 은 `<사유>`, `<사유>: <이름>` 이나 이름뿐이고 부분은 `; ` 로 잇는다.

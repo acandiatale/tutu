@@ -67,7 +67,11 @@
   `pom.xml` 폴더입니다. `classpath*:` 위치는 꼭 한 곳에서만 맞아야 합니다.
 - XML 안의 `<import resource>` 도 같은 규칙으로 따라갑니다. 접두어가 없는 위치는 불러오는 파일 기준의 상대 경로입니다.
 
-나머지 위치는 열지도 고치지도 않고 개수만 셉니다(기록의 `unresolved`).
+나머지 위치는 열지도 고치지도 않습니다. 기록의 `unresolved` 가 그 개수, `unresolved_locations` 가 적힌 그대로의
+위치(가려서 50개까지)입니다. 200자 이하이고 경로 글자만 있는 위치만 적습니다. 앞의 `classpath:`, `classpath*:` 는
+있어도 없어도 됩니다(`ctx.xml`, `/WEB-INF/ctx.xml` 도 적습니다). `file:` 같은 다른 접두어나 빈칸, `?` 가 든 위치는
+개수에만 넣습니다(`unresolved_unnamed`). 영어 보고서는 늘, 한국어 보고서는 옮긴 실행에서만(「찾지 못한 XML 위치」)
+10개까지 보여 주고, 10개 밖의 이름과 `unresolved_unnamed` 를 더한 수를 「그 밖에」 로 씁니다.
 
 파일을 묻지 않는 이유(파일은 바이트 그대로 남습니다):
 
@@ -127,7 +131,8 @@ LLM 은 맡긴 요소 가운데 더 남길 수 있습니다. 그 빈의 이유�
   CamelCase 모양으로 바꾸고 뒤에 `BeanConfig` 글자를 붙입니다(`applicationContext-dao.xml` 파일이면 `ApplicationContextDaoBeanConfig`).
   같은 이름의 파일이 있거나, 다른 XML 이 먼저 썼거나, 첫 글자를 소문자로 바꾼 이름이 빈 이름과 같으면 숫자를 붙입니다.
 - 맡긴 요소가 가리키는 프로젝트 클래스마다 패키지, import 줄, public 생성자와 setter 시그니처. 클래스 30개, 클래스마다
-  80줄, 모두 24,000자까지입니다.
+  80줄, 모두 24,000자까지입니다. 프로젝트 클래스는 모듈 pom 의 `build/sourceDirectory` 가 가리키는 폴더에서 찾습니다. 그 값이
+  없거나 `${`, `..`, 절대 경로, 역슬래시가 들어 있으면 `src/main/java` 입니다(`sbmig/fwupgrade/modules.py` 의 `source_dir`).
 
 받는 것: 주어진 경로 줄 다음의 ```` ```java ```` 블록 하나(경로를 펜스 안 첫 줄에 써도 받습니다), 같은 폴더의 도우미 파일
 하나까지, 남길 요소마다 `<keep-xml bean="이름">이유</keep-xml>` 태그 하나. 그 밖의 글은 쓰지 않습니다. 태그의 이유
@@ -189,7 +194,7 @@ LLM 에 보낸 파일이 하나도 없으면(모든 파일이 `nothing-offered` 
 ## 8. 기록 읽는 법
 
 - `report.json` 의 `bean_java`: `status`(`applied`, `not-applied`, `skipped`, `unconfirmed`), `reason`, `commit`, `asks`,
-  `builds`, `files`, `counts`, `unresolved`.
+  `builds`, `files`, `counts`, `unresolved`, `unresolved_locations`, `unresolved_unnamed`.
 - `out/<run id>/beanjava/record.json`: 같은 내용입니다. `out/<run id>/beanjava/summary.json` 파일은 상태, 이유, 개수만 담습니다.
 - 저널: `bean_java`(끝 요약), `bean_java_try`(파일마다 물은 결과: `taken`, `refused`, `invalid`, `no-answer`,
   `llm-error` 가운데 하나, 그리고 검사 코드), `bean_java_build`(빌드마다 label, 통과 여부, 오류 수).

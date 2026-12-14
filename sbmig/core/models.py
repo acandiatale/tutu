@@ -2281,6 +2281,8 @@ class UpgradeInfo(BaseModel):
     kept_xml: list[str] = Field(default_factory=list)      # @ImportResource로 불러오는 XML 파일
     removed: list[str] = Field(default_factory=list)       # 없앤 파일(web.xml, dispatcher XML)
     moved: list[str] = Field(default_factory=list)         # 옮긴 파일의 새 경로(WEB-INF 밖으로 옮긴 컨텍스트 XML)
+    # 옮긴 파일마다 {from, to}. 원래 경로와 새 경로다. 이 열쇠가 없는 예전 기록은 원래 경로를 모른다
+    moves: list[dict[str, str]] = Field(default_factory=list)
     # 업그레이드가 읽고 남겨 둔 Spring XML 파일(업그레이드 뒤의 경로). 수정 루프가 이 파일들을 지키는 데 쓴다
     xml_files: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)        # 업그레이드 중 남은 오류 문장
@@ -2295,7 +2297,9 @@ class BeanJavaInfo(BaseModel):
     단계가 LLM에 물었거나 건너뛴 이유를 남길 때만 report.json에 있다. 원본 파일의 줄이나 값은 넣지 않는다.
 
     Contract: docs/INTERFACES.md "v2.1z-dv" part 6. `status`: `applied`, `not-applied`, `skipped`, `unconfirmed`.
-    `files` rows: `{xml, app, state, why, xml_state, java, beans_java, beans_xml, asks}`; names and paths only."""
+    `files` rows: `{xml, app, state, why, xml_state, java, beans_java, beans_xml, asks}`. Names, paths and
+    unresolved location names only (`unresolved_locations`: plain `classpath:` names, see
+    `sbmig.loop.beanjava_step.unresolved_names`); no line or value of a source file."""
     status: str = ""                               # 단계의 상태
     reason: str = ""                               # 상태의 이유 코드. applied면 빈 문자열이다
     commit: str = ""                               # 옮긴 결과를 담은 커밋. applied일 때만 있다
@@ -2305,8 +2309,12 @@ class BeanJavaInfo(BaseModel):
     files: list[dict[str, Any]] = Field(default_factory=list)
     # 종류별 개수. 키는 sbmig.beanjava.model.COUNT_KEYS에 있다
     counts: dict[str, int] = Field(default_factory=dict)
-    # 읽을 수 없어서 건드리지 않은 위치의 개수. 위치 글자는 넣지 않는다
+    # 읽을 수 없어서 건드리지 않은 위치의 개수
     unresolved: int = 0
+    # 그 위치 가운데 이름 글자만으로 된 것을 50개까지 둔다. 다른 위치는 개수에만 있다
+    unresolved_locations: list[str] = Field(default_factory=list)
+    # 풀지 못한 위치 가운데 위 이름에 들지 않은 수. 이름을 둔 위치를 다시 풀지 못한 것은 세지 않는다
+    unresolved_unnamed: int = 0
 
 
 class LibraryCompletion(BaseModel):

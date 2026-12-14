@@ -475,3 +475,49 @@ def test_an_xml_the_bean_step_deleted_is_accounted_and_not_flagged(cfg, tmp_path
     ws2 = _ws(tmp_path / "plain", LAYOUT)
     _o, plain = _run(cfg, ws2, Packager(), result)
     assert plain.packaging.state == "missing" and "packaged-content-missing" in plain.flags
+
+
+def _upgrade_run(cfg, tmp_path, removed: list[str] | None, *, upgraded: bool = True, layout: dict | None = None):
+    """A run of LAYOUT whose result WAR has no `WEB-INF/web.xml`; `removed` set = the upgrade's record of this run."""
+    from sbmig.core.models import UpgradeInfo
+    web_xml = "<web-app><filter><filter-name>log</filter-name></filter></web-app>"   # declares something
+    ws = _ws(tmp_path, dict(layout or LAYOUT, **{"DEV/WebContent/WEB-INF/web.xml": web_xml}))
+    asis = dict(ASIS_WAR, **{"WEB-INF/web.xml": web_xml})
+    result = {k: v for k, v in asis.items() if k != "WEB-INF/web.xml"}
+    orch = make_orch(cfg, ws, build=FakeBuildRunner(ws, fn=_result_build(result)), asis_packager=Packager(entries=asis))
+    if removed is not None:
+        def bean_java(report, stop_after):
+            report.upgrade = UpgradeInfo(upgraded=upgraded, removed=list(removed))
+        orch._bean_java = bean_java
+    return ws, orch.run()
+
+
+def test_the_web_xml_this_runs_upgrade_replaced_is_not_missing(cfg, tmp_path):
+    """docs/INTERFACES.md "v2.1z-ea": the descriptor whose source is the upgrade's removed `web.xml` is found
+    `registered`; no flag, no missing row; the other counts of the event are those of the same run without it."""
+    ws, report = _upgrade_run(cfg, tmp_path, ["DEV/WebContent/WEB-INF/web.xml",
+                                              "DEV/WebContent/WEB-INF/dispatcher-servlet.xml"])
+    rec = report.packaging
+    assert rec is not None and rec.state == "ok" and rec.missing == []
+    assert rec.counts["descriptor"] == {"asis": 1, "found": 1, "missing": 0}
+    assert "packaged-content-missing" not in report.flags
+    logged = json.loads((Path(ws.run_dir) / "logs" / "result-artifacts.json").read_text(encoding="utf-8"))
+    assert {"kind": "descriptor", "path": "WEB-INF/web.xml", "by": "registered"} in logged["found_by"]
+    ev = [e for e in journal_events(ws) if e["event"] == "packaging_check" and e["side"] == "result"]
+    assert [e["state"] for e in ev] == ["ok"]
+    # without the upgrade's record the same run is missing that file, and only that changes
+    ws2, plain = _upgrade_run(cfg, tmp_path / "plain", None)
+    assert plain.packaging.state == "missing" and "packaged-content-missing" in plain.flags
+    assert [(m.kind, m.source) for m in plain.packaging.missing] == [("descriptor", "DEV/WebContent/WEB-INF/web.xml")]
+    assert {k: v for k, v in plain.packaging.counts.items() if k != "descriptor"} == \
+        {k: v for k, v in rec.counts.items() if k != "descriptor"}
+
+
+def test_an_upgrade_not_applied_or_another_file_removed_changes_nothing(cfg, tmp_path):
+    for i, (removed, upgraded) in enumerate(((["DEV/WebContent/WEB-INF/web.xml"], False),
+                                             (["DEV/WebContent/WEB-INF/dispatcher-servlet.xml"], True),
+                                             (["OTHER/WebContent/WEB-INF/web.xml"], True))):
+        _ws_, report = _upgrade_run(cfg, tmp_path / str(i), removed, upgraded=upgraded)
+        assert report.packaging.state == "missing", (removed, upgraded)
+        assert report.packaging.counts["descriptor"] == {"asis": 1, "found": 0, "missing": 1}
+        assert "packaged-content-missing" in report.flags

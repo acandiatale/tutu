@@ -30,6 +30,7 @@ ROWS_MAX = 60                                            # 영어 표에 보여 
 BEANS_MAX = 60                                           # 남은 빈 목록에 보여 줄 최대 수
 KO_ROWS_MAX = 30                                         # 한국어 표에 보여 줄 최대 파일 수
 NAME_MAX = 200                                           # 이름 하나의 최대 글자 수
+UNRESOLVED_SHOWN = 10                                    # 보고서마다 적는 풀지 못한 위치의 최대 수
 FLAG_APPLIED = "bean-java-applied"
 FLAG_UNCONFIRMED = "bean-java-unconfirmed"
 STATUSES = ("applied", "not-applied", "skipped", "unconfirmed")
@@ -454,8 +455,14 @@ def lines_en(r: Any) -> list[str]:
         L += ["Counts: " + ", ".join(f"{md_span(k, 40)} {v}" for k, v in shown), ""]
     unresolved = _int(getattr(bj, "unresolved", 0))
     if unresolved:
-        L += [f"{_count_en(unresolved, 'location')} (a pattern, a placeholder, or a file outside the application "
-              "class's module) could not be resolved: not opened, not edited.", ""]
+        names, rest = unresolved_shown(bj)
+        named = ""
+        if names:
+            named = " Locations: " + ", ".join(md_span(x, NAME_MAX) for x in names) + \
+                (f" and {rest} more" if rest else "") + "."
+        L += [f"{_count_en(unresolved, 'location')} (a pattern, a placeholder, a location that is not "
+              "written as a plain string, or a file that is not in the folders the step reads) could not be "
+              "resolved: not opened, not edited." + named, ""]
     if rows:
         L += ["| XML file | state | XML file now | Java | beans moved | beans staying | why |",
               "|---|---|---|---|---|---|---|"]
@@ -542,6 +549,7 @@ def lines_ko(r: Any) -> list[str]:
     status = status_of(r)
     if status != "applied":
         line = UNCONFIRMED_LINE_KO if status == "unconfirmed" else not_moved_line_ko(r)
+        # 옮기지 않은 실행은 한 줄이 모든 XML을 말한다. 풀지 못한 위치도 전처럼 불러온다
         return [f"## {TITLE_KO_NOT_MOVED}", "", line, ""]
     n, m, _ = moved_totals(r)
     rows = moved_rows(r)
@@ -588,6 +596,39 @@ def lines_ko(r: Any) -> list[str]:
         if len(others) > KO_ROWS_MAX:
             L.append(f"- 그 밖에 {len(others) - KO_ROWS_MAX}개가 더 있습니다.")
         L.append("")
+    return L + _unresolved_ko(bj)
+
+
+def unresolved_shown(bj: Any) -> tuple[list[str], int]:
+    """보고서에 적을 풀지 못한 위치와 적지 않은 나머지 개수를 반환한다. 위치는 10개까지다.
+    나머지는 10개 밖의 기록된 이름 수와 이름에 들지 않은 위치 수(``unresolved_unnamed``)를 더한 값이다.
+
+    The tail is never derived from ``unresolved``: one location imported by two files fails twice and has one
+    name."""
+    raw = getattr(bj, "unresolved_locations", None)
+    recorded = [x for x in (_text(v) for v in (raw if isinstance(raw, list) else [])) if x]
+    return recorded[:UNRESOLVED_SHOWN], max(0, len(recorded) - UNRESOLVED_SHOWN) + \
+        max(0, _int(getattr(bj, "unresolved_unnamed", 0)))
+
+
+def _unresolved_ko(bj: Any) -> list[str]:
+    """풀지 못한 위치를 알리는 한국어 줄을 반환한다. 그런 위치가 없으면 빈 목록이다."""
+    unresolved = _int(getattr(bj, "unresolved", 0))
+    if not unresolved:
+        return []
+    names, rest = unresolved_shown(bj)
+    L = ["### 찾지 못한 XML 위치", "",
+         (f"애플리케이션 클래스나 XML 파일이 불러오는 위치 가운데 {unresolved}개는 파일을 찾지 못해서 열어 보지 "
+          "않았고 고치지도 않았습니다. 와일드카드나 속성 값(`${...}`)을 쓴 위치, 문자열로 직접 "
+          "적지 않은 위치, XML을 찾는 폴더에 파일이 없는 위치가 여기에 해당합니다. "
+          "이 위치에 있는 빈 정의는 Java 설정으로 옮기지 않았으니 예전처럼 동작하는지 확인해 주세요."), ""]
+    if not names:
+        # 적을 이름이 없으면 문단만 둔다
+        return L
+    L += [f"- {md_span(x, NAME_MAX)}" for x in names]
+    if rest:
+        L.append(f"- 그 밖에 {rest}개가 더 있습니다.")
+    L.append("")
     return L
 
 

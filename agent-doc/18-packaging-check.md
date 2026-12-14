@@ -117,7 +117,7 @@ JDK(예: JDK 8, 이미지의 `/opt/java8`)를 주면 원래 빌드 두 가지(�
 | `class` | 컴파일된 클래스 | 어느 산출물이든 클래스패스의 같은 경로 |
 | `resource` | 클래스패스의 클래스 아닌 파일 | 클래스패스 |
 | `page` | 웹 루트의 파일, `WEB-INF` 아래 파일 | war의 루트, 또는 클래스패스의 `META-INF/resources` / `static` / `public` / `resources` 아래. JSP가 아닌 `WEB-INF` 아래 설정 파일은 클래스패스도 본다 |
-| `descriptor` | `WEB-INF/web.xml` | 결과 war에 있거나, 실행이 등록 클래스를 만들었거나, 아무것도 선언하지 않은 파일이다 |
+| `descriptor` | `WEB-INF/web.xml` | 결과 war에 있거나, 실행이 등록 클래스를 만들었거나, 아무것도 선언하지 않은 파일이다. 프레임워크 업그레이드가 지우고 대신한 바로 그 `web.xml`(`report.upgrade.removed`)도 찾은 것이다 |
 | `deliverable` | 모듈의 `target/`에 함께 만든 다른 jar, zip | 결과의 `target/`에 같은 이름의 파일 |
 
 클래스가 아닌 항목은 이 순서로 찾는다.

@@ -4,8 +4,9 @@ count. The golden file `data/replay_parse_golden.json` was written by the parser
 script text and of the edits' model dumps); a new replay file must be added to it. Answers of the port step (role
 `port`, fixture `fw-convert-port`) are parsed by `sbmig.port.ask.parse_answer`: status, a hash of the files, the number
 of assumptions and whether a registration line was read. Answers of the step that rewrites XML bean definitions as
-Java configuration (role `beanjava`, fixtures `*-beanjava`) are parsed by `sbmig.beanjava.answer.parse_answer` for the
-XML file their `match` names: status, a hash of the files and the names kept with `<keep-xml>`."""
+Java configuration (role `beanjava`, fixtures `*-beanjava` and `fw-upgrade-eclipse`) are parsed by
+`sbmig.beanjava.answer.parse_answer` for the XML file their `match` names: status, a hash of the files and the names
+kept with `<keep-xml>`."""
 from __future__ import annotations
 
 import hashlib

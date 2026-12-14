@@ -14197,3 +14197,155 @@ without the record uses its module rows; a record that names another module's fo
 and the module rows give the same folders for the pipeline's own results (this shape and a default-layout tree); a
 row path written `./DEV2` or `DEV2/` is the same module; one integration test builds `APP/` offline with real Maven, runs
 `java -jar` on the war and gets the JSP through the dispatcher.
+
+## v2.1z-ea — the steps after the upgrade read the layout where the pom and the upgrade's record put it
+
+**Why.** After v2.1z-dz the whole upgrade run was measured on a made-up project of the shape a real run stopped on
+(no root pom, `APP/pom.xml` aggregating `../DEV`; `DEV` a war module whose pom sets
+`<sourceDirectory>src</sourceDirectory>`, the war plugin's `warSourceDirectory` `WebContent` and a `<webResources>`
+entry copying `src` to `WEB-INF/classes`). The run ended `exit=0 build=ok`, the result built from `APP/`, started
+with `java -jar` and answered through the dispatcher. Four things were wrong for the person who reads the result,
+all on this layout only: (1) the packaging check called the `web.xml` the upgrade had removed on purpose missing
+(`packaged-content-missing`, the first item of the hand-over, and in the Korean guide a request to put the file
+back); (2) the XML-beans-to-Java step looked for the project's classes under `<module>/src/main/java` only, so the
+LLM was told "(none found in the project's sources)" and the step's own checks of project classes
+(`destroy-lost`, the factory-bean detection) saw nothing; (3) a context location the step could not resolve was a
+count in the English report and absent from the Korean one; (4) the hand-over's "properties to set" rows named a
+context file the upgrade had moved by its old path with its old line numbers, and the module's
+`application.properties` was not matched to the module (the module was cut from the path at
+`src/main/resources`). Nothing changes on the Maven default layout: every golden, fixture expectation and test of
+that layout is unchanged.
+
+### Part 1: the packaging check knows the `web.xml` the upgrade replaced
+
+- `sbmig/analyze/packaged.py` and the packaging-check code of `sbmig/loop/orchestrator.py`: an as-is
+  `descriptor` entry whose source file is a `web.xml` this run's framework upgrade removed and replaced (the
+  upgrade's own record: `report.upgrade.removed` and the registrations the upgrade wrote) is neither missing nor
+  an alarm. The rule follows the file: the entry's source path must equal a removed path, so a second web module
+  whose `web.xml` the upgrade did not replace is still compared.
+- Nothing changes when the run is not an upgrade run, when the upgrade was not applied (stopped, rolled back) or
+  when the removed file is not the entry's source.
+- `packaged.upgrade_replaced_web_xml(upgrade) -> frozenset[str]`: from `RunReport.upgrade`, only when `upgraded` is
+  true, the `removed` rows whose file name is `web.xml` (paths with forward slashes, no leading `./`). A failed or
+  rolled-back upgrade leaves no record, a skipped one has `upgraded: false`: both give the empty set.
+- `compare(..., web_xml_replaced: Iterable[str] | None = None)`: a `descriptor` entry whose `source` is one of those
+  paths is found with the existing word `registered` (the word `web_xml_registered` gives the full migration,
+  which stays run-wide and unchanged). No new `found_by` word, no new counts key. An entry without a source is not
+  credited; an unread entry not in the set stays `uncompared`. `Orchestrator._packaging_compare` passes
+  `web_xml_replaced=pk.upgrade_replaced_web_xml(report.upgrade)`.
+- What the readers show for that entry: counts `descriptor` as-is 1, found 1, missing 0; the journal event
+  `packaging_check side=result state=ok` (when nothing else is missing); `logs/result-artifacts.json` `found_by`
+  `{"kind": "descriptor", "path": "WEB-INF/web.xml", "by": "registered"}`; no flag `packaged-content-missing`; the
+  English "Packaged content" section says everything is in the result and the hand-over has no item for it; the
+  Korean guide has no 「결과물에 빠진 파일」 item. The web page reads none of these fields.
+- The rules of the check stay: never a verdict; "missing" only for an entry really compared; a state the check
+  cannot tell is `unknown`.
+
+### Part 2: the bean step reads the project's classes where the pom says they are, and names what it could not resolve
+
+- One rule for a module's main source folder: `sbmig/fwupgrade/modules.py` `source_dir(tp)`: the pom's
+  `build/sourceDirectory` when it holds no `${`, no leading `/`, no `..` part and no back-slash, else
+  `src/main/java`; `pom_source_dir(root, pom_rel)` reads one pom for it (an unreadable pom gives the default). The
+  upgrade's two private copies (`modules._source_dir`, `pipeline._source_dir`) are gone: the module scan, the
+  application class's path, `_boot_import_resources` and the `source_dirs` of `upgrade_project` call `source_dir`.
+- `Orchestrator._bean_java_source_dirs` takes that folder per pom (it must exist, no link on the way
+  (`modules.safe_dir`), not outside the build); `sbmig/beanjava/survey.py` `module_source(root, module)` gives it to
+  `_class_flags` (the factory-bean and `AutoCloseable` flags) and to the fallback of `_signatures`. No
+  `src/main/java` literal decides where a project class is looked for. A class found in none of them is "not
+  found" as before.
+- Unchanged: where the step writes the configuration class (beside the application class) and where it looks for
+  the XML files (`src/main/resources` plus the module's resource roots).
+- The record: `Survey.unresolved_locations` (`sbmig/beanjava/model.py`), `BeanJavaOutcome.unresolved_locations`,
+  `BeanJavaInfo.unresolved_locations: list[str]` (`report.json` `bean_java` and `beanjava/record.json`; the journal
+  event `bean_java` carries no names), filled by `beanjava_step.unresolved_names()`: each location as the
+  application class or the XML wrote it, once each, through `mask_text`, at most `MAX_UNRESOLVED_NAMES` (50). Only
+  a plain name is recorded: at most `MAX_LOCATION_CHARS` (200) characters, an optional `classpath:` or
+  `classpath*:` prefix, then only letters, digits and `_ . / * $ { } -`. Any other location (`file:`, `http:`, `@`,
+  `?`, a space, longer text) is counted only and appears in no record and no report line; so is a location that is
+  not one literal (a constant in `@ImportResource`, an `<import>` inside a nested `<beans>`, a file past the file
+  cap). The survey keeps at most `survey.MAX_UNRESOLVED_NAMES` (200) in memory, and `Survey.unresolved_times`: per
+  kept location text, how often it failed.
+- `BeanJavaInfo.unresolved_unnamed: int = 0` (`report.json` `bean_java`, `beanjava/record.json`; not in the
+  journal), computed by `beanjava_step.unresolved_record(total, locations, times)`: the failed imports whose
+  location is not among the recorded names (not one literal, not a plain name, or past the cap of 50). A second
+  failed import of a recorded name adds nothing. `unresolved` keeps its meaning and value.
+- The renderers of `sbmig/report/beanjava.py` show at most `UNRESOLVED_SHOWN` (10) names (`unresolved_shown()`).
+  The tail is the recorded names beyond the 10 shown plus `unresolved_unnamed`, never `unresolved` minus the names;
+  no tail when that is 0 (one location imported by two files: one name, no tail). English, every status: the count
+  sentence `N location(s) (a pattern, a placeholder, a location that is not written as a plain string, or a file
+  that is not in the folders the step reads) could not be resolved: not opened, not edited.`, then ``Locations: `classpath:context-extra.xml`.`` (with a tail:
+  ``Locations: `a` and N more.``); with no name shown (an older record, or every location only counted) the count
+  sentence alone. Korean, when the step is `applied`: a sub-section 「찾지 못한 XML 위치」 at the end of 「XML 빈
+  설정을 Java 설정으로 옮겼습니다」 says that these locations were neither opened nor edited, that such a location
+  uses a wildcard or a property value, is not written directly as a string, or names a file the folders the step
+  reads do not hold, and that their beans
+  were not moved and should be checked; one bullet per name, then 「그 밖에 N개가 더 있습니다.」 for the tail; with
+  no name shown, the paragraph without a list. For any other status the Korean section keeps its one line, which already says every XML is
+  imported as before.
+- `fw-upgrade-beanjava` and `spring-xml-beanjava` (default layout, no unresolved location) render as before;
+  `report.json` gains `"unresolved_locations": []` and `"unresolved_unnamed": 0`.
+
+### Part 3: the hand-over's properties rows name the file where it is now
+
+- `UpgradeInfo.moves: list[dict[str, str]]` (`sbmig/core/models.py`, beside `moved`): `[{"from": <as-is path>,
+  "to": <path in the result>}]`, sorted by `to`, one pair per entry of `moved` (the `to` values equal `moved`), filled
+  by `move_pairs(result)` in `sbmig/loop/upgrade.py` from the upgrade's move edits. Neither list is capped. `moved`
+  stays a list of destination paths. A `report.json` without the key loads with `moves == []` and renders as before.
+- `sbmig/report/handover.py` `mark_upgraded_refs`, built once at report time from the final tree: a place in a file
+  the upgrade moved names the file's path in the result.
+  - The final file holds the key's placeholder (`${key}` or `${key:`), outside XML comments, on exactly as many
+    lines as the row names in the old file (counted as the analyzer's `scan_xml` reads XML: two on one line are one
+    line), and the cell is not cut (`(+N more)`): `<to>:<line>`, the k-th place on the k-th line.
+  - The placeholder is there but the count differs, or the cell is cut: `<to>` without a line number.
+  - The placeholder is no longer in the moved file, or the moved file is no longer in the result: the OLD path
+    with the existing marker and no line number, as for a file edited in place ("(now in
+    application.properties)" when the destination module's `application.properties` reads the key, else
+    "(before the upgrade)", Korean 「(업그레이드 전 위치)」).
+  A moved file that is not XML gets its new path without a line number. The final file is read up to the
+  analyzer's own cap `sbmig.analyze.properties.MAX_FILE_BYTES` (1 MB, its size taken from git before any read); a
+  file over the cap, a link, or anything in the final tree that is not a regular file gets the new path without a
+  line number. Files the upgrade edited in place keep the
+  earlier rule. A file named twice in a cut cell appears once, with the
+  `(+N more)` tail on the last part.
+- `_boot_properties_text(view, modules)` keys each `…/src/main/resources/application.properties` by the deepest
+  module folder of `report.upgrade.modules` (a module's own file wins; a file in no module is left out); without
+  module rows, the path is cut at `src/main/resources` as before. On the fixture both give `DEV`; the module rule
+  matters for a folder between the module and the file that is no module.
+- The `en` layout of a default-layout run stays byte for byte.
+
+### Part 4: the fixture
+
+`fixtures/projects/fw-upgrade-eclipse/`: the measured project (the shape above, `framework.mode: upgrade`, the bean
+step on, one replayed LLM answer). Its `expected.json` asserts the fixed behaviour: no `packaged-content-missing`,
+no `packaging_check` event with `side=result state=missing`, the bean step `applied`, the result's war holding the
+application class, the bean configuration class, the moved context files and the files `src` copies.
+
+### Limits
+
+- A `classpath:` location in a folder the pom puts on the classpath through `webResources` or `<build><resources>`
+  (here `DEV/src/context-extra.xml`) is `outside-module` for the upgrade: the context counts as not complete and the
+  datasource and the core beans stay in the XML. The bean step does not survey such a file: it is named as an
+  unresolved location and left byte for byte.
+- On a pom that declares `<build><resources>` the upgrade moves the context files to the rules' resource folder; the
+  moved files are packaged at a sub-path and the result does not start (measured in v2.1z-dz).
+- With `webResources` copying `src`, the moved context files and `application.properties` are packaged twice
+  (`WEB-INF/classes/` and `WEB-INF/classes/main/resources/`). Harmless at start on the fixture; not asserted.
+- The Korean guide lists the bean step's files under the heading for files changed to fix build errors.
+- A location imported from several files is counted once per import and named once. A location without a scheme
+  is recorded as written (to Spring it is never a file-system address); `file:` and every other scheme are only
+  counted.
+- A `sourceDirectory` written with a property (`${project.basedir}/src`) is not resolved: the default folder is
+  used, as the upgrade always did. The conversion keeps its own source-folder rule (`sbmig/fwconvert/owncarry.py`
+  `source_roots`).
+- The wall (`check_result`), the plan, the bean step's prompt and what the upgrade removes are as in v2.1z-dz.
+
+**Tests.** Part 1: `tests/analyze/test_packaged_upgrade.py` (the removed set from the record, the entry credited
+`registered`, another module's `web.xml` still compared, no credit without a source, no upgrade or a skipped one),
+two tests at the end of `tests/loop/test_packaging_check.py` (the replaced `web.xml` is not missing; an upgrade not
+applied or another file removed changes nothing). Part 2: `tests/beanjava/test_source_folders.py` (the rule and its
+fallbacks, the signatures and class flags from the pom's folder), `tests/loop/test_beanjava_source_dirs.py` (the
+folders per pom, links and folders outside the build refused), `tests/report/test_beanjava_unresolved.py` (both
+renderers, the cap, a record without names). Part 3: `tests/report/test_handover_moved_properties.py` (lines from
+the final file, no line when it cannot be told, the old path with the marker when the key left the moved file or
+the file is gone, a record without `moves`, module keying, the whole hand-over in `en` and `ko`, the record's
+pairs). The fixture `fw-upgrade-eclipse` through `scripts/e2e.py`.

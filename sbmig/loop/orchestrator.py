@@ -4376,15 +4376,18 @@ class Orchestrator:
         return bool(results), results
 
     def _bean_java_source_dirs(self) -> list[str]:
-        """프로젝트 모듈마다의 ``src/main/java`` 폴더를 반환한다. 질문에 클래스 시그니처를 붙일 때 쓴다."""
+        """프로젝트 모듈마다 pom이 정한 main 소스 폴더를 반환한다. 질문에 클래스 시그니처를 붙일 때 쓴다.
+        폴더는 ``sbmig.fwupgrade.modules.pom_source_dir``가 정한다. 없거나 링크를 거치거나 빌드 밖인 폴더는 뺀다."""
         from sbmig.analyze.pom_parser import find_pom_files
+        from sbmig.fwupgrade.modules import pom_source_dir, safe_dir
         out: list[str] = []
         root = Path(self.ws.root)
         for pom in find_pom_files(self.ws):
             d = posixpath.dirname(str(pom))
-            rel = f"{d}/src/main/java" if d else "src/main/java"
-            p = root / rel
-            if p.is_dir() and not p.is_symlink() and not self.ws.is_outside_build(rel) and rel not in out:
+            rel = posixpath.normpath(posixpath.join(d, pom_source_dir(root, str(pom))))
+            if rel in (".", "") or rel.startswith("../") or rel in out:
+                continue
+            if safe_dir(root, rel) is not None and not self.ws.is_outside_build(rel):
                 out.append(rel)
         return out
 
@@ -4466,7 +4469,10 @@ class Orchestrator:
                             commit=str(outcome.commit or "") if applied else "", asks=int(outcome.asks or 0),
                             builds=int(outcome.builds or 0), files=[dict(r) for r in outcome.files or []],
                             counts={str(k): int(v) for k, v in dict(outcome.counts or {}).items()},
-                            unresolved=int(outcome.unresolved or 0))
+                            unresolved=int(outcome.unresolved or 0),
+                            unresolved_locations=bjs.unresolved_names(
+                                getattr(outcome, "unresolved_locations", None)),
+                            unresolved_unnamed=max(0, int(getattr(outcome, "unresolved_unnamed", 0) or 0)))
         report.bean_java = info
         folder = self.ws.run_dir / bjs.RECORD_DIR
 
@@ -5784,7 +5790,8 @@ class Orchestrator:
             out = pk.compare(self._packaging_asis, idx, web_xml_registered="web-xml-registered" in report.flags,
                              max_listed=int(getattr(pc, "max_missing_listed", 200) or 200), mode=rec.mode,
                              evidence=list(rec.evidence), final_files=final_files, found_by=found_by,
-                             accounted=dict(getattr(self, "_bean_java_accounted", None) or {}) or None)
+                             accounted=dict(getattr(self, "_bean_java_accounted", None) or {}) or None,
+                             web_xml_replaced=pk.upgrade_replaced_web_xml(getattr(report, "upgrade", None)))
             notes = list(out.notes) + ([origin_note] if origin_note else [])
             out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "asis_jdk": rec.asis_jdk,
                                          "asis_from": rec.asis_from, "migration_jdk": rec.migration_jdk,

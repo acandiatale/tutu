@@ -43,6 +43,7 @@ from sbmig.fix.prompt_mask import WITHHELD, mask_file_text
 from sbmig.fwconvert import owncarry as oc
 from sbmig.fwconvert import port as fwport
 from sbmig.fwupgrade import contextxml as cx
+from sbmig.fwupgrade.modules import pom_source_dir
 
 log = logging.getLogger("sbmig.beanjava")
 
@@ -57,6 +58,8 @@ RESOLVE_COST = 40                   # 위치 하나를 풀 때 깎는 작업량
 MAX_FOLDER_ENTRIES = 20_000
 MAX_PLACEHOLDER_CHARS = 2000
 MAX_SIG_CLASSES = 30
+MAX_UNRESOLVED_NAMES = 200          # 풀지 못한 위치 글자를 모으는 상한. 기록에 남길지는 단계가 정한다
+MAX_LOCATION_CHARS = 300            # 위치 글자 하나를 모으는 길이 상한
 MAX_SIG_LINES = 80
 MAX_SIG_CHARS = 24_000
 
@@ -165,6 +168,8 @@ class _Walker:
         self.order: list[str] = []
         self.out_of_budget = False
         self.resolved: dict[tuple[str, str | None, str], tuple[str, str] | None] = {}
+        self.missed: list[str] = []               # 풀지 못한 위치 글자. 쓰인 그대로, 한 번씩
+        self.missed_n: dict[str, int] = {}        # 남긴 위치 글자마다 풀지 못한 횟수
 
     def roots_of(self, module: str) -> list[str]:
         roots = [_join(module, "src/main/resources")]
@@ -178,6 +183,15 @@ class _Walker:
                 if n:
                     roots.append(_join(module, n))
         return list(dict.fromkeys(roots))
+
+    def miss(self, loc: str) -> None:
+        """풀지 못한 위치 글자를 한 번만, 상한까지 남긴다. 빈 글자는 남기지 않는다."""
+        loc = (loc or "").strip()[:MAX_LOCATION_CHARS]
+        if loc and loc not in self.missed_n and len(self.missed) < MAX_UNRESOLVED_NAMES:
+            self.missed.append(loc)
+            self.missed_n[loc] = 0
+        if loc in self.missed_n:
+            self.missed_n[loc] += 1
 
     def resolve(self, loc: str, module: str, base_cp: str | None) -> tuple[str, str] | None:
         """위치를 (파일 경로, classpath 경로)로 바꾼다. 따라가지 않는 위치면 None이다.
@@ -250,6 +264,7 @@ class _Walker:
                 f.imports.append(ximp)
                 if hit is None:
                     counts[0] += 1
+                    self.miss(loc)
                     continue
                 children.append((hit[0], hit[1], ximp))
             todo.extend(reversed(children))
@@ -533,6 +548,7 @@ def _survey(root: Path, app_classes: list[str], cfg: Any,
             hit = w.resolve(loc, app.module, None)
             if hit is None:
                 counts[0] += 1
+                w.miss(loc)
                 continue
             imp = Importer(kind="app", path=rel, location=loc, editable=bool(app.shape))
             w.visit(app, hit[0], hit[1], imp, counts)
@@ -554,7 +570,8 @@ def _survey(root: Path, app_classes: list[str], cfg: Any,
         folder = f.target.folder
         if folder and folder not in taken:
             taken[folder] = _folder_names(root, folder)
-    return Survey(files=files, unresolved=unresolved, apps=apps, names=frozenset(names), taken=taken)
+    return Survey(files=files, unresolved=unresolved, apps=apps, names=frozenset(names), taken=taken,
+                  unresolved_locations=list(w.missed), unresolved_times=dict(w.missed_n))
 
 
 def _classify(w: _Walker, files: list[XmlFile], pins: dict[str, frozenset[str]]) -> None:
@@ -715,17 +732,28 @@ def _with_factory(root: Path, module: str, e: Element, memo: dict[tuple[str, str
     if not _FQN.fullmatch(cls or ""):
         return e
     if (module, cls) not in memo:
-        memo[(module, cls)] = _class_flags(root, module, cls)
+        memo[(module, cls)] = _class_flags(root, module_source(root, module), cls)
     factory, closeable = memo[(module, cls)]
     return replace(e, factory=factory, closeable=closeable) if factory or closeable else e
 
 
-def _class_flags(root: Path, module: str, cls: str) -> tuple[bool, bool]:
+def module_source(root: Path, module: str) -> str:
+    """모듈의 pom이 정한 main 소스 폴더를 프로젝트 기준 경로로 반환한다. 모듈 밖으로 나가는 값이면 빈 문자열이다.
+    규칙은 ``sbmig.fwupgrade.modules.pom_source_dir`` 하나다."""
+    try:
+        sd = pom_source_dir(Path(root), _join(module, "pom.xml"))
+    except Exception as e:  # noqa: BLE001 - pom을 읽지 못하면 그 모듈의 클래스는 찾지 못한 것으로 본다
+        log.debug("beanjava: source folder of %r not read (%s)", module[:200], type(e).__name__)
+        return ""
+    return _norm(_join(module, sd)) or ""
+
+
+def _class_flags(root: Path, src: str, cls: str) -> tuple[bool, bool]:
     simple = cls.rsplit(".", 1)[-1].rsplit("$", 1)[-1]
     factory = cls.startswith("org.springframework.") and simple.endswith("FactoryBean")
     closeable = False
-    if "$" not in cls:
-        data = fwport._read(root, _join(module, "src/main/java", cls.replace(".", "/") + ".java"), MAX_JAVA_BYTES)
+    if "$" not in cls and src:
+        data = fwport._read(root, _join(src, cls.replace(".", "/") + ".java"), MAX_JAVA_BYTES)
         if data is not None:
             head = class_header(oc.strip_java(oc._decode_java(data)[0]), simple)
             if head is not None:
@@ -767,7 +795,8 @@ def signatures_for(root: Path, file: XmlFile, *, source_dirs: Sequence[str]) -> 
 def _signatures(root: Path, file: XmlFile, source_dirs: Sequence[str]) -> str:
     dirs = [d for d in (_norm(str(s).replace("\\", "/").strip("/")) for s in (source_dirs or ())) if d]
     if not dirs:
-        dirs = [_join(file.module, "src/main/java")]
+        own = module_source(root, file.module)
+        dirs = [own] if own else []
     classes: list[str] = []
     factory_methods: dict[str, set[str]] = {}   # 클래스마다 시그니처를 보일 팩토리 메서드 이름
     by_name = {n: e for e in file.elements for n in e.names}

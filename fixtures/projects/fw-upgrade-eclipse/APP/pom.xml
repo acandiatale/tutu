@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Aggregator only; the owners build from APP/. The WAR module is the sibling folder DEV (Eclipse layout). -->
+  <groupId>com.example.ledger</groupId>
+  <artifactId>ledger-app</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>../DEV</module>
+  </modules>
+</project>

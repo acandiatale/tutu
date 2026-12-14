@@ -230,6 +230,7 @@ docs/notes/status-and-follow-ups.md.
 - **A framework project is upgraded by default, and the upload card asks first (2026-12-08, v2.1z-dj).**: answering 예 alone gives the server's default way; 아니요 or no answer sends no `framework_mode`
 - **The framework upgrade keeps the XML's transaction declaration when several transaction managers exist (2026-12-09, v2.1z-dt).**: no XML edit, no `primary`, no generated class, only `spring.autoconfigure.exclude`; an overlay list is switched off with `null`, not `[]`
 - **The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).**: the wall takes a fact from the result record, never from a folder rule of its own; try every upgrade feature on a pom that sets `sourceDirectory`
+- **A step after the upgrade reads the layout from the pom or the upgrade's record (2026-12-14, v2.1z-ea).**: no default folder name decides where a project's files are; run every upgrade feature whole on the `sourceDirectory` fixture
 
 ### Framework conversion (`sbmig/fwconvert/**`, `sbmig/port/**`, `sbmig/loop/port_step.py`, `knowledge/fwconvert/**`): read docs/notes/fw-convert.md first
 - **Framework projects get a second way: conversion into a generated Spring Boot project (started 2026-11-27, v2.1z-cl: the converters; wired into a run by v2.1z-cm, next bullet).**: framework and company names stay out (`{Fw}` / `{fw}`); no version from the guide; project files are untrusted input; check a generator by running its output

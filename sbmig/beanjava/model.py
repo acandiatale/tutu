@@ -53,8 +53,10 @@ class Element:
     (decoded) or "". ``placeholders``: every ``${…}`` / ``#{…}`` text inside the element. ``target``: the ``name`` an
     ``<alias>`` points to. ``classes``: every ``class`` attribute inside the element, its own first (inner beans).
     ``factory``: the element's class is known to be a FactoryBean (a Spring class ``org.springframework.…FactoryBean``
-    or a project source under the module's ``src/main/java`` whose declaration extends / implements ``FactoryBean``,
-    ``SmartFactoryBean`` or ``AbstractFactoryBean`` directly). ``attrs``: the element's own ``scope``, ``lazy-init``,
+    or a project source under the main source folder the module's pom names, ``survey.module_source``, whose
+    declaration extends / implements ``FactoryBean``, ``SmartFactoryBean`` or ``AbstractFactoryBean``
+    directly).
+    ``attrs``: the element's own ``scope``, ``lazy-init``,
     ``primary``, ``depends-on``, ``init-method``, ``destroy-method``, ``factory-method``, ``factory-bean`` (decoded).
     ``closeable``: the class's own source declares it ``implements AutoCloseable`` or ``Closeable`` directly.
     ``factory_methods``: ``(factory-bean, class, factory-method)`` of the element and of every inner bean that names
@@ -141,9 +143,17 @@ class Survey:
     """조사 결과 전체를 담는 클래스. 파일은 찾은 순서대로 있다.
 
     ``names``: every bean name and alias the survey saw (for the target class name and for validating names in the
-    record). ``taken``: per folder, the lower-case file names that exist there (a target is never written over one)."""
+    record). ``taken``: per folder, the lower-case file names that exist there (a target is never written over
+    one). ``unresolved_locations``: the locations behind ``unresolved`` as the application class or the
+    ``<import>`` wrote them, each once, in the order met, at most 200, in memory only (the step records only
+    plain names; a location that is not one literal has no text and is only counted).
+    ``unresolved_times``: per kept text, how many failed imports it stands for (one location imported by two
+    files is 2)."""
     files: list[XmlFile] = field(default_factory=list)
     unresolved: int = 0
+    unresolved_locations: list[str] = field(default_factory=list)
+    # 남긴 위치 글자마다 풀지 못한 횟수. 같은 위치를 두 파일이 불러오면 2다
+    unresolved_times: dict[str, int] = field(default_factory=dict)
     apps: dict[str, AppClass] = field(default_factory=dict)
     names: frozenset[str] = frozenset()
     taken: dict[str, frozenset[str]] = field(default_factory=dict)

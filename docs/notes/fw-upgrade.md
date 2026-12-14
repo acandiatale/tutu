@@ -212,3 +212,31 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `outside-module`, which makes the context "not complete" and keeps the datasource and core beans in the XML;
   with `webResources` copying `src`, the moved files are packaged twice (`WEB-INF/classes/` and
   `WEB-INF/classes/main/resources/`).
+
+### A step after the upgrade reads the layout from the pom or the upgrade's record (2026-12-14, v2.1z-ea).
+- **A step after the upgrade reads the layout from the pom or the upgrade's record (2026-12-14, v2.1z-ea).** After
+  the wall fix of v2.1z-dz the WHOLE upgrade run was measured on a made-up project of the shape a real run had
+  stopped on (no root pom, `APP/pom.xml` aggregating `../DEV`; `DEV` a war with `sourceDirectory` `src`,
+  `warSourceDirectory` `WebContent`, `webResources` copying `src` to `WEB-INF/classes`). The run ended `exit=0
+  build=ok`, the result started with `java -jar` and answered through the dispatcher, and the reader was still
+  told four wrong things: the packaging check called the `web.xml` the upgrade had removed on purpose missing
+  (first item of the hand-over); the bean step looked for project classes under `src/main/java` only and asked the
+  LLM with "(none found in the project's sources)"; a context location it could not resolve was a bare count in
+  English and absent in Korean; the hand-over's properties rows named a moved context file by its old path and
+  old line numbers. None of the four exists on the Maven default layout, which is why no test saw them. Fixed in
+  three parts (contract `docs/INTERFACES.md` "v2.1z-ea"): the packaging check follows the file the upgrade removed
+  and replaced; the bean step takes the module's source folder from the pom (`build/sourceDirectory`, else
+  `src/main/java`) and names unresolved locations in both reports; the upgrade's record gains `moves` (from/to
+  pairs) and the hand-over names the file where it is now. Fixture `fw-upgrade-eclipse` (the measured project;
+  `expected.json` asserts the fixed run). Rules for later work:
+  (1) **A step that runs after the upgrade reads the layout from the pom or from the upgrade's record, never from
+  the default folder names.** `src/main/java`, `src/main/resources` and `src/main/webapp` are defaults of Maven,
+  not facts of the project; a literal of them in a later step is a defect on the first project that sets
+  `sourceDirectory` or `warSourceDirectory`. One resolver per fact, shared by every reader (the source folder:
+  `sbmig/fwupgrade/modules.py` `source_dir`, which replaced the upgrade's two private copies).
+  (2) **Every upgrade-way feature is run once, whole, on the fixture whose pom sets `sourceDirectory`**
+  (`fw-upgrade-eclipse`), not only tested in its own part: the wall fix of v2.1z-dz was right and complete for the
+  wall, and the four defects above were in the steps after it, visible only in the report of a whole run.
+  Left open (one later increment): a `classpath:` file in a folder the pom puts on the classpath (`webResources`,
+  `<build><resources>`) is `outside-module`, and on a pom with `<build><resources>` the moved context files land
+  at a sub-path; the moved files are packaged twice with `webResources` copying `src`.

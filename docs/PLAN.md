@@ -2546,3 +2546,26 @@ context files that do not exist after the upgrade. The plan was right and the wa
 | Moved files packaged twice | with `webResources` copying `src` | measured, harmless | open |
 | The steps after the upgrade on this layout | `sbmig/beanjava/survey.py` and `sbmig/loop/layout_facts.py` name `src/main/java` / `src/main/resources` themselves | read, not run | open (measure next) |
 | The real run | the user's run on the fixed code | not run yet | open (the user) |
+
+## Status — 2026-12-14, the steps after the upgrade read the layout where the pom and the upgrade's record put it (v2.1z-ea)
+
+After the wall fix the whole upgrade run was measured on a made-up project of the same shape (a war module whose pom
+sets `sourceDirectory`, web root `WebContent`, `webResources` copying `src`). The run succeeded and the result
+started, but the reader was told four wrong things, on this layout only: a missing `web.xml` the upgrade had removed
+on purpose, a bean step that never saw the project's classes, an unresolved context file left unnamed, and
+properties rows naming a moved file by its old path.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| The `web.xml` the upgrade replaced is not missing | the packaging check follows the file: a `descriptor` entry whose source the upgrade removed and replaced is not missing; a second module's `web.xml` is still compared; nothing changes outside an applied upgrade | `tests/analyze/test_packaged_upgrade.py`, `tests/loop/test_packaging_check.py`; measured: `descriptor` found 1, state `ok` | built |
+| The bean step reads the pom's source folder | `build/sourceDirectory`, else `src/main/java`, through one rule (`sbmig/fwupgrade/modules.py` `source_dir`; the upgrade's two private copies removed); the signatures and the class checks see the project's classes | `tests/beanjava/test_source_folders.py`, `tests/loop/test_beanjava_source_dirs.py`; measured: the prompt holds `LedgerDao` and `EntryFormatter` instead of "none found" | built |
+| Unresolved locations named | English always, Korean when the step is `applied` (sub-section 「찾지 못한 XML 위치」): 10 shown, then a count; `BeanJavaInfo.unresolved_locations` holds up to 50 plain names (at most 200 characters of path characters, the `classpath:` / `classpath*:` prefix optional: `ctx.xml` and `/WEB-INF/ctx.xml` too), masked; any other location is only counted (`unresolved_unnamed`), and the list's tail is that count plus the names past 10 | `tests/report/test_beanjava_unresolved.py` | built |
+| Properties rows after a move | the row names the moved file's final path and a line of that file (or none); `UpgradeInfo.moves` holds the pairs; `application.properties` matched by the deepest module folder | `tests/report/test_handover_moved_properties.py`; measured: `db.*` rows at `DEV/src/main/resources/applicationContext.xml:23` to `:26` instead of the old path | built |
+| Default layout unchanged | goldens, fixture expectations and tests of the default layout as before | the implementers' runs | built |
+| The fixture | `fw-upgrade-eclipse`: the measured project, `expected.json` describing the fixed run | `scripts/e2e.py --only fw-upgrade-eclipse` | built |
+| Whole suite | every test of the repository on the final tree | 17,472 passed, 2 failed, 1 skipped: the two failures were the new fixture's replay answer missing from the parse golden (`tests/fix/data/replay_parse_golden.json`); with the entry added that test file passes (120) | built |
+| Real Maven | `fw-upgrade-basic`, `fw-upgrade-reactor`, `fw-upgrade-rootless`, `fw-upgrade-decorated`, `fw-upgrade-txmanagers`, `fw-upgrade-beanjava`, `fw-upgrade-eclipse`, `spring-xml-beanjava`, `fw-convert-beanjava` through `scripts/e2e.py` | all nine `expect=PASS` | built |
+| `classpath:` files in folders the pom puts on the classpath, and where the upgrade moves context files on a pom with `<build><resources>` | today `outside-module` (datasource and core beans stay in the XML, the bean step skips the file) and a sub-path that does not start; one later increment decides both | `docs/INTERFACES.md` v2.1z-ea Limits | open |
+| Moved files packaged twice | with `webResources` copying `src` | measured, harmless at start | open |
+| The Korean heading of the bean step's files | listed under the files changed to fix build errors | read in the report | open |
+| The real run | the user's run on the fixed code | not run yet | open (the user) |

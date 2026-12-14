@@ -79,8 +79,11 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-floor-refused-profile",                 # v2.1z-dn: mode convert, a profile doubt, refused after one capture
              "fw-upgrade-beanjava",                      # v2.1z-dv: the upgrade way, then XML beans as Java configuration
              "fw-convert-beanjava",                      # v2.1z-dv: the conversion way, then XML beans as Java configuration
-             "spring-xml-beanjava"]                      # v2.1z-dv: the full migration, then XML beans as Java configuration
+             "spring-xml-beanjava",                      # v2.1z-dv: the full migration, then XML beans as Java configuration
+             "fw-upgrade-eclipse"]                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
 NAMES = HAPPY + SCENARIOS
+# the fixtures whose replay holds answers of the XML-beans-to-Java step: every *-beanjava one, and the layout fixture
+BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse"}
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
 ANT_FIXTURES = {"ant-webapp"}            # v2.1j: build.xml, no pom.xml — the intake synthesizes pom.xml
@@ -173,13 +176,14 @@ BUILD_MATRIX = [
     ("fw-upgrade-beanjava", ".", "8", "libs"),         # v2.1z-dv: classic war on example-fw-core 1.0.0 with own beans
     ("fw-convert-beanjava", ".", "8", "convert"),      # v2.1z-dv: the stand-in framework has no activity classes (as above)
     ("spring-xml-beanjava", ".", "8", ""),             # v2.1z-dv: Spring 5 war (WebContent), root context + two bean files
+    ("fw-upgrade-eclipse", "APP", "8", "libs"),        # v2.1z-ea: no root pom, DEV war with sourceDirectory src
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
                      "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers",
-                     "fw-upgrade-beanjava"}
+                     "fw-upgrade-beanjava", "fw-upgrade-eclipse"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -217,8 +221,11 @@ CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": 
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
                      for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
-                               "fw-upgrade-txmanagers", "fw-upgrade-beanjava")}
+                               "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
+                     "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/boot/\w+\.java|"
+                                                      r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
+                                                      r"WebContent/META-INF/context\.xml)"),
                      "fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
                                                     r"java/com/example/shop/boot/\w+\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
@@ -1087,7 +1094,7 @@ def test_v2_replay_entries_are_valid_answers(name: str):
     for e in bean:
         _check_beanjava_answer(name, e)
     entries = [e for e in entries if e.get("replay_role") != "beanjava"]
-    assert bool(bean) == name.endswith("-beanjava"), name
+    assert bool(bean) == (name in BEANJAVA_FIXTURES), name
     # v2.1z-ak: no review planned, the build passes after the recipes; v2.1z-aw: no fix loop either: no answer
     # v2.1z-dn: refused at intake or analysis before any LLM call: no answer either
     if name in FRAMEWORK_REDUCED or name in FLOOR_OVERRIDES:
@@ -1149,7 +1156,7 @@ def _check_beanjava_answer(name: str, e: dict) -> None:
     from sbmig.beanjava.answer import parse_answer
     from sbmig.beanjava.model import XmlFile
 
-    assert name.endswith("-beanjava") and BEANJAVA_MATCH.match(e["match"]) and e["note"], (name, e.get("match"))
+    assert name in BEANJAVA_FIXTURES and BEANJAVA_MATCH.match(e["match"]) and e["note"], (name, e.get("match"))
     xml = e["match"][len("^beanjava: "):-1].replace("\\.", ".")
     assert any((FIXTURES / name).rglob(xml.rsplit("/", 1)[-1])), xml
     ans = parse_answer(e["response"], XmlFile(path=xml, app="", module=""))

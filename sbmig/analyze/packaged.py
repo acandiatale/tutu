@@ -1199,7 +1199,8 @@ def _same_path_items(e: dict[str, Any], r: ResultIndex) -> set[tuple[str, str, s
 
 
 def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
-              final_files: dict[str, list[tuple[Any, ...]]], credited: set[tuple[str, str, str]]) -> str:
+              final_files: dict[str, list[tuple[Any, ...]]], credited: set[tuple[str, str, str]],
+              web_xml_replaced: frozenset[str] = frozenset()) -> str:
     """as-is 항목을 결과 산출물에서 찾은 방법(path, moved, content, registered)을 반환한다. 못 찾으면 빈 문자열이다.
     - path: 같은 상대 경로가 그 종류의 자리에 있다
     - moved: 원래 프로젝트 파일을 따라간다. 그 파일에서 온 최종 파일을 결과가 같은 내용이나
@@ -1212,7 +1213,8 @@ def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
     if kind == "descriptor":
         if r.has_web_xml:
             return "path"
-        if web_xml_registered:
+        if web_xml_registered or (web_xml_replaced and _rel(str(e.get("source") or "")) in web_xml_replaced):
+            # 전체 이관이 등록을 옮겼거나, 이번 업그레이드가 바로 이 web.xml을 지우고 Spring Boot 설정으로 바꿨다
             return "registered"
         return "empty" if e.get("empty") else ""
     if kind == "deliverable":
@@ -1278,11 +1280,33 @@ def _bounded(missing: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
 FOUND_BY_MOVED = "moved-to-java"
 
 
+def _rel(path: str) -> str:
+    """트리 기준 경로를 비교할 수 있는 모양(슬래시, 앞의 ``./`` 없음)으로 바꾼다. 빈 경로는 빈 문자열이다."""
+    p = str(path or "").strip().replace("\\", "/")
+    return posixpath.normpath(p).lstrip("/") if p else ""
+
+
+def upgrade_replaced_web_xml(upgrade: Any) -> frozenset[str]:
+    """이번 실행의 프레임워크 업그레이드가 지우고 Spring Boot 설정으로 바꾼 ``web.xml``의 경로를 반환한다.
+    업그레이드가 없거나 적용되지 않았으면 빈 집합이다.
+
+    `upgrade` is `RunReport.upgrade` (`UpgradeInfo`) or None. Only a record with `upgraded` true counts (a skipped
+    upgrade has `upgraded=False`; a failed or rolled-back one leaves no record), and only its `removed` rows whose
+    file name is `web.xml`: the upgrade removes a `web.xml` only after its web plan wrote what replaces it (the
+    application class, `application.properties`, the registrations of `web_xml`). Paths are tree-relative, as the
+    as-is listing's `source` is. docs/INTERFACES.md "v2.1z-ea"."""
+    if upgrade is None or not bool(getattr(upgrade, "upgraded", False)):
+        return frozenset()
+    rows = [_rel(str(x)) for x in list(getattr(upgrade, "removed", None) or []) if x]
+    return frozenset(r for r in rows if r and posixpath.basename(r) == "web.xml")
+
+
 def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bool = False,
             max_listed: int = 200, mode: str = "", evidence: list[str] | None = None,
             final_files: dict[str, list[tuple[Any, ...]]] | None = None,
             found_by: list[dict[str, str]] | None = None,
-            accounted: Mapping[str, Sequence[str]] | None = None) -> PackagingCheck:
+            accounted: Mapping[str, Sequence[str]] | None = None,
+            web_xml_replaced: Iterable[str] | None = None) -> PackagingCheck:
     """변환 전 목록과 결과 산출물을 비교해 기록을 반환한다. 빠진 것이 있으면 state는 missing, 없으면 ok다.
     ``final_files``는 {원래 프로젝트 파일: [(최종 파일, sha256, 산출물 안 (자리, 경로) 목록)]}다.
     읽지 못한 항목을 어느 규칙으로도 찾지 못하면 빠졌다고 하지 않고 ``uncompared``로 센다. ``found_by``를 주면 찾은 항목마다
@@ -1294,9 +1318,14 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
     `accounted` = {as-is source: Java class paths}: the XML files the bean-definitions step deleted on purpose after
     moving their definitions to Java configuration (docs/INTERFACES.md "v2.1z-dv"). An entry whose `source` is
     there is neither missing nor found: `counts[kind]["accounted"]` (the key exists only when above 0) and
-    `found_by` with `by = FOUND_BY_MOVED`. Without `accounted` the record is what it was."""
+    `found_by` with `by = FOUND_BY_MOVED`. Without `accounted` the record is what it was.
+    `web_xml_replaced` = the as-is `web.xml` paths this run's framework upgrade removed and replaced
+    (`upgrade_replaced_web_xml`): a `descriptor` entry whose `source` is one of them is found `registered`, as
+    with `web_xml_registered`, but per file: another module's `web.xml` is still compared. Without it the record
+    is what it was (docs/INTERFACES.md "v2.1z-ea")."""
     counts: dict[str, dict[str, int]] = {}
     gone = {str(k) for k in (accounted or {}) if k}
+    replaced = frozenset(r for r in (_rel(str(x)) for x in (web_xml_replaced or ())) if r)
     missing: list[dict[str, Any]] = []
     uncompared: list[dict[str, Any]] = []
     credited: set[tuple[str, str, str]] = set()
@@ -1318,7 +1347,7 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
             if found_by is not None:
                 found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": FOUND_BY_MOVED})
             continue
-        by = _found_by(e, result, web_xml_registered, final_files or {}, credited)
+        by = _found_by(e, result, web_xml_registered, final_files or {}, credited, replaced)
         if by:
             c["found"] += 1
             if found_by is not None:

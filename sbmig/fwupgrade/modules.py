@@ -701,11 +701,29 @@ def _qualified_at(data: bytes, i: int) -> bool:
     return j >= 0 and data[j] == 0x40
 
 
-def _source_dir(tp: TreePom) -> str:
-    sd = text(child(tp.root, "build"), "sourceDirectory")
-    if sd and "${" not in sd and not sd.startswith("/") and ".." not in sd.split("/"):
+def source_dir(tp: TreePom | None) -> str:
+    """pom의 ``build/sourceDirectory``가 쓸 수 있는 값이면 그것을, 아니면 ``src/main/java``를 반환한다. 모듈 폴더 기준이다.
+    속성, 절대 경로, ``..``, 역슬래시가 든 값은 기본 폴더로 본다.
+
+    The one rule of a module's main source folder for the upgrade and every step after it (v2.1z-ea): the
+    upgrade's module scan, its plan, and the bean step (`pom_source_dir`) call this function."""
+    sd = text(child(tp.root, "build"), "sourceDirectory") if tp is not None else ""
+    if sd and "${" not in sd and not sd.startswith("/") and ".." not in sd.split("/") and "\\" not in sd:
         return sd.strip("/")
     return "src/main/java"
+
+
+def pom_source_dir(root: Path, pom_rel: str) -> str:
+    """프로젝트 안 pom 하나를 읽어 그 모듈의 main 소스 폴더를 모듈 폴더 기준으로 반환한다. 읽지 못하면 기본 폴더다.
+    링크나 일반 파일이 아닌 pom은 읽지 않는다."""
+    path, _ = safe_file(Path(root), str(pom_rel).replace("\\", "/"))
+    raw = read_capped(path, _POM_MAX_BYTES) if path is not None else None
+    el = parse_pom_bytes(raw) if raw is not None else None
+    tp = TreePom(path=pom_rel, dir=posixpath.dirname(pom_rel), root=el) if el is not None else None
+    return source_dir(tp)
+
+
+_POM_MAX_BYTES = 4096 * 1024        # pom 하나를 읽는 크기 상한. files.max_xml_kb의 기본값과 같다
 
 
 def _join(d: str, rel: str) -> str:
@@ -766,7 +784,7 @@ def _module_of(tree: Tree, rel: str, rules: Any, fw: Framework) -> Module:
             break
     budget = _Budget(_MAX_ENTRIES)
     boot_names = tuple(rules.strs("files.boot_annotations")) or _BOOT_ANNOTATIONS
-    src = safe_dir(tree.root, _join(tp.dir, _source_dir(tp)))
+    src = safe_dir(tree.root, _join(tp.dir, source_dir(tp)))
     if src is not None:
         for f in _walk_files(src, skip, budget, (".java",)):
             data = _head(f)

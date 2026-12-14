@@ -72,7 +72,11 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   after `unconfirmed` every touched row is `unknown` / `rollback-failed` and nothing says "taken back"; a count an
   earlier step recorded (`beans_kept`) stays as recorded and is labelled "before the move", an approximation is
   never shown; a note an earlier step wrote is qualified when the report is rendered, never rewritten. (14)
-  **What the model is not told, it keeps or guesses.** Signatures are given for project classes only
+  **What the model is not told, it keeps or guesses.** Project classes are looked for in each module's source
+  folder as its pom names it (`build/sourceDirectory`, else `src/main/java`; v2.1z-ea: the literal alone gave
+  "none found" on a pom that sets `sourceDirectory`), and a location the step could not resolve is named when it
+  is a plain name (English report always, Korean when `applied`; anything else is only counted,
+  `unresolved_unnamed`; v2.1z-ea). Signatures are given for project classes only
   (constructors, setters, `extends` / `implements`, a public `close()` / `shutdown()`, factory methods also of
   inner beans, the facts of the type a factory method produces). A bean of a class from a jar is moved without a
   `destroyMethod`, or kept when a setter's parameter type is needed (2 of 4 asks kept the framework's DAO, the

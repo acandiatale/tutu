@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd">
+
+    <!-- Settings of the ledger, read from the classpath file beside the sources. -->
+    <bean id="ledgerSettings" class="org.springframework.beans.factory.config.PropertiesFactoryBean">
+        <property name="location" value="classpath:config/ledger.properties"/>
+    </bean>
+
+    <!-- The project's clock, made by its static factory method. -->
+    <bean id="ledgerClock" class="com.example.ledger.support.LedgerClock" factory-method="create">
+        <constructor-arg value="Asia/Seoul"/>
+    </bean>
+</beans>

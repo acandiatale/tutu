@@ -61,7 +61,10 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   file its `source` became (the code-change view's origin map, `codediff.compute_origins`) packaged where Maven
   maps it or with its content; else same content. One result entry credits one as-is entry. My first rules
   (same path, `legacy-config/<same name>`, the same sha256 anywhere) reported a JSP as missing that the run had
-  moved AND converted to jakarta, in the first item of the guide, and called unrelated files found.
+  moved AND converted to jakarta, in the first item of the guide, and called unrelated files found. The same
+  for a file the run removed and replaced (v2.1z-ea): a `descriptor` entry whose source is the `web.xml` this
+  run's framework upgrade removed and replaced is not missing; the upgrade's record names the file, never a
+  run-wide switch.
   (4) **The project is never built or edited for this**; adjustments (`unpinned`: the failing version's pin of
   a default-lifecycle plugin removed in the COPY; `skipped`: the recipe ladder's skip property) touch the copy
   and that one Maven call, and are recorded only when the next build no longer fails there.
