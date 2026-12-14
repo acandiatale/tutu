@@ -804,7 +804,11 @@ def analyze(input: Path = typer.Argument(..., exists=True), config: Optional[Lis
         typer.echo(f"  warning: {w}")
     try:
         from sbmig.advisory import evaluate_advisories
+        from sbmig.analyze.framework_libs import conversion_configured, split_findings
         findings = evaluate_advisories(profile, cfg) if cfg.advisories.enabled else []
+        # 프레임워크가 쓰는 라이브러리(framework.runs_on)의 권고는 실행과 같게 뺀다. 전환하는 실행은 그대로 보여 준다
+        if not conversion_configured(cfg):
+            findings = split_findings(findings, profile, cfg)[0]
     except Exception as e:  # 권고를 계산하지 못해도 `analyze`는 끝까지 출력한다
         log.warning("advisories unavailable: %s", e)
         findings = []

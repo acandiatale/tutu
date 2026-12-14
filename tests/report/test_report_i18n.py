@@ -504,6 +504,15 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines.append("2 JSP(s) under `/WEB-INF/decorators`, `/WEB-INF/views` keep their web path in ndirs-front: the library "
                  "configuration `/WEB-INF/decorators.xml` names a path there, so the whole folder stays where it was (the "
                  "file was copied to its web path unchanged)")
+    # v2.1z-eb: a library the framework runs on stays (sbmig.analyze.framework_libs), with the project's adapter files
+    from sbmig.analyze.framework_libs import LIBRARIES, AdapterUse, kept_line
+    lib = LIBRARIES["ehcache2"]
+    lines += [kept_line(lib, "Example"), kept_line(lib, ""),
+              kept_line(lib, "Example", AdapterUse(java=["src/main/java/a/CacheConfig.java"])),
+              kept_line(lib, "Example", AdapterUse(java=[f"src/A{i}.java" for i in range(6)], xml=["ctx.xml"])),
+              kept_line(lib, "Example", AdapterUse(incomplete="file-cap")),
+              kept_line(lib, "Example", AdapterUse(xml=["ctx.xml"], incomplete="too-large")),
+              kept_line(lib, "Example", AdapterUse(incomplete="upgrade-stopped,file-cap"))]
     return lines
 
 
@@ -835,6 +844,10 @@ REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms
                     "kinds"}                                        # web.xml declarations: kind words in Korean
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p"),
+            # a library the framework runs on: the framework word, the role and the file list are rewritten in Korean
+            ("^(?P<label>[^`]+?)(?: \\(`", "fw"), ("^(?P<label>[^`]+?)(?: \\(`", "role"),
+            ("^(?P<label>[^`]+?)(?: \\(`", "parts"), ("^(?P<label>[^`]+?)(?: \\(`", "notall"),
+            ("^(?P<label>[^`]+?)(?: \\(`", "stopped"),
             # a registration left commented out: the kind becomes a Korean noun, the two fixed clauses Korean sentences
             ("^web\\.xml (?P<kind>", "kind"), ("^web\\.xml (?P<kind>", "none"), ("^web\\.xml (?P<kind>", "unknown"),
             ("^web\\.xml (?P<kind>", "again"), ("^web\\.xml (?P<kind>", "major"),

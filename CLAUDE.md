@@ -222,6 +222,7 @@ docs/notes/status-and-follow-ups.md.
 - **Framework projects, changed 2026-11-19 (v2.1z-aw)**: `framework.fix_loop` defaults to false (conversion + one build); the framework is named wherever a person meets the run
 - **A framework run whose conversion is done reads as done (2026-11-26, v2.1z-ck)**: `conversion_complete` is the one rule for the "done" label; `success`, exit code and `build=` do not change
 - **A framework project below the supported framework version is refused (2026-12-08, v2.1z-dn).**: empty setting = byte-identical; a version is text, never a number; pom text may only refuse, only Maven lets a project through; "cannot tell" never refuses
+- **A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).**: a general library notice is checked against what the framework ships before a framework run shows it; what it says to remove is never something the framework needs
 
 ### Framework upgrade (`sbmig/fwupgrade/**`, `sbmig/loop/upgrade.py`, `sbmig/restructure/tomcat_safeguards.py`): read docs/notes/fw-upgrade.md first
 - **Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).**: the upgrade runs after the recipes; an edit that is not needed is not made; addresses are named, not solved; read `docs/FW-UPGRADE.md` 5.1 before touching the merge

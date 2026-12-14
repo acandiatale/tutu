@@ -1007,6 +1007,26 @@ class FrameworkConfig(BaseModel):
     # 회사 값. 지원하는 프레임워크의 가장 낮은 버전. 이보다 낮은 버전을 쓰는 프로젝트는 접수하지 않는다
     # 비우면 검사하지 않는다
     min_supported_version: str = ""
+    # 프레임워크가 직접 쓰는 라이브러리 이름 목록(sbmig.analyze.libraries 규칙 이름)
+    # 프레임워크 실행에서는 이 라이브러리를 바꾸라는 일반 권고를 보여 주지 않고 그대로 둔다고 알린다. 비우면 예전과 같다
+    runs_on: list[str] = Field(default_factory=lambda: ["ehcache2"])
+
+    @field_validator("runs_on", mode="before")
+    @classmethod
+    def _runs_on_names(cls, v: Any) -> Any:
+        """``runs_on`` 값을 앞뒤 공백을 뗀 이름 목록으로 바꾼다. null은 빈 목록이다. 같은 이름은 한 번만 남긴다."""
+        if v is None:
+            return []
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("framework.runs_on: a list of library names (e.g. [ehcache2]; [] = off)")
+        out: list[str] = []
+        for name in v:
+            n = str(name or "").strip()
+            if n and n not in out:
+                out.append(n)
+        return out
 
     @field_validator("min_supported_version", mode="before")
     @classmethod

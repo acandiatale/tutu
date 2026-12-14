@@ -387,6 +387,8 @@ class FixContext(BaseModel):
     # remediation이면 취약점 조치만 하는 실행이다. 이관 목표와 이관 노트 없이 "Scope of this run" 절만 넣는다
     scope: Literal["full", "jdk-jakarta", "remediation"] = "full"
     scope_facts: list[str] = Field(default_factory=list)
+    # 프레임워크 실행에서 그대로 둘 라이브러리 이름(framework.runs_on). 노트의 그 라이브러리 수정 안내를 프레임워크용으로 바꾼다
+    framework_libraries: list[str] = Field(default_factory=list)
     # 이 케이스의 오류를 남긴 다른 케이스의 시도를 설명하는 절의 본문. 그런 시도가 없으면 빈 문자열이다.
     # `earlier_fix_text`가 길이를 제한해서 만든다. 패커는 자르지 않고 그대로 넣는다
     # Section title: "Earlier fix these errors come from (it is in the tree)".

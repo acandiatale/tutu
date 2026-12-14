@@ -900,6 +900,11 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
         if f.followup:
             txt += f": {f.followup}"
         _dedupe_add(out, txt)
+    # 프레임워크가 쓰는 라이브러리를 그대로 둔다는 줄은 권고 자리에 둔다
+    from sbmig.analyze.framework_libs import is_kept_line
+    for m in report.manual_followups:
+        if is_kept_line(m):
+            _dedupe_add(out, m)
     # 자동 변환이 직접 적은 버전(BOM이 정하지 않는 것)은 여기서 한 번만 확인을 부탁한다
     from .eol import version_confirm_line
     line = version_confirm_line(report, view)

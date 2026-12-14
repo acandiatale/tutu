@@ -3485,6 +3485,7 @@ class BuildFixLoop:
                          script_base=base if mode == "augment" else None, library_hints=lib_hints,
                          layout_facts=self._layout_facts(),
                          scope=self._prompt_scope(), scope_facts=self._prompt_scope_facts(),
+                         framework_libraries=self._framework_libraries(),
                          earlier_fix=earlier, resolved_before=back)
         self._mark(f"fixer.propose_script for {c.id} ({mode}: prompt packing + LLM call)")
         try:
@@ -5388,6 +5389,15 @@ class BuildFixLoop:
         if u is None or not bool(getattr(u, "upgraded", False)):
             return None
         return (str(getattr(u, "to_version", "") or ""), str(getattr(u, "boot_version", "") or ""))
+
+    def _framework_libraries(self) -> list[str]:
+        """프레임워크 실행에서 그대로 둘 라이브러리 이름(``framework.runs_on``)을 반환한다. 아니면 빈 목록이다."""
+        try:
+            from sbmig.analyze.framework_libs import kept_names
+            return kept_names(self.profile, self.cfg)
+        except Exception as e:  # noqa: BLE001 - 노트는 그대로 쓴다
+            log.debug("framework libraries unavailable: %s", e)
+            return []
 
     def _prompt_scope(self) -> str:
         """LLM 요청에 넣을 범위를 반환한다. 루프를 만들 때 받은 범위가 있으면 그 값이다."""

@@ -4184,6 +4184,74 @@ def _with_unavailable_lead(tmpl: Union[str, Callable[[re.Match[str]], str]]) -> 
 PATTERNS["ko"] = [(rx, _with_unavailable_lead(t) if rx.pattern.startswith("^framework upgrade is not available: ")
                    else t) for rx, t in PATTERNS["ko"]]
 
+
+# 프레임워크가 쓰는 라이브러리를 그대로 둔다는 인계 줄(sbmig.analyze.framework_libs.kept_line)
+# 역할 이름은 조사까지 붙인 한국어로 둔다
+_KEPT_ROLE_KO = {"cache manager": "캐시 관리자는"}
+_KEPT_JAVA = "Java, does not compile on Spring 6+: "
+_KEPT_XML = "Spring XML bean class, the application does not start: "
+_KEPT_RE = re.compile(
+    r"^(?P<label>[^`]+?)(?: \(`(?P<group>[^`]+)`\))? stays as it is: the (?P<fw>.+?) framework(?:'s (?P<role>[a-z ]+))? "
+    r"runs on it(?:\. Spring 6 removed its adapter package `(?P<pkg>[^`]+)`(?:(?: \((?P<classes>[^()]*)\))?, which the "
+    r"project names itself: (?P<parts>.+)\. Replace the project's own beans of that package; only those beans "
+    r"change)?)?(?P<stopped>\. The upgrade stopped midway, so the files were checked as it left them)?"
+    r"(?P<notall>\. Not every file of the project could be checked for that package)?$")
+
+
+def _kept_files_ko(files: str) -> str:
+    m = re.match(r"^(?P<shown>.*) \(\+(?P<n>\d+) more\)$", files)
+    return f"{m.group('shown')} 외 {m.group('n')}개" if m else files
+
+
+def _kept_parts_ko(parts: str) -> list[str] | None:
+    """연결 클래스를 쓰는 파일 부분을 종류마다 한국어 문장으로 바꾼다. 모양이 다르면 None을 반환한다."""
+    marks = [(m.start(), m.group(0)) for m in re.finditer(re.escape(_KEPT_JAVA) + "|" + re.escape(_KEPT_XML), parts)]
+    if not marks or marks[0][0] != 0:
+        return None
+    out: list[str] = []
+    for i, (at, mark) in enumerate(marks):
+        end = marks[i + 1][0] if i + 1 < len(marks) else len(parts)
+        files = parts[at + len(mark):end]
+        if i + 1 < len(marks):
+            if not files.endswith("; "):
+                return None
+            files = files[:-2]
+        files = _kept_files_ko(files)
+        if mark == _KEPT_JAVA:
+            out.append(f"Java 파일(Spring 6부터 컴파일되지 않습니다): {files}.")
+        else:
+            out.append(f"Spring XML에서 Bean 클래스로 쓴 파일(애플리케이션이 기동하지 않습니다): {files}.")
+    return out
+
+
+def _kept_library_ko(m: re.Match[str]) -> str:
+    fw = m.group("fw")
+    who = "사내 프레임워크" if fw == "in-house" else f"{fw} 프레임워크"
+    lib = f"{m.group('label')}(`{m.group('group')}`)" if m.group("group") else m.group("label")
+    role = _KEPT_ROLE_KO.get(m.group("role") or "")
+    head = (f"{who}의 {role} {lib} 라이브러리를 씁니다." if role else f"{who}는 {lib} 라이브러리를 씁니다.") + \
+        " 그래서 이 라이브러리는 바꾸지 않고 그대로 둡니다."
+    out = [head]
+    if m.group("pkg"):
+        classes = f"({m.group('classes')})" if m.group("classes") else ""
+        out.append(f"다만 Spring 6부터는 Spring이 제공하던 연결 클래스의 패키지가 없어졌습니다: `{m.group('pkg')}`{classes}.")
+        if m.group("parts"):
+            parts = _kept_parts_ko(m.group("parts"))
+            if parts is None:
+                return m.group(0)
+            out += ["프로젝트에서 이 패키지를 직접 쓰는 파일은 다음과 같습니다.", *parts,
+                    "이 패키지의 클래스로 만든 프로젝트의 Bean만 바꿔 주세요."]
+    if m.group("stopped"):
+        out.append("업그레이드가 중간에 멈춰서, 파일은 업그레이드가 멈춘 상태 그대로 확인했습니다.")
+    if m.group("notall"):
+        out.append("프로젝트의 파일을 모두 확인하지는 못해서, 이 패키지를 쓰는 파일이 더 있을 수 있습니다."
+                   if m.group("parts") else
+                   "프로젝트의 파일을 모두 확인하지는 못해서, 이 패키지를 쓰는 파일이 있는지는 알 수 없습니다.")
+    return " ".join(out)
+
+
+PATTERNS["ko"].insert(0, (_KEPT_RE, _kept_library_ko))
+
 # tr이 채우는 값 가운데 tr_line으로 한 번 더 번역하는 값의 이름. 저장된 영어 줄(설정 값, 검토 메모)이 들어온다
 _LINE_FIELDS: dict[str, tuple[str, ...]] = {
     "Prices: {note}.": ("note",),

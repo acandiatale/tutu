@@ -14,6 +14,7 @@ import re
 from typing import Any, Iterable, Optional
 
 from sbmig.analyze import packaged
+from sbmig.analyze.framework_libs import is_kept_line
 from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, VersionChange
 
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
@@ -3242,6 +3243,9 @@ def check_items(r: RunReport) -> list[str]:
     adv_keys = _advisory_keys(findings)
     changed = [c.path for c in r.code_changes or []]
     items: list[str] = [advisory_item(f, changed, r) for f in findings]
+    # 프레임워크가 쓰는 라이브러리를 그대로 둔다는 줄은 권고 항목 바로 뒤에 둔다
+    kept = [" ".join(str(x or "").split()) for x in r.manual_followups or [] if is_kept_line(x)]
+    items += [_list_text(tr_line(LANG, x), ITEM_CHARS) for x in dict.fromkeys(kept)]
     first: dict[str, str] = {}                    # 빌드가 실패했을 때 앞에 둘 항목
     seen: list[str] = []
     ant = _ant_refused(r)
@@ -3283,7 +3287,7 @@ def check_items(r: RunReport) -> list[str]:
         seen.append(_norm(line))
         if ant and (line.startswith(ABORT_PREFIX) or line.startswith(ANT_DETAIL_PREFIX)):
             continue                              # 제목 아래 안내에 이미 있다
-        if _from_advisory(line, findings, adv_fu, adv_keys):
+        if _from_advisory(line, findings, adv_fu, adv_keys) or line in kept:
             continue
         m = _CARRIED_LINE.match(line)
         if m:

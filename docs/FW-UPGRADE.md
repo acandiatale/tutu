@@ -73,6 +73,10 @@ in the imported XML wins, and nothing collides).
 | `serviceManager` | `{Fw}ServiceManagerImpl` | `{fw}.service.preloading` (default false) |
 | `queryLoader`, `queryManager`, `columnManager` | `{Fw}QueryLoader`, `{Fw}QueryManagerImpl`, … | only when a `DataSource` bean exists; `{fw}.query.root-path` (default `query`), `{fw}.query.extra-files` |
 
+`{Fw}EhCacheManager` runs on Ehcache 2 (`net.sf.ehcache`) and reads an Ehcache 2 `ehcache.xml`: a framework run
+never tells the requester to replace that library or rewrite that file, and names only the project files that use
+Spring's removed adapter `org.springframework.cache.ehcache` (`docs/INTERFACES.md` "v2.1z-eb").
+
 Web (only in a web application): one handler mapping for the framework's controllers, driven by
 `{fw}.web.mvc.enabled` / `{fw}.web.mvc.url-pattern` (default `*.mvc`, class `{Fw}SimpleController`, JSP views through
 `spring.mvc.view.prefix` / `.suffix`), `{fw}.web.json.enabled` / `{fw}.web.json.url-pattern` (default `*.json`, class

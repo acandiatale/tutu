@@ -38,6 +38,7 @@ from typing import Optional
 
 import yaml
 
+from sbmig.analyze.framework_libs import framework_note_body
 from sbmig.core.config import Config, TargetConfig
 from sbmig.core.interfaces import FixContext
 from sbmig.core.models import BuildError, ErrorCluster, ErrorKind, FixAttempt, ScriptBase
@@ -946,8 +947,11 @@ class ContextPacker:
                  if not n.always]
         if remediation:
             notes = []          # 이관 노트(JDK 21, Jakarta, Spring Boot)는 이관하지 않는 실행에 맞지 않는다
+        kept = list(getattr(ctx, "framework_libraries", None) or [])
         for i, n in enumerate(notes):
             body = n.body()
+            if body and kept:       # 프레임워크가 쓰는 라이브러리는 바꾸라고 하지 않는다
+                body = framework_note_body(body, kept)
             if body:
                 secs.append(_Section("notes", f"Migration note: {n.title}", body, 10 + i, always=n.always))
 

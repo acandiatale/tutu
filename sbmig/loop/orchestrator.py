@@ -5168,11 +5168,46 @@ class Orchestrator:
             log.warning("library advisories unavailable: %s", e)
             self.ws.journal({"event": "advisories", "error": f"{type(e).__name__}: {e}"})
             return []
+        findings = self._framework_kept_out(profile, findings)
         self._fill_asis_keys(findings)
         self.ws.journal({"event": "advisories",
                          "findings": [{"id": f.advisory_id, "library": f.library, "status": f.status,
                                        "policy": f.policy, "version": f.detected_version} for f in findings]})
         return findings
+
+    def _framework_kept_out(self, profile, findings: list) -> list:
+        """프레임워크 실행이면 프레임워크가 쓰는 라이브러리(``framework.runs_on``)의 권고를 뺀 목록을 반환한다.
+        뺀 권고는 저널 ``framework_libraries_kept``에 남긴다. 예외를 던지지 않는다.
+
+        Those libraries get one hand-over line at the end instead (`_framework_library_lines`). Contract
+        docs/INTERFACES.md "v2.1z-eb"."""
+        try:
+            from sbmig.analyze.framework_libs import split_findings
+            shown, kept = split_findings(findings, profile, self.cfg)
+        except Exception as e:  # noqa: BLE001 - 권고는 그대로 둔다
+            log.warning("framework libraries not checked: %s: %s", type(e).__name__, e)
+            return findings
+        if kept:
+            self.ws.journal({"event": "framework_libraries_kept", "findings": [f.advisory_id for f in kept]})
+        return shown
+
+    def _framework_library_lines(self, report: RunReport) -> None:
+        """프레임워크 실행이면 프레임워크가 쓰는 라이브러리를 그대로 둔다는 인수인계 줄을 최종 트리에서 만들어 넣는다.
+        프로젝트가 Spring에서 없어진 연결 클래스를 쓰면 그 파일도 넣는다. 거절한 실행은 프레임워크 실행이 아니다.
+        업그레이드가 중간에 멈춘 실행은 모든 파일을 확인하지 못한 것으로 본다. 예외를 던지지 않는다."""
+        if self.profile is None or "framework-version-unsupported" in (report.flags or []):
+            return
+        try:
+            from sbmig.analyze.framework_libs import UPGRADE_STOPPED, framework_lines
+            from sbmig.loop.upgrade import FLAG_FAILED
+            stopped = UPGRADE_STOPPED if FLAG_FAILED in (report.flags or []) else ""
+            lines, records = framework_lines(self.ws, self.profile, self.cfg, incomplete=stopped)
+        except Exception as e:  # noqa: BLE001 - 보고서는 이 줄 없이도 쓴다
+            log.warning("framework library lines skipped: %s: %s", type(e).__name__, e)
+            return
+        if records:
+            self.ws.journal({"event": "framework_libraries", "libraries": records})
+        report.manual_followups += [x for x in lines if x not in report.manual_followups]
 
     def _fill_asis_keys(self, findings: list) -> None:
         """권고마다 변환 전 설정 파일에 있던 그 라이브러리의 설정 키 이름을 ``asis_keys``에 넣는다. 값은 넣지 않는다.
@@ -8349,6 +8384,7 @@ class Orchestrator:
                 log.warning("advisory follow-ups unavailable: %s", e)
                 fus = []
             report.manual_followups += [f for f in dict.fromkeys(fus) if f not in report.manual_followups]
+        self._framework_library_lines(report)
         if self.profile is None:
             # 접수에서 거부한 Struts 1 프로젝트는 프로필이 없어도 거부 사실과 규모를 인수인계 맨 앞에 둔다
             if "struts1-project" in report.flags or "framework-version-unsupported" in report.flags:

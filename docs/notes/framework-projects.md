@@ -133,3 +133,31 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the one-way rule: text may refuse, the build system passes. An environment value for a version went through
   YAML and `4.10` became 4.1 without a word: a version is never a number. A sentence that tells the requester
   what to do must be true for the evidence that decided ("raise the framework" was wrong for a leftover jar).
+
+### A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).
+- **A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).** A
+  company run of a framework project (the upgrade way) showed the general Ehcache 2 notice of
+  `knowledge/libraries/advisories.yml` (id `ehcache2`): replace the library, rewrite `ehcache.xml`, drop
+  `net.sf.ehcache`. The framework's cache manager (`{Fw}EhCacheManager`, the default of `{fw}.cache.type`) runs on
+  Ehcache 2 on every version line of the framework and reads an Ehcache 2 `ehcache.xml`. Now a framework run (the reduced scope and the
+  upgrade; not the conversion, whose result holds no framework artifact) says once that the library stays, and names only what is really broken: a project file that uses Spring's
+  removed adapter package `org.springframework.cache.ehcache` (Java import or Spring XML bean class). Contract
+  `docs/INTERFACES.md` "v2.1z-eb". Rules to keep:
+  (1) **A library notice written for a general Spring project is checked against what the framework itself ships
+  before a framework run shows it.** A notice whose advice contradicts the framework is not shown to its requester as
+  advice.
+  (2) **What a framework run tells a requester to remove is never something the framework needs.** What stays true
+  (here: Spring's own adapter is gone) is still said, precisely, with the files.
+  (3) **The fact "the framework runs on this library" is knowledge, not Python**: `framework.runs_on`
+  (`config/default.yml`), library names only (an unknown name changes nothing and is logged), default `[ehcache2]`; `[]` or `null` = today's behaviour byte for byte. Code
+  `sbmig/analyze/framework_libs.py`; the notice is taken out at analysis, so no reader can show it. A run that is not a framework
+  run is byte for byte as before.
+  (4) **A line about files says how much was checked.** A scan that could not check every file says so; an
+  upgrade that stopped midway says the files were checked as it left them; a file over the size cap is searched as
+  bytes and is unchecked only when it holds the package name. `sbmig analyze` cuts like the run, and keeps the
+  notice when the configured way is the conversion.
+  Known limit: a folder below the project's root that the workspace's listing cannot list is not seen and nothing
+  says so (`unreadable-tree` is the root only).
+  **Lessons:** the notice fired from a declared dependency alone (no build error, no adapter used), and its advice
+  would have broken the framework's cache. A notice for a general project is a claim about that project; for a
+  framework project it must first be compared with what the framework ships.

@@ -14349,3 +14349,156 @@ renderers, the cap, a record without names). Part 3: `tests/report/test_handover
 the final file, no line when it cannot be told, the old path with the marker when the key left the moved file or
 the file is gone, a record without `moves`, module keying, the whole hand-over in `en` and `ko`, the record's
 pairs). The fixture `fw-upgrade-eclipse` through `scripts/e2e.py`.
+
+## v2.1z-eb — what a framework run says about Ehcache 2 is true
+
+**Why.** A company run of a framework project (the upgrade way) showed the requester the general Ehcache 2 notice
+(`knowledge/libraries/advisories.yml`, id `ehcache2`): replace Ehcache 2 by JCache / Caffeine, rewrite
+`ehcache.xml` to the Ehcache 3 schema and drop `net.sf.ehcache`. The notice fires when a pom declares
+`net.sf.ehcache:*` or a project class imports `net.sf.ehcache` / `org.springframework.cache.ehcache`
+(`sbmig/analyze/libraries.py`, rule `ehcache2`); that project got it from the report alone, with no build error.
+For a framework project the advice is wrong: every version line of the framework ships on Ehcache 2
+(`net.sf.ehcache:ehcache`), and the framework's cache manager (`{Fw}EhCacheManager`, the default of
+`{fw}.cache.type`, `docs/FW-UPGRADE.md` 2.1) is auto-configured on it and reads an Ehcache 2 `ehcache.xml`. A
+requester who followed the notice would break the framework's cache. One thing in the notice is true for such a
+project and is still said: Spring 6 removed its own adapter package `org.springframework.cache.ehcache`
+(`EhCacheCacheManager`, `EhCacheManagerFactoryBean`), so a project that names a class of it fails (a Java reference
+does not compile; a Spring XML bean of that class builds and the application does not start).
+
+### The knowledge key
+
+`framework.runs_on` (`FrameworkConfig`, `sbmig/core/config.py`; `config/default.yml` under `framework:` after
+`min_supported_version`): the libraries the framework itself runs on, written as LIBRARY NAMES, the rule names of
+`sbmig/analyze/libraries.py` (`ehcache2`, `dbcp1`; an advisory id such as `commons-dbcp1` is not a library name).
+Default `[ehcache2]`; a company file without the key gets the default. `[]` or `null` switches the rule off: every
+output byte for byte as before. Names are trimmed and kept once; a single name written as a plain string is read as
+a list of that one name; a mapping or a number fails the load. `framework_libs.runs_on(cfg)` keeps only the names of
+`known_libraries()`: a name sbmig does not know (an advisory id included) changes nothing and is logged once as a
+WARNING, `framework.runs_on: '<name>' is not a library name sbmig knows; it changes nothing`. A known library that
+`LIBRARIES` gives no wording of its own (only `ehcache2` has one) is kept out everywhere like `ehcache2` and gets the
+generic line and the generic prompt section below. The key is not in `config/artifacts.example.yml`.
+
+### Which run is a framework run here
+
+A run whose analysis found the framework (`profile.framework` found): the reduced scope and the upgrade (also a run
+the settings send to the full migration, `framework.scope: full` or `framework.transitive: note`). Not the
+conversion: a converted project holds no framework artifact, so the sentence "the framework's cache manager runs on
+it" would be false there and its result keeps the general notice byte for byte. A run refused by the framework floor
+(flag `framework-version-unsupported`) gets nothing of this increment. `sbmig/analyze/framework_libs.py`
+`framework_run(profile)`, `runs_on(cfg)`, `kept_names(profile, cfg)`.
+
+### The rule as built
+
+1. **The general notice is taken out at analysis.** `Orchestrator._framework_kept_out` (inside
+   `_evaluate_advisories`, through `framework_libs.split_findings(findings, profile, cfg) -> (shown, kept)`) removes
+   every advisory whose library is in `framework.runs_on` from `report.advisories`. So no reader shows it: not the
+   Korean guide's advisory item, not the English "Libraries needing your attention" row, not the hand-over
+   follow-up or "Manual follow-ups", not the plan note `advisory: ehcache2 → guide`, not the fix loop's advisory
+   hints, and no end-of-life count includes it. Journal `framework_libraries_kept` `{findings: [<advisory id>]}`.
+   An error in the check leaves the advisories as they were. `sbmig analyze` on a framework project makes the same
+   cut (`split_findings` in `sbmig/cli.py`): no `advisory ehcache2` line, except when the configured way is the
+   conversion (`framework.mode: convert` and the conversion usable on this server: `convert.enabled` and a framework
+   name; `framework_libs.conversion_configured(cfg)`), where it keeps the general notice as the run does. With
+   `upgrade`, `reduced`, or a conversion this server cannot do (the run falls back to the reduced scope) it cuts.
+2. **One hand-over line says the library stays.** `Orchestrator._framework_library_lines` (end of the run, inside
+   `_finalize_advisories`, through `framework_libs.framework_lines(ws, profile, cfg, incomplete=...)`) appends ONE
+   English line per library to `report.manual_followups`, read from the FINAL tree (paths after the upgrade moved
+   files). It is written when the analysis found the library or the project names Spring's adapter. Journal
+   `framework_libraries` `{libraries: [{library, java, xml, incomplete}]}`. Where it sits (`is_kept_line(line)`
+   finds it): the Korean guide's 「확인해 주세요」 right after the advisory items (`check_items` of
+   `sbmig/report/guide_ko.py`; the Korean text through the pattern `_KEPT_RE` / `_kept_library_ko` of
+   `sbmig/report/i18n.py`); the English "From here on, your team" right after the advisory follow-ups (`_from_here`
+   of `sbmig/report/handover.py`); the English "Manual follow-ups" lists `report.manual_followups` in order, where
+   the line follows the advisory follow-ups; `report.json` `manual_followups`. The web page has no element of its
+   own for it: a requester sees it in the report it serves (`report.md`) and in `report.json`.
+3. **Spring's adapter is named only when the project names it** (`framework_libs.adapter_uses(ws, package) ->
+   AdapterUse(java, xml, incomplete)`). Spring XML is read FIRST: a `<bean class>` (inner beans too) of a Spring
+   `<beans>` file, read by the upgrade's scanner `sbmig/fwupgrade/contextxml.py` (`read_xml_bytes`, `read_context`,
+   `all_bean_classes`: no link, 4 MiB per file, no entity; comments and text content are not evidence). Then Java: a
+   reference to `org.springframework.cache.ehcache` outside comments and strings (an import or a qualified name).
+   Each kind has its OWN budget: `MAX_FILES` (4000) files and `MAX_BYTES` (64 MiB); a file's whole size is charged
+   to its kind's budget before it is read. `pom.xml`, build output, ignored files and files outside the build are
+   not read; links and files that are not regular files are never opened (`lstat` and `O_NOFOLLOW`) and do not count
+   as unchecked. A file over the 4 MiB cap is not parsed: its bytes are searched for the package name in `CHUNK`
+   (1 MiB) pieces that overlap by the name's length minus one, so a border never hides a match (`_holds`). Without
+   the name it is checked and adds nothing; with the name it is not evidence and makes the scan incomplete. At most
+   `MAX_SHOWN` (5) paths per kind, then "(+N more)" / 「외 N개」.
+   `AdapterUse.incomplete` holds the comma-joined reasons. These say that not every file could be checked (the
+   `NOT_ALL` clause below): `file-cap`, `byte-cap` (also a file the budget cannot cover), `too-large` (a file over
+   4 MiB that holds the package name), `cannot-read` (a listed file that cannot be opened, a too-large one included),
+   `unreadable-tree` (the ROOT of the final tree cannot be listed), `error:<exception>`. `UPGRADE_STOPPED`
+   (`upgrade-stopped`, the run has the flag `aborted:upgrade-failed`) has its own clause `STOPPED`: every file of the
+   tree as the upgrade left it is read, and the line says so; with another reason as well, `STOPPED` comes first,
+   then `NOT_ALL`.
+4. **The fix loop's note.** `FixContext.framework_libraries` (`sbmig/core/interfaces.py`), filled by
+   `BuildFixLoop._framework_libraries` (`sbmig/loop/fixloop.py`); `ContextPacker.pack_script`
+   (`sbmig/fix/context.py`) passes each selected note body through `framework_libs.framework_note_body`: the
+   section `## fix-loop: ehcache2` of `knowledge/notes/era-libraries.md` becomes `## fix-loop: ehcache2 (framework
+   project)` (keep `net.sf.ehcache`, its version and every `ehcache.xml`; add no Ehcache 3, JCache or Caffeine; for
+   `package org.springframework.cache.ehcache does not exist` the smallest change that compiles: drop that import
+   and the adapter code, or write a small Spring `CacheManager` in the project over `net.sf.ehcache.CacheManager`,
+   or remove the bean when nothing uses it). For a known library without its own wording, its `## fix-loop: <name>`
+   section becomes `generic_fix_note(name)`: `## fix-loop: <name> (framework project)`, "The framework itself runs on
+   this library (<name>): keep its dependency and its configuration exactly as they are; do not replace or remove
+   it." In any other note line, only the `; `-separated clause that names the library's group is dropped (a line
+   whose only clause names it goes whole): `knowledge/notes/jakarta.md` reaches a framework prompt as
+   "- `org.ehcache:ehcache` 3 → add `<classifier>jakarta</classifier>`." The knowledge files themselves are
+   unchanged.
+
+### What each reader shows (framework name "Example"; without a name "the in-house framework" / 「사내 프레임워크」)
+
+| Case | English line (`manual_followups`) | Korean guide (「확인해 주세요」) |
+|---|---|---|
+| Library only | Ehcache 2 (`net.sf.ehcache`) stays as it is: the Example framework's cache manager runs on it | Example 프레임워크의 캐시 관리자는 Ehcache 2(`net.sf.ehcache`) 라이브러리를 씁니다. 그래서 이 라이브러리는 바꾸지 않고 그대로 둡니다. |
+| Spring's adapter named in Java | the line above, then ". Spring 6 removed its adapter package `org.springframework.cache.ehcache` (EhCacheCacheManager, EhCacheManagerFactoryBean), which the project names itself: Java, does not compile on Spring 6+: `src/main/java/a/CacheConfig.java`. Replace the project's own beans of that package; only those beans change" | the two sentences above, then 「다만 Spring 6부터는 Spring이 제공하던 연결 클래스의 패키지가 없어졌습니다: `org.springframework.cache.ehcache`(EhCacheCacheManager, EhCacheManagerFactoryBean). 프로젝트에서 이 패키지를 직접 쓰는 파일은 다음과 같습니다. Java 파일(Spring 6부터 컴파일되지 않습니다): `src/main/java/a/CacheConfig.java`. 이 패키지의 클래스로 만든 프로젝트의 Bean만 바꿔 주세요.」 |
+| Spring's adapter named in a Spring XML bean | the same with "Spring XML bean class, the application does not start: `DEV/src/main/resources/applicationContext.xml`" in place of the Java part | the same with 「Spring XML에서 Bean 클래스로 쓴 파일(애플리케이션이 기동하지 않습니다): …」 in place of the Java sentence |
+| Files found, not every file checked | the line of the case, then ". Not every file of the project could be checked for that package" | the item of the case, then 「프로젝트의 파일을 모두 확인하지는 못해서, 이 패키지를 쓰는 파일이 더 있을 수 있습니다.」 |
+| Nothing found, not every file checked | Ehcache 2 (`net.sf.ehcache`) stays as it is: the Example framework's cache manager runs on it. Spring 6 removed its adapter package `org.springframework.cache.ehcache`. Not every file of the project could be checked for that package | Example 프레임워크의 캐시 관리자는 Ehcache 2(`net.sf.ehcache`) 라이브러리를 씁니다. 그래서 이 라이브러리는 바꾸지 않고 그대로 둡니다. 다만 Spring 6부터는 Spring이 제공하던 연결 클래스의 패키지가 없어졌습니다: `org.springframework.cache.ehcache`. 프로젝트의 파일을 모두 확인하지는 못해서, 이 패키지를 쓰는 파일이 있는지는 알 수 없습니다. |
+| The upgrade stopped midway, nothing found | Ehcache 2 (`net.sf.ehcache`) stays as it is: the Example framework's cache manager runs on it. Spring 6 removed its adapter package `org.springframework.cache.ehcache`. The upgrade stopped midway, so the files were checked as it left them | Example 프레임워크의 캐시 관리자는 Ehcache 2(`net.sf.ehcache`) 라이브러리를 씁니다. 그래서 이 라이브러리는 바꾸지 않고 그대로 둡니다. 다만 Spring 6부터는 Spring이 제공하던 연결 클래스의 패키지가 없어졌습니다: `org.springframework.cache.ehcache`. 업그레이드가 중간에 멈춰서, 파일은 업그레이드가 멈춘 상태 그대로 확인했습니다. |
+| The upgrade stopped midway, files found | the line of the case, then ". The upgrade stopped midway, so the files were checked as it left them" | the item of the case, then 「업그레이드가 중간에 멈춰서, 파일은 업그레이드가 멈춘 상태 그대로 확인했습니다.」 |
+| Stopped, and another reason | the `STOPPED` clause, then ". Not every file of the project could be checked for that package" | the `STOPPED` sentence, then the matching 「프로젝트의 파일을 모두 확인하지는 못해서, …」 sentence (「… 있는지는 알 수 없습니다.」 or 「… 더 있을 수 있습니다.」) |
+
+Both kinds: the Java part, then "; " and the XML part (English) / the Java sentence, then the XML sentence (Korean).
+A known library without its own wording gets "<name> stays as it is: the Example framework runs on it" /
+「Example 프레임워크는 <name> 라이브러리를 씁니다. 그래서 이 라이브러리는 바꾸지 않고 그대로 둡니다.」 Measured
+(the upgrade fixture's copy with a Java import and an XML bean, `ko`): the item follows the DBCP advisory item at
+number 4 and names `DEV/src/com/example/ledger/support/CacheConfig.java` and
+`DEV/src/main/resources/applicationContext.xml`; in `en` it is item 2 of "From here on, your team", after the DBCP
+line.
+
+### What does not change
+
+A run that is not a framework run (and the conversion): every report, golden, fixture expectation and fix prompt is
+byte for byte as before; the general `ehcache2` notice stays as it is for an ordinary Spring project. Checked by
+whole runs, the code before and after compared on `report.md` and `errors.md` after masking the run id and times:
+`boot2-cloud-legacy` (`en` and `ko`) and the unchanged `fw-upgrade-eclipse` (`ko`). No automatic replacement, no
+pom edit, no XML edit, no new step.
+
+### Limits
+
+- Spring's adapter bean is not replaced automatically; the requester replaces it.
+- The conversion is not a framework run here: its result keeps the general notice.
+- Only the libraries in `framework.runs_on` are treated this way; another general notice that a framework run shows
+  is not checked against the framework.
+- A file past the caps, a too-large file that holds the package name, or a listed file that cannot be opened names
+  no adapter; the line then says that not every file could be checked (`incomplete` in the journal). A link is not
+  read and is not counted as unchecked.
+- A folder below the project's root that the workspace's listing cannot list (no read permission, for example) is
+  not seen by the scan, and nothing says so: the listing skips it silently, and a file inside it is never seen.
+  `unreadable-tree` is reported for the project's root only.
+- The advisory `hibernate-ehcache` also tells a requester to change an Ehcache 2 `ehcache.xml`; a framework run
+  shows it unchanged.
+
+**Tests.** `tests/analyze/test_framework_libs.py` (the key; unknown names warned once and changing nothing; a known
+library without wording and its generic section; which run is a framework run; the split; the adapter evidence in
+Java and Spring XML; hostile XML, links and the caps; XML read first on its own budget; a file over the size cap, an
+unreadable tree or an error makes the scan incomplete; a large file without the name is simply checked, one that
+holds it is unchecked and not evidence, the name across a chunk border is found, a huge sparse file against the byte
+budget; an upgrade that stopped has its own clause; the English lines), `tests/report/test_framework_libs_ko.py`
+(every case translated; both renderers put the line beside the advisory items; the Korean of an upgrade that
+stopped),
+`tests/fix/test_framework_libs_prompt.py` (the note's framework form; the loop passes the names only in a framework
+run), `tests/loop/test_framework_libs_step.py` (the advisory taken out and journalled, the line from the final tree,
+no line for a refused or ordinary run, a framework run and an ordinary run through analysis, finalize and the fix
+loop, an upgrade that stopped gets the `STOPPED` wording), `tests/core/test_cli_analyze_framework_libs.py`
+(`sbmig analyze` makes the same cut and keeps the notice when the configured way is the conversion); sample lines in `tests/report/test_report_i18n.py` `handover_lines`.
