@@ -14,7 +14,7 @@ Values written in the carried bean definition and properties files, passwords in
 - `class:not-scanned` (1): carried, but no carried component scan covers its package: it is not registered as a bean (file = its place in the result)
   - `com.example.shop.web.LegacyController` (file `shopApp-boot/src/main/java/com/example/shop/web/LegacyController.java`, ref `@Controller`)
 
-A file a carried class reads by itself (a properties or other file no bean definition file names) was not carried and is in no list; it is in the original project.
+A file a carried class reads from a folder that is not one of the project's classpath folders, or by a path on the server, was not carried and is in no list; it is in the original project.
 
 Start-up was not tried. When a bean fails at start, the usual causes are a library missing from the result, a class that no longer exists on the target line, a value the application used to get from its server (JNDI, a system property, a file outside the project), and a carried class that takes (`@Autowired`, `@Qualifier`, `@Resource`) a bean listed below.
 

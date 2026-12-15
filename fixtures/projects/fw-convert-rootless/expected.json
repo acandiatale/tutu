@@ -68,17 +68,19 @@
       {
         "event": "convert_carry",
         "module": "parcelApp-boot",
-        "carried.classes": 4,
+        "carried.classes": 6,
         "carried.libraries": 1,
         "carried.context_files": 1,
-        "carried.beans": 2,
+        "carried.beans": 4,
         "carried.properties": 2,
+        "carried.resources": 4,
         "imports": 1,
-        "left": 4,
+        "left": 5,
         "counts.bean:replaced": 1,
         "counts.context:web-layer": 1,
         "counts.library:container": 1,
-        "counts.library:framework": 1
+        "counts.library:framework": 1,
+        "counts.resource:excluded": 1
       },
       {
         "event": "convert_web_xml",
@@ -158,7 +160,7 @@
       },
       {
         "event": "convert_carry",
-        "carried.classes": 4
+        "carried.classes": 6
       },
       {
         "event": "plan"
@@ -257,10 +259,15 @@
           "present": [
             "WEB-INF/classes/com/example/parcel/support/TrackingFormatter\\.class",
             "WEB-INF/classes/com/example/parcel/util/WeightUtil\\.class",
-            "WEB-INF/classes/applicationContext\\.xml"
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/ehcache\\.xml",
+            "WEB-INF/classes/logback\\.xml",
+            "WEB-INF/classes/codes\\.properties",
+            "WEB-INF/classes/rules/parcel-rules\\.xml"
           ],
           "absent": [
-            "WEB-INF/lib/example-fw-.*\\.jar"
+            "WEB-INF/lib/example-fw-.*\\.jar",
+            "WEB-INF/classes/application\\.properties"
           ]
         }
       },
@@ -374,6 +381,30 @@
         "file_contains": {
           "path": "../report.md",
           "contains": "### Files placed without a declared location (1)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Other classpath files: 4, files of the project's classpath folders that no bean definition file names, copied byte for byte to the same classpath path of `parcelApp-boot`: `codes.properties`, `ehcache.xml`, `logback.xml`, `rules/parcel-rules.xml`",
+          "not_contains": "reads by itself"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `resource:excluded` (1): a classpath file whose name the result must not take"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "parcelApp-boot/src/main/resources/ehcache.xml",
+          "contains": "exampleParcelCache"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "parcelApp-boot/src/main/resources/application.properties"
         }
       }
     ],

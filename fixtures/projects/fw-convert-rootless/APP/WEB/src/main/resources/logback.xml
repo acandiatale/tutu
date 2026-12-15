@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- made-up logging configuration: a marker pattern so the log shows whether this file was used -->
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder><pattern>EXAMPLE-LOGBACK %d{HH:mm:ss} %-5level %logger{20} - %msg%n</pattern></encoder>
+  </appender>
+  <logger name="com.example.parcel" level="DEBUG"/>
+  <root level="INFO"><appender-ref ref="CONSOLE"/></root>
+</configuration>

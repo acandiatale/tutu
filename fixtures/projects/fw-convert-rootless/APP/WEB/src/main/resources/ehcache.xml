@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- made-up cache configuration: read by a cache library's convention (classpath root), named by no bean definition -->
+<ehcache xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" updateCheck="false">
+  <defaultCache maxEntriesLocalHeap="100" eternal="false" timeToLiveSeconds="60" overflowToDisk="false"/>
+  <cache name="exampleParcelCache" maxEntriesLocalHeap="500" eternal="false" timeToLiveSeconds="600" overflowToDisk="false"/>
+</ehcache>

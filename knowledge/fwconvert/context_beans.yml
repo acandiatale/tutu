@@ -132,3 +132,62 @@ limits:
   max_files: 2000           # 따라가는 빈 설정 파일 수
   max_walk_entries: 200000  # 프로젝트를 순회하며 보는 파일과 폴더 수
   max_parent_depth: 32      # 부모 빈을 따라가는 깊이
+  max_resource_kb: 8192     # classpath 폴더의 그 밖의 파일 하나가 이보다 크면 옮기지 않는다
+  max_resources: 5000       # classpath 폴더의 그 밖의 파일을 옮기는 최대 개수
+  max_resources_mb: 64      # classpath 폴더의 그 밖의 파일을 옮기는 전체 크기
+  max_resource_rows: 1000   # 옮기지 않은 그 밖의 파일을 이유마다 행으로 남기는 최대 개수. 정확한 개수는 따로 센다
+
+# 빈 설정 파일과 properties 파일 말고 classpath 폴더에 있는 그 밖의 파일을 옮길 때 쓰는 표다.
+# 경로는 classpath 기준이고 대소문자를 가리지 않는다. *는 폴더 하나 안의 글자, **는 폴더를 넘는 글자다.
+resources:
+  # 결과가 원본에서 받지 않을 이름이다. 맞으면 옮기지 않고 행으로 남긴다.
+  excluded:
+    # Spring Boot가 생성한 application.yml과 함께 읽는 설정 파일이다. properties 파일이 yml보다 앞선다
+    - "application*.properties"
+    - "application*.yml"
+    - "application*.yaml"
+    - "bootstrap*.properties"
+    - "bootstrap*.yml"
+    - "bootstrap*.yaml"
+    - "config/application*.properties"
+    - "config/application*.yml"
+    - "config/application*.yaml"
+    - "config/bootstrap*.properties"
+    - "config/bootstrap*.yml"
+    - "config/bootstrap*.yaml"
+    # jar의 정보 파일과 클래스를 등록하는 파일이다. 결과에 없는 클래스를 가리킬 수 있다
+    - "META-INF/MANIFEST.MF"
+    - "META-INF/maven/**"
+    - "META-INF/spring.factories"
+    - "META-INF/spring/**"
+    - "META-INF/services/**"
+    # Spring Boot가 웹 화면으로 그대로 내보내는 폴더다. 원본의 WEB-INF/classes에서는 내보내지 않던 파일이다
+    - "META-INF/resources/**"
+    - "static/**"
+    - "public/**"
+    - "resources/**"
+  # 로그 설정 파일의 이름이다. 파일 이름으로 맞춘다. 옮긴 파일 가운데 맞는 것이 있으면 보고서가 한 번 알린다.
+  logging:
+    - "logback*.xml"
+    - "logback*.groovy"
+    - "log4j.xml"
+    - "log4j.properties"
+    - "log4j2*.xml"
+    - "log4j2*.properties"
+    - "log4j2*.json"
+    - "log4j2*.yaml"
+    - "log4j2*.yml"
+  # SQL mapper 파일과 그 설정 파일을 내용으로 알아보는 표다. 루트 요소 이름이나 DOCTYPE에 든 낱말로 본다.
+  mapper_roots: [mapper, sqlMap, sqlMapConfig]
+  mapper_doctype_words: [mybatis, ibatis]
+  # 내용을 열어 mapper인지 보는 파일의 확장자다
+  mapper_extensions: [.xml, .mapper]
+  # Maven이 리소스를 복사할 때 기본으로 빼는 이름이다. 원본의 war에도 없던 파일이라서 옮기지도 행으로 남기지도 않는다.
+  # maven_excluded_names는 파일 이름에 맞춘다. *는 아무 글자, ?는 글자 하나다.
+  maven_excluded_names: ["*~", "#*#", ".#*", "%*%", "._*", ".cvsignore", "vssver.scc", "project.pj", ".DS_Store",
+                         ".MySCMServerInfo", ".hgignore", ".hgtags", ".hgsub", ".hgsubstate", ".gitignore",
+                         ".gitattributes", ".gitmodules", ".bzrignore", ".darcsrepo", "-darcs-backup*",
+                         ".darcs-temp-mail", ".make.state", ".nse_depinfo", "=RELEASE-ID", "=meta-update", "=update",
+                         "BitKeeper", "ChangeSet"]
+  # maven_excluded_folders는 폴더 이름에 맞춘다. 그 폴더 아래의 파일은 모두 빠진다.
+  maven_excluded_folders: [CVS, RCS, SCCS, .svn, .arch-ids, .bzr, .metadata, .hg, .git, _darcs, "{arch}"]

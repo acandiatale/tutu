@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- made-up rule file, loaded by name by com.example.parcel.support.RuleBook -->
+<rules>
+  <rule id="heavy" maxWeight="30000"/>
+  <rule id="light" maxWeight="1000"/>
+</rules>

@@ -477,6 +477,16 @@ def _write_exact(out_root: Path, files: list[GeneratedFile]) -> list[str]:
     return errors
 
 
+def accounted_files(inv: Inventory) -> frozenset[str]:
+    """전환의 다른 부분이 입력으로 읽는 원본 파일의 경로를 반환한다. 서비스 XML, SQL 파일, mapper, JSP다.
+
+    docs/INTERFACES.md "v2.1z-ec": the context carry's step for the other classpath files leaves these out without
+    a row (the converters and the front-end copy account for them). Java sources are not listed: the step asks the
+    class carry which ones it judged (``OwnCarry.java_sources``); a ``.java`` file outside its source folders is a
+    classpath file like any other."""
+    return frozenset([*inv.service_xml, *inv.sql, *inv.mapper, *inv.jsp])
+
+
 def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: ConvertRules, scan: DatasourceScan,
                 services: Any, inv: Inventory, skeleton: list[GeneratedFile], taken: list[str],
                 withheld: Mapping[str, str] | None = None) -> tuple[Any, Any, Any, list[str], bool]:
@@ -510,6 +520,10 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
         # 생성한 애플리케이션 클래스가 있는 패키지를 알려 준다. 그 클래스의 스캔이 이 패키지 아래를 등록한다
         # 회사가 백업 낱말을 더했을 때만 넘긴다. 시험의 대역 carry_context도 그대로 쓸 수 있다
         ctx_kw: dict[str, Any] = {"backup_words": kw["backup_words"]} if "backup_words" in kw else {}
+        # 변환기와 화면 복사가 읽는 파일은 classpath 폴더의 그 밖의 파일로 옮기지 않는다. 있을 때만 넘긴다
+        accounted = accounted_files(inv)
+        if accounted:
+            ctx_kw["accounted"] = accounted
         ctx = ctxcarry.carry_context(src, own, fw, scan, boot_module=boot,
                                      taken=frozenset(taken) | frozenset(own.carried.values()), rules=None,
                                      app_package=layout.pkg, **ctx_kw)

@@ -23,6 +23,8 @@ Order of work (``carry_context``):
 5. span edits only: removed element spans (whole line when alone on it), aliases written in place of a replaced
    bean, rewritten ``resource`` / ``location`` / ``basename`` values of moved files;
 6. properties files named by kept elements, carried byte for byte (no value ever stands in a row).
+7. every other file under a classpath root, carried byte for byte or named by one ``resource`` row
+   (``rescarry.carry_resources``, docs/INTERFACES.md "v2.1z-ec").
 
 Lookup by declared path (docs/INTERFACES.md "v2.1z-dq", part 3): a root, dispatcher, import or properties location
 the rules below do not resolve is looked up once more by ``_lookup_key`` (``classpath:`` path; a web location without
@@ -189,6 +191,18 @@ class _Rules:
         self.max_entries = num("max_walk_entries", 200_000)
         self.max_depth = num("max_parent_depth", 32)
         self.xml = {"files.max_xml_kb": self.max_xml_kb}
+        self.max_resource = num("max_resource_kb", 8192) * 1024
+        self.max_resources = num("max_resources", 5000)
+        self.max_resources_bytes = num("max_resources_mb", 64) * 1024 * 1024
+        self.max_resource_rows = num("max_resource_rows", 1000)
+        res = section("resources")
+        self.res_excluded = strs(res.get("excluded"))
+        self.res_logging = strs(res.get("logging"))
+        self.mapper_roots = frozenset(strs(res.get("mapper_roots")))
+        self.mapper_words = tuple(w.lower() for w in strs(res.get("mapper_doctype_words")) if w)
+        self.mapper_exts = tuple(e.lower() for e in strs(res.get("mapper_extensions")) if e)
+        self.maven_names = tuple(strs(res.get("maven_excluded_names")))
+        self.maven_folders = frozenset(strs(res.get("maven_excluded_folders")))
 
     def family(self, cls: str) -> _Family | None:
         return next((f for f in self.families if f.matches(cls)), None)
@@ -229,18 +243,27 @@ class _Tree:
         self.files: list[str] = []
         # 일반 파일이 아닌 보통의 web.xml. 읽지 않지만 web.xml이 있다는 판단에는 센다
         self.irregular_web_xmls: list[str] = []
+        # classpath 폴더에 있을 수 있는 그 밖의 항목과 그 상태(regular, link, irregular). 그 밖의 파일 옮기기가 쓴다
+        self.others: list[tuple[str, str]] = []
         walk_errors: list[str] = []
+        pruned: list[Path] = []
         seen = 0
-        for path, is_link_dir in _walk(root, walk_errors):
+        for path, is_link_dir in _walk(root, walk_errors, pruned):
             seen += 1
             if seen > rules.max_entries:
                 errors.append(f"the walk of the source tree stopped after {rules.max_entries} entries; files past "
                               "that point were not looked at")
                 break
-            if is_link_dir:
-                continue
             rel = path.relative_to(root).as_posix()
-            if _test_path(rel) or not rel.lower().endswith((".xml", ".properties")):
+            if is_link_dir:
+                if _maybe_classpath(rel) and not _test_path(rel):
+                    self.others.append((rel, "link"))
+                continue
+            if _test_path(rel):
+                continue
+            if not rel.lower().endswith((".xml", ".properties")):
+                if _maybe_classpath(rel):
+                    self.others.append((rel, _entry_state(path)))
                 continue
             try:
                 regular = stat.S_ISREG(os.lstat(path).st_mode)
@@ -249,9 +272,13 @@ class _Tree:
             if not regular:
                 if _standard_web_xml(rel):
                     self.irregular_web_xmls.append(rel)
+                if _maybe_classpath(rel):
+                    self.others.append((rel, _entry_state(path)))
                 continue
             self.files.append(rel)
         self.files.sort()
+        # 이름 때문에 들어가지 않은 폴더(inventory.SKIP_DIRS). 그 밖의 파일 옮기기가 classpath 폴더 안의 것을 행으로 남긴다
+        self.pruned = sorted(p.relative_to(root).as_posix() for p in pruned)
         self.fileset = frozenset(self.files)
         errors += walk_errors
         dirs = {posixpath.dirname(f) for f in self.files}
@@ -387,6 +414,23 @@ class _Tree:
 
 def _test_path(rel: str) -> bool:
     return rel.startswith("src/test/") or "/src/test/" in rel
+
+
+def _maybe_classpath(rel: str) -> bool:
+    """경로가 classpath 폴더 안에 있을 수 있으면 True를 반환한다. 세 모양 모두 src나 classes 조각을 가진다."""
+    parts = rel.split("/")[:-1]
+    return "src" in parts or "classes" in parts
+
+
+def _entry_state(path: Path) -> str:
+    """항목의 상태를 반환한다. 일반 파일은 regular, 링크는 link, 그 밖이나 알 수 없으면 irregular다."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return "irregular"
+    if stat.S_ISLNK(mode):
+        return "link"
+    return "regular" if stat.S_ISREG(mode) else "irregular"
 
 
 def _standard_web_xml(rel: str) -> bool:
@@ -851,7 +895,7 @@ class _Resolver:
 def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource: DatasourceScan, *,
                   boot_module: str, taken: frozenset[str] = frozenset(),
                   rules: dict[str, Any] | None = None, app_package: str | None = None,
-                  backup_words: Any = None) -> ContextCarry:
+                  backup_words: Any = None, accounted: Any = ()) -> ContextCarry:
     """원본 트리의 빈 설정 파일과 그 파일이 가리키는 properties 파일을 옮길 내용으로 만든다.
     ``own``은 옮긴 클래스와 옮기지 않은 클래스다. ``taken``은 결과 프로젝트에 이미 있는 경로다.
     파일 경로는 출력 루트 기준이고 ``boot_module`` 아래다. 옮길 것이 없으면 빈 결과를 반환한다.
@@ -860,7 +904,8 @@ def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource:
     기본 표도 읽지 못하면 아무것도 옮기지 않고 ``errors``에 남긴다.
     ``app_package``는 생성한 애플리케이션 클래스의 패키지다. 그 아래 클래스는 그 애플리케이션의 스캔이 등록한다.
     None이면 모르는 것으로 보고 그 스캔을 세지 않는다.
-    ``backup_words``는 백업 폴더로 볼 낱말 목록이다. None이면 기본 목록이다."""
+    ``backup_words``는 백업 폴더로 볼 낱말 목록이다. None이면 기본 목록이다.
+    ``accounted``는 전환의 다른 부분이 읽은 원본 파일의 경로다. classpath 폴더의 그 밖의 파일로 옮기지 않는다."""
     try:
         table = _complete_rules(rules)
         if table is None:
@@ -868,13 +913,16 @@ def carry_context(src_root: Path, own: OwnCarry, fw: FrameworkTypes, datasource:
             return ContextCarry(errors=[reason])
         with cx.gc_paused():
             return _Carry(Path(src_root), own, fw, datasource, boot_module, taken, _Rules(table),
-                          app_package=app_package, backup_words=backup_words).run()
+                          app_package=app_package, backup_words=backup_words, accounted=accounted).run()
     except Exception as e:  # noqa: BLE001 - 프로젝트 파일 때문에 전환 전체를 멈추지 않는다
         return ContextCarry(errors=[f"context carry stopped: {e.__class__.__name__}"])
 
 
+# 그 밖의 파일 표(resources)의 항목. 빠진 항목은 기본 표에서 읽는다
+RESOURCE_KEYS = ("excluded", "logging", "mapper_roots", "mapper_doctype_words", "mapper_extensions",
+                 "maven_excluded_names", "maven_excluded_folders")
 REQUIRED_KEYS = ("replaced", "web_layer", "kept_elements", "web_namespaces", "properties_beans", "message_beans",
-                 "jndi", "limits")
+                 "jndi", "limits", "resources")
 
 
 def _complete_rules(rules: Any) -> dict[str, Any] | None:
@@ -883,12 +931,18 @@ def _complete_rules(rules: Any) -> dict[str, Any] | None:
     A table without ``kept_elements`` would remove every placeholder and scan element, so a missing key is never
     read as "empty": it comes from the shipped file."""
     given = rules if isinstance(rules, dict) else {}
-    if all(k in given for k in REQUIRED_KEYS):
+    res = given.get("resources")
+    if all(k in given for k in REQUIRED_KEYS) and isinstance(res, dict) and all(k in res for k in RESOURCE_KEYS):
         return given
     default = load_context_rules()
     if not all(k in default for k in REQUIRED_KEYS):
         return None
-    return {**default, **{k: v for k, v in given.items() if k in REQUIRED_KEYS}}
+    out = {**default, **{k: v for k, v in given.items() if k in REQUIRED_KEYS}}
+    # 그 밖의 파일 표에 빠진 항목은 기본 표의 값을 쓴다. 적어 둔 항목은 빈 목록이어도 그대로 쓴다
+    shipped = default.get("resources") if isinstance(default.get("resources"), dict) else {}
+    mine = out.get("resources") if isinstance(out.get("resources"), dict) else {}
+    out["resources"] = {**shipped, **mine}
+    return out
 
 
 class _Carry:
@@ -896,8 +950,13 @@ class _Carry:
 
     def __init__(self, root: Path, own: OwnCarry, fw: FrameworkTypes, ds: DatasourceScan, boot: str,
                  taken: frozenset[str], rules: _Rules, app_package: str | None = None,
-                 backup_words: Any = None) -> None:
+                 backup_words: Any = None, accounted: Any = ()) -> None:
         self.root, self.own, self.fw, self.ds, self.rules = root, own, fw, ds, rules
+        self.accounted = frozenset(str(a) for a in (accounted or ()))
+        # 루트에서 닿지 않은 Spring 빈 설정 파일. not-declared 행을 남긴 파일이다
+        self.unreached_beans: set[str] = set()
+        # properties 옮기기가 다룬 원본 파일. 옮겼거나 행을 남긴 파일이다
+        self.prop_seen: set[str] = set()
         self.app_package = app_package
         self.res_dir = posixpath.join(boot.strip("/"), "src/main/resources") if boot.strip("/") else "src/main/resources"
         self.used: set[str] = set(taken)
@@ -1247,6 +1306,9 @@ class _Carry:
             self._not_scanned(carried)
         else:
             self._not_scanned([])
+        # 빈 설정 파일과 properties 파일 뒤에 classpath 폴더의 그 밖의 파일을 옮긴다
+        from .rescarry import carry_resources
+        carry_resources(self)
         self._taken_lines()
         c = self.result.counts
         c.setdefault("context_files", len(carried))
@@ -1636,6 +1698,7 @@ class _Carry:
         def carry(rel: str, allow_prefix: bool) -> str:
             if rel in moved:
                 return moved[rel]
+            self.prop_seen.add(rel)
             out, cp, why = self.place(rel, allow_prefix)
             if why:
                 self.row(KIND_PROPERTY, rel, why, file=rel)
@@ -1827,6 +1890,7 @@ class _Carry:
             if rel in self.files or not rel.lower().endswith(".xml") or rel in self.tree.web_xmls:
                 continue
             if self._spring_file(rel):
+                self.unreached_beans.add(rel)
                 self.row(KIND_CONTEXT, rel, "not-declared", file=rel)
 
     def _not_scanned(self, carried: list[_File]) -> None:

@@ -630,9 +630,97 @@ pattern (`*`, `?`) or a `${…}` is not looked up this way, and the lookup never
 resolve, nor takes a file that lies inside a classpath or web folder. Every file found this way and carried is named
 once in `skipped`: `<file>: taken for <location> by its path; no classpath or web folder of the tree holds it`.
 
-**The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`,
-`carried_libraries`, `context_imports`, `own_module`, `own_left` (at most 200 rows, every kind before any is cut),
-`own_left_total`, `own_left_counts`, writes every row to `<run dir>/convert/carry.json` (with the carried jars), and
+**Other classpath files** (`rescarry.py`, called by the context carry after the bean definition files and the
+properties files a bean names; docs/INTERFACES.md "v2.1z-ec"). Every regular file of the project's classpath
+folders is carried, accounted for by another part of the conversion, or named by one `resource` row: none is
+silent. A carried file is copied byte for byte (`CarriedBytes`) to the same classpath path under
+`{p}-boot/src/main/resources`: a cache configuration, a logging configuration, a properties file or an XML a class
+loads by name, any binary file. The classpath folders of this step are the three shapes the context carry knows
+(`…/src/main/resources`, a `WEB-INF/classes` folder matched as whole path segments, a folder named `src` without a
+`main` folder below it), found from every regular file of the walk and from the folders the walk did not enter; a
+`src` folder counts only when it is a Java source folder of the class carry (`OwnCarry.source_roots`, the folders of
+"Own classes" above; when that plan is not at hand, a folder that holds a `.java` file), so the `src` folder of a
+front-end build is never one. Test folders (`src/test/`) are not walked. When a folder that is not backup-like
+exists, a backup-like one (the word list of the Java sources) is not read (one row each, with the number of regular
+files it holds); when only backup-like ones exist, they are read.
+
+**Order of placement.** Every file of a folder that holds no `.class` file is placed before any file of a folder
+that does (build output, `WEB-INF/classes` beside compiled classes); inside each group shallow classpath paths come
+first, then by path. So a build-output copy never wins a clash with a source file, and when a cap is reached the
+deepest files are the ones left out.
+
+**Accounted for elsewhere, no row**: a file already carried (a bean definition file, a properties file a bean
+names, a properties file the properties carry named with a row), a bean definition file the context carry reached
+(carried or left with its own row) or did not reach (its `context:not-declared` row), an input of the converters or
+the page copy (service XML, SQL, SQL mapper, JSP: `pipeline.accounted_files`), the files the datasource step names
+(the file it took the settings from, the bean file and the password files; another properties file the scan read
+is not among them), a `web.xml`, any `.class` or `.jar` file, and a `.java` file the class carry carried or named
+(`OwnCarry.java_sources`). The classpath path of such a file is taken at EVERY classpath folder: a file of another
+folder at the same path is never carried. With the same bytes it gets no row; with other bytes at the path of a
+file the datasource step names it is a `datasource-copy` row, otherwise it gets no row. A `.java` file outside the
+class carry's source folders is a file like any other and is carried; one inside them is a `limit` row only when
+the class carry reached its candidate cap and so did not judge it (also when a source folder is the project's root
+itself). A file or folder whose name is one of Maven's default excludes is not a classpath
+file: Maven's resource copying never packages it, so it is neither carried nor named. The lists are knowledge:
+`resources.maven_excluded_names` matches a file name (`*~`, `#*#`, `.#*`, `%*%`, `._*`, `.DS_Store`, `.cvsignore`,
+`.gitignore`, `.gitattributes`, `.gitmodules`, `.hgignore`, `vssver.scc`, `project.pj`, `.make.state`, …) and
+`resources.maven_excluded_folders` a folder name, with every file below it (`CVS`, `RCS`, `SCCS`, `.svn`, `.git`,
+`.hg`, `.bzr`, `.arch-ids`, `_darcs`, `{arch}`, `.metadata`).
+
+Named instead, one row `resource:<why>` (`name` = the classpath path, `file` = the source path, never content), in
+the order of decision:
+- `unreadable`: a link (never followed), a file that is not a regular file, a name that is not UTF-8 (written with
+  escapes), a file that cannot be read;
+- `datasource-copy`: a file that looks like the datasource's password file, in three cases: the same bytes as a
+  password file the datasource step names, whatever its name or path; any file that, read as a properties file,
+  defines a key the datasource settings took a secret from (`DatasourceScan.secret_keys`: the password's key, and
+  a URL or user key that carried credentials), whatever its name, folder or value, because the step may have taken
+  the value from a stale twin with another name (this check comes last, on the bytes about to be carried); a file
+  with other bytes at the classpath path of a file the datasource step names, in another folder. The datasource step's own choice of file and the generated settings do not change.
+  This step carries none of these files. It does not hold back a properties file a bean definition names: the
+  properties carry carries that file with its values, passwords included, and the reports' values sentence says
+  so;
+- `mapper`: a SQL mapper file or mapper configuration recognised by content (root element `mapper`, `sqlMap`,
+  `sqlMapConfig`, or a DOCTYPE with `mybatis` / `ibatis`, files `.xml` / `.mapper`) that no converter read: not
+  converted and not carried; a class that loads it needs it added by hand;
+- `excluded`: a name of the table's `resources.excluded` (`ref` = the pattern): Boot's own configuration names
+  (`application*` and `bootstrap*` `.properties` / `.yml` / `.yaml`, at a root or under `config/`), jar metadata and
+  class registrations (`META-INF/MANIFEST.MF`, `META-INF/maven/**`, `META-INF/spring.factories`,
+  `META-INF/spring/**`, `META-INF/services/**`) and Boot's public folders (`META-INF/resources/**`, `static/**`,
+  `public/**`, `resources/**`: a file that was private in `WEB-INF/classes` never becomes a served one);
+- `too-large`: over the per-file cap;
+- `collision`: the target path is taken, case ignored. The module's classpath is its resources AND its classes: a
+  generated or carried file, a file placed before from another classpath folder with other bytes, a folder of the
+  result where the file would stand, a file of the result where a folder of its path would be, a package folder or
+  a class file of a Java file of the module. What is there stays (`ref`), never an overwrite or a merge; the same
+  bytes twice are one carry and no row;
+- `limit`: the count or the total-bytes cap is reached (that file and every later one);
+- `backup`: a backup-like classpath folder that was not read (`name` = the folder, `ref` = its regular files);
+- `skipped-folder`: a folder inside a classpath folder that the walk does not enter because of its name and that is
+  not one of Maven's default excludes (build output or tool folders such as `target`, `build`, `.settings`,
+  `node_modules`); one row per folder, `ref` empty, its files neither walked nor counted.
+
+The caps and lists are knowledge (`knowledge/fwconvert/context_beans.yml`): `limits.max_resource_kb` (8192),
+`limits.max_resources` (5000 files), `limits.max_resources_mb` (64), `limits.max_resource_rows` (1000 rows per
+reason; the exact number per reason is counted apart), and the section `resources` (`excluded`, `logging`,
+`mapper_roots`, `mapper_doctype_words`, `mapper_extensions`, `maven_excluded_names`, `maven_excluded_folders`). A table without the section, or without a key of it,
+takes the shipped value; a key given, even `[]`, is used as given. A carried file whose name matches
+`resources.logging` (logback and log4j names) is carried like any other and named once in the reports: it was
+carried as written and a class or a path it names may not exist in the result. Nothing is rewritten for the target
+line. The reports' sentence on values and passwords covers these files whenever one was carried. Not carried and in
+no list: a file a class reads from a folder that is not one of these classpath folders (a source folder the pom
+names with another name than `src`, a folder the pom's `<build><resources>` adds, a path on the server), and a
+folder skipped by its name inside a source folder that is not a classpath folder of this step (the class carry says
+nothing of it either). The pom's `<build><resources>` (includes, excludes, `targetPath`, filtering) is not read. A
+name with a back-tick or a line break is shown in the reports without it. The packaging check stays skipped for a
+conversion.
+
+**The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`
+(`resources` = the other classpath files carried), `carried_libraries`, `context_imports`, `carried_resources` (result
+paths, at most 200), `carried_logging`, `own_module`, `own_left` (at most 200 rows, every kind before any is cut),
+`own_left_total`, `own_left_counts` (exact numbers, also past the row cap), `own_left_listed`, writes every row to
+`<run dir>/convert/carry.json` (with the carried jars and `resources`: every carried file with its source, the
+logging files, the exact counts), and
 adds the flags `own-code-carried` / `own-code-left`, one hand-over line each (4.2) and the journal event
 `convert_carry`. "Not carried" counts only what is not in the result: a `not-scanned` or `registered-twice` class
 is in it. A row holds
@@ -645,7 +733,8 @@ the conversion goes on without it.
 a library the project only got through the framework (a carried class that needs it reaches the fix loop as a
 missing package). Known limits of the carry (INTERFACES "v2.1z-do"): a scanned carried class that injects a bean the
 carry did not keep, and a carried bean whose class no longer exists on the target line, stop the start-up; a
-resource file a carried class reads by itself is not carried; a `system` jar outside the tree is not carried; a
+file a carried class reads from a folder that is not a classpath folder of this step (or by a path on the server)
+is not carried and is in no list; a `system` jar outside the tree is not carried; a
 carried class that needs something left out cannot be repaired by the fix loop, and `convert.carry_own: false` gives
 the conversion without the carry; a shaded framework jar makes its third-party packages count as the framework's,
 and a project jar named like the framework is taken for it; a JNDI datasource is not carried, so an embedded database
@@ -857,8 +946,8 @@ mask hides (a password inside a URL) is never sent (`not-asked-masked`), and a s
 run's LLM budget; a class the framework called is rewritten and not registered; signatures only
 from jar files on disk; a cycle with one member not ported loses the others; after a rolled-back port whose
 confirming build did not pass, the artifacts on disk are those of the last port build; a pod killed between the
-conversion commit and the end of the run leaves `convert/asis/`; generated stubs, classpath resources a class reads
-by itself and `web.xml` registrations are not handled; the bean check compares names and parameter counts (not types,
+conversion commit and the end of the run leaves `convert/asis/`; generated stubs, a file a class reads from outside
+the project's classpath folders (3.8, "Other classpath files") and `web.xml` registrations are not handled; the bean check compares names and parameter counts (not types,
 not a member the as-is class itself took from a library superclass, not SpEL or annotation-driven wiring, not an init,
 destroy or lookup method that the definition of a class that is not rewritten takes from a rewritten superclass); a helper type whose simple name hides a
 type another class of its package uses through an on-demand import (or a `java.lang` type) fails the build in a file

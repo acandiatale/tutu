@@ -24,4 +24,8 @@
     <property name="depot" value="${parcel.depot}"/>
     <property name="maxWeight" value="${parcel.maxWeight}"/>
   </bean>
+
+  <!-- own classes that read classpath files by themselves (codes.properties, rules/parcel-rules.xml) -->
+  <bean id="codeTable" class="com.example.parcel.support.CodeTable" init-method="init"/>
+  <bean id="ruleBook" class="com.example.parcel.support.RuleBook" init-method="init"/>
 </beans>

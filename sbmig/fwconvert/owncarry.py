@@ -1691,6 +1691,7 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
     res = OwnCarry(module=boot_module)
     root = Path(src_root)
     plan = source_plan(root, tree, backup_words)
+    res.source_roots = plan.roots()
     candidates, links = find_candidates(root, plan.declared)
     # pom이 정한 폴더의 파일이 먼저다. 같은 클래스가 뒤에 또 있으면 뒤의 것은 duplicate 행이 된다
     for _folder, files in plan.inferred:
@@ -1698,6 +1699,9 @@ def carry_classes(src_root: Path, tree: PomTree, *, boot_module: str, fw: Framew
     for rel in links:
         res.rows.append(LeftRow(KIND_CLASS, rel, "unreadable", file=rel, ref="symbolic link, not followed"))
     res.rows.extend(plan.rows)
+    # 클래스 옮기기가 판단하는 자바 파일이다. 그 밖의 자바 파일은 classpath 파일 옮기기가 다룬다
+    res.java_sources = frozenset([rel for rel, _p in candidates] + list(links)
+                                 + [str(r.file) for r in plan.rows if r.file])
     conv = {str(p).replace("\\", "/") for p in converted}
     taken_low = {str(t).replace("\\", "/").lower() for t in taken}
     units = [read_unit(path, rel) for rel, path in candidates]

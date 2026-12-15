@@ -1184,7 +1184,28 @@ CARRY_WHY_EN = {
     "library:collision": "a jar of the project whose name is already taken in the result's lib folder; not copied",
     "property:file-missing": "a bean file names this properties file and the tree does not hold it",
     "property:collision": "a generated file stands at the target path; not carried",
+    "resource:excluded": "a classpath file whose name the result must not take from the original (Spring Boot would "
+                         "read it beside the generated configuration, it registers classes, or it would be served as "
+                         "web content); not carried",
+    "resource:collision": "another file or a folder stands at the same classpath path in the result, or a folder of "
+                          "this path is a file there (a generated file, a carried file or class, or a file of another "
+                          "classpath folder with other bytes); the file under ref was kept, this one was not carried",
+    "resource:too-large": "larger than the carry's limit for one file; not carried",
+    "resource:limit": "the carry's limit on the number or the total size of these files was reached; not carried",
+    "resource:unreadable": "a link, not a regular file, or a file that could not be read; not carried",
+    "resource:backup": "a classpath folder in a backup-like folder beside the project's own classpath folders; none "
+                       "of its files was read (ref: how many files it holds)",
+    "resource:mapper": "a SQL mapper file or its configuration that no converter read; not converted and not "
+                       "carried: a class that loads it needs it added by hand",
+    "resource:datasource-copy": "looks like a file the database connection settings were taken from: it holds the "
+                                "same bytes, it defines a key the password came from, or it stands at that file's "
+                                "classpath path in another folder; not carried, so that a password is not copied "
+                                "into the result",
+    "resource:skipped-folder": "a folder inside a classpath folder that is not read because of its name (the name of "
+                               "a build output or tool folder); none of its files was read",
 }
+# 그 밖의 classpath 파일을 이름으로 보여 줄 최대 개수
+CARRY_RESOURCES_MAX = 30
 
 
 def _int(v: object) -> int:
@@ -1207,6 +1228,18 @@ def carry_recorded(r: RunReport) -> bool:
         or bool(getattr(c, "own_left", None)) or _int(getattr(c, "own_left_total", 0)) > 0 \
         or bool(getattr(c, "own_left_counts", None)) or bool(getattr(c, "carried_libraries", None)) \
         or bool(getattr(c, "context_imports", None)) or bool(getattr(c, "carried_jars", None))
+
+
+def resource_paths(r: RunReport) -> tuple[list[str], list[str]]:
+    """옮긴 그 밖의 classpath 파일과 로그 설정 파일의 classpath 경로를 반환한다. 결과 모듈의 리소스 폴더를 뗀다."""
+    c = getattr(r, "conversion", None)
+
+    def cp(x: object) -> str:
+        return str(x).split("src/main/resources/", 1)[-1]
+
+    files = [cp(x) for x in (getattr(c, "carried_resources", None) or []) if str(x).strip()]
+    logging = [str(x) for x in (getattr(c, "carried_logging", None) or []) if str(x).strip()]
+    return files, logging
 
 
 def carried_counts(r: RunReport) -> dict[str, int]:
@@ -1313,7 +1346,8 @@ OWN_DATASOURCE_EN = ("if the carried bean files still hold a bean whose class is
                      "wrapper bean when it wrapped only one")
 
 
-def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_groups: bool = False) -> list[str]:
+def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_groups: bool = False,
+                    listed: int = 0) -> list[str]:
     why = CARRY_WHY_EN.get(key)
     if key == "bean:replaced" and any(x.get("ref") == JNDI_STAND_IN for x in rows):
         why = (why or "") + (f"; a row whose stand-in is `{JNDI_STAND_IN}` looked the datasource up in the server's "
@@ -1327,7 +1361,9 @@ def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_g
                              f"for each is under \"{PORT_TITLE}\"")
     L = [f"- {md_span(key, 80)} ({n})" + (f": {why}" if why else "")]
     L += [_carry_row_en(x) for x in rows]
-    if n > len(rows):
+    if n > len(rows) and 0 < listed < n:
+        L.append(f"  - (+{n - len(rows)} more; `{CARRY_FILE}` lists the first {listed})")
+    elif n > len(rows):
         L.append(f"  - (+{n - len(rows)} more, in `{CARRY_FILE}`)")
     return L
 
@@ -1381,6 +1417,15 @@ def carry_lines(r: RunReport) -> list[str]:
             L.append(f"- Aliases written for removed beans: {n['aliases']}")
         if n["properties"]:
             L.append(f"- Properties files: {n['properties']}")
+        res_files, res_logging = resource_paths(r)
+        if n["resources"]:
+            line = (f"- Other classpath files: {n['resources']}, files of the project's classpath folders that no bean "
+                    f"definition file names, copied byte for byte to the same classpath path of {module}")
+            if res_files:
+                line += ": " + ", ".join(md_span(x, 200) for x in res_files[:CARRY_RESOURCES_MAX])
+                if n["resources"] > min(len(res_files), CARRY_RESOURCES_MAX):
+                    line += f" (+{n['resources'] - min(len(res_files), CARRY_RESOURCES_MAX)} more)"
+            L.append(line)
         jars = [str(x) for x in (getattr(c, "carried_jars", None) or []) if str(x).strip()]
         if n["jars"] or jars:
             line = (f"- Project jars: {max(n['jars'], len(jars))}, jars the project kept in its own folders with no pom "
@@ -1392,7 +1437,19 @@ def carry_lines(r: RunReport) -> list[str]:
             line += ("; the build connects only those a class of the result needs, the rest lie there unused (the "
                      "Handover's bundled-jar lines name the connected ones)")
             L.append(line)
-        if settings_carried(r):
+        if res_logging:
+            names = ", ".join(md_span(x, 200) for x in res_logging)
+            many = len(res_logging) > 1
+            L += ["", f"The logging configuration{'s' if many else ''} {names} {'were' if many else 'was'} carried as "
+                  f"written. A class or a path {'they name' if many else 'it names'} may not exist in the result (an "
+                  "appender of a library the result does not have, a folder of the old server), and start-up was not "
+                  "tried: check where the log goes when the application first starts."]
+        if n["resources"]:
+            L += ["", "Values written in the carried bean definition, properties and other classpath files, passwords "
+                  "included, are in the result as they were in the upload: handle the result like the upload."]
+            if scanned:
+                L.append("")
+        elif settings_carried(r):
             L += ["", "Values written in the carried bean definition and properties files, passwords included, are "
                   "in the result as they were in the upload: handle the result like the upload."]
             if scanned:
@@ -1400,8 +1457,8 @@ def carry_lines(r: RunReport) -> list[str]:
         for g in scanned:
             L += _carry_group_en(*g)
         if n["classes"]:
-            L += ["", "A file a carried class reads by itself (a properties or other file no bean definition file names) "
-                  "was not carried and is in no list; it is in the original project."]
+            L += ["", "A file a carried class reads from a folder that is not one of the project's classpath folders, or "
+                  "by a path on the server, was not carried and is in no list; it is in the original project."]
         L += ["", "Start-up was not tried. When a bean fails at start, the usual causes are a library missing from "
               "the result, a class that no longer exists on the target line, a value the application used to get "
               "from its server (JNDI, a system property, a file outside the project)"
@@ -1414,8 +1471,9 @@ def carry_lines(r: RunReport) -> list[str]:
         L += [f"### {LEFT_TITLE} ({total}{cap})", "",
               f"Grouped by `kind:why`; names only, never a value. The full list is `{CARRY_FILE}` in the run "
               "directory.", ""]
+        listed = getattr(c, "own_left_listed", None) or {}
         for g in left:
-            L += _carry_group_en(*g, port_ran_for_groups=port_ran(r))
+            L += _carry_group_en(*g, port_ran_for_groups=port_ran(r), listed=_int(listed.get(g[0], 0)))
         L.append("")
     return L
 

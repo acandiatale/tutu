@@ -31,7 +31,9 @@ right after an Oracle / Tibero scheme part (``jdbc:oracle:thin:@``, ``…:oci8:@
 withholds the URL: ``reason "unresolved"``, ``DatasourceScan.url_withheld``, the URL text in no note. A TNS
 descriptor, ``thin:@//host``, the LDAP form and an IPv6 host pass. The password's value is never resolved, returned, logged or put into
 a note. ``DatasourceScan.password_files`` names where it was (the XML file and, for a placeholder, the properties
-files that define the keys, followed through nested placeholders).
+files that define the keys, followed through nested placeholders). ``DatasourceScan.secret_keys`` holds the NAMES
+of the placeholder keys a secret came from (the password, and a URL or user that carried credentials), nested ones
+included; the resource carry never carries a file that defines one of them (docs/INTERFACES.md "v2.1z-ec").
 
 Untrusted input: XML without entity resolution, DTD loading or network; only regular files inside the source root,
 opened without following links and without blocking; at most ``MAX_XML_BYTES`` / ``MAX_PROPERTIES_BYTES`` per file
@@ -121,6 +123,8 @@ class DatasourceScan:
     notes: list[str] = field(default_factory=list)             # 함께 찾은 다른 데이터소스, 읽지 못한 파일
     password_files: list[str] = field(default_factory=list)    # 비밀번호가 적혀 있던 파일. 원본 루트 기준
     url_withheld: bool = False      # 인증 정보가 남아 있을 수 있어서 URL을 쓰지 않았으면 True
+    # 비밀번호나 인증 정보가 든 값을 가져온 properties 키의 이름. 값은 담지 않는다
+    secret_keys: list[str] = field(default_factory=list)
     # 고른 데이터소스 선언이 있는 파일, 그 id(없으면 name의 첫 이름), 파일 안 요소 순서(0부터, 주석 제외)
     bean_file: str = ""
     bean_id: str = ""
@@ -468,6 +472,30 @@ def _placeholder_files(raw: str, props: dict[str, str], origin: dict[str, str]) 
     return files
 
 
+def _placeholder_keys(raw: str, props: dict[str, str]) -> list[str]:
+    """값 안의 플레이스홀더 키 이름을 중첩된 것까지 반환한다. 이름만 반환하고 값은 반환하지 않는다."""
+    keys: list[str] = []
+    todo = [raw]
+    for _ in range(MAX_ROUNDS):
+        nxt: list[str] = []
+        for text in todo:
+            for m in _PLACEHOLDER.finditer(text):
+                key = m.group(1).partition(":")[0]
+                if key in keys:
+                    continue
+                keys.append(key)
+                if key in props:
+                    nxt.append(props[key])
+        todo = nxt
+    return keys
+
+
+def _secret(scan: "DatasourceScan", raw: str, props: dict[str, str]) -> None:
+    for key in _placeholder_keys(raw, props):
+        if key not in scan.secret_keys:
+            scan.secret_keys.append(key)
+
+
 def _first(props: dict[str, str], keys: tuple[str, ...]) -> tuple[str, str]:
     for k in keys:
         if props.get(k, "").strip():
@@ -514,6 +542,7 @@ def scan_datasource(src_root: Path, db_config_files: list[str], rules: ConvertRu
             key = m.group(1).partition(":")[0]
             if key in origin and origin[key] not in scan.password_files:
                 scan.password_files.append(origin[key])
+        _secret(scan, raw_password, props)
     raw_password = ""
     url = _resolve(raw_url, props)
     # 인코딩으로 감춘 이름과 공백은 빼기 전의 URL에서 본다. 빼고 나면 흔적이 사라질 수 있다
@@ -525,6 +554,7 @@ def scan_datasource(src_root: Path, db_config_files: list[str], rules: ConvertRu
         for f in [first.source, *_placeholder_files(raw_url, props, origin)]:
             if f not in scan.password_files:
                 scan.password_files.append(f)
+        _secret(scan, raw_url, props)
     driver = _resolve(raw_driver, props)
     user = _resolve(raw_user, props)
     info.driver_class = driver if _CLASS_NAME.match(driver) else ""
@@ -536,6 +566,7 @@ def scan_datasource(src_root: Path, db_config_files: list[str], rules: ConvertRu
             for f in [first.source, *_placeholder_files(raw, props, origin)]:
                 if f not in scan.password_files:
                     scan.password_files.append(f)
+            _secret(scan, raw, props)
     info.username = next((v for v in (user, url_user) if v and plain_name(v)), "")
     if "${" in url:
         info.reason = "unresolved"

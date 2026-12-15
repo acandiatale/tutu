@@ -1411,7 +1411,8 @@ WEBXML_KIND_KO = {"filter": "필터", "servlet": "서블릿", "listener": "리�
 
 # 옮기지 않은 행의 종류(sbmig.fwconvert.carry.KINDS)를 보고서에 쓰는 이름
 CARRY_KIND_KO = {"class": "클래스", "bean": "Bean 정의", "element": "설정 요소", "context": "Bean 설정 파일",
-                 "library": "라이브러리", "property": "properties 항목"}
+                 "library": "라이브러리", "property": "properties 항목",
+                 "resource": "클래스패스 파일"}
 
 
 def _carry_kinds_ko(kinds: str) -> str:

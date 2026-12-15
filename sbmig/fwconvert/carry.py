@@ -26,7 +26,8 @@ KIND_ELEMENT = "element"        # 빈 정의가 아닌 설정 요소
 KIND_CONTEXT = "context"        # 빈 설정 파일 또는 그 위치
 KIND_LIBRARY = "library"        # 원본 pom의 의존성
 KIND_PROPERTY = "property"      # properties 파일 또는 그 안의 키
-KINDS = (KIND_CLASS, KIND_BEAN, KIND_ELEMENT, KIND_CONTEXT, KIND_LIBRARY, KIND_PROPERTY)
+KIND_RESOURCE = "resource"      # classpath 폴더의 그 밖의 파일 또는 그 폴더
+KINDS = (KIND_CLASS, KIND_BEAN, KIND_ELEMENT, KIND_CONTEXT, KIND_LIBRARY, KIND_PROPERTY, KIND_RESOURCE)
 
 # 종류마다 쓸 수 있는 이유 코드
 WHY = {
@@ -45,6 +46,11 @@ WHY = {
     # collision은 프로젝트 안 jar를 결과의 lib 폴더로 옮길 때 이름이 겹친 경우다
     KIND_LIBRARY: ("framework", "container", "test", "system", "unreadable", "collision"),
     KIND_PROPERTY: ("file-missing", "collision"),
+    # excluded는 결과가 원본에서 받지 않기로 정한 이름이다. backup은 읽지 않은 백업 폴더의 classpath 폴더다
+    # mapper는 어느 변환기도 읽지 않은 SQL mapper 파일이나 그 설정 파일이다
+    # datasource-copy는 DB 접속 설정을 가져온 파일과 바이트가 같은 파일이다. skipped-folder는 이름 때문에 읽지 않은 폴더다
+    KIND_RESOURCE: ("excluded", "collision", "too-large", "limit", "unreadable", "backup", "mapper",
+                    "datasource-copy", "skipped-folder"),
 }
 # 옮겼지만 빈으로 등록되지 않는 클래스의 묶음 키. 결과에 있는 클래스라서 "옮기지 않은 것"으로 세지 않는다
 NOT_SCANNED = f"{KIND_CLASS}:not-scanned"
@@ -59,7 +65,7 @@ FLAG_CARRIED = "own-code-carried"   # 원본의 클래스나 설정을 하나라
 FLAG_LEFT = "own-code-left"         # 옮기지 않은 것이 하나라도 있다
 
 # 옮긴 것의 개수 키. ConversionInfo.carried의 키와 같다
-CARRIED_KEYS = ("classes", "libraries", "context_files", "beans", "properties")
+CARRIED_KEYS = ("classes", "libraries", "context_files", "beans", "properties", "resources")
 
 
 def carried_line(carried: dict[str, int], module: str) -> str:
@@ -248,6 +254,10 @@ class OwnCarry:
     left_beans: dict[str, str] = field(default_factory=dict)
     # 스테레오타입이 붙은 옮긴 클래스와, 컴포넌트 스캔이 그 클래스에 주는 빈 이름
     scan_names: dict[str, str] = field(default_factory=dict)
+    # 클래스를 찾은 자바 소스 폴더. pom이 정한 폴더 뒤에 패키지 줄로 찾은 폴더다. None이면 모르는 것이다
+    source_roots: list[str] | None = None
+    # 클래스 옮기기가 판단한 자바 소스 파일의 원본 경로. 옮겼거나 행으로 남긴 파일이다. None이면 모르는 것이다
+    java_sources: frozenset[str] | None = None
 
     def is_own(self, type_name: str) -> bool:
         """원본 프로젝트가 직접 정의한 클래스면 True를 반환한다. 옮겼는지는 따지지 않는다."""
@@ -282,3 +292,9 @@ class ContextCarry:
     sources: dict[str, str] = field(default_factory=dict)
     # 보고서에 남길 줄. classpath, webapp 폴더 밖에서 경로 끝으로 찾은 파일마다 한 줄이다
     skipped: list[str] = field(default_factory=list)
+    # classpath 폴더의 그 밖의 파일을 옮긴 결과 경로. 옮긴 순서다
+    resources: list[str] = field(default_factory=list)
+    # 옮긴 파일 가운데 로그 설정 파일의 classpath 경로
+    logging: list[str] = field(default_factory=list)
+    # 행 수를 줄인 "종류:이유"의 정확한 개수. 줄이지 않았으면 비어 있다
+    left_counts: dict[str, int] = field(default_factory=dict)

@@ -25,7 +25,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way); v2.1z-ds (company SSO sign-on: `SBMIG_SSO_*`, the guard, `/valid`, `sbmig sso-probe`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
-| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name) |
+| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name); v2.1z-ec (the carry brings every other file of the project's classpath folders, or names it with a reason) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project); v2.1z-dt (several transaction managers: Spring Boot's transaction auto-configuration excluded so that the XML's `<tx:annotation-driven>` stays in force, item `TX_MANAGERS`) |
 | bean definitions as Java configuration | v2.1z-dv (after the last build passed, the LLM rewrites the bean definitions of the Spring XML a generated application class imports as one `@Configuration` class per file; section `beanjava`; what is never offered; builds, take-back, record, the flows' records corrected) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it); v2.1z-dr (a library whose IVAS version Maven does not resolve: the cells, the lines and 「IVAS가 찾은 위치」) |
@@ -14502,3 +14502,253 @@ run), `tests/loop/test_framework_libs_step.py` (the advisory taken out and journ
 no line for a refused or ordinary run, a framework run and an ordinary run through analysis, finalize and the fix
 loop, an upgrade that stopped gets the `STOPPED` wording), `tests/core/test_cli_analyze_framework_libs.py`
 (`sbmig analyze` makes the same cut and keeps the notice when the configured way is the conversion); sample lines in `tests/report/test_report_i18n.py` `handover_lines`.
+
+## v2.1z-ec — the conversion carries the classpath files nothing names
+
+**Why.** A framework project converted the conversion way becomes a generated Spring Boot project. The carry of
+"v2.1z-do" brought the project's own classes, libraries, bean definition files and the properties / message files a
+bean definition NAMES. Every other file of the project's classpath was dropped without a row. Measured on a copy of
+`fixtures/projects/fw-convert-rootless` with made-up files, whole offline runs, the war started with `java -jar`:
+
+| file at a classpath root | in the result | in the war | named anywhere | the started application |
+|---|---|---|---|---|
+| `ehcache.xml` (read by the cache library's own convention) | no | no | no | "No configuration found … ehcache-failsafe.xml", no named cache |
+| `logback.xml` | no | no | no | Boot's default log format |
+| a properties file a carried class reads itself (`getResourceAsStream`) | no | no | no | "missing" at run time |
+| an XML a carried class loads by name (`rules/x.xml`) | no | no | no | "missing" at run time |
+| properties / message files a bean definition names | yes | yes | counted | works |
+
+The reports said only that "a file a carried class reads by itself … was not carried and is in no list". With the
+four files added by hand to the same war the application read all of them: the files alone were the difference.
+Real framework projects keep such files beside their packages, in a web module whose pom sets
+`<sourceDirectory>src</sourceDirectory>`. Rules in the deployed form: `docs/FW-CONVERT.md` 3.8 "Other classpath files".
+
+### The rule as built
+
+Every regular file of the project's classpath folders is carried, accounted for by another part of the conversion,
+or named by one row of the new kind `resource`: none is silent. Only when the carry is on (`convert.carry_own`); no
+new setting.
+
+1. **Where it runs.** `sbmig/fwconvert/rescarry.py` `carry_resources(carry)` (the state is `_Step`), called once by
+   `ctxcarry._Carry.run` after the bean definition files and the properties files a bean names, before
+   `_taken_lines`. It shares the context carry's walk (`_Tree`, which now also records `others`: entries that are not
+   `.xml` / `.properties` or not regular files, with their state `regular` / `link` / `irregular`, for paths with a
+   `src` or `classes` segment, and `pruned`: the folders the walk did not enter by name, reported by
+   `inventory._walk(..., pruned=)`; `_Tree.files`, its roots and what the walk yields are unchanged), its `used` set
+   and its rows. It never
+   raises: an exception leaves what was decided so far and the error line `carry: the other classpath files stopped
+   (<exception type>)` in `ContextCarry.errors`.
+2. **Classpath folders of this step.** The three shapes of `_Tree`: `…/src/main/resources`, a `WEB-INF/classes`
+   folder matched as whole path segments (`XWEB-INF/classes` is none), a folder named `src` without a `main` folder
+   below it, found from every regular file of the walk and from the folders it did not enter (a folder that holds
+   no `.xml` / `.properties` file is one too). A `src` folder counts only when it is a Java source folder of the
+   class carry: `OwnCarry.source_roots` (new, `plan.roots()` of `owncarry.carry_classes`: the declared folders, then
+   the inferred ones); when it is `None`, a folder that holds a `.java` file. A file under nested folders belongs to
+   the deepest. Test folders are not walked. When a folder that is not backup-like (`naming.backup_like`, the word
+   list of the Java sources) exists, a backup-like folder is not read: one `backup` row each. When only backup-like
+   folders exist, they are read. A folder inside a classpath folder that the walk does not enter by its name
+   (`inventory.SKIP_DIRS`: `target`, `build`, `.settings`, `node_modules`, …) is one `skipped-folder` row unless
+   its name is one of Maven's default excludes; the walk itself is unchanged for every other reader.
+   **Maven's default excludes are not classpath files**: a file whose name matches `resources.maven_excluded_names`
+   (`*~`, `#*#`, `.#*`, `%*%`, `._*`, `.DS_Store`, `.cvsignore`, `.gitignore`, `.gitattributes`, `.gitmodules`,
+   `.hgignore`, `vssver.scc`, `project.pj`, `.make.state`, …; matched by `rescarry.name_match`, a linear matcher of
+   `*` and `?`, no regular expression built from project text) or that has a folder named in
+   `resources.maven_excluded_folders` on its path (`CVS`, `RCS`, `SCCS`, `.svn`, `.git`, `.hg`, `.bzr`, `.arch-ids`,
+   `_darcs`, `{arch}`, `.metadata`; `_Step._maven_out`) is neither carried nor named, and such a folder gets no
+   `skipped-folder` row (`node_modules`, `target`, `build`, `.settings` keep theirs): Maven's resource copying never
+   packages it. Both keys are in `ctxcarry.RESOURCE_KEYS`: a table without them takes the shipped lists.
+   **Order of placement**: every file of a folder that holds no `.class` file before any file of a folder that does
+   (build output); inside each group shallow classpath paths first, then by classpath path, then by source path. So
+   a build-output copy never wins a clash (equal bytes no row, other bytes `collision`) and the caps leave out the
+   deepest files, not the root-level ones.
+3. **Accounted for elsewhere, no row** (checked first; `_Step.run`, `accounted`): a file already in `ContextCarry.sources` or reached by the
+   context carry (`_Carry.files`: carried, `web-layer`, `unreadable` and the other context rows), a file the
+   properties carry handled (`_Carry.prop_seen`: carried or named), a Spring bean file the context carry did not reach
+   (`_Carry.unreached_beans`: it has its `context:not-declared` row), the inputs of the converters and the page copy
+   (`pipeline.accounted_files(inv)`: the inventory's service XML, SQL, mapper and JSP lists, passed to
+   `ctxcarry.carry_context(..., accounted=)` only when not empty), the files the datasource step names
+   (`DatasourceScan.info.source`, `.bean_file`, `.password_files`; another properties file the scan read for the URL
+   or the user is not among them), a `web.xml` (regular or not), every `.class` or
+   `.jar` file, and a `.java` file the class carry carried or named (`OwnCarry.java_sources`: its candidates, links
+   and the rows of its plan; `None` = not known, every `.java` is accounted as before).
+   **The classpath path of an accounted file is taken at EVERY classpath folder**: a file of another folder at the
+   same classpath path is never carried, whatever its bytes; so the build-output copy of the datasource's password
+   file in `WEB-INF/classes` is never carried. With the same bytes it gets no row; with other bytes at the path of a
+   file the datasource step names it is a `datasource-copy` row; at another accounted path it gets no row. A `.java`
+   file outside the class carry's source folders is a file like any other and is carried. A `.java` file inside them
+   that the class carry did not judge is a `limit` row only when the class carry reached its cap
+   (`owncarry.JAVA_CAP`, 50,000 candidates), the only case that leaves one unjudged; otherwise it is a classpath file
+   like any other, also when a source folder is the project root itself (`""`).
+4. **Carried.** Copied byte for byte as `CarriedBytes(path, text="", data=<bytes>)` (held once; no reader uses the
+   text, `pipeline._write_exact` writes `data`) to `<boot>/src/main/resources/<classpath path>`, recorded in
+   `ContextCarry.sources`, `ContextCarry.resources` (result paths, in carry order) and `used`. A carried file whose
+   base name matches `resources.logging` is also in `ContextCarry.logging` (classpath paths). `ContextCarry.counts`
+   gets `resources` only when it is above 0.
+5. **Named, one row `resource:<why>`** (`carry.KIND_RESOURCE`, added last to `KINDS`; `WHY[KIND_RESOURCE]`); `name` =
+   the classpath path, `file` = the source path, `ref` as below; paths only, masked like the carry's other paths, a
+   name that is not UTF-8 written with backslash escapes (`rescarry.printable`). In the order of decision:
+   - `unreadable`: a name that is not UTF-8, a link (never followed), an entry that is not a regular file, a file
+     whose size or bytes cannot be read; `ref` empty;
+   - `datasource-copy`: a file that looks like the datasource's password file, in three cases: (a) the same size and
+     bytes as a password file the datasource step names (read once), whatever the name or path; (b) a file that,
+     read as a properties file (`datasource.parse_properties`), DEFINES a key of `DatasourceScan.secret_keys` (the
+     placeholder keys a secret came from: the password, and a URL or user that carried credentials, nested ones
+     included), whatever its name, folder or value: the scan keeps the first file in path order per key, so it may
+     have taken the value from a stale twin with another name, and the real file must not be carried either;
+     (c) a file with other bytes (or not a regular file) at the classpath path of a file the datasource step names,
+     in another folder (part 3). The datasource step's own choice of file and the generated settings do not change.
+     (a) and (c) are checked before the mapper, excluded and size checks, so a renamed copy always has this reason;
+     (b) is checked on the bytes read for the carry, after the other checks (a file another reason already stops is
+     not carried either). A key written with `\uXXXX` escapes in its name is not found by (b). Maven's default
+     excludes are checked before all three. The resource step guarantees only that it carries none of these files: a properties
+     file a bean definition names is carried by the properties carry with its values, passwords included (Limits);
+   - `mapper`: a `.xml` / `.mapper` file whose head (`ctxcarry.SNIFF_BYTES`) has a root element of
+     `resources.mapper_roots` or a DOCTYPE holding a word of `resources.mapper_doctype_words`, and that no converter
+     read;
+   - `excluded`: the classpath path matches a pattern of `resources.excluded` (`ref` = the pattern; `*` inside one
+     folder, `**` across folders, case ignored);
+   - `too-large`: over `limits.max_resource_kb` (the size is read with `lstat`, the file is not read);
+   - `collision`: the target path is taken, case ignored, by a generated file, a carried file or a file of another
+     classpath folder, or a file stands where a folder of the result is, or the other way round (`ref` = the file
+     that stays); the same bytes from another source are one carry and no row; never an overwrite, never a merge.
+     The module's classpath is its resources AND its classes (`_Step._classes`): every `.java` under
+     `<boot>/src/main/java/` (generated, in `used`, or carried, `OwnCarry.carried`) makes its `.class` path a taken
+     file and its package folders taken folders, so a file at a package folder, or under a class file's path, is a
+     `collision` (`ref` = the Java file);
+   - `limit`: `limits.max_resources` files or `limits.max_resources_mb` in all reached; that file and every later one
+     in placement order (also the unjudged `.java` file of part 3);
+   - `backup`: a skipped backup-like classpath folder (`name` and `file` = the folder, `ref` = how many regular files
+     it holds);
+   - `skipped-folder`: a folder inside a classpath folder of this step that the walk did not enter by its name and
+     that is not one of Maven's default excludes (`name`
+     = its path below the classpath folder, `file` = its source path, `ref` empty); its files are not walked and not
+     counted.
+   At most `limits.max_resource_rows` rows per reason; the exact number per reason is in `ContextCarry.left_counts`
+   (`resource:<why>` → count).
+6. **The record.** `ConversionInfo.carried["resources"]` (`CARRIED_KEYS` gains `resources`, so `carry_counts`
+   gives `resources: 0` for every run with the carry), `ConversionInfo.carried_resources` (result paths, at most
+   `RESOURCES_CAP` 200, `sbmig/loop/convert.py`), `ConversionInfo.carried_logging` (classpath paths),
+   `ConversionInfo.own_left_listed` (`kind:why` → rows listed, only for a reason whose exact number is larger).
+   `apply_carry` merges `left_counts` into `own_left_counts` (exact numbers) and `own_left_total` (rows plus what the
+   row cap left out). `carry_record` (`<run dir>/convert/carry.json`) gains `resources: {files: {<result path>:
+   <source path>}, logging: [...], left: {<kind:why>: <exact count>}}`. The journal event `convert_carry` holds
+   `carried.resources` and `counts.resource:<why>`. No content of a carried file enters a row, a journal event, a log
+   line or a report.
+
+### The knowledge section
+
+`knowledge/fwconvert/context_beans.yml` (`ctxcarry._Rules`; `REQUIRED_KEYS` gains `resources`, `RESOURCE_KEYS` lists
+its keys). A table without the section, or without a key of it, takes the shipped value; a key given, even `[]`, is
+used as given.
+
+| key | default |
+|---|---|
+| `limits.max_resource_kb` | 8192 |
+| `limits.max_resources` | 5000 |
+| `limits.max_resources_mb` | 64 |
+| `limits.max_resource_rows` | 1000 |
+| `resources.excluded` | `application*` and `bootstrap*` with `.properties` / `.yml` / `.yaml`, at the root and under `config/`; `META-INF/MANIFEST.MF`, `META-INF/maven/**`, `META-INF/spring.factories`, `META-INF/spring/**`, `META-INF/services/**`; `META-INF/resources/**`, `static/**`, `public/**`, `resources/**` |
+| `resources.logging` | `logback*.xml`, `logback*.groovy`, `log4j.xml`, `log4j.properties`, `log4j2*` with `.xml` / `.properties` / `.json` / `.yaml` / `.yml` |
+| `resources.mapper_roots` | `mapper`, `sqlMap`, `sqlMapConfig` |
+| `resources.mapper_doctype_words` | `mybatis`, `ibatis` |
+| `resources.mapper_extensions` | `.xml`, `.mapper` |
+| `resources.maven_excluded_names` | Maven's default excludes by file name (`*` any characters, `?` one) |
+| `resources.maven_excluded_folders` | Maven's default excludes by folder name, matched on any folder of the path |
+
+Why the excluded names: Boot would load an `application*` / `bootstrap*` file beside the generated
+`application.yml` (a properties file wins over yml); the `META-INF` registrations may name classes the result does
+not hold; Boot serves its public folders as web content, and a file that was private in `WEB-INF/classes` must not
+become a served one.
+
+### What the reports say (both renderers; `<module>` is the boot module, e.g. `parcelApp-boot`)
+
+| Case | English (`sbmig/report/markdown.py` `carry_lines`) | Korean guide (`sbmig/report/guide_ko.py` `carry_lines`) |
+|---|---|---|
+| Files carried (count line beside "Properties files", at most 30 names) | - Other classpath files: 4, files of the project's classpath folders that no bean definition file names, copied byte for byte to the same classpath path of `<module>`: `codes.properties`, `ehcache.xml`, `logback.xml`, `rules/parcel-rules.xml` (and " (+N more)" past 30 or past the 200 paths of the record) | - 그 밖의 클래스패스 파일 4개: Bean 설정 파일이 이름을 적지 않은, 프로젝트의 클래스패스 폴더에 있던 파일을 모듈(`<module>`)의 같은 클래스패스 경로에 그대로 옮겼습니다. 옮긴 파일: `codes.properties`, `ehcache.xml`, `logback.xml`, `rules/parcel-rules.xml`. (「 외 N개.」 past 30) |
+| A logging configuration among them (once) | The logging configuration `logback.xml` was carried as written. A class or a path it names may not exist in the result (an appender of a library the result does not have, a folder of the old server), and start-up was not tried: check where the log goes when the application first starts. (plural: "configurations … were … they name") | 로그 설정 파일(`logback.xml`)도 적힌 그대로 옮겼습니다. 이 파일이 가리키는 클래스나 경로(결과 프로젝트에 없는 라이브러리의 클래스, 예전 서버의 폴더 등)는 결과에 없을 수 있으니, 처음 시작할 때 로그가 어디에 남는지 확인해 주세요. (The Korean block says that the application was not started in its own paragraph after the groups.) |
+| Values (when at least one other classpath file was carried; otherwise the sentence of before, when bean or properties files were) | Values written in the carried bean definition, properties and other classpath files, passwords included, are in the result as they were in the upload: handle the result like the upload. | 옮긴 Bean 설정 파일, properties 파일, 그 밖의 클래스패스 파일에 적힌 값은 비밀번호까지 올린 파일 그대로 결과에 들어 있습니다. 결과 프로젝트도 올린 프로젝트와 같은 방법으로 다뤄 주세요. |
+| What is still not carried (in place of the "reads by itself" sentence, when classes were carried) | A file a carried class reads from a folder that is not one of the project's classpath folders, or by a path on the server, was not carried and is in no list; it is in the original project. | 옮긴 클래스가 클래스패스 폴더가 아닌 다른 폴더나 서버의 경로에서 읽는 파일은 옮기지 않았고 어느 목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다. |
+| `resource:excluded` | a classpath file whose name the result must not take from the original (Spring Boot would read it beside the generated configuration, it registers classes, or it would be served as web content); not carried | 결과에 옮기지 않기로 정해 둔 이름의 파일: Spring Boot가 생성한 설정과 함께 읽거나, 클래스를 등록하거나, 웹 화면으로 그대로 내보내는 이름이라서 옮기지 않았습니다. 필요한 내용이 있으면 결과 프로젝트의 설정에 직접 옮겨 주세요. (row: 맞은 규칙) |
+| `resource:collision` | another file or a folder stands at the same classpath path in the result, or a folder of this path is a file there (a generated file, a carried file or class, or a file of another classpath folder with other bytes); the file under ref was kept, this one was not carried | 결과에서 경로가 겹친 클래스패스 파일: 결과 프로젝트의 같은 클래스패스 경로에 이미 다른 파일이나 폴더가 있어서 옮기지 않았습니다(전환이 만든 파일, 먼저 옮긴 파일이나 클래스, 다른 클래스패스 폴더에 있던 내용이 다른 파일). 이 파일이 놓일 경로의 폴더가 결과에서는 파일인 경우도 같습니다. 두 파일을 비교해 필요한 내용을 합쳐 주세요. (row: 남긴 파일) |
+| `resource:too-large` | larger than the carry's limit for one file; not carried | 너무 커서 옮기지 않은 클래스패스 파일: 파일 하나의 크기 한도를 넘어서 옮기지 않았습니다. 필요한 파일이면 결과 프로젝트의 같은 경로에 직접 넣어 주세요. |
+| `resource:limit` | the carry's limit on the number or the total size of these files was reached; not carried | 개수나 전체 크기 한도 때문에 옮기지 않은 클래스패스 파일: 옮기는 파일의 개수나 전체 크기가 한도를 채워서 나머지는 옮기지 않았습니다. 필요한 파일은 결과 프로젝트의 같은 경로에 직접 넣어 주세요. |
+| `resource:unreadable` | a link, not a regular file, or a file that could not be read; not carried | 읽지 못한 클래스패스 파일: 링크이거나 일반 파일이 아니거나 읽을 수 없어서 옮기지 않았습니다. 원본 파일을 확인해 주세요. |
+| `resource:backup` | a classpath folder in a backup-like folder beside the project's own classpath folders; none of its files was read (ref: how many files it holds) | 읽지 않은 백업 폴더의 클래스패스 폴더: 프로젝트의 클래스패스 폴더가 따로 있어서 백업 폴더로 보이는 곳의 클래스패스 폴더는 읽지 않았습니다. 그 안의 파일이 필요하면 결과 프로젝트의 같은 경로에 직접 넣어 주세요. (row: 들어 있는 파일 수) |
+| `resource:mapper` | a SQL mapper file or its configuration that no converter read; not converted and not carried: a class that loads it needs it added by hand | 변환하지도 옮기지도 않은 SQL mapper 파일: 어느 변환기도 읽지 않은 SQL mapper 파일이나 그 설정 파일이라서 변환하지도 옮기지도 않았습니다. 이 파일을 읽는 클래스가 있으면 결과 프로젝트에 직접 넣어 주세요. |
+| `resource:datasource-copy` | looks like a file the database connection settings were taken from: it holds the same bytes, it defines a key the password came from, or it stands at that file's classpath path in another folder; not carried, so that a password is not copied into the result | DB 접속 설정 파일로 보이는 파일: DB 접속 설정을 가져온 파일과 내용이 같거나, 비밀번호를 가져온 키를 적어 두었거나, 다른 폴더에서 그 파일과 같은 클래스패스 경로에 있어서 옮기지 않았습니다. 비밀번호가 결과에 복사되지 않게 하려는 것입니다. 필요한 파일이면 값을 확인한 뒤 결과 프로젝트에 직접 넣어 주세요. |
+| `resource:skipped-folder` | a folder inside a classpath folder that is not read because of its name (the name of a build output or tool folder); none of its files was read | 이름 때문에 읽지 않은 폴더: 빌드 결과물이나 도구가 쓰는 폴더와 이름이 같아서, 클래스패스 폴더 안에 있어도 읽지 않았습니다. 그 안의 파일이 필요하면 결과 프로젝트의 같은 경로에 직접 넣어 주세요. |
+| A group past the row cap | ``- `resource:limit` (40): …`` with the exact number, then ``(+37 more; `convert/carry.json` lists the first 3)`` | the group title with the exact number (「(40건)」), then 「- 외 37건」 |
+| Hand-over | own code not carried over: 42 items (42 resource); the conversion section lists them | … 옮기지 않은 것이 42건(클래스패스 파일 42건) 있습니다. … (`CARRY_KIND_KO["resource"]`, `sbmig/report/i18n.py`) |
+
+In the Korean guide the title and the sentence of a group come from `CARRY_WHY_KO` and are printed as the group's
+bold title, then the sentence, then the rows; the table joins them with a colon. `report.json` shows the record of
+part 6.
+
+### What does not change
+
+A run that does not convert, a conversion with `convert.carry_own: false`, and a conversion whose classpath folders
+hold nothing else write the same project as before; their reports differ only in the replaced sentence, and the
+record of a run with the carry gains `carried.resources: 0`. The other `fw-convert-*` fixtures pass with their
+expectations unchanged. The code-change view finds a carried file at its origin (it is unchanged after the
+conversion commit, as a carried properties file). The packaging check stays skipped for a conversion. The
+hand-over line "own code carried over" does not count the other classpath files.
+
+### Limits
+
+- A source folder the pom names with another name than `src` (`JavaSource`, for example) is not a classpath folder
+  of this step: its non-Java files are not carried and are in no list.
+- The pom's `<build><resources>` (includes, excludes, `targetPath`, filtering) is not read; a folder it adds is not a
+  classpath folder of this step.
+- A file a class reads from the file system or from a folder that is not a classpath folder is not carried and is in
+  no list (one sentence in the reports says so).
+- A carried logging or cache configuration is not rewritten for the target line; a class or a path it names may not
+  exist in the result. Start-up is not tried by the run.
+- There is no packaging check for a conversion: what the as-is war held is not compared with the result's war.
+- A mapper file that the converters did not read is named, not converted.
+- A folder the walk skips by its name inside a source folder that is not a classpath folder of this step (a
+  `target` folder inside `src/main/java`, for example) is named by no row: the class carry says nothing of it,
+  as before this increment.
+- A name with a back-tick or a line break is shown in the reports without it (the shared `md_span` helper).
+- Every converted run with the carry records `carried.resources` (0 when nothing was carried) in `report.json` and
+  the journal.
+- The Korean guide's capped group says 「외 N건」 and does not name `convert/carry.json`; the English one does.
+- A properties file a bean names through a placeholder is carried with its values, passwords included, by the
+  properties carry, as before this increment (the reports' values sentence says so); the resource step holds back
+  only the files of `datasource-copy`.
+- The datasource step keeps the first file in path order for each key, so a build-output copy can win over the
+  source file (`DEV/WebContent/…` sorts before `DEV/src/…`); the generated settings then hold the copy's values.
+
+**Tests.** `tests/fwconvert/test_ctxcarry_resources.py` (the measured files carried and the excluded names as rows;
+byte equality of a binary file, a legacy-encoded properties file and CRLF; the company shape with
+`<sourceDirectory>src</sourceDirectory>` and a build-output copy that loses; a `src` folder only as a Java source
+folder; backup folders skipped beside a live folder and read alone; accounted files and the datasource files neither
+carried nor named; a mapper nobody converts as a row and a converted one silent; bean files keep their own rows;
+case-folded collisions and file / folder clashes; the same bytes twice; a huge sparse file; ten thousand files against
+the count and row caps; the byte cap; links and special files; a non-UTF-8 name; no value in a row; the knowledge
+section's fallback and `[]`; a tree with nothing else; and from the review: the build-output copy of the password
+file never carried, with the same and with other bytes; an accounted path taken at every folder; a renamed copy of
+the password file as `datasource-copy`; folders skipped by name as `skipped-folder` rows; a `.java` file the class
+carry did not judge carried, and one past its cap a `limit`; a build-output file never wins a file / folder clash;
+the limit drops the deepest files first; a file at a package folder or a class of the module as `collision`; a
+folder ending in `WEB-INF/classes` that is not that folder; the `backup` count of regular files; and from the
+second review: a file that defines the password key never carried, under its own name and under another
+(`test_a_file_that_defines_the_password_key_is_never_carried`), the scan's key names without values, the
+reviewer's blocker tree (`tests/fwconvert/data/resources_blocker/`), Maven's default excludes neither carried nor
+named, the name matcher, a source root at the project root), `tests/fwconvert/test_pipeline_resources.py` (the company
+shape through `convert_project`; the record holds paths and counts and no value; exact counts past the row cap; a
+non-UTF-8 name), `tests/report/test_convert_resources_report.py` (both renderers: the count line, the logging
+sentence once, the wider values sentence, every reason with both sentences, the hand-over line in Korean, the
+collision sentences covering a file / folder clash, the Korean logging sentence not repeating the not-started
+paragraph), and the
+updated `tests/fwconvert/test_ctxcarry_hostile.py`, `tests/fwconvert/test_ctxcarry_properties.py`,
+`tests/loop/test_intake_convert_carry.py`, `tests/report/test_convert_carry_report.py` with its goldens. Fixture
+`fixtures/projects/fw-convert-rootless` (a cache configuration, a logging configuration, a properties file and an XML
+under `rules/` that two carried classes read, one `application.properties`): `expected.json` pins
+`carried.resources` 4, `counts.resource:excluded` 1, the four files in the built war and `application.properties`
+absent from it, and the report lines. Measured by whole runs in `ko` and `en` through real Maven: the war's
+`WEB-INF/classes` holds the four files and, started with `java -jar` for 45 seconds, the application read all four
+(named caches, codes and rules loaded, every log line in the carried format); no made-up password in the report,
+the journal, `sbmig.log` or `carry.json`. After the review, whole runs (`ko`, `en`) of the company shape with
+the password file's stale copies (one in `WEB-INF/classes` beside a `.class`, one renamed) and a file at the
+generated application's package: `build=ok`, the password in no project file and not in the war, rows
+`datasource-copy`, two `collision` and `excluded`, the carried files read at start.

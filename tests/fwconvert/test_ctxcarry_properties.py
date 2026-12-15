@@ -99,7 +99,9 @@ def test_message_bundles_with_locales(tmp_path):
       "src/main/webapp/WEB-INF/msg/errors.properties": "e=1\n",
       "src/main/webapp/WEB-INF/msg/errors_ko.properties": "e=2\n"})
     r = run(tmp_path)
-    got = [p for p in paths(r) if p.endswith(".properties")]
+    # a file of the classpath folder no bean names is carried by the step for the other classpath files (v2.1z-ec)
+    assert r.resources == [f"{RES}/messagesExtra.properties"]
+    got = [p for p in paths(r) if p.endswith(".properties") and p not in r.resources]
     assert got == sorted(f"{RES}/{x}" for x in ("messages.properties", "messages_ko.properties",
                                                  "messages_en_US.properties", "i18n/labels.properties",
                                                  "msg/errors.properties", "msg/errors_ko.properties"))

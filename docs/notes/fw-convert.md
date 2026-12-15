@@ -441,3 +441,37 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   without it stays HEAD's value for value. Known gaps: the time budget is spent in artifact order (later jars get
   `out of time`), and a writer inside the run folder can swap the group folder at the open (no `dir_fd` form on
   Windows).
+
+### The conversion carries the classpath files nothing names, or names them with a reason (2026-12-14, v2.1z-ec).
+- **The conversion carries the classpath files nothing names, or names them with a reason (2026-12-14, v2.1z-ec).**
+  A measurement started the result's war: the cache configuration, the logging configuration, a properties file a
+  class reads itself and an XML a class loads by name were in neither the result nor the war, and the reports only
+  said "a file a carried class reads by itself was not carried". The application ran without its named caches and
+  in Boot's log format; the four files added by hand to the same war were all read. Code
+  `sbmig/fwconvert/rescarry.py` (called by the context carry after the bean and properties files), knowledge section
+  `resources` and four `limits` of `knowledge/fwconvert/context_beans.yml`, contract `docs/INTERFACES.md` "v2.1z-ec",
+  rules `docs/FW-CONVERT.md` 3.8 "Other classpath files", operators `agent-doc/15-framework-conversion.md` 7, fixture
+  `fw-convert-rootless`. Rules to keep:
+  (1) **Every regular file of the project's classpath folders is carried, accounted for by another part, or named
+  with a reason: none is silent.** Nine reasons (`resource:<why>`); a row cap per reason never hides the exact
+  number; a folder skipped by its name inside a classpath folder is a row too. What Maven's resource copying never
+  packages (its default excludes) is not a classpath file: neither carried nor named.
+  (2) **A step that carries "everything else" must list what the other parts already took**, and take that list from
+  the parts themselves (`pipeline.accounted_files`, the context carry's reached files, the datasource step's files),
+  not from folder names. The datasource step's password file was the one the first prototype carried: its values had
+  already gone to the generated settings. **A path another part took is taken at every folder that maps to it**
+  (review: the password file's build-output copy reached the war). The datasource scan may name a stale twin, so
+  the step holds back what looks like the password file, not only the named one: the same bytes, a key the
+  settings took a secret from, the same path in another folder. A properties file a bean names is still carried,
+  password included, by the properties carry.
+  (3) **A "carry everything" step must not make a private classpath file a served one, nor give Boot a second
+  configuration**: Boot's public folders (`static/`, `public/`, `resources/`, `META-INF/resources/`), the
+  `application*` / `bootstrap*` names and the `META-INF` registrations are `excluded` rows. What stands at a target
+  stays: never an overwrite or a merge, case folded, a file / folder clash included. **The classpath of a module is
+  its resources and its classes**: a file at a class's package folder broke the build in review.
+  (4) **The content of a carried file goes nowhere but the file**: rows, journal, logs and reports hold paths and
+  counts; the values sentence of the reports covers these files.
+  (5) **Measure a conversion's result by starting what it built.** The build passed before and after; only
+  `java -jar` on the war showed what was missing, and a control (the files added by hand) showed it was only that.
+  Still not done: a source folder named other than `src`, the pom's `<build><resources>`, a packaging check for the
+  conversion, rewriting a carried logging or cache configuration for the target line.

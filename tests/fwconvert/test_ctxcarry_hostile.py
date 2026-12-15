@@ -136,7 +136,8 @@ def test_files_that_are_not_xml_utf16_or_a_link_out_of_the_tree(tmp_path):
     assert rows(r) == [("context", "unresolved", "classpath:linked.xml"),
                        ("context", "unreadable", "src/main/resources/notxml.xml"),
                        ("context", "unreadable", "src/main/resources/utf16.xml"),
-                       ("context", "unreadable", "src/main/resources/other-root.xml")]
+                       ("context", "unreadable", "src/main/resources/other-root.xml"),
+                       ("resource", "unreadable", "linked.xml")]
     assert r.files == [] and r.errors == []
 
 

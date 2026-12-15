@@ -20,7 +20,14 @@ As-is tree (the upload root holds `APP/`, `DB/`, `DEV/`, `STATIC/` and **no `pom
     it; the properties file the carry copies is the project's own file and keeps it byte for byte, and the hand-over
     item `[DATASOURCE_PASSWORD]` says so;
   * own classes without any framework type (`support/TrackingFormatter`, `support/ParcelSettings`,
-    `util/WeightUtil`, `vo/ParcelVO`): carried; nothing for the port step to ask;
+    `support/CodeTable`, `support/RuleBook`, `util/WeightUtil`, `vo/ParcelVO`): carried; nothing for the port step
+    to ask;
+  * classpath files no bean definition names (`docs/INTERFACES.md` "v2.1z-ec"): `ehcache.xml` (a cache configuration
+    read by a library's convention), `logback.xml` (a logging configuration with the marker `EXAMPLE-LOGBACK`),
+    `codes.properties` (read by `CodeTable` itself) and `rules/parcel-rules.xml` (loaded by name by `RuleBook`): all
+    four are carried byte for byte to the same classpath path of `parcelApp-boot` and are in the war;
+    `application.properties` is the one `resource:excluded` row (Spring Boot would read it beside the generated
+    `application.yml`);
   * `src/main/webapp`: `WEB-INF/web.xml` (root context `classpath:applicationContext.xml`, the dispatcher `action`
     on `*.mvc` with `/WEB-INF/action-servlet.xml`), two JSPs, `css/parcel.css`, `js/parcel.js` with a
     `commonAjax.json` call.

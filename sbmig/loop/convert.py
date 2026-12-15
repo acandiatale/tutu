@@ -40,6 +40,7 @@ FLAG_CONVERTED = "framework-converted"           # 주의 코드가 아니다
 FLAG_UNAVAILABLE = "aborted:convert-unavailable"
 FLAG_FAILED = "aborted:convert-failed"
 QUEUE_CAP = 200                                  # report.json에 넣는 확인 항목 수 상한
+RESOURCES_CAP = 200                              # report.json에 넣는 그 밖의 classpath 파일 경로 수 상한
 CONVERT_DIR = "convert"                          # 실행 폴더 안에서 전환 결과를 두는 폴더
 KEEP_NAMES = (".git", ".sbmig")                  # 작업 트리를 바꿀 때 남기는 이름
 UNAVAILABLE_PREFIX = "framework conversion is not available: "
@@ -698,7 +699,7 @@ def carry_rows(result: Any) -> list[Any]:
 
 def carry_counts(result: Any) -> dict[str, int]:
     """전환 결과에서 옮긴 것의 개수를 반환한다. 옮기기를 하지 않았으면 빈 사전이다.
-    키는 classes, libraries, context_files, beans, properties, aliases, jars다."""
+    키는 classes, libraries, context_files, beans, properties, resources, aliases, jars다."""
     own, ctx = getattr(result, "own", None), getattr(result, "context", None)
     if own is None and ctx is None:
         return {}
@@ -733,6 +734,8 @@ def apply_carry(info: ConversionInfo, result: Any, cfg: Any = None) -> None:
     info.carried_libraries = [str(x) for x in getattr(own, "libraries", None) or []]
     info.carried_jars = sorted(scrub_text(str(v), cfg) for v in (getattr(own, "jars", None) or {}).values())
     info.context_imports = [str(x) for x in getattr(ctx, "imports", None) or []]
+    info.carried_resources = [scrub_text(str(x), cfg) for x in (getattr(ctx, "resources", None) or [])[:RESOURCES_CAP]]
+    info.carried_logging = [scrub_text(str(x), cfg) for x in getattr(ctx, "logging", None) or []]
     info.own_module = str(getattr(own, "module", "") or "")
     # web.xml 행이 이름으로 가리키는 클래스의 행은 줄이지 않는다
     keep = {str(r.get("cls") or "") for r in (info.web_xml or []) if isinstance(r, dict)}
@@ -740,11 +743,16 @@ def apply_carry(info: ConversionInfo, result: Any, cfg: Any = None) -> None:
     kept = dict(getattr(ctx, "datasource_kept", None) or {}) if ctx is not None else {}
     # 두 번째 호출에서도 앞 호출의 값이 남지 않게 늘 새로 채운다
     info.datasource_kept = {str(k): scrub_text(str(v or ""), cfg) for k, v in kept.items()}
-    info.own_left_total = len(rows)
     by_key: dict[str, int] = {}
     for r in rows:
         k = carry.count_key(r)
         by_key[k] = by_key.get(k, 0) + 1
+    # 그 밖의 파일 옮기기는 이유마다 행 수를 줄인다. 정확한 개수는 left_counts에 있다
+    exact = {str(k): int(v) for k, v in (getattr(ctx, "left_counts", None) or {}).items()}
+    info.own_left_listed = {k: by_key.get(k, 0) for k, v in sorted(exact.items()) if v > by_key.get(k, 0)}
+    by_key.update(exact)
+    info.own_left_total = len(rows) + sum(v - info.own_left_listed[k] for k, v in exact.items()
+                                          if k in info.own_left_listed)
     info.own_left_counts = dict(sorted(by_key.items()))
 
 
@@ -765,6 +773,10 @@ def carry_record(result: Any, cfg: Any = None) -> dict[str, Any]:
                  "files": {scrub_text(k, cfg): scrub_text(v, cfg)
                            for k, v in sorted((getattr(own, "jars", None) or {}).items())}},
         "context_imports": [scrub_text(str(x), cfg) for x in getattr(ctx, "imports", None) or []],
+        "resources": {"files": {scrub_text(k, cfg): scrub_text(str((getattr(ctx, "sources", None) or {}).get(k, "")), cfg)
+                                for k in getattr(ctx, "resources", None) or []},
+                      "logging": [scrub_text(str(x), cfg) for x in getattr(ctx, "logging", None) or []],
+                      "left": {str(k): int(v) for k, v in sorted((getattr(ctx, "left_counts", None) or {}).items())}},
         "framework": {"packages": len(getattr(fw, "packages", None) or ()),
                       "prefixes": list(getattr(fw, "prefixes", None) or ()),
                       "by_name": bool(getattr(fw, "by_name", False)),

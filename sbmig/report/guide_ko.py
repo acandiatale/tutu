@@ -119,6 +119,7 @@ from .markdown import NOT_SCANNED as CARRY_NOT_SCANNED
 from .markdown import IN_RESULT_KEYS as CARRY_IN_RESULT, REGISTERED_TWICE as CARRY_REGISTERED_TWICE
 from .markdown import WITHHELD_NAME as CARRY_WITHHELD
 from .markdown import settings_carried, kept_placeholders
+from .markdown import resource_paths
 from .markdown import (PORT_ASSUMPTIONS_MAX, PORT_LIST_MAX, PORT_TEXT_MAX, not_restored_count, port_counts,
                        port_facts_unread, port_left_groups, port_members, port_recorded, port_rows,
                        port_shown_totals)
@@ -1048,7 +1049,46 @@ CARRY_WHY_KO: dict[str, tuple[str, str, str]] = {
         "전환이 만든 파일과 경로가 겹친 properties 파일",
         "전환이 만든 파일이 같은 경로에 있어 원본 파일은 옮기지 않았습니다. 두 파일을 비교해 필요한 키를 합쳐 주세요.",
         "관련 이름"),
+    "resource:excluded": (
+        "결과에 옮기지 않기로 정해 둔 이름의 파일",
+        "Spring Boot가 생성한 설정과 함께 읽거나, 클래스를 등록하거나, 웹 화면으로 그대로 내보내는 이름이라서 옮기지 "
+        "않았습니다. 필요한 내용이 있으면 결과 프로젝트의 설정에 직접 옮겨 주세요.", "맞은 규칙"),
+    "resource:collision": (
+        "결과에서 경로가 겹친 클래스패스 파일",
+        "결과 프로젝트의 같은 클래스패스 경로에 이미 다른 파일이나 폴더가 있어서 옮기지 않았습니다(전환이 만든 파일, 먼저 "
+        "옮긴 파일이나 클래스, 다른 클래스패스 폴더에 있던 내용이 다른 파일). 이 파일이 놓일 경로의 폴더가 결과에서는 파일인 경우도 "
+        "같습니다. 두 파일을 비교해 필요한 내용을 합쳐 주세요.", "남긴 파일"),
+    "resource:too-large": (
+        "너무 커서 옮기지 않은 클래스패스 파일",
+        "파일 하나의 크기 한도를 넘어서 옮기지 않았습니다. 필요한 파일이면 결과 프로젝트의 같은 경로에 직접 넣어 주세요.",
+        "관련 이름"),
+    "resource:limit": (
+        "개수나 전체 크기 한도 때문에 옮기지 않은 클래스패스 파일",
+        "옮기는 파일의 개수나 전체 크기가 한도를 채워서 나머지는 옮기지 않았습니다. 필요한 파일은 결과 프로젝트의 같은 경로에 "
+        "직접 넣어 주세요.", "관련 이름"),
+    "resource:unreadable": (
+        "읽지 못한 클래스패스 파일",
+        "링크이거나 일반 파일이 아니거나 읽을 수 없어서 옮기지 않았습니다. 원본 파일을 확인해 주세요.", "관련 이름"),
+    "resource:backup": (
+        "읽지 않은 백업 폴더의 클래스패스 폴더",
+        "프로젝트의 클래스패스 폴더가 따로 있어서 백업 폴더로 보이는 곳의 클래스패스 폴더는 읽지 않았습니다. 그 안의 파일이 "
+        "필요하면 결과 프로젝트의 같은 경로에 직접 넣어 주세요.", "들어 있는 파일 수"),
+    "resource:mapper": (
+        "변환하지도 옮기지도 않은 SQL mapper 파일",
+        "어느 변환기도 읽지 않은 SQL mapper 파일이나 그 설정 파일이라서 변환하지도 옮기지도 않았습니다. 이 파일을 읽는 "
+        "클래스가 있으면 결과 프로젝트에 직접 넣어 주세요.", "관련 이름"),
+    "resource:datasource-copy": (
+        "DB 접속 설정 파일로 보이는 파일",
+        "DB 접속 설정을 가져온 파일과 내용이 같거나, 비밀번호를 가져온 키를 적어 두었거나, 다른 폴더에서 그 파일과 같은 "
+        "클래스패스 경로에 있어서 옮기지 않았습니다. 비밀번호가 결과에 복사되지 않게 하려는 것입니다. 필요한 파일이면 값을 "
+        "확인한 뒤 결과 프로젝트에 직접 넣어 주세요.", "관련 이름"),
+    "resource:skipped-folder": (
+        "이름 때문에 읽지 않은 폴더",
+        "빌드 결과물이나 도구가 쓰는 폴더와 이름이 같아서, 클래스패스 폴더 안에 있어도 읽지 않았습니다. 그 안의 파일이 "
+        "필요하면 결과 프로젝트의 같은 경로에 직접 넣어 주세요.", "관련 이름"),
 }
+# 옮긴 그 밖의 클래스패스 파일을 이름으로 보여 줄 최대 개수
+CARRY_RESOURCES_MAX_KO = 30
 def _carry_row_ko(key: str, row: dict[str, str]) -> str:
     """옮기지 않은 행 하나를 목록 한 줄로 만든다. 이름만 쓰고 값은 쓰지 않는다."""
     parts = []
@@ -1216,6 +1256,15 @@ def carry_lines(r: RunReport) -> list[str]:
             L.append(f"- 뺀 Bean의 이름을 계속 쓸 수 있도록 별칭(alias) {n['aliases']}개를 넣었습니다.")
         if n["properties"]:
             L.append(f"- properties 파일 {n['properties']}개: Bean 설정 파일이 읽는 파일을 같은 클래스패스로 옮겼습니다.")
+        res_files, res_logging = resource_paths(r)
+        if n["resources"]:
+            line = (f"- 그 밖의 클래스패스 파일 {n['resources']}개: Bean 설정 파일이 이름을 적지 않은, 프로젝트의 클래스패스 "
+                    f"폴더에 있던 파일을 {module}의 같은 클래스패스 경로에 그대로 옮겼습니다.")
+            if res_files:
+                shown = ", ".join(md_span(x, 200) for x in res_files[:CARRY_RESOURCES_MAX_KO])
+                rest = n["resources"] - min(len(res_files), CARRY_RESOURCES_MAX_KO)
+                line += f" 옮긴 파일: {shown}" + (f" 외 {rest}개." if rest > 0 else ".")
+            L.append(line)
         jars = [str(x) for x in (getattr(c, "carried_jars", None) or []) if str(x).strip()]
         if n["jars"] or jars:
             line = (f"- 프로젝트 안 jar {max(n['jars'], len(jars))}개: 어떤 pom에도 선언되지 않고 프로젝트 폴더에 들어 있던 "
@@ -1228,12 +1277,19 @@ def carry_lines(r: RunReport) -> list[str]:
                      "jar가 있으면 「확인해 주세요」의 「프로젝트에 포함된 jar」 항목에 적혀 있습니다.")
             L.append(line)
         L.append("")
-        if settings_carried(r):
+        if res_logging:
+            L += ["로그 설정 파일(" + ", ".join(md_span(x, 200) for x in res_logging) + ")도 적힌 그대로 옮겼습니다. 이 "
+                  "파일이 가리키는 클래스나 경로(결과 프로젝트에 없는 라이브러리의 클래스, 예전 서버의 폴더 등)는 결과에 없을 수 "
+                  "있으니, 처음 시작할 때 로그가 어디에 남는지 확인해 주세요.", ""]
+        if n["resources"]:
+            L += ["옮긴 Bean 설정 파일, properties 파일, 그 밖의 클래스패스 파일에 적힌 값은 비밀번호까지 올린 파일 그대로 "
+                  "결과에 들어 있습니다. 결과 프로젝트도 올린 프로젝트와 같은 방법으로 다뤄 주세요.", ""]
+        elif settings_carried(r):
             L += ["옮긴 Bean 설정 파일과 properties 파일에 적힌 값은 비밀번호까지 올린 파일 그대로 결과에 들어 있습니다. 결과 "
                   "프로젝트도 올린 프로젝트와 같은 방법으로 다뤄 주세요.", ""]
         if n["classes"]:
-            L += ["옮긴 클래스가 스스로 읽는 파일(어떤 Bean 설정 파일도 이름을 적지 않은 properties 파일이나 다른 파일)은 "
-                  "옮기지 않았고 어느 목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다.", ""]
+            L += ["옮긴 클래스가 클래스패스 폴더가 아닌 다른 폴더나 서버의 경로에서 읽는 파일은 옮기지 않았고 어느 목록에도 "
+                  "없습니다. 그런 파일은 원본 프로젝트에 있습니다.", ""]
         for g in scanned:
             group = _carry_group_ko(*g)
             if g[0] == "class:not-scanned" and getattr(c, "forced", False) and len(group) > 2:

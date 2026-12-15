@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap desc="parcels" xmlns="http://example.invalid/query">
+  <query id="parcel.getList" isNamed="true"><![CDATA[ SELECT PARCEL_NO, GRAMS FROM TB_PARCEL WHERE DEPOT = :depot ]]></query>
+  <query id="parcel.save" isNamed="false"><![CDATA[ INSERT INTO TB_PARCEL (PARCEL_NO, GRAMS) VALUES (?, ?) ]]></query>
+</queryMap>

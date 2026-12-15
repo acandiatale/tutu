@@ -2234,6 +2234,11 @@ class ConversionInfo(BaseModel):
     # 어떤 pom에도 선언되지 않아 그대로 복사한 프로젝트 안 jar. 결과 프로젝트 기준 경로다
     carried_jars: list[str] = Field(default_factory=list)
     context_imports: list[str] = Field(default_factory=list)     # 애플리케이션이 불러오는 빈 설정 위치
+    # classpath 폴더의 그 밖의 파일을 옮긴 결과 경로. 최대 200개다. 개수는 carried의 resources다
+    carried_resources: list[str] = Field(default_factory=list)
+    carried_logging: list[str] = Field(default_factory=list)    # 옮긴 파일 가운데 로그 설정 파일의 classpath 경로
+    # 행 수를 줄여 기록한 "종류:이유"의 기록한 행 수. 줄이지 않은 묶음은 없다
+    own_left_listed: dict[str, int] = Field(default_factory=dict)
     own_module: str = ""                           # 옮긴 클래스를 둔 모듈 디렉터리
     # 원본에 있지만 옮기지 않은 것. 행마다 kind, name, why, cls, file, ref를 둔다. 값은 넣지 않고 이름만 넣는다
     # 종류와 이유 코드는 sbmig.fwconvert.carry에 있다

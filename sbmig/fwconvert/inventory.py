@@ -217,7 +217,7 @@ def _is_mapper_candidate(rel: str, name: str, rules: ConvertRules) -> bool:
     return bool(word) and word in rel.lower() and _ext(name) in exts
 
 
-def _walk(root: Path, errors: list[str]):
+def _walk(root: Path, errors: list[str], pruned: list[Path] | None = None):
     def unreadable(err: OSError) -> None:
         # 목록을 읽지 못한 폴더는 건너뛰고 errors에 남긴다
         where = Path(err.filename) if err.filename else root
@@ -228,8 +228,11 @@ def _walk(root: Path, errors: list[str]):
         errors.append(f"{rel}: cannot read the folder ({err.strerror or err})")
 
     for cur, dirs, files in os.walk(root, onerror=unreadable, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         base = Path(cur)
+        if pruned is not None:
+            # 이름 때문에 들어가지 않는 폴더를 알려 준다. 돌려주는 항목은 바뀌지 않는다
+            pruned.extend(base / d for d in sorted(dirs) if d in SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for d in dirs:
             if (base / d).is_symlink():
                 yield base / d, True

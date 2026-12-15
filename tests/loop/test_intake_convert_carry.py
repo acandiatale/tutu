@@ -59,7 +59,7 @@ def test_a_carried_run_records_flags_lines_journal_and_the_whole_list(cfg, tmp_p
     report = _orch(cfg, ws).run(stop_after=Phase.INTAKE)
     conv = report.conversion
     assert conv.carried == {"classes": 1, "libraries": 1, "context_files": 2, "beans": 7, "properties": 1,
-                            "aliases": 1, "jars": 0}
+                            "resources": 0, "aliases": 1, "jars": 0}
     assert conv.carried_jars == []
     assert conv.carried_libraries == ["org.apache.commons:commons-lang3"]
     assert conv.context_imports == ["classpath:applicationContext.xml"] and conv.own_module == "myShop-boot"

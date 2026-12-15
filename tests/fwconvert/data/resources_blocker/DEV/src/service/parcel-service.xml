@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A service with a router: URL /api/parcel/{transition}. -->
+<service name="parcel-service">
+  <activity name="list" class="com.example.fw.activity.ExampleMyBatisSearch">
+    <property name="sql-key" value="parcel.getList"/>
+    <property name="result-key" value="rows"/>
+  </activity>
+  <activity name="store" class="com.example.fw.activity.ExampleMyBatisUpdate">
+    <property name="sql-key" value="parcel.save"/>
+  </activity>
+  <activity name="router" class="com.example.fw.activity.ExampleDefaultRouter">
+    <transition name="find" value="list"/>
+    <transition name="save" value="store"/>
+  </activity>
+</service>

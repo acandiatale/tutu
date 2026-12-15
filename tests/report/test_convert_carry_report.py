@@ -77,7 +77,8 @@ def handover_lines() -> list[str]:
     """Real hand-over lines of the carry (also fed to tests/report/test_report_i18n.py)."""
     full = record(left_rows(), CARRIED)
     return [carry.carried_line(CARRIED, "shopApp-boot"), carry.carried_line({}, "x-boot"),
-            carry.left_line(full["own_left_total"], full["own_left_counts"]), carry.left_line(0, {})]
+            carry.left_line(full["own_left_total"], full["own_left_counts"]), carry.left_line(0, {}),
+            carry.left_line(3, {"resource:excluded": 2, "class:uses-framework": 1})]
 
 
 def carry_report(rec: dict | None = None, **kw):
@@ -154,8 +155,9 @@ def test_start_up_was_not_tried_is_said_once_with_the_three_causes():
     assert ("보통 넷 가운데 하나입니다. 결과 프로젝트에 없는 라이브러리, 새 버전에서 없어진 클래스, 원래 서버에서 받던 "
             "값(JNDI, 시스템 속성, 프로젝트 밖의 파일), 아래 목록의 Bean을 `@Autowired`, `@Qualifier`, `@Resource`로 주입받는 "
             "옮긴 클래스입니다.") in block
-    assert block.count("옮긴 클래스가 스스로 읽는 파일(어떤 Bean 설정 파일도 이름을 적지 않은 properties 파일이나 다른 "
-                       "파일)은 옮기지 않았고 어느 목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다.") == 1
+    assert block.count("옮긴 클래스가 클래스패스 폴더가 아닌 다른 폴더나 서버의 경로에서 읽는 파일은 옮기지 않았고 어느 "
+                       "목록에도 없습니다. 그런 파일은 원본 프로젝트에 있습니다.") == 1
+    assert "스스로 읽는 파일" not in block
     part = block[block.index(f"### {guide_ko.CARRIED_TITLE_KO}"):block.index(f"### {guide_ko.CONVERT_CHECK_TITLE}")]
     assert "비워 둔" not in part and "환경 변수" not in part
     assert "아래 목록을 먼저 찾아 보고" in block
@@ -166,8 +168,9 @@ def test_start_up_was_not_tried_is_said_once_with_the_three_causes():
     assert "a value the application used to get from its server (JNDI, a system property, a file outside the project)" \
         in en and "withheld" not in en
     assert ", and a carried class that takes (`@Autowired`, `@Qualifier`, `@Resource`) a bean listed below." in en
-    assert en.count("A file a carried class reads by itself (a properties or other file no bean definition file names) "
-                    "was not carried and is in no list; it is in the original project.") == 1
+    assert en.count("A file a carried class reads from a folder that is not one of the project's classpath folders, "
+                    "or by a path on the server, was not carried and is in no list; it is in the original project.") == 1
+    assert "reads by itself" not in en
     assert "- Properties files: 2\n" in en
 
 
@@ -258,7 +261,8 @@ def test_pinned_sample_of_a_full_record():
 
 # ------------------------------------------------------------------------------------------- lines and flags
 def test_hand_over_lines_read_in_korean_from_the_real_output():
-    carried_en, carried_zero, left_en, left_zero = handover_lines()
+    carried_en, carried_zero, left_en, left_zero, left_resources = handover_lines()
+    assert "클래스패스 파일 2건" in tr_line("ko", left_resources)
     assert tr_line("ko", carried_en) == (
         "원본 프로젝트가 직접 만든 코드와 설정을 결과 프로젝트의 모듈(`shopApp-boot`)에 옮겼습니다. 클래스 17개, 라이브러리 2개, "
         "Bean 설정 파일 2개(Bean 11개), properties 파일 2개입니다. 애플리케이션은 시작해 보지 않았습니다. 위 사내 규정 "
