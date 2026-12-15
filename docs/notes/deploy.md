@@ -106,3 +106,58 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   running pod keeps the grace, a running remediation resume is never deleted). Past `SBMIG_JOB_PENDING_NOTICE_S` (300 since 2026-11-18, the user: "5분 넘게 생성 안되면 띄우도록 하자" — a healthy pod needs over 3 minutes there; 0 = off)
   Main tells the page why the pod does not start (waiting reason, `PodScheduled=False`, pod events via `K8sClient.pod_events`;
   `status().job.pending`, journal `job_pod_pending`) and never acts on it; contract `docs/INTERFACES.md` "v2.1z-aq".
+
+### A PostgreSQL pod beside the agent, which nothing in sbmig uses yet (2026-12-16, v2.1z-eh)
+- **A PostgreSQL pod beside the agent, which nothing in sbmig uses yet (2026-12-16, v2.1z-eh).** The user asked for a
+  PostgreSQL image with its data on a PVC ("postgresql 이미지 하나 추가해주고 데이터 마운트는 pvc에다"), as the base for a
+  page that shows each signed-on person only the projects they registered. That page is NOT built: no `sbmig/` code
+  connects, 40 / 81 / `sbmig-env` carry no database value, and Invariant 3 stands (the knowledge base stays file-based;
+  this database is for the web's own records). Files: `deploy/k8s/60-postgres.yaml` (Service + StatefulSet `sbmig-db`,
+  one replica), the claim `sbmig-db` in `10-storage.yaml`, the Secret `sbmig-db` in `30-secret.example.yaml`, README §8,
+  ENV.md §10, `tests/deploy/test_postgres_manifest.py`.
+  What was measured, and on what: the official image's start script and documentation were read (fetched 2026-12-16;
+  tags then: 19.0, 18.7, 17.12, 16.16, 15.20); the container settings were run with Docker on `postgres:16-alpine` and
+  `postgres:19` (uid 1000, first initialisation, restart on the same data, group-writable data folder put back to 0700
+  by the start script, password checked from a second container); the manifest itself was applied to a throwaway k3s
+  (storage class swapped to `local-path`, image `postgres:17`): pod ready, two client pods connected at once through
+  the Service name, a wrong password refused, the pod deleted and the row still there, `\password` then the old value
+  refused. After the review the README's procedures were followed on a second k3s as written: the Secret made twice
+  (`AlreadyExists`), the password change with the Secret replaced through `--dry-run=client -o yaml | kubectl apply`,
+  a dump checked with `grep -c` (a dump of 17 ends with an `\unrestrict` line, so reading the last two lines does
+  not show the completion marker), the tag alone changed to 19 (`database files are incompatible with server`,
+  CrashLoopBackOff; tag put back and the pod deleted: ready, row kept), then the major-version order (60 down: the
+  claim stays Bound; claim deleted and made again; 19 up; restore with `ON_ERROR_STOP`: row there). The restore the
+  README gives (`psql -1 -v ON_ERROR_STOP=1 … -f -`) was run with Docker on 16: a dump with a failing last statement
+  leaves nothing behind, and the good dump then goes in whole.
+  NOT measured: NFS (`nfs-csi`), the company registry, a node failure.
+  Rules that came out of it:
+  (1) **The data folder is a folder below a mount of our own** (`/pgdata` → `PGDATA=/pgdata/db`), never the image's
+  place: the image declares a volume at `/var/lib/postgresql/data` up to 17 and at `/var/lib/postgresql` from 18, and
+  containerd mounts a throwaway volume there (seen in k3s with 17: a separate, empty mount). With `PGDATA` set to
+  anything else the start script's "old data" check of 18+ does not run.
+  (2) **Every probe names the account** (`pg_isready -U … -d …` through `sh -c`): uid 1000 has no passwd entry in the
+  image, and on the Debian image `pg_isready` without `-U` answers "no attempt" (exit 3) while the server is up. The
+  probe asks 127.0.0.1 because the first initialisation's temporary server opens no TCP port.
+  (3) **The database pod never carries `app: sbmig`**: the web Service (50) selects that label, and Job pods carry it.
+  (4) **The claim is not in the file that is taken down**: `kubectl delete -f 60-postgres.yaml` must leave the data.
+  (5) **A Service name makes environment variables**: Kubernetes puts `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT=tcp://…`
+  and six more into every pod of the namespace that starts later. They are not compared between the web pod and Job
+  pods (`env_pin_names` takes names with `__` or a section name; pinned by a test), but a setting of our own must never
+  be named `SBMIG_DB_PORT` or `SBMIG_DB_SERVICE_*`.
+  (6) The password of the Secret is applied once, at the first initialisation; `127.0.0.1` inside the pod is `trust`
+  (the image's `pg_hba.conf`), so a check from inside the pod proves nothing about the password.
+  (7) **Nothing but the StatefulSet keeps a second engine off the data.** ReadWriteOnce is not enforced across nodes
+  by an NFS class, and PostgreSQL's lock file does not see across containers (the engine is PID 1 in each, so the file
+  looks like its own stale one). Hence the README rule: never force-delete `sbmig-db-0`.
+  (8) `POSTGRES_USER` is given to `initdb --username`, so the account `sbmig` is the superuser of this database.
+  The image's stop signal (SIGINT, a fast shutdown) was read from the image configuration with `docker inspect`, not
+  from the fetched files. Seen and left: `/dev/shm` stays at the container default (64 MB; the image's documentation
+  names `could not resize shared memory segment` for large parallel queries); `fsGroup` may make the kubelet walk the
+  volume at every start (`fsGroupChangePolicy` is not set, as in the web pod); the reviewer's finding that a first
+  initialisation killed after `initdb` leaves a ready pod without the database or without the `pg_hba.conf` host line
+  is answered by a README sentence only.
+  For the code that will use it: the image needs a PostgreSQL driver (a new wheel through the company's PyPI proxy);
+  only the web pod needs a connection for a per-person list (Job pods write run folders, not the database); **the web
+  application must connect with a role of its own that is not a superuser** (a superuser passes row-level security
+  and can run `COPY … TO PROGRAM`), and a backup then also needs the roles (`pg_dumpall --roles-only`; `pg_dump`
+  does not write them).

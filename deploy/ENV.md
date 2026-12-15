@@ -208,3 +208,18 @@ kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             
 | `SBMIG_CONFIG` | `/app/config/artifacts.yml` | `sbmig run` 에 넘길 설정 파일. 이미지에 구운 회사 파일이며, 여러 개면 빈칸으로 나눈다 |
 | `SBMIG_FAIL_JOB_ON_BUILD_FAIL` | `0` | `1` 이면 마지막 빌드가 실패한 실행도 Job 을 실패(종료 코드 2)로 끝낸다. `0` 이면 빌드가 실패해도 결과를 올리다 실패하지 않은 한 Job 은 성공으로 끝난다. 81 틀에도 같은 줄이 있다(Worker 가 읽는다) |
 | `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` / `GIT_COMMITTER_NAME` / `GIT_COMMITTER_EMAIL` | `sbmig` / `sbmig@company.example` | 이 Job 이 만드는 커밋에 작성자로 남는 이름과 메일. git 서버에 커밋 작성자로 쓸 이름이나 메일이 정해져 있으면 그 값으로 바꾼다 |
+
+## 10. PostgreSQL 파드(60)의 값
+
+`60-postgres.yaml` 의 `env` 에 적힌 값이다. sbmig 이 아니라 공식 postgres 이미지가 읽는다. sbmig 은 아직 이 DB 에 접속하지 않으므로 `sbmig-env` 와
+81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
+
+| 변수 | 값 | 뜻 |
+|---|---|---|
+| `POSTGRES_USER` | `sbmig` | 데이터 폴더를 처음 만들 때 만드는 계정 |
+| `POSTGRES_DB` | `sbmig` | 그때 만드는 DB |
+| `POSTGRES_PASSWORD` | Secret `sbmig-db` | 그 계정의 비밀번호. 처음 한 번만 적용된다(README §8 "비밀번호 바꾸기"). ConfigMap 이나 이미지에 두지 않는다 |
+| `PGDATA` | `/pgdata/db` | 데이터 폴더. PVC `sbmig-db` 를 `/pgdata` 에 마운트하고 그 안의 하위 폴더를 쓴다. 고치지 않는다 |
+
+Service `sbmig-db` 가 생긴 뒤에 뜨는 같은 namespace 의 파드에는 쿠버네티스가 `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT`(값은 `tcp://<ip>:5432` 모양) 같은
+변수 8 개를 넣는다. sbmig 은 설정으로 쓰지 않고 환경 변수 대조에도 들어가지 않는다. `sbmig-env` 의 새 이름이 이것들과 겹치지 않게 한다.

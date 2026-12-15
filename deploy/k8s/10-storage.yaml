@@ -1,4 +1,4 @@
-# 에이전트의 영속 상태 — 이미지 안에는 두지 않는다. 웹 UI 에이전트(40-deployment)와 Job 파드(81-web-job.template)가 같이 쓴다.
+# 에이전트의 영속 상태 — 이미지 안에는 두지 않는다. 아래 sbmig-data 는 웹 UI 에이전트(40-deployment)와 Job 파드(81-web-job.template)가 같이 쓴다.
 # 회사 값(2026-11-09, 인프라팀): namespace `agent`, 스토리지 클래스 `nfs-csi`(NFS CSI 드라이버 — ReadWriteMany 지원). Job 디스패치 모드
 # (README §3)에서는 웹 파드와 Job 파드가 이 볼륨을 동시에 마운트하므로 ReadWriteMany 다. 다른 클러스터면 이 세 값만 바꾼다
 # (RWX 가 안 되는 클래스면 RWO 로 두고 Job 템플릿과 Deployment 의 hostname nodeSelector 로 같은 노드에 고정).
@@ -16,3 +16,23 @@ spec:
       storage: 100Gi             # NFS 는 PVC 별 용량을 강제하지 않는다 — 이름뿐인 값
   storageClassName: nfs-csi
 # .m2(Maven 로컬 저장소)가 NFS 에서 너무 느리면 .m2 만 따로 볼륨을 주고 40 과 81 에 같은 경로 /data/.m2 로 마운트한다
+---
+# PostgreSQL(60-postgres.yaml)의 데이터. 60 과 따로 두어서, 60 을 내려도 데이터가 남는다. 이 PVC 를 지우면 DB 의 데이터가 없어진다.
+# 저장소 클래스는 위와 같은 회사 값 `nfs-csi` 다. DB 는 파드 하나만 쓰므로 ReadWriteOnce 로 둔다.
+# ReadWriteOnce 는 NFS 에서 두 파드가 같이 여는 것을 막아 주지 않는다. 막는 것은 60 의 StatefulSet(replicas 1)이다.
+# NFS 에 DB 를 둘 때 인프라팀에 확인할 것(PostgreSQL 설명서):
+#   - 마운트 옵션이 hard 일 것. 설명서가 꼭 필요하다고 하는 것은 이것 하나다. soft 면 네트워크가 잠깐 끊길 때 DB 가 I/O 오류를 낸다.
+#   - NFS 서버의 export 가 sync 일 것. 설명서가 꼭 쓰라고 권한다. 아니면 서버가 꺼질 때 데이터가 깨질 수 있다.
+# 블록 저장소 클래스가 있으면 DB 에는 그쪽이 더 맞다. 그때는 `storageClassName` 한 줄만 바꾼다.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sbmig-db
+  namespace: agent
+  labels: {app: sbmig-db}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi              # NFS 는 PVC 별 용량을 강제하지 않는다. 이름뿐인 값이다
+  storageClassName: nfs-csi

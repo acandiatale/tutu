@@ -92,9 +92,9 @@ docker run --rm <registry>/sbmig:<tag> python -m sbmig.cli --help
 멈춘다(`/app/config/artifacts.yml`, UI 설정 목록에 나옴). PC 경로가 든 키는 매니페스트 `env`가 덮어쓴다: `SBMIG_KB__DIR=/data/kb-v2`(웹 파드),
 `SBMIG_BUILD__SETTINGS_FILE=/data/.m2/settings.xml`, `SBMIG_BUILD__JAVA_HOME=/opt/java21`, `SBMIG_BUILD__MVN=mvn`, `SBMIG_BUILD__LOCAL_REPO=/data/.m2/repository`,
 `SBMIG_SCRIPT__PYTHON=null`, 웹 파드의 `SBMIG_LLM__RECORD_DIR=${LLM_RECORD_DIR:-}`(`tests/deploy/test_manifests.py`가 세 매니페스트에서 지킨다).
-설정을 바꾸려면 이미지를 다시 만든다(숫자 손잡이는 `sbmig-env`). 이미지 밖: ConfigMap `deploy/k8s/20-configmap.yaml`(`sbmig-config` = settings.xml 원본,
-`/data/.m2`로 한 번 복사; `sbmig-env` = 환경 변수), Secret 견본 `deploy/k8s/30-secret.example.yaml`(사본 `deploy/k8s/30-secret.yaml`, git-ignore): `sbmig-llm`
-(= PC의 `.env` + `SBMIG_WEB_TOKEN`), `sbmig-git`. 자원: OpenRewrite `openrewrite.jvm_args`(`-Xmx4g`) 때문에 메모리 6~8 GiB, CPU 2~4.
+설정을 바꾸려면 이미지를 다시 만든다(숫자 손잡이는 `sbmig-env`). 이미지 밖: ConfigMap `20-configmap.yaml`(`sbmig-config` = settings.xml 원본,
+`/data/.m2`로 한 번 복사; `sbmig-env` = 환경 변수), Secret 견본 `deploy/k8s/30-secret.example.yaml`(사본 `30-secret.yaml`, git-ignore): `sbmig-llm`
+(= PC의 `.env` + `SBMIG_WEB_TOKEN`), `sbmig-git`, `sbmig-db`. 자원: OpenRewrite `openrewrite.jvm_args`(`-Xmx4g`) 때문에 메모리 6~8 GiB, CPU 2~4.
 
 ## 5. 쿠버네티스의 두 모양
 
@@ -105,13 +105,14 @@ docker run --rm <registry>/sbmig:<tag> python -m sbmig.cli --help
 둔다. 웹 파드와 `80`의 Job은 `envFrom`으로 읽고, 웹 파드가 만드는 Job(`81` 틀)은 키마다 `configMapKeyRef` / `secretKeyRef` 한 줄이다. `sbmig-env`에
 새 키를 더하면 `81`에도 한 줄(같은 테스트가 본다). 전체 표는 `deploy/ENV.md`, `deploy/README.md` "env 목록". 모르는 키는 시작 로그 `config: … is not a known key`.
 
-`deploy/k8s/10-storage.yaml`(PVC 하나: `/data` = 업로드·실행·KB·LLM 기록·`.m2`), `20-configmap`, `30-secret`, `deploy/k8s/40-deployment.yaml`
+`deploy/k8s/10-storage.yaml`(PVC 둘: `/data` = 업로드·실행·KB·LLM 기록·`.m2`, DB는 `sbmig-db`), `20-configmap`, `30-secret`, `40-deployment.yaml`
 (replica 1, Recreate: 실행 큐가 프로세스 안에 있고 두 번째 웹 파드는 감지되지 않으니 바꾸지 않는다; `tcpSocket` 프로브: 인증 없는 health 경로가 없음),
-`deploy/k8s/50-service.yaml`.
+`50-service.yaml`, `60-postgres.yaml`(PostgreSQL, 아직 쓰지 않는다).
 
 ```bash
-kubectl apply -f deploy/k8s/10-storage.yaml -f deploy/k8s/20-configmap.yaml -f deploy/k8s/30-secret.yaml
-kubectl apply -f deploy/k8s/40-deployment.yaml -f deploy/k8s/50-service.yaml
+cd deploy/k8s
+kubectl apply -f 10-storage.yaml -f 20-configmap.yaml -f 30-secret.yaml
+kubectl apply -f 40-deployment.yaml -f 50-service.yaml
 kubectl exec deploy/sbmig -- python -m sbmig.cli llm-probe
 ```
 

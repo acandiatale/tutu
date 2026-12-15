@@ -2748,3 +2748,20 @@ Spring's removed adapter. One text served three different situations. Contract `
 | Seen and left | `sbmig analyze` passes no run flags to `boot_app` (counts only); a project uploaded on Spring Boot 1 gets the sentence that names Spring Boot 2; an MSA's evidence file is not tied to its Spring Boot service; a name in any XML text outside comments is doubt, so a logging configuration that names the package (a logger name) gives the mention doubt with the general follow-up; an XML in UTF-16 is not matched by the coarse pass; `mention_globs` is the knowledge file's choice (only `*.java` and paths are refused) | `docs/INTERFACES.md` v2.1z-eg Limits | open (seen, left) |
 | Other libraries | `hibernate-ehcache` and the like still show their general notice | `docs/INTERFACES.md` v2.1z-eg Limits | open (not built, not asked) |
 | The real run | the user's run on the fixed code | not run yet | open (the user) |
+
+## Status — 2026-12-16, a PostgreSQL pod beside the agent, not yet used by it (v2.1z-eh)
+
+The user asked for a PostgreSQL image with its data on a PVC, as the base for a page that shows each signed-on person
+only their own projects. This increment is the deployment only: no `sbmig/` code connects to the database, and applying
+the manifest changes nothing about a migration. Notes: `docs/notes/deploy.md`; operators: `deploy/README.md` §8.
+
+| Item | What | Evidence | State |
+|---|---|---|---|
+| The pod | `deploy/k8s/60-postgres.yaml`: Service + StatefulSet `sbmig-db` (one replica, uid 1000 like the web pod, `PGDATA=/pgdata/db` on a mount of its own, password from the Secret `sbmig-db`, probes that name the account); the official image unchanged, image line a placeholder | `tests/deploy/test_postgres_manifest.py` (11 tests) | built |
+| The data | the claim `sbmig-db` (`nfs-csi`, ReadWriteOnce) lives in `10-storage.yaml`, so taking 60 down leaves the data | `test_taking_the_database_manifest_down_does_not_delete_the_data` | built |
+| Run for real, locally | Docker: `postgres:16-alpine` and `postgres:19` as uid 1000 (first start, restart on the same data, password from a second container); a throwaway k3s with the manifest applied (`local-path`, `postgres:17`): ready, two client pods at once through the Service, wrong password refused, pod deleted and the row kept, password change | this session's commands; nothing of it is kept in the repository | measured |
+| The Service's injected variables | `SBMIG_DB_*` variables Kubernetes derives from the Service name do not enter the web pod / Job pod comparison | `test_the_variables_kubernetes_derives_from_the_service_name_are_not_compared_between_pods` | built |
+| Documents | `deploy/README.md` §8 (values, apply and check commands, what to do when it does not start, password, backup, versions), `deploy/ENV.md` §10, `agent-doc/09-deploy-and-ops.md`, `docs/notes/deploy.md` | `tests/docs`, `tests/deploy` | built |
+| NFS | PostgreSQL's manual requires a `hard` mount and strongly recommends a `sync` export; whether `nfs-csi` at the company gives both, and whether uid 1000 owns what it creates there, is not known | README §8, the claim's comment | open (the infrastructure team) |
+| The page | recording who registered a project (from the SSO answer) and showing each person only their own; the database driver in the image; who sees everything; a role of its own for the web application (the account `sbmig` is this database's superuser) | not designed, not built | open (the user decides) |
+| Review | one reviewer who did not write it: no blocker; six findings fixed in the documents and comments (a force-deleted pod lets a second engine open the data; the password change had no command for the Secret; an unquoted password on a command line; a major-version change without a checked backup; a half-finished first initialisation; the account is a superuser), ten minor ones decided | `docs/notes/deploy.md` | done |

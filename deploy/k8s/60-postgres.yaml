@@ -1,0 +1,87 @@
+# PostgreSQL 한 개. 이미지에는 DB 엔진만 있고 데이터 파일은 PVC `sbmig-db`(10-storage.yaml)에 있다. 파드를 지우거나 이미지를 다시 받아도 데이터는 남는다.
+# 이 파일을 `kubectl delete -f` 로 내려도 파드와 Service 만 지워진다. 데이터는 PVC 를 지울 때만 없어진다.
+# sbmig 은 아직 이 DB 에 접속하지 않는다. 그래서 40, 81, ConfigMap sbmig-env 에는 DB 값이 없고, 이 파일을 올려도 이관 동작은 바뀌지 않는다.
+# 접속 주소는 같은 namespace 의 어느 파드에서나 `sbmig-db:5432` 다. DB 이름 `sbmig`, 계정 `sbmig`, 비밀번호는 Secret `sbmig-db`.
+# 파드마다 자기 연결을 따로 맺는다. 엔진 기본값으로 동시에 100 개까지 받는다(max_connections).
+# 채울 곳은 둘이다: 아래 `image:` 한 줄과 30-secret.yaml 의 Secret `sbmig-db`(POSTGRES_PASSWORD).
+# 올리는 순서는 10-storage.yaml, 30-secret.yaml, 이 파일이다. 확인, 백업, 비밀번호 바꾸기는 deploy/README.md §8.
+# 다른 파드가 DB 를 찾는 이름이 아래 Service 다. 라벨은 `app: sbmig-db` 다. `app: sbmig` 을 붙이면 웹 화면의 Service(50)가 이 파드까지 고른다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sbmig-db
+  namespace: agent
+  labels: {app: sbmig-db}
+spec:
+  selector: {app: sbmig-db}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+---
+# StatefulSet 으로 두는 이유: 앞 파드가 완전히 사라진 뒤에만 새 파드를 만든다. 같은 데이터 폴더를 엔진 둘이 동시에 열면 데이터가 깨진다.
+# 그래서 replicas 는 1 로 둔다. 늘려도 DB 가 나뉘어 빨라지지 않고, 같은 PVC 를 두 파드가 열게 된다.
+# 같은 이유로 `sbmig-db-0` 이 Terminating 에 걸려 있어도 `kubectl delete pod --force` 로 지우지 않는다(README §8 "강제로 지우지 않는다").
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sbmig-db
+  namespace: agent
+  labels: {app: sbmig-db}
+spec:
+  serviceName: sbmig-db
+  replicas: 1
+  selector:
+    matchLabels: {app: sbmig-db}
+  template:
+    metadata:
+      labels: {app: sbmig-db}
+    spec:
+      # imagePullSecrets: [{name: CHANGE_ME_REGISTRY_PULL_SECRET}]   # 레지스트리가 pull 에 인증을 요구할 때만. 40 에 넣은 것과 같은 Secret 이름
+      # sbmig 파드와 같은 uid 1000 으로 돈다. 같은 저장소 클래스의 sbmig-data 에 웹 파드가 uid 1000 으로 쓰고 있다.
+      # PostgreSQL 은 데이터 폴더의 주인이 자기 uid 가 아니면 뜨지 않는다. 뜨지 않고 로그에 `wrong ownership` 이 나오면
+      # NFS export 가 uid 를 바꾸는 것이다(all_squash). 그때는 바뀐 uid 를 아래 세 줄에 적는다(README §8 "뜨지 않을 때").
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      terminationGracePeriodSeconds: 60      # 이미지가 정한 종료 신호(SIGINT)를 받으면 열린 연결을 끊고 데이터를 정리한 뒤 내려간다
+      containers:
+        - name: postgres
+          image: CHANGE_ME_REGISTRY/postgres:CHANGE_ME_TAG   # 공식 postgres 이미지를 사내 레지스트리에 올린 전체 이름. 이 설정은 메이저 16, 17, 19 이미지로 띄워 보았다(NFS 저장소에서는 아니다)
+          imagePullPolicy: IfNotPresent          # 사내 레지스트리에는 postgres 이미지를 같은 태그로 다시 올리지 않는다(올릴 때는 새 태그). 그래서 IfNotPresent 다. 메이저 버전은 태그만 바꿔서 올릴 수 없다(README §8 "버전 올리기")
+          ports:
+            - {name: postgres, containerPort: 5432}
+          env:
+            - {name: POSTGRES_USER, value: sbmig}      # 처음 뜰 때 만드는 계정
+            - {name: POSTGRES_DB, value: sbmig}        # 처음 뜰 때 만드는 DB
+            # 비밀번호는 데이터 폴더를 처음 만들 때 한 번만 적용된다. 그 뒤에 Secret 값만 바꾸면 DB 의 비밀번호는 그대로다(README §8 "비밀번호 바꾸기")
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: sbmig-db, key: POSTGRES_PASSWORD}
+            # 데이터 폴더. 마운트 자리 그 자체가 아니라 그 안의 하위 폴더여야 한다(엔진이 폴더의 주인과 권한 0700 을 요구한다).
+            # 이미지가 정해 둔 자리(/var/lib/postgresql 아래)는 메이저 버전마다 달라서 쓰지 않는다. 이 값은 고치지 않는다
+            - {name: PGDATA, value: /pgdata/db}
+          volumeMounts:
+            - {name: data, mountPath: /pgdata}
+          resources:
+            # 회사에서 받은 값이 아니다. 사용자와 프로젝트 목록 정도를 담는 작은 DB 에 넉넉한 크기로 잡았다
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: 500m, memory: 1Gi}
+          # 세 확인 모두 `-U` 와 `-d` 를 준다. uid 1000 은 이미지의 /etc/passwd 에 없어서, 계정 이름을 주지 않으면 pg_isready 가 묻지도 못하고 실패한다.
+          # 127.0.0.1 로 묻는 이유: 처음 초기화하는 동안의 임시 서버는 TCP 를 열지 않는다. 그래서 초기화가 끝나기 전에는 준비된 것으로 보이지 않는다.
+          startupProbe:                          # 처음 초기화와, 갑자기 꺼진 뒤의 복구를 10 분까지 기다린다
+            exec: {command: [sh, -c, 'pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec: {command: [sh, -c, 'pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: [sh, -c, 'pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: sbmig-db}

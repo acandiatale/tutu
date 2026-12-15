@@ -8,11 +8,12 @@
 | `docker/Dockerfile` | **이미지 하나**: Python 3.11 + JDK 21(Amazon Corretto, 버전 고정) + Maven + git + 앱 코드. 웹 UI 에이전트와 요청별 Job 모두 이 이미지를 쓴다 |
 | `docker/pip-deps.py` | 이미지가 설치할 의존성을 `pyproject.toml` 에서 읽는다(목록을 두 곳에 두지 않기 위해) |
 | `docker/run-job.sh` | 요청별 Job 파드의 진입 스크립트: 소스 → KB → `sbmig run` → 결과 push → 종료 코드 |
-| `k8s/10-storage.yaml` | PVC 하나: `/data`(웹 UI 에이전트의 업로드·실행·KB·LLM 기록, Maven 로컬 저장소 `/data/.m2`) |
+| `k8s/10-storage.yaml` | PVC 둘: `sbmig-data` = `/data`(웹 UI 에이전트의 업로드·실행·KB·LLM 기록, Maven 로컬 저장소 `/data/.m2`), `sbmig-db` = PostgreSQL 의 데이터(§8) |
 | `k8s/20-configmap.yaml` | Nexus `settings.xml`(`sbmig-config`: 40 은 `/etc/sbmig` 에 마운트해 `/data/.m2/settings.xml` 로 한 번 복사하는 원본, 80 은 그대로 마운트) + 비밀 아닌 환경 변수(`sbmig-env`). 회사 설정 `artifacts.yml` 은 이미지에 굽는다(§1) |
-| `k8s/30-secret.example.yaml` | 비밀값 예시 — `sbmig-llm`(= PC 의 `.env` + 웹 토큰), `sbmig-git`(저장소 토큰). **복사해 채우고 커밋하지 않는다**(`30-secret.yaml` 은 git-ignore) |
+| `k8s/30-secret.example.yaml` | 비밀값 예시 — `sbmig-llm`(= PC 의 `.env` + 웹 토큰), `sbmig-git`(저장소 토큰), `sbmig-db`(DB 비밀번호, §8). **복사해 채우고 커밋하지 않는다**(`30-secret.yaml` 은 git-ignore) |
 | `k8s/40-deployment.yaml`, `k8s/50-service.yaml` | 웹 UI 에이전트(`sbmig serve`) Deployment(replica 1, Recreate) + Service — Job 모델만 쓰면 불필요 |
 | `k8s/45-web-rbac.yaml` | 웹 파드가 Job 을 만들고 지켜보는 최소 권한(ServiceAccount + Role + RoleBinding). kubeconfig Secret 이 없는 클러스터용 — 회사는 인프라팀의 kubeconfig 로 권한을 받으므로 쓰지 않는다 |
+| `k8s/60-postgres.yaml` | PostgreSQL 파드 하나(StatefulSet `sbmig-db`)와 그 Service. 데이터는 PVC `sbmig-db` 에 있다. sbmig 은 아직 접속하지 않는다(§8) |
 | `k8s/80-build-job.template.yaml`, `k8s/submit-job.sh` | **인프라 가이드(2026-11-05) 모델**: 요청별 Job 템플릿 + 템플릿을 손으로 돌려 보는 제출 스크립트(운영 방식이 아니라 검증 도구) |
 
 **운영 방식은 하나다**: 에이전트가 웹 화면을 띄우고, 이관 대상 프로젝트의 담당자가 그 화면에 프로젝트 zip 을 올리면 에이전트가
@@ -993,3 +994,87 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   이름이 틀리면 위 `framework.name`을 적는다. 붙지 않으면 저널의 `framework_check` 줄이 확인하지 못한 곳(`unchecked`)을 알려 준다.
 * 취약점 조치에서는 프레임워크와 그것이 가져오는 라이브러리가 사내 그룹 `framework`(`remediation.inhouse_groups` 기본값에 들어 있음) 몫이 되어
   제안하지 않고 보고서에 '사내 프레임워크'로 묶인다.
+
+## 8. PostgreSQL — `60-postgres.yaml`
+
+DB 엔진만 든 공식 `postgres` 이미지를 파드 하나로 올린다. 데이터 파일은 이미지가 아니라 PVC `sbmig-db`(`10-storage.yaml`)에 있어서, 파드를 지우거나
+이미지를 다시 받아도 남는다. **sbmig 은 아직 이 DB 에 접속하지 않는다.** 올려도 이관 동작은 바뀌지 않고, 올리지 않아도 sbmig 은 그대로 돈다.
+
+| 항목 | 값 |
+|---|---|
+| 접속 주소 | 같은 namespace 의 어느 파드에서나 `sbmig-db:5432` |
+| DB 이름 / 계정 | `sbmig` / `sbmig`(이 DB 의 관리자 계정이다) |
+| 비밀번호 | Secret `sbmig-db` 의 `POSTGRES_PASSWORD` |
+| 연결 | 파드마다 자기 연결을 따로 맺는다. 엔진 기본값으로 동시에 100 개까지 받는다 |
+| 데이터 | PVC `sbmig-db`(`nfs-csi`, ReadWriteOnce). 파드 안에서는 `/pgdata/db` |
+| 파드 | StatefulSet `sbmig-db` 의 `sbmig-db-0` 하나. uid 1000, CPU 0.5, 메모리 1Gi |
+
+채울 곳은 둘이다. `60-postgres.yaml` 의 `image:` 에 공식 postgres 이미지를 사내 레지스트리에 올린 전체 이름을 넣고, Secret `sbmig-db` 에 비밀번호를 넣는다.
+Secret 은 `30-secret.example.yaml` 맨 아래 블록을 `30-secret.yaml` 에 옮겨 적어도 되고, 이미 돌고 있는 클러스터에서는 아래처럼 한 줄로 만드는 편이 쉽다
+(`30-secret.yaml` 을 다시 apply 하면 immutable 인 `sbmig-llm` 이 값이 다를 때 오류를 낸다). 비밀번호는 영문과 숫자로만 길게 정하고, 명령에서는
+작은따옴표로 감싼다. 셸이 바꿔 읽는 문자(`$`, `!`, `&`, 빈칸, 따옴표)가 들어가면 친 것과 다른 값이 들어가도 알 수 없다.
+
+```bash
+kubectl apply -f deploy/k8s/10-storage.yaml         # PVC sbmig-db 가 더해진다. 이미 있는 sbmig-data 는 그대로다
+kubectl -n agent create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD='<DB 비밀번호>'   # 이미 있으면 AlreadyExists 로 끝난다. 그대로 두면 된다
+kubectl apply -f deploy/k8s/60-postgres.yaml
+kubectl -n agent rollout status sts/sbmig-db
+kubectl -n agent exec sbmig-db-0 -- psql -U sbmig -d sbmig -c "select version()"     # 엔진이 답하는지
+kubectl -n agent exec deploy/sbmig -- python -c "import socket; socket.create_connection(('sbmig-db', 5432), 5); print('ok')"   # 웹 파드에서 DB 까지 닿는지
+```
+
+인프라팀이 `sbmig-data` 의 크기를 키워 두었다면 첫 줄이 그 PVC 에 대해서만 오류를 낸다. `sbmig-db` 는 그래도 만들어진다.
+
+* **이미지**: 공식 `postgres` 이미지를 고치지 않고 쓴다. 이 설정은 메이저 16, 17, 19 이미지로 띄워 보았다(16 과 19 는 Docker 로, 17 은 시험용
+  쿠버네티스에 이 파일을 적용해서). NFS 저장소에서는 띄워 보지 않았다. 태그는 `17` 처럼 메이저만 적기보다 마이너까지 적은 것을 쓴다.
+  `imagePullPolicy: IfNotPresent` 라서, 움직이는 태그는 노드마다 다른 버전이 남을 수 있다.
+* **저장소**: 회사 값 `nfs-csi` 로 나간다. NFS 에 DB 를 둘 때 PostgreSQL 설명서가 요구하는 것은 마운트 옵션 `hard` 이고, NFS 서버의 export 는 `sync` 를
+  꼭 쓰라고 권한다. 둘은 인프라팀에 확인한다. 블록 저장소 클래스가 있으면 `10-storage.yaml` 의 PVC `sbmig-db` 에서 `storageClassName` 만 바꾼다.
+* **뜨지 않을 때**: `kubectl -n agent describe pod sbmig-db-0` 의 Events 와 `kubectl -n agent logs sbmig-db-0` 을 본다.
+  * Events 에 `secret "sbmig-db" not found`: Secret 을 만든다. 파드가 `Pending` 이면 `kubectl -n agent get pvc sbmig-db` 가 `Bound` 인지 본다.
+  * 로그에 소유자나 권한 오류(`wrong ownership`, `Permission denied`, `Operation not permitted`): PostgreSQL 은 데이터 폴더의 주인이 자기 uid 가 아니면
+    뜨지 않는다. NFS export 가 uid 를 바꾸는 경우다. `kubectl -n agent exec deploy/sbmig -- ls -ldn /data/out` 의 셋째 칸이 1000 이 아니면 그 숫자를
+    60 의 `runAsUser`, `runAsGroup`, `fsGroup` 에 적고 다시 올린다.
+  * 로그에 `directory "/pgdata/db" exists but is not empty` 가 나오거나, 파드는 준비됐는데 접속하면 `database "sbmig" does not exist` 또는
+    `no pg_hba.conf entry` 가 나온다: 처음 초기화가 중간에 끊긴 것이다. 아직 데이터가 없는 첫 설치일 때만, 60 을 내리고 PVC 를 지운 뒤 다시 올린다
+    (`kubectl delete -f deploy/k8s/60-postgres.yaml`, `kubectl -n agent delete pvc sbmig-db`, 위 순서대로 다시 apply).
+* **강제로 지우지 않는다**: `sbmig-db-0` 이 `Terminating` 이나 `Unknown` 에 걸려 있어도 `kubectl delete pod --force --grace-period=0` 을 쓰지 않는다.
+  노드가 죽은 것처럼 보여도 그 노드의 옛 엔진이 살아 있을 수 있다. 그때 새 파드가 뜨면 엔진 둘이 같은 데이터 폴더를 열어 데이터가 깨진다.
+  NFS 에서는 ReadWriteOnce 도 PostgreSQL 의 잠금 파일도 이것을 막아 주지 않는다. 인프라팀이 그 노드가 정말 꺼진 것을 확인해 준 뒤에만 지운다.
+* **비밀번호 바꾸기**: Secret 의 값은 데이터 폴더를 처음 만들 때 한 번만 적용된다. 그 뒤에는 DB 안에서 먼저 바꾸고, Secret 을 같은 값으로 맞춘다.
+  Secret 만 바꾸면 DB 는 옛 비밀번호 그대로다. 지금은 이 Secret 으로 접속하는 다른 파드가 없어서, 바꾼 뒤 재시작할 파드는 없다.
+  둘째 명령은 처음 한 번 `missing the kubectl.kubernetes.io/last-applied-configuration annotation` 경고를 낸다. `configured` 로 끝나면 된 것이다.
+
+  ```bash
+  kubectl -n agent exec -it sbmig-db-0 -- psql -U sbmig -d sbmig -c '\password sbmig'   # 두 번 묻는다. 입력은 화면에 보이지 않는다
+  kubectl -n agent create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD='<새 비밀번호>' --dry-run=client -o yaml | kubectl apply -f -
+  ```
+* **백업과 복구**: 받은 파일은 명령을 친 곳에 남는다. 끝까지 받았는지 확인한 뒤 클러스터 밖에 둔다. 복구는 빈 DB 에 한다. 복구 명령의 `-1` 은
+  전체를 한 번에 넣는다는 뜻이라, 중간에 오류가 나면 아무것도 들어가지 않은 상태로 돌아간다. 이미 데이터가 있는 DB 를 비우는 방법은
+  "버전 올리기" 의 PVC 를 지우고 다시 만드는 줄이다.
+
+  ```bash
+  kubectl -n agent exec sbmig-db-0 -- pg_dump -U sbmig sbmig > sbmig-db.sql
+  grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 이 나와야 끝까지 받은 것이다. 0 이면 다시 받는다
+  kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql   # 복구. 오류가 나면 거기서 멈춘다
+  ```
+* **재시작과 내리기**: 재시작은 `kubectl -n agent rollout restart sts/sbmig-db`. `kubectl delete -f deploy/k8s/60-postgres.yaml` 은 파드와 Service 만
+  지우고 데이터는 남는다. 데이터는 PVC `sbmig-db` 를 지울 때 없어진다. `kubectl delete -f deploy/k8s/10-storage.yaml` 은 `sbmig-data` 까지 지우므로 쓰지 않는다.
+* **버전 올리기**: 마이너(예: 17.x 안에서)는 `image:` 의 태그를 바꾸고 60 을 다시 apply 한다. 메이저는 태그만 바꾸면 새 엔진이 옛 데이터 폴더를 읽지
+  못해 뜨지 않는다. 데이터는 그대로 남으므로, 태그를 되돌려 apply 하고 `kubectl -n agent delete pod sbmig-db-0` 으로 파드를 다시 만들면 뜬다.
+  메이저를 올릴 때는 아래 순서를 지킨다. 백업은 태그를 바꾸기 전에 받는다(새 메이저의 파드는 옛 데이터로 뜨지 않아 그때는 받을 수 없다).
+  백업 파일을 확인하기 전에는 PVC 를 지우지 않는다. 지우면 DB 의 데이터는 그 파일에만 있다.
+
+  ```bash
+  kubectl -n agent exec sbmig-db-0 -- pg_dump -U sbmig sbmig > sbmig-db.sql
+  grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 을 확인한 뒤에만 다음 줄로 간다
+  kubectl delete -f deploy/k8s/60-postgres.yaml
+  kubectl -n agent delete pvc sbmig-db
+  # 60-postgres.yaml 의 image: 태그를 새 메이저로 바꾼 뒤
+  kubectl apply -f deploy/k8s/10-storage.yaml -f deploy/k8s/60-postgres.yaml
+  kubectl -n agent rollout status sts/sbmig-db
+  kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql
+  ```
+* **쿠버네티스가 넣는 환경 변수**: Service `sbmig-db` 가 생긴 뒤에 뜨는 같은 namespace 의 파드에는 `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT`
+  (값은 `tcp://<ip>:5432` 모양) 같은 변수 8 개가 들어간다. sbmig 은 이 이름을 설정으로 쓰지 않고, 웹 파드와 Job 파드의 환경 변수 대조(§3)에도 들어가지 않는다.
+  `sbmig-env` 에 새 값을 둘 때 이 이름들과 겹치지 않게 한다.
