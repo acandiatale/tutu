@@ -1239,7 +1239,9 @@ advisories:
     # Spring Boot가 스스로 만드는 근거는 spring-boot-autoconfigure 2.3.12, 2.5.5, 2.7.18 jar의
     # EhCacheCacheConfiguration에서 확인했다(spring.cache.ehcache.config, classpath:/ehcache.xml).
     # 3.3.13, 4.1.0 jar의 CacheType에는 EHCACHE가 없고, spring-context-support 7.0.8 jar에는 어댑터가 없다.
-    # 4.3.30, 5.3.31 jar에는 어댑터가 있다. 7.0.11은 pom만 있어 jar를 읽지 못했다
+    # 4.3.30, 5.3.31 jar에는 어댑터가 있다. 7.0.11은 pom만 있어 jar를 읽지 못했다.
+    # Spring Boot 4의 캐시 모듈 spring-boot-cache 4.0.0, 4.1.0, 4.2.0 jar는 Maven Central에서 받아 읽었다.
+    # Ehcache 설정 클래스도 spring.cache.ehcache 키도 없다.
     usage:
       adapter_package: org.springframework.cache.ehcache
       library_package: net.sf.ehcache

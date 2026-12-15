@@ -240,8 +240,10 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   from `ehcache.xml` by itself, Boot 3 and later do not" was read with `javap` from `spring-boot-autoconfigure`
   2.3.12 / 2.5.5 / 2.7.18 / 3.3.13 / 4.1.0 in the local repository; the proof added two conditions the draft lacked
   (caching enabled, no `CacheManager` bean), and `spring.cache.type` was left out because its NAME does not say
-  Ehcache and values are never read. The Boot 4 cache module's jar was not local; nothing is said that rests on it,
-  and the knowledge comment names only jars that were read. The review found the claim also needs the version the
+  Ehcache and values are never read. The Boot 4 cache module's jar (`spring-boot-cache`) was not local, and
+  nothing was said that rested on it; the user then asked for it to be fetched and read, and 4.0.0, 4.1.0 and
+  4.2.0 hold no Ehcache configuration class and no `spring.cache.ehcache` key. The knowledge comment names only
+  jars that were read. The review found the claim also needs the version the
   project was uploaded with: a project uploaded on Spring Boot 3 or later never gets the Boot 2 sentence; a version
   that cannot be read (a `${…}` expression) counts as below 3, so doubt never reads "nothing to change".
   (4) **Sentences live in the knowledge file** (`usage:` block, `_ko` twins, validated by the catalog); the Python

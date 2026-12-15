@@ -15402,8 +15402,12 @@ a real-model measurement; `docs/PLAN.md` has an open row). No automatic replacem
   `EhCacheCacheManager`, a missing `CacheManager` bean, `spring.cache.ehcache.config` / `classpath:/ehcache.xml`;
   `CacheAutoConfiguration` needs caching enabled); 3.3.13 has no Ehcache entry and its `CacheType` has no `EHCACHE`;
   4.1.0's autoconfigure jar holds only `CacheType` (no `EHCACHE`); the `spring-context-support` 7.0.8 jar has no
-  `cache/ehcache`, the 4.3.30 and 5.3.31 jars have it. The Boot 4 cache module's own jar and a 7.0.11 jar were not
-  available locally (only the 7.0.11 pom was), and nothing rests on them. Nothing is said about Boot 1.
+  `cache/ehcache`, the 4.3.30 and 5.3.31 jars have it. The Boot 4 cache module is a jar of its own
+  (`spring-boot-cache`); it was not in the local repository, so 4.0.0, 4.1.0 and 4.2.0 were fetched from Maven
+  Central into a scratch folder (each equal to its published SHA-1) and read without running them: no Ehcache
+  configuration class among the ten cache configurations, no `spring.cache.ehcache` key in the configuration
+  metadata, and the text `ehcache` nowhere in the jar. A `spring-context-support` 7.0.11 jar was not available
+  locally (only its pom was), and nothing rests on it. Nothing is said about Boot 1.
 - The structure review may still advise a move to Ehcache 3 / JCache on its own (its prompt carries no advisory
   text; the fixture's replayed warning says so in both reports).
 - Other libraries (`hibernate-ehcache` and the like), rewriting `ehcache.xml`, replacing the adapter bean: not built.
