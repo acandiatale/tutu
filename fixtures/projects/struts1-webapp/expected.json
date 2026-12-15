@@ -36,6 +36,7 @@
           "wiring",
           "build"
         ],
+        "basis": "code",
         "action_classes": 1,
         "form_classes": 1,
         "jsp_struts": 1,

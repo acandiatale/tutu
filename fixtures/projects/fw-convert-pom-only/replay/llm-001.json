@@ -1,0 +1,5 @@
+{
+  "note": "structure review of fw-convert-pom-only (one call): verdict ok",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"Generated multi-module Spring Boot project: the root aggregator inherits the configured parent and lists the generated modules; the boot module inherits the boot parent and packages a WAR, the others the comp parent; the mandatory starters are in the root; Java 21.\"\n}\n</review>\n"
+}

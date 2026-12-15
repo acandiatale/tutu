@@ -1,0 +1,33 @@
+# Per-fixture config override (fw-convert-pom-only), appended after config/artifacts.local-e2e.yml.
+# The company shape with a BATCH folder that holds only its pom, handled the conversion way: no pom.xml at the project
+# root, DEV/pom.xml (war, sources under DEV/src through sourceDirectory) and APP/BATCH/pom.xml alone in its folder
+# (beside it only IDE metadata and an empty-folder marker). APP/BATCH/pom.xml is left out of the top poms, so the
+# conversion takes its names from DEV/pom.xml (docs/INTERFACES.md "v2.1z-ef"). No service XML, no SQL file.
+framework:
+  artifacts: ["example-fw-core"]
+  mode: convert
+# The fixture runner passes no --framework-mode, so the way is only the server's default here: `always` converts the
+# tree anyway (`chosen`, the default, would leave it as uploaded).
+convert:
+  force: always
+# The company layout with role parents, as fw-convert-outside.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# Replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review (replay_role structure_review).
+# No own class uses the framework, so the port step has nothing to ask.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-convert-pom-only/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-convert-pom-only
+# The rewrite of XML bean definitions as Java configuration is switched off: this fixture shows the run without it.
+beanjava:
+  enabled: false

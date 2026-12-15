@@ -145,6 +145,7 @@ def _used_keys() -> set[str]:
     used = _tr_literals(Path(markdown_mod.__file__))
     used |= set(markdown_mod.FLAG_HELP.values()) | set(markdown_mod.FLAG_PREFIX_HELP.values())
     used |= set(markdown_mod.FLAG_HELP_NOT_BUILT.values())             # the same flags in a failed run
+    used.add(markdown_mod.STRUTS1_REGISTRATION_HELP)                    # v2.1z-ee: struts1-project by registration
     used |= {markdown_mod.BLOCKED_TITLE, markdown_mod.HANDOVER_TITLE, markdown_mod.PROPERTIES_TITLE,
              markdown_mod.JAVAX_JARS_TITLE, markdown_mod.REVIEW_TITLE, markdown_mod.ERROR_LIST_TITLE,
              markdown_mod.FIXES_TITLE, markdown_mod.SEEN_FIX_TITLE, markdown_mod.BUNDLED_TITLE}
@@ -382,6 +383,12 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     s1_inv.incomplete, s1_inv.error = ["descriptors"], "descriptors: OSError: name too long (WEB-INF/web.xml)"
     s1_inv.unread = ["WEB-INF/web.xml"]
     lines.append(s1.incomplete_followup(s1_inv.summary()))
+    # v2.1z-ee: a project by its registered servlet and action mappings, no code of its own on Struts 1
+    s1_reg = s1.Struts1Inventory(java_total=176, jsp_total=93, config_files=30, action_mappings=162, form_beans=30,
+                                 linked_mappings=150, servlets=["WEB-INF/web.xml: org.apache.struts.action.ActionServlet"])
+    s1_reg.families = {"code": [], "wiring": ["WEB-INF/web.xml"], "build": []}
+    lines.append(s1.project_followup(s1_reg.summary()))
+    lines.append(s1.project_followup(s1_reg.summary(), "continue"))
 
     # the framework floor: the abort reason, the refusal first line (with and without a "more" tail) and the
     # not-judged line
@@ -513,6 +520,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
               kept_line(lib, "Example", AdapterUse(incomplete="file-cap")),
               kept_line(lib, "Example", AdapterUse(xml=["ctx.xml"], incomplete="too-large")),
               kept_line(lib, "Example", AdapterUse(incomplete="upgrade-stopped,file-cap"))]
+    # v2.1z-ef: a top pom alone in its folder, left out of a tree without a root pom (Orchestrator._note_pom_only)
+    from sbmig.analyze.pom_only import POM_ONLY_CONVERT_LINE, POM_ONLY_LINE
+    lines += [POM_ONLY_LINE.format(pom="APP/BATCH/pom.xml"), POM_ONLY_CONVERT_LINE.format(pom="APP/BATCH/pom.xml")]
     return lines
 
 
@@ -841,7 +851,8 @@ REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms
                     "sfams", "sev", "shead", "sreason", "sunread",   # Struts 1: family words and the policy head in Korean
                     # the layout normalisation's lists of folders, Ant tasks, compiler settings and execution labels
                     "places", "tasks", "gone", "carried", "label", "did", "unknown",
-                    "kinds"}                                        # web.xml declarations: kind words in Korean
+                    "kinds",                                        # web.xml declarations: kind words in Korean
+                    "conv"}                                         # v2.1z-ef: the conversion's clause as a Korean sentence
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p"),
             # a library the framework runs on: the framework word, the role and the file list are rewritten in Korean
@@ -987,6 +998,10 @@ AGG_KO = {
             "필요한 pom이면 `<modules>`에 추가해 주세요."),
     "sib": ("프로젝트 루트에 pom.xml이 없고 서로 의존하는 pom 2개(의존 관계: `APP → BATCH`)를 하나씩 따로 빌드하고 "
             "있었습니다. 루트 집계 pom으로 이 pom들을 한 reactor로 함께 빌드합니다."),
+    # v2.1z-ef: APP/BATCH/pom.xml holds only its pom and is left out; DEV is the one top pom left
+    "pomonly": ("프로젝트 루트에 pom.xml이 없고 빌드할 것이 있는 최상위 pom은 `DEV/pom.xml` 하나입니다(`APP/BATCH/pom.xml`: "
+                "이 pom이 있는 폴더에는 pom 파일만 있습니다). 루트 집계 pom에 `DEV` 모듈을 나열해 Maven을 프로젝트 루트에서 "
+                "실행할 수 있게 했습니다."),
 }
 
 
@@ -1002,11 +1017,15 @@ def _aggregator_lines(root: Path) -> list[tuple[str, str]]:
         "one": [("APP/pom.xml", "app", ["A"], []), ("APP/A/pom.xml", "a", [], []), ("WEB/pom.xml", "web", [], ["a"]),
                 ("OLD/pom.xml", "old", [], [])],
         "sib": [("APP/pom.xml", "app", [], ["batch"]), ("BATCH/pom.xml", "batch", [], [])],
+        "pomonly": [("DEV/pom.xml", "dev", [], []), ("APP/BATCH/pom.xml", "batch", [], [])],
     }
     out = []
     for name, poms in trees.items():
         for rel, aid, mods, deps in poms:
             _agg_pom(root / name, rel, aid, mods, deps)
+        if name == "pomonly":                  # DEV builds something; APP/BATCH holds only its pom
+            (root / name / "DEV/src").mkdir(parents=True, exist_ok=True)
+            (root / name / "DEV/src/Example.java").write_text("class Example {}\n", encoding="utf-8")
         plan = plan_aggregator(PathView(root / name))
         msg = (f"no aggregator pom: sbmig generated pom.xml ({plan.artifact_id}, modules {', '.join(plan.modules)}) — "
                f"{plan.reason}; the as-is build of each module stays as it was")

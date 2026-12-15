@@ -91,7 +91,7 @@ as-is 담당팀의 몫이다 — sbmig 는 빌드와 패키징까지만 책임�
 (`sbmig/rewrite/failure.py`, `Orchestrator._note_rewrite_failed`): 저널 `rewrite_failed {step, sets, reason}`(적용하지 못한 레시피 세트 이름, 이유는
 첫 줄·비밀 지움·상대 경로·300자 이하), 플래그 `rewrite-failed`(결과 줄 `attn=`의 맨 앞), 인수인계 맨 앞 줄(수정 루프 없는 실행의 줄보다 앞:
 「자동 변환(OpenRewrite)이 실패해 다음 변환을 적용하지 못했습니다: …. 원인: …. 파일은 변환되지 않았고, 빌드는 변환하지 않은 상태로 실행했습니다.
-원인을 해결한 뒤 마이그레이션을 다시 실행해 주세요.」 방식을 둘 이상 실행했으면 원인 뒤에 「다음 방법으로 실행해 보았습니다: …」), 한국어 안내서의 「확인해 주세요」 첫 항목 「자동 변환 실패」와 앞 문장(보통 실행: 「자동 변환(OpenRewrite)이 실패해 Java 21, Jakarta, Spring 버전 변환 레시피가 적용되지 않았습니다. …」; 변환만 하는 실행: 「빌드는 통과했지만 JDK 21과 Jakarta 자동 변환이 실패해 아무것도 변환되지 않았습니다. 그래서 이번 실행은 성공이 아닙니다. …」). 보통 실행은
+원인을 해결한 뒤 마이그레이션을 다시 실행해 주세요.」 방식을 둘 이상 실행했으면 원인 뒤에 「다음 방법으로 실행해 보았습니다: …」), 한국어 안내서의 「확인해 주세요」 첫 항목(멈춘 실행은 중단 사유 다음) 「자동 변환 실패」와 앞 문장(보통 실행: 「자동 변환(OpenRewrite)이 실패해 Java 21, Jakarta, Spring 버전 변환 레시피가 적용되지 않았습니다. …」; 변환만 하는 실행: 「빌드는 통과했지만 JDK 21과 Jakarta 자동 변환이 실패해 아무것도 변환되지 않았습니다. 그래서 이번 실행은 성공이 아닙니다. …」). 보통 실행은
 빌드가 판정한다(재구성과 수정 루프가 빌드를 통과시킬 수 있다). **변환만 하는 사내 프레임워크 실행(범위 `jdk-jakarta`)은 변환이 실패하면 빌드가
 통과해도 성공이 아니다**(`Orchestrator.build_succeeded`의 `not (self.reduced_scope and self.conversion_failed)`): `exit=2 build=ok … attn=rewrite-failed`,
 머리 표 「❌ 변환 실패 (빌드는 통과)」(en `❌ NOT CONVERTED (the build passed)`), 프레임워크 절은 한 일에서 변환을 빼고 「**JDK 21과 Jakarta 변환이
@@ -227,7 +227,7 @@ javax가 남은 JSP는 완료 표시를 막지 않고 「확인해 주세요」�
 | 속 빈 리액터 | hollow reactor | `sbmig/analyze/hollow.py`, 플래그 `hollow-reactor` | 모듈이 컴파일하는 소스가 없고 진짜 소스는 트리의 다른 곳 → 성공 아님 |
 | 떠도는 pom 복사본 | stray pom copy | `find_stray_pom_copies` (`sbmig/analyze/pom_parser.py`) | IDE 출력·백업 폴더 안의 모듈 통째 복사본 → 무시 |
 | ADF 프로젝트 | Oracle ADF (JDeveloper) | `sbmig/analyze/adf.py`, 플래그 `adf-project` | 근거 2계열 이상이면 변환하지 않고 중단 |
-| Struts 1 프로젝트 | Struts 1 (javax.servlet 전용) | `sbmig/analyze/struts1.py`, 플래그 `struts1-project` | 코드가 쓰고 설정이나 빌드가 가져오면 접수에서 Maven 호출 전에 중단 |
+| Struts 1 프로젝트 | Struts 1 (javax.servlet 전용) | `sbmig/analyze/struts1.py`, 플래그 `struts1-project` | 코드가 쓰고 설정이나 빌드가 가져오거나, 코드는 없어도 web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 설정 파일에 action 매핑이 있으면 접수에서 Maven 호출 전에 중단 |
 | 지원하지 않는 프레임워크 버전 | framework version floor | `sbmig/analyze/framework_floor.py`, `framework.min_supported_version`, 플래그 `framework-version-unsupported` | 사내 프레임워크의 가장 낮은 버전이 이 값보다 낮으면 거절(exit 3). 앞쪽 숫자만 비교(`4.0.0-SNAPSHOT`은 `4`보다 낮지 않다). `convert`는 접수에서 전환 전에(pom 글로 거절할 수 없으면 Maven에 한 번 묻는다), 나머지는 분석에서 프레임워크 실행으로 표시하기 전에. 빌드에 드는 pom만 보고(test 범위 제외), 트리 안의 jar는 같은 모듈에 Maven이 아는 항목이 없을 때만 본다. profile이나 `.mvn/maven.config`가 바꿀 수 있는 버전은 pom 글로 읽지 않는다. 판단한 버전을 모두 읽었을 때만 통과한다. 값은 따옴표 안에 숫자와 점만(`"2"`, 환경 변수는 쓰인 그대로), `upgrade.min_version`보다 낮아야 한다(아니면 경고). 버전을 못 읽으면(업그레이드할 실행에서 분석이 못 찾은 경우 포함) 거절하지 않고 한 줄 남긴다. 거절한 실행에는 프레임워크 안내도 범위도 없다. 비우면 검사 안 함 |
 | 합성 pom | Ant → Maven | `sbmig/analyze/ant.py` | build.xml 만 있는 프로젝트에 pom.xml 을 만들어 줌. `intake.ant_to_maven: true` 일 때만(기본은 거절) |
 | 생성 aggregator | generated aggregator | `sbmig/analyze/aggregator.py` | 루트 pom 없는 형제 pom 들을 묶는 루트 pom. 구조를 유지하는 실행(범위 `jdk-jakarta`)에서 최상위 pom 이 하나면 마지막 빌드 뒤, 보고서·`changes.patch`·`result.zip` 보다 먼저 지운다: 커밋 `finalize: generated root pom removed (…)`, 플래그 `aggregator-removed`, 저널 `aggregator_removed`(남길 때는 `aggregator_kept`). 이어지는 취약점 조치는 최상위 pom 의 폴더(예: `APP`)에서 빌드한다 |

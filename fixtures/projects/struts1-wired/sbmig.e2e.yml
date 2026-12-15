@@ -1,0 +1,16 @@
+# 픽스처별 설정(config/artifacts.local-e2e.yml 뒤에 붙는다). 다른 사내 구조 픽스처처럼 round 9c 사내 구조를 쓴다.
+layout:
+  module_dir: ""
+  boot_module: "{name}-boot"
+  comp_module: "{name}-back"
+  front_module: "{name}-front"
+  boot_as_is: in-place
+artifacts:
+  boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+  comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
+# 실행은 접수에서 멈추므로(intake.struts1_policy: stop) LLM 답을 쓰지 않는다. replay 폴더는 두지 않는다.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/struts1-wired/replay"
+kb:
+  dir: out/e2e/kb-struts1-wired

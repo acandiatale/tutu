@@ -979,12 +979,12 @@ def test_the_rail_note_uses_the_first_sentence_of_the_korean_reason():
     code = (_STUBS.replace("FIX", "true") + _CARD + "\n"
             + f"setUpgrade({json.dumps({**_V, 'state': 'failed', 'tree': 'kept', 'after_recipes': True})});\n"
             + f"setFwAbort({json.dumps({'abort_reason_ko': _KO})});\n"
-            + "const fwConv = null; console.log(JSON.stringify(upStopFirstSentence()));")
+            + "const fwConv = null; console.log(JSON.stringify(abortKoFirstSentence()));")
     code = code.replace("let fwReduced = true;", "let fwConv = null; let fwReduced = true;").replace(
         "const fwConv = null; ", "")
     out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30,
                                     check=True).stdout)
     assert out == "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다."
     text = SCRIPT.split("function abortNoteText() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "const ko = upStopFirstSentence();" in text and "(ko || abortRaw)" in text
+    assert "const ko = abortKoFirstSentence();" in text and "${ko || abortRaw}" in text
     assert "refreshAbortNote();" in SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]

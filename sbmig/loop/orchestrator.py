@@ -590,6 +590,7 @@ class Orchestrator:
         self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
         self._framework_mode_chosen = False    # 이번 실행이 처리 방법을 직접 골랐는지. _run_guard가 정한다
         self._convert_names_from = ""          # 전환 이름을 가져온 곳(root pom, top pom <경로>, convert.package_root)
+        self._convert_pom_only: list[str] = []  # 전환이 이름을 고를 때 pom만 있어 뺀 최상위 pom
         self._convert_candidates = 0           # 이름은 프레임워크 파일 같지만 읽지 못한 파일 수
         self._upgrade_pending: Any = None      # 접수에서 정한 프레임워크 업그레이드(sbmig.loop.upgrade.PendingUpgrade)
         self._generated_root: Optional[dict[str, Any]] = None   # 접수가 이번 실행에서 만든 루트 pom의 경로, 모듈, 인수인계 줄
@@ -791,6 +792,7 @@ class Orchestrator:
         self._framework_mode = mode if self._flow == FLOW_FULL else ""
         self._framework_mode_chosen = chosen
         self._convert_names_from = ""
+        self._convert_pom_only = []
         self._convert_candidates = 0
         self.abort_reason = None
         # 같은 객체로 두 번 실행해도 앞 실행의 결과가 보이지 않도록 실행별 상태를 비운다
@@ -1474,6 +1476,7 @@ class Orchestrator:
             version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}),
             force=forced, **self._carry_options(ccfg, lookup))
         self._convert_names_from = how
+        self._convert_pom_only = self._convert_left_out(how)
         # 같은 프로세스가 빌드 뒤 옮겨 쓰기 단계에서 같은 규칙과 옵션으로 다시 계산한다
         self._convert_rules, self._convert_options = rules, options
         conv_dir = self.ws.run_dir / cv.CONVERT_DIR
@@ -1883,6 +1886,7 @@ class Orchestrator:
         from sbmig.loop import convert as cv
         before = list(report.manual_followups)
         info = cv.conversion_info(result, fw_name, sha, names_from=self._convert_names_from)
+        info.pom_only = list(self._convert_pom_only)
         left = getattr(self, "_webxml_left", None)
         if left is not None:
             info.web_xml = [dict(r) for r in left.rows]
@@ -1935,9 +1939,37 @@ class Orchestrator:
                          ", ".join(f"{k} {v}" for k, v in left.counts.items()))
                 if webxml not in report.manual_followups:
                     report.manual_followups.insert(1 if line and line in report.manual_followups else 0, webxml)
+        from sbmig.analyze.pom_only import POM_ONLY_CONVERT_LINE
+        self._note_pom_only(report, self._convert_pom_only, POM_ONLY_CONVERT_LINE, "convert")
         if info.forced:
             self._forced_lines(report, before)
         return True
+
+    def _convert_left_out(self, names_from: str) -> list[str]:
+        """전환 이름을 최상위 pom에서 가져왔으면 pom만 있어 뺀 최상위 pom 목록을 반환한다. 아니면 빈 목록이다."""
+        from sbmig.loop import convert as cv
+        if not str(names_from).startswith(cv.TOP_POM_SOURCE):
+            return []
+        from sbmig.analyze.aggregator import pom_only_left_out
+        return pom_only_left_out(self.ws)
+
+    def _note_pom_only(self, report: RunReport, poms: list[str], template: str, way: str) -> None:
+        """pom만 있어 이번 실행에서 뺀 최상위 pom을 인수인계 줄, 플래그, 저널로 남긴다. 파일은 건드리지 않는다.
+        ``way``는 집계 pom을 만든 실행이면 aggregator, 전환이면 convert다.
+
+        One Handover line per pom (`POM_ONLY_LINE` / `POM_ONLY_CONVERT_LINE`), flag `pom-only-left-out`, journal
+        `pom_only_left_out` {poms, reason, way} (v2.1z-ef rule 3)."""
+        if not poms:
+            return
+        from sbmig.analyze.pom_only import POM_ONLY_EVENT, POM_ONLY_FLAG, POM_ONLY_REASON
+        for pom in poms:
+            line = template.format(pom=pom)
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+        if POM_ONLY_FLAG not in report.flags:
+            report.flags.append(POM_ONLY_FLAG)
+        self.ws.journal({"event": POM_ONLY_EVENT, "poms": list(poms), "reason": POM_ONLY_REASON, "way": way})
+        log.info("접수: pom만 있는 최상위 pom %d개를 이번 실행에서 뺌 (파일은 그대로 둠) - %s", len(poms), ", ".join(poms))
 
     def _forced_lines(self, report: RunReport, before: list[str]) -> None:
         """서비스 XML과 SQL 파일 없이 전환한 실행의 인수인계 문장을 전환의 첫 문장 바로 뒤에 넣는다.
@@ -2674,6 +2706,9 @@ class Orchestrator:
             report.manual_followups.append(left)
             self._generated_root["left_out_line"] = left
             self._generated_root["excluded"] = list(plan.excluded)
+        if plan.pom_only:
+            from sbmig.analyze.pom_only import POM_ONLY_LINE
+            self._note_pom_only(report, plan.pom_only, POM_ONLY_LINE, "aggregator")
         log.info("%s", msg)
         self.ws.journal({"event": "aggregator_generated", "path": path, "artifact_id": plan.artifact_id,
                          "name": plan.name, "modules": plan.modules, "excluded": plan.excluded})

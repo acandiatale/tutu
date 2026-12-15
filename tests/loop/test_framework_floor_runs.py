@@ -377,7 +377,8 @@ def test_both_refusal_paths_read_the_same(cfg, tmp_path, pipeline):
     g1, g2 = render_guide_ko(at_analysis), render_guide_ko(at_intake)
     assert _guide_parts(g1) == _guide_parts(g2)
     heads, items = _guide_parts(g1)
-    assert heads == ["## 확인해 주세요", "## 참고"] and len(items) == 2 and items[0] == f"1. {FIRST_KO}"
+    assert heads == ["## 확인해 주세요", "## 참고"] and len(items) == 2
+    assert items[0].startswith("1. **실행 중단** — ") and items[1] == f"2. {FIRST_KO}"
     for g in (g1, g2):
         assert "적용합니다" not in g and "JSP" not in g and "범위:" not in g
     assert report_result_line(at_analysis).endswith("attn=aborted,framework-version-unsupported")

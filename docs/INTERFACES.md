@@ -12,7 +12,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | topic | sections |
 |---|---|
 | run directory & workspace | Base "Run directory and workspace"; v2.1z-h (`ignored_dirs`) |
-| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake); v2.1z-dn (a framework project below the supported framework version is refused) |
+| intake / analyze | Base "Intake and analyze", "Externalized configuration"; v2.1j (Ant), v2.1k + v2.1z "Review follow-ups" (rootless trees), v2.1z-co (a generated root pom is not delivered when the structure is kept), v2.1z-c (hollow reactor), v2.1z-d (ADF), v2.1z-h (stray poms), v2.1z-i (bundled jars), v2.1z-de (a bundled jar found in the repository by its file name), v2.1z-z (build extensions); v2.1z-aj (Ant refused by default); v2.1z-ak (framework projects: detection, scope); v2.1z-aw (framework projects: conversion only, the framework's name); v2.1z-cz (a Struts 1 project is refused at intake); v2.1z-dn (a framework project below the supported framework version is refused); v2.1z-ee (a `web.xml` that registers the Struts 1 servlet with action mappings makes a Struts 1 project without project code); v2.1z-ef (a top pom whose folder holds only its pom is left out of a rootless tree that would be refused, and named) |
 | plan | v2 "Plan (L)"; v2.1o (1) (`plan.compile_after_rewrite`); v2.1u … v2.1y / v2.1w (recipe sets); v2.1z-ak (the reduced plan `jdk-jakarta`) |
 | transform (OpenRewrite) | Base "Plan, transform"; v2.1l "Recipes"; v2.1o (Framework 7); v2.1w; v2.1z-br (`openrewrite.fail_on_dry_run_results` removed); v2.1z-ci (OpenRewrite reads mirrors differently from Maven: a translated settings copy for its call, the failed pom named, no retry for a warning); v2.1z-cj (a classifier-only library without a pom: a minimal pom with packaging `pom` in the local repository, then the same call again) |
 | restructure & layout | Base "Restructure and the company layout"; v2.1g, v2.1h (JSP jakarta), v2.1l / v2.1s (version pins), v2.1m (resource filtering), v2.1n (optional triggers), v2.1o / v2.1p / v2.1t (parent-chain facts, BOM imports), v2.1q (embedded Tomcat), v2.1x (legacy Spring context), v2.1z-j (bundled jars), v2.1z-k, v2.1z-l; v2.1z-cc (annotation processor paths without a version); v2.1z-ct (files the restructure keeps are outside the migrated build), v2.1z-cv (as-is artifact against result artifact: packaged content), v2.1z-cw (classpath-bound webResources as copy steps; a declared context only when the result has it), v2.1z-cx (javax-era JSTL replaced by the Jakarta JSTL in the same pom), v2.1z-cy (the target Spring Boot is the one the parent chain manages), v2.1z-da (a module built from folders outside itself, normalised by the as-is listing and proven before the migration), v2.1z-dc (a second JDK, `build.asis_java_home`, for the as-is build and the proof only), v2.1z-dg (anything sbmig does not rewrite that points under WEB-INF keeps every JSP there in place), v2.1z-dh (a project servlet mapped to `*.jsp` keeps its mapping under the embedded Tomcat) |
@@ -20,12 +20,12 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`); v2.1z-dd (the library of the class on a failing line: a `web.xml` filter / servlet / listener from a library) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out); v2.1z-ed (the stop reason is the first item of 「확인해 주세요」) |
 | fleet | Base "Fleet" |
-| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way); v2.1z-ds (company SSO sign-on: `SBMIG_SSO_*`, the guard, `/valid`, `sbmig sso-probe`) |
+| web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way); v2.1z-ds (company SSO sign-on: `SBMIG_SSO_*`, the guard, `/valid`, `sbmig sso-probe`); v2.1z-ed (a stopped run's line under the step bar in Korean; a remediation that did not start drawn 「하지 않음」: `graph_node_end` `not_started`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
 | deploy | v2.1z-s (build hooks), v2.1z-t (one Job per request), v2.1z-u, deploy (baked config, container paths), v2.1z-ad "Shipped mode"; v2.1z-br (what the image build context leaves out in both layouts, `config/default.yml` lists every settable key); v2.1z-cg (the image's JDK: Amazon Corretto 21 at a pinned version, checksum checked); v2.1z-dc (Corretto 8 at `/opt/java8` beside Corretto 21, `SBMIG_BUILD__ASIS_JAVA_HOME` in 40 / 80 / 81) |
-| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name); v2.1z-ec (the carry brings every other file of the project's classpath folders, or names it with a reason) |
+| framework conversion | v2.1z-cl (the converters of `sbmig/fwconvert/`; rules, records and module table in `docs/FW-CONVERT.md`); v2.1z-cm (mode `convert`: the per-upload value `framework_mode`, the intake step, the config section `convert`, the report section, the page's choice); v2.1z-dm (what the source `web.xml` declared and the generated project does not have: told, never carried); v2.1z-do (the conversion carries the project's own classes, libraries and context beans, and names the rest); v2.1z-dp (after the build passed the LLM rewrites the classes left for using the framework, and their beans come back: `convert.port`); v2.1z-dq (a chosen conversion converts a tree without service XML / SQL files: `convert.force`; names from the top pom of a project without a root pom; the carry finds sources, context files and pages outside the folders the poms name); v2.1z-ec (the carry brings every other file of the project's classpath folders, or names it with a reason); v2.1z-ef (the names are taken after a top pom that holds only its pom is left out; `ConversionInfo.pom_only`) |
 | framework upgrade | v2.1z-cn (mode `upgrade`: the framework raised to its Spring Boot line and the classic project made a Spring Boot project in place; rules and module table in `docs/FW-UPGRADE.md`; the intake step, the plan of an upgraded run, the config section `upgrade`, the report section, the page's choice); v2.1z-di (the Tomcat safeguards of the ordinary flow in the upgrade's result: one implementation, `sbmig/restructure/tomcat_safeguards.py`); v2.1z-dj (the default way is `upgrade`; the upload card asks whether the project is a framework project); v2.1z-dt (several transaction managers: Spring Boot's transaction auto-configuration excluded so that the XML's `<tx:annotation-driven>` stays in force, item `TX_MANAGERS`) |
 | bean definitions as Java configuration | v2.1z-dv (after the last build passed, the LLM rewrites the bean definitions of the Spring XML a generated application class imports as one `@Configuration` class per file; section `beanjava`; what is never offered; builds, take-back, record, the flows' records corrected) |
 | remediations | remediations; v2.1z-ak (in-house group `framework`); v2.1z-am (case-insensitive matching, per-module in-house split, module sources, variant overrides, 들어온 경로); v2.1z-an (override proposals in module poms, the owners' choice); v2.1z-ar (no approval unless switched on); v2.1z-av (fixed = gone from the rescan, the planner's new residual groups, `remediation.log` for every run); v2.1z-bi part B, v2.1z-bj, v2.1z-bk (the fix loop on a failed candidate: work copy, overlay, build-side sync, one `fix.patch`); v2.1z-bl (fix-loop LLM usage, titles with the entered project); v2.1z-bm (the complete-apply proof `expected.json`, the sync by table before commit / freeze, a candidate that cannot be put back, `stop requested` runs again, leftover loops settled); v2.1z-bn (one delivery swap + `recover_delivery`, the no-delivery sentences, usage after an exception, the exec bit in `expected.json` schema 2, the pending report, the scan source `original/scan-source.zip`); v2.1z-bo (the swap rolled forward + `DeliveryRecordNotWritten`, no re-upload after a kill and the table of mid-node saves, `repair_final` by every entry and by the web service in every mode, unknown usage, report = state message, the round's call total, a stop during the build fix); v2.1z-bp (`FixResult.ended_round`: the loop is not skipped on resume, an own row for calls without tokens, strict journal reading, the budget outcome saved and stamped, 「알려진 것만」, the report-not-written note dropped on repair, the bounded repair memory); v2.1z-br (unused code removed, `compare_trees` reads only what an attempt changed, `freeze_delivery` hashes while it writes); v2.1z-bs (`intake.sync_tree` removed; the fix loop still starts for a failure only a pom can fix: "Not changed"); v2.1z-ce (`fsops`: a rename or removal Windows refuses while another program has a file open is waited for); v2.1z-cf (a refusal that lasts names the programs that have the file open; a test that fails when this process holds a path it renames); v2.1z-df (the remediation-only flow builds with `build.asis_java_home` when the project's level allows: one JDK per run, one fallback to the server's JDK, resume; the fix loop's scope `remediation`; no JDK folder or setting name in served reports); v2.1z-dk (versions from the whole repository set and a direct probe, several findings of one library, no patched version from IVAS, the report by library); v2.1z-dl (a version chosen without a patched version that breaks the build goes to the build fix loop first, taken back when the loop does not fix it); v2.1z-dr (a library whose IVAS version Maven does not resolve: the cells, the lines and 「IVAS가 찾은 위치」) |
@@ -10068,7 +10068,7 @@ the tree as uploaded):
   extends it (followed through the project's own classes, the first step inside a `code` file); ANY XML file whose
   root element is `struts-config`, whatever its name and folder; the file(s) a `web.xml` servlet's `config` /
   `config/<prefix>` init-param names (comma-separated, resolved against that descriptor's web root, never outside the
-  tree, at most 50 per descriptor) when their root element is `struts-config`, whatever their extension. A path from
+  tree; since "v2.1z-ee" at most 50 per servlet, registering servlets first, 102 new paths asked per descriptor) when their root element is `struts-config`, whatever their extension. A path from
   the tree's text is asked of the file system only when it holds no NUL or line break, is at most 1,024 bytes and no
   component is longer than 255 bytes; otherwise it is skipped (a debug line) and the scan goes on.
 - `build`: a dependency of a project pom `org.apache.struts:struts-{core,taglib,tiles,extras,el,faces,scripting}`,
@@ -10076,8 +10076,12 @@ the tree as uploaded):
   `org.springframework:spring-struts`; or a jar file in the tree named `struts.jar`, `struts-1.*.jar` or
   `struts-{core,taglib,tiles,extras,el}-1.*.jar` (by name, so `intake.bundled_jars: false` does not hide it).
 
-A **Struts 1 project** = `code` plus `wiring` or `build`. Anything else that was found (one family, `wiring` + `build`
-without project code, Struts 1 use in test sources only) is a **trace**.
+A **Struts 1 project** = `code` plus `wiring` or `build`, or (since "v2.1z-ee") a `web.xml` that registers the Struts 1
+servlet while the struts-config files THAT servlet reads (its `config` / `config/<module>` init-params, or the
+default `/WEB-INF/struts-config.xml`, under that `web.xml`'s web root) hold at least one action mapping, without
+project code. Anything else that
+was found (one family other than such a registration, `wiring` + `build` without project code and without that
+registration, Struts 1 use in test sources only) is a **trace**.
 
 **Bounded and linear.** XML is never parsed: no entity resolution, a root element is read by a forward scan of the
 first 8 KiB, comments are removed by a forward `find` loop, a whole XML file is read up to 2 MiB; a servlet block ends
@@ -10098,7 +10102,8 @@ must be a `code` file, so a Struts 2 `ActionSupport` is not counted), `jsp_strut
 `action_mappings` / `form_beans` (`<action>` / `<form-bean>` outside comments, from every Struts configuration found),
 `java_struts` / `java_total` (test sources not included), `test_files` / `test_examples`, `incomplete`, `servlets`
 (`web.xml: class`), `artifacts` (`pom: g:a:v` and jar paths, ≤ 20), evidence paths per family (≤ 8) with uncapped
-`evidence_counts`, `policy` (the `intake.struts1_policy` applied to a project).
+`evidence_counts`, `policy` (the `intake.struts1_policy` applied to a project), `basis` (`code` / `registration` / `""`,
+"v2.1z-ee").
 
 **Where and what** (`Orchestrator._check_struts1`, in `_step_intake` after the preflight checks, before
 `_intake_convert` and the build-tool check; only runs that edit the project, so never the remediation-only flow).
@@ -10109,11 +10114,11 @@ them (`stray-pom-ignored`) as before.
 - Project, `intake.struts1_policy: stop` (default): flag **`struts1-project`** (an attention code, `ATTENTION_FLAGS`),
   journal `struts1_project {policy, families, evidence_counts, examples (≤ 20 "family: path"), test_files,
   action_classes, form_classes, jsp_struts, jsp_total, config_files, action_mappings, form_beans, java_struts,
-  java_total, servlets, artifacts, incomplete, error}`, the hand-over first line (stored English, Korean by `i18n.PATTERNS`):
+  java_total, servlets, artifacts, incomplete, error, basis}`, the hand-over first line (stored English, Korean by `i18n.PATTERNS`):
   `Struts 1 project: not converted — the project's code uses Struts 1, which is built on javax.servlet only and has no
   Jakarta release; moving to Spring MVC is a rewrite (evidence: <families>; <a> action classes, <f> form classes,
   <js> of <jt> JSPs with Struts tags, <m> action mappings and <fb> form beans in <c> struts-config files, <xs> of <xt>
-  java files on Struts 1)`, `report.project_name` = the root pom's artifactId, else the artifactId of the root
+  java files on Struts 1)` (a project of the `registration` way has the second form of "v2.1z-ee"), `report.project_name` = the root pom's artifactId, else the artifactId of the root
   aggregator the intake would generate (`aggregator.plan_aggregator`, read only; the name every other run of that
   tree carries), then `_abort(intake.struts1_message)`
   (default 「Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다.」, an empty value = that
@@ -10134,7 +10139,9 @@ them (`stray-pom-ignored`) as before.
   fields, `error` included), one note `Struts 1 check did not finish (not read: <part words> (files not read: `<path>`,
   …)): the evidence found so far does not make a Struts 1 project, and without the unread part there is no Struts 1
   verdict, so the run goes on — check whether the project uses Struts 1 (evidence: …; <counts>)`. Never presented as
-  traces; no exception text or absolute path. Its sizing section says what was found before the check stopped, names
+  traces; no exception text or absolute path. A registering servlet with no linked action mapping whose named struts-config
+  file exists but cannot be read (over 2 MiB, or an `OSError`) is this case too ("v2.1z-ee"); an unread file no
+  registering servlet names changes nothing. Its sizing section says what was found before the check stopped, names
   the unread part and files (`**not read**: …`), and gives no Struts 1 verdict. A project is refused on the evidence found, whatever did not finish.
 - Trace: flag `struts1-traces`, journal `struts1_traces` (same fields, no `policy`), one hand-over note
   `Struts 1 traces (Struts 1 evidence that does not make a Struts 1 project: <reason>; evidence: <family: `path`, …;
@@ -10148,12 +10155,14 @@ them (`stray-pom-ignored`) as before.
 **Report.** A refused run has no profile; `_finalize` still builds the hand-over (`build_handover(None, …)`: no note,
 `from_here` = the ADF line when flagged, the Struts 1 line, the `run aborted:` line), so the English "From here on" and
 the Korean 「확인해 주세요」 start with it. Section **"Struts 1 sizing"** / 「Struts 1 규모」 (`markdown.struts1_lines`,
-after "ADF sizing" in the English report, among the special sections of `guide_ko`): a verdict in three wordings (a
-refused project; a project this check did not stop because of `continue`; traces; a check that did not finish),
+after "ADF sizing" in the English report, among the special sections of `guide_ko`): a verdict in these wordings (a
+refused project; a project this check did not stop because of `continue`, each with a second form for the
+`registration` way of "v2.1z-ee"; traces; a check that did not finish),
 for a project the rewrite sentence and
 "the numbers help the owners estimate it", for a trace what was found and that the run went on; the count table;
 servlet registrations; what the build brings; up to five example files per family as code spans (코드 / 설정 연결 /
-빌드 의존성), test sources apart. Flag help: `struts1-project` says what the flag means and that the run stops at intake
+빌드 의존성), test sources apart. Flag help: `struts1-project` says what the flag means (a second description for the `registration` way, picked by
+`report.struts1.basis`) and that the run stops at intake
 by default and points at the Struts 1 item of the hand-over
 (no position: an ADF line may come first); `struts1-traces` says what a trace is; `struts1-check-incomplete` says that
 the check could not read every part. English in `FLAG_HELP`, Korean in `i18n.STRINGS`.
@@ -14548,15 +14557,20 @@ new setting.
    list of the Java sources) exists, a backup-like folder is not read: one `backup` row each. When only backup-like
    folders exist, they are read. A folder inside a classpath folder that the walk does not enter by its name
    (`inventory.SKIP_DIRS`: `target`, `build`, `.settings`, `node_modules`, …) is one `skipped-folder` row unless
-   its name is one of Maven's default excludes; the walk itself is unchanged for every other reader.
-   **Maven's default excludes are not classpath files**: a file whose name matches `resources.maven_excluded_names`
-   (`*~`, `#*#`, `.#*`, `%*%`, `._*`, `.DS_Store`, `.cvsignore`, `.gitignore`, `.gitattributes`, `.gitmodules`,
-   `.hgignore`, `vssver.scc`, `project.pj`, `.make.state`, …; matched by `rescarry.name_match`, a linear matcher of
-   `*` and `?`, no regular expression built from project text) or that has a folder named in
-   `resources.maven_excluded_folders` on its path (`CVS`, `RCS`, `SCCS`, `.svn`, `.git`, `.hg`, `.bzr`, `.arch-ids`,
-   `_darcs`, `{arch}`, `.metadata`; `_Step._maven_out`) is neither carried nor named, and such a folder gets no
-   `skipped-folder` row (`node_modules`, `target`, `build`, `.settings` keep theirs): Maven's resource copying never
-   packages it. Both keys are in `ctxcarry.RESOURCE_KEYS`: a table without them takes the shipped lists.
+   its name is one of Maven's default exclude folders; the walk itself is unchanged for every other reader.
+   **What Maven's resource copying never packages is not a classpath file.** The two lists are exactly the default
+   excludes of the library Maven's resource copying uses, as read from its jar (the Korean comment of the knowledge
+   section names the library, its version and the source line; the result's resources plugin and the one an as-is
+   build commonly uses give the same list). A FILE whose name matches a pattern of
+   `resources.maven_excluded_names` (the `**/X` entries: `*~`, `#*#`, `.#*`, `%*%`, `._*`, `.DS_Store`, `CVS`,
+   `.svn`, `.git`, `.cvsignore`, `vssver.scc`, …; matched by `rescarry.name_match`, a linear matcher of `*` and
+   `?`, no regular expression built from project text) is out, and every file below a FOLDER named in
+   `resources.maven_excluded_folders` (the `**/X/**` entries: `CVS`, `RCS`, `SCCS`, `.svn`, `.git`, `.hg`, `.bzr`,
+   `.metadata`, `_darcs`, …) is out (`_Step._maven_out`). Such files are neither carried nor named, and such a
+   folder gets no `skipped-folder` row (`node_modules`, `target`, `build`, `.settings` keep theirs). A folder named
+   like a name pattern only (`.DS_Store/`, `dir~/`) keeps its files, as in Maven. Version-control files that are
+   not on the lists (`.gitignore`, `.gitattributes`, `.gitmodules`, `.hgignore`) are classpath files like any
+   other. Both keys are in `ctxcarry.RESOURCE_KEYS`: a table without them takes the shipped lists.
    **Order of placement**: every file of a folder that holds no `.class` file before any file of a folder that does
    (build output); inside each group shallow classpath paths first, then by classpath path, then by source path. So
    a build-output copy never wins a clash (equal bytes no row, other bytes `collision`) and the caps leave out the
@@ -14599,8 +14613,10 @@ new setting.
      in another folder (part 3). The datasource step's own choice of file and the generated settings do not change.
      (a) and (c) are checked before the mapper, excluded and size checks, so a renamed copy always has this reason;
      (b) is checked on the bytes read for the carry, after the other checks (a file another reason already stops is
-     not carried either). A key written with `\uXXXX` escapes in its name is not found by (b). Maven's default
-     excludes are checked before all three. The resource step guarantees only that it carries none of these files: a properties
+     not carried either). For (b) a file under `rescarry.PARSE_ALWAYS_BYTES` (1 MB) is always parsed, so a key
+     written with an escape (`\uXXXX`, an escaped separator) or continued over lines is found; a larger file is
+     parsed only when the key's plain name occurs in its bytes (Limits). Maven's default excludes are checked
+     before all three. The resource step guarantees only that it carries none of these files: a properties
      file a bean definition names is carried by the properties carry with its values, passwords included (Limits);
    - `mapper`: a `.xml` / `.mapper` file whose head (`ctxcarry.SNIFF_BYTES`) has a root element of
      `resources.mapper_roots` or a DOCTYPE holding a word of `resources.mapper_doctype_words`, and that no converter
@@ -14652,8 +14668,8 @@ used as given.
 | `resources.mapper_roots` | `mapper`, `sqlMap`, `sqlMapConfig` |
 | `resources.mapper_doctype_words` | `mybatis`, `ibatis` |
 | `resources.mapper_extensions` | `.xml`, `.mapper` |
-| `resources.maven_excluded_names` | Maven's default excludes by file name (`*` any characters, `?` one) |
-| `resources.maven_excluded_folders` | Maven's default excludes by folder name, matched on any folder of the path |
+| `resources.maven_excluded_names` | the `**/X` entries of the default excludes of Maven's resource copying, matched on the FILE name (`*` any characters, `?` one): `*~`, `#*#`, `.#*`, `%*%`, `._*`, `CVS`, `.cvsignore`, `RCS`, `SCCS`, `vssver.scc`, `project.pj`, `.svn`, `.arch-ids`, `.bzr`, `.MySCMServerInfo`, `.DS_Store`, `.metadata`, `.hg`, `.git`, `BitKeeper`, `ChangeSet`, `_darcs`, `.darcsrepo`, `-darcs-backup*`, `.darcs-temp-mail` |
+| `resources.maven_excluded_folders` | the `**/X/**` entries, matched on any FOLDER of the path (every file below is out): `CVS`, `RCS`, `SCCS`, `.svn`, `.arch-ids`, `.bzr`, `.metadata`, `.hg`, `.git`, `BitKeeper`, `ChangeSet`, `_darcs`, `.darcsrepo` |
 
 Why the excluded names: Boot would load an `application*` / `bootstrap*` file beside the generated
 `application.yml` (a properties file wins over yml); the `META-INF` registrations may name classes the result does
@@ -14708,6 +14724,8 @@ hand-over line "own code carried over" does not count the other classpath files.
 - A folder the walk skips by its name inside a source folder that is not a classpath folder of this step (a
   `target` folder inside `src/main/java`, for example) is named by no row: the class carry says nothing of it,
   as before this increment.
+- In a file over 1 MB, a key the datasource settings took a secret from is found only when its name is written
+  plainly; written with an escape or a line continuation it is not found, and no other check holds the file back.
 - A name with a back-tick or a line break is shown in the reports without it (the shared `md_span` helper).
 - Every converted run with the carry records `carried.resources` (0 when nothing was carried) in `report.json` and
   the journal.
@@ -14734,7 +14752,12 @@ folder ending in `WEB-INF/classes` that is not that folder; the `backup` count o
 second review: a file that defines the password key never carried, under its own name and under another
 (`test_a_file_that_defines_the_password_key_is_never_carried`), the scan's key names without values, the
 reviewer's blocker tree (`tests/fwconvert/data/resources_blocker/`), Maven's default excludes neither carried nor
-named, the name matcher, a source root at the project root), `tests/fwconvert/test_pipeline_resources.py` (the company
+named, the name matcher, a source root at the project root; and from the third review: the URL and user keys a
+secret came from (`test_a_file_that_defines_the_url_or_user_key_a_secret_came_from_is_never_carried`), a key
+written with an escape or a continuation (`test_a_password_key_written_with_an_escape_is_found`), the plain name
+over 1 MB (`test_over_one_megabyte_the_plain_key_name_is_still_required`), the lists pinned
+(`test_the_default_excludes_are_exactly_plexus_utils_3_6`) and files versus folders
+(`test_maven_excludes_files_and_folders_as_plexus_does`)), `tests/fwconvert/test_pipeline_resources.py` (the company
 shape through `convert_project`; the record holds paths and counts and no value; exact counts past the row cap; a
 non-UTF-8 name), `tests/report/test_convert_resources_report.py` (both renderers: the count line, the logging
 sentence once, the wider values sentence, every reason with both sentences, the hand-over line in Korean, the
@@ -14752,3 +14775,456 @@ the journal, `sbmig.log` or `carry.json`. After the review, whole runs (`ko`, `e
 the password file's stale copies (one in `WEB-INF/classes` beside a `.class`, one renamed) and a file at the
 generated application's package: `build=ok`, the password in no project file and not in the war, rows
 `datasource-copy`, two `collision` and `excluded`, the carried files read at start.
+
+## v2.1z-ed — a stopped run says why once, first, and in Korean
+
+**Why.** A company run asked for the framework conversion of a project without a root pom and with two top poms
+that do not aggregate each other; the conversion refused it (`exit=3 … attn=aborted:convert-unavailable`, flags
+`struts1-traces`, `aborted:convert-unavailable`, `aborted`). Three things on the requester's side were misread:
+
+- the line under the step bar showed the engine's English reason (`처리 불가: framework conversion is not available: …`)
+  while the box 「사유」 below it showed the same reason in Korean, so the requester read two different errors;
+- the step bar drew 「취약점 조치」 with a check mark although the run was refused at intake and no remediation ran;
+- the Korean report listed a Struts 1 traces note as item 1 of 「확인해 주세요」 and the stop reason as item 2, so
+  the requester read the traces note as the reason, and that note said 「변환은 계속했습니다」 right above it.
+
+Reproduced with a made-up project of the same shape (`DEV/pom.xml` war, `APP/BATCH/pom.xml` jar with one class, no
+root pom, two struts-config files mapping to classes the project does not hold, `--framework-mode convert`): the
+same flags and the same two items in that order.
+
+### The line under the step bar (`sbmig/web/static/index.html`)
+
+The line under the step bar (`#railnote`) of a run stopped by the engine reads `처리 불가: <sentence>` (a refusal) or
+`오류: <sentence>` (an internal error). `<sentence>` is the first sentence of the status's `abort_reason_ko` (the cut
+`/^.*?다\.(?=\s|$)/s`: a sentence ends at 「다.」 only before whitespace or the end, so 「다.」 inside a path or a
+quoted value is no sentence end; a reason without such an end is shown whole), for every kind of run; the engine's
+own text (`abort_reason`) appears there only when the server has no Korean sentence for it. **In a live run** the
+node event that carries the abort comes before the finished status that carries the Korean reason: from that event
+until the finished status the line shows the stop label alone (「처리 불가」 / 「오류」), never the engine's English
+text. It waits only while the run is live: `abortWait = liveState(lastState)`, `liveState` = `running` or `queued`.
+`settleAbortNote(st)`, called by `setStatus` right after `setFwAbort`, ends the wait on any status that is not live
+and fills in the Korean first sentence or, when the server has none, the engine's text (review W8). By state:
+`queued` / `running` (in-process, Job control states before the end, a Job of an earlier web process) wait;
+`finished` (done, stopped, lost or failed, all sent as `finished`), `unknown` (a folder without `report.json`,
+record or live Job) and `missing` never wait, and settle a waiting line. A run opened later (finished, or a past run
+in state `unknown`) draws its reason at once, since its status comes first. `toneRailNote` colours
+the bare 「처리 불가」 too; `resetRail` clears the wait. `abortKoFirstSentence()` replaces the upgrade-only
+`upStopFirstSentence()`; `abortNoteText()` builds the line and `onNode` uses it for every abort that is not a stop
+request. The order of arrival does not matter: a node event after the status finds the Korean sentence already set;
+a status after the node event rewrites the line through `setStatus` → `setFwAbort` → `renderFramework` →
+`refreshAbortNote` and through `setStatus` → `settleAbortNote` → `refreshAbortNote` (only while the line still holds the stop text, so a line another note replaced is left alone);
+a reload, a run opened from 「지난 실행」, an upload and a reconnect go through `attach()`, which clears the previous
+run's sentence. Unchanged: the upgrade stop's line (same text as before), the stop-request lines (`STOP_NOTE`,
+`STOP_JOB_NOTE`, the server's stop line), the box 「사유」. Every write is `textContent`.
+
+### A remediation that did not start is drawn 「하지 않음」
+
+- **Engine** (`sbmig/graph/engine.py`). In the full flow with the remediation switched on (`remediation_enabled`),
+  the `remediation` node's update carries `not_started: True` when `_chain_remediation` returned `None` without an
+  exception: a run refused or stopped, a user stop, a dry run, `stop_after`, a run that did not reach the plan, a
+  failed build that does not go on to the remediation, and the chain's own early return. `_journal_node_end` adds
+  `"not_started": true` to that node's `graph_node_end` line only then; every other line is byte for byte as before
+  (`{event, node, phase, phases, aborted, stopped}`). `stream_graph` yields such an update (before, a remediation
+  node with nothing in it was not yielded), so the in-process page receives it. Drawn as before: a remediation that
+  ran, one that skipped itself with its own `remediation_skipped` event, a chain that raised (in-process; see
+  Limits for the reading of the journal), and the remediation switched off (then the node writes no line and yields
+  nothing, as before).
+- **Server** (`sbmig/web/runs.py` `RunManager.events`, Job mode and a past run read from the journal). The rebuilt
+  `node` event copies `not_started`. A journal written before the field existed is read the same way: a remediation
+  `graph_node_end` without `aborted`, before which no `graph_node node=remediation` line and no `remediation_skipped`
+  line came, is treated as not started (both lines always precede the node end of a remediation that started or
+  skipped itself). The one case the inference reads differently from the field: the chain's own switch turned off
+  after `graph_node` was written; an old journal then shows the check mark.
+- **Page** (`onNode`). `name === 'remediation' && !u.aborted && u.not_started === true` → `markNotRun(el)`: the
+  existing `skipped` look (dashed circle, the label 「하지 않음」, a title saying the remediation did not start), no
+  `loadRemediation` fetch, and the step can never become current. 「마무리」 keeps its check mark (the report was
+  written). A remediation node that carries `aborted` (a stop in the remediation-only flow) keeps its stop mark.
+
+### The Korean report: the stop reason is item 1 (`sbmig/report/guide_ko.py`)
+
+- In a run with the flag `aborted`, `check_items` puts every item that starts with `STOP_ITEM_LEAD`
+  (「**실행 중단**」) first; every other item keeps its relative order (`_items_before_stop` is the old body). This
+  holds for the refusals at intake (ADF, Struts 1 project, framework version), a refusal of the conversion, a failed
+  upgrade, a stop after a failed rewrite and the HTTP repository blocker. A run whose stop item was already first
+  (Ant refusal, a user stop, `mvn` not found) and a run that did not stop are unchanged.
+- Sentences that point at 「「확인해 주세요」의 첫 항목」 were written for the order before the move. When the stop
+  item moved, `render_guide_ko` rewrites that phrase in the rendered Korean guide to the item's new place
+  (`_first_item_shift`: 「두 번째」 for one stop item, `ORDINAL_KO` beyond). Seen in: the ADF refusal's flag note
+  (「「ADF 규모」와 「확인해 주세요」의 두 번째 항목을 봐 주세요」), the `rewrite-failed` flag note, the HTTP blocker's
+  note. A run that did not stop keeps 「첫 항목」.
+- **A failed or unavailable upgrade (W1).** The framework line of such a run said 「올리지 않은 이유는 아래 항목에
+  있습니다.」 although the reason is the stop item, now always first. When `_upgrade_stopped(r)` (the run is
+  aborted, `upgrade_end(r) == "reason"` and a `run aborted:` line with the upgrade's `FAILED_PREFIX` /
+  `UNAVAILABLE_PREFIX` exists), `render_guide_ko` replaces `UP_REASON_BELOW_KO` with `UP_REASON_FIRST_KO`
+  (「올리지 않은 이유는 「확인해 주세요」의 첫 항목에 있습니다.」), after the 「첫 항목」 rewrite. An upgrade that was
+  skipped (the run did not stop) keeps 「아래 항목」.
+- **「진행하지 않은 항목」 in a stopped run (W4).** `blocked_lines` drops 「 나머지 전환은 그대로 진행했습니다.」 when
+  the run stopped; a run that did not stop keeps the sentence byte for byte.
+- **Decision R3.** A Korean sentence about a finding that did not stop the run no longer says that the conversion
+  or the run went on (「변환은 계속했습니다」 / 「실행은 계속했습니다」): a run that stopped later for another reason
+  showed it right under its stop reason. It now says 「이 검사에서는 멈추지 않았습니다」 (or 「…않았으니」 before the
+  request to check). Changed in `sbmig/report/i18n.py`: the ADF traces flag note, the ADF traces verdict and hand-over
+  note, the Struts 1 traces flag note, verdict, sizing sentence and hand-over note (`_struts1_traces_ko`), the
+  unfinished Struts 1 check's flag note, verdict, sizing sentence and hand-over note (`_struts1_incomplete_ko`). The
+  sentence of `intake.adf_policy: continue` is unchanged; the ADF refusal opens the stop item and the finding item
+  with the same words (left as is).
+
+### What does not change
+
+The `en` report byte for byte (goldens; the English sentences "the conversion goes on" / "the run went on" are
+written from the check's point of view and stay), `report.json`, the hand-over record and its order (a refused run
+still stores the finding line before the `run aborted:` line), the journal apart from the one new field, the log,
+`SBMIG-RESULT`, the Korean report of a run that did not stop, the box 「사유」, exit codes and flags.
+
+### Limits
+
+- The line under the step bar shows only the first sentence: detail after it (for example the missing settings
+  after 「취약점 조치를 시작하지 못했습니다.」) is only in the box 「사유」.
+- In a live run whose event stream ends before the finished status (a lost connection), the line keeps the stop
+  label without a reason until the run is opened again. In a live run whose finished status has no Korean reason,
+  the engine's text appears at the finished status, not at the node event.
+- W6, seen and left: an exception in `_chain_remediation` before the chain's first journal line (for example in
+  `build_succeeded`) is drawn as done in-process (no `not_started`), but as 「하지 않음」 in Job mode and for a past run,
+  because the journal inference also applies to new journals. It needs an exception in that window.
+- The ordinal rewrite assumes every 「첫 항목」 of an aborted run meant the item that was first before the move.
+- An old journal whose chain switched itself off after `graph_node` was written shows the check mark.
+
+**Tests.** `tests/web/test_v21zed_page_stop_reason.py` (the page's functions under node: journal event first, status
+first, reload and a run opened from the list, switching runs, the English text never shown when a Korean sentence
+exists, the engine's text without one, a reason without 「다.」, the upgrade stop line, the stop-request lines, a line
+another note replaced, the wiring the harness stands in for, `textContent` only; from the review:
+`test_live_run_shows_the_label_until_the_finished_status`, `test_a_finished_run_opened_later_and_a_user_stop_are_unchanged`
+(W3), `test_a_path_holding_the_sentence_end_is_not_cut`, `test_every_known_korean_reason_is_cut_at_a_sentence_end` (W2),
+`test_the_wiring_check_fails_on_a_commented_out_call` (W5: a call counts only when it starts a statement on a line
+that is not a comment), `test_a_past_run_in_state_unknown_shows_its_reason`,
+`test_a_live_run_still_waits_for_its_finished_status` (W8)); `tests/graph/test_v21zed_remediation_not_started.py`
+(refused at intake, every way of not starting, a remediation that ran or skipped itself has no new field, switch off
+and a failed chain as before); `tests/web/test_v21zed_remediation_not_run.py` (a past run with the field and with a
+journal from before it, a started remediation unchanged, the Job-mode and the in-process node event of a refused
+run); `tests/web/test_v21zed_page_remediation_not_run.py` (the step drawn 「하지 않음」, a run whose remediation ran,
+a stopped remediation-flow node, a past run rebuilt from the journal, the existing `skipped` look);
+`tests/report/test_v21zed_stop_reason_first.py` (ADF, Struts 1 and framework-version refusals through the
+orchestrator with the hand-over record's order kept, the ADF note, a failed conversion then a stop, the HTTP blocker
+note, a failed upgrade, a run that did not stop, a stop already first; from the review:
+`test_a_failed_upgrade_points_at_the_first_item_not_below`, `test_an_upgrade_that_was_skipped_keeps_the_item_below`,
+`test_the_pointer_text_is_the_framework_sentence` (W1), `test_a_stopped_run_does_not_say_the_rest_went_on`,
+`test_a_run_that_did_not_stop_keeps_the_sentence` (W4)); the updated
+`tests/report/test_framework_upgrade_report.py::test_the_analysis_line_of_the_upgrade_way_agrees_with_every_outcome`, the
+`tests/loop/test_framework_floor_runs.py::test_both_refusal_paths_read_the_same`, `tests/web/test_framework_mode_upgrade.py`,
+`tests/web/test_page_user_stop.py`, `tests/analyze/test_adf.py`, `tests/analyze/test_struts1.py` (R3).
+
+## v2.1z-ee — a project whose web.xml runs Struts 1 is a Struts 1 project, also without Struts code of its own
+
+**Why.** A company project's `web.xml` registers `org.apache.struts.action.ActionServlet` with a `struts-config`
+init-param, and its struts-config files map 162 actions and 30 form beans, but no class or JSP of the project uses
+Struts 1 (the mapped classes come from a library). The rule of "v2.1z-cz" (`code` plus `wiring` or `build`) called
+that traces and the run went on, although its Struts requests cannot work after the migration (Struts 1 has no
+Jakarta release). The user decided that a project whose Struts 1 is really in use is refused.
+
+### The rule as built (`sbmig/analyze/struts1.py`)
+
+- A tree is a Struts 1 project in one of two ways. **`code`** (as before): `code` plus `wiring` or `build`.
+  **`registration`** (new): `Struts1Inventory.by_registration` = a `web.xml` registers the Struts 1 servlet (the
+  existing `servlets` list: `ActionServlet` or a project subclass of it) AND the struts-config files THAT servlet
+  reads hold at least one action mapping (`linked_mappings > 0`); project code is not needed. `is_project` = either
+  way. A registered project subclass of the servlet is a `code` file, so that tree is the `code` way.
+- **The linked mappings (review X1, `_link_configs`).** Per `web.xml` and per registering servlet, the files it reads
+  are the values of its `config` and `config/<module>` init-params (comma-separated, context-relative), plus
+  `DEFAULT_CONFIG` (`/WEB-INF/struts-config.xml`) when it names no `config` (Struts reads the default module from
+  `config`, so a `config/admin` alone also reads the default file). Each value resolves under the web root of THAT
+  `web.xml`: the folder that holds its `WEB-INF`, or, for a `web.xml` that is not inside a `WEB-INF` folder, the
+  folder that holds it (X7). A path that leaves the project is not asked. Per `web.xml` the registering servlets
+  are asked first (review X8), so what another servlet names never uses up their lookups: at most 50 values per
+  servlet (`_MAX_CONFIGS`, plus the default file), at most 2,000 values resolved (`_MAX_VALUES`, string work) and at
+  most 102 new paths asked of the file system (`_MAX_ASKED`); a path already asked (in this `web.xml` or another) is
+  reused, also for linking. Each file is read once and counted once (`linked`). A file whose root element is `struts-config`
+  adds its mappings to `linked_mappings`; the files of servlets that do not register Struts 1 feed only the sizing.
+  The tree-wide counts (`action_mappings`, `form_beans`, `config_files`) are unchanged and are what the sizing table
+  shows.
+- **What a registration reads (X3).** A `servlet-class` written in a CDATA section is read; entities are left as they
+  are.
+- **No file through a link (X4).** The walk skips a file that is a symbolic link and does not descend into a linked
+  folder; a path a servlet names is checked component by component with `lstat` (`_lookup`), and a link anywhere in
+  it means "not read, not counted".
+- Still traces: struts-config files without a registered servlet; a registered servlet with no linked mapping,
+  including mappings only in files no registering servlet reads (a backup `web.xml` does not link the live
+  configuration); a file a registering servlet names that is not in the tree (listed in `missing_configs`; when the
+  tree is not a project the sizing section names it); Struts 1 only in test sources (a registration there included);
+  only a build dependency.
+- **"Cannot tell" (P3, narrowed by X2).** A file a registering servlet names that exists but cannot be read (over
+  `_MAX_XML_BYTES`, 2 MiB, or an `OSError`; `linked_unread`), with no linked mapping counted and a tree that is not
+  already a project: the verdict cannot be told, each such file is marked `_failed(…, "descriptors", …)` ("over N
+  bytes not read" / "could not be read"), so the run gets `struts1-check-incomplete` with the unread files named
+  (not traces); the exception text goes to the journal and the log only. An oversized or unreadable struts-config
+  that no registering servlet names changes nothing.
+- What a Struts 1 project gets is unchanged: `intake.struts1_policy: stop` (default) aborts at intake before any
+  Maven call with `intake.struts1_message`, flags `struts1-project` + `aborted`, exit 3; `continue` goes on. The
+  order ADF, build tool, Struts 1 is unchanged. No new setting.
+
+### The record
+
+`Struts1Summary.basis` (`sbmig/core/models.py`, additive, default `""`): `"code"`, `"registration"`, or `""` when
+the tree is not a project; set by `summary()`. `project_basis(s)` returns the stored value, else derives it from
+`families` (`code` among them → `code`, otherwise `registration`), so a `report.json` written before the field
+still reads. The journal events `struts1_project` / `struts1_traces` / `struts1_check_incomplete` gain `basis`
+(`journal_counts`). After the review: `Struts1Summary.linked_mappings: int = 0` (the linked count) and
+`missing_configs: list[str]` (named files not in the tree, resolved project paths, at most 8 in the summary, 20
+collected), both additive and both in the journal events; `linked_count(s)` returns `linked_mappings`, or the
+tree-wide `action_mappings` for an older record without the field.
+
+### What the reports say for the `registration` way
+
+| place | `en` | `ko` |
+|---|---|---|
+| Hand-over first line (`project_followup`; Korean by a new `i18n.PATTERNS` entry, `_struts1_registered_ko`) | `Struts 1 project: not converted — web.xml registers the Struts 1 servlet and the struts-config files it reads map <k> actions to it, though no code of the project uses Struts 1; Struts 1 is built on javax.servlet only and has no Jakarta release, so those requests cannot work after the migration; moving to Spring MVC is a rewrite (evidence: <families>; <counts>)` (`<k>` = the linked count; `<counts>` are the tree-wide sizing counts; under `continue` the head is the existing `not stopped by this check (intake.struts1_policy: continue; not recommended)`) | 「Struts 1 프로젝트라 변환하지 않았습니다. 프로젝트 코드는 Struts 1을 쓰지 않지만, web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 struts-config 파일이 action <k>개를 매핑하고 있어서 전환한 뒤에는 그 요청이 동작하지 않습니다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없어서, Spring MVC로 옮기려면 화면 처리 부분을 새로 만들어야 합니다(근거: …; …).」 |
+| Sizing verdict (`markdown.struts1_lines`), stop | `Verdict: **Struts 1 project — not converted** (web.xml registers <servlet class>, <n> action mappings; no code of the project uses Struts 1).` | 「판정: **Struts 1 프로젝트라 변환하지 않았습니다** (web.xml이 등록한 서블릿 <class>, action 매핑 <n>개. 프로젝트 코드는 Struts 1을 쓰지 않습니다).」 |
+| Sizing verdict, `continue` | `Verdict: **Struts 1 project** (web.xml registers <servlet class>, <n> action mappings; no code of the project uses Struts 1) — intake.struts1_policy is continue, so this check did not stop the run.` | 「판정: **Struts 1 프로젝트입니다** (…). intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다.」 |
+| Flag `struts1-project` (`flag_help` picks `STRUTS1_REGISTRATION_HELP` by `report.struts1`'s basis) | `the project runs Struts 1: web.xml registers the Struts 1 servlet and the struts-config files it reads map actions to it, though no code of the project uses Struts 1; Struts 1 is built on javax.servlet only and has no Jakarta release. By default (intake.struts1_policy: stop) the run stops at intake before any Maven call — see "Struts 1 sizing" and the Struts 1 line of the Handover` | 「Struts 1로 동작하는 프로젝트입니다. 프로젝트 코드는 Struts 1을 쓰지 않지만, web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 struts-config 파일이 action을 매핑합니다. …」 |
+| Sizing line, a tree that is not a project with `missing_configs` | `Configuration files the registered Struts 1 servlet names that are not in the tree: <paths>` | 「등록한 Struts 1 서블릿이 가리키지만 트리에 없는 설정 파일: <paths>」 |
+
+`<n>` in both verdicts is the linked count (`linked_count`). `<servlet class>` is the class of the first registered servlet (a code span; for this way always
+`org.apache.struts.action.ActionServlet`). The Korean guide takes the flag description through `flag_help(f, LANG, r)`
+and the sizing section through `struts1_lines`, so it needs no edit of its own. The abort reason is
+`intake.struts1_message` as before.
+
+### What stays byte for byte
+
+Everything of a `code`-way project (its hand-over line, verdict, flag description `FLAG_HELP["struts1-project"]` and
+the sizing "why" sentence; the `struts1-webapp` reports in `en` and `ko`, re-rendered before and after), and
+everything of a run that stays traces (`trace_reason`, `traces_followup`, the traces flag description and sizing
+sentences in `en`; their Korean changed only by R3 of "v2.1z-ed"). The traces wording "no code of the project uses
+it, or nothing wires or brings it" stays literally true of every trace, though it is no longer the full condition.
+
+### Fixture
+
+`fixtures/projects/struts1-wired` (`order-desk`, a reactor of two WARs: `order-web`'s `web.xml` registers Spring's
+`DispatcherServlet` and `ActionServlet` whose `config` init-param names two struts-config files under
+`WEB-INF/config/struts/`, 4 action mappings and 2 form beans mapped to `com.example.fw.web.ExampleAction` /
+`ExampleForm`, classes the tree does not hold; `order-api` registers only `DispatcherServlet`; no Struts import, tag
+or dependency): exit 3, flags `struts1-project` + `aborted`, journal `struts1_project` with families `[wiring]`,
+`basis: registration` and `linked_mappings: 4`, the second hand-over form ("… it reads map 4 actions to it"). No replay file (the run stops at intake): `NO_REPLAY` in
+`tests/fixtures/test_fixture_projects.py`.
+
+### Limits
+
+- The mapped classes are not read from the jars: a registration with mappings is a project whatever the library
+  holds. Converting Struts 1 actions and a Struts 2 rule set are not built.
+- A code-way project with a registered servlet, no linked mapping and an unread named configuration keeps its bytes
+  (no "not read" line): its verdict is already told.
+- X6, seen and left: a self-consistent copy outside the build (a backup or sample folder with its own `web.xml` under
+  `WEB-INF` and the struts-config it names) is refused, as a copy that holds Struts code is refused by the code way.
+- X7: a `web.xml` outside a `WEB-INF` folder has its own folder as web root, so a sample `web.xml` with a
+  struts-config beside it (not under `WEB-INF/`) links nothing and is traces.
+- Entities in a `servlet-class` are not resolved.
+- The letter case of a config name follows the filesystem the check runs on: a name in another case links on a
+  case-insensitive filesystem and not on a case-sensitive one.
+- English counts are not put in the singular ("map 1 actions").
+- The 2,000 values resolved per `web.xml` can be used up by registering servlets themselves (about 45 registrations
+  with 50 values each that leave the project); a registering servlet after them is then not resolved and the tree
+  reads as traces. Only a `web.xml` built for it does this; the bound stays.
+- The limits of "v2.1z-cz" (UTF-16, a root element after the first 8 KiB, …) apply to both ways.
+
+**Tests.** `tests/analyze/test_struts1.py` (`test_a_registered_servlet_with_action_mappings_is_a_project_without_code`,
+`test_the_registration_line_does_not_say_the_project_code_uses_struts`, `test_a_registration_or_mappings_alone_stays_a_trace`,
+`test_a_registered_project_subclass_of_the_servlet_is_still_the_code_way`, `test_a_registration_in_test_sources_only_stays_a_trace`,
+`test_the_struts1_webapp_fixture_keeps_its_verdict_and_line`, `test_the_summary_and_the_journal_name_the_basis`,
+`test_a_registered_servlet_with_only_an_oversize_config_is_incomplete_not_a_trace`,
+`test_an_oversize_config_without_a_registered_servlet_stays_a_trace`, `test_an_oversize_config_beside_a_counted_mapping_is_still_a_project`;
+from the review: `test_x1_mappings_only_in_a_file_the_servlet_does_not_read_stay_a_trace`,
+`test_x1_a_backup_web_xml_does_not_link_the_live_config`, `test_x1_the_linked_count_is_what_the_line_says`,
+`test_x1_the_default_config_and_a_module_config_are_read_each_file_once`, `test_x1_a_path_that_leaves_the_project_is_not_asked`,
+`test_x2_a_named_file_that_cannot_be_read_is_incomplete`, `test_x2_an_unread_file_no_registering_servlet_names_changes_nothing`,
+`test_x3_a_servlet_class_in_cdata_is_read`, `test_x4_nothing_is_read_through_a_link` (a file, a `web.xml`, a folder),
+`test_x5_an_oversize_config_with_no_servlet_and_no_mapping_stays_a_trace`,
+`test_x5_a_code_way_project_with_an_unread_named_config_keeps_its_bytes`,
+`test_x8_a_servlet_before_it_naming_the_same_file_does_not_unlink_it`,
+`test_x8_many_values_of_a_servlet_before_it_do_not_use_up_its_lookups`,
+`test_x9_a_servlet_without_config_reads_the_default_file`, `test_x9_the_files_of_a_non_registering_servlet_are_not_linked`),
+`tests/loop/test_struts1_project.py` (`test_a_registered_servlet_project_is_refused_and_says_why_in_both_languages`,
+`test_a_registered_servlet_project_under_continue_gets_the_continue_verdict`, `test_the_code_way_keeps_its_flag_text_and_records_its_basis`,
+`test_an_old_record_without_basis_still_loads`, `test_x2_a_named_config_missing_from_the_tree_is_a_trace_that_names_it`), `tests/report/test_report_i18n.py` (two real registration lines for
+the pattern test; `STRUTS1_REGISTRATION_HELP` registered for the drift test), `tests/fixtures/test_fixture_projects.py`
+(the fixture's rows). Whole runs (`scripts/e2e.py --only struts1-wired,struts1-webapp`, `en` and `ko`): both
+`expect=PASS`.
+
+## v2.1z-ef — a top pom whose folder holds only its pom is left out of a rootless tree, and named
+
+**Why.** The company's standard project layout puts a `BATCH` folder with a `pom.xml` into every project, and in many
+projects that folder holds the pom and nothing else. A company run of a tree with `DEV/pom.xml` and
+`APP/BATCH/pom.xml` and no root pom was refused by the conversion ("the project has no root pom and 2 separate top
+poms (DEV/pom.xml, APP/BATCH/pom.xml); …"); the other ways stop on the same tree because `plan_aggregator` finds no
+plan for two unlinked top poms. The user proposed deleting such a pom. It is left out and named instead: the folder
+belongs to the company layout, leaving it out has the same effect on the run, and sbmig deletes only what it
+accounts for.
+
+### When a pom is left out
+
+**A pom-only top pom** (`sbmig/analyze/pom_only.py` `is_pom_only(ws, top, poms)`) is a top pom (no pom lists it as a
+module; never the root `pom.xml`) for which ALL hold:
+
+1. **Nothing else in its folder** (`only_the_pom`): no regular file besides `pom.xml` in its folder and below,
+   not counting the names the project's other walks already ignore (folders `hollow._PRUNE` and
+   `pom_parser.SKIP_DIR_PARTS`, the build-output files, patterns and folders beside the pom of
+   `restructure.file_accounting.BYPRODUCT_*`, `.DS_Store`), the empty-folder markers of
+   `knowledge/config/pom_only.yml` (`empty_folder_markers: [.gitkeep, .keep]`; a missing or unreadable file = no
+   markers), and the names Maven's resource copying never packages (`resources.maven_excluded_names` /
+   `maven_excluded_folders` of `knowledge/fwconvert/context_beans.yml`, read through
+   `ctxcarry.load_context_rules`, not copied; unreadable = those names count). Empty folders do not count; a folder
+   the workspace ignores (`Workspace.is_ignored`) is not entered. **`.settings/` is entered** (review Y3; it is
+   taken out of the ignored folders): inside it only the files `file_accounting.is_byproduct` calls an IDE
+   by-product do not count (`org.eclipse.*`, `org.springframework.ide.*`, `*.prefs`, `.jsdtscope`); any other file
+   there counts.
+2. **It builds nothing elsewhere** (`builds_elsewhere`): it lists no `<module>` (profiles included), names no build
+   folder (`BUILD_FOLDER_TAGS`: `sourceDirectory`, `testSourceDirectory`, `scriptSourceDirectory`, `resources`,
+   `testResources`, `webResources`, `warSourceDirectory`, `compileSourceRoots`, `testCompileSourceRoots`, `sources`,
+   `webappDirectory`, `warSourceIncludes`) and holds no `..` path segment in an element's text or an attribute;
+   `..` in `<parent><relativePath>` does not count (a parent path is not a build folder). Comments are not read. An
+   in-tree parent pom that names a build folder or a `..` path, or cannot be read, makes the pom not pom-only. It
+   also names none of the properties that point at another folder (review Y4, `OTHER_FOLDER_PROPERTIES`:
+   `maven.multiModuleProjectDirectory`, `session.executionRootDirectory`, `project.parent.basedir`, `user.dir`) in
+   an element's text or an attribute value, nor does an in-tree parent.
+3. **Nothing refers to it** (`_referenced`): no other pom names it as parent, depends on it, manages it or uses a
+   plugin with its artifactId (a missing or `${…}` groupId counts as a match). And (review Y1, `named_artifacts`,
+   `_named_by_others`) no `artifactId` element of another pom, outside that pom's own top-level `artifactId` and its
+   `<parent>`, holds its artifactId: a dependency in a profile, a plugin dependency, an extension, an exclusion all
+   count. Every pom is read once per question; when any pom cannot be read, nothing is left out. When the tree
+   holds a pom that `parse_poms` reports as skipped (not well-formed, a link, unreadable: every skip except a stray
+   copy), nothing is left out either (review 2, Z1); the parser's existing "pom skipped" warning names the file in
+   the log, no new line. A top pom whose own artifactId is empty or holds `${` is never pom-only: nobody can be asked
+   whether another pom names it (Z2).
+
+**When in doubt it is not pom-only** (today's behaviour): a link (file or folder; links are never followed), an
+unreadable folder or pom, a special file, more than `SCAN_ENTRY_CAP` (5,000) entries seen, any exception. The scan is
+iterative, linear and stops at the first file that counts.
+
+**Where it applies** (`sbmig/analyze/aggregator.py` `_leave_out_pom_only`, the narrow reading): only in a tree
+without a root pom, with two or more top poms, for which no plan exists from all top poms (`_plan_tops` is `None`,
+so the tree is refused today), and only when leaving the pom-only ones out gives a plan. If every top pom is
+pom-only nothing is left out (`pom_only_tops` returns `[]`). Every other tree keeps its top poms, plan and sentences
+byte for byte: a tree with a root pom, a tree with one top pom, a tree that has a plan today (a lone aggregator with
+an unlinked pom beside it keeps that pom in `excluded` and its line), a tree still refused without them. The same
+list serves every way: `top_poms(ws)` (the conversion's `read_names`) and `plan_aggregator` (the plain run, the
+reduced scope, the upgrade) leave the same poms out; `pom_only_left_out(ws)` returns the list without raising.
+
+### What is written
+
+- **The file is not touched**: not deleted, not edited, not added to a reactor or to the generated root pom.
+- **Hand-over** (one line per pom, appended to `manual_followups`; `pom_only.POM_ONLY_LINE` /
+  `POM_ONLY_CONVERT_LINE`, recognised by `POM_ONLY_LINE_RE`):
+  - plain run, reduced scope, upgrade (written at intake by `_intake_aggregator`; it does not mention the root pom,
+    so it stays true when the generated root is removed later): `APP/BATCH/pom.xml holds only its pom: nothing to
+    build; not part of this run (the file is left as it is)`
+  - conversion (written in `_convert_done`, only for a conversion that was done): `… (the file is left as it is;
+    the generated project does not contain it)`
+  - Korean (`i18n.pom_only_ko`): 「`APP/BATCH/pom.xml`: 이 pom이 있는 폴더에는 pom 파일만 있어 빌드할 것이 없으므로
+    이번 실행에서 뺐습니다. 파일은 그대로 두었습니다.」, the conversion form adding 「만든 프로젝트에는 들어 있지
+    않습니다.」
+- **The reason of the generated root pom** (`_single_top_plan`, only when something was left out): `no pom.xml at
+  the project root; DEV/pom.xml is the only top-level pom with something to build (APP/BATCH/pom.xml holds only its
+  pom) — a root aggregator pom listing DEV lets Maven run from the project root` (several: `(A/pom.xml, B/pom.xml hold
+  only their pom)`); Korean (`_AGG_WHY_TOP`): 「프로젝트 루트에 pom.xml이 없고 빌드할 것이 있는 최상위 pom은
+  `DEV/pom.xml` 하나입니다(`APP/BATCH/pom.xml`: 이 pom이 있는 폴더에는 pom 파일만 있습니다). …」. Without a left-out
+  pom the sentence is as before.
+- **Flag** `pom-only-left-out` (once). Help, `en`: "a top pom whose folder holds nothing but the pom was left out of
+  this project without a root pom (nothing to build); the file is left as it is"; `ko` (review Y5, 합니다체): 「루트 pom이 없는
+  프로젝트에서 폴더에 pom 파일만 있는 최상위 pom은 빌드할 것이 없어 이번 실행에서 뺐습니다. 파일은 그대로
+  두었습니다.」
+- **Journal** `pom_only_left_out {poms, reason, way}`; `reason` = `holds only its pom: nothing to build; not part of
+  this run` (`POM_ONLY_REASON`), `way` = `aggregator` or `convert`. `aggregator_generated` is unchanged (its
+  `excluded` does not hold the pom).
+- **Log** (INFO): `접수: pom만 있는 최상위 pom N개를 이번 실행에서 뺌 (파일은 그대로 둠) - <poms>`.
+- **Records**: `AggregatorPlan.pom_only: list[str]` (the plan's left-out poms); `ConversionInfo.pom_only: list[str]`
+  (additive, default `[]`; filled from `_convert_left_out` only when the names came from a top pom; an older
+  `report.json` loads and renders as before).
+- **Conversion section**: `en` after "Names taken from": `- Left out (holds only its pom): `APP/BATCH/pom.xml` — not
+  in the generated project`; Korean guide after the names sentence, one bullet per left-out pom (review Y6): 「- `APP/BATCH/pom.xml`: 이 pom이
+  있는 폴더에는 pom 파일만 있어 빌드할 것이 없으므로 이번 실행에서 뺐습니다. 만든 프로젝트에는 들어 있지
+  않습니다.」 Nothing is written when the list is empty.
+- **Korean guide** (`guide_ko.pom_only_notes`): each left-out pom once, as a bullet at the head of 「참고」 (things to
+  know, above the folded blocks), never a numbered item of 「확인해 주세요」 (`_items_before_stop` skips the line); no
+  sentence asks the requester to add sources and apply again. In a plain run the 「확인해 주세요」 item about the
+  generated root pom names the pom inside its reason (the true reason); a stopped run keeps its stop item first.
+
+### Later steps
+
+A left-out pom is treated like an `excluded` pom of the generated root (no new mechanism): it is not in the reactor,
+nothing builds or edits it; `version_tidy` notes `<pom>: not in the effective pom of the final tree, left as it is`
+(journal `version_tidy_notes`); the report stage's dependency tree makes two `mvn -pl <dir> -am …` calls per left-out pom that fail
+("Could not find the selected project in the reactor"; about 2 s, journal `deptree` ok=false, one WARNING line), as
+for an `excluded` pom, and no report line comes from it. The structure review's input lists it among the poms no
+aggregator lists, as it lists an `excluded` pom. In the upgrade and the reduced scope the generated root is removed
+at the end as before; the hand-over line stays. The conversion's swap leaves it out of the generated project; the
+uploaded file is in the original tree only.
+
+### Not left out
+
+A pom with any file that counts beside it (a class, a `README.txt`); a pom an aggregator lists (not a top pom: a
+pom-only module stays in the reactor and builds an empty artifact as before); a tree with a root pom or one top pom;
+a tree that has a plan today; a tree still refused after leaving them out; a pom that lists a module, names a build
+folder or holds `..` (except in `<parent><relativePath>`), or whose in-tree parent does; a pom another pom names as
+parent, depends on, manages or uses as a plugin, or whose artifactId any other pom names anywhere outside its own
+top level and its `<parent>` (Y1); a pom with a file beside it in `.settings/` that is not an IDE by-product (Y3); a
+pom (or its in-tree parent) that names `maven.multiModuleProjectDirectory`, `session.executionRootDirectory`,
+`project.parent.basedir` or `user.dir` (Y4); a tree in which any pom cannot be read, or that holds a pom the parser
+skipped (Z1); a pom whose own artifactId is empty or an expression (Z2); every case of doubt. A pom that cannot be parsed is left out by the
+parser as before (not part of this increment).
+
+### Limits
+
+- The cap is per folder walk (5,000 entries): a larger empty-ish tree beside the pom is not pom-only.
+- A file that counts only by its name (a `README.txt`, a stray note) keeps today's refusal; the list of files that do
+  not count is the project's existing lists plus the two markers.
+- The report stage's dependency tree still makes two failing Maven calls per left-out pom (about 2 s), as for an
+  `excluded` pom (seen and left).
+- A `packaging pom` pom alone in its folder that nothing in the tree references (a shared parent or a BOM other
+  repositories use) is left out like any other; the line is true for this run (seen and left).
+- The structure review's input lists a left-out pom among the poms no aggregator lists, with nothing saying it was
+  left out on purpose, as for an `excluded` pom (seen and left).
+- Y1 reads every pom once more per question (ElementTree, a few ms each): on 300 unlinked top poms the time was at
+  the noise level (3.26 s before, 3.19 s after). The by-product names and the knowledge lists behind them are read
+  once per question, not once per candidate pom (review 2, Z3).
+
+### Fixture
+
+`fixtures/projects/fw-convert-pom-only` (made-up `com.example.memo`): `DEV/pom.xml` (`memo-web`, war, Java 8,
+`<sourceDirectory>src</sourceDirectory>`, the core stand-in `example-fw-core` 1.0.0, one controller) and
+`APP/BATCH/pom.xml` (`memo-batch`, jar) with only an Eclipse `.project` and `src/main/java/.gitkeep` beside it; no root
+pom; mode `convert` with `convert.force: always`. The names come from `DEV/pom.xml` (project `memoWeb`); flags
+include `pom-only-left-out`; journal `pom_only_left_out` with way `convert`; the conversion hand-over line and the
+"Left out" line. Rows in `tests/fixtures/test_fixture_projects.py` (`test_convert_pom_only_fixture`), its entry in
+`tests/fix/data/replay_parse_golden.json`, its row in `fixtures/projects/README.md`. Fixtures are checked in `en`; in
+`ko` only the post-checks that pin English report text fail, as for every conversion fixture.
+
+**Tests.** `tests/analyze/test_pom_only.py` (tree (a) left out everywhere; IDE metadata, markers and empty folders do
+not count; a `.java` file or a README keeps today's results; a pom that builds from elsewhere, a commented-out
+`sourceDirectory`, a pom another pom depends on or names as parent; every top pom-only leaves nothing out; a root
+pom, one top pom, an aggregating `APP/pom.xml` with a pom-only `APP/BATCH/pom.xml`, a lone aggregator beside a
+pom-only pom, a tree still refused: unchanged; 100,000 files, the cap, a link loop, a link outside the project, an
+unreadable folder, a missing folder; `..` in `<parent><relativePath>` and elsewhere, an in-tree parent; markers and
+Maven's names read from knowledge and their absence; the reason sentence for one and two left-out poms and a
+single-top tree's reason unchanged), `tests/loop/test_pom_only_run.py` (the texts; a full migration names the pom and
+leaves its bytes alone; a run that removes the generated root keeps the line; a `BATCH` folder with a class keeps
+today's refusal; the conversion takes the names from `DEV` and names the pom; a conversion from a single top pom says
+nothing), `tests/report/test_pom_only_report.py` (the hand-over lines in Korean, the flag help in both languages, the
+guide names the pom once among the things to know, a stopped run keeps the stop reason first, a conversion names it
+in its section and once more in 「참고」, the field is additive: an old `report.json` renders byte-identical in
+`en` and `ko`), `tests/report/test_report_i18n.py` (both lines for the pattern test, the reason for the aggregator
+test). Whole runs: tree (a) plain, conversion and upgrade (`exit=0 build=ok`, the file's bytes unchanged); real
+Maven `scripts/e2e.py --only fw-convert-pom-only,fw-convert-rootless,fw-convert-basic` in `en`: all `expect=PASS`;
+`fw-convert-rootless`, a root-pom fixture and today's `excluded` tree render byte-identical before and after.
+From the review: `tests/analyze/test_pom_only.py` `test_y1_a_pom_another_pom_names_anywhere_is_not_left_out`
+(a profile dependency, an extension, a plugin dependency, an exclusion, a profile plugin),
+`test_y1_the_own_artifact_id_and_the_parent_of_another_pom_do_not_count`,
+`test_y1_a_pom_that_cannot_be_read_again_leaves_nothing_out`, `test_y1_each_pom_is_read_once_per_question`,
+`test_y3_a_file_in_settings_that_is_not_an_ide_file_counts`, `test_y3_ide_files_in_settings_do_not_count`,
+`test_y4_a_pom_naming_a_property_of_another_folder_is_not_left_out` (the four names),
+`test_y4_a_property_of_another_folder_in_element_text_counts`, `test_y4_a_parent_naming_a_property_of_another_folder_counts`;
+one test per surviving mutant of the review (Y2), each killing it: `test_y2_no_depmgmt_ref_a_managed_entry_is_a_reference`,
+`test_y2_no_plugin_ref_a_plugin_is_a_reference`, `test_y2_group_exact_an_empty_or_unresolved_group_still_links`,
+`test_y2_no_attr_dotdot_a_dotdot_in_an_attribute_counts`, `test_y2_no_parent_chain_an_in_tree_parent_with_a_build_folder_counts`,
+`test_y2_pom_xml_anywhere_a_nested_pom_counts`, `test_y2_target_anywhere_only_the_target_beside_the_pom_is_build_output`,
+`tests/loop/test_pom_only_run.py::test_y2_orch_convert_any_source_only_a_top_pom_source_asks`;
+`tests/report/test_pom_only_report.py::test_the_conversion_section_writes_one_line_per_left_out_pom` (Y6) and the flag
+test pinning Y5's text. From review 2: `test_z1_a_pom_the_parser_skipped_leaves_nothing_out`,
+`test_z2_an_artifact_id_that_is_an_expression_is_not_pom_only`, `test_z3_the_byproduct_names_are_read_once_per_question`
+(`tests/analyze/test_pom_only.py`).

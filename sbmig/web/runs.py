@@ -3316,13 +3316,14 @@ class RunManager:
         run = self.runs.get(run_id)
         offsets: dict[Path, int] = {}
         seen = 0
+        rem_begun = False             # 저널에 조치의 시작(graph_node remediation)이나 조치 쪽 건너뜀 줄이 있었다
         last_beat = time.monotonic()
         first = self.status(run_id)
         last_sig = _queue_sig(first)
         yield "status", first
 
         def drain() -> Iterator[tuple[str, Any]]:
-            nonlocal seen
+            nonlocal seen, rem_begun
             if run is not None:
                 with run.cond:
                     new = run.history[seen:]
@@ -3347,10 +3348,19 @@ class RunManager:
                     batch.append((last_key, len(batch), item[0], item[1]))
                     # Job 모드나 지난 실행에서는 파드가 기록한 graph_node_end 줄을 node 이벤트로 바꾼다.
                     # 이 프로세스에서 실행한 것은 _push로 이미 받았다
+                    if item[0] == "journal" and isinstance(item[1], dict) and (
+                            (item[1].get("event") == "graph_node" and item[1].get("node") == "remediation")
+                            or item[1].get("event") == "remediation_skipped"):
+                        rem_begun = True
                     if item[0] == "journal" and isinstance(item[1], dict) and item[1].get("event") == "graph_node_end" \
                             and (run is None or run.job):
                         ev = item[1]
                         update = {k: ev[k] for k in ("phase", "phases", "aborted", "stopped") if ev.get(k) is not None}
+                        # 조치를 시작하지 않은 remediation 노드는 화면이 하지 않음으로 그린다. 이 값이 없는 이전 저널은
+                        # 조치의 시작 줄도 조치 쪽 건너뜀 줄도 없이 끝난 노드를 시작하지 않은 것으로 본다
+                        if ev.get("node") == "remediation" and not ev.get("aborted") \
+                                and (ev.get("not_started") is True or not rem_begun):
+                            update["not_started"] = True
                         batch.append((last_key, len(batch), "node", {"node": ev.get("node"), "update": update}))
                         if run is not None:
                             run.last_node = ev.get("node")

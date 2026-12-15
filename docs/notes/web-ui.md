@@ -97,3 +97,36 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   version of the user line was opt-in behind the setting; the user: "이거 로그 찍는건데 그냥 설정값이 굳이 필요해!? 찍다가
   나중에 지우면 되지!". A diagnostic line the operator asked for is ON without a setting (numbers instead of the
   company's names keep the code free of company values); the setting only narrows or silences it.
+
+### A stopped run says why once, first, and in Korean (2026-12-15, v2.1z-ed)
+- **A stopped run says why once, first, and in Korean (2026-12-15, v2.1z-ed).** A company run of the conversion was
+  refused (no root pom, two top poms). The requester saw three things and misread each: under the step bar the
+  engine's English reason, below it the box 「사유」 with the same reason in Korean (read as two errors); a check
+  mark on 「취약점 조치」 although nothing ran after intake; and in the Korean guide a Struts 1 traces note as item 1
+  of 「확인해 주세요」 with the stop reason as item 2 (read as the reason), the note saying 「변환은 계속했습니다」.
+  Contract `docs/INTERFACES.md` "v2.1z-ed". Rules that are easy to break:
+  (1) **The line under the step bar shows the server's Korean reason whenever there is one**, for every kind of
+  run (`abortKoFirstSentence`; the engine's text only without a Korean sentence), in every order of arrival of the
+  status and the node event, after a reload and for a run opened from the list, and in a live run only the
+  stop label until a status that is not `running` / `queued` (normally the finished one) brings the Korean sentence (never the English text first:
+  `settleAbortNote`); the first sentence ends at 「다.」 only before whitespace or the end (a path may hold 「다.」);
+  a line another note replaced is not overwritten; text only through `textContent`.
+  (2) **A step that did not run is never drawn as done.** The engine says so on the node itself (`not_started` on
+  the `remediation` node's update and its `graph_node_end` line, only when the remediation is on and did not
+  start); the server copies it into the rebuilt `node` event and reads an older journal by the absence of the
+  remediation's start lines; the page uses the existing 「하지 않음」 look. A node that does nothing must still
+  say what it did not do, or the page's "every end without `aborted` is done" rule draws it as done. Left as is:
+  an exception in the remediation chain before its first journal line is drawn as done in-process and as
+  「하지 않음」 from the journal.
+  (3) **In a stopped run the stop reason is item 1 of 「확인해 주세요」**, every other item keeps its order, and a
+  sentence that points at a position (「첫 항목」, 「아래 항목」) is true after the move; the `en` report, the hand-over record
+  and `report.json` keep their bytes and order.
+  (4) A Korean sentence about a finding that did not stop the run says 「이 검사에서는 멈추지 않았습니다」, never that
+  the run or the conversion went on, and 「진행하지 않은 항목」 of a stopped run never says that the rest of the conversion went on: another
+  check may stop the run later, and the sentence then stands under the stop reason.
+  Tests: `tests/web/test_v21zed_page_stop_reason.py`, `tests/web/test_v21zed_page_remediation_not_run.py`,
+  `tests/web/test_v21zed_remediation_not_run.py`, `tests/graph/test_v21zed_remediation_not_started.py`,
+  `tests/report/test_v21zed_stop_reason_first.py`.
+  **Lesson:** each fault was true in its own part (the engine's text, the node's end, the guide's item order);
+  only the page and the report as a whole, read by a requester, were wrong. Look at what the requester sees after
+  a refusal, not only at the run's record.

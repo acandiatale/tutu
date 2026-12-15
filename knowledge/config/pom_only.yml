@@ -1,0 +1,4 @@
+# 루트 pom이 없는 프로젝트에서 pom 하나만 있는 폴더를 알아볼 때 세지 않는 빈 폴더 표시 파일이다.
+# 빈 폴더를 버전 관리에 남기려고 넣는 파일이라 빌드할 것이 아니다. sbmig.analyze.pom_only가 읽는다.
+# 파일이 없거나 비어 있으면 이 이름도 세는 파일로 본다.
+empty_folder_markers: [.gitkeep, .keep]

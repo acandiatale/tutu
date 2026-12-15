@@ -86,3 +86,31 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   that decides whether to replace somebody's binary must fail towards "leave it as it is". And the PM's own
   rule "a letter directly before the dot" made `commons-lang3.3.12.0.jar` unreadable: run a rule over real
   names before writing it into a fix list.
+
+### A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15, v2.1z-ee).
+- **A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15,
+  v2.1z-ee).** A company project's `web.xml` registered `ActionServlet` with a `struts-config` init-param and its
+  struts-config files mapped 162 actions, but no class or JSP of the project used Struts 1 (the mapped classes
+  came from a library); the rule of v2.1z-cz called it traces and the run went on, although its Struts requests
+  cannot work after the migration. The user: "스트럿츠 프로젝트는 실제 쓰이면 거절이 맞지". Now a tree is a Struts 1
+  project also when a `web.xml` registers the Struts 1 servlet AND the struts-config files THAT servlet reads
+  (its `config` / `config/<module>` init-params or the default file, under that `web.xml`'s web root) hold at
+  least one action mapping (`Struts1Inventory.by_registration`, basis `registration`; the first way is basis `code`).
+  Contract `docs/INTERFACES.md` "v2.1z-ee", fixture `struts1-wired`. Rules that are easy to break:
+  (1) **A registration alone or mappings alone stay traces**, and so do mappings only in files no registering
+  servlet reads (a backup `web.xml` does not link the live configuration), a named file missing from the tree (the
+  sizing names it), test sources and a build dependency only.
+  (2) **"Cannot tell" is never "traces"**: a file a registering servlet names that exists but cannot be read
+  (over the read limit, an `OSError`), with no linked mapping, is `struts1-check-incomplete` naming the file; an
+  unread file no registering servlet names changes nothing.
+  (2a) **A `servlet-class` in CDATA is read** (entities are not resolved), and **no file is read through a link**:
+  the walk skips linked files and folders, a named path is checked component by component.
+  (3) **Every sentence about WHY it is a project is true for both ways** (hand-over line, sizing verdict, flag
+  description, `en` and `ko`); the `code` way and every traces run keep their bytes. The record names the way
+  (`Struts1Summary.basis`, journal `basis`), so no reader has to infer it.
+  Tests: `tests/analyze/test_struts1.py`, `tests/loop/test_struts1_project.py`, `tests/report/test_report_i18n.py`,
+  the fixture rows in `tests/fixtures/test_fixture_projects.py`.
+  **Lessons:** "used by the project's code" was the wrong test for "in use": a framework can run a project from
+  its configuration alone, with every class it calls in a library. And the review: a verdict that refuses a
+  project must rest on the files the running thing reads, not on everything the tree holds (a backup `web.xml`,
+  mappings in an unread file and a file behind a link had refused projects).

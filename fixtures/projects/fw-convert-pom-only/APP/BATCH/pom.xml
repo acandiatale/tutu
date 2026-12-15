@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <!-- The company structure's BATCH folder: this pom and nothing to build. -->
+    <groupId>com.example.memo</groupId>
+    <artifactId>memo-batch</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+</project>

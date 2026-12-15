@@ -192,7 +192,7 @@ flowchart TD
 |---|---|
 | `reduced`, `upgrade` | 최상위 pom 하나를 묶으려고 만든 루트면 마지막 단계 뒤에 지우고 커밋합니다(`Orchestrator._remove_generated_root`, 커밋 `finalize: generated root pom removed (<dir>)`, 플래그 `aggregator-removed`). pom 이 그 루트를 `<parent>` 로 쓰거나 실행 중에 `<modules>` 가 바뀌었으면 남깁니다(저널 `aggregator_kept`) |
 | `upgrade` 추가 | 업그레이드는 그 루트를 편집하지 않고 프로젝트의 최상위 pom 이 대신합니다(`UpgradeOptions.generated_root`). 분석에 루트 pom 이 없으면 업그레이드를 건너뜁니다(reason `no root pom`) |
-| `convert` | 이름을 루트 pom, 없으면 최상위 pom(어느 pom 도 모듈로 넣지 않은 pom, `sbmig/analyze/aggregator.py` 의 `top_poms`)에서 읽습니다. 최상위 pom 이 여럿이면 다른 pom 을 묶는 것이 딱 하나일 때 그것입니다. 생성한 프로젝트는 자기 루트 pom 을 가집니다 |
+| `convert` | 이름을 루트 pom, 없으면 최상위 pom(어느 pom 도 모듈로 넣지 않은 pom, `sbmig/analyze/aggregator.py` 의 `top_poms`)에서 읽습니다. 최상위 pom 이 여럿이면 다른 pom 을 묶는 것이 딱 하나일 때 그것입니다. 그래도 정할 수 없으면 폴더에 pom 파일만 있는 최상위 pom 을 빼서 정해질 때 그 pom 을 빼고(파일은 그대로, 플래그 `pom-only-left-out`) 인수인계에 이름을 남깁니다. 생성한 프로젝트는 자기 루트 pom 을 가집니다 |
 
 ### 1.8 방법마다 건드리지 않는 것
 

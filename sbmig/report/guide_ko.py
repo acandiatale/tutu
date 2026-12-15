@@ -15,6 +15,7 @@ from typing import Any, Iterable, Optional
 
 from sbmig.analyze import packaged
 from sbmig.analyze.framework_libs import is_kept_line
+from sbmig.analyze.pom_only import POM_ONLY_LINE_RE
 from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, VersionChange
 
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
@@ -142,6 +143,11 @@ OPEN_ERRORS_MAX = 50                 # 해결하지 못한 오류 표의 최대 
 ADVISORY_DOCS_MAX = 3
 ADVISORY_FILES_MAX = 5
 ITEM_CHARS = 1500                    # 확인해 주세요 한 항목의 최대 길이
+STOP_ITEM_LEAD = "**실행 중단**"     # 멈춘 실행의 사유 항목 머리. 멈춘 실행에서는 언제나 첫 항목이다
+FIRST_ITEM_KO = "「확인해 주세요」의 첫 항목"   # 안내서 문장이 확인 항목의 첫 항목을 가리키는 말
+ORDINAL_KO = {2: "두 번째", 3: "세 번째", 4: "네 번째"}
+UP_REASON_BELOW_KO = "올리지 않은 이유는 아래 항목에 있습니다."   # 업그레이드하지 않은 실행의 안내가 이유를 가리키는 말
+UP_REASON_FIRST_KO = "올리지 않은 이유는 「확인해 주세요」의 첫 항목에 있습니다."
 # 완료 단계가 남은 부분을 바꾸지 않았거나 끝내지 못한 사유. 요청자에게 보여 줄 말이다
 WHY_KO = {
     "disabled": "설정에서 이 단계를 꺼 두었습니다",
@@ -1606,6 +1612,12 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     if top:
         # 루트 pom이 없는 프로젝트다. 이름을 가져온 최상위 pom을 쓴다
         L += [f"패키지와 프로젝트 이름은 {md_span(top, 200)}에서 가져왔습니다.", ""]
+    pom_only = [str(p) for p in getattr(c, "pom_only", None) or [] if str(p)]
+    if pom_only:
+        # 이름을 고를 때 뺀 pom이다. 같은 사실을 「참고」에도 쓰지만 여기서는 전환 결과의 일부로 쓴다
+        # pom마다 한 줄씩 쓴다. 여러 경로를 이으면 문장이 pom 하나를 말하는 꼴이 된다. 줄이 한 문단으로 붙지 않게 목록으로 쓴다
+        L += [f"- {md_span(p, 200)}: 이 pom이 있는 폴더에는 pom 파일만 있어 빌드할 것이 없으므로 이번 실행에서 뺐습니다. "
+              "만든 프로젝트에는 들어 있지 않습니다." for p in pom_only] + [""]
     facts = []
     if c.project:
         facts.append(f"- 프로젝트 이름: {md_span(c.project, 200)}")
@@ -3293,7 +3305,31 @@ def _chosen_skip_in_head(r: RunReport, line: str) -> bool:
 def check_items(r: RunReport) -> list[str]:
     """``## 확인해 주세요``의 항목들을 만든다. 순서는 라이브러리 권고, 인수인계 할 일, 남은 후속 조치다.
     같은 내용은 한 번만 넣는다.
-    최종 빌드가 실패했으면 해결하지 못한 오류와 진행하지 않은 항목을 맨 앞에 둔다."""
+    최종 빌드가 실패했으면 해결하지 못한 오류와 진행하지 않은 항목을 맨 앞에 둔다.
+    멈춘 실행은 멈춘 이유가 첫 항목이다."""
+    items = _items_before_stop(r)
+    # 멈춘 실행은 멈춘 이유를 언제나 첫 항목으로 둔다. 다른 항목은 그 뒤에 원래 순서대로 둔다
+    if _aborted(r):
+        stop = [x for x in items if x.startswith(STOP_ITEM_LEAD)]
+        items = stop + [x for x in items if x not in stop]
+    return items
+
+
+def _first_item_shift(r: RunReport) -> int:
+    """멈춘 이유를 앞으로 옮겨서 원래 첫 항목이 몇 칸 뒤로 갔는지 반환한다. 옮기지 않았으면 0이다.
+
+    Every sentence of the guide that says 「확인해 주세요」의 첫 항목 was written for the order before the stop reason
+    moved to the front (v2.1z-ed); render_guide_ko corrects them by this count."""
+    if not _aborted(r):
+        return 0
+    items = _items_before_stop(r)
+    if not items or items[0].startswith(STOP_ITEM_LEAD):
+        return 0
+    return sum(1 for x in items if x.startswith(STOP_ITEM_LEAD))
+
+
+def _items_before_stop(r: RunReport) -> list[str]:
+    """``check_items``의 항목을 멈춘 이유를 앞으로 옮기기 전의 순서로 만든다."""
     findings = list(r.advisories or [])
     adv_fu = _adv_followups(findings)
     adv_keys = _advisory_keys(findings)
@@ -3345,6 +3381,8 @@ def check_items(r: RunReport) -> list[str]:
             continue                              # 제목 아래 안내에 이미 있다
         if _from_advisory(line, findings, adv_fu, adv_keys) or line in kept:
             continue
+        if POM_ONLY_LINE_RE.match(line):
+            continue                              # 할 일이 아니라 알아 두실 사실이다. 「참고」의 첫머리에 쓴다
         m = _CARRIED_LINE.match(line)
         if m:
             carried.append(m.group("key"))
@@ -3369,7 +3407,7 @@ def check_items(r: RunReport) -> list[str]:
             add_pointer(line)
             continue
         if line.startswith(ABORT_PREFIX):
-            items.append(f"**실행 중단** — {_cell(tr_line(LANG, line[len(ABORT_PREFIX):]), 800)}")
+            items.append(f"{STOP_ITEM_LEAD} — {_cell(tr_line(LANG, line[len(ABORT_PREFIX):]), 800)}")
             continue
         review = _review_item(line, r)
         if review:
@@ -3666,9 +3704,11 @@ def blocked_lines(r: RunReport) -> list[str]:
     """``## 진행하지 않은 항목``을 만든다. 차단 항목이 없으면 빈 목록이다."""
     if not r.blocked:
         return []
+    # 멈춘 실행은 나머지 전환을 진행하지 않았으므로 그 문장을 쓰지 않는다
+    rest = "" if _aborted(r) else " 나머지 전환은 그대로 진행했습니다."
     L = ["## 진행하지 않은 항목", "",
          f"프로젝트 안에서 해결할 수 없어 손대지 않은 항목이 {len(r.blocked)}건 있습니다. 라이브러리 담당자나 환경 쪽의 조치가 "
-         "필요합니다. 나머지 전환은 그대로 진행했습니다.", ""]
+         f"필요합니다.{rest}", ""]
     L += blocked_rows(r.blocked, LANG)
     L.append("")
     for b in r.blocked:
@@ -3718,6 +3758,19 @@ def _details(summary: str, body: list[str]) -> list[str]:
     return [f"<details><summary>{summary}</summary>", "", *body, "", "</details>", ""]
 
 
+def pom_only_notes(r: RunReport) -> list[str]:
+    """pom 파일만 있어 이번 실행에서 뺀 pom을 「참고」의 첫머리에 쓸 줄로 만든다. 없으면 빈 목록이다.
+    할 일이 아니라 알아 두실 사실이라 「확인해 주세요」의 번호 항목에는 넣지 않는다.
+
+    Source: the Handover lines `POM_ONLY_LINE` / `POM_ONLY_CONVERT_LINE` (v2.1z-ef, PM decision U2); one bullet per
+    pom, in Handover order."""
+    h = r.handover
+    raw = [*(h.from_here if h is not None else []), *(r.manual_followups or [])]
+    lines = [" ".join(str(x or "").split()) for x in raw]
+    found = [x for x in dict.fromkeys(lines) if POM_ONLY_LINE_RE.match(x)]
+    return [f"- {tr_line(LANG, x)}" for x in found] + ([""] if found else [])
+
+
 def reference_lines(r: RunReport) -> list[str]:
     """``## 참고``를 만든다. 실행 정보, LLM 사용량과 비용, 산출물, 진단용 기록을 접힌 블록으로 담는다."""
     blocks: list[str] = []
@@ -3757,6 +3810,7 @@ def reference_lines(r: RunReport) -> list[str]:
     for f in r.flags or []:
         h = flag_help(f, LANG, r)
         info.append(f"- 플래그 {_code(f)}" + (f": {h}" if h else ""))
+    blocks = pom_only_notes(r) + blocks
     blocks += _details("실행 정보", info)
     cost = cost_lines(r, LANG)
     if cost:
@@ -3817,4 +3871,23 @@ def render_guide_ko(report: RunReport, cfg: Any = None) -> str:
     L += blocked_lines(r)
     L += special_lines(r, cfg)
     L += reference_lines(r)
-    return "\n".join(L).rstrip() + "\n"
+    text = "\n".join(L).rstrip() + "\n"
+    # 멈춘 이유를 첫 항목으로 옮긴 실행이면 원래 첫 항목을 가리키던 문장이 옮긴 뒤의 자리를 가리키게 한다
+    shift = _first_item_shift(r)
+    if shift:
+        text = text.replace(FIRST_ITEM_KO, f"「확인해 주세요」의 {ORDINAL_KO.get(shift + 1, f'{shift + 1}번째')} 항목")
+    # 업그레이드를 멈춘 실행은 그 이유가 멈춘 이유 항목이고, 그 항목은 언제나 첫 항목이다. 아래 항목이 아니다
+    if _upgrade_stopped(r):
+        text = text.replace(UP_REASON_BELOW_KO, UP_REASON_FIRST_KO)
+    return text
+
+
+def _upgrade_stopped(r: RunReport) -> bool:
+    """업그레이드가 실패했거나 진행할 수 없어 멈춘 실행이면 True를 반환한다.
+
+    Then `upgrade_end(r) == "reason"` comes from the stop line, which check_items puts first (v2.1z-ed W1)."""
+    if not _aborted(r) or upgrade_end(r) != "reason":
+        return False
+    from sbmig.loop import upgrade as up
+    heads = (ABORT_PREFIX + up.FAILED_PREFIX, ABORT_PREFIX + up.UNAVAILABLE_PREFIX)
+    return any(str(x).startswith(heads) for x in r.manual_followups or [])

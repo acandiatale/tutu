@@ -14,6 +14,7 @@
 - [x] Gradle 프로젝트와 pom.xml · build.xml 이 모두 없는 트리는 받지 않는다(종료 코드 3), 그런 트리는 `sbmig inventory` 로 설명만 한다
 - [x] 루트 pom 이 없는 트리(형제 pom, `APP/pom.xml` 이 `../DEV` 를 묶는 회사 모양)에는 루트 집계 pom 을 만들어 준다 (v2.1k)
 - [x] 집계 pom 이 하나뿐이면 그 옆의 묶이지 않은 pom 이 있어도 그것을 루트로 삼고, 빠진 pom 은 인수인계에 이름을 적는다
+- [x] 루트 pom이 없고 서로 묶이지 않은 최상위 pom이 여럿이라 멈출 트리에서, 폴더에 pom 파일만 있는 최상위 pom(회사 구조의 빈 `BATCH` 폴더 같은 것)을 빼면 루트를 정할 수 있으면 그 pom을 이번 실행에서 뺀다. 파일은 지우거나 고치지 않고, 인수인계 한 줄과 플래그 `pom-only-left-out`으로 이름을 남긴다. 전환, JDK 21과 Jakarta만 적용, 업그레이드, 전체 이관이 모두 같다 (v2.1z-ef)
 - [x] 리액터에 두 번 들어간 모듈은 접수 때 한 번으로 줄인다 (`reactor-duplicate-removed`)
 - [x] IDE 출력 · 백업 폴더에 통째로 복사된 모듈(`boot/bin/` 같은 떠도는 pom 복사본)은 모듈로 보지 않고 모든 검사에서 뺀다 (v2.1z-h)
 - [x] 회사 parent 체인의 빌드 확장(wagon 등)을 미리 검사하고, 배포용 확장은 첫 Maven 호출 전에 뺀다
@@ -22,7 +23,7 @@
 - [x] 프로젝트 유형(순수 Java · Spring 4/5 · Boot 2/3 · Tomcat 서블릿 · MSA)과 라이브러리, EOL 라이브러리 권고를 찾는다
 - [x] 모듈이 소스를 하나도 컴파일하지 않는데 소스는 다른 폴더에 있는 "속 빈 리액터"는 성공으로 치지 않는다(종료 코드 2, 인수인계 첫 줄) (v2.1z-c)
 - [x] Oracle ADF(JDeveloper) 프로젝트는 증거 4종 중 2종 이상이면 "ADF 프로젝트라 변환이 불가능합니다" 로 분석에서 멈춘다, 1종이면 메모만 (v2.1z-d)
-- [x] Struts 1 프로젝트는 코드가 쓰고 web.xml / struts-config가 연결하거나 빌드가 가져오면 접수 단계에서 Maven 호출 전에 `intake.struts1_message`로 멈춘다(빌드 도구 거부나 ADF가 함께면 그쪽 문구로 멈추고 둘 다 알린다), 프로젝트 코드가 쓰지 않거나 연결하거나 가져오는 것이 없으면 메모만, Struts 2는 해당 없음 (v2.1z-cz)
+- [x] Struts 1 프로젝트는 코드가 쓰고 web.xml / struts-config가 연결하거나 빌드가 가져오면, 또는 프로젝트 코드가 쓰지 않아도 web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 struts-config에 action 매핑이 있으면 접수 단계에서 Maven 호출 전에 `intake.struts1_message`로 멈춘다(빌드 도구 거부나 ADF가 함께면 그쪽 문구로 멈추고 둘 다 알린다), 그 밖의 근거만 있으면 메모만, Struts 2는 해당 없음 (v2.1z-cz, v2.1z-ee)
 - [x] 어떤 pom 도 선언하지 않은 트리 안의 jar(WEB-INF/lib 의 벤더 암호화 · SSO jar)를 내용으로 찾아 목록으로 남긴다 (v2.1z-i)
 - [x] 필터링되는 리소스 안의 바이너리 파일(글꼴, `.dmdb` 등)을 확장자가 아니라 내용으로 찾는다
 

@@ -19,7 +19,7 @@ split a file that grows past that.
 | `build-and-llm.md` | Maven settings and the HTTP blocker, the LLM client, recipe ladder, as-is JDK, pomless jars |
 | `intake-checks.md` | Struts 1 refusal, bundled jars found by name |
 | `libraries-and-versions.md` | version tidy, end-of-life libraries, JSTL, Boot target and Cloud train, library sentences |
-| `restructure.md` | file accounting, packaging check, webResources, normalisation, web.xml libraries, WEB-INF JSPs |
+| `restructure.md` | file accounting, packaging check, webResources, normalisation, web.xml libraries, WEB-INF JSPs, pom-only top poms |
 | `framework-projects.md` | framework detection, reduced scope, the done label, the version floor |
 | `fw-upgrade.md` | the framework upgraded in place, generated root pom, Tomcat safeguards, transactions |
 | `fw-convert.md` | conversion into a generated Spring Boot project, carry, LLM port, forced conversion |

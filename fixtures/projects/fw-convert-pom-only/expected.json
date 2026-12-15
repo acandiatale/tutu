@@ -1,0 +1,119 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "framework-converted",
+      "convert-forced",
+      "pom-only-left-out"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "aggregator-generated",
+      "hollow-reactor",
+      "restructure-failed"
+    ],
+    "journal_events": [
+      {
+        "event": "pom_only_left_out",
+        "poms": [
+          "APP/BATCH/pom.xml"
+        ],
+        "reason": "holds only its pom: nothing to build; not part of this run",
+        "way": "convert"
+      },
+      {
+        "event": "framework_converted",
+        "names_from": "top pom DEV/pom.xml",
+        "forced": true,
+        "project": "memoWeb"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "framework_convert_unavailable"
+      },
+      {
+        "event": "aggregator_generated"
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-convert-pom-only",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_absent": {
+          "path": "APP"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- APP/BATCH/pom.xml holds only its pom: nothing to build; not part of this run (the file is left as it is; the generated project does not contain it)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Left out (holds only its pom): `APP/BATCH/pom.xml` — not in the generated project"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Names taken from: the top pom `DEV/pom.xml` (the project has no root pom)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.json",
+          "contains": "\"pom_only\": ["
+        }
+      }
+    ],
+    "max_llm_calls": 1,
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    }
+  }
+}

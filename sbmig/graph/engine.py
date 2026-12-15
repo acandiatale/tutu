@@ -62,6 +62,7 @@ class MigrationState(TypedDict, total=False):
     stopped: bool                      # `stop_after`에 도달했는지
     summary: dict                      # UI용 작은 요약
     remediation: dict                  # 이어서 실행한 취약점 조치의 {status, reason}, 실행했거나 건너뛰었을 때만
+    not_started: bool                  # 취약점 조치가 켜져 있는데 remediation 노드가 조치를 시작하지 않았을 때만 True
 
 
 # ---------------------------------------------------------------------------- 도우미
@@ -125,9 +126,13 @@ def stop_requested(orch: Orchestrator) -> bool:
 def _journal_node_end(orch: Orchestrator, node: str, out: dict) -> None:
     """노드 끝을 저널에 `graph_node_end` 이벤트로 기록한다. 예외를 던지지 않는다.
     Job 모드의 웹이 이 줄을 화면의 ``node`` 이벤트로 바꾼다."""
+    line = {"event": "graph_node_end", "node": node, "phase": out.get("phase"), "phases": out.get("phases"),
+            "aborted": out.get("aborted"), "stopped": out.get("stopped")}
+    # 조치를 시작하지 않은 remediation 노드만 이 값을 더한다. 화면이 그 단계를 완료로 그리지 않게 한다
+    if out.get("not_started") is True:
+        line["not_started"] = True
     try:
-        orch.ws.journal({"event": "graph_node_end", "node": node, "phase": out.get("phase"),
-                         "phases": out.get("phases"), "aborted": out.get("aborted"), "stopped": out.get("stopped")})
+        orch.ws.journal(line)
     except Exception:  # 저널 기록 실패로 노드를 실패시키지 않는다
         log.debug("graph_node_end journal line for %s not written", node, exc_info=True)
 
@@ -388,15 +393,19 @@ def build_graph(orch: Orchestrator, flow: str | None = None) -> Any:
         """조건이 맞으면 취약점 조치를 이어서 실행한다(`_chain_remediation`). 아니면 바로 반환한다.
         조치의 결과나 예외는 이관 결과를 바꾸지 않는다."""
         report = _report(orch)
+        failed = False
         try:
             summary = _chain_remediation(orch, report, state, planned=holder["planned"],
                                          user_stopped=holder["user_stopped"])
         except Exception:  # noqa: BLE001 - 취약점 조치가 이관 결과를 바꾸지 않게 한다
             log.exception("vulnerability remediation node failed (the migration result is unchanged)")
-            summary = None
+            summary, failed = None, True
         out: dict = {"phase": None}
         if summary is not None:
             out["remediation"] = {k: summary.get(k) for k in ("status", "reason")}
+        elif not failed and remediation_enabled(orch.cfg):
+            # 조치가 켜져 있지만 시작하지 않았다(중단, 사용자 중지, dry run, 빌드 실패, 조치 쪽 설정). 화면은 하지 않음으로 그린다
+            out["not_started"] = True
         return out
 
     # 중지나 중단이면 남은 노드를 건너뛰고 finalize로 간다
@@ -480,7 +489,8 @@ def stream_graph(orch: Orchestrator, stop_after: Phase | None = None,
                  framework_mode: str | None = None) -> Iterator[tuple[str, dict]]:
     """그래프로 이관을 실행하면서 노드마다 (노드 이름, 상태 갱신)을 내보낸다. 웹 UI의 SSE `node` 이벤트가 된다.
     반복이 끝나거나 일찍 닫혀도 guard가 보고서를 마무리한다. 잘못된 ``flow`` 조합은 첫 ``next``에서 ValueError를 던진다.
-    `full`에서 아무것도 하지 않은 remediation 노드는 내보내지 않는다.
+    `full`에서 조치가 꺼져 있어 아무것도 하지 않은 remediation 노드는 내보내지 않는다.
+    조치가 켜져 있는데 시작하지 않은 remediation 노드는 ``not_started``와 함께 내보낸다.
     ``framework_mode``는 사내 프레임워크 처리 방법(reduced, convert, upgrade)이다. 모르는 값은 첫 ``next``에서 ValueError를 던진다.
 
     LangGraph ``stream_mode="updates"``; the finalized report is `orch.report`. Inside `orch.run()` the run's
@@ -494,7 +504,9 @@ def stream_graph(orch: Orchestrator, stop_after: Phase | None = None,
         for chunk in graph.stream(_initial_state(orch, stop_after, dry_run), stream_mode="updates",
                                   config={"recursion_limit": RECURSION_LIMIT}):
             for node, update in chunk.items():
-                # 웹의 노드 목록이 바뀌지 않도록 아무것도 하지 않은 remediation 노드는 내보내지 않는다
-                if flow == FLOW_FULL and node == "remediation" and "remediation" not in (update or {}):
+                # 웹의 노드 목록이 바뀌지 않도록 아무것도 하지 않은 remediation 노드는 내보내지 않는다.
+                # 켜져 있는데 시작하지 않은 조치(not_started)는 내보낸다. 화면이 그 단계를 하지 않음으로 그린다
+                if flow == FLOW_FULL and node == "remediation" and "remediation" not in (update or {}) \
+                        and not (update or {}).get("not_started"):
                     continue
                 yield node, dict(update or {})

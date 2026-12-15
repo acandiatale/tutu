@@ -747,6 +747,10 @@ def test_the_analysis_line_of_the_upgrade_way_agrees_with_every_outcome(outcome)
     whole = markdown.whole_project_made(r.upgrade) if outcome == "applied" else True
     settled = _settled_words(upgrade_outcome_line(r.profile.framework, outcome == "applied", whole=whole),
                              r.final_build is not None)
+    if outcome == "stopped-at-the-step":         # the stop reason is the first item now (v2.1z-ed W1), not below
+        from sbmig.report import guide_ko
+        assert guide_ko.UP_REASON_BELOW_KO in settled
+        settled = settled.replace(guide_ko.UP_REASON_BELOW_KO, guide_ko.UP_REASON_FIRST_KO)
     assert ko.count(settled) == 1 and "다른 항목에 있습니다" not in ko
     assert "설정(upgrade.fix_loop)에 따라 켜 두었습니다" not in ko
     notice = "업그레이드를 골랐지만 이번 실행에서는 업그레이드하지 않았습니다"

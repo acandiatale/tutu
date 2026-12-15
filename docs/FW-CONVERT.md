@@ -273,7 +273,9 @@ changed public signature of code that was carried over. JSP / JS / CSS / images 
 when it is a regular file (the root pom). Otherwise the project's top pom: the poms no other pom lists as a module,
 stray IDE copies left out, ordered by depth then path (`sbmig.analyze.aggregator.top_poms`); one top pom is that one,
 several give the one that aggregates other poms when exactly one of them does (the rule intake's generated root pom
-follows). The company layout (`APP` / `DB` / `DEV` / `STATIC`, no root pom) takes its names from `APP/pom.xml`. The
+follows). When that gives none, a top pom whose folder holds nothing but the pom is left out if that decides it
+(docs/INTERFACES.md "v2.1z-ef"): the file stays as uploaded, is not in the generated project, and is named by a
+hand-over line, the flag `pom-only-left-out` and `ConversionInfo.pom_only`. The company layout (`APP` / `DB` / `DEV` / `STATIC`, no root pom) takes its names from `APP/pom.xml`. The
 groupId must be usable as a package and the artifactId as a project name; otherwise the sentence of the problem names
 the pom (`the top pom APP/pom.xml has no groupId`, …) and the fallback of the table applies. Where the names came from
 is the journal's `names_from` (`root pom` or `top pom <path>`) and, for a top pom, one sentence of both reports. The
@@ -660,12 +662,13 @@ folder at the same path is never carried. With the same bytes it gets no row; wi
 file the datasource step names it is a `datasource-copy` row, otherwise it gets no row. A `.java` file outside the
 class carry's source folders is a file like any other and is carried; one inside them is a `limit` row only when
 the class carry reached its candidate cap and so did not judge it (also when a source folder is the project's root
-itself). A file or folder whose name is one of Maven's default excludes is not a classpath
-file: Maven's resource copying never packages it, so it is neither carried nor named. The lists are knowledge:
-`resources.maven_excluded_names` matches a file name (`*~`, `#*#`, `.#*`, `%*%`, `._*`, `.DS_Store`, `.cvsignore`,
-`.gitignore`, `.gitattributes`, `.gitmodules`, `.hgignore`, `vssver.scc`, `project.pj`, `.make.state`, …) and
-`resources.maven_excluded_folders` a folder name, with every file below it (`CVS`, `RCS`, `SCCS`, `.svn`, `.git`,
-`.hg`, `.bzr`, `.arch-ids`, `_darcs`, `{arch}`, `.metadata`).
+itself). What Maven's resource copying never packages is not a classpath file, so it is neither carried nor
+named. The two lists are exactly the default excludes of the library that resource copying uses, as read from its
+jar (the knowledge comment names the library and its version): a FILE whose name matches a pattern of
+`resources.maven_excluded_names` is out (`.DS_Store`, `*~`, `#*#`, `._*`, `CVS`, `.svn`, `.git`, …), and every file
+below a FOLDER named in `resources.maven_excluded_folders` is out (`CVS`, `.svn`, `.git`, `.hg`, `RCS`, `SCCS`, …).
+A folder named like a name pattern only (`.DS_Store/`, `dir~/`) keeps its files. Other version-control files such
+as `.gitignore` or `.gitattributes` are not on the lists and are classpath files like any other.
 
 Named instead, one row `resource:<why>` (`name` = the classpath path, `file` = the source path, never content), in
 the order of decision:
@@ -675,8 +678,11 @@ the order of decision:
   password file the datasource step names, whatever its name or path; any file that, read as a properties file,
   defines a key the datasource settings took a secret from (`DatasourceScan.secret_keys`: the password's key, and
   a URL or user key that carried credentials), whatever its name, folder or value, because the step may have taken
-  the value from a stale twin with another name (this check comes last, on the bytes about to be carried); a file
-  with other bytes at the classpath path of a file the datasource step names, in another folder. The datasource step's own choice of file and the generated settings do not change.
+  the value from a stale twin with another name (this check comes last, on the bytes about to be carried; a file
+  under 1 MB is always read as properties text, so a key written with an escape or a line continuation is found;
+  over 1 MB only a key written plainly is); a file
+  with other bytes at the classpath path of a file the datasource step names, in another folder. The datasource
+  step's own choice of file and the generated settings do not change.
   This step carries none of these files. It does not hold back a properties file a bean definition names: the
   properties carry carries that file with its values, passwords included, and the reports' values sentence says
   so;
@@ -697,23 +703,24 @@ the order of decision:
 - `limit`: the count or the total-bytes cap is reached (that file and every later one);
 - `backup`: a backup-like classpath folder that was not read (`name` = the folder, `ref` = its regular files);
 - `skipped-folder`: a folder inside a classpath folder that the walk does not enter because of its name and that is
-  not one of Maven's default excludes (build output or tool folders such as `target`, `build`, `.settings`,
+  not one of Maven's default exclude folders (build output or tool folders such as `target`, `build`, `.settings`,
   `node_modules`); one row per folder, `ref` empty, its files neither walked nor counted.
 
 The caps and lists are knowledge (`knowledge/fwconvert/context_beans.yml`): `limits.max_resource_kb` (8192),
-`limits.max_resources` (5000 files), `limits.max_resources_mb` (64), `limits.max_resource_rows` (1000 rows per
-reason; the exact number per reason is counted apart), and the section `resources` (`excluded`, `logging`,
-`mapper_roots`, `mapper_doctype_words`, `mapper_extensions`, `maven_excluded_names`, `maven_excluded_folders`). A table without the section, or without a key of it,
-takes the shipped value; a key given, even `[]`, is used as given. A carried file whose name matches
-`resources.logging` (logback and log4j names) is carried like any other and named once in the reports: it was
-carried as written and a class or a path it names may not exist in the result. Nothing is rewritten for the target
-line. The reports' sentence on values and passwords covers these files whenever one was carried. Not carried and in
-no list: a file a class reads from a folder that is not one of these classpath folders (a source folder the pom
-names with another name than `src`, a folder the pom's `<build><resources>` adds, a path on the server), and a
+`limits.max_resources` (5000 files), `limits.max_resources_mb` (64), `limits.max_resource_rows` (1000 rows per reason;
+the exact number per reason is counted apart), and the section `resources` (`excluded`, `logging`, `mapper_roots`,
+`mapper_doctype_words`, `mapper_extensions`, `maven_excluded_names`, `maven_excluded_folders`). A table without the
+section, or without a key of it, takes the shipped value; a key given, even `[]`, is used as given. A carried file
+whose name matches `resources.logging` (logback and log4j names) is carried like any other and named once in the
+reports: it was carried as written and a class or a path it names may not exist in the result. Nothing is rewritten
+for the target line. The reports' sentence on values and passwords covers these files whenever one was carried. Not
+carried and in no list: a file a class reads from a folder that is not one of these classpath folders (a source folder
+the pom names with another name than `src`, a folder the pom's `<build><resources>` adds, a path on the server), and a
 folder skipped by its name inside a source folder that is not a classpath folder of this step (the class carry says
-nothing of it either). The pom's `<build><resources>` (includes, excludes, `targetPath`, filtering) is not read. A
-name with a back-tick or a line break is shown in the reports without it. The packaging check stays skipped for a
-conversion.
+nothing of it either). In a file over 1 MB, a key the datasource settings took a secret from is found only when it is
+written plainly (not with an escape or a line continuation). The pom's `<build><resources>` (includes, excludes,
+`targetPath`, filtering) is not read. A name with a back-tick or a line break is shown in the reports without it. The
+packaging check stays skipped for a conversion.
 
 **The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`
 (`resources` = the other classpath files carried), `carried_libraries`, `context_imports`, `carried_resources` (result

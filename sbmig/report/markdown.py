@@ -113,6 +113,8 @@ FLAG_HELP = {
                           "WebXmlRegistrations @Configuration in the boot module (web.xml itself is not read by "
                           "Spring Boot) — verify the mappings in the Handover",
     "aggregator-generated": "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor (layout.generate_aggregator); in a full migration the restructure then merges them into the company layout",
+    "pom-only-left-out": "a top pom whose folder holds nothing but the pom was left out of this project without a root "
+                         "pom (nothing to build); the file is left as it is",
     "aggregator-removed": "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before",
     "ear-without-modules": "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module",
     "ear-module-dropped": "an EAR module (application-server packaging) was dropped: its modules were merged and the boot module is deployed instead; descriptors are kept under asis-ear/ and the context root is a follow-up",
@@ -214,6 +216,7 @@ FLAG_HELP = {
     "adf-traces": "ADF evidence of one family only (not rejected): the conversion went on — check whether this is an ADF "
                   "project (ADF 흔적: 변환은 계속하되 확인 필요; see \"ADF sizing\")",
     # Struts 1 프로젝트는 변환하지 않는다. 코드가 쓰고 설정이나 빌드가 가져오면 접수에서 멈춘다
+    # 서블릿 등록과 action 매핑으로 정한 프로젝트는 STRUTS1_REGISTRATION_HELP를 쓴다
     "struts1-project": "the project uses Struts 1: its own code uses it, and web.xml / a struts-config file wires it or "
                        "the build brings it; Struts 1 is built on javax.servlet only and has no Jakarta release. By "
                        "default (intake.struts1_policy: stop) the run stops at intake before any Maven call — see "
@@ -292,11 +295,32 @@ REVIEW_MAX_ROWS = 30
 REVIEW_FILES_SHOWN = 8
 
 
+# 프로젝트 코드는 Struts 1을 쓰지 않지만 web.xml의 서블릿 등록과 action 매핑으로 Struts 1 프로젝트로 정한 경우의 플래그 설명
+STRUTS1_REGISTRATION_HELP = (
+    "the project runs Struts 1: web.xml registers the Struts 1 servlet and the struts-config files it reads map actions "
+    "to it, though no code of the project uses Struts 1; Struts 1 is built on javax.servlet only and has no Jakarta "
+    "release. "
+    "By default (intake.struts1_policy: stop) the run stops at intake before any Maven call — see \"Struts 1 sizing\" "
+    "and the Struts 1 line of the Handover")
+
+
+def _struts1_basis(report: Any) -> str:
+    """보고서의 Struts 1 판정 근거(``code``, ``registration``)를 반환한다. 판정이 없으면 빈 문자열이다."""
+    s = getattr(report, "struts1", None)
+    if s is None:
+        return ""
+    from sbmig.analyze.struts1 import project_basis
+    return project_basis(s)
+
+
 def flag_help(flag: str, lang: str = "en", report: Any = None) -> Optional[str]:
     """플래그 하나의 설명을 반환한다. 정확한 이름을 먼저 찾고, 없으면 ``infra:`` 같은 접두어의 설명을 쓴다.
-    모르는 플래그이면 None을 반환한다. 최종 빌드가 통과하지 않은 보고서에는 빌드가 통과한다고 쓰지 않는 설명을 쓴다."""
+    모르는 플래그이면 None을 반환한다. 최종 빌드가 통과하지 않은 보고서에는 빌드가 통과한다고 쓰지 않는 설명을 쓴다.
+    서블릿 등록으로 정한 Struts 1 프로젝트에는 그 경우의 설명을 쓴다."""
     if report is not None and flag in FLAG_HELP_NOT_BUILT and not report_build_ok(report):
         return tr(lang, FLAG_HELP_NOT_BUILT[flag])
+    if flag == "struts1-project" and report is not None and _struts1_basis(report) == "registration":
+        return tr(lang, STRUTS1_REGISTRATION_HELP)
     if flag in FLAG_HELP:
         return tr(lang, FLAG_HELP[flag])
     h = next((h for p, h in FLAG_PREFIX_HELP.items() if flag.startswith(p)), None)
@@ -1000,6 +1024,11 @@ def framework_conversion_lines(r: RunReport) -> list[str]:
     names_from = str(getattr(c, "names_from", "") or "").strip()
     if names_from:
         L.append(f"- Names taken from: {_names_from_en(names_from)}")
+    pom_only = [str(p) for p in getattr(c, "pom_only", None) or [] if str(p)]
+    if pom_only:
+        # pom 파일만 있어 뺀 최상위 pom. 없으면 줄을 쓰지 않아 예전 보고서와 같다
+        L.append(f"- Left out (holds only its pom): {', '.join(md_span(p, 200) for p in pom_only)} — not in the "
+                 "generated project")
     if c.modules:
         L.append(f"- Modules: {', '.join(md_span(m, 200) for m in c.modules)}")
     if c.commit:
@@ -2719,7 +2748,18 @@ def struts1_lines(r: RunReport, lang: str = "en") -> list[str]:
                   "jars": tr(lang, "struts1-part:jars"), "walk": tr(lang, "struts1-part:walk")} \
         if lang != "en" else STRUTS1_PART_WORDS
     parts = ", ".join(part_words.get(p, p) for p in (getattr(s, "incomplete", None) or []))
-    if s.is_project and getattr(s, "policy", "") == "continue":
+    from sbmig.analyze.struts1 import linked_count
+    registered = _struts1_basis(r) == "registration"
+    # 서블릿 등록으로 정한 프로젝트는 등록한 서블릿 클래스와 action 매핑 수를 쓴다
+    servlet = _span(s.servlets[0].rsplit(": ", 1)[-1]) if registered and s.servlets else ""
+    if registered and getattr(s, "policy", "") == "continue":
+        verdict = tr(lang, "Verdict: **Struts 1 project** (web.xml registers {servlet}, {n} action mappings; no code of "
+                           "the project uses Struts 1) — intake.struts1_policy is continue, so this check did not stop "
+                           "the run.", servlet=servlet, n=linked_count(s))
+    elif registered:
+        verdict = tr(lang, "Verdict: **Struts 1 project — not converted** (web.xml registers {servlet}, {n} action "
+                           "mappings; no code of the project uses Struts 1).", servlet=servlet, n=linked_count(s))
+    elif s.is_project and getattr(s, "policy", "") == "continue":
         verdict = tr(lang, "Verdict: **Struts 1 project** (evidence: {fams}) — intake.struts1_policy is continue, so "
                            "this check did not stop the run.", fams=fams)
     elif s.is_project:
@@ -2749,6 +2789,10 @@ def struts1_lines(r: RunReport, lang: str = "en") -> list[str]:
          f"| {tr(lang, 'java files / using Struts 1')} | {s.java_total} / {s.java_struts} |", ""]
     if s.servlets:
         L += [tr(lang, "Servlet registrations: {items}", items=", ".join(_span(x) for x in s.servlets)), ""]
+    # 흔적일 때 등록한 서블릿이 가리키지만 트리에 없는 설정 파일을 알린다
+    if not s.is_project and getattr(s, "missing_configs", None):
+        L += [tr(lang, "Configuration files the registered Struts 1 servlet names that are not in the tree: {items}",
+                 items=", ".join(_span(x) for x in s.missing_configs)), ""]
     if s.artifacts:
         L += [tr(lang, "Brought by the build: {items}", items=", ".join(_span(x) for x in s.artifacts)), ""]
     L += [f"### {tr(lang, 'Evidence')}", ""]

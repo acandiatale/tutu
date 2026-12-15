@@ -67,6 +67,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "rootless-eclipse-war",                     # v2.1z-cv: the as-is WAR packaged files no result artifact holds
              "company-eclipse-war",                      # v2.1z-cw: the same project on the company layout, carried whole
              "struts1-webapp",                           # v2.1z-cz: a Struts 1 WAR — recognised, sized, refused at intake
+             "struts1-wired",                            # v2.1z-ee: web.xml runs Struts 1, no Struts code of its own — refused
              "company-outside-sources",                  # v2.1z-da: a WAR module built from ../../DEV, normalised first
              "company-outside-sources-undone",           # v2.1z-da: the same with a second jar: the proof fails, undone
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
@@ -80,7 +81,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-upgrade-beanjava",                      # v2.1z-dv: the upgrade way, then XML beans as Java configuration
              "fw-convert-beanjava",                      # v2.1z-dv: the conversion way, then XML beans as Java configuration
              "spring-xml-beanjava",                      # v2.1z-dv: the full migration, then XML beans as Java configuration
-             "fw-upgrade-eclipse"]                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
+             "fw-upgrade-eclipse",                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
+             "fw-convert-pom-only"]                      # v2.1z-ef: the conversion; APP/BATCH holds only its pom (left out)
 NAMES = HAPPY + SCENARIOS
 # the fixtures whose replay holds answers of the XML-beans-to-Java step: every *-beanjava one, and the layout fixture
 BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse"}
@@ -163,6 +165,7 @@ BUILD_MATRIX = [
     ("rootless-eclipse-war", "APP", "8", ""),          # v2.1z-cv: no root pom; APP aggregates ../DEV (Eclipse-layout WAR)
     ("company-eclipse-war", "APP", "8", ""),           # v2.1z-cw: rootless-eclipse-war under made-up names
     ("struts1-webapp", ".", "8", ""),                  # v2.1z-cz: Struts 1.3.10 WAR on Java 8 (refused at intake)
+    ("struts1-wired", ".", "8", ""),                   # v2.1z-ee: two WARs, ActionServlet registered, no Struts code
     ("company-outside-sources", "APP", "8", ""),       # v2.1z-da: APP/WEB compiles and copies ../../DEV
     ("company-outside-sources-undone", "APP", "8", ""),   # v2.1z-da: the same plus a second jar beside the WAR
     ("servlet-sitemesh", ".", "8", ""),                # v2.1z-dd: opensymphony:sitemesh 2.4.2 from Maven Central
@@ -177,6 +180,7 @@ BUILD_MATRIX = [
     ("fw-convert-beanjava", ".", "8", "convert"),      # v2.1z-dv: the stand-in framework has no activity classes (as above)
     ("spring-xml-beanjava", ".", "8", ""),             # v2.1z-dv: Spring 5 war (WebContent), root context + two bean files
     ("fw-upgrade-eclipse", "APP", "8", "libs"),        # v2.1z-ea: no root pom, DEV war with sourceDirectory src
+    ("fw-convert-pom-only", "DEV", "8", "libs"),       # v2.1z-ef: DEV war with sourceDirectory src (APP/BATCH builds nothing)
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -190,6 +194,8 @@ FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"ar
                        "fw-transitive": {"artifacts", "recipe_sets", "fix_loop"},             # + servlet_jakarta_10
                        "fw-transitive-note": {"artifacts", "transitive", "fix_loop"}}
 # v2.1z-dn: framework projects below the supported framework version: refused before any LLM call (no replay/ dir)
+# v2.1z-ee: fixtures refused at intake that keep no replay folder (the run never asks the LLM)
+NO_REPLAY = {"struts1-wired"}
 FLOOR_OVERRIDES = {"fw-floor-refused": {"framework": {"artifacts", "min_supported_version"}},
                    "fw-floor-refused-convert": {"framework": {"artifacts", "mode", "min_supported_version"}},
                    "fw-floor-refused-profile": {"framework": {"artifacts", "mode", "min_supported_version"}}}
@@ -202,19 +208,22 @@ CONVERT_OVERRIDES = {n: {"framework": {"artifacts", "mode"},
                                                                                  "fw-convert-beans", "fw-convert-port",
                                                                                  "fw-convert-rootless",
                                                                                  "fw-convert-outside",
-                                                                                 "fw-convert-beanjava")}
+                                                                                 "fw-convert-beanjava",
+                                                                                 "fw-convert-pom-only")}
 # v2.1z-dp: fw-convert-beans stays the comparison without the LLM step (convert.port: false); fw-convert-port runs it
 # with the default
 CONVERT_OVERRIDES["fw-convert-beans"]["convert"] = {"port"}
 # v2.1z-dq: fw-convert-outside has no framework file and the fixture runner passes no --framework-mode: force always
 CONVERT_OVERRIDES["fw-convert-outside"]["convert"] = {"force"}
+CONVERT_OVERRIDES["fw-convert-pom-only"]["convert"] = {"force"}          # v2.1z-ef: no framework file either
 CONVERT_PORT = {"fw-convert-basic": True, "fw-convert-webxml": True, "fw-convert-beans": False, "fw-convert-port": True,
-                "fw-convert-rootless": True, "fw-convert-outside": True, "fw-convert-beanjava": True}
-CONVERT_FORCE = {"fw-convert-outside": "always"}           # every other conversion fixture keeps the default `chosen`
+                "fw-convert-rootless": True, "fw-convert-outside": True, "fw-convert-beanjava": True,
+                "fw-convert-pom-only": True}
+CONVERT_FORCE = {"fw-convert-outside": "always", "fw-convert-pom-only": "always"}           # every other conversion fixture keeps the default `chosen`
 # the generated project's name (camelCase of the root artifactId; v2.1z-dq: of the top pom APP/pom.xml without one)
 CONVERT_PROJECTS = {"fw-convert-basic": "shopApp", "fw-convert-webxml": "shopApp", "fw-convert-beans": "shopApp",
                     "fw-convert-port": "deskApp", "fw-convert-rootless": "parcelApp", "fw-convert-outside": "rosterApp",
-                    "fw-convert-beanjava": "tripApp"}
+                    "fw-convert-beanjava": "tripApp", "fw-convert-pom-only": "memoWeb"}
 # v2.1z-dq: no pom at the upload root: the names come from this top pom
 CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": "APP/pom.xml"}
 # v2.1z-cn: framework projects handled the upgrade way (framework.mode upgrade): the override names the framework, the
@@ -882,7 +891,8 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "rootless-unlisted-module", "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
-                                  "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "company-outside-sources",
+                                  "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "struts1-wired",
+                                  "company-outside-sources",
                                   "company-outside-sources-undone", "servlet-sitemesh", "servlet-forward-pages",
                                   "servlet-jsp-mapping")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
@@ -899,7 +909,7 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId
                  "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault", "versions-tidy": "notes",
                  "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
-                 "struts1-webapp": "notice-board",
+                 "struts1-webapp": "notice-board", "struts1-wired": "order-desk",
                  "company-outside-sources": "billing", "company-outside-sources-undone": "billing",
                  "servlet-sitemesh": "gallery", "servlet-forward-pages": "pagesite",
                  "servlet-jsp-mapping": "jspsite"}
@@ -911,7 +921,7 @@ LLM_KB = {"llm", "kb"}                              # v2: every fixture replays 
 BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-sources", "fw-convert-beans",
                 "fw-convert-outside", "fw-convert-port", "fw-convert-rootless", "fw-upgrade-basic",
                 "fw-upgrade-decorated", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-txmanagers",
-                "spring5-legacy-startup", "spring5-xml"}
+                "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only"}
 
 
 def _plain_keys(name: str) -> set[str]:
@@ -1061,7 +1071,7 @@ def test_v2_replayed_llm_into_its_own_kb(name: str):
     assert exp.kb is not None and cfg.kb.dir == exp.kb.dir == SHARED_KB.get(name, f"out/e2e/kb-{name}")
     assert cfg.kb_dir.resolve() not in ((REPO / "kb").resolve(), (REPO / "kb-v2").resolve())
     assert (exp.kb.after is not None) == (name == "java6-legacy")
-    # v2.1z-d: a fixture that stops at analyze or intake (exit 3: adf-jdev, struts1-webapp) never reaches the structure
+    # v2.1z-d: a fixture that stops at analyze or intake (exit 3: adf-jdev, struts1-webapp, struts1-wired) never reaches the structure
     # review — no block to assert;
     # v2.1z-ak: a reduced-scope framework run plans no review at all (asserted by journal_events_absent instead)
     assert exp.scripts is not None and (exp.structure_review is not None or exp.exit_code == 3
@@ -1099,6 +1109,11 @@ def test_v2_replay_entries_are_valid_answers(name: str):
     # v2.1z-dn: refused at intake or analysis before any LLM call: no answer either
     if name in FRAMEWORK_REDUCED or name in FLOOR_OVERRIDES:
         assert not entries and Expected.model_validate(_expected(name)).expect.max_llm_calls == len(bean), name
+        return
+    # v2.1z-ee: refused at intake with no answer kept for `intake.struts1_policy: continue`
+    if name in NO_REPLAY:
+        exp = Expected.model_validate(_expected(name)).expect
+        assert not entries and exp.exit_code == 3 and exp.max_llm_calls == 0, name
         return
     assert entries and entries[0]["replay_role"] == "structure_review" and "match" not in entries[0]
     rv = parse_review_answer(entries[0]["response"])
@@ -1218,6 +1233,32 @@ def test_convert_top_pom_fixtures():
     assert len(framework_files(FIXTURES / "fw-convert-rootless")) == 2
     assert framework_files(FIXTURES / "fw-convert-outside") == []
     assert "example-fw-core" in (FIXTURES / "fw-convert-outside/APP/WEB/pom.xml").read_text(encoding="utf-8")
+
+
+def test_convert_pom_only_fixture():
+    """v2.1z-ef: no pom at the upload root; DEV/pom.xml (war, `sourceDirectory` src, one class) and APP/BATCH/pom.xml,
+    whose folder holds only the pom, an Eclipse `.project` and an empty source folder with a `.gitkeep`. The BATCH pom
+    is left out of the top poms (never touched), so the conversion takes its names from DEV/pom.xml."""
+    from sbmig.analyze.aggregator import plan_aggregator, pom_only_left_out, top_poms
+    from sbmig.analyze.analyzer import PathView
+    from sbmig.loop.convert import read_names
+
+    d = FIXTURES / "fw-convert-pom-only"
+    ws = PathView(d)
+    assert not (d / "pom.xml").exists()
+    batch = sorted(p.relative_to(d / "APP/BATCH").as_posix() for p in (d / "APP/BATCH").rglob("*") if p.is_file())
+    assert batch == [".project", "pom.xml", "src/main/java/.gitkeep"]
+    assert [t.path for t in top_poms(ws)] == ["DEV/pom.xml"] and pom_only_left_out(ws) == ["APP/BATCH/pom.xml"]
+    names, problem, source = read_names(ws)
+    assert (names.group_id, names.artifact_id, problem, source) == ("com.example.memo", "memo-web", "",
+                                                                    "top pom DEV/pom.xml")
+    plan = plan_aggregator(ws)
+    assert plan.modules == ["DEV"] and plan.pom_only == ["APP/BATCH/pom.xml"] and plan.excluded == []
+    assert "<sourceDirectory>src</sourceDirectory>" in (d / "DEV/pom.xml").read_text(encoding="utf-8")
+    exp = Expected.model_validate(_expected("fw-convert-pom-only")).expect
+    assert {"top pom DEV/pom.xml"} == {e["names_from"] for e in exp.journal_events
+                                       if e.get("event") == "framework_converted"}
+    assert [e["poms"] for e in exp.journal_events if e.get("event") == "pom_only_left_out"] == [["APP/BATCH/pom.xml"]]
 
 
 def test_outside_replay_shapes():

@@ -295,3 +295,36 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `xxx-back` / `xxx-front`, which is what the settings give). Fixtures:
   `company-boot-single` (split; its built jar is started in the check), `company-boot-wrap`. Contract and limits:
   `docs/INTERFACES.md` "v2.1z-bf".
+
+### A top pom whose folder holds only its pom is left out of a rootless tree, and named (2026-12-15, v2.1z-ef).
+- **A top pom whose folder holds only its pom is left out of a rootless tree, and named (2026-12-15, v2.1z-ef).**
+  The company's standard layout puts a `BATCH` folder with a `pom.xml` into every project, often with nothing
+  else in it. A company run with `DEV/pom.xml` and `APP/BATCH/pom.xml` and no root pom was refused by the
+  conversion ("2 separate top poms"); the other ways stop on the same tree (no aggregator plan). The user: "소스
+  없이 pom만 있으면 그냥 지우고 진행하도록 할까?". PM decision: left out and named, not deleted (the folder belongs
+  to the company layout; leaving it out has the same effect; sbmig deletes only what it accounts for). Now
+  `sbmig/analyze/pom_only.py` tells such a pom and `sbmig/analyze/aggregator.py` leaves it out of `top_poms` and
+  `plan_aggregator`. Contract `docs/INTERFACES.md` "v2.1z-ef", fixture `fw-convert-pom-only`. Rules that are easy
+  to break:
+  (1) **Narrow reading**: a pom-only top pom is left out ONLY when the tree is refused today and leaving it out
+  gives a plan. Every other tree keeps its top poms, plan and sentences byte for byte (an unlinked pom beside a
+  lone aggregator stays in `excluded` with today's line).
+  (2) **When in doubt it is not pom-only**: a link, an unreadable folder, the scan cap, an error, a `..` path or a
+  build folder in it or its in-tree parents (not `<parent><relativePath>`), a pom another pom refers to; after
+  the review also an `artifactId` equal to it anywhere in another pom (profiles, plugin dependencies, extensions,
+  exclusions; a pom that cannot be read leaves nothing out), a file in `.settings/` that is not an IDE by-product,
+  and a property that points at another folder (`maven.multiModuleProjectDirectory`, `session.executionRootDirectory`,
+  `project.parent.basedir`, `user.dir`); after the second pass a pom the parser skipped, an artifactId that is an
+  expression. The
+  files that do not count come from lists that already exist (the walks' ignore lists, Maven's default excludes
+  from the conversion knowledge) plus the two markers in `knowledge/config/pom_only.yml`; never a new list in
+  Python.
+  (3) **The file is never touched**, and later steps treat it like today's `excluded` pom (no new mechanism).
+  (4) **Every sentence stays true**: the remaining pom is not "the only top-level pom" but "the only top-level pom
+  with something to build"; the plain run's line does not mention the root pom (it is removed later in the
+  upgrade and the reduced scope); the Korean value is a FILE path, so no sentence calls it a folder; the Korean
+  guide shows it once among the things to know, never as an item to act on.
+  Tests: `tests/analyze/test_pom_only.py`, `tests/loop/test_pom_only_run.py`, `tests/report/test_pom_only_report.py`.
+  **Lessons:** a rule that turns a refusal into a run must be read as narrowly as the case that asked for it; the
+  broad reading would have changed the plan and the sentences of trees that already ran. And the review: a rule
+  that leaves a file out of a build asks every place that could name it, and doubt keeps it in.

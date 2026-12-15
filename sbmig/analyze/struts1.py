@@ -18,8 +18,18 @@ cannot work. ``detect_struts1(ws)`` walks the tree as uploaded once and collects
   ``struts:struts*`` or ``io.github.weblegacy:struts-*`` below 2, or ``org.springframework:spring-struts``; or the tree
   holds a Struts 1 jar file (``struts.jar``, ``struts-1.*.jar``, ``struts-{core,taglib,tiles,extras,el}-1.*.jar``).
 
-A Struts 1 PROJECT = ``code`` plus ``wiring`` or ``build``; any other evidence (also Struts 1 use in test sources
-only) is a trace. Every scanner does work linear in the bytes it reads: comments are removed by a forward ``find``
+A Struts 1 PROJECT = ``code`` plus ``wiring`` or ``build`` (basis ``code``), or, with no code of the project on Struts
+1, a ``web.xml`` that registers the Struts 1 servlet (``servlets``) while the struts-config files that servlet reads
+hold at least one action mapping (basis ``registration``: the mapped classes come from a library); any other evidence
+(also Struts 1
+use in test sources only) is a trace. The registration way counts only the LINKED mappings: those of the files a
+registering servlet reads (its ``config`` / ``config/<module>`` init-params, or ``/WEB-INF/struts-config.xml`` when it
+names no ``config``), resolved under the web root of that ``web.xml``, each file once. A named file that exists but
+cannot be read (over ``_MAX_XML_BYTES``, an OSError) with no linked mapping counted makes the scan incomplete
+(``descriptors``), not a trace; a named file that is not in the tree is listed (``missing_configs``). No file is read
+through a symbolic link: a linked file is skipped by the walk and a named path with a link in it is not asked.
+Per ``web.xml`` the registering servlets are asked first; at most ``_MAX_VALUES`` init-param values are resolved and
+at most ``_MAX_ASKED`` new paths are asked of the file system (a path already asked is reused, also for linking). Every scanner does work linear in the bytes it reads: comments are removed by a forward ``find``
 loop, quantifiers over untrusted text are bounded, generic brackets are stripped a bounded number of times. Reads
 are capped (``_HEAD_BYTES`` for java / JSP, ``_XML_HEAD`` to decide a root element, ``_MAX_XML_BYTES`` for a whole
 XML file), archives are never opened, ``target/``, VCS / IDE folders and ``skip_dirs`` are pruned, at most
@@ -31,6 +41,7 @@ import logging
 import os
 import posixpath
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any, Iterable, Iterator, Optional
@@ -52,6 +63,8 @@ FAMILIES = ("code", "wiring", "build")              # 모든 목록이 이 순�
 DEFAULT_MESSAGE = "Struts 1 프로젝트는 변환할 수 없습니다. Spring MVC로 전환한 뒤 신청 부탁드립니다."
 REASON_NO_CODE = "no code of the project uses it"
 REASON_NOTHING_WIRES = "the project's code uses it, but nothing wires or brings it"
+BASIS_CODE = "code"                     # 프로젝트 코드가 쓰고 설정이 연결하거나 빌드가 가져온다
+BASIS_REGISTRATION = "registration"     # 프로젝트 코드는 쓰지 않지만 web.xml이 서블릿을 등록하고 action 매핑이 있다
 
 _PKGS = r"(?:action|actions|tiles|upload|util|validator|taglib|config)"
 _IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+(?:static[ \t]+)?org\.apache\.struts\.(?:" + _PKGS
@@ -77,7 +90,9 @@ _TAGLIB_RE = re.compile(
 _TAG = r"<[ \t\r\n]{0,20}(?:[\w.-]{1,64}:)?"
 _SERVLET_OPEN_RE = re.compile(_TAG + r"servlet[ \t\r\n]{0,20}>", re.IGNORECASE)
 _SERVLET_CLOSE_RE = re.compile(r"<[ \t\r\n]{0,20}/[ \t\r\n]{0,20}(?:[\w.-]{1,64}:)?servlet[ \t\r\n]{0,20}>", re.IGNORECASE)
-_SERVLET_CLASS_RE = re.compile(_TAG + r"servlet-class[ \t\r\n]{0,20}>([^<]{0,1000})<", re.IGNORECASE)
+# 클래스 이름은 글자 그대로이거나 CDATA 구역 안에 있다. 엔티티는 풀지 않는다
+_SERVLET_CLASS_RE = re.compile(_TAG + r"servlet-class[ \t\r\n]{0,20}>[ \t\r\n]{0,20}(?:<!\[CDATA\[([^\]<]{0,1000})\]\]>"
+                               r"[ \t\r\n]{0,20}|([^<]{0,1000}))<", re.IGNORECASE)
 # 값은 다음 < 까지 읽는다. 태그마다 그 뒤의 글자만 보므로 일은 글자 수에 비례한다
 _PARAM_RE = re.compile(_TAG + r"param-(name|value)[ \t\r\n]{0,20}>([^<]*)<", re.IGNORECASE)
 _NAME_START_RE = re.compile(r"(?:[\w.-]{1,64}:)?([A-Za-z_][\w.-]{0,200})")
@@ -86,6 +101,7 @@ _FORM_BEAN_RE = re.compile(r"<[ \t\r\n]{0,20}form-bean[\s/>]")
 _JAR_RE = re.compile(r"^(?:struts\.jar|struts-1\.[\w.-]{0,100}\.jar|struts-(?:core|taglib|tiles|extras|el)-1\.[\w.-]{0,100}"
                      r"\.jar)$", re.IGNORECASE)
 ACTION_SERVLET = "org.apache.struts.action.ActionServlet"
+DEFAULT_CONFIG = "/WEB-INF/struts-config.xml"     # config init-param이 없을 때 서블릿이 읽는 설정 파일
 # Struts 1과 Spring의 Struts 지원 클래스 가운데 Action 역할을 하는 상위 클래스
 ACTION_SUPERS = frozenset({"Action", "DispatchAction", "LookupDispatchAction", "MappingDispatchAction",
                            "EventDispatchAction", "DownloadAction", "ForwardAction", "IncludeAction", "LocaleAction",
@@ -107,6 +123,8 @@ _CAP_PER_FAMILY = 8
 _MAX_PATH = 1024                # 트리의 글에서 온 경로를 파일 시스템에 묻는 길이 상한(바이트)
 _MAX_NAME = 255                 # 경로 한 칸(파일이나 폴더 이름)의 길이 상한(바이트)
 _MAX_CONFIGS = 50               # 서블릿 하나가 init-param으로 가리키는 설정 파일 가운데 읽는 수
+_MAX_ASKED = 2 * _MAX_CONFIGS + 2       # web.xml 하나에서 파일 시스템에 새로 묻는 설정 파일 경로 수
+_MAX_VALUES = 2000              # web.xml 하나에서 경로로 바꿔 보는 init-param 값 수
 _CAP_EXAMPLES = 20
 _CAP_ARTIFACTS = 20
 SIZING_EXAMPLES = 5             # 규모 절에 계열마다 보여 주는 예시 파일 수
@@ -139,6 +157,10 @@ class Struts1Inventory:
     artifacts: list[str] = field(default_factory=list)      # "pom 경로: g:a:v" 또는 jar 경로
     incomplete: list[str] = field(default_factory=list)     # 끝까지 보지 못한 부분(java, jsp, descriptors, poms, jars, walk)
     unread: list[str] = field(default_factory=list)         # 읽지 못한 파일. 프로젝트 기준 경로
+    linked_mappings: int = 0                                # 등록한 서블릿이 읽는 설정 파일의 action 매핑 수
+    missing_configs: list[str] = field(default_factory=list)    # 등록한 서블릿이 가리키지만 트리에 없는 설정 파일
+    linked_unread: list[str] = field(default_factory=list)      # 등록한 서블릿이 가리키지만 읽지 못한 설정 파일
+    config_state: dict[str, tuple[int, str]] = field(default_factory=dict)   # 센 설정 파일마다 (매핑 수, 상태)
     error: str = ""                                         # 첫 실패의 예외. 저널과 로그에만 쓴다
 
     @property
@@ -152,10 +174,17 @@ class Struts1Inventory:
         return bool(self.present or self.test_files)
 
     @property
+    def by_registration(self) -> bool:
+        """web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 설정 파일에 action 매핑이 하나라도 있으면 True를 반환한다.
+        프로젝트 코드는 보지 않는다."""
+        return bool(self.servlets) and self.linked_mappings > 0
+
+    @property
     def is_project(self) -> bool:
-        """프로젝트 코드가 Struts 1을 쓰고, 설정이 연결하거나 빌드가 가져오면 True를 반환한다."""
+        """Struts 1 프로젝트면 True를 반환한다.
+        프로젝트 코드가 쓰고 설정이 연결하거나 빌드가 가져오는 경우와, 서블릿 등록과 action 매핑이 함께 있는 경우다."""
         p = self.present
-        return "code" in p and ("wiring" in p or "build" in p)
+        return ("code" in p and ("wiring" in p or "build" in p)) or self.by_registration
 
     @property
     def traces(self) -> bool:
@@ -164,14 +193,17 @@ class Struts1Inventory:
 
     def summary(self) -> Struts1Summary:
         """보고서에 저장할 요약(``Struts1Summary``)을 만든다. 경로 목록은 정해진 개수까지만 넣는다."""
+        p = self.present
+        basis = (BASIS_CODE if "code" in p else BASIS_REGISTRATION) if self.is_project else ""
         return Struts1Summary(
-            is_project=self.is_project, traces=self.traces, families=self.present,
+            is_project=self.is_project, traces=self.traces, basis=basis, families=p,
             evidence={f: list(v[:_CAP_PER_FAMILY]) for f, v in self.families.items() if v},
             evidence_counts={f: len(v) for f, v in self.families.items() if v},
             test_files=len(self.test_files), test_examples=self.test_files[:_CAP_PER_FAMILY],
             java_total=self.java_total, java_struts=self.java_struts, action_classes=self.action_classes,
             form_classes=self.form_classes, jsp_total=self.jsp_total, jsp_struts=self.jsp_struts,
             config_files=self.config_files, action_mappings=self.action_mappings, form_beans=self.form_beans,
+            linked_mappings=self.linked_mappings, missing_configs=self.missing_configs[:_CAP_PER_FAMILY],
             servlets=self.servlets[:_CAP_PER_FAMILY], artifacts=self.artifacts[:_CAP_ARTIFACTS],
             incomplete=list(self.incomplete), unread_files=self.unread[:_CAP_PER_FAMILY],
             unread_total=len(self.unread), error=self.error)
@@ -213,6 +245,23 @@ def evidence_text(s: Struts1Summary, per_family: int = 2) -> str:
     return "; ".join(parts)
 
 
+def linked_count(s: Struts1Summary) -> int:
+    """등록한 Struts 1 서블릿이 읽는 설정 파일의 action 매핑 수를 반환한다.
+    이 값이 없는 예전 기록은 트리 전체의 매핑 수를 쓴다."""
+    return getattr(s, "linked_mappings", 0) or s.action_mappings
+
+
+def project_basis(s: Struts1Summary) -> str:
+    """Struts 1 프로젝트로 본 근거의 종류를 반환한다. 프로젝트가 아니면 빈 문자열이다.
+    프로젝트 코드가 쓰면 ``code``이고, 코드 없이 서블릿 등록과 action 매핑으로 정했으면 ``registration``이다.
+
+    Told from fields the summary already has: a registered servlet always puts its web.xml into ``wiring``, so a
+    project whose ``families`` hold ``code`` satisfies the first way; without ``code`` only the second way can hold."""
+    if not s.is_project:
+        return ""
+    return getattr(s, "basis", "") or (BASIS_CODE if "code" in (s.families or []) else BASIS_REGISTRATION)
+
+
 def trace_reason(s: Struts1Summary) -> str:
     """흔적인 이유를 영어로 반환한다. 프로젝트 코드가 쓰지 않거나, 코드는 쓰지만 연결하거나 가져오는 것이 없다."""
     if "code" in (s.families or []):
@@ -226,6 +275,13 @@ def project_followup(s: Struts1Summary, policy: str = "stop") -> str:
     ``sbmig.report.i18n.PATTERNS``가 이 문장을 한국어로 바꾼다. 문장을 바꾸면 패턴도 함께 고친다."""
     head = ("not converted" if policy == "stop" else
             "not stopped by this check (intake.struts1_policy: continue; not recommended)")
+    if project_basis(s) == BASIS_REGISTRATION:
+        # 프로젝트 코드는 Struts 1을 쓰지 않는다. web.xml의 등록과 action 매핑이 Struts 1 요청을 받는다
+        return (f"{PROJECT_PREFIX} {head} — web.xml registers the Struts 1 servlet and the struts-config files it reads "
+                f"map {linked_count(s)} actions to it, though no code of the project uses Struts 1; Struts 1 is built on "
+                f"javax.servlet only and "
+                f"has no Jakarta release, so those requests cannot work after the migration; moving to Spring MVC is a "
+                f"rewrite (evidence: {', '.join(s.families)}; {counts_text(s)})")
     return (f"{PROJECT_PREFIX} {head} — the project's code uses Struts 1, which is built on javax.servlet only and has "
             f"no Jakarta release; moving to Spring MVC is a rewrite (evidence: {', '.join(s.families)}; {counts_text(s)})")
 
@@ -403,10 +459,10 @@ def _java_fact(path: Path, rel: str) -> _JavaFact:
     return _JavaFact(rel=rel, fqcn=fqcn, simple=simple, superclass=sup, struts=struts)
 
 
-def _servlets(text: str) -> list[tuple[str, list[str]]]:
-    """주석을 지운 web.xml에서 서블릿마다 (클래스, Struts 설정 파일 목록)을 반환한다.
+def _servlets(text: str) -> list[tuple[str, list[str], bool]]:
+    """주석을 지운 web.xml에서 서블릿마다 (클래스, Struts 설정 파일 목록, config init-param이 있는지)를 반환한다.
     설정 파일은 ``config``와 ``config/<접두어>`` init-param의 값을 쉼표로 나눈 것이다."""
-    out: list[tuple[str, list[str]]] = []
+    out: list[tuple[str, list[str], bool]] = []
     pos = 0
     while True:
         m = _SERVLET_OPEN_RE.search(text, pos)
@@ -421,6 +477,7 @@ def _servlets(text: str) -> list[tuple[str, list[str]]]:
         cls = _SERVLET_CLASS_RE.search(block)
         configs: list[str] = []
         name = None
+        has_base = False
         for pm in _PARAM_RE.finditer(block):
             kind, value = pm.group(1).lower(), pm.group(2).strip()
             if kind == "name":
@@ -428,8 +485,10 @@ def _servlets(text: str) -> list[tuple[str, list[str]]]:
             elif name is not None:
                 if name == "config" or name.startswith("config/"):
                     configs += [v.strip() for v in value.split(",") if v.strip()]
+                    has_base = has_base or name == "config"
                 name = None
-        out.append(((cls.group(1).strip() if cls else ""), list(dict.fromkeys(configs))[:_MAX_CONFIGS]))
+        cls_name = ((cls.group(1) if cls.group(1) is not None else cls.group(2)) or "").strip() if cls else ""
+        out.append((cls_name, list(dict.fromkeys(configs))[:_MAX_CONFIGS], has_base))
         pos = end.end() if end else stop
     return out
 
@@ -530,13 +589,44 @@ def _safe_rel(rel: str) -> bool:
     return all(len(part.encode("utf-8", "replace")) <= _MAX_NAME for part in rel.split("/"))
 
 
-def _count_config(inv: Struts1Inventory, rel: str, path: Path) -> None:
-    """Struts 설정 파일 하나를 읽어 action 매핑과 form-bean을 세고 경로만 남긴다. 내용은 남기지 않는다."""
-    text = _read_xml(path)
+def _count_config(inv: Struts1Inventory, rel: str, path: Path) -> tuple[int, str]:
+    """Struts 설정 파일 하나를 읽어 action 매핑과 form-bean을 세고 경로만 남긴다. 내용은 남기지 않는다.
+    (매핑 수, 상태)를 반환한다. 상태는 ok, 크기 상한을 넘은 oversize, 읽지 못한 unreadable이다."""
+    state, text = "ok", ""
+    try:
+        if path.stat().st_size > _MAX_XML_BYTES:
+            state = "oversize"
+        else:
+            text = strip_xml_comments(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        state = "unreadable"
+    n = len(_ACTION_TAG_RE.findall(text))
     inv.config_files += 1
-    inv.action_mappings += len(_ACTION_TAG_RE.findall(text))
+    inv.action_mappings += n
     inv.form_beans += len(_FORM_BEAN_RE.findall(text))
     inv.families["wiring"].append(rel)
+    inv.config_state[rel] = (n, state)
+    return n, state
+
+
+def _lookup(root: Path, rel: str) -> str:
+    """프로젝트 상대 경로를 링크를 따라가지 않고 확인한다.
+    경로 중간이나 끝에 링크가 있으면 link, 없으면 missing, 파일이면 file, 그 밖이면 other, 확인하지 못하면 error다."""
+    cur = root
+    parts = rel.split("/")
+    for i, part in enumerate(parts):
+        cur = cur / part
+        try:
+            mode = os.lstat(cur).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return "missing"
+        except (OSError, ValueError):
+            return "error"
+        if stat.S_ISLNK(mode):
+            return "link"
+        if i == len(parts) - 1:
+            return "file" if stat.S_ISREG(mode) else "other"
+    return "other"
 
 
 def _failed(inv: Struts1Inventory, part: str, e: BaseException, where: str = "") -> None:
@@ -548,6 +638,94 @@ def _failed(inv: Struts1Inventory, part: str, e: BaseException, where: str = "")
     if where and where not in inv.unread:
         inv.unread.append(where)
     log.warning("Struts 1 detection: %s", msg)
+
+
+def _config_at(inv: Struts1Inventory, root: Path, target: str, configs: set[str], cache: dict[str, tuple[int, str]],
+               skip: set[str], is_ignored: Any) -> tuple[int, str]:
+    """서블릿이 가리키는 설정 파일 하나의 (매핑 수, 상태)를 반환한다. 파일마다 한 번만 읽는다.
+    상태는 ok, oversize, unreadable, 트리에 없는 missing, 설정 파일이 아니거나 볼 수 없는 none이다."""
+    if target in inv.config_state:
+        return inv.config_state[target]
+    if target in cache:
+        return cache[target]
+    res = (0, "none")
+    if not (target in configs or _skipped(target, skip, is_ignored) or _is_test(target)):
+        kind = _lookup(root, target)
+        if kind == "missing":
+            res = (0, "missing")
+        elif kind == "error":
+            res = (0, "unreadable")
+        elif kind == "file":
+            p = root / target
+            try:
+                with open(p, "rb") as fh:
+                    head = fh.read(_XML_HEAD).decode("utf-8", errors="replace")
+            except OSError:
+                head = None
+            if head is None:
+                res = (0, "unreadable")
+            elif _root_tag(head) == "struts-config":
+                configs.add(target)
+                res = _count_config(inv, target, p)
+    cache[target] = res
+    return res
+
+
+def _link_configs(inv: Struts1Inventory, root: Path, web_xmls: list[tuple[str, list[tuple[str, list[str], bool]]]],
+                  servlet_classes: set[str], configs: set[str], skip: set[str], is_ignored: Any) -> None:
+    """web.xml마다 등록한 서블릿과 그 서블릿이 읽는 설정 파일을 찾아 연결된 action 매핑을 센다.
+    다른 서블릿이 가리키는 설정 파일은 규모에만 센다. 프로젝트 밖을 가리키는 경로와 링크는 묻지 않는다."""
+    cache: dict[str, tuple[int, str]] = {}
+    linked: set[str] = set()
+    for rel, servlets in web_xmls:
+        hits = [c for c, _v, _b in servlets if c in servlet_classes]
+        if hits:
+            inv.families["wiring"].append(rel)
+            inv.servlets += [f"{rel}: {c}" for c in hits]
+        # 등록한 서블릿의 파일을 먼저 묻는다. 다른 서블릿이 묻는 한도를 먼저 다 쓰지 못하게 한다
+        ordered = ([x for x in servlets if x[0] in servlet_classes]
+                   + [x for x in servlets if x[0] not in servlet_classes])
+        targets: dict[str, Optional[str]] = {}      # 값마다 바꾼 경로. 같은 값은 한 번만 바꾼다
+        asked = 0
+        for cls, values, has_base in ordered:
+            registering = cls in servlet_classes
+            # config init-param이 없는 Struts 1 서블릿은 기본 설정 파일을 읽는다
+            wanted = values + ([DEFAULT_CONFIG] if registering and not has_base else [])
+            for value in wanted:
+                if value not in targets:
+                    if len(targets) >= _MAX_VALUES:
+                        break
+                    t = _resolve_config(rel, value) if _safe_rel(value.strip("/")) else None
+                    targets[value] = t if t is not None and _safe_rel(t) else None
+                target = targets[value]
+                if target is None:
+                    log.debug("Struts 1 detection: config path not asked: %r (%s)", value[:120], rel)
+                    continue
+                if target not in inv.config_state and target not in cache:
+                    if asked >= _MAX_ASKED:             # 새로 묻는 경로 수의 상한. 이미 본 경로는 계속 쓴다
+                        continue
+                    asked += 1
+                try:
+                    n, state = _config_at(inv, root, target, configs, cache, skip, is_ignored)
+                except Exception as e:  # noqa: BLE001 - 그 경로 하나만 읽지 못한 것으로 남긴다
+                    _failed(inv, "descriptors", e, target[:120])
+                    continue
+                if not registering or target in linked:
+                    continue
+                linked.add(target)
+                if state == "ok":
+                    inv.linked_mappings += n
+                elif state in ("oversize", "unreadable"):
+                    inv.linked_unread.append(target)
+                elif state == "missing" and len(inv.missing_configs) < _CAP_EXAMPLES:
+                    inv.missing_configs.append(target)          # linked가 같은 경로를 한 번만 들이므로 겹치지 않는다
+    # 등록한 서블릿이 읽는 설정 파일을 읽지 못했고 센 매핑이 없으면 판정할 수 없다. 흔적이 아니라 읽지 못한 것이다
+    if inv.servlets and inv.linked_mappings == 0 and inv.linked_unread and not inv.is_project:
+        for target in inv.linked_unread:
+            n, state = inv.config_state.get(target, cache.get(target, (0, "unreadable")))
+            why = (f"struts-config file over {_MAX_XML_BYTES} bytes not read" if state == "oversize"
+                   else "struts-config file could not be read")
+            _failed(inv, "descriptors", RuntimeError(why), target)
 
 
 # ---------------------------------------------------------------------------------------------------- 프로젝트 검사
@@ -570,7 +748,7 @@ def detect_struts1(ws: Any, poms: Optional[list[Any]] = None, skip_dirs: Iterabl
         return inv
     skip = {posixpath.normpath(str(d).replace("\\", "/")).strip("/") for d in skip_dirs if str(d).strip("/.")}
     facts: list[_JavaFact] = []
-    web_xmls: list[tuple[str, list[tuple[str, list[str]]]]] = []
+    web_xmls: list[tuple[str, list[tuple[str, list[str], bool]]]] = []
     configs: set[str] = set()                   # 센 struts-config 파일 경로. 내용은 남기지 않는다
     is_ignored = getattr(ws, "is_ignored", None)        # 접수가 무시한 모듈 복사본 폴더는 근거로 보지 않는다
     seen = 0
@@ -590,6 +768,8 @@ def detect_struts1(ws: Any, poms: Optional[list[Any]] = None, skip_dirs: Iterabl
             part = ("java" if low.endswith(".java") else "jsp" if low.endswith(PAGE_EXT) else
                     "descriptors" if low.endswith(".xml") else "jars" if low.endswith(".jar") else "")
             if not part:
+                continue
+            if os.path.islink(path):                # 링크를 따라 읽지 않는다. os.walk도 링크한 폴더로 내려가지 않는다
                 continue
             try:
                 if part == "java":
@@ -638,33 +818,7 @@ def detect_struts1(ws: Any, poms: Optional[list[Any]] = None, skip_dirs: Iterabl
     except Exception as e:  # noqa: BLE001
         _failed(inv, "java", e)
         servlet_classes = {ACTION_SERVLET}
-    for rel, servlets in web_xmls:
-        hits = [c for c, _ in servlets if c in servlet_classes]
-        if hits:
-            inv.families["wiring"].append(rel)
-            inv.servlets += [f"{rel}: {c}" for c in hits]
-        # 서블릿의 config init-param이 가리키는 파일도 루트 요소가 struts-config이면 설정이다
-        looked: set[str] = set()
-        for _cls, values in servlets:
-            for value in values:
-                if len(looked) >= _MAX_CONFIGS:
-                    break
-                looked.add(value)
-                target = _resolve_config(rel, value) if _safe_rel(value.strip("/")) else None
-                if target is None or not _safe_rel(target):
-                    log.debug("Struts 1 detection: config path not asked: %r (%s)", value[:120], rel)
-                    continue
-                if target in configs or _skipped(target, skip, is_ignored) or _is_test(target):
-                    continue
-                try:
-                    p = root / target
-                    if p.is_file() and _root_tag(_read_head(p, _XML_HEAD)) == "struts-config":
-                        configs.add(target)
-                        _count_config(inv, target, p)
-                except OSError as e:                # 그 경로 하나만 건너뛴다
-                    log.debug("Struts 1 detection: config path %r skipped: %s", target[:120], e)
-                except Exception as e:  # noqa: BLE001
-                    _failed(inv, "descriptors", e, target[:120])
+    _link_configs(inv, root, web_xmls, servlet_classes, configs, skip, is_ignored)
     try:
         inv.action_classes = len(_subclasses(facts, ACTION_SUPERS))
         inv.form_classes = len(_subclasses(facts, FORM_SUPERS))
@@ -689,9 +843,10 @@ def detect_struts1(ws: Any, poms: Optional[list[Any]] = None, skip_dirs: Iterabl
 def journal_counts(s: Struts1Summary) -> dict[str, Any]:
     """저널 이벤트에 넣을 값을 만든다. 계열별 개수, 근거 예시(최대 20개), 규모를 담는다."""
     examples = [f"{f}: {p}" for f in FAMILIES for p in (s.evidence or {}).get(f, [])][:_CAP_EXAMPLES]
-    return {"families": list(s.families), "evidence_counts": dict(s.evidence_counts), "examples": examples,
+    return {"families": list(s.families), "basis": project_basis(s), "evidence_counts": dict(s.evidence_counts), "examples": examples,
             "test_files": s.test_files, "action_classes": s.action_classes, "form_classes": s.form_classes,
             "jsp_struts": s.jsp_struts, "jsp_total": s.jsp_total, "config_files": s.config_files,
             "action_mappings": s.action_mappings, "form_beans": s.form_beans, "java_struts": s.java_struts,
             "java_total": s.java_total, "servlets": list(s.servlets), "artifacts": list(s.artifacts),
+            "linked_mappings": getattr(s, "linked_mappings", 0), "missing_configs": list(getattr(s, "missing_configs", [])),
             "incomplete": list(s.incomplete), "error": s.error}

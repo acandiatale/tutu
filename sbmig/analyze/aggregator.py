@@ -18,7 +18,11 @@ or notes.
   analyzer do not either): a module only reachable through a profile is listed by the aggregator and the
   profile duplicate goes through `dedupe_reactor`. Contract: `v2.1k`.
 * `top_poms(ws)` — the top poms `_plan` works from, each with the number of poms its `<modules>` reach; the
-  conversion takes a rootless project's names from them (docs/INTERFACES.md "v2.1z-dq" part 2).
+  conversion takes a rootless project's names from them (docs/INTERFACES.md "v2.1z-dq" part 2). In a tree without
+  a root pom that has several top poms, a top pom that holds nothing but itself (`sbmig.analyze.pom_only`) is left
+  out of `top_poms` and of `plan_aggregator`'s tops when the tree is refused today and leaving it out makes a plan
+  (v2.1z-ef rule 2); the plan names it in `pom_only`, and `pom_only_left_out(ws)` gives the same list to the
+  conversion. Every other tree keeps today's tops and plan.
 * `write_aggregator(ws, plan)` — writes `pom.xml` (packaging pom, `<modules>`, property `sbmig.project-name`).
 * `ear_without_modules(ws)` — the root pom is an EAR whose WAR / EJB / same-group modules are not in the tree:
   the reason to reject the run at intake, else None.
@@ -41,6 +45,7 @@ from typing import Any, Optional
 
 from sbmig.core.models import GAV, PomInfo
 
+from .pom_only import POM_ONLY_REASON, parser_skipped, pom_only_tops  # noqa: F401 - POM_ONLY_REASON는 호출하는 쪽이 여기서 가져간다
 from .pom_parser import parse_poms
 
 log = logging.getLogger("sbmig.analyze")
@@ -60,6 +65,7 @@ class AggregatorPlan:
     name: str                                 # 회사 레이아웃의 `{name}`. layout.project_name이 있으면 그 값이 우선한다
     reason: str
     excluded: list[str] = field(default_factory=list)   # 다른 pom과 연결되지 않아 뺀 최상위 pom
+    pom_only: list[str] = field(default_factory=list)   # 폴더에 pom 하나만 있어 최상위 pom을 셀 때 뺀 pom
 
 
 def _dir(p: PomInfo) -> str:
@@ -135,10 +141,60 @@ def top_poms(ws: Any) -> list[TopPom]:
     Same set and order as `_plan` (`parse_poms`, `_top_poms`, sorted by depth then path); `reach` is the size of
     `_subtree`. A root `pom.xml`, when the tree has one, is in the list like any other top pom: callers that look
     for the top pom of a rootless tree leave it out. Raises what `parse_poms` raises."""
-    poms, _ = parse_poms(ws)
+    poms, warnings = parse_poms(ws)
     by_path = {p.path: p for p in poms}
-    tops = sorted(_top_poms(poms), key=lambda p: (p.path.count("/"), p.path))
+    tops, _left = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms), warnings)
     return [TopPom(path=t.path, pom=t, reach=len(_subtree(t, by_path))) for t in tops]
+
+
+def _sorted_tops(poms: list[PomInfo]) -> list[PomInfo]:
+    return sorted(_top_poms(poms), key=lambda p: (p.path.count("/"), p.path))
+
+
+def _leave_out_pom_only(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo],
+                        tops: list[PomInfo], warnings: list[str] | None = None) -> tuple[list[PomInfo], list[str]]:
+    """루트 pom이 없고 최상위 pom이 여럿이라 집계 pom을 계획하지 못할 때 pom만 있는 최상위 pom을 뺀다.
+    빼고 나서 계획할 수 있을 때만 뺀다. (남은 최상위 pom, 뺀 pom 경로)를 반환한다.
+    오늘 계획할 수 있는 프로젝트, 루트 pom이 있는 프로젝트, 최상위 pom이 하나인 프로젝트는 그대로 둔다.
+
+    Contract v2.1z-ef rule 2, read narrowly: the pom-only poms are left out only when the tree is refused today
+    (`_plan_tops` of every top is None) and leaving them out makes a plan; every other tree keeps today's tops,
+    plan and sentences byte for byte (an unlinked pom-only pom beside a lone aggregator stays in `excluded`). The
+    file is not touched; the caller names it (`AggregatorPlan.pom_only`, `pom_only_left_out`). `warnings` are
+    `parse_poms`'s: a pom the parser skipped could name a candidate, so nothing is left out (Z1)."""
+    if len(tops) < 2 or _has_root_pom(ws, poms) or _plan_tops(poms, by_path, tops) is not None:
+        return tops, []
+    # 파서가 읽지 못한 pom이 있으면 그 pom이 무엇을 가리키는지 모른다. 그래서 아무것도 빼지 않는다
+    if parser_skipped(warnings or []):
+        return tops, []
+    left = pom_only_tops(ws, poms, tops)
+    if not left:
+        return tops, []
+    kept = [t for t in tops if t.path not in left]
+    if _plan_tops(poms, by_path, kept) is None:
+        return tops, []
+    return kept, left
+
+
+def _has_root_pom(ws: Any, poms: list[PomInfo]) -> bool:
+    exists = getattr(ws, "exists", None)
+    try:
+        if callable(exists) and exists("pom.xml"):
+            return True
+    except OSError:
+        return True
+    return any(p.path == "pom.xml" for p in poms)
+
+
+def pom_only_left_out(ws: Any) -> list[str]:
+    """:func:`top_poms`가 pom만 있는 pom이라 뺀 최상위 pom의 경로를 반환한다. 예외를 던지지 않는다.
+    전환이 생성한 프로젝트에 없는 pom을 알릴 때 부른다. 이유 문구는 ``POM_ONLY_REASON``이다."""
+    try:
+        poms, warnings = parse_poms(ws)
+        return _leave_out_pom_only(ws, poms, {p.path: p for p in poms}, _sorted_tops(poms), warnings)[1]
+    except Exception as e:  # noqa: BLE001 - 알릴 것을 찾지 못하면 없는 것과 같다
+        log.debug("pom-only lookup failed: %s: %s", type(e).__name__, e)
+        return []
 
 
 _EAR_SUFFIX_RE = re.compile(r"(?i)[-_.]?ear$")
@@ -177,14 +233,24 @@ def _plan(ws: Any) -> Optional[AggregatorPlan]:
     # 집계 pom은 루트 pom이 없을 때만 만든다
     if ws.exists("pom.xml"):
         return None
-    poms, _ = parse_poms(ws)
+    poms, warnings = parse_poms(ws)
     by_path = {p.path: p for p in poms}
-    tops = sorted(_top_poms(poms), key=lambda p: (p.path.count("/"), p.path))
+    tops, pom_only = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms), warnings)
+    plan = _plan_tops(poms, by_path, tops, pom_only)
+    if plan is not None and pom_only:
+        plan.pom_only = pom_only
+    return plan
+
+
+def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
+               pom_only: list[str] | None = None) -> Optional[AggregatorPlan]:
+    """정해진 최상위 pom ``tops``로 집계 pom을 계획한다. 계획할 수 없으면 None을 반환한다.
+    ``pom_only``는 pom만 있어 뺀 최상위 pom이다. 최상위 pom이 하나만 남았을 때 이유 문구에 쓴다."""
     if not tops:
         return None
     trees = {t.path: _subtree(t, by_path) for t in tops}
     if len(tops) == 1:
-        return _single_top_plan(tops[0], trees[tops[0].path], poms)
+        return _single_top_plan(tops[0], trees[tops[0].path], poms, pom_only or [])
     # A의 하위 pom이 B의 하위 pom에 의존하면 최상위 A에서 B로 가는 간선을 둔다
     deps: dict[str, set[str]] = {t.path: set() for t in tops}
     for a in tops:
@@ -257,13 +323,23 @@ def _plan(ws: Any) -> Optional[AggregatorPlan]:
     return _make_plan([_dir(p) for p in order], every, poms, reason, excluded)
 
 
-def _single_top_plan(top: PomInfo, tree: list[PomInfo], poms: list[PomInfo]) -> AggregatorPlan:
+def _single_top_plan(top: PomInfo, tree: list[PomInfo], poms: list[PomInfo],
+                     pom_only: list[str] | None = None) -> AggregatorPlan:
     """최상위 pom이 하나뿐일 때 그 pom을 나열하는 집계 pom을 계획한다.
-    그래야 Maven을 프로젝트 루트에서 실행할 수 있다."""
+    그래야 Maven을 프로젝트 루트에서 실행할 수 있다.
+    pom만 있어 뺀 최상위 pom이 있으면 유일한 최상위 pom이라고 쓰지 않고 빌드할 것이 있는 유일한 pom이라고 쓴다.
+
+    `pom_only` non-empty (v2.1z-ef Q5): "<top> is the only top-level pom with something to build (<poms> holds only
+    its pom | hold only their pom)"; empty = today's sentence byte for byte."""
     outside = sorted(_dir(p) for p in tree if p is not top and not (_dir(p) + "/").startswith(_dir(top) + "/"))
-    what = (f"{top.path} aggregates the project ({len(tree)} poms" + (f", incl. {', '.join(outside)} beside it"
-                                                                      if outside else "") + ")"
-            if len(tree) > 1 else f"{top.path} is the only top-level pom")
+    if len(tree) > 1:
+        what = (f"{top.path} aggregates the project ({len(tree)} poms"
+                + (f", incl. {', '.join(outside)} beside it" if outside else "") + ")")
+    elif pom_only:
+        what = (f"{top.path} is the only top-level pom with something to build ({', '.join(pom_only)} "
+                + ("holds only its pom)" if len(pom_only) == 1 else "hold only their pom)"))
+    else:
+        what = f"{top.path} is the only top-level pom"
     reason = (f"no pom.xml at the project root; {what} — a root aggregator pom listing {_dir(top)} lets Maven run from "
               "the project root")
     return _make_plan([_dir(top)], tree, poms, reason, [])

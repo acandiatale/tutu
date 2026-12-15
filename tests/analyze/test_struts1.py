@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from sbmig.analyze.struts1 import (FAMILIES, PROJECT_PREFIX, TRACES_PREFIX, detect_struts1, journal_counts,
-                                   project_followup, traces_followup)
+                                   project_basis, project_followup, traces_followup)
 from sbmig.report.i18n import tr_line
 
 NS = 'xmlns="http://maven.apache.org/POM/4.0.0"'
@@ -189,7 +189,7 @@ def test_the_lines_and_their_korean(tmp_path):
     assert note.startswith(TRACES_PREFIX + " (Struts 1 evidence that does not make a Struts 1 project: no code of the "
                                            "project uses it; evidence: build: `lib/struts.jar`)")
     assert tr_line("ko", note).startswith("Struts 1 흔적이 있습니다. 프로젝트 코드는 쓰지 않습니다. 근거: 빌드 의존성: "
-                                          "`lib/struts.jar`. Struts 1 프로젝트로 보지 않아 변환은 계속했습니다.")
+                                          "`lib/struts.jar`. Struts 1 프로젝트로 보지 않아 이 검사에서는 멈추지 않았습니다.")
 
 
 # ---------------------------------------------------------------- a configuration by its content
@@ -380,3 +380,302 @@ def test_no_configuration_text_is_kept(tmp_path, monkeypatch):
     tracemalloc.stop()
     assert s.config_files == 20 and s.action_mappings == 1_000_000
     assert peak < 12 * 1024 * 1024        # one file at a time (about 1 MB each); keeping all 20 needed over 20 MB
+
+
+# ---------------------------------------------------------------- v2.1z-ee: a registered servlet with action mappings
+DISPATCHER = ("<servlet><servlet-name>app</servlet-name><servlet-class>org.springframework.web.servlet.DispatcherServlet"
+              "</servlet-class></servlet>")
+WIRED_WEBXML = ("<web-app>" + DISPATCHER + "<servlet><servlet-name>action</servlet-name>"
+                "<servlet-class>org.apache.struts.action.ActionServlet</servlet-class><init-param>"
+                "<param-name>config</param-name><param-value>/WEB-INF/config/struts/struts-config-order.xml,"
+                "/WEB-INF/config/struts/struts-config-item.xml</param-value></init-param></servlet></web-app>")
+
+
+def _wired_config(n: int) -> str:
+    actions = "".join(f'<action path="/a{i}" type="com.example.fw.web.ExampleAction" name="f{i}"/>' for i in range(n))
+    return (f'<?xml version="1.0"?>\n<struts-config><form-beans><form-bean name="f" type="com.example.fw.web.'
+            f'ExampleForm"/></form-beans><action-mappings>{actions}</action-mappings></struts-config>\n')
+
+
+def _company_shape(servlet: bool = True, mappings: int = 2) -> dict[str, str | bytes]:
+    """Two web.xml (one with DispatcherServlet and ActionServlet, the other only DispatcherServlet), several
+    struts-config files mapping actions to a library class, no Struts class in the project."""
+    return {
+        "pom.xml": _pom(_dep("com.example.fw", "example-fw-web", "3.0")),
+        "order-web/src/main/webapp/WEB-INF/web.xml": WIRED_WEBXML if servlet else f"<web-app>{DISPATCHER}</web-app>",
+        "order-api/src/main/webapp/WEB-INF/web.xml": f"<web-app>{DISPATCHER}</web-app>",
+        "order-web/src/main/webapp/WEB-INF/config/struts/struts-config-order.xml": _wired_config(mappings),
+        "order-web/src/main/webapp/WEB-INF/config/struts/struts-config-item.xml": _wired_config(mappings),
+        "order-web/src/main/java/com/example/order/OrderService.java":
+            "package com.example.order;\npublic class OrderService {}\n",
+        "order-web/src/main/webapp/order.jsp": '<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>',
+    }
+
+
+def test_a_registered_servlet_with_action_mappings_is_a_project_without_code(tmp_path):
+    inv = detect_struts1(_tree(tmp_path, _company_shape()))
+    s = inv.summary()
+    assert inv.by_registration and s.is_project and not s.traces and s.families == ["wiring"]
+    assert (s.action_classes, s.java_struts, s.jsp_struts, s.config_files, s.action_mappings) == (0, 0, 0, 2, 4)
+    assert s.servlets == ["order-web/src/main/webapp/WEB-INF/web.xml: org.apache.struts.action.ActionServlet"]
+    assert project_basis(s) == "registration"
+
+
+def test_the_registration_line_does_not_say_the_project_code_uses_struts(tmp_path):
+    s = detect_struts1(_tree(tmp_path, _company_shape())).summary()
+    for policy, head in (("stop", "not converted"),
+                         ("continue", "not stopped by this check (intake.struts1_policy: continue; not recommended)")):
+        line = project_followup(s, policy)
+        assert line == (f"Struts 1 project: {head} — web.xml registers the Struts 1 servlet and the struts-config files "
+                        "it reads map 4 actions to it, though no code of the project uses Struts 1; Struts 1 is built on "
+                        "javax.servlet only and has no Jakarta release, so those requests cannot work after the "
+                        "migration; moving to Spring MVC is a rewrite (evidence: wiring; 0 action classes, 0 form classes, "
+                        "0 of 1 JSPs with Struts tags, 4 action mappings and 2 form beans in 2 struts-config files, 0 "
+                        "of 1 java files on Struts 1)")
+        assert "code uses" not in line and "its own code" not in line
+
+
+@pytest.mark.parametrize("servlet,mappings", [(False, 2), (True, 0)])
+def test_a_registration_or_mappings_alone_stays_a_trace(tmp_path, servlet, mappings):
+    s = detect_struts1(_tree(tmp_path, _company_shape(servlet, mappings))).summary()
+    assert s.traces and not s.is_project and project_basis(s) == ""
+    assert s.families == ["wiring"]
+    assert (s.servlets != [], s.action_mappings) == (servlet, 2 * mappings)
+    assert traces_followup(s).startswith(TRACES_PREFIX + " (Struts 1 evidence that does not make a Struts 1 project: "
+                                                         "no code of the project uses it; evidence: wiring: ")
+
+
+def test_a_registered_project_subclass_of_the_servlet_is_still_the_code_way(tmp_path):
+    files = _company_shape()
+    files["order-web/src/main/webapp/WEB-INF/web.xml"] = WIRED_WEBXML.replace(
+        "org.apache.struts.action.ActionServlet", "com.example.order.OrderServlet")
+    files["order-web/src/main/java/com/example/order/OrderServlet.java"] = (
+        "package com.example.order;\nimport org.apache.struts.action.ActionServlet;\n"
+        "public class OrderServlet extends ActionServlet {}\n")
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert s.is_project and s.families == ["code", "wiring"] and project_basis(s) == "code"
+    assert project_followup(s).startswith(PROJECT_PREFIX + " not converted — the project's code uses Struts 1, ")
+
+
+def test_a_registration_in_test_sources_only_stays_a_trace(tmp_path):
+    root = _tree(tmp_path, {"pom.xml": _pom(),
+                            "src/test/resources/WEB-INF/web.xml": WIRED_WEBXML,
+                            "src/test/resources/struts-config.xml": _wired_config(3)})
+    s = detect_struts1(root).summary()
+    assert s.traces and not s.is_project and s.servlets == [] and s.action_mappings == 0 and s.test_files == 1
+
+
+def test_the_struts1_webapp_fixture_keeps_its_verdict_and_line():
+    fixture = Path(__file__).resolve().parents[2] / "fixtures" / "projects" / "struts1-webapp"
+    s = detect_struts1(fixture).summary()
+    assert s.is_project and s.families == list(FAMILIES) and project_basis(s) == "code"
+    assert project_followup(s) == (
+        "Struts 1 project: not converted — the project's code uses Struts 1, which is built on javax.servlet only and "
+        "has no Jakarta release; moving to Spring MVC is a rewrite (evidence: code, wiring, build; 1 action classes, 1 "
+        "form classes, 1 of 2 JSPs with Struts tags, 1 action mappings and 1 form beans in 1 struts-config files, 2 of "
+        "2 java files on Struts 1)")
+
+
+# ---------------------------------------------------------------- v2.1z-ee phase 2: the record and an oversize config
+def test_the_summary_and_the_journal_name_the_basis(tmp_path):
+    reg = detect_struts1(_tree(tmp_path / "r", _company_shape())).summary()
+    code = detect_struts1(_tree(tmp_path / "c", {"pom.xml": _pom(_dep("struts", "struts", "1.2.9")),
+                                                  "src/main/java/com/example/web/ListAction.java": ACTION})).summary()
+    trace = detect_struts1(_tree(tmp_path / "t", {"lib/struts.jar": b"PK"})).summary()
+    assert (reg.basis, code.basis, trace.basis) == ("registration", "code", "")
+    assert [journal_counts(x)["basis"] for x in (reg, code, trace)] == ["registration", "code", ""]
+
+
+BIG_CONFIG = "<struts-config>" + "<action/>" * 300_000 + "</struts-config>"     # over the 2 MB read limit
+
+
+def test_a_registered_servlet_with_only_an_oversize_config_is_incomplete_not_a_trace(tmp_path):
+    files = _company_shape()
+    files["order-web/src/main/webapp/WEB-INF/config/struts/struts-config-order.xml"] = BIG_CONFIG
+    files["order-web/src/main/webapp/WEB-INF/config/struts/struts-config-item.xml"] = _wired_config(0)
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert not s.is_project and not s.traces and s.incomplete == ["descriptors"]
+    assert s.unread_files == ["order-web/src/main/webapp/WEB-INF/config/struts/struts-config-order.xml"]
+    assert s.action_mappings == 0 and s.servlets
+
+
+def test_an_oversize_config_without_a_registered_servlet_stays_a_trace(tmp_path):
+    files = _company_shape(servlet=False)
+    files["order-web/src/main/webapp/WEB-INF/config/struts/struts-config-order.xml"] = BIG_CONFIG
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert s.traces and s.incomplete == [] and s.error == ""
+
+
+def test_an_oversize_config_beside_a_counted_mapping_is_still_a_project(tmp_path):
+    files = _company_shape()
+    files["order-web/src/main/webapp/WEB-INF/config/struts/struts-config-order.xml"] = BIG_CONFIG
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert s.is_project and s.basis == "registration" and s.incomplete == [] and s.action_mappings == 2
+
+
+# ---------------------------------------------------------------- v2.1z-ee review: X1 to X5
+def _reg_webxml(config: str | None = "/WEB-INF/struts-config.xml", cls: str = "org.apache.struts.action.ActionServlet",
+                extra: str = "") -> str:
+    param = (f"<init-param><param-name>config</param-name><param-value>{config}</param-value></init-param>"
+             if config is not None else "")
+    return (f"<web-app><servlet><servlet-name>action</servlet-name><servlet-class>{cls}</servlet-class>{param}{extra}"
+            "</servlet></web-app>")
+
+
+WI = "src/main/webapp/WEB-INF/"
+
+
+def test_x1_mappings_only_in_a_file_the_servlet_does_not_read_stay_a_trace(tmp_path):
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": _reg_webxml("/WEB-INF/missing.xml"),
+                                        "misc/old-struts.xml": _wired_config(2)})).summary()
+    assert s.traces and not s.is_project and s.servlets
+    assert (s.action_mappings, s.linked_mappings) == (2, 0)              # the sizing keeps the tree-wide count
+    assert s.missing_configs == [WI + "missing.xml"]
+
+
+def test_x1_a_backup_web_xml_does_not_link_the_live_config(tmp_path):
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), "backup/WEB-INF/web.xml": _reg_webxml(),
+                                        WI + "struts-config.xml": _wired_config(2)})).summary()
+    assert s.traces and s.linked_mappings == 0 and s.missing_configs == ["backup/WEB-INF/struts-config.xml"]
+
+
+def test_x1_the_linked_count_is_what_the_line_says(tmp_path):
+    files = _company_shape()
+    files["misc/old/struts-config-old.xml"] = _wired_config(3)            # read by no servlet: sizing only
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert s.is_project and (s.action_mappings, s.linked_mappings, s.config_files) == (7, 4, 3)
+    line = project_followup(s)
+    assert "the struts-config files it reads map 4 actions to it" in line
+    assert "7 action mappings and 3 form beans in 3 struts-config files" in line
+
+
+def test_x1_the_default_config_and_a_module_config_are_read_each_file_once(tmp_path):
+    module = ("<init-param><param-name>config/admin</param-name><param-value>/WEB-INF/struts-admin.xml"
+              "</param-value></init-param>")
+    two = ("<web-app>" + _reg_webxml(None, extra=module)[9:-10]
+           + "<servlet><servlet-class>org.apache.struts.action.ActionServlet</servlet-class><init-param><param-name>"
+           "config</param-name><param-value>/WEB-INF/struts-config.xml,/WEB-INF/struts-config.xml</param-value>"
+           "</init-param></servlet></web-app>")
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": two,
+                                        WI + "struts-config.xml": _wired_config(2),
+                                        WI + "struts-admin.xml": _wired_config(1)})).summary()
+    assert s.is_project and s.linked_mappings == 3 and s.action_mappings == 3
+
+
+def test_x1_a_path_that_leaves_the_project_is_not_asked(tmp_path):
+    # the web root is src/main/webapp: three levels reach the project root, the fourth leaves it
+    root = _tree(tmp_path, {"proj/pom.xml": _pom(), "proj/" + WI + "web.xml":
+                            _reg_webxml("/../../../../out/struts-config.xml"), "out/struts-config.xml": _wired_config(3)})
+    s = detect_struts1(root / "proj").summary()
+    assert s.traces and s.linked_mappings == 0 and s.missing_configs == []
+
+
+def test_x2_a_named_file_that_cannot_be_read_is_incomplete(tmp_path, monkeypatch):
+    import builtins
+    root = _tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": _reg_webxml(),
+                            WI + "struts-config.xml": _wired_config(2)})
+    real_open = builtins.open
+
+    def no_config(file, *a, **k):
+        if str(file).endswith("struts-config.xml"):
+            raise PermissionError("denied")
+        return real_open(file, *a, **k)
+    monkeypatch.setattr(builtins, "open", no_config)
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied"))
+                        if self.name == "struts-config.xml" else Path.read_bytes(self).decode("utf-8"))
+    s = detect_struts1(root).summary()
+    assert not s.is_project and not s.traces and s.incomplete == ["descriptors"]
+    assert s.unread_files == [WI + "struts-config.xml"]
+
+
+def test_x2_an_unread_file_no_registering_servlet_names_changes_nothing(tmp_path):
+    files = {"pom.xml": _pom(), WI + "web.xml": _reg_webxml(), WI + "struts-config.xml": _wired_config(0),
+             "old/struts-config-big.xml": BIG_CONFIG}
+    s = detect_struts1(_tree(tmp_path, files)).summary()
+    assert s.traces and s.incomplete == [] and s.error == ""
+
+
+def test_x3_a_servlet_class_in_cdata_is_read(tmp_path):
+    web = _reg_webxml(cls="<![CDATA[ org.apache.struts.action.ActionServlet ]]>")
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": web,
+                                        WI + "struts-config.xml": _wired_config(2)})).summary()
+    assert s.is_project and s.servlets == [WI + "web.xml: org.apache.struts.action.ActionServlet"]
+
+
+@pytest.mark.parametrize("linked", ["config", "webxml", "folder"])
+def test_x4_nothing_is_read_through_a_link(tmp_path, linked):
+    import os
+    outside = _tree(tmp_path / "o", {"WEB-INF/struts-config.xml": _wired_config(5), "WEB-INF/web.xml": _reg_webxml()})
+    files = {"pom.xml": _pom()}
+    if linked != "webxml":
+        files[WI + "web.xml"] = _reg_webxml("/WEB-INF/conf/struts-config.xml" if linked == "folder" else
+                                            "/WEB-INF/struts-config.xml")
+    root = _tree(tmp_path / "p", files)
+    if linked == "config":
+        os.symlink(outside / "WEB-INF/struts-config.xml", root / WI / "struts-config.xml")
+    elif linked == "webxml":
+        (root / WI).mkdir(parents=True)
+        os.symlink(outside / "WEB-INF/web.xml", root / WI / "web.xml")
+        os.symlink(outside / "WEB-INF/struts-config.xml", root / WI / "struts-config.xml")
+    else:
+        os.symlink(outside / "WEB-INF", root / WI / "conf")
+    s = detect_struts1(root).summary()
+    assert not s.is_project and s.action_mappings == 0 and s.linked_mappings == 0
+    assert s.servlets == ([] if linked == "webxml" else [WI + "web.xml: org.apache.struts.action.ActionServlet"])
+
+
+def test_x5_an_oversize_config_with_no_servlet_and_no_mapping_stays_a_trace(tmp_path):
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "struts-config.xml": BIG_CONFIG})).summary()
+    assert s.traces and s.incomplete == [] and s.action_mappings == 0
+
+
+def test_x5_a_code_way_project_with_an_unread_named_config_keeps_its_bytes(tmp_path):
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": _reg_webxml(),
+                                        WI + "struts-config.xml": BIG_CONFIG,
+                                        "src/main/java/com/example/web/ListAction.java": ACTION})).summary()
+    assert s.is_project and s.basis == "code" and s.incomplete == [] and s.unread_files == []
+
+
+# ---------------------------------------------------------------- v2.1z-ee review pass 2: X8 and X9
+def _servlet(cls: str, config: str | None) -> str:
+    param = (f"<init-param><param-name>config</param-name><param-value>{config}</param-value></init-param>"
+             if config is not None else "")
+    return f"<servlet><servlet-name>s</servlet-name><servlet-class>{cls}</servlet-class>{param}</servlet>"
+
+
+OTHER = "com.example.web.OtherServlet"
+STRUTS = "org.apache.struts.action.ActionServlet"
+
+
+def test_x8_a_servlet_before_it_naming_the_same_file_does_not_unlink_it(tmp_path):
+    web = "<web-app>" + _servlet(OTHER, "/WEB-INF/struts-config.xml") + _servlet(STRUTS, None) + "</web-app>"
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": web,
+                                        WI + "struts-config.xml": _wired_config(2)})).summary()
+    assert s.is_project and s.basis == "registration" and s.linked_mappings == 2 and s.action_mappings == 2
+
+
+def test_x8_many_values_of_a_servlet_before_it_do_not_use_up_its_lookups(tmp_path):
+    many = ",".join(f"/WEB-INF/other/o{i}.xml" for i in range(120))
+    web = ("<web-app>" + _servlet(OTHER, many) + _servlet(OTHER, many.replace("o", "p")) + _servlet(STRUTS, None)
+           + "</web-app>")
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": web,
+                                        WI + "struts-config.xml": _wired_config(2)})).summary()
+    assert s.is_project and s.linked_mappings == 2
+
+
+def test_x9_a_servlet_without_config_reads_the_default_file(tmp_path):
+    """Guard (passes before X8 too): kills the mutant that drops the default file (L2)."""
+    web = "<web-app>" + _servlet(STRUTS, None) + "</web-app>"
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": web,
+                                        WI + "struts-config.xml": _wired_config(2)})).summary()
+    assert s.is_project and s.linked_mappings == 2 and s.missing_configs == []
+
+
+def test_x9_the_files_of_a_non_registering_servlet_are_not_linked(tmp_path):
+    """Guard (passes before X8 too): kills the mutant that links every servlet's files (L1)."""
+    web = ("<web-app>" + _servlet(OTHER, "/WEB-INF/other.xml") + _servlet(STRUTS, "/WEB-INF/gone.xml")
+           + "</web-app>")
+    s = detect_struts1(_tree(tmp_path, {"pom.xml": _pom(), WI + "web.xml": web,
+                                        WI + "other.xml": _wired_config(3)})).summary()
+    assert s.traces and not s.is_project and s.linked_mappings == 0
+    assert s.action_mappings == 3 and s.missing_configs == [WI + "gone.xml"]

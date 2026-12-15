@@ -455,7 +455,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (1) **Every regular file of the project's classpath folders is carried, accounted for by another part, or named
   with a reason: none is silent.** Nine reasons (`resource:<why>`); a row cap per reason never hides the exact
   number; a folder skipped by its name inside a classpath folder is a row too. What Maven's resource copying never
-  packages (its default excludes) is not a classpath file: neither carried nor named.
+  packages (its default excludes) is not a classpath file: neither carried nor named. The lists are the ones read
+  from the jar of the library that copying uses, never written from memory (the first list held names Maven packages).
   (2) **A step that carries "everything else" must list what the other parts already took**, and take that list from
   the parts themselves (`pipeline.accounted_files`, the context carry's reached files, the datasource step's files),
   not from folder names. The datasource step's password file was the one the first prototype carried: its values had

@@ -1408,7 +1408,8 @@
     // 프레임워크를 업그레이드한 실행이면 서버가 보고서나 저널에서 찾은 업그레이드 요약으로 안내를 바꾼다
     if (st.upgrade && typeof st.upgrade === 'object') setUpgrade(st.upgrade);
     setFwEnd(st);                                     // 끝난 실행의 안내는 한 일로 쓴다
-    setFwAbort(st);                                   // 업그레이드를 멈춘 실행은 사유 전문을 안내에 쓴다
+    setFwAbort(st);                                   // 멈춘 실행의 한국어 사유를 업그레이드 안내와 레일 안내 줄에 쓴다
+    settleAbortNote(st);                              // 끝난 상태면 기다리던 레일 안내 줄의 중단 사유를 채운다
     const d = describe(st);
     const live = st.state === 'running' || st.state === 'queued';
     setTitle(d.cls, d.text, live);
@@ -1469,13 +1470,24 @@
   // 엔진의 중단 사유(`중단: …`)는 끝까지 남긴다. 뒤에 오는 파드 안내(ending, api-back)가 덮어쓰면 중단 사유를 알 수 없게 된다
   let abortNote = '';
   let abortKind = '', abortRaw = '';   // 레일 안내 줄의 중단 종류와 엔진의 사유 원문
-  // 레일 안내 줄의 중단 사유. 업그레이드 안내가 한국어 사유 전문을 보여 주면 그 첫 문장을 쓴다.
-  // 잘린 영어 경로가 한국어 설명 아래에 남지 않게 하기 위해서다. 다른 실행은 엔진의 사유 그대로다
+  let abortWait = false;               // 진행 중인 실행이 멈췄고, 한국어 사유를 담은 끝난 상태를 아직 받지 않았다
+  function liveState(s) { return s === 'running' || s === 'queued'; }
+  // 레일 안내 줄의 중단 사유. 서버가 한국어 사유를 주면 그 첫 문장을 쓴다.
+  // 같은 사유가 아래 사유 칸에는 한국어로, 안내 줄에는 영어로 보이지 않게 하기 위해서다. 한국어 사유가 없을 때만 엔진의 사유 그대로다.
+  // 끝난 상태를 기다리는 동안에는 사유 없이 중단 종류만 쓴다
   function abortNoteText() {
-    const ko = upStopFirstSentence();
-    return (abortKind === 'refused' ? '처리 불가: ' : '오류: ') + (ko || abortRaw);
+    const label = abortKind === 'refused' ? '처리 불가' : '오류';
+    const ko = abortKoFirstSentence();
+    if (!ko && abortWait) return label;
+    return `${label}: ${ko || abortRaw}`;
   }
-  // 업그레이드 안내가 이미 보이는 상태에서 사유를 받으면 레일 안내 줄도 바꾼다. 다른 내용으로 바뀐 줄은 건드리지 않는다
+  // 진행 중이 아닌 상태(finished, unknown 등)를 받으면 기다리던 중단 사유를 채운다. 한국어 사유가 없으면 엔진의 사유를 쓴다
+  function settleAbortNote(st) {
+    if (liveState(st.state) || !abortWait) return;
+    abortWait = false;
+    refreshAbortNote();
+  }
+  // 한국어 사유가 늦게 오거나 바뀌면 레일 안내 줄도 바꾼다. 다른 내용으로 바뀐 줄은 건드리지 않는다
   function refreshAbortNote() {
     if (!abortKind || abortKind === 'stopped') return;
     const t = abortNoteText();
@@ -1491,13 +1503,13 @@
   // 안내 줄을 바꾸는 곳이 많으므로 내용이 중단 안내일 때만 주의 색을 쓴다
   function toneRailNote() {
     const n = $('railnote'), t = n.textContent;
-    n.classList.toggle('warn', !!t && (t === STOP_NOTE || t === STOP_JOB_NOTE || t === stopNoteKo || t.startsWith('처리 불가: ')));
+    n.classList.toggle('warn', !!t && (t === STOP_NOTE || t === STOP_JOB_NOTE || t === stopNoteKo || t === '처리 불가' || t.startsWith('처리 불가: ')));
   }
   // 취약점 해결 실행의 단계: 접수 -> 취약점 조치 -> 마무리(엔진 노드 intake -> remediation -> finalize)
   const REM_STEPS = ['intake', FLOW_REM, 'finalize'];
   let railFlow = FLOW_FULL;
   function resetRail(flow) {
-    const g = $('rail'); g.innerHTML = ''; abortNote = ''; abortKind = ''; abortRaw = '';
+    const g = $('rail'); g.innerHTML = ''; abortNote = ''; abortKind = ''; abortRaw = ''; abortWait = false;
     convFailed = false; verifyFailed = false; convDone = null; buildPassed = null;
     railFlow = flow === FLOW_REM ? FLOW_REM : FLOW_FULL;
     if (railFlow === FLOW_REM) {
@@ -1751,12 +1763,12 @@
                         : '프로젝트는 업로드한 그대로입니다. 이유는 보고서에 있습니다.');
     return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, where];
   }
-  // 멈춘 실행의 한국어 사유(상태의 abort_reason_ko). 업그레이드를 멈춘 실행의 안내에만 쓴다
+  // 멈춘 실행의 한국어 사유(상태의 abort_reason_ko). 업그레이드를 멈춘 실행의 안내와 레일 안내 줄에 쓴다
   let fwAbort = '';
-  // 업그레이드 안내가 한국어 사유를 보여 주는 실행이면 그 사유의 첫 문장을 반환한다. 아니면 빈 문자열이다
-  function upStopFirstSentence() {
-    if (fwConv || !fwUp || !fwAbort || (fwUp.state !== 'failed' && fwUp.state !== 'unavailable')) return '';
-    const m = fwAbort.match(/^.*?다\./s);
+  // 서버가 준 한국어 사유의 첫 문장을 반환한다. 한국어 사유가 없으면 빈 문자열이다
+  function abortKoFirstSentence() {
+    if (!fwAbort) return '';
+    const m = fwAbort.match(/^.*?다\.(?=\s|$)/s);   // 경로 안의 '다.'에서는 자르지 않는다
     return (m ? m[0] : fwAbort).trim();
   }
   function setFwAbort(st) {
@@ -1927,23 +1939,34 @@
     }
     // 중단 요청은 일시정지, 엔진이 맡을 수 없는 프로젝트는 주의 표시, 내부 오류만 실패로 그린다
     const kind = !u.aborted ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));
-    el.classList.add(kind);
+    // 취약점 조치를 시작하지 않은 remediation 노드(not_started)는 완료가 아니라 '하지 않음'으로 그린다
+    const notRun = name === 'remediation' && !u.aborted && u.not_started === true;
+    if (notRun) markNotRun(el); else el.classList.add(kind);
     if (u.aborted) {
       abortKind = kind; abortRaw = String(u.aborted);
-      // 업그레이드 안내가 한국어 사유를 보여 주는 실행만 그 첫 문장을 쓴다. 다른 실행은 엔진의 사유 그대로다
-      abortNote = kind === 'stopped' ? STOP_NOTE : (upStopFirstSentence() ? abortNoteText()
-        : (kind === 'refused' ? `처리 불가: ${u.aborted}` : `오류: ${u.aborted}`));
+      // 진행 중인 실행이면 한국어 사유를 담은 끝난 상태가 뒤에 온다. 그때까지 엔진의 영어 사유를 보이지 않는다
+      abortWait = liveState(lastState);
+      // 상태가 먼저 와서 한국어 사유가 있으면 그 첫 문장을 쓴다. 없으면 엔진의 사유 그대로다
+      abortNote = kind === 'stopped' ? STOP_NOTE : abortNoteText();
       $('railnote').textContent = abortNote;
     }
     else if (u.stopped) $('railnote').textContent = '요청한 단계까지만 실행하고 멈췄습니다.';
     const steps = railSteps(); let last = -1;
     steps.forEach((n, i) => { if (n.classList.contains('done') || n.classList.contains('failed') || n.classList.contains('stopped') || n.classList.contains('refused') || n.classList.contains('buildwarn')) last = i; });
     // finalize 뒤에는 이어서 실행되는 취약점 조치(빌드 파드의 remediation 노드)만 남는다. 이미 시작했으면 그것이 현재 단계다
-    const remRunning = rail.querySelector('.step[data-node="remediation"]:not(.done):not(.failed):not(.stopped):not(.refused):not(.buildwarn)');
+    const remRunning = rail.querySelector('.step[data-node="remediation"]:not(.done):not(.failed):not(.stopped):not(.refused):not(.buildwarn):not(.skipped)');
     // 하지 않는 단계(skipped)는 현재 단계가 될 수 없으므로 건너뛴다
     const next = steps.slice(last + 1).find((n) => !n.classList.contains('skipped'));
     setCurrent(u.aborted ? null : (name === 'finalize' ? remRunning : next));
-    if (name === 'remediation' && current) loadRemediation(current);
+    if (name === 'remediation' && current && !notRun) loadRemediation(current);
+  }
+  // 이번 실행에서 하지 않은 단계를 사내 프레임워크 프로젝트의 '하지 않음' 단계와 같은 모양으로 그린다
+  function markNotRun(step) {
+    step.classList.remove('current', 'done');
+    step.classList.add('skipped');
+    const en = step.querySelector('.en');
+    if (en) en.textContent = '하지 않음';
+    step.title = '이번 실행에서는 취약점 조치를 시작하지 않았습니다';
   }
 
   // ---- 진행 기록(journal): 화면에는 마지막 MAX_ROWS 줄만 둔다

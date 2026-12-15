@@ -141,7 +141,10 @@ def test_refusal_rail_mark_note_and_box() -> None:
     assert ".rail .step.refused .dot::before" not in CSS          # no second pause bar
     on_node = _fn("onNode(ev)")
     assert "const kind = !u.aborted ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));" in on_node
-    assert "kind === 'refused' ? `처리 불가: ${u.aborted}` : `오류: ${u.aborted}`" in on_node
+    # the line's prefix follows the kind; the text after it is the Korean reason's first sentence or the engine's (v2.1z-ed)
+    assert "abortKind = kind; abortRaw = String(u.aborted);" in on_node and "abortNoteText()" in on_node
+    note = _fn("abortNoteText()")
+    assert "const label = abortKind === 'refused' ? '처리 불가' : '오류';" in note and "`${label}: ${ko || abortRaw}`" in note
     assert "`중단: ${u.aborted}`" not in SCRIPT
     tone = _fn("toneRailNote()")
     assert "t.startsWith('처리 불가: ')" in tone

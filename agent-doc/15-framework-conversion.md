@@ -57,8 +57,8 @@ Spring Boot 4) → `restructure.boot_pom`([06](06-company-rules-restructure.md))
 
 ## 3. 이름은 어디서 오나
 
-- 업로드 맨 위에 `pom.xml` 파일이 있으면 그 루트 pom 을, 없으면 프로젝트의 최상위 pom 을 읽는다. 최상위 pom 은 어느 pom 도 모듈로 넣지 않은 pom 이다. 하나면 그것, 여럿이면 다른 pom 을 모듈로 묶는 pom 이 딱 하나일 때 그것이다(회사 형태 `APP` / `DB` / `DEV` / `STATIC` 에서는 `APP/pom.xml`. 코드 `sbmig/loop/convert.py` 의 `read_names`, `sbmig/analyze/aggregator.py` 의 `top_poms`).
-- 읽은 pom 의 groupId 값(없으면 `<parent>` 의 값)과 artifactId 값을 패키지와 프로젝트 이름으로 쓸 수 있으면 그것을 쓴다. 프로젝트 이름은 artifactId 의 camelCase(`my-shop` → `myShop`, `Project` 를 붙이지 않음), 모듈은 `myShop-boot` / `myShop-domain` / `myShop-service` / `myShop-store`, 패키지는 `<groupId>.myShop`, 생성 pom 의 groupId 는 그 groupId 다. 이때 `convert.package_root`, `convert.domains`, `convert.default_domain` 은 쓰지 않는다.
+- 업로드 맨 위에 `pom.xml` 파일이 있으면 그 루트 pom 을, 없으면 프로젝트의 최상위 pom 을 읽는다. 최상위 pom 은 어느 pom 도 모듈로 넣지 않은 pom 이다. 하나면 그것, 여럿이면 다른 pom 을 모듈로 묶는 pom 이 딱 하나일 때 그것이다(회사 형태 `APP` / `DB` / `DEV` / `STATIC` 에서는 `APP/pom.xml`. 코드 `sbmig/loop/convert.py` 의 `read_names`, `sbmig/analyze/aggregator.py` 의 `top_poms`). 못 정하면 pom 만 있는 폴더의 최상위 pom 을 빼 보고 정해지면 그 pom 을 인수인계에 적는다.
+- 읽은 pom 의 groupId(없으면 `<parent>` 의 값)와 artifactId 를 패키지와 프로젝트 이름으로 쓸 수 있으면 그것을 쓴다. 프로젝트 이름은 artifactId 의 camelCase(`my-shop` → `myShop`, `Project` 를 붙이지 않음), 모듈은 `myShop-boot` / `myShop-domain` / `myShop-service` / `myShop-store`, 패키지는 `<groupId>.myShop`, 생성 pom 의 groupId 는 그 groupId 다. 이때 `convert.package_root`, `convert.domains`, `convert.default_domain` 은 쓰지 않는다.
 - 루트 pom 도 최상위 pom 도 이름을 주지 못하면 `convert.package_root` 와 실행의 프로젝트 이름(웹에서 입력한 이름, CLI 는 폴더 이름)을 쓴다. 이름에서 `naming.name_prefixes` 의 접두사(`sample-`, `demo-` …와 `convert.name_prefixes`)를 떼고 `Project` 를 붙이며, 이름이 `<코드>-` 로 시작하고 그 코드가 `convert.domains` 에 있으면 도메인으로 넣는다. `convert.package_root` 도 비어 있으면 멈춘다.
 
 ## 4. 설정 키 (`convert`)
@@ -89,12 +89,12 @@ Spring Boot 4) → `restructure.boot_pom`([06](06-company-rules-restructure.md))
 |---|---|
 | git | 두 번째 커밋 `convert: generated Spring Boot project`. 그 앞은 as-is, 그 뒤는 보통 이관의 커밋들 |
 | 플래그 | `framework-converted`(주의 코드가 아니다. 결과 줄의 `attn=` 에 들어가지 않는다). 원본 web.xml 에 결과에 없는 선언이 있으면 `webxml-not-carried`. 원본 코드를 옮겼으면 `own-code-carried`, 결과에 없는 것이 있으면 `own-code-left`, 프레임워크 파일 없이 전환했으면 `convert-forced`(모두 주의 코드가 아니다) |
-| 저널 | `framework_mode`(`chosen`: 고른 실행인지), `framework_converted {framework, project, package, modules, counts, queue, errors, datasource, commit, removed, forced, names_from}`. `forced`: 프레임워크 파일 없이 전환했는지, `names_from`: 이름을 읽은 pom(`root pom` 또는 `top pom APP/pom.xml` 꼴). 전환하지 않았으면 `framework_convert_skipped {chosen, reason}`(이유는 8절 표). 전환했으면 `convert_web_xml {files, rows, counts}`(원본 web.xml 파일 수와 종류별 선언 수. 값은 없다) |
+| 저널 | `framework_mode`(`chosen`: 고른 실행인지), `framework_converted {framework, project, package, modules, counts, queue, errors, datasource, commit, removed, forced, names_from}`. `forced`: 프레임워크 파일 없이 전환했는지, `names_from`: 이름을 읽은 pom(`root pom` / `top pom <경로>`). 전환하지 않았으면 `framework_convert_skipped {chosen, reason}`(이유는 8절 표). 전환했으면 `convert_web_xml {files, rows, counts}`(원본 web.xml 파일 수와 종류별 선언 수. 값은 없다) |
 | 로그 | `접수: 사내 규정 전환 시작 (…)`, `접수: 사내 규정 전환 완료 - <프로젝트> (<패키지>), 모듈 …, 확인 항목 N건, 오류 N건` |
 | 파일 | `out/<run id>/convert/` 의 `queue.json`(확인 항목 전부, 원본 발췌 포함), `summary.json`(`report.json` 의 `conversion`), `carry.json`(옮기지 않은 행 전부) |
 | 교체 중 표시 | 트리를 바꾸는 동안에만 `out/<run id>/convert/swap.json` 이 있다. 원본은 `out/<run id>/convert/asis/` 에 두었다가 커밋 뒤(LLM 재작성 단계가 있으면 그 뒤) 없애고, 실패하면 되돌린다. 실행 뒤에도 남아 있으면 교체 도중 프로세스가 죽은 것이다(`swap.json` 의 `state`, `asis_dir`) |
 | `report.json` | `framework_mode`, `conversion`: `converted`, `framework`, `project`, `package`, `modules`, `commit`, `counts`, `datasource`(`configured:<벤더>`, `not_found`, `jndi`, `unknown_vendor`, `unresolved`), `queue`, `queue_total`, `unexposed`, `skipped`, `errors`, `web_xml`, `web_xml_total`, `carried`, `carried_libraries`, `context_imports`, `own_module`, `own_left`, `own_left_total`, `own_left_counts`, `forced`, `names_from`(목록은 200건까지) |
-| 한국어 보고서 | 머리 표 아래 「<이름> 프레임워크 프로젝트를 사내 규정으로 전환했습니다」: 만든 프로젝트, 이름을 최상위 pom 에서 읽었으면 그 파일(「패키지와 프로젝트 이름은 `APP/pom.xml`에서 가져왔습니다.」), 프레임워크 파일 없이 전환했으면 서비스 정의로 만든 코드가 없다는 한 문장, 개수 표, 실제로 한 단계(`markdown.conversion_stages`), DB 연결, 「원본에서 옮긴 코드와 설정」, 「옮기지 않은 원본 코드와 설정」, 「옮기지 않은 web.xml 설정」, 「직접 확인해 주세요」(종류별 묶음, 묶음마다 20개까지), 「노출하지 않은 주소」, 「주소가 없는 서비스 기능」, 「둘 곳을 짐작해 정한 파일」, 「읽지 않은 파일」, 「전환 중 남은 오류」. 강제 전환의 머리글은 등록되지 않은 원본 컨트롤러 수와 그 주소가 응답하지 않는다는 것을 말하고, 「확인해 주세요」에도 따로 한 항목이 생긴다 |
+| 한국어 보고서 | 머리 표 아래 「<이름> 프레임워크 프로젝트를 사내 규정으로 전환했습니다」: 만든 프로젝트, 이름을 최상위 pom 에서 읽었으면 그 파일(「패키지와 프로젝트 이름은 `APP/pom.xml`에서 가져왔습니다.」)와 pom 만 있어 뺀 pom, 프레임워크 파일 없이 전환했으면 서비스 정의로 만든 코드가 없다는 한 문장, 개수 표, 실제로 한 단계(`markdown.conversion_stages`), DB 연결, 「원본에서 옮긴 코드와 설정」, 「옮기지 않은 원본 코드와 설정」, 「옮기지 않은 web.xml 설정」, 「직접 확인해 주세요」(종류별 묶음, 묶음마다 20개까지), 「노출하지 않은 주소」, 「주소가 없는 서비스 기능」, 「둘 곳을 짐작해 정한 파일」, 「읽지 않은 파일」, 「전환 중 남은 오류」. 강제 전환의 머리글은 등록되지 않은 원본 컨트롤러 수와 그 주소가 응답하지 않는다는 것을 말하고, 「확인해 주세요」에도 따로 한 항목이 생긴다 |
 | 영어 보고서 | 머리 표 아래 `## Framework conversion`(같은 사실과 `names_from`, 이유 꼬리표별 묶음, 옮긴 코드, 옮기지 않은 코드, web.xml 선언) |
 | 화면 | 실행·결과 카드의 안내 「<이름> 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.」. 프레임워크 파일 없이 전환했으면 한 문장이 더 붙고, 고른 실행을 전환하지 않았으면 그 사실과 이유를 주의 색 안내로 보인다(실행 상태의 `conversion_skipped {reason, chosen}`). 재구성·구조 검토는 실제로 돈다 |
 
@@ -133,7 +133,7 @@ Spring Boot 4) → `restructure.boot_pom`([06](06-company-rules-restructure.md))
 | `aborted:convert-unavailable` | `convert.enabled is false` | `reduced` 로 다시 신청하거나 `convert.enabled` 를 켠다 |
 | 〃 | `the framework has no name (…)` | `framework.name` 이나 `framework.artifacts` 를 설정한다 |
 | 〃 | `the project has no root pom to take the package from and convert.package_root is not set` | pom 이 하나도 없다. pom 이 있는 형태로 다시 올리거나 `convert.package_root` 에 값을 넣는다 |
-| 〃 | `the project has no root pom and <n> separate top poms (…)`, `the top pom <path> …` 문장 | 최상위 pom 이 여럿이거나 그 pom 의 groupId·artifactId 값을 쓸 수 없다. 그 pom 을 고치거나 `convert.package_root` 에 값을 넣는다 |
+| 〃 | `the project has no root pom and <n> separate top poms (…)`, `the top pom <path> …` 문장 | 최상위 pom 이 여럿이거나 그 pom 의 groupId·artifactId 를 쓸 수 없다. 그 pom 을 고치거나 `convert.package_root` 에 값을 넣는다 |
 | 〃 | `no version for <g:a> (…)` | `convert.versions` 에 그 좌표의 버전을 적거나 저장소 설정을 확인한다 |
 | 〃 | `the conversion rules could not be loaded (…)` | `convert.rules` 의 YAML 을 확인한다 |
 | `aborted:convert-failed` | `the output folder was refused (…)` | 실행 폴더가 프로젝트 폴더 안에 있지 않은지 본다 |
@@ -161,7 +161,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 
 - 옮기는 것(boot 모듈로): 소스 폴더의 Java 클래스(그대로), pom 의존성, 루트 컨텍스트에서 `<import>` 로 닿는 Bean XML(`@ImportResource`), 그 XML 이 읽는 properties 파일, 클래스패스 폴더(`src/main/resources`, `WEB-INF/classes`, Java 소스 폴더인 `src`)의 그 밖의 파일(같은 경로에 그대로, `sbmig/fwconvert/rescarry.py`). 파일은 비밀번호까지 원본 그대로다.
 - 그 밖의 파일 가운데 옮기지 않은 것은 `resource:<이유>` 행이다(`excluded`, `collision`, `too-large`, `limit`, `unreadable`, `backup`, `mapper`, `datasource-copy`, `skipped-folder`). 목록과 한도는 `knowledge/fwconvert/context_beans.yml` 에 있다. Maven 이 패키지에 넣지 않는 이름(`.DS_Store`, `.svn` 등)과 `src` 가 아닌 소스 폴더, pom 의 `<build><resources>` 폴더의 파일은 옮기지도 적지도 않는다.
-- 소스 폴더는 이 순서다. pom 이 선언한 폴더(`<sourceDirectory>`, 없으면 `src/main/java`, 컴파일러 플러그인의 `compileSourceRoots`, build-helper 의 추가 소스. 트리 안에서 풀리는 값만), 그다음, war pom(없으면 모든 pom)이 `.java` 파일을 하나도 컴파일하지 않을 때만, `package` 줄로 찾은 폴더다. 백업 같은 이름의 폴더(`files.backup_words`)가 뒤, 그다음 Java 파일이 많은 순이다. 클래스를 가져온 폴더마다 「둘 곳을 짐작해 정한 파일」에 한 줄. pom 이 컴파일하는 폴더가 있으면 그 밖은 읽지 않는다(`DEV/backup/src` 같은 복사본도). 같은 클래스가 또 나오면 뒤의 것은 `class:duplicate` 행이다. 경로가 패키지와 맞지 않는 파일은 `class:unreadable` 행이다.
+- 소스 폴더는 이 순서다. pom 이 선언한 폴더(`<sourceDirectory>`, 없으면 `src/main/java`, 컴파일러 플러그인의 `compileSourceRoots`, build-helper 의 추가 소스. 트리 안에서 풀리는 값만), 그다음, war pom(없으면 모든 pom)이 `.java` 파일을 하나도 컴파일하지 않을 때만, `package` 줄로 찾은 폴더다. 백업 같은 이름의 폴더(`files.backup_words`)가 뒤, 그다음 Java 파일이 많은 순이다. 클래스를 가져온 폴더마다 「둘 곳을 짐작해 정한 파일」에 한 줄. pom 이 컴파일하는 폴더가 있으면 그 밖은 읽지 않는다. 같은 클래스가 또 나오면 뒤의 것은 `class:duplicate` 행이다. 경로가 패키지와 맞지 않는 파일은 `class:unreadable` 행이다.
 - 웹 루트: `files.webapp_roots` 이름의 폴더가 복사할 화면 파일을 하나도 갖지 않을 때만, `WEB-INF` 하위 폴더가 있는 폴더(`DEV/public_html`)를 그 경로로 웹 루트로 본다. `WEB-INF` 밖의 web.xml 파일은 정식 web.xml 파일에 선언이 없고 예전 규칙이 루트 컨텍스트를 못 찾을 때만 읽는다(`ctxcarry.loose_web_xmls_allowed`). 그런 파일 가운데 백업 같은 이름의 폴더에 있는 것은 선언이 있는 다른 것이 있으면 읽지 않는다(「읽지 않은 파일」에 한 줄). 선언한 위치가 보통 규칙으로 파일을 못 찾으면 경로 끝이 같은 파일이 트리에 딱 하나일 때 그 파일을 쓴다(「둘 곳을 짐작해 정한 파일」에 한 줄).
 - 어떤 pom 도 선언하지 않은 업로드의 jar 는 boot 모듈 `lib` 폴더에 복사만 한다(연결은 뒤의 bundled jar 처리). 프레임워크 jar 와 컨테이너 API jar 는 복사하지 않는다(`library:framework` / `library:container`).
 - 옮기지 않은 것은 `종류:이유` 행 하나씩, 이름만 남는다(`sbmig/fwconvert/carry.py` 의 `WHY`). `class:not-scanned`·`class:registered-twice`([21](21-framework-port.md) 12절) 행은 결과에 있는 클래스라 옮기지 않은 개수에 들지 않는다.
@@ -174,7 +174,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 증상 | 먼저 볼 것 | 보통 원인 |
 |---|---|---|
 | 전환을 골랐는데 전환되지 않았다 | 인계 맨 앞 줄, 저널 `framework_convert_skipped` 의 `reason` 과 `chosen` | `carry off`(원본 코드 옮기기가 꺼짐), `nothing to carry`(옮길 소스와 화면 파일이 없음, dry run 도 같다), `nothing to convert`·`nothing readable`(서버 설정이 `convert.force: never`), `dry_run`. `chosen` 값이 false 면 서버 기본값으로만 `convert` 가 된 실행이다(`convert.force: always` 설정이면 전환한다) |
-| 루트 pom 이 없다고 멈춘다 | 중단 이유 문장 | pom 이 하나도 없거나, 최상위 pom 이 여럿이거나, 그 pom 의 groupId·artifactId 값을 쓸 수 없다(6절). 최상위 pom 이 하나이고 값이 바르면 멈추지 않는다 |
+| 루트 pom 이 없다고 멈춘다 | 중단 이유 문장 | pom 이 없거나, 최상위 pom 이 여럿이거나 그 pom 의 groupId·artifactId 를 쓸 수 없다(6절) |
 | 서비스 코드가 하나도 생성되지 않았다 | 플래그 `convert-forced`, 저널 `framework_converted` 의 `forced` | 프레임워크 파일이 없는 트리라 정상이다(2절) |
 | 화면에 처리 방법 선택이 없다 | `GET /api/configs` 의 `framework` 안 `configured`, `convert_available`, `upgrade_available` | `framework.artifacts` 가 비었거나, 전환과 업그레이드를 모두 쓸 수 없다. 선택은 질문에 예를 고른 뒤에 보인다 |
 | 패키지·모듈 이름이 이상하다 | 저널 `framework_converted` 의 `names_from`, 로그 `접수: 사내 규정 전환 시작 (…)` | 그 pom 의 groupId / artifactId 가 쓰였다. pom 이 없으면 3절 마지막 규칙 |

@@ -573,12 +573,15 @@ class Struts1Summary(BaseModel):
     """Struts 1 프로젝트인지에 대한 판단과 규모를 담는 데이터 클래스.
     접수 단계가 ``sbmig.analyze.struts1.detect_struts1``로 모아 ``RunReport.struts1``에 남긴다.
     - 근거 세 종류(``code``, ``wiring``, ``build``) 중 code와 다른 하나가 있으면 ``is_project``로 변환을 중단한다
+    - 프로젝트 코드가 쓰지 않아도 web.xml이 Struts 1 서블릿을 등록하고 그 서블릿이 읽는 설정에 action 매핑이 있으면 ``is_project``다
+    - 어느 쪽으로 정했는지는 ``basis``에 남긴다
     - 그 밖의 근거나 테스트 소스만 있으면 ``traces``로 표시하고 계속한다
     - 규모는 담당 팀이 다시 만들 일을 가늠하는 자료다
 
     Contract: docs/INTERFACES.md "v2.1z-cz"."""
     is_project: bool = False
     traces: bool = False
+    basis: str = ""                            # 프로젝트로 정한 근거. code, registration, 프로젝트가 아니면 빈 문자열
     families: list[str] = Field(default_factory=list)                 # 찾은 근거 종류. code, wiring, build 순서
     evidence: dict[str, list[str]] = Field(default_factory=dict)      # 종류별 근거 경로. 종류마다 개수 제한이 있다
     evidence_counts: dict[str, int] = Field(default_factory=dict)     # 종류별 근거 수. 제한 없이 센다
@@ -594,6 +597,8 @@ class Struts1Summary(BaseModel):
     config_files: int = 0                      # 루트 요소가 struts-config인 파일 수
     action_mappings: int = 0                   # struts-config의 action 매핑 수
     form_beans: int = 0                        # struts-config의 form-bean 수
+    linked_mappings: int = 0                   # 등록한 Struts 1 서블릿이 읽는 설정 파일의 action 매핑 수
+    missing_configs: list[str] = Field(default_factory=list)   # 등록한 서블릿이 가리키지만 트리에 없는 설정 파일
     servlets: list[str] = Field(default_factory=list)    # ActionServlet을 등록한 web.xml과 클래스
     artifacts: list[str] = Field(default_factory=list)   # Struts 1을 가져오는 pom 의존성과 jar 파일
     incomplete: list[str] = Field(default_factory=list)   # 끝까지 보지 못한 검사 부분. 비어 있으면 끝까지 봤다
@@ -2211,6 +2216,8 @@ class ConversionInfo(BaseModel):
     forced: bool = False
     # 패키지와 프로젝트 이름을 가져온 곳. "root pom", "top pom <경로>", "convert.package_root" 가운데 하나다
     names_from: str = ""
+    # 이름을 고를 때 pom 파일만 있어 뺀 최상위 pom. 이 필드가 없는 예전 report.json도 그대로 읽는다
+    pom_only: list[str] = Field(default_factory=list)
     framework: str = ""                            # 프레임워크 이름
     project: str = ""                              # 생성한 프로젝트 이름
     package: str = ""                              # 생성한 기본 패키지

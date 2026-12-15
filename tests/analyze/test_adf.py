@@ -164,7 +164,7 @@ def test_followup_lines_and_their_korean_rendering():
     note = traces_followup(t)
     assert note.startswith(TRACES_PREFIX + " (one evidence family only — faces: p/main.jspx, p/WEB-INF/adfc-config.xml)")
     assert "ADF 흔적: 변환은 계속하되 확인 필요" in note
-    assert tr_line("ko", note).startswith("ADF 흔적이 있습니다(근거 한 종류, faces: p/main.jspx, p/WEB-INF/adfc-config.xml). 변환은 계속했으니 ADF 프로젝트인지 확인해 주세요(")
+    assert tr_line("ko", note).startswith("ADF 흔적이 있습니다(근거 한 종류, faces: p/main.jspx, p/WEB-INF/adfc-config.xml). 이 검사에서는 멈추지 않았으니 ADF 프로젝트인지 확인해 주세요(")
     sizing = adf_sizing_lines(s)
     assert sizing[0].startswith("ADF: ADF project — conversion is not possible; families: bc4j, java; 12 entities / 11 tables")
     assert any(l.strip().startswith("evidence: bc4j: m/Emp.xml; java: m/EmpImpl.java") for l in sizing)

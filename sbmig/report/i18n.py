@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from typing import Callable, Union
 
+from sbmig.analyze.pom_only import POM_ONLY_LINE_RE
+
 LANGUAGES = ("en", "ko")
 
 # 영어 원문을 키로 한 한국어 번역 표. 키는 tr(...) 호출에 쓴 영어 문자열과 정확히 같아야 한다
@@ -794,13 +796,13 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "(intake.adf_policy: stop). 「ADF 규모」와 「확인해 주세요」의 첫 항목을 봐 주세요.",
     "ADF evidence of one family only (not rejected): the conversion went on — check whether this is an ADF project (ADF 흔적: "
     "변환은 계속하되 확인 필요; see \"ADF sizing\")":
-        "ADF 근거가 한 종류만 있어 변환은 계속했습니다. ADF 프로젝트인지 확인해 주세요. 「ADF 규모」에 정리했습니다.",
+        "ADF 근거가 한 종류만 있어 이 검사에서는 멈추지 않았습니다. ADF 프로젝트인지 확인해 주세요. 「ADF 규모」에 정리했습니다.",
     "ADF sizing": "ADF 규모",
     "Verdict: **ADF project — conversion is not possible** ({n} evidence families: {fams}). ADF 프로젝트라 변환이 불가능합니다.":
         "판정: **ADF 프로젝트라 변환이 불가능합니다** (근거 {n}종류: {fams}).",
     "Verdict: **ADF traces only** (one evidence family: {fams}) — not rejected; the conversion went on, check whether this is "
     "an ADF project.":
-        "판정: **ADF 흔적만 있습니다** (근거 한 종류: {fams}). 변환은 계속했으니 ADF 프로젝트인지 확인해 주세요.",
+        "판정: **ADF 흔적만 있습니다** (근거 한 종류: {fams}). 이 검사에서는 멈추지 않았으니 ADF 프로젝트인지 확인해 주세요.",
     "Oracle ADF (JDeveloper) evidence. An ADF project is not converted (business decision, 2026-11-02): two or more evidence "
     "families end a run with \"ADF 프로젝트라 변환이 불가능합니다\"; one family is only a trace. The numbers are census information.":
         "Oracle ADF(JDeveloper) 근거입니다. ADF 프로젝트는 변환하지 않습니다(현업 결정 2026-11-02). 근거가 두 종류 이상이면 "
@@ -825,14 +827,24 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "빌드가 가져옵니다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없습니다. 기본 설정"
         "(intake.struts1_policy: stop)에서는 Maven을 호출하기 전에 접수 단계에서 실행을 멈춥니다. 「Struts 1 규모」와 "
         "「확인해 주세요」의 Struts 1 항목을 봐 주세요.",
+    # 프로젝트 코드는 Struts 1을 쓰지 않지만 서블릿 등록과 action 매핑으로 Struts 1 프로젝트로 정한 경우
+    "the project runs Struts 1: web.xml registers the Struts 1 servlet and the struts-config files it reads map actions "
+    "to it, though no code of the project uses Struts 1; Struts 1 is built on javax.servlet only and has no Jakarta "
+    "release. "
+    "By default (intake.struts1_policy: stop) the run stops at intake before any Maven call — see \"Struts 1 sizing\" "
+    "and the Struts 1 line of the Handover":
+        "Struts 1로 동작하는 프로젝트입니다. 프로젝트 코드는 Struts 1을 쓰지 않지만, web.xml이 Struts 1 서블릿을 등록하고 "
+        "그 서블릿이 읽는 struts-config 파일이 action을 매핑합니다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없습니다. "
+        "기본 설정(intake.struts1_policy: stop)에서는 Maven을 호출하기 전에 접수 단계에서 실행을 멈춥니다. "
+        "「Struts 1 규모」와 「확인해 주세요」의 Struts 1 항목을 봐 주세요.",
     "the Struts 1 check could not read every part of the tree, and what it found does not make a Struts 1 project: the "
     "run went on — check whether the project uses Struts 1 (see \"Struts 1 sizing\")":
-        "Struts 1 검사가 트리의 일부를 끝까지 읽지 못했고, 찾은 근거로는 Struts 1 프로젝트로 볼 수 없어 실행은 "
-        "계속했습니다. 프로젝트가 Struts 1을 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
+        "Struts 1 검사가 트리의 일부를 끝까지 읽지 못했고, 찾은 근거로는 Struts 1 프로젝트로 볼 수 없어 이 검사에서는 "
+        "멈추지 않았습니다. 프로젝트가 Struts 1을 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
     "Struts 1 evidence that does not make a Struts 1 project (no code of the project uses it, or nothing wires or brings "
     "it): not refused, the conversion went on — check whether Struts 1 is still used (see \"Struts 1 sizing\")":
         "Struts 1 근거가 있지만 Struts 1 프로젝트로 보지 않았습니다. 프로젝트 코드가 쓰지 않거나, 연결하거나 가져오는 "
-        "것이 없습니다. 변환은 계속했으니 Struts 1을 아직 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
+        "것이 없습니다. 이 검사에서는 멈추지 않았으니 Struts 1을 아직 쓰는지 확인해 주세요. 「Struts 1 규모」에 정리했습니다.",
     "Struts 1 sizing": "Struts 1 규모",
     # 지원하지 않는 프레임워크 버전으로 거절한 프로젝트의 플래그 설명
     "the project uses the in-house framework at a version below the lowest one the company supports "
@@ -840,6 +852,14 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "Handover":
         "회사가 지원하는 버전보다 낮은 사내 프레임워크를 쓰는 프로젝트입니다. 변환하기 전에 접수를 거절했습니다. "
         "「확인해 주세요」의 프레임워크 버전 항목을 봐 주세요.",
+    "Verdict: **Struts 1 project — not converted** (web.xml registers {servlet}, {n} action mappings; no code of the "
+    "project uses Struts 1).":
+        "판정: **Struts 1 프로젝트라 변환하지 않았습니다** (web.xml이 등록한 서블릿 {servlet}, action 매핑 {n}개. "
+        "프로젝트 코드는 Struts 1을 쓰지 않습니다).",
+    "Verdict: **Struts 1 project** (web.xml registers {servlet}, {n} action mappings; no code of the project uses "
+    "Struts 1) — intake.struts1_policy is continue, so this check did not stop the run.":
+        "판정: **Struts 1 프로젝트입니다** (web.xml이 등록한 서블릿 {servlet}, action 매핑 {n}개. 프로젝트 코드는 "
+        "Struts 1을 쓰지 않습니다). intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다.",
     "Verdict: **Struts 1 project — not converted** (evidence: {fams}).":
         "판정: **Struts 1 프로젝트라 변환하지 않았습니다** (근거: {fams}).",
     "Verdict: **Struts 1 project** (evidence: {fams}) — intake.struts1_policy is continue, so this check did not stop "
@@ -849,11 +869,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "Verdict: **the Struts 1 check did not finish** (not read: {parts}; evidence found so far: {fams}) — no Struts 1 "
     "verdict, the run went on.":
         "판정: **Struts 1 검사를 끝까지 하지 못했습니다** (읽지 못한 부분: {parts}; 지금까지 찾은 근거: {fams}). "
-        "Struts 1 판정 없이 실행은 계속했습니다.",
+        "Struts 1 판정은 하지 않았고 이 검사에서는 멈추지 않았습니다.",
     "This is what was found before the check stopped. The part listed under \"not read\" could not be read, so this "
     "check gives no Struts 1 verdict and the run went on.":
         "아래는 검사가 멈추기 전까지 찾은 내용입니다. 읽지 못한 부분이 있어 이 검사는 Struts 1 여부를 판정하지 "
-        "않았고, 실행은 계속했습니다.",
+        "않았고, 이 검사에서는 멈추지 않았습니다.",
     "**not read**: {parts}; files: {files}": "**읽지 못한 부분**: {parts}. 파일: {files}",
     "**not read**: {parts}": "**읽지 못한 부분**: {parts}",
     "struts1-part:java": "java 소스",
@@ -864,7 +884,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "struts1-part:walk": "20만 번째 이후 파일",
     "Verdict: **Struts 1 traces only** (evidence: {fams}) — not refused; the conversion went on, check whether Struts 1 "
     "is still used.":
-        "판정: **Struts 1 흔적만 있습니다** (근거: {fams}). Struts 1 프로젝트로 보지 않아 변환은 계속했습니다. Struts 1을 "
+        "판정: **Struts 1 흔적만 있습니다** (근거: {fams}). Struts 1 프로젝트로 보지 않아 이 검사에서는 멈추지 않았습니다. Struts 1을 "
         "아직 쓰는지 확인해 주세요.",
     "Struts 1 is built on javax.servlet only and has no Jakarta release; moving to Spring MVC is a rewrite. The numbers "
     "below help the owners estimate it.":
@@ -873,7 +893,7 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "This is what was found. It does not make a Struts 1 project (no code of the project uses it, or nothing wires or "
     "brings it), so the run went on.":
         "아래는 찾은 Struts 1 근거입니다. 프로젝트 코드가 쓰지 않거나 연결하거나 가져오는 것이 없어 Struts 1 프로젝트로 "
-        "보지 않았고, 실행은 계속했습니다.",
+        "보지 않았고, 이 검사에서는 멈추지 않았습니다.",
     "test sources (not evidence)": "테스트 소스(근거 아님)",
     "action classes (extending Action)": "Action 상속 클래스",
     "form classes (extending ActionForm)": "ActionForm 상속 클래스",
@@ -882,6 +902,8 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "JSP and tag files / using Struts tags": "JSP와 태그 파일 / Struts 태그 사용",
     "java files / using Struts 1": "java 파일 / Struts 1 사용",
     "Servlet registrations: {items}": "서블릿 등록: {items}",
+    "Configuration files the registered Struts 1 servlet names that are not in the tree: {items}":
+        "등록한 Struts 1 서블릿이 가리키지만 트리에 없는 설정 파일: {items}",
     "Brought by the build: {items}": "빌드가 가져오는 Struts 1: {items}",
     "struts1:code": "코드",
     "struts1:wiring": "설정 연결",
@@ -1079,6 +1101,9 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "프로젝트 루트에 pom.xml이 없고, 서로 의존하는 pom들(예: APP/BATCH, APP/WEB, APP/EAR)이나 루트 아래 집계 pom "
         "하나(예: ../DEV를 나열한 APP/pom.xml)만 있어서 sbmig가 루트 집계 pom을 만들었습니다. 한 reactor로 함께 "
         "빌드합니다(layout.generate_aggregator). 전체 이관에서는 그 다음에 회사 표준 구조로 합칩니다.",
+    "a top pom whose folder holds nothing but the pom was left out of this project without a root pom (nothing to build); the file is left as it is":
+        "루트 pom이 없는 프로젝트에서 폴더에 pom 파일만 있는 최상위 pom은 빌드할 것이 없어 이번 실행에서 뺐습니다. "
+        "파일은 그대로 두었습니다.",
     "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before":
         "sbmig가 만든 루트 pom은 실행하는 동안에만 썼고 결과에는 넣지 않았습니다. 빌드는 예전처럼 최상위 pom이 있는 "
         "폴더에서 하시면 됩니다.",
@@ -1301,13 +1326,22 @@ def _left_out_poms_ko(m: "re.Match[str]") -> str:
 # 루트 집계 pom을 만든 이유(sbmig.analyze.aggregator의 reason). 예전 문장의 "and the restructure"도 받는다
 _AGG_RUN = r" — a root aggregator pom listing (?P<list>.+?) lets Maven(?: and the restructure)? run from the project root"
 _AGG_WHY_TOP = re.compile(r"^no pom\.xml at the project root; (?P<top>\S+) (?:aggregates the project \((?P<n>\d+) poms"
-                          r"(?:, incl\. (?P<out>.+?) beside it)?\)|is the only top-level pom)" + _AGG_RUN + "$")
+                          r"(?:, incl\. (?P<out>.+?) beside it)?\)|is the only top-level pom with something to build "
+                          r"\((?P<po>.+?) (?:holds only its pom|hold only their pom)\)|is the only top-level pom)"
+                          + _AGG_RUN + "$")
 _AGG_WHY_ONE = re.compile(r"^no pom\.xml at the project root; (?P<agg>\S+) is the only aggregator pom \((?P<n>\d+) poms\)"
                           r"(?: and (?P<others>.+?) depend on it \((?P<edges>.+?)\))?" + _AGG_RUN +
                           r"(?:; not listed by it and not linked: (?P<ex>.+?) \(left out — add them to its <modules> if "
                           r"they belong to the application\))?$")
 _AGG_WHY_SIB = re.compile(r"^no pom\.xml at the project root; (?P<n>\d+) poms depend on each other \((?P<edges>.+)\) and "
                           r"were built one by one — a root aggregator pom builds them in one reactor$")
+
+
+def pom_only_ko(m: "re.Match[str]") -> str:
+    """pom 파일만 있어 이번 실행에서 뺀 pom을 알리는 줄을 한국어로 바꾼다. 경로는 파일이라 폴더라고 부르지 않는다."""
+    out = (f"`{m.group('pom')}`: 이 pom이 있는 폴더에는 pom 파일만 있어 빌드할 것이 없으므로 이번 실행에서 뺐습니다. "
+           "파일은 그대로 두었습니다.")
+    return out + (" 만든 프로젝트에는 들어 있지 않습니다." if m.group("conv") else "")
 
 
 def _spans(text: str, sep: str = ", ") -> str:
@@ -1323,6 +1357,10 @@ def _aggregator_why_ko(why: str) -> str:
         if m.group("n"):
             beside = f", 옆에 있는 {_spans(m.group('out'))} 포함" if m.group("out") else ""
             head = f"프로젝트 전체를 묶는 pom은 `{m.group('top')}`입니다(pom {m.group('n')}개{beside})."
+        elif m.group("po"):
+            # pom 파일만 있어 뺀 최상위 pom이 있다. 값 바로 뒤에는 받침에 따라 모양이 바뀌는 조사를 쓰지 않는다
+            head = (f"빌드할 것이 있는 최상위 pom은 `{m.group('top')}` 하나입니다({_spans(m.group('po'))}: 이 pom이 있는 "
+                    "폴더에는 pom 파일만 있습니다).")
         else:
             head = f"최상위 pom은 `{m.group('top')}` 하나입니다."
         return f"프로젝트 루트에 pom.xml이 없고 {head} 루트 집계 pom에 {_spans(m.group('list'))} 모듈을 나열해 {run}"
@@ -2080,6 +2118,20 @@ def _struts1_counts_ko(m: re.Match[str]) -> str:
             f"form-bean {m.group('fb')}개, java 파일 {m.group('xt')}개 중 {m.group('xs')}개가 Struts 1 사용")
 
 
+def _struts1_head_ko(m: re.Match[str]) -> str:
+    return ("Struts 1 프로젝트라 변환하지 않았습니다." if m.group("shead") == "not converted" else
+            "Struts 1 프로젝트입니다. intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다"
+            "(권장하지 않습니다).")
+
+
+def _struts1_registered_ko(m: re.Match[str]) -> str:
+    """서블릿 등록과 action 매핑으로 정한 Struts 1 프로젝트의 인수인계 첫 줄을 한국어로 만든다."""
+    return (f"{_struts1_head_ko(m)} 프로젝트 코드는 Struts 1을 쓰지 않지만, web.xml이 Struts 1 서블릿을 등록하고 "
+            f"그 서블릿이 읽는 struts-config 파일이 action {m.group('lk')}개를 매핑하고 있어서 전환한 뒤에는 그 요청이 "
+            f"동작하지 않습니다. Struts 1은 javax.servlet으로만 만들어져 있고 Jakarta 버전이 없어서, Spring MVC로 "
+            f"옮기려면 화면 처리 부분을 새로 만들어야 합니다(근거: {_struts1_fams_ko(m.group('sfams'))}; {_struts1_counts_ko(m)}).")
+
+
 def _struts1_project_ko(m: re.Match[str]) -> str:
     """Struts 1 프로젝트의 인수인계 첫 줄을 한국어로 만든다."""
     head = ("Struts 1 프로젝트라 변환하지 않았습니다." if m.group("shead") == "not converted" else
@@ -2192,8 +2244,8 @@ def _struts1_traces_ko(m: re.Match[str]) -> str:
         reason = ("프로젝트 코드는 쓰지 않습니다" + (f"(테스트 소스 파일 {m.group('tn')}개만 씁니다)" if m.group("tn") else ""))
     else:
         reason = "프로젝트 코드는 쓰지만 연결하거나 가져오는 것이 없습니다"
-    return (f"Struts 1 흔적이 있습니다. {reason}. 근거: {''.join(parts)}. Struts 1 프로젝트로 보지 않아 변환은 "
-            f"계속했습니다. Struts 1을 아직 쓰는지 확인해 주세요({_struts1_counts_ko(m)}).")
+    return (f"Struts 1 흔적이 있습니다. {reason}. 근거: {''.join(parts)}. Struts 1 프로젝트로 보지 않아 이 검사에서는 "
+            f"멈추지 않았습니다. Struts 1을 아직 쓰는지 확인해 주세요({_struts1_counts_ko(m)}).")
 
 
 def _struts1_evidence_ko(text: str) -> str:
@@ -2224,7 +2276,7 @@ def _struts1_incomplete_ko(m: re.Match[str]) -> str:
                 piece = piece.replace(en, ko)
         unread.append(piece)
     return (f"Struts 1 검사를 끝까지 하지 못했습니다(읽지 못한 부분: {''.join(unread)}). 지금까지 찾은 근거로는 Struts 1 "
-            f"프로젝트가 아니고, 읽지 못한 부분이 있어 Struts 1 여부를 판정하지 않았으며 실행은 계속했습니다. 프로젝트가 "
+            f"프로젝트가 아니고, 읽지 못한 부분이 있어 Struts 1 여부를 판정하지 않았으며 이 검사에서는 멈추지 않았습니다. 프로젝트가 "
             f"Struts 1을 쓰는지 확인해 주세요. 근거: {_struts1_evidence_ko(m.group('sev'))} ({_struts1_counts_ko(m)}).")
 
 
@@ -2971,13 +3023,18 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"ADF 흔적: 변환은 계속하되 확인 필요 \((?P<e>\d+) entities / (?P<t>\d+) tables, (?P<v>\d+) view objects, "
       r"(?P<a>\d+) application modules, (?P<pd>\d+) page definitions, (?P<f>\d+) task flows, (?P<p>\d+) pages, "
       r"(?P<j>\d+) of (?P<x>\d+) java files on ADF\)$"),
-     (r"ADF 흔적이 있습니다(근거 한 종류, \g<fam>: \g<paths>). 변환은 계속했으니 ADF 프로젝트인지 확인해 주세요(엔티티 \g<e>개 / "
+     (r"ADF 흔적이 있습니다(근거 한 종류, \g<fam>: \g<paths>). 이 검사에서는 멈추지 않았으니 ADF 프로젝트인지 확인해 주세요(엔티티 \g<e>개 / "
       r"테이블 \g<t>개, 뷰 오브젝트 \g<v>개, 애플리케이션 모듈 \g<a>개, pageDef \g<pd>개, 태스크 플로 \g<f>개, 페이지 \g<p>개, "
       r"java 파일 \g<x>개 중 \g<j>개가 ADF 사용).")),
     # Struts 1 프로젝트의 인수인계 첫 줄(중단 또는 계속 정책)과 Struts 1 흔적 메모
     (r"^Struts 1 project: (?P<shead>not converted|not stopped by this check \(intake\.struts1_policy: continue; not recommended\)) — "
      r"the project's code uses Struts 1, which is built on javax\.servlet only and has no Jakarta release; moving to "
      r"Spring MVC is a rewrite \(evidence: (?P<sfams>[^;]+); " + _STRUTS1_COUNTS + r"\)$", _struts1_project_ko),
+    (r"^Struts 1 project: (?P<shead>not converted|not stopped by this check \(intake\.struts1_policy: continue; not recommended\)) — "
+     r"web\.xml registers the Struts 1 servlet and the struts-config files it reads map (?P<lk>\d+) actions to it, "
+     r"though no code of the project uses Struts 1; Struts 1 is built on javax\.servlet only and has no Jakarta release, so those requests "
+     r"cannot work after the migration; moving to Spring MVC is a rewrite \(evidence: (?P<sfams>[^;]+); "
+     + _STRUTS1_COUNTS + r"\)$", _struts1_registered_ko),
     # 지원하지 않는 프레임워크 버전의 중단 사유, 인수인계 첫 줄, 판단하지 않았다는 줄(sbmig.analyze.framework_floor)
     (r"^the project uses the (?P<name>.+?) framework (?P<v>\S+) \((?P<where>.*)\); (?P=name) framework projects are "
      r"supported from version (?P<floor>\S+) — raise the framework to (?P=floor) or later and submit again "
@@ -4060,6 +4117,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"on them — if they belong to the application, add them to the <modules> of (?P<d>.+?)/pom\.xml"
      r"(?P<gen> \(or the generated root pom\.xml\))? and run sbmig again; they were not migrated$",
      _left_out_poms_ko),
+    # pom 파일만 있어 이번 실행에서 뺀 최상위 pom(sbmig.analyze.pom_only.POM_ONLY_LINE, POM_ONLY_CONVERT_LINE)
+    (POM_ONLY_LINE_RE.pattern, pom_only_ko),
     # 구조를 유지하는 실행이 결과에서 뺀 임시 루트 pom. 영어 문장은 엔진의 aggregator-removed 처리가 쓴다
     (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) for this run and "
      r"removed it again; the result keeps the project's own structure, build it from (?P<b>.+?) as before$",

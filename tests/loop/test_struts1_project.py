@@ -309,3 +309,84 @@ def test_an_unfinished_check_tells_the_requester_the_part_and_file_not_the_excep
     ko = render_markdown(report, "ko", cfg)
     assert "**읽지 못한 부분**: java 소스. 파일: `src/main/java/com/example/web/BadAction.java`" in ko
     assert "이 검사는 Struts 1 여부를 판정하지 않았고" in ko
+
+
+# ---------------------------------------------------------------- v2.1z-ee: a registered servlet with action mappings
+WIRED_WEBXML = ('<?xml version="1.0"?><web-app version="2.5"><servlet><servlet-name>app</servlet-name><servlet-class>'
+                "org.springframework.web.servlet.DispatcherServlet</servlet-class></servlet><servlet><servlet-name>action"
+                "</servlet-name><servlet-class>org.apache.struts.action.ActionServlet</servlet-class><init-param>"
+                "<param-name>config</param-name><param-value>/WEB-INF/conf/struts-config-a.xml,/WEB-INF/conf/"
+                "struts-config-b.xml</param-value></init-param></servlet></web-app>")
+LIB_CONFIG = ('<?xml version="1.0"?>\n<struts-config><action-mappings><action path="/{p}" '
+              'type="com.example.fw.web.ExampleAction"/></action-mappings></struts-config>\n')
+WIRED = {".gitignore": "target/\n", "pom.xml": _pom(""),
+         "web/src/main/webapp/WEB-INF/web.xml": WIRED_WEBXML,
+         "api/src/main/webapp/WEB-INF/web.xml": '<?xml version="1.0"?><web-app version="2.5"><servlet><servlet-name>'
+                                                "api</servlet-name><servlet-class>org.springframework.web.servlet."
+                                                "DispatcherServlet</servlet-class></servlet></web-app>",
+         "web/src/main/webapp/WEB-INF/conf/struts-config-a.xml": LIB_CONFIG.format(p="a"),
+         "web/src/main/webapp/WEB-INF/conf/struts-config-b.xml": LIB_CONFIG.format(p="b"),
+         "web/src/main/java/com/example/web/Plain.java": "package com.example.web;\npublic class Plain {}\n"}
+REG_HELP = ("the project runs Struts 1: web.xml registers the Struts 1 servlet and the struts-config files it reads map "
+            "actions to it, though no code of the project uses Struts 1;")
+
+
+def test_a_registered_servlet_project_is_refused_and_says_why_in_both_languages(cfg, tmp_path):
+    ws = _ws(tmp_path, WIRED)
+    _orch, report, calls = _run(cfg, ws)
+    assert {"struts1-project", "aborted"} <= set(report.flags) and report_exit_code(report) == 3
+    assert calls["builds"] == 0 and report.struts1.basis == "registration"
+    assert next(e for e in journal_events(ws) if e["event"] == "struts1_project")["basis"] == "registration"
+    assert report.manual_followups[0].startswith("Struts 1 project: not converted — web.xml registers the Struts 1 "
+                                                 "servlet and the struts-config files it reads map 2 actions to it, though no "
+                                                 "code of the project uses Struts 1;")
+    md = render_markdown(report, "en", cfg)
+    assert ("Verdict: **Struts 1 project — not converted** (web.xml registers "
+            "`org.apache.struts.action.ActionServlet`, 2 action mappings; no code of the project uses Struts 1).") in md
+    assert REG_HELP in md and "its own code uses it" not in md
+    ko = render_markdown(report, "ko", cfg)
+    assert ("판정: **Struts 1 프로젝트라 변환하지 않았습니다** (web.xml이 등록한 서블릿 "
+            "`org.apache.struts.action.ActionServlet`, action 매핑 2개. 프로젝트 코드는 Struts 1을 쓰지 않습니다).") in ko
+    assert "Struts 1로 동작하는 프로젝트입니다. 프로젝트 코드는 Struts 1을 쓰지 않지만" in ko
+    assert "프로젝트 코드가 Struts 1을 쓰고" not in ko and "though no code" not in ko
+
+
+def test_a_registered_servlet_project_under_continue_gets_the_continue_verdict(cfg, tmp_path):
+    cfg.intake.struts1_policy = "continue"
+    _orch, report, _calls = _run(cfg, _ws(tmp_path, WIRED))
+    md = render_markdown(report, "en", cfg)
+    assert ("Verdict: **Struts 1 project** (web.xml registers `org.apache.struts.action.ActionServlet`, 2 action "
+            "mappings; no code of the project uses Struts 1) — intake.struts1_policy is continue, so this check did "
+            "not stop the run.") in md
+    assert "intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다." in render_markdown(report, "ko", cfg)
+
+
+def test_the_code_way_keeps_its_flag_text_and_records_its_basis(cfg, tmp_path):
+    ws = _ws(tmp_path, STRUTS1)
+    _orch, report, _calls = _run(cfg, ws)
+    assert report.struts1.basis == "code"
+    assert next(e for e in journal_events(ws) if e["event"] == "struts1_project")["basis"] == "code"
+    md = render_markdown(report, "en", cfg)
+    assert "the project uses Struts 1: its own code uses it" in md and REG_HELP not in md
+
+
+def test_an_old_record_without_basis_still_loads():
+    from sbmig.analyze.struts1 import project_basis
+    from sbmig.core.models import Struts1Summary
+    old = Struts1Summary.model_validate({"is_project": True, "families": ["code", "wiring"]})
+    assert old.basis == "" and project_basis(old) == "code"
+
+
+def test_x2_a_named_config_missing_from_the_tree_is_a_trace_that_names_it(cfg, tmp_path):
+    files = dict(WIRED)
+    files["web/src/main/webapp/WEB-INF/web.xml"] = WIRED_WEBXML.replace("/WEB-INF/conf/struts-config-a.xml,"
+                                                                        "/WEB-INF/conf/struts-config-b.xml",
+                                                                        "/WEB-INF/conf/struts-config-gone.xml")
+    _orch, report, _calls = _run(cfg, _ws(tmp_path, files))
+    assert "struts1-traces" in report.flags and "struts1-project" not in report.flags
+    assert report.struts1.missing_configs == ["web/src/main/webapp/WEB-INF/conf/struts-config-gone.xml"]
+    md = render_markdown(report, "en", cfg)
+    assert ("Configuration files the registered Struts 1 servlet names that are not in the tree: "
+            "`web/src/main/webapp/WEB-INF/conf/struts-config-gone.xml`") in md
+    assert ("등록한 Struts 1 서블릿이 가리키지만 트리에 없는 설정 파일: "
+            "`web/src/main/webapp/WEB-INF/conf/struts-config-gone.xml`") in render_markdown(report, "ko", cfg)

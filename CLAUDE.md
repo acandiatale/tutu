@@ -170,16 +170,17 @@ docs/notes/status-and-follow-ups.md.
   `claude/...` branch; the user merges locally.
 
 ### Deploy and image (`deploy/**`, `sbmig/web/k8s.py`, `sbmig/web/worker.py`, `sbmig/web/contract.py`, `sbmig/web/runs.py`): read docs/notes/deploy.md first
-- **Image pulls (2026-11-18).**: the same tag is pushed every time: `imagePullPolicy: Always`, restart the web pod after a push; a change that "does not arrive": ask which image the BUILD pod runs
+- **Image pulls (2026-11-18).**: one tag is pushed every time: `imagePullPolicy: Always`, restart the web pod after a push; a change that "does not arrive": ask which image the BUILD pod runs
 - **Containers / Kubernetes (2026-11-04)**: 81 is read from the image and needs one `configMapKeyRef` per `sbmig-env` key; never leave an override empty; follow the restart rule per manifest; no real hosts
 
 ### Web UI and admin page (`sbmig/web/**`, `sbmig/web/static/**`, `sbmig/graph/**`): read docs/notes/web-ui.md first
-- **Run flows and the page (v2.1z-aj, 2026-11-12)**: flow `remediation` edits nothing at intake and calls no LLM / KB; a new intake `_abort` reason needs a Korean pattern (`tests/report/test_abort_reasons_ko.py`)
+- **Run flows and the page (v2.1z-aj, 2026-11-12)**: flow `remediation` edits nothing at intake and calls no LLM / KB; a new intake `_abort` reason needs a Korean pattern (`test_abort_reasons_ko.py`)
 - **An upload names its project (2026-11-19, v2.1z-be)**: an upload must name its project (`runs.PROJECT_RE`); a new id alphabet or length: grep every pattern and truncation that reads it
-- **The safe sweep (2026-11-22, v2.1z-br)**: `GET /api/runs` keeps its per-row net; a new optional keyword goes through `callee.takes_keyword`, never a retry on `TypeError`; file content goes out through `jsonsafe`
-- **Company convention (2026-10-20): agents run on LangGraph under uvicorn.**: the page is one offline file (no CDN, no web font); the server chooses the configs; stop takes effect only between graph nodes
+- **The safe sweep (2026-11-22, v2.1z-br)**: `GET /api/runs` keeps its per-row net; a new optional keyword goes through `callee.takes_keyword`, never a retry on `TypeError`; file content leaves via `jsonsafe`
+- **Company convention (2026-10-20): agents run on LangGraph under uvicorn.**: the page is one offline file (no CDN, no web font); the server chooses the configs; stop works only between graph nodes
 - **Admin page (v2.1z-ao, 2026-11-17)**: the plain admin password never enters the repo (hash only, tests monkeypatch it); log ZIPs are built in local temp with caps, never on `/data`
-- **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; the `sso user:` line shows answer items by number (names only through the setting, `off` silences it)
+- **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; `sso user:` shows answer items by number (names via the setting, `off` silences it)
+- **A stopped run says why once, first, and in Korean (2026-12-15, v2.1z-ed)**: the rail line shows the server's Korean reason; a step that did not run is never drawn done; a stop reason is item 1 of 「확인해 주세요」
 
 ### Reports (`sbmig/report/**`): read docs/notes/reports.md first
 - **The Korean report.md is a guide for the requester (2026-11-18, v2.1z-as).**: a new report section goes into BOTH renderers; the `en` layout stays byte for byte (golden); Korean for a reader is written as a colleague would and read before shipping
@@ -191,23 +192,24 @@ docs/notes/status-and-follow-ups.md.
 - **A project's own Maven settings are ignored (2026-11-18).**: every Maven call passes `-gs` and an empty `MAVEN_BASEDIR`; the project's `.mvn/` is never edited and ships byte for byte; run the tool before designing around it
 - **Real-LLM runs**: one plain `requests.post`, URL / key / model from `.env`, keys never in yml; a gateway session continues only on the same model
 - **An as-is version of the company parent that the repository does not have (v2.1z-ag, company run 2026-11-11)**: an as-is company parent at a version the repository lacks is aligned, not aborted; the configured version missing still aborts, naming both facts
-- **Maven's HTTP repository blocker and the company settings.xml (v2.1z-ah; the settings shape corrected 2026-11-12 from the user's reading of the file)**: `maven-default-http-blocker` in a message is no evidence of blocking; sbmig never edits settings; a real `Blocked mirror` aborts without any LLM call
+- **Maven's HTTP repository blocker and the company settings.xml (v2.1z-ah; the settings shape corrected 2026-11-12 from the user's reading of the file)**: `maven-default-http-blocker` in a message is no evidence of blocking; sbmig never edits settings; a real `Blocked mirror` aborts with no LLM call
 - **The recipe run survives a project that does not build on JDK 21 as uploaded (2026-12-01, v2.1z-cr).**: ladder properties belong to the recipe run only; the shared local repository is never written; the failing plugin is read from `Failed to execute goal`
-- **The project as uploaded is built with the JDK it was written for, and "it compiled" is read from the build's own output (2026-12-03, v2.1z-dc).**: `build.asis_java_home` serves only the two as-is builds; "it compiled" = class files in the output folders; an empty comparison is `unknown`, never `ok`
+- **The project as uploaded is built with the JDK it was written for, and "it compiled" is read from the build's own output (2026-12-03, v2.1z-dc).**: `build.asis_java_home` serves only the two as-is builds; "it compiled" = class files in output folders; an empty comparison is `unknown`, never `ok`
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)**: a step that fails and lets the run go on owns a flag and a first report line; decode a pom with `pom_encoding` before any XML parser
 
 ### Intake refusals and bundled jars (`sbmig/analyze/struts1.py`, `sbmig/analyze/jar_coords.py`, `sbmig/core/urls.py`): read docs/notes/intake-checks.md first
-- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).**: the check runs at intake before any Maven call; evidence is content, not names; scanners stay linear and confined; ADF, build tool, Struts 1 in that order
+- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).**: the check runs at intake before any Maven call; evidence is content, not names; scanners stay linear and confined; order ADF, build tool, Struts 1
 - **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it is the same jar (2026-12-03, v2.1z-de).**: a name that has a version keeps today's answer; a repository jar replaces a bundled one only when every entry is equal; jar names go to no public service unasked
+- **A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15, v2.1z-ee).**: a registration or mappings alone stay traces; "cannot tell" is never traces; each why-sentence fits both ways
 
 ### Libraries, versions and the Boot target (`sbmig/loop/completion.py`, `sbmig/restructure/version_tidy.py`, `sbmig/build/target_boot.py`, `sbmig/report/libversion.py`, `knowledge/libraries/**`): read docs/notes/libraries-and-versions.md first
-- **After the build passes, versions the parent chain manages are not written (2026-12-01, v2.1z-cq).**: the build decides every removal; an edit the run cannot confirm is not made; rows are measured after the build; poms that cannot be put back = `unconfirmed`
+- **After the build passes, versions the parent chain manages are not written (2026-12-01, v2.1z-cq).**: the build decides every removal; an unconfirmable edit is not made; rows are measured after the build; poms that cannot be put back = `unconfirmed`
 - **An end-of-life library is finished, not only listed (2026-12-02, v2.1z-cs).**: no composite removes a `<version>` or touches shared management / properties; a management entry goes only on a COMPLETE tree; framework runs plan none of it
 - **A full migration replaces the javax-era JSTL in place, and the restructure's hand-over lines read in Korean (2026-12-02 night, v2.1z-cx).**: replace javax JSTL only in the pom that declares it; a new English hand-over line needs its Korean pattern; no sound-dependent particle after a value
 - **The Spring Boot version of a run is the one its parent chain manages, and the Spring Cloud train follows it (2026-12-03, v2.1z-cy).**: one function answers the Boot target, same version = byte-identical output; the Cloud train follows the Boot line; no project property may shadow the parent's train
-- **What sbmig says about a library is what it found and what it did (2026-12-03, v2.1z-db).**: Jakarta evidence only from `jakarta_api_floors.yml` rows read from jars; library sentences come from the final tree; never call a version the newest from memory
+- **What sbmig says about a library is what it found and what it did (2026-12-03, v2.1z-db).**: Jakarta evidence only from `jakarta_api_floors.yml` rows read from jars; library sentences come from the final tree; never call a version newest from memory
 
-### Restructure, layouts and packaging (`sbmig/restructure/**`, `sbmig/analyze/packaged.py`, `sbmig/loop/normalize_step.py`, `sbmig/build/class_provider.py`): read docs/notes/restructure.md first
+### Restructure, layouts and packaging (`sbmig/restructure/**`, `sbmig/analyze/packaged.py`, `sbmig/analyze/aggregator.py`, `sbmig/loop/normalize_step.py`, `sbmig/build/class_provider.py`): read docs/notes/restructure.md first
 - **The restructure deletes only what it accounts for, and what it keeps is outside the migrated build (2026-12-02, v2.1z-ct; part 1 of the work on projects without a root pom).**: a file leaves its place only with a recorded reason; kept files are outside the build (`Workspace.is_outside_build`); new readers use the workspace finders
 - **What the as-is build packaged is in what the result packages: a check (2026-12-02, v2.1z-cv; part 2 of the work on projects without a root pom).**: never a verdict; "missing" only for an entry really compared, else `unknown`; follow the file, not names and bytes; the project is never built or edited for it
 - **What the war plugin copied into the classes is still copied, and a declared context is imported only when the result is known to have it (2026-12-02, v2.1z-cw; part 3 of the work on projects without a root pom).**: translate webResources literally (a copy at build time), never write `<build><resources>`; import a context only when the result is known to have it
@@ -215,7 +217,8 @@ docs/notes/status-and-follow-ups.md.
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).**: a javax error's owner is found by class evidence, not a name; a missing `web.xml` registration is never silent; generated code must load in both containers
 - **The JSPs under `WEB-INF` are relocated all together or not at all (2026-12-03, v2.1z-dg).**: never keep one `WEB-INF` folder and move another; evidence is taken widely, never narrowed; without a reason everything moves as before
 - **A registration that returns without an error is not a mapping: a project servlet on `*.jsp` (2026-12-03, v2.1z-dh).**: `java -jar` is the main way a result runs: working only on an external Tomcat is a defect; the bean method's name differs from the class's bean name
-- **A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)**: `layout.boot_single_module: split` (default) sends a single-module Boot app through the layout split; module names come from the settings
+- **A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)**: `layout.boot_single_module: split` (default) splits it like other apps; module names come from the settings
+- **A top pom whose folder holds only its pom is left out of a rootless tree, and named (2026-12-15, v2.1z-ef).**: only where the tree is refused today; doubt = not pom-only; the file is never touched
 
 ### Framework projects: detection, reduced scope, floor (`sbmig/analyze/framework.py`, `sbmig/analyze/framework_floor.py`, `sbmig/loop/framework_floor_step.py`): read docs/notes/framework-projects.md first
 - **Framework projects (v2.1z-ak, 2026-11-15)**: the framework's real name and coordinates never enter the repo; a reduced run never touches a framework artifact's version or the parent
