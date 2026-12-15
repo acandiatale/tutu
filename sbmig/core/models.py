@@ -1961,6 +1961,98 @@ AdvisoryStatus = Literal["eol", "unmanaged", "incompatible", "superseded"]
 AdvisoryOutcome = Literal["replaced", "still-present", "unknown"]
 
 
+USAGE_TEXT_KEYS = ("adapter", "adapter_java", "adapter_xml", "adapter_todo", "direct", "declared", "auto",
+                   "unknown", "unknown_files", "mention", "partial", "as_left")
+USAGE_FILE_KEYS = ("adapter_java", "adapter_xml", "direct", "auto", "unknown_files", "mention")   # ``{files}``가 꼭 있는 문장
+# 사용 방식 기록이 있는 권고 문장을 보고서가 자르는 길이. 종류마다 MAX_SHOWN개, 120자 경로까지는 할 일과 의심 문장이 잘리지 않는다
+USAGE_TEXT_MAX = 4000
+
+
+class AdvisoryUsageSpec(BaseModel):
+    """권고 항목의 ``usage`` 절. 프로젝트가 라이브러리를 어떻게 쓰는지 가려 말할 패키지와 문장을 담는다.
+
+    `adapter_package` = Spring's own package for the library (removed upstream), `library_package` = the
+    library's package. `config_files` (file names in a classpath folder) and `auto_settings` (setting key names;
+    a name ending in `.` is a prefix) are the evidence that Spring Boot builds the adapter by itself; they count
+    only for a project that was a Spring Boot 2 application as uploaded (or one whose version is not known).
+    `mention_globs` (file name globs, never `*.java`) are read by the coarse pass beside every `*.xml`: a file
+    that names the adapter package where the precise scan cannot read it makes the case `unknown` (`mention`). Texts: `{files}` is the only placeholder
+    and is required in `USAGE_FILE_KEYS`; a `*_ko` text that is empty falls back to the English one. Contract:
+    docs/INTERFACES.md "v2.1z-eg"."""
+    adapter_package: str
+    library_package: str
+    config_files: list[str] = Field(default_factory=list)
+    auto_settings: list[str] = Field(default_factory=list)
+    mention_globs: list[str] = Field(default_factory=list)
+    adapter: str
+    adapter_java: str
+    adapter_xml: str
+    adapter_todo: str
+    direct: str
+    declared: str
+    auto: str
+    unknown: str
+    unknown_files: str
+    mention: str
+    partial: str
+    as_left: str
+    adapter_ko: str = ""
+    adapter_java_ko: str = ""
+    adapter_xml_ko: str = ""
+    adapter_todo_ko: str = ""
+    direct_ko: str = ""
+    declared_ko: str = ""
+    auto_ko: str = ""
+    unknown_ko: str = ""
+    unknown_files_ko: str = ""
+    mention_ko: str = ""
+    partial_ko: str = ""
+    as_left_ko: str = ""
+
+    def problems(self) -> list[str]:
+        """절의 문제 목록을 반환한다. 패키지 이름 모양, 자리표시자, 빈 문장을 본다. 문제가 없으면 빈 리스트다."""
+        import fnmatch
+        import re as _re
+        out: list[str] = []
+        pkg = _re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$")
+        for key in ("adapter_package", "library_package"):
+            if not pkg.match(getattr(self, key)):
+                out.append(f"{key} {getattr(self, key)!r} is not a dotted package name")
+        for name in self.config_files:
+            if not name or "/" in name or "\\" in name or "*" in name:
+                out.append(f"config_files entry {name!r} must be a plain file name")
+        for name in self.mention_globs:
+            if not name or "/" in name or "\\" in name or fnmatch.fnmatchcase("Example.java", name) \
+                    or name.lower().endswith(".java"):
+                out.append(f"mention_globs entry {name!r} must be a file name glob that is not *.java")
+        for name in self.auto_settings:
+            if not _re.match(r"^[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]+)*\.?$", name or ""):
+                out.append(f"auto_settings entry {name!r} must be a setting key name or a prefix ending in '.'")
+        for key in USAGE_TEXT_KEYS:
+            for k in (key, f"{key}_ko"):
+                text = str(getattr(self, k) or "")
+                if k == key and not text.strip():
+                    out.append(f"text {k} is empty")
+                    continue
+                if not text:
+                    continue
+                holes = set(_re.findall(r"\{([^{}]*)\}", text))
+                if holes - {"files"}:
+                    out.append(f"text {k} has unknown placeholder(s) {', '.join(sorted(holes - {'files'}))}")
+                if key in USAGE_FILE_KEYS and "files" not in holes:
+                    out.append(f"text {k} needs {{files}}")
+                if key not in USAGE_FILE_KEYS and "files" in holes:
+                    out.append(f"text {k} must not have {{files}}")
+        return out
+
+    def text(self, key: str, lang: str = "en") -> str:
+        """문장 하나를 반환한다. 한국어 문장이 비어 있으면 영어 문장이다."""
+        en = " ".join(str(getattr(self, key) or "").split())
+        if lang != "ko":
+            return en
+        return " ".join(str(getattr(self, f"{key}_ko") or "").split()) or en
+
+
 class LibraryAdvisory(BaseModel):
     """knowledge/libraries/advisories.yml의 권고 항목 하나를 담는 데이터 클래스.
     회사가 추가한 항목은 advisories.extra_files에서 읽어 id 기준으로 합친다."""
@@ -1985,6 +2077,47 @@ class LibraryAdvisory(BaseModel):
     summary_ko: str = ""
     followup_ko: str = ""
     replacement_ko: str = ""                       # `replacement`가 좌표가 아닌 자유 문장일 때만 쓴다
+    # 프로젝트가 라이브러리를 어떻게 쓰는지 가려 말하는 절. 없으면 권고 문장을 지금처럼 보여 준다.
+    # 잘못된 절은 카탈로그가 문제로 적고 이 절만 뺀다
+    usage: Optional[AdvisoryUsageSpec] = None
+
+
+UsageCase = Literal["adapter", "direct", "declared", "unknown"]
+
+
+class AdvisoryUsage(BaseModel):
+    """실행이 끝난 트리에서 읽은, 프로젝트가 권고 라이브러리를 쓰는 방식. 보고서는 이 기록만 읽는다.
+
+    `case`: `adapter` (a file names the adapter package), `direct` (no adapter, a file names the library's
+    package; the adapter scan was complete), `declared` (neither, both scans complete), `unknown` (the adapter
+    scan was incomplete and found nothing, a file names the adapter where the precise scan could not read it
+    (`incomplete` holds `adapter-mentioned`), or a declared verdict could not be made complete). File lists hold at
+    most `USAGE_FILES_KEPT` paths each; `counts` has the full numbers. `auto_files` are the Spring Boot
+    auto-configuration evidence (configuration files and settings files by path; never a setting value).
+    `text` / `text_ko` are the assembled case sentences the reports show. Contract: docs/INTERFACES.md
+    "v2.1z-eg"."""
+    case: UsageCase
+    adapter_java: list[str] = Field(default_factory=list)
+    adapter_xml: list[str] = Field(default_factory=list)
+    library_java: list[str] = Field(default_factory=list)
+    library_xml: list[str] = Field(default_factory=list)
+    auto_files: list[str] = Field(default_factory=list)
+    mention_files: list[str] = Field(default_factory=list)   # 어댑터 이름이 있지만 정밀 검사가 읽지 못한 파일
+    counts: dict[str, int] = Field(default_factory=dict)
+    incomplete: str = ""                           # 모든 파일을 확인하지 못한 이유. 쉼표로 잇는다
+    mention_incomplete: str = ""                   # 거친 검사가 끝까지 보지 못한 이유. 문장은 바뀌지 않는다
+    capped: list[str] = Field(default_factory=list)   # 상한에 걸린 목록(adapter, library, auto, mention). 수 없이 "등"으로 쓴다
+    as_left: bool = False                          # 멈춘 실행이 남긴 트리를 읽었다
+    text: str = ""
+    text_ko: str = ""
+
+    @property
+    def follow_shown(self) -> bool:
+        """권고의 할 일 문장을 지금처럼 보여 줄 경우면 True를 반환한다. 어댑터를 쓰거나 확인하지 못한 경우다."""
+        return self.case in ("adapter", "unknown")
+
+
+USAGE_FILES_KEPT = 50                              # 기록에 남기는 파일 경로 수(종류마다)
 
 
 class LibraryLeftover(BaseModel):
@@ -2033,6 +2166,16 @@ class AdvisoryFinding(BaseModel):
     summary_ko: str = ""
     followup_ko: str = ""
     replacement_ko: str = ""
+    # 프로젝트가 이 라이브러리를 쓰는 방식(권고에 usage 절이 있을 때만). 없으면 지금처럼 보여 준다. 예전 보고서에는 없다
+    usage: Optional[AdvisoryUsage] = None
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler: Any) -> dict[str, Any]:
+        # usage가 없는 권고의 report.json이 달라지지 않도록 키를 뺀다
+        data = handler(self)
+        if isinstance(data, dict) and data.get("usage") is None:
+            data.pop("usage", None)
+        return data
 
     @property
     def replaced(self) -> bool:

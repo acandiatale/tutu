@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Iterable, Optional
 
 from sbmig.analyze import packaged
-from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview
+from sbmig.core.models import AdvisoryFinding, BlockedItem, BuildError, RunReport, StructureReview, USAGE_TEXT_MAX
 from sbmig.errors.entries import resolved_text
 from sbmig.fwconvert.carry import IN_RESULT as IN_RESULT_KEYS
 from sbmig.fwconvert.carry import NOT_SCANNED, REGISTERED_TWICE
@@ -3453,7 +3453,10 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
         outcomes = {"replaced": tr(lang, "✅ replaced"), "still-present": tr(lang, "⚠ still present")}
         for f in findings:
             nxt = f.followup or f.summary
-            if f.replacement:
+            u = f.usage                             # 사용 방식을 읽은 권고는 그 문장을 앞에 둔다
+            if u is not None and u.text:
+                nxt = f"{u.text} {nxt}".strip() if u.follow_shown else u.text
+            if f.replacement and (u is None or u.case != "declared"):
                 # 이번 실행이 적용한 버전이 있으면 권고 문장의 버전 대신 그 버전을 보여 준다
                 applied = run_version(r, f)
                 rep_v = (f.replacement_version or "") if not applied else \
@@ -3463,7 +3466,7 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
             docs = ", ".join(f"[{i}]({d})" for i, d in enumerate(f.docs[:3], 1)) or "-"
             outcome = outcomes.get(f.outcome, f.outcome)
             L.append(f"| **{_cell(f.library, 60)}** | {_cell(f.detected_version or '-', 40)} | {f.status} | "
-                     f"{_cell(_what_we_did(f, lang, r), 300)} | {outcome} | {_cell(nxt, 400)} | {docs} |")
+                     f"{_cell(_what_we_did(f, lang, r), 300)} | {outcome} | {_cell(nxt, 400 if u is None else USAGE_TEXT_MAX)} | {docs} |")
         L.append("")
         L += completion_lines(r, lang)
     if h is not None and h.merge_conflicts:
@@ -3480,8 +3483,14 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
         items = [operator_checks_item(len(r.operator_checks)), *items]
     if items:
         # HTTP 차단 줄은 짧게 자르지 않는다. 운영자가 settings 경로 두 개를 보고 다시 입력한다
-        L += [f"{i}. {_cell(tr_line(lang, x), 1000 if x.startswith(HTTP_BLOCKED_PREFIX) else 500)}"
-              for i, x in enumerate(items, 1)]
+        # 사용 방식 기록이 있는 권고 줄은 할 일과 의심 문장이 잘리지 않게 길게 둔다
+        heads = tuple(f"{f.title}: " for f in findings if f.usage is not None)
+
+        def cap(x: str) -> int:
+            if x.startswith(HTTP_BLOCKED_PREFIX):
+                return 1000
+            return USAGE_TEXT_MAX if heads and x.startswith(heads) else 500
+        L += [f"{i}. {_cell(tr_line(lang, x), cap(x))}" for i, x in enumerate(items, 1)]
     else:
         L.append(tr(lang, "Nothing beyond the usual review — the migrated project builds with the versions above."))
     L.append("")

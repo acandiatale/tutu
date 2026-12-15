@@ -16,7 +16,7 @@ from typing import Any, Iterable, Optional
 from sbmig.analyze import packaged
 from sbmig.analyze.framework_libs import is_kept_line
 from sbmig.analyze.pom_only import POM_ONLY_LINE_RE
-from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, VersionChange
+from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, USAGE_TEXT_MAX, VersionChange
 
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
                   replacement_declared, replacement_in_tree, rows_left, settings_rows, to_replace, touched,
@@ -3048,6 +3048,9 @@ def _version_moved(f: AdvisoryFinding, report: Optional[RunReport]) -> bool:
     return fact is not None and fact.state in ("changed", "managed", "mixed")
 
 
+USAGE_REP_KO = "권장하는 대체 라이브러리"          # 직접 쓰는 경우의 대체 라이브러리 이름표
+
+
 def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optional[RunReport] = None) -> str:
     """라이브러리 권고 하나를 확인해 주세요 항목으로 만든다.
     머리 줄은 권고 제목과 이번 전환에서 한 일이다. 하위 목록은 대체 라이브러리, 설명, 남은 부분, 설정 파일, 할 일,
@@ -3055,11 +3058,16 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
 
     With `report`, what the run did comes from `eol.advisory_state` (the same state the English table and the
     completion section use); without it, from the outcome alone as before v2.1z-cs. A replacement that the
-    Handover shows already added is never pointed at as something still to do."""
+    Handover shows already added is never pointed at as something still to do. A usage record (v2.1z-eg) adds
+    the sub 사용 현황 right after 설명; for `direct` and `declared` the follow-up is not shown as 할 일, `direct`
+    names the replacement as a recommendation and `declared` does not name it."""
     title = " ".join((f.title_ko or f.title or f.library or f.advisory_id or "").split())
     lead = [f"**{_cell(_sentence(title), 300)}**"]
     summary = (f.summary_ko or "").strip() or (f.summary or "").strip()
     follow = (f.followup_ko or "").strip() or (f.followup or "").strip()
+    usage = f.usage if f.usage is not None and (f.usage.text_ko or f.usage.text) else None
+    if usage is not None and not usage.follow_shown:
+        follow = ""                             # 직접 쓰거나 선언만 한 경우에는 권고의 할 일을 할 일로 보여 주지 않는다
     state = advisory_state(report, f) if report is not None else ("replaced" if f.outcome == "replaced" else "kept")
     left = rows_left(report, f) if report is not None else []
     held = held_entries(completion_for(report, f)) if report is not None else {}
@@ -3091,7 +3099,11 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
         if f.outcome != "still-present":
             kept = "전환 후에도 남아 있는지는 확인하지 못했습니다. " + kept
         rep_there = bool(_replacement_text(f)) and not _run_applied_replacement(f, report)
-        if rep_there and follow:
+        if usage is not None and usage.case == "direct":
+            kept += f" 교체할 때 쓸 라이브러리는 아래 「{USAGE_REP_KO}」에 있습니다." if rep_there else ""
+        elif usage is not None and usage.case == "declared":
+            pass
+        elif rep_there and follow:
             kept += " 아래 「대체할 라이브러리」로 바꾸고 「할 일」을 확인해 주세요."
         elif rep_there:
             kept += " 아래 「대체할 라이브러리」로 바꿔 주세요."
@@ -3109,12 +3121,18 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
     elif rep and _version_moved(f, report):
         # 권고 라이브러리 자신의 버전을 권고하는 경우다. 교체한 라이브러리가 아니다
         subs.append(f"권고하는 버전: {_cell(rep, 300)}")
+    elif rep and usage is not None and usage.case == "declared":
+        pass                                    # 선언만 한 경우에는 바꿀 라이브러리를 보여 주지 않는다
+    elif rep and usage is not None and usage.case == "direct":
+        subs.append(f"{USAGE_REP_KO}: {_cell(rep, 300)}")
     elif rep:
         declared = replacement_declared(report, f) if report is not None else None
         done = in_tree or (declared is None and f.outcome == "replaced")
         subs.append(f"{'교체한' if done else '대체할'} 라이브러리: {_cell(rep, 300)}")
     if summary:
         subs.append(f"설명: {_cell(_sentence(summary), ITEM_CHARS)}")
+    if usage is not None:
+        subs.append(f"사용 현황: {_cell(usage.text_ko or usage.text, USAGE_TEXT_MAX)}")
     if rows:
         subs.append(_cell(_leftovers_sub(rows), ITEM_CHARS))
     subs += [_cell(x, ITEM_CHARS) for x in _held_subs(held_rows, held)]

@@ -67,6 +67,35 @@
       {
         "id": "spring-cloud-bom",
         "outcome": "replaced"
+      },
+      {
+        "id": "ehcache2",
+        "outcome": "still-present",
+        "usage": {
+          "case": "direct",
+          "adapter_java": [],
+          "adapter_xml": [],
+          "library_java": [
+            "module/comp-jar/src/main/java/com/example/orders/service/LegacyOrderCache.java"
+          ],
+          "library_xml": [],
+          "auto_files": [],
+          "mention_files": [],
+          "counts": {
+            "adapter_java": 0,
+            "adapter_xml": 0,
+            "library_java": 1,
+            "library_xml": 0,
+            "auto_files": 0,
+            "mention_files": 0
+          },
+          "incomplete": "",
+          "mention_incomplete": "",
+          "capped": [],
+          "as_left": false,
+          "text": "No Java file and no Spring XML bean definition of the project uses Spring's adapter; its own files use Ehcache 2 (`net.sf.ehcache`) directly: `module/comp-jar/src/main/java/com/example/orders/service/LegacyOrderCache.java`. This migration does not require changing that code; the library is end of life, so replacing it is recommended.",
+          "text_ko": "이 프로젝트의 Java 파일과 Spring XML 빈 정의 중에는 Spring의 어댑터를 쓰는 곳이 없고, 코드에서 Ehcache 2(`net.sf.ehcache`)를 직접 씁니다: `module/comp-jar/src/main/java/com/example/orders/service/LegacyOrderCache.java`. 이번 전환 때문에 이 코드를 바꿔야 하는 것은 아닙니다. 다만 라이브러리가 지원 종료 상태이므로 교체를 권장합니다."
+        }
       }
     ],
     "handover": {
@@ -74,7 +103,8 @@
       "spring_boot_after": "4.1.0",
       "from_here_contains": [
         "regex:(?i).*hystrix.*",
-        "regex:(?i).*net\\.sf\\.ehcache:ehcache pinned at 2\\.10\\.\\S+.*"
+        "regex:(?i).*net\\.sf\\.ehcache:ehcache pinned at 2\\.10\\.\\S+.*",
+        "regex:Ehcache 2 — .*: No Java file and no Spring XML bean definition of the project uses Spring's adapter; its own files use Ehcache 2 \\(`net\\.sf\\.ehcache`\\) directly: `module/comp-jar/src/main/java/com/example/orders/service/LegacyOrderCache\\.java`\\. This migration does not require changing that code; the library is end of life, so replacing it is recommended\\. \\(replacement: .*"
       ],
       "removed_contains": [
         "io.springfox:springfox-boot-starter",

@@ -369,6 +369,7 @@ class AdvisoryExpect(BaseModel):
     recipe_source: Literal["plan", "advisory", "none"] | None = None
     outcome: Literal["replaced", "still-present", "unknown"] | None = None
     replacement: str | None = None
+    usage: dict | None = None          # v2.1z-eg: the finding's usage record, compared whole
 
 
 class HandoverExpect(BaseModel):

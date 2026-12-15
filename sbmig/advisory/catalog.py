@@ -4,7 +4,9 @@ Files are merged by id from ``knowledge/libraries/advisories.yml`` and ``advisor
 file wins, so a company file can override an entry. A missing file leaves an info log and is skipped. Read
 through ``load_advisories`` by ``evaluate_advisories``, ``verify_advisories`` and ``sbmig advisories``.
 Company specifics live in the YAML only. An entry carries library, artifacts, replacement and follow-up; no
-recipe is run. Leftover ``policy`` / ``recipes`` keys in a company file are ignored.
+recipe is run. Leftover ``policy`` / ``recipes`` keys in a company file are ignored. An optional ``usage``
+block (`AdvisoryUsageSpec`, v2.1z-eg) that does not validate is named in ``load_problems`` and dropped alone;
+the entry stays. ``check`` also names a usage text without its Korean twin.
 
 File schema (version 1): `{version: 1, advisories: [LibraryAdvisory …]}`, see
 `sbmig.core.models.LibraryAdvisory` and docs/ADVISORIES.md.
@@ -19,7 +21,7 @@ import yaml
 from pydantic import ValidationError
 
 from sbmig.core.config import Config
-from sbmig.core.models import CaseType, LibraryAdvisory
+from sbmig.core.models import USAGE_TEXT_KEYS, AdvisoryUsageSpec, CaseType, LibraryAdvisory
 
 log = logging.getLogger("sbmig.advisory")
 
@@ -83,6 +85,12 @@ class AdvisoryCatalog:
                     self.load_problems.append(f"{source}: advisory {raw.get('id', i)}: bad applies_to "
                                               f"{', '.join(bad)} (known: {', '.join(sorted(_CASE_VALUES))})")
                     raw = {**raw, "applies_to": [v for v in raw["applies_to"] if str(v) in _CASE_VALUES]}
+            if isinstance(raw, dict) and raw.get("usage") is not None:
+                bad_usage = _usage_problems(raw.get("usage"))
+                if bad_usage:
+                    self.load_problems.append(f"{source}: advisory {raw.get('id', i)}: usage dropped: "
+                                              + "; ".join(bad_usage))
+                    raw = {k: v for k, v in raw.items() if k != "usage"}
             try:
                 entry = LibraryAdvisory.model_validate(raw)
             except ValidationError as e:
@@ -138,7 +146,23 @@ class AdvisoryCatalog:
                     problems.append(f"advisory {e.id}: artifact pattern {a!r} must be 'group:artifact-glob'")
             if e.notes and not cfg.resolve_path(e.notes).is_file():
                 problems.append(f"advisory {e.id}: notes file {e.notes} does not exist")
+            if e.usage is not None:
+                missing = [f"{k}_ko" for k in USAGE_TEXT_KEYS if not str(getattr(e.usage, f"{k}_ko") or "").strip()]
+                if missing:
+                    problems.append(f"advisory {e.id}: usage has no Korean text for {', '.join(missing)}")
         return problems
+
+
+def _usage_problems(raw: Any) -> list[str]:
+    """권고 항목의 ``usage`` 절을 검사해 문제 목록을 반환한다. 문제가 있으면 그 절만 뺀다."""
+    if not isinstance(raw, dict):
+        return ["must be a mapping"]
+    try:
+        spec = AdvisoryUsageSpec.model_validate(raw)
+    except ValidationError as e:
+        return [f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()]
+    unknown = sorted(set(raw) - set(AdvisoryUsageSpec.model_fields))
+    return ([f"unknown key(s) {', '.join(unknown)}"] if unknown else []) + spec.problems()
 
 
 def load_advisories(cfg: Config) -> AdvisoryCatalog:

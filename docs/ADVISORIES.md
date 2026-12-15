@@ -13,7 +13,8 @@ Files:
 
 - `knowledge/libraries/advisories.yml` — the curated list (67 entries).
 - `sbmig/advisory/` — `catalog.py` (load + merge), `evaluate.py` (match + follow-ups), `hints.py` (script-prompt
-  hints), `verify.py` (final outcome), `cli.py` (`sbmig advisories`).
+  hints), `verify.py` (final outcome), `usage.py` (how the project uses the library, for an entry with `usage:`),
+  `cli.py` (`sbmig advisories`).
 - `knowledge/notes/*.md` — migration notes; an advisory's `notes:` points at one.
 
 ## File format (version 1)
@@ -39,6 +40,14 @@ advisories:
     summary_ko: 무엇이 문제이고 무엇으로 바꾸는지, 두세 문장
     followup_ko: 담당 팀이 할 일과 확인할 것을 문장으로
     replacement_ko: ""                 # only when `replacement` is free text, not a plain coordinate
+    usage:                             # optional: say which case the project is in (today only ehcache2)
+      adapter_package: org.springframework.cache.ehcache   # Spring's own package for the library
+      library_package: net.sf.ehcache                      # the library's package
+      config_files: [ehcache.xml]      # file names in a classpath folder that let Spring Boot build the adapter
+      auto_settings: [spring.cache.ehcache.]   # setting key names (a name ending in "." is a prefix)
+      mention_globs: ["*.kt", "*.groovy", spring.factories]   # files the coarse pass reads (never *.java)
+      adapter: one sentence per case …  # + adapter_java, adapter_xml, adapter_todo, direct, declared, auto,
+                                        #   unknown, unknown_files, mention, partial, as_left; each with a *_ko twin
 ```
 
 The model is `LibraryAdvisory` in `sbmig/core/models.py`; a `policy` / `recipes` key left in a file is ignored. An
@@ -51,6 +60,26 @@ entry has the first three, and `replacement_ko` where `replacement` is free text
 empty strings and the report shows the English text. They are written for the owning team in polite workplace Korean
 (합니다체, "~해 주세요" for actions); coordinates, annotations, property keys, class / method names, URLs and versions
 stay exactly as in the English text. The script-prompt hints keep using the English fields.
+
+**`usage:`** (model `AdvisoryUsageSpec`) lets an item say how the project uses the library, read from the files of the
+tree the run leaves (`sbmig/advisory/usage.py`, through the scanner `sbmig/analyze/framework_libs.py adapter_uses`
+for Java files and Spring XML bean definitions, and a coarse pass of its own over the other `*.xml` text outside
+comments and the `mention_globs` files): `adapter` (a Java file or a Spring XML bean names `adapter_package`),
+`direct` (none does, the scan was complete, a file names `library_package`), `declared` (neither, both scans
+complete) or `unknown` (the coarse pass found the adapter's name where the precise scan cannot read it: the
+`mention` sentence; or the adapter scan was incomplete and found nothing, or nothing was found by a scan that was
+incomplete). The texts are `adapter`, `adapter_java`, `adapter_xml`, `adapter_todo`, `direct`, `declared`, `auto`,
+`unknown`, `unknown_files`, `mention`, `partial`, `as_left` and their `_ko` twins `adapter_ko` … `as_left_ko` (an
+empty `_ko` falls back to English). `{files}` is the only placeholder: required in `adapter_java`, `adapter_xml`,
+`direct`, `auto`, `unknown_files`, `mention`, refused elsewhere; it becomes at most 5 paths as code spans, then "and N
+more" / 「외 N개」, or " and more" / 「 등」 without a number when that list's scan hit a cap. A `mention_globs` glob
+that ends in `.java` or holds `/` is refused. The `auto` sentence is for a project that was a Spring Boot application
+below Spring Boot 3 (or on a version that cannot be read) as uploaded and holds a `config_files` file in a
+classpath folder or a settings file with an `auto_settings` key (key names only, a value is never kept): it replaces
+`declared` and follows `direct`. A block that does not validate (a missing text, an unknown key, a bad package name, a
+misplaced placeholder) is named in the catalog's load problems and dropped alone; the entry stays and renders as an
+entry without the block. `sbmig advisories check` also names a text without its Korean twin. Every sentence lives
+here; the Python code knows only the mechanism. Contract: `docs/INTERFACES.md` "v2.1z-eg".
 
 **No text claims a release's currency from memory.** A sentence never names a version as the newest or current
 release (it stops being true the day the library publishes again): it names the line ("the 7.x line",
@@ -87,13 +116,19 @@ When the run itself put the replacement coordinates into the result, the report 
    `replaced` (gone, or at / above `resolved_min_version`), `still-present`, or `unknown` (re-scan failed).
 5. **Attribute.** Successful applied LLM scripts whose prompt carried the hint fill the finding's
    `llm_fixed_files` / `llm_fix_notes`.
-6. **Handover.** `followups_for(findings)` gives one sentence per finding, not-replaced first; the report's Handover
+6. **Handover.** `followups_for(findings)` gives one sentence per finding, not-replaced first: "<title>:
+   <followup>" plus the replacement, or, for a finding with a usage record (`AdvisoryFinding.usage`, read once at the
+   end of the run; journal `advisory_usage`), "<title>: <case sentence>" followed by the follow-up only for `adapter`
+   and `unknown`, by the replacement as the recommendation's target for `direct`, and by nothing for `declared`. The
+   English table cell and "From here on" use the same rule. The report's Handover
    section lists them first in "from here on", then the files the LLM rewrote for each library (review them), the
    versions carried over from the as-is build (`advisories.report_carried_over`), and the other follow-ups, capped at
    `advisories.max_from_here` lines. In the Korean report (`report.language: ko`, the requester's guide) each finding
    is one item at the top of 「확인해 주세요」, built from the finding itself: the Korean title sentence, what the run
-   did, then 대체할 라이브러리 / 설명 / 할 일 / 수정한 파일 / 문서 (`title_ko`, `summary_ko`, `followup_ko`,
-   `replacement_ko`; the English texts when a Korean one is empty). What the run did is read from the final poms (the versions
+   did, then 대체할 라이브러리 / 설명 / 사용 현황 / 할 일 / 수정한 파일 / 문서 (`title_ko`, `summary_ko`, `followup_ko`,
+   `replacement_ko`; the English texts when a Korean one is empty). 사용 현황 is the usage record's Korean text, shown
+   only with a record; for `direct` and `declared` the follow-up is not shown as 할 일, `direct` labels the replacement
+   권장하는 대체 라이브러리 and `declared` shows none. What the run did is read from the final poms (the versions
    table): "kept at the as-is version" only when they still hold it; a version a pre-try, a fix, the review or the
    version tidy changed is named with both versions and who changed it, a version the parent / a BOM decides now
    is said so, outcomes that differ by module are each named, and a failed final build is said

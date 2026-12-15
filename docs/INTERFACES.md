@@ -20,7 +20,7 @@ type: `sbmig/core/models.py`, `sbmig/core/interfaces.py`, `sbmig/core/config.py`
 | verify & script fix loop | Base "Fix-loop invariants"; v2 "Script fix loop (L)", "Script contract (S)", "As built (step 1)"; v2.1d (versions, operator checks), v2.1l / v2.1m pre-tries, v2.1r (file locks), v2.1y (declines, idempotency), v2.1z (ladder caps, case keys), v2.1z-e (jakarta discovery), v2.1z-i, v2.1z-n, v2.1z-y, v2.1z-z, v2.1z-aa; v2.1z-ak (reduced run: as-is chain facts, framework guard); v2.1z-av (stop around the final build, the last unhelpful try rolled back, `repository_unreachable`, cut answers, managed versions per parent); v2.1z-bo (stop request and time budget checked before every LLM request, `llm_ask_skipped`); v2.1z-bp (the remediation's 60 s loop minimum checked by the graph only); v2.1z-br (the framework guard rejects an attempt it cannot check, a builder keyword decided by the callee's signature: `sbmig/loop/callee.py`); v2.1z-by (the earlier fix in the prompt), v2.1z-bz (trade-back), v2.1z-cb (an error's place: file, else module); v2.1z-db (a Jakarta API dependency is Jakarta evidence only at a version that carries `jakarta.*`); v2.1z-dd (the library of the class on a failing line: a `web.xml` filter / servlet / listener from a library) |
 | cases & KB | v2 intro + "Script KB (K)"; Base "KB plumbing"; v2.1e (learning records), v2.1f (probable fixers), v2.1z (masked case keys), v2.1z-ae / v2.1z-af (several pods on one KB), v2.1z-ai (rule versions, member-symbol keys, re-sign, exact-key guard); v2.1z-ca (a version that took part in a round trip: credit `round_trip`, never reused on its own) |
 | LLM gateway | Base "LLM client tier and adapter seams"; v2.1z-m (agent gateway, token exchange), v2.1z-n, v2.1z-o, v2.1z-p (case thread), v2.1z-q, v2.1z-x, v2.1z-af (busy wait, auth retries) |
-| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out); v2.1z-ed (the stop reason is the first item of 「확인해 주세요」) |
+| report & result line | Base "Report and the result line", "Advisories and the Handover"; v2 "As built (step 1)" (`review=`); v2.1d (`major=`); remediations (`remediation=`); v2.1z-ak (`scope=`, the framework block); v2.1z-bl (`llm=` includes the remediation's fix-loop calls); v2.1z-ck (a framework run whose conversion is done reads as done in the result cell; `exit=` / `build=` unchanged); v2.1z-cp (`build=` says what the final build did; `RunReport.build_passed`); v2.1z-cq (the version tidy after the last build; `RunReport.version_tidy`); v2.1z-db (an advisory library's version sentence from the final tree; "the build passed" only by `report_build_ok`; the as-is `web.xml` version); v2.1z-dd (flag `webxml-registration-disabled`, one hand-over line per registration left commented out); v2.1z-ed (the stop reason is the first item of 「확인해 주세요」); v2.1z-eg (the `ehcache2` item says which case the project is in: `AdvisoryFinding.usage`, journal `advisory_usage`) |
 | fleet | Base "Fleet" |
 | web app | Base "Graph engine", "Web app"; v2.1z-w (page, server-chosen configs), v2.1z-ae (queue / slots on the page), v2.1z-af (page re-attach), v2.1z-aj (run flows, page header); v2.1z-ak (framework label, skipped stages); v2.1z-ao (admin page `/admin`: token usage per project, log ZIPs); v2.1z-au (the code-change view: artifact `codediff/`, `/api/runs/{id}/codediff`, the page block); v2.1z-av (cross-site requests refused, the free-space floor for uploads, unpacking limits); v2.1z-bg (report view); v2.1z-bl (two report previews, 고급 설정 and the other-files list gone, LLM counts); v2.1z-bm (the hidden controls are not sent); v2.1z-bo (admin page: 「일부 알 수 없음」 / cost 「알 수 없음」 for unknown remediation usage, `remediation_llm_usage_unknown`); v2.1z-bp (the run cost = the priced rows with 「일부 알 수 없음」, 「알 수 없음」 only when nothing is priced); v2.1z-br (`GET /api/runs` never answers 500 because of one run, no list refresh while the tab is hidden, no `run_dir` in the status JSON, the report view linear in a line's length); v2.1z-bs (a non-finite number in a run file is sent as `null` by the single-run status, the upload answer, the code-change routes, the admin usage and the event stream's `status` event: `sbmig/web/jsonsafe.py`; `status()` reads `report.json` once); v2.1z-bt (result ZIPs received as `<project>-migration.zip` / `<project>-remediation.zip`: `contract.zip_download_name`, `zip_name` in both statuses); v2.1z-ch (the admin page's log ZIP of one run carries `logs/`, the reports, the error list and the state files); v2.1z-ck (`conversion_complete` in the run status, the page's 완료, the admin result word `converted`); v2.1z-dj (the question 「… 프레임워크 프로젝트인가요?」 before the picker of the framework way); v2.1z-ds (company SSO sign-on: `SBMIG_SSO_*`, the guard, `/valid`, `sbmig sso-probe`); v2.1z-ed (a stopped run's line under the step bar in Korean; a remediation that did not start drawn 「하지 않음」: `graph_node_end` `not_started`) |
 | Job mode (Main / Worker, slots, env pins) | v2.1z-z "k8s Job dispatch mode", v2.1z-ab (kubeconfig, template ConfigMap), v2.1z-ac (Main ↔ Worker contract), v2.1z-ad (end confirmation, ownership, env pins, write-time redaction), v2.1z-ae (parallel slots), v2.1z-af, v2.1z-aq (a build pod that does not start: stop, the reason notice); v2.1z-av (the build identity, pins taken at Job creation, the resume attempt) |
@@ -15228,3 +15228,225 @@ one test per surviving mutant of the review (Y2), each killing it: `test_y2_no_d
 test pinning Y5's text. From review 2: `test_z1_a_pom_the_parser_skipped_leaves_nothing_out`,
 `test_z2_an_artifact_id_that_is_an_expression_is_not_pom_only`, `test_z3_the_byproduct_names_are_read_once_per_question`
 (`tests/analyze/test_pom_only.py`).
+
+## v2.1z-eg — the general Ehcache 2 notice says which case the project is in
+
+**Why.** The advisory `ehcache2` (`knowledge/libraries/advisories.yml`) fires when a pom declares `net.sf.ehcache:*`
+or a project class names `net.sf.ehcache` / `org.springframework.cache.ehcache`. Its follow-up told every such
+project to replace `EhCacheCacheManager`, rewrite `ehcache.xml` and drop `net.sf.ehcache`. A requester asked whether
+the library has to be replaced. The answer depends on how the project uses it, and one text served three different
+situations: only a project that names Spring's removed adapter package must change; a project that uses Ehcache 2
+directly is not forced to change by the migration; a project that only declares the dependency has nothing of its
+own code to change. v2.1z-eb made this cut for a framework run (the library the framework runs on is kept out and
+said so); this section does the same for every other run that shows the advisory: a plain migration, a conversion
+result, a framework run whose `framework.runs_on` does not list the library. Each item now says the case it read.
+
+### The rule
+
+**Where.** Only where the `ehcache2` item is shown today, and only for an advisory whose knowledge entry carries a
+`usage:` block (today only `ehcache2`). A run without the finding, a framework run in which v2.1z-eb keeps the
+library out (no finding remains), a replaced finding and an advisory without the block are unchanged byte for byte.
+
+**What is read.** `Orchestrator._advisory_usage` (inside `_finalize_advisories`, after `verify_advisories` and before
+`followups_for`) calls `sbmig/advisory/usage.py` `apply_usage(findings, ws, cfg, profile, flags=…, as_left=…)` for
+the findings that are not `replaced`. The tree read is the run's workspace as the run leaves it: for a plain run the
+migrated tree, for a conversion the generated project, for a stopped run the tree as it stopped (`as_left` is
+`guide_ko._aborted(report)`, and the item says so). It is computed once; the renderers read only the record. The
+scanner is v2.1z-eb's `sbmig/analyze/framework_libs.py` `adapter_uses` (Spring XML bean classes, then Java names
+outside comments and strings; its per-kind budgets, size caps, link rules; it never raises), asked twice:
+`usage.adapter_package` and `usage.library_package`; that precise scanner is not changed. Beside it there is one
+coarse pass of this section's own, `usage.mention_scan` (below), which never reads `*.java` and is never part of
+`adapter_uses`. A tree whose root cannot be listed (`unreadable-tree` with nothing found) gives no record and no case
+sentence; an error in the step gives no record.
+
+**The coarse pass** (`mention_scan(ws, spec)`, run only when the precise scan found no adapter use): it reads every
+build `*.xml` file (the build's files as `framework_libs._candidates` lists them: no `pom.xml`, nothing outside the
+build) and looks for the adapter package OUTSIDE XML comments (`outside_xml_comments`: one linear loop that takes whichever
+of `<!--` and `<![CDATA[` comes first; a CDATA section is text, so a `<!--` inside it starts no comment, and
+an unterminated CDATA section is text to the end of the file; an unterminated `<!--` runs to the end of the file), so a file that does not parse, a root that is not `<beans>`, or the name in a
+value or any other text is found; and every build file whose name matches the entry's `mention_globs` (`*.kt`,
+`*.groovy`, `spring.factories`; never a `*.java` file), where any occurrence counts. Its own caps:
+`MENTION_MAX_FILES` (4000) files, `MENTION_MAX_BYTES` (64 MiB) in all, `MENTION_FILE_KB` (16 MiB) per file (a larger
+file is not read); links and files that are not regular files are not read (`read_xml_bytes`); it never raises; it
+keeps paths only. A file found makes the case `unknown` with the `mention` sentence (below) instead of the "not every
+file could be read" sentence, and `incomplete` gets the token `adapter-mentioned`. A cap hit or an unreadable file
+of this pass that found nothing changes no case and no sentence; its reasons go to `mention_incomplete` only (the
+sentences name what was read: Java files and Spring XML bean definitions).
+
+**The cases** (`usage_case`):
+
+| Case | When | What the item says |
+|---|---|---|
+| `adapter` | a file names `org.springframework.cache.ehcache` | names the Java files (do not compile on Spring 6+) and the Spring XML files that use it as a bean class (the application does not start), says these beans must be replaced; the general follow-up stays as today |
+| `direct` | the adapter scan was COMPLETE and found nothing, the coarse pass found nothing; a file names `net.sf.ehcache` | no Java file and no Spring XML bean definition uses Spring's adapter; names those files; the migration does not require changing that code; replacing the library is recommended (end of life). The general follow-up is not shown; the replacement is named as the recommendation's target |
+| `declared` | both scans complete, the coarse pass found nothing, nothing found | no Java file and no Spring XML bean definition uses the adapter or `net.sf.ehcache`; only the dependency is declared, sbmig found nothing in the project's own code to change; check whether another library needs it before removing the dependency. No follow-up, no replacement |
+| `unknown` | the coarse pass found the adapter package where the precise scan cannot read it (the `mention` sentence names those files; `incomplete` holds `adapter-mentioned`); or the adapter scan was incomplete and found nothing (H2); or nothing names the adapter and the library scan, or the Spring Boot evidence scan of a Boot application, was incomplete while nothing was found | the case could not be told; the general follow-up stays as today; the files that name `net.sf.ehcache`, when some were found, are listed (`unknown_files`) |
+
+Doubt: a name found where the scanner cannot read it is doubt, not absence (`mention`). An incomplete scan that still found the case (or a `mention` case with another reason) adds `partial` ("Not every file of the project could be
+checked."); `unknown` never says "no file names it". A stopped run adds `as_left`. No sentence says the code runs,
+works or compiles on the target.
+
+**Spring Boot creates the cache manager by itself (H1).** When the project AS UPLOADED was a Spring Boot application
+BELOW Spring Boot 3 or on an unknown version (`usage.boot_app(profile, flags)`: `profile.case_type` is `spring_boot`
+and `ProjectProfile.spring_boot_version` passes `boot_below_3`, or `msa` with a `spring_boot` service whose own
+`ServiceInfo.spring_boot_version` passes it; `boot_below_3` reads the version as text: a numeric major below 3 is
+true, a major of 3 or more is false, a value that does not start with a number (none, empty, a property expression)
+is an unknown version and true, so doubt never gives "nothing to change"; the analysis stores a `${…}` version as
+none; never when the run's flags hold `framework-converted`, `convert-forced` or `aborted:convert…`; a
+`spring_legacy` project, a project uploaded on Spring Boot 3 or later and a conversion's source are not) and it holds Spring Boot's evidence (`auto_evidence`), the `auto` sentence names the
+files: it REPLACES the `declared` sentence and FOLLOWS the `direct` sentence; `adapter` and `unknown` never get it.
+Evidence: a file of `usage.config_files` (`ehcache.xml`) as a regular file (not a link) directly in a classpath folder
+(`src/main/resources` or `WEB-INF/classes`, at any depth of modules), or a settings file (the leftover scan's
+`SETTINGS_GLOBS`: `application*` / `bootstrap*` `.properties` / `.yml` / `.yaml`, in a classpath folder or its
+`config/`) holding a key listed in `usage.auto_settings` (`spring.cache.ehcache.`; a name ending in `.` is a
+prefix). Settings are read for key NAMES only (`leftovers.property_keys`); a value never enters the record, the
+journal, `report.json`, a report or the log. At most `AUTO_MAX_FILES` (2000) settings files; past it, or a file that
+cannot be read, the evidence scan is incomplete. `spring.cache.type` is not listed: its name does not say Ehcache.
+The sentence's claims were read from jars (see Limits): Spring Boot 2 auto-configures `EhCacheCacheManager` when
+caching is enabled, no `CacheManager` bean exists and `spring.cache.ehcache.config` or `classpath:/ehcache.xml` is
+there; Spring Boot 3 and later do not.
+
+### The knowledge keys
+
+`LibraryAdvisory.usage: Optional[AdvisoryUsageSpec]` (`sbmig/core/models.py`), the `usage:` block of an entry:
+`adapter_package`, `library_package` (dotted package names), `config_files` (plain file names, no `/`, `\` or `*`),
+`auto_settings` (key names, or prefixes ending in `.`), `mention_globs` (file name globs for the coarse pass; a glob
+that ends in `.java`, matches a Java file name or holds `/` is refused), and the texts `USAGE_TEXT_KEYS` = `adapter`,
+`adapter_java`, `adapter_xml`, `adapter_todo`, `direct`, `declared`, `auto`, `unknown`, `unknown_files`, `mention`,
+`partial`, `as_left`, each with a `_ko` twin. `{files}` is the only placeholder: required in `USAGE_FILE_KEYS`
+(`adapter_java`, `adapter_xml`, `direct`, `auto`, `unknown_files`, `mention`), refused in the others. Files are
+written as code spans, at most `MAX_SHOWN` (5), then "and N more" / 「외 N개」; when the scan behind that list hit a
+cap (`file-cap` or `byte-cap`, recorded in `AdvisoryUsage.capped`) the count cannot be trusted and the list ends
+" and more" / 「 등」 without a number. An empty `_ko` text falls back to the English one. Validation: `AdvisoryCatalog`
+names a block that does not validate (a missing text, an unknown key, a bad package name, a misplaced placeholder) in
+`load_problems` and drops that block alone (the entry stays and renders as today); `sbmig advisories check` also
+names a text without its Korean twin. The Python code knows the mechanism, not Ehcache: the package names and every
+sentence live in the knowledge file.
+
+### The record
+
+`AdvisoryFinding.usage: Optional[AdvisoryUsage]` (additive): `case` (`adapter` | `direct` | `declared` | `unknown`),
+`adapter_java`, `adapter_xml`, `library_java`, `library_xml`, `auto_files`, `mention_files` (paths, at most
+`USAGE_FILES_KEPT` (50) each), `counts` (full numbers per list, `mention_files` included), `incomplete` (comma-joined
+reasons; `adapter-mentioned` for the coarse pass's case), `mention_incomplete` (the coarse pass's own reasons; no
+sentence reads it), `capped` (the lists whose scan hit a cap: `adapter`, `library`, `auto`, `mention`), `as_left`, `text` / `text_ko` (the
+assembled case sentences); property `follow_shown` (True for `adapter` and `unknown`). `report.json` omits the key
+when there is no record, so a run without one writes the same bytes as before; an old `report.json` loads and renders
+as today.
+
+Journal `advisory_usage` `{advisories: [{library, advisory, case, adapter_java, adapter_xml, library_java,
+library_xml, auto_files, mention_files, incomplete, mention_incomplete, capped, as_left, boot}]}` (counts, no path, no content, no value); an unreadable tree
+journals `{library, advisory, case: null, why: "unreadable-tree"}`. No new flag, no new setting.
+
+### The reports
+
+| Case | `en` "From here on, your team" / manual follow-ups (`followups_for`) | `en` table cell ("Libraries needing your attention") | `ko` item (「확인해 주세요」) |
+|---|---|---|---|
+| `adapter` | "<title>: <case sentence> <follow-up> (replacement: …)" | case sentence, then the follow-up, then the replacement | as today, plus the sub 「사용 현황: 이 프로젝트는 Spring 6에서 삭제된 어댑터(`org.springframework.cache.ehcache`)를 씁니다. Java 파일(Spring 6 이상에서 컴파일되지 않습니다): {files}. Spring XML 파일(이 어댑터를 빈 클래스로 쓰며, 애플리케이션이 시작되지 않습니다): {files}. 이 빈은 반드시 바꿔야 합니다.」; 할 일 as today |
+| `direct` | "<title>: No Java file and no Spring XML bean definition of the project uses Spring's adapter; its own files use Ehcache 2 (`net.sf.ehcache`) directly: {files}. This migration does not require changing that code; the library is end of life, so replacing it is recommended. (replacement: …)" | the case sentence, then the replacement | lead 「… 이번 전환에서는 자동으로 바꾸지 않았습니다. 교체할 때 쓸 라이브러리는 아래 「권장하는 대체 라이브러리」에 있습니다.」; sub 「권장하는 대체 라이브러리」 in place of 「대체할 라이브러리」; 「사용 현황: 이 프로젝트의 Java 파일과 Spring XML 빈 정의 중에는 Spring의 어댑터를 쓰는 곳이 없고, 코드에서 Ehcache 2(`net.sf.ehcache`)를 직접 씁니다: {files}. 이번 전환 때문에 이 코드를 바꿔야 하는 것은 아닙니다. 다만 라이브러리가 지원 종료 상태이므로 교체를 권장합니다.」; no 할 일 |
+| `declared` | "<title>: No Java file and no Spring XML bean definition of the project uses Spring's adapter or Ehcache 2 (`net.sf.ehcache`); only the dependency is declared, and sbmig found nothing in the project's own code to change for it. Before removing the dependency, check whether another library needs it." (no replacement) | the case sentence | lead 「… 이번 전환에서는 자동으로 바꾸지 않았습니다.」; no replacement sub; 「사용 현황: 이 프로젝트의 Java 파일과 Spring XML 빈 정의 중에는 Spring의 어댑터나 Ehcache 2(`net.sf.ehcache`)를 쓰는 곳이 없습니다. 의존성만 선언되어 있어, 프로젝트 코드에서 바꿀 것은 찾지 못했습니다. 의존성을 제거하려면 다른 라이브러리가 필요로 하는지 먼저 확인해 주세요.」; no 할 일 |
+| `declared` + Boot evidence | the `auto` sentence in place of the `declared` one: "The project was a Spring Boot application as uploaded and has these files: {files}. When caching is enabled (`@EnableCaching`) and the project defines no `CacheManager` bean, Spring Boot 2 builds Spring's Ehcache 2 cache manager (`EhCacheCacheManager`) from them by itself; Spring Boot 3 and later do not, so check the application's cache configuration after the migration." | the same | 「사용 현황: 이 프로젝트는 Spring Boot 애플리케이션이고 다음 파일이 있습니다: {files}. 캐시를 켜 두었고(`@EnableCaching`) 프로젝트에 `CacheManager` 빈이 없으면, Spring Boot 2는 이 파일로 Spring의 Ehcache 2 캐시 매니저(`EhCacheCacheManager`)를 직접 만듭니다. Spring Boot 3부터는 만들지 않으므로, 전환 뒤 애플리케이션의 캐시 설정을 확인해 주세요.」 |
+| `direct` + Boot evidence | the `direct` sentence, then the `auto` sentence, then the replacement | the same | the `direct` sub followed by the `auto` text in the same 「사용 현황」 |
+| `unknown` | "<title>: Not every file of the project could be read, so how the project uses Ehcache 2 could not be told. [Files that use Ehcache 2 (`net.sf.ehcache`) directly: {files}.] <follow-up> (replacement: …)" | case sentence, then the follow-up, then the replacement | as today, plus 「사용 현황: 프로젝트의 모든 파일을 읽지 못해, 이 프로젝트가 Ehcache 2를 어떻게 쓰는지는 확인하지 못했습니다.」 [「Ehcache 2(`net.sf.ehcache`)를 직접 쓰는 파일: {files}.」] |
+| `unknown` by the coarse pass | "<title>: These files name Spring's adapter (`org.springframework.cache.ehcache`), but sbmig could not read it there as Java code or as a Spring XML bean class: {files}. Check them: a use of the adapter there must be replaced. [Files that use Ehcache 2 (`net.sf.ehcache`) directly: {files}.] <follow-up> (replacement: …)" | the same order | as today (대체할 라이브러리, 할 일), plus 「사용 현황: 다음 파일에 Spring 어댑터(`org.springframework.cache.ehcache`) 이름이 있지만, Java 코드나 Spring XML 빈 클래스로 쓰인 것인지는 sbmig가 읽어 내지 못했습니다: {files}. 이 파일에서 어댑터를 쓰고 있다면 그 부분은 반드시 바꿔야 하니 확인해 주세요.」 [「Ehcache 2(`net.sf.ehcache`)를 직접 쓰는 파일: {files}.」] |
+
+Clauses appended to the case sentence: `partial` "Not every file of the project could be checked." / 「프로젝트의 모든
+파일을 확인하지는 못했습니다.」; `as_left` "The run stopped, so the files were checked as it left them." / 「실행이
+중간에 멈춰, 파일은 멈춘 때의 상태로 확인했습니다.」. The English line is built by `usage.case_line(f)`, read by
+`followups_for` (`sbmig/advisory/evaluate.py`, hence `report.manual_followups`) and `_from_here`
+(`sbmig/report/handover.py`); the table cell by `handover_lines` (`sbmig/report/markdown.py`). The Korean item:
+`advisory_item` (`sbmig/report/guide_ko.py`), the sub 「사용 현황」 right after 「설명」, label `USAGE_REP_KO`.
+**Length.** For an item with a record one constant, `USAGE_TEXT_MAX` (4000 characters, `sbmig/core/models.py`), is
+the cap of the `en` "From here on" line (a line that starts with "<title>: " of a finding with a record; other lines
+keep 500, the HTTP-blocker line 1000), of the `en` table cell (other items keep 400) and of the `ko` 「사용 현황」 sub
+(other subs keep `ITEM_CHARS`, 1500); the manual follow-ups list is not cut. Guarantee: with at most `MAX_SHOWN`
+files per kind and paths up to 120 characters, no renderer cuts the action or the doubt of the item
+(`adapter_todo`, the end of the `auto` sentence, the `mention` sentence, `partial`, `as_left`), in both languages. Every other line of both reports is unchanged byte for byte.
+The fixture `boot2-cloud-legacy` is the `direct` case (`module/comp-jar/…/LegacyOrderCache.java`); its
+`expected.json` pins the record and the from-here sentence.
+
+**`sbmig analyze`.** After an `advisory ehcache2@…` line the CLI prints the case read from the UPLOADED tree:
+`    case: <case> (adapter: <n> Java, <n> XML; library: <n> Java, <n> XML; Spring Boot evidence: <n> files[; not
+every file checked: <reasons>])`. It makes v2.1z-eb's framework cut first, so a kept framework project prints no
+advisory and no case.
+
+### What does not change
+
+A run without the finding; a framework run whose library is kept out (v2.1z-eb); a finding whose advisory has no
+`usage:` block; an old `report.json` (no `usage` key: rendered as today). The fix loop's advisory hint
+(`hints_for`, the `followup` text) and `knowledge/notes/era-libraries.md` stay as they are (H5: a prompt change needs
+a real-model measurement; `docs/PLAN.md` has an open row). No automatic replacement, no pom or XML edit, no network.
+
+### Limits
+
+- What neither pass sees is not a case: a class name in a properties value (other than `spring.factories`), a JSP
+  import, a package name split across lines, a name in a reflection string, a file the scans do not read (build
+  output, files outside the build, a folder below the root that the listing skips, v2.1z-eb Limits). `direct` and
+  `declared` say what the Java files and the Spring XML bean definitions name, not what runs.
+- The coarse pass treats the adapter's name in any XML text outside comments (a CDATA section, a logging setting's
+  value) as doubt: the item errs toward the warning. A logging configuration that names the package (a logger
+  name) therefore gives the `mention` doubt, with the general follow-up.
+- The coarse pass searches the file's bytes for the package name in ASCII: an XML file in UTF-16 is not matched.
+- `mention_globs` is the knowledge file's choice: the validation refuses only `*.java` (a glob that ends in `.java`
+  or matches a Java file name, which includes match-anything) and paths (`/`, `\`); any other name, `pom.xml`
+  included, is accepted.
+- Files in test folders count like any other (a test XML does not start the application); the item errs toward
+  the warning.
+- `sbmig analyze` passes no run flags to `boot_app` (its case line shows counts only).
+- A project uploaded on Spring Boot 1 gets the `auto` sentence, which names Spring Boot 2.
+- In an MSA, an evidence file is not tied to the service that is the Spring Boot application below 3.
+- Nothing is claimed about the code running on the target; the build checks compilation only, and the item says
+  neither "runs" nor "compiles".
+- The Spring Boot claims rest on the jars read from the local Maven repository: `spring-boot-autoconfigure` 2.3.12,
+  2.5.5 and 2.7.18 hold `EhCacheCacheConfiguration` (conditions on `net.sf.ehcache.Cache` and
+  `EhCacheCacheManager`, a missing `CacheManager` bean, `spring.cache.ehcache.config` / `classpath:/ehcache.xml`;
+  `CacheAutoConfiguration` needs caching enabled); 3.3.13 has no Ehcache entry and its `CacheType` has no `EHCACHE`;
+  4.1.0's autoconfigure jar holds only `CacheType` (no `EHCACHE`); the `spring-context-support` 7.0.8 jar has no
+  `cache/ehcache`, the 4.3.30 and 5.3.31 jars have it. The Boot 4 cache module's own jar and a 7.0.11 jar were not
+  available locally (only the 7.0.11 pom was), and nothing rests on them. Nothing is said about Boot 1.
+- The structure review may still advise a move to Ehcache 3 / JCache on its own (its prompt carries no advisory
+  text; the fixture's replayed warning says so in both reports).
+- Other libraries (`hibernate-ehcache` and the like), rewriting `ehcache.xml`, replacing the adapter bean: not built.
+
+**Tests.** `tests/advisory/test_usage_case.py` (`test_adapter_java_and_xml`, `test_direct`, `test_declared`,
+`test_many_files_and_more`, `test_boot_with_ehcache_xml_is_never_nothing_to_change`,
+`test_direct_and_boot_file_both_sentences`, `test_not_a_boot_application_gets_no_auto_sentence`,
+`test_ehcache_xml_outside_a_classpath_folder_is_no_evidence`, `test_boot_app_rule`,
+`test_settings_key_names_only_no_value_anywhere`, `test_a_key_outside_the_list_is_no_evidence`,
+`test_adapter_scan_incomplete_with_library_hit_is_unknown_with_files`, `test_incomplete_and_nothing_found_is_unknown`,
+`test_library_scan_incomplete_never_declared`, `test_incomplete_and_found_adds_partial`,
+`test_direct_with_incomplete_library_scan_adds_partial`, `test_as_left_sentence`,
+`test_real_caps_make_the_scan_incomplete`, `test_links_are_not_evidence`, `test_unreadable_tree_gives_no_record`,
+`test_scanner_error_gives_no_record`, `test_record_keeps_at_most_the_cap`,
+`test_too_large_settings_file_under_spring_boot_is_unknown`, `test_settings_file_cap_under_spring_boot_is_unknown`,
+`test_settings_file_outside_a_classpath_folder_is_no_evidence`, `test_boot_version_rule`,
+`test_msa_service_under_the_same_rule`, `test_boot_line_as_uploaded_from_the_real_analysis`,
+`test_a_name_the_precise_scan_cannot_read_is_doubt`, `test_an_xml_comment_only_stays_as_read`,
+`test_a_java_file_is_never_read_by_the_coarse_pass`, `test_adapter_case_is_unchanged_by_the_pass`,
+`test_mention_cap_that_found_nothing_changes_nothing`, `test_mention_through_a_link_is_not_read`,
+`test_unterminated_comments_are_linear`, `test_the_pass_never_raises`, `test_mention_is_journaled_with_its_reason`,
+`test_capped_scan_says_and_more_without_a_number`, `test_capped_unknown_list`,
+`test_a_comment_opener_inside_cdata_hides_nothing`, `test_cdata_inside_a_real_comment_stays_a_comment`,
+`test_adapter_scan_incomplete_with_a_mention_says_the_mention_and_partial`, `test_mention_byte_cap`,
+`test_mention_too_large_is_recorded`, `test_comment_opener_with_arrow_does_not_close_itself`,
+`test_a_mention_globs_file_is_not_filtered_by_comments`, `test_the_pass_never_reads_java_even_if_a_glob_asked`),
+`tests/advisory/test_usage_catalog.py`
+(`test_shipped_block_is_valid_and_complete`, `test_no_other_advisory_has_a_usage_block`,
+`test_bad_block_is_dropped_alone`, `test_unknown_placeholder_unknown_key_and_missing_text`,
+`test_check_names_missing_korean`, `test_entry_without_block_has_none`, `test_mention_keys_validated`,
+`test_a_literal_java_name_is_refused_in_mention_globs`), `tests/report/test_advisory_usage_render.py`
+(`test_renders_without_a_usage_record_are_those_of_the_code_before` against `tests/advisory/golden/eg_before.json`,
+written by the code before through `tests/advisory/eg_samples.py`; `test_old_report_json_loads_and_dumps_unchanged`,
+`test_record_round_trips_in_report_json`, `test_direct_en`, `test_adapter_en_keeps_the_follow_up`,
+`test_declared_en_has_no_follow_up_and_no_replacement`, `test_unknown_en_keeps_the_follow_up_after_its_sentence`,
+`test_other_lines_are_unchanged`, `test_direct_ko`, `test_adapter_ko_keeps_what_to_do`, `test_declared_ko`,
+`test_unknown_ko`, `test_guide_has_the_item_once_and_no_english_follow_up`,
+`test_declared_follow_up_never_carries_the_replacement`, `test_no_renderer_cuts_the_action_or_the_doubt_at_the_bounds`,
+`test_a_from_here_line_without_a_record_keeps_its_cut`), `tests/loop/test_advisory_usage_step.py`
+(`test_direct_case_recorded_and_journaled`, `test_replaced_finding_is_not_read`, `test_stopped_run_says_as_left`,
+`test_conversion_gets_no_spring_boot_sentence`, `test_unreadable_tree_journals_why_and_records_nothing`,
+`test_kept_framework_run_has_no_finding_to_read`), `tests/core/test_cli_analyze_usage.py`
+(`test_analyze_prints_the_case_after_the_advisory`, `test_analyze_declared`), `tests/fixtures/test_e2e_script.py`
+(`test_boot2_cloud_legacy_expectations_against_synthetic_report`: the record and the sentence pinned; the general
+notice or another case fails) and `tests/fixtures/test_fixture_projects.py` (`AdvisoryExpect.usage`). Real Maven:
+`boot2-cloud-legacy` through `scripts/e2e.py`, `expect=PASS` with the `direct` case.

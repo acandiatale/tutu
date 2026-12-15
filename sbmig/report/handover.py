@@ -883,7 +883,11 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
         if f.outcome == "replaced":
             continue
         txt = f"{f.title}: {f.followup}".rstrip(": ") if f.followup else f.title
-        if f.replacement:
+        from sbmig.advisory.usage import case_line
+        line = case_line(f)                     # 사용 방식을 읽은 권고는 그 문장을 쓴다
+        if line is not None:
+            txt = line
+        if f.replacement and (f.usage is None or f.usage.case != "declared"):
             txt += f" (replacement: {f.replacement}{' ' + f.replacement_version if f.replacement_version else ''})"
         _dedupe_add(out, txt)
     # 교체는 레시피나 수정 스크립트가 했다. 사람이 동작을 확인해야 한다

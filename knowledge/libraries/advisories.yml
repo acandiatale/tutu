@@ -1235,6 +1235,67 @@ advisories:
       alias>` / `<heap>` / `<expiry>`)로 다시 쓰고 `net.sf.ehcache`를 빼 주세요. `net.sf.ehcache.CacheManager`를
       직접 쓰는 코드는 `javax.cache`로 옮깁니다.
     replacement_ko: "JCache(`javax.cache:cache-api`)를 통한 `org.ehcache:ehcache`(classifier `jakarta`) 또는 Caffeine"
+    # 프로젝트가 이 라이브러리를 어떻게 쓰는지 가려 말하는 절이다. 실행이 끝난 트리에서 두 패키지를 찾는다.
+    # Spring Boot가 스스로 만드는 근거는 spring-boot-autoconfigure 2.3.12, 2.5.5, 2.7.18 jar의
+    # EhCacheCacheConfiguration에서 확인했다(spring.cache.ehcache.config, classpath:/ehcache.xml).
+    # 3.3.13, 4.1.0 jar의 CacheType에는 EHCACHE가 없고, spring-context-support 7.0.8 jar에는 어댑터가 없다.
+    # 4.3.30, 5.3.31 jar에는 어댑터가 있다. 7.0.11은 pom만 있어 jar를 읽지 못했다
+    usage:
+      adapter_package: org.springframework.cache.ehcache
+      library_package: net.sf.ehcache
+      config_files: [ehcache.xml]
+      auto_settings: [spring.cache.ehcache.]
+      # 정밀 검사가 읽지 못하는 파일. 여기서 어댑터 이름이 나오면 경우를 확인하지 못한 것으로 본다
+      mention_globs: ["*.kt", "*.groovy", spring.factories]
+      adapter: "The project uses Spring's adapter `org.springframework.cache.ehcache`, which Spring 6 removed."
+      adapter_java: "Java files (do not compile on Spring 6+): {files}."
+      adapter_xml: "Spring XML files that use it as a bean class (the application does not start): {files}."
+      adapter_todo: "These beans must be replaced."
+      direct: >-
+        No Java file and no Spring XML bean definition of the project uses Spring's adapter; its own files use
+        Ehcache 2 (`net.sf.ehcache`) directly: {files}. This migration does not require changing that code; the
+        library is end of life, so replacing it is recommended.
+      declared: >-
+        No Java file and no Spring XML bean definition of the project uses Spring's adapter or Ehcache 2
+        (`net.sf.ehcache`); only the dependency is declared, and sbmig found nothing in the project's own code to
+        change for it. Before removing the dependency, check whether another library needs it.
+      auto: >-
+        The project was a Spring Boot application as uploaded and has these files: {files}. When caching is
+        enabled (`@EnableCaching`) and the project defines no `CacheManager` bean, Spring Boot 2 builds Spring's
+        Ehcache 2 cache manager (`EhCacheCacheManager`) from them by itself; Spring Boot 3 and later do not, so
+        check the application's cache configuration after the migration.
+      unknown: "Not every file of the project could be read, so how the project uses Ehcache 2 could not be told."
+      unknown_files: "Files that use Ehcache 2 (`net.sf.ehcache`) directly: {files}."
+      mention: >-
+        These files name Spring's adapter (`org.springframework.cache.ehcache`), but sbmig could not read it there
+        as Java code or as a Spring XML bean class: {files}. Check them: a use of the adapter there must be replaced.
+      partial: "Not every file of the project could be checked."
+      as_left: "The run stopped, so the files were checked as it left them."
+      adapter_ko: "이 프로젝트는 Spring 6에서 삭제된 어댑터(`org.springframework.cache.ehcache`)를 씁니다."
+      adapter_java_ko: "Java 파일(Spring 6 이상에서 컴파일되지 않습니다): {files}."
+      adapter_xml_ko: "Spring XML 파일(이 어댑터를 빈 클래스로 쓰며, 애플리케이션이 시작되지 않습니다): {files}."
+      adapter_todo_ko: "이 빈은 반드시 바꿔야 합니다."
+      direct_ko: >-
+        이 프로젝트의 Java 파일과 Spring XML 빈 정의 중에는 Spring의 어댑터를 쓰는 곳이 없고, 코드에서
+        Ehcache 2(`net.sf.ehcache`)를 직접 씁니다: {files}. 이번 전환 때문에 이 코드를 바꿔야 하는 것은 아닙니다. 다만
+        라이브러리가 지원 종료 상태이므로 교체를 권장합니다.
+      declared_ko: >-
+        이 프로젝트의 Java 파일과 Spring XML 빈 정의 중에는 Spring의 어댑터나 Ehcache 2(`net.sf.ehcache`)를 쓰는 곳이
+        없습니다. 의존성만 선언되어 있어, 프로젝트 코드에서 바꿀 것은 찾지 못했습니다. 의존성을 제거하려면 다른
+        라이브러리가 필요로 하는지 먼저 확인해 주세요.
+      auto_ko: >-
+        이 프로젝트는 Spring Boot 애플리케이션이고 다음 파일이 있습니다: {files}. 캐시를 켜 두었고(`@EnableCaching`)
+        프로젝트에 `CacheManager` 빈이 없으면, Spring Boot 2는 이 파일로 Spring의 Ehcache 2 캐시
+        매니저(`EhCacheCacheManager`)를 직접 만듭니다. Spring Boot 3부터는 만들지 않으므로, 전환 뒤 애플리케이션의
+        캐시 설정을 확인해 주세요.
+      unknown_ko: "프로젝트의 모든 파일을 읽지 못해, 이 프로젝트가 Ehcache 2를 어떻게 쓰는지는 확인하지 못했습니다."
+      unknown_files_ko: "Ehcache 2(`net.sf.ehcache`)를 직접 쓰는 파일: {files}."
+      mention_ko: >-
+        다음 파일에 Spring 어댑터(`org.springframework.cache.ehcache`) 이름이 있지만, Java 코드나 Spring XML 빈
+        클래스로 쓰인 것인지는 sbmig가 읽어 내지 못했습니다: {files}. 이 파일에서 어댑터를 쓰고 있다면 그 부분은
+        반드시 바꿔야 하니 확인해 주세요.
+      partial_ko: "프로젝트의 모든 파일을 확인하지는 못했습니다."
+      as_left_ko: "실행이 중간에 멈춰, 파일은 멈춘 때의 상태로 확인했습니다."
     docs:
       - https://www.ehcache.org/documentation/3.10/107.html
       - https://repo1.maven.org/maven2/net/sf/ehcache/ehcache/

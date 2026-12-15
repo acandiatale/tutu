@@ -15,6 +15,7 @@ from sbmig.core.config import Config
 from sbmig.core.models import GAV, AdvisoryFinding, LibraryAdvisory, ProjectProfile
 
 from .catalog import AdvisoryCatalog, load_advisories
+from .usage import case_line
 
 log = logging.getLogger("sbmig.advisory")
 
@@ -175,14 +176,20 @@ def followups_for(findings: Optional[list[AdvisoryFinding]]) -> list[str]:
     """권고마다 후속 작업 문장을 하나씩 만든다. 같은 문장은 한 번만 넣는다.
     아직 교체되지 않은 권고(still-present, unknown)가 먼저 오고, 교체되어 확인만 하면 되는 권고가 뒤에 온다.
 
-    The Handover's manual follow-ups drop the items these sentences already cover."""
+    The Handover's manual follow-ups drop the items these sentences already cover. A finding with a usage record
+    (v2.1z-eg) says its case sentence: `adapter` / `unknown` before the follow-up, `direct` instead of it (the
+    replacement stays as the recommendation's target), `declared` instead of it and without the replacement."""
     out: list[str] = []
     items = list(findings or [])
     pending = [f for f in items if f.outcome != "replaced"]
     done = [f for f in items if f.outcome == "replaced"]
     for f in pending:
         text = f"{f.title}: {f.followup}".strip().rstrip(":") if f.followup else f.title
-        if f.replacement and f.replacement.split()[0].rsplit(":", 1)[-1] not in text:
+        line = case_line(f)                     # 사용 방식을 읽은 권고는 그 문장을 쓴다
+        if line is not None:
+            text = line
+        if f.replacement and f.replacement.split()[0].rsplit(":", 1)[-1] not in text \
+                and (f.usage is None or f.usage.case != "declared"):
             text += _replacement_hint(f)
         if text not in out:
             out.append(text)

@@ -185,6 +185,8 @@ Jackson 3 규칙) · 9 런타임 걱정은 `MIGRATION-TODO` 주석 · 10 "Librar
   en: Handover 의 "Libraries needing your attention").
   사내 프레임워크 실행(줄인 범위, 업그레이드)에서는 프레임워크가 쓰는 라이브러리(`framework.runs_on`, 기본 `[ehcache2]`)의 권고를 분석 때 뺀다. 대신 인수인계에
   그대로 둔다는 줄 하나와 Spring이 없앤 `org.springframework.cache.ehcache`를 쓰는 프로젝트 파일을 적는다(`sbmig/analyze/framework_libs.py`).
+  `usage:` 절이 있는 권고(지금은 `ehcache2`)는 실행이 끝난 트리에서 프로젝트가 그 라이브러리를 어떻게 쓰는지(어댑터, 직접 사용, 선언만, 알 수 없음) 읽어
+  항목의 「사용 현황」과 en 후속 줄에 적고, 직접 사용과 선언만인 경우에는 할 일 문장을 빼며 저널 `advisory_usage`에 남긴다(`sbmig/advisory/usage.py`). 수정 루프의 힌트는 바뀌지 않는다.
 - **라이브러리 힌트**(`_library_hints`, `libraries.lookup`): 케이스 뒤의 라이브러리를 표(`knowledge/libraries/jakarta_libraries.yml` + `kb-v2/libraries.yml`)와
   저장소(maven-metadata.xml, pom, jar 스캔)로 조회해 "Dependency versions" 절을 만든다. 저장소 목록과 조회 결과는 `sbmig repo-probe` 로 본다.
 

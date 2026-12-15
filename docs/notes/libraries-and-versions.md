@@ -216,3 +216,41 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   one instance, grep what the OLD rule still matches. And a report sentence written at one step of a run
   ("kept the version") is false as soon as a later step changes the thing: write it at the end, from what
   is there.
+
+### A library notice says which case the project is in, read from its files (2026-12-15, v2.1z-eg).
+- **A library notice says which case the project is in, read from its files (2026-12-15, v2.1z-eg).** A requester
+  asked whether Ehcache 2 has to be replaced. The general `ehcache2` notice told every project that declares or names
+  it to replace `EhCacheCacheManager` and drop `net.sf.ehcache`: one text for three different situations. Only a
+  project that names Spring's removed adapter (`org.springframework.cache.ehcache`) must change; a project that uses
+  `net.sf.ehcache` directly is not forced to change by the migration (replacing an end-of-life library is a
+  recommendation); a project that only declares it has nothing of its own code to change. v2.1z-eb had made the cut
+  for framework runs only. Contract `docs/INTERFACES.md` "v2.1z-eg". Rules for whoever touches this next:
+  (1) **A notice says the case it read, from the tree the report describes.** The case is read once at the end of
+  the run with the one precise scanner (`framework_libs.adapter_uses`, Java files and Spring XML bean definitions),
+  stored in `AdvisoryFinding.usage`, and the renderers read only the record; a tree that cannot be read gets no case
+  sentence at all. The sentences `direct` and `declared` name what was read ("No Java file and no Spring XML bean
+  definition …"), never "no file". The review added one coarse pass of the advisory's own (`usage.mention_scan`,
+  never `*.java`, never inside `adapter_uses`): the adapter's name in other `*.xml` text outside comments or in a
+  `*.kt` / `*.groovy` / `spring.factories` file is DOUBT (`unknown` with a sentence that names the files), not
+  absence; its cap hit that found nothing changes no sentence.
+  (2) **Doubt is said.** `direct` and `declared` need a COMPLETE adapter scan; an incomplete scan that found nothing
+  is `unknown` and never says "no file names it"; one that found something adds that not every file was checked. A
+  wrong fact shown is worse than none. No sentence says the code runs, works or compiles on the target.
+  (3) **A claim about another product is proven from its jar.** "Spring Boot 2 builds the Ehcache 2 cache manager
+  from `ehcache.xml` by itself, Boot 3 and later do not" was read with `javap` from `spring-boot-autoconfigure`
+  2.3.12 / 2.5.5 / 2.7.18 / 3.3.13 / 4.1.0 in the local repository; the proof added two conditions the draft lacked
+  (caching enabled, no `CacheManager` bean), and `spring.cache.type` was left out because its NAME does not say
+  Ehcache and values are never read. The Boot 4 cache module's jar was not local; nothing is said that rests on it,
+  and the knowledge comment names only jars that were read. The review found the claim also needs the version the
+  project was uploaded with: a project uploaded on Spring Boot 3 or later never gets the Boot 2 sentence; a version
+  that cannot be read (a `${…}` expression) counts as below 3, so doubt never reads "nothing to change".
+  (4) **Sentences live in the knowledge file** (`usage:` block, `_ko` twins, validated by the catalog); the Python
+  code knows only "an advisory may carry usage cases". The fix loop's hint was left as it is: a prompt sentence is
+  behaviour and needs a real-model measurement (open row in `docs/PLAN.md`).
+  (5) **A cut must not drop the doubt.** An item with a record has one length cap (`USAGE_TEXT_MAX`) in every
+  renderer, sized so the to-do, the doubt and the stop clause are never cut; a capped list says "and more" without a
+  number. Files in test folders count like any other (seen and left: the item errs toward the warning).
+  **Lesson:** a notice that is true for one case is false for the others; before telling a requester what to change,
+  read which case the project is in, and say so when it cannot be told. A sentence names what was read; a name found
+  where the scanner cannot read it is doubt, not absence; a claim about a version line is checked against the version
+  the project was uploaded with.

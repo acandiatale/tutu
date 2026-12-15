@@ -812,9 +812,22 @@ def analyze(input: Path = typer.Argument(..., exists=True), config: Optional[Lis
     except Exception as e:  # 권고를 계산하지 못해도 `analyze`는 끝까지 출력한다
         log.warning("advisories unavailable: %s", e)
         findings = []
+    try:
+        # 프로젝트가 권고 라이브러리를 쓰는 방식(usage 절이 있는 권고만). 올린 트리를 읽는다
+        from sbmig.advisory.usage import apply_usage
+        apply_usage(findings, ws, cfg, profile)
+    except Exception as e:  # noqa: BLE001 - 읽지 못해도 `analyze`는 끝까지 출력한다
+        log.warning("advisory usage unavailable: %s", e)
     for f in findings:
         typer.echo(f"  advisory {f.advisory_id}@{f.detected_version or '?'} — {f.title}"
                    f"{' → ' + f.replacement if f.replacement else ''}")
+        u = getattr(f, "usage", None)
+        if u is not None:
+            c = u.counts
+            typer.echo(f"    case: {u.case} (adapter: {c.get('adapter_java', 0)} Java, {c.get('adapter_xml', 0)} XML; "
+                       f"library: {c.get('library_java', 0)} Java, {c.get('library_xml', 0)} XML; "
+                       f"Spring Boot evidence: {c.get('auto_files', 0)} files"
+                       + (f"; not every file checked: {u.incomplete}" if u.incomplete else "") + ")")
 
 
 @app.command()

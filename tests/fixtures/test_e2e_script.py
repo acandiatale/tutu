@@ -339,7 +339,7 @@ def test_expect_only_lists_all_fixtures(e2e, capsys):
     # sleuth; no fix script is needed any more
     assert "advisories=[springfox:outcome=replaced, sleuth:outcome=replaced, hystrix:policy=guide:outcome=replaced" \
         in line
-    assert "handover(carried_over_min=1, spring_boot_after=4.1.0, from_here_contains=2" in line
+    assert "handover(carried_over_min=1, spring_boot_after=4.1.0, from_here_contains=3" in line   # v2.1z-eg: +Ehcache 2 case
     assert "review(verdict=issues, critical=0, script_status=none)" in line
     assert 'scripts(attempts={"augment": 0, "new": 0, "reuse": 0})' in line and "post_checks=15" in line
     # the completion step finishes Hystrix after the final build: one LLM ask beside the structure review
@@ -484,6 +484,10 @@ def test_boot2_cloud_legacy_expectations_against_synthetic_report(e2e, tmp_path)
                     "recipe_source": "none", "outcome": "replaced"},
                    {"advisory_id": "spring-cloud-bom", "policy": "recipe", "recipe_source": "plan",
                     "outcome": "replaced"}]
+    # v2.1z-eg: Ehcache 2 is used directly (LegacyOrderCache), not through Spring's adapter
+    usage = next(a for a in exp["advisories"] if a["id"] == "ehcache2")["usage"]
+    advisories += [{"advisory_id": "ehcache2", "library": "ehcache2", "status": "eol", "policy": "guide",
+                    "outcome": "still-present", "usage": usage}]
     handover = dict(ADVISORY_REPORT["handover"],
                     removed=[*ADVISORY_REPORT["handover"]["removed"],
                              "org.springframework.cloud:spring-cloud-starter-netflix-hystrix"],
@@ -493,7 +497,9 @@ def test_boot2_cloud_legacy_expectations_against_synthetic_report(e2e, tmp_path)
                            "org.springframework.boot:spring-boot-micrometer-tracing-brave (advisory:sleuth)"],
                     from_here=["Netflix Hystrix is discontinued (not in any current Spring Cloud train): Review …",
                                "net.sf.ehcache:ehcache pinned at 2.10.9.2 — the new parent/Boot BOM no longer "
-                               "manages it: confirm the version or replace"])
+                               "manages it: confirm the version or replace",
+                               "Ehcache 2 — Spring 6+ removed org.springframework.cache.ehcache "
+                               "(EhCacheCacheManager): " + usage["text"] + " (replacement: org.ehcache:ehcache …)"])
     review = {"verdict": "issues", "llm_usage": {"calls": 1}, "issues": [
         {"severity": "warning", "file": "pom.xml", "problem": "net.sf.ehcache:ehcache 2.10.9.2 is pinned"}]}
     phases = [{"phase": "verify", "ok": True, "attempts": []}]
@@ -526,6 +532,12 @@ def test_boot2_cloud_legacy_expectations_against_synthetic_report(e2e, tmp_path)
     kept = dict(rep, advisories=[dict(a, outcome="still-present") if a["advisory_id"] == "hystrix" else a
                                  for a in advisories])
     assert "advisory hystrix: outcome='still-present' expected 'replaced'" in ev(kept)
+    # v2.1z-eg: the general notice without the case, or another case, no longer satisfies the fixture
+    general = dict(rep, advisories=[{k: v for k, v in a.items() if k != "usage"} for a in advisories])
+    assert any(m.startswith("advisory ehcache2: usage=None") for m in ev(general))
+    other = dict(rep, advisories=[dict(a, usage=dict(usage, case="declared")) if a["advisory_id"] == "ehcache2"
+                                  else a for a in advisories])
+    assert any(m.startswith("advisory ehcache2: usage=") for m in ev(other))
 
 
 # ------------------------------------------------------------------------------------------- kb (round 5)

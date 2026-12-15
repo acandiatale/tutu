@@ -8411,6 +8411,7 @@ class Orchestrator:
                              "findings": [{"id": f.advisory_id, "policy": f.policy, "outcome": f.outcome}
                                           for f in findings]})
         if findings:
+            self._advisory_usage(report, findings)
             self._attribute_llm_fixes(report, findings)
             try:
                 from sbmig.advisory import followups_for
@@ -8441,6 +8442,24 @@ class Orchestrator:
         h = report.handover
         self.ws.journal({"event": "handover", "changes": len(h.changes), "carried_over": len(h.carried_over),
                          "from_here": len(h.from_here)})
+
+    def _advisory_usage(self, report: RunReport, findings: list) -> None:
+        """usage 절이 있는 권고마다 프로젝트가 그 라이브러리를 쓰는 방식을 실행이 남긴 트리에서 읽어 기록한다.
+        교체된 권고는 읽지 않는다. 멈춘 실행은 멈춘 때의 트리를 읽었다고 적는다. 예외를 던지지 않는다.
+
+        Journal `advisory_usage` (library, case, file counts, why incomplete; no path, no content, no value).
+        Contract docs/INTERFACES.md "v2.1z-eg"."""
+        try:
+            from sbmig.advisory.usage import apply_usage
+            from sbmig.report.guide_ko import _aborted
+            todo = [f for f in findings if f.outcome != "replaced"]
+            records = apply_usage(todo, self.ws, self.cfg, self.profile, flags=list(report.flags or []),
+                                  as_left=_aborted(report))
+        except Exception as e:  # noqa: BLE001 - 보고서는 이 기록 없이도 쓴다
+            log.warning("advisory usage not read: %s: %s", type(e).__name__, e)
+            return
+        if records:
+            self.ws.journal({"event": "advisory_usage", "advisories": records})
 
     def _leftovers_not_replaced(self, findings: list) -> None:
         """교체됐다고 판정된 권고 가운데 최종 트리에 고칠 흔적이 남은 라이브러리는 still-present로 바꾼다. 예외를 던지지 않는다.
