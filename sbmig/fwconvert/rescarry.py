@@ -45,6 +45,8 @@ from typing import Any
 from .carry import KIND_RESOURCE, CarriedBytes
 from .naming import backup_like
 
+# 이보다 작은 파일은 비밀번호 키를 찾을 때 늘 properties 형식으로 읽는다. 큰 파일은 키 이름이 바이트에 있을 때만 읽는다
+PARSE_ALWAYS_BYTES = 1024 * 1024
 # 컴파일하는 파일과 다른 부분이 맡는 파일의 확장자. 행 없이 건너뛴다
 _SKIP_EXTS = (".java", ".class", ".jar")
 
@@ -370,10 +372,12 @@ class _Step:
     def _defines(data: bytes, keys: list[str]) -> bool:
         """properties 형식으로 읽은 파일이 ``keys`` 가운데 하나를 정의하면 True를 반환한다. 값은 보지 않는다.
 
-        A cheap byte test first (the key's ASCII name must occur), then ``datasource.parse_properties`` (linear, the
-        Java rules: escapes, continued lines). A key written with ``\\uXXXX`` escapes in its name is not found by
-        the byte test."""
-        if not any(k.encode("utf-8", "replace") in data for k in keys):
+        ``datasource.parse_properties`` reads the bytes as Java does (``\\uXXXX`` and other escapes in a key, an
+        escaped separator, a key continued over lines with a trailing backslash). A file under ``PARSE_ALWAYS_BYTES``
+        (1 MB) is always parsed; a larger one is parsed only when the key's plain name occurs in its bytes, so a file
+        over 1 MB whose key is written with an escape or a continuation is not found (it is still capped by the
+        carry's per-file limit)."""
+        if len(data) >= PARSE_ALWAYS_BYTES and not any(k.encode("utf-8", "replace") in data for k in keys):
             return False
         from .datasource import _decode, parse_properties
         defined = parse_properties(_decode(data))

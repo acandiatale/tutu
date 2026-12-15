@@ -487,21 +487,30 @@ def test_the_scan_names_the_secret_keys_and_never_their_values(tmp_path):
     assert MARKER not in repr(scan)
 
 
-def test_the_reviewers_blocker_tree(tmp_path):
+def _convert_review_tree(tmp_path, files: dict | None = None):
     import shutil
     from sbmig.fwconvert.model import ConvertOptions
     from sbmig.fwconvert.pipeline import convert_project
     from sbmig.fwconvert.rules import load_rules
     src = tmp_path / "src"
     shutil.copytree(REVIEW_TREE, src)
-    write(src, {"DEV/src/.DS_Store": "x", "DEV/src/codes.properties~": "k=v\n", "DEV/src/CVS/Entries": "x"})
+    write(src, files or {})
     rules = load_rules("Example", {"naming": {"package_root": "com.example.parcel", "domains": [],
                                               "default_domain": ""}})
     opts = ConvertOptions(source_name="parcel", override="parcelApp", group_id="com.example.parcel",
                           boot_version="4.1.0", versions={"org.mybatis.spring.boot:mybatis-spring-boot-starter": "3.0.4"},
                           jdbc_drivers={"h2": "com.h2database:h2"}, force=True, carry_own=True)
     out = tmp_path / "out"
-    res = convert_project(src, out, rules, opts)
+    return convert_project(src, out, rules, opts), out
+
+
+def _marked(out: Path, marker: bytes) -> list[Path]:
+    return [p for p in out.rglob("*") if p.is_file() and marker in p.read_bytes()]
+
+
+def test_the_reviewers_blocker_tree(tmp_path):
+    res, out = _convert_review_tree(tmp_path, {"DEV/src/.DS_Store": "x", "DEV/src/codes.properties~": "k=v\n",
+                                               "DEV/src/CVS/Entries": "x"})
     rows = {(x.why, x.name) for x in res.context.rows if x.kind == "resource"}
     assert ("datasource-copy", "jdbc.properties") in rows
     assert [p for p in out.rglob("*") if p.is_file() and b"co-review-secret-77" in p.read_bytes()] == []
@@ -513,7 +522,7 @@ def test_the_reviewers_blocker_tree(tmp_path):
 def test_maven_default_excludes_are_neither_carried_nor_named(tmp_path):
     files = {"src/main/resources/.DS_Store": b"\x00\x01", "src/main/resources/codes.properties~": "x=1\n",
              "src/main/resources/#notes#": "x", "src/main/resources/._codes.properties": "x",
-             "src/main/resources/.gitignore": "x", "src/main/resources/SCCS/s.codes": "x",
+             "src/main/resources/SCCS/s.codes": "x",
              "src/main/resources/node_modules/a.js": "x", "src/main/resources/keep.txt": "k"}
     files.update({f"src/main/resources/com/example/p{i:03d}/CVS/Entries": "x" for i in range(300)})
     files.update({f"src/main/resources/com/example/p{i:03d}/m.txt": "m" for i in range(300)})
@@ -521,8 +530,7 @@ def test_maven_default_excludes_are_neither_carried_nor_named(tmp_path):
     r = run(tmp_path)
     assert res_rows(r) == [("skipped-folder", "node_modules", "")]
     assert f"{RES}/keep.txt" in r.resources and len(r.resources) == 301
-    assert not any(p.endswith(("~", ".DS_Store", "#", ".gitignore")) or "/SCCS/" in p or "/._" in p
-                   for p in r.resources)
+    assert not any(p.endswith(("~", ".DS_Store", "#")) or "/SCCS/" in p or "/._" in p for p in r.resources)
 
 
 def test_the_name_matcher_is_linear_and_exact():
@@ -545,3 +553,80 @@ def test_a_source_root_at_the_project_root_does_not_turn_java_files_into_limit_r
     own.java_sources = frozenset({"com/example/A.java"})
     r = run(tmp_path, own=own)
     assert r.resources == [f"{RES}/templates/Gen.java"] and res_rows(r) == []
+
+
+
+# ---- review round 3 (T1 to T3) ------------------------------------------------------------------------
+SECRET = b"co-review-secret-77"
+PLAIN = b"jdbc.driver=org.h2.Driver\njdbc.user=sa\n"
+# the real file (DEV/src/jdbc.properties) and the stale twin that wins the scan (it sorts first); the real file
+# defines only the key the secret came from by its route, not jdbc.password
+ROUTES = {
+    "password in the URL": (b"jdbc.url=jdbc:h2:mem:co;USER=sa;PASSWORD=" + SECRET + b"\n" + PLAIN,
+                            b"jdbc.url=jdbc:h2:mem:co;USER=sa;PASSWORD=older78\njdbc.password=x\n"),
+    "user information in the URL": (b"jdbc.url=jdbc:postgresql://sa:" + SECRET + b"@db.example/x\n" + PLAIN,
+                                    b"jdbc.url=jdbc:postgresql://sa:older78@db.example/x\njdbc.password=x\n"),
+    "a user value that is not a plain name": (b"jdbc.user=sa/" + SECRET + b"\njdbc.url=jdbc:h2:mem:co\n",
+                                              b"jdbc.user=sa/older78\njdbc.password=x\njdbc.url=jdbc:h2:mem:co\n"),
+}
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+def test_a_file_that_defines_the_url_or_user_key_a_secret_came_from_is_never_carried(tmp_path, route):
+    real, stale = ROUTES[route]
+    res, out = _convert_review_tree(tmp_path, {"DEV/src/jdbc.properties": real,
+                                               "DEV/WebContent/WEB-INF/classes/jdbc-old.properties": stale})
+    rows = {(x.why, x.name) for x in res.context.rows if x.kind == "resource"}
+    assert ("datasource-copy", "jdbc.properties") in rows
+    assert _marked(out, SECRET) == []
+
+
+KEY_FORMS = {
+    "a key continued over two lines": b"jdbc.pass\\\n    word=" + SECRET + b"\n",
+    "an escaped dot in the key": b"jdbc\\.password=" + SECRET + b"\n",
+    "a unicode escape in the key": b"jdbc\\u002epassword=" + SECRET + b"\n",
+}
+
+
+@pytest.mark.parametrize("form", list(KEY_FORMS))
+def test_a_password_key_written_with_an_escape_is_found(tmp_path, form):
+    res, out = _convert_review_tree(tmp_path, {"DEV/src/jdbc.properties": KEY_FORMS[form]})
+    rows = {(x.why, x.name) for x in res.context.rows if x.kind == "resource"}
+    assert ("datasource-copy", "jdbc.properties") in rows
+    assert _marked(out, SECRET) == []
+
+
+def test_over_one_megabyte_the_plain_key_name_is_still_required(tmp_path):
+    from sbmig.fwconvert.rescarry import PARSE_ALWAYS_BYTES, _Step
+    pad = b"# pad\n" * (PARSE_ALWAYS_BYTES // 6 + 1)
+    assert _Step._defines(b"jdbc\\u002epassword=x\n", ["jdbc.password"])
+    assert not _Step._defines(pad + b"jdbc\\u002epassword=x\n", ["jdbc.password"])
+    assert _Step._defines(pad + b"jdbc.password=x\n", ["jdbc.password"])
+
+
+PLEXUS_3_6_NAMES = ["*~", "#*#", ".#*", "%*%", "._*", "CVS", ".cvsignore", "RCS", "SCCS", "vssver.scc", "project.pj",
+                    ".svn", ".arch-ids", ".bzr", ".MySCMServerInfo", ".DS_Store", ".metadata", ".hg", ".git",
+                    "BitKeeper", "ChangeSet", "_darcs", ".darcsrepo", "-darcs-backup*", ".darcs-temp-mail"]
+PLEXUS_3_6_FOLDERS = ["CVS", "RCS", "SCCS", ".svn", ".arch-ids", ".bzr", ".metadata", ".hg", ".git", "BitKeeper",
+                      "ChangeSet", "_darcs", ".darcsrepo"]
+
+
+def test_the_default_excludes_are_exactly_plexus_utils_3_6():
+    res = load_context_rules()["resources"]
+    assert res["maven_excluded_names"] == PLEXUS_3_6_NAMES
+    assert res["maven_excluded_folders"] == PLEXUS_3_6_FOLDERS
+
+
+def test_maven_excludes_files_and_folders_as_plexus_does(tmp_path):
+    out_names = ["CVS", ".svn", ".git", "RCS", "SCCS", ".hg", ".bzr", ".metadata", "_darcs"]
+    files = {f"src/main/resources/files/{n}": "x" for n in out_names}
+    files.update({f"src/main/resources/{d}/inner.txt": "x" for d in ("BitKeeper", "ChangeSet", ".darcsrepo")})
+    kept = [".gitattributes", ".gitmodules", ".gitignore", ".hgignore", ".hgtags", ".hgsub", ".hgsubstate",
+            ".bzrignore", ".make.state", ".nse_depinfo", "=RELEASE-ID", "=meta-update", "=update"]
+    files.update({f"src/main/resources/kept/{n}": "x" for n in kept})
+    files.update({"src/main/resources/.DS_Store/inner.txt": "x", "src/main/resources/dir~/inner.txt": "x"})
+    write(tmp_path, files)
+    r = run(tmp_path)
+    assert res_rows(r) == []
+    assert sorted(r.resources) == sorted([f"{RES}/kept/{n}" for n in kept]
+                                         + [f"{RES}/.DS_Store/inner.txt", f"{RES}/dir~/inner.txt"])

@@ -183,11 +183,12 @@ resources:
   # 내용을 열어 mapper인지 보는 파일의 확장자다
   mapper_extensions: [.xml, .mapper]
   # Maven이 리소스를 복사할 때 기본으로 빼는 이름이다. 원본의 war에도 없던 파일이라서 옮기지도 행으로 남기지도 않는다.
-  # maven_excluded_names는 파일 이름에 맞춘다. *는 아무 글자, ?는 글자 하나다.
-  maven_excluded_names: ["*~", "#*#", ".#*", "%*%", "._*", ".cvsignore", "vssver.scc", "project.pj", ".DS_Store",
-                         ".MySCMServerInfo", ".hgignore", ".hgtags", ".hgsub", ".hgsubstate", ".gitignore",
-                         ".gitattributes", ".gitmodules", ".bzrignore", ".darcsrepo", "-darcs-backup*",
-                         ".darcs-temp-mail", ".make.state", ".nse_depinfo", "=RELEASE-ID", "=meta-update", "=update",
-                         "BitKeeper", "ChangeSet"]
-  # maven_excluded_folders는 폴더 이름에 맞춘다. 그 폴더 아래의 파일은 모두 빠진다.
-  maven_excluded_folders: [CVS, RCS, SCCS, .svn, .arch-ids, .bzr, .metadata, .hg, .git, _darcs, "{arch}"]
+  # 목록은 plexus-utils 3.6.0의 AbstractScanner.DEFAULTEXCLUDES(AbstractScanner.java 53번째 줄)를 그대로 옮긴 것이다.
+  # 결과의 maven-resources-plugin 3.5.0과 원본이 흔히 쓰는 3.3.1(plexus-utils 3.5.1)이 같은 목록을 쓴다.
+  # maven_excluded_names는 "**/X" 꼴이다. 이름이 X에 맞는 파일은 빠진다. *는 아무 글자, ?는 글자 하나다.
+  maven_excluded_names: ["*~", "#*#", ".#*", "%*%", "._*", CVS, .cvsignore, RCS, SCCS, vssver.scc, project.pj, .svn,
+                         .arch-ids, .bzr, .MySCMServerInfo, .DS_Store, .metadata, .hg, .git, BitKeeper, ChangeSet,
+                         _darcs, .darcsrepo, "-darcs-backup*", .darcs-temp-mail]
+  # maven_excluded_folders는 "**/X/**" 꼴이다. 이름이 X인 폴더 아래의 파일은 모두 빠진다.
+  maven_excluded_folders: [CVS, RCS, SCCS, .svn, .arch-ids, .bzr, .metadata, .hg, .git, BitKeeper, ChangeSet, _darcs,
+                           .darcsrepo]
