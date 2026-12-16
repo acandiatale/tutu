@@ -15779,3 +15779,35 @@ and nothing changes in Job dispatch mode.
   statefulset sbmig-db`, `kubectl -n agent delete service sbmig-db`, apply 40, restore (README §8). The new engine
   uses `/pgdata/main` on the same claim; the old folder `/pgdata/db` is never opened.
 - Lines to edit in a checkout: the two `image:` lines of 40 (the same value twice) and the `image:` of 80 and 81.
+
+## v2.1z-ek — the database's data inside the data volume
+
+**Why.** The user, 2026-12-16, before the first deployment of v2.1z-ej: the PostgreSQL data must be stored inside
+`/data` (the data volume), not on a claim of its own. What v2.1z-ej says about the claim `sbmig-db` and the volume
+`db-data` is replaced by this section; everything else of it stands.
+
+| | Value |
+|---|---|
+| Claims (`10-storage.yaml`) | one: `sbmig-data` (unchanged spec). The claim `sbmig-db` is gone; the Secret `sbmig-db` is not |
+| Data folder | the folder `pgdata` at the top of the data volume, and `main` in it: `/data/pgdata/main` in `agent` and in a build pod of 81, `/pgdata/main` in `db` |
+| The `db` mount (40) | `{name: data, mountPath: /pgdata, subPath: pgdata}`; `db` sees nothing else of the volume. `PGDATA=/pgdata/main` as before; `main.lock`, `main.owner`, `main.init` beside it |
+| Init container (40) | `db-dir`, the web image, `sh -c "mkdir -p -m 0700 /data/pgdata || echo 'db-dir: /data/pgdata was not made: the log of the db container says what is wrong'"`, the whole volume at `/data`, no env, requests = limits = 100m / 64Mi |
+| Image lines of 40 | three (`db-dir`, `agent`, `db`), one value |
+| The pod's request | unchanged: CPU 2, 8Gi, QoS `Guaranteed` (the larger of the containers' sum and the largest init container) |
+
+- **`db-dir` never stops the pod.** It always ends with status 0. When the folder cannot be made, its log holds
+  mkdir's own message and the `db-dir:` line, `db` refuses by its own checks (`the parent folder of PGDATA …`), the
+  pod is `READY 1/2` and the page opens. It runs only when the pod starts: after a repair the web pod is restarted.
+- **Why an init container at all.** The kubelet resolves a `subPath` when the container starts and makes a missing
+  folder as its own user; uid 1000 may then be unable to write there.
+- **Moving a cluster whose `db` mounted the claim `sbmig-db`**: dump from the running pod, apply the new 40,
+  restore, restart (README §8 "PVC `sbmig-db` 에서 옮기기"). Applying the new 40 without it starts an empty database;
+  the old data stays on the old claim until `kubectl -n agent delete pvc sbmig-db`.
+- **A new PostgreSQL major**: dump, new images, the `db` log line that ends `dump and restore (deploy/README.md §8)`,
+  `mv -T /data/pgdata/main /data/pgdata/main-pg<N>` from `agent`, restart, restore. Nothing is deleted.
+- **Known.** A build pod of 81 mounts the whole claim as uid 1000 and can read or damage `/data/pgdata`. A site
+  with block storage gives `db` a claim of its own: the commented mount and volume lines in 40.
+- **Operator page.** `deploy/CHECKLIST.md`: the lines to fill (by number, pinned by
+  `tests/deploy/test_checklist.py`), the two builds, the order with what each step prints, older layouts, what to
+  look at when the pod does not come up.
+- Images: no rebuild (neither image holds 10 or 40). `sbmig version` does not change (`deploy/` is not in it).

@@ -126,7 +126,7 @@ def test_the_db_container_makes_the_web_role_from_the_same_secret_and_nothing_mo
     assert registrants.DEFAULT_USER == "sbmig_web" and registrants.USER_ENV not in env
     assert "envFrom" not in db
     assert db["command"] == ["/app/deploy/docker/run-postgres.sh"]
-    assert [(m["name"], m["mountPath"]) for m in db["volumeMounts"]] == [("db-data", "/pgdata")]
+    assert [(m["name"], m["mountPath"], m.get("subPath")) for m in db["volumeMounts"]] == [("data", "/pgdata", "pgdata")]
     assert "db-data" not in {m["name"] for m in _containers()["agent"].get("volumeMounts", [])}
     assert "readinessProbe" not in db and "startupProbe" not in db      # the page stays reachable while it starts
 
@@ -321,15 +321,28 @@ def test_the_move_from_the_separate_pod_deletes_the_statefulset_before_the_web_p
     assert "delete pvc" not in " ".join(block) and "delete -f" not in " ".join(block)
 
 
-def test_the_new_major_scales_the_web_pod_back_with_scale_not_with_apply():
-    """`kubectl apply` of an unchanged 40 does not undo `scale --replicas=0` (the last-applied value equals the file)."""
+def test_the_new_major_moves_the_old_data_folder_aside_inside_the_data_volume():
+    """The data folder lies in the folder `pgdata` of the data claim: a new major never deletes a claim. The backup is
+    taken while the old engine runs, the old folder is moved aside only after the new engine refused it (the `db`
+    container then restarts again and again, so the move runs in `agent`, which sees the folder at `/data/pgdata`), and
+    the restore waits for the real engine on TCP."""
     text = _section(8)
-    (block,) = [b for b in _blocks(text) if "kubectl -n agent delete pvc sbmig-db" in b]
-    down = block.index("kubectl -n agent scale deploy/sbmig --replicas=0")
-    assert block.index(DB_DUMP) < down < block.index("kubectl -n agent delete pvc sbmig-db")
-    up = block.index("kubectl -n agent scale deploy/sbmig --replicas=1")
-    assert block.index("kubectl apply -f deploy/k8s/10-storage.yaml") < up < block.index(ROLES_RESTORE)
-    assert "kubectl apply -f deploy/k8s/40-deployment.yaml" not in block
+    (block,) = [b for b in _blocks(text) if any(" mv " in ln and "/data/pgdata/main " in ln for ln in b)]
+    (move,) = [ln for ln in block if " mv " in ln]
+    assert move.startswith(f"kubectl -n agent exec {WEB} -- mv "), move          # no -c: the default container, agent
+    assert re.search(r" /data/pgdata/main /data/pgdata/main-pg\d+$", move), move
+    restarts = [i for i, ln in enumerate(block) if ln == RESTART]
+    logs = block.index("kubectl -n agent logs deploy/sbmig -c db")
+    at_move = block.index(move)
+    assert block.index(DB_DUMP) < block.index(ROLES_DUMP) < restarts[0] < logs < at_move < restarts[1]
+    assert restarts[1] < block.index(PG_READY) < block.index(ROLES_RESTORE) < block.index(DB_RESTORE) < restarts[-1]
+    # the dump comes before anything that changes the data folder: before the first restart that brings the new engine
+    first_change = min(restarts[0], at_move)
+    assert max(block.index(DB_DUMP), block.index(ROLES_DUMP)) < first_change
+    # the old folder is moved aside, never deleted, and no claim is deleted or applied in this block
+    assert not [ln for ln in block if re.search(r"(^|\s)rm\s|rmdir|delete ", ln)], block
+    joined = " ".join(block)
+    assert "pvc" not in joined and "scale " not in joined and "apply -f" not in joined and "10-storage" not in joined
 
 
 def _delete_lines() -> dict[str, str]:

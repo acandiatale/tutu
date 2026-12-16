@@ -5,8 +5,9 @@
 # 회사 값(2026-11-09): namespace agent. 이미지는 인프라팀이 자기 레지스트리에 push 한 전체 이름을 받아 image: 에 넣는다(README §1).
 # 이 파드의 컨테이너는 둘이다. agent 는 웹 화면이고 db 는 PostgreSQL 이다. 둘 다 웹 이미지(deploy/docker/Dockerfile.web)로 뜬다.
 # 웹 이미지에는 JDK 와 Maven 이 없다. 그래서 이 파드는 빌드를 하지 않고 Job 디스패치 모드로만 돈다. 빌드는 빌드 이미지의 Job 파드(81)가 한다.
-# DB 데이터는 PVC sbmig-db(10-storage.yaml)에 있다. db 컨테이너만 그것을 마운트한다. 확인, 백업, 복구는 README §8.
-# 예전 60-postgres.yaml 을 apply 한 클러스터는 이 파일을 apply 하기 전에 StatefulSet sbmig-db 와 Service sbmig-db 를 손으로 지운다(README §8).
+# DB 데이터는 데이터 볼륨 sbmig-data(10-storage.yaml)의 pgdata 폴더에 있다. agent 에서는 /data/pgdata/main 이고 db 안에서는 /pgdata/main 이다. 확인, 백업, 복구는 README §8.
+# 예전 60-postgres.yaml 을 apply 한 클러스터는 이 파일을 apply 하기 전에 StatefulSet sbmig-db 와 Service sbmig-db 를 손으로 지운다(README §8 "따로 뜨던 DB 파드에서 옮기기").
+# db 컨테이너가 PVC sbmig-db 를 마운트하던 클러스터는 이 파일을 apply 하기 전에 README §8 "PVC sbmig-db 에서 옮기기" 의 순서로 데이터를 옮긴다. 그냥 apply 하면 빈 DB 로 뜬다.
 # 회사 artifacts.yml 은 이미지에 굽는다(2026-11-10). Maven settings.xml 은 데이터 볼륨의 일반 파일 /data/.m2/settings.xml 이다(원본은 ConfigMap sbmig-config).
 apiVersion: apps/v1
 kind: Deployment
@@ -37,7 +38,7 @@ spec:
       #   - {ip: CHANGE_ME_IP, hostnames: [CHANGE_ME_GATEWAY_HOST]}
       # nodeSelector: {kubernetes.io/hostname: CHANGE_ME_NODE}   # 레지스트리 없이 이미지를 노드 하나에만 적재했거나 PVC 가 RWO 일 때만 그 노드에 고정(Job 틀도 같은 노드로)
       # imagePullSecrets: [{name: CHANGE_ME_REGISTRY_PULL_SECRET}]   # 레지스트리가 pull 에 인증을 요구할 때만 — 인프라팀이 준 Secret 이름(81-web-job.template 도 같이)
-      # 두 컨테이너 모두 uid 1000 으로 돈다. 웹 파드는 sbmig-data 에, DB 는 sbmig-db 에 이 uid 로 쓴다.
+      # 이 파드의 컨테이너는 모두 uid 1000 으로 돈다. agent 와 db 는 같은 볼륨 sbmig-data 에 이 uid 로 쓴다.
       # DB 가 뜨지 않고 로그에 wrong ownership 이 나오면 NFS export 가 uid 를 바꾸는 것이다(README §8 "뜨지 않을 때").
       securityContext:
         runAsUser: 1000
@@ -45,9 +46,26 @@ spec:
         fsGroup: 1000
       # 이 값은 run-postgres.sh 의 TAKEOVER_WAIT_S(75)보다 작아야 한다. 새 파드의 db 는 옛 파드의 엔진이 그 시간 안에 끝난다고 보고 데이터 폴더를 넘겨받는다.
       terminationGracePeriodSeconds: 60      # agent 는 --graceful-timeout 30 으로 내려간다. db 는 SIGTERM 을 받으면 열린 연결을 끊고 데이터를 정리한 뒤 내려간다
+      # db 컨테이너가 마운트할 폴더 /data/pgdata 를 uid 1000 으로 먼저 만든다. 그 폴더가 없으면 kubelet 이 db 를 띄울 때 만든다.
+      # kubelet 이 만든 폴더의 주인은 kubelet 의 사용자라서 NFS export 에서는 uid 1000 이 쓰지 못할 수 있다. 그래서 이 단계를 둔다.
+      # 폴더가 이미 있으면 아무것도 바꾸지 않는다. 이 단계는 Secret, sbmig-env, kubeconfig 를 받지 않는다.
+      # 폴더를 만들지 못해도 이 단계는 성공으로 끝난다. DB 가 뜨지 못해도 화면은 떠야 하기 때문이다.
+      # 그때는 kubectl -n agent logs deploy/sbmig -c db-dir 에 mkdir 의 오류와 한 줄이 남고, 무엇이 잘못인지는 db 컨테이너의 로그가 말한다.
+      # 쿠버네티스는 파드가 요청하는 양을 컨테이너들의 합과 가장 큰 init 컨테이너 중 큰 값으로 본다. 이 단계는 합보다 작아서 파드의 요청은 CPU 2 / 8Gi 그대로다.
+      # requests 와 limits 가 같아야 파드의 QoS 가 Guaranteed 로 남는다.
+      initContainers:
+        - name: db-dir
+          image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG   # 아래 agent, db 의 image 와 같은 값이다. 이 파일의 image 세 줄은 함께 바꾼다
+          imagePullPolicy: Always                # 아래 agent 와 같다
+          command: ["sh", "-c", "mkdir -p -m 0700 /data/pgdata || echo 'db-dir: /data/pgdata was not made: the log of the db container says what is wrong'"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 100m, memory: 64Mi}
       containers:
         - name: agent
-          image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG   # 웹 이미지의 전체 이름(README §1). 아래 db 의 image 와 같은 줄이다. 같은 태그로 다시 올려도 된다(아래 Always)
+          image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG   # 웹 이미지의 전체 이름(README §1). 이 파일의 image 세 줄(db-dir, agent, db)은 같은 값이다. 같은 태그로 다시 올려도 된다(아래 Always)
           imagePullPolicy: Always                # 파드가 뜰 때마다 레지스트리와 대조해 바뀐 이미지만 새로 받는다(같은 태그로 다시 올려도 반영된다). 레지스트리 없이 노드에 직접 적재하면 Never (README §1.1)
           # 웹 이미지와 빌드 이미지는 같은 체크아웃에서 같은 때에 만든다. 다시 올린 뒤에는 이 파드를 재시작한다(kubectl -n agent rollout restart deploy/sbmig).
           # 빌드 파드는 뜰 때 스스로 받는다. 재시작 전에 올라온 실행은 두 파드의 sbmig 빌드가 달라 빌드 파드가 거절하므로 재시작 뒤 다시 올린다(README §1)
@@ -103,7 +121,7 @@ spec:
             - {name: kubeconfig, mountPath: /etc/kube, readOnly: true}   # 회사 방식: Secret 의 키 config → /etc/kube/config
           resources:
             # 회사 값(2026-11-12): 웹 파드 1개와 빌드 파드 3개를 모두 CPU 2 / 메모리 8Gi 로 맞춘다. 웹 파드의 그 값은 두 컨테이너의 합이다.
-            # agent 는 CPU 1500m / 7Gi, 아래 db 는 500m / 1Gi 다. requests = limits 라서 다른 파드에 밀려 쫓겨나지 않는다.
+            # agent 는 CPU 1500m / 7Gi, 아래 db 는 500m / 1Gi 다. 위 db-dir 은 먼저 끝나므로 더하지 않는다. requests = limits 라서 다른 파드에 밀려 쫓겨나지 않는다.
             # 이 컨테이너는 빌드를 하지 않아 실제로는 훨씬 적게 쓴다(화면, Job 생성, 로그 읽기). vCPU 를 아끼려면 여기를 줄이는 것이 가장 싸다(README §3).
             requests: {cpu: 1500m, memory: 7Gi}
             limits: {cpu: 1500m, memory: 7Gi}
@@ -121,7 +139,7 @@ spec:
         # 같은 데이터 폴더를 엔진 둘이 동시에 열면 데이터가 깨진다. 이 Deployment 는 replicas 1, Recreate 라서 앞 파드가 사라진 뒤에 새 파드가 뜬다.
         # 그래서 이 파드가 Terminating 에 걸려 있어도 kubectl delete pod --force 로 지우지 않는다(README §8).
         - name: db
-          image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG   # 위 agent 의 image 와 같은 값이다. 바꿀 때는 두 줄을 함께 바꾼다
+          image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG   # 위 db-dir, agent 의 image 와 같은 값이다. 바꿀 때는 세 줄을 함께 바꾼다
           imagePullPolicy: Always                # 위 agent 와 같다
           command: ["/app/deploy/docker/run-postgres.sh"]
           # 엔진은 127.0.0.1:5432 에서만 받는다. 한 파드의 컨테이너는 네트워크를 같이 쓰므로 agent 는 127.0.0.1 로 닿고, 다른 파드는 접속할 수 없다.
@@ -144,8 +162,13 @@ spec:
             - name: SBMIG_POD_UID
               valueFrom:
                 fieldRef: {fieldPath: metadata.uid}
+          # 데이터 볼륨의 pgdata 폴더만 /pgdata 에 마운트한다. 위 db-dir 이 그 폴더를 먼저 만든다.
+          # 웹 Job 의 빌드 파드(81)는 볼륨 전체를 마운트하므로 이 폴더가 보인다. 막는 장치는 없다.
           volumeMounts:
-            - {name: db-data, mountPath: /pgdata}
+            - {name: data, mountPath: /pgdata, subPath: pgdata}
+            # 블록 저장소 클래스가 있어 DB 에 PVC 를 따로 줄 때만 위 줄 대신 아래 줄을 쓴다. 그 PVC 는 10-storage.yaml 에 더해 만든다.
+            # volumes 에는 {name: db-data, persistentVolumeClaim: {claimName: <그 PVC 이름>}} 항목을 더한다. 옮기는 순서는 README §8 의 덤프와 복구다.
+            # - {name: db-data, mountPath: /pgdata}
           resources:
             # 회사에서 받은 값이 아니다. 사용자와 실행 목록 정도를 담는 작은 DB 에 잡은 크기다. agent 와 합쳐 CPU 2 / 8Gi 다
             requests: {cpu: 500m, memory: 1Gi}
@@ -163,8 +186,6 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: sbmig-data}
-        - name: db-data                         # DB 데이터(10-storage.yaml). db 컨테이너만 마운트한다
-          persistentVolumeClaim: {claimName: sbmig-db}
         - name: config                         # settings.xml
           configMap: {name: sbmig-config}
         # - name: job-template                  # Job 틀을 ConfigMap 으로 줄 때만: kubectl -n agent create configmap sbmig-job-template --from-file=deploy/k8s/81-web-job.template.yaml

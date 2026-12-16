@@ -5,12 +5,13 @@
 
 | 파일 | 역할 |
 |---|---|
+| `CHECKLIST.md` | 배포하는 동안 따라가는 한 쪽짜리 순서: 채울 줄, 이미지 빌드, 단계마다 찍히는 것, 옛 배치에서 옮기기, 뜨지 않을 때 볼 것. 이유는 이 README 를 가리킨다 |
 | `docker/Dockerfile.web` | **웹 이미지**: Python 3.11 + 앱 코드 + PostgreSQL 서버. 웹 파드(40)의 두 컨테이너 `agent`(웹 화면)와 `db`(PostgreSQL)가 쓴다. JDK, Maven, git 은 없다 |
 | `docker/Dockerfile.build` | **빌드 이미지**: Python 3.11 + JDK 21(Amazon Corretto, 버전 고정) + JDK 8 + Maven + git + 앱 코드. 요청별 빌드 Job(81, 80)이 쓴다. 두 이미지는 언제나 같은 체크아웃에서 함께 만든다(§1) |
 | `docker/run-postgres.sh` | 웹 파드의 `db` 컨테이너가 PostgreSQL 을 띄우는 스크립트: 처음이면 데이터 폴더와 계정을 만들고, 엔진을 띄우고, 멈추라는 신호에 엔진을 깨끗이 내린다(§8) |
 | `docker/pip-deps.py` | 이미지가 설치할 의존성을 `pyproject.toml` 에서 읽는다(목록을 두 곳에 두지 않기 위해) |
 | `docker/run-job.sh` | 요청별 Job 파드의 진입 스크립트: 소스 → KB → `sbmig run` → 결과 push → 종료 코드 |
-| `k8s/10-storage.yaml` | PVC 둘: `sbmig-data` = `/data`(웹 UI 에이전트의 업로드·실행·KB·LLM 기록, Maven 로컬 저장소 `/data/.m2`), `sbmig-db` = PostgreSQL 의 데이터(§8) |
+| `k8s/10-storage.yaml` | PVC 하나: `sbmig-data` = `/data`(웹 UI 에이전트의 업로드·실행·KB·LLM 기록, Maven 로컬 저장소 `/data/.m2`, PostgreSQL 의 데이터 폴더 `/data/pgdata`, §8) |
 | `k8s/20-configmap.yaml` | Nexus `settings.xml`(`sbmig-config`: 40 은 `/etc/sbmig` 에 마운트해 `/data/.m2/settings.xml` 로 한 번 복사하는 원본, 80 은 그대로 마운트) + 비밀 아닌 환경 변수(`sbmig-env`). 회사 설정 `artifacts.yml` 은 이미지에 굽는다(§1) |
 | `k8s/30-secret.example.yaml` | 비밀값 예시 — `sbmig-llm`(= PC 의 `.env` + 웹 토큰), `sbmig-git`(저장소 토큰), `sbmig-db`(DB 관리자 비밀번호, §8), `sbmig-web-db`(웹 계정 비밀번호, §9). **복사해 채우고 커밋하지 않는다**(`30-secret.yaml` 은 git-ignore) |
 | `k8s/40-deployment.yaml`, `k8s/50-service.yaml` | 웹 UI 에이전트(`sbmig serve`) Deployment(replica 1, Recreate) + Service — Job 모델만 쓰면 불필요 |
@@ -104,12 +105,13 @@ docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=depl
 
 **회사**: 인프라팀이 자기 레지스트리에 push 해 준다. PC 에서는 `deploy/docker/save-image.sh <tag>` 로 두 이미지의 amd64 tar 를 만들어 넘긴다(§1.1).
 인프라팀이 tar 마다 `docker load -i` → `docker tag` → `docker push` 한다(Dockerfile 둘을 넘겨 그쪽에서 빌드해도 같다. 그때도 한 체크아웃, 같은 인자).
-push 된 두 이미지의 **전체 이름**을 받아 아래 네 줄에 글자 그대로 넣는다:
+push 된 두 이미지의 **전체 이름**을 받아 아래 다섯 줄에 글자 그대로 넣는다. 40 의 세 줄은 한 값이고 언제나 함께 바꾼다:
 
 | 파일 | 줄 | 넣을 값 |
 |---|---|---|
 | `k8s/40-deployment.yaml` | 컨테이너 `agent` 의 `image:` | 웹 이미지 `<registry>/sbmig-web:<tag>` |
 | `k8s/40-deployment.yaml` | 컨테이너 `db` 의 `image:` | 웹 이미지 `<registry>/sbmig-web:<tag>`. 바로 위 줄과 같은 값 |
+| `k8s/40-deployment.yaml` | init 컨테이너 `db-dir` 의 `image:` | 웹 이미지 `<registry>/sbmig-web:<tag>`. 위 두 줄과 같은 값(§8 "처음 띄우기") |
 | `k8s/81-web-job.template.yaml` | `image:` | 빌드 이미지 `<registry>/sbmig-build:<tag>` |
 | `k8s/80-build-job.template.yaml` | `image:` | 빌드 이미지 `<registry>/sbmig-build:<tag>`. 80 을 쓸 때만 |
 
@@ -120,10 +122,11 @@ push 된 두 이미지의 **전체 이름**을 받아 아래 네 줄에 글자 �
 
 **두 이미지를 다시 올린 뒤 운영자가 할 일**:
 
-1. 웹 파드를 다시 띄운다: `kubectl -n agent rollout restart deploy/sbmig`. 웹 파드의 두 컨테이너(`agent`, `db`)가 함께 내려갔다가 새 웹 이미지로 뜬다.
+1. 웹 파드를 다시 띄운다: `kubectl -n agent rollout restart deploy/sbmig`. 웹 파드가 통째로 내려갔다가 새 웹 이미지로 뜬다(init 컨테이너 하나가 먼저 돌고 그다음 `agent` 컨테이너와 `db` 컨테이너가 뜬다, §8).
    빌드 파드는 뜰 때마다 스스로 새 빌드 이미지를 받으므로 따로 할 일이 없다. 화면은 DB 가 답하면 바로, 늦어도 45 초쯤 뒤에 열린다(§8).
 2. **40 파일 자체를 바꿨을 때**는 재시작 대신 apply 한다. 파드 틀이 바뀌면 웹 파드가 새로 뜨면서 이미지도 다시 받는다.
-   PostgreSQL 이 따로 뜨던 클러스터에서 처음 이 40 으로 바꿀 때는 apply 전에 §8 "따로 뜨던 DB 파드에서 옮기기" 를 먼저 한다.
+   DB 의 데이터가 PVC `sbmig-db` 에 있는 클러스터(PostgreSQL 이 따로 뜨던 클러스터, 또는 `db` 컨테이너가 그 PVC 를 마운트하던 클러스터)에서 처음 이 40 으로 바꿀 때는
+   apply 대신 §8 "따로 뜨던 DB 파드에서 옮기기" 나 "PVC `sbmig-db` 에서 옮기기" 를 한다.
    ```bash
    kubectl apply -f deploy/k8s/40-deployment.yaml
    ```
@@ -161,7 +164,7 @@ different builds of sbmig: build and push the web image and the build image from
 ### 1.1 레지스트리 없이 노드에 직접 적재해야 할 때 — `docker save` tar
 
 레지스트리를 못 쓰는 클러스터라면 이미지를 tar 로 넘기고 인프라팀이 **파드가 뜰 수 있는 모든 노드**에 적재한다. 그때는 매니페스트의 이미지를
-레지스트리 없는 이름으로, `imagePullPolicy` 를 `Never` 로 바꾼다(노드에 적재된 것만 쓴다. 어디로도 pull 하러 가지 않는다). 40 의 두 줄은
+레지스트리 없는 이름으로, `imagePullPolicy` 를 `Never` 로 바꾼다(노드에 적재된 것만 쓴다. 어디로도 pull 하러 가지 않는다). 40 의 세 줄은
 `sbmig-web:<tag>`, 80 과 81 은 `sbmig-build:<tag>` 이다. 지금 매니페스트는 레지스트리 형태다.
 
 ```bash
@@ -180,7 +183,7 @@ deploy/docker/save-image.sh <tag>       # 두 이미지를 docker build --platfo
 - **두 tar 를 함께.** 한 tar 만 적재하면 두 파드의 빌드가 달라 업로드가 모두 거절된다(§1 "두 파드의 빌드가 다를 때").
 - **`-n k8s.io`** 없이 `ctr images import` 하면 다른 containerd namespace 에 들어가 kubelet 이 보지 못한다.
 - **태그는 매번 새로, `latest` 금지.** `Never` 는 노드에 있는 그 태그를 그대로 쓰므로 같은 태그로 다시 적재해도 도는 파드는 옛 이미지다.
-  새 tar = 새 태그 = 40 의 두 줄과 81 의 `image:` 를 바꿔 `kubectl apply -f deploy/k8s/40-deployment.yaml`(Deployment 가 새 파드로 바뀐다). 81 은 이미지 안에
+  새 tar = 새 태그 = 40 의 세 줄과 81 의 `image:` 를 바꿔 `kubectl apply -f deploy/k8s/40-deployment.yaml`(Deployment 가 새 파드로 바뀐다). 81 은 이미지 안에
   들어가므로 새 태그를 81 에 적은 뒤 두 이미지를 빌드한다.
 - **노드 전부, 아니면 고정.** 웹 파드와 Job 파드가 뜰 수 있는 노드마다 적재한다. 노드 하나에만 적재했다면 Deployment 와 Job 틀 양쪽의
   `nodeSelector: {kubernetes.io/hostname: <node>}` 주석을 푼다(RWO PVC 일 때 필요한 고정과 같은 줄이다).
@@ -206,7 +209,7 @@ kubectl apply -f deploy/k8s/30-secret.yaml
 # Job 모드가 켜져 있다(sbmig-env 의 SBMIG_WEB_MODE) — 권한이 먼저고, 이미지 안의 81 이 채워져 있어야 한다(§3 "켜는 법" 2·3·4). 아니면 웹 파드가 시작 검증에서 멈춘다
 kubectl -n agent describe secret agent-kubeconfig   # 회사: 인프라팀의 kubeconfig Secret, Data 에 config 가 보여야 한다(없는 클러스터는 §3 "켜는 법" 2 의 b)
 kubectl apply -f deploy/k8s/40-deployment.yaml -f deploy/k8s/50-service.yaml
-kubectl -n agent rollout status deploy/sbmig
+kubectl -n agent rollout status deploy/sbmig --timeout=180s   # timed out 이면 §8 "rollout status 가 timed out 으로 끝나면"
 kubectl -n agent exec deploy/sbmig -- sh -c "mkdir -p /data/.m2 && cp /etc/sbmig/settings.xml /data/.m2/settings.xml"   # Maven 설정을 데이터 볼륨에(§3 "Maven 설정과 로컬 저장소")
 kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             # token exchange: ok … HTTP 200
 ```
@@ -473,8 +476,8 @@ env 가 아닌 것: `artifacts.yml`(이미지에 구운 파일), `settings.xml`(
 |---|---|---|
 | 프로그램 | `sbmig serve --mode k8s-job` (FastAPI + uvicorn, 워커 1, 대기 줄 = 동시에 `SBMIG_JOB_MAX_PARALLEL` 건; 시작 때 틀·권한 검증, `control/` 상태 파일, 재시작 복구) | `python -m sbmig.web.worker` → `sbmig run` (LangGraph, LLM, OpenRewrite, Maven, 수정 루프 전부; 앞뒤로 입력 digest 검증과 비밀값 정제) |
 | 이미지 | 웹 이미지 `docker/Dockerfile.web`(JDK, Maven, git 없음). 같은 파드의 `db` 컨테이너도 이 이미지다(§8) | 빌드 이미지 `docker/Dockerfile.build`. 웹 이미지와 같은 체크아웃에서 함께 만든다 |
-| 자원 | `agent` CPU 1.5 / 메모리 7Gi, `db` CPU 0.5 / 메모리 1Gi (파드 합 CPU 2 / 8Gi, 40 의 값) | CPU 2~4, 메모리 6~8 GiB (OpenRewrite `-Xmx4g`) |
-| 볼륨 | PVC `sbmig-data` → `/data` (업로드, 실행 폴더, KB, Maven 로컬 저장소 `/data/.m2`), **ReadWriteMany** | 같은 PVC 같은 경로 |
+| 자원 | `agent` CPU 1.5 / 메모리 7Gi, `db` CPU 0.5 / 메모리 1Gi (파드 합 CPU 2 / 8Gi, 40 의 값. 먼저 끝나는 init 컨테이너 CPU 100m / 64Mi 는 이 합을 늘리지 않는다, §8) | CPU 2~4, 메모리 6~8 GiB (OpenRewrite `-Xmx4g`) |
+| 볼륨 | PVC `sbmig-data` → `/data` (업로드, 실행 폴더, KB, Maven 로컬 저장소 `/data/.m2`, DB 의 데이터 `/data/pgdata`), **ReadWriteMany**. `db` 컨테이너는 그 가운데 `pgdata` 폴더만 `/pgdata` 에 마운트한다 | 같은 PVC 같은 경로(`/data/pgdata` 도 보인다, §8) |
 | 권한 | 인프라팀이 Secret 으로 주는 kubeconfig(`/etc/kube/config`, env `KUBECONFIG` — 회사 방식, 매니페스트에 켜져 있다; 있으면 이것을 먼저 쓴다) **또는** ServiceAccount `sbmig-web` (`k8s/45-web-rbac.yaml`: jobs create/get/list/watch/delete, pods get/list/watch). 어느 쪽이든 그 사용자에게 이 동사들이 있어야 한다 | 없음 |
 | 네트워크 | → 쿠버네티스 API | → LLM 게이트웨이, Nexus |
 
@@ -703,7 +706,7 @@ namespace 에 ResourceQuota 가 있으면 파드가 만들어지지 않을 수 �
    (b) kubeconfig 가 없는 클러스터(연습용 kind 등): 그 세 자리를 주석 처리하고 `k8s/45-web-rbac.yaml` 을 먼저 apply 한 뒤 `serviceAccountName:
    sbmig-web` 줄의 주석을 푼다. 코드는 `KUBECONFIG` 파일이 있으면 그것으로, 없으면 서비스 계정으로 API 를 부른다
    (`sbmig/web/k8s.py` `K8sClient.connect`; kubeconfig 의 token / 클라이언트 인증서 사용자만 — `exec` 방식은 거절한다).
-3. `k8s/40-deployment.yaml` 의 `image:` 두 줄에 웹 이미지의, `k8s/81-web-job.template.yaml` 의 `image:` 에 빌드 이미지의 전체 이름을 넣는다(§1 의 표,
+3. `k8s/40-deployment.yaml` 의 `image:` 세 줄에 웹 이미지의, `k8s/81-web-job.template.yaml` 의 `image:` 에 빌드 이미지의 전체 이름을 넣는다(§1 의 표,
    `imagePullPolicy: Always`; pull 인증이 필요하면 `imagePullSecrets`). 코드와 회사 설정이 이미지 안에 있으므로 두 이미지를 다른 체크아웃에서 만들면 Worker 가 거절한다.
 4. Job 틀은 **이미지 안의 사본**이다 — 웹 파드는 `SBMIG_JOB_TEMPLATE` 이 없으면 `/app/deploy/k8s/81-web-job.template.yaml` 을 읽는다. 81 은 이미지를
    빌드하는 체크아웃에서 채운다(image, 필요하면 nodeSelector · imagePullSecrets · hostAliases). 틀을 바꿀 때마다(새 버전의 81 틀을 받았을 때 포함)
@@ -979,7 +982,7 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
 
 ### 이 변경을 받은 뒤 운영자 점검표
 
-1. **이미지**: 40 의 두 줄과 81 의 `image:` 를 새 태그로 바꾸고, 2 의 81 변경까지 한 체크아웃에서 두 이미지를 빌드·push 한다(§1; 두 이미지가 같은 체크아웃에서 나와야 Worker 의 버전 대조가 맞는다).
+1. **이미지**: 40 의 세 줄과 81 의 `image:` 를 새 태그로 바꾸고, 2 의 81 변경까지 한 체크아웃에서 두 이미지를 빌드·push 한다(§1; 두 이미지가 같은 체크아웃에서 나와야 Worker 의 버전 대조가 맞는다).
 2. **Secret**: `30-secret.yaml` 에 IVAS 세 키를 넣고 **새 이름**(예: `sbmig-llm-2` — Secret 이 `immutable` 이라 키를 더할 수 없다)으로 만든다.
    40 의 `secretRef`, 81 의 `secretKeyRef` 일곱 줄(`LLM_APP_TOKEN` … `IVAS_PASSWORD`)의 `name`, (80 을 쓰면) 80 의 `secretRef` 를 새 이름으로 바꾼다.
 3. **ConfigMap `sbmig-env`**: `kubectl apply -f deploy/k8s/20-configmap.yaml`(그룹 3 의 `SBMIG_REMEDIATION__AFTER_MIGRATION: "true"`).
@@ -1015,7 +1018,7 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
     artifacts: ["com.example.fw:example-fw-core"]   # 실제 좌표로 바꾼다
   ```
 
-* 이 파일은 두 이미지에 굽는다(§1). 그래서 **두 이미지를 다시 만들고** 새 태그를 `40-deployment.yaml`의 두 줄과 `81-web-job.template.yaml`의 `image:`에 같이 넣는다.
+* 이 파일은 두 이미지에 굽는다(§1). 그래서 **두 이미지를 다시 만들고** 새 태그를 `40-deployment.yaml`의 세 줄과 `81-web-job.template.yaml`의 `image:`에 같이 넣는다.
   ConfigMap `sbmig-env`, `sbmig-config`, Secret은 바뀌지 않는다. 새 이미지에는 체크아웃의 81도 같이 들어가므로 이미지를 올린 뒤 웹 파드를 재시작한다(§1).
 * 함께 정할 수 있는 스위치(같은 파일의 `framework:` 아래, 기본값으로 두면 적지 않아도 된다):
   * `framework.name`: 화면과 보고서에 보일 프레임워크 이름(기본 비움). 비워 두면 아티팩트 이름에서 만든다. 끝의 `core`, `framework`, `fw`,
@@ -1040,8 +1043,8 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
 ## 8. PostgreSQL — 웹 파드의 `db` 컨테이너
 
 PostgreSQL 엔진은 웹 파드(40) 안의 둘째 컨테이너 `db` 다. 첫째 컨테이너 `agent` 가 웹 화면이다. 둘 다 웹 이미지(§1)로 뜨고, `db` 는 이미지 안의
-`/app/deploy/docker/run-postgres.sh` 로 엔진을 띄운다. 따로 뜨는 DB 파드도, 따로 받는 postgres 이미지도 없다. 데이터 파일은 이미지가 아니라
-PVC `sbmig-db`(`10-storage.yaml`)에 있어서, 웹 파드를 다시 띄우거나 이미지를 다시 받아도 남는다. 웹 화면이 이 DB 에 누가 어느 실행을 올렸는지
+`/app/deploy/docker/run-postgres.sh` 로 엔진을 띄운다. 따로 뜨는 DB 파드도, 따로 받는 postgres 이미지도, DB 만의 PVC 도 없다. 데이터 파일은
+이미지가 아니라 데이터 볼륨(PVC `sbmig-data`, `10-storage.yaml`)의 맨 위 폴더 `pgdata` 에 있어서, 웹 파드를 다시 띄우거나 이미지를 다시 받아도 남는다. 웹 화면이 이 DB 에 누가 어느 실행을 올렸는지
 적는다(등록자 기록, §9). 접속은 웹 전용 계정 `sbmig_web` 으로 한다. 이관 자체(빌드 파드)는 이 DB 를 쓰지 않는다.
 
 | 항목 | 값 |
@@ -1051,8 +1054,8 @@ PVC `sbmig-db`(`10-storage.yaml`)에 있어서, 웹 파드를 다시 띄우거�
 | 비밀번호 | Secret `sbmig-db` 의 `POSTGRES_PASSWORD`. 데이터 폴더를 처음 만들 때만 적용된다 |
 | 웹 계정 | `sbmig_web`(관리자가 아닌 계정. 자기 스키마 `sbmig_web` 에 표를 둔다). 비밀번호는 Secret `sbmig-web-db` 의 `PASSWORD`. 데이터 폴더를 처음 만들 때 계정과 스키마가 함께 만들어진다 |
 | 비밀번호를 묻는 곳 | TCP 로 들어오는 접속은 `127.0.0.1` 에서 와도 늘 비밀번호를 묻는다. `db` 컨테이너 안에서 소켓으로 치는 운영자 명령(`psql`, `pg_dump` …)만 묻지 않는다 |
-| 데이터 | PVC `sbmig-db`(`nfs-csi`, ReadWriteOnce)를 `db` 컨테이너만 `/pgdata` 에 마운트한다. 데이터 폴더는 `/pgdata/main` |
-| 컨테이너 | `db`: uid 1000, CPU 0.5, 메모리 1Gi. `agent`: CPU 1.5, 메모리 7Gi. 웹 파드 전체는 CPU 2, 메모리 8Gi |
+| 데이터 | PVC `sbmig-data`(`nfs-csi`, ReadWriteMany)의 폴더 `pgdata`. `db` 컨테이너는 이 폴더만 `/pgdata` 에 마운트하고(`subPath`), 데이터 폴더는 그 안의 `main` 폴더다. 경로는 `db` 안에서 `/pgdata/main`, 볼륨 전체를 `/data` 에 마운트한 `agent` 컨테이너와 빌드 파드(81)에서 `/data/pgdata/main` 경로다 |
+| 컨테이너 | `db`: uid 1000, CPU 0.5, 메모리 1Gi. `agent`: CPU 1.5, 메모리 7Gi. 웹 파드 전체는 CPU 2, 메모리 8Gi. 그 앞에 init 컨테이너 `db-dir`(CPU 100m, 메모리 64Mi)가 잠깐 돌고 끝난다. 이것은 웹 파드가 요청하는 양을 늘리지 않는다("처음 띄우기") |
 | 명령 | `kubectl -n agent exec deploy/sbmig -c db -- …` 가 DB 컨테이너다. `-c` 없는 `kubectl exec` 와 `kubectl logs` 는 `agent` 로 간다. 엔진의 로그는 `kubectl -n agent logs deploy/sbmig -c db` |
 
 이 절과 §9 의 명령 블록은 클러스터를 다루는 리눅스 호스트의 **bash** 에서 친다(`| grep`, `< 파일`, `> 파일` 을 쓴다). 덤프와 복구는 PowerShell 의 `>` / `<` 로
@@ -1103,7 +1106,7 @@ PVC `sbmig-db`(`10-storage.yaml`)에 있어서, 웹 파드를 다시 띄우거�
 * 기다리는 중에(엔진이 뜨기 전에) 멈추라는 신호를 받으면 `stopped before the engine started: ` 로 시작하는 한 줄을 남기고 끝난다. 뒤의 말이 상태를 말한다:
   `nothing was changed`, 처음 초기화 중이면 `the first initialisation did not finish: /pgdata/main was not made, the next start begins again` 등. 다음 시작이 이어서 한다.
 
-데이터 폴더 옆의 `/pgdata/main.lock` 과 `/pgdata/main.owner` 는 이 막기의 파일이다. 지우거나 옮기지 않는다. 웹 파드는 늘 하나다(40 의 replicas 1).
+데이터 폴더 옆의 `/pgdata/main.lock` 과 `/pgdata/main.owner`(다른 컨테이너에서는 `/data/pgdata/` 아래)는 이 막기의 파일이다. 지우거나 옮기지 않는다. 웹 파드는 늘 하나다(40 의 replicas 1).
 둘이 되면 둘째 파드의 `db` 는 잠금을 끝없이 기다리고, 그 파드의 웹 화면은 45 초 뒤 요청을 받으므로 Service 를 거친 요청 가운데 등록자 기록이 필요한 것의
 일부가 503 이 된다. 두 웹 파드가 모두 Job 을 만들기도 한다. `kubectl -n agent scale deploy/sbmig --replicas=1` 로 하나를 없애면 나머지는 스스로 돌아온다. 막지 못하는 경우가 하나 있다: 연락이 끊긴 노드에서 옛 파드가 아직 도는데 저장소가 노드 사이의 파일 잠금을
 받지 않으면, 새 파드는 75 초 뒤에 넘겨받는다(아래 "강제로 지우지 않는다").
@@ -1119,19 +1122,29 @@ Secret 둘을 먼저 만든다. 비밀번호는 영문과 숫자로만 길게 �
 오류를 낸다). 그 앞에 두 이미지를 빌드 · push 하고 40, 81 의 `image:` 를 채운다(§1).
 
 ```bash
-kubectl apply -f deploy/k8s/10-storage.yaml         # persistentvolumeclaim/sbmig-db created. 이미 있는 sbmig-data 는 그대로다(unchanged)
+kubectl apply -f deploy/k8s/10-storage.yaml         # 처음 까는 클러스터만. persistentvolumeclaim/sbmig-data created
 kubectl -n agent create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD='<DB 비밀번호>'   # secret/sbmig-db created. 이미 있으면 … already exists 로 끝난다. 그대로 두면 된다
 kubectl -n agent create secret generic sbmig-web-db --from-literal=PASSWORD='<웹 계정 비밀번호>'   # secret/sbmig-web-db created
 kubectl apply -f deploy/k8s/40-deployment.yaml      # deployment.apps/sbmig created 또는 configured
-kubectl -n agent rollout status deploy/sbmig        # deployment "sbmig" successfully rolled out
-kubectl -n agent get pods                           # sbmig-… 파드의 READY 가 2/2. 엔진이 도는지는 아래 두 줄로 본다
+kubectl -n agent rollout status deploy/sbmig --timeout=180s   # deployment "sbmig" successfully rolled out. timed out 이면 아래 "rollout status 가 timed out 으로 끝나면"
+kubectl -n agent get pods                           # sbmig-… 파드가 Init:0/1, 1/2 Running 을 지나 2/2 Running. 엔진이 도는지는 아래 두 줄로 본다
 kubectl -n agent logs deploy/sbmig -c db            # 엔진의 로그. 끝에 database system is ready to accept connections
 kubectl -n agent exec deploy/sbmig -c db -- pg_isready -h 127.0.0.1 -U sbmig -d sbmig        # 127.0.0.1:5432 - accepting connections
 kubectl -n agent exec deploy/sbmig -c db -- psql -U sbmig -d sbmig -c "select version()"     # 엔진의 버전
 kubectl -n agent logs deploy/sbmig | grep 'registrants:'                                       # §9 "웹 파드 로그의 registrants: 줄"
 ```
 
-인프라팀이 `sbmig-data` 의 크기를 키워 두었다면 첫 줄이 그 PVC 에 대해서만 오류를 낸다. `sbmig-db` 는 그래도 만들어진다.
+DB 를 위한 PVC 는 만들지 않는다. 데이터는 `sbmig-data` 의 `pgdata` 폴더에 쌓인다. 그래서 `sbmig-data` PVC 가 이미 있는 클러스터는 10 으로 할 일이 없고
+첫 줄을 치지 않는다(인프라팀이 그 PVC 의 크기를 키워 두었다면 그 줄은 오류만 낸다).
+
+웹 파드는 뜰 때마다 먼저 init 컨테이너 `db-dir` 하나를 돌린다. 이 컨테이너는 데이터 볼륨에 `pgdata` 폴더를 uid 1000 의 것으로(권한 0700) 만들고 끝나며(fsGroup 을 적용하는 저장소는 그 뒤 그룹의 권한을
+더할 수 있다. `db` 에게 필요한 것은 주인이 uid 1000 인 것이다),
+폴더가 이미 있으면 아무것도 바꾸지 않는다. 폴더를 만들지 못해도 이 단계는 성공으로 끝나고 로그에 그렇다는 줄을 남긴다. DB 가 뜨지 못해도 화면은
+떠야 하기 때문이다(그때 보이는 것은 아래 "뜨지 않을 때"). 그 뒤에야 `agent` 컨테이너와 `db` 컨테이너가 뜬다. 폴더를 미리 만드는 까닭은, `db` 컨테이너가 마운트할
+하위 폴더가 없으면 kubelet 이 자기 사용자로 만들고 NFS 에서는 그 폴더에 uid 1000 이 쓰지 못할 수 있기 때문이다. `get pods` 의 STATUS 가 잠깐
+`Init:0/1` 인 것이 이 단계다. 이 컨테이너의 requests 와 limits 는 CPU 100m, 메모리 64Mi 로 같다. 쿠버네티스는 파드가 요청하는 양을 "컨테이너들의 합"과
+"가장 큰 init 컨테이너" 가운데 큰 쪽으로 세므로, 웹 파드가 요청하는 양은 그대로 CPU 2, 메모리 8Gi 다.
+
 처음 뜰 때 `db` 는 데이터 폴더를 만들고, 관리자 계정 `sbmig`, DB `sbmig`, 웹 계정 `sbmig_web` 과 그 계정의 스키마 `sbmig_web` 을 만든 뒤 엔진을 띄운다.
 만드는 도중에 컨테이너가 죽으면 다음 시작이 처음부터 다시 만든다(반쯤 만든 폴더는 쓰지 않는다). 그다음부터는 있는 폴더로 바로 뜨고, 로그에
 `run-postgres: the data folder exists: POSTGRES_PASSWORD and SBMIG_WEBDB_PASSWORD are applied only at the first initialisation, nothing was changed` 한 줄이 남는다.
@@ -1139,26 +1152,51 @@ kubectl -n agent logs deploy/sbmig | grep 'registrants:'                        
 폴더를 만드는 동안 잠깐 뜨는 임시 엔진은 소켓으로만 받아서, `-h` 없는 `pg_isready` 는 그때 이미 `accepting connections` 를 찍고 그 엔진은 곧 내려간다.
 `rollout status` 가 끝난 것도 엔진이 받는다는 뜻이 아니다(`db` 에는 준비 확인이 없다).
 
+**rollout status 가 timed out 으로 끝나면.** 이 README 의 블록은 `rollout status` 명령에 `--timeout=180s` 옵션을 붙인다. 그 시간 안에 웹 파드가 준비되지 않으면 명령은
+`error: timed out waiting for the condition` 한 줄을 찍고 끝난다. 명령이 틀린 것이 아니다. `kubectl -n agent get pods` 를 본다. STATUS 가 `Init:0/1` 또는
+`PodInitializing` 상태면 아직 뜨는 중이다(이미지는 `Init:0/1` 동안 받는다). 그 상태가 이어지는 동안에는 같은 줄을 다시 친다. 그 밖의 상태(READY 1/2 에 `CrashLoopBackOff`, `Pending` 등)면 아래 "뜨지 않을 때" 를 본다.
+`db` 가 데이터 폴더를 거절하는 동안에는 이 명령이 성공으로 끝나지 않는다.
+
 * **저장소**: 회사 값 `nfs-csi` 로 나간다. NFS 에 DB 를 둘 때 PostgreSQL 설명서가 요구하는 것은 마운트 옵션 `hard` 이고, NFS 서버의 export 는 `sync` 를
-  꼭 쓰라고 권한다. 둘은 인프라팀에 확인한다. 블록 저장소 클래스가 있으면 `10-storage.yaml` 의 PVC `sbmig-db` 에서 `storageClassName` 만 바꾼다.
+  꼭 쓰라고 권한다. 둘은 인프라팀에 확인한다(DB 는 데이터 볼륨과 같은 NFS export 에 있다).
+* **빌드 파드도 DB 의 파일에 닿는다**: 웹 Job 의 빌드 파드(81)는 `sbmig-data` 전체를 `/data` 에 웹 파드와 같은 uid 1000 으로 마운트한다. 그래서
+  프로젝트의 빌드가 실행 폴더나 KB 처럼 `/data/pgdata` 의 DB 파일도 읽거나 망가뜨릴 수 있다. 막는 장치는 없다(그 폴더 위에 다른 마운트를 얹으려면
+  NFS export 에 다른 사용자로 마운트 자리를 만들어야 해서 빌드 파드가 뜨지 못할 수 있다). 이것을 받아들일 수 없고 블록 저장소 클래스가 있으면
+  `db` 컨테이너에 PVC 를 따로 준다: 10 에 그 PVC 를 더하고, 40 의 주석에 적힌 대안대로 `db` 의 마운트 한 줄을 바꾸고 볼륨을 더한다.
+  있던 데이터는 아래 "백업과 복구" 의 덤프와 복구로 옮긴다(새 데이터 폴더는 빈 DB 로 뜬다).
 * **뜨지 않을 때**: `kubectl -n agent describe pod <sbmig-… 파드 이름>` 의 Events 와 `kubectl -n agent logs deploy/sbmig -c db` 를 본다. `db` 가 다시 뜨기를
   되풀이하면 직전 것은 `kubectl -n agent logs deploy/sbmig -c db --previous` 다.
   `db` 가 끝나 버리면(다른 메이저의 데이터 폴더, 저장소 오류로 엔진이 멈춤) `kubectl -n agent get pods` 의 웹 파드는 `READY 1/2` 이고 `db` 는 `CrashLoopBackOff` 다.
-  그동안 `kubectl -n agent rollout status deploy/sbmig` 는 끝나지 않는다. 그것이 정상이다. 화면은 웹 화면이 시작한 뒤 45 초쯤 지나면 열린다(Service `sbmig` 는
+  그동안 `kubectl -n agent rollout status deploy/sbmig --timeout=180s` 는 timed out 으로 끝난다(위 "rollout status 가 timed out 으로 끝나면"). 화면은 웹 화면이 시작한 뒤 45 초쯤 지나면 열린다(Service `sbmig` 는
   준비되지 않은 웹 파드에도 요청을 보낸다). 등록자 기록이 필요한 목록과 업로드는 "잠시 뒤에 다시 시도해 주시기 바랍니다" 로 거절되고, 관리자 페이지는 쓸 수 있다.
   이유는 `kubectl -n agent logs deploy/sbmig -c db --previous` 의 마지막 줄들에 있다.
   * Events 에 `secret "sbmig-db" not found` 나 `secret "sbmig-web-db" not found`(STATUS `CreateContainerConfigError`): 그 Secret 을 만든다. 파드가 스스로 다시 시도한다.
-  * 파드가 `Pending` 이면 `kubectl -n agent get pvc sbmig-db` 가 `Bound` 인지 본다.
+  * 파드가 `Pending` 이면 먼저 `describe pod` 의 Events 를 본다. `Insufficient cpu` 또는 `Insufficient memory` 줄이 있으면 웹 파드(CPU 2, 메모리 8Gi)가 들어갈
+    자리가 있는 노드가 없다. 인프라팀에 그 줄을 전달한다. 그런 줄이 없으면 `kubectl -n agent get pvc sbmig-data` 의 STATUS 가 `Bound` 인지 본다.
+  * 웹 파드는 READY 1/2, `db` 컨테이너는 `CrashLoopBackOff` 상태이고 `kubectl -n agent logs deploy/sbmig -c db-dir` 에 줄이 있다: init 컨테이너가 `/data/pgdata`
+    폴더를 만들지 못했다. 그래도 init 컨테이너는 성공으로 끝나므로 `agent` 컨테이너는 준비되고 화면은 열린다(등록자 기록이 필요한 목록과 업로드는 위처럼
+    거절된다). 그 로그에는 mkdir 의 오류 한 줄 뒤에 이 줄이 온다: `db-dir: /data/pgdata was not made: the log of the db container says what is wrong`.
+    mkdir 의 줄은 그 자리에 파일이 있으면 `File exists` 로 끝나고, 데이터 볼륨의 맨 위에 uid 1000 이 쓸 수 없으면(NFS export 의 squash)
+    `Permission denied` 로 끝난다. 무엇이 잘못인지는 아래 `db` 로그의 줄과
+    `kubectl -n agent exec deploy/sbmig -- ls -ldn /data/pgdata` 로 본다. 두 로그의 줄을 인프라팀에 전달하고, 고친 뒤에는 웹 파드를 재시작한다
+    (`kubectl -n agent rollout restart deploy/sbmig`). init 컨테이너는 파드가 뜰 때만 돌아서, `db` 컨테이너가 다시 뜨는 것으로는 폴더가 생기지 않는다.
+  * `db` 로그에 `run-postgres: ERROR: the parent folder of PGDATA does not exist: mount the data volume there`: 마운트가 빠졌을 때만이 아니라
+    `/data/pgdata` 자리가 폴더가 아니라 파일일 때도 이 줄이 나온다. 위 `db-dir` 로그와 `kubectl -n agent exec deploy/sbmig -- ls -ldn /data/pgdata` 의
+    첫 글자(폴더는 d, 파일은 -)로 가린다. 파일이면 그것을 둔 사람과 정해 치운 뒤 웹 파드를 재시작한다.
+  * `db` 로그에 `run-postgres: ERROR: the parent folder of PGDATA is not writable for this uid: give the data volume to uid 1000 (fsGroup)`(또는
+    `… is not searchable for this uid …`): `/data/pgdata` 폴더가 있지만 uid 1000 의 폴더가 아니다. init 컨테이너는 이미 있는 폴더를 고치지 않는다.
+    `kubectl -n agent exec deploy/sbmig -- ls -ldn /data/pgdata` 의 셋째 칸이 주인의 uid 다. 인프라팀이 NFS 쪽에서 그 폴더의 주인을 uid 1000, gid 1000 으로
+    바꾸고, 웹 파드를 재시작한다.
   * 로그에 소유자나 권한 오류(`wrong ownership`, `Permission denied`, `Operation not permitted`): PostgreSQL 은 데이터 폴더의 주인이 자기 uid 가 아니면
     뜨지 않는다. NFS export 가 uid 를 바꾸는 경우다. `kubectl -n agent exec deploy/sbmig -- ls -ldn /data/out` 의 셋째 칸이 1000 이 아니면 그 숫자를
     40 의 `runAsUser`, `runAsGroup`, `fsGroup` 에 적고 다시 apply 한다.
   * 로그에 변수 이름과 규칙을 말하는 영어 한 줄이 있다: 40 의 `db` 의 env 가 빠졌거나 틀렸다. 값은 찍지 않는다.
   * 로그에 `dump and restore (deploy/README.md §8)` 로 끝나는 줄: 데이터 폴더의 메이저와 이미지의 엔진 메이저가 다르다. 아래 "새 메이저".
   * 로그에 `PG_MAJOR is not set: it comes from the web image` 나 `this image holds no PostgreSQL engine` 이 있다: `db` 의 `image:` 가 웹 이미지가 아니다.
-    40 의 두 `image:` 줄을 웹 이미지로 맞춘다.
+    40 의 세 `image:` 줄을 웹 이미지로 맞춘다.
 * **강제로 지우지 않는다**: 웹 파드가 `Terminating` 이나 `Unknown` 에 걸려 있어도 `kubectl delete pod --force --grace-period=0` 을 쓰지 않는다.
   노드가 죽은 것처럼 보여도 그 노드의 옛 엔진이 살아 있을 수 있다. 그때 새 파드가 뜨면 엔진 둘이 같은 데이터 폴더를 열어 데이터가 깨진다.
-  NFS 에서는 ReadWriteOnce 도 PostgreSQL 의 잠금 파일도 이것을 막아 주지 않고, `db` 의 75 초 기다림도 그 뒤에는 넘겨받는다(위 "데이터 폴더 하나에
+  데이터 볼륨은 ReadWriteMany 라서 여러 노드가 같이 마운트하고, NFS 에서는 PostgreSQL 의 잠금 파일도 이것을 막아 주지 않으며, `db` 의 75 초 기다림도 그 뒤에는 넘겨받는다(위 "데이터 폴더 하나에
   엔진 하나"). 인프라팀이 그 노드가 정말 꺼진 것을 확인해 준 뒤에만 지운다.
 * **재시작**: `kubectl -n agent rollout restart deploy/sbmig` 는 웹 파드를 통째로 다시 띄운다(`db` 도 함께). `db` 는 멈추라는 신호를 받으면 열린 연결을
   끊고 엔진을 깨끗이 내린다. 다음 시작은 복구 없이 뜬다.
@@ -1176,7 +1214,11 @@ kubectl -n agent logs deploy/sbmig | grep 'registrants:'                        
 * **백업과 복구**: `pg_dump` 는 계정을 담지 않으므로 계정 백업(`pg_dumpall --roles-only`)도 함께 받는다. 웹 계정 `sbmig_web` 이 그 안에 있다(§9).
   받은 파일은 명령을 친 곳에 남는다. 둘 다 끝까지 받았는지 확인한 뒤 클러스터 밖에 둔다. DB 백업은 `--clean --if-exists` 로 받는다. 그 덤프는
   넣기 전에 같은 이름의 스키마와 표를 먼저 지우므로, 새로 만든 데이터 폴더(웹 계정과 빈 스키마가 이미 있고, 웹 화면이 표를 이미 만들었을 수 있다)에도
-  지금 데이터가 있는 DB 에도 그대로 넣는다. 복구는 **계정 파일을 먼저** 넣는다. DB 덤프에는 스키마 `sbmig_web` 의 주인을 그 계정으로 하는 줄이 있어서,
+  지금 데이터가 있는 DB 에도 그대로 넣는다. **예외가 하나 있다**: 백업한 DB 의 스키마(`sbmig_web`)에 표 `run_registrant` 가 없으면(웹 화면이 한 번도
+  붙지 않은 DB) 그 덤프는 그 표를 지우지 않고 스키마만 지우려 해서, 그 표가 있는 새 DB 에서 `ERROR:  cannot drop schema sbmig_web because other objects depend on it`
+  한 줄을 찍고 멈춘다. 한 트랜잭션(`-1`)이라 아무것도 바뀌지 않는다. 그런 DB 에는 등록자 기록이 없어서 옮길 것도 없다. 덤프를 받은 뒤
+  `grep -c "CREATE TABLE sbmig_web\.run_registrant " sbmig-db.sql` 명령이 0 을 찍으면 DB 복구 줄은 치지 않는다. 백업 때의 비밀번호를 쓰려면 계정 파일은 넣는다.
+  복구는 **계정 파일을 먼저** 넣는다. DB 덤프에는 스키마 `sbmig_web` 의 주인을 그 계정으로 하는 줄이 있어서,
   계정이 없으면 `role "sbmig_web" does not exist` 로 멈추고 아무것도 들어가지 않는다.
   계정 파일을 넣을 때는 `ERROR:  role "sbmig" already exists` 와 `ERROR:  role "sbmig_web" already exists` 가 한 번씩 나온다. 두 계정은 데이터 폴더를
   처음 만들 때 이미 만들어졌기 때문이고, 이 두 오류는 정상이다. 뒤따르는 `ALTER ROLE` 이 두 계정의 비밀번호를 **백업 때의 값으로** 바꾼다. 그 뒤로는
@@ -1195,42 +1237,47 @@ kubectl -n agent logs deploy/sbmig | grep 'registrants:'                        
   kubectl -n agent exec -i deploy/sbmig -c db -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql   # 오류가 나면 거기서 멈춘다
   kubectl -n agent rollout restart deploy/sbmig
   ```
-* **데이터를 지우는 것**: 엔진은 웹 파드와 함께 돌고 내려간다. 데이터는 PVC `sbmig-db` 를 지울 때 없어진다.
-  `kubectl delete -f deploy/k8s/10-storage.yaml` 은 `sbmig-data` 까지 지우므로 쓰지 않는다.
+* **데이터를 지우는 것**: 엔진은 웹 파드와 함께 돌고 내려간다. 데이터는 `/data/pgdata` 폴더가 지워질 때, 또는 `sbmig-data` PVC 를 지울 때 없어진다.
+  `kubectl delete -f deploy/k8s/10-storage.yaml` 명령은 그 PVC 를 지워 실행 결과, KB 와 함께 DB 의 데이터도 없앤다. `/data` 폴더를 정리할 때
+  `/data/pgdata` 폴더는 DB 다. 그 폴더와 그 안의 것은 지우거나 옮기지 않는다(아래 "새 메이저" 의 한 줄만 예외다).
 * **마이너 버전**: 엔진은 웹 이미지에 들어 있다. 웹 이미지를 다시 빌드하면 그때 Debian 저장소의 같은 메이저의 최신 마이너가 들어온다. 데이터 폴더는 그대로 쓴다.
 * **새 메이저**: 메이저는 웹 이미지의 빌드 인자 `POSTGRES_MAJOR` 가 정한다. 그 메이저를 베이스 이미지의 Debian 이 기본으로 주지 않으면 빌드가 멈추므로,
   새 메이저는 대개 새 베이스 이미지(`PYTHON_IMAGE`)와 함께 온다. 새 엔진은 옛 메이저의 데이터 폴더를 열지 않는다. `db` 가 `dump and restore
   (deploy/README.md §8)` 로 끝나는 줄을 남기고 뜨지 않으며, 데이터는 그대로 남는다. 그때 옛 웹 이미지(와 짝인 빌드 이미지)를 다시 push 하고 웹 파드를
-  재시작하면 다시 뜬다. 메이저를 올릴 때는 아래 순서를 지킨다. 백업은 새 이미지를 push 하기 전에, 옛 엔진이 도는 동안 받는다. 백업 파일을 확인하기
-  전에는 PVC 를 지우지 않는다. 지우면 DB 의 데이터는 그 파일에만 있다. 웹 파드를 0 개로 줄이는 동안 화면은 열리지 않으므로 도는 이관이 없을 때, 아무도 올리지 않는 시간에 한다.
-  덤프를 받은 뒤에 올라온 실행은 등록자 기록을 잃는다.
+  재시작하면 다시 뜬다. 메이저를 올릴 때는 아래 순서를 지킨다. 백업은 새 이미지를 push 하기 전에, 옛 엔진이 도는 동안 받는다. 새 이미지로 뜬 `db` 컨테이너가
+  옛 데이터 폴더를 거절한 뒤에 그 폴더를 옆 이름(`main-pg<옛 메이저>`, 예 `main-pg16`)으로 옮긴다. 그러면 다음 시작이 새 데이터 폴더를 만들고, 옛 폴더는
+  되돌릴 때를 위해 남는다. 웹 파드는 Recreate 라서 재시작하면 옛 파드가 다 내려간 뒤에 새 파드가 뜬다. 그래서 옮길 때 옛 엔진은 돌지 않는다.
+  그동안 화면은 열려도 목록과 업로드는 503 이므로 도는 이관이 없을 때, 아무도 올리지 않는 시간에 한다. 덤프를 받은 뒤에 올라온 실행은 등록자 기록을 잃는다.
 
   ```bash
   kubectl -n agent exec deploy/sbmig -c db -- pg_dump --clean --if-exists -U sbmig sbmig > sbmig-db.sql
   grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 을 확인한 뒤에만 다음 줄로 간다
   kubectl -n agent exec deploy/sbmig -c db -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql   # 웹 계정(§9 "백업에 계정도")
   grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql   # 이것도 1 을 확인한다
-  kubectl -n agent scale deploy/sbmig --replicas=0
-  kubectl -n agent delete pvc sbmig-db
   # 두 이미지를 새 POSTGRES_MAJOR 로 한 체크아웃에서 빌드하고 push 한 뒤(§1)
-  kubectl apply -f deploy/k8s/10-storage.yaml
-  kubectl -n agent scale deploy/sbmig --replicas=1
-  kubectl -n agent rollout status deploy/sbmig
+  kubectl -n agent rollout restart deploy/sbmig
+  kubectl -n agent logs deploy/sbmig -c db           # dump and restore (deploy/README.md §8) 로 끝나는 줄이 보일 때까지 몇 초 간격으로 다시 친다. 본 뒤에만 다음 줄
+  kubectl -n agent exec deploy/sbmig -- mv -T /data/pgdata/main /data/pgdata/main-pg16   # 16 자리에 옛 메이저. 그 이름이 이미 있으면 다른 이름을 쓴다
+  kubectl -n agent rollout restart deploy/sbmig
+  kubectl -n agent rollout status deploy/sbmig --timeout=180s   # timed out 이면 §8 "rollout status 가 timed out 으로 끝나면"
   kubectl -n agent exec deploy/sbmig -c db -- pg_isready -h 127.0.0.1 -U sbmig -d sbmig   # accepting connections 를 본 뒤에만 다음 줄
   kubectl -n agent exec -i deploy/sbmig -c db -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql      # 계정 먼저(ERROR: role … already exists 두 줄은 정상)
   kubectl -n agent exec -i deploy/sbmig -c db -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql
   kubectl -n agent rollout restart deploy/sbmig
   ```
 
-  `scale … --replicas=0` 부터 이 블록이 끝날 때까지 `kubectl apply -f deploy/k8s/40-deployment.yaml` 을 하지 않는다. apply 는 웹 파드를 1 개로 되돌린다.
-  PVC 를 지우기 전이면 옛 엔진이 데이터 폴더를 다시 연다. 되돌릴 때는 블록의 `scale … --replicas=1` 을 쓴다.
+  `mv` 명령은 `-c` 없이 `agent` 컨테이너에서 친다. `db` 컨테이너는 옛 폴더를 거절하고 다시 뜨기를 되풀이하는 중이라 `exec` 할 수 없다.
+  옛 폴더는 복구한 데이터를 화면에서 확인한 뒤에만 지운다: `kubectl -n agent exec deploy/sbmig -- rm -rf /data/pgdata/main-pg16`.
+  `main`, `main.lock`, `main.owner` 세 이름은 지우지 않게 글자를 확인한다. 지우기 전에는 되돌릴 수 있다: 옛 웹 이미지(와 짝인 빌드 이미지)를 다시
+  push 하고, 재시작해 새 `db` 컨테이너가 거절한 뒤 새 `main` 폴더를 다른 이름으로 옮기고 `main-pg16` 폴더를 다시 `main` 자리로 옮긴 다음 재시작한다.
 
 ### 따로 뜨던 DB 파드에서 옮기기
 
 PostgreSQL 이 StatefulSet `sbmig-db`(파드 `sbmig-db-0`, 공식 postgres 이미지)로 따로 뜨던 클러스터는 한 번 이 순서로 옮긴다. 옛 파드에서 백업을 받고,
-**40 을 apply 하기 전에** 옛 StatefulSet 과 옛 Service 를 손으로 지운다. StatefulSet 을 지우지 않으면 옛 엔진과 웹 파드의 `db` 가 같은 PVC 를
-함께 쓰려 한다. 옛 Service 는 이제 가리킬 것이 없고, 남겨 두면 그 이름에서 쿠버네티스가 만드는 `SBMIG_DB_…` 변수가 계속 파드에 들어간다. 옛 데이터 폴더는 PVC 안의
-`/pgdata/db` 이고, 새 `db` 는 `/pgdata/main` 에 새 데이터 폴더를 만든다. 옛 폴더는 열지 않으므로, 데이터는 아래 복구로만 옮겨진다.
+**40 을 apply 하기 전에** 옛 StatefulSet 과 옛 Service 를 손으로 지운다. 옛 엔진은 이제 아무도 쓰지 않으면서 CPU 만 차지하고, 덤프 뒤에 옛 DB 에
+들어온 것은 옮겨지지 않는다. 옛 Service 는 이제 가리킬 것이 없고, 남겨 두면 그 이름에서 쿠버네티스가 만드는 `SBMIG_DB_…` 변수가 계속 파드에 들어간다.
+옛 데이터는 PVC `sbmig-db` 안의 폴더 `db` 에 있고, 새 `db` 컨테이너는 그 PVC 를 마운트하지 않고 `sbmig-data` 의 `/data/pgdata/main` 에 새 데이터 폴더를
+만든다. 그래서 데이터는 아래 복구로만 옮겨진다.
 아무도 올리지 않는 시간에 한다(덤프를 받은 뒤에 올라온 실행은 등록자 기록을 잃는다). 그 전에 두 이미지와 40, 81 의 `image:` 를 준비하고(§1), Secret `sbmig-web-db` 가 없으면 §9 "켜는 순서" 의 Secret 줄로 만든다.
 
 ```bash
@@ -1242,7 +1289,7 @@ kubectl -n agent delete statefulset sbmig-db                 # statefulset.apps 
 kubectl -n agent get pods                                    # sbmig-db-0 이 목록에서 없어질 때까지 기다린다
 kubectl -n agent delete service sbmig-db                     # service "sbmig-db" deleted 로 시작하는 한 줄
 kubectl apply -f deploy/k8s/40-deployment.yaml               # deployment.apps/sbmig configured
-kubectl -n agent rollout status deploy/sbmig
+kubectl -n agent rollout status deploy/sbmig --timeout=180s   # timed out 이면 §8 "rollout status 가 timed out 으로 끝나면"
 kubectl -n agent exec deploy/sbmig -c db -- pg_isready -h 127.0.0.1 -U sbmig -d sbmig   # accepting connections 를 본 뒤에만 다음 줄
 kubectl -n agent exec -i deploy/sbmig -c db -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql      # ERROR: role … already exists 두 줄은 정상이다
 kubectl -n agent exec -i deploy/sbmig -c db -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql
@@ -1251,9 +1298,34 @@ kubectl -n agent rollout restart deploy/sbmig
 
 * 옛 파드가 메이저 16 이고 웹 이미지가 17 이면 위 순서 그대로 들어간다. 옛 파드의 메이저가 웹 이미지의 것보다 높으면 덤프가 들어가지 않을 수 있다. 미리 둘을 본다:
   `kubectl -n agent exec sbmig-db-0 -- psql -U sbmig -d sbmig -c "select version()"` 와 `docker run --rm <registry>/sbmig-web:<tag> printenv PG_MAJOR`.
-* 옛 폴더 `/pgdata/db` 는 PVC 에 남아 자리만 차지한다. 복구한 데이터를 화면에서 확인한 뒤에만 지운다:
-  `kubectl -n agent exec deploy/sbmig -c db -- rm -rf /pgdata/db`. `/pgdata/main`, `/pgdata/main.lock`, `/pgdata/main.owner` 를 지우지 않게 글자를 확인한다.
+* 옛 PVC(`sbmig-db`)는 옛 데이터와 함께 남아 자리만 차지한다(10 을 다시 apply 해도 지워지지 않는다). 복구한 데이터를 화면에서 확인한 뒤에만
+  `kubectl -n agent delete pvc sbmig-db` 명령으로 지운다. 이 명령은 옛 데이터를 지운다. 같은 이름의 Secret 은 지우지 않는다(새 `db` 컨테이너가 읽는다).
+* 옛 DB 에 표 `run_registrant` 가 없었으면 DB 복구 줄은 치지 않는다(위 "백업과 복구" 의 예외).
 * 옛 `60-postgres.yaml` 로 `kubectl delete -f` 해도 두 객체가 지워진다. 데이터는 PVC 에 있어 남는다. 그 파일이 없으면 위 두 줄로 지운다.
+
+### PVC `sbmig-db` 에서 옮기기
+
+웹 파드의 `db` 컨테이너가 옛 PVC(`sbmig-db`)를 `/pgdata` 에 마운트하던 클러스터는 한 번 이 순서로 옮긴다. 지금의 40 을 그냥 apply 하면 `db` 컨테이너가
+`/data/pgdata/main` 에 새 데이터 폴더를 만들어 빈 DB 로 뜨고, 옛 데이터는 PVC `sbmig-db` 안에 남지만 아무도 열지 않는다. 그래서 **40 을 apply 하기 전에**,
+옛 웹 파드가 도는 동안 백업을 받고, apply 한 뒤 새 데이터 폴더에 복구한다. 아무도 올리지 않는 시간에 한다(덤프를 받은 뒤에 올라온 실행은 등록자 기록을
+잃는다). 이미지는 다시 만들지 않아도 된다(10 과 40 은 이미지에 들어 있지 않다). 40 의 세 `image:` 줄에는 지금 도는 웹 이미지의 이름을 그대로 적는다.
+
+```bash
+kubectl -n agent exec deploy/sbmig -c db -- pg_dump --clean --if-exists -U sbmig sbmig > sbmig-db.sql
+grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 을 확인한 뒤에만 다음 줄로 간다
+kubectl -n agent exec deploy/sbmig -c db -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql
+grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql   # 이것도 1
+kubectl apply -f deploy/k8s/40-deployment.yaml               # deployment.apps/sbmig configured. Recreate 라서 옛 웹 파드가 먼저 내려간다
+kubectl -n agent rollout status deploy/sbmig --timeout=180s   # timed out 이면 §8 "rollout status 가 timed out 으로 끝나면"
+kubectl -n agent exec deploy/sbmig -c db -- pg_isready -h 127.0.0.1 -U sbmig -d sbmig   # accepting connections 를 본 뒤에만 다음 줄
+kubectl -n agent exec -i deploy/sbmig -c db -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql      # ERROR: role … already exists 두 줄은 정상이다
+kubectl -n agent exec -i deploy/sbmig -c db -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql
+kubectl -n agent rollout restart deploy/sbmig
+```
+
+* 복구한 데이터를 화면에서 확인한 뒤에만 옛 PVC 를 지운다: `kubectl -n agent delete pvc sbmig-db`. 이 명령은 옛 데이터를 지운다. 그 전에는 옛 40 을
+  다시 apply 하면 옛 데이터로 돌아간다. 10 을 다시 apply 해도 이 PVC 는 지워지지 않는다. 같은 이름의 Secret 은 지우지 않는다.
+* 복구가 비밀번호를 백업 때의 값으로 되돌리는 것은 "백업과 복구" 와 같다. 옛 DB 에 표 `run_registrant` 가 없었으면 DB 복구 줄은 치지 않는다("백업과 복구" 의 예외).
 
 ## 9. 사람마다 자기 실행만 — 등록자 기록
 
@@ -1304,7 +1376,7 @@ SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 한다. �
 
 아래 블록은 §8 처럼 bash 에서 친다(덤프와 복구는 PowerShell 의 `>` / `<` 로 하지 않는다). 지우는 `find …` 줄은 큰따옴표 안에 `$` 와 큰따옴표가 없고 작은따옴표만 있어
 PowerShell 에서도 그대로 친다. Secret 둘, 두 이미지, 40, 로그 확인의 순서다. 비밀번호는 §8 과 같이 영문과 숫자로만 길게 정하고, 두 Secret 에 서로 다른 값을 쓴다.
-PostgreSQL 이 따로 뜨던 클러스터면 40 의 apply 대신 §8 "따로 뜨던 DB 파드에서 옮기기" 를 한다.
+DB 의 데이터가 PVC `sbmig-db` 에 있는 클러스터면 40 의 apply 대신 §8 "따로 뜨던 DB 파드에서 옮기기" 나 "PVC `sbmig-db` 에서 옮기기" 를 한다.
 
 ```bash
 kubectl -n agent create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD='<DB 비밀번호>'
@@ -1314,7 +1386,7 @@ kubectl -n agent create secret generic sbmig-web-db --from-literal=PASSWORD='<�
 # 두 이미지를 한 체크아웃에서 빌드하고 push 한 뒤(§1). 위 두 Secret 이 없으면 다음 줄을 치지 않는다(아래 경고)
 kubectl apply -f deploy/k8s/40-deployment.yaml
 #   deployment.apps/sbmig configured. 파드 틀이 바뀌었으므로 웹 파드가 새로 뜨면서 이미지도 다시 받는다
-kubectl -n agent rollout status deploy/sbmig
+kubectl -n agent rollout status deploy/sbmig --timeout=180s   # timed out 이면 §8 "rollout status 가 timed out 으로 끝나면"
 kubectl -n agent logs deploy/sbmig | grep 'registrants:'
 #   꼭 확인한다. 아래 "웹 파드 로그의 registrants: 줄". PowerShell 이면 kubectl -n agent logs deploy/sbmig | Select-String 'registrants:'
 ```
@@ -1404,7 +1476,7 @@ Secret `sbmig-web-db` 는 지우지 않는다. `db` 컨테이너도 그 Secret �
 거기서 로그와 원본을 받을 수 있다. 옮겨 적는 기능은 없다. 남길 것이 없으면 지운다.
 
 실행은 출력 폴더 `/data/out` 바로 아래의 **폴더** 가운데 이름이 `_` 로 시작하지 않는 것이다(실행 목록이 보이는 것과 같다). 아래 명령은 그 폴더만
-지운다. 파일 KB(`/data/kb-v2`)와 Maven 저장소(`/data/.m2`)는 `/data/out` 밖에 있어 건드리지 않는다. **도는 이관이나 기다리는 이관이 없을 때만** 한다
+지운다. 파일 KB(`/data/kb-v2`), Maven 저장소(`/data/.m2`), DB 의 데이터(`/data/pgdata`)는 `/data/out` 밖에 있어 건드리지 않는다. **도는 이관이나 기다리는 이관이 없을 때만** 한다
 (관리자 페이지에서 확인한다). 첫 줄로 지울 폴더를 먼저 보고, 둘째 줄로 지운다. 두 줄의 조건은 끝(`-print` / `-exec …`)만 다르다.
 
 ```bash

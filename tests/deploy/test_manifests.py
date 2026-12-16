@@ -364,7 +364,7 @@ def _spec(path: Path) -> dict:
 def test_every_mount_has_its_volume_and_every_volume_is_mounted(path: Path):
     spec = _spec(path)
     volumes = {v["name"] for v in spec["volumes"]}
-    mounted = {m["name"] for c in spec["containers"] for m in c.get("volumeMounts") or []}
+    mounted = {m["name"] for c in [*spec["containers"], *(spec.get("initContainers") or [])] for m in c.get("volumeMounts") or []}
     assert sorted(mounted - volumes) == [] and sorted(volumes - mounted) == []
 
 
@@ -372,12 +372,15 @@ def test_maven_settings_is_a_plain_file_on_the_data_volume():
     """v2.1z-al (the user: "Settings도 저기로 옮겨가야하지않아!?"; after the nested mount and its mount point failed:
     "어차피 /data 볼륨 마운트를 하는데 … 하나 마운트 된곳에다가 다같이 쓰면 안되는거야?", "어차피 settings.xml은 바뀔일이
     거의 없잖아? 일반 파일로 두고 가는것도 좋을거 같은데!"): `/data/.m2/settings.xml` is a plain file on the data volume, as
-    `~/.m2/settings.xml` on a PC. Nothing is mounted inside `/data` in 40 / 81 and there is no initContainer; 40 mounts
-    ConfigMap `sbmig-config` at `/etc/sbmig/settings.xml` as the source the operator copies from; 81 mounts no settings at
-    all; 80 (no data PVC) keeps mounting the ConfigMap file inside its emptyDir."""
+    `~/.m2/settings.xml` on a PC. Nothing is mounted inside `/data` in 40 / 81 and no initContainer copies settings (40's
+    only init container is the database's `db-dir`, which mounts no ConfigMap); 40 mounts ConfigMap `sbmig-config` at
+    `/etc/sbmig/settings.xml` as the source the operator copies from; 81 mounts no settings at all; 80 (no data PVC) keeps
+    mounting the ConfigMap file inside its emptyDir."""
     for path in (WEB, WEB_JOB, BUILD_JOB):
         assert _literals(path)["SBMIG_BUILD__SETTINGS_FILE"] == SETTINGS, path.name
-        assert "initContainers" not in _spec(path), path.name
+        inits = _spec(path).get("initContainers") or []
+        assert [c["name"] for c in inits] == (["db-dir"] if path == WEB else []), path.name
+        assert not [m for c in inits for m in c.get("volumeMounts") or [] if m["name"] != "data"], path.name
         # the artifacts.yml alternative stays documented as a commented mount line
         assert "# - {name: config, mountPath: /app/config/artifacts.yml, subPath: artifacts.yml" in path.read_text(encoding="utf-8")
     web = _spec(WEB)
@@ -591,18 +594,23 @@ def _web_containers() -> dict[str, dict]:
     return {c["name"]: c for c in _spec(WEB)["containers"]}
 
 
+def _web_inits() -> list[dict]:
+    return _spec(WEB).get("initContainers") or []
+
+
 def _cpu_millis(value: str | int) -> int:
     text = str(value)
     return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
 
 
-def test_both_containers_of_the_web_pod_run_the_web_image_and_the_job_templates_the_build_image():
+def test_every_container_of_the_web_pod_runs_the_web_image_and_the_job_templates_the_build_image():
     containers = _web_containers()
-    assert containers["agent"]["image"] == containers["db"]["image"] == WEB_IMAGE
-    assert {c["imagePullPolicy"] for c in containers.values()} == {"Always"}
-    # the same line twice: one edit by hand that misses one of them is caught here
+    (init,) = _web_inits()
+    assert containers["agent"]["image"] == containers["db"]["image"] == init["image"] == WEB_IMAGE
+    assert {c["imagePullPolicy"] for c in [*containers.values(), init]} == {"Always"}
+    # the same line three times (db-dir, agent, db): one edit by hand that misses one of them is caught here
     lines = [ln.split("#", 1)[0].strip() for ln in WEB.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("image:")]
-    assert lines == [f"image: {WEB_IMAGE}"] * 2
+    assert lines == [f"image: {WEB_IMAGE}"] * 3
     for path in (BUILD_JOB, WEB_JOB):
         assert _container(path)["image"] == BUILD_IMAGE, path.name
         assert _container(path)["imagePullPolicy"] == "Always", path.name
@@ -627,7 +635,8 @@ def test_the_agent_reaches_the_database_on_localhost_and_never_sees_its_files_or
 def test_the_db_container_gets_nothing_of_the_agent():
     db = _web_containers()["db"]
     assert "envFrom" not in db
-    assert [m["name"] for m in db["volumeMounts"]] == ["db-data"]
+    # the one mount it shares with the agent is the data volume, and only its folder `pgdata`
+    assert [(m["name"], m["mountPath"], m.get("subPath")) for m in db["volumeMounts"]] == [("data", "/pgdata", "pgdata")]
     assert "readinessProbe" not in db and "startupProbe" not in db
     names = {e["name"] for e in db["env"]}
     assert names == {"POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD", "PGDATA", "SBMIG_WEBDB_PASSWORD", "SBMIG_POD_UID"}
@@ -635,19 +644,38 @@ def test_the_db_container_gets_nothing_of_the_agent():
 
 
 def test_the_web_pod_still_asks_for_the_company_size_split_between_its_containers():
-    """Company value (2026-11-12): every pod CPU 2 / 8Gi, requests = limits. The web pod's value is the sum."""
+    """Company value (2026-11-12): every pod CPU 2 / 8Gi, requests = limits (the product is licensed per vCPU of started
+    pods). Kubernetes takes as the pod's request the larger of the sum of its containers and its largest init container:
+    the init container `db-dir` must stay below the sum, so the pod still asks for CPU 2 / 8Gi."""
     containers = _web_containers()
-    for c in containers.values():
-        assert c["resources"]["requests"] == c["resources"]["limits"], c["name"]
     cpu = sum(_cpu_millis(c["resources"]["requests"]["cpu"]) for c in containers.values())
-    memory = sum(_memory_gi_value(c["resources"]["requests"]["memory"]) for c in containers.values())
-    assert (cpu, memory) == (2000, 8)
+    memory = sum(_memory_mi(c["resources"]["requests"]["memory"]) for c in containers.values())
+    assert (cpu, memory) == (2000, 8 * 1024)
+    inits = _web_inits()
+    assert inits, "the web pod has its init container"
+    effective_cpu = max(cpu, *(_cpu_millis(c["resources"]["requests"]["cpu"]) for c in inits))
+    effective_memory = max(memory, *(_memory_mi(c["resources"]["requests"]["memory"]) for c in inits))
+    assert (effective_cpu, effective_memory) == (2000, 8 * 1024)
     assert containers["agent"]["resources"]["requests"] == {"cpu": "1500m", "memory": "7Gi"}
     assert containers["db"]["resources"]["requests"] == {"cpu": "500m", "memory": "1Gi"}
+    # an init container with restartPolicy Always is a sidecar: it runs beside the others and adds to the sum
+    assert not [c for c in inits if "restartPolicy" in c]
 
 
-def _memory_gi_value(value: str) -> int:
-    assert value.endswith("Gi"), value
+def test_every_container_of_the_web_pod_including_the_init_container_is_guaranteed():
+    """QoS Guaranteed needs requests == limits for cpu and memory in EVERY container, init containers included."""
+    every = [*_web_containers().values(), *_web_inits()]
+    assert len(every) == 3
+    for c in every:
+        resources = c["resources"]
+        assert set(resources["requests"]) == set(resources["limits"]) == {"cpu", "memory"}, c["name"]
+        assert resources["requests"] == resources["limits"], c["name"]
+
+
+def _memory_mi(value: str) -> int:
+    if value.endswith("Gi"):
+        return int(value[:-2]) * 1024
+    assert value.endswith("Mi"), value
     return int(value[:-2])
 
 

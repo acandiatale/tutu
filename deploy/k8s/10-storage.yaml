@@ -16,24 +16,12 @@ spec:
       storage: 100Gi             # NFS 는 PVC 별 용량을 강제하지 않는다 — 이름뿐인 값
   storageClassName: nfs-csi
 # .m2(Maven 로컬 저장소)가 NFS 에서 너무 느리면 .m2 만 따로 볼륨을 주고 40 과 81 에 같은 경로 /data/.m2 로 마운트한다
----
-# PostgreSQL 의 데이터. 웹 파드(40-deployment.yaml)의 db 컨테이너만 /pgdata 에 마운트하고, 데이터 폴더는 /pgdata/main 이다.
-# 40 과 따로 두어서, 40 을 내려도 데이터가 남는다. 이 PVC 를 지우면 DB 의 데이터가 없어진다.
-# 저장소 클래스는 위와 같은 회사 값 `nfs-csi` 다. DB 는 파드 하나만 쓰므로 ReadWriteOnce 로 둔다.
-# ReadWriteOnce 는 NFS 에서 두 파드가 같이 여는 것을 막아 주지 않는다. 막는 것은 40 의 replicas 1 과 Recreate 다(앞 파드가 사라진 뒤에 새 파드가 뜬다).
+# PostgreSQL 의 데이터도 이 볼륨에 있다. 볼륨 맨 위의 pgdata 폴더이고, 데이터 폴더는 그 안의 main 이다.
+# 이 볼륨을 마운트한 컨테이너에서는 /data/pgdata/main 이다. 40 의 db 컨테이너는 pgdata 폴더만 /pgdata 에 마운트하므로 그 안에서는 /pgdata/main 이다.
+# 이 PVC 를 지우면 실행 결과와 KB 와 함께 DB 의 데이터도 없어진다.
+# 웹 Job 의 빌드 파드(81)도 이 볼륨 전체를 uid 1000 으로 마운트한다. 그래서 프로젝트의 빌드가 /data/pgdata 를 읽거나 망가뜨릴 수 있다. 막는 장치는 없다.
+# 같은 데이터 폴더를 엔진 둘이 열지 않게 막는 것은 40 의 replicas 1 과 Recreate 다. 이 볼륨의 ReadWriteMany 는 그것을 막지 않는다.
 # NFS 에 DB 를 둘 때 인프라팀에 확인할 것(PostgreSQL 설명서):
-#   - 마운트 옵션이 hard 일 것. 설명서가 꼭 필요하다고 하는 것은 이것 하나다. soft 면 네트워크가 잠깐 끊길 때 DB 가 I/O 오류를 낸다.
-#   - NFS 서버의 export 가 sync 일 것. 설명서가 꼭 쓰라고 권한다. 아니면 서버가 꺼질 때 데이터가 깨질 수 있다.
-# 블록 저장소 클래스가 있으면 DB 에는 그쪽이 더 맞다. 그때는 `storageClassName` 한 줄만 바꾼다.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: sbmig-db
-  namespace: agent
-  labels: {app: sbmig-db}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 10Gi              # NFS 는 PVC 별 용량을 강제하지 않는다. 이름뿐인 값이다
-  storageClassName: nfs-csi
+#   마운트 옵션이 hard 일 것. 설명서가 꼭 필요하다고 하는 것은 이것 하나다. soft 면 네트워크가 잠깐 끊길 때 DB 가 I/O 오류를 낸다.
+#   NFS 서버의 export 가 sync 일 것. 설명서가 꼭 쓰라고 권한다. 아니면 서버가 꺼질 때 데이터가 깨질 수 있다.
+# 블록 저장소 클래스가 있어 DB 에 PVC 를 따로 주려면 그 PVC 를 여기에 더하고 40 의 db 마운트 한 줄을 바꾼다(40 의 주석).

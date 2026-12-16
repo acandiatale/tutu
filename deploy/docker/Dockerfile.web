@@ -86,7 +86,7 @@ WORKDIR /app
 USER sbmig
 
 # 상태는 볼륨에, 이미지 안에는 두지 않는다: 실행 디렉터리(--out), KB(회사 yml 의 kb.dir), LLM 기록
-# /data 는 agent 컨테이너의 볼륨이다. 데이터베이스의 데이터는 db 컨테이너에만 마운트하는 /pgdata 에 있다(VOLUME 으로 선언하지 않는다).
+# /data 는 데이터 볼륨이다. 데이터베이스의 데이터는 그 안의 pgdata 폴더이고, db 컨테이너는 그 폴더만 /pgdata 에 마운트한다(/pgdata 는 VOLUME 으로 선언하지 않는다).
 VOLUME ["/data"]
 EXPOSE 8765
 

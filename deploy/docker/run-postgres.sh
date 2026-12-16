@@ -4,7 +4,7 @@
 #   POSTGRES_USER        관리자 계정이다. 꼭 있어야 한다. 이 데이터베이스의 superuser 가 된다.
 #   POSTGRES_DB          처음 만들 데이터베이스다. 비우면 POSTGRES_USER 와 같은 이름이다.
 #   POSTGRES_PASSWORD    관리자 비밀번호다. 처음 초기화할 때 꼭 있어야 한다.
-#   PGDATA               데이터 폴더의 절대 경로다. 꼭 있어야 한다. 그 부모 폴더는 데이터 볼륨이다.
+#   PGDATA               데이터 폴더의 절대 경로다. 꼭 있어야 한다. 그 부모 폴더는 데이터 볼륨의 pgdata 폴더를 마운트한 자리다.
 #   SBMIG_WEBDB_USER     웹이 쓰는 계정이다. 비우면 sbmig_web 이다.
 #   SBMIG_WEBDB_PASSWORD 웹 계정의 비밀번호다. 있으면 처음 초기화할 때 그 계정과 같은 이름의 스키마를 만든다.
 #   PG_MAJOR             엔진의 주 버전이다. 웹 이미지의 ENV 가 준다.

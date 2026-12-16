@@ -70,7 +70,7 @@ wheel만 설치(site-packages)해서는 동작하지 않는다: `config/`, `know
 ## 4. 컨테이너 이미지
 
 이미지 둘, 언제나 한 체크아웃에서 같은 빌드 인자로 함께 만든다. `deploy/docker/Dockerfile.web`(웹 이미지 `sbmig-web`): Python 3.11 + 앱 코드 + PostgreSQL
-서버(`POSTGRES_MAJOR`, Debian 저장소), JDK·Maven·git 없음; 웹 파드(40)의 두 컨테이너 `agent`(웹 화면)와 `db`(`run-postgres.sh`, §5)가 쓴다.
+서버(`POSTGRES_MAJOR`, Debian 저장소), JDK·Maven·git 없음; 웹 파드(40)가 쓴다(`agent` = 웹 화면, `db` = `run-postgres.sh`, §5).
 `deploy/docker/Dockerfile.build`(빌드 이미지 `sbmig-build`): Python 3.11 + JDK 21 + JDK 8 + Maven + git + 앱 코드, PostgreSQL 없음; 빌드 Job(81, 80).
 코드는 `/app`, `PYTHONPATH=/app`(site-packages 설치 안 함), 의존성은 `deploy/docker/pip-deps.py`가 `pyproject.toml`에서 읽는다. 문서·캐시·`out/`은 넣지 않는다(`.dockerignore`; 회사 레포 구조는 `deploy/docker/root.dockerignore.example`).
 
@@ -81,8 +81,8 @@ docker run --rm <registry>/sbmig-web:<tag> python -m sbmig.cli version  # 빌드
 ```
 
 회사 값(namespace `agent`, `nfs-csi` RWX, 인프라팀 레지스트리)은 매니페스트에 있다(`deploy/README.md` §1, §3).
-`deploy/docker/save-image.sh <tag>`가 두 이미지를 `linux/amd64`로 빌드해 tar 둘로 저장하고, 인프라팀이 load·tag·push 한 전체 이름을 넣는다: 40의 `image:` 두 줄
-(`agent`, `db`)은 웹 이미지, 81과 80은 빌드 이미지(`imagePullPolicy: Always`). 바꾼 뒤 할 일: 이미지에 든 것이면 두 이미지
+`deploy/docker/save-image.sh <tag>`가 두 이미지를 `linux/amd64`로 빌드해 tar 둘로 저장하고, 인프라팀이 load·tag·push 한 전체 이름을 넣는다: 40의 `image:` 세 줄
+(`agent`, `db`, `db-dir`)은 웹 이미지, 81과 80은 빌드 이미지(`imagePullPolicy: Always`). 바꾼 뒤 할 일: 이미지에 든 것이면 두 이미지
 빌드·push, 웹 파드 재시작(빌드 파드는 뜰 때 받는다); 20은 apply, 재시작; 40은 apply; 81(웹 이미지 안의 사본을 읽으니 빌드할 체크아웃에서 채움)은 두 이미지
 빌드·push, 재시작. 두 파드의 빌드가 다르면(push 뒤 재시작 전, 한 이미지만 다시 만듦, 다른 체크아웃) 빌드 파드가 거절한다(§5 ② 3). 빌드 식별값
 `sbmig version` = `0.1.0+<12자>`; 빌드 파드 쪽은 저널 `worker_started`의 `sbmig_version`.
@@ -103,10 +103,10 @@ docker run --rm <registry>/sbmig-web:<tag> python -m sbmig.cli version  # 빌드
 둔다. 웹 파드와 `80`의 Job은 `envFrom`으로 읽고, 웹 파드가 만드는 Job(`81` 틀)은 키마다 `configMapKeyRef` / `secretKeyRef` 한 줄이다. `sbmig-env`에
 새 키를 더하면 `81`에도 한 줄(같은 테스트가 본다). 전체 표는 `deploy/ENV.md`, `deploy/README.md` "env 목록". 모르는 키는 시작 로그 `config: … is not a known key`.
 
-`deploy/k8s/10-storage.yaml`(PVC 둘: `/data` = 업로드·실행·KB·LLM 기록·`.m2`, DB는 `sbmig-db`), `20-configmap`, `30-secret`, `40-deployment.yaml`
-(replica 1, Recreate: 실행 큐가 프로세스 안에 있고 두 번째 웹 파드는 감지되지 않으니 바꾸지 않는다; `tcpSocket` 프로브: 인증 없는 health 경로가 없음),
+`deploy/k8s/10-storage.yaml`(PVC 하나 `/data`: 업로드·실행·KB·LLM 기록·`.m2`·DB `pgdata/`), `20-configmap`, `30-secret`, `40-deployment.yaml`
+(replica 1, Recreate: 실행 큐가 프로세스 안, 둘째 웹 파드는 감지 안 되니 바꾸지 않음; `tcpSocket` 프로브: 인증 없는 health 경로 없음),
 `50-service.yaml`. PostgreSQL은 웹 파드의 `db` 컨테이너다(`127.0.0.1`만, Service 없음): `run-postgres.sh`가 처음이면 `/pgdata/main`에 데이터 폴더와
-계정 `sbmig`·`sbmig_web`(+ 스키마)을 만들고 엔진을 띄운다. 데이터는 PVC `sbmig-db`(`db`만 마운트), `agent`는 비밀번호로 붙는다(등록자 기록, [22](22-web-sso.md) 8절). 웹은 시작마다 DB를 45초까지 기다린 뒤 요청을 받는다(늦으면 최대 48초쯤 닫힘). `db`가 멈춰 `READY 1/2`여도 화면은 열린다(Service `sbmig`가 준비 안 된 파드에도 보냄; `rollout status`는 멈춤). `-c` 없는 `kubectl exec`·`logs`는 `agent`로, DB는 `-c db`. 한 데이터 폴더에 엔진 하나: `run-postgres.sh`가 `/pgdata/main.lock`과 다른 파드의 `postmaster.pid`(75초까지 기다린 뒤 넘겨받음)로 막는다.
+계정 `sbmig`·`sbmig_web`(+ 스키마)을 만들고 엔진을 띄운다. 데이터는 볼륨의 `pgdata/`(`db`에는 subPath `/pgdata`; init `db-dir`에서 uid 1000으로 먼저 만듦, 파드 요청 그대로; 빌드 파드도 닿음, 막는 장치 없음). `agent`는 비밀번호로 붙는다(등록자 기록, [22](22-web-sso.md) 8절). 웹은 시작마다 DB를 45초까지 기다린 뒤 받는다(최대 48초쯤 닫힘). `db`가 멈춰 `READY 1/2`여도 화면은 열림(Service가 준비 안 된 파드에도 보냄; `rollout status`는 멈춤). `-c` 없는 `kubectl exec`·`logs`는 `agent`로, DB는 `-c db`. 데이터 폴더당 엔진 하나: `run-postgres.sh`가 `/pgdata/main.lock`과 남의 `postmaster.pid`(75초 뒤 넘겨받음)로 막는다.
 웹 이미지에 JDK가 없어 ①은 이 매니페스트로 쓰지 않는다. 운영은 `deploy/README.md` §8.
 
 ```bash

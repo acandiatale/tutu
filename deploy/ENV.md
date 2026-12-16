@@ -218,14 +218,14 @@ kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             
 
 40 의 컨테이너 `db` 의 `env` 에 적힌 값이다. sbmig 이 아니라 그 컨테이너의 시작 스크립트 `/app/deploy/docker/run-postgres.sh`(웹 이미지 안)가 읽는다.
 이 DB 에는 같은 파드의 웹 화면(`agent`)만 웹 전용 계정으로 접속한다(§11). `db` 에는 아래 표의 값 말고는 아무것도 없다: `envFrom`(`sbmig-env`, `sbmig-llm`),
-kubeconfig, 데이터 볼륨 `/data` 를 받지 않는다. `sbmig-env` 와 80, 81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
+kubeconfig 를 받지 않고, 데이터 볼륨은 그 안의 폴더 `pgdata` 하나만 `/pgdata` 에 마운트한다(`subPath`). `sbmig-env` 와 80, 81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
 
 | 변수 | 40 의 값 | 뜻 |
 |---|---|---|
 | `POSTGRES_USER` | `sbmig` | 데이터 폴더를 처음 만들 때 만드는 관리자 계정. 운영자가 `kubectl exec … -c db` 로만 쓴다 |
 | `POSTGRES_DB` | `sbmig` | 그때 만드는 DB |
 | `POSTGRES_PASSWORD` | Secret `sbmig-db` 의 `POSTGRES_PASSWORD` | 관리자 계정의 비밀번호. 처음 한 번만 적용된다(README §8 "비밀번호 바꾸기"). ConfigMap 이나 이미지에 두지 않는다 |
-| `PGDATA` | `/pgdata/main` | 데이터 폴더. PVC `sbmig-db` 를 `db` 에만 `/pgdata` 로 마운트하고 그 안의 하위 폴더를 쓴다. 고치지 않는다 |
+| `PGDATA` | `/pgdata/main` | 데이터 폴더. 데이터 볼륨(PVC `sbmig-data`)의 폴더 `pgdata` 하나가 `db` 컨테이너의 `/pgdata` 자리에 마운트되고, 그 안의 하위 폴더(`main`)를 쓴다. 볼륨 전체를 `/data` 에 마운트한 컨테이너에서는 `/data/pgdata/main` 경로다. 그 폴더는 init 컨테이너 `db-dir` 하나가 먼저 만든다(README §8 "처음 띄우기"). 고치지 않는다 |
 | `SBMIG_WEBDB_PASSWORD` | Secret `sbmig-web-db` 의 `PASSWORD` | 웹 계정 `sbmig_web` 의 비밀번호. 데이터 폴더를 처음 만들 때 이 값으로 계정과 그 계정의 스키마 `sbmig_web` 을 만든다. 그 뒤에는 읽지 않는다(README §9 "웹 계정의 비밀번호 바꾸기") |
 | `SBMIG_POD_UID` | 쿠버네티스가 넣는 파드의 uid(`fieldRef` `metadata.uid`) | 채우거나 고치지 않는다. 시작 스크립트는 남은 `postmaster.pid` 가 이 파드의 것인지(파드 안에서 컨테이너가 다시 뜸: 기다리지 않는다) 다른 파드의 것인지(75 초까지 기다린다) 이 값으로 가린다. 없거나 uid 모양이 아니면 깨끗하게 끝나지 않은 뒤의 시작마다 75 초까지 기다린다(README §8 "데이터 폴더 하나에 엔진 하나") |
 | `SBMIG_WEBDB_USER` | (없음) | 웹 계정의 이름. 없으면 `sbmig_web`. `agent` 의 같은 이름(§11)과 같아야 하므로 둘 다 적지 않는다 |

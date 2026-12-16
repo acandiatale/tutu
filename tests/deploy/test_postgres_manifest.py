@@ -1,11 +1,13 @@
 """PostgreSQL runs as the container `db` of the web pod (deploy/k8s/40-deployment.yaml), from the web image, with its data
-on a claim of its own (10-storage.yaml). The user (2026-12-16): only the web pod uses it, so it is reachable on loopback
-only: the engine listens on 127.0.0.1, the `agent` container reaches it there (the containers of a pod share one
-network), and nothing exposes it: no Service, no declared port, no file 60. The settings pinned here are the ones a
-later edit could break without anything failing until the pod is applied at the company: the data folder must lie
-below a mount of its own on the database claim, the passwords must come from Secrets, `db` must get nothing of the
-agent's (no envFrom, no kubeconfig, no data volume), and its only probe must count a starting or recovering engine as
-alive (`pg_isready` exit 1) so that the page stays reachable while the database starts."""
+in the folder `pgdata` of the data claim `sbmig-data` (10-storage.yaml holds that one claim only; the user, 2026-12-16:
+"/data 디렉토리 안에 쌓아야 하는데!"). Only the web pod uses it, so it is reachable on loopback only: the engine listens on
+127.0.0.1, the `agent` container reaches it there (the containers of a pod share one network), and nothing exposes
+it: no Service, no declared port, no file 60. The settings pinned here are the ones a later edit could break without
+anything failing until the pod is applied at the company: `db` mounts only the folder `pgdata` of the data volume and
+the data folder lies directly below that mount, the init container `db-dir` makes that folder as uid 1000 first and
+adds nothing to what the pod asks for, the passwords come from Secrets, `db` gets nothing else of the agent's (no
+envFrom, no kubeconfig), and its only probe counts a starting or recovering engine as alive (`pg_isready` exit 1) so
+that the page stays reachable while the database starts."""
 from __future__ import annotations
 
 import shutil
@@ -26,10 +28,12 @@ def _docs(path: Path) -> list[dict]:
     return [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
 
 
-def _claim() -> dict:
-    found = [d for d in _docs(K8S / "10-storage.yaml") if d["metadata"]["name"] == "sbmig-db"]
-    assert len(found) == 1 and found[0]["kind"] == "PersistentVolumeClaim"
-    return found[0]
+DATA_CLAIM = "sbmig-data"
+DB_DIR = "db-dir"
+
+
+def _claims() -> list[dict]:
+    return _docs(K8S / "10-storage.yaml")
 
 
 def _web() -> dict:
@@ -47,6 +51,10 @@ def _containers() -> dict[str, dict]:
 
 def _db() -> dict:
     return _containers()["db"]
+
+
+def _inits() -> list[dict]:
+    return _pod()["spec"].get("initContainers") or []
 
 
 def _env() -> dict[str, dict]:
@@ -78,8 +86,6 @@ def test_nothing_exposes_the_database():
                     assert port.get("containerPort") != 5432 and port.get("name") != "postgres", (path.name, c["name"])
         for port in (doc.get("spec") or {}).get("ports") or [] if doc.get("kind") == "Service" else []:
             assert 5432 not in (port.get("port"), port.get("targetPort")) and port.get("targetPort") != "postgres", path.name
-    claim = _claim()
-    assert claim["metadata"]["namespace"] == "agent" and claim["spec"]["accessModes"] == ["ReadWriteOnce"]
 
 
 def test_the_db_container_declares_no_port_and_the_agent_connects_on_loopback():
@@ -125,20 +131,83 @@ def test_the_passwords_come_from_secrets_whose_example_carries_the_key():
     assert agent["SBMIG_WEBDB_PASSWORD"]["valueFrom"] == _env()["SBMIG_WEBDB_PASSWORD"]["valueFrom"]
 
 
-def test_the_data_folder_lies_below_a_mount_of_its_own_on_the_database_claim():
-    db = _db()
-    assert [(m["name"], m["mountPath"]) for m in db["volumeMounts"]] == [("db-data", "/pgdata")]
-    assert not [m for m in db["volumeMounts"] if m.get("readOnly") or m.get("subPath")]
-    volumes = {v["name"]: v for v in _pod()["spec"]["volumes"]}
-    assert volumes["db-data"] == {"name": "db-data", "persistentVolumeClaim": {"claimName": _claim()["metadata"]["name"]}}
+def test_the_storage_file_holds_one_claim_the_data_claim():
+    """No claim of the database's own: its data piles up inside the data volume."""
+    claims = _claims()
+    assert [(d["kind"], d["metadata"]["name"]) for d in claims] == [("PersistentVolumeClaim", DATA_CLAIM)]
+    assert claims[0]["metadata"]["namespace"] == "agent"
+    assert claims[0]["spec"]["accessModes"] == ["ReadWriteMany"] and claims[0]["spec"]["storageClassName"] == "nfs-csi"
 
-    mount, pgdata = PurePosixPath("/pgdata"), PurePosixPath(_env()["PGDATA"]["value"])
-    assert mount in pgdata.parents, "PGDATA must be a folder below the mount, never the mount point itself"
+
+def test_every_volume_of_the_web_pod_from_a_claim_is_the_data_claim():
+    claimed = [v for v in _pod()["spec"]["volumes"] if "persistentVolumeClaim" in v]
+    assert [(v["name"], v["persistentVolumeClaim"]) for v in claimed] == [("data", {"claimName": DATA_CLAIM})]
+    assert "db-data" not in {v["name"] for v in _pod()["spec"]["volumes"]}
+
+
+def test_the_db_container_mounts_only_the_pgdata_folder_of_the_data_volume():
+    assert _db()["volumeMounts"] == [{"name": "data", "mountPath": "/pgdata", "subPath": "pgdata"}]
+
+
+def test_pgdata_lies_directly_below_the_mount_of_the_db_container():
+    """The script needs the parent of PGDATA to be the mounted folder (it makes `main.init`, `main.lock`, `main.owner`
+    beside the data folder): the parent IS the mount path, never above it, never the mount point itself."""
+    (mount,) = _db()["volumeMounts"]
+    pgdata = PurePosixPath(_env()["PGDATA"]["value"])
+    assert pgdata.parent == PurePosixPath(mount["mountPath"])
     assert pgdata != PurePosixPath("/pgdata/db"), "the folder of the old StatefulSet is never opened"
-    # no other container of the pod sees the database's files
-    others = [n for n, c in _containers().items() if n != "db" and
-              [m for m in c.get("volumeMounts") or [] if m["name"] == "db-data"]]
-    assert others == []
+
+
+def _run_init(tmp_path: Path, mkdir_exit: int) -> tuple[list[str], int, str]:
+    """Run the init container's `sh -c` text with a stand-in `mkdir` that records its arguments and exits with
+    `mkdir_exit`: nothing on this machine is made."""
+    bin_dir = tmp_path / f"init-bin-{mkdir_exit}"
+    bin_dir.mkdir()
+    log = tmp_path / f"mkdir-{mkdir_exit}.log"
+    fake = bin_dir / "mkdir"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\necho "mkdir: stand-in failure" >&2\nexit {mkdir_exit}\n'
+                    if mkdir_exit else f'#!/bin/sh\necho "$*" >> "{log}"\nexit 0\n', encoding="utf-8")
+    fake.chmod(0o755)
+    (init,) = _inits()
+    r = subprocess.run(["sh", "-c", init["command"][2]], env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+                       capture_output=True, text=True, timeout=30)
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return calls, r.returncode, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("sh"), reason="needs sh")
+def test_the_init_container_ends_with_status_0_when_the_folder_cannot_be_made(tmp_path: Path):
+    """`/data/pgdata` a file, a folder the export will not let uid 1000 make: the pod still starts, `agent` serves the
+    page, and the step's log keeps mkdir's own message and points at the `db` log."""
+    calls, code, output = _run_init(tmp_path, mkdir_exit=1)
+    assert calls == ["-p -m 0700 /data/pgdata"] and code == 0
+    assert "mkdir: stand-in failure" in output
+    assert "db-dir: /data/pgdata was not made: the log of the db container says what is wrong" in output
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("sh"), reason="needs sh")
+def test_the_init_container_makes_the_folder_db_mounts_before_db_starts(tmp_path: Path):
+    """The kubelet resolves `subPath` when it starts `db`, after every init container; a folder the kubelet has to make
+    belongs to the kubelet's user (on an NFS export maybe not writable for uid 1000). `db-dir` makes it as the pod's
+    uid 1000, and it makes exactly the folder `db` mounts, seen through its own mount of the same volume. It is a helper,
+    never a gate: a database that cannot start never takes the page down, so the step always ends with status 0 (the
+    `db` container's own checks then say what is wrong)."""
+    inits = _inits()
+    assert [c["name"] for c in inits] == [DB_DIR]
+    (init,) = inits
+    assert init["command"][:2] == ["sh", "-c"] and len(init["command"]) == 3
+    assert init["volumeMounts"] == [{"name": "data", "mountPath": "/data"}]
+    (db_mount,) = _db()["volumeMounts"]
+    expected = PurePosixPath(init["volumeMounts"][0]["mountPath"]) / db_mount["subPath"]
+    assert expected == PurePosixPath("/data/pgdata")
+    calls, code, _ = _run_init(tmp_path, mkdir_exit=0)
+    assert (calls, code) == (["-p -m 0700 /data/pgdata"], 0)
+    assert init["volumeMounts"][0]["name"] == db_mount["name"]
+    # nothing of the agent's: no environment, no Secret, no kubeconfig; it runs as the pod's uid
+    assert "env" not in init and "envFrom" not in init and "securityContext" not in init
+    assert _pod()["spec"]["securityContext"]["runAsUser"] == 1000
+    assert init["image"] == _containers()["agent"]["image"] and init["imagePullPolicy"] == "Always"
+    assert not [k for k in init if k in ("ports", "livenessProbe", "readinessProbe", "startupProbe", "restartPolicy")]
 
 
 def test_the_db_container_has_only_a_liveness_probe_with_the_contract_timing():

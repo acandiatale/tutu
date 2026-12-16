@@ -200,6 +200,35 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   README for it.
 
 ### Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej)
+- **Changed by v2.1z-ek (the same day; the user: "/data 디렉토리 안에 쌓아야 하는데!"):** the database's data is
+  not on a claim of its own any more. It is the folder `pgdata` of the data volume (claim `sbmig-data`):
+  `/data/pgdata/main` for every container that mounts the whole volume, `/pgdata/main` inside `db`, which mounts
+  only that folder (`subPath: pgdata`). The claim `sbmig-db` and the volume `db-data` named below are gone; the
+  SECRET `sbmig-db` stays. `PGDATA` and `run-postgres.sh` did not change. Rules that are easy to break:
+  (a) **The init container `db-dir` is a helper, never a gate.** It makes `/data/pgdata` as uid 1000 before `db`
+  starts, because the kubelet makes a missing `subPath` folder as its own user (measured on k3s `local-path`:
+  `drwxrwsrwx 0 1000`; on an NFS export uid 1000 may not be able to write there). Its command always ends with
+  status 0: a database that cannot start must never keep the page from starting, so what is wrong is said by the
+  `db` container's own checks and the pod stays `READY 1/2`. An init container runs only when the POD starts:
+  after a repair the web pod is restarted.
+  (b) **An init container's requests equal its limits and stay below the containers' sum** (100m / 64Mi): the
+  pod stays QoS `Guaranteed` and still asks for CPU 2 / 8Gi (Kubernetes takes the larger of the containers' sum
+  and the largest init container). This is the license rule (1) below; `tests/deploy/test_manifests.py` pins it.
+  (c) **40 has three `image:` lines with one value** (`db-dir`, `agent`, `db`).
+  (d) **Moving a cluster from the claim `sbmig-db` is a dump and a restore** (README §8): the new 40 applied
+  over the old one starts an EMPTY database in the data volume, the old data stays unopened on the old claim.
+  (e) `kubectl rollout status` does not end as a success while `db` refuses its data folder (measured: it
+  times out), so every documented `rollout status` carries `--timeout=180s` and the documents say what
+  `timed out` means; `get pods` prints the same line for a restarting `agent` and a restarting `db`, so a
+  trouble table first tells the container (`describe pod`, `Restart Count`). A page for an operator is
+  followed on a cluster by someone who did not write it before it ships: every finding of this review was
+  in the sentences, none in the manifests.
+  (f) **`deploy/CHECKLIST.md` names manifest lines by number**: `tests/deploy/test_checklist.py` pins every row,
+  so a manifest line that moves takes its row along in the same change.
+  Known and accepted: a build pod of the Job template (81) mounts the whole claim as uid 1000 and can read or
+  damage `/data/pgdata`; a site with block storage gives `db` a claim of its own (the commented alternative in
+  40). Not tried: `nfs-csi` (whether uid 1000 may make a folder at the export's top; ownership of a folder the
+  kubelet made; file locks across nodes).
 - **Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej).** The company's cluster product is
   licensed per vCPU of the pods that are started (the user: "파드 자체를 띄울때 vcpu당 라이센스 비용이 있다"), so the
   one image became a web image and a build image, and the PostgreSQL pod of v2.1z-eh became a container of the web
