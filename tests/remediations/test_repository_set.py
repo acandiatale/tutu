@@ -155,8 +155,8 @@ def test_missing_is_said_only_after_every_repository_answered_and_the_probe_foun
     plan, _src = _plan(tmp_path, repos)
     r = plan.residuals[0]
     assert r.reason == "no_candidate_version"
-    assert r.detail.endswith("; the hinted 2.15.0 is not in the repository")
-    assert r.facts == {"why": "repo_short", "need": "2.15.0", "repo_max": "2.14.0"}
+    assert r.detail.endswith("; the hinted 2.15.0 is not in the repository (the newest release there is 2.14.0)")
+    assert r.facts == {"why": "repo_short", "need": "2.15.0", "repo_max": "2.14.0", "newest": "2.14.0"}
     assert any(u.endswith("/2.15.0/lib-2.15.0.pom") for u in repos.calls)
 
 
@@ -220,7 +220,8 @@ def test_an_unapproved_host_that_cannot_be_read_is_not_named(tmp_path):
                   order=(OTHER, HOSTED))
     plan, _src = _plan(tmp_path, repos)
     r = plan.residuals[0]
-    assert r.detail.endswith("; the hinted 2.15.0 is not in the repository") and "unreadable" not in r.facts
+    assert r.detail.endswith("; the hinted 2.15.0 is not in the repository (the newest release there is 2.14.0)")
+    assert "unreadable" not in r.facts
     assert not any(OTHER in u and u.endswith(".pom") for u in repos.calls)          # never probed
 
 

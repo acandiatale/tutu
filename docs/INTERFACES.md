@@ -15811,3 +15811,68 @@ and nothing changes in Job dispatch mode.
   `tests/deploy/test_checklist.py`), the two builds, the order with what each step prints, older layouts, what to
   look at when the pod does not come up.
 - Images: no rebuild (neither image holds 10 or 40). `sbmig version` does not change (`deploy/` is not in it).
+
+## v2.1z-el — the remediation on a tree without a top pom, and a raise that strands another artifact
+
+No setting, no endpoint and no file name changes. What a run writes differently:
+
+- **Build targets of a remediation-only run** (`Orchestrator._remediation_scope`): the modules of
+  `aggregator.plan_aggregator` when it has a plan, else every pom no `<modules>` lists (as before). Journal event
+  `remediation_build_targets` gains `left_out` (paths of the poms left out; absent when empty);
+  `RemediationState.left_out` and `summary()["left_out"]` hold the same; `summary()["left_out_declares"]` maps a
+  left-out pom to the reported libraries it declares.
+- **`inventory.json`**: `roots` (the build targets' folders; absent when empty, so a tree with a top pom writes
+  the same file as before).
+- **Plan**: on a tree without a top pom an override entry (`managed_override`) is inserted into the top pom of the
+  module's build target. New residual details (reason `manual_review`):
+  `cannot place an override entry safely: the pom.xml of build target <T> is not readable` and
+  `cannot place an override entry safely: the project has no pom.xml at its top and its build targets are not known`
+  (an inventory saved without roots). The shared-property residual also names a property defined through the
+  property.
+- **Put-back of a raise that strands an artifact** (`graph._put_back_stranding`): decision `strands_artifact`
+  on the proposals put back (`strands_artifact_trial` while a try is not decided), `strands_artifact_skipped`
+  on the same raise in a later round. Build logs: `rounds/<n>/build-put-back.log` (the rebuild whose result is
+  kept) and `build-put-back-try<k>.log` (a try that did not help; its retry `…-try<k>-U.log`). The per-round
+  book `rounds/<n>/strands.json` counts tries, steps and restarts (after the state save) and holds the
+  artifacts a settled step left `open` and those `closed` for the round. Journal events (each with `round`):
+  - `strands_artifact_put_back`: `proposal`, `ga`, `from`, `to`, `stranded`, `error`, `"trial": true` during
+    a try;
+  - `strands_artifact_rebuilt`: `ok`, `applied`, `put_back`;
+  - `strands_artifact_applied_again`: `proposals`, `stranded`, `log` (the kept log of the try), or `why`
+    (`the try was not recorded`) when a resume found a try without its record;
+  - `strands_artifact_tries_over`: `proposals`, `why` (a second unrecorded try: everything goes back together);
+  - `strands_artifact_bound`: `stranded`, `bound`, and `then` when the try count was reached and everything
+    that names the artifact goes back together once; without `then` the failing candidate goes on to the fix
+    loop / `candidate_build_failed`;
+  - `strands_artifact_explained_nothing`: `stranded`, `version`, `proposals`, `why` (the build still names the
+    artifact after a settled put-back: those proposals are applied again without a residual and the failing
+    candidate takes the flow it had);
+  - `strands_artifact_not_again`: `proposal`, `ga`, `to`, `earlier` (a later round), and
+    `earlier_record: "not found"` when the earlier put-back's residual is not in the state (then no residual
+    is written).
+  A put-back residual is its own row: it does not merge with another residual of the same library, version
+  and reason. Residual: reason `manual_review`, facts `why` (`strands_artifact`), `target`, `stranded`,
+  `put_back` (the proposal id),
+  `newest` (when the repository lists releases), `error`, `with`, `via` (the BOM / parent that was raised,
+  when the proposal was not on the library itself), `trial` (only while a try is not decided). Details,
+  exactly:
+  `version {t} cannot be used: with it the build asks for {x}:{t}, which Maven could not find (the newest release of {x} the repository lists is {m}); the change was put back`,
+  the same without the parenthesis, and
+  `version {t} cannot be used: with it nothing manages the version of {x} any more; the change was put back`;
+  with `via` each starts `version {t} of {via} cannot be used: …`;
+  several proposals of one pass end `; the change was put back together with {o}`; a later round's plan residual
+  is the earlier residual's own item (found by `put_back`; for a parent / BOM raise the vulnerable library)
+  ending `; not proposed again in this run`, and it folds into the earlier one.
+- **`no_candidate_version`**: the detail ends `(the newest release there is {m})` when the repository lists
+  releases; fact `newest`.
+- **`apply.verify_resolution`**: a library that is only transitive in the module whose resolution changed gets the
+  `info: … (transitive)` line also when another module declares it directly (was: `… without a proposal covering
+  it`, `FAILED resolution_mismatch`).
+- **Reports**: `remediation/report.md` names the left-out poms once under 「변경하지 않은 것」, adds a 「참고:」
+  line to a library a left-out pom declares (and, when that pom declares exactly the reported version, tells
+  the requester to check that file instead of asking the IVAS contact where the library was found), and
+  shows 「(저장소에 있는 가장 새 버전: X)」 in the reason; a block with two reasons labels each reason, and
+  each differing to-do, with its modules; the
+  English run report has one line for the left-out poms and one for their declarations. A tree with a pom at its
+  top that meets none of this renders byte for byte as before.
+- Images: both must be rebuilt (`sbmig/**` changed; `sbmig version` changes).

@@ -29,7 +29,8 @@ intake ─► analyze ─► plan ─► transform ─► restructure ─► str
 
 The run flow `remediation` (`sbmig run --flow remediation`, web `?flow=remediation`) uses only `intake → remediation → finalize`:
 intake as far as it changes nothing in the project (workspace, preflight, the build-tool check with its refusals), then the
-remediation of the project as uploaded (`chain.run_only`; its own baseline build is the build gate), then a short report. No
+remediation of the project as uploaded (`chain.run_only`; its own baseline build is the build gate), then a short report. A tree without a `pom.xml` at its top builds the modules of the migration's
+aggregator plan (`Orchestrator._remediation_scope`); the poms the plan leaves out are not built or touched. No
 analyze / plan / transform / restructure / review / verify, no KB access; the LLM is called only by the build fix loop on a failed candidate (§11). Exit 0 = remediation `SUCCEEDED`, 2 = any
 other saved status, 3 = not started (refusal, or `remediation:not-ready`). The default flow `full` is the table above.
 

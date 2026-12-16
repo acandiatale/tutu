@@ -448,7 +448,7 @@ cannot be resumed); the rows are merged now and `scans/<label>.json` notes say `
 final scan no longer reports (a change whose finding is still reported shows 「-」).
 When the candidate build fails after versions were raised and the baseline build passed, the build fix loop tries to
 fix the source (`remediation.fix_loop`, default true; `remediation.fix_loop_max_iterations`, 10, 1–50;
-`remediation.fix_loop_max_minutes`, 30, 1–240). A version chosen without a patched version stays in the candidate the loop works on (`remediation.no_hint_fix_loop`, default true); when the loop does not get the build to pass, those versions are taken back and the round is built again (`false` takes them back before any loop; `docs/INTERFACES.md` "v2.1z-dl"). It runs on a work copy (`remediation/rounds/<r>/fixloop/tree/`, without
+`remediation.fix_loop_max_minutes`, 30, 1–240). A version chosen without a patched version stays in the candidate the loop works on (`remediation.no_hint_fix_loop`, default true); when the loop does not get the build to pass, those versions are taken back and the round is built again (`false` takes them back before any loop; `docs/INTERFACES.md` "v2.1z-dl"). Before any loop and before that take-back, a failure where a raised version makes Maven ask for another artifact at a version it could not find (Spring Framework 7 has no `org.springframework:spring-jcl`), or a raised parent / BOM leaves another artifact without a version, puts those versions back and builds the round again (`rounds/<r>/build-put-back.log`; residual `why=strands_artifact`, journal `strands_artifact_put_back`, `strands_artifact_rebuilt`; a later round does not propose it again, `strands_artifact_not_again`; `agent-doc/20-remediation-versions.md` §5). It runs on a work copy (`remediation/rounds/<r>/fixloop/tree/`, without
 any `.git` path of the upload), never on the candidate: it may change existing source files only — never a pom (also
 one Maven reads under another name), a path with a segment starting with `.`, `mvnw` / shell / batch scripts or a
 jar / war / ear / class / zip file — and creates or deletes no file; it uses no stored script and records nothing in
@@ -546,7 +546,11 @@ message unchanged; a fresh claim of a killed pod delays it up to 600 s).
 to set in the manifests). No migration step, no KB access, the LLM only for the build fix loop on a failed candidate: the upload is built as it is (a project that does
 not build ends `FAILED baseline_build_failed` before any scan), scanned, remediated and rescanned; files under
 `<run dir>/remediation/`, `SBMIG-RESULT … flow=remediation … remediation=<STATUS>`. `remediation.after_migration` and
-`remediation.trusted_projects` are not consulted. Exit 0 = `SUCCEEDED`, 2 = any other saved status, 3 = not started
+`remediation.trusted_projects` are not consulted. A tree without a `pom.xml` at its top builds the modules the migration's
+generated root would list (`aggregator.plan_aggregator`); the poms that plan leaves out are not built, resolved or touched and are
+named once in the report (journal `remediation_build_targets` `left_out`), and again in the block of each reported library
+one of them declares; override entries go into the top pom of each module's
+build target (`agent-doc/20-remediation-versions.md` §6). Exit 0 = `SUCCEEDED`, 2 = any other saved status, 3 = not started
 (refused at intake, or flag `remediation:not-ready` when the IVAS values or Maven readiness — e.g. `build.settings_file`
 on a PC — are missing; the report names what is missing). `--stop-after` is refused with this flow.
 

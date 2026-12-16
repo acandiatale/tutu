@@ -49,7 +49,8 @@ RISK_KO: dict[str, str] = {
     "no_hint": "패치 버전 정보 없이 최신 버전으로 올림", "partial": "일부 취약점만 해결하는 버전",
 }
 DECISION_KO: dict[str, str] = {"auto": "자동 적용", "ineffective": "효과가 없어 다시 뺌",
-                               "taken_back": "빌드가 실패해 되돌림"}
+                               "taken_back": "빌드가 실패해 되돌림", "strands_artifact": "다른 라이브러리 때문에 되돌림",
+                               "strands_artifact_skipped": "앞 라운드에서 되돌려 다시 올리지 않음"}
 # 사유 코드(models.R_*와 chain_budget)의 짧은 한국어 이름.
 # 표, 묶음 제목, 화면 표시에 쓰며 자세한 설명은 report._REASON_KO에 있다
 REASON_KO: dict[str, str] = {
@@ -401,6 +402,26 @@ GROUPS: dict[str, _Group] = {
                       "형식이거나 classifier가 붙어 있어 버전을 지정하는 방식으로 조치하지 못했습니다."),
     "root_unreadable": _Group("루트 pom을 읽을 수 없음",
                               "루트 pom.xml을 읽을 수 없어 dependencyManagement에 버전 지정을 추가하지 못했습니다.", False),
+    "target_unreadable": _Group("빌드 대상의 pom을 읽을 수 없음",
+                                "빌드 대상의 최상위 pom.xml을 읽을 수 없어 dependencyManagement에 버전 지정을 추가하지 "
+                                "못했습니다."),
+    "no_target_known": _Group("버전 지정을 추가할 pom을 정하지 못함",
+                              "프로젝트 최상위에 pom.xml이 없고 빌드 대상도 알 수 없어 dependencyManagement에 버전 지정을 "
+                              "추가하지 못했습니다. 다시 실행해 주세요.", False),
+    "not_inheriting_target": _Group("모듈 pom에 직접 지정해야 하는 버전",
+                                    "이 모듈들은 버전 지정을 넣을 빌드 대상의 pom.xml에서 설정을 물려받지 않습니다. 그 "
+                                    "pom.xml에 버전을 지정해도 이 모듈들에는 적용되지 않습니다. 모듈 pom에 버전 지정을 "
+                                    "제안하는 설정이 꺼져 있어 제안하지 않았습니다. 해당 모듈의 pom.xml에서 "
+                                    "dependencyManagement에 조치된 버전을 추가하거나, 이 라이브러리를 가져오는 의존성의 "
+                                    "버전을 올려 주세요."),
+    "strands_artifact": _Group("올리면 다른 라이브러리를 찾을 수 없는 버전",
+                               "이 버전으로 올리면 빌드에 다른 라이브러리의 같은 버전이 필요한데, 그 버전이 저장소에 "
+                               "없습니다. 버전을 원래대로 되돌렸습니다. 그 라이브러리가 아직 필요한지 담당 팀에서 확인한 "
+                               "뒤 버전을 올려 주세요."),
+    "strands_managed": _Group("올리면 다른 라이브러리의 버전이 정해지지 않는 버전",
+                              "이 버전으로 올리면 다른 라이브러리의 버전을 정해 주는 곳이 없어집니다. 버전을 원래대로 "
+                              "되돌렸습니다. 그 라이브러리의 버전을 직접 지정할지 담당 팀에서 확인한 뒤 버전을 올려 "
+                              "주세요."),
     "cannot_place": _Group("버전 지정을 추가할 위치를 정하지 못함",
                            "dependencyManagement에 버전 지정을 추가할 위치를 정하지 못했습니다."),
     "not_inheriting_root": _Group("모듈 pom에 직접 지정해야 하는 버전",
@@ -600,6 +621,21 @@ def fix_not_started_ko(reason: str | None) -> str:
     return f"빌드 오류 자동 수정은 시작하지 않았습니다({fix_not_started_reason_ko(reason)})."
 
 
+def _strands_head(g: dict[str, str]) -> str:
+    """되돌린 버전 문장의 앞부분을 만든다. 부모 pom이나 BOM을 올렸으면 그 이름을 쓴다."""
+    if g.get("via"):
+        return (f"이 라이브러리의 버전을 정하는 {g['via']}의 버전을 {g['t']} 버전으로 올릴 수 없습니다. "
+                "그렇게 올리면 ")
+    return f"{g['t']} 버전으로는 올릴 수 없습니다. 그 버전으로 올리면 "
+
+
+def _strands_tail(g: dict[str, str]) -> str:
+    """되돌린 버전 문장의 끝부분을 만든다. 함께 되돌린 라이브러리와 다시 올리지 않는다는 말을 붙인다."""
+    return (" 버전을 원래대로 되돌렸습니다."
+            + (f" 함께 올렸던 {g['o']}도 원래 버전으로 되돌렸습니다." if g.get("o") else "")
+            + (" 이 실행에서는 다시 올리지 않습니다." if g.get("again") else ""))
+
+
 # 같은 문장에 규칙 두 개가 맞으면 앞의 것을 쓴다. 그래서 순서가 중요하다.
 # 예: root_unreadable이 cannot_place보다 앞에 있어야 한다
 RULES: list[_Rule] = [
@@ -667,14 +703,31 @@ RULES: list[_Rule] = [
        r"in the repository for (?P<miss>.+): the property is not changed automatically",
        lambda g: (f"{g['pom']}의 버전 property ${{{g['p']}}}에서 {g['others']}의 버전도 함께 지정합니다. 저장소에 "
                   f"{g['miss']}의 {g['t']} 버전이 없어 property를 자동으로 바꾸지 않았습니다."), "shared_property"),
+    # 올린 버전 때문에 다른 라이브러리를 찾을 수 없어 되돌린 경우다(graph가 씀). 함께 되돌린 라이브러리가 있으면 끝에 붙는다
+    # 부모 pom이나 BOM을 올린 경우는 "of {via}"가 붙고, 한국어는 그 부모 pom이나 BOM의 버전이라고 쓴다
+    _r("strands_artifact",
+       r"version (?P<t>\S+)(?: of (?P<via>\S+))? cannot be used: with it the build asks for (?P<x>\S+):(?P=t), which "
+       r"Maven could not find(?: \(the newest release of (?P=x) the repository lists is (?P<m>\S+)\))?; the change was "
+       r"put back(?: together with (?P<o>.+?))?(?P<again>; not proposed again in this run)?",
+       lambda g: (_strands_head(g) + f"빌드에 {g['x']}의 {g['t']} 버전이 필요한데 "
+                  "Maven이 찾지 못했습니다" + (f"(저장소에 있는 가장 새 버전: {g['m']})." if g.get("m") else ".")
+                  + _strands_tail(g)), "strands_artifact"),
+    _r("strands_managed",
+       r"version (?P<t>\S+)(?: of (?P<via>\S+))? cannot be used: with it nothing manages the version of (?P<x>\S+) any "
+       r"more; the change was put back(?: together with (?P<o>.+?))?(?P<again>; not proposed again in this run)?",
+       lambda g: (_strands_head(g) + f"{g['x']}의 버전을 정해 주는 곳이 없어집니다." + _strands_tail(g)),
+       "strands_managed"),
     _r("repo_listed",
        r"repository listed (?P<listed>.+?); excluded: (?P<excl>.+?); needed > (?P<cur>\S+) and ≥ patched hint (?P<hint>.+?)"
        r"(?:; the hinted (?P<miss>.+?) (?:is|are) not in the repository"
+       r"(?: \(the newest release there is (?P<newest>\S+)\))?"
        r"|; the hinted (?P<unc>.+?) could not be confirmed: (?P<u>.+?) could not be read)?"
        r"(?:; the hinted (?P<lim>.+?) could not be confirmed: the check limit of this run was reached)?",
        lambda g: (f"저장소에 있는 버전: {_vlist(g['listed'])}. 제외한 버전: {_vlist(g['excl'])}. 필요한 버전: {g['cur']} 보다 "
                   f"높고 패치 버전 {g['hint']} 이상."
-                  + (f" IVAS가 알려 준 버전 중 {g['miss']} 버전은 저장소에 없습니다." if g.get("miss") else "")
+                  + (f" IVAS가 알려 준 버전 중 {g['miss']} 버전은 저장소에 없습니다"
+                     + (f"(저장소에 있는 가장 새 버전: {g['newest']})." if g.get("newest") else ".")
+                     if g.get("miss") else "")
                   + (f" IVAS가 알려 준 버전 중 {g['unc']} 버전은 읽지 못한 저장소({g['u']})가 있어 있는지 확인하지 "
                      "못했습니다." if g.get("unc") else "")
                   + (f" IVAS가 알려 준 버전 중 {g['lim']} 버전은 이번 실행의 확인 횟수를 넘어 저장소에 있는지 확인하지 "
@@ -813,6 +866,14 @@ RULES: list[_Rule] = [
        lambda g: f"{_PLACE} {loc_ko(g['loc'])}: project 닫는 태그가 한 줄에 따로 있지 않습니다.", "cannot_place"),
     _r("root_unreadable", r"cannot place an override entry safely: the root pom\.xml is not readable",
        lambda g: "루트 pom.xml을 읽을 수 없어 dependencyManagement에 버전 지정을 추가하지 못했습니다.", "root_unreadable"),
+    # 최상위 pom이 없는 프로젝트에서 빌드 대상의 최상위 pom을 읽을 수 없는 경우다
+    _r("target_unreadable", r"cannot place an override entry safely: the pom\.xml of build target (?P<t>\S+) is not readable",
+       lambda g: f"빌드 대상 {g['t']}의 pom.xml을 읽을 수 없어 dependencyManagement에 버전 지정을 추가하지 못했습니다.",
+       "target_unreadable"),
+    _r("no_target_known",
+       r"cannot place an override entry safely: the project has no pom\.xml at its top and its build targets are not known",
+       lambda g: ("프로젝트 최상위에 pom.xml이 없고 빌드 대상도 알 수 없어 dependencyManagement에 버전 지정을 추가하지 "
+                  "못했습니다."), "no_target_known"),
     # 내부 오류(apply.EditError)는 도구 내부 문장이라서 원문으로 둔다
     _r("cannot_place", r"cannot place an override entry safely: (?P<e>.+)",
        lambda g: f"dependencyManagement에 버전 지정을 추가할 위치를 정하지 못했습니다. {_raw(g['e'])}", "cannot_place"),
@@ -821,6 +882,11 @@ RULES: list[_Rule] = [
        lambda g: (f"{g['mods']} 모듈은 프로젝트 최상위 pom.xml이 아니라 회사 부모 pom에서 설정을 물려받습니다. 최상위 "
                   "pom.xml에 버전을 지정해도 이 모듈에는 적용되지 않으므로, 모듈의 pom.xml에 조치된 버전을 지정해야 "
                   "합니다."), "not_inheriting_root"),
+    # 최상위 pom이 없는 프로젝트에서는 빌드 대상의 최상위 pom 경로가 들어간다
+    _r("not_inheriting_target",
+       r"module\(s\) (?P<mods>{A}) do not inherit from (?P<pom>\S*pom\.xml): an override entry there would not reach them",
+       lambda g: (f"{g['mods']} 모듈은 {g['pom']} 파일에서 설정을 물려받지 않습니다. 그 파일에 버전을 지정해도 이 모듈에는 "
+                  "적용되지 않으므로, 모듈의 pom.xml에 조치된 버전을 지정해야 합니다."), "not_inheriting_target"),
     _r("declared_wins",
        r"(?P<ga>\S+) is declared with a version in (?P<places>{A}): a declared version wins over <dependencyManagement>, "
        r"so an override entry would not change it",

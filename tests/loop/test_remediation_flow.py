@@ -316,7 +316,9 @@ def test_targets_follow_the_modules_of_an_aggregator(cfg, tmp_path):
              "core/pom.xml": SVC_POM.format(a="core"), "batch/pom.xml": SVC_POM.format(a="batch")}
     ws = Workspace.from_input(upload(tmp_path, files), tmp_path / "out", run_id="t-agg")
     orch = orch_for(rem_cfg(cfg), ws, one_fix())
-    assert orch._remediation_targets() == ["app", "batch"]          # core is reached through app's <modules>
+    # v2.1z-el rule 1: the migration's answer (a lone aggregator: the unlinked batch is left out, not built)
+    assert orch._remediation_targets() == ["app"]                   # core is reached through app's <modules>
+    assert orch._remediation_scope() == (["app"], ["batch/pom.xml"])
 
 
 # ---------------------------------------------------------------------------------------------- engine

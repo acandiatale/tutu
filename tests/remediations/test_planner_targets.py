@@ -87,7 +87,7 @@ def test_nothing_meeting_any_finding_is_still_a_residual(project):
     item = _several({"CVE-1": "1.2.5", "CVE-2": "1.4.0"})
     r = _only(_plan(project, [item], source=FakeSource({"example:lib": ["1.2.3", "1.2.4"]})))
     assert r.reason == "no_candidate_version"
-    assert r.facts == {"why": "repo_short", "need": "1.4.0", "repo_max": "1.2.4"}
+    assert r.facts == {"why": "repo_short", "need": "1.4.0", "repo_max": "1.2.4", "newest": "1.2.4"}
 
 
 def test_partial_proposal_hash_and_saved_shape():

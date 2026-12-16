@@ -47,6 +47,8 @@ never changes the migration's verdict. When a candidate build fails after versio
 passed), the build fix loop tries to fix the source (`remediation.fix_loop`, default on): it runs on a work copy, may
 change existing source files only (no pom, no file added or deleted), and the candidate is changed only by copying the
 fixed files over it before a confirming build; not fixed → the candidate is untouched and the round fails as before.
+A failure where a raised version makes Maven ask for another artifact at a version the repository does not have is not
+given to the loop: those versions are put back first and the round is built again (the owners are told which artifact).
 Its LLM calls count in `SBMIG-RESULT … llm=`. Details:
 `agent-doc/11-remediations.md`.
 
@@ -55,7 +57,9 @@ A run has one of two **flows**: `full` (the default: the migration above, then t
 choice) — for a project migrated earlier and checked again: no migration step, no KB access, an LLM call only when the build fix loop works on a failed candidate; the upload is
 built as it is, scanned by IVAS, remediated and rescanned under `<run dir>/remediation/`. `SBMIG-RESULT … flow=remediation
 … remediation=<STATUS>`; exit 0 = SUCCEEDED, 2 = any other saved status, 3 = not started (refused at intake, or
-`remediation:not-ready` when IVAS values / Maven readiness are missing).
+`remediation:not-ready` when IVAS values / Maven readiness are missing). A tree without a `pom.xml` at its top builds what the
+migration would build; the poms the migration leaves out are left out here too and named in the report (also beside each reported library
+one of them declares).
 
 **Framework projects.** A project that depends on an in-house framework artifact (`framework.artifacts` in the company
 yml; empty = no check) runs in the reduced scope `jdk-jakarta`: the analyzer looks for the artifact in the poms'

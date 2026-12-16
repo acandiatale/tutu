@@ -605,9 +605,18 @@ def _hosts(source: Any, g: str, a: str) -> list[str]:
         return []
 
 
-def _missing_words(source: Any, g: str, a: str, missing: list[str]) -> str:
+def _newest_release(listed: list[str]) -> str:
+    """저장소 목록에서 가장 새 릴리스를 반환한다. 사전 릴리스는 빼고, 일반 버전이 있으면 날짜형 번호도 뺀다.
+    목록이 비었거나 릴리스가 없으면 빈 문자열이다."""
+    rel = [v for v in listed if not is_prerelease(v)]
+    rel = [v for v in rel if not _dated(v)] or rel
+    return max(rel, key=parse_version) if rel else ""
+
+
+def _missing_words(source: Any, g: str, a: str, missing: list[str], newest: str = "") -> str:
     """IVAS가 알려 준 버전이 목록에 없을 때 쓰는 문장을 만든다.
-    저장소를 하나라도 읽지 못했으면 "없다"가 아니라 "확인하지 못했다"고 쓴다."""
+    저장소를 하나라도 읽지 못했으면 "없다"가 아니라 "확인하지 못했다"고 쓴다.
+    ``newest``를 주면 "없다" 뒤에 저장소의 가장 새 릴리스를 괄호로 붙인다."""
     if not missing:
         return ""
     unread = _hosts(source, g, a)
@@ -620,6 +629,8 @@ def _missing_words(source: Any, g: str, a: str, missing: list[str]) -> str:
             out += f"; the hinted {names} could not be confirmed: {', '.join(unread)} could not be read"
         else:
             out += f"; the hinted {names} {'is' if len(checked) == 1 else 'are'} not in the repository"
+            if newest:
+                out += f" (the newest release there is {newest})"
     if skipped:
         # 확인 횟수를 넘어 직접 확인하지 않은 버전은 "없다"고 하지 않는다
         out += f"; the hinted {', '.join(skipped)} could not be confirmed: the check limit of this run was reached"
@@ -897,10 +908,13 @@ def _choose_target(item: InventoryItem, policy: Any, source: Any, current: str) 
     facts = (f"repository listed {_cap(listed)}; excluded: {_cap(excluded)}; "
              f"needed > {current} and ≥ patched hint {shown}")
     missing = [h for alts in groups for h in alts if not any(same_version(h, v) for v in listed)]
-    facts += _missing_words(source, g, a, missing)
+    # 힌트 버전이 저장소에 없으면 저장소에 있는 가장 새 릴리스도 쓴다. 목록에서만 가져오고 추측하지 않는다
+    newest = _newest_release(listed) if missing and not unread else ""
+    facts += _missing_words(source, g, a, missing, newest)
     unchecked = [h for h in missing if h in _unchecked(source, g, a)]
+    checked = [h for h in missing if h not in unchecked]
     return _no(R_NO_CANDIDATE_VERSION, facts, why="repo_short", need=need, repo_max=top, unreadable=unread,
-               unchecked=", ".join(unchecked))
+               unchecked=", ".join(unchecked), newest=newest if checked else "")
 
 
 def _unknown_note(item: InventoryItem, ids: list[str], target: str) -> str:
@@ -917,31 +931,53 @@ _VERSION_HOLDERS = ("dependency", "plugin", "extension")
 
 def _property_users(pp: Any, loc: PomLocation) -> list[tuple[str, str, Any]]:
     """``loc``이 가리키는 property 정의를 버전으로 쓰는 (g:a, 버전 문자열, pom) 목록을 반환한다.
-    dependency, plugin, extension의 ``<version>``만 센다. 같은 이름을 다시 정의한 pom의 사용처는 값이 다르니 뺀다."""
+    dependency, plugin, extension의 ``<version>``만 센다. 같은 이름을 다시 정의한 pom의 사용처는 값이 다르니 뺀다.
+    이 property로 값을 정하는 다른 property가 있으면 그 property를 쓰는 곳도 센다. 몇 단계든 따라가고 순환은 한 번만 본다.
+    버전 문자열은 그런 property를 처음 property로 바꿔 쓴 값이다.
+
+    Example: `<jcl.version>${spring.version}</jcl.version>` and `<version>${jcl.version}</version>` on spring-jcl
+    give ("org.springframework:spring-jcl", "${spring.version}", pom), so the caller's substitution of the target
+    for `${spring.version}` yields the version spring-jcl would ask for."""
     home = next((pf for pf in pp.poms.values() if pf.ok and pf.rel == loc.pom), None)
     defn = home.props.get(loc.property) if home is not None else None
     if defn is None:
         return []
-    needle = "${" + loc.property + "}"
+    root_needle = "${" + loc.property + "}"
     out: list[tuple[str, str, Any]] = []
-    for pf in pp.poms.values():
-        if not pf.ok:
-            continue
-        hit = pp.lookup(pf, loc.property)
-        if hit is None or hit[1] is not defn:
-            continue
-        for el in pf.root.iter():
-            if _inv._local(el) != "version" or needle not in (el.text or ""):
+    # (property 이름, 정의 요소, 그 property 대신 넣을 글자). 처음 property는 자기 자신이다
+    todo: list[tuple[str, Any, str]] = [(loc.property, defn, root_needle)]
+    done: set[int] = set()
+    while todo:
+        name, el_def, expand = todo.pop(0)
+        if id(el_def) in done:
+            continue                                     # 순환하거나 이미 본 정의다
+        done.add(id(el_def))
+        needle = "${" + name + "}"
+        for pf in pp.poms.values():
+            if not pf.ok:
                 continue
-            holder = el.getparent()
-            kind = _inv._local(holder)
-            if kind not in _VERSION_HOLDERS:
+            hit = pp.lookup(pf, name)
+            if hit is None or hit[1] is not el_def:
                 continue
-            g = pp.interp(pf, _inv._text(_inv._kid(holder, "groupId")))
-            if not g and kind == "plugin":
-                g = "org.apache.maven.plugins"            # 플러그인의 groupId 기본값이다
-            a = pp.interp(pf, _inv._text(_inv._kid(holder, "artifactId")))
-            out.append((f"{g}:{a}", (el.text or "").strip(), pf))
+            for el in pf.root.iter():
+                if not isinstance(el.tag, str) or needle not in (el.text or ""):
+                    continue
+                text = (el.text or "").strip().replace(needle, expand)
+                holder = el.getparent()
+                if holder is not None and _inv._local(holder) == "properties" and el is pf.props.get(_inv._local(el)):
+                    # 이 property로 값을 정하는 다른 property다. 그 property를 쓰는 곳도 함께 바뀐다
+                    todo.append((_inv._local(el), el, text))
+                    continue
+                if _inv._local(el) != "version" or holder is None:
+                    continue
+                kind = _inv._local(holder)
+                if kind not in _VERSION_HOLDERS:
+                    continue
+                g = pp.interp(pf, _inv._text(_inv._kid(holder, "groupId")))
+                if not g and kind == "plugin":
+                    g = "org.apache.maven.plugins"            # 플러그인의 groupId 기본값이다
+                a = pp.interp(pf, _inv._text(_inv._kid(holder, "artifactId")))
+                out.append((f"{g}:{a}", text, pf))
     return out
 
 
@@ -1125,16 +1161,18 @@ def _managed_change(project: Path, item: InventoryItem, policy: Any) -> _Change 
 
 
 class _Poms:
-    """루트 pom과 reactor의 lxml 모델을 처음 필요할 때 한 번만 읽어 두는 클래스."""
+    """루트 pom과 reactor의 lxml 모델을 처음 필요할 때 한 번만 읽어 두는 클래스.
+    ``roots``는 인벤토리를 만든 reactor 루트 목록이다. 비어 있으면 최상위 pom 하나다."""
 
-    def __init__(self, project: Path):
+    def __init__(self, project: Path, roots: list[str] | None = None):
         self.project = project
+        self.roots = list(roots or [])
         self._pp: Any = None
 
     @property
     def pp(self) -> Any:
         if self._pp is None:
-            self._pp = _inv.ProjectPoms(self.project)
+            self._pp = _inv.ProjectPoms(self.project, roots=self.roots or None)
         return self._pp
 
 
@@ -1311,16 +1349,17 @@ class _Target:
     modules: list[str]
 
 
-def _module_targets(pp: Any, root: Any, item: InventoryItem
+def _module_targets(pp: Any, root: Any, item: InventoryItem, modules: list[str] | None = None
                     ) -> tuple[list[str], list[_Target], list[str]]:
     """항목의 모듈을 (루트 pom을 상속하는 모듈, 루트 밖 모듈의 대상 pom 목록, pom을 읽지 못한 모듈)로 나눈다.
     루트 밖 모듈이 같은 항목의 다른 루트 밖 모듈을 상속하면, 가장 가까운 그 모듈의 pom에 함께 묶는다.
+    ``modules``를 주면 항목의 모듈 대신 그 모듈만 나눈다.
 
     A module outside the root's reach whose in-project chain holds another outside module of the item is governed
     by the nearest such module's pom (an entry there is inherited); every other outside module gets its own pom."""
     inside, unreadable = [], []
     outside: dict[str, Any] = {}
-    for mdir in sorted(set(item.modules or [])):
+    for mdir in sorted(set(item.modules or [] if modules is None else modules)):
         pf = pp.poms.get(mdir)
         if pf is None or not pf.ok:
             unreadable.append(mdir)
@@ -1337,42 +1376,96 @@ def _module_targets(pp: Any, root: Any, item: InventoryItem
     return inside, targets, unreadable
 
 
-def _override_change(project: Path, item: InventoryItem, policy: Any, source: Any, poms: _Poms, *,
-                     module_overrides: bool = True) -> list[_Change | Residual]:
-    """간접 의존성과 부모 / BOM 관리 버전을 override 항목으로 고친다.
-    루트 pom을 상속하는 모듈은 루트 pom에 넣는다. 상속하지 않는 모듈은 그 모듈의 pom에 넣는다(``module_overrides``).
-    대상 pom과 형식 / classifier마다 변경을 하나씩 만든다. 막힌 경우는 그 pom의 모듈만 조치하지 못한 항목이 된다.
+TARGET_UNREADABLE = "cannot place an override entry safely: the pom.xml of build target {t} is not readable"
+NO_TARGET_KNOWN = ("cannot place an override entry safely: the project has no pom.xml at its top and its build targets "
+                   "are not known")
 
-    Per target pom (`_module_targets`) and per management key (`_override_keys`): an existing entry for the
-    key in that pom -> its version text (`_existing_entry_change`); a version declared on the dependency in
-    the module's in-project chain -> residual; else one inserted entry. The target version is chosen once per
-    item. With `module_overrides` false only the root pom is a target; when an insert is needed and a module
-    is outside the root's reach, the item is the residual "module(s) … do not inherit from the root
-    pom.xml"."""
-    kind_word = "transitive dependency" if item.origin == O_TRANSITIVE else "managed version"
-    keys = _override_keys(item)
-    if keys is None:
-        return [_residual(item, R_MANUAL_REVIEW,
-                          f"{kind_word} {item.ga} resolves as a non-jar type or with a classifier ({item.reason}); "
-                          "a plain override entry would not govern it")]
-    pp = poms.pp
+
+def _place_target(pp: Any, mdir: str) -> str | None:
+    """모듈의 빌드 대상을 고른다. 그 모듈에 닿은 대상 중 모듈이 최상위 pom을 물려받는 대상이 먼저다.
+    그런 대상이 없으면 처음 닿은 대상이고, 어느 대상도 닿지 않았으면 None이다."""
+    cands = list(pp.targets_of.get(mdir) or [])
+    pf = pp.poms.get(mdir)
+    if pf is not None and pf.ok:
+        chain = pp.chain(pf)
+        for t in cands:
+            tpf = pp.poms.get(t)
+            if tpf is not None and tpf in chain:
+                return t
+    return cands[0] if cands else None
+
+
+def _override_places(project: Path, pp: Any, item: InventoryItem) -> list[tuple[Any, list[str]]] | Residual:
+    """override 항목을 넣을 기준 pom과 그 pom이 맡는 모듈 목록을 정한다.
+    최상위 pom이 있으면 그 pom 하나가 모든 모듈을 맡는다. 읽을 수 없으면 조치하지 못한 항목을 반환한다.
+    최상위 pom이 없으면 모듈을 빌드 대상별로 묶고 대상의 최상위 pom이 그 묶음을 맡는다.
+    대상의 pom을 읽을 수 없는 묶음은 기준 pom 자리에 조치하지 못한 항목이 들어간다.
+
+    Without a pom at the top and with the inventory's roots: one place per build target (the target's top pom
+    plays "the root pom" for the modules it reached, `_place_target`); a module no target reached gets its own
+    pom as its place, or the residual `TARGET_UNREADABLE` when it lies in a target whose pom is not readable.
+    Without roots (an inventory saved before the roots were kept) the residual `NO_TARGET_KNOWN`."""
+    modules = sorted(set(item.modules or []))
+    top_file = (Path(project) / "pom.xml").is_file()
     root = pp.poms.get(".")
-    if root is None or not root.ok:
-        return [_residual(item, R_MANUAL_REVIEW, "cannot place an override entry safely: the root pom.xml is not readable")]
-    out: list[_Change | Residual] = []
-    good: list[str] = []
-    for key in keys:
-        t, c = _split_variant(key)
-        if key and not (_apply.is_coordinate_text(t) and (not c or _apply.is_coordinate_text(c))):
-            out.append(_residual(item, R_MANUAL_REVIEW,
-                                 f"{kind_word} {item.ga} resolves as {key}, which cannot be written as plain override "
-                                 "coordinates", variant=key))
+    if root is None and top_file:
+        root = pp._load(".")           # 최상위 pom이 있는데 루트 목록에 없으면 지금처럼 그 pom을 기준으로 한다
+    if root is not None and root.ok:
+        return [(root, modules)]
+    if top_file:
+        # 최상위 pom이 있는데 읽을 수 없다. 지금과 같은 문장이다
+        return _residual(item, R_MANUAL_REVIEW, "cannot place an override entry safely: the root pom.xml is not readable")
+    if pp.roots == ["."]:
+        return _residual(item, R_MANUAL_REVIEW, NO_TARGET_KNOWN)
+    if not modules:
+        if len(pp.roots) == 1 and pp.poms.get(pp.roots[0]) is not None and pp.poms[pp.roots[0]].ok:
+            return [(pp.poms[pp.roots[0]], [])]
+        return _residual(item, R_MANUAL_REVIEW, NO_TARGET_KNOWN)
+    groups: dict[str, list[str]] = {}
+    lone: list[str] = []
+    for mdir in modules:
+        t = _place_target(pp, mdir)
+        if t is None:
+            lone.append(mdir)
         else:
-            good.append(key)
-    inside, module_targets, unreadable = _module_targets(pp, root, item)
-    all_modules = sorted(set(item.modules or []))
+            groups.setdefault(t, []).append(mdir)
+    places: list[tuple[Any, list[str]]] = []
+    for t, mods in sorted(groups.items()):
+        tpf = pp.poms.get(t)
+        if tpf is None or not tpf.ok:
+            places.append((_residual(item, R_MANUAL_REVIEW, TARGET_UNREADABLE.format(t=t), modules=mods), mods))
+        else:
+            places.append((tpf, mods))
+    bad: dict[str, list[str]] = {}
+    for mdir in lone:
+        # 어느 대상도 닿지 않은 모듈이다. 그 모듈이 있는 대상의 pom을 읽을 수 없으면 그 대상을 말한다
+        home = next((r for r in pp.roots if mdir == r or mdir.startswith(r.rstrip("/") + "/")), None)
+        hpf = pp.poms.get(home) if home else None
+        if home is not None and (hpf is None or not hpf.ok):
+            bad.setdefault(home, []).append(mdir)
+            continue
+        pf = pp.poms.get(mdir)
+        if pf is None and (Path(project) / _inv._pom_rel(mdir)).is_file():
+            pf = _inv.parse_pom_file(Path(project), mdir)
+        if pf is None or not pf.ok:
+            places.append((_residual(item, R_MANUAL_REVIEW, f"cannot place an override entry safely: the pom.xml of "
+                                                            f"module {mdir} is not readable", modules=[mdir]), [mdir]))
+        else:
+            places.append((pf, [mdir]))
+    for home, mods in sorted(bad.items()):
+        places.append((_residual(item, R_MANUAL_REVIEW, TARGET_UNREADABLE.format(t=home), modules=sorted(mods)), mods))
+    return places
+
+
+def _override_ready(project: Path, item: InventoryItem, policy: Any, source: Any, pp: Any, root: Any,
+                    place_modules: list[str], good: list[str], out: list[_Change | Residual], *,
+                    module_overrides: bool) -> list[tuple[_Target, str]]:
+    """기준 pom 하나가 맡는 모듈에 대해 override 항목을 넣을 (대상 pom, 관리 키) 목록을 반환한다.
+    기존 항목의 버전 변경과 조치하지 못한 항목은 ``out``에 더한다."""
+    inside, module_targets, unreadable = _module_targets(pp, root, item, place_modules)
+    all_modules = sorted(set(place_modules))
     if not module_overrides or not (module_targets or unreadable):
-        # 루트 pom 하나만 대상이다. 루트 밖 모듈이 있으면 기존 항목만 고치고 새 항목은 넣지 않는다
+        # 기준 pom 하나만 대상이다. 기준 pom 밖 모듈이 있으면 기존 항목만 고치고 새 항목은 넣지 않는다
         targets = [_Target(root, all_modules)]
         outside = sorted(set(unreadable) | {m for tg in module_targets for m in tg.modules})
     else:
@@ -1394,11 +1487,13 @@ def _override_change(project: Path, item: InventoryItem, policy: Any, source: An
             else:
                 inserts.append((tg, key))
     if not inserts:
-        return out
+        return []
     if outside:
-        return out + [_residual(item, R_MANUAL_REVIEW,
-                                f"module(s) {', '.join(outside)} do not inherit from the root pom.xml: an "
-                                "override entry there would not reach them")]
+        # 최상위 pom이면 "the root pom.xml", 빌드 대상의 pom이면 그 경로를 쓴다
+        out.append(_residual(item, R_MANUAL_REVIEW,
+                             f"module(s) {', '.join(outside)} do not inherit from {_pom_words(pp, root)}: an "
+                             "override entry there would not reach them"))
+        return []
     ready: list[tuple[_Target, str]] = []
     for tg, key in inserts:
         mods = _key_modules(item, key, tg.modules) if item.variants else list(tg.modules)
@@ -1410,6 +1505,49 @@ def _override_change(project: Path, item: InventoryItem, policy: Any, source: An
                                  variant=key, modules=tg.modules))
         else:
             ready.append((tg, key))
+    return ready
+
+
+def _override_change(project: Path, item: InventoryItem, policy: Any, source: Any, poms: _Poms, *,
+                     module_overrides: bool = True) -> list[_Change | Residual]:
+    """간접 의존성과 부모 / BOM 관리 버전을 override 항목으로 고친다.
+    루트 pom을 상속하는 모듈은 루트 pom에 넣는다. 상속하지 않는 모듈은 그 모듈의 pom에 넣는다(``module_overrides``).
+    최상위 pom이 없으면 빌드 대상마다 그 대상의 최상위 pom이 루트 pom 역할을 한다.
+    대상 pom과 형식 / classifier마다 변경을 하나씩 만든다. 막힌 경우는 그 pom의 모듈만 조치하지 못한 항목이 된다.
+
+    Per place (`_override_places`: the root pom, or per build target its top pom), per target pom
+    (`_module_targets`) and per management key (`_override_keys`): an existing entry for the key in that pom ->
+    its version text (`_existing_entry_change`); a version declared on the dependency in the module's in-project
+    chain -> residual; else one inserted entry. The target version is chosen once per item. With
+    `module_overrides` false only the place's pom is a target; when an insert is needed and a module is outside
+    its reach, that place gives the residual "module(s) … do not inherit from <the root pom.xml | path>"."""
+    kind_word = "transitive dependency" if item.origin == O_TRANSITIVE else "managed version"
+    keys = _override_keys(item)
+    if keys is None:
+        return [_residual(item, R_MANUAL_REVIEW,
+                          f"{kind_word} {item.ga} resolves as a non-jar type or with a classifier ({item.reason}); "
+                          "a plain override entry would not govern it")]
+    pp = poms.pp
+    places = _override_places(project, pp, item)
+    if isinstance(places, Residual):
+        return [places]
+    out: list[_Change | Residual] = []
+    good: list[str] = []
+    for key in keys:
+        t, c = _split_variant(key)
+        if key and not (_apply.is_coordinate_text(t) and (not c or _apply.is_coordinate_text(c))):
+            out.append(_residual(item, R_MANUAL_REVIEW,
+                                 f"{kind_word} {item.ga} resolves as {key}, which cannot be written as plain override "
+                                 "coordinates", variant=key))
+        else:
+            good.append(key)
+    ready: list[tuple[_Target, str]] = []
+    for root, place_modules in places:
+        if isinstance(root, Residual):
+            out.append(root)
+            continue
+        ready += _override_ready(project, item, policy, source, pp, root, place_modules, good, out,
+                                 module_overrides=module_overrides)
     if not ready:
         return out
     current = item.version
@@ -1537,8 +1675,9 @@ def plan_round(project: Path, inventory: Inventory, cfg: Any, source: Any, *, ro
         plan.residuals = [_residual(i, R_INVENTORY_INCOMPLETE, "inventory incomplete") for i in items]
         return plan
     changes: list[_Change] = []
-    poms = _Poms(project)
-    begin = getattr(source, "begin_plan", None)
+    # 인벤토리와 같은 reactor를 읽는다. 최상위 pom이 없는 프로젝트는 빌드 대상 폴더들이 루트다
+    poms = _Poms(project, list(getattr(inventory, "roots", None) or []))
+    begin =getattr(source, "begin_plan", None)
     if callable(begin):
         begin()
     taken_back = {(ga_key_of(x[1]), x[2]) for x in rejected if len(x) == 3 and x[0] == TAKEN_BACK}

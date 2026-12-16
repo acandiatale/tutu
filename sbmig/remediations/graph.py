@@ -46,6 +46,7 @@ import functools
 import hashlib
 import logging
 import os
+import posixpath
 import re
 import shutil
 import time
@@ -66,6 +67,7 @@ from .ivas import files_reported, split_files
 from .matching import finding_key, ga_key, version_key
 from .models import (
     RISK_NO_HINT,
+    D_AUTO,
     AWAITING_CONFIRMATION,
     FAILED,
     INCOMPLETE,
@@ -121,6 +123,28 @@ D_INEFFECTIVE = "ineffective"
 # 힌트 없이 고른 버전이 수정본 빌드를 깨뜨려 되돌린 제안의 decision 값이다
 D_TAKEN_BACK = "taken_back"
 TAKEN_BACK_LOG = "build-without-newest.log"     # 되돌린 뒤 다시 한 수정본 빌드의 로그(rounds/<r>/ 아래)
+# 올린 버전 때문에 다른 아티팩트가 저장소에 없는 버전을 찾게 되어 되돌린 제안의 decision 값이다
+D_STRANDS = "strands_artifact"
+# 앞 라운드에서 그렇게 되돌린 변경이라 이 라운드에서는 적용하지 않은 제안의 decision 값이다
+D_STRANDS_SKIPPED = "strands_artifact_skipped"
+STRANDS_LOG = "build-put-back.log"              # 그 제안을 되돌린 뒤 다시 한 수정본 빌드의 로그(rounds/<r>/ 아래)
+# 그렇게 되돌린 제안이 남기는 조치하지 못한 항목의 문장이다. i18n의 한국어 규칙이 이 영어 문장을 알아본다
+STRANDS_NOT_FOUND_NEWEST = ("version {t} cannot be used: with it the build asks for {x}:{t}, which Maven could not find "
+                            "(the newest release of {x} the repository lists is {m}); the change was put back")
+STRANDS_NOT_FOUND = ("version {t} cannot be used: with it the build asks for {x}:{t}, which Maven could not find; "
+                     "the change was put back")
+STRANDS_UNMANAGED = "version {t} cannot be used: with it nothing manages the version of {x} any more; the change was put back"
+STRANDS_TOGETHER = " together with {o}"         # 여럿을 함께 되돌렸을 때 문장 끝에 붙인다
+# 부모 pom이나 BOM을 올린 제안을 되돌렸을 때의 문장이다. {via}는 올린 부모 pom이나 BOM이다
+STRANDS_NOT_FOUND_NEWEST_VIA = ("version {t} of {via} cannot be used: with it the build asks for {x}:{t}, which Maven "
+                                "could not find (the newest release of {x} the repository lists is {m}); the change was "
+                                "put back")
+STRANDS_NOT_FOUND_VIA = ("version {t} of {via} cannot be used: with it the build asks for {x}:{t}, which Maven could not "
+                         "find; the change was put back")
+STRANDS_UNMANAGED_VIA = ("version {t} of {via} cannot be used: with it nothing manages the version of {x} any more; the "
+                         "change was put back")
+# 되돌려 본 제안의 decision 값이다. 그 빌드가 같은 아티팩트로 다시 실패하면 되살리고, 아니면 D_STRANDS로 확정한다
+D_STRANDS_TRIAL = "strands_artifact_trial"
 log = logging.getLogger("sbmig.remediations.graph")
 
 ROUTE = "route"
@@ -1338,8 +1362,9 @@ def _current_policy_hash(h: _Holder) -> str:
     return h.state.policy_hash
 
 
-def _residual_key(x: Residual) -> tuple[str, str, str]:
-    return (ga_key(x.ga), version_key(x.version), x.reason)
+def _residual_key(x: Residual) -> tuple[str, str, str, str]:
+    # 규칙 3b로 되돌린 항목은 같은 되돌림끼리만 합친다. 다른 항목과 합치면 그 표시와 문장을 잃는다
+    return (ga_key(x.ga), version_key(x.version), x.reason, str((x.facts or {}).get("put_back", "")))
 
 
 def _merge_residuals(st: RemediationState, residuals: list[Residual]) -> None:
@@ -1428,6 +1453,7 @@ def _plan(h: _Holder) -> str | None:
         elif plan.policy_hash != st.policy_hash:
             log.warning("planner policy hash %s differs from the run's %s", plan.policy_hash[:12], st.policy_hash[:12])
             h.journal({"event": "policy_hash_differs", "round": r})
+        _not_again(h, r, plan)
         write_json_atomic(p.plan(r), plan.to_dict())
         h.journal({"event": "plan_written", "round": r, "proposals": len(plan.proposals),
                    "residuals": len(plan.residuals)})
@@ -1440,10 +1466,49 @@ def _plan(h: _Holder) -> str | None:
     return "apply"
 
 
+def _not_again(h: _Holder, r: int, plan: RoundPlan) -> None:
+    """앞 라운드에서 다른 아티팩트를 남겨 되돌린 변경을 이 라운드의 계획에서 빼낸다. 같은 실행에서는 다시 하지 않는다.
+    앞 라운드의 그 항목을 되돌린 제안의 id로 찾아 같은 항목을 계획에 남긴다. 찾지 못하면 지어낸 문장을 쓰지 않는다.
+
+    A proposal of a new plan with the g:a and target (`version_key`) of an earlier round's `D_STRANDS` proposal gets
+    the decision `D_STRANDS_SKIPPED` (so `to_apply` leaves it out; fix list 1, F5: it was never applied here).
+    Fix list 7, M1: the earlier residuals are found by `facts.put_back` (the earlier proposal's id), not by g:a, so a
+    parent / BOM raise finds the vulnerable library's residual; each becomes a plan residual that is the SAME item
+    (g:a, version, modules, `via`, facts, so `_merge_residuals` folds it into the earlier one: one block, the reason
+    once) with "; not proposed again in this run" on its detail. Journal `strands_artifact_not_again`; when no
+    earlier residual is found it says `earlier_record: "not found"` and no residual is written."""
+    earlier: dict[tuple[str, str], Proposal] = {}
+    for k in range(1, r):
+        pl = h.load_plan(k)
+        for x in (pl.proposals if pl is not None else []):
+            if x.decision == D_STRANDS:
+                earlier.setdefault((ga_key(x.ga), version_key(x.to_version)), x)
+    if not earlier:
+        return
+    for x in plan.proposals:
+        first = earlier.get((ga_key(x.ga), version_key(x.to_version)))
+        if first is None or x.decision != D_AUTO:
+            continue
+        x.decision = D_STRANDS_SKIPPED
+        was = [y for y in h.state.residuals if first.id in _put_back_ids(y)]
+        for y in was:
+            again = Residual.from_dict(y.to_dict())
+            again.detail = y.detail + "; not proposed again in this run"
+            plan.residuals.append(again)
+        h.journal({"event": "strands_artifact_not_again", "round": r, "proposal": x.id, "ga": x.ga,
+                   "to": x.to_version, "earlier": first.id, **({} if was else {"earlier_record": "not found"})})
+
+
 def _apply(h: _Holder) -> str | None:
     st, c, p = h.state, h.c, h.paths
     r = st.round
     rs = h.round_state(r)
+    # 시도 도중에 멈춘 라운드면 계획과 상태의 표시를 먼저 맞춘다. 다시 적용할 제안은 아래에서 계획대로 적용된다
+    applied0 = set(rs.applied)
+    restored, changed = _reconcile_trials(h, r)
+    if changed:
+        h.save()
+        _count_restarts(h, r, restored, restored - applied0)
     plan = h.load_plan(r)
     if plan is None:
         raise RuntimeError(f"round {r} has no plan file")
@@ -1660,6 +1725,17 @@ def _build_round(h: _Holder) -> str | None:
     cand = p.candidate(r)
     # 수정 루프 도중에 파드가 끝났으면 무엇을 하든 먼저 그 LLM 사용량을 기록한다
     _settle_leftover_loop(h, r)
+    applied0 = set(rs.applied)
+    restored, changed = _reconcile_trials(h, r)
+    if restored:
+        # 되돌려 보던 제안의 기록이 없다. 도움이 됐다고 보지 않고 다시 적용한 수정본을 만든다
+        h.unmark_candidate(r)
+        st.next_node = "apply"
+        h.save()
+        _count_restarts(h, r, restored, restored - applied0)
+        return "apply"
+    if changed:
+        h.save()
     why = h.vouch_problem(r)
     if why:
         # 복사나 적용 도중에 파드가 끝났거나 이전 버전이 만든 수정본이다. 완전한지 알 수 없으니 accepted/에서 다시 만든다
@@ -2033,7 +2109,17 @@ def _run_build(h: _Holder, r: int, cand: Path, *, first_log: Path | None = None)
     else:
         outcome = _package(h, r, cand, first_log or _first_build_log(h, r))
         if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
+            _settle_trial(h, r)
             return outcome, None
+        if _stranded(h, r, cand, outcome) or _trial_ids(h, r) or _book(h, r)["open"]:
+            # 다른 아티팩트를 남긴 버전은 소스를 고쳐도 소용이 없다. 수정 루프와 힌트 없이 고른 버전의 되돌리기보다 먼저 되돌린다
+            ended, outcome = _strand_passes(h, r, cand, outcome)
+            if outcome is None:
+                return None, ended
+            if outcome.ok or h.round_state(r).build_tolerated:
+                return outcome, None
+            guesses = bool(_no_hint_applied(h, r))
+            loop_first = guesses and _no_hint_loop_first(h)
         if guesses and not loop_first:
             # 수정 루프를 먼저 실행하지 않는 설정이다. 고른 버전을 바로 되돌린다. LLM은 호출하지 않는다
             take = fix is None
@@ -2089,6 +2175,8 @@ def _first_build_log(h: _Holder, r: int) -> Path:
     plan = h.load_plan(r)
     if plan is not None and any(x.decision == D_TAKEN_BACK for x in plan.proposals):
         return h.paths.round_dir(r) / TAKEN_BACK_LOG
+    if plan is not None and any(x.decision in (D_STRANDS, D_STRANDS_TRIAL) for x in plan.proposals):
+        return h.paths.round_dir(r) / STRANDS_LOG
     return h.paths.build_log(r)
 
 
@@ -2838,13 +2926,12 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any, *, after_fi
     into every `no_hint_taken_back` event; `fix_tried` adds `fix_tried: true` to the residuals' facts (a loop made
     at least one attempt on the candidate with those versions) and `TAKEN_BACK_TRIED` to their detail, before the
     error line."""
-    st, c, p = h.state, h.c, h.paths
+    st = h.state
     rs = h.round_state(r)
     if h.stop():
         h.halt(STOPPED, R_STOP_REQUESTED, "build", f"stop requested during the round {r} candidate build")
         return None, None
     back = _no_hint_applied(h, r)
-    applied = _applied_proposals(h, r)
     gone = {x.id for x in back}
     error = _attempt_error(h, outcome, cand)
     items = _inventory_items(h, r)
@@ -2872,17 +2959,60 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any, *, after_fi
             facts={"why": "no_hint_broke_build", "target": x.to_version, **({"error": error} if error else {}),
                    **({"with": ", ".join(others)} if others else {}), **({"fix_tried": "true"} if fix_tried else {})}))
     _merge_residuals(st, residuals)
-    keep = [x for x in applied if x.id not in gone]
+    ended, again = _remake_without(h, r, cand, gone, D_TAKEN_BACK, TAKEN_BACK_LOG,
+                                   "the version(s) chosen without a patched version")
+    if again is None:
+        return ended, None
+    h.journal({"event": "no_hint_rebuilt", "round": r, "ok": bool(again.ok), "applied": list(rs.applied),
+               "taken_back": sorted(gone)})
+    return None, again
+
+
+def _remake_without(h: _Holder, r: int, cand: Path, gone: set[str], decision: str, log_name: str,
+                    what: str, restore: set[str] | frozenset[str] = frozenset(),
+                    on_saved: Callable[[], None] | None = None) -> tuple[str | None, Any]:
+    """적용한 제안 가운데 ``gone``을 빼고 수정본을 다시 만들어 한 번 더 빌드한다.
+    (끝낼 때의 다음 노드, 새 빌드 결과)를 반환한다. 빌드했으면 다음 노드는 None이고, 여기서 끝내면 빌드 결과가 None이다.
+
+    The one implementation of "put these proposals back and build again" (`_take_back_no_hint`,
+    `_put_back_stranding`): `rs.applied` without them, saved with `next_node=apply` first; their plan decision
+    becomes `decision` (so `to_apply` leaves them out); the candidate is made again from accepted/ with the
+    remaining proposals and built once into `rounds/<r>/<log_name>`. Nothing left = the round ends like a round
+    with nothing to apply. `what` names the removed proposals in the FAILED message when the candidate cannot be
+    made again. `restore` (rule 3b's tries, fix list 2 G1): proposals put back on trial that are applied again;
+    their decision becomes `auto` and they rejoin in the plan's order."""
+    st, c, p = h.state, h.c, h.paths
+    rs = h.round_state(r)
+    if restore:
+        plan0 = h.load_plan(r)
+        ids = set(rs.applied) | set(restore)
+        keep = [x for x in (plan0.proposals if plan0 else []) if x.id in ids and x.id not in gone]
+    else:
+        keep = [x for x in _applied_proposals(h, r) if x.id not in gone]
     rs.applied = [x.id for x in keep]
     h.unmark_candidate(r)
     st.next_node = "apply"
-    h.save()
-    plan = h.load_plan(r)
-    if plan is not None:
-        for x in plan.proposals:
-            if x.id in gone:
-                x.decision = D_TAKEN_BACK
-        write_json_atomic(p.plan(r), plan.to_dict())
+    strands = decision in (D_STRANDS, D_STRANDS_TRIAL) or bool(restore)
+
+    def write_plan() -> None:
+        plan = h.load_plan(r)
+        if plan is not None:
+            for x in plan.proposals:
+                if x.id in gone:
+                    x.decision = decision
+                elif x.id in restore:
+                    x.decision = D_AUTO
+            write_json_atomic(p.plan(r), plan.to_dict())
+    if strands:
+        # 규칙 3b의 단계는 계획을 먼저 쓴다. 저장한 상태는 늘 디스크의 계획과 맞고, 그 사이에 끝나면 계획이 상태를 따른다
+        write_plan()
+        h.save()
+        if on_saved is not None:
+            # 상태를 저장한 뒤에만 이 단계를 시도 기록에 센다
+            on_saved()
+    else:
+        h.save()
+        write_plan()
     _safe_rmtree(cand)
     _safe_rmtree(_applied_dir(h, r))
     _safe_rmtree(_expected_path(h, r))
@@ -2898,7 +3028,7 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any, *, after_fi
     if result.skipped or list(result.applied) != rs.applied:
         h.discard_candidate(r)
         return h.finish(FAILED, R_CANDIDATE_BUILD_FAILED,
-                        f"the round {r} candidate without the version(s) chosen without a patched version could not "
+                        f"the round {r} candidate without {what} could not "
                         "be made again: " + "; ".join(f"{k}: {v}" for k, v in sorted(result.skipped.items()))), None
     violations = list(c.apply.verify_text_only(h.project(p.accepted), h.project(cand), keep, h.project_paths))
     if violations:
@@ -2909,9 +3039,682 @@ def _take_back_no_hint(h: _Holder, r: int, cand: Path, outcome: Any, *, after_fi
     h.mark_candidate(r)
     st.next_node = "build"
     h.save()
-    again = _package(h, r, cand, p.round_dir(r) / TAKEN_BACK_LOG)
-    h.journal({"event": "no_hint_rebuilt", "round": r, "ok": bool(again.ok), "applied": list(rs.applied),
-               "taken_back": sorted(gone)})
+    return None, _package(h, r, cand, p.round_dir(r) / log_name)
+
+
+# Maven이 아티팩트를 찾지 못했다고 말하는 세 모양이다. 마지막은 Maven 3.9가 이전 실패를 기억할 때 쓰는 모양이다
+_NOT_FOUND_FORMS = (r"Could not find artifact {c}(?![\w.\-])", r"Failure to find {c}(?![\w.\-])",
+                    r"(?<![\w.\-]){c} was not found in ")
+_MISSING_VERSION = re.compile(r"'dependencies\.dependency\.version' for (?P<ga>[\w.\-]+:[\w.\-]+)(?::[\w.\-]+)* is missing")
+
+
+def _not_found(text: str, g: str, a: str, v: str) -> bool:
+    """Maven 로그가 ``g:a:...:v``를 저장소에서 찾지 못했다고 말하면 True를 반환한다. 전송 오류는 찾지 못한 것이 아니다."""
+    c = re.escape(g) + ":" + re.escape(a) + r"(?::[\w.\-]+){0,2}:" + re.escape(v)
+    return any(re.search(f.format(c=c), text) for f in _NOT_FOUND_FORMS)
+
+
+class _Hit:
+    """실패한 빌드가 남긴 아티팩트 하나와 그 때문에 되돌릴 수 있는 제안 묶음을 담는 클래스.
+    ``same``은 그 아티팩트와 groupId가 같은 제안, ``rest``는 나머지다."""
+
+    def __init__(self, case: str, x: str, v: str, error: str, same: list[Proposal], rest: list[Proposal]):
+        self.case, self.x, self.v, self.error, self.same, self.rest = case, x, v, error, same, rest
+
+    def __bool__(self) -> bool:
+        return bool(self.same or self.rest)
+
+
+def _stranded(h: _Holder, r: int, cand: Path, outcome: Any) -> _Hit | None:
+    """실패한 수정본 빌드가 다른 아티팩트를 남긴 실패인지 본다. 첫 번째로 남은 아티팩트와 되돌릴 수 있는 제안을 반환한다.
+    해당하지 않으면 None이다. 경우는 ``not_found``나 ``unmanaged``다.
+    빌드 대상이 여럿이면 실패한 대상 안에 있는 제안만 되돌릴 수 있다. 되돌려 보는 중인 제안도 후보에 넣는다.
+
+    Contract v2.1z-el rule 3b with fix lists 1 (F1, F2) and 2 (G1), read from the failed target's log (`_read_log`,
+    else the outcome's summary) through `log_parser.parse_maven_log`. The candidates are the applied proposals with
+    an edit or a module inside the build target whose log this is (`_failed_target`) plus those put back on trial
+    (`D_STRANDS_TRIAL`). Then, for the FIRST match:
+    (i) a `DEPENDENCY_RESOLUTION` error with a version whose g:a is no candidate's or applied proposal's and that
+    Maven could not FIND (`_NOT_FOUND_FORMS`; a transfer error is not that), at a version equal (`version_key`) to
+    the target of at least one candidate; not an artifact of type `pom` and not one reported under "Failed to read
+    artifact descriptor for" an applied proposal's own artifact at its target (F2). `same` = the candidates with
+    that target and the stranded artifact's groupId, `rest` = the other candidates with that target
+    (`_strand_passes` decides which go back);
+    (ii) otherwise a `POM_INVALID` error "'dependencies.dependency.version' for G:A:type is missing" while the round
+    applied parent / BOM proposals in that target: those proposals (`same`, one try).
+    A parent POM that cannot be resolved is `PARENT_RESOLUTION` and never matches. The error line is the first
+    error line of the attempt (`_attempt_error`), for (ii) the matching Maven line (the attempt's first line is the
+    header "Some problems were encountered while processing the POMs")."""
+    from sbmig.build.log_parser import parse_maven_log
+    from sbmig.core.models import ErrorKind
+    from .models import K_BOM_VERSION, K_PARENT_VERSION
+    target = _failed_target(h, outcome)
+    trial = _trial_proposals(h, r)
+    applied = [p for p in _applied_proposals(h, r) if target is None or _in_target(p, target)] + trial
+    if not applied:
+        return None
+    text = _read_log(h, outcome) or str(outcome.summary or "")
+    try:
+        errors = parse_maven_log(text, h.project(cand))
+    except Exception:  # noqa: BLE001 - 읽지 못하면 오늘의 흐름 그대로다
+        log.debug("remediation round %s: the failed build log was not parsed", r, exc_info=True)
+        return None
+    every = _applied_proposals(h, r) + trial
+    own = {ga_key(x.ga) for x in every}
+    closed = set(_book(h, r)["closed"])
+    for e in errors:
+        a = e.artifact
+        if e.kind != ErrorKind.DEPENDENCY_RESOLUTION or a is None or not a.version or (a.type or "") == "pom":
+            continue
+        x = f"{a.group_id}:{a.artifact_id}"
+        if ga_key(x) in own or not _not_found(text, a.group_id, a.artifact_id, a.version):
+            continue
+        if f"{ga_key(x)}|{version_key(a.version)}" in closed:
+            continue
+        if any(_own_descriptor_failed(e.raw or "", y) for y in every):
+            continue
+        cands = [p for p in applied if version_key(p.to_version) == version_key(a.version)]
+        if not cands:
+            continue
+        same = [p for p in cands if p.ga.split(":", 1)[0].lower() == a.group_id.lower()]
+        rest = [p for p in cands if p not in same]
+        return _Hit("not_found", x, a.version, _attempt_error(h, outcome, cand), same, rest)
+    managed = [p for p in applied if p.kind in (K_PARENT_VERSION, K_BOM_VERSION)]
+    if not managed:
+        return None
+    for e in errors:
+        m = _MISSING_VERSION.search(e.message or "") if e.kind == ErrorKind.POM_INVALID else None
+        if m and f"{ga_key(m.group('ga'))}|" in closed:
+            continue
+        if m:
+            from .jdk import mask_paths
+            line = mask_paths(_HELP_TAIL.sub("", e.message.strip()), h.project(cand), _server_roots(h))
+            return _Hit("unmanaged", m.group("ga"), "", line, managed, [])
+    return None
+
+
+STRANDS_BOOK = "strands.json"   # 규칙 3b의 시도 횟수 기록(rounds/<r>/ 아래). 재개해도 이어서 센다
+TRIES_PER_ARTIFACT = 3          # 남은 아티팩트 하나에 결과를 본 시도의 최대 수
+RESTARTS_PER_PROPOSAL = 1       # 기록이 없어 다시 적용한 제안 하나의 최대 횟수. 넘으면 모두 함께 되돌린다
+
+
+def _book(h: _Holder, r: int) -> dict[str, Any]:
+    """라운드의 시도 기록을 읽는다. 없거나 읽지 못하면 빈 기록이다."""
+    data = read_json(h.paths.round_dir(r) / STRANDS_BOOK)
+    book = data if isinstance(data, dict) else {}
+    book.setdefault("steps", 0)
+    book.setdefault("tries", {})
+    book.setdefault("artifacts", [])
+    book.setdefault("restarts", {})
+    book.setdefault("together", False)
+    book.setdefault("open", {})       # 마지막 단계로 되돌린 아티팩트: 다음 빌드가 그 아티팩트를 더 찾지 않아야 남긴다
+    book.setdefault("closed", [])     # 되돌림이 아무것도 설명하지 못해 이 라운드에서 더 다루지 않는 아티팩트
+    return book
+
+
+def _write_book(h: _Holder, r: int, book: dict[str, Any]) -> None:
+    write_json_atomic(h.paths.round_dir(r) / STRANDS_BOOK, book)
+
+
+def _hit_key(hit: "_Hit") -> str:
+    return f"{ga_key(hit.x)}|{version_key(hit.v)}"
+
+
+def _bound_reached(h: _Holder, r: int, hit: "_Hit", book: dict[str, Any]) -> str:
+    """시도의 상한에 닿았으면 그 상한의 이름을 반환한다. 아니면 빈 문자열이다.
+
+    Fix list 4, J1 rule 3 (does not rely on rules 1 and 2): at most `TRIES_PER_ARTIFACT` tries whose build this run
+    saw per stranded artifact (`tries`, counted when a try is settled or undone and for a final step); at most as
+    many stranded artifacts as the round has proposals (`artifacts`); at most `4 × proposals + 4` steps of any kind
+    in the round (`steps`: every put-back and every apply-again, a restart included)."""
+    plan = h.load_plan(r)
+    n = max(1, len(plan.proposals) if plan else 1)
+    key = _hit_key(hit)
+    if int(book["tries"].get(key, 0)) >= TRIES_PER_ARTIFACT:
+        return f"tries per stranded artifact ({TRIES_PER_ARTIFACT})"
+    if key not in book["artifacts"] and len(book["artifacts"]) >= n:
+        return f"stranded artifacts per round ({n})"
+    if int(book["steps"]) >= 4 * n + 4:
+        return f"steps per round ({4 * n + 4})"
+    return ""
+
+
+def _trial_proposals(h: _Holder, r: int) -> list[Proposal]:
+    """이 라운드에서 되돌려 보는 중인 제안(``D_STRANDS_TRIAL``)을 계획 순서로 반환한다."""
+    plan = h.load_plan(r)
+    return [x for x in (plan.proposals if plan else []) if x.decision == D_STRANDS_TRIAL]
+
+
+def _trial_ids(h: _Holder, r: int) -> set[str]:
+    return {x.id for x in _trial_proposals(h, r)}
+
+
+def _is_trial(x: Residual) -> bool:
+    return (x.facts or {}).get("trial") == "true"
+
+
+def _settle_trial(h: _Holder, r: int) -> None:
+    """되돌려 본 제안의 빌드가 그 아티팩트로 더는 실패하지 않았다. 되돌린 것을 확정한다(decision ``D_STRANDS``).
+    되돌려 본 제안이 없으면 아무것도 하지 않는다."""
+    plan = h.load_plan(r)
+    if plan is None or not any(x.decision == D_STRANDS_TRIAL for x in plan.proposals):
+        return
+    for x in plan.proposals:
+        if x.decision == D_STRANDS_TRIAL:
+            x.decision = D_STRANDS
+    # 계획을 먼저 쓴다. 그 사이에 끝나면 재개가 표시만 남은 항목을 확정한다(_reconcile_trials)
+    write_json_atomic(h.paths.plan(r), plan.to_dict())
+    for x in h.state.residuals:
+        if _is_trial(x):
+            x.facts = {k: v for k, v in x.facts.items() if k != "trial"}
+    h.save()
+
+
+def _trial_matches(h: _Holder, hit: _Hit) -> bool:
+    """되돌려 본 제안이 지금 실패와 같은 아티팩트(같은 g:a와 목표 버전) 때문이었으면 True를 반환한다."""
+    return any(_is_trial(x) and ga_key(x.facts.get("stranded", "")) == ga_key(hit.x)
+               and (not hit.v or version_key(x.facts.get("target", "")) == version_key(hit.v))
+               for x in h.state.residuals)
+
+
+def _time_for_try(h: _Holder, outcome: Any) -> bool:
+    """한 번 더 되돌려 보고 빌드할 시간이 있는지 본다. 제한 시간이 없으면 True다.
+    남은 시간이 예비 시간과 빌드 두 번(되돌려 본 빌드, 모두 되돌린 빌드)보다 적으면 False다."""
+    left = h.time_left()
+    if left is None:
+        return True
+    one = max(float(getattr(outcome, "seconds", 0) or 0), 60.0)
+    return left >= FIX_RESERVE_MIN_SECONDS + 2 * one
+
+
+def _strand_passes(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[str | None, Any]:
+    """다른 아티팩트를 남긴 실패가 남아 있는 동안 제안을 되돌리고 다시 빌드한다. ``_take_back_no_hint``와 같은 모양으로 반환한다.
+    되돌려 본 빌드가 같은 아티팩트로 다시 실패하면 그 제안을 되살리고 다음 묶음을 되돌려 본다.
+
+    Fix list 2, G1: for one stranded X:V with `same` S (X's groupId) and `rest` R, the tries are
+    1. without S (decision `D_STRANDS_TRIAL`, residual facts `trial`); the rebuild no longer names X:V: S stays put
+       back (`_settle_trial`);
+    2. else S is applied again (journal `strands_artifact_applied_again`) and the candidate is built without R
+       (on trial); no longer X:V: R stays put back, S has no residual and decision `auto`;
+    3. else S and R go back together, as before fix list 1.
+    S or R empty: one try, final at once; no time for a further try (`_time_for_try`): step 3 at once. A rebuild that
+    passes, is tolerated, fails without naming X:V or names another artifact settles the trial first. State lives in
+    the plan (decisions) and the residuals (`trial`, `put_back`), so a resume takes the steps up where they were.
+
+    Fix list 3, H1: the undo of a try, the restore and their record are one step for a stop (`_put_back_stranding`
+    with `undo`: the stop check comes first); a proposal on trial without its trial residual is never read as "the
+    try helped" (`_reconcile_trials` applies it again and the tries go on from there).
+
+    Fix list 4, J1: the round's book (`STRANDS_BOOK`) counts the steps; `together` (rule 2) makes every further
+    step final; a bound (`_bound_reached`, rule 3) ends the put-back: trials are settled, journal
+    `strands_artifact_bound`, and the failing candidate goes on as before this increment. Every pass of the loop
+    either returns or makes a step that builds."""
+    plan0 = h.load_plan(r)
+    cap = 4 * max(1, len(plan0.proposals) if plan0 else 1) + 4
+    passes = 0
+    while True:
+        passes += 1
+        if passes > cap:
+            # 기록과 상관없이 이 호출 안에서 지키는 상한이다. 단계가 저장되지 않아도 고리는 여기서 끝난다
+            return _end_tries(h, r, outcome, "", f"passes in one call ({cap})")
+        applied0 = set(h.round_state(r).applied)
+        restored, changed = _reconcile_trials(h, r)
+        if changed:
+            h.save()
+        if restored:
+            if int(_book(h, r)["steps"]) >= cap:
+                return _end_tries(h, r, outcome, "", f"steps per round ({_book(h, r)['steps']})")
+            lost = restored - applied0
+            ended, outcome = _apply_again(h, r, cand, restored,
+                                          on_saved=lambda restored=restored, lost=lost: _count_restarts(h, r, restored,
+                                                                                                        lost))
+            if outcome is None:
+                return ended, None
+            continue
+        if not outcome.ok and h.stop():
+            # 중지 요청으로 빌드하지 않았거나 도중에 멈춘 빌드는 시도의 결과가 아니다. 그대로 두고 호출한 쪽이 멈춘다
+            return None, outcome
+        judged = _judge_settled(h, r, cand, outcome)
+        if judged is not None:
+            return judged
+        if outcome.ok or _baseline_errors_only(h, r, outcome, cand):
+            _settle_counted(h, r)
+            return None, outcome
+        hit = _stranded(h, r, cand, outcome)
+        trial = _trial_ids(h, r)
+        if trial and (not hit or not _trial_matches(h, hit)):
+            # 되돌려 본 것이 그 아티팩트의 실패를 없앴다
+            _settle_counted(h, r)
+            trial = set()
+            hit = _stranded(h, r, cand, outcome)
+        if not hit:
+            return None, outcome
+        book = _book(h, r)
+        key = _hit_key(hit)
+        why = _bound_reached(h, r, hit, book)
+        forced = False
+        if why:
+            if why.startswith("tries") and key not in book.get("finals", []):
+                # 시도 횟수에 닿았지만 빌드가 아직 그 아티팩트를 찾는다. 모두 함께 되돌리는 마지막 단계를 한 번 한다
+                forced = True
+                h.journal({"event": "strands_artifact_bound", "round": r, "stranded": hit.x, "bound": why,
+                           "then": "everything that names it goes back together"})
+            else:
+                return _end_tries(h, r, outcome, hit.x, why)
+        same, rest = list(hit.same), list(hit.rest)
+        both = [*same, *rest]
+        alone = not forced and not book["together"] and _time_for_try(h, outcome)
+        step_two = bool(trial) and trial == {p.id for p in same} and bool(rest) and alone
+        step_one = not trial and bool(same) and bool(rest) and alone
+        final = not step_one and not step_two
+        # 이 단계의 상태를 저장한 뒤에만 센다. 저장 전에 끝나면 이 단계는 없었던 것이다
+        decided = 1 if trial else 0
+        hit_x, hit_v = hit.x, hit.v
+
+        def count(book: dict[str, Any], key: str = key, final: bool = final, decided: int = decided,
+                  hit_x: str = hit_x, hit_v: str = hit_v) -> None:
+            if key not in book["artifacts"]:
+                book["artifacts"].append(key)
+            book["steps"] = int(book["steps"]) + 1
+            book["tries"][key] = int(book["tries"].get(key, 0)) + decided + (1 if final else 0)
+            if final:
+                book.setdefault("finals", [])
+                if key not in book["finals"]:
+                    book["finals"].append(key)
+                # 다음 빌드가 이 아티팩트를 아직 찾으면 이 되돌림은 아무것도 설명하지 못한 것이다(_judge_settled)
+                book["open"][key] = {"x": hit_x, "v": hit_v}
+
+        def on_saved(count: Callable[[dict[str, Any]], None] = count) -> None:
+            _commit_book(h, r, count)
+        if step_one:
+            ended, outcome = _put_back_stranding(h, r, cand, outcome, hit, same, trial=True, on_saved=on_saved)
+        elif step_two:
+            ended, outcome = _put_back_stranding(h, r, cand, outcome, hit, rest, trial=True, restore=trial, undo=True,
+                                                 on_saved=on_saved)
+        else:
+            # 한쪽만 있으면 그것을, 시간이 없거나 시도가 끝났으면 둘 다 함께 되돌린다
+            ended, outcome = _put_back_stranding(h, r, cand, outcome, hit, both, restore=trial, undo=bool(trial),
+                                                 on_saved=on_saved)
+        if outcome is None:
+            return ended, None
+
+
+def _names(h: _Holder, cand: Path, outcome: Any, x: str, v: str) -> bool:
+    """실패한 빌드가 아직 그 아티팩트(``x``, 목표 버전 ``v``)를 찾는다고 말하면 True를 반환한다.
+    ``v``가 비어 있으면 버전 지정이 없다는 실패(경우 ii)를 본다."""
+    if outcome.ok:
+        return False
+    from sbmig.build.log_parser import parse_maven_log
+    from sbmig.core.models import ErrorKind
+    text = _read_log(h, outcome) or str(outcome.summary or "")
+    try:
+        errors = parse_maven_log(text, h.project(cand))
+    except Exception:  # noqa: BLE001 - 읽지 못하면 찾지 않는 것으로 본다
+        return False
+    g, _, a = x.partition(":")
+    for e in errors:
+        art = e.artifact
+        if v and e.kind == ErrorKind.DEPENDENCY_RESOLUTION and art is not None and art.version \
+                and ga_key(f"{art.group_id}:{art.artifact_id}") == ga_key(x) \
+                and version_key(art.version) == version_key(v) and _not_found(text, g, a, art.version):
+            return True
+        if not v and e.kind == ErrorKind.POM_INVALID:
+            m = _MISSING_VERSION.search(e.message or "")
+            if m and ga_key(m.group("ga")) == ga_key(x):
+                return True
+    return False
+
+
+def _judge_settled(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[str | None, Any] | None:
+    """마지막 단계로 되돌린 아티팩트를 다음 빌드로 판단한다. 계속 이어 가면 None을 반환한다.
+    빌드가 아직 그 아티팩트를 찾으면 그 아티팩트 때문에 되돌린 제안을 모두 다시 적용하고, 그 아티팩트를 이 라운드에서 닫는다.
+    그 뒤의 빌드 결과는 이 규칙이 없을 때처럼 실패한 수정본의 흐름으로 넘긴다.
+
+    Fix list 6, L1 (G1's rule at every settled step): `book["open"]` holds the artifacts a final step put back
+    (the together step, the forced final step, the tries-over step, the short-on-time step, the single try). A build
+    that passes or fails without naming X:V keeps the put-back (the entry leaves `open`). A build that still names
+    it: every proposal put back for X:V in the round is applied again (decision `auto`, its residuals removed,
+    journal `strands_artifact_explained_nothing`), X:V is closed for the round (`closed`, `_stranded` skips it), the
+    candidate is made again with them and built once, and that outcome goes on as a failing candidate (the no-hint
+    take-back, the fix loop, `candidate_build_failed`). The apply-again counts as a step after its save."""
+    book = _book(h, r)
+    if not book["open"]:
+        return None
+    still = {k: o for k, o in book["open"].items() if _names(h, cand, outcome, o["x"], o.get("v", ""))}
+    if not still:
+        _commit_book(h, r, lambda b: b.update(open={}))
+        return None
+    plan = h.load_plan(r)
+    ids: set[str] = set()
+    drop: list[Residual] = []
+    for x in h.state.residuals:
+        f = x.facts or {}
+        if f.get("why") != "strands_artifact":
+            continue
+        for k, o in still.items():
+            if ga_key(f.get("stranded", "")) == ga_key(o["x"]) and (
+                    not o.get("v") or version_key(f.get("target", "")) == version_key(o["v"])):
+                pids = [i for i in _put_back_ids(x) if plan is not None
+                        and any(p.id == i and p.decision == D_STRANDS for p in plan.proposals)]
+                if pids:
+                    ids.update(pids)
+                    drop.append(x)
+    for k, o in still.items():
+        h.journal({"event": "strands_artifact_explained_nothing", "round": r, "stranded": o["x"],
+                   "version": o.get("v", ""), "proposals": sorted(ids),
+                   "why": "the build without them still names the artifact"})
+        log.info("remediation round %s: putting back %s did not stop the build asking for %s %s; they are applied "
+                 "again and the failed candidate goes on as before", r, ", ".join(sorted(ids)) or "-", o["x"],
+                 o.get("v", ""))
+
+    def close(book: dict[str, Any]) -> None:
+        book["steps"] = int(book["steps"]) + (1 if ids else 0)
+        for k in still:
+            if k not in book["closed"]:
+                book["closed"].append(k)
+            book["open"].pop(k, None)
+    if not ids:
+        # 그 제안은 이미 다시 적용되어 있다(저장 뒤에 끊긴 재개). 닫기만 한다
+        _commit_book(h, r, close)
+        return None, outcome
+    h.state.residuals = [x for x in h.state.residuals if not any(x is d for d in drop)]
+    ended, again = _remake_without(h, r, cand, set(), D_STRANDS, STRANDS_LOG, "the version(s) applied again",
+                                   restore=ids, on_saved=lambda: _commit_book(h, r, close))
+    if again is None:
+        return ended, None
+    return None, again
+
+
+def _settle_counted(h: _Holder, r: int) -> None:
+    """되돌려 본 시도를 확정하고, 그 시도를 결과를 본 시도로 센다."""
+    keys = {f"{ga_key(x.facts.get('stranded', ''))}|{version_key(x.facts.get('target', ''))}"
+            for x in h.state.residuals if _is_trial(x)}
+    if not keys and not _trial_ids(h, r):
+        return
+    _settle_trial(h, r)
+
+    def change(book: dict[str, Any]) -> None:
+        for k in keys:
+            book["tries"][k] = int(book["tries"].get(k, 0)) + 1
+    # 확정한 상태를 저장한 뒤에 센다
+    _commit_book(h, r, change)
+
+
+def _end_tries(h: _Holder, r: int, outcome: Any, stranded: str, why: str) -> tuple[str | None, Any]:
+    """시도의 상한에 닿았다. 되돌려 보던 것은 확정하고, 실패한 수정본은 이 규칙이 생기기 전의 흐름으로 넘긴다."""
+    h.journal({"event": "strands_artifact_bound", "round": r, "stranded": stranded, "bound": why})
+    log.warning("remediation round %s: the put-back of rule 3b stops at its bound (%s); the failed candidate goes on "
+                "as before", r, why)
+    _settle_trial(h, r)
+    return None, outcome
+
+
+def _undo_trial(h: _Holder) -> None:
+    """되돌려 본 제안이 남긴 조치하지 못한 항목을 지운다. 그 제안은 되살리거나 다른 제안과 함께 다시 되돌린다."""
+    h.state.residuals = [x for x in h.state.residuals if not _is_trial(x)]
+
+
+TRY_LOG = "build-put-back-try{k}.log"         # 도움이 되지 않아 되살린 시도의 빌드 로그(rounds/<r>/ 아래, 시도 순서)
+
+
+def _keep_try_log(h: _Holder, r: int) -> str:
+    """되살린 시도의 빌드 로그를 ``build-put-back-try<k>.log``로 옮겨 남긴다. 옮긴 로그의 실행 폴더 기준 경로를 반환한다.
+    로그가 없으면 빈 문자열이다."""
+    rd = h.paths.round_dir(r)
+    src = rd / STRANDS_LOG
+    if not src.is_file():
+        return ""
+    k = 1
+    while (rd / TRY_LOG.format(k=k)).exists():
+        k += 1
+    dst = rd / TRY_LOG.format(k=k)
+    try:
+        fsops.replace(src, dst)
+    except OSError:
+        log.warning("remediation round %s: the log of the try was not kept (%s)", r, src)
+        return ""
+    # Maven의 캐시된 실패 뒤에 -U로 다시 한 빌드의 로그도 그 시도와 함께 남긴다
+    retry = src.with_name(f"{src.stem}-U{src.suffix}")
+    if retry.is_file():
+        try:
+            fsops.replace(retry, dst.with_name(f"{dst.stem}-U{dst.suffix}"))
+        except OSError:
+            log.warning("remediation round %s: the retry log of the try was not kept (%s)", r, retry)
+    return h.rel(dst)
+
+
+def _put_back_ids(x: Residual) -> list[str]:
+    """규칙 3b의 조치하지 못한 항목이 어느 제안을 되돌린 것인지(facts ``put_back``)를 반환한다."""
+    f = x.facts or {}
+    if f.get("why") != "strands_artifact":
+        return []
+    return [i for i in str(f.get("put_back", "")).split(",") if i]
+
+
+def _reconcile_trials(h: _Holder, r: int) -> tuple[set[str], bool]:
+    """계획의 되돌림 표시를 저장한 상태에 맞춘다. (다시 적용할 제안, 바꾼 것이 있는지)를 반환한다.
+    되돌려 보는 중인 제안에 그 항목이 없으면 도움이 됐다고 보지 않는다. 그 제안을 다시 적용하고 시도를 이어 간다.
+
+    Fix lists 3 (H1) and 4 (J1, J2). The steps of rule 3b write the plan first and then save the state, so a saved
+    state always says what the plan should say; this makes the plan follow it for every proposal of the round that
+    the plan or a residual marks as put back: a trial residual (`trial`, `put_back`) → `D_STRANDS_TRIAL`, an
+    ordinary rule-3b residual → `D_STRANDS`, neither → `auto` (the step the plan was ahead of never happened: the
+    proposal is applied again; its try's log is kept). Rule 2: each such apply-again counts in the round's book
+    (`restarts`); a proposal applied again more than `RESTARTS_PER_PROPOSAL` times sets `together` (the tries are
+    over: everything that names the artifact goes back in one step), journal `strands_artifact_tries_over`.
+    The caller saves the state, then counts the apply-again (`_count_restarts`, fix list 5 K1: a step counts only
+    once its state is saved) and makes the candidate again."""
+    plan = h.load_plan(r)
+    if plan is None:
+        return set(), False
+    trial_ids: set[str] = set()
+    final_ids: set[str] = set()
+    for x in h.state.residuals:
+        ids = set(_put_back_ids(x))
+        (trial_ids if _is_trial(x) else final_ids).update(ids)
+    changed = False
+    restored: set[str] = set()
+    for x in plan.proposals:
+        if x.decision not in (D_STRANDS, D_STRANDS_TRIAL) and x.id not in trial_ids | final_ids:
+            continue
+        want = D_STRANDS_TRIAL if x.id in trial_ids else D_STRANDS if x.id in final_ids else D_AUTO
+        if x.decision == want:
+            continue
+        if want == D_AUTO:
+            restored.add(x.id)
+        x.decision = want
+        changed = True
+    if not changed:
+        return set(), False
+    write_json_atomic(h.paths.plan(r), plan.to_dict())
+    if restored:
+        h.journal({"event": "strands_artifact_applied_again", "round": r, "proposals": sorted(restored),
+                   "why": "the try was not recorded", **({"log": lg} if (lg := _keep_try_log(h, r)) else {})})
+    return restored, True
+
+
+def _apply_again(h: _Holder, r: int, cand: Path, restored: set[str],
+                 on_saved: Callable[[], None] | None = None) -> tuple[str | None, Any]:
+    """다시 적용하기로 한 제안을 넣어 수정본을 다시 만들고 빌드한다. ``_remake_without``와 같은 모양으로 반환한다."""
+    return _remake_without(h, r, cand, set(), D_STRANDS, STRANDS_LOG,
+                           "the version(s) applied again", restore=restored, on_saved=on_saved)
+
+
+def _commit_book(h: _Holder, r: int, change: Callable[[dict[str, Any]], None]) -> None:
+    """시도 기록을 읽어 ``change``로 고친 뒤 쓴다. 단계의 상태를 저장한 뒤에만 부른다."""
+    book = _book(h, r)
+    change(book)
+    _write_book(h, r, book)
+
+
+def _count_restarts(h: _Holder, r: int, restored: set[str], lost: set[str] | None = None) -> None:
+    """다시 적용한 제안을 기록에 센다. 그 상태를 저장한 뒤에만 부른다.
+    상태가 그 제안을 빼고 있었는데 기록이 없었던 경우만 규칙 2의 다시 시작으로 센다. 두 번째면 모두 함께 되돌린다.
+
+    Fix list 5, K1: `lost` = the restored proposals the saved state had taken out of the candidate (a record that
+    was lost, rule 2). A proposal the state still had applied only means the plan was ahead of a step a kill lost:
+    that is a step that was never taken, not a restart; it counts as a step for the steps bound only."""
+    if not restored:
+        return
+    lost = set(restored) if lost is None else set(lost)
+
+    def change(book: dict[str, Any]) -> None:
+        book["steps"] = int(book["steps"]) + 1
+        for i in sorted(lost):
+            book["restarts"][i] = int(book["restarts"].get(i, 0)) + 1
+        if not book["together"] and any(int(book["restarts"][i]) > RESTARTS_PER_PROPOSAL for i in lost):
+            book["together"] = True
+            h.journal({"event": "strands_artifact_tries_over", "round": r, "proposals": sorted(restored),
+                       "why": "a try was not recorded twice"})
+    _commit_book(h, r, change)
+
+
+_TARGET_HEAD = re.compile(r"^build target (?P<t>\S+):\s*$", re.M)
+
+
+def _failed_target(h: _Holder, outcome: Any) -> str | None:
+    """빌드 대상이 여럿이면 실패한 빌드 대상을 반환한다. 대상이 하나 이하면 None이다(모든 제안이 그 빌드에 있다).
+    실패한 대상을 알 수 없으면 빈 문자열을 반환한다. 그러면 어떤 제안도 되돌리지 않는다.
+
+    `ServerMaven.package` stops at the first failing target and starts its summary with "build target <t>:"."""
+    targets = list(getattr(h.state, "build_targets", None) or [])
+    if len(targets) <= 1:
+        return None
+    m = _TARGET_HEAD.search(str(getattr(outcome, "summary", "") or ""))
+    return posixpath.normpath(m.group("t")) if m else ""
+
+
+def _in_target(p: Proposal, target: str) -> bool:
+    """제안의 수정 pom이나 모듈 가운데 하나라도 빌드 대상 폴더 안에 있으면 True를 반환한다."""
+    if not target:
+        return False
+    if target == ".":
+        return True
+    places = [posixpath.dirname(e.pom) or "." for e in p.edits] + [m for m in [*p.modules, *p.also_modules]]
+    for q in places:
+        q = posixpath.normpath(q)
+        if q == target or q.startswith(target + "/"):
+            return True
+    return False
+
+
+def _own_descriptor_failed(raw: str, p: Proposal) -> bool:
+    """Maven이 제안 자신의 아티팩트를 목표 버전에서 읽지 못했다고 말하면 True를 반환한다. 그 밑에 찾지 못한 것은 남은 아티팩트가 아니다."""
+    g, _, a = p.ga.partition(":")
+    c = re.escape(g) + ":" + re.escape(a) + r"(?::[\w.\-]+){0,2}:" + re.escape(p.to_version) + r"(?![\w.\-])"
+    return re.search(r"Failed to read artifact descriptor for " + c, raw, re.I) is not None
+
+
+_HELP_TAIL = re.compile(r"\s*->\s*\[Help \d+\]\s*$")
+
+
+def _newest_listed(h: _Holder, ga: str) -> str:
+    """버전 소스가 주는 ``ga``의 목록에서 가장 새 릴리스를 반환한다. 목록을 얻지 못하면 빈 문자열이다."""
+    from .planner import _newest_release
+    g, _, a = ga.partition(":")
+    try:
+        return _newest_release(list(h.c.versions.versions(g, a) or []))
+    except Exception:  # noqa: BLE001 - 목록을 얻지 못하면 괄호를 쓰지 않는다
+        log.debug("remediation: the versions of %s were not listed", ga, exc_info=True)
+        return ""
+
+
+def _items_behind(h: _Holder, r: int, p: Proposal) -> list[Any]:
+    """부모나 BOM을 올린 제안이 고치려던 인벤토리 항목(같은 취약점 ID를 가진 항목)을 반환한다. 없으면 빈 목록이다.
+
+    Fix list 1, F3: the residual of a put-back parent / BOM raise is the item behind its `finding_ids`, as a proposal
+    that was never made would leave it."""
+    data = read_json(h.paths.round_dir(r) / "inventory.json")
+    if not isinstance(data, dict) or not p.finding_ids:
+        return []
+    ids = set(p.finding_ids)
+    return [it for it in Inventory.from_dict(data).items
+            if ids & set(it.finding_ids or []) and ga_key(it.ga) != ga_key(p.ga)]
+
+
+def _strand_detail(p: Proposal, hit: _Hit, m: str, others: list[str], via: str = "") -> str:
+    """되돌린 제안 하나의 조치하지 못한 이유 문장(영어)을 만든다. ``via``가 있으면 올린 부모 pom이나 BOM의 이름을 넣는다."""
+    t, x = p.to_version, hit.x
+    if hit.case == "not_found":
+        if via:
+            text = (STRANDS_NOT_FOUND_NEWEST_VIA.format(t=t, via=via, x=x, m=m) if m
+                    else STRANDS_NOT_FOUND_VIA.format(t=t, via=via, x=x))
+        else:
+            text = STRANDS_NOT_FOUND_NEWEST.format(t=t, x=x, m=m) if m else STRANDS_NOT_FOUND.format(t=t, x=x)
+    else:
+        text = STRANDS_UNMANAGED_VIA.format(t=t, via=via, x=x) if via else STRANDS_UNMANAGED.format(t=t, x=x)
+    return text + (STRANDS_TOGETHER.format(o=", ".join(others)) if others else "")
+
+
+def _put_back_stranding(h: _Holder, r: int, cand: Path, outcome: Any, hit: _Hit, back: list[Proposal], *,
+                        trial: bool = False, restore: set[str] | frozenset[str] = frozenset(),
+                        undo: bool = False, on_saved: Callable[[], None] | None = None) -> tuple[str | None, Any]:
+    """다른 아티팩트를 남긴 제안을 되돌리고 수정본을 다시 만들어 한 번 더 빌드한다. ``_take_back_no_hint``와 같은 모양으로 반환한다.
+    ``trial``이면 되돌려 보는 것이고, ``restore``는 다시 적용할 제안이다.
+
+    Contract v2.1z-el rule 3b: each proposal of `back` becomes a `manual_review` residual (detail `STRANDS_*`, the
+    `_VIA` forms for a parent / BOM raise whose residual is the item behind it (F3, G2); facts `why=strands_artifact`,
+    `target`, `stranded`, `newest` when the version source lists a release of the stranded artifact, `error`, `with`
+    when several were put back together, `via`, and `trial: "true"` while on trial), journal
+    `strands_artifact_applied_again` (proposals, stranded) when `restore` is given, `strands_artifact_put_back` per
+    proposal and `strands_artifact_rebuilt` for the build of what is left (`_remake_without`, plan decision
+    `D_STRANDS` or `D_STRANDS_TRIAL`, log `STRANDS_LOG`). A stop first: STOPPED as for any build."""
+    st = h.state
+    if h.stop():
+        h.halt(STOPPED, R_STOP_REQUESTED, "build", f"stop requested during the round {r} candidate build")
+        return None, None
+    gone = {x.id for x in back}
+    restore = set(restore) - gone
+    kept_log = ""
+    if undo:
+        # 시도를 되살리고 기록하는 것은 한 단계다. 중지 확인은 이 앞에만 있고 다음 저장까지 끼어드는 것이 없다
+        _undo_trial(h)
+        kept_log = _keep_try_log(h, r)
+    if restore:
+        h.journal({"event": "strands_artifact_applied_again", "round": r, "proposals": sorted(restore),
+                   "stranded": hit.x, **({"log": kept_log} if kept_log else {})})
+    items = _inventory_items(h, r)
+    m = _newest_listed(h, hit.x) if hit.case == "not_found" else ""
+    residuals: list[Residual] = []
+    for p in back:
+        others = sorted({y.ga for y in back if y.ga != p.ga})
+        error = hit.error
+        h.journal({"event": "strands_artifact_put_back", "round": r, "proposal": p.id, "ga": p.ga,
+                   "from": p.from_version, "to": p.to_version, "stranded": hit.x, "error": error,
+                   **({"trial": True} if trial else {})})
+        log.info("remediation round %s: the candidate build failed on %s; %s %s -> %s is put back%s and the round is "
+                 "built again", r, hit.x, p.ga, p.from_version, p.to_version, " on trial" if trial else "")
+        facts = {"why": "strands_artifact", "target": p.to_version, "stranded": hit.x, **({"newest": m} if m else {}),
+                 **({"error": error} if error else {}), **({"with": ", ".join(others)} if others else {}),
+                 "put_back": p.id, **({"trial": "true"} if trial else {})}
+        it = items.get((ga_key(p.ga), version_key(p.from_version)))
+        behind = [] if it is not None else _items_behind(h, r, p)
+        if behind:
+            # 부모나 BOM을 올린 제안이다. 남는 항목은 취약한 라이브러리이고 부모나 BOM은 사실(via)로 둔다
+            detail = _strand_detail(p, hit, m, others, via=p.ga)
+            for b in behind:
+                mods = sorted(set(b.modules or []) & (set(p.modules) | set(p.also_modules))) or sorted(b.modules or [])
+                residuals.append(Residual(
+                    ga=b.ga, version=b.version, origin=b.origin, reason=R_MANUAL_REVIEW, detail=detail,
+                    finding_ids=sorted(set(b.finding_ids or []) & set(p.finding_ids)) or list(b.finding_ids or []),
+                    modules=mods, via=list(b.via or []), inhouse=sorted(set(b.inhouse or [])),
+                    sources=[sc for sc in (b.sources or []) if not mods or sc.module in mods] or list(b.sources or []),
+                    reported_version=b.reported_version or "", facts={**facts, "via": p.ga}))
+            continue
+        residuals.append(Residual(
+            ga=p.ga, version=p.from_version, origin=it.origin if it is not None else "proposal", reason=R_MANUAL_REVIEW,
+            detail=_strand_detail(p, hit, m, others), finding_ids=list(p.finding_ids),
+            modules=sorted(set(p.modules) | set(p.also_modules)),
+            sources=list(p.sources) or (list(it.sources or []) if it is not None else []),
+            reported_version=(it.reported_version or "") if it is not None else "", facts=facts))
+    _merge_residuals(st, residuals)
+    ended, again = _remake_without(h, r, cand, gone, D_STRANDS_TRIAL if trial else D_STRANDS, STRANDS_LOG,
+                                   "the version(s) that leave another artifact without a release", restore=restore,
+                                   on_saved=on_saved)
+    if again is None:
+        return ended, None
+    h.journal({"event": "strands_artifact_rebuilt", "round": r, "ok": bool(again.ok),
+               "applied": list(h.round_state(r).applied), "put_back": sorted(gone)})
     return None, again
 
 

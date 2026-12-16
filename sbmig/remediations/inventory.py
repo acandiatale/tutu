@@ -228,7 +228,11 @@ class ProjectPoms:
         # reactor 루트 목록. 기본은 루트 pom 하나다.
         # 루트 aggregator 없이 서비스마다 빌드한 프로젝트는 서비스 폴더들이다
         self.roots: list[str] = normalize_roots(roots)
+        # 모듈 폴더마다 그 폴더에 닿은 루트 목록이다. 루트 순서대로 담고 첫 번째가 그 모듈의 빌드 대상이다
+        self.targets_of: dict[str, list[str]] = {}
+        self._children: dict[str, list[str]] = {}
         self._discover()
+        self._mark_targets()
 
     # -- pom 찾기
     def _load(self, d: str) -> PomFile:
@@ -279,8 +283,31 @@ class ProjectPoms:
                     self.complete = False
                     self.notes.append(f"{pf.rel}: module {m!r} has no pom.xml")
                     continue
+                self._children.setdefault(d, []).append(nd)
                 queue.append(nd)
         self._link_parents()
+
+    def _mark_targets(self) -> None:
+        """reactor 모듈마다 그 모듈에 닿은 루트를 루트 순서대로 기록한다.
+        루트마다 ``<modules>``를 따로 따라가므로 reactor 순서와 상관없이 앞 루트가 먼저다."""
+        for r in self.roots:
+            if r not in self.reactor:
+                continue
+            stack, seen = [r], set()
+            while stack:
+                d = stack.pop()
+                if d in seen:
+                    continue
+                seen.add(d)
+                got = self.targets_of.setdefault(d, [])
+                if r not in got:
+                    got.append(r)
+                stack.extend(reversed(self._children.get(d, [])))
+
+    def target_of(self, d: str) -> str | None:
+        """모듈 폴더 ``d``의 빌드 대상(그 폴더에 처음 닿은 루트)을 반환한다. reactor 밖이면 None이다."""
+        got = self.targets_of.get(d)
+        return got[0] if got else None
 
     def _link_parents(self) -> None:
         changed = True
@@ -912,8 +939,10 @@ def build_inventory(project: Path, findings: list[Finding], resolved: ResolvedMo
     resolves the plain jar too ("jar/, jar/jakarta")."""
     project = Path(project)
     # 루트 aggregator 없이 서비스마다 reactor로 의존성을 구했으면 pom도 같은 루트 목록으로 읽는다
-    pp = ProjectPoms(project, roots=list(getattr(resolved, "roots", None) or []) or None)
-    inv = Inventory(complete=bool(resolved.complete) and pp.complete)
+    roots = [str(r) for r in (getattr(resolved, "roots", None) or [])]
+    pp = ProjectPoms(project, roots=roots or None)
+    # 계획이 같은 reactor를 읽도록 루트를 남긴다. 루트가 없으면 비워 두어 JSON이 그대로다
+    inv = Inventory(complete=bool(resolved.complete) and pp.complete, roots=roots)
     inv.notes += list(resolved.notes) + list(pp.notes)
     if not resolved.complete and not resolved.notes:
         inv.notes.append("Maven resolution is incomplete")

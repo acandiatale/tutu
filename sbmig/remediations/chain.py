@@ -23,6 +23,7 @@ import contextvars
 import json
 import logging
 import os
+import posixpath
 import signal
 import socket
 import threading
@@ -838,6 +839,26 @@ class RemediationNotReady(Exception):
         super().__init__("; ".join(self.missing) or "not ready")
 
 
+def _left_out_paths(left_out: Iterable[str] | None) -> list[str]:
+    """이관처럼 빼고 빌드하는 pom 경로를 프로젝트 기준 상대 경로로 정리한다. 중복과 빈 값과 프로젝트 밖 경로는 뺀다."""
+    out: set[str] = set()
+    for p in left_out or []:
+        t = posixpath.normpath(str(p or "").replace("\\", "/").strip("/"))
+        if t and t != "." and not t.startswith("../") and t != "..":
+            out.add(t)
+    return sorted(out)
+
+
+def _with_zip_prefix(targets: list[str], mapped: list[str], paths: list[str]) -> list[str]:
+    """``zip_targets``가 빌드 대상에 붙인 ZIP 안의 앞부분을 pom 경로에도 붙인다. 붙이지 않았으면 그대로 반환한다."""
+    if not paths or not targets or len(targets) != len(mapped) or targets == mapped:
+        return paths
+    head = mapped[0][:len(mapped[0]) - len(targets[0])] if mapped[0].endswith(targets[0]) else ""
+    if not head or any(m != head + t for t, m in zip(targets, mapped)):
+        return paths
+    return sorted(head + p for p in paths)
+
+
 def zip_targets(zip_path: Path | str, targets: Iterable[str]) -> list[str]:
     """프로젝트 루트 기준의 빌드 대상 폴더를 ZIP 최상위 기준 경로로 바꾼다.
     ZIP이 프로젝트를 폴더로 감쌌으면 모든 대상에 맞는 가장 짧은 앞부분을 붙인다.
@@ -862,14 +883,19 @@ def zip_targets(zip_path: Path | str, targets: Iterable[str]) -> list[str]:
 
 def run_only(run_dir: Path | str, source: Path | str, cfg: Any, *, run_id: str, journal: Journal | None,
              stop: StopCheck | None, components: Components | None = None,
-             build_targets: Iterable[str] = ()) -> RemediationState:
+             build_targets: Iterable[str] = (), left_out: Iterable[str] = ()) -> RemediationState:
     """이관 없이 취약점 조치만 한 번 실행한다(실행 방식 ``remediation``).
     ``source``가 ZIP 파일이면 그 바이트를 그대로 ``accept_zip``에 넣는다. 디렉토리면 ``source_zip``으로 묶어서 넣는다.
     - 준비가 안 됐으면 저널 ``remediation_skipped``를 남기고 ``RemediationNotReady``를 던진다.
       상태는 만들지 않는다. 던지는 예외는 이것뿐이다
     - 조치 상태가 이미 있으면 그대로 반환한다. 그 밖에는 이관에 이어 실행하는 조치와 같은 규칙으로 실행한다
     - 다른 프로세스가 점유 중이면 저장하지 않은 FAILED 상태를 반환한다
-    - ZIP이 폴더로 감싸여 있으면 ``build_targets``를 ``zip_targets``로 바꾼다"""
+    - ZIP이 폴더로 감싸여 있으면 ``build_targets``를 ``zip_targets``로 바꾼다
+    - ``left_out``은 이관처럼 빼고 빌드하는 pom 목록이다. 저널과 상태에 남기고 보고서가 한 번 알린다
+
+    `left_out` (contract v2.1z-el rule 1): the poms the migration's aggregator plan leaves out, project-relative;
+    they get the ZIP prefix `zip_targets` gave the targets, go into `remediation_build_targets` (`left_out`, sorted,
+    only when not empty) and `RemediationState.left_out`."""
     paths = chain_paths(run_dir)
     jr = _scoped(journal)
     try:
@@ -905,7 +931,7 @@ def run_only(run_dir: Path | str, source: Path | str, cfg: Any, *, run_id: str, 
                         graph_mod.repair_final(existing, paths, cfg, save=_saver(paths), journal=jr)
                     return existing
                 return _start_only(paths, Path(source), cfg, comps, run_id=run_id, jr=jr, stop=budget.wrap(real_stop),
-                                   budget=budget, real_stop=real_stop, build_targets=build_targets)
+                                   budget=budget, real_stop=real_stop, build_targets=build_targets, left_out=left_out)
             except Exception as e:  # noqa: BLE001 - 예외를 밖으로 던지지 않고 FAILED 상태로 저장한다
                 return _error(paths, jr, e, run_id, load_state(run_dir))
     except RemediationNotReady:
@@ -916,7 +942,7 @@ def run_only(run_dir: Path | str, source: Path | str, cfg: Any, *, run_id: str, 
 
 def _start_only(paths: RunPaths, source: Path, cfg: Any, comps: Components, *, run_id: str, jr: Journal,
                 stop: StopCheck, budget: _Budget, real_stop: StopCheck,
-                build_targets: Iterable[str]) -> RemediationState:
+                build_targets: Iterable[str], left_out: Iterable[str] = ()) -> RemediationState:
     from . import intake as intake_mod
     from . import planner as planner_mod
     from .models import IntakeRejected
@@ -927,18 +953,21 @@ def _start_only(paths: RunPaths, source: Path, cfg: Any, comps: Components, *, r
     jr({"event": "remediation_start", "remediation": run_id, "flow": "remediation"})
     log.info("vulnerability remediation %s: start (remediation only — the project as uploaded, no migration)", run_id)
     targets = clean_targets(build_targets)
+    left = _left_out_paths(left_out)
     if source.is_dir():
         name = SOURCE_NAME
         source_zip(source, paths.original_zip, journal=jr)
         zip_in = paths.original_zip
     else:
         name = source.name or SOURCE_NAME
-        targets = zip_targets(source, targets)
+        mapped = zip_targets(source, targets)
+        left = _with_zip_prefix(targets, mapped, left)
+        targets = mapped
         zip_in = source
     # 웹에서 올린 실행이면 입력한 프로젝트명(없으면 실행 id 앞부분)을 보고서 제목에 쓴다
     name = _web_project(paths.root.parent, run_id, from_run_id=True) or name
-    if targets:
-        jr({"event": "remediation_build_targets", "targets": targets})
+    if targets or left:
+        jr({"event": "remediation_build_targets", "targets": targets, **({"left_out": left} if left else {})})
         log.info("vulnerability remediation %s: building the targets %s (no root pom)", run_id, ", ".join(targets))
     try:
         result = intake_mod.accept_zip(zip_in, paths.root, intake_mod.limits_from_config(cfg),
@@ -953,6 +982,7 @@ def _start_only(paths: RunPaths, source: Path, cfg: Any, comps: Components, *, r
         return st
     state = graph_mod.new_state(run_id, name, cfg, result, [], policy_hash=policy)
     state.build_targets = targets
+    state.left_out = left                      # 이관처럼 빼고 빌드한 pom. 보고서가 알아 두실 점으로 한 번 쓴다
     state.flow = REMEDIATION_FLOW              # 재개할 때 실행 종류를 state에서 읽는다(이관 report.json은 끝에만 쓴다)
     state.jdk = _choose_jdk(paths, result, cfg, comps, jr, run_id)
     _saver(paths)(state)
@@ -1119,6 +1149,18 @@ def summary(state: RemediationState | None, run_dir: Path | str, *, skipped: dic
     if state.baseline_tolerated:
         # 조치 전 빌드 실패를 받아들인 실행이다. 이관 보고서와 화면이 빌드로 확인하지 못했다고 알린다
         out["baseline_tolerated"] = True
+    if state.left_out:
+        # 루트 pom이 없는 프로젝트에서 이관처럼 빼고 빌드한 pom이다. 영어 보고서가 한 번 알린다
+        out["left_out"] = list(state.left_out)
+        try:
+            from .report import left_out_mentions
+            declared = left_out_mentions(state, paths)
+        except Exception:  # noqa: BLE001 - 읽지 못하면 그 줄만 쓰지 않는다
+            log.debug("left-out declarations not read", exc_info=True)
+            declared = []
+        if declared:
+            # 빠진 pom에도 선언된, 보고서가 설명하는 라이브러리다. 영어 보고서가 한 줄로 알린다
+            out["left_out_declares"] = declared
     from .fixer import fix_usage
     fu = fix_usage(state)
     fix_calls = fu["calls"]

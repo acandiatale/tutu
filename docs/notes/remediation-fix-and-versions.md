@@ -205,3 +205,113 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   note now reaches the admin page's project / overall / model sums, and a loop killed before its first journal line is
   a known zero). Contract and as-coded notes: `docs/INTERFACES.md` "v2.1z-bj",
   "v2.1z-bk", "v2.1z-bl", "v2.1z-bm", "v2.1z-bn", "v2.1z-bo", "v2.1z-bp", "v2.1z-bq".
+
+### The remediation on a tree without a top pom, and a raise that strands another artifact (2026-12-16, v2.1z-el).
+
+The user ran the vulnerability remediation on a company project (no pom at its top; `DEV/pom.xml` aggregates the
+modules; a pom-only `APP/BATCH/pom.xml` that no `<modules>` lists) and read "루트 pom을 읽을 수 없다", and a
+candidate build that failed on `Could not find artifact org.springframework:spring-jcl:jar:7.x` ("spring-jcl은 7
+버전대가 없네? 6.2.19가 끝이네?"). Two defects, both older than that run:
+
+- **The remediation chose its own build targets** (every pom no `<modules>` lists), and its planner read the poms
+  WITHOUT the inventory's roots, so on every tree without a top pom (the company shape, separate services, a
+  reduced / upgrade migration after the generated root is removed) each override item ended as the residual "the
+  root pom.xml is not readable". The migration had decided the same question differently (2026-11-02, v2.1z-ef).
+- **A version raise that leaves another artifact without a release was never taken back.** Spring Framework 7 has
+  no `spring-jcl`; a project that declares it with a version that follows the Spring property gets a candidate that
+  cannot resolve, the fix loop cannot edit a pom, and the run ended `FAILED candidate_build_failed` with the failed
+  candidate delivered. The existing guard (`_shared_property_problem`) saw only `<version>${prop}</version>` written
+  literally in a project pom.
+
+What the code does now (contract and review: `docs/INTERFACES.md` "v2.1z-el", `docs/PLAN.md`):
+
+1. **Targets are the migration's answer.** `Orchestrator._remediation_scope` asks `aggregator.plan_aggregator`; the
+   poms it leaves out are not built or resolved, are kept in `RemediationState.left_out`, are in the journal event
+   `remediation_build_targets` (`left_out`, only when not empty) and are named once in both report layouts. Without
+   a plan (separate services) the old rule answers.
+2. **A build target's top pom plays the root pom.** `Inventory.roots`, `ProjectPoms.targets_of`,
+   `planner._override_places`: an override entry goes into the top pom of the module's build target (the one in the
+   module's own parent chain when several reach it). This also gives separate services their overrides.
+3. **The shared-property guard follows a property defined through the property** (`_property_users`, any depth).
+   It stays exact: no "same groupId and version" guess, because `spring-jcl` is transitive in every Spring 6
+   project and a guess would refuse the ordinary raise to Spring 7.
+4. **Maven's own failure puts a raise back** (`graph._stranded`, `_put_back_stranding`), before the fix loop and
+   before the no-hint take-back, for hinted, pinned and no-hint versions alike. Rules that the review added:
+   - only a failing build whose log names the artifact counts: `Could not find artifact X:V`, the cached form
+     (`X:V was not found in <url> during a previous attempt`), or `'dependencies.dependency.version' for X is
+     missing`. A transfer error, an artifact of type `pom`, a descriptor failure of the proposal's own artifact and
+     an unresolvable parent POM are NOT this rule (today's flow);
+   - **only proposals inside the build target whose own log names the artifact** are put back, those with the
+     stranded artifact's groupId first; **a put-back is kept only when the rebuild without it no longer names the
+     artifact**: a pass that did not help is applied again and the other proposals are tried, and only when
+     neither part explains the failure everything goes back together; when the build still names the
+     artifact even then, nothing is kept back and the run ends as a failing candidate, as it did before
+     (`_judge_settled`: the candidates are only "the proposals that target the missing artifact's version",
+     which can all be innocent). (The first version put back every proposal
+     with the same target version: in separate services a raise that had built was put back with a false
+     sentence. The second kept the groupId pass although the rebuild failed the same way: an innocent raise
+     stayed put back.)
+   - the residual is the vulnerable library behind the proposal, so the report counts and explains it like any
+     other residual of a proposal; a BOM / parent raise is the fact `via` and the sentence and the to-do name it
+     (the parent's version number is never the library's: "2.0 cannot be used" on a library that needs 1.6
+     misled);
+   - a later round does not propose it again (`strands_artifact_skipped`); it finds the earlier residual by
+     `facts.put_back`, never by the proposal's g:a (a parent / BOM raise leaves its residual on the vulnerable
+     library: looked up by g:a nothing was found and a sentence with `-` for the artifact reached the report);
+   - while a try runs the proposal has the decision `strands_artifact_trial` and its residual a `trial` mark,
+     so that a resume goes on where the run stopped; neither survives on a proposal that ends applied. The
+     plan is written before the state and follows it on a resume (`_reconcile_trials`); a put-back residual
+     never merges with another residual (`_residual_key` holds `put_back`); a step is counted in the book
+     (`rounds/<n>/strands.json`) only after its state is saved; the tries are bounded (`_bound_reached`:
+     three per artifact, then everything that names it goes back together once; one restart per proposal;
+     a step count per round and a pass count per call) and a run at the other bounds takes the flow of a
+     failing candidate. (Review passes 3 to 6 each found the newest fix's own hole: a stop right after an
+     undone try lost the innocent raise; the repair of that restarted without end when the try's residual
+     merged into an older one; the bound that ended it turned a kill during the last step into FAILED;
+     the last step kept innocent raises put back when the culprit targets another version number.)
+5. **`apply.verify_resolution` reads "directly declared" per module.** One set over every module called a normal
+   transitive change a mismatch as soon as a sibling declared the library (found when rule 4 let one service keep
+   its raise: `FAILED resolution_mismatch`).
+6. **The requester reads where a version comes from**: the newest release the repository lists
+   (`facts.newest`, also in the per-library reason), and a left-out pom that still declares a reported library
+   (the scanner reads the whole upload; the 「참고:」 line, not written when that pom already declares a version
+   that is new enough), and, when a put-back covers only some of the modules where the library was raised,
+   which modules the reason is about (「조치하지 못한 이유(`svc-b` 모듈): …」).
+
+Rules for later work:
+- A remediation-only run and the migration answer "what is built" with ONE function. A new reader of a tree
+  without a top pom takes the inventory's roots; `ProjectPoms(project)` without roots is a tree-with-a-top-pom
+  reader only.
+- A put-back needs a failing build that names the artifact, and it takes back only what can have caused it. A
+  rule that widens it ("same version", "same family") must be tried on separate services and on two unrelated
+  raises to one version number first.
+- A loop that repairs state must be bounded by a count that does not depend on the repair being right, and
+  every state that is saved between two steps is tried with a stop and a kill followed by a resume. A test
+  checks every saved state (`PlanCheckRecorder`), not only the end.
+- A sentence for a requester is never built with a placeholder for a name it lacks (`-`): nothing is written
+  and the journal says what was not found. Every shape with a put-back is also run with a SECOND round and
+  its whole report read (the first five review passes had no round 2 after a parent / BOM put-back).
+- The remediation never deletes a dependency: "spring-jcl is gone in Spring 7" is a sentence for the owners, not
+  an edit. Nothing in `sbmig/remediations/` reads `knowledge/**`.
+- A tree with a pom at its top that meets none of these situations is byte for byte what it was (plan, inventory,
+  journal, both reports, the result ZIP): compare real runs, not only tests.
+- A scratch pytest file under `out/scratch/` imports the MAIN checkout's `sbmig` even with `PYTHONPATH` set to a
+  worktree (pytest takes the main `pyproject.toml` as rootdir): pass `-c <wt>/pyproject.toml --rootdir=<wt>
+  --confcutdir=<scratch>` and assert `sbmig.__file__`. Two agents lost a first "after" run to this.
+
+Known, not fixed: a raise whose new version needs an artifact at ANOTHER version number that the repository
+lacks is not put back (no proposal targets that number: the run ends `candidate_build_failed` as before);
+many kills in a row in one gap of the tries can reach the steps bound and end the same way; after an artifact
+was closed a different stranded artifact named by the next build is not tried (the same end); when time is
+short both groups go back at once, so an innocent raise can stay put back (its sentence ends "together
+with"); the plan's note on a BOM / parent raise that serves several libraries names the BOM's own
+coordinates as "also covered" (older than this change); `agent-doc/20-remediation-versions.md` is at its
+size limit (split it with its next change); a state saved before this change resumes with one stale
+residual sentence in its first round;
+a finding on an artifact the round removed from the build still ends `no_candidate_version` and tells the
+requester to ask for a version that will never exist (older than this change); a library that reaches the scan
+only transitively through a left-out pom gets no 「참고:」 line; one edit in a parent shared by several build
+targets is put back for all of them; a broken pom that the plan leaves out still refuses the upload (the
+boundary check); the shared-property to-do "모두에 있는 버전을 담당 팀에서 정해 주세요" cannot be
+followed when no common version exists; the round row names only the rebuilt log; the line number of a
+management entry in 「들어온 경로」 is the declaration's.

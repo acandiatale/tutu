@@ -908,6 +908,14 @@ def _direct_gas(model: ResolvedModel) -> set[str]:
     return {d.ga for m in model.modules for d in m.dependencies if d.direct}
 
 
+def _direct_by_module(model: ResolvedModel) -> dict[str, set[str]]:
+    """모듈 폴더마다 그 모듈이 직접 선언한 g:a 집합을 만든다. 부모에서 물려받은 선언도 Maven이 직접으로 센다."""
+    out: dict[str, set[str]] = {}
+    for m in model.modules:
+        out.setdefault(m.dir, set()).update(d.ga for d in m.dependencies if d.direct)
+    return out
+
+
 def _packaging_module(artifact: str) -> str | None:
     """산출물 경로(예 ``app/target/app.war``)에서 그것을 만든 모듈 폴더를 구한다.
     ``/target/`` 앞부분이 모듈 폴더다. ``target/``으로 시작하면 루트(".")이고, 알 수 없으면 None을 반환한다."""
@@ -962,7 +970,7 @@ def verify_resolution(proposals: list[Proposal], before: ResolvedModel, after: R
       다른 모듈에 남은 ``from_version``은 ``info:``로 남기고 다음 라운드에서 처리한다
     - ``p.modules``가 비어 있으면 모든 모듈에서 from 버전이 없어져야 한다(부모 / BOM 제안, 이전 상태)
     - override 제안은 그 항목의 관리 키(g:a, 형식, classifier)와 같은 의존성만 본다
-    - 제안과 상관없는 버전 변화는 원래 직접 의존성이었을 때만 문제로 본다.
+    - 제안과 상관없는 버전 변화는 그 모듈에서 원래 직접 의존성이었을 때만 문제로 본다.
       ``before`` / ``after``가 불완전하면 그것도 문제로 본다
 
     A stale packaged jar is a problem only when its packaging module is governed or cannot be derived.
@@ -1022,11 +1030,15 @@ def verify_resolution(proposals: list[Proposal], before: ResolvedModel, after: R
                     problems.append(f"info: {p.ga} in module {mdir} still resolves at {p.from_version} — not governed "
                                     f"by the edited version text ({p.id}); left for the next round")
     bmap, amap = maps_for(None)
-    direct = _direct_gas(before)
+    # 직접 선언은 모듈 하나의 사실이다. 다른 모듈이 직접 선언했어도 이 모듈에서 간접이면 참고로만 남긴다
+    # 두 해석 가운데 한쪽에만 있는 모듈은 예전처럼 모든 모듈의 직접 선언을 본다
+    every_direct = _direct_gas(before)
+    by_module = _direct_by_module(before)
     shared = [p for p in proposals if p.kind in _SHARED_KINDS]
     broad = any(p.kind in (K_PARENT_VERSION, K_BOM_VERSION) for p in proposals)
     for mdir in sorted(set(bmap) | set(amap)):
         b, a = bmap.get(mdir, {}), amap.get(mdir, {})
+        direct = by_module.get(mdir, set()) if mdir in bmap and mdir in amap else every_direct
         for ga in sorted(set(b) | set(a)):
             if ga in covered or b.get(ga, set()) == a.get(ga, set()):
                 continue

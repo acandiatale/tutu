@@ -5054,10 +5054,12 @@ class Orchestrator:
         with stage("remediation"):
             from sbmig.remediations import chain
             t0 = self.clock()
+            targets, left_out = self._remediation_scope()
             try:
                 rs = chain.run_only(self.ws.run_dir, self._remediation_source(), self.cfg, run_id=self.ws.run_id,
                                     journal=self.ws.journal, stop=self._remediation_stop,
-                                    components=self._remediation_components, build_targets=self._remediation_targets())
+                                    components=self._remediation_components, build_targets=targets,
+                                    **({"left_out": left_out} if left_out else {}))
             except chain.RemediationNotReady as e:
                 self._flag("remediation:not-ready")
                 report.remediation = chain.summary(None, self.ws.run_dir,
@@ -5122,14 +5124,39 @@ class Orchestrator:
         return self.ws.root
 
     def _remediation_targets(self) -> list[str]:
-        """취약점 조치가 빌드할 폴더 목록을 프로젝트 루트 기준으로 반환한다.
-        루트 pom.xml이 있으면 루트에서 한 번 빌드하니 빈 목록이다.
-        없으면 어떤 ``<modules>``에도 들어 있지 않은 pom의 폴더를 반환한다. pom을 읽을 수 없으면 빈 목록이다.
+        """취약점 조치가 빌드할 폴더 목록을 프로젝트 루트 기준으로 반환한다. ``_remediation_scope``의 첫 값이다."""
+        return self._remediation_scope()[0]
 
-        Stray copies are already excluded by `parse_poms`. Read-only."""
+    def _remediation_scope(self) -> tuple[list[str], list[str]]:
+        """취약점 조치가 빌드할 폴더 목록과 이관처럼 빼고 빌드할 pom 목록을 반환한다. 둘 다 프로젝트 루트 기준이다.
+        루트 pom.xml이 있으면 루트에서 한 번 빌드하니 둘 다 빈 목록이다.
+        없으면 이관이 만들 루트 pom의 계획을 따른다. 계획이 나열하는 폴더를 빌드하고, 계획이 뺀 pom은 건드리지 않는다.
+        계획이 없으면 어떤 ``<modules>``에도 들어 있지 않은 pom의 폴더를 빌드한다.
+
+        Contract v2.1z-el rule 1: with no `pom.xml` at the top, `aggregator.plan_aggregator` decides; its `modules`
+        are the targets and its `pom_only` + `excluded` poms are left out (sorted). No plan (separate services):
+        the folder of every pom no `<modules>` lists, nothing left out. Any error: today's rule; an error there
+        too: `([], [])`. Stray copies are already excluded by `parse_poms`. Read-only."""
         try:
             if (self.ws.root / "pom.xml").is_file():
-                return []
+                return [], []
+        except Exception as e:  # noqa: BLE001 - 실패하면 취약점 조치가 루트에서 빌드한다
+            log.debug("remediation build targets not derived: %s: %s", type(e).__name__, e)
+            return [], []
+        try:
+            from sbmig.analyze.aggregator import plan_aggregator
+            plan = plan_aggregator(self.ws)
+            if plan is not None and plan.modules:
+                targets = [posixpath.normpath(m) for m in plan.modules]
+                left_out = sorted({posixpath.normpath(p) for p in [*plan.pom_only, *plan.excluded]})
+                return targets, left_out
+        except Exception as e:  # noqa: BLE001 - 계획을 얻지 못하면 예전 규칙으로 정한다
+            log.debug("remediation build targets: no aggregator plan: %s: %s", type(e).__name__, e)
+        return self._remediation_unlisted(), []
+
+    def _remediation_unlisted(self) -> list[str]:
+        """어떤 ``<modules>``에도 들어 있지 않은 pom의 폴더 목록을 반환한다. pom을 읽을 수 없으면 빈 목록이다."""
+        try:
             from sbmig.analyze.pom_parser import parse_poms
             poms, _ = parse_poms(self.ws)
             referenced: set[str] = set()

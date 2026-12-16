@@ -4322,6 +4322,19 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
         L.append(tr(lang, "- In-house artifacts (exception possible, contact their owners): {n}", n=n_inhouse))
     if _shown_message(rem):
         L.append(f"- {_cell(_shown_message(rem), 300)}")
+    left_out = [str(p) for p in (rem.get("left_out") or []) if str(p)]
+    if left_out:
+        # 루트 pom이 없는 프로젝트에서 이관처럼 뺀 pom이다. 할 일이 아니라 알아 두실 사실이다
+        L.append("- Left out as the migration leaves them out (no pom.xml at the project top): "
+                 + ", ".join(f"`{_cell(p, 120)}`" for p in left_out)
+                 + " (not built, their dependencies not resolved, the files left as they are)")
+        declares = [d for d in (rem.get("left_out_declares") or []) if isinstance(d, dict) and d.get("pom")]
+        if declares:
+            # 빠진 pom에도 선언된 라이브러리다. 그 파일은 바꾸지 않았으니 쓰고 있다면 담당자가 버전을 올린다
+            L.append("- Reported libraries a left-out pom also declares (this run did not change those files; raise the "
+                     "version there if the file is used): "
+                     + "; ".join(f"`{_cell(d['pom'], 120)}` {_cell(d.get('ga', ''), 120)}"
+                                 + (f" {_cell(d['version'], 40)}" if d.get("version") else "") for d in declares))
     files = rem.get("files") or {}
     if files:
         L.append(tr(lang, "- Files: {files}", files=", ".join(f"`{_cell(v, 120)}`" for v in files.values())))

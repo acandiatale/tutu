@@ -833,8 +833,8 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
 ## 6. 취약점 조치 — 빌드 파드에서 이관에 이어서 (2026-11-11)
 
 이관된 Maven 프로젝트를 그대로 빌드하고 IVAS 로 검사한 뒤, 프로젝트 pom 에 적힌 취약 라이브러리의 **버전 글자만** 고쳐 다시 빌드·재검사하고
-결과 ZIP 과 보고서를 낸다(소스·구조는 건드리지 않는다). 예외는 하나 — 간접 의존성·부모/BOM 이 관리하는 버전은 루트 pom 의
-`<dependencyManagement>` 에, 루트 pom 을 상속하지 않는 모듈이면 그 모듈 pom 의 `<dependencyManagement>` 에 `<dependency>` 항목 하나
+결과 ZIP 과 보고서를 낸다(소스·구조는 건드리지 않는다). 예외는 하나 — 간접 의존성·부모/BOM 이 관리하는 버전은 루트 pom(맨 위에 pom 이 없는 트리는 모듈의
+빌드 대상의 최상위 pom)의 `<dependencyManagement>` 에, 루트 pom 을 상속하지 않는 모듈이면 그 모듈 pom 의 `<dependencyManagement>` 에 `<dependency>` 항목 하나
 (groupId / artifactId / version, 변종이면 type·classifier)를 넣는 제안으로 고친다(pom 마다 제안 하나). 조치는 **누구에게도 묻지 않고 모든 제안을
 적용**해 끝까지 간다(아래 "승인 단계는 없다"). 모듈 pom 제안을 끄려면 `SBMIG_REMEDIATION__MODULE_OVERRIDES=false`(기본 true). 계약은 `docs/INTERFACES.md` "remediations (취약점 조치)", LLM 용 설명은 `agent-doc/11-remediations.md`.
 
@@ -917,6 +917,9 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   * PC: `sbmig run <zip|폴더> --config config/artifacts.yml --flow remediation`. `.env` 에 IVAS 세 값과 `SBMIG_BUILD__SETTINGS_FILE` 이 있어야 한다.
   * 하는 일: 이관 단계·KB 없이(LLM 은 수정본 빌드 오류의 자동 수정만) 올린 프로젝트를 그대로 기준 빌드(실패하면 검사 전에 `FAILED baseline_build_failed`) → 검사 → 조치 → 재검사.
     파일·재개는 이관에 이어 돈 조치와 같다(`<run dir>/remediation/`). `remediation.after_migration` · `remediation.trusted_projects` 는 묻지 않는다.
+  * 맨 위에 pom.xml 이 없는 프로젝트는 이관이 만들 루트 pom 이 묶을 모듈만 빌드한다. 이관이 빼는 pom(폴더에 pom 만 있는 최상위 pom,
+    연결 안 된 pom)은 빌드·조치하지 않고 파일도 그대로 두며(IVAS 는 ZIP 전체를 검사하므로 그 pom 의 라이브러리도 보고될 수 있다), 조치 보고서 「변경하지 않은 것」에 이름을 적는다(저널
+    `remediation_build_targets` 의 `left_out`). 그 pom 이 보고된 라이브러리를 선언하면 그 라이브러리 블록에도 「참고:」 한 줄이 붙는다. 설정할 것은 없다.
   * 결과 줄 `SBMIG-RESULT … flow=remediation … remediation=<상태>`. 종료 코드 0 = SUCCEEDED, 2 = 그 밖의 저장 상태, 3 = 시작 못 함
     (접수 거절, 또는 IVAS 값·Maven 준비가 없을 때 플래그 `remediation:not-ready` — 보고서가 빠진 이름을 적는다).
 * **80 모델(요청별 Job, emptyDir)**: 같은 스위치·Secret 이 `envFrom` 으로 닿아 조치도 돈다. 그러나 작업 공간이 파드와 함께 사라지므로

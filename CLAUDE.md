@@ -145,14 +145,14 @@ optional artifacts, JSP renames, EOL libraries, ladder caps, KB case identity, `
 docs/notes/status-and-follow-ups.md.
 
 ## How to work here
-### Rules that apply to every task
-- **Reading order and document rules**: docs state what the deployed code does now, no dated change notes (`docs/notes/` is the exception); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md` (docs/notes/working-rules.md)
-- **Working mode the user asked for**: Claude is PM in the main session: contracts first, parallel subagents on disjoint directories, subagents never commit; per round a `docs/PLAN.md` Status table, INTERFACES on contract changes, a fixture per new scenario (docs/notes/working-rules.md)
+### Rules that apply to every task: read docs/notes/working-rules.md first
+- **Reading order and document rules**: docs state what the deployed code does now, no dated change notes (`docs/notes/` is the exception); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md`
+- **Working mode the user asked for**: Claude is PM: contracts first, parallel subagents on disjoint directories, subagents never commit; per round a `docs/PLAN.md` Status table, INTERFACES on contract changes, a fixture per new scenario
 - Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"` (plain `pip install -e ".[dev]"` works too).
-- **Fast check (Python only)**: `python -m pytest` runs in parallel (xdist); never pass `-o addopts=""`; lint is not a gate, never a repo-wide `ruff --fix` (docs/notes/working-rules.md)
-- **The whole-code review (2026-11-18, v2.1z-av).**: when a feature spans parts, check both ends of each border before calling it done, and render what the reader sees (docs/notes/working-rules.md)
-- **Disk walls for test runs (2026-11-17)**: scratch tests live under `out/scratch/<topic>/`; anything else runs through `scripts/bounded.py`; a stopped or timed-out run is never restarted before reading what it wrote (docs/notes/working-rules.md)
-- **Korean handover comments (2026-10-28, the business team's request; rewritten 2026-11-12 after the same team said the Korean "너무 ai티 난다"; tightened 2026-11-25 after reviewers called the comments 지저분하다; polished 2026-11-27, the user: "보자마자 알기 쉽게 … 파일 최상단에 붙이는 주석은 그냥 어떤 일을 하는지만 간략하게")**: Korean first in every `sbmig/` docstring, module header ≤ 2 Korean lines, no dash, arrow, bold, version tag or date in Korean lines (docs/notes/working-rules.md)
+- **Fast check (Python only)**: `python -m pytest` runs in parallel (xdist); never pass `-o addopts=""`; never a repo-wide `ruff --fix`
+- **The whole-code review (2026-11-18, v2.1z-av).**: when a feature spans parts, check both ends of each border before calling it done, and render what the reader sees
+- **Disk walls for test runs (2026-11-17)**: scratch tests live under `out/scratch/<topic>/`; anything else runs through `scripts/bounded.py`; read what a stopped run wrote before restarting it
+- **Korean handover comments (2026-10-28, the business team's request; rewritten 2026-11-12 after the same team said the Korean "너무 ai티 난다"; tightened 2026-11-25 after reviewers called the comments 지저분하다; polished 2026-11-27, the user: "보자마자 알기 쉽게 … 파일 최상단에 붙이는 주석은 그냥 어떤 일을 하는지만 간략하게")**: Korean first in every `sbmig/` docstring, module header ≤ 2 Korean lines, no dash, arrow, bold, version tag or date in Korean lines
 - e2e needs **JDK 21** (`JAVA21_HOME`), Maven and network to Maven Central: `scripts/e2e.sh` → `out/e2e/summary.md`
   (`--only boot2,msa` for a subset; the reuse scenario needs pure-java before java6-legacy — `kb.after` in
   `expected.json`); KB demo `scripts/demo-kb/run.sh` (run 2 reuses run 1's script); fleet `scripts/fleet-demo.sh`.
@@ -226,7 +226,7 @@ docs/notes/status-and-follow-ups.md.
 - **Framework projects, changed 2026-11-19 (v2.1z-aw)**: `framework.fix_loop` defaults to false (conversion + one build); the framework is named wherever a person meets the run
 - **A framework run whose conversion is done reads as done (2026-11-26, v2.1z-ck)**: `conversion_complete` is the one rule for the "done" label; `success`, exit code and `build=` do not change
 - **A framework project below the supported framework version is refused (2026-12-08, v2.1z-dn).**: empty setting = byte-identical; a version is text, never a number; pom text may only refuse, only Maven lets a project through; "cannot tell" never refuses
-- **A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).**: a general library notice is checked against what the framework ships before a framework run shows it; what it says to remove is never something the framework needs
+- **A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).**: a general library notice is checked against what the framework ships before a framework run shows it; it never says to remove what the framework needs
 
 ### Framework upgrade (`sbmig/fwupgrade/**`, `sbmig/loop/upgrade.py`, `sbmig/restructure/tomcat_safeguards.py`): read docs/notes/fw-upgrade.md first
 - **Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).**: the upgrade runs after the recipes; an edit that is not needed is not made; addresses are named, not solved; read `docs/FW-UPGRADE.md` 5.1 before touching the merge
@@ -244,7 +244,7 @@ docs/notes/status-and-follow-ups.md.
 - **The conversion carries the project's own classes, libraries and context beans, and names the rest (2026-12-08, v2.1z-do; part 1 of the answer to the user's request).**: carried means unchanged; when unsure, leave and name; the result has exactly one datasource; no value in anything sbmig writes about the carry
 - **The classes a conversion left for using the framework are rewritten by the LLM, and their beans come back (2026-12-09, v2.1z-dp; part 2 of the answer to the user's request).**: only a whole passing build keeps a port; there is no second carry implementation; an answer is checked before it is believed; a masked source is never sent
 - **A chosen conversion converts a framework project that has none of the framework's files, and a project without a root pom (2026-12-09, v2.1z-dq).**: nothing changes for a run that did not choose the way; every search outside the build's folders is a fallback; a backup loses in every fallback
-- **The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).**: a wrong fact shown is worse than "not shown"; a string's value comes from the class file; jars and source are hostile input; a missing jar is fetched into the run folder only (v2.1z-dx, dy)
+- **The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).**: a wrong fact shown is worse than "not shown"; a string's value comes from the class file; jars and source are hostile input; a missing jar is fetched into the run folder only
 - **The conversion carries the classpath files nothing names, or names them with a reason (2026-12-14, v2.1z-ec).**: no classpath file is silent; carrying "the rest" takes what other parts took from those parts; no private file becomes served
 
 ### XML beans as Java configuration (`sbmig/beanjava/**`, `sbmig/loop/beanjava_step.py`, `sbmig/report/beanjava.py`): read docs/notes/bean-java.md first
@@ -262,10 +262,11 @@ docs/notes/status-and-follow-ups.md.
 
 ### Remediation: fix loop, versions, JDK (`sbmig/remediations/graph.py`, `sbmig/remediations/fixer.py`, `sbmig/remediations/planner.py`, `sbmig/remediations/jdk.py`, `sbmig/remediations/libcount.py`): read docs/notes/remediation-fix-and-versions.md first
 - **A remediation-only run keeps the project as uploaded: the JDK that builds it, and what its fix loop is told (2026-12-03, v2.1z-df).**: a baseline and its candidate are never built on different JDKs; the second JDK only after a build that ended and failed; the flow is kept in the state
-- **The remediation: the newest release when the scanner names no patched version, one lookup over every approved repository, and a report that counts libraries (2026-12-08, v2.1z-dk).**: "not in the repository" only after every approved host was asked; a no-hint version is a guess, taken back first when it breaks; one partition feeds every count
-- **The remediation: a version chosen without a patched version that breaks the build goes to the fix loop first (2026-12-08, v2.1z-dl).**: with no no-hint version or the switch off, everything equals v2.1z-dk; the take-back is never skipped and keeps its time
-- **Build errors are fixed in two more places (2026-11-20, v2.1z-bi)**: the remediation fix loop edits existing manifest sources only (no pom, nothing created or deleted), in a work copy
+- **The remediation: the newest release when the scanner names no patched version, one lookup over every approved repository, and a report that counts libraries (2026-12-08, v2.1z-dk).**: "not in the repository" only after every approved host was asked; a no-hint version is a guess; one partition feeds every count
+- **The remediation: a version chosen without a patched version that breaks the build goes to the fix loop first (2026-12-08, v2.1z-dl).**: with no no-hint version or the switch off, everything equals v2.1z-dk; the take-back is never skipped
+- **Build errors are fixed in two more places (2026-11-20, v2.1z-bi)**: the fix loop edits existing manifest sources only (no pom, nothing created or deleted), in a work copy
 - **Rules of the remediation's fix loop (2026-11-20, v2.1z-bj/bk/bm/bn/bo/bp)**: the candidate changes only through the overlay; an unrestorable candidate is never committed; state is saved before any delete; `result.zip` only via `install_delivery`
+- **The remediation on a tree without a top pom, and a raise that strands another artifact (2026-12-16, v2.1z-el).**: targets as the migration's; overrides go in the build target's top pom; only a build failure naming the artifact puts a raise back, and only a rebuild that stops naming it keeps it back
 
 ## Keeping this file short
 A new increment's note goes into its topic file under `docs/notes/` (under `### <bold title>`, a new file only for a

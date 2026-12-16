@@ -40,6 +40,12 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
     ("repo_listed", ("repository listed 1.0, 1.1, 1.2 (+3 more); excluded: 1.1 (prerelease), 1.2 (< patched hint 1.3, 2.0; "
      "1.4); needed > 1.0 and ≥ patched hint 1.3, 2.0; 1.4; the hinted 1.3, 1.4 are not in the repository"),
      ["1.0", "1.1", "1.2", "1.3", "2.0", "1.4"]),
+    ("strands_artifact", ("version 7.0.3 cannot be used: with it the build asks for org.springframework:spring-jcl:7.0.3, "
+     "which Maven could not find (the newest release of org.springframework:spring-jcl the repository lists is 6.2.19); "
+     "the change was put back"), ["7.0.3", "org.springframework:spring-jcl", "6.2.19"]),
+    ("strands_managed", ("version 7.0.3 cannot be used: with it nothing manages the version of "
+     "org.springframework:spring-jcl any more; the change was put back together with org.example:a, org.example:b"),
+     ["7.0.3", "org.springframework:spring-jcl", "org.example:a, org.example:b"]),
     ("no_evidence", "the repository gave no evidence for 1.2.6", ["1.2.6"]),
     ("no_hint_proposed", ("no patched version known (IVAS gave none): the newest release 1.9.2 of the 1.x line is "
      "proposed; the rescan shows whether it fixes the finding"), ["1.9.2", "1.x"]),
@@ -99,6 +105,10 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
     ("variant", (f"transitive dependency {GA} resolves as a non-jar type or with a classifier (type/classifier variant "
      "(jar/tests)); a plain override entry would not govern it"), [GA, "jar/tests"]),
     ("root_unreadable", "cannot place an override entry safely: the root pom.xml is not readable", []),
+    ("target_unreadable", "cannot place an override entry safely: the pom.xml of build target DEV is not readable",
+     ["DEV"]),
+    ("no_target_known", ("cannot place an override entry safely: the project has no pom.xml at its top and its build "
+     "targets are not known"), []),
     ("cannot_place", "cannot place an override entry safely: pom.xml: anchor line 12 is not </dependencies>",
      ["pom.xml"]),
     ("module_pom_unreadable_override",
@@ -149,6 +159,8 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
      ["pom.xml"]),
     ("not_inheriting_root", ("module(s) app-boot, app-domain do not inherit from the root pom.xml: an override entry there "
      "would not reach them"), ["app-boot", "app-domain"]),
+    ("not_inheriting_target", ("module(s) DEV/core, DEV/web do not inherit from DEV/pom.xml: an override entry there "
+     "would not reach them"), ["DEV/core, DEV/web", "DEV/pom.xml"]),
     ("declared_wins", (f"{GA} is declared with a version in app-domain/pom.xml (1.0): a declared version wins over "
      "<dependencyManagement>, so an override entry would not change it"), [GA, "app-domain/pom.xml", "1.0"]),
     ("inventory_incomplete_plan", "inventory incomplete: nothing planned (module app: pom not readable (missing))", ["app"]),
@@ -726,3 +738,77 @@ def test_ivas_mismatch_reads_the_three_sentences(text, kind, reported, resolved)
 ])
 def test_ivas_mismatch_ignores_other_text(text):
     assert i18n.ivas_mismatch(text) is None
+
+
+def test_v21zel_sentences_read_as_a_colleague_would_say_them():
+    """v2.1z-el: the stranded-artifact residuals (graph, rule 3b), the newest release after "not in the repository"
+    (rule 3c) and the rootless override residuals (rule 2), each in all its forms."""
+    sf = "org.springframework"
+    assert i18n.ko_text(f"version 7.0.3 cannot be used: with it the build asks for {sf}:spring-jcl:7.0.3, which Maven "
+                        f"could not find (the newest release of {sf}:spring-jcl the repository lists is 6.2.19); the "
+                        "change was put back") == (
+        f"7.0.3 버전으로는 올릴 수 없습니다. 그 버전으로 올리면 빌드에 {sf}:spring-jcl의 7.0.3 버전이 필요한데 Maven이 "
+        "찾지 못했습니다(저장소에 있는 가장 새 버전: 6.2.19). 버전을 원래대로 되돌렸습니다.")
+    assert i18n.ko_text(f"version 7.0.3 cannot be used: with it the build asks for {sf}:spring-jcl:7.0.3, which Maven "
+                        f"could not find; the change was put back together with {sf}:spring-core, {sf}:spring-web") == (
+        f"7.0.3 버전으로는 올릴 수 없습니다. 그 버전으로 올리면 빌드에 {sf}:spring-jcl의 7.0.3 버전이 필요한데 Maven이 "
+        f"찾지 못했습니다. 버전을 원래대로 되돌렸습니다. 함께 올렸던 {sf}:spring-core, {sf}:spring-web도 원래 버전으로 "
+        "되돌렸습니다.")
+    assert i18n.ko_text(f"version 7.0.3 cannot be used: with it nothing manages the version of {sf}:spring-jcl any "
+                        "more; the change was put back") == (
+        f"7.0.3 버전으로는 올릴 수 없습니다. 그 버전으로 올리면 {sf}:spring-jcl의 버전을 정해 주는 곳이 없어집니다. "
+        "버전을 원래대로 되돌렸습니다.")
+    # a version that differs between the two places is not this sentence
+    other = (f"version 7.0.3 cannot be used: with it the build asks for {sf}:spring-jcl:7.0.4, which Maven could not "
+             "find; the change was put back")
+    assert not any(r.key == "strands_artifact" for r in i18n.RULES if r.rx.fullmatch(other))
+    assert {i18n.detail_group(s)[0] for s in (
+        "version 1.1 cannot be used: with it nothing manages the version of g:a any more; the change was put back",
+        "version 1.1 cannot be used: with it the build asks for g:a:1.1, which Maven could not find; the change was "
+        "put back")} == {"strands_managed", "strands_artifact"}
+    listed = ("repository listed 6.2.10, 6.2.19; excluded: 6.2.19 (< patched hint 7.0.3); needed > 6.2.10 and ≥ patched "
+              "hint 7.0.3; the hinted 7.0.3 is not in the repository (the newest release there is 6.2.19)")
+    assert i18n.ko_text(listed).endswith(
+        "IVAS가 알려 준 버전 중 7.0.3 버전은 저장소에 없습니다(저장소에 있는 가장 새 버전: 6.2.19).")
+    assert i18n.ko_text(listed.rsplit(" (the newest", 1)[0]).endswith("IVAS가 알려 준 버전 중 7.0.3 버전은 저장소에 없습니다.")
+    for g in ("target_unreadable", "no_target_known", "not_inheriting_target", "strands_artifact", "strands_managed"):
+        assert i18n.GROUPS[g].title and HANGUL.search(i18n.GROUPS[g].text)
+    assert "최상위 pom.xml이 아니라 회사 부모 pom" not in i18n.GROUPS["not_inheriting_target"].text
+    # a later round that would raise the same version again: the earlier sentence plus the "again" ending
+    again = (f"version 7.0.2 cannot be used: with it nothing manages the version of {sf}:spring-jcl any more; the change "
+             f"was put back together with {sf}:spring-core; not proposed again in this run")
+    assert i18n.ko_display(again) == (
+        f"7.0.2 버전으로는 올릴 수 없습니다. 그 버전으로 올리면 {sf}:spring-jcl의 버전을 정해 주는 곳이 없어집니다. "
+        f"버전을 원래대로 되돌렸습니다. 함께 올렸던 {sf}:spring-core도 원래 버전으로 되돌렸습니다. 이 실행에서는 다시 "
+        "올리지 않습니다.")
+    assert i18n.ko_display(f"version 7.0.3 cannot be used: with it the build asks for {sf}:spring-jcl:7.0.3, which "
+                           "Maven could not find; the change was put back; not proposed again in this run").endswith(
+        "버전을 원래대로 되돌렸습니다. 이 실행에서는 다시 올리지 않습니다.")
+    assert i18n.label(i18n.DECISION_KO, "strands_artifact") == "다른 라이브러리 때문에 되돌림"
+    assert i18n.label(i18n.DECISION_KO, "strands_artifact_skipped") == "앞 라운드에서 되돌려 다시 올리지 않음"
+
+
+@pytest.mark.parametrize("newest", [True, False])
+@pytest.mark.parametrize("together", [True, False])
+@pytest.mark.parametrize("again", [True, False])
+def test_a_put_back_of_a_parent_or_bom_raise_names_what_was_raised(newest, together, again):
+    """G2 of v2.1z-el fix list 2: with `of {via}` the Korean names the parent / BOM whose version was raised; every
+    ending of the form without `via` is accepted, and nothing falls through to the raw text."""
+    sf, via = "org.springframework", "org.springframework.boot:spring-boot-starter-parent"
+    tail = ((f" together with {sf}:spring-web" if together else "") + ("; not proposed again in this run" if again else ""))
+    ko_tail = (" 버전을 원래대로 되돌렸습니다." + (f" 함께 올렸던 {sf}:spring-web도 원래 버전으로 되돌렸습니다." if together else "")
+               + (" 이 실행에서는 다시 올리지 않습니다." if again else ""))
+    found = (f"version 4.0.1 of {via} cannot be used: with it the build asks for {sf}:spring-jcl:4.0.1, which Maven could "
+             "not find" + (f" (the newest release of {sf}:spring-jcl the repository lists is 6.2.19)" if newest else "")
+             + "; the change was put back" + tail)
+    assert i18n.ko_display(found) == (
+        f"이 라이브러리의 버전을 정하는 {via}의 버전을 4.0.1 버전으로 올릴 수 없습니다. 그렇게 올리면 빌드에 "
+        f"{sf}:spring-jcl의 4.0.1 버전이 필요한데 Maven이 찾지 못했습니다"
+        + ("(저장소에 있는 가장 새 버전: 6.2.19)." if newest else ".") + ko_tail)
+    managed = (f"version 7.0.3 of {sf}:spring-framework-bom cannot be used: with it nothing manages the version of "
+               f"{sf}:spring-jcl any more; the change was put back" + tail)
+    assert i18n.ko_display(managed) == (
+        f"이 라이브러리의 버전을 정하는 {sf}:spring-framework-bom의 버전을 7.0.3 버전으로 올릴 수 없습니다. 그렇게 "
+        f"올리면 {sf}:spring-jcl의 버전을 정해 주는 곳이 없어집니다." + ko_tail)
+    assert i18n.detail_group(found)[0] == "strands_artifact" and i18n.detail_group(managed)[0] == "strands_managed"
+    assert "원문" not in i18n.ko_display(found) + i18n.ko_display(managed)

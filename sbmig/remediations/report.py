@@ -877,6 +877,8 @@ class _Facts:
                  th: tuple[float, float, float] | None = None, mode: str = "report"):
         self.th = severity_thresholds(th)
         self.mode = mode
+        # 빌드 대상에서 빠진 pom이 선언한 라이브러리(g:a 비교 키마다 (pom 경로, 버전)). 빠진 pom이 없으면 빈 dict다
+        self.left_decl = left_out_declarations(state, paths)
         self.base = _load_scan(paths, state.baseline_scan, mode)
         self.final = _load_scan(paths, state.final_scan, mode)
         self.b_act, self.b_ign = _split(self.base, ignore, mode)
@@ -1447,7 +1449,7 @@ def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal], *, left: 
             # 머리 줄 바로 아래에 둔다. 담당자의 할 일이 있으면 그 세 줄이 남은 까닭까지 말하므로 「남은 까닭」은 쓰지 않는다
             rows = [r for r in fx.manual if ga_key(r.ga) == ga_key(p.ga)]
             lines = (["  " + ln for ln in _owner_lines(fx, rows)] if rows
-                     else [f"  - 남은 까닭: {_md_cell(_left_why(fx, u))}"])
+                     else [f"  - 남은 까닭: {_md_cell(_left_why(fx, u))}"] + ["  " + ln for ln in _left_decl_lines(fx, p.ga)])
             L[start + 1:start + 1] = lines
 
 
@@ -1805,6 +1807,35 @@ def _need_words(fx: _Facts, rows: list[Residual]) -> tuple[str, str]:
     return f"{_md_cell(need)} 이상", f"{_md_cell(need)} 이상으로 올려야 합니다(지금 {_md_cell(cur)})."
 
 
+def _strands_todo(r: Residual) -> tuple[str, str]:
+    """올린 버전 때문에 다른 아티팩트가 남아 되돌린 항목의 (이유, 해야 할 일)을 만든다.
+    이유는 i18n 규칙이 옮긴 문장이다. 첫 오류가 있으면 뒤에 붙인다.
+
+    Contract v2.1z-el rule 3b: the reason is `ko_text` of the detail (the i18n rule written against the exact English
+    sentence); the step says that sbmig never removes or replaces a dependency."""
+    f = r.facts or {}
+    # 남은 아티팩트의 이름을 모르면 자리표시자를 쓰지 않고 「그 라이브러리」라고만 쓴다
+    x = f"`{_md_cell(f['stranded'])}` " if f.get("stranded") else "그 "
+    text = i18n.ko_text(r.detail) or ko_display(r.detail)
+    err = f.get("error", "")
+    if err:
+        text += f" 첫 오류: `{_md_cell(err).replace('`', chr(39))}`"
+    via = _md_cell(f["via"]) if f.get("via") else ""
+    if "nothing manages" not in (r.detail or ""):
+        what = f"`{via}`의 버전을" if via else "버전을"
+        todo = (f"이 버전으로 올리려면 {x}라이브러리를 더 쓰지 않아도 되는지 담당 팀에서 확인해 주세요. 더 쓰지 않아도 되면 "
+                f"pom에서 그 의존성을 빼고 {what} 직접 올려 주세요. sbmig는 의존성을 빼거나 바꾸지 않습니다.")
+    elif via:
+        # 부모 pom이나 BOM을 올린 경우다. 무엇의 버전을 올릴지 이름을 쓴다
+        ver = f"`{_md_cell(f['stranded'])}`의 " if f.get("stranded") else "그 라이브러리의 "
+        todo = (f"{x}라이브러리를 계속 써야 하는지 담당 팀에서 확인해 주세요. 계속 써야 하면 pom에 {ver}버전을 직접 "
+                f"적은 뒤 `{via}`의 버전을 올려 주세요. sbmig는 의존성을 빼거나 바꾸지 않습니다.")
+    else:
+        todo = (f"{x}라이브러리를 계속 써야 하는지 담당 팀에서 확인해 주세요. 계속 써야 하면 pom에 그 라이브러리의 버전을 "
+                "직접 적은 뒤 버전을 올려 주세요. sbmig는 의존성을 빼거나 바꾸지 않습니다.")
+    return text, todo
+
+
 def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
     """조치하지 못한 항목 하나의 (조치하지 못한 이유, 해야 할 일)을 담당자가 읽을 문장으로 만든다.
 
@@ -1844,8 +1875,14 @@ def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
             return (f"읽지 못한 저장소가 있어({unread}) {need} 이상 버전이 있는지 확인하지 못했습니다.",
                     f"운영 담당자에게 저장소를 읽지 못했다고 알려 주세요({unread}). 저장소를 다시 읽을 수 있게 되면 "
                     "다시 실행해 주세요.")
-        text = (f"저장소에 {need} 이상 버전이 없습니다. 저장소에는 {top}까지 있습니다." if top
-                else "저장소에서 이 라이브러리의 버전 목록을 찾지 못했습니다.")
+        newest = _md_cell(f["newest"]) if f.get("newest") else ""
+        if newest:
+            # 저장소 목록의 가장 새 릴리스를 함께 쓴다. 목록의 끝이 그것과 다를 때만(사전 릴리스 등) 끝도 쓴다
+            text = (f"저장소에 {need} 이상 버전이 없습니다(저장소에 있는 가장 새 버전: {newest})."
+                    + (f" 저장소 목록에는 {top}까지 있습니다." if top and top != newest else ""))
+        else:
+            text = (f"저장소에 {need} 이상 버전이 없습니다. 저장소에는 {top}까지 있습니다." if top
+                    else "저장소에서 이 라이브러리의 버전 목록을 찾지 못했습니다.")
         return text, (f"저장소 담당자에게 {need} 이상 버전을 저장소에 올려 달라고 요청해 주세요. 올라온 뒤 다시 실행하면 "
                       "sbmig가 그 버전으로 올립니다.")
     if why == "only_major":
@@ -1893,6 +1930,8 @@ def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
             todo = ("되돌린 버전을 하나씩 올려 빌드해 보고, 어느 버전이 빌드를 깨뜨리는지 확인해 주세요. 첫 오류가 난 파일이 "
                     "쓰는 라이브러리부터 올려 보면 빠릅니다. 이 라이브러리의 고친 버전은 IVAS 담당자에게 확인해도 됩니다.")
         return (text + (f" 첫 오류: `{_md_cell(err).replace('`', chr(39))}`" if err else ""), todo)
+    if why == "strands_artifact":
+        return _strands_todo(r)
     if why == "no_hint_off":
         return ("IVAS가 고친 버전을 알려 주지 않았습니다. 서버 설정에 따라 이런 라이브러리는 자동으로 올리지 않습니다.",
                 _TODO["no_hint"])
@@ -2013,11 +2052,23 @@ def _mismatch_need_cell(fx: _Facts, rs: list[Residual]) -> str:
     return f"{_md_cell(need)} 이상" if need else "확인 필요"
 
 
-def _mismatch_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch) -> list[str]:
-    """IVAS 버전을 Maven 빌드에서 찾지 못한 라이브러리의 필요한 조치, 이유, 해야 할 일, IVAS가 찾은 위치 줄을 만든다."""
+def _mismatch_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch, declared: bool = False) -> list[str]:
+    """IVAS 버전을 Maven 빌드에서 찾지 못한 라이브러리의 필요한 조치, 이유, 해야 할 일, IVAS가 찾은 위치 줄을 만든다.
+    ``declared``면 빌드 대상에서 빠진 pom이 보고된 버전 그대로 선언했으니 그 파일을 쓰는지 확인하라고 쓴다.
+
+    Fix list 3, H3: `declared` (kinds `version` and `absent` only, `_declares_reported`) replaces the action and
+    the to-do with the file-first sentences; the reasons and the locations stay."""
     x, ys, need = _md_cell(mm.reported), _md_cell(", ".join(mm.resolved)), _need_of(fx, rs)
     used = f" Maven 빌드가 사용하는 버전: {ys}." if mm.resolved else ""
-    if mm.kind == "version":
+    head = f"빌드 대상에서 빠진 pom 파일이 이 라이브러리를 {x} 버전으로 선언하고 있습니다. 그 파일을 쓰는지 확인해야 합니다."
+    if declared and mm.kind == "version":
+        action = head + f" Maven 빌드가 사용하는 버전: {ys}."
+        todo = (f"아래 참고에 적힌 파일을 쓰고 있는지 확인해 주세요. 지금 사용하는 버전({ys})에도 같은 취약점이 있는지는 "
+                "IVAS 담당자에게 확인해 주세요.")
+    elif declared and mm.kind == "absent":
+        action = head + " Maven 빌드는 이 라이브러리를 사용하지 않습니다."
+        todo = "아래 참고에 적힌 파일을 쓰고 있는지 확인해 주세요."
+    elif mm.kind == "version":
         action = f"IVAS 담당자에게 이 라이브러리를 어느 파일에서 {x} 버전으로 찾았는지 확인해야 합니다." + used
         todo = (f"IVAS 담당자에게 {x} 버전이 검출된 위치를 확인해 주세요. 지금 사용하는 버전({ys})에도 같은 취약점이 "
                 "있는지 함께 확인해 주세요.")
@@ -2077,15 +2128,26 @@ def _ivas_locations(fx: _Facts, rs: list[Residual], cap: int = 5) -> list[str]:
 def _owner_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch | None = None) -> list[str]:
     """라이브러리 하나의 필요한 조치, 조치하지 못한 이유, 해야 할 일 줄을 만든다.
     ``mm``이 있으면 IVAS 쪽에서 확인할 일로 쓴다. 재검사가 그 라이브러리를 더 이상 보고하지 않았으면 그 사실을 덧붙인다."""
+    decl = _left_decl_lines(fx, rs[0].ga, _need_of(fx, rs))
+    declared = bool(decl and mm is not None and mm.kind in ("version", "absent")
+                    and _declares_reported(fx, rs[0].ga, mm.reported))
     if mm is not None:
-        out = _mismatch_lines(fx, rs, mm)
+        out = _mismatch_lines(fx, rs, mm, declared)
     else:
         out = [f"- 필요한 조치: {_need_words(fx, rs)[1]}"]
-        reasons = list(dict.fromkeys(_why_todo(x, fx) for x in rs))
-        for why, _todo in reasons:
-            out.append(f"- 조치하지 못한 이유: {_md_cell(why)}")
-        for todo in dict.fromkeys(t for _w, t in reasons):
-            out.append(f"- 해야 할 일: {_md_cell(todo)}")
+        labelled = list(dict.fromkeys((_put_back_where(fx, x) or _rows_where(x, rs), *_why_todo(x, fx)) for x in rs))
+        reasons = [(why, todo) for _where, why, todo in labelled]
+        for where, why, _todo in labelled:
+            out.append(f"- 조치하지 못한 이유{where}: {_md_cell(why)}")
+        todos = list(dict.fromkeys(t for _w, t in reasons))
+        if len(todos) > 1 and any(where for where, _why, _todo in labelled):
+            # 이유에 모듈을 붙인 블록에서 할 일이 서로 다르면 할 일에도 같은 모듈을 붙인다
+            for where, todo in dict.fromkeys((where, todo) for where, _why, todo in labelled):
+                out.append(f"- 해야 할 일{where}: {_md_cell(todo)}")
+        else:
+            for todo in todos:
+                out.append(f"- 해야 할 일: {_md_cell(todo)}")
+    out += decl
     keys = fx.lib_of(rs[0].ga)
     left = fx.groups.get("left")
     if keys and left is not None and not keys & left and not keys & (fx.groups.get("changed") or set()):
@@ -2758,6 +2820,140 @@ def _delivered(state: RemediationState, fx: _Facts) -> list[Proposal]:
     return out
 
 
+def left_out_line(state: RemediationState) -> str:
+    """루트 pom이 없는 프로젝트에서 이관처럼 빼고 빌드한 pom을 알리는 한국어 문장을 만든다. 없으면 빈 문자열이다.
+    할 일이 아니라 알아 두실 사실이다. 경로는 파일이라 폴더라고 부르지 않는다. 경로 바로 뒤에는 조사를 붙이지 않는다.
+
+    Contract v2.1z-el rule 1: each pom of `state.left_out` once, in this one sentence."""
+    poms = [str(p) for p in (getattr(state, "left_out", None) or []) if str(p)]
+    if not poms:
+        return ""
+    names = ", ".join(f"`{_md_cell(p)}`" for p in poms)
+    return ("프로젝트 맨 위에 pom.xml이 없어 빌드할 pom은 이관할 때와 같은 규칙으로 정했습니다. 그 규칙에서 빠진 다음 pom은 "
+            f"빌드하지 않았고 의존성도 확인하지 않았으며, 파일은 그대로 두었습니다: {names}")
+
+
+def left_out_declarations(state: RemediationState, paths: RunPaths) -> dict[str, list[tuple[str, str]]]:
+    """빌드 대상에서 빠진 pom마다 선언한 라이브러리를 읽는다. g:a 비교 키마다 (pom 경로, 버전)의 목록을 반환한다.
+    버전은 그대로 적힌 값일 때만 넣고 property 같은 식이면 빈 문자열이다. 읽지 못한 pom은 건너뛴다.
+
+    Fix list 1, F4: the `<dependency>` entries of the project, of `<dependencyManagement>` and of profiles (not those
+    of plugins), read with the remediation's encoding-safe pom reader (`inventory.parse_pom_file`) from
+    `accepted/` (the left-out poms are never changed). A g:a written as an expression is skipped."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    poms = [str(x) for x in (getattr(state, "left_out", None) or []) if str(x)]
+    if not poms:
+        return out
+    from .inventory import _kids, _local, _text, parse_pom_file
+    for rel in poms:
+        try:
+            pf = parse_pom_file(paths.accepted, os.path.dirname(rel) or ".")
+        except Exception:  # noqa: BLE001 - 읽지 못하면 아무 문장도 쓰지 않는다
+            log.debug("left-out pom %s not read", rel, exc_info=True)
+            continue
+        if not pf.ok:
+            continue
+        for dep in pf.root.iter():
+            if not isinstance(dep.tag, str) or _local(dep) != "dependency":
+                continue
+            par = dep.getparent()
+            grand = par.getparent() if par is not None else None
+            if par is None or _local(par) != "dependencies" or grand is None or \
+                    _local(grand) not in ("project", "dependencyManagement", "profile"):
+                continue
+            g = _text(next(iter(_kids(dep, "groupId")), None))
+            a = _text(next(iter(_kids(dep, "artifactId")), None))
+            if not g or not a or "${" in g or "${" in a:
+                continue
+            v = _text(next(iter(_kids(dep, "version")), None))
+            row = (rel, "" if "${" in v else v)
+            got = out.setdefault(ga_key(f"{g}:{a}"), [])
+            same = next((i for i, x in enumerate(got) if x[0] == rel), None)
+            if same is None:
+                got.append(row)
+            elif not got[same][1] and row[1]:
+                # 같은 pom 안에서는 버전이 그대로 적힌 줄이 이긴다(버전 없는 의존성 뒤의 dependencyManagement 항목)
+                got[same] = row
+    return out
+
+
+def _put_back_where(fx: "_Facts", r: Residual) -> str:
+    """되돌린 항목이 라이브러리 블록의 일부 모듈에만 해당하면 이유 머리에 붙일 「(`a`, `b` 모듈)」을 만든다. 아니면 빈 문자열이다.
+    같은 라이브러리의 올린 버전이 다른 모듈에 적용되어 있을 때만 붙인다.
+
+    Fix list F8: a `why=strands_artifact` residual whose modules leave out a module where a committed proposal of the same
+    g:a applies; every other residual, and a put-back covering every module of the block, gets "" (unchanged)."""
+    if (r.facts or {}).get("why") != "strands_artifact" or not r.modules:
+        return ""
+    mine = set(r.modules)
+    applied = {m for p in fx.committed if ga_key(p.ga) == ga_key(r.ga) for m in [*p.modules, *p.also_modules]}
+    if not applied - mine:
+        return ""
+    return "(" + ", ".join(f"`{_md_cell(m)}`" for m in sorted(mine)) + " 모듈)"
+
+
+def _declares_reported(fx: "_Facts", ga: str, reported: str) -> bool:
+    """빌드 대상에서 빠진 pom이 IVAS가 보고한 버전 그대로 이 라이브러리를 선언했으면 True를 반환한다."""
+    from .matching import same_version
+    return bool(reported) and any(v and same_version(v, reported) for _p, v in fx.left_decl.get(ga_key(ga)) or [])
+
+
+def _rows_where(r: Residual, rs: list[Residual]) -> str:
+    """같은 라이브러리 블록에 되돌린 항목과 다른 이유의 항목이 함께 있으면 이유 머리에 붙일 「(`a` 모듈)」을 만든다.
+    되돌린 항목은 다른 항목과 합치지 않으므로 이유마다 어느 모듈의 것인지 적는다. 아니면 빈 문자열이다.
+
+    Fix list 4, J1 rule 1: only for a block that holds a `why=strands_artifact` row next to a row with another
+    detail; every other block is unchanged."""
+    if not r.modules or not any((x.facts or {}).get("why") == "strands_artifact" for x in rs):
+        return ""
+    if len({x.detail for x in rs}) < 2:
+        return ""
+    return "(" + ", ".join(f"`{_md_cell(m)}`" for m in sorted(set(r.modules))) + " 모듈)"
+
+
+def _left_decl_lines(fx: "_Facts", ga: str, need: str = "") -> list[str]:
+    """라이브러리 블록에 붙일, 빌드 대상에서 빠진 pom에도 이 라이브러리가 선언되어 있다는 문장을 만든다. 없으면 빈 목록이다.
+    필요한 버전 이상을 그대로 적어 둔 pom은 넣지 않는다. 경로는 파일이라 파일이라고 부른다. 경로 바로 뒤에는 조사를 붙이지 않는다.
+
+    Fix list 2, G4b: with a known `need`, a row whose literal version is not older than it (`parse_version`, the
+    remediation's order) is left out; an unknown need or a version that is not literal keeps the row."""
+    rows = fx.left_decl.get(ga_key(ga)) or []
+    if need and re.fullmatch(r"[0-9][0-9A-Za-z.\-_]*", need):
+        from sbmig.build.repo_versions import parse_version
+        rows = [(pom, v) for pom, v in rows if not v or "${" in v or parse_version(v) < parse_version(need)]
+    if not rows:
+        return []
+    if len(rows) == 1:
+        pom, v = rows[0]
+        head = (f"빌드 대상에서 빠진 `{_md_cell(pom)}` 파일에도 이 라이브러리가 선언되어 있습니다"
+                + (f"(버전 {_md_cell(v)})." if v else "."))
+    else:
+        names = ", ".join(f"`{_md_cell(pom)}`" + (f"(버전 {_md_cell(v)})" if v else "") for pom, v in rows)
+        head = f"빌드 대상에서 빠진 {names} 파일에도 이 라이브러리가 선언되어 있습니다."
+    return [f"- 참고: {head} 이 실행은 그 파일을 바꾸지 않았습니다. 그 파일을 쓰고 있다면 버전을 직접 올려 주세요."]
+
+
+def left_out_mentions(state: RemediationState, paths: RunPaths) -> list[dict[str, str]]:
+    """영어 보고서에 쓸, 빌드 대상에서 빠진 pom이 선언한 보고된 라이브러리 목록을 만든다. 없으면 빈 목록이다.
+
+    The libraries the report explains: the residuals and the library findings of the final scan (the baseline scan
+    when there is none); one row per (pom, g:a), sorted."""
+    decl = left_out_declarations(state, paths)
+    if not decl:
+        return []
+    gas = {x.ga for x in state.residuals}
+    scan = _load_scan(paths, state.final_scan) or _load_scan(paths, state.baseline_scan)
+    for f in (scan.findings if scan is not None else []):
+        ident = str(getattr(f, "identifier", "") or "")
+        if ident.count(":") >= 1:
+            gas.add(":".join(ident.split(":")[:2]))
+    rows = []
+    for ga in sorted({g for g in gas if ga_key(g) in decl}, key=ga_key):
+        for pom, v in decl[ga_key(ga)]:
+            rows.append({"pom": pom, "ga": ga, **({"version": v} if v else {})})
+    return sorted(rows, key=lambda d: (d["pom"], ga_key(d["ga"])))
+
+
 def _unchanged_section(L: list[str], state: RemediationState, fx: _Facts) -> None:
     L.append("## 변경하지 않은 것")
     L.append("")
@@ -2767,6 +2963,9 @@ def _unchanged_section(L: list[str], state: RemediationState, fx: _Facts) -> Non
                  "바꿨습니다.")
     else:
         L.append("- 애플리케이션 소스와 프로젝트 구조(파일·폴더)는 변경하지 않았습니다.")
+    left_poms = left_out_line(state)
+    if left_poms:
+        L.append(f"- {left_poms}")
     left_out = bool(state.intake is not None and state.intake.build_output_files)
     # 빌드 산출물을 뺀 업로드인데 검사한 ZIP의 sha256이 원본과 같으면, 이전 버전이 원본 ZIP을 그대로 검사한 실행이다
     original_scanned = bool(left_out and fx.base is not None and state.intake is not None

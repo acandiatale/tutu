@@ -573,7 +573,10 @@ def test_the_kept_copy_of_a_tolerated_run_is_not_called_verified(tmp_path):
         RoundPlan(round=2, source_tree_hash="", policy_hash="",
                   proposals=[proposal(1, round=2, ga="example:other", old="2.0", new="2.1")])])
     maven = FakeMaven(outcomes=[False, False, False],
-                      logs=[javac_log(BASE_ERR), javac_log(BASE_ERR), unresolved_log("2.1")])
+                      # the round 2 proposal's OWN artifact cannot be found (a missing artifact that no proposal is about,
+                      # at a proposal's target, is put back instead: v2.1z-el rule 3b, test_strands_artifact.py)
+                      logs=[javac_log(BASE_ERR), javac_log(BASE_ERR),
+                            lambda p: unresolved_log("2.1")(p).replace("example:lib:jar:", "example:other:jar:")])
     out, _ = run(state, paths, make_components(scan=scan, plan=plan, maven=maven))
     assert out.status == FAILED and out.reason == "candidate_build_failed", out.message
     assert "the scanned delivery of an earlier round (its build was not confirmed) is kept as " \

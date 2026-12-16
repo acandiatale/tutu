@@ -479,7 +479,11 @@ class Inventory(Record):
     items: list[InventoryItem] = field(default_factory=list)
     complete: bool = True
     notes: list[str] = field(default_factory=list)
+    # 의존성을 구한 reactor 루트 폴더 목록이다. 최상위 pom이 있으면 비어 있고 JSON에 쓰지 않는다
+    # 계획도 같은 루트로 pom을 읽는다
+    roots: list[str] = field(default_factory=list)
     _nested = {"items": InventoryItem}
+    _omit_empty = ("roots",)
 
 
 # ---------------------------------------------------------------------------- 계획
@@ -801,6 +805,9 @@ class RemediationState(Record):
     # 이관의 최종 빌드 대상 폴더. 비어 있으면 루트에서 한 번 빌드한다
     # 루트 aggregator가 없는 MSA는 서비스마다 빌드한다(``maven.ServerMaven``의 ``targets``)
     build_targets: list[str] = field(default_factory=list)
+    # 루트 pom이 없는 프로젝트에서 이관처럼 빼고 빌드한 pom 경로. 빌드, 해석, 검사, 수정 어디에도 쓰지 않는다
+    # 비어 있으면 JSON에 넣지 않는다. 그래서 루트 pom이 있는 실행의 state는 예전과 같다
+    left_out: list[str] = field(default_factory=list)
     # True면 조치 전 빌드가 실패해도 검사와 조치를 이어 간다. 사내 프레임워크 프로젝트의 실행이다
     baseline_tolerated: bool = False
     # 빌드 산출물을 뺐을 때 조치 전 검사에 올린 original/scan-source.zip의 sha256. 처음 만들 때 기록한다
@@ -814,7 +821,7 @@ class RemediationState(Record):
     schema: int = SCHEMA
     _nested = {"intake": IntakeResult, "boundary": BoundaryFinding, "baseline_build": BuildOutcome,
                "rounds": RoundState, "delivery": DeliveryInfo, "residuals": Residual, "jdk": BuildJdk}
-    _omit_empty = ("scan_source_sha256", "flow")
+    _omit_empty = ("scan_source_sha256", "flow", "left_out")
     _omit_none = ("jdk",)
 
     @property
