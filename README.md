@@ -153,5 +153,6 @@ Tests: `python -m pytest -m "not integration"` (offline), `python -m pytest -m i
 | `docs/RUNBOOK.md` | installing and running in the company environment |
 | `docs/kb-map/` | the KB data map for the business team (`index.html` opens offline) |
 | `agent-doc/` | Korean document pack for in-house LLMs (diagnose runs, change the code) |
+| `docs/workflow/` | Korean hand-over documents: the migration and the remediation step by step, with the Python functions each step calls (rows checked by `tests/docs/test_workflow_docs.py`) |
 | `deploy/README.md` | container image, Kubernetes manifests, Job mode |
 | `fixtures/projects/README.md` | the test projects and their outcomes |
