@@ -1,6 +1,6 @@
-"""The image carries Amazon Corretto 8 beside Corretto 21 for the builds of the project as uploaded (v2.1z-dc).
+"""The build image carries Amazon Corretto 8 beside Corretto 21 for the builds of the project as uploaded (v2.1z-dc).
 
-The image is not built here; the Dockerfile is read as text the way test_v21zcg_image_jdk.py reads it. The version and
+The image is not built here; Dockerfile.build is read as text the way test_v21zcg_image_jdk.py reads it. The version and
 the checksums were read from the corretto/corretto-8 release page and computed from the two downloaded packages."""
 from __future__ import annotations
 

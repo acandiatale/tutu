@@ -3107,7 +3107,7 @@ class RunManager:
         # 파드가 시작하기 전에 중지해서 Job을 지운 실행이면 화면에 그 사실을 한 줄로 보여 준다
         if str(info.get("error") or "").startswith(STOP_BEFORE_START_ERROR):
             info["stop_reason_ko"] = STOP_BEFORE_START_KO
-        # 웹 파드와 빌드 파드의 이미지가 달라서 Worker가 거절한 실행이면 결과 칸에 한국어 문장을 보여 준다
+        # 웹 파드와 빌드 파드의 sbmig 빌드가 달라서 Worker가 거절한 실행이면 결과 칸에 한국어 문장을 보여 준다
         if contract.IMAGE_DIFFERS_HINT in str(info.get("error") or ""):
             info["abort_reason_ko"] = contract.IMAGE_DIFFERS_KO
         # 조치 재개 Job이 있으면 이관의 상태와 따로 보여 준다

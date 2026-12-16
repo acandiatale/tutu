@@ -43,3 +43,6 @@ deploy/k8s/30-secret.yaml
 **/.coverage
 **/.coverage.*
 **/htmlcov/
+# 작업 PC 의 Claude 설정과 로컬 실행 로그다. 이미지에 넣지 않는다
+**/.claude/
+**/out-*.log

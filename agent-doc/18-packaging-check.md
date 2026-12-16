@@ -40,7 +40,7 @@ Maven 호출은 모두 합쳐 `packaging_check.max_asis_builds`번까지다. 버
 ### 원래 빌드용 JDK (`build.asis_java_home`)
 
 Java 6, 7 수준의 프로젝트는 JDK 21에서 하나도 컴파일되지 않아 목록에 클래스가 없고, 정규화도 거절된다. `build.asis_java_home`에
-JDK(예: JDK 8, 이미지의 `/opt/java8`)를 주면 원래 빌드 두 가지(이 비교의 원래 빌드, 정규화의 증명 빌드)만 그 JDK로 한다.
+JDK(예: JDK 8, 빌드 이미지의 `/opt/java8`)를 주면 원래 빌드 두 가지(이 비교의 원래 빌드, 정규화의 증명 빌드)만 그 JDK로 한다.
 
 - 프로젝트의 Java 수준이 그 JDK 메이저 이하이거나 적혀 있지 않을 때만 쓴다. 수준은 분석이 pom마다 읽은 값
   (`release` / `source` / `target`, `maven.compiler.*`, `java.version`)과 접수의 as-is effective 속성 가운데 가장 높은 값이다.

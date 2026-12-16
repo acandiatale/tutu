@@ -680,3 +680,193 @@ def test_fake_registrants_has_the_same_public_methods():
     fake.down = True
     with pytest.raises(RegistryUnavailable):
         fake.person_of("run-1")
+
+
+# ── the wait at start (v2.1z-ej C1) ──────────────────────────────────────────────────────────────────────────────────
+NOT_LISTENING = "not-listening"
+
+
+class Server:
+    """A fake server whose answer to each new connection follows a script, then accepts.
+
+    A script item is NOT_LISTENING (the driver's error without SQLSTATE, as for a refused TCP connection) or a SQLSTATE
+    the server answers with (``57P03`` starting up, ``28P01`` wrong password)."""
+
+    def __init__(self, script: list[str], forever: str | None = None) -> None:
+        self.script = list(script)
+        self.forever = forever
+        self.db = Db()
+        self.clock = Clock()
+        self.sleeps: list[float] = []
+        self.on_sleep = None
+
+    def connect(self, settings):
+        assert settings is SETTINGS
+        self.db.connects += 1
+        answer = self.script.pop(0) if self.script else self.forever
+        if answer == NOT_LISTENING:
+            raise DriverError(f"Can't create a connection to host db.example.invalid {SECRET}")
+        if answer is not None:
+            raise DriverError({"S": "FATAL", "C": answer, "M": f"server says no {SECRET}"})
+        return FakeConn(self.db)
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.clock.now += seconds
+        if self.on_sleep is not None:
+            self.on_sleep()
+
+    def store(self) -> Registrants:
+        return Registrants(SETTINGS, connect=self.connect, clock=self.clock, sleep=self.sleep)
+
+
+def _store_lines(caplog) -> list[tuple[int, str]]:
+    return [(r.levelno, r.getMessage()) for r in caplog.records if r.name == R.__name__]
+
+
+WAITING = ("registrants: the database at db.example.invalid:5432/sbmig as sbmig_web does not answer yet: "
+           "waiting up to 45s")
+
+
+def test_constants_of_the_wait():
+    assert R.START_WAIT_S == 45.0 and R.START_RETRY_S == 1.0 and R.STARTING_UP == "57P03"
+    assert inspect.signature(Registrants.start).parameters["wait_s"].default == 0.0
+    assert inspect.signature(FakeRegistrants.start).parameters["wait_s"].default == 0.0
+
+
+def test_wait_nothing_listens_three_tries_then_ready(caplog):
+    srv = Server([NOT_LISTENING] * 3)
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s=45) is True
+    assert srv.db.connects == 4 and srv.sleeps == [1.0, 1.0, 1.0] and srv.clock.now == 1003.0
+    assert _store_lines(caplog) == [(logging.INFO, WAITING)]
+    assert store._retry_at is None
+    store.record("run-1", "person-a")                 # no back-off: the store answers at once
+    assert SECRET not in caplog.text
+
+
+def test_wait_nothing_listens_for_the_whole_wait(caplog):
+    srv = Server([], forever=NOT_LISTENING)
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s=45) is False
+    assert srv.clock.now - 1000.0 == 45.0, "the wait ends when wait_s has passed by the injected clock"
+    assert srv.db.connects == 46 and srv.sleeps == [1.0] * 45
+    lines = _store_lines(caplog)
+    assert lines[0] == (logging.INFO, WAITING)
+    # the last failure is logged as without a wait: one WARNING, and it starts the back-off
+    assert [lv for lv, _ in lines] == [logging.INFO, logging.WARNING]
+    assert lines[1][1].startswith("registrants: cannot ask the registry at db.example.invalid:5432/sbmig as "
+                                  "sbmig_web (DriverError -)")
+    with pytest.raises(RegistryUnavailable):
+        store.ping()
+    assert srv.db.connects == 46
+    assert SECRET not in caplog.text and "Can't create" not in caplog.text
+
+
+def test_wait_ends_at_once_on_a_wrong_password(caplog):
+    srv = Server(["28P01"])
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s=45) is False
+    assert srv.db.connects == 1 and srv.sleeps == []
+    lines = _store_lines(caplog)
+    assert len(lines) == 1 and lines[0][0] == logging.WARNING and "(DriverError 28P01)" in lines[0][1]
+
+
+def test_wait_ends_at_once_on_another_answer_after_waiting_began(caplog):
+    srv = Server([NOT_LISTENING, "57P03", "3D000"])
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s=45) is False
+    assert srv.db.connects == 3 and srv.sleeps == [1.0, 1.0]
+    assert [lv for lv, _ in _store_lines(caplog)] == [logging.INFO, logging.WARNING]
+    assert "(DriverError 3D000)" in caplog.text
+
+
+def test_wait_starting_up_twice_then_ready(caplog):
+    srv = Server(["57P03", "57P03"])
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s=45) is True
+    assert srv.db.connects == 3 and srv.sleeps == [1.0, 1.0]
+    assert _store_lines(caplog) == [(logging.INFO, WAITING)]
+    assert srv.db.tables and srv.db.index
+
+
+@pytest.mark.parametrize("wait_s", [0, 0.0, -5, float("nan"), float("inf"), None, "x"])
+def test_no_wait_tries_once_as_before(caplog, wait_s):
+    srv = Server([], forever=NOT_LISTENING)
+    store = srv.store()
+    with caplog.at_level(logging.DEBUG, logger=R.__name__):
+        assert store.start(wait_s) is False
+    assert srv.db.connects == 1 and srv.sleeps == []
+    assert [lv for lv, _ in _store_lines(caplog)] == [logging.WARNING]
+
+
+def test_no_wait_by_default_and_a_working_connection_only_pings():
+    srv = Server([NOT_LISTENING])
+    store = srv.store()
+    assert store.start() is False and srv.db.connects == 1 and srv.sleeps == []
+    srv.clock.now += R.RETRY_AFTER_S
+    assert store.start(wait_s=45) is True and srv.db.connects == 2
+    before = len(srv.db.statements)
+    assert store.start(wait_s=45) is True
+    assert srv.db.connects == 2 and [s for s, _ in srv.db.statements[before:]] == [R.SQL_PING]
+
+
+def test_the_last_try_is_at_the_deadline_and_a_short_rest_is_slept_short():
+    srv = Server([], forever=NOT_LISTENING)
+    store = srv.store()
+    assert store.start(wait_s=2.5) is False
+    assert srv.sleeps == [1.0, 1.0, 0.5] and srv.db.connects == 4 and srv.clock.now == 1002.5
+
+
+def test_a_slow_failing_try_counts_towards_the_deadline():
+    srv = Server([], forever=NOT_LISTENING)
+    real = srv.connect
+
+    def slow(settings):
+        srv.clock.now += R.TIMEOUT_S              # the driver waited for its timeout
+        return real(settings)
+
+    store = Registrants(SETTINGS, connect=slow, clock=srv.clock, sleep=srv.sleep)
+    assert store.start(wait_s=10) is False
+    assert srv.clock.now - 1000.0 <= 10 + R.TIMEOUT_S
+    assert srv.db.connects == 3                     # tries at 0, 4, 8 (each 3 s plus 1 s rest); 12 > 10 ends it
+
+
+def test_the_lock_is_free_while_sleeping_and_a_request_that_connected_ends_the_wait():
+    srv = Server([NOT_LISTENING, NOT_LISTENING], forever=None)
+    store = srv.store()
+    seen: list[bool] = []
+
+    def during_sleep():
+        free = store._lock.acquire(blocking=False)
+        seen.append(free)
+        if free:
+            store._lock.release()
+        if len(seen) == 1:
+            srv.script.clear()                      # the engine is up now
+            store.ping()                            # a request connects first
+
+    srv.on_sleep = during_sleep
+    assert store.start(wait_s=45) is True
+    assert seen == [True] and srv.db.connects == 2
+    assert [s for s, _ in srv.db.statements][-1] == R.SQL_PING
+
+
+def test_a_request_failing_during_the_wait_does_not_stop_the_wait():
+    srv = Server([NOT_LISTENING] * 3)
+    store = srv.store()
+
+    def during_sleep():
+        if srv.sleeps == [1.0]:
+            with pytest.raises(RegistryUnavailable):
+                store.ping()                        # fails on its own fresh connection: the back-off starts
+
+    srv.on_sleep = during_sleep
+    assert store.start(wait_s=45) is True
+    assert store._retry_at is None, "a successful start clears a back-off a request started"
+    store.ping()

@@ -115,6 +115,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -482,6 +483,23 @@ async def _stream(events: Iterator[tuple[str, Any]]) -> AsyncIterator[bytes]:
                 pass
 
 
+# 업로드를 이 서버가 직접 실행하는데 git이 없을 때 시작 로그에 남기는 경고
+NO_GIT_WARNING = ("web: this server runs uploads itself (%s mode) but no git is on PATH: no upload can run here; "
+                  "the web image is made for Job dispatch mode (SBMIG_WEB_MODE=k8s-job)")
+
+
+def warn_without_git(mode: str) -> None:
+    """이 서버가 업로드를 직접 실행하는 방식인데 git이 없으면 경고 한 줄을 남긴다.
+    서버는 그대로 뜬다. Job 방식이면 git을 찾지 않는다.
+
+    The web image holds no git, JDK or Maven: only a server in k8s-job mode runs no pipeline itself. A server used
+    only to look at finished runs must keep starting, so this is a WARNING line, never a refusal."""
+    if mode == "k8s-job":
+        return
+    if shutil.which("git") is None:
+        log.warning(NO_GIT_WARNING, mode)
+
+
 def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int | None = None,
                token: str | None = None, default_configs: list[str] | None = None,
                open_network: bool | None = None, mode: str | None = None, job_client: Any = None,
@@ -508,6 +526,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         default_configs = [c.strip() for c in os.environ.get(CONFIGS_ENV, "").split(",") if c.strip()]
     mgr = RunManager(Path(out_dir), Path(repo_root), default_configs=default_configs, mode=mode, job_client=job_client,
                      max_parallel=max_parallel)
+    warn_without_git(mgr.effective_mode)
     # 취약점 조치는 이관과 같은 기본 설정을 쓴다. in-process에서만 이 프로세스의 작업 스레드로 실행한다.
     # Job 모드에서는 빌드 파드가 실행한 결과를 보여 주고 재개 요청만 받는다
     from sbmig.remediations.api import create_router as create_remediation_router
@@ -562,13 +581,15 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         log.info("sbmig web UI shut down: %s", info)
 
     async def _start_registry() -> None:
-        # 시작할 때 한 번 접속해 본다. 닿지 않아도 서버는 뜨고, 등록자 기록이 필요한 요청만 거부한다
+        # 시작할 때 접속해 본다. 데이터베이스가 아직 뜨는 중이면 START_WAIT_S초까지 기다린다
+        # 닿지 않아도 서버는 뜨고, 등록자 기록이 필요한 요청만 거부한다
+        # 기다리는 일은 작업 스레드에서 하므로 이벤트 루프를 막지 않는다
         # 시작 줄에는 호스트, 포트, 데이터베이스, 계정만 남긴다. 비밀번호는 describe에 없다
         settings_obj = getattr(store, "_settings", None)
         what = settings_obj.describe() if isinstance(settings_obj, RegistrantSettings) else type(store).__name__
         log.info("registrants: registry on (%s, person = answer item %d)", what, sso_settings.person_item)
         try:
-            ready = await run_in_threadpool(store.start)
+            ready = await run_in_threadpool(store.start, registry.START_WAIT_S)
         except Exception as e:  # noqa: BLE001 - start는 예외를 던지지 않는다. 던져도 서버는 띄우고 요청만 거부한다
             ready, why = False, type(e).__name__
         else:

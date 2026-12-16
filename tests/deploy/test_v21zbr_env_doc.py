@@ -66,3 +66,40 @@ def test_env_md_names_every_variable_the_web_pod_sets_per_job():
     assert len(RUN_ENV) >= 10
     missing = [n for n in RUN_ENV if not re.search(rf"`{re.escape(n)}`", doc)]
     assert not missing, missing
+
+
+def _env_section(number: int) -> str:
+    doc = ENV_DOC.read_text(encoding="utf-8")
+    start = doc.index(f"\n## {number}. ")
+    end = doc.find("\n## ", start + 1)
+    return doc[start:] if end < 0 else doc[start:end]
+
+
+def _web_pod_containers() -> dict[str, dict]:
+    deploy = next(d for d in yaml.safe_load_all((K8S / "40-deployment.yaml").read_text(encoding="utf-8"))
+                  if d and d["kind"] == "Deployment")
+    return {c["name"]: c for c in deploy["spec"]["template"]["spec"]["containers"]}
+
+
+def test_env_md_section_10_gives_every_value_of_the_db_container_as_the_manifest_sets_it():
+    """The database runs as the `db` container of the web pod: ENV.md section 10 is its table, row by row, with the
+    literal value or the Secret and key the manifest names."""
+    section = _env_section(10)
+    rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([A-Z_]+)` \| ([^|]+)\|", section, re.M)}
+    for entry in _web_pod_containers()["db"]["env"]:
+        name = entry["name"]
+        assert name in rows, name
+        if "value" in entry:
+            assert f"`{entry['value']}`" in rows[name], (name, rows[name])
+        elif "fieldRef" in entry["valueFrom"]:
+            assert f"`{entry['valueFrom']['fieldRef']['fieldPath']}`" in rows[name], (name, rows[name])
+        else:
+            ref = entry["valueFrom"]["secretKeyRef"]
+            assert f"Secret `{ref['name']}` 의 `{ref['key']}`" in rows[name], (name, rows[name])
+
+
+def test_env_md_section_11_gives_the_host_the_agent_container_connects_to():
+    agent = {e["name"]: e for e in _web_pod_containers()["agent"]["env"]}
+    section = _env_section(11)
+    (row,) = [ln for ln in section.splitlines() if ln.startswith("| `SBMIG_WEBDB_HOST` |")]
+    assert f"| `{agent['SBMIG_WEBDB_HOST']['value']}` |" in row, row

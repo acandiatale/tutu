@@ -17,9 +17,10 @@ spec:
   storageClassName: nfs-csi
 # .m2(Maven 로컬 저장소)가 NFS 에서 너무 느리면 .m2 만 따로 볼륨을 주고 40 과 81 에 같은 경로 /data/.m2 로 마운트한다
 ---
-# PostgreSQL(60-postgres.yaml)의 데이터. 60 과 따로 두어서, 60 을 내려도 데이터가 남는다. 이 PVC 를 지우면 DB 의 데이터가 없어진다.
+# PostgreSQL 의 데이터. 웹 파드(40-deployment.yaml)의 db 컨테이너만 /pgdata 에 마운트하고, 데이터 폴더는 /pgdata/main 이다.
+# 40 과 따로 두어서, 40 을 내려도 데이터가 남는다. 이 PVC 를 지우면 DB 의 데이터가 없어진다.
 # 저장소 클래스는 위와 같은 회사 값 `nfs-csi` 다. DB 는 파드 하나만 쓰므로 ReadWriteOnce 로 둔다.
-# ReadWriteOnce 는 NFS 에서 두 파드가 같이 여는 것을 막아 주지 않는다. 막는 것은 60 의 StatefulSet(replicas 1)이다.
+# ReadWriteOnce 는 NFS 에서 두 파드가 같이 여는 것을 막아 주지 않는다. 막는 것은 40 의 replicas 1 과 Recreate 다(앞 파드가 사라진 뒤에 새 파드가 뜬다).
 # NFS 에 DB 를 둘 때 인프라팀에 확인할 것(PostgreSQL 설명서):
 #   - 마운트 옵션이 hard 일 것. 설명서가 꼭 필요하다고 하는 것은 이것 하나다. soft 면 네트워크가 잠깐 끊길 때 DB 가 I/O 오류를 낸다.
 #   - NFS 서버의 export 가 sync 일 것. 설명서가 꼭 쓰라고 권한다. 아니면 서버가 꺼질 때 데이터가 깨질 수 있다.

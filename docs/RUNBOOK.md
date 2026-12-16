@@ -243,7 +243,7 @@ Symptoms an operator meets and where to look:
 | `blocked:repository_unreachable` in `attn`, BLOCKED `repository_unreachable` | a repository did not answer (time-out, refused or reset connection, unknown host, no route, PKIX, 5xx): `<g:a:v> could not be downloaded: the repository did not answer (<repos>)`. No LLM try, nothing credited in the KB (`loop.blocked_policy.repository_unreachable: 0`). Not a project problem: check the repository and the network, then rerun. A 401 / 403 or a "not found" answer keeps its own reason |
 | flag `framework-unchecked`, Handover "framework check could not run (…)" | the framework check could read neither the parent pom (no as-is effective pom) nor the dependency tree, and found nothing; the run went on in full scope. If the project uses the in-house framework, do not use the result: fix the repository / settings and rerun (journal `framework_check`) |
 | `run aborted: ZIP refused: …` (exit 3) | journal `intake_refused`; the sentence names the `intake.*` limit that was exceeded |
-| a web run refused at once, 「웹 파드와 빌드 파드가 서로 다른 이미지로 실행되고 있어 …」 | the image was pushed and the web pod not restarted: §5 |
+| a web run refused at once, 「웹 파드와 빌드 파드의 프로그램 버전이 서로 달라 …」 | the two images were not built from the same checkout, or they were pushed and the web pod not restarted: §5 |
 | upload answers HTTP 507 / HTTP 403 `cross-site request refused: …` | §5 |
 | `remediation=FAILED`, `the round <r> candidate could not be put back to its expected state after the build (<n> path(s), first: <p>: <ErrorType>); nothing of this round was delivered` (report: 「라운드 <r>의 수정본을 빌드 뒤 원래 상태로 되돌리지 못해 …」) | The build (or a later Maven call) changed a manifest path of the candidate and sbmig could not write it back, even after making its folders writable once. Journal `candidate_sync_failed` / `candidate_not_restored` name the first 5 paths and error types; look at the permissions / owner of `remediation/rounds/<r>/candidate/<p>` (a plugin that leaves read-only files, a file owned by another user on the volume). Nothing of that round was committed or delivered; an earlier round's verified `result.zip` stays. Fix the cause, then upload the project again |
 | `remediation=FAILED`, `the result ZIP of round <r> could not be written (<ErrorType>: …); delivery/result.zip is still the result ZIP of round <k>` (or `no result ZIP exists; the original is preserved as original/source.zip`; report: 「라운드 <r>의 결과 ZIP을 쓰지 못했습니다(…).」) | Writing the new result ZIP failed (full disk, a read-only or foreign-owned `remediation/delivery/`). Nothing was replaced: `delivery/result.zip`, `delivery.json` and the state still describe the ZIP the sentence names (round 0 = the unchanged project). Journal `delivery_not_written` (`round`, `error`, `kept_round`). Free space or fix the folder's owner, then upload the project again. Leftover `delivery/.result.next.zip` / `.result.next.json` after a pod was killed are cleaned up (or the swap completed) by the next entry of that run folder; never remove or rename them by hand while a run holds the folder |
@@ -401,17 +401,19 @@ sbmig clean --fleet out\fleet --older-than 7 --keep-failed --dry-run
   <VAR> from the environment`); the environment still wins over the yml files.
 - **Containers / Kubernetes**: `deploy/README.md` — the image, the web pod, and `sbmig serve --mode k8s-job`
   (one build Job per upload, up to `SBMIG_JOB_MAX_PARALLEL` at a time, the shared file KB, env pins). Operator rule:
-  image only → build, push, restart the web pod; `20-configmap.yaml` → apply it, restart the web pod;
-  `40-deployment.yaml` → apply it; `81-web-job.template.yaml` → build and push the image, restart the web pod (the web
-  pod reads the image's copy `/app/deploy/k8s/81-web-job.template.yaml`, filled in the checkout the image is built
+  images only → build and push BOTH (the web image and the build image, from the same checkout), restart the web pod;
+  `20-configmap.yaml` → apply it, restart the web pod;
+  `40-deployment.yaml` → apply it; `81-web-job.template.yaml` → build and push the web image, restart the web pod (the web
+  pod reads the web image's copy `/app/deploy/k8s/81-web-job.template.yaml`, filled in the checkout the images are built
   from; a value still containing `CHANGE_ME` stops the web pod at startup with `MIGRATION_TEMPLATE_INVALID`; a cluster
   that must change the template without a new image mounts it as a ConfigMap and sets `SBMIG_JOB_TEMPLATE`, then
   re-creates that ConfigMap instead). Build pods pull at start, so **after pushing an image restart the web pod**. The build identity is
   `sbmig version` (`0.1.0+<12 hex>`, a digest of `sbmig/**/*.py`, `config/*.yml` and `knowledge/**`); the Main that
   creates a Job records its config digests and version in `control/state.json`, and a build pod that differs refuses to
   run (exit 3, journal `worker_refused`, "config <name> differs between the web pod and the build pod" / "sbmig version
-  differs: web pod <v>, build pod <v>" + "the web pod and the build pod run different images: restart the web pod after
-  pushing an image (and upload the project again)"; the page shows the Korean sentence). A run uploaded between the push
+  differs: web pod <v>, build pod <v>" + "the web pod and the build pod run different builds of sbmig: build and push the web image
+  and the build image from the same checkout, then restart the web pod (and upload the project again)"; the page shows
+  the Korean sentence). A run uploaded between the push
   and the restart has to be uploaded again; runs that waited in line across the restart and remediation resumes of runs
   an older image made are accepted when the two pods agree now. Operations summary for in-house LLMs:
   `agent-doc/09-deploy-and-ops.md`.
@@ -429,7 +431,7 @@ ignored: the approval step of the vulnerability remediation was removed (every p
 remove it`; for the variable `config: env override SBMIG_*__*: remediation.require_approval is ignored: …`), and the
 variable is left out of the web pod / build pod environment comparison. Clean-up on a cluster: delete the key from
 ConfigMap `sbmig-env` if it is there (apply 20, restart the web pod) and delete its forward line from the cluster's own
-copy of `81-web-job.template.yaml` (rebuild and push the image). A remediation an older version left waiting for approval
+copy of `81-web-job.template.yaml` (rebuild and push the web image). A remediation an older version left waiting for approval
 is shown as ended without the word 승인 anywhere on the page (nothing in 「지난 실행」; opened: 「조치 미완료」 and 「이 실행의 취약점 조치는 끝나지 않았습니다. 프로젝트를 다시 올리면 끝까지 진행합니다.」);
 its files stay downloadable, a resume is refused (409): upload the project again. Files
 go to `<run dir>/remediation/`; the outcome never changes the migration's exit code and is appended to `SBMIG-RESULT`

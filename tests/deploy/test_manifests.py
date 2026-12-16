@@ -40,8 +40,12 @@ def _docs(path: Path) -> list[dict]:
 
 
 def _container(path: Path) -> dict:
+    """The container that runs sbmig: the only one of a Job, `agent` of the web pod (its `db` runs PostgreSQL)."""
     doc = next(d for d in _docs(path) if d["kind"] in ("Deployment", "Job"))
     containers = doc["spec"]["template"]["spec"]["containers"]
+    if doc["kind"] == "Deployment":
+        assert [c["name"] for c in containers] == ["agent", "db"]
+        return containers[0]
     assert len(containers) == 1
     return containers[0]
 
@@ -146,8 +150,9 @@ def test_web_pod_env_beats_a_pc_tested_yml(tmp_path: Path, monkeypatch):
     assert load_config(PACKAGE_ROOT / "config" / "artifacts.local-e2e.yml", pc).llm.record_dir == "/data/llm-records"
 
 
-def test_the_image_build_can_require_the_company_config():
-    text = (PACKAGE_ROOT / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
+@pytest.mark.parametrize("dockerfile", ["Dockerfile.web", "Dockerfile.build"])
+def test_the_image_build_can_require_the_company_config(dockerfile: str):
+    text = (PACKAGE_ROOT / "deploy" / "docker" / dockerfile).read_text(encoding="utf-8")
     copy_at = text.index("COPY --chown=sbmig:sbmig ${APP_DIR}/ /app/")
     arg_at = text.index("ARG REQUIRE_CONFIG=\n")
     assert arg_at > copy_at and 'test -f "/app/config/$f"' in text[arg_at:] and "exit 1" in text[arg_at:]
@@ -307,7 +312,7 @@ def test_the_web_pod_reads_the_job_template_from_its_own_image():
         assert alt in text, alt
     # the default path the code reads is the shipped 81, under /app in the image
     assert DEFAULT_TEMPLATE == "deploy/k8s/81-web-job.template.yaml" and (PACKAGE_ROOT / DEFAULT_TEMPLATE) == WEB_JOB
-    docker = (PACKAGE_ROOT / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    docker = (PACKAGE_ROOT / "deploy" / "docker" / "Dockerfile.web").read_text(encoding="utf-8")    # the web pod's image
     assert "COPY --chown=sbmig:sbmig ${DEPLOY_DIR}/ /app/deploy/" in docker and "WORKDIR /app" in docker
     assert "ARG DEPLOY_DIR=deploy" in docker and "PYTHONPATH=/app" in docker
     for ignore in (PACKAGE_ROOT / ".dockerignore", PACKAGE_ROOT / "deploy" / "docker" / "root.dockerignore.example"):
@@ -574,3 +579,108 @@ def test_the_web_rbac_role_lists_pod_events_for_the_pending_notice():
     # a web-pod setting only: not a Job template line, not an env pin
     assert PENDING_NOTICE_ENV not in (K8S / "81-web-job.template.yaml").read_text(encoding="utf-8")
     assert f"| `{PENDING_NOTICE_ENV}` | `300`" in (PACKAGE_ROOT / "deploy" / "ENV.md").read_text(encoding="utf-8")
+
+
+# ── v2.1z-ej: two images (web / build), PostgreSQL as the container `db` of the web pod ─────────────────────────────────
+WEB_IMAGE = "CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG"
+BUILD_IMAGE = "CHANGE_ME_REGISTRY/sbmig-build:CHANGE_ME_TAG"
+DATABASE_WORDS = ("POSTGRES", "PGDATA", "SBMIG_WEBDB", "sbmig-db", "sbmig-web-db", "5432", "run-postgres", "db-data", "SBMIG_POD_UID")
+
+
+def _web_containers() -> dict[str, dict]:
+    return {c["name"]: c for c in _spec(WEB)["containers"]}
+
+
+def _cpu_millis(value: str | int) -> int:
+    text = str(value)
+    return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
+
+
+def test_both_containers_of_the_web_pod_run_the_web_image_and_the_job_templates_the_build_image():
+    containers = _web_containers()
+    assert containers["agent"]["image"] == containers["db"]["image"] == WEB_IMAGE
+    assert {c["imagePullPolicy"] for c in containers.values()} == {"Always"}
+    # the same line twice: one edit by hand that misses one of them is caught here
+    lines = [ln.split("#", 1)[0].strip() for ln in WEB.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("image:")]
+    assert lines == [f"image: {WEB_IMAGE}"] * 2
+    for path in (BUILD_JOB, WEB_JOB):
+        assert _container(path)["image"] == BUILD_IMAGE, path.name
+        assert _container(path)["imagePullPolicy"] == "Always", path.name
+
+
+def test_the_default_container_annotation_names_the_agent():
+    pod = next(d for d in _docs(WEB) if d["kind"] == "Deployment")["spec"]["template"]
+    name = pod["metadata"]["annotations"]["kubectl.kubernetes.io/default-container"]
+    assert name == "agent" and name in _web_containers()
+
+
+def test_the_agent_reaches_the_database_on_localhost_and_never_sees_its_files_or_its_administrator():
+    agent = _web_containers()["agent"]
+    env = {e["name"]: e for e in agent["env"]}
+    assert env["SBMIG_WEBDB_HOST"]["value"] == "127.0.0.1"
+    assert env["SBMIG_WEBDB_PASSWORD"]["valueFrom"] == {"secretKeyRef": {"name": "sbmig-web-db", "key": "PASSWORD"}}
+    assert "POSTGRES_PASSWORD" not in env and "PGDATA" not in env and "SBMIG_POD_UID" not in env
+    assert not [m for m in agent["volumeMounts"] if m["name"] == "db-data"]
+    assert not [r for r in agent.get("envFrom") or [] if "sbmig-db" in str(r)]
+
+
+def test_the_db_container_gets_nothing_of_the_agent():
+    db = _web_containers()["db"]
+    assert "envFrom" not in db
+    assert [m["name"] for m in db["volumeMounts"]] == ["db-data"]
+    assert "readinessProbe" not in db and "startupProbe" not in db
+    names = {e["name"] for e in db["env"]}
+    assert names == {"POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD", "PGDATA", "SBMIG_WEBDB_PASSWORD", "SBMIG_POD_UID"}
+    assert not {"KUBECONFIG", "SBMIG_KB__DIR"} & names
+
+
+def test_the_web_pod_still_asks_for_the_company_size_split_between_its_containers():
+    """Company value (2026-11-12): every pod CPU 2 / 8Gi, requests = limits. The web pod's value is the sum."""
+    containers = _web_containers()
+    for c in containers.values():
+        assert c["resources"]["requests"] == c["resources"]["limits"], c["name"]
+    cpu = sum(_cpu_millis(c["resources"]["requests"]["cpu"]) for c in containers.values())
+    memory = sum(_memory_gi_value(c["resources"]["requests"]["memory"]) for c in containers.values())
+    assert (cpu, memory) == (2000, 8)
+    assert containers["agent"]["resources"]["requests"] == {"cpu": "1500m", "memory": "7Gi"}
+    assert containers["db"]["resources"]["requests"] == {"cpu": "500m", "memory": "1Gi"}
+
+
+def _memory_gi_value(value: str) -> int:
+    assert value.endswith("Gi"), value
+    return int(value[:-2])
+
+
+@pytest.mark.parametrize("path", [CONFIGMAP, BUILD_JOB, WEB_JOB], ids=lambda p: p.name)
+def test_nothing_about_the_database_is_in_the_configmap_or_the_job_templates(path: Path):
+    """A build pod never connects; sbmig-env is read by Job pods too. Comments included: a commented line is one
+    keystroke from active."""
+    text = path.read_text(encoding="utf-8")
+    assert not [w for w in DATABASE_WORDS if w in text], path.name
+    parsed = yaml.safe_dump_all(_docs(path))
+    assert not [w for w in DATABASE_WORDS if w in parsed], path.name
+
+
+def test_the_worker_template_still_passes_the_web_pods_startup_check():
+    from sbmig.web.k8s import validate_worker_template
+    data = validate_worker_template(WEB_JOB, Path("/data/out"), allow_placeholders=True)
+    assert data["spec"]["template"]["spec"]["containers"][0]["image"] == BUILD_IMAGE
+
+
+def test_the_web_service_keeps_routing_to_the_one_web_pod_while_db_is_not_running():
+    """One web pod (replicas 1, Recreate): a `db` container in back-off makes the pod NotReady, and without
+    `publishNotReadyAddresses` the Service would drop its only endpoint (measured on k3s, v2.1z-ej). The port stays
+    NAMED: a Job pod carries `app: sbmig` but no port `http`, so it never becomes an endpoint."""
+    (service,) = [d for d in _docs(K8S / "50-service.yaml") if d["kind"] == "Service"]
+    spec = service["spec"]
+    assert service["metadata"]["name"] == "sbmig"
+    assert spec.get("publishNotReadyAddresses") is True
+    assert spec["selector"] == {"app": "sbmig"}
+    assert spec["ports"] == [{"name": "http", "port": 8765, "targetPort": "http"}]
+    deploy = next(d for d in _docs(WEB) if d["kind"] == "Deployment")
+    assert deploy["spec"]["replicas"] == 1 and deploy["spec"]["strategy"] == {"type": "Recreate"}
+    assert all(deploy["spec"]["template"]["metadata"]["labels"].get(k) == v for k, v in spec["selector"].items())
+    named = {n: {p["name"] for p in c.get("ports") or []} for n, c in _web_containers().items()}
+    assert [n for n, ports in named.items() if "http" in ports] == ["agent"]
+    for path in (BUILD_JOB, WEB_JOB):
+        assert "http" not in {p.get("name") for p in _container(path).get("ports") or []}, path.name

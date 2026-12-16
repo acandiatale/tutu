@@ -400,7 +400,7 @@ flowchart LR
 
 - 다른 웹 사이트의 페이지가 보낸 요청(GET / HEAD / OPTIONS 가 아니고 `Sec-Fetch-Site: cross-site` 이거나 `Origin` 호스트가 다름)은 토큰 검사보다 먼저 403 으로 거절합니다.
 - 업로드는 본문을 받기 전에 출력 볼륨 여유를 봅니다(`fleet.min_free_gb` 5 GB 미만이면 HTTP 507). 오래된 실행 폴더를 지우는 것은 없습니다(`sbmig clean` 은 손으로, 끝난 실행의 사본·업로드만).
-- 빌드 식별값 `sbmig version`(`0.1.0+<12자>`)과 설정 파일 digest 는 Job 을 만드는 웹 파드가 `control/state.json` 에 적고, 빌드 파드가 다르면 돌지 않습니다(exit 3, 화면 「웹 파드와 빌드 파드가 서로 다른 이미지로 …」). 이미지를 올린 뒤에는 웹 파드를 재시작하고, 그사이 올린 프로젝트는 다시 올립니다.
+- 빌드 식별값 `sbmig version`(`0.1.0+<12자>`)과 설정 파일 digest 는 Job 을 만드는 웹 파드가 `control/state.json` 에 적고, 빌드 파드가 다르면 돌지 않습니다(exit 3, 화면 「웹 파드와 빌드 파드의 프로그램 버전이 서로 달라 …」). 웹 이미지와 빌드 이미지는 같은 체크아웃에서 함께 만들어 올립니다. 올린 뒤에는 웹 파드를 재시작하고, 그사이 올린 프로젝트는 다시 올립니다.
 
 Main ↔ Worker 의 파일·종료 코드·멈춤·복구 약속: `docs/v2/JOB-RUN-STATE-CONTRACT-KO.md`. 매니페스트와 운영: `deploy/README.md`.
 

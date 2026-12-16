@@ -252,9 +252,10 @@ def _invalid(reason: str) -> K8sError:
 
 
 # 템플릿을 읽지 못하거나 채우지 않았을 때 운영자에게 보여 주는 조치 안내
-TEMPLATE_HINT = (f"the web pod reads the image's copy {DEFAULT_TEMPLATE} unless {TEMPLATE_ENV} names another file: fill "
-                 f"{DEFAULT_TEMPLATE} in the checkout the image is built from, build and push the image and restart the web "
-                 f"pod, or point {TEMPLATE_ENV} at a filled copy (deploy/README.md §3)")
+TEMPLATE_HINT = (f"the web pod reads the web image's copy {DEFAULT_TEMPLATE} unless {TEMPLATE_ENV} names another file: "
+                 f"fill {DEFAULT_TEMPLATE} in the checkout the images are built from, build and push the web image and the "
+                 f"build image from it and restart the web pod, or point {TEMPLATE_ENV} at a filled copy "
+                 f"(deploy/README.md §3)")
 
 
 def _placeholders(node: Any, path: str = "") -> list[str]:

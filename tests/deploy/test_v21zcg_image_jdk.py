@@ -1,4 +1,4 @@
-"""v2.1z-cg: the image's JDK is Amazon Corretto 21 at a pinned version, its checksum checked before it is installed.
+"""v2.1z-cg: the build image's JDK is Amazon Corretto 21 at a pinned version, its checksum checked before it is installed.
 
 The image cannot be built in the test suite, so these tests read the Dockerfile as text: continuation lines joined and
 comments dropped the way Docker does (the approach of test_v21zbr_image_context.py)."""
@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCKERFILE = ROOT / "deploy" / "docker" / "Dockerfile"
+DOCKERFILE = ROOT / "deploy" / "docker" / "Dockerfile.build"     # the build image (v2.1z-ej); the web image has no JDK
 
 CONTRACT_ARGS = {
     "CORRETTO_VERSION": "21.0.13.1.2",

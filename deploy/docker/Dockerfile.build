@@ -1,9 +1,12 @@
-# sbmig 이미지 하나: Python 3.11 + JDK 21 + Maven + git + 앱 코드. 에이전트가 mvn / OpenRewrite 를 직접 돌린다 — 운영자 PC 와 같다
-# (빌드-수정 루프가 시도마다 mvn 을 부르므로 같은 컨테이너의 Maven 이 가장 단순하고 빠르다).
-# 빌드(sbmig 체크아웃 루트에서):   docker build -f deploy/docker/Dockerfile -t sbmig:<tag> .
+# sbmig 빌드 이미지다. 빌드 파드(80, 81 의 Job)가 이 이미지로 뜬다.
+# 내용은 Python 3.11, JDK 21, JDK 8, Maven, git, unzip, 앱 코드다. 에이전트가 mvn 과 OpenRewrite 를 직접 돌린다.
+# 빌드-수정 루프가 시도마다 mvn 을 부르므로 같은 컨테이너의 Maven 이 가장 단순하고 빠르다.
+# PostgreSQL 서버는 들어 있지 않다. 데이터베이스는 웹 이미지(Dockerfile.web)로 뜨는 웹 파드의 db 컨테이너다.
+# 웹 이미지와 빌드 이미지는 같은 체크아웃에서 같은 빌드 인자로 함께 만든다. 다르면 빌드 파드가 실행을 거부한다.
+# 빌드(sbmig 체크아웃 루트에서):   docker build -f deploy/docker/Dockerfile.build -t sbmig-build:<tag> .
 # 회사 레포(2026-11-09: 코드는 src/migration-agent/, deploy/ 는 레포 루트)는 루트에서 두 인자로 — 컨텍스트 루트에 .dockerignore 를 두어야 한다
 # (견본 deploy/docker/root.dockerignore.example 을 루트에 .dockerignore 로 복사):
-#   docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy -f deploy/docker/Dockerfile -t sbmig:<tag> .
+#   docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy -f deploy/docker/Dockerfile.build -t sbmig-build:<tag> .
 # 회사 설정 config/artifacts.yml 은 이미지에 굽는다(2026-11-10) — git 이 무시하는 파일이라 새로 받은 체크아웃에는 없다. 없는 채로 빌드되면
 # 회사 설정 없이 도는 이미지가 조용히 나오므로, 회사 빌드에는 이 인자를 붙여 없을 때 빌드를 멈춘다(빈칸으로 여러 이름):
 #   --build-arg REQUIRE_CONFIG=artifacts.yml

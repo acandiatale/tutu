@@ -49,7 +49,7 @@ data:
 # 언제 읽나: 웹 파드는 시작할 때, Job 파드는 만들어질 때 읽는다. 그래서 이 ConfigMap 을 고친 뒤에는 웹 파드를 재시작한다
 #   (kubectl -n agent rollout restart deploy/sbmig) — 안 하면 다음 Job 이 몇 초 만에 웹 파드와 값이 다른 키 이름을 적고 멈춘다(Worker 가 자기
 #   환경을 웹 파드의 것과 대조한다; 그룹 1 의 SBMIG_JOB_ENV_PIN 을 warn / off 로 두면 완화된다). 81(Job 틀)은 이미지 안의 사본을 읽으므로
-#   고쳤으면 이미지를 빌드 · push 하고 웹 파드를 재시작한다(웹 파드는 시작할 때 틀을 읽어 둔다. ConfigMap 으로 주는 클러스터는 그 ConfigMap 도 다시 만든다).
+#   고쳤으면 두 이미지를 빌드 · push 하고 웹 파드를 재시작한다(웹 파드는 시작할 때 틀을 읽어 둔다. ConfigMap 으로 주는 클러스터는 그 ConfigMap 도 다시 만든다).
 #   그룹 1 — 웹 파드 동작.   그룹 2 — LLM 게이트웨이(비밀 아닌 것).   그룹 3 — 이미지에 구운 artifacts.yml / default.yml 의 설정 키를 덮어쓰는
 #   SBMIG_<섹션>__<키>(밑줄 두 개 = 한 단계 아래; 값은 YAML 로 읽으므로 숫자·true/false·["목록"] 그대로). 시험 운영 중 자주 손대는
 #   키만 적었고, 주석을 풀면 그 값이 artifacts.yml 보다 우선한다. 모르는 키 이름은 시작 로그에 `config: … is not a known key` 로 뜬다.
@@ -91,7 +91,8 @@ data:
   # HTTPS_PROXY: "http://<프록시 호스트>:<포트>"
   # NO_PROXY: "<게이트웨이 호스트>,<nexus 호스트>,localhost,127.0.0.1"
   # 회사 운영 방식(2026-11-10): 업로드마다 Job 하나(공유 PVC). 켜 둔 채로 나간다 — 웹 파드는 시작할 때 권한(kubeconfig Secret)과 Job 틀
-  # (이미지 안의 81, README §3 "켜는 법" 4)을 검사하고 어긋나면 뜨지 않는다. 웹 파드가 직접 돌리게 하려면 이 줄을 주석 처리
+  # (이미지 안의 81, README §3 "켜는 법" 4)을 검사하고 어긋나면 뜨지 않는다. 웹 이미지에는 JDK 와 Maven 이 없어서 웹 파드는 직접 빌드하지 못한다.
+  # 그래서 이 줄은 주석 처리하지 않는다
   SBMIG_WEB_MODE: "k8s-job"
   SBMIG_K8S_NAMESPACE: "agent"          # Job 을 만드는 namespace(회사 값). 이 줄이 없으면 kubeconfig context 의 namespace, 그것도 없으면 default 로 간다
   # 동시에 도는 빌드 파드(Job) 수(회사 값 2026-11-10: 처음에는 3). 넘는 업로드는 올린 순서대로 기다리고 화면에 대기 순번이 보인다.
@@ -116,8 +117,8 @@ data:
   LLM_ESCALATION_MODEL: "escalation_fixer"   # params.role — 케이스 3회차부터 / 정체 뒤
   # LLM_RECIPE_MODEL: ""                # 계획 검토(plan.advisor: llm)의 값싼 모델. 비우면 LLM_MODEL; 기본 흐름(advisor: none)은 안 쓴다.
   #                                     # default.yml 이 읽는 변수라 두 파드의 값을 대조한다 — 81 에도 같은 키 줄이 있다
-  # LLM_RECORD_DIR: "/data/llm-records" # 요청·응답 기록(비밀 없음; 프로젝트 소스가 들어간다) — 웹 파드 안에서 돌리는 in-process 모드의 진단용.
-  #                                     # Job 모드는 이 변수를 읽지 않는다: 81-web-job.template.yaml 의 SBMIG_WORKER_LLM_RECORDS 두 줄을 푼다
+  # LLM_RECORD_DIR: "/data/llm-records" # 요청·응답 기록(비밀 없음; 프로젝트 소스가 들어간다) — 웹 파드는 이관을 돌리지 않으므로 이 변수를 쓰지 않는다.
+  #                                     # 빌드 파드도 이 변수를 읽지 않는다. 기록을 남기려면 81-web-job.template.yaml 의 SBMIG_WORKER_LLM_RECORDS 두 줄을 푼다
   # LLM_RESPONSE_PATH: ""               # llm-probe 가 응답 본문을 못 찾을 때만
   # ── 3. 자주 조정하는 설정 키(SBMIG_<섹션>__<키>) — 기본값을 적어 두었다 ─────────────────────────
   #    값을 비워 두지 않는다: SBMIG_<섹션>__<키>: "" 는 YAML null 로 읽혀 yml 의 값을 없앤다 — 안 쓸 키는 주석으로 둔다

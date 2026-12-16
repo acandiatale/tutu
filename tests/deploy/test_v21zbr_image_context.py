@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCKERFILE = ROOT / "deploy" / "docker" / "Dockerfile"
+# two images since v2.1z-ej: both copy the same paths, both must survive the same ignore files
+DOCKERFILES = (ROOT / "deploy" / "docker" / "Dockerfile.web", ROOT / "deploy" / "docker" / "Dockerfile.build")
 IGNORE = ROOT / ".dockerignore"
 ROOT_IGNORE_EXAMPLE = ROOT / "deploy" / "docker" / "root.dockerignore.example"
 
@@ -153,13 +154,16 @@ def _runtime_files(prefix: str = "") -> list[str]:
     ("config/default.yml", False),
     ("config/artifacts.yml", False),
     ("README.md", False),
+    (".claude/settings.local.json", True),
+    ("out-e2e-5.log", True),
 ])
 def test_the_build_context_leaves_out_what_the_agent_never_reads(path: str, excluded: bool):
     assert _excluded(path, _rules(IGNORE)) is excluded, path
 
 
-def test_every_path_the_dockerfile_copies_survives_the_dockerignore():
-    text = DOCKERFILE.read_text(encoding="utf-8")
+@pytest.mark.parametrize("dockerfile", DOCKERFILES, ids=lambda p: p.name)
+def test_every_path_the_dockerfile_copies_survives_the_dockerignore(dockerfile: Path):
+    text = dockerfile.read_text(encoding="utf-8")
     rules = _rules(IGNORE)
     sources = _context_copies(text, _arg_defaults(text))
     assert "pyproject.toml" in sources and "deploy" in sources and "." in sources, sources
@@ -170,15 +174,17 @@ def test_every_path_the_dockerfile_copies_survives_the_dockerignore():
     dropped = sorted(f for f in _runtime_files() if _excluded(f, rules))
     assert set(dropped) <= EXCLUDED_ON_PURPOSE, dropped
     # the RUN steps of the image read these paths
-    for needed in ("deploy/docker/run-job.sh", "deploy/docker/pip-deps.py", "deploy/k8s/81-web-job.template.yaml",
+    for needed in ("deploy/docker/run-job.sh", "deploy/docker/run-postgres.sh", "deploy/docker/pip-deps.py",
+                   "deploy/k8s/81-web-job.template.yaml",
                    "config/default.yml", "knowledge/recipes/catalog.yml", "sbmig/__init__.py"):
         assert (ROOT / needed).is_file() and not _excluded(needed, rules), needed
 
 
-def test_the_company_layout_keeps_what_the_dockerfile_copies():
+@pytest.mark.parametrize("dockerfile", DOCKERFILES, ids=lambda p: p.name)
+def test_the_company_layout_keeps_what_the_dockerfile_copies(dockerfile: Path):
     """The company builds from its repository root (code under src/migration-agent/, deploy/ at the root) with
     root.dockerignore.example copied to the root as .dockerignore."""
-    text = DOCKERFILE.read_text(encoding="utf-8")
+    text = dockerfile.read_text(encoding="utf-8")
     rules = _rules(ROOT_IGNORE_EXAMPLE)
     app_dir = "src/migration-agent"
     sources = _context_copies(text, {**_arg_defaults(text), "APP_DIR": app_dir, "DEPLOY_DIR": "deploy"})
@@ -190,7 +196,7 @@ def test_the_company_layout_keeps_what_the_dockerfile_copies():
     assert set(dropped) <= EXCLUDED_ON_PURPOSE, dropped
     # the runtime paths the RUN steps read, at their company-layout places
     for needed in (f"{app_dir}/sbmig/__init__.py", f"{app_dir}/config/default.yml", f"{app_dir}/pyproject.toml",
-                   "deploy/docker/run-job.sh", "deploy/k8s/81-web-job.template.yaml"):
+                   "deploy/docker/run-job.sh", "deploy/docker/run-postgres.sh", "deploy/k8s/81-web-job.template.yaml"):
         assert not _excluded(needed, rules), needed
 
 
@@ -210,6 +216,10 @@ def test_the_company_layout_keeps_what_the_dockerfile_copies():
     "agent-doc/README.md",
     "CLAUDE.md",
     "deploy/k8s/30-secret.yaml",
+    ".claude/settings.local.json",
+    "src/migration-agent/.claude/settings.local.json",
+    "out-e2e-5.log",
+    "src/migration-agent/out-demo-kb-llm.log",
 ])
 def test_the_company_layout_leaves_out_the_same_folders_at_any_depth(path: str):
     assert _excluded(path, _rules(ROOT_IGNORE_EXAMPLE)), path

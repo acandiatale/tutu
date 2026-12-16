@@ -1,7 +1,8 @@
 """An in-memory stand-in for `sbmig.web.registrants.Registrants`, shared by the tests of v2.1z-ei.
 
 Same public methods. `down = True` makes every asking method raise `RegistryUnavailable`. `calls` lists
-(method, argument) in order, so a test can tell what was asked and what was not.
+(method, argument) in order, so a test can tell what was asked and what was not. `start_waits` lists the
+`wait_s` of every `start` call.
 """
 from __future__ import annotations
 
@@ -15,14 +16,16 @@ class FakeRegistrants:
         self.started = False
         self.closed = False
         self.calls: list[tuple[str, str | None]] = []
+        self.start_waits: list[float] = []      # the wait_s of every start() call, in order
 
     def _ask(self, method: str, arg: str | None = None) -> None:
         self.calls.append((method, arg))
         if self.down:
             raise RegistryUnavailable("the registry of registrants cannot be reached")
 
-    def start(self) -> bool:
+    def start(self, wait_s: float = 0.0) -> bool:
         self.started = True
+        self.start_waits.append(wait_s)
         return not self.down
 
     def ping(self) -> None:

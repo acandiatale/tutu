@@ -15611,3 +15611,171 @@ upper-case prefix, empty segment, a 5,000-character segment, a root path), `test
 `tests/web/test_serve_registrants.py`, `tests/deploy/test_registrant_manifest.py`. Run for real: the store against
 PostgreSQL 16 in Docker with the role made as an operator makes it (also with the driver's declared floor); the
 whole server (`sbmig serve`) with a fake SSO server and that database, two persons.
+
+## v2.1z-ej — two images, and PostgreSQL inside the web pod
+
+**Why.** The company's cluster product is licensed per vCPU of the pods that are started (the user, 2026-12-16).
+The company therefore asked for the one image to be managed as two, a web image and a build image, and for
+PostgreSQL to be put into the web pod instead of a pod of its own. The user then decided that the database is
+reached on loopback only: only the web pod uses it, and it is opened to other pods later, when build pods need it.
+
+### The two images
+
+| | Web image | Build image |
+|---|---|---|
+| File | `deploy/docker/Dockerfile.web` | `deploy/docker/Dockerfile.build` (the former `deploy/docker/Dockerfile`, renamed) |
+| Name in the manifests | `CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG` | `CHANGE_ME_REGISTRY/sbmig-build:CHANGE_ME_TAG` |
+| Used by | both containers of the web pod (40) | the Job pods (80, 81) |
+| Holds | Python, sbmig, a PostgreSQL server | Python, sbmig, JDK 21, JDK 8, Maven, git, unzip |
+| Does not hold | JDK, Maven, git, unzip | a PostgreSQL server |
+
+Both take the same build arguments for the base image, the mirrors, `APP_DIR`, `DEPLOY_DIR` and `REQUIRE_CONFIG`,
+use uid 1000 and the same layout under `/app`, and have the same `CMD` (`sbmig serve`). The web image
+cannot run an upload (no git, no JDK): it is made for Job dispatch mode, see "A server of the web image outside
+Job dispatch mode" below. It sets every `ENV` name the build image sets, the Java homes included, to the same
+value although the folders do not exist in it: the build pod compares with the web pod every `${NAME}` a config
+file uses (`contract.env_pin_names`), and a name set in one pod only refuses every run
+(`tests/deploy/test_web_image.py` compares the two Dockerfiles).
+
+**One build.** `sbmig version` is a digest of `sbmig/**/*.py`, `config/*.yml` and `knowledge/**`, not of an image.
+Two images built from the same checkout with the same arguments print the same value, and that is what a build pod
+compares with the web pod's (`contract.verify_request`); nothing compares image names. `REQUIRE_CONFIG` must be
+given to BOTH builds: an image without the company configuration has another digest. `save-image.sh <tag>` builds
+both, compares the two values, and saves `sbmig-web-<tag>.tar` and `sbmig-build-<tag>.tar` only when they are equal.
+
+| Sentence | Was | Is |
+|---|---|---|
+| `contract.IMAGE_DIFFERS_HINT` (journal, log) | "… run different images: restart the web pod after pushing an image (and upload the project again)" | "the web pod and the build pod run different builds of sbmig: build and push the web image and the build image from the same checkout, then restart the web pod (and upload the project again)" |
+| `contract.IMAGE_DIFFERS_KO` (the page) | 「웹 파드와 빌드 파드가 서로 다른 이미지로 실행되고 있어 …」 | 「웹 파드와 빌드 파드의 프로그램 버전이 서로 달라 진행하지 않았습니다. 운영 담당자에게 웹 이미지와 빌드 이미지를 함께 다시 만들어 올리고 웹 파드를 재시작해 달라고 요청한 뒤 프로젝트를 다시 올려 주세요.」 |
+
+**PostgreSQL in the web image.** The server package comes from the Debian repository the base image already uses
+(so `APT_MIRROR` serves it): `postgresql-<POSTGRES_MAJOR>`, with `ARG POSTGRES_MAJOR=17`, the major that the base
+image's Debian release gives. The build stops when the installed engine reports another major, when more than one
+major is installed, or when the package made a data folder (`create_main_cluster = false` is set before the
+install). `ENV PG_MAJOR`; the engine's `bin` folder is first on `PATH`; `/var/run/postgresql` is writable for uid
+1000; no `VOLUME` for database data. A new major means a dump and a restore (`deploy/README.md` §8). A
+`POSTGRES_MAJOR` that the Debian release does not offer stops the build with one ERROR line naming both majors.
+
+### The web pod
+
+Deployment `sbmig` (40) has two containers, both of the web image; the pod's resources add up to what the one
+container had (CPU 2, 8Gi).
+
+| Container | Command | Resources (requests = limits) | Mounts |
+|---|---|---|---|
+| `agent` | the image's `CMD` | cpu 1500m, memory 7Gi | as before |
+| `db` | `/app/deploy/docker/run-postgres.sh` | cpu 500m, memory 1Gi | only `db-data` (claim `sbmig-db`) at `/pgdata` |
+
+- The pod carries `kubectl.kubernetes.io/default-container: agent`: `kubectl exec` / `logs` without `-c` reach `agent`.
+- `db` gets exactly six variables (`POSTGRES_USER=sbmig`, `POSTGRES_DB=sbmig`, `POSTGRES_PASSWORD` from Secret
+  `sbmig-db`, `PGDATA=/pgdata/main`, `SBMIG_WEBDB_PASSWORD` from Secret `sbmig-web-db`, `SBMIG_POD_UID` from the
+  downward API, `metadata.uid`), no `envFrom`, no `ports`.
+- `agent` connects with `SBMIG_WEBDB_HOST=127.0.0.1` (the containers of a pod share one network).
+- **Loopback only.** The engine listens on 127.0.0.1. No Service and no declared port names the database;
+  `deploy/k8s/60-postgres.yaml` (Service and StatefulSet `sbmig-db`) is removed. No other pod can connect.
+- `db` has no readiness and no startup probe (a pod is ready only when every container is; the page stays
+  reachable while the engine starts or recovers) and one liveness probe that fails only when `pg_isready` on the
+  socket exits 2 or 3 (20 failures of 30 s restart that container only).
+- Service `sbmig` (50) has `publishNotReadyAddresses: true`: a `db` container that is not running makes the pod
+  NotReady, and with one replica there is no other pod to send a request to. A pod that is being stopped stays an
+  endpoint until it is gone: right after `kubectl delete pod` a request can be refused for those seconds.
+
+### `deploy/docker/run-postgres.sh`
+
+| Variable | | Meaning |
+|---|---|---|
+| `POSTGRES_USER` | required | the administrator account (the database's superuser) |
+| `POSTGRES_DB` | default: the user | database made at the first initialisation |
+| `POSTGRES_PASSWORD` | required at the first initialisation | administrator password |
+| `PGDATA` | required, absolute | the data folder, a folder BELOW the mounted volume |
+| `SBMIG_WEBDB_USER` | default `sbmig_web` | the web role; must differ from the administrator |
+| `SBMIG_WEBDB_PASSWORD` | optional | when set at the first initialisation: the web role and a schema of its name are made |
+| `PG_MAJOR` | from the image | the engine's major |
+| `SBMIG_POD_UID` | optional (40 sets it) | this pod's uid, `^[A-Za-z0-9-]{1,64}$`; anything else is treated as not set |
+| `RUN_POSTGRES_TEST_BIN` | tests only | where the engine programs are; no manifest sets it |
+
+- Refuses with one English line and exit 2: root, a uid without a passwd entry, a missing or malformed value, a
+  data folder of another major (both majors named), a non-empty `PGDATA` that is not a data folder, a `PGDATA`
+  that is a symbolic link or a file, a parent folder this uid cannot search or write, a role name PostgreSQL
+  reserves (`public`, `none`, `current_user`, `current_role`, `session_user`, `user`) and the database names
+  `template0` / `template1`.
+- **First initialisation** happens in `${PGDATA}.init` and is renamed to `$PGDATA` only when everything is done; a
+  start that finds a left-over `.init` begins again. The temporary engine of the initialisation listens on no
+  TCP address and on a socket folder of its own under `/tmp` (0700, removed afterwards), so the normal socket and
+  127.0.0.1 answer only when the real engine runs. `pg_hba.conf`: the socket is `trust`, every TCP address
+  (127.0.0.1 included) needs a password (`scram-sha-256`). Passwords never appear on a command line, in a file or
+  in the output.
+- **Both passwords are applied only at the first initialisation.** A later start says so in one line and changes
+  nothing; a password is changed with `\password` (README §8, §9).
+- The engine runs as a child with `listen_addresses=127.0.0.1` given on its command line at every start. SIGTERM
+  and SIGINT are a fast shutdown, SIGQUIT an immediate one; the script ends with the engine's status. The engine
+  is started through a subshell that resets INT and QUIT (bash starts a `&` job with both ignored), and a stop is
+  sent again every second until the engine has ended.
+- **A stop is never lost.** One handler records a stop from the script's first line to its last (PID 1 ignores a
+  signal it has no handler for). A stop that comes before the engine was started ends the script with 143 and one
+  line beginning `stopped before the engine started:`; the engine is never started after it. The removal of a
+  left-over `.init` and every step of the first initialisation run as jobs that a stop ends.
+- **One engine per data folder.** The web pod is a Deployment: after `kubectl delete pod`, an eviction or a drain
+  the next pod starts while the old one is still stopping. Before it touches the volume the script takes an
+  exclusive `flock` on `${PGDATA}.lock`, on a descriptor the engine inherits, and waits without a limit while
+  another container holds it. Then, when `$PGDATA/postmaster.pid` exists: left by this pod (`${PGDATA}.owner`,
+  written before every engine start, holds this pod's uid, `SBMIG_POD_UID`; never the host name, which a pod
+  template can make the same for every pod) = no wait; no uid = unknown; left by another pod or unknown = wait until
+  the file is gone, at most `TAKEOVER_WAIT_S` (75 s) counted from the start of the lock wait, then take over. 75
+  must stay above the pod's `terminationGracePeriodSeconds` (60; a test reads both files). A stop during a wait
+  ends the script with 143 and changes nothing. Not guarded: a volume whose locks do not reach every node when
+  the old engine outlives the 75 s (a node that lost contact).
+
+| `db` log line (after `run-postgres: `) | Meaning |
+|---|---|
+| `another database container still holds <lock>: waiting until it is gone` | the old pod's engine still runs |
+| `the other database container is gone after <n>s: <lock> is ours` | the wait ended |
+| `the data volume does not carry file locks (<lock>): going on without the lock` / `could not open <lock>: going on without the lock` / `no flock program in this image: going on without the lock` | only the pid-file wait protects |
+| `<pid file> was left by an engine of this pod (pod uid <first 8 characters>...): no wait, …` | a restart inside the pod after an unclean end |
+| `<pid file> exists and was left by another pod or an unknown one: …; waiting up to <n>s more for it to go` | a new pod after another pod's unclean end, or an engine that is still stopping |
+| `<pid file> is still there 75s after the wait began: taking over: …` / `<pid file> is gone after <n>s: the other engine was shut down cleanly` | how that wait ended |
+| `could not write <owner file>: after an unclean end a restart of this pod's container waits like a new pod` | the owner file could not be written |
+| `SBMIG_POD_UID is not set: after an unclean end a restart of this pod's container waits up to 75s like a new pod; set it in deploy/k8s/40-deployment.yaml (…)` | the variable is absent or empty (a 40 without the entry); at every start |
+| `SBMIG_POD_UID is not a pod uid (…): treated as not set` | a malformed value; the owner is unknown |
+| `stopped before the engine started: …` (four endings: nothing was changed; `.init` not removed completely; the first initialisation did not finish; the first initialisation is done and the engine was not started) | a stop before the engine start (exit 143) |
+
+### The web server waits for the database at start
+
+`Registrants.start(wait_s=0.0)`; the server passes `START_WAIT_S` (45 s). A try that fails with no SQLSTATE
+(nothing listens yet) or with `57P03` (the engine is starting) is repeated every `START_RETRY_S` (1 s); any other
+answer (a wrong password, a missing role) ends the wait at once. One INFO line when the waiting begins:
+`registrants: the database at <host:port/db as role> does not answer yet: waiting up to 45s`. The line after it is
+`registrants: ready` or the two WARNING lines of v2.1z-ei. The page opens only after the wait (the port is bound
+after start-up); a database that does not answer in time leaves the server up, and requests that need the registry
+are refused (503) until it answers.
+
+### The console log when the output is not a terminal
+
+`cli.setup_logging`: when rich's console is not a terminal and `COLUMNS` is not set (blanks count as not set), the
+log handler writes 200 columns wide (`cli.LOG_COLUMNS`, equal to `worker.CHILD_COLUMNS`) through a stream that
+removes the padding before each line end. A terminal and a set `COLUMNS` are as before. Reason: at 80 columns
+`kubectl logs | grep 'registrants:'` lost the end of each long line, where the cause is.
+
+### A server of the web image outside Job dispatch mode
+
+`app.warn_without_git(mode)`, called once in `create_app`: a server that runs uploads itself (every effective mode
+but `k8s-job`; `k8s-job` outside a cluster falls back to `local-job`) and finds no `git` on PATH logs one WARNING
+(`app.NO_GIT_WARNING`: "web: this server runs uploads itself (<mode> mode) but no git is on PATH: no upload can
+run here; the web image is made for Job dispatch mode (SBMIG_WEB_MODE=k8s-job)") and starts. Nothing is refused
+and nothing changes in Job dispatch mode.
+
+### Operator
+
+- Order: Secrets `sbmig-db` and `sbmig-web-db`, both images built from one checkout and pushed, 40, the log check.
+  The web role and its schema are made at the first initialisation: the `createuser` / `create schema` steps of
+  v2.1z-ei are needed only for a data folder that already exists.
+- Every database command is `kubectl -n agent exec deploy/sbmig -c db -- …`; `pg_isready` there uses
+  `-h 127.0.0.1` (the real engine). Both database passwords are readable by whoever may `exec` into that container.
+- `(DatabaseError 28P01)` in the web log is a wrong password or a missing role (`\du sbmig_web` tells which). After
+  restoring a roles file both accounts have the passwords of the backup.
+- While `db` cannot start the pod shows `READY 1/2` and `kubectl rollout status` does not finish; the page stays
+  reachable through the Service. The Deployment stays at one replica.
+- A cluster where the old `60-postgres.yaml` was applied: dump from `sbmig-db-0`, `kubectl -n agent delete
+  statefulset sbmig-db`, `kubectl -n agent delete service sbmig-db`, apply 40, restore (README §8). The new engine
+  uses `/pgdata/main` on the same claim; the old folder `/pgdata/db` is never opened.
+- Lines to edit in a checkout: the two `image:` lines of 40 (the same value twice) and the `image:` of 80 and 81.

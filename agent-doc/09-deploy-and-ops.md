@@ -31,7 +31,7 @@ node / journal / log / report 이벤트 → 보고서와 결과 ZIP 내려받기
   안 지움(§8). ZIP 풀기 한도 `intake.max_unpacked_mb`(4096), `intake.max_entry_mb`(1024), `intake.max_compression_ratio`(200, 1 MiB 이상
   풀리는 파일마다; 0 = 없음)를 목차로, 풀면서 다시 본다. 넘으면 하나도 안 풀고 `run aborted: ZIP refused: …`(exit 3, 저널 `intake_refused`,
   Maven·LLM 없음; 웹 파드가 직접 돌리면 HTTP 400).
-- 관리자 페이지 `/admin`(링크 없음): 내장 비밀번호(`SBMIG_ADMIN_PASSWORD`로 교체)로 프로젝트명별(예전 실행은 파일 이름별) LLM 토큰 사용량(조치 수정 루프 몫 포함, 실행마다 「조치 N회 포함」; 일부를 모르면 `usage_partly_unknown`, 각 행에 「일부 알 수 없음」, 비용 = 가격 아는 행의 합(없으면 「알 수 없음」); 모델 이름: [05](05-llm-gateway-and-prompts.md) 9.1)·로그 ZIP·올린 원본. 열린 모드에서도 이것만 막힌다(실행별 결과 파일은 열린 API). `sbmig/web/admin.py`, `deploy/README.md` §2.
+- 관리자 페이지 `/admin`(링크 없음, 내장 비밀번호 또는 `SBMIG_ADMIN_PASSWORD`): 프로젝트명별 LLM 토큰 사용량(조치 몫 포함, 모르는 부분은 「일부 알 수 없음」; 모델 이름: [05](05-llm-gateway-and-prompts.md) 9.1)·로그 ZIP·올린 원본. 열린 모드에서도 이것만 막힌다. `sbmig/web/admin.py`, `deploy/README.md` §2.
 - `sbmig serve`가 곧 uvicorn이다. 종료 시 `--graceful-timeout`(5초) 뒤 SSE를 닫고 Maven /
   OpenRewrite를 정리한다(`aborted`). 플레인 uvicorn: `SBMIG_WEB_OUT=out/web uvicorn sbmig.web.app:app --port 8765 --timeout-graceful-shutdown 5`.
 
@@ -69,36 +69,34 @@ wheel만 설치(site-packages)해서는 동작하지 않는다: `config/`, `know
 
 ## 4. 컨테이너 이미지
 
-`deploy/docker/Dockerfile`: 이미지 하나, Python 3.11 + JDK 21 + Maven + git + curl + 앱 코드. 코드는 `/app`, `PYTHONPATH=/app`
-(같은 이유로 site-packages 설치 안 함), 의존성은 `deploy/docker/pip-deps.py`가 `pyproject.toml`에서 읽는다.
-`JAVA_HOME`은 `/opt/java21` 심볼릭 링크라 amd64 / arm64 어디서든 맞다. UID 1000, 작업 공간 `/workspace`. 문서·`scripts/handbook/`·캐시·`out/`은 넣지 않는다(`.dockerignore`; 회사 레포 구조는
-`deploy/docker/root.dockerignore.example`을 다시 복사해야 적용).
+이미지 둘, 언제나 한 체크아웃에서 같은 빌드 인자로 함께 만든다. `deploy/docker/Dockerfile.web`(웹 이미지 `sbmig-web`): Python 3.11 + 앱 코드 + PostgreSQL
+서버(`POSTGRES_MAJOR`, Debian 저장소), JDK·Maven·git 없음; 웹 파드(40)의 두 컨테이너 `agent`(웹 화면)와 `db`(`run-postgres.sh`, §5)가 쓴다.
+`deploy/docker/Dockerfile.build`(빌드 이미지 `sbmig-build`): Python 3.11 + JDK 21 + JDK 8 + Maven + git + 앱 코드, PostgreSQL 없음; 빌드 Job(81, 80).
+코드는 `/app`, `PYTHONPATH=/app`(site-packages 설치 안 함), 의존성은 `deploy/docker/pip-deps.py`가 `pyproject.toml`에서 읽는다. 문서·캐시·`out/`은 넣지 않는다(`.dockerignore`; 회사 레포 구조는 `deploy/docker/root.dockerignore.example`).
 
 ```bash
-docker build -f deploy/docker/Dockerfile -t <registry>/sbmig:<tag> .
-docker run --rm <registry>/sbmig:<tag> python -m sbmig.cli --help
+docker build -f deploy/docker/Dockerfile.web -t <registry>/sbmig-web:<tag> .
+docker build -f deploy/docker/Dockerfile.build -t <registry>/sbmig-build:<tag> .
+docker run --rm <registry>/sbmig-web:<tag> python -m sbmig.cli version  # 빌드 이미지와 같은 값
 ```
 
-회사 클러스터의 값은 매니페스트에 있다(`deploy/README.md` §1, §3): namespace `agent`, 스토리지 클래스 `nfs-csi`(RWX), 이미지는 인프라팀
-레지스트리. PC에서 `deploy/docker/save-image.sh <tag>`가 `linux/amd64`로 빌드해 `out/images/sbmig-<tag>.tar`로 저장하고, 인프라팀이
-`docker load`, `docker tag`, `docker push` 한 전체 이름을 `40-deployment.yaml`과 `81-web-job.template.yaml`의 `image:`에 같은 값으로 넣는다
-(`imagePullPolicy: Always`라 같은 태그도 반영; pull 인증은 `imagePullSecrets`). 바꾼 뒤 할 일: 이미지만이면 빌드·push, 웹 파드 재시작(빌드 파드는
-뜰 때 받는다); 20은 apply, 재시작; 40은 apply; 81(이미지에 들어가니 빌드할 체크아웃에서 채움)은 이미지 빌드·push, 재시작. push와 재시작 사이에 올린 실행은 거절(§5 ②). 빌드 식별값 `sbmig version` = `0.1.0+<12자>`(`sbmig/**/*.py`,
-`config/*.yml`, `knowledge/**`의 지문, 빌드 인자 없음); 빌드 파드 쪽은 저널 `worker_started`의 `sbmig_version`. 레지스트리를 못 쓰면 tar를 노드마다 적재하고(containerd는
-`ctr -n k8s.io images import`, k3s는 `k3s ctr images import`, docker는 `docker load`) 이미지를 `sbmig:<tag>` + `imagePullPolicy: Never`로 바꾼다;
-노드 하나에만 적재했으면 Deployment와 Job 틀의 `nodeSelector: {kubernetes.io/hostname: <node>}`를 푼다(이미지가 없는 노드에서는 `ErrImageNeverPull`).
+회사 값(namespace `agent`, `nfs-csi` RWX, 인프라팀 레지스트리)은 매니페스트에 있다(`deploy/README.md` §1, §3).
+`deploy/docker/save-image.sh <tag>`가 두 이미지를 `linux/amd64`로 빌드해 tar 둘로 저장하고, 인프라팀이 load·tag·push 한 전체 이름을 넣는다: 40의 `image:` 두 줄
+(`agent`, `db`)은 웹 이미지, 81과 80은 빌드 이미지(`imagePullPolicy: Always`). 바꾼 뒤 할 일: 이미지에 든 것이면 두 이미지
+빌드·push, 웹 파드 재시작(빌드 파드는 뜰 때 받는다); 20은 apply, 재시작; 40은 apply; 81(웹 이미지 안의 사본을 읽으니 빌드할 체크아웃에서 채움)은 두 이미지
+빌드·push, 재시작. 두 파드의 빌드가 다르면(push 뒤 재시작 전, 한 이미지만 다시 만듦, 다른 체크아웃) 빌드 파드가 거절한다(§5 ② 3). 빌드 식별값
+`sbmig version` = `0.1.0+<12자>`; 빌드 파드 쪽은 저널 `worker_started`의 `sbmig_version`.
+레지스트리 없이 노드에 적재(`Never`): `deploy/README.md` §1.1.
 
-회사 설정 `config/artifacts.yml`은 이미지에 굽는다: git 무시 파일이라 빌드에 `--build-arg REQUIRE_CONFIG=artifacts.yml`을 붙여 없으면 빌드를
-멈춘다(`/app/config/artifacts.yml`, UI 설정 목록에 나옴). PC 경로가 든 키는 매니페스트 `env`가 덮어쓴다: `SBMIG_KB__DIR=/data/kb-v2`(웹 파드),
-`SBMIG_BUILD__SETTINGS_FILE=/data/.m2/settings.xml`, `SBMIG_BUILD__JAVA_HOME=/opt/java21`, `SBMIG_BUILD__MVN=mvn`, `SBMIG_BUILD__LOCAL_REPO=/data/.m2/repository`,
-`SBMIG_SCRIPT__PYTHON=null`, 웹 파드의 `SBMIG_LLM__RECORD_DIR=${LLM_RECORD_DIR:-}`(`tests/deploy/test_manifests.py`가 세 매니페스트에서 지킨다).
+회사 설정 `config/artifacts.yml`은 두 이미지에 굽는다(두 빌드 모두 `--build-arg REQUIRE_CONFIG=artifacts.yml`; 덮어쓰는 컨테이너 경로 키는
+[07](07-config-and-knowledge.md), `tests/deploy/test_manifests.py`가 세 매니페스트에서 지킨다).
 설정을 바꾸려면 이미지를 다시 만든다(숫자 손잡이는 `sbmig-env`). 이미지 밖: ConfigMap `20-configmap.yaml`(`sbmig-config` = settings.xml 원본,
 `/data/.m2`로 한 번 복사; `sbmig-env` = 환경 변수), Secret 견본 `deploy/k8s/30-secret.example.yaml`(사본 `30-secret.yaml`, git-ignore): `sbmig-llm`
-(= PC의 `.env` + `SBMIG_WEB_TOKEN`), `sbmig-git`, `sbmig-db`. 자원: OpenRewrite `openrewrite.jvm_args`(`-Xmx4g`) 때문에 메모리 6~8 GiB, CPU 2~4.
+(= PC의 `.env` + `SBMIG_WEB_TOKEN`), `sbmig-git`, `sbmig-db`, `sbmig-web-db`. 자원: 빌드 파드는 OpenRewrite `-Xmx4g` 때문에 메모리 6~8 GiB, CPU 2~4.
 
 ## 5. 쿠버네티스의 두 모양
 
-### ① 웹 UI Deployment — 이관을 파드 안에서 (지금 동작)
+### ① 웹 UI Deployment — 이관을 파드 안에서
 
 환경 변수는 ConfigMap `sbmig-env`(비밀 아닌 것: `SBMIG_WEB_*` / `SBMIG_MAX_UPLOAD_MB`, LLM 게이트웨이 주소·에셋 id·role 이름, 설정 덮어쓰기
 `SBMIG_<섹션>__<키>`, 예 `SBMIG_SCRIPT__MAX_LLM_TRIES_PER_CASE`)와 Secret `sbmig-llm`(토큰, `NEXUS_USER` / `NEXUS_PASSWORD`, 조치용 `IVAS_*` 세 값, 11)에
@@ -107,7 +105,9 @@ docker run --rm <registry>/sbmig:<tag> python -m sbmig.cli --help
 
 `deploy/k8s/10-storage.yaml`(PVC 둘: `/data` = 업로드·실행·KB·LLM 기록·`.m2`, DB는 `sbmig-db`), `20-configmap`, `30-secret`, `40-deployment.yaml`
 (replica 1, Recreate: 실행 큐가 프로세스 안에 있고 두 번째 웹 파드는 감지되지 않으니 바꾸지 않는다; `tcpSocket` 프로브: 인증 없는 health 경로가 없음),
-`50-service.yaml`, `60-postgres.yaml`(PostgreSQL, 웹의 등록자 기록).
+`50-service.yaml`. PostgreSQL은 웹 파드의 `db` 컨테이너다(`127.0.0.1`만, Service 없음): `run-postgres.sh`가 처음이면 `/pgdata/main`에 데이터 폴더와
+계정 `sbmig`·`sbmig_web`(+ 스키마)을 만들고 엔진을 띄운다. 데이터는 PVC `sbmig-db`(`db`만 마운트), `agent`는 비밀번호로 붙는다(등록자 기록, [22](22-web-sso.md) 8절). 웹은 시작마다 DB를 45초까지 기다린 뒤 요청을 받는다(늦으면 최대 48초쯤 닫힘). `db`가 멈춰 `READY 1/2`여도 화면은 열린다(Service `sbmig`가 준비 안 된 파드에도 보냄; `rollout status`는 멈춤). `-c` 없는 `kubectl exec`·`logs`는 `agent`로, DB는 `-c db`. 한 데이터 폴더에 엔진 하나: `run-postgres.sh`가 `/pgdata/main.lock`과 다른 파드의 `postmaster.pid`(75초까지 기다린 뒤 넘겨받음)로 막는다.
+웹 이미지에 JDK가 없어 ①은 이 매니페스트로 쓰지 않는다. 운영은 `deploy/README.md` §8.
 
 ```bash
 cd deploy/k8s
@@ -171,7 +171,7 @@ Job 모드가 지키는 넷(코드: `sbmig/web/runs.py`, `sbmig/web/worker.py`, 
    파일, `SBMIG_STOP_AFTER`, `SBMIG_LLM_PROVIDER`)을 `request.json`과 맞춘다. `refuse`면 exit 3, 저널 `worker_refused`, `job-status.json`의 `error`에
    키 이름과 재시작 안내; `warn`이면 저널 `worker_env_differs`, Worker의 값으로 돈다. `env_pins`가 없으면(옛 Main, `off`) 보지 않는다.
    구별: digest 거절은 zip sha256 또는 `config <name> differs between the web pod and the build pod` / `sbmig version differs: web pod <v>, build pod <v>`
-   + `the web pod and the build pod run different images: …`(화면 「웹 파드와 빌드 파드가 서로 다른 이미지로 …」), 환경 거절은 변수 이름과 `SBMIG_JOB_ENV_PIN`을
+   + `the web pod and the build pod run different builds of sbmig: …`, 환경 거절은 변수 이름과 `SBMIG_JOB_ENV_PIN`을
    말한다. 재시작 전부터 줄에 있던 실행, 옛 이미지 실행의 조치 재개는 지금 두 파드가 같으면 돈다. 운영 규칙은 §4.
    `main_only`의 키는 대개 81 틀에 그 줄이 없다는 뜻이다.
 4. 쓰는 순간 정제: `SBMIG_REDACT_OUTPUT=1`(40·80의 literal; Worker는 `child_environ`으로 자식에 늘 켠다)이면 진입점(CLI 콜백의
@@ -258,7 +258,7 @@ KB는 `kb.dir` 아래 파일뿐이다: `errors.jsonl`, `cases.md`, `cases/<case_
 
 | 보이는 것 | 볼 곳과 할 일 |
 |---|---|
-| 「웹 파드와 빌드 파드가 서로 다른 이미지로 …」 | 저널 `worker_refused`. push 뒤 웹 파드 재시작이 빠짐: 재시작, 다시 올림(§4) |
+| `job-status.json` 오류 `… run different builds of sbmig …` | 저널 `worker_refused`. 재시작이 빠졌거나 두 이미지가 다른 체크아웃: 두 이미지 다시, 재시작, 다시 올림(§4) |
 | 웹 파드 로그 `MIGRATION_TEMPLATE_INVALID: … CHANGE_ME` | 이미지의 81이 비었다: 채워 빌드·push, 재시작(§4) |
 | `run aborted: ZIP refused: …`(exit 3) | 저널 `intake_refused`, 걸린 `intake.*` 키가 문장에 있다(§1) |
 | 업로드가 HTTP 507 | 출력 볼륨 여유 < `fleet.min_free_gb`: 정리(§8) 또는 볼륨 확장 |
@@ -270,11 +270,8 @@ KB는 `kb.dir` 아래 파일뿐이다: `errors.jsonl`, `cases.md`, `cases/<case_
 
 ```bash
 .venv/bin/python -m sbmig.cli serve --help  # --host / --token / --max-upload-mb / --graceful-timeout
-sed -n 1,40p sbmig/web/app.py  # 라우트, 토큰 규칙
 grep -n "def _hold_until_ended\|def _owned\|def _poll_job\|def file_withheld\|GRACE_ENV\|API_GRACE" sbmig/web/runs.py
 grep -n "ENV_PIN\|def env_pins\|def compare_env_pins\|RUN_ENV =" sbmig/web/contract.py
 grep -n "REDACT_OUTPUT_ENV\|WITHHELD" sbmig/core/scrub.py; grep -n "def install_output_redaction\|def expand_values" sbmig/web/redact.py
-.venv/bin/python -m sbmig.cli clean --help
-grep -n "PACKAGE_ROOT\s*=" sbmig/core/config.py  # 레포 루트를 자기 위치에서 잡는 줄
 grep -n "CROSS_SITE_MESSAGE\|def sbmig_version\|IMAGE_DIFFERS" sbmig/web/app.py sbmig/web/contract.py
 ```

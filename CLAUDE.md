@@ -57,8 +57,7 @@ the entry's bold title, and the same text is a `###` heading in the notes file, 
   from every parse, the intake prunes its directory from every scan (`Workspace.ignored_dirs`), flag `stray-pom-ignored` +
   Handover line, and the structure review's invariant check restores an edit that lists such a copy (the LLM had
   registered `boot/bin` as an "unlisted module" → Maven `duplicated in the reactor`).
-  A module reached twice in the reactor is de-duplicated
-  there (`reactor-duplicate-removed`), and `duplicated in the reactor` never goes to the LLM (`reactor_duplicate`, 0 tries).
+  `duplicated in the reactor` never goes to the LLM (`reactor_duplicate`, 0 tries).
   **Bundled jars** (company run 2026-11-04, v2.1z-i): a jar in the tree that no pom declares (vendor crypto / SSO jars in
   `WEB-INF/lib`, no pom.properties — the IDE build saw them, Maven never did) is wired, not called missing:
   `sbmig/analyze/bundled_jars.py` scans every such `*.jar` at analyze (content-based, no folder rule; `intake.bundled_jars`) →
@@ -164,14 +163,14 @@ docs/notes/status-and-follow-ups.md.
   `--log-file`; LLM request/response records go to `llm.record_dir`. The user shares these files to report problems;
   on the company's Windows PC without copy-paste, ask for specific lines (`SBMIG-RESULT`, `preflight: FAIL`, `cause=`).
 - `coding/` is a standalone coding agent over the same gateway contract (`coding/README.md`), not part of `sbmig`.
-- Cloud sessions may lack JDK / Maven (the 2026-10-18 cloud image had JDK 21 at `/usr/lib/jvm/java-21-openjdk-amd64`
-  and Maven at `/opt/maven`); without JDK 8/11 run `fixtures/libs/install.sh` with `JAVA8_HOME=$JAVA21_HOME` (JDK 21
+- Cloud sessions may lack JDK / Maven; without JDK 8/11 run `fixtures/libs/install.sh` with `JAVA8_HOME=$JAVA21_HOME` (JDK 21
   compiles the 1.8-target lib with a warning) and skip the `-m integration` as-is builds. Commit and push to a
   `claude/...` branch; the user merges locally.
 
 ### Deploy and image (`deploy/**`, `sbmig/web/k8s.py`, `sbmig/web/worker.py`, `sbmig/web/contract.py`, `sbmig/web/runs.py`): read docs/notes/deploy.md first
 - **Image pulls (2026-11-18).**: one tag is pushed every time: `imagePullPolicy: Always`, restart the web pod after a push; a change that "does not arrive": ask which image the BUILD pod runs
 - **Containers / Kubernetes (2026-11-04)**: 81 is read from the image and needs one `configMapKeyRef` per `sbmig-env` key; never leave an override empty; follow the restart rule per manifest; no real hosts
+- **Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej)**: both images from one checkout, same `ENV` names; the database is a container of the web pod, loopback only; never add a pod or raise a CPU request unasked
 
 ### Web UI and admin page (`sbmig/web/**`, `sbmig/web/static/**`, `sbmig/graph/**`): read docs/notes/web-ui.md first
 - **Run flows and the page (v2.1z-aj, 2026-11-12)**: flow `remediation` edits nothing at intake and calls no LLM / KB; a new intake `_abort` reason needs a Korean pattern

@@ -15,7 +15,7 @@
 | `tests/` | pytest. `tests/<패키지>/` 가 `sbmig/<패키지>/` 를 따라간다. 아래 §6 |
 | `fixtures/` | 테스트용 실제 Maven 프로젝트(`fixtures/projects/`), 가짜 사내 라이브러리(`fixtures/libs/`), pom 없는 웹앱(`fixtures/webapps/`), 플릿 매니페스트 예(`fixtures/fleet/manifest.example.yml`) |
 | `scripts/` | e2e(`scripts/e2e.sh`, `scripts/e2e.py`), KB 데모(`scripts/demo-kb/run.sh`), 플릿 데모(`scripts/fleet-demo.sh`), 흐름 안내 덱 · KB 지도 빌드(`scripts/handbook/`) |
-| `deploy/` | 컨테이너·Kubernetes: 이미지 `deploy/docker/Dockerfile`, Job 실행 `deploy/docker/run-job.sh`, 매니페스트 `deploy/k8s/`, 운영자 설명 `deploy/README.md` |
+| `deploy/` | 컨테이너·Kubernetes: 이미지 둘 `deploy/docker/Dockerfile.web`(웹 + PostgreSQL), `Dockerfile.build`(빌드 Job), DB 시작 `deploy/docker/run-postgres.sh`, Job 실행 `deploy/docker/run-job.sh`, 매니페스트 `deploy/k8s/`, 운영자 설명 `deploy/README.md` |
 | `coding/` | 같은 게이트웨이 계약을 쓰는 독립 코딩 에이전트(`coding/agent.py`, `coding/README.md`). `sbmig` 의 일부가 아니다 |
 | `examples/` | 어댑터 예제: `examples/adapters/company_gateway_adapter.py`(1단 LLM), `examples/adapters/agent_fixer.py`(2단 수정기) |
 | `agent-doc/` | 이 문서 묶음(사내 LLM 용 한국어) |
@@ -130,7 +130,7 @@
 | pom 없이 jar만 있는 라이브러리의 최소 pom | `sbmig/build/pomless.py` | `sbmig/build/runner.py`(`MavenRunner.run`), `build.pomless_stub`, [07](07-config-and-knowledge.md) |
 | 변환 전 pom 인코딩 맞추기 | `sbmig/restructure/pom_charset.py` | `sbmig/loop/orchestrator.py`(`_correct_pom_encodings`), `layout.legacy_context.correct_pom_encoding`, [07](07-config-and-knowledge.md) |
 | 자동 변환 실패 알리기·변환만 하는 실행의 성공 판정 | `sbmig/rewrite/failure.py` | `sbmig/loop/orchestrator.py`(`_note_rewrite_failed`, `build_succeeded`), [00](00-what-sbmig-is.md) |
-| 컨테이너·k8s | `deploy/README.md` | `deploy/docker/Dockerfile`, `deploy/k8s/80-build-job.template.yaml`, [09-deploy-and-ops.md](09-deploy-and-ops.md) |
+| 컨테이너·k8s | `deploy/README.md` | `deploy/docker/Dockerfile.web`, `deploy/docker/Dockerfile.build`, `deploy/k8s/80-build-job.template.yaml`, [09-deploy-and-ops.md](09-deploy-and-ops.md) |
 
 ## 4. 지식 데이터(`knowledge/`)
 

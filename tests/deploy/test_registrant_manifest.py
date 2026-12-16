@@ -1,7 +1,9 @@
 """The registry of registrants (who uploaded which run) in the manifests and the operator text: the web pod (40) carries
-the switch and the password of the web role, nothing else carries any of the names, the Secret example holds the key,
-the names are never compared between the web pod and a Job pod, and every command of deploy/README.md section 9 that
-names a Secret, a key, a role, a schema, a pod or a database names the one the manifests and the code use."""
+the switch and the password of the web role in its `agent` container, the database runs as the `db` container of the
+same pod, nothing else carries any of the names, the Secret example holds the key, the names are never compared between
+the web pod and a Job pod, the database is reached only inside the pod (no Service, no port), and every command of
+deploy/README.md sections 8 and 9 that names a Secret, a key, a role, a schema, a pod, a container or a database names
+the one the manifests and the code use."""
 from __future__ import annotations
 
 import re
@@ -19,28 +21,37 @@ REPO = Path(__file__).resolve().parents[2]
 K8S = REPO / "deploy" / "k8s"
 README = REPO / "deploy" / "README.md"
 NAMES = (*registrants.ALL_ENVS, "SBMIG_SSO_PERSON_ITEM")
+WEB = "deploy/sbmig"                      # every exec of the operator text goes to the web pod's Deployment
+OLD_POD = "sbmig-db-0"                     # the separate database pod, named only where the move away from it is told
+MOVE_HEADING = "### 따로 뜨던 DB 파드에서 옮기기"
 
 
 def _docs(name: str) -> list[dict]:
     return [d for d in yaml.safe_load_all((K8S / name).read_text(encoding="utf-8")) if d]
 
 
+def _deployment() -> dict:
+    return next(d for d in _docs("40-deployment.yaml") if d["kind"] == "Deployment")
+
+
+def _containers() -> dict[str, dict]:
+    return {c["name"]: c for c in _deployment()["spec"]["template"]["spec"]["containers"]}
+
+
 def _web_env() -> dict[str, dict]:
-    deploy = next(d for d in _docs("40-deployment.yaml") if d["kind"] == "Deployment")
-    (container,) = deploy["spec"]["template"]["spec"]["containers"]
-    return {e["name"]: e for e in container["env"]}
+    return {e["name"]: e for e in _containers()["agent"]["env"]}
 
 
-def _db() -> tuple[dict, dict]:
-    docs = _docs("60-postgres.yaml")
-    service = next(d for d in docs if d["kind"] == "Service")
-    sts = next(d for d in docs if d["kind"] == "StatefulSet")
-    return service, sts
+def _db_container() -> dict:
+    return _containers()["db"]
 
 
-def _db_env() -> dict[str, str]:
-    (container,) = _db()[1]["spec"]["template"]["spec"]["containers"]
-    return {e["name"]: e.get("value") for e in container["env"]}
+def _db_env() -> dict[str, dict]:
+    return {e["name"]: e for e in _db_container()["env"]}
+
+
+def _db_value(name: str) -> str:
+    return _db_env()[name]["value"]
 
 
 def _password_ref() -> dict:
@@ -58,6 +69,12 @@ def _section_9() -> str:
     return _section(9)
 
 
+def _sub(text: str, heading: str) -> str:
+    start = text.index(heading)
+    end = text.find("\n### ", start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
 def _blocks(text: str) -> list[list[str]]:
     """The shell blocks of a README text (indented ones too), each as its command lines without trailing comments."""
     out = []
@@ -67,32 +84,82 @@ def _blocks(text: str) -> list[list[str]]:
     return out
 
 
+def _kubectl(text: str) -> list[str]:
+    return [ln for block in _blocks(text) for ln in block if ln.startswith("kubectl ")]
+
+
 def _commands() -> list[str]:
     """Every `kubectl` line of the shell blocks of README section 9, without its trailing comment."""
-    return [ln for block in _blocks(_section_9()) for ln in block if ln.startswith("kubectl ")]
+    return _kubectl(_section_9())
+
+
+EXEC = re.compile(r"kubectl -n agent exec (?:-\w+ )*(\S+)(?: -c (\S+))? -- (\S+)")
+DB_PROGRAMS = {"psql", "pg_dump", "pg_dumpall", "createuser", "pg_isready", "rm"}
 
 
 def test_the_web_pod_switches_the_registry_on_and_takes_the_password_from_the_secret():
     env = _web_env()
-    service, _ = _db()
     host = env[registrants.HOST_ENV]
-    assert host["value"] == service["metadata"]["name"] == "sbmig-db"
-    assert service["spec"]["ports"][0]["port"] == registrants.DEFAULT_PORT     # the port is left at its default
+    assert host["value"] == "127.0.0.1"        # the db container of the same pod
+    assert "ports" not in _db_container()      # loopback only: the engine listens on 127.0.0.1:5432, the default port
     password = env[registrants.PASSWORD_ENV]
     assert "value" not in password
     assert password["valueFrom"]["secretKeyRef"] == {"name": "sbmig-web-db", "key": "PASSWORD"}
-    # the shipped manifest relies on the defaults for the rest: the database the image makes, the web role
+    # the shipped manifest relies on the defaults for the rest: the database the db container makes, the web role
     for name in (registrants.PORT_ENV, registrants.NAME_ENV, registrants.USER_ENV, "SBMIG_SSO_PERSON_ITEM"):
         assert name not in env, name
-    assert registrants.DEFAULT_NAME == _db_env()["POSTGRES_DB"]
-    assert registrants.DEFAULT_USER != _db_env()["POSTGRES_USER"], "the web must not use the database's superuser"
+    assert registrants.DEFAULT_NAME == _db_value("POSTGRES_DB")
+    assert registrants.DEFAULT_USER != _db_value("POSTGRES_USER"), "the web must not use the database's superuser"
+
+
+def test_the_db_container_makes_the_web_role_from_the_same_secret_and_nothing_more():
+    """Contract 3: the db container gets exactly these values (the pod uid from the downward API) and no envFrom; it
+    makes the role `sbmig_web` (the
+    default of both sides, so neither names it) with the password the agent container connects with."""
+    db = _db_container()
+    env = _db_env()
+    assert set(env) == {"POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD", "PGDATA", registrants.PASSWORD_ENV, "SBMIG_POD_UID"}
+    assert env["SBMIG_POD_UID"]["valueFrom"] == {"fieldRef": {"fieldPath": "metadata.uid"}}   # the guard's "this pod or another"
+    assert env[registrants.PASSWORD_ENV]["valueFrom"]["secretKeyRef"] == _password_ref()
+    assert env["POSTGRES_PASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "sbmig-db", "key": "POSTGRES_PASSWORD"}
+    assert (_db_value("POSTGRES_USER"), _db_value("POSTGRES_DB"), _db_value("PGDATA")) == ("sbmig", "sbmig", "/pgdata/main")
+    assert registrants.DEFAULT_USER == "sbmig_web" and registrants.USER_ENV not in env
+    assert "envFrom" not in db
+    assert db["command"] == ["/app/deploy/docker/run-postgres.sh"]
+    assert [(m["name"], m["mountPath"]) for m in db["volumeMounts"]] == [("db-data", "/pgdata")]
+    assert "db-data" not in {m["name"] for m in _containers()["agent"].get("volumeMounts", [])}
+    assert "readinessProbe" not in db and "startupProbe" not in db      # the page stays reachable while it starts
+
+
+def test_the_two_containers_run_the_web_image_and_exec_without_c_reaches_agent():
+    containers = _containers()
+    assert list(containers) == ["agent", "db"]
+    assert containers["agent"]["image"] == containers["db"]["image"]
+    assert "/sbmig-web:" in containers["agent"]["image"]
+    annotations = _deployment()["spec"]["template"]["metadata"]["annotations"]
+    assert annotations["kubectl.kubernetes.io/default-container"] == "agent"
+    for name in ("80-build-job.template.yaml", "81-web-job.template.yaml"):
+        assert "/sbmig-build:" in (K8S / name).read_text(encoding="utf-8"), name
+
+
+def test_no_manifest_and_no_operator_line_makes_a_service_for_the_database():
+    """The database answers only inside the web pod. The old file 60 is gone; the operator text applies no such file
+    and deletes the old Service only while moving away from the separate pod."""
+    assert not (K8S / "60-postgres.yaml").exists()
+    for manifest in sorted(K8S.glob("*.yaml")):
+        for doc in yaml.safe_load_all(manifest.read_text(encoding="utf-8")):
+            if doc and doc.get("kind") == "Service":
+                assert doc["metadata"]["name"] != "sbmig-db", manifest.name
+    text = README.read_text(encoding="utf-8")
+    assert "60-postgres.yaml" not in text.replace(_sub(_section(8), MOVE_HEADING), "")
+    assert "sbmig-db:5432" not in text
 
 
 def test_no_other_manifest_carries_any_of_the_names():
-    for name in ("20-configmap.yaml", "80-build-job.template.yaml", "81-web-job.template.yaml", "60-postgres.yaml"):
+    for name in ("20-configmap.yaml", "80-build-job.template.yaml", "81-web-job.template.yaml"):
         text = (K8S / name).read_text(encoding="utf-8")
         assert not [n for n in NAMES if n in text], name
-        assert "sbmig-web-db" not in text or name == "60-postgres.yaml", name     # 60 names it in a comment only
+        assert "sbmig-web-db" not in text, name
     sbmig_env = next(d for d in _docs("20-configmap.yaml") if d["metadata"]["name"] == "sbmig-env")
     assert not [k for k in sbmig_env["data"] if k.startswith(("SBMIG_WEBDB", "SBMIG_DB_"))]
 
@@ -113,88 +180,156 @@ def test_the_names_are_not_compared_between_the_web_pod_and_a_job_pod():
 
     base = {"SBMIG_KB__DIR": "/data/kb-v2"}
     before = env_pin_names(REPO, ["config/artifacts.example.yml"], dict(base))
-    ours = {registrants.HOST_ENV: "sbmig-db", registrants.PORT_ENV: "5432", registrants.NAME_ENV: "sbmig",
+    ours = {registrants.HOST_ENV: "127.0.0.1", registrants.PORT_ENV: "5432", registrants.NAME_ENV: "sbmig",
             registrants.USER_ENV: "sbmig_web", registrants.PASSWORD_ENV: "made-up-throwaway-1", "SBMIG_SSO_PERSON_ITEM": "1"}
     assert env_pin_names(REPO, ["config/artifacts.example.yml"], {**base, **ours}) == before
     # Kubernetes derives SBMIG_DB_* from the Service name; none of ours may take that shape
     assert not [n for n in NAMES if n.startswith("SBMIG_DB_")]
 
 
-def test_the_commands_of_readme_section_9_name_what_the_manifests_name():
-    commands = _commands()
-    service, sts = _db()
-    pod = sts["metadata"]["name"] + "-0"
-    admin, database = _db_env()["POSTGRES_USER"], _db_env()["POSTGRES_DB"]
+def _check_exec(line: str, allow_old_pod: bool) -> None:
+    for m in EXEC.finditer(line):
+        target, container, program = m.groups()
+        if target == OLD_POD:
+            assert allow_old_pod and container is None, line
+            continue
+        assert target == WEB, line
+        if program in DB_PROGRAMS:
+            assert container == "db", line          # a database program reaches the engine's container
+        else:
+            assert container is None, line          # anything else goes to agent, the default container
+
+
+def test_the_commands_of_readme_sections_8_and_9_name_what_the_manifests_name():
+    admin, database = _db_value("POSTGRES_USER"), _db_value("POSTGRES_DB")
     role = registrants.DEFAULT_USER
     ref = _password_ref()
-    assert len(commands) >= 8, commands
+    commands = _commands()
+    assert len(commands) >= 10, commands
 
-    # the two commands that make the role and its schema, and the Secret, exactly as measured on PostgreSQL 16
-    assert f"kubectl -n agent exec -it {pod} -- createuser -U {admin} -P {role}" in commands
-    assert f"kubectl -n agent exec {pod} -- psql -U {admin} -d {database} -c 'create schema {role} authorization {role}'" in commands
+    # the role and its schema by hand (a data folder that exists), and the Secrets, exactly as measured
+    assert f"kubectl -n agent exec -it {WEB} -c db -- createuser -U {admin} -P {role}" in commands
+    assert f"kubectl -n agent exec {WEB} -c db -- psql -U {admin} -d {database} -c 'create schema {role} authorization {role}'" in commands
     assert (f"kubectl -n agent create secret generic {ref['name']} --from-literal={ref['key']}='<웹 계정 비밀번호>'"
             in commands)
 
-    seen_secret = seen_password = 0
-    for line in commands:
+    seen_web_secret = seen_password = 0
+    section_8 = _section(8)
+    move = _sub(section_8, MOVE_HEADING)
+    everything = ([(ln, False, True) for ln in commands] + [(ln, False, False) for ln in _kubectl(section_8.replace(move, ""))]
+                  + [(ln, True, False) for ln in _kubectl(move)])
+    for line, in_move, in_9 in everything:
         assert "-n agent" in line or line.startswith(("kubectl apply -f deploy/k8s/",)), line
-        for m in re.finditer(r"exec (?:-\w+ )*(\S+) --", line):
-            assert m.group(1) in (pod, "deploy/sbmig"), line
+        _check_exec(line, allow_old_pod=in_move)
         for m in re.finditer(r"-U (\S+)", line):
             assert m.group(1) == admin, line           # every database command runs as the administrator account
         for m in re.finditer(r"-d (\S+)", line):
             assert m.group(1) == database, line
         for m in re.finditer(r"create secret generic (\S+) --from-literal=([A-Z_]+)=", line):
-            assert (m.group(1), m.group(2)) == (ref["name"], ref["key"]), line
-            seen_secret += 1
+            assert (m.group(1), m.group(2)) in {(ref["name"], ref["key"]), ("sbmig-db", "POSTGRES_PASSWORD")}, line
+            seen_web_secret += in_9 and m.group(1) == ref["name"]
         for m in re.finditer(r"\\password (\w+)", line):
+            assert m.group(1) in (role, admin), line
+            seen_password += in_9 and m.group(1) == role
+        for m in re.finditer(r"\\d[un] (\w+)", line):
             assert m.group(1) == role, line
-            seen_password += 1
-        for m in re.finditer(r"\\du (\w+)", line):
-            assert m.group(1) == role, line
-        for m in re.finditer(r"\\dn (\w+)", line):
-            assert m.group(1) == role, line
-        if "rollout" in line and "deploy/" in line:
-            web = next(d for d in _docs("40-deployment.yaml") if d["kind"] == "Deployment")
-            assert f"deploy/{web['metadata']['name']}" in line, line
-    assert seen_secret == 2 and seen_password == 1      # made once, replaced once when the password changes
+        if "rollout" in line or "scale" in line:
+            assert f"deploy/{_deployment()['metadata']['name']}" in line, line
+        assert not re.search(r"sts/|statefulset|delete service", line) or in_move, line
+    assert seen_web_secret == 2 and seen_password == 1      # made once, replaced once when the password changes
+    assert OLD_POD not in section_8.replace(move, "") and OLD_POD not in _section_9()
 
 
-ROLES_DUMP = "kubectl -n agent exec sbmig-db-0 -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql"
-ROLES_RESTORE = "kubectl -n agent exec -i sbmig-db-0 -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql"
-DB_DUMP = "kubectl -n agent exec sbmig-db-0 -- pg_dump -U sbmig sbmig > sbmig-db.sql"
-DB_RESTORE = "kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql"
+ROLES_DUMP = "kubectl -n agent exec deploy/sbmig -c db -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql"
+ROLES_RESTORE = "kubectl -n agent exec -i deploy/sbmig -c db -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql"
+DB_DUMP = "kubectl -n agent exec deploy/sbmig -c db -- pg_dump --clean --if-exists -U sbmig sbmig > sbmig-db.sql"
+DB_RESTORE = "kubectl -n agent exec -i deploy/sbmig -c db -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql"
+OLD_ROLES_DUMP = ROLES_DUMP.replace("deploy/sbmig -c db", OLD_POD)
+OLD_DB_DUMP = DB_DUMP.replace("deploy/sbmig -c db", OLD_POD)
+RESTART = "kubectl -n agent rollout restart deploy/sbmig"
+PG_READY = "kubectl -n agent exec deploy/sbmig -c db -- pg_isready -h 127.0.0.1 -U sbmig -d sbmig"
+
+
+def test_every_pg_isready_of_the_text_asks_over_tcp():
+    text = README.read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if "pg_isready" in ln and "kubectl" in ln]
+    assert len(lines) >= 4, lines
+    for line in lines:
+        assert PG_READY in line, line
 
 
 def test_every_backup_takes_the_roles_and_every_restore_puts_them_in_first():
     """A database dump names the web role as the owner of its schema: restored into a new data folder without the role
-    it stops at `role "sbmig_web" does not exist` and nothing goes in (measured on a throwaway cluster)."""
+    it stops at `role "sbmig_web" does not exist` and nothing goes in. A new data folder already holds both roles and
+    the empty schema (and the web may have made its table), so the dump is taken with `--clean --if-exists`: the
+    restore drops and makes the schema again (measured with Docker: both roles report `already exists`, the row is there)."""
     section_8, section_9 = _section(8), _section(9)
+    move = _sub(section_8, MOVE_HEADING)
     assert ROLES_DUMP in section_8 and ROLES_DUMP in section_9
     for text in (section_8, section_9):
         for line in text.splitlines():
             if "pg_dumpall" in line:
                 assert "--roles-only" in line, line
+            if "pg_dump " in line and "kubectl" in line:
+                assert "--clean --if-exists" in line, line
     restores = 0
+    move_blocks = _blocks(move)
     for block in _blocks(section_8) + _blocks(section_9):
-        lines = [ln for ln in block if "sbmig-db.sql" in ln or "sbmig-roles.sql" in ln]
-        for ln in lines:
+        dump, roles_dump = (OLD_DB_DUMP, OLD_ROLES_DUMP) if OLD_DB_DUMP in block else (DB_DUMP, ROLES_DUMP)
+        for ln in block:
             if "psql" in ln and "< sbmig-db.sql" in ln:
                 assert ln == DB_RESTORE, ln           # one transaction, stop at the first error
             if "psql" in ln and "< sbmig-roles.sql" in ln:
-                assert ln == ROLES_RESTORE, ln        # no ON_ERROR_STOP: `role "sbmig" already exists` is expected
+                assert ln == ROLES_RESTORE, ln        # no ON_ERROR_STOP: `role … already exists` is expected
+            if "pg_dump " in ln:
+                assert ln in (DB_DUMP, OLD_DB_DUMP), ln
+                assert ln == DB_DUMP or block in move_blocks, ln
         if DB_RESTORE in block:
             restores += 1
             assert ROLES_RESTORE in block, block
             assert block.index(ROLES_RESTORE) < block.index(DB_RESTORE), block
-            if ROLES_DUMP in block:
-                assert block.index(ROLES_DUMP) < block.index(ROLES_RESTORE), block
-        if DB_DUMP in block:
-            assert ROLES_DUMP in block, block
+            assert RESTART in block[block.index(DB_RESTORE):], block      # the web pod forgets what it remembered
+            if "kubectl -n agent rollout status deploy/sbmig" in block:
+                # a freshly started db: the temporary engine of the first initialisation answers on the socket only, so
+                # only the TCP form proves the real engine (measured with the web image: the socket form said
+                # `accepting connections` while the temporary engine ran, then the engine went down)
+                assert block.index(PG_READY) < block.index(ROLES_RESTORE), block
+            if roles_dump in block:
+                assert block.index(roles_dump) < block.index(ROLES_RESTORE), block
+        if dump in block:
+            assert roles_dump in block, block
             check = 'grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql'
-            assert check in block and block.index(ROLES_DUMP) < block.index(check), block
-    assert restores >= 2          # section 8's backup and restore, and its major-version upgrade
-    assert 'role "sbmig" already exists' in section_8 and 'role "sbmig" already exists' in section_9
+            assert check in block and block.index(roles_dump) < block.index(check), block
+    assert restores >= 3          # section 8's backup and restore, its new major, and the move from the separate pod
+    for text in (section_8, section_9):
+        assert 'role "sbmig" already exists' in text and 'role "sbmig_web" already exists' in text
+
+
+def test_the_move_from_the_separate_pod_deletes_the_statefulset_before_the_web_pod_is_applied():
+    (block,) = _blocks(_sub(_section(8), MOVE_HEADING))
+
+    def at(line: str) -> int:
+        assert block.count(line) == 1, (line, block)
+        return block.index(line)
+
+    dumps = max(at(OLD_DB_DUMP), at(OLD_ROLES_DUMP))
+    delete = at("kubectl -n agent delete statefulset sbmig-db")
+    service = at("kubectl -n agent delete service sbmig-db")
+    apply = at("kubectl apply -f deploy/k8s/40-deployment.yaml")
+    restore = at(DB_RESTORE)
+    assert dumps < delete < service < apply < at(ROLES_RESTORE) < restore < at(RESTART), block
+    assert "delete pvc" not in " ".join(block) and "delete -f" not in " ".join(block)
+
+
+def test_the_new_major_scales_the_web_pod_back_with_scale_not_with_apply():
+    """`kubectl apply` of an unchanged 40 does not undo `scale --replicas=0` (the last-applied value equals the file)."""
+    text = _section(8)
+    (block,) = [b for b in _blocks(text) if "kubectl -n agent delete pvc sbmig-db" in b]
+    down = block.index("kubectl -n agent scale deploy/sbmig --replicas=0")
+    assert block.index(DB_DUMP) < down < block.index("kubectl -n agent delete pvc sbmig-db")
+    up = block.index("kubectl -n agent scale deploy/sbmig --replicas=1")
+    assert block.index("kubectl apply -f deploy/k8s/10-storage.yaml") < up < block.index(ROLES_RESTORE)
+    assert "kubectl apply -f deploy/k8s/40-deployment.yaml" not in block
 
 
 def _delete_lines() -> dict[str, str]:
@@ -272,17 +407,28 @@ def test_runs_are_deleted_only_below_the_output_folder_and_the_knowledge_base_is
     (line,) = deletes
     assert "find /data/out -mindepth 1 -maxdepth 1 -type d" in line
     assert "kb" not in line and ".m2" not in line and "/data " not in line + " "
-    # the web pod's output folder is /data/out: the image's command line says so
-    assert '"--out", "/data/out"' in (REPO / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    # the lines reach the agent container (no -c), whose data volume is /data and whose output folder is /data/out:
+    # the web image's command line says so
+    assert " -c " not in line.split(" -- ", 1)[0]
+    assert '"--out", "/data/out"' in (REPO / "deploy" / "docker" / "Dockerfile.web").read_text(encoding="utf-8")
+    agent_mounts = {m["mountPath"] for m in _containers()["agent"]["volumeMounts"]}
+    assert "/data" in agent_mounts
 
 
-def test_the_switch_on_order_is_role_then_secret_then_the_web_deployment():
-    """40 uses Recreate: applied without the Secret, the old web pod is gone and the new one cannot start, so the page
-    is down until the Secret exists. The role must exist before the Secret holds its password."""
+def test_the_thread_dump_line_needs_no_container_and_the_text_says_where_it_goes():
+    line = "kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'"
     text = _section_9()
-    start = text.index("### 켜는 순서")
-    order = text[start:text.index("\n### ", start + 1)]
-    (block,) = _blocks(order)
+    assert line in text
+    around = " ".join(text[text.index(line):text.index(line) + 300].split())
+    assert "`agent`" in around and "PID 1" in around
+
+
+def test_the_switch_on_order_is_secrets_then_the_web_deployment_then_the_log():
+    """40 uses Recreate: applied without a Secret, the old web pod is gone and the new one cannot start, so the page is
+    down until the Secrets exist. Both containers read a Secret: db `sbmig-db` and `sbmig-web-db`, agent `sbmig-web-db`."""
+    text = _section_9()
+    order = _sub(text, "### 켜는 순서")
+    block = _blocks(order)[0]
     ref = _password_ref()
 
     def at(fragment: str) -> int:
@@ -290,11 +436,13 @@ def test_the_switch_on_order_is_role_then_secret_then_the_web_deployment():
         assert len(found) == 1, (fragment, block)
         return found[0]
 
-    createuser, schema = at("createuser -U"), at("create schema sbmig_web")
-    secret = at(f"create secret generic {ref['name']} --from-literal={ref['key']}=")
+    db_secret = at("create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD=")
+    web_secret = at(f"create secret generic {ref['name']} --from-literal={ref['key']}=")
     apply = at("kubectl apply -f deploy/k8s/40-deployment.yaml")
+    status = at("kubectl -n agent rollout status deploy/sbmig")
     check = at("logs deploy/sbmig | grep 'registrants:'")
-    assert createuser < schema < secret < apply < check, block
+    assert db_secret < web_secret < apply < status < check, block
+    assert not [ln for ln in block if "createuser" in ln or "create schema" in ln]      # made at the first initialisation
 
     # the warning stands right after the block that holds the apply line, and the line before the apply points at it
     raw = order.splitlines()
@@ -303,3 +451,57 @@ def test_the_switch_on_order_is_role_then_secret_then_the_web_deployment():
     after = order[order.index("```", order.index("```bash") + 3) + 3:].lstrip("\n")
     assert after.startswith("**Secret 없이 40 을 apply 하지 않는다.**"), after[:80]
     assert "Recreate" in after.split("\n\n", 1)[0] and "CreateContainerConfigError" in after.split("\n\n", 1)[0]
+
+    # the delete lines of the runs made before the switch are best typed right before that apply
+    before = _sub(text, "### 켜기 전에 올라온 실행")
+    assert "`kubectl apply -f deploy/k8s/40-deployment.yaml` 앞에" in before
+
+
+def test_the_log_check_reads_the_result_line_after_registry_on_and_names_the_wait():
+    from sbmig.web.registrants import START_WAIT_S
+
+    check = " ".join(_sub(_section_9(), "### 웹 파드 로그의 `registrants:` 줄").split())
+    assert "`registry on` 줄 **바로 다음** 줄을 본다" in check
+    assert f"waiting up to {START_WAIT_S:g}s" in check and f"{START_WAIT_S:g} 초" in check
+    assert "registrants: ready" in check and "host 127.0.0.1" in check
+
+
+def test_the_log_samples_are_the_console_lines_kubectl_logs_prints():
+    """`kubectl logs` shows the console format (time column `[MM/DD/YY HH:MM:SS]` only where it changes, no logger
+    name), not the format of the web log file (`2026-… ,NNN INFO [-] sbmig.web: …`); lines captured from the web image's
+    server with its output piped."""
+    check = _sub(_section_9(), "### 웹 파드 로그의 `registrants:` 줄")
+    samples = [ln for block in re.findall(r"```\n(.*?)```", check, re.S) for ln in block.splitlines() if ln.strip()]
+    assert len(samples) >= 7, samples
+    for line in samples:
+        assert re.match(r"(\[\d\d/\d\d/\d\d \d\d:\d\d:\d\d\]| {19}) (INFO |WARNING) +\[-\] registrants: ", line), line
+        assert "sbmig.web" not in line
+
+
+def test_28p01_is_read_as_a_wrong_password_or_a_missing_role():
+    check = " ".join(_sub(_section_9(), "### 웹 파드 로그의 `registrants:` 줄").split())
+    bullet = check[check.index("`(DatabaseError 28P01)`"):]
+    assert "kubectl -n agent exec deploy/sbmig -c db -- psql -U sbmig -d sbmig -c '\\du sbmig_web'" in bullet
+    assert "데이터 폴더가 이미 있을 때" in bullet and "웹 계정의 비밀번호 바꾸기" in bullet
+
+
+def test_the_one_engine_lines_of_section_8_are_the_lines_the_start_script_prints():
+    """The guard's log lines are quoted word for word; only the folder, the seconds and the pod name vary (measured with
+    the web image: two containers on one volume, the old engine frozen, a restart after a kill, a new container after
+    a kill)."""
+    script = (REPO / "deploy" / "docker" / "run-postgres.sh").read_text(encoding="utf-8")
+    text = _section(8)
+    quoted = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("run-postgres: ")]
+    quoted += re.findall(r"`((?:the data volume does not carry file locks|could not open /pgdata/main\.lock|no flock program|"
+                         r"SBMIG_POD_UID is not a pod uid|could not write /pgdata/main\.owner|stopped before the engine started|"
+                         r"the first initialisation did not finish)[^`]*)`", text)
+    assert len(quoted) >= 12, quoted
+    variable = r"/pgdata/main(?:\.lock|\.owner|/postmaster\.pid)?|\d+s\b|<uid 앞 8 자>|<n>s"
+    for line in quoted:
+        for fragment in re.split(variable, line.removeprefix("run-postgres: ")):
+            fragment = fragment.strip()
+            if len(fragment) > 6:
+                assert fragment in script, (fragment, line)
+    for name in ("/pgdata/main.lock", "/pgdata/main.owner", "SBMIG_POD_UID"):
+        assert name in text
+    assert "stopped while waiting" not in text and "<파드 이름>" not in text

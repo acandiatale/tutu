@@ -99,3 +99,22 @@ def test_config_overrides_are_not_secret_names():
         assert is_secret_name(name), name
     env = {"SBMIG_LLM__MAX_OUTPUT_TOKENS": "128000", "LLM_APP_TOKEN": "abcdefgh"}
     assert secret_env_names(env) == ["LLM_APP_TOKEN"] and secret_values(env) == ["abcdefgh"]
+
+
+def test_the_refusal_means_different_builds_not_different_images():
+    """v2.1z-ej: the web pod and the build pod run two images now; the refusal means "different builds of sbmig"."""
+    import re
+
+    from sbmig.web.contract import IMAGE_DIFFERS_KO
+
+    assert IMAGE_DIFFERS_HINT == (
+        "the web pod and the build pod run different builds of sbmig: build and push the web image and the build "
+        "image from the same checkout, then restart the web pod (and upload the project again)")
+    # the requester's sentence: polite 합니다체, says what to ask the operator for, names no setting and no path
+    assert "운영 담당자에게" in IMAGE_DIFFERS_KO and "재시작" in IMAGE_DIFFERS_KO and "다시 올려 주세요" in IMAGE_DIFFERS_KO
+    assert "서로 다른 이미지" not in IMAGE_DIFFERS_KO
+    assert not re.search(r"[A-Z_]{4,}|/|\.ya?ml|deploy", IMAGE_DIFFERS_KO)
+    root = Path(__file__).resolve().parents[2] / "sbmig"
+    stale = [str(p) for p in root.rglob("*.py") if "run different images" in p.read_text(encoding="utf-8")
+             or "서로 다른 이미지로" in p.read_text(encoding="utf-8")]
+    assert stale == []

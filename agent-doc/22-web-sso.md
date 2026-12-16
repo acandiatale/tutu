@@ -144,7 +144,7 @@ negative control: PASS (verdict invalid)
 
 ## 8. 사람마다 자기 실행만 (등록자 기록)
 
-SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 PostgreSQL 에 적고, 로그인한 사람에게는 자기가 올린 실행만 보인다. 관리자 페이지는 모든 실행을 본다.
+SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 웹 파드의 `db` 컨테이너(PostgreSQL, `127.0.0.1`)에 적고, 로그인한 사람에게는 자기가 올린 실행만 보인다. 관리자 페이지는 모든 실행을 본다.
 운영자 설명(계정과 Secret 만들기, 끄는 법, 예전 실행 지우기, 백업)은 `deploy/README.md` §9, 변수 표는 `deploy/ENV.md` §11 이다.
 코드는 `sbmig/web/registrants.py`(설정, DB 기록), `sbmig/web/registrant_guard.py`(실행 주소의 미들웨어), `sbmig/web/sso.py`(사용자 ID 읽기)다.
 
@@ -163,7 +163,7 @@ SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 Postg
   `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다. 화면은 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」를 보인다.
   메인 화면에서는 관리자도 자기 실행만 본다. 관리자 페이지(`/admin/api/…`)는 지키지 않으며 모든 실행과 등록자 칸을 보인다(기록이 없으면 `-`, 단독 조치는 그 표의 줄이 아니다).
   켜져 있는 동안 스레드 덤프 `GET /api/threads` 는 403 이다. 대신 `kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'`(이미지에 `kill` 프로그램이
-  없어 셸을 거친다. 서버가 PID 1)을 보내면 로그에 `thread dump written to out/threads-<시각>.txt …` 가 남는다(컨테이너 안 `/app/out`; 못 쓰면 덤프가 로그에 나온다).
+  없어 셸을 거친다. `-c` 가 없으면 파드 주석으로 `agent` 컨테이너에 가고, 서버가 그 컨테이너의 PID 1)을 보내면 로그에 `thread dump written to out/threads-<시각>.txt …` 가 남는다(컨테이너 안 `/app/out`; 못 쓰면 덤프가 로그에 나온다).
 - **업로드**: 실행 id 를 잡은 직후, 이관을 시작하기 전에 등록자를 적는다. 적지 못하면 잡은 폴더를 지우고 아무것도 시작하지 않는다(503).
 - **DB 에 물을 수 없을 때**: 목록과 새 업로드는 503 `registry_unavailable` 이고, 화면은 「등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해
   주시기 바랍니다.」를 보인다. 모든 실행을 보여 주는 쪽으로 물러서는 일은 없다. 웹 파드는 이미 물어본 실행의 등록자를 기억하므로, 이미 열어 둔 실행 화면은
@@ -173,10 +173,11 @@ SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 Postg
 - **기록에 남는 곳**: 사용자 ID 는 개인정보다. DB 의 표, 관리자 페이지, 그 사람 자신의 화면에 있다. 웹 파드 로그에는 6 절의 `sso user:` 줄(SSO 답의 항목)에만
   있고 `SBMIG_SSO_USER_FIELDS=off` 면 그것도 없다. 등록자 기록은 로그 줄, 실행 폴더, 저널, 보고서에 사용자 ID 를 쓰지 않는다.
   DB 비밀번호는 로그, 예외 문장, `repr` 어디에도 나오지 않는다.
-- **시작 로그**: `registrants: registry on (host …, port …, database …, role …, person = answer item 1)` 다음에 `registrants: ready`, 또는
+- **시작 로그**: 시작할 때 DB 가 답하기를 `START_WAIT_S`(45 초)까지 기다린다(같은 파드의 `db` 가 함께 뜨므로). 서버는 그 뒤에야 요청을 받아서, DB 가 늦으면 시작마다 최대 48 초쯤 화면이 열리지 않는다. 그 뒤에는 등록자 기록이 필요한 요청만 503 이다. 기다리기 시작하면
+  `registrants: the database at … does not answer yet: waiting up to 45s` 한 줄. 결과는 `registrants: registry on (host …, port …, database …, role …, person = answer item 1)` 다음에 `registrants: ready`, 또는
   `registrants: cannot ask the registry at <주소>:<포트>/<DB> as <계정> (<예외 이름> <SQLSTATE>); requests that need it are refused for 5s` 와
   `registrants: not reachable at start (…)` 두 줄이다. DB 에 물을 수 없는 동안은 요청마다 `cannot ask the registry …` 가 또 남으므로, 마지막 줄이 아니라
-  `registry on` 바로 다음 줄을 본다(뒤의 `cannot ask` 줄도 "켜졌지만 지금 물을 수 없다" 는 뜻이다). SQLSTATE 가 없으면 `-` 로 찍힌다: `(InterfaceError -)` 는 DB 에 닿지 못한 것, `28P01` 은 비밀번호가 틀린 것이다.
+  `registry on` 다음의 결과 줄을 본다(뒤의 `cannot ask` 줄도 "켜졌지만 지금 물을 수 없다" 는 뜻이다). SQLSTATE 가 없으면 `-` 로 찍힌다: `(InterfaceError -)` 는 DB 에 닿지 못한 것, `28P01` 은 비밀번호가 틀렸거나 계정이 없는 것이다(`kubectl -n agent exec deploy/sbmig -c db -- psql -U sbmig -d sbmig -c '\du sbmig_web'` 로 가린다. `deploy/README.md` §9).
   켰는데 SSO 가 꺼져 있으면 `sbmig serve` 가 시작 안내 줄 전에 `WEBDB_CONFIG_INVALID` 한 문장을 찍고 종료 코드 2 로 끝나며, 파드는 다시 뜨기를 되풀이한다.
 - **켜기 전의 실행**: 등록자 기록이 없어서 켠 뒤에는 아무의 목록에도 나오지 않는다. 관리자 페이지에는 보인다. 옮겨 적는 기능은 없다.
 

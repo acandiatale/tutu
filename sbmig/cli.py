@@ -75,6 +75,70 @@ class _ConsoleFilter(logging.Filter):
 
 
 NO_CONSOLE = {"sbmig_console": False}
+# 콘솔이 터미널이 아니고 COLUMNS도 없을 때 로그 줄의 폭. rich는 그때 80칸에서 줄을 바꿔 줄 끝이 다음 줄로 밀린다
+# The same value as sbmig.web.worker.CHILD_COLUMNS (a test pins it; no import, to keep cli free of the web modules).
+LOG_COLUMNS = 200
+
+
+class _TrimmedStdout:
+    """줄 끝의 공백과 탭을 지우고 그 순간의 sys.stdout에 쓰는 스트림 클래스.
+    넓힌 로그 콘솔이 줄마다 200칸까지 채우는 공백을 지운다.
+
+    Only blanks and tabs right before a line end are removed. Blanks at the end of a write are held back: the next
+    write puts them out when its text goes on on the same line, and drops them when it starts with a line end or
+    with more blanks and a line end. A flush drops held blanks (they would end the line). The target is looked up on
+    every call, so capsys, a redirected stdout and ``harden_console_streams`` keep working."""
+
+    _BLANKS = " \t"
+
+    def __init__(self) -> None:
+        self._held = ""
+
+    @staticmethod
+    def _target() -> Any:
+        return sys.stdout
+
+    def write(self, text: str) -> int:
+        n = len(text)
+        text = self._held + text
+        self._held = ""
+        body = text.rstrip(self._BLANKS)
+        self._held = text[len(body):]
+        out = "\n".join(line.rstrip(self._BLANKS) for line in body.split("\n"))
+        if out:
+            self._target().write(out)
+        return n
+
+    def flush(self) -> None:
+        self._held = ""
+        target = self._target()
+        if target is not None and hasattr(target, "flush"):
+            target.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+    @property
+    def encoding(self) -> str:
+        return getattr(self._target(), "encoding", None) or "utf-8"
+
+
+def _log_console(environ: Optional[dict] = None) -> Any:
+    """로그 핸들러가 쓸 rich 콘솔을 반환한다. 터미널이거나 COLUMNS가 있으면 None을 반환해 지금처럼 둔다.
+    파드처럼 출력이 파이프일 때만 폭을 ``LOG_COLUMNS``로 넓힌다.
+
+    None means RichHandler takes rich's global console, exactly as before. Only the log handler gets the wider
+    console; ``Console().print`` elsewhere is untouched. A COLUMNS of blanks counts as not set. The wide console
+    writes through ``_TrimmedStdout``, so a line carries no padding up to the width."""
+    from rich import get_console
+    from rich.console import Console
+
+    env = os.environ if environ is None else environ
+    if (env.get("COLUMNS") or "").strip():
+        return None
+    if get_console().is_terminal:
+        return None
+    return Console(file=_TrimmedStdout(), width=LOG_COLUMNS)
 
 
 def setup_logging(verbose: bool = False) -> None:
@@ -90,8 +154,8 @@ def setup_logging(verbose: bool = False) -> None:
     if not any(isinstance(h, RichHandler) for h in root.handlers):
         # 출력 마스킹이 켜져 있으면 rich traceback을 끈다. rich가 그리는 예외는 마스킹을 거치지 않는다
         from sbmig.core.scrub import output_scrubbing
-        h = RichHandler(rich_tracebacks=not output_scrubbing(), show_path=False, markup=False, show_time=True,
-                        show_level=True)
+        h = RichHandler(console=_log_console(), rich_tracebacks=not output_scrubbing(), show_path=False, markup=False,
+                        show_time=True, show_level=True)
         h.setFormatter(stage_formatter("[%(stage)s] %(message)s", datefmt=None))   # stage는 파이프라인 단계
         root.addHandler(h)
     for h in root.handlers:
@@ -1121,7 +1185,7 @@ def clean_cmd(out: Path = typer.Option(Path("out"), "--out", "-o",
 
 @app.command()
 def version() -> None:
-    """sbmig 버전과 코드 트리 지문을 출력한다. 웹 파드와 빌드 파드가 같은 이미지인지 비교할 때 쓴다.
+    """sbmig 버전과 코드 트리 지문을 출력한다. 웹 파드와 빌드 파드가 같은 빌드인지 비교할 때 쓴다.
 
     Print the sbmig version with the running tree's digest (`0.1.0+<12 hex>`, the value the Job-mode Worker compares)."""
     from sbmig.web.contract import sbmig_version

@@ -409,6 +409,79 @@ def test_lifespan_starts_and_closes_the_store_and_logs_the_shape(tmp_path, repo,
     assert not any(PERSON_A in ln for ln in lines)
 
 
+def test_lifespan_starts_the_store_with_the_start_wait(tmp_path, repo, sso_env):
+    """v2.1z-ej C1: the database is a second container of the web pod and may answer later than the server starts."""
+    assert reg.START_WAIT_S == 45.0 and reg.START_RETRY_S == 1.0
+    store = _store()
+    app, _ = _app(tmp_path, repo, store)
+    with _client(app):
+        assert store.start_waits == [reg.START_WAIT_S]
+
+
+@pytest.mark.parametrize("listens_after", [None, 3])
+def test_lifespan_with_a_database_that_is_still_starting(tmp_path, repo, sso_env, listens_after):
+    """The real store with a fake driver: the log lines a start prints when the engine answers late or never."""
+    settings = reg.RegistrantSettings(host="db.example.invalid", password="made-up-throwaway-3")
+    now = [0.0]
+    tries = [0]
+
+    class Conn:
+        def run(self, sql, **params):
+            return [[1]]
+
+        def close(self):
+            pass
+
+    def connect(_settings):
+        tries[0] += 1
+        if listens_after is None or tries[0] <= listens_after:
+            raise OSError("connection refused")
+        return Conn()
+
+    def sleep(s):
+        now[0] += s
+
+    store = reg.Registrants(settings, connect=connect, clock=lambda: now[0], sleep=sleep)
+    records: list[logging.LogRecord] = []
+
+    class Catch(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    lg = logging.getLogger("sbmig.web")
+    h = Catch(level=logging.DEBUG)
+    lg.addHandler(h)
+    try:
+        app, _ = _app(tmp_path, repo, store)
+        with _client(app):
+            pass
+    finally:
+        lg.removeHandler(h)
+    lines = [(r.levelname, r.getMessage()) for r in records if r.getMessage().startswith("registrants:")]
+    waiting = ("INFO", "registrants: the database at db.example.invalid:5432/sbmig as sbmig_web does not answer yet: "
+                       "waiting up to 45s")
+    assert lines[0][1].startswith("registrants: registry on (") and lines[1] == waiting
+    if listens_after is None:
+        assert now[0] == 45.0 and tries[0] == 46
+        assert [lv for lv, _ in lines[2:]] == ["WARNING", "WARNING"]
+        assert lines[2][1].startswith("registrants: cannot ask the registry at ")
+        assert lines[3][1].startswith("registrants: not reachable at start (")
+    else:
+        assert now[0] == 3.0 and tries[0] == 4
+        assert lines[2:] == [("INFO", "registrants: ready")]
+    assert not any("made-up-throwaway-3" in m for _, m in lines)
+
+
+def test_a_server_without_the_registry_never_starts_one(tmp_path, repo, sso_env, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(reg.Registrants, "start", lambda self, wait_s=0.0: calls.append(wait_s) or True)
+    for app in (create_app(tmp_path / "out", repo, sso_transport=FakeSso().transport),
+                create_app(tmp_path / "out2", repo)):
+        with _client(app):
+            pass
+    assert calls == []
+
+
 def test_middleware_order_sso_outside_registrant_guard_outside_the_rest(tmp_path, repo, sso_env):
     app, _ = _app(tmp_path, repo, _store())
     names = [m.cls.__name__ for m in app.user_middleware]

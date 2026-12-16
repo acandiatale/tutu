@@ -350,8 +350,8 @@ the `creating` transition by the Main that creates the Job — `config_digests`,
 environment values the config reads). `sbmig_version()` is `<package version>+<12 hex>`, a digest of `sbmig/**/*.py`,
 `config/*.yml` and `knowledge/**` (`sbmig version` prints it). The Worker verifies the zip against `request.json` and the digests
 and version against `state.json` (an older state without them: `request.json`); a mismatch refuses the run (exit 3,
-`worker_refused`, "… the web pod and the build pod run different images: restart the web pod after pushing an image (and upload
-the project again)"). The Worker verifies the pins before running anything
+`worker_refused`, "… the web pod and the build pod run different builds of sbmig: build and push the web image and the build image
+from the same checkout, then restart the web pod (and upload the project again)"). The Worker verifies the pins before running anything
 (`SBMIG_JOB_ENV_PIN = refuse | warn | off`), writes the outputs and `job-status.json` for its attempt, and redacts secrets
 from every line (`SBMIG_REDACT_OUTPUT`; in `.json` only inside string values, `.jsonl` line by line, a value shorter than 6
 characters only as a whole token). Main owns only Jobs carrying both its `sbmig-owner` and run labels, adopts an existing Job

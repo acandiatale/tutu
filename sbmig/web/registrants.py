@@ -26,12 +26,19 @@ Working notes (contract: out/scratch/owner/contract.md sections 0 to 2, v2.1z-ei
   same time and fail the same way while the database is down (a remembered answer for anyone would let a person
   tell that a run exists). ``person_of`` always asks. ``record`` and ``forget`` update what is remembered. A row
   removed by hand in the database stays True for its registrant until the web pod restarts.
+- ``start(wait_s)`` waits for a database that is still starting (the engine is the second container of the web pod
+  and may answer later than the web server starts). A try that fails with no SQLSTATE (nothing listens yet) or with
+  ``57P03`` (the engine is starting up) is tried again every ``START_RETRY_S`` until ``wait_s`` has passed; any other
+  SQLSTATE ends the wait at once. One INFO line when the waiting begins; the tries inside are not logged and do not
+  start the back-off; only the last failure is logged and starts it, as without a wait. The lock is held during a
+  try only, never while sleeping.
 - Logs carry host, port, database, role, the exception class and the SQLSTATE only: never the password, a person,
   or the driver's message text. ``RegistryUnavailable`` is raised ``from None`` so no driver text rides along.
 """
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import threading
@@ -61,6 +68,9 @@ PERSON_MAX = 128                           # 사람 id의 최대 글자 수. 넘
 KEY_MAX = 200                              # 기록 키의 최대 글자 수
 TIMEOUT_S = 3.0                            # 접속과 질의 한 번의 제한 시간
 RETRY_AFTER_S = 5.0                        # 실패한 뒤 이 시간 동안은 다시 접속하지 않고 바로 실패로 답한다
+START_WAIT_S = 45.0                        # 웹 서버가 시작할 때 데이터베이스가 뜨기를 기다리는 최대 시간
+START_RETRY_S = 1.0                        # 시작을 기다리는 동안 다시 접속해 보는 간격
+STARTING_UP = "57P03"                      # 데이터베이스가 아직 시작하는 중이라는 SQLSTATE
 REMEMBER_MAX = 10_000                      # 기억해 두는 기록 키의 최대 수
 APPLICATION_NAME = "sbmig-web"             # 데이터베이스의 접속 목록에 보이는 이름
 
@@ -228,13 +238,14 @@ class Registrants:
     ``start``와 ``close``를 뺀 모든 메서드는 물을 수 없으면 ``RegistryUnavailable``을 던진다.
 
     `connect` is a seam for tests: a callable that takes the settings and returns an object with
-    `run(sql, **params)` and `close()`. `clock` is monotonic seconds."""
+    `run(sql, **params)` and `close()`. `clock` is monotonic seconds; `sleep` waits between the tries of `start`."""
 
     def __init__(self, settings: RegistrantSettings, connect: Callable[[RegistrantSettings], Any] | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
         self._settings = settings
         self._connect = connect or _connect_pg8000
         self._clock = clock
+        self._sleep = sleep
         self._lock = threading.Lock()
         self._conn: Any = None
         self._retry_at: float | None = None
@@ -307,28 +318,53 @@ class Registrants:
             self._remembered.popitem(last=False)
 
     # ── 공개 메서드 ──────────────────────────────────────────────────────────────────────────────────────────────────
-    def start(self) -> bool:
-        """한 번 접속해서 테이블과 인덱스가 없으면 만든다. 준비되면 True다. 예외를 던지지 않는다.
+    def start(self, wait_s: float = 0.0) -> bool:
+        """접속해서 테이블과 인덱스가 없으면 만든다. 준비되면 True다. 예외를 던지지 않는다.
+        데이터베이스가 아직 뜨는 중이면 ``wait_s``초까지 ``START_RETRY_S``초마다 다시 접속해 본다.
+        비밀번호가 틀린 것처럼 서버가 다른 답을 하면 바로 멈춘다.
 
-        A second call on a working connection only pings. A failure here starts the back-off like any other."""
-        with self._lock:
-            try:
-                if self._conn is None:
-                    self._retry_at = None
+        A second call on a working connection only pings. The last failure starts the back-off like any other;
+        the tries inside the wait do not. ``wait_s`` of 0 (or negative, or not a finite number) tries once, as
+        before the wait existed. The deadline is ``wait_s`` after the first try began, so one try that hits the
+        driver's timeout counts towards it; the whole call can take ``wait_s`` plus one ``TIMEOUT_S``."""
+        try:
+            wait = float(wait_s)
+        except (TypeError, ValueError):
+            wait = 0.0
+        if not math.isfinite(wait) or wait < 0:
+            wait = 0.0
+        began = self._clock()
+        waiting = False
+        while True:
+            with self._lock:
+                try:
+                    if self._conn is not None:
+                        # 이미 접속했거나, 기다리는 사이에 다른 요청이 접속했다
+                        self._ask(SQL_PING)
+                        return True
                     try:
                         self._conn = self._open()
                     except Exception as exc:
-                        self._fail(exc)
-                        return False
-                else:
-                    self._ask(SQL_PING)
-                return True
-            except RegistryUnavailable:
-                return False
-            except Exception as exc:
-                # 예상하지 못한 실패도 시작을 막지 않는다. 요청은 물을 수 없음으로 거절된다
-                self._fail(exc)
-                return False
+                        failure: Exception = exc
+                    else:
+                        self._retry_at = None
+                        return True
+                except RegistryUnavailable:
+                    return False
+                except Exception as exc:
+                    # 예상하지 못한 실패도 시작을 막지 않는다. 요청은 물을 수 없음으로 거절된다
+                    self._fail(exc)
+                    return False
+                left = began + wait - self._clock()
+                if left <= 0 or _sqlstate(failure) not in ("-", STARTING_UP):
+                    self._fail(failure)
+                    return False
+                if not waiting:
+                    waiting = True
+                    log.info("registrants: the database at %s does not answer yet: waiting up to %ss",
+                             self._where(), f"{wait:g}")
+            # 기다리는 동안에는 잠금을 놓는다
+            self._sleep(min(START_RETRY_S, left))
 
     def ping(self) -> None:
         """지금 물을 수 있는지 확인한다."""

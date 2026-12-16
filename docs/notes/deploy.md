@@ -108,6 +108,11 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `status().job.pending`, journal `job_pod_pending`) and never acts on it; contract `docs/INTERFACES.md` "v2.1z-aq".
 
 ### A PostgreSQL pod beside the agent, which nothing in sbmig uses yet (2026-12-16, v2.1z-eh)
+- **Changed by v2.1z-ej (the entry "Two images, and PostgreSQL inside the web pod" below):** the database is a
+  container of the web pod, reachable on 127.0.0.1 only; `60-postgres.yaml`, the Service and StatefulSet
+  `sbmig-db`, the pod `sbmig-db-0`, `/pgdata/db`, `SBMIG_WEBDB_HOST=sbmig-db` and the hand-made web role
+  (`createuser -P`) named below are gone or replaced. What is said about the roles, the Secrets and the
+  registry still holds.
 - **A PostgreSQL pod beside the agent, which nothing in sbmig uses yet (2026-12-16, v2.1z-eh).** The user asked for a
   PostgreSQL image with its data on a PVC ("postgresql 이미지 하나 추가해주고 데이터 마운트는 pvc에다"), as the base for a
   page that shows each signed-on person only the projects they registered. That page is NOT built: no `sbmig/` code
@@ -163,6 +168,11 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   does not write them).
 
 ### The web pod connects to the PostgreSQL pod as a role of its own (2026-12-16, v2.1z-ei)
+- **Changed by v2.1z-ej (the entry "Two images, and PostgreSQL inside the web pod" below):** the database is a
+  container of the web pod, reachable on 127.0.0.1 only; `60-postgres.yaml`, the Service and StatefulSet
+  `sbmig-db`, the pod `sbmig-db-0`, `/pgdata/db`, `SBMIG_WEBDB_HOST=sbmig-db` and the hand-made web role
+  (`createuser -P`) named below are gone or replaced. What is said about the roles, the Secrets and the
+  registry still holds.
 - **The web pod connects to the PostgreSQL pod as a role of its own (2026-12-16, v2.1z-ei).** The registry of
   who registered which run (docs/notes/web-ui.md, "A signed-on person sees only the runs they registered") is the
   first user of the database of v2.1z-eh. Rules that are easy to break:
@@ -188,3 +198,66 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (6) Run folders made before the separation are deleted by the operator with one README line confined to the
   run folder; that line must never reach the knowledge base folder or the Maven repository, and a test reads the
   README for it.
+
+### Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej)
+- **Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej).** The company's cluster product is
+  licensed per vCPU of the pods that are started (the user: "파드 자체를 띄울때 vcpu당 라이센스 비용이 있다"), so the
+  one image became a web image and a build image, and the PostgreSQL pod of v2.1z-eh became a container of the web
+  pod. Rules that are easy to break:
+  (1) **Never add a pod, and never raise a CPU request or limit, in `deploy/k8s/` without telling the user.**
+  Prefer a container in a pod that exists. Not known: whether the product counts requests or limits (the manifests
+  keep them equal) and how it counts the short-lived Job pods. Measured on this Mac (arm64, a small fixture, one
+  upload, samples every 15 s; min / median / max): `agent` 1 / 5 / 874m, `db` 1 / 1 / 7m, the Job pod 504 / 840 /
+  1165m. The place to lower them is the two `resources` blocks of 40.
+  (2) **Both images are built from ONE checkout with the same arguments, `REQUIRE_CONFIG` included.**
+  `sbmig version` is a digest of `sbmig/**/*.py`, `config/*.yml` and `knowledge/**`, not of an image; the build
+  pod compares that value and nothing compares image names. A tree that changes between the two builds gives two
+  builds that refuse each other: build from a frozen copy (`save-image.sh` builds both and compares the values).
+  (3) **Every `ENV` name of the build image is in the web image with the same value**, the Java homes included,
+  though the web image holds no JDK: `contract.env_pin_names` compares between the two pods every `${NAME}` a
+  config file uses, and a name set in one pod only refuses every run. One image could not differ from itself, so
+  this showed only in a real upload on a cluster. `tests/deploy/test_web_image.py` compares the two Dockerfiles.
+  (4) **The database is reachable on loopback only** (the user: only the web pod uses it; it is opened "나중에
+  필요하면", when build pods read knowledge from it). The engine listens on 127.0.0.1; there is no Service and no
+  declared port. Opening it later is a Service plus the listen address in `run-postgres.sh`; the data folder is
+  not touched, because its `pg_hba.conf` already asks every TCP address for the password. Never `trust` on a host
+  line, also not for 127.0.0.1: the web process must not be able to become the administrator.
+  (5) **A pod is ready only when every container is.** So `db` has no readiness probe, and the Service (50) has
+  `publishNotReadyAddresses: true`: with one replica there is no other pod to send to, and without it a `db` that
+  cannot start takes the page away. Side effect: a pod that is being stopped stays an endpoint until it is gone.
+  Not measured: an Ingress controller that reads `ready` / `serving` itself.
+  (6) **A Deployment starts the next pod while the old one is still stopping.** `Recreate` holds only for a
+  rollout; `kubectl delete pod`, an eviction and a drain do not wait (the StatefulSet of v2.1z-eh did), and
+  PostgreSQL's own `postmaster.pid` check does not see across containers. `run-postgres.sh` therefore takes an
+  exclusive `flock` on `${PGDATA}.lock`, on a descriptor the engine inherits, before it touches the volume, and,
+  for a volume that carries no locks across nodes, waits for a `postmaster.pid` left by ANOTHER pod to go, at most
+  `TAKEOVER_WAIT_S` (75 s, counted from the start of the lock wait; it must stay longer than the pod's
+  `terminationGracePeriodSeconds`, and a test reads both files). A pid file left by this pod itself
+  (`${PGDATA}.owner` holds the pod's uid, given to `db` as `SBMIG_POD_UID` by the downward API) is not waited
+  for: an engine killed inside the pod is back at once. **"This pod" is never the host name**: a pod template can
+  set `hostname:`, and a reviewer destroyed a data folder with two containers of one host name on a volume whose
+  locks did not reach the other container. Not covered: a node that lost contact while its pod still runs, and
+  two pods started at the same moment, on a volume without locks. Every operator command names `deploy/sbmig`, which is why the web pod did not become a
+  StatefulSet.
+  (7) **bash starts a `&` job with INT and QUIT ignored** when job control is off: a forwarded stop was lost in
+  the engine's first milliseconds (7 of 15 tries). The engine is started through a subshell that resets both, and
+  a stop is sent again every second until the engine has ended. **PID 1 ignores a signal it has no handler
+  for**: a script that is a container's first process keeps one handler from its first line to its last, and a
+  long command runs as a job that is waited for (a trap does not run while a foreground command runs).
+  (8) **Nothing outside the script sees an engine before the real one runs**: the temporary engine of the first
+  initialisation has a socket folder of its own, and an operator's `pg_isready` uses `-h 127.0.0.1`. The two
+  Secrets' passwords are applied once, at the first initialisation; a restored roles file brings back the
+  passwords of the backup; `28P01` in the web log is a wrong password or a missing role.
+  (9) **The web server waits up to 45 s for the database at start, and the page does not open during the wait**
+  (uvicorn listens only after the lifespan's start-up has returned). A document must not promise otherwise.
+  (10) **A console that is not a terminal gets 200 columns and no padding** (`cli.LOG_COLUMNS`, equal to
+  `worker.CHILD_COLUMNS`): at 80 columns `kubectl logs | grep 'registrants:'` lost the cause at the line's end.
+  The operator's samples in the README are in the console's format, not the log file's.
+  (11) **A deploy increment is reviewed by running the manifests from zero on a cluster, with one real upload.**
+  The two defects that mattered here (two engines on one data folder; every upload refused by the environment
+  comparison) were invisible to the unit tests and to Docker-only checks. And a shell script's tests must RUN it
+  (stand-ins on PATH, the lock looked at from outside): tests that pinned its lines passed while the lock was
+  released under a running engine.
+  Measured on Docker and throwaway k3s clusters on this Mac (arm64, local-path storage). Not measured: the
+  company cluster, `nfs-csi` (file locks across nodes, a slow first initialisation), the company apt mirror
+  serving `postgresql-17`, the company Ingress, amd64.

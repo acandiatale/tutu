@@ -170,14 +170,15 @@ _build_digest_cache: dict[str, str] = {}
 
 
 def build_digest(root: Path | None = None) -> str:
-    """실행 중인 코드의 짧은 해시를 반환한다. 같은 체크아웃이나 이미지면 Main과 Worker가 같은 값을 얻는다.
+    """실행 중인 코드의 짧은 해시를 반환한다. 같은 체크아웃에서 만든 코드면 Main과 Worker가 같은 값을 얻는다.
     - 상대 경로 순으로 경로와 파일 내용을 넣는다
     - 점으로 시작하는 이름(.env 등), ``__pycache__``, ``out/``은 넣지 않는다
     - 읽을 수 없는 파일은 경로와 표시만 넣는다
     - 프로세스와 root마다 한 번만 계산한다
 
-    `__version__` alone never changes, so without this a web pod and a build pod running different images
-    could not be told apart."""
+    `__version__` alone never changes, so without this a web pod and a build pod running different builds of
+    sbmig could not be told apart. The web image and the build image are two images; built from the same checkout
+    they hold the same `sbmig/`, `config/*.yml` and `knowledge/`, so they give the same value."""
     base = Path(root) if root is not None else Path(__file__).resolve().parents[2]
     key = str(base)
     if key in _build_digest_cache:
@@ -210,8 +211,8 @@ def build_digest(root: Path | None = None) -> str:
 
 
 def sbmig_version() -> str:
-    """sbmig 버전과 코드 해시(``0.1.0+<12자>``)를 반환한다. Main과 Worker가 같은 이미지인지 확인할 때 쓴다.
-    빌드 인자가 없어도 같은 이미지면 같은 값이다. 다른 빌드면 값이 다르다."""
+    """sbmig 버전과 코드 해시(``0.1.0+<12자>``)를 반환한다. Main과 Worker가 같은 빌드인지 확인할 때 쓴다.
+    웹 이미지와 빌드 이미지를 같은 체크아웃에서 만들면 빌드 인자가 없어도 같은 값이다. 다른 빌드면 값이 다르다."""
     try:
         from sbmig import __version__
     except ImportError:  # pragma: no cover
@@ -568,10 +569,12 @@ class JobStatus:
             return None
 
 
-IMAGE_DIFFERS_HINT = ("the web pod and the build pod run different images: restart the web pod after pushing an image "
-                      "(and upload the project again)")
-IMAGE_DIFFERS_KO = ("웹 파드와 빌드 파드가 서로 다른 이미지로 실행되고 있어 진행하지 않았습니다. "
-                    "운영 담당자에게 웹 파드 재시작을 요청한 뒤 프로젝트를 다시 올려 주세요.")
+# 웹 파드와 빌드 파드는 이미지가 따로 있다. 이 거절은 두 이미지에 든 sbmig 빌드가 다르다는 뜻이다
+IMAGE_DIFFERS_HINT = ("the web pod and the build pod run different builds of sbmig: build and push the web image and "
+                      "the build image from the same checkout, then restart the web pod (and upload the project again)")
+IMAGE_DIFFERS_KO = ("웹 파드와 빌드 파드의 프로그램 버전이 서로 달라 진행하지 않았습니다. "
+                    "운영 담당자에게 웹 이미지와 빌드 이미지를 함께 다시 만들어 올리고 웹 파드를 재시작해 달라고 "
+                    "요청한 뒤 프로젝트를 다시 올려 주세요.")
 
 
 def verify_request(record: RequestRecord, repo_root: Path, zip_path: Path | None, run_id: str | None = None,

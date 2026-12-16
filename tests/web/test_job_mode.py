@@ -453,7 +453,7 @@ def test_a_missing_job_template_fails_the_run_readably(tmp_path: Path, repo: Pat
     rid = mgr.start(b"PK\x05\x06" + b"\0" * 18, "p.zip", ["artifacts.local-e2e.yml"])
     assert mgr.runs[rid].done.wait(5)
     assert mgr.runs[rid].exit_code == 3 and "job template not found" in (mgr.runs[rid].error or "")
-    assert "build and push the image" in (mgr.runs[rid].error or "") and jc.created == []
+    assert "build and push the web image and the build image" in (mgr.runs[rid].error or "") and jc.created == []
 
 
 def test_the_worker_template_follows_the_company_worker_contract():

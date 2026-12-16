@@ -1,0 +1,100 @@
+# sbmig 웹 이미지다. 웹 파드(40)의 두 컨테이너 agent 와 db 가 모두 이 이미지로 뜬다.
+# agent 는 웹 페이지(sbmig serve)를 돌리고, db 는 /app/deploy/docker/run-postgres.sh 로 PostgreSQL 엔진을 돌린다.
+# 엔진은 127.0.0.1 에서만 받는다. 파드의 컨테이너는 네트워크를 함께 쓰므로 agent 는 127.0.0.1:5432 로 닿는다.
+# 이 이미지에는 JDK, Maven, git 이 없다. 그래서 이 이미지는 프로젝트를 직접 빌드하지 못한다.
+# 프로젝트 빌드는 빌드 이미지(Dockerfile.build)로 뜨는 빌드 파드(Job)가 한다.
+# Job 디스패치 모드(SBMIG_WEB_MODE=k8s-job)가 아닌 서버를 이 이미지로 띄우면 어떤 업로드도 실행하지 못한다. 이 이미지에는 git 도 JDK 도 없다.
+# 그런 서버는 시작할 때 경고 한 줄(web: … Job dispatch mode …)로 그렇다고 남긴다.
+# 웹 이미지와 빌드 이미지는 같은 체크아웃에서 같은 빌드 인자로 함께 만든다. 다르면 빌드 파드가 실행을 거부한다.
+# 빌드(sbmig 체크아웃 루트에서):   docker build -f deploy/docker/Dockerfile.web -t sbmig-web:<tag> .
+# 회사 레포는 빌드 이미지와 같은 두 인자(APP_DIR, DEPLOY_DIR)와 같은 .dockerignore 로 루트에서 만든다.
+# 빌드 인자 APT_MIRROR, PIP_INDEX_URL, PIP_TRUSTED_HOST, PYTHON_IMAGE, REQUIRE_CONFIG, 프록시 인자의 뜻은 Dockerfile.build 의 설명과 같다.
+# PostgreSQL 서버는 베이스 이미지가 쓰는 Debian 저장소에서 받는다. 그래서 APT_MIRROR 가 이 패키지도 내준다.
+ARG PYTHON_IMAGE=python:3.11-slim-trixie
+FROM ${PYTHON_IMAGE}
+
+ARG APT_MIRROR=
+ARG PIP_INDEX_URL=
+ARG PIP_TRUSTED_HOST=
+# 컨텍스트 안에서 sbmig 체크아웃(pyproject.toml, sbmig/, config/, knowledge/)과 deploy/ 가 있는 곳 — 우리 레포는 둘 다 루트(. / deploy)
+ARG APP_DIR=.
+ARG DEPLOY_DIR=deploy
+# PostgreSQL 의 주 버전이다. 값은 베이스 이미지의 Debian(trixie)이 기본으로 주는 주 버전이다.
+# 2026-12-16 에 베이스 이미지 안에서 apt-cache depends postgresql 이 Depends: postgresql-17 을 보였다.
+# 주 버전을 바꾸면 기존 데이터 폴더는 열리지 않는다. 덤프와 복원 절차는 deploy/README.md §8 에 있다.
+ARG POSTGRES_MAJOR=17
+
+# postgresql-common 을 먼저 설치하고 createcluster.conf 에서 기본 클러스터 생성을 끈 뒤에 서버를 설치한다.
+# 그래서 빌드 중에 데이터 폴더가 만들어지지 않는다. 데이터 폴더는 db 컨테이너가 처음 뜰 때 run-postgres.sh 가 만든다.
+# 서버를 설치하기 전에 이 Debian 에 postgresql-<POSTGRES_MAJOR> 패키지가 있는지 묻는다. 없으면 이 Debian 이 주는 주 버전을 말하고 멈춘다.
+# 끝에서 엔진의 주 버전이 POSTGRES_MAJOR 와 다르거나 데이터 폴더가 만들어졌으면 빌드를 멈춘다.
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|http://deb.debian.org|${APT_MIRROR%/}|g" /etc/apt/sources.list.d/debian.sources; fi \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-common \
+    && sed -ri 's/^#?[[:space:]]*create_main_cluster[[:space:]]*=.*$/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
+    && if ! grep -qx 'create_main_cluster = false' /etc/postgresql-common/createcluster.conf; then echo "ERROR: could not set create_main_cluster = false in /etc/postgresql-common/createcluster.conf; the server package would create a data folder at build." >&2; exit 1; fi \
+    && if ! apt-cache show "postgresql-${POSTGRES_MAJOR}" >/dev/null 2>&1; then offered="$(apt-cache depends postgresql 2>/dev/null | sed -n 's/^[[:space:]]*Depends: postgresql-\([0-9][0-9]*\)$/\1/p' | head -n 1)"; echo "ERROR: POSTGRES_MAJOR=$POSTGRES_MAJOR: this Debian release has no package postgresql-$POSTGRES_MAJOR; it offers PostgreSQL ${offered:-(none found by apt-cache depends postgresql)}. Build with --build-arg POSTGRES_MAJOR=${offered:-<the major it offers>}; a data folder made by another major needs the dump and restore of deploy/README.md section 8." >&2; exit 1; fi \
+    && apt-get install -y --no-install-recommends "postgresql-${POSTGRES_MAJOR}" \
+    && engine="/usr/lib/postgresql/${POSTGRES_MAJOR}/bin/postgres" \
+    && if [ ! -x "$engine" ]; then echo "ERROR: $engine is missing after installing postgresql-${POSTGRES_MAJOR}. Check POSTGRES_MAJOR." >&2; exit 1; fi \
+    && engine_version="$("$engine" --version)" \
+    && engine_major="$(printf '%s\n' "$engine_version" | sed -n 's/^postgres (PostgreSQL) \([0-9][0-9]*\).*$/\1/p')" \
+    && if [ "$engine_major" != "$POSTGRES_MAJOR" ]; then echo "ERROR: the engine reports '$engine_version', major '$engine_major', but POSTGRES_MAJOR is $POSTGRES_MAJOR. Check POSTGRES_MAJOR." >&2; exit 1; fi \
+    && majors="$(ls /usr/lib/postgresql)" \
+    && if [ "$majors" != "$POSTGRES_MAJOR" ]; then echo "ERROR: more than one PostgreSQL major is installed: $(echo $majors). The image must carry POSTGRES_MAJOR only." >&2; exit 1; fi \
+    && if [ -n "$(ls -A /var/lib/postgresql 2>/dev/null)" ] || [ -n "$(ls -A /etc/postgresql 2>/dev/null)" ]; then echo "ERROR: a PostgreSQL data folder or cluster configuration was created at build: $(ls -A /var/lib/postgresql /etc/postgresql 2>/dev/null | tr '\n' ' '). Data folders are made by run-postgres.sh at the first start only." >&2; exit 1; fi \
+    && rm -rf /var/lib/apt/lists/*
+
+# JAVA_HOME, JAVA21_HOME, JAVA8_HOME 은 빌드 이미지와 같은 값으로 둔다. 이 이미지에는 그 폴더가 없고 웹 프로세스는 Java 를 띄우지 않는다.
+# 이름을 두는 까닭은 설정 파일이 쓰는 ${이름} 의 값을 웹 파드와 빌드 파드 사이에서 비교하기 때문이다(contract.env_pin_names). 값이 다르면 빌드 파드가 실행을 거부한다.
+# PG_MAJOR 는 run-postgres.sh 가 엔진 폴더(/usr/lib/postgresql/<주 버전>/bin)를 찾는 값이다.
+# 엔진의 bin 폴더를 PATH 앞에 둔다. 그래서 uid 1000 이 psql, pg_dump, pg_isready 를 이름만으로 부른다.
+ENV JAVA_HOME=/opt/java21 \
+    JAVA21_HOME=/opt/java21 \
+    JAVA8_HOME=/opt/java8 \
+    PG_MAJOR=${POSTGRES_MAJOR} \
+    PATH=/usr/lib/postgresql/${POSTGRES_MAJOR}/bin:${PATH} \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app \
+    HOME=/home/sbmig
+
+# UID 1000: 데이터 볼륨의 파일 소유자를 모든 컨테이너에서 같게
+RUN useradd --create-home --uid 1000 sbmig && mkdir -p /app /data /workspace && chown -R sbmig:sbmig /app /data /workspace
+# 엔진의 소켓 폴더다. db 컨테이너는 uid 1000 으로 돌므로 이 폴더에 쓸 수 있어야 한다.
+RUN mkdir -p /var/run/postgresql && chown sbmig:sbmig /var/run/postgresql && chmod 2775 /var/run/postgresql
+
+# 의존성 먼저(캐시 레이어); 목록은 pyproject.toml 그 자체. PIP_TRUSTED_HOST 는 빈칸으로 나눈 호스트마다 --trusted-host 하나씩
+COPY ${APP_DIR}/pyproject.toml ${DEPLOY_DIR}/docker/pip-deps.py /tmp/
+RUN python /tmp/pip-deps.py /tmp/pyproject.toml \
+    | xargs pip install ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} \
+        $(for h in $PIP_TRUSTED_HOST; do printf -- '--trusted-host %s ' "$h"; done) \
+    && rm -f /tmp/pyproject.toml /tmp/pip-deps.py
+
+# 앱: config/, knowledge/, sbmig/ 가 같은 루트에 있어야 한다 (config.py 가 자기 위치에서 레포 루트를 잡는다 —
+# pip install 로 site-packages 에 넣으면 config/ 와 knowledge/ 를 못 찾으므로 /app 에 두고 PYTHONPATH 로 돈다)
+COPY --chown=sbmig:sbmig ${APP_DIR}/ /app/
+COPY --chown=sbmig:sbmig ${DEPLOY_DIR}/ /app/deploy/
+# 이미지에 꼭 들어 있어야 하는 config/ 아래 파일 이름들(빈칸 구분; 비우면 검사하지 않는다). 회사 설정이 컨텍스트에 없으면 여기서 멈춘다.
+# 인자를 여기서 선언하는 까닭: 값이 바뀌어도 위의 apt / pip 레이어 캐시가 깨지지 않게. 메시지는 Windows 콘솔에서 깨지지 않게 영문.
+ARG REQUIRE_CONFIG=
+RUN for f in $REQUIRE_CONFIG; do \
+        test -f "/app/config/$f" || { echo "ERROR: config/$f is missing from the build context (REQUIRE_CONFIG). Put it at ${APP_DIR}/config/$f and build again." >&2; exit 1; }; \
+    done
+# Windows 체크아웃 방어: CRLF 로 바뀐 셸 스크립트는 컨테이너에서 못 돈다(`$'\r': command not found`) → LF 로 되돌리고 실행 권한을 보장한다
+# (.gitattributes 가 LF 를 강제하지만, 이미 CRLF 로 받은 체크아웃도 있을 수 있다)
+RUN sed -i 's/\r$//' /app/deploy/docker/*.sh && chmod 755 /app/deploy/docker/*.sh
+WORKDIR /app
+USER sbmig
+
+# 상태는 볼륨에, 이미지 안에는 두지 않는다: 실행 디렉터리(--out), KB(회사 yml 의 kb.dir), LLM 기록
+# /data 는 agent 컨테이너의 볼륨이다. 데이터베이스의 데이터는 db 컨테이너에만 마운트하는 /pgdata 에 있다(VOLUME 으로 선언하지 않는다).
+VOLUME ["/data"]
+EXPOSE 8765
+
+# agent 컨테이너의 명령이다. db 컨테이너는 매니페스트의 command 로 /app/deploy/docker/run-postgres.sh 를 쓴다.
+# 루프백이 아닌 --host 는 SBMIG_WEB_TOKEN(Secret) 또는 SBMIG_WEB_OPEN=1(사내망 전용 페이지 — Deployment 의 env, 2026-11-05 결정)
+# 둘 중 하나가 있어야 뜬다. 이미지에는 둘 다 없다. --graceful-timeout 은 종료 때 SSE 스트림을 닫는 여유.
+# 업로드 상한은 명령줄에 두지 않는다: --max-upload-mb 가 환경 변수보다 우선이라 ConfigMap 의 SBMIG_MAX_UPLOAD_MB 가 먹지 않았다.
+# 이미지 기본값은 아래 ENV 이고 파드의 env(ConfigMap sbmig-env)가 그 값을 덮어쓴다.
+ENV SBMIG_MAX_UPLOAD_MB=1024
+CMD ["python", "-m", "sbmig.cli", "serve", "--host", "0.0.0.0", "--port", "8765", "--out", "/data/out", \
+     "--graceful-timeout", "30"]

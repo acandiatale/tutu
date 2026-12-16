@@ -25,6 +25,9 @@
   만들어질 때 읽는다 — Job 모드에서는 Worker 가 자기 환경을 그 Job 을 만든 웹 파드의 것과 대조해, 다르면 몇 초 만에 다른 키 이름을 적고
   멈춘다(기본; §2 `SBMIG_JOB_ENV_PIN`, README §3 "환경 변수 대조"). 81 틀은 이미지 안의 사본을 읽으므로 81 을 새로 받거나 고쳤으면
   이미지를 빌드 · push 한 뒤 재시작한다(웹 파드는 시작할 때 틀을 읽어 둔다; README §1 "무엇을 바꾸면 무엇을 하나").
+- 대조하는 이름에는 설정 파일이 쓰는 `${이름}` 도 들어간다. 그래서 웹 이미지는 JDK 가 없어도 `JAVA_HOME`, `JAVA21_HOME`, `JAVA8_HOME` 을 빌드 이미지와
+  같은 값으로 둔다. 한 파드에만 있는 이름은 모든 실행을 거절한다(`environment differs from the web pod's: set in the Job pod only: …`). 한 Dockerfile 에
+  `ENV` 를 더하면 다른 Dockerfile 에도 같이 더한다.
 - **값을 비워 두지 않는다.** `SBMIG_<섹션>__<키>: ""` 는 YAML null 로 읽혀 구운 yml 의 값을 "없음" 으로 덮는다(기본값으로 돌아가지 않고,
   키에 따라 실행이 시작부터 실패한다). 안 쓸 키는 값을 지우지 말고 줄째 주석으로 둔다.
 - 키 이름이 틀리면(철자, 들여쓰기) 시작 로그에 `config: … is not a known key and is ignored` 로 뜬다. env 이름이 틀려도 같은 줄이
@@ -147,6 +150,8 @@
 
 이미지에 구운 `artifacts.yml` 은 PC 에서 시험한 파일이라 PC 경로가 들어 있을 수 있다. 아래 줄이 매니페스트의 `env` 에 들어 있어 컨테이너 값으로 덮어쓴다.
 `sbmig-env` 에는 넣지 않는다(80 의 Job 은 KB 폴더와 기록 폴더를 `run-job.sh` 가 정한다).
+JDK 와 Maven 의 세 줄(`/opt/java21`, `/opt/java8`, `mvn`)은 빌드 이미지 안의 것이다. 웹 이미지에는 없다. 그래도 40 의 `agent` 에는 81 과 같은 값으로
+둔다(웹 파드와 Job 파드의 환경 변수 대조, README §3).
 
 | 변수 | 값 | 들어 있는 매니페스트 |
 |---|---|---|
@@ -209,20 +214,26 @@ kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             
 | `SBMIG_FAIL_JOB_ON_BUILD_FAIL` | `0` | `1` 이면 마지막 빌드가 실패한 실행도 Job 을 실패(종료 코드 2)로 끝낸다. `0` 이면 빌드가 실패해도 결과를 올리다 실패하지 않은 한 Job 은 성공으로 끝난다. 81 틀에도 같은 줄이 있다(Worker 가 읽는다) |
 | `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` / `GIT_COMMITTER_NAME` / `GIT_COMMITTER_EMAIL` | `sbmig` / `sbmig@company.example` | 이 Job 이 만드는 커밋에 작성자로 남는 이름과 메일. git 서버에 커밋 작성자로 쓸 이름이나 메일이 정해져 있으면 그 값으로 바꾼다 |
 
-## 10. PostgreSQL 파드(60)의 값
+## 10. PostgreSQL — 웹 파드(40)의 `db` 컨테이너의 값
 
-`60-postgres.yaml` 의 `env` 에 적힌 값이다. sbmig 이 아니라 공식 postgres 이미지가 읽는다. 이 DB 에는 웹 파드만 웹 전용 계정으로 접속한다(§11).
-`sbmig-env` 와 80, 81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
+40 의 컨테이너 `db` 의 `env` 에 적힌 값이다. sbmig 이 아니라 그 컨테이너의 시작 스크립트 `/app/deploy/docker/run-postgres.sh`(웹 이미지 안)가 읽는다.
+이 DB 에는 같은 파드의 웹 화면(`agent`)만 웹 전용 계정으로 접속한다(§11). `db` 에는 아래 표의 값 말고는 아무것도 없다: `envFrom`(`sbmig-env`, `sbmig-llm`),
+kubeconfig, 데이터 볼륨 `/data` 를 받지 않는다. `sbmig-env` 와 80, 81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
 
-| 변수 | 값 | 뜻 |
+| 변수 | 40 의 값 | 뜻 |
 |---|---|---|
-| `POSTGRES_USER` | `sbmig` | 데이터 폴더를 처음 만들 때 만드는 계정 |
+| `POSTGRES_USER` | `sbmig` | 데이터 폴더를 처음 만들 때 만드는 관리자 계정. 운영자가 `kubectl exec … -c db` 로만 쓴다 |
 | `POSTGRES_DB` | `sbmig` | 그때 만드는 DB |
-| `POSTGRES_PASSWORD` | Secret `sbmig-db` | 그 계정의 비밀번호. 처음 한 번만 적용된다(README §8 "비밀번호 바꾸기"). ConfigMap 이나 이미지에 두지 않는다 |
-| `PGDATA` | `/pgdata/db` | 데이터 폴더. PVC `sbmig-db` 를 `/pgdata` 에 마운트하고 그 안의 하위 폴더를 쓴다. 고치지 않는다 |
+| `POSTGRES_PASSWORD` | Secret `sbmig-db` 의 `POSTGRES_PASSWORD` | 관리자 계정의 비밀번호. 처음 한 번만 적용된다(README §8 "비밀번호 바꾸기"). ConfigMap 이나 이미지에 두지 않는다 |
+| `PGDATA` | `/pgdata/main` | 데이터 폴더. PVC `sbmig-db` 를 `db` 에만 `/pgdata` 로 마운트하고 그 안의 하위 폴더를 쓴다. 고치지 않는다 |
+| `SBMIG_WEBDB_PASSWORD` | Secret `sbmig-web-db` 의 `PASSWORD` | 웹 계정 `sbmig_web` 의 비밀번호. 데이터 폴더를 처음 만들 때 이 값으로 계정과 그 계정의 스키마 `sbmig_web` 을 만든다. 그 뒤에는 읽지 않는다(README §9 "웹 계정의 비밀번호 바꾸기") |
+| `SBMIG_POD_UID` | 쿠버네티스가 넣는 파드의 uid(`fieldRef` `metadata.uid`) | 채우거나 고치지 않는다. 시작 스크립트는 남은 `postmaster.pid` 가 이 파드의 것인지(파드 안에서 컨테이너가 다시 뜸: 기다리지 않는다) 다른 파드의 것인지(75 초까지 기다린다) 이 값으로 가린다. 없거나 uid 모양이 아니면 깨끗하게 끝나지 않은 뒤의 시작마다 75 초까지 기다린다(README §8 "데이터 폴더 하나에 엔진 하나") |
+| `SBMIG_WEBDB_USER` | (없음) | 웹 계정의 이름. 없으면 `sbmig_web`. `agent` 의 같은 이름(§11)과 같아야 하므로 둘 다 적지 않는다 |
 
-Service `sbmig-db` 가 생긴 뒤에 뜨는 같은 namespace 의 파드에는 쿠버네티스가 `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT`(값은 `tcp://<ip>:5432` 모양) 같은
-변수 8 개를 넣는다. sbmig 은 설정으로 쓰지 않고 환경 변수 대조에도 들어가지 않는다. `sbmig-env` 의 새 이름이 이것들과 겹치지 않게 한다.
+비밀번호는 두 값 모두 TCP 접속에만 쓰인다(`127.0.0.1` 에서 와도 묻는다). `db` 컨테이너 안에서 소켓으로 치는 운영자 명령(`psql -U sbmig -d sbmig`, `pg_dump`)은
+묻지 않는다. 값이 빠졌거나 틀리면 `db` 가 변수 이름과 규칙을 말하는 한 줄을 남기고 뜨지 않는다(값은 찍지 않는다).
+
+엔진은 `127.0.0.1` 에서만 받는다. 같은 파드의 `agent` 만 닿고 다른 파드는 접속할 수 없다. DB 를 위한 Service 와 포트 선언은 없다.
 
 ## 11. 등록자 기록 — 웹 파드(40)의 DB 접속
 
@@ -231,10 +242,12 @@ SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 하는 �
 켜져 있어야 한다. 값이 틀리면 웹 파드가 `WEBDB_CONFIG_INVALID: …` 로 뜨지 않는다(문장에는 변수 이름과 규칙만 있고 값은 없다).
 끄려면 40 에서 `SBMIG_WEBDB_HOST` 와 `SBMIG_WEBDB_PASSWORD` 두 항목을 지우고 apply 한다.
 이 기능이 없는 옛 이미지는 이 값들을 읽지 않는다(구분이 꺼진 채로 돈다). 켠 뒤에는 웹 파드 로그의 `registrants:` 줄을 꼭 확인한다(README §9).
+웹 화면은 시작할 때마다 DB 가 답하기를 45 초까지 기다리고(같은 파드의 `db` 가 함께 뜨기 때문이다), 그 뒤에야 요청을 받는다. DB 가 늦으면 그동안
+(최대 48 초쯤) 화면이 열리지 않는다. 그 뒤로는 화면이 열리고, DB 가 답할 때까지 등록자 기록이 필요한 요청만 503 으로 거절된다.
 
 | 변수 | 40 의 값 | 기본값 | 뜻 |
 |---|---|---|---|
-| `SBMIG_WEBDB_HOST` | `sbmig-db` | (없음) → 꺼짐 | DB 주소. 60 의 Service 이름이다 |
+| `SBMIG_WEBDB_HOST` | `127.0.0.1` | (없음) → 꺼짐 | DB 주소. 같은 파드의 `db` 컨테이너다(§10). 이 주소로 들어와도 비밀번호를 묻는다 |
 | `SBMIG_WEBDB_PORT` | (없음) | `5432` | 1~65535 |
 | `SBMIG_WEBDB_NAME` | (없음) | `sbmig` | DB 이름. `[A-Za-z0-9_]` 1~63 자 |
 | `SBMIG_WEBDB_USER` | (없음) | `sbmig_web` | 접속 계정. `[A-Za-z0-9_]` 1~63 자. 관리자 계정 `sbmig` 을 적지 않는다(README §9 "필요한 것") |
@@ -243,6 +256,7 @@ SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 하는 �
 
 | Secret | 키 | 뜻 |
 |---|---|---|
-| `sbmig-web-db` | `PASSWORD` | 웹 계정 `sbmig_web` 의 비밀번호. 계정을 만들 때 정한 값과 같아야 한다. 없으면 웹 파드가 `CreateContainerConfigError` 로 뜨지 않는다 |
+| `sbmig-web-db` | `PASSWORD` | 웹 계정 `sbmig_web` 의 비밀번호. `agent` 가 접속할 때 쓰고, `db` 가 데이터 폴더를 처음 만들 때 그 계정을 이 값으로 만든다. 계정의 비밀번호와 같아야 한다. 없으면 웹 파드가 `CreateContainerConfigError` 로 뜨지 않는다 |
 
-`SBMIG_DB_` 로 시작하는 이름은 쓰지 않는다. 쿠버네티스가 Service `sbmig-db` 에서 그 모양의 변수를 만든다(§10).
+`SBMIG_DB_` 로 시작하는 이름은 쓰지 않는다. 이름이 `sbmig-db` 인 Service 가 namespace 에 있으면 쿠버네티스가 그 모양의 변수를 파드마다 넣는다
+(PostgreSQL 이 따로 뜨던 클러스터의 옛 Service. README §8 "따로 뜨던 DB 파드에서 옮기기" 에서 지운다).
