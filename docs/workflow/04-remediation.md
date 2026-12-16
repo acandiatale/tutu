@@ -55,7 +55,7 @@
 ## 1. 시작점 A: 이관에 이어서 도는 조치
 
 언제 도는지: 이관 그래프가 끝난 뒤 `remediation` 노드에서 돈다. `remediation.after_migration`이 참이고(코드 기본값은 거짓이다. 저장소의
-배포 매니페스트(`deploy/k8s/20-configmap.yaml`)가 참으로 켠다), dry-run이나 `--stop-after`가 아니고, 사용자 중지가 없고, 이관이
+배포 매니페스트(`deploy/k8s/20-configmap.yaml`)가 참으로 켠다), dry-run이나 `stop_after`가 아니고, 사용자 중지가 없고, 이관이
 성공했을 때다. 이관이 성공하지 않아도 `remediation.after_failed_build: framework`(기본)이고, 계획 범위가 `jdk-jakarta`인 사내
 프레임워크 실행이 최종 빌드나 OpenRewrite 변환에 실패했으면 이어 간다. 최종 빌드가 실제로 실패했을 때만
 `baseline_may_fail=True`가 넘어가서 `RemediationState.baseline_tolerated`가 참이 된다. 이관 쪽 조건은 [01-entry.md](01-entry.md)에 있고, 여기서는 호출 하나만 적는다.
@@ -92,7 +92,7 @@
 
 ## 2. 시작점 B: 실행 방식 `remediation`(취약점 조치만)
 
-언제 도는지: `sbmig run … --flow remediation`이나 웹의 「취약점 해결」 업로드다. 엔진은 intake, remediation, finalize 세 노드만
+언제 도는지: 웹의 「취약점 해결」 업로드다. 엔진은 intake, remediation, finalize 세 노드만
 돈다(엔진 쪽은 [01-entry.md](01-entry.md)). 접수는 프로젝트를 고치지 않고, 이관 단계와 KB도 없다. `remediation.after_migration`과
 `remediation.trusted_projects`는 보지 않는다.
 

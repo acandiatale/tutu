@@ -266,7 +266,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 6 | `CaseStore.best` | `sbmig/errors/cases.py` | 다음 실행이 재사용할 버전을 고른다. 묻는 실행과 범위가 같은 버전이 먼저이고, 그 안에서는 최신 proven, 그다음 최신 unverified 순이다. retired, 멱등이 아닌 버전(`non_idempotent`), 왕복 표시(`round_trip`)가 있는 버전은 고르지 않는다. |
 | 7 | `FileKnowledgeBase.record_run` | `sbmig/kb/store.py` | 실행이 끝날 때 오류 목록 전체를 `kb-v2/errors.jsonl`과 `cases.md`에 기록한다(02 문서 10절). |
 
-KB는 파일 기반이다(`kb-v2/`). 시험과 시연은 `out/` 아래 KB만 쓴다. 케이스 확인은 `sbmig kb cases list`, `sbmig kb cases show <case_id>`.
+KB는 파일 기반이다(`kb-v2/`). 시험과 시연은 `out/` 아래 KB만 쓴다. 케이스는 KB 폴더의 `cases.md`와 `cases/<case_id>/`(`case.json`, `fix_v<N>.py`)에서 확인한다.
 
 ## 12. 어느 결정이 케이스를 어떻게 끝내나
 

@@ -4,7 +4,7 @@
 `Orchestrator.step_intake`에서 시작해 `Orchestrator._finalize`에서 끝난다.
 단계마다 호출하는 함수를 표로 적었다. 코드를 옆에 열어 두고 읽으면 된다.
 
-- 먼저 읽을 문서: [01-entry.md](01-entry.md). CLI, 웹 서버, 작업 폴더, 그래프 엔진이 `Orchestrator`를 어떻게 부르는지 설명한다.
+- 먼저 읽을 문서: [01-entry.md](01-entry.md). 웹 서버, 빌드 파드, 작업 폴더, 그래프 엔진이 `Orchestrator`를 어떻게 부르는지 설명한다.
 - 수정 루프는 분량이 많아 따로 뺐다: [02b-migration-fix-loop.md](02b-migration-fix-loop.md).
 - 사내 프레임워크 프로젝트가 다르게 가는 곳: [03-migration-framework.md](03-migration-framework.md).
 - 이관 뒤에 이어지는 취약점 조치: [04-remediation.md](04-remediation.md).
@@ -46,6 +46,7 @@ MSA는 서비스마다 `transform.rewrite@<서비스>`와 `verify.build@<서비�
 ## 0. 실행 틀: `run`과 `_run_guard`
 
 언제 도는지: 매 실행. `flow`가 `remediation`이면 이 문서가 아니라 [04-remediation.md](04-remediation.md)의 흐름이다.
+Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어오고, in-process 웹 실행은 `stream_graph`가 같은 `_run_guard`를 직접 연다([01-entry.md](01-entry.md)의 2.3). 그 아래 단계는 같다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
@@ -64,10 +65,14 @@ MSA는 서비스마다 `transform.rewrite@<서비스>`와 `verify.build@<서비�
 멈추거나 실패하는 경우: `MissingComponentError`는 `missing component: …`, 그 밖의 예외는 `internal error: …`로 중단한다.
 둘 다 보고서는 남고 종료 코드는 3이다. 종료 코드 규칙은 10절 끝에 있다.
 
+실행이 받는 값 가운데 `stop_after`와 `dry_run`이 아래 절의 조건에 자주 나온다. `stop_after`는 `POST /api/runs`가 받는 값이고, 적힌 단계까지만 돌고 끝낸다.
+화면에는 이 값을 고르는 칸이 숨겨져 있어서 화면에서 시작한 실행에는 이 값이 없다. `dry_run`은 웹으로 시작한 실행에서는 켜지지 않는다.
+그래서 웹 실행은 아래에 적힌 dry-run의 경우에 들지 않는다.
+
 ## 1. 접수: `step_intake`
 
 언제 도는지: 매 실행. `flow: remediation`이면 `edits=False`로 돌아 프로젝트를 바꾸는 일은 모두 건너뛴다.
-`--dry-run`이면 setup 훅을 부르지 않는다.
+dry-run이면 setup 훅을 부르지 않는다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
@@ -203,12 +208,12 @@ MSA는 서비스마다 `transform.rewrite@<서비스>`와 `verify.build@<서비�
 읽는 것 / 쓰는 것: `plan.json`, 저널 `plan`(단계 id, 노트, 범위), `plan_advice`, `target_boot`.
 `followup:`으로 시작하는 노트는 `report.manual_followups`로 옮겨진다.
 
-멈추거나 실패하는 경우: `--stop-after plan`이면 플래그 `stopped-after-plan`으로 여기서 끝난다.
+멈추거나 실패하는 경우: `stop_after`가 plan이면 플래그 `stopped-after-plan`으로 여기서 끝난다.
 계획 자체가 실패하는 경로는 없다. 레시피 버전을 못 찾은 세트는 빠지고 노트 `recipe set <세트> left out: …`가 남는다.
 
 ## 4. 변환 전 산출물 기록: `_packaging_observe`
 
-언제 도는지: `step_plan` 안, 첫 단계 묶음 전. `flow: full`, 실제 Maven, `--stop-after`와 dry-run이 아닐 때다.
+언제 도는지: `step_plan` 안, 첫 단계 묶음 전. `flow: full`, 실제 Maven, `stop_after`가 없고 dry-run이 아닐 때다.
 `packaging_check.mode`가 `off`면 건너뛴다. `auto`면 근거(분석 플래그 `hollow-reactor` / `sources-outside-reactor` 또는 pom의 웹 리소스
 설정)가 있을 때만 한다. Ant에서 합성한 pom이나 `convert` 실행은 건너뛴다.
 
@@ -421,13 +426,13 @@ HTTP 차단과 사내 부모 없음은 중단(exit 3)이다.
 ## 9. 빌드가 통과한 뒤: `step_finish`
 
 언제 도는지: 모든 묶음이 끝난 뒤. 그래프 엔진에서는 finalize 노드가 `late_stop` 다음에 부른다.
-`--stop-after`가 verify가 아니면 `stopped-after-*` 플래그만 남기고 아래 작업은 각자 조건에서 빠진다.
+`stop_after`가 verify가 아닌 단계면 `stopped-after-*` 플래그만 남기고 아래 작업은 각자 조건에서 빠진다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
 | 1 | `Orchestrator.step_finish` | `sbmig/loop/orchestrator.py` | 아래 순서를 지킨다. 모두 예외를 던지지 않는다. |
 | 2 | `Orchestrator._convert_port` | `sbmig/loop/orchestrator.py` | `convert`로 전환한 프레임워크 실행만 일한다. [03 문서 11절](03-migration-framework.md#11-마무리-1-프레임워크-클래스-옮겨-쓰기-convert). |
-| 3 | `Orchestrator._bean_java` | `sbmig/loop/orchestrator.py` | XML 빈 정의를 Java 설정으로 옮긴다. 보통 이관에서도 돈다: `beanjava.enabled`(기본 true), flow `full`, dry-run과 `--stop-after`와 중단이 아님, 재구성이 만든 Application 클래스가 `@ImportResource`로 XML을 부를 때, 빌드가 통과했고 LLM을 쓸 수 있을 때다. 자세한 것은 [03 문서 12절](03-migration-framework.md#12-마무리-2-xml-빈-정의를-java-설정으로-옮기기). |
+| 3 | `Orchestrator._bean_java` | `sbmig/loop/orchestrator.py` | XML 빈 정의를 Java 설정으로 옮긴다. 보통 이관에서도 돈다: `beanjava.enabled`(기본 true), flow `full`, dry-run과 `stop_after`와 중단이 아님, 재구성이 만든 Application 클래스가 `@ImportResource`로 XML을 부를 때, 빌드가 통과했고 LLM을 쓸 수 있을 때다. 자세한 것은 [03 문서 12절](03-migration-framework.md#12-마무리-2-xml-빈-정의를-java-설정으로-옮기기). |
 | 4 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 9.1절. |
 | 5 | `Orchestrator._version_tidy` | `sbmig/loop/orchestrator.py` | 9.2절. |
 | 6 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 9.3절. |
@@ -435,7 +440,7 @@ HTTP 차단과 사내 부모 없음은 중단(exit 3)이다.
 
 ### 9.1 지원 종료 라이브러리 마무리: `_library_completion`
 
-언제 도는지: `flow: full`, 범위 `full`, dry-run 아님, `--stop-after` 없음, 중단 아님, 그리고 `build_succeeded`가 True일 때.
+언제 도는지: `flow: full`, 범위 `full`, dry-run 아님, `stop_after` 없음, 중단 아님, 그리고 `build_succeeded`가 True일 때.
 분석이 권고로 찾은 라이브러리 가운데 `completion.libraries`에 있는 것만 다룬다. `completion.enabled: false`면 `skipped disabled`로 기록만 한다.
 
 번호 읽는 법은 6절과 같다. 세 단계보다 깊은 호출은 하는 일 칸 맨 앞에 부르는 함수를 적었다.
@@ -443,7 +448,7 @@ HTTP 차단과 사내 부모 없음은 중단(exit 3)이다.
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
 | 1 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 할지 정하고 `_library_completion_run`을 부른다. 예외를 던지지 않는다. |
-| 1.1 | `Orchestrator._completion_not_for` | `sbmig/loop/orchestrator.py` | 하지 않을 이유를 돌려준다. `--stop-after`일 때만 저널 `library_completion {ran: false}`를 남긴다. |
+| 1.1 | `Orchestrator._completion_not_for` | `sbmig/loop/orchestrator.py` | 하지 않을 이유를 돌려준다. `stop_after`가 있을 때만 저널 `library_completion {ran: false}`를 남긴다. |
 | 1.2 | `Orchestrator._completion_libraries` | `sbmig/loop/orchestrator.py` | 설정 순서대로, 권고가 찾은 라이브러리만 고른다. |
 | 1.3 | `Orchestrator._library_completion_run` | `sbmig/loop/orchestrator.py` | 라이브러리마다 흔적을 찾고 마무리 루프를 돌린다. 확인되지 않은 트리가 생기면 거기서 멈춘다. |
 | 1.3.1 | `scan_leftovers` | `sbmig/analyze/leftovers.py` | 최종 트리에서 그 라이브러리의 흔적(의존성, 관리 항목, import, 설정 키)을 찾는다. 끝까지 못 찾으면 `scan-incomplete`로 아무것도 하지 않는다. |
@@ -548,7 +553,7 @@ KB에는 `eol-…` 케이스로 스크립트와 실적이 쌓인다.
 쓰는 것: 실행 폴더 바로 아래 `report.md`, `report.json`, `errors.md`, `errors.jsonl`, `changes.patch`, `result.zip`, `codediff/`.
 저널 마지막 줄 `report`(`success`, `build_passed`, `flags`, `unresolved`, `blocked`, `llm_calls`, `outputs`).
 
-종료 코드와 결과 줄: CLI가 보고서로 정한다(`report_exit_code`, `report_result_line`, 둘 다 `sbmig/report/result_line.py`, 01 문서).
+종료 코드와 결과 줄: 실행 프로세스가 보고서로 정한다(`report_exit_code`, `report_result_line`, 둘 다 `sbmig/report/result_line.py`). 웹이 이 값을 읽어 실행의 끝 상태를 정하는 길은 01 문서에 있다.
 - 3: 중단이나 거절(`aborted`, `aborted:…`, `mvn-not-found`).
 - 0: `report.success`이고 차단 항목이 없다.
 - 2: 그 밖. 빌드 실패, 차단 항목, `hollow-reactor`, `restructure-failed`, `rewrite-failed`가 남은 축소 실행 등.

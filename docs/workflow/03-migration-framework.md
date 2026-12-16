@@ -6,7 +6,7 @@
 
 - 읽는 때: 프레임워크 프로젝트의 실행 결과를 따라가거나, `sbmig/fwconvert/`, `sbmig/fwupgrade/`, `sbmig/port/`,
   `sbmig/beanjava/`의 코드를 고치기 전에 읽는다.
-- 앞 문서: [01-entry.md](01-entry.md)는 화면, CLI, 작업(Job)이 `Orchestrator`를 시작하기까지와 처리 방법 값이 오케스트레이터까지
+- 앞 문서: [01-entry.md](01-entry.md)는 화면과 작업(Job)이 `Orchestrator`를 시작하기까지와 처리 방법 값이 오케스트레이터까지
   오는 길을 다룬다. [02-migration.md](02-migration.md)는 보통 프로젝트의 이관 전체(접수부터 보고서까지)를 다룬다.
 - 뒤 문서: [04-remediation.md](04-remediation.md)는 이관 뒤에 이어지는 취약점 조치를 다룬다.
 
@@ -60,14 +60,14 @@ Orchestrator._finalize (02)        다른 점: 보완 파일 확인, 프레임�
 - `convert`: 사내 규정의 Spring Boot 프로젝트를 새로 만들고, 그 뒤는 보통 이관처럼 간다.
 - `upgrade`: 프레임워크를 Spring Boot를 지원하는 버전으로 올리고 그 자리에서 Boot 방식으로 바꾼다.
 
-값이 오는 곳은 CLI `--framework-mode`, `sbmig.api.migrate(framework_mode=)`, 화면의 답(웹 서버가 작업 환경 변수
-`SBMIG_FRAMEWORK_MODE`로 넘긴다)이다. 아무 값도 오지 않으면 서버 기본값 `framework.mode`(기본 `upgrade`)를 쓴다. 화면에서 값이
+값은 화면의 답에서 온다. in-process는 웹 서버가 `stream_graph`에 넘기고, Job 모드는 `request.json`에 적은 값을 Worker가 자식의
+`--framework-mode`로 넘긴다(Job 환경 변수 `SBMIG_FRAMEWORK_MODE`는 비교에만 쓴다). 아무 값도 오지 않으면 서버 기본값 `framework.mode`(기본 `upgrade`)를 쓴다. 화면에서 값이
 어떻게 오는지는 [01-entry.md](01-entry.md)에 있다. 이 값은 "프레임워크 프로젝트라면 이렇게 하라"는 뜻이다. 실제로 프레임워크
 프로젝트인지는 분석 단계가 정한다. 배포한 설정은 `upgrade.min_version`이 비어 있으므로 업그레이드를 쓸 수 없다. 그래서 회사 설정이 그 값을 채우기 전에는 처리 방법을 고르지 않은 실행이 사실상 `reduced`로 돈다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
-| 1 | `parse_framework_mode` | `sbmig/loop/convert.py` | CLI와 API가 받은 값을 `FRAMEWORK_MODES` 가운데 하나로 바꾼다. 모르는 값이면 실행 전에 ValueError를 던진다. |
+| 1 | `parse_framework_mode` | `sbmig/loop/convert.py` | 받은 값을 `FRAMEWORK_MODES` 가운데 하나로 바꾼다. 모르는 값이면 실행 전에 ValueError를 던진다. |
 | 2 | `check_framework_mode` | `sbmig/web/runs.py` | 웹 업로드의 값을 검사한다. 모르는 값이면 `FrameworkModeError`다. |
 | 3 | `mode_unavailable` | `sbmig/web/runs.py` | 고른 방법을 이 서버 설정으로 쓸 수 없으면 거절할 오류를 돌려준다. `reduced`와 빈 값은 언제나 된다. |
 | 4 | `effective_default_mode` | `sbmig/web/runs.py` | 고르지 않은 업로드에 쓰일 값을 화면에 알려 준다. 서버 기본값을 쓸 수 없으면 `reduced`다. |
@@ -82,8 +82,8 @@ Orchestrator._finalize (02)        다른 점: 보완 파일 확인, 프레임�
 `framework.artifacts`. 저널 `framework_mode` {`framework_mode`, `chosen`, 바꿨으면 `fallback`}. `report.framework_mode`.
 오케스트레이터 상태 `_framework_mode`, `_framework_mode_chosen`.
 
-**멈추거나 실패하는 경우.** 모르는 값은 실행이 열리기 전에 끝난다. CLI는 `--framework-mode`의 잘못된 인자 오류(Typer `BadParameter`)로, API는 ValueError로, 웹은 업로드 거절로 끝난다. 직접 고른
-`convert`나 `upgrade`를 이 서버가 쓸 수 없으면 웹이 업로드를 거절한다. CLI로 고른 값은 그대로 서고, 접수에서
+**멈추거나 실패하는 경우.** 모르는 값은 실행이 열리기 전에 끝난다. 웹이 업로드를 거절한다. 직접 고른
+`convert`나 `upgrade`를 이 서버가 쓸 수 없을 때도 웹이 업로드를 거절한다. 웹의 검사를 지난 값도 실행 프로세스의 설정으로 쓸 수 없으면 접수에서
 `aborted:convert-unavailable` 또는 `aborted:upgrade-unavailable`로 끝난다(3절, 4절).
 
 ## 2. 접수: 버전 하한 검사 (convert만)
@@ -137,7 +137,7 @@ Orchestrator._finalize (02)        다른 점: 보완 파일 확인, 프레임�
 | 1.3.1 | `convertible_summary` | `sbmig/fwconvert/pipeline.py` | 파일 앞부분의 태그만 보고 SQL 파일이나 activity 형식 서비스가 있는지 정한다. |
 | 1.4 | `Orchestrator._convert_skipped` | `sbmig/loop/orchestrator.py` | 전환할 것이 없거나 강제하지 않으면 트리를 그대로 두고 계속한다. 직접 고른 실행이면 왜 안 했는지 인수인계 맨 앞에 쓴다. |
 | 1.5 | `read_names` | `sbmig/loop/convert.py` | 생성할 패키지와 프로젝트 이름을 루트 pom, 없으면 최상위 pom의 groupId, artifactId에서 읽는다. Maven은 부르지 않는다. |
-| 1.6 | `Orchestrator._entered_project_name` | `sbmig/loop/orchestrator.py` | pom에서 이름을 못 읽은 경우의 바탕 이름을 정한다. 웹에서 입력한 이름, CLI에 준 폴더나 ZIP 이름, 작업 폴더 이름 순서다. |
+| 1.6 | `Orchestrator._entered_project_name` | `sbmig/loop/orchestrator.py` | pom에서 이름을 못 읽은 경우의 바탕 이름을 정한다. 웹에서 입력한 이름, 오케스트레이터가 받은 ZIP의 이름(웹에서는 `source` 또는 `<run id>-<업로드 이름>`), 작업 폴더 이름 순서다. 웹 업로드는 프로젝트명을 적어야 받으므로 보통 첫 이름을 쓴다. |
 | 1.7 | `project_domain` | `sbmig/loop/convert.py` | pom에서 이름을 못 읽은 경우에만, 입력한 프로젝트 이름과 `convert.domains`로 도메인 코드를 정한다. |
 | 1.8 | `Orchestrator._dry_nothing_to_carry` | `sbmig/loop/orchestrator.py` | dry run에서 강제 전환할 트리에 옮길 것이 없는지 묻는다. dry run은 여기서 트리를 바꾸지 않고 끝낸다. |
 | 1.9 | `Orchestrator._convert_version_lookup` | `sbmig/loop/orchestrator.py` | 수정 루프의 버전 사전 시도와 같은 저장소 집합의 조회기(`RepositoryLookup`)를 만든다. |
@@ -215,7 +215,7 @@ Orchestrator._finalize (02)        다른 점: 보완 파일 확인, 프레임�
 | 1 | `result_problem` | `sbmig/loop/convert.py` | 결과를 쓸 수 없으면(출력 폴더 거절, pom을 쓰지 못함) 이유를 돌려준다. |
 | 2 | `Orchestrator._convert_web_xml` | `sbmig/loop/orchestrator.py` | 결과에 없을 원본 `web.xml` 선언을 바꿔 넣기 전에 모은다. 값은 담지 않는다. IDE 복사본 폴더는 빼고, 백업 폴더로 볼 낱말은 전환 규칙에서 읽는다. 모으다 실패하면 "모른다"는 행 하나다. |
 | 2.1 | `collect` | `sbmig/fwconvert/webxml_left.py` | `web.xml`마다 서블릿, 필터, 리스너, context-param 선언을 행으로 만든다. `WEB-INF` 밖의 `web.xml`은 보통의 `web.xml`이 하나도 없을 때만 읽는다. 읽지 못한 파일은 `unreadable` 행이다. |
-| 3 | `Orchestrator._swap_and_commit` | `sbmig/loop/orchestrator.py` | 작업 트리를 바꾸고 전환 커밋을 만든다. 중간에 실패하면 원래대로 되돌린다. Ctrl-C도 되돌린 뒤 다시 던진다. |
+| 3 | `Orchestrator._swap_and_commit` | `sbmig/loop/orchestrator.py` | 작업 트리를 바꾸고 전환 커밋을 만든다. 중간에 실패하면 원래대로 되돌린다. `KeyboardInterrupt` 같은 중단 예외도 되돌린 뒤 다시 던진다. |
 | 3.1 | `generated_paths` | `sbmig/loop/convert.py` | 생성 폴더의 일반 파일 목록을 만든다. 루트 `pom.xml`이 없으면 실패다. |
 | 3.2 | `write_marker` | `sbmig/loop/convert.py` | 첫 이름 바꾸기 전에 `convert/swap.json`(`state: moving`)을 쓴다. 프로세스가 죽어도 원본이 어디 있는지 알 수 있다. |
 | 3.3 | `TreeSwap.move_aside` | `sbmig/loop/convert.py` | `.git`, `.sbmig`를 뺀 최상위 항목을 모두 `convert/asis/`로 이름만 바꿔 옮긴다. |
@@ -400,7 +400,7 @@ ADF, Struts 1, 버전 거절, 소스 없는 reactor 줄 바로 뒤(`Orchestrator
 `layout_normalize_undone`, `layout_normalize_refused`, `replan`. `report.layout_normalization`, 플래그 `layout-normalized`.
 
 **멈추거나 실패하는 경우.** 정규화는 실행을 멈추지 않는다. 계획을 못 세우거나, 시간이 60초보다 적게 남았거나, 증명이 실패하면
-되돌리고 지금처럼 진행한다. Ctrl-C와 SIGTERM은 되돌린 뒤 다시 던지므로 실행은 다른 곳의 중단과 같게 끝난다. 되돌리기 자체가
+되돌리고 지금처럼 진행한다. `KeyboardInterrupt`와 SIGTERM은 되돌린 뒤 다시 던지므로 실행은 다른 곳의 중단과 같게 끝난다. 되돌리기 자체가
 실패하면 RuntimeError가 나고 `_run_guard`가 중단으로 기록한다.
 
 ## 8. 변환 묶음: 줄인 범위에서 다른 점
@@ -465,7 +465,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 | 1.5.1 | `EditApplier.check` | `sbmig/loop/upgrade.py` | 쓰기 전에 모든 편집을 검사한다. 모르는 편집 종류, 절대 경로나 `..`나 `.git` / `.sbmig`로 시작하는 경로, 링크를 지나는 경로, 한 경로의 두 편집, 없는 파일의 이동이나 지우기, 이미 있는 파일 위로의 이동이면 아무것도 쓰지 않고 `ApplyRefused`를 던진다. 바뀔 파일과 새로 생길 파일 목록을 정한다. |
 | 1.5.2 | `hidden_existing` | `sbmig/loop/upgrade.py` | 바꿀 기존 파일이 단계 전 커밋에 없고 무시 규칙에 가려져 있으면 찾는다. 나중에 되돌릴 수 없으므로 쓰기 전에 멈춘다. |
 | 1.5.3 | `sigterm_as_interrupt.__enter__` | `sbmig/loop/upgrade.py` | 첫 복사부터 커밋이나 되돌리기를 마칠 때까지 메인 스레드의 SIGTERM을 `KeyboardInterrupt`로 바꾼다. 두 번째 SIGTERM은 무시해 되돌리기를 깨지 않는다. 메인 스레드가 아니면 아무것도 하지 않는다. |
-| 1.5.4 | `EditApplier.apply` | `sbmig/loop/upgrade.py` | `upgrade/asis/`가 이미 있으면 아무것도 쓰지 않고 거절한다. 바뀔 파일을 그곳에 복사하고 `upgrade/apply.json`(`state: applying`)을 쓴 뒤 편집을 쓴다. 안에서 예외가 나면 스스로 되돌리고 `ApplyFailed`를 던진다. Ctrl-C 같은 중단은 되돌린 뒤 그대로 다시 던진다. |
+| 1.5.4 | `EditApplier.apply` | `sbmig/loop/upgrade.py` | `upgrade/asis/`가 이미 있으면 아무것도 쓰지 않고 거절한다. 바뀔 파일을 그곳에 복사하고 `upgrade/apply.json`(`state: applying`)을 쓴 뒤 편집을 쓴다. 안에서 예외가 나면 스스로 되돌리고 `ApplyFailed`를 던진다. `KeyboardInterrupt` 같은 중단은 되돌린 뒤 그대로 다시 던진다. |
 | 1.5.5 | `Orchestrator._upgrade_add_created` | `sbmig/loop/orchestrator.py` | 업그레이드가 새로 만든 파일을 무시 규칙과 상관없이 index에 넣는다. |
 | 1.5.6 | `EditApplier.rollback` | `sbmig/loop/upgrade.py` | `apply`가 아직 되돌리지 않았는데 커밋이 실패하면 부른다. 복사본을 바이트와 권한까지 되돌리고 편집이 만든 파일과 빈 폴더를 지운다. 다 되돌리지 못하면 표시 파일을 `state: incomplete`로 남긴다. |
 | 1.5.7 | `Orchestrator._upgrade_git_back` | `sbmig/loop/orchestrator.py` | 실패한 업그레이드의 커밋과 index를 단계 전 커밋으로 되돌린다. 레시피의 커밋은 남는다. |
@@ -486,7 +486,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 **멈추거나 실패하는 경우.** 파이프라인 예외, 벽의 문제, 쓰기 전 거절, 쓰기나 커밋 실패는 모두 `Orchestrator._upgrade_failed`로
 `aborted:upgrade-failed`다. 사유는 `framework upgrade failed: `로 시작하고 문제와 트리 상태를 말한다. 트리 상태는 `failed_tail`이 만든다. 레시피가
 남긴 트리로 되돌렸는지(`kept`, `restored`) 아니면 다 되돌리지 못했는지(`lost`: 복사본 폴더와 남은 경로)를 말한다. 그 뒤
-`_RunAborted`로 실행이 끝나고(종료 코드 3) `_finalize`가 보고서를 남긴다. Ctrl-C도 되돌린 뒤 다시 던진다.
+`_RunAborted`로 실행이 끝나고(종료 코드 3) `_finalize`가 보고서를 남긴다. `KeyboardInterrupt`도 되돌린 뒤 다시 던진다.
 
 ## 9. 업그레이드 파이프라인 안: `upgrade_project`
 
@@ -637,7 +637,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 - 보통 이관: 재구성이 만든 Java 파일 가운데 `@ImportResource`가 있는 Application 클래스([02 문서 6절](02-migration.md)의 2.8)가 후보다. 재구성이 지우라고 알린 JNDI 데이터소스 빈은 옮기지 않는다(1.2.2.2).
 
 `Orchestrator._bean_java_not_for`의 이유 가운데 `switch-off`(`beanjava.enabled: false`), `not-a-migration`(remediation, dry run,
-`--stop-after`, 중단, 멈춤 요청), `no-application`은 저널 `bean_java` {`status: none`} 하나만 남긴다. `build-not-passed`, `no-llm`은
+`stop_after`, 중단, 멈춤 요청), `no-application`은 저널 `bean_java` {`status: none`} 하나만 남긴다. `build-not-passed`, `no-llm`은
 `skipped`로 기록한다. XML 파일마다 LLM에 많아야 두 번 묻고, 다시 한 빌드가 통과한 XML만 Java로 바꾼다. 애플리케이션은 띄워 보지 않는다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
