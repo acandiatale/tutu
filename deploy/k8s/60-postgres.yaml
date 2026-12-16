@@ -1,10 +1,11 @@
 # PostgreSQL 한 개. 이미지에는 DB 엔진만 있고 데이터 파일은 PVC `sbmig-db`(10-storage.yaml)에 있다. 파드를 지우거나 이미지를 다시 받아도 데이터는 남는다.
 # 이 파일을 `kubectl delete -f` 로 내려도 파드와 Service 만 지워진다. 데이터는 PVC 를 지울 때만 없어진다.
-# sbmig 은 아직 이 DB 에 접속하지 않는다. 그래서 40, 81, ConfigMap sbmig-env 에는 DB 값이 없고, 이 파일을 올려도 이관 동작은 바뀌지 않는다.
-# 접속 주소는 같은 namespace 의 어느 파드에서나 `sbmig-db:5432` 다. DB 이름 `sbmig`, 계정 `sbmig`, 비밀번호는 Secret `sbmig-db`.
+# 웹 파드(40)가 이 DB 에 누가 어느 실행을 올렸는지 적는다(등록자 기록, README §9). 웹 전용 계정 `sbmig_web` 으로 접속하고, 비밀번호는 Secret `sbmig-web-db`.
+# 빌드 파드(80, 81)와 ConfigMap sbmig-env 에는 DB 값이 없다. 이관 자체는 이 DB 를 쓰지 않는다.
+# 접속 주소는 같은 namespace 의 어느 파드에서나 `sbmig-db:5432` 다. DB 이름 `sbmig`, 관리자 계정 `sbmig`, 그 비밀번호는 Secret `sbmig-db`.
 # 파드마다 자기 연결을 따로 맺는다. 엔진 기본값으로 동시에 100 개까지 받는다(max_connections).
 # 채울 곳은 둘이다: 아래 `image:` 한 줄과 30-secret.yaml 의 Secret `sbmig-db`(POSTGRES_PASSWORD).
-# 올리는 순서는 10-storage.yaml, 30-secret.yaml, 이 파일이다. 확인, 백업, 비밀번호 바꾸기는 deploy/README.md §8.
+# 올리는 순서는 10-storage.yaml, 30-secret.yaml, 이 파일이다. 확인, 백업, 비밀번호 바꾸기는 deploy/README.md §8. 웹 계정 만들기는 §9.
 # 다른 파드가 DB 를 찾는 이름이 아래 Service 다. 라벨은 `app: sbmig-db` 다. `app: sbmig` 을 붙이면 웹 화면의 Service(50)가 이 파드까지 고른다.
 apiVersion: v1
 kind: Service

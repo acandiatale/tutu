@@ -130,3 +130,48 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   **Lesson:** each fault was true in its own part (the engine's text, the node's end, the guide's item order);
   only the page and the report as a whole, read by a requester, were wrong. Look at what the requester sees after
   a refusal, not only at the run's record.
+
+### A signed-on person sees only the runs they registered (2026-12-16, v2.1z-ei)
+- **A signed-on person sees only the runs they registered (2026-12-16, v2.1z-ei).** The user: "Sso 연동으로 각
+  사용자가 등록한 자기 프로젝트만 화면에 표현해줄 생각인데!", then three decisions: the person is the user id of
+  the SSO answer; the admin page sees everything; runs registered before are deleted, not migrated. Who registered
+  which run is one table in the PostgreSQL pod (`sbmig/web/registrants.py`, driver `pg8000`), the switch is
+  `SBMIG_WEBDB_HOST`. Contract `docs/INTERFACES.md` "v2.1z-ei". Rules that are easy to break:
+  (1) **Hiding a row of the list is not the feature.** Every address of a run (status, events, files, ZIP, code
+  changes, stop, the remediation) is refused for anybody but its registrant, by ONE middleware that reads the
+  path (`sbmig/web/registrant_guard.py`), not by a check per route. A new route under `/api/runs/<id>` or
+  `/api/remediations/<id>` is guarded by its address; a new route with a path parameter ANYWHERE ELSE fails
+  `tests/web/test_registrant_routes.py` until it is guarded or put on the allow-list with a reason. A new route
+  without a path parameter that tells something about runs (a list, a dump: `/api/threads` named every running
+  run and is refused while the registry is on) is not caught by that test: ask "whose runs does this answer
+  show" for every new route.
+  (2) **Fail closed, and one answer.** The registry not reachable is 503 for whatever needs it, never the whole
+  list. Another person's run, a run without a registrant and a run that does not exist get the same 404 body and
+  the handler is not reached; do not add a friendlier "this is someone else's run" answer. The page says both
+  possibilities in one sentence.
+  (3) **Off is byte-identical**: no `SBMIG_WEBDB_HOST`, nothing changes (the user runs SSO on a PC without a
+  database). On without SSO refuses the start.
+  (4) **The person is a number in the settings and personal data everywhere else.** `SBMIG_SSO_PERSON_ITEM`
+  (default 1) names the item; no attribute name of an SSO product enters the repository. The id is in the
+  registry table, on the person's own page and on the admin page; the registry and the guard write it to no
+  log line, run folder, journal, report or `request.json` (the operator's `sso user:` line of v2.1z-du still
+  shows the answer's items, the id among them, until it is set to `off`). It is never cut or case-folded (two
+  texts = two persons) and reaches SQL only as a bound parameter of a module-level constant statement.
+  (5) **The registrant is recorded when the run id is claimed, before anything starts** (`start_file(on_claim=…)`
+  on both branches); a failure removes the claimed folder. A run that exists without a row is on nobody's list,
+  so a step that creates run ids some other way must record too, or its runs vanish from every page but the
+  admin's.
+  (6) **The admin page is the one place that sees everything** (its own login, `/admin/api/*`, a 등록자 column).
+  On the main page an administrator sees only their own runs: the user's words were "관리자 페이지는 … 전체".
+  (7) **"Same answer" includes the time and the failure.** The first version remembered who registered a run
+  and gave that answer to whoever asked: the reviewer measured 0.6 ms for another person's run against 2 ms
+  for a missing one, after the attacker's own first request, and with the database down the two differed as
+  404 and 503. Now memory serves only the registrant asking for their own run (`is_registrant`); everything
+  else is one database question. A cache in front of an access check must be keyed by who asks.
+  (8) Accepted and known: a row deleted by hand keeps working for its registrant until the web pod restarts;
+  the id is used exactly as the SSO sends it (not percent-decoded, so an id that arrives encoded is shown
+  encoded); a stand-alone remediation is not a row of the admin page's usage, so it shows no registrant there;
+  runs made before the separation are deleted by the operator with the README's command, never by code; a row
+  is forgotten only when its folder is gone (a failed upload), never for a folder that exists.
+  Not built: assigning old runs to a person; an administrator's view of everything on the main page; sharing a
+  run with a colleague; removing registry rows when run folders are deleted.

@@ -107,6 +107,7 @@
   .tile.main .v { color: var(--blue-deep); }
   .costnote { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; word-break: keep-all; overflow-wrap: anywhere; }
   .costnote:empty { display: none; }
+  .regnote { margin: 0 0 10px; color: var(--warn); font-weight: 600; }
 
   /* ---- 표: 넓으면 상자 안에서만 가로로 스크롤하고 첫 칸(이름)은 고정한다 */
   .tablebox { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-s); }
@@ -171,6 +172,8 @@
   .mnone .mhint { margin-left: 6px; font-size: 11.5px; color: var(--faint); }
   table.runs td.models { white-space: normal; min-width: 160px; }
   table.runs td.models .mline { display: block; }
+  /* 등록자 칸. 긴 이름은 말줄임하고 전체 이름은 title에 둔다 */
+  table.runs td.reg { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
   .nosrc { color: var(--faint); cursor: help; }
   /* 호출 수 아래에 붙는 취약점 조치 몫 */
   .remcalls { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); cursor: help; }
@@ -190,6 +193,7 @@
     .runsbox { padding: 8px; }
     table.runs td.when { min-width: 0; }
     .rid { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+    table.runs td.reg { max-width: 9em; }
     .login { margin-top: 16px; padding: 20px 16px; }
   }
   @media (prefers-reduced-motion: reduce) { .open .chev { transition: none; } }
@@ -258,6 +262,7 @@
           <input type="search" id="filter" placeholder="프로젝트 이름으로 찾기" autocomplete="off" spellcheck="false">
         </label>
       </div>
+      <p class="costnote regnote" id="regnote" role="status"></p>
       <div class="tablebox" id="projbox"><table class="grid" id="projects"></table></div>
       <p class="costnote small">행을 누르면 그 프로젝트의 실행 목록이 열립니다.</p>
     </section>
@@ -508,7 +513,7 @@
       return;
     }
     setState('');
-    renderTotals(); renderModels(); renderProjects();
+    renderTotals(); renderModels(); renderProjects(); setRegNote();
     $('udata').hidden = false;
     $('live').textContent = '사용량을 불러왔습니다.';
   }
@@ -628,12 +633,14 @@
         (isOpen ? runsTable(p, withCost) : '') + '</td></tr>';
     });
     $('projects').innerHTML = html + '</tbody>';
+    fillRegistrants($('projects'));
     sizeBox();
   }
   function runsTable(p, withCost) {
     const runs = (Array.isArray(p.run_list) ? p.run_list : []).slice()
       .sort((a, b) => (Date.parse(b.accepted_at || '') || 0) - (Date.parse(a.accepted_at || '') || 0));
-    const head = '<thead><tr><th class="stick" scope="col">날짜</th><th scope="col">진행 방식</th><th scope="col">범위</th><th scope="col">결과</th><th scope="col">모델</th>' +
+    const reg = withRegistrants();
+    const head = '<thead><tr><th class="stick" scope="col">날짜</th>' + (reg ? '<th scope="col">등록자</th>' : '') + '<th scope="col">진행 방식</th><th scope="col">범위</th><th scope="col">결과</th><th scope="col">모델</th>' +
       '<th class="num" scope="col">호출</th><th class="num" scope="col">입력 토큰</th><th class="num" scope="col">출력 토큰</th><th class="num" scope="col">합계 토큰</th>' +
       (withCost ? '<th class="num" scope="col">비용</th>' : '') + '<th scope="col">로그</th><th scope="col">원본</th></tr></thead>';
     let body = '';
@@ -654,14 +661,35 @@
       body += '<tr>' +
         `<td class="stick when">${esc(fmtDate(r.accepted_at)) || '<span class="dash">-</span>'}` +
         `<a class="rid" href="/#${encodeURIComponent(id)}" title="${esc(id)} 실행을 메인 화면에서 엽니다">${esc(id)}</a></td>` +
+        (reg ? `<td class="reg" data-run="${esc(id)}"></td>` : '') +
         `<td>${flowTag(r.flow)}</td><td>${scopeText(r.scope)}</td>` +
         `<td>${resultChip(r)}${r.partial ? '<span class="partial" title="기록 파일 일부를 읽지 못했습니다. 값이 실제보다 적을 수 있습니다.">일부만 읽음</span>' : ''}</td>` +
         `<td class="models">${models}</td>` + tokens + (withCost ? costCell(r.cost, r.usage_partly_unknown === true) : '') + `<td>${log}</td><td>${src}</td></tr>`;
     }
-    if (!runs.length) body = `<tr class="nomatch"><td colspan="${withCost ? 12 : 11}">실행 기록이 없습니다.</td></tr>`;
+    if (!runs.length) body = reg ? `<tr class="nomatch"><td colspan="${withCost ? 13 : 12}">실행 기록이 없습니다.</td></tr>`
+                                 : `<tr class="nomatch"><td colspan="${withCost ? 12 : 11}">실행 기록이 없습니다.</td></tr>`;
     const part = runs.some((r) => r.partial) ? ' 일부만 읽음은 기록 파일 일부를 읽지 못해 값이 실제보다 적을 수 있다는 뜻입니다.' : '';
     return `<div class="runsbox"><p class="cap">실행 ${runs.length}건, 최근 실행부터.${part}</p>` +
       `<div class="tablebox"><table class="grid runs" aria-label="${esc(p.project)} 실행 목록">${head}<tbody>${body}</tbody></table></div></div>`;
+  }
+
+  // 서버가 등록자를 알려 주는지(on) 또는 읽지 못했는지(unavailable). 둘 다 아니면 등록자 칸을 그리지 않는다
+  function withRegistrants() { return !!data && (data.registrants === 'on' || data.registrants === 'unavailable'); }
+  // 등록자는 사람이 고른 이름이라 HTML로 넣지 않는다. 표를 그린 뒤 빈 칸에 textContent로만 채운다
+  function fillRegistrants(root) {
+    if (!withRegistrants()) return;
+    const who = new Map();
+    for (const p of data.projects) for (const r of (Array.isArray(p.run_list) ? p.run_list : [])) {
+      who.set(String(r.run_id || ''), typeof r.registrant === 'string' && r.registrant ? r.registrant : null);
+    }
+    for (const td of root.querySelectorAll('td.reg[data-run]')) {
+      const v = who.get(td.dataset.run);
+      if (v == null) { td.textContent = '-'; td.classList.add('dash'); td.removeAttribute('title'); }
+      else { td.textContent = v; td.classList.remove('dash'); td.title = v; }
+    }
+  }
+  function setRegNote() {
+    $('regnote').textContent = data && data.registrants === 'unavailable' ? '등록자 정보를 읽지 못했습니다.' : '';
   }
 
   // 펼친 행의 상자 너비를 표 상자 너비에 맞춘다. 표가 가로로 스크롤해도 실행 목록은 화면 왼쪽에 붙어 있다
@@ -695,6 +723,7 @@
       opened.add(name);
       const withCost = data.projects.some((x) => x.cost != null) || (data.totals && data.totals.cost != null);
       row.firstElementChild.innerHTML = runsTable(p, withCost);
+      fillRegistrants(row);
       row.hidden = false;
     } else {
       opened.delete(name);

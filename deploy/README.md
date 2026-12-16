@@ -10,10 +10,10 @@
 | `docker/run-job.sh` | 요청별 Job 파드의 진입 스크립트: 소스 → KB → `sbmig run` → 결과 push → 종료 코드 |
 | `k8s/10-storage.yaml` | PVC 둘: `sbmig-data` = `/data`(웹 UI 에이전트의 업로드·실행·KB·LLM 기록, Maven 로컬 저장소 `/data/.m2`), `sbmig-db` = PostgreSQL 의 데이터(§8) |
 | `k8s/20-configmap.yaml` | Nexus `settings.xml`(`sbmig-config`: 40 은 `/etc/sbmig` 에 마운트해 `/data/.m2/settings.xml` 로 한 번 복사하는 원본, 80 은 그대로 마운트) + 비밀 아닌 환경 변수(`sbmig-env`). 회사 설정 `artifacts.yml` 은 이미지에 굽는다(§1) |
-| `k8s/30-secret.example.yaml` | 비밀값 예시 — `sbmig-llm`(= PC 의 `.env` + 웹 토큰), `sbmig-git`(저장소 토큰), `sbmig-db`(DB 비밀번호, §8). **복사해 채우고 커밋하지 않는다**(`30-secret.yaml` 은 git-ignore) |
+| `k8s/30-secret.example.yaml` | 비밀값 예시 — `sbmig-llm`(= PC 의 `.env` + 웹 토큰), `sbmig-git`(저장소 토큰), `sbmig-db`(DB 관리자 비밀번호, §8), `sbmig-web-db`(웹 계정 비밀번호, §9). **복사해 채우고 커밋하지 않는다**(`30-secret.yaml` 은 git-ignore) |
 | `k8s/40-deployment.yaml`, `k8s/50-service.yaml` | 웹 UI 에이전트(`sbmig serve`) Deployment(replica 1, Recreate) + Service — Job 모델만 쓰면 불필요 |
 | `k8s/45-web-rbac.yaml` | 웹 파드가 Job 을 만들고 지켜보는 최소 권한(ServiceAccount + Role + RoleBinding). kubeconfig Secret 이 없는 클러스터용 — 회사는 인프라팀의 kubeconfig 로 권한을 받으므로 쓰지 않는다 |
-| `k8s/60-postgres.yaml` | PostgreSQL 파드 하나(StatefulSet `sbmig-db`)와 그 Service. 데이터는 PVC `sbmig-db` 에 있다. sbmig 은 아직 접속하지 않는다(§8) |
+| `k8s/60-postgres.yaml` | PostgreSQL 파드 하나(StatefulSet `sbmig-db`)와 그 Service. 데이터는 PVC `sbmig-db` 에 있다(§8). 웹 파드가 누가 어느 실행을 올렸는지 적는다(§9) |
 | `k8s/80-build-job.template.yaml`, `k8s/submit-job.sh` | **인프라 가이드(2026-11-05) 모델**: 요청별 Job 템플릿 + 템플릿을 손으로 돌려 보는 제출 스크립트(운영 방식이 아니라 검증 도구) |
 
 **운영 방식은 하나다**: 에이전트가 웹 화면을 띄우고, 이관 대상 프로젝트의 담당자가 그 화면에 프로젝트 zip 을 올리면 에이전트가
@@ -278,6 +278,8 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
   않으면 「SSO 서버에 연결하지 못했습니다」(503). 운영자 쪽 이유는 영어로 로그에 남는다. 통과한 세션은 `SBMIG_SSO_RECHECK_SECONDS`(기본 60 초)
   동안 다시 묻지 않는다. 로그인 뒤 주소창의 `?sso=ok` 는 화면이 열릴 때 바로 지워진다(그 표시를 뺀 같은 주소로 한 번 이동).
 * **끄는 법**: `SBMIG_SSO_` 줄을 모두 지우거나 주석 처리하고 apply, 웹 파드 재시작. 그러면 예전 접근 방식(`SBMIG_WEB_OPEN` / 토큰)으로 돌아간다.
+* **사람마다 자기 실행만**: SSO 로그인 위에서, 로그인한 사람마다 자기가 올린 실행만 보이게 한다(등록자 기록, §9). 40 의 `SBMIG_WEBDB_` 줄이 켠다.
+  그것이 켜진 채로 SSO 를 끄면 웹 파드가 뜨지 않는다(`WEBDB_CONFIG_INVALID`): SSO 를 끌 때는 40 의 그 두 항목도 지운다.
 
 ### 관리자 페이지 — `/admin` (프로젝트별 토큰 사용량, 로그 내려받기, 올린 원본 받기)
 
@@ -998,16 +1000,21 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
 ## 8. PostgreSQL — `60-postgres.yaml`
 
 DB 엔진만 든 공식 `postgres` 이미지를 파드 하나로 올린다. 데이터 파일은 이미지가 아니라 PVC `sbmig-db`(`10-storage.yaml`)에 있어서, 파드를 지우거나
-이미지를 다시 받아도 남는다. **sbmig 은 아직 이 DB 에 접속하지 않는다.** 올려도 이관 동작은 바뀌지 않고, 올리지 않아도 sbmig 은 그대로 돈다.
+이미지를 다시 받아도 남는다. 웹 파드가 이 DB 에 누가 어느 실행을 올렸는지 적는다(등록자 기록, §9). 접속은 웹 전용 계정 `sbmig_web` 으로 한다.
+이관 자체(빌드 파드)는 이 DB 를 쓰지 않는다. 40 의 `SBMIG_WEBDB_` 두 줄을 지우면 웹 파드도 접속하지 않고, 그때는 이 파드가 없어도 sbmig 은 그대로 돈다.
 
 | 항목 | 값 |
 |---|---|
 | 접속 주소 | 같은 namespace 의 어느 파드에서나 `sbmig-db:5432` |
-| DB 이름 / 계정 | `sbmig` / `sbmig`(이 DB 의 관리자 계정이다) |
+| DB 이름 / 계정 | `sbmig` / `sbmig`(이 DB 의 관리자 계정이다. 운영자만 쓴다) |
 | 비밀번호 | Secret `sbmig-db` 의 `POSTGRES_PASSWORD` |
+| 웹 계정 | `sbmig_web`(관리자가 아닌 계정. 자기 스키마 `sbmig_web` 에 표를 둔다). 비밀번호는 Secret `sbmig-web-db` 의 `PASSWORD`. 만드는 법은 §9 |
 | 연결 | 파드마다 자기 연결을 따로 맺는다. 엔진 기본값으로 동시에 100 개까지 받는다 |
 | 데이터 | PVC `sbmig-db`(`nfs-csi`, ReadWriteOnce). 파드 안에서는 `/pgdata/db` |
 | 파드 | StatefulSet `sbmig-db` 의 `sbmig-db-0` 하나. uid 1000, CPU 0.5, 메모리 1Gi |
+
+이 절과 §9 의 명령 블록은 클러스터를 다루는 리눅스 호스트의 **bash** 에서 친다(`| grep`, `< 파일`, `> 파일` 을 쓴다). 덤프와 복구는 PowerShell 의 `>` / `<` 로
+하지 않는다. PowerShell 에는 `<` 가 없고, Windows PowerShell 5.1 의 `>` 는 파일을 UTF-16 으로 써서 덤프가 깨진다.
 
 채울 곳은 둘이다. `60-postgres.yaml` 의 `image:` 에 공식 postgres 이미지를 사내 레지스트리에 올린 전체 이름을 넣고, Secret `sbmig-db` 에 비밀번호를 넣는다.
 Secret 은 `30-secret.example.yaml` 맨 아래 블록을 `30-secret.yaml` 에 옮겨 적어도 되고, 이미 돌고 있는 클러스터에서는 아래처럼 한 줄로 만드는 편이 쉽다
@@ -1042,21 +1049,29 @@ kubectl -n agent exec deploy/sbmig -- python -c "import socket; socket.create_co
   노드가 죽은 것처럼 보여도 그 노드의 옛 엔진이 살아 있을 수 있다. 그때 새 파드가 뜨면 엔진 둘이 같은 데이터 폴더를 열어 데이터가 깨진다.
   NFS 에서는 ReadWriteOnce 도 PostgreSQL 의 잠금 파일도 이것을 막아 주지 않는다. 인프라팀이 그 노드가 정말 꺼진 것을 확인해 준 뒤에만 지운다.
 * **비밀번호 바꾸기**: Secret 의 값은 데이터 폴더를 처음 만들 때 한 번만 적용된다. 그 뒤에는 DB 안에서 먼저 바꾸고, Secret 을 같은 값으로 맞춘다.
-  Secret 만 바꾸면 DB 는 옛 비밀번호 그대로다. 지금은 이 Secret 으로 접속하는 다른 파드가 없어서, 바꾼 뒤 재시작할 파드는 없다.
+  Secret 만 바꾸면 DB 는 옛 비밀번호 그대로다. 이 Secret 으로 접속하는 파드는 없어서(웹 파드는 웹 계정과 Secret `sbmig-web-db` 를 쓴다), 바꾼 뒤 재시작할 파드는 없다.
+  웹 계정의 비밀번호를 바꾸는 법은 §9 "웹 계정의 비밀번호 바꾸기" 다.
   둘째 명령은 처음 한 번 `missing the kubectl.kubernetes.io/last-applied-configuration annotation` 경고를 낸다. `configured` 로 끝나면 된 것이다.
 
   ```bash
   kubectl -n agent exec -it sbmig-db-0 -- psql -U sbmig -d sbmig -c '\password sbmig'   # 두 번 묻는다. 입력은 화면에 보이지 않는다
   kubectl -n agent create secret generic sbmig-db --from-literal=POSTGRES_PASSWORD='<새 비밀번호>' --dry-run=client -o yaml | kubectl apply -f -
   ```
-* **백업과 복구**: 받은 파일은 명령을 친 곳에 남는다. 끝까지 받았는지 확인한 뒤 클러스터 밖에 둔다. 복구는 빈 DB 에 한다. 복구 명령의 `-1` 은
-  전체를 한 번에 넣는다는 뜻이라, 중간에 오류가 나면 아무것도 들어가지 않은 상태로 돌아간다. 이미 데이터가 있는 DB 를 비우는 방법은
-  "버전 올리기" 의 PVC 를 지우고 다시 만드는 줄이다.
+* **백업과 복구**: `pg_dump` 는 계정을 담지 않으므로 계정 백업(`pg_dumpall --roles-only`)도 함께 받는다. 웹 계정 `sbmig_web` 이 그 안에 있다(§9).
+  받은 파일은 명령을 친 곳에 남는다. 둘 다 끝까지 받았는지 확인한 뒤 클러스터 밖에 둔다. 복구는 빈 DB 에 하고, **계정 파일을 먼저** 넣는다. DB 덤프에는
+  스키마 `sbmig_web` 의 주인을 그 계정으로 하는 줄이 있어서, 계정이 없으면 `role "sbmig_web" does not exist` 로 멈추고 아무것도 들어가지 않는다.
+  계정 파일을 넣을 때는 `ERROR:  role "sbmig" already exists` 가 꼭 한 번 나온다. 관리자 계정 `sbmig` 은 DB 파드가 처음 뜰 때 이미 만들었기 때문이고,
+  이 오류는 정상이다. DB 복구 명령의 `-1` 은 전체를 한 번에 넣는다는 뜻이라, 중간에 오류가 나면 아무것도 들어가지 않은 상태로 돌아간다.
+  이미 데이터가 있는 DB 를 비우는 방법은 "버전 올리기" 의 PVC 를 지우고 다시 만드는 줄이다.
 
   ```bash
   kubectl -n agent exec sbmig-db-0 -- pg_dump -U sbmig sbmig > sbmig-db.sql
   grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 이 나와야 끝까지 받은 것이다. 0 이면 다시 받는다
-  kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql   # 복구. 오류가 나면 거기서 멈춘다
+  kubectl -n agent exec sbmig-db-0 -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql
+  grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql   # 계정 파일도 1 이어야 한다
+  # 복구: 계정 먼저, 그다음 DB
+  kubectl -n agent exec -i sbmig-db-0 -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql      # ERROR: role "sbmig" already exists 한 줄은 정상이다
+  kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql   # 오류가 나면 거기서 멈춘다
   ```
 * **재시작과 내리기**: 재시작은 `kubectl -n agent rollout restart sts/sbmig-db`. `kubectl delete -f deploy/k8s/60-postgres.yaml` 은 파드와 Service 만
   지우고 데이터는 남는다. 데이터는 PVC `sbmig-db` 를 지울 때 없어진다. `kubectl delete -f deploy/k8s/10-storage.yaml` 은 `sbmig-data` 까지 지우므로 쓰지 않는다.
@@ -1068,13 +1083,183 @@ kubectl -n agent exec deploy/sbmig -- python -c "import socket; socket.create_co
   ```bash
   kubectl -n agent exec sbmig-db-0 -- pg_dump -U sbmig sbmig > sbmig-db.sql
   grep -c "PostgreSQL database dump complete" sbmig-db.sql      # 1 을 확인한 뒤에만 다음 줄로 간다
+  kubectl -n agent exec sbmig-db-0 -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql   # 웹 계정(§9 "백업에 계정도")
+  grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql   # 이것도 1 을 확인한다
   kubectl delete -f deploy/k8s/60-postgres.yaml
   kubectl -n agent delete pvc sbmig-db
   # 60-postgres.yaml 의 image: 태그를 새 메이저로 바꾼 뒤
   kubectl apply -f deploy/k8s/10-storage.yaml -f deploy/k8s/60-postgres.yaml
   kubectl -n agent rollout status sts/sbmig-db
+  kubectl -n agent exec -i sbmig-db-0 -- psql -U sbmig -d sbmig -f - < sbmig-roles.sql      # 계정 먼저(ERROR: role "sbmig" already exists 한 줄은 정상). 스키마는 다음 줄의 덤프가 만든다
   kubectl -n agent exec -i sbmig-db-0 -- psql -1 -v ON_ERROR_STOP=1 -U sbmig -d sbmig -f - < sbmig-db.sql
   ```
 * **쿠버네티스가 넣는 환경 변수**: Service `sbmig-db` 가 생긴 뒤에 뜨는 같은 namespace 의 파드에는 `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT`
   (값은 `tcp://<ip>:5432` 모양) 같은 변수 8 개가 들어간다. sbmig 은 이 이름을 설정으로 쓰지 않고, 웹 파드와 Job 파드의 환경 변수 대조(§3)에도 들어가지 않는다.
   `sbmig-env` 에 새 값을 둘 때 이 이름들과 겹치지 않게 한다.
+
+## 9. 사람마다 자기 실행만 — 등록자 기록
+
+SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 한다. 누가 어느 실행을 올렸는지는 §8 의 PostgreSQL 에 적는다(등록자 기록).
+사람은 SSO 답(validcheck)의 사용자 ID 항목으로 구분한다. 화면에 보이는 것과 API 의 답이 모두 이 기록을 따른다.
+
+* **요청자에게 보이는 것**: 실행 목록에는 자기가 올린 실행만 있고, 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」 한 줄이 있다.
+  다른 사람의 실행 주소(`/api/runs/<실행 id>/…`, 취약점 조치 `/api/remediations/<id>/…`)는 없는 실행과 똑같이 404 `unknown run` 으로 답한다.
+  남의 실행인지, 기록이 없는 실행인지, 정말 없는 실행인지는 답으로 구분되지 않는다. 동시에 도는 빌드 파드 수와 대기 줄은 모두가 함께 쓴다.
+  메인 화면에서는 관리자도 자기가 올린 실행만 본다.
+* **관리자 페이지**(`/admin`)는 모든 실행을 본다. 실행 줄에 「등록자」 칸이 있고 기록이 없는 실행은 `-` 다(단독 취약점 조치는 이 표의 줄이 아니다).
+  DB 에 물을 수 없으면 사용량은 그대로 보이고 「등록자 정보를 읽지 못했습니다.」 한 줄이 붙는다.
+* **DB 에 물을 수 없을 때**: 목록과 새 업로드는 「등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해 주시기 바랍니다.」로 거절된다(API 는 503
+  `registry_unavailable`). 목록을 비워 보이거나 모든 실행을 보이는 일은 없다. 이미 열어 둔 실행 화면은 그 등록자에게 계속 보일 수 있다(웹 파드가 이미 물어본
+  실행의 등록자를 기억한다). 실패한 뒤 5 초 동안은 DB 에 다시 접속하지 않고 바로 실패로 답한다. DB 가 다시 답하면 같은 웹 파드가 5 초쯤 뒤부터 다시
+  답한다(재시작할 필요 없다). 이미 도는 이관은 DB 와 상관없이 끝까지 돈다.
+* **SSO 답에 사용자 ID 가 없을 때**: 로그인은 통과했는데 그 항목이 없거나 비었거나 쓸 수 없는 글자면 「로그인한 사용자를 확인하지 못했습니다」
+  「관리자에게 문의해 주시기 바랍니다.」 화면(403)이다. 웹 파드 로그에는 세션마다 한 번 WARNING 이 남는다
+  (`sso: the validcheck answer of a valid session does not name the signed-on person (answer items: 1, item asked: 1, rule failed: absent): 403 (check SBMIG_SSO_PERSON_ITEM)`.
+  값은 없다). 사용자 ID 는 판정 항목 다음부터 센 1 번째 항목이 기본이다. 다른 번호면 40 의 `SBMIG_SSO_PERSON_ITEM` 줄 주석을 풀고 번호를 적는다.
+  몇 번째인지는 §2 "SSO 로그인" 의 로그 `sso user:` 줄에서 확인한다.
+* **사용자 ID 가 남는 곳**: 등록자 기록 표, 관리자 페이지, 그 사람 자신의 화면. 웹 파드 로그에는 §2 의 `sso user:` 줄(SSO 답의 항목)에만 있고,
+  `SBMIG_SSO_USER_FIELDS=off` 면 그 줄도 없다. 등록자 기록은 로그 줄, 실행 폴더, 저널, 보고서, `request.json` 에 사용자 ID 를 쓰지 않는다.
+* **스레드 덤프**: 켜져 있는 동안 `GET /api/threads` 는 403 이다. 웹 파드가 멈춘 것 같을 때는 서버 프로세스(PID 1)에 셸로 신호를 보낸다(이미지에
+  `kill` 프로그램이 없어 `sh -c` 를 거친다): `kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'`. 결과는 웹 파드 로그(`kubectl -n agent logs deploy/sbmig`)
+  에 `thread dump written to out/threads-<시각>.txt (<n> threads)` WARNING 한 줄로 남는다. 경로는 작업 폴더 `/app` 기준이라 파일은 컨테이너 안의
+  `/app/out/threads-<시각>.txt` 이고(데이터 볼륨이 아니어서 파드를 재시작하면 없어진다), 파일을 쓸 수 없으면 덤프 자체가 로그에 나온다.
+* **표를 손으로 고쳤을 때**: DB 에서 줄을 지우거나 바꿔도 웹 파드는 이미 물어본 실행의 등록자를 기억하고 있어서, 재시작할 때까지 예전 답을 한다.
+  표를 손으로 고친 뒤에는 `kubectl -n agent rollout restart deploy/sbmig` 를 한다.
+
+### 필요한 것
+
+* SSO 로그인이 켜져 있다(§2 "SSO 로그인"). SSO 가 꺼진 채로 이 기록을 켜면 웹 파드가 뜨지 않는다. `kubectl -n agent get pods` 의 `sbmig-…` 파드가
+  다시 뜨기를 되풀이하고(`CrashLoopBackOff`), `kubectl -n agent logs deploy/sbmig` 에는 시작 안내 줄 없이 `WEBDB_CONFIG_INVALID: … needs SSO sign-on` 한 문장이
+  있다(`sbmig serve` 가 종료 코드 2 로 끝난다). SSO 를 켜거나 40 의 두 항목을 지운다.
+* §8 의 PostgreSQL 파드가 떠 있다(`kubectl -n agent rollout status sts/sbmig-db`).
+* 웹 전용 계정 `sbmig_web` 과 그 계정의 스키마. 웹 파드는 DB 관리자 계정 `sbmig` 을 쓰지 않는다. `sbmig_web` 은 관리자가 아니어서 다른 계정이나 DB 를
+  만들지 못하고 `COPY … TO PROGRAM` 도 못 한다. 표는 자기 스키마 `sbmig_web` 에 만든다.
+* Secret `sbmig-web-db`(키 `PASSWORD` = `sbmig_web` 의 비밀번호).
+* **새로 빌드한 이미지.** 이 기능은 PostgreSQL 드라이버 `pg8000` 을 쓴다. 이미지를 빌드할 때 사내 PyPI 프록시에서 `pg8000` 과 그것이 쓰는 `scramp`,
+  `asn1crypto`, `python-dateutil`(그리고 `python-dateutil` 이 쓰는 `six`)을 받는다. 프록시에 없으면 이미지 빌드가 거기서 멈춘다.
+* 40(`SBMIG_WEBDB_HOST` = `sbmig-db`, `SBMIG_WEBDB_PASSWORD` = Secret `sbmig-web-db` 의 `PASSWORD`). 값은 `deploy/ENV.md` §11.
+
+### 켜는 순서
+
+아래 블록은 §8 처럼 bash 에서 친다(덤프와 복구는 PowerShell 의 `>` / `<` 로 하지 않는다). 지우는 `find …` 줄은 큰따옴표 안에 `$` 도 따옴표도 없어
+PowerShell 에서도 그대로 친다. 계정, Secret, 새 이미지, 40 의 순서다. 계정은 한 번만 만든다. 비밀번호는 §8 과 같이 영문과 숫자로만 길게 정하고, `POSTGRES_PASSWORD` 와 다른 값을 쓴다.
+
+```bash
+kubectl -n agent exec -it sbmig-db-0 -- createuser -U sbmig -P sbmig_web
+#   Enter password for new role: / Enter it again: 를 묻는다. 입력은 화면에 보이지 않고 명령줄에도 남지 않는다. 끝나면 아무것도 찍지 않는다
+kubectl -n agent exec sbmig-db-0 -- psql -U sbmig -d sbmig -c 'create schema sbmig_web authorization sbmig_web'
+#   CREATE SCHEMA
+kubectl -n agent create secret generic sbmig-web-db --from-literal=PASSWORD='<웹 계정 비밀번호>'
+#   secret/sbmig-web-db created. 비밀번호는 createuser 에 친 것과 같은 값이다
+# 이 기능이 든 코드로 이미지를 다시 빌드하고 push 한 뒤(§1). 위 Secret 이 없으면 다음 줄을 치지 않는다(아래 경고)
+kubectl apply -f deploy/k8s/40-deployment.yaml
+#   deployment.apps/sbmig configured. 파드 틀이 바뀌었으므로 웹 파드가 새로 뜨면서 이미지도 다시 받는다
+kubectl -n agent rollout status deploy/sbmig
+kubectl -n agent logs deploy/sbmig | grep 'registrants:'
+#   꼭 확인한다. 아래 "웹 파드 로그의 registrants: 줄". PowerShell 이면 kubectl -n agent logs deploy/sbmig | Select-String 'registrants:'
+```
+
+**Secret 없이 40 을 apply 하지 않는다.** 40 은 Recreate 라서 apply 하는 순간 옛 웹 파드가 내려가고, 새 파드는 Secret 이 없어 뜨지 않는다. 그동안 화면은
+열리지 않는다. `kubectl -n agent get pods` 의 `sbmig-…` 파드 STATUS 가 `CreateContainerConfigError` 이고, `kubectl -n agent describe pod <그 파드 이름>`
+의 Events 에 `secret "sbmig-web-db" not found` 가 나온다. Secret 을 만들면 파드가 스스로 다시 시도한다.
+
+createuser 가 `role "sbmig_web" already exists` 로 끝나면 계정이 이미 있는 것이다. 비밀번호를 모르면 아래 "웹 계정의 비밀번호 바꾸기" 로 맞춘다.
+create schema 가 `schema "sbmig_web" already exists` 로 끝나면 그대로 둔다.
+
+### 웹 파드 로그의 `registrants:` 줄
+
+켠 뒤에는 이 확인을 **꼭** 한다(PowerShell 이면 `kubectl -n agent logs deploy/sbmig | Select-String 'registrants:'`). `registry on` 줄 **바로 다음** 줄을
+본다. 결과는 셋 중 하나다. 마지막 줄을 보지 않는 이유: DB 에 물을 수 없는 동안에는 5 초 쉼이 끝난 뒤의 요청마다 `registrants: cannot ask the registry …`
+WARNING 이 또 남아서, 화면을 열어 둔 사람이 있으면 대개 그 줄이 마지막이다. 그 줄은 `not reachable at start` 와 같은 뜻이다(켜졌지만 지금 DB 에 물을 수 없다).
+
+* `registrants: ready`: 켜졌다. 화면의 실행 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」가 보인다.
+* `registrants: not reachable at start (…)`: 켜졌지만 DB 에 물을 수 없다. 웹 파드는 떠 있고, 사람들에게는 목록과 업로드 자리에 "잠시 뒤에 다시 시도해
+  주시기 바랍니다" 문장이 보인다. 이유는 바로 앞 줄에 있다(아래).
+* **`registrants:` 줄이 하나도 없다**: 웹 파드가 이 기능이 없는 옛 이미지로 돈다. 옛 코드는 40 의 두 항목을 읽지 않으므로 **구분이 꺼져 있고**, 로그인한
+  모든 사람이 모든 실행을 본다. 화면에도 위의 한 줄이 없다. 이미지를 다시 빌드 · push 하고 `kubectl -n agent rollout restart deploy/sbmig`.
+
+켜져 있으면 첫 줄은 이렇다(괄호 안은 접속 주소, 포트, DB 이름, 계정 이름. 비밀번호는 어느 줄에도 없다). `kubectl logs` 는 줄 앞에 시각과 `[-]` 를
+붙인다. 아래 시각은 지어낸 값이다.
+
+```
+2026-12-16 09:01:51,191 INFO    [-] sbmig.web: registrants: registry on (host sbmig-db, port 5432, database sbmig, role sbmig_web, person = answer item 1)
+2026-12-16 09:01:51,214 INFO    [-] sbmig.web: registrants: ready
+```
+
+DB 에 물을 수 없으면 둘째 줄 대신 두 줄이 남는다. 예외 이름과 SQLSTATE 는 앞 줄의 괄호 안에 있다.
+
+```
+2026-12-16 09:01:54,207 WARNING [-] sbmig.web.registrants: registrants: cannot ask the registry at sbmig-db:5432/sbmig as sbmig_web (InterfaceError -); requests that need it are refused for 5s
+2026-12-16 09:01:54,208 WARNING [-] sbmig.web: registrants: not reachable at start (the registrants WARNING above names the exception class and the SQLSTATE): requests that need it are refused until it answers
+```
+
+* `(InterfaceError -)`: SQLSTATE 가 없다(`-`). 웹 파드가 DB 에 닿지 못했다. DB 파드가 떠 있는지, §8 의 확인 명령(웹 파드에서 `sbmig-db:5432` 까지)을 본다.
+* `(DatabaseError 28P01)`: 비밀번호가 틀렸다. Secret `sbmig-web-db` 의 값과 계정의 비밀번호가 다르다(아래 "웹 계정의 비밀번호 바꾸기").
+* 그 밖의 SQLSTATE 면 계정과 스키마를 확인한다(`kubectl -n agent exec sbmig-db-0 -- psql -U sbmig -d sbmig -c '\dn sbmig_web'` 에 주인이 `sbmig_web` 으로
+  보여야 한다).
+
+실행 중에 연결이 끊기면 `registrants: the connection to … broke (…); connecting again once` (INFO)가 남고 한 번 다시 접속한다. 그것도 안 되면 위의
+`cannot ask the registry …` 줄이다.
+
+설정 값이 틀리면(포트가 숫자가 아님, 이름에 쓸 수 없는 글자, 비밀번호 없음) 웹 파드가 `WEBDB_CONFIG_INVALID: …` 한 문장을 찍고 뜨지 않는다
+(위 "필요한 것" 의 SSO 와 같은 모습이다). 문장에는 변수 이름과 규칙만 있고 값은 없다.
+
+### 끄는 법
+
+40 의 `SBMIG_WEBDB_HOST` 줄과 `SBMIG_WEBDB_PASSWORD` 줄(`valueFrom` 세 줄)을 함께 지우고 `kubectl apply -f deploy/k8s/40-deployment.yaml`.
+웹 파드가 새로 뜨고, 로그인한 모든 사람이 다시 모든 실행을 본다. 등록자 기록 표와 계정, Secret 은 지우지 않아도 된다. 다시 켜면 그 기록을 그대로 쓴다.
+꺼 둔 동안 올라온 실행은 기록이 없으므로 다시 켜면 아무의 목록에도 나오지 않는다(아래).
+
+### 켜기 전에 올라온 실행
+
+켜기 전에 올라온 실행에는 등록자 기록이 없다. 켠 뒤에는 **아무의 목록에도 나오지 않고** 주소로 열어도 404 다. 관리자 페이지에는 그대로 보이고,
+거기서 로그와 원본을 받을 수 있다. 옮겨 적는 기능은 없다. 남길 것이 없으면 지운다.
+
+실행은 출력 폴더 `/data/out` 바로 아래의 **폴더** 가운데 이름이 `_` 로 시작하지 않는 것이다(실행 목록이 보이는 것과 같다). 아래 명령은 그 폴더만
+지운다. 파일 KB(`/data/kb-v2`)와 Maven 저장소(`/data/.m2`)는 `/data/out` 밖에 있어 건드리지 않는다. **도는 이관이나 기다리는 이관이 없을 때만** 한다
+(관리자 페이지에서 확인한다). 첫 줄로 지울 폴더를 먼저 보고, 둘째 줄로 지운다. 두 줄의 조건은 끝(`-print` / `-exec …`)만 다르다.
+
+```bash
+kubectl -n agent exec deploy/sbmig -- sh -c "find /data/out -mindepth 1 -maxdepth 1 -type d -not -name '_*' -not -name '.*' -print"
+kubectl -n agent exec deploy/sbmig -- sh -c "find /data/out -mindepth 1 -maxdepth 1 -type d -not -name '_*' -not -name '.*' -exec rm -rf -- {} +"
+kubectl -n agent rollout restart deploy/sbmig
+```
+
+* 웹 파드 자신의 로그 `sbmig-web.log`, 스레드 덤프 `threads-….txt` 같은 파일과 `_` 나 `.` 로 시작하는 폴더는 남는다.
+* Job 모드(회사 클러스터)에서는 올린 zip 이 실행 폴더 안에 있어 실행과 함께 지워진다.
+* 한 프로세스 안에서 도는 서버(in-process 모드, 클러스터가 아니다)만 올린 zip 이 `_uploads` 에, 단독 취약점 조치가 `_remediations` 에 따로 있다.
+  위 줄은 그것들을 남긴다. 그것도 지우려면(받는 중인 업로드 `.incoming-…` 는 남는다):
+  `kubectl -n agent exec deploy/sbmig -- sh -c "find /data/out/_uploads /data/out/_remediations -mindepth 1 -maxdepth 1 -not -name '.*' -exec rm -rf -- {} +"`
+
+이 명령은 기록이 있는 실행도 지운다. 그래서 켜기 바로 전, "켜는 순서" 의 `kubectl apply -f deploy/k8s/40-deployment.yaml` 앞에 하는 것이 가장 낫다.
+그때는 그 apply 가 웹 파드를 새로 띄우므로 마지막 줄(재시작)이 필요 없다. 켠 뒤에 한다면 아직 아무도 올리지 않았을 때 하고, 재시작으로 웹 파드가
+기억하던 실행 목록을 비운다.
+
+### 웹 계정의 비밀번호 바꾸기
+
+DB 안에서 먼저 바꾸고, Secret 을 같은 값으로 맞추고, 웹 파드를 재시작한다(웹 파드는 시작할 때 Secret 을 읽는다). DB 안에서 바꾼 뒤 재시작하기
+전까지는 새 접속이 `28P01` 로 거절되고 목록과 업로드가 거절된다. 둘째 명령은 처음 한 번 `missing the kubectl.kubernetes.io/last-applied-configuration annotation`
+경고를 낸다. `configured` 로 끝나면 된 것이다.
+
+```bash
+kubectl -n agent exec -it sbmig-db-0 -- psql -U sbmig -d sbmig -c '\password sbmig_web'   # 관리자 계정으로 바꾼다. 두 번 묻는다
+kubectl -n agent create secret generic sbmig-web-db --from-literal=PASSWORD='<새 웹 계정 비밀번호>' --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n agent rollout restart deploy/sbmig
+```
+
+### 백업에 계정도
+
+`pg_dump` 는 DB 안의 표와 스키마만 담고 계정은 담지 않는다. 그래서 §8 "백업과 복구" 는 계정 백업도 받는다(계정 이름, 속성, 비밀번호의 해시가 들어 있다.
+비밀번호 원문은 없지만 이 파일도 클러스터 밖의 안전한 곳에 둔다). 명령은 §8 과 같다.
+
+```bash
+kubectl -n agent exec sbmig-db-0 -- pg_dumpall -U sbmig --roles-only > sbmig-roles.sql
+grep -c "PostgreSQL database cluster dump complete" sbmig-roles.sql   # 1 이 나와야 끝까지 받은 것이다
+```
+
+새 데이터 폴더(PVC 를 다시 만든 뒤, §8 "버전 올리기")에 복구할 때는 **계정을 먼저** 넣고 덤프를 넣는다. 덤프에 스키마 `sbmig_web` 을 만드는 줄과 그 주인을
+`sbmig_web` 으로 하는 줄이 있어서, 계정이 없으면 `role "sbmig_web" does not exist` 로 멈추고 아무것도 들어가지 않는다. 스키마는 미리 만들지 않는다
+(만들어 두면 덤프의 같은 줄이 `already exists` 로 멈춘다). 계정 파일을 넣을 때 `ERROR:  role "sbmig" already exists` 가 꼭 한 번 나온다. 관리자 계정
+`sbmig` 은 DB 파드가 처음 뜰 때 이미 만들었기 때문이고, 이 오류는 정상이다. 계정 파일은 `sbmig` 의 비밀번호도 백업 때의 값으로 맞춘다(Secret `sbmig-db`
+와 같은 값이면 바뀌는 것이 없다). 계정 파일이 없으면 위 "켜는 순서" 의 createuser 명령으로 계정만 다시 만들고(비밀번호는 Secret `sbmig-web-db` 의 값),
+덤프를 넣는다.

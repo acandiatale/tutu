@@ -15454,3 +15454,160 @@ written by the code before through `tests/advisory/eg_samples.py`; `test_old_rep
 (`test_boot2_cloud_legacy_expectations_against_synthetic_report`: the record and the sentence pinned; the general
 notice or another case fails) and `tests/fixtures/test_fixture_projects.py` (`AdvisoryExpect.usage`). Real Maven:
 `boot2-cloud-legacy` through `scripts/e2e.py`, `expect=PASS` with the `direct` case.
+
+## v2.1z-ei — a signed-on person sees only the runs they registered
+
+**Why.** With company SSO sign-on on, every signed-on person saw every run: the list, and by address the status,
+the files, the result ZIP, the code-change view and the remediation of any run. The user asked for each person to
+see only the projects they registered themselves, decided that the person is the user id of the SSO answer, that
+the admin page keeps seeing everything, and that runs registered before the separation are not migrated (they are
+deleted by the operator). Who registered which run is kept in the PostgreSQL pod of v2.1z-eh.
+
+### The rule
+
+**Words.** *Person*: the id text of the signed-on person. *Registrant*: the person who uploaded a run.
+*Registry*: the table run -> registrant. (`Run.owner` and the `_owned` names in `sbmig/web/runs.py` mean the Job
+label and have nothing to do with this.)
+
+**Switch.** The registry is on when `SBMIG_WEBDB_HOST` is set in the web pod. Unset: nothing of this section runs
+and every answer, page and log line is byte-identical to before. On without SSO sign-on: the server does not
+start (`WEBDB_CONFIG_INVALID`, exit 2 from `sbmig serve` before its start banner; `create_app` raises
+`RegistrantsConfigError`), because without sign-on there is no person.
+
+| Setting (web pod only) | Default | Meaning |
+|---|---|---|
+| `SBMIG_WEBDB_HOST` | unset = off | host of the database; the switch |
+| `SBMIG_WEBDB_PORT` | `5432` | 1 to 65535 |
+| `SBMIG_WEBDB_NAME` | `sbmig` | database |
+| `SBMIG_WEBDB_USER` | `sbmig_web` | role; must not be the database's administrator account |
+| `SBMIG_WEBDB_PASSWORD` | required when on | from the Secret `sbmig-web-db`, key `PASSWORD` |
+| `SBMIG_SSO_PERSON_ITEM` | `1` | which item of the SSO validcheck answer, counted after the verdict, is the person (1 to 99) |
+
+None of these is in the ConfigMap `sbmig-env` or a Job template: a build pod never connects to the database, and
+the names are not pinned by `env_pin_names`. A wrong value refuses the start and the message names the variable
+and the rule, never the value.
+
+**Fail closed.** When the registry cannot be asked, a request that needs it is refused (503
+`{"error": "the registry of registrants cannot be reached: try again shortly", "code": "registry_unavailable",
+"message_ko": …}`); it never falls back to "show everything". The server itself starts without the database.
+
+**One answer for "not yours".** A run of another person, a run without a registrant and a run that does not exist
+get the same answer, 404 `{"error": "unknown run"}` with `Cache-Control: no-store`, and the route's handler is not
+reached.
+
+### The person (`sbmig/web/sso.py`)
+
+`SsoChecker(with_person=True)` reads item `SBMIG_SSO_PERSON_ITEM` of a valid session's validcheck answer
+(`person_of_answer`: the charset is decoded as for the `sso user:` line, then `registrants.clean_person` judges
+the text: outer white space and a BOM removed, then refused when empty, longer than 128 characters, holding a
+control / format / unassigned character, or holding the session value) and keeps it with the cached verdict.
+The id is used exactly as the SSO sends it: never cut, masked, case-folded or percent-decoded (the `sso user:`
+line decodes percent-encoding for reading; the person does not), so two different texts are two persons. `SsoGuard(person_required=True)` puts it into the ASGI
+scope (`scope["sbmig.person"]`) before the app is called. A valid session whose answer has no usable person is
+refused: API 403 `{"error": "the SSO answer does not name the signed-on person", "code": "no_person", "sso":
+true}`, on a page path a Korean 403 page, and one WARNING per session with the shape only (number of items, the
+item asked, the rule that failed). The repository names no attribute of any SSO product: the item is a number.
+
+### The guard (`sbmig/web/registrant_guard.py`)
+
+`RegistrantGuard` is pure ASGI, sits just inside `SsoGuard` and exists only when the registry is on. It guards
+every request (any method, http and websocket) whose route path starts with `/api/runs/` or `/api/remediations/`
+and has a first segment, except exactly `/api/remediations/readiness`. Key: under `/api/runs/` the first segment
+(it must have the shape of a run id, else "not yours" without asking); under `/api/remediations/` the run id for a
+remediation chained to a run and `rem:` + id for a stand-alone one (an id the remediation manager rejects = not
+yours). The guard asks `registry.is_registrant(key, person)`. No person: the 403. Not the registrant: the one 404. Registry not reachable, or any other failure of the
+check: the 503. The request body is never read and the check runs in a worker thread. Because the check is by
+path, a new route under the two prefixes is guarded without a line of its own;
+`tests/web/test_registrant_routes.py` walks every route of the real app and fails for a route with a path
+parameter that is neither under the two prefixes nor on its short allow-list (`/admin/api/…`, `/static/…`).
+
+### Lists, uploads, the rest
+
+- `GET /api/runs`: `keys = registry.keys_of(person)`; the list is built only from those ids (another person's run
+  folder is not opened), `keep` counts only when it is one of them, `hidden` counts only the person's, and the
+  answer gains `"person"`. `RunManager.list_runs(only=…)` / `list_recent(days, keep, only=…)`.
+- `POST /api/runs`: the registry is asked before the body is read (`ping`), and the registrant is recorded right
+  after the run id is claimed and before anything starts (`RunManager.start_file(..., on_claim=…)`, both the
+  in-process and the Job branch). When recording fails the claimed folder is removed and the answer is the 503.
+  When the start fails after the claim (a bad ZIP), the row is forgotten again, best effort and only when the
+  run folder is gone: a row is never removed while its folder exists.
+- `/api/remediations`: the list holds only the person's items (`RemediationManager.list(page, size, only=…)`,
+  `total` counts only those), an upload records `rem:` + id when the id is claimed (`submit(..., on_claim=…)`) and
+  forgets it again when the upload is rejected after the claim, a delete of a stand-alone remediation forgets
+  its key.
+- `GET /api/threads` (the thread dump names every running run) is refused with 403 while the registry is on
+  and writes no dump file; `kill -USR1` on the server process and the `dump-threads` file still work.
+- **The admin page** (`/admin/api/*`, its own login, cookie path `/admin`) is not guarded: it sees every run.
+  `GET /admin/api/usage` gains `"registrants": "on" | "unavailable"` and per run row `"registrant"` (the person or
+  null); when the registry cannot be asked the usage is still served, with nulls. On the main page an
+  administrator, like everybody, sees only their own runs.
+- **Runs without a registrant** (registered before the separation, or while it was off) are on nobody's list and
+  answer 404 on the main page; the admin page lists them. Nothing deletes or assigns them: the operator deletes
+  the run folders (`deploy/README.md`).
+
+### The registry (`sbmig/web/registrants.py`)
+
+`Registrants(settings)`: `start() -> bool` (connects once and creates the table and its index when missing;
+never raises), `ping()`, `record(key, person)`, `is_registrant(key, person) -> bool`, `person_of(key) -> str |
+None`, `keys_of(person) -> frozenset[str]`, `everyone() -> dict[str, str]`, `forget(key)`, `close()`. Every method except `start` and `close`
+raises `RegistryUnavailable` when the database cannot be asked. Table, in the schema the role owns:
+`run_registrant (run_key text primary key, person text not null, created_at timestamptz not null default now())`
+with an index on `person`. `record` on an existing key replaces the person and logs a WARNING with the key.
+
+- Driver: `pg8000` (pure Python; `pyproject.toml` `pg8000>=1.31`), imported only when a connection is opened.
+- Every statement is a module-level constant with named parameters; a key or a person is only ever a bound value
+  (`test_sql_is_only_module_level_constant_text`).
+- One connection behind one lock, 3 s timeout. A connection that had worked and fails is replaced once; a second
+  failure, or a failure of a fresh connection, is `RegistryUnavailable` and for 5 s every call fails at once
+  without touching the network.
+- `is_registrant` answers from memory only when the remembered registrant of the key is the person who asks
+  (10,000 keys at most). Every other question, another person's run like a run that does not exist, is one
+  database question: the two cost the same time and fail the same way. (A first version answered a remembered
+  registrant to whoever asked: a reviewer measured 0.6 ms against 2 ms and could tell that a run exists.) So
+  while the database is down a registrant still reaches a run the pod was asked about before, everything else
+  is the 503; and a row removed by hand keeps working for its registrant until the web pod restarts.
+- The role: `sbmig_web`, not a superuser, owner of the schema `sbmig_web`, made by the operator
+  (`createuser -P`, `create schema sbmig_web authorization sbmig_web`). The account `sbmig` of v2.1z-eh is the
+  database's administrator and is not used by the web application.
+- Personal data: the person is written to the registry table and shown on the person's own page and the admin
+  page. Nothing of this section writes it anywhere else: it is in no run folder, journal, report or
+  `request.json`, and in no log line of the registry or the guard (those hold host, port, database, role, the
+  exception class and the SQLSTATE; never the password, a person or the driver's text). The operator's
+  `sso user:` line of v2.1z-du is unchanged: it shows the items of the SSO answer, the id among them, until
+  `SBMIG_SSO_USER_FIELDS=off` silences it.
+- Log lines at start: `registrants: registry on (host …, port …, database …, role …, person = answer item <n>)`,
+  then `registrants: ready`, or `registrants: not reachable at start (…): requests that need it are refused until
+  it answers` after the store's own WARNING `registrants: cannot ask the registry at <host>:<port>/<database> as
+  <role> (<exception class> <SQLSTATE>); requests that need it are refused for 5s`.
+
+### The pages
+
+`index.html`: when the list answer has `person`, the header of the list says `<person> 님이 등록한 프로젝트만
+보입니다.` (a text node; a long id is cut by CSS with the whole sentence in `title`); a `registry_unavailable` 503
+shows the server's `message_ko` in the list header and under the start button (no toast every poll), a
+`no_person` 403 shows 「로그인한 사용자를 확인하지 못했습니다. 관리자에게 문의해 주시기 바랍니다.」; opening the
+address of a run that answers the one 404 says once 「열 수 없는 실행입니다. 없는 실행이거나 다른 사람이 등록한
+실행입니다. 지난 실행 목록에서 골라 주세요.」, closes the run card and opens the list. `admin.html`: a 등록자 column
+(`-` for none) when the usage answer has `registrants`, and 「등록자 정보를 읽지 못했습니다.」 when it is
+`unavailable`. Without the new keys both pages render as before.
+
+### Deploy
+
+`deploy/k8s/40-deployment.yaml` sets `SBMIG_WEBDB_HOST=sbmig-db` and takes `SBMIG_WEBDB_PASSWORD` from the Secret
+`sbmig-web-db` (key `PASSWORD`; without the Secret the new web pod stays in `CreateContainerConfigError`), so the
+separation is on wherever 40 is applied as shipped and off when the two entries are removed. Nothing in 20, 80 or
+81. Operator steps, switching off, deleting the runs registered before, the web role's password, backup of roles:
+`deploy/README.md` §9; settings: `deploy/ENV.md` §11; the operator's guide: `agent-doc/22-web-sso.md`.
+
+### Tests
+
+`tests/web/test_registrants.py` (the store against a fake connection: SQL constants, hostile texts, reconnect,
+back-off, threads, no secret in `repr` / log, the driver not imported at module import),
+`tests/web/test_sso_person.py`, `tests/web/test_registrant_guard.py` (path tricks: `%2F`, `..`, trailing slash,
+upper-case prefix, empty segment, a 5,000-character segment, a root path), `tests/web/test_registrant_routes.py`
+(the route walk as another person, the handler not reached; off = unchanged), `tests/web/test_runs_registrant.py`,
+`tests/remediations/test_registrant_list.py`, `tests/web/test_admin_registrant.py`,
+`tests/web/test_page_registrant.py`, `tests/web/test_admin_page_registrant.py`,
+`tests/web/test_serve_registrants.py`, `tests/deploy/test_registrant_manifest.py`. Run for real: the store against
+PostgreSQL 16 in Docker with the role made as an operator makes it (also with the driver's declared floor); the
+whole server (`sbmig serve`) with a fake SSO server and that database, two persons.

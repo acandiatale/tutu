@@ -618,6 +618,14 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
     except SsoConfigError as e:
         typer.secho(str(e), fg=typer.colors.RED, err=True)
         raise typer.Exit(2)
+    # 등록자 기록 설정도 시작 안내를 찍기 전에 검사한다. 값이 틀렸거나 SSO 없이 켰으면 서버를 띄우지 않는다
+    from sbmig.web import registrants as registry
+    try:
+        if registry.RegistrantSettings.from_env() is not None and sso is None:
+            raise registry.sign_on_required()
+    except registry.RegistrantsConfigError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(2)
     if sso is None and not token and not open_network and not is_loopback_host(host):
         typer.secho(f"refusing to serve on {host} without a token: anyone on the network could download result.zip "
                     f"(company source code) or upload a pom whose plugins Maven runs here. Set {TOKEN_ENV}=<a long "
@@ -650,9 +658,14 @@ def serve_cmd(host: str = typer.Option("127.0.0.1", "--host", help="bind address
     # 종료할 때 graceful_timeout이 지나면 열린 연결을 더 기다리지 않는다. 기다리면 SSE 스트림 때문에 Ctrl+C가 멈춘다
     # SSE 종료와 Maven 프로세스 정리는 lifespan의 RunManager.shutdown이 한다
     try:
-        uvicorn.run(create_app(Path(out), root, max_upload_mb=max_upload_mb, token=token,
-                               default_configs=default_configs, open_network=open_network, mode=mode),
-                    host=host, port=port, log_level="info", timeout_graceful_shutdown=graceful_timeout)
+        # 위에서 검사한 등록자 기록 설정을 앱도 한 번 더 검사한다. 틀리면 서버를 띄우지 않는다
+        try:
+            web_app = create_app(Path(out), root, max_upload_mb=max_upload_mb, token=token,
+                                 default_configs=default_configs, open_network=open_network, mode=mode)
+        except registry.RegistrantsConfigError as e:
+            typer.secho(str(e), fg=typer.colors.RED, err=True)
+            raise typer.Exit(2)
+        uvicorn.run(web_app, host=host, port=port, log_level="info", timeout_graceful_shutdown=graceful_timeout)
     finally:
         detach_file_log(web_log, None)
 

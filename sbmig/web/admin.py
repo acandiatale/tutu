@@ -898,6 +898,26 @@ def collect_usage(out_root: Path, status_of: Callable[[str], dict[str, Any]] | N
             "projects": project_rows}
 
 
+def add_registrants(data: dict[str, Any], store: Any) -> dict[str, Any]:
+    """사용량 응답의 실행 행마다 등록자(``registrant``)를 붙이고 ``registrants``에 기록 상태를 적는다.
+    기록 전체를 한 번만 묻는다. 물을 수 없으면 등록자를 모두 null로 두고 사용량은 그대로 답한다.
+
+    `store` is a `sbmig.web.registrants.Registrants` (v2.1z-ei). A run row's registry key is its run id.
+    The person is not logged."""
+    try:
+        rows: dict[str, str] | None = store.everyone()
+        state = "on"
+    except Exception as e:  # noqa: BLE001 - 기록을 읽지 못해도 사용량은 답한다
+        rows, state = None, "unavailable"
+        log.warning("admin usage: the registry of registrants cannot be reached (%s); registrants are left empty",
+                    type(e).__name__)
+    for project in data.get("projects") or []:
+        for run in project.get("run_list") or []:
+            run["registrant"] = (rows or {}).get(str(run.get("run_id")))
+    data["registrants"] = state
+    return data
+
+
 # ---------------------------------------------------------------------------
 # 로그 ZIP
 # ---------------------------------------------------------------------------
@@ -1811,6 +1831,9 @@ def create_admin_router(manager: Any, auth: AdminAuth, remediations: Any = None)
         if not logged_in(request):
             return denied()
         data = collect_usage(manager.out_dir, manager.status, list(getattr(manager, "runs", {}) or {}))
+        store = getattr(request.app.state, "registrants", None)
+        if store is not None:              # 등록자 기록이 켜져 있을 때만 행마다 등록자를 붙인다
+            add_registrants(data, store)
         # 보고서의 NaN이나 무한대 비용은 null로 보낸다
         return FiniteJSONResponse(data, headers={"Cache-Control": "no-store"})
 

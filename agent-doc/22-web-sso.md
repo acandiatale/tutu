@@ -1,6 +1,6 @@
 # 웹 화면의 회사 SSO 로그인 (`SBMIG_SSO_*`)
 
-> 다루는 것: 웹 화면과 API 를 회사 SSO 에 로그인한 사람만 쓰게 하는 기능. 켜는 법과 끄는 법, 설정 값, 브라우저가 지나는 길(`/valid`), 서버끼리 하는 세션 확인(validcheck)과 그 판정, 대조 확인, 판정 기억, 요청자 화면과 운영자 로그, `sbmig sso-probe`, 알려진 한계.
+> 다루는 것: 웹 화면과 API 를 회사 SSO 에 로그인한 사람만 쓰게 하는 기능. 켜는 법과 끄는 법, 설정 값, 브라우저가 지나는 길(`/valid`), 서버끼리 하는 세션 확인(validcheck)과 그 판정, 대조 확인, 판정 기억, 요청자 화면과 운영자 로그, `sbmig sso-probe`, 로그인한 사람마다 자기 실행만 보이게 하는 등록자 기록, 알려진 한계.
 > 언제 읽나: 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않을 때, 로그인 화면과 이 화면 사이를 오갈 때, 요청자가 「SSO 서버에 연결하지 못했습니다」 같은 화면을 볼 때, 로그의 `sso return:` 줄을 읽을 때.
 > 함께 읽을 파일: [09-deploy-and-ops.md](09-deploy-and-ops.md)(배포와 운영), [03-run-debug-and-logs.md](03-run-debug-and-logs.md)
 
@@ -33,6 +33,7 @@
 | `SBMIG_SSO_RECHECK_SECONDS` | 아니오 | 기본 60. 통과 판정을 기억하는 초 |
 | `SBMIG_SSO_SELF_CHECK` | 아니오 | `0` 이면 대조 확인을 끈다 |
 | `SBMIG_SSO_CA_FILE` | 아니오 | https SSO 서버의 CA 묶음. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순 |
+| `SBMIG_SSO_PERSON_ITEM` | 아니오 | 기본 1. 로그인한 사람의 사용자 ID 가 validcheck 답의 몇 번째 항목인지(판정 항목 다음부터 센다, 1~99). 등록자 기록(8 절)이 켜졌을 때만 쓴다 |
 | `SBMIG_SSO_USER_FIELDS` | 아니오 | 운영자 로그의 `sso user:` 줄(6 절)에 남길 validcheck 답 항목. 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다. `<번호>=<이름>` 을 쉼표로 나열하면(예 `1=user_id,2=dept_name`) 그 항목만 그 이름으로 남긴다(번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름(대소문자 무시) 두 번 안 됨, 32 개까지). `off` 면 줄을 남기지 않는다. 이것만으로는 SSO 가 켜지지 않는다 |
 
 ## 2. SSO 가 유일한 출입구다
@@ -141,7 +142,45 @@ negative control: PASS (verdict invalid)
 설정은 `set` / `unset` 과 주소의 scheme 만 찍는다(호스트, 경로, 값은 찍지 않는다). 연결 실패는 `transport=timeout` 처럼
 `timeout`, `dns`, `refused`, `tls-verify`, `other:<예외 클래스>` 만 찍는다. 종료 코드는 대조 확인 통과 0, 실패 1, SSO 설정이 없거나 틀리면 3.
 
-## 8. 알려진 한계
+## 8. 사람마다 자기 실행만 (등록자 기록)
+
+SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 PostgreSQL 에 적고, 로그인한 사람에게는 자기가 올린 실행만 보인다. 관리자 페이지는 모든 실행을 본다.
+운영자 설명(계정과 Secret 만들기, 끄는 법, 예전 실행 지우기, 백업)은 `deploy/README.md` §9, 변수 표는 `deploy/ENV.md` §11 이다.
+코드는 `sbmig/web/registrants.py`(설정, DB 기록), `sbmig/web/registrant_guard.py`(실행 주소의 미들웨어), `sbmig/web/sso.py`(사용자 ID 읽기)다.
+
+- **켜고 끄기**: 웹 파드의 `SBMIG_WEBDB_HOST` 에 값이 있으면 켜진다(배포 매니페스트 40 에는 켜진 채로 들어 있다). 나머지는 `SBMIG_WEBDB_PORT`, `SBMIG_WEBDB_NAME`,
+  `SBMIG_WEBDB_USER`, `SBMIG_WEBDB_PASSWORD` 다. 켜졌는데 SSO 가 꺼져 있거나 값이 규칙에 맞지 않으면 웹 서버가 `WEBDB_CONFIG_INVALID: …` 로 뜨지 않는다.
+  `SBMIG_WEBDB_HOST` 가 없으면 등록자 기록은 없다. 로그인한 모든 사람이 모든 실행을 보고, 답에 `person` 이 없고, DB 드라이버를 읽지도 않는다.
+  이 기능이 없는 옛 이미지도 이 값들을 읽지 않으므로 같은 모습이다. 켜진 웹 파드는 시작 로그에 `registrants:` 줄을 남기므로, 그 줄이 없으면 꺼진 것이다.
+- **사람**: 세션을 통과시킨 validcheck 답에서 `SBMIG_SSO_PERSON_ITEM` 번째 항목(기본 1)을 4 절의 판정과 같은 방식으로 읽는다. 앞뒤 공백과 BOM 만 떼고,
+  자르거나 가리거나 인코딩을 풀지 않는다. 비었거나, 128 자를 넘거나, 제어 문자 같은 쓸 수 없는 글자가 있거나, 세션 값이 들어 있으면 사람이 없는 것으로 본다.
+  사람은 판정과 함께 기억한다(5 절과 같은 시간). 그래서 기억된 세션은 SSO 서버에 다시 묻지 않는다.
+- **사람이 없을 때**: 화면은 「로그인한 사용자를 확인하지 못했습니다」 「관리자에게 문의해 주시기 바랍니다.」(403), API 는 403 JSON
+  `{"error": "the SSO answer does not name the signed-on person", "code": "no_person", "sso": true}` 다. 로그에는 세션마다 한 번 WARNING 이 남는다.
+  답의 항목 수, 찾은 번호, 어긴 규칙만 있고 값은 없다. 번호가 틀렸다면 6 절의 `sso user:` 줄에서 사용자 ID 가 몇 번째인지 보고 `SBMIG_SSO_PERSON_ITEM` 을 고친다.
+- **지키는 주소**: `/api/runs/<id>…` 와 `/api/remediations/<id>…`(정확히 `/api/remediations/readiness` 는 빼고). 그 사람이 등록하지 않은 id 는 남의 것이든,
+  기록이 없든, 없는 실행이든 모두 같은 404 `{"error": "unknown run"}`(`Cache-Control: no-store`)이고 앱까지 가지 않는다. 목록(`GET /api/runs`,
+  `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다. 화면은 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」를 보인다.
+  메인 화면에서는 관리자도 자기 실행만 본다. 관리자 페이지(`/admin/api/…`)는 지키지 않으며 모든 실행과 등록자 칸을 보인다(기록이 없으면 `-`, 단독 조치는 그 표의 줄이 아니다).
+  켜져 있는 동안 스레드 덤프 `GET /api/threads` 는 403 이다. 대신 `kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'`(이미지에 `kill` 프로그램이
+  없어 셸을 거친다. 서버가 PID 1)을 보내면 로그에 `thread dump written to out/threads-<시각>.txt …` 가 남는다(컨테이너 안 `/app/out`; 못 쓰면 덤프가 로그에 나온다).
+- **업로드**: 실행 id 를 잡은 직후, 이관을 시작하기 전에 등록자를 적는다. 적지 못하면 잡은 폴더를 지우고 아무것도 시작하지 않는다(503).
+- **DB 에 물을 수 없을 때**: 목록과 새 업로드는 503 `registry_unavailable` 이고, 화면은 「등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해
+  주시기 바랍니다.」를 보인다. 모든 실행을 보여 주는 쪽으로 물러서는 일은 없다. 웹 파드는 이미 물어본 실행의 등록자를 기억하므로, 이미 열어 둔 실행 화면은
+  그 등록자에게 계속 보일 수 있다. 실패한 뒤 5 초 동안은 다시 접속하지 않고, DB 가 돌아오면 같은 웹 파드가 5 초쯤 뒤부터 다시 답한다(재시작 없이).
+  관리자 페이지의 사용량은 그대로 보이고 등록자 칸만 비며 「등록자 정보를 읽지 못했습니다.」가 붙는다.
+- **표를 손으로 고쳤을 때**: 기억해 둔 등록자는 웹 파드를 재시작할 때까지 그대로 쓰인다. 표의 줄을 손으로 지우거나 바꾼 뒤에는 웹 파드를 재시작한다.
+- **기록에 남는 곳**: 사용자 ID 는 개인정보다. DB 의 표, 관리자 페이지, 그 사람 자신의 화면에 있다. 웹 파드 로그에는 6 절의 `sso user:` 줄(SSO 답의 항목)에만
+  있고 `SBMIG_SSO_USER_FIELDS=off` 면 그것도 없다. 등록자 기록은 로그 줄, 실행 폴더, 저널, 보고서에 사용자 ID 를 쓰지 않는다.
+  DB 비밀번호는 로그, 예외 문장, `repr` 어디에도 나오지 않는다.
+- **시작 로그**: `registrants: registry on (host …, port …, database …, role …, person = answer item 1)` 다음에 `registrants: ready`, 또는
+  `registrants: cannot ask the registry at <주소>:<포트>/<DB> as <계정> (<예외 이름> <SQLSTATE>); requests that need it are refused for 5s` 와
+  `registrants: not reachable at start (…)` 두 줄이다. DB 에 물을 수 없는 동안은 요청마다 `cannot ask the registry …` 가 또 남으므로, 마지막 줄이 아니라
+  `registry on` 바로 다음 줄을 본다(뒤의 `cannot ask` 줄도 "켜졌지만 지금 물을 수 없다" 는 뜻이다). SQLSTATE 가 없으면 `-` 로 찍힌다: `(InterfaceError -)` 는 DB 에 닿지 못한 것, `28P01` 은 비밀번호가 틀린 것이다.
+  켰는데 SSO 가 꺼져 있으면 `sbmig serve` 가 시작 안내 줄 전에 `WEBDB_CONFIG_INVALID` 한 문장을 찍고 종료 코드 2 로 끝나며, 파드는 다시 뜨기를 되풀이한다.
+- **켜기 전의 실행**: 등록자 기록이 없어서 켠 뒤에는 아무의 목록에도 나오지 않는다. 관리자 페이지에는 보인다. 옮겨 적는 기능은 없다.
+
+## 9. 알려진 한계
 
 - 돌아오는 폼에서 세션 값을 싣는 필드 이름은 회사 값이다(`SBMIG_SSO_TOKEN_FIELD`, 기본은 쿠키 이름). `sso return:` 줄의 `form=[…]` 에서 실제 이름을 확인한다.
 - 실패 횟수는 클라이언트 주소와 `X-Forwarded-For` 첫 값으로 센다. 앞단 프록시가 이 헤더를 주지 않으면 모든 사람이 한 주소로 보여, 1 분에 세 번의 실패가 모두에게 걸릴 수 있다.

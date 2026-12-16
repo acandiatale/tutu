@@ -66,7 +66,7 @@ import time
 import unicodedata
 import uuid
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -1823,24 +1823,28 @@ class RunManager:
 
     def start(self, zip_bytes: bytes, name: str, configs: list[str], stop_after: str | None = None,
               llm_provider: str | None = None, flow: str | None = None, project: str | None = None,
-              framework_mode: str | None = None) -> str:
+              framework_mode: str | None = None, on_claim: Callable[[str], None] | None = None) -> str:
         """메모리에 있는 zip 본문으로 실행을 시작한다. 테스트나 다른 코드에서 쓴다.
         ``start_file``과 똑같이 동작한다. 잘못된 요청이면 ValueError를 던진다."""
         tmp = self.incoming_path()
         tmp.write_bytes(zip_bytes)
         try:
             return self.start_file(tmp, name, configs, stop_after, llm_provider, flow, project=project,
-                                   framework_mode=framework_mode)
+                                   framework_mode=framework_mode, on_claim=on_claim)
         finally:
             tmp.unlink(missing_ok=True)
 
     def start_file(self, incoming: Path, name: str, configs: list[str], stop_after: str | None = None,
                    llm_provider: str | None = None, flow: str | None = None, project: str | None = None,
-                   framework_mode: str | None = None) -> str:
+                   framework_mode: str | None = None, on_claim: Callable[[str], None] | None = None) -> str:
         """업로드된 zip으로 새 실행을 시작하고 실행 id를 반환한다.
         입력 검사 -> zip 이동 -> 설정, 워크스페이스, 오케스트레이터 생성 -> 작업 스레드 시작 순서다.
         잘못된 요청은 ValueError를 던진다. 이때 ``incoming`` 파일은 호출한 쪽이 지운다. 옮긴 뒤에는 실행이 관리한다.
-        zip이 깨져서 워크스페이스를 만들지 못하면 실행 폴더와 zip을 남기지 않는다."""
+        zip이 깨져서 워크스페이스를 만들지 못하면 실행 폴더와 zip을 남기지 않는다.
+        ``on_claim``은 실행 id를 잡은 바로 뒤, 아무것도 시작하기 전에 그 id로 불린다.
+        ``on_claim``이 예외를 던지면 잡은 실행 폴더를 지우고 그 예외를 그대로 던진다. ``incoming`` 파일은 호출한 쪽이 지운다.
+
+        `on_claim` is how the web app records the registrant of the run (v2.1z-ei); None changes nothing."""
         from sbmig.core.config import load_config
         from sbmig.core.workspace import Workspace, ZipLimits
         from sbmig.loop import Orchestrator, parse_stop_after
@@ -1872,6 +1876,13 @@ class RunManager:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or "project.zip").name) or "project.zip"
         shown = display_upload_name(name)                     # 화면에 보여 줄 원래 파일 이름
         run_id = self._claim_run_id(name, project)
+        if on_claim is not None:
+            try:
+                on_claim(run_id)
+            except BaseException:
+                # 등록자를 적지 못했다. 잡은 폴더만 지우고 아무것도 시작하지 않는다
+                shutil.rmtree(self.out_dir / run_id, ignore_errors=True)
+                raise
         if self.effective_mode in ("k8s-job", "local-job"):
             return self._start_job(incoming, run_id, safe, list(configs), stop_after, llm_provider, flow, shown, project,
                                    framework_mode=framework_mode)
@@ -3253,15 +3264,24 @@ class RunManager:
                 "flow": FLOW_FULL, "upload": None, "zip_name": contract.zip_download_name(run_id, "migration"),
                 "state": state, "exit_code": None}
 
-    def list_runs(self) -> list[dict[str, Any]]:
+    def list_runs(self, only: Collection[str] | None = None) -> list[dict[str, Any]]:
         """메모리와 출력 폴더에 있는 모든 실행의 상태를 최신순으로 반환한다. ``_``로 시작하는 폴더는 뺀다.
-        ``parallel``은 라우트가 한 번만 붙인다. 줄 하나를 만들지 못하면 WARNING을 남기고 읽지 못한 실행으로 넣는다."""
-        ids = set(self.runs)
-        if self.out_dir.is_dir():
-            ids |= {p.name for p in self.out_dir.iterdir() if not p.name.startswith("_") and _is_dir(p)}
+        ``parallel``은 라우트가 한 번만 붙인다. 줄 하나를 만들지 못하면 WARNING을 남기고 읽지 못한 실행으로 넣는다.
+        ``only``가 있으면 그 안의 실행 id만 본다. 다른 실행은 상태를 만들지 않고 폴더도 열지 않는다.
+
+        `only` is the set of run ids the signed-on person registered (v2.1z-ei). An empty `only` is an empty list.
+        Keys that are not run ids (a stand-alone remediation's ``rem:`` key) are skipped."""
+        if only is None:
+            ids = set(self.runs)
+            if self.out_dir.is_dir():
+                ids |= {p.name for p in self.out_dir.iterdir() if not p.name.startswith("_") and _is_dir(p)}
+        else:
+            ids = {rid for rid in only if isinstance(rid, str) and RUN_ID_RE.match(rid) and not rid.startswith("_")
+                   and (rid in self.runs or _is_dir(self.out_dir / rid))}
         # 폴더도 메모리도 없는 실행은 저널을 어디까지 읽었는지 지운다. 다시 조회하면 저널을 처음부터 읽는다
+        # 일부만 볼 때는 그 안에서 사라진 실행만 지운다. 다른 사람의 실행은 건드리지 않는다
         with self._fw_lock:
-            for rid in [k for k in self._fw_scans if k not in ids]:
+            for rid in [k for k in self._fw_scans if k not in ids and (only is None or k in only)]:
                 del self._fw_scans[rid]
         rows = []
         for rid in ids:
@@ -3284,14 +3304,20 @@ class RunManager:
     # 사람의 확인을 기다리거나 아직 진행 중인 조치 상태. 오래된 실행이어도 목록에 남긴다
     WAITING_REMEDIATION = ("AWAITING_CONFIRMATION", "QUEUED", "RUNNING")
 
-    def list_recent(self, days: int = 0, keep: str | None = None) -> dict[str, Any]:
+    def list_recent(self, days: int = 0, keep: str | None = None, only: Collection[str] | None = None) -> dict[str, Any]:
         """최근 ``days``일 안에 시작한 실행만 담은 목록 ``{runs, days, hidden}``을 반환한다. ``days``가 0이면 모두 담는다.
         기간과 상관없이 담는 실행도 있다. 대기나 진행 중인 실행, IVAS 확인을 기다리거나 진행 중인 조치,
         재개 중인 조치, 화면이 열고 있는 실행(``keep``)이다.
 
         A remediation an older version left waiting for approval is not kept. The boundary is inclusive
-        (started at or after now - days x 24 h)."""
-        rows = self.list_runs()
+        (started at or after now - days x 24 h). With `only`, the list and `hidden` hold only those ids and `keep`
+        counts only when it is one of them."""
+        if only is None:
+            rows = self.list_runs()
+        else:
+            rows = self.list_runs(only=only)
+            if keep is not None and keep not in only:
+                keep = None                    # 다른 사람의 실행은 열고 있어도 남기지 않는다
         if days <= 0:
             return {"runs": rows, "days": 0, "hidden": 0}
         cutoff = time.time() - days * 86400

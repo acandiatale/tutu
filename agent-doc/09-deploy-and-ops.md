@@ -107,7 +107,7 @@ docker run --rm <registry>/sbmig:<tag> python -m sbmig.cli --help
 
 `deploy/k8s/10-storage.yaml`(PVC 둘: `/data` = 업로드·실행·KB·LLM 기록·`.m2`, DB는 `sbmig-db`), `20-configmap`, `30-secret`, `40-deployment.yaml`
 (replica 1, Recreate: 실행 큐가 프로세스 안에 있고 두 번째 웹 파드는 감지되지 않으니 바꾸지 않는다; `tcpSocket` 프로브: 인증 없는 health 경로가 없음),
-`50-service.yaml`, `60-postgres.yaml`(PostgreSQL, 아직 쓰지 않는다).
+`50-service.yaml`, `60-postgres.yaml`(PostgreSQL, 웹의 등록자 기록).
 
 ```bash
 cd deploy/k8s

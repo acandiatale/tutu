@@ -12,7 +12,12 @@ through the same routes; a resume runs in a new build pod. Error mapping: Intake
 service gave one (the refused resume of a state saved in `AWAITING_APPROVAL`). `GET …/files/{name}?download=1`
 attaches any file; report.md / report.json are then named remediation-report.md / remediation-report.json.
 `result.zip` is attached as `<project>-remediation.zip` (`RemediationManager.zip_name`, v2.1z-bt); every other
-file keeps its name."""
+file keeps its name.
+
+Registrants (v2.1z-ei): when `request.app.state.registrants` is a store, the list holds only the items whose
+registry key the signed-on person (`request.scope[PERSON_SCOPE_KEY]`) has, an upload records ``rem:<id>`` as soon as
+the id is claimed, and a successful delete forgets that key. No store = the routes behave as before. The per-id
+routes are guarded by `sbmig.web.registrant_guard`, not here."""
 from __future__ import annotations
 
 import json
@@ -80,20 +85,73 @@ async def _json_body(request: Request) -> dict[str, Any]:
     return data
 
 
+def _store(request: Request) -> Any:
+    # 등록자 기록이 꺼져 있으면 None이다. 이때 라우트는 예전과 똑같이 동작한다
+    return getattr(request.app.state, "registrants", None)
+
+
+def _person(request: Request) -> str | None:
+    from sbmig.web.registrants import PERSON_SCOPE_KEY
+    person = request.scope.get(PERSON_SCOPE_KEY)
+    return person if isinstance(person, str) and person else None
+
+
+def registry_unavailable() -> Response:
+    """등록자 기록에 물을 수 없을 때의 503 응답을 반환한다. 미들웨어와 같은 응답을 쓴다."""
+    from sbmig.web.registrant_guard import registry_unavailable as answer
+    return answer()
+
+
+def no_person() -> Response:
+    """등록자 기록이 켜져 있는데 로그인한 사람을 모를 때의 403 응답을 반환한다. 미들웨어와 같은 응답을 쓴다."""
+    from sbmig.web.registrant_guard import no_person as answer
+    return answer()
+
+
+def _takes(fn: Any, name: str) -> bool:
+    from sbmig.loop.callee import takes_keyword    # 등록자 기록이 켜져 있을 때만 읽는다
+    return takes_keyword(fn, name)
+
+
 def create_router(manager: RemediationManager, max_upload_bytes: int | None = None) -> APIRouter:
     """``/api/remediations`` 라우터를 만든다.
     ``max_upload_bytes``가 None이면 ``remediation.max_upload_mb``를 쓴다. 0이면 크기 제한이 없다."""
     limit = manager.max_upload_bytes() if max_upload_bytes is None else int(max_upload_bytes)
     r = APIRouter(prefix="/api/remediations")
 
+    async def _forget_unaccepted(store: Any, rid: str) -> None:
+        from sbmig.web.registrants import remediation_key
+        try:
+            exists = getattr(manager, "work_dir_exists", None)
+            if exists is None or await _call(exists, rid):
+                return                     # 폴더가 남아 있거나 확인할 수 없으면 기록을 둔다
+            await _call(store.forget, remediation_key(rid))
+        except Exception as e:  # noqa: BLE001 - 정리일 뿐이다. 응답은 바꾸지 않는다
+            log.debug("remediation %s: the registry row of a refused upload was not removed (%s)", rid,
+                      type(e).__name__)
+
     def too_large() -> JSONResponse:
         return JSONResponse({"error": f"zip too large (max {limit // (1024 * 1024)} MiB)", "code": "too_large"},
                             status_code=413)
 
     @r.post("", status_code=202)
-    async def submit(request: Request, name: str = "project.zip", configs: str | None = None) -> JSONResponse:
+    async def submit(request: Request, name: str = "project.zip", configs: str | None = None) -> Response:
         if manager.job_mode:          # Job 모드에서는 빌드 파드가 조치한다. 큰 본문을 받기 전에 거절한다
             return error_response(NotAvailable(manager.readiness()[0], mode=manager.mode))
+        from sbmig.web.registrants import RegistryUnavailable, remediation_key
+        store = _store(request)
+        person = _person(request) if store is not None else None
+        if store is not None:
+            # 등록자를 적을 수 없으면 본문을 받기 전에 거절한다
+            if person is None:
+                return no_person()
+            if not _takes(manager.submit, "on_claim"):
+                log.error("remediation upload refused: the remediation manager cannot record a registrant")
+                return registry_unavailable()
+            try:
+                await _call(store.ping)
+            except RegistryUnavailable:
+                return registry_unavailable()
         length = request.headers.get("content-length")
         if limit and length and length.isdigit() and int(length) > limit:
             return too_large()
@@ -118,17 +176,50 @@ def create_router(manager: RemediationManager, max_upload_bytes: int | None = No
             if head != b"PK":
                 return JSONResponse({"error": "body is not a zip file", "code": "not_zip"}, status_code=400)
             cfgs = None if configs is None else [c for c in configs.split(",") if c]
+            claimed: list[str] = []
+            accepted = False
             try:
-                st = await _call(manager.submit, tmp, name, cfgs)
+                if store is None:
+                    st = await _call(manager.submit, tmp, name, cfgs)
+                else:
+                    def claim(rid: str) -> None:
+                        claimed.append(rid)
+                        store.record(remediation_key(rid), person)
+                    st = await _call(manager.submit, tmp, name, cfgs, on_claim=claim)
+                accepted = True
+            except RegistryUnavailable:
+                return registry_unavailable()
             except Exception as e:  # noqa: BLE001 - 정해진 오류 응답 형태로 바꾼다
                 return error_response(e)
+            finally:
+                if claimed and not accepted:
+                    # 접수하지 못한 조치의 기록을 지운다. 작업 폴더가 남아 있으면 기록도 둔다
+                    await _forget_unaccepted(store, claimed[0])
             return JSONResponse({"id": st.id, "status": st.status, "url": f"/api/remediations/{st.id}"},
                                 status_code=202)
         finally:
             tmp.unlink(missing_ok=True)
 
     @r.get("")
-    async def listing(page: int = 1, size: int = 20) -> JSONResponse:
+    async def listing(request: Request, page: int = 1, size: int = 20) -> Response:
+        store = _store(request)
+        if store is not None:
+            # 로그인한 사람이 등록한 조치만 담는다. 물을 수 없으면 모두 보여 주지 않고 거절한다
+            from sbmig.web.registrants import RegistryUnavailable
+            person = _person(request)
+            if person is None:
+                return no_person()
+            if not _takes(manager.list, "only"):
+                log.error("remediation list refused: the remediation manager cannot restrict its list")
+                return registry_unavailable()
+            try:
+                keys = await _call(store.keys_of, person)
+            except RegistryUnavailable:
+                return registry_unavailable()
+            try:
+                return JSONResponse(await _call(manager.list, page, size, only=frozenset(keys)))
+            except Exception as e:  # noqa: BLE001
+                return error_response(e)
         try:
             return JSONResponse(await _call(manager.list, page, size))
         except Exception as e:  # noqa: BLE001
@@ -196,11 +287,19 @@ def create_router(manager: RemediationManager, max_upload_bytes: int | None = No
                             content_disposition_type="attachment" if attach else "inline")
 
     @r.delete("/{rid}", status_code=204)
-    async def delete(rid: str) -> Response:
+    async def delete(rid: str, request: Request) -> Response:
         try:
             await _call(manager.delete, rid)
         except Exception as e:  # noqa: BLE001
             return error_response(e)
+        store = _store(request)
+        if store is not None:
+            # 지운 단독 조치의 기록도 지운다. 실패해도 삭제는 성공으로 답한다. 남은 줄은 다음 기록이 덮어쓴다
+            from sbmig.web.registrants import remediation_key
+            try:
+                await _call(store.forget, remediation_key(rid))
+            except Exception as e:  # noqa: BLE001
+                log.debug("remediation %s: its registry row was not removed (%s)", rid, type(e).__name__)
         return Response(status_code=204)
 
     return r

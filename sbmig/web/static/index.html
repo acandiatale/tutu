@@ -89,6 +89,9 @@
   .projfield .phint .prule { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
   .projfield .pmsg { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--bad); }
   .startwrap { display: inline-flex; }
+  /* 업로드를 받지 못한 까닭이다. 시작 버튼 바로 아래에 오른쪽으로 붙여 보여 준다. 내용이 없으면 숨긴다 */
+  .upnote { margin: 8px 0 0; text-align: right; color: var(--warn); font-size: 13px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+  .upnote:empty { display: none; }
   .upname { font-weight: 400; color: var(--faint); margin-left: 8px; font-size: 12.5px; }
   .actions .note { color: var(--muted); font-size: 12.5px; }
   .actions .spacer { flex: 1; }
@@ -545,6 +548,13 @@
   details.history summary { cursor: pointer; padding: 14px 22px; font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
   /* 목록을 열지 않아도 보이도록 제목 아래 줄에 두는 안내다 */
   details.history summary .scope { order: 3; flex-basis: 100%; color: var(--muted); font-weight: 400; font-size: 12.5px; }
+  /* 로그인한 사람의 실행만 보일 때의 한 줄이다. 긴 이름은 한 줄에서 말줄임하고 전체 문장은 title에 둔다 */
+  details.history summary .person { order: 3; flex-basis: 100%; min-width: 0; color: var(--muted); font-weight: 400; font-size: 12.5px;
+                                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 목록을 받지 못한 까닭이다. 목록을 열지 않아도 보이도록 제목 아래 줄에 둔다 */
+  details.history summary .runnote { order: 4; flex-basis: 100%; color: var(--warn); font-weight: 600; font-size: 13px;
+                                      word-break: keep-all; overflow-wrap: anywhere; }
+  details.history summary .person:empty, details.history summary .runnote:empty { display: none; }
   .runs li.more { display: flex; gap: 8px; align-items: baseline; cursor: default; padding: 8px 12px; }
   .runs li.more:hover { background: none; }
   .runs li.more button { background: none; border: 0; padding: 0; color: var(--blue); font-weight: 600; font-size: 13px; cursor: pointer; }
@@ -688,6 +698,7 @@
         </button>
       </span>
     </div>
+    <p class="upnote" id="upnote" role="alert"></p>
     <!-- 고급 설정(설정 파일, LLM, 여기까지만 실행)은 화면에 보이지 않는다. 값은 기본 그대로 보낸다 -->
     <details class="adv" id="adv" hidden>
       <summary>고급 설정</summary>
@@ -837,7 +848,7 @@
 
   <!-- 4. 지난 실행 -->
   <details class="card history" id="history">
-    <summary>지난 실행 <span class="n" id="runcount"></span><button class="refresh" id="refresh" type="button">새로 고침</button><span class="scope" id="runscope"></span></summary>
+    <summary>지난 실행 <span class="n" id="runcount"></span><button class="refresh" id="refresh" type="button">새로 고침</button><span class="person" id="runperson"></span><span class="runnote" id="runnote" role="status"></span><span class="scope" id="runscope"></span></summary>
     <ul class="runs" id="runs"></ul>
   </details>
 </main>
@@ -970,6 +981,7 @@
   // 접근 토큰: 서버가 SBMIG_WEB_TOKEN으로 실행 중이면 /?token=<토큰>으로 한 번 접속할 때 HttpOnly 쿠키가 설정되고,
   // 이후 fetch / EventSource는 같은 출처라 쿠키가 자동으로 붙는다. 401 / 403이면 안내만 한다.
   function authProblem(r, d) {
+    if (noPerson(r, d)) { toast(NO_PERSON_KO, true); return true; }
     if (r.status !== 401 && r.status !== 403) return false;
     toast(r.status === 401 ? '접근 토큰이 필요합니다. 주소 뒤에 ?token=<토큰>을 붙여 한 번 여세요(서버의 SBMIG_WEB_TOKEN).'
                            : '이 서버는 서버 PC(127.0.0.1)에서만 열립니다. ' + ((d && d.error) || ''), true);
@@ -1191,6 +1203,17 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); if (!drop.contains(e.target)) pickZip(e.dataTransfer && e.dataTransfer.files); });
 
+  // 로그인한 사람별로 실행을 나누는 서버의 두 거절이다. 서버 문장은 textContent로만 화면에 넣는다
+  const NO_PERSON_KO = '로그인한 사용자를 확인하지 못했습니다. 관리자에게 문의해 주시기 바랍니다.';
+  const REGISTRY_DOWN_KO = '등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해 주시기 바랍니다.';
+  function noPerson(r, d) { return !!r && r.status === 403 && !!d && d.code === 'no_person'; }
+  // 등록자 저장소에 닿지 못한 503이면 서버의 한국어 문장을, 아니면 빈 문자열을 돌려준다
+  function registryDown(r, d) {
+    if (!r || r.status !== 503 || !d || d.code !== 'registry_unavailable') return '';
+    return typeof d.message_ko === 'string' && d.message_ko.trim() ? d.message_ko : REGISTRY_DOWN_KO;
+  }
+  // 목록 자리와 업로드 버튼 옆에 보여 줄 거절 문장이다. 해당하지 않으면 빈 문자열이다
+  function refusalKo(r, d) { return registryDown(r, d) || (noPerson(r, d) ? NO_PERSON_KO : ''); }
   $('start').addEventListener('click', async () => {
     if (!file) return;
     if (!projectOk()) { askProject(); return; }
@@ -1208,9 +1231,13 @@
     $('fwask').disabled = true; $('fwask').classList.add('locked');
     $('fwpick').disabled = true; $('fwpick').classList.add('locked');
     $('startlabel').textContent = '올리는 중…';
+    setText('upnote', '');
     try {
       const r = await fetch('/api/runs?' + q.toString(), { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
       let d = {}; try { d = await r.json(); } catch (e) {}
+      // 등록자를 기록할 수 없거나 로그인한 사용자를 모르면 시작 버튼 옆에 그 까닭을 남긴다. 파일과 입력값은 그대로 둔다
+      const refused = refusalKo(r, d);
+      if (refused) { setText('upnote', refused); return; }
       if (authProblem(r, d)) return;
       // 서버 볼륨의 여유 공간이 하한(fleet.min_free_gb)보다 작아 거절된 업로드는 요청자가 할 일을 한국어로 알린다
       if (r.status === 507) { toast('서버의 저장 공간이 부족해 시작하지 못했습니다. 운영 담당자에게 알려 주세요.', true); return; }
@@ -3905,7 +3932,7 @@
   function attach(runId, resume, flowHint, nameHint, projectHint) {
     if (!resume) cancelRetry();
     if (es) { es.close(); es = null; }
-    current = runId; lastState = '';
+    current = runId; lastState = ''; streamSeen = false;
     runFlow = flowHint === FLOW_REM ? FLOW_REM : FLOW_FULL;   // 실제 값은 첫 status에서 받는다(setStatus)
     $('abortbox').hidden = true; setPodWait(null);
     logBuf = []; logTotal = 0; logDropped = 0; renderLog();
@@ -3920,7 +3947,7 @@
     const src = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
     es = src;
     const mine = () => es === src;                   // 닫은 뒤에 늦게 온 이벤트는 버린다
-    src.addEventListener('status', (e) => { if (!mine()) return; retry.delay = 0; retry.gone = 0; setStatus(JSON.parse(e.data)); });
+    src.addEventListener('status', (e) => { if (!mine()) return; streamSeen = true; retry.delay = 0; retry.gone = 0; setStatus(JSON.parse(e.data)); });
     src.addEventListener('node', (e) => { if (mine()) onNode(JSON.parse(e.data)); });
     src.addEventListener('journal', (e) => { if (mine()) journalRow(JSON.parse(e.data)); });
     src.addEventListener('log', (e) => { if (mine()) logLine('log', JSON.parse(e.data)); });
@@ -3947,6 +3974,7 @@
   //      GET /api/runs/<id>를 요청해 응답이 오면 다시 연결하고, 연속 RETRY_GONE번 404면 멈춘다. 다른 실행을 선택해도 멈춘다.
   const RETRY_MIN_MS = 2000, RETRY_MAX_MS = 30000, RETRY_GONE = 3;
   const retry = { run: null, timer: null, delay: 0, gone: 0, gen: 0 };
+  let streamSeen = false;       // 이번 연결에서 status를 한 번이라도 받았는가
   function cancelRetry() {
     clearTimeout(retry.timer);
     retry.timer = null; retry.run = null; retry.delay = 0; retry.gone = 0; retry.gen++;
@@ -3955,15 +3983,46 @@
     if (es) { es.close(); es = null; }
     if (current !== runId) return;
     if (lastState === 'finished') { loadRuns(); return; }   // 끝난 실행은 결과가 이미 표시돼 있다
-    setTitle('warn', why === 'shutdown' ? '서버가 다시 시작되는 중입니다' : '서버와 연결이 끊겼습니다', false);
-    $('stop').disabled = true;
-    scheduleRetry(runId);
+    // 새로 고른 실행의 스트림이 status 한 번 없이 끊기면 그 실행을 바로 한 번 물어본다. 열 수 없는 실행이면 기다리지 않고 알린다
+    if (why === 'network' && !streamSeen && !retry.delay) { firstLook(runId); return; }
+    lostNote(runId, why, '');
   }
-  function scheduleRetry(runId) {
+  function lostNote(runId, why, down) {
+    setTitle('warn', down ? '실행을 열지 못했습니다' : (why === 'shutdown' ? '서버가 다시 시작되는 중입니다' : '서버와 연결이 끊겼습니다'), false);
+    $('stop').disabled = true;
+    scheduleRetry(runId, down);
+  }
+  async function firstLook(runId) {
+    const gen = retry.gen;
+    let r = null, st = null;
+    try { r = await fetch(`/api/runs/${encodeURIComponent(runId)}`); try { st = await r.json(); } catch (e) {} } catch (e) {}
+    if (gen !== retry.gen || current !== runId) return;      // 그 사이 다른 실행을 선택했다
+    if (notYours(r, st)) { closeNotYours(runId); return; }
+    if (noPerson(r, st)) { authProblem(r, st); setTitle('bad', '로그인한 사용자를 확인하지 못했습니다', false); $('stop').disabled = true; return; }
+    lostNote(runId, 'network', registryDown(r, st));       // 그 밖에는 지금까지처럼 다시 연결을 시도한다
+  }
+  // 등록자를 나누는 서버는 없는 실행과 다른 사람이 등록한 실행에 같은 404 {"error": "unknown run"}을 준다.
+  // 나누지 않는 서버의 GET /api/runs/<id>는 없는 실행에 상태 정보를 담은 404를 주므로 이 답과 겹치지 않는다
+  function notYours(r, st) { return !!r && r.status === 404 && !!st && st.error === 'unknown run'; }
+  const NOT_YOURS_KO = '열 수 없는 실행입니다. 없는 실행이거나 다른 사람이 등록한 실행입니다. 지난 실행 목록에서 골라 주세요.';
+  // 한 번 알리고 실행 카드를 닫은 뒤 지난 실행 목록으로 돌아간다
+  function closeNotYours(runId) {
+    if (current !== runId) return;
+    cancelRetry();
+    if (es) { es.close(); es = null; }
+    current = null; lastState = '';
+    $('runcard').hidden = true; $('resultcard').hidden = true; hideRemediation(); hideCodeDiff(); closeReport();
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    toast(NOT_YOURS_KO, true, 12000);
+    $('history').open = true; $('history').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    loadRuns();
+  }
+  function scheduleRetry(runId, down) {
     clearTimeout(retry.timer);
     retry.run = runId;
     retry.delay = retry.delay ? Math.min(retry.delay * 2, RETRY_MAX_MS) : RETRY_MIN_MS;
-    setText('railnote', `자동으로 다시 연결합니다 (${Math.round(retry.delay / 1000)}초 뒤).`);
+    // 등록자 정보를 읽지 못해 열지 못한 경우에는 서버의 한국어 문장을 앞에 둔다
+    setText('railnote', (down ? down + ' ' : '') + `자동으로 다시 연결합니다 (${Math.round(retry.delay / 1000)}초 뒤).`);
     const gen = retry.gen;
     retry.timer = setTimeout(() => probe(runId, gen), retry.delay);
   }
@@ -3974,6 +4033,9 @@
     try { r = await fetch(`/api/runs/${encodeURIComponent(runId)}`); try { st = await r.json(); } catch (e) {} } catch (e) {}
     if (gen !== retry.gen || current !== runId) return;      // 그 사이 다른 실행을 선택했다
     if (r && authProblem(r, st)) { cancelRetry(); return; }
+    if (notYours(r, st)) { closeNotYours(runId); return; }
+    const down = registryDown(r, st);
+    if (down) setTitle('warn', '실행을 열지 못했습니다', false);
     if (r && r.status === 404) {
       if (++retry.gone >= RETRY_GONE) {
         cancelRetry();
@@ -3988,7 +4050,7 @@
       attach(runId, true);                          // 결과 파일이 SSE로 오므로 끝난 실행이어도 한 번은 연결한다
       return;
     }
-    scheduleRetry(runId);                            // 서버가 아직 준비되지 않았다(연결 실패, 5xx)
+    scheduleRetry(runId, down);                      // 서버가 아직 준비되지 않았다(연결 실패, 5xx)
   }
 
   $('stop').addEventListener('click', async () => {
@@ -4000,6 +4062,7 @@
     try { r = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST' }); try { d = await r.json(); } catch (e) {} } catch (e) {}
     const here = current === runId && !!es;
     if (r && authProblem(r, d)) { if (here) $('stop').disabled = false; return; }
+    if (registryDown(r, d)) { toast(registryDown(r, d), true); if (here) $('stop').disabled = false; return; }
     if (!r || !r.ok) { toast('중단 요청이 실패했습니다.', true); if (here) $('stop').disabled = false; return; }
     if (d && d.stopped === false) {                  // 서버가 중지할 대상이 없다고 응답하면 요청됨으로 표시하지 않는다
       toast('이미 끝난 이관입니다. 중단할 것이 없습니다.');
@@ -4042,8 +4105,13 @@
     if (current) q.set('keep', current);              // 열어 둔 실행은 오래되었어도 목록에 남긴다
     try { r = await fetch('/api/runs?' + q.toString()); d = await r.json(); } catch (e) { return; }   // 서버가 재시작 중이면 다음 주기에 다시 읽는다
     if (seq !== runsSeq) return;
+    // 등록자 정보를 읽지 못했거나 로그인한 사용자를 모르면 빈 목록 대신 그 까닭을 목록 자리에 보여 준다
+    const refused = refusalKo(r, d);
+    if (refused) { runsRefused(refused); return; }
     if (authProblem(r, d)) return;
     if (!d || !Array.isArray(d.runs)) return;
+    setText('runnote', ''); setText('upnote', '');   // 목록이 다시 오면 앞의 거절 문장을 지운다
+    setRunPerson(d.person);
     setParallel(d.parallel);                           // 이전 서버(parallel 없음)면 안내를 숨긴다
     const ul = $('runs'); ul.innerHTML = '';
     const hidden = Number(d.hidden) || 0;
@@ -4083,6 +4151,16 @@
       if (!runsAll) more.appendChild(el('span', 'muted', `${hidden}건 더`));
       ul.appendChild(more);
     }
+  }
+  // 서버가 목록의 주인을 알려 주면 목록 위에 한 줄로 말한다. 이름은 서버가 준 그대로 쓰고 textContent로만 넣는다
+  function setRunPerson(person) {
+    const line = typeof person === 'string' && person ? `${person} 님이 등록한 프로젝트만 보입니다.` : '';
+    setText('runperson', line);
+    if (line) $('runperson').title = line; else $('runperson').removeAttribute('title');
+  }
+  function runsRefused(text) {
+    setText('runnote', text);
+    $('runs').replaceChildren(); $('runcount').textContent = ''; setText('runscope', ''); setRunPerson(null);
   }
   $('refresh').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fetchRuns(); });
   // 지난 실행 목록을 RUNS_POLL_MS마다 다시 읽는다. 탭이 숨겨져 있는 동안은 읽지 않고, 탭이 다시 보이면 바로 한 번 읽은 뒤

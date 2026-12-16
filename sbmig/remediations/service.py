@@ -37,7 +37,7 @@ import stat
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -83,6 +83,8 @@ ID_RE = re.compile(r"^r\d{8}-\d{6}-[0-9a-f]{6,32}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 from .chain import CHAIN_DIR  # noqa: E402. 이관 실행 폴더 안의 조치 폴더 이름
 from .chain import RunClaim  # noqa: E402. 상태를 진행시키는 프로세스 하나만 작업 폴더를 쓰게 하는 점유
+# 단독 조치의 등록자 기록 키 앞부분. sbmig.web.registrants.REMEDIATION_PREFIX와 같다(테스트가 확인한다)
+REMEDIATION_PREFIX = "rem:"
 STOP_REQUEST_FILE = "stop.request"            # sbmig.core.workspace.STOP_REQUEST_FILE. 다른 파드의 실행을 멈추는 파일
 JOB_MODES = ("k8s-job", "local-job")
 IN_PROCESS = "in-process"
@@ -379,6 +381,10 @@ class RemediationManager:
             chained = self.chain_paths(rid)
             return (chained, True) if chained.state.is_file() else (own, False)
         return self.chain_paths(rid), True
+
+    def work_dir_exists(self, rid: str) -> bool:
+        """단독 조치 id의 작업 폴더가 있으면 True를 반환한다. 형식이 틀린 id는 ``BadRemediationId``를 던진다."""
+        return (self.root / self._check_id(rid)).exists()
 
     def is_chained(self, rid: str) -> bool:
         """이관 뒤 이어서 실행한 조치의 ID면 True를 반환한다."""
@@ -718,11 +724,16 @@ class RemediationManager:
                 "runs_in": "build_pod" if self.job_mode else "web"}
 
     # ------------------------------------------------------------------ 접수와 대기열
-    def submit(self, tmp_zip: Path, name: str, configs: list[str] | None) -> RemediationState:
+    def submit(self, tmp_zip: Path, name: str, configs: list[str] | None,
+               on_claim: Callable[[str], None] | None = None) -> RemediationState:
         """업로드 하나를 접수한다. 순서는 설정 -> 준비 확인 -> ZIP 검사 -> 첫 상태 저장 -> 대기열이다.
         - Job 모드면 다른 일을 하기 전에 ``NotAvailable``을 던진다
         - 준비되지 않았으면 ``NotReady``를, ZIP 검사에서 거부되면 ``IntakeRejected``를 던진다. 작업 폴더는 남기지 않는다
-        - ``tmp_zip``은 복사해서 쓴다. 원본은 호출한 쪽이 지운다"""
+        - ``tmp_zip``은 복사해서 쓴다. 원본은 호출한 쪽이 지운다
+        - ``on_claim``은 작업 폴더를 만든 바로 뒤, ZIP 검사보다 먼저 그 id로 불린다
+        - ``on_claim``이 예외를 던지면 작업 폴더를 지우고 그 예외를 그대로 던진다
+
+        `on_claim` is how the web app records the registrant (v2.1z-ei); None changes nothing."""
         if self.job_mode:
             raise self._not_available()
         cfgs = self.default_configs() if configs is None else list(configs)
@@ -737,6 +748,8 @@ class RemediationManager:
             run_dir.mkdir(parents=True)
         paths = RunPaths(run_dir)
         try:
+            if on_claim is not None:
+                on_claim(rid)                 # 등록자를 적는다. 실패하면 아래에서 작업 폴더를 지운다
             result = intake_mod.accept_zip(Path(tmp_zip), run_dir, intake_mod.limits_from_config(cfg))
             state = graph_mod.new_state(rid, safe, cfg, result, cfgs, policy_hash=planner_mod.policy_hash(cfg))
             state.owner = self.owner
@@ -1077,14 +1090,21 @@ class RemediationManager:
         out["status_ko"] = _status_ko(shown)
         return out
 
-    def _chained_ids(self) -> list[str]:
+    def _chained_ids(self, only: Collection[str] | None = None) -> list[str]:
         # 이관 실행 폴더 가운데 remediation/state.json이 있는 것을 찾는다. `_`로 시작하는 폴더는 이관 실행이 아니다
+        # ``only``가 있으면 그 안의 실행 id만 확인한다. 다른 폴더는 열지 않는다
         base = self.out_dir
         if self.run_manager is not None and getattr(self.run_manager, "out_dir", None) is not None:
             base = Path(self.run_manager.out_dir)
         out = []
         try:
-            for d in base.iterdir() if base.is_dir() else []:
+            if only is not None:
+                # 기록 키로 경로를 만들기 전에 키 자체를 검사한다. 실행 폴더 밖을 가리키는 키는 버린다
+                names = [base / k for k in sorted(k for k in only if isinstance(k, str))
+                         if RUN_ID_RE.match(k) and ".." not in k and not k.startswith("_")]
+            else:
+                names = list(base.iterdir()) if base.is_dir() else []
+            for d in names:
                 if d.name.startswith("_") or not RUN_ID_RE.match(d.name) or ".." in d.name:
                     continue
                 if (d / CHAIN_DIR / "state.json").is_file():
@@ -1093,20 +1113,30 @@ class RemediationManager:
             log.debug("chained remediations not listed", exc_info=True)
         return out
 
-    def list(self, page: int = 1, size: int = 20) -> dict[str, Any]:
+    def list(self, page: int = 1, size: int = 20, only: Collection[str] | None = None) -> dict[str, Any]:
         """단독 조치와 이관 뒤 이어서 실행한 조치를 합친 목록에서 한 페이지를 최신순으로 반환한다.
-        행마다 ``kind``가 들어간다. ``size``는 1에서 100까지다."""
+        행마다 ``kind``가 들어간다. ``size``는 1에서 100까지다.
+        ``only``가 있으면 그 안에 기록 키가 있는 조치만 보고 ``total``도 그것만 센다.
+
+        `only` holds registry keys (v2.1z-ei): ``rem:<id>`` for a stand-alone remediation, the run id for a
+        chained one. Items outside it are not read at all; an empty `only` is an empty list."""
         page = max(1, int(page))
         size = max(1, min(MAX_PAGE_SIZE, int(size)))
         with self._lock:
             ids = list(self._index)
+        if only is not None:
+            ids = [rid for rid in ids if REMEDIATION_PREFIX + rid in only]
+            chained_only: Collection[str] | None = [k for k in only if isinstance(k, str)
+                                                    and not k.startswith(REMEDIATION_PREFIX)]
+        else:
+            chained_only = None
         rows: list[tuple[RemediationState, str, bool]] = []
         for rid in ids:
             try:
                 rows.append((self._load(rid), rid, False))
             except (UnknownRemediation, BadRemediationId):
                 continue
-        for rid in self._chained_ids():
+        for rid in self._chained_ids(chained_only):
             data = read_json(self.chain_paths(rid).state)
             if isinstance(data, dict):
                 rows.append((RemediationState.from_dict(data), rid, True))

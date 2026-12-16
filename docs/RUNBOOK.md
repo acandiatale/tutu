@@ -308,7 +308,8 @@ module's `application.properties`. Runtime behaviour is never verified by sbmig;
    while a build, a rewrite or an LLM call runs (they have their own heartbeats). After 5 minutes of silence it writes
    a thread dump into the run directory.
 3. Thread dump on demand: create a file `dump-threads` in the run directory (`New-Item <run dir>\dump-threads
-   -ItemType File`) → `threads-<timestamp>.txt` within 2 s; or `GET /api/threads` on the web server; POSIX
+   -ItemType File`) → `threads-<timestamp>.txt` within 2 s; or `GET /api/threads` on the web server (refused with
+   403 while the registry of registrants is on, because the dump names every running run); POSIX
    `kill -USR1 <pid>`; Ctrl+Break in a Windows `sbmig run` console. Ask for the bottom ~15 lines of the run thread's
    block, not the file.
 

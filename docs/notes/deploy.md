@@ -161,3 +161,30 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   application must connect with a role of its own that is not a superuser** (a superuser passes row-level security
   and can run `COPY … TO PROGRAM`), and a backup then also needs the roles (`pg_dumpall --roles-only`; `pg_dump`
   does not write them).
+
+### The web pod connects to the PostgreSQL pod as a role of its own (2026-12-16, v2.1z-ei)
+- **The web pod connects to the PostgreSQL pod as a role of its own (2026-12-16, v2.1z-ei).** The registry of
+  who registered which run (docs/notes/web-ui.md, "A signed-on person sees only the runs they registered") is the
+  first user of the database of v2.1z-eh. Rules that are easy to break:
+  (1) **The settings live in 40's own `env:` and nowhere else**: `SBMIG_WEBDB_HOST=sbmig-db` and
+  `SBMIG_WEBDB_PASSWORD` from the Secret `sbmig-web-db` (key `PASSWORD`). Not in ConfigMap 20 (a key of its
+  compared groups must also be in 81) and not in 80 / 81: a build pod never connects. The names start with
+  `SBMIG_WEBDB_`, not `SBMIG_DB_` (Kubernetes derives `SBMIG_DB_*` variables from the Service `sbmig-db`), and
+  `env_pin_names` must not pick them up (`tests/deploy/test_registrant_manifest.py`).
+  (2) **40 ships with the separation ON** (the user's values ship active). 40 is `Recreate`: applying it without
+  the Secret removes the old web pod and leaves the new one in `CreateContainerConfigError`, so the page is down
+  until the Secret exists (measured on a throwaway k3s); the README gives the Secret step before the apply.
+  Removing the two entries switches it off. **An image built before this increment ignores the two entries**:
+  the pod runs, everybody sees every run, and the only sign is that no `registrants:` line is in the log and
+  the list has no 「… 님이 등록한 프로젝트만 보입니다.」 line. The README's check after the apply is that line.
+  (3) **The web role is not the administrator account.** `sbmig` (Secret `sbmig-db`) is the database's superuser
+  and is used only by an operator through `kubectl exec`; the web connects as `sbmig_web`, made with
+  `createuser -P` (the password is asked, never on a command line) and owner of the schema `sbmig_web`. The table
+  is created by the web application at its first connection.
+  (4) **The image needs the driver**: `pg8000` and what it depends on come through the PyPI proxy at image build
+  (`project.dependencies`, all pure-Python wheels). An image built before this increment has no driver.
+  (5) A backup now needs the roles too (`pg_dumpall --roles-only`), and the README's order for a restore into an
+  empty data folder is part of the contract with the operator: change it only after running it.
+  (6) Run folders made before the separation are deleted by the operator with one README line confined to the
+  run folder; that line must never reach the knowledge base folder or the Maven repository, and a test reads the
+  README for it.

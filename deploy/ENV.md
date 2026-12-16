@@ -211,8 +211,8 @@ kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             
 
 ## 10. PostgreSQL 파드(60)의 값
 
-`60-postgres.yaml` 의 `env` 에 적힌 값이다. sbmig 이 아니라 공식 postgres 이미지가 읽는다. sbmig 은 아직 이 DB 에 접속하지 않으므로 `sbmig-env` 와
-81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
+`60-postgres.yaml` 의 `env` 에 적힌 값이다. sbmig 이 아니라 공식 postgres 이미지가 읽는다. 이 DB 에는 웹 파드만 웹 전용 계정으로 접속한다(§11).
+`sbmig-env` 와 80, 81 틀에는 DB 값이 없다. 올리는 법과 운영은 README §8.
 
 | 변수 | 값 | 뜻 |
 |---|---|---|
@@ -223,3 +223,26 @@ kubectl -n agent exec deploy/sbmig -- python -m sbmig.cli llm-probe             
 
 Service `sbmig-db` 가 생긴 뒤에 뜨는 같은 namespace 의 파드에는 쿠버네티스가 `SBMIG_DB_SERVICE_HOST`, `SBMIG_DB_PORT`(값은 `tcp://<ip>:5432` 모양) 같은
 변수 8 개를 넣는다. sbmig 은 설정으로 쓰지 않고 환경 변수 대조에도 들어가지 않는다. `sbmig-env` 의 새 이름이 이것들과 겹치지 않게 한다.
+
+## 11. 등록자 기록 — 웹 파드(40)의 DB 접속
+
+SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 하는 값이다(README §9). **웹 파드만 읽는다**: 40 의 `env` 에 직접 적고, ConfigMap `sbmig-env`
+와 80, 81 틀에는 넣지 않는다. 환경 변수 대조(README §3)의 대상도 아니다. `SBMIG_WEBDB_HOST` 에 값이 있으면 켜지고, 켜면 SSO 로그인(§2 의 `SBMIG_SSO_` 줄)이
+켜져 있어야 한다. 값이 틀리면 웹 파드가 `WEBDB_CONFIG_INVALID: …` 로 뜨지 않는다(문장에는 변수 이름과 규칙만 있고 값은 없다).
+끄려면 40 에서 `SBMIG_WEBDB_HOST` 와 `SBMIG_WEBDB_PASSWORD` 두 항목을 지우고 apply 한다.
+이 기능이 없는 옛 이미지는 이 값들을 읽지 않는다(구분이 꺼진 채로 돈다). 켠 뒤에는 웹 파드 로그의 `registrants:` 줄을 꼭 확인한다(README §9).
+
+| 변수 | 40 의 값 | 기본값 | 뜻 |
+|---|---|---|---|
+| `SBMIG_WEBDB_HOST` | `sbmig-db` | (없음) → 꺼짐 | DB 주소. 60 의 Service 이름이다 |
+| `SBMIG_WEBDB_PORT` | (없음) | `5432` | 1~65535 |
+| `SBMIG_WEBDB_NAME` | (없음) | `sbmig` | DB 이름. `[A-Za-z0-9_]` 1~63 자 |
+| `SBMIG_WEBDB_USER` | (없음) | `sbmig_web` | 접속 계정. `[A-Za-z0-9_]` 1~63 자. 관리자 계정 `sbmig` 을 적지 않는다(README §9 "필요한 것") |
+| `SBMIG_WEBDB_PASSWORD` | Secret `sbmig-web-db` 의 `PASSWORD` | (없음) | 접속 계정의 비밀번호. 켜면 꼭 있어야 한다. ConfigMap 이나 이미지에 두지 않는다. 바꾸는 법은 README §9 "웹 계정의 비밀번호 바꾸기" |
+| `SBMIG_SSO_PERSON_ITEM` | (주석) | `1` | SSO 답(validcheck)에서 로그인한 사람의 사용자 ID 가 몇 번째 항목인지. 판정 항목 다음부터 센다(1~99). 다를 때만 40 의 주석을 풀고 번호를 적는다. 몇 번째인지는 로그의 `sso user:` 줄(§2 `SBMIG_SSO_USER_FIELDS`)에서 본다 |
+
+| Secret | 키 | 뜻 |
+|---|---|---|
+| `sbmig-web-db` | `PASSWORD` | 웹 계정 `sbmig_web` 의 비밀번호. 계정을 만들 때 정한 값과 같아야 한다. 없으면 웹 파드가 `CreateContainerConfigError` 로 뜨지 않는다 |
+
+`SBMIG_DB_` 로 시작하는 이름은 쓰지 않는다. 쿠버네티스가 Service `sbmig-db` 에서 그 모양의 변수를 만든다(§10).

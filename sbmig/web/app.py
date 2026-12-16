@@ -99,6 +99,13 @@ Access:
 * company SSO (`sbmig.web.sso`, env `SBMIG_SSO_*`): when switched on it is the ONLY door. `TokenGuard` runs with
   token=None / open_network=True (its cross-site refusal stays), `SsoGuard` is outermost and handles `/valid`;
   `SBMIG_WEB_TOKEN` / `SBMIG_WEB_OPEN` do not open anything then, loopback clients are not exempt.
+* registry of registrants (`sbmig.web.registrants`, env `SBMIG_WEBDB_*`, v2.1z-ei; needs SSO, else the start is
+  refused with `RegistrantsConfigError`): `SsoGuard` puts the signed-on person into `scope["sbmig.person"]` (a valid
+  session without one gets 403 `no_person`), `RegistrantGuard` (`sbmig.web.registrant_guard`, just inside
+  `SsoGuard`) answers every `/api/runs/<id>…` and `/api/remediations/<id>…` that is not the person's with one 404
+  `{"error": "unknown run"}`; `GET /api/runs` lists only the person's runs and gains `"person"`; `POST /api/runs`
+  asks the registry before reading the body and records the registrant right after the run id is claimed; the
+  registry unreachable = 503 `registry_unavailable` (never "show everything"). Unset: nothing of this exists.
 """
 from __future__ import annotations
 
@@ -125,8 +132,17 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sbmig.core.config import PACKAGE_ROOT, load_dotenv_files
 
+from . import registrants as registry
 from .contract import zip_download_name
 from .jsonsafe import FiniteJSONResponse, finite_dumps
+from .registrants import (
+    PERSON_SCOPE_KEY,
+    REMEDIATION_PREFIX,
+    Registrants,
+    RegistrantSettings,
+    RegistryUnavailable,
+    remediation_key,
+)
 from .runs import (
     DOWNLOAD_NAMES,
     RUN_ID_RE,
@@ -156,6 +172,9 @@ _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 ADMIN_PAGE = "admin.html"          # GET /admin이 보여 주는 관리자 페이지(static/admin.html)
 # 사이트 토큰 검사에서 페이지로 다루는 주소. ?token= 뒤 이동과 안내 HTML은 이 주소에만 적용된다
 PAGE_PATHS = ("/", "/index.html", "/admin")
+# 등록자 기록을 켰을 때 스레드 덤프를 거절하는 문장. 덤프는 실행 중인 모든 실행의 id를 보여 준다
+THREADS_REFUSED = ("the thread dump is not served while the registry of registrants is on (it names every running "
+                   "run): send SIGUSR1 to the server process instead")
 
 
 def _ip_is_loopback(addr: str) -> bool:
@@ -466,16 +485,25 @@ async def _stream(events: Iterator[tuple[str, Any]]) -> AsyncIterator[bytes]:
 def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int | None = None,
                token: str | None = None, default_configs: list[str] | None = None,
                open_network: bool | None = None, mode: str | None = None, job_client: Any = None,
-               max_parallel: int | None = None, sso_transport: Any = None) -> FastAPI:
+               max_parallel: int | None = None, sso_transport: Any = None, registrants: Any = None) -> FastAPI:
     """웹 앱을 만든다. 실행 관리자, 업로드 상한, 토큰, 라우트, 정적 파일, 시작과 종료 처리를 구성한다.
     - 인자가 None이면 환경 변수를 쓴다. ``token``은 ``SBMIG_WEB_TOKEN``, ``open_network``는 ``SBMIG_WEB_OPEN``이다
     - ``default_configs``는 ``SBMIG_WEB_CONFIGS``, ``max_parallel``은 ``SBMIG_JOB_MAX_PARALLEL``이다
     - 토큰 없이 열린 모드로 시작하면 WARNING을 한 번 남긴다
     - ``SBMIG_SSO_*``로 SSO를 켜면 SSO 로그인만 접근을 허용한다. 설정이 틀리면 SsoConfigError를 던진다
-    - ``sso_transport``는 테스트가 SSO 서버 대신 넣는 httpx 전송이다"""
+    - ``sso_transport``는 테스트가 SSO 서버 대신 넣는 httpx 전송이다
+    - ``SBMIG_WEBDB_HOST``가 있으면 등록자 기록을 켠다. 로그인한 사람은 자기가 등록한 실행만 본다
+    - ``registrants``는 테스트가 넣는 등록자 기록이다. SSO 없이 켜면 RegistrantsConfigError를 던진다"""
     load_dotenv_files()        # 서버 시작 변수(SBMIG_MAX_UPLOAD_MB 등)는 .env에 있어도 된다. 셸 값이 우선한다
     # SSO 설정은 실행 관리자를 만들기 전에 검사한다. 틀리면 서버를 띄우지 않는다
     sso_settings = SsoSettings.from_env()
+    # 등록자 기록 설정도 먼저 검사한다. 로그인한 사람이 없으면 등록자를 알 수 없으므로 SSO 없이는 켤 수 없다
+    store = registrants
+    if store is None:
+        reg_settings = RegistrantSettings.from_env()
+        store = Registrants(reg_settings) if reg_settings is not None else None
+    if store is not None and sso_settings is None:
+        raise registry.sign_on_required()
     if default_configs is None:
         default_configs = [c.strip() for c in os.environ.get(CONFIGS_ENV, "").split(",") if c.strip()]
     mgr = RunManager(Path(out_dir), Path(repo_root), default_configs=default_configs, mode=mode, job_client=job_client,
@@ -521,13 +549,35 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             log.warning("sbmig web UI is open to the network WITHOUT a token (%s): anyone who reaches it can download "
                         "result.zip (company source) and upload poms whose plugins Maven runs here — trusted intranet only",
                         OPEN_ENV)
+        if store is not None:
+            await _start_registry()
         yield
         if sso_client is not None:
             await sso_client.aclose()
+        if store is not None:
+            await run_in_threadpool(store.close)
         # 조치를 먼저 정리한다. 뒤의 RunManager.shutdown이 남은 Maven을 종료하기 때문이다
         log.info("remediations shut down: %s", rem_mgr.shutdown())
         info = mgr.shutdown()
         log.info("sbmig web UI shut down: %s", info)
+
+    async def _start_registry() -> None:
+        # 시작할 때 한 번 접속해 본다. 닿지 않아도 서버는 뜨고, 등록자 기록이 필요한 요청만 거부한다
+        # 시작 줄에는 호스트, 포트, 데이터베이스, 계정만 남긴다. 비밀번호는 describe에 없다
+        settings_obj = getattr(store, "_settings", None)
+        what = settings_obj.describe() if isinstance(settings_obj, RegistrantSettings) else type(store).__name__
+        log.info("registrants: registry on (%s, person = answer item %d)", what, sso_settings.person_item)
+        try:
+            ready = await run_in_threadpool(store.start)
+        except Exception as e:  # noqa: BLE001 - start는 예외를 던지지 않는다. 던져도 서버는 띄우고 요청만 거부한다
+            ready, why = False, type(e).__name__
+        else:
+            why = "the registrants WARNING above names the exception class and the SQLSTATE"
+        if ready:
+            log.info("registrants: ready")
+        else:
+            log.warning("registrants: not reachable at start (%s): requests that need it are refused until it "
+                        "answers", why)
 
     app = FastAPI(title="sbmig", summary="JDK 21 + Spring Boot 4.1 migration agent — web UI", lifespan=lifespan)
     app.state.manager = mgr
@@ -536,6 +586,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
     app.state.token_required = bool(token)
     app.state.open_network = bool(open_network and not token)
     app.state.sso = None
+    app.state.registrants = store
     if sso_settings is None:
         app.add_middleware(TokenGuard, token=token, open_network=open_network)
     else:
@@ -544,8 +595,23 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         app.state.token_required = False
         app.state.open_network = False
         app.add_middleware(TokenGuard, token=None, open_network=True)
-        app.state.sso = SsoChecker(sso_settings, sso_client)
-        app.add_middleware(SsoGuard, settings=sso_settings, checker=app.state.sso, page_paths=PAGE_PATHS)
+        if store is not None:
+            # 등록자 검사는 SsoGuard 바로 안쪽에 둔다. 남의 실행 주소는 다른 어떤 처리보다 먼저 같은 404로 답한다
+            from sbmig.remediations.service import BadRemediationId
+
+            from .registrant_guard import RegistrantGuard
+
+            def _remediation_key(rid: str) -> str | None:
+                # 이관에 이어서 실행한 조치는 그 실행 id로, 단독 조치는 rem: 접두사를 붙여 찾는다
+                try:
+                    return rid if rem_mgr.is_chained(rid) else remediation_key(rid)
+                except BadRemediationId:
+                    return None
+
+            app.add_middleware(RegistrantGuard, registrants=store, remediation_key=_remediation_key)
+        app.state.sso = SsoChecker(sso_settings, sso_client, with_person=store is not None)
+        app.add_middleware(SsoGuard, settings=sso_settings, checker=app.state.sso, page_paths=PAGE_PATHS,
+                           person_required=store is not None)
         install_access_log_filter()
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(create_remediation_router(rem_mgr))
@@ -582,7 +648,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
 
     # 실행 목록과 함께 동시 실행 현황을 반환한다. 화면이 슬롯 부족 알림과 대기 순번을 보여 줄 때 쓴다
     @app.get("/api/runs")
-    def runs(days: str | None = None, keep: str | None = None) -> Any:
+    def runs(request: Request, days: str | None = None, keep: str | None = None) -> Any:
         # 최근 며칠 안의 실행만 보낸다. 음이 아닌 정수만 받는다. 0이나 생략이면 전체를 보낸다
         n = 0
         if days is not None:
@@ -591,12 +657,27 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             n = int(days)
         if keep is not None and not RUN_ID_RE.match(keep):
             return JSONResponse({"error": "bad run id in keep"}, status_code=400)
-        return {**mgr.list_recent(n, keep), "parallel": mgr.parallel()}
+        if store is None:
+            return {**mgr.list_recent(n, keep), "parallel": mgr.parallel()}
+        # 등록자 기록을 켜면 로그인한 사람이 등록한 실행만 본다. 남의 실행은 상태도 읽지 않는다
+        person = request.scope.get(PERSON_SCOPE_KEY)
+        if not person:
+            return _no_person()
+        try:
+            keys = store.keys_of(person)
+        except RegistryUnavailable:
+            return _registry_unavailable()
+        only = frozenset(k for k in keys if not k.startswith(REMEDIATION_PREFIX))
+        return {**mgr.list_recent(n, keep if keep in only else None, only=only), "parallel": mgr.parallel(),
+                "person": person}
 
     @app.get("/api/threads", response_class=PlainTextResponse)
-    def threads() -> str:
+    def threads() -> Any:
         """모든 스레드의 스택을 문자열로 반환하고 ``<out>/threads-<ts>.txt``에도 기록한다.
-        Windows에는 SIGUSR1이 없다. 그래서 멈춘 위치를 확인할 때 쓴다."""
+        Windows에는 SIGUSR1이 없다. 그래서 멈춘 위치를 확인할 때 쓴다.
+        등록자 기록을 켜면 내주지 않는다. 스레드 이름에 모든 사람의 실행 id가 들어 있기 때문이다."""
+        if store is not None:
+            return JSONResponse({"error": THREADS_REFUSED}, status_code=403, headers={"Cache-Control": "no-store"})
         from sbmig.core.diag import dump_threads, thread_dump_text
         p = dump_threads(mgr.out_dir)
         return (f"# written to {p}\n" if p else "") + thread_dump_text()
@@ -625,6 +706,23 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         if fw_problem is not None:
             return JSONResponse({"error": str(fw_problem), "message_ko": fw_problem.message_ko,
                                  "field": "framework_mode"}, status_code=400)
+        # 등록자 기록을 켜면 본문을 받기 전에 물을 수 있는지 확인한다. 등록자를 적지 못할 업로드는 받지 않는다
+        on_claim = None
+        claimed: list[str] = []           # 등록자를 적으려고 한 실행 id. 시작하지 못하면 그 기록을 지운다
+        started = False
+        if store is not None:
+            person = request.scope.get(PERSON_SCOPE_KEY)
+            if not person:
+                return _no_person()
+            try:
+                await run_in_threadpool(store.ping)
+            except RegistryUnavailable:
+                return _registry_unavailable()
+
+            def on_claim(run_id: str, _person: str = person) -> None:
+                # 실행 id를 차지한 바로 뒤, 실행을 시작하기 전에 등록자를 적는다. 실패하면 실행 폴더가 지워진다
+                claimed.append(run_id)
+                store.record(run_id, _person)
         length = request.headers.get("content-length")
         if max_upload and length and length.isdigit() and int(length) > max_upload:
             return too_large()
@@ -658,10 +756,14 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             # configs를 주지 않으면 서버 기본값을, 빈 값을 주면 default.yml만 쓴다
             cfgs = mgr.default_configs() if configs is None else [c for c in configs.split(",") if c]
             # 설정 읽기, zip 풀기, 오케스트레이터 생성은 블로킹 작업이라 스레드풀에서 실행한다. 잘못된 요청은 400이다
+            claim = {} if on_claim is None else {"on_claim": on_claim}
             try:
                 rid = await run_in_threadpool(lambda: mgr.start_file(tmp, name, cfgs, stop_after or None,
                                                                      llm_provider or None, flow, project,
-                                                                     framework_mode=framework_mode))
+                                                                     framework_mode=framework_mode, **claim))
+                started = True
+            except RegistryUnavailable:
+                return _registry_unavailable()
             except FrameworkModeError as e:
                 return JSONResponse({"error": str(e), "message_ko": e.message_ko, "field": "framework_mode"},
                                     status_code=400)
@@ -670,6 +772,20 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             return FiniteJSONResponse({"run_id": rid, "status": mgr.status(rid)}, status_code=202)
         finally:
             tmp.unlink(missing_ok=True)        # start_file이 실행 id 아래로 옮겼으면 이미 없다
+            if claimed and not started:
+                await run_in_threadpool(_forget_unstarted, claimed[-1])
+
+    def _forget_unstarted(run_id: str) -> None:
+        """등록자를 적은 뒤 시작하지 못한 실행의 기록을 지운다. 실행 폴더가 남아 있으면 지우지 않는다.
+
+        Best effort: a failure is a DEBUG line with the run id and the exception class only. A row whose folder still
+        exists is kept, so a run can never go on without its registrant."""
+        try:
+            if (Path(mgr.out_dir) / run_id).exists():
+                return
+            store.forget(run_id)
+        except Exception as e:  # noqa: BLE001 - 지우지 못해도 업로드의 답은 바뀌지 않는다
+            log.debug("registrants: the row of the unstarted run %s was not removed (%s)", run_id, type(e).__name__)
 
     @app.get("/api/runs/{run_id}")
     def status(run_id: str) -> JSONResponse:
@@ -711,6 +827,14 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         return FileResponse(path, media_type=SERVED_FILES[name], headers={"Cache-Control": "no-store"},
                             filename=shown if attach else None,
                             content_disposition_type="attachment" if attach else "inline")
+
+    def _no_person() -> JSONResponse:
+        from .registrant_guard import no_person
+        return no_person()
+
+    def _registry_unavailable() -> JSONResponse:
+        from .registrant_guard import registry_unavailable
+        return registry_unavailable()
 
     @app.exception_handler(HTTPException)
     async def _http_error(_: Request, exc: HTTPException) -> JSONResponse:
