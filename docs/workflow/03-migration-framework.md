@@ -47,7 +47,7 @@
   ├ 옮겨 쓰기 (convert)             Orchestrator._convert_port            빌드가 통과한 전환 실행만
   ├ XML 빈 → Java 설정              Orchestrator._bean_java               이번 실행이 만든 애플리케이션 클래스가 있을 때
   ├ 라이브러리 마무리, 버전 정리 (02) 줄인 범위는 둘 다 안 함, 업그레이드한 실행은 버전 정리만
-  └ 임시 루트 pom 지우기            Orchestrator._remove_generated_root   구조를 유지하는 실행
+  └ 임시 루트 pom 지우기            Orchestrator._end_generated_root      구조를 유지하는 실행
 Orchestrator._finalize (02)        다른 점: 보완 파일 확인, 프레임워크 라이브러리 줄, conversion_complete
 ```
 
@@ -458,7 +458,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 | 1 | `Orchestrator._step_framework_upgrade` | `sbmig/loop/orchestrator.py` | 단계 전체다. 실패하면 레시피가 남긴 상태로 되돌리고 `_RunAborted`로 실행을 끝낸다. |
 | 1.1 | `Orchestrator._asis_poms` | `sbmig/loop/orchestrator.py` | 지금 트리의 pom마다 as-is 스냅샷 커밋의 바이트를 읽는다. 프로젝트가 고정한 버전과 레시피가 쓴 버전을 구별하는 데 쓴다. |
 | 1.2 | `generated_root_option` | `sbmig/loop/upgrade.py` | 결과 전에 지울 임시 루트 pom이 있으면 그 경로를 옵션으로 넘긴다. 업그레이드는 그 pom을 고치지도 보고하지도 않는다. |
-| 1.2.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 접수가 만든 루트 pom이 모듈 하나만 나열하고, 범위가 `jdk-jakarta`이며 `convert`가 아니면 True다. |
+| 1.2.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 접수가 만든 루트 pom이 최상위 pom 하나를 나열하고(프로필 안에서만 나열된 모듈은 세지 않는다), 범위가 `jdk-jakarta`이며 `convert`가 아니면 True다. |
 | 1.3 | `upgrade_project` | `sbmig/fwupgrade/pipeline.py` | 트리 전체의 편집 목록을 만든다. 파일에는 쓰지 않는다. 아래 9절이 안을 설명한다. |
 | 1.4 | `check_result` | `sbmig/fwupgrade/pipeline.py` | 쓰기 전에 부품 사이의 약속(벽)을 확인한다. 문제가 하나라도 있으면 실패다. |
 | 1.5 | `Orchestrator._upgrade_apply_and_commit` | `sbmig/loop/orchestrator.py` | 편집을 쓰고 업그레이드 커밋을 만든다. 쓰기 전에 바뀔 파일을 모두 실행 폴더에 복사해 둔다. |
@@ -498,7 +498,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 |---|---|---|---|
 | 1 | `upgradable_summary` | `sbmig/fwupgrade/pipeline.py` | 다시 판단한다. 프레임워크가 아니거나 올릴 것이 없으면 `upgraded=False`와 이유를 돌려준다. |
 | 2 | `core_published` | `sbmig/fwupgrade/pomplan.py` | core 아티팩트에 대상 버전 릴리스가 없으면 아무것도 바꾸지 않고 `REMOVED_MODULE` 항목만 남긴다. |
-| 3 | `read_tree` | `sbmig/fwupgrade/modules.py` | 루트 pom에서 `<modules>`를 따라 pom을 모두 읽는다. 임시 루트 pom이면 그것이 나열한 pom이 루트 자리에 선다. |
+| 3 | `read_tree` | `sbmig/fwupgrade/modules.py` | 루트 pom에서 `<modules>`를 따라 pom을 모두 읽는다. 임시 루트 pom이면 그것이 처음 나열한 pom(최상위 pom)이 루트 자리에 선다. |
 | 4 | `_survey_xml` | `sbmig/fwupgrade/pipeline.py` | 계획 전에 트리의 모든 `.xml`을 한 번 읽어 이름 바꾸기 범위와 프로젝트 클래스를 정한다. |
 | 5 | `_web_module` | `sbmig/fwupgrade/pipeline.py` | `web.xml`이 있는 모듈마다 웹 모듈을 Boot 애플리케이션으로 바꾼다. 읽지 못한 `web.xml`은 오류다(반쪽 웹 모듈은 원본보다 나쁘다). |
 | 5.1 | `parse_web_xml` | `sbmig/analyze/webxml.py` | `web.xml`의 서블릿, 필터, 리스너, context-param을 읽는다. |
@@ -688,17 +688,19 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 
 ### 13.1 접수가 만든 루트 pom 지우기
 
-**언제 도는지.** 루트 pom이 없어 접수가 집계 pom을 만들었고, 그 pom이 모듈 하나만 나열하며, 프로젝트 구조를 유지하는 실행(범위
+**언제 도는지.** 루트 pom이 없어 접수가 집계 pom을 만들었고, 그 pom이 최상위 pom 하나를 나열하며(프로필 안에서만 나열된 모듈은 세지 않는다), 프로젝트 구조를 유지하는 실행(범위
 `jdk-jakarta`, `convert`가 아님)일 때다. 결과에 sbmig가 만든 루트 pom을 넣지 않기 위해서다. `Orchestrator.step_finish`의 끝에서
 한 번(이어지는 취약점 조치보다 먼저), 중단하거나 멈춘 실행은 `Orchestrator._finalize`의 처음에서 한 번 부른다. 이 뒤에는 어떤
 단계도 루트에서 Maven을 실행하면 안 된다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
+| 0 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 실행마다 한 번, 아래 1과 2를 이 순서로 부른다. |
 | 1 | `Orchestrator._remove_generated_root` | `sbmig/loop/orchestrator.py` | 조건이 맞으면 루트 `pom.xml`을 지우고 `finalize: generated root pom removed (<module>)`로 커밋한다. 실행마다 한 번이다. |
 | 1.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 위의 조건을 본다. 업그레이드 파이프라인도 같은 답을 쓴다(8.3절의 1.2). |
 | 1.2 | `Orchestrator._root_keep_reason` | `sbmig/loop/orchestrator.py` | 남겨야 할 이유를 찾는다. 루트나 모듈 pom이 없거나, 어떤 pom이 루트 pom을 부모로 쓰거나, `<modules>`가 바뀌었으면 남긴다. |
 | 1.3 | `Orchestrator._prefetch_before_removal` | `sbmig/loop/orchestrator.py` | 루트에서 실행해야 하는 Maven 호출의 결과를 지우기 전에 받아 둔다. |
+| 2 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 접수가 치워 둔 프로필의 모듈 목록을 마무리한다. 루트 pom을 지웠으면 올린 글자 그대로 되돌리고(`finalize: profile module lists put back (…)`), 루트 pom이 남으면 되돌리지 않는다. 02 문서 9.4절. |
 
 **읽는 것 / 쓰는 것.** 저널 `aggregator_removed` {`path`, `modules`} 또는 `aggregator_kept` {`why`}. 플래그 `aggregator-removed`.
 접수의 집계 pom 줄이 지웠다는 줄로 바뀌고 `report.project_name`이 최상위 pom의 artifactId가 된다. 커밋에 실패하면 파일을

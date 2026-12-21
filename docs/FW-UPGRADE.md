@@ -539,7 +539,8 @@ two parts is rendered as one sub-bullet per part.
 
 1. **Intake** (`Orchestrator._intake_upgrade`, after the step that makes sure a root pom exists; a root pom that
    intake generated for a single top pom such as `APP/pom.xml` is only read for its modules and removed again
-   after the run's last build, `docs/INTERFACES.md` "v2.1z-co"): availability,
+   after the run's last build, `docs/INTERFACES.md` "v2.1z-co"; the modules that top pom lists only inside
+   profiles are listed by the generated root too and do not count as top poms, "v2.1z-em"): availability,
    rules, `pipeline.upgradable_summary`, the facts (target version). No edit, also in a dry run, which plans like
    a real run. Journal `framework_upgrade_planned`, or `framework_upgrade_skipped` /
    `framework_upgrade_unavailable`.

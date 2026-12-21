@@ -270,7 +270,7 @@ changed public signature of code that was carried over. JSP / JS / CSS / images 
 | router URL | `/api/{service name without -service, as written}/{transition}` |
 
 **The project's pom** (`sbmig.loop.convert.read_names`, docs/INTERFACES.md "v2.1z-dq", part 2): `<upload root>/pom.xml`
-when it is a regular file (the root pom). Otherwise the project's top pom: the poms no other pom lists as a module,
+when it is a regular file (the root pom). Otherwise the project's top pom: the poms no other pom lists as a module (in a tree without a root pom a `<module>` inside a profile is a listing too),
 stray IDE copies left out, ordered by depth then path (`sbmig.analyze.aggregator.top_poms`); one top pom is that one,
 several give the one that aggregates other poms when exactly one of them does (the rule intake's generated root pom
 follows). When that gives none, a top pom whose folder holds nothing but the pom is left out if that decides it

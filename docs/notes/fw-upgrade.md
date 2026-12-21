@@ -80,7 +80,10 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   migration, mode `convert`, a dry run, a tree with several top poms, a run stopped before a plan exists keep it;
   so does a root that a pom names as `<parent>` or whose `<modules>` were changed during the run
   (`aggregator_kept`). Commit `finalize: generated root pom removed (<dir>)`, flag `aggregator-removed`, journal
-  `aggregator_removed`; the report's name becomes the top pom's artifactId. Rules that are easy to break:
+  `aggregator_removed`; the report's name becomes the top pom's artifactId. Since v2.1z-em the top poms are counted without the
+  modules only profiles list (`docs/notes/restructure.md`), so `APP/pom.xml` plus its profile modules is a
+  single top pom; after the removal the profile lists that intake set aside are put back. Rules that are easy
+  to break:
   (1) the removal happens at the end of the last phase step, because the chained remediation runs BEFORE
   `_finalize` in the graph engine; (2) nothing may start Maven at the root afterwards: the javax inventory is
   taken just before the file goes (the first cut lost `javax-api-on-classpath` in every removed run), and a new

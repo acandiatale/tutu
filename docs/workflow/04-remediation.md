@@ -100,7 +100,7 @@
 |---|---|---|---|
 | 1 | `Orchestrator.step_remediation` | `sbmig/loop/orchestrator.py` | 빌드 대상과 뺄 pom을 정하고 `chain.run_only`를 부른다. 상태가 `SUCCEEDED`일 때만 실행이 성공이다. |
 | 1.1 | `Orchestrator._remediation_scope` | `sbmig/loop/orchestrator.py` | 맨 위 `pom.xml`이 있으면 빈 목록 둘(루트에서 한 번)을 돌려준다. 없으면 이관과 같은 답을 쓴다. |
-| 1.1.1 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 이관이 만들 루트 pom의 계획이다. `modules`가 빌드 대상, `pom_only`와 `excluded`가 뺄 pom이다. |
+| 1.1.1 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 이관이 만들 루트 pom의 계획이다. `modules`가 빌드 대상, `pom_only`와 `excluded`가 뺄 pom이다. 프로필 안에서만 나열된 모듈도 `modules`에 들어 있고, 좌표가 같아 넣지 않은 pom(`profile_skipped`)의 폴더도 빌드 대상이다. |
 | 1.1.2 | `Orchestrator._remediation_unlisted` | `sbmig/loop/orchestrator.py` | 계획이 없으면(따로 사는 서비스들) 어떤 `<modules>`에도 없는 pom의 폴더를 대상으로 한다. |
 | 1.2 | `Orchestrator._remediation_source` | `sbmig/loop/orchestrator.py` | 올린 ZIP을 그대로 넘긴다. ZIP이 아니면 프로젝트 폴더를 넘긴다. |
 | 2 | `run_only` | `sbmig/remediations/chain.py` | 기존 상태, 준비, 점유를 보고 `_start_only`를 부른다. 준비가 안 됐으면 `RemediationNotReady`를 던진다. 던지는 예외는 이것뿐이다. |

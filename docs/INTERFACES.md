@@ -15876,3 +15876,79 @@ No setting, no endpoint and no file name changes. What a run writes differently:
   English run report has one line for the left-out poms and one for their declarations. A tree with a pom at its
   top that meets none of this renders byte for byte as before.
 - Images: both must be rebuilt (`sbmig/**` changed; `sbmig version` changes).
+
+## v2.1z-em — a tree without a root pom whose aggregator lists its modules only inside profiles
+
+No setting and no endpoint changes. A tree with a root `pom.xml`, and a tree without a root pom that has no
+profile `<modules>`, run as before, byte for byte (one exception: the reactor dedupe's notes, below). What a
+run on such a tree does and writes:
+
+- **Reading** (`aggregator.plan_aggregator`, trees without a root pom only): a `<module>` inside ANY
+  `<profile>` is a listing. The pom it names is not a top pom, and the generated root lists it after the top
+  poms (`AggregatorPlan.profile_modules`, `profile_listings`). A pom whose `groupId:artifactId` equals one
+  already reached is not listed (`profile_skipped`, reason `same coordinates as <pom>`).
+- **For the run no profile lists modules** (`aggregator.set_aside_profile_modules`,
+  `sbmig/analyze/profile_modules.py`): in every pom of the closure (the top poms and what they reach through
+  main and profile `<modules>`) each profile `<modules>` element that holds a `<module>` is replaced, in the
+  file's text, by one comment `<!--sbmig:profile-modules <the element>-->` (the base64 form
+  `<!--sbmig:profile-modules:b64 …-->` when the element holds `--` or ends with `-`). The bytes outside the
+  element, the encoding, the line ends and a byte order mark are kept; the profile itself stays. The edit is
+  part of the intake commit `intake: generated root aggregator pom (…)`. Record: `logs/profile-modules.json`
+  (`pom`, `profiles`, `elements`, `encoding` per pom). All or nothing: when one profile `<module>` cannot be
+  followed (it holds `${`, leaves the project, names no pom) or one pom cannot be edited safely (it does not
+  decode and encode back byte for byte, is over 8 MiB, the element is not found or does not round-trip, a
+  marker is already in it, a write fails), nothing is set aside, the tree is read as before this increment,
+  and the hand-over says
+  `the modules listed only inside profiles were not followed ({why}): the tree is read as before this was possible, and a pom only a profile lists is treated as a pom nothing lists`
+  (journal `profile_modules_not_set_aside` `{pom, why}`). A profile `<modules>` without a `<module>` is left
+  alone and is no problem.
+- **Journal `aggregator_generated`** gains `profile_modules`, `profile_skipped` and `set_aside`
+  (`[{pom, profiles}]`), each only when not empty. The hand-over line of the generated root ends
+  `; listed only inside profiles: <pom> (<ids>): <dirs> — the root aggregator pom lists them too, and while sbmig runs those profile lists are set aside, so each module is built once whatever profile is active`
+  and, for such a plan, no longer holds `; the as-is build of each module stays as it was`. A skipped pom:
+  `poms left out of the generated root ({poms}): {why}; they were not built in this run`.
+- **The ending** (`Orchestrator._end_generated_root`, once per run, at the end of `step_finish` and at the top
+  of `_finalize`): first `_remove_generated_root` (the root javax inventory is taken before the file goes,
+  while the lists are still set aside), then the lists by what is true at that moment
+  (`_end_profile_modules`):
+  - the root is gone, or the run started no plan step, or it is a dry run: every element is put back exactly
+    (`aggregator.put_back_profile_modules`; a comment that a step dropped is inserted into the profile with
+    that id from the record). Commit `finalize: profile module lists put back (<poms>)`, journal
+    `profile_modules_put_back` `{poms, inserted, gone, left}` plus `why` for the two early endings. A pom that
+    could not be restored: flag `profile-modules-not-restored` and the FIRST hand-over line
+    `sbmig set the <modules> of profiles aside for this run and could not put them back in {poms}: put the element recorded in logs/profile-modules.json back into each profile before you build`.
+  - the root is still in the tree otherwise (a full migration, several top poms, a kept root, a removal that
+    failed): nothing is put back, because next to a root that lists those modules a profile that is on by
+    itself would list them twice. Each comment becomes
+    `<!-- the root pom.xml lists the modules this profile listed (sbmig) -->`. Commit
+    `finalize: profile module lists stay out, the root pom lists those modules (<poms>)`, journal
+    `profile_modules_moved` `{poms, profiles, modules, nowhere, gone, left}`, and one hand-over line per pom,
+    read from the FINAL root file:
+    `sbmig took the <modules> lists out of the profiles ({ids}) of {pom}, because Maven stops when a module is listed twice (duplicated in the reactor): the root pom.xml lists {dirs} from now on; build from the project root; a build from {module} with one of those profiles no longer reaches them`
+    (without the clause about the root when it lists none of them), ending
+    `; no pom lists {nowhere} now: add them to the root pom.xml if they must be built` when an entry is
+    listed by no pom.
+- **A generated root that goes** ("v2.1z-co"): its top poms are counted without the profile modules, so one
+  top pom plus profile modules is still removed at the end. Its line:
+  `no pom.xml at the project root: sbmig used a temporary root pom listing {module} and the modules listed only inside profiles ({dirs}) for this run, then removed it and put those profile lists back as they were; the result keeps the project's own structure, build it from {module} as before, with the profile or profiles that list those modules ({ids})`.
+  Journal `aggregator_removed.modules` holds the whole list. The upgrade's stand-in for the root is the first
+  pom the generated root lists. After such a removal the verify step counts one build per folder of that
+  list, which is what a chained remediation builds (`graph.engine.migration_build_targets`).
+- **A root that stays next to a pom that still lists its folders inside a profile** (a pom outside the
+  closure):
+  `the root pom.xml lists {dirs}, which {pom} lists only inside profiles ({ids}): build from the project root without those profiles, or from {module} with one of them as before; a build from the root with one of those profiles lists the modules twice and Maven stops (duplicated in the reactor)`,
+  plus
+  `; profile {ids} is active by default, so a plain build from the root lists them twice too: build from {module} as before, or remove them from the root pom.xml`.
+- **A remediation-only run** on such a tree edits nothing; its build targets are the plan's modules plus the
+  folders of the skipped poms.
+- **Reactor dedupe** (`aggregator.reactor_duplicates`, every tree): a module that one pom lists with the same
+  text in several blocks is one listing when no other pom lists it, and a module whose every listing comes
+  from `activeByDefault` profiles of one pom is not noted. Such trees got a
+  `building with -P<id> lists <module> twice` note or an edit before.
+- **Readers of a set-aside pom**: `packaged.layout_evidence` and `report.changes.collect_code_changes` read
+  it as uploaded (the lists put back in memory), so the packaging check's trigger and the Korean report's
+  list of edited files do not see the comment.
+- Every new hand-over sentence has its Korean pattern (`sbmig/report/i18n.py`); the flag has its glossary
+  line in both layouts.
+- Fixtures: `rootless-profile-modules`, `rootless-profile-active`, `fw-upgrade-profile-modules`.
+- Images: both must be rebuilt (`sbmig/**` changed; `sbmig version` changes).

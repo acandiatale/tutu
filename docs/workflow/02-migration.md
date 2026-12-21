@@ -97,7 +97,8 @@ dry-run이면 setup 훅을 부르지 않는다.
 | 8 | `Orchestrator._intake_layout` | `sbmig/loop/orchestrator.py` | pom 구성을 첫 Maven 호출 전에 정리한다. 아래 8.1부터 8.6까지 이 순서로 돈다. |
 | 8.1 | `find_stray_pom_copies` | `sbmig/analyze/pom_parser.py` | IDE 출력이나 백업 폴더에 복사된 pom을 찾는다. 그 폴더는 `Workspace.ignored_dirs`에 들어가 이후 모든 검사에서 빠진다. |
 | 8.2 | `ear_without_modules` | `sbmig/analyze/aggregator.py` | 모듈이 트리에 없는 EAR 루트면 사유를 돌려준다. 그러면 플래그 `ear-without-modules`로 중단한다. |
-| 8.3 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom 없이 형제 pom만 있으면 어떤 모듈을 묶을지 정한다. 연결되지 않은 pom은 빼고 이름을 남긴다. |
+| 8.3 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom 없이 형제 pom만 있으면 어떤 모듈을 묶을지 정한다. 연결되지 않은 pom은 빼고 이름을 남긴다. 프로필 안에서만 나열된 모듈도 묶는다. |
+| 8.3.1 | `set_aside_profile_modules` | `sbmig/analyze/aggregator.py` | 프로필 안의 `<modules>` 요소를 실행하는 동안 주석으로 치워 둔다. 하나라도 안전하게 치울 수 없으면 아무것도 치우지 않고 예전처럼 읽는다. |
 | 8.4 | `write_aggregator` | `sbmig/analyze/aggregator.py` | 생성한 루트 aggregator pom을 쓴다. 커밋 `intake: generated root aggregator pom (…)`, 플래그 `aggregator-generated`. |
 | 8.5 | `dedupe_reactor` | `sbmig/analyze/aggregator.py` | reactor에 두 번 닿는 모듈의 중복 `<module>` 줄을 지운다. 플래그 `reactor-duplicate-removed`. |
 | 8.6 | `strip_deploy_extensions` | `sbmig/analyze/build_extensions.py` | 배포 전송 전용 build extension을 지운다. 목록은 `knowledge/libraries/build_extensions.yml`. 플래그 `deploy-extensions-removed`. |
@@ -436,7 +437,7 @@ HTTP 차단과 사내 부모 없음은 중단(exit 3)이다.
 | 4 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 9.1절. |
 | 5 | `Orchestrator._version_tidy` | `sbmig/loop/orchestrator.py` | 9.2절. |
 | 6 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 9.3절. |
-| 7 | `Orchestrator._remove_generated_root` | `sbmig/loop/orchestrator.py` | 9.4절. |
+| 7 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 9.4절. |
 
 ### 9.1 지원 종료 라이브러리 마무리: `_library_completion`
 
@@ -504,10 +505,16 @@ KB에는 `eol-…` 케이스로 스크립트와 실적이 쌓인다.
 
 쓰는 것: `logs/result-artifacts.json`.
 
-### 9.4 임시 루트 pom 제거: `_remove_generated_root`
+### 9.4 임시 루트 pom 제거: `_end_generated_root`
 
-언제 도는지: 접수가 루트 pom을 만들었고 그 pom이 모듈 하나만 나열하며, 구조를 유지하는 실행(범위 `jdk-jakarta`, `convert` 아님)일 때.
+`_end_generated_root`는 `_remove_generated_root`를 부르고, 이어서 접수가 치워 둔 프로필의 모듈 목록을 `_end_profile_modules`로 마무리한다.
+
+루트 pom을 지우는 때: 접수가 루트 pom을 만들었고 그 pom이 최상위 pom 하나를 나열하며(프로필 안에서만 나열된 모듈은 세지 않는다), 구조를 유지하는 실행(범위 `jdk-jakarta`, `convert` 아님)일 때.
 일반 프로젝트의 전체 이관은 루트 pom이 결과의 일부라서 지우지 않는다. 중단된 실행은 `_finalize` 첫머리에서 같은 판단을 한다.
+
+프로필의 모듈 목록: 루트 pom을 지웠거나, 계획 단계를 하나도 시작하지 않았거나, 미리 보기 실행이면 올린 글자 그대로 되돌린다(커밋 `finalize: profile module lists put back (…)`).
+루트 pom이 남으면 되돌리지 않고 루트 pom이 그 모듈을 계속 나열하며, 인수인계에 pom마다 한 줄을 남긴다(커밋 `finalize: profile module lists stay out, the root pom lists those modules (…)`).
+되돌리지 못한 pom이 있으면 플래그 `profile-modules-not-restored`와 인수인계 첫 줄을 남긴다.
 프레임워크 실행에서 이 제거가 무엇을 뜻하는지는 [03 문서 13.1절](03-migration-framework.md#131-접수가-만든-루트-pom-지우기)에 있다.
 
 | 순서 | 함수 | 파일 | 하는 일 |

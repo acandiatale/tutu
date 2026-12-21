@@ -328,3 +328,41 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   **Lessons:** a rule that turns a refusal into a run must be read as narrowly as the case that asked for it; the
   broad reading would have changed the plan and the sentences of trees that already ran. And the review: a rule
   that leaves a file out of a build asks every place that could name it, and doubt keeps it in.
+
+### Modules a tree without a root pom lists only inside profiles are built: the profile lists are set aside for the run (2026-12-21, v2.1z-em).
+- **Modules a tree without a root pom lists only inside profiles are built: the profile lists are set aside for the run (2026-12-21, v2.1z-em).**
+  The user asked whether intake reads `<modules>` inside the `<profiles>` of the company's `APP/pom.xml`. It did
+  not: sbmig's builds name no profile, so the poms such a profile lists were "poms nothing lists" and the tree
+  was refused or built without them. The user: "이것도 읽을 수 있도록 만드는게 맞아." Contract `docs/INTERFACES.md`
+  "v2.1z-em"; fixtures `rootless-profile-modules`, `rootless-profile-active`, `fw-upgrade-profile-modules`. What
+  it does: in a tree without a root pom a `<module>` in any profile is a listing; intake replaces every profile
+  `<modules>` element of the poms involved by a comment that holds it (`sbmig/analyze/profile_modules.py`) and
+  the generated root lists the tops and every module; `Orchestrator._end_generated_root` ends it. Rules that are
+  easy to break:
+  (1) **Never predict which profiles are on.** Maven switches an `activeByDefault` profile off when any other
+  profile of the pom is active, ignores a `!` on a property name that has a value, and takes activations from
+  the settings file, `.mvn/maven.config`, the JDK and files. The pom text cannot tell, and asking Maven needs
+  comparable coordinates and an answer. The run changes the input instead, so Maven and sbmig's text readers see
+  the same thing.
+  (2) **All or nothing.** One entry that cannot be followed or one pom that cannot be edited safely means no edit
+  at all and the reading of the code before this increment, with a line.
+  (3) **The ending acts on what happened, not on a decision.** First the root's removal, then the lists: root
+  gone or no plan step started or a dry run = put back exactly; root still there = the lists stay out, because
+  put back next to a root that lists those modules they would be listed twice whenever a profile is on by
+  itself, and the delivered tree must be the tree the run built. A new way for a run to end must be checked
+  against this table.
+  (4) **Nothing starts Maven at the root after the ending**, and what needs the root (the javax inventory) runs
+  before the removal, while the lists are still set aside.
+  (5) **A reader that shows or judges "the pom as uploaded" reads the lists put back in memory**
+  (`packaged.layout_evidence`, `report.changes.collect_code_changes`); a new reader of that kind must too.
+  (6) **Sentences come from the final tree**: the moved line reads the final root file and names an entry no pom
+  lists any more.
+  (7) A tree with a root pom, and a tree without profile `<modules>`, stay byte for byte.
+  Tests: `tests/analyze/test_profile_modules.py`, `tests/analyze/test_aggregator_profiles.py`,
+  `tests/loop/test_em_profile_modules.py` (the real-Maven shapes are `-m integration`).
+  **Lessons:** three designs that tried to tell the active profiles (the pom text; one question to Maven; a
+  loop of questions) each passed their tests and each lost a module silently in a reviewer's real run. The
+  design that held removed the question. When a fact can only be guessed, change the input so that the fact no
+  longer matters. And an edit made "for the run" owes an ending for every way a run can end: the fourth review
+  found the delivered tree wrong when the root's delete failed after the put-back, which no decision taken
+  beforehand could have covered.
