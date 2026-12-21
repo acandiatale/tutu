@@ -700,7 +700,7 @@ OpenRewrite 한 번)와 같다. 줄인 범위(`Orchestrator.reduced_scope`가 Tr
 | 1.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 위의 조건을 본다. 업그레이드 파이프라인도 같은 답을 쓴다(8.3절의 1.2). |
 | 1.2 | `Orchestrator._root_keep_reason` | `sbmig/loop/orchestrator.py` | 남겨야 할 이유를 찾는다. 루트나 모듈 pom이 없거나, 어떤 pom이 루트 pom을 부모로 쓰거나, `<modules>`가 바뀌었으면 남긴다. |
 | 1.3 | `Orchestrator._prefetch_before_removal` | `sbmig/loop/orchestrator.py` | 루트에서 실행해야 하는 Maven 호출의 결과를 지우기 전에 받아 둔다. |
-| 2 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 접수가 치워 둔 프로필의 모듈 목록을 마무리한다. 루트 pom을 지웠으면 올린 글자 그대로 되돌리고(`finalize: profile module lists put back (…)`), 루트 pom이 남으면 되돌리지 않는다. 02 문서 9.4절. |
+| 2 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 접수가 치워 둔 프로필의 모듈 목록을 마무리한다. 루트 pom을 지웠으면 올린 글자 그대로 되돌리고(`finalize: profile module lists put back (…)`), 계획 단계를 시작하기 전에 끝난 실행과 미리 보기 실행이면 루트 pom도 지우고 되돌린다. 그 밖에 루트 pom이 남으면 되돌리지 않는다. 02 문서 9.4절. |
 
 **읽는 것 / 쓰는 것.** 저널 `aggregator_removed` {`path`, `modules`} 또는 `aggregator_kept` {`why`}. 플래그 `aggregator-removed`.
 접수의 집계 pom 줄이 지웠다는 줄로 바뀌고 `report.project_name`이 최상위 pom의 artifactId가 된다. 커밋에 실패하면 파일을

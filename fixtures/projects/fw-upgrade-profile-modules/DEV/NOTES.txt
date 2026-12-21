@@ -1,0 +1,4 @@
+Developer notes (not part of any build).
+
+- Build: cd APP && mvn package  ->  APP/EAR/target/ledger.ear
+- Local batch run: see run-batch.sh

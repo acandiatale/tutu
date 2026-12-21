@@ -242,6 +242,71 @@ FLAG_AGGREGATOR_REMOVED = "aggregator-removed"
 ROOT_POM_REMOVED_LINE = ("no pom.xml at the project root: sbmig used a temporary root pom listing {module} for this "
                          "run and removed it again; the result keeps the project's own structure, build it from "
                          "{module} as before")
+# 임시 루트 pom이 프로필 안에서만 나열된 모듈도 나열했을 때 지운 뒤의 인수인계 줄
+ROOT_POM_REMOVED_PROFILES_LINE = (
+    "no pom.xml at the project root: sbmig used a temporary root pom listing {module} and the modules listed only "
+    "inside profiles ({dirs}) for this run, then removed it and put those profile lists back as they were; the result "
+    "keeps the project's own structure, build it from {module} as before, with the profile or profiles that list "
+    "those modules ({ids})")
+# 결과에 남은 루트 pom이 나열한 모듈을 다른 pom의 꺼진 프로필도 나열할 때의 인수인계 줄. pom마다 한 줄
+PROFILE_TWICE_LINE = (
+    "the root pom.xml lists {dirs}, which {pom} lists only inside profiles ({ids}): build from the project root "
+    "without those profiles, or from {module} with one of them as before; a build from the root with one of those "
+    "profiles lists the modules twice and Maven stops (duplicated in the reactor)")
+# 그 프로필 가운데 기본으로 켜지는 프로필이 있으면 위 줄 끝에 붙인다
+PROFILE_TWICE_DEFAULT = ("; profile {ids} is active by default, so a plain build from the root lists them twice too: "
+                         "build from {module} as before, or remove them from the root pom.xml")
+# 프로필의 모듈 목록을 치울 수 없어 예전처럼 읽은 실행의 인수인계 줄
+PROFILE_NOT_SET_ASIDE_LINE = ("the modules listed only inside profiles were not followed ({why}): the tree is read as "
+                              "before this was possible, and a pom only a profile lists is treated as a pom nothing "
+                              "lists")
+# 치워 둔 프로필의 모듈 목록을 되돌리지 못한 실행의 첫 인수인계 줄과 플래그
+PROFILE_NOT_RESTORED_LINE = ("sbmig set the <modules> of profiles aside for this run and could not put them back in "
+                             "{poms}: put the element recorded in logs/profile-modules.json back into each profile "
+                             "before you build")
+FLAG_PROFILE_NOT_RESTORED = "profile-modules-not-restored"
+# 생성한 루트 pom이 남을 때 프로필의 모듈 목록을 되돌리지 않고 뺀 pom마다 남기는 인수인계 줄
+PROFILE_LISTS_MOVED_LINE = (
+    "sbmig took the <modules> lists out of the profiles ({ids}) of {pom}, because Maven stops when a module is listed "
+    "twice (duplicated in the reactor): the root pom.xml lists {dirs} from now on; build from the project root; a "
+    "build from {module} with one of those profiles no longer reaches them")
+# 최종 루트 pom이 그 목록의 모듈을 하나도 나열하지 않을 때
+PROFILE_LISTS_MOVED_NO_ROOT_LINE = (
+    "sbmig took the <modules> lists out of the profiles ({ids}) of {pom}, because Maven stops when a module is listed "
+    "twice (duplicated in the reactor); a build from {module} with one of those profiles no longer reaches them")
+# 그 목록의 모듈 가운데 이제 어느 pom도 나열하지 않는 모듈이 있으면 위 줄 끝에 붙인다
+PROFILE_LISTS_MOVED_NOWHERE = "; no pom lists {nowhere} now: add what must be built to the root pom.xml"
+# 어느 pom도 나열하지 않게 된 모듈이 이미 빌드한 pom과 좌표가 같을 때, 그 모듈마다 위 줄 대신 붙인다
+PROFILE_LISTS_MOVED_SAME = (
+    "; {dir} has the same coordinates as {other}, and a build can hold only one of them: this run built and checked "
+    "{other} only; {dir} was not built, so nothing says that it builds after the migration; no profile chooses {dir} "
+    "any more, and it can be listed only in place of {other} in {lister}, never next to it")
+# 계획 단계를 하나도 시작하지 않고 끝난 실행이 목록을 되돌린 이유(저널)
+ENDED_BEFORE_PLAN = "the run ended before its first plan step"
+DRY_RUN_ENDING = "a dry run applies nothing"
+# 프로젝트를 바꾸기 전에 끝나 임시 루트 pom을 지우고 목록을 되돌린 실행의 접수 줄
+ROOT_POM_REMOVED_EARLY_LINE = (
+    "no pom.xml at the project root: sbmig generated a temporary root pom listing {modules} and set the module "
+    "lists of profiles aside; {why}, so the root pom was removed{end}")
+ROOT_POM_REMOVED_EARLY_BACK = " and those lists were put back as they were"
+EARLY_ENDED = "the run ended before it changed the project"
+EARLY_DRY_RUN = "a dry run applies nothing"
+GENERATED_ROOT_PREFIX = "no aggregator pom: sbmig generated pom.xml ("
+PROFILE_MODULES_RECORD = "profile-modules.json"
+# 생성한 루트 pom에 넣지 않은 pom. 좌표가 이미 나열한 pom과 같은 pom이다
+PROFILE_SKIPPED_LINE = "poms left out of the generated root ({poms}): {why}; they were not built in this run"
+
+
+def generated_root_line(path: str, plan: Any) -> str:
+    """생성한 루트 pom을 알리는 인수인계 줄을 계획에서 만든다."""
+    msg = (f"no aggregator pom: sbmig generated {path} ({plan.artifact_id}, modules {', '.join(plan.modules)}) — "
+           f"{plan.reason}")
+    # 프로필 목록을 치우는 계획에서는 끝의 줄이 끝에 참인 것을 말한다. 이 줄은 맺음 문장을 쓰지 않는다
+    if not getattr(plan, "set_aside", None):
+        msg += "; the as-is build of each module stays as it was"
+    if plan.excluded and "left out" not in plan.reason:
+        msg += f"; not linked to them and left out: {', '.join(plan.excluded)}"
+    return msg
 LEFT_OUT_LINE = ("poms left out of the generated root ({poms}): no aggregator lists them and no module depends on "
                  "them — if they belong to the application, add them to the <modules> of {module}/pom.xml (or the "
                  "generated root pom.xml) and run sbmig again; they were not migrated")
@@ -932,7 +997,11 @@ class Orchestrator:
         The synthesized `verify.build` matches what `step_plan` appends. After `_remove_generated_root` the
         steps are copies with `target` = the module dir (same ids), so the chained remediation
         (`sbmig.graph.engine.migration_build_targets`) builds where the delivered tree has its pom
-        (docs/INTERFACES.md "v2.1z-co")."""
+        (docs/INTERFACES.md "v2.1z-co"). docs/INTERFACES.md "v2.1z-em": when the removed root also listed modules only profiles
+        list (`_generated_root["profile_modules"]`), a step that built the root becomes one copy per folder of the
+        whole generated list (`modules`: the top pom first, then the profile modules), same id, `target` = that
+        folder: the top pom alone, without a profile, builds none of them. Copies share the id, so
+        `_verify_missing` / `_verify_done` see them as one step (all done or all missing)."""
         steps = list(self._run_steps or (self.plan.steps if self.plan is not None else []))
         out = [s for s in steps if s.kind == StepKind.BUILD and s.phase == Phase.VERIFY]
         if not out and self.plan is not None and self.cfg.loop.always_final_verify:
@@ -940,7 +1009,11 @@ class Orchestrator:
                             build_goal="clean package", reason="always_final_verify")]
         removed = getattr(self, "_root_removed", "")
         if removed:
-            out = [s.model_copy(update={"target": removed}) if (s.target or ".") in (".", "") else s for s in out]
+            g = getattr(self, "_generated_root", None) or {}
+            # 프로필 안에서만 나열된 모듈은 최상위 pom만으로는 빌드되지 않는다. 지운 루트가 나열하던 폴더마다 빌드한다
+            folders = [str(m) for m in (g.get("modules") or [])] if g.get("profile_modules") else [removed]
+            out = [c for s in out for c in ([s.model_copy(update={"target": f}) for f in folders]
+                                            if (s.target or ".") in (".", "") else [s])]
         return out
 
     def _verify_missing(self) -> list[PlanStep]:
@@ -2681,25 +2754,61 @@ class Orchestrator:
     def _intake_aggregator(self, report: RunReport) -> None:
         """루트 pom이 없고 형제 pom이 서로 의존하면 루트 aggregator pom을 만들고 커밋한다.
         파일 쓰기에 실패하면 후속 조치 한 줄만 남기고 실행을 계속한다."""
-        from sbmig.analyze.aggregator import plan_aggregator, write_aggregator
+        from sbmig.analyze.aggregator import (plan_aggregator, profile_reading_problem, put_back_profile_modules,
+                                              set_aside_profile_modules, write_aggregator)
         plan = plan_aggregator(self.ws)
         if plan is None:
+            # 예전처럼 읽어 계획이 없는 트리도 프로필 모듈을 따라가지 않은 이유를 알린다
+            self._note_profile_not_set_aside(report, profile_reading_problem(self.ws))
             return
+        records: list[dict[str, Any]] = []
+        # 실행하는 동안 프로필의 모듈 목록을 치워 둔다. 하나라도 쓰지 못하면 모두 되돌리고 예전처럼 계획한다
+        if plan.set_aside:
+            from sbmig.analyze.aggregator import NOT_SAFE, SetAsideWriteError
+            try:
+                records = set_aside_profile_modules(self.ws, plan)
+            except SetAsideWriteError as e:
+                log.warning("profile module lists not set aside: %s", e)
+                fallback = plan_aggregator(self.ws, profiles=False)
+                if fallback is None:
+                    self._note_profile_not_set_aside(report, NOT_SAFE.format(pom=e.pom))
+                    return
+                plan = fallback
+                plan.profile_not_set_aside = NOT_SAFE.format(pom=e.pom)
         try:
             path = write_aggregator(self.ws, plan, restructure_follows=self._restructure_follows())
+            if records:
+                rec = logs_dir(self.ws) / PROFILE_MODULES_RECORD
+                rec.parent.mkdir(parents=True, exist_ok=True)
+                rec.write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
             self.ws.commit(f"intake: generated root aggregator pom ({', '.join(plan.modules)})")
         except Exception as e:  # 실패하면 분석은 루트 pom이 없는 상태를 그대로 본다. 실행은 계속한다
+            if records:
+                put_back_profile_modules(self.ws, records)    # 치운 목록은 바로 되돌린다
             log.warning("could not write the aggregator pom: %s", e)
             report.manual_followups.append(f"sibling poms without a root pom: the aggregator pom could not be written ({type(e).__name__}: {e}) — add a root pom.xml listing {', '.join(plan.modules)}")
             return
         if "aggregator-generated" not in report.flags:
             report.flags.append("aggregator-generated")
-        msg = (f"no aggregator pom: sbmig generated {path} ({plan.artifact_id}, modules {', '.join(plan.modules)}) — "
-               f"{plan.reason}; the as-is build of each module stays as it was")
-        if plan.excluded and "left out" not in plan.reason:
-            msg += f"; not linked to them and left out: {', '.join(plan.excluded)}"
+        msg = generated_root_line(path, plan)
         report.manual_followups.append(msg)
         self._generated_root = {"path": path, "modules": list(plan.modules), "line": msg}
+        # 모두 치울 수 없으면 아무것도 치우지 않고 예전처럼 읽었다. 그 이유를 알린다
+        self._note_profile_not_set_aside(report, plan.profile_not_set_aside)
+        if records:
+            self._generated_root["set_aside"] = [{"pom": r["pom"], "profiles": list(r["profiles"])} for r in records]
+            self._generated_root["set_aside_records"] = records
+        if plan.profile_modules:
+            # 프로필 안에서만 나열된 모듈도 루트가 나열한다. 최상위 pom은 그대로 modules의 앞부분이다
+            self._generated_root["profile_modules"] = list(plan.profile_modules)
+            self._generated_root["profile_ids"] = list(dict.fromkeys(
+                pid for pl in plan.profile_listings for pid in pl.profiles))
+        if plan.profile_skipped:
+            # 루트에 넣지 않은 pom은 이번 실행에서 빌드되지 않는다. 그 사실을 따로 알린다
+            report.manual_followups.append(PROFILE_SKIPPED_LINE.format(
+                poms=", ".join(p for p, _ in plan.profile_skipped),
+                why="; ".join(dict.fromkeys(w for _, w in plan.profile_skipped))))
+            self._generated_root["profile_skipped"] = [list(x) for x in plan.profile_skipped]
         if plan.excluded:
             # 빠진 pom은 <modules>에 넣고 다시 실행하면 함께 이관된다. 그래서 인수인계에 따로 남긴다
             left = LEFT_OUT_LINE.format(poms=", ".join(plan.excluded), module=plan.modules[0])
@@ -2710,8 +2819,24 @@ class Orchestrator:
             from sbmig.analyze.pom_only import POM_ONLY_LINE
             self._note_pom_only(report, plan.pom_only, POM_ONLY_LINE, "aggregator")
         log.info("%s", msg)
-        self.ws.journal({"event": "aggregator_generated", "path": path, "artifact_id": plan.artifact_id,
-                         "name": plan.name, "modules": plan.modules, "excluded": plan.excluded})
+        event = {"event": "aggregator_generated", "path": path, "artifact_id": plan.artifact_id,
+                 "name": plan.name, "modules": plan.modules, "excluded": plan.excluded}
+        if plan.profile_modules:
+            event["profile_modules"] = list(plan.profile_modules)
+        if plan.profile_skipped:
+            event["profile_skipped"] = [list(x) for x in plan.profile_skipped]
+        if records:
+            event["set_aside"] = [{"pom": r["pom"], "profiles": list(r["profiles"])} for r in records]
+        self.ws.journal(event)
+
+    def _note_profile_not_set_aside(self, report: RunReport, why: str) -> None:
+        """프로필 모듈 목록을 치울 수 없어 예전처럼 읽었으면 인수인계 한 줄과 저널을 남긴다. 이유가 없으면 아무것도 하지 않는다."""
+        if not why:
+            return
+        line = PROFILE_NOT_SET_ASIDE_LINE.format(why=why)
+        if line not in report.manual_followups:
+            report.manual_followups.append(line)
+        self.ws.journal({"event": "profile_modules_not_set_aside", "pom": why.split(": ", 1)[0], "why": why})
 
     def _restructure_follows(self) -> bool:
         """접수 시점에 재구성이 뒤따른다고 알 수 있으면 True를 반환한다.
@@ -2731,10 +2856,11 @@ class Orchestrator:
         파일이 남아 있는지와 부모로 쓰는 pom이 있는지는 지울 때 따로 확인한다.
 
         Conditions 1 and 2 of docs/INTERFACES.md "v2.1z-co": this run generated the root pom and its plan lists
-        exactly one module; flow `full`, a plan exists, its scope is `jdk-jakarta`, not a dry run, mode not
+        exactly one top pom (`modules` minus `profile_modules`, docs/INTERFACES.md "v2.1z-em"); flow `full`, a plan exists, its scope is `jdk-jakarta`, not a dry run, mode not
         `convert`. Read by the framework upgrade (`UpgradeOptions.generated_root`) and by `_remove_generated_root`."""
         g = getattr(self, "_generated_root", None)
-        if not g or len(g.get("modules") or []) != 1:
+        # 최상위 pom의 수로 센다. 프로필 안에서만 나열돼 덧붙인 모듈은 최상위 pom이 아니다
+        if not g or len(g.get("modules") or []) - len(g.get("profile_modules") or []) != 1:
             return False
         if self._flow != FLOW_FULL or self._dry_run or self.plan is None:
             return False
@@ -2891,10 +3017,12 @@ class Orchestrator:
         Runs once per run: at the end of `step_finish` (before the graph's remediation node) and at the top of
         `_finalize` (aborted / stopped runs). Removed: commit `finalize: generated root pom removed (<module>)`,
         journal `aggregator_removed` {path, modules}, flag `aggregator-removed` (`aggregator-generated` stays),
-        the intake's hand-over line replaced by `ROOT_POM_REMOVED_LINE`, its "poms left out of the generated root"
+        the intake's hand-over line replaced by `ROOT_POM_REMOVED_LINE` (`ROOT_POM_REMOVED_PROFILES_LINE` when the
+        root also listed profile modules, v2.1z-em), its "poms left out of the generated root"
         line by `LEFT_OUT_AFTER_REMOVAL_LINE`, `report.project_name` set to the top pom's artifactId
         (`_rename_after_removal`). Kept although conditions 1 and 2 hold:
-        journal `aggregator_kept` {why}. Contract: docs/INTERFACES.md "v2.1z-co"."""
+        journal `aggregator_kept` {why}. Called by `_end_generated_root`, which then ends the set-aside profile
+        lists by what happened here. Contract: docs/INTERFACES.md "v2.1z-co"."""
         if getattr(self, "_root_removal_checked", False):
             return
         self._root_removal_checked = True
@@ -2910,8 +3038,9 @@ class Orchestrator:
                 if why == ROOT_MODULES_CHANGED:
                     self._changed_root_lines(report, g, list(getattr(self, "_root_modules_now", []) or []))
                 return
-            # 루트에서 실행해야 하는 Maven 호출은 파일을 지우기 전에 결과를 받아 둔다
-            self._prefetch_before_removal(report)
+            # 루트에서 실행해야 하는 Maven 호출은 파일을 지우기 전에 결과를 받아 둔다. 프로필 목록은 아직 치워 둔 채다
+            if not getattr(self, "_javax_prefetched", False):
+                self._prefetch_before_removal(report)
             data = (self.ws.root / "pom.xml").read_bytes()
             try:
                 self.ws.delete("pom.xml")
@@ -2925,7 +3054,10 @@ class Orchestrator:
                     log.debug("index of pom.xml not reset", exc_info=True)
                 raise
             self._root_removed = module
-            new = ROOT_POM_REMOVED_LINE.format(module=module)
+            dirs = [str(m) for m in (g.get("profile_modules") or [])]
+            new = (ROOT_POM_REMOVED_PROFILES_LINE.format(module=module, dirs=", ".join(dirs),
+                                                         ids=", ".join(g.get("profile_ids") or []))
+                   if dirs else ROOT_POM_REMOVED_LINE.format(module=module))
             fus = report.manual_followups
             old = str(g.get("line") or "")
             if old and old in fus:
@@ -2942,9 +3074,293 @@ class Orchestrator:
             if FLAG_AGGREGATOR_REMOVED not in report.flags:
                 report.flags.append(FLAG_AGGREGATOR_REMOVED)
             log.info("마무리: 임시 루트 pom 제거, 빌드는 %s에서 (%s)", module, new)
-            self.ws.journal({"event": "aggregator_removed", "path": "pom.xml", "modules": [module]})
+            self.ws.journal({"event": "aggregator_removed", "path": "pom.xml",
+                             "modules": [str(m) for m in (g.get("modules") or [module])]})
         except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다. 파일은 남는다
             log.warning("the generated root pom was kept (could not be removed): %s: %s", type(e).__name__, e)
+
+    def _profile_twice_lines(self, report: RunReport) -> None:
+        """결과에 남은 루트 pom이 나열한 폴더를 다른 pom이 프로필 안에서도 나열하면 인수인계에 pom마다 한 줄 남긴다.
+        이번 실행이 만든 루트 pom이 프로필 모듈을 덧붙였을 때만 본다. 최종 트리의 글을 직접 읽고 예외를 던지지 않는다.
+
+        docs/INTERFACES.md "v2.1z-em": every profile of every pom other than the root, any activation
+        (`aggregator.root_profile_listings`), `PROFILE_TWICE_LINE` per pom; when one of those profiles is
+        `activeByDefault`, `PROFILE_TWICE_DEFAULT` is appended (a plain build from the root lists them twice too).
+        A tree in which the restructure merged those modules has no such pom: nothing is written."""
+        g = getattr(self, "_generated_root", None) or {}
+        if not g.get("profile_modules"):
+            return
+        try:
+            if not (self.ws.root / "pom.xml").is_file():
+                return
+            from sbmig.analyze.aggregator import root_profile_listings
+            for pom, dirs, ids, defaults in root_profile_listings(self.ws):
+                module = posixpath.dirname(pom) or "."
+                line = PROFILE_TWICE_LINE.format(dirs=", ".join(dirs), pom=pom, ids=", ".join(ids), module=module)
+                if defaults:
+                    line += PROFILE_TWICE_DEFAULT.format(ids=", ".join(defaults), module=module)
+                if line not in report.manual_followups:
+                    report.manual_followups.append(line)
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다
+            log.warning("profile listings of the final tree not checked: %s: %s", type(e).__name__, e)
+
+    def _end_generated_root(self, report: RunReport) -> None:
+        """이번 실행이 만든 루트 pom과 치워 둔 프로필 모듈 목록을 마무리한다. 실행마다 한 번, 예외를 던지지 않는다.
+        루트 pom을 먼저 판단하고(지울 때는 루트의 javax jar 목록을 먼저 받는다), 그 결과에 맞춰 목록을 마무리한다.
+
+        docs/INTERFACES.md "v2.1z-em", at both places the run ends (the end of `step_finish`, the top of
+        `_finalize`): 1. `_remove_generated_root` (it takes the root javax inventory before it deletes the root,
+        while the lists are still set aside); 2. `_end_profile_modules` by what is true now; 3. the final tree's
+        profile hazard lines (`_profile_twice_lines`) when the root is still there."""
+        if getattr(self, "_root_end_report", None) is report:
+            return
+        self._root_end_report = report
+        self._remove_generated_root(report)
+        self._end_profile_modules(report)
+        self._profile_twice_lines(report)
+
+    def _plan_step_started(self) -> bool:
+        """이번 실행이 계획 단계를 하나라도 시작했으면 True를 반환한다. 중단 뒤의 마지막 빌드는 세지 않는다.
+        저널의 ``phase_start``로 판단한다. 읽지 못하면 시작한 것으로 본다."""
+        try:
+            path = Path(self.ws.journal_path)
+            if not path.is_file():
+                return False
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if '"phase_start"' not in line:
+                    continue
+                e = json.loads(line)
+                if e.get("event") == "phase_start" and not e.get("after_abort"):
+                    return True
+            return False
+        except (OSError, ValueError, TypeError) as e:
+            log.debug("plan steps not read from the journal: %s", e)
+            return True
+
+    def _set_aside_records(self) -> list[dict[str, Any]]:
+        """접수가 치워 둔 프로필 모듈 목록의 기록을 반환한다. 메모리에 없으면 실행 폴더의 기록 파일을 읽는다."""
+        g = getattr(self, "_generated_root", None) or {}
+        records = list(g.get("set_aside_records") or [])
+        if records:
+            return records
+        try:
+            f = logs_dir(self.ws) / PROFILE_MODULES_RECORD
+            data = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else []
+            return [r for r in data if isinstance(r, dict) and r.get("pom")] if isinstance(data, list) else []
+        except (OSError, ValueError) as e:
+            log.warning("profile-modules record not read: %s", e)
+            return []
+
+    def _end_profile_modules(self, report: RunReport) -> None:
+        """치워 둔 프로필 모듈 목록을 지금 참인 것에 맞춰 마무리한다. 이 판단을 하는 곳은 여기 하나다.
+        루트 pom이 없어졌으면 그대로 되돌린다. 프로젝트를 바꾸기 전에 끝난 실행이면 루트 pom을 지우고 되돌린다.
+        그 밖에 루트 pom이 남으면 목록은 프로필 밖에 둔다. 예외를 던지지 않는다.
+
+        docs/INTERFACES.md "v2.1z-em": the tree a run leaves has either the root and the lists out, or neither root
+        nor lists out. Root gone (`_root_removed`, or no root file) = put back exactly. A dry run (`why`
+        `DRY_RUN_ENDING`) or a run that started no plan step (a stop, a refusal, an error at intake, analyze or
+        plan; `why` `ENDED_BEFORE_PLAN`) = the generated root is removed first (`_remove_root_early`, no Maven),
+        then the lists are put back and the intake line becomes `ROOT_POM_REMOVED_EARLY_LINE`; when that removal
+        fails the root stays and the lists are put back all the same. Root there otherwise (a full migration,
+        several tops, a kept root, a removal that failed) = the lists stay out (`_move_profile_modules`). The
+        records come from memory, else from `logs/profile-modules.json` (`_set_aside_records`)."""
+        try:
+            records = self._set_aside_records()
+            if not records:
+                return
+            gone = bool(getattr(self, "_root_removed", "")) or not (self.ws.root / "pom.xml").is_file()
+            if gone:
+                self._put_back_profile_modules(report, records, "")
+            elif self._dry_run or not self._plan_step_started():
+                why = DRY_RUN_ENDING if self._dry_run else ENDED_BEFORE_PLAN
+                # 프로젝트를 바꾸기 전에 끝난 실행은 루트 pom도 지우고 목록을 원래대로 되돌린다. 생성한 루트 pom 없이 나간다
+                removed = self._remove_root_early(report, why)
+                left = self._put_back_profile_modules(report, records, why)
+                if removed:
+                    self._early_root_line(report, removed, why, left)
+            else:
+                self._move_profile_modules(report, records)
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다
+            log.warning("profile module lists not ended: %s: %s", type(e).__name__, e)
+
+    def _put_back_profile_modules(self, report: RunReport, records: list[dict[str, Any]], why: str) -> list[str]:
+        """치워 둔 프로필의 ``<modules>`` 요소를 모두 원래대로 되돌리고 커밋한다. 되돌리지 못한 pom이 있으면 플래그와
+        첫 인수인계 줄을 남긴다.
+
+        Putting back: `aggregator.put_back_profile_modules` (a pom the restructure merged is skipped;
+        a lost comment is inserted into the profile with that id); commit `finalize: profile module lists put back
+        (<poms>)`; journal `profile_modules_put_back` {poms, inserted, gone, left} (+ `why` for an early ending);
+        anything left or any failure: flag `FLAG_PROFILE_NOT_RESTORED` and `PROFILE_NOT_RESTORED_LINE` first.
+        Returns the poms left with lists set aside (empty when everything went back)."""
+        left: list[str] = []
+        try:
+            from sbmig.analyze.aggregator import put_back_profile_modules
+            res = put_back_profile_modules(self.ws, records)
+            left = list(res["left"])
+            if res["put"]:
+                self.ws.commit(f"finalize: profile module lists put back ({', '.join(res['put'])})", paths=res["put"])
+            event: dict[str, Any] = {"event": "profile_modules_put_back", "poms": res["put"],
+                                     "inserted": res["inserted"], "gone": res["gone"], "left": left}
+            if why:
+                event["why"] = why
+            self.ws.journal(event)
+            log.info("마무리: 치워 둔 프로필 모듈 목록 되돌림 (%s)", ", ".join(res["put"]) or "-")
+        except Exception as e:  # noqa: BLE001 - 되돌리지 못한 것은 아래에서 알린다
+            log.warning("profile module lists not put back: %s: %s", type(e).__name__, e)
+            left = left or [str(r.get("pom") or "") for r in records]
+        if left:
+            if FLAG_PROFILE_NOT_RESTORED not in report.flags:
+                report.flags.append(FLAG_PROFILE_NOT_RESTORED)
+            line = PROFILE_NOT_RESTORED_LINE.format(poms=", ".join(left))
+            if line not in report.manual_followups:
+                report.manual_followups.insert(0, line)
+        return left
+
+    def _generated_root_record(self) -> dict[str, Any]:
+        """이번 실행이 만든 루트 pom의 기록을 반환한다. 메모리에 없으면 저널의 마지막 생성 기록을 읽는다.
+        그 뒤에 지운 기록이 있거나 읽지 못하면 빈 dict를 반환한다."""
+        g = getattr(self, "_generated_root", None)
+        if g:
+            return g
+        found: dict[str, Any] = {}
+        try:
+            path = Path(self.ws.journal_path)
+            if not path.is_file():
+                return {}
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if '"aggregator_' not in line:
+                    continue
+                e = json.loads(line)
+                if e.get("event") == "aggregator_generated":
+                    found = {"path": e.get("path"), "modules": list(e.get("modules") or []),
+                             "profile_modules": list(e.get("profile_modules") or []),
+                             "excluded": list(e.get("excluded") or [])}
+                elif e.get("event") == "aggregator_removed":
+                    found = {}
+        except (OSError, ValueError, TypeError) as e:
+            log.debug("generated root not read from the journal: %s", e)
+            return {}
+        return found
+
+    def _remove_root_early(self, report: RunReport, why: str) -> dict[str, Any]:
+        """프로젝트를 바꾸기 전에 끝난 실행에서 접수가 만든 루트 pom을 지우고 커밋한다. Maven은 부르지 않는다.
+        저널이 생성했다고 기록한 루트 pom만 지운다. 지웠으면 그 루트의 기록을, 지우지 않았거나 실패하면 빈 dict를 반환한다.
+
+        Called by `_end_profile_modules` for a run that set profile lists aside and then was a dry run or started
+        no plan step (journal `why` = `DRY_RUN_ENDING` / `ENDED_BEFORE_PLAN`). The root is identified by
+        `_generated_root`, else by the journal's last `aggregator_generated` with no `aggregator_removed` after it
+        (a rebuilt orchestrator); the file must still carry `AGGREGATOR_MARK`. Commit `finalize: generated root pom
+        removed (<top poms>)`, journal `aggregator_removed` {path, modules, why}, flag `aggregator-removed`; the
+        report's profile drops `pom.xml`; one top pom: `report.project_name` becomes its artifactId as in
+        `_remove_generated_root`; several: the name stays the generated root's `<name>` and `root_pom` is None.
+        The delete or its commit failing restores the file and returns {} (the lists still go back)."""
+        try:
+            from sbmig.analyze.aggregator import AGGREGATOR_MARK
+            g = self._generated_root_record()
+            if not g or str(g.get("path") or "") != "pom.xml":
+                return {}
+            root = self.ws.root / "pom.xml"
+            if not root.is_file():
+                return {}
+            data = root.read_bytes()
+            if AGGREGATOR_MARK.encode("ascii") not in data:
+                return {}
+            extra = {str(m) for m in (g.get("profile_modules") or [])}
+            tops = [str(m) for m in (g.get("modules") or []) if str(m) not in extra]
+            if not tops:
+                return {}
+            try:
+                self.ws.delete("pom.xml")
+                self.ws.commit(f"finalize: generated root pom removed ({', '.join(tops)})", paths=["pom.xml"])
+            except Exception:
+                root.write_bytes(data)
+                try:
+                    self.ws._git("reset", "-q", "--", "pom.xml", check=False)
+                except Exception:  # noqa: BLE001 - 색인을 되돌리지 못해도 파일은 돌아왔다
+                    log.debug("index of pom.xml not reset", exc_info=True)
+                raise
+            self._root_removed = tops[0]
+            if len(tops) == 1:
+                self._rename_after_removal(report, tops[0])
+                self._profile_without_root(report, tops[0])
+            elif report.profile is not None:
+                try:
+                    poms = [p for p in (report.profile.poms or []) if getattr(p, "path", "") != "pom.xml"]
+                    report.profile = report.profile.model_copy(update={"poms": poms, "root_pom": None})
+                except Exception as e:  # noqa: BLE001 - 보고서의 프로필은 분석 그대로 둔다
+                    log.debug("report profile kept as analysed: %s: %s", type(e).__name__, e)
+            if FLAG_AGGREGATOR_REMOVED not in report.flags:
+                report.flags.append(FLAG_AGGREGATOR_REMOVED)
+            self.ws.journal({"event": "aggregator_removed", "path": "pom.xml",
+                             "modules": [str(m) for m in (g.get("modules") or [])], "why": why})
+            log.info("마무리: 프로젝트를 바꾸기 전에 끝나 임시 루트 pom 제거 (%s)", why)
+            return g
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다. 파일은 남는다
+            log.warning("the generated root pom was kept (could not be removed): %s: %s", type(e).__name__, e)
+            return {}
+
+    def _early_root_line(self, report: RunReport, g: dict[str, Any], why: str, left: list[str]) -> None:
+        """프로젝트를 바꾸기 전에 끝나 루트 pom을 지운 실행의 접수 인수인계 줄을 한 줄로 바꾼다.
+        목록을 모두 되돌렸으면 그 목록이 원래대로라고 쓴다. 예외를 던지지 않는다."""
+        try:
+            extra = {str(m) for m in (g.get("profile_modules") or [])}
+            mods = ", ".join(str(m) for m in (g.get("modules") or []) if str(m) not in extra)
+            reason = EARLY_DRY_RUN if why == DRY_RUN_ENDING else EARLY_ENDED
+            new = ROOT_POM_REMOVED_EARLY_LINE.format(modules=mods, why=reason,
+                                                     end="" if left else ROOT_POM_REMOVED_EARLY_BACK)
+            fus = report.manual_followups
+            old = str(g.get("line") or "") or next((f for f in fus if f.startswith(GENERATED_ROOT_PREFIX)), "")
+            if old and old in fus:
+                fus[fus.index(old)] = new
+            elif new not in fus:
+                fus.append(new)
+            lo = str(g.get("left_out_line") or "")
+            if lo and lo in fus and len(mods.split(", ")) == 1:
+                fus[fus.index(lo)] = LEFT_OUT_AFTER_REMOVAL_LINE.format(
+                    poms=", ".join(g.get("excluded") or []), module=mods)
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다
+            log.warning("intake line not replaced after the early removal: %s: %s", type(e).__name__, e)
+
+    def _move_profile_modules(self, report: RunReport, records: list[dict[str, Any]]) -> None:
+        """생성한 루트 pom이 남는 실행에서 치워 둔 프로필 모듈 목록을 되돌리지 않고 고정 주석으로 바꾸고 커밋한다.
+        남은 pom마다 최종 루트 pom을 읽어 인수인계 한 줄을 남긴다. 예외를 던지지 않는다.
+
+        docs/INTERFACES.md "v2.1z-em": the root pom lists those modules from now on; put back, they would be listed
+        twice whenever such a profile is on by itself. The line is read from the FINAL root file
+        (`aggregator.move_profile_modules`): `PROFILE_LISTS_MOVED_LINE` (or `PROFILE_LISTS_MOVED_NO_ROOT_LINE`
+        when the root lists none of them) plus `PROFILE_LISTS_MOVED_NOWHERE` for the entries no pom lists, and
+        `PROFILE_LISTS_MOVED_SAME` for each such entry whose `groupId:artifactId` equals a pom the final root
+        reaches (`${…}` coordinates are not compared). Commit
+        `finalize: profile module lists stay out, the root pom lists those modules (<poms>)`; journal
+        `profile_modules_moved` {poms, profiles, modules, nowhere, same_coordinates, gone, left}. A marker still found is only a
+        comment: journaled, no flag."""
+        try:
+            from sbmig.analyze.aggregator import move_profile_modules
+            res = move_profile_modules(self.ws, records)
+            if res["poms"]:
+                self.ws.commit(f"finalize: profile module lists stay out, the root pom lists those modules "
+                               f"({', '.join(res['poms'])})", paths=res["poms"])
+            self.ws.journal({"event": "profile_modules_moved", "poms": res["poms"], "profiles": res["profiles"],
+                             "modules": res["modules"], "nowhere": res["nowhere"],
+                             "same_coordinates": res.get("same", {}), "gone": res["gone"],
+                             "left": res["left"]})
+            for pom in res["poms"]:
+                dirs = res["modules"].get(pom) or []
+                same = res.get("same", {}).get(pom) or {}
+                nowhere = [d for d in (res["nowhere"].get(pom) or []) if d not in same]
+                ids = ", ".join(res["profiles"].get(pom) or [])
+                module = posixpath.dirname(pom) or "."
+                line = (PROFILE_LISTS_MOVED_LINE.format(ids=ids, pom=pom, dirs=", ".join(dirs), module=module)
+                        if dirs else PROFILE_LISTS_MOVED_NO_ROOT_LINE.format(ids=ids, pom=pom, module=module))
+                if nowhere:
+                    line += PROFILE_LISTS_MOVED_NOWHERE.format(nowhere=", ".join(nowhere))
+                for d, (other, lister) in same.items():
+                    line += PROFILE_LISTS_MOVED_SAME.format(
+                        dir=d, other=other, lister="the root pom.xml" if lister == "pom.xml" else lister)
+                if line not in report.manual_followups:
+                    report.manual_followups.append(line)
+        except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다
+            log.warning("profile module lists not moved: %s: %s", type(e).__name__, e)
 
     def _intake_reactor_dedupe(self, report: RunReport) -> None:
         """reactor에 두 번 포함된 모듈의 중복 ``<module>``을 Maven 호출 전에 지운다.
@@ -3561,7 +3977,7 @@ class Orchestrator:
         self._version_tidy(report, stop_after)
         # 산출물 비교는 마지막 빌드 뒤, 임시 루트 pom을 지우기 전에 한다
         self._packaging_compare(report)
-        self._remove_generated_root(report)
+        self._end_generated_root(report)          # 임시 루트 pom을 판단한 뒤 치워 둔 프로필 모듈 목록을 마무리한다
 
     # ------------------------------------------------------------------ 지원 종료 라이브러리 마무리
     def _completion_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
@@ -5136,7 +5552,8 @@ class Orchestrator:
         Contract v2.1z-el rule 1: with no `pom.xml` at the top, `aggregator.plan_aggregator` decides; its `modules`
         are the targets and its `pom_only` + `excluded` poms are left out (sorted). No plan (separate services):
         the folder of every pom no `<modules>` lists, nothing left out. Any error: today's rule; an error there
-        too: `([], [])`. Stray copies are already excluded by `parse_poms`. Read-only."""
+        too: `([], [])`. Stray copies are already excluded by `parse_poms`. Read-only. docs/INTERFACES.md "v2.1z-em": the folders
+        of `plan.profile_skipped` are targets too, after `plan.modules` (each builds in its own folder)."""
         try:
             if (self.ws.root / "pom.xml").is_file():
                 return [], []
@@ -5148,6 +5565,9 @@ class Orchestrator:
             plan = plan_aggregator(self.ws)
             if plan is not None and plan.modules:
                 targets = [posixpath.normpath(m) for m in plan.modules]
+                # 좌표가 같아 루트에 넣지 않은 pom도 제 폴더에서 빌드하면 겹치지 않는다
+                targets += [d for d in (posixpath.normpath(posixpath.dirname(p) or ".") for p, _ in plan.profile_skipped)
+                            if d not in targets]
                 left_out = sorted({posixpath.normpath(p) for p in [*plan.pom_only, *plan.excluded]})
                 return targets, left_out
         except Exception as e:  # noqa: BLE001 - 계획을 얻지 못하면 예전 규칙으로 정한다
@@ -8677,7 +9097,7 @@ class Orchestrator:
                 rec = rec.model_copy(update={"state": "skipped", "why": SKIP_NOT_FINISHED})
             self._packaging_record(report, rec)
         # 중단되거나 멈춘 실행은 step_finish를 거치지 않는다. 마지막 빌드 뒤인 여기서 임시 루트 pom을 판단한다
-        self._remove_generated_root(report)
+        self._end_generated_root(report)
         self._remove_port_view()                   # 옮겨 쓰기 단계를 거치지 않은 실행이 남긴 as-is 사본
         self._finalize_normalization(report)
         report.finished_at = utcnow()

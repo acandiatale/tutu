@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 from typing import Any, Optional
 
 from sbmig.core.models import CodeChange
@@ -164,7 +165,10 @@ def collect_code_changes(ws: Any, report: Any, base_sha: Optional[str], cfg: Any
     ``code_changes_base``를 채운다. base가 없으면 빈 목록으로 둔다. git이 실패하면 WARNING 한 줄을 남긴다.
     예외는 던지지 않는다.
 
-    Statuses come from `git diff --no-renames`: a moved file is the old path `deleted` + the new path `added`."""
+    Statuses come from `git diff --no-renames`: a moved file is the old path `deleted` + the new path `added`.
+    A pom whose base text holds the profile lists the run set aside (v2.1z-em, `sbmig.analyze.profile_modules`) is
+    compared with those lists put back, i.e. with the pom as uploaded (`_as_uploaded`): no difference left = not
+    listed and not counted; else the counts and the diff are those against the uploaded text."""
     report.code_changes = []
     report.code_changes_total = 0
     report.code_changes_base = ""
@@ -183,6 +187,10 @@ def collect_code_changes(ws: Any, report: Any, base_sha: Optional[str], cfg: Any
                     if _norm(p) and a is not None and r is not None and not _excluded(ws, _norm(p))
                     and not (_STATUS.get(st, "modified") == "modified" and not int(a or 0) and not int(r or 0))),
                    key=lambda x: _order_key(x[0]))
+    adjusted = _as_uploaded(ws, base_sha, files)
+    files = [(p, st, a, r) for p, st, a, r in ((p, st, *adjusted[p][:2]) if p in adjusted else (p, st, a, r)
+                                               for p, st, a, r in files)
+             if not (p in adjusted and adjusted[p][2] is None)]
     try:
         notes, reasons = _notes_and_reasons(report, clean)
     except Exception as e:  # noqa: BLE001 - 설명이 없어도 목록은 쓸모가 있다
@@ -193,7 +201,8 @@ def collect_code_changes(ws: Any, report: Any, base_sha: Optional[str], cfg: Any
         diff, truncated = "", False
         if i < DIFF_FILES:
             try:
-                lines = hunks_only(_decode(ws, path, ws.diff_file_bytes(base_sha, path)))
+                lines = (adjusted[path][2] if path in adjusted
+                         else hunks_only(_decode(ws, path, ws.diff_file_bytes(base_sha, path))))
                 if len(lines) > DIFF_LINES:
                     lines, truncated = lines[:DIFF_LINES], True
                 diff = clean("\n".join(lines)) if lines else ""
@@ -209,6 +218,40 @@ def collect_code_changes(ws: Any, report: Any, base_sha: Optional[str], cfg: Any
     report.code_changes = out
     report.code_changes_total = len(files)
     report.code_changes_base = str(base_sha)
+
+
+def _as_uploaded(ws: Any, base_sha: str, files: list[tuple[str, str, Any, Any]]
+                 ) -> dict[str, tuple[int, int, list[str] | None]]:
+    """base가 프로필 목록을 치워 둔 표시를 가진 pom마다 목록을 되돌린 글과 지금 파일을 비교한다.
+    {경로: (더한 줄 수, 뺀 줄 수, diff 줄 또는 차이가 없으면 None)}를 반환한다. 표시가 없는 파일은 들어 있지 않다."""
+    import difflib
+
+    from sbmig.analyze.pom_parser import pom_encoding
+    from sbmig.analyze.profile_modules import holds_marker, put_back
+    out: dict[str, tuple[int, int, list[str] | None]] = {}
+    for path, _st, _a, _r in files:
+        if not path.endswith("pom.xml"):
+            continue
+        try:
+            base = ws._git_bytes("show", f"{base_sha}:{path}", check=False).stdout or b""
+            enc = pom_encoding(base)
+            text = base.decode(enc, errors="replace")
+            if not holds_marker(text):
+                continue
+            uploaded = put_back(text, enc)[0]
+            cur = (Path(ws.root) / path)
+            final = cur.read_bytes().decode(pom_encoding(cur.read_bytes()), errors="replace") if cur.is_file() else ""
+            if uploaded == final:
+                out[path] = (0, 0, None)
+                continue
+            a_lines, b_lines = uploaded.splitlines(), final.splitlines()
+            diff = list(difflib.unified_diff(a_lines, b_lines, lineterm=""))
+            added = sum(1 for ln in diff if ln.startswith("+") and not ln.startswith("+++"))
+            removed = sum(1 for ln in diff if ln.startswith("-") and not ln.startswith("---"))
+            out[path] = (added, removed, hunks_only("\n".join(diff)))
+        except Exception as e:  # noqa: BLE001 - 비교하지 못하면 git의 비교를 그대로 쓴다
+            log.debug("code changes: %s not compared with the uploaded text: %s", path, e)
+    return out
 
 
 def port_source(value: Any) -> str:

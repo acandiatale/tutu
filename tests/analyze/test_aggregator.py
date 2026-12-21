@@ -134,22 +134,24 @@ def test_windows_module_paths_count_as_references(tmp_path):
     assert plan is not None and plan.modules == ["APP"]          # ..\DEV is DEV: not a second top
 
 
-def test_a_module_only_in_a_profile_is_listed_and_the_profile_duplicate_deduped(tmp_path):
-    """The restructure follows only the main <modules>, so the planner lists a module that only a profile reaches;
-    the profile's duplicate listing is then removed by dedupe_reactor (the company's older run: root APP + DEV)."""
-    from sbmig.analyze.aggregator import dedupe_reactor, reactor_duplicates
+def test_a_module_in_an_active_by_default_profile_is_listed_by_the_root_and_the_profile_set_aside(tmp_path):
+    """v2.1z-em: DEV (listed by APP's activeByDefault profile) is no top pom; for the
+    run the profile's <modules> are set aside and the root lists APP and DEV, so the reactor holds DEV once; the
+    put-back gives APP/pom.xml back byte for byte (before: the root listed DEV and APP, and APP's profile listing
+    was removed; earlier still the root listed only APP)."""
+    from sbmig.analyze.aggregator import put_back_profile_modules, reactor_duplicates, set_aside_profile_modules
     prof = ("<profiles><profile><id>all</id><activation><activeByDefault>true</activeByDefault></activation>"
             "<modules><module>../DEV</module></modules></profile></profiles>")
     app = _pom("g", "app", "pom", modules="<module>./EAR</module>").replace("</project>", prof + "</project>")
     ws = _tree(tmp_path, {"APP/pom.xml": app, "APP/EAR/pom.xml": _pom("g", "app-ear", "ear", deps=_dep("g", "dev", "war")),
                           "DEV/pom.xml": _pom("g", "dev", "war")})
     plan = plan_aggregator(ws)
-    assert plan is not None and plan.modules == ["DEV", "APP"]
+    assert plan is not None and plan.modules == ["APP", "DEV"] and plan.profile_modules == ["DEV"]
     write_aggregator(ws, plan)
-    dups = reactor_duplicates(ws)
-    assert [(d.dir, d.keep, d.remove) for d in dups] == [("DEV", ("pom.xml", "DEV"), [("APP/pom.xml", "../DEV")])]
-    dedupe_reactor(ws, duplicates=dups)
-    assert reactor_duplicates(ws) == [] and "../DEV" not in (tmp_path / "APP/pom.xml").read_text(encoding="utf-8")
+    records = set_aside_profile_modules(ws, plan)
+    assert reactor_duplicates(ws) == []
+    put_back_profile_modules(ws, records)
+    assert (tmp_path / "APP/pom.xml").read_text(encoding="utf-8") == app
 
 
 def test_ear_suffix_is_dropped_from_the_name(tmp_path):

@@ -1104,6 +1104,9 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "a top pom whose folder holds nothing but the pom was left out of this project without a root pom (nothing to build); the file is left as it is":
         "루트 pom이 없는 프로젝트에서 폴더에 pom 파일만 있는 최상위 pom은 빌드할 것이 없어 이번 실행에서 뺐습니다. "
         "파일은 그대로 두었습니다.",
+    "sbmig set the <modules> of profiles aside for this run and could not put every one of them back: put the elements recorded in logs/profile-modules.json back before you build":
+        "sbmig가 실행하는 동안 치워 둔 프로필의 모듈 목록을 모두 되돌리지 못했습니다. 빌드하기 전에 "
+        "logs/profile-modules.json에 기록된 요소를 다시 넣어 주세요.",
     "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before":
         "sbmig가 만든 루트 pom은 실행하는 동안에만 썼고 결과에는 넣지 않았습니다. 빌드는 예전처럼 최상위 pom이 있는 "
         "폴더에서 하시면 됩니다.",
@@ -1349,8 +1352,145 @@ def _spans(text: str, sep: str = ", ") -> str:
     return ", ".join(f"`{x.strip()}`" for x in text.split(sep) if x.strip())
 
 
+# 프로필 안에서만 나열되어 루트 집계 pom에 덧붙인 모듈과 넣지 않은 pom(aggregator._add_profile_modules)
+_AGG_PROFILES = re.compile(r"^(?P<base>.+?)(?:; listed only inside profiles: (?P<pl>.+?) — the root aggregator pom "
+                           r"lists them too, and while sbmig runs those profile lists are set aside, so each module is "
+                           r"built once whatever profile is active)?(?:; not listed: (?P<sk>.+))?$")
+# 꼬리 문장의 pom 하나 몫. 프로필 id에 쉼표, 쌍반점, 괄호가 있어도 pom 경로(…pom.xml)를 기준으로 나눈다
+_AGG_PIECE_SPLIT = re.compile(r"; (?=[^;()]*?pom\.xml \()")
+_AGG_PROFILE_PIECE = re.compile(r"^(?P<pom>[^()]*?pom\.xml) \((?P<ids>.*)\): (?P<dirs>.+)$")
+_AGG_SKIPPED_ITEM = re.compile(r"(?P<p>[^()]+?) \((?P<r>same coordinates as [^()]+?)\)(?:, |$)")
+_SKIP_SAME = re.compile(r"^same coordinates as (?P<o>.+)$")
+
+
+def _skip_reason_ko(reason: str) -> str:
+    """루트 집계 pom에 넣지 않은 이유 하나를 한국어로 바꾼다. 모르는 모양이면 고정 문구만 바꾼다."""
+    m = _SKIP_SAME.match(reason)
+    if m:
+        return f"`{m.group('o')}` 파일과 좌표가 같음"
+    return reason.replace("same coordinates as ", "좌표가 같음: ")
+
+
+def _skipped_items_ko(sk: str) -> str:
+    """넣지 않은 pom 목록(``<path> (<이유>)``를 쉼표로 이은 것)을 한국어로 바꾼다."""
+    items = list(_AGG_SKIPPED_ITEM.finditer(sk))
+    if items and "".join(m.group(0) for m in items) == sk:
+        return ", ".join(f"`{m.group('p')}`({_skip_reason_ko(m.group('r'))})" for m in items)
+    return _skip_reason_ko(sk)                  # 경로가 괄호를 담아 나눌 수 없으면 값은 그대로 두고 문구만 바꾼다
+
+
+def _agg_profiles_ko(pl: str | None, sk: str | None) -> str:
+    """프로필로만 닿아 덧붙인 모듈과 넣지 않은 pom을 알리는 한국어 문장을 반환한다. 둘 다 없으면 빈 문자열이다.
+    값 바로 뒤에는 받침에 따라 모양이 바뀌는 조사를 쓰지 않는다. 나눌 수 없는 값은 그대로 문장에 넣는다."""
+    out = ""
+    if pl:
+        pieces = []
+        for piece in _AGG_PIECE_SPLIT.split(pl):
+            m = _AGG_PROFILE_PIECE.match(piece)
+            if m is None:
+                pieces = [pl]                   # id가 나눌 수 없는 모양이면 값 전체를 그대로 쓴다
+                break
+            pieces.append(f"`{m.group('pom')}`(프로필 {m.group('ids')}): {_spans(m.group('dirs'))}")
+        out += (f" 프로필 안에서만 나열된 모듈도 루트 pom에 함께 넣었습니다: {'; '.join(pieces)}. 실행하는 동안 그 "
+                "프로필의 모듈 목록은 치워 두어, 어떤 프로필이 켜져도 모듈이 한 번씩만 빌드됩니다.")
+    if sk:
+        out += f" 루트 pom에 넣지 않은 pom: {_skipped_items_ko(sk)}."
+    return out
+
+
+def _root_removed_profiles_ko(m: "re.Match[str]") -> str:
+    """프로필 모듈도 나열했던 임시 루트 pom을 지운 뒤의 인수인계 줄을 한국어로 바꾼다."""
+    return ("프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "
+            f"프로필 안에서만 나열된 모듈({_spans(m.group('mods'))})도 그 pom에 넣어 함께 빌드했고, 그동안 치워 둔 "
+            f"프로필의 모듈 목록은 원래대로 되돌렸습니다. 빌드는 예전처럼 `{m.group('b')}`에서, 그 모듈을 나열한 "
+            f"프로필({m.group('ids')}) 가운데 쓰시던 것을 지정해 하시면 됩니다.")
+
+
+def _profile_twice_ko(m: "re.Match[str]") -> str:
+    """결과의 루트 pom이 나열한 모듈을 다른 pom의 프로필도 나열한다는 인수인계 줄을 한국어로 바꾼다."""
+    out = (f"루트 pom.xml이 나열한 모듈({_spans(m.group('mods'))})은 `{m.group('pom')}` 파일의 프로필({m.group('ids')})에도 "
+           f"있습니다. 루트에서는 프로필 없이 빌드하거나, 예전처럼 `{m.group('m')}`에서 프로필을 지정해 빌드해 주세요. "
+           "루트에서 그 프로필을 지정하면 같은 모듈이 두 번 나열되어 Maven이 멈춥니다.")
+    if m.group("dids") is not None:
+        out += (f" 프로필({m.group('dids')})은 기본으로 켜지므로 루트에서 프로필 없이 빌드해도 두 번 나열됩니다. 예전처럼 "
+                f"`{m.group('dm')}`에서 빌드하거나 루트 pom.xml에서 그 모듈을 빼 주세요.")
+    return out
+
+
+def _profile_lists_moved_ko(m: "re.Match[str]") -> str:
+    """생성한 루트 pom이 남아 프로필의 모듈 목록을 뺀 pom을 알리는 인수인계 줄을 한국어로 바꾼다."""
+    out = (f"같은 모듈이 두 번 나열되면 Maven이 빌드를 멈추기 때문에 `{m.group('pom')}` 파일의 프로필({m.group('ids')})에서 "
+           "모듈 목록을 뺐습니다.")
+    if m.group("mods"):
+        out += (f" 그 모듈({_spans(m.group('mods'))})은 이제 루트 pom.xml에서 직접 나열합니다. 빌드는 프로젝트 루트에서 "
+                "하시면 됩니다.")
+    out += f" `{m.group('m')}`에서 그 프로필로 빌드하면 이 모듈들은 함께 빌드되지 않습니다."
+    if m.group("places"):
+        out += (f" 이제 어느 pom도 나열하지 않는 모듈({_spans(m.group('places'))})이 있습니다. 빌드해야 하는 모듈은 루트 "
+                "pom.xml에 추가해 주세요.")
+    for t in _SAME_TAIL.finditer(m.group("tail") or ""):
+        d, o, lister = t.group("d"), t.group("o"), t.group("l")
+        where = "루트 pom.xml" if lister == "the root pom.xml" else f"`{lister}`"
+        out += (f" `{d}` 모듈은 `{o}` 모듈과 좌표가 같아 한 빌드에는 둘 가운데 하나만 넣을 수 있습니다. 이번 실행은 "
+                f"`{o}` 모듈만 빌드해서 확인했습니다. `{d}` 모듈은 빌드하지 않았으므로 이관 뒤에 빌드되는지는 확인하지 "
+                f"못했습니다. 이제 `{d}` 모듈을 고르는 프로필은 없습니다. 나열하려면 {where} 파일에서 `{o}` 대신 넣어야 "
+                "하며, 함께 나열하면 Maven이 멈춥니다.")
+    return out
+
+
+# 좌표가 같은 pom 때문에 빌드하지 못하게 된 모듈마다 이동 줄 끝에 붙는 문장(orchestrator.PROFILE_LISTS_MOVED_SAME)
+_SAME_TAIL = re.compile(r"; (?P<d>[^;]+?) has the same coordinates as (?P<o>[^;]+?), and a build can hold only one of "
+                        r"them: this run built and checked (?P=o) only; (?P=d) was not built, so nothing says that it "
+                        r"builds after the migration; no profile chooses (?P=d) any more, and it can be listed only in "
+                        r"place of (?P=o) in (?P<l>[^;]+?), never next to it(?=; |$)")
+
+
+def _root_removed_early_ko(m: "re.Match[str]") -> str:
+    """프로젝트를 바꾸기 전에 끝나 임시 루트 pom을 지우고 프로필 목록을 되돌린 실행의 접수 줄을 한국어로 바꾼다."""
+    why = ("dry run은 아무것도 적용하지 않으므로" if m.group("why") == "a dry run applies nothing"
+           else "실행이 프로젝트를 바꾸기 전에 끝났으므로")
+    out = (f"프로젝트 루트에 pom.xml이 없어 sbmig가 최상위 pom({_spans(m.group('mods'))})을 나열하는 임시 루트 pom을 "
+           f"만들고 프로필의 모듈 목록을 치워 두었습니다. {why} 루트 pom을 지웠")
+    if m.group("tail"):
+        return out + "고 그 목록도 원래대로 되돌렸습니다."
+    return out + "습니다."
+
+
+def _profile_skipped_ko(m: "re.Match[str]") -> str:
+    """생성한 루트 pom에 넣지 않아 빌드하지 않은 pom을 알리는 인수인계 줄을 한국어로 바꾼다."""
+    poms, whys = m.group("poms").split(", "), m.group("why").split("; ")
+    if len(poms) == len(whys):                  # pom마다 그 이유를 붙인다
+        why = "; ".join(f"`{p}`: {_skip_reason_ko(w)}" for p, w in zip(poms, whys))
+    else:
+        why = "; ".join(_skip_reason_ko(w) for w in whys)
+    return (f"루트 pom에 넣지 않은 pom이 있습니다({_spans(m.group('poms'))}). {why}. 이 pom은 이번 실행에서 빌드하지 "
+            "않았습니다.")
+
+
+def _not_set_aside_why_ko(why: str) -> str:
+    """프로필 모듈 목록을 치울 수 없었던 이유를 한국어로 바꾼다."""
+    m = re.match(r"^(?P<pom>.+?): the module entry (?P<t>.+) of profile (?P<id>.*) cannot be followed$", why)
+    if m:
+        return f"`{m.group('pom')}` 파일의 프로필 {m.group('id')}에 있는 모듈 항목(`{m.group('t')}`)은 따라갈 수 없음"
+    m = re.match(r"^(?P<pom>.+?): the profile's <modules> element cannot be set aside safely$", why)
+    if m:
+        return f"`{m.group('pom')}` 파일의 프로필 모듈 목록을 안전하게 치울 수 없음"
+    return why
+
+
 def _aggregator_why_ko(why: str) -> str:
-    """루트 집계 pom을 만든 이유를 한국어 문장으로 반환한다. 모르는 모양이면 빈 문자열을 반환한다."""
+    """루트 집계 pom을 만든 이유를 한국어 문장으로 반환한다. 모르는 모양이면 빈 문자열을 반환한다.
+    프로필 안에서만 나열된 모듈을 덧붙인 꼬리 문장이 있으면 앞 문장을 옮긴 뒤 이어 붙인다."""
+    m = _AGG_PROFILES.match(why)
+    if m and (m.group("pl") or m.group("sk")):
+        head = _aggregator_why_base_ko(m.group("base"))
+        tail = _agg_profiles_ko(m.group("pl"), m.group("sk"))
+        return f"{head}{tail}" if head and tail else ""
+    return _aggregator_why_base_ko(why)
+
+
+def _aggregator_why_base_ko(why: str) -> str:
+    """:func:`_aggregator_why_ko`에서 프로필 꼬리 문장을 뺀 이유를 한국어로 옮긴다. 모르는 모양이면 빈 문자열이다."""
     run = "Maven을 프로젝트 루트에서 실행할 수 있게 했습니다."
     m = _AGG_WHY_TOP.match(why)
     if m:
@@ -1386,7 +1526,9 @@ def _aggregator_why_ko(why: str) -> str:
 def _aggregator_ko(m: "re.Match[str]") -> str:
     why = _aggregator_why_ko(m.group("why"))
     out = (f"집계 pom이 없어 sbmig가 {m.group('p')} 파일을 만들었습니다({m.group('a')}, 모듈 {m.group('m')}). "
-           + (f"{why} " if why else f"이유: {m.group('why')}. ") + "각 모듈의 기존 빌드 설정은 그대로 두었습니다.")
+           + (f"{why}" if why else f"이유: {m.group('why')}."))
+    if m.group("tail"):                          # 프로필 목록을 치우는 계획은 이 맺음 문장을 쓰지 않는다
+        out += " 각 모듈의 기존 빌드 설정은 그대로 두었습니다."
     if m.group("ex"):
         out += f" 서로 연결되지 않아 제외한 pom: {m.group('ex')}."
     return out
@@ -4105,8 +4247,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^sibling poms without a root pom: the aggregator pom could not be written \((?P<e>.+)\) — add a root pom\.xml "
      r"listing (?P<m>.+)$",
      r"루트 pom 없이 형제 pom만 있는데 집계 pom을 만들지 못했습니다(\g<e>). \g<m> 모듈을 나열한 루트 pom.xml을 추가해 주세요."),
-    (r"^no aggregator pom: sbmig generated (?P<p>\S+) \((?P<a>[^,]+), modules (?P<m>.+?)\) — (?P<why>.+?); the as-is "
-     r"build of each module stays as it was(?:; not linked to them and left out: (?P<ex>.+))?$",
+    (r"^no aggregator pom: sbmig generated (?P<p>\S+) \((?P<a>[^,]+), modules (?P<m>.+?)\) — (?P<why>.+?)"
+     r"(?P<tail>; the as-is build of each module stays as it was)?(?:; not linked to them and left out: (?P<ex>.+))?$",
      _aggregator_ko),
     # 실행 중에 모듈 목록이 바뀌어 결과에 남긴 생성 루트 pom
     (r"^the generated root pom\.xml was changed during the run and now lists (?P<mods>.+): it stays in the result$",
@@ -4120,6 +4262,45 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # pom 파일만 있어 이번 실행에서 뺀 최상위 pom(sbmig.analyze.pom_only.POM_ONLY_LINE, POM_ONLY_CONVERT_LINE)
     (POM_ONLY_LINE_RE.pattern, pom_only_ko),
     # 구조를 유지하는 실행이 결과에서 뺀 임시 루트 pom. 영어 문장은 엔진의 aggregator-removed 처리가 쓴다
+    # 프로필 모듈도 나열했던 임시 루트 pom을 지운 실행. 아래의 프로필 없는 줄보다 먼저 맞춘다
+    (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) and the modules listed "
+     r"only inside profiles \((?P<mods>.+?)\) for this run, then removed it and put those profile lists back as they "
+     r"were; the result keeps the project's own structure, build it from (?P<b>.+?) as before, with the profile or "
+     r"profiles that list those modules \((?P<ids>.*)\)$", _root_removed_profiles_ko),
+    # 프로필의 모듈 목록을 치울 수 없어 예전처럼 읽은 실행
+    (r"^the modules listed only inside profiles were not followed \((?P<why>.+)\): the tree is read as before this was "
+     r"possible, and a pom only a profile lists is treated as a pom nothing lists$",
+     lambda m: (f"프로필 안에서만 나열된 모듈은 따라가지 않았습니다({_not_set_aside_why_ko(m.group('why'))}). 트리는 "
+                "예전처럼 읽었고, 프로필만 나열한 pom은 아무 pom도 나열하지 않은 pom으로 다뤘습니다.")),
+    # 생성한 루트 pom이 남아 프로필의 모듈 목록을 되돌리지 않고 뺀 pom. 루트가 나열하는 모듈, 어느 pom도 나열하지 않는 모듈
+    (r"^sbmig took the <modules> lists out of the profiles \((?P<ids>.*)\) of (?P<pom>.+?), because Maven stops when a "
+     r"module is listed twice \(duplicated in the reactor\)(?:: the root pom\.xml lists (?P<mods>.+?) from now on; build "
+     r"from the project root)?; a build from (?P<m>.+?) with one of those profiles no longer reaches them"
+     r"(?:; no pom lists (?P<places>.+?) now: add what must be built to the root pom\.xml)?"
+     r"(?P<tail>(?:; [^;]+? has the same coordinates as [^;]+?, and a build can hold only one of them: this run built "
+     r"and checked [^;]+? only; [^;]+? was not built, so nothing says that it builds after the migration; no profile "
+     r"chooses [^;]+? any more, and it can be listed only in place of [^;]+? in [^;]+?, never next to it)*)$",
+     _profile_lists_moved_ko),
+    # 프로젝트를 바꾸기 전에 끝나 임시 루트 pom을 지우고 치워 둔 프로필 목록을 되돌린 실행의 접수 줄
+    (r"^no pom\.xml at the project root: sbmig generated a temporary root pom listing (?P<mods>.+?) and set the module "
+     r"lists of profiles aside; (?P<why>the run ended before it changed the project|a dry run applies nothing), so "
+     r"the root pom was removed(?P<tail> and those lists were put back as they were)?$",
+     _root_removed_early_ko),
+    # 치워 둔 프로필의 모듈 목록을 되돌리지 못한 실행
+    (r"^sbmig set the <modules> of profiles aside for this run and could not put them back in (?P<poms>.+): put the "
+     r"element recorded in logs/profile-modules\.json back into each profile before you build$",
+     lambda m: (f"sbmig가 실행하는 동안 치워 둔 프로필의 모듈 목록을 {_spans(m.group('poms'))} 파일에 되돌리지 "
+                "못했습니다. 빌드하기 전에 logs/profile-modules.json에 기록된 요소를 각 프로필에 다시 넣어 주세요.")),
+    # 결과의 루트 pom이 나열한 모듈을 다른 pom의 꺼진 프로필도 나열한다
+    (r"^the root pom\.xml lists (?P<mods>.+?), which (?P<pom>.+?) lists only inside profiles \((?P<ids>.*)\): build "
+     r"from the project root without those profiles, or from (?P<m>.+?) with one of them as before; a build from the "
+     r"root with one of those profiles lists the modules twice and Maven stops \(duplicated in the reactor\)"
+     r"(?:; profile (?P<dids>.+?) is active by default, so a plain build from the root lists them twice too: build "
+     r"from (?P<dm>.+?) as before, or remove them from the root pom\.xml)?$",
+     _profile_twice_ko),
+    # 생성한 루트 pom에 넣지 않아 빌드하지 않은 pom
+    (r"^poms left out of the generated root \((?P<poms>.+?)\): (?P<why>same coordinates as .+); they "
+     r"were not built in this run$", _profile_skipped_ko),
     (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) for this run and "
      r"removed it again; the result keeps the project's own structure, build it from (?P<b>.+?) as before$",
      r"프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "

@@ -22,7 +22,8 @@ profile properties are not part of the resolution.
 A root pom that intake generated for a single top pom (``generated_root``, docs/INTERFACES.md "v2.1z-co") is read
 only for its ``<modules>``: it is not in ``Tree.poms`` or ``Tree.modules``, never anybody's in-tree parent, and
 its problems are dropped. ``Tree.top_pom`` is the pom that stands for "the root pom" in names: the generated
-root's single listed pom, else ``pom.xml``."""
+root's first listed pom (its top pom; the poms after it are modules only profiles list, v2.1z-em), else
+``pom.xml``."""
 from __future__ import annotations
 
 import os
@@ -116,14 +117,14 @@ class Tree:
     problems: list[Item] = field(default_factory=list)
     # 접수가 만든 임시 루트 pom의 경로. 모듈 목록을 찾을 때만 읽고 poms에는 넣지 않는다
     generated: str = ""
-    # 임시 루트 pom이 나열한 단 하나의 pom. 이름을 정할 때 루트 pom 대신 쓴다
+    # 임시 루트 pom이 처음 나열한 pom(최상위 pom). 이름을 정할 때 루트 pom 대신 쓴다
     stand_in: str = ""
     _props: dict[str, dict[str, str]] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def top_pom(self) -> str:
         """이름을 정할 때 루트 pom으로 보는 pom의 경로를 반환한다. 없으면 빈 문자열이다.
-        임시 루트 pom을 읽었으면 그 pom이 나열한 단 하나의 pom이다."""
+        임시 루트 pom을 읽었으면 그 pom이 처음 나열한 pom이다."""
         if self.generated:
             return self.stand_in
         return "pom.xml" if "pom.xml" in self.poms else ""
@@ -427,7 +428,8 @@ def read_tree(root: Path, rules: Any, generated_root: str = "") -> Tree:
         # 임시 루트 pom의 문제는 프로젝트의 것이 아니다
         tree.problems = [p for p in tree.problems if p.file != gen]
         listed = list(dict.fromkeys(r for r in gen_refs if r in tree.poms))
-        tree.stand_in = listed[0] if len(listed) == 1 else ""
+        # 최상위 pom이 항상 처음이다. 뒤의 pom은 프로필 안에서만 나열되어 덧붙인 모듈이다
+        tree.stand_in = listed[0] if listed else ""
     return tree
 
 

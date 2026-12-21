@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap name="ledger">
+    <query id="findEntries"><![CDATA[
+        SELECT ENTRY_NO, ACCOUNT, AMOUNT FROM LEDGER_ENTRY WHERE STATUS = #status#
+    ]]></query>
+</queryMap>

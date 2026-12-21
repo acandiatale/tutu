@@ -1,0 +1,5 @@
+{
+  "note": "structure review of rootless-profile-modules (one call): verdict ok — the generated root aggregator (APP plus the modules only profiles listed) became the company-layout root",
+  "replay_role": "structure_review",
+  "response": "<review>\n{\n  \"verdict\": \"ok\",\n  \"issues\": [],\n  \"analysis\": \"No root pom in the as-is tree and APP/pom.xml listed its modules only inside the profiles dev and prod: sbmig generated a root listing APP, DEV, APP/COMMON and APP/BATCH. After the restructure the root is on the base parent with the mandatory starters, the back module on the comp parent and the boot module on the boot parent. Nothing to fix.\"\n}\n</review>\n"
+}

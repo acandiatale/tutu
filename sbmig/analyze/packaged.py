@@ -264,11 +264,21 @@ def layout_evidence(root: Path, pom_paths: Iterable[str], flags: Iterable[str] =
     """올린 pom들과 분석 플래그에서 auto 방식이 비교를 하게 만드는 근거를 모아 반환한다. 근거가 없으면 빈 목록이다.
     읽지 못한 pom은 건너뛴다. 예외를 던지지 않는다.
 
-    `flags`: `hollow-reactor` / `sources-outside-reactor` are evidence on their own (the caller ran the detector)."""
+    `flags`: `hollow-reactor` / `sources-outside-reactor` are evidence on their own (the caller ran the detector).
+    A pom whose profile `<modules>` the run set aside (v2.1z-em, `sbmig.analyze.profile_modules`) is read with
+    them put back in memory: the evidence is that of the poms as uploaded. The file is not changed."""
+    from .profile_modules import holds_marker, put_back
     out: list[str] = []
     for rel in sorted(pom_paths):
         try:
-            out += pom_evidence(rel, _read_pom_root(Path(root) / rel))
+            data = (Path(root) / rel).read_bytes()
+            if len(data) > 8 * 1024 * 1024:
+                raise ValueError("pom too large")
+            enc = pom_encoding(data)
+            text = data.decode(enc, errors="replace")
+            if holds_marker(text):
+                text = put_back(text, enc)[0]       # 실행 중에 치워 둔 프로필 모듈 목록은 올린 그대로 읽는다
+            out += pom_evidence(rel, ET.fromstring(xml_without_declaration(text).encode("utf-8")))
         except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 근거가 아니다
             log.debug("packaging evidence: %s not read: %s", rel, e)
     for f in flags:

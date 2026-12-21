@@ -220,7 +220,7 @@ docs/notes/status-and-follow-ups.md.
 - **A registration that returns without an error is not a mapping: a project servlet on `*.jsp` (2026-12-03, v2.1z-dh).**: `java -jar` is the main way a result runs: working only on an external Tomcat is a defect; the bean method's name differs from the class's bean name
 - **A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)**: `layout.boot_single_module: split` (default) splits it like other apps; module names come from the settings
 - **A top pom whose folder holds only its pom is left out of a rootless tree, and named (2026-12-15, v2.1z-ef).**: only where the tree is refused today; doubt = not pom-only; the file is never touched
-- **Modules a tree without a root pom lists only inside profiles are built: the profile lists are set aside for the run (2026-12-21, v2.1z-em).**: never predict which profiles are on; all or nothing; the ending acts on what happened to the root: the lists go back only when it is gone or no plan step started
+- **Modules a tree without a root pom lists only inside profiles are built: the profile lists are set aside for the run (2026-12-21, v2.1z-em).**: never predict which profiles are on; all or nothing; a run leaves the root with the lists out, or no root with the lists back
 
 ### Framework projects: detection, reduced scope, floor (`sbmig/analyze/framework.py`, `sbmig/analyze/framework_floor.py`, `sbmig/loop/framework_floor_step.py`): read docs/notes/framework-projects.md first
 - **Framework projects (v2.1z-ak, 2026-11-15)**: the framework's real name and coordinates never enter the repo; a reduced run never touches a framework artifact's version or the parent

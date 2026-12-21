@@ -42,6 +42,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "sibling-aggregator-dup", "legacy-external-parent", "filtered-binary-resources",
              "spring5-legacy-startup",                   # v2.1x: the legacy Spring context at conversion time
              "rootless-unlisted-module",                 # 2026-11-02: a lone aggregator beside an unlisted, unlinked pom
+             "rootless-profile-modules",                 # v2.1z-em: no root pom, APP lists its modules only inside profiles
+             "rootless-profile-active",                  # v2.1z-em: `dev` activeByDefault, `always` active
              "hollow-reactor",                          # v2.1z-c: the poms' roots hold no sources (DEV/ + STATIC/ do)
              "servlet-javax-grid",                      # v2.1z-e: a vendor javax library whose -jakarta build is found and applied
              "boot-stray-pom-copy",                     # v2.1z-h: a stray copy of a Boot module in shop-boot/bin (ignored at intake)
@@ -62,6 +64,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-upgrade-basic",                         # v2.1z-cn: framework project, framework.mode upgrade
              "fw-upgrade-reactor",                       # v2.1z-cn: the upgrade way on a reactor (U3, U5, U7, U14)
              "fw-upgrade-rootless",                      # v2.1z-co: the upgrade way, no root pom (APP/pom.xml)
+             "fw-upgrade-profile-modules",               # v2.1z-em: fw-upgrade-rootless, APP lists its modules only in profiles
              "versions-tidy",                            # v2.1z-cq: the version tidy after the build ends partial
              "boot2-multi-nocompile",                    # v2.1z-cr: a reactor that does not compile on JDK 21 (ladder)
              "rootless-eclipse-war",                     # v2.1z-cv: the as-is WAR packaged files no result artifact holds
@@ -93,7 +96,8 @@ ANT_FIXTURES = {"ant-webapp"}            # v2.1j: build.xml, no pom.xml — the 
 # (fixture, sub-directory to build, JDK, needs) — mirrors the README of each fixture.
 # needs: "libs" = legacy-web-lib installed (tail repo), "ghost" = ghost-lib tail repo, "ms949" = platform encoding,
 # "fails" = the as-is Maven build fails by design (v2.1z-i: a jar the IDE build saw, no pom declares) — asserted to fail;
-# "noparent" = the as-is parent version is in no repository (v2.1z-ag) — asserted to fail on parent resolution
+# "noparent" = the as-is parent version is in no repository (v2.1z-ag) — asserted to fail on parent resolution;
+# "pdev" = built with -Pdev (v2.1z-em: the modules are listed only inside profiles)
 BUILD_MATRIX = [
     ("pure-java", ".", "8", ""),
     ("servlet-tomcat", ".", "8", ""),
@@ -135,6 +139,8 @@ BUILD_MATRIX = [
     ("filtered-binary-resources", ".", "21", ""),     # v2.1m: filtered resources with a webfont + an unknown .dmdb binary
     ("spring5-legacy-startup", ".", "8", "ms949"),    # v2.1x: Spring 5 XML web app — contextConfigLocation, EUC-KR XML, JNDI, *.do, MS949 sources
     ("rootless-unlisted-module", "APP", "8", ""),      # 2026-11-02: sibling-aggregator-dup + an unlisted APP/TOOLS pom (left out)
+    ("rootless-profile-modules", "APP", "8", "pdev"),  # v2.1z-em: APP lists its modules only in profiles: built with -Pdev
+    ("rootless-profile-active", "APP", "8", "pdev"),   # v2.1z-em: `always` switches the default `dev` off
     ("hollow-reactor", ".", "8", ""),                  # v2.1z-c: a WAR pom with nothing to compile — the sources sit in DEV/
     ("servlet-javax-grid", ".", "8", "libs"),          # v2.1z-e: grid8 1.0.6 (javax) from fixtures/libs; 2.0.5-jakarta is applied by sbmig
     ("boot-stray-pom-copy", ".", "11", ""),           # v2.1z-h: Boot 2.7 aggregator + shop-boot; shop-boot/bin is a stray copy
@@ -160,6 +166,7 @@ BUILD_MATRIX = [
     ("fw-upgrade-basic", ".", "8", "libs"),            # v2.1z-cn: classic war on example-fw-core 1.0.0 (javax, Spring 5.3)
     ("fw-upgrade-reactor", ".", "8", "libs"),          # v2.1z-cn: parent pom + jar module + war module on example-fw-core 1.0.0
     ("fw-upgrade-rootless", "APP", "8", "libs"),       # v2.1z-co: no root pom; APP aggregates BATCH, WEB, EAR
+    ("fw-upgrade-profile-modules", "APP", "8", "libs+pdev"),   # v2.1z-em: the same, modules only in APP's profiles
     ("versions-tidy", ".", "11", ""),                  # v2.1z-cq: Boot 2.7 reactor with pins above the Boot 4.1 BOM
     ("boot2-multi-nocompile", ".", "8", ""),           # v2.1z-cr: sun.misc.BASE64Encoder in domain: builds on 8 only
     ("rootless-eclipse-war", "APP", "8", ""),          # v2.1z-cv: no root pom; APP aggregates ../DEV (Eclipse-layout WAR)
@@ -187,7 +194,7 @@ BUILD_MATRIX = [
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
                      "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers",
-                     "fw-upgrade-beanjava", "fw-upgrade-eclipse"}
+                     "fw-upgrade-beanjava", "fw-upgrade-eclipse", "fw-upgrade-profile-modules"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -230,7 +237,8 @@ CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": 
 # mode and the namespace base; post_checks may name the files the upgrade writes at intake
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
                      for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
-                               "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse")}
+                               "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse",
+                               "fw-upgrade-profile-modules")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
                      "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/boot/\w+\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
@@ -241,6 +249,8 @@ UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/examp
                                                       r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)"),
                      "fw-upgrade-rootless": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
                                                        r"java/com/example/ledger/boot/\w+\.java)"),
+                     "fw-upgrade-profile-modules": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
+                                                              r"java/com/example/ledger/boot/\w+\.java)"),
                      # v2.1z-di: the Tomcat safeguards and the WAR's context.xml
                      "fw-upgrade-decorated": re.compile(r"src/main/(?:resources/application\.properties|"
                                                         r"java/com/example/shop/boot/\w+\.java|"
@@ -889,7 +899,8 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "company-servlet-jsp", "servlet-webxml-legacy", "servlet-nonstandard-dirs",
                                   "ear-sibling-poms", "servlet-war-overlay", "ant-webapp", "sibling-aggregator-dup",
                                   "legacy-external-parent", "filtered-binary-resources", "spring5-legacy-startup",
-                                  "rootless-unlisted-module", "hollow-reactor", "adf-jdev",
+                                  "rootless-unlisted-module", "rootless-profile-modules", "rootless-profile-active",
+                                  "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
                                   "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "struts1-wired",
@@ -907,6 +918,8 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "servlet-war-overlay": "board", "ant-webapp": "ant-webapp",   # root artifactId (= `{name}`) when
                  "sibling-aggregator-dup": "dup", "legacy-external-parent": "extparent",      # it is not `shop`
                  "filtered-binary-resources": "binres", "rootless-unlisted-module": "dup", "hollow-reactor": "hollow",
+                 "rootless-profile-modules": "profmods-web",      # the generated aggregator takes the WAR's artifactId
+                 "rootless-profile-active": "profmods-web",
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId
                  "servlet-javax-grid": "gridapp", "webapp-bundled-jar": "vault", "versions-tidy": "notes",
                  "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
@@ -922,7 +935,7 @@ LLM_KB = {"llm", "kb"}                              # v2: every fixture replays 
 BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-sources", "fw-convert-beans",
                 "fw-convert-outside", "fw-convert-port", "fw-convert-rootless", "fw-upgrade-basic",
                 "fw-upgrade-decorated", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-txmanagers",
-                "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only"}
+                "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only", "fw-upgrade-profile-modules"}
 
 
 def _plain_keys(name: str) -> set[str]:
@@ -1586,6 +1599,8 @@ def test_fixture_builds_as_is(name: str, subdir: str, jdk: str, needs: str, tmp_
         args.append(f"-Dmaven.repo.local.tail={request.getfixturevalue('ghost_repo')}")
     if "ms949" in needs.split("+"):
         env["JAVA_TOOL_OPTIONS"] = "-Dfile.encoding=MS949"
+    if "pdev" in needs.split("+"):   # v2.1z-em: the modules are listed only inside the profiles of APP/pom.xml
+        args.append("-Pdev")
     t0 = time.monotonic()
     cp = _build(src / subdir, jdk, args, env)
     if needs == "noparent":          # v2.1z-ag: the parent version exists in no repository

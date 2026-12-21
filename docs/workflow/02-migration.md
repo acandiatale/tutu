@@ -512,7 +512,8 @@ KB에는 `eol-…` 케이스로 스크립트와 실적이 쌓인다.
 루트 pom을 지우는 때: 접수가 루트 pom을 만들었고 그 pom이 최상위 pom 하나를 나열하며(프로필 안에서만 나열된 모듈은 세지 않는다), 구조를 유지하는 실행(범위 `jdk-jakarta`, `convert` 아님)일 때.
 일반 프로젝트의 전체 이관은 루트 pom이 결과의 일부라서 지우지 않는다. 중단된 실행은 `_finalize` 첫머리에서 같은 판단을 한다.
 
-프로필의 모듈 목록: 루트 pom을 지웠거나, 계획 단계를 하나도 시작하지 않았거나, 미리 보기 실행이면 올린 글자 그대로 되돌린다(커밋 `finalize: profile module lists put back (…)`).
+프로필의 모듈 목록: 루트 pom을 지웠으면 올린 글자 그대로 되돌린다(커밋 `finalize: profile module lists put back (…)`).
+계획 단계를 하나도 시작하지 않았거나 미리 보기 실행이면 `_remove_root_early`가 접수가 만든 루트 pom도 Maven 호출 없이 지우고 목록을 되돌린다. 결과에 임시 루트 pom이 없다.
 루트 pom이 남으면 되돌리지 않고 루트 pom이 그 모듈을 계속 나열하며, 인수인계에 pom마다 한 줄을 남긴다(커밋 `finalize: profile module lists stay out, the root pom lists those modules (…)`).
 되돌리지 못한 pom이 있으면 플래그 `profile-modules-not-restored`와 인수인계 첫 줄을 남긴다.
 프레임워크 실행에서 이 제거가 무엇을 뜻하는지는 [03 문서 13.1절](03-migration-framework.md#131-접수가-만든-루트-pom-지우기)에 있다.
@@ -524,6 +525,9 @@ KB에는 `eol-…` 케이스로 스크립트와 실적이 쌓인다.
 | 3 | `Orchestrator._prefetch_before_removal` | `sbmig/loop/orchestrator.py` | 루트에서 돌아야 하는 javax jar 목록 조회를 지우기 전에 받아 둔다. |
 | 4 | `Workspace.delete` | `sbmig/core/workspace.py` | pom.xml을 지우고 `finalize: generated root pom removed (<모듈>)`로 커밋한다. 실패하면 파일을 되살린다. |
 | 5 | `Orchestrator._rename_after_removal` | `sbmig/loop/orchestrator.py` | 보고서의 프로젝트 이름을 남은 최상위 pom의 artifactId로 바꾼다. 저널 `project_renamed`. |
+| 6 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 치워 둔 프로필의 모듈 목록을 위 규칙대로 마무리한다. |
+| 6.1 | `Orchestrator._remove_root_early` | `sbmig/loop/orchestrator.py` | 계획 전에 끝난 실행과 미리 보기 실행에서, 이번 실행이 만들었다고 기록한 루트 pom을 지우고 커밋한다. 저널 `aggregator_removed`에 `why`가 붙는다. |
+| 6.2 | `Orchestrator._early_root_line` | `sbmig/loop/orchestrator.py` | 접수의 인수인계 줄을 「루트 pom을 지웠고 목록을 원래대로 되돌렸다」로 바꾼다. |
 
 ## 10. 마무리: `_finalize`
 

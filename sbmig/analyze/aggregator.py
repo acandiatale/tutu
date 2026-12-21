@@ -14,9 +14,15 @@ or notes.
   apps, the MSA path decides; a non-MSA run then stops at analyze, `no_root_pom_reason`). A single top pom
   below the root (`APP/pom.xml` aggregating `../DEV`, `./EAR`, `./BATCH`) gets an aggregator listing it;
   `{name}` looks at the listed poms and their modules (EAR → WAR → common prefix; a trailing `-ear` / `EAR` is
-  dropped); `..\\DEV` module paths are normalised. Profile `<modules>` are not followed (the restructure /
-  analyzer do not either): a module only reachable through a profile is listed by the aggregator and the
-  profile duplicate goes through `dedupe_reactor`. Contract: `v2.1k`.
+  dropped); `..\\DEV` module paths are normalised. Contract: `v2.1k`. In a tree without a root pom a `<module>`
+  inside ANY `<profile>` is a listing too (docs/INTERFACES.md "v2.1z-em"): the pom it names is not a top pom and the top's reach
+  follows it. For the run, no profile lists modules: intake sets every profile
+  `<modules>` element of the poms involved aside (`set_aside_profile_modules`, `sbmig.analyze.profile_modules`)
+  and puts it back at the end (`put_back_profile_modules`), and the generated root lists the tops and every
+  pom only profiles reach (`AggregatorPlan.profile_modules`; a pom with the same `groupId:artifactId` as one
+  already reached is not, `profile_skipped`). All or nothing: when one profile module entry cannot be
+  followed or one pom cannot be edited safely, nothing is set aside and the tree is planned as before
+  (`profile_not_set_aside`). A tree without any profile `<modules>` plans as before, byte for byte.
 * `top_poms(ws)` — the top poms `_plan` works from, each with the number of poms its `<modules>` reach; the
   conversion takes a rootless project's names from them (docs/INTERFACES.md "v2.1z-dq" part 2). In a tree without
   a root pom that has several top poms, a top pom that holds nothing but itself (`sbmig.analyze.pom_only`) is left
@@ -30,7 +36,9 @@ or notes.
   (the root lists `APP, DEV`, `APP/pom.xml` lists `../DEV`): Maven rejects the whole reactor with
   "Project … is duplicated in the reactor", so the effective pom, OpenRewrite and every build fail. The
   duplicate listings of the non-root aggregators are removed (the root pom's listing stays; a profile not
-  active by default is only noted).
+  active by default is only noted). Not noted: a module whose every reactor listing comes from `activeByDefault`
+  profiles of the same pom, or that the same pom lists with the same text in another block while no other
+  pom lists it.
 """
 from __future__ import annotations
 
@@ -56,6 +64,14 @@ MODULE_TYPES = ("war", "ejb", "ear")          # 같은 프로젝트의 모듈 �
 
 
 @dataclass
+class ProfileListing:
+    """프로필 안에서만 나열되어 루트 집계 pom에 덧붙인 모듈을 pom 하나 단위로 담는 클래스."""
+    pom: str                                  # 그 모듈을 프로필에 나열한 pom. 프로젝트 루트 기준
+    profiles: list[str]                       # 덧붙인 모듈을 나열한 그 pom의 프로필 id. 문서 순서
+    modules: list[str]                        # 그 pom의 프로필이 나열한 덧붙인 모듈 디렉토리. 선언 순서
+
+
+@dataclass
 class AggregatorPlan:
     """만들 루트 집계 pom의 내용을 담는 클래스. 모듈 디렉토리, 좌표, ``{name}``, 이유, 제외 목록을 담는다."""
     modules: list[str]                        # 프로젝트 루트 기준 모듈 디렉토리. 의존 순서대로
@@ -66,10 +82,191 @@ class AggregatorPlan:
     reason: str
     excluded: list[str] = field(default_factory=list)   # 다른 pom과 연결되지 않아 뺀 최상위 pom
     pom_only: list[str] = field(default_factory=list)   # 폴더에 pom 하나만 있어 최상위 pom을 셀 때 뺀 pom
+    profile_modules: list[str] = field(default_factory=list)   # 프로필로만 닿아 덧붙인 모듈. ``modules``의 끝부분
+    profile_listings: list[ProfileListing] = field(default_factory=list)
+    profile_skipped: list[tuple[str, str]] = field(default_factory=list)   # (pom 경로, 좌표가 같아 넣지 않은 이유)
+    # 최상위 pom에서 본문과 모든 프로필의 <modules>를 따라 닿는 pom의 폴더. 최상위 pom과 좌표가 같아 뺀 pom은 없다
+    profile_candidates: list[str] = field(default_factory=list)
+    # 실행하는 동안 프로필의 <modules>를 치워 둘 pom. 최상위 pom과 후보 가운데 그런 요소가 있는 pom이다
+    set_aside: list[str] = field(default_factory=list)
+    # 프로필 모듈을 치울 수 없어 예전처럼 읽은 이유. 비어 있으면 치울 수 있었거나 프로필 모듈이 없다
+    profile_not_set_aside: str = ""
+
+
+PROFILE_TAIL = ("the root aggregator pom lists them too, and while sbmig runs those profile lists are set aside, so "
+                "each module is built once whatever profile is active")
+MAX_POM_BYTES = 8 * 1024 * 1024               # packaged._read_pom_root와 같은 한도. 더 큰 pom은 치우지 않는다
+SAME_COORDINATES = "same coordinates as {other}"
+NOT_FOLLOWED = "{pom}: the module entry {text} of profile {pid} cannot be followed"
+NOT_SAFE = "{pom}: the profile's <modules> element cannot be set aside safely"
 
 
 def _dir(p: PomInfo) -> str:
     return posixpath.dirname(p.path.replace("\\", "/"))
+
+
+class _Listings:
+    """루트 pom이 없는 트리에서 pom마다 ``<modules>`` 블록을 읽어 두는 클래스. 같은 pom을 두 번 읽지 않는다.
+
+    Targets are project-relative pom paths in the parsed pom set (`by_path`) and named `pom.xml`; `main` follows
+    the main `<modules>`, `full` also every profile's `<modules>` (any activation), `profiles` gives
+    (profile id, targets) per profile that lists a target, `raw` (profile id, module texts) per profile."""
+
+    def __init__(self, ws: Any, by_path: dict[str, PomInfo]):
+        self.ws = ws
+        self.by_path = by_path
+        self._cache: dict[str, tuple[list[str], list[tuple[str, list[str]]], list[tuple[str, list[str], bool]]]] = {}
+
+    def target(self, pom: str, m: str) -> str | None:
+        """``<module>`` 원문 하나가 가리키는 pom 경로를 반환한다. 따라갈 수 없으면 None이다."""
+        t = _module_target(pom, m)
+        return t if t is not None and posixpath.basename(t) == "pom.xml" and t in self.by_path else None
+
+    def _targets(self, pom: str, mods: list[str]) -> list[str]:
+        out: list[str] = []
+        for m in mods:
+            t = self.target(pom, m)
+            if t is not None and t not in out:
+                out.append(t)
+        return out
+
+    def _read(self, pom: str) -> tuple[list[str], list[tuple[str, list[str]]], list[tuple[str, list[str], bool]]]:
+        if pom not in self._cache:
+            project = _read_project(self.ws, pom)
+            if project is None:
+                self._cache[pom] = ([], [], [])
+            else:
+                raw = _profile_blocks(project)
+                main = self._targets(pom, _module_blocks(project)[0][0][1])
+                profs = [(pid, ts) for pid, mods, _abd in raw if (ts := self._targets(pom, mods))]
+                self._cache[pom] = (main, profs, raw)
+        return self._cache[pom]
+
+    def main(self, pom: str) -> list[str]:
+        return list(self._read(pom)[0])
+
+    def full(self, pom: str) -> list[str]:
+        main, profs, _raw = self._read(pom)
+        out = list(main)
+        for _pid, ts in profs:
+            out.extend(t for t in ts if t not in out)
+        return out
+
+    def profiles(self, pom: str) -> list[tuple[str, list[str]]]:
+        return self._read(pom)[1]
+
+    def raw(self, pom: str) -> list[tuple[str, list[str], bool]]:
+        return self._read(pom)[2]
+
+
+def _profile_blocks(project: ET.Element) -> list[tuple[str, list[str], bool]]:
+    """pom의 프로필마다 (id, ``<module>`` 원문 목록, activeByDefault가 true인지)를 문서 순서대로 반환한다.
+    모듈이 없는 프로필은 뺀다. id가 없는 프로필은 :func:`_module_blocks`처럼 ``#<n>``으로 부른다."""
+    from .pom_parser import _child, _children, _text
+    out: list[tuple[str, list[str], bool]] = []
+    for i, prof in enumerate(_children(_child(project, "profiles"), "profile")):
+        mods = [(m.text or "").strip() for m in _children(_child(prof, "modules"), "module") if (m.text or "").strip()]
+        if mods:
+            default = (_text(_child(prof, "activation"), "activeByDefault") or "").strip().lower() == "true"
+            out.append((_text(prof, "id") or f"#{i + 1}", mods, default))
+    return out
+
+
+def _pom_text(ws: Any, rel: str) -> tuple[bytes, str, str] | None:
+    """pom 하나를 (바이트, 인코딩, 글)로 읽는다. 바이트로 되돌린 글이 원래 바이트와 다르면 None이다."""
+    from .pom_parser import DEFAULT_ENCODING_CANDIDATES, pom_encoding
+    try:
+        data = (Path(ws.root) / rel).read_bytes()
+        if len(data) > MAX_POM_BYTES:
+            return None
+        enc = pom_encoding(data, tuple(getattr(ws, "encoding_candidates", None) or DEFAULT_ENCODING_CANDIDATES))
+        text = data.decode(enc)
+        return (data, enc, text) if text.encode(enc) == data else None
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def _set_aside_problem(ws: Any, lst: _Listings, closure: list[str]) -> tuple[str, list[str]]:
+    """닫힌 집합의 pom마다 프로필 모듈을 모두 따라갈 수 있고 글을 안전하게 바꿀 수 있는지 본다.
+    (문제 문구, 치울 pom 목록)을 반환한다. 문제가 하나라도 있으면 아무것도 치우지 않는다.
+
+    All or nothing: an entry that holds `${`, leaves the project root or names no parsed pom
+    (`NOT_FOLLOWED`), a pom that cannot be decoded and encoded back byte for byte, whose profile `<modules>`
+    cannot be found by the tokenizer or does not round-trip (`NOT_SAFE`), a pom over `MAX_POM_BYTES`. A
+    profile `<modules>` without a `<module>` child element (empty, whitespace, comments) is left alone and is no
+    problem: the tokenizer's rows are compared with the profiles that have such a child."""
+    from .pom_parser import _child, _children
+    from .profile_modules import round_trips, set_aside
+    edit: list[str] = []
+    for pom in closure:
+        raw = lst.raw(pom)
+        if not raw:
+            continue
+        for pid, mods, _abd in raw:
+            for m in mods:
+                if lst.target(pom, m) is None:
+                    return NOT_FOLLOWED.format(pom=pom, text=m, pid=pid), []
+        read = _pom_text(ws, pom)
+        if read is None or not round_trips(read[2], read[1]):
+            return NOT_SAFE.format(pom=pom), []
+        try:
+            _new, rows = set_aside(read[2], read[1])
+        except ValueError:
+            return NOT_SAFE.format(pom=pom), []
+        project = _read_project(ws, pom)
+        expected = sum(1 for prof in _children(_child(project, "profiles"), "profile")
+                       if _children(_child(prof, "modules"), "module")) if project is not None else -1
+        if len(rows) != expected:
+            return NOT_SAFE.format(pom=pom), []
+        edit.append(pom)
+    return "", edit
+
+
+def _profile_reading(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo]
+                     ) -> tuple[dict[str, list[str]], _Listings | None, str, list[str]]:
+    """루트 pom이 없는 트리에서 프로필 ``<modules>``를 읽어 (pom별 대상, 읽은 것, 치울 수 없는 이유, 치울 pom)을
+    반환한다. 프로필 모듈이 없거나 루트 pom이 있으면 아무것도 읽지 않는다. 치울 수 없으면 예전처럼 읽지 않는다.
+
+    The closure for the check: every top (`_top_poms` with the profile edges) and every pom they reach through
+    main and profile `<modules>`. A failed check gives `({}, None, why, [])`: the tree is read as the committed
+    code reads it."""
+    if _has_root_pom(ws, poms):
+        return {}, None, "", []
+    lst = _Listings(ws, by_path)
+    edges: dict[str, list[str]] = {}
+    for p in poms:
+        ts = [t for _pid, tt in lst.profiles(p.path) for t in tt if t != p.path]
+        if ts:
+            edges[p.path] = list(dict.fromkeys(ts))
+    if not edges and not any(lst.raw(p.path) for p in poms):
+        return {}, None, "", []
+    tops = [t.path for t in sorted(_top_poms(poms, edges), key=lambda p: (p.path.count("/"), p.path))]
+    closure = _walk(tops, lst.full, set())
+    why, edit = _set_aside_problem(ws, lst, closure)
+    if why:
+        return {}, None, why, []
+    if not edges:
+        return {}, None, "", []
+    return edges, lst, "", edit
+
+
+def profile_reading_problem(ws: Any) -> str:
+    """프로필 모듈 목록을 치울 수 없어 예전처럼 읽는 이유를 반환한다. 치울 수 있거나 프로필 모듈이 없으면 빈 문자열이다.
+    계획이 없을 때(예전처럼 읽어 거부된 트리)도 접수가 그 이유를 알리도록 쓴다. 예외를 던지지 않는다."""
+    try:
+        poms, _ = parse_poms(ws)
+        return _profile_reading(ws, poms, {p.path: p for p in poms})[2]
+    except Exception as e:  # noqa: BLE001 - 읽지 못하면 알릴 것이 없다
+        log.debug("profile reading not checked: %s: %s", type(e).__name__, e)
+        return ""
+
+
+def _profile_edges(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo]
+                   ) -> tuple[dict[str, list[str]], _Listings | None]:
+    """루트 pom이 없는 트리에서 pom마다 프로필 ``<modules>``가 가리키는 pom을 반환한다.
+    루트 pom이 있거나 프로필 모듈이 없거나 치울 수 없으면 빈 사전이다. 그러면 모든 계산이 예전과 같다."""
+    edges, lst, _why, _edit = _profile_reading(ws, poms, by_path)
+    return edges, lst
 
 
 def _module_path(p: PomInfo, m: str) -> str:
@@ -81,8 +278,9 @@ def _module_path(p: PomInfo, m: str) -> str:
     return posixpath.normpath(target)
 
 
-def _subtree(top: PomInfo, by_path: dict[str, PomInfo]) -> list[PomInfo]:
-    """``top``과 그 ``<modules>``를 따라 도달하는 모든 pom을 반환한다. 순환 참조가 있어도 멈춘다."""
+def _subtree(top: PomInfo, by_path: dict[str, PomInfo], extra: dict[str, list[str]] | None = None) -> list[PomInfo]:
+    """``top``과 그 ``<modules>``를 따라 도달하는 모든 pom을 반환한다. 순환 참조가 있어도 멈춘다.
+    ``extra``는 pom마다 프로필 ``<modules>``가 가리키는 pom이다. 있으면 그것도 따라간다."""
     out: list[PomInfo] = []
     stack = [top]
     while stack:
@@ -92,6 +290,10 @@ def _subtree(top: PomInfo, by_path: dict[str, PomInfo]) -> list[PomInfo]:
         out.append(p)
         for m in p.modules:
             child = by_path.get(_module_path(p, m))
+            if child is not None:
+                stack.append(child)
+        for t in (extra or {}).get(p.path, ()):
+            child = by_path.get(t)
             if child is not None:
                 stack.append(child)
     return out
@@ -112,12 +314,26 @@ def _most_common(values: list[Optional[str]]) -> Optional[str]:
     return Counter(vals).most_common(1)[0][0] if vals else None
 
 
-def _top_poms(poms: list[PomInfo]) -> list[PomInfo]:
+def _top_poms(poms: list[PomInfo], extra: dict[str, list[str]] | None = None) -> list[PomInfo]:
     """다른 pom의 ``<modules>``에 들어 있지 않은 최상위 pom 목록을 반환한다.
     다른 pom이 이미 나열한 pom까지 넣으면 reactor에 두 번 들어간다.
-    프로필 안의 ``<modules>``는 보지 않는다. 그래서 생기는 중복은 :func:`dedupe_reactor`가 지운다."""
+    ``extra``(프로필 ``<modules>``)가 있으면 다른 최상위 pom에서 프로필을 따라 닿는 pom도 뺀다.
+
+    Of today's tops, a top another top reaches through main or profile listings is dropped; when
+    two tops reach each other (a cycle through profiles) the first by depth, then path stays. `extra` empty =
+    today's list."""
     referenced = {_module_path(p, m) for p in poms for m in p.modules}
-    return [p for p in poms if p.path not in referenced]
+    tops = [p for p in poms if p.path not in referenced]
+    if not extra:
+        return tops
+    by_path = {p.path: p for p in poms}
+    reach = {t.path: {q.path for q in _subtree(t, by_path, extra)} for t in tops}
+    rank = {t.path: (t.path.count("/"), t.path) for t in tops}
+
+    def dropped(t: PomInfo) -> bool:
+        return any(t.path in reach[s.path] and (s.path not in reach[t.path] or rank[s.path] < rank[t.path])
+                   for s in tops if s is not t)
+    return [t for t in tops if not dropped(t)]
 
 
 @dataclass
@@ -143,16 +359,18 @@ def top_poms(ws: Any) -> list[TopPom]:
     for the top pom of a rootless tree leave it out. Raises what `parse_poms` raises."""
     poms, warnings = parse_poms(ws)
     by_path = {p.path: p for p in poms}
-    tops, _left = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms), warnings)
-    return [TopPom(path=t.path, pom=t, reach=len(_subtree(t, by_path))) for t in tops]
+    extra, _lst = _profile_edges(ws, poms, by_path)
+    tops, _left = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms, extra), warnings, extra)
+    return [TopPom(path=t.path, pom=t, reach=len(_subtree(t, by_path, extra))) for t in tops]
 
 
-def _sorted_tops(poms: list[PomInfo]) -> list[PomInfo]:
-    return sorted(_top_poms(poms), key=lambda p: (p.path.count("/"), p.path))
+def _sorted_tops(poms: list[PomInfo], extra: dict[str, list[str]] | None = None) -> list[PomInfo]:
+    return sorted(_top_poms(poms, extra), key=lambda p: (p.path.count("/"), p.path))
 
 
 def _leave_out_pom_only(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo],
-                        tops: list[PomInfo], warnings: list[str] | None = None) -> tuple[list[PomInfo], list[str]]:
+                        tops: list[PomInfo], warnings: list[str] | None = None,
+                        extra: dict[str, list[str]] | None = None) -> tuple[list[PomInfo], list[str]]:
     """루트 pom이 없고 최상위 pom이 여럿이라 집계 pom을 계획하지 못할 때 pom만 있는 최상위 pom을 뺀다.
     빼고 나서 계획할 수 있을 때만 뺀다. (남은 최상위 pom, 뺀 pom 경로)를 반환한다.
     오늘 계획할 수 있는 프로젝트, 루트 pom이 있는 프로젝트, 최상위 pom이 하나인 프로젝트는 그대로 둔다.
@@ -161,8 +379,9 @@ def _leave_out_pom_only(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo
     (`_plan_tops` of every top is None) and leaving them out makes a plan; every other tree keeps today's tops,
     plan and sentences byte for byte (an unlinked pom-only pom beside a lone aggregator stays in `excluded`). The
     file is not touched; the caller names it (`AggregatorPlan.pom_only`, `pom_only_left_out`). `warnings` are
-    `parse_poms`'s: a pom the parser skipped could name a candidate, so nothing is left out (Z1)."""
-    if len(tops) < 2 or _has_root_pom(ws, poms) or _plan_tops(poms, by_path, tops) is not None:
+    `parse_poms`'s: a pom the parser skipped could name a candidate, so nothing is left out. `extra` = the
+    profile listings (`_profile_edges`), followed by the reach as in `_plan_tops`."""
+    if len(tops) < 2 or _has_root_pom(ws, poms) or _plan_tops(poms, by_path, tops, extra=extra) is not None:
         return tops, []
     # 파서가 읽지 못한 pom이 있으면 그 pom이 무엇을 가리키는지 모른다. 그래서 아무것도 빼지 않는다
     if parser_skipped(warnings or []):
@@ -171,7 +390,7 @@ def _leave_out_pom_only(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo
     if not left:
         return tops, []
     kept = [t for t in tops if t.path not in left]
-    if _plan_tops(poms, by_path, kept) is None:
+    if _plan_tops(poms, by_path, kept, extra=extra) is None:
         return tops, []
     return kept, left
 
@@ -191,7 +410,9 @@ def pom_only_left_out(ws: Any) -> list[str]:
     전환이 생성한 프로젝트에 없는 pom을 알릴 때 부른다. 이유 문구는 ``POM_ONLY_REASON``이다."""
     try:
         poms, warnings = parse_poms(ws)
-        return _leave_out_pom_only(ws, poms, {p.path: p for p in poms}, _sorted_tops(poms), warnings)[1]
+        by_path = {p.path: p for p in poms}
+        extra, _lst = _profile_edges(ws, poms, by_path)
+        return _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms, extra), warnings, extra)[1]
     except Exception as e:  # noqa: BLE001 - 알릴 것을 찾지 못하면 없는 것과 같다
         log.debug("pom-only lookup failed: %s: %s", type(e).__name__, e)
         return []
@@ -216,18 +437,18 @@ def _name_from(members: list[PomInfo]) -> str:
     return prefix if len(prefix) >= 3 else "app"
 
 
-def plan_aggregator(ws: Any) -> Optional[AggregatorPlan]:
+def plan_aggregator(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
     """루트 pom이 없을 때 만들 집계 pom을 계획한다.
     최상위 pom이 하나면 그것을, 여럿이면 서로 의존하는 한 그룹을 나열한다. 그 밖의 경우는 None을 반환한다.
     예외가 나면 경고를 남기고 None을 반환한다. 접수가 여기서 실패하면 안 된다."""
     try:
-        return _plan(ws)
+        return _plan(ws, profiles)
     except Exception as e:  # pragma: no cover - 접수가 여기서 실패하면 안 된다
         log.warning("aggregator planning failed: %s: %s", type(e).__name__, e)
         return None
 
 
-def _plan(ws: Any) -> Optional[AggregatorPlan]:
+def _plan(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
     """:func:`plan_aggregator`의 본체.
     의존 관계 수집 -> 연결된 그룹 찾기 -> 의존 순서 정렬 -> 좌표와 이름 결정 순서로 계획한다."""
     # 집계 pom은 루트 pom이 없을 때만 만든다
@@ -235,20 +456,28 @@ def _plan(ws: Any) -> Optional[AggregatorPlan]:
         return None
     poms, warnings = parse_poms(ws)
     by_path = {p.path: p for p in poms}
-    tops, pom_only = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms), warnings)
-    plan = _plan_tops(poms, by_path, tops, pom_only)
+    # profiles=False: 프로필 모듈을 읽지 않는다(치우다 실패한 접수가 예전처럼 계획할 때)
+    extra, lst, not_set_aside, edit = _profile_reading(ws, poms, by_path) if profiles else ({}, None, "", [])
+    tops, pom_only = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms, extra), warnings, extra)
+    plan = _plan_tops(poms, by_path, tops, pom_only, extra)
     if plan is not None and pom_only:
         plan.pom_only = pom_only
+    if plan is not None and lst is not None:
+        _add_profile_modules(plan, lst, by_path, edit)
+    if plan is not None and not_set_aside:
+        plan.profile_not_set_aside = not_set_aside     # 예전처럼 읽었다. 접수가 그 이유를 한 줄로 알린다
     return plan
 
 
 def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
-               pom_only: list[str] | None = None) -> Optional[AggregatorPlan]:
+               pom_only: list[str] | None = None, extra: dict[str, list[str]] | None = None
+               ) -> AggregatorPlan | None:
     """정해진 최상위 pom ``tops``로 집계 pom을 계획한다. 계획할 수 없으면 None을 반환한다.
-    ``pom_only``는 pom만 있어 뺀 최상위 pom이다. 최상위 pom이 하나만 남았을 때 이유 문구에 쓴다."""
+    ``pom_only``는 pom만 있어 뺀 최상위 pom이다. 최상위 pom이 하나만 남았을 때 이유 문구에 쓴다.
+    ``extra``는 프로필 ``<modules>``가 가리키는 pom이다. 최상위 pom이 닿는 범위에 넣는다."""
     if not tops:
         return None
-    trees = {t.path: _subtree(t, by_path) for t in tops}
+    trees = {t.path: _subtree(t, by_path, extra) for t in tops}
     if len(tops) == 1:
         return _single_top_plan(tops[0], trees[tops[0].path], poms, pom_only or [])
     # A의 하위 pom이 B의 하위 pom에 의존하면 최상위 A에서 B로 가는 간선을 둔다
@@ -364,6 +593,359 @@ def _make_plan(modules: list[str], members: list[PomInfo], poms: list[PomInfo], 
                           reason=reason, excluded=excluded)
 
 
+def _walk(starts: list[str], edges: Any, skip: set[str]) -> list[str]:
+    """``starts``에서 ``edges``를 따라 Maven처럼 선언 순서대로(전위 순회) 닿는 pom 경로를 반환한다.
+    ``skip``의 pom은 들어가지도 따라가지도 않는다. 순환이 있어도 멈춘다."""
+    order: list[str] = []
+    seen: set[str] = set()
+    for s in starts:
+        stack = [s]
+        while stack:
+            p = stack.pop()
+            if p in seen or p in skip:
+                continue
+            seen.add(p)
+            order.append(p)
+            stack.extend(reversed([t for t in edges(p) if t not in seen]))
+    return order
+
+
+def _folder(pom: str) -> str:
+    return posixpath.dirname(pom) or "."
+
+
+def _add_profile_modules(plan: AggregatorPlan, lst: _Listings, by_path: dict[str, PomInfo], edit: list[str]) -> None:
+    """프로필 안에서만 나열된 pom을 계획의 모듈 끝에 덧붙이고 이유 문구에 적는다. 실행하는 동안 프로필의 모듈 목록은
+    치워 두므로 본문 ``<modules>``만 따라 닿지 않는 후보를 모두 넣는다. 좌표가 이미 닿는 pom과 같은 pom은 넣지 않는다.
+
+    The default reach is main `<modules>` only (the profile lists are set
+    aside for the run, whatever their activation); the first pom of the full walk the default walk misses is
+    appended (its dir), then both walks are redone, until none is missing. The dirs planned before come first,
+    unchanged. A pom whose effective `groupId:artifactId` equals one in the default reach is skipped
+    (`profile_skipped`) and not walked into. `edit` = the poms whose profile `<modules>` are set aside."""
+    starts = [posixpath.normpath(posixpath.join(m, "pom.xml")) for m in plan.modules]
+    appended: list[str] = []
+    skip: set[str] = set()
+    full: list[str] = []
+    for _ in range(len(by_path) + 1):
+        roots = starts + appended
+        default = _walk(roots, lst.main, set())
+        full = _walk(roots, lst.full, skip)
+        reached = set(default)
+        missing = [p for p in full if p not in reached]
+        if not missing:
+            break
+        nxt = by_path[missing[0]]
+        same = next((q for q in default if nxt.artifact_id and by_path.get(q) is not None
+                     and (by_path[q].group_id, by_path[q].artifact_id) == (nxt.group_id, nxt.artifact_id)), None)
+        if same is not None:
+            skip.add(nxt.path)
+            plan.profile_skipped.append((nxt.path, SAME_COORDINATES.format(other=same)))
+            continue
+        appended.append(nxt.path)
+    plan.profile_candidates = [_folder(p) for p in full if p not in starts]
+    plan.set_aside = [e for e in edit if e in set(full)]
+    added = set(appended)
+    named: set[str] = set()
+    for pom in full:                                     # 덧붙인 모듈은 처음 나열한 pom 아래에 적는다
+        ids: list[str] = []
+        dirs: list[str] = []
+        for pid, ts in lst.profiles(pom):
+            hit = [t for t in ts if t in added]
+            if hit:
+                ids.append(pid)
+            for t in hit:
+                if t not in named:
+                    named.add(t)
+                    dirs.append(_folder(t))
+        if dirs:
+            plan.profile_listings.append(ProfileListing(pom=pom, profiles=ids, modules=dirs))
+    plan.profile_modules = [_folder(t) for t in appended]
+    plan.modules = [*plan.modules, *plan.profile_modules]
+    if plan.profile_listings:
+        pieces = "; ".join(f"{pl.pom} ({', '.join(pl.profiles)}): {', '.join(pl.modules)}"
+                           for pl in plan.profile_listings)
+        plan.reason += f"; listed only inside profiles: {pieces} — {PROFILE_TAIL}"
+    if plan.profile_skipped:
+        plan.reason += "; not listed: " + skipped_text(plan.profile_skipped)
+
+
+def skipped_text(skipped: list[tuple[str, str]]) -> str:
+    """루트 집계 pom에 넣지 않은 pom을 ``<path> (<이유>)`` 형태로 쉼표로 잇는다."""
+    return ", ".join(f"{p} ({why})" for p, why in skipped)
+
+
+def set_aside_profile_modules(ws: Any, plan: AggregatorPlan) -> list[dict[str, Any]]:
+    """계획의 ``set_aside`` pom마다 프로필의 ``<modules>`` 요소를 주석으로 바꿔 쓴다. 커밋은 호출하는 쪽이 한다.
+    pom마다 {pom, profiles, elements, encoding} 기록을 반환한다. 되돌릴 때 이 기록을 쓴다.
+
+    The bytes outside the elements, the encoding, the line ends and a byte order mark are kept
+    (`profile_modules.set_aside` on the text `pom_encoding` decodes). All or nothing: when one pom
+    cannot be read or written, every pom already edited gets its bytes back and `SetAsideWriteError` (naming
+    that pom) is raised; the caller plans the tree as before."""
+    from .profile_modules import set_aside
+    records: list[dict[str, Any]] = []
+    written: list[tuple[Path, bytes]] = []
+    pom = ""
+    try:
+        for pom in plan.set_aside:
+            read = _pom_text(ws, pom)
+            if read is None:
+                raise SetAsideWriteError(pom, "not readable")
+            data, enc, text = read
+            new, rows = set_aside(text, enc)
+            if not rows:
+                continue
+            path = Path(ws.root) / pom
+            written.append((path, data))
+            path.write_bytes(new.encode(enc))
+            records.append({"pom": pom, "profiles": [pid for pid, _e in rows], "elements": [e for _p, e in rows],
+                            "encoding": enc})
+    except Exception as e:
+        for path, data in reversed(written):          # 이미 바꾼 pom은 올린 바이트로 되돌린다
+            try:
+                path.write_bytes(data)
+            except OSError as e2:
+                log.warning("set-aside of %s not undone: %s", path, e2)
+        if isinstance(e, SetAsideWriteError):
+            raise
+        raise SetAsideWriteError(pom, f"{type(e).__name__}: {e}") from e
+    return records
+
+
+class SetAsideWriteError(RuntimeError):
+    """프로필 모듈 목록을 치우다 pom 하나를 읽거나 쓰지 못했을 때 던진다. 이미 바꾼 pom은 되돌린 뒤다."""
+
+    def __init__(self, pom: str, why: str):
+        super().__init__(f"{pom}: {why}")
+        self.pom = pom
+
+
+def _tree_poms(root: Path) -> list[str]:
+    """트리의 pom.xml 경로를 프로젝트 루트 기준으로 반환한다. ``.git``과 ``target`` 아래는 보지 않는다."""
+    out: list[str] = []
+    for f in sorted(root.rglob("pom.xml")):
+        rel = f.relative_to(root).as_posix()
+        if not any(part in (".git", "target") for part in rel.split("/")[:-1]):
+            out.append(rel)
+    return out
+
+
+def put_back_profile_modules(ws: Any, records: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """치워 둔 프로필의 ``<modules>`` 요소를 모두 원래대로 되돌린다. 예외를 던지지 않는다.
+    {put, inserted, gone, left}를 반환한다. ``left``는 끝에도 표시가 남은 pom이나 되돌리지 못한 pom이다.
+
+    Per record, one tokenising pass each: the pom gone (merged by the restructure) = `gone`; else `put_back`,
+    then every recorded element whose profile has no `<modules>` any more is inserted as its last child
+    (`inserted`); a profile id the file no longer has = `left`. Then every pom of the tree is read in its own
+    encoding (`pom_encoding`) and checked for the marker text (`left`)."""
+    from .profile_modules import insert_missing, put_back
+    out: dict[str, list[str]] = {"put": [], "inserted": [], "gone": [], "left": []}
+    for r in records:
+        pom = str(r.get("pom") or "")
+        try:
+            path = Path(ws.root) / pom
+            if not path.is_file():
+                out["gone"].append(pom)
+                continue
+            read = _pom_text(ws, pom)
+            if read is None:
+                out["left"].append(pom)
+                continue
+            _data, enc, text = read
+            new, _n = put_back(text, enc)
+            rows = list(zip(r.get("profiles") or [], r.get("elements") or []))
+            new, done, missing = insert_missing(new, rows)
+            if done:
+                out["inserted"].append(pom)
+            if missing:
+                out["left"].append(pom)
+            if new != text:
+                path.write_bytes(new.encode(enc))
+                out["put"].append(pom)
+        except Exception as e:  # noqa: BLE001 - 되돌리지 못한 pom은 남은 목록에 둔다
+            log.warning("profile modules of %s not put back: %s: %s", pom, type(e).__name__, e)
+            if pom not in out["left"]:
+                out["left"].append(pom)
+    out["left"] = list(dict.fromkeys([*out["left"], *_marker_poms(ws)]))
+    return out
+
+
+def _marker_poms(ws: Any) -> list[str]:
+    """트리에서 아직 치워 둔 표시가 있는 pom 경로를 반환한다. pom마다 그 인코딩(``pom_encoding``)으로 읽는다."""
+    from .pom_parser import DEFAULT_ENCODING_CANDIDATES, pom_encoding
+    from .profile_modules import holds_marker
+    out: list[str] = []
+    try:
+        for rel in _tree_poms(Path(ws.root)):
+            data = (Path(ws.root) / rel).read_bytes()
+            enc = pom_encoding(data, tuple(getattr(ws, "encoding_candidates", None) or DEFAULT_ENCODING_CANDIDATES))
+            if holds_marker(data.decode(enc, errors="replace")):
+                out.append(rel)
+    except OSError as e:
+        log.warning("set-aside check of the tree failed: %s", e)
+    return out
+
+
+def _main_reach(ws: Any) -> set[str]:
+    """최종 루트 pom.xml이 본문 ``<modules>``로 닿는 폴더(그 pom들의 본문 ``<modules>``를 따라서)를 반환한다."""
+    return set(_main_listers(ws)[0])
+
+
+def _main_listers(ws: Any) -> tuple[dict[str, str], dict[str, PomInfo]]:
+    """최종 루트 pom.xml이 본문 ``<modules>``로 닿는 폴더마다 그 폴더를 나열한 pom을 돌려준다. 트리의 pom도 함께 돌려준다.
+    읽지 못하면 빈 값이다."""
+    try:
+        poms, _ = parse_poms(ws)
+    except Exception as e:  # noqa: BLE001 - 읽지 못하면 닿는 폴더가 없다
+        log.debug("final root not read: %s", e)
+        return {}, {}
+    by_path = {p.path: p for p in poms}
+    root = by_path.get("pom.xml")
+    if root is None:
+        return {}, by_path
+    out: dict[str, str] = {}
+    stack = [root]
+    seen = {"pom.xml"}
+    while stack:
+        p = stack.pop()
+        for m in p.modules:
+            t = _module_path(p, m)
+            if t in seen:
+                continue
+            seen.add(t)
+            out.setdefault(posixpath.normpath(_folder(t)), p.path)
+            if t in by_path:
+                stack.append(by_path[t])
+    return out, by_path
+
+
+def _every_pom(ws: Any) -> dict[str, PomInfo]:
+    """트리의 pom을 모듈 복사본까지 모두 읽어 경로별로 돌려준다. 읽지 못하면 빈 dict다."""
+    try:
+        from .pom_parser import _read_raw_poms, build_pom_infos
+        return {p.path: p for p in build_pom_infos(_read_raw_poms(ws)[0])}
+    except Exception as e:  # noqa: BLE001 - 읽지 못하면 좌표를 비교하지 않는다
+        log.debug("poms not read for the coordinates: %s", e)
+        return {}
+
+
+def _comparable(p: Optional[PomInfo]) -> Optional[tuple[str, str]]:
+    """pom의 ``groupId:artifactId``를 비교할 수 있으면 돌려준다. 값이 없거나 ``${`` 식이 남으면 None이다."""
+    if p is None or not p.artifact_id or not p.group_id:
+        return None
+    if "${" in p.artifact_id or "${" in p.group_id:
+        return None
+    return p.group_id, p.artifact_id
+
+
+def _same_coordinates(t: str, listers: dict[str, str], by_path: dict[str, PomInfo]) -> Optional[tuple[str, str]]:
+    """``t`` pom과 좌표가 같고 최종 루트가 닿는 pom이 있으면 (그 폴더, 그 폴더를 나열한 pom)을 돌려준다."""
+    ga = _comparable(by_path.get(t))
+    if ga is None:
+        return None
+    for d, lister in listers.items():
+        q = posixpath.normpath(posixpath.join(d, "pom.xml"))
+        if q != t and _comparable(by_path.get(q)) == ga:
+            return d, lister
+    return None
+
+
+def move_profile_modules(ws: Any, records: list[dict[str, Any]]) -> dict[str, Any]:
+    """생성한 루트 pom이 트리에 남을 때 치워 둔 프로필의 ``<modules>`` 요소를 되돌리지 않고 고정 주석으로 바꾼다.
+    예외를 던지지 않는다. {poms, profiles, modules, nowhere, same, gone, left}를 반환한다. pom마다 ``modules``는 그 프로필이
+    나열했고 최종 루트 pom이 본문 ``<modules>``로 닿는 폴더, ``nowhere``는 이제 어느 pom도 나열하지 않는 폴더다.
+    ``same``은 ``nowhere`` 가운데 최종 루트가 닿는 pom과 좌표가 같은 폴더마다 [그 폴더, 그 폴더를 나열한 pom]이다.
+
+    The sentence is read from the FINAL tree, never from the run's record of the
+    root. A marker still found afterwards is only a comment (`left`, journaled by the caller, no flag)."""
+    from .profile_modules import replace_markers
+    listers, _by_path = _main_listers(ws)
+    reach = set(listers)
+    every: Optional[dict[str, PomInfo]] = None
+    out: dict[str, Any] = {"poms": [], "profiles": {}, "modules": {}, "nowhere": {}, "same": {}, "gone": [],
+                           "left": []}
+    for r in records:
+        pom = str(r.get("pom") or "")
+        try:
+            path = Path(ws.root) / pom
+            if not path.is_file():
+                out["gone"].append(pom)
+                continue
+            read = _pom_text(ws, pom)
+            if read is None:
+                out["left"].append(pom)
+                continue
+            _data, enc, text = read
+            new, n = replace_markers(text, encoding=enc)
+            dirs: list[str] = []
+            nowhere: list[str] = []
+            same: dict[str, list[str]] = {}
+            for elem in r.get("elements") or []:
+                for m in re.findall(r"<(?:\w+:)?module>\s*([^<]*?)\s*</(?:\w+:)?module>", elem):
+                    t = _module_target(pom, m)
+                    d = posixpath.normpath(_folder(t)) if t else ""
+                    if not d or d in dirs or d in nowhere:
+                        continue
+                    (dirs if d in reach else nowhere).append(d)
+                    if d not in reach:
+                        # 좌표가 같은 pom이 이미 빌드에 있으면 둘 중 하나만 빌드할 수 있다. 그 사실을 따로 알린다
+                        # 그런 pom은 모듈 복사본으로 보고 parse_poms가 빼므로 트리의 pom을 모두 다시 읽는다
+                        if every is None:
+                            every = _every_pom(ws)
+                        hit = _same_coordinates(posixpath.normpath(t), listers, every)
+                        if hit is not None:
+                            same[d] = [hit[0], hit[1]]
+            if n:
+                path.write_bytes(new.encode(enc))
+                out["poms"].append(pom)
+                out["profiles"][pom] = list(dict.fromkeys(r.get("profiles") or []))
+                out["modules"][pom] = dirs
+                out["nowhere"][pom] = nowhere
+                out["same"][pom] = same
+        except Exception as e:  # noqa: BLE001 - 바꾸지 못한 pom은 남은 목록에 둔다
+            log.warning("profile modules of %s not moved: %s: %s", pom, type(e).__name__, e)
+            out["left"].append(pom)
+    out["left"] = list(dict.fromkeys([*out["left"], *_marker_poms(ws)]))
+    return out
+
+
+def root_profile_listings(ws: Any) -> list[tuple[str, list[str], list[str], list[str]]]:
+    """최종 트리에서 루트 pom이 나열한 폴더를 프로필 안에서도 나열한 pom을 찾는다. 루트 pom이 아닌 모든 pom의
+    모든 프로필을 활성화 조건과 상관없이 본다. (pom, 폴더, 프로필 id, 그 가운데 activeByDefault인 id) 목록이다."""
+    try:
+        poms, _ = parse_poms(ws)
+        root = next((p for p in poms if p.path == "pom.xml"), None)
+        if root is None:
+            return []
+        listed = {posixpath.normpath(_folder(_module_path(root, m))) for m in root.modules}
+        out: list[tuple[str, list[str], list[str], list[str]]] = []
+        for p in poms:
+            if p.path == "pom.xml":
+                continue
+            project = _read_project(ws, p.path)
+            if project is None:
+                continue
+            dirs: list[str] = []
+            ids: list[str] = []
+            defaults: list[str] = []
+            for pid, mods, default in _profile_blocks(project):
+                hit = [d for d in (_folder(t) for t in (_module_target(p.path, m) for m in mods) if t) if d in listed]
+                for d in hit:
+                    if d not in dirs:
+                        dirs.append(d)
+                if hit and pid not in ids:
+                    ids.append(pid)
+                    if default:
+                        defaults.append(pid)
+            if dirs:
+                out.append((p.path, dirs, ids, defaults))
+        return out
+    except Exception as e:  # noqa: BLE001 - 읽지 못하면 알릴 것이 없다
+        log.warning("profile listings of the final tree not read: %s: %s", type(e).__name__, e)
+        return []
+
+
 def _xml(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -416,16 +998,18 @@ def no_root_pom_reason(ws: Any, generate: bool = True) -> str:
     """루트 pom.xml이 없고 집계 pom도 만들지 못한 프로젝트를 분석 단계에서 멈출 사유 문구를 만든다.
     MSA 프로젝트는 여기에 해당하지 않는다. 문구에 최상위 pom 이름을 나열한다.
     Maven은 pom이 없는 폴더를 빌드할 수 없고, 재구성에는 루트 pom이 필요하다."""
+    extra: dict[str, list[str]] = {}
     try:
         poms, _ = parse_poms(ws)
-        tops = sorted(p.path for p in _top_poms(poms))
+        extra, _lst = _profile_edges(ws, poms, {p.path: p for p in poms})
+        tops = sorted(p.path for p in _top_poms(poms, extra))
     except Exception:  # noqa: BLE001 - 사유 문구는 항상 만들어야 한다
         tops = []
     listed = ", ".join(tops[:8]) + (f" (+{len(tops) - 8})" if len(tops) > 8 else "") if tops else "-"
     if not generate:
         why = "layout.generate_aggregator is off"
     elif len(tops) >= 2:
-        aggs = sorted(p.path for p in _top_poms(poms) if p.modules) if poms else []
+        aggs = sorted(p.path for p in _top_poms(poms, extra) if p.modules or extra.get(p.path)) if poms else []
         if len(aggs) >= 2:
             why = (f"the top-level poms ({listed}) hold {len(aggs)} aggregator poms ({', '.join(aggs[:6])}) that are not "
                    "linked to each other — independent applications, not separate deployable services (MSA)")
@@ -590,7 +1174,12 @@ def reactor_duplicates(ws: Any, root_pom: str = "pom.xml") -> list[ReactorDuplic
 
     Walk: pre-order DFS in declaration order, like Maven's project collection; profiles active by default
     included. Without a root-pom listing the first in reactor order stays. Profiles not active by default that
-    list a module of the reactor again are noted (`inactive`, also for a module listed once)."""
+    list a module of the reactor again are noted (`inactive`, also for a module listed once), except
+    when every listing of that module in the reactor comes from `activeByDefault` profiles of the same pom (`-P`
+    switches those off, so the module is not listed twice), listings with the same module text from different
+    blocks (main, profile) of one pom, which Maven merges into one list (never a duplicate row or
+    an edit; the same text twice inside one block stays a repeat). A row
+    of a profile not active by default is dropped for that reason only when no other pom lists the module."""
     try:
         return _reactor_duplicates(ws, root_pom.replace("\\", "/"))
     except Exception as e:  # noqa: BLE001  # pragma: no cover - 접수가 여기서 실패하면 안 된다
@@ -621,6 +1210,9 @@ def _reactor_duplicates(ws: Any, root_pom: str) -> list[ReactorDuplicate]:
                 target = _module_target(pom, m)
                 if target is None or not ws.exists(target):
                     continue                              # 없는 모듈은 다른 Maven 오류다. 여기서 다루지 않는다
+                # 같은 pom의 다른 블록이 같은 원문으로 나열한 줄은 Maven이 한 목록으로 합친다. 한 줄로 본다
+                if any(r.pom == pom and r.text == m and r.profile != pid for r in listings.get(target, [])):
+                    continue
                 listings.setdefault(target, []).append(ref)
                 # 이미 방문한 모듈이나 루트로 되돌아가는 줄은 다시 순회하지 않는다
                 if target not in visited:
@@ -630,8 +1222,16 @@ def _reactor_duplicates(ws: Any, root_pom: str) -> list[ReactorDuplicate]:
     inactive_by: dict[str, list[tuple[str, str, str]]] = {}
     for pom, text, pid in off:
         target = _module_target(pom, text)
-        if target is not None and target in listings:
-            inactive_by.setdefault(target, []).append((pom, text, pid))
+        if target is None or target not in listings:
+            continue
+        # 같은 pom의 기본 프로필에만 있는 모듈은 -P로 다른 프로필을 켜면 기본 프로필이 꺼져 한 번만 나열된다
+        if all(r.pom == pom and r.profile is not None for r in listings[target]):
+            continue
+        # 같은 pom만 같은 원문으로 나열했으면 프로필을 켜도 Maven이 합친다. 다른 pom도 나열하면 알린다
+        if any(r.pom == pom and r.text == text for r in listings[target]) \
+                and all(r.pom == pom for r in listings[target]):
+            continue
+        inactive_by.setdefault(target, []).append((pom, text, pid))
     out: list[ReactorDuplicate] = []
     for target, refs in listings.items():
         if len(refs) < 2 and target not in inactive_by:

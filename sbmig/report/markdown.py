@@ -116,6 +116,7 @@ FLAG_HELP = {
     "pom-only-left-out": "a top pom whose folder holds nothing but the pom was left out of this project without a root "
                          "pom (nothing to build); the file is left as it is",
     "aggregator-removed": "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before",
+    "profile-modules-not-restored": "sbmig set the <modules> of profiles aside for this run and could not put every one of them back: put the elements recorded in logs/profile-modules.json back before you build",
     "ear-without-modules": "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module",
     "ear-module-dropped": "an EAR module (application-server packaging) was dropped: its modules were merged and the boot module is deployed instead; descriptors are kept under asis-ear/ and the context root is a follow-up",
     "war-overlay-moved": "a WAR dependency (maven-war-plugin overlay) was moved from the jar modules to the boot WAR — the overlay WAR must be resolvable from your repositories",

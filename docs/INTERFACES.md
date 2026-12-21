@@ -15910,24 +15910,47 @@ run on such a tree does and writes:
 - **The ending** (`Orchestrator._end_generated_root`, once per run, at the end of `step_finish` and at the top
   of `_finalize`): first `_remove_generated_root` (the root javax inventory is taken before the file goes,
   while the lists are still set aside), then the lists by what is true at that moment
-  (`_end_profile_modules`):
-  - the root is gone, or the run started no plan step, or it is a dry run: every element is put back exactly
+  (`_end_profile_modules`). The tree a run leaves holds the root with the lists out, or no root with the lists
+  back:
+  - the root is gone: every element is put back exactly
     (`aggregator.put_back_profile_modules`; a comment that a step dropped is inserted into the profile with
     that id from the record). Commit `finalize: profile module lists put back (<poms>)`, journal
-    `profile_modules_put_back` `{poms, inserted, gone, left}` plus `why` for the two early endings. A pom that
+    `profile_modules_put_back` `{poms, inserted, gone, left}`. A pom that
     could not be restored: flag `profile-modules-not-restored` and the FIRST hand-over line
     `sbmig set the <modules> of profiles aside for this run and could not put them back in {poms}: put the element recorded in logs/profile-modules.json back into each profile before you build`.
-  - the root is still in the tree otherwise (a full migration, several top poms, a kept root, a removal that
-    failed): nothing is put back, because next to a root that lists those modules a profile that is on by
+  - the root is there and the run started no plan step (a stop, a refusal or an error at intake, analyze or
+    plan), or the run is a dry run: no step changed the project, so the tree is left without the generated
+    root and with the lists as they were. The generated root is removed first, without a Maven call (`_remove_root_early`: commit
+    `finalize: generated root pom removed (<top poms>)`, flag `aggregator-removed`, journal
+    `aggregator_removed` with `why` = `the run ended before its first plan step` or
+    `a dry run applies nothing`), then the elements are put back as above (`profile_modules_put_back` with
+    the same `why`). Only the root this run generated is removed: the one in the orchestrator's record, else
+    the journal's last `aggregator_generated` that no `aggregator_removed` follows, and the file must still
+    hold the generated root's mark. The intake line becomes
+    `no pom.xml at the project root: sbmig generated a temporary root pom listing {top poms} and set the module lists of profiles aside; the run ended before it changed the project, so the root pom was removed and those lists were put back as they were`
+    (`a dry run applies nothing, so …` for a dry run; it ends at `so the root pom was removed` when a pom
+    could not be restored). With one top pom the report's name becomes that pom's artifactId as in
+    "v2.1z-co"; with several it stays the generated root's name. When the delete or its commit fails, the
+    root stays, the lists are put back all the same and the "listed twice" line below says what a build from
+    the root does. A tree where nothing was set aside keeps its generated root at such an ending, as before.
+  - the root is still in the tree after a run that started a plan step (a full migration, several top poms,
+    a kept root, a removal that failed): nothing is put back, because next to a root that lists those modules a profile that is on by
     itself would list them twice. Each comment becomes
     `<!-- the root pom.xml lists the modules this profile listed (sbmig) -->`. Commit
     `finalize: profile module lists stay out, the root pom lists those modules (<poms>)`, journal
-    `profile_modules_moved` `{poms, profiles, modules, nowhere, gone, left}`, and one hand-over line per pom,
+    `profile_modules_moved` `{poms, profiles, modules, nowhere, same_coordinates, gone, left}`, and one hand-over
+    line per pom,
     read from the FINAL root file:
     `sbmig took the <modules> lists out of the profiles ({ids}) of {pom}, because Maven stops when a module is listed twice (duplicated in the reactor): the root pom.xml lists {dirs} from now on; build from the project root; a build from {module} with one of those profiles no longer reaches them`
     (without the clause about the root when it lists none of them), ending
-    `; no pom lists {nowhere} now: add them to the root pom.xml if they must be built` when an entry is
-    listed by no pom.
+    `; no pom lists {nowhere} now: add what must be built to the root pom.xml` when an entry is
+    listed by no pom. An entry whose `groupId:artifactId` equals a pom the final root reaches (a profile's
+    variant of one module, left out as `profile_skipped`) gets its own tail instead, because adding it to the
+    root would stop Maven:
+    `; {dir} has the same coordinates as {other}, and a build can hold only one of them: this run built and checked {other} only; {dir} was not built, so nothing says that it builds after the migration; no profile chooses {dir} any more, and it can be listed only in place of {other} in {lister}, never next to it`
+    (`{lister}` is `the root pom.xml` or the pom that lists `{other}`; coordinates written with `${…}` are not
+    compared and keep the first tail). The tail promises no build: the left-out pom was never in the run's
+    reactor, so the migration did not reach it.
 - **A generated root that goes** ("v2.1z-co"): its top poms are counted without the profile modules, so one
   top pom plus profile modules is still removed at the end. Its line:
   `no pom.xml at the project root: sbmig used a temporary root pom listing {module} and the modules listed only inside profiles ({dirs}) for this run, then removed it and put those profile lists back as they were; the result keeps the project's own structure, build it from {module} as before, with the profile or profiles that list those modules ({ids})`.

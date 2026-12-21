@@ -176,12 +176,15 @@ def test_problems_of_the_generated_root_are_not_items(tmp_path, rules):
     assert tree.stand_in == "APP/pom.xml"
 
 
-def test_two_listed_poms_give_no_stand_in(tmp_path, rules):
+def test_the_first_listed_pom_is_the_stand_in(tmp_path, rules):
+    """v2.1z-em: a generated root given to the upgrade lists its top pom first; the poms after it are modules
+    only profiles list (the caller passes the option only for one top pom, `generated_root_option`)."""
     root = company_shape(tmp_path)
     write(root, "DEV/pom.xml", child_pom("stock-dev", "jar").replace(PARENT, "<groupId>com.example.dev</groupId>"))
     write(root, "pom.xml", generated_root().replace("<module>APP</module>", "<module>APP</module><module>DEV</module>"))
     tree = modules.read_tree(root, rules, "pom.xml")
-    assert "pom.xml" not in tree.poms and tree.stand_in == "" and tree.top_pom == ""
+    assert "pom.xml" not in tree.poms and tree.stand_in == "APP/pom.xml" and tree.top_pom == "APP/pom.xml"
+    assert "DEV/pom.xml" in tree.poms
 
 
 def test_the_summary_has_no_row_for_the_generated_root(tmp_path, rules):

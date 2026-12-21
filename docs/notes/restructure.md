@@ -346,17 +346,19 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the same thing.
   (2) **All or nothing.** One entry that cannot be followed or one pom that cannot be edited safely means no edit
   at all and the reading of the code before this increment, with a line.
-  (3) **The ending acts on what happened, not on a decision.** First the root's removal, then the lists: root
-  gone or no plan step started or a dry run = put back exactly; root still there = the lists stay out, because
-  put back next to a root that lists those modules they would be listed twice whenever a profile is on by
-  itself, and the delivered tree must be the tree the run built. A new way for a run to end must be checked
-  against this table.
+  (3) **The ending acts on what happened, not on a decision, and never leaves the root next to the lists.**
+  First the root's removal, then the lists: root gone = put back exactly; a run that started no plan step, or
+  a dry run = the generated root is removed too (no Maven call) and the lists are put back as they were; root still there = the lists stay out, because put back next to a root that lists those modules they
+  would be listed twice whenever a profile is on by itself, and the delivered tree must be the tree the run
+  built. Only a root that the run's record or journal calls generated, and that still holds the mark, is ever
+  deleted. A new way for a run to end must be checked against this table.
   (4) **Nothing starts Maven at the root after the ending**, and what needs the root (the javax inventory) runs
   before the removal, while the lists are still set aside.
   (5) **A reader that shows or judges "the pom as uploaded" reads the lists put back in memory**
   (`packaged.layout_evidence`, `report.changes.collect_code_changes`); a new reader of that kind must too.
-  (6) **Sentences come from the final tree**: the moved line reads the final root file and names an entry no pom
-  lists any more.
+  (6) **Sentences come from the final tree, and an advice in one must work when it is followed**: the moved
+  line reads the final root file and names an entry no pom lists any more; an entry with the coordinates of a
+  pom the root reaches is told apart, because "add it to the root pom" stops Maven there.
   (7) A tree with a root pom, and a tree without profile `<modules>`, stay byte for byte.
   Tests: `tests/analyze/test_profile_modules.py`, `tests/analyze/test_aggregator_profiles.py`,
   `tests/loop/test_em_profile_modules.py` (the real-Maven shapes are `-m integration`).
@@ -365,4 +367,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   design that held removed the question. When a fact can only be guessed, change the input so that the fact no
   longer matters. And an edit made "for the run" owes an ending for every way a run can end: the fourth review
   found the delivered tree wrong when the root's delete failed after the put-back, which no decision taken
-  beforehand could have covered.
+  beforehand could have covered. The fifth review then built what the hand-over told the owner to do, and what
+  an early ending delivered: one advice stopped Maven, and "lists back, root kept" was a tree that no run had
+  built. The sixth followed the corrected advice on a migrated tree and the build failed again: the module the
+  sentence sent the owner to had never been in the run's reactor. A hand-over sentence states what the run did
+  and saw; an advice goes in only after it was followed with the real tool on a real result.

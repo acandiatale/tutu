@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example.profmods</groupId>
+  <artifactId>profmods-app</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <properties>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <!-- no main <modules>: `dev` (active by default) and `prod` list the modules; `always` is switched on by Maven
+       whenever APP/pom.xml exists, which switches the default profile `dev` off (the owners build with -Pdev or -Pprod) -->
+  <profiles>
+    <profile>
+      <id>dev</id>
+      <activation>
+        <activeByDefault>true</activeByDefault>
+      </activation>
+      <modules>
+        <module>../DEV</module>
+        <module>COMMON</module>
+        <module>BATCH</module>
+      </modules>
+    </profile>
+    <profile>
+      <id>prod</id>
+      <modules>
+        <module>../DEV</module>
+        <module>COMMON</module>
+        <module>BATCH</module>
+      </modules>
+    </profile>
+    <profile>
+      <id>always</id>
+      <activation>
+        <file>
+          <exists>pom.xml</exists>
+        </file>
+      </activation>
+      <properties>
+        <profmods.build>local</profmods.build>
+      </properties>
+    </profile>
+  </profiles>
+</project>

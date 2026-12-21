@@ -635,6 +635,8 @@ def _loop_followup_lines() -> list[str]:
         LEFT_OUT_KEPT, LEFT_OUT_REMOVED,
         # a generated root kept because its module list changed during the run (v2.1z-co)
         ROOT_KEPT_CHANGED,
+        # v2.1z-em: the removed root that also listed profile modules, the final tree's profile hazard, skipped poms
+        *EM_LINES,
         "'mvn' is not runnable (exit 127): install Maven or set build.mvn; every build below will fail",
         "artifacts.parent is not configured: pass the company artifacts yml with --config",
         ("optional artifact bump step restructure.optional failed: KeyError: 'x' — bump the in-house optional artifacts "
@@ -1055,6 +1057,161 @@ def test_aggregator_reasons_read_in_korean(tmp_path):
     odd = ("no aggregator pom: sbmig generated pom.xml (shop-aggregator, modules APP) — one aggregator below the root; "
            "the as-is build of each module stays as it was")
     assert "이유: one aggregator below the root." in tr_line("ko", odd)
+
+
+AGG_PROFILES_KO = (
+    "프로젝트 루트에 pom.xml이 없고 프로젝트 전체를 묶는 pom은 `APP/pom.xml`입니다(pom 4개, 옆에 있는 `DEV` 포함). 루트 "
+    "집계 pom에 `APP` 모듈을 나열해 Maven을 프로젝트 루트에서 실행할 수 있게 했습니다. 프로필 안에서만 나열된 모듈도 루트 "
+    "pom에 함께 넣었습니다: `APP/pom.xml`(프로필 dev, prod): `DEV`, `APP/COMMON`, `APP/BATCH`. 실행하는 동안 그 프로필의 "
+    "모듈 목록은 치워 두어, 어떤 프로필이 켜져도 모듈이 한 번씩만 빌드됩니다.")
+
+
+def _agg_line(plan) -> str:
+    from sbmig.loop.orchestrator import generated_root_line
+    return generated_root_line("pom.xml", plan)
+
+
+def test_aggregator_reason_with_profile_modules_reads_in_korean(tmp_path):
+    """v2.1z-em: the tail naming the modules only profiles list (their lists are set aside for the run),
+    and the poms not listed (equal coordinates), is rendered whole, with no word of the English sentence left;
+    profile ids holding `; `, `, ` or parentheses do not make the line fall back to English."""
+    import shutil
+
+    from sbmig.analyze.aggregator import plan_aggregator
+    from sbmig.analyze.analyzer import PathView
+    shutil.copytree(Path(__file__).resolve().parents[2] / "fixtures/projects/rootless-profile-modules", tmp_path / "p")
+    plan = plan_aggregator(PathView(tmp_path / "p"))
+    line = _agg_line(plan)
+    ko = tr_line("ko", line)
+    assert ko == (f"집계 pom이 없어 sbmig가 pom.xml 파일을 만들었습니다({plan.artifact_id}, 모듈 APP, DEV, APP/COMMON, "
+                  f"APP/BATCH). {AGG_PROFILES_KO}")                        # no closing clause
+    english = set(re.findall(r"[A-Za-z']+", plan.reason.split("; listed only inside profiles: ")[1])) - {
+        "APP", "pom", "xml", "dev", "prod", "DEV", "BATCH", "COMMON"}
+    body = ko.split("). ", 1)[1]
+    assert not [w for w in re.findall(r"[A-Za-z']+", body) if w in english], body
+    assert not _wording_problems(ko), _wording_problems(ko)
+    # several poms, two skipped poms, odd profile ids; the base sentence of another form
+    many = ("no aggregator pom: sbmig generated pom.xml (app, modules APP, A, A/X) — no pom.xml at the project root; "
+            "APP/pom.xml is the only aggregator pom (2 poms) — a root aggregator pom listing APP lets Maven run from "
+            "the project root; listed only inside profiles: APP/pom.xml (dev; x, (p)): A; A/pom.xml (#2): A/X — the "
+            "root aggregator pom lists them too, and while sbmig runs those profile lists are set aside, so each "
+            "module is built once whatever profile is active; not listed: B/pom.xml (same coordinates as A/pom.xml), "
+            "C/pom.xml (same coordinates as A/X/pom.xml); the as-is build of each module stays as it was")
+    ko = tr_line("ko", many)
+    assert ("프로필 안에서만 나열된 모듈도 루트 pom에 함께 넣었습니다: `APP/pom.xml`(프로필 dev; x, (p)): `A`; "
+            "`A/pom.xml`(프로필 #2): `A/X`. 실행하는 동안 그 프로필의 모듈 목록은 치워 두어, 어떤 프로필이 켜져도 "
+            "모듈이 한 번씩만 빌드됩니다.") in ko, ko
+    assert ko.endswith("루트 pom에 넣지 않은 pom: `B/pom.xml`(`A/pom.xml` 파일과 좌표가 같음), `C/pom.xml`(`A/X/pom.xml` "
+                       "파일과 좌표가 같음). 각 모듈의 기존 빌드 설정은 그대로 두었습니다."), ko
+    assert "이유:" not in ko and not _wording_problems(ko)
+    only_skipped = ("no aggregator pom: sbmig generated pom.xml (app, modules APP) — no pom.xml at the project root; "
+                    "APP/pom.xml is the only top-level pom — a root aggregator pom listing APP lets Maven run from the "
+                    "project root; not listed: B/pom.xml (same coordinates as A/pom.xml); the as-is build of each "
+                    "module stays as it was")
+    assert ("최상위 pom은 `APP/pom.xml` 하나입니다. 루트 집계 pom에 `APP` 모듈을 나열해 Maven을 프로젝트 루트에서 실행할 "
+            "수 있게 했습니다. 루트 pom에 넣지 않은 pom: `B/pom.xml`(`A/pom.xml` 파일과 좌표가 같음). 각 모듈의") in \
+        tr_line("ko", only_skipped)
+    # an id holding "): " still reads in Korean, the id as written
+    odd = many.replace("(dev; x, (p)): A; A/pom.xml (#2): A/X", "(a): b): A")
+    assert "`APP/pom.xml`(프로필 a): b): `A`. 실행하는 동안" in tr_line("ko", odd), tr_line("ko", odd)
+    assert tr_line("en", line) == line
+
+
+def _em_lines() -> list[str]:
+    from sbmig.loop.orchestrator import (PROFILE_LISTS_MOVED_LINE, PROFILE_LISTS_MOVED_NO_ROOT_LINE,
+                                         PROFILE_LISTS_MOVED_NOWHERE, PROFILE_LISTS_MOVED_SAME,
+                                         PROFILE_NOT_RESTORED_LINE, PROFILE_NOT_SET_ASIDE_LINE, PROFILE_SKIPPED_LINE,
+                                         PROFILE_TWICE_DEFAULT, PROFILE_TWICE_LINE, ROOT_POM_REMOVED_EARLY_BACK,
+                                         ROOT_POM_REMOVED_EARLY_LINE, ROOT_POM_REMOVED_PROFILES_LINE)
+    return [ROOT_POM_REMOVED_PROFILES_LINE.format(module="APP", dirs="APP/BATCH, APP/WEB", ids="dev, prod"),
+            PROFILE_TWICE_LINE.format(dirs="DEV, APP/BATCH", pom="APP/pom.xml", ids="dev, prod", module="APP"),
+            PROFILE_TWICE_LINE.format(dirs="APP/BATCH", pom="APP/pom.xml", ids="dev, prod", module="APP")
+            + PROFILE_TWICE_DEFAULT.format(ids="dev", module="APP"),
+            PROFILE_SKIPPED_LINE.format(poms="APP/WEB-prod/pom.xml, APP/WEB-test/pom.xml",
+                                        why="same coordinates as APP/WEB-dev/pom.xml"),
+            PROFILE_NOT_SET_ASIDE_LINE.format(why="APP/pom.xml: the module entry ${env}/WEB of profile dev cannot be "
+                                                  "followed"),
+            PROFILE_NOT_SET_ASIDE_LINE.format(why="APP/pom.xml: the profile's <modules> element cannot be set aside "
+                                                  "safely"),
+            PROFILE_NOT_RESTORED_LINE.format(poms="APP/pom.xml, APP/DEPLOY/pom.xml"),
+            PROFILE_LISTS_MOVED_LINE.format(dirs="APP/BATCH, APP/WEB", pom="APP/pom.xml", ids="dev, prod",
+                                            module="APP"),
+            PROFILE_LISTS_MOVED_LINE.format(dirs="APP/BATCH", pom="APP/pom.xml", ids="dev, prod", module="APP")
+            + PROFILE_LISTS_MOVED_NOWHERE.format(nowhere="APP/WEB-prod, APP/EAR"),
+            PROFILE_LISTS_MOVED_NO_ROOT_LINE.format(pom="APP/pom.xml", ids="dev", module="APP")
+            + PROFILE_LISTS_MOVED_NOWHERE.format(nowhere="APP/EAR"),
+            PROFILE_LISTS_MOVED_LINE.format(dirs="APP/WEB", pom="APP/pom.xml", ids="dev, prod", module="APP")
+            + PROFILE_LISTS_MOVED_NOWHERE.format(nowhere="APP/EAR")
+            + PROFILE_LISTS_MOVED_SAME.format(dir="APP/WEB-prod", other="APP/WEB", lister="the root pom.xml")
+            + PROFILE_LISTS_MOVED_SAME.format(dir="APP/X2", other="APP/X", lister="APP/DEPLOY/pom.xml"),
+            ROOT_POM_REMOVED_EARLY_LINE.format(modules="APP", why="the run ended before it changed the project",
+                                               end=ROOT_POM_REMOVED_EARLY_BACK),
+            ROOT_POM_REMOVED_EARLY_LINE.format(modules="APP, TOOLS", why="a dry run applies nothing",
+                                               end=ROOT_POM_REMOVED_EARLY_BACK),
+            ROOT_POM_REMOVED_EARLY_LINE.format(modules="APP", why="the run ended before it changed the project",
+                                               end="")]
+
+
+EM_LINES = _em_lines()
+EM_KO = [
+    ("프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. 프로필 안에서만 "
+     "나열된 모듈(`APP/BATCH`, `APP/WEB`)도 그 pom에 넣어 함께 빌드했고, 그동안 치워 둔 프로필의 모듈 목록은 원래대로 "
+     "되돌렸습니다. 빌드는 예전처럼 `APP`에서, 그 모듈을 나열한 프로필(dev, prod) 가운데 쓰시던 것을 지정해 하시면 됩니다."),
+    ("루트 pom.xml이 나열한 모듈(`DEV`, `APP/BATCH`)은 `APP/pom.xml` 파일의 프로필(dev, prod)에도 있습니다. 루트에서는 "
+     "프로필 없이 빌드하거나, 예전처럼 `APP`에서 프로필을 지정해 빌드해 주세요. 루트에서 그 프로필을 지정하면 같은 모듈이 두 "
+     "번 나열되어 Maven이 멈춥니다."),
+    ("루트 pom.xml이 나열한 모듈(`APP/BATCH`)은 `APP/pom.xml` 파일의 프로필(dev, prod)에도 있습니다. 루트에서는 프로필 "
+     "없이 빌드하거나, 예전처럼 `APP`에서 프로필을 지정해 빌드해 주세요. 루트에서 그 프로필을 지정하면 같은 모듈이 두 번 "
+     "나열되어 Maven이 멈춥니다. 프로필(dev)은 기본으로 켜지므로 루트에서 프로필 없이 빌드해도 두 번 나열됩니다. 예전처럼 "
+     "`APP`에서 빌드하거나 루트 pom.xml에서 그 모듈을 빼 주세요."),
+    ("루트 pom에 넣지 않은 pom이 있습니다(`APP/WEB-prod/pom.xml`, `APP/WEB-test/pom.xml`). `APP/WEB-dev/pom.xml` 파일과 "
+     "좌표가 같음. 이 pom은 이번 실행에서 빌드하지 않았습니다."),
+    ("프로필 안에서만 나열된 모듈은 따라가지 않았습니다(`APP/pom.xml` 파일의 프로필 dev에 있는 모듈 항목(`${env}/WEB`)은 "
+     "따라갈 수 없음). 트리는 예전처럼 읽었고, 프로필만 나열한 pom은 아무 pom도 나열하지 않은 pom으로 다뤘습니다."),
+    ("프로필 안에서만 나열된 모듈은 따라가지 않았습니다(`APP/pom.xml` 파일의 프로필 모듈 목록을 안전하게 치울 수 없음). "
+     "트리는 예전처럼 읽었고, 프로필만 나열한 pom은 아무 pom도 나열하지 않은 pom으로 다뤘습니다."),
+    ("sbmig가 실행하는 동안 치워 둔 프로필의 모듈 목록을 `APP/pom.xml`, `APP/DEPLOY/pom.xml` 파일에 되돌리지 못했습니다. "
+     "빌드하기 전에 logs/profile-modules.json에 기록된 요소를 각 프로필에 다시 넣어 주세요."),
+    ("같은 모듈이 두 번 나열되면 Maven이 빌드를 멈추기 때문에 `APP/pom.xml` 파일의 프로필(dev, prod)에서 모듈 목록을 "
+     "뺐습니다. 그 모듈(`APP/BATCH`, `APP/WEB`)은 이제 루트 pom.xml에서 직접 나열합니다. 빌드는 프로젝트 루트에서 하시면 "
+     "됩니다. `APP`에서 그 프로필로 빌드하면 이 모듈들은 함께 빌드되지 않습니다."),
+    ("같은 모듈이 두 번 나열되면 Maven이 빌드를 멈추기 때문에 `APP/pom.xml` 파일의 프로필(dev, prod)에서 모듈 목록을 "
+     "뺐습니다. 그 모듈(`APP/BATCH`)은 이제 루트 pom.xml에서 직접 나열합니다. 빌드는 프로젝트 루트에서 하시면 됩니다. "
+     "`APP`에서 그 프로필로 빌드하면 이 모듈들은 함께 빌드되지 않습니다. 이제 어느 pom도 나열하지 않는 "
+     "모듈(`APP/WEB-prod`, `APP/EAR`)이 있습니다. 빌드해야 하는 모듈은 루트 pom.xml에 추가해 주세요."),
+    ("같은 모듈이 두 번 나열되면 Maven이 빌드를 멈추기 때문에 `APP/pom.xml` 파일의 프로필(dev)에서 모듈 목록을 뺐습니다. "
+     "`APP`에서 그 프로필로 빌드하면 이 모듈들은 함께 빌드되지 않습니다. 이제 어느 pom도 나열하지 않는 모듈(`APP/EAR`)이 "
+     "있습니다. 빌드해야 하는 모듈은 루트 pom.xml에 추가해 주세요."),
+    ("같은 모듈이 두 번 나열되면 Maven이 빌드를 멈추기 때문에 `APP/pom.xml` 파일의 프로필(dev, prod)에서 모듈 목록을 "
+     "뺐습니다. 그 모듈(`APP/WEB`)은 이제 루트 pom.xml에서 직접 나열합니다. 빌드는 프로젝트 루트에서 하시면 됩니다. "
+     "`APP`에서 그 프로필로 빌드하면 이 모듈들은 함께 빌드되지 않습니다. 이제 어느 pom도 나열하지 않는 모듈(`APP/EAR`)이 "
+     "있습니다. 빌드해야 하는 모듈은 루트 pom.xml에 추가해 주세요. `APP/WEB-prod` 모듈은 `APP/WEB` 모듈과 좌표가 같아 한 "
+     "빌드에는 둘 가운데 하나만 넣을 수 있습니다. 이번 실행은 `APP/WEB` 모듈만 빌드해서 확인했습니다. `APP/WEB-prod` 모듈은 "
+     "빌드하지 않았으므로 이관 뒤에 빌드되는지는 확인하지 못했습니다. 이제 `APP/WEB-prod` 모듈을 고르는 프로필은 없습니다. "
+     "나열하려면 루트 pom.xml 파일에서 `APP/WEB` 대신 넣어야 하며, 함께 나열하면 Maven이 멈춥니다. `APP/X2` 모듈은 `APP/X` "
+     "모듈과 좌표가 같아 한 빌드에는 둘 가운데 하나만 넣을 수 있습니다. 이번 실행은 `APP/X` 모듈만 빌드해서 확인했습니다. "
+     "`APP/X2` 모듈은 빌드하지 않았으므로 이관 뒤에 빌드되는지는 확인하지 못했습니다. 이제 `APP/X2` 모듈을 고르는 프로필은 "
+     "없습니다. 나열하려면 `APP/DEPLOY/pom.xml` 파일에서 `APP/X` 대신 넣어야 하며, 함께 나열하면 Maven이 멈춥니다."),
+    ("프로젝트 루트에 pom.xml이 없어 sbmig가 최상위 pom(`APP`)을 나열하는 임시 루트 pom을 만들고 프로필의 모듈 목록을 치워 "
+     "두었습니다. 실행이 프로젝트를 바꾸기 전에 끝났으므로 루트 pom을 지웠고 그 목록도 원래대로 되돌렸습니다."),
+    ("프로젝트 루트에 pom.xml이 없어 sbmig가 최상위 pom(`APP`, `TOOLS`)을 나열하는 임시 루트 pom을 만들고 프로필의 모듈 "
+     "목록을 치워 두었습니다. dry run은 아무것도 적용하지 않으므로 루트 pom을 지웠고 그 목록도 원래대로 되돌렸습니다."),
+    ("프로젝트 루트에 pom.xml이 없어 sbmig가 최상위 pom(`APP`)을 나열하는 임시 루트 pom을 만들고 프로필의 모듈 목록을 치워 "
+     "두었습니다. 실행이 프로젝트를 바꾸기 전에 끝났으므로 루트 pom을 지웠습니다."),
+]
+
+
+def test_v21z_em_end_of_run_lines_read_in_korean():
+    """v2.1z-em: the new hand-over lines render whole, as a colleague writes them."""
+    assert len(EM_LINES) == len(EM_KO)
+    for line, ko in zip(EM_LINES, EM_KO):
+        assert tr_line("ko", line) == ko
+        assert not _wording_problems(ko), _wording_problems(ko)
+        assert tr_line("en", line) == line
+    # the line without profiles still reads as before (the profiles form is matched first)
+    plain = ("no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it "
+             "again; the result keeps the project's own structure, build it from APP as before")
+    assert "프로필" not in tr_line("ko", plain)
 
 
 ROOT_KEPT_CHANGED = "the generated root pom.xml was changed during the run and now lists APP, TOOL: it stays in the result"
