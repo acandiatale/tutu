@@ -24,7 +24,7 @@ def test_the_code_map_is_current():
 def test_the_code_map_is_one_offline_file_and_its_links_have_targets():
     b = _builder()
     page = b.render(ROOT)
-    assert not any(k in page for k in ("<link", " src=", "@import", "url("))
+    assert not any(k in page for k in ("<link", " src=", "@import")) and not re.findall(r"url\((?!#)", page)
     ids = re.findall(r' id="([^"]+)"', page)
     assert len(ids) == len(set(ids))
     assert set(re.findall(r'href="#([^"]+)"', page)) <= set(ids)
@@ -35,3 +35,13 @@ def test_every_path_step_is_a_row_of_a_call_table():
     b = _builder()
     paths = b.resolve_paths(b.parse(ROOT))      # stops on a name the tables do not hold
     assert [p["id"] for p in paths] == [p[0] for p in b.PATHS] and all(p["steps"] for p in paths)
+
+
+def test_every_flow_chart_is_drawn_and_its_edges_join_its_own_nodes():
+    b = _builder()
+    page = b.render(ROOT)                           # stops on a chart node that names no row
+    assert page.count('<svg class="flow"') == len(b.FLOWS)
+    for _fid, _title, _when, (nodes, edges) in b.FLOWS:
+        ids = [n[0] for n in nodes]
+        assert len(ids) == len(set(ids)) and {x for e in edges for x in e[:2]} <= set(ids)
+        assert len({(n[1], n[2]) for n in nodes}) == len(nodes)       # no two boxes in one cell
