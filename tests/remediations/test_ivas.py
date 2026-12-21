@@ -179,7 +179,9 @@ def test_settings_from_env_and_config():
     assert st.analysis_timeout_seconds == 120 and st.project_prefix == "x"
     assert PASSWORD not in repr(st)
     assert readiness(st) == []
-    assert project_name(st, "r1", "baseline") == "x-r1-baseline"
+    # the earlier name is the template {prefix}-{id}-{label} (the default is in test_ivas_project_name.py)
+    assert project_name("{prefix}-{id}-{label}", project="p", remediation_id="r1", label="baseline", created=0.0,
+                        prefix=st.project_prefix) == "x-r1-baseline"
 
 
 def test_readiness_names_missing_values_only():
@@ -632,9 +634,11 @@ def test_ivas_settings_reads_summary_check():
 
 
 def test_summary_category_without_endpoint(zip_file):
+    # remediation.unhandled_categories: incomplete keeps the earlier rule; the default `report` is in
+    # test_unhandled_categories.py
     s = results_session(done(FakeSession()), summary=summary_body(binaryComponents=2))
-    r = scan(s, zip_file)
-    assert r.incomplete_reasons == ["summary_mismatch"]
+    r = scan(s, zip_file, unhandled_categories="incomplete")
+    assert r.incomplete_reasons == ["summary_mismatch"] and r.unhandled == {}
 
 
 def test_summary_unreadable_is_http_error(zip_file):

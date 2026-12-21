@@ -95,8 +95,7 @@
 `pending_upload`만이면 확인 없이 멈춘다.
 파일 컴포넌트 목록 주소 `…/result/filecomponents/{id}/matchedfiles`(ID(`11560|934982`)는 경로 조각 하나로 인코딩,
 `fileComponent.id` 먼저, 없으면 `ossId`).
-요약 대조(`remediation.ivas_summary_check`): `exact`(기본) = `components.total` == 서로 다른 라이브러리 취약점 수(행은 합침), 다르면
-`summary_mismatch`. `nonzero` = 0 / 0 아님만(`swComponents`·`fileComponents`는 늘 이렇게).
+요약 대조, 읽지 않는 요약 범주, 미완료 사유별 진단: [28](28-ivas-scan-incomplete.md).
 
 **파일 컴포넌트**(`remediation.file_components`, 기본 `report` | `count`): IVAS가 프로젝트 안 파일(정적 파일, pom 밖의 jar)에서 찾은 것은 고치지 않는다.
 - `report`: `_Holder.split()`가 떼어 내 판정·다음 라운드 밖, 보고서 절 하나(12). 목록을 못 읽으면 메모(`file_complete` false, `files_unread`);
@@ -163,7 +162,7 @@ false면 모듈은 잔여). 그 pom에 관리 항목이 이미 있으면: 최상
 다른 메이저·날짜 버전·만족한 힌트)은 12의 5절.
 
 정책 해시 = `remediation.policy` 전부 + `failed_candidate` + `ignore_actions` + 사내 g:a(+ 프레임워크 패턴, 12) + false 일 때의
-`module_overrides`(`ivas_summary_check` 제외). 바뀌면 열린 계획을 마지막 검사로 다시 만든다. 제안 해시는 edit 전부를 덮는다.
+`module_overrides`(`ivas_summary_check`·`unhandled_categories` 제외). 바뀌면 열린 계획을 마지막 검사로 다시 만든다. 제안 해시는 edit 전부를 덮는다.
 
 승인 단계는 없다(옛 키는 WARNING, `config._warn_removed_keys`; 옛 승인 대기는 「조치 미완료」, resume 409).
 
@@ -210,7 +209,7 @@ false면 모듈은 잔여). 그 pom에 관리 항목이 이미 있으면: 최상
    결과 ZIP은 `delivery/delivery.json`의 `build_ok`·`build_tolerated`·`scanned`.
 3. remediation.log: 로그(비밀 없음). Maven 원문은 `baseline/build.log`, `rounds/<n>/build.log`(대상이 여럿이면 `build-<대상>.log`).
 4. `scans/<label>.json`: `complete`, `incomplete_reasons`(`analysis_failed`, `analysis_timeout`, `page_missing`, `total_mismatch`,
-   `duplicate_result`, `summary_mismatch`, `unsupported_sw`, `zip_hash_mismatch`, `id_mismatch`, `http_error`, `stop_requested`, `count`일 때 `file_components_unread`), `file_complete`, `findings`, `counts`, `notes`.
+   `duplicate_result`, `summary_mismatch`, `unsupported_sw`, `zip_hash_mismatch`, `id_mismatch`, `http_error`, `stop_requested`, `count`일 때 `file_components_unread`), `file_complete`, `findings`, `counts`, `notes`, `unhandled`.
 5. `rounds/<n>/`: `before.json`(해석 결과), `inventory.json`(항목별 `origin`, `location`, `reason`), `plan.json`(제안·잔여), `apply.json`
    (적용·건너뜀), `candidate.patch`, `resolved.json`(후보 해석 결과), 완성 증명 파일, 수정 루프면 `fixloop/`(`journal.jsonl`, `logs/`, `fixed/`), `build-fixed.log`, `fix.patch`.
 
@@ -243,8 +242,10 @@ false면 모듈은 잔여). 그 pom에 관리 항목이 이미 있으면: 최상
 | `build_timeout_minutes` | 빌드 한 번 한도 |
 | `ivas_timeout_seconds`/`ivas_upload_timeout_seconds` | 요청 / 업로드 한도 |
 | `ivas_poll_seconds`/`ivas_analysis_timeout_minutes` | 조회 간격 / 분석 대기 한도(120분) |
-| `ivas_page_size`/`ivas_project_prefix` | 쪽 크기 / IVAS 프로젝트 이름 앞 |
-| `ivas_summary_check` | `exact`(기본) / `nonzero`. 2절 |
+| `ivas_page_size` | 쪽 크기 |
+| `ivas_project_name`/`ivas_project_prefix` | IVAS 프로젝트 이름 틀. 28 |
+| `ivas_summary_check` | `exact`(기본) / `nonzero`. 28 |
+| `unhandled_categories` | `report`(기본) / `incomplete`. 28 |
 | `file_components` | `report`(기본, 보고서에만) / `count`(잔여로 판정에). 2절 |
 | `policy.pins` | "g:a"→이 버전으로만(부모·BOM은 3절) |
 | `policy.deny`/`policy.deny_versions` | 변경 금지 / 후보에서 뺄 버전 |

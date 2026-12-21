@@ -16,6 +16,9 @@ GA, GA2 = "org.example:lib", "com.example.inhouse:inhouse-core"
 
 # (rule key, English sentence as the remediation code writes it, identifiers that must survive the translation)
 SAMPLES: list[tuple[str, str, list[str]]] = [
+    ("unhandled_categories", "IVAS also reports items in categories this tool neither reads nor changes: codeSnippets 1, "
+     "binaryComponents 2. They are not in the lists of this report; check them in IVAS.",
+     ["코드 스니펫(codeSnippets) 1건", "바이너리 컴포넌트(binaryComponents) 2건"]),
     ("not_changed_auto", "plugin: not changed automatically", []),
     ("policy_deny", f"{GA} matches policy.deny", [GA]),
     ("unknown_origin", "unknown origin 'weird'", ["weird"]),

@@ -148,7 +148,7 @@ docs/notes/status-and-follow-ups.md.
 ### Rules that apply to every task: read docs/notes/working-rules.md first
 - **Reading order and document rules**: docs state what the deployed code does now, no dated change notes (`docs/notes/` is the exception); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md`
 - **Working mode the user asked for**: Claude is PM: contracts first, parallel subagents on disjoint directories, subagents never commit; per round a `docs/PLAN.md` Status table, INTERFACES on contract changes, a fixture per new scenario
-- Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"` (plain `pip install -e ".[dev]"` works too).
+- Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"` (or plain `pip install -e ".[dev]"`).
 - **Fast check (Python only)**: `python -m pytest` runs in parallel (xdist); never pass `-o addopts=""`; never a repo-wide `ruff --fix`
 - **The whole-code review (2026-11-18, v2.1z-av).**: when a feature spans parts, check both ends of each border before calling it done, and render what the reader sees
 - **Disk walls for test runs (2026-11-17)**: scratch tests live under `out/scratch/<topic>/`; anything else runs through `scripts/bounded.py`; read what a stopped run wrote before restarting it
@@ -252,14 +252,15 @@ docs/notes/status-and-follow-ups.md.
 - **XML bean definitions are rewritten as Java configuration by the LLM (2026-12-10, v2.1z-dv).**: only a whole passing build keeps it and the application is not started; a bean an earlier step said it kept in XML is pinned; a prompt sentence is behaviour: measure a change with a real model
 
 ### Remediation: flow, IVAS, report (`sbmig/remediations/**`, `/api/remediations`): read docs/notes/remediation.md first
-- **Vulnerability remediation (2026-11-11, `sbmig/remediations/`, `/api/remediations`)**: only Maven version text changes, plus the one `managed_override` entry; an uncertain upload is never re-sent; an incomplete scan is never "0 findings"
+- **Vulnerability remediation (2026-11-11, `sbmig/remediations/`, `/api/remediations`)**: only Maven version text changes, plus one `managed_override` entry; an uncertain upload is never re-sent; an incomplete scan is never "0 findings"
 - **Remediation, first real-Maven runs (2026-11-11, ~15 chained runs on fixtures with a fake IVAS server)**: unusable `build.extra_args` are a readiness problem, never dropped
-- **Remediation, first run against the real IVAS (company PC, Windows, 2026-11-12)**: a proposal governs only its modules; a new write path is tested with the Windows fsync fixture
-- **Remediation: in-house artifacts and the Korean report (user, 2026-11-12: "규격을 받아왔어")**: in-house libraries are residuals, never proposals; a new English remediation sentence needs an `i18n.py` rule and a sample test
-- **Remediation: where a library comes from (v2.1z-am, 2026-11-17, after the user read a real report from the cluster)**: IVAS and Maven versions match ignoring case; items are split by module; a classifier dependency gets an override with the same `<type>` / `<classifier>`
-- **The remediation has no approval step (removed 2026-11-19, v2.1z-ba)**: the approval step is gone (older notes that name it are stale); `AWAITING_CONFIRMATION` and resume stay
-- **IVAS file components (2026-11-19, v2.1z-bc)**: a fake that stands in for an outside service must fail on an unknown address; file components never hold the verdict
+- **Remediation, first run against the real IVAS (company PC, Windows, 2026-11-12)**: a proposal governs only its modules; a new write path needs the Windows fsync fixture
+- **Remediation: in-house artifacts and the Korean report (user, 2026-11-12: "규격을 받아왔어")**: in-house libraries are residuals, never proposals; a new English sentence needs its `i18n.py` rule and sample test
+- **Remediation: where a library comes from (v2.1z-am, 2026-11-17, after the user read a real report from the cluster)**: IVAS and Maven versions match ignoring case; items split by module; a classifier dependency's override keeps its `<type>` / `<classifier>`
+- **The remediation has no approval step (removed 2026-11-19, v2.1z-ba)**: notes naming an approval step are stale; `AWAITING_CONFIRMATION` and resume stay
+- **IVAS file components (2026-11-19, v2.1z-bc)**: a fake of an outside service fails on an unknown address; file components never hold the verdict
 - **Uploaded build output stays out of the remediation's file list (2026-11-20, v2.1z-bh)**: anything `mvn clean` removes is never a manifest path; an uploaded `target/` stays out of `accepted/`
+- **An IVAS summary category sbmig does not read is reported (2026-12-21, v2.1z-en)**: a completeness check covers only what the verdict reads
 
 ### Remediation: fix loop, versions, JDK (`sbmig/remediations/graph.py`, `sbmig/remediations/fixer.py`, `sbmig/remediations/planner.py`, `sbmig/remediations/jdk.py`, `sbmig/remediations/libcount.py`): read docs/notes/remediation-fix-and-versions.md first
 - **A remediation-only run keeps the project as uploaded: the JDK that builds it, and what its fix loop is told (2026-12-03, v2.1z-df).**: a baseline and its candidate are never built on different JDKs; the second JDK only after a build that ended and failed; the flow is kept in the state
@@ -267,7 +268,7 @@ docs/notes/status-and-follow-ups.md.
 - **The remediation: a version chosen without a patched version that breaks the build goes to the fix loop first (2026-12-08, v2.1z-dl).**: with no no-hint version or the switch off, everything equals v2.1z-dk; the take-back is never skipped
 - **Build errors are fixed in two more places (2026-11-20, v2.1z-bi)**: the fix loop edits existing manifest sources only (no pom, nothing created or deleted), in a work copy
 - **Rules of the remediation's fix loop (2026-11-20, v2.1z-bj/bk/bm/bn/bo/bp)**: the candidate changes only through the overlay; an unrestorable candidate is never committed; state is saved before any delete; `result.zip` only via `install_delivery`
-- **The remediation on a tree without a top pom, and a raise that strands another artifact (2026-12-16, v2.1z-el).**: targets as the migration's; overrides go in the build target's top pom; only a build failure naming the artifact puts a raise back, and only a rebuild that stops naming it keeps it back
+- **The remediation on a tree without a top pom, and a raise that strands another artifact (2026-12-16, v2.1z-el).**: targets as the migration's; overrides go in the build target's top pom; only a build failure naming the artifact puts a raise back, only a rebuild that stops naming it keeps it back
 
 ## Keeping this file short
 A new increment's note goes into its topic file under `docs/notes/` (under `### <bold title>`, a new file only for a

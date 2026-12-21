@@ -316,7 +316,12 @@ class ScanResult(Record):
     notes: list[str] = field(default_factory=list)
     # False면 파일 컴포넌트를 끝까지 읽지 못했다. report 모드에서만 생긴다. ``complete``는 라이브러리만 보고 정한다
     file_complete: bool = True
+    # 요약에서 0보다 컸지만 상세 목록을 읽지 않는 범주별 건수. 결과 판정에 넣지 않고 보고서에 알리기만 한다
+    # remediation.unhandled_categories가 report일 때만 채운다. 이 필드가 없는 예전 검사는 빈 dict로 읽는다
+    unhandled: dict[str, int] = field(default_factory=dict)
     _nested = {"receipt": UploadReceipt, "findings": Finding}
+    # 비어 있으면 저장하지 않는다. 그런 검사의 scans/*.json은 이전 버전과 같은 바이트다
+    _omit_empty = ("unhandled",)
 
 
 # ---------------------------------------------------------------------------- Maven 의존성 해석

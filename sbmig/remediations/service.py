@@ -76,6 +76,8 @@ from .models import (
 )
 
 log = logging.getLogger("sbmig.remediations.service")
+# 파일 이름 없이 올린 조치 ZIP의 이름. 모든 업로드가 같이 쓰는 이름이라 IVAS 프로젝트 이름에는 쓰지 않는다
+DEFAULT_UPLOAD_NAME = "project.zip"
 
 # 작업 ID는 r<날짜-시각>-<무작위 16진수>다. 이름순이 곧 시간순이다. 무작위 부분이 있어 다른 작업의 주소는 짐작할 수 없다
 ID_RE = re.compile(r"^r\d{8}-\d{6}-[0-9a-f]{6,32}$")
@@ -741,7 +743,7 @@ class RemediationManager:
         missing = self.readiness(cfg)
         if missing:
             raise NotReady("remediation is not ready: " + "; ".join(missing), missing=missing)
-        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or "project.zip").name) or "project.zip"
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or DEFAULT_UPLOAD_NAME).name) or DEFAULT_UPLOAD_NAME
         with self._lock:
             rid = self._new_id()
             run_dir = self.root / rid

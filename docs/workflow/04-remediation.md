@@ -248,7 +248,7 @@ FAILED를 정하고 `report`로 간다. `report` 노드는 실패해도 다시 `
 | 1.3.1.3 | `IvasHttpClient.summary` | `sbmig/remediations/ivas.py` | 검사 요약의 범주별 개수를 읽는다. |
 | 1.3.1.4 | `_all_pages` | `sbmig/remediations/ivas.py` | 라이브러리, SW, 파일 컴포넌트, 매칭 파일 목록을 마지막 쪽까지 읽는다. |
 | 1.3.1.5 | `_library_findings` | `sbmig/remediations/ivas.py` | 같은 키로 여러 번 온 라이브러리 행을 취약점 하나로 합친다. |
-| 1.3.1.6 | `_reconcile` | `sbmig/remediations/ivas.py` | 요약 개수와 상세 페이지를 대조한다(`ivas_summary_check`: `exact` 또는 `nonzero`). 다르면 `summary_mismatch`다. |
+| 1.3.1.6 | `_reconcile` | `sbmig/remediations/ivas.py` | 요약 개수와 상세 페이지를 대조한다(`ivas_summary_check`: `exact` 또는 `nonzero`). 다르면 `summary_mismatch`다. 상세 목록을 읽지 않는 범주의 건수는 `unhandled_categories`가 `report`면 `ScanResult.unhandled`에 담고 메모만 남긴다. `incomplete`면 `summary_mismatch`다. |
 | 1.3.2 | `count_view` | `sbmig/remediations/ivas.py` | 저장한 검사를 지금 `file_components` 설정으로 본다. `count`면 파일 목록을 다 못 읽은 검사를 미완료로 본다. |
 | 1.4 | `_Holder.split` | `sbmig/remediations/graph.py` | 검사 결과를 조치 대상과 `ignore_actions` 제외 항목으로 나눈다. `report` 모드의 파일 컴포넌트는 둘 다에서 빠진다. 모르는 조치 코드는 조치 대상이고 `ivas_action_unknown`을 남긴다. |
 | 1.5 | `_Holder.deliver_original` | `sbmig/remediations/graph.py` | 조치 대상이 없으면 검사한 ZIP 그대로를 라운드 0의 결과 ZIP으로 두고 `final_scan`을 조치 전 검사로 정한다. |
@@ -256,7 +256,7 @@ FAILED를 정하고 `report`로 간다. `report` 노드는 실패해도 다시 `
 
 읽는 것 / 쓰는 것: `scans/baseline.json`, `state.baseline_scan`, `state.pending_upload`, `state.pending_receipt`, 저널
 `scan_receipt`, `scan_resume`, `upload_uncertain`, `scan_stopped`, `scan_done`, `file_findings_reported`, `ivas_upload`,
-`ivas_status`, `ivas_pages`, `ivas_scan_done`. IVAS 프로젝트 이름은 `<ivas_project_prefix>-<조치 id>-baseline`이다.
+`ivas_status`, `ivas_pages`, `ivas_unhandled_categories`, `ivas_scan_done`. IVAS 프로젝트 이름은 `ivas_project_name` 틀로 만든다(`graph.py`의 `ivas_project_name`, `ivas.py`의 `project_name`). 기본값은 입력한 프로젝트명과 날짜이고, 조치 전 검사와 다시 검사가 같은 이름으로 올라간다.
 
 멈추거나 실패하는 경우:
 - 업로드를 보냈는데 결과를 모르면 AWAITING_CONFIRMATION `upload_uncertain`이다. 자동으로 다시 올리지 않는다(21.2절, 21.3절).
@@ -659,7 +659,7 @@ SUCCEEDED 조건(모두): 조치 전 빌드 통과(견딘 실행은 확인하지
 | 1.2.1.3.1 | `_result_lines` | `sbmig/remediations/report.py` | 제목 아래 결과 블록(상태, 견딘 빌드, 새 오류, JDK 한 줄)을 쓴다. |
 | 1.2.1.3.2 | `_failed_delivery_block` | `sbmig/remediations/report.py` | 결과 ZIP이 빌드에 실패한 수정본이면 경고 블록을 쓴다. |
 | 1.2.1.3.3 | `_unfixed_line` | `sbmig/remediations/report.py` | 자동 수정을 못 했으면 그 결과를 한 줄로 쓴다(`i18n.fix_failed_ko` 등). |
-| 1.2.1.3.4 | `_summary_section` | `sbmig/remediations/report.py` | 「요약」 표를 라이브러리 묶음 수로 쓴다. |
+| 1.2.1.3.4 | `_summary_section` | `sbmig/remediations/report.py` | 「요약」 표를 라이브러리 묶음 수로 쓴다. 마지막 검사에 읽지 않는 요약 범주의 건수가 있으면 한 문장으로 알린다(`unhandled_categories`, `unhandled_sentence`). |
 | 1.2.1.3.5 | `_next_steps` | `sbmig/remediations/report.py` | 「해야 할 일」 번호 목록을 쓴다. |
 | 1.2.1.3.6 | `_proposal_section` | `sbmig/remediations/report.py` | 「조치 완료」와 「버전을 올렸지만 취약점이 남은 라이브러리」의 변경 표를 쓴다. |
 | 1.2.1.3.7 | `_fix_section` | `sbmig/remediations/report.py` | 「빌드 오류 수정」 절이다. |

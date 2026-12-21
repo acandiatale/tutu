@@ -435,6 +435,8 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_REMEDIATION__CHAIN_BUDGET_MINUTES` / `IGNORE_ACTIONS` | ConfigMap(선택) | `150` / 비어 있음(예 `'["PC","IG"]'`) | 빌드 파드 안 조치의 시간 한도(0 = 없음)·계획에서 뺄 IVAS 조치 코드(기본 없음 = 모두 고칠 대상, §6) |
 | `SBMIG_REMEDIATION__FILE_COMPONENTS` | ConfigMap(선택) | `report` | IVAS 가 프로젝트 안 파일에서 찾은 취약점을 보고서에만 싣는다 / `count` = 판정에 넣는다(§6) |
 | `SBMIG_REMEDIATION__IVAS_SUMMARY_CHECK` | ConfigMap(선택) | `exact` | IVAS 요약 `components` 건수와 라이브러리 취약점 행 수를 같은지 대조 / `nonzero` = 0 인지만(§6) |
+| `SBMIG_REMEDIATION__UNHANDLED_CATEGORIES` | ConfigMap(선택) | `report` | sbmig 가 상세 목록을 읽지 않는 IVAS 요약 범주의 건수를 보고서에 알리기만 함 / `incomplete` = 검사 미완료로 멈춤(§6) |
+| `SBMIG_REMEDIATION__IVAS_PROJECT_NAME` | ConfigMap(선택) | `{project}-{date}` | IVAS 에 올릴 때 쓰는 프로젝트 이름의 틀(§6) |
 
 env 가 아닌 것: `artifacts.yml`(이미지에 구운 파일), `settings.xml`(데이터 볼륨의 `/data/.m2/settings.xml`, 원본은 ConfigMap `sbmig-config`), 이관팀이 고치는 회사 지식 **`<kb.dir>/jar_names.yml`**(jar
 이름 → 좌표)과 **`<kb.dir>/libraries.yml`**(사람이 승인한 라이브러리 표) — KB 볼륨(`/data/kb-v2`)에 있어 이미지와 무관하게 바꾼다. 이미지
@@ -879,7 +881,7 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   한 곳에 두면 웹 파드(40, `envFrom`)·웹이 만드는 Job(81, 그 키의 `configMapKeyRef` 한 줄)·80 모델(`envFrom`)이 같은 값을 받는다. 40 / 81 의
   literal env 로 두면 두 파일을 늘 같이 고쳐야 하고 하나를 빠뜨리면 모든 업로드가 멈춘다 — 그래서 literal 로 두지 않았다. 끄려면 `"false"` 로 바꾸고
   웹 파드를 재시작한다. 같은 이유로 조치 설정(`SBMIG_REMEDIATION__FAILED_CANDIDATE`, `…__IVAS_ANALYSIS_TIMEOUT_MINUTES`,
-  `…__CHAIN_BUDGET_MINUTES`, `…__IGNORE_ACTIONS`, `…__IVAS_SUMMARY_CHECK`, `…__FILE_COMPONENTS`)도
+  `…__CHAIN_BUDGET_MINUTES`, `…__IGNORE_ACTIONS`, `…__IVAS_SUMMARY_CHECK`, `…__UNHANDLED_CATEGORIES`, `…__IVAS_PROJECT_NAME`, `…__FILE_COMPONENTS`)도
   `sbmig-env` 그룹 3 에 주석으로 있고 81 에 키 줄이 있다. **40 에만 literal 로 넣으면 Job 이 멈춘다**.
 * **Secret 에 넣을 것**: `sbmig-llm` 에 `IVAS_BASE_URL`(https 주소, 끝의 `/` 없이, 주소 안에 계정·쿼리 금지), `IVAS_USER_ID`, `IVAS_PASSWORD`
   (`k8s/30-secret.example.yaml`). 81 은 세 키를 `secretKeyRef`(`optional: true` — IVAS 가 없는 클러스터에서도 이관은 돈다)로, 80 은 `envFrom` 으로 받는다.
@@ -903,9 +905,19 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
   대상에서 제외한 항목" 표에 남지만 계획하지 않고 남은 취약점으로 세지 않는다. 빈 코드·모르는 코드는 늘 조치 대상이다. 바꾸면 정책 해시가 바뀌어 열린
   제안은 다시 만들어진다.
 * **IVAS 요약 대조**(`remediation.ivas_summary_check`, 기본 `exact`): 기존 사내 구현처럼 요약의 `components.total` 이 모든 쪽에서 받은 라이브러리
-  취약점 상세 행 수(중복 제거 전)와 같아야 검사 완료다. 다르면 `summary_mismatch`(검사 미완료, 두 수는 검사 메모에). `fileComponents` · `swComponents`
+  취약점 가운데 서로 다른 취약점의 수(같은 취약점의 여러 행은 하나로 센다)와 같아야 검사 완료다. 다르면 `summary_mismatch`(검사 미완료, 두 수는 검사 메모에). `fileComponents` · `swComponents`
   는 상세 행과의 대응이 확인되지 않아 0 인지 아닌지만 본다. 실제 IVAS 의 건수 뜻이 달라 멀쩡한 검사가 미완료로 끝나면
   `SBMIG_REMEDIATION__IVAS_SUMMARY_CHECK: "nonzero"` 주석을 풀고 웹 파드를 재시작한다(정책 해시와 무관).
+* **sbmig 가 읽지 않는 요약 범주**(`remediation.unhandled_categories`, 기본 `report`): IVAS 요약의 `codeSnippets` · `file` ·
+  `functionComponents` · `ospkgComponents` · `binaryComponents` 는 sbmig 가 상세 목록을 읽지 않고 고치지도 않는다. 이 범주에 건수가
+  있어도 검사는 완료로 보고 라이브러리 조치를 진행하며, 조치 보고서의 요약과 이관 보고서에 범주별 건수를 한 번 알린다(무엇인지는 IVAS
+  화면에서 확인). 결과 판정과 남은 취약점 수에는 넣지 않는다. 그런 건수가 있으면 검사 미완료(`summary_mismatch`)로 멈추게 하려면
+  `SBMIG_REMEDIATION__UNHANDLED_CATEGORIES: "incomplete"` 주석을 풀고 웹 파드를 재시작한다(정책 해시와 무관).
+* **IVAS 에 올리는 프로젝트 이름**(`remediation.ivas_project_name`, 기본 `{project}-{date}`): 입력한 프로젝트명과 날짜로 올린다
+  (`myproj-20261221`). 조치는 한 번 실행에 두 번 이상 올리므로(조치 전 검사, 다시 검사) 기본값이면 그 업로드들과 같은 날의 다른 실행이
+  같은 이름이 된다. IVAS 가 같은 이름을 거절하면 조치가 검사 미완료(`http_error`)로 끝나고, 거절 응답은 조치 폴더 `scans/<라벨>.json`
+  의 메모에 남는다. 그때는 `SBMIG_REMEDIATION__IVAS_PROJECT_NAME: "{project}-{date}-{time}-{label}"` 주석을 풀고 웹 파드를
+  재시작한다(이미지 빌드 불필요, 정책 해시와 무관). 예전 이름은 `"{prefix}-{id}-{label}"` 이다. 이미 올린 검사는 이름을 바꾸지 않는다.
 * **프로젝트 파일에서 찾은 취약점**(`remediation.file_components`, 기본 `report`): 조치는 pom 의 라이브러리 버전만 고친다. IVAS 가 프로젝트 안의
   파일(프런트의 정적 파일, pom 밖에 놓인 jar)에서 찾은 취약점은 조치 보고서의 「프로젝트 파일에서 찾은 취약점」에 파일 위치와 함께 싣고, 개수와
   결과 판정에는 넣지 않는다(그래서 그런 항목이 있어도 결과가 조치 완료일 수 있다). 파일 목록을 IVAS 에서 읽지 못해도 검사는 미완료가 아니다.

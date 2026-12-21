@@ -176,3 +176,31 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   of `candidate_build_failed`. `intake.build_output_paths`: `target/` beside a `pom.xml` is validated but left out of
   `accepted/` and the manifest (`IntakeResult.build_output_files`, one note, one report line); `source.zip` keeps it.
   Anything `mvn clean` removes must never be a manifest path. Contract: `docs/INTERFACES.md` "v2.1z-bh".
+
+### An IVAS summary category sbmig does not read is reported (2026-12-21, v2.1z-en)
+- **An IVAS summary category sbmig does not read is reported (2026-12-21, v2.1z-en)**: a remediation on the cluster ended `scan_incomplete` / `summary_mismatch` because the scan summary held
+  `codeSnippets.total=1`. The rule "a summary category without a detail route must be 0" came with the completeness
+  check, on the thought that whatever IVAS counts and sbmig does not read is a hole in the scan. It is not: the verdict
+  reads the library list only, and that list had reconciled. The user saw it at once ("코드 취약점을 하는데 우리가 왜
+  소스검사를해? 나오는대로 수정해야하는거 아냐?"). Rules since then: (1) a completeness check covers what the verdict
+  reads and nothing else; a category the tool neither reads nor fixes is told to the requester with its count (the
+  precedent is `file_components: report`) and never stops the run; (2) the earlier rule stays behind
+  `remediation.unhandled_categories: incomplete`; (3) a sentence in a log must not contradict the behaviour beside it:
+  the summary-check note said "must be 0", so its tail now follows the setting; (4) an unknown status code is polled,
+  never failed (`ANALYZING` was unknown, and the run went on with a note); add a code to `ivas.IN_PROGRESS` when the
+  company's IVAS shows a new one. How the first answer to the user went wrong: it listed the three ways
+  `summary_mismatch` is raised and asked for the numbers, while the line that decides it was already in the `notes` of
+  `scans/baseline.json`; ask for those lines first. Operators' diagnosis by reason:
+  `agent-doc/28-ivas-scan-incomplete.md`. Same day, same increment: the company's IVAS side asked for uploads named
+  without `sbmig-` ("입력한 프로젝트 이름이랑 날짜까지만"). The name is a template now (`remediation.ivas_project_name`,
+  default `{project}-{date}`); with that default the baseline upload, the rescans and a same-day rerun share one
+  name, and nobody here knows whether the real IVAS accepts a repeated name, which is why the format is a setting an
+  operator changes without a new image and not a constant. An env override is parsed as YAML by the loader, so a
+  value that starts with `{` needs the plain-text list in `config.py` (`_VERSION_TEXT_KEYS`); any future setting whose
+  value can start with `{`, `[` or look like a number needs the same. What the two reviews found, as rules: a sentence
+  shown beside a stop reason is read as its cause, so the sentence about unread categories speaks only for a complete
+  scan; a category's reader name must not be a word the report already uses for something else (`file` is 「파일
+  범주」, not 「파일」); a value a person entered goes into a name unchanged (stripping the ends made `abc_` and `abc`
+  one name); a default name every run shares (`source.zip`, the service's upload default) is no name. Left as it is
+  and written in `docs/PLAN.md`: with one name for every upload an operator confirming an uncertain upload finds the
+  analysis by its time, and a wrong pick is not noticed.

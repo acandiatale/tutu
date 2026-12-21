@@ -4321,6 +4321,10 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
     n_inhouse = counts.get("residual_inhouse") if isinstance(counts, dict) else 0
     if isinstance(n_inhouse, int) and n_inhouse > 0:
         L.append(tr(lang, "- In-house artifacts (exception possible, contact their owners): {n}", n=n_inhouse))
+    unhandled = _unhandled_sentence(rem)
+    if unhandled:
+        # 조치가 읽지도 고치지도 않는 범주에 IVAS가 보고한 항목이다. 개수에 넣지 않고 한 번만 알린다
+        L.append(f"- {unhandled}")
     if _shown_message(rem):
         L.append(f"- {_cell(_shown_message(rem), 300)}")
     left_out = [str(p) for p in (rem.get("left_out") or []) if str(p)]
@@ -4412,6 +4416,19 @@ def remediation_jdk_line_ko(rem: dict) -> str:
     return ""
 
 
+def _unhandled_sentence(rem: dict) -> str:
+    """조치 요약의 ``unhandled_categories``로 영어 알림 문장을 만든다. 없거나 비어 있으면 빈 문자열을 반환한다.
+
+    `chain.summary` writes the key only when the scan the remediation report shows as the final one has such
+    items; the sentence is `remediations.report.UNHANDLED_SENTENCE` (Korean through its `i18n` rule)."""
+    from sbmig.remediations.report import unhandled_sentence
+    raw = rem.get("unhandled_categories") if isinstance(rem, dict) else None
+    if not isinstance(raw, dict):
+        return ""
+    text = unhandled_sentence({str(k): v for k, v in raw.items()})
+    return _cell(text, 600) if text else ""
+
+
 def _file_findings(counts: object) -> int:
     """조치가 따로 나열한 프로젝트 파일 취약점 수를 반환한다. 조치 후 개수를 먼저 쓰고, 없으면 조치 전 개수를 쓴다.
     둘 다 없으면 0을 반환한다.
@@ -4491,6 +4508,10 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
     n_inhouse = counts.get("inhouse_libraries", counts.get("residual_inhouse"))
     if isinstance(n_inhouse, int) and n_inhouse > 0:
         L.append(tr("ko", "- In-house artifacts (exception possible, contact their owners): {n}", n=n_inhouse))
+    unhandled = _unhandled_sentence(rem)
+    if unhandled:
+        # 조치가 읽지도 고치지도 않는 범주에 IVAS가 보고한 항목이다. 개수에 넣지 않고 한 번만 알린다
+        L.append(f"- {ko_display(unhandled)}")
     if _shown_message(rem):
         L.append(f"- 상세: {_cell(ko_display(_shown_message(rem)), 400)}")
     files = rem.get("files") or {}

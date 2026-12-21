@@ -95,6 +95,11 @@ SCAN_REASON_KO: dict[str, str] = {
     "unsupported_sw": "지원하지 않는 SW 취약점", "zip_hash_mismatch": "분석한 파일 불일치",
     "file_components_unread": "프로젝트 파일 쪽 결과를 다 읽지 못함",
 }
+# 상세 목록을 읽지 않는 IVAS 요약 범주(ivas.UNHANDLED_CATEGORIES)의 한국어 이름. 보고서는 뒤에 원래 키를 괄호로 붙인다
+UNHANDLED_CATEGORY_KO: dict[str, str] = {
+    "codeSnippets": "코드 스니펫", "file": "파일 범주", "functionComponents": "함수 컴포넌트",
+    "ospkgComponents": "OS 패키지 컴포넌트", "binaryComponents": "바이너리 컴포넌트",
+}
 # 빌드 설정 점검(intake.check_boundary) 코드의 한국어 이름
 BOUNDARY_KO: dict[str, str] = {
     "symlink": "심볼릭 링크", "settings_in_project": "프로젝트 안의 settings.xml", "project_maven_config": ".mvn 설정 파일",
@@ -473,6 +478,20 @@ def _folders(x: str, more: str | None) -> str:
     # "a/target, b/target"를 코드 표기로 감싸고, 쓰지 않은 폴더 수는 "외 N곳"으로 붙인다
     out = ", ".join(f"`{f.strip()}`" for f in x.split(", ") if f.strip())
     return out + (f" 외 {more}곳" if more else "")
+
+
+def _unhandled_items(x: str) -> str:
+    """"codeSnippets 1, binaryComponents 2"를 "코드 스니펫(codeSnippets) 1건, 바이너리 컴포넌트(binaryComponents) 2건"으로 바꾼다.
+    이름을 모르는 범주는 키만 쓴다."""
+    out = []
+    for part in x.split(", "):
+        cat, _sp, n = part.strip().rpartition(" ")
+        if not cat or not n.isdigit():
+            out.append(part)
+            continue
+        name = UNHANDLED_CATEGORY_KO.get(cat)
+        out.append(f"{name}({cat}) {n}건" if name else f"{cat} {n}건")
+    return ", ".join(out)
 
 
 def _r(key: str, pattern: str, ko: Callable[[dict[str, str]], str], group: str = "") -> _Rule:
@@ -1398,6 +1417,12 @@ RULES: list[_Rule] = [
        r"build output left out: (?P<n>\d+) file\(s\) under (?P<f>{A})(?: \+(?P<k>\d+) more)?",
        lambda g: (f"업로드한 ZIP의 빌드 산출물 {g['n']}개({_folders(g['f'], g['k'])})는 검사와 결과 ZIP에서 "
                   "제외했습니다. 원본 ZIP에는 그대로 있습니다.")),
+    # ---- report: 상세 목록을 읽지 않는 요약 범주의 항목
+    _r("unhandled_categories",
+       r"IVAS also reports items in categories this tool neither reads nor changes: (?P<items>.+)\. They are not in "
+       r"the lists of this report; check them in IVAS\.",
+       lambda g: (f"IVAS 검사 결과에는 이 도구가 다루지 않는 범주의 항목도 있습니다: {_unhandled_items(g['items'])}. "
+                  "이 보고서의 목록에는 없으니 IVAS 화면에서 확인해 주세요.")),
     _r("cannot_start", r"cannot start: (?P<e>.+)", lambda g: f"조치를 시작하지 못했습니다. {_raw(g['e'])}"),
     _r("report_not_written", r"report not written: (?P<e>.+)",
        lambda g: f"조치 결과 보고서를 쓰지 못했습니다. {_raw(g['e'])}"),

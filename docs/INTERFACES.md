@@ -5771,7 +5771,7 @@ repository host (`remediation.allowed_repository_hosts`, else the mirrors / repo
 | Call | Request | Used from the answer |
 |---|---|---|
 | login | `POST {IVAS_BASE_URL}/session`, JSON `{userId, password}` | `token` → header `X-API-KEY` on every later call; a fresh login right before each upload |
-| upload | `POST /projects/SELF/sourcecode`, multipart: part `analysisRequest` (JSON `{"projectNm": "<prefix>-<id>-<label>", "source": {"type": "ZIP_FILE"}}`) + part `file` (the ZIP, streamed with Content-Length; field name `file` confirmed by the company) | `projectId` + analysis id: `lbrdrAnlId`, else `analysisId` (confirmed by the company); the code also still accepts the document's other spelling `lbrdAnlId` (`ANALYSIS_ID_KEYS`) |
+| upload | `POST /projects/SELF/sourcecode`, multipart: part `analysisRequest` (JSON `{"projectNm": "<prefix>-<id>-<label>", "source": {"type": "ZIP_FILE"}}`; since v2.1z-en the name is the rendered `remediation.ivas_project_name`) + part `file` (the ZIP, streamed with Content-Length; field name `file` confirmed by the company) | `projectId` + analysis id: `lbrdrAnlId`, else `analysisId` (confirmed by the company); the code also still accepts the document's other spelling `lbrdAnlId` (`ANALYSIS_ID_KEYS`) |
 | status | `GET /projects/SELF/{projectId}/analysis/{analysisId}/status` | `anlStatusDivCd`: `PREPARING` / `WAITING` / `ANALYSIS` = in progress, `DONE`, `FAILED` / `ERROR` / `CANCELED` / `CANCELLED` = failed; ids in the answer must equal the request (`id_mismatch`) |
 | summary | `GET …/analysis/{analysisId}/result/summary` | `summary.resultCount.vulnerabilities.<cat>.total` for `components`, `swComponents`, `fileComponents`, `codeSnippets`, `file`, `functionComponents`, `ospkgComponents`, `binaryComponents` (all eight must be integers) |
 | library | `GET …/result/libraryvulnerabilities?page=&size=` | `content[]`: `id`, `library.identifier` (Maven `g:a`), `library.version`, `library.info.patchedVersion`, `detectedLocations[].filePath`, ratings, action; `totalElements` |
@@ -5790,7 +5790,7 @@ refused; skipped when the library pages already failed — `page_missing` / `tot
 `summary_mismatch` with both numbers in the note. `swComponents` ↔ sw and `fileComponents` ↔ file main + potential are compared
 zero / non-zero only (that mapping is not confirmed; the note says so). `nonzero` compares `components` zero / non-zero as well —
 the operator's switch if the real count means something else; not in the policy hash. The five categories without a detail
-route must be 0. GETs retry up to 3 times on connection errors / timeouts / 5xx / 429; three status polls failing in a row, or no
+route must be 0 (since v2.1z-en only under `remediation.unhandled_categories: incomplete`; the default reports them). GETs retry up to 3 times on connection errors / timeouts / 5xx / 429; three status polls failing in a row, or no
 `DONE` within `remediation.ivas_analysis_timeout_minutes`, make the scan incomplete (the remote analysis keeps running). The
 upload is sent **once**: a failure clearly before the body left (login refused, file unreadable, connection never opened) or a
 clear 4xx is `IvasError` (scan incomplete); every ambiguity after the body may have left (timeout, dropped connection, 5xx, a 2xx
@@ -15975,3 +15975,69 @@ run on such a tree does and writes:
   line in both layouts.
 - Fixtures: `rootless-profile-modules`, `rootless-profile-active`, `fw-upgrade-profile-modules`.
 - Images: both must be rebuilt (`sbmig/**` changed; `sbmig version` changes).
+
+## v2.1z-en — an IVAS summary category sbmig does not read is reported, not a reason to stop
+
+A remediation on the cluster ended `INCOMPLETE scan_incomplete` (`baseline scan incomplete: summary_mismatch`) because
+the scan summary held `codeSnippets.total=1`, a category for which sbmig reads no detail list. The library list had
+been read whole and agreed with the summary. The remediation changes library versions in poms only: an item in such a
+category can neither be fixed by it nor say anything about the library list.
+
+- **The categories.** `ivas.UNHANDLED_CATEGORIES` = `SUMMARY_CATEGORIES` without the categories of `_RECONCILE`:
+  `codeSnippets`, `file`, `functionComponents`, `ospkgComponents`, `binaryComponents`.
+- **The setting.** `remediation.unhandled_categories: report | incomplete`, default `report`
+  (`SBMIG_REMEDIATION__UNHANDLED_CATEGORIES`: a commented line in `deploy/k8s/20-configmap.yaml`, an optional
+  `configMapKeyRef` in `deploy/k8s/81-web-job.template.yaml`; the default needs no manifest change). Another value is
+  refused when the configuration is loaded. Not in the policy hash, like `ivas_summary_check` and `file_components`.
+- **`report`.** A count above 0 in such a category leaves the scan complete. It is kept in `ScanResult.unhandled`
+  (category to count, only counts above 0; written to `scans/<label>.json` only when not empty, keys sorted as every
+  stored file; a stored scan without the field loads with it empty), told in one scan note per category
+  `summary {cat}.total={n}: sbmig reads no detail list for {cat} and changes nothing there; those items are not in the findings (reported only, remediation.unhandled_categories: report)`
+  and journalled once per scan that has any, before `ivas_scan_done`: `ivas_unhandled_categories`
+  `{label, categories}`. The items are never findings: planning, `evaluate`, the end state and every count are what
+  they are without them, for the baseline scan and for every rescan.
+- **`incomplete`.** The earlier rule: the scan, the ending, the journal and `report.md` are byte for byte what they
+  were (`report.json` gains the empty key below): `summary_mismatch` with the note
+  `summary {cat}.total={n} but sbmig has no detail endpoint for {cat}; those vulnerabilities are not in the findings`;
+  `unhandled` stays empty and no event is written.
+- **The summary-check note.** Its tail follows the setting:
+  `; categories without a detail endpoint are reported only, never compared: …` under `report`,
+  `; categories without a detail endpoint must be 0: …` under `incomplete`.
+- **The reports.** One sentence, `remediations.report.UNHANDLED_SENTENCE`:
+  `IVAS also reports items in categories this tool neither reads nor changes: {items}. They are not in the lists of this report; check them in IVAS.`
+  with `{items}` like `codeSnippets 1, binaryComponents 2`. Korean through the rule `unhandled_categories` of
+  `sbmig/remediations/i18n.py` (names in `UNHANDLED_CATEGORY_KO`, `file` is 「파일 범주」 so it is not read as the report's file-component list; the key in parentheses, `N건`). The numbers are
+  those of the scan the report shows as the final one, read as the report reads it (`report.unhandled_categories`:
+  the complete rescan, else the complete baseline scan, else nothing; `count_view` applies). A scan that ended
+  incomplete tells nothing through this sentence, and items that only the baseline scan had are not told. The
+  sentence lists the categories in summary order. Where it is written: the remediation's
+  `report.md`, once in 「요약」 before 「결과 파일」; `report.json` key `unhandled_categories` (always present, `{}`
+  when none); `chain.summary` key `unhandled_categories` (only when not empty), and from it one bullet in both
+  layouts of the migration report's remediation lines.
+- **Status codes.** `ANALYZING` is in `ivas.IN_PROGRESS`. Any other unknown code keeps the note
+  `unknown anlStatusDivCd '<code>': kept polling` and the polling.
+- **Unchanged.** The `exact` / `nonzero` comparison of `components`, `swComponents`, `fileComponents`;
+  `remediation.file_components`; every other incomplete reason; stored states and scans. A scan whose five categories
+  are all 0 differs only in the tail of the summary-check note.
+- **The IVAS project name.** The company asked for uploads without `sbmig-`: the project name the requester entered
+  and the date, nothing else. `remediation.ivas_project_name` is a template, default `"{project}-{date}"`
+  (`SBMIG_REMEDIATION__IVAS_PROJECT_NAME`, taken as plain text from the environment; quoted in a yml file).
+  Placeholders: `{project}` (the project entered at upload, exactly as entered, through the reader the report title
+  uses, `chain.web_project`; else the remediation's name without `.zip`, unless it is a generic default such as
+  `source.zip`; else the id), `{date}` `YYYYMMDD` and `{time}`
+  `HHMMSS` (one stamp per remediation, `ivas.name_stamp`: that of a web run id `<project>-YYYYMMDD-HHMMSS-<hex6>`,
+  else `state.created`), `{label}` (`baseline` / `final-r<n>`), `{id}`, `{prefix}` (`remediation.ivas_project_prefix`,
+  used only through the template). The earlier name is `{prefix}-{id}-{label}`, byte for byte. Refused when the
+  configuration is loaded (`config.ivas_name_template_problem`): an empty template, another placeholder, a character
+  other than `A-Z a-z 0-9 _ . -` between placeholders, neither `{project}` nor `{id}`. In a value every other
+  character becomes `-` and nothing is stripped; the rendered name is cut at 100 characters (`ivas.PROJECT_NAME_MAX`;
+  no limit of IVAS is known) and loses trailing `-`, `_`, `.`. One
+  builder, `ivas.project_name`, reached through `graph.ivas_project_name` by the baseline scan and the rescan. The
+  name is used only when a scan uploads: a stored receipt keeps the name it was uploaded with and is polled by its
+  ids, and a remediation resumed later uploads its next scan under the template it then finds. Nothing reads the name
+  back and no report or page shows it (`scans/<label>.json` `receipt.project_name` and the log line
+  `ivas: uploading … as project <name>` do). Not in the policy hash. With the default the baseline upload, every
+  rescan and another run of the same project on the same day carry one name; whether the company's IVAS accepts a
+  repeated name is not known. An upload IVAS refuses is what it was: sent once, the scan incomplete (`http_error`),
+  the run `INCOMPLETE scan_incomplete`, the response body (300 characters) only in the note of `scans/<label>.json`.
+- **Operators.** `agent-doc/28-ivas-scan-incomplete.md` (diagnosis by incomplete reason, the project name).

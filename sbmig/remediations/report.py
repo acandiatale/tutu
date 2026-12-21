@@ -202,6 +202,43 @@ def _load_scan(paths: RunPaths, rel: str, mode: str = "report") -> ScanResult | 
     return count_view(ScanResult.from_dict(data), mode)
 
 
+# 상세 목록을 읽지 않는 요약 범주에 IVAS가 보고한 항목이 있을 때 요청자에게 한 번 알리는 문장. 한국어는 i18n 규칙이 만든다
+UNHANDLED_SENTENCE = ("IVAS also reports items in categories this tool neither reads nor changes: {items}. They are not in "
+                      "the lists of this report; check them in IVAS.")
+
+
+def unhandled_categories(state: RemediationState, paths: RunPaths, mode: str = "report") -> dict[str, int]:
+    """보고서가 마지막 검사로 보여 주는 검사의 읽지 않은 범주 건수를 반환한다. 없으면 빈 dict다.
+    끝난 재검사가 있으면 그 검사를, 없으면 끝난 조치 전 검사를 쓴다. 둘 다 끝나지 않았으면 빈 dict다.
+
+    The scan the report shows as the final one, read as the report reads it (`_load_scan` with the report's
+    `file_components` mode, so through `count_view`) and only when complete: the complete rescan (`final_scan`
+    other than the baseline), else the complete baseline, else nothing. A scan the report cannot use never speaks
+    through this sentence (a baseline incomplete for a library mismatch would otherwise blame the snippet). A
+    baseline with such items and a final scan without them gives `{}`. Order: `ivas.SUMMARY_CATEGORIES`."""
+    from .ivas import SUMMARY_CATEGORIES
+    base = _load_scan(paths, state.baseline_scan, mode)
+    final = (_load_scan(paths, state.final_scan, mode)
+             if state.final_scan and state.final_scan != state.baseline_scan else None)
+    done = [x for x in (final, base) if x is not None and x.complete]
+    shown = done[0] if done else None
+    raw = dict(shown.unhandled or {}) if shown is not None else {}
+    order = [c for c in SUMMARY_CATEGORIES if c in raw] + sorted(c for c in raw if c not in SUMMARY_CATEGORIES)
+    out: dict[str, int] = {}
+    for c in order:
+        n = raw[c]
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+            out[str(c)] = n
+    return out
+
+
+def unhandled_sentence(unhandled: Mapping[str, Any] | None) -> str:
+    """읽지 않은 범주를 알리는 영어 문장을 만든다. 건수가 없으면 빈 문자열을 반환한다."""
+    items = [f"{c} {n}" for c, n in (unhandled or {}).items()
+             if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+    return UNHANDLED_SENTENCE.format(items=", ".join(items)) if items else ""
+
+
 def _load_plan(paths: RunPaths, n: int) -> RoundPlan | None:
     data = read_json(paths.plan(n))
     return RoundPlan.from_dict(data) if isinstance(data, dict) else None
@@ -384,7 +421,9 @@ def build_report_json(state: RemediationState, paths: RunPaths, *,
             "delivery_matches_scanned_zip": _delivery_matches(state, final), "delivery": _delivery_dict(state),
             "verified_delivery": _verified_kept(paths), "rounds": rounds,
             "inhouse": _inhouse_json(state, inhouse_message or _default_inhouse_message(), inhouse),
-            "severity": _severity_json(base, final, ignore, severity_thresholds(severity), mode)}
+            "severity": _severity_json(base, final, ignore, severity_thresholds(severity), mode),
+            # 상세 목록을 읽지 않는 범주의 건수다. 없으면 빈 dict로 늘 넣는다
+            "unhandled_categories": unhandled_categories(state, paths, mode)}
     if mode == "report":
         shown, _from_base = _files_scan(base, final)
         data["file_components"] = mode
@@ -2329,6 +2368,11 @@ def _summary_section(L: list[str], state: RemediationState, fx: _Facts, paths: R
             L.append("")
             L.append(f"{FILES_TITLE} {_num(len(fx.files))}건은 위 개수에 넣지 않고 아래 「{FILES_TITLE}」에 따로 "
                      "적었습니다.")
+    unhandled = unhandled_sentence(unhandled_categories(state, paths, fx.mode))
+    if unhandled:
+        # 조치가 읽지도 고치지도 않는 범주의 항목이다. 위 개수와 섞지 않고 한 번만 알린다
+        L.append("")
+        L.append(ko_display(unhandled))
     L.append("")
     L.append("결과 파일: " + _delivery_text(state, final))
     L.append("")
@@ -3141,5 +3185,5 @@ def fix_summary(state: RemediationState) -> dict[str, Any] | None:
     return out
 
 
-__all__ = ["FIX_PATCH_NAME", "build_report_json", "build_report_md", "build_unconfirmed", "fix_patch_path", "fix_summary",
+__all__ = ["FIX_PATCH_NAME", "UNHANDLED_SENTENCE", "unhandled_categories", "unhandled_sentence", "build_report_json", "build_report_md", "build_unconfirmed", "fix_patch_path", "fix_summary",
            "served_fix_round", "summary", "write_fix_patch", "write_report"]

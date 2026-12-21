@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from .models import IntakeRejected, NotReady, StateConflict
-from .service import BadRemediationId, NotAvailable, RemediationManager, UnknownRemediation
+from .service import DEFAULT_UPLOAD_NAME, BadRemediationId, NotAvailable, RemediationManager, UnknownRemediation
 
 log = logging.getLogger("sbmig.remediations.api")
 
@@ -135,7 +135,7 @@ def create_router(manager: RemediationManager, max_upload_bytes: int | None = No
                             status_code=413)
 
     @r.post("", status_code=202)
-    async def submit(request: Request, name: str = "project.zip", configs: str | None = None) -> Response:
+    async def submit(request: Request, name: str = DEFAULT_UPLOAD_NAME, configs: str | None = None) -> Response:
         if manager.job_mode:          # Job 모드에서는 빌드 파드가 조치한다. 큰 본문을 받기 전에 거절한다
             return error_response(NotAvailable(manager.readiness()[0], mode=manager.mode))
         from sbmig.web.registrants import RegistryUnavailable, remediation_key

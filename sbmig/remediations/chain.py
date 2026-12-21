@@ -89,6 +89,10 @@ def _web_project(run_dir: Path, run_id: str, *, from_run_id: bool) -> str | None
         return None
 
 
+# 조치가 IVAS에 올릴 프로젝트 이름도 같은 규칙으로 프로젝트명을 찾는다
+web_project = _web_project
+
+
 def load_state(run_dir: Path | str) -> RemediationState | None:
     """이관에 이어 실행한 조치의 ``state.json``을 읽어 반환한다.
     파일이 없거나 읽을 수 없으면 None을 반환하고 예외를 던지지 않는다."""
@@ -1173,11 +1177,33 @@ def summary(state: RemediationState | None, run_dir: Path | str, *, skipped: dic
     if state.baseline_build is not None:
         # 실행 방식이 remediation일 때 결과 줄의 build= 값이다. 업로드한 그대로의 빌드가 통과했는지 나타낸다
         out["baseline_build_ok"] = bool(state.baseline_build.ok)
+    try:
+        unhandled = _unhandled_of(state, paths)
+    except Exception:  # noqa: BLE001 - 읽지 못하면 그 줄만 쓰지 않는다
+        log.debug("unhandled categories not read", exc_info=True)
+        unhandled = {}
+    if unhandled:
+        # 상세 목록을 읽지 않는 범주에 IVAS가 보고한 항목이다. 이관 보고서가 한 번 알린다
+        out["unhandled_categories"] = unhandled
     jdk = jdk_summary(state.jdk)
     if jdk is not None:
         # 조치만 하는 실행이 빌드에 쓴 JDK다. 보고서가 서버 JDK가 아닐 때 한 줄로 알린다. 경로와 설정 이름은 넣지 않는다
         out["jdk"] = jdk
     return out
+
+
+def _unhandled_of(state: RemediationState, paths: RunPaths) -> dict[str, int]:
+    """조치 보고서와 같은 읽지 않은 범주 건수를 반환한다. report.json에 있으면 그 값을 쓴다.
+    report.json이 없거나 읽을 수 없으면 기본 설정으로 다시 계산한다.
+
+    `report.json` was written with the run's `remediation.file_components` mode, which this digest does not know:
+    taking its `unhandled_categories` keeps the migration report on the same scan as the remediation report."""
+    data = read_json(paths.report_json)
+    if isinstance(data, dict) and isinstance(data.get("unhandled_categories"), dict):
+        return {str(k): v for k, v in data["unhandled_categories"].items()
+                if isinstance(v, int) and not isinstance(v, bool) and v > 0}
+    from .report import unhandled_categories
+    return unhandled_categories(state, paths)
 
 
 def jdk_summary(jdk: Any) -> dict[str, Any] | None:

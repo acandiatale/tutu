@@ -338,6 +338,8 @@ class IvasServer:
         self.broken_library_page: set[int] = set()        # analyses whose library page 1 always answers 500
         self.on_status: Any = None
         self.calls: list[tuple[str, str]] = []
+        self.extra_summary: dict[str, int] = {}           # summary totals of categories with no detail list (codeSnippets …)
+        self.names: list[str] = []                        # the projectNm of every upload, in order
 
     # -- what IVAS "finds" in a ZIP
     def _findings(self, data: bytes, n: int) -> list[dict]:
@@ -392,6 +394,8 @@ class IvasServer:
             start = body.index(b"\r\n\r\n", head) + 4
             end = body.rindex(b"\r\n--" + boundary + b"--")
             data = body[start:end]
+            self.names.append(json.loads(body[body.index(b"\r\n\r\n", body.index(b'name="analysisRequest"')) + 4:
+                                              body.index(b"\r\n--" + boundary)])["projectNm"])
             self.uploads.append(data)
             n = len(self.uploads)
             if n in self.uncertain_uploads:
@@ -412,8 +416,9 @@ class IvasServer:
             cats = ["components", "swComponents", "fileComponents", "codeSnippets", "file", "functionComponents",
                     "ospkgComponents", "binaryComponents"]
             files = self.file_items.get(aid) or []
-            totals = {c: {"total": len(items) if c == "components" else len(files) if c == "fileComponents" else 0}
-                      for c in cats}
+            # extra_summary overrides any category, components included (a summary that disagrees with the pages)
+            totals = {c: {"total": self.extra_summary.get(c, len(items) if c == "components" else len(files)
+                                                         if c == "fileComponents" else 0)} for c in cats}
             return Resp(200, {"summary": {"resultCount": {"vulnerabilities": totals}}})
         page, size = int(kw["params"]["page"]), int(kw["params"]["size"])
 
@@ -533,7 +538,7 @@ def make_cfg(tmp: Path, **rem: Any) -> SimpleNamespace:
 def start(tmp: Path, files: dict[str, str | bytes], *, vulns: dict[str, Vuln], versions: dict[str, list[str]],
           wrap: str | None = None, world: World | None = None, fail_on: set[str] | None = None, with_top: bool = True,
           file_vulns: dict | None = None, version_source: Any = None, file_components: dict | None = None,
-          **rem: Any) -> Env:
+          run_id: str | None = None, **rem: Any) -> Env:
     tmp.mkdir(parents=True, exist_ok=True)
     if "file_components_mode" in rem:
         rem["file_components"] = rem.pop("file_components_mode")
@@ -542,17 +547,20 @@ def start(tmp: Path, files: dict[str, str | bytes], *, vulns: dict[str, Vuln], v
     upload = zip_bytes(raw, wrap)
     up = tmp / "upload.zip"
     up.write_bytes(upload)
-    paths = RunPaths(tmp / "out" / "_remediations" / "rem-1")
+    # run_id: the remediation runs inside a run folder <tmp>/runs/<run_id>/remediation as a chained or web run does
+    paths = RunPaths(tmp / "runs" / run_id / "remediation") if run_id else RunPaths(tmp / "out" / "_remediations" / "rem-1")
     res = intake_mod.accept_zip(up, paths.root, intake_mod.limits_from_config(cfg))
     assert res.project_root == (wrap or ".")
-    state = graph.new_state("rem-1", "app.zip", cfg, res, ["default.yml"], policy_hash=planner_mod.policy_hash(cfg))
+    state = graph.new_state(run_id or "rem-1", "app.zip", cfg, res, ["default.yml"],
+                            policy_hash=planner_mod.policy_hash(cfg))
     world = world or World()
     rec = Rec(paths)
     mvn = MavenEmu(world, fail_on)
     server = IvasServer(tmp / "ivas-side", world, vulns, with_top=with_top, file_vulns=file_vulns,
                         file_components=file_components)
     st = IvasSettings(base_url=BASE, user_id="svc-user", password=PASSWORD, poll_seconds=0, page_size=2,
-                      file_components=str(cfg.remediation.file_components))
+                      file_components=str(cfg.remediation.file_components),
+                      unhandled_categories=str(cfg.remediation.unhandled_categories))
     maven = ServerMaven(cfg, runner=mvn, maven_probe=lambda c: (True, "Apache Maven 3.9.9; Java version: 21.0.2"),
                         journal=rec.journal)
     comps = Components(ivas=IvasHttpClient(st, session=server, sleep=lambda _s: None),

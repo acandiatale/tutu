@@ -1156,6 +1156,26 @@ class RemediationPolicyConfig(BaseModel):
     no_hint_target: Literal["same_major", "latest", "off"] = "same_major"
 
 
+# IVAS 프로젝트 이름 틀(remediation.ivas_project_name)의 기본값, 자리 표시자, 쓸 수 있는 문자
+DEFAULT_IVAS_PROJECT_NAME = "{project}-{date}"
+IVAS_NAME_FIELDS = ("project", "date", "time", "label", "id", "prefix")
+IVAS_NAME_CHARS = re.compile(r"[A-Za-z0-9_.-]")
+_IVAS_NAME_TEMPLATE = re.compile(r"(?:\{(?:" + "|".join(IVAS_NAME_FIELDS) + r")\}|[A-Za-z0-9_.-])+")
+
+
+def ivas_name_template_problem(template: Any) -> str:
+    """IVAS 프로젝트 이름 틀의 문제를 영어 한 문장으로 반환한다. 문제가 없으면 빈 문자열이다.
+    자리 표시자 여섯 개와 영문자, 숫자, ``_ . -``만 쓸 수 있고 ``{project}``나 ``{id}``가 있어야 한다."""
+    if not isinstance(template, str) or not template:
+        return "must not be empty"
+    if not _IVAS_NAME_TEMPLATE.fullmatch(template):
+        return ("may hold only the placeholders " + ", ".join("{" + f + "}" for f in IVAS_NAME_FIELDS)
+                + " and the characters A-Z a-z 0-9 _ . - between them")
+    if "{project}" not in template and "{id}" not in template:
+        return "must name {project} or {id}"
+    return ""
+
+
 class RemediationConfig(BaseModel):
     """취약점 조치 설정을 담는 클래스. 비밀이 아닌 값만 둔다.
     IVAS 주소, 아이디, 비밀번호는 환경 변수로만 받는다(``IVAS_BASE_URL`` / ``IVAS_USER_ID`` / ``IVAS_PASSWORD``,
@@ -1227,11 +1247,27 @@ class RemediationConfig(BaseModel):
     ivas_poll_seconds: int = 15              # 분석 상태를 조회하는 간격
     ivas_analysis_timeout_minutes: int = 120  # 이 시간 안에 끝나지 않으면 0건이 아니라 검사 미완료로 본다
     ivas_page_size: int = 100
-    ivas_project_prefix: str = "sbmig"       # IVAS projectNm = <prefix>-<작업 ID>-<baseline|final-rN>
-    # 요약 대조 방식. exact는 요약의 components 건수와 라이브러리 취약점 상세 행 수가 같아야 검사 완료로 본다
+    # IVAS에 올릴 때 쓰는 프로젝트 이름의 틀. 자리 표시자는 IVAS_NAME_FIELDS다. 예전 이름은 {prefix}-{id}-{label}이다
+    # 기본값이면 조치 전 검사, 재검사, 같은 날 같은 프로젝트의 다른 실행이 같은 이름으로 올라간다
+    ivas_project_name: str = DEFAULT_IVAS_PROJECT_NAME
+    ivas_project_prefix: str = "sbmig"       # ivas_project_name 틀에 {prefix}가 있을 때만 쓴다
+    # 요약 대조 방식. exact는 요약의 components 건수와 서로 다른 라이브러리 취약점 수가 같아야 검사 완료로 본다
     # nonzero는 0인지만 본다. 제안 내용을 바꾸지 않는 값이라 정책 해시에 들어가지 않는다
     ivas_summary_check: Literal["exact", "nonzero"] = "exact"
+    # 요약에는 건수가 있지만 상세 목록을 읽지 않는 범주(codeSnippets 등)의 처리. 어느 쪽이든 고치지는 않는다
+    # report는 건수를 보고서에 알리고 검사를 완료로 본다. incomplete는 검사 미완료로 보고 조치를 멈춘다
+    # 제안 내용을 바꾸지 않는 값이라 정책 해시에 들어가지 않는다
+    unhandled_categories: Literal["report", "incomplete"] = "report"
     policy: RemediationPolicyConfig = Field(default_factory=RemediationPolicyConfig)
+
+    @field_validator("ivas_project_name")
+    @classmethod
+    def _ivas_name_template(cls, v: str) -> str:
+        """IVAS 프로젝트 이름 틀을 검사한다. 맞지 않으면 설정 이름을 담은 예외를 던진다."""
+        problem = ivas_name_template_problem(v)
+        if problem:
+            raise ValueError(f"remediation.ivas_project_name: {problem}")
+        return v
 
 
 def _default_convert_versions() -> dict[str, str]:
@@ -1482,9 +1518,10 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
-# 환경 변수 값을 YAML로 읽지 않고 쓰인 그대로 받는 버전 키. 4.10이 4.1로 바뀌지 않게 한다
+# 환경 변수 값을 YAML로 읽지 않고 쓰인 그대로 받는 키. 버전은 4.10이 4.1로 바뀌지 않게 한다
+# IVAS 프로젝트 이름 틀은 {project} 같은 중괄호가 YAML의 dict로 읽히지 않게 한다
 _VERSION_TEXT_KEYS = frozenset({("framework", "min_supported_version"), ("upgrade", "min_version"),
-                                ("upgrade", "version")})
+                                ("upgrade", "version"), ("remediation", "ivas_project_name")})
 
 
 def _env_text(val: str) -> str:
@@ -1497,7 +1534,8 @@ def _env_text(val: str) -> str:
 
 def _apply_env_overrides(data: dict) -> dict:
     """`SBMIG_A__B=값` 환경 변수를 data["a"]["b"]에 넣는다. 밑줄 두 개가 한 단계 아래를 뜻한다. 값은 YAML로 해석한다.
-    버전 키(``framework.min_supported_version``, ``upgrade.min_version``, ``upgrade.version``)는 쓰인 그대로 받는다."""
+    버전 키(``framework.min_supported_version``, ``upgrade.min_version``, ``upgrade.version``)와
+    ``remediation.ivas_project_name``은 쓰인 그대로 받는다."""
     for key, val in os.environ.items():
         if not key.startswith("SBMIG_"):
             continue

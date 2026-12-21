@@ -1281,7 +1281,7 @@ def _baseline_scan(h: _Holder) -> str | None:
     if is_original and BASELINE_LABEL not in st.pending_receipt and sha256_file(p.original_zip) != sha:
         return h.finish(FAILED, R_ZIP_HASH_MISMATCH, "the original ZIP no longer has the sha256 recorded at intake")
     what = "the original ZIP" if is_original else "the scan source ZIP"
-    name = f"{h.rcfg.ivas_project_prefix}-{st.id}-{BASELINE_LABEL}"
+    name = ivas_project_name(h, BASELINE_LABEL)
     stored = _stored_baseline(h, sha)
     if stored is not None:
         # 이 노드가 같은 바이트를 이미 끝까지 검사하고 저장했다(노드 도중에 상태를 저장한 뒤 끝난 경우). 다시 올리지 않는다
@@ -3729,6 +3729,26 @@ def _freeze_delivery(h: _Holder) -> str | None:
     return "rescan"
 
 
+def ivas_project_name(h: _Holder, label: str) -> str:
+    """이 작업이 IVAS에 올릴 때 쓸 프로젝트 이름을 만든다. 틀은 ``remediation.ivas_project_name``이다.
+    입력한 프로젝트명은 이관 보고서 제목과 같은 규칙으로 찾는다.
+
+    Used only when a scan uploads: a stored receipt keeps the name it was uploaded with (the scan polls by ids)."""
+    from sbmig.core.config import DEFAULT_IVAS_PROJECT_NAME
+
+    from . import ivas as ivas_mod
+    from .chain import web_project
+    st = h.state
+    entered = web_project(h.paths.root.parent, st.id, from_run_id=True)
+    from .chain import SOURCE_NAME
+    from .service import DEFAULT_UPLOAD_NAME
+    # 이관에 이어 실행한 조치와 파일 이름 없이 올린 조치의 기본 이름은 모든 실행이 같이 쓴다. 그래서 작업 ID를 쓴다
+    project = ivas_mod.name_project(entered, st.name, st.id, generic=(SOURCE_NAME, DEFAULT_UPLOAD_NAME))
+    template = str(getattr(h.rcfg, "ivas_project_name", DEFAULT_IVAS_PROJECT_NAME) or DEFAULT_IVAS_PROJECT_NAME)
+    return ivas_mod.project_name(template, project=project, remediation_id=st.id, label=label, created=st.created,
+                                 prefix=str(getattr(h.rcfg, "ivas_project_prefix", "sbmig")))
+
+
 def _rescan(h: _Holder) -> str | None:
     st, p = h.state, h.paths
     r = st.round
@@ -3738,7 +3758,7 @@ def _rescan(h: _Holder) -> str | None:
     # 재검사한 ZIP이 확정한 바이트와 같아야 검사 결과가 결과 ZIP에 대한 것이 된다
     if sha256_file(p.delivery_zip) != st.delivery.sha256:
         return h.finish(FAILED, R_ZIP_HASH_MISMATCH, "the delivery ZIP changed after it was frozen")
-    name = f"{h.rcfg.ivas_project_prefix}-{st.id}-{label}"
+    name = ivas_project_name(h, label)
     res = h.scan("rescan", label, p.delivery_zip, st.delivery.sha256, name)
     if res is None:
         return None

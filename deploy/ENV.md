@@ -144,7 +144,9 @@
 | `SBMIG_REMEDIATION__IVAS_ANALYSIS_TIMEOUT_MINUTES` | `120` | IVAS 분석 한 번의 대기 한도(넘으면 검사 미완료 — 0건이 아니다) |
 | `SBMIG_REMEDIATION__CHAIN_BUDGET_MINUTES` | `150` | 빌드 파드에서 이관에 이어 돈 조치의 시간 한도(분, 0 = 없음). 넘으면 다음 경계에서 `STOPPED` `chain_budget` — 재개하면 새 빌드 파드가 이어 간다. 수정본 빌드 오류의 자동 수정도 남은 시간에서 확인 빌드 몫을 뺀 시간과 `remediation.fix_loop_max_minutes`(30분) 가운데 짧은 쪽만 돈다(1분이 안 되면 시작하지 않는다) |
 | `SBMIG_REMEDIATION__IGNORE_ACTIONS` | 비어 있음(예 `'["PC","IG"]'`) | 계획에서 뺄 IVAS 조치 구분 코드. 기본은 비어 있음 = 모든 조치 구분을 고칠 대상(기존 사내 구현과 같다). 보안팀 예외(PC 패치 완료, IG 조치 예외)를 빼려면 적는다. 뺀 항목은 보고서 표에 남는다. 바꾸면 열린 제안은 다시 만들어진다 |
-| `SBMIG_REMEDIATION__IVAS_SUMMARY_CHECK` | `exact` | `exact` = IVAS 요약의 components 건수와 라이브러리 취약점 상세 행 수가 같아야 검사 완료(기존 사내 구현의 대조) / `nonzero` = 0 인지 아닌지만 — 실제 건수 뜻이 다르면 바꾼다 |
+| `SBMIG_REMEDIATION__IVAS_SUMMARY_CHECK` | `exact` | `exact` = IVAS 요약의 components 건수와 상세 목록의 서로 다른 라이브러리 취약점 수가 같아야 검사 완료(같은 취약점의 여러 행은 하나로 센다) / `nonzero` = 0 인지 아닌지만 — 실제 건수 뜻이 다르면 바꾼다 |
+| `SBMIG_REMEDIATION__UNHANDLED_CATEGORIES` | `report` | `report` = IVAS 요약에 건수가 있지만 sbmig 가 상세 목록을 읽지 않는 범주(`codeSnippets`, `file`, `functionComponents`, `ospkgComponents`, `binaryComponents`)는 보고서에 건수만 알리고 검사는 완료로 본다 / `incomplete` = 그런 건수가 하나라도 있으면 검사 미완료로 멈춘다 |
+| `SBMIG_REMEDIATION__IVAS_PROJECT_NAME` | `{project}-{date}` | IVAS 에 올릴 때 쓰는 프로젝트 이름의 틀. 기본은 입력한 프로젝트명과 날짜(`myproj-20261221`)라서 조치 전 검사, 다시 검사, 같은 날의 다른 실행이 같은 이름으로 올라간다. 자리 표시자 `{project}` `{date}` `{time}` `{label}` `{id}` `{prefix}`, 그 사이에는 영문자·숫자·`_` `.` `-` 만. 예전 이름 = `{prefix}-{id}-{label}`. 값은 적은 그대로 읽는다 |
 
 ## 6. 매니페스트에 고정된 컨테이너 경로 (채울 것 없음)
 

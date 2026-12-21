@@ -1313,12 +1313,25 @@ remediation:
   ivas_poll_seconds: 15            # 분석 상태를 조회하는 간격
   ivas_analysis_timeout_minutes: 120   # 이 시간 안에 분석이 끝나지 않으면 검사 미완료로 본다(0건이 아니다). IVAS가 큰 프로젝트를 풀고 빌드하는 데 30분이 넘게 걸린다
   ivas_page_size: 100              # 결과 한 페이지의 크기
-  ivas_project_prefix: sbmig       # IVAS 프로젝트 이름의 접두어: <접두어>-<작업 ID>-<baseline 또는 final-rN>
+  # IVAS에 올릴 때 쓰는 프로젝트 이름의 틀. 기본값은 입력한 프로젝트명과 날짜다(예: myproj-20261221).
+  # 쓸 수 있는 자리 표시자: {project} 입력한 프로젝트명, {date} 날짜(YYYYMMDD), {time} 시각(HHMMSS),
+  #   {label} baseline 또는 final-rN, {id} 작업 ID, {prefix} ivas_project_prefix 값.
+  # 날짜와 시각은 작업 하나에 하나다. 자리 표시자 사이에는 영문자, 숫자, _ . -만 쓸 수 있고 {project}나 {id}가 있어야 한다.
+  # 기본값이면 조치 전 검사, 재검사, 같은 날 같은 프로젝트의 다른 실행이 같은 이름으로 올라간다.
+  # 예전 이름으로 올리려면 "{prefix}-{id}-{label}"로 바꾼다.
+  ivas_project_name: "{project}-{date}"
+  ivas_project_prefix: sbmig       # ivas_project_name 틀에 {prefix}가 있을 때만 쓰는 접두어
   # 검사 결과의 요약 대조 방식.
   # exact: 요약의 components 건수와 서로 다른 라이브러리 취약점 수가 같아야 검사 완료로 본다.
   #   IVAS는 한 취약점을 발견한 위치마다 한 행씩 보내므로, 같은 취약점의 여러 행은 하나로 합쳐 센다.
   # nonzero: 0인지 아닌지만 비교한다. 실제 IVAS의 건수 의미가 다르면 이 값으로 바꾼다.
   ivas_summary_check: exact
+  # 요약에는 건수가 있지만 이 도구가 상세 목록을 읽지 않는 범주(코드 스니펫, 파일, 함수 컴포넌트, OS 패키지 컴포넌트,
+  # 바이너리 컴포넌트)의 처리 방식. 조치는 pom.xml의 라이브러리 버전만 바꾸므로 이 범주의 항목은 어느 쪽이든 고치지 않는다.
+  # report: 범주별 건수를 보고서에 한 번 알리고 IVAS 화면에서 확인하도록 안내한다. 검사는 완료로 보고 조치를 진행한다.
+  #         결과 판정과 남은 취약점 수는 라이브러리 목록만으로 한다.
+  # incomplete: 건수가 하나라도 있으면 검사 미완료로 보고 조치를 멈춘다.
+  unhandled_categories: report
   policy:                          # 서버 정책: 버전 후보의 근거. 바뀌면 멈춰 있던 조치의 예전 계획은 무효가 된다
     pins: {}                       # "g:a": "버전" 형식. 이 버전으로만 올린다
     deny: []                       # "g:a" 또는 "g:*". 자동으로 바꾸지 않는다(직접 확인으로 남긴다)

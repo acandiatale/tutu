@@ -27,6 +27,11 @@ scan incomplete instead of being guessed.
   a note of the scan, never an incomplete reason; `ScanResult.file_complete` / `Finding.files_unread` say
   what was not read. `count` keeps the library rule. `count_view` makes a scan stored under `report`
   incomplete for `count` when its file part was not read.
+- Unhandled summary categories (`remediation.unhandled_categories`, v2.1z-en): a summary category sbmig reads
+  no detail list for (`UNHANDLED_CATEGORIES`: codeSnippets, file, functionComponents, ospkgComponents,
+  binaryComponents) with a count > 0 is, under `report` (default), recorded in `ScanResult.unhandled`, noted
+  once per category and journalled (`ivas_unhandled_categories`); the scan stays complete. `incomplete` keeps
+  the earlier rule (`summary_mismatch`, `unhandled` empty). Those items never hold the verdict.
 
 The procedure: upload -> status -> summary -> every page -> the comparison with the summary. An uncertain
 upload waits for a person's confirmation. With `complete=False` an empty `findings` list never counts as
@@ -41,9 +46,10 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -62,7 +68,7 @@ ENV_USER_ID = "IVAS_USER_ID"
 ENV_PASSWORD = "IVAS_PASSWORD"
 
 # 회사가 알려 준 분석 상태 코드(anlStatusDivCd) 값
-IN_PROGRESS = ("PREPARING", "WAITING", "ANALYSIS")
+IN_PROGRESS = ("PREPARING", "WAITING", "ANALYSIS", "ANALYZING")
 DONE = "DONE"
 FAILED_STATES = ("FAILED", "ERROR", "CANCELED", "CANCELLED")
 
@@ -125,6 +131,8 @@ class IvasSettings:
     summary_check: str = "exact"
     # report면 파일 컴포넌트를 읽지 못해도 검사를 미완료로 보지 않고 메모로 남긴다. count는 라이브러리와 같은 규칙이다
     file_components: str = "report"
+    # report면 상세 목록을 읽지 않는 요약 범주의 건수를 기록만 하고 검사를 완료로 본다. incomplete는 검사 미완료로 본다
+    unhandled_categories: str = "report"
 
 
 def ivas_settings(cfg: Any, env: Mapping[str, str] = os.environ) -> IvasSettings:
@@ -145,6 +153,7 @@ def ivas_settings(cfg: Any, env: Mapping[str, str] = os.environ) -> IvasSettings
         project_prefix=str(rem.ivas_project_prefix),
         summary_check=str(getattr(rem, "ivas_summary_check", "exact")),
         file_components=str(getattr(rem, "file_components", "report")),
+        unhandled_categories=str(getattr(rem, "unhandled_categories", "report")),
     )
 
 
@@ -186,9 +195,65 @@ def readiness(settings: IvasSettings) -> list[str]:
     return problems
 
 
-def project_name(settings: IvasSettings, remediation_id: str, label: str) -> str:
-    """IVAS 프로젝트 이름 ``<접두어>-<작업 ID>-<label>``을 만든다."""
-    return f"{settings.project_prefix}-{remediation_id}-{label}"
+# IVAS 프로젝트 이름의 최대 길이. 회사 문서에 IVAS의 한도가 없어서 정한 값이다
+PROJECT_NAME_MAX = 100
+# 웹 실행 id(<프로젝트>-YYYYMMDD-HHMMSS-<16진수>)에서 날짜와 시각을 읽는다. web.contract.RUN_SLUG와 같은 모양이다
+_RUN_STAMP = re.compile(r"^.+-(\d{8})-(\d{6})-[0-9a-f]+$")
+_NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def _name_part(value: Any) -> str:
+    """이름 조각에서 쓸 수 없는 문자 묶음을 ``-`` 하나로 바꾼다. 앞뒤 문자는 지우지 않는다.
+    입력한 프로젝트명 abc_와 abc가 같은 이름이 되지 않게 하려는 것이다."""
+    return _NOT_NAME_CHAR.sub("-", str(value or ""))
+
+
+def name_stamp(remediation_id: str, created: float) -> tuple[str, str]:
+    """이름에 쓸 (YYYYMMDD, HHMMSS)를 반환한다. 웹 실행 id면 그 시각을, 아니면 작업을 만든 시각을 쓴다.
+    작업 하나에 시각은 하나다. 자정을 넘기거나 다른 파드에서 이어도 같은 값이다."""
+    m = _RUN_STAMP.match(str(remediation_id or ""))
+    if m:
+        return m.group(1), m.group(2)
+    t = time.localtime(float(created or 0.0))
+    return time.strftime("%Y%m%d", t), time.strftime("%H%M%S", t)
+
+
+def name_project(entered: str | None, name: str, remediation_id: str, generic: Iterable[str] = ()) -> str:
+    """이름의 ``{project}`` 값을 정한다. 입력한 프로젝트명, 작업 이름(.zip 제외), 작업 ID 순으로 쓴다.
+    ``generic``에 있는 작업 이름은 모든 실행이 같이 쓰는 기본 이름이라 없는 것으로 본다.
+    영문자나 숫자가 하나도 없는 값도 없는 것으로 본다.
+
+    Values are taken as they are: only characters outside `A-Z a-z 0-9 _ . -` become `-`, nothing is stripped
+    (so `abc`, `abc_` and `abc-` stay three names)."""
+    own = "" if str(name or "") in set(generic) else re.sub(r"\.zip$", "", str(name or ""), flags=re.I)
+    for cand in (entered, own, remediation_id):
+        part = _name_part(cand)
+        if re.search(r"[A-Za-z0-9]", part):
+            return part
+    return "project"
+
+
+def project_name(template: str, *, project: str, remediation_id: str, label: str, created: float,
+                 prefix: str) -> str:
+    """IVAS에 올릴 프로젝트 이름을 틀(``remediation.ivas_project_name``)로 만든다.
+    값의 쓸 수 없는 문자는 ``-``로 바꾼다. 100자로 자르고 끝의 ``- _ .``는 지운다.
+
+    The one builder (both `graph` call sites). Placeholders `config.IVAS_NAME_FIELDS`; the template is checked when
+    the configuration loads (`config.ivas_name_template_problem`), an invalid one here falls back to the default.
+    `{date}` / `{time}` come from `name_stamp` (one instant per remediation). The earlier name is the template
+    `{prefix}-{id}-{label}`. Only the entered project (`runs.PROJECT_RE`), the remediation's name / id, the stamp,
+    the label and the template reach the name, never text of the uploaded ZIP."""
+    from sbmig.core.config import DEFAULT_IVAS_PROJECT_NAME, ivas_name_template_problem
+    if ivas_name_template_problem(template):
+        template = DEFAULT_IVAS_PROJECT_NAME
+    day, clock = name_stamp(remediation_id, created)
+    values = {"project": project, "date": day, "time": clock, "label": label, "id": remediation_id,
+              "prefix": prefix}
+    out = template
+    for key, value in values.items():
+        out = out.replace("{" + key + "}", _name_part(value))
+    out = _NOT_NAME_CHAR.sub("-", out)[:PROJECT_NAME_MAX].rstrip("-_.")
+    return out or (_name_part(remediation_id)[:PROJECT_NAME_MAX].strip("-_.") or "project")
 
 
 # ---------------------------------------------------------------------------- multipart 본문
@@ -359,6 +424,11 @@ def split_findings(findings: list[Finding], ignore: frozenset[str]) -> tuple[lis
 def files_reported(mode: Any) -> bool:
     """``remediation.file_components``가 report 모드면 True를 반환한다. count가 아니면 모두 report로 본다."""
     return str(mode or "report").strip().lower() != "count"
+
+
+def unhandled_reported(mode: Any) -> bool:
+    """``remediation.unhandled_categories``가 report 모드면 True를 반환한다. incomplete가 아니면 모두 report로 본다."""
+    return str(mode or "report").strip().lower() != "incomplete"
 
 
 def count_view(scan: ScanResult | None, mode: Any) -> ScanResult | None:
@@ -918,6 +988,8 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
     file_report = files_reported(st.file_components)
     fcol = _Collector() if file_report else col
     file_complete = True
+    # 상세 목록을 읽지 않는 요약 범주의 건수다. report 모드에서 0보다 큰 범주만 담는다
+    unhandled: dict[str, int] = {}
 
     def emit(event: dict[str, Any]) -> None:
         if journal is not None:
@@ -931,7 +1003,8 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
               "reasons": list(col.reasons), "status": status_code})
         return ScanResult(label=label, zip_sha256=zip_sha256, complete=complete, receipt=receipt,
                           status_code=status_code, findings=fs, counts=dict(counts or {}),
-                          incomplete_reasons=list(col.reasons), notes=list(col.notes), file_complete=file_complete)
+                          incomplete_reasons=list(col.reasons), notes=list(col.notes), file_complete=file_complete,
+                          unhandled=dict(unhandled))
 
     # ---- 업로드 ----
     if receipt is None:
@@ -1101,7 +1174,10 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
     # ---- 요약 대조 ----
     if counts:
         _reconcile(counts, page_totals, col, rows_returned=rows_returned, distinct=distinct, mode=st.summary_check,
-                   file_col=fcol if file_report else None)
+                   file_col=fcol if file_report else None,
+                   unhandled=unhandled if unhandled_reported(st.unhandled_categories) else None)
+        if unhandled:
+            emit({"event": "ivas_unhandled_categories", "label": label, "categories": dict(unhandled)})
     if file_report:
         file_complete = not fcol.reasons
         for n in fcol.notes:
@@ -1116,12 +1192,16 @@ def run_scan(client: Any, zip_path: Path, zip_sha256: str, label: str, project_n
 # 나머지 둘은 개수 단위가 문서에 없다. 0인지 아닌지만 비교한다
 _RECONCILE = (("components", ("library",)), ("swComponents", ("sw",)), ("fileComponents", ("file_main", "file_potential")))
 _EXACT = {"components": "library"}
+# 상세 목록을 읽지 않는 요약 범주. 조치는 라이브러리 버전만 바꾸므로 이 범주의 항목은 고치지 않는다
+UNHANDLED_CATEGORIES = tuple(c for c in SUMMARY_CATEGORIES if c not in {r[0] for r in _RECONCILE})
 
 
 def _reconcile(counts: dict[str, int], page_totals: dict[str, int | None], col: _Collector, *,
                rows_returned: Mapping[str, int] | None = None, distinct: Mapping[str, int] | None = None,
-               mode: str = "exact", file_col: _Collector | None = None) -> None:
+               mode: str = "exact", file_col: _Collector | None = None,
+               unhandled: dict[str, int] | None = None) -> None:
     """요약의 범주별 개수를 상세 페이지와 대조한다. ``file_col``이 있으면 fileComponents의 불일치는 그쪽에만 남긴다.
+    ``unhandled``가 있으면 상세 목록을 읽지 않는 범주의 건수를 그 dict에 담고 메모만 남긴다. 없으면 검사 미완료로 본다.
 
     `rows_returned` / `distinct` hold, per kind, the rows read and the distinct keys among them; a kind is absent
     when its pages or rows were not read completely (already an incomplete reason). In `exact` mode
@@ -1154,11 +1234,19 @@ def _reconcile(counts: dict[str, int], page_totals: dict[str, int | None], col: 
             into = file_col if file_col is not None and cat == "fileComponents" else col
             into.bad("summary_mismatch", f"summary {cat}.total={counts.get(cat, 0)} but the {'+'.join(kinds)} pages "
                                          f"report {pages_total} items")
-    uncovered = [c for c in SUMMARY_CATEGORIES if c not in {r[0] for r in _RECONCILE}]
+    uncovered = list(UNHANDLED_CATEGORIES)
     col.note("summary check (" + ("exact" if exact_mode else "nonzero") + "): " + (", ".join(compared) or "nothing")
              + "; the swComponents / fileComponents mapping is not confirmed, so only zero / non-zero is compared there"
-             + "; categories without a detail endpoint must be 0: " + ", ".join(uncovered))
+             + ("; categories without a detail endpoint must be 0: " if unhandled is None
+                else "; categories without a detail endpoint are reported only, never compared: ")
+             + ", ".join(uncovered))
     for cat in uncovered:
-        if counts.get(cat, 0) > 0:
+        if counts.get(cat, 0) > 0 and unhandled is not None:
+            # 조치가 읽지도 고치지도 않는 범주다. 라이브러리 목록의 완료 여부와 상관없으므로 기록만 한다
+            unhandled[cat] = counts[cat]
+            col.note(f"summary {cat}.total={counts[cat]}: sbmig reads no detail list for {cat} and changes nothing "
+                     "there; those items are not in the findings (reported only, "
+                     "remediation.unhandled_categories: report)")
+        elif counts.get(cat, 0) > 0:
             col.bad("summary_mismatch", f"summary {cat}.total={counts[cat]} but sbmig has no detail endpoint for {cat}; "
                                         "those vulnerabilities are not in the findings")
