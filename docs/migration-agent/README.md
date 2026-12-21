@@ -2,7 +2,7 @@
 
 이 문서는 사내 Maven 프로젝트를 JDK 21과 Spring Boot 4.1로 옮기는 마이그레이션 에이전트(`sbmig`)의 지금 설계를 흐름·노드 단위로 설명합니다.
 식별자, 경로, 설정 키, journal 이벤트 이름은 코드 그대로 영어로 적습니다. 다이어그램은 Mermaid 로 이 파일 안에 있습니다.
-담당자에게 보여 주는 16장짜리 흐름 덱은 같은 폴더의 `migration-agent.pptx`(만드는 법: `scripts/handbook/README.md`)입니다.
+담당자에게 보여 주는 22장짜리 흐름 덱은 같은 폴더의 `migration-agent.pptx`(만드는 법: `scripts/handbook/README.md`)입니다.
 
 더 자세한 것은 주제별로 있습니다: 단계별 코드 위치·저널·플래그 `agent-doc/02-flow-and-nodes.md`, 케이스·스크립트·KB `agent-doc/04-cases-scripts-kb.md`,
 회사 규칙과 재구성 `agent-doc/06-company-rules-restructure.md`, 배포 `deploy/README.md`, 계약 `docs/INTERFACES.md`, 결정 기록 `docs/v2/PLAN-v2.md`.
