@@ -3112,3 +3112,15 @@ The user, after the comment pass listed what looked wrong in the code: "아까 �
 | Review | A new reviewer rendered 1,176 findings in both languages against the commit before (a finished scan reads the same), judged 9,860 setting / request pairs (no well-formed setting differs; every change is from let through to refused), rebuilt the three pom cases and ran a changed copy of `fw-upgrade-rootless` to the end (exit 0, both poms named). Verdict "push"; the Korean line was reworded after it. The new tests fail on the source of the commit before |
 | Not tried | A real run whose final scan does not finish, a real browser, full runs with `BOM_PIN_KEPT` or `UNREADABLE` items |
 | Tests | New `tests/report/test_eol_deleted_keys_incomplete.py`, `tests/loop/test_tidied_pin_of_two_poms.py`; extended `tests/web/test_cross_site.py`, `tests/fwupgrade/test_pomplan.py`; two expectations changed (`tests/report/test_handover.py`: its tree is not a git tree, so its scan never finished; `tests/report/test_library_completion_report.py`: two hand-built findings carry the note a finished fit leaves). Whole suite: 21143 passed, 2 skipped |
+
+## Status — 2026-12-22, code map: the search works, a description reads lead first
+
+The user: "검색기능은 안되더라! 이건 수정 해야해!" and, for the descriptions, improve the readability only where it helps.
+
+| Part | State |
+|---|---|
+| Search | Done. Cause: a filtered row got the `hidden` attribute, and the row's own `display:grid` showed it again; the hits also sat thousands of pixels below the unchanged overview, so typing changed nothing on screen. Now the attribute wins, the overview folds away while a search is on, hits are marked, a count is shown, table rows and section titles are searched, words are ANDed, Enter walks the hits, Esc clears and restores which sections were open |
+| Descriptions | Done. The first sentence (what the function does) is in the text colour, the rest dimmed; a description over 180 characters with three or more sentences is laid out a sentence a line. An open section's title stays under the header; nested rows get guide lines |
+| Checked | In a browser against the built page: 19 rows for `normalize` and every shown row holds the word; two words, Korean, a setting name, no hit, clearing (same open sections, no mark left, same text); a link to a row while a search is on |
+| Not tried | Edge on the company PC; the dark colour scheme by eye |
+| Tests | `tests/docs/test_codemap.py` (two new) |

@@ -423,6 +423,39 @@ def inline(s: str) -> str:
     return "".join(out)
 
 
+LONG_DESC = 180
+
+
+def sentences(s: str) -> list[str]:
+    """The sentences of a description. A full stop inside backticks or brackets ends nothing."""
+    out, start, tick, depth = [], 0, False, 0
+    for i, c in enumerate(s):
+        if c == "`":
+            tick = not tick
+        elif tick:
+            continue
+        elif c in "([":
+            depth += 1
+        elif c in ")]":
+            depth = max(0, depth - 1)
+        elif c == "." and not depth and i and s[i + 1:i + 2] == " " and ("가" <= s[i - 1] <= "힣" or s[i - 1] in ")`"):
+            out.append(s[start:i + 1])
+            start = i + 2
+    if s[start:].strip():
+        out.append(s[start:])
+    return out
+
+
+def desc_html(s: str) -> str:
+    """A row's description: what the function does first, the conditions after it."""
+    first, *rest = sentences(s) or [s]
+    if len(s) > LONG_DESC and len(rest) > 1:
+        tail = "".join(f'<span class="ds">{inline(x)}</span>' for x in rest)
+    else:
+        tail = " " + inline(" ".join(rest)) if rest else ""
+    return f'<span class="d1">{inline(first)}</span>{tail}'
+
+
 def hue(path: str) -> int:
     parts = path.split("/")
     area = parts[1] if len(parts) > 2 and parts[0] == "sbmig" else parts[0]
@@ -464,11 +497,12 @@ def linked_pre(text: str, chapters: list[dict], key: str | None) -> str:
 
 
 CSS = """
-:root{--bad:#b42318;--badbg:#fdecea;--ok:#15803d;--okbg:#e8f6ee;--bg:#f6f6f3;--card:#fff;--ink:#1c1f23;--dim:#5f6770;--line:#dcdcd6;--acc:#0f766e;--accbg:#e3f2ef;--hit:#fff4c2;
+:root{--bad:#b42318;--badbg:#fdecea;--ok:#15803d;--okbg:#e8f6ee;--bg:#f6f6f3;--card:#fff;--ink:#1c1f23;--dim:#5f6770;--line:#dcdcd6;--acc:#0f766e;--accbg:#e3f2ef;--hit:#fff4c2;--mk:#ffd75e;
 --fl:38%;--mono:"D2Coding",Consolas,"SFMono-Regular",Menlo,monospace}
 @media (prefers-color-scheme:dark){:root{--bad:#f97066;--badbg:#3b1a17;--ok:#4ade80;--okbg:#14301f;--bg:#14161a;--card:#1c1f24;--ink:#e6e8ea;--dim:#9aa3ad;--line:#30353c;
---acc:#5eead4;--accbg:#12332f;--hit:#4a4215;--fl:72%}}
-*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:70px}
+--acc:#5eead4;--accbg:#12332f;--hit:#4a4215;--mk:#8a6d00;--fl:72%}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--hh,57px) + 52px)}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
 a{color:inherit}code,pre,.node,.no{font-family:var(--mono)}
 code{font-size:.9em;background:var(--accbg);border-radius:3px;padding:0 3px}
@@ -476,10 +510,12 @@ header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px 
 display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 header h1{font-size:17px;margin:0 12px 0 0}header input{flex:1;min-width:200px;max-width:420px;padding:6px 10px;
 border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+#qs{color:var(--dim);font-size:13px;min-width:150px}mark{background:var(--mk);color:inherit;border-radius:2px}
+.nores{margin:30px 0;color:var(--dim)}body.searching .ov{display:none}
 button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
 button.on{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
 .wrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:24px;max-width:1500px;margin:0 auto;padding:20px}
-nav{position:sticky;top:64px;align-self:start;max-height:calc(100vh - 80px);overflow:auto;font-size:13px}
+nav{position:sticky;top:calc(var(--hh,57px) + 8px);align-self:start;max-height:calc(100vh - var(--hh,57px) - 24px);overflow:auto;font-size:13px}
 nav b{display:block;margin:14px 0 4px}nav a{display:block;padding:2px 0 2px 8px;color:var(--dim);text-decoration:none;
 border-left:2px solid var(--line)}nav a:hover{color:var(--acc);border-color:var(--acc)}
 @media (max-width:900px){.wrap{grid-template-columns:1fr}nav{display:none}}
@@ -501,11 +537,15 @@ padding:0 6px;color:var(--dim);font-size:12px;z-index:1}
 details.sec{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:10px 0}
 details.sec>summary{cursor:pointer;padding:9px 14px;font-weight:600}details.sec>summary span{font-weight:400;color:var(--dim);font-size:13px}
 details.sub>summary{padding-left:26px}
+details.sec[open]>summary{position:sticky;top:var(--hh,57px);z-index:2;background:var(--card);border-bottom:1px solid var(--line);border-radius:8px 8px 0 0}
 .lead{margin:0 14px 10px;padding:8px 12px;background:var(--accbg);border-radius:6px;font-size:13.5px}
 ul.rows{list-style:none;margin:0;padding:0 14px 12px}
-.row{display:grid;grid-template-columns:54px minmax(0,1fr);gap:0 8px;padding:5px 0 5px calc(var(--d)*22px);border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:54px minmax(0,1fr);gap:0 8px;padding:6px 0 6px calc(var(--d)*22px);border-top:1px solid var(--line);
+background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 22px) no-repeat 10px 0/calc(var(--d)*22px - 12px) 100%}
 .row .no{color:var(--dim);font-size:12px;padding-top:2px}.row .desc{grid-column:2;color:var(--dim);font-size:13.5px}
-.row.hit,.row:target{background:var(--hit)}
+.desc .d1{color:var(--ink)}.desc .ds{display:block;position:relative;padding-left:12px}
+.desc .ds:before{content:"·";position:absolute;left:3px}
+.row.hit,.row:target{background-color:var(--hit)}
 table.t{border-collapse:collapse;margin:0 14px 12px;font-size:13px}table.t th,table.t td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
 table.t th{background:var(--accbg)}.tw{overflow:auto}.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font:12px var(--mono);margin:8px 0}
 .legend span{color:hsl(var(--h) 55% var(--fl))}
@@ -521,21 +561,75 @@ table.t th{background:var(--accbg)}.tw{overflow:auto}.legend{display:flex;flex-w
 
 JS = """
 (function(){
-  function bind(attr,cls,prefix){var tabs=document.querySelectorAll('button['+attr+']'),panes=document.querySelectorAll(cls);
+  var doc=document,hdr=doc.querySelector('header'),q=doc.getElementById('q'),qs=doc.getElementById('qs'),
+      nores=doc.getElementById('nores'),secs=doc.querySelectorAll('details.sec'),heads=doc.querySelectorAll('main h2.ch,main h3.grp');
+  function bind(attr,cls,prefix){var tabs=doc.querySelectorAll('button['+attr+']'),panes=doc.querySelectorAll(cls);
     function show(id){for(var i=0;i<tabs.length;i++)tabs[i].classList.toggle('on',tabs[i].getAttribute(attr)===id);
       for(var j=0;j<panes.length;j++)panes[j].hidden=panes[j].id!==prefix+id;}
     for(var i=0;i<tabs.length;i++)tabs[i].addEventListener('click',function(){show(this.getAttribute(attr));});}
   bind('data-path','.pathpane','p-');bind('data-flow','.flowpane','f-');
-  var secs=document.querySelectorAll('details.sec'),q=document.getElementById('q');
+  function hh(){doc.documentElement.style.setProperty('--hh',hdr.offsetHeight+'px');}
+  hh();window.addEventListener('resize',hh);
   function all(open){for(var i=0;i<secs.length;i++)secs[i].open=open;}
-  document.getElementById('openall').addEventListener('click',function(){all(true);});
-  document.getElementById('closeall').addEventListener('click',function(){all(false);});
-  q.addEventListener('input',function(){var v=q.value.trim().toLowerCase();
-    for(var i=0;i<secs.length;i++){var rows=secs[i].querySelectorAll('.row'),any=false;
-      for(var k=0;k<rows.length;k++){var hit=!v||rows[k].textContent.toLowerCase().indexOf(v)>=0;rows[k].hidden=!hit;if(hit)any=true;}
-      secs[i].hidden=!!v&&!any;if(v&&any)secs[i].open=true;}});
-  function reveal(){var el=location.hash?document.getElementById(location.hash.slice(1)):null;if(!el)return;
-    var d=el.closest?el.closest('details'):null;if(d&&!d.open){d.open=true;el.scrollIntoView();}}
+  doc.getElementById('openall').addEventListener('click',function(){all(true);});
+  doc.getElementById('closeall').addEventListener('click',function(){all(false);});
+  var items=null,marks=[],saved=null,hits=[],cur=-1,timer=null;
+  function index(){items=[];
+    for(var i=0;i<secs.length;i++){var s=secs[i],els=s.querySelectorAll('.row,table.t tr'),list=[];
+      for(var k=0;k<els.length;k++){var el=els[k];if(el.querySelector('th'))continue;
+        list.push({el:el,t:el.textContent.toLowerCase(),row:el.classList.contains('row')});}
+      items.push({sec:s,sum:s.querySelector('summary'),title:s.querySelector('summary').textContent.toLowerCase(),list:list,
+        tws:s.querySelectorAll('.tw')});}}
+  function has(t,terms){for(var i=0;i<terms.length;i++)if(t.indexOf(terms[i])<0)return false;return true;}
+  function unmark(){for(var i=0;i<marks.length;i++){var m=marks[i],p=m.parentNode;if(!p)continue;
+      p.replaceChild(doc.createTextNode(m.textContent),m);p.normalize();}marks=[];}
+  function mark(el,terms){var w=doc.createTreeWalker(el,NodeFilter.SHOW_TEXT,null),nodes=[],n;
+    while((n=w.nextNode()))nodes.push(n);
+    for(var i=0;i<nodes.length;i++){var node=nodes[i];
+      for(;;){var low=node.nodeValue.toLowerCase(),at=-1,len=0;
+        for(var t=0;t<terms.length;t++){var p=low.indexOf(terms[t]);if(p>=0&&(at<0||p<at)){at=p;len=terms[t].length;}}
+        if(at<0||low.length!==node.nodeValue.length)break;
+        var mid=node.splitText(at),after=mid.splitText(len),m=doc.createElement('mark');
+        mid.parentNode.replaceChild(m,mid);m.appendChild(mid);marks.push(m);node=after;}}}
+  function run(){timer=null;
+    var words=q.value.toLowerCase().split(' '),terms=[],i,k;
+    for(i=0;i<words.length;i++)if(words[i].trim())terms.push(words[i].trim());
+    var on=terms.length>0,nrow=0,ntr=0,nsec=0,titled=[];
+    unmark();if(cur>=0&&hits[cur])hits[cur].classList.remove('hit');hits=[];cur=-1;
+    if(!items)index();
+    if(on&&!saved){saved=[];for(i=0;i<secs.length;i++)saved.push(secs[i].open);}
+    doc.body.classList.toggle('searching',on);
+    for(i=0;i<items.length;i++){var it=items[i],whole=on&&has(it.title,terms),any=false;
+      for(k=0;k<it.list.length;k++){var x=it.list[k],own=on&&has(x.t,terms);x.el.hidden=on&&!own&&!whole;
+        if(own){any=true;hits.push(x.el);if(x.row)nrow++;else ntr++;}}
+      for(k=0;k<it.tws.length;k++)it.tws[k].hidden=on&&!it.tws[k].querySelector('tr:not([hidden]) td');
+      it.sec.hidden=on&&!any&&!whole;
+      if(on)it.sec.open=any||whole;
+      if(whole){nsec++;titled.push(it.sum);}}
+    if(!on&&saved){for(i=0;i<secs.length;i++)secs[i].open=saved[i];saved=null;}
+    for(i=0;i<heads.length;i++){var h=heads[i],e=h.nextElementSibling,show=!on;
+      while(on&&e&&e.tagName!=='H2'&&!(h.tagName==='H3'&&(e.tagName==='H3'||(e.tagName==='DETAILS'&&!e.classList.contains('sub'))))){
+        if(e.tagName==='DETAILS'&&!e.hidden){show=true;break;}e=e.nextElementSibling;}
+      h.hidden=!show;}
+    nores.hidden=!on||hits.length>0||nsec>0;
+    if(!on){qs.textContent='';return;}
+    var parts=[];if(nrow)parts.push('함수 '+nrow+'개');if(ntr)parts.push('표 '+ntr+'줄');if(nsec)parts.push('제목이 맞는 절 '+nsec+'개');
+    qs.textContent=parts.length?parts.join(', ')+(hits.length>1?' · Enter로 다음':''):'찾은 것이 없습니다';
+    if(hits.length<=400){for(i=0;i<hits.length;i++)mark(hits[i],terms);for(i=0;i<titled.length;i++)mark(titled[i],terms);}
+    window.scrollTo(0,0);}
+  function go(d){if(!hits.length)return;if(cur>=0)hits[cur].classList.remove('hit');else if(d<0)cur=0;
+    cur=(cur+d+hits.length)%hits.length;hits[cur].classList.add('hit');hits[cur].scrollIntoView({block:'center'});
+    qs.textContent=(cur+1)+' / '+hits.length;}
+  q.addEventListener('input',function(){if(timer)clearTimeout(timer);timer=setTimeout(run,90);});
+  q.addEventListener('keydown',function(e){if(e.isComposing)return;
+    if(e.key==='Enter'){e.preventDefault();if(timer){clearTimeout(timer);run();}go(e.shiftKey?-1:1);}
+    else if(e.key==='Escape'){q.value='';if(timer)clearTimeout(timer);run();}});
+  doc.addEventListener('keydown',function(e){var a=doc.activeElement;
+    if(e.key==='/'&&a!==q&&!(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName))){e.preventDefault();q.focus();q.select();}});
+  function reveal(){var el=location.hash?doc.getElementById(location.hash.slice(1)):null;if(!el)return;
+    var moved=false;if(q.value.trim()&&el.offsetParent===null){q.value='';if(timer)clearTimeout(timer);run();moved=true;}
+    var d=el.closest?el.closest('details'):null;if(d&&!d.open){d.open=true;moved=true;}
+    if(moved)el.scrollIntoView();}
   window.addEventListener('hashchange',reveal);reveal();
 })();
 """
@@ -549,7 +643,8 @@ def render(root: Path) -> str:
     o = ['<!DOCTYPE html>', '<html lang="ko"><head><meta charset="utf-8">',
          '<meta name="viewport" content="width=device-width,initial-scale=1">', '<title>sbmig 코드맵</title>',
          f'<style>{CSS}</style></head><body>',
-         '<header><h1>sbmig 코드맵</h1><input id="q" type="search" placeholder="함수, 파일, 설정 이름으로 찾기">'
+         '<header><h1>sbmig 코드맵</h1><input id="q" type="search" placeholder="함수, 파일, 설정 이름으로 찾기" '
+         'aria-label="호출 표에서 찾기"><span id="qs" role="status"></span>'
          '<button id="openall" type="button">모두 펼치기</button><button id="closeall" type="button">모두 접기</button></header>',
          '<svg width="0" height="0" style="position:absolute"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" '
          'markerWidth="7" markerHeight="7" orient="auto"><path class="ahp" d="M0 0L10 5L0 10z"/></marker></defs></svg>',
@@ -559,10 +654,12 @@ def render(root: Path) -> str:
         o.append(f'<b>{esc(ch["title"])}</b>')
         o.extend(f'<a href="#{s["id"]}">{inline(s["title"])}</a>' for s in ch["sections"]
                  if s["level"] == 2 and "한눈에" not in s["title"])
-    o.append('</nav><main>')
+    o.append('</nav><main><p class="nores" id="nores" hidden>찾은 것이 없습니다. 함수 이름, 파일 경로, 설정 이름의 일부를 넣는다. '
+             '낱말을 띄어 쓰면 그 낱말이 모두 있는 행만 나온다.</p><div class="ov">')
     o.append('<h2 id="paths" style="margin-top:0">조건별 경로 <small>조건을 고르면 그 실행이 지나가는 함수가 순서대로 나온다</small></h2>')
     o.append(f'<p class="how">상자는 <code>파일:함수</code>다. 누르면 그 함수가 부르는 함수의 표로 간다. 함수 {len(rows)}개는 '
-             '<code>docs/workflow</code>의 호출 표에서 가져왔다.</p><div class="tabs">')
+             '<code>docs/workflow</code>의 호출 표에서 가져왔다. 위의 찾기 칸은 호출 표의 행을 거른다. '
+             '<code>/</code>를 누르면 찾기 칸으로 가고 Enter는 다음 행으로, Esc는 지우기다.</p><div class="tabs">')
     on = ' class="on"'
     o.extend(f'<button type="button" data-path="{p["id"]}"{on if i == 1 else ""}>{esc(p["title"])}</button>'
              for i, p in enumerate(paths))
@@ -584,11 +681,11 @@ def render(root: Path) -> str:
     if missing:
         raise SystemExit("codemap: no call-table row for: " + ", ".join(sorted(set(missing))))
     o.append('<h2 id="big">두 흐름의 큰 그림</h2>' f'<pre>{esc(big_picture(root))}</pre>')
-    o.append('<div class="legend">' + "".join(f'<span style="--h:{hue(a + "/x")}">{esc(a)}</span>' for a in areas) + '</div>')
+    o.append('<div class="legend">' + "".join(f'<span style="--h:{hue(a + "/x")}">{esc(a)}</span>' for a in areas) + '</div></div>')
     for ch in chapters:
-        o.append(f'<h2 id="c-{ch["key"]}">{esc(ch["title"])} <small>docs/workflow/{esc(ch["file"])}</small></h2>')
+        o.append(f'<h2 class="ch" id="c-{ch["key"]}">{esc(ch["title"])} <small>docs/workflow/{esc(ch["file"])}</small></h2>')
         if ch["glance"]:
-            o.append(f'<pre>{linked_pre(ch["glance"], chapters, ch["key"])}</pre>')
+            o.append(f'<pre class="ov">{linked_pre(ch["glance"], chapters, ch["key"])}</pre>')
         for s in ch["sections"]:
             if not s["rows"] and not s["tables"]:
                 if s["level"] == 2 and "한눈에" not in s["title"]:      # a heading whose subsections hold the tables
@@ -601,7 +698,7 @@ def render(root: Path) -> str:
             if s["rows"]:
                 o.append('<ul class="rows">')
                 o.extend(f'<li class="row" id="{r["id"]}" style="--d:{r["no"].count(".")}"><span class="no">{esc(r["no"])}</span>'
-                         f'{node(r)}<span class="desc">{inline(r["desc"])}</span></li>' for r in s["rows"])
+                         f'{node(r)}<span class="desc">{desc_html(r["desc"])}</span></li>' for r in s["rows"])
                 o.append('</ul>')
             for t in s["tables"]:
                 o.append('<div class="tw"><table class="t"><tr>' + "".join(f'<th>{inline(c)}</th>' for c in t["head"]) + '</tr>')

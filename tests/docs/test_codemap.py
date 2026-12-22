@@ -31,6 +31,25 @@ def test_the_code_map_is_one_offline_file_and_its_links_have_targets():
     assert not re.findall(r'href="(?!#)', page)
 
 
+def test_the_search_can_hide_a_row_and_reads_no_markup():
+    b = _builder()
+    page = b.render(ROOT)
+    # a row is laid out as a grid, which shows it again unless the hidden attribute wins
+    assert "[hidden]{display:none!important}" in b.CSS and ".row{display:grid" in b.CSS
+    assert "innerHTML" not in b.JS and "insertAdjacentHTML" not in b.JS
+    assert all(f'id="{i}"' in page for i in ("q", "qs", "nores"))
+    assert page.count('<h2 class="ch"') == len(b.DOCS) and 'class="desc"><span class="d1">' in page
+
+
+def test_a_description_is_split_at_sentence_ends_only():
+    b = _builder()
+    assert b.sentences("`POST /api/runs` 라우트(`start`)다. 값을 본다. `PK`가 아니면 400이다.") == [
+        "`POST /api/runs` 라우트(`start`)다.", "값을 본다.", "`PK`가 아니면 400이다."]
+    assert b.sentences("값(a. b)을 `x. y`로 본다") == ["값(a. b)을 `x. y`로 본다"]
+    long = "한다. " + "조건을 본다. " * 30
+    assert len(long) > b.LONG_DESC and b.desc_html(long).count('class="ds"') == 30 and b.desc_html("한다. 또 한다.").count('class="ds"') == 0
+
+
 def test_every_path_step_is_a_row_of_a_call_table():
     b = _builder()
     paths = b.resolve_paths(b.parse(ROOT))      # stops on a name the tables do not hold
