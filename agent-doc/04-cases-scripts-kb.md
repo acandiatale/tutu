@@ -171,7 +171,7 @@ LLM이 적용한 시도도 커밋 전에 `_fill_versions`가 버전 없는 의�
 | `p.pom(path)` | pom 편집기: `add_dependency` `add_managed_dependency` `remove_dependency` `remove_managed_dependency` `set_dependency_version`(None = 버전 삭제) `add_exclusion` `set_property` `remove_property` `get_property` `set_plugin_version` `has_dependency` `dependencies` `text` `save` |
 | `p.log(msg)` | 로그 한 줄(시도와 함께 KB에 남음, `script.log_lines` 200 줄까지); `print`도 로그로 |
 
-못 하는 것: 절대경로·드라이브 문자·폴더를 벗어나는 `..`·`.git/` 아래·`target/` 쓰기·실제 위치가 프로젝트 밖인 심볼릭 링크(→ `PathRefused`, 잡아도 실패로 보고),
+못 하는 것: 절대경로·드라이브 문자·폴더를 벗어나는 `..`·`.git/` 아래·`target/`과 `.mvn/` 쓰기·프로젝트 밖을 가리키는 링크(→ `PathRefused`, 잡아도 실패),
 네트워크, 다른 프로세스, 다른 코드 실행.
 
 ## 8. KB 파일과 `sbmig kb` (`sbmig/errors/cases.py` `CaseStore`, `sbmig/kb/store.py`)

@@ -16152,3 +16152,74 @@ groupId:artifactId) and hidden the folder `APP`.
   `duplicated in the reactor` (the upgrade is not applied); a full migration ends `build=ok` with 「자동 변환 실패」 first, because the
   restructure merges the EAR away.
 - **Operators.** `agent-doc/29-classifier-unread-pom-copies.md`.
+
+## v2.1z-ep — a framework declared under another group id, and no LLM write under `.mvn/`
+
+Two company reports from framework-upgrade runs. One was refused with "… is below upgrade.min_version": the project
+declares the framework's core under a team's own group id (a re-uploaded jar; about 30 systems do this), under which
+only old versions exist, while the versions that support Spring Boot are published under the framework's own group
+id. The business owners confirmed that the library under the framework's own group id is the official one. The
+other run "only kept modifying `.mvn/settings.nexus.xml` and then ended": the build never reads the project's
+`.mvn/`, but the fix loop's LLM was neither told nor stopped.
+
+### Part 1: the framework's own group id (`docs/FW-UPGRADE.md` section 4, rule P2g)
+
+- **Setting.** `upgrade.group_id: ""` (`UpgradeConfig.group_id`; a Maven group id, anything else is refused when
+  the configuration loads). Empty: nothing below happens and every output is byte-identical.
+- **Family.** `modules.Framework.official`; `member()` accepts the group id the project declares and the configured
+  one; an artifact with the core's or a family artifact id under any other group id is family when
+  `<configured>:<artifactId>` is published at the target. `find_framework` takes a declaration under a group id other than the configured one as the declared group
+  id. `Summary.group_id` stays the declared one; `Summary.official_group_id`, `Summary.release_group()` are new.
+  Detection of a framework project (`framework.artifacts`) is unchanged.
+- **Target.** `upgrade.build_facts`: with the setting, the lookup key is `<configured>:<core>`: `upgrade.version`,
+  else its newest release; the floor check, the "has no release" check and every `published(g, a)` answer use it.
+- **The plan** (`pomplan._move_groups`, after the family versions). A family element under another group id
+  (dependency, management entry, the framework parent, the entry P2 writes for a dependency without a version) gets the configured group id when `<configured>:<artifactId>` is published at the target:
+  elements the plan raised, elements already at the target, and a dependency without a version together with what
+  gives it its version. A group id property is changed when every use of it moves, else the literal is written on
+  the element. When the move leaves two declarations of one list equal in group id, artifact id, type and
+  classifier, the one the other covers (same or wider scope, not optional unless the other is, no exclusion the
+  other lacks) is deleted; when neither covers the other both stay. An `<exclusion>` is never edited. Rule P2c's jar lookup asks under the configured group id.
+- **Items and counts.** `GROUP_CHANGED` (in `ITEM_NAMES_FIRST`), one per pom and name: what `<old g>:<a>`, or
+  `merged: <old g>:<a>` for a deleted duplicate, `duplicate: <old g>:<a>` for two that were kept
+  (`pomplan.GROUP_REASONS`). `groups_changed` counts
+  elements, in `plan.counts`, `result.counts` and the journal's counts (0 when nothing moved).
+- **Not moved.** An artifact not published under the configured group id at the target (P2's treatment of an
+  artifact without a release); an element pinned above the target. A library that itself depends on the framework under the old group id still
+  brings the old jar: not detected.
+- **The refusal sentence** when the newest release under the declared group id is below the floor and the setting
+  is empty: `<g>:<core> <v> (the newest release in the repository set | upgrade.version) is below
+  upgrade.min_version <floor> — the project declares the framework as <g>:<core>; publish <g>:<core> <floor> or
+  later, set upgrade.version / upgrade.min_version, or set upgrade.group_id when the framework is published under
+  another group id`. Korean: 「프로젝트가 프레임워크를 `<g>:<core>` 이름으로 선언하고 있고, 올릴 버전으로 찾은 값은
+  <v>(저장소의 최신 릴리스 | upgrade.version에 지정한 값)입니다. Spring Boot를 지원하는 첫 버전(upgrade.min_version
+  <floor>)보다 낮아 올릴 수 없습니다. 프레임워크가 다른 groupId로 배포된다면 upgrade.group_id에 그 groupId를 지정해
+  주세요. …」. With the setting in use the sentence is the earlier one and names the configured key.
+- **Reports.** Group "Framework dependencies moved to the framework's group id" / 「프레임워크 공식 groupId로 바꾼
+  의존성」 and the count "framework group ids changed" / 「공식 groupId로 바꾼 프레임워크 선언」 in the upgrade
+  section of both layouts. Without such items the `en` report is byte-identical.
+- **Other ways.** The conversion and the reduced ways look up no framework release and do not read the setting.
+
+### Part 2: `.mvn/` is off limits for an LLM answer
+
+- **The check.** `sbmig.script.api.under_mvn(rel)`: a path segment equal to `.mvn`, case and trailing dots or spaces ignored (Windows
+  trims them), at any depth (`\` counts as a separator); `a.mvn`, `.mvnw`, `.mvn.bak` are not. `MVN_WRITE_REFUSAL` is the reason: `the builds of
+  this run do not read the project's .mvn/ folder (maven.config, jvm.config, extensions.xml, settings files): a
+  change there cannot change the build; change a pom or the sources, or decline`.
+- **Script API.** Every write-type call (`write`, `create`, `replace`, `sub`, `delete`, `move` with source or
+  target there, `pom().save()`) raises `PathRefused`, on the given path and on the resolved one; `delete` and
+  `move` of a folder that holds a `.mvn` folder are refused too. Reads and listings are unchanged.
+- **`<edits>` answers** (`script/edits.py`): refused before anything runs (`path … is under .mvn/: <reason>`). The
+  fix loop, the end-of-life completion, the structure review and the remediation's fix loop share the two paths.
+  The port and bean-Java answers cannot name such a path.
+- **The LLM is told.** The rules sentence of `helper_api_doc()` and a fix rule of
+  `sbmig/review/prompts/review_v1.md`: the builds read neither `.mvn/` nor any Maven settings file of the project,
+  so an artifact the repositories do not serve cannot be fixed there.
+- **A refused attempt** is `apply_failed`, nothing is written. A script's reason is in the next request as before
+  (`run: error — PathRefused: …`). New: a refused `<edits>` answer (first `apply_errors` entry starting with
+  `edits rejected:`, `context.EDITS_REJECTED_PREFIX`) adds the line `    run: rejected — <reason>` (300
+  characters), for every refused path. An attempt without it renders byte for byte as before.
+- **Unchanged.** sbmig's own handling of `.mvn/` (flag `project-mvn-ignored`, the options carried to the command
+  line); `.mvn/` ships byte for byte. A Maven settings file outside `.mvn/` is not refused.
+- **Operators.** `agent-doc/30-framework-group-id-mvn-guard.md`. The company writes the framework's own group id
+  into `upgrade.group_id` of its configuration.

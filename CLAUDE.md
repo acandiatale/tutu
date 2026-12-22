@@ -24,7 +24,7 @@ the entry's bold title, and the same text is a `###` heading in the notes file, 
   web resources exist, `{name}-front` (static files under `src/main/resources/static`, JSPs under
   `src/main/resources/META-INF/resources/WEB-INF/jsp` per Servlet 3; parent `comp-jar`); JSPs make the boot
   module an executable WAR (`java -jar` runs the embedded Tomcat — the migration's target; the same file also deploys to an
-  external Tomcat; JSPs cannot be served from an executable jar), otherwise it is an executable jar. `{name}` = the root artifactId. Spring Boot
+  external Tomcat), otherwise it is an executable jar. `{name}` = the root artifactId. Spring Boot
   as-is projects (incl. MSA, incl. projects migrated by the earlier in-house tool) keep their directories: poms
   only — root → base-parent, `*-boot` modules whose pom is a Boot app → boot-jar, every other module → comp-jar;
   a single-module Boot app is wrapped into `{name}-boot`. The pre-9c layout (`module/boot-jar` + `module/comp-jar`,
@@ -131,13 +131,12 @@ critical → edits (`review.ask_script: false`; a script only when true), commit
 errors grouped per **case** (L2 signature; coarse `build` / `other` keys refined from the javac line), root causes
 first, cases whose files / module pom a script already touched this round wait for the rebuild; per case
 **reuse** the best stored script (no LLM) → **augment** this run's last script (LLM, ≤ `script.max_augments_per_case` 15)
-→ augments used up: a fresh **new** (LLM) → BLOCKED `repeated_failure` at `script.max_llm_tries_per_case` 20 asks (v2.1z); every attempt is committed, scored by the rebuild (round-10 rules: improved / partial
+→ augments used up: a fresh **new** (LLM) → BLOCKED `repeated_failure` at `script.max_llm_tries_per_case` 20 asks; every attempt is committed, scored by the rebuild (round-10 rules: improved / partial
 / no_change / regressed → reverted / inconclusive), rolled back before the case's next try unless it improved, and
 credited to the stored version (`kb-v2/cases/<case_id>/fix_v<N>.py` + `case.json`: lineage, successes / failures / projects).
 Then the final build again, the report (`report.language: en`: the diagnostic layout — Handover first, "Structure
 review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the requester's guide of v2.1z-as, below),
-`errors.md` / `errors.jsonl` in the run dir and the KB (`errors.jsonl`, `cases.md`, `cases/<case_id>/`; the v1-era
-`error_cases.*` / `fix_attempts.jsonl` / catalog / audit / quarantine files are no longer written). `SBMIG-RESULT … review=<verdict>` is the line operators retype.
+`errors.md` / `errors.jsonl` in the run dir and the KB (`errors.jsonl`, `cases.md`, `cases/<case_id>/`). `SBMIG-RESULT … review=<verdict>` is the line operators retype.
 
 ## Status and known follow-ups
 The status of 2026-10-27 (v2 steps 0 to 5) and the known follow-ups the user decides are in
@@ -147,23 +146,22 @@ docs/notes/status-and-follow-ups.md.
 ### Rules that apply to every task: read docs/notes/working-rules.md first
 - **Reading order and document rules**: docs state what the deployed code does now, undated (`docs/notes/` excepted); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md`
 - **Working mode the user asked for**: Claude is PM: contracts first, parallel subagents on disjoint directories, subagents never commit; per round a `docs/PLAN.md` Status table, INTERFACES on contract changes, a fixture per new scenario
-- Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"` (or plain `pip install -e ".[dev]"`).
+- Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"`.
 - **Fast check (Python only)**: `python -m pytest` runs in parallel (xdist); never pass `-o addopts=""`; never a repo-wide `ruff --fix`
 - **The whole-code review (2026-11-18, v2.1z-av).**: when a feature spans parts, check both ends of each border before calling it done, and render what the reader sees
 - **Disk walls for test runs (2026-11-17)**: scratch tests live under `out/scratch/<topic>/`; anything else runs through `scripts/bounded.py`; read what a stopped run wrote before restarting it
 - **Korean handover comments (2026-10-28, the business team's request; rewritten 2026-11-12 after the same team said the Korean "너무 ai티 난다"; tightened 2026-11-25 after reviewers called the comments 지저분하다; polished 2026-11-27, the user: "보자마자 알기 쉽게 … 파일 최상단에 붙이는 주석은 그냥 어떤 일을 하는지만 간략하게")**: Korean first in every `sbmig/` docstring, module header ≤ 2 Korean lines, no dash, arrow, bold, version tag or date in Korean lines
 - e2e needs **JDK 21** (`JAVA21_HOME`), Maven and network to Maven Central: `scripts/e2e.sh` → `out/e2e/summary.md`
   (`--only boot2,msa` for a subset; the reuse scenario needs pure-java before java6-legacy — `kb.after` in
-  `expected.json`); KB demo `scripts/demo-kb/run.sh` (run 2 reuses run 1's script); fleet `scripts/fleet-demo.sh`.
+  `expected.json`); KB demo `scripts/demo-kb/run.sh`; fleet `scripts/fleet-demo.sh`.
   Integration tests: `python -m pytest -q -m integration`.
 - Offline LLM: `llm.provider: fake` + `llm.base_url: replay:<dir>` replays `<dir>/llm-NNN.json` (`match: "case:
   <case_id>"`, `replay_role: fix | structure_review`); the fixtures' `sbmig.e2e.yml` do this.
 - Logs: every `sbmig run` writes `<run dir>/sbmig.log` (DEBUG), fleets `fleet/sbmig.log`, any command takes
   `--log-file`; LLM request/response records go to `llm.record_dir`. The user shares these files to report problems;
-  on the company's Windows PC without copy-paste, ask for specific lines (`SBMIG-RESULT`, `preflight: FAIL`, `cause=`).
+  on the company's Windows PC ask for specific lines (`SBMIG-RESULT`, `preflight: FAIL`, `cause=`).
 - `coding/` is a standalone coding agent over the same gateway contract (`coding/README.md`), not part of `sbmig`.
-- Cloud sessions may lack JDK / Maven; without JDK 8/11 run `fixtures/libs/install.sh` with `JAVA8_HOME=$JAVA21_HOME` (JDK 21
-  compiles the 1.8-target lib with a warning) and skip the `-m integration` as-is builds. Commit and push to a
+- Cloud sessions may lack JDK / Maven; without JDK 8/11 run `fixtures/libs/install.sh` with `JAVA8_HOME=$JAVA21_HOME` and skip the `-m integration` as-is builds. Commit and push to a
   `claude/...` branch; the user merges locally.
 
 ### Deploy and image (`deploy/**`, `sbmig/web/k8s.py`, `sbmig/web/worker.py`, `sbmig/web/contract.py`, `sbmig/web/runs.py`): read docs/notes/deploy.md first
@@ -189,6 +187,7 @@ docs/notes/status-and-follow-ups.md.
 
 ### Maven, OpenRewrite and the LLM client (`sbmig/build/**`, `sbmig/rewrite/**`, `sbmig/fix/**`, `knowledge/rewrite/**`): read docs/notes/build-and-llm.md first
 - **A project's own Maven settings are ignored (2026-11-18).**: every Maven call passes `-gs` and an empty `MAVEN_BASEDIR`; the project's `.mvn/` is never edited and ships byte for byte; run the tool before designing around it
+- **An LLM answer cannot write under `.mvn/`, and it is told why (2026-12-22, v2.1z-ep).**: what the build ignores, an LLM answer may not edit, and the prompt says so
 - **Real-LLM runs**: one plain `requests.post`, URL / key / model from `.env`, keys never in yml; a gateway session continues only on the same model
 - **An as-is version of the company parent that the repository does not have (v2.1z-ag, company run 2026-11-11)**: an as-is company parent at a version the repository lacks is aligned, not aborted; the configured version missing still aborts
 - **Maven's HTTP repository blocker and the company settings.xml (v2.1z-ah; the settings shape corrected 2026-11-12 from the user's reading of the file)**: `maven-default-http-blocker` in a message is no evidence of blocking; sbmig never edits settings; a real `Blocked mirror` aborts with no LLM call
@@ -238,6 +237,7 @@ docs/notes/status-and-follow-ups.md.
 - **The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).**: the wall takes a fact from the result record, never from a folder rule; try every upgrade feature on a pom that sets `sourceDirectory`
 - **A step after the upgrade reads the layout from the pom or the upgrade's record (2026-12-14, v2.1z-ea).**: no default folder name decides where files are; run every upgrade feature whole on the `sourceDirectory` fixture
 - **A framework `<classifier>` stays only when the new version has that jar (2026-12-22, v2.1z-eo).**: Maven manages by g:a:type:classifier; absent = every repository answered
+- **A framework declared under another group id moves to the framework's own (2026-12-22, v2.1z-ep).**: lookup key and pom text move together
 
 ### Framework conversion (`sbmig/fwconvert/**`, `sbmig/port/**`, `sbmig/loop/port_step.py`, `knowledge/fwconvert/**`): read docs/notes/fw-convert.md first
 - **Framework projects get a second way: conversion into a generated Spring Boot project (started 2026-11-27, v2.1z-cl: the converters; wired into a run by v2.1z-cm, next bullet).**: framework and company names stay out (`{Fw}` / `{fw}`); no version from the guide; project files are untrusted input; check a generator by running its output

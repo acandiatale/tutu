@@ -471,7 +471,11 @@ class Framework:
     """프로젝트에서 찾은 프레임워크의 groupId, core 아티팩트, 계열 접두어를 담는 클래스.
     ``used``는 어떤 pom이 계열 아티팩트를 의존성이나 부모로 쓰는지다. 관리 항목만 있으면 False다.
 
-    `prefixes` = the core's `family_prefix` plus the rule word `upgrade.family_prefixes`."""
+    `prefixes` = the core's `family_prefix` plus the rule word `upgrade.family_prefixes`. `official` is the
+    setting `upgrade.group_id` (the group id the framework is published under, `configured_group`): with it the
+    family is recognised under `group_id` and `official` both. Empty = only `group_id`, as before. `extra` are
+    further `(groupId, artifactId)` pairs under a third group id that the pom plan accepts as family because
+    `<official>:<artifactId>` is published at the target (`pomplan._extra_members`); empty everywhere else."""
     group_id: str = ""
     core: str = ""
     prefix: str = ""
@@ -480,17 +484,46 @@ class Framework:
     used: bool = False
     # 프로젝트의 pom이 만드는 아티팩트(g, a). 이름이 계열처럼 보여도 계열이 아니다
     own: frozenset[tuple[str, str]] = frozenset()
+    # 설정 upgrade.group_id. 프레임워크가 공식으로 배포되는 groupId다. 비어 있으면 선언된 groupId만 계열로 본다
+    official: str = ""
+    # 세 번째 groupId로 선언했지만 공식 groupId에 대상 버전이 있어 계열로 보는 (g, a). pom 계획만 채운다
+    extra: frozenset[tuple[str, str]] = frozenset()
 
     def member(self, group_id: str, artifact_id: str) -> bool:
         """g:a가 프레임워크 계열이면 True를 반환한다. groupId가 같고 이름이 접두어로 시작해야 한다.
-        프로젝트의 pom이 만드는 아티팩트는 계열이 아니다."""
-        if not self.group_id or group_id != self.group_id or not artifact_id:
+        설정한 공식 groupId도 같은 groupId로 본다. 프로젝트의 pom이 만드는 아티팩트는 계열이 아니다."""
+        if not self.group_id or not artifact_id:
             return False
-        if (group_id, artifact_id) in self.own:
+        if group_id != self.group_id and (not self.official or group_id != self.official) \
+                and (group_id, artifact_id) not in self.extra:
+            return False
+        return self.name_matches(group_id, artifact_id)
+
+    def name_matches(self, group_id: str, artifact_id: str) -> bool:
+        """groupId는 보지 않고 이름만으로 계열처럼 보이면 True를 반환한다. 프로젝트가 만드는 아티팩트는 아니다."""
+        if not artifact_id or (group_id, artifact_id) in self.own:
             return False
         if any(p and artifact_id.startswith(p) for p in (self.prefix, *self.prefixes)):
             return True
         return bool(self.core_match and _safe_match(self.core_match, group_id, artifact_id))
+
+    def release_group(self, group_id: str) -> str:
+        """계열 아티팩트의 릴리스를 찾을 groupId를 반환한다. 공식 groupId를 설정했으면 그 값이다."""
+        return self.official or group_id
+
+    def moves(self, group_id: str) -> bool:
+        """이 groupId로 선언한 계열 요소를 공식 groupId로 옮겨야 하면 True를 반환한다."""
+        return bool(self.official) and group_id != self.official
+
+
+def configured_group(rules: Any) -> str:
+    """규칙의 ``upgrade.group_id``(설정 upgrade.group_id가 덧씌운 값)를 반환한다. 없으면 빈 문자열이다."""
+    if rules is None:
+        return ""
+    try:
+        return str(rules.text("upgrade.group_id") or "").strip()
+    except Exception:  # noqa: BLE001 - 규칙 객체가 이 값을 모르면 설정하지 않은 것으로 본다
+        return ""
 
 
 def _safe_match(core_match: CoreMatch, g: str, a: str) -> bool:
@@ -520,6 +553,7 @@ def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Fram
     - core가 프로젝트에 없으면 ``upgrade.family_prefixes``로 계열을 알아보고 groupId는 그 선언에서 읽는다"""
     extra = family_prefixes(rules)
     own = own_artifacts(tree)
+    official = configured_group(rules)
     core_used: list[tuple[str, str]] = []
     core_managed: list[tuple[str, str]] = []
     member_used: list[tuple[str, str]] = []
@@ -536,16 +570,21 @@ def find_framework(tree: Tree, core_match: CoreMatch, rules: Any = None) -> Fram
                 (core_managed if managed else core_used).append((g, a))
             elif not managed and any(a.startswith(p) for p in extra):
                 member_used.append((g, a))
+    if official:
+        # 공식 groupId와 다른 groupId의 선언이 있으면 그 groupId를 선언된 groupId로 본다. 공식 groupId는 따로 계열이다
+        core_used = [k for k in core_used if k[0] != official] or core_used
+        core_managed = [k for k in core_managed if k[0] != official] or core_managed
     if core_used or core_managed:
         g, a = _pick_core(core_used or core_managed)
-        fw = Framework(group_id=g, core=a, prefix=family_prefix(a), core_match=core_match, prefixes=extra, own=own)
+        fw = Framework(group_id=g, core=a, prefix=family_prefix(a), core_match=core_match, prefixes=extra, own=own,
+                       official=official)
     elif member_used:
-        g, a = min(set(member_used))
+        g, a = min({k for k in member_used if k[0] != official} or set(member_used))
         # core가 없으면 접두어와 core 이름을 이어 본다. 설정이 core로 인정하면 그 이름을 쓴다
         guess = next((p + "core" for p in sorted(p for p in extra if a.startswith(p))
                       if _safe_match(core_match, g, p + "core")), "")
         fw = Framework(group_id=g, core=guess or a, prefix=family_prefix(guess or a), core_match=core_match,
-                       prefixes=extra, own=own)
+                       prefixes=extra, own=own, official=official)
     else:
         return Framework(core_match=core_match, prefixes=extra)
     # 관리 항목이 아닌 선언이나 부모 가운데 계열이 하나라도 있어야 프레임워크 프로젝트다
@@ -1043,7 +1082,8 @@ def upgradable_summary(root: Path, rules: Any, core_match: CoreMatch, generated_
     current = _lowest(versions)
     if not current and (UNKNOWN_VERSION in versions or unwritten_family(tree, fw)):
         current = UNKNOWN_VERSION                     # 어느 모듈의 버전도 읽지 못했다
-    s = Summary(framework=True, group_id=fw.group_id, core=fw.core, current_version=current, modules=modules)
+    s = Summary(framework=True, group_id=fw.group_id, core=fw.core, current_version=current, modules=modules,
+                official_group_id=fw.official if fw.official != fw.group_id else "")
     web = [m for m in modules if m.web_xml]
     if not web and any(m.boot_style for m in modules):
         refs = [v for v in (rules.text("upgrade.version").strip(), rules.text("upgrade.min_version").strip()) if v]
@@ -1070,6 +1110,7 @@ __all__ = [
     "TreePom",
     "child",
     "children",
+    "configured_group",
     "dep_key",
     "dependency_elements",
     "family_deps",

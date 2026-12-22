@@ -35,6 +35,8 @@ from typing import Any, Optional
 
 from sbmig.core.models import Edit, ScriptRunResult
 
+from .api import MVN_WRITE_REFUSAL, under_mvn
+
 log = logging.getLogger("sbmig.script.edits")
 
 EDIT_OPS: tuple[str, ...] = ("replace", "write", "create", "delete", "move", "pom")
@@ -91,7 +93,8 @@ MAX_PROBLEMS = 20
 # ---------------------------------------------------------------------------
 def _norm_path(raw: Any) -> tuple[str, str]:
     """편집 경로를 검사해 (프로젝트 기준 posix 경로, 문제)를 반환한다.
-    절대 경로, 프로젝트 밖, ``.git/`` 아래 경로이면 문제를 채워 실행 전에 거부한다."""
+    절대 경로, 프로젝트 밖, ``.git/`` 아래, ``.mvn/`` 아래 경로이면 문제를 채워 실행 전에 거부한다.
+    편집은 모두 쓰기라서 ``.mvn`` 검사는 도우미 API와 같은 ``under_mvn``으로 한다."""
     if not isinstance(raw, str):
         return "", f"path must be a string, got {type(raw).__name__}"
     s = raw.strip().strip("`'\"").strip().replace("\\", "/")
@@ -108,6 +111,8 @@ def _norm_path(raw: Any) -> tuple[str, str]:
         return "", f"path {raw.strip()!r} leaves the project folder"
     if any(part.lower() == ".git" for part in rel.split("/")):
         return "", f"path {raw.strip()!r} is under .git/"
+    if under_mvn(rel):
+        return "", f"path {raw.strip()!r} is under .mvn/: {MVN_WRITE_REFUSAL}"
     return rel, ""
 
 

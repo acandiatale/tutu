@@ -105,6 +105,7 @@ from sbmig.loop import upgrade as up  # noqa: E402
 from sbmig.report.i18n import tr_line  # noqa: E402
 
 KEY = "com.example.fw:example-fw-core"
+SYS_KEY = "com.example.sys:example-fw-core"
 UNAVAILABLE = [
     ("upgrade.enabled is false — choose the way 'reduced' or switch upgrade.enabled on",
      "프레임워크 업그레이드가 꺼져 있습니다(upgrade.enabled). 다른 처리 방법으로 다시 신청하거나 설정을 켜 주세요."),
@@ -126,6 +127,21 @@ UNAVAILABLE = [
      "or later, or set upgrade.version / upgrade.min_version",
      f"올릴 버전 1.5.0(저장소의 최신 릴리스)이 upgrade.min_version 2.0.0보다 낮습니다({KEY}). {KEY} 2.0.0 이상을 "
      "저장소에 배포하거나 upgrade.version, upgrade.min_version을 맞춰 주세요."),
+    # upgrade.group_id empty: the sentence says how the project declares the framework and names the setting
+    (f"{SYS_KEY} 1.5.0 (the newest release in the repository set) is below upgrade.min_version 2.0.0 — the project "
+     f"declares the framework as {SYS_KEY}; publish {SYS_KEY} 2.0.0 or later, set upgrade.version / "
+     "upgrade.min_version, or set upgrade.group_id when the framework is published under another group id",
+     f"프로젝트가 프레임워크를 `{SYS_KEY}` 이름으로 선언하고 있고, 올릴 버전으로 찾은 값은 1.5.0(저장소의 최신 릴리스)입니다. "
+     "Spring Boot를 지원하는 첫 버전(upgrade.min_version 2.0.0)보다 낮아 올릴 수 없습니다. 프레임워크가 다른 groupId로 "
+     f"배포된다면 upgrade.group_id에 그 groupId를 지정해 주세요. 아니면 `{SYS_KEY}` 2.0.0 이상을 저장소에 배포하거나 "
+     "upgrade.version, upgrade.min_version을 맞춰 주세요."),
+    (f"{SYS_KEY} 1.5.0 (upgrade.version) is below upgrade.min_version 2.0.0 — the project declares the framework as "
+     f"{SYS_KEY}; publish {SYS_KEY} 2.0.0 or later, set upgrade.version / upgrade.min_version, or set "
+     "upgrade.group_id when the framework is published under another group id",
+     f"프로젝트가 프레임워크를 `{SYS_KEY}` 이름으로 선언하고 있고, 올릴 버전으로 찾은 값은 1.5.0(upgrade.version에 지정한 값)입니다. "
+     "Spring Boot를 지원하는 첫 버전(upgrade.min_version 2.0.0)보다 낮아 올릴 수 없습니다. 프레임워크가 다른 groupId로 "
+     f"배포된다면 upgrade.group_id에 그 groupId를 지정해 주세요. 아니면 `{SYS_KEY}` 2.0.0 이상을 저장소에 배포하거나 "
+     "upgrade.version, upgrade.min_version을 맞춰 주세요."),
     (f"{KEY} has no release 2.0.0 in the repository set or the local repository — publish it or set upgrade.version to "
      "a published version",
      f"{KEY} 2.0.0 릴리스가 저장소에도 로컬 저장소에도 없습니다. 이 버전을 저장소에 배포하거나 upgrade.version을 저장소에 "

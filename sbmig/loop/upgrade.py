@@ -372,13 +372,21 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
     - 대상 버전은 ``upgrade.version``이고, 비어 있으면 저장소에서 core 아티팩트의 최신 릴리스를 찾는다
     - 찾지 못했거나 ``upgrade.min_version``보다 낮으면 ``problem``에 이유를 쓴다
     - core 아티팩트에 그 버전 릴리스가 없으면 ``problem``에 이유를 쓴다
-    - 릴리스 여부는 조회기가 그 버전을 알려 주거나 로컬 저장소에 그 버전 폴더가 있으면 True다"""
+    - 릴리스 여부는 조회기가 그 버전을 알려 주거나 로컬 저장소에 그 버전 폴더가 있으면 True다
+    - ``upgrade.group_id``를 설정했으면 core 아티팩트를 그 groupId로 찾는다
+
+    With `upgrade.group_id` empty the floor refusal also says how the project declares the framework and names
+    the setting, because a team that re-published the framework under its own group id has only old versions
+    there (docs/INTERFACES.md "v2.1z-ep")."""
     from sbmig.build.boot_bom import load_boot_bom_facts
     from sbmig.build.repo_versions import parse_version
     from sbmig.loop.convert import newest_release
 
     ucfg = getattr(cfg, "upgrade", None)
     g, core = str(getattr(summary, "group_id", "") or ""), str(getattr(summary, "core", "") or "")
+    official = str(getattr(ucfg, "group_id", "") or "").strip()
+    if official:
+        g = official                              # 공식 groupId로 릴리스를 찾는다
     key = f"{g}:{core}"
     out = UpgradeFacts()
     configured = str(getattr(ucfg, "version", "") or "").strip()
@@ -393,8 +401,14 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
     floor = str(getattr(ucfg, "min_version", "") or "").strip()
     if floor and parse_version(out.target) < parse_version(floor):
         where = "upgrade.version" if configured else "the newest release in the repository set"
-        out.problem = (f"{key} {out.target} ({where}) is below upgrade.min_version {floor} — publish {key} {floor} "
-                       "or later, or set upgrade.version / upgrade.min_version")
+        if official:
+            out.problem = (f"{key} {out.target} ({where}) is below upgrade.min_version {floor} — publish {key} "
+                           f"{floor} or later, or set upgrade.version / upgrade.min_version")
+        else:
+            out.problem = (f"{key} {out.target} ({where}) is below upgrade.min_version {floor} — the project "
+                           f"declares the framework as {key}; publish {key} {floor} or later, set upgrade.version "
+                           "/ upgrade.min_version, or set upgrade.group_id when the framework is published under "
+                           "another group id")
         return out
     cache: dict[tuple[str, str], bool] = {}
 

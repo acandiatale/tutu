@@ -30,9 +30,10 @@ from tests.loop.test_v21l_versions import _ws, make_loop, pom_build
 from .test_fix_script_context import big_java, case, errs_for, sctx
 
 F = "app/src/main/java/a/D0.java"
-# sha256 of the system prompts before upgraded runs got their own text (TargetConfig defaults, no extra imports)
-FULL_SYSTEM_SHA256 = "8a6d4b4b33875339d4e1f6288ccd4cfb1b59c7d4dea7002b9298e31b42bb4d0a"
-REDUCED_SYSTEM_SHA256 = "d41ee1ddcd8ebaff883133614270ff0b926b994343fccf4ddf6aeb349eb29342"
+# sha256 of the system prompts before upgraded runs got their own text (TargetConfig defaults, no extra imports);
+# re-pinned when the helper API rules sentence gained the `.mvn/` write refusal
+FULL_SYSTEM_SHA256 = "272de4e79505b0b36549e449c017f0e89a2bde00af100ab9f282b6dc4727b7a2"
+REDUCED_SYSTEM_SHA256 = "ff8ff92f55365a70615ff98fb32f8b960f56a035793329aec14e952c99d0a2fb"
 OLD_TARGET = "JDK 21 and jakarta.* only (framework project: its own Spring / Spring Boot line is kept)"
 # the "Scope of this run" lines of a reduced run that is not upgraded, as they were
 OLD_HEAD = ("this run: Java 21 and javax.* to jakarta.* only; the parents, the module layout and the Spring / Spring Boot "

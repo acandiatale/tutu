@@ -28,7 +28,7 @@ ITEM_CODES = (
     "XML_BEANS_KEPT", "CORE_BEAN_KEPT", "PLACEHOLDER_KEPT", "DATASOURCE_KEPT", "DATASOURCE_OPTIONS",
     "DISPATCHER_CARRIED", "DISPATCHER_NOT_CARRIED", "WEB_INIT_PARAM", "WEB_FOLLOWUP", "REMOVED_MODULE",
     "RUNTIME_DEPENDENCY", "XMLNS", "CONFIG_PATH", "NOT_WEB", "MONGO_OPTIONAL", "UNREADABLE", "PARENT_KEPT",
-    "BOM_PIN_KEPT", "TX_MANAGERS", "CLASSIFIER_REMOVED", "CLASSIFIER_KEPT",
+    "BOM_PIN_KEPT", "TX_MANAGERS", "CLASSIFIER_REMOVED", "CLASSIFIER_KEPT", "GROUP_CHANGED",
 )
 
 # UpgradeResult.counts와 보고서의 개수 표가 쓰는 키
@@ -36,14 +36,14 @@ COUNT_KEYS = (
     "poms", "family_versions", "managed_versions", "context_files", "beans_removed", "beans_kept",
     "dispatcher_files", "dispatcher_carried", "registrations", "properties", "xml_fixes", "namespaces",
     "logback_fixes", "files_written", "files_removed", "newer_pins_kept", "mapping_orders",
-    "classifiers_removed", "classifiers_kept",
+    "classifiers_removed", "classifiers_kept", "groups_changed",
 )
 
 # 콜론이 없는 부분이 이유 코드가 아니라 이름인 항목. 보고서는 이 항목들의 그런 부분을 코드로 읽지 않는다
 # (빈 이름이 missing, encoding 같은 낱말이어도 이유로 바뀌지 않게 한다)
 ITEM_NAMES_FIRST = (
     "XML_BEANS_KEPT", "DISPATCHER_CARRIED", "CONFIG_PATH", "REMOVED_MODULE", "RUNTIME_DEPENDENCY",
-    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB", "BOM_PIN_KEPT", "CLASSIFIER_REMOVED",
+    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB", "BOM_PIN_KEPT", "CLASSIFIER_REMOVED", "GROUP_CHANGED",
 )
 
 EDIT_WRITE = "write"
@@ -276,6 +276,12 @@ class Summary:
     core: str = ""
     current_version: str = ""
     modules: list[Module] = field(default_factory=list)
+    # 설정한 공식 groupId(upgrade.group_id)가 선언된 groupId와 다를 때 그 값. 같거나 설정이 없으면 빈 문자열이다
+    official_group_id: str = ""
+
+    def release_group(self) -> str:
+        """대상 버전의 릴리스를 찾을 groupId를 반환한다. 공식 groupId가 다르면 그 값이고, 아니면 선언된 groupId다."""
+        return self.official_group_id or self.group_id
 
 
 @dataclass

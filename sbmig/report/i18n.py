@@ -2943,6 +2943,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"저장소에서 \g<k>의 릴리스를 찾지 못했고 upgrade.version도 비어 있습니다. upgrade.version에 프레임워크의 첫 "
      r"Spring Boot 버전을 지정해 주세요."),
     (r"^framework upgrade is not available: (?P<k>\S+) (?P<v>\S+) \((?P<w>upgrade\.version|the newest release in the "
+     r"repository set)\) is below upgrade\.min_version (?P<m>\S+) — the project declares the framework as (?P=k); .*$",
+     lambda m: ("프로젝트가 프레임워크를 `" + m.group("k") + "` 이름으로 선언하고 있고, 올릴 버전으로 찾은 값은 " + m.group("v")
+                + "("
+                + ("upgrade.version에 지정한 값" if m.group("w") == "upgrade.version" else "저장소의 최신 릴리스")
+                + ")입니다. Spring Boot를 지원하는 첫 버전(upgrade.min_version " + m.group("m") + ")보다 낮아 올릴 수 "
+                "없습니다. 프레임워크가 다른 groupId로 배포된다면 upgrade.group_id에 그 groupId를 지정해 주세요. 아니면 `"
+                + m.group("k") + "` " + m.group("m") + " 이상을 저장소에 배포하거나 upgrade.version, upgrade.min_version을 "
+                "맞춰 주세요.")),
+    (r"^framework upgrade is not available: (?P<k>\S+) (?P<v>\S+) \((?P<w>upgrade\.version|the newest release in the "
      r"repository set)\) is below upgrade\.min_version (?P<m>\S+) — .*$",
      lambda m: ("올릴 버전 " + m.group("v") + "("
                 + ("upgrade.version에 지정한 값" if m.group("w") == "upgrade.version" else "저장소의 최신 릴리스")

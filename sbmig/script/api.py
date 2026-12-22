@@ -3,7 +3,8 @@
 
 Path guard: `\\` and `/` are both accepted, results use `/`. Refused: absolute paths, drive letters, `..`
 leaving the folder, anything under `.git/`, writes into Maven build output (`target/` beside a pom.xml,
-`sbmig.core.workspace.is_build_output_path`) and any path whose real location (symlinks) is outside the
+`sbmig.core.workspace.is_build_output_path`), writes under a `.mvn/` folder at any depth (`under_mvn`: the builds of
+a run never read it, so a change there cannot change the build) and any path whose real location (symlinks) is outside the
 project. A refusal is reported even when the script catches it: a refused path is a script bug the next
 attempt must see.
 
@@ -43,6 +44,26 @@ _ESCAPED_SUFFIXES = (".java", ".properties")
 
 class PathRefused(Exception):
     """fix 스크립트가 다룰 수 없는 경로를 지정했을 때 던지는 예외."""
+
+
+# 프로젝트의 .mvn 폴더에 쓰기를 거부하는 이유. sbmig의 빌드는 그 폴더도 프로젝트의 Maven 설정 파일도 읽지 않는다
+MVN_WRITE_REFUSAL = ("the builds of this run do not read the project's .mvn/ folder (maven.config, jvm.config, "
+                     "extensions.xml, settings files): a change there cannot change the build; change a pom or the "
+                     "sources, or decline")
+
+
+def under_mvn(rel: str) -> bool:
+    """경로의 한 단계가 ``.mvn``이면 True를 반환한다. 대소문자와 이름 끝의 점, 공백은 무시한다.
+    Windows는 이름 끝의 점과 공백을 지우므로 ``.mvn.``도 ``.mvn`` 폴더에 쓴다.
+
+    The one test every LLM write path shares (helper API, `<edits>` check). `a.mvn`, `x.mvn.xml`, `.mvnw`,
+    `.mvn2`, `.mvn.bak` are not `.mvn`; `.mvn..` and `.MVN. ` are."""
+    return any(_is_mvn_name(part) for part in str(rel).replace("\\", "/").split("/"))
+
+
+def _is_mvn_name(name: str) -> bool:
+    """이름 하나가 ``.mvn`` 폴더를 가리키는지 반환한다. 끝의 점과 공백을 지우고 대소문자를 무시해 비교한다."""
+    return name.rstrip(". ").lower() == ".mvn"
 
 
 def _glob_regex(pattern: str) -> re.Pattern[str]:
@@ -184,12 +205,22 @@ class FixHelper:
         return rel, full
 
     def _check_rel(self, path: Any, rel: str, write: bool) -> None:
-        """``.git`` 아래 경로를 거부한다. 쓰기면 Maven 빌드 출력 경로도 거부한다.
-        빌드 출력은 다음 ``mvn clean``이 지운다. 고쳐도 소용이 없다."""
+        """``.git`` 아래 경로를 거부한다. 쓰기면 Maven 빌드 출력과 ``.mvn`` 폴더 아래 경로도 거부한다.
+        빌드 출력은 다음 ``mvn clean``이 지우고, ``.mvn`` 폴더는 이 실행의 빌드가 읽지 않는다. 고쳐도 소용이 없다."""
         if any(part.lower() == ".git" for part in rel.split("/")):
             raise self._refuse(path, "files under .git/ are off limits")
+        if write and under_mvn(rel):
+            raise self._refuse(path, MVN_WRITE_REFUSAL)
         if write and is_build_output_path(rel, self._root):
             raise self._refuse(path, "it is Maven build output (target/); change the sources instead")
+
+    def _refuse_mvn_inside(self, path: Any, full: Path) -> None:
+        """지우거나 옮길 폴더 안 어딘가에 ``.mvn`` 폴더가 있으면 PathRefused를 던진다. 링크는 따라가지 않는다."""
+        if not full.is_dir() or full.is_symlink():
+            return
+        for _top, dirs, _files in os.walk(full):
+            if any(_is_mvn_name(d) for d in dirs):
+                raise self._refuse(path, f"the folder holds a .mvn/ folder; {MVN_WRITE_REFUSAL}")
 
     def _file(self, path: Any) -> tuple[str, Path]:
         """있는 파일의 경로만 허용한다. 폴더면 IsADirectoryError를, 없으면 FileNotFoundError를 던진다."""
@@ -349,6 +380,7 @@ class FixHelper:
     def delete(self, path: str) -> bool:
         """파일이나 폴더를 안의 내용까지 지운다. 원래 없었으면 False를 반환한다."""
         rel, full = self._path(path, write=True)
+        self._refuse_mvn_inside(path, full)
         if full.is_dir() and not full.is_symlink():
             gone = sorted(self._walk(full, rel))
             shutil.rmtree(full)
@@ -369,6 +401,7 @@ class FixHelper:
         d_rel, d_full = self._path(dst, write=True)
         if not s_full.exists():
             raise FileNotFoundError(f"no such file or folder: {s_rel!r}")
+        self._refuse_mvn_inside(src, s_full)
         if d_full.exists():
             raise FileExistsError(f"{d_rel!r} already exists")
         if s_full.is_dir():
@@ -560,8 +593,11 @@ def helper_api_doc(extra_imports: Iterable[str] = (), timeout_s: Optional[int] =
         "`/` separators):\n\n"
         f"| API | what it does |\n|---|---|\n{rows}\n\n"
         f"Rules: imports only {allowed}. Not available: the builtins {names} (`re.compile` is fine), the modules "
-        f"{modules}, attributes starting with `_`. Absolute paths, drive letters, `..` leaving the project, `.git/` "
-        "and writes under `target/` raise `PathRefused` and fail the run. The script runs in a separate process "
+        f"{modules}, attributes starting with `_`. Absolute paths, drive letters, `..` leaving the project, `.git/`, "
+        "writes under `target/` and writes under any `.mvn/` folder raise `PathRefused` and fail the run; the builds "
+        "of this run do not read `.mvn/` or any Maven settings file of the project (repository access comes from the "
+        "server's settings), so an artifact the repositories do not serve cannot be fixed there. The script runs in "
+        "a separate process "
         f"with {limit}; an exception fails the run and its changes are rolled back.")
 
 

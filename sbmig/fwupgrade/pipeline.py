@@ -1875,9 +1875,9 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         return res
     res.to_version, res.boot_version = facts.target_version, facts.boot_version
     if not pomplan.core_published(summary, facts):
-        res.reason = (f"{summary.group_id}:{summary.core} has no release at {facts.target_version}; nothing was "
-                      "changed")
-        res.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
+        res.reason = (f"{summary.release_group()}:{summary.core} has no release at {facts.target_version}; nothing "
+                      "was changed")
+        res.items.append(Item("REMOVED_MODULE", "", f"{summary.release_group()}:{summary.core}"))
         return res
     st = _State(root, contextxml.cached(rules))
     tree = modules.read_tree(root, rules, generated)
@@ -1933,7 +1933,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
         log.debug("framework upgrade: %d pom(s) the pom plan wrote back unchanged were dropped", same)
     st.add_items(pplan.items)
     for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept", "classifiers_removed",
-              "classifiers_kept"):
+              "classifiers_kept", "groups_changed"):
         st.count(k, pplan.counts.get(k, 0))
     _safeguards(st, tree, facts.boot_version, source_dirs)
     _counts_finish(st)

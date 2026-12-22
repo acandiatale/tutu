@@ -44,6 +44,7 @@ ITEMS = [
     {"code": "BOM_PIN_KEPT", "file": "pom.xml", "what": "org.springframework.boot:spring-boot-dependencies"},
     {"code": "CLASSIFIER_KEPT", "file": "pom.xml", "what": "no-plain-jar: example-fw-web-2.0.0-legacy.jar"},
     {"code": "CLASSIFIER_REMOVED", "file": "pom.xml", "what": "com.example.fw:example-fw-core:legacy"},
+    {"code": "GROUP_CHANGED", "file": "pom.xml", "what": "com.example.sys:example-fw-core"},
     {"code": "RUNTIME_DEPENDENCY", "file": "pom.xml", "what": "org.jboss:jboss-vfs"},
     {"code": "XMLNS", "file": "", "what": "query: 4, service: 12"},
     {"code": "CONFIG_PATH", "file": "", "what": "example.properties"},

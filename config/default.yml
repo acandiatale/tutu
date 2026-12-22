@@ -277,6 +277,11 @@ upgrade:
   # 서비스 XML에는 뒤에 /service, 쿼리 파일에는 /query를 붙여 루트 요소에 넣는다.
   # 비워 두면 네임스페이스를 넣지 않고 보고서의 확인 항목으로 남긴다.
   xmlns_base: ""
+  # 회사 값. 프레임워크가 공식으로 배포되는 groupId(예: com.example.fw).
+  # 팀이 프레임워크 jar를 자기 groupId로 다시 올려 쓰는 프로젝트가 있다. 그 groupId에는 옛 버전만 있다.
+  # 이 값을 적으면 올릴 버전을 이 groupId에서 찾고, 버전을 올리면서 그런 선언의 groupId도 이 값으로 바꾼다.
+  # 비워 두면 프로젝트 pom에 선언된 groupId로만 찾는다.
+  group_id: ""
   # true면 올린 뒤의 빌드 오류를 다른 프로젝트처럼 고친다. framework.fix_loop와는 따로 둔 값이다.
   fix_loop: true
   # 프레임워크를 올리기 전에 실행할 레시피 세트. 레시피는 업로드한 그대로의 프로젝트에 먼저 적용한다.

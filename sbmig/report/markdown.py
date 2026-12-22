@@ -1933,6 +1933,11 @@ UPGRADE_GROUPS_EN = (
      "The new version of these framework artifacts is published without this classifier (no repository has the "
      "classifier jar, the plain jar is there), so the `<classifier>` element was removed: check that the plain jar is "
      "the one the project needs."),
+    ("GROUP_CHANGED", "Framework dependencies moved to the framework's group id",
+     "This project declared the framework under another group id. The new version is published under the "
+     "framework's own group id, so the `<groupId>` of these elements was changed together with the version: if the "
+     "jar under the old group id was the project's own modified build, its changes are not in the new version; "
+     "check with the owners."),
     ("DATASOURCE_KEPT", "Datasource left in the XML",
      "The datasource bean could not move to `spring.datasource.*` (the reason is given per item) and stays in the XML: check "
      "that the connection still works."),
@@ -2000,6 +2005,7 @@ UPGRADE_COUNTS_EN = (
     ("files_written", "files written"), ("files_removed", "files removed"),
     ("newer_pins_kept", "pins above the Boot BOM kept"), ("mapping_orders", "handler mappings given an order"),
     ("classifiers_removed", "framework classifiers removed"), ("classifiers_kept", "framework classifiers to check"),
+    ("groups_changed", "framework group ids changed"),
 )
 
 
@@ -2054,6 +2060,10 @@ UPGRADE_REASONS_EN: dict[str, str] = {
                     "there was no lookup, or the check limit was reached)"),
     "no-plain-jar": "file not found at the new version, nor the jar without the classifier",
     "unresolved": "dependency whose classifier holds a property the project does not define",
+    # 공식 groupId로 옮긴 선언(pomplan.GROUP_REASONS)
+    "merged": "declared twice after the change: only the declaration that covers the other was kept",
+    "duplicate": ("declared twice after the change with different scope, optional flag or exclusions: both "
+                  "declarations were kept; remove one"),
     NEAR_TEMPLATE: "not turned into Spring Boot settings because of {why} ({names}); the file is carried as it is.",
     "near:several-mappings": "several handler mappings",
     "near:mapping-property": "a handler mapping setting Spring Boot cannot take",
@@ -2349,6 +2359,7 @@ UPGRADE_NAMES_EN = {
     "PARENT_KEPT": "parent", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "library", "XMLNS": "files", "CONFIG_PATH": "properties file",
     "NOT_WEB": "module", "MONGO_OPTIONAL": "activity", "UNREADABLE": "detail", "TX_MANAGERS": "transaction managers",
     "CLASSIFIER_REMOVED": "artifact and classifier", "CLASSIFIER_KEPT": "file",
+    "GROUP_CHANGED": "declared before as",
 }
 # 네임스페이스 항목의 파일 종류(rules의 xmlns.kinds 값)
 XMLNS_KINDS_EN = {"service": "service XML files", "query": "SQL files"}

@@ -273,3 +273,29 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (`artifactItem`); a real repository manager's answer to HEAD. **Rule: when an edit changes one coordinate of a
   dependency, ask what else is in the file name Maven will request (classifier, type) and by which key Maven
   manages it, and prove the result with Maven.** The classifier value is company data: tests use `legacy`.
+
+### A framework declared under another group id moves to the framework's own (2026-12-22, v2.1z-ep).
+- **A framework declared under another group id moves to the framework's own (2026-12-22, v2.1z-ep).** A company upgrade run stopped with "the newest release … is below upgrade.min_version". The project
+  declares the framework's core under a team's own group id (the team re-uploaded the jar; the user: about 30
+  systems do this, some also for open-source libraries), and sbmig read the framework's group id from the project
+  and asked the repository for exactly that `g:a`. The business owners confirmed that the library under the
+  framework's own group id is the official one and every other group id is a system's upload; the user's order:
+  "관련 라이브러리들은 전부 … 그룹id에서 찾아오도록만 하자". Rule P2g (`docs/FW-UPGRADE.md` section 4, contract
+  `docs/INTERFACES.md` "v2.1z-ep"): with `upgrade.group_id` the family is recognised under the declared and the
+  configured group id, releases are looked up only under the configured one, and the plan moves the declarations
+  there with the version (`pomplan._move_groups`, item `GROUP_CHANGED`, count `groups_changed`). Empty setting =
+  byte-identical. What the work showed: (1) the lookup key and the pom text must move together: a target found
+  under one group id and written under another asks Maven for a jar that does not exist; (2) everything that
+  recognises the family by group id (P2c's jar lookup, the raised-modules count, the parent rule) had to learn the
+  second group id, so the implementer listed every use of `fw.group_id` and `member(`; (3) the refusal sentence
+  named a version comparison and not the cause, and the user asked what it meant: it now says which coordinates
+  the project declares; (4) the review (real runs on mixed trees) found three defects of the first cut: a family
+  module under the team's group id beside a core already under the official one was not family; a moved
+  `<exclusion>` let the old jar back in, because an exclusion names what the OTHER pom declares, so it is never
+  edited; deleting the "duplicate" after a move dropped a compile declaration and kept a test-scoped one, so a
+  duplicate goes only when the other declaration covers it. Not done: a library that itself depends on the old coordinates still brings the old jar (both cores in the
+  artifact, nothing reports it); a general rule for other libraries under a team's group id (the plan: identity
+  from the jar's own `pom.properties`, a same-jar check, coordinates changed at intake; wait for a failing run);
+  a `framework.artifacts` pattern that names group ids. **Rule: a
+  version looked up for an artifact is only as good as the coordinates it was looked up under; say them in the
+  sentence that refuses.** The group ids are company data: tests use `com.example.sys` and `com.example.fw`.

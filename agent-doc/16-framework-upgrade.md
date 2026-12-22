@@ -122,8 +122,9 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 |---|---|---|
 | `upgrade.enabled` | `true` | 끄면 이 방법을 쓸 수 없고 화면에는 「JDK 21, Jakarta만 적용」 이 나온다 |
 | `upgrade.version` | `""` | 올릴 버전. 비우면 저장소의 최신 릴리스 |
-| `upgrade.min_version` | `""` | 회사 값. Boot 줄의 첫 버전. 찾은 버전이 낮으면 멈춘다. 비어 있으면 업그레이드를 쓸 수 없다 |
-| `upgrade.xmlns_base` | `""` | 회사 값. 프레임워크 XML 네임스페이스의 앞부분 |
+| `upgrade.min_version` | `""` | 회사 값. Boot 줄의 첫 버전. 찾은 버전이 낮으면 멈춘다. 비우면 못 쓴다 |
+| `upgrade.group_id` | `""` | 공식 groupId. [30](30-framework-group-id-mvn-guard.md) |
+| `upgrade.xmlns_base` | `""` | 회사 값. XML 네임스페이스의 앞부분 |
 | `upgrade.fix_loop` | `true` | 업그레이드 뒤 빌드 오류를 고칠지. `framework.fix_loop` 와 따로다 |
 | `upgrade.recipe_sets` | `[]` | 업그레이드 전에 도는 레시피 세트. 비우면 그 케이스의 전체 이관과 같은 세트 |
 | `upgrade.versions` | `org.jboss:jboss-vfs` 값 `""` | Boot 가 관리하지 않는 실행용 의존성의 버전. 빈 값은 저장소의 최신 릴리스 |
@@ -183,7 +184,7 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 
 | 플래그 | 언제 | 할 일 |
 |---|---|---|
-| `aborted:upgrade-unavailable` | 설정이 막는다(`upgrade.enabled`, `upgrade.min_version`, 이름), 규칙을 읽지 못했다, 대상 버전이 없거나 `upgrade.min_version` 보다 낮다 | 운영 담당자가 저장소의 아티팩트를 확인하고 `upgrade.version` / `upgrade.min_version` 을 맞춘다. 아니면 `reduced` 로 다시 신청한다 |
+| `aborted:upgrade-unavailable` | 설정이 막는다(`upgrade.enabled`, `upgrade.min_version`, 이름), 규칙을 읽지 못했다, 대상 버전이 없거나 낮다 | 운영 담당자가 저장소를 확인하고 `upgrade.version` / `upgrade.min_version` 을 맞춘다. 아니면 `reduced` 로 다시 신청한다 |
 | `aborted:upgrade-failed` | 판단이나 사실 모으기의 예외, 파이프라인 오류, 경계 검사나 쓰기 전 검사(3절), 쓰기나 커밋 실패, 무시 규칙에 가려진 기존 파일 | 사유 끝이 트리의 상태다(`left as uploaded`, `left as` / `put back as the recipes left it`, `could not all be put back; the copies are in <폴더>`). 마지막이면 복사본을 확인한 뒤 새로 실행한다. 원인은 `sbmig.log` 의 스택을 본다 |
 
 ## 10. 하지 않는 것, 확인하지 않은 것 (FW 12절)

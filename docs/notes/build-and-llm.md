@@ -22,6 +22,24 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   tool's behaviour, run the tool (three five-line experiments decided this design, and one of them overturned the plan
   to "set the folder aside and put it back").
 
+### An LLM answer cannot write under `.mvn/`, and it is told why (2026-12-22, v2.1z-ep).
+- **An LLM answer cannot write under `.mvn/`, and it is told why (2026-12-22, v2.1z-ep).** A company run "only kept modifying `.mvn/settings.nexus.xml` and then ended". The builds never read the
+  project's `.mvn/` (first entry of this file), but the fix loop's LLM was not told, and the script API refused only
+  `.git/` and build output. So for an artifact the repositories do not serve, the LLM edited the project's settings
+  file, the build did not change, the attempt was rolled back and the LLM was asked again, up to the per-case cap.
+  Now a write to a path with a `.mvn` segment (any depth, any case) is refused for every LLM answer: the script API
+  (`script/api.py` `under_mvn`, `MVN_WRITE_REFUSAL`; also deleting or moving a folder that holds one), `<edits>`
+  answers and the structure review's edits (they share the check). Reads stay. The API rules sentence of every fix
+  request and the review prompt say that the builds read neither `.mvn/` nor any Maven settings file of the
+  project, so an artifact the repositories do not serve cannot be fixed there. A refused attempt is `apply_failed`
+  and its reason is in the next request, for a refused `<edits>` answer too (it was not, also for `.git/`). The
+  port and bean-Java answers cannot reach `.mvn/` (a Java package path; the application class's folder). Shown by a
+  real run on the `missing-artifact` fixture with a replayed script that edits the settings file: refused, the file
+  byte-identical, the next request carries the reason, the case ends `artifact_not_found`. **Rule: "the build
+  ignores this file" and "the fix may edit this file" are two walls; when the first is built, build the second and
+  tell the LLM.** Known, not fixed: a Maven settings file outside `.mvn/` can still be edited (the prompt says it
+  is not read); the reason is cut at 300 characters in the next request.
+
 ### Real-LLM runs
 - Real-LLM runs: provider `company` is the default (`config/default.yml`): `requests.post(LLM_BASE_URL,
   headers={Authorization: Bearer LLM_API_KEY}, json={model, messages, need_origin}, timeout)` in

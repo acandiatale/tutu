@@ -1348,6 +1348,10 @@ def _default_upgrade_versions() -> dict[str, str]:
     return {"org.jboss:jboss-vfs": ""}
 
 
+# Maven groupId 모양. 점으로 이은 낱말이고 낱말은 영문, 숫자, 밑줄, 하이픈이다
+_GROUP_ID_RE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+
+
 class UpgradeConfig(BaseModel):
     """사내 프레임워크를 Spring Boot를 지원하는 버전으로 올릴 때 쓰는 값을 담는 설정 클래스.
     프레임워크의 groupId는 올라온 프로젝트의 pom에서 읽는다. 규칙은 docs/FW-UPGRADE.md에 있다."""
@@ -1359,6 +1363,9 @@ class UpgradeConfig(BaseModel):
     min_version: str = ""
     # 회사 값. 프레임워크 XML 네임스페이스의 앞부분. 비우면 네임스페이스를 넣지 않고 확인 항목으로 남긴다
     xmlns_base: str = ""
+    # 회사 값. 프레임워크가 공식으로 배포되는 groupId. 비우면 프로젝트 pom에 선언된 groupId로 찾는다
+    # 다른 groupId로 선언한 프로젝트는 대상 버전을 이 groupId로 찾고, 올리면서 선언의 groupId도 이 값으로 바꾼다
+    group_id: str = ""
     # true면 올린 뒤의 빌드 오류를 다른 프로젝트처럼 고친다. framework.fix_loop와는 따로 둔 값이다
     fix_loop: bool = True
     # 프레임워크를 올리기 전에 실행할 레시피 세트. 비우면 그 프로젝트 종류의 전체 이관과 같은 세트를 쓴다
@@ -1374,6 +1381,23 @@ class UpgradeConfig(BaseModel):
         """따옴표 없이 쓴 정수 버전을 글자로 바꾼다. 소수는 설정 오류다. 값이 없으면 빈 값이다."""
         return "" if v is None else number_text(v, f"upgrade.{info.field_name}")
 
+    @field_validator("group_id", mode="before")
+    @classmethod
+    def _group_text(cls, v: Any) -> Any:
+        """groupId 값을 확인한다. 비어 있으면 빈 값이고, Maven groupId 모양이 아니면 설정 오류다.
+
+        A Maven group id here is dot-separated words of `A-Z a-z 0-9 _ -`: no whitespace, no leading, trailing or
+        doubled dot (docs/INTERFACES.md "v2.1z-ep")."""
+        if v is None:
+            return ""
+        if not isinstance(v, str):
+            raise ValueError("upgrade.group_id: write the framework's group id as text (e.g. com.example.fw)")
+        text = v.strip()
+        if text and not _GROUP_ID_RE.fullmatch(text):
+            raise ValueError(f"upgrade.group_id: '{text[:80]}' is not a Maven group id (words of letters, digits, "
+                             "'_' and '-' joined by single dots, no whitespace)")
+        return text
+
     def available(self) -> bool:
         """업그레이드를 쓸 수 있으면 True를 반환한다. ``enabled``이고 ``min_version``이 있어야 한다.
 
@@ -1386,7 +1410,8 @@ class UpgradeConfig(BaseModel):
         out = dict(self.rules or {})
         if self.xmlns_base.strip():
             out["xmlns"] = {**(out.get("xmlns") or {}), "base": self.xmlns_base.strip().rstrip("/")}
-        target = {k: v.strip() for k, v in (("version", self.version), ("min_version", self.min_version)) if v.strip()}
+        target = {k: v.strip() for k, v in (("version", self.version), ("min_version", self.min_version),
+                                            ("group_id", self.group_id)) if v.strip()}
         if target:
             out["upgrade"] = {**(out.get("upgrade") or {}), **target}
         return out

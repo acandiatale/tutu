@@ -15,6 +15,10 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
   arrive transitively, which an explicit version on each dependency would not; a
   version property whose name starts with a family prefix and that only the family uses (or nobody in the tree)
   is raised with it (a child overriding the framework parent's property);
+- with `upgrade.group_id` set (`Framework.official`) a family element declared under another group id is moved to
+  that group id in the same plan that raises its version, when `<official>:<artifactId>` is published at the
+  target (`_move_groups`, item `GROUP_CHANGED`); every "is published at the target" answer asks under the
+  official group id (`_Ctx.published`);
 - after P2 a family dependency's `<classifier>` is removed only when the target version's classifier jar exists in
   no repository of the set (every one answered) nor the local repository and the plain jar exists (item
   `CLASSIFIER_REMOVED`); otherwise it stays, with item `CLASSIFIER_KEPT` and a reason of `CLASSIFIER_REASONS`
@@ -68,6 +72,8 @@ from sbmig.fwupgrade.modules import (
     Framework,
     Tree,
     child,
+    configured_group,
+    dep_key,
     dependency_elements,
     family_prefix,
     family_prefixes,
@@ -169,11 +175,12 @@ def pom_bytes(ed: PomEditor) -> bytes:
 
 
 def core_published(summary: Summary, facts: PomFacts) -> bool:
-    """core 아티팩트에 대상 버전 릴리스가 있으면 True를 반환한다. 없으면 업그레이드를 멈춰야 한다."""
+    """core 아티팩트에 대상 버전 릴리스가 있으면 True를 반환한다. 없으면 업그레이드를 멈춰야 한다.
+    공식 groupId를 설정했으면 그 groupId로 묻는다."""
     if not summary.group_id or not summary.core:
         return False
     try:
-        return bool(facts.published(summary.group_id, summary.core))
+        return bool(facts.published(summary.release_group(), summary.core))
     except Exception:  # noqa: BLE001 - 조회 함수가 실패하면 릴리스가 없는 것으로 본다
         return False
 
@@ -186,7 +193,9 @@ class _Ctx:
         self.eds: dict[str, PomEditor] = {}
         self.items: list[Item] = []
         self.counts = {"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0,
-                       "classifiers_removed": 0, "classifiers_kept": 0}
+                       "classifiers_removed": 0, "classifiers_kept": 0, "groups_changed": 0}
+        # 공식 groupId로 옮긴 요소(id -> 요소). 요소를 붙잡아 두어야 id가 다른 요소에 다시 쓰이지 않는다
+        self.moved: dict[int, Any] = {}
         self._seen_items: set[tuple[str, str]] = set()
         # 이번 계획 뒤 대상 버전에 있는 계열 의존성 요소(명시 버전을 올렸거나 이미 대상 버전이다)
         self.at_target: list[tuple[str, Any]] = []
@@ -284,10 +293,17 @@ class _Ctx:
             self.items.append(Item(code, file, what))
 
     def published(self, g: str, a: str) -> bool:
+        """계열 아티팩트에 대상 버전 릴리스가 있는지 묻는다. 공식 groupId를 설정했으면 그 groupId로 묻는다."""
         try:
-            return bool(self.facts.published(g, a))
+            return bool(self.facts.published(self.fw.release_group(g), a))
         except Exception:  # noqa: BLE001
             return False
+
+    def group_of(self, rel: str, el: Any) -> str:
+        """의존성 요소의 groupId를 푼 값으로 반환한다. 공식 groupId로 옮긴 요소는 그 groupId다."""
+        if id(el) in self.moved:
+            return self.fw.official
+        return self.tree.resolve(rel, self.eds[rel].text_of(el, "groupId") or "")
 
     def managed(self, g: str, a: str) -> bool:
         try:
@@ -364,6 +380,7 @@ def _family(c: _Ctx) -> None:
             if fw.member(g, a):
                 rows.append((rel, el, g, a, ed.text_of(el, "version") or ""))
     raise_rows: list[tuple[str, Any, str, str, str]] = []
+    moving: list[tuple[str, Any, str, str, str]] = []       # (pom, 요소, 옛 g, a, 종류) 공식 groupId로 옮길 요소
     for rel, el, g, a, version in rows:
         if not version:
             continue                                  # 버전은 관리 항목이 정한다
@@ -379,9 +396,13 @@ def _family(c: _Ctx) -> None:
             if resolved == target:
                 # 이미 대상 버전이다. 글자까지 같아야 한다. 표기가 다르면 Maven이 찾는 파일 이름도 다르다
                 c.at_target.append((rel, el))
+                if fw.moves(g):
+                    moving.append((rel, el, g, a, "dependency"))
             continue                                  # 이미 대상 버전이거나 더 새 버전이면 낮추지 않는다
         raise_rows.append((rel, el, g, a, version))
         c.at_target.append((rel, el))
+        if fw.moves(g):
+            moving.append((rel, el, g, a, "dependency"))
     total = _refs(c.original_texts.values())
     raised = Counter(n for _r, _e, _g, _a, v in raise_rows if (n := property_ref(v)))
     changed: set[tuple[str, str]] = set()
@@ -442,17 +463,19 @@ def _family(c: _Ctx) -> None:
             c.item("REMOVED_MODULE", rel, f"{g}:{a}")
             continue
         top = c.top(rel)
-        if (top, g, a, typ, cls) in written or top not in c.eds:
+        wg = fw.release_group(g)                      # 다른 groupId로 선언했으면 관리 항목은 공식 groupId로 쓴다
+        if (top, wg, a, typ, cls) in written or top not in c.eds:
             continue
-        written.add((top, g, a, typ, cls))
+        written.add((top, wg, a, typ, cls))
         if not cls and typ == "jar":
-            c.eds[top].add_managed_dependency(GAV(group_id=g, artifact_id=a, version=target))
+            c.eds[top].add_managed_dependency(GAV(group_id=wg, artifact_id=a, version=target))
         else:
-            el = _add_managed_key(c.eds[top], g, a, target, typ, cls)
+            el = _add_managed_key(c.eds[top], wg, a, target, typ, cls)
             if el is not None:
                 c.at_target.append((top, el))         # 이 계획이 대상 버전으로 쓴 관리 항목이다
         c.counts["family_versions"] += 1
     # 프로젝트 밖의 부모가 프레임워크 계열이면 그 버전도 올린다
+    parents_moved: set[str] = set()
     for rel in sorted(c.eds):
         tp = tree.poms[rel]
         if tp.parent or tp.parent_gav is None:
@@ -466,9 +489,175 @@ def _family(c: _Ctx) -> None:
             continue
         resolved = tree.resolve(rel, v)
         if resolved and not _older(resolved, target):
+            if resolved == target and fw.moves(g):
+                parents_moved.add(rel)                # 이미 대상 버전이면 groupId만 옮긴다
             continue
+        if fw.moves(g):
+            parents_moved.add(rel)
         if c.eds[rel].set_parent_version(target):
             c.counts["family_versions"] += 1
+    if fw.official:
+        _move_groups(c, moving, parents_moved)
+
+
+# ---------------------------------------------------------------------------
+# P2와 함께: 다른 groupId로 선언한 계열 요소를 공식 groupId로 옮긴다
+# ---------------------------------------------------------------------------
+# GROUP_CHANGED 항목의 사유 코드. ``what``은 ``<사유>: <옛 g>:<a>``다. 사유가 없으면 ``<옛 g>:<a>``만 쓴다
+GROUP_REASONS = (
+    "merged",               # 옮기고 나니 같은 목록에 같은 선언이 있어 다른 쪽을 덮는 선언 하나만 남겼다
+    "duplicate",            # 옮기고 나니 같은 선언이 둘인데 scope, optional, exclusion이 달라 둘 다 두었다
+)
+# scope의 넓이. 넓은 scope가 좁은 scope를 덮는다. provided와 runtime은 서로 덮지 않는다
+_SCOPE_RANK = {"compile": 3, "provided": 2, "runtime": 2, "test": 1}
+
+
+def _move_groups(c: _Ctx, moving: list[tuple[str, Any, str, str, str]], parents_moved: set[str]) -> None:
+    """공식 groupId(설정 upgrade.group_id)와 다른 groupId로 선언한 계열 요소의 ``<groupId>``를 공식 groupId로 바꾼다.
+    - 버전을 올렸거나 이미 대상 버전인 요소와 프로젝트 밖의 계열 부모를 옮긴다
+    - 버전 없는 의존성은 버전을 정하는 관리 항목이나 부모가 옮겨질 때 함께 옮긴다
+    - ``<exclusion>``은 바꾸지 않는다. 제외된 쪽 라이브러리의 pom은 그대로 옛 좌표를 선언하기 때문이다
+    - groupId가 속성이면 그 속성을 쓰는 곳이 모두 옮겨질 때만 속성을 바꾸고, 아니면 요소에 값을 직접 쓴다
+    - 옮긴 뒤 같은 목록에 같은 키의 선언이 생기면 다른 쪽을 덮는 선언 하나만 남기고, 덮는 쪽이 없으면 둘 다 둔다
+
+    Called at the end of `_family`, so `moving` holds exactly the explicit-version elements P2 raised or found at
+    the target (a newer pin and a `REMOVED_MODULE` artifact are not moved) and `parents_moved` the poms whose
+    outside family parent P2 raised or found at the target. A version-less element follows what gives it its
+    version: the nearest same-key management entry of its in-tree chain (moved or not), else the chain top's
+    family parent, else the entry P2 wrote under the official group id (`unwritten_family_keys`, written when the
+    artifact is published). One `GROUP_CHANGED` item per moved element and pom (`<old g>:<a>`; `merged: <old
+    g>:<a>` when one of two equal-key declarations was deleted, `duplicate: <old g>:<a>` when both stay, see
+    `_covers`); count `groups_changed` per element. An `<exclusion>` is never edited: it names what the excluded
+    dependency's own pom declares, and that pom does not change."""
+    tree, fw = c.tree, c.fw
+    targets: list[tuple[str, Any, str, str, str]] = list(moving)
+    moved_ids = {id(el) for _r, el, _g, _a, _k in moving}
+    # 버전 있는 관리 항목(체인의 같은 키를 찾는 데 쓴다)
+    managed_rows: dict[str, list[tuple[tuple[str, str, str, str], Any]]] = {}
+    for rel in sorted(c.eds):
+        for el, managed in dependency_elements(c.eds[rel].root):
+            if managed and text(el, "version"):
+                managed_rows.setdefault(rel, []).append((dep_key(tree, rel, el), el))
+    for rel in sorted(c.eds):
+        for el, _managed in dependency_elements(c.eds[rel].root):
+            if text(el, "version"):
+                continue
+            key = dep_key(tree, rel, el)
+            g, a = key[0], key[1]
+            if not fw.member(g, a) or not fw.moves(g):
+                continue
+            chain = tree.chain(rel)
+            hit = None
+            for q in chain:
+                hit = next((m for k, m in managed_rows.get(q, []) if k == key), None)
+                if hit is not None:
+                    break
+            if hit is not None:
+                move = id(hit) in moved_ids
+            else:
+                top = tree.poms.get(chain[-1]) if chain else None
+                pg = top.parent_gav if top is not None else None
+                if pg is not None and fw.member(tree.resolve(top.path, pg[0]), tree.resolve(top.path, pg[1])):
+                    move = top.path in parents_moved
+                else:
+                    move = c.published(g, a)          # P2가 공식 groupId로 관리 항목을 썼다
+            if move:
+                targets.append((rel, el, g, a, "dependency"))
+    for rel in sorted(parents_moved):
+        el = c.eds[rel].child(c.eds[rel].root, "parent")
+        tp = tree.poms[rel]
+        if el is not None and tp.parent_gav is not None:
+            targets.append((rel, el, tree.resolve(rel, tp.parent_gav[0]) or tp.parent_gav[0],
+                            tree.resolve(rel, tp.parent_gav[1]) or tp.parent_gav[1], "parent"))
+    if not targets:
+        return
+    total = _refs(c.original_texts.values())
+    uses = Counter(n for rel, el, _g, _a, _k in targets
+                   if (n := property_ref(c.eds[rel].text_of(el, "groupId") or "")))
+    changed: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+    gone: dict[int, Any] = {}                         # 겹쳐서 지운 요소. 붙잡아 두어 id가 다시 쓰이지 않게 한다
+    for rel, el, g, a, kind in targets:
+        ed = c.eds[rel]
+        if id(el) in c.moved or id(el) in gone:
+            continue
+        name = property_ref(ed.text_of(el, "groupId") or "")
+        where = tree.defining_pom(rel, name) if name else ""
+        if name and where and where in c.eds and total.get(name, 0) == uses.get(name, 0):
+            if (where, name) not in changed:
+                c.eds[where].set_property(name, fw.official)
+                changed.add((where, name))
+        else:
+            node = ed.child(el, "groupId")
+            if node is None:
+                continue
+            for k in list(node):
+                node.remove(k)
+            node.text = fw.official
+        c.moved[id(el)] = el
+        c.counts["groups_changed"] += 1
+        what = safe_coordinate(g, a)
+        twin = _moved_twin(c, rel, el, a) if kind == "dependency" else None
+        if twin is not None:
+            if _covers(c, rel, twin, el):
+                drop, reason = el, "merged"           # 남는 선언이 옮긴 선언을 덮는다
+            elif _covers(c, rel, el, twin):
+                drop, reason = twin, "merged"         # 옮긴 선언이 다른 쪽을 덮는다
+            else:
+                drop, reason = None, "duplicate"      # 어느 쪽도 다른 쪽을 덮지 않는다. 둘 다 두고 알린다
+            if drop is not None:
+                c.forget_version(ed, drop)
+                _remove_dependency(ed, drop)
+                gone[id(drop)] = drop
+            what = f"{reason}: {what}" if what else reason
+        if (rel, what) not in seen:
+            seen.add((rel, what))
+            c.items.append(Item("GROUP_CHANGED", rel if safe_name(rel.replace(" ", "_")) else "", what))
+
+
+def _moved_twin(c: _Ctx, rel: str, el: Any, a: str) -> Any:
+    """옮긴 요소와 같은 키(groupId, artifactId, type, classifier)의 다른 선언이 같은 목록에 있으면 그 요소를 반환한다.
+    없으면 None이다."""
+    ed, tree = c.eds[rel], c.tree
+
+    def key(e: Any) -> tuple[str, str, str, str]:
+        return (c.group_of(rel, e), tree.resolve(rel, ed.text_of(e, "artifactId") or ""),
+                tree.resolve(rel, ed.text_of(e, "type") or "") or "jar",
+                tree.resolve(rel, ed.text_of(e, "classifier") or "") or (ed.text_of(e, "classifier") or "").strip())
+    parent = el.getparent()
+    mine = key(el)
+    if mine[1] != a:
+        return None
+    return next((other for other in (ed.children(parent) if parent is not None else [])
+                 if other is not el and ed.local_name(other) == "dependency" and key(other) == mine), None)
+
+
+def _covers(c: _Ctx, rel: str, a_el: Any, b_el: Any) -> bool:
+    """선언 A가 선언 B를 덮으면 True를 반환한다. 버전은 보지 않는다.
+    - A의 scope가 B와 같거나 더 넓어야 한다
+    - B가 optional이 아니면 A도 optional이 아니어야 한다
+    - A의 exclusion이 B의 exclusion에 모두 들어 있어야 한다
+
+    Scope order: compile (also the empty default) covers provided, runtime and test; provided and runtime each
+    cover test and not each other; any other scope (system, import) covers only itself."""
+    ed, tree = c.eds[rel], c.tree
+
+    def val(e: Any, name: str) -> str:
+        raw = (ed.text_of(e, name) or "").strip()
+        return (tree.resolve(rel, raw) or raw).strip().lower()
+
+    def excl(e: Any) -> frozenset[tuple[str, str]]:
+        return frozenset((tree.resolve(rel, ed.text_of(x, "groupId") or "") or (ed.text_of(x, "groupId") or ""),
+                          tree.resolve(rel, ed.text_of(x, "artifactId") or "") or (ed.text_of(x, "artifactId") or ""))
+                         for x in ed.children(ed.child(e, "exclusions"), "exclusion"))
+    sa, sb = val(a_el, "scope") or "compile", val(b_el, "scope") or "compile"
+    if sa != sb:
+        ra, rb = _SCOPE_RANK.get(sa), _SCOPE_RANK.get(sb)
+        if ra is None or rb is None or ra <= rb:
+            return False
+    if val(a_el, "optional") == "true" and val(b_el, "optional") != "true":
+        return False
+    return excl(a_el) <= excl(b_el)
 
 
 # ---------------------------------------------------------------------------
@@ -523,7 +712,7 @@ def _plain_twin(c: _Ctx, rel: str, el: Any, g: str, a: str) -> Any:
     for other in ed.children(parent) if parent is not None else []:
         if other is el or ed.local_name(other) != "dependency" or (ed.text_of(other, "classifier") or "").strip():
             continue
-        og = c.tree.resolve(rel, ed.text_of(other, "groupId") or "")
+        og = c.group_of(rel, other)
         oa = c.tree.resolve(rel, ed.text_of(other, "artifactId") or "")
         otype = c.tree.resolve(rel, ed.text_of(other, "type") or "") or "jar"
         if (og, oa, otype) == (g, a, "jar"):
@@ -582,7 +771,7 @@ def _classifiers(c: _Ctx) -> None:
             raw = (ed.text_of(el, "classifier") or "").strip()
             if not raw:
                 continue
-            g = tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            g = c.group_of(rel, el)
             a = tree.resolve(rel, ed.text_of(el, "artifactId") or "")
             if not g or not a or not fw.member(g, a) or f"{g}:{a}" in c.removed_modules:
                 continue
@@ -1322,6 +1511,39 @@ NOT_WEB_REASONS = (
 )
 
 
+def _extra_members(tree: Tree, fw: Framework, facts: PomFacts) -> frozenset[tuple[str, str]]:
+    """선언된 groupId도 공식 groupId도 아닌 groupId로 선언한 계열 이름의 아티팩트 가운데 공식 groupId에 대상 버전이
+    있는 것을 (g, a)로 반환한다. 공식 groupId를 설정하지 않았으면 빈 값이다.
+
+    Such an element (`com.example.sys:example-fw-web` beside a core under the official group id) is then family
+    for the whole plan: P2 raises it, `_move_groups` moves it, P2c and the parent rule see it, and the planned
+    poms read again (`pipeline._raised_modules`) find it under the official group id. One not published under
+    the official group id stays out of the family: it may be a team's own library with a similar name, and it
+    gets no item, as before. Dependencies, management entries (profiles included) and `<parent>`; never an
+    `<exclusion>`."""
+    if not fw.official or not fw.group_id:
+        return frozenset()
+    seen: set[tuple[str, str]] = set()
+    for rel in sorted(tree.poms):
+        tp = tree.poms[rel]
+        pairs = [(tree.resolve(rel, text(el, "groupId")), tree.resolve(rel, text(el, "artifactId")))
+                 for el, _m in dependency_elements(tp.root)]
+        if tp.parent_gav is not None:
+            pairs.append((tree.resolve(rel, tp.parent_gav[0]), tree.resolve(rel, tp.parent_gav[1])))
+        seen.update((g, a) for g, a in pairs if g and a and g not in (fw.group_id, fw.official))
+    out: set[tuple[str, str]] = set()
+    for g, a in sorted(seen):
+        if not fw.name_matches(g, a):
+            continue
+        try:
+            ok = bool(facts.published(fw.official, a))
+        except Exception:  # noqa: BLE001 - 조회 함수가 실패하면 릴리스가 없는 것으로 본다
+            ok = False
+        if ok:
+            out.add((g, a))
+    return frozenset(out)
+
+
 def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generated_root: str = "") -> PomPlan:
     """업그레이드에서 바뀌는 pom의 새 바이트를 만든다. 바뀐 pom만 ``files``에 담는다. 파일에는 쓰지 않는다.
     - 올릴 것이 없는 프로젝트면 빈 계획을 반환한다
@@ -1334,15 +1556,16 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
     The generated root is not in the tree (``modules.read_tree``), so every rule that acts on "the pom whose
     parent is not in the tree" acts on the top pom it lists (docs/INTERFACES.md "v2.1z-co")."""
     plan = PomPlan(counts={"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0,
-                           "classifiers_removed": 0, "classifiers_kept": 0})
+                           "classifiers_removed": 0, "classifiers_kept": 0, "groups_changed": 0})
     if not summary.framework or not summary.upgradable or not summary.group_id:
         return plan
     if not core_published(summary, facts):
-        plan.items.append(Item("REMOVED_MODULE", "", f"{summary.group_id}:{summary.core}"))
+        plan.items.append(Item("REMOVED_MODULE", "", f"{summary.release_group()}:{summary.core}"))
         return plan
     tree = read_tree(Path(root), rules, generated_root)
     fw = Framework(group_id=summary.group_id, core=summary.core, prefix=family_prefix(summary.core),
-                   prefixes=family_prefixes(rules), own=own_artifacts(tree))
+                   prefixes=family_prefixes(rules), own=own_artifacts(tree), official=configured_group(rules))
+    fw.extra = _extra_members(tree, fw, facts)
     c = _Ctx(tree, rules, facts, fw)
     c.items.extend(tree.problems)
     originals: dict[str, bytes] = {}
@@ -1389,6 +1612,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
 __all__ = [
     "CLASSIFIER_REASONS",
     "COMPILER",
+    "GROUP_REASONS",
     "MAX_CLASSIFIER_CHECKS",
     "NOT_WEB_REASONS",
     "RESOURCES_PLUGIN",

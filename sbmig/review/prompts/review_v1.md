@@ -143,6 +143,9 @@ file / screen / job (`<verify>운영자 확인: …</verify>`). Otherwise leave 
 Fix rules:
 - Change build files only (pom.xml files and Maven configuration). Never edit, move, create or delete Java / JSP
   sources or resources — the agent refuses such edits and restores the project if a change touches them.
+- Never edit a `.mvn/` folder: edits there are refused, because the builds of this run do not read that folder or any
+  Maven settings file of the project (repository access comes from the server's settings), so an artifact the
+  repositories do not serve cannot be fixed there.
 - Keep every change minimal. Never invent coordinates or versions.
 - Dependency versions: never raise a dependency's major version or replace a library in the review; prefer the
   parent-managed release (omit `version`); never re-pin what "What the restructure did" decided. If a critical issue

@@ -1682,6 +1682,7 @@ UPGRADE_COUNTS_KO = (
     ("mapping_orders", "순서(order)를 정해 준 주소 매핑 Bean"),
     ("classifiers_removed", "지운 프레임워크 jar 구분자(classifier)"),
     ("classifiers_kept", "확인이 필요해 그대로 둔 프레임워크 jar 구분자(classifier)"),
+    ("groups_changed", "공식 groupId로 바꾼 프레임워크 선언"),
 )
 # 확인 항목 묶음. (코드, 제목, 무슨 뜻이고 무엇을 하면 되는지 한 문장). 이 순서대로 보여 준다
 UPGRADE_GROUPS_KO = (
@@ -1704,6 +1705,10 @@ UPGRADE_GROUPS_KO = (
     ("CLASSIFIER_REMOVED", "지운 프레임워크 jar 구분자(classifier)",
      "새 버전의 이 프레임워크 아티팩트는 구분자 없이 배포되어(구분자가 붙은 jar는 어느 저장소에도 없고 붙지 않은 jar는 "
      "있습니다) `<classifier>` 요소를 지웠습니다. 프로젝트에 필요한 jar가 구분자 없는 jar인지 확인해 주세요."),
+    ("GROUP_CHANGED", "프레임워크 공식 groupId로 바꾼 의존성",
+     "이 프로젝트는 프레임워크를 다른 groupId로 선언하고 있었습니다. 새 버전은 프레임워크의 공식 groupId로 배포되어, "
+     "버전을 올리면서 아래 선언의 `<groupId>`도 함께 바꿨습니다. 예전 groupId의 jar가 자체 수정본이었다면 그 수정 내용은 "
+     "새 버전에 없으니 담당자와 확인해 주세요."),
     ("DATASOURCE_KEPT", "XML에 그대로 둔 DB 연결",
      "DB 연결 Bean을 `spring.datasource` 설정으로 옮기지 못해 XML에 그대로 두었으니, 항목마다 적은 이유를 보고 DB 연결이 "
      "예전처럼 되는지 확인해 주세요."),
@@ -1765,6 +1770,9 @@ UPGRADE_REASONS_KO: dict[str, str] = {
                     "않았거나, 확인 개수 상한을 넘은 경우)"),
     "no-plain-jar": "새 버전에서 찾지 못한 파일(구분자가 붙지 않은 jar도 없는 경우)",
     "unresolved": "구분자에 프로젝트에서 값을 찾지 못한 속성이 있는 의존성",
+    # 공식 groupId로 옮긴 선언(pomplan.GROUP_REASONS)
+    "merged": "바꾼 뒤 같은 선언이 둘이 되어 다른 쪽을 포함하는 선언 하나만 남긴 선언",
+    "duplicate": "바꾼 뒤 같은 선언이 둘인데 scope, optional, exclusion이 서로 달라 둘 다 두었습니다. 하나를 지워 주세요",
     NEAR_TEMPLATE: "Spring Boot 설정으로 바꾸지 못한 이유: {why}({names}). 설정 파일을 그대로 옮겨 불러옵니다.",
     "near:several-mappings": "주소 매핑 Bean이 여럿",
     "near:mapping-property": "주소 매핑 Bean에 옮길 수 없는 속성이 있음",
@@ -2081,6 +2089,7 @@ UPGRADE_NAMES_KO = {
     "PARENT_KEPT": "부모 pom", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
     "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용", "TX_MANAGERS": "트랜잭션 관리자",
     "CLASSIFIER_REMOVED": "아티팩트와 구분자", "CLASSIFIER_KEPT": "파일",
+    "GROUP_CHANGED": "예전 선언",
 }
 XMLNS_KINDS_KO = {"service": "서비스 XML 파일", "query": "SQL 파일"}
 

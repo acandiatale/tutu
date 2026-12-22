@@ -16,8 +16,9 @@ from .test_fix_script_context import big_java, case, errs_for, sctx
 
 F = "app/src/main/java/a/D0.java"
 # sha256 of the full-scope system prompt as rendered by `load_script_prompts("v1")` before the reduced-scope variant was
-# added (TargetConfig defaults, no extra imports). Change it only when the full prompt is changed on purpose.
-FULL_SYSTEM_SHA256 = "8a6d4b4b33875339d4e1f6288ccd4cfb1b59c7d4dea7002b9298e31b42bb4d0a"
+# added (TargetConfig defaults, no extra imports). Change it only when the full prompt is changed on purpose (last:
+# the helper API rules sentence gained the `.mvn/` write refusal).
+FULL_SYSTEM_SHA256 = "272de4e79505b0b36549e449c017f0e89a2bde00af100ab9f282b6dc4727b7a2"
 SCOPE_FACTS = ["this run: Java 21 and javax.* to jakarta.* only",
                "framework artifact com.example.fw:example-fw-core 1.2.0 (direct: pom.xml) — never change its version, "
                "never remove or replace it"]
@@ -135,8 +136,9 @@ def test_verify_guide_prompt_target_follows_the_scope(cfg):
 
 
 def test_only_a_conversion_rollback_reason_is_shown_among_previous_attempts():
-    """The previous-attempt line of a script / edits attempt never showed apply errors; a converted run's rollback
-    reason is the one exception (no other run writes that prefix, so their prompts stay as they were)."""
+    """The previous-attempt line of a script / edits attempt shows no apply errors but two: a converted run's rollback
+    reason (no other run writes that prefix, so their prompts stay as they were) and, since v2.1z-ep, the reason of
+    edits refused before running (`edits rejected:`, tests/fix/test_edits_refusal_shown.py)."""
     from sbmig.core.models import FixAttempt, Phase
     from sbmig.fix.context import CONVERSION_GUARD_PREFIX, summarize_script_attempt
     plain = FixAttempt.model_construct(id="a1", phase=Phase.VERIFY, iteration=1, script_mode="new",

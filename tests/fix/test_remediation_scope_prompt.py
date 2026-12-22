@@ -67,9 +67,9 @@ REFUSED_IN_REMEDIATION = (
 
 # sha256 of the jdk-jakarta system prompts as the template rendered them before the `remediation` scope was added
 # (no extra imports, Java 21; the second one with an upgrade to 2.0.0 on Boot 3.5.0). The full one is pinned in
-# tests/fix/test_prompt_scope.py.
-REDUCED_SHA256 = {None: "d41ee1ddcd8ebaff883133614270ff0b926b994343fccf4ddf6aeb349eb29342",
-                  ("2.0.0", "3.5.0"): "449b9c14ab0516ef7e046db5f720f96a2bac1e6f6f2d421cfe3303eefa54d713"}
+# tests/fix/test_prompt_scope.py. Re-pinned when the helper API rules sentence gained the `.mvn/` write refusal.
+REDUCED_SHA256 = {None: "ff8ff92f55365a70615ff98fb32f8b960f56a035793329aec14e952c99d0a2fb",
+                  ("2.0.0", "3.5.0"): "32446f5123240d5bb809cb71e297a469416f66a426d521db7efa4539597cd99f"}
 
 
 def test_the_reduced_system_prompts_are_byte_identical():
