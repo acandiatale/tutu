@@ -729,6 +729,11 @@ def test_card_after_an_applied_upgrade():
                        ("end", {"state": "finished", "success": False}))
     assert "빌드는 통과하지 않았고, 남은 빌드 오류는 보고서에 있습니다. 직접 확인할 항목 4건은 보고서에 있습니다." in body
     assert "오류와 직접 확인할 항목" not in body
+    # the build passed but the run is not a success (for example a hollow reactor): the box does not say the build failed
+    head, body = _card(("up", {**_V, "state": "upgraded", "items_total": 4, "ended": "", "built": True}),
+                       ("end", {"state": "finished", "success": False, "build_passed": True}))
+    assert "빌드가 통과했습니다. 직접 확인할 항목 4건은 보고서에 있습니다." in body
+    assert "통과하지 않았" not in body and "남은 빌드 오류" not in body
     head, body = _card(("up", {**_V, "state": "upgraded", "ended": "", "built": True}),
                        ("end", {"state": "finished", "success": True}))
     assert "빌드가 통과했습니다." in body and "수정합니다" not in body

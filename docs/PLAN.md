@@ -2993,3 +2993,17 @@ Contract: `docs/INTERFACES.md` "v2.1z-eq"; notes: the follow-up bullets in `docs
 | Review | No separate reviewer for this small increment: each implementer ran a real `sbmig run` (the classifier removed, exit 0, build ok, the final pom without it; a script rewriting every pom refused, the left-out pom's sha1 equal in the input, the run folder and `result.zip`, the reason and the scope line in the requests), and the PM read the diffs |
 | Known not fixed | The structure review's prompt does not name the left-out poms (its edits are discarded after the fact). The verify-guide request does not carry the line. The reduced and upgrade ways were not run for the guard (same loop object, read from the code). Why the company's repositories do not give the clean answer to P2c is not known |
 | Tests | New `tests/fwupgrade/test_pomplan_drop_classifier.py` (27 unit tests and 1 with real Maven: after the plan Maven resolves the plain jar) and `tests/loop/test_left_out_pom_guard.py` (the real runner and `apply_edits`); report rows in both layouts; no pinned prompt hash moved. Whole suite: 20767 passed, 2 skipped |
+
+## Status — 2026-12-22, the upgrade box of the page says the build passed when it did (v2.1z-er)
+
+The user sent a photo of a finished framework-upgrade run and asked "이거 지금 소스 이관을 못한거야?". The run was a
+hollow reactor (`hollow-reactor`: the modules hold no sources, the sources are in a folder no module compiles): the
+title said 「빌드는 통과했지만 소스가 이관되지 않았습니다」 and the status carried `build_passed: true`, while the
+framework box on the same page said 「빌드는 통과하지 않았고, 남은 빌드 오류는 보고서에 있습니다」. The box read
+`success` as "the build passed".
+
+| Part | State |
+|---|---|
+| The box | Done. `setFwEnd` keeps `build_passed` of the finished status, and the box says 「빌드가 통과했습니다.」 when the build passed although the run is not a success. A failed build reads as before |
+| The question itself | Answered, not built: yes, the sources outside the modules were not converted. The step that moves such sources into the module and proves the as-is artifact equal (`normalize_step`) runs only in the full migration (`wanted`: not in a reduced-scope run, which the upgrade way is), so a framework project of this layout ends like this. Asked the user how the module's pom brings the outside folder in before designing it for the upgrade way |
+| Tests | One more case in `tests/web/test_framework_mode_upgrade.py` (the page's script under Node) |
