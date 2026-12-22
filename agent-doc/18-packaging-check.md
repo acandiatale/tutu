@@ -39,7 +39,7 @@ Maven 호출은 모두 합쳐 `packaging_check.max_asis_builds`번까지다. 버
 
 ### 원래 빌드용 JDK (`build.asis_java_home`)
 
-Java 6, 7 수준의 프로젝트는 JDK 21에서 하나도 컴파일되지 않아 목록에 클래스가 없고, 정규화도 거절된다. `build.asis_java_home`에
+Java 6, 7 수준의 프로젝트는 JDK 21에서 하나도 컴파일되지 않아 목록에 클래스가 없다. `build.asis_java_home`에
 JDK(예: JDK 8, 빌드 이미지의 `/opt/java8`)를 주면 원래 빌드 두 가지(이 비교의 원래 빌드, 정규화의 증명 빌드)만 그 JDK로 한다.
 
 - 프로젝트의 Java 수준이 그 JDK 메이저 이하이거나 적혀 있지 않을 때만 쓴다. 수준은 분석이 pom마다 읽은 값
@@ -54,6 +54,10 @@ JDK(예: JDK 8, 빌드 이미지의 `/opt/java8`)를 주면 원래 빌드 두 �
   `sbmig.log`에 WARNING을 남기고 복사본을 새로 만들고
   위의 JDK 21 단계(기본, `unpinned`, `skipped`)를 그대로 한다. 이 한 번은 `max_asis_builds`에 세지 않는다. JDK 21 단계가 설정이
   없을 때와 같은 횟수를 갖게 하려는 것이다. 시간 상한은 함께 쓴다.
+  그 JDK의 빌드가 산출물은 만들었는데 컴파일만 못 했고 JDK 21 단계도 실패하거나 컴파일하지 못하면, 그 JDK의 목록을 쓴다.
+  프로젝트가 정한 플러그인 버전으로 만든 산출물이기 때문이다(INFO 한 줄, `asis_from: asis_home`). 증명 빌드도 같은 JDK로 한다.
+  같은 복사본에서 두 번째 이후로 돈 빌드의 로그에 war 플러그인의 `deleting outdated resource` 줄이 있으면 목록에
+  `outdated_deleted`(수와 이름)를 남긴다. 다른 빌드 단계가 `WEB-INF/lib`에 넣은 파일이 그 산출물에서 빠졌다는 뜻이다.
 - 정규화의 증명 빌드는 첫 목록을 만든 JDK로만 한다. 그 JDK에서 실패하면 JDK 21로 넘어가지 않고 증명 실패다(클래스를 바이트로 비교한다).
 - `packaging.asis_jdk`와 저널 `packaging_check`의 `asis_jdk`가 목록을 만든 JDK 메이저다. `asis_from`은 목록이 그 설정의
   JDK에서 왔으면 `asis_home`, 이관 JDK에서 왔으면 `migration`이고, `migration_jdk`는 실행의 이관 JDK다(설정이 없거나 쓸 수
@@ -211,9 +215,14 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 `normalize: <모듈> builds from its own folders`). 클래스의 원래 파일은 모듈의 원래 빌드가 컴파일하던 소스 폴더 아래의 파일이다.
 후보가 여럿인데 하나로 정해지지 않으면 옮기지 않는다. pom에서는 모듈 밖에서 읽던 것(컴파일 실행, 읽는 antrun 실행, build-helper,
 `sourceDirectory`, `resources`, war 설정)을 지운다. 지우면 더는 컴파일하지 않는 소스 폴더의 java 파일이 원래 산출물 목록의
-어떤 클래스와도 이어지지 않으면 옮기지 않는다. 그 실행의 `<excludes>` / `<includes>`가 뺀 파일은 세지 않는다(그 자리에 남는다).
-원래 빌드 로그에 컴파일 오류가 있으면 첫 오류(프로젝트 기준 경로와 메시지)와 할 일을, 없으면 사실만(그 폴더에서 클래스가 하나도
-나오지 않았다, 또는 그 파일이 같은 이름의 클래스를 만들지 않았다) 한 줄로 알린다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
+어떤 클래스와도 이어지지 않을 때는 원래 빌드 로그를 본다. 그 실행의 `<excludes>` / `<includes>`가 뺀 파일은 세지 않는다(그 자리에 남는다).
+로그에 컴파일 오류가 있으면(`normalize.uncompiled: true`, 기본) 그 java 파일을 컴파일 소스 폴더 기준 경로 그대로
+`src/main/java`로 옮기고, 그 모듈의 클래스는 증명에서 양쪽 모두 비교하지 않는다. 오류가 있는 javac는 파일 순서에 따라 클래스를
+일부만 쓰기 때문이다. 클래스가 아닌 항목은 그대로 비교한다. 기록 종류 `uncompiled-sources`와 저널 `layout_normalized`의
+`uncompiled`, `compile_error`에 남고, 두 보고서가 올린 그대로는 컴파일되지 않았다는 것과 첫 오류, 옮긴 수를 알린다.
+설정이 `false`면 옮기지 않고 첫 오류와 할 일을 한 줄로 알린다. 로그에 오류가 없으면 설정과 상관없이 옮기지 않고 사실만(그 폴더에서 클래스가 하나도
+나오지 않았다, 또는 그 파일이 같은 이름의 클래스를 만들지 않았다) 알린다. 첫 목록에 `outdated_deleted`가 있으면 컴파일 여부와
+상관없이 아무것도 옮기지 않는다. 그 산출물은 프로젝트의 빌드가 만드는 것과 다르기 때문이다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
 값이 있으면 옮기지 않는다. 단, 파일 거르기 설정(`<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>`)은
 옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이고, 플러그인 설정으로 옮기면 재구성이 합친 다른 모듈의 소스까지 거른다.
 경로에 백틱이 있으면 더 긴 백틱으로 감싸 쓴다(`normalize.cs`). 모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어

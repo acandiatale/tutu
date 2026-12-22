@@ -265,12 +265,15 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
                        tracked: Callable[[list[str]], set[str]] | None = None,
                        ignored: Callable[[list[str]], set[str]] | None = None,
                        java_files: Iterable[str] | None = None,
-                       class_roots: Callable[[str], list[str] | None] | None = None) -> Plan | None:
+                       class_roots: Callable[[str], list[str] | None] | None = None,
+                       uncompiled: Iterable[tuple[str, str]] | None = None) -> Plan | None:
     """원래 산출물 목록에서 정규화 계획을 만든다. 대상 모듈이 없으면 None을 반환한다.
     하지 않을 이유가 있으면 그 한 줄로 Refused를 던진다.
     ``tracked``는 git이 추적하는 경로를, ``ignored``는 git이 무시하는 경로를 돌려준다.
     ``java_files``와 ``class_roots``(모듈 폴더를 받아 원래 빌드가 컴파일하는 소스 폴더를 돌려준다)가 있으면
-    클래스의 원래 소스가 하나로 정해지는지도 본다."""
+    클래스의 원래 소스가 하나로 정해지는지도 본다.
+    ``uncompiled``는 원래 빌드가 컴파일하지 못한 (java 파일, 소스 폴더)다. 소스 폴더 아래 경로 그대로 모듈의
+    ``src/main/java``로 옮기고, 다른 파일과 같은 검사를 거친다."""
     root = Path(root)
     groups = candidate_entries(listing, artifact_modules, is_outside_build=is_outside_build,
                                exists=lambda p: (root / p).is_file())
@@ -331,6 +334,22 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
                                target_root=posixpath.join(module, STANDARD[kind]) if matched
                                else posixpath.dirname(target),
                                tail=tail if matched else posixpath.basename(src)))
+    # 컴파일되지 않은 소스는 목록에 클래스가 없다. 컴파일러의 소스 폴더 아래 경로로 자리를 정한다
+    for src, src_root in sorted(set(uncompiled or ())):
+        if (root / src).is_symlink():
+            raise Refused(f"{cs(src)} is a symbolic link")
+        tail = src[len(src_root):].lstrip("/") if src_root else src
+        if _safe_rel(tail) is None:
+            raise Refused(f"{cs(src)} has a path that cannot be placed")
+        target = posixpath.join(module, STANDARD["class"], tail)
+        prev = by_target.get(target)
+        if prev is not None:
+            if prev[0] != src:
+                raise Refused(f"{cs(prev[0])} and {cs(src)} would both go to {cs(target)}")
+            continue
+        by_target[target] = (src, {})
+        plan.moves.append(Move(op="copy", source=src, target=target, kind="class", entry="", source_root=src_root,
+                               target_root=posixpath.join(module, STANDARD["class"]), tail=tail))
     # 대소문자만 다른 대상은 대소문자를 구분하지 않는 파일 시스템에서 한 파일이 된다
     folded: dict[str, str] = {}
     for t in sorted(by_target):
@@ -1142,25 +1161,28 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
 SOURCE_COPIES = "source-copies"
 
 
-def java_split(listing: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def java_split(listing: dict[str, Any], uncompiled: Iterable[str] = ()
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """목록의 클래스패스 java 파일(``java_sources``)을 (소스 사본, 보통 파일)로 나눠 반환한다.
-    소스 사본은 같은 산출물의 클래스가 그 파일에서 컴파일된 java 파일이다. 나머지는 보통 리소스 파일이다."""
+    소스 사본은 같은 산출물의 클래스가 그 파일에서 컴파일된 java 파일이다. 나머지는 보통 리소스 파일이다.
+    ``uncompiled``는 원래 빌드가 컴파일하지 못한 소스다. 그 파일도 소스 사본으로 본다."""
     compiled = {(str(e.get("artifact") or ""), str(e.get("source") or "")) for e in listing.get("entries") or []
                 if isinstance(e, dict) and e.get("kind") == "class" and e.get("source")}
+    loose = set(uncompiled)
     copies: list[dict[str, Any]] = []
     plain: list[dict[str, Any]] = []
     for r in listing.get("java_sources") or []:
         if not isinstance(r, dict):
             continue
         src = str(r.get("source") or "")
-        (copies if src and (str(r.get("artifact") or ""), src) in compiled else plain).append(r)
+        (copies if src and ((str(r.get("artifact") or ""), src) in compiled or src in loose) else plain).append(r)
     return copies, plain
 
 
-def with_java(listing: dict[str, Any]) -> dict[str, Any]:
+def with_java(listing: dict[str, Any], uncompiled: Iterable[str] = ()) -> dict[str, Any]:
     """정규화가 계획하고 증명할 목록을 반환한다. 소스 사본이 아닌 클래스패스 java 파일을 리소스 항목으로 넣는다.
     원래 목록은 바꾸지 않는다. 소스 사본은 어느 쪽에도 넣지 않는다."""
-    _copies, plain = java_split(listing)
+    _copies, plain = java_split(listing, uncompiled)
     if not plain:
         return listing
     out = dict(listing)
@@ -1168,14 +1190,15 @@ def with_java(listing: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def proof_listing(listing: dict[str, Any]) -> dict[str, Any]:
+def proof_listing(listing: dict[str, Any], uncompiled: Iterable[str] = ()) -> dict[str, Any]:
     """정규화가 계획하고 증명할 목록을 반환한다. ``with_java``에 더해, WAR의 ``WEB-INF/lib``에 든 jar 가운데 올린
     파일과 바이트가 같은 것(``lib_files``)을 웹 파일 항목으로 넣는다. 원래 목록은 바꾸지 않는다.
+    ``uncompiled``(원래 빌드가 컴파일하지 못한 소스)의 java 파일은 리소스 항목으로 넣지 않는다.
 
     Such a jar is a file the removed copy carried (an antrun `lib/**` include), not a library Maven resolved: it is
     moved to `src/main/webapp/WEB-INF/lib/<name>` and compared by its bytes both ways like any page. A jar no upload
     file matches stays a library (never in `lib_files`)."""
-    out = with_java(listing)
+    out = with_java(listing, uncompiled)
     libs = [r for r in listing.get("lib_files") or [] if isinstance(r, dict)]
     if not libs:
         return out
@@ -1185,7 +1208,8 @@ def proof_listing(listing: dict[str, Any]) -> dict[str, Any]:
 
 
 def source_copies(listing: dict[str, Any], module: str, limit: int = 20) -> dict[str, Any] | None:
-    """모듈 산출물의 소스 사본을 기록 한 줄로 반환한다(수와 앞의 이름). 없으면 None이다."""
+    """모듈 산출물의 소스 사본을 기록 한 줄로 반환한다(수와 앞의 이름). 없으면 None이다.
+    컴파일하지 못한 소스의 사본은 넣지 않는다. 그 사본은 ``uncompiled_record``가 센다."""
     copies = [r for r in java_split(listing)[0] if str(r.get("module") or "") == module]
     if not copies:
         return None
@@ -1251,18 +1275,70 @@ def source_copies_line(rec: dict[str, Any]) -> str:
     return line
 
 
+UNCOMPILED = "uncompiled-sources"
+
+
+def uncompiled_record(files: Iterable[str], error: str, limit: int = 20, listing: dict[str, Any] | None = None,
+                      module: str = "") -> dict[str, Any]:
+    """원래 빌드가 컴파일하지 못해 소스 폴더 기준으로 옮긴 소스를 기록 한 줄로 반환한다(수, 첫 오류, 앞의 이름).
+    ``listing``이 있으면 모듈 산출물이 그 소스의 사본으로 담던 java 파일 수(``copies``)도 센다."""
+    names = sorted(set(files))
+    rec = {"kind": UNCOMPILED, "label": "uncompiled sources", "what": f"{len(names)} uncompiled sources",
+           "count": len(names), "error": str(error or ""), "files": names[:limit]}
+    loose = set(names)
+    copies = [r for r in (listing or {}).get("java_sources") or [] if isinstance(r, dict)
+              and str(r.get("module") or "") == module and str(r.get("source") or "") in loose]
+    if copies:
+        rec["copies"] = len(copies)
+    return rec
+
+
+def uncompiled_text(rec: dict[str, Any]) -> str:
+    """컴파일하지 못한 소스를 옮긴 사실을 보고서 문장 하나로 만든다. 인수인계 줄도 이 문장으로 시작한다.
+    산출물이 그 소스의 java 사본을 담고 있었으면 그 사본을 더는 넣지 않는다는 말을 덧붙인다."""
+    err = str(rec.get("error") or "")
+    short = err if len(err) <= 160 else err[:157] + "..."
+    k = int(rec.get("copies") or 0)
+    held = (f"; the {k} `.java` file(s) the as-is artifact held as copies of them are not packaged any more"
+            if k else "")
+    return (f"The project as uploaded did not compile here (first error: {cs(short)}), so its "
+            f"{int(rec.get('count') or 0)} source file(s) were moved by the compiler's source folder and its classes "
+            f"were not compared{held}; every other file of the artifact is the same.")
+
+
+def uncompiled_line(rec: dict[str, Any]) -> str:
+    """컴파일하지 못한 소스를 옮겼다는 인수인계 한 줄을 만든다. 줄에 들어가는 만큼 이름을 넣고 수는 늘 쓴다."""
+    text = uncompiled_text(rec)
+    head = f"{DONE_PREFIX}{text[0].lower()}{text[1:-1]}; moved: "
+    files = list(rec.get("files") or [])
+    n = int(rec.get("count") or len(files))
+    line = head[: -len("; moved: ")]
+    for k in range(min(6, len(files)), 0, -1):
+        more = n - k
+        line = head + ", ".join(f"{cs(x)}" for x in files[:k]) + (f" (+{more} more)" if more > 0 else "")
+        if len(line) <= LINE_LIMIT:
+            break
+    return line
+
+
 # ------------------------------------------------------------------ 증명
-def proof_compare(first: dict[str, Any], second: dict[str, Any]
+def proof_compare(first: dict[str, Any], second: dict[str, Any], class_modules: Iterable[str] = ()
                   ) -> tuple[bool, dict[str, dict[str, int]], list[dict[str, str]]]:
     """두 목록을 양쪽으로 비교한다. (통과, 종류별 수, 차이 목록)을 반환한다.
     - 첫 목록의 항목은 두 번째 목록의 같은 모듈 산출물에 같은 경로, 같은 sha256으로 있어야 한다. 클래스도 내용을 본다.
       클래스가 들어 있는 자리(``WEB-INF/classes``나 안에 든 jar)는 달라도 된다. 다른 산출물은 같은 이름이면 된다
     - 두 번째 목록에만 있는 클래스, 리소스, 웹 파일, web.xml이 첫 목록의 모듈에 있으면 안 된다
+    - ``class_modules``(원래 빌드가 컴파일하지 못한 모듈)의 클래스는 어느 쪽으로도 비교하지 않는다.
+      오류가 있는 javac는 파일을 받는 순서에 따라 일부 클래스만 쓰므로 두 빌드의 클래스가 이동과 상관없이 다를 수 있다
     차이는 ``{"what": lost | changed | added, "kind", "path", "module"}``이다."""
     def key(e: dict[str, Any]) -> tuple[str, str, str]:
         return (str(e.get("module") or ""), str(e.get("kind") or ""), str(e.get("path") or ""))
-    firsts = [e for e in first.get("entries") or [] if isinstance(e, dict)]
-    seconds = [e for e in second.get("entries") or [] if isinstance(e, dict)]
+    skip = set(class_modules)
+
+    def kept(e: Any) -> bool:
+        return isinstance(e, dict) and not (skip and e.get("kind") == "class" and str(e.get("module") or "") in skip)
+    firsts = [e for e in first.get("entries") or [] if kept(e)]
+    seconds = [e for e in second.get("entries") or [] if kept(e)]
     idx: dict[tuple[str, str, str], dict[str, Any]] = {}
     for e in seconds:
         idx.setdefault(key(e), e)
@@ -1576,6 +1652,35 @@ def uncompiled_why(files: list[str], first_error: str, jdk: str = "this JDK") ->
                   files, f"{err}; sbmig cannot tell what the artifact holds, so {advice}", LINE_LIMIT - 130)
 
 
+def outdated_why(listing: dict[str, Any], jdk: str = "this JDK") -> str:
+    """다시 한 원래 빌드의 war 플러그인이 다른 빌드 단계가 넣은 파일을 지워 정규화하지 않는 이유 한 줄을 만든다.
+    빌드를 다시 하며 바꾼 플러그인을 괄호 안에 쓰고, 줄에 들어가는 만큼 지운 파일 이름을 넣는다. 수는 늘 쓴다."""
+    od = dict(listing.get("outdated_deleted") or {})
+    names = [str(x) for x in od.get("names") or []]
+    n = int(od.get("count") or len(names))
+    changes = []
+    for a in listing.get("adjustments") or []:
+        if not isinstance(a, dict):
+            continue
+        aid = str(a.get("plugin") or "").split(":")[-1]
+        if a.get("kind") == "unpinned":
+            changes.append(f"another version of {cs(aid)}")
+        elif a.get("kind") == "skipped":
+            changes.append(f"{cs(aid)} skipped")
+    how = f" ({', '.join(changes)})" if changes else ""
+    head = (f"the upload was rebuilt here after its own build did not run on {jdk}{how}; that build removed {n} "
+            "file(s) other build steps had put into the web application")
+    tail = ", so the as-is artifact is not the one the project's own build makes"
+    text = head + tail
+    for k in range(min(5, len(names)), 0, -1):
+        more = n - k
+        text = (head + " (" + ", ".join(f"{cs(x)}" for x in names[:k]) + (f", +{more} more" if more > 0 else "")
+                + ")" + tail)
+        if len(text) <= LINE_LIMIT - 150:
+            break
+    return text
+
+
 def unaccounted_why(files: list[str], roots: list[str], listing: dict[str, Any], module: str) -> str:
     """컴파일 오류는 없는데 목록이 설명하지 못하는 소스 때문에 정규화하지 않는 이유 한 줄을 만든다. 사실만 말한다."""
     known = class_sources(listing, module)
@@ -1699,7 +1804,7 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     for r in removals:
         kind, label = str(r.get("kind") or ""), str(r.get("label") or r.get("what") or "")
         vals = dict(r.get("values") or {})
-        if kind in (SOURCE_COPIES, FED_ELSEWHERE):
+        if kind in (SOURCE_COPIES, FED_ELSEWHERE, UNCOMPILED):
             continue                                    # pom에서 지운 것이 아니다. record_lines가 따로 쓴다
         taken, gone, carried = list(r.get("taken") or []), list(r.get("gone") or []), list(r.get("carried") or [])
         if kind == "execution" and _COMPILER in label:
@@ -1812,6 +1917,8 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
 def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0) -> list[str]:
     """정규화가 통과한 실행의 인수인계 줄을 기록에서 모두 만든다. 실행 끝에 결과 트리를 알고 나서 호출한다."""
     lines = [summary_line(rec, places, replaced_n)]
+    lines += [uncompiled_line(r) for r in getattr(rec, "removals", None) or []
+              if isinstance(r, dict) and r.get("kind") == UNCOMPILED]
     lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),
                            list(getattr(rec, "removals", None) or []))
     lines += [fed_line(r) for r in getattr(rec, "removals", None) or []

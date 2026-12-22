@@ -3697,25 +3697,35 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     rec = getattr(r, "layout_normalization", None)
     if rec is None or getattr(rec, "state", "") != "normalized":
         return []
-    from sbmig.restructure.normalize import FED_ELSEWHERE, SOURCE_COPIES, cs
+    from sbmig.restructure.normalize import FED_ELSEWHERE, SOURCE_COPIES, UNCOMPILED, cs, uncompiled_text
+    from .i18n import uncompiled_text_ko
     ko = normalize(lang) == "ko"
     total = sum(int(v.get("asis", 0)) for v in (rec.proof or {}).values())
     tops = ", ".join(f"{cs(x)}" for x in rec.tops or [])
     pom = rec.pom or f"{rec.module}/pom.xml"
+    # 원래 빌드가 컴파일하지 못한 실행은 클래스를 비교하지 않았다. 소개 문단도 그렇게 쓴다
+    uncompiled = any(isinstance(x, dict) and str(x.get("kind") or "") == UNCOMPILED for x in rec.removals or [])
     if ko:
         from .i18n import norm_did_ko, norm_task_ko
         L = ["## 모듈 밖 폴더 정리", "",
              f"{cs(rec.module)} 모듈은 올린 프로젝트의 모듈 밖 폴더({tops})에서 파일을 가져와 산출물을 만들고 있었습니다. "
              f"이관 전에 파일 {len(rec.moved)}개를 모듈의 표준 폴더로 가져왔고, 그 구조로 원래 산출물을 다시 만들어 항목 "
-             f"{total}개가 같음을 확인했습니다(클래스는 내용까지 비교했고, 새로 들어간 파일은 없습니다).", "",
+             f"{total}개가 같음을 확인했습니다"
+             + ("(새로 들어간 파일은 없습니다)." if uncompiled else "(클래스는 내용까지 비교했고, 새로 들어간 파일은 없습니다)."),
+             "",
              f"올린 프로젝트의 {cs(pom)}에서 지운 것:", ""]
     else:
         L = ["## Layout normalisation", "",
              f"{cs(rec.module)} built its artifact from folders of the upload outside the module ({tops}). Before the "
              f"migration {len(rec.moved)} file(s) were taken into the module's standard folders, and the original "
-             f"artifact rebuilt from that layout held the same {total} entries (classes compared by their bytes, "
-             "nothing added).", "",
+             f"artifact rebuilt from that layout held the same {total} entries "
+             + ("(nothing added)." if uncompiled else "(classes compared by their bytes, nothing added)."), "",
              f"Removed from the upload's {cs(pom)}:", ""]
+    for rm in rec.removals or []:
+        if isinstance(rm, dict) and str(rm.get("kind") or "") == UNCOMPILED:
+            # 원래 빌드가 컴파일하지 못한 실행은 소개 문단 바로 뒤에 그 사실을 한 문단으로 쓴다
+            L[4:4] = [uncompiled_text_ko(rm) if ko else uncompiled_text(rm), ""]
+            break
     froms: dict[str, int] = {}
     for m in rec.moved or []:
         froms[str(m.get("source_root") or "")] = froms.get(str(m.get("source_root") or ""), 0) + 1
@@ -3732,6 +3742,8 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     for rm in rec.removals or []:
         label = str(rm.get("label") or rm.get("what") or "")
         kind = str(rm.get("kind") or "")
+        if kind == UNCOMPILED:
+            continue                          # 소개 문단 뒤에 이미 썼다
         if kind in (SOURCE_COPIES, FED_ELSEWHERE):
             later.append(rm)
             continue

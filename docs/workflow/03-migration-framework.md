@@ -386,7 +386,9 @@ ADF, Struts 1, 버전 거절, 소스 없는 reactor 줄 바로 뒤(`Orchestrator
 | 1.1.3 | `plan_normalization` | `sbmig/restructure/normalize.py` | 무엇을 어디로 옮길지 계획한다. git이 추적하는지와 무시 규칙도 본다. |
 | 1.1.4 | `edit_pom` | `sbmig/restructure/normalize.py` | 모듈 pom에서 바깥 소스, 리소스, war 설정을 지울 새 내용을 만든다. 목록이 설명하지 않는 것은 지우지 않는다. |
 | 1.1.4.1 | `other_module_inputs` | `sbmig/restructure/normalize.py` | 다른 모듈의 pom이 읽는 프로젝트 안의 폴더를 찾는다(이 모듈의 폴더 자체는 뺀다). 지울 antrun이 그 폴더에 넣던 파일은 `fed_entries`가 이름으로 풀어 기록한다. |
-| 1.1.5 | `uncompiled_sources` | `sbmig/restructure/normalize.py` | 지울 컴파일 설정의 폴더에 목록이 설명하지 못하는 java 파일이 있으면 거절할 근거로 돌려준다. |
+| 1.1.2.2 | `outdated_why` | `sbmig/restructure/normalize.py` | 첫 목록에 `outdated_deleted`가 있으면 옮기지 않는 이유 한 줄을 만든다. 다시 돈 원래 빌드의 war 플러그인이 다른 빌드 단계가 넣은 파일을 지웠다는 뜻이다. |
+| 1.1.5 | `uncompiled_sources` | `sbmig/restructure/normalize.py` | 지울 컴파일 설정의 폴더에서 목록이 설명하지 못하는 java 파일을 돌려준다. 원래 빌드 로그에 컴파일 오류가 있고 `normalize.uncompiled`가 켜져 있으면 그 파일을 소스로 옮기고, 아니면 거절한다. |
+| 1.1.5.1 | `uncompiled_record` | `sbmig/restructure/normalize.py` | 컴파일하지 못해 폴더 기준으로 옮긴 소스의 수, 첫 오류, 이름을 기록 한 줄로 만든다. 산출물이 담고 있던 그 소스의 java 사본 수도 센다. |
 | 1.1.6 | `_apply` | `sbmig/loop/normalize_step.py` | 계획대로 파일을 옮기고 pom을 쓴다. 덮어쓸 파일은 실행 폴더에 먼저 저장한다. 그 뒤 커밋한다. |
 | 1.1.7 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리를 복사본에서 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교한다. |
 | 1.1.7.1 | `Orchestrator._packaging_observe_run` | `sbmig/loop/orchestrator.py` | 복사본을 만들어 변환 전 빌드를 하고 산출물 목록을 남긴다(`proof=True`). |

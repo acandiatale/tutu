@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee" version="3.0">
+  <display-name>desk</display-name>
+  <servlet>
+    <servlet-name>stamp</servlet-name>
+    <servlet-class>com.example.desk.web.StampServlet</servlet-class>
+  </servlet>
+  <servlet-mapping><servlet-name>stamp</servlet-name><url-pattern>/stamp</url-pattern></servlet-mapping>
+  <welcome-file-list><welcome-file>index.jsp</welcome-file></welcome-file-list>
+</web-app>

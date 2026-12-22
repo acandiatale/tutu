@@ -32,6 +32,7 @@ def _jdk8() -> str | None:
 
 
 def test_source_16_lists_no_class_on_jdk21_and_is_refused(mcfg, tmp_path):  # noqa: F811
+    mcfg.normalize.uncompiled = False                # the refusal of before v2.1z-eu (the default normalises it)
     ws = _ws(tmp_path, _layout(_web(exec_conf=SOURCE_16)))
     _orch, report = _run(mcfg, ws)
     rec = report.layout_normalization

@@ -3054,3 +3054,29 @@ of git processes; a fixture with ten files never showed it. The line is as old a
 | Decision on the EAR | The user: the result is deployed on the embedded Tomcat, the EAR is not deployed. Placing the files a removed antrun task fed to the EAR's folder is not built (the EAR pom, seen since, only packages the folder the web module's build fills) |
 | Seen in the same log, not changed | The project as uploaded did not compile on that PC with either JDK (a package of a bundled jar no pom declares was not found), so its normalisation will be refused with that reason until the as-is build compiles there |
 | Tests | `tests/restructure/test_normalize.py` (one question for 300 sources), new `tests/loop/test_normalize_tracked.py`. Run before the push: `tests/restructure`, the normalisation tests of `tests/loop`, `tests/docs` |
+
+## Status — 2026-12-22, a module that builds from outside folders is normalised also when the upload does not compile here (v2.1z-eu)
+
+After v2.1z-et the company project would have been refused: as uploaded it compiles with neither JDK on that PC (a
+package of a bundled jar no pom declares; a compiler level the migration's JDK rejects). The user: every project
+builds in its own way, so making each original compile here is not the answer; move, fix, and say that the upload did
+not build ("빌드가 실패하면 일단 다 옮기고 수정 루프 돌린후 빌드 성공시킨다음 처음 빌드가 안되어서 이렇게 수정했다
+안내"). The user's other idea, asking an LLM where an antrun copies files, is not needed for this: the places are read
+from the artifact the as-is build made. It stays the answer for an upload whose build makes no artifact at all, which
+moves nothing today; named, not ordered.
+
+| Part | State |
+|---|---|
+| The setting | Done. `normalize.uncompiled` (default true); false gives the refusal of before |
+| Uncompiled sources | Done. With a compile error in the as-is log the unaccounted java files move by the compiler's source folder to `src/main/java`; their `.java` copies in the artifact are copies of sources, not resources |
+| The proof | Done. No class of the normalised module is compared in this case (javac with errors writes a partial class set that depends on file order: a per-file exemption undid a real run); everything else as before |
+| What a run says | Done. Journal `uncompiled` / `compile_error`, record kind `uncompiled-sources`, a log line, one report paragraph and one hand-over line in both languages; the opening sentence claims no class comparison in this case; the kept listing carries the upload's own first error and both JDKs |
+| Which as-is build is the reference | Done. When neither JDK compiles, the listing of the as-is JDK's build is used (the project's own plugin versions), and its proof build is taken although it does not compile. Found by the implementer: on the migration's JDK the unpinned war plugin removes the jars an Ant copy put into `WEB-INF/lib` from the artifact of a second build in the same copy |
+| A listing that lost files | Done. Such a listing carries `outdated_deleted` (read from the war plugin's own log line) and moves nothing, compiled or not. Before, a project only the migration's JDK compiled lost its bundled jars from the result without a word (the same in the commit before) |
+| Deploy | No manifest, image, pod or CPU change. The cluster and the PC already set the as-is JDK |
+| Documents | `docs/INTERFACES.md` (section v2.1z-eu), `agent-doc/18-packaging-check.md`, `docs/workflow/02-migration.md` and `03-migration-framework.md` with the code map, `docs/FW-UPGRADE.md` (U60), `docs/notes/restructure.md`, `docs/notes/build-and-llm.md`, `docs/PROGRESS.md` |
+| Fixture | `company-outside-uncompiled` (a source uses a class of a bundled jar no pom declares; war plugin 3.2.3) |
+| Review | First verdict "do not push": the report said the classes were compared and, in the next paragraph, that they were not; without an as-is JDK the run ended exit 0 with the bundled jars missing and a false sentence. Both fixed, rechecked with real Maven by the same reviewer: "push". The company shape (as-is JDK 8, war plugin 2.2, an Ant copy of `lib/**`, neither JDK compiles, framework upgrade way): sources under the module, every jar in both result WARs, the missing package wired without an LLM call, exit 0. Outside the case equal to the commit before on `company-outside-exploded`, `fw-upgrade-outside-sources`, `fw-upgrade-basic`. Scale: 602 java files and 301 jars, 2.2 s from the first listing to the proof build |
+| Known not fixed | The switch does not cover the choice of the reference build. A site without an as-is JDK whose project needs the war plugin unpinned and copies jars with another plugin is refused, and so is a project only the migration's JDK compiles whose listing lost files (a fresh copy for every ladder build, or the as-is JDK's listing through the new path, would let them through). The Korean refusal for it names no JDK and no next step. A wired bundled jar is in the executable WAR twice. An upload whose build makes no artifact moves nothing |
+| Not tried | Windows, a tree of company size, a real LLM, nested source roots, war plugin 3.3.0 / 3.3.1 |
+| Tests | New `tests/restructure/test_normalize_uncompiled.py`; extended `tests/loop/test_asis_jdk.py`, `test_asis_jdk_maven.py`, `test_normalize_layout.py`, `test_normalize_maven.py`, `tests/report/test_normalize_lines_ko.py`, `tests/fixtures/test_fixture_projects.py`. Whole suite: 20930 passed, 2 skipped |

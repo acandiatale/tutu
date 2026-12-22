@@ -74,6 +74,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "company-outside-sources",                  # v2.1z-da: a WAR module built from ../../DEV, normalised first
              "company-outside-sources-undone",           # v2.1z-da: the same with a second jar: the proof fails, undone
              "company-outside-exploded",                 # v2.1z-es: the same build through an exploded web folder
+             "company-outside-uncompiled",               # v2.1z-eu: the same shape, the sources do not compile here
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
              "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
@@ -178,6 +179,8 @@ BUILD_MATRIX = [
     ("company-outside-sources", "APP", "8", ""),       # v2.1z-da: APP/WEB compiles and copies ../../DEV
     ("company-outside-sources-undone", "APP", "8", ""),   # v2.1z-da: the same plus a second jar beside the WAR
     ("company-outside-exploded", "APP", "8", ""),      # v2.1z-es: antrun fills an exploded folder, own war execution
+    ("company-outside-uncompiled", "APP", "8", "fails"),   # v2.1z-eu: DEV/lib/example-stamp-1.0.jar is declared by no
+                                                      # pom → the as-is build fails by design (`package com.example.stamp`)
     ("servlet-sitemesh", ".", "8", ""),                # v2.1z-dd: opensymphony:sitemesh 2.4.2 from Maven Central
     ("servlet-forward-pages", ".", "8", ""),           # v2.1z-dg: VIEWS/ copied to WEB-INF/pages by <targetPath>
     ("servlet-jsp-mapping", ".", "8", ""),             # v2.1z-dh: a project servlet on *.jsp
@@ -927,7 +930,7 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "struts1-wired",
                                   "company-outside-sources", "company-outside-exploded",
                                   "company-outside-sources-undone", "servlet-sitemesh", "servlet-forward-pages",
-                                  "servlet-jsp-mapping")}
+                                  "servlet-jsp-mapping", "company-outside-uncompiled")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
 COMPANY_OVERRIDES["company-boot-wrap"]["layout"] = COMPANY_OVERRIDES["company-boot-wrap"]["layout"] | {"boot_single_module"}
 NON_DEFAULT_LAYOUT = {("company-boot-wrap", "boot_single_module"): "wrap"}
@@ -946,7 +949,7 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
                  "struts1-webapp": "notice-board", "struts1-wired": "order-desk",
                  "company-outside-sources": "billing", "company-outside-sources-undone": "billing",
-                 "company-outside-exploded": "shop",
+                 "company-outside-exploded": "shop", "company-outside-uncompiled": "desk-web",
                  "servlet-sitemesh": "gallery", "servlet-forward-pages": "pagesite",
                  "servlet-jsp-mapping": "jspsite"}
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
@@ -1633,13 +1636,17 @@ def test_fixture_builds_as_is(name: str, subdir: str, jdk: str, needs: str, tmp_
     if needs == "fails":             # v2.1z-i: the undeclared WEB-INF/lib jar is not on Maven's compile classpath
         print(f"\nAS-IS {name}/{subdir} JDK {jdk}: FAILS as designed {time.monotonic() - t0:.1f}s")
         assert cp.returncode != 0, f"{name}: the as-is build must fail (the bundled jar is declared by no pom)"
-        assert "package com.acme.seed does not exist" in cp.stdout + cp.stderr, cp.stdout[-4000:]
+        missing = {"company-outside-uncompiled": "com.example.stamp"}.get(name, "com.acme.seed")
+        assert f"package {missing} does not exist" in cp.stdout + cp.stderr, cp.stdout[-4000:]
         return
     print(f"\nAS-IS {name}/{subdir} JDK {jdk}: {'PASS' if cp.returncode == 0 else 'FAIL'} "
           f"{time.monotonic() - t0:.1f}s")
     assert cp.returncode == 0, f"{name}/{subdir} failed on JDK {jdk}:\n{cp.stdout[-4000:]}\n{cp.stderr[-2000:]}"
     targets = [src / subdir / "target"] + [p for p in (src / subdir).glob("*/target")]
-    built = [j for t in targets for j in list(t.glob("*.jar")) + list(t.glob("*.war"))]
+    # a pom may write its archive below its target folder (company-outside-exploded: `target/ear/shop.war`); the
+    # libraries of an exploded web folder are no artifact of the build
+    built = [j for t in targets if t.is_dir() for j in t.rglob("*")
+             if j.suffix in (".jar", ".war", ".ear") and j.is_file() and "WEB-INF" not in j.relative_to(t).parts]
     assert built, "no artifact produced"
     if needs == "ghost":
         assert not list((Path.home() / ".m2/repository/com/company/nonexistent").rglob("*.jar"))

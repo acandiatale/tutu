@@ -228,7 +228,8 @@ dry-run이면 setup 훅을 부르지 않는다.
 | 2.1 | `Orchestrator._asis_jdk_choice` | `sbmig/loop/orchestrator.py` | 프로젝트의 Java 수준이 `build.asis_java_home` JDK 이하면 그 JDK로 먼저 빌드한다. |
 | 2.2 | `Orchestrator._asis_jdk_build` | `sbmig/loop/orchestrator.py` | 그 JDK로 `package`를 한 번 돌린다. 컴파일했는지는 목록을 만든 뒤 클래스 파일로 판단한다. |
 | 2.3 | `Orchestrator._asis_package` | `sbmig/loop/orchestrator.py` | 복사본에서 Maven `package`를 테스트 없이 한 번 돌린다. 실행의 빌드로 세지 않는다. |
-| 2.4 | `Orchestrator._packaging_ladder` | `sbmig/loop/orchestrator.py` | 이관 JDK로 빌드하고, 실패한 플러그인을 고정 버전 해제(unpinned) 또는 건너뛰기(skipped)로 바꿔 다시 돈다. |
+| 2.4 | `Orchestrator._packaging_ladder` | `sbmig/loop/orchestrator.py` | 이관 JDK로 빌드하고, 실패한 플러그인을 고정 버전 해제(unpinned) 또는 건너뛰기(skipped)로 바꿔 다시 돈다. 이 빌드도 컴파일하지 못했고 설정한 JDK의 빌드가 산출물을 만들었으면 그 JDK의 목록을 쓴다. |
+| 2.4.1 | `outdated_deleted_in` | `sbmig/loop/normalize_step.py` | 같은 복사본에서 두 번째 이후로 돈 빌드의 로그에서 war 플러그인이 지운 파일 줄을 찾는다. 있으면 목록에 `outdated_deleted`로 남긴다. |
 | 2.5 | `lifecycle_failure` | `sbmig/rewrite/ladder.py` | 실패한 플러그인과 모듈을 Maven의 `Failed to execute goal … on project …` 줄에서만 읽는다. |
 | 2.6 | `unpin_plugin` | `sbmig/analyze/packaged.py` | 실패한 버전으로 고정한 pom 항목을 복사본에서만 지운다. 원본 트리는 건드리지 않는다. |
 | 2.7 | `Orchestrator._asis_listing` | `sbmig/loop/orchestrator.py` | 복사본의 `target/` 산출물을 읽어 목록을 만든다. |

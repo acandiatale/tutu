@@ -5967,6 +5967,16 @@ class Orchestrator:
         adjustments: list[dict[str, str]] = []
         tried: list[dict[str, str]] = []
         builds = 0
+        # 증명 빌드라면 첫 목록이 컴파일 오류를 담았는지 비우기 전에 본다
+        first_uncompiled = proof and bool((self._packaging_asis or {}).get("compile_error"))
+        outdated: list[str] = []          # 같은 복사본의 두 번째 이후 빌드에서 war 플러그인이 지운 파일
+
+        def outdated_after(rungs: int) -> list[str]:
+            # 한 번에 끝난 빌드는 프로젝트의 플러그인 버전 그대로의 동작이라 보지 않는다
+            if rungs < 2:
+                return []
+            from sbmig.loop.normalize_step import outdated_deleted_in
+            return outdated_deleted_in(self._asis_last_log, self._asis_last_text)
         # 이 빌드의 목록만 남게 비운다. 증명 빌드가 실패했는데 첫 목록이 남아 있으면 첫 목록을 자기 자신과 비교하게 된다
         self._packaging_asis = None
         reserve = max(30.0, 0.25 * (deadline - started))
@@ -5998,6 +6008,8 @@ class Orchestrator:
                 verdict = Verdict(False, "", "")
                 rung_error = ""
                 rung_verdict = Verdict(False, "", "")
+                home_asis: Optional[dict[str, Any]] = None      # 컴파일하지 못한 설정 JDK 빌드의 목록(따로 둔다)
+                home_taken = False                               # 이관 JDK 빌드 대신 그 목록을 썼다
                 if home is not None:
                     # 올린 그대로의 JDK로 먼저 한 번 빌드한다. 산출물이 나오고 소스를 컴파일했을 때만 그 목록을 쓴다
                     ok, line, builds = self._asis_jdk_build(tree, build_deadline, home)
@@ -6005,12 +6017,16 @@ class Orchestrator:
                         asis, read_error = self._asis_listing(tree, poms, project, deadline)
                         if asis is not None:
                             verdict = self._compile_verdict(asis, tree, poms)
-                            if verdict[0]:
+                            if verdict[0] and proof and first_uncompiled:
+                                pass        # 첫 목록도 이 JDK에서 컴파일하지 못했다. 증명 빌드의 목록은 그대로 쓴다
+                            elif verdict[0]:
                                 # 오류를 넘기는 옵션 때문에 BUILD SUCCESS가 나와도 컴파일하지 못했으면 이 목록은 쓰지 않는다
+                                # 이관 JDK 빌드도 컴파일하지 못하면 이 목록을 쓰므로 따로 둔다
                                 rung_verdict = verdict
                                 rung_error = verdict[1] or verdict[2]
                                 failed = {"kind": "compile", "detail": rung_error}
                                 line = f"the build on Java {self._asis_jdk.major} did not compile: {rung_error}"
+                                home_asis = asis
                                 ok, asis, verdict = False, None, Verdict(False, "", "")
                     else:
                         failed = self._asis_failure(line)
@@ -6033,12 +6049,26 @@ class Orchestrator:
                             asis, read_error = self._asis_listing(tree, poms, project, deadline)
                             if asis is not None:
                                 verdict = self._compile_verdict(asis, tree, poms)
+                                outdated = outdated_after(more)
+                    if home_asis is not None and not (ok and asis is not None and not verdict.failed):
+                        # 이관 JDK 빌드도 실패했거나 컴파일하지 못했다. 프로젝트의 플러그인 버전 그대로 만든 설정 JDK의
+                        # 목록을 쓴다. 다른 빌드의 조정은 이 목록에 붙이지 않는다
+                        log.info("packaging check: the build on the migration's JDK did not compile either; the "
+                                 "listing of the as-is build on Java %d is taken (the project's own plugin versions, "
+                                 "no adjustment)", self._asis_jdk.major)
+                        ok, asis, verdict, used = True, home_asis, rung_verdict, home
+                        adjustments.clear()
+                        tried.clear()
+                        home_taken = True
+                        failed_line, failed_rec = "", {}
+                        outdated = []
                 elif home is None:
                     ok, line, builds = self._packaging_ladder(tree, poms, build_deadline, adjustments, tried, pc)
                     if ok:
                         asis, read_error = self._asis_listing(tree, poms, project, deadline)
                         if asis is not None:
                             verdict = self._compile_verdict(asis, tree, poms)
+                            outdated = outdated_after(builds)
                 if not proof:
                     self._asis_listing_home = used
                 seconds = round(time.monotonic() - started, 1)
@@ -6068,6 +6098,9 @@ class Orchestrator:
                         asis["asis_jdk"] = jdk_mark["asis_jdk"]
                     if failed_line:
                         asis["asis_jdk_failed"] = failed_line
+                    if outdated:
+                        from sbmig.loop.normalize_step import OUTDATED_NAMES_MAX
+                        asis["outdated_deleted"] = {"count": len(outdated), "names": outdated[:OUTDATED_NAMES_MAX]}
                     if verdict.unreadable:
                         asis["compile_unreadable"] = list(verdict.unreadable)
                     if verdict.failed:
@@ -6075,8 +6108,8 @@ class Orchestrator:
                         asis["compile_error"] = verdict.error
                         if verdict.no_class:
                             asis["compile_no_class"] = [list(x) for x in verdict.no_class]
-                        mig = self._asis_jdk.major if used else self._migration_major()
-                        if rung_error and not used:
+                        mig = self._asis_jdk.major if used and not home_taken else self._migration_major()
+                        if rung_error and (not used or home_taken):
                             # 설정한 JDK도 컴파일하지 못했다. 두 JDK를 적고 첫 오류는 그 JDK의 것을 쓴다
                             asis["compile_jdk"] = f"{self._asis_jdk.major}, {mig}"
                             asis["compile_error"] = rung_verdict.error
@@ -6112,7 +6145,9 @@ class Orchestrator:
                          "builds": builds, "artifacts": list(st.asis_artifacts) if st else [],
                          "entries": len((self._packaging_asis or {}).get("entries") or []),
                          "seconds": round(time.monotonic() - started, 1), **jdk_mark,
-                         **({"asis_jdk_failed": failed_line} if failed_line else {}), **mark})
+                         **({"asis_jdk_failed": failed_line} if failed_line else {}),
+                         **({"outdated_deleted": len(outdated)} if outdated and self._packaging_asis is not None
+                            else {}), **mark})
         log.info("packaging check: as-is side %s in %.1fs, %d build(s)%s", "listed" if self._packaging_asis else
                  (st.state if st else "?"), time.monotonic() - started, builds,
                  "".join(f", {a['kind']} {a['plugin']}" for a in adjustments))

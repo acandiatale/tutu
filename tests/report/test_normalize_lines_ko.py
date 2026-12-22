@@ -102,6 +102,15 @@ def normalize_lines() -> list[str]:
                               "folder": "APP/WEB/target/ear",
                               "entries": [{"entry": "META-INF/a.xml", "source": "DEV/src/a.xml"}]}))
     lines.append(nz.source_copies_line({"count": 9, "files": ["DEV/src/a/C.java"], "artifact": "billing.war"}))
+    # v2.1z-eu: the upload did not compile here; its sources moved by the compiler's source folder
+    lines.append(nz.uncompiled_line(nz.uncompiled_record(
+        [f"DEV/src/a/C{i}.java" for i in range(9)], "DEV/src/a/C1.java:[15,47] package com.example.x does not exist")))
+    lines.append(nz.uncompiled_line(dict(nz.uncompiled_record(["DEV/src/a/C.java"], "x"), copies=1)))
+    # v2.1z-eu: a listing whose newer war plugin removed files is never normalised
+    lines.append(nz.refused_line("APP/WEB", nz.outdated_why(
+        {"outdated_deleted": {"count": 7, "names": ["WEB-INF/lib/a.jar", "WEB-INF/lib/b.jar"]},
+         "adjustments": [{"kind": "unpinned", "plugin": "org.apache.maven.plugins:maven-war-plugin", "version": "2.2"},
+                         {"kind": "skipped", "plugin": "org.example:x-maven-plugin", "version": "1"}]}, "JDK 21")))
     return lines
 
 
@@ -240,3 +249,37 @@ def test_a_name_with_a_backtick_keeps_its_code_span_in_both_languages():
         spans = _spans(text)
         assert ODD in spans and PIPE in spans and "odd`top" in spans, text
         assert "odd`top/pipe|name.txt" in spans or "pipe|name.txt" in text
+
+
+def test_the_section_says_once_that_the_classes_were_not_compared_in_both_languages():
+    # v2.1z-eu: one sentence after the opening paragraph; a run outside the case keeps its section byte for byte
+    plain = RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                      layout_normalization=record())
+    en_before, ko_before = normalization_lines(plain, "en"), special_lines(plain)
+    rec = record()
+    rec.removals = rec.removals + [nz.uncompiled_record(["DEV/src/a/C.java"], "DEV/src/a/C.java:[3,8] cannot find "
+                                                                               "symbol")]
+    report = RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                       layout_normalization=rec)
+    en = normalization_lines(report, "en")
+    sentence = ("The project as uploaded did not compile here (first error: `DEV/src/a/C.java:[3,8] cannot find "
+                "symbol`), so its 1 source file(s) were moved by the compiler's source folder and its classes were not "
+                "compared; every other file of the artifact is the same.")
+    assert en[4:6] == [sentence, ""] and en.count(sentence) == 1
+    # the opening paragraph claims no class comparison in this case; every other line is the one of before
+    assert en[2] == en_before[2].replace("(classes compared by their bytes, nothing added).", "(nothing added).")
+    assert "classes compared" not in en[2] and "classes compared" in en_before[2]
+    assert en[:2] + en[3:4] + en[6:] == en_before[:2] + en_before[3:]
+    ko = special_lines(report)
+    ko_sentence = ("올린 프로젝트가 여기서 컴파일되지 않았습니다(첫 오류: `DEV/src/a/C.java:[3,8] cannot find symbol`). "
+                   "그래서 소스 파일 1개는 컴파일러의 소스 폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다. 산출물의 "
+                   "다른 파일은 모두 같습니다.")
+    assert ko.count(ko_sentence) == 1
+    at = ko.index(ko_sentence)
+    assert ko[at + 1] == ""
+    rest, rest_before = ko[:at] + ko[at + 2:], list(ko_before)
+    opening = next(i for i, x in enumerate(rest_before) if "클래스는 내용까지 비교했고" in x)
+    assert rest[opening] == rest_before[opening].replace("(클래스는 내용까지 비교했고, 새로 들어간 파일은 없습니다).",
+                                                         "(새로 들어간 파일은 없습니다).")
+    assert not [x for x in rest if "클래스는 내용까지 비교했고" in x]
+    assert rest[:opening] + rest[opening + 1:] == rest_before[:opening] + rest_before[opening + 1:]

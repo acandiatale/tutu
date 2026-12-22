@@ -175,6 +175,12 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the fact itself was read. A partial read must never mean "no error", and a reviewer asked for the
   opposite failure of the one just fixed finds it.
 
+- Follow-up 2026-12-22 (v2.1z-eu): when the as-is JDK's build made the artifact but did not compile, its listing
+  is put aside only for a build of the migration's JDK that compiled. If that one fails or does not compile either,
+  the as-is JDK's listing is the one used (the project's own plugin versions, no adjustment), and the proof build
+  on that JDK is taken although it does not compile. A listing made by a second or later build in the same copy is
+  checked for the war plugin's `deleting outdated resource` line and marked `outdated_deleted`.
+
 ### First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)** — three things the fixtures never had.
   (1) **A library uploaded without its pom** (an in-house jar in the releases repository): Maven asks every repository

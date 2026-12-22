@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Builds an exploded WAR from the workspace in ../../DEV. The build server put DEV/lib on the compiler's
+       classpath; this pom does not, so the sources do not compile here. -->
+  <groupId>com.example.desk</groupId><artifactId>desk-web</artifactId><version>1.0.0</version><packaging>war</packaging>
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <EX_ENCODING>UTF-8</EX_ENCODING>
+    <EX_JAVA_VERSION>1.8</EX_JAVA_VERSION>
+    <EX_DEV>${basedir}/../../DEV</EX_DEV>
+    <EX_SRC>${EX_DEV}/src</EX_SRC>
+    <EX_WEBCONTENTS>${EX_DEV}/public_html</EX_WEBCONTENTS>
+    <EX_WEB>${project.build.directory}/exploded</EX_WEB>
+    <EX_WEB_INF>WEB-INF</EX_WEB_INF>
+  </properties>
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.0.0</version>
+        <executions>
+          <execution>
+            <id>prepare-exploded</id>
+            <phase>initialize</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <mkdir dir="${EX_WEB}/${EX_WEB_INF}/lib"/>
+                <copy todir="${EX_WEB}/${EX_WEB_INF}" overwrite="true">
+                  <fileset dir="${EX_WEBCONTENTS}/${EX_WEB_INF}">
+                    <include name="web.xml"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}/${EX_WEB_INF}/lib">
+                  <fileset dir="${EX_DEV}/lib">
+                    <include name="*.jar"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}/${EX_WEB_INF}/classes">
+                  <fileset dir="${EX_DEV}/src/">
+                    <include name="**"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}">
+                  <fileset dir="${EX_WEBCONTENTS}">
+                    <include name="*.jsp"/>
+                  </fileset>
+                </copy>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.3</version>
+        <executions>
+          <execution>
+            <id>default-compile</id>
+            <phase>none</phase>
+          </execution>
+          <execution>
+            <id>compile-exploded</id>
+            <phase>compile</phase>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <encoding>${EX_ENCODING}</encoding>
+              <source>${EX_JAVA_VERSION}</source>
+              <target>${EX_JAVA_VERSION}</target>
+              <outputDirectory>${EX_WEB}/${EX_WEB_INF}/classes</outputDirectory>
+              <compileSourceRoots>
+                <compileSourceRoot>${EX_SRC}</compileSourceRoot>
+              </compileSourceRoots>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-war-plugin</artifactId>
+        <version>3.2.3</version>
+        <executions>
+          <execution>
+            <id>default-war</id>
+            <phase>none</phase>
+          </execution>
+          <execution>
+            <id>pack-exploded</id>
+            <phase>package</phase>
+            <goals><goal>war</goal></goals>
+            <configuration>
+              <warName>desk</warName>
+              <workDirectory>${EX_WEB}</workDirectory>
+              <webappDirectory>${EX_WEB}</webappDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+  <dependencies>
+    <dependency><groupId>javax.servlet</groupId><artifactId>javax.servlet-api</artifactId><version>3.1.0</version><scope>provided</scope></dependency>
+  </dependencies>
+</project>

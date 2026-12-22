@@ -479,3 +479,117 @@ def test_both_jdks_failing_to_compile_name_both_and_the_configured_ones_first_er
     _orch, report = _run(cfg, ws, BothFail())
     rec = report.packaging
     assert asis_jdk_classes(rec.why) == ("8, 21", "DEV/src/com/example/A.java:[1,1] cannot access x")
+
+
+# ------------------------------------------------------------------ v2.1z-eu: the as-is JDK's listing when neither compiles
+def test_when_neither_jdk_compiles_the_listing_of_the_asis_jdk_is_taken(cfg, tmp_path, caplog):
+    from .test_packaging_check import PINNED_BODY, WAR_FAIL
+    home = _jdk(tmp_path)
+    cfg.build.asis_java_home = str(home)
+    cfg.packaging_check.max_asis_builds = 2
+    files = dict(LAYOUT, **{"DEV/pom.xml": _pom("orders-web", "war", PINNED_BODY)})
+    ws = _ws(tmp_path, files)
+
+    class NeitherCompiles(JdkPackager):
+        def __call__(self, tree, timeout_s, defines, java_home=None):
+            if java_home is None and not self.failed_once:
+                self.failed_once = True                          # the first JDK 21 rung: the pinned war plugin
+                self.homes.append(None)
+                return False, WAR_FAIL.splitlines()[-1], WAR_FAIL
+            ok, line, text = super().__call__(tree, timeout_s, defines, java_home)
+            if not ok:
+                return ok, line, text
+            err = (f"[ERROR] {tree}/DEV/src/com/example/A.java:[1,1] cannot access x\n" if java_home is not None
+                   else "[ERROR] Source option 6 is no longer supported. Use 8 or later.\n")
+            return ok, line, err
+    pk = NeitherCompiles()                           # the migration JDK's ladder needs the unpinned war plugin
+    pk.failed_once = False
+    with caplog.at_level("INFO", logger="sbmig"):
+        _orch, report = _run(cfg, ws, pk)
+    assert pk.homes == [str(home.absolute()), None, None]
+    rec = report.packaging
+    # the listing is the one of the as-is JDK's build: its own plugin versions, no adjustment of the other build
+    assert (rec.asis_jdk, rec.asis_from, rec.asis_adjustments, rec.asis_jdk_failed) == (8, "asis_home", [], {})
+    listing = json.loads((Path(ws.run_dir) / "logs" / "asis-artifacts.json").read_text(encoding="utf-8"))
+    assert listing["compile_jdk"] == "8, 21" and listing["adjustments"] == [] and listing["asis_jdk"] == 8
+    assert listing["compile_error"] == "DEV/src/com/example/A.java:[1,1] cannot access x"
+    assert "asis_jdk_failed" not in listing
+    assert asis_jdk_classes(rec.why) == ("8, 21", "DEV/src/com/example/A.java:[1,1] cannot access x")
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("was not taken" in m for m in msgs)                       # today's WARNING stays
+    assert any("the listing of the as-is build on Java 8 is taken" in m for m in msgs)
+
+
+def test_when_the_migration_jdk_build_fails_the_uncompiled_asis_listing_is_taken(cfg, tmp_path):
+    home = _jdk(tmp_path)
+    cfg.build.asis_java_home = str(home)
+    ws = _ws(tmp_path, LAYOUT)
+
+    class LadderFails(TolerantPackager):
+        def __call__(self, tree, timeout_s, defines, java_home=None):
+            if java_home is None:
+                self.homes.append(None)
+                return False, "[ERROR] Failed to execute goal x:y:1:z on project orders-web: broken", ""
+            return super().__call__(tree, timeout_s, defines, java_home)
+    pk = LadderFails()
+    _orch, report = _run(cfg, ws, pk)
+    assert pk.homes[0] == str(home.absolute()) and None in pk.homes
+    rec = report.packaging
+    assert rec.asis_from == "asis_home" and rec.asis_jdk == 8 and rec.state == "unknown"
+    listing = json.loads((Path(ws.run_dir) / "logs" / "asis-artifacts.json").read_text(encoding="utf-8"))
+    assert listing["compile_jdk"] == "8, 21"
+
+
+def test_only_the_migration_jdk_compiling_keeps_todays_choice(cfg, tmp_path):
+    # the same as `test_an_asis_jdk_build_with_a_compile_error_is_not_taken`, said for the new rule
+    home = _jdk(tmp_path)
+    cfg.build.asis_java_home = str(home)
+    ws = _ws(tmp_path, LAYOUT)
+    _orch, report = _run(cfg, ws, TolerantPackager())
+    assert (report.packaging.asis_from, report.packaging.asis_jdk, report.packaging.state) == ("migration", 21, "ok")
+
+
+def test_the_proof_on_the_asis_jdk_is_taken_when_the_first_listing_did_not_compile(cfg, tmp_path):
+    from .test_normalize_layout import _zip as nzip
+    home = _jdk(tmp_path)
+    cfg.build.asis_java_home = str(home)
+    ws = norm_ws(tmp_path, norm_layout())
+
+    class NoneCompiles(NormJdkPackager):
+        def __call__(self, tree, timeout_s, defines, java_home=None):
+            out = super().__call__(tree, timeout_s, defines, java_home)
+            import zipfile
+            war = tree / "APP/WEB/target/bill.war"
+            with zipfile.ZipFile(war) as z:
+                entries = {n: z.read(n) for n in z.namelist() if not n.startswith("WEB-INF/lib/")
+                           and not n.endswith(".class")}
+            war.write_bytes(nzip(entries))
+            for c in tree.rglob("*.class"):
+                c.unlink()
+            return out[0], out[1], f"[ERROR] {tree}/DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol\n"
+    pk = NoneCompiles()
+    _orch, report = _norm_run(cfg, ws, pk)
+    h = str(home.absolute())
+    # first: the as-is JDK (no compile), the migration JDK (no compile): the as-is JDK's listing; the proof on it
+    assert pk.homes == [h, None, h]
+    rec = report.layout_normalization
+    assert rec.state == "normalized", rec
+    proof = [e for e in _asis_events(ws) if e.get("proof")]
+    assert proof[-1]["state"] == "listed" and proof[-1]["asis_jdk"] == 8
+
+
+def test_a_proof_that_does_not_compile_after_a_first_listing_that_did_is_dropped_as_today(cfg, tmp_path):
+    home = _jdk(tmp_path)
+    cfg.build.asis_java_home = str(home)
+    ws = norm_ws(tmp_path, norm_layout())
+
+    class ProofNoCompile(NormJdkPackager):
+        def __call__(self, tree, timeout_s, defines, java_home=None):
+            out = super().__call__(tree, timeout_s, defines, java_home)
+            if self.n > 1:
+                return out[0], out[1], f"[ERROR] {tree}/APP/WEB/src/main/java/A.java:[2,8] cannot find symbol\n"
+            return out
+    pk = ProofNoCompile()
+    _orch, report = _norm_run(cfg, ws, pk)
+    assert pk.homes == [str(home.absolute())] * 2
+    assert report.layout_normalization.state == "undone"

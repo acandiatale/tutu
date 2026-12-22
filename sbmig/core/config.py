@@ -902,9 +902,13 @@ class NormalizeConfig(BaseModel):
     `off` never. Needs the as-is listing of `packaging_check` (mode `off` there means no normalisation either).
     `framework`: the framework ways `upgrade` and `reduced` normalise too (`false` = those runs as before v2.1z-es);
     the way `convert` never does.
+    `uncompiled`: when the as-is build did not compile (a compile error in its log), the sources it did not compile
+    move by the compiler's source folder and their classes are left out of the proof (`false` = refused as before
+    v2.1z-eu).
     Contract: docs/INTERFACES.md "v2.1z-da" (`sbmig.restructure.normalize`, `Orchestrator._normalize_layout`)."""
     mode: Literal["auto", "off"] = "auto"
     framework: bool = True          # 프레임워크 업그레이드 방식과 JDK, Jakarta만 올리는 방식에서도 옮겨 본다
+    uncompiled: bool = True         # 원래 빌드가 컴파일하지 못한 프로젝트도 소스 폴더 기준으로 옮기고 클래스는 비교하지 않는다
 
 
 class IntakeConfig(BaseModel):

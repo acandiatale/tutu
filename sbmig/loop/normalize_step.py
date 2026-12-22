@@ -94,6 +94,8 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     # 계획과 증명은 소스 사본이 아닌 클래스패스 java 파일도 리소스 항목으로 본다
     first_j = nz.proof_listing(first)
     module_hint = ""
+    uncompiled: list[str] = []          # 원래 빌드가 컴파일하지 못해 소스 폴더 기준으로 옮기는 소스
+    uncompiled_error = ""
     try:
         poms = find_pom_files(ws)
         infos = module_infos(ws.root, poms)
@@ -103,36 +105,55 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         if not groups:
             return False
         module_hint = min(groups)
+        if first.get("outdated_deleted"):
+            # 같은 복사본에서 다시 한 빌드의 war 플러그인이 파일을 지웠다. 이 목록은 프로젝트의 빌드가 만드는 산출물이 아니다
+            raise nz.Refused(nz.outdated_why(first, jdk_name(orch)))
         effective = _effective_props(ws)
         files = _tracked_files(ws)
-        plan = nz.plan_normalization(ws.root, first_j, artifact_modules, is_outside_build=ws.is_outside_build,
-                                     tracked=_tracked(ws), ignored=_ignored(ws),
-                                     java_files=[f for f in files if f.endswith(".java")],
-                                     class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective))
+        java_files = [f for f in files if f.endswith(".java")]
+
+        def plan_and_edit(listing: dict[str, Any], extra: list[tuple[str, str]] | None) -> tuple[Any, Any]:
+            p = nz.plan_normalization(ws.root, listing, artifact_modules, is_outside_build=ws.is_outside_build,
+                                      tracked=_tracked(ws), ignored=_ignored(ws), java_files=java_files,
+                                      class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective),
+                                      uncompiled=extra)
+            if p is None:
+                return None, None
+            others = []
+            for rel in poms:
+                if rel != posixpath.join(p.module, "pom.xml"):
+                    try:
+                        others.append((ws.root / rel).read_bytes()[: nz.POM_READ_MAX].decode("utf-8",
+                                                                                              errors="replace"))
+                    except OSError:
+                        continue
+            res_dir = posixpath.join(p.module, nz.STANDARD["resource"]) + "/"
+            placed = any(t.startswith(res_dir) for t in [m.target for m in p.moves] + list(p.already))
+            # 다른 모듈이 이 모듈 안에서 읽는 폴더. 지울 실행이 그곳에 넣던 파일은 따로 알린다
+            inputs = nz.other_module_inputs(ws.root, p.module, [m.dir for m in infos], effective)
+            return p, nz.edit_pom(ws.root, p.module, effective=effective, other_pom_texts=others,
+                                  resources_placed=placed, other_inputs=inputs, files=files)
+        plan, edit = plan_and_edit(first_j, None)
         if plan is None:
             return False
-        others = []
-        for rel in poms:
-            if rel != posixpath.join(plan.module, "pom.xml"):
-                try:
-                    others.append((ws.root / rel).read_bytes()[: nz.POM_READ_MAX].decode("utf-8", errors="replace"))
-                except OSError:
-                    continue
-        res_dir = posixpath.join(plan.module, nz.STANDARD["resource"]) + "/"
-        placed = any(t.startswith(res_dir) for t in [m.target for m in plan.moves] + list(plan.already))
-        # 다른 모듈이 이 모듈 안에서 읽는 폴더. 지울 실행이 그곳에 넣던 파일은 따로 알린다
-        inputs = nz.other_module_inputs(ws.root, plan.module, [m.dir for m in infos], effective)
-        edit = nz.edit_pom(ws.root, plan.module, effective=effective, other_pom_texts=others,
-                           resources_placed=placed, other_inputs=inputs, files=files)
         # 지울 컴파일 설정의 소스 폴더에 목록이 설명하지 못하는 java 파일이 있으면 옮기지 않는다
-        loose = nz.uncompiled_sources([f for f in files if f.endswith(".java")], edit.stopped_roots, first,
-                                      plan.module, edit.stopped_filters)
+        loose = nz.uncompiled_sources(java_files, edit.stopped_roots, first, plan.module, edit.stopped_filters)
         if loose:
             # 원래 빌드가 컴파일했는지는 목록을 만들 때 정했다(compile_verdict). 같은 판단을 여기서도 쓴다
             # 로그에 오류 문장이 없으면 산출물이 보인 사실(클래스가 나오지 않았다)을 그대로 말한다
             err = str(first.get("compile_error") or "") if "compile_error" in first else ""
-            raise nz.Refused(nz.uncompiled_why(loose, err, jdk_name(orch)) if err
-                             else nz.unaccounted_why(loose, edit.stopped_roots, first, plan.module))
+            if not err:
+                raise nz.Refused(nz.unaccounted_why(loose, edit.stopped_roots, first, plan.module))
+            if not bool(getattr(getattr(orch.cfg, "normalize", None), "uncompiled", True)):
+                raise nz.Refused(nz.uncompiled_why(loose, err, jdk_name(orch)))
+            # 컴파일하지 못한 소스는 컴파일러의 소스 폴더 기준으로 옮기고, 그 클래스는 증명에서 비교하지 않는다
+            extra = _with_roots(loose, edit.stopped_roots)
+            first_j = nz.proof_listing(first, loose)
+            plan, edit = plan_and_edit(first_j, extra)
+            if plan is None:
+                return False
+            uncompiled = sorted(loose)
+            uncompiled_error = err
         if ws.status_paths():
             raise nz.Refused("the working tree has changes that are not committed")
     except nz.Refused as e:
@@ -158,7 +179,12 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             ws.journal({"event": "layout_normalize_applied", "module": plan.module, "commit": sha,
                         "moved": len(plan.moved), "copied": len(plan.copied), "replaced": plan.replaced})
             touched = {m.source for m in plan.moves} | set(plan.replaced)
-            ok, counts, diffs, why = _prove(orch, first, first_bytes, rec0, touched)
+            # 컴파일하지 못한 소스와 그 새 자리(같은 내용이 이미 있어 옮기지 않은 자리도)다
+            moved_loose = set(uncompiled) | {posixpath.join(plan.module, nz.STANDARD["class"],
+                                                            f[len(r):].lstrip("/") if r else f)
+                                             for f, r in _with_roots(uncompiled, edit.stopped_roots)}
+            ok, counts, diffs, why = _prove(orch, first, first_bytes, rec0, touched, uncompiled, moved_loose,
+                                            [plan.module] if uncompiled else [])
         except Exception as e:  # noqa: BLE001 - 옮기거나 증명하다 실패하면 되돌리고 지금처럼 진행한다
             _undo(orch, pre)
             _restore_first(orch, first, first_bytes, rec0, None)
@@ -178,13 +204,25 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         (Path(ws.run_dir) / "normalize" / FIRST_LISTING).write_bytes(first_bytes)
     except OSError as e:
         log.warning("normalize: the first listing was not kept: %s", e)
+    if uncompiled and isinstance(proof, dict):
+        # 남는 목록은 증명의 것이다. 컴파일 오류와 JDK는 올린 프로젝트의 자리와 JDK로 적은 첫 목록의 것을 쓴다
+        for k in ("compile_error", "compile_jdk"):
+            if k in first:
+                proof[k] = first[k]
+        try:
+            (logs_dir(ws) / "asis-artifacts.json").write_text(json.dumps(proof, indent=1, ensure_ascii=False),
+                                                              encoding="utf-8")
+        except OSError as e:
+            log.warning("normalize: the kept listing was not rewritten: %s", e)
     files = _tracked_files(ws)
     fed = nz.fed_record(edit.fed)
     fed_sources = {str(x.get("source") or "") for r in fed for x in r["entries"]}
     # 다른 모듈의 산출물에 들어가던 파일은 "원래 산출물에 없던 파일"이 아니다. 그 파일은 따로 한 줄로 알린다
     left = nz.left_files([f for f in files if f not in fed_sources], plan.tops, {m.source for m in plan.moved})
     sc = nz.source_copies(first, plan.module)
-    copies = fed + ([sc] if sc else [])
+    uc = (nz.uncompiled_record(uncompiled, uncompiled_error, listing=first, module=plan.module) if uncompiled
+          else None)
+    copies = fed + ([sc] if sc else []) + ([uc] if uc else [])
     ant = nz.ant_files_naming(ws.root, [f for f in files if posixpath.basename(f) == "build.xml"],
                               {m.source for m in plan.moved})
     rec = LayoutNormalization(
@@ -201,9 +239,16 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 "proof": counts, "entries": len((proof or {}).get("entries") or []),
                 "left": {k: len(v) for k, v in left.items()}, "ant_files": ant,
                 **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
-                **({"fed_elsewhere": fed} if fed else {})})
-    log.info("normalize: %s builds from its own folders now (%d moved, %d copied); the as-is artifact is the same",
-             plan.module, len(plan.moved), len(plan.copied))
+                **({"fed_elsewhere": fed} if fed else {}),
+                **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {})})
+    if uncompiled:
+        log.info("normalize: %s builds from its own folders now (%d moved, %d copied); the as-is artifact is the same "
+                 "apart from the classes, which were not compared because the original build did not compile "
+                 "(%d source file(s) moved by the compiler's source folder)",
+                 plan.module, len(plan.moved), len(plan.copied), len(uncompiled))
+    else:
+        log.info("normalize: %s builds from its own folders now (%d moved, %d copied); the as-is artifact is the "
+                 "same", plan.module, len(plan.moved), len(plan.copied))
     return True
 
 
@@ -307,6 +352,39 @@ def compile_error_in_file(path: Any, run_dir: str = "") -> tuple[bool, str]:
         return False, ""
 
 
+_OUTDATED = re.compile(r"^\[INFO\]\s+deleting outdated resource (?P<name>\S.*?)\s*$")
+OUTDATED_NAMES_MAX = 20                     # 목록에 두는 이름 수의 상한. 수는 전체 수다
+
+
+def outdated_deleted_in(log_path: Any = None, text: str = "") -> list[str]:
+    """war 플러그인이 웹 애플리케이션 폴더에서 지운 파일(``deleting outdated resource <이름>``)을 로그 순서대로 반환한다.
+    로그 파일이 있으면 처음부터 끝까지 한 줄씩 읽고, 없으면 ``text``를 읽는다. 읽지 못하면 빈 목록이다.
+
+    The war plugin from 3.3.0 on (`outdatedCheckPath`, default `WEB-INF/lib/`) logs this line at INFO for every file
+    of the webapp folder older than the start of the build; the line is in 3.3.2, 3.4.0 and 3.5.1."""
+    def from_file():
+        with open(log_path, "rb") as fh:
+            while True:
+                chunk = fh.readline(_LINE_MAX)
+                if not chunk:
+                    return
+                if not chunk.endswith(b"\n"):
+                    while True:
+                        rest = fh.readline(_LINE_MAX)
+                        if not rest or rest.endswith(b"\n"):
+                            break
+                yield chunk.decode("utf-8", errors="replace")
+    out: list[str] = []
+    try:
+        for ln in (from_file() if log_path else (text or "").splitlines()):
+            m = _OUTDATED.match(ln.strip())
+            if m and m.group("name") not in out:
+                out.append(m.group("name"))
+    except OSError:
+        return []
+    return out
+
+
 class Verdict(NamedTuple):
     """원래 빌드가 소스를 컴파일했는지 정한 결과를 담는 클래스.
     ``failed``: 컴파일하지 못함, ``error``: 로그의 첫 오류, ``reason``: 로그에 오류가 없을 때의 영어 사실 문장,
@@ -352,6 +430,16 @@ def compile_verdict(listing: dict[str, Any], tree: Any, modules: list[tuple[str,
         reason = no_class_sentence(mod, n, len(facts.no_class) - 1)
     return Verdict(bool(found or facts.no_class), err, reason, tuple(facts.no_class), tuple(facts.elsewhere),
                    tuple(facts.unreadable))
+
+
+def _with_roots(files: list[str], roots: list[str]) -> list[tuple[str, str]]:
+    """파일마다 그 파일이 들어 있는 소스 폴더를 붙여 반환한다. 폴더는 ``uncompiled_sources``와 같은 순서로 고른다."""
+    out: list[tuple[str, str]] = []
+    for f in files:
+        r = next((r for r in roots if r is not None and (not r or f == r or f.startswith(r + "/"))), None)
+        if r is not None:
+            out.append((f, r))
+    return out
 
 
 def _move_dict(m: nz.Move) -> dict[str, str]:
@@ -415,10 +503,14 @@ def _apply(orch: Any, plan: nz.Plan, edit: nz.PomEdit) -> dict[str, str]:
     return saved
 
 
-def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touched: set[str] | None = None
+def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touched: set[str] | None = None,
+           uncompiled: list[str] | None = None, moved_loose: set[str] | None = None,
+           class_modules: list[str] | None = None
            ) -> tuple[bool, dict[str, dict[str, int]], list[dict[str, str]], str]:
     """옮긴 트리를 복사본에서 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 양쪽으로 비교한다.
-    (통과, 종류별 수, 차이 목록, 실패 이유)를 반환한다. 실패하면 첫 목록과 기록을 되돌려 둔다."""
+    (통과, 종류별 수, 차이 목록, 실패 이유)를 반환한다. 실패하면 첫 목록과 기록을 되돌려 둔다.
+    ``uncompiled``는 원래 빌드가 컴파일하지 못한 소스, ``moved_loose``는 그 소스와 새 자리다. 그 java 사본은
+    리소스로 보지 않는다. ``class_modules``의 클래스는 어느 쪽으로도 비교하지 않는다."""
     pc = getattr(orch.cfg, "packaging_check", None)
     seconds = orch._packaging_time_limit(pc)
     if seconds < 60.0:
@@ -438,7 +530,8 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
         # 읽는 사람에게는 정해진 문장만 쓴다. Maven 줄에는 서버 경로가 들어 있어 로그와 저널(증명의 packaging_check)에만 남긴다
         log.warning("normalize: the proof build failed: %s", raw)
         return False, {}, [], rebuild_failed_why(raw)
-    ok, counts, diffs = nz.proof_compare(nz.proof_listing(first), nz.proof_listing(second))
+    ok, counts, diffs = nz.proof_compare(nz.proof_listing(first, uncompiled or ()),
+                                         nz.proof_listing(second, sorted(moved_loose or ())), class_modules or ())
     if not ok:
         _restore_first(orch, first, first_bytes, rec, second)
         return False, counts, diffs, nz.proof_why(diffs, touched)

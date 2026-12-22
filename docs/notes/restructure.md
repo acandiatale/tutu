@@ -211,6 +211,16 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the loop, and a step is tried with some hundred files before it goes to the company (a process start costs far
   more on Windows). A `dump-threads` file in the run folder gave the line within minutes. Decision of the user
   the same day: results run on the embedded Tomcat, the EAR is not deployed, so the fed files are not placed.
+  (7) v2.1z-eu, the same day: the upload did not compile on the company PC with either JDK, and requiring every
+  original to compile here is not wanted (the user: every project builds in its own way). With a compile error in
+  the as-is log (`normalize.uncompiled`, default true) the unaccounted sources move by the compiler's source folder
+  and NO class of the module is compared: javac with errors writes a partial class set that depends on file order,
+  so a per-file exemption undid a real run. The rule "nothing leaves a pom unless the listing accounts for it"
+  now has this one exception, and it is said in the report. Found on the way, and worse: a listing made by a second
+  build in the same copy under an unpinned war plugin (3.3.0 and later) has lost the jars an Ant copy put into
+  `WEB-INF/lib`, and a project normalised from it lost them from the result without a word. Such a listing now
+  carries `outdated_deleted` and moves nothing. A reference artifact is only as good as the build that made it:
+  before trusting a listing, ask which plugin versions built it and what was already in that copy.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

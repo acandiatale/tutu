@@ -16362,3 +16362,105 @@ nothing references is not declared by the restructure ("v2.1z-j") and so is not 
 says so. A framework project that is not normalised and sets its compiler level through a property is still left
 to the fix loop. The scope fact reads the upgrade's item list, which is capped. A Java 6 or 7 project needs `build.asis_java_home` ("v2.1z-dc"). Fixtures
 `fw-upgrade-outside-sources` (way `upgrade`) and `company-outside-exploded` (full migration).
+
+## v2.1z-eu — a module that builds from outside folders is normalised also when the upload does not compile here
+
+The layout normalisation reads where a file goes from the artifact the as-is build made. Until now it also needed the
+classes in that artifact: an upload that did not compile here was refused. At the company the build server's setup is
+often not in the pom (jars bundled in the tree that no pom declares, a compiler level the migration's JDK rejects), so
+such projects never had their sources moved.
+
+### Part 1: the setting and the case
+
+- `normalize.uncompiled` (default `true`). `false`: the refusal of before (`uncompiled_why`, with the first error).
+- The case: the first listing carries `compile_error` (the as-is build's log held a compile error) and
+  `uncompiled_sources` returns files (java files under a compiler source root the pom edit removes, passing that
+  execution's includes / excludes). An upload whose log holds no error sentence (`unaccounted_why`) is refused as
+  before, and so is every other refusal.
+- Those files move as sources: `<root>/<rel>` to `<module>/src/main/java/<rel>`. The package line is not read. They
+  pass the checks every move passes (a symbolic link, a path that cannot be placed, two sources for one target, an
+  existing target with other bytes, not tracked, hidden by ignore rules). Sources of classes the listing does hold
+  move as the listing says.
+- A classpath `.java` of the listing whose source is one of those files is a copy of a source, not a resource: it is
+  not planned and not proved. The record counts these copies; `source-copies` holds only copies of compiled classes.
+- The proof: no class entry of the normalised module is compared, in either direction. javac with errors writes a
+  partial set of classes that depends on the order it takes the files (measured: the same tree listed two classes in
+  one run and none in the next). Every entry that is not a class is compared as before, and so are other modules'
+  classes. A compile error of the proof build alone does not fail the proof. A run with a compile error and every
+  source accounted for keeps comparing classes.
+
+### Part 2: what a run says
+
+- Journal `layout_normalized`: `uncompiled` (count) and `compile_error` (the first error), absent outside the case.
+  The model `LayoutNormalization` has no new field (`report.json` is a full dump); the facts are the
+  `uncompiled-sources` row of its `removals` (`count`, `error`, `files`, `copies`).
+- Log: `normalize: <module> builds from its own folders now (N moved, M copied); the as-is artifact is the same apart
+  from the classes, which were not compared because the original build did not compile (K source file(s) moved by the
+  compiler's source folder)`.
+- Report, both renderers, section "Layout normalisation": the opening sentence does not claim a class comparison in
+  this case ("(nothing added)"), and one paragraph follows: "The project as uploaded did not compile here (first
+  error: ...), so its K source file(s) were moved by the compiler's source folder and its classes were not compared[;
+  the J `.java` file(s) the as-is artifact held as copies of them are not packaged any more]; every other file of the
+  artifact is the same." One hand-over line of the same content ends "...; moved: <names>". Korean patterns in
+  `sbmig/report/i18n.py`.
+- After a passed proof the listing kept for the rest of the run carries the first listing's `compile_error` and
+  `compile_jdk`, so the packaging sentence names the upload's own path and both JDKs.
+- What follows is unchanged: the recipes and the upgrade run on the moved tree; a missing package of a bundled jar is
+  wired by the fix loop's zero-LLM step (`bundled_jar_wired stage=loop`), also with `framework.fix_loop` off.
+
+### Part 3: which as-is build the listing comes from
+
+- Before: the as-is JDK (`build.asis_java_home`) built first; when that build made the artifact but did not compile,
+  its listing was dropped, the migration JDK's ladder ran, and that listing was used even when it did not compile
+  either.
+- Now the as-is JDK's listing is put aside only for a build of the migration's JDK that compiled. When the ladder
+  fails, gives no listing or does not compile either, the as-is JDK's listing is used and recorded as that build:
+  `asis_from: asis_home`, no adjustments, `compile_error` from it, `compile_jdk` naming both JDKs (`"8, 21"`). Log:
+  the WARNING of before, then INFO `packaging check: the build on the migration's JDK did not compile either; the
+  listing of the as-is build on Java 8 is taken (the project's own plugin versions, no adjustment)`.
+- Proof mode: when the first listing came from the as-is JDK and carried `compile_error`, the proof build on that JDK
+  is taken although it did not compile. When the first listing compiled, a proof that does not compile is dropped as
+  before.
+- Why: a module with war plugin 2.2 and an Ant copy of `lib/**` into `WEB-INF/lib`. On the migration's JDK war 2.2
+  does not run and is unpinned; the next build runs in the same copy, Ant does not copy onto a file that is up to
+  date, and a war plugin from 3.3.0 on deletes from `WEB-INF/lib` every file older than the start of the current
+  build (`deleting outdated resource ...`). That artifact lacks the jars; the as-is JDK's has them.
+
+### Part 4: a listing that lost files moves nothing
+
+- When the listing is made by a second or later build in the same copy, that build's log is read line by line
+  (`normalize_step.outdated_deleted_in`) for the war plugin's `deleting outdated resource <path>` (war plugin 3.3.2,
+  3.4.0 and 3.5.1 print it; 2.2, 2.6 and 3.2.3 do not). Found: the listing carries `outdated_deleted` (`count`,
+  `names` up to 20) and the journal's `packaging_check` listed event the count. A single build with the project's own
+  plugin versions records nothing: what it deletes is the project's own behaviour.
+- The normalisation refuses before anything moves when the first listing has `outdated_deleted`, compiled or not
+  (`nz.outdated_why`): "the upload was rebuilt here after its own build did not run on <JDK> (another version of
+  `maven-war-plugin`); that build removed N file(s) other build steps had put into the web application (...), so the
+  as-is artifact is not the one the project's own build makes". Korean pattern in `i18n.py`.
+- Before this, such a project lost its bundled jars without a word when only the migration's JDK compiled it: the
+  jars stayed in the outside folder, the copy that fed them was removed, the packaging check said `ok`.
+
+### Unchanged
+
+A project whose first build compiled and whose listing lost nothing: journal, report and tree byte for byte (checked
+against the commit before on `company-outside-exploded`, `fw-upgrade-outside-sources`, `fw-upgrade-basic`). A run with
+no as-is JDK whose first ladder build passes. `normalize.framework`. The as-is build's Maven arguments. How "it
+compiled" is decided.
+
+### Known limits
+
+- `normalize.uncompiled: false` does not bring back Part 3: with an as-is JDK set and neither JDK compiling, the
+  refusal names the as-is JDK and the listing comes from it.
+- A site without an as-is JDK (or an as-is JDK build that fails outright) whose project needs the war plugin unpinned
+  and copies jars into `WEB-INF/lib` with another plugin is refused (Part 4), not normalised. Starting every ladder
+  build from a fresh copy would let it through; not built.
+- A project the as-is JDK does not compile and the migration's JDK does, whose migration listing lost files
+  (Part 4), is refused now; before, it passed without its jars. Taking the as-is JDK's listing through Part 1
+  instead would let it pass with them; not built.
+- The Korean refusal of Part 4 names no JDK when no as-is JDK is set ("이 JDK") and tells the requester nothing
+  to do. The war plugin's line was read on 3.3.2, 3.4.0 and 3.5.1 only (3.3.0 and 3.3.1 not checked).
+- A bundled jar the fix loop wires is in the executable WAR twice (`WEB-INF/lib` from the module's web folder and
+  `WEB-INF/lib-provided` from the `system` dependency).
+- When the as-is JDK's listing is taken, the journal's listed event shows the number of builds but not the migration
+  JDK's rungs (`adjustments` and `tried` are empty); the WARNING and INFO lines hold them.
+- Not tried: Windows, a tree of company size, a real LLM, nested source roots.

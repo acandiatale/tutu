@@ -396,18 +396,22 @@ def test_sources_the_original_build_did_not_compile_refuse_the_step(cfg, tmp_pat
         assert (ws.root / rel).read_bytes() == data, rel
 
 
-def test_a_refusal_never_shows_the_run_folder(cfg, tmp_path):
-    ws = _ws(tmp_path, _layout())
+class Broken(Packager):
+    """The as-is build that made the WAR but did not compile: no class in the WAR, a javac error in its log."""
 
-    class Broken(Packager):
-        def __call__(self, tree, timeout_s, defines):
-            out = super().__call__(tree, timeout_s, defines)
-            war = tree / "APP/WEB/target/bill.war"
-            with zipfile.ZipFile(war) as z:
-                entries = {n: z.read(n) for n in z.namelist() if not n.startswith("WEB-INF/lib/")}
-            war.write_bytes(_zip(entries))
-            # the build's own log, as the real packager returns it
-            return out[0], out[1], f"[ERROR] {tree}/DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol\n"
+    def __call__(self, tree, timeout_s, defines):
+        out = super().__call__(tree, timeout_s, defines)
+        war = tree / "APP/WEB/target/bill.war"
+        with zipfile.ZipFile(war) as z:
+            entries = {n: z.read(n) for n in z.namelist() if not n.startswith("WEB-INF/lib/")}
+        war.write_bytes(_zip(entries))
+        # the build's own log, as the real packager returns it
+        return out[0], out[1], f"[ERROR] {tree}/DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol\n"
+
+
+def test_a_refusal_never_shows_the_run_folder(cfg, tmp_path):
+    cfg.normalize.uncompiled = False                 # the refusal of before v2.1z-eu
+    ws = _ws(tmp_path, _layout())
     _orch, report, _calls = _run(cfg, ws, Broken())
     rec = report.layout_normalization
     assert rec.state == "refused" and "; first error: `DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol`;" \
@@ -419,3 +423,154 @@ def test_a_refusal_never_shows_the_run_folder(cfg, tmp_path):
     from sbmig.report.guide_ko import render_guide_ko
     lines += [ln for ln in render_guide_ko(report).splitlines() if "모듈 밖" in ln]
     assert lines and not [ln for ln in lines if run_dir in ln or str(ws.run_dir) in ln]
+
+
+# v2.1z-eu: a project whose as-is build made the artifact but did not compile is normalised by the compiler's folder
+def test_an_upload_that_did_not_compile_here_is_normalised(cfg, tmp_path):
+    ws = _ws(tmp_path, _layout())
+    pk = Broken()
+    _orch, report, calls = _run(cfg, ws, pk)
+    rec = report.layout_normalization
+    assert rec is not None and rec.state == "normalized", rec
+    assert pk.calls == ["legacy", "standard"] and len(calls) == 2
+    # the uncompiled source moved by its place under the compiler's source folder
+    assert (ws.root / "APP/WEB/src/main/java/com/example/bill/Codes.java").is_file()
+    assert {"source": "DEV/src/com/example/bill/Codes.java", "target": "APP/WEB/src/main/java/com/example/bill/Codes.java",
+            "source_root": "DEV/src", "tail": "com/example/bill/Codes.java"} in rec.moved
+    # the proof did not compare the classes: the second build compiled them, the first did not
+    assert "class" not in rec.proof
+    ev = next(e for e in journal_events(ws) if e["event"] == "layout_normalized")
+    assert ev["uncompiled"] == 1
+    assert ev["compile_error"] == "DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol"
+    uc = [r for r in rec.removals if r.get("kind") == "uncompiled-sources"]
+    assert uc == [{"kind": "uncompiled-sources", "label": "uncompiled sources", "what": "1 uncompiled sources",
+                   "count": 1, "error": "DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol",
+                   "files": ["DEV/src/com/example/bill/Codes.java"]}]
+    line = ("layout normalized: the project as uploaded did not compile here (first error: "
+            "`DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol`), so its 1 source file(s) were moved by "
+            "the compiler's source folder and its classes were not compared; every other file of the artifact is "
+            "the same; moved: `DEV/src/com/example/bill/Codes.java`")
+    assert line in report.manual_followups
+    assert "layout-normalized" in report.flags and "hollow-reactor" not in report.flags
+    md = (Path(ws.run_dir) / "report.md").read_text(encoding="utf-8")
+    assert ("The project as uploaded did not compile here (first error: `DEV/src/com/example/bill/Codes.java:[2,8] "
+            "cannot find symbol`), so its 1 source file(s) were moved by the compiler's source folder and its classes "
+            "were not compared; every other file of the artifact is the same.") in md
+    assert str(Path(ws.run_dir).resolve()) not in "\n".join(report.manual_followups)
+
+
+def test_the_setting_off_gives_the_refusal_of_before(cfg, tmp_path):
+    cfg.normalize.uncompiled = False
+    ws = _ws(tmp_path, _layout())
+    pk = Broken()
+    _orch, report, calls = _run(cfg, ws, pk)
+    rec = report.layout_normalization
+    assert rec.state == "refused" and pk.calls == ["legacy"] and len(calls) == 1
+    assert rec.why == ("the original build did not compile 1 source file(s) on this JDK: "
+                       "`DEV/src/com/example/bill/Codes.java`; first error: "
+                       "`DEV/src/com/example/bill/Codes.java:[2,8] cannot find symbol`; sbmig cannot tell what the "
+                       "artifact holds, so make these sources compile on this JDK, then run again")
+    assert not [e for e in journal_events(ws) if e["event"] == "layout_normalized"]
+
+
+def test_an_uncompiled_upload_whose_other_files_differ_is_undone(cfg, tmp_path):
+    ws = _ws(tmp_path, _layout())
+
+    class BrokenAndChanged(Broken):
+        def __call__(self, tree, timeout_s, defines):
+            out = super().__call__(tree, timeout_s, defines)
+            if "maven-antrun-plugin" not in (tree / "APP/WEB/pom.xml").read_text(encoding="utf-8"):
+                war = tree / "APP/WEB/target/bill.war"
+                with zipfile.ZipFile(war) as z:
+                    entries = {n: z.read(n) for n in z.namelist()}
+                entries["index.jsp"] = b"<html>other</html>"      # a page differs: the exemption is for classes only
+                war.write_bytes(_zip(entries))
+            return out
+    _orch, report, _calls = _run(cfg, ws, BrokenAndChanged())
+    rec = report.layout_normalization
+    assert rec.state == "undone", rec
+    assert rec.differences == ["changed: page `index.jsp` of `APP/WEB`"]
+    assert (ws.root / "DEV/src/com/example/bill/Codes.java").is_file()
+
+
+def test_a_compile_error_without_files_to_account_for_changes_nothing(cfg, tmp_path):
+    # the log has an error but every source has its class: the step runs as before, no uncompiled record
+    ws = _ws(tmp_path, _layout())
+
+    class ErrorInLog(Packager):
+        def __call__(self, tree, timeout_s, defines):
+            out = super().__call__(tree, timeout_s, defines)
+            return out[0], out[1], "[WARNING] error: something unrelated\n"
+    _orch, report, _calls = _run(cfg, ws, ErrorInLog())
+    rec = report.layout_normalization
+    assert rec.state == "normalized" and not [r for r in rec.removals if r.get("kind") == "uncompiled-sources"]
+    ev = next(e for e in journal_events(ws) if e["event"] == "layout_normalized")
+    assert "uncompiled" not in ev and "compile_error" not in ev
+
+
+# v2.1z-eu third round: a listing whose war plugin removed files in a second build in the same copy moves nothing
+WAR34_FAIL = ("[ERROR] Failed to execute goal org.apache.maven.plugins:maven-war-plugin:3.4.0:war (default-war) on "
+              "project bill-web: Execution default-war of goal org.apache.maven.plugins:maven-war-plugin:3.4.0:war "
+              "failed: Unable to load the mojo 'war'")
+OUTDATED = ("[INFO] --- war:3.5.1:war (default-war) @ bill-web ---\n"
+            "[INFO] deleting outdated resource WEB-INF/lib/vendor-a.jar\n"
+            "[INFO] deleting outdated resource WEB-INF/lib/vendor-b.jar\n")
+
+
+class SecondRung(Packager):
+    """The first build stops in the pinned war plugin; the ladder unpins it and the second build in the same copy
+    logs the outdated files the newer war plugin removed."""
+
+    def __init__(self, text: str = OUTDATED, fail_first: bool = True):
+        super().__init__()
+        self.n, self.text, self.fail_first = 0, text, fail_first
+
+    def __call__(self, tree, timeout_s, defines):
+        self.n += 1
+        if self.fail_first and self.n == 1:
+            self.calls.append("failed")
+            return False, WAR34_FAIL, WAR34_FAIL
+        out = super().__call__(tree, timeout_s, defines)
+        return out[0], out[1], self.text
+
+
+def test_a_listing_with_files_the_newer_war_plugin_removed_moves_nothing(cfg, tmp_path):
+    ws = _ws(tmp_path, _layout())
+    before = {p.relative_to(ws.root).as_posix(): p.read_bytes() for p in ws.root.rglob("*")
+              if p.is_file() and ".git" not in p.parts}
+    pk = SecondRung()
+    _orch, report, calls = _run(cfg, ws, pk)
+    rec = report.layout_normalization
+    assert rec.state == "refused", rec
+    assert rec.why == ("the upload was rebuilt here after its own build did not run on this JDK (another version of "
+                       "`maven-war-plugin`); that build removed 2 file(s) other build steps had put into the web "
+                       "application (`WEB-INF/lib/vendor-a.jar`, `WEB-INF/lib/vendor-b.jar`), so the as-is artifact is "
+                       "not the one the project's own build makes")
+    assert pk.calls == ["failed", "legacy"] and len(calls) == 1
+    for rel, data in before.items():
+        assert (ws.root / rel).read_bytes() == data, rel
+    listing = json.loads((Path(ws.run_dir) / "logs/asis-artifacts.json").read_text(encoding="utf-8"))
+    assert listing["outdated_deleted"] == {"count": 2, "names": ["WEB-INF/lib/vendor-a.jar",
+                                                                 "WEB-INF/lib/vendor-b.jar"]}
+    listed = [e for e in journal_events(ws) if e["event"] == "packaging_check" and e.get("state") == "listed"]
+    assert listed[0]["outdated_deleted"] == 2
+    from sbmig.report.i18n import tr_line
+    ko = tr_line("ko", next(m for m in report.manual_followups if m.startswith("layout not normalized")))
+    assert "다시 빌드했습니다(다른 버전으로 실행한 플러그인: `maven-war-plugin`)" in ko
+    assert "`WEB-INF/lib/vendor-a.jar`, `WEB-INF/lib/vendor-b.jar`" in ko and "asis_java_home" not in ko
+
+
+def test_the_same_line_in_a_single_build_records_nothing(cfg, tmp_path):
+    # the project's own war plugin in one build: its own behaviour, the listing is used as before
+    ws = _ws(tmp_path, _layout())
+    _orch, report, _calls = _run(cfg, ws, SecondRung(fail_first=False))
+    assert report.layout_normalization.state == "normalized"
+    listing = json.loads((Path(ws.run_dir) / "normalize/asis-artifacts-first.json").read_text(encoding="utf-8"))
+    assert "outdated_deleted" not in listing
+    assert all("outdated_deleted" not in e for e in journal_events(ws) if e["event"] == "packaging_check")
+
+
+def test_a_second_rung_without_the_line_records_nothing(cfg, tmp_path):
+    ws = _ws(tmp_path, _layout())
+    _orch, report, _calls = _run(cfg, ws, SecondRung(text=""))
+    assert report.layout_normalization.state == "normalized"

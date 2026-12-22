@@ -208,6 +208,7 @@ def test_a_plugin_level_value_no_compile_used_takes_the_removed_executions_value
 
 
 def test_sources_the_original_build_could_not_compile_refuse_the_step(mcfg, tmp_path):
+    mcfg.normalize.uncompiled = False                # the refusal of before v2.1z-eu
     ws = _ws(tmp_path, _layout(_web("<source>1.6</source><target>1.6</target>")))
     _orch, report = _run(mcfg, ws)
     rec = report.layout_normalization
@@ -269,3 +270,18 @@ def test_a_file_whose_class_has_another_name_refuses_with_a_true_sentence(mcfg, 
                        "(`DEV/src/com/example/bill/Helpers.java`): a file whose types have other names, or a file the "
                        "build leaves out in a way sbmig does not read; the module is left as it is")
     assert "normalize:" not in ws._git("log", "--format=%s").stdout
+
+
+def test_sources_the_original_build_could_not_compile_move_by_the_compiler_folder(mcfg, tmp_path):
+    # v2.1z-eu: the same upload with the default setting is normalised; its classes are not compared
+    ws = _ws(tmp_path, _layout(_web("<source>1.6</source><target>1.6</target>")))
+    _orch, report = _run(mcfg, ws)
+    rec = report.layout_normalization
+    assert rec is not None and rec.state == "normalized", rec
+    assert (ws.root / "APP/WEB/src/main/java/com/example/bill/Codes.java").is_file()
+    assert not (ws.root / "DEV/src/com/example/bill/Codes.java").exists()
+    assert "class" not in rec.proof
+    uc = next(r for r in rec.removals if r.get("kind") == "uncompiled-sources")
+    assert uc["count"] == 1 and uc["files"] == ["DEV/src/com/example/bill/Codes.java"]
+    assert uc["error"].startswith("Source option 6 is no longer supported")
+    assert "layout-normalized" in report.flags and "hollow-reactor" not in report.flags

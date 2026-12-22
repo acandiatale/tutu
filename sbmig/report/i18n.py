@@ -2465,6 +2465,26 @@ def _norm_list_ko(text: str) -> str:
     return _NORM_MORE.sub(lambda m: f" 외 {m.group('n')}개", text)
 
 
+def _uncompiled_ko(err: str, n: str, k: str | None = None) -> str:
+    held = f" 원래 산출물에 이 소스의 사본으로 들어 있던 `.java` 파일 {k}개는 이제 산출물에 넣지 않습니다." if k else ""
+    return (f"올린 프로젝트가 여기서 컴파일되지 않았습니다(첫 오류: {err}). 그래서 소스 파일 {n}개는 컴파일러의 소스 "
+            f"폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다.{held} 산출물의 다른 파일은 모두 같습니다.")
+
+
+def uncompiled_text_ko(rec: dict) -> str:
+    """원래 빌드가 컴파일하지 못해 소스 폴더 기준으로 옮긴 사실을 보고서의 한국어 문장으로 만든다."""
+    from sbmig.restructure.normalize import uncompiled_text
+    m = re.match(rf"^The project as uploaded did not compile here \(first error: (?P<e>{_NORM_CS})\), so its "
+                 r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not "
+                 r"compared(?:; the (?P<k>\d+) `\.java` file)?", uncompiled_text(rec))
+    return _uncompiled_ko(m.group("e"), m.group("n"), m.group("k")) if m else uncompiled_text(rec)
+
+
+def _norm_uncompiled_ko(m: re.Match[str]) -> str:
+    text = _uncompiled_ko(m.group("e"), m.group("n"), m.group("k"))
+    return text + (f" 옮긴 소스: {_norm_list_ko(m.group('files'))}." if m.group("files") else "")
+
+
 def _norm_label_ko(label: str) -> str:
     m = _NORM_LABEL.match(label)
     if not m:
@@ -2579,6 +2599,24 @@ def _norm_why_ko(why: str) -> str:
         return (f"소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})는 원래 산출물에 같은 이름의 클래스를 만들지 "
                 "않았습니다. 파일 안의 타입 이름이 파일 이름과 다르거나, sbmig가 읽지 못하는 방식으로 빌드가 빼는 파일일 수 "
                 "있습니다. 모듈은 올린 구조 그대로 두었습니다")
+    m = re.match(r"^the upload was rebuilt here after its own build did not run on (?P<j>this JDK|JDK \d+)"
+                 r"(?: \((?P<how>.+?)\))?; that build removed (?P<n>\d+) file\(s\) other build steps had put into the "
+                 r"web application(?: \((?P<l>.+?)(?:, \+(?P<more>\d+) more)?\))?, so the as-is artifact is not the one "
+                 r"the project's own build makes$", why)
+    if m:
+        jdk = "이 JDK" if m.group("j") == "this JDK" else f"JDK(버전 {m.group('j')[4:]})"
+        how = ""
+        if m.group("how"):
+            changed = [x.group(1) for x in re.finditer(rf"another version of ({_NORM_CS})", m.group("how"))]
+            skipped = [x.group(1) for x in re.finditer(rf"({_NORM_CS}) skipped", m.group("how"))]
+            bits = ([f"다른 버전으로 실행한 플러그인: {', '.join(changed)}"] if changed else []) + \
+                   ([f"건너뛴 플러그인: {', '.join(skipped)}"] if skipped else [])
+            how = f"({'; '.join(bits)})" if bits else ""
+        more = f" 외 {m.group('more')}개" if m.group("more") else ""
+        names = f"({m.group('l')}{more})" if m.group("l") else ""
+        return (f"올린 프로젝트의 빌드가 {jdk}에서 실행되지 않아 여기서 다시 빌드했습니다{how}. 그 빌드가 다른 빌드 "
+                f"단계에서 웹 애플리케이션에 넣은 파일 {m.group('n')}개를 지웠습니다{names}. 그래서 이 원래 산출물은 "
+                "프로젝트의 빌드가 만드는 산출물이 아닙니다")
     parts: list[str] = []
     for piece in why.split("; "):
         m = re.match(r"^the rebuilt artifacts lack (?P<n>\d+) entry\(ies\) the original held \((?P<l>.+)\)$", piece)
@@ -3936,6 +3974,10 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
                 "그 폴더에 복사하지 않으니, 그 모듈을 계속 빌드한다면 이 파일을 그 모듈에 넣어 주세요. 산출물 안 "
                 f"경로와 올린 파일: {_norm_list_ko(m.group('files'))}."
                 + (" 전체 목록은 「모듈 밖 폴더 정리」 절에 있습니다." if m.group("full") else ""))),
+    (rf"^layout normalized: the project as uploaded did not compile here \(first error: (?P<e>{_NORM_CS})\), so its "
+     r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not compared"
+     r"(?:; the (?P<k>\d+) `\.java` file\(s\) the as-is artifact held as copies of them are not packaged any more)?"
+     r"; every other file of the artifact is the same(?:; moved: (?P<files>.+))?$", _norm_uncompiled_ko),
     (r"^layout normalized: (?P<n>\d+) `\.java` file\(s\) that the as-is (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) held beside the classes "
      r"compiled from them are not packaged any more \(their classes are, and the files are the module's sources "
      r"now\): (?P<files>.+)$",

@@ -1,0 +1,218 @@
+{
+  "case_type": "servlet_tomcat",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": null,
+  "packaging": "pom",
+  "is_multi_module": true,
+  "libraries": [
+    "javax-servlet",
+    "jsp"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [
+    "layout normalisation"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 1,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "aggregator-generated",
+      "layout-normalized",
+      "bundled-jars",
+      "web-xml-registered"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "rewrite-failed",
+      "restructure-failed",
+      "hollow-reactor",
+      "sources-outside-reactor",
+      "layout-not-normalized"
+    ],
+    "phases": {
+      "restructure": "ok",
+      "verify": "ok"
+    },
+    "journal_events": [
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed",
+        "artifacts.0": "APP/WEB/target/desk.war"
+      },
+      {
+        "event": "layout_normalized",
+        "module": "APP/WEB",
+        "uncompiled": 2,
+        "compile_error": "regex:DEV/src/com/example/desk/web/StampServlet\\.java:\\[\\d+,\\d+\\] package com\\.example\\.stamp does not exist",
+        "proof.page.found": 2,
+        "proof.resource.found": 1,
+        "proof.descriptor.found": 1
+      },
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed",
+        "proof": true
+      },
+      {
+        "event": "bundled_jar_wired",
+        "stage": "restructure",
+        "scope": "system"
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "layout_normalized",
+        "source_copies.count": 2
+      },
+      {
+        "event": "layout_normalize_refused"
+      },
+      {
+        "event": "layout_normalize_undone"
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "hollow_reactor"
+      },
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed"
+      },
+      {
+        "event": "layout_normalize_applied",
+        "module": "APP/WEB"
+      },
+      {
+        "event": "layout_normalized"
+      },
+      {
+        "event": "replan",
+        "after": "layout_normalized"
+      },
+      {
+        "event": "restructure"
+      }
+    ],
+    "packaging": {
+      "state": "unknown",
+      "counts": {
+        "class": {
+          "asis": 0,
+          "found": 0,
+          "missing": 0
+        },
+        "resource": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        },
+        "page": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        },
+        "descriptor": {
+          "asis": 1,
+          "found": 1,
+          "missing": 0
+        }
+      }
+    },
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "llm_calls_max": 1
+    },
+    "kb": {
+      "dir": "out/e2e/kb-company-outside-uncompiled"
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "followups_contains": [
+      "regex:^layout normalized: the project as uploaded did not compile here \\(first error: `DEV/src/com/example/desk/web/StampServlet\\.java:\\[\\d+,\\d+\\] package com\\.example\\.stamp does not exist`\\), so its 2 source file\\(s\\) were moved by the compiler's source folder and its classes were not compared; the 2 `\\.java` file\\(s\\) the as-is artifact held as copies of them are not packaged any more; every other file of the artifact is the same; moved: `DEV/src/com/example/desk/util/Texts\\.java`.*$",
+      "regex:^layout normalized: `APP/WEB` built its artifact from folders of the upload outside the module \\(`DEV`\\); before the migration 6 file\\(s\\) were taken from them into the module .*held the same 4 entries.*$"
+    ],
+    "post_checks": [
+      {
+        "pom_module_list": {
+          "path": "pom.xml",
+          "modules": [
+            "desk-web-back",
+            "desk-web-front",
+            "desk-web-boot"
+          ],
+          "any_order": true
+        }
+      },
+      {
+        "file_contains": {
+          "path": "desk-web-back/src/main/java/com/example/desk/web/StampServlet.java",
+          "contains": "import jakarta.servlet.http.HttpServlet;"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "desk-web-back/src/main/java/com/example/desk/util/Texts.java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "desk-web-back/src/main/resources/com/example/desk/web/StampServlet.java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV/src"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "desk-web-back/pom.xml",
+          "contains": "example-stamp-1.0.jar"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "desk-web-back/pom.xml",
+          "not_contains": "compileSourceRoots"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "desk-web-back/target/desk-web-comp-1.0.0.jar",
+          "present": [
+            "com/example/desk/web/StampServlet\\.class",
+            "com/example/desk/util/Texts\\.class",
+            "desk\\.properties"
+          ],
+          "absent": [
+            "com/example/desk/web/StampServlet\\.java"
+          ]
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "desk-web-boot/target/desk-web-boot-1.0.0.war",
+          "present": [
+            "WEB-INF/lib/desk-web-comp-1\\.0\\.0\\.jar",
+            "WEB-INF/lib-provided/example-stamp-1\\.0\\.jar"
+          ]
+        }
+      }
+    ]
+  }
+}
