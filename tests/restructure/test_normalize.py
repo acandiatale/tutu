@@ -86,6 +86,21 @@ def test_existing_module_file_is_replaced_and_identical_one_is_left(tmp_path):
     assert plan.already == ["APP/WEB/src/main/webapp/i.jsp"] and [m.source for m in plan.moves] == ["DEV/conf/web.xml"]
 
 
+def test_git_is_asked_once_about_the_sources_however_many_there_are(tmp_path):
+    """A company project hung here: the question was asked again for every source, and each question starts git."""
+    files = {f"DEV/html/p{i}.jsp": "jsp" for i in range(300)}
+    _write(tmp_path, {**BASE, **files})
+    listing = {"entries": [_entry("page", f"p{i}.jsp", f"DEV/html/p{i}.jsp", sha=f"s{i}") for i in range(300)]}
+    calls: list[int] = []
+
+    def tracked(paths):
+        calls.append(len(paths))
+        return set(paths)
+
+    plan = nz.plan_normalization(tmp_path, listing, {"APP/WEB"}, tracked=tracked)
+    assert len(plan.moves) == 300 and calls == [300]
+
+
 def test_untracked_source_and_ignored_target_are_refused(tmp_path):
     _write(tmp_path, BASE)
     listing = {"entries": [_entry("page", "i.jsp", "DEV/html/i.jsp")]}

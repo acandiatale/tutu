@@ -206,6 +206,11 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   and left the property. A value the normalisation writes into a pom is written resolved; and a fixture of a
   real shape keeps the shape's indirections (a literal where the pom had a property proved nothing). (5) A jar
   the as-is build copied from the upload is a file, not a library: the listing tells them apart by bytes.
+  (6) The first company run (v2.1z-et, the same day) sat in the planning for twenty minutes: a comprehension
+  called `tracked(...)` per source and each call started git. A call that starts a process is made once, outside
+  the loop, and a step is tried with some hundred files before it goes to the company (a process start costs far
+  more on Windows). A `dump-threads` file in the run folder gave the line within minutes. Decision of the user
+  the same day: results run on the embedded Tomcat, the EAR is not deployed, so the fed files are not placed.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

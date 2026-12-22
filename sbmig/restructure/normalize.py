@@ -361,7 +361,8 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
             plan.replaced.append(m.target)
     srcs_l = sorted({m.source for m in plan.moves})
     if tracked is not None:
-        missing = [s for s in srcs_l if s not in tracked(srcs_l)]
+        known = tracked(srcs_l)                        # git은 한 번만 묻는다. 파일마다 물으면 프로세스를 파일 수만큼 띄운다
+        missing = [s for s in srcs_l if s not in known]
         if missing:
             raise Refused(f"{cs(missing[0])} is not tracked by git in the run's copy")
     if ignored is not None:

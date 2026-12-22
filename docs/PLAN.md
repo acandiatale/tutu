@@ -3038,3 +3038,19 @@ reduced-scope run out of it, on the idea that a framework run keeps the project'
 | Known not fixed | An EAR's own entries are not listed, so neither the proof nor the packaging check sees the fed files. A framework result has two WARs (the kept execution's plain one at the as-is place, the executable one under `target/`). A jar an antrun `jar` task built is outside the proof. In a full migration a moved bundled jar nothing references is not declared (the restructure's rule of v2.1z-j) and is not in the Boot WAR; the hand-over says so. A framework project that is not normalised and sets its compiler level through a property is still left to the fix loop. `outputFileName` is carried to the plugin level |
 | Not tried | The real company project; Windows; a browser; a real LLM; `-m integration` as a whole; the way `reduced` on the photo's shape |
 | Tests | New `tests/loop/test_es_normalize_framework.py`, `tests/report/test_es_normalized_framework_report.py`, `tests/web/test_es_page_normalized.py`, `tests/fix/test_es_scope_group_move.py`, `tests/analyze/test_packaged_outputs.py`, `tests/restructure/test_normalize_exploded.py`; extended `tests/restructure/test_normalize_rules.py`, `tests/loop/test_normalize_maven.py` (real Maven), `tests/report/test_normalize_lines_ko.py`, `tests/report/test_upgrade_followups_ko.py`, the fixture registry. Whole suite: 20893 passed, 2 skipped |
+
+## Status — 2026-12-22, the normalisation asks git once about its sources (v2.1z-et)
+
+The first company run of v2.1z-es (a Windows PC) wrote "packaging check: as-is side listed" and then nothing for
+twenty minutes. The thread dump the user made (`dump-threads` in the run folder) showed the planner at
+`missing = [s for s in srcs_l if s not in tracked(srcs_l)]`: the tracked question was asked again for every source,
+and every question started `git ls-files` once per 200 paths. Some hundred files outside the module meant thousands
+of git processes; a fixture with ten files never showed it. The line is as old as the step (v2.1z-da).
+
+| Part | State |
+|---|---|
+| The planner | Done. `plan_normalization` asks `tracked` once for all sources |
+| The git lookup | Done. `normalize_step._tracked` makes one `git ls-files -z` call for the tree and picks the names; no path goes on a command line |
+| Decision on the EAR | The user: the result is deployed on the embedded Tomcat, the EAR is not deployed. Placing the files a removed antrun task fed to the EAR's folder is not built (the EAR pom, seen since, only packages the folder the web module's build fills) |
+| Seen in the same log, not changed | The project as uploaded did not compile on that PC with either JDK (a package of a bundled jar no pom declares was not found), so its normalisation will be refused with that reason until the as-is build compiles there |
+| Tests | `tests/restructure/test_normalize.py` (one question for 300 sources), new `tests/loop/test_normalize_tracked.py`. Run before the push: `tests/restructure`, the normalisation tests of `tests/loop`, `tests/docs` |

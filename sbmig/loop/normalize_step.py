@@ -45,14 +45,10 @@ def _git_list(ws: Any, args: list[str], paths: list[str]) -> set[str]:
 
 def _tracked(ws: Any):
     def fn(paths: list[str]) -> set[str]:
-        out: set[str] = set()
-        for i in range(0, len(paths), 200):
-            try:
-                cp = ws._git_bytes("ls-files", "-z", "--", *paths[i:i + 200], check=False)
-            except Exception:  # noqa: BLE001 - 추적 여부를 모르면 추적하지 않는 것으로 본다
-                continue
-            out |= {os.fsdecode(x) for x in (cp.stdout or b"").split(b"\0") if x}
-        return out
+        # git을 한 번 불러 추적 목록 전체를 받고 이름으로 고른다. 경로를 인자로 넘기면 호출 수가 파일 수를 따라 늘고,
+        # Windows에서는 명령줄 길이 제한에 걸릴 수 있다. 목록을 못 얻으면 추적하지 않는 것으로 본다
+        known = set(_tracked_files(ws))
+        return {p for p in paths if p in known}
     return fn
 
 
