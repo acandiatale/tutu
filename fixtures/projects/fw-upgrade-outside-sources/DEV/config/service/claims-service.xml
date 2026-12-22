@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<service name="claims">
+    <transaction id="CL1A10">
+        <activity name="findEntries" class="query" key="claims.findEntries"/>
+    </transaction>
+</service>

@@ -62,14 +62,20 @@ def _ignored(ws: Any):
 
 def wanted(orch: Any) -> bool:
     """이 실행에서 정규화를 해 볼 수 있으면 True를 반환한다.
-    전체 이관이고 ``normalize.mode``가 auto이며 원래 산출물 목록이 있을 때다. 한 실행에 한 번만 한다."""
-    mode = str(getattr(getattr(orch.cfg, "normalize", None), "mode", "auto") or "auto")
+    전체 이관이고 ``normalize.mode``가 auto이며 원래 산출물 목록이 있을 때다. 한 실행에 한 번만 한다.
+    프레임워크 프로젝트 실행은 업그레이드 방식이나 JDK, Jakarta만 올리는 방식이고 ``normalize.framework``가 true일 때만 한다."""
+    from sbmig.core.models import FRAMEWORK_MODE_REDUCED, FRAMEWORK_MODE_UPGRADE
+    ncfg = getattr(orch.cfg, "normalize", None)
+    mode = str(getattr(ncfg, "mode", "auto") or "auto")
     if mode != "auto" or orch._normalization is not None:
         return False
     if orch._flow != FLOW_FULL or orch._dry_run or orch._framework_mode == FRAMEWORK_MODE_CONVERT:
         return False
     if orch.reduced_scope:
-        return False
+        if not bool(getattr(ncfg, "framework", True)):
+            return False
+        if orch._framework_mode not in (FRAMEWORK_MODE_UPGRADE, FRAMEWORK_MODE_REDUCED):
+            return False
     return orch._packaging_asis is not None and orch._packaging is not None
 
 
@@ -89,19 +95,21 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     from sbmig.analyze.pom_parser import find_pom_files
     ws = orch.ws
     first: dict[str, Any] = orch._packaging_asis
+    # 계획과 증명은 소스 사본이 아닌 클래스패스 java 파일도 리소스 항목으로 본다
+    first_j = nz.proof_listing(first)
     module_hint = ""
     try:
         poms = find_pom_files(ws)
         infos = module_infos(ws.root, poms)
         artifact_modules = {m.dir for m in infos if m.packaging != "pom" and m.dir}
-        groups = nz.candidate_entries(first, artifact_modules, is_outside_build=ws.is_outside_build,
+        groups = nz.candidate_entries(first_j, artifact_modules, is_outside_build=ws.is_outside_build,
                                       exists=lambda p: (ws.root / p).is_file())
         if not groups:
             return False
         module_hint = min(groups)
         effective = _effective_props(ws)
         files = _tracked_files(ws)
-        plan = nz.plan_normalization(ws.root, first, artifact_modules, is_outside_build=ws.is_outside_build,
+        plan = nz.plan_normalization(ws.root, first_j, artifact_modules, is_outside_build=ws.is_outside_build,
                                      tracked=_tracked(ws), ignored=_ignored(ws),
                                      java_files=[f for f in files if f.endswith(".java")],
                                      class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective))
@@ -114,7 +122,12 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                     others.append((ws.root / rel).read_bytes()[: nz.POM_READ_MAX].decode("utf-8", errors="replace"))
                 except OSError:
                     continue
-        edit = nz.edit_pom(ws.root, plan.module, effective=effective, other_pom_texts=others)
+        res_dir = posixpath.join(plan.module, nz.STANDARD["resource"]) + "/"
+        placed = any(t.startswith(res_dir) for t in [m.target for m in plan.moves] + list(plan.already))
+        # 다른 모듈이 이 모듈 안에서 읽는 폴더. 지울 실행이 그곳에 넣던 파일은 따로 알린다
+        inputs = nz.other_module_inputs(ws.root, plan.module, [m.dir for m in infos], effective)
+        edit = nz.edit_pom(ws.root, plan.module, effective=effective, other_pom_texts=others,
+                           resources_placed=placed, other_inputs=inputs, files=files)
         # 지울 컴파일 설정의 소스 폴더에 목록이 설명하지 못하는 java 파일이 있으면 옮기지 않는다
         loose = nz.uncompiled_sources([f for f in files if f.endswith(".java")], edit.stopped_roots, first,
                                       plan.module, edit.stopped_filters)
@@ -170,7 +183,12 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     except OSError as e:
         log.warning("normalize: the first listing was not kept: %s", e)
     files = _tracked_files(ws)
-    left = nz.left_files(files, plan.tops, {m.source for m in plan.moved})
+    fed = nz.fed_record(edit.fed)
+    fed_sources = {str(x.get("source") or "") for r in fed for x in r["entries"]}
+    # 다른 모듈의 산출물에 들어가던 파일은 "원래 산출물에 없던 파일"이 아니다. 그 파일은 따로 한 줄로 알린다
+    left = nz.left_files([f for f in files if f not in fed_sources], plan.tops, {m.source for m in plan.moved})
+    sc = nz.source_copies(first, plan.module)
+    copies = fed + ([sc] if sc else [])
     ant = nz.ant_files_naming(ws.root, [f for f in files if posixpath.basename(f) == "build.xml"],
                               {m.source for m in plan.moved})
     rec = LayoutNormalization(
@@ -178,14 +196,16 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         tops=list(plan.tops), moved=[_move_dict(m) for m in plan.moved], copied=[_move_dict(m) for m in plan.copied],
         replaced=[{"target": t, "source": next((m.source for m in plan.moves if m.target == t), ""),
                    "saved": saved.get(t, "")} for t in plan.replaced],
-        removed=[r.what for r in edit.removals], removals=[r.as_dict() for r in edit.removals], left=left,
+        removed=[r.what for r in edit.removals], removals=[r.as_dict() for r in edit.removals] + copies, left=left,
         ant_files=ant, proof=counts, commit=sha)
     orch._normalization = rec
     ws.journal({"event": "layout_normalized", "module": plan.module, "commit": sha,
                 "moved": rec.moved, "copied": rec.copied, "replaced": rec.replaced, "removed": rec.removed,
                 "carried": {r.label: r.carried for r in edit.removals if r.carried},
                 "proof": counts, "entries": len((proof or {}).get("entries") or []),
-                "left": {k: len(v) for k, v in left.items()}, "ant_files": ant})
+                "left": {k: len(v) for k, v in left.items()}, "ant_files": ant,
+                **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
+                **({"fed_elsewhere": fed} if fed else {})})
     log.info("normalize: %s builds from its own folders now (%d moved, %d copied); the as-is artifact is the same",
              plan.module, len(plan.moved), len(plan.copied))
     return True
@@ -422,7 +442,7 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
         # 읽는 사람에게는 정해진 문장만 쓴다. Maven 줄에는 서버 경로가 들어 있어 로그와 저널(증명의 packaging_check)에만 남긴다
         log.warning("normalize: the proof build failed: %s", raw)
         return False, {}, [], rebuild_failed_why(raw)
-    ok, counts, diffs = nz.proof_compare(first, second)
+    ok, counts, diffs = nz.proof_compare(nz.proof_listing(first), nz.proof_listing(second))
     if not ok:
         _restore_first(orch, first, first_bytes, rec, second)
         return False, counts, diffs, nz.proof_why(diffs, touched)
@@ -512,10 +532,17 @@ def finalize_lines(orch: Any, report: Any, origins: dict[str, str] | None) -> No
     if getattr(rec, "state", "") != "normalized":
         return
     try:
-        places = nz.final_places(list(rec.moved), origins)
+        from sbmig.analyze.packaged import upgrade_replaced_files
+        # 프레임워크 업그레이드가 대신할 설정을 쓰고 지운 파일은 "결과에서 찾지 못한 파일"이 아니다. 따로 센다
+        gone = upgrade_replaced_files(getattr(report, "upgrade", None))
+        found = set((origins or {}).values())
+        dropped = [m for m in rec.moved if origins is not None and str(m.get("target") or "") in gone
+                   and str(m.get("source") or "") not in found]
+        places = nz.final_places([m for m in rec.moved if m not in dropped], origins)
+        replaced_n = len(dropped)
         rec.result_places = dict(places[0]) if places is not None else {}
         report.layout_normalization = rec
-        lines = nz.record_lines(rec, places)
+        lines = nz.record_lines(rec, places, replaced_n)
     except Exception as e:  # noqa: BLE001 - 문장을 만들지 못해도 실행은 끝난다
         log.warning("normalize: the hand-over lines could not be written: %s: %s", type(e).__name__, e)
         return

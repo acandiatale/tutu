@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queryMap name="claims">
+    <query id="findEntries"><![CDATA[
+        SELECT CLAIM_NO, HOLDER, AMOUNT FROM CLAIM WHERE STATUS = #status#
+    ]]></query>
+</queryMap>

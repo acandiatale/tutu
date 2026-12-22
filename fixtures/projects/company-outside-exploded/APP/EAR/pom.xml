@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Packages the folder the WAR module's build fills (the WAR and the two META-INF files). -->
+  <groupId>com.example.shop</groupId><artifactId>shop-ear</artifactId><version>1.0.0</version><packaging>ear</packaging>
+  <dependencies>
+    <dependency><groupId>com.example.shop</groupId><artifactId>shop-web</artifactId><version>1.0.0</version><type>war</type></dependency>
+  </dependencies>
+  <build>
+    <finalName>shop</finalName>
+    <plugins>
+      <plugin><artifactId>maven-ear-plugin</artifactId><version>3.3.0</version>
+        <configuration><version>7</version>
+          <earSourceDirectory>${basedir}/../WEB/target/ear</earSourceDirectory>
+          <modules><webModule><groupId>com.example.shop</groupId><artifactId>shop-web</artifactId><bundleFileName>shop.war</bundleFileName><contextRoot>/shop</contextRoot></webModule></modules>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

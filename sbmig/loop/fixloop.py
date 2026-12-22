@@ -5490,12 +5490,17 @@ class BuildFixLoop:
         for e in list(getattr(fw, "evidence", None) or []):
             where = e.where or "?"
             version = e.version
+            artifact = e.artifact
             if up is not None:
                 # 분석 근거는 올리기 전 트리의 것이다. 업그레이드한 트리의 버전을 지킬 버전으로 쓴다
                 version = e.version and up[0]
+                # 업그레이드가 공식 groupId로 옮긴 선언이면 지금 pom이 선언한 좌표를 쓴다
+                from sbmig.loop.upgrade import declared_after_upgrade
+                artifact = declared_after_upgrade(e.artifact, self.upgrade,
+                                                  str(getattr(getattr(self.cfg, "upgrade", None), "group_id", "") or ""))
             elif e.source == "transitive" and e.via:
                 where += " via " + " > ".join(e.via[:4])
-            line = (f"framework artifact {e.artifact}{(' ' + version) if version else ''} ({e.source}: {where}) — "
+            line = (f"framework artifact {artifact}{(' ' + version) if version else ''} ({e.source}: {where}) — "
                     "never change its version, never remove or replace it")
             if line not in ev_lines:
                 ev_lines.append(line)

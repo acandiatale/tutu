@@ -900,8 +900,11 @@ class NormalizeConfig(BaseModel):
 
     `mode`: `auto` normalises a full migration whose as-is listing shows a module built from files outside it;
     `off` never. Needs the as-is listing of `packaging_check` (mode `off` there means no normalisation either).
+    `framework`: the framework ways `upgrade` and `reduced` normalise too (`false` = those runs as before v2.1z-es);
+    the way `convert` never does.
     Contract: docs/INTERFACES.md "v2.1z-da" (`sbmig.restructure.normalize`, `Orchestrator._normalize_layout`)."""
     mode: Literal["auto", "off"] = "auto"
+    framework: bool = True          # 프레임워크 업그레이드 방식과 JDK, Jakarta만 올리는 방식에서도 옮겨 본다
 
 
 class IntakeConfig(BaseModel):

@@ -1590,13 +1590,23 @@
     return { name, fixLoop };
   }
   // 안내 문장. 이름이 있으면 이름을, 없으면 사내 프레임워크라고 쓴다
-  function fwHead(fw) { return fw.name ? `${fw.name} 프레임워크는 JDK 21, Jakarta만 적용합니다.` : '사내 프레임워크 프로젝트는 JDK 21, Jakarta만 적용합니다.'; }
+  // 모듈 밖 폴더의 파일을 모듈로 옮긴 실행(fwNorm)은 그 일을 먼저 쓰고, 하지 않는 일은 회사 표준 구조로 바꾸는 재구성이라고 쓴다
+  function fwHead(fw) {
+    if (fwNorm) {
+      return fw.name ? `${fw.name} 프레임워크는 모듈 밖 폴더의 파일을 모듈로 옮긴 뒤 JDK 21, Jakarta만 적용합니다.`
+                     : '사내 프레임워크 프로젝트는 모듈 밖 폴더의 파일을 모듈로 옮긴 뒤 JDK 21, Jakarta만 적용합니다.';
+    }
+    return fw.name ? `${fw.name} 프레임워크는 JDK 21, Jakarta만 적용합니다.` : '사내 프레임워크 프로젝트는 JDK 21, Jakarta만 적용합니다.';
+  }
   // 서버 설정상 프레임워크 프로젝트가 빌드 결과와 관계없이 취약점 조치를 이어서 하는지 여부다(/api/configs). 수정 루프 실행 여부와는 무관하다
   let fwRemAlways = false;
   const FW_REM_ALWAYS = '취약점 조치는 빌드 결과와 관계없이 이어서 합니다.';
   function fwBody(fw) {
-    const base = fw.fixLoop ? '구조 정리와 구조 검토는 하지 않습니다. 변환한 뒤 빌드하고, 빌드 오류는 자동으로 수정합니다.'
-                            : '구조 정리, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다. 변환한 뒤 빌드를 한 번 하고, 남은 오류는 보고서로 알려 드립니다.';
+    const base = fwNorm
+      ? (fw.fixLoop ? '회사 표준 구조로 바꾸는 재구성과 구조 검토는 하지 않습니다. 변환한 뒤 빌드하고, 빌드 오류는 자동으로 수정합니다.'
+                    : '회사 표준 구조로 바꾸는 재구성, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다. 변환한 뒤 빌드를 한 번 하고, 남은 오류는 보고서로 알려 드립니다.')
+      : (fw.fixLoop ? '구조 정리와 구조 검토는 하지 않습니다. 변환한 뒤 빌드하고, 빌드 오류는 자동으로 수정합니다.'
+                    : '구조 정리, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다. 변환한 뒤 빌드를 한 번 하고, 남은 오류는 보고서로 알려 드립니다.');
     return fwRemAlways ? `${base} ${FW_REM_ALWAYS}` : base;
   }
   function fwWho(fw) { return fw && fw.name ? `${fw.name} 프레임워크 프로젝트` : '사내 프레임워크 프로젝트'; }
@@ -1676,6 +1686,8 @@
   let fwUp = null;
   // 끝난 실행이면 { success }다. 끝난 실행의 안내는 할 일이 아니라 한 일로 쓴다
   let fwEnd = null;
+  // 이관 전에 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이면 true다(저널 layout_normalized). 구조를 바꾸지 않았다고 쓰지 않는다
+  let fwNorm = false;
   const UP_STATES = ['planned', 'upgraded', 'skipped', 'failed', 'not_applied', 'unavailable'];
   // 저널 이벤트 이름과 그 이벤트가 뜻하는 상태
   const UP_EVENTS = { framework_upgrade_planned: 'planned', framework_upgraded: 'upgraded',
@@ -1738,7 +1750,8 @@
         : (target ? `${who} 버전은 그대로 두고, ${target} Spring Boot 애플리케이션으로 바꿨습니다.`
           : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom과 설정 파일을 Spring Boot에 맞게 고쳤습니다.`
                                    : `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.`));
-      const what = u.kind === 'versions' ? (upSame(u) ? '프로젝트 구조는 바꾸지 않았습니다.' : 'pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다.')
+      const kept = fwNorm ? '모듈 밖 폴더의 파일을 모듈로 옮긴 것 말고는 프로젝트 구조를 바꾸지 않았습니다.' : '프로젝트 구조는 바꾸지 않았습니다.';
+      const what = u.kind === 'versions' ? (upSame(u) ? kept : (fwNorm ? `pom과 설정 파일을 맞췄습니다. ${kept}` : 'pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다.'))
         : (target && !upSame(u) ? `${target} Spring Boot 애플리케이션으로 바꿨습니다.` : '');
       if (!done) {
         return [head, join(upVersions(u, '올린'), what, fix ? '빌드 오류는 자동으로 수정합니다.' : '빌드 오류 자동 수정은 하지 않습니다.',
@@ -2020,6 +2033,8 @@
     if ((name === 'framework_project' || name === 'plan') && ev.scope === 'jdk-jakarta') setFramework(fwFrom(ev, fwInfo));
     // 접수에서 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환했다
     if (name === 'framework_converted') setConversion(ev);
+    // 이관 전에 모듈 밖 폴더의 파일을 모듈로 옮겼다. 되돌린 실행(layout_normalize_undone)은 옮기지 않은 것이다
+    if (name === 'layout_normalized' && !fwNorm) { fwNorm = true; renderFramework(); }
     // 접수에서 고른 전환을 하지 않고 프로젝트를 올린 그대로 두었다
     if (name === 'framework_convert_skipped') setConvertSkipped(ev);
     // 프레임워크 업그레이드: 접수에서 정함, 변환 단계에서 올림, 올리지 않음, 올리지 못해 멈춤
@@ -3942,7 +3957,7 @@
     $('timeline').innerHTML = ''; $('log').replaceChildren(); closeReport(); rv.files = []; if (rp.run !== runId) remPreviewReset(); setReportText(''); $('logfull').hidden = true;
     setTitle('', resume ? '다시 연결하는 중…' : '연결하는 중…', false); statusKey = '';
     $('stop').disabled = true;                         // 이전 실행의 상태가 남지 않도록 이 실행의 status가 오기 전에는 비활성화한다
-    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; setConvertSkipped(null); fwAbort = ''; runRem = null; lastRunSt = null; remLlm = null;
+    resetRail(runFlow); setFramework(null); setConversion(null); setUpgrade(null); fwEnd = null; setConvertSkipped(null); fwNorm = false; fwAbort = ''; runRem = null; lastRunSt = null; remLlm = null;
     stopAsked = false; stopNoteKo = ''; $('stop').classList.remove('asked');
     try { history.replaceState(null, '', '#' + encodeURIComponent(runId)); } catch (e) {}
     const src = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);

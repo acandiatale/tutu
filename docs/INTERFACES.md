@@ -16269,3 +16269,96 @@ the fix loop: `depchanges` reads only poms an attempt changed, so an LLM answer 
   build, the completion's, the remediation's). `errors.md` shows the note on the attempt's line.
 - **Operators.** `agent-doc/29-classifier-unread-pom-copies.md` 1.3 and 2.2. The company adds its classifier value
   to `upgrade.drop_classifiers`.
+
+## v2.1z-es — a framework project that builds from folders outside its modules is normalised too
+
+A company framework-upgrade run ended `exit=2` with `hollow-reactor` and the title 「빌드는 통과했지만 소스가 이관되지
+않았습니다」: the modules under `APP/` hold no sources, a compiler execution and an antrun execution of the web
+module read `../../DEV`, so the recipes never read the sources. A full migration has moved such sources into the
+module since "v2.1z-da"; the framework ways were kept out of it. This section lets two of them in and teaches the
+normalisation the shapes of that project's pom. Everything "v2.1z-da" says holds unless stated here.
+
+### Part 1: the framework ways `upgrade` and `reduced`
+
+- **Setting.** `normalize.framework: true` (`NormalizeConfig.framework`). `false`: no framework run is normalised;
+  its reports and delivered tree are as before this section (the listing rules of part 2 apply in every way, so a
+  `packaging_check` event may name an artifact it did not name before).
+- **When** (`normalize_step.wanted`). A reduced-scope run is no longer refused when the run's framework way is
+  `upgrade` or `reduced` and the setting is true. Never: the way `convert`, the remediation flow, a dry run. The
+  other conditions are those of "v2.1z-da" (`normalize.mode: auto`, the as-is side listed, once per run).
+- **After a passed normalisation** the run is the same framework run on the normalised tree. The second analysis,
+  the planning and the upgrade were not changed: the way is fixed before them, the plan is again
+  `transform.rewrite`, `transform.jsp_jakarta`, `transform.framework_upgrade`, `verify.build`, `hollow-reactor` is
+  not flagged again, the recipes rewrite the moved sources, the upgrade finds the web module by the `web.xml` now
+  under its `src/main/webapp`. Flag `layout-normalized`.
+- **Not passed, refused, no as-is listing**: as "v2.1z-da" (everything back, `layout-not-normalized` or the refusal
+  line); the run goes on as before (`hollow-reactor`, exit 2).
+- **Wording.** A normalised run never says that the project's structure was kept. The generated-root line says
+  "the result keeps the project's own modules" (not normalised: "own structure"). The upgrade's step-skip lines end
+  "and the upgrade changed no file" (`upgrade.skipped_line(…, normalized=True)`; `skip_reason_of` reads both
+  forms). The reports (`markdown.layout_normalized`, `guide_ko._upgrade_paragraph`) say "apart from the files the
+  layout normalisation moved into the module, the project's structure was not changed" / 「모듈 밖 폴더의 파일을 모듈로
+  옮긴 것 말고는 프로젝트 구조를 바꾸지 않았습니다.」. The page's framework box learns it from the journal event
+  `layout_normalized` (`fwNorm`): no box text of a normalised run, planned, running or finished, says that the
+  structure was not arranged; it says the files outside the module were moved first and that the company-layout
+  restructure was not done.
+- **Fix-loop scope fact.** After the upgrade moved the framework to `upgrade.group_id` ("v2.1z-ep"), the fact
+  "framework artifact …: never change its version" names the coordinates the pom now declares
+  (`upgrade.declared_after_upgrade`). A run without a move sends the same requests as before.
+- **Packaging check.** `packaged.compare(replaced_files=upgrade_replaced_files(report.upgrade))`: a file the applied
+  upgrade removed after writing its replacement (every `UpgradeInfo.removed` row, for example a dispatcher XML)
+  counts as found, unless it is a class.
+
+### Part 2: what the normalisation learned (every way)
+
+Each rule judges resolved values and the as-is listing, never a folder or property name.
+
+- **Where the artifact is read** (`packaged.declared_outputs`, `module_archives`). When a module's `target/` holds
+  no main artifact, the listing reads it where the packaging plugin's execution writes it (`outputDirectory` +
+  `warName` / `finalName`, resolved, inside the tree, no classifier). `target/` wins; two candidates decide
+  nothing. The result side uses the same reader. Such an execution only writes and stays in the pom.
+- **Compiler level** (`normalize._carry_compiler_settings`). A plugin-level setting that differs from the removed
+  execution's takes the execution's text when no compiler execution other than the removed ones and the
+  switched-off defaults stays (removal field `overridden`, a hand-over line); otherwise refused, and the refusal
+  names the compiler execution(s) that stay. `basedir` is a path setting: dropped with the execution. A level
+  setting (`source`, `target`, `release` and their test forms) the normalisation writes at plugin level is written
+  with its RESOLVED value when its text is a property reference that resolves to a literal (`_level_text`; the
+  recipes rewrite the element, not the property, so a reference would keep the old level); an unresolved
+  reference stays as written. The value is in the removal's `values` and in the line.
+- **`default-resources`.** Switched on again (its `<phase>none</phase>` execution removed, kind `switch-resources`)
+  when a file is placed under `<module>/src/main/resources`. `default-testResources` stays as written.
+- **Source copies** (`normalize.java_split`, `with_java`; the listing keeps `java_sources`). A `.java` entry of the
+  classes folder whose project file is the source of a class entry of the same artifact is not carried and not
+  compared: kind `source-copies` (count, the first 20 names), journal `source_copies`, one hand-over line. A
+  `.java` entry with no class is a resource: moved to `src/main/resources`, in the proof both ways.
+- **Files fed to another module** (`normalize.other_module_inputs`, `fed_entries`). A removed antrun `copy` task
+  that wrote plain project files into a folder another reactor module's pom reads (anywhere in the project tree,
+  except the normalised module's own folder or one that holds it) does not stop the normalisation: kind
+  `fed-elsewhere` (module, folder, `count`, every entry with its upload file), journal `fed_elsewhere`, one
+  hand-over line (the normalised build does not copy them there; add them to that module where it is still built;
+  when the line shortens it points to the report's "Layout normalisation" section, which lists every entry).
+  With such entries the report's "Packaged content" section does not read as complete: a passing check says
+  "Every compared entry …" and every state adds that N file(s) are no longer put into the folder that module
+  packages and that the module's own entries are not compared (the check's state is unchanged). Refused with a
+  line when what it wrote there cannot be named (a `jar` task, build output, an untracked file, a path that does
+  not resolve).
+- **Bundled jars the build copied** (listing key `lib_files`, `normalize.proof_listing`). A jar under the WAR's
+  `WEB-INF/lib` whose bytes equal an upload file is a file the copy carried, not a library: moved to
+  `<module>/src/main/webapp/WEB-INF/lib/<name>` and compared by bytes both ways in the proof. A jar Maven resolved
+  stays a library. The packaging check does not read `lib_files`.
+- **An entry the first listing could not read** (a size cap) is never moved; when the proof then lacks it the
+  reason says it could not be read within the size limits, not that it is lacking.
+- **Not changed.** The proof (nothing lost, changed, added; a failed proof puts everything back). Processing
+  instructions, comments and plugins outside the removed elements stay byte for byte.
+
+### Known limits
+
+An EAR's own entries are not listed, so neither the proof nor the packaging check sees the `fed-elsewhere` files.
+`outputFileName` (no compiler parameter) is carried to the plugin level. `fed_entries` reads `copy` tasks with
+`file` / `fileset` only. A jar an antrun `jar` task built is outside the proof ("v2.1z-da"), now also in framework
+runs. A packaging execution that writes the artifact elsewhere stays, so a framework result has two WARs: the plain
+one at the as-is name and place and the executable one under `target/`. In a full migration a moved bundled jar
+nothing references is not declared by the restructure ("v2.1z-j") and so is not in the Boot WAR; the hand-over
+says so. A framework project that is not normalised and sets its compiler level through a property is still left
+to the fix loop. The scope fact reads the upgrade's item list, which is capped. A Java 6 or 7 project needs `build.asis_java_home` ("v2.1z-dc"). Fixtures
+`fw-upgrade-outside-sources` (way `upgrade`) and `company-outside-exploded` (full migration).

@@ -1,0 +1,387 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.39",
+  "packaging": "pom",
+  "is_multi_module": true,
+  "libraries": [
+    "logback",
+    "javax-servlet",
+    "jsp",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [
+    "layout normalisation"
+  ],
+  "requires_libs": [
+    "com.example.fw:example-fw-core:1.0.0",
+    "com.example.fw:example-fw-core:2.0.0"
+  ],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "aggregator-generated",
+      "layout-normalized",
+      "framework-project",
+      "framework-upgraded",
+      "aggregator-removed"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "hollow-reactor",
+      "sources-outside-reactor",
+      "layout-not-normalized",
+      "packaged-content-missing",
+      "framework-converted",
+      "restructure-failed",
+      "rewrite-failed",
+      "javax-api-on-classpath"
+    ],
+    "phases": {
+      "restructure": "absent"
+    },
+    "journal_events": [
+      {
+        "event": "framework_mode",
+        "framework_mode": "upgrade"
+      },
+      {
+        "event": "layout_normalized",
+        "module": "APP/WEB",
+        "proof.class.found": 3,
+        "proof.page.found": 5,
+        "proof.resource.found": 4,
+        "proof.descriptor.found": 1
+      },
+      {
+        "event": "replan",
+        "after": "layout_normalized",
+        "module": "APP/WEB"
+      },
+      {
+        "event": "framework_project",
+        "scope": "jdk-jakarta",
+        "way": "upgrade",
+        "name": "Example"
+      },
+      {
+        "event": "plan",
+        "scope": "jdk-jakarta",
+        "steps": [
+          "transform.rewrite",
+          "transform.jsp_jakarta",
+          "transform.framework_upgrade",
+          "verify.build"
+        ]
+      },
+      {
+        "event": "framework_upgraded",
+        "framework": "Example",
+        "from_version": "1.0.0",
+        "to_version": "2.0.0",
+        "boot_version": "4.1.0",
+        "modules.0.path": "APP",
+        "modules.1.path": "APP/WEB",
+        "modules.1.web": "true",
+        "modules.1.packaging": "war",
+        "modules.2.path": "APP/EAR"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "aggregator_removed",
+        "path": "pom.xml",
+        "modules": [
+          "APP"
+        ]
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "layout_normalize_undone"
+      },
+      {
+        "event": "layout_normalize_refused"
+      },
+      {
+        "event": "framework_upgrade_skipped"
+      },
+      {
+        "event": "framework_upgrade_failed"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "hollow_reactor"
+      },
+      {
+        "event": "packaging_check",
+        "side": "asis",
+        "state": "listed"
+      },
+      {
+        "event": "layout_normalize_applied",
+        "module": "APP/WEB"
+      },
+      {
+        "event": "layout_normalized"
+      },
+      {
+        "event": "replan",
+        "after": "layout_normalized"
+      },
+      {
+        "event": "analyze"
+      },
+      {
+        "event": "plan"
+      },
+      {
+        "event": "rewrite",
+        "step": "transform.rewrite"
+      },
+      {
+        "event": "framework_upgraded"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "aggregator_removed"
+      }
+    ],
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-fw-upgrade-outside-sources",
+      "may_be_empty": true
+    },
+    "followups_contains": [
+      "regex:^layout normalized: `APP/WEB` built its artifact from folders of the upload outside the module \\(`DEV`\\); before the migration 13 file\\(s\\) were taken from them into the module \\(4 from `DEV/config`, 3 from `DEV/config/web`, 3 from `DEV/public_html`, 3 from `DEV/src`\\), and the as-is `claims.war` rebuilt from that layout held the same 13 entries.*$",
+      "regex:^layout normalized: removed from the upload's `APP/WEB/pom.xml` because it read from outside the module: `maven-compiler-plugin` execution `compile-dev` \\(phase compile\\).*$",
+      "layout normalized: 1 file(s) of the upload folder `DEV` that the as-is artifacts did not hold stay where they were, in the upload and in the result: `DEV/NOTES.txt`",
+      "no pom.xml at the project root: sbmig used a temporary root pom listing APP for this run and removed it again; the result keeps the project's own modules, build it from APP as before"
+    ],
+    "post_checks": [
+      {
+        "file_absent": {
+          "path": "pom.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV/src"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV/config"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "DEV/public_html"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DEV/NOTES.txt",
+          "source": "DEV/NOTES.txt"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "STATIC/index.html",
+          "source": "STATIC/index.html"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "DB/01-schema.sql",
+          "source": "DB/01-schema.sql"
+        }
+      },
+      {
+        "file_same_as": {
+          "path": "APP/BATCH/pom.xml",
+          "source": "APP/BATCH/pom.xml"
+        }
+      },
+      {
+        "pom_parent": {
+          "path": "APP/pom.xml",
+          "group_id": "org.springframework.boot",
+          "artifact_id": "spring-boot-starter-parent",
+          "version": "4.1.0"
+        }
+      },
+      {
+        "pom_module_list": {
+          "path": "APP/pom.xml",
+          "modules": [
+            "WEB",
+            "EAR"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/pom.xml",
+          "contains": "<example-fw.version>2.0.0</example-fw.version>"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/pom.xml",
+          "contains": "<java.version>21</java.version>"
+        }
+      },
+      {
+        "pom_packaging": {
+          "path": "APP/WEB/pom.xml",
+          "packaging": "war"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/pom.xml",
+          "contains": "<artifactId>spring-boot-maven-plugin</artifactId>",
+          "not_contains": "maven-antrun-plugin"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/pom.xml",
+          "not_contains": "compileSourceRoots"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/pom.xml",
+          "not_contains": "DIR_DEV"
+        }
+      },
+      {
+        "pom_dependency_present": {
+          "path": "APP/WEB/pom.xml",
+          "artifacts": [
+            "org.springframework.boot:spring-boot-starter-webmvc",
+            "jakarta.servlet:jakarta.servlet-api",
+            "com.example.fw:example-fw-core"
+          ]
+        }
+      },
+      {
+        "pom_dependency_absent": {
+          "path": "APP/WEB/pom.xml",
+          "artifacts": [
+            "javax.servlet:javax.servlet-api",
+            "javax.servlet:jstl"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/claims/web/RequestLogFilter.java",
+          "contains": "import jakarta.servlet.Filter;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/claims/web/AppStartupListener.java",
+          "contains": "import jakarta.servlet.ServletContextListener;",
+          "not_contains": "javax.servlet"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/java/com/example/claims/boot/ClaimsWebApplication.java",
+          "contains": "\"classpath:applicationContext.xml\""
+        }
+      },
+      {
+        "file_contains": {
+          "path": "APP/WEB/src/main/resources/applicationContext.xml",
+          "contains": "<bean id=\"claimsCodeFormatter\" class=\"com.example.claims.common.ClaimsCodeFormatter\">",
+          "not_contains": "id=\"serviceManager\""
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/web.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "APP/WEB/src/main/webapp/WEB-INF/jsp/claims/list.jsp"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "APP/WEB/target/claims.war",
+          "present": [
+            "WEB-INF/classes/com/example/claims/web/RequestLogFilter\\.class",
+            "WEB-INF/classes/com/example/claims/common/ClaimsCodeFormatter\\.class",
+            "WEB-INF/classes/com/example/claims/boot/ClaimsWebApplication\\.class",
+            "WEB-INF/classes/applicationContext\\.xml",
+            "WEB-INF/classes/service/claims-service\\.xml",
+            "WEB-INF/jsp/claims/list\\.jsp",
+            "css/claims\\.css",
+            "index\\.jsp",
+            "WEB-INF/lib/example-fw-core-2\\.0\\.0\\.jar",
+            "org/springframework/boot/loader/launch/WarLauncher\\.class"
+          ],
+          "absent": [
+            "WEB-INF/web\\.xml",
+            "WEB-INF/lib/claims-dev\\.jar",
+            "WEB-INF/lib/example-fw-core-1\\..*\\.jar",
+            "WEB-INF/lib/spring-.*-5\\..*\\.jar"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "## Layout normalisation"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Done in this run: layout normalisation, JDK 21 and Jakarta conversion, framework upgrade",
+          "not_contains": "own structure"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- Framework version: `1.0.0` → `2.0.0`"
+        }
+      }
+    ]
+  }
+}

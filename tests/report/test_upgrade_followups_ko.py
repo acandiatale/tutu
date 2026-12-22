@@ -228,8 +228,9 @@ def lines() -> list[str]:
     """The engine's abort reasons, its hand-over line and the item sentences of web.xml follow-ups (also fed to
     tests/report/test_report_i18n.py)."""
     older = [x for forms in up.OLDER_SKIP_LINES.values() for x in forms]     # stored reports of earlier rounds
-    tails = [up.skipped_line(c, r) for c in (up.SKIP_NOTHING, up.SKIP_NO_RECIPES)
-             for r in ([], ["org.openrewrite.java.migrate.UpgradeToJava21"])]
+    # v2.1z-es: a run that normalised its layout ends the step-skip lines with up.NOTHING_CHANGED
+    tails = [up.skipped_line(c, r, n) for c in (up.SKIP_NOTHING, up.SKIP_NO_RECIPES)
+             for r in ([], ["org.openrewrite.java.migrate.UpgradeToJava21"]) for n in (False, True)]
     return [en for en, _ in CASES] + [getattr(up, k) for k in SKIP_KO] + older + tails + \
         [en for en, _ in web_cases()]
 

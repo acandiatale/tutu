@@ -19,12 +19,20 @@ everything when the proof fails. Rules (docs/INTERFACES.md "v2.1z-da"):
   `default-compile` / `default-testCompile` switched off by `<phase>none</phase>`; then the properties only those
   used and a plugin entry this left empty. An antrun execution that only WRITES outside stays. Profiles and
   `pluginManagement` are not edited. When the edited pom still reaches outside, no normalisation;
+* a plugin-level compiler setting the removed execution sets to another value takes that value when no compiler
+  execution other than the switched-off defaults stays (else refused); `basedir` is a path, dropped;
+  `default-resources` switched off comes back when the plan places a file under `src/main/resources`;
+* `.java` files on the classpath (`java_sources` of the listing): a copy whose class the same artifact holds is not
+  carried and is recorded (`source_copies`); one without a class is an ordinary resource entry (`with_java`);
+* a removed antrun task that copied from outside into a folder another module's pom reads (`other_module_inputs`)
+  is named with the entries it fed (`fed_entries`), not counted as done by the standard build;
 * the proof is two-way (`proof_compare`): nothing lost, nothing changed (classes by their bytes too), nothing added.
 Project files are untrusted: bounded reads, no entity resolution, no path leaves the project root, never raises
 out of `plan_normalization` / `edit_pom` except `Refused` (a bad file becomes the refusal line).
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import posixpath
@@ -71,7 +79,10 @@ _WAR = "maven-war-plugin"
 # 지운 컴파일 실행에서 플러그인 수준으로 옮기지 않는 설정(파일 거르기 설정과 경로 설정)
 _COMPILER_FILTERS = ("includes", "excludes", "testIncludes", "testExcludes")
 _COMPILER_PATH_SETTINGS = ("compileSourceRoots", "outputDirectory", "generatedSourcesDirectory",
-                           "generatedTestSourcesDirectory", "testCompileSourceRoots")
+                           "generatedTestSourcesDirectory", "testCompileSourceRoots", "basedir")
+_RESOURCES = "maven-resources-plugin"
+# 플러그인 수준에 쓸 때 속성 참조를 풀린 값으로 쓰는 컴파일러 수준 설정. 레시피가 이 값을 release로 바꾸며 속성은 그대로 둔다
+_COMPILER_LEVELS = ("source", "target", "release", "testSource", "testTarget", "testRelease")
 
 
 class Refused(Exception):
@@ -121,10 +132,17 @@ class Removal:
     gone: list[str] = field(default_factory=list)
     carried: list[str] = field(default_factory=list)      # 플러그인 수준으로 옮긴 컴파일러 설정
     dropped: list[str] = field(default_factory=list)      # 옮기지 않고 버린 파일 거르기 설정
+    overridden: list[str] = field(default_factory=list)   # 지운 실행의 값으로 바꾼 플러그인 수준 컴파일러 설정
+    values: dict[str, str] = field(default_factory=dict)  # 속성 참조 대신 풀린 값으로 쓴 컴파일러 수준 설정
 
     def as_dict(self) -> dict[str, Any]:
-        return {"what": self.what, "kind": self.kind, "label": self.label, "taken": list(self.taken),
-                "gone": list(self.gone), "carried": list(self.carried), "dropped": list(self.dropped)}
+        out = {"what": self.what, "kind": self.kind, "label": self.label, "taken": list(self.taken),
+               "gone": list(self.gone), "carried": list(self.carried), "dropped": list(self.dropped)}
+        if self.overridden:
+            out["overridden"] = list(self.overridden)
+        if self.values:
+            out["values"] = dict(self.values)
+        return out
 
 
 @dataclass
@@ -135,6 +153,7 @@ class PomEdit:
     removals: list[Removal] = field(default_factory=list)
     stopped_roots: list[str] = field(default_factory=list)
     stopped_filters: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
+    fed: list[dict[str, str]] = field(default_factory=list)   # 지운 실행이 다른 모듈이 읽는 폴더에 넣던 파일
 
 
 # ------------------------------------------------------------------ 경로
@@ -572,6 +591,8 @@ class Reach:
     roots: list[str] = field(default_factory=list)          # 지우면 더는 컴파일하지 않는 소스 폴더(프로젝트 기준)
     includes: list[str] = field(default_factory=list)       # 그 실행이 컴파일하던 파일의 includes / excludes 패턴
     excludes: list[str] = field(default_factory=list)
+    fed: list[dict[str, str]] = field(default_factory=list)  # 다른 모듈이 읽는 폴더에 넣던 파일
+    unnamed: list[tuple[str, dict[str, str]]] = field(default_factory=list)  # 그 폴더에 무엇을 넣는지 모르는 작업
 
 
 def _exec_label(plugin: str, ex: Any) -> str:
@@ -645,7 +666,134 @@ def _ant_target(ex: Any) -> Any:
     return t if t is not None else _kid(conf, "tasks")
 
 
-def find_reaches(root_el: Any, j: _Judge) -> list[Reach]:
+def other_module_inputs(root: Path, module: str, modules: Iterable[str],
+                        effective: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """다른 모듈의 pom이 ``<build>`` 설정에서 읽는 프로젝트 안의 폴더를 (모듈, 폴더)로 반환한다.
+    폴더 이름은 보지 않고 풀린 값만 본다. 읽지 못한 pom, 풀지 못한 값, 프로젝트 밖, 정규화할 모듈을 품는 폴더는 뺀다.
+
+    The folder may lie anywhere in the project (an EAR reading `APP/target/ear`, which the WAR module's build fills),
+    not only inside the normalised module. A folder that is the normalised module or holds it is left out: every
+    write of the module would lie in it."""
+    out: list[tuple[str, str]] = []
+    for m in sorted(set(modules)):
+        if m == module or _inside(m, module) or _inside(module, m):
+            continue
+        rel = posixpath.join(m, "pom.xml") if m else "pom.xml"
+        try:
+            el = _parse((Path(root) / rel).read_bytes())
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom은 보지 않는다
+            log.debug("normalize: %s not read for its input folders: %s", rel, e)
+            continue
+        j = _Judge(Path(root), m, module_properties(Path(root), m, effective))
+        for node in (_kid(el, "build").iter() if _kid(el, "build") is not None else []):
+            if not isinstance(getattr(node, "tag", None), str) or _kids(node):
+                continue
+            v = _txt(node)
+            if not v or len(v) > 400 or ("/" not in v and "${" not in v):
+                continue
+            r = j.rel(v)
+            if r and not _inside(module, r) and (m, r) not in out:
+                out.append((m, r))
+    return out
+
+
+UNNAMED = {"unnamed": "1"}                          # 다른 모듈이 읽는 폴더에 무엇을 넣는지 이름을 댈 수 없는 작업의 표시
+
+
+def fed_entries(target: Any, j: _Judge, inputs: list[tuple[str, str]], files: Iterable[str]
+                ) -> list[list[dict[str, str]]]:
+    """antrun ``<target>``의 작업마다, 다른 모듈이 읽는 폴더(``inputs``)에 넣는 파일을 반환한다.
+    ``ant_tasks``와 같은 순서의 목록이다. 항목은 {module, folder, entry, source}다. 그 폴더에 쓰는데 파일 이름을 댈 수
+    없는 작업(``copy``가 아닌 작업, 풀지 못한 경로, 고르는 파일이 없는 fileset)은 ``[UNNAMED]``다.
+
+    Only `copy` with `file` or `<fileset dir>` (include / exclude names, matched against the tracked files) is
+    named. `mkdir` writes no file and is ignored. With no `inputs` nothing is judged."""
+    props: dict[str, str] = {}
+    out: list[list[dict[str, str]]] = []
+    files = sorted(files)
+    for task in _kids(target):
+        name = _local(task)
+        jj = j.with_props(props)
+        if name == "property" and task.get("file") is None:
+            n, v = task.get("name"), task.get("value") if task.get("value") is not None else task.get("location")
+            if n and v is not None and n not in props:
+                props[n] = resolve_text(v, jj.props)
+            continue
+        got: list[dict[str, str]] = []
+        out.append(got)
+        if not inputs or name == "mkdir":
+            continue
+        hit: tuple[str, str] | None = None
+        dest_rel: str | None = None
+        unknown = False
+        for el in task.iter():
+            if not isinstance(getattr(el, "tag", None), str):
+                continue
+            attrs = {str(k).lower(): v for k, v in el.attrib.items()}
+            for a in _ANT_WRITE_ATTRS + (("file", "dir") if name in _ANT_WRITE_TASKS else ()):
+                v = attrs.get(a)
+                if not v:
+                    continue
+                if jj.abs_path(v) is None:
+                    unknown = True                         # 풀지 못한 경로다. 다른 모듈의 폴더인지 모른다
+                    continue
+                r = jj.rel(v)
+                h = next(((m, f) for m, f in inputs if r is not None and _inside(r, f)), None)
+                if h is not None:
+                    hit, dest_rel = h, r
+        if hit is None:
+            if unknown:
+                got.append(dict(UNNAMED))
+            continue
+        attrs = {str(k).lower(): v for k, v in task.attrib.items()}
+        if name != "copy" or dest_rel is None or not (attrs.get("todir") or attrs.get("tofile")):
+            got.append(dict(UNNAMED, module=hit[0], folder=hit[1]))
+            continue
+        pairs: list[tuple[str, str]] = []                   # (원래 파일, 대상 폴더 아래 경로)
+        one = attrs.get("file")
+        if one:
+            src = jj.rel(one)
+            if src is None or src not in files:
+                got.append(dict(UNNAMED, module=hit[0], folder=hit[1]))
+                continue
+            pairs.append((src, posixpath.basename(src) if attrs.get("todir") else ""))
+        sets = [fs for fs in task.iter() if isinstance(getattr(fs, "tag", None), str) and _local(fs) == "fileset"]
+        bad = False
+        for fs in sets:
+            d = fs.get("dir")
+            base = jj.rel(d) if d else None
+            if base is None:
+                bad = True
+                break
+            inc = [x.get("name") for x in _kids(fs, "include") if x.get("name")] + \
+                [x for x in (fs.get("includes") or "").replace(",", " ").split() if x]
+            exc = [x.get("name") for x in _kids(fs, "exclude") if x.get("name")] + \
+                [x for x in (fs.get("excludes") or "").replace(",", " ").split() if x]
+            n_before = len(pairs)
+            inc_r = [resolve_text(x, jj.props) for x in inc]        # 패턴은 파일마다가 아니라 한 번만 푼다
+            exc_r = [resolve_text(x, jj.props) for x in exc]
+            pre = base + "/" if base else ""
+            for f in files:
+                if not f.startswith(pre):
+                    continue
+                below = f[len(pre):]
+                if below and compiled_by(below, inc_r, exc_r):
+                    pairs.append((f, below))
+            if len(pairs) == n_before:
+                bad = True                                  # 올린 파일이 아닌 것(빌드 결과물)을 넣는다
+                break
+        if bad or not pairs:
+            got.append(dict(UNNAMED, module=hit[0], folder=hit[1]))
+            continue
+        for src, below in pairs:
+            at = posixpath.join(dest_rel, below) if below else dest_rel
+            entry = at[len(hit[1]):].lstrip("/") if hit[1] else at
+            got.append({"module": hit[0], "folder": hit[1], "entry": entry, "source": src})
+    return out
+
+
+def find_reaches(root_el: Any, j: _Judge, inputs: list[tuple[str, str]] | None = None,
+                 files: Iterable[str] = ()) -> list[Reach]:
     """pom의 ``<build>``에서 모듈 밖에서 읽는 곳을 찾아 반환한다. 프로필과 pluginManagement는 보지 않는다.
     모듈 밖에 쓰기만 하는 antrun 실행은 여기 들지 않는다."""
     out: list[Reach] = []
@@ -688,10 +836,15 @@ def find_reaches(root_el: Any, j: _Judge) -> list[Reach]:
                 if not any(r for _t, r, _w in tasks):
                     continue                            # 모듈 밖에 쓰기만 하는 실행은 정규화가 지울 일이 아니다
                 label = _exec_label(aid, ex)
-                taken = [t for t, r, _w in tasks if r]
-                gone = [t for t, r, _w in tasks if not r]
+                fed = fed_entries(target, j, inputs, files) if inputs else [[] for _ in tasks]
+                # 다른 모듈이 읽는 폴더에 넣던 작업은 표준 빌드가 대신하지 않는다. 더는 실행하지 않는 작업이다
+                taken = [t for (t, r, _w), f in zip(tasks, fed) if r and not f]
+                gone = [t for (t, r, _w), f in zip(tasks, fed) if not r or f]
+                unnamed = [(t, f[0]) for (t, _r, _w), f in zip(tasks, fed) if f and "unnamed" in f[0]]
                 out.append(Reach(ex, "execution", f"{label}: " + ", ".join(t for t, _r, _w in tasks), pl,
-                                 label=label, taken=taken, gone=gone))
+                                 label=label, taken=taken, gone=gone,
+                                 fed=[dict(x, label=label) for f in fed for x in f if "unnamed" not in x],
+                                 unnamed=unnamed))
         elif aid == _HELPER:
             for ex in execs:
                 conf = _kid(ex, "configuration")
@@ -736,16 +889,51 @@ def _shown_value(el: Any, props: dict[str, str]) -> str:
     return v if len(v) <= 80 else v[:77] + "..."
 
 
+def _staying(plugin: Any, removed: list[Any]) -> list[str]:
+    """지울 실행과 꺼 둔 기본 실행 말고 남는 컴파일 실행의 id를 반환한다."""
+    keep = list(removed) + _switched_off_defaults(plugin)
+    return [_txt(_kid(ex, "id")) or "default" for ex in _kids(_kid(plugin, "executions"), "execution")
+            if not any(ex is k for k in keep)]
+
+
+def _alone(plugin: Any, removed: list[Any]) -> bool:
+    """플러그인의 컴파일 실행이 지울 실행과 ``<phase>none</phase>``으로 끈 기본 실행뿐이면 True를 반환한다."""
+    keep = list(removed) + _switched_off_defaults(plugin)
+    return all(any(ex is k for k in keep) for ex in _kids(_kid(plugin, "executions"), "execution"))
+
+
+def _level_text(c: Any, props: dict[str, str]) -> str | None:
+    """컴파일러 수준 설정이 속성 참조이고 그 값이 끝까지 풀리면 풀린 값을 반환한다. 아니면 None이다."""
+    if _local(c) not in _COMPILER_LEVELS or _kids(c):
+        return None
+    raw = _txt(c)
+    if "${" not in raw:
+        return None
+    v = resolve_text(raw, props).strip()
+    return v if v and "${" not in v else None
+
+
 def _carry_compiler_settings(ed: Any, reaches: list[Reach], props: dict[str, str],
-                             j: _Judge) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+                             j: _Judge, over: dict[int, list[str]] | None = None,
+                             values: dict[int, dict[str, str]] | None = None
+                             ) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
     """지울 컴파일 실행의 경로가 아닌 설정을 컴파일러 플러그인 수준 ``<configuration>``으로 옮긴다.
-    플러그인 수준에 같은 값이 있으면 그대로 두고, 다른 값이 있으면 Refused를 던진다.
+    플러그인 수준에 같은 값이 있으면 그대로 둔다. 다른 값이 있으면, 남는 컴파일 실행이 없을 때는 지운 실행의 값으로
+    바꾸고(``over``에 실행마다 이름을 남긴다) 남는 실행이 있으면 Refused를 던진다.
     파일 거르기 설정(``_COMPILER_FILTERS``)은 옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이라 플러그인 수준에
     두면 모듈의 다른 소스와, 재구성 뒤 합쳐진 다른 모듈의 소스까지 거른다. 그 패턴이 빼던 파일은 옮기지 않으므로 모듈 폴더에서
-    거를 것도 없다. 실행마다 (옮긴 설정 이름, 버린 거르기 설정 이름)을 반환한다."""
+    거를 것도 없다. 실행마다 (옮긴 설정 이름, 버린 거르기 설정 이름)을 반환한다.
+    source, target, release처럼 컴파일러 수준을 정하는 설정이 끝까지 풀리는 속성 참조면 풀린 값을 쓰고 ``values``에 남긴다.
+    풀리지 않으면 적힌 그대로 쓴다."""
     planned: dict[tuple[int, str], tuple[Any, str]] = {}      # (플러그인, 설정 이름) -> (요소, 실행 표시)
     names: dict[int, list[str]] = {}
     dropped: dict[int, list[str]] = {}
+    overrides: list[tuple[Any, Any, Any, str]] = []           # (실행 요소, 플러그인 수준 요소, 새 값 요소, 이름)
+    over = over if over is not None else {}
+    values = values if values is not None else {}
+    ov_seen: dict[tuple[int, str], tuple[Any, str]] = {}
+    owner: dict[tuple[int, str], Any] = {}                    # (플러그인, 설정 이름) -> 그 값을 준 실행 요소
+    removed = [r.el for r in reaches]
     for r in reaches:
         if r.kind != "execution" or r.plugin is None or _txt(_kid(r.plugin, "artifactId")) != _COMPILER:
             continue
@@ -762,10 +950,22 @@ def _carry_compiler_settings(ed: Any, reaches: list[Reach], props: dict[str, str
             mine = _canon(c, props)
             have = _kid(pconf, name)
             if have is not None:
+                if _canon(have, props) != mine and _alone(r.plugin, removed):
+                    # 남는 컴파일 실행이 없으면 플러그인 수준 값은 지운 실행만 쓰던 값으로 바꾼다
+                    key = (id(r.plugin), name)
+                    if key in ov_seen and _canon(ov_seen[key][0], props) != mine:
+                        raise Refused(f"two removed compiler executions set `<{name}>` differently "
+                                      f"({cs(ov_seen[key][1])} and {cs(eid)})")
+                    if key not in ov_seen:
+                        ov_seen[key] = (c, eid)
+                        overrides.append((r.el, have, c, name))
+                    continue
                 if _canon(have, props) != mine:
+                    stay = _staying(r.plugin, removed)
                     raise Refused(f"the removed execution {cs(eid)} sets the compiler setting `<{name}>` to "
                                   f"{cs(_shown_value(c, props))}, the compiler plugin's own configuration sets "
-                                  f"{cs(_shown_value(have, props))}")
+                                  f"{cs(_shown_value(have, props))}, and the compiler execution(s) "
+                                  f"{_spans(stay, 3)} stay and compile with that value")
                 continue
             key = (id(r.plugin), name)
             if key in planned:
@@ -774,18 +974,35 @@ def _carry_compiler_settings(ed: Any, reaches: list[Reach], props: dict[str, str
                                   f"({cs(planned[key][1])} and {cs(eid)})")
                 continue
             planned[key] = (c, eid)
+            owner[key] = r.el
             names.setdefault(id(r.el), []).append(name)
-    for (pid, _name), (c, _eid) in planned.items():
+    for (pid, name), (c, _eid) in planned.items():
         plugin = next(r.plugin for r in reaches if id(r.plugin) == pid)
         pconf = ed.child(plugin, "configuration")
         if pconf is None:
             pconf = ed._insert_ordered(plugin, "configuration")
-        ed.copy_into(pconf, c)
+        new = ed.copy_into(pconf, c)
+        lv = _level_text(c, props)
+        if lv is not None:
+            new.text = lv                          # 레시피가 속성을 그대로 두고 release로 바꾸므로 풀린 값을 쓴다
+            values.setdefault(id(owner[(pid, name)]), {})[name] = lv
+    for ex_el, have, c, name in overrides:
+        lv = _level_text(c, props)
+        if not _kids(have) and not _kids(c):
+            have.text = lv if lv is not None else c.text   # 값만 바꾼다. 주위의 공백과 주석은 그대로다
+        else:
+            parent = have.getparent()
+            ed.remove_node(have)
+            ed.copy_into(parent, c)
+        if lv is not None:
+            values.setdefault(id(ex_el), {})[name] = lv
+        over.setdefault(id(ex_el), []).append(name)
     return names, dropped
 
 
 def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None,
-             other_pom_texts: Iterable[str] = ()) -> PomEdit:
+             other_pom_texts: Iterable[str] = (), resources_placed: bool = False,
+             other_inputs: list[tuple[str, str]] | None = None, files: Iterable[str] = ()) -> PomEdit:
     """모듈 pom에서 모듈 밖에서 읽던 것을 지운 새 내용과 지운 것의 목록을 반환한다.
     지울 컴파일 실행의 설정은 플러그인 수준으로 옮긴다. 다른 값과 부딪히거나, 지운 뒤에도 모듈 밖을 가리키면
     Refused를 던진다. 파일은 쓰지 않는다. ``other_pom_texts``는 다른 pom들의 내용이다. 그곳에서 쓰는 속성은 지우지 않는다."""
@@ -805,10 +1022,21 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
         raise Refused(f"{cs(rel)} could not be read ({type(e).__name__})") from e
     props = module_properties(Path(root), module, effective)
     j = _Judge(Path(root), module, props)
-    reaches = find_reaches(ed.root, j)
+    reaches = find_reaches(ed.root, j, other_inputs, list(files))
     if not reaches:
         raise Refused(f"{cs(rel)} names no folder outside the module that sbmig knows how to remove")
-    carried, dropped = _carry_compiler_settings(ed, reaches, props, j)
+    for r in reaches:
+        if r.unnamed:
+            task, info = r.unnamed[0]
+            if "folder" in info:
+                raise Refused(f"the removed {r.label} writes into {cs(info['folder'])}, which the build of "
+                              f"{cs(info.get('module') or '.')} packages, with a task whose files sbmig cannot name "
+                              f"({task}), so it is not removed")
+            raise Refused(f"the removed {r.label} has a task that writes to a path sbmig cannot resolve ({task}) "
+                          "while another module packages a folder of this module, so it is not removed")
+    over: dict[int, list[str]] = {}
+    values: dict[int, dict[str, str]] = {}
+    carried, dropped = _carry_compiler_settings(ed, reaches, props, j, over, values)
     removals: list[Removal] = []
     touched_plugins: list[Any] = []
     removed_text: list[str] = []
@@ -830,7 +1058,9 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
             ed.remove_if_empty(parent)
             parent = grand
         removals.append(Removal(r.what, r.kind, label=r.label, taken=list(r.taken), gone=list(r.gone),
-                                carried=list(names), dropped=list(dropped.get(id(r.el), []))))
+                                carried=list(names), dropped=list(dropped.get(id(r.el), [])),
+                                overridden=list(over.get(id(r.el), [])),
+                                values=dict(values.get(id(r.el), {}))))
     if compiler_hit:
         for pl in touched_plugins:
             if _txt(_kid(pl, "artifactId")) != _COMPILER:
@@ -842,6 +1072,23 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
                 removals.append(Removal(f"{label}: Maven's own compile step, switched off", "switch", label=label))
                 ed.remove_node(ex)
                 ed.remove_if_empty(parent)
+    if resources_placed:
+        # 계획이 src/main/resources에 파일을 두면 꺼 둔 기본 리소스 복사를 다시 켠다. 테스트 리소스는 그대로 둔다
+        for pl in _kids(_kid(_kid(ed.root, "build"), "plugins"), "plugin"):
+            if _txt(_kid(pl, "artifactId")) != _RESOURCES:
+                continue
+            for ex in _kids(_kid(pl, "executions"), "execution"):
+                if _txt(_kid(ex, "id")) != "default-resources" or _txt(_kid(ex, "phase")) != "none":
+                    continue
+                removed_text.append(etree.tostring(ex, encoding="unicode", with_tail=False))
+                parent = ex.getparent()
+                label = _exec_label(_RESOURCES, ex)
+                removals.append(Removal(f"{label}: Maven's own resource copy, switched off", "switch-resources",
+                                        label=label))
+                ed.remove_node(ex)
+                ed.remove_if_empty(parent)
+                if pl not in touched_plugins:
+                    touched_plugins.append(pl)
     for pl in touched_plugins:
         rest = [c for c in _kids(pl) if _local(c) not in ("groupId", "artifactId", "version")]
         if not rest and pl.getparent() is not None:
@@ -886,7 +1133,121 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
         for r in x.roots:
             if x.includes or x.excludes:
                 filters[r] = (list(x.includes), list(x.excludes))
-    return PomEdit(data=ed.to_bytes(), removals=removals, stopped_roots=stopped, stopped_filters=filters)
+    return PomEdit(data=ed.to_bytes(), removals=removals, stopped_roots=stopped, stopped_filters=filters,
+                   fed=[x for r in reaches for x in r.fed])
+
+
+# ------------------------------------------------------------------ 클래스패스의 java 파일
+SOURCE_COPIES = "source-copies"
+
+
+def java_split(listing: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """목록의 클래스패스 java 파일(``java_sources``)을 (소스 사본, 보통 파일)로 나눠 반환한다.
+    소스 사본은 같은 산출물의 클래스가 그 파일에서 컴파일된 java 파일이다. 나머지는 보통 리소스 파일이다."""
+    compiled = {(str(e.get("artifact") or ""), str(e.get("source") or "")) for e in listing.get("entries") or []
+                if isinstance(e, dict) and e.get("kind") == "class" and e.get("source")}
+    copies: list[dict[str, Any]] = []
+    plain: list[dict[str, Any]] = []
+    for r in listing.get("java_sources") or []:
+        if not isinstance(r, dict):
+            continue
+        src = str(r.get("source") or "")
+        (copies if src and (str(r.get("artifact") or ""), src) in compiled else plain).append(r)
+    return copies, plain
+
+
+def with_java(listing: dict[str, Any]) -> dict[str, Any]:
+    """정규화가 계획하고 증명할 목록을 반환한다. 소스 사본이 아닌 클래스패스 java 파일을 리소스 항목으로 넣는다.
+    원래 목록은 바꾸지 않는다. 소스 사본은 어느 쪽에도 넣지 않는다."""
+    _copies, plain = java_split(listing)
+    if not plain:
+        return listing
+    out = dict(listing)
+    out["entries"] = list(listing.get("entries") or []) + [{**r, "kind": "resource", "java": True} for r in plain]
+    return out
+
+
+def proof_listing(listing: dict[str, Any]) -> dict[str, Any]:
+    """정규화가 계획하고 증명할 목록을 반환한다. ``with_java``에 더해, WAR의 ``WEB-INF/lib``에 든 jar 가운데 올린
+    파일과 바이트가 같은 것(``lib_files``)을 웹 파일 항목으로 넣는다. 원래 목록은 바꾸지 않는다.
+
+    Such a jar is a file the removed copy carried (an antrun `lib/**` include), not a library Maven resolved: it is
+    moved to `src/main/webapp/WEB-INF/lib/<name>` and compared by its bytes both ways like any page. A jar no upload
+    file matches stays a library (never in `lib_files`)."""
+    out = with_java(listing)
+    libs = [r for r in listing.get("lib_files") or [] if isinstance(r, dict)]
+    if not libs:
+        return out
+    out = dict(out)
+    out["entries"] = list(out.get("entries") or []) + [{**r, "kind": "page", "lib": True} for r in libs]
+    return out
+
+
+def source_copies(listing: dict[str, Any], module: str, limit: int = 20) -> dict[str, Any] | None:
+    """모듈 산출물의 소스 사본을 기록 한 줄로 반환한다(수와 앞의 이름). 없으면 None이다."""
+    copies = [r for r in java_split(listing)[0] if str(r.get("module") or "") == module]
+    if not copies:
+        return None
+    files = sorted({str(r.get("source") or "") for r in copies})
+    arts = sorted({str(r.get("artifact") or "").split("!", 1)[0] for r in copies})
+    return {"kind": SOURCE_COPIES, "label": "source copies", "what": f"{len(copies)} source copies",
+            "count": len(copies), "files": files[:limit], "artifact": ", ".join(arts)}
+
+
+FED_ELSEWHERE = "fed-elsewhere"
+FED_LIMIT = 10_000                                 # 기록에 두는 파일 수의 상한. 보고서 절이 모두 적는다
+
+
+def fed_record(fed: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """지운 실행이 다른 모듈이 읽는 폴더에 넣던 파일을 모듈과 폴더마다 기록 한 줄로 묶어 반환한다."""
+    out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for x in fed:
+        key = (str(x.get("label") or ""), str(x.get("module") or ""), str(x.get("folder") or ""))
+        rec = out.setdefault(key, {"kind": FED_ELSEWHERE, "label": key[0], "module": key[1], "folder": key[2],
+                                   "what": f"files fed to {key[1]}", "entries": []})
+        item = {"entry": str(x.get("entry") or ""), "source": str(x.get("source") or "")}
+        if item not in rec["entries"]:
+            rec["entries"].append(item)
+    for rec in out.values():
+        rec["count"] = len(rec["entries"])
+        rec["entries"] = rec["entries"][:FED_LIMIT]          # 기록에는 앞의 것만 둔다. 수는 전체 수다
+    return list(out.values())
+
+
+def fed_line(rec: dict[str, Any]) -> str:
+    """지운 실행이 다른 모듈이 산출물로 묶는 폴더에 넣던 파일을 이제 넣지 않는다는 인수인계 한 줄을 만든다.
+    그 모듈을 결과에서 뺀 실행과 남긴 실행 모두에 맞는 문장이다."""
+    entries = list(rec.get("entries") or [])
+    n = int(rec.get("count") or len(entries))
+    items = [f"{x['entry']} ({x['source']})" for x in entries]
+    head = (f"{DONE_PREFIX}the removed {rec.get('label')} also copied {n} upload file(s) into "
+            f"{cs(rec.get('folder') or '.')}, which the module {cs(rec.get('module') or '.')} packages; the normalised "
+            "build does not, so add them to that module where it is still built (entry, upload file): ")
+    full = "; the full list is in the section \"Layout normalisation\""
+    line = head
+    for k in range(min(6, len(items)), 0, -1):
+        more = n - k
+        line = (head + ", ".join(f"{cs(x)}" for x in items[:k])
+                + (f" (+{more} more){full}" if more > 0 else ""))
+        if len(line) <= LINE_LIMIT:
+            break
+    return line
+
+
+def source_copies_line(rec: dict[str, Any]) -> str:
+    """소스 사본을 더는 담지 않는다는 인수인계 한 줄을 만든다."""
+    n = int(rec.get("count") or 0)
+    files = list(rec.get("files") or [])
+    head = (f"{DONE_PREFIX}{n} `.java` file(s) that the as-is {cs(rec.get('artifact') or '?')} held beside the "
+            "classes compiled from them are not packaged any more (their classes are, and the files are the "
+            "module's sources now): ")
+    line = head
+    for k in range(min(6, len(files)), 0, -1):          # 보여 주는 이름 수를 줄여 한 줄에 맞춘다. 수는 전체 수다
+        more = n - k
+        line = head + ", ".join(f"{cs(x)}" for x in files[:k]) + (f" (+{more} more)" if more > 0 else "")
+        if len(line) <= LINE_LIMIT:
+            break
+    return line
 
 
 # ------------------------------------------------------------------ 증명
@@ -913,7 +1274,10 @@ def proof_compare(first: dict[str, Any], second: dict[str, Any]
         other = idx.get((mod, kind, path))
         src = str(e.get("source") or "")
         if other is None:
-            diffs.append({"what": "lost", "kind": kind, "path": path, "module": mod, "source": src})
+            d = {"what": "lost", "kind": kind, "path": path, "module": mod, "source": src}
+            if e.get("unread") and not src:
+                d["unread"] = str(e.get("unread"))           # 첫 목록이 상한 때문에 읽지 못해 원래 파일을 몰랐다
+            diffs.append(d)
             continue
         if kind != "deliverable":
             sha = str(e.get("sha256") or "")
@@ -951,13 +1315,18 @@ def proof_why(diffs: list[dict[str, str]], moved: set[str] | None = None) -> str
 
 def _proof_why(diffs: list[dict[str, str]], moved: set[str], k: int) -> str:
     parts: list[str] = []
-    lost = [d["path"] for d in diffs if d["what"] == "lost"]
+    lost = [d["path"] for d in diffs if d["what"] == "lost" and not d.get("unread")]
+    unread = [d["path"] for d in diffs if d["what"] == "lost" and d.get("unread")]
     changed_classes = [d["path"] for d in diffs if d["what"] == "changed" and d["kind"] == "class"]
     changed_ours = [d["path"] for d in diffs if d["what"] == "changed" and d["kind"] != "class"
                     and d.get("source") in moved]
     changed_other = [d.get("source") or d["path"] for d in diffs if d["what"] == "changed" and d["kind"] != "class"
                      and d.get("source") not in moved]
     added = [d.get("source") or d["path"] for d in diffs if d["what"] == "added"]
+    if unread:
+        parts.append(f"the original artifacts held {len(unread)} entry(ies) sbmig could not read within its size "
+                     f"limits ({_spans(unread, k)}), so it could not tell which upload file each came from and did not "
+                     "move them")
     if lost:
         parts.append(f"the rebuilt artifacts lack {len(lost)} entry(ies) the original held ({_spans(lost, k)})")
     if changed_classes:
@@ -976,8 +1345,9 @@ def _proof_why(diffs: list[dict[str, str]], moved: set[str], k: int) -> str:
     return "; ".join(parts)
 
 
-def _glob_re(pattern: str) -> re.Pattern[str]:
-    """Maven의 includes / excludes 패턴(``**/legacy/**``)을 정규식으로 바꾼다."""
+@functools.lru_cache(maxsize=8192)
+def _glob_src(pattern: str) -> str:
+    """Maven의 includes / excludes 패턴(``**/legacy/**``)을 정규식 문자열로 바꾼다. 같은 패턴은 한 번만 바꾼다."""
     p = pattern.strip().replace("\\", "/")
     if p.endswith("/"):
         p += "**"
@@ -993,14 +1363,26 @@ def _glob_re(pattern: str) -> re.Pattern[str]:
             out, i = out + "[^/]", i + 1
         else:
             out, i = out + re.escape(p[i]), i + 1
-    return re.compile(out + "$")
+    return out
+
+
+def _glob_re(pattern: str) -> re.Pattern[str]:
+    """Maven의 includes / excludes 패턴 하나를 정규식으로 바꾼다."""
+    return _glob_any((pattern,))
+
+
+@functools.lru_cache(maxsize=256)
+def _glob_any(patterns: tuple[str, ...]) -> re.Pattern[str]:
+    """패턴 여러 개 가운데 하나에 맞는지 보는 정규식 하나를 만든다. 같은 패턴 묶음은 한 번만 컴파일한다."""
+    return re.compile("(?:" + "|".join(f"(?:{_glob_src(x)})" for x in patterns) + ")$")
 
 
 def compiled_by(rel: str, includes: list[str], excludes: list[str]) -> bool:
-    """소스 폴더 기준 경로가 includes / excludes 패턴으로 컴파일 대상인지 반환한다. includes가 없으면 모든 java다."""
-    if includes and not any(_glob_re(x).match(rel) for x in includes):
+    """소스 폴더 기준 경로가 includes / excludes 패턴으로 컴파일 대상인지 반환한다. includes가 없으면 모든 java다.
+    패턴 묶음은 정규식 하나로 한 번만 컴파일한다(파일 수와 패턴 수의 곱만큼 컴파일하지 않는다)."""
+    if includes and not _glob_any(tuple(includes)).match(rel):
         return False
-    return not any(_glob_re(x).match(rel) for x in excludes)
+    return not (excludes and _glob_any(tuple(excludes)).match(rel))
 
 
 def uncompiled_sources(java_files: Iterable[str], roots: Iterable[str], listing: dict[str, Any], module: str,
@@ -1302,6 +1684,12 @@ def _capped(items: list[str], budget: int, noun: str = "tasks") -> str:
     return f"{len(items)} {noun}, the first {len(shown)}: " + ", ".join(shown)
 
 
+def _settings(names: list[str], values: dict[str, str], limit: int = 8) -> str:
+    """설정 이름 목록을 코드 표기로 잇는다. 풀린 값으로 쓴 설정은 그 값을 괄호 안에 붙인다."""
+    shown = [cs(f"<{n}>") + (f" ({cs(values[n])})" if n in values else "") for n in names[:limit]]
+    return ", ".join(shown) + (f" (+{len(names) - limit} more)" if len(names) > limit else "")
+
+
 def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     """pom에서 지운 것마다 인수인계 한 줄을 만든다. 줄마다 ``LINE_LIMIT`` 안에 들어가게 목록을 줄인다.
     빠짐없는 목록은 보고서의 정리 절에 있다."""
@@ -1309,12 +1697,16 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     out: list[str] = []
     for r in removals:
         kind, label = str(r.get("kind") or ""), str(r.get("label") or r.get("what") or "")
+        vals = dict(r.get("values") or {})
+        if kind in (SOURCE_COPIES, FED_ELSEWHERE):
+            continue                                    # pom에서 지운 것이 아니다. record_lines가 따로 쓴다
         taken, gone, carried = list(r.get("taken") or []), list(r.get("gone") or []), list(r.get("carried") or [])
         if kind == "execution" and _COMPILER in label:
             line = (f"{head} because it read from outside the module: {label}, which {taken[0] if taken else 'compiled'}"
                     "; the standard build now compiles the module's own `src/main/java` instead")
             if carried:
-                line += f"; its settings {_spans([f'<{c}>' for c in carried], 8)} now stand in the compiler plugin's own configuration"
+                line += (f"; its settings {_settings(carried, vals)} now stand in the compiler plugin's own "
+                         "configuration")
         elif kind == "execution" and _ANTRUN in label:
             base = f"{head} because it read from outside the module: {label}; what "
             mid = " took from outside the module now comes from the module's standard folders through the standard build"
@@ -1337,6 +1729,9 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
                     "from the module's standard folders")
         elif kind == "switch":
             line = f"{head}: {label}, which had switched Maven's standard compile step off"
+        elif kind == "switch-resources":
+            line = (f"{head}: {label}, which had switched Maven's standard copy of `src/main/resources` off; the "
+                    "files placed there are packaged by it now")
         elif kind == "plugin":
             line = f"{head}: {label}"
         elif kind == "property":
@@ -1345,6 +1740,11 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
         else:
             line = f"{head}: {r.get('what')}"
         out.append(line)
+        over = list(r.get("overridden") or [])
+        if kind == "execution" and over:                 # 바꾼 플러그인 수준 설정은 따로 한 줄로 쓴다
+            out.append(f"{DONE_PREFIX}in the upload's {cs(pom)} the compiler plugin's own "
+                       f"{_settings(over, vals)} now hold the values of the removed {label}, which was "
+                       "the only execution that compiled; the values they replaced applied to no compile step")
         dropped = list(r.get("dropped") or [])
         if kind == "execution" and dropped:              # 버린 파일 거르기 설정은 따로 한 줄로 쓴다
             out.append(f"{head}: the file filters {_spans([f'<{c}>' for c in dropped], 4)} of {label} were not kept: "
@@ -1374,8 +1774,9 @@ def final_places(moved: list[dict[str, Any]], origins: dict[str, str] | None) ->
     return places, missing
 
 
-def summary_line(rec: Any, places: tuple[dict[str, int], int] | None) -> str:
-    """정규화가 통과한 실행의 첫 인수인계 줄을 만든다. 올린 프로젝트의 폴더와 결과 트리의 폴더만 말한다."""
+def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0) -> str:
+    """정규화가 통과한 실행의 첫 인수인계 줄을 만든다. 올린 프로젝트의 폴더와 결과 트리의 폴더만 말한다.
+    ``replaced_n``은 옮긴 파일 가운데 프레임워크 업그레이드가 대신할 설정을 쓰고 지운 파일의 수다."""
     moved = list(getattr(rec, "moved", None) or [])
     copied = list(getattr(rec, "copied", None) or [])
     groups: dict[str, int] = {}
@@ -1399,16 +1800,23 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None) -> str:
         n = sum(found.values())
         line += (f"; in the result {n} of them are in {len(found)} folder(s), listed in the section "
                  "\"Layout normalisation\"")
+    if replaced_n:
+        line += (f"; {replaced_n} of them were replaced by the framework upgrade (listed under \"Removed files\" in "
+                 "the section \"Framework upgraded\")")
     if missing:
         line += f"; {missing} of them are not in the result under their own content"
     return line
 
 
-def record_lines(rec: Any, places: tuple[dict[str, int], int] | None) -> list[str]:
+def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0) -> list[str]:
     """정규화가 통과한 실행의 인수인계 줄을 기록에서 모두 만든다. 실행 끝에 결과 트리를 알고 나서 호출한다."""
-    lines = [summary_line(rec, places)]
+    lines = [summary_line(rec, places, replaced_n)]
     lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),
                            list(getattr(rec, "removals", None) or []))
+    lines += [fed_line(r) for r in getattr(rec, "removals", None) or []
+              if isinstance(r, dict) and r.get("kind") == FED_ELSEWHERE]
+    lines += [source_copies_line(r) for r in getattr(rec, "removals", None) or []
+              if isinstance(r, dict) and r.get("kind") == SOURCE_COPIES]
     for r in getattr(rec, "replaced", None) or []:
         lines.append(f"{DONE_PREFIX}the upload's {cs(r.get('target'))} was replaced by the upload's {cs(r.get('source'))}, "
                      f"which is what the as-is artifact held; the replaced file is saved in the run folder as "

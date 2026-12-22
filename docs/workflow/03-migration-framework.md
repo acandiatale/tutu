@@ -368,9 +368,9 @@ ADF, Struts 1, 버전 거절, 소스 없는 reactor 줄 바로 뒤(`Orchestrator
 
 **언제 도는지.** `Orchestrator._step_plan`의 끝에서 변환 전 산출물 목록을 만든 바로 뒤, 트리를 바꾸는 첫 단계 전에
 `Orchestrator._normalize_layout`을 부른다. 실제로 일하는 조건은 `wanted`가 정한다. 흐름 `full`, dry run 아님, 처리 방법이
-`convert`가 아님, 범위가 `full`(줄인 범위와 업그레이드 실행은 하지 않는다), `normalize.mode: auto`, 변환 전 산출물 목록이 있음,
-이번 실행에서 처음일 때다. 그러니 프레임워크 실행에서는 돌지 않고 보통 이관에서 돈다. 02 문서는 이 단계를 한 줄로 가리키고 이곳에
-자세히 둔다.
+`convert`가 아님, `normalize.mode: auto`, 변환 전 산출물 목록이 있음, 이번 실행에서 처음일 때다. 줄인 범위 실행은 처리 방법이
+`upgrade`나 `reduced`이고 `normalize.framework`가 켜져 있을 때만 돈다. 그러니 보통 이관, 프레임워크 업그레이드, 줄인 범위
+실행에서 돈다. 02 문서는 이 단계를 한 줄로 가리키고 이곳에 자세히 둔다.
 
 하는 일은 이렇다. 모듈의 산출물이 모듈 밖 폴더(`../DEV/src` 같은 곳)의 파일로 만들어지면, 그 파일을 모듈의 표준 폴더로 옮기고 pom의
 바깥 경로 설정을 지운다. 그리고 옮긴 트리로 원래 방식의 산출물을 다시 만들어 첫 목록과 양쪽으로, 내용까지 비교한다. 같으면 그
@@ -382,8 +382,10 @@ ADF, Struts 1, 버전 거절, 소스 없는 reactor 줄 바로 뒤(`Orchestrator
 | 1.1 | `normalize_layout` | `sbmig/loop/normalize_step.py` | 계획, 옮기기, 증명, 기록을 한다. 되돌리지 못하면 RuntimeError를 던진다. |
 | 1.1.1 | `wanted` | `sbmig/loop/normalize_step.py` | 위의 조건을 본다. |
 | 1.1.2 | `candidate_entries` | `sbmig/restructure/normalize.py` | 첫 산출물 목록에서 모듈 밖 파일로 만든 항목을 모듈별로 찾는다. 없으면 아무것도 하지 않는다. |
+| 1.1.2.1 | `proof_listing` | `sbmig/restructure/normalize.py` | 목록에 두 가지를 더한다. 클래스 폴더의 `.java` 항목 가운데 같은 산출물에 클래스가 없는 것은 리소스 항목으로 넣고, 클래스가 있는 것은 소스 사본이라 뺀다(`with_java`, `java_split`). `WEB-INF/lib`의 jar 가운데 올린 파일과 바이트가 같은 것은 옮길 파일로 넣는다. |
 | 1.1.3 | `plan_normalization` | `sbmig/restructure/normalize.py` | 무엇을 어디로 옮길지 계획한다. git이 추적하는지와 무시 규칙도 본다. |
 | 1.1.4 | `edit_pom` | `sbmig/restructure/normalize.py` | 모듈 pom에서 바깥 소스, 리소스, war 설정을 지울 새 내용을 만든다. 목록이 설명하지 않는 것은 지우지 않는다. |
+| 1.1.4.1 | `other_module_inputs` | `sbmig/restructure/normalize.py` | 다른 모듈의 pom이 읽는 프로젝트 안의 폴더를 찾는다(이 모듈의 폴더 자체는 뺀다). 지울 antrun이 그 폴더에 넣던 파일은 `fed_entries`가 이름으로 풀어 기록한다. |
 | 1.1.5 | `uncompiled_sources` | `sbmig/restructure/normalize.py` | 지울 컴파일 설정의 폴더에 목록이 설명하지 못하는 java 파일이 있으면 거절할 근거로 돌려준다. |
 | 1.1.6 | `_apply` | `sbmig/loop/normalize_step.py` | 계획대로 파일을 옮기고 pom을 쓴다. 덮어쓸 파일은 실행 폴더에 먼저 저장한다. 그 뒤 커밋한다. |
 | 1.1.7 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리를 복사본에서 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교한다. |
@@ -394,7 +396,7 @@ ADF, Struts 1, 버전 거절, 소스 없는 reactor 줄 바로 뒤(`Orchestrator
 | 3 | `Orchestrator._finalize_normalization` | `sbmig/loop/orchestrator.py` | 실행 끝에 기록과 결과 트리로 인수인계 줄을 쓴다. |
 | 3.1 | `finalize_lines` | `sbmig/loop/normalize_step.py` | 정규화 줄을 만들어 인수인계 맨 앞에 둔다. |
 
-**읽는 것 / 쓰는 것.** 설정 `normalize.mode`, `packaging_check.*`(시간 상한). 실행 폴더 `logs/asis-artifacts.json`,
+**읽는 것 / 쓰는 것.** 설정 `normalize.mode`, `normalize.framework`, `packaging_check.*`(시간 상한). 실행 폴더 `logs/asis-artifacts.json`,
 `normalize/asis-artifacts-first.json`(통과했을 때), `normalize/proof-artifacts.json`(증명이 실패했을 때). 커밋
 `normalize: <module> builds from its own folders`. 저널 `layout_normalize_applied`, `layout_normalized`,
 `layout_normalize_undone`, `layout_normalize_refused`, `replan`. `report.layout_normalization`, 플래그 `layout-normalized`.

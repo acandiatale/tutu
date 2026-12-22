@@ -65,6 +65,9 @@ NOT_DECLARED_LINE = ("framework upgrade is not applied: no pom of the project de
 NO_RECIPES_LINE = ("framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
                    "framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its "
                    "version and nothing is restructured")
+# 이관 전에 모듈 밖 폴더의 파일을 모듈로 옮긴 실행은 단계에서 건너뛴 줄의 이 끝말을 아래 말로 바꿔 쓴다
+NOTHING_RESTRUCTURED = "and nothing is restructured"
+NOTHING_CHANGED = "and the upgrade changed no file"
 # 단계에서 건너뛴 줄 뒤에 붙는 문장. 이번 실행이 실제로 적용한 레시피를 말한다
 RECIPES_APPLIED_TAIL = "; this run applied the recipes "
 NO_RECIPES_TAIL = "; no recipes ran in this run, so nothing was converted"
@@ -118,9 +121,31 @@ def recipes_tail(ids: Iterable[str] | None) -> str:
     return f"{RECIPES_APPLIED_TAIL}{', '.join(names)}" if names else NO_RECIPES_TAIL
 
 
-def skipped_line(reason: str = "", recipes: Iterable[str] | None = None) -> str:
+def declared_after_upgrade(artifact: str, upgrade: Any, official: str) -> str:
+    """업그레이드가 다른 groupId로 선언한 프레임워크 요소를 공식 groupId로 옮겼으면 지금 pom이 선언한 좌표를 반환한다.
+    옮기지 않았거나 알 수 없으면 받은 좌표를 그대로 반환한다.
+
+    `artifact` = `<g>:<a>` as the analysis found it (before the upgrade); `upgrade` = `RunReport.upgrade`;
+    `official` = `upgrade.group_id`. Moved = an applied upgrade with a `GROUP_CHANGED` item naming `<g>:<a>`
+    (`what` is `<old g>:<a>`, or `merged: …` / `duplicate: …`, sbmig/fwupgrade/pomplan.py `_move_groups`)."""
+    off = str(official or "").strip()
+    g, _, a = str(artifact or "").partition(":")
+    if not off or not a or g == off or upgrade is None or not bool(getattr(upgrade, "upgraded", False)):
+        return artifact
+    for it in list(getattr(upgrade, "items", None) or []):
+        if not isinstance(it, dict) or it.get("code") != "GROUP_CHANGED":
+            continue
+        what = str(it.get("what") or "")
+        what = what.split(": ", 1)[1] if what.startswith(("merged: ", "duplicate: ")) else what
+        if what == artifact:
+            return f"{off}:{a}"
+    return artifact
+
+
+def skipped_line(reason: str = "", recipes: Iterable[str] | None = None, normalized: bool = False) -> str:
     """올리지 않고 넘어간 실행의 인수인계 문장을 이유 코드에 맞게 반환한다. dry run이면 빈 문자열이다.
     단계에서 건너뛴 경우(바꿀 것 없음, 레시피가 돌지 않음)는 이번 실행이 적용한 레시피를 끝에 쓴다.
+    ``normalized``면 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이라 구조를 바꾸지 않았다고 쓰지 않는다.
 
     docs/FW-UPGRADE.md section 11: a step skip names what ran (`recipes` = the ids of the successful rewrite results) and never
     the label "JDK 21 and Jakarta only": a planned upgrade runs the recipe sets of a full run of the case.
@@ -128,6 +153,8 @@ def skipped_line(reason: str = "", recipes: Iterable[str] | None = None) -> str:
     head = {SKIP_BOOT_LINE: SKIPPED_LINE, SKIP_NOTHING: NOTHING_TO_CHANGE_LINE, SKIP_NO_ROOT_POM: NO_ROOT_POM_LINE,
             SKIP_NOT_DECLARED: NOT_DECLARED_LINE, SKIP_NO_RECIPES: NO_RECIPES_LINE}.get(reason, "")
     if head and reason in _STEP_SKIPS:
+        if normalized:
+            head = head.replace(NOTHING_RESTRUCTURED, NOTHING_CHANGED)
         return head + recipes_tail(recipes)
     return head
 
@@ -139,12 +166,13 @@ def skip_reason_of(line: str) -> str:
         if text == skipped_line(code) or text in OLDER_SKIP_LINES.get(code, ()):
             return code
     for code in _STEP_SKIPS:
-        head = skipped_line(code, ["x"]).split(RECIPES_APPLIED_TAIL, 1)[0]
         if text in OLDER_SKIP_LINES.get(code, ()):
             return code
-        if text.startswith(head) and (text[len(head):] == NO_RECIPES_TAIL or
-                                      text[len(head):].startswith(RECIPES_APPLIED_TAIL)):
-            return code
+        for norm in (False, True):
+            head = skipped_line(code, ["x"], norm).split(RECIPES_APPLIED_TAIL, 1)[0]
+            if text.startswith(head) and (text[len(head):] == NO_RECIPES_TAIL or
+                                          text[len(head):].startswith(RECIPES_APPLIED_TAIL)):
+                return code
     return ""
 
 

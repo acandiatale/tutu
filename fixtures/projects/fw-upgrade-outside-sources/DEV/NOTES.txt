@@ -1,0 +1,3 @@
+Developer notes (not part of any build).
+
+- The workspace is opened in the IDE from DEV/; Maven builds it from APP/ (cd APP && mvn package).

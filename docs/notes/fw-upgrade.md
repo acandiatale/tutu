@@ -101,7 +101,9 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   antrun at build time, some list `DEV` as a module (with a `web.xml` of its own), `APP/pom.xml` may list only
   `WEB` or only `DEV`. Today a web module is one whose own folder holds `web.xml` under `src/main/webapp`,
   `WebContent` or `webapp`: an antrun project gets its versions raised only, and two modules with a `web.xml`
-  are both made applications (a jar `DEV` would become a war). The user will send the directory layouts in one
+  are both made applications (a jar `DEV` would become a war). Since v2.1z-es (2026-12-22) the antrun shape is
+  normalised before the upgrade (`docs/notes/restructure.md`, the follow-up of the normalisation entry); the
+  other layouts stay open. The user will send the directory layouts in one
   go. Lessons: when a step removes or renames something at the end of a run, list every reader and every tool
   call that comes after it before writing the step (one independent reviewer found the lost inventory by
   running the same tree with the file kept); a fixture's report read top to bottom by its author found five

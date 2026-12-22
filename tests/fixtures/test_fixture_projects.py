@@ -73,6 +73,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "struts1-wired",                            # v2.1z-ee: web.xml runs Struts 1, no Struts code of its own — refused
              "company-outside-sources",                  # v2.1z-da: a WAR module built from ../../DEV, normalised first
              "company-outside-sources-undone",           # v2.1z-da: the same with a second jar: the proof fails, undone
+             "company-outside-exploded",                 # v2.1z-es: the same build through an exploded web folder
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
              "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
@@ -85,7 +86,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-convert-beanjava",                      # v2.1z-dv: the conversion way, then XML beans as Java configuration
              "spring-xml-beanjava",                      # v2.1z-dv: the full migration, then XML beans as Java configuration
              "fw-upgrade-eclipse",                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
-             "fw-convert-pom-only"]                      # v2.1z-ef: the conversion; APP/BATCH holds only its pom (left out)
+             "fw-convert-pom-only",                      # v2.1z-ef: the conversion; APP/BATCH holds only its pom (left out)
+             "fw-upgrade-outside-sources"]               # v2.1z-es: company-outside-sources as a framework project, upgraded
 NAMES = HAPPY + SCENARIOS
 # the fixtures whose replay holds answers of the XML-beans-to-Java step: every *-beanjava one, and the layout fixture
 BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse"}
@@ -175,6 +177,7 @@ BUILD_MATRIX = [
     ("struts1-wired", ".", "8", ""),                   # v2.1z-ee: two WARs, ActionServlet registered, no Struts code
     ("company-outside-sources", "APP", "8", ""),       # v2.1z-da: APP/WEB compiles and copies ../../DEV
     ("company-outside-sources-undone", "APP", "8", ""),   # v2.1z-da: the same plus a second jar beside the WAR
+    ("company-outside-exploded", "APP", "8", ""),      # v2.1z-es: antrun fills an exploded folder, own war execution
     ("servlet-sitemesh", ".", "8", ""),                # v2.1z-dd: opensymphony:sitemesh 2.4.2 from Maven Central
     ("servlet-forward-pages", ".", "8", ""),           # v2.1z-dg: VIEWS/ copied to WEB-INF/pages by <targetPath>
     ("servlet-jsp-mapping", ".", "8", ""),             # v2.1z-dh: a project servlet on *.jsp
@@ -188,13 +191,15 @@ BUILD_MATRIX = [
     ("spring-xml-beanjava", ".", "8", ""),             # v2.1z-dv: Spring 5 war (WebContent), root context + two bean files
     ("fw-upgrade-eclipse", "APP", "8", "libs"),        # v2.1z-ea: no root pom, DEV war with sourceDirectory src
     ("fw-convert-pom-only", "DEV", "8", "libs"),       # v2.1z-ef: DEV war with sourceDirectory src (APP/BATCH builds nothing)
+    ("fw-upgrade-outside-sources", "APP", "8", "libs"),   # v2.1z-es: APP/WEB compiles and copies ../../DEV
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
 FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error", "fw-pom-ms949",
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
                      "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers",
-                     "fw-upgrade-beanjava", "fw-upgrade-eclipse", "fw-upgrade-profile-modules"}
+                     "fw-upgrade-beanjava", "fw-upgrade-eclipse", "fw-upgrade-profile-modules",
+                     "fw-upgrade-outside-sources"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -238,7 +243,7 @@ CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": 
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
                      for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
                                "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse",
-                               "fw-upgrade-profile-modules")}
+                               "fw-upgrade-profile-modules", "fw-upgrade-outside-sources")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
                      "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/boot/\w+\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
@@ -255,6 +260,9 @@ UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/examp
                      "fw-upgrade-decorated": re.compile(r"src/main/(?:resources/application\.properties|"
                                                         r"java/com/example/shop/boot/\w+\.java|"
                                                         r"webapp/META-INF/context\.xml)"),
+                     # v2.1z-es: the application class, and the files the layout normalisation moved from DEV/
+                     "fw-upgrade-outside-sources": re.compile(r"APP/WEB/src/main/(?:java/com/example/claims/(?:boot|web)/"
+                                                              r"\w+\.java|resources/applicationContext\.xml)"),
                      # v2.1z-dt: the application class and the properties with the exclusion line
                      "fw-upgrade-txmanagers": re.compile(r"src/main/(?:resources/application\.properties|"
                                                          r"java/com/example/ledger/boot/\w+\.java)")}
@@ -685,8 +693,21 @@ def _expected(name: str) -> dict:
     return json.loads((FIXTURES / name / "expected.json").read_text(encoding="utf-8"))
 
 
+# v2.1z-es: a pom that is commented out whole on purpose (the run leaves it out); the readers below skip it
+UNREADABLE_POMS = {"company-outside-exploded": {"APP/BATCH/pom.xml"}}
+
+
 def _poms(name: str) -> list[Path]:
-    return sorted(p for p in (FIXTURES / name).rglob("pom.xml") if "target" not in p.parts)
+    skip = {FIXTURES / name / rel for rel in UNREADABLE_POMS.get(name, ())}
+    return sorted(p for p in (FIXTURES / name).rglob("pom.xml") if "target" not in p.parts and p not in skip)
+
+
+def test_unreadable_poms_are_there_and_do_not_parse():
+    for name, rels in UNREADABLE_POMS.items():
+        for rel in rels:
+            assert (FIXTURES / name / rel).is_file(), (name, rel)
+            with pytest.raises(etree.XMLSyntaxError):
+                etree.parse(str(FIXTURES / name / rel))
 
 
 def _pom_tree(pom: Path):
@@ -904,7 +925,7 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
                                   "boot2-multi-nocompile", "company-eclipse-war", "struts1-webapp", "struts1-wired",
-                                  "company-outside-sources",
+                                  "company-outside-sources", "company-outside-exploded",
                                   "company-outside-sources-undone", "servlet-sitemesh", "servlet-forward-pages",
                                   "servlet-jsp-mapping")}
 # v2.1z-bf: the wrap variant keeps the earlier treatment of a single-module Boot app (the default is split)
@@ -925,6 +946,7 @@ COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": 
                  "boot2-multi-nocompile": "billing-parent", "company-eclipse-war": "tally",
                  "struts1-webapp": "notice-board", "struts1-wired": "order-desk",
                  "company-outside-sources": "billing", "company-outside-sources-undone": "billing",
+                 "company-outside-exploded": "shop",
                  "servlet-sitemesh": "gallery", "servlet-forward-pages": "pagesite",
                  "servlet-jsp-mapping": "jspsite"}
 # v2 reuse scenario (2026-10-26): pure-java stores the JAXB fix script, java6-legacy runs it again without an LLM call
@@ -932,10 +954,12 @@ SHARED_KB = {"pure-java": "out/e2e/kb-jaxb", "java6-legacy": "out/e2e/kb-jaxb"}
 LLM_KB = {"llm", "kb"}                              # v2: every fixture replays its LLM answers into its own KB
 # v2.1z-dv: fixtures whose run would reach the step that rewrites XML bean definitions as Java configuration with
 # something to ask; they switch it off (`beanjava: {enabled: false}`) so that they keep showing the run without it
-BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-sources", "fw-convert-beans",
+BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-sources", "company-outside-exploded",
+                "fw-convert-beans",
                 "fw-convert-outside", "fw-convert-port", "fw-convert-rootless", "fw-upgrade-basic",
                 "fw-upgrade-decorated", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-txmanagers",
-                "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only", "fw-upgrade-profile-modules"}
+                "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only", "fw-upgrade-profile-modules",
+                "fw-upgrade-outside-sources"}
 
 
 def _plain_keys(name: str) -> set[str]:

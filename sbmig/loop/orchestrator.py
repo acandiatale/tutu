@@ -242,6 +242,9 @@ FLAG_AGGREGATOR_REMOVED = "aggregator-removed"
 ROOT_POM_REMOVED_LINE = ("no pom.xml at the project root: sbmig used a temporary root pom listing {module} for this "
                          "run and removed it again; the result keeps the project's own structure, build it from "
                          "{module} as before")
+# 정규화로 모듈 밖 폴더의 파일을 모듈로 옮긴 실행은 위 두 줄의 이 부분을 아래 말로 바꿔 쓴다
+ROOT_KEEPS_STRUCTURE = "the result keeps the project's own structure"
+ROOT_KEEPS_MODULES = "the result keeps the project's own modules"
 # 임시 루트 pom이 프로필 안에서만 나열된 모듈도 나열했을 때 지운 뒤의 인수인계 줄
 ROOT_POM_REMOVED_PROFILES_LINE = (
     "no pom.xml at the project root: sbmig used a temporary root pom listing {module} and the modules listed only "
@@ -2459,7 +2462,8 @@ class Orchestrator:
                          "detail": scrub_text(detail, self.cfg)[:300]})
         log.info("프레임워크 업그레이드 - 올리지 않고 프로젝트를 그대로 둠 (%s)", reason)
         self._upgrade_back_to_reduced(report, reason)
-        line = up.skipped_line(reason, getattr(self, "_recipes_applied", []))
+        line = up.skipped_line(reason, getattr(self, "_recipes_applied", []),
+                               getattr(self._normalization, "state", "") == "normalized")
         if line and line not in report.manual_followups:
             report.manual_followups.append(line)
         return True
@@ -3116,6 +3120,9 @@ class Orchestrator:
             new = (ROOT_POM_REMOVED_PROFILES_LINE.format(module=module, dirs=", ".join(dirs),
                                                          ids=", ".join(g.get("profile_ids") or []))
                    if dirs else ROOT_POM_REMOVED_LINE.format(module=module))
+            if getattr(self._normalization, "state", "") == "normalized":
+                # 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이다. 구조를 그대로 두었다고 쓰지 않는다
+                new = new.replace(ROOT_KEEPS_STRUCTURE, ROOT_KEEPS_MODULES)
             fus = report.manual_followups
             old = str(g.get("line") or "")
             if old and old in fus:
@@ -6368,7 +6375,8 @@ class Orchestrator:
                              max_listed=int(getattr(pc, "max_missing_listed", 200) or 200), mode=rec.mode,
                              evidence=list(rec.evidence), final_files=final_files, found_by=found_by,
                              accounted=dict(getattr(self, "_bean_java_accounted", None) or {}) or None,
-                             web_xml_replaced=pk.upgrade_replaced_web_xml(getattr(report, "upgrade", None)))
+                             web_xml_replaced=pk.upgrade_replaced_web_xml(getattr(report, "upgrade", None)),
+                             replaced_files=pk.upgrade_replaced_files(getattr(report, "upgrade", None)))
             notes = list(out.notes) + ([origin_note] if origin_note else [])
             out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "asis_jdk": rec.asis_jdk,
                                          "asis_from": rec.asis_from, "migration_jdk": rec.migration_jdk,

@@ -178,14 +178,34 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   normalised (most old source levels; a way would be to raise `source` / `target` in the COPY for the
   observation, which would also give the packaging check its classes); a packaged file with a build-time
   value (a filtered timestamp) keeps a project from being normalised; a write-only antrun execution breaks
-  the migrated build after the restructure moved its module (the same with the code before); the framework
-  ways and `STATIC/`-like folders no pom names are not covered.
+  the migrated build after the restructure moved its module (the same with the code before); `STATIC/`-like
+  folders no pom names are not covered (the framework ways: the follow-up below).
   **Lessons:** a proof that passes proves only what it compares: ask of every proof "what would it say if
   the thing were absent on both sides" (no classes on either side passed twice here). Every fix round found
   its defect in what the round before had ADDED (the one-way proof, then the dropped compiler settings, then
   the accounting rule's false refusals, then the carried excludes): four rounds, each answered by comparing
   more or by doing less. The reviewer who built and STARTED each variant found what 14,000 green tests did
   not; "nothing lost" and "identical" were both wrong as first definitions of "the same artifact".
+- **Follow-up 2026-12-22 (v2.1z-es): the framework ways normalise too, and the step met a real company pom.**
+  A company framework-upgrade run ended `hollow-reactor`: `wanted()` kept every reduced-scope run out, on the
+  idea that a framework run keeps the project's structure. The user: the ordinary flow moves the files, do the
+  same here, every project builds differently. Letting the ways `upgrade` and `reduced` in took ONE condition
+  (`normalize.framework`) and no change in the analysis, the plan or the upgrade; the work was every sentence
+  that said the structure was kept (reports, hand-over lines, the page). The pom of that project (photos)
+  showed shapes the step had never met: the WAR written outside `target/` by the war plugin's own execution
+  (the listing credited every entry to the EAR, and the step refused the wrong module), a compiler level set
+  at two places, `default-resources` switched off, an antrun that copies all of `DEV/src` into the classes
+  folder (`.java` files ride in the artifact) and feeds two files to the EAR's folder. Contract
+  `docs/INTERFACES.md` "v2.1z-es", fixtures `fw-upgrade-outside-sources`, `company-outside-exploded`.
+  **Rules:** (1) a rule that keeps a way out of a step is checked against what that way then cannot do: the
+  upgrade "kept the structure" of a project whose sources it never read. (2) Before letting a step into a new
+  way, grep every sentence that states the old promise. (3) What the listing does not read (an EAR's own
+  entries, `.java` files) is outside the proof: name it in a line, never count it as proven. (4) The review ran
+  the photo's exact shape under the company's settings and the build failed where both fixtures passed: the
+  execution's level was `${property}`, the normalisation copied the reference, the recipes rewrote the element
+  and left the property. A value the normalisation writes into a pom is written resolved; and a fixture of a
+  real shape keeps the shape's indirections (a literal where the pom had a property proved nothing). (5) A jar
+  the as-is build copied from the upload is a file, not a library: the listing tells them apart by bytes.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

@@ -206,8 +206,8 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 
 ## 모듈 밖 폴더를 모듈로 옮기기 (`normalize`)
 
-원래 산출물 목록에서 어떤 모듈의 산출물 항목이 그 모듈 밖 프로젝트 파일(예: `DEV/src`, `DEV/config`)에서 왔다면, 전체 이관은
-계획 직후 그 파일을 모듈의 `src/main/java`, `src/main/resources`, `src/main/webapp`으로 옮긴다(커밋
+원래 산출물 목록에서 어떤 모듈의 산출물 항목이 그 모듈 밖 프로젝트 파일(예: `DEV/src`, `DEV/config`)에서 왔다면, 전체 이관과
+프레임워크 실행(업그레이드, 줄인 범위. 변환 방식은 아니다)은 계획 직후 그 파일을 모듈의 `src/main/java`, `src/main/resources`, `src/main/webapp`으로 옮긴다(커밋
 `normalize: <모듈> builds from its own folders`). 클래스의 원래 파일은 모듈의 원래 빌드가 컴파일하던 소스 폴더 아래의 파일이다.
 후보가 여럿인데 하나로 정해지지 않으면 옮기지 않는다. pom에서는 모듈 밖에서 읽던 것(컴파일 실행, 읽는 antrun 실행, build-helper,
 `sourceDirectory`, `resources`, war 설정)을 지운다. 지우면 더는 컴파일하지 않는 소스 폴더의 java 파일이 원래 산출물 목록의
@@ -221,7 +221,21 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 분석과 계획을 한 번 더 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 하나라도 있으면
 모두 되돌리고 지금처럼 진행한다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤 다시
 던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
-빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`) 하나다. 계약: `docs/INTERFACES.md` "v2.1z-da".
+빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`)와 `normalize.framework`(기본 `true`. `false` 면 프레임워크 실행은 옮기지 않는다)다.
+계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es".
+
+회사 pom 에서 만난 모양은 이렇게 다룬다.
+
+| 모양 | 하는 일 |
+|---|---|
+| war 플러그인의 자체 실행이 WAR 를 `target` 바로 아래가 아닌 곳에 쓴다 | 모듈의 `target` 에 산출물이 없으면 그 실행이 쓰는 곳에서 읽는다. 그 실행은 pom 에 그대로 둔다 |
+| 지운 컴파일 실행의 `source`, `target` 이 플러그인 설정과 다르다 | 다른 컴파일 실행이 남지 않으면 지운 실행의 값을 플러그인 설정에 쓴다(값이 속성 참조이면 풀린 값을 쓴다). 남으면 옮기지 않고 남는 실행의 이름을 알린다 |
+| `default-resources` 가 `<phase>none</phase>` 으로 꺼져 있다 | `src/main/resources` 에 파일을 넣을 때 다시 켠다. `default-testResources` 는 그대로 둔다 |
+| antrun 이 소스 폴더 전체를 클래스 폴더로 복사해 `.java` 가 산출물에 들어 있다 | 같은 산출물에 그 클래스가 있으면 소스 사본이다. 옮기지도 비교하지도 않고 개수와 이름을 알린다(저널 `source_copies`). 클래스가 없는 `.java` 는 리소스로 옮긴다 |
+| 지운 antrun 이 다른 모듈(EAR)이 읽는 폴더에 파일을 넣었다 | 옮기기는 계속하고 그 파일을 보고서의 「모듈 밖 폴더 정리」 절에 모두 적는다(저널 `fed_elsewhere`). 그 모듈을 계속 만든다면 파일을 그 모듈에 넣어야 한다. 이름을 댈 수 없는 것(`jar` 작업, 빌드 결과물)을 넣었으면 옮기지 않는다 |
+| antrun 이 올린 jar 를 `WEB-INF/lib` 로 복사했다 | 산출물의 jar 가 올린 파일과 바이트까지 같으면 `src/main/webapp/WEB-INF/lib` 로 옮기고 비교에 넣는다. Maven 이 받아 온 jar 는 라이브러리로 둔다 |
+
+EAR 자체에 든 파일은 원래 산출물 목록에 없어 비교하지 못한다. war 플러그인의 자체 실행이 남으므로 프레임워크 실행의 결과에는 WAR 가 둘 생긴다. 원래 이름과 위치의 것은 일반 WAR 이고 실행형은 `target` 아래에 있다. Java 6, 7 수준의 프레임워크 프로젝트도 위의 `build.asis_java_home` 이 있어야 옮길 수 있다.
 
 ## web.xml 등록과 JSP 위치
 

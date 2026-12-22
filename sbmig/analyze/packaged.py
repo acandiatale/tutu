@@ -480,9 +480,73 @@ class ModuleInfo:
     version: str
     packaging: str
     final_name: str = ""     # <build><finalName>. 속성을 풀지 못하면 빈 값이다
+    declared: tuple[str, ...] = ()   # 패키징 플러그인 실행이 주 산출물을 target 밖에 쓰는 자리(트리 기준 파일 경로)
 
 
 _PROP_RE = re.compile(r"\$\{([^}]+)\}")
+# 패키징마다 주 산출물을 만드는 플러그인과 goal, 산출물 이름을 정하는 설정
+_PACKAGER = {"war": ("maven-war-plugin", "war", "warName"), "ear": ("maven-ear-plugin", "ear", "finalName"),
+             "jar": ("maven-jar-plugin", "jar", "finalName")}
+
+
+def _resolve(text: str, props: dict[str, str]) -> str:
+    for _ in range(10):
+        new = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), text)
+        if new == text:
+            break
+        text = new
+    return text
+
+
+def declared_outputs(r: Any, mdir: str, packaging: str, props: dict[str, str], final_name: str) -> tuple[str, ...]:
+    """모듈의 패키징 플러그인 실행이 주 산출물을 쓰는 자리를 트리 기준 파일 경로로 반환한다.
+    ``outputDirectory``를 적은 실행만 본다. 꺼진 실행, classifier를 붙인 실행, 풀지 못한 값, 트리 밖은 뺀다.
+
+    Maven writes the main artifact of a module whose packaging plugin execution sets `outputDirectory` (and
+    `warName` / `finalName`) to that folder, not to `target/`; the artifact is read where the build put it
+    (an exploded-WAR build that packs `${work}/ear/<name>.war` for an EAR). Plugin-level configuration applies to
+    every execution; an execution's own value wins. `${basedir}` is the module folder, `${project.build.directory}`
+    its `target`."""
+    spec = _PACKAGER.get(packaging)
+    if spec is None:
+        return ()
+    aid, goal, name_key = spec
+    p = dict(props)
+    base = mdir or "."
+    for k in ("basedir", "project.basedir", "pom.basedir"):
+        p[k] = base
+    p.setdefault("project.build.directory", posixpath.join(base, "target"))
+    p.setdefault("project.build.finalName", final_name)
+    out: list[str] = []
+    for pl in _kids(_kid(_kid(r, "build"), "plugins"), "plugin"):
+        if _txt(_kid(pl, "artifactId")) != aid:
+            continue
+        pconf = {_local(c.tag): _txt(c) for c in list(_kid(pl, "configuration") if _kid(pl, "configuration")
+                                                       is not None else [])}
+        execs = _kids(_kid(pl, "executions"), "execution")
+        runs: list[dict[str, str]] = []
+        if not any(_txt(_kid(ex, "id")) == f"default-{goal}" for ex in execs):
+            runs.append(dict(pconf))                       # 기본 실행은 플러그인 수준 설정으로 돈다
+        for ex in execs:
+            eid, phase = _txt(_kid(ex, "id")), _txt(_kid(ex, "phase"))
+            goals = [_txt(g) for g in _kids(_kid(ex, "goals"), "goal")]
+            if phase == "none" or (eid != f"default-{goal}" and goal not in goals):
+                continue
+            conf = _kid(ex, "configuration")
+            runs.append({**pconf, **{_local(c.tag): _txt(c) for c in list(conf if conf is not None else [])}})
+        for c in runs:
+            od, cls = c.get("outputDirectory", ""), c.get("classifier", "")
+            if not od or cls:
+                continue
+            name = _resolve(c.get(name_key, "") or final_name, p)
+            d = _resolve(od, p).replace("\\", "/")
+            if not name or "${" in name or "/" in name or "${" in d or d.startswith("/") or re.match(r"^[A-Za-z]:", d):
+                continue
+            rel = posixpath.normpath(posixpath.join(d, f"{name}{PACKAGING_EXT.get(packaging, '.jar')}"))
+            if rel.startswith("..") or rel in out:
+                continue
+            out.append(rel)
+    return tuple(out)
 
 
 def module_infos(root: Path, pom_paths: Iterable[str]) -> list[ModuleInfo]:
@@ -512,8 +576,14 @@ def module_infos(root: Path, pom_paths: Iterable[str]) -> list[ModuleInfo]:
             fn = fn2
         if "${" in fn:
             fn = ""
+        packaging = _txt(_kid(r, "packaging")) or "jar"
+        try:
+            declared = declared_outputs(r, posixpath.dirname(rel), packaging, props, fn or f"{aid}-{ver}")
+        except Exception as e:  # noqa: BLE001 - 정하지 못하면 target만 본다
+            log.debug("packaging: output folders of %s not read: %s", rel, e)
+            declared = ()
         out.append(ModuleInfo(dir=posixpath.dirname(rel), group_id=gid, artifact_id=aid, version=ver,
-                              packaging=_txt(_kid(r, "packaging")) or "jar", final_name=fn))
+                              packaging=packaging, final_name=fn, declared=declared))
     return out
 
 
@@ -529,7 +599,7 @@ def module_archives(root: Path, mod: ModuleInfo, since: float | None = None
     notes: list[str] = []
     tdir = Path(root) / mod.dir / "target"
     if not tdir.is_dir():
-        return None, [], notes
+        return _declared_main(root, mod, since, notes), [], notes
     files: list[Path] = []
     for p in sorted(tdir.iterdir()):
         if not p.is_file() or p.is_symlink() or not p.name.lower().endswith(ARCHIVE_EXT):
@@ -557,9 +627,39 @@ def module_archives(root: Path, mod: ModuleInfo, since: float | None = None
                 main = cands[0]
             elif cands:
                 notes.append(f"{mod.dir or '.'}: main artifact not decided among {', '.join(c.name for c in cands)}")
+            else:
+                main = _declared_main(root, mod, since, notes)
     stem = main.name[: -len(ext)] if main is not None and ext else ""
     others = [f for f in files if f != main and not _is_sibling_of(f.name, stem)]
     return main, others, notes
+
+
+def _art_rel(root: Path, mod: ModuleInfo, main: Path) -> str:
+    """주 산출물의 트리 기준 경로를 반환한다. ``target/`` 밖에서 찾은 산출물은 그 자리를 쓴다."""
+    try:
+        return Path(main).relative_to(Path(root)).as_posix()
+    except ValueError:
+        return f"{mod.dir}/target/{main.name}".lstrip("/")
+
+
+def _declared_main(root: Path, mod: ModuleInfo, since: float | None, notes: list[str]) -> Path | None:
+    """``target/``에 주 산출물이 없을 때 패키징 플러그인 실행이 적은 자리에서 찾는다. 정확히 하나일 때만 반환한다."""
+    found: list[Path] = []
+    for rel in mod.declared:
+        p = Path(root) / rel
+        try:
+            if not p.is_file() or p.is_symlink():
+                continue
+            if since is not None and p.stat().st_mtime < since - 2.0:
+                notes.append(f"{rel}: older than the last build, not read")
+                continue
+        except OSError:
+            continue
+        found.append(p)
+    if len(found) > 1:
+        notes.append(f"{mod.dir or '.'}: main artifact not decided among {', '.join(mod.declared)}")
+        return None
+    return found[0] if found else None
 
 
 # ------------------------------------------------------------------ 산출물 읽기
@@ -719,6 +819,8 @@ class Listing:
     unread: int = 0
     budget_hit: str = ""      # 읽기 예산이나 시간을 다 써서 내용을 읽지 않기 시작한 이유
     nested: dict[str, list[str]] = field(default_factory=dict)   # 안에 든 프로젝트 jar마다 pom.properties의 g:a
+    # WAR의 WEB-INF/lib에 든 jar 가운데 프로젝트에 같은 바이트의 파일이 있는 것: (산출물 안 경로, sha256, 크기, 산출물)
+    lib_copies: list[tuple[str, str, int, str]] = field(default_factory=list)
 
 
 def _ignored_meta(path: str) -> str | None:
@@ -832,7 +934,7 @@ class _Scanner:
                 if p.startswith("WEB-INF/classes/"):
                     self._add(zf, info, rd, "cp", p[len("WEB-INF/classes/"):], name)
                 elif re.match(r"^WEB-INF/lib(-provided)?/[^/]+\.jar$", p):
-                    self._nested(zf, info, name, depth, rd)
+                    self._nested(zf, info, name, depth, rd, lib=p)
                 elif p == "WEB-INF/web.xml":
                     self._add(zf, info, rd, "descriptor", p, name)
                 elif p.startswith("org/springframework/boot/loader/"):
@@ -862,13 +964,16 @@ class _Scanner:
                                    unread=rd.last_unread))
 
     def _nested(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, outer: str, depth: int, rd: _Reader,
-                as_war: bool = False) -> None:
+                as_war: bool = False, lib: str = "") -> None:
         label = f"{outer}!{info.filename}"
         if depth >= 1:
             # 두 단계 아래의 산출물은 열지 않는다. 이름만 센다
             self.out.ignored["nested-two-levels"] = self.out.ignored.get("nested-two-levels", 0) + 1
             return
-        sha, _size, data = rd.read(zf, info, keep=True)
+        sha, size, data = rd.read(zf, info, keep=True)
+        if lib and sha and sha in self.project_hashes:
+            # 프로젝트의 파일을 그대로 복사해 넣은 jar다. 정규화가 그 파일을 옮기도록 따로 남긴다
+            self.out.lib_copies.append((lib, sha, size, outer))
         if data is None:
             self.out.notes.append(f"{label}: not opened (over the size cap or unreadable)")
             self.out.third_party.append(label)
@@ -1000,7 +1105,10 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     산출물을 하나도 찾지 못하거나 읽지 못하면 ArchiveError를 던진다.
 
     Shape: {"artifacts": [module-relative paths], "entries": [{kind, path, artifact, module, size, sha256,
-    source}], "third_party": [names], "ignored": {...}, "notes": [...]}. Entries are de-duplicated by (kind,
+    source}], "third_party": [names], "ignored": {...}, "notes": [...]}, plus "java_sources" (rows of kind `java`
+    for the `.java` files on an artifact's classpath, first artifact wins; never compared by `compare`, read by
+    the layout normalisation) when there are any, and "lib_files" (rows of kind `lib`: a jar under a WAR's
+    `WEB-INF/lib` whose bytes equal a project file, with that file as `source`; also never compared by `compare`). Entries are de-duplicated by (kind,
     path), first artifact wins (modules in path order, EAR modules last, so an entry an EAR repeats is
     attributed to the module that built it). Deliverables carry no hash. `class_roots` (module folder -> the source
     folders its as-is build compiles) decides between several sources of one class: exactly one under those
@@ -1008,11 +1116,13 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
     # 산출물 안 jar가 프로젝트에 그대로 있던 파일인지 보려고 jar 파일의 sha256만 미리 구한다
     jar_sizes = {s for r, s in project.sizes.items() if r.endswith(".jar")}
-    project_jar_hashes = set(project.hashes_for(jar_sizes, caps.entry_bytes))
+    jar_hashes = project.hashes_for(jar_sizes, caps.entry_bytes)
+    project_jar_hashes = set(jar_hashes)
     listing = Listing()
     artifacts: list[str] = []
     deliverables: list[tuple[str, str, str]] = []      # (이름, 모듈 폴더, 경로)
     by_item_module: list[tuple[Item, str]] = []
+    lib_module: list[tuple[tuple[str, str, int, str], str]] = []
     # EAR 모듈은 마지막에 읽는다. 같은 파일이면 그 파일을 만든 WAR, jar 모듈의 것으로 남는다
     for mod in sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)):
         main, others, notes = module_archives(root, mod)
@@ -1021,12 +1131,14 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
             deliverables.append((o.name, mod.dir, f"{mod.dir}/target/{o.name}".lstrip("/")))
         if main is None:
             continue
-        rel = f"{mod.dir}/target/{main.name}".lstrip("/")
+        rel = _art_rel(root, mod, main)
         artifacts.append(rel)
         start = len(listing.items)
+        lib_start = len(listing.lib_copies)
         _Scanner(caps, own_keys, project_jar_hashes, listing,
                  project_class=lambda n: bool(project.java_source(n))).scan_file(main, main.name)
         by_item_module += [(it, mod.dir) for it in listing.items[start:]]
+        lib_module += [(x, mod.dir) for x in listing.lib_copies[lib_start:]]
     if not artifacts and not deliverables:
         raise ArchiveError("the as-is build left no artifact in any module's target/")
     needed = {it.size for it, _m in by_item_module if it.sha256}
@@ -1047,10 +1159,21 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
             return class_roots.get(mods[0], []) if len(mods) == 1 else []
         return class_roots.get(mdir)
 
+    java_rows: list[dict[str, Any]] = []
+    java_seen: set[str] = set()
     for it, mdir in by_item_module:
         kind = _kind_of(it)
         if kind is None:
             ignored["java-source"] = ignored.get("java-source", 0) + 1
+            # 클래스패스의 java 파일은 비교하지 않는다. 정규화가 읽도록 이름과 원래 파일만 따로 남긴다
+            if it.path not in java_seen:
+                java_seen.add(it.path)
+                src = ""
+                if it.sha256 and hashes.get(it.sha256):
+                    src = min(hashes[it.sha256], key=lambda c: (not (not mdir or c.startswith(mdir + "/")),
+                                                                not (c == it.path or c.endswith("/" + it.path)), c))
+                java_rows.append({"kind": "java", "path": it.path, "artifact": it.artifact, "module": mdir,
+                                  "size": it.size, "sha256": it.sha256, "source": src})
             continue
         if (kind, it.path) in seen:
             continue
@@ -1087,8 +1210,24 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
         notes.append(f"{listing.unread} entries were listed by name only ({caps_hit})")
     if project.truncated:
         notes.append(f"the project holds more than {_MAX_WALK} files; sources were looked up among the first ones")
-    return {"artifacts": artifacts, "deliverables": [p for _n, _m, p in deliverables], "entries": entries,
-            "third_party": sorted(set(listing.third_party)), "ignored": ignored, "notes": notes}
+    out = {"artifacts": artifacts, "deliverables": [p for _n, _m, p in deliverables], "entries": entries,
+           "third_party": sorted(set(listing.third_party)), "ignored": ignored, "notes": notes}
+    if java_rows:
+        out["java_sources"] = java_rows
+    lib_rows: list[dict[str, Any]] = []
+    for (path, sha, size, art), mdir in lib_module:
+        if any(r["path"] == path for r in lib_rows):
+            continue                                       # 같은 jar를 EAR이 다시 담고 있다. 처음 것이 남는다
+        cands = jar_hashes.get(sha) or []
+        if not cands:
+            continue
+        src = min(cands, key=lambda c: (not (not mdir or c.startswith(mdir + "/")),
+                                        not (c == path or c.endswith("/" + path)), c))
+        lib_rows.append({"kind": "lib", "path": path, "artifact": art, "module": mdir, "size": size, "sha256": sha,
+                         "source": src})
+    if lib_rows:
+        out["lib_files"] = lib_rows
+    return out
 
 
 def _source_by_path(root: Path, mdir: str, kind: str, path: str, project: ProjectFiles,
@@ -1150,7 +1289,7 @@ def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
         if main is None:
             continue
         idx.deliverables.add(main.name)
-        idx.artifacts.append(f"{mod.dir}/target/{main.name}".lstrip("/"))
+        idx.artifacts.append(_art_rel(root, mod, main))
         _Scanner(caps, own_keys, set(), listing,
                  project_class=(lambda n: bool(project.java_source(n))) if project is not None else None
                  ).scan_file(main, main.name)
@@ -1210,7 +1349,7 @@ def _same_path_items(e: dict[str, Any], r: ResultIndex) -> set[tuple[str, str, s
 
 def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
               final_files: dict[str, list[tuple[Any, ...]]], credited: set[tuple[str, str, str]],
-              web_xml_replaced: frozenset[str] = frozenset()) -> str:
+              web_xml_replaced: frozenset[str] = frozenset(), replaced_files: frozenset[str] = frozenset()) -> str:
     """as-is 항목을 결과 산출물에서 찾은 방법(path, moved, content, registered)을 반환한다. 못 찾으면 빈 문자열이다.
     - path: 같은 상대 경로가 그 종류의 자리에 있다
     - moved: 원래 프로젝트 파일을 따라간다. 그 파일에서 온 최종 파일을 결과가 같은 내용이나
@@ -1220,13 +1359,17 @@ def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
     kind, path, sha = e.get("kind"), str(e.get("path") or ""), str(e.get("sha256") or "")
     if kind == "class":
         return "path" if path in r.cp_paths else ""
+    up = bool(replaced_files) and _rel(str(e.get("source") or "")) in replaced_files
     if kind == "descriptor":
         if r.has_web_xml:
             return "path"
-        if web_xml_registered or (web_xml_replaced and _rel(str(e.get("source") or "")) in web_xml_replaced):
+        if web_xml_registered or up or (web_xml_replaced and _rel(str(e.get("source") or "")) in web_xml_replaced):
             # 전체 이관이 등록을 옮겼거나, 이번 업그레이드가 바로 이 web.xml을 지우고 Spring Boot 설정으로 바꿨다
             return "registered"
         return "empty" if e.get("empty") else ""
+    if up:
+        # 이번 업그레이드가 Spring Boot 설정을 쓴 뒤 일부러 지운 파일이다. 결과에 있으면 그 규칙으로 찾은 것이다
+        return _found_by(e, r, web_xml_registered, final_files, credited, web_xml_replaced) or FOUND_BY_REPLACED
     if kind == "deliverable":
         return "path" if path in r.deliverables else ""
     if kind == "resource" and path in r.cp_paths:
@@ -1311,12 +1454,27 @@ def upgrade_replaced_web_xml(upgrade: Any) -> frozenset[str]:
     return frozenset(r for r in rows if r and posixpath.basename(r) == "web.xml")
 
 
+FOUND_BY_REPLACED = "replaced-by-upgrade"
+
+
+def upgrade_replaced_files(upgrade: Any) -> frozenset[str]:
+    """이번 실행의 프레임워크 업그레이드가 대신할 설정을 쓴 뒤 지운 파일(web.xml, dispatcher XML)의 경로를 반환한다.
+    업그레이드가 없거나 적용되지 않았으면 빈 집합이다.
+
+    Every `removed` row of an applied `UpgradeInfo` (the upgrade removes a file only after writing what replaces
+    it); `upgrade_replaced_web_xml` is the `web.xml` part of the same rows. Tree-relative paths."""
+    if upgrade is None or not bool(getattr(upgrade, "upgraded", False)):
+        return frozenset()
+    return frozenset(r for r in (_rel(str(x)) for x in list(getattr(upgrade, "removed", None) or []) if x) if r)
+
+
 def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bool = False,
             max_listed: int = 200, mode: str = "", evidence: list[str] | None = None,
             final_files: dict[str, list[tuple[Any, ...]]] | None = None,
             found_by: list[dict[str, str]] | None = None,
             accounted: Mapping[str, Sequence[str]] | None = None,
-            web_xml_replaced: Iterable[str] | None = None) -> PackagingCheck:
+            web_xml_replaced: Iterable[str] | None = None,
+            replaced_files: Iterable[str] | None = None) -> PackagingCheck:
     """변환 전 목록과 결과 산출물을 비교해 기록을 반환한다. 빠진 것이 있으면 state는 missing, 없으면 ok다.
     ``final_files``는 {원래 프로젝트 파일: [(최종 파일, sha256, 산출물 안 (자리, 경로) 목록)]}다.
     읽지 못한 항목을 어느 규칙으로도 찾지 못하면 빠졌다고 하지 않고 ``uncompared``로 센다. ``found_by``를 주면 찾은 항목마다
@@ -1332,10 +1490,14 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
     `web_xml_replaced` = the as-is `web.xml` paths this run's framework upgrade removed and replaced
     (`upgrade_replaced_web_xml`): a `descriptor` entry whose `source` is one of them is found `registered`, as
     with `web_xml_registered`, but per file: another module's `web.xml` is still compared. Without it the record
-    is what it was (docs/INTERFACES.md "v2.1z-ea")."""
+    is what it was (docs/INTERFACES.md "v2.1z-ea"). `replaced_files` (`upgrade_replaced_files`) extends the same
+    rule to every file the upgrade removed after writing its replacement: an entry of any kind but `class` whose
+    `source` is one of them is found (`by = FOUND_BY_REPLACED`, a `web.xml` `registered`); other files are still
+    compared."""
     counts: dict[str, dict[str, int]] = {}
     gone = {str(k) for k in (accounted or {}) if k}
     replaced = frozenset(r for r in (_rel(str(x)) for x in (web_xml_replaced or ())) if r)
+    replaced_all = frozenset(r for r in (_rel(str(x)) for x in (replaced_files or ())) if r)
     missing: list[dict[str, Any]] = []
     uncompared: list[dict[str, Any]] = []
     credited: set[tuple[str, str, str]] = set()
@@ -1357,7 +1519,7 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
             if found_by is not None:
                 found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": FOUND_BY_MOVED})
             continue
-        by = _found_by(e, result, web_xml_registered, final_files or {}, credited, replaced)
+        by = _found_by(e, result, web_xml_registered, final_files or {}, credited, replaced, replaced_all)
         if by:
             c["found"] += 1
             if found_by is not None:

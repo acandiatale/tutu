@@ -537,13 +537,54 @@ _LOOP_PAST_NEW = "빌드 오류는 자동으로 고치도록 했습니다."
 _REASON_ELSEWHERE = " 그 이유는 다른 항목에 있습니다."
 
 
-def _settled_words(line: str, built: bool) -> str:
+# 모듈 밖 폴더의 파일을 모듈로 옮긴 실행에서 맞지 않는 문장과 그 대신 쓰는 문장
+NOT_RESTRUCTURED_KO = "프로젝트 구조는 바꾸지 않았습니다."
+NORMALIZED_STRUCTURE_KO = "모듈 밖 폴더의 파일을 모듈로 옮긴 것 말고는 프로젝트 구조를 바꾸지 않았습니다."
+
+
+# 모듈 밖 폴더 정리를 한 실행의 프레임워크 인수인계 줄에서 바꿔 쓰는 말. 하지 않은 재구성이 무엇인지 분명히 쓴다
+NORMALIZED_WORDS_KO = ((NOT_RESTRUCTURED_KO, NORMALIZED_STRUCTURE_KO),
+                       ("구조 정리, 사내 부모 pom 적용, 구조 검토는", "회사 표준 구조로 바꾸는 재구성, 사내 부모 pom 적용, 구조 검토는"),
+                       ("JDK 21과 Jakarta만 적용했고 구조 정리와 구조 검토는 하지 않았습니다.",
+                        "모듈 밖 폴더의 파일을 모듈로 옮긴 뒤 JDK 21과 Jakarta만 적용했고, 회사 표준 구조로 바꾸는 재구성과 구조 "
+                        "검토는 하지 않았습니다."))
+# 프레임워크 절의 "하지 않은 일" 줄(영어, 한국어)
+NOT_DONE_NORMALIZED = {"en": ("Not done: restructure, ", "Not done: restructure into the company layout, "),
+                       "ko": ("하지 않은 일: 구조 정리, ", "하지 않은 일: 회사 표준 구조로 바꾸는 재구성, ")}
+
+
+def normalized_words(line: str) -> str:
+    """모듈 밖 폴더 정리를 한 실행의 프레임워크 인수인계 줄을 맞는 말로 바꾼다. 해당하는 말이 없으면 그대로 반환한다."""
+    text = str(line)
+    for old, new in NORMALIZED_WORDS_KO:
+        text = text.replace(old, new)
+    return text
+
+
+def fed_elsewhere(r: Any) -> list[dict[str, Any]]:
+    """모듈 밖 폴더 정리가 지운 실행이 다른 모듈이 묶는 폴더에 넣던 파일의 기록을 반환한다. 정리한 실행이 아니면 빈 목록이다."""
+    if not layout_normalized(r):
+        return []
+    from sbmig.restructure.normalize import FED_ELSEWHERE
+    return [x for x in (getattr(r.layout_normalization, "removals", None) or [])
+            if isinstance(x, dict) and str(x.get("kind") or "") == FED_ELSEWHERE]
+
+
+def layout_normalized(r: Any) -> bool:
+    """이관 전에 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이면 True를 반환한다. 기록의 상태가 normalized일 때다."""
+    return getattr(getattr(r, "layout_normalization", None), "state", "") == "normalized"
+
+
+def _settled_words(line: str, built: bool, normalized: bool = False) -> str:
     """결과를 안 뒤의 업그레이드 방식 줄을 다듬는다. 빌드를 하지 않은 실행이면 수정 루프 문장을 뺀다.
-    어디인지 말하지 않는 「그 이유는 다른 항목에 있습니다」는 뺀다(이유 줄은 같은 목록에 따로 있다)."""
+    어디인지 말하지 않는 「그 이유는 다른 항목에 있습니다」는 뺀다(이유 줄은 같은 목록에 따로 있다).
+    모듈 밖 폴더의 파일을 모듈로 옮긴 실행이면 구조를 바꾸지 않았다는 문장을 맞는 문장으로 바꾼다."""
     text = str(line)
     if _LOOP_PAST_OLD in text:
         text = text.replace((" " + _LOOP_PAST_OLD) if not built else _LOOP_PAST_OLD,
                             "" if not built else _LOOP_PAST_NEW)
+    if normalized:
+        text = normalized_words(text)
     return text.replace(_REASON_ELSEWHERE, "")
 
 
@@ -632,6 +673,8 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
     L = [f"## {title}", ""]
     # 프레임워크를 업그레이드한 실행은 "JDK 21, Jakarta만 적용"이나 "프레임워크 버전은 그대로"라고 쓰지 않는다
     up = reduced and upgraded(r)
+    # 모듈 밖 폴더의 파일을 모듈로 옮긴 실행은 구조를 바꾸지 않았다고 쓰지 않는다
+    norm = layout_normalized(r)
     # 업그레이드를 고른 실행인데 그 단계까지 가지 못했거나 바꿀 것이 없었다. 그 사실을 먼저 쓴다
     planned = reduced and not up and (getattr(use, "way", "") == "upgrade" or r.framework_mode == "upgrade")
     end = upgrade_end(r) if planned else ""
@@ -649,16 +692,21 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
                        "follow-ups).**", name=name) if name else
               tr(lang, "**The in-house framework upgrade was chosen but not applied in this run (see Manual "
                        "follow-ups).**"), ""]
-    elif up and upgrade_kind(r.upgrade) == "versions" and version_kept(r.upgrade):
+    elif up and upgrade_kind(r.upgrade) == "versions" and version_kept(r.upgrade) and not norm:
         L += [tr(lang, "**The {name} framework was already on its Spring Boot line and kept its version; the project's "
                        "structure was not changed. JDK 21 and Jakarta were applied.**", name=name) if name else
               tr(lang, "**The in-house framework was already on its Spring Boot line and kept its version; the "
                        "project's structure was not changed. JDK 21 and Jakarta were applied.**"), ""]
-    elif up and upgrade_kind(r.upgrade) == "versions":
+    elif up and upgrade_kind(r.upgrade) == "versions" and not norm:
         L += [tr(lang, "**The {name} framework was raised to its Spring Boot line; the project's structure was not "
                        "changed. JDK 21 and Jakarta were applied.**", name=name) if name else
               tr(lang, "**The in-house framework was raised to its Spring Boot line; the project's structure was not "
                        "changed. JDK 21 and Jakarta were applied.**"), ""]
+    elif up and upgrade_kind(r.upgrade) == "versions" and version_kept(r.upgrade):
+        L += [tr(lang, "**The {name} framework was already on its Spring Boot line and kept its version; JDK 21 and "
+                       "Jakarta were applied.**", name=name) if name else
+              tr(lang, "**The in-house framework was already on its Spring Boot line and kept its version; JDK 21 and "
+                       "Jakarta were applied.**"), ""]
     elif up and version_kept(r.upgrade) and not whole_project_made(r.upgrade):
         L += [tr(lang, "**The {name} framework was already on its Spring Boot line and kept its version; its web "
                        "modules became Spring Boot applications and JDK 21 and Jakarta were applied.**", name=name)
@@ -694,6 +742,8 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
         failed = conversion_only_failed(r)
         # 실제로 한 일만 쓴다. 변환이나 빌드 전에 끝난 실행에 빌드 1회라고 쓰지 않는다
         did = [tr(lang, "JDK 21 and Jakarta conversion")] if not failed and _conversion_ran(r) else []
+        if norm:
+            did.insert(0, tr(lang, "layout normalisation"))
         if up:
             did.append(tr(lang, "framework upgrade"))
         # 수정 루프가 시도한 것이 있을 때만 빌드 오류 수정을 한 일로 쓴다
@@ -726,6 +776,9 @@ def framework_lines(r: RunReport, lang: str = "en") -> list[str]:
         else:
             L.append(tr(lang, "Not done: restructure, structure review. The parent pom and the framework version stay "
                               "as they are."))
+        if norm:
+            # 모듈 밖 폴더 정리를 한 실행이다. 하지 않은 것은 회사 표준 구조로 바꾸는 재구성이라고 분명히 쓴다
+            L[-1] = L[-1].replace(*NOT_DONE_NORMALIZED[lang if lang in NOT_DONE_NORMALIZED else "en"], 1)
     else:
         reason = str(getattr(use, "reason", "") or "")
         if "framework.scope=full" in reason:
@@ -2598,8 +2651,9 @@ SAFEGUARD_FILES_EN = {"keep-open-written": "a class that keeps the response open
                       "jsp-mapping-written": "a class that lets the project's servlet take its JSP addresses"}
 
 
-def upgrade_paragraph_en(u: Any, fw: str) -> str:
-    """업그레이드 절의 첫 문단을 영어로 만든다. 업그레이드 기록이 말하는 일만 쓴다."""
+def upgrade_paragraph_en(u: Any, fw: str, normalized: bool = False) -> str:
+    """업그레이드 절의 첫 문단을 영어로 만든다. 업그레이드 기록이 말하는 일만 쓴다.
+    ``normalized``면 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이라 구조를 바꾸지 않았다고 쓰지 않는다."""
     kept = version_kept(u)
     if upgrade_kind(u) == "application":
         raised = ("was already on its Spring Boot line and kept its version, and" if kept else
@@ -2619,8 +2673,9 @@ def upgrade_paragraph_en(u: Any, fw: str) -> str:
         what = "the poms" + (" and the XML files" if fixes else "") + " were adjusted"
         raised = "was already on its Spring Boot line and kept its version" if kept else \
             "version was raised to its Spring Boot line"
-        text = (f"The project keeps {fw}: after the recipes (OpenRewrite) the framework {raised}, {what}; the "
-                "project's structure was not changed.")
+        text = (f"The project keeps {fw}: after the recipes (OpenRewrite) the framework {raised}, {what}; "
+                + ("apart from the files the layout normalisation moved into the module, the project's structure "
+                   "was not changed." if normalized else "the project's structure was not changed."))
     return text + " The company parents and mandatory artifacts are not applied."
 
 
@@ -2640,7 +2695,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     from .beanjava import GONE_PLACE_EN, kept_group_tail_en, upgrade_tail_en
     from .beanjava import gone_item as bean_java_gone_item
     from .beanjava import gone_line as bean_java_gone_line
-    L.append(upgrade_paragraph_en(u, fw) + upgrade_tail_en(r))
+    L.append(upgrade_paragraph_en(u, fw, layout_normalized(r)) + upgrade_tail_en(r))
     L.append("")
     if u.to_version and version_kept(u):
         L.append(f"- Framework version: {md_span(u.to_version, 60)} (unchanged)")
@@ -3642,7 +3697,7 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     rec = getattr(r, "layout_normalization", None)
     if rec is None or getattr(rec, "state", "") != "normalized":
         return []
-    from sbmig.restructure.normalize import cs
+    from sbmig.restructure.normalize import FED_ELSEWHERE, SOURCE_COPIES, cs
     ko = normalize(lang) == "ko"
     total = sum(int(v.get("asis", 0)) for v in (rec.proof or {}).values())
     tops = ", ".join(f"{cs(x)}" for x in rec.tops or [])
@@ -3673,9 +3728,13 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
         head = "결과에서 옮긴 파일이 있는 폴더:" if ko else "Where the moved files are in the result:"
         at = len(L) - 2
         L[at:at] = [head, ""] + [f"- {cs(p)}: {n}{'개' if ko else ''}" for p, n in sorted(places.items())] + [""]
+    later: list[dict[str, Any]] = []          # pom에서 지운 것이 아닌 기록(소스 사본, 다른 모듈 폴더에 넣던 파일)
     for rm in rec.removals or []:
         label = str(rm.get("label") or rm.get("what") or "")
         kind = str(rm.get("kind") or "")
+        if kind in (SOURCE_COPIES, FED_ELSEWHERE):
+            later.append(rm)
+            continue
         if kind == "property":
             names = ", ".join(rm.get("gone") or [])
             L.append(f"- {'지운 설정만 쓰던 속성' if ko else 'properties only the removed parts used'}: {names}")
@@ -3687,6 +3746,9 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
         L.append(f"- {_ko_label(label) if ko else label}")
         if kind == "switch":
             L.append(f"  - {'Maven 기본 컴파일을 끄던 설정입니다' if ko else 'it had switched the standard compile step off'}")
+        if kind == "switch-resources":
+            L.append("  - " + ("Maven 기본 리소스 복사(`src/main/resources`)를 끄던 설정입니다" if ko else
+                               "it had switched the standard copy of `src/main/resources` off"))
         is_ant = "maven-antrun-plugin" in label
         for x in rm.get("taken") or []:
             if is_ant:
@@ -3696,13 +3758,54 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
                 L.append(f"  - {'하던 일' if ko else 'what it did'}: {norm_did_ko(x) if ko else x}")
         for x in rm.get("gone") or []:
             L.append(f"  - {'더는 실행하지 않는 작업' if ko else 'no longer run'}: {norm_task_ko(x) if ko else x}")
+        # 플러그인 수준에 쓴 값이 기록에 있으면 이름 뒤에 그 값을 붙인다(속성 참조가 아니라 풀린 값이다)
+        vals = dict(rm.get("values") or {}) if isinstance(rm.get("values"), dict) else {}
+
+        def _named(cs_: list[Any]) -> str:
+            return ", ".join(f"`<{c}>`" + (f" (`{vals[c]}`)" if vals.get(c) else "") for c in cs_)
         if rm.get("carried"):
-            names = ", ".join(f"`<{c}>`" for c in rm.get("carried") or [])
+            names = _named(list(rm.get("carried") or []))
             L.append(f"  - {'컴파일러 플러그인 설정으로 옮긴 설정' if ko else 'settings carried to the compiler plugin own configuration'}: {names}")
+        if rm.get("overridden"):
+            names = _named(list(rm.get("overridden") or []))
+            L.append(f"  - {'이 실행의 값으로 바꾼 컴파일러 플러그인 설정' if ko else 'compiler plugin settings that now hold this execution values'}: {names}")
         if rm.get("dropped"):
             names = ", ".join(f"`<{c}>`" for c in rm.get("dropped") or [])
             L.append(f"  - {'옮기지 않고 버린 파일 거르기 설정(그 실행이 컴파일하던 폴더에만 걸렸고, 빼던 파일은 원래 자리에 있습니다)' if ko else 'file filters dropped, not carried (they only applied to the folders it compiled; the files they left out stay where they are)'}: {names}")
     L.append("")
+    for rm in later:
+        if str(rm.get("kind") or "") == SOURCE_COPIES:
+            files = list(rm.get("files") or [])
+            n = int(rm.get("count") or len(files))
+            shown = ", ".join(f"{cs(f)}" for f in files)
+            more = n - len(files)
+            tail = (f" 외 {more}개" if ko else f" (+{more} more)") if more > 0 else ""
+            L += [(f"옮기지 않은 소스 사본: 원래 산출물이 컴파일한 클래스 옆에 함께 넣던 `.java` 파일 {n}개: {shown}{tail}" if ko
+                   else f"Source copies not carried: {n} `.java` file(s) the as-is artifact held beside the classes "
+                        f"compiled from them: {shown}{tail}"), ""]
+        else:
+            # 다른 모듈이 묶는 폴더에 넣던 파일은 기록의 항목을 빠짐없이 하나씩 쓴다(인수인계 줄은 줄인 목록이다)
+            entries = [e for e in (rm.get("entries") or []) if isinstance(e, dict)]
+            n = int(rm.get("count") or len(entries))
+            mod, folder = cs(str(rm.get("module") or ".")), cs(str(rm.get("folder") or "."))
+            label = str(rm.get("label") or "")
+            if ko:
+                L += [f"지운 {_ko_label(label)}의 다른 일: 올린 프로젝트의 파일 {n}개를 {mod} 모듈이 산출물로 묶는 "
+                      f"폴더 {folder}에 복사했습니다. 이관한 빌드는 이 "
+                      f"파일을 그 폴더에 넣지 않아, 결과의 {mod} 산출물에는 아래 파일이 없습니다. 필요하면 그 모듈에 넣어 "
+                      "주세요. 원래 산출물과 결과를 비교하는 점검은 그 모듈 산출물에 직접 든 파일은 비교하지 않으므로, 이 "
+                      "파일은 그 점검의 빠진 파일에 들어 있지 않습니다.", ""]
+                L += [f"- {cs(e.get('entry'))}(올린 파일 {cs(e.get('source'))})" for e in entries]
+                if n > len(entries):
+                    L.append(f"- 그 밖의 {n - len(entries)}개는 실행 기록(`journal.jsonl`)에 있습니다")
+            else:
+                L += [f"The removed {label} also copied {n} file(s) of the upload into {folder}, a folder that the "
+                      f"module {mod} packages; the result's build does not put them there, so the result's {mod} "
+                      "artifact no longer contains them (add them to that module where they are needed):", ""]
+                L += [f"- {cs(e.get('entry'))} (upload file {cs(e.get('source'))})" for e in entries]
+                if n > len(entries):
+                    L.append(f"- {n - len(entries)} more in the run's `journal.jsonl`")
+            L.append("")
     left = dict(getattr(rec, "left", None) or {})
     if left:
         L += ["올린 프로젝트의 원래 폴더에 그대로 있는 파일(결과에도 같은 경로에 있습니다):" if ko else
@@ -3818,10 +3921,25 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
         # 뒤에는 개수만 붙는다. 무엇의 개수인지 붙여 쓴다
         why = md_span(f"{pc.why} entry(ies) not read", 300)
     L = [tr(lang, "## Packaged content"), ""]
+    # 모듈 밖 폴더 정리가 다른 모듈의 폴더에 더는 넣지 않는 파일. 그 모듈 산출물의 자기 항목은 비교하지 않으므로 따로 쓴다
+    fed = []
+    for x in fed_elsewhere(r):
+        n = int(x.get("count") or len(x.get("entries") or []))
+        fed.append(tr(lang, "{n} file(s) the as-is build put into the folder that module {m} packages are not put "
+                            "there by the result's build (listed in \"Layout normalisation\"); this check does not "
+                            "compare that module's own entries, so they are not counted here.",
+                      n=n, m=md_span(str(x.get("module") or "."), 160)))
+    fed = [" ".join(fed), ""] if fed else []
+    if state == "ok" and fed:
+        return L + [tr(lang, "Every compared entry of the as-is artifacts is in the result's artifacts (state `ok`, "
+                            "mode {mode}, {a} as-is and {b} result artifact(s) compared).",
+                       mode=md_span(pc.mode or "-", 20), a=len(pc.asis_artifacts), b=len(pc.result_artifacts)),
+                    ""] + fed + jdk
     if state == "ok":
         return L + [tr(lang, "Everything the as-is build packaged is in the result's artifacts (state `ok`, mode {mode}, "
                             "{a} as-is and {b} result artifact(s) compared).", mode=md_span(pc.mode or "-", 20),
                        a=len(pc.asis_artifacts), b=len(pc.result_artifacts)), ""] + jdk
+    L += fed
     if state == "skipped":
         return L + [tr(lang, "Not compared (state `skipped`, mode {mode}: {why}).", mode=md_span(pc.mode or "-", 20),
                        why=why or "-"), ""]
@@ -4743,6 +4861,13 @@ def settled_upgrade_report(r: RunReport) -> RunReport:
     """업그레이드 방식 실행이면 분석 때 쓴 예정 문장을 결과에 맞는 지난 문장으로 바꾼 보고서 복사본을 반환한다.
     업그레이드 방식이 아니면 받은 보고서를 그대로 반환한다. 보고서를 만들 때 실행은 이미 끝났다."""
     use = getattr(getattr(r, "profile", None), "framework", None)
+    if use is not None and not upgrade_end(r) and layout_normalized(r):
+        # 업그레이드 방식이 아닌 프레임워크 실행(reduced)도 모듈 밖 폴더 정리를 했으면 프레임워크 줄을 맞는 말로 바꾼다
+        upd0: dict[str, Any] = {"manual_followups": [normalized_words(x) for x in r.manual_followups or []]}
+        if r.handover is not None:
+            upd0["handover"] = r.handover.model_copy(update={
+                "from_here": [normalized_words(x) for x in r.handover.from_here or []]})
+        return r.model_copy(update=upd0)
     if use is None or not upgrade_end(r):
         return r
     import inspect
@@ -4761,9 +4886,10 @@ def settled_upgrade_report(r: RunReport) -> RunReport:
     facts = {k: v for k, v in known if k in params}
 
     built = r.final_build is not None
+    norm = layout_normalized(r)
 
     def settle(lines: list[str]) -> list[str]:
-        return [_settled_words(x, built) for x in settle_upgrade_line(lines, use, applied, **facts)]
+        return [_settled_words(x, built, norm) for x in settle_upgrade_line(lines, use, applied, **facts)]
 
     upd: dict[str, Any] = {"manual_followups": settle(list(r.manual_followups or []))}
     if r.handover is not None:

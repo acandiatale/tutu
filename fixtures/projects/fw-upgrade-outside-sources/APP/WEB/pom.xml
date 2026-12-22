@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.example.claims</groupId>
+        <artifactId>claims-app</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <!-- Packages the IDE workspace in ../../DEV: pages, configuration, sources. -->
+    <artifactId>claims-web</artifactId>
+    <packaging>war</packaging>
+
+    <properties>
+        <DIR_DEV>${basedir}/../../DEV</DIR_DEV>
+        <DIR_SRC>${DIR_DEV}/src</DIR_SRC>
+        <DIR_WEBCONTENT>${DIR_DEV}/public_html</DIR_WEBCONTENT>
+        <DIR_CONFIG>${DIR_DEV}/config</DIR_CONFIG>
+        <DIR_WORK>${project.build.directory}/${project.build.finalName}</DIR_WORK>
+        <DIR_DEV_CLASSES>${project.build.directory}/dev-classes</DIR_DEV_CLASSES>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.example.fw</groupId>
+            <artifactId>example-fw-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <version>3.1.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>jstl</artifactId>
+            <version>1.2</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>claims</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <phase>none</phase>
+                    </execution>
+                    <execution>
+                        <id>compile-dev</id>
+                        <phase>compile</phase>
+                        <goals><goal>compile</goal></goals>
+                        <configuration>
+                            <compileSourceRoots><compileSourceRoot>${DIR_SRC}</compileSourceRoot></compileSourceRoots>
+                            <outputDirectory>${DIR_DEV_CLASSES}</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>assemble-dev</id>
+                        <phase>prepare-package</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <copy todir="${DIR_WORK}"><fileset dir="${DIR_WEBCONTENT}"/></copy>
+                                <copy todir="${DIR_WORK}/WEB-INF"><fileset dir="${DIR_CONFIG}/web"/></copy>
+                                <copy todir="${DIR_WORK}/WEB-INF/classes">
+                                    <fileset dir="${DIR_CONFIG}">
+                                        <include name="service/**"/>
+                                        <include name="query/**"/>
+                                        <include name="*.xml"/>
+                                    </fileset>
+                                </copy>
+                                <mkdir dir="${DIR_WORK}/WEB-INF/lib"/>
+                                <jar destfile="${DIR_WORK}/WEB-INF/lib/claims-dev.jar" basedir="${DIR_DEV_CLASSES}"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-war-plugin</artifactId>
+                <version>3.4.0</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>

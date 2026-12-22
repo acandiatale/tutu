@@ -1,0 +1,23 @@
+# Per-fixture config override (fw-upgrade-outside-sources), appended after config/artifacts.local-e2e.yml.
+# The layout of company-outside-sources as a framework project: no pom.xml at the project root, APP/pom.xml is the
+# parent and aggregator of APP/WEB (war) and APP/EAR (ear); APP/WEB has no sources of its own and builds its WAR from
+# ../../DEV (a custom compiler execution and an antrun copy). The upgrade way normalises APP/WEB first
+# (normalize.framework, default true) and upgrades the normalised tree.
+framework:
+  artifacts: ["example-fw-core"]
+  mode: upgrade
+# Only the floor is pinned: the target is the newest release of the core artifact in the repository set (the local
+# repository, where fixtures/libs/install.sh put 1.0.0 and 2.0.0).
+upgrade:
+  min_version: "2.0.0"
+  xmlns_base: "http://www.example.invalid/examplefw"
+# v2 replayed LLM (llm.provider fake): a correct run needs no model call; a fix-script request would get "no fix".
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/fw-upgrade-outside-sources/replay"
+# Own KB; scripts/e2e.py clears it before the run (expect.kb.dir).
+kb:
+  dir: out/e2e/kb-fw-upgrade-outside-sources
+# The rewrite of XML bean definitions as Java configuration is switched off: this fixture shows the run without it.
+beanjava:
+  enabled: false

@@ -105,10 +105,47 @@ def test_compiler_settings_of_the_removed_execution_are_carried_to_the_plugin_le
 def test_a_setting_the_plugin_level_holds_is_kept_and_a_conflict_refuses(tmp_path):
     _write(tmp_path, {"S/pom.xml": _pom(_compiler_body("<configuration><debug>false</debug></configuration>"))})
     assert nz.edit_pom(tmp_path, "S").removals[0].carried == ["parameters", "compilerArgs"]   # same effective value
-    _write(tmp_path, {"C/pom.xml": _pom(_compiler_body("<configuration><parameters>false</parameters></configuration>"))})
+    # another compiler execution stays and compiles with the plugin-level value: a different value refuses
+    kept = _compiler_body("<configuration><parameters>false</parameters></configuration>").replace(
+        "<executions>", "<executions>\n      <execution><id>own</id><phase>compile</phase><goals><goal>compile</goal>"
+        "</goals></execution>")
+    _write(tmp_path, {"C/pom.xml": _pom(kept)})
     with pytest.raises(nz.Refused, match=r"sets the compiler setting `<parameters>` to `true`, the compiler plugin's "
                                          r"own configuration sets `false`"):
         nz.edit_pom(tmp_path, "C")
+
+
+def test_a_different_plugin_level_value_takes_the_removed_executions_value_when_nothing_else_compiles(tmp_path):
+    # v2.1z-es rule 2: the only compiling execution is removed and the defaults are switched off, so the plugin-level
+    # value applied to no compile step; it now holds the removed execution's value (raw text, property kept)
+    body = _compiler_body("<configuration><!-- old level --><parameters>false</parameters></configuration>")
+    body = body.replace("<parameters>true</parameters>", "<parameters>${par}</parameters>").replace(
+        "<dbg>false</dbg>", "<dbg>false</dbg><par>true</par>")
+    _write(tmp_path, {"O/pom.xml": _pom(body)})
+    edit = nz.edit_pom(tmp_path, "O")
+    text = edit.data.decode()
+    assert "<!-- old level --><parameters>${par}</parameters>" in text and "<par>true</par>" in text
+    rm = edit.removals[0]
+    assert rm.overridden == ["parameters"] and rm.carried == ["debug", "compilerArgs"]
+    assert rm.as_dict()["overridden"] == ["parameters"]
+    lines = nz.removal_lines("O/pom.xml", [rm.as_dict()])
+    assert ("layout normalized: in the upload's `O/pom.xml` the compiler plugin's own `<parameters>` now hold the "
+            "values of the removed `maven-compiler-plugin` execution `dev` (phase compile), which was the only "
+            "execution that compiled; the values they replaced applied to no compile step") in lines
+    # two removed executions that would put different values there refuse
+    two = body.replace("</executions>", """<execution><id>dev2</id><phase>compile</phase><goals><goal>compile</goal></goals>
+        <configuration><compileSourceRoots><compileSourceRoot>${D}/src2</compileSourceRoot></compileSourceRoots>
+        <parameters>maybe</parameters></configuration></execution></executions>""")
+    _write(tmp_path, {"T/pom.xml": _pom(two)})
+    with pytest.raises(nz.Refused, match=r"two removed compiler executions set `<parameters>` differently"):
+        nz.edit_pom(tmp_path, "T")
+
+
+def test_basedir_of_the_removed_execution_is_dropped_not_carried(tmp_path):
+    body = _compiler_body("").replace("<parameters>true</parameters>", "<basedir>${D}/src</basedir>")
+    _write(tmp_path, {"B/pom.xml": _pom(body)})
+    edit = nz.edit_pom(tmp_path, "B")
+    assert "basedir" not in edit.data.decode() and "basedir" not in edit.removals[0].carried
 
 
 def test_removal_lines_stay_within_the_limit(tmp_path):

@@ -115,6 +115,7 @@ from .markdown import (
 )
 from .markdown import upgraded as md_upgraded
 from .markdown import normalization_lines
+from .markdown import layout_normalized
 from .markdown import safeguards_written
 from .markdown import NOT_SCANNED as CARRY_NOT_SCANNED
 from .markdown import IN_RESULT_KEYS as CARRY_IN_RESULT, REGISTERED_TWICE as CARRY_REGISTERED_TWICE
@@ -2132,8 +2133,9 @@ SAFEGUARD_FILES_KO = {"keep-open-written": "forward 뒤에도 응답을 열어 �
                       "jsp-mapping-written": "프로젝트 서블릿이 JSP 주소를 받게 하는 클래스"}
 
 
-def _upgrade_paragraph(u: Any, fw: str) -> str:
-    """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``)."""
+def _upgrade_paragraph(u: Any, fw: str, normalized: bool = False) -> str:
+    """업그레이드 절의 첫 문단을 만든다. 업그레이드 기록이 말하는 일만 쓴다(``markdown.upgrade_kind``).
+    ``normalized``면 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이라 구조를 바꾸지 않았다고 쓰지 않는다."""
     kept = version_kept(u)
     counts = dict(u.counts or {})
     # 첫 문장은 프레임워크 버전, 다음 문장은 프로젝트에 한 일이다. 주어를 문장 안에서 바꾸지 않는다
@@ -2144,14 +2146,16 @@ def _upgrade_paragraph(u: Any, fw: str) -> str:
         made = made_applications(u)
         who = ("프로젝트를" if whole_project_made(u) else f"웹 모듈({md_span(', '.join(made), 200)})을")
         generated = "".join(f", {SAFEGUARD_FILES_KO[c]}" for c in safeguards_written(u))
-        text = (f"{first} 프로젝트 구조는 그대로 둔 채 {who} Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot "
+        keep = "" if normalized else "프로젝트 구조는 그대로 둔 채 "
+        text = (f"{first} {keep}{who} Spring Boot 애플리케이션으로 바꿨습니다. {what} Spring Boot "
                 f"설정(`application.properties`, 새로 만든 애플리케이션 클래스{generated})으로 옮겼습니다.")
         if u.kept_xml:
             text += " 애플리케이션 컨텍스트 XML은 그대로 두고 애플리케이션 클래스에서 불러옵니다."
     else:
         fixes = int(counts.get("xml_fixes") or 0) + int(counts.get("logback_fixes") or 0)
         what = "pom과 XML 설정을" if fixes else "pom을"
-        text = f"{first} {what} 그 버전에 맞췄고, 프로젝트 구조는 바꾸지 않았습니다."
+        text = (f"{first} {what} 그 버전에 맞췄습니다. 모듈 밖 폴더의 파일을 모듈로 옮긴 것 말고는 프로젝트 구조를 바꾸지 "
+                "않았습니다." if normalized else f"{first} {what} 그 버전에 맞췄고, 프로젝트 구조는 바꾸지 않았습니다.")
     return text + " 사내 부모 pom과 필수 아티팩트는 적용하지 않았습니다."
 
 
@@ -2211,7 +2215,7 @@ def framework_upgrade_lines(r: RunReport) -> list[str]:
     u = r.upgrade
     fw = _upgrade_fw(r)
     L = [f"## {_upgrade_title(r)}", ""]
-    L += [_upgrade_paragraph(u, fw) + bean_java.upgrade_tail_ko(r), ""]
+    L += [_upgrade_paragraph(u, fw, layout_normalized(r)) + bean_java.upgrade_tail_ko(r), ""]
     facts = []
     if u.to_version and version_kept(u):
         facts.append(f"- 프레임워크 버전: {md_span(u.to_version, 60)}(바뀌지 않았습니다)")

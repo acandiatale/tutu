@@ -467,6 +467,16 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "result artifact(s) compared).":
         "원래 빌드가 산출물에 넣던 파일이 모두 결과 산출물에 들어 있습니다(상태 `ok`, 방식 {mode}, 원래 산출물 {a}개와 "
         "결과 산출물 {b}개를 비교했습니다).",
+    # 모듈 밖 폴더 정리가 다른 모듈이 묶는 폴더에 더는 넣지 않는 파일이 있는 실행(markdown.fed_elsewhere)
+    "Every compared entry of the as-is artifacts is in the result's artifacts (state `ok`, mode {mode}, {a} as-is "
+    "and {b} result artifact(s) compared).":
+        "비교한 원래 산출물의 파일은 모두 결과 산출물에 들어 있습니다(상태 `ok`, 방식 {mode}, 원래 산출물 {a}개와 "
+        "결과 산출물 {b}개를 비교했습니다).",
+    "{n} file(s) the as-is build put into the folder that module {m} packages are not put there by the result's "
+    "build (listed in \"Layout normalisation\"); this check does not compare that module's own entries, so they are "
+    "not counted here.":
+        "원래 빌드가 {m} 모듈이 산출물로 묶는 폴더에 넣던 파일 {n}개는 이관한 빌드가 그 폴더에 넣지 않습니다(「모듈 밖 폴더 "
+        "정리」 절에 적었습니다). 이 점검은 그 모듈 산출물에 직접 든 파일은 비교하지 않으므로 여기에 세지 않았습니다.",
     "Not compared (state `skipped`, mode {mode}: {why}).":
         "비교하지 않았습니다(상태 `skipped`, 방식 {mode}: {why}).",
     "The as-is artifacts and the result's could not be compared ({why}); nothing is said about what the result "
@@ -1024,6 +1034,14 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "{artifact}: 다른 라이브러리의 의존성(경로 `{via}`, 모듈 `{where}`)",
     "{artifact}: brought by another library (module `{where}`)": "{artifact}: 다른 라이브러리의 의존성(모듈 `{where}`)",
     "JDK 21 and Jakarta conversion": "JDK 21과 Jakarta 변환",
+    # 모듈 밖 폴더의 파일을 모듈로 옮긴 프레임워크 실행(markdown.layout_normalized)
+    "layout normalisation": "모듈 밖 폴더 정리",
+    "**The {name} framework was already on its Spring Boot line and kept its version; JDK 21 and Jakarta were "
+    "applied.**":
+        "**{name} 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았고, JDK 21, Jakarta를 적용했습니다.**",
+    "**The in-house framework was already on its Spring Boot line and kept its version; JDK 21 and Jakarta were "
+    "applied.**":
+        "**사내 프레임워크는 이미 Spring Boot를 지원하는 버전이라 버전을 바꾸지 않았고, JDK 21, Jakarta를 적용했습니다.**",
     "one build": "빌드 1회",
     "build error fixes": "빌드 오류 수정",
     "vulnerability remediation": "취약점 조치",
@@ -2505,6 +2523,9 @@ def _norm_done_ko(m: re.Match[str]) -> str:
                 "적었습니다).")
     if m.group("unknown"):
         out += " 결과에서 어느 폴더에 있는지는 확인하지 못했습니다."
+    if m.group("upg"):
+        out += (f" 그중 {m.group('upg')}개는 프레임워크 업그레이드가 대신할 Spring Boot 설정을 쓰고 지웠습니다"
+                "(업그레이드 절의 「없앤 파일」에 있습니다).")
     if m.group("miss"):
         out += f" 그중 {m.group('miss')}개는 결과에서 같은 내용으로 찾지 못했습니다."
     return out
@@ -2564,6 +2585,14 @@ def _norm_why_ko(why: str) -> str:
         if m:
             parts.append(f"다시 만든 산출물에 원래 있던 항목 {m.group('n')}개가 없습니다({_norm_list_ko(m.group('l'))})")
             continue
+        # 첫 목록이 크기 상한 때문에 읽지 못한 항목. normalize.py _proof_why의 문구와 같이 바꾼다
+        m = re.match(r"^the original artifacts held (?P<n>\d+) entry\(ies\) sbmig could not read within its size limits "
+                     r"\((?P<l>.+)\), so it could not tell which upload file each came from and did not move them$",
+                     piece)
+        if m:
+            parts.append(f"원래 산출물의 항목 {m.group('n')}개는 크기 상한 때문에 읽지 못해서({_norm_list_ko(m.group('l'))}) "
+                         "어느 올린 파일에서 왔는지 알 수 없었고, 그래서 옮기지 않았습니다")
+            continue
         m = re.match(r"^(?P<n>\d+) class\(es\) came out different from the original build \((?P<l>.+)\)$", piece)
         if m:
             parts.append(f"클래스 {m.group('n')}개가 원래 빌드와 다르게 만들어졌습니다({_norm_list_ko(m.group('l'))})")
@@ -2621,9 +2650,14 @@ def _norm_why_ko(why: str) -> str:
                          f"아래에 있는 파일이 하나로 정해지지 않습니다({_norm_list_ko(m.group('l'))})")
             continue
         m = re.match(r"^the removed execution (?P<e>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) sets the compiler setting (?P<n>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) to (?P<a>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```)), "
-                     r"the compiler plugin's own configuration sets (?P<b>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```))$", piece)
+                     r"the compiler plugin's own configuration sets (?P<b>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```))"
+                     r"(?:, and the compiler execution\(s\) (?P<stay>.+) stay and compile with that value)?$", piece)
         if m:
+            stay = (f" 남는 컴파일 실행({_norm_list_ko(m.group('stay'))})이 플러그인 설정의 값으로 컴파일하므로 그 값을 "
+                    "바꿀 수 없습니다" if m.group("stay") else "")
             parts.append(f"지울 실행 {m.group('e')}의 컴파일러 설정 {m.group('n')} 값({m.group('a')})이 컴파일러 플러그인 "
+                         f"설정의 값({m.group('b')})과 다릅니다.{stay}" if stay else
+                         f"지울 실행 {m.group('e')}의 컴파일러 설정 {m.group('n')} 값({m.group('a')})이 컴파일러 플러그인 "
                          f"설정의 값({m.group('b')})과 다릅니다")
             continue
         m = re.match(r"^(?P<s>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) is a symbolic link$", piece)
@@ -2649,6 +2683,22 @@ def _norm_why_ko(why: str) -> str:
         m = re.match(r"^(?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) would still reach outside the module \((?P<w>.+)\)$", piece)
         if m:
             parts.append(f"설정을 지워도 {m.group('p')} 파일이 모듈 밖을 가리킵니다({m.group('w')})")
+            continue
+        # 지울 실행이 다른 모듈이 묶는 폴더에 무엇을 넣는지 이름을 댈 수 없는 경우. normalize.py edit_pom의 문구와 같이 바꾼다
+        m = re.match(r"^the removed (?P<label>.+?) writes into (?P<f>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)), which the build of "
+                     r"(?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) packages, with a task whose files sbmig cannot name "
+                     r"\((?P<t>.+)\), so it is not removed$", piece)
+        if m:
+            parts.append(f"지울 실행 {_norm_label_ko(m.group('label'))}에는 {m.group('m')} 모듈의 빌드가 산출물로 묶는 "
+                         f"폴더({m.group('f')})에 쓰면서 어떤 파일을 넣는지 sbmig가 이름을 댈 수 없는 작업이 있습니다"
+                         f"({norm_task_ko(m.group('t'))}). 그래서 이 실행을 지우지 않았습니다")
+            continue
+        m = re.match(r"^the removed (?P<label>.+?) has a task that writes to a path sbmig cannot resolve \((?P<t>.+)\) "
+                     r"while another module packages a folder of this module, so it is not removed$", piece)
+        if m:
+            parts.append(f"다른 모듈이 이 모듈 안의 폴더를 산출물로 묶는데, 지울 실행 {_norm_label_ko(m.group('label'))}에는 "
+                         f"sbmig가 풀지 못한 경로에 쓰는 작업이 있습니다({norm_task_ko(m.group('t'))}). 그래서 이 실행을 "
+                         "지우지 않았습니다")
             continue
         parts.append(piece)
     return ". ".join(parts)
@@ -3024,6 +3074,19 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("프레임워크 업그레이드는 하지 않았습니다. 자동 변환(OpenRewrite)의 JDK 21, Jakarta 레시피가 프로젝트에 "
                 "적용되지 않았는데, Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 "
                 "프레임워크 버전은 그대로 두었고 구조도 바꾸지 않았습니다." + _recipes_tail_ko(m.group("tail")))),
+    # 위 두 줄의 모듈 밖 폴더 정리를 한 실행의 모양(sbmig/loop/upgrade.py NOTHING_CHANGED). 구조를 바꾸지 않았다고 쓰지 않는다
+    (r"^framework upgrade has nothing to change for the framework's Spring Boot line, so the framework keeps its "
+     r"version and the upgrade changed no file(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, "
+     r"so nothing was converted)?$",
+     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. Spring Boot를 지원하는 프레임워크 버전에 맞춰 바꿀 파일이 없어서 "
+                "프레임워크 버전은 그대로 두었고 업그레이드로 바꾼 파일은 없습니다." + _recipes_tail_ko(m.group("tail")))),
+    (r"^framework upgrade is not applied: the JDK 21 / Jakarta recipes did not run on the project, and the "
+     r"framework's Spring Boot line needs the project's sources on jakarta, so the framework keeps its version and "
+     r"the upgrade changed no file(?P<tail>; this run applied the recipes .+|; no recipes ran in this run, so nothing "
+     r"was converted)?$",
+     lambda m: ("프레임워크 업그레이드는 하지 않았습니다. 자동 변환(OpenRewrite)의 JDK 21, Jakarta 레시피가 프로젝트에 "
+                "적용되지 않았는데, Spring Boot를 지원하는 프레임워크 버전은 소스가 jakarta로 바뀌어 있어야 합니다. 그래서 "
+                "프레임워크 버전은 그대로 두었고 업그레이드로 바꾼 파일은 없습니다." + _recipes_tail_ko(m.group("tail")))),
     # 루트 pom이 없어 업그레이드하지 않은 실행의 예전 줄(저장된 보고서)
     (r"^framework upgrade could not look at the project: it has no root pom\.xml, so sbmig cannot tell whether it "
      r"uses the framework; the project was migrated as an ordinary project$",
@@ -3841,6 +3904,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"rebuilt from that layout held the same (?P<e>\d+) entries(?:; in the result (?P<placed>\d+) of them are in "
      r"(?P<nf>\d+) folder\(s\), listed in the section \"Layout normalisation\")?"
      r"(?:; where they are in the result (?P<unknown>could not be determined))?"
+     r"(?:; (?P<upg>\d+) of them were replaced by the framework upgrade \(listed under \"Removed files\" in the "
+     r"section \"Framework upgraded\"\))?"
      r"(?:; (?P<miss>\d+) of them are not in the result under their own content)?$", _norm_done_ko),
     (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
      r"(?P<label>.+?), which (?P<did>compiled .+?); the standard build now compiles the module's own `src/main/java` "
@@ -3851,6 +3916,32 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: (f"올린 프로젝트의 {m.group('p')}에서 지운 실행 {_norm_label_ko(m.group('label'))}의 파일 거르기 "
                 f"설정({_norm_list_ko(m.group('f'))})은 컴파일러 플러그인 설정으로 옮기지 않았습니다. 그 실행이 컴파일하던 "
                 "폴더에만 걸리던 설정이고, 그 설정이 빼던 파일은 옮기지 않고 그대로 두었습니다.")),
+    (r"^layout normalized: in the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) the compiler plugin's own "
+     r"(?P<names>.+?) now hold the values of the removed (?P<label>.+?), which was the only execution that compiled; "
+     r"the values they replaced applied to no compile step$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 컴파일러 플러그인 설정({_norm_list_ko(m.group('names'))})을 지운 "
+                f"실행 {_norm_label_ko(m.group('label'))}의 값으로 바꿨습니다. 컴파일하던 실행은 그 실행 하나뿐이었고, "
+                "바꾸기 전 값은 어떤 컴파일에도 쓰이지 않았습니다.")),
+    (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)): (?P<label>.+?), which had switched Maven's "
+     r"standard copy of `src/main/resources` off; the files placed there are packaged by it now$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 Maven 기본 리소스 복사(`src/main/resources`)를 끄던 실행을 "
+                f"지웠습니다. 지운 실행: {_norm_label_ko(m.group('label'))}. 그 폴더로 옮긴 파일은 이제 이 복사로 "
+                "산출물에 들어갑니다.")),
+    (r"^layout normalized: the removed (?P<label>.+?) also copied (?P<n>\d+) upload file\(s\) into "
+     r"(?P<f>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)), which the module (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) packages; the normalised "
+     r"build does not, so add them to that module where it is still built \(entry, upload file\): "
+     r"(?P<files>.+?)(?P<full>; the full list is in the section \"Layout normalisation\")?$",
+     lambda m: (f"지운 실행: {_norm_label_ko(m.group('label'))}. 이 실행은 올린 프로젝트의 파일 {m.group('n')}개를 "
+                f"{m.group('m')} 모듈이 산출물로 묶는 폴더({m.group('f')})에도 복사했습니다. 정리한 빌드는 이 파일을 "
+                "그 폴더에 복사하지 않으니, 그 모듈을 계속 빌드한다면 이 파일을 그 모듈에 넣어 주세요. 산출물 안 "
+                f"경로와 올린 파일: {_norm_list_ko(m.group('files'))}."
+                + (" 전체 목록은 「모듈 밖 폴더 정리」 절에 있습니다." if m.group("full") else ""))),
+    (r"^layout normalized: (?P<n>\d+) `\.java` file\(s\) that the as-is (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) held beside the classes "
+     r"compiled from them are not packaged any more \(their classes are, and the files are the module's sources "
+     r"now\): (?P<files>.+)$",
+     lambda m: (f"원래 산출물({m.group('a')})이 컴파일한 클래스 옆에 함께 넣던 `.java` 파일 {m.group('n')}개는 이제 "
+                "산출물에 넣지 않습니다. 클래스는 그대로 들어가고, 이 파일은 모듈의 소스가 되었습니다"
+                f"({_norm_list_ko(m.group('files'))}).")),
     (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
      r"(?P<label>.+?); what (?P<tasks>.+?) took from outside the module now comes from the module's standard folders "
      r"through the standard build(?:; no longer run: (?P<gone>.+))?$", _norm_antrun_ko),
@@ -4282,7 +4373,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # 프로필 모듈도 나열했던 임시 루트 pom을 지운 실행. 아래의 프로필 없는 줄보다 먼저 맞춘다
     (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) and the modules listed "
      r"only inside profiles \((?P<mods>.+?)\) for this run, then removed it and put those profile lists back as they "
-     r"were; the result keeps the project's own structure, build it from (?P<b>.+?) as before, with the profile or "
+     r"were; the result keeps the project's own (?:structure|modules), build it from (?P<b>.+?) as before, with the "
+     r"profile or "
      r"profiles that list those modules \((?P<ids>.*)\)$", _root_removed_profiles_ko),
     # 프로필의 모듈 목록을 치울 수 없어 예전처럼 읽은 실행
     (r"^the modules listed only inside profiles were not followed \((?P<why>.+)\): the tree is read as before this was "
@@ -4319,7 +4411,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^poms left out of the generated root \((?P<poms>.+?)\): (?P<why>same coordinates as .+); they "
      r"were not built in this run$", _profile_skipped_ko),
     (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) for this run and "
-     r"removed it again; the result keeps the project's own structure, build it from (?P<b>.+?) as before$",
+     r"removed it again; the result keeps the project's own (?:structure|modules), build it from (?P<b>.+?) as "
+     r"before$",
      r"프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "
      r"빌드는 예전처럼 `\g<b>`에서 하시면 됩니다."),
     (r"^'(?P<mvn>[^']*)' is not runnable(?: \((?P<d>.*)\))?: install Maven or set build\.mvn; every build below will fail$",

@@ -91,6 +91,17 @@ def normalize_lines() -> list[str]:
                                                             "APP/WEB")),
               nz.undone_line("APP/WEB", nz.proof_why([{"what": "changed", "kind": "resource", "path": "b.properties",
                                                        "module": "APP/WEB", "source": "APP/WEB/b.properties"}]))]
+    # v2.1z-es part B: the resource copy switched back on, a plugin-level compiler value overridden, files fed to
+    # another module's folder, source copies not carried
+    lines += nz.removal_lines("APP/WEB/pom.xml", [
+        {"what": "", "kind": "switch-resources",
+         "label": "`maven-resources-plugin` execution `default-resources` (phase none)"},
+        {"what": "", "kind": "execution", "label": "`maven-compiler-plugin` execution `c` (phase compile)",
+         "taken": ["compiled `DEV/src`"], "gone": [], "carried": [], "overridden": ["source", "target"]}])
+    lines.append(nz.fed_line({"label": "`maven-antrun-plugin` execution `p` (phase initialize)", "module": "APP/EAR",
+                              "folder": "APP/WEB/target/ear",
+                              "entries": [{"entry": "META-INF/a.xml", "source": "DEV/src/a.xml"}]}))
+    lines.append(nz.source_copies_line({"count": 9, "files": ["DEV/src/a/C.java"], "artifact": "billing.war"}))
     return lines
 
 
@@ -99,7 +110,7 @@ def _english_left(ko: str) -> list[str]:
     bare = re.sub(r"`[^`]*`", "", ko)
     words = re.findall(r"[A-Za-z][A-Za-z-]{2,}", bare)
     allowed = {"Maven", "Ant", "java", "package", "copy", "jar", "mkdir", "compile", "none", "prepare-package", "web",
-               "xml", "pom", "add-source", "generate-sources", "sbmig", "source", "target", "JDK"}
+               "xml", "pom", "add-source", "generate-sources", "initialize", "sbmig", "source", "target", "JDK"}
     return [w for w in words if w not in allowed]
 
 

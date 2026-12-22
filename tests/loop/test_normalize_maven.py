@@ -175,7 +175,12 @@ def test_compiler_settings_are_carried_and_the_classes_are_byte_identical(mcfg, 
 
 
 def test_a_conflicting_plugin_level_setting_refuses_and_the_tree_stays(mcfg, tmp_path):
+    # another compiler execution stays and compiles with the plugin-level value, so the conflict refuses
     web = _web("<parameters>true</parameters>", "<configuration><parameters>false</parameters></configuration>")
+    web = web.replace("<execution><id>default-compile</id><phase>none</phase></execution>",
+                      "<execution><id>default-compile</id><phase>none</phase></execution>\n"
+                      "          <execution><id>own</id><phase>compile</phase><goals><goal>compile</goal></goals>"
+                      "</execution>")
     ws = _ws(tmp_path, _layout(web))
     _orch, report = _run(mcfg, ws)
     rec = report.layout_normalization
@@ -184,6 +189,22 @@ def test_a_conflicting_plugin_level_setting_refuses_and_the_tree_stays(mcfg, tmp
         in rec.why
     assert (ws.root / "APP/WEB/pom.xml").read_text(encoding="utf-8") == web
     assert [e for e in _events(ws, "packaging_check") if e.get("proof")] == []
+
+
+def test_a_plugin_level_value_no_compile_used_takes_the_removed_executions_value(mcfg, tmp_path):
+    # v2.1z-es: only the removed execution compiled (default-compile is off), so the plugin-level <target> applied
+    # to nothing; it takes the execution's value and the rebuilt classes are byte-identical (the proof compares them)
+    web = _web("<source>1.8</source><target>1.8</target>",
+               "<configuration><source>11</source><target>11</target></configuration>")
+    ws = _ws(tmp_path, _layout(web))
+    _orch, report = _run(mcfg, ws)
+    rec = report.layout_normalization
+    assert rec is not None and rec.state == "normalized", rec
+    assert rec.proof["class"] == {"asis": 1, "found": 1}
+    comp = next(r for r in rec.removals if "compile-dev" in r["label"])
+    assert comp["overridden"] == ["source", "target"] and comp["carried"] == []
+    pom = ws._git("show", f"{rec.commit}:APP/WEB/pom.xml").stdout
+    assert "<source>1.8</source><target>1.8</target>" in pom and "<source>11</source>" not in pom
 
 
 def test_sources_the_original_build_could_not_compile_refuse_the_step(mcfg, tmp_path):

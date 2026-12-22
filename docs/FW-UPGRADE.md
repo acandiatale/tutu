@@ -549,7 +549,9 @@ two parts is rendered as one sub-bullet per part.
    `framework_upgrade_unavailable`.
 2. **Analysis and plan** of the uploaded tree. `_mark_upgraded` gives the profile `way = "upgrade"`,
    `fix_loop = upgrade.fix_loop` and the reduced scope, whatever `framework.scope` says: an upgraded run never
-   gets a restructure. Plan: `transform.rewrite` → `transform.jsp_jakarta` → **`transform.framework_upgrade`** →
+   gets a restructure. A module whose as-is build draws its content from folders outside it is normalised at the
+   end of this planning (`normalize.framework`, `docs/INTERFACES.md` "v2.1z-es"); the analysis and the plan are
+   then repeated on the normalised tree. Plan: `transform.rewrite` → `transform.jsp_jakarta` → **`transform.framework_upgrade`** →
    `verify.build`; the recipe buckets are those of a full run of the project's case unless `upgrade.recipe_sets`
    names others.
 3. **The step** runs `pipeline.upgrade_project` on the tree the recipes left, `check_result`, applies the edits and
@@ -807,6 +809,7 @@ ran, "remaining build errors" when no build ran). In Korean, "as uploaded" is �
 | U55 | the same dependency when the classifier jar exists at the target; when a repository does not answer or there is no lookup; when neither jar exists; a tree without a family classifier | kept without an item; kept and named with the file the build will ask for; kept and named; no lookup is made and the plan is byte-identical |
 | U56 | `upgrade.group_id` set and the core declared under another group id whose newest release is below `upgrade.min_version`: an explicit version, a version property, a management entry with version-less dependencies, a tree mixing group ids (either way round), a group id property, a classifier element, an exclusion of the old coordinates, the same artifact declared under both group ids | the target is the newest release under the configured group id; the declarations get that group id with the version; the exclusion is unchanged; a covered duplicate is deleted, an uncovered one is kept and named; Maven resolves the tree; group `GROUP_CHANGED` in both reports |
 | U58 | a family dependency whose `<classifier>` is listed in `upgrade.drop_classifiers`, while the repository would answer that the classifier jar exists, would not answer, or is never asked; an unlisted classifier; a non-family dependency with a listed classifier | removed without a repository request and named as removed by the setting; decided by the repositories as before; untouched |
+| U59 | a project without a root pom whose web module compiles and copies `../../DEV` (fixture `fw-upgrade-outside-sources`); the same with `normalize.framework: false`; the same when the proof fails | the files are moved into the module first, the recipes and the upgrade run on that tree, `layout-normalized`, exit 0; as before (`hollow-reactor`, exit 2); everything back and as before, the reason in the report |
 | U57 | the same project with `upgrade.group_id` empty; `upgrade.group_id` equal to the declared group id; a project without a family under another group id | the run stops before the first edit and the sentence names the declared coordinates and the setting; byte-identical to a run without the setting |
 
 ## 14. Modules and state
