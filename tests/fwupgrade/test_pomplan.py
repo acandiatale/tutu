@@ -7,9 +7,10 @@ import pytest
 from lxml import etree
 
 from sbmig.fwupgrade.model import PomFacts
-from sbmig.fwupgrade.modules import upgradable_summary
+from sbmig.fwupgrade.modules import read_tree, upgradable_summary
 from sbmig.fwupgrade.pomplan import core_published, plan_poms
 from sbmig.fwupgrade.rules import load_rules
+from sbmig.restructure.pom_editor import PomEditError, PomEditor
 from tests.fwupgrade.test_modules import CORE, PARENT, G, classic, core_match, dep, pom, write
 
 BOOT = "4.1.0"
@@ -1031,3 +1032,60 @@ def test_the_projects_own_module_is_never_a_removed_family_module(tmp_path, rule
     _, p = plan(tmp_path, rules, facts(published=lambda g, a: a == CORE))
     assert [i for i in p.items if i.code == "REMOVED_MODULE"] == []
     assert dep_version(p.files["app/pom.xml"], "example-fw-ext") == ["3.0.0"]
+
+
+def _reader_only_pom(artifact: str) -> bytes:
+    """A pom `read_tree` can read and the pom editor cannot: saved as UTF-8 with a BOM, declared UTF-16 (what some
+    Windows tools write), with a comment in cp949. The reader goes by the BOM and replaces the bad bytes; the editor
+    takes the BOM off first and then goes by the declaration."""
+    text = pom(artifact, parent=PARENT, encoding="UTF-16", comment="NOTE")
+    raw = text.encode("ascii").replace(b"NOTE", "\ubc30\uce58".encode("cp949"))
+    return b"\xef\xbb\xbf" + raw + b"\n" * (len(raw) % 2)          # UTF-16 only decodes an even number of bytes
+
+
+def test_every_pom_the_editor_cannot_parse_is_named(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"], deps=dep(G, CORE, "1.0.0")))
+    for m in ("a", "b"):
+        write(tmp_path, f"{m}/pom.xml", "").write_bytes(_reader_only_pom(m))
+        with pytest.raises(PomEditError):
+            PomEditor(tmp_path / m / "pom.xml")
+    tree = read_tree(tmp_path, rules)
+    assert set(tree.poms) == {"pom.xml", "a/pom.xml", "b/pom.xml"} and tree.problems == []
+    _, p = plan(tmp_path, rules)
+    assert [(i.file, i.what) for i in p.items if i.code == "UNREADABLE"] == \
+        [("a/pom.xml", "not-parsed"), ("b/pom.xml", "not-parsed")]
+    assert list(p.files) == ["pom.xml"]
+
+
+def test_every_pom_the_tree_reader_cannot_parse_is_named(tmp_path, rules):
+    # the ordinary malformed pom: named by read_tree, never twice
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"], deps=dep(G, CORE, "1.0.0")))
+    for m in ("a", "b"):
+        write(tmp_path, f"{m}/pom.xml", "<project><x></project>")
+    _, p = plan(tmp_path, rules)
+    assert [(i.file, i.what) for i in p.items if i.code == "UNREADABLE"] == \
+        [("a/pom.xml", "not-parsed"), ("b/pom.xml", "not-parsed")]
+
+
+@pytest.mark.parametrize("generated", ["", "pom.xml"])
+def test_every_top_pom_that_keeps_the_same_outside_parent_is_named(tmp_path, rules, generated):
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"]))
+    for m in ("a", "b"):
+        write(tmp_path, f"{m}/pom.xml", pom(m, parent=CORP, deps=dep(G, CORE, "1.0.0")))
+    s = upgradable_summary(tmp_path, rules, core_match, generated)
+    p = plan_poms(tmp_path, s, rules, facts_bom(), generated)
+    assert [(i.file, i.what) for i in p.items if i.code == "PARENT_KEPT"] == \
+        [("a/pom.xml", "com.example.corp:corp-parent"), ("b/pom.xml", "com.example.corp:corp-parent")]
+
+
+def test_an_artifact_of_two_poms_stays_one_item(tmp_path, rules):
+    # these items are about the artifact, not the pom: one notice is enough
+    write(tmp_path, "pom.xml", pom("shop", packaging="pom", modules=["a", "b"], deps=dep(G, CORE, "1.0.0")))
+    for m in ("a", "b"):
+        write(tmp_path, f"{m}/pom.xml", pom(m, parent=PARENT, packaging="war", deps=dep(G, "example-fw-mongo", "1.0.0")))
+        write(tmp_path, f"{m}/src/main/webapp/WEB-INF/web.xml", "<web-app/>")
+    _, p = plan(tmp_path, rules, facts(published=lambda g, a: a != "example-fw-mongo", runtime_versions={}))
+    assert [(i.file, i.what) for i in p.items if i.code == "REMOVED_MODULE"] == \
+        [("a/pom.xml", f"{G}:example-fw-mongo")]
+    runtime = [i.what for i in p.items if i.code == "RUNTIME_DEPENDENCY"]
+    assert runtime and len(runtime) == len(set(runtime))

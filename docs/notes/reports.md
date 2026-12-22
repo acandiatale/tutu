@@ -60,3 +60,12 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `LLMResponse.model` / `LLMUsage.model` = the name ASKED with (the role on the agent gateway); the gateway's real model
   names go to `served` (log line ` served=…` after `finish=`). `llm.pricing` is looked up by the asked name first, then
   the served names. Old rows named `unknown` / `?` / empty show as 「이름 없음」. Contract: `docs/INTERFACES.md` "v2.1z-bg".
+
+### A report states a result of a check only when the check ran to its end (2026-12-22, v2.1z-ev)
+- **A report states a result of a check only when the check ran to its end (2026-12-22, v2.1z-ev).** `deleted_keys`
+  computed "as-is keys that are not in `left`"; an unfinished scan empties `left`, so every listed key read as removed
+  and the Korean guide said so. Found by reading while the comments were rewritten, then reproduced. The lesson: a
+  list built as "what is absent from X" needs to know that X was really collected; an empty X is not evidence. The
+  answer now needs the note a finished fit leaves. The same pass found two more of the same family: an empty string
+  on both sides of a comparison (an allowed-origins entry with no host matched an unreadable `Origin`), and a
+  duplicate filter keyed without the thing the notice is about (the pom). Contract: `docs/INTERFACES.md` "v2.1z-ev".

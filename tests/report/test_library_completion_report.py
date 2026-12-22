@@ -622,7 +622,8 @@ def test_the_two_unmoved_sleuth_keys_say_what_the_owner_does():
      "Spring Boot's Brave set-up always uses 128-bit trace ids"),
 ])
 def test_a_key_the_conversion_deleted_is_named_with_what_replaces_it(key, ko_words, en_words):
-    f = finding("sleuth", outcome="replaced", asis_keys=[key, "spring.zipkin.base-url"])
+    f = finding("sleuth", outcome="replaced", asis_keys=[key, "spring.zipkin.base-url"],
+                notes=[eol.FIT_NOTE + "-"])
     r = report(f)
     ko = render_markdown(r, language="ko")
     assert f"   - 자동 변환이 지운 설정: `{key}`. {ko_words}" in ko
@@ -634,7 +635,8 @@ def test_a_key_the_conversion_deleted_is_named_with_what_replaces_it(key, ko_wor
 
 def test_a_deleted_key_in_another_spelling_still_counts_and_a_key_still_there_is_not_called_removed():
     f = finding("sleuth", outcome="replaced", asis_keys=["spring.sleuth.supportsJoin", "spring.sleuth.trace-id128"],
-                left=[left("sleuth", "property", "a.yml", "spring.sleuth.trace-id128")])
+                left=[left("sleuth", "property", "a.yml", "spring.sleuth.trace-id128")],
+                notes=[eol.FIT_NOTE + "-"])
     gone = [k for k, _en, _ko in eol.deleted_keys(f)]
     assert gone == ["spring.sleuth.supports-join"]
 

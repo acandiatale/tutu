@@ -19,8 +19,8 @@ from sbmig.analyze.pom_only import POM_ONLY_LINE_RE
 from sbmig.core.models import AdvisoryFinding, LibraryCompletion, LibraryLeftover, RunReport, USAGE_TEXT_MAX, VersionChange
 
 from .eol import (advisory_state, completion_for, deleted_keys, is_value_check, no_try, removed_not_replaced,
-                  replacement_declared, replacement_in_tree, rows_left, settings_rows, to_replace, touched,
-                  unavailable_artifact)
+                  replacement_declared, replacement_in_tree, rows_left, scan_incomplete, settings_rows, to_replace,
+                  touched, unavailable_artifact)
 from .eol import REMOVED_NOT_REPLACED_RULES as REMOVED_RULES
 from .eol import held_entries, unchecked_entries, why_pieces
 from .errors import OPEN_STATUSES, entries_of, entry_text
@@ -3118,6 +3118,7 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
     """라이브러리 권고 하나를 확인해 주세요 항목으로 만든다.
     머리 줄은 권고 제목과 이번 전환에서 한 일이다. 하위 목록은 대체 라이브러리, 설명, 남은 부분, 설정 파일, 할 일,
     수정한 파일, 문서 순이다. 내용이 없는 하위 줄은 넣지 않는다.
+    최종 프로젝트의 흔적 검사를 끝내지 못했으면 남은 부분과 설정 대신 검사를 끝내지 못했다는 줄을 넣는다.
 
     With `report`, what the run did comes from `eol.advisory_state` (the same state the English table and the
     completion section use); without it, from the outcome alone as before v2.1z-cs. A replacement that the
@@ -3201,7 +3202,13 @@ def advisory_item(f: AdvisoryFinding, changed: Iterable[str] = (), report: Optio
     subs += [_cell(x, ITEM_CHARS) for x in _held_subs(held_rows, held)]
     subs += [_cell(x, ITEM_CHARS) for x in _unchecked_sub(unchecked_rows)]
     subs += [_cell(x, ITEM_CHARS) for x in _settings_subs(settings_rows(left))]
-    subs += [_cell(f"자동 변환이 지운 설정: {_code(key)}. {ko}.", ITEM_CHARS) for key, _en, ko in deleted_keys(f)]
+    if scan_incomplete(report, f):
+        # 영어 보고서의 지원 종료 라이브러리 절과 같은 말이다. 할 일을 보여 주지 않는 항목에서는 할 일 이야기를 뺀다
+        subs.append("최종 프로젝트를 끝까지 확인하지 못했습니다."
+                    + (" 그래서 권고의 할 일을 모두 보여 주며, 이 프로젝트에 해당하지 않는 내용도 있을 수 있습니다."
+                       if follow else ""))
+    else:
+        subs += [_cell(f"자동 변환이 지운 설정: {_code(key)}. {ko}.", ITEM_CHARS) for key, _en, ko in deleted_keys(f)]
     if follow:
         subs.append(f"할 일: {_cell(_sentence(follow), ITEM_CHARS)}")
     changed = list(changed)

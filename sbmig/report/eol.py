@@ -12,8 +12,9 @@ Two jobs, both read from the record or the final tree, never from free text:
   `knowledge/libraries/advisories.yml` are exactly their parts joined), the Sleuth replacement names what a
   final pom declares (`FOUND_REPLACEMENTS`), a note `followup parts: …` records the choice and the lines
   `followups_for` had put in `report.manual_followups` are replaced. A scan that did not finish leaves the
-  follow-up whole, `left` empty and the note `followup parts: not fitted (leftover scan incomplete: <why>)`; a
-  company follow-up text is kept as written.
+  follow-up whole, `left` empty and the note `followup parts: not fitted (leftover scan incomplete: <why>)`, and so
+  does a run whose final tree could not be looked at (no project tree, an error); a company follow-up text is kept
+  as written. A finished fit always leaves a `followup parts: …` note.
 - `advisory_state(report, finding)` gives the one state the table, the item and the completion section use:
   `replaced`, `finished`, `partly`, `not-finished`, `skipped`, `unconfirmed`, or `kept` (the wording of a report
   before v2.1z-cs). Setting keys are report-only and never make a library `partly`; `left` never changes an
@@ -406,9 +407,14 @@ def fitted(f: AdvisoryFinding) -> bool:
     return any(str(n).startswith(FIT_NOTE) for n in f.notes or [])
 
 
+def _scan_unfinished_note(f: AdvisoryFinding) -> bool:
+    """최종 프로젝트를 끝까지 검사하지 못했다는 메모(``_not_fitted``가 남긴다)가 이 권고에 있으면 True를 반환한다."""
+    return any(str(n).startswith(INCOMPLETE_NOTE) for n in f.notes or [])
+
+
 def scan_incomplete(report: Optional[RunReport], f: AdvisoryFinding) -> bool:
     """마무리 단계의 흔적 검사가 끝나지 않았으면 True를 반환한다. 이때 보고서는 남은 것에 대해 아무것도 말하지 않는다."""
-    if any(str(n).startswith(INCOMPLETE_NOTE) for n in f.notes or []):
+    if _scan_unfinished_note(f):
         return True
     c = completion_for(report, f) if report is not None else None
     return c is not None and c.why == "scan-incomplete"
@@ -416,12 +422,18 @@ def scan_incomplete(report: Optional[RunReport], f: AdvisoryFinding) -> bool:
 
 def fit_followups(report: RunReport, view: Any, cfg: Any = None) -> bool:
     """세 권고를 최종 프로젝트에 맞춘다. 할 일 문장은 해당하는 부분만 남기고, 남은 흔적을 ``left``에 적는다.
-    수동 후속 작업의 같은 줄도 바꾼다. 바꿨으면 True를 반환한다. 다시 호출해도 바뀌지 않고 예외를 던지지 않는다."""
+    수동 후속 작업의 같은 줄도 바꾼다. 바꿨으면 True를 반환한다. 다시 호출해도 바뀌지 않고 예외를 던지지 않는다.
+    도중에 오류가 나면 아직 맞추지 못한 권고에 검사를 끝내지 못했다는 메모를 남긴다. 보고서가 그 사실을 알린다."""
     try:
         return _fit(report, view, cfg)
     except Exception as e:  # noqa: BLE001 - 문장을 맞추지 못해도 보고서는 그대로 만든다
         log.warning("eol: follow-ups not fitted: %s", type(e).__name__)
-        return False
+        return _not_fitted(_to_fit(report), f"error: {type(e).__name__}")
+
+
+def _to_fit(report: RunReport) -> list[AdvisoryFinding]:
+    """아직 최종 프로젝트에 맞춰 보지 않은 지원 종료 라이브러리 권고를 반환한다."""
+    return [f for f in report.advisories or [] if f.advisory_id in PARTS and not fitted(f)]
 
 
 def _not_fitted(findings: list[AdvisoryFinding], why: str) -> bool:
@@ -449,9 +461,11 @@ def _fit(report: RunReport, view: Any, cfg: Any) -> bool:
     - 남은 흔적을 권고에 기록하고, 할 일 문장에서 이 프로젝트에 해당하지 않는 부분을 뺀다
     - 후속 작업 목록에서 같은 문장을 바꾸고, 최종 pom에 없는 대체 라이브러리를 적용했다고 한 줄은 지운다
     고칠 권고가 없거나, 최종 프로젝트를 볼 수 없거나, 끝까지 검사하지 못하면 False를 반환한다."""
-    findings = [f for f in report.advisories or [] if f.advisory_id in PARTS and not fitted(f)]
-    if not findings or view is None or getattr(view, "root", None) is None:
+    findings = _to_fit(report)
+    if not findings:
         return False
+    if view is None or getattr(view, "root", None) is None:
+        return _not_fitted(findings, "no project tree")
     rows, complete, why = _scan_leftovers(view, cfg, {f.advisory_id: list(f.asis_keys or []) for f in findings},
                                           {f.advisory_id: list(f.artifacts or []) for f in findings})
     if not complete:
@@ -624,8 +638,11 @@ def _key_norm(key: str) -> str:
 
 def deleted_keys(f: AdvisoryFinding) -> list[tuple[str, str, str]]:
     """자동 변환이 지운 설정 키를 (키, 영어 설명, 한국어 설명)으로 반환한다. 담당자가 사라진 설정을 알 수 있게 보고서에 쓴다.
-    변환 전 프로젝트에 있었고 최종 프로젝트의 흔적 기록(``left``)에는 없는 키만 넣는다. 최종 검사가 끝났는지는 확인하지 않는다.
-    빈 목록이면 해당하는 키가 없거나, 변환 전 키 목록(``asis_keys``)이 없어 비교하지 못한 것이다."""
+    변환 전 프로젝트에 있었고 최종 프로젝트의 흔적 기록(``left``)에는 없는 키만 넣는다.
+    빈 목록이면 지운 키가 없거나, 비교하지 못한 것이다. 변환 전 키 목록(``asis_keys``)이 없거나, 최종 프로젝트를 검사한
+    적이 없거나, 검사를 끝내지 못했으면 비교하지 않는다. 이때 보고서는 지운 설정에 대해 아무 말도 하지 않는다."""
+    if not fitted(f) or _scan_unfinished_note(f):
+        return []                       # left가 빈 것은 키가 없어서가 아니라 검사하지 못해서다
     asis = {_key_norm(k) for k in getattr(f, "asis_keys", None) or []}
     if not asis:
         return []

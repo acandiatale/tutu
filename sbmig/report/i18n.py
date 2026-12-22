@@ -426,7 +426,8 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "the leftover scan did not finish": "남은 흔적을 끝까지 찾지 못했습니다",
     "the leftover scan of the final tree did not finish: nothing is said about what is left, and the advisory's "
     "whole follow-up is printed":
-        "최종 프로젝트의 흔적 검사를 끝내지 못했습니다. 남은 것에 대해서는 말하지 않고, 권고의 할 일 문장을 모두 보여 줍니다",
+        "최종 프로젝트를 끝까지 확인하지 못했습니다. 그래서 권고의 할 일을 모두 보여 주며, 이 프로젝트에 해당하지 않는 내용도 있을 수 "
+        "있습니다",
     "the run's LLM allowance (loop.max_llm_calls) was used up": "이번 실행에 허용된 LLM 호출(loop.max_llm_calls)을 다 썼습니다",
     "the run's time budget ran out": "이번 실행에 허용된 시간이 다 되었습니다",
     "the try's change could not be applied": "수정을 적용하지 못했습니다",

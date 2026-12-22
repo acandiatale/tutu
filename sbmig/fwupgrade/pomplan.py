@@ -104,6 +104,8 @@ _DEFAULTS = {
     "boot.jdbc_library": {"group_id": "org.springframework", "artifact_id": "spring-jdbc"},
 }
 RESOURCES_PLUGIN = ("org.apache.maven.plugins", "maven-resources-plugin")
+# 확인할 대상이 아티팩트가 아니라 pom인 항목 코드. 내용이 같아도 pom마다 하나씩 남긴다
+PER_POM_CODES = frozenset({"UNREADABLE", "PARENT_KEPT", "BOM_PIN_KEPT"})
 _REF_RE = re.compile(r"\$\{([^${}]{1,200})\}")
 
 
@@ -202,7 +204,7 @@ class _Ctx:
                        "classifiers_removed": 0, "classifiers_kept": 0, "groups_changed": 0}
         # 공식 groupId로 옮긴 요소(id -> 요소). 요소를 붙잡아 두어야 id가 다른 요소에 다시 쓰이지 않는다
         self.moved: dict[int, Any] = {}
-        self._seen_items: set[tuple[str, str]] = set()
+        self._seen_items: set[tuple[str, str, str]] = set()
         # 이번 계획 뒤 대상 버전에 있는 계열 의존성 요소(명시 버전을 올렸거나 이미 대상 버전이다)
         self.at_target: list[tuple[str, Any]] = []
         # starter parent를 새로 넣은 최상위 pom, 부모를 그대로 두고 BOM을 넣은 최상위 pom
@@ -295,14 +297,18 @@ class _Ctx:
             self.removed_refs[name] += 1
 
     def item(self, code: str, file: str, what: str) -> None:
-        """사람이 확인할 항목 하나를 남긴다. 코드와 내용이 같은 항목은 파일이 달라도 한 번만 남긴다."""
+        """사람이 확인할 항목 하나를 남긴다. 보고서가 이 항목들을 모아 확인할 일로 보여 준다.
+        - 대부분의 코드는 ``what``에 적은 아티팩트나 모듈이 확인할 대상이다. 여러 pom에서 나와도 처음 하나만 남긴다
+        - ``PER_POM_CODES``의 코드는 pom 자체가 확인할 대상이다. 내용이 같아도 pom마다 하나씩 남긴다
+        - 경로를 항목에 쓸 수 없는 pom(한글 폴더 등)은 파일 이름 없이 남긴다. 그런 pom이 여럿이면 하나로 합쳐진다"""
         # 이 모듈의 항목은 이름(g:a, 모듈 폴더)이거나 이유 코드다. 안전한 이름이 아니면 빼고 남긴다
         if what and not all(safe_name(part.strip()) for part in what.split(":")):
             what = ""
         if not safe_name(file.replace(" ", "_")) and file:
             file = ""
-        if (code, what) not in self._seen_items:
-            self._seen_items.add((code, what))
+        key = (code, what, file if code in PER_POM_CODES else "")
+        if key not in self._seen_items:
+            self._seen_items.add(key)
             self.items.append(Item(code, file, what))
 
     def published(self, g: str, a: str) -> bool:
@@ -1604,7 +1610,8 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
     - core 아티팩트에 대상 버전 릴리스가 없으면 아무 pom도 바꾸지 않고 ``REMOVED_MODULE`` 항목만 남긴다
     - 대상 버전에 릴리스가 없는 계열 아티팩트는 버전을 그대로 두고 ``REMOVED_MODULE`` 항목을 남긴다
     - 웹 모듈도 Boot 방식 모듈도 아닌 모듈마다 ``NOT_WEB`` 항목을 남긴다
-    - 프로젝트 밖의 부모를 그대로 둔 최상위 pom마다 ``PARENT_KEPT`` 항목을 남긴다
+    - 프로젝트 밖의 부모를 그대로 둔 최상위 pom마다 ``PARENT_KEPT`` 항목을 남긴다. 부모가 같아도 pom마다 남긴다
+    - 편집기가 읽지 못한 pom은 고치지 않고 pom마다 ``UNREADABLE`` 항목을 남긴다
     - ``generated_root``의 임시 루트 pom은 고치지 않는다. 그 pom이 나열한 pom이 루트 pom 자리에 선다
 
     The generated root is not in the tree (``modules.read_tree``), so every rule that acts on "the pom whose

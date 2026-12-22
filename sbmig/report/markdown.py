@@ -2994,8 +2994,10 @@ def _v(v: Optional[str]) -> str:
 
 def _in_eol_section(r: Optional[RunReport], f: AdvisoryFinding) -> bool:
     """이 라이브러리가 지원 종료 라이브러리 절에 나오면 True를 반환한다. 권고 표가 그 절을 가리킬지 정할 때도 쓴다.
-    마무리 단계의 기록, 남은 흔적, 지운 설정 키 중 하나라도 있으면 나온다. 검사를 끝내지 못한 것은 권고의 notes에 남는다."""
-    return r is not None and (completion_for(r, f) is not None or bool(rows_left(r, f)) or bool(deleted_keys(f)))
+    마무리 단계의 기록, 남은 흔적, 지운 설정 키 중 하나라도 있으면 나온다. 최종 프로젝트의 흔적 검사를 끝내지 못했을 때도
+    나온다. 그 절이 검사를 끝내지 못했다고 알리기 때문이다."""
+    return r is not None and (completion_for(r, f) is not None or scan_incomplete(r, f) or bool(rows_left(r, f))
+                              or bool(deleted_keys(f)))
 
 
 def _what_we_did(f: AdvisoryFinding, lang: str = "en", r: Optional[RunReport] = None) -> str:

@@ -212,7 +212,9 @@ def test_rendered_section(tmp_path, cfg):
     md = render_markdown(report)
     assert "## Handover — what we replaced, what is yours" in md
     assert "| ⚠ dependency `org.apache.commons:commons-lang3` | 3.12.0 (managed) | 3.12.0 | carried over" in md
-    assert "| **springfox** | 2.9.2 | eol | replaced during the run | ✅ replaced |" in md
+    # this tree is not a git work tree, so the leftover scan cannot finish: the row points at the section that says so
+    assert "| **springfox** | 2.9.2 | eol | replaced during the run (see End-of-life libraries) | ✅ replaced |" in md
+    assert "the leftover scan of the final tree did not finish" in md
     assert "| **hystrix** | 1.5.18 | eol | built with the as-is version pinned | ⚠ still present |" in md
     assert "| policy |" not in md and "added for this advisory" not in md
     assert "1. Hystrix is discontinued" in md

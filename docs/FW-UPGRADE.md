@@ -524,6 +524,9 @@ find activity: its result is an `Optional` from the first jakarta version on, wh
 may manage versions older than Spring Boot's), `TX_MANAGERS` (several transaction managers, section 6.4; reasons
 `transactions.TX_REASONS`), `CLASSIFIER_REMOVED` and `CLASSIFIER_KEPT` (rule P2c of section 4; reasons
 `pomplan.CLASSIFIER_REASONS`), `GROUP_CHANGED` (rule P2g of section 4; reason `pomplan.GROUP_REASONS`).
+The pom plan keeps one item per artifact (`code` and `what`), whatever the number of poms that hold it; for the
+codes whose subject is the pom itself (`pomplan.PER_POM_CODES`: `UNREADABLE`, `PARENT_KEPT`, `BOM_PIN_KEPT`) it
+keeps one item per pom.
 
 **An item's text never stops a run and is never read as something else.** `pipeline.check_result` repairs an item
 whose text breaks the form (it keeps the reason code and drops the names) and goes on; only a structural problem

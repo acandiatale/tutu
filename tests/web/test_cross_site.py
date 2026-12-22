@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from sbmig.core.config import PACKAGE_ROOT
 from sbmig.web import create_app
-from sbmig.web.app import OPEN_ENV, TOKEN_ENV
+from sbmig.web.app import OPEN_ENV, TOKEN_ENV, cross_site_request
 from .uploads import runs_url
 
 TOKEN = "cross-site-test-token"
@@ -170,3 +170,81 @@ def test_allowed_origins_env_admits_named_hosts_and_star_switches_the_check_off(
     assert post(EVIL, **{"Sec-Fetch-Site": "cross-site"}) == 400
     monkeypatch.delenv("SBMIG_WEB_ALLOWED_ORIGINS")
     assert post(EVIL) == 403
+
+
+# --- an entry of SBMIG_WEB_ALLOWED_ORIGINS without a host opens nothing -------------------------------------------
+
+ALLOWED = "SBMIG_WEB_ALLOWED_ORIGINS"
+PORTAL = "portal.example.invalid"
+# entries that name no host (or no comparable one): each must count as if it had not been written
+HOSTLESS = ["https://", "://", "https:///", "https:// /", " https:// ", "/", "https://:8443", ":8443", "https://:",
+            "https://[]", f"https://{PORTAL}/app", f"{PORTAL}/", f"https://https://{PORTAL}"]
+# `Origin` values without a readable host
+MALFORMED = ["null", "", PORTAL, "https://", "://", f"https://{PORTAL}/app", "https:///", "https://:8443", "https://:",
+             "https://[]", ":8443", "/"]
+FETCH_SITES = [None, "cross-site", "same-site", "same-origin", "none"]
+
+
+def _judge(origin: str | None, site: str | None) -> bool:
+    """What `cross_site_request` says about a POST with these two headers."""
+    headers = [(b"host", b"sbmig.example.invalid:8765")]
+    if origin is not None:
+        headers.append((b"origin", origin.encode()))
+    if site is not None:
+        headers.append((b"sec-fetch-site", site.encode()))
+    return cross_site_request({"type": "http", "method": "POST", "path": "/api/runs", "query_string": b"",
+                               "headers": headers})
+
+
+@pytest.mark.parametrize("entry", HOSTLESS)
+def test_a_hostless_allowed_entry_judges_every_request_as_if_unset(monkeypatch, entry):
+    cases = [(o, s) for o in [None, *MALFORMED, EVIL, f"https://{PORTAL}", "http://sbmig.example.invalid:8765"]
+             for s in FETCH_SITES]
+    monkeypatch.delenv(ALLOWED, raising=False)
+    unset = {c: _judge(*c) for c in cases}
+    assert set(unset.values()) == {True, False}                     # the comparison sees both answers
+    monkeypatch.setenv(ALLOWED, entry)
+    assert {c: _judge(*c) for c in cases} == unset
+
+
+@pytest.mark.parametrize("entry", HOSTLESS)
+@pytest.mark.parametrize("origin", MALFORMED)
+def test_a_hostless_entry_in_a_list_leaves_malformed_origins_to_the_other_checks(monkeypatch, entry, origin):
+    monkeypatch.delenv(ALLOWED, raising=False)
+    unset = [_judge(origin, s) for s in FETCH_SITES]
+    monkeypatch.setenv(ALLOWED, f"{PORTAL}, {entry}")
+    assert [_judge(origin, s) for s in FETCH_SITES] == unset
+    assert _judge(f"https://{PORTAL}", "cross-site") is False       # the well-formed neighbour still counts
+
+
+@pytest.mark.parametrize("setting", ["https://", f"{PORTAL}, https://"])
+@pytest.mark.parametrize("origin", ["null", PORTAL, f"https://{PORTAL}/app"])
+def test_the_server_answers_a_malformed_origin_as_with_the_setting_unset(tmp_path, repo, monkeypatch, setting, origin):
+    monkeypatch.delenv(ALLOWED, raising=False)
+    app = create_app(tmp_path / "out", repo, open_network=True)
+    c = TestClient(app, client=("10.1.2.3", 5000), base_url="http://sbmig.example.invalid:8765")
+
+    def post():
+        r = c.post(runs_url("name=p.zip"), content=_not_a_zip(), headers={"Origin": origin})
+        return r.status_code, r.json()
+
+    unset = post()
+    monkeypatch.setenv(ALLOWED, setting)
+    assert post() == unset
+
+
+@pytest.mark.parametrize("entry,origin,admitted", [
+    (PORTAL, f"https://{PORTAL}", True),
+    (f"https://{PORTAL}", f"http://{PORTAL}", True),                # the scheme of an entry is not compared
+    (f"https://{PORTAL}/", f"https://{PORTAL}", True),              # a pasted origin may end in a slash
+    (f" HTTPS://{PORTAL.upper()} ", f"https://{PORTAL}", True),
+    (f"{PORTAL}:8443", f"https://{PORTAL}:8443", True),
+    (f"{PORTAL}:8443", f"https://{PORTAL}", False),
+    ("https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443", True),
+    ("[2001:db8::1]", "https://[2001:db8::1]", True),
+    ("*", "null", True),
+    (f"{PORTAL}, *", EVIL, True),
+])
+def test_well_formed_allowed_entries_keep_their_meaning(monkeypatch, entry, origin, admitted):
+    monkeypatch.setenv(ALLOWED, entry)
+    assert _judge(origin, "cross-site") is (not admitted)

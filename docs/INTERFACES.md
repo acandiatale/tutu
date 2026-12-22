@@ -16464,3 +16464,43 @@ compiled" is decided.
 - When the as-is JDK's listing is taken, the journal's listed event shows the number of builds but not the migration
   JDK's rungs (`adjustments` and `tried` are empty); the WARNING and INFO lines hold them.
 - Not tried: Windows, a tree of company size, a real LLM, nested source roots.
+
+## v2.1z-ev — three defects found while the comments were rewritten
+
+### Part 1: a report says a setting was removed only when the final scan finished
+- `eol.deleted_keys(f)` returns the listed as-is setting keys that the final tree no longer has. It answers only for a
+  finding that was fitted to the run (a note starting with `FIT_NOTE`) and whose leftover scan finished (no note
+  starting with `INCOMPLETE_NOTE`); otherwise an empty list. Before, an unfinished scan (`left` emptied by
+  `_not_fitted`) made every listed key count as removed, and the Korean guide printed 「자동 변환이 지운 설정: …」 for
+  settings that may still be there.
+- `fit_followups` writes the incomplete-scan note also when there is no project view or the fit raises. A finding
+  with no note at all (an older report, a run that never reached the fit) names no removed key and claims no scan.
+- When the scan did not finish, both documents say so once and say nothing about what is left or removed:
+  English, End-of-life section (`_in_eol_section` is also true for an unfinished scan, so a library with no completion
+  record stays in the section): "the leftover scan of the final tree did not finish: nothing is said about what is
+  left, and the advisory's whole follow-up is printed". Korean guide, one sub-line of the advisory item (the same
+  sentence as the Korean report): 「최종 프로젝트를 끝까지 확인하지 못했습니다. 그래서 권고의 할 일을 모두 보여 주며, 이
+  프로젝트에 해당하지 않는 내용도 있을 수 있습니다.」; an item that shows no 할 일 ends after the first sentence.
+- Unchanged: a finished scan (English byte for byte; Korean too, except where the completion record itself says the
+  scan was incomplete, which now reads like the English).
+- Known: when the fit raises and a completion record says `not-finished` with a known leftover, the leftover of the
+  record is not shown (the rule for an unfinished scan, now also in the error case); the item's lead says the library
+  was replaced. The handler of `fit_followups` assumes `notes` is a list.
+
+### Part 2: an allowed-origins entry without a host admits nothing
+- `SBMIG_WEB_ALLOWED_ORIGINS`: an entry that names no host (`https://`, `://`, `https://:8443`, `:8443`, a value with
+  a path or inner whitespace) is left out of the allowed set, without a log line. An `Origin` header whose host cannot
+  be read (`null`, empty, no scheme, a path) never matches the set; the request is judged by the checks below, as
+  with the setting unset. Before, such an entry and such a header both read as the empty string and matched, so a
+  cross-site request passed.
+- Unchanged: every well-formed setting; `*` (also written `https://*`) switches the check off.
+
+### Part 3: the pom plan names every pom whose notice is about the pom
+- `pomplan._Ctx.item` keeps one item per (`code`, `what`); for `PER_POM_CODES` (`UNREADABLE`, `PARENT_KEPT`,
+  `BOM_PIN_KEPT`) the file is part of the key. Before, two top poms keeping the same outside parent, two poms the
+  editor could not parse, and two modules pinning the same BOM each left one item naming the first pom (the report
+  counted two kept pins and named one).
+- Seen by the reader: more items for a project whose modules share an outside parent (the guide prints 20 lines and
+  「외 N건」 under one explanation). `report.json` holds 200 items at most; `upgrade/items.json` holds all.
+- Unchanged: `REMOVED_MODULE`, `RUNTIME_DEPENDENCY` and the other codes (one item per artifact). Poms under a folder
+  name an item cannot carry still merge into one item without a file name.

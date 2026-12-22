@@ -271,7 +271,7 @@ def cross_site_request(scope: Scope) -> bool:
     - ``Origin``의 호스트가 자기 호스트가 아니거나 ``Sec-Fetch-Site: cross-site``이면 참이다
     - 두 헤더가 다 없는 클라이언트(curl, 운영 스크립트)는 받는다
     - ``Sec-Fetch-Site: same-origin``은 호스트를 비교하지 않고 받는다. 페이지가 바꿀 수 없는 브라우저 값이다
-    - ``SBMIG_WEB_ALLOWED_ORIGINS``의 호스트도 받는다"""
+    - ``SBMIG_WEB_ALLOWED_ORIGINS``의 호스트도 받는다. ``Origin``에서 호스트를 읽을 수 없으면 이 목록과 비교하지 않는다"""
     if scope["type"] != "http" or scope.get("method", "GET").upper() in SAFE_METHODS:
         return False
     allowed = _allowed_origin_hosts()
@@ -279,7 +279,8 @@ def cross_site_request(scope: Scope) -> bool:
         return False
     req = Request(scope)
     origin = req.headers.get("origin")
-    if origin is not None and _origin_host(origin) in allowed:
+    host = _origin_host(origin) if origin is not None else ""
+    if host and host in allowed:
         return False
     site = req.headers.get("sec-fetch-site", "").strip().lower()
     if site == "cross-site":
@@ -290,16 +291,28 @@ def cross_site_request(scope: Scope) -> bool:
     return origin is not None and not _same_host(origin, req.headers)
 
 
+def _named_host(value: str) -> str:
+    """``host[:port]`` 값에 호스트 이름이 있으면 그대로, 없으면 빈 문자열을 반환한다.
+    ``Origin`` 헤더와 허용 목록을 같은 기준으로 읽어, 호스트가 없는 값끼리 같다고 비교되지 않게 한다.
+    빈 문자열이 되는 값은 빈 값, 포트만 있는 값(``:8443``), 빈 대괄호, 경로나 공백이 섞인 값이다."""
+    if value.startswith((":", "[]")) or "/" in value or any(c.isspace() for c in value):
+        return ""
+    return value
+
+
 def _origin_host(origin: str) -> str:
     """``Origin`` 헤더에서 ``host``나 ``host:port``를 소문자로 꺼낸다. 다른 사이트에서 온 요청인지 가릴 때 허용 목록과 비교한다.
-    형식이 맞지 않으면 빈 문자열이다. 허용 목록에 호스트가 빈 값이 있으면 이것과도 맞는 것으로 비교된다."""
-    _scheme, sep, rest = origin.strip().lower().partition("://")
-    return rest if sep and rest and "/" not in rest else ""
+    빈 문자열이면 호스트를 읽을 수 없는 값이다(``null``, 스킴이 없는 값, 경로가 붙은 값, 포트만 있는 값).
+    이때는 허용 목록과 비교하지 않고 나머지 검사로 판단한다."""
+    _scheme, _sep, rest = origin.strip().lower().partition("://")
+    return _named_host(rest)
 
 
 def _allowed_origin_hosts() -> set[str]:
     """``SBMIG_WEB_ALLOWED_ORIGINS``에 있는 호스트 집합을 반환한다. 다른 호스트의 화면에서 이 API를 써야 할 때만 쓴다.
     요청마다 웹 파드의 환경 변수를 다시 읽는다.
+    호스트가 없는 항목(``https://``, ``:8443``)과 경로가 붙은 항목은 넣지 않는다. 설정을 잘못 써도 검사가 풀리지 않게 하기 위해서다.
+    빈 집합이면 설정이 없거나 쓸 수 있는 항목이 없는 것이다. 이때는 따로 허용하는 호스트 없이 검사한다.
 
     Comma-separated `host` / `host:port` (a full origin `https://host` is accepted too): a portal on another
     host, or a proxy that rewrites `Host` without `X-Forwarded-Host` on a plain-http page (browsers send no
@@ -307,9 +320,9 @@ def _allowed_origin_hosts() -> set[str]:
     out: set[str] = set()
     for item in os.environ.get(ALLOWED_ORIGINS_ENV, "").split(","):
         v = item.strip().lower()
-        if not v:
-            continue
-        out.add(v.partition("://")[2].rstrip("/") if "://" in v else v)
+        host = _named_host(v.partition("://")[2].rstrip("/") if "://" in v else v)
+        if host:
+            out.add(host)
     return out
 
 
