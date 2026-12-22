@@ -291,7 +291,8 @@ def cross_site_request(scope: Scope) -> bool:
 
 
 def _origin_host(origin: str) -> str:
-    """``Origin`` 값에서 ``host``나 ``host:port``를 소문자로 꺼낸다. 형식이 맞지 않으면 빈 문자열을 반환한다."""
+    """``Origin`` 헤더에서 ``host``나 ``host:port``를 소문자로 꺼낸다. 다른 사이트에서 온 요청인지 가릴 때 허용 목록과 비교한다.
+    형식이 맞지 않으면 빈 문자열이다. 허용 목록에 호스트가 빈 값이 있으면 이것과도 맞는 것으로 비교된다."""
     _scheme, sep, rest = origin.strip().lower().partition("://")
     return rest if sep and rest and "/" not in rest else ""
 
@@ -727,7 +728,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         if fw_problem is not None:
             return JSONResponse({"error": str(fw_problem), "message_ko": fw_problem.message_ko,
                                  "field": "framework_mode"}, status_code=400)
-        # 등록자 기록을 켜면 본문을 받기 전에 물을 수 있는지 확인한다. 등록자를 적지 못할 업로드는 받지 않는다
+        # 등록자 기록을 켜면 본문을 받기 전에 데이터베이스를 쓸 수 있는지 확인한다. 등록자를 기록하지 못할 업로드는 받지 않는다
         on_claim = None
         claimed: list[str] = []           # 등록자를 적으려고 한 실행 id. 시작하지 못하면 그 기록을 지운다
         started = False

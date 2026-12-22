@@ -42,8 +42,8 @@ GUIDE_LINE_MAX = 160
 
 
 def major_of(version: Optional[str]) -> Optional[int]:
-    """Maven 버전의 메이저 숫자를 반환한다.
-    ``${x}``, 빈 값, None, ``RELEASE``, ``LATEST``처럼 비교할 수 없는 값이면 None이다.
+    """Maven 버전의 메이저 숫자를 반환한다. 버전을 올릴 때 메이저가 바뀌는지 비교하는 데 쓴다.
+    ``${x}``, 빈 값, None, ``RELEASE``, ``LATEST``처럼 숫자로 비교할 수 없는 값이면 None이다.
 
     `2.4.2` is 2, `3.3.0-RC1` is 3, `v2.1` is 2."""
     if version is None:
@@ -397,6 +397,8 @@ def _apply_one(ch: DependencyChange, libs: list[Any]) -> None:
 # 최종 pom 확인
 # ---------------------------------------------------------------------------------------------------------------------
 def _read(ws: Any, rel: str) -> Optional[str]:
+    """최종 확인에 쓸 pom 내용을 워크스페이스에서 읽는다. ``ws.read``가 실패하면 파일을 직접 읽는다.
+    파일이 지워졌거나 읽지 못하면 None을 반환한다. 그러면 그 변경은 남아 있지 않은 것으로 본다."""
     if hasattr(ws, "read"):
         try:
             return ws.read(rel)

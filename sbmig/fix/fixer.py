@@ -324,7 +324,8 @@ class VerifyAnswer:
 
 
 def _cap_lines(text: str, limit: int) -> str:
-    """`text`가 `limit`자를 넘으면 줄 끝에서 자르고 "…" 줄을 붙인다."""
+    """LLM이 쓴 확인 안내문이 `limit`자를 넘으면 줄 끝에서 자르고 "…" 줄을 붙인다. 잘렸다는 것을 읽는 사람이 알 수 있다.
+    줄 끝에서 자르면 절반 넘게 사라지는 경우에는 줄 중간에서 자른다."""
     if len(text) <= limit:
         return text
     cut = text[:limit - 2]
@@ -369,7 +370,8 @@ def parse_verify_answer(text: str) -> VerifyAnswer:
 
 
 def _change_line(c: DependencyChange) -> str:
-    """verify 프롬프트에 넣을 의존성 변경 한 줄을 만든다.
+    """확인 안내문을 요청하는 프롬프트에 넣을 의존성 변경 한 줄을 만든다.
+    변경 종류, 좌표와 버전, 위치를 쓰고, 사람이 라이브러리 표에서 승인한 변경이면 그것도 표시한다.
 
     Shape: `- [major] g:a 2.4.2 → 3.2.1 — dependencies in demo-back/pom.xml`."""
     line = f"- [{c.kind}] {c.text} — {c.section} in {c.path}"
@@ -935,7 +937,11 @@ class LLMFixer:
         return err
 
     def _script_error(self, parsed: ParsedScript, problems: list[str]) -> str:
-        """스크립트가 없는 제안의 짧은 이유를 만든다."""
+        """LLM 답에서 쓸 수 있는 스크립트를 얻지 못한 이유를 한 줄로 만든다.
+        - 스크립트는 있지만 정적 검사가 거부했다
+        - 답에 스크립트로 보이는 부분이 있지만 읽을 수 없다
+        - 허용한 횟수를 넘겨서도 파일을 더 보여 달라고 한다
+        - 스크립트가 아예 없다"""
         if parsed.code and problems:
             if problems[0].startswith("the script is identical"):
                 return problems[0]

@@ -120,6 +120,7 @@ class JavapOutput:
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
+    """`javap` 자식을 프로세스 그룹째 강제로 끝낸다. Windows에서는 자식 하나만 끝낸다. 이미 끝났으면 아무 일도 없다."""
     try:
         if os.name == "nt":
             proc.kill()
@@ -145,6 +146,8 @@ def run_javap(javap: Path, mode: str, classpath: Sequence[str], names: Sequence[
 
 def _run_javap(javap: Path, mode: str, classpath: Sequence[str], names: Sequence[str], timeout_s: float,
                max_bytes: int) -> JavapOutput:
+    """``run_javap``의 실제 작업을 한다. 자식을 실행하고, 출력은 따로 만든 스레드가 읽는다.
+    그래서 `javap`가 아무것도 출력하지 않고 멈춰도 정한 시간에 끝낼 수 있다."""
     opts = JAVAP_MODES.get(mode)
     if opts is None or not classpath or not names or max_bytes <= 0 or timeout_s <= 0:
         return JavapOutput()
@@ -210,7 +213,8 @@ def _run_javap(javap: Path, mode: str, classpath: Sequence[str], names: Sequence
 
 
 def _trim(text: str, max_chars: int) -> str:
-    # 상한을 넘으면 줄 단위로 자르고 잘렸다는 표시를 붙인다
+    """`javap` 출력을 프롬프트에 넣을 길이로 줄인다. ``Compiled from`` 줄은 뺀다.
+    ``max_chars``를 넘으면 줄 단위로 자르고 잘렸다는 표시를 붙인다."""
     lines = [ln for ln in text.splitlines() if not ln.startswith("Compiled from ")]
     out = "\n".join(lines).strip()
     if len(out) <= max_chars:
@@ -238,6 +242,9 @@ def public_signatures(java_home: str, jars: Sequence[Path], types: Sequence[str]
 
 
 def _run(java_home: str, jars: Sequence[Path], types: Sequence[str], timeout_s: float, max_chars: int) -> str:
+    """``public_signatures``의 실제 작업을 한다. 시그니처를 얻지 못하면 빈 문자열이다.
+    볼 타입이나 jar가 없을 때, `javap`가 없거나 시간을 넘기거나 아무것도 출력하지 않을 때가 그렇다.
+    `javap`가 상수의 문자열 값을 정확히 출력하지 못하는 JDK면 상수 값 없이 시그니처만 읽는다."""
     if max_chars <= 0:
         return ""
     javap = javap_tool(java_home)

@@ -51,7 +51,7 @@ _JAVAX_API_ARTIFACTS = {"servlet-api", "jsp-api", "jstl", "jaxb-api", "activatio
 
 
 def codec_name(enc: Optional[str]) -> str:
-    """Python이나 Java 표기의 인코딩 이름을 Python 코덱 이름으로 바꾼다.
+    """pom에 쓴 인코딩 이름과 파일에서 알아낸 인코딩 이름을 비교할 수 있게 Python 코덱 이름으로 맞춘다.
     비어 있으면 빈 문자열을, 모르는 이름이면 소문자로 바꿔 반환한다."""
     if not enc:
         return ""
@@ -1111,6 +1111,9 @@ def version_fact_lines(poms: list[PomInfo], cfg: Any, results: Iterable[Any] = (
 
 def _version_fact_lines(poms: list[PomInfo], cfg: Any, results: list[Any], facts: Any,
                         raw: Optional[dict[str, RawPom]], ws: Any) -> list[str]:
+    """:func:`version_fact_lines`의 실제 계산을 한다. 앞에는 부모 체인의 버전 속성을, 뒤에는 어긋난 버전을 쓴다.
+    LLM은 이 줄을 근거로 버전 문제를 찾는다. 부모 체인 정보(``facts``)가 None이면 비교할 기준이 없어 빈 목록이다.
+    풀지 못한 버전과 관리 버전보다 새 버전은 문제로 쓰지 않는다."""
     if facts is None:
         return []
     if raw is None:
@@ -1275,6 +1278,8 @@ def invariant_violations(cfg: Any, changed: Iterable[str], before_poms: list[Pom
 def _invariant_violations(cfg: Any, changed: list[str], before_poms: list[PomInfo], before: dict[str, Any],
                           after_poms: list[PomInfo], after: dict[str, Any], facts: Any,
                           results: list[Any]) -> list[str]:
+    """:func:`invariant_violations`의 실제 검사를 한다. 바뀐 pom마다 편집 전과 후를 비교한다.
+    편집 전부터 있던 문제는 위반으로 보지 않는다. 빈 목록이면 편집이 새로 어긴 것을 찾지 못한 것이다."""
     a = cfg.artifacts
     cprops, csrc = company_properties(facts, cfg)
     vprops = {k: v for k, v in cprops.items() if is_version_property(k)}

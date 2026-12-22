@@ -113,7 +113,8 @@ class VersionSource(Protocol):
     실제 구현은 ``sbmig.build.repo_versions.RepositoryLookup``을 감싼다."""
 
     def versions(self, group_id: str, artifact_id: str) -> list[str]:
-        """저장소에 있는 릴리스 버전 목록을 오름차순으로 반환한다. 알 수 없으면 빈 목록을 반환한다."""
+        """저장소에 있는 릴리스 버전 목록을 오름차순으로 반환한다. 계획 단계가 올릴 버전을 이 목록에서 고른다.
+        빈 목록은 버전이 없거나 저장소를 읽지 못했다는 뜻이다. 이 목록만으로는 둘을 구분할 수 없다."""
         ...
 
     def evidence(self, group_id: str, artifact_id: str, version: str) -> str:

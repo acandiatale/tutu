@@ -184,7 +184,8 @@ def _no_hard_links(e: OSError) -> bool:
 
 def completion_case_id(l2: str) -> str:
     """마무리 케이스의 L2 ``eol|<라이브러리>|…``로 케이스 id ``eol-<라이브러리>-<sha1(L2) 앞 10자>``를 만든다.
-    마무리 L2가 아니면 빈 문자열을 반환한다."""
+    마무리 케이스는 빌드 오류가 아니라 지원 종료 라이브러리를 걷어내는 작업의 케이스다. id로 구분할 수 있게 따로 만든다.
+    마무리 L2가 아니거나 라이브러리 이름이 없으면 빈 문자열이다. ``expected_case_id``는 그때 빌드 오류의 케이스 id를 쓴다."""
     parts = (l2 or "").split("|", 2)
     if len(parts) < 2 or parts[0] != "eol" or not parts[1]:
         return ""
@@ -193,7 +194,8 @@ def completion_case_id(l2: str) -> str:
 
 
 def is_completion_case(case_id: Optional[str]) -> bool:
-    """마무리 케이스의 id인지 확인한다."""
+    """지원 종료 라이브러리 마무리 케이스(``eol-…``)의 id인지 확인한다.
+    KB 조회는 이 케이스를 빌드 오류의 해결책으로 내놓지 않는다. 오류 기록이 없어서 통계도 따로 센다."""
     return bool(case_id) and str(case_id).startswith(COMPLETION_PREFIX)
 
 
@@ -203,7 +205,8 @@ def expected_case_id(l2: str) -> str:
 
 
 def script_counts(case: "CaseInfo") -> tuple[list[str], int, int]:
-    """마무리 케이스처럼 오류 기록이 없는 케이스의 (프로젝트, 실행 수, 해결 수)를 스크립트 실행 기록으로 센다."""
+    """마무리 케이스처럼 오류 기록이 없는 케이스의 (프로젝트, 실행 수, 해결 수)를 스크립트 실행 기록으로 센다.
+    ``sbmig kb cases``의 목록과 상세 화면이 보여 주는 숫자다. 같은 실행은 스크립트가 여러 개여도 한 번만 센다."""
     projects: list[str] = []
     runs: set[str] = set()
     resolved: set[str] = set()
@@ -291,7 +294,8 @@ def first_reason(reason: str, parent: int | None = None, limit: int = 160) -> st
 
 
 def run_line(r: ScriptRun) -> str:
-    """``sbmig kb cases show``에 출력할 실행 기록 한 줄을 만든다.
+    """저장된 스크립트를 한 번 실행한 기록을 한 줄로 만든다. ``sbmig kb cases show``가 스크립트마다 이 줄을 보여 준다.
+    어느 프로젝트의 몇 번째 시도였는지, 결과와 이유, 오류 수의 변화, 바꾼 파일이 들어간다.
 
     ``run r-1 demo r2 try 1: no_change — no_change: 3 of 3 targeted error(s) remained [errors 5 → 5, new 0;
     files: a/B.java]``."""
@@ -1182,7 +1186,8 @@ class CaseStore:
         return self._set_status(case_id, version, False)
 
     def describe(self, case_id: str, scope: str = "") -> str:
-        """KB 조회 결과를 로그용 한 구절로 만든다.
+        """이 케이스에 쓸 수 있는 저장 스크립트가 있는지 한 구절로 설명한다. 로그와 CLI의 「KB 탐색」 줄에 쓴다.
+        처음 보는 케이스인지, 사람이 차단했는지, 스크립트가 있지만 모두 폐기됐는지를 구분해서 알려 준다.
 
         Shapes: ``저장된 스크립트 없음 (처음 보는 케이스)``, ``저장된 스크립트 v2 (proven, 성공 3 / 실패 0,
         프로젝트 2)``, ``pin block: <reason>``, ``케이스는 있으나 쓸 스크립트 없음 (v1 retired)``. Uses
@@ -1237,7 +1242,8 @@ class CaseStore:
         return n.model_copy(update={"where": c(n.where), "change": c(n.change), "hunks": hunks})
 
     def _clean_entry(self, e: ErrorEntry) -> ErrorEntry:
-        """KB에 넣기 전에 항목의 모든 텍스트를 한 번 더 마스킹한다."""
+        """KB에 넣기 전에 항목의 모든 텍스트를 한 번 더 마스킹한 복사본을 만든다.
+        KB는 여러 프로젝트가 함께 쓰므로 비밀 값과 실행한 PC의 경로가 남으면 안 된다. 시도 기록 안의 텍스트도 포함한다."""
         c = self.clean
         tries = [t.model_copy(update={"analysis": c(t.analysis), "solution": c(t.solution),
                                       "no_script_reason": c(t.no_script_reason), "diff": c(t.diff),
@@ -1343,7 +1349,10 @@ class CaseStore:
 
     @staticmethod
     def _apply(case: CaseInfo, extra: dict[str, Any], es: list[ErrorEntry]) -> None:
-        """한 실행에서 나온 그 케이스의 항목들을 케이스 통계에 반영한다."""
+        """한 실행에서 나온 이 케이스의 오류 항목들을 케이스 정보에 반영한다. 실행 결과를 기록할 때와 KB를 재계산할 때 쓴다.
+        - 발견 수, 해결 수, 프로젝트 목록을 갱신한다
+        - 가장 나중 시도의 분석과 해결 문장을 남긴다. 다음에 같은 오류를 만나면 힌트로 쓴다
+        - 이번 실행의 상태 요약을 ``extra["last_result"]``에 넣는다. ``cases.md``에 그대로 나온다"""
         case.seen += len(es)
         case.resolved += sum(1 for e in es if e.status == "resolved")
         for e in es:
@@ -1593,7 +1602,8 @@ class CaseStore:
 
     @staticmethod
     def _upgraded_runs(case: CaseInfo) -> set[str]:
-        """케이스의 저장 기록에서 업그레이드를 적용한 실행(범위 fw-upgrade)으로 기록된 실행 ID를 모은다."""
+        """케이스의 저장 기록에서 업그레이드를 적용한 실행(범위 fw-upgrade)으로 기록된 실행 ID를 모은다.
+        오류 목록에서 스크립트 실행 기록을 다시 만들 때, 그 실행의 범위를 정하는 데 쓴다."""
         out = {s.created_by for s in case.scripts if s.created_by and scope_of(s.scope) == SCOPE_UPGRADED}
         out |= {r.run_id for s in case.scripts for r in s.runs if r.run_id and scope_of(r.scope) == SCOPE_UPGRADED}
         return out
@@ -1901,7 +1911,8 @@ class CaseStore:
         return self.root / RESIGN_PENDING
 
     def marker(self) -> dict[str, Any]:
-        """``kb.json``의 내용을 반환한다. 없거나 읽을 수 없으면 빈 dict를 반환한다."""
+        """``kb.json``의 내용을 반환한다. KB 전체가 어느 서명 규칙 버전까지 재서명됐는지, 건너뛴 케이스가 무엇인지 들어 있다.
+        파일이 없거나 읽을 수 없거나 내용이 dict가 아니면 빈 dict다. 그때는 재서명한 적이 없는 KB(버전 0)로 본다."""
         try:
             data = json.loads(self.marker_path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):

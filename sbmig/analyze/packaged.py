@@ -145,7 +145,8 @@ class Caps:
                    deadline=deadline)
 
     def exhausted(self) -> str:
-        """읽기 예산을 다 썼으면 그 이유를, 아니면 빈 문자열을 반환한다."""
+        """더 읽으면 안 되는 이유를 반환한다. 읽은 양이나 시간이 상한에 이른 경우다.
+        빈 문자열이면 아직 읽어도 된다. 항목을 읽기 전에 매번 확인하고, 이유가 있으면 그 항목을 읽지 않는다."""
         if self.spent >= self.total_read_bytes:
             return "the read budget"
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -176,6 +177,7 @@ def _txt(el: Any) -> str:
 
 
 def _norm_dir(value: str) -> str:
+    """pom에 쓰인 폴더를 비교하기 쉬운 모양으로 바꾼다. 앞의 ``${project.basedir}/``와 ``./``, 끝의 슬래시를 뗀다."""
     v = value.strip().replace("\\", "/")
     for pre in ("${project.basedir}/", "${basedir}/", "${pom.basedir}/", "./"):
         v = v.removeprefix(pre)
@@ -183,6 +185,8 @@ def _norm_dir(value: str) -> str:
 
 
 def _read_pom_root(path: Path) -> Any:
+    """pom 파일을 파싱해 최상위 요소를 반환한다. 인코딩은 파일을 보고 정한다.
+    읽지 못하거나 XML이 깨졌거나 8MB를 넘으면 예외를 던진다."""
     data = path.read_bytes()
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("pom too large")
@@ -191,6 +195,7 @@ def _read_pom_root(path: Path) -> Any:
 
 
 def _builds(root: Any) -> list[Any]:
+    """pom 본문과 모든 프로필의 ``<build>`` 요소를 반환한다."""
     out = [_kid(root, "build")]
     for prof in _kids(_kid(root, "profiles"), "profile"):
         out.append(_kid(prof, "build"))
@@ -198,6 +203,7 @@ def _builds(root: Any) -> list[Any]:
 
 
 def _module_lists(root: Any) -> list[Any]:
+    """pom 본문과 모든 프로필의 ``<modules>`` 요소를 반환한다."""
     out = [_kid(root, "modules")]
     for prof in _kids(_kid(root, "profiles"), "profile"):
         out.append(_kid(prof, "modules"))
@@ -206,6 +212,8 @@ def _module_lists(root: Any) -> list[Any]:
 
 def pom_evidence(rel: str, root: Any) -> list[str]:
     """pom 하나에서 재구성이 표준대로 옮기지 못하는 배치의 근거를 찾아 문장 목록으로 반환한다.
+    소스 폴더를 따로 지정했거나 war 플러그인이 다른 폴더를 복사하는 경우 같은 것이다.
+    산출물 비교가 auto 방식이면 이런 근거가 있을 때 변환 전 산출물과 결과 산출물을 비교해 빠진 파일을 찾는다.
 
     Evidence: `<sourceDirectory>` other than `src/main/java`, a `<resource>` directory other than
     `src/main/resources`, maven-war-plugin `warSourceDirectory` (other than `src/main/webapp`) / `webResources` /
@@ -295,6 +303,8 @@ DEFAULT_LIFECYCLE_PLUGINS = ("maven-war-plugin", "maven-ear-plugin", "maven-ejb-
 
 
 def _pom_facts(root: Path, pom_paths: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """pom마다 좌표(``g``, ``a``), 부모의 좌표(``parent``), 속성(``props``)을 읽어 경로별로 반환한다.
+    모듈에서 부모 pom을 따라 올라가거나 속성으로 쓴 플러그인 버전을 풀 때 쓴다. 읽지 못한 pom은 결과에 없다."""
     facts: dict[str, dict[str, Any]] = {}
     for rel in pom_paths:
         try:
@@ -313,7 +323,8 @@ def _pom_facts(root: Path, pom_paths: Iterable[str]) -> dict[str, dict[str, Any]
 
 def module_chain(root: Path, pom_paths: Iterable[str], artifact_id: str) -> list[str]:
     """artifactId가 ``artifact_id``인 모듈의 pom과, 트리 안에 있는 그 부모 pom들을 자식부터 차례로 반환한다.
-    모듈을 찾지 못하거나 그 artifactId인 모듈이 여럿이면 빈 목록이다."""
+    변환 전 빌드가 플러그인 때문에 실패했을 때 그 플러그인 버전을 고정한 pom을 찾으려고 호출한다.
+    모듈을 찾지 못하거나 그 artifactId인 모듈이 여럿이면 빈 목록이다. 이때는 어느 pom도 고치지 않는다."""
     facts = _pom_facts(root, pom_paths)
     by_ga = {(f["g"], f["a"]): rel for rel, f in facts.items()}
     out: list[str] = []
@@ -448,7 +459,9 @@ def maven_roots(root: Path, pom_rel: str) -> list[tuple[str, str, str]]:
 
 
 def mapped_paths(path: str, roots: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
-    """트리 기준 파일 경로가 산출물 안에서 놓일 (자리, 경로) 목록을 반환한다. 어느 루트 아래도 아니면 빈 목록이다."""
+    """프로젝트의 파일 하나를 Maven이 산출물의 어디에 넣는지 (클래스패스나 웹, 경로) 목록으로 반환한다.
+    ``roots``는 그 모듈의 리소스 폴더와 웹 루트다. 위치가 바뀐 파일을 결과 산출물에서 찾을 때 쓴다.
+    어느 루트 아래도 아니면 빈 목록이다. Maven이 그대로 복사하지 않는 파일이라는 뜻이다."""
     out: list[tuple[str, str]] = []
     for d, place, target in roots:
         if d and not path.startswith(d + "/"):
@@ -490,6 +503,7 @@ _PACKAGER = {"war": ("maven-war-plugin", "war", "warName"), "ear": ("maven-ear-p
 
 
 def _resolve(text: str, props: dict[str, str]) -> str:
+    """``${…}`` 식을 속성 값으로 바꾼다. 값이 다시 식이면 10번까지 풀고, 모르는 속성은 식 그대로 둔다."""
     for _ in range(10):
         new = _PROP_RE.sub(lambda m: props.get(m.group(1), m.group(0)), text)
         if new == text:
@@ -588,6 +602,8 @@ def module_infos(root: Path, pom_paths: Iterable[str]) -> list[ModuleInfo]:
 
 
 def _is_sibling_of(name: str, stem: str) -> bool:
+    """주 산출물 옆에 함께 생기는 파일이면 True를 반환한다. 주 산출물을 고를 때와 결과물을 셀 때 뺀다.
+    Boot 재포장 전의 원본(``.original``, ``original-``)과 소스, javadoc jar다."""
     return name.startswith("original-") or name.endswith((".original", "-sources.jar", "-javadoc.jar")) \
         or (bool(stem) and name.startswith(stem + "-") and name.endswith(("-sources.jar", "-javadoc.jar")))
 
@@ -664,6 +680,7 @@ def _declared_main(root: Path, mod: ModuleInfo, since: float | None, notes: list
 
 # ------------------------------------------------------------------ 산출물 읽기
 def _safe_name(name: str) -> bool:
+    """압축 항목 이름이 산출물 안의 상대 경로면 True를 반환한다. 절대 경로와 ``..``가 든 이름은 읽지 않는다."""
     n = name.replace("\\", "/")
     if n.startswith("/") or re.match(r"^[A-Za-z]:", n):
         return False
@@ -824,6 +841,8 @@ class Listing:
 
 
 def _ignored_meta(path: str) -> str | None:
+    """빌드 도구가 만드는 메타데이터(MANIFEST, Maven 정보, 서명 파일)면 ``metadata``를 반환한다.
+    이런 파일은 빌드할 때마다 달라질 수 있어 비교하지 않고 수만 센다. None이면 비교할 파일이다."""
     if path == "META-INF/MANIFEST.MF" or path.startswith("META-INF/maven/") or path in ("META-INF/", "META-INF"):
         return "metadata"
     if path.startswith("META-INF/") and (path == "META-INF/INDEX.LIST" or path.endswith((".SF", ".RSA", ".DSA"))):
@@ -873,6 +892,8 @@ def jar_entry_digests(data: bytes, caps: Caps, label: str = "jar") -> dict[str, 
 
 
 def _pom_props_keys(zf: zipfile.ZipFile) -> list[str]:
+    """jar 안의 pom.properties 경로에서 ``groupId:artifactId``를 읽어 반환한다. 어느 모듈이 만든 jar인지 알 수 있다.
+    빈 목록이면 pom.properties가 없는 jar다."""
     keys: list[str] = []
     for n in zf.namelist():
         m = re.match(r"^META-INF/maven/([^/]+)/([^/]+)/pom\.properties$", n)
@@ -914,6 +935,9 @@ class _Scanner:
                 self._scan(zf, name, depth=0)
 
     def _scan(self, zf: zipfile.ZipFile, name: str, depth: int) -> None:
+        """산출물 하나의 항목을 모두 보고 클래스패스(``cp``), 웹(``web``), web.xml(``descriptor``)로 나눠 담는다.
+        종류는 이름이 아니라 안의 폴더로 정한다. ``.ear``만 확장자로 본다.
+        안에 든 war와 jar는 :meth:`_nested`에 넘긴다. 이름이 안전하지 않은 항목은 메모만 남기고 건너뛴다."""
         names = [i.filename for i in zf.infolist()]
         kind = "ear" if name.lower().endswith(".ear") else (
             "war" if any(n.startswith("WEB-INF/") for n in names) else (
@@ -953,6 +977,8 @@ class _Scanner:
         self.out.budget_hit = self.out.budget_hit or rd.budget_hit
 
     def _add(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, rd: _Reader, role: str, path: str, art: str) -> None:
+        """항목 하나를 해시와 함께 목록에 담는다. 빌드 메타데이터는 담지 않고 수만 센다.
+        web.xml은 내용까지 읽어 선언이 하나도 없는 파일인지도 표시한다."""
         if role != "descriptor":
             meta = _ignored_meta(path)
             if meta:
@@ -965,6 +991,9 @@ class _Scanner:
 
     def _nested(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, outer: str, depth: int, rd: _Reader,
                 as_war: bool = False, lib: str = "") -> None:
+        """산출물 안에 든 war나 jar를 한 단계까지만 열어 본다.
+        war와 이 프로젝트가 만든 jar는 안의 파일까지 담고, 외부 라이브러리 jar는 이름만 남긴다.
+        열지 못하면 메모를 남기고 넘어간다."""
         label = f"{outer}!{info.filename}"
         if depth >= 1:
             # 두 단계 아래의 산출물은 열지 않는다. 이름만 센다
@@ -1022,6 +1051,8 @@ def web_xml_declares_nothing(data: bytes) -> bool:
 
 
 def _kind_of(item: Item) -> str | None:
+    """산출물 항목의 종류(descriptor, page, class, resource)를 정한다. 종류마다 결과에서 찾는 방법이 다르다.
+    클래스패스에 든 ``.java`` 파일이면 None이다. 실행에 쓰이지 않으므로 비교하지 않는다."""
     if item.role == "descriptor":
         return "descriptor"
     if item.role == "web":
@@ -1066,7 +1097,9 @@ class ProjectFiles:
         return pf
 
     def hashes_for(self, sizes: set[int], cap: int) -> dict[str, list[str]]:
-        """크기가 ``sizes`` 중 하나인 파일만 sha256을 구해 {sha256: [경로]}로 반환한다."""
+        """크기가 ``sizes`` 중 하나인 프로젝트 파일의 sha256을 구해 {sha256: [경로]}로 반환한다.
+        산출물에 든 파일이 프로젝트의 어느 파일에서 왔는지 내용으로 찾을 때 쓴다.
+        크기가 다르면 내용도 다르므로 읽지 않는다. ``cap``보다 크거나 읽지 못한 파일은 뺀다."""
         out: dict[str, list[str]] = {}
         for rel, size in self.sizes.items():
             if size not in sizes or size > cap:
@@ -1082,7 +1115,9 @@ class ProjectFiles:
         return out
 
     def java_sources(self, class_path: str) -> list[str]:
-        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스 후보를 모두 정렬해 반환한다."""
+        """클래스 파일 경로(``com/x/Foo$Bar.class``)에 맞는 java 소스 후보를 모두 정렬해 반환한다.
+        같은 패키지의 같은 파일이 여러 폴더에 있으면 후보가 여럿이다.
+        빈 목록이면 이름이 맞는 소스를 찾지 못한 것이다. 이름이 다른 파일에 선언한 클래스도 찾지 못한다."""
         stem = class_path[: -len(".class")].split("$", 1)[0]
         tail = stem + ".java"
         return sorted(rel for rel in self.java_by_name.get(posixpath.basename(tail), [])
@@ -1335,7 +1370,9 @@ def _places(kind: str, path: str, r: ResultIndex) -> list[tuple[str, str, str]]:
 
 
 def _same_path_items(e: dict[str, Any], r: ResultIndex) -> set[tuple[str, str, str]]:
-    """as-is 항목과 같은 상대 경로로 맞는 결과 항목을 (자리, 경로, sha256) 집합으로 반환한다."""
+    """as-is 항목과 같은 상대 경로로 맞는 결과 항목을 (클래스패스나 웹, 경로, sha256) 집합으로 반환한다.
+    비교를 시작할 때 먼저 모아 두고, 이 결과 항목은 위치가 바뀐 다른 as-is 항목의 짝으로 다시 쓰지 않는다.
+    같은 경로가 없거나 클래스, web.xml이면 빈 집합이다."""
     kind, path = e.get("kind"), str(e.get("path") or "")
     # 같은 경로 규칙(``_found_by``)과 같은 기준인 cp_paths, web_paths로 판단한다
     if kind == "resource" and path in r.cp_paths:
@@ -1399,6 +1436,7 @@ def _found_by(e: dict[str, Any], r: ResultIndex, web_xml_registered: bool,
 
 
 def _folder(e: dict[str, Any]) -> str:
+    """빠진 항목을 묶어 보여 줄 폴더를 반환한다. 원래 파일의 폴더이고, 원래 파일을 모르면 모듈 폴더다."""
     src = str(e.get("source") or "")
     if src:
         return posixpath.dirname(src) or "."
@@ -1441,7 +1479,8 @@ def _rel(path: str) -> str:
 
 def upgrade_replaced_web_xml(upgrade: Any) -> frozenset[str]:
     """이번 실행의 프레임워크 업그레이드가 지우고 Spring Boot 설정으로 바꾼 ``web.xml``의 경로를 반환한다.
-    업그레이드가 없거나 적용되지 않았으면 빈 집합이다.
+    산출물 비교가 이 web.xml을 결과에서 빠진 파일로 세지 않도록 호출한다.
+    업그레이드가 적용되지 않았거나 지운 web.xml이 없으면 빈 집합이고, 결과에 없는 web.xml은 빠진 파일로 센다.
 
     `upgrade` is `RunReport.upgrade` (`UpgradeInfo`) or None. Only a record with `upgraded` true counts (a skipped
     upgrade has `upgraded=False`; a failed or rolled-back one leaves no record), and only its `removed` rows whose
@@ -1459,7 +1498,8 @@ FOUND_BY_REPLACED = "replaced-by-upgrade"
 
 def upgrade_replaced_files(upgrade: Any) -> frozenset[str]:
     """이번 실행의 프레임워크 업그레이드가 대신할 설정을 쓴 뒤 지운 파일(web.xml, dispatcher XML)의 경로를 반환한다.
-    업그레이드가 없거나 적용되지 않았으면 빈 집합이다.
+    산출물 비교와 인수인계 안내가 이 파일들을 잃어버린 파일이 아니라 일부러 바꾼 파일로 다룬다.
+    업그레이드가 적용되지 않았거나 지운 파일이 없으면 빈 집합이다.
 
     Every `removed` row of an applied `UpgradeInfo` (the upgrade removes a file only after writing what replaces
     it); `upgrade_replaced_web_xml` is the `web.xml` part of the same rows. Tree-relative paths."""

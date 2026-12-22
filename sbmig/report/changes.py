@@ -54,6 +54,8 @@ def _excluded(ws: Any, path: str) -> bool:
 
 
 def _decode(ws: Any, path: str, data: bytes) -> str:
+    """git이 출력한 파일 diff를 문자열로 바꾼다. UTF-8을 먼저 시도하고, 아니면 프로젝트에 있는 그 파일의 인코딩을 쓴다.
+    파일이 없거나 인코딩을 알 수 없으면 cp949로 읽는다. 읽지 못한 문자는 대체 문자로 바꾸고 예외를 던지지 않는다."""
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -129,6 +131,9 @@ def _try_files(t: Any) -> set[str]:
 
 
 def _notes_and_reasons(report: Any, clean: Any) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """바뀐 파일마다 보고서에 쓸 설명을 수정 루프의 기록에서 모은다. 최종 결과에 남은 시도만 본다.
+    (경로별 수정 내용, 경로별 수정 이유)를 반환한다. 내용은 LLM이 수정마다 남긴 메모이고, 이유는 케이스별 마지막 원인 분석이다.
+    수정 루프가 고치지 않은 파일은 두 dict에 없다."""
     notes: dict[str, list[str]] = {}
     reasons: dict[str, list[str]] = {}
     case_reason: dict[tuple[str, str], str] = {}        # (경로, 케이스)마다 최종 결과에 남은 마지막 시도의 원인 분석
@@ -255,7 +260,10 @@ def _as_uploaded(ws: Any, base_sha: str, files: list[tuple[str, str, Any, Any]]
 
 
 def port_source(value: Any) -> str:
-    """옮겨 쓴 클래스의 원본 경로를 검사해서 반환한다. 비었거나 절대 경로, ``..``, 역슬래시가 있으면 빈 문자열이다."""
+    """LLM이 옮겨 쓴 클래스의 원본 경로가 프로젝트 안의 상대 경로인지 확인하고 그대로 반환한다.
+    기록과 보고서가 이 경로로 원본 파일을 찾기 전에 호출한다.
+    프로젝트 안의 상대 경로로 볼 수 없으면 빈 문자열이고, 원본을 모르는 것으로 본다.
+    빈 값, 절대 경로, 역슬래시나 콜론이 있는 값, ``..``이나 빈 이름이 든 경로가 그렇다."""
     s = str(value or "").strip()
     if not s or s.startswith("/") or "\\" in s or ":" in s or any(p in ("", ".", "..") for p in s.split("/")):
         return ""

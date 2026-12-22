@@ -166,7 +166,8 @@ _COORD_MAX = 200                                  # 기록하는 좌표의 최�
 
 def _failed_goal_in_file(path: Path) -> tuple[str, str]:
     """로그 파일에서 첫 ``Failed to execute goal`` 줄과 그 뒤의 첫 ``dependency:`` 좌표를 찾는다.
-    없거나 읽지 못하면 빈 문자열을 반환한다.
+    컴파일 오류가 없는 빌드 실패를 한 줄로 설명할 때 쓴다. 좌표는 받지 못한 의존성의 이름이다.
+    없거나 읽지 못한 값은 빈 문자열이고, 호출한 쪽은 빌드 요약에서 오류 줄을 찾는다.
 
     Maven prints an unresolvable dependency on the lines after the goal line as `[ERROR] dependency: g:a:t:v (scope)`;
     only the coordinate (the first word) is kept."""
@@ -273,7 +274,8 @@ def _replace_root(text: str, root: str, by: str) -> str:
 
 
 def _header(line: str) -> bool:
-    """Maven 로그의 머리 줄(``COMPILATION ERROR :``, 빈 ``[ERROR]``, 안내 줄)이면 True를 반환한다."""
+    """Maven 로그의 머리 줄(``COMPILATION ERROR :``, 빈 ``[ERROR]``, 안내 줄)이면 True를 반환한다.
+    빌드 실패를 설명할 오류 줄을 고를 때, 원인을 알려 주지 않는 이런 줄은 건너뛴다."""
     body = line.removeprefix("[ERROR]").removeprefix("[FATAL]").strip()
     return (not body or body.rstrip(" :") in ("COMPILATION ERROR", "COMPILATION WARNING")
             or body.startswith(("To see the full stack trace", "Re-run Maven", "For more information",
@@ -363,7 +365,8 @@ def public_view(jdk: Any) -> dict[str, Any] | None:
 
 
 def public_attempts(jdk: Any) -> list[dict[str, Any]]:
-    """보고서 파일에 넣을 조치 전 빌드 시도 목록(메이저, 출처, 통과 여부, 첫 오류, 실행 폴더 기준 로그)을 반환한다."""
+    """보고서 파일에 넣을 조치 전 빌드 시도 목록(메이저, 출처, 통과 여부, 첫 오류, 실행 폴더 기준 로그)을 반환한다.
+    서버의 JDK 폴더 경로는 넣지 않는다. JDK 기록이 없거나 읽을 수 없거나, 기록된 시도가 없으면 빈 목록이다."""
     if jdk is None or record_problem(jdk):
         return []
     keys = ("major", "source", "ok", "ended", "error", "log")

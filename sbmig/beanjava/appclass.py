@@ -67,7 +67,10 @@ def unquote(literal: str) -> str:
 
 
 def read_locations(text: str) -> tuple[list[str], int]:
-    """``@ImportResource``의 위치 글자 목록과 글자로 읽지 못한 항목 수를 반환한다. 어노테이션이 없으면 빈 목록이다.
+    """애플리케이션 클래스가 ``@ImportResource``로 가져오는 XML 위치 목록과 읽지 못한 항목 수를 반환한다.
+    조사가 이 위치들에서 시작해 옮길 XML 파일을 찾는다.
+    빈 목록에 0이면 가져오는 XML이 없는 것으로 본다. 글이 너무 커서 읽지 않았을 때도 그렇다.
+    읽지 못한 항목이 있으면 모르는 위치가 있다는 뜻이다. 그때는 클래스를 고치지 않는다.
 
     Comments are removed first (literals kept). A list item that is not one string literal (a constant, a
     concatenation) counts as not read; so does a second ``@ImportResource``."""
@@ -88,12 +91,17 @@ def read_locations(text: str) -> tuple[list[str], int]:
 
 
 def _mentions_annotation(code: str) -> bool:
-    # 읽지 못한 꼴의 @ImportResource가 있으면 위치를 모른다
+    """소스 어딘가에 ``@ImportResource``가 있으면 True를 반환한다. 위치를 읽지 못했을 때 확인한다.
+    True면 읽을 수 없는 모양으로 쓴 것이라, 어떤 XML을 가져오는지 모른다고 봐야 한다."""
     return re.search(r"@\s*(?:[\w$]+\s*\.\s*)*ImportResource\b", code) is not None
 
 
 def shape_of(text: str, locations: list[str]) -> str:
-    """애플리케이션 클래스 글이 생성한 모양이면 그 이름(convert, template)을, 아니면 빈 문자열을 반환한다."""
+    """애플리케이션 클래스가 이 도구가 생성한 모양 그대로인지 확인한다. 모양을 알아야 위치를 안전하게 뺄 수 있다.
+    - ``convert``: 위치를 한 줄에 쓴 모양
+    - ``template``: 위치를 한 줄에 하나씩 쓴 모양
+    - 빈 문자열: 생성한 모양이 아니거나, 위치가 없거나, 글이 너무 크거나, 확인하다 실패했다
+    빈 문자열이면 이 클래스는 고치지 않고, 이 클래스가 가져오는 XML도 지우지 않는다."""
     try:
         if not locations or len(text) > MAX_APP_CHARS:
             return ""
@@ -108,7 +116,8 @@ def shape_of(text: str, locations: list[str]) -> str:
 
 
 def _template_block(lines: list[str]) -> tuple[int, int, list[str]] | None:
-    """템플릿 모양의 목록이면 (여는 줄, 닫는 줄, 리터럴 목록)을 반환한다. 아니면 None이다."""
+    """템플릿이 여러 줄로 쓴 ``@ImportResource`` 목록을 찾아 (여는 줄, 닫는 줄, 리터럴 목록)을 반환한다.
+    들여쓰기나 쉼표까지 템플릿과 같은 목록이 하나만 있지 않으면 None이다."""
     opens = [i for i, ln in enumerate(lines) if ln == "@ImportResource({"]
     if len(opens) != 1 or lines.count(IMPORT_LINE) != 1:
         return None
@@ -130,8 +139,9 @@ def _template_block(lines: list[str]) -> tuple[int, int, list[str]] | None:
 
 
 def remove_locations(text: str, shape: str, remove: set[str]) -> str | None:
-    """생성한 모양의 글에서 ``remove``에 든 위치를 뺀 글을 반환한다. 고칠 수 없으면 None이다.
-    목록이 비면 어노테이션과 그 import 줄을 뺀다."""
+    """지우는 XML의 위치(``remove``)를 ``@ImportResource`` 목록에서 뺀 클래스 글을 반환한다.
+    남는 위치가 없으면 어노테이션과 그 import 줄도 뺀다.
+    읽지 못한 항목이 있거나, 모양이 ``shape``와 다르거나, 고치다 실패하면 None이다. 그러면 편집 계획은 그 XML을 지우지 않는다."""
     try:
         locs, bad = read_locations(text)
         if bad or shape_of(text, locs) != shape or not shape:

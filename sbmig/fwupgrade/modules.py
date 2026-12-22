@@ -56,6 +56,8 @@ _STOP_CACHE: dict[tuple[str, ...], Any] = {}
 
 
 def _code_stop(names: tuple[str, ...]) -> Any:
+    """자바 소스에서 다음에 멈출 곳을 찾는 정규식을 반환한다. 주석과 문자열의 시작, 그리고 애너테이션 이름이다.
+    같은 이름 묶음의 정규식은 한 번만 만든다."""
     hit = _STOP_CACHE.get(names)
     if hit is None:
         alt = b"|".join(re.escape(n.encode("ascii", "ignore")) for n in names)
@@ -78,7 +80,8 @@ def safe_name(name: str) -> bool:
 
 
 def safe_coordinate(group_id: str, artifact_id: str) -> str:
-    """두 이름이 모두 안전하면 ``g:a``를 반환한다. 아니면 빈 문자열을 반환한다."""
+    """확인 항목에 쓸 ``groupId:artifactId``를 만든다.
+    둘 중 하나라도 항목에 쓸 수 없는 이름이면 빈 문자열이다. 그때는 항목에 좌표가 들어가지 않는다."""
     return f"{group_id}:{artifact_id}" if safe_name(group_id) and safe_name(artifact_id) else ""
 
 
@@ -161,14 +164,18 @@ class Tree:
         return out
 
     def defining_pom(self, path: str, name: str) -> str:
-        """속성 ``name``을 정의한 가장 가까운 pom 경로를 반환한다. 프로젝트 안에 없으면 빈 문자열이다."""
+        """속성 ``name``의 값을 정하는 pom의 경로를 반환한다. ``path``부터 부모로 올라가며 처음 만나는 pom이다.
+        버전이 ``${이름}``일 때 어느 pom을 고쳐야 하는지 찾는 데 쓴다.
+        이 pom과 프로젝트 안의 부모 pom에 그 속성이 없으면 빈 문자열이다. 프로젝트 밖의 부모가 정했을 수도 있다."""
         for p in self.chain(path):
             if name in self.poms[p].properties:
                 return p
         return ""
 
     def resolve(self, path: str, value: str) -> str:
-        """값의 ``${...}``를 ``path`` pom에서 보이는 속성으로 푼다. 다 풀지 못하면 빈 문자열을 반환한다."""
+        """pom에 쓰인 값의 ``${...}``를 ``path`` pom에서 보이는 속성으로 풀어 실제 값을 반환한다. Maven은 실행하지 않는다.
+        하나라도 풀지 못하면 빈 문자열이다. 프로젝트 밖의 부모가 정하거나 정의되지 않은 속성이라 값을 모른다.
+        받은 값이 비어 있거나, 속성이 서로를 펼쳐 값이 지나치게 길어질 때도 빈 문자열이다."""
         cur = (value or "").strip()
         if "${" not in cur:
             return cur
@@ -186,6 +193,7 @@ class Tree:
 # 파일 읽기 벽
 # ---------------------------------------------------------------------------
 def _local(el: Any) -> str:
+    """이름공간을 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     return etree.QName(el).localname if isinstance(getattr(el, "tag", None), str) else ""
 
 
@@ -200,17 +208,22 @@ def child(el: Any, name: str) -> Any:
 
 
 def children(el: Any, name: str) -> list[Any]:
-    """``el``의 자식 가운데 로컬 이름이 ``name``인 요소 목록을 반환한다."""
+    """``el``의 바로 아래 자식 가운데 이름이 ``name``인 요소를 모두 반환한다. ``el``이 None이면 빈 목록이다.
+    그래서 ``child``로 찾은 결과를 확인하지 않고 바로 넘겨도 된다."""
     return [c for c in el if _local(c) == name] if el is not None else []
 
 
 def text(el: Any, name: str) -> str:
-    """자식 요소 ``name``의 텍스트를 앞뒤 공백 없이 반환한다. 없으면 빈 문자열이다."""
+    """자식 요소 ``name``의 텍스트를 앞뒤 공백 없이 반환한다. ``<version>`` 같은 값을 읽는 데 쓴다.
+    요소가 없을 때와 비어 있을 때 모두 빈 문자열이다. 둘을 구분해야 하면 ``child``를 쓴다."""
     c = child(el, name)
     return (c.text or "").strip() if c is not None else ""
 
 
 def _rel_ok(rel: str, skip: set[str]) -> bool:
+    """pom이 가리키는 상대 경로를 따라가도 되면 True를 반환한다.
+    프로젝트 밖으로 나가는 경로, 절대 경로, 건너뛸 폴더(``skip``) 아래의 경로는 False다.
+    비었거나 역슬래시나 NUL 문자가 있는 경로도 False다."""
     if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel:
         return False
     parts = rel.split("/")
@@ -285,6 +298,7 @@ def parse_pom_bytes(raw: bytes) -> Any:
 
 
 def _max_xml(rules: Any) -> int:
+    """규칙 ``files.max_xml_kb``가 정한 XML 크기 상한을 바이트로 반환한다. 값이 잘못되면 4096KB로 본다."""
     try:
         kb = int(rules.get("files.max_xml_kb", 4096) or 4096)
     except (TypeError, ValueError):
@@ -297,6 +311,9 @@ def _skip(rules: Any) -> set[str]:
 
 
 def _read_one(tree: Tree, rel: str, rules: Any, module: bool) -> TreePom | None:
+    """pom 파일 하나를 읽어 좌표, 부모, 속성, 모듈 목록을 담는다. 프로필 안의 ``<modules>``도 함께 모은다.
+    읽지 못하면 None을 반환하고 ``tree.problems``에 이유를 남긴다. 호출하는 쪽은 그 pom 없이 계속한다.
+    ``module``이 False면 부모로만 찾아본 pom이다. 그런 pom은 파일이 없어도 문제로 남기지 않는다."""
     path, why = safe_file(tree.root, rel)
     if path is None:
         if module or why != "missing":
@@ -336,6 +353,7 @@ def _read_one(tree: Tree, rel: str, rules: Any, module: bool) -> TreePom | None:
 
 
 def _pom_path(base_dir: str, ref: str) -> str:
+    """``<module>``이나 ``<relativePath>``에 쓰인 값을 프로젝트 기준 pom 경로로 바꾼다. 폴더면 ``pom.xml``을 붙인다."""
     ref = ref.replace("\\", "/").strip()
     joined = posixpath.normpath(posixpath.join("" if base_dir == "." else base_dir, ref))
     if not joined.endswith(".xml"):
@@ -344,7 +362,9 @@ def _pom_path(base_dir: str, ref: str) -> str:
 
 
 def generated_rel(root: Path, generated_root: str) -> str:
-    """임시 루트 pom의 경로를 프로젝트 안의 상대 경로로 바꿔 반환한다. 루트의 ``pom.xml``이 아니면 빈 문자열이다."""
+    """접수가 만든 임시 루트 pom의 경로를 프로젝트 기준 상대 경로로 바꿔 반환한다. 절대 경로로 받아도 된다.
+    임시 루트 pom은 항상 루트의 ``pom.xml``이다. 값이 없거나 다른 파일이면 빈 문자열이다.
+    빈 문자열이면 임시 루트 pom이 없는 프로젝트로 보고 루트 pom도 일반 pom으로 읽는다."""
     value = (generated_root or "").strip().replace("\\", "/")
     if not value:
         return ""
@@ -512,12 +532,14 @@ class Framework:
         return self.official or group_id
 
     def moves(self, group_id: str) -> bool:
-        """이 groupId로 선언한 계열 요소를 공식 groupId로 옮겨야 하면 True를 반환한다."""
+        """이 groupId로 선언한 계열 의존성을 공식 groupId로 바꿔 써야 하면 True를 반환한다.
+        공식 groupId를 설정하지 않았으면 항상 False다. 그때는 선언된 groupId를 그대로 둔다."""
         return bool(self.official) and group_id != self.official
 
 
 def configured_group(rules: Any) -> str:
-    """규칙의 ``upgrade.group_id``(설정 upgrade.group_id가 덧씌운 값)를 반환한다. 없으면 빈 문자열이다."""
+    """사내 프레임워크가 공식으로 배포되는 groupId를 규칙의 ``upgrade.group_id``에서 읽는다. 설정이 덧씌우는 값이다.
+    빈 문자열이면 설정하지 않은 것이다. 그때는 프로젝트가 선언한 groupId만 프레임워크 계열로 보고 바꾸지 않는다."""
     if rules is None:
         return ""
     try:
@@ -527,6 +549,7 @@ def configured_group(rules: Any) -> str:
 
 
 def _safe_match(core_match: CoreMatch, g: str, a: str) -> bool:
+    """설정이 g:a를 프레임워크의 core 아티팩트로 인정하면 True를 반환한다. 확인하다 실패하면 False다."""
     try:
         return bool(core_match(g, a))
     except Exception:  # noqa: BLE001 - 설정 함수가 실패하면 맞지 않는 것으로 본다
@@ -534,14 +557,17 @@ def _safe_match(core_match: CoreMatch, g: str, a: str) -> bool:
 
 
 def family_prefixes(rules: Any) -> tuple[str, ...]:
-    """규칙의 ``upgrade.family_prefixes``를 반환한다. 없으면 빈 값이다."""
+    """프레임워크 계열 아티팩트 이름의 앞부분 목록을 규칙의 ``upgrade.family_prefixes``에서 읽는다.
+    pom에 core 아티팩트가 없는 프로젝트도 이 이름으로 프레임워크를 쓰는지 알아본다.
+    빈 튜플이면 core 아티팩트가 있는 프로젝트만 알아볼 수 있다."""
     if rules is None:
         return ()
     return tuple(sorted({p.strip() for p in rules.strs("upgrade.family_prefixes") if p.strip()}))
 
 
 def own_artifacts(tree: Tree) -> frozenset[tuple[str, str]]:
-    """프로젝트의 pom들이 만드는 아티팩트(groupId, artifactId)를 반환한다."""
+    """프로젝트의 pom들이 직접 만드는 아티팩트(groupId, artifactId)를 모아 반환한다.
+    프로젝트 모듈의 이름이 프레임워크처럼 생겨도 프레임워크로 보지 않으려고 쓴다."""
     return frozenset((tree.resolve(rel, tp.group_id), tree.resolve(rel, tp.artifact_id))
                      for rel, tp in tree.poms.items() if tp.artifact_id)
 
@@ -623,6 +649,8 @@ def family_deps(tree: Tree, rel: str, fw: Framework) -> list[FamilyDep]:
 # 모듈 내용 검사
 # ---------------------------------------------------------------------------
 class _Budget:
+    """모듈 하나를 검사할 때 더 볼 수 있는 폴더 항목 수를 담는 클래스. 여러 번의 순회가 함께 깎아 쓴다."""
+
     def __init__(self, n: int):
         self.n = n
 
@@ -654,6 +682,7 @@ def _walk_files(base: Path, skip: set[str], budget: _Budget, exts: tuple[str, ..
 
 
 def _head(path: Path, limit: int = _MAX_SCAN) -> bytes:
+    """파일을 앞에서 ``limit`` 바이트까지 읽는다. 읽지 못하면 빈 바이트다. 찾는 내용이 없는 파일로 본다."""
     try:
         with open(path, "rb") as fh:
             return fh.read(limit)
@@ -768,6 +797,7 @@ _POM_MAX_BYTES = 4096 * 1024        # pom 하나를 읽는 크기 상한. files.
 
 
 def _join(d: str, rel: str) -> str:
+    """모듈 폴더와 그 안의 경로를 잇는다. ``.``은 프로젝트 루트라 앞에 붙이지 않는다."""
     return rel if d == "." else f"{d}/{rel}"
 
 
@@ -783,6 +813,7 @@ WEB_APP_ARTIFACTS = (
 
 
 def _web_app_keys(rules: Any) -> tuple[set[str], tuple[str, ...]]:
+    """웹 애플리케이션이라고 볼 아티팩트 목록을 (``g:a`` 이름, groupId 전체를 뜻하는 ``g:``)로 나눠 반환한다."""
     keys = rules.strs("files.web_app_artifacts") or list(WEB_APP_ARTIFACTS)
     exact = {k for k in keys if not k.endswith(":")}
     groups = tuple(k for k in keys if k.endswith(":"))
@@ -811,6 +842,9 @@ def is_web_app(tree: Tree, rel: str, rules: Any, m: Module) -> bool:
 
 
 def _module_of(tree: Tree, rel: str, rules: Any, fw: Framework) -> Module:
+    """모듈 하나의 pom과 파일을 보고 업그레이드에 필요한 정보를 모은다.
+    web.xml의 위치, 이미 Boot 방식인지, 자바 패키지, JSP와 JSTL을 쓰는지, 프레임워크 의존성과 버전이다.
+    폴더가 아주 크면 ``_MAX_ENTRIES``까지만 본다. 읽지 못한 파일은 건너뛴다."""
     tp = tree.poms[rel]
     skip = _skip(rules)
     m = Module(pom=rel, dir=tp.dir, group_id=tp.group_id, artifact_id=tp.artifact_id, packaging=tp.packaging,
@@ -1034,6 +1068,7 @@ def module_family_version(tree: Tree, rel: str, fw: Framework, rules: Any) -> st
 
 
 def _lowest(versions: list[str]) -> str:
+    """가장 낮은 버전을 반환한다. 모르는 버전은 빼고 비교하고, 아는 버전이 하나도 없으면 빈 문자열이다."""
     best = ""
     for v in versions:
         if v and v != UNKNOWN_VERSION and (not best or parse_version(v) < parse_version(best)):
@@ -1042,6 +1077,7 @@ def _lowest(versions: list[str]) -> str:
 
 
 def _newest(versions: list[str]) -> str:
+    """가장 높은 버전을 반환한다. 버전이 하나도 없으면 빈 문자열이다."""
     best = ""
     for v in versions:
         if not v:

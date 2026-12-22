@@ -334,7 +334,8 @@ def build_target_args(profile: Optional[ProjectProfile], target: Optional[str]) 
 
 
 def _case_of_errors(errors: list[BuildError]) -> str:
-    """케이스 id가 없는 클러스터의 케이스 id를 첫 오류로 구해 반환한다. 구하지 못하면 빈 문자열이다."""
+    """오류 묶음에 케이스 id가 붙어 있지 않을 때 첫 오류의 서명으로 케이스 id를 구한다. KB와 기록에서 찾는 키다.
+    오류가 없거나 계산에 실패하면 빈 문자열이다. 케이스를 모르는 것으로 둔다."""
     if not errors:
         return ""
     try:
@@ -464,7 +465,8 @@ def _pom_key(path: str) -> str:
 
 
 def left_out_poms_fact(poms: Any) -> str:
-    """이번 실행에서 뺀 pom을 알리는 요청 줄을 만든다. 뺀 pom이 없으면 빈 문자열이다.
+    """이번 실행의 빌드에서 뺀 pom을 LLM에 알리는 줄을 만든다. 빌드와 상관없는 pom을 고치지 않게 하려는 것이다.
+    뺀 pom이 없으면 빈 문자열이고, 요청에 줄을 넣지 않는다.
 
     At most `LEFT_OUT_POMS_SHOWN` paths, then `and N more` (docs/INTERFACES.md "v2.1z-eq")."""
     names = [p for p in dict.fromkeys(_norm_path(str(x)) for x in (poms or [])) if p.strip()]
@@ -858,7 +860,9 @@ class VersionResolver:
 
     @property
     def chain(self) -> dict:
-        """재구성 뒤 캡처 대신 쓸 사내 부모 체인 정보를 반환한다. 처음 쓸 때 한 번 읽고, 읽지 못하면 빈 dict다."""
+        """사내 부모 체인이 관리하는 버전과 속성을 반환한다. 재구성 뒤의 effective pom 캡처가 없을 때 대신 쓴다.
+        처음 쓸 때 한 번만 읽는다.
+        빈 dict는 읽을 체인이 없거나 읽지 못했다는 뜻이다. 그때는 어떤 버전이 관리되는지 모르는 것으로 본다."""
         if self._chain is None:
             data: Any = None
             try:
@@ -870,7 +874,8 @@ class VersionResolver:
 
     @property
     def boot(self) -> dict:
-        """목표 Boot BOM이 관리하는 g:a별 버전을 반환한다. 처음 쓸 때 한 번 읽고, 읽지 못하면 빈 dict다."""
+        """목표 Boot BOM이 관리하는 g:a별 버전을 반환한다. 체인이 관리하지 않는 의존성의 버전을 고를 때 쓴다.
+        처음 쓸 때 한 번만 읽는다. 정보가 없거나 읽지 못하면 빈 dict이고, Boot BOM에서 버전을 고르는 단계를 건너뛴다."""
         if self._boot is None:
             data: Any = None
             try:
@@ -1555,7 +1560,8 @@ class BuildFixLoop:
         self.left_on_stop = self.stopped_by_request = True
 
     def _leave_on_time(self, pr: PhaseResult, phase: Phase, build_no: int, clusters: list[ErrorCluster]) -> None:
-        """실행 시간 한도로 수정 루프를 끝낼 때 기록을 남기고 남은 케이스를 차단한다."""
+        """실행 시간 한도(``loop.max_total_minutes``)를 넘어 수정 루프를 끝낼 때 호출한다.
+        플래그와 저널을 남기고, 고치지 못한 케이스를 모두 시간 부족으로 차단한다. 보고서에서 미해결 항목으로 보인다."""
         pr.notes.append("run time budget exhausted: stopping the build-fix loop")
         self._flag("time-budget-exhausted")
         self.ws.journal({"event": "budget_exhausted", "phase": phase.value, "kind": "time"})
@@ -3597,7 +3603,8 @@ class BuildFixLoop:
         return list(lines)
 
     def _artifact_id_of(self, rel: str) -> str:
-        """프로젝트 pom의 artifactId를 반환한다. 읽을 수 없으면 빈 문자열을 반환한다."""
+        """프로젝트 pom의 artifactId를 반환한다. LLM에 모듈 구성을 설명하는 줄에 모듈 이름으로 쓴다.
+        pom을 읽을 수 없거나 artifactId가 없으면 빈 문자열이다."""
         ed = self._pom_editor(rel)
         try:
             return str(ed.artifact_id() or "") if ed is not None else ""
@@ -4575,7 +4582,9 @@ class BuildFixLoop:
             return None
 
     def _line_classpath(self, module: Optional[str]) -> list[Path]:
-        """오류 줄 클래스를 찾을 classpath 항목을 반환한다. 실행에서 한 번만 구하고, 실패하면 빈 목록을 기억한다.
+        """오류가 난 줄에 쓰인 클래스가 어느 jar에 있는지 찾을 classpath 항목을 반환한다.
+        Maven을 실행해야 해서 실행에서 한 번만 구한다. 선언된 의존성과 번들 jar에서 못 찾았을 때 마지막으로 본다.
+        빈 목록은 classpath를 구하지 못했다는 뜻이다. 이 실행에서는 다시 시도하지 않는다.
 
         One resolution per run whatever its outcome (`locator.module_classpath`); a failure is remembered as
         "no classpath in this run" and never retried for the next candidate or error."""
@@ -4808,8 +4817,9 @@ class BuildFixLoop:
                 f"project, not a blocker")
 
     def _bundled_contradiction(self, c: ErrorCluster, reason: str) -> str:
-        """좌표나 라이브러리가 없다는 거절인데 없는 패키지를 프로젝트 안의 jar가 제공하면 그 정보를 반환한다.
-        아니면 빈 문자열을 반환한다."""
+        """LLM이 "라이브러리가 없어서 못 고친다"고 거절했을 때, 그 패키지를 가진 jar가 프로젝트 안에 있는지 확인한다.
+        있으면 그 jar를 알려 주는 문장을 반환한다. 호출하는 쪽은 이 문장으로 거절을 반박한다.
+        다른 이유의 거절이거나 그런 jar를 찾지 못했으면 빈 문자열이다."""
         if not re.search(r"(?i)coordinates|artifact|library|jar|좌표|라이브러리|아티팩트", reason or ""):
             return ""
         try:
@@ -5375,7 +5385,8 @@ class BuildFixLoop:
         return "parent chain" if self._reduced_scope() else "new parent chain"
 
     def _framework_keys(self) -> list[str]:
-        """이 프로젝트에서 찾은 프레임워크 아티팩트의 g:a 목록을 반환한다. 범위를 줄인 실행이 아니면 빈 목록이다."""
+        """이 프로젝트에서 찾은 프레임워크 아티팩트의 g:a 목록을 반환한다. 수정 루프는 이 좌표의 버전을 바꾸지 않는다.
+        프레임워크를 그대로 두거나 업그레이드하는 실행이 아니거나, 찾은 좌표가 없으면 빈 목록이다."""
         fw = getattr(self.profile, "framework", None)
         if not self._reduced_scope() or fw is None:
             return []
@@ -5401,7 +5412,8 @@ class BuildFixLoop:
             return False
 
     def _framework_label(self) -> str:
-        """사유 문장에 쓸 프레임워크 아티팩트 이름을 반환한다."""
+        """부모 pom을 찾지 못해 막힌 이유를 설명할 때 쓸 프레임워크 아티팩트 이름을 반환한다. 최대 3개다.
+        지킬 좌표가 없으면 분석 근거의 첫 아티팩트를, 그것도 없으면 일반적인 이름을 쓴다."""
         keys = self._framework_keys()
         if keys:
             return ", ".join(keys[:3])
@@ -5433,7 +5445,9 @@ class BuildFixLoop:
         return (str(getattr(u, "to_version", "") or ""), str(getattr(u, "boot_version", "") or ""))
 
     def _framework_libraries(self) -> list[str]:
-        """프레임워크 실행에서 그대로 둘 라이브러리 이름(``framework.runs_on``)을 반환한다. 아니면 빈 목록이다."""
+        """프레임워크가 필요로 해서 지우면 안 되는 라이브러리 이름(``framework.runs_on``)을 반환한다.
+        LLM 요청에 넣는다. 일반 노트가 이 라이브러리를 없애라고 하더라도 따르지 않게 한다.
+        프레임워크 실행이 아니거나, 설정에 이름이 없거나, 읽지 못하면 빈 목록이고, 노트를 그대로 쓴다."""
         try:
             from sbmig.analyze.framework_libs import kept_names
             return kept_names(self.profile, self.cfg)
@@ -5455,7 +5469,9 @@ class BuildFixLoop:
         return [*facts, line] if line else facts
 
     def _scope_facts(self) -> list[str]:
-        """프롬프트의 "Scope of this run" 절의 줄을 만든다. 범위를 줄인 실행이 아니면 빈 목록을 반환한다.
+        """프롬프트의 "Scope of this run" 절을 만든다. 이번 실행에서 LLM이 바꿔도 되는 것과 바꾸면 안 되는 것을 알린다.
+        - 프레임워크를 그대로 두는 실행과 업그레이드한 실행은 각각 다른 규칙과 프레임워크 아티팩트 목록을 넣는다
+        - 전체 이관이면 ``_conversion_facts``의 줄을 쓴다. 전환한 프로젝트가 아니면 빈 목록이고, 이 절을 넣지 않는다
 
         `FixContext.scope_facts` of a reduced run (≤ `SCOPE_FACTS_MAX_CHARS`): what the run does, one line per
         framework evidence (`framework artifact <g:a> <version> (<source>: <where>) — never change its version, never
@@ -5559,7 +5575,8 @@ class BuildFixLoop:
         return names, max(total, len(names))
 
     def _conversion_framework_keys(self, cv: Any) -> list[str]:
-        """전환이 옮기지 않은 프레임워크 아티팩트의 g:a 목록을 반환한다(``library`` 행 가운데 ``framework``)."""
+        """전환이 결과에 넣지 않은 프레임워크 아티팩트의 g:a 목록을 반환한다.
+        LLM에 "이 라이브러리는 목표에 없다"고 알리고, 시도가 다시 추가했는지 검사할 때 쓴다."""
         out: list[str] = []
         for row in list(getattr(cv, "own_left", None) or []):
             if isinstance(row, dict) and row.get("kind") == "library" and row.get("why") == "framework":
@@ -5957,6 +5974,10 @@ class BuildFixLoop:
         return True
 
     def _framework_guard_unsafe(self, pre: str, reported: list[str]) -> str:
+        """프레임워크를 그대로 두거나 업그레이드한 실행에서, 시도가 pom의 금지된 부분을 바꿨는지 시도 전과 비교한다.
+        프레임워크 아티팩트를 지우거나 버전을 바꾼 것, 새 버전으로 추가한 것, ``<parent>``를 바꾼 것을 찾는다.
+        찾으면 이유 문장을, 찾지 못하면 빈 문자열을 반환한다. 이유가 있으면 그 시도는 커밋하지 않고 되돌린다.
+        예외를 막지 않는다. 호출하는 쪽이 예외를 받아 시도를 거부한다."""
         from sbmig.restructure.pom_editor import PomEditError, PomEditor
         try:
             changed = list(self.ws.changed_files_since(pre)) if pre else []
@@ -6422,6 +6443,9 @@ class BuildFixLoop:
 
     def _fill_versions_unsafe(self, att: FixAttempt, c: ErrorCluster, res: ScriptRunResult, pre: str,
                               st: _Round | None) -> list[tuple[str, str, str, str]]:
+        """``_fill_versions``의 본문이다. 규칙은 그 docstring에 있다. 예외를 막지 않는다.
+        시도가 바꾼 pom에 버전을 채우거나 지우고 저장한다. 채운 (pom, g:a, 버전, 출처) 목록을 반환한다.
+        바꾼 pom이 없거나 채울 것이 없으면 빈 목록이다. 관리되는 버전이라 지운 것은 시도의 노트와 저널에만 남는다."""
         poms = [p for p in dict.fromkeys(_norm_path(f) for f in (res.changed_files or []) if f)
                 if PurePosixPath(p).name == "pom.xml" and self.ws.exists(p)]
         if not poms:
@@ -6788,7 +6812,9 @@ class BuildFixLoop:
         return applied
 
     def _version_targets(self, c: ErrorCluster) -> list[str] | None:
-        """누락 버전 케이스면 오류의 pom 목록을, 아니면 None을 반환한다. pom이 없으면 빈 목록이다."""
+        """LLM 없이 버전을 채우는 사전 시도(``sbmig-version``)를 이 케이스에 쓸 수 있는지 정한다.
+        의존성 버전이 빠졌다는 오류면 고칠 pom 목록을 반환한다. 오류에 pom 경로가 없으면 빈 목록이다.
+        다른 종류의 오류면 None이고, 이 사전 시도는 건너뛴다."""
         if not any(e.signature_generic == MISSING_VERSION_SIG for e in c.errors):
             return None
         return list(dict.fromkeys(_norm_path(e.file) for e in c.errors
@@ -7379,6 +7405,9 @@ class BuildFixLoop:
             return [], {}
 
     def _merge_conflict_hints_unsafe(self, att: FixAttempt, c: ErrorCluster) -> tuple[list[str], dict[str, str]]:
+        """``_merge_conflict_hints``의 본문이다. 예외를 막지 않는다.
+        재구성이 모듈을 합치다 버린 파일 가운데 이 오류와 관련된 것을 찾아 (참고 메모, 참고 파일 내용)을 만든다.
+        관련된 파일이 없으면 둘 다 비어 있다. 참고 파일의 수와 길이에는 상한이 있다."""
         lay = self.cfg.layout
         rp = getattr(self.profile, "root_pom", None)
         pname = (getattr(rp, "artifact_id", None) or getattr(self.profile, "name", "") or "")
@@ -7614,7 +7643,9 @@ def _name_list(names: list[str], shown: int, noun: str, total: Optional[int] = N
 
 
 def _classpath_rel(loc: str) -> str:
-    """``classpath:`` 위치에서 자원 폴더 안의 상대 경로를 반환한다. 패턴, ``${…}``, 다른 꼴이면 빈 문자열이다."""
+    """``classpath:`` 위치가 가리키는 파일의 자원 폴더 기준 상대 경로를 반환한다.
+    불러오는 XML을 시도가 지우거나 바꿨는지 검사하려고 위치를 파일로 바꿀 때 쓴다.
+    ``*`` 같은 패턴이나 ``${…}``가 있거나 ``classpath:``로 시작하지 않으면 빈 문자열이다. 파일 하나로 정할 수 없다."""
     loc = str(loc or "").strip()
     if not loc.startswith("classpath:"):
         return ""
@@ -7699,7 +7730,10 @@ def _carried_definition_losses(path: str, before: tuple, after: Optional[tuple])
 
 
 def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
-    """시도 전과 뒤의 XML 사실을 비교해 검사의 문장을 반환한다. 잃은 것이 없으면 빈 목록이다."""
+    """시도가 불러오는 XML에서 빈 정의나 ``<import>``를 없애거나 바꿨는지 확인한다.
+    ``before``와 ``after``는 ``_xml_facts``로 읽은 시도 전후의 값이다.
+    찾은 것마다 이유 문장을 반환한다. 문장이 있으면 업그레이드 실행의 검사가 그 시도를 거부한다. 없으면 빈 목록이다.
+    ``after``가 None이면 파일을 더 읽을 수 없는 것이고, 빈 정의를 없앤 것으로 본다."""
     if after is None:
         return [f"removed bean definitions from the imported XML file {path} (it can no longer be read)"]
     out: list[str] = []
@@ -7721,7 +7755,7 @@ def _xml_losses(path: str, before: tuple, after: Optional[tuple]) -> list[str]:
 
 
 def _string_literals(text: str) -> list[str]:
-    """글자열에서 큰따옴표 문자열 값을 순서대로 반환한다."""
+    """Java 코드 조각에서 큰따옴표 안의 값을 순서대로 꺼낸다. ``@ImportResource``가 불러오는 위치를 읽을 때 쓴다."""
     return [m.group(1) for m in _STRING_LITERAL_RE.finditer(text or "")]
 
 
@@ -7890,8 +7924,9 @@ def framework_via_suggestions(items: Iterable[Any], profile: Any, cfg: Any = Non
 
 
 def _major_delta(before: Optional[str], after: Optional[str]) -> str:
-    """as-is 버전과 관리 버전의 메이저가 다르면 메이저 변화 표시를 반환한다.
-    둘 중 하나를 모르거나 메이저가 같으면 빈 문자열을 반환한다.
+    """원래 쓰던 버전과 새로 관리되는 버전의 메이저가 다르면 그 변화를 괄호 표시로 반환한다.
+    LLM에 라이브러리 버전을 알리는 줄 끝에 붙인다. 메이저가 바뀌면 API가 달라졌을 수 있다는 단서다.
+    둘 중 하나를 모르거나 메이저가 같으면 빈 문자열이다.
 
     `" (major X → Y)"`."""
     from sbmig.build.depchanges import major_of
@@ -7978,7 +8013,8 @@ def _visible_in(errors: list[BuildError], build: BuildResult, real: list[BuildEr
 
 
 def _new_errors(errors: list[BuildError], prev: Counter) -> list[BuildError]:
-    """직전 빌드보다 늘어난 (위치, 서명) 오류를 새 오류로 반환한다."""
+    """직전 빌드에는 없던 오류만 골라낸다. 시도가 새 오류를 만들었는지 평가할 때 쓴다.
+    위치와 서명이 같은 오류를 같은 것으로 본다. 같은 오류가 전보다 늘었으면 늘어난 만큼만 새 오류다."""
     seen: Counter = Counter()
     out: list[BuildError] = []
     for e in errors:

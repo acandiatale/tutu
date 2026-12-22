@@ -175,7 +175,8 @@ def normalize_path(raw: str) -> tuple[Optional[str], Optional[str]]:
 
 
 def _strip_outer_fence(text: str) -> str:
-    """앞뒤 빈 줄과 바깥을 감싼 코드 펜스 하나를 지운 텍스트를 반환한다."""
+    """앞뒤 빈 줄과 바깥을 감싼 코드 펜스 하나를 지운 텍스트를 반환한다.
+    스크립트나 JSON만 달라고 해도 코드 펜스로 감싸서 답하는 모델이 있다. 내용을 읽기 전에 호출한다."""
     lines = text.split("\n")
     while lines and not lines[0].strip():
         lines.pop(0)

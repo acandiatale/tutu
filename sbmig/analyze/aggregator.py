@@ -123,6 +123,7 @@ class _Listings:
         return t if t is not None and posixpath.basename(t) == "pom.xml" and t in self.by_path else None
 
     def _targets(self, pom: str, mods: list[str]) -> list[str]:
+        """``<module>`` 원문 목록을 pom 경로 목록으로 바꾼다. 따라갈 수 없는 항목과 중복은 뺀다."""
         out: list[str] = []
         for m in mods:
             t = self.target(pom, m)
@@ -131,6 +132,8 @@ class _Listings:
         return out
 
     def _read(self, pom: str) -> tuple[list[str], list[tuple[str, list[str]]], list[tuple[str, list[str], bool]]]:
+        """pom 하나를 읽어 (본문이 가리키는 pom, 프로필별로 가리키는 pom, 프로필별 원문)을 반환한다.
+        한 번 읽은 결과는 저장해 두고 다시 쓴다. 읽지 못한 pom은 나열한 모듈이 없는 것으로 본다."""
         if pom not in self._cache:
             project = _read_project(self.ws, pom)
             if project is None:
@@ -143,9 +146,12 @@ class _Listings:
         return self._cache[pom]
 
     def main(self, pom: str) -> list[str]:
+        """본문 ``<modules>``가 가리키는 pom 경로를 반환한다. 프로필 안의 모듈은 넣지 않는다."""
         return list(self._read(pom)[0])
 
     def full(self, pom: str) -> list[str]:
+        """본문과 모든 프로필의 ``<modules>``가 가리키는 pom 경로를 중복 없이 반환한다.
+        프로필의 활성화 조건은 따지지 않는다."""
         main, profs, _raw = self._read(pom)
         out = list(main)
         for _pid, ts in profs:
@@ -153,9 +159,12 @@ class _Listings:
         return out
 
     def profiles(self, pom: str) -> list[tuple[str, list[str]]]:
+        """프로필마다 (프로필 id, 가리키는 pom 경로)를 반환한다. 따라갈 수 있는 모듈이 없는 프로필은 뺀다."""
         return self._read(pom)[1]
 
     def raw(self, pom: str) -> list[tuple[str, list[str], bool]]:
+        """프로필마다 (프로필 id, ``<module>`` 원문, activeByDefault 여부)를 반환한다.
+        경로로 바꾸지 않은 원문이라 따라갈 수 없는 모듈이 있는지 확인할 때 쓴다."""
         return self._read(pom)[2]
 
 
@@ -309,7 +318,9 @@ def _links_to(dep: GAV, target: PomInfo) -> bool:
 
 
 def _most_common(values: list[Optional[str]]) -> Optional[str]:
-    """치환되지 않은 ``${...}``와 빈 값을 빼고 가장 많이 나온 값을 반환한다."""
+    """치환되지 않은 ``${...}``와 빈 값을 빼고 가장 많이 나온 값을 반환한다.
+    집계 pom의 groupId와 version을 EAR이나 WAR pom에서 얻지 못했을 때 구성원 pom의 값으로 정하려고 쓴다.
+    쓸 수 있는 값이 하나도 없으면 None이고, 이때는 호출하는 쪽이 정해 둔 기본값을 쓴다."""
     vals = [v for v in values if v and "${" not in v]
     return Counter(vals).most_common(1)[0][0] if vals else None
 
@@ -346,7 +357,8 @@ class TopPom:
 
     @property
     def aggregates(self) -> bool:
-        """다른 pom을 모듈로 묶으면 True를 반환한다."""
+        """다른 pom을 모듈로 묶으면 True를 반환한다.
+        최상위 pom이 여럿일 때 전환 단계가 프로젝트를 대표하는 pom을 고르는 기준이다."""
         return self.reach > 1
 
 
@@ -365,6 +377,7 @@ def top_poms(ws: Any) -> list[TopPom]:
 
 
 def _sorted_tops(poms: list[PomInfo], extra: dict[str, list[str]] | None = None) -> list[PomInfo]:
+    """최상위 pom을 얕은 폴더부터, 같은 깊이면 경로 순으로 반환한다. 실행할 때마다 순서가 같다."""
     return sorted(_top_poms(poms, extra), key=lambda p: (p.path.count("/"), p.path))
 
 
@@ -396,6 +409,8 @@ def _leave_out_pom_only(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo
 
 
 def _has_root_pom(ws: Any, poms: list[PomInfo]) -> bool:
+    """프로젝트 루트에 ``pom.xml``이 있으면 True를 반환한다. 루트 집계 pom이 필요 없는 프로젝트를 가려낸다.
+    파싱하지 못한 루트 pom도 있는 것으로 센다. 파일을 확인하다 오류가 나도 True로 보고 아무것도 바꾸지 않게 한다."""
     exists = getattr(ws, "exists", None)
     try:
         if callable(exists) and exists("pom.xml"):
@@ -449,8 +464,10 @@ def plan_aggregator(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
 
 
 def _plan(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
-    """:func:`plan_aggregator`의 본체.
-    의존 관계 수집 -> 연결된 그룹 찾기 -> 의존 순서 정렬 -> 좌표와 이름 결정 순서로 계획한다."""
+    """:func:`plan_aggregator`의 본체. 루트 집계 pom에 무엇을 나열하고 어떤 좌표를 쓸지 정한다.
+    의존 관계 수집 -> 연결된 그룹 찾기 -> 의존 순서 정렬 -> 좌표와 이름 결정 순서로 계획한다.
+    만들 필요가 없거나 만들 수 없으면 None을 반환한다. 루트 pom이 이미 있거나, 묶을 pom이 없거나,
+    서로 의존하지 않는 앱이 섞여 있는 경우 등이다."""
     # 집계 pom은 루트 pom이 없을 때만 만든다
     if ws.exists("pom.xml"):
         return None
@@ -611,6 +628,7 @@ def _walk(starts: list[str], edges: Any, skip: set[str]) -> list[str]:
 
 
 def _folder(pom: str) -> str:
+    """pom이 있는 폴더를 반환한다. 루트의 pom이면 ``.``이다."""
     return posixpath.dirname(pom) or "."
 
 
@@ -691,7 +709,8 @@ def _same_reactor_coordinates(a: PomInfo, b: PomInfo) -> bool:
 
 
 def skipped_text(skipped: list[tuple[str, str]]) -> str:
-    """루트 집계 pom에 넣지 않은 pom을 ``<path> (<이유>)`` 형태로 쉼표로 잇는다."""
+    """좌표가 같아 루트 집계 pom에 넣지 않은 프로필 모듈의 pom을 ``<path> (<이유>)`` 형태로 쉼표로 잇는다.
+    집계 pom을 왜 그렇게 만들었는지 알리는 계획의 이유 문장 끝에 붙인다."""
     return ", ".join(f"{p} ({why})" for p, why in skipped)
 
 
@@ -808,7 +827,8 @@ def _marker_poms(ws: Any) -> list[str]:
 
 
 def _main_reach(ws: Any) -> set[str]:
-    """최종 루트 pom.xml이 본문 ``<modules>``로 닿는 폴더(그 pom들의 본문 ``<modules>``를 따라서)를 반환한다."""
+    """최종 루트 pom.xml에서 본문 ``<modules>``를 끝까지 따라가 만나는 모듈 폴더를 모두 반환한다.
+    프로필에만 있는 모듈은 넣지 않는다. 루트 pom이 없거나 읽지 못하면 빈 집합이고, 나열한 모듈이 없을 때도 같다."""
     return set(_main_listers(ws)[0])
 
 
@@ -841,7 +861,9 @@ def _main_listers(ws: Any) -> tuple[dict[str, str], dict[str, PomInfo]]:
 
 
 def _every_pom(ws: Any) -> dict[str, PomInfo]:
-    """트리의 pom을 모듈 복사본까지 모두 읽어 경로별로 돌려준다. 읽지 못하면 빈 dict다."""
+    """프로젝트의 pom을 모듈 복사본까지 모두 읽어 경로별로 반환한다. ``parse_poms``는 복사본을 빼고 주기 때문이다.
+    빌드에서 빠진 모듈이 이미 있는 모듈과 좌표가 같은지 비교할 때 쓴다.
+    읽지 못하면 빈 dict를 반환하고, 호출하는 쪽은 좌표가 같은 모듈이 없는 것으로 보고 계속한다."""
     try:
         from .pom_parser import _read_raw_poms, build_pom_infos
         return {p.path: p for p in build_pom_infos(_read_raw_poms(ws)[0])}
@@ -860,7 +882,9 @@ def _comparable(p: Optional[PomInfo]) -> Optional[tuple[str, str]]:
 
 
 def _same_coordinates(t: str, listers: dict[str, str], by_path: dict[str, PomInfo]) -> Optional[tuple[str, str]]:
-    """``t`` pom과 좌표가 같고 최종 루트가 닿는 pom이 있으면 (그 폴더, 그 폴더를 나열한 pom)을 돌려준다."""
+    """``t``와 ``groupId:artifactId``가 같은 pom이 최종 빌드에 이미 있으면 (그 폴더, 그 폴더를 나열한 pom)을 반환한다.
+    Maven은 좌표가 같은 모듈을 둘 다 빌드하지 못한다. 그래서 ``t``가 빌드에서 빠진 이유로 알린다.
+    그런 pom이 없거나 ``t``의 좌표를 알 수 없으면 None이다."""
     ga = _comparable(by_path.get(t))
     if ga is None:
         return None
@@ -1127,7 +1151,8 @@ class ReactorDuplicate:
 
 def _module_target(pom_rel: str, text: str) -> str | None:
     """``<module>`` 원문을 프로젝트 루트 기준의 pom 경로로 바꾼다.
-    ``${…}``, 빈 값, 프로젝트 밖을 가리키는 경로면 None을 반환한다."""
+    폴더를 쓴 모듈이면 그 폴더의 ``pom.xml``을 가리키는 것으로 본다. 파일이 실제로 있는지는 확인하지 않는다.
+    ``${…}``, 빈 값, 프로젝트 밖을 가리키는 경로면 None을 반환한다. 호출하는 쪽은 그 모듈을 따라가지 않는다."""
     t = (text or "").strip().replace("\\", "/").rstrip("/")
     if not t or "${" in t:
         return None

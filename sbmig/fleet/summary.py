@@ -237,7 +237,9 @@ def advisory_rows(state: FleetState) -> list[dict[str, Any]]:
 
 
 def advisory_section(state: FleetState) -> list[str]:
-    """``summary.md``의 라이브러리 권고 절을 만든다. 권고가 없으면 빈 목록을 반환한다."""
+    """``summary.md``의 라이브러리 권고 절을 만든다. 운영자가 여러 프로젝트에 걸친 지원 종료 라이브러리를 한 번에 본다.
+    권고마다 해당 프로젝트와, 교체된 수와 남아 있는 수, 알 수 없는 수를 표로 보여 준다.
+    원래 버전으로 고정한 의존성이 있는 프로젝트도 덧붙인다. 권고가 없으면 빈 목록이고 이 절을 쓰지 않는다."""
     rs = advisory_rows(state)
     if not rs:
         return []

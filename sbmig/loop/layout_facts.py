@@ -339,7 +339,9 @@ def after_bean_java(results: Iterable[Any], lines: list[str], deleted: Iterable[
 
 
 def bean_java_pinned(results: Iterable[Any]) -> dict[str, set[str]]:
-    """재구성이 담당 팀에 지우라고 알린 JNDI 데이터소스 빈을 legacy-config 복사본 경로마다 반환한다. 없으면 빈 dict다.
+    """재구성이 담당 팀에 "이 빈을 지우라"고 알린 JNDI 데이터소스 빈의 이름을 XML 경로별로 반환한다.
+    XML 빈 정의를 Java로 옮기는 단계가 이 빈은 XML에 남겨 둔다. 안내를 본 사람이 그 XML에서 빈을 찾기 때문이다.
+    경로는 결과의 ``legacy-config`` 복사본이다. 그렇게 알린 빈이나 그 복사본이 없으면 빈 dict다.
 
     The restructure's own record: `conversion_facts["jndi_beans"]` rows `"<id> (<copy path under the resources
     folder>)"` (`sbmig.restructure.legacy_apply`, the same fact the hand-over line "JNDI DataSource <id> has no JNDI

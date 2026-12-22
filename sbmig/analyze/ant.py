@@ -214,7 +214,8 @@ class AntProject:
 
 # ------------------------------------------------------------------------------------------------ 보조 함수
 def _local(tag: Any) -> str:
-    """네임스페이스를 뗀 태그 이름을 반환한다. 주석과 처리 지시문이면 빈 문자열을 반환한다."""
+    """네임스페이스를 뗀 태그 이름을 반환한다. build.xml의 작업 이름을 비교할 때 쓴다.
+    주석과 처리 지시문은 태그 이름이 없어 빈 문자열을 반환한다. 어떤 작업 이름과도 맞지 않아 건너뛰게 된다."""
     if not isinstance(tag, str):
         return ""
     return tag.rsplit("}", 1)[-1]
@@ -299,7 +300,8 @@ def parse_properties_text(text: str) -> dict[str, str]:
 
 
 def _unescape(s: str) -> str:
-    """.properties 값의 이스케이프 문자를 원래 문자로 바꾼다."""
+    """.properties의 키와 값에서 이스케이프 문자를 원래 문자로 바꾼다.
+    ``\\uXXXX``는 그 유니코드 문자로, ``\\t``, ``\\n`` 같은 표기는 제어 문자로 바꾼다. 그 밖에는 역슬래시만 뗀다."""
     if "\\" not in s:
         return s
     out: list[str] = []
@@ -321,7 +323,8 @@ def _unescape(s: str) -> str:
 
 
 def _decode(data: bytes) -> str:
-    """바이트를 utf-8, cp949, latin-1 순서로 시도해서 문자열로 바꾼다."""
+    """build.xml이 읽는 .properties 파일의 바이트를 문자열로 바꾼다. 파일에 인코딩 표시가 없어 차례로 시도한다.
+    utf-8, cp949 순서로 읽고 둘 다 실패하면 latin-1로 읽는다. latin-1은 항상 성공하므로 예외가 나지 않는다."""
     for enc in ("utf-8", "cp949"):
         try:
             return data.decode(enc)
@@ -536,7 +539,9 @@ class _AntReader:
         return joined, ""
 
     def path_entry(self, raw: str) -> ClasspathEntry:
-        """경로 하나를 클래스패스 항목으로 바꾼다."""
+        """build.xml에 쓰인 경로 하나를 클래스패스 항목으로 바꾼다. 이 항목으로 프로젝트의 jar를 찾는다.
+        jar나 zip 파일이면 ``jar``, 그 밖의 경로면 ``dir``이다.
+        프로젝트 기준 경로로 바꿀 수 없으면 ``outside``로 두고 원래 경로를 담는다."""
         rel, _why = self.rel(raw)
         if rel is None:
             return ClasspathEntry("outside", self.expand(raw))
@@ -1286,7 +1291,9 @@ def _final_name(ap: AntProject, packaging: str) -> str:
 
 
 def _covered(api: tuple, declared: list[tuple[str, set[str]]]) -> bool:
-    """선언한 의존성 중 하나가 그 컨테이너 API를 제공하면 True를 반환한다."""
+    """선언한 의존성 중 하나가 그 컨테이너 API(서블릿, JSP 같은 것)를 제공하면 True를 반환한다.
+    Ant는 톰캣의 lib으로 컴파일하므로 프로젝트에 이 API의 jar가 없을 수 있다.
+    False이고 소스가 그 API를 쓰면 호출하는 쪽이 provided 의존성을 pom에 추가한다."""
     ref, pkgs, _g, _a, _v, keys = api
 
     def provides(p: str) -> bool:
@@ -1311,6 +1318,11 @@ def synthesize_pom(ws: Any, cfg: Any, *, lookup: Any = None) -> PomSynthesis:
 
 
 def _synthesize(ws: Any, cfg: Any, lookup: Any) -> PomSynthesis:
+    """:func:`synthesize_pom`의 본체. build.xml을 읽어 같은 결과물을 만드는 pom.xml을 쓴다.
+    좌표와 Java 버전 결정 -> jar마다 Maven 좌표 찾기 -> 의존성 선언 -> pom.xml 쓰기 순서다.
+    좌표를 모르는 jar는 기본 설정에서 system scope로 선언한다.
+    소스에서 쓰지 않는 jar와 톰캣이 제공하는 API의 jar는 좌표를 모르면 선언하지 않는다.
+    만들 수 없는 프로젝트면 파일을 쓰지 않고 ``ok=False``와 ``error``를 반환한다."""
     intake = getattr(cfg, "intake", None)
     root = Path(ws.root)
     ap = describe_ant(ws)

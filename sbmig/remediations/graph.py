@@ -599,7 +599,9 @@ class _Holder:
             pass
 
     def vouch_problem(self, r: int) -> str:
-        """라운드 ``r``의 수정본을 빌드나 전달에 쓸 수 없는 이유를 반환한다. 쓸 수 있으면 빈 문자열이다.
+        """라운드 ``r``의 수정본을 빌드나 전달에 쓸 수 없는 이유를 반환한다. 빈 문자열이면 써도 된다.
+        제안을 적용하다가 파드가 끝나면 수정본이 반만 만들어져 있을 수 있다. 재개한 실행이 그것을 가려낸다.
+        이유가 있으면 빌드 단계는 적용 단계로 돌아가 ``accepted/``에서 수정본을 다시 만들게 한다.
 
         "" when the candidate exists, its completeness marker names exactly the state's `applied` of round `r`, and the
         marker carries the sha256 of `rounds/<r>/expected.json`, which names the same round and `applied` and lists
@@ -902,7 +904,10 @@ class _Holder:
         return str(getattr(self.rcfg, "file_components", "report") or "report")
 
     def files(self, scan: ScanResult) -> list[Any]:
-        """report 모드에서 보고서에만 싣는 파일 컴포넌트 항목을 반환한다. count 모드면 빈 목록을 반환한다."""
+        """검사 결과에서 파일 컴포넌트 항목(라이브러리가 아니라 파일에 대해 나온 항목)을 골라 반환한다.
+        report 모드에서 보고서에만 싣고 성공 판단에는 넣지 않는다.
+        count 모드면 이 항목도 라이브러리처럼 조치 대상으로 세므로 빈 목록이다.
+        report 모드의 빈 목록은 항목이 없거나 파일 검사가 끝나지 않았다는 뜻이다. ``file_complete``로 구분한다."""
         return split_files(list(scan.findings), self.file_mode)[1]
 
     # -- action codes (remediation.ignore_actions)
@@ -1077,6 +1082,10 @@ class _Holder:
 
 # ---------------------------------------------------------------------------- nodes
 def _baseline_build(h: _Holder) -> str | None:
+    """첫 단계. 아무것도 고치지 않은 프로젝트를 빌드해 조치 전에도 빌드되는지 확인한다.
+    먼저 Maven 준비 상태와 거부해야 할 pom이 있는지 본다. 올린 그대로의 JDK로 실패하면 서버 JDK로 한 번 더 빌드한다.
+    빌드가 통과하면 조치 전 검사로 넘어간다. 실패하면 조치를 끝낸다.
+    이관에서 이미 실패를 받아들인 실행이면 오류 수를 기록하고 계속한다. 시간 초과처럼 결론이 없는 빌드는 받아들이지 않는다."""
     st, c = h.state, h.c
     problems = list(c.maven.readiness())
     if problems:
@@ -1156,7 +1165,7 @@ def minutes_text(minutes: float) -> str:
 
 
 def _timeout_seconds(h: _Holder) -> float:
-    """빌드 한 번의 제한 시간(초)을 반환한다."""
+    """빌드 한 번의 제한 시간(초)을 반환한다. 시간 초과로 끝난 빌드를 설명하는 문장에 쓴다."""
     return float(getattr(h.cfg.remediation, "build_timeout_minutes", 0) or 0) * 60.0
 
 
@@ -1267,7 +1276,8 @@ def _both_jdks_failed(jdk: Any, minutes: float = 0.0) -> str:
 
 
 def _read_log(h: _Holder, outcome: Any) -> str:
-    """빌드 결과의 로그 파일(실행 폴더 기준 경로)을 읽는다. 없으면 빈 문자열을 반환한다."""
+    """빌드 결과에 기록된 로그 파일을 읽는다. 빌드 오류를 세거나 조치 전 빌드와 비교할 때 쓴다.
+    로그가 없거나 읽지 못하면 빈 문자열이고, 호출하는 쪽은 로그에서 알아낼 것이 없는 것으로 본다."""
     try:
         p = h.paths.root / str(outcome.log or "")
         return p.read_text(encoding="utf-8", errors="replace") if outcome.log and p.is_file() else ""
@@ -1276,6 +1286,10 @@ def _read_log(h: _Holder, outcome: Any) -> str:
 
 
 def _baseline_scan(h: _Holder) -> str | None:
+    """조치 전 프로젝트를 취약점 점검 시스템에 올려 검사한다. 이 결과로 무엇을 조치할지 정한다.
+    같은 파일을 이미 끝까지 검사했으면 다시 올리지 않고 저장한 결과를 쓴다.
+    조치할 항목이 있으면 인벤토리 단계로 간다. 없으면 원본을 그대로 결과 ZIP으로 정하고 평가 단계로 간다.
+    검사가 끝나지 않았으면 0건으로 보지 않고 미완료로 끝낸다. 검사한 파일이 올린 파일과 다르면 실패로 끝낸다."""
     st, p = h.state, h.paths
     # 업로드에서 빌드 산출물을 뺐으면 accepted/를 묶은 검사용 ZIP을, 아니면 원본 ZIP을 올린다
     zip_path, sha = h.scan_source()
@@ -1331,6 +1345,9 @@ def _stored_baseline(h: _Holder, sha: str) -> ScanResult | None:
 
 
 def _inventory(h: _Holder) -> str | None:
+    """취약한 라이브러리마다 어느 pom의 무엇이 그 버전을 정하는지 알아낸다. 라운드의 첫 단계다.
+    Maven이 해석한 의존성과 최신 점검 결과를 맞춰 ``inventory.json``에 쓰고 계획 단계로 간다.
+    의존성 해석이나 점검 결과가 온전하지 않으면 추측하지 않고 미완료로 끝낸다."""
     st, c, p = h.state, h.c, h.paths
     r = max(st.round, 1)
     st.round = r
@@ -1367,6 +1384,7 @@ def _current_policy_hash(h: _Holder) -> str:
 
 
 def _residual_key(x: Residual) -> tuple[str, str, str, str]:
+    """조치하지 못한 항목이 같은 것인지 비교하는 키를 만든다. 키가 같은 항목은 보고서에 한 번만 나오도록 합친다."""
     # 규칙 3b로 되돌린 항목은 같은 되돌림끼리만 합친다. 다른 항목과 합치면 그 표시와 문장을 잃는다
     return (ga_key(x.ga), version_key(x.version), x.reason, str((x.facts or {}).get("put_back", "")))
 
@@ -1408,7 +1426,9 @@ def _ineffective_key(p: Proposal) -> tuple[str, ...]:
 
 
 def _inventory_items(h: _Holder, r: int) -> dict[tuple[str, str], Any]:
-    """라운드의 인벤토리 항목을 (g:a, 버전) 비교 키로 묶은 dict를 반환한다. 파일이 없으면 빈 dict를 반환한다."""
+    """라운드의 인벤토리 항목을 (g:a, 버전) 비교 키로 찾을 수 있게 dict로 반환한다.
+    적용하지 못하거나 되돌린 제안을 조치하지 못한 항목으로 남길 때 출처와 모듈을 여기서 가져온다.
+    인벤토리 파일이 없으면 빈 dict이고, 그 항목은 제안에 있는 정보만으로 만든다."""
     data = read_json(h.paths.round_dir(r) / "inventory.json")
     if not isinstance(data, dict):
         return {}
@@ -1420,6 +1440,10 @@ def _inventory_items(h: _Holder, r: int) -> dict[tuple[str, str], Any]:
 
 
 def _plan(h: _Holder) -> str | None:
+    """인벤토리를 보고 어떤 라이브러리를 어느 버전으로 올릴지 정해 ``plan.json``에 쓴다.
+    재개한 실행이고 소스와 정책이 그대로면 이미 만든 계획을 다시 쓴다.
+    앞에서 효과가 없었거나 빌드를 깨뜨려 되돌린 제안은 다시 제안하지 않는다.
+    적용할 제안이 있으면 적용 단계로, 없으면 평가 단계로 간다."""
     st, c, p = h.state, h.c, h.paths
     r = st.round
     rs = h.round_state(r)
@@ -1504,6 +1528,9 @@ def _not_again(h: _Holder, r: int, plan: RoundPlan) -> None:
 
 
 def _apply(h: _Holder) -> str | None:
+    """프로젝트를 복사한 수정본을 새로 만들고 계획의 버전 변경을 pom에 적용한다. 원본 폴더는 건드리지 않는다.
+    적용하지 못한 제안은 직접 확인할 항목으로 남긴다. 하나도 적용하지 못했으면 평가 단계로 간다.
+    적용한 뒤 버전 글 말고 다른 것이 바뀌었는지 확인한다. 바뀌었으면 수정본을 버리고 실패로 끝낸다."""
     st, c, p = h.state, h.c, h.paths
     r = st.round
     rs = h.round_state(r)
@@ -1662,7 +1689,9 @@ def _baseline_errors_only(h: _Holder, r: int, outcome: Any, cand: Path) -> bool:
 
 
 def _new_errors_text(cmp: dict[str, Any]) -> str:
-    """수정본 빌드에 새로 생긴 오류를 알리는 영어 문장을 만든다. 비교하지 않았으면 빈 문자열을 반환한다."""
+    """수정본 빌드가 조치 전 빌드와 다르게 실패했다고 알리는 영어 문장을 만든다. 실패 메시지 앞에 붙인다.
+    새 오류가 있으면 그 수와 앞의 몇 개를, 없으면 비교 결과가 다른 까닭을 쓴다.
+    조치 전 빌드가 통과한 실행처럼 비교하지 않은 경우에는 빈 문자열이라 아무것도 붙지 않는다."""
     if not cmp:
         return ""
     new = list(cmp.get("new") or [])
@@ -1723,6 +1752,10 @@ def _build(h: _Holder) -> str | None:
 
 
 def _build_round(h: _Holder) -> str | None:
+    """수정본을 빌드하고, 라이브러리 버전이 계획대로 바뀌었는지 확인한 뒤 이 라운드의 결과로 확정한다.
+    수정본이 온전한지 알 수 없거나 되돌려 본 제안을 다시 적용해야 하면 적용 단계로 돌아가 다시 만든다.
+    효과가 없던 override만 문제면 라운드에 한 번만 그것을 빼고 다시 빌드한다.
+    그 밖에 계획과 다르면 수정본을 버리고 실패로 끝낸다."""
     st, c, p = h.state, h.c, h.paths
     r = st.round
     rs = h.round_state(r)
@@ -2263,7 +2296,9 @@ def fix_loop_seconds(h: _Holder, first: Any) -> float:
 
 
 def _fix_time(h: _Holder, first: Any) -> tuple[float, float | None, float]:
-    """수정 루프의 시간 한도(초), 실행의 남은 시간(없으면 None), 남겨 둘 시간(초)을 반환한다."""
+    """빌드 오류 수정 루프를 얼마나 실행할 수 있는지 정하는 값 셋을 초 단위로 반환한다.
+    차례로 루프의 시간 한도, 실행 전체의 남은 시간(한도가 없으면 None), 남겨 둘 시간이다.
+    루프 뒤의 일을 마칠 수 있도록 앞선 빌드 시간의 두 배를 남겨 둔다. 정해진 최소 시간보다 짧으면 최소 시간이다."""
     cap = float(getattr(h.rcfg, "fix_loop_max_minutes", 30) or 30) * 60.0
     bb = h.state.baseline_build
     reserve = max(FIX_RESERVE_MIN_SECONDS, 2.0 * float(getattr(first, "seconds", 0.0) or 0.0),
@@ -2381,7 +2416,8 @@ def _keep_first_loop(h: _Holder, r: int, work: Path) -> None:
 
 
 def _first_loop_token(h: _Holder, r: int, work: Path) -> bool:
-    """``fixloop/``이 되돌리기 전에 실행한 루프의 폴더이면 True를 반환한다."""
+    """남아 있는 수정 루프 폴더가 제안을 되돌리기 전에 실행한 루프의 것이면 True를 반환한다.
+    그 루프의 결과는 이미 버렸다. 재개한 실행이 이 폴더를 새 루프의 결과로 잘못 쓰지 않게 한다."""
     if work.is_symlink() or not work.is_dir():
         return False
     data = read_json(work / LOOP_FILE)
@@ -2865,23 +2901,27 @@ def _drop_ineffective(h: _Holder, r: int, applied: list[Proposal], drop: list[Pr
 
 
 def planner_taken_back() -> str:
-    """planner가 되돌린 제안을 알아보는 rejected 키의 첫 값을 반환한다."""
+    """계획을 만들 때 넘기는 제외 목록에서 '빌드를 깨뜨려 되돌린 버전'을 표시하는 값을 반환한다.
+    이 표시가 붙은 버전은 다음 라운드에서 다시 제안하지 않는다."""
     from .planner import TAKEN_BACK
     return TAKEN_BACK
 
 
 def _no_hint_applied(h: _Holder, r: int) -> list[Proposal]:
-    """이 라운드에 적용한 제안 가운데 힌트 없이 고른 버전(``no_hint``)의 제안을 반환한다."""
+    """이 라운드에 적용한 제안 가운데 쓸 수 있는 패치 버전 정보 없이 새 릴리스로 고른 것(``no_hint``)을 반환한다.
+    추측으로 고른 버전이라 빌드가 실패하면 이 제안들만 되돌리고 다시 빌드할 수 있다."""
     return [x for x in _applied_proposals(h, r) if RISK_NO_HINT in x.risks]
 
 
 def _no_hint_loop_first(h: _Holder) -> bool:
-    """힌트 없이 고른 버전으로 빌드가 실패했을 때 수정 루프를 먼저 실행하는 설정인지 확인한다."""
+    """패치 버전 정보 없이 고른 버전으로 빌드가 실패했을 때 무엇을 먼저 할지 설정에서 읽는다.
+    True면 수정 루프로 빌드 오류를 먼저 고쳐 보고, False면 바로 그 버전을 되돌린다."""
     return bool(getattr(h.rcfg, "no_hint_fix_loop", True))
 
 
 def _set_aside_pending(rs: RoundState) -> bool:
-    """되돌리기 전 루프의 결과를 버린 뒤 아직 되돌리지 않았으면 True를 반환한다."""
+    """수정 루프의 결과는 버렸지만 제안은 아직 되돌리지 않은 상태면 True를 반환한다.
+    그 사이에 중단된 실행을 재개할 때, 수정 루프를 다시 실행하지 않고 되돌리는 단계로 바로 가려고 확인한다."""
     return bool(rs.fix_discarded) and rs.fix_discarded[-1].reason == R_FIX_TAKEN_BACK
 
 
@@ -3066,6 +3106,7 @@ class _Hit:
         self.case, self.x, self.v, self.error, self.same, self.rest = case, x, v, error, same, rest
 
     def __bool__(self) -> bool:
+        """되돌릴 수 있는 제안이 하나라도 있으면 True다."""
         return bool(self.same or self.rest)
 
 
@@ -3157,15 +3198,18 @@ def _book(h: _Holder, r: int) -> dict[str, Any]:
 
 
 def _write_book(h: _Holder, r: int, book: dict[str, Any]) -> None:
+    """라운드의 시도 기록을 파일에 쓴다. 중단됐다가 재개해도 시도 횟수를 이어서 센다."""
     write_json_atomic(h.paths.round_dir(r) / STRANDS_BOOK, book)
 
 
 def _hit_key(hit: "_Hit") -> str:
+    """시도 기록에서 아티팩트 하나를 가리키는 키(``g:a|버전``)를 만든다. 아티팩트마다 시도 횟수를 센다."""
     return f"{ga_key(hit.x)}|{version_key(hit.v)}"
 
 
 def _bound_reached(h: _Holder, r: int, hit: "_Hit", book: dict[str, Any]) -> str:
-    """시도의 상한에 닿았으면 그 상한의 이름을 반환한다. 아니면 빈 문자열이다.
+    """제안을 되돌리고 다시 빌드하는 일을 더 해도 되는지 본다. 끝없이 반복하지 않게 하는 상한이다.
+    상한에 이르렀으면 어느 상한인지 문장으로 반환한다. 빈 문자열이면 더 해 봐도 된다.
 
     Fix list 4, J1 rule 3 (does not rely on rules 1 and 2): at most `TRIES_PER_ARTIFACT` tries whose build this run
     saw per stranded artifact (`tries`, counted when a try is settled or undone and for a final step); at most as
@@ -3184,7 +3228,8 @@ def _bound_reached(h: _Holder, r: int, hit: "_Hit", book: dict[str, Any]) -> str
 
 
 def _trial_proposals(h: _Holder, r: int) -> list[Proposal]:
-    """이 라운드에서 되돌려 보는 중인 제안(``D_STRANDS_TRIAL``)을 계획 순서로 반환한다."""
+    """이 라운드에서 시험 삼아 되돌려 둔 제안(``D_STRANDS_TRIAL``)을 계획 순서로 반환한다.
+    다음 빌드의 결과를 보고 되돌린 것을 확정하거나 다시 적용한다."""
     plan = h.load_plan(r)
     return [x for x in (plan.proposals if plan else []) if x.decision == D_STRANDS_TRIAL]
 
@@ -3194,6 +3239,7 @@ def _trial_ids(h: _Holder, r: int) -> set[str]:
 
 
 def _is_trial(x: Residual) -> bool:
+    """시험 삼아 되돌린 제안 때문에 임시로 남긴 항목이면 True를 반환한다. 확정되기 전에는 없어질 수 있다."""
     return (x.facts or {}).get("trial") == "true"
 
 
@@ -3215,7 +3261,8 @@ def _settle_trial(h: _Holder, r: int) -> None:
 
 
 def _trial_matches(h: _Holder, hit: _Hit) -> bool:
-    """되돌려 본 제안이 지금 실패와 같은 아티팩트(같은 g:a와 목표 버전) 때문이었으면 True를 반환한다."""
+    """되돌려 본 제안이 지금 실패와 같은 아티팩트(같은 g:a와 목표 버전) 때문이었으면 True를 반환한다.
+    True면 되돌려도 같은 실패가 남은 것이다. False면 앞의 실패는 없어졌으므로 되돌린 것을 확정한다."""
     return any(_is_trial(x) and ga_key(x.facts.get("stranded", "")) == ga_key(hit.x)
                and (not hit.v or version_key(x.facts.get("target", "")) == version_key(hit.v))
                for x in h.state.residuals)
@@ -3430,7 +3477,8 @@ def _judge_settled(h: _Holder, r: int, cand: Path, outcome: Any) -> tuple[str | 
 
 
 def _settle_counted(h: _Holder, r: int) -> None:
-    """되돌려 본 시도를 확정하고, 그 시도를 결과를 본 시도로 센다."""
+    """시험 삼아 되돌린 제안을 확정하고 아티팩트별 시도 횟수를 하나 늘린다.
+    되돌린 뒤의 빌드가 통과했거나 앞의 실패가 없어졌을 때 호출한다. 되돌려 본 제안이 없으면 아무것도 하지 않는다."""
     keys = {f"{ga_key(x.facts.get('stranded', ''))}|{version_key(x.facts.get('target', ''))}"
             for x in h.state.residuals if _is_trial(x)}
     if not keys and not _trial_ids(h, r):
@@ -3488,7 +3536,8 @@ def _keep_try_log(h: _Holder, r: int) -> str:
 
 
 def _put_back_ids(x: Residual) -> list[str]:
-    """규칙 3b의 조치하지 못한 항목이 어느 제안을 되돌린 것인지(facts ``put_back``)를 반환한다."""
+    """조치하지 못한 항목이 어느 제안을 되돌려서 생겼는지 제안 ID로 반환한다(facts ``put_back``).
+    다른 아티팩트를 찾지 못하게 만들어 되돌린 제안의 항목에만 있다. 그 밖의 항목이면 빈 목록이다."""
     f = x.facts or {}
     if f.get("why") != "strands_artifact":
         return []
@@ -3589,7 +3638,9 @@ def _failed_target(h: _Holder, outcome: Any) -> str | None:
 
 
 def _in_target(p: Proposal, target: str) -> bool:
-    """제안의 수정 pom이나 모듈 가운데 하나라도 빌드 대상 폴더 안에 있으면 True를 반환한다."""
+    """제안이 고친 pom이나 모듈 가운데 하나라도 빌드 대상 폴더 안에 있으면 True를 반환한다.
+    빌드 대상이 여럿일 때 실패한 대상과 상관없는 제안을 되돌리지 않으려고 확인한다.
+    ``target``이 빈 문자열이면 어느 대상이 실패했는지 모르는 것이라 항상 False다."""
     if not target:
         return False
     if target == ".":
@@ -3613,7 +3664,9 @@ _HELP_TAIL = re.compile(r"\s*->\s*\[Help \d+\]\s*$")
 
 
 def _newest_listed(h: _Holder, ga: str) -> str:
-    """버전 소스가 주는 ``ga``의 목록에서 가장 새 릴리스를 반환한다. 목록을 얻지 못하면 빈 문자열이다."""
+    """저장소에 있는 ``ga``의 버전 중 가장 새 릴리스를 반환한다.
+    새 버전이 없는 아티팩트 때문에 제안을 되돌렸을 때, 어디까지 나와 있는지 사유에 함께 쓴다.
+    목록을 얻지 못하거나 릴리스가 없으면 빈 문자열이고 사유에서 그 부분을 뺀다."""
     from .planner import _newest_release
     g, _, a = ga.partition(":")
     try:
@@ -3624,7 +3677,9 @@ def _newest_listed(h: _Holder, ga: str) -> str:
 
 
 def _items_behind(h: _Holder, r: int, p: Proposal) -> list[Any]:
-    """부모나 BOM을 올린 제안이 고치려던 인벤토리 항목(같은 취약점 ID를 가진 항목)을 반환한다. 없으면 빈 목록이다.
+    """부모나 BOM을 올린 제안이 실제로 고치려던 취약한 라이브러리를 인벤토리에서 찾아 반환한다.
+    그 제안을 되돌리면 부모나 BOM이 아니라 이 라이브러리들이 조치하지 못한 항목으로 남는다.
+    빈 목록이면 찾지 못한 것이고, 제안 자체를 남은 항목으로 기록한다.
 
     Fix list 1, F3: the residual of a put-back parent / BOM raise is the item behind its `finding_ids`, as a proposal
     that was never made would leave it."""
@@ -3754,6 +3809,9 @@ def ivas_project_name(h: _Holder, label: str) -> str:
 
 
 def _rescan(h: _Holder) -> str | None:
+    """확정한 결과 ZIP을 취약점 점검 시스템에 다시 올려 취약점이 없어졌는지 검사하고 평가 단계로 간다.
+    검사한 파일이 결과 ZIP과 한 바이트라도 다르면 결과를 믿을 수 없으므로 실패로 끝낸다.
+    검사가 끝나지 않았으면 미완료로 끝낸다. None이면 검사가 확인 대기로 멈춘 것이다."""
     st, p = h.state, h.paths
     r = st.round
     label = f"final-r{r}"
@@ -3778,6 +3836,10 @@ def _rescan(h: _Holder) -> str | None:
 
 
 def _evaluate(h: _Holder) -> str | None:
+    """마지막 검사 결과를 보고 한 라운드를 더 할지, 성공이나 미완료로 끝낼지 정한다.
+    - 취약점이 남았고 이번 라운드를 확정했고 라운드가 남았으면 인벤토리 단계로 돌아간다
+    - 빌드, 검사, 결과 ZIP에 문제가 없고 남은 항목도 없으면 성공이다
+    - 하나라도 걸리면 미완료이고, 걸린 이유를 모두 기록한다. 첫 번째가 대표 이유다"""
     st = h.state
     final = h.load_scan(st.final_scan)
     complete = final is not None and final.complete
@@ -3840,6 +3902,8 @@ TOLERATED_HEAD = "the project did not build before the remediation either"
 
 def tolerated_message(st: RemediationState) -> str:
     """조치 전 빌드 실패를 받아들인 실행의 결과를 설명하는 영어 문장을 만든다.
+    버전을 바꿨는지, 바꿨다면 그 변경을 빌드로 확인했는지에 따라 문장이 다르다.
+    빌드로 확인하지 못했으면 원래 있던 오류에서 멈췄고 새 오류는 없었다고 알린다.
 
     The English sentence of a run whose failed baseline build was tolerated: the baseline's error count, whether
     versions were changed and scanned again, that no build confirmed them, and what the comparison showed."""
@@ -3856,6 +3920,8 @@ def tolerated_message(st: RemediationState) -> str:
 
 
 def _report(h: _Holder) -> str | None:
+    """마지막 단계. 결과가 무엇이든 보고서(``report.md``, ``report.json``)를 쓴다.
+    도중에 끝난 수정 루프가 있으면 그 LLM 사용량을 먼저 정리해 보고서에 넣는다."""
     from . import report as report_mod  # report.py는 그래프에서만 쓰므로 여기서 import한다
     for rs in list(h.state.rounds):
         # 빌드 노드를 다시 거치지 않고 끝난 실행에도 중간에 끝난 수정 루프의 LLM 사용량이 빠지지 않게 한다

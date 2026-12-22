@@ -35,7 +35,7 @@ MAX_CLASSES_FILES = 100_000
 MAX_CLASSES_BYTES = 512 * 1024 * 1024
 
 # Maven의 실패 줄: `Failed to execute goal <g>:<a>:<v>:<goal> (<id>) on project <p>: <message>`.
-# Maven prints full coordinates also when the goal was invoked by prefix (`antrun:run@x`, measured on 3.9.10).
+# goal을 `antrun:run@x`처럼 짧은 이름으로 실행해도 Maven은 이 줄에 전체 좌표를 출력한다
 _FAILED_GOAL_RE = re.compile(
     r"Failed to execute goal (?P<g>[A-Za-z0-9_.\-]+):(?P<a>[A-Za-z0-9_.\-]+):(?P<v>[^:\s]+):(?P<goal>[A-Za-z0-9_.\-]+)"
     r"(?: \((?P<id>[^)]*)\))? on project (?P<p>[^\s:]+)")
@@ -56,16 +56,17 @@ class FailedGoal:
 
     @property
     def key(self) -> str:
-        """``groupId:artifactId``를 반환한다."""
+        """플러그인의 ``groupId:artifactId``를 반환한다. 이미 건너뛴 플러그인이 또 실패했는지 볼 때 쓴다."""
         return f"{self.group_id}:{self.artifact_id}"
 
     @property
     def is_compiler(self) -> bool:
-        """maven-compiler-plugin의 compile / testCompile 실패인지 반환한다."""
+        """컴파일러 플러그인에서 난 실패면 True를 반환한다.
+        True면 컴파일 오류를 넘기고 다시 실행하고, False면 실패한 플러그인을 건너뛰고 다시 실행한다."""
         return self.artifact_id == COMPILER_ARTIFACT and self.goal in COMPILER_GOALS
 
     def short(self) -> str:
-        """로그와 이유에 쓸 짧은 이름. 예: ``maven-antrun-plugin:run (assemble)``."""
+        """로그와 실패 이유에 쓸 짧은 이름을 반환한다. 예를 들면 ``maven-antrun-plugin:run (assemble)``이다."""
         return f"{self.artifact_id}:{self.goal}" + (f" ({self.execution})" if self.execution else "")
 
 
@@ -110,7 +111,8 @@ class SkipRow:
 
     @property
     def group_id(self) -> str:
-        """플러그인의 groupId를 반환한다. 적지 않았으면 빈 문자열이다."""
+        """플러그인의 groupId를 반환한다. 빈 문자열이면 표에 groupId를 쓰지 않은 줄이다.
+        그런 줄은 artifactId만 같으면 맞는 줄로 본다."""
         return self.plugin.rsplit(":", 1)[0] if ":" in self.plugin else ""
 
     def matches(self, group_id: str, artifact_id: str) -> bool:
@@ -121,7 +123,7 @@ class SkipRow:
 
     @property
     def define(self) -> str:
-        """``-D`` 뒤에 붙일 ``이름=값``을 반환한다."""
+        """이 플러그인을 건너뛰게 하는 ``이름=값``을 반환한다. Maven 명령에서 ``-D`` 뒤에 붙인다."""
         return f"{self.name}={self.value}"
 
 
@@ -147,7 +149,8 @@ def parse_skip_row(row: Any) -> SkipRow | None:
 
 def load_skip_table(path: Path) -> list[SkipRow]:
     """기본 건너뛰기 표(``knowledge/rewrite/skip_properties.yml``의 ``plugins``)를 읽는다.
-    파일이 없거나 깨졌으면 경고를 남기고 빈 목록을 반환한다."""
+    모양이 틀린 줄은 경고를 남기고 뺀다. 파일이 없거나 깨졌으면 경고를 남기고 빈 목록을 반환한다.
+    빈 목록이면 실패한 플러그인을 건너뛰는 재시도는 설정에 있는 플러그인만 할 수 있다."""
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
@@ -178,7 +181,8 @@ def merge_skip_rows(table: Sequence[SkipRow], company: Iterable[Any]) -> list[Sk
 
 
 def skip_defines(goal: FailedGoal, rows: Sequence[SkipRow]) -> list[str]:
-    """실패한 플러그인을 건너뛰게 하는 ``이름=값`` 목록을 반환한다. 표에 없으면 빈 목록이다."""
+    """실패한 플러그인을 건너뛰게 하는 ``이름=값`` 목록을 반환한다. 다음 레시피 실행의 ``-D`` 속성이 된다.
+    빈 목록이면 표에 없는 플러그인이라 건너뛸 방법이 없다."""
     return list(dict.fromkeys(r.define for r in rows if r.matches(goal.group_id, goal.artifact_id)))
 
 
@@ -192,7 +196,8 @@ def maven_version(version_text: str) -> tuple[int, int, int] | None:
 
 
 def supports_repo_tail(version: tuple[int, int, int] | None) -> bool:
-    """``maven.repo.local.tail``을 읽는 Maven(3.9 이상)인지 반환한다."""
+    """Maven이 로컬 저장소를 하나 더 읽는 옵션(``maven.repo.local.tail``)을 지원하면 True를 반환한다. 3.9 이상이다.
+    False면 임시 저장소를 쓸 수 없다. 버전을 모를 때도 False다."""
     return version is not None and version >= (3, 9, 0)
 
 
@@ -212,7 +217,7 @@ class Stub:
 
     @property
     def gav(self) -> str:
-        """``g:a:v``를 반환한다."""
+        """모듈의 좌표를 ``groupId:artifactId:version``으로 반환한다."""
         return f"{self.group_id}:{self.artifact_id}:{self.version}"
 
 
@@ -223,6 +228,8 @@ _TYPE_FILES = {"test-jar": ("tests", "jar"), "ejb-client": ("client", "jar"), "j
 
 
 def _safe_coord(g: str | None, a: str | None, v: str | None) -> bool:
+    """좌표로 저장소 안의 폴더 경로를 만들어도 되면 True를 반환한다.
+    ``${…}``가 남았거나 ``/``나 ``..``가 있는 좌표는 False다. 임시 저장소 밖에 파일을 쓰지 않게 막는다."""
     return bool(g and a and v and all(_COORD_PART_RE.match(x) for x in g.split(".")) and _COORD_PART_RE.match(a)
                 and _VERSION_RE.match(v) and ".." not in v)
 
@@ -371,6 +378,7 @@ def _pack_classes(classes: Path, out: Path) -> int:
 
 
 def _empty_jar(out: Path) -> None:
+    """매니페스트만 든 jar를 만든다. 담을 클래스가 없어도 Maven이 의존성을 찾은 것으로 보게 한다."""
     with zipfile.ZipFile(out, "w") as zf:
         zf.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nCreated-By: sbmig\n")
 

@@ -404,7 +404,8 @@ def head_lines(r: RunReport) -> list[str]:
 
 
 def _last_build_ko(r: RunReport) -> str:
-    """중단된 실행의 마지막 빌드 결과를 한 문장으로 만든다. 빌드가 없었으면 빈 문자열을 반환한다.
+    """중단된 실행의 제목과 첫 문단에 넣을, 마지막 빌드가 통과했는지를 말하는 문장을 만든다.
+    빈 문자열이면 최종 빌드 기록이 없는 실행이다.
 
     Only for an aborted run, whose head (「실행 중단」) and lead (「끝까지 진행하지 못했습니다」) already say that the
     run stopped; `build=FAIL` of such a run comes from the stop, so the sentence names the last build itself."""
@@ -623,12 +624,14 @@ def conversion_group(reason: str) -> tuple[str, str]:
 
 
 def converted(r: RunReport) -> bool:
-    """이 실행이 사내 프레임워크 프로젝트를 사내 규정으로 전환했으면 True를 반환한다."""
+    """사내 프레임워크 프로젝트를 새로 만든 Spring Boot 프로젝트로 전환한 실행이면 True를 반환한다.
+    안내서가 이때만 전환 절을 넣는다."""
     c = getattr(r, "conversion", None)
     return c is not None and bool(getattr(c, "converted", False))
 
 
 def _conv_title(r: RunReport) -> str:
+    """전환 절의 제목을 만든다. 「확인해 주세요」의 항목도 이 제목으로 절을 가리킨다. 프레임워크 이름을 모르면 이름 없이 쓴다."""
     name = md_text(r.conversion.framework, 80) if str(r.conversion.framework or "").strip() else ""
     who = f"{name} 프레임워크 프로젝트" if name else "사내 프레임워크 프로젝트"
     return f"{who}를 사내 규정으로 전환했습니다"
@@ -680,6 +683,7 @@ def _kept_db_line(ds: str, kept: dict, placeholders: bool = False) -> str:
 
 
 def _queue_item(q: dict) -> str:
+    """전환 뒤 사람이 확인할 항목 하나를 목록 한 줄로 만든다. 항목 이름을 쓰고, 이름과 다르면 원본 파일 경로를 덧붙인다."""
     comp = str(q.get("component", "") or "").strip()
     src = str(q.get("source_path", "") or "").strip()
     head = md_span(comp, 200) if comp else "(이름 없음)"
@@ -726,6 +730,7 @@ def conversion_check_lines(r: RunReport) -> list[str]:
 
 
 def _unexposed_line(text: str) -> str:
+    """전환이 노출하지 않은 주소의 기록 한 줄을 "주소 (담당 기능)" 모양으로 바꾼다. 모양이 다르면 원문을 그대로 쓴다."""
     m = _UNEXPOSED_RE.match(" ".join(str(text).split()))
     if m:
         return f"- {md_span(m.group('addr'), 200)} ({md_span(m.group('who'), 200)})"
@@ -747,11 +752,14 @@ _NO_ADDRESS_WHY = (
 
 
 def no_address(text: object) -> bool:
-    """노출하지 않은 주소 줄이 주소를 받지 못한 서비스 메서드 줄이면 True를 반환한다."""
+    """기록 한 줄이 주소가 아니라, 주소를 받지 못한 서비스 메서드를 말하는 줄이면 True를 반환한다.
+    같은 기록에 섞여 있는 두 종류를 보고서에서 다른 소제목으로 나눌 때 쓴다."""
     return str(text or "").strip().startswith(NO_ADDRESS_PREFIX)
 
 
 def _no_address_line(text: str) -> str:
+    """주소를 받지 못한 서비스 메서드 하나를 "메서드: 이유" 한 줄로 만든다. 아는 이유는 한국어 문장으로 바꾼다.
+    모르는 이유나 모양이 다른 줄은 원문을 그대로 쓴다."""
     m = _NO_ADDRESS_RE.match(" ".join(str(text).split()))
     if not m:
         return f"- {md_span(text, 300)}"
@@ -768,6 +776,8 @@ def _no_address_line(text: str) -> str:
 
 def _plain_list(title: str, sentence: str, rows: list[str], render: Any = None,
                 limit: int = CONVERT_LIST_MAX) -> list[str]:
+    """전환 절에 넣을 소제목, 설명 문장, 목록을 한 묶음으로 만든다. ``limit``을 넘는 행은 개수만 쓴다.
+    행이 없으면 빈 목록이고 소제목도 넣지 않는다."""
     if not rows:
         return []
     L = [f"### {title}", "", sentence, ""]
@@ -850,7 +860,9 @@ WEBXML_LOGIN_HEAD = "login-config "          # security 행 note의 머리(webxm
 
 
 def _web_xml_name_ko(row: dict) -> str:
-    """옮기지 않은 web.xml 행의 이름 칸을 종류에 맞게 만든다."""
+    """옮기지 않은 web.xml 선언 표에서 이름 칸을 만든다. 선언 종류마다 이름이 뜻하는 것이 달라서 따로 풀어 쓴다.
+    예를 들어 세션 만료는 분, 오류 페이지는 오류 코드나 예외 이름, 보안 제약은 건수와 로그인 방식을 쓴다.
+    초기화 파라미터는 이름만 쓴다. 값은 기록에도 없다."""
     kind = str(row.get("kind", "") or "")
     name = str(row.get("name", "") or "")
     note = str(row.get("note", "") or "")
@@ -876,7 +888,8 @@ def _web_xml_name_ko(row: dict) -> str:
 
 
 def _web_xml_row_ko(row: dict) -> str:
-    """옮기지 않은 web.xml 선언 한 행을 표의 한 줄로 만든다."""
+    """원본 web.xml에 있었지만 전환이 옮기지 않은 선언 하나를 표의 한 줄로 만든다.
+    칸은 종류, 이름, 클래스, 주소, 원본 위치다. 담당자는 이 표를 보고 필요한 것을 새 프로젝트에 등록한다."""
     kind = str(row.get("kind", "") or "")
     cls = md_cell_span(row.get("cls"), 200) if row.get("cls") else "-"
     note = str(row.get("note", "") or "")
@@ -890,7 +903,9 @@ def _web_xml_row_ko(row: dict) -> str:
 
 
 def _webxml_own_class_ko(r: RunReport) -> str:
-    """web.xml 표의 클래스 원본이 결과에 있는지를 기록에 맞게 말하는 문장을 만든다."""
+    """web.xml 표에 나온 프로젝트 자체 클래스를 담당자가 어떻게 해야 하는지 안내하는 문장을 만든다.
+    자체 클래스를 옮기는 기능이 실행되었으면 옮긴 클래스는 등록만, 못 옮긴 클래스는 가져와서 고치라고 안내한다.
+    그 기록이 없는 실행이면 모두 원본에서 가져오라고 안내한다."""
     if not carry_recorded(r):
         return ("원본 위치에 클래스 원본 파일이 적힌 클래스는 이 프로젝트에서 만든 클래스여서 결과 프로젝트에 없습니다. 원본 "
                 "프로젝트에서 가져온 뒤, 결과 프로젝트는 Jakarta 기준이므로 클래스 안의 `javax.servlet` 이름을 "
@@ -1117,6 +1132,9 @@ def _carry_row_ko(key: str, row: dict[str, str]) -> str:
 
 
 def _carry_group_ko(key: str, n: int, rows: list[dict[str, str]], port_tried: bool = False) -> list[str]:
+    """전환이 옮겼거나 옮기지 않은 원본 파일을 같은 이유끼리 묶은 한 묶음을 쓴다. 이유의 제목, 설명, 할 일, 파일 목록이다.
+    ``n``은 전체 건수이고 ``rows``는 보여 줄 행이다. 모자란 만큼은 개수로 쓴다.
+    ``port_tried``가 True면 LLM이 다시 작성해 봤지만 넣지 못했다는 말을 덧붙인다. 모르는 이유 코드는 코드 그대로 보여 준다."""
     known = CARRY_WHY_KO.get(key)
     if known:
         L = [f"**{known[0]} ({n}건)**", "", known[1], ""]
@@ -1153,7 +1171,8 @@ def class_kinds_ko(kinds: list[tuple[str, int]]) -> str:
 
 
 def _own_classes_ko(r: RunReport) -> str:
-    """전환 절 첫 문단에서 원본의 Java 클래스를 어떻게 했는지 말하는 문장을 기록에서 만든다."""
+    """전환 절 첫 문단에 넣을, 원본 프로젝트의 Java 클래스를 몇 개 옮기고 몇 개 남겼는지 말하는 문장을 만든다.
+    자세한 목록이 있는 아래 소제목도 함께 가리킨다. 옮기는 기능의 기록이 없는 실행이면 옮기지 않았다고 쓴다."""
     if not carry_recorded(r):
         return "원본의 Java 클래스(유틸, 엔티티 등)는 옮기지 않았습니다."
     carried, left = carry_class_state(r)
@@ -1177,7 +1196,8 @@ def _own_classes_ko(r: RunReport) -> str:
 
 
 def _forced_screens_ko(screens: int, scripts: int) -> str:
-    """서비스 정의 없이 전환한 실행의 화면 파일 문장을 개수대로 반환한다. 화면 파일이 없으면 빈 문자열이다."""
+    """프레임워크의 서비스 정의가 없는 프로젝트를 전환했을 때, 화면 파일을 어떻게 했는지 말하는 문장을 만든다.
+    고친 스크립트가 있을 때만 ajax 주소를 고쳤다고 쓴다. 화면 파일이 없으면 빈 문자열이고 문단에서 빠진다."""
     if not screens:
         return ""
     if scripts:
@@ -1202,7 +1222,8 @@ def _forced_controllers_ko(r: RunReport) -> str:
 
 
 def _lead_classes_ko(r: RunReport) -> str:
-    # 기록이 없으면 전과 한 글자도 다르지 않은 문장을 쓴다
+    """전환 절 첫 문단에서 결과의 Java 클래스가 어디서 왔는지 말하는 문장을 만든다. 새로 만든 것과 원본에서 옮긴 것이다."""
+    # 옮긴 기록이 없는 보고서는 원본의 클래스를 옮기지 않았다고 쓴다
     if not carry_recorded(r):
         return ("서비스, 저장소, 컨트롤러 클래스는 서비스 XML과 SQL 파일에서 새로 만들었고, 원본의 Java 클래스(유틸, 엔티티 "
                 "등)는 옮기지 않았습니다.")
@@ -1447,6 +1468,9 @@ ROLLED_BACK_UNCONFIRMED_KO = (
 
 
 def _port_left_ko(why: str, rows: list[dict], status: str = "") -> list[str]:
+    """LLM이 다시 작성하지 못해 결과에 넣지 않은 클래스를 같은 이유끼리 묶은 한 묶음을 쓴다.
+    이유의 제목과 설명 뒤에 클래스를 한 줄씩 쓴다. 먼저 옮겨야 하는 클래스나 LLM이 밝힌 이유가 있으면 덧붙인다.
+    모르는 이유 코드는 코드 그대로 보여 준다."""
     known = PORT_LEFT_WHY_KO.get(why)
     if why == "rolled-back" and status == "unconfirmed":
         known = ROLLED_BACK_UNCONFIRMED_KO
@@ -2072,7 +2096,8 @@ _ENGLISH_RUN = re.compile(r"[A-Za-z][A-Za-z'-]*(?:[\s,;:()]+[A-Za-z][A-Za-z'-]*)
 
 
 def upgraded(r: RunReport) -> bool:
-    """이 실행이 사내 프레임워크를 Spring Boot를 지원하는 버전으로 올렸으면 True를 반환한다."""
+    """사내 프레임워크를 Spring Boot를 지원하는 버전으로 올린 실행이면 True를 반환한다.
+    안내서가 이때만 업그레이드 절을 넣고, 한 일을 설명하는 문장에도 업그레이드를 넣는다."""
     return md_upgraded(r)
 
 
@@ -2475,6 +2500,7 @@ def _tidy_sub(x: Any) -> str:
 
 
 def _tidy_subs(rows: list[Any]) -> str:
+    """버전 정리의 확인 항목 아래에 붙일, 담당자가 볼 버전 표기 목록을 만든다. ``TIDY_ITEM_MAX``를 넘으면 나머지는 개수만 쓴다."""
     parts = [_tidy_sub(x) for x in rows[:TIDY_ITEM_MAX]]
     if len(rows) > TIDY_ITEM_MAX:
         parts.append(f"외 {len(rows) - TIDY_ITEM_MAX}개")
@@ -2759,7 +2785,8 @@ def packaging_missing_item(r: RunReport) -> Optional[str]:
 
 
 def asis_jdk_ko(pc: Any) -> str:
-    """원래 빌드를 이관 JDK가 아닌 JDK로 했으면 그 사실을 한 문장으로 만든다. 아니면 빈 문자열을 반환한다."""
+    """원래 프로젝트의 빌드 결과와 이관 결과를 비교한 절에, 원래 빌드에 쓴 JDK가 달랐다고 알리는 문장을 만든다.
+    원래 빌드에 다른 JDK를 썼다는 기록이 없으면 빈 문자열이고, 비교 절에 JDK 이야기를 넣지 않는다."""
     other = asis_jdk_other(pc)
     if other is None:
         return ""
@@ -2903,7 +2930,8 @@ def _subs(parts: Iterable[str]) -> str:
 
 
 def _leftover_ko(x: LibraryLeftover) -> str:
-    """남은 흔적 하나를 파일과 함께 한국어로 쓴다."""
+    """지원이 끝난 라이브러리의 남은 흔적 하나를 담당자가 찾아갈 수 있게 파일과 함께 쓴다.
+    흔적은 의존성, 관리 항목, import, 설정 키, 코드 사용 규칙이다."""
     file, what = _code(x.file or "?"), _code(x.what or "?")
     if x.kind == "dependency":
         return f"{file}의 의존성 {what}"
@@ -2918,6 +2946,7 @@ def _leftover_ko(x: LibraryLeftover) -> str:
 
 
 def _rows_text(rows: list[LibraryLeftover]) -> str:
+    """남은 흔적 여러 개를 한 줄로 잇는다. ``LEFTOVERS_MAX``를 넘으면 나머지는 개수만 쓴다."""
     shown = "; ".join(_leftover_ko(x) for x in rows[:LEFTOVERS_MAX])
     return shown + (f" 외 {len(rows) - LEFTOVERS_MAX}건" if len(rows) > LEFTOVERS_MAX else "")
 
@@ -3013,7 +3042,9 @@ def _partly_lead(state: str, did: bool, rows: list[LibraryLeftover], c: Optional
 
 
 def _run_applied_replacement(f: AdvisoryFinding, report: Optional[RunReport]) -> str:
-    """이번 실행이 권고의 대체 좌표를 결과물에 넣었으면 그 버전을 넣은 대체 문장을 반환한다. 아니면 빈 문자열이다."""
+    """권고가 말하는 버전 대신, 이번 실행이 결과물에 실제로 넣은 버전을 쓴 대체 라이브러리 문장을 만든다.
+    이번 실행이 바꾼 버전이 없거나, 바꾼 좌표가 권고의 대체 좌표와 다르거나, 문장에 바꿀 버전이 없으면 빈 문자열이다.
+    이때 보고서는 권고의 원래 문장을 쓴다."""
     if report is None:
         return ""
     rep = _replacement_text(f)
@@ -3022,7 +3053,8 @@ def _run_applied_replacement(f: AdvisoryFinding, report: Optional[RunReport]) ->
 
 
 def _outcome_ko(o: Outcome) -> str:
-    """pom 하나의 결과를 짧은 말로 만든다."""
+    """라이브러리 버전이 pom 하나에서 어떻게 되었는지를 짧은 말로 쓴다.
+    모듈마다 결과가 다른 라이브러리를 pom별로 나열할 때 쓴다."""
     where = f"{_code(o.pom)}: " if o.pom else ""
     if o.state == "changed":
         return f"{where}결과물 버전 {_code(o.after)}"
@@ -3217,8 +3249,10 @@ def _adv_followups(findings: list[AdvisoryFinding]) -> set[str]:
 
 
 def _pointer(line: str, r: RunReport) -> Optional[str]:
-    """다른 절을 가리키는 영어 줄을 한국어 항목으로 바꾼다.
-    그런 줄이 아니면 None을, 버릴 줄이면 빈 문자열을 반환한다."""
+    """인수인계의 영어 줄 가운데 "몇 건이 있으니 어느 절을 보라"는 줄을 「확인해 주세요」의 한국어 항목으로 바꾼다.
+    - 가리키는 절의 이름은 한국어 안내서의 제목으로 바꾼다
+    - None이면 다른 절을 가리키는 줄이 아니다
+    - 빈 문자열이면 목록이 잘렸다는 줄이라 안내서에 넣지 않는다"""
     if _CAP_LINE.match(line):
         return ""
     m = _BLOCKED_PTR.match(line)
@@ -3346,7 +3380,8 @@ def forced_controllers_item(r: RunReport) -> Optional[str]:
 
 
 def _chosen_skip_in_head(r: RunReport, line: str) -> bool:
-    """전환을 고르고도 하지 않았다는 문장이 프레임워크 절 머리에 이미 있으면 True를 반환한다."""
+    """전환을 골랐는데 하지 않았다는 문장이 프레임워크 절 첫머리에 이미 있으면 True를 반환한다.
+    True면 「확인해 주세요」에서 같은 문장을 되풀이하지 않는다."""
     head = f"**{tr_line(LANG, line)}**"
     return any(x == head for x in framework_lines(r, LANG))
 
@@ -3378,7 +3413,10 @@ def _first_item_shift(r: RunReport) -> int:
 
 
 def _items_before_stop(r: RunReport) -> list[str]:
-    """``check_items``의 항목을 멈춘 이유를 앞으로 옮기기 전의 순서로 만든다."""
+    """「확인해 주세요」의 항목을 모두 모으고 급한 것부터 순서를 정한다. ``check_items``가 이 결과로 최종 목록을 만든다.
+    - 라이브러리 권고, 인수인계 줄, 후속 작업 줄에서 모으고 다른 절이나 항목이 이미 말한 내용은 뺀다
+    - 결과를 빌드로 확인하지 못한 문제, 자동 변환 실패, 전환 뒤 확인할 일을 앞에 둔다
+    멈춘 실행의 멈춘 이유는 아직 맨 앞이 아니다. 그 일은 호출하는 쪽이 한다."""
     findings = list(r.advisories or [])
     adv_fu = _adv_followups(findings)
     adv_keys = _advisory_keys(findings)
@@ -3562,6 +3600,9 @@ def recipe_words(recipes: Iterable[str]) -> list[str]:
 
 
 def _restructure_line(r: RunReport) -> Optional[str]:
+    """이번 실행이 프로젝트 구조를 어떻게 바꿨는지 말하는 한 문장을 만든다. 안내서가 한 일을 나열할 때 쓴다.
+    모듈로 나눴으면 모듈 이름을, pom만 고쳤으면 디렉토리는 그대로라고 쓴다.
+    재구성 단계가 실행되지 않았으면 None이고 이 줄을 넣지 않는다."""
     titles = {s.id: s.title for s in (r.plan.steps if r.plan else [])}
     executed = [sid for pr in r.phases or [] for sid in pr.step_ids]
     for sid in executed:
@@ -3611,6 +3652,7 @@ def auto_lines(r: RunReport) -> list[str]:
 
 
 def _change_head(c: Any) -> str:
+    """바뀐 파일 하나의 소제목을 만든다. 경로 뒤에 새 파일인지 삭제인지와 추가, 삭제 줄 수를 붙인다."""
     origin = str(getattr(c, "origin", "") or "")
     if origin:
         # 옮겨 쓴 클래스는 올린 프로젝트의 원본 파일과 비교했다
@@ -3722,7 +3764,9 @@ def open_errors(r: RunReport) -> list[tuple[str, str, str]]:
 
 
 def open_error_lines(r: RunReport) -> list[str]:
-    """``## 해결하지 못한 오류``를 만든다. 남은 오류가 없으면 빈 목록이다."""
+    """최종 빌드에 남은 오류를 파일별 표로 보여 주는 ``## 해결하지 못한 오류`` 절을 만든다.
+    자동 수정을 하지 않는 프레임워크 실행이면 제목과 설명이 다르고, 누가 고쳐야 하는지를 쓴다.
+    남은 오류가 없으면 빈 목록이고 절이 빠진다."""
     rows = open_errors(r)
     if not rows:
         return []
@@ -3750,7 +3794,8 @@ def open_error_lines(r: RunReport) -> list[str]:
 
 
 def blocked_lines(r: RunReport) -> list[str]:
-    """``## 진행하지 않은 항목``을 만든다. 차단 항목이 없으면 빈 목록이다."""
+    """프로젝트 안에서 해결할 수 없어 손대지 않은 항목(차단)을 알리는 ``## 진행하지 않은 항목`` 절을 만든다.
+    항목별 표 뒤에 관련 빌드 오류를 접어서 붙인다. 차단된 항목이 없으면 빈 목록이고 절이 빠진다."""
     if not r.blocked:
         return []
     # 멈춘 실행은 나머지 전환을 진행하지 않았으므로 그 문장을 쓰지 않는다
@@ -3932,7 +3977,8 @@ def render_guide_ko(report: RunReport, cfg: Any = None) -> str:
 
 
 def _upgrade_stopped(r: RunReport) -> bool:
-    """업그레이드가 실패했거나 진행할 수 없어 멈춘 실행이면 True를 반환한다.
+    """프레임워크 업그레이드가 실패했거나 진행할 수 없어서 멈춘 실행이면 True를 반환한다. 다른 이유로 멈춘 실행은 False다.
+    이런 실행은 「확인해 주세요」의 첫 항목이 업그레이드 이야기다. 안내서가 그 항목을 가리키는 문장을 이때 맞게 고친다.
 
     Then `upgrade_end(r) == "reason"` comes from the stop line, which check_items puts first (v2.1z-ed W1)."""
     if not _aborted(r) or upgrade_end(r) != "reason":

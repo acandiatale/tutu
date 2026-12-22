@@ -134,6 +134,7 @@ def summarize(text: str, project: Path | None = None) -> str:
 
 def _http_blocker_line(text: str, cfg: Any) -> str:
     """로그에 Maven의 HTTP 차단 미러가 보이면 이관의 인수인계와 같은 안내 문장을 반환한다.
+    프로젝트가 아니라 서버의 저장소 설정 때문에 실패했다는 것을 빌드 요약과 인벤토리 메모에서 알리는 데 쓴다.
     보이지 않으면 빈 문자열을 반환한다."""
     hit = http_blocker_hit(text or "")
     return http_blocked_followup(hit, cfg) if hit is not None else ""
@@ -191,6 +192,7 @@ class ServerMaven:
 
     def use_java_home(self, home: str | None) -> None:
         """이후 모든 Maven 호출이 쓸 JDK 폴더를 정한다. None이나 빈 값이면 서버 설정의 JDK로 돌아간다.
+        조치 그래프가 호출한다. 조치 전 빌드와 수정본 빌드가 같은 JDK를 써야 두 결과를 비교할 수 있다.
 
         Set by the graph from `RemediationState.jdk` (a remediation-only run, docs/INTERFACES.md "v2.1z-df");
         `readiness` keeps judging the server's JDK."""
@@ -563,7 +565,9 @@ MAX_NEW_LISTED = 10                                 # 비교 결과에 남기는
 
 
 def _failure_point(text: str, root: Path) -> tuple[list[tuple[str, ...]], dict[tuple[str, ...], str], str | None]:
-    """빌드 로그에서 (오류 키 목록, 키별 짧은 설명, 실패한 모듈)을 읽는다."""
+    """빌드 로그에서 (오류 키 목록, 키별 짧은 설명, 실패한 모듈)을 읽는다.
+    조치 전 빌드와 수정본 빌드가 같은 오류에서 멈췄는지 비교하거나 오류 수를 셀 때 쓴다. 키가 같으면 같은 오류다.
+    로그에서 실패한 모듈을 알 수 없으면 모듈은 None이다."""
     from sbmig.build.log_parser import parse_maven_log, parse_reactor_summary
     keys: list[tuple[str, ...]] = []
     words: dict[tuple[str, ...], str] = {}
@@ -713,6 +717,8 @@ def _props(data: bytes) -> dict[str, str]:
 
 
 def _libs_in(art: Path, rel: str) -> list[PackagedLib]:
+    """war나 실행 jar 하나를 열어 그 안의 라이브러리 jar를 목록으로 반환한다. ``rel``은 결과에 남길 산출물 경로다.
+    좌표를 읽지 못한 jar와 너무 큰 jar도 파일 이름만으로 넣는다. 산출물을 열 수 없으면 빈 목록이거나 읽은 데까지다."""
     out: list[PackagedLib] = []
     try:
         with zipfile.ZipFile(art) as zf:

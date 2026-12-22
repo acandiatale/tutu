@@ -150,7 +150,8 @@ class BlockedCandidate:
 # 보조 함수
 # ---------------------------------------------------------------------------------------------------------------------
 def _strip_generics(t: str) -> str:
-    """타입 이름에서 중첩된 것까지 포함해 ``<…>`` 제네릭 부분을 제거한다."""
+    """컴파일 오류에 나온 타입 이름에서 ``<…>`` 제네릭 부분을 뺀다. 중첩된 것도 뺀다.
+    남은 클래스 이름으로 프로젝트의 클래스인지 라이브러리의 클래스인지 가린다."""
     out, depth = [], 0
     for ch in t:
         if ch == "<":
@@ -316,6 +317,7 @@ def project_imports_package(ws, package: str) -> bool:
 
 
 def _scan_imports(ws, package: str) -> bool:
+    """프로젝트의 자바 파일을 하나씩 읽어 ``package``를 import하는 파일이 있는지 찾는다. 읽지 못한 파일은 건너뛴다."""
     needle = re.compile(rf"^\s*import\s+(?:static\s+)?{re.escape(package)}\.", re.M)
     try:
         files = ws.java_files()

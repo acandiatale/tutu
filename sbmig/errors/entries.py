@@ -264,7 +264,9 @@ def change_line(c: Any) -> str:
 
 
 def _src_tail(path: str) -> str:
-    """경로에서 첫 ``src/``부터의 부분을 반환한다. ``src/``가 없으면 빈 문자열을 반환한다."""
+    """경로에서 첫 ``src/``부터의 부분을 반환한다.
+    재구성으로 모듈 폴더가 바뀐 파일도 이 부분은 같으므로, 옮겨진 파일을 알아보는 데 쓴다.
+    ``src/``가 없는 경로는 빈 문자열이고, 그때는 옮겨진 파일로 보지 않는다."""
     p = "/" + posix(path)
     i = p.find("/src/")
     return p[i + 1:] if i >= 0 else ""
@@ -381,6 +383,8 @@ class ErrorList:
 
     def _new(self, *, case_id: str, l2: str, kind: ErrorKind, file: Optional[str], line: Optional[int],
              module: Optional[str], message: str, raw: str, seen: str, status: str, note: str = "") -> ErrorEntry:
+        """오류 항목 하나를 만들어 목록에 넣고 반환한다. 빌드 오류, 재구성의 pom 수정, 검토 메모가 모두 여기서 만들어진다.
+        항목 ID는 실행, 케이스, 파일, 줄, 메시지로 계산한다. 이미 있는 ID와 겹치면 번호를 붙여 다시 계산한다."""
         eid = entry_id(self.run_id, case_id, file, line, message)
         n = 1
         while eid in self._by_id:                         # sha1 앞부분이 겹칠 때만 실행된다

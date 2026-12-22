@@ -157,10 +157,10 @@ class PomEditor:
         if self._bom:
             raw = raw[3:]
         m = _ENC_RE.match(raw)
-        self.encoding = m.group(1).decode() if m else "utf-8"       # the declared name, as written
+        self.encoding = m.group(1).decode() if m else "utf-8"       # pom에 선언된 이름 그대로
         # 선언과 실제 바이트가 다른 pom이 있어서 선언 이름으로 바로 디코딩하지 않는다
-        # Decode like the analyzer (`pom_encoding`: MS949 names, cp949 bytes under EUC-KR / UTF-8
-        # declarations); save in the declared family (`xml_codec`), else the codec read with; BOM = UTF-8.
+        # 분석과 같은 방법(`pom_encoding`)으로 읽는다. EUC-KR이나 UTF-8로 선언했지만 실제로는 cp949인 pom도 읽힌다
+        # 저장할 때는 선언한 계열의 코덱(`xml_codec`)을 쓰고, 안 되면 읽은 코덱을 쓴다. BOM이 있으면 UTF-8이다
         codec = pom_encoding(raw)
         try:
             text = raw.decode(codec)
@@ -533,7 +533,8 @@ class PomEditor:
         return new
 
     def _copy_node(self, parent: Any, src: Any) -> Any:
-        """요소를 재귀적으로 복사하면서 네임스페이스를 이 문서의 것으로 바꾼다."""
+        """다른 pom의 요소를 하위 요소까지 이 pom에 복사한다. 네임스페이스는 이 문서의 것으로 바꾼다.
+        두 pom의 네임스페이스 선언이 달라도 복사한 요소에 불필요한 ``xmlns``가 붙지 않는다."""
         if not _is_el(src):
             node = copy.copy(src)
             node.tail = None
@@ -668,7 +669,8 @@ class PomEditor:
 
     @_mutator
     def set_modules(self, modules: list[str]) -> None:
-        """``<modules>``를 주어진 목록으로 통째로 바꾼다. 빈 목록이면 ``<modules>``를 지운다."""
+        """루트 pom의 ``<modules>``를 재구성한 모듈 목록으로 바꾼다. 빈 목록이면 ``<modules>``를 지운다.
+        이미 같은 목록이면 pom을 건드리지 않는다."""
         if self.modules() == list(modules):
             return
         mods = self.child(self._root, "modules")

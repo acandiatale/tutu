@@ -87,6 +87,8 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def _segment_regex(seg: str) -> str:
+    """glob 패턴에서 ``/`` 사이의 한 단계를 정규식으로 바꾼다. 어떤 기호도 ``/``를 넘어 맞지 않는다.
+    닫히지 않은 ``[``는 일반 문자로 본다."""
     out: list[str] = []
     i = 0
     while i < len(seg):
@@ -517,7 +519,8 @@ class PomHelper:
         return self._ed.remove_property(key)
 
     def set_plugin_version(self, g: str, a: str, version: str) -> bool:
-        """플러그인 g:a의 build와 pluginManagement 선언에서 버전을 바꾼다.
+        """플러그인 g:a의 build와 pluginManagement 선언에서 버전을 바꾼다. pom이 바뀌면 True를 반환한다.
+        버전이 이 pom의 ``${property}``이면 그 속성 값을 바꾼다. 플러그인을 새로 추가하지는 않는다.
         g가 빈 문자열이면 org.apache.maven.plugins로 본다."""
         return self._ed.set_plugin_version(g, a, version)
 

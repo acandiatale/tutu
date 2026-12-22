@@ -68,11 +68,13 @@ def cut_span(data: bytes, start: int, end: int, *, with_comment: bool) -> tuple[
 
 
 def _cut(data: bytes, spans: list[tuple[int, int]]) -> bytes:
+    """원래 바이트에서 구간들을 잘라 낸 결과를 반환한다. 겹치는 구간은 먼저 합친다."""
     return cx.apply_spans(data, [SpanEdit(s, e, b"") for s, e in cx.merge_spans(spans)])
 
 
 def _record_name(survey: Survey, e: Element) -> str:
-    """기록에 쓰는 이름. 조사가 본 XML 이름이 아니면 요소 번호로 대신한다."""
+    """실행 기록에 쓸 요소 이름을 반환한다. 이름이 없는 요소는 태그 이름을 쓴다.
+    조사가 XML에서 본 이름이 아니거나 기록에 쓸 수 없는 이름이면 요소 번호로 대신한다."""
     if not e.names:
         return e.tag if safe_name(e.tag) else f"(element {e.index})"
     k = e.names[0]
@@ -151,7 +153,10 @@ def _import_only(f: XmlFile) -> bool:
 
 
 def _deleted(survey: Survey, moved: Mapping[str, list[Element]], blocked: set[str]) -> set[str]:
-    """지울 수 있는 파일을 고정점까지 모아 반환한다."""
+    """빈을 모두 옮겨 비게 된 XML 가운데 지워도 되는 파일을 모아 반환한다. 빈 집합이면 지울 파일이 없다.
+    남은 요소와 ``<import>``가 없고, 이 파일을 가져오는 곳을 모두 고칠 수 있어야 지운다.
+    한 파일을 지우면 그 파일을 가져오던 XML도 비게 될 수 있다. 그래서 더 나오지 않을 때까지 되풀이한다.
+    ``blocked``는 애플리케이션 클래스를 고칠 수 없어서 지우지 않기로 한 파일이다."""
     editable = {f.path for f in survey.files if f.path in moved or _import_only(f)} - blocked
     deleted: set[str] = set()
     changed = True
@@ -176,7 +181,9 @@ def _deleted(survey: Survey, moved: Mapping[str, list[Element]], blocked: set[st
 
 
 def _app_edits(survey: Survey, deleted: set[str]) -> tuple[dict[str, str], set[str]]:
-    """지우는 파일의 위치를 뺀 애플리케이션 클래스 글과, 고칠 수 없어서 지우지 못하는 파일을 반환한다."""
+    """지울 XML을 가져오는 애플리케이션 클래스에서 그 위치를 뺀다. 없는 파일을 가져오면 기동에 실패한다.
+    (클래스 경로에서 고친 글로 가는 dict, 지우면 안 되는 XML 집합)을 반환한다.
+    두 번째 값이 비어 있지 않으면 호출하는 쪽이 그 파일을 빼고 지울 파일을 다시 정한다."""
     remove: dict[str, set[str]] = {}
     files_of: dict[str, set[str]] = {}
     for f in survey.files:
@@ -200,6 +207,9 @@ def _app_edits(survey: Survey, deleted: set[str]) -> tuple[dict[str, str], set[s
 
 def _row(survey: Survey, f: XmlFile, mv: list[Element] | None, kept: set[int], java: Mapping[str, str], why: str,
          deleted: bool, reduced: bool = False, aliases: set[int] | None = None) -> dict:
+    """XML 파일 하나의 결과를 실행 기록에 남길 행으로 만든다. 보고서가 이 행으로 무엇이 옮겨졌는지 보여 준다.
+    ``mv``는 옮긴 요소다. None이면 옮긴 것이 없는 파일이라 상태는 ``unchanged``이고 ``why``가 이유다.
+    옮긴 파일이면 만든 Java 파일, 옮긴 빈, XML에 남은 빈과 그 이유가 들어간다."""
     # 옮긴 빈이 없어도 import만 고친 파일은 줄었거나 지워진 것으로 적는다
     xml_state = "deleted" if deleted else "reduced" if reduced else "kept"
     row: dict[str, Any] = {"xml": f.path, "app": f.app, "state": "unchanged", "why": why or "", "xml_state": xml_state,
@@ -222,6 +232,8 @@ def _norm(p: Any) -> str:
 
 
 def _owner_of(path: str, java_paths: Sequence[str]) -> str:
+    """빌드 오류에 나온 파일 경로가 ``java_paths`` 가운데 어느 것인지 찾아 반환한다. 절대 경로도 뒷부분으로 맞춘다.
+    맞는 경로가 없거나 받은 경로를 읽을 수 없으면 빈 문자열이다."""
     p = _norm(path)
     if not p:
         return ""
@@ -246,11 +258,13 @@ def blame(error_files: Sequence[str], plan: Plan) -> Blame:
 
 
 def _get(e: Any, key: str) -> Any:
+    """빌드 오류에서 값 하나를 읽는다. 오류는 dict일 수도 객체일 수도 있다."""
     return e.get(key) if isinstance(e, Mapping) else getattr(e, key, None)
 
 
 def _masked_line(line: str) -> str:
-    """보낼 메시지 하나를 가린다. URL 비밀번호와 ``password=x`` 꼴의 값을 가리고, 검사하지 못하면 빈 문자열이다."""
+    """LLM에 보낼 컴파일 오류 메시지에서 비밀 값을 가린다. URL 비밀번호와 ``password=x`` 꼴의 값이다.
+    비밀 값이 있는지 검사하지 못하면 빈 문자열을 반환한다. 그런 메시지는 보내지 않는다."""
     text = mask_text(line)
     text = mask_file_text("compile-error.properties", text)
     return "" if WITHHELD in text else text

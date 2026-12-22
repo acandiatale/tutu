@@ -86,6 +86,8 @@ VIEW_RESOLVER_JSON_PROPS = ("order",)
 
 
 def _plain_bean(d: Decl, allowed_props: tuple[str, ...] = ()) -> bool:
+    """빈에 ``allowed_props`` 밖의 속성, 생성자 인수, 다른 자식 요소가 없으면 True를 반환한다.
+    True인 빈에는 이 도구가 모르는 설정이 없다. 그래서 True일 때만 Boot 설정 키로 바꾼다."""
     bad_attr = any(a.qname not in ("id", "name", "class", "lazy-init") for a in d.el.attrs
                    if not a.qname.startswith("xmlns") and not a.prefix)
     return (not bad_attr and not d.bean.ctor_args and not d.extras
@@ -144,7 +146,8 @@ def _mapping_entries(doc: XmlDoc, d: Decl) -> list[tuple[str, str]] | None:
 
 
 def _names_left(doc: XmlDoc, removed: list[Decl]) -> set[str]:
-    """지우려는 빈의 id와 이름 가운데 그 빈들의 요소 밖에 나오는 것을 반환한다."""
+    """지우려는 빈의 이름 가운데 파일의 다른 곳에서도 쓰이는 것을 반환한다.
+    빈 집합이면 지워도 된다. 하나라도 있으면 그 이름을 쓰는 곳이 깨질 수 있어서 이 모양으로 바꾸지 않는다."""
     names = {n for d in removed for n in d.defines}
     return names_outside(doc, [(d.el.start, d.el.end) for d in removed], names) if names else set()
 
@@ -164,6 +167,7 @@ def _spring_simple(cls: str) -> str:
 
 
 def _view_class_ok(vr: Decl, standard: list[str]) -> bool:
+    """뷰 리졸버의 ``viewClass``가 Boot도 쓰는 표준 뷰 클래스면 True를 반환한다. 정하지 않았을 때도 True다."""
     for p in vr.props:
         if p.name == "viewClass":
             return p.kind == "value" and p.plain and _spring_simple(p.value) in standard
@@ -306,6 +310,9 @@ def _mapping_keys(doc: XmlDoc, d: Decl) -> list[str] | None:
 
 def _order_allowed(doc: XmlDoc, d: Decl, patterns: list[str] | None) -> bool:
     """order를 넣어도 이 매핑이 dispatcher가 받던 주소 밖을 가져가지 않으면 True를 반환한다.
+    order가 없으면 Boot의 정적 파일 매핑이 먼저 응답해서 이 매핑이 쓰이지 않는다. 그래서 되도록 넣는다.
+    서블릿의 URL 패턴이나 매핑의 키를 읽을 수 없을 때도 False다. 기본 처리기를 정한 매핑도 False다.
+    False면 그 빈은 고치지 않고 확인 항목으로 알린다.
 
     True only when the mapping has no ``defaultHandler`` / ``rootHandler``, every key is readable literal text, and
     one of these holds:
@@ -432,11 +439,12 @@ class _ParentChain:
         return ""
 
     def is_parent(self, d: Decl) -> bool:
-        """다른 빈이 이 빈을 ``parent``로 쓰면 True를 반환한다."""
+        """다른 빈이 이 빈을 ``parent``로 쓰면 True를 반환한다. 그런 빈에 넣은 속성은 물려받는 빈에도 적용된다."""
         return bool(set(d.defines) & self.parents)
 
 
 def _leading(el, ns: str) -> list:
+    """빈의 맨 앞에 이어진 ``<description>``과 ``<meta>``를 반환한다. 스키마 때문에 새 속성은 이 뒤에 넣어야 한다."""
     out = []
     for c in el.children:
         if c.ns != ns or c.local not in ("description", "meta"):
@@ -486,6 +494,7 @@ def _scoped_paths(patterns: list[str] | None) -> list[str] | None:
 
 
 def _interceptor_name(doc: XmlDoc, el) -> str:
+    """확인 항목에서 인터셉터를 가리킬 이름을 정한다. 빈 id, 클래스 이름, 요소 이름 순서로 있는 것을 쓴다."""
     if el.local == "ref":
         return el.get("bean") or el.get("local") or "ref"
     if el.local == "bean":
@@ -559,7 +568,9 @@ def _widening(doc: XmlDoc, decls: list[Decl], rules) -> list[str]:
 
 def _carry(doc: XmlDoc, decls: list[Decl], rules, patterns: list[str] | None,
            fixes: list[SpanEdit]) -> tuple[list[SpanEdit], dict[str, list[str]]]:
-    """옮기는 파일에 할 편집 전체(7절의 고침 포함)와 그 내용을 이유 코드별 이름으로 반환한다."""
+    """서블릿 컨텍스트 파일을 애플리케이션 컨텍스트에 합칠 때 할 편집을 모두 모은다.
+    매핑의 order, Boot와 겹치는 ``mvc:`` 요소, 인터셉터 범위, 이전 방식 설정 클래스, 받은 고침(``fixes``)을 다룬다.
+    (편집 목록, 이유 코드별 빈 이름)을 반환한다. 두 번째 값은 무엇을 했는지 알리는 확인 항목이 된다."""
     orders, order_ids, refused = _order_inserts(doc, decls, rules, patterns)
     mvc, removed, kept = _mvc_elements(doc, decls, rules)
     gone = SpanIndex((e.start, e.end) for e in mvc)
@@ -584,16 +595,19 @@ def _carry(doc: XmlDoc, decls: list[Decl], rules, patterns: list[str] | None,
 
 
 def _new_simple(edit: SpanEdit, doc: XmlDoc) -> str:
+    """클래스를 바꾸는 편집에서 새 클래스의 단순 이름을 읽는다."""
     return edit.data.decode(doc.encoding, "replace").strip().rsplit(".", 1)[-1]
 
 
 def _proxying(doc: XmlDoc, decls: list[Decl], rules) -> tuple[str, ...]:
+    """주어진 선언 가운데 빈을 프록시로 감싸게 하는 요소(``aop:config`` 등)의 이름을 한 번씩 반환한다."""
     spaces = proxying_namespaces(rules)
     return tuple(dict.fromkeys(d.el.local for d in decls if d.el.local in spaces.get(d.el.ns, ())))
 
 
 def _same_view(d: Decl, want: tuple, ignored: set[str], standard: list[str]) -> bool:
-    """carried 뷰 리졸버가 mvc 모양에서 옮긴 것과 똑같이 동작하면 True를 반환한다.
+    """옮기는 뷰 리졸버가 mvc 모양에서 Boot 설정으로 바꾼 뷰 리졸버와 똑같이 동작하면 True를 반환한다.
+    False면 두 뷰 리졸버가 서로 다른 화면 경로를 만들 수 있다. 그래서 확인 항목으로 알린다.
 
     All must hold: ``prefix`` and ``suffix`` are plain literals equal to ``want``; no other property (``p:``
     attributes included) than those of ``view_ignored_props``; a ``viewClass`` only when its simple name is in
@@ -720,7 +734,9 @@ def ordered_ids(d: DispatcherFile, rules, *, whole: bool = False, patterns: list
 
 def _recognise(doc: XmlDoc, all_decls: list[Decl], rules,
                own: frozenset = frozenset()) -> tuple[list[Decl], list[Prop], str, bool, str, list[str]]:
-    """알아본 빈, 설정, 모양, REST 컨트롤러 여부, 알아보지 못한 이유 코드와 그 빈 이름을 반환한다."""
+    """파일에서 프레임워크 컨트롤러 설정(mvc, json, REST)을 찾아 Boot 설정 키로 바꿀 빈을 정한다.
+    (지울 빈, 대신 쓸 설정, 모양, REST 컨트롤러 여부, 알아보지 못한 이유 코드, 그 빈 이름)을 반환한다.
+    모양이 ``other``면 mvc도 json도 아니다. 이때 이유 코드가 있으면 프레임워크 매핑은 있지만 바꾸지 못한 것이다."""
     decls = [d for d in all_decls if not d.profile and d.el.ns == doc.root.ns]
     removed: list[Decl] = []
     props: list[Prop] = []
@@ -751,6 +767,10 @@ def _recognise(doc: XmlDoc, all_decls: list[Decl], rules,
 
 def _read_dispatcher(data: bytes, path: str, servlet: str, rules, patterns: list[str] | None,
                      own: frozenset = frozenset()) -> DispatcherFile:
+    """``read_dispatcher``의 본체다. 빈을 알아본 뒤 파일의 새 내용을 두 벌 만든다.
+    - ``rest``: 알아본 빈을 뺀 나머지. 남는 선언이 없으면 빈 바이트다
+    - ``whole``: 빈을 하나도 빼지 않은 파일 전체. 알아본 모양을 Boot 설정으로 바꾸지 않을 때 쓴다
+    두 벌 모두 옮길 때 필요한 편집이 들어 있다. 읽지 못한 파일은 모양이 ``unreadable``이다."""
     doc, problem = parse_xml(data, rules)
     if doc is not None and not beans_root(doc):
         doc, problem = None, "not-beans-root"

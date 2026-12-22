@@ -372,8 +372,9 @@ class RemediationManager:
         return RunPaths(self._migration_run_dir(run_id) / CHAIN_DIR)
 
     def _locate(self, rid: str) -> tuple[RunPaths, bool]:
-        # 단독 조치 ID인지 먼저 보고, 이관 실행 id 형식이면 이어서 실행한 조치로 본다
-        # 둘 다 아니면 파일 시스템에 접근하기 전에 걸러낸다
+        """ID로 작업 폴더를 찾아 (경로, 이관 뒤 이어서 실행한 조치인지)를 반환한다. ID를 받는 요청은 모두 여기를 거친다.
+        단독 조치 ID인지 먼저 보고, 이관 실행 ID 형식이면 이어서 실행한 조치로 본다.
+        둘 다 아니면 파일 시스템에 접근하기 전에 ``BadRemediationId``를 던진다. 폴더가 실제로 있는지는 보장하지 않는다."""
         if not isinstance(rid, str):
             raise BadRemediationId("bad remediation id")
         if ID_RE.match(rid):
@@ -535,7 +536,9 @@ class RemediationManager:
         return self._migration_ended(rid)
 
     def _recorded_configs(self, run_id: str) -> list[str]:
-        # 이관 실행이 접수 때 기록한 설정 이름을 찾는다. Job 모드는 control/request.json, in-process는 journal에 있다
+        """이관 실행이 접수 때 기록한 설정 이름을 찾는다. 이어서 실행한 조치도 같은 설정을 써야 하기 때문이다.
+        Job 모드는 ``control/request.json``에, in-process는 ``journal.jsonl``에 있다.
+        기록이 없으면 빈 목록이고, 호출한 쪽은 서버 기본 설정을 쓴다."""
         rd = self._migration_run_dir(run_id)
         data = read_json(rd / "control" / "request.json")
         if isinstance(data, dict) and isinstance(data.get("configs"), list):
@@ -778,7 +781,8 @@ class RemediationManager:
             self._worker.start()
 
     def _dispatch(self) -> None:
-        # 이 프로세스 안의 Maven끼리 충돌하지 않도록 대기열 앞에서부터 하나씩 실행한다
+        """작업 스레드의 본체. 이 프로세스 안의 Maven끼리 충돌하지 않도록 대기열 앞에서부터 하나씩 실행한다.
+        대기열이 비거나 서버가 종료 중이면 끝난다. 작업 하나가 예외로 끝나도 다음 작업을 이어서 실행한다."""
         while True:
             with self._lock:
                 if not self._queue or self._closing.is_set():
@@ -797,6 +801,10 @@ class RemediationManager:
                     self._cond.notify_all()
 
     def _execute(self, rid: str) -> None:
+        """대기열에서 꺼낸 조치 하나를 끝까지 실행하고 상태를 state.json에 저장한다.
+        대기 상태가 아니거나 다른 프로세스가 작업 폴더를 점유 중이면 아무것도 바꾸지 않는다.
+        시작하지 못하거나 예외가 나면 FAILED로, 서버 종료로 멈추면 INTERRUPTED로 남긴다.
+        이관 뒤 이어서 실행한 조치는 ``_execute_chained``에 맡긴다."""
         paths, chained = self._locate(rid)
         if chained:
             self._execute_chained(rid, paths)
@@ -930,6 +938,8 @@ class RemediationManager:
             self._detach_log(handler)
 
     def _attach_log(self, paths: RunPaths) -> logging.Handler | None:
+        """이 작업 스레드의 로그를 작업 폴더의 로그 파일에도 DEBUG까지 남기도록 핸들러를 붙인다.
+        작업이 끝나면 호출한 쪽이 반환된 핸들러를 뗀다. 파일을 열 수 없으면 None이고, 작업은 로그 파일 없이 진행한다."""
         try:
             root = logging.getLogger("sbmig")
             tid = threading.get_ident()
@@ -973,7 +983,8 @@ class RemediationManager:
         return True
 
     def wait_idle(self, timeout: float = 30.0) -> bool:
-        """대기열이 비고 작업 스레드가 끝날 때까지 기다린다."""
+        """대기열이 비고 작업 스레드가 끝날 때까지 기다린다. 끝났으면 True를 반환한다.
+        ``timeout``초 안에 끝나지 않으면 False다. 작업을 중지하지는 않는다."""
         deadline = time.monotonic() + timeout
         with self._cond:
             while self._active or (self._worker is not None and self._worker.is_alive()):
@@ -985,6 +996,8 @@ class RemediationManager:
 
     # ------------------------------------------------------------------ 조회
     def _available_files(self, paths: RunPaths) -> list[str]:
+        """작업 폴더에 실제로 있는 파일 가운데 내려받을 수 있는 것의 이름을 반환한다. 상태 조회 응답에 넣는다.
+        보고서 같은 고정 파일, 라운드별 파일, 검사 결과 순서다."""
         names = [n for n, f in _FIXED_FILES.items() if f(paths).is_file()]
         rounds = paths.root / "rounds"
         if rounds.is_dir():
@@ -1009,7 +1022,8 @@ class RemediationManager:
                 return None
 
     def _resume_info(self, rid: str, st: RemediationState, chained: bool, shown: str) -> dict[str, Any]:
-        # 화면의 재개 버튼을 누를 수 있는지와, 누를 수 없다면 그 이유
+        """화면의 재개 버튼을 누를 수 있는지(``available``)와 누를 수 없는 이유(``note``)를 반환한다.
+        실행 방식, 지금 상태, 이미 진행 중인지를 차례로 본다. 누를 수 있으면 이유는 빈 문자열이다."""
         if shown == LEGACY_AWAITING_APPROVAL:
             return {"available": False, "note": LEGACY_APPROVAL_MESSAGE_KO}
         if self.job_mode and not chained:
@@ -1093,8 +1107,9 @@ class RemediationManager:
         return out
 
     def _chained_ids(self, only: Collection[str] | None = None) -> list[str]:
-        # 이관 실행 폴더 가운데 remediation/state.json이 있는 것을 찾는다. `_`로 시작하는 폴더는 이관 실행이 아니다
-        # ``only``가 있으면 그 안의 실행 id만 확인한다. 다른 폴더는 열지 않는다
+        """이관 뒤 이어서 실행한 조치가 있는 이관 실행의 ID를 반환한다. 조치 목록 화면이 단독 조치와 함께 보여 준다.
+        조치의 state.json이 있는 이관 실행 폴더를 찾는다. `_`로 시작하는 폴더는 이관 실행이 아니다.
+        ``only``가 있으면 그 안의 실행 ID만 확인하고 다른 폴더는 열지 않는다."""
         base = self.out_dir
         if self.run_manager is not None and getattr(self.run_manager, "out_dir", None) is not None:
             base = Path(self.run_manager.out_dir)
@@ -1365,6 +1380,9 @@ class RemediationManager:
         return {"stop_requested": True, "note": STOP_NOTE}
 
     def _stop_chained(self, rid: str, paths: RunPaths) -> dict[str, Any]:
+        """이관 뒤 이어서 실행한 조치에 중지를 요청한다. 누가 실행 중인지에 따라 요청을 전하는 방법이 다르다.
+        재개 Job, 이 프로세스의 작업 스레드, 이관 실행 폴더의 중지 요청 파일 순서로 본다.
+        대기 중이거나 실행 중이 아니면, 또는 요청 파일을 쓰지 못하면 ``StateConflict``를 던진다."""
         lock = self._run_lock(rid)
         with lock:
             st = self._load(rid)
@@ -1424,6 +1442,8 @@ class RemediationManager:
 
     @staticmethod
     def _remove_dir(path: Path) -> None:
+        """작업 폴더를 통째로 지운다. 삭제 요청을 받았을 때와 접수가 실패했을 때 호출한다.
+        읽기 전용 파일은 쓰기 권한을 준 뒤 지운다. 끝내 지우지 못한 파일은 예외 없이 남겨 둔다."""
         def onerror(func: Any, p: str, _exc: Any) -> None:
             # 원본 ZIP은 읽기 전용이다. Windows는 읽기 전용 파일을 지우지 못해서 쓰기 권한을 준 뒤 다시 지운다
             try:

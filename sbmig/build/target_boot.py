@@ -65,7 +65,9 @@ class TargetBoot:
 
     @property
     def differs(self) -> bool:
-        """부모 체인의 버전이 설정 값과 다르면 True를 반환한다."""
+        """부모 체인이 정한 Boot 버전이 설정 값과 다르면 True를 반환한다.
+        True면 설정과 다른 버전으로 옮긴다는 것을 계획 노트와 경고 로그로 알린다.
+        체인에서 정하지 않았거나 두 값이 같으면 False다."""
         return self.source == SOURCE_CHAIN and self.version != self.setting
 
     @property
@@ -105,13 +107,14 @@ class TargetBoot:
                 "target.spring_boot_version to the parent's version")
 
     def as_journal(self) -> dict[str, Any]:
-        """저널 ``target_boot`` 한 줄에 넣을 dict를 만든다."""
+        """어떤 Boot 버전을 어디서 정했는지 저널에 남길 ``target_boot`` 이벤트를 만든다."""
         return {"event": "target_boot", "version": self.version, "source": self.source, "root": self.root,
                 "setting": self.setting, "sentence": self.sentence(), "major_mismatch": self.major_mismatch}
 
 
 def boot_line(version: str) -> str:
-    """버전 문자열의 앞 두 자리를 반환한다. 값이 없으면 빈 문자열을 반환한다."""
+    """버전의 앞 두 숫자(``4.1.2``면 ``4.1``)를 반환한다. ``TargetBoot.line``의 값이다.
+    버전이 비어 있으면 빈 문자열이다. 목표 Boot 버전이 정해지지 않은 경우다."""
     return ".".join(str(version or "").strip().split(".")[:2])
 
 

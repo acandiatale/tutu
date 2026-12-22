@@ -95,7 +95,8 @@ class HollowResult:
 
     def unresolved_text(self) -> str:
         """치환하지 못한 디렉토리 식을 `` (unresolved directories: ${DIR_X}, …)`` 형식으로 반환한다.
-        없으면 빈 문자열을 반환한다."""
+        소스 폴더를 끝까지 확인하지 못했다는 것을 알리려고 안내 문장과 로그 뒤에 붙인다.
+        모두 치환했으면 빈 문자열이라 아무것도 붙지 않는다."""
         return f" (unresolved directories: {', '.join(self.unresolved[:6])})" if self.unresolved else ""
 
     def as_journal(self) -> dict[str, Any]:
@@ -127,7 +128,8 @@ def _norm(rel: str) -> str:
 
 
 def _chain(pom: PomInfo, by_key: dict[tuple[str, str], PomInfo]) -> list[PomInfo]:
-    """pom과 프로젝트 안의 부모 pom들을 자식부터 순서대로 반환한다."""
+    """pom과 프로젝트 안의 부모 pom들을 자식부터 순서대로 반환한다. 부모에게서 물려받은 속성과 빌드 설정을 찾을 때 쓴다.
+    부모가 프로젝트 안에 없으면 거기서 멈춘다. 부모가 서로를 가리켜도 한 번씩만 담는다."""
     chain: list[PomInfo] = []
     cur: PomInfo | None = pom
     seen: set[str] = set()

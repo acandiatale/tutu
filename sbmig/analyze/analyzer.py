@@ -114,7 +114,8 @@ def _mandatory_keys(cfg: Config) -> dict[str, ArtifactSpec]:
 
 
 def _pick(values: list[Optional[str]]) -> Optional[str]:
-    """빈 값을 빼고 가장 많이 나온 값을 반환한다. 값이 없으면 None을 반환한다."""
+    """빈 값을 빼고 가장 많이 나온 값을 반환한다. 루트 pom에 Java 버전이 없을 때 모듈들의 값으로 정하려고 쓴다.
+    어느 모듈에도 값이 없으면 None이고, 프로젝트의 Java 버전을 모르는 것으로 둔다."""
     vals = [v for v in values if v]
     if not vals:
         return None

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from xml.sax.saxutils import escape
 
-CENTRAL = ("central", "https://repo.maven.apache.org/maven2")    # the super POM's repository
+CENTRAL = ("central", "https://repo.maven.apache.org/maven2")    # Maven에 기본으로 들어 있는 저장소
 SHADOW_PREFIX = "sbmig:"
 SHADOW_ID = "sbmig-shadow-"
 _BOMS = ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
@@ -192,7 +192,11 @@ class _Node:
 
 
 class _Doc:
-    """One settings file: decoded text, its node tree (spans) and the ElementTree view (values)."""
+    """settings 파일 하나를 읽어 원문, 요소의 위치, 요소의 값을 함께 담는 클래스.
+    위치가 있어야 원문을 다시 만들지 않고 필요한 곳에만 글을 끼워 넣을 수 있다.
+    읽을 수 없거나 안전하게 고칠 수 없는 파일이면 ``Refused``를 던진다.
+
+    One settings file: decoded text, its node tree (spans) and the ElementTree view (values)."""
 
     def __init__(self, data: bytes, label: str) -> None:
         self.label = label
@@ -225,6 +229,8 @@ class _Doc:
                 c.tag = c.tag.split("}", 1)[1]
 
     def _tree(self) -> _Node:
+        """원문에서 태그를 차례로 읽어 요소마다 시작과 끝 위치를 담은 트리를 만들고 루트를 반환한다.
+        태그의 짝이 맞지 않거나, 루트가 둘이거나, DOCTYPE 같은 선언이 있으면 ``Refused``를 던진다."""
         root: Optional[_Node] = None
         stack: list[_Node] = []
         for m in _TOKEN.finditer(self.text):
@@ -275,6 +281,8 @@ def _val(el: Any, tag: str) -> Optional[str]:
 
 
 def _mirrors(doc: _Doc) -> list[Mirror]:
+    """settings 파일의 ``<mirror>``를 파일에 있는 순서대로 읽는다. 순서에 따라 고르는 미러가 달라진다.
+    id, url, mirrorOf 가운데 하나라도 없거나 뜻을 알 수 없는 설정이 있으면 ``Refused``를 던진다."""
     out: list[Mirror] = []
     for node, el in doc.section("mirrors", "mirror"):
         mid, url, of = _val(el, "id"), _val(el, "url"), _val(el, "mirrorOf")
@@ -289,7 +297,10 @@ def _mirrors(doc: _Doc) -> list[Mirror]:
 
 
 def _servers(doc: Optional[_Doc]) -> dict[str, str]:
-    """server id -> the element's source text (the first one per id)."""
+    """자격 증명이 든 ``<server>`` 요소의 원문을 id별로 반환한다. 그림자 미러에 같은 자격 증명을 붙일 때 복사한다.
+    원문에서 id 값은 빼고 그 위치만 표시해 둔다. 같은 id가 여러 번 있으면 첫 요소를 쓴다.
+
+    server id -> the element's source text (the first one per id)."""
     out: dict[str, str] = {}
     for node, el in (doc.section("servers", "server") if doc is not None else []):
         sid, kid = _val(el, "id"), node.kid("id")
@@ -299,7 +310,9 @@ def _servers(doc: Optional[_Doc]) -> dict[str, str]:
 
 
 def _profile_repos(doc: Optional[_Doc]) -> list[tuple[str, str]]:
-    """Repositories of the profiles the file activates itself (`<activeProfiles>`, `activeByDefault`)."""
+    """settings 파일이 스스로 켜는 프로필에 선언된 저장소의 (id, url)을 반환한다.
+
+    Repositories of the profiles the file activates itself (`<activeProfiles>`, `activeByDefault`)."""
     if doc is None:
         return []
     active = {(a.text or "").strip() for a in doc.et.findall("./activeProfiles/activeProfile")}
@@ -360,6 +373,8 @@ _PROP_RE = re.compile(r"\$\{([^}]+)\}")
 
 
 def _fill(url: str, props: dict[str, str], blocked: set[str]) -> str:
+    """저장소 url의 ``${이름}``을 pom 속성값으로 채워 반환한다. 값 안에 든 ``${이름}``도 정해진 횟수까지 채운다.
+    Maven이 pom이 아닌 곳의 값을 쓸 수 있는 이름과 모르는 이름은 그대로 둔다."""
     def one(m: re.Match[str]) -> str:
         name = m.group(1)
         if name in blocked or name.startswith(_ELSEWHERE) or name not in props:
@@ -427,14 +442,21 @@ def _pom(path: Path, cache: dict[Path, Any]) -> Any:
 
 
 def _coords(el: Any) -> tuple[str, str, str]:
-    """(groupId, artifactId, version) of a pom, the groupId / version inherited from its `<parent>` when absent."""
+    """pom의 좌표를 반환한다. groupId나 version이 없으면 부모의 값을 쓴다.
+
+    (groupId, artifactId, version) of a pom, the groupId / version inherited from its `<parent>` when
+    absent."""
     def get(tag: str) -> str:
         return _val(el, tag) or _val(el, f"parent/{tag}") or ""
     return get("groupId"), _val(el, "artifactId") or "", get("version")
 
 
 def _chain_properties(pom: Path, base: Path, cache: dict[Path, Any]) -> tuple[dict[str, str], set[str]]:
-    """(properties of the chain, child first; names any `<profile>` of the chain defines in `<properties>`)."""
+    """pom과 프로젝트 안의 부모 pom들에서 속성을 모은다. 같은 이름이면 자식 pom의 값을 쓴다.
+    (속성, 프로필이 정의한 속성 이름)을 반환한다. 프로필이 정의한 이름은 어느 값이 쓰일지 몰라 url에 채우지 않는다.
+    부모의 좌표가 ``<parent>``와 다르거나 부모가 프로젝트 밖에 있으면 거기서 멈춘다.
+
+    (properties of the chain, child first; names any `<profile>` of the chain defines in `<properties>`)."""
     props: dict[str, str] = {}
     profile_names: set[str] = set()
     cur, seen = pom.resolve(), set()
@@ -492,6 +514,9 @@ def translate_settings(settings: bytes, *, global_settings: Optional[bytes] = No
 
 def _translate(settings: bytes, global_settings: Optional[bytes],
                project_repos: list[tuple[str, str]]) -> SettingsTranslation:
+    """``translate_settings``의 실제 작업을 한다. 읽을 수 없는 settings면 ``Refused``를 던진다.
+    알고 있는 저장소를 id별로 모으고, id마다 그림자 미러가 필요한지 정한 뒤, 필요한 것만 넣은 복사본을 만든다.
+    만든 복사본은 다시 읽어서 원래 미러가 순서까지 그대로인지 확인한다."""
     user = _Doc(settings, "user")
     glob = _Doc(global_settings, "global") if global_settings else None
     user_m = _mirrors(user)
@@ -526,7 +551,13 @@ def _translate(settings: bytes, global_settings: Optional[bytes],
 
 def _plan(rid: str, urls: list[str], merged: list[Mirror], unknown_of: Optional[str],
           servers: dict[str, str]) -> tuple[Optional[str], Optional[tuple[str, Optional[Mirror], str]]]:
-    """(reason to skip, None) or (None, (id, Maven's mirror, shadow url text)) or (None, None) = nothing to do."""
+    """저장소 id 하나에 그림자 미러가 필요한지 정하고 (건너뛴 이유, 그림자 미러)를 반환한다.
+    - 이유가 있으면 두 도구의 선택이 다르거나 다를 수 있는데 그림자 미러로 맞출 수 없는 저장소다
+    - 그림자 미러가 있으면 OpenRewrite가 Maven과 다른 주소나 자격 증명을 쓰는 저장소다
+    - 둘 다 None이면 할 일이 없다. Maven이 막아 둔 미러를 고르는 저장소도 여기에 든다
+
+    (reason to skip, None) or (None, (id, Maven's mirror, shadow url text)) or (None, None) = nothing to
+    do."""
     if "${" in rid:
         return "the repository id holds a ${…}", None
     if rid == "local" or any(c in rid for c in ",!*"):
@@ -569,7 +600,10 @@ def _plan(rid: str, urls: list[str], merged: list[Mirror], unknown_of: Optional[
 
 
 def _norm(url: str) -> str:
-    """scheme / host in lower case, the default port and trailing slashes dropped; a url that does not parse is
+    """두 url이 같은 주소인지 비교할 수 있게 다듬는다. 대소문자, 기본 포트, 끝의 ``/`` 차이를 없앤다.
+    읽을 수 없는 url은 그대로 반환한다.
+
+    scheme / host in lower case, the default port and trailing slashes dropped; a url that does not parse is
     compared as written (a needless shadow is harmless)."""
     from urllib.parse import urlsplit
     try:
@@ -592,7 +626,11 @@ def _local(url: str) -> bool:
 
 def _write(user: _Doc, shadows: list[tuple[str, Optional[Mirror], str]], servers: dict[str, str],
            taken: set[str]) -> bytes:
-    """The user file with the shadows inserted at the front of `<mirrors>` and their servers at the front of
+    """사용자 settings 원문에 그림자 미러와 그 자격 증명을 끼워 넣은 내용을 반환한다. 파일에는 쓰지 않는다.
+    OpenRewrite는 앞에 있는 미러를 먼저 쓴다. 그래서 그림자 미러를 ``<mirrors>``의 맨 앞에 넣는다.
+    새 미러의 id가 ``taken``에 있는 id와 겹치면 번호를 붙인다. 원문의 나머지는 바꾸지 않는다.
+
+    The user file with the shadows inserted at the front of `<mirrors>` and their servers at the front of
     `<servers>` (an element that does not exist is inserted before `</settings>`; an empty `<x/>` is refused)."""
     text, root = user.text, user.root
     if root.cstart == root.end:

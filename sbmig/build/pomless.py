@@ -96,6 +96,8 @@ def memo_for(holder: Any) -> PomlessMemo:
 
 def plain_coordinate(group_id: str, artifact_id: str, version: str) -> bool:
     """좌표를 파일 경로와 XML 주석에 넣어도 안전하면 True를 반환한다.
+    최소 pom을 만들거나 만든 pom을 찾을 때, 이 값으로 로컬 저장소의 경로를 만들기 전에 확인한다.
+    False면 그 라이브러리는 건너뛴다.
 
     No `/`, `\\`, `..`, control characters or `--` (the stub carries an XML comment)."""
     for part in (group_id, artifact_id, version):
@@ -327,6 +329,9 @@ def prove(lookup: Any, local_repo: Path, group_id: str, artifact_id: str, versio
 
 
 def _classified_jar(folder: Path, artifact_id: str, version: str) -> Optional[str]:
+    """로컬 저장소 폴더에서 classifier가 붙은 jar의 파일 이름을 찾는다. 여러 개면 이름순으로 첫 번째다.
+    ``sources``와 ``javadoc`` jar, 빈 파일, 심볼릭 링크는 세지 않는다.
+    그런 jar가 없거나 폴더를 읽지 못하면 None이다. 그러면 이 라이브러리는 classifier jar만 있는 경우로 보지 않는다."""
     prefix = f"{artifact_id}-{version}-"
     try:
         names = sorted(p.name for p in folder.iterdir())

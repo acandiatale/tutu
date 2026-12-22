@@ -171,17 +171,17 @@ class FrameworkTypes:
 
     @property
     def by_package(self) -> bool:
-        """패키지로 판단할 근거가 있으면 True를 반환한다."""
+        """패키지로 판단할 근거(읽은 jar의 패키지나 설정한 패키지)가 있으면 True를 반환한다."""
         return bool(self.packages or self.prefixes)
 
     @property
     def by_name(self) -> bool:
-        """이름으로만 판단하면 True를 반환한다."""
+        """패키지를 몰라서 프레임워크 이름으로만 판단해야 하면 True를 반환한다. 패키지로 볼 때보다 부정확하다."""
         return not self.by_package and bool(self.name.strip())
 
     @property
     def known(self) -> bool:
-        """판단할 근거가 하나라도 있으면 True를 반환한다."""
+        """판단할 근거가 하나라도 있으면 True를 반환한다. False면 ``owns``가 어떤 타입에도 False를 반환한다."""
         return self.by_package or self.by_name
 
     def owns(self, type_name: str) -> bool:
@@ -264,7 +264,8 @@ class OwnCarry:
         return type_name in self.carried or type_name in self.left
 
     def left_row(self, type_name: str) -> LeftRow | None:
-        """옮기지 않은 클래스면 그 행을, 아니면 None을 반환한다."""
+        """옮기지 않은 클래스면 이유가 있는 행을 반환한다. 빈 설정을 옮길 때 이 클래스를 쓰는 빈을 함께 빼려고 확인한다.
+        None이면 옮긴 클래스이거나 원본 프로젝트의 클래스가 아니다. 둘은 ``is_own``으로 구분한다."""
         return self.left.get(type_name)
 
 

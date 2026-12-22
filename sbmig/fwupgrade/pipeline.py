@@ -142,6 +142,7 @@ def upgradable_summary(root: Path, rules: Any, core_match: Callable[[str, str], 
 # 상태
 # ---------------------------------------------------------------------------
 def _join(d: str, rel: str) -> str:
+    """폴더와 그 안의 경로를 잇는다. 폴더가 ``.``이거나 비어 있으면 프로젝트 루트라 앞에 붙이지 않는다."""
     rel = rel.strip("/")
     return rel if d in ("", ".") else (f"{d}/{rel}" if rel else d)
 
@@ -160,8 +161,9 @@ def _named(reason: str, label: str = "") -> str:
 
 
 def _placeholder_ok(loc: str) -> bool:
-    """자리표시자가 있는 위치를 생성 Java에 그대로 써도 되면 True를 반환한다.
+    """플레이스홀더가 있는 위치를 생성 Java에 그대로 써도 되면 True를 반환한다.
     줄바꿈과 제어 문자, 따옴표와 역슬래시가 없고 인증 정보로 보이는 것이 없어야 한다.
+    비었거나 300자를 넘는 위치도 False다.
 
     The credential wall is `sbmig.fwconvert.datasource.may_carry_credentials` (a word for password / token / key,
     or an `@`), so `${db.password}` style names are never written."""
@@ -176,13 +178,16 @@ def _placeholder_ok(loc: str) -> bool:
 
 
 def _safe_label(text: str) -> str:
-    """확인 항목에 넣어도 되는 경로 꼴이면 그대로, 아니면 빈 문자열을 반환한다."""
+    """프로젝트에서 읽은 이름이나 경로를 확인 항목에 그대로 써도 되는지 거른다. 써도 되면 그 글을 반환한다.
+    비었거나, 200자를 넘거나, 경로에 쓰는 문자가 아닌 것이나 ``${…}``가 있으면 빈 문자열이다.
+    그때 호출하는 쪽은 다른 이름을 쓰거나 이름 없이 항목을 남긴다."""
     t = (text or "").strip()
     return t if _SAFE_NAME.match(t) and "${" not in t else ""
 
 
 class _Survey:
-    """트리의 모든 모듈에서 찾은 Spring XML 파일과 두 가지 제거(6.1의 core 빈, 6.3의 datasource)를 정할 트리 사실.
+    """프로젝트 전체의 Spring XML을 한 번 읽어 모은 정보를 담는 클래스.
+    기본 빈과 데이터소스 빈을 XML에서 지워도 되는지는 다른 모듈의 XML까지 봐야 정할 수 있다.
 
     docs/FW-UPGRADE.md sections 6 and 11: `parents` = every `parent` reference (and `<alias>` target) of every
     Spring XML file of the tree; `overrides` = a `PropertyOverrideConfigurer` / `<context:property-override>`
@@ -200,7 +205,8 @@ class _Survey:
         self._tree: Any = None
 
     def tree(self) -> Any:
-        """``plan_context(tree=)``에 넘길 트리 사실(``contextxml.TreeFacts``)을 한 번 만들어 반환한다."""
+        """모은 정보를 컨텍스트 계획(``plan_context``)이 받는 ``TreeFacts``로 묶어 반환한다. 한 번만 만든다.
+        XML을 모두 읽은 뒤에 호출해야 한다. 그 뒤에 바뀐 값은 들어가지 않는다."""
         if self._tree is None:
             more: dict[str, Any] = {}
             if "own_classes" in {f.name for f in dataclasses.fields(contextxml.TreeFacts)}:
@@ -226,6 +232,7 @@ def _decoded_xml(data: bytes) -> bytes:
 
 
 def _override_present(cf: ContextFile, rules: Any) -> bool:
+    """파일에 빈 이름으로 속성을 덮어쓰는 설정이 있으면 True를 반환한다."""
     return bool(contextxml.override_configurers(cf, rules))
 
 
@@ -313,7 +320,9 @@ def _survey_xml(st: Any, mods: list[Module]) -> _Survey:
 
 
 def _web_xml_classes(data: bytes, rel: str) -> set[str]:
-    """``web.xml``의 ``filter-class``, ``servlet-class``, ``listener-class`` 값을 모아 반환한다. 읽지 못하면 빈 집합이다.
+    """``web.xml``에 등록된 필터, 서블릿, 리스너의 클래스 이름을 모아 반환한다.
+    이 가운데 프로젝트가 직접 만든 클래스를 가려내서 프레임워크 클래스로 잘못 보지 않게 한다.
+    파일을 읽지 못하면 빈 집합이다. 읽지 못한 파일은 웹 모듈 계획이 따로 알린다.
 
     Candidates for `own_classes` (docs/FW-UPGRADE.md section 5.2: a project filter or servlet named like the
     framework's is the project's). Parsed with the same reader the web plan uses (`parse_web_xml`)."""
@@ -344,18 +353,19 @@ def _own_classes(classes: Iterable[str], class_files: list[str]) -> frozenset[st
         parts = [x for x in name.split(".") if x]
         if not parts or not all(re.fullmatch(r"[A-Za-z_][\w]*", x) for x in parts):
             continue
-        for k in range(len(parts), 0, -1):            # a.b.Outer.Inner: Outer may not be the last part
+        for k in range(len(parts), 0, -1):            # a.b.Outer.Inner처럼 바깥 클래스가 마지막이 아닐 수 있다
             want = "/".join(parts[:k])
             if any(stem == want or stem.endswith("/" + want) for stem in by_stem.get(parts[k - 1], [])):
                 own.add(str(c).strip())
                 break
             if k < len(parts) and not parts[k - 1][:1].isupper():
-                break                                     # a lower-case part is a package, not an outer class
+                break                                     # 소문자로 시작하면 바깥 클래스가 아니라 패키지다
     return frozenset(own)
 
 
 class _State:
-    """편집 한 번의 상태. 파일별 새 내용, 옮김, 지움, 항목, 개수를 모은다."""
+    """업그레이드 계획을 세우는 동안의 상태를 담는 클래스. 쓸 파일, 옮길 파일, 지울 파일, 확인 항목, 개수를 모은다.
+    디스크에는 쓰지 않는다. 각 단계는 이 상태로 읽어서 앞 단계가 바꾼 내용을 본다."""
 
     def __init__(self, root: Path, rules: Any):
         self.root = Path(root)
@@ -382,6 +392,7 @@ class _State:
 
     # ---- 항목 ----
     def item(self, code: str, file: str, what: str) -> None:
+        """사람이 확인할 항목 하나를 남긴다. ``what``에는 이유 코드와 이름만 쓰고 설정값은 쓰지 않는다."""
         self.add_items([Item(code, file, what)])
 
     def add_items(self, items: Iterable[Item]) -> None:
@@ -393,7 +404,7 @@ class _State:
                 self.items.append(it)
 
     def rekey(self) -> None:
-        """항목의 파일을 바꾼 뒤 키 집합을 다시 만든다."""
+        """이미 넣은 항목의 파일 경로를 고친 뒤 호출한다. 그래야 같은 항목을 두 번 넣지 않는 검사가 계속 맞는다."""
         self._item_keys = {(x.code, x.file, x.what) for x in self.items}
 
     def count(self, key: str, n: int = 1) -> None:
@@ -427,7 +438,8 @@ class _State:
             return False
 
     def taken(self, rel: str) -> bool:
-        """편집이 끝난 뒤 그 경로에 파일이 있게 되면 True를 반환한다."""
+        """지금까지의 편집을 적용하면 그 경로에 파일이 있게 되는지 확인한다.
+        새 파일의 이름을 정할 때와 가져오는 파일이 실제로 있는지 볼 때 쓴다."""
         if rel in self.writes or any(d == rel for d, _ in self.moves.values()):
             return True
         if rel in self.deletes or rel in self.moves:
@@ -452,6 +464,7 @@ class _State:
         self.writes[rel] = data
 
     def move(self, src: str, dest: str, data: bytes) -> None:
+        """파일을 옮기면서 내용을 ``data``로 바꾸기로 정한다. ``src``에 쓰려던 내용은 버린다."""
         self.writes.pop(src, None)
         self.moves[src] = (dest, data)
 
@@ -460,6 +473,7 @@ class _State:
         self.deletes.add(rel)
 
     def edits(self) -> list[Edit]:
+        """모은 쓰기, 옮기기, 지우기를 경로 순서의 편집 목록으로 반환한다. 이 목록이 업그레이드 결과가 된다."""
         out = [Edit(EDIT_WRITE, p, d) for p, d in self.writes.items()]
         out += [Edit(EDIT_MOVE, s, d, dest) for s, (dest, d) in self.moves.items()]
         out += [Edit(EDIT_DELETE, p) for p in self.deletes]
@@ -504,11 +518,13 @@ def _walk(root: Path, base: str, skip: set[str], budget: list[int], ignored: tup
 
 
 def _skip(rules: Any) -> set[str]:
+    """파일을 찾을 때 들어가지 않을 폴더 이름을 반환한다. 규칙의 ``files.skip_dirs``에 ``.git``과 ``.sbmig``를 더한다."""
     return set(rules.strs("files.skip_dirs")) | set(_ALWAYS_SKIP)
 
 
 def _ignored(rules: Any) -> tuple[str, ...]:
-    """작업 공간이 이후 검사에서 빼는 폴더(``files.ignored_paths``, 엔진이 덧씌운다)를 반환한다."""
+    """이번 실행이 프로젝트의 일부로 보지 않는 폴더를 프로젝트 기준 경로로 반환한다. 이 폴더 안의 파일은 찾지 않는다.
+    값은 규칙의 ``files.ignored_paths``이고 실행할 때 엔진이 채운다. 빈 튜플이면 뺄 폴더가 없다."""
     return tuple(p.strip("/") for p in rules.strs("files.ignored_paths") if p and p.strip("/"))
 
 
@@ -592,6 +608,7 @@ def _find_in_roots(st: _State, roots: list[str], rel: str) -> str:
 
 
 def _leaves(rel: str) -> bool:
+    """정리한 상대 경로가 기준 폴더 밖으로 나가거나 쓸 수 없는 꼴이면 True를 반환한다."""
     return not rel or rel in (".", "..") or rel.startswith("../") or rel.startswith("/") or "\\" in rel \
         or "\x00" in rel
 
@@ -718,6 +735,7 @@ def _moved_name(st: _State, roots: list[str], m: Module, path: str, used: set[st
 
 
 def _decoded(data: bytes) -> str:
+    """XML 바이트를 선언된 인코딩으로 읽는다. 읽지 못하면 UTF-8로 읽고 깨진 문자는 바꿔 넣는다."""
     try:
         return data.decode(pom_encoding(data))
     except (UnicodeDecodeError, LookupError):
@@ -725,6 +743,9 @@ def _decoded(data: bytes) -> str:
 
 
 def _dispatchers(st: _State, m: Module, roots: list[str], model: Any) -> list[DispatcherFile]:
+    """web.xml에 등록된 DispatcherServlet마다 그 컨텍스트 XML을 찾아 읽는다.
+    파일이 없으면 모양이 ``missing``인 결과를 넣는다. 위치를 찾지 못하면 확인 항목만 남기고 건너뛴다.
+    파일이 있는데 읽지 못하면 ``st.errors``에 남겨 업그레이드를 멈춘다. 그 서블릿이 받던 주소를 알 수 없기 때문이다."""
     out: list[DispatcherFile] = []
     # Spring Boot에서 그 dispatcher가 받는 주소 패턴이다. 접두어 하나뿐인 dispatcher는 /*다(webplan과 같은 값)
     by_name = webplan.boot_patterns(model, st.rules)
@@ -781,7 +802,8 @@ def _context_extras(st: _State, m: Module, files: list[ContextFile],
 
 
 def _own_kw(st: _State) -> dict[str, Any]:
-    """dispatcher 읽기가 ``own_classes``를 받으면 트리의 프로젝트 클래스를 넘긴다."""
+    """``read_dispatcher``에 더 넘길 인수를 만든다. 프로젝트가 직접 만든 클래스 목록(``own_classes``)이다.
+    프로젝트 전체를 아직 읽지 않았거나 그 함수가 이 인수를 받지 않으면 빈 dict다."""
     sv = st.survey
     if sv is None or not _names_keyword(dispatcher.read_dispatcher, "own_classes"):
         return {}
@@ -789,7 +811,8 @@ def _own_kw(st: _State) -> dict[str, Any]:
 
 
 def _tree_kw(st: _State, fn: Callable[..., Any]) -> dict[str, Any]:
-    """함수가 ``tree`` 매개변수를 받으면 ``{"tree": 트리 사실}``을 반환한다. 받지 않거나 사실이 없으면 빈 dict다."""
+    """프로젝트 전체에서 모은 정보를 ``fn``에 넘길 ``tree`` 인수로 만들어 반환한다.
+    프로젝트 전체를 아직 읽지 않았거나 ``fn``이 ``tree``를 받지 않으면 빈 dict다. 그대로 펼쳐 넘기면 된다."""
     sv = st.survey
     if sv is None or not _names_keyword(fn, "tree"):
         return {}
@@ -839,12 +862,12 @@ def _context_files(st: _State, m: Module, roots: list[str], locations: list[str]
     extra: list[str] = []                       # 패턴이 모듈 안에서 맞은 파일. 읽고 고치지만 이름으로 다시 가져오지 않는다
     for k, loc in enumerate(locations):
         if "${" in loc:
-            # 자리표시자가 있는 위치는 실행 때 정해진다. 검사를 통과하면 쓰인 그대로 가져오고 위치 글은 항목에 쓰지 않는다
+            # 플레이스홀더가 있는 위치는 실행 때 정해진다. 검사를 통과하면 쓰인 그대로 가져오고 위치 글은 항목에 쓰지 않는다
             out.unknown = out.incomplete = True
             if _placeholder_ok(loc):
                 out.carried.append(loc.strip())
                 st.item("WEB_FOLLOWUP", m.web_xml, _named("placeholder-location", "contextConfigLocation"))
-                # 자리표시자를 *로 본 패턴에 맞는 모듈 안 파일은 패턴과 같이 읽고 그 자리에서 고친다
+                # 플레이스홀더를 *로 본 패턴에 맞는 모듈 안 파일은 패턴과 같이 읽고 옮기지 않고 고친다
                 as_pattern = re.sub(r"\$\{[^}]*\}", "*", loc.strip())
                 if as_pattern.startswith("classpath") and "${" not in as_pattern:
                     hits, _state = _resolve_all(st, m, roots, None, as_pattern)
@@ -919,6 +942,7 @@ def _kept_root_files(ctx: _Roots, cplan: Any, readable: set[str]) -> list[Contex
 
 
 def _planned_file(st: _State, f: ContextFile, cplan: Any) -> ContextFile:
+    """컨텍스트 파일을 계획된 새 내용으로 다시 읽어 반환한다. 내용이 바뀌지 않으면 받은 것을 그대로 반환한다."""
     data = cplan.files.get(f.path, f.data)
     return f if data == f.data else contextxml.read_context(data, f.path, st.rules)
 
@@ -947,6 +971,7 @@ _SCAN_FILE_CAP = 4 * 1024 * 1024
 
 
 def _controller_regex(rules: Any) -> re.Pattern[bytes]:
+    """컨트롤러 어노테이션을 찾는 정규식을 만든다. 규칙에 목록이 없으면 ``Controller``와 ``RestController``다."""
     words = [w for w in (rules.strs("web.controller_annotations") or []) if re.fullmatch(r"[A-Za-z_]\w*", w)]
     words = words or ["Controller", "RestController"]
     alt = "|".join(re.escape(w) for w in words)
@@ -985,7 +1010,9 @@ def _has_controller(st: _State, dirs: list[str]) -> str:
 
 
 def _single_dispatcher_items(st: _State, props: str, source_dirs: list[str]) -> None:
-    """Spring Boot 애플리케이션이 된 웹 모듈의 설정 파일에 늘 붙는 항목과 어노테이션 컨트롤러 항목을 남긴다.
+    """웹 모듈이 Boot 애플리케이션이 되면서 열릴 수 있는 주소를 확인 항목으로 알린다.
+    이제 dispatcher 하나가 모든 주소를 받는다는 항목은 항상 남긴다.
+    소스에 어노테이션 컨트롤러가 있으면 그 주소가 열린다는 항목도 남긴다. 소스를 다 보지 못했으면 그렇다고 알린다.
 
     docs/FW-UPGRADE.md section 5.1: one dispatcher on `/` now serves everything, so `single-dispatcher` (no names)
     is written for every converted web module. `annotated-controllers` when the main sources of ANY module of the
@@ -1126,7 +1153,9 @@ def _exclude_value(st: _State, rel: str, groups: list[list[Prop]]) -> str | None
 
 
 def _transaction_props(st: _State, rel: str, groups: list[list[Prop]], tx: Any) -> list[Prop]:
-    """트랜잭션 판단을 마지막 속성 묶음에 더해 반환하고 ``TX_MANAGERS`` 항목을 남긴다.
+    """트랜잭션 관리자가 여럿일 때 XML의 선언을 계속 쓰도록 자동 설정을 끄는 속성을 더한다.
+    속성 묶음 가운데 마지막 것에 더해 반환하고, 무엇을 했는지 확인 항목을 남긴다. 할 일이 없으면 받은 묶음 그대로다.
+    프로젝트가 같은 키를 이미 정했으면 덮어쓰지 않고 항목으로만 알린다.
 
     docs/FW-UPGRADE.md section 6.4. Nothing to do: the last group is returned as it is (byte-identical result).
     ``spring.autoconfigure.exclude`` is one key: with the "no datasource" exclusion in the group the result is one
@@ -1175,7 +1204,9 @@ def _switch_offs(rules: Any, present: tuple[str, ...] = ()) -> list[Prop]:
 
 
 def _below_boot_line(rules: Any, version: str) -> bool:
-    """모듈의 업그레이드 전 프레임워크 버전이 ``upgrade.min_version``보다 낮거나, 모르거나, 비었으면 True다."""
+    """모듈의 업그레이드 전 프레임워크 버전이 Boot를 지원하는 첫 버전(``upgrade.min_version``)보다 낮으면 True를 반환한다.
+    True면 새 버전에서 웹 처리기가 기본으로 켜져 없던 주소가 열릴 수 있다. 그래서 항목으로 알린다.
+    버전을 모르거나 비교할 수 없어도 True다. 기준 버전이 정해져 있지 않으면 False다."""
     from sbmig.build.repo_versions import parse_version
     have = str(version or "").strip()
     floor = rules.text("upgrade.min_version").strip()
@@ -1207,6 +1238,12 @@ def _boot_style_module(st: _State, m: Module, budget: list[int]) -> None:
 
 def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_packages: set[str],
                 reg_facts: RegistrationFacts, source_dirs: list[str]) -> None:
+    """web.xml로 실행되던 웹 모듈 하나를 Boot 애플리케이션으로 바꾸는 편집을 ``st``에 모은다.
+    1. web.xml, dispatcher XML, 루트 컨텍스트 XML을 읽는다
+    2. Boot가 대신하는 빈을 뺀 컨텍스트 XML을 리소스 폴더에 두고, 서로 가져오는 위치를 고친다
+    3. web.xml의 나머지 선언을 Java 등록 클래스와 속성으로 바꾸고, 옮길 dispatcher XML의 새 경로를 정한다
+    4. 애플리케이션 클래스와 ``application.properties``를 만든다
+    web.xml을 읽지 못하면 ``st.errors``에 남기고 끝낸다. 이미 Boot 방식인 모듈에는 클래스를 만들지 않는다."""
     rules = st.rules
     roots = _resource_roots(rules, m)
     res_dir = roots[0]
@@ -1535,7 +1572,9 @@ def _safeguards(st: _State, tree: Any, boot_version: str, source_dirs: list[str]
 # 트리 전체
 # ---------------------------------------------------------------------------
 def _other_module(st: _State, m: Module, budget: list[int]) -> None:
-    """웹 모듈이 아닌 모듈의 리소스 폴더에 있는 Spring XML에 7절의 고침을 적용한다."""
+    """Boot 애플리케이션으로 새로 바꾸지 않는 모듈의 Spring XML을 고친다. 새 버전에서 이름이 바뀐 클래스 등을 맞춘다.
+    리소스 폴더의 파일만 보고, 다른 단계가 이미 다룬 파일은 건너뛴다. 읽지 못한 파일은 항목으로 알린다.
+    ``budget``은 여러 모듈이 함께 깎아 쓰는, 앞으로 볼 수 있는 폴더 항목 수다."""
     skip = _skip(st.rules)
     for r in _resource_roots(st.rules, m):
         for p in _walk(st.root, r, skip, budget, _ignored(st.rules)):
@@ -1605,7 +1644,9 @@ def _raised_modules(root: Path, rules: Any, summary: Summary, tree: Any, st: _St
 
 
 def _depending_modules(tree: Any, summary: Summary, raised: set[str]) -> set[str]:
-    """올라간 모듈에 프로젝트 안에서 의존하는(직접 또는 거쳐서) 모듈의 폴더를 반환한다.
+    """프레임워크 버전이 올라간 모듈에 의존하는 프로젝트 안의 모듈을 찾아 그 폴더를 반환한다.
+    직접 의존하는 모듈과 다른 모듈을 거쳐 의존하는 모듈을 모두 찾는다. ``raised``에 이미 있는 모듈은 넣지 않는다.
+    이런 모듈도 새 프레임워크로 실행되므로 결과에서 바뀐 모듈로 표시한다.
 
     A module that declares no family artifact itself but depends on an in-tree module whose family version rises
     runs on the new framework version too. In-tree modules are matched by `groupId:artifactId` of their poms."""
@@ -1649,7 +1690,10 @@ def _same_bytes(st: _State, rel: str, data: bytes) -> bool:
 
 
 def _kept_libraries(st: _State, mods: list[Module]) -> dict[str, set[str]]:
-    """모듈마다 남는 Spring XML이 쓰는 클래스의 라이브러리(``boot.kept_class_libraries``, ``g:a``)를 모아 반환한다.
+    """남는 Spring XML이 계속 쓰는 클래스의 라이브러리를 모듈 폴더별 ``groupId:artifactId``로 모아 반환한다.
+    예전에는 프레임워크가 끌어오던 라이브러리가 새 버전에는 없을 수 있다. pom 계획이 이 목록을 보고 의존성을 더한다.
+    클래스와 라이브러리의 짝은 규칙의 ``boot.kept_class_libraries``다. 찾은 라이브러리가 없으면 빈 dict다.
+    규칙에 표가 없거나 프로젝트 전체의 XML을 아직 읽지 않았을 때도 빈 dict다.
 
     docs/FW-UPGRADE.md section 7 / P7: the old pool and view classes are kept, so their library must stay on the
     classpath (an old framework version may have brought it). Every Spring XML file the survey found in the module
@@ -1688,7 +1732,9 @@ _JAVA_STRING = re.compile(rb'"((?:[^"\\\n]|\\.){1,300})"')
 
 
 def _boot_import_resources(st: _State, m: Module, tree: Any) -> list[str]:
-    """Boot 방식 모듈의 애플리케이션 클래스가 ``@ImportResource``로 불러오는 위치를 쓰인 그대로 반환한다.
+    """이미 Boot 방식인 모듈의 애플리케이션 클래스가 ``@ImportResource``로 불러오는 위치를 쓰인 그대로 반환한다.
+    실행할 때 읽히는 Spring XML이 무엇인지 찾는 출발점이다. 찾은 위치가 없으면 빈 목록이다.
+    검사하는 파일 수와 크기에 상한이 있어서, 빈 목록이어도 XML을 불러오지 않는다고 단정할 수는 없다.
 
     An application class is a main-source class annotated with one of `files.boot_annotations`. Comments are
     removed before the annotations are looked for (a commented-out `@ImportResource` imports nothing). Same walls
@@ -1721,6 +1767,8 @@ _MAX_LOADABLE = 5_000                    # 불러올 수 있는 XML을 찾으며
 
 
 def _module_of(mods: list[Module], rel: str) -> Module | None:
+    """파일이 속한 모듈을 반환한다. 여러 모듈의 폴더 안에 있으면 가장 안쪽 모듈이다.
+    None이면 어느 모듈의 폴더에도 들어 있지 않은 파일이다."""
     best: Module | None = None
     for m in mods:
         d = m.dir if m.dir not in ("", ".") else ""
@@ -1790,6 +1838,10 @@ def _loadable_xml(st: _State, mods: list[Module], tree: Any = None) -> list[str]
 
 
 def _tree_fixes(st: _State, paths: list[str]) -> None:
+    """모듈과 상관없이 프로젝트 전체의 파일을 이름으로 골라 고친다. 이미 옮기거나 지우기로 한 파일은 건너뛴다.
+    - logback 설정: 새 버전에 맞게 고친다
+    - 서비스 XML과 SQL XML: 루트 요소에 빠진 이름공간을 넣는다. 넣을 주소를 모르면 개수만 항목으로 알린다
+    - 서비스 XML에 MongoDB 조회가 있으면 항목으로 알린다"""
     rules = st.rules
     logback = {n.lower() for n in rules.strs("files.logback_names")}
     suffix = rules.text("files.service_xml_suffix", "-service.xml").lower()
@@ -1842,6 +1894,7 @@ def _tree_fixes(st: _State, paths: list[str]) -> None:
 
 
 def _counts_finish(st: _State) -> None:
+    """모든 편집을 모은 뒤 쓴 파일 수와 지운 파일 수를 정한다."""
     # 옮긴 파일은 새 자리에 쓴 파일이고 지운 파일이 아니다
     st.counts["files_written"] = len(st.writes) + len(st.moves)
     st.counts["files_removed"] = len(st.deletes)
@@ -1981,7 +2034,9 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
 # 경계 검사
 # ---------------------------------------------------------------------------
 def _path_problem(root: Path, rel: str, must_exist: bool) -> str:
-    """편집 경로 하나가 트리 안의 일반 파일 자리인지 본다. 문제가 없으면 빈 문자열을 반환한다."""
+    """편집할 경로에 써도 되는지 확인하고 문제가 있으면 그 내용을 문장으로 반환한다. 빈 문자열이면 문제가 없다.
+    프로젝트 밖으로 나가거나, 링크를 거치거나, 일반 파일이 아닌 경로는 문제다.
+    ``must_exist``가 True면 파일이 없는 것도 문제다. 지우거나 옮길 파일을 볼 때 그렇게 쓴다."""
     if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel or re.match(r"^[A-Za-z]:", rel):
         return f"{rel or '(empty)'}: not a path inside the project"
     parts = rel.split("/")
@@ -2010,6 +2065,7 @@ _REASON_CODE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 
 
 def _bad_text(text: str) -> bool:
+    """확인 항목의 글에 설정값이 섞였을 수 있으면 True를 반환한다. ``${…}``, 줄바꿈, ``=값``이 있는 글이다."""
     return "${" in text or "\n" in text or "\r" in text or bool(_VALUE_AFTER_EQ.search(text))
 
 
@@ -2064,6 +2120,7 @@ def max_names(rules: Any) -> int:
 
 
 def _cap_names(names: list[str], cap: int) -> list[str]:
+    """이름 목록을 ``cap``개까지만 남기고, 줄인 수를 마지막에 ``+<n>``으로 붙인다. 이미 줄인 목록이면 수를 더한다."""
     extra = 0
     if names and _MORE.match(names[-1]):            # 이미 줄인 목록이면 그 수를 이어서 센다
         extra = int(_MORE.match(names[-1]).group(1))
@@ -2095,7 +2152,8 @@ def cap_item_names(what: str, cap: int) -> str:
 
 
 def _row_dir(path: Any) -> str:
-    """모듈 행의 폴더를 비교할 꼴로 바꿔 반환한다. 앞의 ``./``와 뒤의 ``/``를 떼고, 트리 루트는 빈 문자열이다."""
+    """결과에 기록된 모듈 폴더를 비교하기 좋게 다듬는다. 앞의 ``./``와 뒤의 ``/``를 뗀다.
+    빈 문자열은 프로젝트 루트를 뜻한다."""
     d = str(path or "").strip()
     while d.startswith("./"):
         d = d[2:]
@@ -2104,12 +2162,13 @@ def _row_dir(path: Any) -> str:
 
 
 def _inside(d: str, rel: str) -> bool:
-    """``rel``이 폴더 ``d`` 안의 경로면 True다. 트리 루트(빈 문자열)는 모든 경로를 품는다."""
+    """``rel``이 폴더 ``d`` 안에 있으면 True를 반환한다. ``d``가 빈 문자열이면 프로젝트 루트라 항상 True다."""
     return not d or rel == d or rel.startswith(d + "/")
 
 
 def _owner_dir(result: UpgradeResult, rel: str) -> str:
-    """``rel``을 품는 가장 안쪽 모듈 행의 폴더를 반환한다. 품는 행이 없으면 트리 루트(빈 문자열)다."""
+    """결과에 기록된 모듈 가운데 ``rel``이 속한 가장 안쪽 모듈의 폴더를 반환한다.
+    속한 모듈이 없으면 빈 문자열이다. 그때는 프로젝트 루트에 속한 파일로 본다."""
     best = ""
     for row in result.modules:
         d = _row_dir(row.get("path"))
@@ -2119,7 +2178,9 @@ def _owner_dir(result: UpgradeResult, rel: str) -> str:
 
 
 def _import_roots(result: UpgradeResult, path: str, rules: Any) -> list[str]:
-    """생성 Java 파일이 가져오는 ``classpath:`` 위치를 찾을 리소스 폴더를 반환한다.
+    """만든 Java 파일이 가져오는 ``classpath:`` 위치를 어느 리소스 폴더에서 찾아야 하는지 반환한다.
+    결과를 쓰기 전에, 가져오는 XML이 실제로 있는지 확인할 때 쓴다.
+    계획이 남긴 폴더 기록을 쓰고, 기록이 없거나 다른 모듈의 폴더면 규칙이 정한 리소스 폴더를 쓴다.
 
     The class's module is the innermost row of `result.modules` whose folder holds the file (the tree root when
     none does). The pipeline records, for every application class it writes, the resource roots of that module
@@ -2193,7 +2254,7 @@ def check_result(root: Path, result: UpgradeResult, rules: Any = None) -> list[s
             as_written = m.group(0).decode("utf-8", "replace").strip('"')
             if "${" in loc and any((it.what or "").startswith("placeholder-location")
                                    for it in result.items if it.code == "WEB_FOLLOWUP"):
-                continue                                 # 자리표시자 위치는 실행 때 정해진다. 항목이 그 사실을 알린다
+                continue                                 # 플레이스홀더 위치는 실행할 때 정해진다. 항목이 이를 알린다
             if _WILDCARD.search(loc) or not any(exists_after(_join(r, loc)) for r in roots):
                 # 모듈 안에 없는 위치는 그 위치를 이름으로 든 항목이 있어야 한다(쓰인 그대로 가져온 것)
                 if any(as_written in (it.what or "") for it in result.items if it.code == "WEB_FOLLOWUP"):

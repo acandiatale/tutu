@@ -365,7 +365,8 @@ def _take_breaker(root: Path, timeout: float) -> Optional[str]:
 
 
 def _drop_breaker(root: Path, token: str) -> None:
-    """breaker 파일에 이 프로세스의 토큰이 들어 있을 때만 그 파일을 지운다."""
+    """오래된 잠금을 정리하는 동안 걸어 둔 breaker 파일을 지운다. 그래야 다음 프로세스가 정리할 수 있다.
+    이 호출의 토큰이 들어 있을 때만 지운다. 그 사이 다른 프로세스가 새로 만든 파일은 건드리지 않는다."""
     bpath = Path(root) / BREAKER_NAME
     if (_read(bpath) or {}).get("token") != token:
         return

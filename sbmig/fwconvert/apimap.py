@@ -103,9 +103,11 @@ class _Budget:
     """파일 하나를 읽는 동안 한 일의 양을 세는 클래스. 정해 둔 양을 넘으면 ``_TooMuchWork``를 던진다."""
 
     def __init__(self, size: int) -> None:
+        """본문 크기에 비례하는 한도를 정한다. 작은 파일도 읽을 수 있게 여유분을 더한다."""
         self.left = _WORK_FACTOR * max(size, 0) + _WORK_SLACK
 
     def spend(self, n: int) -> None:
+        """읽은 문자 수 ``n``을 한도에서 뺀다. 한도를 넘으면 ``_TooMuchWork``를 던지고, 그 파일은 건너뛴다."""
         self.left -= n
         if self.left < 0:
             raise _TooMuchWork(TOO_MUCH_WORK)
@@ -121,13 +123,17 @@ def route_name(name: str) -> str:
 
 
 def _candidates(src_root: Path, files: Optional[list[str]]) -> list[str]:
+    """검사할 파일의 상대 경로 목록을 만든다. ``files``가 있으면 그 목록을 정리해서 쓰고, None이면 원본 폴더를 순회한다.
+    원본 폴더가 없으면 빈 목록이다."""
     if files is None:
         return _walk(src_root) if src_root.is_dir() else []
     return sorted({c for c in (_clean_rel(f) for f in files) if c})
 
 
 def _front_files(src_root: Path, rules: ConvertRules, files: Optional[list[str]]):
-    """검사할 JSP, JS 파일을 (경로, 본문 또는 None, 건너뛴 이유)로 차례로 낸다."""
+    """검사할 JSP, JS 파일을 하나씩 읽어 (경로, 본문, 이유)로 낸다. 주소를 모으는 쪽과 건너뛴 목록을 만드는 쪽이 함께 쓴다.
+    읽지 않은 파일은 본문이 None이고 이유가 있다. 원본 폴더 밖을 가리키는 파일, 일반 파일이 아닌 것, 너무 큰 파일, 읽지 못한 파일이 그렇다.
+    파일 하나에 문제가 있어도 예외를 던지지 않고 다음 파일로 넘어간다."""
     limit = scan_limit(rules)
     for rel in _candidates(src_root, files):
         low = rel.lower()
@@ -158,6 +164,7 @@ def _front_files(src_root: Path, rules: ConvertRules, files: Optional[list[str]]
 
 
 def _settings(rules: ConvertRules) -> tuple[str, int]:
+    """규칙에서 (화면 주소 접미사, 화면 주소를 찾을 JS 파일의 최대 크기)를 읽는다. 크기 설정이 숫자가 아니면 512KB로 본다."""
     suffix = rules.text("frontend.page_suffix", ".mvc")
     try:
         limit = int(float(rules.get("frontend.js_scan_limit_kb", 512) or 0) * 1024)
@@ -200,6 +207,9 @@ def mvc_urls(text: str, suffix: str) -> list[tuple[str, str, str]]:
 
 
 def _mvc_urls(text: str, suffix: str, budget: _Budget) -> list[tuple[str, str, str]]:
+    """``mvc_urls``의 실제 처리를 한다. 경로에 쓰는 문자가 이어진 조각마다 접미사로 끝나는 주소를 잘라 낸다.
+    너무 긴 주소, ``//``로 시작하는 외부 주소, 화면 이름으로 쓸 수 없는 주소는 뺀다.
+    접미사가 없는 본문은 빈 목록이다. 읽은 양이 한도를 넘으면 ``_TooMuchWork``를 던진다."""
     out: list[tuple[str, str, str]] = []
     budget.spend(len(text))
     if not suffix or suffix not in text:
@@ -298,6 +308,8 @@ class _Js:
     JSP에서 온 본문은 구조를 JSP 식을 지운 본문에서 읽고, 문자열 내용은 원래 본문에서 꺼낸다."""
 
     def __init__(self, text: str, budget: Optional[_Budget] = None, jsp: bool = False) -> None:
+        """본문을 바로 읽어 둔다. ``jsp``는 JSP에서 꺼낸 스크립트인지다.
+        ``budget``을 주면 같은 파일의 다른 읽기와 한도를 함께 쓴다. 한도를 넘으면 ``_TooMuchWork``를 던진다."""
         self.budget = budget or _Budget(len(text))
         self.jsp = jsp
         self.src = text                                  # 문자열 내용과 이름을 꺼내는 원래 본문
@@ -309,6 +321,9 @@ class _Js:
         self._lex()
 
     def _lex(self) -> None:
+        """본문을 앞에서부터 한 번 읽어 문자열, 주석, 정규식, 괄호 짝의 위치를 ``jump``, ``strings``, ``comments``에 채운다.
+        이 기록이 있어야 문자열이나 주석 안의 괄호와 쉼표에 속지 않고 호출 인자를 나눌 수 있다.
+        닫히지 않은 따옴표나 짝이 맞지 않는 괄호는 무시하고 계속 읽는다."""
         text, spend = self.text, self.budget.spend
         stack: list[tuple[str, int]] = []
         n = len(text)
@@ -363,7 +378,8 @@ class _Js:
             pos = floor = end
 
     def _regex_allowed(self, i: int, floor: int) -> bool:
-        """``i``의 ``/``가 정규식 리터럴을 시작할 수 있는 자리면 True를 반환한다."""
+        """``i``의 ``/``가 나눗셈이 아니라 정규식 리터럴의 시작일 수 있는지 바로 앞의 문자나 예약어로 판단한다.
+        정규식 안의 따옴표와 괄호를 코드로 잘못 읽지 않으려고 확인한다."""
         t = self.text
         j = i - 1
         while j >= floor and t[j].isspace():
@@ -380,7 +396,7 @@ class _Js:
         return False
 
     def blanked(self) -> str:
-        """주석을 공백으로 바꾼 원래 본문을 반환한다."""
+        """주석을 공백으로 바꾼 원래 본문을 반환한다. 주석 안의 화면 주소를 세지 않으려고 쓴다."""
         self.budget.spend(len(self.src))
         return _blank(self.src, self.comments)
 
@@ -421,6 +437,7 @@ class _Js:
         return [self._trim(a, b) for a, b in self._top_level(open_paren + 1, close - 1, ",", want)]
 
     def _trim(self, a: int, b: int) -> tuple[int, int]:
+        """범위 앞뒤의 공백을 뺀 범위를 반환한다."""
         t, a0, b0 = self.text, a, b
         while a < b and t[a].isspace():
             a += 1
@@ -436,7 +453,9 @@ class _Js:
         return None
 
     def props(self, a: int, b: int) -> dict[str, tuple[int, int]]:
-        """범위가 객체 리터럴이면 최상위 속성 이름과 값 범위를 반환한다."""
+        """범위가 객체 리터럴(``{…}``)이면 최상위 속성 이름과 값의 범위를 반환한다.
+        ``$.ajax``와 ``fetch``의 옵션에서 ``url``, ``method``, ``type``을 꺼낼 때 쓴다.
+        변수처럼 객체 리터럴이 아닌 인자는 빈 dict다. 그 호출은 옵션을 모르는 것으로 본다."""
         if b - a < 2 or self.text[a] != "{" or self.jump.get(a) != b:
             return {}
         out: dict[str, tuple[int, int]] = {}
@@ -449,7 +468,9 @@ class _Js:
         return out
 
     def url(self, a: int, b: int) -> str:
-        """범위의 URL 식을 경로 하나로 바꾼다. 문자열이 하나도 없으면 빈 문자열이다."""
+        """호출 인자의 URL 식을 경로 하나로 바꾼다. 문자열은 그대로 잇고, 변수 같은 식은 ``{이름}``으로 바꾼다.
+        ``?``나 ``#`` 뒤는 뗀다. 예: ``"/api/orders/" + id``는 ``/api/orders/{id}``가 된다.
+        문자열이 하나도 없거나, 식이 너무 길거나, 남는 경로가 없으면 빈 문자열이다. 주소를 알 수 없으므로 그 호출은 목록에서 빠진다."""
         if b - a > _MAX_ARG:
             return ""
         # 범위를 한 번 걷고, 문자열 내용과 이름 조각을 한 번씩 더 읽는다
@@ -483,11 +504,14 @@ class _Js:
 
 
 def _placeholder(expr: str) -> str:
+    """URL에 끼워 넣은 식을 경로 변수 ``{이름}``으로 바꾼다. 식의 마지막 이름을 쓰고, 이름이 없으면 ``{param}``이다.
+    예: ``row.orderId``는 ``{orderId}``가 된다."""
     idents = [m.group(0) for m in _IDENT.finditer(re.sub(r"\([^()]*\)", "", expr))]
     return "{" + (idents[-1] if idents else "param") + "}"
 
 
 def _template(content: str) -> str:
+    """JS 템플릿 문자열의 ``${식}``을 ``{이름}``으로 바꾼다. 닫히지 않은 ``${``가 있으면 빈 문자열을 반환한다."""
     out, i = [], 0
     while i < len(content):
         if content.startswith("${", i):
@@ -554,6 +578,7 @@ def rest_calls(text: str, jsp: bool = False) -> list[tuple[str, str]]:
 
 
 def _may_call(text: str, budget: _Budget) -> bool:
+    """본문에 REST 호출에 쓰는 단어(``api``, ``fetch``, ``ajax``)가 있는지 먼저 본다. 없으면 호출을 찾지 않는다."""
     m = _MAY_CALL.search(text)
     budget.spend(m.end() if m else len(text))
     return m is not None
@@ -695,6 +720,8 @@ def _jsp_parts(text: str, budget: _Budget) -> tuple[str, list[tuple[str, Optiona
 
 
 def _calls(js: "_Js") -> list[tuple[str, str]]:
+    """읽어 둔 스크립트에서 ``api.get(…)``, ``fetch(…)``, ``$.ajax(…)`` 호출을 찾아 (HTTP 메서드, 경로) 목록으로 반환한다.
+    ``fetch``와 ``$.ajax``에 메서드가 없으면 GET으로 본다. 주소를 알 수 없는 호출은 뺀다."""
     text = js.text
     # 호출 이름 검색은 본문 전체를 한 번 읽는다
     js.budget.spend(len(text))

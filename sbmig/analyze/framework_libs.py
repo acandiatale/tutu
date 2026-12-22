@@ -78,7 +78,8 @@ LIBRARIES: dict[str, KeptLibrary] = {
 
 
 def generic_fix_note(name: str) -> str:
-    """문장 정보가 없는 라이브러리에 쓰는 수정 프롬프트 절을 영어로 만든다."""
+    """따로 준비한 설명이 없는 라이브러리에 쓰는 수정 프롬프트 절을 영어로 만든다.
+    프레임워크가 이 라이브러리 위에서 동작하므로 LLM이 빌드 오류를 고칠 때 지우거나 바꾸지 말라고 알린다."""
     return (f"## fix-loop: {name} (framework project)\n"
             f"The framework itself runs on this library ({name}): keep its dependency and its configuration exactly "
             "as they are; do not replace or remove it.")
@@ -91,7 +92,8 @@ _WARNED: set[str] = set()
 
 
 def known_libraries() -> frozenset[str]:
-    """sbmig가 아는 라이브러리 이름(``LIBRARY_RULES``의 이름)을 반환한다."""
+    """sbmig가 아는 라이브러리 이름(``LIBRARY_RULES``의 이름)을 반환한다.
+    ``framework.runs_on`` 설정에 잘못 쓴 이름이 있는지 확인할 때 쓴다."""
     from sbmig.analyze.libraries import LIBRARY_RULES
     return frozenset(r.name for r in LIBRARY_RULES)
 
@@ -129,7 +131,9 @@ def conversion_configured(cfg: Any) -> bool:
 
 
 def kept_names(profile: Any, cfg: Any) -> list[str]:
-    """이 실행에서 그대로 둘 라이브러리 이름 목록을 반환한다. 프레임워크 실행이 아니면 빈 목록이다."""
+    """이 실행에서 바꾸거나 지우면 안 되는 라이브러리 이름을 반환한다. 사내 프레임워크가 필요로 하는 라이브러리다.
+    인수인계 안내와 수정 프롬프트가 이 이름을 보고 교체하라는 일반 안내를 하지 않는다.
+    빈 목록이면 모든 라이브러리에 일반 안내를 그대로 쓴다. 프레임워크 실행이 아니거나 설정에 지정한 이름이 없는 경우다."""
     return runs_on(cfg) if framework_run(profile) else []
 
 
@@ -161,17 +165,22 @@ class AdapterUse:
 
     @property
     def found(self) -> bool:
-        """파일을 하나라도 찾았으면 True를 반환한다."""
+        """Spring 어댑터 패키지를 쓰는 파일을 하나라도 찾았으면 True를 반환한다."""
         return bool(self.java or self.xml)
 
 
 class _Budget:
+    """검사 한 번에 읽을 수 있는 파일 수와 바이트의 남은 양을 세는 클래스.
+    큰 프로젝트에서 검사가 끝없이 길어지지 않게 한다. ``over``는 어느 상한에 걸렸는지다."""
+
     def __init__(self, files: int, nbytes: int) -> None:
         self.files = files
         self.bytes = nbytes
         self.over = ""
 
     def take(self, size: int) -> bool:
+        """``size`` 바이트 파일 하나를 읽어도 되면 남은 양에서 빼고 True를 반환한다.
+        상한을 넘으면 ``over``에 이유를 남기고 False를 반환한다. 이때 호출하는 쪽은 그 파일을 읽지 않는다."""
         if self.files <= 0:
             self.over = "file-cap"
             return False
@@ -266,6 +275,7 @@ def _candidates(ws: Any, pattern: str) -> list[str]:
 
 
 def _java_names(data: bytes, package: str) -> bool:
+    """Java 파일이 ``package``의 클래스를 코드에서 쓰면 True를 반환한다. 주석과 문자열에 나온 이름은 세지 않는다."""
     from sbmig.analyze.struts1 import java_code_view
     if package.encode("ascii") not in data:
         return False
@@ -274,6 +284,8 @@ def _java_names(data: bytes, package: str) -> bool:
 
 
 def _xml_names(data: bytes, rel: str, package: str) -> bool:
+    """Spring XML이 ``package``의 클래스를 Bean으로 등록하면 True를 반환한다.
+    이름만 나오고 Bean 클래스가 아니거나 Spring 설정으로 읽을 수 없는 XML이면 False다."""
     from sbmig.fwupgrade.contextxml import all_bean_classes, read_context
     if package.encode("ascii") not in data:
         return False
@@ -344,6 +356,7 @@ def _span(text: str) -> str:
 
 
 def _files(paths: list[str]) -> str:
+    """안내 문장에 넣을 파일 목록을 만든다. 앞의 몇 개만 보여 주고 나머지는 ``(+N more)``로 줄인다."""
     shown = ", ".join(_span(p) for p in paths[:MAX_SHOWN])
     more = len(paths) - MAX_SHOWN
     return shown + (f" (+{more} more)" if more > 0 else "")

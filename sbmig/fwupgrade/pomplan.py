@@ -108,6 +108,7 @@ _REF_RE = re.compile(r"\$\{([^${}]{1,200})\}")
 
 
 def _max_xml_bytes(rules: Any) -> int:
+    """읽을 XML 파일 하나의 최대 크기를 바이트로 반환한다. 규칙의 ``files.max_xml_kb``이고, 잘못된 값이면 4 MiB다."""
     try:
         kb = int(rules.get("files.max_xml_kb", 4096) or 4096)
     except (TypeError, ValueError):
@@ -116,7 +117,8 @@ def _max_xml_bytes(rules: Any) -> int:
 
 
 def _refs(texts: Any) -> Counter[str]:
-    """pom 텍스트들에서 ``${이름}`` 참조를 이름별로 센다."""
+    """pom 텍스트들에서 ``${이름}`` 참조를 이름별로 센다.
+    속성을 바꾸거나 지워도 다른 곳에 영향이 없는지 정할 때 이 수를 비교한다."""
     out: Counter[str] = Counter()
     for t in texts:
         out.update(_REF_RE.findall(t))
@@ -144,7 +146,7 @@ def _drop_version(ed: PomEditor, el: Any) -> bool:
 
 
 def _property_elements(ed: PomEditor) -> dict[str, list[Any]]:
-    """``<properties>``의 요소를 이름별로 반환한다."""
+    """pom의 맨 위 ``<properties>``에 있는 요소를 이름별로 반환한다. 같은 이름이 여러 번 있으면 모두 담는다."""
     out: dict[str, list[Any]] = {}
     for el in ed.children(ed.child(ed.root, "properties")):
         out.setdefault(ed.local_name(el), []).append(el)
@@ -152,7 +154,7 @@ def _property_elements(ed: PomEditor) -> dict[str, list[Any]]:
 
 
 def _drop_property(ed: PomEditor, els: list[Any]) -> None:
-    """속성 요소들을 지우고 비게 된 ``<properties>``도 지운다."""
+    """받은 속성 요소를 모두 지운다. 그래서 ``<properties>``가 비면 함께 지운다."""
     props = els[0].getparent() if els else None
     for el in els:
         ed.remove_node(el)
@@ -160,11 +162,13 @@ def _drop_property(ed: PomEditor, els: list[Any]) -> None:
 
 
 def _coord(rules: Any, path: str) -> dict[str, str]:
+    """규칙에서 아티팩트 좌표 하나를 읽는다. 값이 없거나 groupId나 artifactId가 빠졌으면 기본 좌표를 반환한다."""
     v = rules.get(path, None)
     return v if isinstance(v, dict) and v.get("group_id") and v.get("artifact_id") else dict(_DEFAULTS[path])
 
 
 def _coords(rules: Any, path: str) -> list[dict[str, str]]:
+    """규칙에서 아티팩트 좌표 목록을 읽는다. groupId나 artifactId가 빠진 것은 뺀다. 목록이 없으면 빈 목록이다."""
     v = rules.get(path, None)
     return [x for x in v if isinstance(x, dict) and x.get("group_id") and x.get("artifact_id")] \
         if isinstance(v, list) else []
@@ -187,7 +191,8 @@ def core_published(summary: Summary, facts: PomFacts) -> bool:
 
 
 class _Ctx:
-    """pom 편집 한 번의 상태. 편집기, 항목, 개수를 모은다."""
+    """pom 계획을 세우는 동안의 상태를 담는 클래스. pom마다의 편집기, 확인 항목, 개수를 모은다.
+    각 단계는 이 편집기를 차례로 고친다. 마지막에 처음과 달라진 pom만 계획에 담긴다."""
 
     def __init__(self, tree: Tree, rules: Any, facts: PomFacts, fw: Framework):
         self.tree, self.rules, self.facts, self.fw = tree, rules, facts, fw
@@ -237,7 +242,10 @@ class _Ctx:
         return out
 
     def asis_resolve(self, rel: str, value: str) -> str:
-        """값의 ``${...}``를 올라온 pom들의 속성으로 푼다. 체인의 pom이 하나라도 없거나 다 풀지 못하면 빈 문자열이다."""
+        """값에 든 ``${...}``를 처음 올라온 pom들의 속성으로 바꿔 반환한다.
+        앞 단계의 레시피가 버전을 바꿨어도 프로젝트가 원래 쓴 버전을 알 수 있다.
+        부모까지의 pom 가운데 하나라도 올라온 내용이 없거나 다 바꾸지 못하면 빈 문자열이다.
+        받은 값이 비어 있거나 바꾼 값이 지나치게 길어질 때도 빈 문자열이다. 모두 원래 버전을 모른다는 뜻이다."""
         cur = (value or "").strip()
         if "${" not in cur:
             return cur
@@ -271,19 +279,23 @@ class _Ctx:
         return self.asis_resolve(rel, key[2]) == self.tree.resolve(rel, key[2])
 
     def uploaded_property(self, rel: str, name: str, value: str) -> bool:
-        """이 속성 값이 올라온 pom에 같은 값으로 있었으면 True를 반환한다."""
+        """이 속성이 처음 올라온 pom에도 같은 값으로 있었으면 True를 반환한다.
+        True면 프로젝트가 직접 정한 버전이라 BOM보다 높아도 지우지 않는다.
+        처음 올라온 pom들을 아예 받지 않았으면 True다. 받았는데 이 pom의 내용만 없으면 False다."""
         if self.asis is None:
             return True
         props = self.asis_props(rel)
         return props is not None and props.get(name) == value
 
     def forget_version(self, ed: PomEditor, el: Any) -> None:
-        """지우는 요소의 버전이 속성 하나를 가리키면 그 이름을 기록한다."""
+        """버전을 지우거나 바꾸기 직전에 호출한다. 그 버전이 속성을 가리켰으면 속성 이름을 기록한다.
+        마지막 단계가 이 기록을 보고 더 쓰이지 않는 버전 속성을 지운다."""
         name = property_ref(ed.text_of(el, "version") or "")
         if name:
             self.removed_refs[name] += 1
 
     def item(self, code: str, file: str, what: str) -> None:
+        """사람이 확인할 항목 하나를 남긴다. 코드와 내용이 같은 항목은 파일이 달라도 한 번만 남긴다."""
         # 이 모듈의 항목은 이름(g:a, 모듈 폴더)이거나 이유 코드다. 안전한 이름이 아니면 빼고 남긴다
         if what and not all(safe_name(part.strip()) for part in what.split(":")):
             what = ""
@@ -307,16 +319,19 @@ class _Ctx:
         return self.tree.resolve(rel, self.eds[rel].text_of(el, "groupId") or "")
 
     def managed(self, g: str, a: str) -> bool:
+        """Boot BOM이 이 아티팩트의 버전을 정하면 True를 반환한다. 조회에 실패하면 False다."""
         try:
             return bool(self.facts.managed(g, a))
         except Exception:  # noqa: BLE001
             return False
 
     def top(self, rel: str) -> str:
+        """이 pom에서 부모를 따라 올라갈 때 프로젝트 안에서 마지막에 만나는 pom을 반환한다."""
         chain = self.tree.chain(rel)
         return chain[-1] if chain else rel
 
     def under_starter(self, rel: str) -> bool:
+        """이 pom이 Boot starter parent를 물려받으면 True를 반환한다. 그러면 버전을 따로 쓰지 않아도 된다."""
         ed = self.eds.get(self.top(rel))
         par = ed.get_parent() if ed is not None else None
         bp = _coord(self.rules, "boot.parent")
@@ -680,7 +695,8 @@ _PLAIN_TOKEN = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def _drop_listed(c: _Ctx) -> frozenset[str]:
-    """설정 upgrade.drop_classifiers의 값을 소문자로 반환한다. 없으면 빈 집합이다."""
+    """저장소에 조회하지 않고 지울 classifier 목록을 소문자로 반환한다. 운영자가 ``upgrade.drop_classifiers``에 정한 값이다.
+    빈 집합이면 모든 classifier를 저장소에 조회해서 정한다."""
     try:
         values = c.rules.strs("upgrade.drop_classifiers")
     except Exception:  # noqa: BLE001 - 규칙 객체가 이 값을 모르면 설정하지 않은 것으로 본다
@@ -880,6 +896,7 @@ def _classifiers(c: _Ctx) -> None:
 # P3 Boot 버전 관리
 # ---------------------------------------------------------------------------
 def _ensure_conf(ed: PomEditor, plugin: Any, values: dict[str, str]) -> None:
+    """플러그인의 ``<configuration>``에 값을 쓴다. 없으면 만들고, 같은 이름의 값이 있으면 바꾼다."""
     conf = ed.child(plugin, "configuration")
     if conf is None:
         ed.set_child_text(plugin, "configuration", "")
@@ -889,6 +906,10 @@ def _ensure_conf(ed: PomEditor, plugin: Any, values: dict[str, str]) -> None:
 
 
 def _boot_management(c: _Ctx) -> None:
+    """프로젝트의 라이브러리 버전을 대상 Boot 버전이 정하게 만들고 Java 버전을 맞춘다. 맨 위 pom만 고친다.
+    - 부모가 없으면 Boot starter parent를 부모로 넣는다
+    - 이미 starter parent를 쓰고 있으면 버전만 올린다
+    - 프로젝트 밖의 다른 부모가 있으면 그대로 두고 Boot BOM을 import한다. 이때 ``PARENT_KEPT`` 항목을 남긴다"""
     boot, java = c.facts.boot_version, c.facts.java_version
     bp, bom = _coord(c.rules, "boot.parent"), _coord(c.rules, "boot.bom")
     for rel in sorted(c.eds):
@@ -1179,11 +1200,17 @@ def _pin_kept_parent_management(c: _Ctx) -> None:
 # P5, P6 웹 모듈
 # ---------------------------------------------------------------------------
 def _gav(d: dict[str, str], version: str | None = None, scope: str | None = None) -> GAV:
+    """규칙에서 읽은 좌표를 pom에 넣을 ``GAV``로 바꾼다. ``scope``를 주지 않으면 규칙에 있는 scope를 쓴다."""
     return GAV(group_id=d["group_id"], artifact_id=d["artifact_id"], version=version,
                scope=scope if scope is not None else (d.get("scope") or None))
 
 
 def _web_module(c: _Ctx, m: Module) -> None:
+    """웹 모듈의 pom을 실행 가능한 Boot WAR를 만드는 pom으로 바꾼다.
+    - 웹 starter와 내장 Tomcat을 넣고, JSP나 옮긴 데이터소스가 있으면 거기에 필요한 의존성도 넣는다
+    - Boot 플러그인을 넣고 packaging을 ``war``로 바꾼다
+    - web.xml이 없어도 WAR를 만들도록 war 플러그인 설정이나 속성을 쓴다
+    버전을 알 수 없는 실행용 의존성은 넣지 않고 ``RUNTIME_DEPENDENCY`` 항목으로 알린다."""
     ed = c.eds.get(m.pom)
     if ed is None:
         return
@@ -1370,10 +1397,12 @@ def _filter_roots(tree: Tree) -> list[str]:
 
 
 def _join(d: str, rel: str) -> str:
+    """모듈 폴더와 그 안의 경로를 잇는다. 폴더 ``.``은 프로젝트 루트라 앞에 붙이지 않는다."""
     return rel if d == "." else (d if rel in ("", ".") else f"{d}/{rel}")
 
 
 def _local_name(el: Any) -> str:
+    """이름공간을 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     tag = getattr(el, "tag", None)
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
@@ -1492,6 +1521,7 @@ def _jdbc_library(c: _Ctx, modules: list[Module]) -> None:
 
 
 def _filters_resources(root: Any) -> bool:
+    """pom에 ``<filtering>true</filtering>``가 있으면 True를 반환한다. 리소스 안의 ``${...}``를 Maven이 바꾼다는 뜻이다."""
     for el in root.iter():
         if _local_name(el) == "filtering" and (el.text or "").strip().lower() == "true":
             return True
@@ -1534,8 +1564,10 @@ NOT_WEB_REASONS = (
 
 
 def _extra_members(tree: Tree, fw: Framework, facts: PomFacts) -> frozenset[tuple[str, str]]:
-    """선언된 groupId도 공식 groupId도 아닌 groupId로 선언한 계열 이름의 아티팩트 가운데 공식 groupId에 대상 버전이
-    있는 것을 (g, a)로 반환한다. 공식 groupId를 설정하지 않았으면 빈 값이다.
+    """이름은 사내 프레임워크 같은데 다른 groupId로 선언한 아티팩트를 찾아 (groupId, artifactId)로 반환한다.
+    공식 groupId에 대상 버전이 있는 것만 담는다. 담긴 아티팩트는 프레임워크와 함께 버전을 올리고 공식 groupId로 옮긴다.
+    저장소에 없는 것은 팀이 따로 만든 라이브러리일 수 있어 담지 않는다. 조회에 실패한 것도 담지 않는다.
+    공식 groupId를 설정하지 않았거나 프로젝트에서 프레임워크를 찾지 못했으면 빈 집합이다.
 
     Such an element (`com.example.sys:example-fw-web` beside a core under the official group id) is then family
     for the whole plan: P2 raises it, `_move_groups` moves it, P2c and the parent rule see it, and the planned

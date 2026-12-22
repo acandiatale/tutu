@@ -62,7 +62,7 @@ UNREACHABLE_LIMIT = 2
 _TOKEN_RE = re.compile(r"\d+|[A-Za-z]+")
 _ENV_RE = re.compile(r"\$\{env\.([A-Za-z0-9_.-]+)\}")
 # 아직 정식 릴리스가 아니라는 뜻의 한정어. 기본적으로 후보에서 뺀다(``libraries.include_prerelease``)
-# Maven's order: alpha < beta < milestone < rc < snapshot < release
+# Maven의 순서와 같다: alpha < beta < milestone < rc < snapshot < 정식 릴리스
 _PRERELEASE_ORDER = {"alpha": 2, "a": 2, "ea": 1, "beta": 3, "b": 3, "milestone": 4, "m": 4, "preview": 4, "pre": 4,
                      "rc": 5, "cr": 5, "snapshot": 6, "dev": 1, "nightly": 1, "incubating": 1}
 # 붙어 있어도 릴리스로 보는 한정어. 2.7.18.RELEASE, 5.6.15.Final, 33.0.0-jre, 9.4.53.v20231009, 1.0-sp1 등
@@ -518,6 +518,9 @@ class _PomVersions:
         self._incomplete: set[int] = set()        # 부모를 다 읽지 못한 체인의 첫 pom(id)
 
     def _get(self, g: str, a: str, v: str) -> Any:
+        """부모나 BOM의 pom을 받아 XML 루트를 반환한다. 한 번 받은 pom은 다시 받지 않는다.
+        좌표가 비었거나 버전에 풀지 못한 속성이 있거나, 받는 횟수 상한을 넘었거나, 받아서 읽지 못했으면 None이다.
+        호출하는 쪽은 None을 "그 pom이 없다"가 아니라 "읽지 못해서 버전을 정할 수 없다"로 다룬다."""
         key = (g, a, v)
         if key in self._roots:
             return self._roots[key]
@@ -582,7 +585,10 @@ class _PomVersions:
         return None if "${" in v else (v or None)
 
     def managed(self, chain: list[Any], ga: str, depth: int = 0) -> Optional[str]:
-        """체인의 ``<dependencyManagement>``와 가져온 BOM에서 ``g:a``의 버전을 찾는다."""
+        """버전 없이 선언된 의존성 ``g:a``에 Maven이 적용할 버전을 찾는다.
+        체인의 ``<dependencyManagement>``를 먼저 보고, 없으면 import한 BOM을 선언 순서대로 본다.
+        None은 관리하는 곳이 없거나 버전을 정할 수 없다는 뜻이다.
+        부모나 BOM을 읽지 못했거나, 버전의 속성을 풀지 못했거나, BOM을 import한 단계가 너무 깊으면 정할 수 없다."""
         props = self.props(chain)
         imports: list[tuple[str, str, str]] = []
         for el in chain:
@@ -623,6 +629,7 @@ class BoundedPomFetch:
         self.used = 0
 
     def __call__(self, g: str, a: str, v: str) -> Optional[str]:
+        """pom 내용을 반환한다. 이미 받은 pom은 상한에 세지 않는다. 상한을 다 썼거나 저장소에서 받지 못하면 None이다."""
         cache = getattr(self.lookup, "_poms", None)
         if isinstance(cache, dict) and (g, a, v) in cache:
             return cache[(g, a, v)]
@@ -634,7 +641,8 @@ class BoundedPomFetch:
 
 
 def extra_pom_limit(cfg: Any) -> int:
-    """조회 한 번에 버전 판정이 더 읽을 수 있는 부모 / BOM pom 수를 반환한다."""
+    """후보 버전이 jakarta인지 확인하면서 추가로 받을 수 있는 부모 / BOM pom 수를 반환한다. 조회 한 번의 상한이다.
+    ``libraries.max_pom_checks``에 비례한다. 저장소에 요청이 너무 많이 가지 않게 한다."""
     try:
         checks = max(0, int(getattr(getattr(cfg, "libraries", None), "max_pom_checks", 6)))
     except (TypeError, ValueError):
@@ -1193,8 +1201,10 @@ class RepositoryLookup:
         return list(self._trace.get((group_id, artifact_id), []))
 
     def remote_failures(self, group_id: str, artifact_id: str) -> str:
-        """원격 저장소를 하나도 읽지 못했으면 ``remote repositories unreadable: …`` 문장을 반환한다.
-        한 곳이라도 응답했거나 모두 "없음"이면 빈 문자열을 반환한다."""
+        """라이브러리를 찾지 못한 이유가 저장소 장애인지 알려 준다.
+        정상으로 응답한 원격 저장소가 없고 읽기에 실패한 곳이 있으면 ``remote repositories unreadable: …``를 반환한다.
+        빈 문자열은 응답한 곳이 있거나, 모두 "없음"으로 답했거나, 원격 저장소가 없다는 뜻이다.
+        문장이 있으면 호출하는 쪽은 그 라이브러리가 저장소에 없다고 단정하지 않는다."""
         trace = self.lookup_trace(group_id, artifact_id)
         remote = [(u, o) for u, o in trace if u.startswith(("http://", "https://"))]
         if not remote or any(o.startswith("ok") for _u, o in remote):

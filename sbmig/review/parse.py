@@ -383,8 +383,8 @@ def mark_unsupported(issues: list[ReviewIssue], material: str, state: Optional[s
 
 
 def changes_note(parsed: ParsedReview) -> str:
-    """스크립트는 있지만 `<changes>` 목록이 없는 리뷰 답변에 붙일 `[sbmig]` 메모를 반환한다.
-    그 밖에는 빈 문자열을 반환한다."""
+    """LLM이 스크립트만 주고 무엇을 바꿨는지(`<changes>`) 쓰지 않았을 때, 분석 글에 덧붙일 메모를 반환한다.
+    목록을 읽지 못한 이유가 있으면 함께 쓴다. 덧붙일 것이 없으면 빈 문자열이다."""
     from sbmig.fix.script_protocol import CHANGES_MISSING
 
     if not parsed.script or parsed.changes_described:

@@ -208,8 +208,7 @@ def _merge(llm: list[EditNote], diff: str) -> list[EditNote]:
 # ---------------------------------------------------------------------------- 커밋의 의존성 변경 확인
 # 메이저 업그레이드는 피하는 게 원칙이지만, 빌드는 통과해야 하니 막지 않는다
 # 대신 커밋의 pom 변경에서 메이저 업그레이드와 라이브러리 교체를 찾아 운영자 확인 항목으로 남긴다
-# docs/INTERFACES.md "v2.1d". Calls into sbmig.build.depchanges / sbmig.core.jakarta_libraries fail to
-# DEBUG + the "nothing" value.
+# depchanges나 jakarta_libraries 호출이 실패하면 DEBUG 로그만 남기고 찾은 것이 없는 것으로 본다
 GUIDE_LOG_LINES = 8                  # 가이드마다 남기는 `운영자 확인:` INFO 줄 수 상한, 넘으면 `… (+N)`
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]\s+)")
 

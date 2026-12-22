@@ -80,7 +80,8 @@ def _group_ok(g: Any) -> bool:
 
 
 def _part_ok(x: Any) -> bool:
-    """artifactId, 버전, 분류자 하나가 글자 규칙과 길이 상한에 맞으면 True를 반환한다."""
+    """artifactId, 버전, classifier 중 하나의 값을 파일 이름에 써도 안전하면 True를 반환한다.
+    좌표는 올린 프로젝트에서 읽은 값이라 믿을 수 없다. 허용한 문자만 쓰고 너무 길지 않아야 한다."""
     return (isinstance(x, str) and 0 < len(x) <= VALUE_MAX and bool(_VALUE.fullmatch(x)) and not x.endswith(".")
             and ".." not in x)
 
@@ -103,7 +104,8 @@ def _valid(g: Any, a: Any, v: Any, classifier: Any) -> bool:
 
 
 def _error_text(lookup: Any) -> str:
-    """조회기의 마지막 오류 글을 사용자 정보와 제어 문자를 빼고 120자까지 반환한다. 없으면 빈 문자열이다."""
+    """저장소에서 jar를 받지 못했을 때, 로그에 덧붙일 저장소 조회의 마지막 오류를 반환한다.
+    URL의 사용자 정보와 제어 문자는 빼고 120자까지만 쓴다. 남은 오류가 없으면 빈 문자열이고, 덧붙이지 않는다."""
     try:
         text = getattr(lookup, "_last_error", "")
         if not isinstance(text, str) or not text.strip():
@@ -135,6 +137,8 @@ class JarFetcher:
         self._missed: set[tuple[str, str, str, str]] = set()   # 받지 못한 좌표. 같은 실행에서 다시 묻지 않는다
 
     def __call__(self, g: str, a: str, v: str, classifier: str = "") -> Optional[Path]:
+        """좌표의 jar를 저장소에서 받아 파일 경로를 반환한다. 이 실행에서 이미 받았으면 그 파일을 다시 쓴다.
+        받지 못하면 예외 대신 None을 반환한다. 옮겨 쓰기는 그 jar의 내용을 모르는 채로 계속한다."""
         try:
             return self._fetch(g, a, v, classifier)
         except Exception as e:  # noqa: BLE001 - 받지 못한 것으로 본다
@@ -142,11 +146,13 @@ class JarFetcher:
             return None
 
     def _say(self, key: tuple[str, str, str, str], line: str, *args: Any) -> None:
+        """받은 결과를 좌표마다 한 번만 로그에 남긴다."""
         if key not in self._said:
             self._said.add(key)
             log.info(line, *args)
 
     def _not(self, key: tuple[str, str, str, str], name: str, why: str) -> None:
+        """받지 못한 좌표로 기억하고 이유를 로그에 남긴다. 기억한 좌표는 이 실행에서 저장소에 다시 요청하지 않는다."""
         self._missed.add(key)
         self._say(key, "framework conversion: %s not fetched for the port (%s)", name, why)
 
@@ -166,6 +172,7 @@ class JarFetcher:
         return True
 
     def _inside(self, target: Path) -> bool:
+        """링크를 모두 풀어 본 실제 경로가 받은 jar를 두는 폴더 안이면 True를 반환한다. 폴더 밖에는 쓰지 않는다."""
         root = os.path.realpath(self.root)
         return os.path.realpath(target).startswith(root + os.sep)
 
@@ -187,6 +194,10 @@ class JarFetcher:
         return "a file" if stat.S_ISREG(mode) else "a special file"
 
     def _fetch(self, g: str, a: str, v: str, classifier: str) -> Optional[Path]:
+        """jar 하나를 받아 실행 폴더에 쓰고 경로를 반환한다. ``__call__``의 본문이다.
+        이미 받은 파일이 있으면 그것을 쓴다. 로컬 저장소에 같은 이름이 있으면 받지 않는다. 앞에서 이미 거른 파일이다.
+        받지 않았거나 받지 못했거나 저장하지 못하면 None이고, 이유는 좌표마다 로그에 남긴다.
+        안전하지 않은 좌표, 상한(요청 수, 시간, 크기) 초과, jar가 아닌 내용도 여기에 든다."""
         if not _valid(g, a, v, classifier):
             if _group_ok(g) and _part_ok(a):
                 # 두 값이 글자 규칙에 맞으면 로그에 써도 된다

@@ -43,6 +43,10 @@ def _overridden(fn: Any) -> Any | None:
 
 
 def _decide(fn: Callable[..., Any], name: str, depth: int = 0) -> bool:
+    """함수가 키워드 ``name``을 받는지 시그니처로 정한다. ``takes_keyword``가 캐시에 없을 때 호출한다.
+    - 그 이름의 매개변수가 있으면 받는다. ``**kwargs``도 없으면 받지 않는다
+    - ``**kwargs``로만 받으면 받는다고 본다. 기반 클래스 메서드를 덮어쓴 것이면 그 메서드의 시그니처로 정한다
+    - 시그니처를 읽을 수 없으면 받는다고 본다"""
     try:
         sig = inspect.signature(fn)
     except Exception:  # noqa: BLE001 - 시그니처를 읽지 못하면 지금 인터페이스라고 보고, 받는다고 판단한다

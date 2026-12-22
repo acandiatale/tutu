@@ -247,6 +247,9 @@ def read_import_boms(reader: PomReader, imports: list[tuple[str, str, str]], out
 
 
 def _load(cfg: Any, version: str, local: Path | None) -> BootBomFacts:
+    """Boot BOM pom 하나를 읽어서 관리 버전과 속성을 모은다. ``load_boot_bom_facts``의 본문이다.
+    BOM이 import한 다른 BOM의 버전도 넣는다. 같은 좌표가 겹치면 Boot BOM 자신의 항목이 우선한다.
+    pom을 읽지 못하면 관리 버전 없이 ``sources``에 이유만 담아 반환한다. 그 결과는 캐시되지 않는다."""
     facts = BootBomFacts(version=version)
     reader = PomReader(cfg, local)
     coord = f"{BOOT_GROUP}:{BOOT_BOM}:{version}"

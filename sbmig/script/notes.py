@@ -125,6 +125,8 @@ MAX_NOTES = 60
 
 
 def _pick(item: dict, keys: Sequence[str]) -> str:
+    """LLM 답의 항목에서 ``keys`` 순서로 처음 나오는 값을 한 줄로 꺼낸다. LLM마다 키 이름이 다를 수 있다.
+    쓸 수 있는 값이 없으면 빈 문자열이다."""
     for k in keys:
         v = item.get(k)
         if v is None or isinstance(v, dict):
@@ -263,7 +265,8 @@ def _unquote(raw: str) -> str:
 
 
 def _side(raw: str, prefix: str) -> str:
-    """diff 헤더 경로에서 `a/` 같은 앞부분을 뺀다. `/dev/null`이면 빈 문자열을 반환한다."""
+    """diff 헤더의 경로에서 `a/`나 `b/`를 빼고 프로젝트 기준 경로를 반환한다.
+    빈 문자열이면 `/dev/null`이다. 그쪽에 파일이 없다는 뜻으로, 새 파일이거나 지운 파일이다."""
     s = _unquote(raw)
     if s == "/dev/null":
         return ""

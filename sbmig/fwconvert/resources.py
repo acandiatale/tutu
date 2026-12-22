@@ -59,21 +59,29 @@ _PARAM = re.compile(r"^\{[^/{}]*\}$")
 
 
 def _words(rules: ConvertRules, path: str) -> list[str]:
+    """규칙의 단어 목록을 비교하기 좋게 소문자로 반환한다. 규칙이 없으면 빈 목록이다."""
     return [w.strip().lower() for w in rules.strs(path) if w.strip()]
 
 
 def _name_words(name: str) -> list[str]:
-    """The lower-case words of the last part of a name: ``order.selectLastUpdateDate`` -> select, last, update, date."""
+    """이름의 마지막 부분을 소문자 단어로 나눈다. ``order.selectLastUpdateDate``는 select, last, update, date가 된다.
+
+    The lower-case words of the last part of a name: ``order.selectLastUpdateDate`` -> select, last, update,
+    date."""
     return [w for w in naming.kebab(naming.last_token(name)).split("-") if w]
 
 
 def _has(name: str, words: list[str]) -> bool:
-    # 단어 목록은 이름을 단어로 나눈 뒤 단어 단위로 비교한다. account 안의 count는 맞지 않는다
+    """이름에 ``words``의 단어가 하나라도 있으면 True를 반환한다. 이름만 보고 조회인지 변경인지 짐작할 때 쓴다.
+    단어 단위로 비교하므로 ``account`` 안의 ``count``는 맞지 않는다."""
     return bool(set(_name_words(name)) & set(words))
 
 
 def _verb(verb: str) -> str:
-    """The statement verb as the two tables read it: ``""`` when it is not one of the four (unknown)."""
+    """SQL 문의 종류를 select, insert, update, delete 가운데 하나로 맞춘다. merge는 insert로 본다.
+    그 밖의 종류는 빈 문자열이고, 종류를 모른다는 뜻이다.
+
+    The statement verb as the two tables read it: ``""`` when it is not one of the four (unknown)."""
     v = str(verb or "").strip().lower()
     if v == "merge":
         return "insert"
@@ -131,17 +139,22 @@ def endpoint_for(statement: Statement, rules: ConvertRules) -> Endpoint | None:
 
 
 def _segments(path: str) -> list[str]:
+    """주소를 ``/``로 나눈 조각을 반환한다. ``?``와 ``#`` 뒤는 버린다."""
     p = str(path or "").split("?", 1)[0].split("#", 1)[0]
     return [s for s in p.split("/") if s]
 
 
 def _norm_verb(verb: str) -> str:
+    """화면 코드가 쓴 HTTP 메서드 이름을 대문자로 맞춘다. ``del``은 ``DELETE``로 본다."""
     v = str(verb or "").strip().upper()
     return "DELETE" if v == "DEL" else v
 
 
 def _calls_for(rest_base: str, api_map: FrontendApiMap | None, rules: ConvertRules) -> list[tuple[str, list[str]]]:
-    """(verb, segments after /api/{rest_base}) of every front-end call that names this resource."""
+    """화면 코드의 REST 호출 가운데 이 리소스를 호출하는 것을 (HTTP 메서드, 리소스 이름 뒤의 주소 조각)으로 모은다.
+    실제로 쓰는 주소만 남기는 데 쓴다. 빈 목록이면 근거가 없으므로 주소를 줄이지 않는다.
+
+    (verb, segments after /api/{rest_base}) of every front-end call that names this resource."""
     if api_map is None:
         return []
     prefix = _segments(rules.text("frontend.api_prefix", "/api"))
@@ -158,10 +171,12 @@ def _calls_for(rest_base: str, api_map: FrontendApiMap | None, rules: ConvertRul
 
 
 def _seg_match(a: str, b: str) -> bool:
+    """주소 조각 둘이 같거나 한쪽이 경로 변수면 True를 반환한다."""
     return a == b or bool(_PARAM.match(a)) or bool(_PARAM.match(b))
 
 
 def _called(ep: Endpoint, calls: list[tuple[str, list[str]]]) -> bool:
+    """화면 코드가 이 REST 주소를 호출하면 True를 반환한다. HTTP 메서드를 모르는 호출은 주소만 비교한다."""
     mine = _segments(ep.path)
     for verb, segs in calls:
         if verb and verb != ep.verb:
@@ -175,6 +190,7 @@ def _called(ep: Endpoint, calls: list[tuple[str, list[str]]]) -> bool:
 
 
 def _statement_returns(st: Statement, name: str, rules: ConvertRules) -> str:
+    """SQL 문을 실행하는 메서드의 반환 형태를 정한다. 변경 문과 개수를 세는 조회는 ``int``, 나머지 조회는 ``list``다."""
     if _verb(st.verb) in ("insert", "update", "delete"):
         return "int"
     return "int" if _has(name, _words(rules, "rest.count_words")) else "list"
@@ -182,6 +198,8 @@ def _statement_returns(st: Statement, name: str, rules: ConvertRules) -> str:
 
 def _returns_for_activity(act: Activity, sql_key: str, found: tuple[MapperFile, Statement] | None, name: str,
                           rules: ConvertRules) -> str:
+    """activity를 옮긴 메서드의 반환 형태를 정한다.
+    규칙에 activity 종류별 값이 있으면 그 값을 쓴다. 없으면 찾은 SQL 문으로 정하고, SQL 문도 못 찾았으면 이름으로 짐작한다."""
     table = rules.get("activities.kind_returns", {}) or {}
     if act.kind in table:
         return str(table[act.kind])
@@ -195,6 +213,9 @@ def _returns_for_activity(act: Activity, sql_key: str, found: tuple[MapperFile, 
 
 def _service_method(act: Activity, verdict: DbVerdict, mappers: MapperIndex,
                     rules: ConvertRules) -> tuple[Method, tuple[MapperFile, Statement] | None]:
+    """서비스 XML의 activity 하나를 생성할 서비스 메서드로 바꾼다. (메서드, 호출하는 SQL 문)을 반환한다.
+    메서드 이름은 SQL 문의 id, ``sql-key`` 값, activity 이름 순으로 있는 것을 쓴다.
+    SQL 문이 None이면 이 activity와 이어진 SQL 문이 없는 것이고, 메서드에 호출할 SQL이 없다."""
     sql_key = act.properties.get(rules.text("activities.sql_key", "sql-key"), "").strip()
     found = mappers.find(verdict.statement) if verdict.statement else None
     if found:
@@ -215,6 +236,7 @@ def _service_method(act: Activity, verdict: DbVerdict, mappers: MapperIndex,
 
 
 def _mapper_method(mapper: MapperFile, st: Statement, name: str, rules: ConvertRules) -> Method:
+    """서비스의 activity가 호출하지 않는 SQL 문도 쓸 수 있게, 그 문을 실행하는 메서드를 만든다."""
     returns = _statement_returns(st, name, rules)
     call = session_call(returns, st.verb, name, rules)
     return Method(name=name, origin="mapper", kind="statement", returns=returns, db_backed=True,
@@ -223,6 +245,7 @@ def _mapper_method(mapper: MapperFile, st: Statement, name: str, rules: ConvertR
 
 
 def _free_name(name: str, taken: set[str]) -> str:
+    """이미 쓰인 메서드 이름 뒤에 2부터 숫자를 붙여 비어 있는 이름을 찾는다."""
     n = 2
     while f"{name}{n}" in taken:
         n += 1
@@ -231,6 +254,9 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 def _endpoints(res: Resource, methods: list[Method], target: dict[int, tuple[MapperFile, Statement]],
                api_map: FrontendApiMap | None, rules: ConvertRules) -> None:
+    """이 리소스의 mapper에 있는 SQL 문을 호출하는 메서드마다 REST 주소를 정해 ``m.endpoint``에 넣는다.
+    주소가 겹치면 SQL 문의 id로 만든 주소를 쓴다. 화면 코드가 호출하는 주소를 찾았으면 그 주소만 남긴다.
+    ``endpoint``가 None인 메서드는 서비스에는 있지만 REST로 노출되지 않는다."""
     own = {id(mf) for mf in res.mappers}
     used: set[tuple[str, str]] = set()
     for m in methods:
@@ -261,6 +287,10 @@ def _endpoints(res: Resource, methods: list[Method], target: dict[int, tuple[Map
 
 def _build(x: str, rest_base: str, svc: ServiceDef | None, own: list[MapperFile], mappers: MapperIndex,
            api_map: FrontendApiMap | None, rules: ConvertRules) -> Resource:
+    """이름이 같은 서비스 하나와 mapper들을 묶어 리소스를 만든다. 리소스 하나가 생성할 서비스와 컨트롤러의 바탕이다.
+    먼저 서비스의 activity를 메서드로 바꾸고, activity가 호출하지 않은 SQL 문을 뒤에 더한다.
+    같은 SQL 문은 메서드 하나로 합치고, 이름만 같은 다른 SQL 문은 뒤에 숫자를 붙인다.
+    router가 있는 서비스는 router가 가리키는 activity만 쓰고, REST 주소 대신 전환 이름과 메서드의 짝을 둔다."""
     first = own[0] if own else None
     res = Resource(resource=_resource_name(x, svc, own), x_name=x, service=svc, mapper=first, mappers=list(own),
                    rest_base=rest_base)
@@ -329,11 +359,16 @@ def _build(x: str, rest_base: str, svc: ServiceDef | None, own: list[MapperFile]
 
 
 def _resource_name(x: str, svc: ServiceDef | None, own: list[MapperFile]) -> str:
+    """리소스의 이름을 정한다. 서비스의 이름이 먼저고, 없으면 첫 mapper의 이름, 그것도 없으면 묶음 키를 쓴다."""
     return svc.resource if svc else (own[0].resource if own else x)
 
 
 def _unique_case(names: list[str], sep: str = "") -> list[str]:
-    """The names in the same order, a name equal to an earlier one ignoring case with ``{sep}2``, ``{sep}3``, ..."""
+    """대소문자만 다른 이름이 겹치지 않게 뒤에 숫자를 붙인다. 순서는 그대로다.
+    대소문자를 구분하지 않는 디스크에서 클래스 파일이 서로 덮어쓰는 것을 막는다.
+
+    The names in the same order, a name equal to an earlier one ignoring case with ``{sep}2``, ``{sep}3``,
+    ..."""
     out: list[str] = []
     taken: set[str] = set()
     for x in names:
@@ -382,7 +417,10 @@ def build_resources(services: list[ServiceDef], mappers: MapperIndex, api_map: F
 
 def _rest_bases(keys: list[str], by_service: dict[str, ServiceDef],
                 by_mapper: dict[str, list[MapperFile]]) -> list[str]:
-    """``rest_base`` per group key, in the order of ``keys``.
+    """리소스마다 REST 주소에 쓸 이름(``rest_base``)을 ``keys`` 순서대로 정한다. 두 리소스의 주소가 같아지지 않게 한다.
+    router가 있는 리소스는 원래 이름을 그대로 쓴다. 나머지는 kebab 이름을 쓰고, 겹치면 ``-2``부터 번호를 붙인다.
+
+    ``rest_base`` per group key, in the order of ``keys``.
 
     A resource with a router is served at ``/api/{resource as written}``: it reserves that name exactly (Spring
     compares paths exactly) and takes no kebab slot. The others get ``kebab(resource)``, unique ignoring case among
@@ -415,6 +453,7 @@ def unexposed_endpoints(resources: list[Resource], rules: ConvertRules) -> list[
 
 
 def _unreachable_why(res: Resource, m: Method, rules: ConvertRules) -> str:
+    """서비스 메서드에 REST 주소가 없는 이유를 반환한다. 담당자가 보는 보고서의 목록에 메서드 이름과 함께 나온다."""
     if not m.db_backed:
         return f"not database-backed: {m.pass_hit or '-'}"
     if not m.statement_id:

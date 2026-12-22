@@ -36,7 +36,7 @@ from sbmig.core.models import BuildError, ErrorKind
 # 서명 규칙 버전. L2가 달라지는 규칙을 바꿀 때마다 1씩 올리고, 바뀐 오류 분류를 ``SIGNATURE_CHANGES``에 넣는다
 # KB 재서명은 그 분류만 다시 계산하고 나머지는 버전만 바꾼다. 600자 원문으로 전부 다시 계산하면 규칙이 그대로인 케이스도 흔들린다
 # 1은 버전을 매기기 전의 규칙이다. 2는 멤버 심볼에 라이브러리 타입을 붙이는 규칙이다
-# SIGNATURE_CHANGES keys: the class name alone (2nd L2 segment).
+# ``SIGNATURE_CHANGES``의 값에는 L2의 두 번째 조각인 오류 분류 이름만 넣는다
 SIGNATURE_VERSION = 2
 SIGNATURE_CHANGES: dict[int, frozenset[str]] = {
     2: frozenset({"cannot_find_symbol", "no_suitable_method"}),
@@ -187,6 +187,8 @@ def _maskable(name: str) -> bool:
 
 
 def _mask_modules(s: str, module: str | None) -> str:
+    """메시지 안의 모듈 이름을 ``<module>``로 바꾼다. 모듈 이름만 다른 같은 오류가 한 케이스로 모이게 한다.
+    오류가 난 모듈(``module``)과 이번 로그의 reactor에 나온 모듈 이름을 모두 바꾼다."""
     names = {n for n in _REACTOR_MODULES if _maskable(n)}
     if module and module.strip():
         names.add(module.strip())                 # 오류가 난 모듈 자신은 이름과 상관없이 항상 가린다
@@ -320,8 +322,9 @@ def _bare_type(text: str) -> str:
 
 
 def _library_owner(location: str | None) -> str:
-    """location이 가리키는 라이브러리 소유 타입의 한정 이름을 반환한다.
-    프로젝트 소유 타입이나 패키지, 타입 변수이거나 위치가 없으면 빈 문자열을 반환한다.
+    """javac가 "심볼을 찾을 수 없다"고 한 위치가 라이브러리 타입이면 그 타입의 이름을 반환한다.
+    같은 이름의 메서드라도 라이브러리가 다르면 고치는 방법이 다르다. 그래서 케이스 서명에 타입 이름을 함께 넣는다.
+    프로젝트의 타입, 패키지, 타입 변수이거나 위치가 없으면 빈 문자열이다. 그때 서명에는 심볼 이름만 넣는다.
 
     Location shapes read: ``variable x of type T`` and ``class … T``; library-owned = `_is_external`."""
     if not location:

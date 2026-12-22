@@ -157,14 +157,17 @@ _C_SERVLET = "web.xml의 DispatcherServlet 설정"
 
 
 def _simple(cls: str) -> str:
+    """클래스 이름에서 패키지와 바깥 클래스를 뺀 이름을 반환한다."""
     return (cls or "").strip().replace("$", ".").rsplit(".", 1)[-1]
 
 
 def _locations(value: str) -> list[str]:
+    """``contextConfigLocation`` 값 하나에 이어 쓴 여러 위치를 나눠 목록으로 반환한다."""
     return [p for p in _SPLIT.split(value or "") if p]
 
 
 def _local(el: Any) -> str:
+    """이름공간을 뺀 요소 이름을 반환한다. 요소가 아닌 노드면 빈 문자열이다."""
     tag = el.tag
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
@@ -184,6 +187,7 @@ def _webapp_relative(location: str) -> str | None:
 
 
 def _dispatcher_classes(rules) -> set[str]:
+    """DispatcherServlet으로 볼 서블릿 클래스 이름을 반환한다. 규칙에 목록이 없으면 Spring의 클래스 하나다."""
     return set(rules.strs("dispatcher.servlet_classes") or [DEFAULT_DISPATCHER])
 
 
@@ -225,6 +229,8 @@ def secret_name(name: str) -> bool:
 
 
 def _wall_from(rules) -> tuple[tuple[str, ...], frozenset[str]]:
+    """이름이 비밀 값을 뜻하는지 볼 때 쓰는 단어를 규칙에서 읽는다. 규칙에 없으면 기본 단어를 쓴다.
+    (이름에 들어 있으면 걸리는 단어들, 이름과 같아야 걸리는 단어들)을 반환한다. ``secret_name``이 이 값을 쓴다."""
     words = tuple(_NOT_ALNUM.sub("", str(w).lower()) for w in (rules.strs("web.secret_words") or DEFAULT_SECRET_WORDS))
     exact = frozenset(_NOT_ALNUM.sub("", str(w).lower()) for w in (rules.strs("web.secret_exact")
                                                                     or DEFAULT_SECRET_EXACT))
@@ -256,19 +262,22 @@ def safe_name(text: str) -> bool:
 
 
 def _item(code: str, file: str, reason: str, names: list[str] | tuple[str, ...] = (), *, keys: bool = False) -> Item:
+    """``<사유>: <이름>`` 꼴의 확인 항목을 만든다. 항목에 써도 되는 이름만 넣고, 남는 이름이 없으면 사유만 쓴다.
+    ``keys``가 True면 이름이 설정 키라는 뜻이다. 그때는 문자만 검사한다."""
     # 설정 키는 이름 문자로만 만든다. init-param 이름은 생성 소스에도 있으므로 값 검사를 하지 않는다
     shown = [n for n in dict.fromkeys(names) if (_NAME.match(n) if keys else safe_name(n))]
     return Item(code, file, f"{reason}: {', '.join(shown)}" if shown else reason)
 
 
 class _Props:
-    """키 순서를 지키며 속성을 모으는 도우미. 같은 키는 처음 값을 쓴다."""
+    """``application.properties``에 쓸 속성을 넣은 순서대로 모으는 클래스. 같은 키는 처음 값을 쓴다."""
 
     def __init__(self) -> None:
         self.rows: list[Prop] = []
         self.keys: set[str] = set()
 
     def add(self, key: str, value: str, comment: str) -> bool:
+        """속성 하나를 더한다. 이미 있는 키면 더하지 않고 False를 반환한다. ``comment``는 파일에서 속성 위에 붙는 설명이다."""
         if key in self.keys:
             return False
         self.keys.add(key)
@@ -297,7 +306,9 @@ def _framework_rules(model: WebXmlModel, rules,
 
 
 def _skip_table(fw: dict[str, tuple[str, dict]]) -> dict[str, SkipRule]:
-    """기본 skip 표에 프레임워크 행을 더해 반환한다."""
+    """등록 클래스를 만들지 않을 필터와 서블릿의 표를 반환한다. 클래스 이름으로 찾는다.
+    일반 이관이 쓰는 표에, 새 버전의 사내 프레임워크가 스스로 등록하는 클래스를 더한 것이다.
+    필터 행에는 등록 대신 쓸 속성도 담는다. 서블릿의 속성은 따로 만든다."""
     from sbmig.core.config import PACKAGE_ROOT
     table = dict(load_skip_rules(PACKAGE_ROOT / SKIP_RULES_FILE))
     for fqcn, (kind, row) in fw.items():
@@ -349,6 +360,8 @@ def _servlet_props(s, row: dict, props: _Props, items: list[Item], src: str) -> 
 
 
 def _carried_name(servlet: str, used: set[str], resources_dir: str) -> str:
+    """리소스 폴더로 옮길 dispatcher XML의 새 경로를 서블릿 이름으로 만든다. 이미 쓴 이름이면 번호를 붙인다.
+    정한 이름은 ``used``에 더한다."""
     base = _SAFE_FILE.sub("_", servlet).lstrip(".") or "dispatcher"
     name, i = f"{base}-servlet.xml", 2
     while name in used:
@@ -379,6 +392,7 @@ def _raw_root(data: bytes, rules) -> tuple[Any, str]:
 
 
 def _text(el: Any, name: str) -> str:
+    """바로 아래 자식 가운데 이름이 ``name``인 첫 요소의 글을 반환한다. 없으면 빈 문자열이다."""
     for c in el:
         if _local(c) == name:
             return "".join(c.itertext()).strip()
@@ -386,6 +400,8 @@ def _text(el: Any, name: str) -> str:
 
 
 def _element_names(el: Any) -> list[str]:
+    """옮기지 못한 web.xml 요소를 확인 항목에서 무엇이라고 부를지 정한다. 이름을 담은 자식이나 요소의 글을 쓴다.
+    쓸 이름이 없으면 빈 목록이다. 그때 항목에는 사유만 남는다."""
     for n in _NAME_CHILDREN:
         t = _text(el, n)
         if t:
@@ -472,7 +488,8 @@ def _raw_pass(data: bytes | None, rules, props: _Props, items: list[Item], src: 
 
 def _registration_items(model: WebXmlModel, reg, table: dict[str, SkipRule], facts: RegistrationFacts,
                         items: list[Item], src: str, scanned: bool, welcome_known: bool = False) -> None:
-    """``plan_registrations``가 옮기지 못한 것을 모델과 계획의 필드로 다시 찾아 확인 항목으로 남긴다."""
+    """등록 클래스로 옮기지 못했거나 동작이 달라질 수 있는 web.xml 선언을 찾아 확인 항목으로 남긴다.
+    등록 계획(``plan_registrations``)은 항목을 만들지 않는다. 그래서 web.xml의 선언과 계획을 비교해서 찾는다."""
     def add(reason: str, names: list[str]) -> None:
         items.append(_item("WEB_FOLLOWUP", src, reason, names))
 
@@ -793,6 +810,7 @@ def _welcome_items(model: WebXmlModel, rules, welcome: list[str] | None, truncat
 
 
 def _under_hidden(path: str) -> bool:
+    """서버가 브라우저에 내주지 않는 ``WEB-INF``나 ``META-INF`` 안의 경로면 True를 반환한다."""
     top = path.split("/", 1)[0].upper()
     return top in ("WEB-INF", "META-INF")
 
@@ -951,7 +969,8 @@ def _carried_item(d: DispatcherFile, dest: str, ids: list[str], rules, whole: bo
 
 
 def _named_part(code: str, names: list[str]) -> str:
-    """``<사유>: <이름>`` 한 부분을 만든다. 쓸 수 있는 이름이 없으면 빈 문자열을 반환한다."""
+    """확인 항목에 이어 쓸 ``<사유>: <이름>`` 한 부분을 만든다. 항목에 써도 되는 이름만 넣는다.
+    그런 이름이 없으면 빈 문자열이고, 이 사유는 항목에 쓰지 않는다."""
     shown = [n for n in dict.fromkeys(names) if safe_name(n)]
     return f"{code}: {', '.join(shown)}" if shown else ""
 
@@ -1028,7 +1047,9 @@ def servlet_config_aware_from(source: Callable[[str], bytes | None]) -> Callable
 
 def _merge_facts(merge: MergeFacts | None, ordered: list[DispatcherFile], rules,
                  source: Callable[[str], bytes | None] | None) -> MergeFacts:
-    """파이프라인이 준 ``MergeFacts``의 복사본에 이 모듈이 아는 두 사실을 채워 반환한다."""
+    """dispatcher XML을 루트 컨텍스트에 합칠 때 생길 문제를 찾는 데 쓸 정보를 채워 반환한다. 받은 것은 바꾸지 않는다.
+    - MVC 모양의 dispatcher가 쓰던 뷰의 앞뒤 경로. 그런 dispatcher가 없으면 None이다
+    - 클래스가 ``ServletConfigAware``를 구현하는지 알려 주는 함수. 프로젝트 소스를 읽을 수 있을 때만 채운다"""
     base = merge if merge is not None else MergeFacts()
     view = None
     keys = rules.get("dispatcher.shapes.mvc.view_keys", {}) or {}
@@ -1094,6 +1115,11 @@ def _plan_web(model: WebXmlModel, dispatchers: list[DispatcherFile], rules, *, l
               merge: MergeFacts | None, source: Callable[[str], bytes | None] | None,
               welcome: list[str] | None = None, welcome_truncated: bool = False,
               own_classes: frozenset[str] = frozenset()) -> WebPlan:
+    """``plan_web``의 실제 작업을 한다. ``plan_web``이 비밀 값 검사에 쓸 단어를 정한 뒤 호출한다.
+    1. dispatcher 파일마다 속성으로 바꿀지, 리소스 폴더로 옮길지, 지울지 정한다
+    2. 루트 컨텍스트의 위치와 context-param을 옮긴다
+    3. 필터, 서블릿, 리스너, 세션 같은 나머지 선언을 등록 빈, 속성, 확인 항목으로 바꾼다
+    같은 키의 속성은 먼저 넣은 값이 남는다. 그래서 순서를 바꾸면 결과가 달라질 수 있다."""
     plan = WebPlan()
     props = _Props()
     src = model.path

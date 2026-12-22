@@ -228,7 +228,9 @@ def _case_id(store: CaseStore, key: str, *, versioned: bool = False) -> str:
 
 
 def _alias_target(store: CaseStore, key: str, quiet: bool = False) -> str:
-    """``key``(ID나 4자 이상의 앞부분)를 aliases에 가진 케이스를 찾는다. 없거나 여럿이면 빈 문자열을 반환한다."""
+    """재서명으로 ID가 바뀐 케이스를 이전 ID로 찾아 지금 ID를 반환한다. 운영자가 예전 보고서의 ID를 그대로 쓸 수 있다.
+    ``key``는 이전 ID 전체이거나 4자 이상의 앞부분이다. ``quiet``이 False면 ID가 바뀌었다고 화면에 알린다.
+    맞는 케이스가 없거나 여럿이면 빈 문자열이다."""
     found: dict[str, str] = {}
     for c, _ in store.cases():
         for a in c.aliases:

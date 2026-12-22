@@ -36,7 +36,8 @@ _STOP = threading.Event()
 
 
 def thread_dump_text() -> str:
-    """모든 스레드의 현재 스택을 하나의 텍스트로 만들어 반환한다."""
+    """모든 스레드가 지금 어느 코드에 있는지를 스택 텍스트로 만들어 반환한다.
+    실행이 멈춘 것처럼 보일 때 원인을 찾는 데 쓴다. 덤프 파일과 스레드 조회 API가 이 텍스트를 내보낸다."""
     names = {t.ident: t.name for t in threading.enumerate()}
     parts = [f"# sbmig thread dump {time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} platform={sys.platform}"]
     for tid, frame in sys._current_frames().items():  # noqa: SLF001 - 다른 스레드 프레임을 얻는 공식 방법이다

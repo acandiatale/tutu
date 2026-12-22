@@ -82,7 +82,8 @@ class Decision:
 
 
 def candidate(doc, d, rules) -> Candidate | None:
-    """선언이 데이터소스이면 후보를 만들어 반환한다. 데이터소스가 아니면 None이다."""
+    """XML의 최상위 선언이 데이터소스이면 후보를 만들어 반환한다. 데이터소스가 아니면 None이다.
+    옮길 수 없는 종류(JNDI 조회, 다른 풀 클래스)도 후보로 만든다. 데이터소스가 하나뿐인지 세어야 하기 때문이다."""
     el = d.el
     movable = set(rules.strs("datasource.classes"))
     words = rules.strs("datasource.other_datasource_words")
@@ -118,6 +119,9 @@ def _placeholder(value: str) -> tuple[str, str | None] | None:
 
 
 def _literal_ok(prop: str, key: str, value: str) -> bool:
+    """플레이스홀더가 아닌 값을 설정 파일에 그대로 써도 되면 True를 반환한다. 속성마다 정해진 꼴만 받는다.
+    비밀번호는 항상 False다. URL은 인증 정보가 섞여 있지 않아야 한다.
+    이름, 드라이버 클래스, 자동 커밋은 정해진 꼴만, 그 밖의 속성은 정수만 받는다."""
     v = value.strip()
     if "${" in v or "#{" in v:
         return False
@@ -135,7 +139,9 @@ def _literal_ok(prop: str, key: str, value: str) -> bool:
 
 
 def _written_value(prop: str, key: str, value: str) -> str | None:
-    """설정 파일에 써도 되는 값이면 그 값을 반환한다. 쓸 수 없으면 None이다."""
+    """빈 속성 값을 ``application.properties``에 쓸 글로 바꿔 반환한다.
+    플레이스홀더는 그대로 쓰고, 고정값은 그 속성에 맞는 꼴일 때만 쓴다.
+    비밀 값일 수 있거나 꼴이 다르면 None이다. 그러면 데이터소스를 옮기지 않고 XML에 남긴다."""
     ph = _placeholder(value)
     if ph is not None:
         name, default = ph
@@ -209,12 +215,15 @@ def _why_not(c: Candidate, keys: dict[str, str], *, nonstandard_placeholder: boo
 
 
 def _has_default(value: str) -> bool:
+    """값이 ``${key:기본값}`` 꼴이고 기본값이 비어 있지 않으면 True를 반환한다."""
     ph = _placeholder(value)
     return ph is not None and bool(ph[1])
 
 
 def _pool_items(c: Candidate, keys: dict[str, str], written: dict[str, str], min_one: set[str]) -> list[Item]:
-    """옮긴 데이터소스에서 dbcp와 Boot 풀이 다르게 동작하는 점을 항목으로 만든다."""
+    """데이터소스를 옮긴 뒤 풀이 이전과 다르게 동작할 수 있는 점을 확인 항목으로 만든다.
+    옮기지 않은 속성, 정하지 않은 풀 크기, 제한 없음이던 풀 크기, 정하지 않은 최소 유휴 수를 알린다.
+    dbcp와 Boot의 풀은 기본값이 다르다. 빈 목록이면 알릴 차이가 없다."""
     from sbmig.fwupgrade.contextxml import item_what
     out: list[Item] = []
     others = [p for p in c.order if p not in keys]

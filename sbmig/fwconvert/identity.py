@@ -59,6 +59,7 @@ def java_segment(text: str) -> str:
 
 
 def _strip_one(name: str, candidates: list[str], *, prefix: bool) -> str:
+    """파일 이름에서 규칙에 있는 접두사나 접미사를 하나만 뗀다. 대소문자는 가리지 않는다. 맞는 것이 없으면 그대로 반환한다."""
     low = name.lower()
     hits = [c for c in candidates if c and (low.startswith(c.lower()) if prefix else low.endswith(c.lower()))]
     if not hits:
@@ -83,6 +84,8 @@ def project_base_name(file_name: str, rules: ConvertRules) -> str:
 
 
 def _domain(domain: str, rules: ConvertRules) -> str:
+    """패키지에 넣을 도메인 이름을 정한다. 받은 값이 허용 목록에 있으면 그 값을, 아니면 기본 도메인을 쓴다.
+    기본 도메인도 없으면 빈 문자열이고, 패키지에 도메인을 넣지 않는다."""
     want = str(domain or "").strip().lower()
     allowed = {d.strip().lower() for d in rules.strs("naming.domains") if d.strip()}
     chosen = want if want and want in allowed else rules.text("naming.default_domain").strip().lower()

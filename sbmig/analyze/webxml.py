@@ -31,7 +31,8 @@ DISPATCHERS = ("REQUEST", "FORWARD", "INCLUDE", "ERROR", "ASYNC")
 
 
 def _local(el: Any) -> str:
-    """네임스페이스를 뗀 요소의 로컬 이름을 반환한다. 주석처럼 태그가 문자열이 아니면 빈 문자열을 반환한다."""
+    """네임스페이스를 뗀 요소의 로컬 이름을 반환한다. web.xml은 버전마다 네임스페이스가 달라 이름만 비교한다.
+    주석처럼 태그가 문자열이 아니면 빈 문자열이고, 어떤 이름과도 맞지 않아 건너뛰게 된다."""
     tag = el.tag
     if not isinstance(tag, str):
         return ""

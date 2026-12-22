@@ -120,14 +120,16 @@ class NoteEntry:
         return True
 
     def body(self) -> str:
-        """노트 본문(앞머리 제외)을 읽는다. 파일이 없으면 빈 문자열을 반환한다."""
+        """수정 프롬프트에 넣을 노트 본문을 읽는다. 키워드를 담은 YAML 앞머리는 뺀다.
+        `index.yml`에는 있는데 노트 파일이 없으면 빈 문자열이다."""
         if not self.path or not self.path.exists():
             return ""
         return strip_front_matter(self.path.read_text(encoding="utf-8")).strip()
 
 
 def split_front_matter(text: str) -> tuple[dict, str]:
-    """`---`로 감싼 YAML 앞머리와 본문을 나눈다. 앞머리가 없거나 YAML이 깨졌으면 빈 dict를 반환한다."""
+    """노트 파일을 `---`로 감싼 YAML 앞머리와 본문으로 나눈다. 앞머리에는 제목, 키워드, 적용할 케이스가 들어 있다.
+    앞머리가 없거나 YAML이 깨졌으면 앞머리 대신 빈 dict를 반환한다. 그러면 `index.yml`에 쓴 값이나 기본값만 쓴다."""
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
     if not m:
         return {}, text
@@ -309,7 +311,8 @@ def fence_for(text: str) -> str:
 
 
 def lang_for(path: str) -> str:
-    """확장자에 맞는 코드 펜스 언어 이름을 반환한다. 모르는 확장자면 빈 문자열을 반환한다."""
+    """프롬프트에 파일을 넣을 때 코드 펜스에 쓸 언어 이름을 확장자로 정한다.
+    모르는 확장자면 빈 문자열이고, 언어 표시 없는 펜스가 된다."""
     return _LANG.get(PurePosixPath(path).suffix.lower(), "")
 
 
@@ -331,7 +334,8 @@ def merge_windows(lines: list[int], total: int, radius: int = WINDOW_RADIUS) -> 
 
 
 def summarize_attempt(a: FixAttempt) -> str:
-    """스크립트가 아닌 이전 시도를 결과, 분석, 바꾼 파일 순서로 몇 줄로 요약한다.
+    """스크립트가 아닌 이전 시도를 몇 줄로 요약한다. LLM이 같은 수정을 되풀이하지 않도록 다음 프롬프트에 넣는다.
+    결과, 분석, 바꾼 파일, 적용 오류 순서로 쓰고 긴 내용은 자른다.
 
     For old records that are not script attempts."""
     lines = [f"- attempt {a.id} (iteration {a.iteration}, model {a.model or '-'}) → outcome: {a.outcome}"

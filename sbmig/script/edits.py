@@ -224,7 +224,8 @@ def pom_calls(spec: dict[str, Any]) -> tuple[list[tuple[str, dict[str, Optional[
 
 
 def edit_problems(edits: Sequence[Edit]) -> list[str]:
-    """편집을 적용할 수 없는 이유를 "edit 2: …" 형식으로 한 줄씩 반환한다. 빈 목록이면 문제가 없다."""
+    """LLM이 준 편집을 실행하기 전에 형식을 검사한다. 적용할 수 없는 이유를 "edit 2: …" 형식으로 한 줄씩 반환한다.
+    하나라도 있으면 편집을 전부 실행하지 않는다. 빈 목록이면 실행해도 된다."""
     problems: list[str] = []
     for n, e in enumerate(edits, 1):
         for p in _one_edit_problems(e):

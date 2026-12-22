@@ -62,7 +62,9 @@ def loop_paths(manifest_paths: Iterable[str]) -> list[str]:
 
 def maven_pom_paths(project: Path, targets: Iterable[str] = ()) -> set[str]:
     """Maven이 이 빌드에서 읽는 pom 가운데 이름이 ``pom.xml``이 아닌 파일의 경로를 모은다.
-    예외를 던지지 않고, 읽지 못하면 빈 집합을 반환한다.
+    수정 루프는 pom을 고치면 안 된다. 이름만으로는 pom인지 알 수 없는 파일을 이 목록으로 가려낸다.
+    예외를 던지지 않고, 읽지 못하면 그때까지 찾은 것만 반환한다.
+    빈 집합이면 이름이 ``pom.xml``인 파일만 pom으로 본다.
 
     Read with the inventory's pom reader (`ProjectPoms`, the reactor from the build targets): a
     `<relativePath>` or `<module>` naming an `.xml` file other than `pom.xml`, and a build target that is a
@@ -272,6 +274,8 @@ class _DeadlineRunner:
         self.restored: set[str] = set()
 
     def run(self, goal: str, **kw: Any) -> Any:
+        """남은 시간에 맞춰 빌드를 한 번 실행하고 그 결과를 반환한다. 수정 루프의 모든 빌드가 이 함수를 거친다.
+        빌드가 끝나면 빌드 때문에 바뀐 소스를 되돌린다. 그래야 빌드가 한 변경을 수정 스크립트가 한 것으로 보지 않는다."""
         t = self.time_left()
         limit = self.cap_s if t is None else max(1.0, min(self.cap_s, t))
         self.timeouts.append(limit)

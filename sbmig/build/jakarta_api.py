@@ -27,6 +27,9 @@ __all__ = ["FLOORS_FILE", "api_floors", "api_verdict", "in_table"]
 
 @lru_cache(maxsize=4)
 def _load(path: str) -> dict[str, Optional[tuple[int, ...]]]:
+    """표 파일을 읽어 ``g:a``별 첫 jakarta 버전을 만든다. 같은 파일은 프로세스에서 한 번만 읽는다.
+    형식이 틀린 줄은 건너뛴다. 파일을 읽지 못하면 경고를 남기고 빈 표를 반환한다.
+    표가 비면 모든 버전을 "표에 없음"으로 답하게 된다."""
     try:
         doc = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
@@ -47,6 +50,7 @@ def _load(path: str) -> dict[str, Optional[tuple[int, ...]]]:
 
 
 def _numbers(version: str) -> Optional[tuple[int, ...]]:
+    """버전 앞쪽의 숫자만 비교할 수 있는 튜플로 바꾼다. ``5.0.0-M1``은 (5, 0, 0)이다. 숫자로 시작하지 않으면 None이다."""
     m = _NUM_RE.match(str(version or "").strip())
     if m is None:
         return None
@@ -60,7 +64,8 @@ def api_floors(path: str | Path | None = None) -> dict[str, Optional[tuple[int, 
 
 
 def in_table(ga: str, path: str | Path | None = None) -> bool:
-    """``g:a``가 표에 있는지 반환한다."""
+    """``g:a``가 버전에 따라 javax와 jakarta로 갈리는 API로 표에 올라 있으면 True를 반환한다.
+    표에 있는 API는 이름이 아니라 버전으로 판단해야 한다."""
     return ga in api_floors(path)
 
 

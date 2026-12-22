@@ -158,7 +158,8 @@ _TOKEN_RACE_LOCK = threading.Lock()
 
 
 def _warn_token_race_once() -> None:
-    """토큰 교환 직후 401이 왔다는 경고를 프로세스에서 한 번만 남긴다."""
+    """방금 받은 토큰이 401로 거절됐다는 경고를 프로세스에서 한 번만 남긴다.
+    다른 빌드 파드가 같은 앱 토큰으로 교환하고 있을 수 있다는 단서다. 재시도마다 반복하면 로그만 길어진다."""
     global _TOKEN_RACE_WARNED
     with _TOKEN_RACE_LOCK:
         if _TOKEN_RACE_WARNED:
@@ -218,6 +219,9 @@ class TokenManager:
             self._token, self._expires_at = "", 0.0
 
     def _refresh_locked(self) -> None:
+        """앱 토큰을 보내 새 접근 토큰을 받고 만료 시각과 함께 저장한다. 잠금을 잡은 상태에서만 호출한다.
+        연결 실패, HTTP 오류, 토큰이 없는 응답이면 `TokenExchangeError`를 던진다.
+        예외와 로그에는 응답 본문을 남기지 않는다. 토큰이 들어 있을 수 있다."""
         try:
             resp = self._post(self.token_url, headers={"Authorization": f"Bearer {self._app_token}"},
                               timeout=self.timeout)

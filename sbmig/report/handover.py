@@ -251,7 +251,8 @@ def _plugins(poms: list[PomInfo]) -> dict[str, tuple[str, str]]:
 
 
 def _notes(report: RunReport) -> list[str]:
-    """모든 단계와 시도의 notes를 한 목록으로 모은다."""
+    """모든 단계와 수정 시도가 남긴 메모를 실행 순서대로 한 목록에 모은다.
+    인수인계를 만들 때 버전이 왜 바뀌었는지를 이 메모에서 찾는다."""
     out: list[str] = []
     for pr in report.phases:
         out += list(pr.notes)
@@ -432,6 +433,8 @@ def env_name(key: str) -> str:
 
 
 def _refs_cell(refs: list[Any], max_refs: int) -> str:
+    """설정 키 표에서 그 키를 쓰는 위치(파일:줄) 칸을 만든다. 같은 위치는 한 번만 쓴다.
+    ``max_refs``개를 넘으면 나머지는 개수만 쓰고, 쓰는 곳이 없으면 "-"를 넣는다."""
     seen: list[str] = []
     for r in refs:
         where = r.file + (f":{r.line}" if r.line else "")
@@ -534,8 +537,9 @@ def split_property_row(row: str) -> list[str]:
 
 
 def property_guide(cfg: Any) -> list[str]:
-    """외부 설정 규칙 파일(``knowledge/config/externalized.yml``)의 안내 줄을 반환한다.
-    설정이 없거나 파일을 읽지 못하면 빈 목록을 반환한다."""
+    """배포 환경에서 값을 넣어야 하는 설정 키 목록 옆에 붙일 안내 줄을 규칙 파일에서 읽는다.
+    규칙 파일은 ``knowledge/config/externalized.yml``이다. 넣어야 할 키가 있는 실행에서만 호출한다.
+    설정이 없거나, 파일을 읽지 못하거나, 파일에 안내가 없으면 빈 목록이고, 인수인계에는 키 목록만 남는다."""
     if cfg is None:
         return []
     try:
@@ -1091,8 +1095,10 @@ def _version_marks(view: Any, sha: str) -> Optional[dict[str, tuple]]:
 
 
 def _upgrade_touches(view: Any, report: RunReport) -> Optional[tuple[set[str], set[str]]]:
-    """프레임워크를 업그레이드한 실행에서 업그레이드 커밋이 버전 표기를 바꾼 키와, 다른 커밋이 바꾼 키를 반환한다.
-    업그레이드한 실행이 아니면 None을, 커밋을 읽지 못하면 빈 집합 둘을 반환한다.
+    """버전이 바뀐 라이브러리를 (프레임워크 업그레이드가 바꾼 것, 그 밖의 단계가 바꾼 것)으로 나눈다.
+    인수인계의 버전 표에 누가 바꿨는지를 맞게 쓰려고 커밋 전후의 버전 표기를 비교한다. 양쪽에 다 있을 수도 있다.
+    업그레이드한 실행이 아니거나 업그레이드 커밋의 기록이 없으면 None이고, 표는 평소의 이유를 쓴다.
+    커밋을 읽지 못하면 빈 집합 둘이고, 표는 어느 쪽인지 단정하지 않는다.
 
     Snapshots: the first commit (as-is), the upgrade commit's parent, the upgrade commit, and HEAD. A key the upgrade
     commit changed is `upgrade`; a key also changed before it or after it is `upgrade and other`."""
@@ -1302,7 +1308,9 @@ _BOOT_PROPS = "src/main/resources/application.properties"
 
 
 def _upgrade_moves(report: RunReport) -> dict[str, str]:
-    """업그레이드가 옮긴 파일의 원래 경로마다 새 경로를 반환한다. 옮긴 쌍을 적지 않은 예전 기록이면 빈 사전이다."""
+    """프레임워크 업그레이드가 옮긴 파일을 {원래 경로: 새 경로}로 반환한다.
+    설정 키를 쓰는 위치를 보여 줄 때, 담당자가 결과에서 찾을 수 있는 새 경로로 바꾸는 데 쓴다.
+    빈 dict면 업그레이드하지 않았거나 옮긴 기록이 없는 것이고, 위치는 원래 경로로 쓴다."""
     u = getattr(report, "upgrade", None)
     if u is None or not getattr(u, "upgraded", False):
         return {}

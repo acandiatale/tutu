@@ -309,7 +309,9 @@ STRUTS1_REGISTRATION_HELP = (
 
 
 def _struts1_basis(report: Any) -> str:
-    """보고서의 Struts 1 판정 근거(``code``, ``registration``)를 반환한다. 판정이 없으면 빈 문자열이다."""
+    """이 프로젝트를 무엇을 보고 Struts 1 프로젝트로 정했는지를 반환한다. 보고서가 경우에 맞는 설명을 고를 때 쓴다.
+    ``code``는 프로젝트 코드가 Struts를 쓰는 경우, ``registration``은 코드 없이 서블릿 등록과 action 매핑으로 정한 경우다.
+    빈 문자열이면 Struts 1 검사 기록이 없거나 그렇게 정한 프로젝트가 아니다."""
     s = getattr(report, "struts1", None)
     if s is None:
         return ""
@@ -562,7 +564,9 @@ def normalized_words(line: str) -> str:
 
 
 def fed_elsewhere(r: Any) -> list[dict[str, Any]]:
-    """모듈 밖 폴더 정리가 지운 실행이 다른 모듈이 묶는 폴더에 넣던 파일의 기록을 반환한다. 정리한 실행이 아니면 빈 목록이다."""
+    """원래 빌드가 다른 모듈의 폴더에 넣어 주던 파일 가운데, 이제 넣지 않게 된 것의 기록을 반환한다.
+    이관 전에 모듈 밖 폴더를 정리하면서 그 복사 작업을 지운 경우다. 산출물 비교가 이 파일을 세지 않으므로 보고서에 따로 알린다.
+    빈 목록이면 그런 정리를 하지 않았거나 영향을 받은 다른 모듈이 없다."""
     if not layout_normalized(r):
         return []
     from sbmig.restructure.normalize import FED_ELSEWHERE
@@ -611,7 +615,7 @@ def upgrade_end(r: RunReport) -> str:
 
 
 def upgrade_ran_build(r: RunReport) -> bool:
-    """최종 빌드를 실행했으면 True를 반환한다."""
+    """실행이 최종 빌드까지 갔으면 True를 반환한다. 보고서가 한 일에 빌드를 넣을지 정할 때 쓴다. 성공 여부는 보지 않는다."""
     return r.final_build is not None
 
 
@@ -812,6 +816,7 @@ CONTROLLER_STEREOTYPES = ("Controller", "RestController")   # 주소를 받는 �
 
 
 def _carry_rows_of(r: RunReport, key: str) -> list[dict[str, str]]:
+    """전환이 남긴 기록에서 묶음 키(종류:이유)가 ``key``인 행만 모은다."""
     return [row for k, _, rows in carry_groups(r) if k == key for row in rows]
 
 
@@ -829,7 +834,8 @@ def forced_controllers_left(r: RunReport) -> int:
 
 
 def forced_screen_counts(r: RunReport) -> tuple[int, int]:
-    """(복사한 화면 파일 수, ajax 주소를 고친 스크립트 수)를 전환 기록의 개수에서 반환한다."""
+    """(복사한 화면 파일 수, ajax 주소를 고친 스크립트 수)를 전환 기록에서 읽는다.
+    두 보고서가 서비스 정의 없이 전환한 프로젝트의 첫 문단을 쓸 때 사용한다. 기록에 없는 수는 0이다."""
     counts = dict(getattr(getattr(r, "conversion", None), "counts", None) or {})
 
     def num(key: str) -> int:
@@ -839,7 +845,8 @@ def forced_screen_counts(r: RunReport) -> tuple[int, int]:
 
 
 def web_layer_left(r: RunReport) -> bool:
-    """화면 처리용 Bean 설정 파일을 옮기지 않은 행이 있으면 True를 반환한다."""
+    """서블릿이 읽던 화면 처리용 Bean 설정 파일을 옮기지 않았으면 True를 반환한다.
+    컨트롤러를 찾는 설정은 보통 이 파일에 있다. 그래서 컨트롤러가 등록되지 않은 까닭을 설명할 때 확인한다."""
     return any(k == "context:web-layer" and n > 0 for k, n, _ in carry_groups(r))
 
 
@@ -863,13 +870,15 @@ def conversion_counts(r: RunReport) -> dict[str, int]:
 
 
 def names_top_pom(c: Any) -> str:
-    """패키지와 프로젝트 이름을 최상위 pom에서 가져왔으면 그 pom의 경로를 반환한다. 아니면 빈 문자열을 반환한다."""
+    """전환한 프로젝트의 패키지와 이름을 루트가 아닌 최상위 pom에서 가져왔으면 그 pom의 경로를 반환한다.
+    안내서가 이름의 출처를 알려 줄 때 쓴다. 다른 곳에서 가져왔거나 출처의 기록이 없으면 빈 문자열이다."""
     src = str(getattr(c, "names_from", "") or "").strip()
     return src[len(TOP_POM_PREFIX):].strip() if src.startswith(TOP_POM_PREFIX) else ""
 
 
 def _forced_controllers_en(r: RunReport) -> str:
-    """서비스 정의 없이 전환한 실행에서 등록되지 않는 컨트롤러가 있으면 그 사실을 영어 문장으로 반환한다. 없으면 빈 문자열이다."""
+    """옮겼지만 Bean으로 등록되지 않아 주소가 응답하지 않는 컨트롤러가 있다고 알리는 영어 문장을 만든다.
+    프레임워크의 서비스 정의 없이 전환한 실행의 첫 문단 끝에 붙인다. 그런 컨트롤러가 없으면 빈 문자열이다."""
     n = forced_controllers_left(r)
     if not n:
         return ""
@@ -931,6 +940,7 @@ def md_text(text: object, limit: int = 400) -> str:
 
 
 def _aborted_run(r: RunReport) -> bool:
+    """실행이 중간에 멈췄으면 True를 반환한다. 중단 플래그나 후속 작업의 ``run aborted: …`` 줄로 안다."""
     flags = list(r.flags or [])
     return "aborted" in flags or any(f.startswith("aborted:") for f in flags) \
         or any(str(m).startswith(ABORT_PREFIX) for m in r.manual_followups or [])
@@ -989,6 +999,7 @@ def stage_names_en(r: RunReport) -> dict[str, str]:
 
 
 def _conversion_tag(reason: str) -> str:
+    """전환 뒤 확인할 항목의 이유에서 맨 앞의 분류 태그를 꺼낸다. 같은 태그끼리 묶어 보여 주는 데 쓴다. 없으면 "(other)"다."""
     m = _CONVERSION_TAG_RE.match(str(reason or "").strip())
     return m.group(1) if m else "(other)"
 
@@ -1001,6 +1012,8 @@ def _capped(rows: list[str], limit: int, render: Any = md_text) -> list[str]:
 
 
 def _then_line(r: RunReport) -> str:
+    """영어 전환 절에서 전환 뒤에 어떤 단계가 이어서 실행되었는지 말하는 줄을 만든다.
+    끝까지 갔는지, 중간에 끝났는지, 전환 뒤로 아무 단계도 실행하지 못했는지에 따라 문장이 다르다."""
     ran, complete = conversion_stages(r)
     names = stage_names_en(r)
     if complete:
@@ -1018,7 +1031,8 @@ def _then_line(r: RunReport) -> str:
 
 
 def _own_classes_en(r: RunReport) -> str:
-    """전환 절 첫 문단에서 원본의 Java 클래스를 어떻게 했는지 말하는 구절을 기록에서 만든다."""
+    """영어 전환 절 첫 문단에 넣을, 원본 프로젝트의 Java 클래스를 몇 개 옮기고 몇 개 남겼는지 말하는 구절을 만든다.
+    자세한 목록이 있는 소제목도 함께 가리킨다. 옮기는 기능의 기록이 없는 실행이면 옮기지 않았다고 쓴다."""
     if not carry_recorded(r):
         return "the project's own Java classes (utilities, entities) were not carried over"
     carried, left = carry_class_state(r)
@@ -1040,6 +1054,7 @@ def _own_classes_en(r: RunReport) -> str:
 
 
 def _webxml_own_class_en() -> str:
+    """web.xml 표에 나온 프로젝트 자체 클래스를 담당자가 어떻게 해야 하는지 안내하는 영어 문장이다."""
     return ("A class with a source path is the project's own: it is in the result when it is not listed under "
             f"\"{LEFT_TITLE}\" (carried classes are not registered: register what you need); a listed one is not in "
             "the result: bring it over from the source project and move it to the `jakarta.servlet` names.")
@@ -1170,7 +1185,8 @@ WEB_XML_LEFT_TITLE = "web.xml declarations not carried"   # sbmig.loop.convert.W
 
 
 def _web_xml_row(row: dict) -> str:
-    """옮기지 않은 web.xml 선언 한 행을 영어 표의 한 줄로 만든다."""
+    """원본 web.xml에 있었지만 전환이 옮기지 않은 선언 하나를 영어 표의 한 줄로 만든다.
+    초기화 파라미터는 이름만 쓴다."""
     kind = str(row.get("kind", "") or "")
     name = str(row.get("name", "") or "")
     if kind == "session-timeout" and name:
@@ -1191,7 +1207,9 @@ def _web_xml_row(row: dict) -> str:
 
 
 def web_xml_left_lines(r: RunReport) -> list[str]:
-    """원본 web.xml이 선언했지만 전환 결과에 없는 것을 영어 절로 만든다. 행이 없으면 빈 목록을 반환한다.
+    """원본 web.xml이 선언했지만 전환한 프로젝트에는 없는 서블릿, 필터, 오류 페이지 등을 표로 알리는 영어 절을 만든다.
+    이것들이 없어도 빌드는 통과하고 실행할 때만 차이가 드러난다. 그래서 담당자에게 목록으로 알린다.
+    옮기지 않은 선언의 기록이 없으면 빈 목록이고 절이 빠진다.
 
     Data: `ConversionInfo.web_xml` / `web_xml_total` (`sbmig.fwconvert.webxml_left`): names only, never a value.
     The Korean twin is `guide_ko.web_xml_left_lines`. Contract: docs/INTERFACES.md "v2.1z-dm"."""
@@ -1295,6 +1313,7 @@ CARRY_RESOURCES_MAX = 30
 
 
 def _int(v: object) -> int:
+    """기록에서 읽은 개수를 0 이상의 정수로 바꾼다. 숫자로 읽을 수 없는 값은 0으로 본다."""
     try:
         return max(int(v), 0)                              # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -1368,7 +1387,7 @@ def carry_rows(r: RunReport) -> list[dict[str, str]]:
 
 
 def carry_key(row: dict[str, str]) -> str:
-    """행의 묶음 키(종류:이유)를 반환한다."""
+    """옮기지 않은 원본 파일의 행을 묶는 키(종류:이유)를 만든다. 보고서의 설명도 이 키로 찾는다. 예: ``class:uses-framework``"""
     return f"{row.get('kind', '')}:{row.get('why', '')}"
 
 
@@ -1410,6 +1429,7 @@ def carry_class_state(r: RunReport) -> tuple[int, int]:
 
 
 def _carry_row_en(row: dict[str, str]) -> str:
+    """원본 파일이나 Bean 하나를 영어 목록 한 줄로 쓴다. 이름과 다를 때만 클래스, 파일, 관련 대상을 덧붙인다."""
     parts = []
     if row.get("cls"):
         parts.append(f"class {md_span(row['cls'], CARRY_NAME_MAX)}")
@@ -1434,6 +1454,9 @@ OWN_DATASOURCE_EN = ("if the carried bean files still hold a bean whose class is
 
 def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_groups: bool = False,
                     listed: int = 0) -> list[str]:
+    """원본 파일을 같은 이유끼리 묶은 한 묶음을 영어로 쓴다. 이유 설명 한 줄 뒤에 파일 목록이 온다.
+    ``n``은 전체 건수이고 ``rows``는 보여 줄 행이다. 나머지는 개수와 전체 목록 파일의 이름으로 알린다.
+    ``listed``는 그 파일에 일부만 있을 때 거기에 기록된 건수다."""
     why = CARRY_WHY_EN.get(key)
     if key == "bean:replaced" and any(x.get("ref") == JNDI_STAND_IN for x in rows):
         why = (why or "") + (f"; a row whose stand-in is `{JNDI_STAND_IN}` looked the datasource up in the server's "
@@ -1455,7 +1478,9 @@ def _carry_group_en(key: str, n: int, rows: list[dict[str, str]], port_ran_for_g
 
 
 def carry_lines(r: RunReport) -> list[str]:
-    """전환이 원본에서 옮긴 것과 옮기지 않은 것을 영어 절 두 개로 만든다. 기록이 없으면 빈 목록을 반환한다.
+    """전환이 원본 프로젝트에서 그대로 옮긴 것과 옮기지 않은 것(클래스, 라이브러리, Bean 설정, 리소스)을 영어 절 두 개로 만든다.
+    옮기지 않은 것은 이유별로 묶어서, 담당자가 직접 가져올 것을 찾을 수 있게 한다.
+    옮기는 기능의 기록이 없는 실행이면 빈 목록이고 두 절이 모두 빠진다.
 
     Data: `ConversionInfo.carried`, `carried_libraries`, `context_imports`, `own_module`, `own_left` (capped rows),
     `own_left_total`, `own_left_counts` (uncapped). Names only, never a value. The Korean twin is
@@ -1641,7 +1666,8 @@ def port_recorded(r: RunReport) -> bool:
 
 
 def port_status(r: RunReport) -> str:
-    """옮겨 쓰기 상태를 반환한다. 기록이 없으면 빈 문자열이다."""
+    """프레임워크를 쓰던 클래스를 LLM이 다시 작성하는 단계가 어떻게 끝났는지를 반환한다. ``applied``면 결과에 들어갔다.
+    빈 문자열이면 전환하지 않았거나 이 단계의 기록이 없는 실행이다."""
     return str(getattr(getattr(r, "conversion", None), "port_status", "") or "").strip()
 
 
@@ -1711,7 +1737,9 @@ def port_counts(r: RunReport) -> dict[str, int]:
 
 
 def port_facts_unread(r: RunReport) -> str:
-    """프레임워크에서 아무것도 읽지 못한 이유(no-jar, no-javap)를 반환한다. 읽었거나 모르는 값이면 빈 문자열이다."""
+    """LLM에 보여 줄 프레임워크 클래스의 내용을 하나도 읽지 못했으면 그 이유(no-jar, no-javap)를 반환한다.
+    이때 LLM은 프레임워크의 동작을 모른 채 클래스를 다시 작성했으므로 보고서가 그렇다고 알린다.
+    빈 문자열이면 읽었거나 모르는 값이고, 보고서는 아무 말도 하지 않는다."""
     value = getattr(getattr(r, "conversion", None), "port_facts_unread", "")
     return value if isinstance(value, str) and value in PORT_FACTS_UNREAD_WHY_EN else ""
 
@@ -1751,7 +1779,8 @@ def port_left_groups(r: RunReport) -> list[tuple[str, list[dict[str, str]]]]:
 
 
 def port_shown_totals(r: RunReport) -> tuple[int, int, int, int]:
-    """(보고서의 넣은 행 수, 전체 넣은 행 수, 보고서의 못 넣은 행 수, 전체 못 넣은 행 수)를 반환한다."""
+    """LLM이 다시 작성한 클래스 목록이 보고서에서 잘렸는지 알려 줄 수 있게 행 수를 센다.
+    (보고서에 있는 넣은 클래스, 전체 넣은 클래스, 보고서에 있는 못 넣은 클래스, 전체 못 넣은 클래스)를 반환한다."""
     c = r.conversion
     rows = len(port_rows(r))
     left = sum(len(x) for _, x in port_left_groups(r))
@@ -1760,7 +1789,8 @@ def port_shown_totals(r: RunReport) -> tuple[int, int, int, int]:
 
 
 def not_restored_count(r: RunReport) -> int:
-    """클래스는 결과에 있지만 설정 파일이 바뀌어 다시 넣지 못한 Bean 정의 수를 반환한다."""
+    """LLM이 다시 작성한 클래스는 결과에 들어갔지만 Bean 정의는 되살리지 못한 건수를 반환한다.
+    그 Bean을 정의하던 설정 파일이 전환 뒤에 바뀐 경우다. 0보다 크면 보고서가 직접 등록해 달라고 안내한다."""
     raw = getattr(getattr(r, "conversion", None), "own_left_counts", None) or {}
     return _int(raw.get("bean:not-restored")) if isinstance(raw, dict) else 0
 
@@ -1799,6 +1829,9 @@ def _names(values: list[str]) -> str:
 
 
 def _port_row_en(row: dict[str, Any]) -> list[str]:
+    """LLM이 다시 작성해 결과에 넣은 클래스 하나를 영어 목록으로 쓴다.
+    함께 만든 파일, 되살린 Bean, 등록되지 않은 부분, LLM이 스스로 밝힌 가정을 하위 줄로 붙인다.
+    가정과 등록 설명은 sbmig가 확인하지 않은 LLM의 말이라고 표시한다."""
     how = PORT_HOW_EN.get(row["how"]) or f"how {md_span(row['how'] or '-', 40)}"
     head = f"- {md_span(row['name'], CARRY_NAME_MAX)}"
     head += f": {md_span(row['file'], CARRY_NAME_MAX)}" if row["file"] else ""
@@ -1832,6 +1865,7 @@ def port_members(values: list[str], more: str = " (+{n} more)") -> str:
 
 
 def _port_left_note_en(why: str, note: str) -> str:
+    """결과에 넣지 못한 클래스 이름 뒤에 붙일 설명이다. 먼저 필요한 클래스나 LLM이 밝힌 이유를 쓰고, 없으면 붙이지 않는다."""
     if not note:
         return ""
     if why == "needs-left-class":
@@ -1841,7 +1875,9 @@ def _port_left_note_en(why: str, note: str) -> str:
 
 
 def port_lines(r: RunReport) -> list[str]:
-    """프레임워크를 쓰던 클래스를 LLM으로 옮겨 쓴 결과를 영어 절 하나로 만든다. 기록이 없으면 빈 목록을 반환한다.
+    """프레임워크를 쓰던 클래스를 LLM이 다시 작성한 결과를 영어 절 하나로 만든다.
+    결과에 넣었으면 클래스마다 확인할 것을, 넣지 못했으면 이유별로 묶은 클래스를 쓴다.
+    이 단계의 기록이 없는 실행이면 빈 목록이고 절이 빠진다.
 
     Data: `ConversionInfo.port_status`, `port_reason`, `port` (counts for sentences), `ported` / `port_left` (capped
     rows for lists), `ported_total`, `port_left_total`, `port_commit`. The LLM's text (assumptions, registration, a
@@ -2362,12 +2398,15 @@ UPGRADE_REASONS_EN: dict[str, str] = {
 
 
 def _names_first() -> tuple[str, ...]:
+    """업그레이드 확인 항목 가운데 내용에 이유보다 대상 이름을 먼저 쓰는 항목 코드의 목록이다."""
     from sbmig.fwupgrade.model import ITEM_NAMES_FIRST
     return tuple(ITEM_NAMES_FIRST)
 
 
 def _own_bare_reasons(code: str) -> tuple[str, ...]:
-    """이름이 먼저 오는 항목 코드가 이름 없이 쓸 수 있는 자기 사유를 반환한다(``XML_BEANS_KEPT``, ``CLASSIFIER_REMOVED``의 사유)."""
+    """이름을 먼저 쓰는 항목 코드가 이름 없이 이유만 쓸 때 나올 수 있는 이유 목록을 반환한다.
+    이 목록으로 항목의 내용이 이유인지 대상 이름인지 구분한다.
+    ``XML_BEANS_KEPT``와 ``CLASSIFIER_REMOVED``에만 있다. 다른 코드면 빈 튜플이고, 내용을 모두 이름으로 본다."""
     if code == "CLASSIFIER_REMOVED":
         try:
             from sbmig.fwupgrade.pomplan import CLASSIFIER_REMOVED_REASONS
@@ -2506,6 +2545,7 @@ def shape_switch_keys(fw: str, names: str) -> str:
 
 
 def _proxy_names(names: str) -> str:
+    """프록시 설정 이름에 tx:, aop: 접두어를 붙인다. 이름이 같은 mvc: 설정과 헷갈리지 않게 한다."""
     return ", ".join(_PROXY_PREFIX.get(n.strip(), n.strip()) for n in names.split(", "))
 
 
@@ -2533,7 +2573,7 @@ def name_list(names: str, words: dict[str, str], span: Any = None) -> str:
 
 
 def _is_sentence(phrase: str) -> bool:
-    """사유의 말이 할 일까지 적은 문장이면 True를 반환한다."""
+    """이유 설명이 짧은 구절이 아니라 할 일까지 쓴 문장이면 True를 반환한다. 이때는 대상 이름을 문장 끝 괄호에 넣는다."""
     p = phrase.rstrip()
     return p.endswith(("주세요", "니다", ".")) or ". " in p
 
@@ -2545,6 +2585,7 @@ def upgrade_item(it: dict, with_code: bool = False, fw: str = "") -> str:
 
 
 def _upgrade_then(r: RunReport) -> str:
+    """영어 업그레이드 절에서 업그레이드 뒤에 빌드를 했는지 말하는 줄을 만든다. 빌드 전에 끝났으면 그렇다고 쓴다."""
     if r.final_build is not None and r.final_build.ok:
         return "- Then: the build"
     if r.final_build is not None:
@@ -2588,7 +2629,8 @@ def row_flag(row: dict, key: str) -> Optional[bool]:
 
 
 def made_applications(info: Any) -> list[str]:
-    """Spring Boot 애플리케이션으로 바꾼 모듈의 경로를 반환한다(``module_made_application``)."""
+    """프레임워크 업그레이드가 Spring Boot 애플리케이션으로 바꾼 모듈의 경로를 반환한다.
+    보고서와 화면이 프로젝트 전체를 바꿨는지, 일부 모듈만 바꿨는지를 이 목록으로 말한다. 빈 목록이면 바꾼 모듈이 없다."""
     mods = [m for m in getattr(info, "modules", None) or [] if isinstance(m, dict)]
     return [str(m.get("path") or ".") for m in mods if module_made_application(info, m)]
 
@@ -2611,7 +2653,8 @@ def module_versions(u: Any) -> dict[str, str]:
 
 
 def versions_differ(u: Any) -> bool:
-    """모듈들의 업그레이드 전 버전이 둘 이상으로 갈리면 True를 반환한다."""
+    """업그레이드 전에 모듈마다 프레임워크 버전이 달랐으면 True를 반환한다.
+    이때 보고서는 이전 버전을 하나로 말하지 않고 모듈별로 쓴다."""
     return len(set(module_versions(u).values())) >= 2
 
 
@@ -2629,7 +2672,7 @@ def version_kept(u: Any) -> bool:
 
 
 def version_unknown(u: Any) -> bool:
-    """업그레이드 전 프레임워크 버전을 읽지 못했으면 True를 반환한다."""
+    """업그레이드 전 프레임워크 버전을 읽지 못했으면 True를 반환한다. 이때 보고서는 이전 버전을 읽지 못했다고 쓴다."""
     from sbmig.fwupgrade.modules import UNKNOWN_VERSION
     return str(getattr(u, "from_version", "") or "") in ("", UNKNOWN_VERSION)
 
@@ -2950,7 +2993,8 @@ def _v(v: Optional[str]) -> str:
 
 
 def _in_eol_section(r: Optional[RunReport], f: AdvisoryFinding) -> bool:
-    # 마무리 기록이나 남은 흔적이 있는 라이브러리만 절에 나온다. 검사를 끝내지 못한 것은 권고의 notes에 남는다
+    """이 라이브러리가 지원 종료 라이브러리 절에 나오면 True를 반환한다. 권고 표가 그 절을 가리킬지 정할 때도 쓴다.
+    마무리 단계의 기록, 남은 흔적, 지운 설정 키 중 하나라도 있으면 나온다. 검사를 끝내지 못한 것은 권고의 notes에 남는다."""
     return r is not None and (completion_for(r, f) is not None or bool(rows_left(r, f)) or bool(deleted_keys(f)))
 
 
@@ -2994,7 +3038,8 @@ def _what_we_did(f: AdvisoryFinding, lang: str = "en", r: Optional[RunReport] = 
 
 
 def _outcome_en(o: Outcome, lang: str) -> str:
-    """pom 하나의 결과를 표 칸의 짧은 말로 만든다."""
+    """라이브러리 버전이 pom 하나에서 어떻게 되었는지를 표 칸에 넣을 짧은 말로 쓴다.
+    모듈마다 결과가 다른 라이브러리를 pom별로 나열할 때 쓴다."""
     if o.state == "changed":
         return tr(lang, "{pom}: {v}", pom=o.pom or "-", v=o.after)
     if o.state == "managed":
@@ -3041,7 +3086,8 @@ def _kept_what_we_did(f: AdvisoryFinding, lang: str, r: Optional[RunReport]) -> 
 
 
 def _version_moved_en(f: AdvisoryFinding, r: Optional[RunReport]) -> bool:
-    """권고 라이브러리 자신이 대체 좌표이고 결과물에서 버전만 달라졌으면 True를 반환한다."""
+    """다른 라이브러리로 바꾸지 않고 버전만 올리는 권고이고, 결과물에서 그 버전이 달라졌으면 True를 반환한다.
+    이때 표는 교체했다고 쓰지 않고 버전이 어떻게 되었는지를 쓴다."""
     if r is None or not same_coordinates(f):
         return False
     fact = library_version(r, f)
@@ -3132,6 +3178,7 @@ def _leftover_en(x: Any, lang: str) -> str:
 
 
 def _rows_lines(rows: list, lang: str) -> list[str]:
+    """남은 라이브러리 흔적을 하위 목록으로 쓴다. ``COMPLETION_ROWS_MAX``를 넘으면 나머지는 개수만 쓴다."""
     out = [f"    - {_leftover_en(x, lang)}" for x in rows[:COMPLETION_ROWS_MAX]]
     if len(rows) > COMPLETION_ROWS_MAX:
         out.append("    - " + tr(lang, "… and {n} more", n=len(rows) - COMPLETION_ROWS_MAX))
@@ -3139,7 +3186,9 @@ def _rows_lines(rows: list, lang: str) -> list[str]:
 
 
 def completion_lines(r: RunReport, lang: str = "en") -> list[str]:
-    """지원 종료 라이브러리 절을 운영자용으로 만든다. 마무리 기록이나 남은 흔적이 없으면 빈 목록을 반환한다.
+    """지원이 끝난 라이브러리를 어디까지 교체했는지 알리는 절을 운영자용으로 만든다.
+    빌드가 통과한 뒤 남은 부분을 마저 교체하려 한 결과와, 파일별로 남은 흔적과 설정 키를 라이브러리마다 쓴다.
+    마무리 단계의 기록도, 남은 흔적도, 지운 설정 키도 없으면 빈 목록이고 절이 빠진다.
 
     One item per library that has a `RunReport.library_completions` row or final-tree rows (`AdvisoryFinding.left`):
     the state the table uses (`eol.advisory_state`; a record that disagrees is named beside it), why, by, tries,
@@ -3386,7 +3435,8 @@ def pom_synthesis_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list
 
 
 def pom_synthesis_changed_lines(r: RunReport, lang: str = "en") -> list[str]:
-    """"What we changed"에 넣을 pom 합성 한 줄을 만든다. 합성하지 않은 실행은 빈 목록을 반환한다."""
+    """Ant 프로젝트의 build.xml로 pom.xml을 만들어 냈다는 한 줄을 "What we changed" 절에 넣는다.
+    lib 폴더의 jar 좌표를 어떤 방법으로 몇 개씩 알아냈는지도 쓴다. pom을 만들지 않았거나 만들지 못한 실행이면 빈 목록이다."""
     ps = getattr(r, "pom_synthesis", None)
     if ps is None or not getattr(ps, "ok", False):
         return []
@@ -3415,7 +3465,8 @@ def tidy_removed_keys(r: Any) -> set[tuple[str, str]]:
 
 
 def tidied_change(c: Any, tidied: set[tuple[str, str]]) -> bool:
-    """버전 변경 표의 한 줄이 빌드 뒤 버전 정리로 부모 pom이 정하게 된 의존성이면 True를 반환한다."""
+    """빌드가 통과한 뒤의 버전 정리 때문에 버전 표기가 없어지고 부모 pom이 정하게 된 의존성이면 True를 반환한다.
+    두 보고서의 버전 변경 표가 이유 칸에 버전 정리라고 쓸지 정할 때 확인한다."""
     return (c.kind == "dependency" and c.after_source == "managed" and not c.after
             and (c.pom, c.key) in tidied)
 
@@ -3849,6 +3900,7 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
 
 
 def _ko_label(label: str) -> str:
+    """지운 플러그인 실행의 이름표를 한국어로 바꾼다. 아는 모양이 아니면 그대로 반환한다."""
     from .i18n import _norm_label_ko
     out = _norm_label_ko(label)
     return f"실행 {out}" if out != label else label
@@ -4194,7 +4246,9 @@ def _review_fix_pending(rv: StructureReview) -> bool:
 
 
 def _review_script_state(rv: StructureReview, lang: str = "en") -> str:
-    """구조 검토의 수정이 한 일을 한 구절로 만든다.
+    """구조 검토에서 찾은 심각한 문제를 자동으로 고쳤는지를 한 구절로 말한다. 구조 검토 절의 요약 줄에 들어간다.
+    고쳤는지, 되돌렸는지, 적용하지 못했는지, 고치려 하지 않았는지를 구분한다.
+    심각한 문제도 수정한 기록도 없으면 빈 문자열이다.
 
     The fix is direct edits and / or a script; `script_result` holds the outcome either way."""
     r = rv.script_result
@@ -4388,8 +4442,9 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
 
 
 def _tolerated_line(rem: dict, lang: str) -> str:
-    """빌드가 실패한 프로젝트에 이어서 한 조치(``baseline_tolerated``)를 설명하는 한 줄을 만든다.
-    그런 조치가 아니면 빈 문자열을 반환한다.
+    """취약점 조치 전부터 빌드가 실패하던 프로젝트를 그대로 조치했다고 알리는 한 줄을 만든다.
+    바꾼 버전을 재검사만 하고 빌드로 확인하지 못했는지, 바꾼 버전이 없었는지를 나눠서 쓴다.
+    조치 전 빌드 실패를 받아들이고 진행한 기록이 없으면 빈 문자열이고 이 줄을 넣지 않는다.
 
     Cases, in order: remediated but not confirmed by a build (`build_unconfirmed`); INCOMPLETE with
     `baseline_build_failed` (changed and rescanned, other reasons left); SUCCEEDED / INCOMPLETE otherwise
@@ -4412,7 +4467,8 @@ def _tolerated_line(rem: dict, lang: str) -> str:
 
 
 def _shown_message(rem: dict) -> str:
-    """조치 요약의 메시지를 반환한다. 위의 줄이 이미 말한, 빌드 실패를 받아들인 실행의 문장이면 빈 문자열이다."""
+    """취약점 조치 요약에 담긴 상세 메시지 가운데 보고서에 보여 줄 것을 반환한다.
+    조치 전부터 빌드가 실패했다는 메시지는 위의 줄이 이미 말하므로 뺀다. 뺐거나 메시지가 없으면 빈 문자열이고 상세 줄을 넣지 않는다."""
     from sbmig.remediations.graph import TOLERATED_HEAD
     msg = str(rem.get("message") or "")
     return "" if rem.get("baseline_tolerated") and msg.startswith(TOLERATED_HEAD) else msg
@@ -4515,6 +4571,7 @@ def remediation_lines(r: RunReport, lang: str = "en") -> list[str]:
 
 
 def _jdk_view(rem: dict) -> dict | None:
+    """취약점 조치 요약에서 빌드에 쓴 JDK 기록을 꺼낸다. None이면 기록이 없는 실행이고, 보고서는 JDK를 말하지 않는다."""
     j = rem.get("jdk") if isinstance(rem, dict) else None
     return j if isinstance(j, dict) else None
 
@@ -4584,7 +4641,9 @@ def remediation_jdk_line_ko(rem: dict) -> str:
 
 
 def _unhandled_sentence(rem: dict) -> str:
-    """조치 요약의 ``unhandled_categories``로 영어 알림 문장을 만든다. 없거나 비어 있으면 빈 문자열을 반환한다.
+    """취약점 검사 결과에 sbmig가 읽지 않는 분류의 항목이 있다고 알리는 영어 문장을 만든다.
+    조치가 다루지 않은 항목이 있는데도 없는 것처럼 보이지 않게 한다.
+    조치 요약에 그런 분류(``unhandled_categories``)의 기록이 없거나 알릴 항목이 없으면 빈 문자열이고 줄을 넣지 않는다.
 
     `chain.summary` writes the key only when the scan the remediation report shows as the final one has such
     items; the sentence is `remediations.report.UNHANDLED_SENTENCE` (Korean through its `i18n` rule)."""
@@ -4695,7 +4754,8 @@ def _remediation_lines_ko(rem: dict, *, chained: bool = True, after_failure: boo
 
 
 def _remediation_libraries_ko(counts: dict) -> str:
-    """조치 결과를 라이브러리 수로 한 줄에 쓴다. 라이브러리 수가 없는 이전 기록이면 빈 문자열을 반환한다."""
+    """취약한 라이브러리가 조치 전에 몇 개였고, 몇 개를 조치했고, 몇 개가 남았는지를 한국어 한 줄로 쓴다.
+    조치 결과가 아직 없으면 조치 전 수만 쓴다. 라이브러리 수를 세지 않은 이전 기록이면 빈 문자열이고 줄을 넣지 않는다."""
     def n(key: str) -> int | None:
         v = counts.get(key)
         return v if isinstance(v, int) else None
@@ -4718,7 +4778,8 @@ ANT_DETAIL_PREFIX = "Ant build file "          # Orchestrator._refuse_ant가 남
 
 
 def _abort_reason(r: RunReport) -> str:
-    """후속 조치의 첫 ``run aborted: …``에서 중단 사유를 꺼낸다. 없으면 빈 문자열을 반환한다."""
+    """실행이 멈춘 이유를 후속 작업의 첫 ``run aborted: …`` 줄에서 꺼낸다. 보고서 머리 부분이 멈춘 이유를 말할 때 쓴다.
+    빈 문자열이면 멈춘 이유를 기록한 줄이 없다."""
     return next((f[len(ABORT_PREFIX):] for f in r.manual_followups if f.startswith(ABORT_PREFIX)), "")
 
 

@@ -30,6 +30,7 @@ ROLE = "beanjava"
 
 
 def _in_flight() -> Any:
+    """LLM 호출 중임을 알리는 컨텍스트를 반환한다. 준비하지 못하면 아무 일도 하지 않는 컨텍스트다."""
     try:
         from sbmig.fix.client import llm_call_in_flight  # LLM 호출 중에는 루프 감시가 경고하지 않게 한다
         return llm_call_in_flight()
@@ -38,6 +39,7 @@ def _in_flight() -> Any:
 
 
 def _no_fix_text() -> str:
+    """가짜 LLM과 재생 LLM이 맞는 응답이 없을 때 주는 정해진 문구를 반환한다. 이 문구가 오면 답이 없는 것으로 본다."""
     try:
         from sbmig.fix.client import NO_FIX_RESPONSE
         return NO_FIX_RESPONSE
@@ -46,6 +48,8 @@ def _no_fix_text() -> str:
 
 
 def _unset(v: Any) -> bool:
+    """설정의 모델 이름이 정해지지 않았으면 True를 반환한다.
+    비었거나, 문자열이 아니거나, ``default``거나, ``${…}``가 풀리지 않은 값이다."""
     return not v or not isinstance(v, str) or "${" in v or v == "default"
 
 

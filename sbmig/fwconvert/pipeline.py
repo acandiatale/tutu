@@ -313,6 +313,9 @@ def run_rules(src_root: Path, rules: ConvertRules, options: ConvertOptions) -> C
 
 
 def _out_root_problem(src_root: Path, out_root: Path) -> str:
+    """출력 폴더에 써도 되는지 변환을 시작하기 전에 확인한다. 원본이나 이미 있는 파일을 덮어쓰지 않으려는 것이다.
+    파일이거나, 비어 있지 않거나, 원본 폴더 안이거나, 확인할 수 없으면 이유를 반환하고 아무것도 쓰지 않는다.
+    써도 되면 빈 문자열이다."""
     try:
         if out_root.exists() and not out_root.is_dir():
             return f"{out_root}: the output folder is a file"
@@ -327,6 +330,7 @@ def _out_root_problem(src_root: Path, out_root: Path) -> str:
 
 
 def _in_web_inf(rel: str) -> bool:
+    """``WEB-INF`` 폴더 아래의 파일이면 True를 반환한다. 이런 정적 파일은 복사하지 않는다."""
     return any(p.upper() == "WEB-INF" for p in rel.split("/")[:-1])
 
 
@@ -357,6 +361,11 @@ def settings_carried(context: Any) -> bool:
 
 def _datasource_queue(scan: DatasourceScan, options: ConvertOptions, carried: bool = False,
                       kept: dict[str, str] | None = None) -> list[QueueItem]:
+    """DB 연결에서 담당자가 직접 해야 할 일을 인수인계 항목으로 만든다. 할 일이 없으면 빈 목록이다.
+    - 연결 정보를 찾지 못했거나 쓸 수 없는 경우. ``application.yml``에 데이터소스 설정이 없다
+    - DB 벤더는 알지만 설정에 JDBC 드라이버 좌표가 없는 경우
+    - 원본에 비밀번호가 있는 경우. 어느 파일에 있는지만 알리고 값은 쓰지 않는다
+    ``carried``는 원본의 설정 파일을 옮겼는지, ``kept``는 그대로 남긴 데이터소스 정의다. 안내 문구가 달라진다."""
     info = scan.info
     items: list[QueueItem] = []
     kept = kept or {}
@@ -398,6 +407,9 @@ def _datasource_queue(scan: DatasourceScan, options: ConvertOptions, carried: bo
 
 def _screen_check(inv: Inventory, out_root: Path, copied: list[tuple[str, str]], rejected: list[str],
                   copy_errors: list[str]) -> tuple[list[QueueItem], list[str]]:
+    """원본의 화면 파일이 결과에 모두 있는지 복사한 뒤에 확인한다. (인수인계 항목, 보고서의 skipped 줄)을 반환한다.
+    복사됐어야 하는데 결과에 없는 파일은 이유와 함께 인수인계 항목이 된다.
+    ``WEB-INF`` 안에 있어서 일부러 복사하지 않은 정적 파일은 skipped 줄에만 남긴다."""
     target_of = dict(copied)
     refused = set(rejected)
     items: list[QueueItem] = []
@@ -439,6 +451,7 @@ def activity_sources(services: list[Any], java_files: list[str]) -> set[str]:
 
 
 def _declared(files: list[GeneratedFile]) -> set[str]:
+    """생성한 pom이 이미 선언한 의존성을 모은다. 원본의 라이브러리를 옮길 때 같은 것을 두 번 선언하지 않게 한다."""
     # 생성한 pom들이 선언한 의존성의 g:a. 원본 라이브러리와 겹치면 생성한 선언이 이긴다
     from sbmig.fwconvert.owncarry import parse_pom
     out: set[str] = set()
@@ -573,7 +586,8 @@ class _Stages:
 
 
 def _nothing_to_carry(src: Path, inv: Inventory) -> bool:
-    """JSP와 정적 파일이 없고 옮기기가 살펴볼 자바 소스도 없으면 True를 반환한다."""
+    """JSP와 정적 파일이 없고 옮기기가 살펴볼 자바 소스도 없으면 True를 반환한다.
+    True면 ``options.force``로 전환을 강제해도 옮길 것이 없으므로 전환하지 않는다."""
     from sbmig.fwconvert.owncarry import has_java_sources
     return not inv.jsp and not inv.static and not has_java_sources(src)
 
@@ -633,6 +647,7 @@ def _stages(src: Path, rules: ConvertRules, options: ConvertOptions) -> tuple[_S
 
 
 def _page_reserved(files: list[GeneratedFile]) -> list[str]:
+    """먼저 생성한 자바 클래스의 이름을 모은다. 화면 컨트롤러가 같은 이름을 쓰지 않게 한다."""
     return [PurePosixPath(f.path).stem for f in files if f.path.endswith(".java")]
 
 
@@ -731,6 +746,9 @@ def recarry(src_root: Path, rules: ConvertRules, options: ConvertOptions, *, scr
 
 def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: Path,
                   withheld: Mapping[str, str] | None, rec: Recarry) -> None:
+    """``recarry``의 실제 계산을 하고 결과를 ``rec``에 채운다. 임시 폴더 ``out``은 이 함수가 만든다.
+    ``convert_project``와 같은 순서로 실행해야 첫 전환과 비교할 수 있는 결과가 나온다.
+    옮기기를 꺼 두었거나 전환할 것이 없으면 ``rec.errors``에 이유를 남기고 끝낸다."""
     if not options.carry_own:
         rec.errors.append("recarry: the carry is switched off (ConvertOptions.carry_own)")
         return

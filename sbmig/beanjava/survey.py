@@ -81,10 +81,13 @@ class _OverBudget(Exception):
 
 
 class _Budget:
+    """조사가 쓸 수 있는 작업량을 세는 클래스. 비정상으로 큰 XML 때문에 조사가 끝나지 않는 일을 막는다."""
+
     def __init__(self, n: int) -> None:
         self.left = n
 
     def charge(self, k: int = 1) -> None:
+        """작업량을 ``k``만큼 깎는다. 남은 양이 없으면 ``_OverBudget``을 던진다."""
         self.left -= k
         if self.left < 0:
             raise _OverBudget()
@@ -97,10 +100,12 @@ class _Rules:
         self.kb = kb
 
     def get(self, path: str, default: Any = None) -> Any:
+        """``files.max_xml_kb``를 조회하면 이 조사의 크기 상한을, 다른 키면 ``default``를 반환한다."""
         return self.kb if path == "files.max_xml_kb" else default
 
 
 def _limits(cfg: Any) -> tuple[int, int]:
+    """설정에서 (LLM에 요청할 파일 수의 상한, XML 크기 상한 KB)를 읽는다. 값이 없거나 숫자가 아니면 기본값을 쓴다."""
     bj = getattr(cfg, "beanjava", cfg)
     try:
         files = max(1, int(getattr(bj, "max_files", DEFAULT_MAX_FILES)))
@@ -114,11 +119,13 @@ def _limits(cfg: Any) -> tuple[int, int]:
 
 
 def _is_file(root: Path, rel: str) -> bool:
+    """프로젝트 안에 있는 일반 파일이면 True를 반환한다. 링크를 거치는 경로는 False다."""
     return fwport._safe(root, rel, exist=True) is not None
 
 
 def _module_of(root: Path, rel: str) -> str:
-    """클래스 위의 가장 가까운 ``pom.xml`` 폴더를 반환한다. 루트면 빈 문자열이다."""
+    """이 파일이 속한 Maven 모듈의 폴더를 반환한다. 위로 올라가며 처음 만나는 ``pom.xml``의 폴더다.
+    빈 문자열은 프로젝트 루트를 뜻한다. ``pom.xml``을 찾지 못했을 때도 루트로 본다."""
     d = posixpath.dirname(rel)
     while True:
         if _is_file(root, f"{d}/pom.xml" if d else "pom.xml"):
@@ -133,6 +140,8 @@ def _join(*parts: str) -> str:
 
 
 def _norm(p: str) -> str | None:
+    """상대 경로의 ``.``과 ``..``을 정리해 반환한다.
+    비었거나, 절대 경로거나, 역슬래시나 NUL 문자가 있거나, 기준 폴더 자신이거나 그 밖으로 나가면 None이다."""
     if not p or "\\" in p or "\x00" in p:
         return None
     n = posixpath.normpath(p)
@@ -142,6 +151,8 @@ def _norm(p: str) -> str | None:
 
 
 def _app_class(root: Path, rel: str) -> AppClass | None:
+    """애플리케이션 클래스 하나를 읽어 패키지, 모듈, 가져오는 XML 위치를 담는다. 조사의 출발점이다.
+    파일을 읽지 못하면 None이다. 그 클래스는 건너뛴다."""
     data = fwport._read(root, rel, MAX_APP_BYTES)
     if data is None:
         return None
@@ -154,7 +165,8 @@ def _app_class(root: Path, rel: str) -> AppClass | None:
 
 
 class _Walker:
-    """애플리케이션 클래스에서 시작해 ``<import>``를 따라가며 XML 파일을 모은다."""
+    """애플리케이션 클래스에서 시작해 ``<import>``를 따라가며 XML 파일을 모으는 클래스.
+    찾은 파일은 ``files``에, 읽은 XML 구조는 ``docs``에, 따라가지 못한 위치는 ``missed``에 쌓인다."""
 
     def __init__(self, root: Path, kb: int, resource_roots: Callable[[str], Sequence[str]] | None) -> None:
         self.root = Path(root)
@@ -172,6 +184,8 @@ class _Walker:
         self.missed_n: dict[str, int] = {}        # 남긴 위치 글자마다 풀지 못한 횟수
 
     def roots_of(self, module: str) -> list[str]:
+        """``classpath:`` 위치의 파일을 찾아볼 리소스 폴더를 프로젝트 기준 경로로 반환한다.
+        ``src/main/resources``가 맨 앞이고, 호출하는 쪽이 모듈의 다른 리소스 폴더를 알려 주면 그 뒤에 붙인다."""
         roots = [_join(module, "src/main/resources")]
         if self.resource_roots is not None:
             try:
@@ -208,6 +222,11 @@ class _Walker:
         return self.resolved[key]
 
     def _resolve(self, loc: str, module: str, base_cp: str | None) -> tuple[str, str] | None:
+        """Spring이 읽는 규칙대로 위치 하나가 모듈의 어느 파일인지 찾아 (파일 경로, classpath 경로)를 반환한다.
+        ``classpath:``와 ``classpath*:``만 따라간다. 접두어가 없으면 가져오는 XML의 폴더를 기준으로 본다.
+        다른 접두어나 와일드카드나 플레이스홀더가 있거나, 쓸 수 없는 경로거나, 파일이 없으면 None이다.
+        ``classpath*:``에 맞는 파일이 둘 이상일 때도 None이다.
+        그런 위치는 풀지 못한 위치로 세고 따라가지 않는다."""
         loc = (loc or "").strip()
         star = False
         if loc.startswith("classpath*:"):
@@ -229,6 +248,9 @@ class _Walker:
         return hits[0], cp
 
     def visit(self, app: AppClass, rel: str, cp: str, importer: Importer, counts: list[int]) -> None:
+        """XML 파일 하나와 그 파일이 ``<import>``로 가져오는 파일을 모두 읽어 ``files``에 모은다.
+        이미 읽은 파일이면 가져오는 곳만 더 기록한다. 파일을 지울 때 가져오는 곳을 모두 고쳐야 하기 때문이다.
+        따라가지 못한 ``<import>``는 ``counts[0]``에 센다. 하나라도 있으면 이 애플리케이션의 XML은 지우지 않는다."""
         todo: list[tuple[str, str, Importer]] = [(rel, cp, importer)]
         while todo:
             # 스택으로 훑는다. Spring처럼 문서 순서대로 깊이 먼저 따라간다
@@ -270,6 +292,8 @@ class _Walker:
             todo.extend(reversed(children))
 
     def load(self, path: str, app: AppClass) -> XmlFile:
+        """XML 파일 하나를 읽어 원래 바이트와 구조를 담는다. 예외를 던지지 않고 항상 ``XmlFile``을 반환한다.
+        읽지 못했거나 Spring 빈 XML이 아니면 ``why``에 이유가 들어간다. 그런 파일은 LLM에 보내지 않는다."""
         f = XmlFile(path=path, app=app.path, module=app.module)
         if self.out_of_budget:
             f.why = "unreadable"
@@ -316,7 +340,9 @@ def _walk(el: Any, budget: _Budget):
 
 
 def _names_of(el: Any, beans_ns: str) -> tuple[tuple[str, ...], str]:
-    """요소가 정의하는 이름들과 (별칭이면) 가리키는 이름을 반환한다."""
+    """요소가 정의하는 빈 이름들과, 별칭이면 그 별칭이 가리키는 이름을 반환한다.
+    ``<bean>``, ``<alias>``, ``util:`` 요소만 이름을 정의한다. 이름이 없는 요소는 옮기지 않고 XML에 남긴다.
+    별칭이 아니면 두 번째 값은 빈 문자열이다."""
     if el.ns == beans_ns and el.local == "bean":
         bid = el.get("id").strip()
         names = [bid] if bid else []
@@ -406,6 +432,9 @@ def _reason(el: Any, doc: Any, budget: _Budget, parent_refs: set[str]) -> str:
 
 
 def _root_defaults(doc: Any) -> bool:
+    """``<beans>``에 파일 전체 빈에 적용되는 설정이 있으면 True를 반환한다. ``default-lazy-init``, ``profile`` 같은 속성이다.
+    빈을 하나씩 Java로 옮기면 이 설정이 사라진다. 그래서 True인 파일은 LLM에 보내지 않는다.
+    값이 Spring 기본값과 같으면 없는 것으로 본다."""
     for a in doc.root.attrs:
         if a.prefix:
             continue
@@ -461,6 +490,7 @@ def _mask_pieces(path: str, data: bytes, enc: str, tops: list[Any]) -> tuple[str
 
 
 def _camel(stem: str) -> str:
+    """XML 파일 이름으로 Java 설정 클래스 이름을 만든다. ``context-datasource``는 ``ContextDatasourceBeanConfig``가 된다."""
     parts = _STEM_PART.findall(stem)
     name = "".join(p[:1].upper() + p[1:] for p in parts)
     if not name or name[0].isdigit():
@@ -469,14 +499,16 @@ def _camel(stem: str) -> str:
 
 
 def decapitalize(name: str) -> str:
-    """Spring이 클래스 이름으로 빈 이름을 정하는 규칙대로 첫 글자를 소문자로 바꿔 반환한다."""
+    """Spring이 클래스 이름으로 정하는 빈 이름을 반환한다. 첫 문자를 소문자로 바꾼다.
+    앞의 두 문자가 모두 대문자면 그대로 둔다. 새 설정 클래스의 이름이 기존 빈 이름과 겹치는지 볼 때 쓴다."""
     if len(name) > 1 and name[0].isupper() and name[1].isupper():
         return name
     return name[:1].lower() + name[1:]
 
 
 def _folder_names(root: Path, folder: str) -> frozenset[str]:
-    """폴더에 있는 파일 이름을 소문자로 반환한다. 가는 길에 링크가 있거나 폴더가 없으면 빈 집합이다."""
+    """폴더에 이미 있는 파일 이름을 소문자로 반환한다. 새 Java 파일이 기존 파일을 덮어쓰지 않게 이름을 고를 때 쓴다.
+    폴더를 열지 못하거나 경로에 링크가 있으면 빈 집합이다. 그때는 겹치는 이름이 없는 것으로 본다."""
     out: set[str] = set()
     try:
         real = Path(root)
@@ -532,6 +564,10 @@ def _pin_sets(pinned: Any) -> dict[str, frozenset[str]]:
 def _survey(root: Path, app_classes: list[str], cfg: Any,
             resource_roots: Callable[[str], Sequence[str]] | None,
             pins: dict[str, frozenset[str]] | None = None) -> Survey:
+    """조사를 순서대로 실행한다. 파일마다 옮길 수 있는지는 가져오는 XML을 모두 읽은 뒤에 정한다.
+    1. 애플리케이션 클래스마다 가져오는 XML을 따라가며 모은다. 읽지 못한 클래스는 건너뛴다
+    2. 최상위 요소마다 LLM에 맡길지, XML에 남길지 정한다
+    3. 파일마다 LLM에 보낼지와 새 클래스 이름을 정하고, 그 폴더에 이미 있는 파일 이름을 모은다"""
     max_files, kb = _limits(cfg)
     w = _Walker(root, kb, resource_roots)
     apps: dict[str, AppClass] = {}
@@ -575,7 +611,10 @@ def _survey(root: Path, app_classes: list[str], cfg: Any,
 
 
 def _classify(w: _Walker, files: list[XmlFile], pins: dict[str, frozenset[str]]) -> None:
-    """모든 파일의 최상위 요소를 읽고 규칙으로 남는 이유를 정한다."""
+    """모든 파일의 최상위 요소를 읽어 LLM에 맡길지, 어떤 이유로 XML에 남길지 정하고 ``f.elements``를 채운다.
+    이름은 다른 파일에서도 쓰이므로 모든 파일의 이름을 먼저 모은 뒤에 정한다.
+    같은 이름이 두 번 정의됐거나 별칭의 대상이 XML에 남으면 함께 남긴다.
+    LLM에 보낼 글도 여기서 비밀 값을 가려 ``f.masked``에 둔다. 제대로 가렸는지 확인하지 못한 파일은 보내지 않는다."""
     parent_refs: set[str] = set()
     pinned_targets: set[str] = set()           # 고정된 별칭이 가리키는 이름
     defs: dict[str, list[tuple[str, int]]] = {}
@@ -680,7 +719,10 @@ def _classify(w: _Walker, files: list[XmlFile], pins: dict[str, frozenset[str]])
 
 
 def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_files: int, names: set[str]) -> None:
-    """파일마다 물을 수 있는지 정하고, 물을 파일의 대상 클래스와 지울 수 있는지를 정한다."""
+    """파일마다 LLM에 보낼지를 정한다. 보내지 않는 파일은 ``why``에 이유를 남긴다.
+    애플리케이션 둘이 함께 쓰는 파일, 맡길 요소가 없는 파일, 상한(``max_files``)을 넘은 파일은 보내지 않는다.
+    보낼 파일에는 새로 만들 Java 클래스의 이름과 경로를 정해 둔다.
+    빈을 모두 옮겼을 때 XML 파일을 지워도 되는지(``deletable``)도 여기서 정한다."""
     asked = 0
     used: dict[str, set[str]] = {}
     factories: dict[tuple[str, str], tuple[bool, bool]] = {}
@@ -749,6 +791,10 @@ def module_source(root: Path, module: str) -> str:
 
 
 def _class_flags(root: Path, src: str, cls: str) -> tuple[bool, bool]:
+    """빈 클래스의 소스 선언을 읽어 (FactoryBean인지, 닫을 수 있는 클래스인지)를 반환한다. 답을 검사할 때 쓴다.
+    소스를 찾지 못했거나 중첩 클래스면 둘 다 False다.
+    다만 Spring의 ``…FactoryBean`` 클래스는 소스가 없어도 이름만으로 FactoryBean으로 본다.
+    직접 상속하거나 구현한 것만 본다. 상위 클래스까지 따라가지 않는다."""
     simple = cls.rsplit(".", 1)[-1].rsplit("$", 1)[-1]
     factory = cls.startswith("org.springframework.") and simple.endswith("FactoryBean")
     closeable = False
@@ -764,6 +810,9 @@ def _class_flags(root: Path, src: str, cls: str) -> tuple[bool, bool]:
 
 
 def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dict[str, set[str]]) -> Target:
+    """XML 파일의 빈을 옮겨 담을 Java 설정 클래스의 이름과 경로를 정한다. 애플리케이션 클래스와 같은 패키지에 둔다.
+    폴더에 같은 이름의 파일이 있거나 기존 빈 이름과 겹치면 뒤에 번호를 붙인다.
+    정한 이름은 ``used``에 넣는다. 다음 XML 파일이 같은 이름을 쓰지 않게 한다."""
     folder = posixpath.dirname(app.path)
     seen = used.setdefault(folder, set(_folder_names(root, folder)))
     stem = posixpath.basename(xml_path)
@@ -783,8 +832,10 @@ def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dic
 
 
 def signatures_for(root: Path, file: XmlFile, *, source_dirs: Sequence[str]) -> str:
-    """맡기는 요소가 이름을 쓴 프로젝트 클래스마다 패키지, import 줄, public 생성자와 setter 시그니처를 반환한다.
-    소스를 찾지 못한 클래스는 빼고, 상한을 넘으면 자른다. 예외를 던지지 않는다."""
+    """맡기는 요소가 쓰는 프로젝트 클래스마다 패키지, import 줄, public 생성자와 setter 시그니처를 모아 반환한다.
+    LLM이 없는 생성자나 setter를 지어내지 않도록 요청에 붙이는 글이다.
+    소스를 찾지 못한 클래스는 빼고, 상한을 넘으면 자른다. 보여 줄 프로젝트 클래스가 없으면 빈 문자열이다.
+    예외를 던지지 않는다. 읽다가 실패해도 빈 문자열이다."""
     try:
         return _signatures(Path(root), file, source_dirs)
     except Exception as e:  # noqa: BLE001
@@ -793,6 +844,9 @@ def signatures_for(root: Path, file: XmlFile, *, source_dirs: Sequence[str]) -> 
 
 
 def _signatures(root: Path, file: XmlFile, source_dirs: Sequence[str]) -> str:
+    """요소에 쓰인 클래스의 소스를 ``source_dirs``에서 찾아 클래스마다 시그니처 블록을 만든다.
+    ``source_dirs``가 비어 있으면 모듈의 pom이 정한 소스 폴더를 쓴다.
+    팩토리 메서드가 있으면 그 시그니처도 넣는다. 팩토리 메서드가 만드는 타입이 프로젝트 클래스면 그 클래스도 이어서 본다."""
     dirs = [d for d in (_norm(str(s).replace("\\", "/").strip("/")) for s in (source_dirs or ())) if d]
     if not dirs:
         own = module_source(root, file.module)
@@ -918,6 +972,7 @@ def _method_lines(code: str, name: str) -> list[tuple[str, str]]:
 
 
 def _params(m: Any) -> str:
+    """메서드의 매개변수를 ``타입 이름, 타입 이름`` 꼴로 반환한다. 이름을 모르면 ``arg0``처럼 번호를 붙인다."""
     out = []
     for i in range(m.params):
         t = m.types[i] if i < len(m.types) else ""

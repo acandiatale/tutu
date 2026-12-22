@@ -281,7 +281,9 @@ class FileKnowledgeBase:
 
     @staticmethod
     def _import_into(kb: "FileKnowledgeBase", path: str | Path) -> dict[str, Any]:
-        """zip을 임시 디렉토리에 풀고 그 내용을 ``kb``에 병합한다."""
+        """내보낸 KB zip을 임시 디렉토리에 풀고 그 내용을 ``kb``에 병합한다. 처리한 건수를 dict로 반환한다.
+        합치기는 지금 KB에, 통째로 바꾸기는 새로 만든 빈 KB에 이 함수를 쓴다.
+        임시 디렉토리 밖에 파일을 쓰려는 zip이면 풀지 않고 ``ValueError``를 던진다."""
         with tempfile.TemporaryDirectory(prefix="sbmig-kb-import-") as tmpd:
             tmp = Path(tmpd).resolve()
             with zipfile.ZipFile(path) as zf:

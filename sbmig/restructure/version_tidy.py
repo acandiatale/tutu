@@ -98,13 +98,15 @@ class TidyPlan:
         return not self.rows
 
     def rows_of(self, relations: Iterable[str]) -> list[TidiedVersion]:
-        """주어진 관계에 속한 행만 계획 순서대로 반환한다."""
+        """지울 버전 가운데 관리 버전과의 관계(same, older, newer, unknown)가 ``relations``에 있는 것만 반환한다."""
         want = set(relations)
         return [r for r in self.rows if r.relation in want]
 
 
 def relation_of(managed: str, written: str) -> str:
-    """적힌 버전이 관리 버전에 비해 어떤지 same, older, newer, unknown 중 하나로 반환한다."""
+    """pom에 쓰인 버전이 부모 체인이 관리하는 버전보다 낮은지 높은지 비교한다. 지웠을 때 버전이 어떻게 바뀌는지 알 수 있다.
+    ``older``는 쓰인 버전이 더 낮아 지우면 올라가는 것, ``newer``는 더 높아 지우면 내려가는 것이다.
+    같으면 ``same``, 비교할 수 없으면 ``unknown``이다."""
     if managed and managed == written:
         return "same"
     cmp = compare_versions(managed or None, written or None)
@@ -119,23 +121,26 @@ def _higher(own: str, other: str) -> str:
 
 
 def _is_import(ed: PomEditor, el: Any) -> bool:
+    """BOM을 가져오는 관리 항목(``<scope>import</scope>``)이면 True를 반환한다. 버전 하나가 아니라서 정리하지 않는다."""
     return (ed.text_of(el, "scope") or "") == "import"
 
 
 def _is_plain_entry(ed: PomEditor, el: Any) -> bool:
-    """관리 항목이 좌표와 버전만 가졌는지 반환한다."""
+    """관리 항목에 좌표와 버전만 있으면 True를 반환한다. 이런 항목은 통째로 지워도 버전 말고는 바뀌는 것이 없다."""
     return {ed.local_name(x) for x in ed.children(el)} <= PLAIN_MANAGEMENT
 
 
 def _plain_entries(ed: PomEditor, group: str, artifact: str) -> list[Any]:
-    """이 g:a의 좌표와 버전뿐인 자기 관리 항목을 선언 순서대로 반환한다."""
+    """이 pom에서 통째로 지워도 되는 g:a의 관리 항목을 선언 순서대로 반환한다.
+    같은 g:a가 여러 번 선언돼 있어도 계획 때 정한 항목을 순서로 다시 찾는다."""
     return [el for el in ed.dependency_elements(True)
             if ed.text_of(el, "groupId") == group and ed.text_of(el, "artifactId") == artifact
             and _is_plain_entry(ed, el)]
 
 
 def _profile_manages(ed: PomEditor, key: str) -> bool:
-    """프로필의 <dependencyManagement>가 이 g:a를 다루는지 반환한다."""
+    """pom의 프로필 가운데 이 g:a의 버전을 관리하는 것이 있으면 True를 반환한다.
+    프로필이 켜지면 관리 버전이 달라질 수 있어서, 이런 g:a의 버전은 지우지 않는다."""
     for prof in ed.children(ed.child(ed.root, "profiles"), "profile"):
         for d in ed.children(ed.find_in(prof, "dependencyManagement/dependencies"), "dependency"):
             if f"{ed.text_of(d, 'groupId') or ''}:{ed.text_of(d, 'artifactId') or ''}" == key:
@@ -159,6 +164,7 @@ def _plugin_pinned(ed: PomEditor) -> set[str]:
 
 
 def _project_poms(ws: Any) -> list[str]:
+    """정리할 프로젝트 pom의 경로를 반환한다. ``src/`` 아래의 pom은 빌드에 쓰는 pom이 아니라서 뺀다."""
     return [p for p in ws.pom_files() if "/src/" not in f"/{p}"]
 
 
@@ -225,6 +231,7 @@ def plan_version_tidy(ws: Any, cfg: Config, effective: dict[str, Any] | None, *,
 
 
 def _load_facts(cfg: Config) -> Any:
+    """사내 부모 체인이 관리하는 버전과 속성을 읽는다. 읽지 못하면 None이고, effective pom 캡처만으로 판단한다."""
     try:
         from sbmig.build import parent_chain
         return parent_chain.load_parent_chain_facts(cfg)
@@ -249,6 +256,9 @@ class _Dep:
 
 
 def _plan(ws: Any, cfg: Config, effective: dict[str, Any], plan: TidyPlan) -> None:
+    """``plan_version_tidy``의 본문이다. 부모 체인이 이미 관리해서 pom에 쓸 필요가 없는 버전을 찾아 ``plan``에 채운다.
+    자기 관리 항목, ``<dependencies>``의 버전, 버전 속성을 차례로 본다. 셋은 서로 영향을 주므로 결과가 같아질 때까지 계산한다.
+    관리 버전을 확실히 알 수 없는 것은 남기고 이유를 노트로 쓴다. 예외를 막지 않는다."""
     allowed = {"same", "older"} if plan.mode == "gte" else set(ALL_RELATIONS)
     eds: dict[str, PomEditor] = {}
     for p in _project_poms(ws):
@@ -442,7 +452,8 @@ def _plan(ws: Any, cfg: Config, effective: dict[str, Any], plan: TidyPlan) -> No
 
 
 def _texts_at(ws: Any, eds: dict[str, PomEditor], edits: list[_Edit], level: int) -> list[str]:
-    """등급 ``level`` 이하의 편집을 메모리에서 적용한 pom 텍스트 목록을 반환한다."""
+    """버전을 지운 뒤의 pom 텍스트를 파일을 바꾸지 않고 미리 만든다. 어떤 버전 속성이 더는 쓰이지 않는지 볼 때 쓴다.
+    ``level``은 ``LEVEL``의 등급이다. 그 등급까지의 편집만 적용한다."""
     out: list[str] = []
     for p, ed in eds.items():
         mine = [e for e in edits if e.row.pom == p and LEVEL[e.row.relation] <= level]

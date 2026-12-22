@@ -1,4 +1,4 @@
-"""누가 어느 실행을 등록했는지 PostgreSQL에 기록하고 묻는 모듈.
+"""누가 어느 실행을 등록했는지 PostgreSQL에 기록하고 조회하는 모듈.
 설정이 없으면 쓰이지 않고, 그때 웹 화면은 모든 실행을 보여 준다.
 
 The registry holds one row per run: its key and the person who uploaded it. The key of a migration run is its
@@ -74,7 +74,7 @@ STARTING_UP = "57P03"                      # 데이터베이스가 아직 시작
 REMEMBER_MAX = 10_000                      # 기억해 두는 기록 키의 최대 수
 APPLICATION_NAME = "sbmig-web"             # 데이터베이스의 접속 목록에 보이는 이름
 
-# 화면과 API가 함께 쓰는 거절 문장. 등록자 기록에 물을 수 없을 때다
+# 화면과 API가 함께 쓰는 거절 문장. 등록자 기록을 조회할 수 없을 때다
 UNAVAILABLE_ERROR = "the registry of registrants cannot be reached: try again shortly"
 UNAVAILABLE_CODE = "registry_unavailable"
 UNAVAILABLE_KO = "등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해 주시기 바랍니다."
@@ -116,17 +116,18 @@ class RegistrantsConfigError(ValueError):
 
 
 class RegistryUnavailable(RuntimeError):
-    """데이터베이스에 물을 수 없을 때 던지는 예외. 메시지에 비밀번호, 사람 id, 드라이버의 문장을 담지 않는다."""
+    """데이터베이스를 조회할 수 없을 때 던지는 예외. 메시지에 비밀번호, 사람 id, 드라이버의 문장을 담지 않는다."""
 
 
 def _has_unsafe(text: str) -> bool:
+    """숨은 문자나 제어 문자가 하나라도 있으면 True를 반환한다. 사람 id와 기록 키로 쓸 수 없는 값을 가려낸다."""
     return any(unicodedata.category(ch) in _UNSAFE_CATEGORIES for ch in text)
 
 
 def clean_person(text: str | None, *, session: str | None = None) -> str | None:
-    """SSO 답의 항목 하나가 사람 id로 쓸 수 있는 글자면 그대로, 아니면 None을 반환한다.
-    앞뒤 공백과 BOM만 뗀다. 비었거나 ``PERSON_MAX``자를 넘거나 숨은 글자나 제어 문자가 있으면 None이다.
-    ``session``을 주면 그 세션 값이 들어 있는 글자도 None이다.
+    """SSO 답의 항목 하나가 사람 id로 쓸 수 있는 값이면 그대로, 아니면 None을 반환한다.
+    앞뒤 공백과 BOM만 뗀다. 비었거나 ``PERSON_MAX``자를 넘거나 숨은 문자나 제어 문자가 있으면 None이다.
+    ``session``을 주면 그 세션 값이 들어 있는 값도 None이다.
 
     The id is never cut, masked or decoded: two different texts must stay two different persons.
     The unsafe set is the one ``sbmig.web.sso`` names. ``session`` is keyword-only and optional (an addition to the
@@ -147,17 +148,20 @@ def clean_person(text: str | None, *, session: str | None = None) -> str | None:
 
 
 def _clean_key(key: object) -> str | None:
+    """실행이나 조치의 기록 키로 쓸 수 있는 값이면 그대로 반환한다.
+    None이면 비었거나, 너무 길거나, 숨은 문자가 있는 값이다. 이런 키는 데이터베이스에 보내지 않는다."""
     if not isinstance(key, str) or not key or len(key) > KEY_MAX or _has_unsafe(key):
         return None
     return key
 
 
 def remediation_key(rid: str) -> str:
-    """단독 조치 id의 기록 키를 반환한다."""
+    """이관 없이 취약점 조치만 등록했을 때 쓸 기록 키를 만든다. 접두사를 붙여서 이관 실행의 id와 겹치지 않게 한다."""
     return REMEDIATION_PREFIX + rid
 
 
 def _bad(name: str, rule: str) -> RegistrantsConfigError:
+    """틀린 설정을 알리는 예외를 만든다. 비밀 값이 로그에 남지 않게 환경 변수 이름과 규칙만 담고 값은 담지 않는다."""
     return RegistrantsConfigError(f"{CONFIG_ERROR}: {name} {rule}")
 
 
@@ -217,7 +221,8 @@ class RegistrantSettings:
 
 
 def _connect_pg8000(settings: RegistrantSettings) -> Any:
-    # 드라이버는 접속할 때만 불러온다. 설정이 없는 서버는 드라이버를 불러오지 않는다
+    """설정대로 PostgreSQL에 접속해서 접속 객체를 반환한다. 실패하면 드라이버의 예외가 그대로 난다.
+    드라이버는 접속할 때만 불러온다. 등록자 기록을 쓰지 않는 서버에는 드라이버가 없어도 된다."""
     import pg8000.native
 
     return pg8000.native.Connection(
@@ -227,7 +232,8 @@ def _connect_pg8000(settings: RegistrantSettings) -> Any:
 
 
 def _sqlstate(exc: BaseException) -> str:
-    # 드라이버 예외의 SQLSTATE만 꺼낸다. 문장은 비밀이 섞일 수 있어 쓰지 않는다
+    """데이터베이스 오류의 종류를 알 수 있게 드라이버 예외에서 SQLSTATE 코드만 꺼낸다.
+    오류 문장에는 비밀 값이 섞일 수 있어 로그에 쓰지 않는다. 서버가 답한 코드가 없으면 ``-``를 반환한다."""
     arg = exc.args[0] if exc.args else None
     code = arg.get("C") if isinstance(arg, dict) else None
     return code if isinstance(code, str) and re.fullmatch(r"[0-9A-Z]{5}", code) else "-"
@@ -235,7 +241,7 @@ def _sqlstate(exc: BaseException) -> str:
 
 class Registrants:
     """등록자 기록을 읽고 쓰는 클래스. 접속 하나를 잠금으로 보호해서 쓴다.
-    ``start``와 ``close``를 뺀 모든 메서드는 물을 수 없으면 ``RegistryUnavailable``을 던진다.
+    ``start``와 ``close``를 뺀 모든 메서드는 조회할 수 없으면 ``RegistryUnavailable``을 던진다.
 
     `connect` is a seam for tests: a callable that takes the settings and returns an object with
     `run(sql, **params)` and `close()`. `clock` is monotonic seconds; `sleep` waits between the tries of `start`."""
@@ -252,14 +258,18 @@ class Registrants:
         self._remembered: OrderedDict[str, str] = OrderedDict()
 
     def __repr__(self) -> str:
+        """로그나 오류 화면에 객체가 찍혀도 비밀번호가 보이지 않게 접속 대상만 보여 준다."""
         return f"Registrants({self._settings.describe()})"
 
     # ── 접속과 질의 ──────────────────────────────────────────────────────────────────────────────────────────────────
     def _where(self) -> str:
+        """로그에 남길 접속 대상을 한 줄로 만든다. 비밀번호는 넣지 않는다."""
         s = self._settings
         return f"{s.host}:{s.port}/{s.database} as {s.user}"
 
     def _open(self) -> Any:
+        """새로 접속하고 테이블과 인덱스가 없으면 만든다. 접속할 때마다 하므로 데이터베이스를 새로 만들어도 따로 준비할 것이 없다.
+        준비하다가 실패하면 접속을 닫고 예외를 그대로 던진다."""
         conn = self._connect(self._settings)
         try:
             conn.run(SQL_CREATE_TABLE)
@@ -271,6 +281,7 @@ class Registrants:
 
     @staticmethod
     def _drop(conn: Any) -> None:
+        """더 쓰지 않을 접속을 닫는다. 예외를 던지지 않는다."""
         try:
             conn.close()
         except Exception:
@@ -278,13 +289,20 @@ class Registrants:
             pass
 
     def _fail(self, exc: BaseException) -> RegistryUnavailable:
+        """데이터베이스를 쓸 수 없게 된 것을 로그에 남기고, 호출하는 쪽이 던질 예외를 만들어 반환한다.
+        ``RETRY_AFTER_S``초 동안은 다시 접속하지 않게 한다. 그동안 온 요청은 기다리지 않고 바로 거절된다."""
         self._retry_at = self._clock() + RETRY_AFTER_S
         log.warning("registrants: cannot ask the registry at %s (%s %s); requests that need it are refused for %ss",
                     self._where(), type(exc).__name__, _sqlstate(exc), int(RETRY_AFTER_S))
         return RegistryUnavailable(UNAVAILABLE_ERROR)
 
     def _ask(self, sql: str, **params: Any) -> list:
-        """Run one statement under the lock. Caller must hold ``self._lock``."""
+        """SQL 하나를 실행하고 결과 행을 반환한다. 데이터베이스에 가는 모든 조회와 기록이 여기를 지난다.
+        쓰던 접속에서 실패하면 한 번 다시 접속해서 실행한다. 그래도 안 되거나 새 접속이 실패하면 ``RegistryUnavailable``을 던진다.
+        실패한 뒤 ``RETRY_AFTER_S``초 동안은 접속해 보지 않고 바로 같은 예외를 던진다.
+        호출하는 쪽이 ``self._lock``을 잡고 있어야 한다.
+
+        Run one statement under the lock. Caller must hold ``self._lock``."""
         if self._retry_at is not None:
             if self._clock() < self._retry_at:
                 raise RegistryUnavailable(UNAVAILABLE_ERROR)
@@ -312,6 +330,8 @@ class Registrants:
             raise self._fail(exc) from None
 
     def _remember(self, key: str, person: str) -> None:
+        """확인한 등록자를 메모리에 기억한다. 같은 사람이 같은 실행을 다시 열 때 데이터베이스를 조회하지 않게 한다.
+        ``REMEMBER_MAX``개를 넘으면 가장 오래 쓰지 않은 것부터 잊는다."""
         self._remembered[key] = person
         self._remembered.move_to_end(key)
         while len(self._remembered) > REMEMBER_MAX:
@@ -352,7 +372,7 @@ class Registrants:
                 except RegistryUnavailable:
                     return False
                 except Exception as exc:
-                    # 예상하지 못한 실패도 시작을 막지 않는다. 요청은 물을 수 없음으로 거절된다
+                    # 예상하지 못한 실패도 시작을 막지 않는다. 요청은 조회할 수 없다는 답으로 거절된다
                     self._fail(exc)
                     return False
                 left = began + wait - self._clock()
@@ -367,7 +387,8 @@ class Registrants:
             self._sleep(min(START_RETRY_S, left))
 
     def ping(self) -> None:
-        """지금 물을 수 있는지 확인한다."""
+        """지금 데이터베이스를 쓸 수 있는지 확인한다. 쓸 수 있으면 아무것도 반환하지 않는다.
+        쓸 수 없으면 ``RegistryUnavailable``을 던진다."""
         with self._lock:
             self._ask(SQL_PING)
 
@@ -387,9 +408,9 @@ class Registrants:
 
     def is_registrant(self, key: str, person: str) -> bool:
         """그 사람이 기록 키를 등록했는지 확인한다.
-        기억해 둔 등록자가 묻는 사람과 같을 때만 데이터베이스에 묻지 않는다.
-        남의 키와 없는 키는 똑같이 한 번 묻고, 물을 수 없으면 똑같이 ``RegistryUnavailable``을 던진다.
-        저장할 수 없는 키나 사람 id로 쓸 수 없는 글자면 묻지 않고 False다.
+        기억해 둔 등록자가 요청한 사람과 같을 때만 데이터베이스를 조회하지 않는다.
+        남의 키와 없는 키는 똑같이 한 번 조회하고, 조회할 수 없으면 똑같이 ``RegistryUnavailable``을 던진다.
+        저장할 수 없는 키나 사람 id로 쓸 수 없는 문자면 조회하지 않고 False다.
 
         The one path for every pair that is not a remembered (key, asker) match keeps "another person's run" and
         "no such run" alike in time and in failure: a guard built on this method cannot be used to learn that a
@@ -408,7 +429,7 @@ class Registrants:
 
     def person_of(self, key: str) -> str | None:
         """기록 키의 등록자를 반환한다. 기록이 없으면 None이다.
-        언제나 데이터베이스에 묻는다. 저장할 수 없는 키는 묻지 않고 None이다.
+        언제나 데이터베이스를 조회한다. 저장할 수 없는 키는 조회하지 않고 None이다.
 
         Never answered from memory (see ``is_registrant``). A key already remembered is brought up to date with the
         answer; a key not remembered is not added."""
@@ -425,7 +446,8 @@ class Registrants:
             return person
 
     def keys_of(self, person: str) -> frozenset[str]:
-        """그 사람이 등록한 모든 기록 키를 반환한다. 사람 id로 쓸 수 없는 글자면 묻지 않고 빈 집합이다."""
+        """그 사람이 등록한 모든 기록 키를 반환한다. 실행 목록에서 본인이 등록한 실행만 남길 때 쓴다.
+        빈 집합이면 등록한 것이 없거나 사람 id로 쓸 수 없는 값이다. 조회할 수 없으면 ``RegistryUnavailable``을 던진다."""
         if not isinstance(person, str) or clean_person(person) != person:
             return frozenset()
         with self._lock:

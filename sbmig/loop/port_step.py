@@ -128,12 +128,15 @@ def _takes_keyword(fn: Any, name: str) -> bool:
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
+    """dict이면 키로, 객체면 속성으로 값을 읽는다. 다른 모듈의 결과가 둘 중 어느 형태든 같은 코드로 읽는다."""
     if isinstance(obj, Mapping):
         return obj.get(name, default)
     return getattr(obj, name, default)
 
 
 def _takes(fn: Any, name: str) -> bool:
+    """호출할 함수나 클래스가 그 이름의 인자를 받으면 True를 반환한다. 받지 않는 구현에는 그 인자를 넘기지 않는다.
+    시그니처를 읽을 수 없으면 받지 않는 것으로 본다."""
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
@@ -153,6 +156,7 @@ def _as_dict(obj: Any) -> dict[str, Any]:
 
 
 def _decode(data: bytes) -> str | None:
+    """Java 소스를 UTF-8이나 CP949로 읽는다. 둘 다 아니면 None이고, 그 소스는 LLM에 보내지 않는다."""
     for enc in ("utf-8", "cp949"):
         try:
             return data.decode(enc)
@@ -166,13 +170,15 @@ def _package_path(name: str) -> str:
 
 
 def port_source(value: Any) -> str:
-    """원본 경로를 기록할 수 있는 모양으로 반환한다(``sbmig.loop.convert.port_source``)."""
+    """옮겨 쓴 클래스의 원본 경로를 보고서에 기록해도 되는 형태로 바꾼다.
+    규칙은 ``sbmig.loop.convert.port_source``에 있다."""
     from sbmig.loop.convert import port_source as safe
     return safe(value)
 
 
 def _left_why(row_why: str, note: str) -> tuple[str, str]:
-    """다시 계산한 옮기기가 남긴 이유를 단계의 이유 코드와 메모로 바꾼다."""
+    """클래스를 옮기지 못한 이유를 이 단계의 (이유 코드, 메모)로 바꾼다. 보고서가 이 코드로 문장을 고른다.
+    아는 이유가 아니면 LLM의 답이 맞지 않은 것(``invalid-answer``)으로 보고, 원래 이유를 메모에 남긴다."""
     if row_why in _ROW_WHY:
         return _ROW_WHY[row_why], note
     return "invalid-answer", row_why or note
@@ -218,9 +224,11 @@ class _Step:
 
     # ---------------------------------------------------------------- 결과 기록
     def _leave(self, name: str, why: str, note: str = "") -> None:
+        """클래스를 옮겨 쓰지 못한 것으로 기록한다. 담당 팀이 직접 옮길 목록에 이유와 함께 나온다."""
         self.left[name] = {"name": name, "why": why, "note": note}
 
     def _finish(self, status: str, reason: str = "", **counts: int) -> None:
+        """단계의 결과(상태, 이유, 남은 클래스, 개수)를 ``PortOutcome``에 채운다. ``_Step``을 만든 뒤에는 모든 경로가 여기서 끝난다."""
         self.out.status, self.out.reason = status, reason
         self.out.head0 = self.head0
         self.out.left = list(self.left.values())
@@ -235,6 +243,10 @@ class _Step:
 
     # ---------------------------------------------------------------- 1~2: 시작 확인
     def run(self) -> None:
+        """전환이 옮기지 못한 프레임워크 사용 클래스를 LLM으로 다시 쓰고, 빌드가 통과하면 결과에 반영한다.
+        순서: 전환 때의 계산을 재현해 결과와 같은지 확인 -> 클래스마다 LLM에 요청 -> 반영하고 빌드
+        시작할 조건이 안 되면 ``skipped``, 반영할 클래스가 없으면 ``nothing``으로 끝낸다.
+        도중에 실패하면 ``_Abort``를 던지고, 호출하는 쪽이 프로젝트를 되돌린다."""
         self.head0 = self.ws.head()
         if not self.head0 or self.ws.is_dirty():
             self._finish("skipped", "tree-dirty")
@@ -263,6 +275,9 @@ class _Step:
         self._rounds()
 
     def _first_matches(self) -> str:
+        """다시 계산한 전환이 실제로 반영된 전환과 같은지 확인한다. 다르면 새로 옮길 클래스를 맞춰 넣을 수 없다.
+        같으면 빈 문자열이다. 저장된 전환 기록과 다르거나 그 기록을 읽지 못하면 ``view-differs``,
+        전환이 만든 파일이 결과에 없으면 ``layout-changed``이고, 이 단계를 건너뛴다."""
         from sbmig.loop import convert as cv
         result = _get(self.first, "result")
         try:
@@ -285,6 +300,10 @@ class _Step:
 
     # ---------------------------------------------------------------- 3~4: 묻기
     def _ask_all(self) -> None:
+        """후보 클래스를 차례로 LLM에 보내 다시 쓴 코드를 받는다. 받아들인 답은 뷰(원본 복사본)에 넣는다.
+        상한(클래스 수, 소스 크기, 시간, LLM 예산)에 걸리거나, 중지 요청이 있거나, 소스를 읽지 못하면
+        요청하지 않고 이유와 함께 남긴다.
+        옮기지 못한 클래스를 참조하는 후보도 요청하지 않는다. 결과에 없는 클래스를 쓰게 되기 때문이다."""
         ended: set[str] = set()                 # 옮겨 쓰지 못하고 끝난 후보
         stopped = ""
         for i, cand in enumerate(self.cands):
@@ -315,6 +334,8 @@ class _Step:
             ended.add(name)
 
     def _source(self, cand: Any) -> str | None:
+        """뷰에 있는 클래스의 지금 소스를 읽는다. 이미 다시 쓴 클래스면 다시 쓴 코드다.
+        링크거나, 파일이 없거나 읽지 못하거나, 인코딩을 알 수 없으면 None이다."""
         p = self.view_root / str(cand.file)
         try:
             if p.is_symlink() or not p.is_file():
@@ -350,6 +371,7 @@ class _Step:
         return self.jars
 
     def _javap_found(self) -> bool:
+        """이번 실행의 JDK에 ``javap``가 있으면 True를 반환한다. 없으면 프레임워크 jar의 메서드를 읽을 수 없다."""
         fn = self.deps.javap
         try:
             if not callable(fn):
@@ -360,7 +382,8 @@ class _Step:
             return False
 
     def _note_unread(self, cand: Any) -> None:
-        """port 모드 질문을 만들 때 프레임워크에서 아무것도 읽을 수 없으면 그 이유를 결과에 남긴다."""
+        """프레임워크 jar나 ``javap``가 없어서 LLM에 프레임워크 코드를 보여 줄 수 없었다면 그 이유를 결과에 남긴다.
+        이때 LLM은 프레임워크 코드를 보지 못하고 답한다. 프레임워크 타입을 쓰지 않는 클래스면 남기지 않는다."""
         if self.out.facts_unread or not tuple(getattr(cand, "framework_types", None) or ()):
             return
         jars = self._framework_jars()
@@ -435,6 +458,8 @@ class _Step:
             return ()
 
     def _signatures(self, cand: Any, source: str) -> str:
+        """클래스가 쓰는 프레임워크 타입의 공개 메서드 목록을 jar에서 읽는다. LLM이 무엇을 대신할지 알게 요청에 넣는다.
+        쓰는 타입이 없거나, jar가 없거나, 읽지 못하면 빈 문자열이고, 이 목록 없이 요청한다."""
         types = self._types(cand, source)
         if not types:
             return ""
@@ -476,6 +501,9 @@ class _Step:
         return self.facts[name]
 
     def _context(self, cand: Any, source: str) -> tuple[Any, ...]:
+        """LLM이 함께 봐야 할 다른 클래스의 소스를 고른다. 다시 쓴 코드가 실제로 있는 메서드를 호출하게 하려는 것이다.
+        이번 실행에서 다시 쓴 클래스가 먼저고, 그다음은 전환이 그대로 옮긴 클래스 가운데 이 소스가 참조하는 것이다.
+        파일 수와 전체 길이에 상한이 있어서 넘는 것은 넣지 않는다."""
         mk = self.deps.ask.PortFile
         files: list[Any] = []
         used = 0
@@ -514,6 +542,10 @@ class _Step:
 
     def _request(self, cand: Any, mode: str, source: str, previous: Mapping[str, str] | None,
                  problems: tuple[str, ...]) -> Any:
+        """클래스 하나를 다시 써 달라는 LLM 요청을 만든다.
+        ``mode``가 port면 프레임워크를 쓰는 클래스를 다시 쓰는 요청이고, 프레임워크 정보를 함께 넣는다.
+        adapt면 프레임워크 정보를 넣지 않는다. 다른 클래스가 바뀌어 빌드가 깨진 클래스를 맞추는 요청이다.
+        ``previous``와 ``problems``는 다시 요청할 때의 앞 답과 문제점이다."""
         opts = self.options
         target = {"java": str(getattr(opts, "java_version", "") or "21"),
                   "boot": str(getattr(opts, "boot_version", "")
@@ -540,6 +572,7 @@ class _Step:
             previous=prev, problems=problems)
 
     def _mapping(self) -> str:
+        """프레임워크 애너테이션을 무엇으로 바꿀지 설명한 글을 전환 규칙에서 꺼낸다. 규칙에 없으면 빈 문자열이다."""
         data = getattr(self.rules, "data", None)
         value = data.get("annotation_mapping") if isinstance(data, Mapping) else None
         return value if isinstance(value, str) else ""
@@ -573,6 +606,8 @@ class _Step:
         return out
 
     def _still_uses(self, cand: Any, waiting: tuple[str, ...]) -> list[str]:
+        """LLM의 답이 결과에 없는 타입을 아직 참조하는지 확인하고 그 이름을 반환한다. 빈 목록이면 답을 받아들일 수 있다.
+        ``waiting``은 아직 차례가 오지 않은 후보다. 나중에 옮길 수 있으므로 참조해도 된다."""
         fn = self.deps.port.still_uses
         if waiting and _takes(fn, "waiting"):
             return list(fn(self.view, cand, self.first, waiting=waiting) or [])
@@ -677,6 +712,9 @@ class _Step:
 
     # ---------------------------------------------------------------- 5: 다시 계산하고 반영
     def _recompute(self) -> tuple[Any, Any]:
+        """다시 쓴 클래스를 넣은 상태로 전환을 다시 계산해 (반영할 계획, 계산 결과)를 반환한다.
+        전환이 받지 않은 클래스는 빼고 다시 계산한다. 뺄 것이 없을 때까지 되풀이한다.
+        계산에 오류가 있거나 상한까지 끝나지 않으면 ``_Abort``를 던진다."""
         for _ in range(len(self.cands) + len(self.withheld) + 8):
             self.rounds += 1
             now = self.deps.recarry(self.view_root, self.rules, self.options,
@@ -697,6 +735,8 @@ class _Step:
         raise _Abort("recarry-failed")
 
     def _baseline(self, rel: str) -> bytes | None:
+        """전환 커밋 때의 파일 내용을 반환한다. 반영할 때 그 뒤로 파일이 바뀌었는지 비교하는 기준이다.
+        전환 커밋을 모르거나, 그 커밋에 없는 파일이거나, 읽지 못하면 None이고, 그 파일은 바꾸지 않는다."""
         sha = str(getattr(getattr(self.report, "conversion", None), "commit", "") or "")
         if not sha:
             return None
@@ -708,6 +748,10 @@ class _Step:
         return cp.stdout if cp.returncode == 0 else None
 
     def _rounds(self) -> None:
+        """다시 쓴 클래스를 결과 프로젝트에 반영하고 커밋한 뒤 빌드로 확인한다. 빌드는 ``MAX_BUILDS``번까지 한다.
+        빌드가 깨지면 반영한 것을 되돌리고, 오류가 난 클래스를 LLM에 다시 요청하거나 뺀 뒤 다시 반영한다.
+        빌드하기 전에 옮길 클래스가 남지 않으면 ``nothing``으로 끝낸다.
+        한 번이라도 빌드한 뒤에 남지 않거나, 계속할 수 없으면 ``_Abort``를 던진다."""
         from sbmig.loop import convert as cv
         port = self.deps.port
         while True:
@@ -784,6 +828,8 @@ class _Step:
             self._reask(plan, now, list(names), results)
 
     def _reask(self, plan: Any, now: Any, names: list[str], results: list[Any]) -> None:
+        """빌드 오류가 난 클래스를 그 오류와 함께 LLM에 다시 요청한다.
+        원본을 찾지 못하거나, 요청 횟수를 다 썼거나, 답을 받아들이지 못하면 결과에서 빼고, 옮기지 못한 클래스로 기록한다."""
         how = {str(_get(c, "name", "")): c for c in list(_get(plan, "classes", None) or [])}
         for name in names:
             errs = []
@@ -818,6 +864,7 @@ class _Step:
             self._leave(name, why, note)
 
     def _applied(self, plan: Any, now: Any, applied: Any, sha: str, results: list[Any]) -> None:
+        """빌드가 통과한 옮겨 쓰기의 결과를 채운다. 보고서가 쓸 클래스별 기록(원본, 새 파일, LLM의 가정, 빈)을 만든다."""
         skipped_beans = {str(_get(s, "name", "") or "") for s in list(_get(applied, "skipped", None) or [])
                          if _get(s, "why") == "not-restored"}
         ported_n = unlocked = helpers_n = 0
@@ -862,7 +909,8 @@ class _Step:
 
     # ---------------------------------------------------------------- 6: 되돌리기
     def _existing(self, plan: Any) -> set[str]:
-        """반영하기 전에 결과 트리에 이미 있는 계획 경로를 반환한다."""
+        """반영할 파일 가운데 결과 프로젝트에 이미 있는 것의 경로를 반환한다.
+        되돌릴 때 이 단계가 새로 만든 파일만 지우려고, 반영하기 전에 확인해 둔다."""
         paths: list[str] = []
         for pc in list(_get(plan, "classes", None) or []):
             paths.append(str(_get(pc, "dest", "") or ""))
@@ -885,6 +933,7 @@ class _Step:
                 log.warning("framework port: %s was not removed: %s", rel, type(e).__name__)
 
     def _clean_at_head0(self) -> bool:
+        """프로젝트가 단계를 시작하기 전 상태로 완전히 돌아왔으면 True를 반환한다. 만든 파일도 남아 있지 않아야 한다."""
         if self.ws.head() != self.head0 or self.ws.is_dirty():
             return False
         root = Path(self.ws.root)
@@ -972,6 +1021,9 @@ def _remove_empty_port_dir(orch: Any) -> None:
 
 
 def _safe_rollback(step: _Step | None, out: PortOutcome, reason: str) -> None:
+    """단계가 도중에 끝났을 때 프로젝트를 시작 전으로 되돌리고 결과를 채운다. 예외를 던지지 않는다.
+    시작 커밋을 기억하기 전이면 바꾼 것이 없으므로 ``skipped``다.
+    프로젝트가 시작 커밋 상태로 돌아왔으면 ``rolled-back``, 확인하지 못하면 ``unconfirmed``로 남긴다."""
     if step is None or not step.head0:
         # 트리를 건드리기 전에 끝났다
         if step is not None:

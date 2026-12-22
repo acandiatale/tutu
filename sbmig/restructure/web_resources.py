@@ -51,7 +51,8 @@ class ClasspathWebResource:
 
     @property
     def filtered(self) -> bool:
-        """war 플러그인이 필터링하던 항목이면 True를 반환한다."""
+        """war 플러그인이 ``${…}`` 값을 바꿔 넣으며 복사하던 항목이면 True를 반환한다.
+        값을 정하는 필터 설정이 war 플러그인에 있어서, 이런 항목은 자동으로 옮기지 않고 인수인계로 알린다."""
         return (self.filtering or "").strip().lower() == "true"
 
 
@@ -67,6 +68,7 @@ def classes_sub(target: str | None) -> str | None:
 
 
 def _war_confs(ed: PomEditor) -> list[Any]:
+    """pom에 선언된 war 플러그인의 ``<configuration>``을 모두 반환한다. ``pluginManagement``에 있는 것도 넣는다."""
     out = []
     for p in ed.plugin_elements("all"):
         if ed.plugin_key(p) in WAR_KEYS:
@@ -149,7 +151,8 @@ def classpath_web_resources(ed: PomEditor, props: dict[str, str] | None = None) 
 
 
 def profile_classes_web_resources(ed: PomEditor) -> list[tuple[str, str]]:
-    """``<profile>`` 안에 선언된, targetPath가 WEB-INF/classes 아래인 webResource를 (profile id, directory) 목록으로 반환한다."""
+    """``<profile>`` 안에서 파일을 WEB-INF/classes로 복사하던 webResource를 (profile id, directory) 목록으로 반환한다.
+    프로필은 켜질지 알 수 없어 자동으로 옮기지 않는다. 담당 팀에 알릴 줄을 만드는 데 쓴다."""
     out: list[tuple[str, str]] = []
     for prof in ed.children(ed.find("profiles"), "profile"):
         pid = ed.text_of(prof, "id") or "?"
@@ -180,12 +183,14 @@ def resources_plugin_conflict(ed: PomEditor) -> list[str]:
 
 
 def _norm(d: str | None) -> str:
+    """pom에 쓰인 폴더를 서로 비교할 수 있게 모듈 기준 경로로 맞춘다. 앞의 ``${basedir}``는 지운다."""
     v = re.sub(r"^\$\{(?:project\.)?basedir\}/?", "", (d or "").strip().replace("\\", "/"))
     return posixpath.normpath(v.strip("/")) if v.strip("/") else ""
 
 
 def holds_sources(directory: str, source_dirs: list[str]) -> bool:
-    """복사할 폴더가 모듈의 소스 폴더이거나 소스 폴더를 품고 있으면 True를 반환한다."""
+    """리소스로 복사할 폴더가 모듈의 소스 폴더이거나 그 안에 소스 폴더가 있으면 True를 반환한다.
+    True면 Java 소스가 jar에 들어가지 않게 제외 목록에 넣어야 한다."""
     d = _norm(directory)
     return any(s == d or s.startswith(d + "/") for s in map(_norm, source_dirs) if s)
 

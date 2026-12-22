@@ -234,6 +234,7 @@ def _strip_comments(text: str) -> str:
 
 
 def _tag(body: str, name: str) -> str:
+    """pom 조각에서 첫 번째 ``<name>`` 태그의 값을 꺼낸다. 태그가 없거나 닫히지 않았으면 빈 문자열이다."""
     a = body.find(f"<{name}>")
     if a < 0:
         return ""
@@ -339,6 +340,7 @@ def _scan_leftovers(view: Any, cfg: Any, asis_keys: Optional[dict[str, list[str]
 
 # ------------------------------------------------------------------------------------------------ 할 일 부분 고르기
 def _asis_artifacts(report: RunReport, f: AdvisoryFinding) -> set[str]:
+    """변환 전 프로젝트의 pom과 권고에 나온 artifactId를 모은다. 할 일 문장이 원래 쓰던 라이브러리에 맞는지 볼 때 쓴다."""
     arts = {a.split(":")[1] if ":" in a else a for a in f.artifacts}
     poms = getattr(getattr(report, "profile", None), "poms", None) or []
     for p in poms:
@@ -348,7 +350,8 @@ def _asis_artifacts(report: RunReport, f: AdvisoryFinding) -> set[str]:
 
 
 def confirmed_by_restructure(report: Optional[RunReport]) -> set[str]:
-    """재구성이 이미 버전 확인을 부탁한 의존성의 g:a를 반환한다."""
+    """재구성이 담당자에게 이미 버전 확인을 부탁한 의존성의 ``g:a``를 후속 작업 줄에서 찾아 반환한다.
+    같은 의존성의 버전을 두 번 확인해 달라고 쓰지 않으려고 호출한다."""
     out = set()
     for line in getattr(report, "manual_followups", None) or []:
         m = RESTRUCTURE_CONFIRM.match(str(line))
@@ -386,7 +389,9 @@ def part_applies(part: Part, library: str, facts: TreeFacts, asis: set[str], llm
 
 
 def select_parts(report: RunReport, f: AdvisoryFinding, facts: TreeFacts) -> tuple[list[Part], list[Part]]:
-    """권고 하나의 할 일 부분을 이 실행에 해당하는 것과 아닌 것으로 나눠 반환한다."""
+    """권고 하나의 할 일 문장을 부분별로 보고 (이 프로젝트에 해당하는 것, 해당하지 않는 것)으로 나눈다.
+    권고 문장은 여러 경우를 한꺼번에 담고 있다. 최종 프로젝트와 상관없는 부분을 담당자에게 시키지 않으려고 나눈다.
+    나눈 문장이 없는 권고면 둘 다 빈 목록이다."""
     asis = _asis_artifacts(report, f)
     llm_fixed = bool(f.llm_fixed_files)
     confirmed = frozenset(confirmed_by_restructure(report))
@@ -420,6 +425,8 @@ def fit_followups(report: RunReport, view: Any, cfg: Any = None) -> bool:
 
 
 def _not_fitted(findings: list[AdvisoryFinding], why: str) -> bool:
+    """최종 프로젝트를 끝까지 검사하지 못했다는 메모를 권고마다 남기고 False를 반환한다.
+    이 메모가 있으면 보고서는 남은 흔적에 대해 아무 말도 하지 않는다. 할 일 문장은 고치지 않고 그대로 둔다."""
     for f in findings:
         f.left = []
         f.notes.append(f"{INCOMPLETE_NOTE}{why or 'unknown'})")
@@ -438,6 +445,10 @@ def _found_replacement(f: AdvisoryFinding, facts: TreeFacts) -> None:
 
 
 def _fit(report: RunReport, view: Any, cfg: Any) -> bool:
+    """``fit_followups``의 본체다. 최종 프로젝트를 검사해서 지원이 끝난 라이브러리 권고를 실제 상태에 맞게 고친다.
+    - 남은 흔적을 권고에 기록하고, 할 일 문장에서 이 프로젝트에 해당하지 않는 부분을 뺀다
+    - 후속 작업 목록에서 같은 문장을 바꾸고, 최종 pom에 없는 대체 라이브러리를 적용했다고 한 줄은 지운다
+    고칠 권고가 없거나, 최종 프로젝트를 볼 수 없거나, 끝까지 검사하지 못하면 False를 반환한다."""
     findings = [f for f in report.advisories or [] if f.advisory_id in PARTS and not fitted(f)]
     if not findings or view is None or getattr(view, "root", None) is None:
         return False
@@ -497,6 +508,8 @@ def touched(report: Optional[RunReport], f: AdvisoryFinding) -> bool:
 
 
 def _replacement_ga(f: AdvisoryFinding) -> str:
+    """권고의 대체 라이브러리를 ``g:a``로 반환한다. pom에 선언되어 있는지 찾을 때 쓴다.
+    대체 라이브러리가 없거나 좌표가 아니라 설명 문장이면 빈 문자열이고, pom에서 찾아볼 수 없다."""
     rep = (f.replacement or "").strip()
     if not rep or " " in rep or rep.count(":") not in (1, 2):
         return ""
@@ -530,12 +543,14 @@ def replacement_declared(report: Optional[RunReport], f: AdvisoryFinding) -> Opt
 
 
 def replacement_in_tree(report: Optional[RunReport], f: AdvisoryFinding) -> bool:
-    """대체 라이브러리가 최종 pom에 선언되어 있으면 True를 반환한다."""
+    """대체 라이브러리가 최종 pom에 선언되어 있으면 True를 반환한다. 보고서가 이미 넣은 것을 또 넣으라고 하지 않게 한다.
+    선언되었는지 알 수 없는 경우도 False다."""
     return replacement_declared(report, f) is True
 
 
 def not_applied(report: Optional[RunReport], f: AdvisoryFinding) -> bool:
-    """옛 라이브러리는 없어졌는데 대체 라이브러리를 최종 pom이 선언하지 않으면 True를 반환한다."""
+    """이전 라이브러리는 없어졌는데 최종 pom에 대체 라이브러리가 없으면 True를 반환한다.
+    이때 보고서는 교체했다고 쓰지 않는다. 대체 라이브러리가 있는지 알 수 없으면 False다."""
     return f.outcome == "replaced" and replacement_declared(report, f) is False
 
 
@@ -558,17 +573,25 @@ def rows_left(report: Optional[RunReport], f: AdvisoryFinding) -> list[LibraryLe
 
 
 def to_replace(rows: list[LibraryLeftover]) -> list[LibraryLeftover]:
-    """남은 흔적 가운데 교체할 것(설정 키가 아닌 것)을 반환한다."""
+    """최종 프로젝트에 남은 라이브러리 흔적 가운데 아직 교체해야 하는 것(의존성, 코드)만 반환한다.
+    설정 키는 남아 있어도 교체가 덜 된 것으로 보지 않아서 뺀다.
+    빈 목록이어도 교체가 끝났다는 뜻은 아니다. 흔적 검사가 끝나지 않은 경우도 빈 목록이다. 교체 상태는 ``advisory_state``로 본다."""
     return [x for x in rows if x.kind != "property"]
 
 
 def settings_rows(rows: list[LibraryLeftover]) -> list[LibraryLeftover]:
-    """남은 흔적 가운데 보고만 하는 설정 키를 반환한다."""
+    """남은 흔적 가운데 이 라이브러리의 설정 키만 반환한다. 자동으로 바꾸지 않고 보고서에 확인할 항목으로 보여 준다."""
     return [x for x in rows if x.kind == "property"]
 
 
 def advisory_state(report: Optional[RunReport], f: AdvisoryFinding) -> str:
-    """이번 실행이 이 라이브러리에 한 일을 반환한다.
+    """지원이 끝난 라이브러리를 이번 실행이 어디까지 교체했는지를 상태 이름 하나로 정한다.
+    보고서의 표, 확인 항목, 교체 결과 절이 모두 이 값을 읽는다. 그래서 같은 라이브러리를 서로 다르게 말하지 않는다.
+    - ``replaced``: 교체했고 남은 흔적을 찾지 못했다. 흔적 검사가 끝나지 않아 남은 것을 모르는 경우도 들어간다
+    - ``finished``: 빌드 통과 뒤의 마무리 단계가 나머지 교체를 끝냈다
+    - ``partly``, ``not-finished``, ``skipped``: 교체를 다 했다고 볼 수 없다
+    - ``unconfirmed``: 마무리하다 바꾼 것을 되돌리지 못했다
+    - ``kept``: 이번 실행이 바꾼 기록이 없다
 
     `replaced`, `finished` (replaced; the completion step did the rest), `partly`, `not-finished`, `skipped`,
     `unconfirmed` (a completion try could not be put back), `kept` (nothing says the run changed it: the
@@ -600,8 +623,9 @@ def _key_norm(key: str) -> str:
 
 
 def deleted_keys(f: AdvisoryFinding) -> list[tuple[str, str, str]]:
-    """변환이 지운 키 가운데 as-is 프로젝트에 있었고 최종 프로젝트에는 없는 것을 (키, 영어, 한국어)로 반환한다.
-    as-is 키 목록(``asis_keys``)이 없는 예전 보고서와 검사를 끝내지 못한 실행에서는 빈 목록이다."""
+    """자동 변환이 지운 설정 키를 (키, 영어 설명, 한국어 설명)으로 반환한다. 담당자가 사라진 설정을 알 수 있게 보고서에 쓴다.
+    변환 전 프로젝트에 있었고 최종 프로젝트의 흔적 기록(``left``)에는 없는 키만 넣는다. 최종 검사가 끝났는지는 확인하지 않는다.
+    빈 목록이면 해당하는 키가 없거나, 변환 전 키 목록(``asis_keys``)이 없어 비교하지 못한 것이다."""
     asis = {_key_norm(k) for k in getattr(f, "asis_keys", None) or []}
     if not asis:
         return []
@@ -611,6 +635,9 @@ def deleted_keys(f: AdvisoryFinding) -> list[tuple[str, str, str]]:
 
 
 def _tracked_poms(root: Path) -> Optional[list[tuple[str, str]]]:
+    """최종 프로젝트에서 git이 추적하는 pom.xml을 모두 읽어 (상대 경로, 내용) 목록으로 반환한다.
+    담당자에게 버전 확인을 부탁할 의존성을 찾을 때 쓴다. 링크, 너무 큰 파일, 읽지 못한 파일은 건너뛴다.
+    None이면 파일 목록을 얻지 못한 것이다. 이때는 확인을 부탁하는 줄을 쓰지 않는다."""
     files = _tracked(root)
     if files is None:
         return None
@@ -685,8 +712,8 @@ UNCHECKED_PREFIX = "unchecked-management:"
 
 
 def why_pieces(c: Optional[LibraryCompletion]) -> list[str]:
-    """기록의 사유를 "; "로 나눈 조각 가운데 일부러 남긴 관리 항목(`held-management: …`,
-    `unchecked-management: …`)이 아닌 것을 반환한다."""
+    """라이브러리 교체를 끝내지 못한 사유를 조각으로 나눠 반환한다. 첫 조각이 보고서가 말할 주된 이유다.
+    일부러 남긴 관리 항목을 기록한 조각(`held-management: …`, `unchecked-management: …`)은 실패 이유가 아니므로 뺀다."""
     return [p.strip() for p in str(getattr(c, "why", "") or "").split("; ")
             if p.strip() and not p.strip().startswith((HELD_PREFIX, UNCHECKED_PREFIX))]
 
@@ -724,7 +751,8 @@ def no_try(c: Optional[LibraryCompletion]) -> bool:
 
 
 def unavailable_artifact(c: Optional[LibraryCompletion]) -> str:
-    """사유가 저장소에 없는 대체 아티팩트면 그 g:a를 반환한다. 아니면 빈 문자열이다."""
+    """대체 라이브러리가 저장소에 없어서 교체하지 못했으면 그 라이브러리의 ``g:a``를 반환한다.
+    보고서가 저장소에 무엇이 없는지 이름으로 알려 줄 때 쓴다. 주된 이유가 다르거나 기록이 없으면 빈 문자열이다."""
     w = (why_pieces(c) or [""])[0]
     return w.partition(":")[2].strip() if w.startswith("artifact-unavailable") else ""
 

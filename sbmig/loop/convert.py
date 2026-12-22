@@ -88,7 +88,8 @@ def forced_unreadable_line(candidates: int) -> str:
 
 
 def unreadable_line(candidates: int) -> str:
-    """이름은 프레임워크 파일 같지만 하나도 읽지 못했을 때의 인수인계 문장을 반환한다."""
+    """이름은 프레임워크 파일 같은데 하나도 읽지 못해서 전환하지 않았을 때의 인수인계 문장을 만든다.
+    ``candidates``는 그런 파일의 수다. 프레임워크 파일이 아예 없던 실행의 문장(``SKIPPED_LINE``)과 구분한다."""
     return (f"{UNREADABLE_LINE_HEAD}{candidates} files that look like framework files by name, but none could be read "
             "as one: the project was handled without the conversion, as with the way 'reduced'")
 
@@ -135,6 +136,7 @@ class PomNames:
 
 
 def _legal_package(name: str) -> bool:
+    """groupId를 생성할 프로젝트의 Java 패키지로 쓸 수 있으면 True를 반환한다. Java 예약어가 든 이름은 쓸 수 없다."""
     if not _JAVA_PACKAGE_RE.match(name):
         return False
     from sbmig.fwconvert.naming import JAVA_KEYWORDS
@@ -166,8 +168,9 @@ def read_root_pom(root: Path) -> tuple[PomNames | None, str]:
 
 
 def _read_pom_names(p: Path, label: str, subject: str) -> tuple[PomNames | None, str]:
-    """pom 파일 하나에서 groupId와 artifactId를 읽어 패키지와 프로젝트 이름으로 쓸 수 있는지 확인한다.
-    쓸 수 있으면 (이름, 빈 문자열)을, 쓸 수 없으면 (None, ``subject``로 시작하는 이유)를 반환한다.
+    """pom 하나에서 groupId와 artifactId를 읽어, 생성할 프로젝트의 패키지와 이름으로 쓸 수 있는지 확인한다.
+    쓸 수 있으면 (이름, 빈 문자열)을 반환한다.
+    쓸 수 없으면 (None, 이유)를 반환한다. 이유는 ``subject``로 시작하는 문장이고, 전환을 거절하는 안내에 쓴다.
 
     The one set of reading rules for the root pom and a top pom: groupId else the parent's, `${…}` from the pom's
     own `<properties>` only, the groupId must be a legal Java package, the artifactId a legal project name."""
@@ -261,7 +264,8 @@ def is_duplicate_mapping(line: str) -> bool:
 
 
 def duplicate_followup(errors: Iterable[str], limit: int = 5) -> str:
-    """주소 중복 오류를 인수인계 한 줄로 만든다. 중복이 없으면 빈 문자열을 반환한다."""
+    """전환이 만든 컨트롤러들의 주소가 겹쳤다는 오류를 인수인계 한 줄로 모은다. 겹치면 애플리케이션이 시작되지 않는다.
+    전환 오류 가운데 주소 중복이 없으면 빈 문자열이고, 인수인계에 줄을 넣지 않는다."""
     dups = [str(e) for e in errors or [] if is_duplicate_mapping(e)]
     if not dups:
         return ""
@@ -339,7 +343,9 @@ def rename_entry(src: Path, dst: Path) -> None:
 
 
 def _force_remove(path: Path) -> None:
-    # 읽기 전용 폴더 안의 항목도 지운다. 지우기 전에 그 부모 폴더에 쓰기 권한을 준다
+    """파일이나 폴더를 지운다. 되돌리기에서 생성한 프로젝트의 파일을 치울 때와 옮겨 둔 폴더를 정리할 때 쓴다.
+    읽기 전용이라 지우지 못한 항목은 그 부모 폴더에 쓰기 권한을 주고 다시 지운다. 링크는 링크만 지운다.
+    이미 없는 파일이면 그대로 끝낸다. 그래도 지우지 못하면 OSError를 던진다."""
     def again(func: Any, p: str, _exc: Any) -> None:
         for d in (os.path.dirname(p), p):
             try:
@@ -414,10 +420,11 @@ class TreeSwap:
         return len(self.moved)
 
     def move_in(self, src: Path, files: Iterable[str]) -> int:
-        """생성 폴더의 파일을 프로젝트 루트로 옮긴다(``move_tree``)."""
+        """생성한 프로젝트의 파일을 비워 둔 프로젝트 루트로 옮긴다. ``move_aside`` 다음에 호출한다."""
         return move_tree(src, self.root, files)
 
     def _back(self, name: str) -> None:
+        """옮겨 둔 as-is 항목 하나를 원래 위치로 되돌리고 원래 권한을 돌려준다. 두 번 해도 안 되면 OSError를 던진다."""
         target = self.root / name
         try:
             rename_entry(self.aside / name, target)
@@ -597,6 +604,7 @@ _REACH = 2                                       # 단어가 있는 줄 다음�
 
 
 def _mask_line(line: str) -> str:
+    """비밀 단어가 있는 줄의 따옴표 안 문자열과 XML 텍스트를 모두 ``***``로 바꾼다."""
     out = _QUOTED_RE.sub(lambda m: m.group(0)[0] + "***" + m.group(0)[0], line)
     return _XML_TEXT_RE.sub(">***<", out)
 
@@ -663,7 +671,9 @@ def safe_queue(result: Any, cfg: Any = None) -> list[dict[str, str]]:
 
 
 def datasource_text(result: Any) -> str:
-    """전환 결과의 DB 연결 정보를 ``configured:<벤더>``, ``not_found`` 같은 한 단어로 반환한다."""
+    """전환이 DB 연결을 설정했는지를 전환 기록에 남길 짧은 코드로 반환한다. 접속 주소나 계정은 넣지 않는다.
+    - ``configured:<벤더>``: 연결을 설정했다. 벤더를 모르면 ``unknown``이다
+    - ``not_found``나 그 밖의 이유 코드: 연결 정보를 찾지 못했거나 설정하지 못했다"""
     ds = getattr(result, "datasource", None)
     if ds is None:
         return "not_found"
@@ -714,6 +724,7 @@ def carry_counts(result: Any) -> dict[str, int]:
 
 
 def _scrubbed_row(row: Any, cfg: Any = None) -> dict[str, str]:
+    """옮기지 않은 항목 하나를 기록할 dict로 바꾼다. 모든 값에서 비밀 값을 가린다."""
     d = row.as_dict() if hasattr(row, "as_dict") else {k: str(getattr(row, k, "") or "") for k in
                                                        ("kind", "name", "why", "cls", "file", "ref")}
     return {k: scrub_text(str(v or ""), cfg) for k, v in d.items()}
@@ -846,7 +857,9 @@ def _port_name(text: Any, cfg: Any = None) -> str:
 
 
 def port_source(value: Any) -> str:
-    """올린 트리 안의 원본 경로를 기록할 수 있는 모양으로 반환한다. 절대 경로, ``..``, 역슬래시가 있으면 빈 문자열이다."""
+    """옮겨 쓴 클래스의 원본 경로를 기록해도 되는지 확인하고 그대로 반환한다.
+    올린 프로젝트 안의 상대 경로만 기록한다. 보고서가 이 경로로 원본과 결과를 짝짓는다.
+    경로가 비었거나, 절대 경로이거나, ``..``나 역슬래시 등이 있으면 빈 문자열이다. 원본을 모르는 것으로 기록한다."""
     text = str(value or "")
     if not text or "\\" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
         return ""
@@ -856,6 +869,9 @@ def port_source(value: Any) -> str:
 
 
 def _port_row(row: Any, cfg: Any = None) -> dict[str, Any]:
+    """LLM이 옮겨 쓴 클래스 하나를 보고서와 기록에 넣을 dict로 만든다.
+    이름, 결과 파일, 원본, 함께 만든 도우미 클래스, LLM이 밝힌 가정, 등록 방법, 빈 이름이 들어간다.
+    모든 값에서 비밀 값을 가리고 길이를 자른다."""
     d = row if isinstance(row, dict) else dict(getattr(row, "__dict__", {}) or {})
     assumptions = [port_text(a, cfg) for a in list(d.get("assumptions") or [])[:PORT_ASSUMPTIONS_CAP]]
     out = {"name": _port_name(d.get("name"), cfg), "file": _port_name(d.get("file"), cfg),
@@ -875,13 +891,15 @@ def _port_row(row: Any, cfg: Any = None) -> dict[str, Any]:
 
 
 def _port_left_row(row: Any, cfg: Any = None) -> dict[str, str]:
+    """옮겨 쓰지 못한 클래스 하나를 이름, 이유 코드, 설명으로 된 dict로 만든다. 비밀 값은 가린다."""
     d = row if isinstance(row, dict) else dict(getattr(row, "__dict__", {}) or {})
     return {"name": _port_name(d.get("name"), cfg), "why": _port_name(d.get("why"), cfg),
             "note": port_text(d.get("note"), cfg)}
 
 
 def _cap_by(rows: list[dict[str, Any]], key: str, cap: int) -> list[dict[str, Any]]:
-    # 묶음마다 돌아가며 뽑아서 어느 이유도 통째로 빠지지 않게 한다. 남긴 행은 받은 순서 그대로다
+    """보고서에 넣을 행을 ``cap``개까지로 줄인다. ``key`` 값(이유)이 같은 행끼리 묶는다.
+    묶음마다 돌아가며 뽑아서 어느 이유도 통째로 빠지지 않게 한다. 남긴 행은 받은 순서 그대로다."""
     if len(rows) <= cap:
         return list(rows)
     groups: dict[str, list[int]] = {}
@@ -928,7 +946,9 @@ def apply_port(info: ConversionInfo, outcome: Any, cfg: Any = None) -> None:
 
 
 def port_facts_unread(outcome: Any) -> str:
-    """프레임워크에서 아무것도 읽지 못한 이유(no-jar, no-javap)를 반환한다. 읽었거나 모르는 값이면 빈 문자열이다."""
+    """LLM이 프레임워크 클래스의 내용을 보지 못한 채 옮겨 썼는지 알려 준다. 값이 있으면 보고서에 나온다.
+    ``no-jar``는 프레임워크 jar를 찾지 못한 경우, ``no-javap``는 jar를 읽을 javap가 없는 경우다.
+    그런 기록이 없거나 모르는 값이면 빈 문자열이고, 따로 알리지 않는다."""
     value = str(getattr(outcome, "facts_unread", "") or "")
     return value if value in ("no-jar", "no-javap") else ""
 
@@ -950,7 +970,8 @@ def port_record(outcome: Any, cfg: Any = None) -> dict[str, Any]:
 
 
 def port_applied_line(outcome: Any, module: str) -> str:
-    """옮겨 쓰기를 반영했을 때의 인수인계 문장을 반환한다."""
+    """LLM이 옮겨 쓴 클래스를 결과에 반영했을 때, 그 클래스들을 확인해 달라는 인수인계 문장을 만든다.
+    옮겨 쓴 덕분에 다른 클래스도 함께 들어갔으면 그 수를 따로 말한다."""
     c = port_counts(outcome)
     if not c["unlocked"]:
         return PORT_APPLIED_ALONE_LINE.format(n=c["ported"], module=module or "the boot module")
@@ -970,7 +991,9 @@ def port_unconfirmed_line(sha: str) -> str:
 # ---- XML 빈 정의를 Java 설정으로 옮긴 뒤의 전환 기록 ------------------------------------------------------
 
 def generated_app_class(result: Any) -> str:
-    """전환이 만든 애플리케이션 클래스의 경로를 반환한다. 전환하지 않았거나 이름을 모르면 빈 문자열이다.
+    """전환이 만든 애플리케이션 클래스의 경로를 반환한다.
+    XML 빈 정의를 Java로 옮기는 단계가 이 클래스에서 불러오는 XML을 찾는다.
+    전환하지 않았거나 이름을 알 수 없으면 빈 문자열이다. 그러면 그 단계는 이 클래스를 보지 않는다.
 
     The same path `sbmig.fwconvert.port` computes (`Layout.java_path(pkg, skeleton.application_class(layout))`);
     read by the bean-definitions step (docs/INTERFACES.md "v2.1z-dv" part 1)."""
@@ -1000,7 +1023,9 @@ def after_bean_java(info: ConversionInfo, removed: Iterable[str]) -> bool:
 
 
 def bean_java_pinned(result: Any) -> dict[str, set[str]]:
-    """전환이 원본 그대로 옮겼다고 알린 데이터소스 빈을 옮긴 XML 경로마다 반환한다. 없으면 빈 dict다.
+    """전환이 "원본 그대로 옮겼다"고 알린 데이터소스 빈의 이름을 XML 경로별로 반환한다.
+    XML 빈 정의를 Java로 옮기는 단계가 이 빈은 XML에 남겨 둔다. 보고서에서 한 말과 결과가 어긋나지 않게 한다.
+    그대로 옮긴 데이터소스가 없거나 전환이 옮긴 XML이 없으면 빈 dict다.
 
     `ConversionInfo.datasource_kept` names the bean and its AS-IS file only, so the name is pinned in every carried
     context file of the result (`ContextCarry.files`, result paths); a file that does not define it pins nothing.

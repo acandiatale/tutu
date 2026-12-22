@@ -501,8 +501,9 @@ def display_upload_name(name: str | None) -> str | None:
 
 
 def _abort_reason_ko(reason: str) -> str | None:
-    # 중단 사유를 한국어 문장으로 바꾼다. 보고서와 같은 번역표(sbmig.report.i18n.tr_line)를 쓴다.
-    # "run aborted: <사유>" 형식부터 번역해 보고, 앞의 "실행 중단: " 같은 부분은 뗀다. 번역되지 않으면 None
+    """엔진이 영어로 남긴 중단 사유를 화면에 보일 한국어 문장으로 바꾼다. 보고서와 같은 번역 규칙을 쓴다.
+    "실행 중단: " 같은 앞부분은 화면에 따로 있으므로 뗀다.
+    None이면 번역하지 못한 것이고, 화면은 영어 사유를 그대로 보여 준다."""
     try:
         from sbmig.report import i18n
     except Exception:  # noqa: BLE001 - 번역표가 없으면 한국어 문장이 없을 뿐이다
@@ -536,9 +537,11 @@ class _RunRecords:
 
     @property
     def report(self) -> dict[str, Any] | None:
-        # 없거나 읽지 못했거나 객체가 아닌 보고서는 모두 None이다.
-        # 폴더에 들어갈 수 없어서 is_file이 던진 OSError는 기억해 두고 매번 다시 던진다.
-        # `_recorded_flow` catches it, `status` lets it reach the run list's per-row net.
+        """이 실행의 report.json 내용을 반환한다. 처음 쓸 때 한 번만 읽는다.
+        None이면 보고서가 없거나, 읽지 못했거나, 형식이 맞지 않는 것이다. 아직 보고서를 쓰지 않은 실행도 None이다.
+        실행 폴더에 들어갈 수 없어서 난 OSError는 기억해 두고 매번 다시 던진다.
+
+        `_recorded_flow` catches it, `status` lets it reach the run list's per-row net."""
         if self._report is self._UNREAD:
             try:
                 self._report = _read_report(self.rd)
@@ -574,8 +577,10 @@ def _read_report(rd: Path) -> dict[str, Any] | None:
 
 
 def _recorded_project(rd: Path, records: _RunRecords | None = None) -> str | None:
-    # 메모리에 없는 실행의 프로젝트명을 찾는다. request.json(Job 모드), web-status.json(in-process) 순으로 본다.
-    # 마지막으로 journal 첫 줄들의 web_run을 본다(끝나기 전에 서버가 내려간 in-process 실행)
+    """메모리에 프로젝트명이 없는 실행의 이름을 실행 폴더에서 찾는다. 서버를 다시 시작한 뒤가 그렇다.
+    request.json(Job 모드), web-status.json(in-process) 순으로 확인한다.
+    거기에 없으면 저널 첫 줄들의 ``web_run``을 확인한다. 끝나기 전에 서버가 내려간 in-process 실행이 그렇다.
+    None이면 이름을 기록에서 찾지 못한 것이다."""
     records = records or _RunRecords(rd)
     rec = records.request
     if rec is not None:
@@ -668,6 +673,7 @@ class FrameworkModeError(ValueError):
     """프레임워크 프로젝트의 처리 방법을 받을 수 없을 때 던지는 예외 클래스. 화면에 보일 문장은 ``message_ko``에 있다."""
 
     def __init__(self, error: str, message_ko: str) -> None:
+        """``error``는 API 응답에 담을 영어 오류이고, ``message_ko``는 화면에 보일 한국어 문장이다."""
         super().__init__(error)
         self.message_ko = message_ko
 
@@ -745,8 +751,9 @@ def effective_default_mode(cfg: Any) -> str:
 
 
 def _recorded_framework_mode(rd: Path, records: _RunRecords, chosen: str | None = None) -> str:
-    # 실행의 처리 방법을 찾는다. 메모리, request.json, web-status.json에서 고른 값을 먼저 보고,
-    # 없으면 엔진이 정해서 기록한 report.json 값을 쓴다. 어디에도 없으면 빈 문자열이다
+    """사내 프레임워크 프로젝트를 어떤 방법으로 처리한 실행인지 찾는다. 실행 상태를 화면에 보낼 때 쓴다.
+    올릴 때 고른 값을 메모리, request.json, web-status.json 순으로 확인한다. 없으면 엔진이 report.json에 기록한 값을 쓴다.
+    빈 문자열이면 어느 기록에서도 찾지 못했거나 보고서를 읽지 못한 것이다."""
     if chosen in FRAMEWORK_MODES:
         return chosen
     rec = records.request
@@ -854,7 +861,8 @@ def _plain(v: Any, limit: int) -> str:
 
 
 def _version(v: Any) -> str:
-    # 엔진이 읽지 못한 버전은 unknown으로 기록한다. 화면에는 버전으로 보이지 않게 비운다
+    """화면에 보일 버전을 정리한다. 엔진은 읽지 못한 버전을 unknown으로 기록한다.
+    이 단어가 화면에 버전처럼 보이지 않게 빈 문자열로 바꾼다."""
     text = _plain(v, 60)
     return "" if text.lower() == "unknown" else text
 
@@ -887,7 +895,8 @@ def _upgrade_kind(rec: dict[str, Any]) -> str:
 
 
 def _as_attrs(v: Any) -> Any:
-    # 보고서의 dict를 속성으로 읽는 객체로 바꾼다. 보고서 함수는 getattr로만 읽는다
+    """report.json에서 읽은 dict를 속성으로 읽는 객체로 바꾼다. 목록과 안쪽의 dict도 함께 바꾼다.
+    보고서 모듈의 함수는 값을 속성으로 읽는다. 저장된 보고서에도 같은 함수를 쓰려고 바꾼다."""
     if isinstance(v, dict):
         return SimpleNamespace(**{str(k): _as_attrs(x) for k, x in v.items()})
     if isinstance(v, list):
@@ -980,7 +989,8 @@ def _upgrade_entry(src: Any) -> dict[str, Any] | None:
 
 
 def _skip_code(text: str) -> str:
-    # 알 수 있는 건너뛴 이유 코드만 넘긴다. 화면이 코드마다 문장을 고른다
+    """프레임워크 업그레이드를 건너뛴 이유가 정해진 코드면 그대로 화면에 넘긴다. 화면은 코드마다 정해 둔 문장을 보여 준다.
+    빈 문자열이면 모르는 이유라서 화면에 고를 문장이 없다."""
     try:
         from sbmig.loop.upgrade import SKIP_REASONS
     except ImportError:
@@ -989,7 +999,9 @@ def _skip_code(text: str) -> str:
 
 
 def _skip_detail(reason: str, detail: Any) -> str:
-    # 레시피가 돌지 않은 이유를 화면이 고를 코드로 바꾼다. 실행 시간 한도, 실패, 모름
+    """자동 변환이 실행되지 않아서 업그레이드를 건너뛴 경우, 그 까닭을 화면이 문장을 고를 코드로 바꾼다.
+    ``time_budget``은 실행 시간 한도를 다 쓴 것이고 ``failed``는 자동 변환이 실패한 것이다.
+    다른 이유로 건너뛰었거나 까닭을 모르면 빈 문자열이다."""
     if reason != "recipes did not run" or not isinstance(detail, str):
         return ""
     return "time_budget" if "time budget" in detail else ("failed" if "fail" in detail else "")
@@ -1124,7 +1136,7 @@ def _upgrade_end(view: dict[str, Any], info: dict[str, Any], data: dict[str, Any
     out["built"] = bool(isinstance(data, dict) and data.get("final_build"))
     # 자동 변환(OpenRewrite)까지 갔는지. 보고서가 없으면 알 수 없다(None)
     out["converted"] = _rewrite_reached(data) if isinstance(data, dict) else None
-    # 시험 실행(dry run)이었는지. 그런 실행은 프로젝트를 바꾸지 않는다
+    # 모의 실행(dry run)이었는지. 그런 실행은 프로젝트를 바꾸지 않는다
     if "dry-run" in flags:
         out["dry_run"] = True
     if out["state"] == UPGRADE_PLANNED:
@@ -1167,8 +1179,10 @@ def _report_list(report: dict[str, Any], key: str) -> list[Any]:
 
 
 def _abort_reason(report: dict[str, Any]) -> str | None:
-    # 엔진이 실행을 중단한 사유를 찾는다.
-    # Orchestrator._abort가 manual_followups에 "run aborted: <사유>"로 남긴다. 처음 나온 줄이 첫 사유다
+    """중단된 실행의 사유를 보고서에서 찾는다. 화면이 왜 멈췄는지 보여 줄 때 쓴다.
+    엔진은 중단할 때 수동 후속 작업에 "run aborted: <사유>" 줄을 남긴다. 여러 줄이면 처음 것을 쓴다.
+    그 줄이 없어도 HTTP 저장소 차단으로 멈춘 실행이면 차단을 알리는 인수인계 문장을 사유로 쓴다.
+    None이면 중단된 실행이 아니거나 사유가 기록되지 않은 것이다."""
     followups = [item for item in _report_list(report, "manual_followups") if isinstance(item, str)]
     for item in followups:
         if item.startswith("run aborted: "):
@@ -1183,8 +1197,9 @@ def _abort_reason(report: dict[str, Any]) -> str | None:
 
 
 def _recorded_flow(rd: Path, records: _RunRecords | None = None) -> str:
-    # 메모리에 없는 실행의 실행 방식을 찾는다. request.json(Job 모드), web-status.json(in-process),
-    # report.json(엔진) 순으로 보고, 없으면 full로 본다
+    """메모리에 없는 실행이 이관까지 한 실행인지 취약점 조치만 한 실행인지 실행 폴더에서 찾는다.
+    request.json(Job 모드), web-status.json(in-process), report.json(엔진) 순으로 확인한다.
+    기록이 없거나 읽지 못하면 전체 실행(``full``)으로 본다."""
     records = records or _RunRecords(rd)
     rec = records.request
     if rec is not None:
@@ -1698,7 +1713,8 @@ class RunManager:
         return _framework_entry(scan.raw)
 
     def _journal_conversion(self, run_id: str, rd: Path) -> dict[str, Any] | None:
-        """report.json이 아직 없는 실행의 전환 요약을 저널의 ``framework_converted`` 이벤트에서 찾아 반환한다."""
+        """진행 중인 실행의 화면에 보일 프레임워크 전환 요약을 저널에서 만든다. 보고서가 나오기 전에 쓴다.
+        None이면 전환을 아직 하지 않았거나 전환하는 실행이 아니다."""
         scan = self._scan_journal(run_id, rd)
         return _conversion_entry(scan.conversion)
 
@@ -1708,7 +1724,8 @@ class RunManager:
         return _convert_skipped_entry(scan.skipped)
 
     def _journal_upgrade(self, run_id: str, rd: Path) -> dict[str, Any] | None:
-        """report.json이 아직 없는 실행의 업그레이드 상태를 저널의 업그레이드 이벤트에서 찾아 반환한다."""
+        """진행 중인 실행의 화면에 보일 프레임워크 업그레이드 상태를 저널에서 만든다. 보고서가 나오기 전에 쓴다.
+        None이면 저널에 업그레이드 기록이 아직 없는 것이다."""
         scan = self._scan_journal(run_id, rd)
         return _upgrade_from_journal(scan.upgrade)
 
@@ -2225,6 +2242,8 @@ class RunManager:
             return EXIT_ABORTED
 
     def _job_env(self, run: Run) -> dict[str, str]:
+        """실행 하나를 맡을 빌드 Job에 넣을 환경 변수를 만든다. Worker는 이 값으로 무엇을 어떻게 실행할지 안다.
+        비밀 값은 넣지 않는다. 실행 방식처럼 request.json에도 있는 값은 Worker가 둘을 비교해서 다르면 문제로 본다."""
         env = {"SBMIG_SOURCE_ZIP": str(run.zip_path), "SBMIG_OUT": str(self.out_dir), "SBMIG_RUN_ID": run.run_id,
                "SBMIG_CONFIG": " ".join(str(self.repo_root / "config" / c) for c in run.configs)}
         if run.stop_after:
@@ -3104,7 +3123,7 @@ class RunManager:
                 else:
                     info["state"] = _folder_state(rd)
                 info["exit_code"] = None
-        # 파드가 시작하기 전에 중지해서 Job을 지운 실행이면 화면에 그 사실을 한 줄로 보여 준다
+        # 파드가 시작하기 전에 중지해서 Job을 지운 실행이면 화면에 그렇게 끝났다고 한 줄로 보여 준다
         if str(info.get("error") or "").startswith(STOP_BEFORE_START_ERROR):
             info["stop_reason_ko"] = STOP_BEFORE_START_KO
         # 웹 파드와 빌드 파드의 sbmig 빌드가 달라서 Worker가 거절한 실행이면 결과 칸에 한국어 문장을 보여 준다

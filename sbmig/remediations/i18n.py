@@ -147,7 +147,8 @@ def severity_of(score: float | None, thresholds: tuple[float, float, float]) -> 
 
 
 def label(table: dict[str, str], code: Any) -> str:
-    """표에서 코드의 한국어 이름을 찾아 반환한다. 모르는 코드는 그대로, None은 빈 문자열로 반환한다."""
+    """보고서에 쓸 한국어 이름을 표에서 찾아 반환한다. 위험, 수정 방식, 사유 같은 코드를 사람이 읽을 말로 바꿀 때 쓴다.
+    표에 없는 코드는 그대로 보여 주고, None이면 빈 문자열을 반환한다."""
     s = "" if code is None else str(code)
     return table.get(s, s)
 
@@ -182,7 +183,8 @@ _MORE = re.compile(r" \(\+(\d+) more\)")
 
 
 def _vlist(x: str | None) -> str:
-    """버전 목록 문자열에 붙은 영어 표시만 한국어로 바꾸고 버전은 그대로 둔다."""
+    """버전 목록에 붙은 영어 표시만 한국어로 바꾸고 버전은 그대로 둔다. 표시는 "(+N more)"나 제외 사유 같은 것이다.
+    조치하지 못한 이유를 번역하는 문장 규칙이 영어 문장 속의 버전 목록을 옮길 때 쓴다."""
     s = _none(x)
     s = _MORE.sub(r" 외 \1개", s)
     s = s.replace(" (deny_versions)", " (서버 정책에서 금지)").replace(" (prerelease)", " (시험판)")
@@ -336,7 +338,8 @@ class _Rule:
 
 
 def _cause_ko(c: str) -> str:
-    """새 릴리스를 고르지 않은 까닭(planner._not_eligible의 영어 구절)을 한국어로 바꾼다."""
+    """더 새 릴리스가 있는데도 고르지 않은 까닭을 한국어로 바꾼다. 입력은 계획 단계의 ``_not_eligible``이 만든 영어 구절이다.
+    아는 구절이 아니면 원문을 그대로 반환한다."""
     m = re.fullmatch(r"of another flavour \((?P<a>[^ ]+) instead of (?P<b>[^ )]+)\)", c)
     if m:
         return f"형식이 다름, 지금은 {m['b']}, 새 릴리스는 {m['a']}".replace("none", "한정어 없음")

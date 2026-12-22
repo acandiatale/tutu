@@ -70,7 +70,7 @@ class ParentChainFacts(BaseModel):
     # 루트 부모 g:a:v별로 그 체인이 정의한 속성 이름. comp-jar를 상속한 모듈은 comp-jar 체인의 속성만 본다
     root_properties: dict[str, list[str]] = Field(default_factory=dict)
     # 체인 중 회사 pom이 정의한 속성. 재구성이 ``${…}``로 참조해도 되는 속성은 이것뿐이다
-    # Company pom: see is_company_group (never org.springframework.*); `properties` stays complete.
+    # 회사 pom인지는 is_company_group이 정한다. `properties`에는 회사 pom이 아닌 것의 속성까지 모두 있다
     company_properties: dict[str, str] = Field(default_factory=dict)
     company_property_sources: dict[str, str] = Field(default_factory=dict)
     # 체인의 pom이 선언한 build extension. 상속되는 확장 하나만 받지 못해도 모든 모듈의 Maven 호출이 실패한다
@@ -267,6 +267,10 @@ def _merge_root(reader: PomReader, chain: list[PomSummary], facts: ParentChainFa
 
 
 def _load(cfg: Any, roots: list[tuple[str, str, str]], local: Any) -> ParentChainFacts:
+    """사내 부모 pom마다 상위 pom까지 따라 올라가 관리 버전, 속성, 빌드 extension을 하나로 모은다.
+    ``load_parent_chain_facts``의 본문이다.
+    ``reaches_boot_bom``은 체인이 Boot BOM까지 이어지는지다. 읽은 pom이 하나도 없으면 None(모름)이다.
+    부모가 Boot를 관리한다고 설정했는데 체인이 Boot BOM에 이어지지 않으면, Boot BOM을 따로 읽어 관리 버전을 채운다."""
     facts = ParentChainFacts(roots=[":".join(r) for r in roots])
     if not roots:
         facts.sources.append("no in-house parent with a version configured (artifacts.parent / boot_parent / "

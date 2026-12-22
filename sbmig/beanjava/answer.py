@@ -41,6 +41,8 @@ _KEEP_OPEN = re.compile(r'<keep-xml\s+bean\s*=\s*"([^"\n]{0,300})"\s*(/?)>')
 
 
 def _clean_path_line(line: str) -> str:
+    """코드 블록 바로 앞 줄에서 Java 파일 경로를 읽는다. LLM이 붙인 ``#``, ``*``, ``File:`` 같은 장식은 뗀다.
+    경로만 있는 줄이 아니면 빈 문자열을 반환한다. 그때 ``java`` 블록이면 블록 안의 첫 줄에서 경로를 찾는다."""
     s = _DECOR.sub("", line.strip())
     s = s.strip().strip("`*").strip()
     if s.endswith(":"):
@@ -51,6 +53,8 @@ def _clean_path_line(line: str) -> str:
 
 
 def _inside_path(line: str) -> str:
+    """코드 블록 안의 첫 줄에서 Java 파일 경로를 읽는다. ``// 경로``처럼 주석으로 쓴 줄도 받는다.
+    블록 앞에 경로가 없을 때 쓴다. 여기서도 빈 문자열이 나오면 답 전체가 형식 오류(``no-path``)다."""
     s = line.strip()
     for pre in ("//", "/*"):
         if s.startswith(pre):
@@ -63,7 +67,9 @@ def _inside_path(line: str) -> str:
 
 
 def _keeps(outside: str) -> tuple[list[tuple[str, str]], bool]:
-    """바깥 글에서 ``<keep-xml>`` 태그를 읽어 (이름, 이유) 목록과 형식이 맞는지를 반환한다."""
+    """코드 블록 밖의 글에서 ``<keep-xml>`` 태그를 읽는다. LLM이 Java로 옮기지 않고 XML에 남기겠다고 한 빈이다.
+    (이름, 이유) 목록과 형식이 맞는지를 반환한다. 태그가 없으면 빈 목록과 True다.
+    태그 하나라도 형식이 틀리거나 태그가 너무 많으면 False다. 그러면 답 전체를 형식 오류로 본다."""
     out: list[tuple[str, str]] = []
     pos = 0
     while len(out) <= MAX_KEEPS:
@@ -86,7 +92,9 @@ def _keeps(outside: str) -> tuple[list[tuple[str, str]], bool]:
 
 
 def parse_answer(text: str, file: XmlFile) -> Answer:
-    """LLM 답을 형식 규칙대로 읽어 ``Answer``를 반환한다. 예외를 던지지 않는다."""
+    """LLM 답을 형식 규칙대로 읽어 ``Answer``를 반환한다. LLM 응답을 받은 직후에 호출한다.
+    ``ok``면 Java 파일과 XML에 남길 빈 이름이 들어 있다. 형식이 틀리면 ``invalid``이고 ``reason``이 세부 코드다.
+    답이 비어 있으면 ``no-answer``다. 내용이 맞는지는 보지 않는다. 그 검사는 ``check_answer``가 한다. 예외를 던지지 않는다."""
     try:
         return _parse(text, file)
     except Exception as e:  # noqa: BLE001 - 답을 읽다 생긴 예외는 형식 오류로 본다
@@ -95,6 +103,9 @@ def parse_answer(text: str, file: XmlFile) -> Answer:
 
 
 def _parse(text: str, file: XmlFile) -> Answer:
+    """답을 한 줄씩 읽어 코드 블록과 그 밖의 글로 나누고, 블록마다 경로를 찾아 ``Answer``를 만든다.
+    Java가 아닌 블록은 무시한다. 형식이 하나라도 틀리면 바로 ``invalid``를 반환한다.
+    Java 파일도 ``<keep-xml>`` 태그도 없으면 ``no-java-block``이다. 요청한 클래스 파일은 ``files``의 맨 앞에 둔다."""
     if not isinstance(text, str) or not text.strip():
         return Answer(status="no-answer", reason="empty")
     if len(text) > MAX_ANSWER_CHARS:

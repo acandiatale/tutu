@@ -81,7 +81,7 @@ SELF_CHECK_ENV = "SBMIG_SSO_SELF_CHECK"
 CA_FILE_ENV = "SBMIG_SSO_CA_FILE"
 TOKEN_FIELD_ENV = "SBMIG_SSO_TOKEN_FIELD"   # /valid에서 세션 값을 싣는 폼 필드와 쿼리 파라미터 이름. 없으면 쿠키 이름
 USER_FIELDS_ENV = "SBMIG_SSO_USER_FIELDS"   # 로그에 남길 validcheck 답 항목. 없으면 모두, `<번호>=<이름>` 목록이면 그 항목만, off면 남기지 않는다
-PERSON_ITEM_ENV = "SBMIG_SSO_PERSON_ITEM"   # validcheck 답에서 로그인한 사람의 id가 있는 항목 번호. 판정 항목 다음부터 1로 센다
+PERSON_ITEM_ENV = "SBMIG_SSO_PERSON_ITEM"   # validcheck 답에서 로그인한 사람의 id가 있는 항목 번호. 결과 항목 다음부터 1로 센다
 # 이 중 하나라도 값이 있으면 SSO를 켠 것으로 본다
 SWITCH_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV)
 ALL_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV, COOKIE_ENV, RETURN_URL_ENV,
@@ -128,7 +128,7 @@ _LABEL_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 _INDEX_RE = re.compile(r"[0-9]{1,2}")
 _PCT_MALFORMED = re.compile(r"%(?![0-9A-Fa-f]{2})")   # 뒤에 16진수 두 자리가 없는 %
 SID_MASK = "(session value)"
-# 로그 한 줄을 깨거나 숨은 글자를 넣을 수 있는 문자 종류. 모두 ?로 바꾼다
+# 로그 한 줄을 깨거나 숨은 문자를 넣을 수 있는 문자 종류. 모두 ?로 바꾼다
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
 # 서블릿 컨테이너가 스스로 붙이는 1바이트 charset. 어떤 바이트든 읽혀서 한글이 깨지므로 선언되어 있어도 쓰지 않는다
 SINGLE_BYTE_DEFAULTS = frozenset({"iso8859-1", "ascii", "cp1252"})
@@ -144,6 +144,7 @@ def valid_sid(value: str | None) -> bool:
 
 
 def _env(environ: Mapping[str, str], name: str) -> str:
+    """환경 변수 값을 앞뒤 공백 없이 반환한다. 값이 없거나 공백뿐이면 빈 문자열이고, 설정하지 않은 것으로 본다."""
     return (environ.get(name) or "").strip()
 
 
@@ -289,7 +290,7 @@ class SsoSettings:
                    user_line_off=user_line_off, person_item=person_item)
 
     def url(self, path: str) -> str:
-        """SSO 기본 주소 뒤에 경로를 붙인 주소를 반환한다."""
+        """SSO 서버에 보낼 요청의 전체 주소를 만든다. 설정한 기본 주소 뒤에 경로를 붙인다."""
         return _join(self.base_url, path)
 
     def login_address(self, return_url: str) -> str:
@@ -327,7 +328,8 @@ class SsoAnswer:
         return len(text.split(",")) if text else 0
 
     def reason(self) -> str:
-        """판정이 unavailable일 때 운영자 로그에 남길 이유를 반환한다."""
+        """SSO 서버의 답으로 로그인을 확인하지 못했을 때 운영자 로그에 남길 이유를 짧게 만든다.
+        연결 실패, 200이 아닌 상태 코드, 빈 본문, HTML 본문을 구분한다. 답의 내용은 개인 정보일 수 있어 넣지 않는다."""
         if self.error:
             return f"transport={self.error}"
         if self.status != 200:
@@ -337,7 +339,7 @@ class SsoAnswer:
 
 
 def judge(answer: SsoAnswer, reject_word: str = DEFAULT_REJECT_WORD) -> str:
-    """validcheck 답을 판정한다. valid, invalid, unavailable 중 하나를 반환한다.
+    """validcheck 답으로 로그인한 세션인지 판단한다. valid, invalid, unavailable 중 하나를 반환한다.
     - 거절 단어(대소문자 무시)면 invalid다
     - 200이고 첫 항목이 비지 않았고 마크업이 아니면 valid다
     - 그 밖의 답(다른 상태 코드, 빈 본문, HTML, 연결 실패)은 unavailable이다"""
@@ -354,8 +356,8 @@ def judge(answer: SsoAnswer, reject_word: str = DEFAULT_REJECT_WORD) -> str:
 
 
 def _answer_items(answer: SsoAnswer) -> list[str]:
-    """답 본문을 글자로 읽어 쉼표 항목으로 나눈다. UTF-8, 선언된 charset, CP949 순으로 읽는다.
-    선언된 charset이 컨테이너 기본값 같은 1바이트 charset이면 건너뛴다. 모두 안 되면 깨진 글자를 바꿔 읽는다."""
+    """답 본문을 문자열로 읽어 쉼표 항목으로 나눈다. UTF-8, 선언된 charset, CP949 순으로 읽는다.
+    선언된 charset이 컨테이너 기본값 같은 1바이트 charset이면 건너뛴다. 모두 안 되면 깨진 문자를 바꿔 읽는다."""
     text = None
     for enc in ("utf-8", _declared_charset(answer.charset), "cp949"):
         if not enc:
@@ -373,6 +375,9 @@ def _answer_items(answer: SsoAnswer) -> list[str]:
 
 
 def _declared_charset(name: str | None) -> str | None:
+    """SSO 서버가 응답 헤더에 선언한 charset을 본문을 읽을 때 써도 되면 그대로 반환한다.
+    None이면 선언이 없거나, 모르는 이름이거나, 서버가 기본값으로 붙이는 1바이트 charset이다.
+    1바이트 charset으로는 한글이 오류 없이 깨진 문자로 읽히므로 쓰지 않는다."""
     if not name:
         return None
     try:
@@ -382,6 +387,8 @@ def _declared_charset(name: str | None) -> str | None:
 
 
 def _clean_value(value: str) -> str:
+    """SSO 답에서 온 값을 로그 한 줄에 안전하게 쓸 수 있게 만든다.
+    줄바꿈 같은 제어 문자와 숨은 문자는 ?로 바꾸고, 너무 긴 값은 자른다."""
     out = "".join("?" if unicodedata.category(ch) in _UNSAFE_CATEGORIES else ch for ch in value)
     return out if len(out) <= MAX_USER_VALUE else out[:MAX_USER_VALUE] + "…"
 
@@ -402,19 +409,22 @@ def _percent_decode(item: str) -> str:
 
 
 def _mask_sid(text: str, sid: str | None) -> str:
-    # 세션 값이 값 안에 섞여 와도 로그에는 남기지 않는다
+    """로그에 쓸 값에 세션 값이 섞여 있으면 가림 표시로 바꾼다. 세션 값을 아는 사람은 그 사람으로 로그인할 수 있다.
+    ``sid``가 없으면 가릴 것이 없으므로 그대로 반환한다."""
     if not sid:
         return text
     return SID_MASK if text == sid else text.replace(sid, SID_MASK)
 
 
 def _user_value(item: str, sid: str | None, label: str | None = None) -> str:
+    """SSO 답의 항목 하나를 로그인 로그에 쓸 값으로 만든다. 퍼센트 인코딩을 풀고 세션 값을 가린다.
+    ``label``을 주면 값 앞에 붙은 ``이름=``을 뗀다. 항목이 비었으면 ``(empty)``를 반환한다."""
     item = item.strip().lstrip("\ufeff").strip()
     if label is not None:
         named = re.match(rf"{re.escape(label)}\s*[=:]", item, re.IGNORECASE)
         if named:
             item = item[named.end():].strip()
-    # 세션 값은 받은 글자에서 한 번, 퍼센트 인코딩을 푼 뒤에 한 번 더 가린다
+    # 세션 값은 받은 문자열에서 한 번, 퍼센트 인코딩을 푼 뒤에 한 번 더 가린다
     value = _mask_sid(_percent_decode(_mask_sid(item, sid)), sid)
     if not value:
         return "(empty)"
@@ -422,7 +432,7 @@ def _user_value(item: str, sid: str | None, label: str | None = None) -> str:
 
 
 def all_user_info(answer: SsoAnswer, sid: str | None = None) -> list[tuple[str, str]]:
-    """validcheck 답에서 판정 항목 뒤의 모든 항목을 (번호, 값) 목록으로 꺼낸다. 예외를 던지지 않는다.
+    """validcheck 답에서 결과 항목 뒤의 모든 항목을 (번호, 값) 목록으로 꺼낸다. 예외를 던지지 않는다.
     - 앞에서부터 32개까지만 꺼낸다
     - 항목은 이름이 붙어 있어도 통째로 쓴다
     - 비었으면 `(empty)`, 세션 값은 `(session value)`로 쓴다
@@ -516,6 +526,7 @@ class SsoClient:
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _get_client(self) -> httpx.AsyncClient:
+        """SSO 서버에 요청을 보낼 HTTP 클라이언트를 반환한다. 한 번 만든 것을 계속 쓰고, 이벤트 루프가 바뀌면 새로 만든다."""
         loop = asyncio.get_running_loop()
         if self._client is None or self._loop is not loop:
             # 받은 Set-Cookie를 다음 사람의 요청에 붙이지 않도록 아무것도 저장하지 않는 쿠키 저장소를 쓴다
@@ -544,21 +555,23 @@ class SsoClient:
                     if len(body) >= MAX_BODY:
                         break
                 return SsoAnswer(resp.status_code, bytes(body[:MAX_BODY]), charset=_known_charset(resp))
-        except Exception as e:  # noqa: BLE001 - 연결 실패는 판정 unavailable이다. 예외 문장은 남기지 않는다
+        except Exception as e:  # noqa: BLE001 - 연결 실패는 unavailable로 본다. 예외 문장은 남기지 않는다
             return SsoAnswer(None, b"", transport_reason(e))
 
     async def valid_check(self, sid: str) -> SsoAnswer:
-        """validcheck를 보낸다(기본 주소 + ``SBMIG_SSO_VALID_PATH``)."""
+        """이 세션 값이 로그인한 세션인지 SSO 서버에 확인하고 받은 답을 그대로 반환한다. 답은 ``judge``가 해석한다.
+        주소는 기본 주소 뒤에 ``SBMIG_SSO_VALID_PATH``를 붙인 것이다."""
         return await self._post(self.settings.valid_path, sid)
 
     async def login_check(self, sid: str) -> SsoAnswer:
-        """logincheck를 보낸다(기본 주소 + ``SBMIG_SSO_LOGIN_PATH``). 경로가 없으면 보내지 않는다."""
+        """SSO 서버의 logincheck에 세션 값을 보내고 답을 그대로 반환한다. 운영자가 설정을 점검하는 명령에서만 쓴다.
+        ``SBMIG_SSO_LOGIN_PATH``가 없으면 보내지 않고, 오류가 ``not-configured``인 답을 반환한다."""
         if not self.settings.login_path:
             return SsoAnswer(None, b"", "not-configured")
         return await self._post(self.settings.login_path, sid)
 
     async def aclose(self) -> None:
-        """열린 httpx 클라이언트를 닫는다."""
+        """웹 서버나 점검 명령이 끝날 때 SSO 서버와의 연결을 닫는다. 연 적이 없으면 아무것도 하지 않고, 닫지 못해도 예외를 던지지 않는다."""
         client, self._client, self._loop = self._client, None, None
         if client is not None:
             try:
@@ -580,11 +593,12 @@ def _known_charset(resp: httpx.Response) -> str | None:
 
 
 def _sid_key(sid: str) -> str:
+    """확인 결과를 기억할 때 쓸 키를 만든다. 세션 값을 그대로 메모리에 두지 않으려고 해시로 바꾼다."""
     return hashlib.sha256(sid.encode("utf-8")).hexdigest()
 
 
 class SsoChecker:
-    """세션 값의 판정을 기억하고 같은 값의 동시 확인을 한 번으로 묶는 클래스. 첫 통과 전에 대조 확인을 한다.
+    """세션 값의 확인 결과를 기억하고 같은 값의 동시 확인을 한 번으로 묶는 클래스. 첫 통과 전에 대조 확인을 한다.
 
     `clock` is a seam for tests (monotonic seconds)."""
 
@@ -593,8 +607,8 @@ class SsoChecker:
         self.settings = settings
         self.client = client
         self.clock = clock
-        self.with_person = with_person              # 참이면 valid 판정과 함께 사람 id를 꺼내 기억한다
-        # 세션 값의 sha256마다 (판정, 만료 시각, 사람 id, 사람 id가 없는 이유)를 기억한다
+        self.with_person = with_person              # 참이면 valid 결과와 함께 사람 id를 꺼내 기억한다
+        # 세션 값의 sha256마다 (결과, 만료 시각, 사람 id, 사람 id가 없는 이유)를 기억한다
         self._cache: OrderedDict[str, tuple[str, float, str | None, str]] = OrderedDict()
         self._inflight: dict[str, asyncio.Future] = {}
         self._control_ok = not settings.self_check
@@ -605,12 +619,12 @@ class SsoChecker:
         self.remote_calls = 0
 
     async def verdict(self, sid: str) -> str:
-        """세션 값 하나를 판정한다. 기억한 판정이 있으면 SSO 서버에 묻지 않는다."""
+        """세션 값 하나를 확인해서 결과를 반환한다. 기억한 결과가 있으면 SSO 서버에 요청하지 않는다."""
         return (await self.check(sid))[0]
 
     async def check(self, sid: str) -> tuple[str, str | None, str]:
-        """세션 값 하나를 판정하고 (판정, 사람 id, 사람 id가 없는 이유)를 반환한다.
-        사람 id는 ``with_person``이 참이고 판정이 valid일 때만 있다. 판정과 같은 기간 동안 기억한다."""
+        """세션 값 하나를 확인하고 (결과, 사람 id, 사람 id가 없는 이유)를 반환한다.
+        사람 id는 ``with_person``이 참이고 결과가 valid일 때만 있다. 결과와 같은 기간 동안 기억한다."""
         if not valid_sid(sid):
             return INVALID, None, ""
         key = _sid_key(sid)
@@ -633,6 +647,10 @@ class SsoChecker:
             return UNAVAILABLE, None, ""
 
     async def _check(self, key: str, sid: str) -> tuple[str, str | None, str]:
+        """세션 값 하나를 SSO 서버에 실제로 확인하고 결과를 기억한다. 기억한 결과가 없을 때만 호출한다.
+        (결과, 사람 id, 사람 id가 없는 이유)를 반환한다.
+        SSO 서버가 모르는 세션을 거절하는지 아직 확인하지 못했으면, 통과라는 답도 unavailable로 바꾼다.
+        설정에서 그 확인을 껐으면 통과라는 답을 그대로 믿는다."""
         self.remote_calls += 1
         answer = await self.client.valid_check(sid)
         v = judge(answer, self.settings.reject_word)
@@ -653,7 +671,8 @@ class SsoChecker:
         return v, person, problem
 
     def _note_user(self, key: str, sid: str, answer: SsoAnswer) -> None:
-        # 세션 값마다 프로세스에서 한 번만 남긴다. 실패해도 판정은 그대로 valid다
+        """로그인한 사람의 정보를 운영자 로그에 한 줄 남긴다. 어떤 항목을 쓸지는 설정을 따르고, 없으면 받은 항목을 차례로 쓴다.
+        세션마다 한 번만 남긴다. 항목을 읽지 못해도 로그인은 그대로 통과한다."""
         if key in self._users_logged:
             return
         try:
@@ -675,6 +694,10 @@ class SsoChecker:
         self._users_logged[key] = None
 
     def _store(self, key: str, v: str, person: str | None = None, problem: str = "") -> None:
+        """확인 결과를 얼마 동안 기억해서 요청마다 SSO 서버에 확인하지 않게 한다.
+        통과는 설정한 시간만큼 기억한다. 그동안은 SSO에서 로그아웃한 세션도 통과한다.
+        거절도 설정한 시간만큼 기억하지만 ``INVALID_TTL_MAX_S``초를 넘지 않는다.
+        unavailable은 기억하지 않아 다음 요청에서 다시 확인한다. 설정한 시간이 0이면 아무것도 기억하지 않는다."""
         ttl = {VALID: self.settings.recheck_seconds,
                INVALID: min(self.settings.recheck_seconds, INVALID_TTL_MAX_S)}.get(v, 0)
         if ttl <= 0:
@@ -689,6 +712,7 @@ class SsoChecker:
         self._cache.move_to_end(key)
 
     def _note_unavailable(self, reason: str) -> None:
+        """SSO 서버로 로그인을 확인하지 못한 이유를 경고 로그에 남긴다. 장애 중에 로그가 넘치지 않게 일정 시간에 한 번만 남긴다."""
         now = self.clock()
         if now - self._unavailable_logged >= UNAVAILABLE_LOG_S:
             self._unavailable_logged = now
@@ -696,6 +720,10 @@ class SsoChecker:
                         "(this line repeats at most every %d s)", reason, int(UNAVAILABLE_LOG_S))
 
     async def _control_passed(self) -> bool:
+        """SSO 서버가 모르는 세션을 거절한다는 것이 확인되었으면 True를 반환한다. 첫 로그인을 통과시키기 전에 확인한다.
+        아무 값에나 통과라고 답하는 주소가 설정되면 누구나 들어올 수 있기 때문이다.
+        설정에서 이 확인을 껐으면 확인하지 않고 True를 반환한다.
+        한 번 통과하면 다시 확인하지 않는다. 실패하면 ``CONTROL_RETRY_S``초 뒤에 다시 확인하고, 그동안은 False다."""
         if self._control_ok:
             return True
         loop = asyncio.get_running_loop()
@@ -713,6 +741,9 @@ class SsoChecker:
             return False
 
     async def _run_control(self) -> bool:
+        """임의로 만든 세션 값을 SSO 서버에 보내 거절하는지 확인한다. 거절하면 True다.
+        통과라고 답하거나 답을 확인하지 못하면 경고를 남기고 False를 반환한다.
+        이때는 다음 확인이 통과할 때까지 새로 확인하는 세션을 통과시키지 않는다."""
         self.remote_calls += 1
         answer = await self.client.valid_check(secrets.token_urlsafe(24))
         v = judge(answer, self.settings.reject_word)
@@ -761,6 +792,8 @@ def _parse_cookies(raw: str) -> dict[str, str]:
 
 
 def _safe_names(names: list[str]) -> list[str]:
+    """SSO에서 돌아온 요청의 폼과 쿼리에 있던 이름을 로그에 쓸 수 있게 정리한다. 값은 쓰지 않는다.
+    안전하지 않은 문자는 _로 바꾸고, 긴 이름은 자르고, 중복을 빼고, 정해진 개수까지만 남긴다."""
     out: list[str] = []
     for n in names:
         s = _NAME_SAFE.sub("_", n)[:MAX_NAME_LEN]
@@ -772,7 +805,8 @@ def _safe_names(names: list[str]) -> list[str]:
 
 
 def _set_own_cookie(sid: str, secure: bool) -> tuple[bytes, bytes]:
-    # SimpleCookie는 '=' 같은 문자를 따옴표로 감싸므로 헤더를 직접 쓴다. 세션 값은 쿠키 문자만 들어 있다
+    """폼이나 쿼리로 받은 세션 값을 우리 쪽 세션 쿠키로 저장하는 응답 헤더를 만든다. 다음 요청부터 이 쿠키로 확인한다.
+    SimpleCookie는 '=' 같은 문자를 따옴표로 감싸므로 헤더를 직접 쓴다. 세션 값에는 쿠키에 쓸 수 있는 문자만 들어 있다."""
     value = f"{OWN_COOKIE}={sid}; HttpOnly; Path=/; SameSite=Lax" + ("; Secure" if secure else "")
     return b"set-cookie", value.encode("latin-1")
 
@@ -884,6 +918,8 @@ class SsoGuard:
         return Response(status_code=303, headers={"Location": path + (f"?{rest}" if rest else ""), **NO_STORE})
 
     def _return_url(self, scope: Scope, req: Request) -> str | None:
+        """SSO 로그인이 끝난 뒤 브라우저가 돌아올 주소를 정한다. 설정이 있으면 그것을, 없으면 요청의 Host로 만든 주소를 쓴다.
+        None이면 Host가 호스트 이름의 형식이 아니다. 다른 곳으로 보내는 주소가 될 수 있어 쓰지 않는다."""
         if self.settings.return_url:
             return self.settings.return_url
         host = req.headers.get("host", "")
@@ -893,6 +929,8 @@ class SsoGuard:
         return f"{scheme}://{host}{VALID_PATH}"
 
     def _to_login(self, scope: Scope, req: Request) -> Response:
+        """로그인하지 않은 사람을 SSO 로그인 화면으로 보내는 응답을 만든다.
+        돌아올 주소를 정할 수 없으면 보내지 않고 400 안내 화면을 반환한다."""
         back = self._return_url(scope, req)
         if back is None:
             log.warning("sso: the request's Host header is not a plain host name: 400 page (set %s to avoid "
@@ -901,17 +939,22 @@ class SsoGuard:
         return Response(status_code=303, headers={"Location": self.settings.login_address(back), **NO_STORE})
 
     def _secure(self, scope: Scope) -> bool:
+        """사용자가 https로 접속하는 서버면 True를 반환한다. 세션 쿠키에 ``Secure``를 붙일지 정할 때 쓴다.
+        앞단 프록시가 https를 풀어서 넘기면 요청만으로는 알 수 없다. 그래서 설정한 돌아올 주소가 있으면 그것으로 정한다."""
         if self.settings.return_url:
             return urlsplit(self.settings.return_url).scheme.lower() == "https"
         return scope.get("scheme") == "https"
 
     def _client_key(self, req: Request) -> str:
-        # 앞단 프록시 뒤에서는 모두 같은 주소로 보이므로 X-Forwarded-For의 첫 값도 함께 쓴다
+        """로그인에 거듭 실패하는 브라우저를 구분할 키를 만든다.
+        앞단 프록시 뒤에서는 모두 같은 주소로 보이므로 X-Forwarded-For의 첫 값도 함께 쓴다."""
         client = req.client.host if req.client else "-"
         fwd = req.headers.get("x-forwarded-for", "").split(",")[0].strip()[:64]
         return f"{client}|{fwd}"
 
     def _failure_count(self, key: str) -> int:
+        """SSO에서 돌아왔지만 통과하지 못한 횟수에 이번 실패를 더하고, 최근 ``LOOP_WINDOW_S``초 안의 횟수를 반환한다.
+        횟수가 한도가 되면 로그인 화면으로 다시 보내지 않는다. 두 서버 사이를 끝없이 오가는 것을 막는다."""
         now = self.checker.clock()
         times = self._failures.get(key)
         if times is None:
@@ -928,6 +971,8 @@ class SsoGuard:
         return len(times)
 
     async def _read_form(self, receive: Receive) -> tuple[list[tuple[str, str]], str]:
+        """SSO가 돌려보낸 POST 요청의 폼을 읽어 ((이름, 값) 목록, 로그에 붙일 메모)를 반환한다.
+        본문이 너무 크거나 폼으로 읽을 수 없으면 목록은 비고 메모에 이유가 있다. 이때는 폼에 세션 값이 없는 것으로 본다."""
         body = bytearray()
         too_big = False
         while True:
@@ -951,6 +996,11 @@ class SsoGuard:
         return pairs, ""
 
     async def _valid(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """SSO 로그인을 마친 브라우저가 돌아오는 주소(``/valid``)를 처리한다. 쿠키, 폼, 쿼리에서 세션 값을 찾아 확인한다.
+        - 통과하면 첫 화면으로 보낸다. 세션 값이 쿠키로 오지 않았으면 쿠키로 저장한다
+        - SSO 서버로 확인하지 못했으면 503 안내 화면을 보낸다
+        - 거절되거나 쓸 수 있는 세션 값이 없으면 로그인 화면으로 다시 보내고, 거듭 실패하면 403 안내 화면에서 멈춘다
+        - GET과 POST가 아닌 요청은 405로 거절한다"""
         req = Request(scope)
         method = req.method
         if method not in ("GET", "POST"):
@@ -1010,6 +1060,7 @@ class SsoGuard:
 
 class _HideValidQuery(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        """접근 로그 한 줄에서 ``/valid`` 뒤의 쿼리를 가림 표시로 바꾼다. 줄은 버리지 않으므로 언제나 True를 반환한다."""
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) \
                 and args[2].startswith(VALID_PATH + "?"):
@@ -1043,6 +1094,8 @@ def settings_lines(environ: Mapping[str, str] | None = None) -> list[str]:
 
 async def _probe_async(settings: SsoSettings, login: bool,
                        transport: httpx.AsyncBaseTransport | None) -> tuple[list[str], int]:
+    """운영자가 SSO 설정을 점검하는 명령(``sbmig sso-probe``)의 본체다. 임의의 세션 값을 보내 서버가 거절하는지 확인한다.
+    (화면에 출력할 줄, 종료 코드)를 반환한다. 0이면 서버가 모르는 세션을 거절한 것이고, 1이면 거절을 확인하지 못한 것이다."""
     client = SsoClient(settings, transport=transport)
     lines: list[str] = [f"ca bundle: {settings.ca_source}"]
     try:

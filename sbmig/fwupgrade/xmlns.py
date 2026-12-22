@@ -25,13 +25,15 @@ _URI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:[^\s\"'<>&\\{}|^`]+$")
 
 
 def _kinds(rules) -> dict[str, str]:
+    """이름공간이 필요한 루트 요소와 이름공간 끝에 붙일 단어의 짝을 규칙에서 읽는다. 규칙에 없으면 기본 짝을 쓴다."""
     kinds = rules.get("xmlns.kinds", {}) if rules is not None else {}
     return {str(k): str(v) for k, v in (kinds or {}).items()} or {"service": "service", "queryMap": "query"}
 
 
 def missing_namespace(data: bytes, rules) -> str:
-    """루트 요소가 ``service`` 또는 ``queryMap``이고 기본 이름공간이 없으면 그 종류(service, query)를 반환한다.
-    그런 파일이 아니거나 읽지 못하면 빈 문자열을 반환한다."""
+    """사내 프레임워크의 서비스 XML이나 SQL XML인데 기본 이름공간이 없으면 그 종류를 반환한다.
+    종류는 이름공간 주소의 끝에 붙일 단어다. 규칙이 다르게 정하지 않으면 ``service``나 ``query``다.
+    빈 문자열이면 할 일이 없다. 이름공간이 이미 있거나, 다른 파일이거나, 읽지 못한 파일이다."""
     doc, _problem = parse_xml(data, rules)
     if doc is None:
         return ""

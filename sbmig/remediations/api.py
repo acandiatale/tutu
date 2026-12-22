@@ -86,11 +86,14 @@ async def _json_body(request: Request) -> dict[str, Any]:
 
 
 def _store(request: Request) -> Any:
-    # 등록자 기록이 꺼져 있으면 None이다. 이때 라우트는 예전과 똑같이 동작한다
+    """누가 어떤 실행을 등록했는지 기록하는 저장소를 반환한다.
+    등록자 기록이 꺼져 있으면 None이다. 이때 라우트는 사람을 가리지 않고 모든 실행을 다룬다."""
     return getattr(request.app.state, "registrants", None)
 
 
 def _person(request: Request) -> str | None:
+    """이 요청을 보낸 로그인한 사람의 식별 값을 반환한다. 미들웨어가 요청에 넣어 둔 값이다.
+    누구인지 모르면 None이다. 등록자 기록이 켜져 있으면 라우트가 이 요청을 거부한다."""
     from sbmig.web.registrants import PERSON_SCOPE_KEY
     person = request.scope.get(PERSON_SCOPE_KEY)
     return person if isinstance(person, str) and person else None
@@ -109,6 +112,7 @@ def no_person() -> Response:
 
 
 def _takes(fn: Any, name: str) -> bool:
+    """관리자 객체의 함수가 ``name`` 인자를 받으면 True를 반환한다. 등록자 관련 인자를 넘겨도 되는지 미리 확인한다."""
     from sbmig.loop.callee import takes_keyword    # 등록자 기록이 켜져 있을 때만 읽는다
     return takes_keyword(fn, name)
 

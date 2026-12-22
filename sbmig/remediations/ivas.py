@@ -291,6 +291,9 @@ class _MultipartStream:
         return self._hash.hexdigest()
 
     def read(self, n: int = -1) -> bytes:
+        """업로드 본문의 다음 조각을 반환한다. HTTP 클라이언트가 파일 객체처럼 호출한다. 끝이면 빈 바이트다.
+        읽는 동안 실제로 보낸 파일의 크기와 해시를 함께 계산한다.
+        보내는 도중 파일이 짧아졌으면 잘린 파일이 올라가지 않도록 OSError를 던진다."""
         total = len(self)
         if n is None or n < 0:
             n = total - self._pos
@@ -367,7 +370,8 @@ def _is_int(v: Any) -> bool:
 
 # ---------------------------------------------------------------------------- 조치 구분 코드
 def normalize_action(code: Any) -> str:
-    """조치 구분 코드의 앞뒤 공백을 지우고 대문자로 바꾼다. 문자열이 아니면 빈 문자열을 반환한다."""
+    """점검 결과의 조치 구분 코드를 비교하기 쉽게 앞뒤 공백을 지우고 대문자로 바꾼다.
+    문자열이 아니면 빈 문자열이다. 조치 구분이 없는 취약점과 같게 다룬다."""
     return code.strip().upper() if isinstance(code, str) else ""
 
 
@@ -561,6 +565,9 @@ class IvasHttpClient:
 
     # ---- 재시도하는 GET ------------------------------------------------
     def _get_json(self, segments: tuple[Any, ...], params: dict[str, Any] | None = None) -> Any:
+        """취약점 점검 시스템의 조회 주소를 GET으로 호출해 JSON을 반환한다. 토큰이 없거나 만료됐으면 로그인한다.
+        네트워크 오류, 429, 5xx는 정해진 횟수까지 다시 시도한다.
+        횟수를 다 썼거나 그 밖의 오류면 ``IvasError``를 던진다. 읽지 못한 결과를 취약점 0건으로 보지 않기 위해서다."""
         url = self._url(*segments)
         where = "/" + "/".join(str(s) for s in segments)
         relogged = False
@@ -820,6 +827,8 @@ def _text(d: Any, key: str) -> str:
 
 
 def _library_finding(item: Any) -> Finding | None:
+    """점검 결과의 라이브러리 취약점 한 행을 ``Finding``으로 바꾼다.
+    형식이 다르거나 ID가 없어 읽을 수 없는 행이면 None이고, 호출한 쪽은 그 검사를 믿을 수 없는 것(미완료)으로 기록한다."""
     if not isinstance(item, dict) or not _scalar_id(item.get("id")):
         return None
     lib = item.get("library") if isinstance(item.get("library"), dict) else {}
@@ -957,6 +966,8 @@ def _file_component_id(item: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _file_finding(item: Any, kind: str) -> Finding | None:
+    """점검 결과의 파일 컴포넌트 한 행을 ``Finding``으로 바꾼다. ``kind``는 확정과 후보를 구분하는 값이다.
+    형식이 다르거나 ID나 컴포넌트 ID가 없으면 None이고, 호출한 쪽은 읽을 수 없는 행이 있었다고 기록한다."""
     if not isinstance(item, dict) or not _scalar_id(item.get("id")):
         return None
     comp_id, _where = _file_component_id(item)

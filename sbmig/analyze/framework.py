@@ -143,6 +143,8 @@ def detect_framework(ws: Any, cfg: Any, poms: list, bundled_jars: list,
 
 
 def _reach(profile: Any, start: str) -> set[str]:
+    """``start`` pom에서 ``<modules>``를 끝까지 따라가 만나는 pom 경로를 모두 반환한다. ``start``도 들어간다.
+    루트 집계 pom 하나로 모든 서비스를 빌드할 수 있는지 확인할 때 쓴다."""
     by_path = {p.path: p for p in profile.poms}
     seen: set[str] = set()
     todo = [start]
@@ -425,16 +427,19 @@ _UPGRADE_HEAD_RE = re.compile(r"^.{1,200}? 프레임워크 프로젝트입니다
 
 
 def _upgrade_head(use: FrameworkUse) -> str:
+    """업그레이드 방식 인수인계 줄의 첫 문장을 만든다. 어떤 프레임워크를 무엇을 보고 찾았는지 알린다."""
     who = f"{use.name} 프레임워크 프로젝트" if use.name else "사내 프레임워크 프로젝트"
     return f"{who}입니다({_ko_desc(list(use.evidence))})."
 
 
 def _upgrade_loop(use: FrameworkUse, forms: tuple[str, str]) -> str:
+    """빌드 오류를 자동으로 고치는지 알리는 문장을 고른다. ``forms``는 (켜짐, 꺼짐) 순서의 문장이다."""
     return forms[0] if use.fix_loop else forms[1]
 
 
 def is_planned_upgrade_line(line: str) -> bool:
     """분석 때 쓴 업그레이드 방식 실행의 프레임워크 인수인계 줄(``framework_followup``)이면 True를 반환한다.
+    그 줄은 업그레이드하기 전에 쓴 예정 문장이다. 보고서가 이 줄을 찾아 실제 결과를 말하는 문장으로 바꾼다.
 
     Exact: `<head>. <UPGRADE_PLANNED_BODY> <one of UPGRADE_LOOP_PLANNED>`, the head being the line's own
     `<name> 프레임워크 프로젝트입니다(<evidence>).` (the report replaces it once the outcome is known: `docs/FW-UPGRADE.md` section 11)."""

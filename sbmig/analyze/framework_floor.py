@@ -79,7 +79,8 @@ class FloorItem:
 
     @property
     def readable(self) -> bool:
-        """판단에 쓸 수 있는 버전이면 True를 반환한다."""
+        """판단에 쓸 수 있는 버전이면 True를 반환한다.
+        버전 글을 숫자로 읽을 수 없거나 pom 밖에서 버전이 바뀔 수 있으면(``why``) False다."""
         return not self.why and _parts(self.version) is not None
 
     def journal(self) -> dict[str, Any]:
@@ -134,6 +135,8 @@ class FloorResult:
 
 
 def _lowest(items: list[FloorItem]) -> FloorItem | None:
+    """버전이 가장 낮은 항목을 반환한다. 거부 사유와 로그에 프로젝트의 프레임워크 버전으로 보여 준다.
+    자릿수가 다른 버전은 뒤를 0으로 채워 비교한다. 읽을 수 있는 버전이 하나도 없으면 None이다."""
     known = [i for i in items if i.readable]
     if not known:
         return None
@@ -176,10 +179,13 @@ def judge(items: Iterable[FloorItem], floor: str, checked: str) -> FloorResult:
 
 # ------------------------------------------------------------------ 근거 모으기
 def _tree_keys(poms: Iterable[Any]) -> set[str]:
+    """프로젝트 안에 있는 pom들의 ``groupId:artifactId``를 반환한다. 프로젝트 자신의 모듈은 판단에서 빼려고 쓴다."""
     return {f"{p.group_id}:{p.artifact_id}" for p in poms if getattr(p, "group_id", None) and getattr(p, "artifact_id", None)}
 
 
 def _applies(e: Any, fw: Any) -> bool:
+    """찾은 프레임워크 아티팩트를 버전 판단에 쓸지 정한다.
+    다른 라이브러리가 끌어온 것(transitive)은 ``framework.transitive`` 설정이 ``apply``일 때만 쓴다."""
     return e.source != "transitive" or getattr(fw, "transitive", "apply") == "apply"
 
 
@@ -275,6 +281,7 @@ def _module_of(e: Any, paths: set[str], poms: list[Any], in_build: set[str]) -> 
 
 
 def _module_path(p: Any, m: str) -> str:
+    """``<module>`` 원문을 프로젝트 기준의 pom 경로로 바꾼다. 폴더를 썼으면 그 안의 ``pom.xml``이다."""
     base = posixpath.dirname(p.path.replace("\\", "/"))
     target = posixpath.normpath(posixpath.join(base or ".", m.strip().replace("\\", "/").rstrip("/")))
     if not target.endswith(".xml"):
@@ -283,6 +290,8 @@ def _module_path(p: Any, m: str) -> str:
 
 
 def _reach(starts: list[Any], by_path: dict[str, Any]) -> list[Any]:
+    """``starts``의 pom에서 ``<modules>``를 끝까지 따라가 만나는 pom을 모두 반환한다. ``starts``도 들어간다.
+    실제로 빌드되는 pom만 버전 판단에 쓰려고 접수가 호출한다. 프로젝트에 없는 모듈은 건너뛴다."""
     out: list[Any] = []
     seen: set[str] = set()
     stack = list(starts)
@@ -558,7 +567,8 @@ def unknown_followup(res: FloorResult, name: str) -> str:
 
 
 def log_line(res: FloorResult, name: str) -> str:
-    """판단 결과를 로그 한 줄로 만든다."""
+    """판단 결과를 로그 한 줄로 만든다.
+    프로젝트가 왜 거부되거나 통과했는지 로그만 보고 알 수 있게 결과, 가장 낮은 버전, 지원 하한, 근거 항목을 담는다."""
     items = ", ".join(i.text() for i in res.items[:LINE_ITEMS]) or "none"
     return (f"framework floor ({res.checked}): {res.result} — {name_en(name)} framework, lowest "
             f"{res.lowest or 'unknown'}, supported from {res.floor} (items: {items})")

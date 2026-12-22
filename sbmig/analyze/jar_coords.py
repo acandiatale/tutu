@@ -164,7 +164,9 @@ def _version_run(text: str) -> str:
 
 
 def _split_at_dash(bare: str) -> tuple[str, str]:
-    """파일 이름을 뒤에 숫자가 오는 `-`나 `_`에서 나눈다. 그런 자리가 없으면 버전은 빈 문자열이다."""
+    """확장자를 뗀 jar 이름을 뒤에 숫자가 오는 `-`나 `_`에서 (이름, 버전)으로 나눈다.
+    나눌 곳이 여럿이면 앞에서부터 보고, 다음 경계까지의 조각이 버전으로 보이는 곳에서 나눈다. 없으면 마지막 경계다.
+    나눌 곳이 없으면 버전은 빈 문자열이다. 이때 호출하는 쪽은 `.`에서 나눌 수 있는지 다시 본다."""
     bounds = [m.start() for m in _BOUNDARY_RE.finditer(bare)]
     for i, b in enumerate(bounds):
         if b == 0:
@@ -499,7 +501,8 @@ def parse_central_search(text: str) -> tuple[str, str, str] | None:
 
 
 def _first(names: list[str]) -> str:
-    """항목 이름 앞의 셋을 길이를 줄여 ``(a, b, c, …)`` 꼴로 반환한다. 없으면 빈 문자열을 반환한다."""
+    """항목 이름 앞의 셋을 길이를 줄여 ``(a, b, c, …)`` 꼴로 반환한다.
+    두 jar의 내용이 다르다고 알리는 문장에서 개수 뒤에 예로 붙인다. 항목이 없으면 빈 문자열이라 개수만 남는다."""
     if not names:
         return ""
     shown = [n if len(n) <= ENTRY_NAME_SHOWN else n[:ENTRY_NAME_SHOWN] + "…" for n in names[:3]]
@@ -516,6 +519,8 @@ def valid_coordinate(value: str, *, version: bool = False) -> bool:
 
 
 def _valid_gav(g: str, a: str, v: str) -> bool:
+    """groupId, artifactId, 버전이 모두 Maven 좌표로 쓸 수 있는 문자열이면 True를 반환한다.
+    jar 안의 정보나 저장소 응답에서 읽은 값은 pom에 쓰기 전에 이 검사를 거친다."""
     return valid_coordinate(g) and valid_coordinate(a) and valid_coordinate(v, version=True)
 
 
@@ -525,7 +530,8 @@ def _count(n: int) -> str:
 
 
 def central_name_search_url(name: str) -> str:
-    """Maven Central에서 artifactId가 ``name``인 라이브러리를 찾는 검색 URL을 만든다."""
+    """Maven Central에서 artifactId가 ``name``인 라이브러리를 찾는 검색 URL을 만든다.
+    좌표를 모르는 jar를 파일 이름으로 찾을 때 쓴다."""
     return CENTRAL_NAME_SEARCH.format(name=urllib.parse.quote(name, safe=""), rows=NAME_SEARCH_ROWS)
 
 
@@ -803,11 +809,15 @@ class Sha1Lookup:
             return None
 
     def _caps(self) -> Any:
+        """두 jar의 내용을 비교하려고 압축을 풀 때 쓰는 크기 상한을 만든다. 넘는 jar는 비교하지 않는다."""
         from .packaged import Caps
         return Caps(archive_bytes=self.max_jar_bytes, entry_bytes=self.max_jar_bytes,
                     total_read_bytes=self.max_jar_bytes * COMPARE_READ_FACTOR)
 
     def _find_by_name(self, name: str, version: str, data: bytes | None) -> tuple[str, str, str] | None:
+        """:meth:`find_by_name`의 본체. 이름 검색 -> 버전 확인 -> 저장소 jar와 내용 비교 순서로 좁힌다.
+        어느 단계든 확실하지 않으면 멈추고 None을 반환한다. 멈춘 이유는 ``note``에 남긴다.
+        이름이 비슷한 다른 라이브러리를 pom에 넣지 않으려고 내용까지 같을 때만 (g, a, v)를 반환한다."""
         from .packaged import ArchiveError, jar_entry_digests
 
         shown = name if len(name) <= 60 else name[:60] + "…"

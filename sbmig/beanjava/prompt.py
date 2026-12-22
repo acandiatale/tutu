@@ -26,7 +26,7 @@ SAFE_NAME = re.compile(r"^[A-Za-z_:][\w.:$#/-]{0,127}$")
 
 @lru_cache(maxsize=2)
 def system_prompt(version: str = PROMPT_VERSION) -> str:
-    """시스템 프롬프트 파일의 글을 반환한다."""
+    """옮기는 규칙과 답 형식이 든 시스템 프롬프트를 파일에서 읽어 반환한다. 한 번 읽은 글은 캐시에 둔다."""
     return (PROMPTS_DIR / f"beanjava_system_{version}.md").read_text(encoding="utf-8")
 
 
@@ -38,7 +38,8 @@ def fence(text: str, lang: str = "") -> str:
 
 
 def safe_name(name: str) -> bool:
-    """기록과 메시지에 써도 되는 이름이면 True를 반환한다."""
+    """기록과 메시지에 그대로 써도 되는 이름이면 True를 반환한다. XML 이름에 쓰는 문자로만 된 128자 이하의 이름이다.
+    False면 호출하는 쪽이 이름 대신 요소 번호나 개수를 쓴다. 이름처럼 보이지 않는 글이 새어 나가지 않게 한다."""
     return bool(name) and SAFE_NAME.match(name) is not None
 
 

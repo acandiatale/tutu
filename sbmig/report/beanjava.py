@@ -178,7 +178,11 @@ def info_of(r: Any) -> Any:
 
 
 def status_of(r: Any) -> str:
-    """단계의 상태를 반환한다. 기록이 없으면 빈 문자열이다."""
+    """XML 빈을 Java 설정으로 옮기는 단계가 어떻게 끝났는지를 상태 이름으로 반환한다.
+    - ``applied``: 옮긴 코드로 빌드가 통과해서 결과에 남겼다
+    - ``not-applied``, ``skipped``: 결과에 남은 변경이 없거나 단계를 실행하지 않았다
+    - ``unconfirmed``: 바꾼 것을 되돌리지 못해서 결과를 빌드로 확인하지 못했다
+    빈 문자열이면 이 단계의 기록이 없거나 기록에 상태가 없는 실행이다."""
     bj = info_of(r)
     return str(getattr(bj, "status", "") or "").strip() if bj is not None else ""
 
@@ -209,7 +213,9 @@ def xml_name(value: object) -> bool:
 
 
 def _staying(v: object) -> tuple[list[tuple[str, str]], int]:
-    """XML에 남은 빈 값을 ((이름, 이유) 목록, 개수)로 만든다. 개수만 있으면 목록이 비어 있다."""
+    """기록에서 한 파일의 XML에 남은 빈을 읽어 ((이름, 이유) 목록, 개수)로 정리한다.
+    보고서에 쓸 수 없는 모양의 이름은 목록에서 빼고 개수로만 센다. 그래서 개수가 목록보다 클 수 있다.
+    기록에 개수만 있으면 목록은 비어 있다."""
     if not isinstance(v, (list, tuple)):
         names, n = _names_or_count(v)
         return [(x, "") for x in names], n
@@ -244,14 +250,16 @@ def rows_of(r: Any) -> list[dict[str, Any]]:
 
 
 def moved_rows(r: Any) -> list[dict[str, Any]]:
-    """Java로 옮긴 파일의 행을 반환한다. 옮긴 상태가 아닌 실행이면 빈 목록이다."""
+    """빈을 Java 클래스로 옮긴 XML 파일의 행만 반환한다. 보고서가 옮긴 개수와 클래스 이름을 이 행에서 읽는다.
+    단계가 결과에 적용되지 않았거나 옮긴 파일이 없으면 빈 목록이다. 이때 보고서는 옮긴 것이 있다고 말하지 않는다."""
     if status_of(r) != "applied":
         return []
     return [x for x in rows_of(r) if x["state"] == "moved" and x["java"]]
 
 
 def class_name(java_path: str) -> str:
-    """Java 파일 경로에서 클래스 이름을 반환한다. 클래스 이름이 될 수 없으면 빈 문자열이다."""
+    """기록에 있는 Java 파일 경로에서 보고서에 쓸 클래스 이름을 꺼낸다.
+    Java 이름으로 쓸 수 없는 값이면 빈 문자열을 반환하고, 보고서는 그 이름을 쓰지 않는다."""
     base = java_path.replace("\\", "/").rsplit("/", 1)[-1]
     base = base[:-5] if base.endswith(".java") else base
     return base if _JAVA_NAME.match(base) else ""
@@ -297,7 +305,9 @@ def gone_item(r: Any, it: Any) -> tuple[Any, str]:
 
 # ------------------------------------------------------------------------------------- 다른 절에 붙이는 문장
 def upgrade_tail_en(r: Any) -> str:
-    """업그레이드 절 첫 문단 뒤에 붙일 영어 문장을 반환한다. 옮긴 것이 없으면 빈 문자열이다."""
+    """영어 보고서의 프레임워크 업그레이드 절에서 첫 문단 끝에 붙일 문장을 만든다.
+    업그레이드가 불러오게 한 XML 빈을 뒤 단계가 Java로 옮겼다고 알린다. 이 문장이 없으면 두 절의 내용이 어긋나 보인다.
+    옮긴 빈이 없으면 빈 문자열이고 문단은 그대로다."""
     n, _, _ = moved_totals(r)
     if not n:
         return ""
@@ -306,7 +316,9 @@ def upgrade_tail_en(r: Any) -> str:
 
 
 def upgrade_tail_ko(r: Any) -> str:
-    """업그레이드 절 첫 문단 뒤에 붙일 한국어 문장을 반환한다. 옮긴 것이 없으면 빈 문자열이다."""
+    """한국어 안내서의 프레임워크 업그레이드 절에서 첫 문단 끝에 붙일 문장을 만든다.
+    불러오던 XML 빈을 뒤 단계가 Java 설정으로 옮겼다고 알리고 자세한 절을 가리킨다.
+    옮긴 빈이 없으면 빈 문자열이고 문단은 그대로다."""
     n, _, _ = moved_totals(r)
     if not n:
         return ""
@@ -337,7 +349,9 @@ def carried_tail_ko(r: Any, where: str) -> str:
 
 
 def carried_tail_en(r: Any) -> str:
-    """전환 절의 「옮긴 빈 설정 파일」 줄 뒤에 붙일 영어 말을 반환한다. 옮긴 것이 없으면 빈 문자열이다."""
+    """영어 보고서의 전환 절에서, 원본에서 가져온 빈 설정 파일을 나열한 줄 끝에 붙일 말을 만든다.
+    가져온 뒤에 그 빈을 다시 Java 설정으로 옮겼다고 알린다.
+    옮긴 빈이 없으면 빈 문자열이고 줄은 그대로다."""
     if not moved_totals(r)[0]:
         return ""
     return f" when carried; their bean definitions were then moved to Java configuration (see \"{TITLE_EN}\")"
@@ -358,7 +372,9 @@ def count_label_ko(r: Any, key: str, label: str) -> str:
 
 
 def kept_group_tail_en(r: Any) -> str:
-    """업그레이드의 「XML에 남긴 빈」 묶음 문장 뒤에 붙일 영어 문장을 반환한다. 옮긴 것이 없으면 빈 문자열이다."""
+    """영어 보고서의 업그레이드 절에서 「XML에 남긴 빈」 묶음을 설명하는 문장 끝에 붙일 문장을 만든다.
+    업그레이드가 남겼다고 쓴 빈의 일부가 뒤 단계에서 Java로 옮겨졌다고 바로잡는다.
+    옮긴 빈이 없으면 빈 문자열이고 묶음 문장은 그대로 맞다."""
     if not moved_totals(r)[0]:
         return ""
     return (f" Part of these beans was then moved to Java configuration: \"{TITLE_EN}\" lists what stays in each "
@@ -366,7 +382,9 @@ def kept_group_tail_en(r: Any) -> str:
 
 
 def kept_group_tail_ko(r: Any) -> str:
-    """업그레이드의 「XML에 남긴 빈」 묶음 문장 뒤에 붙일 한국어 문장을 반환한다. 옮긴 것이 없으면 빈 문자열이다."""
+    """한국어 안내서의 업그레이드 절에서 「XML에 남긴 빈」 묶음을 설명하는 문장 끝에 붙일 문장을 만든다.
+    남겼다고 쓴 빈의 일부가 뒤 단계에서 Java 설정으로 옮겨졌다고 바로잡는다.
+    옮긴 빈이 없으면 빈 문자열이고 묶음 문장은 그대로 맞다."""
     if not moved_totals(r)[0]:
         return ""
     return f" 이 가운데 일부는 이어서 Java 설정으로 옮겼습니다. 파일마다 남은 빈은 「{TITLE_KO}」에 있습니다."
@@ -374,14 +392,17 @@ def kept_group_tail_ko(r: Any) -> str:
 
 # ---------------------------------------------------------------------------------------------- 영어 진단 절
 def _stay_en(why: str) -> str:
+    """빈이 XML에 남은 이유 코드를 영어 설명으로 바꾼다. 모르는 코드는 코드 그대로 보여 준다."""
     return STAY_WHY_EN.get(why) or (f"reason {md_span(why, 60)}" if why else STAY_WHY_EN_UNKNOWN)
 
 
 def _file_why_en(why: str) -> str:
+    """XML 파일을 그대로 둔 이유 코드를 영어 설명으로 바꾼다. 모르는 코드는 코드 그대로, 이유가 없으면 "-"로 보여 준다."""
     return FILE_WHY_EN.get(why) or (f"reason {md_span(why, 60)}" if why else "-")
 
 
 def _cell_names(paths: list[str], limit: int = 4) -> str:
+    """영어 표의 칸 하나에 넣을 클래스 이름을 ``limit``개까지 잇는다. 나머지는 개수만 쓰고, 이름이 없으면 "-"를 넣는다."""
     names = [c for c in (class_name(x) for x in paths) if c]
     shown = ", ".join(md_cell_span(x, NAME_MAX) for x in names[:limit])
     return (shown + (f" (+{len(names) - limit})" if len(names) > limit else "")) if names else "-"
@@ -409,7 +430,9 @@ def _moved_cells(x: dict[str, Any]) -> str:
 
 
 def lines_en(r: Any) -> list[str]:
-    """단계의 영어 절을 만든다. 기록이 없으면 빈 목록을 반환한다.
+    """영어 보고서에서 XML 빈을 Java 설정으로 옮긴 단계의 절을 만든다.
+    적용했는지와 이유, 개수, XML 파일별 결과 표, XML에 남은 빈과 그 이유를 차례로 쓴다.
+    이 단계의 기록이 없는 실행이면 빈 목록을 반환하고 보고서에서 절이 빠진다.
 
     Status and reason, counts, one row per file (xml, state, xml_state, java, beans moved / staying, why), then the
     staying beans with their reasons. Contract: docs/INTERFACES.md "v2.1z-dv" part 7."""
@@ -508,6 +531,7 @@ def _short_path(path: str, same_name: bool) -> str:
 
 
 def _stay_ko(why: str) -> str:
+    """빈이 XML에 남은 이유 코드를 한국어 문장으로 바꾼다. 모르는 코드면 이유 없이 XML에 둔다고만 말하는 문장이다."""
     return STAY_WHY_KO.get(why) or STAY_WHY_KO_UNKNOWN
 
 
@@ -612,7 +636,9 @@ def unresolved_shown(bj: Any) -> tuple[list[str], int]:
 
 
 def _unresolved_ko(bj: Any) -> list[str]:
-    """풀지 못한 위치를 알리는 한국어 줄을 반환한다. 그런 위치가 없으면 빈 목록이다."""
+    """한국어 안내서에 넣을 「찾지 못한 XML 위치」 소제목과 목록을 만든다.
+    애플리케이션이 불러오는 XML 가운데 파일을 찾지 못해 열어 보지 못한 위치를 담당자가 직접 확인하게 한다.
+    그런 위치가 없으면 빈 목록이고 소제목도 넣지 않는다."""
     unresolved = _int(getattr(bj, "unresolved", 0))
     if not unresolved:
         return []

@@ -82,6 +82,7 @@ class ServiceResult:
 
 
 def _decode(data: bytes) -> str:
+    """원본 파일의 바이트를 문자열로 바꾼다. UTF-8, CP949 순으로 시도하고, 둘 다 아니어도 예외 없이 읽는다."""
     for enc in ("utf-8", "cp949"):
         try:
             return data.decode(enc)
@@ -91,7 +92,11 @@ def _decode(data: bytes) -> str:
 
 
 def _parse_xml(text: str) -> tuple[Any, bool]:
-    """Returns (root or None, read tolerantly). The declaration is cut because lxml refuses a str that carries one."""
+    """서비스 XML을 파싱해 (루트 요소, 깨진 XML을 고쳐 읽었는지)를 반환한다.
+    고쳐 읽었으면 activity가 빠졌을 수 있어 호출하는 쪽이 오류로 남긴다. 루트가 None이면 서비스를 읽지 못한 것이다.
+
+    Returns (root or None, read tolerantly). The declaration is cut because lxml refuses a str that carries
+    one."""
     body = _DECL.sub("", str(text or "").lstrip("﻿"), count=1)
     if not body.strip():
         return None, False
@@ -107,15 +112,18 @@ def _parse_xml(text: str) -> tuple[Any, bool]:
 
 
 def _local(el: Any) -> str:
+    """네임스페이스를 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     tag = el.tag
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
 def _simple(class_name: str) -> str:
+    """클래스 전체 이름에서 패키지를 뺀 이름을 반환한다."""
     return str(class_name or "").strip().rsplit(".", 1)[-1]
 
 
 def _attr_or_text(el: Any, attr: str, entities: list[str]) -> str:
+    """property와 transition의 값을 읽는다. 속성에 값이 있으면 그 값이고, 없으면 요소의 본문이다."""
     v = el.get(attr)
     if v is not None:
         return str(v).strip()
@@ -133,6 +141,7 @@ def _attr_or_text(el: Any, attr: str, entities: list[str]) -> str:
 
 
 def _fallback_name(source: str, rules: ConvertRules) -> str:
+    """이름이 없는 서비스에 쓸 이름을 파일 이름에서 만든다. 서비스 XML의 접미사와 확장자는 뗀다."""
     base = PurePosixPath(str(source or "").replace("\\", "/")).name
     suffix = rules.text("files.service_xml_suffix", "-service.xml")
     if suffix and base.lower().endswith(suffix.lower()):
@@ -141,13 +150,18 @@ def _fallback_name(source: str, rules: ConvertRules) -> str:
 
 
 def _is_bean(el: Any) -> bool:
+    """서비스가 activity 대신 빈 형식으로 쓰였으면 True를 반환한다. 이 형식은 변환하지 않고 인수인계 항목으로 남긴다."""
     if el.get("id") is not None or el.get("class") is not None:
         return True
     return any(_local(c) == "property" and c.get("ref") is not None for c in el)
 
 
 def _table_kind(class_name: str, rules: ConvertRules) -> str:
-    """The kind ``activities.kinds`` gives the simple class name by suffix (case ignored, longest wins); ``""`` if none."""
+    """클래스 이름의 접미사로 규칙의 표(``activities.kinds``)에서 activity 종류를 찾는다. 여러 개가 맞으면 가장 긴 것을 쓴다.
+    빈 문자열이면 표에 없는 클래스다. 프로젝트가 직접 만든 activity일 수 있다.
+
+    The kind ``activities.kinds`` gives the simple class name by suffix (case ignored, longest wins);
+    ``""`` if none."""
     simple = _simple(class_name).lower()
     best, best_len = "", -1
     for suffix, kind in (rules.get("activities.kinds", {}) or {}).items():
@@ -174,6 +188,8 @@ def activity_kind(class_name: str, rules: ConvertRules) -> str:
 
 
 def _activity(el: Any, pos: int, rules: ConvertRules, entities: list[str]) -> Activity:
+    """``<activity>`` 요소 하나를 레코드로 읽는다. 클래스 이름으로 종류를 정하고 property와 transition을 담는다.
+    이름이 없으면 순서(``pos``)로 이름을 만든다. 풀지 않은 엔티티 참조는 ``entities``에 더한다."""
     class_name = str(el.get("class") or "").strip()
     name = str(el.get("name") or "").strip() or f"activity{pos}"
     props: dict[str, str] = {}
@@ -193,6 +209,8 @@ def _activity(el: Any, pos: int, rules: ConvertRules, entities: list[str]) -> Ac
 
 
 def _activity_service(el: Any, source: str, rules: ConvertRules, entities: list[str]) -> ServiceDef:
+    """``<service>`` 요소 하나를 activity 목록이 있는 서비스로 읽는다. 이름이 같은 activity는 처음 것만 쓴다.
+    router activity가 있으면 ``has_router``를 켜고, 전환 이름마다 어느 activity로 가는지 모은다."""
     name = str(el.get("name") or "").strip() or _fallback_name(source, rules)
     resource = naming.strip_suffix(name, rules.text("naming.service_suffix", "-service"))
     svc = ServiceDef(name=name, resource=resource, x_name=naming.x_name(resource), source=source)
@@ -216,7 +234,12 @@ def _activity_service(el: Any, source: str, rules: ConvertRules, entities: list[
 
 
 def _parse_services(text: str, source: str, rules: ConvertRules) -> tuple[list[ServiceDef], bool, list[str]]:
-    """Every service of the file in document order, whether it was read tolerantly, unresolved entity references."""
+    """서비스 XML 하나에 있는 서비스를 모두 읽는다.
+    (서비스 목록, 깨진 XML을 고쳐 읽었는지, 풀지 않은 엔티티 이름)을 반환한다.
+    목록이 비어 있으면 XML을 읽지 못했거나 서비스 정의가 없는 파일이다.
+
+    Every service of the file in document order, whether it was read tolerantly, unresolved entity
+    references."""
     root, recovered = _parse_xml(text)
     entities: list[str] = []
     if root is None or not isinstance(root.tag, str):
@@ -258,16 +281,21 @@ def parse_service_xml(text: str, source: str, rules: ConvertRules) -> ServiceDef
 
 
 def _strip_java_comments(text: str) -> str:
+    """자바 소스에서 주석을 지운다. 주석 안의 호출이나 선언을 근거로 쓰지 않게 한다. 문자열은 그대로 둔다."""
     return _JAVA_NOISE.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else " ", text)
 
 
 def _dao_call_pattern(rules: ConvertRules) -> re.Pattern[str]:
+    """자바 소스에서 ``메서드("ns.id")`` 모양의 DB 호출을 찾는 정규식을 만든다.
+    메서드 이름은 규칙에서 읽는다. 규칙이 비어 있으면 아무것도 찾지 않는 정규식이다."""
     names = [re.escape(n.strip()).replace(r"\*", r"\w*") for n in rules.strs("activities.dao_call_methods") if n.strip()]
     alt = "|".join(sorted(names, key=len, reverse=True)) or r"(?!)"
     return re.compile(r"(?<![\w$])(" + alt + r")\s*\(\s*\"([^\"\\\n]*)\"")
 
 
 def _external_words(rules: ConvertRules) -> list[tuple[str, list[str]]]:
+    """외부 시스템을 호출하는 activity를 알아볼 단어를 규칙에서 읽어 (태그, 단어 목록)으로 반환한다.
+    클래스 이름에 이 단어가 있으면 DB를 쓰는 activity로 보지 않는다."""
     raw = rules.get("activities.external_calls", {}) or {}
     out: list[tuple[str, list[str]]] = []
     if isinstance(raw, dict):
@@ -358,9 +386,12 @@ def classify_activity(activity: Activity, mappers: MapperIndex, java_text: str |
 
 class _JavaIndex:
     def __init__(self, java_files: list[str]) -> None:
+        """프로젝트의 자바 파일 경로를 중복 없이 정렬해 둔다."""
         self.files = sorted(dict.fromkeys(str(p).replace("\\", "/") for p in java_files))
 
     def find(self, class_name: str) -> str:
+        """클래스의 자바 파일 경로를 찾는다. 패키지까지 맞는 파일이 먼저고, 없으면 파일 이름이 하나만 맞을 때 그것을 쓴다.
+        빈 문자열이면 프로젝트에 소스가 없거나 어느 파일인지 정할 수 없다."""
         cls = str(class_name or "").strip().split("$", 1)[0]
         if not cls:
             return ""
@@ -381,8 +412,11 @@ MAX_ANCESTORS = 5
 
 
 def _parent_of(code: str, simple: str) -> str:
-    """The name after ``extends`` in the declaration of class ``simple``; ``""`` when the file declares no such class
-    or it extends nothing."""
+    """클래스 선언의 ``extends`` 뒤에 있는 부모 이름을 쓰여 있는 그대로 반환한다.
+    그 클래스의 선언이 없거나 부모가 없으면 빈 문자열이다.
+
+    The name after ``extends`` in the declaration of class ``simple``; ``""`` when the file declares no such
+    class or it extends nothing."""
     # 이름이 같은 클래스 선언만 본다. 파일의 다른 클래스의 extends는 쓰지 않는다
     m = re.search(r"\bclass\s+" + re.escape(simple) + r"\b", code)
     if not m:
@@ -400,7 +434,10 @@ def _parent_of(code: str, simple: str) -> str:
 
 
 def _resolve(code: str, name: str) -> str:
-    """The fully qualified name a parent name in ``code`` means: as written, else by import, else in the package."""
+    """부모 클래스의 이름을 패키지까지 붙은 이름으로 바꾼다. import에서 찾고, 없으면 같은 패키지로 본다.
+
+    The fully qualified name a parent name in ``code`` means: as written, else by import, else in the
+    package."""
     if "." in name:
         return name
     for imp in _IMPORT.findall(code):
@@ -412,7 +449,11 @@ def _resolve(code: str, name: str) -> str:
 
 def _inherited_kind(source: str, class_name: str, index: _JavaIndex, load: Any,
                     rules: ConvertRules) -> tuple[str, str] | None:
-    """(kind, ancestor simple name) from the ``extends`` chain through the project's sources, at most
+    """프로젝트가 직접 만든 activity 클래스의 종류를 상위 클래스에서 찾아 (종류, 상위 클래스 이름)으로 반환한다.
+    ``extends``를 따라 프로젝트 소스를 읽다가 규칙의 표에 있는 클래스를 만나면 멈춘다.
+    None이면 종류를 알 수 없고, activity는 ``other``로 남는다.
+
+    (kind, ancestor simple name) from the ``extends`` chain through the project's sources, at most
     ``MAX_ANCESTORS`` ancestors; None for no match, a cycle, a missing source or a longer chain."""
     current, simple = source, _simple(str(class_name or "").rsplit("$", 1)[-1])
     seen: set[tuple[str, str]] = set()
@@ -438,8 +479,11 @@ def _inherited_kind(source: str, class_name: str, index: _JavaIndex, load: Any,
 
 
 def _class_source(index: _JavaIndex, class_name: str) -> tuple[str, str]:
-    """(source path, simple name of the class to read in it). A nested class ``Outer$Inner`` or ``Outer.Inner`` is
-    read in the outer class's file under its own name (the part after the last ``$`` or ``.``)."""
+    """클래스를 선언한 소스를 찾아 (파일 경로, 그 안에서 읽을 클래스 이름)을 반환한다.
+    중첩 클래스는 바깥 클래스의 파일에서 찾는다. 경로가 빈 문자열이면 소스를 찾지 못한 것이다.
+
+    (source path, simple name of the class to read in it). A nested class ``Outer$Inner`` or ``Outer.Inner``
+    is read in the outer class's file under its own name (the part after the last ``$`` or ``.``)."""
     cls = str(class_name or "").strip()
     if "$" in cls:
         return index.find(cls.split("$", 1)[0]), cls.rsplit("$", 1)[-1]
@@ -457,12 +501,16 @@ def _class_source(index: _JavaIndex, class_name: str) -> tuple[str, str]:
 
 
 def _uses_line(uses: list[str], limit: int = 10) -> str:
+    """인수인계 항목에 넣을 사용처를 쉼표로 잇는다. ``limit``을 넘으면 나머지는 개수만 쓴다."""
     shown = ", ".join(uses[:limit])
     return shown + (f" and {len(uses) - limit} more" if len(uses) > limit else "")
 
 
 def _sql_key_items(keys: dict[str, tuple[str, list[str]]], mappers: MapperIndex) -> list[QueueItem]:
-    """One ``[AMBIGUOUS_SQL_KEY]`` / ``[UNKNOWN_SQL_KEY]`` item per key (case ignored) a DB verdict names and
+    """SQL 문 하나로 이어지지 않는 ``sql-key``를 키마다 인수인계 항목 하나로 만든다.
+    맞는 SQL 문이 여럿이거나 하나도 없는 경우다. 생성한 메서드는 호출하면 예외를 던지므로 담당자가 SQL을 정해야 한다.
+
+    One ``[AMBIGUOUS_SQL_KEY]`` / ``[UNKNOWN_SQL_KEY]`` item per key (case ignored) a DB verdict names and
     ``MapperIndex.find`` does not resolve, sorted by key; component = the first use, the others in the reason."""
     out: list[QueueItem] = []
     for low in sorted(keys):
@@ -482,6 +530,7 @@ def _sql_key_items(keys: dict[str, tuple[str, list[str]]], mappers: MapperIndex)
 
 
 def _service_key(name: str, rules: ConvertRules) -> str:
+    """두 파일이 같은 서비스를 정의했는지 비교할 키를 만든다. 같은 리소스가 될 이름은 같은 키가 된다."""
     return naming.x_name(naming.strip_suffix(name, rules.text("naming.service_suffix", "-service"))) or name.lower()
 
 

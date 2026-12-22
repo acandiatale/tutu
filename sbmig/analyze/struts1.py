@@ -165,12 +165,14 @@ class Struts1Inventory:
 
     @property
     def present(self) -> list[str]:
-        """근거가 있는 계열 목록을 code, wiring, build 순서로 반환한다."""
+        """근거가 있는 계열을 code, wiring, build 순서로 반환한다.
+        차례로 프로젝트 코드, 웹 설정의 연결, 빌드가 가져오는 라이브러리다. Struts 1 프로젝트인지 이 조합으로 정한다."""
         return [f for f in FAMILIES if self.families.get(f)]
 
     @property
     def found(self) -> bool:
-        """근거 계열이나 Struts 1을 쓰는 테스트 소스가 하나라도 있으면 True를 반환한다."""
+        """근거 계열이나 Struts 1을 쓰는 테스트 소스가 하나라도 있으면 True를 반환한다.
+        흔적이 있다는 뜻일 뿐이다. 변환을 거부할 프로젝트인지는 ``is_project``가 정한다."""
         return bool(self.present or self.test_files)
 
     @property
@@ -332,6 +334,7 @@ def sizing_lines(s: Struts1Summary) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------- 파일 검사
 def _read_head(path: Path, nbytes: int) -> str:
+    """파일의 앞부분만 읽어 문자열로 반환한다. 읽지 못하면 빈 문자열이고, 근거가 없는 파일로 본다."""
     try:
         with open(path, "rb") as fh:
             return fh.read(nbytes).decode("utf-8", errors="replace")
@@ -358,7 +361,8 @@ def strip_xml_comments(text: str) -> str:
 
 
 def _read_xml(path: Path) -> str:
-    """XML 파일을 크기 상한 안에서 읽고 주석을 지운 문자열을 반환한다. 너무 크거나 읽지 못하면 빈 문자열이다."""
+    """web.xml을 읽고 주석을 지운 문자열을 반환한다. 주석 처리한 서블릿을 등록된 것으로 세지 않기 위해서다.
+    크기 상한을 넘거나 읽지 못하면 빈 문자열이고, 등록된 서블릿이 없는 파일로 본다."""
     try:
         if path.stat().st_size > _MAX_XML_BYTES:
             return ""
@@ -428,7 +432,9 @@ def _java_view(text: str) -> str:
 
 
 def _superclass(view: str, start: int) -> str:
-    """클래스 이름 뒤의 머리(``{`` 앞, 최대 ``_HEADER_WINDOW``자)에서 상위 클래스 이름을 반환한다. 없으면 빈 문자열이다."""
+    """클래스 선언에서 ``extends`` 뒤의 상위 클래스 이름을 반환한다. Struts 1 클래스를 상속하는지 볼 때 쓴다.
+    이름 뒤부터 ``{`` 앞까지, 최대 ``_HEADER_WINDOW``자만 본다.
+    상속이 없거나, 그 범위에서 찾지 못하거나, 제네릭 표기를 걷어 내지 못하면 빈 문자열이다."""
     window = view[start:start + _HEADER_WINDOW]
     brace = window.find("{")
     header = window[:brace] if brace >= 0 else window
@@ -447,6 +453,9 @@ def _superclass(view: str, start: int) -> str:
 
 
 def _java_fact(path: Path, rel: str) -> _JavaFact:
+    """Java 파일의 앞부분에서 클래스 이름, 상위 클래스, Struts 1을 쓰는지를 읽는다.
+    Struts 1 패키지를 import하거나 전체 이름으로 상속하면 쓰는 것으로 본다. 주석과 문자열은 보지 않는다.
+    클래스 선언을 찾지 못하면 파일 이름을 클래스 이름으로 쓴다."""
     view = _java_view(_read_head(path, _HEAD_BYTES))
     decl = _DECL_RE.search(view)
     imports = view[:decl.start()] if decl else view
@@ -494,7 +503,9 @@ def _servlets(text: str) -> list[tuple[str, list[str], bool]]:
 
 
 def _web_root(web_xml_rel: str) -> str:
-    """web.xml의 웹 루트(``WEB-INF``의 부모 폴더)를 프로젝트 루트 기준으로 반환한다."""
+    """web.xml의 웹 루트(``WEB-INF``의 부모 폴더)를 프로젝트 루트 기준으로 반환한다.
+    web.xml에 쓰인 ``/WEB-INF/…`` 경로를 실제 파일로 바꿀 때 기준이 된다.
+    web.xml이 ``WEB-INF`` 밖에 있으면 그 파일이 있는 폴더를 반환한다."""
     folder = posixpath.dirname(web_xml_rel)
     if posixpath.basename(folder).lower() == "web-inf":
         return posixpath.dirname(folder)
@@ -516,6 +527,8 @@ def _major_below_2(version: Optional[str]) -> bool:
 
 
 def _is_build_dep(group: str, artifact: str, version: Optional[str]) -> bool:
+    """pom의 의존성이 Struts 1 라이브러리면 True를 반환한다. build 계열의 근거가 된다.
+    예전 groupId(``struts``)나 후속 배포판의 좌표면 버전이 2보다 낮은지까지 본다."""
     key = f"{group}:{artifact}"
     if key in _BUILD_GA:
         return True
@@ -576,6 +589,7 @@ def _root_dir(ws: Any) -> Path:
 
 
 def _skipped(rel: str, skip: set[str], is_ignored: Any) -> bool:
+    """검사하지 않는 경로면 True를 반환한다. ``skip``의 폴더와 그 아래, 작업 폴더가 무시하는 경로다."""
     if rel in skip or any(rel.startswith(d + "/") for d in skip):
         return True
     return bool(callable(is_ignored) and is_ignored(rel))

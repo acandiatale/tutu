@@ -235,6 +235,8 @@ def _filter_kinds(ed: PomEditor) -> tuple[bool, bool]:
 
 
 def _load_facts(ws: Any, paths: list[str]) -> dict[str, _Facts]:
+    """pom마다 리소스 필터링을 켰는지, 부모가 프로젝트 안에 있는지를 읽는다. 어느 pom을 고칠지 정하는 자료다.
+    없거나 읽을 수 없는 pom은 결과에 넣지 않는다."""
     out: dict[str, _Facts] = {}
     for p in paths:
         try:
@@ -350,6 +352,8 @@ def _is_filtering_error(err: Any, text: str) -> bool:
 
 
 def _rel(ws: Any, path: str) -> str | None:
+    """Maven 오류에 나온 파일 경로를 프로젝트 기준 상대 경로로 바꾼다. 그 파일의 모듈을 찾을 때 쓴다.
+    프로젝트 밖 경로이거나 경로로 해석할 수 없으면 None이다."""
     p = str(path).strip().strip("'\"").replace("\\", "/")
     try:
         if p.startswith("/") or re.match(r"^[A-Za-z]:/", p):
@@ -448,6 +452,8 @@ def binary_resource_plan(ws: Any, cfg: Any, poms: Iterable[Any] | None = None, *
 
 
 def _plan(ws: Any, cfg: Any, poms: Iterable[Any] | None, errors: Iterable[Any] | None) -> ResourcePlan:
+    """``binary_resource_plan``의 본문이다. 필터링하는 폴더의 바이너리 파일을 모아 pom과 플러그인별로 계획한다.
+    ``errors``가 있으면 그 오류가 가리키는 pom과 실패한 플러그인만 남긴다. 예외를 막지 않는다."""
     facts = _load_facts(ws, _pom_paths(ws, poms))
     if not facts:
         return ResourcePlan()
@@ -483,7 +489,8 @@ def _plan(ws: Any, cfg: Any, poms: Iterable[Any] | None, errors: Iterable[Any] |
 
 
 def _settle(ws: Any, facts: dict[str, _Facts], want: dict[str, _Want], company: list[str]) -> ResourcePlan:
-    """기록할 내용에서 이미 pom에 기록된 것을 빼고 ResourcePlan을 만든다."""
+    """필터링에서 뺄 확장자 가운데 pom에 아직 없는 것만 남겨 최종 계획을 만든다. 다시 실행해도 같은 것을 넣지 않는다.
+    확장자가 없는 바이너리 파일은 플러그인 설정으로 뺄 수 없다. 담당 팀이 처리하도록 인수인계 줄로 알린다."""
     plan = ResourcePlan()
     noext: list[str] = []
     files: set[str] = set()

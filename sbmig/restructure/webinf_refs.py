@@ -96,7 +96,7 @@ class KeepReasons:
 
     @property
     def found(self) -> bool:
-        """이유가 하나라도 있으면 True를 반환한다."""
+        """JSP를 원래 WEB-INF 경로에 둬야 할 이유가 하나라도 있으면 True를 반환한다. False면 표준 폴더로 옮겨도 된다."""
         return bool(self.libs or self.files or self.runtime)
 
 
@@ -205,6 +205,6 @@ def scan(java: Iterable[tuple[str, Path]], pages: Iterable[tuple[str, Path]],
 
 
 def listed(files: list[str], shown: int = 3) -> str:
-    """파일 경로를 앞의 몇 개만 백틱으로 묶어 나열하고, 나머지는 개수로 붙인 문자열을 반환한다."""
+    """인수인계 줄에 넣을 파일 목록을 만든다. 줄이 길어지지 않게 앞의 ``shown``개만 이름을 쓰고 나머지는 개수로 쓴다."""
     head = ", ".join(f"`{f}`" for f in files[:shown])
     return head + (f" and {len(files) - shown} more" if len(files) > shown else "")

@@ -4,9 +4,9 @@
 The file writes are :meth:`sbmig.errors.cases.CaseStore.resign`'s, inside the KB lock. A case id is a hash of
 the L2, so a rule change gives the same error another id; that is why every record keeps the rule version it
 was signed with (``sig``). Only the error classes ``SIGNATURE_CHANGES`` lists after that version are
-recomputed; the other records only get the new version. The recomputation reads the record's ``symbol`` /
-``location`` / ``artifact`` / ``goal``, else the javac lines of ``raw``. When the result changes the class or
-its key comes out empty, the stored L2 is kept.
+recomputed; the other records stay as they are, version included. The recomputation reads the record's
+``symbol`` / ``location`` / ``artifact`` / ``goal``, else the javac lines of ``raw``. When the result
+changes the class or its key comes out empty, the stored L2 is kept.
 
 * :func:`rebuild_error` — a ``BuildError`` from an entry's stored facts (``raw`` continuation lines for old entries).
 * :func:`resigned_l2` — the current L2 of an entry (only for classes the rules changed since the entry's ``sig``).
@@ -55,8 +55,9 @@ def current_version() -> int:
 
 
 def changed_since(version: int) -> frozenset[str]:
-    """``version`` 규칙과 현재 규칙 사이에 L2가 달라질 수 있는 오류 분류 목록을 반환한다.
-    표를 읽지 못하면 빈 집합을 반환한다."""
+    """``version`` 이후의 서명 규칙 변경으로 L2가 달라질 수 있는 오류 분류를 반환한다.
+    재서명은 이 분류의 기록만 다시 계산한다. 다른 분류의 기록은 버전도 바꾸지 않고 그대로 둔다.
+    빈 집합이면 다시 계산할 것이 없다. 규칙 변경 표를 읽지 못한 경우도 빈 집합이라서 기록이 그대로 남는다."""
     try:
         return frozenset(_sigs.classes_changed_since(int(version or 0)))
     except Exception:  # noqa: BLE001 - a broken table changes nothing
@@ -64,7 +65,9 @@ def changed_since(version: int) -> frozenset[str]:
 
 
 def l2_parts(l2: str) -> tuple[str, str, str]:
-    """L2를 (종류, 분류, 키)로 나눈다. 두 부분으로 된 L2는 키가 빈 문자열이다."""
+    """오류 서명(L2) ``종류|분류|키``를 세 부분으로 나눈다.
+    재서명이 분류를 보고 다시 계산할지 정하고, 새 L2의 종류와 분류가 그대로인지 비교하는 데 쓴다.
+    없는 부분은 빈 문자열로 채운다."""
     parts = (l2 or "").split("|", 2)
     while len(parts) < 3:
         parts.append("")
@@ -86,7 +89,9 @@ def record_text(line: str) -> str:
 
 
 def line_case_id(line: str) -> str:
-    """한 줄의 레코드에서 최상위 ``case_id``를 정규식으로 꺼낸다. 없으면 빈 문자열을 반환한다."""
+    """``errors.jsonl`` 한 줄에서 최상위 ``case_id``를 정규식으로 꺼낸다.
+    큰 파일에서 필요한 케이스의 줄만 고를 때 쓴다. 줄마다 JSON을 파싱하지 않아도 된다.
+    ``case_id``가 없는 줄은 빈 문자열이고, 호출하는 쪽이 그 줄을 건너뛴다."""
     m = _LINE_CASE_RE.search(record_text(line))
     return m.group(1) if m else ""
 
@@ -285,7 +290,9 @@ class ResignReport:
         return bool(self.entries_stamped or self.entries_resigned or self.moves or self.splits or self.cases_stamped)
 
     def summary(self) -> str:
-        """로그와 CLI 첫 줄에 쓸 한 줄 요약을 만든다."""
+        """재서명 결과를 한 줄로 요약한다. 로그에 남기고, CLI 출력의 첫 줄로도 쓴다.
+        다시 서명한 기록, 옮기거나 나눈 케이스, 읽지 못해 건너뛴 파일의 수가 들어간다.
+        실패했으면 오류 내용만 나온다. 바꿀 것도 읽지 못한 파일도 없으면 이전 규칙의 기록이 없다는 문구만 나온다."""
         if self.error:
             return f"kb re-sign failed: {self.error}"
         verb = "would be" if self.dry_run else ""

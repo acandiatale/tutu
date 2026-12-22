@@ -48,6 +48,7 @@ class VersionFact:
 
 
 def _keys(f: Any) -> list[str]:
+    """권고가 가리키는 라이브러리의 ``g:a`` 목록을 반환한다. ``*``가 든 패턴일 수도 있다."""
     return [":".join(str(a).split(":")[:2]) for a in (getattr(f, "artifacts", None) or []) if ":" in str(a)]
 
 
@@ -56,7 +57,8 @@ def _matches(key: str, patterns: list[str]) -> bool:
 
 
 def _tidied(report: Any, key: str) -> Optional[Any]:
-    """빌드 뒤 버전 정리가 이 좌표의 버전 표기를 지웠으면 그 기록을 반환한다."""
+    """빌드가 통과한 뒤 pom에서 이 좌표의 버전 표기를 지웠으면 그 기록을 반환한다. 부모 pom이 정하는 버전이 들어 있다.
+    None이면 지우지 않았거나 버전 정리가 적용되지 않은 실행이다."""
     tidy = getattr(report, "version_tidy", None)
     if tidy is None or getattr(tidy, "state", "") not in ("applied", "partial"):
         return None
@@ -81,7 +83,8 @@ def _changed_by(report: Any, key: str, after: str) -> str:
 
 
 def _row_outcomes(report: Any, row: Any) -> list[Outcome]:
-    """버전 표의 한 줄과 그 줄의 ``elsewhere``에서 pom마다의 결과를 만든다."""
+    """버전 표의 한 줄에서, 그 라이브러리의 버전이 pom마다 어떻게 되었는지를 만든다. 다른 pom의 결과는 ``elsewhere``에 있다.
+    그대로면 ``kept``, 바뀌었으면 ``changed``, 버전 표기가 없어지고 부모나 BOM이 정하면 ``managed``다."""
     before = str(getattr(row, "before", "") or "")
     key = str(getattr(row, "key", "") or "")
     tidy = _tidied(report, key)
@@ -149,7 +152,8 @@ def run_version(report: Any, f: Any) -> Optional[str]:
 
 
 def same_coordinates(f: Any) -> bool:
-    """권고의 대체 좌표가 권고 라이브러리 자신의 좌표이면 True를 반환한다(버전만 올리는 권고)."""
+    """다른 라이브러리로 바꾸는 것이 아니라 버전만 올리라는 권고면 True를 반환한다. 대체 좌표가 자기 좌표와 같은 경우다.
+    보고서는 이런 라이브러리를 교체했다고 쓰지 않고 버전이 어떻게 되었는지로 쓴다."""
     rep = str(getattr(f, "replacement", "") or "").strip()
     ga = ":".join(rep.split(":")[:2]) if rep and " " not in rep and rep.count(":") in (1, 2) else ""
     return bool(ga) and ga in _keys(f)
@@ -171,7 +175,8 @@ def replacement_with_run_version(text: str, f: Any, version: Optional[str]) -> s
 
 
 def by_text(by: str, lang: str) -> str:
-    """버전을 바꾼 쪽을 보고서 언어의 짧은 말로 반환한다. 모르면 빈 문자열이다."""
+    """이 버전을 어느 단계가 바꿨는지를 보고서 문장에 넣을 짧은 말로 바꾼다. ``lang``이 ko면 한국어, 아니면 영어다.
+    어느 단계인지 모르면 빈 문자열이고, 보고서는 단계 이름 없이 쓴다."""
     if not by:
         return ""
     if by.startswith("sbmig-"):

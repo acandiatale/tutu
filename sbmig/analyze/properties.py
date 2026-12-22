@@ -114,7 +114,8 @@ class ExternalizedRules:
 
 
 def _str_list(v: Any) -> list[str]:
-    """YAML 값을 문자열 목록으로 바꾼다. None이면 빈 목록, 단일 값이면 한 개짜리 목록을 반환한다."""
+    """속성 규칙 파일(YAML)의 값을 문자열 목록으로 바꾼다. 값 하나만 썼으면 한 개짜리 목록이 된다.
+    값이 비어 있으면 빈 목록이다. 빈 목록의 뜻은 규칙마다 다르다."""
     if v is None:
         return []
     if isinstance(v, (list, tuple)):
@@ -1172,7 +1173,9 @@ def scan_properties(ws: Any, poms: list[PomInfo], scan: ScanResult, rules: Exter
 
 
 def _service_dirs(services: list[ServiceInfo]) -> list[tuple[str, str]]:
-    """서비스마다 (디렉토리, 이름)을 깊은 것부터 반환한다. 루트 서비스의 디렉토리는 빈 문자열이다."""
+    """서비스마다 (디렉토리, 이름)을 깊은 것부터 반환한다. 파일이 어느 서비스의 것인지 찾을 때 이 순서로 비교한다.
+    깊은 것부터 봐야 서비스 안에 든 서비스의 파일이 바깥 서비스의 것이 되지 않는다.
+    루트 서비스의 디렉토리는 빈 문자열이고 마지막에 온다."""
     out = [(posixpath.dirname(s.root_pom.replace("\\", "/")).strip("/"), s.name) for s in services]
     return sorted(out, key=lambda x: (-len(x[0]), x[0]))
 

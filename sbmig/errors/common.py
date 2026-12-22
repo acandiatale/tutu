@@ -25,7 +25,9 @@ _REPLACE_TRIES = 6
 
 
 def posix(path: Optional[str]) -> str:
-    """경로 구분자를 ``/``로 통일하고 앞의 ``./``를 제거한다. None이면 빈 문자열을 반환한다."""
+    """경로 구분자를 ``/``로 통일하고 앞의 ``./``를 제거한다.
+    Windows에서 나온 경로와 비교하거나 ID를 계산할 때 같은 파일이 같은 문자열이 되게 한다.
+    파일이 없는 오류(None)는 빈 문자열이 된다."""
     p = (path or "").replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
@@ -33,7 +35,9 @@ def posix(path: Optional[str]) -> str:
 
 
 def case_id_for(l2: Optional[str]) -> str:
-    """L2 서명으로 KB 케이스 ID ``sha1(l2)[:10]``을 계산한다. L2가 없으면 빈 문자열을 반환한다."""
+    """오류 서명(L2)으로 KB 케이스 ID ``sha1(l2)[:10]``을 계산한다. 이 ID가 KB의 케이스 폴더 이름이다.
+    서명에는 폴더 이름에 쓸 수 없는 문자가 있어서 해시를 쓴다.
+    L2가 없는 오류는 빈 문자열이다. KB 케이스로 묶을 수 없다는 뜻이다."""
     if not l2:
         return ""
     return hashlib.sha1(l2.encode("utf-8")).hexdigest()[:10]
@@ -132,7 +136,8 @@ def cap(text: Optional[str], limit: int) -> str:
 
 
 def _root_pairs(roots: Iterable[Any]) -> list[tuple[str, str]]:
-    """텍스트에서 바꿀 경로 쌍을 만든다. 작업 루트는 빈 문자열로, 사용자 홈은 ``~``로 바꾼다."""
+    """저장할 텍스트에서 바꿀 (원래 경로, 바꿀 값) 쌍을 만든다. 작업 루트는 빈 문자열로, 사용자 홈은 ``~``로 바꾼다.
+    오류 목록과 KB에 실행한 PC의 절대 경로와 사용자 이름이 남지 않게 한다. 긴 경로가 앞에 오도록 정렬한다."""
     found: set[str] = set()
     for r in roots:
         if not r:

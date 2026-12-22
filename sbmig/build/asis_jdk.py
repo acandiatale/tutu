@@ -59,6 +59,7 @@ def major_of(version: Optional[str]) -> Optional[int]:
 
 
 def _home(value: Any) -> Optional[str]:
+    """설정에 쓴 JDK 경로를 정리한다. 비어 있거나 문자열 ``null``이면 설정하지 않은 것으로 보고 None을 반환한다."""
     if value is None:
         return None
     text = str(value).strip()
@@ -168,10 +169,13 @@ def project_level(poms: Iterable[Any], effective_props: Optional[dict[str, Any]]
 
 
 def wanted(level: Optional[int], major: int) -> bool:
-    """프로젝트 수준이 없거나 JDK 메이저 이하이면 True를 반환한다."""
+    """올린 프로젝트를 ``build.asis_java_home``의 JDK로 빌드해도 되면 True를 반환한다.
+    프로젝트의 Java 수준(``level``)이 그 JDK의 메이저 이하이거나, 선언한 수준이 없으면 된다.
+    False면 그 JDK로는 컴파일할 수 없는 프로젝트다. 호출하는 쪽은 원래 쓰던 JDK로 빌드한다."""
     return level is None or level <= major
 
 
 def label(major: int) -> str:
-    """원래 빌드 로그 이름에 붙이는 표시를 반환한다(``asis-package-jdk8``)."""
+    """이관 전 프로젝트를 빌드한 로그의 이름을 만든다(``asis-package-jdk8``).
+    이름에 JDK 메이저를 넣어서 이관용 JDK로 빌드한 로그(``asis-package``)와 구분한다."""
     return f"asis-package-jdk{major}"

@@ -250,7 +250,8 @@ def report_result_line(report: Any, exit_code: Optional[int] = None, run_id: Opt
 
 
 def _aborted_report(report: Any) -> bool:
-    # 중단(aborted, aborted:<사유>)이나 Maven 없음으로 멈춘 실행인지 확인한다
+    """실행이 중간에 멈췄으면 True를 반환한다. 중단 플래그(aborted, aborted:<사유>)나 Maven을 찾지 못한 플래그로 안다.
+    이런 실행의 ``build=``는 최종 빌드 결과(``build_passed``)가 아니라 실행의 성공 여부로 정한다."""
     flags = list(getattr(report, "flags", []) or [])
     return any(f == "aborted" or f.startswith("aborted:") or f == "mvn-not-found" for f in flags)
 

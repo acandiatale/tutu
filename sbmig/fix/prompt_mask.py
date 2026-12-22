@@ -87,12 +87,14 @@ class _Budget:
         self.keys: dict[str, bool] = {}          # 이번 입력에서 이미 판단한 키
 
     def charge(self, k: int) -> None:
+        """``k``만큼 작업했다고 센다. 남은 양이 없으면 ``_OverBudget``을 던진다. 그러면 입력 전체를 보내지 않는다."""
         self.left -= max(1, k)
         if self.left < 0:
             raise _OverBudget()
 
 
 def _is_placeholder(value: str) -> bool:
+    """가릴 필요가 없는 값이면 True를 반환한다. 빈 값, 이미 가린 값, ``${db.password}`` 같은 플레이스홀더다."""
     v = value.strip()
     if not v or v == MASK_TOKEN:
         return True
@@ -100,6 +102,8 @@ def _is_placeholder(value: str) -> bool:
 
 
 def _secret_key(key: str, b: _Budget) -> bool:
+    """설정 키의 이름이 비밀번호나 토큰 같은 비밀 값을 뜻하면 True를 반환한다. True면 호출하는 쪽이 값을 가린다.
+    같은 키는 입력 하나에서 한 번만 판단한다."""
     k = key.strip().strip("\"'")
     if not 0 < len(k) <= _KEY_MAX:
         return False
@@ -129,7 +133,8 @@ def _apply(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 def _add(spans: list[tuple[int, int]], text: str, s: int, e: int) -> None:
-    """[s, e) 값의 앞뒤 공백을 빼고, 플레이스홀더가 아니면 구간으로 더한다."""
+    """비밀 값의 위치 ``[s, e)``를 가릴 구간 목록에 더한다. 모든 검사 함수가 찾은 값을 이 함수로 넘긴다.
+    앞뒤 공백은 구간에서 뺀다. 빈 값과 플레이스홀더는 비밀이 아니므로 더하지 않는다."""
     while s < e and text[s].isspace():
         s += 1
     while e > s and text[e - 1].isspace():
@@ -140,6 +145,8 @@ def _add(spans: list[tuple[int, int]], text: str, s: int, e: int) -> None:
 
 # ---- URL 사용자 정보와 Oracle thin URL
 def _url_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
+    """URL 사용자 정보(``scheme://user:PASSWORD@host``)의 비밀번호를 가릴 구간으로 더한다.
+    사용자 이름과 주소는 그대로 둔다. 파일 종류와 상관없이 모든 텍스트에 적용한다."""
     n = len(text)
     i = 0
     while True:
@@ -169,6 +176,7 @@ def _url_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
 
 
 def _oracle_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
+    """Oracle thin URL(``jdbc:oracle:thin:user/PASSWORD@host``)의 비밀번호를 가릴 구간으로 더한다."""
     # 반복 횟수에 상한이 있는 정규식이라 시작 위치마다 수백 문자까지만 본다
     last = 0
     for m in _ORACLE_RE.finditer(text):
@@ -204,6 +212,7 @@ def _param_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
 
 
 def _text_spans(text: str, b: _Budget) -> list[tuple[int, int]]:
+    """파일 종류를 몰라도 찾을 수 있는 비밀 값, 즉 URL 안의 비밀번호 구간을 모두 모은다."""
     spans: list[tuple[int, int]] = []
     _url_spans(text, b, spans)
     _oracle_spans(text, b, spans)
@@ -246,6 +255,8 @@ def _settings_spans(text: str, b: _Budget, spans: list[tuple[int, int]], yaml: b
 
 
 def _odd_backslashes(text: str, s: int, e: int) -> bool:
+    """줄 끝의 백슬래시가 홀수 개면 True를 반환한다. properties에서 값이 다음 줄로 이어진다는 표시다.
+    짝수 개면 백슬래시 문자 자체를 쓴 것이라 이어지지 않는다."""
     k = 0
     while e - k - 1 >= s and text[e - k - 1] == "\\":
         k += 1
@@ -385,7 +396,8 @@ def _xml_spans(text: str, b: _Budget, spans: list[tuple[int, int]]) -> None:
 
 
 def _settings_in(text: str, s: int, e: int, b: _Budget, spans: list[tuple[int, int]]) -> None:
-    """``text[s:e]``를 설정 파일 줄로 보고 비밀 키의 값 구간을 더한다."""
+    """XML 요소 안에 properties 형식으로 쓴 설정(``text[s:e]``)에서 비밀 키의 값을 가릴 구간으로 더한다.
+    Spring XML의 ``<value>``와 ``<props>`` 안에 이런 줄이 있다."""
     sub: list[tuple[int, int]] = []
     _settings_spans(text[s:e], b, sub, False)
     spans.extend((a + s, z + s) for a, z in sub)
@@ -472,7 +484,8 @@ def _kv_parts(text: str, s: int, e: int, b: _Budget, spans: list[tuple[int, int]
 
 # ---- 공개 함수
 def file_kind(path: str | None) -> str:
-    """경로의 확장자로 파일 종류를 반환한다. ``properties``, ``yaml``, ``xml`` 중 하나이고 그 밖은 빈 문자열이다."""
+    """확장자로 파일 종류(``properties``, ``yaml``, ``xml``)를 정한다. 종류에 따라 비밀 키를 찾는 방법이 다르다.
+    Java 소스 같은 그 밖의 파일이면 빈 문자열이다. 그때는 키 이름은 보지 않고 URL 안의 비밀번호만 가린다."""
     suffix = PurePosixPath(str(path or "").strip()).suffix.lower()
     if suffix == ".properties":
         return "properties"
@@ -484,6 +497,8 @@ def file_kind(path: str | None) -> str:
 
 
 def _guarded(fn: Callable[[str, _Budget], str], text: str, what: str) -> str:
+    """마스킹 함수 ``fn``을 작업량 상한을 두고 실행한다. 공개 마스킹 함수는 모두 이 함수를 거친다.
+    중간에 실패하면 텍스트 대신 ``WITHHELD``를 반환한다. 비밀 값이 그대로 나가는 것보다 내용이 빠지는 편이 낫다."""
     try:
         return fn(text, _Budget(len(text)))
     except Exception as e:  # noqa: BLE001 - 검사를 끝내지 못한 텍스트는 보내지 않는다
@@ -493,6 +508,7 @@ def _guarded(fn: Callable[[str, _Budget], str], text: str, what: str) -> str:
 
 
 def _mask_kind(text: str, kind: str, b: _Budget) -> str:
+    """파일 종류(``file_kind``)에 맞는 방법으로 비밀 값을 찾아 토큰으로 바꾼다. URL 안의 비밀번호는 항상 가린다."""
     spans = _text_spans(text, b)
     if kind in ("properties", "yaml"):
         _settings_spans(text, b, spans, kind == "yaml")
@@ -520,6 +536,9 @@ def mask_file_text(path: str | None, text: str) -> str:
 
 
 def _diff_unsafe(text: str, path: str | None, b: _Budget) -> str:
+    """``mask_diff``의 본문이다. 실패를 처리하지 않으므로 ``_guarded`` 안에서만 호출한다.
+    diff 머리줄에서 파일 종류를 읽고, 내용 줄은 앞의 ``+``, ``-``, 공백 표시를 떼고 그 종류로 검사한다.
+    줄마다 따로 검사한다. 여러 줄에 걸친 값은 이어서 보지 않는다."""
     lines = text.split("\n")
     kind = file_kind(path)
     out: list[str] = []
@@ -556,6 +575,9 @@ def mask_diff(text: str, path: str | None = None) -> str:
 
 
 def _section_unsafe(text: str, b: _Budget) -> str:
+    """``mask_section``의 본문이다. 실패를 처리하지 않으므로 ``_guarded`` 안에서만 호출한다.
+    프롬프트를 위에서부터 읽으며 코드 펜스 앞의 경로 줄을 기억해 두고, 펜스 안의 내용을 그 파일 종류로 가린다.
+    닫히지 않은 펜스는 펜스로 보지 않는다. 그 뒤의 글은 URL 안의 비밀번호만 가린다."""
     lines = text.split("\n")
     out: list[str] = []
     cur: str | None = None
@@ -612,7 +634,8 @@ def contains_token(data: bytes) -> bool:
 
 
 def count_tokens(data: bytes) -> int:
-    """파일 내용에 마스킹 토큰이 몇 번 나오는지 센다."""
+    """파일 내용에 마스킹 토큰이 몇 번 나오는지 센다.
+    수정 루프가 시도 전후의 개수를 비교한다. 늘었으면 LLM이 가린 값을 파일에 쓴 것이라 그 시도를 되돌린다."""
     return data.count(MASK_TOKEN.encode("ascii"))
 
 

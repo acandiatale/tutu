@@ -204,7 +204,8 @@ def _is_modules_element(elem: str) -> bool:
 
 
 def holds_marker(text: str) -> bool:
-    """글에 sbmig가 치워 둔 주석의 표시가 있으면 True를 반환한다."""
+    """pom 글에 sbmig가 프로필의 ``<modules>``를 치워 둔 주석이 있으면 True를 반환한다.
+    이런 pom은 올린 그대로의 내용을 보려면 먼저 되돌려야 한다."""
     return f"<!--{MARK}" in text
 
 

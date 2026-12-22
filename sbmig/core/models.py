@@ -886,8 +886,10 @@ PLACEHOLDER_MODEL_NAMES = frozenset({"", "?", "-", "unknown", "none", "null", "n
 
 
 def real_model_name(value: Any) -> str:
-    """값이 실제 모델 이름이면 앞뒤 공백을 뗀 이름을 반환한다.
-    문자열이 아니거나, 비었거나, `unknown` 같은 값이나 `${…}` 플레이스홀더면 빈 문자열을 반환한다."""
+    """기록된 값이 실제 LLM 모델 이름인지 보고, 맞으면 앞뒤 공백을 뗀 이름을 반환한다.
+    보고서와 관리자 화면이 모델 이름을 보여 주거나 모델별로 집계하기 전에 호출한다.
+    문자열이 아니거나, 비었거나, `unknown` 같은 값이나 `${…}` 플레이스홀더면 빈 문자열을 반환한다.
+    빈 문자열은 모델 이름을 모른다는 뜻이다."""
     if not isinstance(value, str):
         return ""
     v = value.strip()
@@ -2297,7 +2299,8 @@ class JarCoordinate(BaseModel):
 
     @property
     def key(self) -> str:
-        """``g:a``를 반환한다. 좌표가 없으면 빈 문자열을 반환한다."""
+        """이 jar의 ``groupId:artifactId``를 반환한다. pom에 이미 선언된 의존성인지 비교할 때 쓴다.
+        빈 문자열이면 jar의 Maven 좌표를 알아내지 못한 것이다."""
         return f"{self.group_id}:{self.artifact_id}" if self.group_id and self.artifact_id else ""
 
 

@@ -188,7 +188,8 @@ class ScanResult:
     large_media: list[tuple[str, int]] = field(default_factory=list)
 
     def subset(self, prefix: str) -> "ScanResult":
-        """디렉토리 ``prefix`` 아래 파일만 남긴 ScanResult를 반환한다. 빈 문자열이면 전체를 반환한다."""
+        """디렉토리 ``prefix`` 아래 파일만 남긴 검사 결과를 새로 만들어 반환한다.
+        파일을 다시 읽지 않고 모듈이나 MSA 서비스 하나만 분류할 때 쓴다. ``prefix``가 빈 문자열이면 전체다."""
         f = lambda xs: [x for x in xs if _under(x, prefix)]  # noqa: E731
         return ScanResult(files=[j for j in self.files if _under(j.path, prefix)],
                           kotlin_files=f(self.kotlin_files), web_xml_paths=f(self.web_xml_paths),

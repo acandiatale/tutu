@@ -102,8 +102,9 @@ _BARE_FAILURE_RE = re.compile(r"(?:Compilation failure:?\s*)+")
 
 
 def _cause_line(lines: list[str]) -> str:
-    """컴파일러 플러그인의 실패 블록에서 goal 줄, 요약 문구, Maven 안내 문구가 아닌 첫 줄을 반환한다.
-    그런 줄이 없으면 빈 문자열을 반환한다.
+    """컴파일러 플러그인의 실패 블록에서 실제 원인을 말하는 첫 줄을 찾는다.
+    Maven이 "Compilation failure"라고만 요약한 오류는 원인을 알 수 없어서, 이 줄을 오류 메시지로 대신 쓴다.
+    goal 줄, 요약 문구, Maven 안내 문구는 건너뛴다. 남는 줄이 없으면 빈 문자열이고, 요약 문구를 그대로 쓴다.
 
     Typical hit: `warnings found and -Werror specified`."""
     for ln in lines:

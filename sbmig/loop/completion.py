@@ -93,7 +93,8 @@ LEAD = ("COMPLETION TASK (not a build error): the build of this project PASSES. 
 
 
 def completion_case_id(library: str, l2: str) -> str:
-    """완료 케이스의 KB 케이스 id ``eol-<라이브러리>-<sha1(L2) 앞 10자>``를 반환한다."""
+    """완료 케이스의 KB 케이스 id ``eol-<라이브러리>-<sha1(L2) 앞 10자>``를 반환한다.
+    빌드 오류 케이스의 id와 형태가 달라서 두 종류의 저장 스크립트가 섞이지 않는다."""
     from sbmig.errors.cases import completion_case_id as from_l2
     return from_l2(l2) or f"{CASE_PREFIX}{library}-{hashlib.sha1(l2.encode('utf-8')).hexdigest()[:10]}"
 
@@ -104,7 +105,9 @@ def is_completion_case(case_id: str | None) -> bool:
 
 
 def note_section(root: Path, library: str) -> str:
-    """노트에서 ``## completion: <라이브러리>`` 절의 본문을 반환한다. 없거나 읽지 못하면 빈 문자열이다."""
+    """지식 노트에서 ``## completion: <라이브러리>`` 절의 본문을 반환한다.
+    이 라이브러리를 어디까지 바꾸면 끝난 것인지 설명하는 글이다. LLM에 보내는 요청에 넣는다.
+    그 라이브러리의 절이 없거나 노트를 읽지 못하면 빈 문자열이고, 설명 없이 요청한다."""
     try:
         text = (root / NOTE_FILE).read_text(encoding="utf-8")
     except OSError:
@@ -121,6 +124,7 @@ def note_section(root: Path, library: str) -> str:
 
 
 def _line_of(text: str, needle: re.Pattern[str] | str) -> int | None:
+    """흔적이 파일의 몇 번째 줄에 있는지 찾는다. 1부터 센다. 찾지 못하면 None이다."""
     m = needle.search(text) if isinstance(needle, re.Pattern) else None
     if m is None and isinstance(needle, str):
         k = text.find(needle)
@@ -249,9 +253,11 @@ class CompletionLoop(BuildFixLoop):
                 + ", ".join(others[:5]) + " is not one of them")
 
     def _run_scope(self) -> str:
+        """이 루프가 KB에 남기는 스크립트와 기록의 범위 이름을 반환한다. 빌드 오류를 고친 스크립트와 구분된다."""
         return COMPLETION_SCOPE
 
     def _advisory_hints(self, c: ErrorCluster) -> tuple[list[str], list[str]]:
+        """프롬프트 앞에 넣을 안내문과 라이브러리 이름을 반환한다. 빌드 오류 대신 남은 흔적을 고치라는 안내다."""
         return list(self._lead), [self._library] if self._library else []
 
     def _decline_contradiction(self, c: ErrorCluster, reason: str) -> str:
@@ -316,6 +322,9 @@ class CompletionLoop(BuildFixLoop):
                   detect: Callable, halt: Callable[[], str], max_llm: int, on_kept: Callable, rules: Any,
                   llm_off: str, advisory_clear: Optional[Callable[[], bool]], ask_block: str = "",
                   resolved: Optional[Callable] = None) -> None:
+        """``complete``의 본문이다. 라이브러리 하나의 흔적을 고쳐 보며 ``rec``에 상태, 시도, 남은 흔적을 채운다.
+        먼저 LLM 없이 쓸모없어진 ``<dependencyManagement>`` 항목을 지운다. 그다음 저장 스크립트와 LLM을 차례로 쓴다.
+        되돌리지 못한 시도가 있으면 ``CompletionUnconfirmed``를 던진다."""
         from sbmig.analyze.leftovers import actionable, leftover_l2
         from sbmig.triage.scripts import plan_script_step
 
@@ -693,7 +702,8 @@ class CompletionLoop(BuildFixLoop):
             return False
 
     def _differs(self, base: str) -> list[str]:
-        """``base``와 다르거나 커밋하지 않은 파일 목록을 반환한다. 알 수 없으면 빈 목록이다."""
+        """되돌리기에 실패했을 때 ``base`` 커밋과 다른 파일과 커밋하지 않은 파일을 찾는다. 많으면 앞의 20개만 쓴다.
+        사람이 직접 확인할 파일로 예외 문구에 넣는다. 빈 목록이면 그런 파일이 없거나 git으로 알아내지 못한 것이다."""
         out: list[str] = []
         try:
             if base:

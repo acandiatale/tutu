@@ -111,6 +111,7 @@ def file_kind(rel: str, rules: ConvertRules) -> Optional[str]:
 
 
 def _in_web_inf(parts: list[str]) -> bool:
+    """``WEB-INF`` 폴더 아래의 파일이면 True를 반환한다. 브라우저가 볼 수 없던 정적 파일은 복사하지 않으려고 확인한다."""
     return any(p.upper() == "WEB-INF" for p in parts[:-1])
 
 
@@ -135,7 +136,8 @@ DETECTED_KEY = "files.webapp_root_paths"
 
 
 def detected_roots(rules: ConvertRules) -> list[str]:
-    """이번 전환에서 찾아낸 웹 루트 폴더의 경로를 반환한다. 원본 루트 기준이고 없으면 빈 목록이다."""
+    """이번 전환에서 찾아낸 웹 루트 폴더의 경로를 원본 루트 기준으로 반환한다. 파일의 웹 경로를 계산할 때 쓴다.
+    규칙에 있는 웹 루트에 복사할 파일이 있거나, 찾아낸 웹 루트가 없으면 빈 목록이다. 그때는 규칙의 이름만으로 찾는다."""
     return [p.strip("/") for p in rules.strs(DETECTED_KEY) if p.strip("/")]
 
 
@@ -185,6 +187,7 @@ def copy_order(candidates: list[str], rules: ConvertRules) -> list[str]:
 
 
 def _walk(src_root: Path) -> list[str]:
+    """원본 폴더의 파일을 모두 찾아 상대 경로 순서로 반환한다. 빌드 결과나 버전 관리 폴더에는 들어가지 않는다."""
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(src_root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
@@ -195,6 +198,7 @@ def _walk(src_root: Path) -> list[str]:
 
 
 def _clean_rel(rel: str) -> Optional[str]:
+    """상대 경로를 ``/`` 구분자로 정리한다. 비었거나, 절대 경로이거나, ``..``이 든 경로는 None이고, 쓰지 않는다."""
     s = str(rel).replace("\\", "/")
     if s.startswith("/") or (len(s) > 1 and s[1] == ":"):
         return None
@@ -205,6 +209,7 @@ def _clean_rel(rel: str) -> Optional[str]:
 
 
 def _inside(path: Path, root: Path) -> bool:
+    """링크를 따라간 실제 경로가 ``root`` 안이면 True를 반환한다. 폴더 밖을 읽거나 쓰지 않으려고 확인한다."""
     try:
         path.resolve().relative_to(root.resolve())
         return True
@@ -315,7 +320,8 @@ def _web_path(rel: str, rules: ConvertRules, detected: bool = True) -> Optional[
 
 
 def _path_attrs(text: str) -> list[tuple[int, int, str]]:
-    """include, forward, import의 경로 속성 값을 (시작, 끝, 값) 목록으로 반환한다."""
+    """JSP에서 다른 JSP를 가리키는 include, forward, import의 경로 속성을 (시작, 끝, 값) 목록으로 반환한다.
+    복사한 뒤 위치가 바뀐 경로를 이 범위에서 고친다."""
     found: list[tuple[int, int, str]] = []
     for m in _JSP_PATH_TAGS.finditer(text):
         head = m.group(0).lower()

@@ -37,7 +37,8 @@ class ConvertRules:
         return copy.deepcopy(cur)
 
     def strs(self, path: str) -> list[str]:
-        """경로의 값을 문자열 목록으로 반환한다. 없으면 빈 목록이다."""
+        """``a.b`` 경로의 규칙 값을 문자열 목록으로 반환한다. 전환 모듈이 확장자나 단어 목록을 읽을 때 쓴다.
+        규칙이 없거나 값이 목록이 아니면 빈 목록이다. 그 규칙에 맞는 것이 없다는 뜻이다."""
         v = self.get(path, [])
         return [str(x) for x in v] if isinstance(v, (list, tuple)) else []
 
@@ -48,6 +49,7 @@ class ConvertRules:
 
 
 def _merge(base: Any, over: Any) -> Any:
+    """기본 규칙에 회사 설정을 덧씌운 값을 만든다. dict는 키마다 합치고, 목록은 없는 것만 뒤에 더하고, 나머지는 바꾼다."""
     if isinstance(base, dict) and isinstance(over, dict):
         out = dict(base)
         for k, v in over.items():
@@ -59,6 +61,7 @@ def _merge(base: Any, over: Any) -> Any:
 
 
 def _expand(value: Any, name: str) -> Any:
+    """규칙의 키와 값에 있는 플레이스홀더 ``{Fw}``, ``{fw}``를 프레임워크 이름과 그 소문자로 바꾼다."""
     if isinstance(value, str):
         return value.replace("{Fw}", name).replace("{fw}", name.lower())
     if isinstance(value, dict):

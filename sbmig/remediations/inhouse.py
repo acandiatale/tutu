@@ -27,7 +27,8 @@ _PARENT_FIELDS = ("parent", "boot_parent", "comp_parent")
 
 
 def _ga(text: Any) -> str:
-    """"g:a"나 "g:a:v…" 문자열에서 앞의 "g:a"만 잘라서 반환한다. 형식이 맞지 않으면 빈 문자열을 반환한다."""
+    """"g:a"나 "g:a:v…" 문자열에서 앞의 "g:a"만 잘라서 반환한다. 사내 아티팩트인지 비교할 때 쓴다.
+    형식이 맞지 않으면 빈 문자열이고, 호출한 쪽은 그 값을 목록에서 뺀다."""
     parts = [x.strip() for x in str(text or "").split(":")]
     if len(parts) < 2 or not parts[0] or not parts[1]:
         return ""
@@ -35,7 +36,8 @@ def _ga(text: Any) -> str:
 
 
 def _spec_keys(spec: Any) -> list[str]:
-    """아티팩트 하나의 g:a와 별칭(이전 g:a) 목록을 반환한다."""
+    """설정에 있는 사내 아티팩트 하나의 g:a와 별칭(이전 g:a) 목록을 반환한다.
+    이 값을 모아 사내 아티팩트 키 목록을 만든다. 설정이 없거나 쓸 수 있는 좌표가 없으면 빈 목록이다."""
     if spec is None:
         return []
     out = [_ga(f"{getattr(spec, 'group_id', '')}:{getattr(spec, 'artifact_id', '')}")]

@@ -123,11 +123,12 @@ class PortAnswer:
 # ---------------------------------------------------------------------------
 @lru_cache(maxsize=2)
 def _system_prompt(version: str = PROMPT_VERSION) -> str:
+    """시스템 프롬프트 파일을 읽어 반환한다. 한 번 읽은 내용은 다시 읽지 않는다."""
     return (PROMPTS_DIR / f"port_system_{version}.md").read_text(encoding="utf-8")
 
 
 def _fence(text: str) -> str:
-    # 본문 안의 가장 긴 백틱 묶음보다 한 개 더 긴 펜스를 쓴다
+    """본문을 감쌀 코드 펜스를 만든다. 본문 안의 가장 긴 백틱 묶음보다 길게 해서 본문이 중간에 끊기지 않게 한다."""
     longest = run = 0
     for ch in text:
         if ch == "`":
@@ -140,13 +141,15 @@ def _fence(text: str) -> str:
 
 
 def _block(text: str, lang: str = "java") -> str:
+    """본문을 코드 펜스로 감싸 프롬프트에 넣을 코드 블록으로 만든다."""
     f = _fence(text)
     body = text if text.endswith("\n") else text + "\n"
     return f"{f}{lang}\n{body}{f}"
 
 
 def _files_of(items: Any) -> list[PortFile]:
-    """`PortFile` 목록, (경로, 내용) 쌍 목록, dict를 모두 `PortFile` 목록으로 바꾼다."""
+    """요청에 담긴 파일들을 `PortFile` 목록으로 맞춘다. (경로, 내용) 쌍 목록이나 dict로 와도 된다.
+    모양을 알 수 없는 것은 뺀다. 받은 것이 없으면 빈 목록이다."""
     if not items:
         return []
     if isinstance(items, Mapping):
@@ -163,6 +166,7 @@ def _files_of(items: Any) -> list[PortFile]:
 
 
 def _target_line(request: PortRequest) -> str:
+    """새 코드가 맞춰야 할 Java와 Spring Boot 버전을 프롬프트에 쓸 한 줄로 만든다. Java 버전이 없으면 21이다."""
     t = dict(request.target or {})
     java = str(t.get("java") or "21").strip()
     boot = str(t.get("boot") or "").strip()
@@ -171,7 +175,8 @@ def _target_line(request: PortRequest) -> str:
 
 
 def _bean_class(b: Mapping[str, Any], own: str) -> str:
-    """빈 정의가 후보 클래스가 아닌 타입(중첩 타입)의 것이면 그 이름을, 아니면 빈 문자열을 반환한다."""
+    """빈 정의의 클래스가 다시 쓸 클래스 자신이 아니면 그 이름을 반환한다. 그 안의 중첩 클래스일 때가 그렇다.
+    빈 문자열이면 다시 쓸 클래스 자신의 빈이거나 클래스 이름을 쓸 수 없는 정의다. 프롬프트에 이름을 따로 쓰지 않는다."""
     cls = b.get("class")
     if not isinstance(cls, str) or len(cls) > 512 or not _TYPE_NAME_RE.fullmatch(cls) or cls == own:
         return ""
@@ -179,12 +184,15 @@ def _bean_class(b: Mapping[str, Any], own: str) -> str:
 
 
 def _factory_bean(b: Mapping[str, Any]) -> str:
-    """다른 빈의 메서드가 만드는 정의이면 그 빈 이름을, 아니면 빈 문자열을 반환한다."""
+    """다른 빈의 메서드가 이 빈을 만들면(``factory-bean``) 그 빈의 이름을 반환한다.
+    그런 빈이 정해져 있지 않거나 이름을 프롬프트에 쓸 수 없으면 빈 문자열이다."""
     fb = b.get("factory_bean")
     return fb if isinstance(fb, str) and _BEAN_NAME_RE.fullmatch(fb) else ""
 
 
 def _bean_line(b: Mapping[str, Any], own: str = "") -> str:
+    """XML의 빈 정의 하나를 프롬프트에 쓸 한 줄로 만든다. 빈 이름, 파일, 속성 이름, 생성자 인수 등을 담는다.
+    LLM은 이 줄을 보고 새 클래스에 남겨야 할 setter와 생성자를 안다."""
     def names(key: str) -> str:
         v = b.get(key) or ()
         if isinstance(v, str):
@@ -319,22 +327,25 @@ def build_messages(request: PortRequest, cfg: Any = None) -> list[dict]:
 # 답 읽기
 # ---------------------------------------------------------------------------
 def _short(text: str, limit: int = MAX_REASON_CHARS) -> str:
+    """글을 한 줄로 만들고 ``limit``자까지만 남긴다."""
     s = " ".join(str(text).split())
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
 def _show(path: str) -> str:
-    # 사유에 넣는 경로는 출력 가능한 문자만 남기고 80자로 줄인다
+    """LLM이 쓴 경로를 사유에 넣어도 되게 다듬는다. 출력할 수 없는 문자는 ``?``로 바꾸고 80자로 줄인다."""
     p = "".join(ch if ch.isprintable() else "?" for ch in path[:120])
     return repr(p if len(p) <= 80 else p[:79] + "…")
 
 
 def _invalid(reason: str) -> PortAnswer:
+    """형식 규칙을 어긴 답이라는 결과를 만든다. 사유는 다음 요청에서 LLM에 보여 준다."""
     return PortAnswer(status="invalid", reason=_short(reason))
 
 
 def _path_problem(path: str) -> str:
-    """경로가 형식 규칙에 맞지 않으면 문제 문장을, 맞으면 빈 문자열을 반환한다."""
+    """LLM이 답한 파일 경로가 Java 패키지 경로 모양인지 확인하고 문제를 문장으로 반환한다. 빈 문자열이면 맞는 경로다.
+    절대 경로나 ``..``가 있는 경로를 여기서 막아 소스 폴더 밖에 쓰지 못하게 한다."""
     if not path:
         return "empty path"
     if len(path) > MAX_PATH_CHARS:
@@ -354,7 +365,7 @@ def _path_problem(path: str) -> str:
 
 
 def _strip_fence(body: list[str]) -> list[str]:
-    # 본문을 감싼 코드 펜스 하나만 벗긴다
+    """LLM이 파일 내용을 코드 펜스로 감쌌으면 그 펜스 한 겹을 벗긴다. 펜스가 없으면 받은 그대로 반환한다."""
     i, j = 0, len(body) - 1
     while i <= j and not body[i].strip():
         i += 1
@@ -390,6 +401,9 @@ def parse_answer(text: str, request: PortRequest) -> PortAnswer:
 
 
 def _parse(text: str, request: PortRequest) -> PortAnswer:
+    """``parse_answer``의 실제 작업을 한다. 답을 한 줄씩 읽어 `<file>` 블록과 그 밖의 글로 나눈다.
+    다시 쓸 클래스의 파일이 꼭 있어야 하고, 보조 파일의 수와 크기에는 상한이 있다.
+    `<blocked>`만 있는 답은 LLM이 이 클래스를 다시 쓸 수 없다고 한 것이다. 그때 상태는 `blocked`다."""
     if not isinstance(text, str) or not text.strip():
         return PortAnswer(status="no-answer", reason="empty answer")
     if len(text) > _MAX_ANSWER_CHARS:
@@ -489,6 +503,7 @@ def _parse(text: str, request: PortRequest) -> PortAnswer:
 # 호출
 # ---------------------------------------------------------------------------
 def _in_flight() -> Any:
+    """LLM 호출 중임을 알리는 컨텍스트를 반환한다. 준비하지 못하면 아무 일도 하지 않는 컨텍스트다."""
     try:
         from sbmig.fix.client import llm_call_in_flight  # LLM 호출 중에는 루프 감시가 경고하지 않게 한다
         return llm_call_in_flight()
@@ -497,10 +512,12 @@ def _in_flight() -> Any:
 
 
 def _unset(v: Optional[str]) -> bool:
+    """설정의 모델 이름이 정해지지 않았으면 True를 반환한다. 비었거나 ``default``거나 ``${…}``가 풀리지 않은 값이다."""
     return not v or "${" in v or v == "default"
 
 
 def _no_fix_text() -> str:
+    """가짜 LLM과 재생 LLM이 맞는 응답이 없을 때 주는 정해진 문구를 반환한다. 이 문구가 오면 답이 없는 것으로 본다."""
     try:
         from sbmig.fix.client import NO_FIX_RESPONSE
         return NO_FIX_RESPONSE

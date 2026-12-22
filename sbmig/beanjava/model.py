@@ -39,7 +39,8 @@ class Target:
 
     @property
     def folder(self) -> str:
-        """클래스 파일이 들어갈 폴더를 반환한다."""
+        """클래스 파일이 들어갈 폴더를 반환한다. LLM이 쓴 파일은 모두 이 폴더 안에 있어야 한다.
+        경로가 정해지지 않았거나 경로에 폴더가 없으면 빈 문자열이다."""
         return self.java_path.rsplit("/", 1)[0] if "/" in self.java_path else ""
 
 
@@ -134,7 +135,8 @@ class XmlFile:
 
     @property
     def offered(self) -> list[Element]:
-        """모델에 맡기는 요소 목록을 반환한다."""
+        """LLM에 옮겨 달라고 맡기는 요소만 골라 반환한다. 나머지는 규칙에 따라 XML에 남는다.
+        빈 목록이면 맡길 것이 없으므로 이 파일은 LLM에 보내지 않는다."""
         return [e for e in self.elements if e.offered]
 
 

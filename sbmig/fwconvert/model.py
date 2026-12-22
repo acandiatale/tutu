@@ -40,37 +40,37 @@ class Layout:
 
     @property
     def pkg(self) -> str:
-        """기본 패키지."""
+        """생성할 프로젝트의 기본 패키지를 반환한다. 아래의 모든 패키지가 이 이름으로 시작한다."""
         return self.identity.package_base
 
     @property
     def spec_pkg(self) -> str:
-        """``{X}Service`` 인터페이스의 패키지."""
+        """``{X}Service`` 인터페이스의 패키지를 반환한다. 컨트롤러가 호출하는 업무 메서드를 선언한다."""
         return f"{self.pkg}.domain.spec"
 
     @property
     def store_pkg(self) -> str:
-        """``{X}Store`` 인터페이스의 패키지."""
+        """``{X}Store`` 인터페이스의 패키지를 반환한다. DB를 읽고 쓰는 메서드를 선언한다."""
         return f"{self.pkg}.domain.store"
 
     @property
     def logic_pkg(self) -> str:
-        """``{X}Logic`` 클래스의 패키지."""
+        """``{X}Logic`` 클래스의 패키지를 반환한다. 스프링 없이 업무를 처리하는 클래스다."""
         return f"{self.pkg}.domain.logic"
 
     @property
     def spring_logic_pkg(self) -> str:
-        """``{X}SpringLogic`` 클래스의 패키지."""
+        """``{X}SpringLogic`` 클래스의 패키지를 반환한다. ``{X}Service``를 구현하고 트랜잭션을 거는 스프링 빈이다."""
         return f"{self.pkg}.logic"
 
     @property
     def rest_pkg(self) -> str:
-        """컨트롤러의 패키지."""
+        """REST 컨트롤러와 화면 컨트롤러의 패키지를 반환한다."""
         return f"{self.pkg}.rest"
 
     @property
     def mybatis_store_pkg(self) -> str:
-        """``{X}MybatisStore`` 클래스의 패키지."""
+        """``{X}MybatisStore`` 클래스의 패키지를 반환한다. ``{X}Store``를 MyBatis로 구현한 클래스다."""
         return f"{self.pkg}.store"
 
     def domain_pkg(self, part: str) -> str:
@@ -78,7 +78,8 @@ class Layout:
         return f"{self.pkg}.domain.{part}"
 
     def module_of(self, package: str) -> str:
-        """패키지가 속한 모듈의 디렉터리 이름을 반환한다."""
+        """패키지의 클래스를 네 모듈(boot, domain, service, store) 가운데 어디에 둘지 정해 디렉터리 이름을 반환한다.
+        정해 둔 패키지가 아니면 boot 모듈이다. 애플리케이션 클래스와 설정 클래스가 여기에 간다."""
         m = self.identity.modules
         if package.startswith(f"{self.pkg}.domain"):
             return m.domain
@@ -89,12 +90,12 @@ class Layout:
         return m.boot
 
     def java_path(self, package: str, class_name: str) -> str:
-        """클래스 파일의 경로를 반환한다."""
+        """클래스의 자바 소스 파일을 둘 경로를 반환한다. 패키지로 모듈을 정하고 그 모듈의 소스 폴더에 둔다."""
         return f"{self.module_of(package)}/src/main/java/{package_path(package)}/{class_name}.java"
 
     @property
     def mapper_dir(self) -> str:
-        """MyBatis mapper를 두는 폴더."""
+        """변환하거나 복사한 MyBatis mapper XML을 두는 폴더를 반환한다."""
         return f"{self.identity.modules.boot}/src/main/resources/mybatis/mapper"
 
     def mapper_path(self, resource: str) -> str:
@@ -102,12 +103,12 @@ class Layout:
         return f"{self.mapper_dir}/{kebab(resource)}-mapper.xml"
 
     def mapper_namespace(self, x_name: str) -> str:
-        """리소스의 mapper namespace를 반환한다."""
+        """리소스의 mapper namespace를 반환한다. ``{X}MybatisStore``가 SQL 문을 호출할 때 쓰는 이름과 같아야 한다."""
         return f"{self.mybatis_store_pkg}.{x_name}Store"
 
     @property
     def static_dir(self) -> str:
-        """JSP와 정적 파일을 복사해 두는 폴더."""
+        """원본의 JSP와 정적 파일을 복사해 두는 폴더를 반환한다."""
         return f"{self.identity.modules.boot}/src/main/webapp/WEB-INF/static/{self.identity.project_name}"
 
 

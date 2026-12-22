@@ -87,7 +87,7 @@ class Component:
 
     @property
     def fqn(self) -> str:
-        """패키지를 붙인 클래스 이름. 패키지가 없으면 클래스 이름만 반환한다."""
+        """패키지를 붙인 클래스 이름을 반환한다. 패키지가 없으면 클래스 이름만 반환한다."""
         return f"{self.package}.{self.class_name}" if self.package else self.class_name
 
 
@@ -142,6 +142,8 @@ class NotRegularFile(OSError):
 
 
 def _read_head(path: Path, limit: int) -> tuple[bytes, bool]:
+    """파일을 앞에서부터 ``limit`` 바이트까지만 읽어 (내용, 뒤가 잘렸는지)를 반환한다.
+    일반 파일이 아니면 ``NotRegularFile``을, 읽지 못하면 ``OSError``를 던진다."""
     # 파이프를 열 때 기다리지 않도록 non-blocking으로 열고, 연 뒤에 일반 파일인지 확인한다
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags)
@@ -158,6 +160,7 @@ def _read_head(path: Path, limit: int) -> tuple[bytes, bool]:
 
 
 def _decode_head(data: bytes, truncated: bool) -> str:
+    """``_read_head``가 읽은 바이트를 문자열로 바꾼다. 뒤가 잘린 utf-8 파일을 다른 인코딩으로 잘못 읽지 않게 한다."""
     if truncated:
         # 잘린 끝의 멀티바이트 문자 때문에 utf-8이 실패하지 않도록 끝 몇 바이트를 버리고 시도한다
         for cut in range(4):
@@ -185,11 +188,14 @@ def read_java_text(path: Path) -> tuple[str, str]:
 
 
 def _ext(name: str) -> str:
+    """파일 이름의 확장자를 점까지 소문자로 반환한다. 확장자가 없거나 ``.project``처럼 점으로 시작하는 이름이면 빈 문자열이다."""
     i = name.rfind(".")
     return name[i:].lower() if i > 0 else ""
 
 
 def _name_kind(rel: str, name: str, rules: ConvertRules) -> str:
+    """파일 이름만 보고 종류를 정한다. 내용으로 mapper인지 먼저 확인하고, 아닌 파일에 쓴다.
+    위에서부터 처음 맞는 규칙의 종류를 쓴다. 서비스 XML 이름은 DB 설정 이름보다 먼저 본다. 맞는 규칙이 없으면 ``other``다."""
     low = name.lower()
     sql_ext = rules.text("files.sql_extension").lower()
     if sql_ext and low.endswith(sql_ext):
@@ -212,12 +218,16 @@ def _name_kind(rel: str, name: str, rules: ConvertRules) -> str:
 
 
 def _is_mapper_candidate(rel: str, name: str, rules: ConvertRules) -> bool:
+    """경로와 확장자로 보아 MyBatis mapper일 수 있으면 True를 반환한다. True인 파일만 앞부분을 읽어 실제 mapper인지 확인한다."""
     word = rules.text("files.mapper_path_word").lower()
     exts = {e.lower() for e in rules.strs("files.mapper_extensions")}
     return bool(word) and word in rel.lower() and _ext(name) in exts
 
 
 def _walk(root: Path, errors: list[str], pruned: list[Path] | None = None):
+    """원본 폴더를 정해진 순서로 순회하며 (경로, 폴더 링크인지)를 낸다. 전환의 여러 모듈이 이 순회를 함께 쓴다.
+    ``SKIP_DIRS``의 폴더와 링크된 폴더에는 들어가지 않는다. 링크된 폴더는 알릴 수 있게 True로 한 번 낸다.
+    읽지 못한 폴더는 ``errors``에 남긴다. ``pruned``를 주면 이름 때문에 건너뛴 폴더를 거기에 모은다."""
     def unreadable(err: OSError) -> None:
         # 목록을 읽지 못한 폴더는 건너뛰고 errors에 남긴다
         where = Path(err.filename) if err.filename else root
@@ -295,6 +305,7 @@ def scan_tree(src_root: Path, rules: ConvertRules) -> Inventory:
 
 
 def _compile(pattern: str) -> re.Pattern[str]:
+    """규칙 파일에 쓰인 정규식을 컴파일한다. 잘못 쓴 정규식 때문에 전환이 멈추지 않게 한다."""
     try:
         return re.compile(pattern)
     except re.error:
@@ -303,6 +314,7 @@ def _compile(pattern: str) -> re.Pattern[str]:
 
 
 def _strip_code(text: str) -> str:
+    """자바 소스에서 주석과 문자열을 공백으로 바꾼다. 그 안에 든 package, import, class를 선언으로 잘못 읽지 않게 한다."""
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -327,6 +339,7 @@ def _strip_code(text: str) -> str:
 
 
 def _match_lines(text: str) -> list[str]:
+    """정규식을 적용할 줄 목록을 만든다. 아주 긴 줄에서 정규식이 느려지지 않도록 줄마다 앞부분만 남긴다."""
     return [line[:MATCH_LINE_CHARS] for line in text.splitlines()]
 
 
@@ -364,6 +377,8 @@ def classify_component(text: str, rules: ConvertRules) -> tuple[str, float, list
 
 
 def _component(rel: str, text: str, rules: ConvertRules) -> Component:
+    """자바 파일 하나의 패키지, 클래스 이름, import, 종류, 위험 점수를 읽어 레코드로 만든다.
+    클래스 선언을 찾지 못하면 파일 이름을 클래스 이름으로 쓴다."""
     code = _strip_code(text)
     pkg = _PACKAGE.search(code)
     decl = _TYPE_DECL.search(code)
@@ -378,6 +393,8 @@ def _component(rel: str, text: str, rules: ConvertRules) -> Component:
 
 
 def _depends_on(comp: Component, by_fqn: dict[str, list[Component]], by_pkg: dict[str, list[Component]]) -> set[str]:
+    """클래스가 import로 참조하는 같은 묶음의 클래스를 파일 경로로 반환한다. 전환 순서를 정하는 데 쓴다.
+    와일드카드 import와 정적 import도 본다. 같은 패키지라서 import 없이 쓰는 클래스는 알 수 없다."""
     deps: set[str] = set()
     for imp in comp.imports:
         if imp.endswith(".*"):
@@ -393,6 +410,7 @@ def _depends_on(comp: Component, by_fqn: dict[str, list[Component]], by_pkg: dic
 
 
 def _topo(group: list[Component]) -> list[Component]:
+    """같은 종류의 클래스를 참조되는 클래스가 먼저 오도록 정렬한다. 순서를 정할 수 없으면 경로 순서다."""
     by_path = {c.path: c for c in group}
     by_fqn: dict[str, list[Component]] = {}
     by_pkg: dict[str, list[Component]] = {}

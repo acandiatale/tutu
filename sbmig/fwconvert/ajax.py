@@ -119,6 +119,8 @@ def _expr_end(text: str, i: int) -> int:
 
 
 def _plus(text: str, i: int) -> Optional[re.Match[str]]:
+    """``i`` 위치에 문자열을 잇는 ``+``가 있으면 앞뒤 공백까지 찾아 반환한다. 없으면 None이다.
+    식이 거기서 끝난 것인지 바꿀 수 없는 모양인지는 호출하는 쪽이 정한다."""
     return _PLUS.match(text, i)
 
 
@@ -136,6 +138,7 @@ class _Names:
 
     @classmethod
     def of(cls, rules: ConvertRules) -> "_Names":
+        """변환 규칙에서 호출 주소를 읽고 바꾸는 데 쓰는 이름을 꺼낸다. 규칙에 없는 이름은 기본값을 쓴다."""
         return cls(rules.text("frontend.ajax_endpoint", "commonAjax.json"),
                    rules.text("frontend.service_param", "ServiceName"),
                    rules.text("naming.service_suffix", "-service"),
@@ -169,6 +172,7 @@ def _problem(text: str, pos: int, why: str) -> _Outcome:
 
 
 def _line_at(text: str, pos: int) -> str:
+    """``pos``가 있는 줄을 반환한다. 바꾸지 못한 호출을 사람이 찾아볼 수 있게 결과에 남긴다. 긴 줄은 자른다."""
     start = text.rfind("\n", 0, pos) + 1
     end = text.find("\n", pos)
     line = text[start:end if end >= 0 else len(text)].strip()
@@ -351,6 +355,10 @@ def _rewrite_one(text: str, at: int, n: _Names, inferred: Optional[str],
 
 
 def _rewrite(text: str, file_name: str, rules: ConvertRules) -> _Outcome:
+    """파일 하나의 공통 ajax 호출을 앞에서부터 차례로 REST 주소로 바꾼다. 파일 단위로 모두 바꾸거나 하나도 바꾸지 않는다.
+    - 모두 바꿨으면 새 본문과 바꾼 수, 호출이 쓰는 서비스 이름을 반환한다
+    - 하나라도 읽지 못했거나 바꾼 뒤에 엔드포인트 이름이 남으면 원본 본문과 이유를 반환한다
+    - 엔드포인트 이름이 없는 파일이면 원본 본문과 0을 반환한다"""
     n = _Names.of(rules)
     if not n.endpoint or n.endpoint not in text:
         return _Outcome(text, 0)

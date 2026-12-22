@@ -1,4 +1,4 @@
-"""레시피 파일의 버전 자리표시자를 실행 전에 sbmig가 정한 버전으로 바꾸는 모듈.
+"""레시피 파일의 버전 플레이스홀더를 실행 전에 sbmig가 정한 버전으로 바꾸는 모듈.
 Boot 아티팩트는 목표 Boot 버전을, 관리되지 않는 아티팩트는 저장소의 최신 정식 릴리스를 쓴다.
 
 A composite of this repository never asks OpenRewrite to pick a version (`latest.release` took release
@@ -36,7 +36,7 @@ NO_ANSWER = "not found (the repository did not answer)"
 
 @dataclass
 class ResolvedVersion:
-    """자리표시자 하나에 정한 버전과 그 출처를 담는 데이터 클래스."""
+    """플레이스홀더 하나에 정한 버전과 그 출처를 담는 데이터 클래스."""
     placeholder: str
     group_id: str
     artifact_id: str
@@ -46,10 +46,11 @@ class ResolvedVersion:
 
     @property
     def ga(self) -> str:
+        """버전을 정할 아티팩트의 ``groupId:artifactId``를 반환한다."""
         return f"{self.group_id}:{self.artifact_id}"
 
     def describe(self) -> str:
-        """계획 노트와 저널에 쓸 한 줄을 만든다."""
+        """계획 노트와 저널에 쓸 한 줄을 만든다. 정한 버전과 출처를 쓰고, 정하지 못했으면 그 이유를 쓴다."""
         if self.value is None:
             return f"{self.ga} {self.why}"
         origin = ("target Spring Boot version" if self.source == "target-boot"
@@ -59,20 +60,23 @@ class ResolvedVersion:
 
 @dataclass
 class Resolution:
-    """레시피 id 목록의 자리표시자를 정한 결과를 담는 데이터 클래스."""
+    """레시피 id 목록의 플레이스홀더를 정한 결과를 담는 데이터 클래스."""
     values: dict[str, ResolvedVersion] = field(default_factory=dict)
 
     @property
     def missing(self) -> list[ResolvedVersion]:
+        """버전을 정하지 못한 플레이스홀더를 반환한다. 하나라도 있으면 계획은 그 레시피 묶음을 뺀다."""
         return [v for v in self.values.values() if v.value is None]
 
     @property
     def resolved(self) -> list[ResolvedVersion]:
+        """버전을 정한 플레이스홀더를 반환한다."""
         return [v for v in self.values.values() if v.value is not None]
 
 
 def declared(recipe_ids: Iterable[str], cfg: Config) -> list[tuple[str, dict[str, str]]]:
-    """레시피 id들의 카탈로그 항목이 선언한 자리표시자를 (레시피 id, 선언) 목록으로 반환한다."""
+    """레시피 id들의 카탈로그 항목이 선언한 플레이스홀더를 (레시피 id, 선언) 목록으로 반환한다.
+    선언에는 플레이스홀더 이름, 아티팩트 좌표, 버전을 정하는 방법이 있다. 버전을 직접 쓰지 않는 레시피는 담기지 않는다."""
     from sbmig.plan.catalog import default_catalog
     cat = default_catalog(cfg)
     out: list[tuple[str, dict[str, str]]] = []
@@ -84,7 +88,7 @@ def declared(recipe_ids: Iterable[str], cfg: Config) -> list[tuple[str, dict[str
 
 
 def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None, boot: Any = None) -> Resolution:
-    """레시피 id들이 선언한 자리표시자의 버전을 정해 반환한다. 예외는 던지지 않고 결과를 저장해 두지도 않는다.
+    """레시피 id들이 선언한 플레이스홀더의 버전을 정해 반환한다. 예외는 던지지 않고 결과를 저장해 두지도 않는다.
     ``boot``가 있으면 Boot 아티팩트에 그 목표 버전을 쓴다. 없으면 설정 값을 쓴다.
 
     `lookup` is a `RepositoryLookup` (one is made from `cfg` on first need when not given, shared by the
@@ -119,7 +123,8 @@ def resolve(recipe_ids: Iterable[str], cfg: Config, lookup: Any = None, boot: An
 
 
 def _answered(err: str) -> bool:
-    """조회 오류 문구가 '저장소가 답했고 그 아티팩트가 없다'는 뜻이면 True를 반환한다.
+    """버전 조회가 실패했을 때, 저장소가 응답했고 쓸 수 있는 릴리스가 없는 것이면 True를 반환한다.
+    False면 저장소의 답을 받지 못한 것이라 릴리스가 없다고 말할 수 없다. 계획 노트의 이유가 이 값에 따라 달라진다.
 
     `RepositoryLookup` words a miss everywhere as an empty error or `maven-metadata.xml not found at …` (HTTP 404);
     no repository URL, an unreadable remote (timeout, connection, 5xx, 401/403) or an exception is "did not answer"."""
@@ -128,7 +133,7 @@ def _answered(err: str) -> bool:
 
 
 def to_params(resolution: Resolution) -> dict[str, dict[str, str]]:
-    """정한 버전을 계획 단계의 params에 넣을 dict로 바꾼다. 정하지 못한 자리표시자는 넣지 않는다."""
+    """정한 버전을 계획 단계의 params에 넣을 dict로 바꾼다. 정하지 못한 플레이스홀더는 넣지 않는다."""
     return {name: {"value": rv.value, "source": rv.source, "groupId": rv.group_id, "artifactId": rv.artifact_id}
             for name, rv in resolution.values.items() if rv.value}
 
@@ -145,7 +150,7 @@ def from_params(values: Any) -> Resolution:
 
 
 def substitute(text: str, resolution: Resolution) -> str:
-    """rewrite.yml 텍스트의 자리표시자를 정한 버전으로 바꿔 반환한다. 정하지 못한 자리표시자는 그대로 둔다."""
+    """rewrite.yml 텍스트의 플레이스홀더를 정한 버전으로 바꿔 반환한다. 정하지 못한 플레이스홀더는 그대로 둔다."""
     for name, rv in resolution.values.items():
         if rv.value:
             text = text.replace(TOKEN.format(name=name), rv.value)
@@ -153,6 +158,6 @@ def substitute(text: str, resolution: Resolution) -> str:
 
 
 def unresolved_tokens(text: str) -> list[str]:
-    """텍스트에 남은 자리표시자 이름을 반환한다."""
+    """rewrite.yml 텍스트에 바뀌지 않고 남은 플레이스홀더의 이름을 정렬해 반환한다. 빈 목록이면 모두 바뀌었다."""
     from sbmig.plan.catalog import PLACEHOLDER_RE
     return sorted(set(PLACEHOLDER_RE.findall(text)))

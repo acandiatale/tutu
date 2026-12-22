@@ -90,7 +90,7 @@ class FileAccount:
 
 
 def under(path: str, dirs: set[str]) -> bool:
-    """경로가 ``dirs`` 중 한 폴더이거나 그 아래에 있으면 True를 반환한다."""
+    """경로가 ``dirs``에 있는 폴더이거나 그 아래에 있으면 True를 반환한다. 이름이 비슷한 다른 폴더는 세지 않는다."""
     cur = path
     while cur:
         if cur in dirs:

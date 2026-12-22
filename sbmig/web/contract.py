@@ -422,7 +422,8 @@ _JOURNAL_HEAD_LINES = 50                    # web_run 줄을 찾을 때 읽는 j
 
 
 def _web_run_event(run_dir: Path) -> dict[str, Any] | None:
-    # 웹 화면이 journal 앞부분에 기록한 web_run 줄을 찾는다. 없거나 읽을 수 없으면 None을 반환한다
+    """웹에서 시작한 실행이 저널 앞부분에 남긴 ``web_run`` 기록을 찾는다. 올릴 때 입력한 프로젝트명이 여기에 있다.
+    None이면 기록이 없거나 저널을 읽을 수 없는 것이다. CLI로 직접 실행한 경우도 그렇다."""
     try:
         with open(Path(run_dir) / "journal.jsonl", encoding="utf-8", errors="replace") as fh:
             for _ in range(_JOURNAL_HEAD_LINES):

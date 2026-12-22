@@ -308,7 +308,8 @@ class RunClaim:
             self.refresh()
 
     def release(self) -> None:
-        """갱신 스레드를 멈추고, 점유 파일이 아직 이 프로세스의 것이면 지운다."""
+        """점유를 푼다. 조치 실행이 끝나면 호출하고, 그 뒤에는 다른 프로세스가 이 실행을 이어받을 수 있다.
+        갱신 스레드를 멈추고, 점유 파일이 아직 이 프로세스의 것일 때만 지운다. 다른 프로세스가 가져갔으면 그대로 둔다."""
         self._stop.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=5)
@@ -577,6 +578,8 @@ class _Budget:
         self._jr = jr
 
     def over(self) -> bool:
+        """시간 한도를 다 썼으면 True를 반환한다. 한 번 넘으면 계속 True다.
+        조치 그래프는 다음 단계로 넘어가기 전에 이것을 확인하고 멈춘다. 멈춘 실행은 나중에 이어서 할 수 있다."""
         if self.minutes <= 0:
             return False
         if self.exhausted:
@@ -794,6 +797,9 @@ def _start(paths: RunPaths, project_dir: Path, cfg: Any, comps: Components, *, r
            stop: StopCheck, exclude_dirs: Iterable[str], budget: _Budget | None = None,
            real_stop: StopCheck | None = None, build_targets: Iterable[str] = (),
            baseline_may_fail: bool = False) -> RemediationState:
+    """이관이 끝난 프로젝트로 조치를 처음 시작한다. 프로젝트를 ZIP으로 묶어 접수하고 상태를 만든 뒤 끝까지 실행한다.
+    접수가 거부하면 예외 대신 실패 상태를 반환한다. 이관 결과는 그대로다.
+    ``baseline_may_fail``은 이관의 최종 빌드가 실패했다는 뜻이다. 이때는 조치 전 빌드가 실패해도 계속한다."""
     from . import intake as intake_mod
     from . import planner as planner_mod
     from .models import IntakeRejected
@@ -844,7 +850,8 @@ class RemediationNotReady(Exception):
 
 
 def _left_out_paths(left_out: Iterable[str] | None) -> list[str]:
-    """이관처럼 빼고 빌드하는 pom 경로를 프로젝트 기준 상대 경로로 정리한다. 중복과 빈 값과 프로젝트 밖 경로는 뺀다."""
+    """이관처럼 빼고 빌드하는 pom의 경로를 프로젝트 기준 상대 경로로 정리한다. 보고서가 이 pom들을 알려 준다.
+    중복, 빈 값, 프로젝트 밖을 가리키는 경로는 뺀다."""
     out: set[str] = set()
     for p in left_out or []:
         t = posixpath.normpath(str(p or "").replace("\\", "/").strip("/"))
@@ -947,6 +954,9 @@ def run_only(run_dir: Path | str, source: Path | str, cfg: Any, *, run_id: str, 
 def _start_only(paths: RunPaths, source: Path, cfg: Any, comps: Components, *, run_id: str, jr: Journal,
                 stop: StopCheck, budget: _Budget, real_stop: StopCheck,
                 build_targets: Iterable[str], left_out: Iterable[str] = ()) -> RemediationState:
+    """이관 없이 조치만 하는 실행을 처음 시작한다. ``source``는 올린 ZIP이거나 프로젝트 폴더다.
+    접수하고 상태를 만들고 빌드에 쓸 JDK를 고른 뒤 끝까지 실행한다.
+    접수가 거부하면 예외 대신 실패 상태를 반환한다."""
     from . import intake as intake_mod
     from . import planner as planner_mod
     from .models import IntakeRejected
@@ -1055,6 +1065,9 @@ def _repair_report(paths: RunPaths, run_dir: Path | str, state: RemediationState
 def _drive(paths: RunPaths, state: RemediationState, cfg: Any, comps: Components, *, jr: Journal,
            stop: StopCheck, budget: _Budget | None = None, real_stop: StopCheck | None = None,
            excluded: Iterable[str] = (), chained: bool = True) -> RemediationState:
+    """준비된 상태로 조치 그래프를 끝까지 실행하고 마지막 상태를 반환한다. 처음 시작할 때와 재개할 때 모두 쓴다.
+    이관에 이어진 실행이면 조치 전 빌드의 결과를, 시간 한도가 있으면 한도 때문에 멈췄는지를 상태에 반영한다.
+    그래프가 예외를 던져도 실패 상태로 바꿔서 반환한다."""
     save = _saver(paths)
     try:
         # 이관 없이 조치만 하는 실행이면 그래프가 수정 루프에 그 범위를 알린다

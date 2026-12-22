@@ -371,7 +371,8 @@ def _shown(name: str) -> str:
 
 
 def _check_declared(plan: list[tuple[zipfile.ZipInfo, Path, str]], limits: ZipLimits) -> None:
-    # 아무것도 쓰기 전에 ZIP 디렉토리에 기록된 크기로 한도를 먼저 확인한다
+    """올라온 ZIP을 풀기 전에, ZIP 목록에 기록된 크기만 보고 한도를 넘는지 확인한다.
+    파일 하나의 크기, 압축률, 전체 크기 중 하나라도 넘으면 ``ZipRefused``를 던진다. 이때 디스크에는 아무것도 쓰지 않았다."""
     total = 0
     for member, _target, name in plan:
         if member.is_dir():
@@ -474,7 +475,8 @@ def _digest(data: bytes) -> str:
 
 
 def _lstat(p: Path) -> Optional[tuple[int, int, int]]:
-    # (모드, 크기, 수정 시각 ns). 없거나 읽지 못하면 None이다
+    """무시 파일이 바뀌었는지 비교할 때 쓰는 (모드, 크기, 수정 시각 ns)를 반환한다.
+    파일이 없거나 읽지 못하면 None이다."""
     try:
         st = os.lstat(p)
     except OSError:
@@ -757,6 +759,9 @@ class Workspace:
         return n
 
     def _outside_by_fold(self) -> dict[str, list[str]]:
+        """빌드 밖에 남긴 파일 목록을 소문자로 바꾼 경로로 찾는 표를 반환한다.
+        대소문자를 가리지 않는 파일 시스템에서 경로의 대소문자가 달라도 같은 파일을 찾기 위해서다.
+        목록이 바뀔 때까지 한 번 만든 표를 계속 쓴다."""
         cache = getattr(self, "_outside_fold_cache", None)
         if cache is None or cache[0] is not self.outside_build:
             folded: dict[str, list[str]] = {}
@@ -767,7 +772,9 @@ class Workspace:
         return cache[1]
 
     def set_outside_build(self, paths: Iterable[str]) -> None:
-        """빌드 밖에 남겨 둔 파일 목록을 정하고 실행 폴더에 저장한다. 빈 목록이면 저장한 파일을 지운다."""
+        """프로젝트에 남아 있지만 이관한 빌드에는 들어가지 않는 파일의 목록을 정한다. 이전 목록은 바뀐다.
+        ``glob`` 같은 파일 찾기가 이 파일들을 건너뛴다. 재구성이 옮기지 않고 남긴 파일을 여기에 넣는다.
+        실행 폴더에도 저장해서 실행을 이어 갈 때 다시 읽는다. 빈 목록이면 저장한 파일을 지운다."""
         self.outside_build = frozenset(str(p).replace("\\", "/").strip("/") for p in paths if p)
         path = self.run_dir / OUTSIDE_BUILD_FILE
         try:
@@ -780,6 +787,7 @@ class Workspace:
             log.warning("outside-build list not saved: %s", e)
 
     def _load_outside_build(self) -> frozenset[str]:
+        """실행 폴더에 저장된 빌드 밖 파일 목록을 읽는다. 저장된 것이 없거나 읽지 못하면 빈 집합이고, 모든 파일을 빌드 대상으로 본다."""
         try:
             data = json.loads((self.run_dir / OUTSIDE_BUILD_FILE).read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1133,6 +1141,9 @@ class Workspace:
             return 0
 
     def _take_shield(self) -> int:
+        """``shield_ignored``의 본체다. 무시 파일을 실행 폴더로 복사하고, 복사한 파일 수를 반환한다.
+        크기나 개수 한도를 넘는 파일은 복사하지 않고 경로, 크기, 수정 시각만 기억한다. 나중에 바뀌었는지는 알 수 있다.
+        git 저장소가 아니거나 커밋이 없으면 되돌릴 일도 없으므로 복사하지 않고 0을 반환한다. 복사할 파일이 없을 때도 0이다."""
         self._shield = None
         folder = self.run_dir / SHIELD_DIR
         if folder.exists():
@@ -1192,7 +1203,9 @@ class Workspace:
         return n
 
     def _ignored_candidates(self) -> tuple[list[str], bool]:
-        """프로젝트 규칙으로 무시된 미추적 파일의 상대 경로 목록과, 한도 때문에 목록을 자른 적이 있는지를 반환한다."""
+        """되돌리기에 대비해 보관할 후보를 찾는다. 프로젝트의 .gitignore가 숨기고 git이 추적하지 않는 파일이다.
+        빌드 산출물 폴더와 sbmig가 추가한 규칙에만 걸린 파일은 뺀다.
+        (상대 경로 목록, 잘렸는지)를 반환한다. 잘렸으면 파일이 너무 많아서 일부가 목록에 없다."""
         raw, cut = self._git_capped(["ls-files", "-z", "--others", "--ignored",
                                      "--exclude-per-directory=.gitignore", "--directory"], SHIELD_LIST_BYTES_MAX)
         entries = [os.fsdecode(x) for x in raw.split(b"\0") if x]
@@ -1237,7 +1250,9 @@ class Workspace:
         return list(dict.fromkeys(out)), cut
 
     def _walk_ignored_dir(self, rel_dir: str, tracked: set[str], budget: int) -> tuple[list[str], int, bool]:
-        # 무시된 폴더 안의 파일을 링크를 따라가지 않고 모은다. 빌드 산출물 폴더와 .git은 건너뛴다
+        """통째로 무시된 폴더 안의 파일을 모은다. git은 이런 폴더를 한 줄로만 알려 주므로 직접 순회한다.
+        링크는 따라가지 않고 빌드 산출물 폴더와 .git은 건너뛴다. git이 추적하는 파일도 뺀다.
+        (경로 목록, 남은 ``budget``, 잘렸는지)를 반환한다. ``budget``은 앞으로 더 볼 수 있는 파일 수다."""
         found: list[str] = []
         top = self.root / rel_dir
         for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
@@ -1253,6 +1268,8 @@ class Workspace:
         return found, budget, False
 
     def _tracked_paths(self) -> set[str]:
+        """git이 지금 추적하는 파일의 경로 집합을 반환한다. 추적 파일은 git이 되돌리므로 보관과 복원 대상에서 뺄 때 쓴다.
+        빈 집합은 추적하는 파일이 없거나 git 명령이 실패한 경우다."""
         out = self._git_bytes("ls-files", "-z", check=False).stdout or b""
         return {os.fsdecode(x) for x in out.split(b"\0") if x}
 
@@ -1371,7 +1388,9 @@ class Workspace:
         return [rel for rel, _gone in self._unrestorable(wanted)] if wanted else []
 
     def _unrestorable(self, only: Optional[set[str]] = None) -> list[tuple[str, bool]]:
-        # (경로, 지워졌는지) 목록. ``only``가 있으면 그 경로만 본다. 확인하지 못하면 빈 목록이다
+        """내용을 보관하지 못한 무시 파일 가운데 보관 시점과 달라진 파일을 찾는다. 이런 파일은 되돌릴 방법이 없다.
+        (경로, 지워졌는지) 목록을 반환한다. ``only``가 있으면 그 경로만 본다.
+        빈 목록이면 달라진 파일이 없거나 확인에 실패한 것이다. 실패하면 경고를 남긴다."""
         shield = self._shield
         if shield is None or not shield.left_out:
             return []
@@ -1412,11 +1431,15 @@ class Workspace:
                         type(err).__name__, err)
 
     def _tree_paths(self, treeish: str) -> set[str]:
+        """지정한 커밋에 들어 있는 파일의 경로 집합을 반환한다. 되돌릴 때 지워질 파일을 미리 찾는 데 쓴다.
+        빈 집합은 커밋에 파일이 없거나 git 명령이 실패한 경우다."""
         out = self._git_bytes("ls-tree", "-r", "-z", "--name-only", "--full-tree", treeish, check=False).stdout or b""
         return {os.fsdecode(x) for x in out.split(b"\0") if x}
 
     def _report_unrestorable(self) -> None:
-        # 시도가 바꾼 무시 파일이 되돌린 뒤에도 원래 내용이 아니면 경고하고 저널에 남긴다. 같은 상태는 한 번만 남긴다
+        """되돌린 뒤에도 원래 내용이 아닌 무시 파일을 경고 로그와 저널에 남긴다. 되돌리기의 마지막에 호출한다.
+        수정 시도가 바꾼 파일 중 크기 한도 때문에 보관하지 못한 파일만 본다. 운영자가 원본과 비교할 수 있게 경로를 남긴다.
+        같은 파일의 같은 상태는 한 번만 남긴다."""
         shield = self._shield
         if shield is None or not shield.left_out:
             return
@@ -1472,7 +1495,8 @@ class Workspace:
         return restored
 
     def _differs(self, e: _ShieldEntry) -> bool:
-        # 파일이 없거나, 링크나 폴더로 바뀌었거나, 내용이 보관한 것과 다르면 True다
+        """보관한 무시 파일을 다시 써야 하는지 확인한다.
+        파일이 없거나, 링크나 폴더로 바뀌었거나, 내용이 보관한 것과 다르면 True를 반환한다."""
         p = self.root / e.rel
         try:
             st = os.lstat(p)
@@ -1488,7 +1512,8 @@ class Workspace:
         return True
 
     def _put_back(self, e: _ShieldEntry) -> bool:
-        # 파일이 없거나 내용이 다르면 보관한 내용으로 다시 쓴다. 다시 썼으면 True다
+        """무시 파일 하나를 보관한 내용과 권한으로 되돌린다. 다시 썼으면 True를 반환한다.
+        이미 같은 내용이면 False다. 그 경로에 폴더가 생겼으면 지우지 않고 경고만 남긴 뒤 False를 반환한다."""
         if not self._differs(e):
             return False
         p = self.root / e.rel

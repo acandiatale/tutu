@@ -119,7 +119,9 @@ _STEREO_PARENTS = {
 
 
 def load_context_rules(path: str | Path | None = None) -> dict[str, Any]:
-    """빈 설정 옮기기 표(``context_beans.yml``)를 읽어 반환한다. 읽지 못하면 빈 dict를 반환한다."""
+    """빈 설정 옮기기 표(``context_beans.yml``)를 읽어 반환한다. 어떤 빈을 빼고 어떤 요소를 남길지 정하는 표다.
+    ``path``가 없으면 저장소에 들어 있는 기본 표를 읽는다.
+    파일을 읽지 못하거나 표 형식이 아니면 빈 dict다. 그때 빈 설정 옮기기는 아무 파일도 옮기지 않고 오류로 남긴다."""
     if path is None:
         from sbmig.core.config import PACKAGE_ROOT
         path = PACKAGE_ROOT / RULES_FILE
@@ -139,6 +141,7 @@ class _Family:
     prefixes: tuple[str, ...]
 
     def matches(self, cls: str) -> bool:
+        """클래스가 이 묶음에 속하면 True를 반환한다. 클래스 이름이 표에 있거나 표의 접두어로 시작하면 속한다."""
         return cls in self.classes or any(cls.startswith(p) for p in self.prefixes if p)
 
 
@@ -146,6 +149,7 @@ class _Rules:
     """표의 값을 읽기 쉬운 모양으로 바꾼 클래스."""
 
     def __init__(self, data: dict[str, Any]) -> None:
+        """표의 각 절을 읽어 속성으로 둔다. 형식이 맞지 않는 값은 비어 있는 것으로 보고, 한도는 기본값을 쓴다."""
         def strs(v: Any) -> list[str]:
             return [str(x) for x in v] if isinstance(v, (list, tuple)) else []
 
@@ -205,18 +209,23 @@ class _Rules:
         self.maven_folders = frozenset(strs(res.get("maven_excluded_folders")))
 
     def family(self, cls: str) -> _Family | None:
+        """생성한 프로젝트가 대신 제공하는 빈의 클래스면 그 묶음을 반환한다. 이런 빈은 옮기지 않는다. 아니면 None이다."""
         return next((f for f in self.families if f.matches(cls)), None)
 
     def web(self, cls: str) -> bool:
+        """화면 처리에 쓰는 웹 계층 클래스면 True를 반환한다. 이 클래스의 빈은 옮기지 않는다."""
         simple = cls.rsplit(".", 1)[-1]
         return (cls in self.web_classes or any(cls.startswith(p) for p in self.web_prefixes if p)
                 or any(simple.endswith(s) for s in self.web_suffixes if s))
 
     def web_file_class(self, cls: str) -> bool:
+        """이 클래스의 빈이 있으면 파일 전체를 웹 계층 설정으로 보는지 확인한다. True면 그 파일은 통째로 옮기지 않는다.
+        ``web``보다 좁게 본다. 루트 설정에도 흔히 있는 빈 하나 때문에 파일을 버리지 않으려는 것이다."""
         simple = cls.rsplit(".", 1)[-1]
         return cls in self.web_classes or any(simple.endswith(s) for s in self.file_suffixes if s)
 
     def kept_element(self, el: cx.XmlElement) -> bool:
+        """``<bean>``이 아닌 요소를 결과에 남겨도 되는지 표에서 확인한다. 표에 없는 요소는 빼고 행으로 남긴다."""
         names = self.kept.get(el.ns)
         return bool(names) and ("*" in names or el.local in names)
 
@@ -225,6 +234,7 @@ class _NoRules:
     """``webplan.dispatcher_servlets``에 넘기는 빈 규칙. 기본 DispatcherServlet 클래스만 쓴다."""
 
     def strs(self, path: str) -> list[str]:
+        """어떤 설정을 조회해도 빈 목록을 반환한다. 추가로 설정한 클래스가 없다는 뜻이다."""
         return []
 
 
@@ -236,6 +246,10 @@ class _Tree:
 
     def __init__(self, root: Path, rules: _Rules, errors: list[str], *, ds_root: str = "",
                  sniff_loose: bool = True, backup_words: Any = None) -> None:
+        """원본 폴더를 한 번 순회해 파일 목록을 만들고, 그 목록으로 classpath 폴더, webapp 폴더, ``web.xml``을 찾는다.
+        테스트 소스와 링크는 넣지 않는다. 순회 한도를 넘거나 읽지 못한 것은 ``errors``에 덧붙인다.
+        ``ds_root``는 데이터소스를 찾은 파일이다. ``WEB-INF`` 밖의 ``web.xml``을 읽어야 하는지 정할 때 함께 본다.
+        ``sniff_loose``가 False면 그런 ``web.xml``을 찾지 않는다."""
         self.root = root
         self.backup_words = backup_words
         # 다른 web.xml이 있어서 읽지 않은 백업 폴더의 web.xml
@@ -317,6 +331,10 @@ class _Tree:
         self._suffixes: dict[str, list[str]] | None = None
 
     def _loose_web_xmls(self, errors: list[str]) -> list[str]:
+        """``WEB-INF`` 밖에 있는 ``web.xml`` 가운데 루트 요소가 ``web-app``인 파일을 찾는다.
+        보통 위치의 ``web.xml``이 없는 프로젝트에서도 어떤 빈 설정을 쓰는지 알아내려고 읽는다.
+        다른 ``web.xml``이 있으면 백업 폴더의 것은 빼고 ``backup_web_xmls``에 둔다.
+        개수 한도를 넘거나 읽지 못한 파일은 ``errors``에 남긴다."""
         found: list[str] = []
         sniffed = 0
         named = [f for f in self.files if posixpath.basename(f) == WEB_XML and not _standard_web_xml(f)]
@@ -395,12 +413,14 @@ class _Tree:
         return hits[0]
 
     def cp_of(self, rel: str) -> str | None:
+        """classpath 폴더 안의 파일이면 classpath 기준 경로를 반환한다. 그 밖의 파일이면 None이다."""
         for r in self.cp_roots:
             if rel.startswith(r + "/"):
                 return rel[len(r) + 1:]
         return None
 
     def web_of(self, rel: str) -> tuple[str, str] | None:
+        """webapp 폴더 안의 파일이면 (webapp 폴더, 그 폴더 기준 경로)를 반환한다. 그 밖의 파일이면 None이다."""
         for w in self.webapps:
             if not w:
                 return "", rel
@@ -413,6 +433,7 @@ class _Tree:
 
 
 def _test_path(rel: str) -> bool:
+    """테스트 소스 폴더의 파일이면 True를 반환한다. 테스트는 옮기지 않으므로 목록에서 뺀다."""
     return rel.startswith("src/test/") or "/src/test/" in rel
 
 
@@ -434,6 +455,7 @@ def _entry_state(path: Path) -> str:
 
 
 def _standard_web_xml(rel: str) -> bool:
+    """서블릿 규약의 위치인 ``WEB-INF/web.xml``이면 True를 반환한다."""
     return rel == "WEB-INF/web.xml" or rel.endswith("/WEB-INF/web.xml")
 
 
@@ -444,6 +466,7 @@ MAX_REGULAR_CHECKED = 200
 
 
 def _regular_web_xml(rel: str) -> bool:
+    """규약 위치의 ``web.xml``이고, 테스트 소스나 순회하지 않는 폴더(``SKIP_DIRS``)의 파일이 아니면 True를 반환한다."""
     return _standard_web_xml(rel) and not _test_path(rel) and not SKIP_DIRS.intersection(rel.split("/"))
 
 
@@ -605,7 +628,9 @@ def _prolog_end(data: bytes) -> tuple[int, bytes] | None:
 
 
 def root_name(head: bytes) -> str:
-    """파일 앞부분만 보고 루트 요소의 이름(접두사 뺀 이름)을 반환한다. 찾지 못하면 빈 문자열이다.
+    """파일 앞부분만 보고 루트 요소의 이름(접두사 뺀 이름)을 반환한다.
+    ``web.xml``이나 매퍼 XML이 맞는지, 파일을 모두 파싱하기 전에 가려내는 데 쓴다.
+    XML이 아니거나 앞부분에 루트 요소가 없으면 빈 문자열이다. 호출하는 쪽은 찾던 파일이 아닌 것으로 본다.
 
     Linear in the head; no parse, no DTD, no entity. Used to pick ``web.xml`` files outside ``WEB-INF``."""
     data = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
@@ -683,10 +708,12 @@ class _Decl:
 
     @property
     def label(self) -> str:
+        """행에 쓸 이름을 반환한다. 빈 이름이 없으면 클래스 이름을, 클래스도 없으면 요소 이름을 쓴다."""
         return self.names[0] if self.names else (self.cls or self.el.qname)
 
 
 def _bean_names(el: cx.XmlElement) -> list[str]:
+    """``<bean>``의 이름을 모두 반환한다. ``id``가 먼저고 ``name``의 이름이 뒤따른다. 이름 없는 빈이면 빈 목록이다."""
     names = cx.split_names(el.get("name"))
     first = el.get("id").strip()
     out = [first] if first else []
@@ -707,6 +734,7 @@ def _top_elements(doc: cx.XmlDoc) -> list[cx.XmlElement]:
 
 
 def _descendants(el: cx.XmlElement):
+    """요소 자신과 그 안의 모든 요소를 문서 순서대로 낸다."""
     todo = [el]
     while todo:
         cur = todo.pop()
@@ -715,6 +743,8 @@ def _descendants(el: cx.XmlElement):
 
 
 def _clean(value: str) -> str:
+    """빈 이름을 가리키는 속성 값을 정리한다. 값이 비었으면 빈 문자열이다.
+    플레이스홀더나 SpEL이 든 값도 이름을 알 수 없으므로 빈 문자열이다."""
     v = value.strip()
     return "" if not v or "${" in v or "#{" in v else v
 
@@ -747,6 +777,8 @@ def _refs_of(el: cx.XmlElement) -> tuple[list[str], list[str]]:
 
 
 def _ant(pattern: str) -> re.Pattern[str] | None:
+    """스프링이 위치에 쓰는 Ant 형식 패턴(``**/``, ``*``, ``?``)을 정규식으로 바꾼다.
+    너무 길거나 ``*``가 많은 패턴은 None이다. 검색이 느려지는 것을 막으려는 것이고, 그 위치는 찾지 못한 것으로 처리한다."""
     if len(pattern) > MAX_PATTERN or pattern.count("*") > 16:
         return None
     out, i, n = [], 0, len(pattern)
@@ -778,6 +810,8 @@ def _norm(path: str) -> str | None:
 
 
 def _split_prefix(loc: str) -> tuple[str, str]:
+    """스프링 위치를 (접두사, 나머지)로 나눈다. ``classpath:``와 ``classpath*:``만 접두사로 떼어 낸다.
+    ``file:``이나 ``http:``처럼 프로젝트 밖을 가리키는 위치는 접두사가 ``other``다. 접두사가 없으면 빈 문자열이다."""
     for pre in ("classpath*:", "classpath:"):
         if loc.startswith(pre):
             return pre, loc[len(pre):]
@@ -815,6 +849,9 @@ class _Resolver:
         self.tree = tree
 
     def _cp(self, path: str) -> list[str]:
+        """classpath 경로나 패턴에 맞는 원본 파일을 모두 찾는다.
+        맞는 파일이 없거나 쓸 수 없는 경로면 빈 목록이다.
+        ``web.xml``, ``<import>``, properties의 위치였으면 경로 끝으로 한 번 더 찾는다. 그래도 없으면 찾지 못했다는 행을 남긴다."""
         p = _norm(path.lstrip("/"))
         if p is None:
             return []
@@ -824,6 +861,8 @@ class _Resolver:
         return list(self.tree.by_cp.get(p, []))
 
     def _web(self, webapp: str | None, path: str) -> list[str]:
+        """webapp 폴더 기준 경로나 패턴에 맞는 원본 파일을 찾는다.
+        맞는 파일이 없거나 쓸 수 없는 경로면 빈 목록이다."""
         p = _norm(path.lstrip("/"))
         if p is None:
             return []
@@ -951,6 +990,8 @@ class _Carry:
     def __init__(self, root: Path, own: OwnCarry, fw: FrameworkTypes, ds: DatasourceScan, boot: str,
                  taken: frozenset[str], rules: _Rules, app_package: str | None = None,
                  backup_words: Any = None, accounted: Any = ()) -> None:
+        """원본 폴더를 순회해 두고 옮기기에 쓸 상태를 준비한다. 인자는 ``carry_context``가 받은 값 그대로다.
+        ``taken``은 다른 생성 단계가 이미 쓰기로 한 출력 경로다. 이 경로에는 옮기지 않는다."""
         self.root, self.own, self.fw, self.ds, self.rules = root, own, fw, ds, rules
         self.accounted = frozenset(str(a) for a in (accounted or ()))
         # 루트에서 닿지 않은 Spring 빈 설정 파일. not-declared 행을 남긴 파일이다
@@ -977,13 +1018,16 @@ class _Carry:
     # ---- 행 -------------------------------------------------------------------------------
 
     def row(self, kind: str, name: str, why: str, *, cls: str = "", file: str = "", ref: str = "") -> None:
+        """옮기지 않은 것 하나를 이유와 함께 결과에 남긴다. 보고서가 이 행으로 직접 확인할 목록을 만든다.
+        인증 정보로 보이는 이름은 남기지 않고 정해진 문구로 바꾼다."""
         self.rows.append(LeftRow(kind=kind, name=_shown(name), why=why, cls=cls[:NAME_CAP], file=file,
                                  ref=_shown(ref)))
 
     # ---- 경로 끝으로 찾기 ---------------------------------------------------------------------
 
     def take(self, rel: str, key: str, location: str) -> None:
-        """classpath, webapp 폴더 밖의 파일을 ``key`` 위치로 옮기기로 한다."""
+        """classpath, webapp 폴더 밖의 파일을 ``key`` 위치로 옮기기로 기록한다. ``place``가 이 기록으로 출력 경로를 정한다.
+        ``location``은 설정에 쓰인 위치다. 어떤 위치 때문에 옮겼는지 보고서에 남긴다."""
         if rel in self.placed:
             return
         self.placed[rel] = key
@@ -1000,7 +1044,9 @@ class _Carry:
                                for rel, loc in self.taken if rel in written]
 
     def by_path(self, location: str, key: str | None) -> list[str]:
-        """``key``로 끝나는 파일이 하나뿐이면 그 파일을 옮기기로 하고 목록으로 반환한다. 아니면 빈 목록이다."""
+        """보통 방법으로 찾지 못한 위치를 경로 끝부분으로 한 번 더 찾는다.
+        경로가 ``key``로 끝나는 파일이 하나뿐이면 그 파일을 옮기기로 기록하고 목록으로 반환한다.
+        ``key``가 없거나, 그런 파일이 없거나 여럿이면 빈 목록이다. 이 방법으로도 위치를 찾지 못한 것이다."""
         if not key:
             return []
         rel = self.tree.by_path(key)
@@ -1019,6 +1065,9 @@ class _Carry:
     # ---- 파일 읽기 -------------------------------------------------------------------------
 
     def read(self, rel: str) -> _File:
+        """빈 설정 XML 하나를 읽어 파싱한다. 같은 파일은 한 번만 읽는다.
+        읽지 못했거나 루트가 ``<beans>``가 아니면 ``problem``에 이유가 있고 ``doc``은 None이다.
+        웹 계층 요소나 빈이 있는 파일은 ``web``에 표시한다. 이 파일은 옮기지 않는다."""
         f = self.files.get(rel)
         if f is not None:
             return f
@@ -1049,6 +1098,8 @@ class _Carry:
     # ---- 루트 위치 -------------------------------------------------------------------------
 
     def _web_models(self) -> list[tuple[str, str | None, Any]]:
+        """찾아 둔 ``web.xml``을 모두 읽어 (파일, webapp 폴더, 파싱 결과)로 반환한다. 어떤 빈 설정을 쓰는지 여기서 알아낸다.
+        ``WEB-INF`` 밖의 ``web.xml``은 webapp 폴더가 None이다. 읽지 못한 파일은 오류로 남기고 건너뛴다."""
         out = []
         for rel in self.tree.web_xmls:
             data = _read_capped(self.tree.path(rel), WEB_XML_BYTES)
@@ -1064,6 +1115,7 @@ class _Carry:
         return out
 
     def _spring_file(self, rel: str) -> bool:
+        """스프링 빈 설정 XML이면 True를 반환한다. 이름이 아니라 루트 요소를 보고 판단한다."""
         if not rel.lower().endswith(".xml"):
             return False
         # 앞부분만 읽어 본다. 큰 파일도 앞부분으로 판단한다
@@ -1117,6 +1169,9 @@ class _Carry:
         return found, web_files
 
     def _fallback_roots(self) -> list[tuple[str, str, str]]:
+        """``web.xml``이 루트 빈 설정을 선언하지 않았을 때 대신 쓸 파일을 찾는다. ``roots``와 같은 형식으로 반환한다.
+        데이터소스를 찾은 설정 파일이 먼저다. 없으면 기본 위치의 ``applicationContext.xml``을 쓴다.
+        둘 다 없으면 빈 목록이다."""
         ds = self.ds.bean_file or self.ds.info.source
         if ds and ds in self.tree.fileset and ds.lower().endswith(".xml") and self._spring_file(ds):
             return [(ds, ds, "")]
@@ -1234,7 +1289,11 @@ class _Carry:
     # ---- 배치 -----------------------------------------------------------------------------
 
     def place(self, rel: str, allow_prefix: bool) -> tuple[str, str, str]:
-        """옮겨 갈 출력 경로와 새 classpath 경로를 정한다. 못 옮기면 (빈 값, 빈 값, 이유)를 반환한다."""
+        """원본 파일이 옮겨 갈 곳을 정해 (출력 경로, 새 classpath 경로, 빈 문자열)로 반환한다. 정한 경로는 다시 쓰지 않는다.
+        ``WEB-INF`` 아래 파일은 ``WEB-INF/``를 뗀 classpath 경로로 옮긴다.
+        webapp 폴더의 파일은 같은 경로가 이미 있으면 ``allow_prefix``가 True일 때만 이름 앞에 ``webinf-``를 붙여 옮긴다.
+        classpath 폴더의 파일은 같은 경로가 이미 있으면 옮기지 않는다.
+        옮길 수 없으면 경로 둘은 빈 문자열이고 세 번째 값이 이유다. 호출하는 쪽이 그 이유로 행을 남긴다."""
         key = self.placed.get(rel)
         if key is not None:
             # 경로 끝으로 찾은 파일은 위치가 가리키는 곳으로 옮긴다
@@ -1269,6 +1328,11 @@ class _Carry:
     # ---- 실행 -----------------------------------------------------------------------------
 
     def run(self) -> ContextCarry:
+        """빈 설정 옮기기 전체를 순서대로 실행하고 결과를 반환한다. 파일은 쓰지 않는다. 쓸 내용만 결과에 담는다.
+        1. ``web.xml``이 선언한 루트 파일에서 시작해 import를 따라간다
+        2. 파일마다 옮길 곳을 정한다. 읽지 못한 파일과 웹 계층 파일은 행으로 남긴다
+        3. 옮길 수 없는 빈과 그 빈을 쓰는 빈을 뺀다
+        4. 빈 설정, properties, classpath의 그 밖의 파일을 결과에 담는다"""
         found, web_files = self.roots()
         starts: list[str] = []
         for rel, _loc, _by in found:
@@ -1409,6 +1473,8 @@ class _Carry:
     # ---- 빈 규칙 ---------------------------------------------------------------------------
 
     def _class_of(self, el: cx.XmlElement, by_name: dict[str, cx.XmlElement]) -> str:
+        """빈의 클래스를 반환한다. ``class``가 없으면 ``parent`` 빈을 따라 올라가며 찾는다.
+        찾지 못하면 빈 문자열이다. 클래스를 모르는 빈에는 클래스 규칙을 적용하지 않는다."""
         cur, depth = el, 0
         while cur is not None and depth < self.rules.max_depth:
             cls = cur.get("class").strip()
@@ -1420,6 +1486,12 @@ class _Carry:
         return ""
 
     def _class_rule(self, cls: str) -> tuple[str, str, _Family | None] | None:
+        """빈의 클래스만 보고 빼야 하는 빈인지 정한다. 빼야 하면 (이유, 이유가 가리키는 이름, 묶음)을 반환한다.
+        - ``replaced``: 생성한 프로젝트가 대신 제공한다. 이때만 묶음이 있다
+        - ``web-layer``: 웹 계층 클래스다
+        - ``class-left``: 원본 프로젝트의 클래스인데 옮기지 못했다
+        - ``framework-class``: 결과에 없는 프레임워크의 클래스다
+        None이면 클래스에서 뺄 이유를 찾지 못한 것이다. 클래스를 모르는 빈도 None이다."""
         if not cls:
             return None
         family = self.rules.family(cls)
@@ -1444,6 +1516,10 @@ class _Carry:
         return bool(ds.bean_id) and ds.bean_id in _bean_names(el)
 
     def _bean_rules(self, decls: list[_Decl]) -> None:
+        """옮길 파일의 빈마다 남길지 뺄지 정해 ``keep``, ``why``, ``ref``에 적용한다.
+        빈의 클래스, 안쪽 빈의 클래스, 속성 값에 든 클래스 이름을 차례로 본다. 데이터소스는 따로 먼저 정한다.
+        생성한 프로젝트가 대신 제공하는 빈은 뺀다. 대신할 빈의 이름이 규칙에 있으면 같은 묶음의 첫 빈 이름을 별칭으로 남긴다.
+        그 이름을 쓰는 다른 빈이 깨지지 않게 한다."""
         by_name: dict[str, cx.XmlElement] = {}
         for d in decls:
             if d.kind == "bean":
@@ -1527,6 +1603,9 @@ class _Carry:
         return None
 
     def _type_hit(self, token: str) -> tuple[str, str] | None:
+        """속성 값에 든 클래스 이름이 결과에 없는 클래스를 가리키면 (이유, 클래스 이름)을 반환한다. 그 빈은 빼야 한다.
+        옮기지 못한 원본 클래스는 ``class-left``, 프레임워크 클래스는 ``framework-class``다.
+        그 밖의 값은 None이고, 이 값 때문에 빈을 빼지는 않는다."""
         if not _TYPE_NAME.match(token):
             return None
         head = token
@@ -1676,6 +1755,7 @@ class _Carry:
                         todo.append(n)
 
     def _decl_rows(self, decls: list[_Decl]) -> None:
+        """빼기로 한 빈과 요소마다 행을 남기고, 별칭으로 남긴 이름의 수를 센다."""
         for d in decls:
             if d.keep or not d.row_kind or d.why == "unresolved":
                 continue
@@ -1690,7 +1770,9 @@ class _Carry:
     # ---- properties -----------------------------------------------------------------------
 
     def _properties(self, carried: list[_File], decls: list[_Decl]) -> dict[str, list[SpanEdit]]:
-        """남는 요소가 가리키는 properties 파일을 옮기고, 옮긴 파일을 가리키는 값을 고칠 편집을 반환한다."""
+        """남는 빈과 요소가 가리키는 properties 파일을 옮긴다. 값은 바이트 그대로 옮기고 어떤 행에도 쓰지 않는다.
+        옮긴 뒤 위치가 달라진 파일은 XML의 값도 고쳐야 한다. 그 편집을 XML 파일별로 모아 반환한다.
+        못 옮긴 파일은 행이나 오류로 남긴다."""
         edits: dict[str, list[SpanEdit]] = {}
         moved: dict[str, str] = {}              # 원본 파일과 새 classpath 경로
         carried_props: list[str] = []
@@ -1772,6 +1854,9 @@ class _Carry:
         return None if after == cps[0] else f"classpath:{cps[0]}"
 
     def _bundle_token(self, tok: str, src: _PropSource, carry) -> str | None:
+        """메시지 번들 이름 하나에 딸린 properties 파일을 모두 옮긴다. ``messages_ko.properties`` 같은 언어별 파일도 포함한다.
+        webapp 폴더에서 classpath로 옮긴 번들이면 XML에 쓸 새 이름을 반환한다.
+        이름을 고칠 필요가 없거나 고칠 수 없으면 None이다. 파일이 없으면 행을 남긴다."""
         pre, rest = _split_prefix(tok)
         if pre == "other" or "${" in tok:
             return None
@@ -1798,6 +1883,9 @@ class _Carry:
         return "classpath:" + base.removeprefix("WEB-INF/")
 
     def _prop_sources(self, decls: list[_Decl]) -> list[_PropSource]:
+        """남는 선언에서 properties 파일의 위치가 쓰인 곳을 모은다. ``_properties``가 이 위치의 파일을 옮긴다.
+        ``context:property-placeholder`` 같은 요소, 프로퍼티 로더 빈, 메시지 번들 빈을 본다.
+        엔티티나 CDATA가 있어 그대로 고칠 수 없는 값은 넣지 않는다."""
         out: list[_PropSource] = []
         for d in decls:
             if not d.keep or d.kind not in ("bean", "kept"):
@@ -1841,6 +1929,8 @@ class _Carry:
     # ---- 출력 -----------------------------------------------------------------------------
 
     def _outputs(self, carried: list[_File], prop_edits: dict[str, list[SpanEdit]]) -> None:
+        """옮길 빈 설정 XML의 최종 내용을 만들어 결과에 담는다. 바꾸는 부분 말고는 원본 바이트를 그대로 둔다.
+        뺀 빈은 지우거나 별칭으로 바꾸고, import 위치와 properties 위치는 옮긴 뒤의 위치로 고친다."""
         for f in carried:
             doc = f.doc
             assert doc is not None
@@ -1872,7 +1962,8 @@ class _Carry:
         self.result.counts["context_files"] = len(carried)
 
     def _import_value(self, f: _File, imp: _Import) -> str | None:
-        """옮긴 뒤에도 같은 파일을 가리키면 None을, 아니면 새 ``classpath:`` 위치를 반환한다."""
+        """파일을 옮긴 뒤 ``<import>``에 써야 할 새 ``classpath:`` 위치를 반환한다.
+        쓰여 있는 위치가 옮긴 뒤에도 맞거나 가리키는 파일을 옮기지 않았으면 None이다. 그때는 고치지 않는다."""
         target = next((self.files[t] for t in imp.targets if t in self.files and self.files[t].carried), None)
         if target is None:
             return None
@@ -1886,6 +1977,7 @@ class _Carry:
     # ---- 선언되지 않은 파일과 스캔되지 않는 클래스 -----------------------------------------------
 
     def _not_declared(self) -> None:
+        """어떤 ``web.xml``이나 import도 가리키지 않아 옮기지 않은 빈 설정 XML을 행으로 남긴다. 담당자가 필요한지 확인한다."""
         for rel in self.tree.files:
             if rel in self.files or not rel.lower().endswith(".xml") or rel in self.tree.web_xmls:
                 continue
@@ -1894,6 +1986,9 @@ class _Carry:
                 self.row(KIND_CONTEXT, rel, "not-declared", file=rel)
 
     def _not_scanned(self, carried: list[_File]) -> None:
+        """옮긴 클래스 가운데 빈 등록이 어긋나는 것을 행으로 남긴다. ``@Service`` 같은 어노테이션이 붙은 클래스만 본다.
+        - ``not-scanned``: 옮긴 컴포넌트 스캔도, 생성한 애플리케이션의 스캔도, XML 정의도 등록하지 않는다
+        - ``registered-twice``: 생성한 애플리케이션의 스캔과 옮긴 XML이 다른 이름으로 두 번 등록한다"""
         scans: list[tuple[list[re.Pattern[str]], list[str]]] = []
         for f in carried:
             for d in f.decls:
@@ -1993,6 +2088,7 @@ def _shown(name: str) -> str:
 
 
 def _credential_url(value: str) -> bool:
+    """사용자 이름이나 비밀번호가 들어 있을 수 있는 주소면 True를 반환한다. 이런 값은 행에 남기지 않는다."""
     v = value.strip()
     if not _SCHEME.match(v) or not ("//" in v or v.lower().startswith("jdbc:")):
         return False

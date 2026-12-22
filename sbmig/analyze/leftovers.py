@@ -136,6 +136,8 @@ def actionable(rows: Iterable[LibraryLeftover]) -> list[LibraryLeftover]:
 
 # ---------------------------------------------------------------------------------------------- 규칙 읽기
 def _rule_files(cfg: Any) -> list[Path]:
+    """지원 종료 라이브러리의 흔적을 찾는 규칙 파일의 경로를 반환한다.
+    기본 파일(``completion.file``)이 먼저고 추가 파일(``completion.extra_files``)이 뒤에 온다."""
     cc = getattr(cfg, "completion", None)
     names = [getattr(cc, "file", "") or "knowledge/libraries/completion.yml"] + list(getattr(cc, "extra_files", None)
                                                                                       or [])
@@ -149,6 +151,7 @@ def _rule_files(cfg: Any) -> list[Path]:
 
 
 def _strings(v: Any) -> list[str]:
+    """규칙 파일의 값을 문자열 목록으로 바꾼다. 값 하나만 썼어도 목록으로 만들고 빈 값은 뺀다."""
     return [str(x) for x in ([v] if isinstance(v, str) else (v or [])) if str(x).strip()]
 
 
@@ -188,7 +191,9 @@ def _usage(lib: str, row: Any) -> Optional[UsageRule]:
 
 
 def _own_artifacts(cfg: Any) -> dict[str, list[str]]:
-    """라이브러리 id별로 분석기 규칙과 권고의 아티팩트 패턴을 합쳐 반환한다."""
+    """라이브러리 id마다 그 라이브러리로 보는 아티팩트 패턴(``g:a``)을 모아 반환한다.
+    규칙 파일에 같은 목록을 또 쓰지 않도록 분석기 규칙과 권고 목록에 있는 패턴을 가져온다.
+    둘 중 하나를 읽지 못하면 경고를 남기고 나머지만 쓴다."""
     out: dict[str, list[str]] = {}
     try:
         from sbmig.analyze.libraries import LIBRARY_RULES
@@ -355,6 +360,9 @@ class _Tree:
 
 
 def _tree(view: Any, cfg: Any, rules: dict[str, LibraryRules], listing: Optional[list[str]] = None) -> _Tree:
+    """검사할 파일을 pom, 소스, 설정 파일, 그 밖에 규칙이 보는 파일로 나눠 담는다. 어느 쪽도 아닌 파일은 뺀다.
+    ``listing``이 없으면 git이 추적하는 파일을 본다.
+    ``completion.max_files``를 넘으면 ``_Incomplete``를 던진다. 일부만 보고 흔적이 없다고 하지 않기 위해서다."""
     cc = getattr(cfg, "completion", None)
     max_files = max(1, int(getattr(cc, "max_files", 20000) or 20000))
     max_bytes = max(1, int(getattr(cc, "max_file_kb", 8192) or 8192)) * 1024
@@ -498,7 +506,8 @@ def property_items(rel: str, text: str) -> list[tuple[str, str]]:
 
 
 def property_keys(rel: str, text: str) -> list[str]:
-    """설정 파일의 키 목록을 반환한다(:func:`property_items`의 키)."""
+    """설정 파일의 키 이름만 반환한다(:func:`property_items`의 키).
+    어떤 라이브러리의 설정이 있는지 볼 때 쓴다. 비밀 값일 수 있는 설정 값은 넘기지 않는다."""
     return [k for k, _ in property_items(rel, text)]
 
 
@@ -534,7 +543,9 @@ def code_lines(text: str) -> Iterable[tuple[int, str]]:
 
 
 def _module_poms(rel: str, poms: set[str]) -> list[str]:
-    """파일이 속한 모듈의 pom과 그 위 폴더의 pom을 가까운 것부터 반환한다."""
+    """파일이 속한 모듈의 pom과 그 위 폴더의 pom을 가까운 것부터 반환한다.
+    그 파일을 컴파일할 때 어떤 의존성이 있는지 찾는 데 쓴다. 첫 번째가 파일이 속한 모듈의 pom이다.
+    위로 올라가도 pom이 없으면 빈 목록이다."""
     out: list[str] = []
     d = posixpath.dirname(rel)
     while True:
@@ -569,12 +580,16 @@ def module_entries(pom: str, poms: set[str], entries: dict[str, list[tuple[str, 
 
 
 def _deps_match(pats: Iterable[str], entries: Iterable[tuple[str, str]]) -> bool:
+    """pom 항목 가운데 패턴에 맞는 ``<dependencies>`` 선언이 있으면 True를 반환한다.
+    ``dependencyManagement`` 같은 다른 위치의 항목은 실제로 쓰는 것이 아니라서 세지 않는다."""
     pats = list(pats)
     return any(where == "dependency" and any(fnmatch.fnmatchcase(ga, p) for p in pats) for ga, where in entries)
 
 
 def _file_rule_hit(rule: UsageRule, text: str, names: list[str], lines: list[tuple[int, str]]) -> bool:
-    """같은 파일 규칙: 찾은 이름이 이 파일에 선언돼 있고 어느 선언도 expect에 맞지 않으면 True다."""
+    """한 파일 안에서 답을 찾는 규칙을 검사한다. True면 고쳐야 할 사용처가 남아 있는 파일이다.
+    찾은 이름이 이 파일에 선언돼 있는데 어느 선언도 규칙이 기대하는 모양(``expect``)이 아닐 때 True다.
+    그 밖에는 False다. 선언이 이 파일에 없어 판단할 수 없는 경우도 False다."""
     for name in names:
         decl = rule.compiled(rule.declared, name)
         want = rule.compiled(rule.expect, name)
@@ -598,6 +613,11 @@ def _file_rule_hit(rule: UsageRule, text: str, names: list[str], lines: list[tup
 
 def _usage_rows(lib: str, rule: UsageRule, t: _Tree, entries: dict[str, list[tuple[str, str]]],
                 coords: Optional[dict[str, str]] = None, asis_artifacts: Iterable[str] = ()) -> list[LibraryLeftover]:
+    """사용처 규칙 하나를 프로젝트에 적용해, 교체가 덜 끝난 곳을 파일마다 한 줄씩 반환한다.
+    규칙은 셋 중 하나다.
+    - ``asis_deps``: 변환 전에 있던 아티팩트의 일을 지금 맡은 의존성이 있는지 본다
+    - ``find_deps``: 어떤 의존성을 선언한 pom에 함께 있어야 할 의존성이 있는지 본다
+    - 그 밖: 소스와 설정 파일에서 사용처를 찾고, 필요한 선언이나 의존성이 있는지 본다"""
     rows: dict[str, LibraryLeftover] = {}
     pom_set = set(t.poms)
     if rule.asis_deps:
@@ -671,7 +691,8 @@ def find_leftovers(view: Any, cfg: Any, libraries: Optional[Iterable[str]] = Non
                    rules: Optional[dict[str, LibraryRules]] = None,
                    asis_keys: Optional[dict[str, Iterable[str]]] = None,
                    asis_artifacts: Optional[dict[str, Iterable[str]]] = None) -> list[LibraryLeftover]:
-    """:func:`scan_leftovers`의 행만 반환한다. 검사를 끝까지 하지 못했으면 빈 목록이다."""
+    """:func:`scan_leftovers`가 찾은 흔적만 반환한다.
+    빈 목록은 남은 흔적이 없거나 검사를 끝까지 하지 못했다는 뜻이다. 둘을 구분해야 하면 ``scan_leftovers``를 쓴다."""
     return scan_leftovers(view, cfg, libraries, rules=rules, asis_keys=asis_keys, asis_artifacts=asis_artifacts).rows
 
 
@@ -698,7 +719,8 @@ def _advised_first(library: str, keys: Iterable[str]) -> list[str]:
 def asis_setting_keys(view: Any, cfg: Any, libraries: Optional[Iterable[str]] = None, *,
                       rules: Optional[dict[str, LibraryRules]] = None, limit: int = ASIS_KEYS_MAX
                       ) -> tuple[dict[str, list[str]], bool, str]:
-    """변환 전 설정 키 이름을 반환한다(:func:`asis_setting_scan`의 결과에서 파일을 뺀 것)."""
+    """변환 전 프로젝트의 설정 키 이름을 라이브러리별로 찾아 (키 이름, 끝까지 했는지, 이유)를 반환한다.
+    :func:`asis_setting_scan`과 같고 원인이 된 파일만 뺐다. 끝까지 하지 못했으면 키 이름은 비어 있다."""
     keys, complete, why, _file = asis_setting_scan(view, cfg, libraries, rules=rules, limit=limit)
     return keys, complete, why
 
@@ -747,6 +769,8 @@ def _find(view: Any, cfg: Any, libraries: Optional[Iterable[str]],
           rules: Optional[dict[str, LibraryRules]],
           asis_keys: Optional[dict[str, Iterable[str]]] = None,
           asis_artifacts: Optional[dict[str, Iterable[str]]] = None) -> list[LibraryLeftover]:
+    """:func:`scan_leftovers`의 본체. pom 의존성, import, 설정 키, 사용처 규칙에서 라이브러리의 흔적을 모은다.
+    흔적이 없거나 검사할 라이브러리가 없으면 빈 목록이다. 파일을 다 볼 수 없으면 ``_Incomplete``를 던진다."""
     every = rules if rules is not None else load_rules(cfg)
     if libraries is None:
         libraries = list(getattr(getattr(cfg, "completion", None), "libraries", None) or every)

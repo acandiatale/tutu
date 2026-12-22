@@ -76,6 +76,7 @@ class WebXmlLeft:
 
 
 def _row(kind: str, file: str, **kw: str) -> dict[str, str]:
+    """``web.xml`` 선언 하나의 행을 만든다. 주지 않은 항목은 빈 문자열로 채워 모든 행의 키가 같게 한다."""
     out = {k: "" for k in FIELDS}
     out.update(kind=kind, file=file)
     out.update({k: str(v or "") for k, v in kw.items()})
@@ -90,6 +91,7 @@ def _joined(items: Iterable[str]) -> str:
 
 
 def _outer_class(cls: str) -> str:
+    """중첩 클래스 이름에서 바깥 클래스 이름만 남긴다. 소스 파일은 바깥 클래스의 이름으로 찾는다."""
     return cls.split("$", 1)[0].strip()
 
 
@@ -115,6 +117,7 @@ def source_of(cls: str, index: dict[str, list[str]]) -> str:
 
 
 def _note(cls: str) -> str:
+    """Spring Boot가 이미 제공하는 클래스면 이를 알리는 메모를, 아니면 빈 문자열을 반환한다."""
     return NOTE_BOOT_OWN if (cls or "").strip() in BOOT_OWN else ""
 
 
@@ -162,12 +165,14 @@ def rows_of(model: Any, file: str, index: dict[str, list[str]] | None = None) ->
 
 
 def _rank(row: dict[str, str]) -> int:
+    """행의 종류가 ``KINDS``에서 몇 번째인지 반환한다. 모르는 종류는 맨 뒤로 보낸다."""
     kind = row.get("kind", "")
     return KINDS.index(kind) if kind in KINDS else len(KINDS)
 
 
 def ordered(rows: list[dict[str, str]], files: list[str]) -> list[dict[str, str]]:
-    """행을 종류 순서(필터는 체인 순서), 파일 순서대로 정렬해 반환한다."""
+    """담당자가 볼 순서로 행을 정렬한다. 종류가 먼저고, 같은 종류 안에서는 파일 순서다.
+    한 파일 안에서는 원래 순서를 지킨다. 필터는 선언한 순서대로 실행되므로 순서가 바뀌면 안 된다."""
     pos = {f: i for i, f in enumerate(files)}
     keyed = [(_rank(r), pos.get(r.get("file", ""), len(pos)), i, r) for i, r in enumerate(rows)]
     return [r for *_, r in sorted(keyed, key=lambda x: x[:3])]
@@ -191,6 +196,7 @@ def unknown() -> WebXmlLeft:
 
 
 def _test_source(rel: str) -> bool:
+    """``src/test`` 아래의 파일이면 True를 반환한다. 테스트용 ``web.xml``은 실제 선언으로 보지 않는다."""
     return rel.startswith("src/test/") or "/src/test/" in rel
 
 

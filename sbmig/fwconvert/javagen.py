@@ -135,12 +135,16 @@ def java_comment(text: str, limit: int = 300) -> str:
 
 
 class _Imports:
+    """생성할 자바 파일 하나의 import를 모으는 클래스. 쓴 타입만 모으므로 쓰지 않는 import가 생기지 않는다."""
+
     def __init__(self, package: str, own: str) -> None:
+        """``own``은 이 파일이 정의하는 클래스 이름이다."""
         self.package = package
         # 파일 자신의 타입 이름을 먼저 잡아 둔다. 같은 이름의 다른 타입은 전체 이름으로 쓴다
         self.by_simple: dict[str, str] = {own: f"{package}.{own}"}
 
     def use(self, fqcn: str) -> str:
+        """타입을 쓴다고 기록하고 소스에 쓸 이름을 반환한다. 같은 짧은 이름을 다른 타입이 이미 쓰고 있으면 전체 이름이다."""
         simple = fqcn.rpartition(".")[2]
         have = self.by_simple.get(simple)
         if have is None:
@@ -149,6 +153,7 @@ class _Imports:
         return simple if have == fqcn else fqcn
 
     def lines(self) -> list[str]:
+        """모은 타입의 import 줄을 정렬해서 반환한다. ``java.lang``과 같은 패키지의 타입은 뺀다."""
         out = []
         for fqcn in self.by_simple.values():
             if fqcn.rpartition(".")[0] in ("java.lang", self.package):
@@ -158,6 +163,7 @@ class _Imports:
 
 
 def _source(package: str, imports: _Imports, body: list[str]) -> str:
+    """package 줄, import, 본문을 이어 자바 파일 하나의 전체 내용을 만든다. 본문을 다 만든 뒤에 호출해야 import가 빠지지 않는다."""
     head = [f"package {package};", ""]
     imp = imports.lines()
     if imp:
@@ -166,6 +172,7 @@ def _source(package: str, imports: _Imports, body: list[str]) -> str:
 
 
 def _fresh(base: str, taken: set[str]) -> str:
+    """아직 쓰지 않은 이름을 정해 ``taken``에 넣고 반환한다. ``base``를 이미 쓰고 있으면 뒤에 2부터 번호를 붙인다."""
     name, n = base, 2
     while name in taken:
         name, n = f"{base}{n}", n + 1
@@ -177,6 +184,7 @@ def _fresh(base: str, taken: set[str]) -> str:
 
 
 def _type_x(res: Resource) -> str:
+    """생성할 클래스들의 이름 앞부분 ``{X}``를 정한다. 클래스 이름으로 쓸 수 없으면 리소스 이름으로 만들고, 그것도 안 되면 ``Resource``다."""
     x = re.sub(r"[^A-Za-z0-9_$]", "", str(res.x_name or ""))
     if not x or x[0].isdigit():
         x = x_name(res.resource) or ""
@@ -197,6 +205,7 @@ def _methods(res: Resource) -> list[tuple[str, Method]]:
 
 
 def _ret(m: Method, imp: _Imports) -> str:
+    """메서드의 자바 반환 타입을 정한다. ``int``와 ``map``이 아니면 여러 행을 반환하는 ``List<Map>``이다."""
     mp = imp.use(_MAP)
     if m.returns == "int":
         return "int"
@@ -206,10 +215,12 @@ def _ret(m: Method, imp: _Imports) -> str:
 
 
 def _param(imp: _Imports) -> str:
+    """메서드의 매개변수 선언을 반환한다. 생성하는 서비스와 저장소 메서드는 모두 이 ``params`` 하나만 받는다."""
     return f"{imp.use(_MAP)}<String, Object> params"
 
 
 def _reason(m: Method) -> tuple[str, str]:
+    """변환하지 못한 메서드의 (분류, 근거)를 반환한다. 생성한 코드의 TODO 주석과 예외 문구에 들어간다."""
     hit = m.pass_hit or "unknown"
     evidence = m.evidence or "the activity does not use the database"
     return hit, evidence
@@ -219,6 +230,7 @@ def _reason(m: Method) -> tuple[str, str]:
 
 
 def _interface(package: str, name: str, methods: list[tuple[str, Method]]) -> str:
+    """메서드 선언만 있는 인터페이스 소스를 만든다. ``{X}Service``와 ``{X}Store``에 쓴다."""
     imp = _Imports(package, name)
     body = [f"public interface {name} {{"]
     for i, (mname, m) in enumerate(methods):
@@ -233,6 +245,11 @@ def _interface(package: str, name: str, methods: list[tuple[str, Method]]) -> st
 
 
 def _logic(res: Resource, layout: Layout, x: str, methods: list[tuple[str, Method]]) -> str:
+    """업무 처리를 담는 ``{X}Logic`` 클래스를 만든다. 스프링에 기대지 않고, 생성자로 받은 저장소를 호출한다.
+    - 저장(``upsert``)은 ``rows``의 행마다, 삭제는 ``ids``의 값마다 저장소를 호출하고 처리한 수를 더한다
+    - 페이지 조회는 ``page``와 ``rows``가 없으면 기본값을 넣는다
+    - 그 밖의 메서드는 저장소에 그대로 넘긴다
+    - DB를 쓰지 않아 변환하지 못한 메서드는 TODO 주석을 달고 예외를 던진다"""
     name, store, spec = f"{x}Logic", f"{x}Store", f"{x}Service"
     imp = _Imports(layout.logic_pkg, name)
     store_t = imp.use(f"{layout.store_pkg}.{store}")
@@ -289,6 +306,7 @@ def _logic(res: Resource, layout: Layout, x: str, methods: list[tuple[str, Metho
 
 
 def _class(decl: str, members: list[list[str]], annotations: list[str] | None = None) -> list[str]:
+    """어노테이션, 클래스 선언, 멤버를 이어 클래스 본문의 줄 목록을 만든다. 멤버 사이에는 빈 줄을 넣는다."""
     body = list(annotations or []) + [decl + " {", ""]
     for i, mem in enumerate(members):
         if i:
@@ -302,6 +320,9 @@ def _class(decl: str, members: list[list[str]], annotations: list[str] | None = 
 
 
 def _store_call(m: Method, imp: _Imports, ns: str, to_int: str) -> list[str]:
+    """저장소 메서드의 본문을 만든다. MyBatis의 SQL 문을 호출하고 결과를 메서드의 반환 타입에 맞춘다.
+    메서드에 정해 둔 호출(``m.session_call``)을 따르되, 반환 타입과 맞지 않으면 반환 타입에 맞는 호출을 쓴다.
+    ``to_int``는 숫자가 아닌 결과를 int로 바꾸는 도우미 메서드의 이름이다."""
     i2 = INDENT * 2
     key = java_string(f"{ns}.{m.statement_id}")
     call = m.session_call if m.session_call in _SESSION_CALLS else ""
@@ -342,6 +363,8 @@ def _to_int_helper(imp: _Imports, helper: str) -> list[str]:
 
 
 def _mybatis_store(res: Resource, layout: Layout, x: str, methods: list[tuple[str, Method]]) -> str:
+    """``{X}Store``를 MyBatis로 구현한 ``{X}MybatisStore`` 클래스를 만든다. 메서드마다 mapper의 SQL 문을 호출한다.
+    mapper에서 SQL 문을 찾지 못한 메서드는 TODO 주석을 달고 예외를 던진다."""
     name, store = f"{x}MybatisStore", f"{x}Store"
     imp = _Imports(layout.mybatis_store_pkg, name)
     store_t = imp.use(f"{layout.store_pkg}.{store}")
@@ -373,6 +396,9 @@ def _mybatis_store(res: Resource, layout: Layout, x: str, methods: list[tuple[st
 
 
 def _spring_logic(res: Resource, layout: Layout, x: str, methods: list[tuple[str, Method]]) -> str:
+    """``{X}Service``를 스프링 빈으로 구현한 ``{X}SpringLogic`` 클래스를 만든다. 컨트롤러가 호출하는 빈이다.
+    메서드마다 트랜잭션을 걸고 ``{X}Logic``에 처리를 넘긴다.
+    호출할 SQL이 없는 stub 리소스면 모든 메서드가 TODO 주석과 함께 예외를 던진다."""
     name, spec, store, logic = f"{x}SpringLogic", f"{x}Service", f"{x}Store", f"{x}Logic"
     imp = _Imports(layout.spring_logic_pkg, name)
     spec_t = imp.use(f"{layout.spec_pkg}.{spec}")
@@ -407,6 +433,7 @@ def _spring_logic(res: Resource, layout: Layout, x: str, methods: list[tuple[str
 
 
 def _ok_helper(imp: _Imports, helper: str) -> list[str]:
+    """컨트롤러의 응답을 ``{"ok": true, "data": …}`` 모양으로 감싸는 도우미 메서드의 소스를 만든다."""
     mp, lm = imp.use(_MAP), imp.use(_LINKED_MAP)
     return [f"{INDENT}private static {mp}<String, Object> {helper}(Object data) {{",
             f"{INDENT * 2}{mp}<String, Object> answer = new {lm}<>();",
@@ -415,6 +442,7 @@ def _ok_helper(imp: _Imports, helper: str) -> list[str]:
 
 
 def _norm_path(path: str) -> str:
+    """핸들러 경로 앞에 ``/``를 붙인다. 비어 있거나 ``/``뿐이면 빈 문자열이고, 리소스의 기본 주소를 그대로 받는다는 뜻이다."""
     p = str(path or "").strip()
     if p in ("", "/"):
         return ""
@@ -439,6 +467,10 @@ def _path_vars(path: str) -> list[tuple[str, str]]:
 def _mapper_controller(res: Resource, layout: Layout, rules: ConvertRules, x: str,
                        methods: list[tuple[str, Method]], service_label: str
                        ) -> tuple[str | None, list[QueueItem]]:
+    """주소가 있는 메서드마다 핸들러를 둔 REST 컨트롤러를 만들어 (소스, 인수인계 항목)으로 반환한다.
+    본문을 받는 메서드(POST 등)는 폼 요청용과 JSON 요청용 핸들러를 하나씩 만든다.
+    지원하지 않는 HTTP 메서드이거나 주소가 겹치면 핸들러를 만들지 않고 인수인계 항목에 남긴다.
+    만들 핸들러가 하나도 없으면 소스가 None이고 컨트롤러 파일을 만들지 않는다."""
     exposed = [(n, m) for n, m in methods if m.endpoint is not None]
     if not exposed:
         return None, []
@@ -509,12 +541,16 @@ def _mapper_controller(res: Resource, layout: Layout, rules: ConvertRules, x: st
 
 
 def _transition_ident(t: str) -> str:
+    """전이 이름을 자바 메서드 이름으로 바꾼다. ``-``를 빼고 뒤 문자를 대문자로 쓴다."""
     s = re.sub(r"-+([A-Za-z0-9])", lambda mm: mm.group(1).upper(), str(t or "").strip())
     return java_safe(s)
 
 
 def _router_controller(res: Resource, layout: Layout, rules: ConvertRules, x: str,
                        methods: list[tuple[str, Method]]) -> str:
+    """원본 서비스에 router가 있는 리소스의 컨트롤러를 만든다. 전이마다 GET과 POST를 받는 핸들러를 하나씩 둔다.
+    응답에는 결과를 ``rows``에 넣고, 요청이 결과 이름을 보냈으면 그 이름으로도 넣는다.
+    전이에 연결된 메서드가 없으면 TODO 주석을 달고 예외를 던진다."""
     name, spec = f"{x}Controller", f"{x}Service"
     imp = _Imports(layout.rest_pkg, name)
     spec_t = imp.use(f"{layout.spec_pkg}.{spec}")
@@ -621,19 +657,23 @@ class PageResult:
 
 
 def _route_kebab(name: str) -> str:
+    """화면 이름을 경로 이름으로 바꾼다. 소문자가 없는 이름은 단어를 나눌 수 없으므로 먼저 소문자로 바꾼다."""
     s = str(name or "").strip()
     return kebab(s.lower() if not re.search(r"[a-z]", s) else s)
 
 
 def _squash(name: str) -> str:
+    """이름에서 구분 문자를 빼고 소문자로 바꾼다. 화면 이름과 JSP 이름의 표기가 조금 달라도 짝을 찾는 데 쓴다."""
     return re.sub(r"[-_.\s]+", "", str(name or "")).lower()
 
 
 def _jsp_rank(path: str) -> tuple[int, int, str]:
+    """이름이 같은 JSP가 여러 개일 때 고를 순서를 정한다. 얕은 폴더, 짧은 경로, 경로 이름 순서로 앞선다."""
     return (path.count("/"), len(path), path)
 
 
 def _norm_jsp(path: str) -> str:
+    """JSP 경로를 ``/`` 구분자로 바꾸고 앞의 ``./``와 ``/``를 뗀다."""
     p = str(path or "").replace("\\", "/").strip()
     while p.startswith("./"):
         p = p[2:]
@@ -641,11 +681,13 @@ def _norm_jsp(path: str) -> str:
 
 
 def _stem(path: str) -> str:
+    """폴더와 ``.jsp``를 뺀 파일 이름을 반환한다."""
     leaf = path.rsplit("/", 1)[-1]
     return leaf[: -len(".jsp")] if leaf.lower().endswith(".jsp") else leaf
 
 
 def _page_class(package: str, cls: str, urls: list[str], view: str) -> str:
+    """화면 주소를 받아 JSP 하나를 보여 주는 컨트롤러 소스를 만든다. ``view``는 ``.jsp``를 뺀 JSP 경로다."""
     imp = _Imports(package, cls)
     rm = imp.use(_REQUEST_METHOD)
     lits = [java_string(u) for u in urls]
@@ -658,6 +700,7 @@ def _page_class(package: str, cls: str, urls: list[str], view: str) -> str:
 
 
 def _fresh_ci(base: str, taken_lower: set[str]) -> str:
+    """``_fresh``와 같지만 대소문자를 가리지 않는다. 대소문자만 다른 파일 이름은 Windows에서 서로 덮어쓴다."""
     name, n = base, 2
     while name.lower() in taken_lower:
         name, n = f"{base}{n}", n + 1
@@ -794,6 +837,7 @@ _ANNOTATION = re.compile(r"^( *)@([\w.]+)(?:\((.*)\))?\s*$")
 
 
 def _unjava(lit: str) -> str:
+    """따옴표가 붙은 자바 문자열 리터럴을 실제 값으로 바꾼다. 생성한 컨트롤러의 주소를 다시 읽어 비교할 때 쓴다."""
     body, out, i = lit[1:-1], [], 0
     simple = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", '"': '"', "'": "'", "\\": "\\"}
     while i < len(body):
@@ -820,7 +864,8 @@ def _unjava(lit: str) -> str:
 
 
 def _mapping_args(args: str) -> tuple[list[str], list[str], str]:
-    """어노테이션 인자에서 경로 목록, HTTP 메서드 목록, consumes 문구를 꺼낸다."""
+    """매핑 어노테이션의 인자에서 (경로 목록, HTTP 메서드 목록, consumes 문구)를 꺼낸다. 주소 중복 검사가 쓴다.
+    경로가 없으면 빈 문자열 하나가 든 목록이다. 클래스의 기본 주소를 그대로 받는다는 뜻이다."""
     args = (args or "").strip()
     paths: list[str] = []
     rest = args

@@ -31,7 +31,8 @@ log = logging.getLogger("sbmig.loop")
 
 
 def _count(x: Any) -> int:
-    """호출 대상이 반환한 값(정수, 항목 목록, None)을 개수로 바꿔 반환한다."""
+    """기록한 오류 수를 센다. 호출 대상이 개수를 주기도 하고 항목 목록을 주기도 해서 하나로 맞춘다.
+    None이나 모르는 값이면 0이다."""
     if isinstance(x, bool):
         return int(x)
     if isinstance(x, int):
@@ -70,7 +71,8 @@ class _Guarded:
 
     @property
     def active(self) -> bool:
-        """호출 대상 객체가 있는지 반환한다. 없으면 모든 호출이 빈 값을 반환한다."""
+        """실제 저장소나 기록 객체가 연결돼 있으면 True를 반환한다.
+        False면 기능이 꺼진 상태다. 호출은 오류 없이 빈 값을 반환하고, 수정 루프는 저장된 내용 없이 진행한다."""
         return self._target is not None
 
     def _call(self, name: str, *args: Any, optional: Optional[dict[str, Any]] = None, default: Any = None,
@@ -339,7 +341,8 @@ class CaseScripts(_Guarded):
         return (meta, code or "") if meta is not None else None
 
     def code(self, case_id: str, version: int) -> str:
-        """저장된 ``fix_v<version>.py``의 코드를 반환한다. 없으면 빈 문자열을 반환한다."""
+        """케이스에 저장된 수정 스크립트 ``fix_v<version>.py``의 코드를 읽는다.
+        그 버전이 없거나 읽지 못하면 빈 문자열이다."""
         return str(self._call("code", case_id, version, default="") or "")
 
     def find(self, case_id: str) -> Any:
@@ -347,7 +350,8 @@ class CaseScripts(_Guarded):
         return self._call("find", case_id)
 
     def describe(self, case_id: str) -> str:
-        """KB 조회 결과를 로그에 쓸 한 구절로 반환한다. 저장소가 알려 주지 못하면 빈 문자열을 반환한다.
+        """이 케이스에 쓸 저장 스크립트가 있는지를 로그에 쓸 한 구절로 반환한다.
+        KB가 연결돼 있지 않거나 조회에 실패하면 빈 문자열이다.
 
         e.g. `저장된 스크립트 없음 (처음 보는 케이스)`, `저장된 스크립트 v2 (proven, 성공 3 / 실패 0, 프로젝트 2)`."""
         return str(self._call("describe", case_id, default="") or "")

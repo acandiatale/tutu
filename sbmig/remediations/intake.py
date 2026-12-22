@@ -196,6 +196,9 @@ def _check_collisions(files: list[str], dirs: list[str]) -> None:
 
 
 def _project_root(files: list[str], dirs: list[str], build_targets: list[str] | None = None) -> str:
+    """ZIP 안에서 프로젝트가 시작하는 폴더를 찾는다. 접수가 파일을 풀기 전에 정한다.
+    맨 위에 pom.xml이 있거나 빌드 대상마다 pom.xml이 있으면 "."이다.
+    아니면 맨 위에 폴더가 하나뿐이고 그 안에 pom.xml이 있을 때 그 폴더를 반환한다. 그 밖에는 ``no_pom`` 사유로 접수를 거절한다."""
     if "pom.xml" in files:
         return "."
     # 루트 aggregator 없이 서비스별로 빌드한 이관 결과다. 빌드 대상마다 pom.xml이 있으면 ZIP 최상위를 루트로 본다
@@ -299,6 +302,8 @@ def _extract(zf: zipfile.ZipFile, files: list[tuple[zipfile.ZipInfo, str]], dirs
 
 
 def _make_writable_and_remove(path: Path) -> None:
+    """접수가 중간에 실패했을 때 그때까지 만든 파일이나 폴더를 지운다. 읽기 전용이면 쓰기 권한을 주고 지운다.
+    지우지 못해도 예외를 던지지 않는다. 그래야 접수가 실패한 원래 이유가 그대로 전달된다."""
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
     elif path.exists() or path.is_symlink():
@@ -819,6 +824,8 @@ def verify_zip_sha256(path: Path, expected: str) -> bool:
 
 # ---------------------------------------------------------------------------- 서버 실행 경계
 def _host_set(hosts: list[str]) -> set[str]:
+    """설정에 있는 승인된 저장소 목록을 소문자 호스트 이름 집합으로 바꾼다. 스킴, 포트, 경로, 계정 정보는 뺀다.
+    프로젝트 pom의 저장소 주소가 승인된 호스트인지 비교할 때 쓴다."""
     out: set[str] = set()
     for h in hosts or []:
         h = str(h).strip()
@@ -880,6 +887,10 @@ def _display_url(url: str) -> str:
 
 
 def _check_pom(pom: Path, rel: str, allowed: set[str], action: str) -> list[BoundaryFinding]:
+    """pom 하나에서 승인되지 않은 저장소와 플러그인 저장소 주소를 찾는다. 주소가 없거나 알 수 없는 저장소도 찾는다.
+    ``action``은 찾은 항목을 어떻게 다룰지다.
+    읽을 수 없는 pom은 설정과 관계없이 접수를 거절하는 항목으로 반환한다. 문제가 없으면 빈 목록이다.
+    배포 주소(``distributionManagement``)는 보지 않는다."""
     from lxml import etree
 
     from .apply import PomReadError, read_pom_xml, xml_reason
@@ -941,7 +952,8 @@ def _check_pom(pom: Path, rel: str, allowed: set[str], action: str) -> list[Boun
 
 def project_settings_detail(project: Path, cfg: Any) -> str:
     """프로젝트의 ``.mvn/maven.config``에 있는 settings 옵션을 빌드에서 어떻게 다뤘는지 한 문장으로 반환한다.
-    settings 옵션이 없거나 서버 settings가 없으면 빈 문자열을 반환한다.
+    접수 점검이 이 파일을 발견했을 때 결과의 설명으로 붙인다.
+    settings 옵션이 없거나, 서버 settings가 없거나, 파일을 읽지 못하면 빈 문자열을 반환한다.
 
     Whether its settings options are overridden by the server's (`-s` / `-gs` of
     `sbmig.build.mvn.base_command`), plus its offline option."""

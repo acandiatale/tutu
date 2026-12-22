@@ -131,7 +131,8 @@ COMPILER_PLUGIN = ("org.apache.maven.plugins", "maven-compiler-plugin")
 JAR_PLUGIN = ("org.apache.maven.plugins", "maven-jar-plugin")
 EAR_PLUGIN = ("org.apache.maven.plugins", "maven-ear-plugin")   # 생성하는 pom에는 복사하지 않는다
 JAVA_PROPS = ("maven.compiler.source", "maven.compiler.target", "maven.compiler.release", "java.version")
-SERVLET_COMPONENT_SCAN_FQCN = "org.springframework.boot.web.server.servlet.context.ServletComponentScan"  # verified in spring-boot-web-server-4.1.0.jar
+# spring-boot-web-server-4.1.0.jar에서 확인한 이름
+SERVLET_COMPONENT_SCAN_FQCN = "org.springframework.boot.web.server.servlet.context.ServletComponentScan"
 FALLBACK_PACKAGE = "com.company.app"
 BUILD_TO_COMP = ("sourceDirectory", "scriptSourceDirectory", "testSourceDirectory", "resources", "testResources",
                  "filters")
@@ -904,7 +905,9 @@ class Restructurer(LegacyContextMixin):
                                         "before this step, because the step failed"])
 
     def _account_files(self, c: _Ctx, start: str | None) -> None:
-        """재구성 전에 있던 파일 중 지금 그 자리에 없는 파일마다 사유를 따져 저널에 남긴다."""
+        """재구성이 프로젝트 파일을 이유 없이 없애지 않았는지 확인한다.
+        원래 경로에 없는 파일을 옮김, 합침, 모듈 정리의 부산물로 나누고 요약을 저널에 남긴다.
+        이유를 알 수 없이 없어진 파일은 시작 커밋에서 되살린다."""
         if c.asis_files is None:
             return
         try:
@@ -966,6 +969,7 @@ class Restructurer(LegacyContextMixin):
 
     @staticmethod
     def _clear_outside_build(ws: Workspace) -> None:
+        """이관한 빌드 밖에 남겨 둔 파일 목록을 비운다. 재구성을 되돌리면 모든 파일이 다시 빌드 대상이기 때문이다."""
         if hasattr(ws, "set_outside_build"):
             ws.set_outside_build([])
 
@@ -1959,7 +1963,8 @@ class Restructurer(LegacyContextMixin):
         self._left_followups(c, left)
 
     def _left_followups(self, c: _Ctx, left: list[str]) -> None:
-        """남겨 둔 파일을 최상위 폴더마다 인수인계 한 줄로 알리고 플래그를 단다."""
+        """이관한 빌드에 넣지 않고 원래 폴더에 남겨 둔 파일을 담당 팀에 알린다. 최상위 폴더마다 인수인계 한 줄이다.
+        자동 변환이 이미 고친 파일이 있으면 그 수도 쓴다. 남긴 파일이 없으면 아무것도 하지 않는다."""
         if not left:
             return
         by_top: dict[str, list[str]] = {}
@@ -1984,8 +1989,9 @@ class Restructurer(LegacyContextMixin):
 
     @staticmethod
     def _changed_before_step(c: _Ctx, paths: list[str]) -> set[str]:
-        """``paths`` 중 첫 커밋(올린 그대로의 트리)과 이 단계 시작 사이에 바뀐 파일을 반환한다.
-        시작 커밋이나 git을 알 수 없으면 빈 집합을 반환한다.
+        """``paths`` 가운데 재구성 전에 접수와 자동 변환이 이미 고친 파일을 반환한다.
+        첫 커밋(올린 그대로의 프로젝트)과 이 단계의 시작 커밋을 비교한다. 남겨 둔 파일도 올린 그대로는 아니라고 알릴 때 쓴다.
+        그런 파일이 없거나, 시작 커밋을 모르거나, git이 실패하면 빈 집합이다.
 
         The commits between are the intake's and the recipe run's ("the automatic conversion")."""
         if not paths or not c.start_commit:
@@ -2363,7 +2369,8 @@ class Restructurer(LegacyContextMixin):
         return out
 
     def _prune_empty_parents(self, c: _Ctx, rel: str) -> None:
-        """모듈 디렉토리를 지운 뒤 비게 된 상위 디렉토리를 프로젝트 루트 직전까지 지운다."""
+        """합쳐서 없어진 모듈의 상위 폴더가 비었으면 함께 지운다. 결과에 빈 폴더가 남지 않게 한다.
+        프로젝트 루트는 지우지 않고, 파일이 있는 폴더를 만나면 멈춘다."""
         cur = posixpath.dirname(rel)
         stop = c.base or ""
         while cur and cur not in (".", stop) and (not stop or cur.startswith(stop + "/")):
@@ -3524,6 +3531,7 @@ class Restructurer(LegacyContextMixin):
     @staticmethod
     def _jsp_pattern_servlets(model: Any, plan: Any) -> list[tuple[str, list[str]]]:
         """생성 클래스가 등록하는 web.xml 서블릿 가운데 ``*.jsp`` / ``*.jspx``에 매핑된 것을 (이름, 패턴) 목록으로 반환한다.
+        내장 Tomcat에서는 이 패턴을 일반 등록만으로 매핑할 수 없다. 목록이 있으면 매핑용 보완 클래스를 따로 만든다.
 
         Only servlets the generated class registers (`plan.servlets`, matched by the name literal); a servlet left
         to Spring Boot or to `@ServletComponentScan` is not one. Contract: docs/INTERFACES.md "v2.1z-dh"."""
@@ -3694,8 +3702,8 @@ class Restructurer(LegacyContextMixin):
 
     @staticmethod
     def _front_lib(c: _Ctx, coords: GAV) -> list[GAV]:
-        """boot가 의존할 front jar(``<root>-front``)의 GAV 목록을 반환한다.
-        front 모듈이 없으면 빈 목록이다."""
+        """boot 모듈의 의존성에 넣을 front 모듈(``<root>-front``, 정적 파일과 JSP)의 좌표를 반환한다.
+        front 모듈을 만들지 않았으면 빈 목록이다."""
         if not c.front_made:
             return []
         return [GAV(group_id="${project.groupId}", artifact_id=coords.artifact_id + FRONT_ARTIFACT_SUFFIX,
@@ -4819,7 +4827,8 @@ class Restructurer(LegacyContextMixin):
         return target_boot(c.cfg).recipe_version or c.cfg.target.spring_boot_version
 
     def _cloud_decider(self, c: _Ctx, ed: PomEditor, rel: str) -> dict[str, Any]:
-        """이 pom의 Spring Cloud 트레인을 누가 정하는지 판단해 dict로 반환한다.
+        """이 pom의 Spring Cloud 트레인(릴리스 묶음 버전)을 누가 정하는지 판단해 dict로 반환한다.
+        부모 체인이 정하면 프로젝트의 BOM import나 버전 속성이 그 값을 가리지 않게 정리해야 한다.
         - ``kind``: 부모 체인이 Spring Cloud를 관리하면 ``parent``, 체인이 버전 속성을 정의하면 ``property``, 아니면 빈 문자열
         - ``names``: 체인이 트레인을 읽는 속성 이름. 프로젝트 pom이 정의하면 체인 값을 가린다
         - ``parent``: 체인의 사내 부모 g:a:v, ``train``: 체인이 정하는 트레인(모르면 빈 문자열)
@@ -5060,7 +5069,8 @@ class Restructurer(LegacyContextMixin):
         self._journal_cloud(c, rel, key, "raised", row, prop, before=current)
 
     def _decided_train(self, c: _Ctx, d: dict[str, Any]) -> str:
-        """이 pom에서 규칙이 정하는 Spring Cloud 트레인을 반환한다. 모르면 빈 문자열이다."""
+        """이 pom이 써야 할 Spring Cloud 트레인을 반환한다. 부모 체인이 정하면 그 값이고, 아니면 목표 Boot에 맞는 값이다.
+        ``d``는 ``_cloud_decider``의 결과다. 빈 문자열이면 맞는 트레인을 모른다는 뜻이다."""
         from sbmig.build.cloud_bom import cloud_release_for
         if d["kind"] == "parent":
             return d["train"] or ""
@@ -5158,7 +5168,8 @@ class Restructurer(LegacyContextMixin):
 
     @staticmethod
     def _property_cloud_only(eds: dict[str, PomEditor], prop: str) -> bool:
-        """``${prop}``을 쓰는 곳이 모두 Spring Cloud 좌표(``org.springframework.cloud``)의 버전이면 True를 반환한다."""
+        """버전 속성 ``prop``을 Spring Cloud 좌표(``org.springframework.cloud``)의 버전에만 쓰면 True를 반환한다.
+        True면 속성 값을 올려도 다른 라이브러리의 버전이 바뀌지 않는다. 어디에도 쓰지 않는 속성도 True다."""
         ref = "${" + prop + "}"
         for pe in eds.values():
             total = pe.to_string().count(ref)

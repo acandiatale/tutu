@@ -96,8 +96,8 @@ def _cap_log(lines: list[str], dropped: int, cap: int) -> list[str]:
 
 
 def _read_journal(path: Path) -> tuple[list[str], list[str]]:
-    """시간 초과로 종료되거나 비정상 종료된 자식이 저널에 남긴 (로그 줄, 바뀐 파일)을 읽어 반환한다.
-    저널을 읽을 수 없으면 빈 목록 두 개를 반환한다."""
+    """결과를 남기지 못하고 끝난 스크립트가 그때까지 한 일을 저널에서 읽는다. (로그 줄, 바뀐 파일)을 반환한다.
+    시간 초과로 종료했거나 비정상 종료한 경우다. 저널을 읽을 수 없으면 둘 다 빈 목록이다."""
     logs: list[str] = []
     changed: list[str] = []
     try:

@@ -114,10 +114,12 @@ class Plan:
 
     @property
     def moved(self) -> list[Move]:
+        """원래 폴더에서 모듈의 표준 폴더로 옮길 파일만 반환한다."""
         return [m for m in self.moves if m.op == "move"]
 
     @property
     def copied(self) -> list[Move]:
+        """복사할 파일만 반환한다. 산출물의 여러 곳에 들어가던 파일이나, 산출물에서 이름이 바뀌던 파일이다."""
         return [m for m in self.moves if m.op == "copy"]
 
 
@@ -136,6 +138,7 @@ class Removal:
     values: dict[str, str] = field(default_factory=dict)  # 속성 참조 대신 풀린 값으로 쓴 컴파일러 수준 설정
 
     def as_dict(self) -> dict[str, Any]:
+        """실행 기록에 저장할 dict로 바꾼다. 인수인계 줄은 실행 끝에 이 기록으로 만든다."""
         out = {"what": self.what, "kind": self.kind, "label": self.label, "taken": list(self.taken),
                "gone": list(self.gone), "carried": list(self.carried), "dropped": list(self.dropped)}
         if self.overridden:
@@ -158,6 +161,7 @@ class PomEdit:
 
 # ------------------------------------------------------------------ 경로
 def _inside(path: str, folder: str) -> bool:
+    """경로가 폴더이거나 그 아래면 True를 반환한다. 폴더가 빈 문자열이면 프로젝트 루트라서 항상 True다."""
     return not folder or path == folder or path.startswith(folder + "/")
 
 
@@ -173,6 +177,8 @@ def cs(name: object) -> str:
 
 
 def _safe_rel(path: str) -> str | None:
+    """산출물 목록에서 읽은 경로를 정리해 반환한다.
+    빈 경로이거나, 절대 경로이거나, 프로젝트 안의 파일을 가리키지 않으면 None이고, 쓰지 않는다."""
     p = str(path or "").replace("\\", "/")
     if not p or p.startswith("/") or re.match(r"^[A-Za-z]:", p):
         return None
@@ -183,7 +189,8 @@ def _safe_rel(path: str) -> str | None:
 
 
 def _top_of(source: str, module: str) -> str:
-    """원래 파일이 있던 폴더 가운데 모듈과 갈라지는 첫 폴더를 반환한다(``DEV``, ``APP/common``)."""
+    """옮긴 파일이 원래 있던 폴더 가운데 모듈과 갈라지는 첫 폴더를 반환한다(``DEV``, ``APP/common``).
+    그 폴더에 옮기지 않고 남은 파일이 있는지 담당 팀에 폴더 단위로 알릴 때 쓴다."""
     sp, mp = source.split("/"), module.split("/") if module else []
     i = 0
     while i < len(sp) - 1 and i < len(mp) and sp[i] == mp[i]:
@@ -192,6 +199,7 @@ def _top_of(source: str, module: str) -> str:
 
 
 def _strip_tail(path: str, tail: str) -> str:
+    """파일 경로에서 산출물 안의 경로(``tail``)를 떼어 원래 폴더를 구한다. 끝이 다르면 파일이 있는 폴더를 반환한다."""
     return path[: -len(tail)].rstrip("/") if tail and path.endswith("/" + tail) else posixpath.dirname(path)
 
 
@@ -395,6 +403,8 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
 
 
 def _same_bytes(a: Path, b: Path) -> bool:
+    """두 파일의 내용이 같으면 True를 반환한다. 옮길 곳에 같은 파일이 이미 있으면 옮기지 않아도 된다.
+    읽지 못하면 다른 것으로 본다."""
     try:
         if a.stat().st_size != b.stat().st_size:
             return False
@@ -405,11 +415,13 @@ def _same_bytes(a: Path, b: Path) -> bool:
 
 # ------------------------------------------------------------------ pom 읽기와 속성
 def _local(el: Any) -> str:
+    """요소 이름에서 네임스페이스를 뺀 이름을 반환한다. 주석처럼 요소가 아니면 빈 문자열이다."""
     tag = getattr(el, "tag", None)
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
 def _kids(el: Any, name: str | None = None) -> list[Any]:
+    """바로 아래의 하위 요소를 반환한다. ``name``을 주면 그 이름만 고른다. ``el``이 None이면 빈 목록이다."""
     if el is None:
         return []
     return [c for c in el if isinstance(getattr(c, "tag", None), str) and (name is None or _local(c) == name)]
@@ -425,6 +437,8 @@ def _txt(el: Any) -> str:
 
 
 def _parse(data: bytes) -> Any:
+    """pom 바이트를 XML로 읽어 루트 요소를 반환한다. 올린 파일은 믿을 수 없어서 외부 엔티티와 네트워크를 쓰지 않는다.
+    너무 큰 pom이면 ``Refused``를, XML이 깨졌으면 파서의 예외를 던진다."""
     from lxml import etree
 
     from sbmig.analyze.pom_parser import pom_encoding, xml_without_declaration
@@ -436,6 +450,7 @@ def _parse(data: bytes) -> Any:
 
 
 def _props_of(root_el: Any) -> dict[str, str]:
+    """pom 하나의 최상위 ``<properties>``를 이름과 값의 dict로 반환한다."""
     return {_local(c): _txt(c) for c in _kids(_kid(root_el, "properties"))}
 
 
@@ -508,6 +523,7 @@ class _Judge:
         self.props = props
 
     def with_props(self, extra: dict[str, str]) -> _Judge:
+        """속성을 더한 새 객체를 반환한다. Ant 작업 안에서만 쓰는 ``<property>`` 값까지 풀 때 쓴다."""
         j = _Judge.__new__(_Judge)
         j.root, j.mdir, j.props = self.root, self.mdir, {**self.props, **extra}
         return j
@@ -521,6 +537,8 @@ class _Judge:
         return Path(os.path.normpath(str(p)))
 
     def outside(self, raw: str) -> bool:
+        """pom에 쓰인 경로가 모듈 폴더 밖이면 True를 반환한다. 이런 경로를 읽는 설정이 정규화가 지울 대상이다.
+        경로가 비었거나 풀지 못한 ``${…}``가 남으면 어디인지 알 수 없어서 False다."""
         p = self.abs_path(raw)
         if p is None:
             return False
@@ -548,6 +566,8 @@ class _Judge:
 
 
 def _switched_off_defaults(plugin: Any) -> list[Any]:
+    """컴파일러 플러그인에서 ``<phase>none</phase>``으로 꺼 둔 기본 컴파일 실행을 반환한다.
+    모듈 밖 소스를 따로 컴파일하던 모듈이 쓰는 설정이다. 소스를 표준 폴더로 옮기면 다시 켜야 한다."""
     return [ex for ex in _kids(_kid(plugin, "executions"), "execution")
             if _txt(_kid(ex, "id")) in ("default-compile", "default-testCompile") and _txt(_kid(ex, "phase")) == "none"]
 
@@ -616,6 +636,7 @@ class Reach:
 
 
 def _exec_label(plugin: str, ex: Any) -> str:
+    """플러그인 실행 하나를 사람이 pom에서 찾을 수 있는 이름(플러그인, id, phase)으로 만든다. 기록과 안내에 쓴다."""
     eid = _txt(_kid(ex, "id")) or "default"
     phase = _txt(_kid(ex, "phase"))
     return f"{cs(plugin)} execution {cs(eid)}" + (f" (phase {phase})" if phase else "")
@@ -679,6 +700,8 @@ def _path_list(value: str) -> list[str]:
 
 
 def _ant_target(ex: Any) -> Any:
+    """antrun 실행에서 Ant 작업이 들어 있는 요소를 찾는다. ``<target>``이 먼저고, 없으면 예전 이름인 ``<tasks>``다.
+    둘 다 없으면 None이다."""
     conf = _kid(ex, "configuration")
     if conf is None:
         return None
@@ -905,19 +928,22 @@ def _canon(el: Any, props: dict[str, str]) -> str:
 
 
 def _shown_value(el: Any, props: dict[str, str]) -> str:
+    """컴파일러 설정 값을 거절 문장에 넣을 수 있게 80자 안으로 줄인다."""
     v = _canon(el, props)
     return v if len(v) <= 80 else v[:77] + "..."
 
 
 def _staying(plugin: Any, removed: list[Any]) -> list[str]:
-    """지울 실행과 꺼 둔 기본 실행 말고 남는 컴파일 실행의 id를 반환한다."""
+    """pom을 고친 뒤에도 남는 컴파일 실행의 id를 반환한다. 지울 실행과 꺼 둔 기본 실행은 뺀다.
+    남는 실행 때문에 컴파일러 설정을 바꿀 수 없다는 거절 문장에 쓴다."""
     keep = list(removed) + _switched_off_defaults(plugin)
     return [_txt(_kid(ex, "id")) or "default" for ex in _kids(_kid(plugin, "executions"), "execution")
             if not any(ex is k for k in keep)]
 
 
 def _alone(plugin: Any, removed: list[Any]) -> bool:
-    """플러그인의 컴파일 실행이 지울 실행과 ``<phase>none</phase>``으로 끈 기본 실행뿐이면 True를 반환한다."""
+    """pom을 고친 뒤 남는 컴파일 실행이 없으면 True를 반환한다. 꺼 둔 기본 실행은 세지 않는다.
+    True면 플러그인 수준의 컴파일러 설정을 지운 실행의 값으로 바꿔도 다른 컴파일에 영향이 없다."""
     keep = list(removed) + _switched_off_defaults(plugin)
     return all(any(ex is k for k in keep) for ex in _kids(_kid(plugin, "executions"), "execution"))
 
@@ -1224,7 +1250,8 @@ FED_LIMIT = 10_000                                 # 기록에 두는 파일 수
 
 
 def fed_record(fed: list[dict[str, str]]) -> list[dict[str, Any]]:
-    """지운 실행이 다른 모듈이 읽는 폴더에 넣던 파일을 모듈과 폴더마다 기록 한 줄로 묶어 반환한다."""
+    """지운 플러그인 실행이 다른 모듈의 폴더에 복사해 주던 파일을 모듈과 폴더별로 묶는다.
+    이제 그 복사를 하지 않는다는 것을 담당 팀에 알릴 기록이다. 파일 이름은 ``FED_LIMIT``개까지, 수는 전체를 남긴다."""
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     for x in fed:
         key = (str(x.get("label") or ""), str(x.get("module") or ""), str(x.get("folder") or ""))
@@ -1260,7 +1287,8 @@ def fed_line(rec: dict[str, Any]) -> str:
 
 
 def source_copies_line(rec: dict[str, Any]) -> str:
-    """소스 사본을 더는 담지 않는다는 인수인계 한 줄을 만든다."""
+    """원래 산출물에 클래스와 함께 들어 있던 ``.java`` 파일이 이제 들어가지 않는다고 알리는 인수인계 줄을 만든다.
+    줄이 길면 파일 이름을 줄이고 수는 그대로 쓴다."""
     n = int(rec.get("count") or 0)
     files = list(rec.get("files") or [])
     head = (f"{DONE_PREFIX}{n} `.java` file(s) that the as-is {cs(rec.get('artifact') or '?')} held beside the "
@@ -1280,8 +1308,9 @@ UNCOMPILED = "uncompiled-sources"
 
 def uncompiled_record(files: Iterable[str], error: str, limit: int = 20, listing: dict[str, Any] | None = None,
                       module: str = "") -> dict[str, Any]:
-    """원래 빌드가 컴파일하지 못해 소스 폴더 기준으로 옮긴 소스를 기록 한 줄로 반환한다(수, 첫 오류, 앞의 이름).
-    ``listing``이 있으면 모듈 산출물이 그 소스의 사본으로 담던 java 파일 수(``copies``)도 센다."""
+    """원래 빌드가 컴파일하지 못한 소스를 기록으로 만든다(수, 첫 오류, 앞의 이름 ``limit``개).
+    클래스가 없어서 산출물로 확인하지 못하고 소스 폴더만 보고 옮긴 파일이라, 담당 팀에 따로 알린다.
+    ``listing``이 있으면 산출물에 들어 있던 그 소스의 복사본 수(``copies``)도 센다."""
     names = sorted(set(files))
     rec = {"kind": UNCOMPILED, "label": "uncompiled sources", "what": f"{len(names)} uncompiled sources",
            "count": len(names), "error": str(error or ""), "files": names[:limit]}
@@ -1374,7 +1403,7 @@ def proof_compare(first: dict[str, Any], second: dict[str, Any], class_modules: 
 
 
 def diff_text(d: dict[str, str]) -> str:
-    """차이 하나를 저널에 남길 한 줄로 만든다."""
+    """옮기기 전후의 산출물에서 다른 항목 하나를 저널과 기록에 남길 한 줄로 만든다."""
     return f"{d['what']}: {d['kind']} {cs(d['path'])} of {cs(d['module'] or '.')}"
 
 
@@ -1391,6 +1420,7 @@ def proof_why(diffs: list[dict[str, str]], moved: set[str] | None = None) -> str
 
 
 def _proof_why(diffs: list[dict[str, str]], moved: set[str], k: int) -> str:
+    """``proof_why``의 문장을 만든다. 차이를 종류별로 나누고 종류마다 이름을 ``k``개까지 쓴다."""
     parts: list[str] = []
     lost = [d["path"] for d in diffs if d["what"] == "lost" and not d.get("unread")]
     unread = [d["path"] for d in diffs if d["what"] == "lost" and d.get("unread")]
@@ -1486,7 +1516,9 @@ def uncompiled_sources(java_files: Iterable[str], roots: Iterable[str], listing:
 
 
 def compile_filters(root: Path, module: str) -> tuple[list[str], list[str]]:
-    """모듈의 컴파일러 플러그인 설정과 실행이 적은 includes / excludes 패턴을 모아 반환한다. pom을 읽지 못하면 빈 값이다."""
+    """모듈의 컴파일러 플러그인이 컴파일할 파일을 고르는 includes / excludes 패턴을 모아 반환한다.
+    일부러 컴파일하지 않는 소스를 "컴파일하지 못했다"고 세지 않게 하려는 것이다.
+    패턴이 없거나 pom을 읽지 못하면 둘 다 빈 목록이고, 모든 소스를 컴파일 대상으로 본다."""
     rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
     try:
         el = _parse((Path(root) / rel).read_bytes())
@@ -1623,7 +1655,8 @@ def compile_facts(root: Path, modules: Iterable[tuple[str, str]], listing: dict[
 
 
 def class_sources(listing: dict[str, Any], module: str) -> set[str]:
-    """모듈의 클래스 항목이 원래 파일로 대는 java 파일을 반환한다."""
+    """원래 산출물의 클래스가 어느 java 파일에서 나왔는지 모아 반환한다. 원래 빌드가 실제로 컴파일한 소스다.
+    소스 폴더에 있는데 여기 없는 파일은 컴파일되지 않은 것으로 본다."""
     return {str(e.get("source") or "") for e in listing.get("entries") or []
             if isinstance(e, dict) and e.get("kind") == "class" and str(e.get("module") or "") == module}
 
@@ -1633,6 +1666,7 @@ _SOURCE_LEVEL = re.compile(r"(Source option \d+ is no longer supported|release v
 
 
 def _named(head: str, files: list[str], tail: str, budget: int) -> str:
+    """거절 이유에 파일 이름을 넣는다. ``budget``자 안에 들어가게 이름 수를 5개에서 줄이고, 하나는 넘쳐도 쓴다."""
     for n in range(min(5, len(files)), 0, -1):
         text = head + _spans(files, n) + tail
         if len(text) <= budget or n == 1:
@@ -1697,7 +1731,8 @@ def unaccounted_why(files: list[str], roots: list[str], listing: dict[str, Any],
 
 # ------------------------------------------------------------------ 남은 파일과 Ant
 def left_files(files: Iterable[str], tops: Iterable[str], moved_sources: set[str]) -> dict[str, list[str]]:
-    """원래 폴더마다 옮기지 않고 남은 파일을 반환한다."""
+    """파일을 옮긴 원래 폴더(``tops``)에 옮기지 않고 남은 파일을 폴더별로 반환한다.
+    산출물에 들어가지 않던 파일이라 옮길 근거가 없었던 것이다. 담당 팀이 확인하도록 인수인계 줄로 알린다."""
     out: dict[str, list[str]] = {}
     tops = sorted(set(tops), key=len, reverse=True)
     for f in sorted(files):
@@ -1754,6 +1789,7 @@ def ant_files_naming(root: Path, ant_files: Iterable[str], moved: set[str]) -> d
 
 # ------------------------------------------------------------------ 인수인계 문장
 def _spans(items: Iterable[str], limit: int = 6) -> str:
+    """이름을 코드 표기로 ``limit``개까지 나열하고 나머지는 개수로 쓴다."""
     items = list(items)
     shown = ", ".join(f"{cs(x)}" for x in items[:limit])
     return shown + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
@@ -1939,13 +1975,15 @@ def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
 
 
 def undone_line(module: str, why: str) -> str:
-    """정규화를 해 보았지만 모두 되돌렸을 때의 인수인계 줄을 반환한다."""
+    """모듈 밖의 파일을 옮겨 봤지만 원래 산출물과 같지 않아 되돌렸다고 알리는 인수인계 줄을 만든다.
+    ``why``는 되돌린 이유다. 실행은 올린 구조 그대로 계속한다."""
     return (f"{NOT_PREFIX}{cs(module)} builds its artifact from folders outside the module; moving those files into "
             f"the module was tried and undone ({why}); the run goes on with the layout as uploaded")
 
 
 def refused_line(module: str, why: str) -> str:
-    """정규화를 하지 않은 이유의 인수인계 줄을 반환한다."""
+    """모듈 밖의 파일로 산출물을 만드는 모듈이 있지만 옮기지 않았다고 알리는 인수인계 줄을 만든다.
+    ``why``는 옮기지 않은 이유다. ``module``이 비어 있으면 모듈 이름 없이 쓴다."""
     head = f"{cs(module)} builds its artifact from folders outside the module" if module else \
         "a module builds its artifact from folders outside the module"
     return f"{NOT_PREFIX}{head}, and the files were not moved: {why}"

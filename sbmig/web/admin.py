@@ -152,7 +152,8 @@ class AdminAuth:
         self._lock = threading.Lock()
 
     def new_session(self) -> str:
-        """새 세션 토큰을 만들어 등록하고 반환한다."""
+        """관리자 비밀번호가 맞았을 때 새 로그인 세션을 만들고, 쿠키에 넣을 토큰을 반환한다.
+        세션은 서버 메모리에만 있다. 만료된 세션은 이때 지우고, 최대 수를 넘으면 가장 먼저 끝나는 세션부터 버린다."""
         token = secrets.token_urlsafe(32)
         now = self.clock()
         with self._lock:
@@ -164,7 +165,8 @@ class AdminAuth:
         return token
 
     def valid(self, token: str | None) -> bool:
-        """세션 토큰이 등록되어 있고 만료되지 않았는지 확인한다."""
+        """요청의 쿠키에 있던 토큰이 살아 있는 관리자 세션이면 True를 반환한다. 관리자 주소로 온 요청마다 확인한다.
+        False면 토큰이 없거나, 모르는 토큰이거나, 만료된 것이다. 이때는 다시 로그인해야 한다."""
         if not token:
             return False
         with self._lock:
@@ -191,7 +193,8 @@ class AdminAuth:
         return times
 
     def blocked_for(self, addr: str) -> float:
-        """이 주소가 아직 막혀 있으면 남은 초를, 아니면 0을 반환한다."""
+        """로그인에 여러 번 실패한 주소가 다시 시도할 수 있을 때까지 남은 초를 반환한다.
+        비밀번호를 확인하기 전에 호출한다. 0이면 막히지 않은 주소라서 로그인을 시도할 수 있다."""
         now = self.clock()
         with self._lock:
             times = self._recent(addr, now)
@@ -345,8 +348,10 @@ def model_row(r: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 def _usage_from_report(rep: dict[str, Any], run_dir: Path | None = None) \
         -> tuple[dict[str, int], list[dict[str, Any]], float | None, str | None]:
-    # 보고서의 합계, 모델별 사용량, 비용, 통화를 읽는다. 값이 이상해도 예외를 던지지 않는다.
-    # 이름 없는 행(이전 실행)은 sbmig.log의 role로 이름을 붙인다. 호출마다 role이 있고 수가 꼭 맞을 때만 한다
+    """끝난 실행의 report.json에서 관리자 화면에 보여 줄 LLM 사용량을 읽는다.
+    (합계, 모델별 행, 전체 비용, 통화)를 반환한다. 비용 기록이 없거나 단가나 사용량을 모르는 모델이 있으면 전체 비용은 None이다.
+    모델 이름이 없는 이전 실행은 sbmig.log에서 이름을 찾는다. 로그의 호출 기록이 보고서와 꼭 맞을 때만 쓴다.
+    값이 이상해도 예외를 던지지 않는다."""
     total = rep.get("llm_usage") if isinstance(rep.get("llm_usage"), dict) else {}
     rows: dict[str, dict[str, Any]] = {}
     for u in rep.get("llm_usage_by_model") or []:
@@ -396,7 +401,9 @@ def _usage_from_report(rep: dict[str, Any], run_dir: Path | None = None) \
 
 
 def _scan_log(run_dir: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], int]:
-    # sbmig.log의 호출 줄을 읽는다. 모델별 행, role로 이름을 찾은 이전 줄의 행, role을 모르는 이전 줄 수를 반환한다
+    """실행 로그(sbmig.log)의 LLM 호출 줄에서 사용량을 모은다. 보고서가 아직 없거나 모델 이름이 빠진 실행에 쓴다.
+    (모델별 행, 이름이 없어서 앞줄의 role로 이름을 붙인 행, 끝내 이름을 알 수 없는 호출 수)를 반환한다.
+    로그가 없거나 읽지 못하면 그때까지 모은 것만 반환한다."""
     rows: dict[str, dict[str, Any]] = {}
     recovered: dict[str, dict[str, Any]] = {}
     orphans = 0
@@ -506,7 +513,10 @@ def journal_usage_checked(run_dir: Path, strict: bool = False) -> tuple[dict[str
 
 
 def _result_word(exit_code: Any, rep: dict[str, Any] | None) -> str | None:
-    # 결과 줄과 같은 단어를 쓴다. exit 0은 ok, 2는 incomplete, 3은 aborted다
+    """관리자 화면의 실행 목록에 보일 결과 단어를 정한다. ``SBMIG-RESULT`` 줄에는 이 단어 대신 종료 코드(``exit=``)가 나온다.
+    종료 코드가 있으면 그것으로 정한다. 0은 ok, 2는 incomplete, 3은 aborted다. 없으면 보고서의 플래그와 성공 여부로 정한다.
+    incomplete는 까닭을 알면 ``_converted_or``가 더 자세한 단어로 바꾼다.
+    None이면 종료 코드도 보고서도 없어서 아직 결과를 모르는 실행이다."""
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         word = _EXIT_RESULT.get(exit_code, f"exit {exit_code}")
         return _converted_or(word, rep)
@@ -521,7 +531,10 @@ def _result_word(exit_code: Any, rep: dict[str, Any] | None) -> str | None:
 
 
 def _converted_or(word: str, rep: Any) -> str:
-    # 사내 프레임워크 실행이 JDK 21, Jakarta 변환을 마쳤으면 빌드가 실패해도 미완료 대신 변환 완료로 보여 준다
+    """미완료(incomplete)로 끝난 실행을 왜 미완료인지 알 수 있는 단어로 바꾼다. 다른 결과는 그대로 반환한다.
+    - ``converted``: 변환만 하는 사내 프레임워크 실행이 JDK 21, Jakarta 변환을 마쳤다. 빌드는 실패했을 수 있다
+    - ``not-converted``나 플래그 이름: 최종 빌드는 통과했지만 다른 이유로 성공이 아니다
+    둘 다 아니면 incomplete 그대로다."""
     if word != "incomplete" or not isinstance(rep, dict):
         return word
     from sbmig.report.result_line import conversion_complete, passed_build_veto
@@ -900,7 +913,7 @@ def collect_usage(out_root: Path, status_of: Callable[[str], dict[str, Any]] | N
 
 def add_registrants(data: dict[str, Any], store: Any) -> dict[str, Any]:
     """사용량 응답의 실행 행마다 등록자(``registrant``)를 붙이고 ``registrants``에 기록 상태를 적는다.
-    기록 전체를 한 번만 묻는다. 물을 수 없으면 등록자를 모두 null로 두고 사용량은 그대로 답한다.
+    기록 전체를 한 번만 조회한다. 조회할 수 없으면 등록자를 모두 null로 두고 사용량은 그대로 답한다.
 
     `store` is a `sbmig.web.registrants.Registrants` (v2.1z-ei). A run row's registry key is its run id.
     The person is not logged."""
@@ -1129,6 +1142,9 @@ class _Scan:
         self.stopped: list[tuple[str, str]] = []
 
     def entries(self, d: str, rel: str, part: list[int] | None = None) -> list[os.DirEntry]:
+        """폴더 하나의 항목을 이름순으로 반환한다. 파일이 아주 많은 실행 폴더에서도 로그 ZIP을 만드는 시간이 길어지지 않게
+        전체 한도까지만 읽는다. ``part``는 이 하위 폴더에만 따로 주는 한도다.
+        한도를 다 썼거나 폴더를 읽지 못하면 ``stopped``에 이유를 남긴다. 그래서 빈 목록이 빈 폴더라는 뜻은 아니다."""
         def spent() -> bool:
             return self.left <= 0 or (part is not None and part[0] <= 0)
 
@@ -1153,8 +1169,8 @@ class _Scan:
 
 
 def _walk_text(run_dir: Path, top: str, scan: _Scan, part: list[int] | None = None) -> list[str]:
-    # run_dir/top 아래의 텍스트 파일을 실행 폴더 기준 경로로 반환한다.
-    # 링크는 따라가지 않는다. RUN_PRUNE_DIRS와 숨은 폴더로는 내려가지 않는다
+    """실행 폴더의 하위 폴더 하나에서 로그 ZIP에 넣을 텍스트 파일을 찾아 실행 폴더 기준 경로로 반환한다.
+    링크는 따라가지 않는다. 숨은 폴더와 프로젝트 복사본 같은 폴더(``RUN_PRUNE_DIRS``)로는 내려가지 않는다."""
     out: list[str] = []
     stack = [top]
     while stack:
@@ -1218,7 +1234,8 @@ def run_diagnostic_files(run_dir: Path, scan_limit: int | None = None) -> tuple[
 
 
 def _drop_order(rels: list[str], keep: set[str]) -> list[str]:
-    # 한도를 넘을 때 뺄 순서. logs/ 바로 아래의 번호가 낮은 파일, 번호 없는 logs/ 파일, 나머지의 뒤쪽 순이다
+    """로그 ZIP이 파일 수나 크기 한도를 넘을 때 어느 파일부터 뺄지 순서를 정한다. ``keep``에 있는 파일은 빼지 않는다.
+    먼저 끝난 단계의 로그부터 뺀다. logs/ 바로 아래의 번호가 낮은 파일, 번호 없는 logs/ 파일, 나머지의 뒤쪽 순이다."""
     numbered, plain, rest = [], [], []
     for rel in rels:
         if rel in keep:
@@ -1340,7 +1357,8 @@ def check_logs_zip(plan: ZipPlan, tmp_dir: Path | None = None) -> tuple[int, dic
 
 
 def _copy_bounded(zf: zipfile.ZipFile, arc: str, path: Path, limit: int) -> None:
-    # 계획할 때의 크기까지만 읽는다. 그 사이 늘어난 부분은 넣지 않는다. 계속 쓰이는 로그가 ZIP을 키우면 안 된다
+    """파일 하나를 바이트 그대로 로그 ZIP에 넣는다. 실행 하나가 아닌 ZIP을 만들 때 쓴다.
+    계획할 때의 크기까지만 읽는다. 그 사이 늘어난 부분은 넣지 않는다. 계속 쓰이는 로그가 ZIP을 키우면 안 된다."""
     with open(path, "rb") as src:
         limit = min(limit, os.fstat(src.fileno()).st_size)
         info = zipfile.ZipInfo.from_file(path, arc)
@@ -1357,8 +1375,9 @@ def _copy_bounded(zf: zipfile.ZipFile, arc: str, path: Path, limit: int) -> None
 
 
 def _open_planned(path: Path, ident: tuple[int, int] | None):
-    # 계획한 파일을 링크를 따라가지 않고 연다. 일반 파일이 아니거나, 계획한 파일(장치, inode)이 아니거나,
-    # 이름이 둘 이상인 파일이면 닫고 _LeftOut을 던진다
+    """로그 ZIP에 넣기로 한 파일을 열어 (파일, 파일 정보)를 반환한다. 링크는 따라가지 않는다.
+    목록을 만든 뒤에 다른 파일로 바뀌어 실행 폴더 밖의 내용이 ZIP에 들어가는 것을 막는다.
+    계획한 파일(장치, inode)이 아니거나 이름이 둘 이상인 파일이면 ``_LeftOut``을, 일반 파일이 아니면 OSError를 던진다."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     src = os.fdopen(os.open(path, flags), "rb")
     try:
@@ -1405,8 +1424,9 @@ def _token_runs(chunk: bytes, carry: int) -> int:
 
 
 def _scan_lines(src, limit: int) -> None:
-    # 읽을 범위에 RUN_LINE_LIMIT보다 긴 줄이나 RUN_TOKEN_LIMIT보다 긴 영문자, 숫자 덩어리가 있으면
-    # _LeftOut을 던진다. 메모리는 조각 하나만 쓴다
+    """큰 파일을 줄마다 마스킹하기 전에, 마스킹할 수 없을 만큼 긴 줄이나 문자 덩어리가 있는지 미리 검사한다.
+    ``RUN_LINE_LIMIT``보다 긴 줄이나 ``RUN_TOKEN_LIMIT``보다 긴 영문자, 숫자 덩어리가 있으면 ``_LeftOut``을 던진다.
+    문제가 없으면 파일을 처음 위치로 되돌려 놓는다. 메모리는 조각 하나만 쓴다."""
     run, left, carry = 0, limit, 0
     while left > 0:
         chunk = src.read(min(ZIP_CHUNK, left))
@@ -1434,8 +1454,9 @@ def _grew(src) -> bool:
 
 
 def _copy_redacted(src, dst, limit: int, line: Callable[[bytes], bytes]) -> None:
-    # 계획 크기까지 읽은 바이트를 줄마다 마스킹해 쓴다. 미리 본 뒤 파일이 바뀌어 긴 줄이 나오면 그 줄 대신 표시 한 줄을 쓴다
-    # 파일이 그 사이 늘어났으면 잘렸을 수 있는 마지막 줄은 넣지 않는다
+    """큰 로그 파일을 한 줄씩 마스킹하면서 ZIP에 쓴다. 파일 전체를 메모리에 올리지 않는다.
+    미리 검사한 뒤 파일이 바뀌어 너무 긴 줄이 나오면 그 줄 대신 가렸다는 표시 한 줄을 쓴다.
+    그 사이 파일이 늘어났으면 마지막 줄이 잘렸을 수 있어 넣지 않는다. 잘린 비밀 값은 마스킹이 알아보지 못한다."""
     buf = bytearray()
     left = limit
     skipping = False
@@ -1467,8 +1488,9 @@ def _copy_redacted(src, dst, limit: int, line: Callable[[bytes], bytes]) -> None
 
 
 def _redact_whole_text(name: str, text: str, values: list[str]) -> str:
-    # 마지막 마스킹(redact._redact_structured)과 같은 규칙이다. .json은 파일 전체를, .jsonl은 줄마다 JSON 문자열 안에서 바꾼다
-    # JSON으로 읽히지 않으면 텍스트로 바꾼다. 어긋나면 일치 테스트가 실패한다
+    """로그 ZIP에 넣을 작은 파일의 내용을 한 번에 마스킹한다. JSON 파일은 마스킹한 뒤에도 JSON으로 읽히게 한다.
+    .json은 파일 전체를, .jsonl은 줄마다 JSON 문자열 안에서 바꾼다. JSON으로 읽히지 않으면 텍스트로 바꾼다.
+    실행이 끝날 때 하는 마스킹(``redact._redact_structured``)과 규칙이 같아야 한다. 어긋나면 일치 테스트가 실패한다."""
     suffix = os.path.splitext(name)[1].lower()
     if suffix == ".json":
         new = redact.redact_json_text(text, values)
@@ -1503,8 +1525,9 @@ class _Masker:
 
 def _copy_member(zf: zipfile.ZipFile, arc: str, path: Path, limit: int, ident: tuple[int, int] | None,
                  masker: _Masker | None) -> None:
-    # 실행 하나의 ZIP 항목 하나를 복사한다. masker가 None이면 바이트 그대로 쓴다.
-    # 아니면 RUN_WHOLE_REDACT_BYTES 이하는 파일 전체를, 그보다 큰 파일은 줄마다 마스킹해서 쓴다
+    """실행 하나의 로그 ZIP에 파일 하나를 넣는다. ``masker``가 있으면 비밀 값을 가리고, None이면 바이트 그대로 쓴다.
+    ``RUN_WHOLE_REDACT_BYTES`` 이하는 파일 전체를 한 번에, 그보다 큰 파일은 줄마다 마스킹한다.
+    안전하게 넣을 수 없는 파일이면 ``_LeftOut``을 던지고, 호출하는 쪽이 뺀 이유를 ZIP 안의 목록에 기록한다."""
     src, st = _open_planned(path, ident)
     with src:
         size = min(limit, st.st_size)

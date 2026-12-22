@@ -160,7 +160,8 @@ def skipped_line(reason: str = "", recipes: Iterable[str] | None = None, normali
 
 
 def skip_reason_of(line: str) -> str:
-    """인수인계 줄이 업그레이드를 건너뛴 줄이면 그 이유 코드를, 아니면 빈 문자열을 반환한다. 지난 실행의 줄도 알아본다."""
+    """인수인계 줄이 "프레임워크 업그레이드를 건너뛰었다"는 줄인지 보고 이유 코드를 반환한다. 아니면 빈 문자열이다.
+    보고서와 화면이 문장만 보고 건너뛴 이유를 알아야 할 때 쓴다. 예전 실행이 남긴 표현도 알아본다."""
     text = str(line or "")
     for code in (SKIP_BOOT_LINE, SKIP_NO_ROOT_POM, SKIP_NOT_DECLARED):
         if text == skipped_line(code) or text in OLDER_SKIP_LINES.get(code, ()):
@@ -287,8 +288,9 @@ class PendingUpgrade:
 
 
 def generated_root_option(record: Any, will_go: bool) -> str:
-    """접수가 만든 임시 루트 pom의 경로를 업그레이드 옵션 값으로 반환한다.
-    결과를 내기 전에 그 pom을 지울 실행일 때만 경로이고, 아니면 빈 문자열이다.
+    """접수가 만든 임시 루트 pom 가운데 결과에서 지울 pom의 경로를 업그레이드 옵션 값으로 반환한다.
+    업그레이드가 곧 없어질 pom을 프로젝트의 pom으로 다루지 않게 알리는 값이다.
+    만든 pom이 없거나, 그 pom을 지우지 않는 실행이거나, 묶은 최상위 pom이 하나가 아니면 빈 문자열이다.
 
     `record` is `Orchestrator._generated_root` ({path, modules, line} or None); `will_go` is
     `Orchestrator.generated_root_will_go()` (a single top pom, a run that keeps the project's structure). The
@@ -358,6 +360,8 @@ class UpgradeFacts:
 
 
 def _versions(lookup: Any, g: str, a: str) -> list[str]:
+    """저장소에 있는 아티팩트의 버전 목록을 조회한다. 올릴 버전이 실제로 있는지 확인할 때 쓴다.
+    버전이 없거나, 저장소를 조회할 수단이 없거나, 조회에 실패하면 빈 목록이다."""
     if lookup is None:
         return []
     try:
@@ -525,6 +529,8 @@ class ApplyFailed(RuntimeError):
 
 
 def _rel_problem(rel: str) -> str:
+    """편집할 경로가 프로젝트 안의 상대 경로인지 확인한다. 문제가 있으면 이유 문장을, 없으면 빈 문자열을 반환한다.
+    절대 경로, ``..``, ``KEEP_NAMES``에 있는 폴더를 거부한다."""
     if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel or (len(rel) > 1 and rel[1] == ":"):
         return f"{rel or '(empty)'}: not a path inside the project"
     parts = rel.split("/")
@@ -651,6 +657,8 @@ class EditApplier:
             raise ApplyFailed(err, restored=not problem and not left, problem=problem, left=left) from err
 
     def _copy_aside(self) -> None:
+        """바뀔 파일을 모두 따로 복사하고 권한도 기억한다. 실패했을 때 이 복사본으로 되돌린다.
+        복사본이 원본과 다르면 OSError를 던진다. 아직 아무 파일도 바꾸기 전이다."""
         for rel in self.touched:
             src = self.root / rel
             dst = self.aside / rel
@@ -661,6 +669,7 @@ class EditApplier:
                 raise OSError(f"the copy of {rel} differs from the file")
 
     def _mkdirs(self, folder: Path) -> None:
+        """없는 폴더를 만들고 만든 폴더를 기억한다. 되돌릴 때 새로 만든 폴더를 지우기 위해서다."""
         missing: list[Path] = []
         cur = folder
         while not os.path.lexists(cur) and cur != self.root:
@@ -671,6 +680,8 @@ class EditApplier:
             self.made_dirs.append(d)
 
     def _put(self, rel: str, data: bytes, mode: int | None) -> None:
+        """파일 하나에 내용을 쓴다. 기존 파일은 임시 파일에 쓴 뒤 바꿔 넣어서, 도중에 멈춰도 반쯤 쓴 파일이 남지 않는다.
+        ``mode``는 원래 파일의 권한이다. None이면 권한을 따로 맞추지 않는다."""
         target = self.root / rel
         self._mkdirs(target.parent)
         if not os.path.lexists(target):
@@ -695,6 +706,7 @@ class EditApplier:
             raise
 
     def _one(self, e: Edit) -> None:
+        """편집 하나(쓰기, 옮기기, 지우기)를 프로젝트에 반영한다. 실패하면 예외를 던지고 ``apply``가 모두 되돌린다."""
         if e.kind == EDIT_WRITE:
             self._put(e.path, e.data, self.modes.get(e.path))
         elif e.kind == EDIT_MOVE and not e.data:
@@ -760,6 +772,7 @@ class EditApplier:
         return "; ".join(problems)[:500], left
 
     def _drop_aside(self) -> None:
+        """모두 되돌린 뒤 필요 없어진 복사본과 표시 파일을 지운다. 지우지 못해도 넘어간다. 프로젝트는 이미 원래대로다."""
         try:
             if self.aside.exists():
                 shutil.rmtree(self.aside)
@@ -796,7 +809,8 @@ def apply_edits(root: Path, edits: Iterable[Edit], aside: Path, marker: Path) ->
 # 보고서 기록
 # ---------------------------------------------------------------------------
 def item_dicts(result: Any) -> list[dict[str, str]]:
-    """업그레이드 결과의 확인 항목을 ``{code, file, what}`` dict 목록으로 반환한다."""
+    """업그레이드가 담당 팀에 확인을 부탁할 항목을 기록용 dict 목록으로 바꾼다. 보고서와 ``items.json``이 쓴다.
+    ``code``는 항목 종류, ``file``은 확인할 파일, ``what``은 그 파일 안의 대상이다."""
     return [{"code": str(i.code), "file": str(i.file or ""), "what": str(i.what or "")}
             for i in list(getattr(result, "items", None) or [])]
 
@@ -1001,7 +1015,8 @@ _BEANS_KEPT_CODE = "XML_BEANS_KEPT"
 
 
 def _names_left(what: str, moved: set[str]) -> str:
-    """``XML_BEANS_KEPT`` 항목의 글에서 Java로 옮긴 이름을 뺀다. 첫 이름 목록이 비면 빈 문자열이다."""
+    """"XML에 남긴 빈" 안내(``XML_BEANS_KEPT``)에서 뒤 단계가 Java로 옮긴 빈의 이름을 뺀다.
+    안내가 결과와 달라지지 않게 하려는 것이다. 빈 문자열이면 남은 빈이 없다는 뜻이다."""
     parts = str(what or "").split("; ")
     first = [n for n in parts[0].split(", ") if n and n not in moved]
     if not first:

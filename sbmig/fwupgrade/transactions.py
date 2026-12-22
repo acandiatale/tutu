@@ -89,15 +89,19 @@ def _rule_list(rules, path: str, default: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _simple(cls: str) -> str:
+    """클래스 이름에서 패키지를 뺀 이름을 반환한다."""
     return cls.strip().rsplit(".", 1)[-1]
 
 
 def _followable(name: str) -> bool:
+    """XML만 보고 어느 빈인지 알 수 있는 이름이면 True를 반환한다. 빈 이름은 False다.
+    ``${``나 ``#{``가 있는 이름도 실행할 때 정해져 알 수 없으므로 False다."""
     return bool(name) and "${" not in name and "#{" not in name
 
 
 def _ref_target(el, root_ns: str) -> str:
-    """``<property>`` / ``<constructor-arg>`` 요소가 가리키는 빈 이름을 반환한다. 없으면 빈 문자열이다."""
+    """``<property>``나 ``<constructor-arg>``가 참조하는 빈 이름을 반환한다. ``ref`` 속성과 ``<ref>`` 요소를 본다.
+    그렇게 쓴 참조가 없으면 빈 문자열이다. 값이나 안쪽 빈을 직접 쓴 경우가 그렇다. 목록 안의 참조는 보지 않는다."""
     target = el.get("ref").strip()
     if target:
         return target
@@ -149,7 +153,7 @@ def survey(files: list[tuple[str, bytes]], rules) -> Survey:
                 defs[n] = (canon, path, simple, primary, abstract)
             if is_bean and simple and not abstract and any(simple.endswith(s) for s in suffixes):
                 order.append(canon)
-        # 선언과 참조는 안쪽 빈까지 문서 전체에서 찾는다. 요소 목록을 한 번만 훑는다
+        # 선언과 참조는 안쪽 빈까지 문서 전체에서 찾는다. 요소 목록은 한 번만 읽는다
         for el in doc.elements:
             if el.ns == TX_NS and el.local in ("annotation-driven", "advice"):
                 name = el.get("transaction-manager").strip() or DEFAULT_MANAGER

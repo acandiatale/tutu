@@ -127,13 +127,16 @@ class _Abort(Exception):
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
+    """dict면 키로, 객체면 속성으로 값을 읽는다. ``sbmig.beanjava``가 주는 결과를 형태와 상관없이 읽는 데 쓴다."""
     if isinstance(obj, Mapping):
         return obj.get(name, default)
     return getattr(obj, name, default)
 
 
 def import_literals(text: str | None) -> list[str]:
-    """자바 소스의 ``@ImportResource(...)``에 쓰인 문자열 리터럴을 쓰인 순서대로 반환한다. 없으면 빈 목록이다."""
+    """자바 소스의 ``@ImportResource(...)``에 쓰인 XML 위치를 쓰인 순서대로 반환한다.
+    XML을 불러오는 애플리케이션 클래스를 찾을 때와, 단계가 소스에서 어떤 위치를 뺐는지 비교할 때 쓴다.
+    문자열로 쓴 위치가 없으면 빈 목록이다."""
     out: list[str] = []
     for m in _ANNOTATION_RE.finditer(text or ""):
         out += [x.group(1) for x in _LITERAL_RE.finditer(m.group(1))]
@@ -202,7 +205,8 @@ def unresolved_record(total: Any, locations: Any, times: Any) -> tuple[list[str]
 
 
 def _takes(fn: Any, name: str) -> bool:
-    """함수가 그 이름의 키워드를 받는지 반환한다."""
+    """함수가 그 이름의 키워드를 받으면 True를 반환한다. 받지 않는 함수에는 그 인자를 빼고 호출한다.
+    시그니처를 읽을 수 없으면 받지 않는 것으로 본다."""
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
@@ -315,6 +319,9 @@ class _Step:
         return out
 
     def _finish(self, status: str, reason: str = "") -> None:
+        """단계의 결과를 ``out``에 채운다. 어떻게 끝나든 마지막에 호출한다. 보고서와 기록 파일이 이 값을 읽는다.
+        상태, 이유, LLM에 요청한 횟수, 빌드 횟수, XML 파일마다의 줄을 넣는다.
+        ``applied``가 아니면 커밋과 빌드 결과를 비운다. 결과에 남은 변경이 없기 때문이다."""
         self.out.status, self.out.reason = status, reason
         self.out.head0 = self.head0
         self.out.asks, self.out.builds = self.asks_total, self.builds
@@ -336,6 +343,10 @@ class _Step:
 
     # ---------------------------------------------------------------- 시작
     def run(self) -> None:
+        """단계를 처음부터 끝까지 실행한다. 옮길 XML을 조사하고, 파일마다 LLM에 요청하고, 받은 답을 반영해 빌드한다.
+        시작 커밋을 모르거나, 커밋하지 않은 변경이 있거나, LLM 클라이언트를 만들 수 없으면 ``skipped``로 끝낸다.
+        이때 프로젝트는 건드리지 않는다.
+        중간에 멈춰야 하면 ``_Abort``를 던진다. 호출하는 쪽이 받아서 시작 커밋으로 되돌린다."""
         head0 = self.ws.head()
         if not head0 or self.ws.is_dirty():
             self._finish("skipped", "tree-dirty")
@@ -357,7 +368,9 @@ class _Step:
         self._rounds()
 
     def _pinned(self) -> dict[str, set[str]]:
-        """이번 실행의 흐름이 XML에 남겼다고 알린 빈을 XML 경로마다 반환한다. 없거나 읽지 못하면 빈 dict다."""
+        """이번 실행의 앞 단계가 "XML에 남겼다"고 이미 알린 빈의 이름을 XML 경로별로 반환한다.
+        이 빈은 Java로 옮기지 않는다. 옮기면 보고서가 앞에서 한 말과 결과가 달라진다.
+        빈 dict는 그런 빈이 없거나 읽지 못했다는 뜻이다. 그때는 모든 빈을 옮길 대상으로 본다."""
         fn = getattr(self.orch, "_bean_java_pinned", None)
         if not callable(fn):
             return {}
@@ -368,7 +381,9 @@ class _Step:
             return {}
 
     def _origins(self, edits: Sequence[Any]) -> None:
-        """지울 XML 파일의 원래 파일을 트리를 바꾸기 전에 한 번 읽어 둔다. 정하지 못하면 빈 문자열이다."""
+        """이 단계가 지울 XML이 올린 프로젝트의 어느 파일에서 왔는지 미리 읽어 ``self.origins``에 둔다.
+        산출물 비교가 그 XML을 "빠진 파일"로 잘못 보지 않게 하는 데 쓴다. 지운 뒤에는 알 수 없어서 바꾸기 전에 읽는다.
+        지울 파일이 없으면 아무것도 하지 않는다. 읽지 못하면 빈 dict로 두고, 결과에는 원래 파일이 빈 문자열로 남는다."""
         if self.origins is not None:
             return
         deletes = [str(_get(e, "path", "")) for e in edits if str(_get(e, "kind", "")) == "delete"]
@@ -384,6 +399,7 @@ class _Step:
 
     # ---------------------------------------------------------------- 묻기
     def _ask_all(self) -> None:
+        """옮길 수 있는 XML 파일마다 LLM에 요청한다. 받아들인 답은 ``accepted``에, 옮기지 않는 이유는 ``why``에 둔다."""
         for path, f in self.files.items():
             if str(_get(f, "why", "") or ""):
                 continue                                  # survey가 묻지 않는다고 정한 파일
@@ -394,6 +410,8 @@ class _Step:
                 self.why[path] = got
 
     def _signatures(self, f: Any) -> str:
+        """XML 파일의 빈이 쓰는 클래스들의 시그니처를 프롬프트에 넣을 텍스트로 반환한다. 파일마다 한 번만 만든다.
+        보여 줄 클래스가 없거나 만들지 못하면 빈 문자열이고, 시그니처 없이 요청한다."""
         path = str(_get(f, "path", ""))
         if path not in self.sigs:
             try:
@@ -475,6 +493,7 @@ class _Step:
         return fn(self.survey, f, ans, written=self._written(str(_get(f, "path", ""))))
 
     def _journal_try(self, path: str, n: int, status: str, codes: Sequence[str] = ()) -> None:
+        """LLM에 한 번 요청한 결과를 저널에 남긴다. 답의 내용은 넣지 않고 경로, 횟수, 상태, 문제 코드만 남긴다."""
         event: dict[str, Any] = {"event": "bean_java_try", "xml": path, "n": n, "status": status}
         if codes:
             event["findings"] = sorted({c for c in codes if re.fullmatch(r"[a-z][a-z\-]{0,40}", c)})
@@ -488,11 +507,16 @@ class _Step:
         return "nothing-accepted" if self.asks_total else "nothing-to-ask"
 
     def _stop(self) -> None:
+        """중지 요청이 있거나 시간이 모자라면 ``_Abort``를 던져 단계를 끝낸다. 프로젝트를 바꾸기 전과 빌드 전에 호출한다."""
         stop = self.orch._tidy_stop_reason()
         if stop:
             raise _Abort(stop)
 
     def _rounds(self) -> None:
+        """받아들인 답을 프로젝트에 반영하고 커밋한 뒤 빌드한다. 빌드가 통과하면 ``applied``로 끝낸다.
+        빌드가 실패하면 오류를 일으킨 XML 파일을 찾아 되돌리고, 그 파일만 다시 요청하거나 빼고서 다시 빌드한다.
+        중지 요청, 커밋 실패, 원인 XML을 모르는 오류, 빌드 횟수 상한 등으로 계속할 수 없으면 ``_Abort``로 모두 되돌린다.
+        반영할 것이 남지 않으면 ``not-applied``다. 이미 빌드했다면 산출물도 되돌려야 하므로 ``_Abort``를 던진다."""
         while True:
             if not self.accepted:
                 if self.builds:
@@ -550,6 +574,9 @@ class _Step:
             self._blamed(plan, blamed, errors)
 
     def _blamed(self, plan: Any, blamed: Sequence[str], errors: Sequence[Any]) -> None:
+        """빌드 오류를 일으킨 XML 파일들을 처리한다.
+        첫 빌드였고 요청할 횟수가 남았으면 컴파일 오류를 알려 주고 다시 요청한다.
+        새 답을 받아들이면 다음 빌드에 쓴다. 아니면 그 파일을 빼고 XML 그대로 둔다."""
         owner = {str(k): str(v) for k, v in dict(_get(plan, "owner", None) or {}).items()}
         for xml in blamed:
             if xml not in self.accepted:
@@ -653,6 +680,7 @@ class _Step:
                 log.warning("bean definitions as Java: %s was not removed: %s", rel, type(e).__name__)
 
     def _clean_at_head0(self) -> bool:
+        """프로젝트가 단계를 시작한 커밋 상태 그대로인지 확인한다. 단계가 만든 파일이 하나라도 남아 있으면 False다."""
         if self.ws.head() != self.head0 or self.ws.is_dirty():
             return False
         return not any((self.root / rel).exists() for rel in self.created)
@@ -730,6 +758,10 @@ def run_bean_java(orch: Any, report: Any, apps: Sequence[str], *, deps: BeanJava
 
 
 def _safe_rollback(step: _Step | None, out: BeanJavaOutcome, reason: str) -> None:
+    """단계가 중간에 멈췄을 때 바꾼 것을 되돌리고 결과를 남긴다. 예외를 던지지 않는다.
+    - 프로젝트를 건드리기 전에 멈췄으면 ``skipped``
+    - 시작 커밋으로 되돌렸으면 ``not-applied``
+    - 되돌리지 못했으면 ``unconfirmed``. 결과 프로젝트가 시작 커밋과 같다고 확인하지 못했다는 뜻이다"""
     if step is None or not step.head0:
         # 트리를 건드리기 전에 끝났다
         if step is not None:

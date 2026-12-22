@@ -147,6 +147,7 @@ class _Facts:
     MSA는 서비스마다 따로 만든다."""
 
     def __init__(self, case: CaseType, libs: set[str], javax: dict[str, int], boot: Any = None):
+        """레시피를 고를 때 볼 분석 결과를 담는다. ``libs``는 찾은 라이브러리, ``javax``는 패키지별 import 수다."""
         self.case = case
         self.libs = libs
         self.javax = javax
@@ -303,7 +304,8 @@ def _eol_finish_buckets(facts: _Facts, rs: RecipeSetConfig, out: dict[str, list[
 
 
 def _logging_bucket(rs: RecipeSetConfig, out: dict[str, list[str]], notes: list[str], where: str) -> None:
-    """마무리 묶음이 하나라도 들어갔으면 맨 뒤에 ``starter_logging_exclusion`` 세트를 넣는다.
+    """지원 종료 라이브러리를 교체하는 레시피 묶음이 하나라도 계획에 있으면 로깅 제외 레시피를 맨 뒤에 넣는다.
+    교체하면서 더한 스타터가 기본 로깅을 다시 끌어오지 않게 한다. 원래 기본 로깅을 제외하던 pom에만 적용된다.
 
     The shared rule runs once after every finishing set, so each starter they add is in the pom when it runs."""
     if not any(out.get(b) for b in ("hystrix_finish", "sleuth", "springfox")):
@@ -862,7 +864,8 @@ UPGRADE_WAY = "upgrade"                     # 접수에서 프레임워크를 �
 
 
 def upgraded_profile(profile: Optional[ProjectProfile]) -> bool:
-    """접수에서 프레임워크를 Spring Boot 라인으로 올린 실행의 프로필이면 True를 반환한다."""
+    """접수에서 사내 프레임워크를 Spring Boot 라인으로 올린 실행의 프로필이면 True를 반환한다.
+    True면 프레임워크 프로젝트라도 축소한 레시피 대신 전체 이관의 레시피로 계획한다."""
     fw = getattr(profile, "framework", None) if profile is not None else None
     return getattr(fw, "way", "") == UPGRADE_WAY
 
@@ -924,7 +927,8 @@ def skipped_scope_note(profile: ProjectProfile, recipes: list[str], why: str) ->
 
 
 def is_upgrade_scope_note(note: str) -> bool:
-    """계획 노트가 업그레이드 예정 실행의 범위 노트(``_scope_note``)이면 True를 반환한다."""
+    """계획 노트가 "프레임워크를 업그레이드한다"고 알리는 범위 노트(``_scope_note``)이면 True를 반환한다.
+    업그레이드를 적용하지 못한 실행에서 이 노트를 찾아 실제로 한 일로 바꾸는 데 쓴다."""
     t = str(note or "")
     return t.startswith(SKIPPED_SCOPE_HEAD) and "framework upgrade planned to" in t and "(upgrade.fix_loop)" in t
 
@@ -1176,7 +1180,8 @@ def advisor_whitelist(cfg: Optional[Config] = None) -> dict[str, str]:
 
 
 def _covered_by(planned: set[str], coverage: Optional[dict[str, list[str]]] = None) -> dict[str, str]:
-    """레시피 id마다 그것을 이미 포함하는 계획된 묶음 레시피를 반환한다."""
+    """계획된 묶음 레시피가 이미 포함하는 레시피를 찾아 {레시피 id: 포함하는 묶음 레시피}로 반환한다.
+    LLM 조언자에게 이미 들어 있는 레시피를 알려 주고, 그래도 제안하면 계획에 넣지 않는 데 쓴다."""
     out: dict[str, str] = {}
     for comp, inner in (ADVISOR_COVERAGE if coverage is None else coverage).items():
         if comp in planned:

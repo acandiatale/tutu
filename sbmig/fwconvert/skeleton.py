@@ -89,8 +89,9 @@ def group_id(layout: Layout, options: ConvertOptions) -> str:
 
 
 def driver_coordinate(options: ConvertOptions, datasource: DatasourceInfo) -> tuple[str, str]:
-    """데이터소스 벤더의 JDBC 드라이버 좌표를 ``(g:a, 버전)``으로 반환한다.
-    데이터소스를 찾지 못했거나 벤더의 좌표가 없거나 좌표 모양이 틀리면 빈 문자열 둘을 반환한다."""
+    """생성할 pom에 넣을 JDBC 드라이버의 좌표를 설정에서 찾아 ``(g:a, 버전)``으로 반환한다.
+    데이터소스를 찾지 못했거나, 벤더의 좌표가 설정에 없거나, 좌표 형식이 틀리면 빈 문자열 둘이다.
+    그때는 pom에 드라이버를 넣지 않는다. 버전만 비어 있으면 설정의 버전을 쓰고, 그것도 없으면 Boot 부모가 정한 버전을 쓴다."""
     if not datasource.configured or not datasource.vendor:
         return "", ""
     coord = str(options.jdbc_drivers.get(datasource.vendor) or "").strip()
@@ -124,10 +125,12 @@ def check_options(options: ConvertOptions, datasource: DatasourceInfo) -> list[s
 
 
 def _pom_blocking(errors: list[str]) -> bool:
+    """옵션 오류 가운데 pom을 만들 수 없는 것이 있으면 True를 반환한다. True면 pom 파일을 생성하지 않는다."""
     return any("no pom written" in e for e in errors)
 
 
 def _used_keys() -> set[str]:
+    """생성한 pom이 쓰는 아티팩트의 ``g:a``를 반환한다. 설정에 이 아티팩트의 버전이 빈 값으로 있는지 확인할 때 쓴다."""
     return {MYBATIS_STARTER, WEB_STARTER, JDBC_STARTER, JASPER, JSTL_API, JSTL_IMPL, SPRING_CONTEXT, SPRING_WEBMVC,
             SPRING_TX, SLF4J, ANNOTATION_API, BOOT_PLUGIN}
 
@@ -136,11 +139,14 @@ def _used_keys() -> set[str]:
 
 
 def _x(text: str) -> str:
+    """pom에 넣을 값을 XML에 맞게 이스케이프한다."""
     return escape(str(text))
 
 
 def _dep(ga: str, options: ConvertOptions, *, version: str = "", scope: str = "",
          exclude: tuple[str, ...] = ()) -> list[str]:
+    """생성할 프로젝트가 쓰는 라이브러리의 ``<dependency>`` 줄을 만든다.
+    버전은 인자나 설정에 있을 때만 쓴다. 없으면 Boot 부모가 정한 버전을 쓴다."""
     g, a = ga.split(":", 1)
     v = version or str(options.versions.get(ga) or "").strip()
     lines = ["        <dependency>", f"            <groupId>{_x(g)}</groupId>",
@@ -161,6 +167,7 @@ def _dep(ga: str, options: ConvertOptions, *, version: str = "", scope: str = ""
 
 
 def _module_dep(gid: str, artifact: str) -> list[str]:
+    """생성한 다른 모듈을 참조하는 ``<dependency>`` 줄을 만든다."""
     return ["        <dependency>", f"            <groupId>{_x(gid)}</groupId>",
             f"            <artifactId>{_x(artifact)}</artifactId>",
             "            <version>${project.version}</version>", "        </dependency>"]
@@ -168,6 +175,7 @@ def _module_dep(gid: str, artifact: str) -> list[str]:
 
 def _module_pom(layout: Layout, options: ConvertOptions, artifact: str, packaging: str, deps: list[str],
                 build: list[str] | None = None) -> str:
+    """모듈 하나의 pom 본문을 만든다. 부모는 생성한 루트 pom이다."""
     gid = group_id(layout, options)
     lines = [_POM_HEAD.rstrip("\n"),
              "    <parent>", f"        <groupId>{_x(gid)}</groupId>",
@@ -183,6 +191,7 @@ def _module_pom(layout: Layout, options: ConvertOptions, artifact: str, packagin
 
 
 def _root_pom(layout: Layout, options: ConvertOptions) -> str:
+    """루트 pom 본문을 만든다. Boot 부모를 상속하고, 자바 버전과 네 모듈의 목록을 담는다."""
     g, a = BOOT_PARENT.split(":")
     m = layout.identity.modules
     lines = [_POM_HEAD.rstrip("\n"),
@@ -201,6 +210,7 @@ def _root_pom(layout: Layout, options: ConvertOptions) -> str:
 
 
 def _carried_dep(dep: Any) -> list[str]:
+    """원본에서 옮긴 라이브러리의 ``<dependency>`` 줄을 만든다. scope, classifier, exclusion까지 옮긴 정보대로 쓴다."""
     lines = ["        <dependency>", f"            <groupId>{_x(dep.group_id)}</groupId>",
              f"            <artifactId>{_x(dep.artifact_id)}</artifactId>"]
     if dep.version:
@@ -226,6 +236,9 @@ def _carried_dep(dep: Any) -> list[str]:
 
 def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
           libraries: Sequence[Any] = (), database: bool = True) -> list[GeneratedFile]:
+    """루트와 네 모듈의 pom 파일을 만든다. 실행할 수 있는 war를 만드는 것은 boot 모듈이다.
+    원본에서 옮긴 라이브러리(``libraries``)와 JDBC 드라이버는 boot 모듈에 넣는다.
+    ``database``가 False면 JDBC와 MyBatis 스타터를 넣지 않는다."""
     m = layout.identity.modules
     gid = group_id(layout, options)
     files = [GeneratedFile("pom.xml", _root_pom(layout, options))]
@@ -264,11 +277,14 @@ def _poms(layout: Layout, options: ConvertOptions, datasource: DatasourceInfo,
 
 
 def _application(layout: Layout, imports: Sequence[str] = ()) -> GeneratedFile:
+    """생성할 프로젝트의 애플리케이션 클래스 파일을 만든다."""
     name = application_class(layout)
     return GeneratedFile(layout.java_path(layout.pkg, name), _application_text(layout.pkg, name, imports))
 
 
 def _application_text(pkg: str, name: str, imports: Sequence[str] = ()) -> str:
+    """애플리케이션 클래스의 소스를 만든다. ``java -jar``로도, 외부 Tomcat에 배포해도 시작되는 클래스다.
+    ``imports``는 옮긴 빈 설정 XML의 위치다. 있으면 ``@ImportResource``로 읽게 한다."""
     head = ["import org.springframework.boot.SpringApplication;",
             "import org.springframework.boot.autoconfigure.SpringBootApplication;",
             "import org.springframework.boot.builder.SpringApplicationBuilder;",
@@ -298,6 +314,7 @@ def _application_text(pkg: str, name: str, imports: Sequence[str] = ()) -> str:
 
 
 def _clean_tops(static_top: list[str]) -> list[str]:
+    """정적 파일의 최상위 폴더 이름 가운데 주소 매핑에 쓸 수 있는 것만 정렬해서 반환한다."""
     tops: set[str] = set()
     for t in static_top:
         s = str(t or "").strip().strip("/")
@@ -308,6 +325,9 @@ def _clean_tops(static_top: list[str]) -> list[str]:
 
 
 def _web_config(layout: Layout, static_top: list[str]) -> GeneratedFile:
+    """Web MVC 설정 클래스를 만든다. JSP 뷰의 위치와 정적 파일 폴더의 주소를 정한다.
+    화면 파일은 ``WEB-INF`` 아래에 있어 주소로 바로 열리지 않는다. 정적 파일 폴더만 골라 연다.
+    그 폴더에 섞여 있는 JSP는 소스가 내려가지 않게 막는다. 정적 폴더가 없으면 JSP 뷰만 설정한다."""
     pkg = f"{layout.pkg}.config"
     base = f"/WEB-INF/static/{layout.identity.project_name}/"
     tops = _clean_tops(static_top)
@@ -360,11 +380,14 @@ def _web_config(layout: Layout, static_top: list[str]) -> GeneratedFile:
 
 
 def _yaml_str(text: str) -> str:
-    # JSON 문자열은 YAML의 큰따옴표 문자열로도 읽힌다
+    """값을 YAML의 큰따옴표 문자열로 만든다. JSON 문자열은 YAML에서도 그대로 읽힌다."""
     return json.dumps(str(text), ensure_ascii=False)
 
 
 def _application_yml(datasource: DatasourceInfo, overriding: bool = False) -> str:
+    """application.yml 본문을 만든다. 인코딩, 데이터소스, MyBatis 설정을 담는다.
+    데이터소스를 찾지 못했으면 그 부분을 쓰지 않는다. 비밀번호는 원본 값 대신 플레이스홀더를 쓴다.
+    ``overriding``은 옮긴 빈 설정 XML이 있을 때 True이고, 같은 이름의 빈을 뒤의 정의로 덮어쓰게 한다."""
     lines = ["spring:", "  servlet:", "    encoding:", "      charset: UTF-8", "      enabled: true",
              "      force: true"]
     if overriding:
@@ -421,6 +444,8 @@ _ESCAPES = {"\\\\": "\\", '\\"': '"', "\\n": "\n", "\\r": "\r", "\\t": "\t"}
 
 
 def _unquote(literal: str) -> str:
+    """자바 문자열 리터럴의 따옴표와 이스케이프를 풀어 원래 문자열을 반환한다.
+    생성한 애플리케이션 클래스에서 지금 읽는 설정 XML의 위치를 다시 읽을 때 쓴다."""
     body = literal[1:-1]
     out: list[str] = []
     i = 0

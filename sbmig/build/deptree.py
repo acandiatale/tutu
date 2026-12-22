@@ -325,8 +325,8 @@ def _pom_key(ws: Workspace, rel: str) -> Optional[str]:
 
 
 def module_dirs(ws: Workspace) -> list[str]:
-    """프로젝트에서 pom이 있는 모든 디렉토리를 반환한다.
-    루트(빈 문자열)가 먼저 오고, ``src/`` 아래 pom은 뺀다."""
+    """프로젝트에서 pom이 있는 모든 디렉토리를 반환한다. 의존성 트리를 어느 모듈까지 확인했는지 셀 때 쓴다.
+    루트가 먼저 오고, 목록에서 빈 문자열은 루트를 뜻한다. ``src/`` 아래 pom은 모듈이 아니므로 뺀다."""
     out: list[str] = []
     for rel in ws.pom_files():
         if "/src/" in f"/{rel}":

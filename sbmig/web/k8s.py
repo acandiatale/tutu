@@ -141,7 +141,9 @@ POD_WAIT_KO = {
 
 
 def _event_family(reason: str, message: str) -> str:
-    # 경고 이벤트의 reason과 message로 이유 종류를 정한다
+    """빌드 파드가 시작되지 못하는 이유의 종류를 쿠버네티스 경고 이벤트에서 정한다. 화면의 안내 문장을 이 종류로 고른다.
+    볼륨(multiattach, mount), 네트워크 준비(sandbox), 배치할 노드 없음(unschedulable), 이미지(image)를 구분한다.
+    그 밖에는 unknown이다."""
     if "Multi-Attach" in message:
         return "multiattach"
     if reason in ("FailedMount", "FailedAttachVolume"):
@@ -179,7 +181,8 @@ def pod_wait_reason(st: JobState, events: list[dict[str, str]] | None = None) ->
 
 
 def pod_wait_hint_ko(family: str, seconds: float, pod: str | None, job: str) -> str:
-    """파드가 기다린 시간과 이유 종류로 화면에 보일 안내 문장 두 개를 만든다.
+    """빌드 파드가 한참 시작되지 못할 때 화면에 보일 안내를 만든다. 몇 분째인지와, 이유에 따라 무엇을 확인할지를 말한다.
+    이유를 모르면 파드(파드가 없으면 Job)의 상태를 직접 조회하는 방법을 안내한다.
 
     Minutes are whole, at least 1; an unknown family points at ``kubectl describe`` of the pod (or the Job)."""
     minutes = max(1, int(seconds // 60))
@@ -546,7 +549,10 @@ class K8sClient:
 
     @staticmethod
     def _job_state_of(body: dict, pods_body: dict) -> JobState:
-        # 형식이 이상한 응답에서 나는 예외는 job_state가 K8sError로 바꾼다
+        """쿠버네티스가 준 Job과 파드 목록에서 빌드 Job의 지금 상태를 정리한다. 웹 서버가 실행 상태를 판단할 때 쓴다.
+        Job이 성공이나 실패로 끝났으면 그것이 상태다. 아니면 가장 최근 파드의 상태를 쓰고, 파드가 아직 없으면 ``Creating``이다.
+        파드가 시작되지 못하고 기다리면 그 이유도 담는다.
+        응답의 형식이 이상하면 예외가 난다. 호출하는 ``job_state``가 K8sError로 바꾼다."""
         status = body.get("status") or {}
         labels = {str(k): str(v) for k, v in (((body.get("metadata") or {}).get("labels")) or {}).items()}
         pods = list(pods_body.get("items") or [])

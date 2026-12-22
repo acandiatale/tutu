@@ -100,8 +100,8 @@ def artifact_dir(work_dir: Path, ga: str) -> Path:
 
 
 def _pom_xml(cfg: Config, ga: str, version: str) -> str:
-    """레시피 BOM을 import하고 아티팩트 하나만 의존하는 검사용 pom을 만든다.
-    버전이 빈 문자열이면 BOM이 버전을 정한다."""
+    """레시피 아티팩트 하나의 classpath를 Maven으로 알아낼 때 쓸 검사용 pom을 만든다.
+    레시피 BOM을 import하고 그 아티팩트만 의존한다. 버전이 빈 문자열이면 BOM이 버전을 정한다."""
     g, a = ga.split(":", 1)
     ver = f"\n      <version>{escape(version)}</version>" if version else ""
     return f"""<?xml version="1.0" encoding="UTF-8"?>

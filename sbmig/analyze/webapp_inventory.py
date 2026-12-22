@@ -118,7 +118,8 @@ def guess_jar(name: str) -> tuple[Optional[str], Optional[str], str]:
 
 
 def jar_note(jar: JarInfo) -> str:
-    """jar에 대한 이름 표의 메모를 반환한다. 메모가 없으면 빈 문자열을 반환한다."""
+    """jar 이름 표에 기록한 메모를 반환한다. ``sbmig inventory`` 보고서가 jar 목록 옆에 보여 준다.
+    표에 없거나 메모가 없는 jar면 빈 문자열이다."""
     _, _, stem = guess_jar(jar.name)
     hit = jar_names().get(stem.lower())
     return hit[1] if hit else ""
@@ -142,8 +143,8 @@ def _join(d: str, *parts: str) -> str:
 
 
 def _read_text(p: Path, limit: int, warnings: list[str], rel: str) -> str:
-    """파일 앞부분 ``limit`` 바이트를 utf-8, cp949, latin-1 순으로 디코딩한다.
-    읽지 못하면 경고를 남기고 빈 문자열을 반환한다."""
+    """web.xml, JSP 같은 파일의 앞부분 ``limit`` 바이트를 utf-8, cp949, latin-1 순으로 디코딩한다.
+    읽지 못하면 ``warnings``에 남기고 빈 문자열을 반환한다. 목록 작성은 그 파일만 빼고 계속된다."""
     try:
         data = p.read_bytes()[:limit]
     except OSError as e:

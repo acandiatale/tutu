@@ -233,7 +233,8 @@ def unhandled_categories(state: RemediationState, paths: RunPaths, mode: str = "
 
 
 def unhandled_sentence(unhandled: Mapping[str, Any] | None) -> str:
-    """읽지 않은 범주를 알리는 영어 문장을 만든다. 건수가 없으면 빈 문자열을 반환한다."""
+    """점검 결과에 있지만 sbmig가 읽지 않은 범주와 그 건수를 알리는 문장을 만든다. 보고서에 넣는다.
+    읽지 않은 취약점이 있는데 모두 확인한 것처럼 보이지 않게 하기 위해서다. 건수가 없으면 빈 문자열을 반환한다."""
     items = [f"{c} {n}" for c, n in (unhandled or {}).items()
              if isinstance(n, int) and not isinstance(n, bool) and n > 0]
     return UNHANDLED_SENTENCE.format(items=", ".join(items)) if items else ""
@@ -264,7 +265,8 @@ def _split(scan: ScanResult | None, ignore: frozenset[str], mode: str = "report"
 
 
 def _files(scan: ScanResult | None, mode: str) -> list[Any]:
-    """report 모드에서 따로 싣는 파일 컴포넌트 항목을 반환한다. count 모드면 빈 목록을 반환한다."""
+    """검사 결과에서 라이브러리가 아니라 프로젝트 파일로 보고된 항목을 반환한다. 보고서가 라이브러리와 따로 싣는다.
+    검사나 그런 항목이 없으면 빈 목록이다. count 모드(라이브러리와 함께 세는 설정)일 때도 빈 목록이다."""
     if scan is None:
         return []
     from .ivas import split_files
@@ -273,6 +275,8 @@ def _files(scan: ScanResult | None, mode: str) -> list[Any]:
 
 def _scan_summary(scan: ScanResult | None, rel: str, ignore: frozenset[str] = frozenset(),
                   mode: str = "report") -> dict[str, Any] | None:
+    """report.json에 넣을 검사 한 번의 요약(완료 여부, 건수, 미완료 사유)을 만든다. ``rel``은 검사 결과 파일의 경로다.
+    검사하지 않았으면 None이다. 검사했지만 0건인 경우와 구분된다."""
     if scan is None:
         return None
     from .ivas import unknown_actions
@@ -349,7 +353,8 @@ NOTHING_TO_CONFIRM_KO = "이 프로젝트는 조치 전에도 빌드되지 않�
 
 
 def _tolerated_compare(state: RemediationState) -> dict[str, Any]:
-    """조치 전 빌드와 같은 오류로만 실패해 확정한 마지막 라운드의 비교 결과를 반환한다. 없으면 빈 dict다."""
+    """조치 전 빌드와 같은 오류로만 실패해 확정한 마지막 라운드의 비교 결과를 반환한다.
+    결과가 빌드로 확인되지 않았다고 보고서에서 설명할 때 쓴다. 그런 라운드가 없으면 빈 dict다."""
     cmps = [rs.build_compare for rs in sorted(state.rounds, key=lambda x: x.round)
             if rs.committed and rs.build_tolerated and rs.build_compare]
     return cmps[-1] if cmps else {}
@@ -598,7 +603,8 @@ def _retry_passed(fix: Any) -> bool:
 
 
 def _discarded_of(rs: RoundState) -> list[Any]:
-    """수정본을 다시 만들면서 버린 자동 수정 목록(``RoundState.fix_discarded``)을 반환한다. 없으면 빈 목록이다."""
+    """수정본을 다시 만들면서 버린 자동 수정 목록(``RoundState.fix_discarded``)을 반환한다.
+    결과 ZIP에는 없지만 처리 기록에 남기고 LLM 호출 수에도 넣는다. 없거나 이전 버전의 기록이면 빈 목록이다."""
     return list(getattr(rs, "fix_discarded", None) or [])
 
 
@@ -676,7 +682,8 @@ def _fixed_files(state: RemediationState) -> list[str]:
 
 def _unfixed_line(state: RemediationState) -> str:
     """자동 수정이 마지막 라운드의 빌드 실패를 고치지 못했으면 그 사실과 이유를 한 문장으로 만든다.
-    그런 경우가 아니면 빈 문자열이다."""
+    시작하지 못한 경우, 시도가 없었던 경우, 시도했지만 실패한 경우를 다르게 쓴다.
+    자동 수정이 없었거나 고쳤거나 라운드를 확정했으면 빈 문자열이다."""
     last = max(state.rounds, key=lambda x: x.round, default=None)
     fix = _fix_of(last) if last is not None else None
     if fix is None or getattr(fix, "fixed", False) or last.committed:
@@ -776,7 +783,8 @@ _RISK_ORDER = ("no_hint", "partial", "major", "parent", "bom", "managed_override
 
 
 def _auto_risky_step(committed: list[Proposal], fx: "_Facts | None" = None) -> str:
-    """적용한 변경 가운데 주의 항목이 있으면 확인을 요청하는 할 일을 만든다. 없으면 빈 문자열을 반환한다.
+    """자동으로 적용한 변경에 위험 표시가 있으면 담당자에게 확인을 요청하는 할 일을 만든다. 없으면 빈 문자열을 반환한다.
+    위험 표시는 메이저 변경이나 패치 버전을 모르고 고른 버전 같은 것이다. 종류마다 라이브러리 수를 함께 쓴다.
 
     The step for committed proposals with decision `auto` and a risk flag; one count per proposal, one per class."""
     props = [p for p in committed if p.decision == D_AUTO and p.risks]
@@ -827,6 +835,8 @@ def _framework_ga(ga: str, inhouse: Mapping[str, str] | None) -> bool:
 
 
 def _inhouse_json(state: RemediationState, message: str, inhouse: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """report.json에 넣을 사내 라이브러리 묶음을 만든다. 프로젝트가 아니라 사내 라이브러리 담당자가 고칠 취약점이다.
+    사내 아티팩트마다 그것이 가져온 취약한 라이브러리를 모은다. 그런 항목이 없으면 ``artifacts``가 빈 목록이다."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in state.residuals:
         if r.reason != R_INHOUSE_ARTIFACT:
@@ -846,7 +856,8 @@ def _inhouse_json(state: RemediationState, message: str, inhouse: Mapping[str, s
 
 # ---------------------------------------------------------------------------- report.md 도우미
 def _cut(items: Iterable[str], unit: str = "개", limit: int = 4, show: int = 3) -> str:
-    """긴 목록을 앞의 몇 개와 "외 N개"로 줄인다."""
+    """표의 칸에 넣을 목록을 쉼표로 잇는다. ``limit``개를 넘으면 앞의 ``show``개와 "외 N개"로 줄인다.
+    ``unit``은 세는 단위다. 목록이 비어 있으면 "-"를 반환한다."""
     xs = [str(x) for x in items if str(x)]
     if not xs:
         return "-"
@@ -1051,7 +1062,7 @@ class _Facts:
         return out
 
     def base_libs(self) -> set[tuple[str, str]]:
-        """조치 전 검사의 조치 대상 라이브러리 키 집합을 반환한다."""
+        """조치 전 검사의 조치 대상 라이브러리 키 집합을 반환한다. 보고서의 라이브러리 수는 이 집합을 기준으로 센다."""
         return self.libs(self.b_act)
 
     def left_libs(self) -> set[tuple[str, str]] | None:
@@ -1064,7 +1075,8 @@ class _Facts:
         return self.groups["fixed"] if self.base is not None else None
 
     def raised(self, ga: str, version: str) -> bool:
-        """이 라이브러리를 이 실행에서 이미 올렸고, ``version``이 조치 전 버전이 아니면 True를 반환한다."""
+        """이 라이브러리를 이 실행에서 이미 올렸고, ``version``이 조치 전 버전이 아니면 True를 반환한다.
+        올린 버전에도 취약점이 남은 경우다. 보고서는 이때 지금 버전이 이미 올린 버전이라고 설명한다."""
         keys = self.lib_of(ga)
         return bool(keys & (self.groups["changed"] or set())) and all(k[1] != str(version).casefold() for k in keys)
 
@@ -1081,12 +1093,15 @@ class _Facts:
         return [r for r in rows if self.group_of(r.ga) in (*groups, "")]
 
     def manual_keys(self) -> set[tuple[str, str]]:
-        """직접 확인 항목이 있는 조치 전 라이브러리 키를 반환한다."""
+        """직접 확인 항목이 있는 조치 전 라이브러리 키를 반환한다.
+        사내 라이브러리로 분류됐지만 프로젝트에서도 할 일이 있는 라이브러리를 셀 때 쓴다."""
         gas = {ga_key(r.ga) for r in self.manual}
         return {k for k in self.base_libs() if ga_key(k[0]) in gas}
 
     def group_of(self, ga: str) -> str:
-        """g:a의 조치 전 라이브러리가 속한 묶음 이름을 반환한다. 조치 전 검사에 없으면 빈 문자열이다."""
+        """g:a의 라이브러리를 보고서의 어느 절에 쓸지 묶음 이름으로 반환한다.
+        조치 완료(``fixed``), 사내(``inhouse``), 올렸지만 남음(``raised``), 직접 확인(``manual``), 그 밖(``other``)이다.
+        조치 전 검사에 없던 라이브러리면 빈 문자열이다."""
         keys = self.lib_of(ga)
         for name in ("fixed", "inhouse", "raised", "manual", "other"):
             if keys & (self.groups.get(name) or set()):
@@ -1094,7 +1109,8 @@ class _Facts:
         return ""
 
     def lib_of(self, ga: str) -> set[tuple[str, str]]:
-        """g:a가 같은 조치 전 라이브러리 키를 반환한다."""
+        """g:a가 같은 조치 전 라이브러리 키를 반환한다. 버전이 여러 개면 키도 여러 개다.
+        조치 전 검사에 없던 라이브러리면 빈 집합이다."""
         g = ga_key(ga)
         return {k for k in self.base_libs() if ga_key(k[0]) == g}
 
@@ -1111,14 +1127,16 @@ class _Facts:
         return out
 
     def lib_sev_counts(self, findings: Iterable[Any]) -> dict[str, int]:
-        """라이브러리를 가장 높은 점수의 위험도로 세어 반환한다."""
+        """위험도마다 라이브러리가 몇 개인지 센다. 보고서 앞부분의 조치 전후 비교에 쓴다.
+        취약점이 여러 건인 라이브러리는 가장 높은 점수의 위험도로 한 번만 센다."""
         counts = {"red": 0, "orange": 0, "yellow": 0, "none": 0}
         for sc in self.lib_scores(findings).values():
             counts[severity_of(sc, self.th)[0]] += 1
         return counts
 
     def hints_of(self, ga: str, version: str) -> list[str]:
-        """조치 전 검사에서 이 라이브러리의 취약점마다 IVAS가 알려 준 패치 버전을 반환한다(빈 값 제외)."""
+        """조치 전 검사가 이 라이브러리의 취약점에 알려 준 패치 버전을 중복 없이 반환한다.
+        조치하지 못한 항목에 필요한 버전을 안내할 때 쓴다. 알려 준 버전이 없으면 빈 목록이다."""
         k = _fold(ga, version)
         return sorted({f.patched_version for f in (self.base.findings if self.base is not None else [])
                        if _fold(f.identifier, f.version) == k and f.patched_version})
@@ -1145,8 +1163,8 @@ def _folded(L: list[str], table: list[str], summary: str) -> None:
 
 
 def _known_and_raw(text: str) -> tuple[list[str], str]:
-    """상태 메시지를 (번역된 문장들, 번역 규칙에 없는 부분의 원문)으로 나눈다.
-    번역되지 않은 부분이 없으면 원문은 빈 문자열이다."""
+    """영어 상태 메시지를 (번역된 문장들, 번역 규칙에 없는 부분의 원문)으로 나눈다.
+    한국어 보고서에 영어 문장이 섞이지 않게 원문을 따로 다루기 위해서다. 모두 번역됐으면 원문은 빈 문자열이다."""
     ko, raw = i18n.split_known(str(text or ""))
     return ko, " | ".join(raw)
 
@@ -1260,13 +1278,14 @@ FAILED_THEN_TIMED_OUT_PREFIX = "the baseline build failed on Java "
 
 
 def _usable_jdk(state: RemediationState) -> bool:
-    """state의 JDK 기록이 있고 읽을 수 있으면 True를 반환한다."""
+    """state의 JDK 기록이 있고 읽을 수 있으면 True를 반환한다. False면 보고서는 JDK 버전과 시도 기록을 쓰지 않는다."""
     from .jdk import record_problem
     return state.jdk is not None and not record_problem(state.jdk)
 
 
 def _jdk_lost_text(state: RemediationState) -> tuple[str, str]:
-    """저장된 JDK를 쓸 수 없어 끝난 작업의 (결과 줄 설명, 해야 할 일)을 반환한다."""
+    """저장된 JDK를 쓸 수 없어 끝난 작업의 (결과 줄 설명, 해야 할 일)을 반환한다.
+    재개할 때 처음 쓴 JDK가 서버에 없으면 다른 JDK로 바꾸지 않고 끝낸다. 할 일은 운영 담당자에게 알리는 것이다."""
     major = state.jdk.major if _usable_jdk(state) else None
     lost = f"이 작업을 시작할 때 쓴 JDK(버전 {major})를" if isinstance(major, int) else "이 작업을 시작할 때 쓴 JDK를"
     what = f"{lost} 서버에서 더 이상 쓸 수 없어서 이어서 빌드하지 않았습니다."
@@ -1366,7 +1385,8 @@ def _pom_words(pom: str) -> str:
 
 
 def _entry_words(p: Proposal) -> str:
-    """추가할 항목을 "`g:a:v` classifier `x`" 형식으로 만든다."""
+    """pom에 추가하는 버전 지정 항목을 "`g:a:v` classifier `x`" 형식의 글로 만든다. 수정 방식을 설명하는 줄에 쓴다.
+    일반 jar면 형식과 classifier를 쓰지 않는다. 제안에 좌표가 없으면 라이브러리의 g:a와 목표 버전을 쓴다."""
     o = p.edits[0].override or {} if p.edits else {}
     g, a = o.get("groupId", ""), o.get("artifactId", "")
     coord = f"{g}:{a}" if g and a else p.ga
@@ -1396,7 +1416,8 @@ def _pom_line(p: Proposal) -> str:
 
 
 def _left_why(fx: _Facts, u: list[Proposal]) -> str:
-    """버전을 올렸지만 취약점이 남은 라이브러리의 까닭을 한 문장으로 만든다."""
+    """버전을 올렸지만 취약점이 남은 라이브러리의 까닭을 한 문장으로 만든다. 그 버전을 고른 근거에 따라 문장이 다르다.
+    일부만 해결하는 버전이었는지, 패치 버전을 모르고 골랐는지, 알려 준 패치 버전으로 올렸는지를 구분한다."""
     risks = {r for x in u for r in x.risks}
     if RISK_PARTIAL in risks:
         text = "모든 취약점을 해결하는 버전이 저장소에 없어, 가장 많은 취약점을 해결하는 버전으로 올렸습니다."
@@ -1493,7 +1514,8 @@ def _proposal_section(L: list[str], fx: _Facts, props: list[Proposal], *, left: 
 
 
 def _by_pom_notes(L: list[str], u: list[Proposal]) -> None:
-    """pom마다 버전 지정을 추가한 제안 묶음의 설명을 쓴다."""
+    """한 라이브러리의 버전 지정을 pom마다 추가한 제안 묶음의 설명을 보고서 줄 ``L``에 더한다.
+    제안은 pom마다 하나지만 담당자에게는 라이브러리 하나의 변경이다. 그래서 한 번만 설명하고 수정한 pom을 나열한다."""
     p = u[0]
     ref = "" if len(u) == 1 else f" (pom {len(u)}곳)"
     L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}**{ref}")
@@ -1515,7 +1537,8 @@ def _by_pom_notes(L: list[str], u: list[Proposal]) -> None:
 
 
 def _proposal_notes(L: list[str], p: Proposal) -> None:
-    """제안 하나의 설명 줄(버전 확인, 수정 방식, 적용 범위, 참고)을 쓴다."""
+    """제안 하나의 설명(버전 확인, 수정 방식, 적용 범위, 참고)을 보고서 줄 ``L``에 더한다. 적용한 변경 표 아래에 나온다.
+    버전이 바뀌지 않을 수 있는 모듈이 있으면 그것도 알린다. 값이 없는 줄은 쓰지 않는다."""
     L.append(f"- **`{_md_cell(_aid(p.ga))}` {_md_cell(p.from_version)} → {_md_cell(p.to_version)}**")
     if p.evidence:
         L.append(f"  - 버전 확인: {_md_cell(evidence_ko(p.evidence))}")
@@ -1556,7 +1579,8 @@ def _is_parent_group(rows: list[Residual]) -> bool:
 
 
 def _common_modules(rows: list[Residual]) -> str | None:
-    """모든 행의 모듈 목록이 같으면 그 목록을, 다르면 None을 반환한다. 모듈이 하나도 없으면 빈 문자열이다."""
+    """표의 모든 행이 같은 모듈에서 쓰이면 그 모듈 목록을 반환한다. 표 위에 한 번만 쓰고 모듈 열을 뺀다.
+    행마다 다르면 None이고, 표에 모듈 열을 넣는다. 모듈이 하나도 없으면 빈 문자열이고, 모듈을 쓰지 않는다."""
     sets = {tuple(sorted(set(r.modules))) for r in rows}
     if len(sets) == 1:
         only = next(iter(sets))
@@ -1714,6 +1738,9 @@ def _merged(rows: list[Residual]) -> list[Residual]:
 
 
 def _inhouse_section(L: list[str], fx: _Facts, message: str, inhouse: Mapping[str, str] | None = None) -> None:
+    """「사내 라이브러리에서 발생한 취약점」 절을 쓴다. 이 프로젝트가 아니라 사내 라이브러리 담당자가 조치할 항목이다.
+    사내 아티팩트마다 표 하나로 묶는다. ``message``는 절 앞에 넣는 안내 문장이다.
+    프로젝트에서도 할 일이 있는 라이브러리는 절 끝에 그 할 일을 함께 쓴다."""
     shown = fx.shown_in(fx.inhouse, "inhouse")
     L.append(f"## 사내 라이브러리에서 발생한 취약점 — 라이브러리 {_num(fx.lib_count(shown))}개")
     L.append("")
@@ -1827,7 +1854,9 @@ def _need_of(fx: _Facts, rows: list[Residual]) -> str:
 
 
 def _need_words(fx: _Facts, rows: list[Residual]) -> tuple[str, str]:
-    """(표의 필요한 버전 칸, 필요한 조치 문장)을 반환한다."""
+    """조치하지 못한 라이브러리에 필요한 버전을 (표의 칸, 필요한 조치 문장)으로 반환한다.
+    점검 결과가 패치 버전을 알려 주지 않았으면 칸은 "알 수 없음"이고, 문장은 담당자에게 확인하라는 내용이다.
+    지금 버전이 이미 패치 버전 이상이면 그렇다고 쓴다."""
     from sbmig.build.repo_versions import parse_version
     cur = rows[0].version
     need = _need_of(fx, rows)
@@ -1877,6 +1906,8 @@ def _strands_todo(r: Residual) -> tuple[str, str]:
 
 def _why_todo(r: Residual, fx: _Facts | None = None) -> tuple[str, str]:
     """조치하지 못한 항목 하나의 (조치하지 못한 이유, 해야 할 일)을 담당자가 읽을 문장으로 만든다.
+    계획 단계가 남긴 ``facts``를 먼저 쓴다. 이전 버전의 기록에는 없으므로 그때는 영어 설명을 분류해 문장을 고른다.
+    번역할 수 없는 설명은 원문을 함께 보여 준다.
 
     `Residual.facts` (written by the planner) first; an older state without facts falls back to the `GROUPS` text of
     the detail's group (a memo group: the translated detail itself, except `no_repo_version`, whose raw listing stays
@@ -2076,7 +2107,8 @@ def _mismatch_of(rs: list[Residual]) -> i18n.IvasMismatch | None:
 
 
 def _mismatch_version_cell(r: Residual, mm: i18n.IvasMismatch) -> str:
-    """지금 버전 칸을 Maven 빌드가 사용하는 버전으로 만들고 IVAS가 보고한 값은 괄호에 쓴다."""
+    """점검 결과의 버전과 Maven 빌드가 쓰는 버전이 다른 항목의 「지금 버전」 칸을 만든다.
+    빌드가 쓰는 버전을 앞에 쓰고 점검 결과가 보고한 값은 괄호에 쓴다. 빌드에 없는 라이브러리면 없다고 쓴다."""
     ys = _md_cell(", ".join(mm.resolved))
     if mm.kind == "absent":
         return f"Maven 빌드에 없음 (IVAS 보고: {_md_cell(mm.reported)})"
@@ -2136,7 +2168,8 @@ def _mismatch_lines(fx: _Facts, rs: list[Residual], mm: i18n.IvasMismatch, decla
 
 
 def _ivas_locations(fx: _Facts, rs: list[Residual], cap: int = 5) -> list[str]:
-    """조치 전 검사에서 IVAS가 이 라이브러리를 찾은 위치 줄을 만든다. 안전한 상대 경로만 쓰고, 없으면 빈 목록이다.
+    """조치 전 검사가 이 라이브러리를 찾은 위치를 보고서 한 줄로 만든다. 담당자가 직접 고칠 파일을 찾을 때 쓴다.
+    안전한 상대 경로만 쓰고 ``cap``곳을 넘으면 줄인다. 쓸 위치가 없으면 빈 목록이다.
 
     The unit's findings are matched like `hints_of` (g:a, version case-folded) and by the unit's finding ids.
     IVAS's order, de-duplicated, `cap` shown then 「외 N곳」. An absolute path and anything `inventory._safe_rel`
@@ -2379,6 +2412,8 @@ def _summary_section(L: list[str], state: RemediationState, fx: _Facts, paths: R
 
 
 def _delivery_text(state: RemediationState, final: ScanResult | None) -> str:
+    """보고서 앞부분의 「결과 파일」 줄에 쓸 글을 만든다. 결과 ZIP을 믿어도 되는지 한눈에 알려 준다.
+    빌드했는지, 재검사했는지, 재검사한 파일과 같은 파일인지에 따라 문장이 다르다. 결과 ZIP이 없으면 없다고 쓴다."""
     d = state.delivery
     if d is None:
         return "없음 — 원본은 `original/source.zip`에 그대로 있습니다."
@@ -2408,6 +2443,8 @@ class _FactsLite:
 
 
 def _failed_delivery_block(L: list[str], state: RemediationState, paths: RunPaths) -> None:
+    """결과 ZIP에 빌드에 실패한 수정본이 들어 있을 때 배포하지 말라는 주의 문장을 보고서 앞부분에 쓴다.
+    이전 라운드에서 검증한 결과 ZIP을 따로 보관했으면 그 파일의 위치도 알린다."""
     d = state.delivery
     rs = next((x for x in state.rounds if x.round == d.round), None)
     n_libs = len({ga_key(p.ga) for p in _delivered(state, _FactsLite(state, paths))})
@@ -2443,6 +2480,8 @@ def _code_block(L: list[str], text: str) -> None:
 
 
 def _record_section(L: list[str], state: RemediationState, fx: _Facts, paths: RunPaths) -> None:
+    """「처리 기록」 절을 쓴다. 문의가 왔을 때 필요한 정보라서 접어 두고, 상태 코드와 메시지 원문도 남긴다.
+    조치 전 빌드, 조치 전 검사, 라운드, 결과 파일을 실행한 순서대로 쓴다. 실행하지 않은 단계는 그렇다고 쓴다."""
     base, final = fx.base, fx.final
     codes = _codes(state)
     L.append("## 처리 기록")
@@ -2559,6 +2598,8 @@ def _shown_above(fx: _Facts) -> set[str]:
 
 
 def _round_block(L: list[str], state: RemediationState, fx: _Facts, rs: RoundState, step: int) -> None:
+    """처리 기록에 라운드 하나의 제안, 적용한 것, 자동 수정, 수정본 빌드 결과를 쓴다. ``step``은 단계 번호다.
+    나중에 확인하는 기록이므로 적용하지 않은 제안과 모듈 목록도 줄이지 않고 모두 쓴다."""
     L.append(f"**{step}. 라운드 {rs.round}**")
     L.append("")
     plan = fx.plans.get(rs.round)
@@ -2766,6 +2807,8 @@ def _no_delivery_why(state: RemediationState) -> str:
 
 
 def _delivery_block(L: list[str], state: RemediationState, fx: _Facts, paths: RunPaths, step: int) -> None:
+    """처리 기록의 마지막 단계로 결과 ZIP의 경로, 크기, 해시, 검증 상태와 조치 후 검사 결과를 쓴다.
+    결과 ZIP이 없으면 그 이유를 쓴다. 검사한 파일과 결과 ZIP이 다르면 그것도 알린다."""
     d, final = state.delivery, fx.final
     if d is None:
         L.append(f"**{step}. 결과 파일** — 없음{_no_delivery_why(state)}")
@@ -2937,7 +2980,8 @@ def _put_back_where(fx: "_Facts", r: Residual) -> str:
 
 
 def _declares_reported(fx: "_Facts", ga: str, reported: str) -> bool:
-    """빌드 대상에서 빠진 pom이 IVAS가 보고한 버전 그대로 이 라이브러리를 선언했으면 True를 반환한다."""
+    """빌드 대상에서 빠진 pom이 점검 결과에 나온 버전 그대로 이 라이브러리를 선언했으면 True를 반환한다.
+    빌드에는 없는 버전이 왜 보고됐는지 설명할 수 있는 경우다. 보고서는 그 pom을 확인하라고 안내한다."""
     from .matching import same_version
     return bool(reported) and any(v and same_version(v, reported) for _p, v in fx.left_decl.get(ga_key(ga)) or [])
 
@@ -2978,7 +3022,8 @@ def _left_decl_lines(fx: "_Facts", ga: str, need: str = "") -> list[str]:
 
 
 def left_out_mentions(state: RemediationState, paths: RunPaths) -> list[dict[str, str]]:
-    """영어 보고서에 쓸, 빌드 대상에서 빠진 pom이 선언한 보고된 라이브러리 목록을 만든다. 없으면 빈 목록이다.
+    """빌드 대상에서 빠진 pom이 선언한 라이브러리 가운데 점검 결과에 나온 것을 목록으로 만든다. 영어 보고서에 쓴다.
+    그 pom은 빌드하지도 고치지도 않으므로 취약점이 남는 까닭을 설명할 수 있다. 없으면 빈 목록이다.
 
     The libraries the report explains: the residuals and the library findings of the final scan (the baseline scan
     when there is none); one row per (pom, g:a), sorted."""
@@ -2999,6 +3044,8 @@ def left_out_mentions(state: RemediationState, paths: RunPaths) -> list[dict[str
 
 
 def _unchanged_section(L: list[str], state: RemediationState, fx: _Facts) -> None:
+    """「변경하지 않은 것」 절을 쓴다. 담당자가 결과 ZIP이 원본과 무엇이 다른지 확인할 수 있게 한다.
+    자동 수정이 소스를 고쳤거나 접수에서 빌드 산출물을 뺐으면 그 내용도 함께 쓴다."""
     L.append("## 변경하지 않은 것")
     L.append("")
     n_fixed = len(_fixed_files(state))
@@ -3151,7 +3198,8 @@ def write_report(state: RemediationState, paths: RunPaths, *, ignore_actions: It
 
 
 def summary(state: RemediationState) -> dict[str, Any]:
-    """API 목록에 보여 줄 요약 dict를 만든다."""
+    """조치 목록 API가 한 행으로 보여 줄 요약(상태, 사유, 라운드, 집계, 결과 ZIP 정보)을 만든다.
+    결과 ZIP이 없으면 ``delivery``는 None이다."""
     d = state.delivery
     return {"id": state.id, "name": state.name, "status": state.status, "reason": state.reason,
             "reasons": list(state.reasons), "node": state.node, "next_node": state.next_node, "round": state.round,

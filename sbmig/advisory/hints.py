@@ -44,7 +44,8 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 @cache
 def library_packages(library: str) -> tuple[str, ...]:
     """라이브러리의 import 패키지 접두어(``LibraryRule.imports``)를 반환한다.
-    모르는 이름이면 빈 튜플을 반환한다."""
+    오류 텍스트에 이 패키지가 나오는지 보고, 빌드 오류가 권고 라이브러리와 관련 있는지 판단한다.
+    라이브러리 규칙에 없거나 규칙에 import 정보가 없으면 빈 튜플이다. 그때는 아티팩트 이름만으로 관련을 찾는다."""
     try:
         from sbmig.analyze.libraries import LIBRARY_RULES
     except Exception as e:  # noqa: BLE001  # pragma: no cover - analyze is ours
@@ -116,7 +117,8 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _note_paths(f: AdvisoryFinding) -> list[str]:
-    """권고 notes에 있는 ``see <파일>.md`` 경로를 반환한다."""
+    """권고의 notes에서 ``see <파일>.md``로 가리킨 노트 파일 경로를 중복 없이 모은다.
+    힌트를 만들 때 이 노트에서 라이브러리 설명을 발췌한다. 가리킨 노트가 없으면 빈 목록이고, 힌트에 발췌가 붙지 않는다."""
     out = []
     for n in f.notes:
         m = re.match(r"\s*see\s+(\S+\.md)\b", n or "")

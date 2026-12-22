@@ -52,6 +52,7 @@ _TEMPLATES = jinja2.Environment(
 
 
 def _segment(text: str) -> str:
+    """글을 Java 이름 조각으로 쓸 수 있게 고친다. 영문자나 숫자가 하나도 없으면 빈 문자열이고, 이름에 쓰지 않는다."""
     out = re.sub(r"[^A-Za-z0-9_]", "_", text)
     if not out or not re.search(r"[A-Za-z0-9]", out):
         return ""
@@ -70,6 +71,8 @@ def legal_package(group_id: str) -> str:
 
 
 def _camel(artifact_id: str) -> str:
+    """artifactId를 단어마다 대문자로 시작하는 클래스 이름으로 바꾼다. ``order-web``은 ``OrderWeb``이 된다.
+    숫자로 시작하면 앞에 ``App``을 붙인다. 쓸 문자가 없으면 빈 문자열이다."""
     words = [w for w in re.split(r"[^A-Za-z0-9]+", artifact_id or "") if w]
     name = "".join(w[:1].upper() + w[1:] for w in words)
     if not name:
@@ -78,6 +81,8 @@ def _camel(artifact_id: str) -> str:
 
 
 def _clashes(pkg: str, taken: set[str]) -> bool:
+    """프로젝트가 이미 쓰는 패키지이거나 그 상위 패키지면 True를 반환한다.
+    그런 패키지에 애플리케이션 클래스를 두면 컴포넌트 스캔이 프로젝트의 클래스까지 읽는다."""
     return any(t == pkg or t.startswith(pkg + ".") for t in taken)
 
 
@@ -96,6 +101,7 @@ def application_names(group_id: str, artifact_id: str, taken: set[str], rules) -
 
 
 def _check_names(package: str, class_name: str) -> None:
+    """소스를 만들기 전에 패키지와 클래스 이름이 올바른 Java 이름인지 확인한다. 아니면 ``ValueError``를 던진다."""
     if not _IDENT.match(class_name or "") or class_name in _JAVA_KEYWORDS:
         raise ValueError(f"not a Java class name: {class_name!r}")
     if not package or any(not _IDENT.match(p) or p in _JAVA_KEYWORDS for p in package.split(".")):
@@ -160,6 +166,8 @@ def _logical_lines(text: str) -> list[str]:
 
 
 def _unescape(raw: str) -> str:
+    """properties 파일의 이스케이프를 풀어 실제 글로 바꾼다. 줄바꿈, 탭, 유니코드 이스케이프를 푼다.
+    키와 값을 비교하려고 읽을 때만 쓴다. 파일의 내용은 바꾸지 않는다."""
     out, i = [], 0
     while i < len(raw):
         ch = raw[i]
@@ -229,6 +237,9 @@ def conflicting_keys(existing: bytes | None, props: list[Prop]) -> list[str]:
 
 
 def _escape(text: str, key: bool) -> str:
+    """키나 값을 properties 파일에 쓸 수 있게 이스케이프한다. 한글처럼 ASCII가 아닌 문자는 유니코드 이스케이프로 쓴다.
+    그래서 파일을 UTF-8로 읽어도 ISO-8859-1로 읽어도 같은 값이 된다.
+    공백은 키에서는 모두, 값에서는 맨 앞에 있을 때만 이스케이프한다."""
     out: list[str] = []
     for i, ch in enumerate(text):
         o = ord(ch)
@@ -254,6 +265,7 @@ def _escape(text: str, key: bool) -> str:
 
 
 def _utf16(ch: str) -> list[int]:
+    """문자 하나를 UTF-16 코드 값으로 바꾼다. 이모지처럼 큰 코드의 문자는 값이 두 개다."""
     o = ord(ch)
     if o <= 0xFFFF:
         return [o]
@@ -262,6 +274,7 @@ def _utf16(ch: str) -> list[int]:
 
 
 def _comment(text: str) -> str:
+    """설명을 properties 주석 한 줄로 만든다. 설명이 없으면 빈 문자열이고 주석을 쓰지 않는다."""
     one = " ".join((text or "").split())
     return f"# {one}" if one else ""
 

@@ -46,7 +46,9 @@ def is_api_class(fqcn: str) -> bool:
 
 
 def missing_javax_packages(text: str) -> list[bytes]:
-    """오류 문구에 나온 javax 타입의 패키지를 class 파일 안의 표기(``javax/servlet/``)로 반환한다. 없으면 빈 목록이다."""
+    """오류 문구에 나온 javax 타입의 패키지를 class 파일 안의 표기(``javax/servlet/``)로 반환한다.
+    수정 루프가 이 목록으로 오류를 일으킨 라이브러리를 찾는다. 이 패키지를 참조하는 class 파일이 든 jar가 원인이다.
+    오류 문구에 javax 타입이 없으면 빈 목록이다. 그때는 클래스가 들어 있는지만 보고 jar를 고른다."""
     out: list[bytes] = []
     for m in _JAVAX_TYPE_RE.finditer(text or ""):
         b = (m.group(1).replace(".", "/") + "/").encode()
@@ -129,7 +131,9 @@ _CP_SIZES = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 
 
 
 def supertypes(data: bytes) -> list[str]:
-    """class 파일에서 상위 클래스와 인터페이스의 내부 이름(``a/b/C``)을 반환한다. 읽지 못하면 빈 목록이다."""
+    """class 파일에서 상위 클래스와 인터페이스의 내부 이름(``a/b/C``)을 반환한다.
+    얇은 하위 클래스는 javax 타입을 직접 참조하지 않으므로, 이 이름을 따라가 상위 타입의 class 파일도 확인한다.
+    class 파일이 아니거나 깨져서 읽지 못하면 빈 목록이다. 그때는 상위 타입을 더 따라가지 않는다."""
     import struct
     try:
         if data[:4] != b"\xca\xfe\xba\xbe":
@@ -214,6 +218,9 @@ def _repo_jar(repo: Path, g: GAV, version: str) -> Path:
 
 
 def _versions_of(repo: Path, g: GAV) -> list[str]:
+    """선언된 의존성의 jar를 찾아볼 버전 목록을 반환한다. 선언에 버전이 있으면 그 버전 하나다.
+    버전이 없거나 속성, 범위로 쓰여 있으면 로컬 저장소에 받아 둔 버전 가운데 이름순으로 마지막 몇 개를 쓴다.
+    로컬 저장소에 받아 둔 것이 없으면 빈 목록이고, 그 의존성은 건너뛴다."""
     if g.version and "${" not in g.version and not g.version.startswith(("[", "(")):
         return [g.version]
     d = repo.joinpath(*g.group_id.split("."), g.artifact_id)

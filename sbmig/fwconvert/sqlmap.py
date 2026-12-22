@@ -97,7 +97,7 @@ _BAD_XML_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
 
 def _lex_kind(m: re.Match[str]) -> tuple[str, bool]:
-    """구간의 종류와 끝까지 닫혔는지를 반환한다."""
+    """SQL에서 찾은 문자열, 따옴표 식별자, 주석의 종류(``str``, ``qid``, ``comment``)와 끝까지 닫혔는지를 반환한다."""
     text = m.group(0)
     if m.group("line") is not None:
         return "comment", True
@@ -112,7 +112,8 @@ def _lex_kind(m: re.Match[str]) -> tuple[str, bool]:
 
 
 def _spans(sql: str) -> list[tuple[str, int, int]]:
-    """본문을 코드, 문자열, 따옴표 식별자, 주석 구간으로 나눈다."""
+    """SQL 본문을 코드, 문자열, 따옴표 식별자, 주석 구간으로 나눠 (종류, 시작, 끝)으로 반환한다.
+    파라미터는 코드 구간에서만 바꾼다. 문자열이나 주석 안의 ``?``와 ``:name``을 건드리지 않게 한다."""
     out: list[tuple[str, int, int]] = []
     pos = 0
     for m in _LEX.finditer(sql):
@@ -126,7 +127,9 @@ def _spans(sql: str) -> list[tuple[str, int, int]]:
 
 
 def open_at_end(sql: str) -> str:
-    """본문이 닫히지 않은 문자열이나 주석으로 끝나면 그 종류를 반환한다. 아니면 빈 문자열이다."""
+    """SQL 본문이 닫히지 않은 문자열이나 주석으로 끝나면 그 종류를 영어로 반환한다.
+    이런 SQL은 파라미터를 잘못 바꿨을 수 있다. mapper에는 쓰고, 오류 메모에 종류를 남긴다.
+    모두 닫혀 있으면 빈 문자열이다."""
     last = None
     for last in _LEX.finditer(sql):
         pass
@@ -243,12 +246,13 @@ def _insert_generates_key(sql: str) -> bool:
 
 
 def _attr(value: str) -> str:
+    """XML 속성 값에 쓸 수 있게 특수 문자를 이스케이프하고, XML에 쓸 수 없는 문자는 지운다."""
     v = _BAD_XML_CHARS.sub("", value)
     return v.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;").replace(">", "&gt;")
 
 
 def _comment(text: str) -> str:
-    """XML 주석으로 쓸 수 있게 ``--``와 끝의 ``-``를 고친 문자열을 반환한다."""
+    """한 줄 XML 주석을 만든다. 주석 안에 올 수 없는 ``--``와 끝의 ``-``는 띄어 쓴다."""
     t = _BAD_XML_CHARS.sub("", str(text)).replace("\r", " ").replace("\n", " ")
     while "--" in t:
         t = t.replace("--", "- -")
@@ -256,10 +260,12 @@ def _comment(text: str) -> str:
 
 
 def _cdata(body: str) -> str:
+    """SQL 본문을 CDATA로 감싼다. ``<`` 같은 문자를 그대로 둘 수 있고, 본문의 ``]]>``는 둘로 나눠 쓴다."""
     return "<![CDATA[" + _BAD_XML_CHARS.sub("", body).replace("]]>", "]]]]><![CDATA[>") + "]]>"
 
 
 def _mapper_xml(namespace: str, blocks: list[str]) -> str:
+    """SQL 문 블록들을 담은 MyBatis mapper 파일의 전체 본문을 만든다."""
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', MAPPER_DOCTYPE, f'<mapper namespace="{_attr(namespace)}">']
     lines.extend(blocks)
     lines.append("</mapper>")
@@ -267,6 +273,7 @@ def _mapper_xml(namespace: str, blocks: list[str]) -> str:
 
 
 def _empty_mapper(namespace: str, why: str) -> str:
+    """변환하지 못한 SQL 파일 대신 쓸 빈 mapper를 만든다. 이유는 주석으로 남긴다."""
     return _mapper_xml(namespace, ["    " + _comment(why), "    " + EMPTY_PLACEHOLDER])
 
 
@@ -287,10 +294,12 @@ _Query = tuple[dict[str, str], str, list[str]]
 
 
 def _parser() -> etree.XMLParser:
+    """SQL 파일을 읽을 XML 파서를 만든다. 믿을 수 없는 입력이므로 엔티티, DTD, 네트워크를 쓰지 않는다."""
     return etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, remove_blank_text=False)
 
 
 def _local(el) -> str:
+    """네임스페이스를 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     return etree.QName(el).localname if isinstance(el.tag, str) else ""
 
 
@@ -304,6 +313,7 @@ def _parse(text: str):
 
 
 def _decode_entities(text: str) -> str:
+    """깨진 XML을 직접 읽을 때 기본 엔티티와 문자 번호 참조를 문자로 바꾼다. 바꿀 수 없는 참조는 그대로 둔다."""
     def one(m: re.Match[str]) -> str:
         name = m.group(1)
         if name in _ENTITIES:
@@ -331,6 +341,9 @@ def _text_of(el, skip: tuple[str, ...] = (), entities: list[str] | None = None) 
 
 
 def _read_strict(root, rules: ConvertRules) -> tuple[list[_Query] | None, str]:
+    """올바른 XML로 읽은 SQL 파일에서 SQL 문을 모두 꺼낸다. (SQL 문 목록, 못 읽은 이유)를 반환한다.
+    SQL 문마다 속성, 본문, 풀지 않은 엔티티 이름을 담는다.
+    루트 요소가 프레임워크의 SQL 파일 형식이 아니면 목록이 None이고, 이 파일은 빈 mapper가 된다."""
     want_root = rules.text("files.sql_root", "queryMap")
     want_query = rules.text("files.sql_query", "query")
     if _local(root) != want_root:
@@ -345,6 +358,7 @@ def _read_strict(root, rules: ConvertRules) -> tuple[list[_Query] | None, str]:
 
 
 def _attrs(raw: str) -> dict[str, str]:
+    """깨진 XML을 직접 읽을 때 태그 안의 문자열에서 속성을 꺼낸다."""
     out: dict[str, str] = {}
     for m in _ATTR.finditer(raw):
         if m.group(1) is None:
@@ -439,6 +453,7 @@ def _read_tolerant(text: str, rules: ConvertRules) -> tuple[list[_Query], list[s
 
 
 def _clean_body(body: str) -> str:
+    """SQL 본문의 줄 끝을 ``\\n``으로 맞추고 앞뒤 공백을 지운다."""
     return body.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
@@ -447,12 +462,14 @@ MAX_NOTES = 20
 
 
 def _join_notes(notes: list[str]) -> str:
+    """파일 하나의 오류 메모를 한 줄로 잇는다. ``MAX_NOTES``개를 넘으면 나머지는 개수만 남긴다."""
     if len(notes) <= MAX_NOTES:
         return "; ".join(notes)
     return "; ".join(notes[:MAX_NOTES] + [f"and {len(notes) - MAX_NOTES} more"])
 
 
 def _is_named(attrs: dict[str, str], rules: ConvertRules) -> bool:
+    """SQL 문이 이름 있는 파라미터만 쓴다고 표시했으면 True를 반환한다. True면 ``:name``만 바꾸고 ``?``는 그대로 둔다."""
     return str(attrs.get(rules.text("files.sql_named_attr", "isNamed"), "")).strip().lower() == "true"
 
 
@@ -587,6 +604,7 @@ _DECL_ENC = re.compile(r"""^(\s*<\?xml\b[^>]*?\bencoding\s*=\s*)(["'])([^"']*)(\
 
 
 def _utf8_declaration(text: str) -> str:
+    """복사하는 mapper의 XML 선언을 UTF-8로 바꾼다. 결과 파일을 UTF-8로 쓰므로 선언도 맞아야 한다."""
     m = _DECL_ENC.match(text)
     if not m or m.group(3).strip().lower().replace("_", "-") in ("utf-8", "utf8"):
         return text
@@ -594,6 +612,8 @@ def _utf8_declaration(text: str) -> str:
 
 
 def _copied_resource(namespace: str, stem: str) -> str:
+    """이미 있던 mapper의 리소스 이름을 정한다. 이름이 같은 서비스와 묶는 데 쓴다.
+    네임스페이스 끝의 ``Store``, ``Mapper``, ``Dao``를 뗀 이름이고, 그런 접미사가 없으면 파일 이름을 쓴다."""
     last = namespace.rsplit(".", 1)[-1]
     for suffix in ("Store", "Mapper", "Dao", "DAO"):
         if last.endswith(suffix) and len(last) > len(suffix):
@@ -602,6 +622,7 @@ def _copied_resource(namespace: str, stem: str) -> str:
 
 
 def _unique(values: list[str]) -> list[str]:
+    """빈 값과 중복을 뺀 목록을 원래 순서대로 반환한다."""
     out: list[str] = []
     for v in values:
         if v and v not in out:
@@ -610,6 +631,7 @@ def _unique(values: list[str]) -> list[str]:
 
 
 def _numbered(path: str, n: int) -> str:
+    """결과 경로가 겹칠 때 파일 이름 뒤에 ``-<n>``을 붙인 경로를 만든다."""
     p = PurePosixPath(path)
     return str(p.with_name(f"{p.stem}-{n}{p.suffix}"))
 

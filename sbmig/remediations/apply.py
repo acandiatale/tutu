@@ -226,7 +226,8 @@ def _check_edit_shape(e: TextEdit) -> None:
 
 # ---------------------------------------------------------------------------------------------------- override 항목
 def _variant_parts(type_: str | None, classifier: str | None) -> tuple[str, str]:
-    """(type, classifier)를 항목에 쓸 형태로 정규화한다. type이 jar거나 비어 있으면 빈 문자열이다."""
+    """(type, classifier)를 override 항목에 쓸 형태로 정규화한다.
+    ``jar``는 Maven의 기본 형식이라 빈 문자열로 바꾼다. 빈 문자열이면 pom에 그 요소를 쓰지 않는다."""
     t = (type_ or "").strip()
     return ("" if t in ("", "jar") else t), (classifier or "").strip()
 
@@ -276,6 +277,9 @@ def _entry_lines(g: str, a: str, v: str, indent: str, unit: str, t: str = "", c:
 
 
 def _render(entries: list[tuple[str, ...]], indent: str, eol: str, with_section: bool, unit: str) -> str:
+    """버전을 고정하는 ``<dependency>`` 항목들을 pom에 넣을 글로 만든다. 들여쓰기와 줄바꿈은 그 pom의 것을 따른다.
+    ``with_section``이면 ``<dependencyManagement>`` 요소로 감싼다. 그 요소가 없는 pom에 넣을 때 쓴다.
+    좌표나 버전에 XML을 깨뜨릴 수 있는 글이 섞여 있으면 쓰지 않고 ``EditError``를 던진다."""
     if eol not in ("\n", "\r\n"):
         raise EditError(f"line ending {eol!r} is not LF or CRLF")
     if _WS.fullmatch(indent or "") is None or not unit or _WS.fullmatch(unit) is None:
@@ -640,7 +644,8 @@ def locate_override(project: Path, group_id: str, artifact_id: str, version: str
 
 def override_variant(p: Proposal) -> str:
     """override 제안이 고정하는 형식과 classifier를 인벤토리와 같은 "<type>/<classifier>" 표기로 반환한다.
-    일반 jar나 삽입이 아닌 제안은 빈 문자열을 반환한다."""
+    classifier가 다르면 Maven이 따로 관리하는 의존성이다. 그래서 검증이 이 값으로 볼 의존성을 가린다.
+    일반 jar를 고정하는 제안이거나 pom에 항목을 넣지 않는 제안이면 빈 문자열이다."""
     for e in p.edits or []:
         if (e.op or E_REPLACE) == E_INSERT:
             ov = e.override or {}
@@ -881,13 +886,15 @@ def _structure_problems(rel: str, before: bytes, after: bytes, overrides: list[t
 
 # ---------------------------------------------------------------------------------------------------- 검증: 해석 결과
 def _dep_variant(d) -> str:
-    """해석된 의존성의 형식과 classifier를 인벤토리 표기("<type>/<classifier>")로 반환한다. 일반 jar는 빈 문자열이다."""
+    """Maven이 해석한 의존성의 형식과 classifier를 인벤토리 표기("<type>/<classifier>")로 반환한다.
+    제안이 고정한 의존성과 같은 것인지 비교할 때 쓴다. 일반 jar는 빈 문자열이다."""
     t, c = (getattr(d, "type", "") or "jar"), (getattr(d, "classifier", "") or "")
     return "" if t == "jar" and not c else f"{t}/{c}"
 
 
 def _module_map(model: ResolvedModel, variant: str | None = None) -> dict[str, dict[str, set[str]]]:
     """모듈 폴더별로 g:a마다 Maven이 정한 버전들을 모은 맵 ``{모듈: {g:a: 버전 집합}}``을 만든다.
+    조치 전과 조치 후의 맵을 비교해 버전이 제안대로 바뀌었는지 확인한다.
     ``variant``를 주면 그 형식과 classifier의 의존성만 모은다(빈 문자열은 일반 jar)."""
     out: dict[str, dict[str, set[str]]] = {}
     for m in model.modules:
@@ -942,8 +949,10 @@ def _insert_pom(p: Proposal) -> str:
 
 
 def _stale_packaged(p: Proposal, lib: PackagedLib, variant: str | None) -> str:
-    """패키징된 jar가 이 제안의 from 버전 그대로 남았는지 확인한다.
-    남았으면 그 jar를 가리키는 문자열을, 아니면 빈 문자열을 반환한다."""
+    """조치한 빌드의 산출물에 든 jar가 올리기 전 버전 그대로인지 확인한다.
+    pom은 바뀌었는데 취약한 jar가 그대로 패키징되는 경우를 찾는다.
+    그대로면 그 jar를 가리키는 문자열을 반환하고, 검증이 이것을 문제로 남긴다.
+    빈 문자열이면 그런 jar로 확인되지 않은 것이다. 제안과 상관없는 jar이거나 이름과 좌표로 알 수 없는 jar도 그렇다."""
     artifact = p.ga.split(":", 1)[1] if ":" in p.ga else p.ga
     stale_name = f"{artifact}-{p.from_version}.jar"
     name = lib.file_name or ""

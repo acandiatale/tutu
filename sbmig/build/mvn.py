@@ -362,7 +362,9 @@ def _config_line_words(line: str) -> list[str]:
 
 
 def _define_value(tok: str) -> Optional[str]:
-    """``-D`` 옵션의 속성 부분을 반환한다. 값이 다음 토큰이면 빈 문자열, ``-D``가 아니면 None을 반환한다."""
+    """maven.config의 단어가 속성 옵션(``-D``, ``--define``)이면 ``name=value`` 부분을 반환한다.
+    빈 문자열이면 옵션과 값이 띄어 쓰인 것이다. 호출하는 쪽이 다음 단어를 값으로 읽는다.
+    속성 옵션이 아니면 None이다."""
     if tok.startswith("--"):
         name, eq, val = tok[2:].partition("=")
         if len(name) >= 3 and "define".startswith(name):
@@ -374,7 +376,9 @@ def _define_value(tok: str) -> Optional[str]:
 
 
 def _profile_value(tok: str) -> Optional[str]:
-    """``-P`` 옵션의 프로필 id를 반환한다. 값이 다음 토큰이면 빈 문자열, ``-P``가 아니면 None을 반환한다."""
+    """maven.config의 단어가 프로필 옵션(``-P``, ``--activate-profiles``)이면 프로필 id를 반환한다.
+    빈 문자열이면 옵션과 값이 띄어 쓰인 것이다. 호출하는 쪽이 다음 단어를 값으로 읽는다.
+    프로필 옵션이 아니면 None이다."""
     if tok.startswith("--"):
         name, eq, val = tok[2:].partition("=")
         if len(name) >= 2 and "activate-profiles".startswith(name):
@@ -510,6 +514,8 @@ class ProjectMvnFolder:
         return out
 
     def holds(self) -> str:
+        """폴더에 든 설정을 한 줄로 요약한다. 빌드가 이 폴더를 쓰지 않았다고 인수인계에 알릴 때 쓴다.
+        옵션과 extension이 많으면 앞의 몇 개만 쓰고 나머지는 개수로 줄인다."""
         parts: list[str] = []
         if self.maven_config is not None:
             parts.append("maven.config: " + (_capped(self.maven_config.options, ", ") or "empty"))
@@ -542,6 +548,8 @@ def _read_text(p: Path, limit: int = 256 * 1024) -> str:
 
 
 def _mvn_folder(root: Path, d: Path) -> Optional[ProjectMvnFolder]:
+    """``d`` 아래 ``.mvn`` 폴더를 읽어 Maven 옵션, JVM 옵션, extension 좌표, wrapper 유무를 정리한다.
+    폴더를 읽지 못하거나 비어 있으면 None을 반환한다. 알릴 내용이 없다는 뜻이고, 그 폴더는 목록에서 빠진다."""
     mvn = d / ".mvn"
     try:
         entries = sorted(p.name for p in mvn.iterdir())

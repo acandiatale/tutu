@@ -76,7 +76,7 @@ class _ConsoleFilter(logging.Filter):
 
 NO_CONSOLE = {"sbmig_console": False}
 # 콘솔이 터미널이 아니고 COLUMNS도 없을 때 로그 줄의 폭. rich는 그때 80칸에서 줄을 바꿔 줄 끝이 다음 줄로 밀린다
-# The same value as sbmig.web.worker.CHILD_COLUMNS (a test pins it; no import, to keep cli free of the web modules).
+# sbmig.web.worker.CHILD_COLUMNS와 같은 값이다. cli가 웹 모듈을 import하지 않도록 따로 두고, 같은지는 테스트가 확인한다
 LOG_COLUMNS = 200
 
 
@@ -99,6 +99,7 @@ class _TrimmedStdout:
         return sys.stdout
 
     def write(self, text: str) -> int:
+        """줄 끝 공백을 지우고 쓴다. 맨 끝의 공백은 줄이 이어질 수도 있어서 다음 ``write``까지 들고 있는다."""
         n = len(text)
         text = self._held + text
         self._held = ""
@@ -1022,7 +1023,8 @@ def inventory(input: Path = typer.Argument(..., help="webapp directory without a
 
 # ------------------------------------------------------------------- 디버깅용 build / parse-log / rewrite
 def _print_errors(errors) -> None:
-    """파싱된 빌드 오류를 표(종류, 위치, 메시지, L1 서명)로 출력한다."""
+    """파싱된 빌드 오류를 표(종류, 위치, 메시지, L1 서명)로 출력한다. 빌드 로그를 직접 확인하는 디버깅 명령들이 쓴다.
+    위치는 파일과 줄이다. 파일이 없는 오류면 아티팩트 좌표를, 그것도 없으면 모듈 이름을 보여 준다."""
     from rich.console import Console
     from rich.table import Table
 

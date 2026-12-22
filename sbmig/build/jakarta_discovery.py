@@ -183,7 +183,9 @@ def stem(name: str) -> str:
 
 
 def digit_variants(name: str, steps: int = 2) -> list[str]:
-    """이름 끝의 숫자를 1부터 ``steps``까지 올린 이름 목록을 만든다. 숫자로 끝나지 않으면 빈 목록을 반환한다."""
+    """이름 끝의 숫자를 1부터 ``steps``까지 올린 이름 목록을 만든다. ``grid8``이면 ``grid9``, ``grid10``이다.
+    jakarta용 빌드를 다음 번호의 이름으로 내는 공급사가 있어서, 저장소에서 찾아볼 이름으로 쓴다.
+    이름이 숫자로 끝나지 않으면 빈 목록이다. 그때는 번호를 올린 이름은 찾지 않는다."""
     m = _DIGITS_RE.match(name or "")
     if not m:
         return []
@@ -305,6 +307,10 @@ class _Verifier:
 
     def verify(self, g: str, a: str, v: str, classifier: Optional[str], pom_hint: Optional[bool] = None
                ) -> tuple[bool, str]:
+        """저장소에서 찾은 후보가 정말 jakarta 빌드인지 확인해서 (확인 여부, 근거 문구)를 반환한다.
+        이름과 버전 표시를 먼저 보고, 그다음 pom, 마지막으로 jar 내용을 본다. 앞에서 정해지면 뒤는 보지 않는다.
+        False는 javax 빌드이거나 확인하지 못했다는 뜻이다. 둘 중 어느 쪽인지는 근거 문구로 구분한다.
+        ``pom_hint``는 호출하는 쪽이 pom을 이미 읽었을 때 그 결과다. 주면 pom을 다시 받지 않는다."""
         if (classifier or "").lower() == "jakarta":
             return True, "jakarta classifier"
         if qualifier_is_jakarta(v):
@@ -488,6 +494,10 @@ def discover_jakarta_builds(lookup: Any, group: str, artifact: str, current: Opt
 
 def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: JakartaDiscovery,
               entry: Any, cfg: Any, rv: Any = None) -> None:
+    """jakarta 빌드 후보를 찾아 확인하고 결과를 ``d``에 채운다. ``discover_jakarta_builds``의 본문이다.
+    라이브러리 표 -> 같은 좌표의 새 버전 -> Nexus 검색 -> 이름 규칙으로 만든 형제 좌표 순서로 찾는다.
+    찾은 후보는 ``d.builds``에, 어디를 찾아봤는지는 ``d.searched``에 남긴다.
+    조회할 수단이 없거나 설정에서 껐으면 이유만 남기고 끝낸다. 저장소를 읽지 못하면 Nexus 검색부터는 건너뛴다."""
     if lookup is None:
         d.error = "no repository lookup"
         return

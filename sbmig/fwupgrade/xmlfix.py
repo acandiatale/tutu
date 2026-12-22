@@ -66,6 +66,7 @@ def parent_refs_of(doc: XmlDoc) -> set[str]:
 
 
 def _label(el: XmlElement) -> str:
+    """확인 항목에서 빈을 부를 이름을 정한다. ``id``, ``name``의 첫 이름, 패키지를 뺀 클래스 이름 순서로 찾는다."""
     return el.get("id") or next(iter(split_names(el.get("name"))), "") or el.get("class").strip().rsplit(".", 1)[-1]
 
 
@@ -118,6 +119,7 @@ def fix_plan(doc: XmlDoc, rules) -> tuple[list[SpanEdit], dict[str, list[str]]]:
 
 
 def _names(labels: list[str]) -> list[str]:
+    """빈 이름에서 중복을 빼고 확인 항목에 써도 되는 이름만 남긴다. 쓸 수 없는 이름은 그 수만큼 빈 문자열로 남긴다."""
     # 안전한 이름이 없는 빈도 하나씩 빈 문자열로 남긴다. 이름 없이 이유만이라도 쓰게 한다
     unique = list(dict.fromkeys(labels))
     safe = safe_names(unique)
@@ -125,7 +127,8 @@ def _names(labels: list[str]) -> list[str]:
 
 
 def _bare(el: XmlElement) -> bool:
-    """속성, ``p:`` / ``c:`` 속성, 생성자 인수가 하나도 없는 빈이면 True를 반환한다."""
+    """클래스만 정하고 속성값이나 생성자 인수를 하나도 주지 않은 빈이면 True를 반환한다.
+    이런 빈은 새 클래스에 없는 속성을 쓸 일이 없어서 클래스 이름만 바꿔도 된다."""
     if any(ch.local in ("property", "constructor-arg") for ch in el.children):
         return False
     return not any(a.ns in (P_NS, C_NS) for a in el.attrs)

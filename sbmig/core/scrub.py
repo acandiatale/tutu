@@ -133,7 +133,8 @@ def refresh_secrets() -> None:
 
 
 def note_secret(value: Any) -> None:
-    """실행 중에 생긴, 환경 변수에 없는 비밀 값을 마스킹 대상으로 등록한다.
+    """실행 중에 받은 비밀 값을 마스킹 대상으로 등록한다. 로그인해서 받은 토큰처럼 환경 변수에 없는 값이다.
+    등록하지 않으면 마스킹이 이 값을 알 수 없으므로, 값을 받은 쪽이 바로 호출한다.
     빈 값과 문자열이 아닌 값은 무시한다."""
     if not isinstance(value, str) or not value.strip():
         return

@@ -457,7 +457,9 @@ def stray_pom_copies(raws: list[_RawPom], all_poms: Optional[Iterable[str]] = No
 
 
 def _references(raws: Iterable[_RawPom]) -> dict[str, set[str]]:
-    """pom 경로마다 그 pom을 모듈(본문과 프로필)로 나열하거나 프로젝트 안 부모로 가리키는 pom의 경로를 반환한다."""
+    """pom 경로마다 그 pom을 모듈(본문과 프로필)로 나열하거나 프로젝트 안 부모로 가리키는 pom의 경로를 반환한다.
+    IDE가 만든 모듈 복사본의 폴더를 숨기기 전에, 그 안의 pom을 폴더 밖에서 쓰는지 확인하는 데 쓴다.
+    결과에 없는 pom은 가리키는 pom을 찾지 못한 것이다. 부모 경로에 ``${…}``가 있으면 따라가지 않는다."""
     refs: dict[str, set[str]] = {}
     for r in raws:
         for m in (*r.modules, *r.profile_modules):
@@ -502,7 +504,8 @@ def copies_hiding_only_copies(strays: list[StrayPom], pom_paths: Iterable[str],
 
 
 def guard_stray_copies(ws: WorkspaceView, strays: list[StrayPom]) -> list[StrayPom]:
-    """접수가 폴더를 숨기기 전에 :func:`copies_hiding_only_copies`로 다시 확인한 복사본을 반환한다."""
+    """찾은 모듈 복사본 가운데 폴더째 숨겨도 되는 것만 반환한다. 접수가 폴더를 숨기기 직전에 호출한다.
+    폴더 안에 복사본이 아닌 pom이 있으면 진짜 모듈까지 가려지므로 뺀다. 기준은 :func:`copies_hiding_only_copies`다."""
     raws, _failed, files = _parse_all(ws)
     return copies_hiding_only_copies(strays, files, raws)
 
@@ -591,7 +594,8 @@ def _read_with_files(ws: WorkspaceView) -> tuple[list[_RawPom], list[str], list[
 
 
 def _read_raw_poms(ws: WorkspaceView) -> tuple[list[_RawPom], list[str]]:
-    """프로젝트의 pom을 모두 치환 전 상태로 파싱해서 (파싱 결과, 경고)를 반환한다."""
+    """프로젝트의 pom을 모두 치환 전 상태로 파싱해서 (파싱 결과, 경고)를 반환한다.
+    ``${…}`` 식이 그대로 남아 있어 pom에 실제로 쓰인 값을 봐야 할 때 쓴다. 모듈 복사본도 들어 있다."""
     raws, warnings, _files = _read_with_files(ws)
     return raws, warnings
 

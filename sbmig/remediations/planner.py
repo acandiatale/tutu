@@ -192,7 +192,8 @@ class RepositoryVersionSource:
         return self._allowed
 
     def _listing(self, group_id: str, artifact_id: str) -> Any:
-        """조회 객체가 저장소 전체 목록을 줄 수 있으면 그 결과를, 아니면 None을 반환한다."""
+        """라이브러리의 버전 목록을 저장소별로 조회한 결과를 반환한다. 버전마다 어느 저장소에 있는지 들어 있다.
+        조회 객체가 이 기능을 지원하지 않거나 조회에 실패하면 None이다. 근거가 없는 것으로 다룬다."""
         fn = getattr(self.lookup, "listing", None)
         if not callable(fn):
             return None
@@ -203,13 +204,15 @@ class RepositoryVersionSource:
             return None
 
     def _host(self, url: str) -> str:
+        """저장소 주소의 호스트 이름을 소문자로 반환한다. 읽을 수 없는 주소면 빈 문자열이고, 승인되지 않은 것으로 다룬다."""
         try:
             return (urlsplit(url).hostname or "").lower()
         except ValueError:
             return ""
 
     def approved(self, url: str) -> bool:
-        """저장소 주소의 호스트가 승인된 호스트면 True를 반환한다."""
+        """저장소 주소의 호스트가 승인된 호스트면 True를 반환한다.
+        올릴 버전은 승인된 저장소에 있는 것 가운데서만 고른다. 그 밖의 저장소에만 있는 버전은 근거로 쓰지 않는다."""
         host = self._host(url)
         return bool(host) and host in self.allowed_hosts()
 
@@ -234,6 +237,8 @@ class RepositoryVersionSource:
         return sorted(dict.fromkeys(v for v in got if v), key=parse_version)
 
     def _host_evidence(self, url: str, group_id: str, artifact_id: str, version: str) -> str:
+        """버전을 준 저장소가 승인된 호스트면 근거 문자열 "repository:<host>"를 반환한다.
+        아니면 빈 문자열이다. 근거가 없는 버전은 올릴 버전으로 고르지 않는다."""
         host = self._host(url)
         if not host:
             return ""
@@ -271,7 +276,8 @@ class RepositoryVersionSource:
         self._unchecked = {}
 
     def unchecked(self, group_id: str, artifact_id: str) -> set[str]:
-        """확인 횟수 한도 때문에 이 계획에서 직접 확인하지 않은 버전을 반환한다."""
+        """확인 횟수 한도 때문에 이 계획에서 직접 확인하지 않은 버전을 반환한다.
+        이런 버전은 저장소에 없다고 쓰면 안 된다. 조치하지 못한 이유를 쓸 때 확인하지 못한 버전으로 알린다."""
         return set(self._unchecked.get((group_id, artifact_id), set()))
 
     def no_approved_host(self, group_id: str, artifact_id: str) -> list[str]:
@@ -465,6 +471,8 @@ def _variant_sources(item: InventoryItem, variant: str | None) -> list[ModuleSou
 
 def _residual(item: InventoryItem, reason: str, detail: str, *, variant: str | None = None,
               modules: list[str] | None = None, facts: dict[str, str] | None = None) -> Residual:
+    """버전을 올릴 수 없는 인벤토리 항목을 조치하지 못한 항목으로 만든다. 보고서가 이 항목으로 이유와 할 일을 안내한다.
+    ``reason``은 사유 코드, ``detail``은 영어 설명, ``facts``는 보고서 문장에 넣을 값이다."""
     # 사내 아티팩트 g:a는 inhouse_artifact 항목에만 남긴다. 다른 사유의 항목은 프로젝트가 고칠 몫이다
     # modules를 주면 그 모듈(pom 하나가 다루는 모듈)만의 항목으로 만든다
     mods = sorted(set(item.modules or [])) if modules is None else sorted(set(modules))
@@ -479,7 +487,9 @@ def _residual(item: InventoryItem, reason: str, detail: str, *, variant: str | N
 
 
 def _change_residual(c: _Change, reason: str, detail: str, facts: dict[str, str] | None = None) -> Residual:
-    """제안이 되지 못한 변경을 조치하지 못한 항목으로 바꾼다."""
+    """제안이 되지 못한 변경을 조치하지 못한 항목으로 바꾼다.
+    올릴 버전은 골랐지만 pom의 내용이 인벤토리와 다르거나 버전 지정을 안전하게 추가할 수 없을 때 쓴다.
+    이 실행의 앞 라운드에서 빌드를 깨뜨렸거나 효과가 없었던 변경도 다시 제안하지 않고 이렇게 남긴다."""
     return Residual(ga=c.ga, version=c.from_version, origin=c.origin, reason=reason, detail=detail,
                     finding_ids=list(c.finding_ids), modules=sorted(set(c.modules) | set(c.also_modules)),
                     via=list(c.via), inhouse=sorted(set(c.inhouse)) if reason == R_INHOUSE_ARTIFACT else [],
@@ -541,6 +551,8 @@ class _Choice:
 
 
 def _no(reason: str, note: str, **facts: str) -> _Choice:
+    """올릴 버전을 고르지 못했다는 결과를 만든다. 사유와 설명은 조치하지 못한 항목에 그대로 들어간다.
+    ``facts``는 보고서 문장에 넣을 값이고, 빈 값은 뺀다."""
     return _Choice(reason=reason, notes=[note], facts={k: v for k, v in facts.items() if v})
 
 
@@ -557,13 +569,16 @@ def _risks(ch: _Choice, target: str, current: str) -> list[str]:
 
 
 def _no_hint_mode(policy: Any) -> str:
+    """패치 버전을 모르는 라이브러리를 어떻게 올릴지 정책 값을 읽는다.
+    ``same_major``는 지금 메이저 안에서 가장 새 릴리스를 고른다. ``latest``는 메이저 변경이 허용됐을 때 전체에서 고른다.
+    ``off``는 버전을 고르지 않고 조치하지 못한 항목으로 남긴다. 모르는 값이면 ``same_major``로 본다."""
     mode = str(getattr(policy, "no_hint_target", "same_major") or "same_major")
     return mode if mode in ("same_major", "latest", "off") else "same_major"
 
 
 def _usable(v: str, current: str, cur_dated: bool, deny_versions: set[str], policy: Any) -> str:
-    """후보 버전이 쓸 수 있는지 보고, 쓸 수 없으면 제외 사유를, 쓸 수 있으면 빈 문자열을 반환한다.
-    현재 이하 버전은 "older"를 반환한다."""
+    """저장소에 있는 버전 하나를 올릴 버전의 후보로 쓸 수 있는지 본다. 쓸 수 있으면 빈 문자열을 반환한다.
+    쓸 수 없으면 제외 사유를 반환한다. 지금 버전 이하("older"), 날짜형 번호, 정책에서 금지한 버전, 사전 릴리스다."""
     if not _newer(v, current):
         return "older"
     if _dated(v) and not cur_dated:
@@ -576,7 +591,9 @@ def _usable(v: str, current: str, cur_dated: bool, deny_versions: set[str], poli
 
 
 def _uncovered_ids(item: InventoryItem, groups: list[list[str]], target: str) -> list[str]:
-    """``target``이 만족하지 못하는 힌트의 취약점 ID를 반환한다. 취약점별 힌트를 모르면 빈 목록이다."""
+    """``target``으로 올려도 해결되지 않는 취약점의 ID를 반환한다. 취약점마다 알려 준 패치 버전과 비교한다.
+    모든 취약점을 해결하는 버전이 없어 일부만 해결하는 버전을 골랐을 때, 남는 취약점을 알리는 데 쓴다.
+    빈 목록이 모두 해결된다는 뜻은 아니다. 패치 버전을 알려 주지 않은 취약점은 비교할 수 없어 넣지 않는다."""
     out = []
     for fid, hint in sorted((item.finding_hints or {}).items()):
         alts = split_hints(hint)
@@ -598,6 +615,9 @@ def _probe_hints(source: Any, g: str, a: str, current: str, groups: list[list[st
 
 
 def _hosts(source: Any, g: str, a: str) -> list[str]:
+    """이 라이브러리를 조회할 때 읽지 못한 저장소의 주소 목록을 반환한다.
+    목록이 비어 있지 않으면 버전이 없다고 단정하지 않고, 읽지 못한 저장소를 이유에 함께 쓴다.
+    조회 객체가 이 정보를 주지 않으면 모두 읽은 것으로 보고 빈 목록을 반환한다."""
     fn = getattr(source, "unreadable", None)
     try:
         return list(fn(g, a) or []) if callable(fn) else []
@@ -641,7 +661,8 @@ _NO_APPROVED = "no approved repository host in the repository set ({h}): the ver
 
 
 def _no_approved(source: Any, g: str, a: str) -> list[str]:
-    """저장소 목록에 저장소는 있는데 승인된 호스트가 하나도 없으면 조회한 저장소 주소 목록을 반환한다. 아니면 빈 목록이다."""
+    """저장소 목록에 저장소는 있는데 승인된 호스트가 하나도 없으면 조회한 저장소 주소 목록을 반환한다.
+    이때는 버전이 없는 것이 아니라 승인 설정이 필요하다고 이유를 쓴다. 그 밖의 경우나 알 수 없으면 빈 목록이다."""
     fn = getattr(source, "no_approved_host", None)
     try:
         return list(fn(g, a) or []) if callable(fn) else []
@@ -650,7 +671,8 @@ def _no_approved(source: Any, g: str, a: str) -> list[str]:
 
 
 def _unchecked(source: Any, g: str, a: str) -> set[str]:
-    """확인 횟수 한도 때문에 직접 확인하지 않은 버전 집합을 반환한다."""
+    """확인 횟수 한도 때문에 직접 확인하지 않은 버전 집합을 반환한다. 저장소에 없는 버전과 구분할 때 쓴다.
+    조회 객체가 이 정보를 주지 않으면 모두 확인한 것으로 보고 빈 집합을 반환한다."""
     fn = getattr(source, "unchecked", None)
     try:
         return set(fn(g, a) or []) if callable(fn) else set()
@@ -674,7 +696,8 @@ def _qualifier(v: str) -> str:
 
 
 def _first_with_evidence(source: Any, g: str, a: str, versions: list[str]) -> tuple[str, str]:
-    """주어진 순서대로 근거가 있는 첫 버전과 그 근거를 반환한다. 없으면 빈 문자열 두 개다."""
+    """후보 버전을 주어진 순서대로 보며 승인된 저장소에 있다는 근거가 있는 첫 버전과 그 근거를 반환한다.
+    순서는 호출한 쪽이 정한 우선순위다. 근거가 있는 버전이 없으면 빈 문자열 두 개를 반환한다."""
     for v in versions:
         ev = source.evidence(g, a, v)
         if ev:
@@ -683,7 +706,8 @@ def _first_with_evidence(source: Any, g: str, a: str, versions: list[str]) -> tu
 
 
 def _unknown_hint_ids(item: InventoryItem) -> list[str]:
-    """버전으로 읽을 수 있는 힌트가 없는 취약점 ID를 반환한다(힌트 없음, 범위, 문장)."""
+    """버전으로 읽을 수 있는 힌트가 없는 취약점 ID를 반환한다(힌트 없음, 범위, 문장).
+    이런 취약점은 고른 버전이 해결하는지 알 수 없다. 그래서 제안에 따로 표시하고 재검사로 확인한다."""
     out = []
     for fid, hint in sorted((item.finding_hints or {}).items()):
         alts = split_hints(hint)
@@ -745,7 +769,9 @@ def _no_hint_choice(item: InventoryItem, policy: Any, source: Any, current: str,
 
 def _not_eligible(v: str, current: str, qual: str, cur_dated: bool, deny_versions: set[str], policy: Any,
                   whole: bool) -> str:
-    """지금보다 새 릴리스 ``v``를 고르지 않은 까닭을 영어 한 구절로 반환한다."""
+    """지금보다 새 릴리스 ``v``를 고르지 않은 까닭을 영어 한 구절로 반환한다.
+    새 릴리스가 있는데도 올리지 못한 라이브러리의 이유에 들어가고, 보고서는 이 구절을 한국어로 바꾼다.
+    ``whole``은 다른 메이저까지 후보로 보았다는 뜻이다. 그때는 메이저가 다른 것을 까닭으로 쓰지 않는다."""
     if v in deny_versions:
         return "denied by the policy"
     if _dated(v) and not cur_dated:
@@ -918,7 +944,8 @@ def _choose_target(item: InventoryItem, policy: Any, source: Any, current: str) 
 
 
 def _unknown_note(item: InventoryItem, ids: list[str], target: str) -> str:
-    """버전으로 읽을 수 있는 힌트가 없는 취약점을 알리는 메모를 만든다."""
+    """버전으로 읽을 수 있는 힌트가 없는 취약점을 알리는 영어 메모를 만들어 제안에 붙인다.
+    ``target``이 그 취약점을 고치는지는 알 수 없고 재검사 결과로 알 수 있다는 내용이다."""
     hints = [(item.finding_hints or {}).get(i, "") for i in ids]
     shown = ", ".join(repr(h) for h in hints if h) or "none"
     return (f"finding(s) {', '.join(ids)} name no plain patched version ({shown}): {target} is not known to fix "
@@ -995,6 +1022,8 @@ def _property_others(poms: _Poms, loc: PomLocation, ga: str) -> list[str] | None
 
 
 def _no_hint_shared(loc: PomLocation, others: list[str]) -> str:
+    """패치 버전을 모르는 라이브러리가 다른 아티팩트와 버전 property를 함께 써서 바꾸지 않았다는 설명을 만든다.
+    추측으로 고른 버전이 다른 아티팩트까지 바꾸지 않게 하려고 직접 확인 항목으로 남긴다."""
     return (f"no patched version known (IVAS gave none) and the version property ${{{loc.property}}} ({loc.pom}) also "
             f"sets the version of {', '.join(others)}: a version chosen without a patched version does not change a "
             "shared property")
@@ -1050,6 +1079,10 @@ def _change_for(project: Path, item: InventoryItem, policy: Any, source: Any, po
 def _change_for_one(project: Path, item: InventoryItem, policy: Any, source: Any, poms: _Poms, *,
                     parents: frozenset[str] = frozenset(),
                     module_overrides: bool = True) -> _Change | Residual | list[_Change | Residual]:
+    """인벤토리 항목 하나를 어떻게 고칠지 정한다. 올릴 버전과 고칠 위치를 찾으면 변경을 반환한다.
+    프로젝트가 버전을 직접 정하면 그 줄을 고친다. 부모나 BOM이 정하면 서버가 고정한 부모나 BOM 버전으로 올린다.
+    고정한 버전이 없거나 전이 의존성이면 버전 지정을 추가한다.
+    자동으로 고칠 수 없으면 조치하지 못한 항목을 반환한다. 정책 금지, 사내 아티팩트, 올릴 버전이 없는 경우 등이다."""
     if item.origin in MANUAL_ORIGINS:
         return _residual(item, R_MANUAL_REVIEW, item.reason or f"{item.origin}: not changed automatically")
     if _denied(item.ga, policy.deny):
@@ -1185,7 +1218,8 @@ class _PomsOf(_Poms):
 
 
 def _split_variant(variant: str) -> tuple[str, str]:
-    """"<type>/<classifier>"를 (type, classifier)로 나눈다. 빈 문자열은 ("jar", "")다."""
+    """인벤토리의 "<type>/<classifier>" 표기를 (type, classifier)로 나눈다. 빈 문자열은 일반 jar이고 ("jar", "")다.
+    추가할 버전 지정에 형식과 classifier를 쓰거나, 이미 있는 항목과 비교할 때 쓴다."""
     if not variant:
         return "jar", ""
     t, _, c = variant.partition("/")

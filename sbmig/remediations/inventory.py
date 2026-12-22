@@ -245,6 +245,9 @@ class ProjectPoms:
         return self.poms[d]
 
     def _discover(self) -> None:
+        """빌드 대상에서 시작해 ``<modules>``를 따라가며 빌드에 들어가는 pom을 모두 읽고 부모와 연결한다.
+        따라갈 수 없는 모듈이나 pom.xml이 없는 빌드 대상이 있으면 ``complete``를 False로 두고 ``notes``에 이유를 남긴다.
+        없는 모듈, 프로젝트 밖의 모듈, pom 이름이 ``pom.xml``이 아닌 모듈은 따라갈 수 없다."""
         queue: list[str] = []
         for r in self.roots:
             if r != "." and not (self.project / _pom_rel(r)).is_file():
@@ -310,6 +313,8 @@ class ProjectPoms:
         return got[0] if got else None
 
     def _link_parents(self) -> None:
+        """읽은 pom마다 프로젝트 안의 부모 pom을 찾아 연결한다. 버전을 부모의 property나 관리 항목에서 찾을 때 쓴다.
+        새로 읽은 부모에도 부모가 있을 수 있어 더 찾을 것이 없을 때까지 반복한다."""
         changed = True
         while changed:
             changed = False
@@ -323,6 +328,8 @@ class ProjectPoms:
                     changed = True
 
     def _find_parent(self, pf: PomFile) -> PomFile | None:
+        """프로젝트 안에서 이 pom의 부모 pom을 찾는다. ``relativePath``를 먼저 보고, 없으면 좌표가 같은 모듈을 찾는다.
+        좌표가 맞지 않는 파일은 부모로 보지 않는다. 프로젝트 안에서 찾지 못하면 None이다(부모가 회사 부모일 때 등)."""
         assert pf.parent_gav is not None
         g, a, v = pf.parent_gav
         if pf.relative_path != "":                     # 빈 <relativePath/>면 부모 파일을 찾지 않는다
@@ -626,6 +633,10 @@ def _external(pp: ProjectPoms, mod: PomFile, ga: str, managed_by: Callable[[str]
 def _from_ref(pp: ProjectPoms, mod: PomFile, ga: str, version: str, ref: VersionRef, decl_pom: PomFile, vel: Any,
               origin_literal: str, origin_prop: str, element: str,
               managed_by: Callable[[str], str | None] | None) -> _Res:
+    """pom에 쓰인 버전 표기를 보고 그 버전을 어디서 고쳐야 하는지(출처와 파일, 줄)를 정한다.
+    버전을 직접 썼는지, property로 썼는지, 그 property가 프로젝트 안에 있는지에 따라 출처가 달라진다.
+    고칠 줄을 확실히 정할 수 없으면 ``O_UNMAPPED``와 이유를 반환한다. 직접 확인 항목이 된다.
+    pom의 값이 Maven이 계산한 버전과 다르거나, 내장 속성이나 식으로 쓴 버전인 경우 등이다."""
     if ref.kind == "literal":
         loc = location_of(decl_pom, vel, element)
         if loc is None:
@@ -651,6 +662,10 @@ def _from_ref(pp: ProjectPoms, mod: PomFile, ga: str, version: str, ref: Version
 
 def _classify(pp: ProjectPoms, mod: PomFile, dep: ResolvedDep,
               managed_by: Callable[[str], str | None] | None) -> _Res:
+    """모듈이 쓰는 라이브러리 하나의 버전을 누가 정하는지 찾는다. 계획 단계는 이 출처에 따라 고칠 방법을 고른다.
+    모듈의 선언, 프로젝트의 ``dependencyManagement``, 외부 부모나 BOM 순서로 본다.
+    직접 선언하지 않았고 버전을 관리하는 곳도 없으면 전이 의존성이다.
+    어느 선언이 버전을 정하는지 확실하지 않으면 ``O_UNMAPPED``와 이유를 반환한다."""
     ga, version = dep.ga, dep.version
     decl = _find_decl(pp, mod, ga, management=False)
     if decl is not None:
@@ -685,6 +700,8 @@ def _classify(pp: ProjectPoms, mod: PomFile, dep: ResolvedDep,
 
 # ---------------------------------------------------------------------------- 묶기
 def _merge_modules(item: InventoryItem, extra: list[tuple[str, _Res]], *, also: bool = False) -> None:
+    """같은 버전을 다른 경로로 가져온 모듈을 항목에 더하고, 그 까닭을 ``reason``에 남긴다.
+    ``also``가 True면 ``also_modules``에도 넣는다. 고쳐도 버전이 바뀌지 않을 수 있어 확인 때 실패로 보지 않는 모듈이다."""
     governed = set(item.modules)
     for mdir, res in extra:
         if mdir not in item.modules:
@@ -710,6 +727,9 @@ def _item_from(ga: str, version: str, res: _Res, mods: list[str]) -> InventoryIt
 
 
 def _group(ga: str, version: str, results: list[tuple[str, _Res]]) -> list[InventoryItem]:
+    """한 라이브러리 버전의 모듈별 결과를 인벤토리 항목으로 묶는다. 고칠 위치마다 항목 하나를 만든다.
+    고칠 위치가 없는 모듈은 가장 많은 모듈의 버전을 정하는 항목에 합친다. 고칠 위치가 하나도 없으면 한 항목으로 묶는다.
+    출처를 정하지 못한 모듈은 따로 남긴다."""
     groups: dict[tuple, list[tuple[str, _Res]]] = {}
     for mdir, res in results:
         groups.setdefault(res.key(), []).append((mdir, res))
@@ -862,7 +882,8 @@ def _matching_gas(reported: list[str], available: set[str]) -> set[str]:
 
 
 def _variant_of(d: ResolvedDep) -> str:
-    """일반 jar면 빈 문자열을, 아니면 ``"<type>/<classifier>"``를 반환한다."""
+    """의존성의 형식과 classifier를 ``"<type>/<classifier>"``로 반환한다. 일반 jar면 빈 문자열이다.
+    Maven은 형식과 classifier마다 버전을 따로 관리하므로, 버전 지정을 추가할 때 이 값이 필요하다."""
     t = d.type or "jar"
     return "" if t == "jar" and not d.classifier else f"{t}/{d.classifier}"
 

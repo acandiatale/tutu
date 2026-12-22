@@ -137,7 +137,8 @@ class LegacyContextMixin:
 
     @staticmethod
     def _lc_in_build(c: _Ctx, paths: Any) -> list[str]:
-        """분석이 찾은 경로 중 이관한 빌드 밖에 남겨 둔 파일을 뺀 목록을 반환한다.
+        """분석이 찾은 파일 경로 가운데 이관한 빌드에 실제로 들어간 것만 남긴다.
+        빌드 밖에 남겨 둔 web.xml이나 XML 설정을 보고 등록이나 설정 클래스를 만들지 않게 하려는 것이다.
 
         The analysis ran before the merge; its paths are as-is paths. A path counts as outside when the workspace
         says so (`Workspace.is_outside_build`) for it or for where the restructure moved it."""
@@ -149,7 +150,8 @@ class LegacyContextMixin:
 
     @staticmethod
     def _lc_classes_in_build(c: _Ctx, fqcns: Any) -> list[str]:
-        """FQCN 중 소스가 이관한 빌드 밖에 남겨 둔 파일에만 있는 클래스를 뺀 목록을 반환한다."""
+        """분석이 찾은 클래스 가운데 소스가 이관한 빌드 밖에 남은 것을 뺀다.
+        결과에 없는 컨트롤러나 서블릿을 있는 것으로 세지 않게 하려는 것이다."""
         out = list(fqcns or [])
         left = [f for f in getattr(c.ws, "outside_build", ()) if f.endswith(".java")]
         if not left:

@@ -199,7 +199,8 @@ def read_summary(run_dir: Path) -> dict[str, Any] | None:
 
 
 def _decoder(encoding: Any) -> Callable[[bytes], str]:
-    # 모르는 인코딩 이름이면 utf-8로 읽고, 깨진 바이트는 대체 문자로 바꾼다
+    """코드 변경 화면에 보일 줄을 문자열로 바꾸는 함수를 만든다. 파일마다 기록된 인코딩으로 읽는다.
+    모르는 인코딩 이름이면 utf-8로 읽고, 깨진 바이트는 대체 문자로 바꾼다. 아주 긴 줄은 ``MAX_TEXT``에서 자른다."""
     name = "utf-8"
     if isinstance(encoding, str) and encoding.strip():
         try:
@@ -315,7 +316,9 @@ def read_patch(run_dir: Path, entry: dict[str, Any]) -> bytes | None:
 
 
 def _safe_rel(p: Any, allow_empty: bool = False) -> str | None:
-    # 절대 경로와 ..이 든 경로는 거부한다. ZIP 밖이나 다른 항목을 가리키지 못하게 한다
+    """기록에 있는 파일 경로를 ZIP 안의 항목 이름으로 써도 되는 상대 경로로 정리한다.
+    None이면 쓸 수 없는 경로다. 절대 경로나 ..이 든 경로는 ZIP 밖이나 다른 항목을 가리킬 수 있어 거부한다.
+    빈 경로는 ``allow_empty``일 때만 받는다."""
     if not isinstance(p, str):
         return None
     if p == "":
@@ -341,7 +344,9 @@ def member_name(index: dict[str, Any], entry: dict[str, Any]) -> str | None:
 
 
 def _zip_sizes(zip_path: Path) -> dict[str, int] | None:
-    # ZIP의 목록만 읽어서 항목 이름과 크기를 캐시한다. 파일은 바로 닫는다
+    """결과 ZIP에 든 파일의 이름과 크기를 반환한다. 압축은 풀지 않고 목록만 읽는다.
+    화면이 파일을 열 때마다 확인하므로 결과를 캐시한다. ZIP이 바뀌면 다시 읽는다.
+    None이면 ZIP이 없거나 손상된 것이고, 화면은 앞뒤 줄을 더 펼칠 수 없다."""
     try:
         st = zip_path.stat()
     except OSError:
@@ -361,7 +366,8 @@ def _zip_sizes(zip_path: Path) -> dict[str, int] | None:
 
 
 def _line_source_problem(run_dir: Path, index: dict[str, Any], entry: dict[str, Any]) -> tuple[str | None, str | None]:
-    # 최종 파일을 읽을 수 없는 이유와 ZIP 항목 이름을 함께 반환한다
+    """코드 변경 화면에서 파일의 앞뒤 줄을 더 보여 줄 수 있는지 확인한다. 줄은 결과 ZIP의 최종 파일에서 읽는다.
+    읽을 수 있으면 (None, ZIP 항목 이름)을, 읽을 수 없으면 (이유, None)을 반환한다."""
     if entry.get("status") == "deleted":
         return "the file was deleted", None
     if entry.get("binary"):

@@ -116,7 +116,9 @@ _PROP = re.compile(r"\$\{([^}]+)\}")
 
 
 def load_carry_rules(path: str | Path | None = None) -> dict[str, Any]:
-    """``knowledge/fwconvert/carry.yml``을 읽어 반환한다. 읽지 못하면 빈 목록들을 반환한다."""
+    """원본의 라이브러리를 옮길 때 쓰는 목록(``knowledge/fwconvert/carry.yml``)을 읽는다.
+    버전을 빼고 옮길 groupId와, 서블릿 컨테이너가 제공해서 옮기지 않을 아티팩트가 들어 있다.
+    파일을 읽지 못하면 두 목록이 모두 비어 있다. 이 목록으로 빼는 것이 없어진다."""
     if path is None:
         from sbmig.core.config import PACKAGE_ROOT
         path = PACKAGE_ROOT / CARRY_FILE
@@ -168,7 +170,7 @@ class AsisPom:
 
     @property
     def dir(self) -> str:
-        """pom이 있는 폴더. 루트면 빈 문자열이다."""
+        """pom이 있는 폴더를 원본 루트 기준으로 반환한다. 루트의 pom이면 빈 문자열이다."""
         d = PurePosixPath(self.path).parent.as_posix()
         return "" if d == "." else d
 
@@ -184,6 +186,7 @@ class AsisPom:
 
 
 def _walk(root: Path) -> Iterable[tuple[str, Path]]:
+    """원본 폴더의 파일을 (상대 경로, 경로)로 정해진 순서대로 낸다. ``SKIP_DIRS``의 폴더와 링크된 폴더에는 들어가지 않는다."""
     for cur, dirs, files in os.walk(root, followlinks=False):
         base = Path(cur)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (base / d).is_symlink())
@@ -193,6 +196,7 @@ def _walk(root: Path) -> Iterable[tuple[str, Path]]:
 
 
 def _regular(path: Path) -> bool:
+    """링크가 아닌 일반 파일이면 True를 반환한다. 파일 정보를 읽지 못하면 False다."""
     try:
         return stat.S_ISREG(os.lstat(path).st_mode)
     except (OSError, ValueError):
@@ -223,17 +227,20 @@ def _read_capped(path: Path, limit: int) -> tuple[bytes | None, str]:
 
 
 def _xml_root(data: bytes) -> Any:
+    """pom을 파싱해 루트 요소를 반환한다. 믿을 수 없는 입력이므로 엔티티와 외부 DTD는 읽지 않는다. 깨진 XML이면 예외를 던진다."""
     from lxml import etree
     parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
     return etree.fromstring(data, parser)
 
 
 def _local(el: Any) -> str:
+    """네임스페이스를 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     tag = getattr(el, "tag", None)
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
 def _child(el: Any, name: str) -> Any:
+    """이름이 같은 첫 자식 요소를 반환한다. 없거나 ``el``이 None이면 None이라서 이어서 호출해도 된다."""
     if el is None:
         return None
     for c in el:
@@ -243,15 +250,19 @@ def _child(el: Any, name: str) -> Any:
 
 
 def _children(el: Any, name: str) -> list[Any]:
+    """이름이 같은 자식 요소를 모두 반환한다. ``el``이 None이면 빈 목록이다."""
     return [c for c in el if _local(c) == name] if el is not None else []
 
 
 def _text(el: Any, name: str) -> str:
+    """자식 요소의 텍스트를 반환한다. 요소가 없거나 비어 있으면 빈 문자열이다."""
     c = _child(el, name)
     return (c.text or "").strip() if c is not None and isinstance(c.text, str) else ""
 
 
 def _dep(el: Any) -> PomDep | None:
+    """``<dependency>`` 요소 하나를 레코드로 읽는다. ``${…}`` 속성은 풀지 않고 쓰여 있는 그대로 둔다.
+    artifactId가 없는 요소는 None이고, 의존성 목록에 넣지 않는다."""
     a = _text(el, "artifactId")
     if not a:
         return None
@@ -272,6 +283,7 @@ _HELPER = "build-helper-maven-plugin"
 
 
 def _goals(ex: Any) -> list[str]:
+    """플러그인 ``<execution>``이 실행하는 goal 이름을 반환한다. 소스 폴더를 더하는 실행인지 볼 때 쓴다."""
     return [(g.text or "").strip() for g in _children(_child(ex, "goals"), "goal") if isinstance(g.text, str)]
 
 
@@ -362,6 +374,7 @@ class PomTree:
     """원본 트리의 pom들 사이의 부모 관계와 속성 풀이를 맡는 클래스."""
 
     def __init__(self, poms: list[AsisPom]) -> None:
+        """읽은 pom을 경로와 ``g:a``로 찾을 수 있게 정리한다. 읽지 못한 pom은 ``broken``에 따로 둔다."""
         self.poms = [p for p in poms if not p.error]
         self.broken = [p for p in poms if p.error]
         self.by_path = {p.path: p for p in self.poms}
@@ -370,7 +383,7 @@ class PomTree:
             self.by_ga.setdefault(f"{p.eff_group}:{p.artifact_id}", p)
 
     def modules(self) -> set[str]:
-        """트리가 직접 만드는 아티팩트의 ``g:a`` 집합을 반환한다."""
+        """프로젝트의 모듈이 직접 만드는 아티팩트의 ``g:a`` 집합을 반환한다. 이 아티팩트는 외부 라이브러리로 다루지 않는다."""
         return set(self.by_ga)
 
     def parent_of(self, pom: AsisPom) -> AsisPom | None:
@@ -421,7 +434,8 @@ class PomTree:
         return props
 
     def resolve(self, pom: AsisPom, value: str) -> str:
-        """``${…}``를 풀어서 반환한다. 다 풀지 못하면 빈 문자열을 반환한다."""
+        """pom에 쓰인 값의 ``${…}``를 그 pom과 부모 pom의 속성으로 풀어서 반환한다.
+        다 풀지 못하면 빈 문자열이다. 좌표나 버전을 모른다는 뜻이고, ``${…}``가 든 값이 결과로 나가지 않게 한다."""
         text = value or ""
         if "${" not in text:
             return text
@@ -434,7 +448,8 @@ class PomTree:
         return "" if "${" in text else text
 
     def managed_version(self, pom: AsisPom, ga: str) -> str:
-        """pom과 부모들의 dependencyManagement가 정한 버전을 반환한다. 없으면 빈 문자열이다."""
+        """의존성에 버전이 없을 때, pom과 그 부모 pom들의 dependencyManagement가 정한 버전을 찾는다.
+        빈 문자열이면 프로젝트 안의 pom만으로는 버전을 알 수 없다. 의존성은 버전 없이 옮긴다."""
         for p in self.chain(pom):
             for d in p.managed:
                 key = f"{self.resolve(p, d.group_id)}:{self.resolve(p, d.artifact_id)}"
@@ -470,7 +485,8 @@ def _jar_packages(data: bytes) -> tuple[set[str], str]:
 
 
 def _pom_properties(data: bytes) -> set[str]:
-    """jar 안의 ``pom.properties``에서 ``g:a``를 모아 반환한다. 읽지 못하면 빈 집합이다."""
+    """jar 안의 ``pom.properties``에서 ``g:a``를 모아 반환한다. 파일 이름만으로 알 수 없는 jar의 정체를 확인하는 데 쓴다.
+    Maven으로 만들지 않은 jar나 깨진 jar는 빈 집합이다. 그때는 파일 이름으로 판단한다."""
     out: set[str] = set()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -569,6 +585,7 @@ def _classifier_jars(local_repo: Path, g: str, a: str, v: str, classifiers: Iter
 
 
 def _safe_match(match: Callable[[str, str], bool], g: str, a: str) -> bool:
+    """아티팩트가 프레임워크의 것인지 설정한 판단 함수로 확인한다. 설정이 잘못돼 예외가 나도 전환은 계속한다."""
     try:
         return bool(match(g, a))
     except Exception:  # noqa: BLE001 - 잘못된 패턴은 맞지 않는 것으로 본다
@@ -584,6 +601,7 @@ _VERSION_PART = re.compile(r"\d+|[^\d.\-]+")
 
 
 def _version_key(v: str) -> tuple:
+    """버전을 새 순서로 정렬할 때 쓸 키를 만든다. ``1.10``이 ``1.9``보다 새 버전이 되게 한다."""
     # 숫자 조각은 숫자로, 나머지는 글자로 비교한다. 같은 자리에 숫자와 글자가 오면 숫자가 앞이다
     return tuple((0, int(x), "") if x.isdigit() else (1, 0, x) for x in _VERSION_PART.findall(v or ""))
 
@@ -624,7 +642,9 @@ def _repo_chain(local_repo: Path, pom: AsisPom, notes: list[str]) -> list[AsisPo
 
 
 def _local_versions(local_repo: Path, g: str, a: str, notes: list[str]) -> list[str]:
-    """로컬 저장소에 있는 아티팩트의 버전 폴더 이름을 새 버전부터 ``LOCAL_VERSIONS_CAP``개까지 반환한다."""
+    """pom에서 버전을 알 수 없는 프레임워크 아티팩트를 위해, 로컬 저장소에 있는 버전을 찾는다.
+    새 버전부터 ``LOCAL_VERSIONS_CAP``개까지 반환하고, 버전을 추측했다는 메모를 ``notes``에 남긴다.
+    아티팩트가 로컬 저장소에 없거나 폴더를 읽지 못하면 빈 목록이다."""
     base = Path(local_repo) / g.replace(".", "/") / a
     names: list[str] = []
     try:
@@ -727,6 +747,7 @@ def framework_jar(data: bytes, name: str, arts: list[tuple[str, str, str]],
 
 
 def _bundled_jars(root: Path) -> list[tuple[str, Path]]:
+    """프로젝트 안에 들어 있는 jar를 ``JAR_CAP``개까지 찾는다. 프레임워크 jar가 저장소가 아니라 프로젝트 안에 있을 수 있다."""
     out = []
     for rel, path in _walk(root):
         if rel.lower().endswith(".jar") and _regular(path):
@@ -912,7 +933,9 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
 
 
 def framework_skipped_line(fw: FrameworkTypes) -> str:
-    """프레임워크 jar를 하나도 읽지 못했을 때 보고서에 넣을 한 줄을 반환한다. 읽었거나 설정이 있으면 빈 문자열이다."""
+    """프레임워크 jar를 하나도 읽지 못했을 때 보고서에 넣을 한 줄을 반환한다.
+    클래스를 이름만 보고 가려냈는지, 이름도 몰라서 가려내지 못했는지 알려 준다. 담당자가 결과를 더 살펴봐야 한다.
+    jar를 읽었거나 패키지 설정이 있으면 빈 문자열이고, 알릴 것이 없다."""
     if fw.by_package:
         return ""
     if fw.by_name:
@@ -1000,7 +1023,7 @@ class JavaUnit:
 
     @property
     def fqn(self) -> str:
-        """주 타입의 전체 이름."""
+        """파일의 주 타입 이름을 패키지까지 붙여 반환한다. 패키지나 타입 선언이 없으면 빈 문자열이다."""
         return f"{self.package}.{self.types[0]}" if self.package and self.types else ""
 
 
@@ -1114,6 +1137,8 @@ def source_roots(tree: PomTree) -> list[str]:
 
 
 def _main_root(tree: PomTree, pom: AsisPom) -> str | None:
+    """pom의 주 소스 폴더를 원본 루트 기준으로 반환한다. ``sourceDirectory``가 없으면 ``src/main/java``다.
+    속성을 풀지 못했거나, 원본 폴더를 벗어나거나, 테스트 폴더면 None이고 소스 폴더로 쓰지 않는다."""
     raw = (pom.source_dir or "src/main/java").replace("\\", "/")
     raw = re.sub(r"^\$\{(?:project\.)?basedir\}/?", "", raw)
     rel = _resolve_path(tree, pom, raw) if "${" in raw else _join_rel(pom.dir, raw)
@@ -1121,6 +1146,7 @@ def _main_root(tree: PomTree, pom: AsisPom) -> str | None:
 
 
 def _compile_root_list(tree: PomTree, pom: AsisPom) -> list[str]:
+    """플러그인 설정으로 더한 소스 폴더를 반환한다. 위치를 알 수 없는 폴더와 테스트 폴더는 뺀다."""
     out: list[str] = []
     for raw in pom.compile_roots:
         rel = _resolve_path(tree, pom, raw)
@@ -1228,7 +1254,7 @@ class SourcePlan:
     rows: list[LeftRow] = field(default_factory=list)           # 폴더를 정하지 못한 파일
 
     def roots(self) -> list[str]:
-        """pom이 정한 폴더 뒤에 찾은 폴더를 이어 반환한다."""
+        """옮기기가 볼 소스 폴더를 모두 반환한다. pom이 정한 폴더가 먼저고, 패키지 줄로 찾은 폴더가 뒤따른다."""
         return self.declared + [f for f, _files in self.inferred if f not in self.declared]
 
     def skipped(self, taken: set[str] | None = None) -> list[str]:
@@ -1282,6 +1308,7 @@ def inferred_folder(path: Path, rel: str) -> tuple[str | None, str]:
 
 
 def _under(rel: str, roots: Iterable[str]) -> bool:
+    """파일이 ``roots`` 가운데 한 폴더 아래에 있으면 True를 반환한다. 빈 문자열은 원본 루트라서 모든 파일이 맞는다."""
     return any(r == "" or rel.startswith(r + "/") for r in roots)
 
 
@@ -1334,6 +1361,7 @@ def source_plan(src_root: Path, tree: PomTree, backup_words: Iterable[str] | Non
 
 
 def _finish(plan: SourcePlan, by_folder: dict[str, list[tuple[str, Path]]], words=None) -> SourcePlan:
+    """찾은 소스 폴더를 우선순위대로 정렬해 계획에 넣는다. 같은 클래스가 여러 폴더에 있으면 앞의 폴더가 이긴다."""
     # 백업 이름의 폴더는 크기와 상관없이 뒤로 간다. 그다음 파일이 많은 폴더, 그다음 경로 순서다
     plan.inferred = [(f, sorted(by_folder[f])) for f in sorted(
         by_folder, key=lambda k: (backup_like(k, words), -len(by_folder[k]), k))]
@@ -1383,6 +1411,8 @@ def _head(name: str, k: int = SEGMENTS_CAP) -> str:
 
 
 def _own_prefix(name: str, own_types: set[str]) -> str:
+    """점으로 이은 이름이 가리키는 프로젝트 클래스를 찾는다. 중첩 타입이나 메서드가 붙은 이름은 뒤에서부터 떼며 본다.
+    프로젝트의 클래스가 아니면 빈 문자열이다."""
     head = name
     while head:
         if head in own_types:
@@ -1394,6 +1424,7 @@ def _own_prefix(name: str, own_types: set[str]) -> str:
 
 
 def _in_own_package(name: str, own_pkgs: set[str]) -> bool:
+    """이름이 프로젝트의 패키지 아래에 있으면 True를 반환한다. 이런 이름은 프레임워크 타입인지 따지지 않는다."""
     head = name
     while head:
         if head in own_pkgs:
@@ -1406,6 +1437,10 @@ def _in_own_package(name: str, own_pkgs: set[str]) -> bool:
 
 def _references(unit: JavaUnit, own_types: set[str], own_pkgs: set[str], by_pkg: dict[str, dict[str, str]],
                 fw: FrameworkTypes, collect: int = 0) -> _Refs:
+    """자바 파일 하나가 참조하는 프로젝트 클래스와 프레임워크 타입을 찾는다. 이 결과로 클래스를 옮길 수 있는지 정한다.
+    프레임워크 타입을 쓰거나 옮기지 못한 클래스를 참조하는 클래스는 옮기지 않는다.
+    import, 본문의 전체 이름, import 없이 쓰는 같은 패키지의 클래스를 모두 본다.
+    ``collect``가 0이면 프레임워크 타입은 처음 찾은 하나만 남기고, 0보다 크면 그 수까지 모은다."""
     refs = _Refs()
     own: set[str] = set()
     wild_pkgs: list[str] = []

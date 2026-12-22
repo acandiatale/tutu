@@ -118,7 +118,8 @@ def named_response(resp: LLMResponse, asked: Optional[str], *, fallback: Optiona
 
 
 def served_log_suffix(resp: Any) -> str:
-    """`llm call` 로그 줄 끝에 붙일 ` served=a,b`를 만든다. 응답이 모델을 알려 주지 않았으면 빈 문자열을 반환한다.
+    """`llm call` 로그 줄 끝에 붙일 ` served=a,b`를 만든다. 요청한 모델과 별개로 실제로 답한 모델을 로그에 남긴다.
+    응답이 모델을 알려 주지 않았으면 빈 문자열이고, 로그 줄에 아무것도 붙지 않는다.
 
     Appended after `finish=` so the admin page's older expression still reads the line."""
     names = [" ".join(str(n).split()).replace(" ", "_") for n in (getattr(resp, "served_models", None) or [])]
@@ -312,6 +313,9 @@ class OpenAICompatibleClient(_HTTPClient):
         return body
 
     def _parse(self, data: dict[str, Any], model: str) -> LLMResponse:
+        """OpenAI 형식의 응답 JSON에서 답 텍스트, 토큰 수, 종료 이유를 꺼내 LLMResponse로 만든다.
+        응답에 모델 이름이 없으면 요청한 모델 이름을 쓴다.
+        `choices`가 비어 있으면 답이 없는 응답이다. `LLMError`를 던진다."""
         choices = data.get("choices") or []
         if not choices:
             raise LLMError(200, json.dumps(data)[:500], "LLM response has no choices")
@@ -426,6 +430,9 @@ class AnthropicClient(_HTTPClient):
         return not _ANTHROPIC_NO_SAMPLING_RE.search(model or "")
 
     def _body(self, messages, model, max_tokens, temperature, stop) -> dict[str, Any]:
+        """메시지 목록을 Anthropic API의 요청 본문으로 바꾼다.
+        이 API는 system 메시지를 대화와 따로 받는다. 그래서 system은 한데 모으고, 나머지만 대화 턴으로 넣는다.
+        temperature를 받지 않는 모델이면 그 값은 보내지 않는다."""
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         turns: list[dict[str, Any]] = []
         for m in messages:
@@ -680,7 +687,8 @@ class ReplayResponder:
         self.served: list[str] = []                  # 답한 순서대로의 항목 이름, 테스트와 디버깅용
 
     def __call__(self, messages: list[ChatMessage], role: Optional[str] = None) -> str:
-        """이 요청에 맞는 기록된 답 텍스트를 반환한다."""
+        """이 요청에 맞는 기록된 답 텍스트를 반환한다. LLM 없이 테스트와 e2e를 실행할 때 게이트웨이를 대신한다.
+        맞는 답이 없으면 예외 대신 "수정 없음" 답을 반환한다. 실행은 LLM이 고치지 못한 것처럼 계속된다."""
         # system 프롬프트는 모든 요청에서 같아서 구분에 쓸 수 없다. 빼고 찾는다
         text = "\n\n".join(m.content for m in messages if m.role != "system")
         hits = [i for i, e in enumerate(self.entries) if e.matches(text, role)]

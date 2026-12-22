@@ -98,7 +98,9 @@ def upgrade_raised(report: RunReport) -> bool:
 
 
 def _settle_kind(report: RunReport) -> None:
-    """업그레이드를 적용한 실행이면 예정 줄을 업그레이드 종류와 버전 변화까지 맞춘 지난 문장으로 바꾼다.
+    """분석 때 "올릴 예정"이라고 쓴 프레임워크 줄을, 실제로 한 업그레이드 종류와 버전 변화에 맞는 지난 문장으로 바꾼다.
+    보고서를 쓰기 직전에 호출하고, 후속 작업과 인수인계의 같은 줄을 ``report`` 안에서 바꾼다.
+    업그레이드를 적용하지 않은 실행이면 아무것도 바꾸지 않는다.
 
     `docs/FW-UPGRADE.md` section 11: `kind` = `markdown.upgrade_kind`, `raised` = `upgrade_raised`, `whole` =
     `markdown.whole_project_made`; `built` / `reason` as

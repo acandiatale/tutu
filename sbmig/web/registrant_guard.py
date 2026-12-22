@@ -53,25 +53,27 @@ log = logging.getLogger("sbmig.web.registrants")
 RUNS_PREFIX = "/api/runs/"
 REMEDIATIONS_PREFIX = "/api/remediations/"
 READINESS_PATH = "/api/remediations/readiness"      # 조치 준비 상태는 실행 하나의 주소가 아니다
-# 실행 id의 모양. 이 모양이 아니면 등록자 기록에 묻지 않고 남의 실행으로 답한다
+# 실행 id의 모양. 이 모양이 아니면 등록자 기록을 조회하지 않고 남의 실행으로 답한다
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 NOT_YOURS_BODY = {"error": "unknown run"}
 NO_STORE = {"Cache-Control": "no-store"}
 
 
 def not_yours() -> Response:
-    """남의 실행, 등록자가 없는 실행, 없는 실행에 똑같이 보내는 404 응답을 만든다."""
+    """등록한 사람이 아닌 요청에 보내는 404 응답을 만든다.
+    남의 실행, 등록자가 없는 실행, 없는 실행에 똑같이 보낸다. 그래서 응답만 보고는 그 실행이 있는지 알 수 없다."""
     return JSONResponse(NOT_YOURS_BODY, status_code=404, headers=NO_STORE)
 
 
 def no_person() -> Response:
-    """로그인한 사람의 id를 모를 때 보내는 403 응답을 만든다."""
+    """로그인은 했지만 누구인지 알 수 없는 요청에 보내는 403 응답을 만든다. 등록자인지 확인할 수 없어서 거부한다."""
     return JSONResponse({"error": NO_PERSON_ERROR, "code": NO_PERSON_CODE, "sso": True}, status_code=403,
                         headers=NO_STORE)
 
 
 def registry_unavailable() -> Response:
-    """등록자 기록에 물을 수 없을 때 보내는 503 응답을 만든다."""
+    """등록자 기록을 조회할 수 없을 때 보내는 503 응답을 만든다.
+    누구의 실행인지 모르는 동안에는 아무에게도 보여 주지 않는다. 다시 조회할 수 있게 되면 같은 요청이 통과할 수 있다."""
     return JSONResponse({"error": UNAVAILABLE_ERROR, "code": UNAVAILABLE_CODE, "message_ko": UNAVAILABLE_KO},
                         status_code=503, headers=NO_STORE)
 
@@ -96,7 +98,7 @@ class RegistrantGuard:
     def __init__(self, app: ASGIApp, registrants: Any, remediation_key: Callable[[str], str | None]):
         self.app = app
         self.registrants = registrants
-        self.remediation_key = remediation_key       # 조치 id의 기록 키를 반환한다. 막힌 호출이라 작업 스레드에서 부른다
+        self.remediation_key = remediation_key       # 조치 id의 기록 키를 반환한다. 막힌 호출이라 작업 스레드에서 호출한다
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """요청 하나를 검사한다. 등록자 본인의 요청이거나 지키는 주소가 아니면 앱으로 넘긴다."""
@@ -117,7 +119,7 @@ class RegistrantGuard:
         except RegistryUnavailable:
             await self._refuse(scope, receive, send, registry_unavailable())
             return
-        except Exception as e:  # noqa: BLE001 - 물을 수 없으면 거부한다. 예외 종류만 남긴다
+        except Exception as e:  # noqa: BLE001 - 조회할 수 없으면 거부한다. 예외 종류만 남긴다
             log.warning("registrants: the registry check failed (%s): 503", type(e).__name__)
             await self._refuse(scope, receive, send, registry_unavailable())
             return
@@ -127,6 +129,9 @@ class RegistrantGuard:
         await self.app(scope, receive, send)
 
     def _allowed(self, prefix: str, rid: str, person: str) -> bool:
+        """이 사람이 주소에 있는 실행이나 조치를 등록한 사람이면 True를 반환한다. 기록을 조회하므로 작업 스레드에서 호출한다.
+        id의 모양이 맞지 않거나 기록 키를 찾지 못하면 False다. 이때는 남의 실행과 똑같이 404로 답한다.
+        등록자 기록을 조회할 수 없으면 ``RegistryUnavailable``을 던진다."""
         if not rid:
             return False
         if prefix == RUNS_PREFIX:
@@ -141,6 +146,7 @@ class RegistrantGuard:
 
     @staticmethod
     async def _refuse(scope: Scope, receive: Receive, send: Send, resp: Response) -> None:
+        """요청을 앱에 넘기지 않고 거부한다. HTTP에는 ``resp``를 보내고, 웹소켓은 정책 위반 코드로 닫는다."""
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return

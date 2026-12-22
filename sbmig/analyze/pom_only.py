@@ -87,11 +87,14 @@ _DOTDOT_RE = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
 
 
 def _dir(path: str) -> str:
+    """pom이 있는 폴더를 반환한다. 루트의 pom이면 빈 문자열이다."""
     return path.replace("\\", "/").rpartition("/")[0]
 
 
 def empty_folder_markers(path: str | Path | None = None) -> frozenset[str]:
-    """지식 파일에 적힌 빈 폴더 표시 파일의 이름을 반환한다. 파일이 없거나 읽지 못하면 빈 집합이다."""
+    """빈 폴더를 git에 올리려고 두는 표시 파일의 이름을 지식 파일에서 읽어 반환한다.
+    폴더에 pom 말고 다른 파일이 있는지 볼 때 이 파일은 세지 않는다.
+    지식 파일을 읽지 못하거나 거기에 목록이 없으면 빈 집합이고, 표시 파일도 보통 파일로 센다."""
     import yaml
     if path is None:
         from sbmig.core.config import PACKAGE_ROOT
@@ -105,7 +108,9 @@ def empty_folder_markers(path: str | Path | None = None) -> frozenset[str]:
 
 
 def _maven_excluded() -> tuple[tuple[str, ...], frozenset[str]]:
-    """Maven이 리소스를 복사할 때 빼는 파일 이름 패턴과 폴더 이름을 전환 지식에서 읽어 반환한다. 못 읽으면 빈 값이다."""
+    """Maven이 리소스를 복사할 때 빼는 (파일 이름 패턴, 폴더 이름)을 전환 지식에서 읽어 반환한다.
+    빌드에 들어가지 않는 파일이라 pom만 있는 폴더인지 볼 때 세지 않는다.
+    읽지 못하면 둘 다 비어 있고, 그런 파일도 보통 파일로 센다."""
     try:
         # 전환 패키지가 무거워 여기서 import한다
         from sbmig.fwconvert.ctxcarry import load_context_rules
@@ -188,6 +193,8 @@ def only_the_pom(root: Path, rel_dir: str, is_ignored: Optional[Callable[[str], 
 
 
 def _project(ws: Any, rel: str) -> Optional[ET.Element]:
+    """pom 파일을 파싱해 최상위 요소를 반환한다.
+    읽지 못하면 None이다. 이때 호출하는 쪽은 pom만 있는 폴더라고 판단하지 않는다."""
     try:
         return ET.fromstring(xml_without_declaration(read_pom_text(ws, rel)).encode("utf-8"))
     except (OSError, ValueError, LookupError, ET.ParseError) as e:
@@ -225,7 +232,8 @@ def builds_elsewhere(project: ET.Element) -> bool:
 
 
 def _names_other_folder(el: ET.Element) -> bool:
-    """요소의 글이나 속성 값이 다른 폴더를 기준으로 삼는 속성(``OTHER_FOLDER_PROPERTIES``)을 쓰면 True를 반환한다."""
+    """요소의 글이나 속성 값이 다른 폴더를 기준으로 삼는 속성(``OTHER_FOLDER_PROPERTIES``)을 쓰면 True를 반환한다.
+    그런 pom은 자기 폴더 밖의 파일을 빌드할 수 있어 pom만 있는 pom으로 보지 않는다."""
     texts = [el.text or "", *(str(v) for v in el.attrib.values())]
     return any(p in t for t in texts for p in OTHER_FOLDER_PROPERTIES)
 
@@ -239,7 +247,8 @@ def _links_to(dep: Optional[GAV], target: PomInfo) -> bool:
 
 
 def _referenced(top: PomInfo, poms: list[PomInfo]) -> bool:
-    """다른 pom이 ``top``을 부모로 두거나 의존하거나 관리하거나 플러그인으로 쓰면 True를 반환한다."""
+    """다른 pom이 ``top``을 부모로 두거나 의존하거나 관리하거나 플러그인으로 쓰면 True를 반환한다.
+    이런 pom은 폴더에 pom밖에 없어도 빌드에 필요하므로 실행에서 빼지 않는다."""
     for q in poms:
         if q is top or q.path == top.path:
             continue

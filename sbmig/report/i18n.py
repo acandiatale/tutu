@@ -1398,7 +1398,8 @@ def _skip_reason_ko(reason: str) -> str:
 
 
 def _skipped_items_ko(sk: str) -> str:
-    """넣지 않은 pom 목록(``<path> (<이유>)``를 쉼표로 이은 것)을 한국어로 바꾼다."""
+    """생성한 루트 pom에 넣지 않은 pom 목록을 한국어로 바꾼다. 목록은 ``<path> (<이유>)``를 쉼표로 이은 것이다.
+    경로에 괄호가 있어 항목으로 나눌 수 없으면 목록 모양은 두고 이유 문구만 바꾼다."""
     items = list(_AGG_SKIPPED_ITEM.finditer(sk))
     if items and "".join(m.group(0) for m in items) == sk:
         return ", ".join(f"`{m.group('p')}`({_skip_reason_ko(m.group('r'))})" for m in items)
@@ -1494,7 +1495,8 @@ def _profile_skipped_ko(m: "re.Match[str]") -> str:
 
 
 def _not_set_aside_why_ko(why: str) -> str:
-    """프로필 모듈 목록을 치울 수 없었던 이유를 한국어로 바꾼다."""
+    """실행하는 동안 프로필의 모듈 목록을 잠시 치워 두려 했지만 그러지 못한 이유를 한국어로 바꾼다.
+    모르는 모양의 이유는 영어 그대로 반환한다."""
     m = re.match(r"^(?P<pom>.+?): the module entry (?P<t>.+) of profile (?P<id>.*) cannot be followed$", why)
     if m:
         return f"`{m.group('pom')}` 파일의 프로필 {m.group('id')}에 있는 모듈 항목(`{m.group('t')}`)은 따라갈 수 없음"
@@ -1516,7 +1518,9 @@ def _aggregator_why_ko(why: str) -> str:
 
 
 def _aggregator_why_base_ko(why: str) -> str:
-    """:func:`_aggregator_why_ko`에서 프로필 꼬리 문장을 뺀 이유를 한국어로 옮긴다. 모르는 모양이면 빈 문자열이다."""
+    """루트 pom이 없는 프로젝트에 왜 그렇게 루트 pom을 만들었는지 설명하는 영어 이유를 한국어로 바꾼다.
+    프로필에 관한 뒷문장은 :func:`_aggregator_why_ko`가 따로 붙인다.
+    빈 문자열이면 아는 모양의 이유가 아니라서 번역하지 못한 것이다."""
     run = "Maven을 프로젝트 루트에서 실행할 수 있게 했습니다."
     m = _AGG_WHY_TOP.match(why)
     if m:
@@ -1594,7 +1598,8 @@ REWRITE_RUNG_KO: dict[str, str] = {
 
 
 def _rewrite_tried_ko(tried: str | None) -> str:
-    """자동 변환을 실행해 본 방식 목록을 한국어 문장 하나로 반환한다. 목록이 없으면 빈 문자열을 반환한다.
+    """자동 변환(OpenRewrite)이 실패했다는 줄에 붙일, 어떤 방법들로 실행해 봤는지를 말하는 문장을 만든다.
+    영어 줄에 방법 목록이 없으면 빈 문자열이고 이 문장은 빠진다.
 
     Unknown names stay as written. The words are the contract of `REWRITE_RUNG_WORDS`; a test holds both in step."""
     if not tried:
@@ -1712,7 +1717,8 @@ _UPGRADE_TAIL_KO = {
 
 
 def _more_ko(n: str | None) -> str:
-    """같은 종류의 문제가 더 있으면 그 개수를 알리는 문장을 반환한다. 없으면 빈 문자열이다."""
+    """업그레이드가 멈춘 이유 뒤에, 보여 주지 않은 문제가 몇 건 더 있는지 알리는 문장을 만든다.
+    영어 줄에 더 있다는 건수(``n``)가 없으면 빈 문자열을 반환한다."""
     return f" 그 밖에 문제가 {n}건 더 있습니다." if n else ""
 
 
@@ -1733,7 +1739,8 @@ def _recipes_tail_ko(tail: str) -> str:
 
 
 def _hidden_what_ko(what: str) -> str:
-    """가려진 파일 목록(``a, b and 3 more`` 또는 ``4 files``)을 한국어로 바꾼다."""
+    """무시 규칙(.gitignore)에 가려져 멈춘 이유가 된 파일의 목록을 한국어로 바꾼다.
+    영어 목록은 ``a, b and 3 more`` 또는 ``4 files`` 모양이다."""
     m = re.fullmatch(r"(?P<n>\d+) files?", what)
     if m:
         return f"파일 {m.group('n')}개"
@@ -1772,7 +1779,8 @@ _JSP_MAP_WHY = {"the result is not on Spring Boot 4": "결과가 Spring Boot 4�
 
 
 def _jsp_mapping_missing_ko(m: re.Match) -> str:
-    """프로젝트 서블릿이 *.jsp를 받게 하는 클래스를 만들지 못한 줄을 한국어로 반환한다."""
+    """프로젝트 서블릿이 *.jsp 요청을 받게 하는 클래스를 추가하지 못했다는 인수인계 줄을 한국어로 바꾼다.
+    내장 서버에서는 JSP 서블릿이 먼저 받으므로, 담당자가 할 수 있는 두 가지 방법도 함께 쓴다."""
     why = _JSP_MAP_WHY.get(m["why"])
     if why is None:
         t = re.match(r"^the class names (\S+) and (\S+) are both taken in (\S+)$", m["why"])
@@ -1874,7 +1882,8 @@ _WEBXML_SUBJECT_KO = {"filter": "가", "servlet": "이", "listener": "가"}
 
 
 def _webxml_unconfirmed_ko(m: re.Match[str]) -> str:
-    """등록 여부를 확인하지 못한 web.xml 등록의 줄을 한국어로 만든다."""
+    """web.xml의 서블릿, 필터 같은 선언이 결과물에도 등록되는지 확인하지 못했다는 인수인계 줄을 한국어로 바꾼다.
+    확인하지 못한 이유는 셋이다. 등록하는 빈 메서드에 조건이 있거나, 그 메서드가 없어졌거나, 생성한 클래스를 확인할 수 없다."""
     noun, top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
     if m.group("cbean"):
         return (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되어 있는지 sbmig가 확인하지 "
@@ -1890,7 +1899,8 @@ def _webxml_unconfirmed_ko(m: re.Match[str]) -> str:
 
 
 def _webxml_changed_ko(m: re.Match[str]) -> str:
-    """버전을 바꾼 라이브러리에서 오는 web.xml 등록의 줄을 한국어로 만든다."""
+    """web.xml에 등록된 클래스가 들어 있는 라이브러리의 버전을 이번 실행이 바꿨다는 인수인계 줄을 한국어로 바꾼다.
+    담당자에게 새 버전에서도 설정과 화면이 동작하는지 확인을 부탁한다. 메이저 버전이 바뀌었으면 그것도 알린다."""
     noun, _top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
     subj = _WEBXML_SUBJECT_KO.get(m.group("kind"), "이")
     out = (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){subj} 쓰는 라이브러리의 버전을 이번 전환에서 "
@@ -1912,10 +1922,12 @@ _CTX_WHY_SRC = re.compile(r"^its source (?P<s>`[^`]+`|\S+) is (?P<w>no project f
 
 
 def _ctx_role_ko(m: re.Match[str]) -> str:
+    """web.xml이 선언한 Spring 컨텍스트가 어느 것인지 쓴다. 서블릿 이름이 있으면 그 서블릿의 것이고, 없으면 루트다."""
     return f"서블릿 {m.group('n')}" if m.group("n") else "루트"
 
 
 def _ctx_why_ko(why: str) -> str:
+    """컨텍스트 파일을 가져올 수 없었던 이유를 한국어로 바꾼다. 모르는 이유는 영어 그대로 반환한다."""
     if why in _CTX_WHY_KO:
         return _CTX_WHY_KO[why]
     m = _CTX_WHY_SRC.match(why)
@@ -1927,6 +1939,8 @@ def _ctx_why_ko(why: str) -> str:
 
 
 def _ctx_head_ko(m: re.Match[str]) -> str:
+    """``_ctx_…_ko`` 함수들이 만드는 문장의 공통 앞부분이다. web.xml이 선언한 Spring 컨텍스트 파일의 위치를 말한다.
+    뒷부분은 그 파일을 결과 프로젝트에 가져왔는지, 못 가져왔으면 왜인지에 따라 함수마다 다르다."""
     return f"web.xml이 {_ctx_role_ko(m)} 컨텍스트로 선언한 위치({m.group('loc')})는"
 
 
@@ -2008,6 +2022,8 @@ def _ctx_missing_ko(m: re.Match[str]) -> str:
 
 
 def _web_resource_part_ko(part: str) -> str:
+    """클래스 폴더로 복사하는 웹 리소스 폴더 하나의 설명을 한국어로 바꾼다. 복사 단계, 대상 폴더, 포함과 제외 패턴이 들어 있다.
+    모르는 모양이면 영어 그대로 반환한다."""
     m = re.match(r"^(?P<d>`[^`]*`) \((?P<b>.+)\)$", part)
     if not m:
         return part
@@ -2045,7 +2061,8 @@ _WEB_RES_WHY_KO = {
 
 
 def _web_resource_left_ko(m: re.Match[str]) -> str:
-    """빌드가 복사하게 하지 못한 war webResource 줄을 한국어로 만든다."""
+    """원래 war 플러그인이 클래스 폴더에 넣던 폴더를 새 빌드가 복사하게 하지 못했다는 인수인계 줄을 한국어로 바꾼다.
+    이유와 함께, 애플리케이션이 그 파일을 읽는다면 담당자가 직접 복사되게 해 달라고 쓴다."""
     why = m.group("why")
     nm = re.match(r"^the directory is not in (?P<x>`[^`]+`) after the restructure$", why)
     pm = re.match(r"^it is declared inside the profile (?P<x>`[^`]+`)$", why)
@@ -2089,7 +2106,8 @@ def _bean_rules_off_ko(m: re.Match[str]) -> str:
 
 
 def _dispatcher_ko(m: re.Match[str]) -> str:
-    """web.xml의 DispatcherServlet 매핑이 /가 아니었다는 줄을 한국어로 만든다."""
+    """web.xml의 DispatcherServlet이 /가 아닌 주소에 매핑되어 있었다는 인수인계 줄을 한국어로 바꾼다.
+    Spring Boot는 /에 매핑하므로, 확장자(``*.do`` 같은)나 경로 앞부분을 쓰던 요청 매핑에서 고칠 것을 알려 준다."""
     out = (f"web.xml의 DispatcherServlet({m.group('n')})은 {m.group('p')}에 매핑되어 있었습니다. Spring Boot의 "
            "DispatcherServlet은 /에 매핑되어 이 요청도 그대로 받습니다.")
     if m.group("e"):
@@ -2106,7 +2124,8 @@ def _dispatcher_ko(m: re.Match[str]) -> str:
 
 
 def _web_xml_at_ko(m: re.Match[str]) -> str:
-    """web.xml을 어떻게 처리했는지 알리는 줄을 한국어로 만든다."""
+    """web.xml이 결과에서 더는 쓰이지 않는다는 인수인계 줄을 한국어로 바꾼다.
+    그 안의 서블릿, 필터, 리스너를 이제 무엇이 등록하는지도 쓴다. 생성한 클래스, Spring Boot, 또는 담당자가 직접 하는 경우다."""
     line, loc = m.group(0), m.group("loc")
     out = (f"{loc} 파일은 참고용으로만 남겨 두었습니다(WAR의 WEB-INF/web.xml로 패키징하지 않습니다)."
            if m.group("w").startswith("is kept") else f"{loc} 파일은 내장 Tomcat이 읽지 않습니다.")
@@ -2161,14 +2180,15 @@ _WEB_RULE_PROPERTY_KO = {
 
 
 def _web_skipped_ko(skipped: str) -> str:
-    """web.xml 요약의 skipped 목록(``이름 (reason), …``)에서 아는 reason을 한국어로 바꾼다."""
+    """web.xml 요약 줄에서 등록하지 않은 선언의 목록(``이름 (reason), …``)을 한국어로 바꾼다. 모르는 이유는 그대로 둔다."""
     for en in sorted(_WEB_RULE_REASON_KO, key=len, reverse=True):
         skipped = skipped.replace(f"({en})", f"({_WEB_RULE_REASON_KO[en]})")
     return skipped
 
 
 def _web_rule_skipped_ko(m: re.Match[str]) -> str:
-    """web.xml 선언을 WebXmlRegistrations에 등록하지 않았다는 줄을 한국어로 만든다."""
+    """web.xml 선언 하나를 생성한 등록 클래스(WebXmlRegistrations)에 넣지 않았다는 인수인계 줄을 한국어로 바꾼다.
+    넣지 않은 이유와, 대신 설정할 프로퍼티를 함께 쓴다."""
     line = m.group(0)
     kind = _WEB_KIND_KO.get(line.split(" ", 2)[1], "선언")
     why = _WEB_RULE_REASON_KO.get(m.group("why"), m.group("why"))
@@ -2187,7 +2207,8 @@ def _web_bad_class_ko(m: re.Match[str]) -> str:
 
 
 def _jndi_ko(m: re.Match[str]) -> str:
-    """JNDI 데이터소스를 내장 Tomcat에서 쓸 수 없다는 줄을 한국어로 만든다."""
+    """JNDI로 받던 데이터소스가 내장 Tomcat에서는 동작하지 않는다는 인수인계 줄을 한국어로 바꾼다.
+    담당자가 대신 할 설정(spring.datasource.*)과, 필요한 starter가 빠졌으면 어느 모듈에 추가할지도 쓴다."""
     out = (f"JNDI 데이터소스 {m.group('b')}({m.group('f')})는 내장 Tomcat에 JNDI가 없어 동작하지 않습니다. 빈을 지우고 "
            "spring.datasource.*를 설정해 주세요(application.properties 참고).")
     if m.group("m"):
@@ -2263,7 +2284,7 @@ def _name_search_version_ko(m: re.Match[str]) -> str:
 
 
 def _web_resources_ko(m: re.Match[str]) -> str:
-    """war webResources를 빌드가 클래스에 복사하게 했다는 줄을 한국어로 만든다."""
+    """원래 war 플러그인(webResources)이 클래스 폴더에 넣던 폴더를 이제 모듈의 빌드가 복사한다는 줄을 한국어로 바꾼다."""
     found = re.findall(r"`[^`]*` \([^()]*\)", m.group("items"))
     parts = ", ".join(_web_resource_part_ko(x) for x in found) if found else m.group("items")
     return (f"{m.group('pom')}의 maven-war-plugin webResources가 WEB-INF/classes에 복사하던 폴더는 이제 "
@@ -2277,16 +2298,19 @@ _STRUTS1_FAMILY_KO = {"code": "코드", "wiring": "설정 연결", "build": "빌
 
 
 def _struts1_fams_ko(text: str) -> str:
+    """Struts 1 프로젝트로 본 근거의 종류 목록을 한국어로 바꾼다."""
     return ", ".join(_STRUTS1_FAMILY_KO.get(f.strip(), f.strip()) for f in text.split(","))
 
 
 def _struts1_counts_ko(m: re.Match[str]) -> str:
+    """프로젝트가 Struts 1을 얼마나 쓰는지(Action, 폼, JSP, 설정 파일의 개수)를 한국어로 쓴다."""
     return (f"Action 클래스 {m.group('a')}개, ActionForm 클래스 {m.group('f')}개, JSP {m.group('jt')}개 중 "
             f"{m.group('js')}개가 Struts 태그 사용, struts-config 파일 {m.group('c')}개에 action 매핑 {m.group('m')}개와 "
             f"form-bean {m.group('fb')}개, java 파일 {m.group('xt')}개 중 {m.group('xs')}개가 Struts 1 사용")
 
 
 def _struts1_head_ko(m: re.Match[str]) -> str:
+    """Struts 1 안내의 첫 문장이다. 변환을 거절했는지, 설정 때문에 멈추지 않고 진행했는지를 말한다."""
     return ("Struts 1 프로젝트라 변환하지 않았습니다." if m.group("shead") == "not converted" else
             "Struts 1 프로젝트입니다. intake.struts1_policy: continue 설정이라 이 검사는 실행을 멈추지 않았습니다"
             "(권장하지 않습니다).")
@@ -2330,6 +2354,7 @@ _FLOOR_WHY_KO = ((re.compile(r"; a <profile> sets (\$\{[^}]*\})\)"), r"; 프로�
 
 
 def _floor_items_ko(text: str) -> str:
+    """지원하는 버전보다 낮은 프레임워크를 찾은 위치와 근거의 목록을 한국어로 바꾼다."""
     # 부모에서 온 항목의 위치는 그것을 물려받은 pom이다
     text = _FLOOR_PARENT_RE.sub(lambda m: f"(`{m.group(1)}`의 부모 pom)", text)
     for rx, ko in _FLOOR_WHY_KO:
@@ -2466,13 +2491,16 @@ def _norm_list_ko(text: str) -> str:
 
 
 def _uncompiled_ko(err: str, n: str, k: str | None = None) -> str:
+    """올린 프로젝트가 여기서 컴파일되지 않아 클래스 비교 없이 소스를 옮겼다는 문장을 만든다.
+    ``err``는 첫 오류, ``n``은 옮긴 소스 수, ``k``는 이제 산출물에 넣지 않는 소스 복사본 수다. ``k``가 없으면 그 말은 빠진다."""
     held = f" 원래 산출물에 이 소스의 사본으로 들어 있던 `.java` 파일 {k}개는 이제 산출물에 넣지 않습니다." if k else ""
     return (f"올린 프로젝트가 여기서 컴파일되지 않았습니다(첫 오류: {err}). 그래서 소스 파일 {n}개는 컴파일러의 소스 "
             f"폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다.{held} 산출물의 다른 파일은 모두 같습니다.")
 
 
 def uncompiled_text_ko(rec: dict) -> str:
-    """원래 빌드가 컴파일하지 못해 소스 폴더 기준으로 옮긴 사실을 보고서의 한국어 문장으로 만든다."""
+    """「모듈 밖 폴더 정리」 절에 넣을, 원래 빌드가 컴파일되지 않아 소스 폴더 기준으로 옮겼다는 한국어 문장을 만든다.
+    ``rec``은 정리 단계의 기록이다. 영어 문장을 만든 뒤 번역하고, 모양이 맞지 않으면 영어 문장을 그대로 반환한다."""
     from sbmig.restructure.normalize import uncompiled_text
     m = re.match(rf"^The project as uploaded did not compile here \(first error: (?P<e>{_NORM_CS})\), so its "
                  r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not "
@@ -2481,11 +2509,13 @@ def uncompiled_text_ko(rec: dict) -> str:
 
 
 def _norm_uncompiled_ko(m: re.Match[str]) -> str:
+    """원래 빌드가 컴파일되지 않았다는 인수인계 줄을 한국어로 바꾼다. 옮긴 소스 이름이 있으면 뒤에 붙인다."""
     text = _uncompiled_ko(m.group("e"), m.group("n"), m.group("k"))
     return text + (f" 옮긴 소스: {_norm_list_ko(m.group('files'))}." if m.group("files") else "")
 
 
 def _norm_label_ko(label: str) -> str:
+    """pom에서 지운 플러그인 실행(execution)의 이름, 플러그인, 단계를 한국어로 쓴다. 모르는 모양은 그대로 반환한다."""
     m = _NORM_LABEL.match(label)
     if not m:
         return label
@@ -2504,6 +2534,7 @@ def norm_task_ko(task: str) -> str:
 
 
 def _norm_tasks_ko(text: str) -> str:
+    """antrun 작업 여러 개의 목록을 한국어로 바꾼다. 앞의 몇 개만 나열한 목록이나 개수만 있는 것도 받는다."""
     m = _NORM_TASKS.match(text)
     if m:
         return f"작업 {m.group('n')}개(앞의 {m.group('k')}개: {_norm_tasks_ko(m.group('l'))})"
@@ -2514,6 +2545,7 @@ def _norm_tasks_ko(text: str) -> str:
 
 
 def _norm_props_ko(text: str) -> str:
+    """pom 속성 목록에서 개수를 말하는 영어를 한국어로 바꾼다. 이름만 나열한 목록은 그대로 반환한다."""
     m = re.match(r"^(?P<n>\d+) properties, the first (?P<k>\d+): (?P<l>.+)$", text)
     if m:
         return f"속성 {m.group('n')}개(앞의 {m.group('k')}개: {m.group('l')})"
@@ -2531,6 +2563,9 @@ def norm_did_ko(did: str) -> str:
 
 
 def _norm_done_ko(m: re.Match[str]) -> str:
+    """모듈 밖 폴더에서 가져오던 파일을 이관 전에 모듈 안으로 옮겼다는 인수인계 줄을 한국어로 바꾼다.
+    옮긴 구조로 원래 산출물을 다시 만들어 똑같았다는 확인 결과와, 그 파일들이 최종 결과의 어디에 있는지를 쓴다.
+    업그레이드가 지웠거나 결과에서 찾지 못한 파일이 있으면 그 수도 쓴다."""
     many = re.match(r"^from (?P<k>\d+) upload folders, listed in the section \"Layout normalisation\"$", m.group("items"))
     froms = (f"폴더 {many.group('k')}곳에서. 목록은 「모듈 밖 폴더 정리」 절에 적었습니다" if many else
              ", ".join(f"{x.group('a')}에서 {x.group('n')}개" for x in _NORM_FROM.finditer(m.group("items"))))
@@ -2552,6 +2587,7 @@ def _norm_done_ko(m: re.Match[str]) -> str:
 
 
 def _norm_compile_ko(m: re.Match[str]) -> str:
+    """모듈 밖의 소스를 컴파일하던 플러그인 실행을 pom에서 지웠다는 인수인계 줄을 한국어로 바꾼다."""
     out = (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖에서 소스를 읽던 실행을 지웠습니다. 지운 실행: "
            f"{_norm_label_ko(m.group('label'))}, 하던 일: {norm_did_ko(m.group('did'))}. 이제 Maven 표준 빌드가 모듈의 "
            "`src/main/java`를 컴파일합니다.")
@@ -2561,6 +2597,7 @@ def _norm_compile_ko(m: re.Match[str]) -> str:
 
 
 def _norm_antrun_ko(m: re.Match[str]) -> str:
+    """모듈 밖의 파일을 가져오던 antrun 실행을 pom에서 지웠다는 인수인계 줄을 한국어로 바꾼다."""
     out = (f"올린 프로젝트의 {m.group('p')}에서 모듈 밖에서 파일을 읽던 실행을 지웠습니다. 지운 실행: "
            f"{_norm_label_ko(m.group('label'))}. 다음 작업이 모듈 밖에서 가져오던 파일은 이제 Maven 표준 빌드가 모듈의 "
            f"표준 폴더에서 가져옵니다: {_norm_tasks_ko(m.group('tasks'))}.")
@@ -2570,6 +2607,8 @@ def _norm_antrun_ko(m: re.Match[str]) -> str:
 
 
 def _norm_why_ko(why: str) -> str:
+    """모듈 밖 폴더의 파일을 모듈로 옮기지 않았거나 옮겼다가 되돌린 이유를 한국어로 바꾼다.
+    담당자가 고칠 수 있는 이유면 무엇을 하고 다시 실행할지도 쓴다. 문장 끝의 마침표는 호출하는 쪽이 붙인다."""
     m = re.match(r"^two modules build from folders outside themselves \((?P<l>.+)\); one module at a time is "
                  r"normalised$", why)
     if m:
@@ -2743,11 +2782,13 @@ def _norm_why_ko(why: str) -> str:
 
 
 def _norm_undone_ko(m: re.Match[str]) -> str:
+    """모듈 밖 폴더의 파일을 옮겨 봤지만 되돌리고 올린 구조로 이관했다는 인수인계 줄을 한국어로 바꾼다."""
     return (f"{m.group('m')} 모듈은 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만 모두 "
             f"되돌렸습니다. {_norm_why_ko(m.group('why'))}. 이관은 올린 구조 그대로 진행했습니다.")
 
 
 def _norm_refused_ko(m: re.Match[str]) -> str:
+    """모듈 밖 폴더의 파일을 옮기지 않기로 했다는 인수인계 줄을 이유와 함께 한국어로 바꾼다."""
     who = f"{m.group('m')} 모듈은" if m.group("m") else "한 모듈이"
     return (f"{who} 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들은 옮기지 않았습니다. "
             f"{_norm_why_ko(m.group('why'))}.")
@@ -4568,6 +4609,8 @@ UPGRADE_UNAVAILABLE_LEAD_KO = ("이 서버의 설정으로는 이 프로젝트�
 
 
 def _with_unavailable_lead(tmpl: Union[str, Callable[[re.Match[str]], str]]) -> Callable[[re.Match[str]], str]:
+    """업그레이드를 쓸 수 없다는 줄의 번역 앞에 운영 담당자에게 전달해 달라는 문장을 붙이는 번역 함수를 만든다.
+    ``tmpl``은 패턴 표에 있던 원래 번역(문자열 또는 함수)이다."""
     def ko(m: re.Match[str]) -> str:
         detail = m.expand(tmpl) if isinstance(tmpl, str) else tmpl(m)
         return f"{UPGRADE_UNAVAILABLE_LEAD_KO} {detail}"
@@ -4618,6 +4661,9 @@ def _kept_parts_ko(parts: str) -> list[str] | None:
 
 
 def _kept_library_ko(m: re.Match[str]) -> str:
+    """사내 프레임워크가 쓰는 라이브러리라서 바꾸지 않고 그대로 둔다는 줄을 한국어로 바꾼다.
+    Spring 6에서 없어진 연결 클래스를 프로젝트가 직접 쓰면 그 파일을 나열하고 그 Bean만 바꿔 달라고 쓴다.
+    파일 목록의 모양을 알 수 없으면 영어 줄을 그대로 반환한다."""
     fw = m.group("fw")
     who = "사내 프레임워크" if fw == "in-house" else f"{fw} 프레임워크"
     lib = f"{m.group('label')}(`{m.group('group')}`)" if m.group("group") else m.group("label")

@@ -69,7 +69,7 @@ _MISSING_RECIPE_RE = re.compile(r"(?i)(recipe(?:s|\(s\))? (?:were )?not found|co
                                 r"unknown recipe|recipe\s+\S+\s+(?:does not exist|not found))")
 _PARENT_UNRESOLVABLE_RE = re.compile(r"(?i)non-resolvable parent|parent pom|failed to read artifact descriptor")
 # 레시피 실행 방식(RewriteResult.rung)을 인수인계 줄에 쓸 말. 첫 방식(forked)이 아니면 뒤 단계에서 성공한 것이다
-# Rung names: `sbmig/rewrite/runner.py`, contract docs/INTERFACES.md "v2.1z-cr".
+# 실행 방식의 이름은 `sbmig/rewrite/runner.py`가 정한다
 REWRITE_RUNG_WORDS = {
     "forked": "the forked run",
     "tolerant": "compile errors tolerated",
@@ -301,7 +301,8 @@ PROFILE_SKIPPED_LINE = "poms left out of the generated root ({poms}): {why}; the
 
 
 def generated_root_line(path: str, plan: Any) -> str:
-    """생성한 루트 pom을 알리는 인수인계 줄을 계획에서 만든다."""
+    """루트 pom이 없는 프로젝트에 sbmig가 루트 pom을 만들어 넣었다고 알리는 인수인계 줄을 만든다.
+    만든 이유, 묶은 모듈, 묶지 않고 뺀 pom을 한 줄에 쓴다."""
     msg = (f"no aggregator pom: sbmig generated {path} ({plan.artifact_id}, modules {', '.join(plan.modules)}) — "
            f"{plan.reason}")
     # 프로필 목록을 치우는 계획에서는 끝의 줄이 끝에 참인 것을 말한다. 이 줄은 맺음 문장을 쓰지 않는다
@@ -1164,6 +1165,7 @@ class Orchestrator:
         self.step_remediation(report)
 
     def _note_inline_remediation(self, report: RunReport, stop_after: Phase | None, dry_run: bool) -> None:
+        """이관 뒤 취약점 조치를 켰는데 엔진이 inline이라 실행하지 못했다는 것을 보고서와 저널에 남긴다."""
         # 이관 뒤 취약점 조치는 그래프 엔진에서만 이어서 실행한다
         # inline 엔진에서는 그래프였다면 실행했을 때만 건너뛰었다고 한 줄 남긴다
         rem = getattr(self.cfg, "remediation", None)
@@ -1686,7 +1688,8 @@ class Orchestrator:
             return webxml_left.unknown()
 
     def _framework_name(self) -> str:
-        """화면과 보고서에 쓰는 사내 프레임워크 이름을 반환한다. 설정하지 않았으면 빈 문자열이다."""
+        """화면과 보고서에 쓰는 사내 프레임워크 이름을 설정에서 읽는다.
+        설정하지 않았으면 빈 문자열이다. 이름이 없으면 프레임워크 전환과 업그레이드를 쓸 수 없다."""
         fcfg = getattr(self.cfg, "framework", None)
         try:
             return str(fcfg.display_name() or "") if fcfg is not None else ""
@@ -2024,7 +2027,9 @@ class Orchestrator:
         return True
 
     def _convert_left_out(self, names_from: str) -> list[str]:
-        """전환 이름을 최상위 pom에서 가져왔으면 pom만 있어 뺀 최상위 pom 목록을 반환한다. 아니면 빈 목록이다."""
+        """루트 pom이 없는 프로젝트를 전환할 때, 폴더에 pom만 있어서 대상에서 뺀 최상위 pom 목록을 반환한다.
+        ``names_from``은 전환할 프로젝트 이름을 어디서 얻었는지다. 최상위 pom에서 얻지 않았으면 찾지 않고 빈 목록을 반환한다.
+        찾아도 뺀 pom이 없거나 읽지 못하면 역시 빈 목록이다."""
         from sbmig.loop import convert as cv
         if not str(names_from).startswith(cv.TOP_POM_SOURCE):
             return []
@@ -2182,7 +2187,8 @@ class Orchestrator:
         return [" ".join(scrub_text(str(n), self.cfg).split())[:300] for n in list(notes)[:20]]
 
     def _upgrade_unavailable_cause(self) -> str:
-        """업그레이드를 쓸 수 없는 진짜 이유를 설정 이름으로 반환한다. 쓸 수 있으면 빈 문자열이다."""
+        """프레임워크 업그레이드를 쓸 수 없을 때 어느 설정 때문인지 반환한다. 쓸 수 있으면 빈 문자열이다.
+        기본 처리 방법 대신 reduced로 실행한 이유를 저널과 로그에 남길 때 쓴다."""
         ucfg = getattr(self.cfg, "upgrade", None)
         if ucfg is None or not bool(getattr(ucfg, "enabled", False)):
             return "upgrade.enabled is false"
@@ -2805,7 +2811,8 @@ class Orchestrator:
         loop.edit_guard = left_out_pom_guard(poms, loop.edit_guard)
 
     def _left_out_refusal(self, changed: list[str]) -> str:
-        """바뀐 경로 가운데 이번 실행에서 뺀 pom이 있으면 거부 문장을, 없으면 빈 문자열을 반환한다."""
+        """구조 검토의 수정이 이번 실행에서 뺀 pom을 건드렸는지 확인한다. 빌드에 쓰지 않는 pom은 받은 그대로 둬야 한다.
+        건드렸으면 거부 문장을 반환하고, 호출하는 쪽은 그 수정을 모두 버린다. 아니면 빈 문자열이다."""
         from .fixloop import _status_paths, left_out_pom_guard
         poms = list(getattr(self, "_unreadable_left_out", None) or [])
         if not poms:
@@ -3470,6 +3477,8 @@ class Orchestrator:
             return self._step_analyze(report, stop_after)
 
     def _step_analyze(self, report: RunReport, stop_after: Phase | None) -> bool:
+        """``step_analyze``의 본문이다. 정규화가 폴더를 옮긴 뒤에는 이 메서드로 다시 분석한다.
+        False면 실행이 여기서 끝난다. 거절했거나, 중단했거나, ``stop_after``가 analyze일 때다."""
         t = self.clock()
         if self._pre_analyze is None:      # 정규화 뒤 다시 분석할 때 이 상태로 되돌린다
             self._pre_analyze = report.model_copy(deep=True)
@@ -3923,6 +3932,9 @@ class Orchestrator:
 
     def _step_plan(self, report: RunReport, stop_after: Phase | None,
                    dry_run: bool) -> list[tuple[Phase, list[tuple[int, PlanStep]]]] | None:
+        """``step_plan``의 본문이다. 정규화 뒤에 다시 분석했으면 계획도 이 메서드로 다시 세운다.
+        실행할 단계 묶음을 순서대로 반환한다. None이면 단계를 실행하지 않고 끝낸다.
+        ``stop_after``가 계획까지이거나, 정규화 뒤의 재분석에서 실행이 끝났을 때다."""
         profile = self.profile
         assert profile is not None
         t = self.clock()
@@ -4047,7 +4059,9 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ 지원 종료 라이브러리 마무리
     def _completion_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
-        """이 실행이 라이브러리 마무리를 하지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+        """빌드 뒤에 지원 종료 라이브러리의 남은 흔적을 마무리할 실행인지 정한다.
+        끝까지 간 전체 이관이고 최종 빌드가 통과했을 때만 한다. 이때 빈 문자열을 반환한다.
+        아니면 하지 않는 이유를 짧은 코드로 반환한다.
 
         docs/INTERFACES.md "v2.1z-cs": flow `full`, not a dry run, a plan of scope `full` (a reduced or an
         upgraded framework run is not one), no `--stop-after`, not aborted, every planned final build passed and
@@ -4115,6 +4129,9 @@ class Orchestrator:
             self._timed("library_completion", t0)
 
     def _library_completion_run(self, report: RunReport, libs: list[str], cc: Any) -> None:
+        """``_library_completion``의 본문이다. 라이브러리마다 남은 흔적을 찾고, 있으면 LLM 수정과 재빌드로 없앤다.
+        고칠 흔적이 없는 라이브러리는 기록하지 않는다. 흔적 검사를 끝까지 하지 못하면 고치지 않고 건너뛴다.
+        무엇이 남았는지 모르기 때문이다. 건너뛴 이유도 라이브러리마다 기록한다."""
         from sbmig.analyze.leftovers import actionable, load_rules, scan_leftovers
 
         rules = load_rules(self.cfg)
@@ -4233,7 +4250,8 @@ class Orchestrator:
                 f.notes.append(note)
 
     def _kept_only_keys(self) -> set[str]:
-        """이관한 빌드 밖에 남겨 둔 as-is pom에만 선언된 g:a 집합을 반환한다. 남긴 pom이 없으면 빈 집합이다."""
+        """이관한 빌드 밖에 남겨 둔 as-is pom에만 선언된 g:a 집합을 반환한다.
+        이관한 빌드가 쓰지 않은 라이브러리라서, 권고와 흔적 검사에서 뺄 때 쓴다. 그런 라이브러리가 없으면 빈 집합이다."""
         outside = getattr(self.ws, "is_outside_build", None)
         if not callable(outside) or not getattr(self.ws, "outside_build", None) or self.profile is None:
             return set()
@@ -4242,7 +4260,7 @@ class Orchestrator:
             d.key for pi in poms if not outside(pi.path) for d in (pi.dependencies or [])}
 
     def _asis_maps(self, report: RunReport) -> dict[str, Any]:
-        """흔적 검사에 넘길 변환 전 사실(설정 키 이름, pom의 g:a)을 권고별로 모은다.
+        """흔적 검사에 넘길 변환 전 정보(설정 키 이름, pom의 g:a)을 권고별로 모은다.
         재구성이 이관한 빌드 밖에 남겨 둔 pom에만 있던 g:a는 넣지 않는다. 그 pom은 이관한 빌드가 아니다."""
         found = list(report.advisories or [])
         kept = self._kept_only_keys()
@@ -4398,7 +4416,9 @@ class Orchestrator:
         return eng
 
     def _completion_llm_off(self) -> str:
-        """마무리에서 LLM을 쓸 수 없는 이유를 반환한다. 쓸 수 있으면 빈 문자열이다."""
+        """라이브러리 마무리에서 LLM을 쓸 수 없는 이유를 반환한다.
+        수정 루프에서 이미 LLM 연결이나 설정이 실패했거나, 수정기가 스크립트를 만들지 못하는 경우다.
+        둘 다 아니면 빈 문자열이다. LLM 예산이 남았는지는 여기서 확인하지 않는다."""
         loop = self.loop
         if loop is not None and (loop.llm_unavailable or loop.llm_config_error):
             return "llm-unavailable"
@@ -4630,6 +4650,7 @@ class Orchestrator:
             return False
 
     def _port_last_line(self, report: RunReport, info: Any, outcome: Any) -> None:
+        """옮겨 쓰기를 반영했다는 인수인계 줄을 맨 끝으로 옮긴다. 먼저 넣어 둔 같은 줄은 지워 한 번만 나오게 한다."""
         from sbmig.loop import convert as cv
         module = str(getattr(info, "own_module", "") or "") or str(outcome.module or "")
         line = cv.port_applied_line(outcome, module)
@@ -4639,6 +4660,7 @@ class Orchestrator:
         lines.append(line)
 
     def _port_line(self, report: RunReport, line: str) -> None:
+        """옮겨 쓰기의 인수인계 줄을 추가한다. 같은 줄이 있으면 그대로 둔다."""
         if line not in report.manual_followups:
             report.manual_followups.append(line)
 
@@ -4770,6 +4792,8 @@ class Orchestrator:
 
     def _bean_java_app_classes(self) -> list[str]:
         """이번 실행이 만든 애플리케이션 클래스 가운데 지금 ``@ImportResource``로 XML을 불러오는 것의 경로를 반환한다.
+        XML 빈 정의를 Java로 옮기는 단계가 이 클래스에서 시작해 옮길 XML을 찾는다.
+        링크이거나, 너무 크거나, 읽지 못한 파일은 뺀다. 빈 목록이면 시작할 클래스가 없으므로 그 단계를 하지 않는다.
 
         docs/INTERFACES.md "v2.1z-dv" part 1: the candidates are the flows' own records (`_bean_java_note_apps`:
         the upgrade's written `.java` edits holding `@ImportResource`, the restructure's generated `.java` files,
@@ -4824,7 +4848,9 @@ class Orchestrator:
                             default_model=self.cfg.llm.model)
 
     def _bean_java_pinned(self) -> dict[str, set[str]]:
-        """업그레이드와 전환이 XML에 남겼다고 알린 빈을 XML 경로마다 반환한다. 없으면 빈 dict다.
+        """앞 단계가 "XML에 남겼다"거나 "XML에서 지우라"고 안내한 빈의 이름을 XML 경로별로 모은다.
+        업그레이드, 전환, 재구성의 기록에서 모은다. XML 빈 정의를 Java로 옮기는 단계는 이 빈을 옮기지 않는다.
+        옮기면 안내가 가리키는 빈이 그 XML에 없게 된다. 그런 빈이 없으면 빈 dict다.
 
         docs/INTERFACES.md "v2.1z-dv" (follow-up 2): the full item list `upgrade/items.json` (the record's `items`
         are capped), else `report.upgrade.items`, read by `upgrade.bean_java_pinned`; plus the conversion's kept
@@ -5060,7 +5086,9 @@ class Orchestrator:
     TIDY_CAPTURE_FILE = "depmgmt-final.json"
 
     def _tidy_not_for(self, report: RunReport, stop_after: Phase | None) -> str:
-        """이 실행이 빌드 뒤 버전 정리를 하지 않는 이유를 반환한다. 해야 하면 빈 문자열이다.
+        """빌드 뒤에 버전 정리(부모 체인이 관리하는 버전을 pom에서 지우는 일)를 할 실행인지 정한다.
+        최종 빌드가 통과한 전체 이관이나 프레임워크 업그레이드에서만 한다. 이때 빈 문자열을 반환한다.
+        아니면 하지 않는 이유를 짧은 코드로 반환한다.
 
         Point 1 of docs/INTERFACES.md "v2.1z-cq": flow `full`, not a dry run, a plan of scope `full` (a
         `convert` run is one) or the framework way `upgrade` whose step was applied, no `--stop-after`, not
@@ -5315,7 +5343,8 @@ class Orchestrator:
             raise _TidyUnconfirmed(sorted(bad), why)
 
     def _tidy_targets(self) -> list[str]:
-        """최종 빌드 단계의 빌드 대상 폴더를 검증 단계 순서대로 반환한다. 모두 루트면 빈 목록이다."""
+        """최종 빌드가 서비스 폴더마다 따로 실행되면 그 폴더를 실행 순서대로 반환한다.
+        버전 정리가 관리 버전을 어느 폴더에서 캡처할지 정할 때 쓴다. 빈 목록이면 루트에서 한 번만 캡처한다."""
         out: list[str] = []
         for st in self._verify_steps():
             t = (st.target or "").strip().strip("/")
@@ -5390,7 +5419,10 @@ class Orchestrator:
         return data or None
 
     def _tidy_stop_reason(self) -> str:
-        """멈춤 요청이나 시간 예산 때문에 정리를 계속하면 안 되면 그 이유(``stopped``, ``time-budget``)를 반환한다."""
+        """빌드가 통과한 뒤의 추가 작업(버전 정리, 라이브러리 마무리, 옮겨 쓰기)을 여기서 멈춰야 하는지 확인한다.
+        사용자가 멈추라고 했거나 그 요청이 있는지 확인하지 못하면 ``stopped``를 반환한다.
+        실행 시간 예산을 넘었으면 ``time-budget``을 반환한다.
+        빈 문자열이면 계속해도 된다."""
         fn = getattr(self.ws, "stop_requested", None)
         try:
             if callable(fn) and fn():
@@ -5418,7 +5450,8 @@ class Orchestrator:
         return bool(results), results
 
     def _tidy_confirm(self, report: RunReport, results: list[BuildResult]) -> None:
-        """통과한 정리 빌드를 결과 트리를 확인한 빌드로 둔다."""
+        """버전 정리 뒤의 빌드가 통과했으면 그 결과를 실행의 최종 빌드로 바꾼다.
+        정리로 pom이 달라졌으므로, 보고서는 정리한 프로젝트를 빌드한 결과를 보여 줘야 한다."""
         snap, base, _ = self._tidy_state
         self._tidy_state = (snap, base, True)
         self._verify_results = list(results)
@@ -5642,7 +5675,8 @@ class Orchestrator:
         return self._remediation_unlisted(), []
 
     def _remediation_unlisted(self) -> list[str]:
-        """어떤 ``<modules>``에도 들어 있지 않은 pom의 폴더 목록을 반환한다. pom을 읽을 수 없으면 빈 목록이다."""
+        """루트 pom이 없는 프로젝트에서 취약점 조치가 따로 빌드할 폴더를 정한다. 다른 pom의 모듈이 아닌 pom의 폴더다.
+        루트를 묶는 계획을 얻지 못했을 때 쓴다. 그런 pom이 없거나 읽지 못하면 빈 목록이고, 취약점 조치는 루트에서 빌드한다."""
         try:
             from sbmig.analyze.pom_parser import parse_poms
             poms, _ = parse_poms(self.ws)
@@ -5934,7 +5968,8 @@ class Orchestrator:
         return limit
 
     def _packaging_evidence(self, report: RunReport) -> list[str]:
-        """auto 방식에서 비교를 하게 만드는 근거를 올린 pom과 분석 플래그에서 찾아 반환한다."""
+        """원래 산출물과 결과 산출물을 비교해야 할 만큼 폴더 구조가 특이한지, 올린 pom과 분석 플래그에서 근거를 찾는다.
+        읽지 못한 pom은 근거로 세지 않는다. 빈 목록이면 근거를 찾지 못한 것이고, 설정이 auto면 비교를 건너뛴다."""
         from sbmig.analyze.packaged import layout_evidence
         from sbmig.analyze.pom_parser import find_pom_files
         return layout_evidence(self.ws.root, find_pom_files(self.ws), list(report.flags))
@@ -6508,6 +6543,8 @@ class Orchestrator:
         return out, note
 
     def _packaging_record(self, report: RunReport, rec: PackagingCheck) -> None:
+        """원래 산출물과 결과 산출물을 비교한 기록을 보고서, 저널, 로그에 남긴다.
+        결과에서 빠진 파일이 있으면(``missing``) 플래그도 붙인다."""
         from sbmig.analyze.packaged import FLAG, SKIP_NOT_FINISHED
         if rec.state == "skipped" and not rec.why:
             rec = rec.model_copy(update={"why": SKIP_NOT_FINISHED})   # 비교 단계에 닿지 못한 기록이다
@@ -6854,7 +6891,8 @@ class Orchestrator:
 
     @classmethod
     def rewrite_tried_clause(cls, res: Any) -> str:
-        """방식을 둘 이상 시도했으면 인수인계 줄의 원인 뒤에 붙일 한 구절을 반환한다. 아니면 빈 문자열이다.
+        """OpenRewrite 변환이 실패했을 때 어떤 실행 방식들을 시도했는지 인수인계 줄에 덧붙일 구절을 만든다.
+        시도한 방식이 두 가지보다 적으면 빈 문자열이고, 덧붙이지 않는다.
 
         Shape: `; tried: the forked run, compile errors tolerated, runNoFork with the project's own modules staged`
         (`REWRITE_RUNG_WORDS`, unknown names as they are). Contract docs/INTERFACES.md "v2.1z-cr"."""
@@ -6947,6 +6985,7 @@ class Orchestrator:
         return "; ".join(f"{p}: {', '.join(vs)}" for p, vs in unresolved.items())
 
     def _run_rewrite_once(self, runner: Any, step: PlanStep) -> Any:
+        """변환 단계의 OpenRewrite 레시피를 한 번 실행하고 실행기의 결과를 반환한다. 재시도는 호출하는 쪽이 정한다."""
         # 형제 모듈은 aggregator 루트에서 실행해야 의존성이 해석된다. 그래서 reactor 인자를 만든다
         from .fixloop import build_target_args
         module, reactor_args = build_target_args(self.profile, step.target)
@@ -9172,7 +9211,9 @@ class Orchestrator:
                    for e in errs)
 
     def _finalize_code_changes(self, report: RunReport) -> None:
-        """자동 변환 뒤에 고친 파일 목록(``report.code_changes``)을 채운다. 시작점이 없으면 빈 목록으로 둔다.
+        """자동 변환 뒤에 수정 단계들이 고친 파일 목록(``report.code_changes``)을 채운다. 보고서의 코드 변경 화면이 쓴다.
+        고친 파일이 없거나, 비교할 시작 커밋이 없거나(dry-run 등), 비교에 실패하면 빈 목록이다.
+        목록을 만들지 못해도 보고서는 나온다.
 
         The base is the commit `_mark_change_base` took."""
         base = "" if self._dry_run else (getattr(self, "_change_base", "") or "")

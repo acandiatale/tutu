@@ -28,7 +28,9 @@ _GIT_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 
 
 def entries_of(report: Any) -> list[Any]:
-    """보고서의 오류 목록(``error_entries``)을 리스트로 반환한다. 없으면 빈 리스트를 반환한다."""
+    """이번 실행에서 만난 빌드 오류와 그 오류를 고치려 한 시도의 기록(``error_entries``)을 반환한다.
+    보고서가 고친 오류, 남은 오류, 파일별 수정 내용을 이 기록에서 읽는다.
+    빈 목록이 빌드가 통과했다는 뜻은 아니다. 빌드 전에 멈춘 실행이나 이 기록이 없는 이전 보고서도 빈 목록이다."""
     return list(getattr(report, "error_entries", None) or [])
 
 

@@ -45,7 +45,8 @@ def normalize_file(path: Optional[str]) -> Optional[str]:
 
 
 def posix_path(path: Optional[str]) -> str:
-    """경로 구분자를 '/'로 통일하고 앞의 './'를 제거한다. 값이 없으면 빈 문자열을 반환한다."""
+    """경로 구분자를 '/'로 통일하고 앞의 './'를 제거한다. 같은 파일이 표기 차이로 다른 차단 키가 되지 않게 한다.
+    경로가 없는 오류면 빈 문자열이다."""
     p = (path or "").replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
@@ -96,8 +97,9 @@ class BlockedRegistry:
         return p
 
     def key(self, e: BuildError) -> Key:
-        """차단 목록에서 오류를 찾을 키(L1 서명, 현재 파일 경로)를 만든다.
-        모듈이나 아티팩트 오류는 파일 경로가 빈 문자열이다."""
+        """차단 목록에서 오류를 찾을 키(L1 서명, 파일 경로)를 만든다. 이미 차단한 오류인지 이 키로 확인한다.
+        재구성이 옮긴 파일이면 지금 경로를 쓴다. 옮기기 전에 차단한 오류도 같은 키로 찾는다.
+        의존성이나 모듈처럼 파일에 속하지 않는 오류는 경로가 빈 문자열이다. 서명만으로 찾는다."""
         sig = e.signature or f"{e.kind.value}|{e.message}"
         if e.kind in FILE_KINDS and e.file:
             return sig, self.canonical_file(e.file)
@@ -205,6 +207,8 @@ class BlockedRegistry:
         return item, True
 
     def _merge(self, item: BlockedItem, errs: list[BuildError], keys: list[Key]) -> None:
+        """이미 차단한 항목에 같은 이유로 다시 막힌 오류를 합친다. 항목을 새로 만들지 않는다.
+        서명, 파일 위치, 오류 원문은 아직 없는 것만 더한다. 오류 원문은 ``MAX_ERRORS``개까지만 둔다."""
         for e, k in zip(errs, keys):
             if k not in self._by_key:
                 self._by_key[k] = item.id
@@ -429,6 +433,8 @@ def fill_via(items: Iterable[BlockedItem], inventory: Iterable[Any], cfg=None) -
 
 
 def _in_house_groups(cfg) -> list[str]:
+    """설정의 사내 아티팩트(부모, 필수, 선택)에서 groupId를 모은다. 어떤 라이브러리가 사내 것인지 판단하는 기준이다.
+    설정에 사내 아티팩트가 없거나 읽지 못하면 빈 목록이다. 그러면 이 기준으로는 어떤 라이브러리도 사내 것으로 보지 않는다."""
     arts = getattr(cfg, "artifacts", None) if cfg is not None else None
     if arts is None:
         return []

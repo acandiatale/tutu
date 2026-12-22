@@ -210,6 +210,9 @@ def _tags(v: Any) -> list[str]:
 
 
 def _from_yml(f: Path) -> list[FleetProject]:
+    """YAML 매니페스트의 ``projects`` 목록을 읽어 이관할 프로젝트 목록으로 바꾼다.
+    항목은 경로 문자열 하나이거나 ``name``, ``input``, ``configs``, ``overrides``, ``tags``를 담은 dict다.
+    상대 경로는 매니페스트 파일의 폴더를 기준으로 한다. ``input``이 없거나 형식이 틀리면 ``ManifestError``를 던진다."""
     data = yaml.safe_load(read_text_any(f)) or {}
     items = data.get("projects") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -240,6 +243,9 @@ def _from_yml(f: Path) -> list[FleetProject]:
 
 
 def _from_csv(f: Path) -> list[FleetProject]:
+    """머리글이 ``name,input,tags``인 CSV 매니페스트를 읽어 이관할 프로젝트 목록으로 바꾼다.
+    빈 행은 건너뛴다. 값은 있는데 ``input``이 없는 행이 있으면 ``ManifestError``를 던진다.
+    이름이 없으면 경로에서 이름을 만든다."""
     out = []
     rows = list(csv.DictReader(io.StringIO(read_text_any(f), newline="")))
     for i, row in enumerate(rows):

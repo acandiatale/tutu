@@ -119,6 +119,7 @@ def _safe(root: Path, rel: str, *, exist: bool) -> Path | None:
 
 
 def _read(root: Path, rel: str, limit: int = MAX_JAVA_BYTES) -> bytes | None:
+    """루트 안의 일반 파일을 읽는다. 안전하지 않은 경로거나, ``limit``보다 크거나, 읽지 못하면 None이다."""
     path = _safe(root, rel, exist=True)
     if path is None:
         return None
@@ -147,12 +148,15 @@ class _Writes:
     """한 번의 쓰기에서 만든 파일과 폴더, 바꾼 파일을 기억했다가 되돌린다."""
 
     def __init__(self, root: Path) -> None:
+        """``root`` 아래에만 쓴다. ``files``와 ``dirs``는 새로 만든 것, ``replaced``는 바꾼 파일과 원래 내용이다."""
         self.root = Path(root)
         self.files: list[Path] = []
         self.dirs: list[Path] = []
         self.replaced: list[tuple[Path, bytes]] = []
 
     def create(self, rel: str, data: bytes) -> None:
+        """새 파일을 만들어 쓴다. 없는 중간 폴더도 만들고, 만든 것은 모두 기억한다.
+        이미 있는 파일은 덮어쓰지 않는다. 파일이 있거나 경로가 안전하지 않으면 ``FileExistsError``를 던진다."""
         path = _safe(self.root, rel, exist=False)
         if path is None:
             raise FileExistsError(rel)
@@ -172,6 +176,8 @@ class _Writes:
             fh.write(data)
 
     def replace(self, rel: str, data: bytes, expect: bytes) -> None:
+        """있는 파일의 내용을 바꾸고 원래 내용을 기억한다.
+        지금 내용이 ``expect``와 다르면 다른 쪽이 고친 파일이므로 쓰지 않고 ``RuntimeError``를 던진다."""
         path = _safe(self.root, rel, exist=True)
         if path is None:
             raise FileNotFoundError(rel)
@@ -182,6 +188,8 @@ class _Writes:
         self.replaced.append((path, expect))
 
     def undo(self) -> list[str]:
+        """지금까지 쓴 것을 모두 되돌린다. 바꾼 파일은 원래 내용으로 돌리고, 만든 파일과 빈 폴더는 지운다.
+        중간에 실패했을 때 호출한다. 되돌리지 못한 파일을 목록으로 반환한다. 빈 목록이면 모두 되돌린 것이다."""
         problems: list[str] = []
         for path, data in reversed(self.replaced):
             try:
@@ -242,24 +250,27 @@ class Candidate:
 
     @property
     def path(self) -> str:
-        """패키지 경로(``com/example/Foo.java``)를 반환한다."""
+        """소스 폴더를 뺀 패키지 경로(``com/example/Foo.java``)를 반환한다. LLM 답은 이 경로로 파일을 가리킨다."""
         return self.file[len(self.source_root) + 1:] if self.source_root else self.file
 
     @property
     def package(self) -> str:
-        """패키지 이름을 반환한다."""
+        """패키지 이름을 반환한다. 패키지가 없는 클래스면 빈 문자열이다."""
         return self.name.rsplit(".", 1)[0] if "." in self.name else ""
 
 
 def _own(first: Any) -> Any:
+    """옮기기 결과에서 클래스와 라이브러리 부분을 꺼낸다. 그 부분이 없으면 None이다."""
     return getattr(getattr(first, "result", None), "own", None)
 
 
 def _ctx(first: Any) -> Any:
+    """옮기기 결과에서 빈 설정 부분을 꺼낸다. 그 부분이 없으면 None이다."""
     return getattr(getattr(first, "result", None), "context", None)
 
 
 def _fw(first: Any) -> Any:
+    """옮기기 결과에서 프레임워크 타입 판단 기준을 꺼낸다. 없으면 어떤 타입도 프레임워크로 보지 않는 빈 기준이다."""
     fw = getattr(getattr(first, "result", None), "framework_types", None)
     if fw is None:
         from sbmig.fwconvert.carry import FrameworkTypes
@@ -268,6 +279,7 @@ def _fw(first: Any) -> Any:
 
 
 def _roots(view: Path) -> list[str]:
+    """뷰(원본 프로젝트의 복사본)의 자바 소스 폴더를 반환한다."""
     try:
         # pom이 정한 폴더 뒤에 패키지 줄로 찾은 폴더도 넣는다. 옮기기와 같은 폴더를 본다
         return oc.carry_roots(Path(view))
@@ -276,6 +288,7 @@ def _roots(view: Path) -> list[str]:
 
 
 def _source_root(file: str, roots: Iterable[str]) -> str:
+    """파일이 들어 있는 소스 폴더를 찾는다. 겹치면 가장 긴 폴더를 쓴다. 빈 문자열이면 뷰의 루트를 소스 폴더로 본다."""
     best = None
     for r in roots:
         if (r == "" or file.startswith(r + "/")) and (best is None or len(r) > len(best)):
@@ -290,6 +303,7 @@ class _Universe:
     """원본 프로젝트의 클래스 이름과 패키지. 참조를 찾을 때 쓴다."""
 
     def __init__(self, first: Any, extra: Iterable[str] = ()) -> None:
+        """첫 옮기기가 다룬 클래스를 모두 모은다. ``extra``는 LLM이 새로 만든 타입처럼 더할 이름이다."""
         own = _own(first)
         names = set(getattr(own, "carried", {}) or {}) | set(getattr(own, "left", {}) or {}) | set(extra)
         self.types = {n for n in names if "." in n}
@@ -301,10 +315,12 @@ class _Universe:
         self.fw = _fw(first)
 
     def refs(self, unit: Any) -> Any:
+        """자바 파일이 참조하는 프로젝트 클래스와 프레임워크 타입을 찾는다. 옮기기와 같은 규칙을 쓴다."""
         return oc._references(unit, self.types, self.pkgs, self.by_pkg, self.fw, collect=FRAMEWORK_TYPES_CAP)
 
 
 def _unit(root: Path, rel: str) -> Any:
+    """뷰의 자바 파일을 읽어 파싱한다. 읽을 수 없으면 예외 대신 ``error``에 이유가 있는 결과를 반환한다."""
     path = _safe(root, rel, exist=True)
     if path is None:
         unit = oc.JavaUnit(path=rel)
@@ -420,6 +436,9 @@ def candidates(view: Path, first: Any) -> list[Candidate]:
 
 
 def _candidates(view: Path, first: Any) -> list[Candidate]:
+    """프레임워크를 써서 옮기지 못한 클래스를 LLM에 고쳐 달라고 요청할 순서대로 반환한다.
+    후보마다 쓰는 프레임워크 타입, 참조하는 다른 후보, 빈 정의를 함께 모은다. 프롬프트에 넣을 정보다.
+    클래스 옮기기 결과가 없거나 그런 클래스가 없으면 빈 목록이고, 고쳐 쓸 것이 없다."""
     own = _own(first)
     if own is None:
         return []
@@ -493,6 +512,7 @@ class View:
     뷰는 절반만 바뀐 채로 남지 않는다. 실패하면 호출 전 상태로 되돌린다."""
 
     def __init__(self, root: Path, first: Any) -> None:
+        """``root``는 원본 프로젝트의 복사본이고 ``first``는 첫 옮기기 결과다. 고친 클래스는 이 복사본에만 쓴다."""
         self.root = Path(root)
         self.first = first
         self._orig: dict[str, bytes] = {}           # 클래스 파일의 뷰 경로와 as-is 바이트
@@ -511,7 +531,8 @@ class View:
         return self._orig.get(rel)
 
     def helper_names(self) -> set[str]:
-        """새 파일로 만든 타입의 전체 이름을 반환한다."""
+        """LLM 답이 새 파일로 만든 타입의 전체 이름을 반환한다.
+        첫 옮기기 결과에는 없는 이름이라서, 참조를 찾을 때 프로젝트의 타입으로 더해 준다."""
         out: set[str] = set()
         roots = _roots(self.root)
         for rels in self._helpers.values():
@@ -520,6 +541,7 @@ class View:
         return {n for n in out if n}
 
     def _fqn_of(self, rel: str, roots: list[str] | None = None) -> str:
+        """뷰의 자바 파일 경로를 클래스 전체 이름으로 바꾼다. 자바 파일이 아니면 빈 문자열이다."""
         roots = _roots(self.root) if roots is None else roots
         root = _source_root(rel, roots)
         tail = rel[len(root) + 1:] if root else rel
@@ -528,6 +550,7 @@ class View:
     # ---- 넣기 -------------------------------------------------------------------------------
 
     def _taken(self) -> set[str]:
+        """결과 프로젝트에서 이미 쓰고 있는 경로를 소문자로 모은다. LLM 답의 새 파일이 이 경로와 겹치면 받지 않는다."""
         first = self.first
         own, ctx = _own(first), _ctx(first)
         taken = {str(t).lower() for t in getattr(first, "taken", ()) or ()}
@@ -538,6 +561,11 @@ class View:
         return taken
 
     def _check(self, cand: Candidate, files: Mapping[str, str]) -> tuple[list[str], dict[str, bytes]]:
+        """LLM이 고쳐 쓴 답을 뷰에 쓰기 전에 검사한다. (문제 목록, 뷰 경로와 쓸 내용)을 반환한다.
+        - 클래스 파일이 있어야 하고, 이름과 패키지, 최상위 타입이 원본과 같아야 한다
+        - 새 파일은 정해진 개수까지만 받는다. 프로젝트나 결과에 이미 있는 타입과 경로는 쓸 수 없다
+        - 파일마다 경로와 패키지가 맞고, 크기가 상한 안이고, 자바로 읽을 수 있어야 한다
+        문제가 하나라도 있으면 호출하는 쪽은 쓰지 않는다. 문제 문장은 영어이고 LLM에 다시 요청할 때 쓴다."""
         problems: list[str] = []
         out: dict[str, bytes] = {}
         if not isinstance(files, Mapping) or not files:
@@ -640,6 +668,7 @@ class View:
         return list(unit.types) if not unit.error else None
 
     def _case_twin(self, rel: str) -> bool:
+        """같은 폴더에 대소문자만 다른 이름이 있으면 True를 반환한다. Windows와 macOS에서는 같은 파일이 된다."""
         parent = (self.root / rel).parent
         name = PurePosixPath(rel).name.lower()
         try:
@@ -669,6 +698,9 @@ class View:
             return [f"the view could not be written ({e.__class__.__name__})"]
 
     def _write(self, cand: Candidate, data: dict[str, bytes]) -> list[str]:
+        """검사를 통과한 답을 뷰에 쓴다. 같은 클래스의 앞선 답이 만든 새 파일은 먼저 지운다.
+        성공하면 빈 목록을 반환하고, 되돌릴 수 있게 원본 내용과 만든 파일을 기억한다.
+        하나라도 실패하면 뷰를 호출 전 상태로 돌리고 이유를 반환한다."""
         class_rel = cand.file
         prev_class = _read(self.root, class_rel)
         if prev_class is None:
@@ -760,6 +792,10 @@ def still_uses(view: View, cand: Candidate, first: Any, waiting: Iterable[str] =
 
 
 def _still_uses(view: View, cand: Candidate, first: Any, waiting: frozenset[str]) -> list[str]:
+    """고쳐 쓴 클래스가 아직도 옮길 수 없는 것을 참조하는지 찾는다. 찾은 이름의 목록을 반환한다.
+    빈 목록이면 그런 참조가 없다. 파일을 읽지 못하면 그 이유도 목록에 넣는다.
+    프레임워크 타입, 문자열에 든 프레임워크 클래스 이름, 옮기지 못한 채 남는 프로젝트 클래스를 본다.
+    ``waiting``은 아직 요청하지 않은 후보다. 곧 고쳐질 수 있으므로 남는 클래스로 세지 않는다."""
     own = _own(first)
     if own is None:
         return ["the first carry is missing"]
@@ -1022,6 +1058,7 @@ def _declarations(code: str) -> dict[str, list[_Member]]:
 
 
 def _cap(name: str) -> str:
+    """첫 문자를 대문자로 바꾼다. 속성 이름으로 getter와 setter 이름을 만들 때 쓴다."""
     return name[:1].upper() + name[1:]
 
 
@@ -1070,7 +1107,8 @@ def _ctors(members: list[_Member]) -> list[_Member]:
 
 
 def _type_key(cand_name: str, fact: BeanFact) -> str:
-    """빈의 클래스를 선언 사전의 키(``Name`` 또는 ``Name$Inner``)로 바꾼다."""
+    """빈의 클래스를 선언 사전의 키(``Name`` 또는 ``Name$Inner``)로 바꾼다. 빈 정의와 맞춰 볼 멤버를 찾는 데 쓴다.
+    후보 클래스나 그 중첩 타입이 아니면 후보 클래스의 키를 쓴다."""
     simple = cand_name.rsplit(".", 1)[-1]
     cls = fact.cls or cand_name
     pkg = cand_name.rsplit(".", 1)[0] + "." if "." in cand_name else ""
@@ -1092,6 +1130,7 @@ class _Source:
 
 
 def _source(text: str) -> _Source:
+    """자바 소스에서 패키지, import, 타입마다 선언한 멤버를 읽는다. 빈 정의와 맞는지 비교할 때 쓴다."""
     unit = oc.parse_unit("X.java", text)
     imports = {n.rsplit(".", 1)[-1]: n for static, n in unit.imports if not static and not n.endswith(".*")}
     wild = tuple(dict.fromkeys(n[:-2] for static, n in unit.imports if not static and n.endswith(".*")))
@@ -1104,6 +1143,7 @@ class _Supers:
 
     def __init__(self, root: Path, original: Callable[[str], bytes | None] | None = None,
                  added: Iterable[str] = ()) -> None:
+        """``original``을 주면 고쳐 쓰기 전의 프로젝트를 읽는다. 바꾼 파일은 원본 내용으로 읽고 ``added``의 파일은 없는 것으로 본다."""
         self.root = Path(root)
         self.roots = _roots(self.root)
         self.files: dict[str, _Source | None] = {}
@@ -1137,7 +1177,8 @@ class _Supers:
         return None
 
     def _exact(self, package: str, name: str) -> tuple[_Source, str, str] | None:
-        """패키지의 ``<name>.java`` 파일이 소스 폴더 아래에 있으면 (파일, 키, 경로)를 반환한다."""
+        """패키지의 ``<name>.java`` 파일이 소스 폴더 아래에 있으면 (파일, 키, 경로)를 반환한다.
+        와일드카드 import의 패키지에 상위 클래스가 있는지 볼 때 쓴다. 그 패키지에 없으면 None이다."""
         rel_tail = (package.replace(".", "/") + "/" if package else "") + name + ".java"
         for r in self.roots:
             rel = f"{r}/{rel_tail}" if r else rel_tail
@@ -1328,6 +1369,10 @@ def bean_mismatch(view: View, cand: Candidate) -> list[str]:
 
 
 def _bean_mismatch(view: View, cand: Candidate) -> list[str]:
+    """고쳐 쓴 클래스가 원래 빈 정의로도 만들어지는지 확인한다. 맞지 않는 점을 LLM에 보여 줄 영어 문장으로 반환한다.
+    빈 정의가 쓰는 setter, 생성자, 초기화 메서드 등이 없으면 문제다. 원본에도 없던 것은 문제로 보지 않는다.
+    원본이 선언한 setter를 없앤 것도 문제다. 다른 XML이 그 setter를 쓸 수 있다.
+    빈 목록이면 맞지 않는 점이 없다."""
     data = _read(view.root, cand.file)
     if data is None:
         return [f"{cand.file}: the class file cannot be read"]
@@ -1503,16 +1548,18 @@ class PortPlan:
 
     @property
     def empty(self) -> bool:
-        """반영할 것이 없으면 True를 반환한다."""
+        """결과 프로젝트에 반영할 클래스, 설정 파일, import 변경이 하나도 없으면 True를 반환한다."""
         return not self.classes and not self.context and self.imports == self.first_imports
 
 
 def _bean_key(row: LeftRow) -> tuple[str, str, str]:
+    """두 옮기기 결과에서 같은 빈의 행을 짝지을 키(파일, 이름, 클래스)를 만든다."""
     return (str(row.file), str(row.name), str(row.cls))
 
 
 def _restored(first: Any, now: Any) -> list[tuple[str, str, str, str]]:
-    """첫 옮기기에서 빠진 빈 행 가운데 다시 계산한 옮기기에는 없는 것을 (파일, 이름, 클래스, ref)로 반환한다."""
+    """클래스를 고쳐 쓴 덕분에 다시 살아난 빈을 (파일, 이름, 클래스, ref)로 반환한다.
+    첫 옮기기에서는 빠졌지만 다시 계산한 옮기기에서는 빠지지 않은 빈이다."""
     def rows(rec: Any) -> list[LeftRow]:
         return [r for r in (getattr(_ctx(rec), "rows", None) or []) if r.kind == KIND_BEAN]
     left_now = Counter(_bean_key(r) for r in rows(now))
@@ -1553,6 +1600,11 @@ def _capped(lines: list[str]) -> list[str]:
 
 
 def _plan(view: View, first: Any, now: Any, ported: Mapping[str, list[str]]) -> PortPlan:
+    """첫 옮기기와 다시 계산한 옮기기를 비교해, 결과 프로젝트에 더하거나 바꿀 것을 계획으로 만든다. 파일은 쓰지 않는다.
+    - 새로 옮길 수 있게 된 클래스와, 그 클래스와 함께 만든 새 타입
+    - 새로 생기거나 내용이 달라진 빈 설정 파일, 다시 살아난 빈
+    - 끝내 옮기지 못한 클래스와 이유
+    첫 옮기기의 클래스가 빠지거나 경로가 달라지면 ``problems``에 남긴다. 그런 계획은 반영하지 않는다."""
     own1, own2 = _own(first), _own(now)
     ctx1, ctx2 = _ctx(first), _ctx(now)
     res = getattr(now, "result", None)
@@ -1652,6 +1704,7 @@ def _plan(view: View, first: Any, now: Any, ported: Mapping[str, list[str]]) -> 
 
 
 def _bytes_of(f: Any) -> bytes:
+    """생성 파일 레코드가 실제로 쓸 바이트를 반환한다. 바이트로 옮긴 파일은 그대로, 텍스트 파일은 UTF-8로 바꾼다."""
     data = getattr(f, "data", None)
     if isinstance(data, (bytes, bytearray)):
         return bytes(data)
@@ -1671,6 +1724,7 @@ class Applied:
 
 
 def _under(path: str, boot: str) -> bool:
+    """경로가 boot 모듈 안이면 True를 반환한다. 반영은 이 모듈 밖에 아무것도 쓰지 않는다."""
     clean = _clean(path)
     return bool(clean) and bool(boot) and clean.startswith(boot.rstrip("/") + "/")
 
@@ -1735,7 +1789,11 @@ def apply(tree: Path, plan: PortPlan, *, baseline: Callable[[str], bytes | None]
 
 def _context_ready(tree: Path, plan: PortPlan, baseline: Callable[[str], bytes | None],
                    class_skipped: bool) -> tuple[bool, dict[str, tuple[bytes, bytes]]]:
-    """설정 파일을 쓸 수 있는지와, 함께 고칠 애플리케이션 클래스와 application.yml의 (전, 후) 바이트를 반환한다."""
+    """빈 설정 파일을 모두 쓸 수 있는지 쓰기 전에 확인한다. 하나라도 쓸 수 없으면 (False, 빈 dict)이다.
+    그때 호출하는 쪽은 빈 설정과 애플리케이션 파일을 그대로 두고 클래스만 쓴다.
+    클래스를 하나라도 건너뛰었거나, 새 파일의 경로에 이미 파일이 있거나, 바꿀 파일이 전환 직후의 내용(``baseline``)과
+    다르면 쓸 수 없다. 애플리케이션 클래스나 application.yml을 고칠 수 없을 때도 같다.
+    쓸 수 있으면 함께 고칠 애플리케이션 클래스와 application.yml의 (전, 후) 바이트를 경로별로 반환한다."""
     from sbmig.fwconvert.skeleton import import_resource_edit, overriding_edit
     if not plan.context and plan.imports == plan.first_imports:
         return not class_skipped, {}

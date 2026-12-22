@@ -52,7 +52,8 @@ _SKIP_EXTS = (".java", ".class", ".jar")
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
-    """``*``(폴더 하나 안), ``**``(폴더를 넘음), ``?``를 쓰는 패턴을 대소문자 무시 정규식으로 바꾼다."""
+    """옮기지 않을 파일을 정한 패턴을 대소문자를 무시하는 정규식으로 바꾼다.
+    ``*``는 폴더 하나 안에서, ``**``는 하위 폴더까지 맞고, ``?``는 한 문자에 맞는다."""
     out, i = [], 0
     while i < len(pattern):
         if pattern.startswith("**", i):
@@ -105,6 +106,7 @@ def printable(rel: str) -> str:
 
 
 def _ancestors(path: str) -> list[str]:
+    """경로의 상위 폴더를 가까운 것부터 반환한다."""
     out = []
     d = posixpath.dirname(path)
     while d:
@@ -117,6 +119,7 @@ class _Step:
     """그 밖의 파일 옮기기 한 번의 상태를 담는 클래스."""
 
     def __init__(self, carry: Any) -> None:
+        """빈 설정 옮기기의 상태(``carry``)를 이어받는다. 파일 목록, 규칙, 이미 차지한 경로, 결과를 함께 쓴다."""
         self.c = carry
         self.tree = carry.tree
         self.rules = carry.rules
@@ -127,6 +130,8 @@ class _Step:
     # ---- 행 -------------------------------------------------------------------------------
 
     def row(self, why: str, name: str, file: str, ref: str = "") -> None:
+        """옮기지 않은 파일을 이유(``why``)와 함께 행으로 남긴다.
+        행은 이유마다 상한까지만 남기고, 전체 개수는 빠짐없이 센다."""
         key = f"{KIND_RESOURCE}:{why}"
         self.exact[key] = self.exact.get(key, 0) + 1
         if self.exact[key] <= self.rules.max_resource_rows:
@@ -135,7 +140,9 @@ class _Step:
     # ---- classpath 폴더 ----------------------------------------------------------------------
 
     def roots(self, entries: list[tuple[str, str]]) -> list[str]:
-        """이 단계의 classpath 폴더를 긴 경로부터 반환한다."""
+        """원본에서 classpath 루트가 되는 폴더를 찾는다. 이 폴더 아래의 파일만 옮기기 대상이다.
+        ``src/main/resources``, ``WEB-INF/classes``, 그리고 자바 소스 폴더로 쓰는 ``src``가 해당한다.
+        폴더가 겹칠 때 안쪽 폴더를 먼저 고르도록 긴 경로부터 반환한다. 없으면 빈 목록이고 옮길 파일이 없다."""
         parents: set[str] = set()
         for rel, state in entries:
             if state == "regular":
@@ -165,6 +172,9 @@ class _Step:
     # ---- 실행 -----------------------------------------------------------------------------
 
     def run(self) -> None:
+        """classpath 폴더의 파일을 하나씩 보고, 결과 프로젝트의 같은 classpath 경로로 옮기거나 이유를 행으로 남긴다.
+        클래스, 빈 설정, DB 연결처럼 다른 단계가 맡은 파일은 건너뛴다.
+        빌드 결과물 폴더보다 소스 폴더의 파일을 먼저 옮긴다. 같은 경로가 겹치면 소스 쪽이 남는다."""
         c, tree, rules = self.c, self.tree, self.rules
         entries = [(f, "regular") for f in tree.files] + list(tree.others)
         roots = self.roots(entries)
@@ -344,6 +354,7 @@ class _Step:
 
     def _classes(self, held: dict[str, tuple[str | None, bytes | None, str]], dirs: dict[str, str]) -> None:
         """결과 모듈의 자바 파일이 classpath에 만드는 패키지 폴더와 클래스 파일을 차지한 경로로 더한다.
+        빌드하면 생길 클래스 파일과 같은 경로로 원본 파일을 옮기지 않게 한다.
 
         The module's classpath is its resources and its classes (D: R6): a package folder of a Java file of the
         result module (carried or generated, ``used``) is a folder there and its ``.class`` file a file, so a
@@ -384,6 +395,7 @@ class _Step:
         return any(k in defined for k in keys)
 
     def _read(self, path: Any) -> bytes | None:
+        """파일을 크기 상한까지 읽는다. 더 크거나 읽지 못하면 None이다."""
         from .ctxcarry import _read_capped
         return _read_capped(path, self.rules.max_resource)
 

@@ -132,7 +132,8 @@ def jsp_pattern_servlets(model: Any, registered: Iterable[dict]) -> list[tuple[s
 
 
 def jsp_patterns(servlets: Iterable[tuple[str, list[str]]]) -> list[str]:
-    """서블릿들이 받는 JSP 패턴을 ``*.jsp``, ``*.jspx`` 순서로 한 번씩 반환한다."""
+    """프로젝트의 서블릿이 직접 받는 JSP 패턴을 모은다. 이 패턴을 내장 Tomcat에 매핑하는 클래스를 만들 때 쓴다.
+    ``*.jsp``, ``*.jspx`` 순서로 한 번씩만 반환한다."""
     return sorted({p.strip() for _, ps in servlets for p in ps}, key=JSP_PATTERNS.index)
 
 

@@ -1038,7 +1038,9 @@ class FrameworkConfig(BaseModel):
     @field_validator("min_supported_version", mode="before")
     @classmethod
     def _floor_text(cls, v: Any) -> Any:
-        """따옴표 없이 쓴 숫자를 글자로 바꾸고, 숫자와 점이 아닌 값은 설정 오류로 본다. 값이 없으면 빈 값이다.
+        """설정을 읽을 때 프레임워크 최소 지원 버전을 검사한다. 따옴표 없이 쓴 숫자는 문자열로 바꾼다.
+        숫자와 점으로 된 버전이 아니면 설정 오류로 멈춘다. 오타 때문에 검사가 조용히 꺼지는 것을 막는다.
+        값이 없으면 빈 문자열이고, 이때는 버전 검사를 하지 않는다.
 
         A typo must not switch the check off silently (`4,0`, `[4,5)`, `4.0.0-RELEASE` raise)."""
         v = "" if v is None else number_text(v, "framework.min_supported_version")
@@ -1062,7 +1064,9 @@ class FrameworkConfig(BaseModel):
         return out
 
     def patterns(self) -> list[str]:
-        """빈 값을 뺀 패턴 목록을 반환한다."""
+        """사내 프레임워크 아티팩트를 알아보는 ``artifacts`` 패턴에서 빈 값을 빼고 반환한다.
+        분석, 업그레이드, 취약점 조치가 이 패턴으로 프레임워크 의존성을 찾는다.
+        빈 목록이면 설정된 프레임워크가 없는 것이므로 프레임워크 프로젝트를 구분하지 않는다."""
         return [p.strip() for p in self.artifacts if isinstance(p, str) and p.strip()]
 
     def display_name(self, found: Iterable[str] = ()) -> str:
@@ -1278,10 +1282,12 @@ class RemediationConfig(BaseModel):
 
 
 def _default_convert_versions() -> dict[str, str]:
+    """전환할 때 만드는 pom에 버전을 직접 써야 하는 의존성의 기본값이다. 빈 버전은 저장소의 최신 릴리스를 찾으라는 뜻이다."""
     return {"org.mybatis.spring.boot:mybatis-spring-boot-starter": ""}
 
 
 def _default_jdbc_drivers() -> dict[str, str]:
+    """전환할 때 만드는 pom에 넣을 JDBC 드라이버의 기본 좌표를 DB 벤더별로 반환한다."""
     return {
         "oracle": "com.oracle.database.jdbc:ojdbc11",
         "mysql": "com.mysql:mysql-connector-j",
@@ -1352,6 +1358,7 @@ class ConvertConfig(BaseModel):
 
 
 def _default_upgrade_versions() -> dict[str, str]:
+    """프레임워크를 올릴 때 버전을 직접 써야 하는 의존성의 기본값이다. 빈 버전은 저장소의 최신 릴리스를 찾으라는 뜻이다."""
     return {"org.jboss:jboss-vfs": ""}
 
 
@@ -1395,7 +1402,9 @@ class UpgradeConfig(BaseModel):
     @field_validator("group_id", mode="before")
     @classmethod
     def _group_text(cls, v: Any) -> Any:
-        """groupId 값을 확인한다. 비어 있으면 빈 값이고, Maven groupId 모양이 아니면 설정 오류다.
+        """설정을 읽을 때 프레임워크의 공식 groupId를 검사하고 앞뒤 공백을 뗀다.
+        Maven groupId 모양이 아니면 설정 오류로 멈춘다. 이 값은 저장소 조회에 쓰고 프로젝트 pom에도 쓴다.
+        빈 문자열이면 프로젝트 pom에 선언된 groupId로 대상 버전을 찾는다.
 
         A Maven group id here is dot-separated words of `A-Z a-z 0-9 _ -`: no whitespace, no leading, trailing or
         doubled dot (docs/INTERFACES.md "v2.1z-ep")."""
@@ -1526,7 +1535,8 @@ class Config(BaseModel):
         return [self.advisories_file, *(self.resolve_path(p) for p in self.advisories.extra_files)]
 
     def optional_keys(self) -> dict[str, ArtifactSpec]:
-        """선택 사내 아티팩트를 g:a와 별칭 키로 찾을 수 있는 표를 반환한다."""
+        """선택 사내 아티팩트를 ``g:a``로 찾는 표를 반환한다. 이전 좌표(별칭)로 찾아도 같은 항목이 나온다.
+        프로젝트가 이미 쓰는 사내 아티팩트를 pom에서 알아볼 때 쓴다."""
         out: dict[str, ArtifactSpec] = {}
         for spec in self.artifacts.optional:
             out[spec.key] = spec
@@ -1738,6 +1748,8 @@ class _YamlLoader(yaml.SafeLoader):
         self.duplicate_keys: list[tuple[str, int, int]] = []
 
     def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+        """매핑 하나를 dict로 만들면서, 두 번 나온 키와 두 줄 번호를 ``duplicate_keys``에 모은다.
+        결과 dict는 PyYAML과 같다(마지막 값이 남는다). 설정을 읽는 쪽이 모인 중복 키를 보고 알린다."""
         # YAML 병합 키(`<<: *anchor`)를 먼저 펼친다. merge 태그를 만들 생성자가 없어서
         # 펼치지 않으면 섹션끼리 블록을 공유하는 yml을 읽지 못한다
         self.flatten_mapping(node)

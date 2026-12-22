@@ -29,6 +29,7 @@ __all__ = ["JAKARTA_JSTL", "JAKARTA_JSTL_API", "JSTL_FILE", "JSTL_SCOPE_ORDER", 
 
 @lru_cache(maxsize=4)
 def _load(path: str) -> frozenset[str]:
+    """JSTL 목록 파일을 읽는다. 같은 경로는 프로세스당 한 번만 읽는다. 읽지 못하면 경고를 남기고 빈 집합을 반환한다."""
     try:
         doc = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
@@ -39,6 +40,7 @@ def _load(path: str) -> frozenset[str]:
 
 
 def javax_era_jstl(path: str | Path | None = None) -> frozenset[str]:
-    """javax 시절 JSTL 아티팩트의 ``groupId:artifactId`` 집합을 반환한다.
-    파일이 없거나 읽지 못하면 빈 집합을 반환한다."""
+    """Jakarta JSTL로 바꿔야 하는 javax 시절 JSTL 아티팩트의 ``groupId:artifactId`` 집합을 반환한다.
+    재구성과 프레임워크 업그레이드가 pom의 의존성을 이 집합과 비교해서 바꾼다.
+    목록 파일이 없거나 읽지 못하면 경고를 남기고 빈 집합을 반환한다. 이때는 JSTL 의존성을 바꾸지 않는다."""
     return _load(str(path or JSTL_FILE))

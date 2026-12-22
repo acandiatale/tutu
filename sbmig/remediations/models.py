@@ -100,6 +100,7 @@ def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
 
 
 def _plain(v: Any) -> Any:
+    """기록 객체를 JSON으로 저장할 수 있는 dict, 목록, 기본 값으로 바꾼다. state.json 같은 파일을 쓸 때 거친다."""
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
         # ``_omit_none`` 필드는 None이면 넣지 않는다. 이전 버전이 쓴 JSON과 같게 두기 위해서다
         omit = getattr(v, "_omit_none", ())
@@ -131,6 +132,8 @@ class Record:
 
     @classmethod
     def from_dict(cls: type[T], data: dict[str, Any] | None) -> T:
+        """저장된 JSON의 dict에서 기록 객체를 다시 만든다. 안에 든 기록도 함께 만든다.
+        모르는 필드는 버리고 없는 필드는 기본값을 쓴다. 그래서 다른 버전이 쓴 파일도 읽을 수 있다."""
         data = dict(data or {})
         names = {f.name for f in dataclasses.fields(cls)}     # type: ignore[arg-type]
         kw: dict[str, Any] = {}

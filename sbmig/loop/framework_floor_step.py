@@ -46,6 +46,7 @@ def _record(orch: Any, res: ff.FloorResult) -> None:
 
 
 def _apply_unknown(orch: Any, report: Any, res: ff.FloorResult) -> None:
+    """프레임워크 버전이 지원 범위인지 알 수 없었다는 인수인계 줄을 넣는다. 거절하지 않고 실행은 계속한다."""
     line = ff.unknown_followup(res, orch._framework_name())
     if line not in report.manual_followups:
         report.manual_followups.append(line)
@@ -131,7 +132,8 @@ def after_convert(orch: Any, report: Any, ok: bool = True) -> None:
 
 
 def converted(report: Any) -> bool:
-    """이번 실행의 사내 규정 전환이 작업 트리를 바꿨으면 True를 반환한다."""
+    """이번 실행의 사내 규정 전환이 프로젝트를 바꿨으면 True를 반환한다.
+    True면 올린 프로젝트의 pom이 남아 있지 않다. 분석이 다시 판단할 수 없어서 접수 때의 답을 최종으로 쓴다."""
     from sbmig.loop.convert import FLAG_CONVERTED
     return FLAG_CONVERTED in (getattr(report, "flags", None) or [])
 
@@ -202,7 +204,7 @@ def _warn_upgrade_floor(orch: Any, floor: str) -> None:
 
 
 def reset(orch: Any) -> None:
-    """실행마다 판단 상태를 비운다."""
+    """실행을 시작할 때 앞 실행의 버전 판단 상태를 비운다."""
     orch._fw_floor_intake = None
     orch._fw_floor_analysis = None
     orch._fw_floor_written = False

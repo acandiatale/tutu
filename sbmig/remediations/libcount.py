@@ -22,11 +22,13 @@ Key = tuple[str, str]
 
 
 def lib_key(ga: Any, version: Any) -> Key:
-    """(g:a, 버전)을 대소문자 구분 없는 라이브러리 키로 만든다."""
+    """(g:a, 버전)을 대소문자 구분 없는 라이브러리 키로 만든다. 보고서의 라이브러리 수는 이 키로 센다.
+    취약점이 여러 건이거나 대소문자만 다르게 보고돼도 라이브러리 하나로 세기 위해서다."""
     return (str(ga or "").casefold(), str(version or "").casefold())
 
 
 def _ga(identifier: Any) -> str:
+    """점검 결과의 라이브러리 이름에서 g:a만 비교용 키로 만든다. 버전이 바뀌어도 같은 라이브러리로 맞춰 볼 때 쓴다."""
     return ga_key(":".join(str(identifier or "").split(":")[:2]))
 
 

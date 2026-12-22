@@ -602,7 +602,8 @@ def apply_slot_repo(child_env: dict[str, str], environ: dict[str, str], configs:
 
 
 def slot_message(data: dict) -> str:
-    """``apply_slot_repo`` 결과를 파드 로그에 남길 한 줄로 만든다."""
+    """이 빌드가 어느 Maven 로컬 저장소를 쓰는지 운영자가 알 수 있게 파드 로그에 남길 한 줄을 만든다.
+    슬롯 전용 저장소를 쓰지 못해 파드 안 저장소나 공유 저장소를 쓰면 경고로 쓴다. 파드 안 저장소면 고치는 방법도 알린다."""
     if data.get("shared"):
         where = f"job slot {data['slot']}: " if data.get("slot") else ""
         return f"WARNING: {where}{data.get('note')}; the run uses the shared Maven local repository"
@@ -707,8 +708,10 @@ def _real_path(path: str | Path, base: Path) -> str:
 
 def _run_value_problems(record: contract.RequestRecord, environ: dict[str, str],
                         repo_root: Path) -> list[tuple[str, str]]:
-    # request.json의 해시는 요청한 설정 파일로 계산했다. SBMIG_CONFIG가 다른 파일을 가리키면
-    # 검증하지 않은 파일로 실행된다. 그래서 문제로 잡는다
+    """빌드 파드의 환경 변수가 접수 때 기록한 request.json과 다른 곳을 찾는다. 요청과 다른 설정으로 실행되는 것을 막는다.
+    (변수 이름, 설명) 목록을 반환한다. 비어 있으면 모두 같다.
+    request.json의 해시는 요청한 설정 파일로 계산했다. SBMIG_CONFIG가 다른 파일을 가리키면
+    검증하지 않은 파일로 실행되므로 이것도 문제로 본다."""
     out: list[tuple[str, str]] = []
     names = [str(c) for c in (record.configs or [])]
     want = [_real_path(Path(repo_root) / "config" / c, repo_root) for c in names]
@@ -764,8 +767,10 @@ def check_environment(record: contract.RequestRecord, state: contract.ControlSta
 
 def _env_check(run_dir: Path, record: contract.RequestRecord, environ: dict[str, str],
                repo_root: Path, state_name: str = contract.STATE_FILE) -> EnvCheck | None:
-    # control/을 읽지 못하면 정책을 알 수 없다. refuse로 본다.
-    # 조치 재개는 그 Job을 만든 Main이 기록한 remediation-resume.json을 기준으로 확인한다
+    """빌드를 시작하기 전에 파드의 환경 변수가 Job을 만든 웹 서버(Main)가 기록한 값과 같은지 확인한다.
+    None이면 확인할 것이 없어 그대로 진행한다. 문제가 있으면 정책에 따라 거절하거나 경고만 남긴다.
+    control/을 읽지 못하면 정책을 알 수 없으므로 거절(refuse)로 본다.
+    조치 재개는 그 Job을 만든 Main이 기록한 remediation-resume.json을 기준으로 확인한다."""
     try:
         state = (contract.ControlState.read(run_dir) if state_name == contract.STATE_FILE
                  else contract.ControlState.read(run_dir, state_name))
@@ -800,8 +805,9 @@ def terminated_error(signum: int) -> str:
 
 def _finish_terminated(run_dir: Path, run_id: str, attempt: int, version: str, env: dict[str, str],
                        signum: int, action: str | None = None) -> int:
-    # exit 3과 오류 메시지를 남긴다. 실제 결과로 오해하지 않게 한다.
-    # 여기서 마스킹을 먼저 한다. Main은 상태 파일이 있으면 자기 마스킹을 건너뛴다
+    """파드가 종료 신호를 받아 실행이 끊겼을 때 마무리하고 종료 코드를 반환한다.
+    상태 파일에 exit 3과 오류 메시지를 남겨서, 중간까지의 산출물을 실제 결과로 오해하지 않게 한다.
+    상태 파일을 쓰기 전에 마스킹한다. Main은 상태 파일이 있으면 자기 마스킹을 건너뛴다."""
     error = terminated_error(signum)
     if action:
         # 중단된 조치 재개는 다음 재개 때 마지막으로 저장한 상태부터 다시 진행한다. 이관 결과와는 상관없다
@@ -910,7 +916,9 @@ def main(argv: list[str] | None = None, *, environ: dict[str, str] | None = None
 def _run(env: dict[str, str], record: contract.RequestRecord, run_dir: Path, run_id: str, zip_path: str, out: str,
          repo_root: Path, version: str, clean: Redactor, run_child: RunChild, repo_resolver: RepoResolver | None,
          stops: StopSignals, *, attempt: int, action: str | None = None) -> int:
-    # 여기부터는 무슨 일이 있어도 결과 파일을 남긴다. Main이 그 파일을 기다린다
+    """확인이 모두 끝난 실행을 ``sbmig`` 자식 프로세스로 실행하고, 마스킹한 뒤 상태 파일을 남긴다.
+    무슨 일이 있어도 상태 파일을 남긴다. Main이 그 파일을 기다린다.
+    반환값은 파드의 종료 코드다. 중단된 실행은 3이다. 빌드가 실패한 실행은 따로 설정하지 않으면 0이고, 결과는 상태 파일에 있다."""
     rc: int | None = None
     status_name = contract.status_file_for(action)
     tagged: dict = {"action": action} if action else {}

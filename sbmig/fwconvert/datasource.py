@@ -145,6 +145,7 @@ class _Candidate:
 
 
 def _clean_rel(rel: str) -> str | None:
+    """상대 경로를 ``/`` 구분자로 정리한다. 비었거나, 절대 경로이거나, ``..``이 든 경로는 None이고, 그 파일은 읽지 않는다."""
     s = str(rel).replace("\\", "/")
     if not s or s.startswith("/") or re.match(r"^[A-Za-z]:", s):
         return None
@@ -155,6 +156,9 @@ def _clean_rel(rel: str) -> str | None:
 
 
 def _read_limited(root: Path, rel: str, limit: int) -> tuple[bytes | None, str]:
+    """원본 폴더 안의 설정 파일을 안전하게 읽어 (내용, 빈 문자열)로 반환한다. 예외를 던지지 않는다.
+    원본 폴더 밖을 가리키거나, 일반 파일이 아니거나, ``limit``보다 크면 읽지 않는다.
+    그때와 읽다가 실패했을 때는 (None, 이유)를 반환한다. 호출하는 쪽이 이유를 기록하고 그 파일을 건너뛴다."""
     clean = _clean_rel(rel)
     if clean is None:
         return None, "not a relative path inside the source folder"
@@ -187,6 +191,7 @@ def _read_limited(root: Path, rel: str, limit: int) -> tuple[bytes | None, str]:
 
 
 def _decode(data: bytes) -> str:
+    """바이트를 문자열로 바꾼다. utf-8, cp949 순서로 시도하고, 둘 다 아니면 실패하지 않는 latin-1로 읽는다."""
     for enc in ("utf-8-sig", "cp949"):
         try:
             return data.decode(enc)
@@ -199,6 +204,7 @@ def _decode(data: bytes) -> str:
 
 
 def _unescape(text: str) -> str:
+    """properties 파일의 키나 값에 든 역슬래시 이스케이프(탭, 줄바꿈, 유니코드 등)를 실제 문자로 바꾼다."""
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -218,6 +224,7 @@ def _unescape(text: str) -> str:
 
 
 def _ends_escaped(line: str) -> bool:
+    """properties의 줄이 다음 줄로 이어지는지 확인한다. 끝의 역슬래시가 홀수 개면 이어진다."""
     count = len(line) - len(line.rstrip("\\"))
     return count % 2 == 1
 
@@ -256,6 +263,9 @@ def parse_properties(text: str) -> dict[str, str]:
 
 
 def _load_properties(root: Path, files: list[str], notes: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """설정 파일 목록의 properties를 모두 읽어 (키와 값, 키와 그 키가 있는 파일)로 반환한다.
+    데이터소스 빈의 ``${키}``를 실제 값으로 바꾸고, 비밀번호가 어느 파일에 있는지 알리는 데 쓴다.
+    읽지 못한 파일은 ``notes``에 이유를 남기고 건너뛴다."""
     values: dict[str, str] = {}
     origin: dict[str, str] = {}
     for rel in sorted(f for f in files if f.lower().endswith(".properties")):
@@ -272,6 +282,8 @@ def _load_properties(root: Path, files: list[str], notes: list[str]) -> tuple[di
 
 
 def _resolve(value: str, props: dict[str, str]) -> str:
+    """값 안의 ``${키}``와 ``${키:기본값}``을 properties 값으로 바꾼다. 바꾼 값에 또 ``${``가 있으면 정해진 횟수까지 반복한다.
+    모르는 키는 ``${키}`` 그대로 남는다. 호출하는 쪽은 결과에 ``${``가 있으면 값을 알 수 없는 것으로 본다."""
     cur = value
     for _ in range(MAX_ROUNDS):
         if "${" not in cur:
@@ -294,10 +306,13 @@ def _resolve(value: str, props: dict[str, str]) -> str:
 
 
 def _local(tag: object) -> str:
+    """네임스페이스를 뺀 요소 이름을 반환한다. 주석처럼 요소가 아닌 노드면 빈 문자열이다."""
     return etree.QName(tag).localname if isinstance(tag, str) else ""
 
 
 def _bean_props(el: etree._Element, wanted: set[str]) -> dict[str, str]:
+    """데이터소스 빈에서 URL, 드라이버, 사용자 이름처럼 ``wanted``에 있는 속성의 값을 읽는다.
+    ``p:`` 속성과 ``<property>`` 요소를 모두 본다. 값은 쓰여 있던 그대로다. ``${키}``는 바꾸지 않는다."""
     props: dict[str, str] = {}
     for name, value in el.attrib.items():
         q = etree.QName(name)
@@ -320,6 +335,8 @@ def _bean_props(el: etree._Element, wanted: set[str]) -> dict[str, str]:
 
 
 def _candidates(root: Path, rel: str, notes: list[str]) -> list[_Candidate]:
+    """스프링 XML 하나에서 데이터소스 선언을 문서 순서대로 모은다. JNDI 조회와, URL이 있는 데이터소스 빈을 찾는다.
+    선언이 없거나 파일을 읽지 못하면 빈 목록이다. 읽지 못한 이유는 ``notes``에 남긴다."""
     data, why = _read_limited(root, rel, MAX_XML_BYTES)
     if data is None:
         notes.append(f"{rel}: {why}")
@@ -369,7 +386,9 @@ def _candidates(root: Path, rel: str, notes: list[str]) -> list[_Candidate]:
 
 
 def vendor_of(url: str, driver: str) -> str:
-    """JDBC URL이나 드라이버 클래스로 DB 벤더를 정한다. URL을 먼저 보고, 모르면 빈 문자열을 반환한다."""
+    """JDBC URL이나 드라이버 클래스로 DB 벤더를 정한다. 생성할 프로젝트에 넣을 JDBC 드라이버를 이 이름으로 고른다.
+    URL을 먼저 보고, URL로 모르면 드라이버 클래스를 본다. ``log4jdbc`` 같은 래퍼 URL은 안쪽 URL로 판단한다.
+    둘 다 모르면 빈 문자열이다. 그때는 데이터소스를 자동으로 설정하지 않고 이유를 남긴다."""
     low = (url or "").strip().lower()
     for wrapper in URL_WRAPPERS:
         if low.startswith(wrapper):
@@ -455,6 +474,8 @@ def may_carry_credentials(url: str) -> bool:
 
 
 def _placeholder_files(raw: str, props: dict[str, str], origin: dict[str, str]) -> list[str]:
+    """값 안의 ``${키}``가 정의된 properties 파일을 중첩된 키까지 따라가며 모은다.
+    값에 비밀번호가 섞여 있을 때, 비밀번호가 들어 있는 파일이 어디인지 알리는 데 쓴다."""
     files: list[str] = []
     todo, seen = [raw], set()
     for _ in range(MAX_ROUNDS):
@@ -491,12 +512,15 @@ def _placeholder_keys(raw: str, props: dict[str, str]) -> list[str]:
 
 
 def _secret(scan: "DatasourceScan", raw: str, props: dict[str, str]) -> None:
+    """비밀 값을 만드는 데 쓰인 properties 키 이름을 ``scan.secret_keys``에 더한다. 값은 남기지 않는다."""
     for key in _placeholder_keys(raw, props):
         if key not in scan.secret_keys:
             scan.secret_keys.append(key)
 
 
 def _first(props: dict[str, str], keys: tuple[str, ...]) -> tuple[str, str]:
+    """``keys`` 순서로 보아 값이 있는 첫 속성을 (이름, 값)으로 반환한다. 커넥션 풀마다 속성 이름이 다르기 때문이다.
+    모두 비어 있으면 빈 문자열 둘을 반환한다."""
     for k in keys:
         if props.get(k, "").strip():
             return k, props[k].strip()

@@ -198,6 +198,9 @@ def read_xml_bytes(path: Path, rules) -> tuple[bytes | None, str]:
 
 
 def _encoding(data: bytes) -> tuple[str, str]:
+    """BOM과 XML 선언을 보고 파일의 인코딩을 정해 (인코딩, 문제)를 반환한다. 선언이 없으면 ``utf-8``이다.
+    뒤의 스캐너가 ``<``, ``"`` 같은 ASCII 바이트로 태그를 찾으므로 그 바이트가 그대로인 인코딩만 받는다.
+    UTF-16처럼 맞지 않거나 모르는 인코딩이면 문제가 ``encoding``이다. 그 파일은 읽지 못한 것으로 본다."""
     if any(data.startswith(b) for b in _WIDE_BOMS) or b"\x00" in data[:4]:
         return "", "encoding"
     if data.startswith(b"\xef\xbb\xbf"):
@@ -220,6 +223,8 @@ def _encoding(data: bytes) -> tuple[str, str]:
 
 
 def _lxml_elements(data: bytes) -> tuple[int, str]:
+    """lxml로 XML이 올바른지 확인하고 (요소 수, 문제)를 반환한다. 이 수가 스캐너가 센 수와 같아야 결과를 믿는다.
+    올바르지 않으면 -1과 ``not-well-formed``다. 엔티티, DTD, 네트워크는 쓰지 않는다."""
     # collect_ids=False는 쓰지 않는다. 이 값을 주면 libxml2가 DOCTYPE의 외부 DTD를 읽으려다 실패한다
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True, dtd_validation=False,
                              huge_tree=False, remove_comments=False, remove_pis=False)
@@ -233,6 +238,8 @@ def _lxml_elements(data: bytes) -> tuple[int, str]:
 
 
 def _decode_value(raw: bytes, enc: str) -> tuple[str, bool]:
+    """속성 값의 바이트를 XML 규칙대로 읽는다. 탭과 줄바꿈은 공백이 된다.
+    (글, 값을 다 알 수 있는지)를 반환한다. 풀 수 없는 엔티티가 있으면 두 번째 값이 False다."""
     text = raw.decode(enc, "replace")
     if b"\t" in raw or b"\n" in raw or b"\r" in raw:
         text = text.replace("\t", " ").replace("\n", " ").replace("\r", " ")
@@ -240,6 +247,8 @@ def _decode_value(raw: bytes, enc: str) -> tuple[str, bool]:
 
 
 def _expand_entities(text: str) -> tuple[str, bool]:
+    """``&lt;``나 ``&#44;`` 같은 참조를 문자로 바꿔 (글, 값을 다 알 수 있는지)를 반환한다.
+    둘째 값이 False면 DTD에서 정의한 엔티티처럼 풀 수 없는 참조가 남아 있다. 그런 값은 설정으로 옮기지 않는다."""
     if "&" not in text:
         return text, True
     plain = True
@@ -264,6 +273,8 @@ def _expand_entities(text: str) -> tuple[str, bool]:
 
 
 def _skip_doctype(data: bytes, i: int) -> int:
+    """``i``에서 시작하는 ``<!DOCTYPE …>``을 건너뛰고 그다음 위치를 반환한다.
+    안쪽의 ``[…]``, 따옴표, 주석에 든 ``>``는 끝으로 보지 않는다. 끝을 찾지 못하면 ``_Bad``를 던진다."""
     depth, pos = 0, i + 2
     while True:
         m = _DOCTYPE_TOKEN.search(data, pos)
@@ -293,11 +304,15 @@ def _skip_doctype(data: bytes, i: int) -> int:
 
 
 def _split_qname(qname: str) -> tuple[str, str]:
+    """``접두사:이름``을 둘로 나눈다. 접두사가 없으면 첫 값이 빈 문자열이다."""
     pre, sep, local = qname.partition(":")
     return (pre, local) if sep else ("", qname)
 
 
 def _scan(data: bytes, enc: str) -> list[XmlElement]:
+    """XML 바이트를 처음부터 한 번 읽어 모든 요소를 문서 순서대로 반환한다. 첫 요소가 루트다.
+    요소와 속성마다 바이트 위치를 남긴다. 그래야 원본에서 그 구간만 잘라 내거나 바꾸고 나머지를 그대로 둘 수 있다.
+    태그의 짝이 맞지 않거나 루트가 둘인 것처럼 구조를 읽을 수 없으면 ``_Bad``를 던진다."""
     elements: list[XmlElement] = []
     stack: list[XmlElement] = []
     pos, n = 0, len(data)
@@ -402,6 +417,8 @@ def parse_xml(data: bytes, rules=None) -> tuple[XmlDoc | None, str]:
 
 
 def _parse(data: bytes) -> tuple[XmlDoc | None, str]:
+    """캐시 없이 XML을 읽는다. lxml로 올바른 XML인지 확인한 뒤 스캐너로 위치를 구한다.
+    두 결과의 요소 수가 다르면 스캐너가 구조를 잘못 읽은 것이므로 ``structure`` 문제로 반환한다."""
     enc, problem = _encoding(data)
     if problem:
         return None, problem
@@ -478,15 +495,18 @@ def single_placeholder(value: str) -> tuple[str, str | None] | None:
 
 
 def is_literal(value: str) -> bool:
-    """플레이스홀더와 SpEL 식이 없는 값이면 True를 반환한다."""
+    """플레이스홀더(``${…}``)와 SpEL 식(``#{…}``)이 없는 값이면 True를 반환한다.
+    True면 실행하지 않아도 값을 알 수 있다. 그래서 그 값을 보고 판단해도 된다."""
     return "${" not in value and "#{" not in value
 
 
 def _secret_extra(rules) -> tuple[str, ...]:
+    """규칙이 비밀 값이라고 더 정한 속성 이름을 소문자로 반환한다. 기본 단어는 ``SECRET_WORDS``다."""
     return tuple(s.lower() for s in (rules.strs("datasource.secret_props") if rules is not None else []))
 
 
 def _secret_name(name: str, extra: tuple[str, ...]) -> bool:
+    """비밀 값을 담는 속성으로 보이는 이름이면 True를 반환한다. 비밀 단어가 들어 있거나 규칙이 정한 이름이다."""
     return bool(_SECRET_RX.search(name)) or (bool(extra) and name.lower() in extra)
 
 
@@ -518,7 +538,8 @@ class Decl:
 
     @property
     def profile(self) -> bool:
-        """중첩된 ``<beans>`` 안의 선언이면 True를 반환한다."""
+        """중첩된 ``<beans>`` 안의 선언이면 True를 반환한다. ``profile`` 속성이 있는지는 보지 않는다.
+        실행할 때 켜질지 알 수 없는 선언으로 보고 지우지 않는다."""
         return self.bean.nested
 
 
@@ -528,11 +549,15 @@ def beans_root(doc: XmlDoc) -> bool:
 
 
 def in_beans_ns(el: XmlElement, root: XmlElement) -> bool:
-    """요소가 ``<beans>``와 같은 이름공간에 있으면 True를 반환한다."""
+    """요소가 루트 ``<beans>``와 같은 이름공간에 있으면 True를 반환한다. ``<bean>`` 같은 Spring 기본 요소라는 뜻이다.
+    접두사가 아니라 이름공간으로 비교하므로 접두사를 붙여 쓴 파일도 맞게 읽는다."""
     return el.ns == root.ns
 
 
 def _props_of(doc: XmlDoc, el: XmlElement) -> tuple[list[PropRec], int, list[str]]:
+    """``<bean>`` 하나의 내용을 읽어 (속성 목록, 생성자 인수 수, 그 밖의 자식 요소 이름)을 반환한다.
+    ``<property>``와 ``p:이름`` 속성을 같은 목록에 담는다. ``c:`` 속성은 생성자 인수로 센다.
+    그 밖의 자식 요소가 있으면 빈의 동작을 다 알 수 없다. 그런 빈은 지우거나 옮기지 않고 남긴다."""
     props: list[PropRec] = []
     ctor = 0
     extras: list[str] = []
@@ -559,6 +584,8 @@ def _props_of(doc: XmlDoc, el: XmlElement) -> tuple[list[PropRec], int, list[str
 
 
 def _property(doc: XmlDoc, ch: XmlElement) -> PropRec:
+    """``<property>`` 하나를 읽는다. 속성으로 쓴 값과 ``<value>``, ``<ref>`` 자식으로 쓴 값을 같은 기록으로 만든다.
+    list, map, 중첩 빈처럼 값 하나가 아닌 것은 ``kind``가 ``other``이고 값은 비어 있다."""
     name_attr = ch.attr("name")
     name = name_attr.value if name_attr is not None else ""
     if ch.attr("value") is not None:
@@ -586,6 +613,7 @@ def shareable(name: str, value: str, rules) -> bool:
 
 
 def _shareable(name: str, value: str, extra: tuple[str, ...]) -> bool:
+    """``shareable``의 본체다. 속성마다 규칙을 다시 읽지 않도록 비밀 속성 이름(``extra``)을 미리 받는다."""
     if _secret_name(name, extra):
         ph = single_placeholder(value)
         return ph is not None and not (ph[1] or "")
@@ -596,6 +624,7 @@ def _shareable(name: str, value: str, extra: tuple[str, ...]) -> bool:
 
 
 def _public_props(props: list[PropRec], extra: tuple[str, ...]) -> list[BeanProp]:
+    """내부 속성 기록을 모듈 밖으로 내보낼 기록으로 바꾼다. 비밀 값일 수 있는 값은 이름만 남기고 뺀다."""
     out: list[BeanProp] = []
     for p in props:
         kind, value = p.kind, p.value
@@ -607,7 +636,7 @@ def _public_props(props: list[PropRec], extra: tuple[str, ...]) -> list[BeanProp
 
 
 def split_names(value: str) -> list[str]:
-    """``name`` 속성을 Spring처럼 쉼표, 세미콜론, 공백으로 나눠 반환한다."""
+    """이름이 여러 개 들어갈 수 있는 속성(``name``, ``depends-on``)을 Spring처럼 쉼표, 세미콜론, 공백으로 나눈다."""
     return [x for x in _NAME_SPLIT.split(value or "") if x]
 
 
@@ -625,6 +654,7 @@ def declarations(doc: XmlDoc, path: str, rules) -> list[Decl]:
 
 
 def _declarations(doc: XmlDoc, path: str, extra: tuple[str, ...]) -> list[Decl]:
+    """캐시 없이 선언 목록을 만든다. ``<description>``은 빼고, 중첩된 ``<beans>``는 그 안의 선언으로 펼친다."""
     out: list[Decl] = []
     root = doc.root
     todo: list[tuple[XmlElement, bool]] = [(c, False) for c in root.children]
@@ -643,6 +673,9 @@ def _declarations(doc: XmlDoc, path: str, extra: tuple[str, ...]) -> list[Decl]:
 
 
 def _decl(doc: XmlDoc, path: str, el: XmlElement, profile: bool, extra: tuple[str, ...]) -> Decl:
+    """최상위 요소 하나를 선언 기록으로 만든다. 이 선언이 정의하는 이름(id, name, 별칭)을 ``defines``에 모은다.
+    ``<bean>``이면 클래스와 속성도 읽는다. ``<bean>``에 id가 없으면 첫 이름을 id로 본다.
+    ``bean``은 모듈 밖으로 나가는 기록이라 비밀 값일 수 있는 값을 빼고 담는다."""
     attrs = {a.qname: a.value for a in el.attrs if not a.qname.startswith("xmlns")}
     bean = Bean(element=el.local, start=el.start, end=el.end,
                 attrs={k: v for k, v in attrs.items() if _shareable(k, v, extra)})
@@ -716,7 +749,7 @@ def _line_end(data: bytes, pos: int) -> int:
 
 
 def _blank_before(data: bytes, line_start: int) -> bool:
-    # line_start 바로 앞 줄이 빈 줄인지 본다
+    """``line_start``에서 시작하는 줄의 바로 앞 줄이 빈 줄이면 True를 반환한다."""
     prev_start = data.rfind(b"\n", 0, line_start - 1) + 1
     return data[prev_start:line_start].strip(b" \t\r\n") == b"" and prev_start < line_start
 
@@ -737,7 +770,8 @@ def alias_bytes(root: XmlElement, data: bytes, at: int, pairs: list[tuple[bytes,
 
 
 def xml_attr_bytes(value: str, enc: str) -> bytes:
-    """값을 속성 값으로 쓸 수 있게 이스케이프해서 파일 인코딩의 바이트로 반환한다."""
+    """값을 XML 속성에 넣을 수 있게 이스케이프해서 그 파일 인코딩의 바이트로 반환한다. 원본 바이트에 끼워 넣을 때 쓴다.
+    그 인코딩으로 쓸 수 없는 문자는 ``&#…;`` 참조로 바꾼다. 큰따옴표로 감싸는 값을 기준으로 한다."""
     esc = value.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
     return esc.encode(enc, "xmlcharrefreplace")
 
@@ -771,7 +805,8 @@ def item_what(reason: str, names=()) -> str:
 
 
 def merge_spans(spans) -> list[tuple[int, int]]:
-    """구간들을 정렬하고 겹치는 것을 합쳐 반환한다."""
+    """구간들을 정렬하고 겹치거나 맞닿은 것을 하나로 합쳐 반환한다.
+    ``apply_spans``는 겹친 구간을 받지 않는다. 구간이 겹칠 수 있으면 먼저 이 함수로 합친다."""
     out: list[tuple[int, int]] = []
     for s, e in sorted(spans):
         if out and s <= out[-1][1]:
@@ -782,7 +817,8 @@ def merge_spans(spans) -> list[tuple[int, int]]:
 
 
 class SpanIndex:
-    """위치가 구간들 가운데 하나 안에 있는지 로그 시간에 확인하는 클래스."""
+    """어떤 위치가 구간들 가운데 하나 안에 있는지 빠르게 확인하는 클래스.
+    지울 구간 안에 있는 고침을 버릴 때 쓴다. 구간이 많아도 이진 탐색으로 찾는다."""
 
     def __init__(self, spans) -> None:
         self._spans = merge_spans(spans)
@@ -890,7 +926,8 @@ class CachedRules:
         return default if v is None else v
 
     def strs(self, path: str) -> list[str]:
-        """규칙의 값을 문자열 목록으로 반환한다. 없으면 빈 목록이다."""
+        """규칙 파일의 값을 문자열 목록으로 반환한다. 규칙에 그 키가 없으면 빈 목록이다.
+        기본값이 필요한 곳은 호출하는 쪽에서 ``or``로 정한다. 받은 목록은 함께 쓰므로 고치면 안 된다."""
         key = ("strs", path)
         if key not in self._memo:
             self._memo[key] = self._rules.strs(path)
@@ -920,14 +957,18 @@ class _FileState:
 
 
 def _other_attrs(d: Decl, allowed: set[str]) -> list[str]:
+    """``allowed``에 없는 속성 이름을 반환한다. ``p:``, ``c:``, ``xmlns``는 따로 다루므로 뺀다.
+    하나라도 있으면 뜻을 모르는 설정이 있다는 뜻이라 그 빈을 지우지 않는다."""
     return [a.qname for a in d.el.attrs
             if a.ns not in (P_NS, C_NS) and not a.qname.startswith("xmlns") and a.qname not in allowed]
 
 
 def _core_decision(d: Decl, spec: dict, rules, datasource_moved: bool,
                    ds_reason: str = "datasource-not-moved") -> tuple[str, list[str], list[Prop]]:
-    """기본 빈 하나를 지울 수 있는지 판단해 (남긴 이유 코드, 이름, 남길 설정)을 반환한다.
-    지울 수 있으면 이유 코드가 빈 문자열이다."""
+    """사내 프레임워크의 기본 빈 하나를 XML에서 지워도 되는지 판단한다. Boot가 같은 빈을 대신 등록하기 때문이다.
+    (남긴 이유 코드, 이유에 붙일 이름, ``application.properties``로 옮길 설정)을 반환한다.
+    이유 코드가 빈 문자열이면 지워도 된다. 이유 코드가 있으면 빈을 남기고 확인 항목에 그 이유를 쓴다.
+    모르는 속성이나 자식 요소가 하나라도 있으면 남긴다. 지우면 그 설정이 사라지기 때문이다."""
     ignored = set(rules.strs("core_beans.ignored_attrs") or ["lazy-init", "id", "name", "class"])
     defaults = rules.get("core_beans.default_attrs", {}) or {}
     # 기본값 그대로인 속성은 없는 것으로 본다
@@ -973,6 +1014,7 @@ def _core_decision(d: Decl, spec: dict, rules, datasource_moved: bool,
 
 
 def _placeholder_location_ok(value: str, rules) -> bool:
+    """플레이스홀더 설정이 읽는 위치가 표준 위치(``${CONFIG_PATH}`` 바로 아래의 프레임워크 설정 파일)면 True를 반환한다."""
     fname = rules.text("files.properties_file")
     var = rules.text("files.config_path_var", "CONFIG_PATH")
     v = value.strip().removeprefix("file:")
@@ -983,13 +1025,14 @@ def _placeholder_location_ok(value: str, rules) -> bool:
 
 
 def _lenient_attr(attr: str, lenient: list[str]) -> bool:
-    # 이름공간 요소의 속성은 하이픈을 뺀 이름이 규칙 속성 이름의 앞부분이면 같은 설정으로 본다
+    """풀지 못한 플레이스홀더를 무시하게 하는 속성(``ignore-unresolvable`` 등)이면 True를 반환한다.
+    하이픈을 뺀 이름이 규칙에 있는 빈 속성 이름의 앞부분이면 같은 설정으로 본다."""
     flat = attr.replace("-", "").lower()
     return bool(flat) and any(x.lower().startswith(flat) for x in lenient)
 
 
 def _truthy(value: str) -> bool:
-    # true가 아니라고 확실히 말할 수 있는 것은 false 하나다. 플레이스홀더도 true로 본다
+    """값이 ``false``가 아니면 True를 반환한다. 값을 알 수 없는 플레이스홀더도 켜질 수 있으므로 True로 본다."""
     return value.strip().lower() != "false"
 
 
@@ -1077,6 +1120,7 @@ def placeholder_kind(d: Decl, rules, own: frozenset = frozenset()) -> str:
 
 
 def _legacy_placeholders(rules) -> dict[str, str]:
+    """이전 방식 플레이스홀더 설정 클래스에서 새 클래스로 가는 표를 반환한다. 규칙에 표가 없으면 기본 표를 쓴다."""
     v = rules.get("placeholder.legacy_classes", None)
     return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else dict(DEFAULT_LEGACY_PLACEHOLDERS)
 
@@ -1148,6 +1192,9 @@ def legacy_edits(doc: XmlDoc, d: Decl, rules) -> tuple[list[SpanEdit], bool]:
 
 
 def _list_values(doc: XmlDoc, prop_el: XmlElement) -> list[str] | None:
+    """``<property>`` 안의 ``<list>``, ``<array>``, ``<set>``에 든 ``<value>`` 값들을 반환한다.
+    플레이스홀더 설정이 읽는 파일 위치가 여러 개일 때 쓴다.
+    그런 목록 하나로 쓰지 않았거나, 값이 아닌 항목이 섞여 있거나, 풀 수 없는 엔티티가 있으면 None이다. 그런 설정 빈은 지우지 않는다."""
     kids = [k for k in prop_el.children if k.local != "description"]
     if len(kids) != 1 or kids[0].local not in ("list", "array", "set"):
         return None
@@ -1182,7 +1229,8 @@ def _import_targets(importer: str, resource: str, paths: list[str]) -> list[str]
 
 
 def _refers(el: XmlElement, names: set[str]) -> bool:
-    """``<constructor-arg>``나 ``<property>``가 ``ref`` 속성이나 ``<ref>`` 하나로 ``names``의 빈을 가리키면 True다."""
+    """``<constructor-arg>``나 ``<property>``가 ``names``에 있는 빈을 가리키면 True를 반환한다.
+    ``ref`` 속성과 자식 ``<ref>`` 하나로 쓴 것만 본다."""
     ref = el.get("ref").strip()
     kids = [k for k in el.children if k.local != "description"]
     if not ref and len(kids) == 1 and kids[0].local == "ref" and not kids[0].children:
@@ -1191,7 +1239,8 @@ def _refers(el: XmlElement, names: set[str]) -> bool:
 
 
 def _plain_user(el: XmlElement, rules) -> bool:
-    """Spring의 JDBC 사용자 클래스(``datasource.plain_users``, ``org.springframework.`` 패키지)의 빈이면 True다."""
+    """``JdbcTemplate``처럼 데이터소스를 그냥 받아 쓰는 Spring 클래스의 빈이면 True를 반환한다.
+    이런 빈은 데이터소스를 설정 파일로 옮겨도 별칭으로 찾아 그대로 동작한다. 목록은 규칙의 ``datasource.plain_users``다."""
     cls = el.get("class").strip()
     return cls.startswith(SPRING_PACKAGE) and cls.rsplit(".", 1)[-1] in set(rules.strs("datasource.plain_users"))
 
@@ -1297,6 +1346,12 @@ def plan_context(files: list[ContextFile], rules, *, complete: bool = True,
 
 def _plan_context(files: list[ContextFile], rules, complete: bool = True,
                   other_files: list[ContextFile] | None = None, tree: TreeFacts | None = None) -> ContextPlan:
+    """``plan_context``의 본체다. 앞 단계의 결과가 다음 단계의 조건이 되므로 순서를 바꾸면 안 된다.
+    1. 표준 위치만 읽는 플레이스홀더 설정을 지운다
+    2. 데이터소스를 설정으로 옮길 수 있는지 정한다. 남긴 플레이스홀더 설정이 있으면 옮기지 못할 수 있다
+    3. Boot가 대신 등록하는 기본 빈을 지운다. 일부는 데이터소스를 옮겼을 때만 지운다
+    4. 비게 된 파일과 그 파일을 가져오는 ``<import>``를 지운다
+    5. 남는 파일에 고침을 적용하고, 남긴 빈을 확인 항목으로 알린다"""
     from sbmig.fwupgrade import datasource as dsmod
     from sbmig.fwupgrade.xmlfix import fix_plan
 
@@ -1513,6 +1568,8 @@ def _plan_context(files: list[ContextFile], rules, complete: bool = True,
 
 
 def _simple_after(d: Decl, new_class: dict[int, bytes], enc: str) -> str:
+    """편집한 뒤 파일에 남는 클래스의 단순 이름을 반환한다. id가 없는 빈을 항목에서 이 이름으로 가리킨다.
+    ``new_class``는 고친 위치에서 새 글로 가는 표다. 클래스를 바꾸지 않은 빈은 원래 이름이다."""
     ca = d.el.attr("class")
     if ca is not None and ca.vstart in new_class:
         return new_class[ca.vstart].decode(enc, "replace").strip().rsplit(".", 1)[-1]
@@ -1520,6 +1577,9 @@ def _simple_after(d: Decl, new_class: dict[int, bytes], enc: str) -> str:
 
 
 def _extra_aliases(st: _FileState, d: Decl) -> list[tuple[bytes, bytes]]:
+    """지우는 빈이 id 말고 다른 이름도 가졌으면 그 이름마다 남길 (id, 다른 이름) 별칭 쌍을 반환한다.
+    Boot가 등록하는 빈에는 id 이름만 있다. 별칭이 없으면 다른 이름으로 찾던 곳이 빈을 찾지 못한다.
+    빈 목록이면 별칭이 필요 없다."""
     assert st.doc is not None
     if not d.bean.names or not d.bean.id:
         return []
@@ -1528,6 +1588,7 @@ def _extra_aliases(st: _FileState, d: Decl) -> list[tuple[bytes, bytes]]:
 
 
 def _dedupe(props: list[Prop]) -> list[Prop]:
+    """같은 키의 설정이 여러 번 나오면 처음 것만 남긴다."""
     seen: set[str] = set()
     out: list[Prop] = []
     for p in props:
@@ -1569,6 +1630,7 @@ def bean_classes(file: ContextFile) -> frozenset[str]:
 
 
 def _has_override(doc: XmlDoc, rules) -> bool:
+    """문서에 빈 이름으로 속성을 덮어쓰는 설정이 있으면 True를 반환한다. 그러면 XML만 보고는 빈의 값을 알 수 없다."""
     classes = set(rules.strs("placeholder.override_classes"))
     element = rules.text("placeholder.override_element", "property-override")
     return any((el.local == "bean" and el.ns == doc.root.ns and el.get("class").strip() in classes)
@@ -1598,6 +1660,8 @@ def all_bean_classes(file: ContextFile) -> frozenset[str]:
 
 
 def _context_doc(file: ContextFile) -> XmlDoc | None:
+    """컨텍스트 파일의 XML 문서를 반환한다. 읽지 못했거나 내용이 비었거나 루트가 ``<beans>``가 아니면 None이다.
+    None이면 호출하는 쪽은 그 파일에서 찾은 것이 없다는 결과를 낸다."""
     if not file.ok or not file.data:
         return None
     doc, _problem = parse_xml(file.data)
@@ -1618,7 +1682,8 @@ def scan_elements(file: ContextFile, rules) -> tuple[str, ...]:
 
 
 def proxying_namespaces(rules) -> dict[str, set[str]]:
-    """``dispatcher.proxying_elements``를 이름공간 URI별 요소 이름 집합으로 바꿔 반환한다."""
+    """빈을 프록시로 감싸게 하는 XML 요소(``aop:config``, ``tx:annotation-driven`` 등)를 이름공간 URI별로 반환한다.
+    목록은 규칙의 ``dispatcher.proxying_elements``다. 규칙에 없으면 aop와 tx의 기본 목록을 쓴다."""
     words = rules.get("dispatcher.proxying_elements", None) if rules is not None else None
     if not isinstance(words, dict):
         words = {"aop": ["aspectj-autoproxy", "config"], "tx": ["annotation-driven"]}
@@ -1632,7 +1697,9 @@ def proxying_elements_in(doc: XmlDoc, rules) -> tuple[str, ...]:
 
 
 def proxying_elements(file: ContextFile, rules) -> tuple[str, ...]:
-    """컨텍스트 파일에 있는 ``dispatcher.proxying_elements`` 요소의 이름을 반환한다. 읽지 못한 파일이면 빈 튜플이다.
+    """컨텍스트 파일에서 빈을 프록시로 감싸게 하는 요소의 이름을 찾아 반환한다.
+    서블릿 컨텍스트를 루트 컨텍스트에 합치면 이런 요소가 상대 쪽 빈에도 적용된다. 그 차이를 알리는 데 쓴다.
+    그런 요소가 없거나 파일을 읽지 못하면 빈 튜플이다.
 
     Matched by namespace URI (``http://www.springframework.org/schema/<key>``), never by prefix."""
     if not file.ok or not file.data:

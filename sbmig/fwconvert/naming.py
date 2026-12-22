@@ -94,7 +94,8 @@ _TOKEN_SPLIT = re.compile(r"[\W_]+")
 
 
 def _backup_token(tok: str, vocab: set[str]) -> bool:
-    """토큰이 낱말, 낱말 뒤에 숫자만 붙은 것, 여섯 자리 이상의 숫자 가운데 하나면 True를 반환한다."""
+    """폴더 이름의 한 토큰이 백업 폴더라는 표시인지 확인한다. ``backup``, ``backup2``, 날짜 같은 ``20240101``이 그렇다.
+    단어 목록에 있거나, 목록의 단어 뒤에 숫자만 붙었거나, 여섯 자리 이상의 숫자면 True다."""
     if tok.isdigit():
         return len(tok) >= 6
     # 끝의 숫자만 떼고 남은 부분을 낱말 목록에서 찾는다. 토큰 길이에 비례하는 시간만 쓴다

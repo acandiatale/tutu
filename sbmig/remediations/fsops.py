@@ -181,6 +181,8 @@ def _rm_types() -> Any:
 
 
 def _build_rm_types() -> Any:
+    """Restart Manager API의 구조체와 기본 타입을 ``ctypes``로 정의해 객체 하나에 담아 반환한다.
+    Windows에서 파일을 지우지 못할 때 어떤 프로세스가 쥐고 있는지 알아내는 데 쓴다."""
     import ctypes
 
     class FILETIME(ctypes.Structure):
@@ -241,6 +243,8 @@ def _load_windows() -> tuple[Any, Any]:
 
 
 def _exe_name(k32: Any, pid: int) -> str:
+    """프로세스 번호로 실행 파일 이름을 조회한다. 어떤 프로그램이 파일을 쥐고 있는지 로그에 남길 때 쓴다.
+    알아내지 못하면 빈 문자열이다. 프로세스가 이미 끝났거나 볼 권한이 없는 경우 등이다."""
     t = _rm_types()
     h = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not h:

@@ -205,7 +205,8 @@ class RecipeCatalog:
         return prefix_artifact(recipe_id)
 
     def covered_by(self, planned_ids: set[str] | list[str]) -> dict[str, str]:
-        """레시피 id마다 그것을 이미 포함하는 계획된 묶음 레시피를 반환한다."""
+        """계획된 묶음 레시피가 이미 포함하는 레시피를 찾아 {레시피 id: 포함하는 묶음 레시피}로 반환한다.
+        여기에 있는 레시피는 따로 계획에 넣을 필요가 없다."""
         planned = set(planned_ids)
         out: dict[str, str] = {}
         for comp, inner in self.coverage().items():
@@ -283,7 +284,9 @@ VERSION_SOURCES = ("target-boot", "repository-release")
 
 
 def _check_version_placeholders(e: CatalogEntry, text: str) -> list[str]:
-    """레시피 파일의 버전 자리표시자가 항목의 ``versions``에 모두 선언됐는지 확인하고 문제 문장을 반환한다.
+    """레시피 파일의 버전 플레이스홀더와 카탈로그 항목의 ``versions`` 선언이 서로 맞는지 확인한다.
+    선언이 빠지면 실제 버전을 채울 수 없고, 쓰지 않는 선언이 남으면 저장소를 쓸데없이 조회한다.
+    문제를 한 문장씩 반환한다. 빈 목록이면 맞는다.
 
     Every placeholder the file uses is declared once with a known source and coordinates; a declared one the file
     does not use is reported too (a stale declaration would make the planner ask the repository for nothing)."""

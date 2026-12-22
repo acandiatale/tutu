@@ -216,6 +216,8 @@ class _Diff:
 
 
 def _numstat(blob: bytes) -> list[tuple[str, Optional[int], Optional[int]]]:
+    """`git diff --numstat -z` 출력을 (경로, 추가된 줄 수, 삭제된 줄 수) 목록으로 바꾼다.
+    바이너리 파일은 git이 줄 수를 세지 않으므로 두 수가 None이다. 모양이 맞지 않는 항목은 건너뛴다."""
     out = []
     for rec in blob.split(b"\0"):
         if not rec:
@@ -230,7 +232,8 @@ def _numstat(blob: bytes) -> list[tuple[str, Optional[int], Optional[int]]]:
 
 
 def _scan(raw: Path) -> list[tuple[Optional[int], int, int, int]]:
-    """patch 파일을 diff 섹션 단위로 나눠 반환한다.
+    """여러 파일의 diff가 이어진 patch 파일을 읽어, 파일마다 어디부터 어디까지인지와 추가, 삭제 줄 수를 구한다.
+    화면이 파일 하나의 diff만 잘라 읽을 수 있게 위치를 찾는 일이다. 줄 수는 git의 집계와 맞는지 확인하는 데 쓴다.
 
     Per section: (offset of the first `@@ ` line or None, end offset, '+' lines, '-' lines)."""
     sections: list[list] = []
@@ -259,6 +262,8 @@ def _scan(raw: Path) -> list[tuple[Optional[int], int, int, int]]:
 
 
 def _run_diff(ws: Any, a: str, b: str, context: int, raw: Path) -> _Diff:
+    """git tree 두 개를 비교해서 diff 원문은 ``raw`` 파일에 쓰고, 파일별 줄 수와 원문 안의 위치를 담아 반환한다.
+    나눈 섹션이 git의 파일별 집계와 맞지 않으면 위치를 믿을 수 없다. 이때는 ``ok``가 False이고 줄 수만 남는다."""
     d = _Diff(raw)
     stat = _numstat(ws._git_bytes("diff", *_DIFF_FLAGS, "--numstat", "-z", a, b, env=_DIFF_ENV).stdout or b"")
     with open(raw, "wb") as fh:
@@ -395,6 +400,10 @@ def write_code_diff(ws: Any, cfg: Any, *, run_id: Optional[str] = None) -> Optio
 
 
 def _build(ws: Any, cfg: Any, out: Path, raws: list[Path], run_id: str, t0: float) -> Optional[dict[str, Any]]:
+    """``write_code_diff``의 본체다. 결과 프로젝트의 파일을 각각의 원본과 비교해서 코드 변경 화면이 읽을 기록을 만든다.
+    위치만 옮긴 파일도 옮기기 전 파일과 비교하므로, 실제로 고친 줄만 diff에 나온다.
+    ``out``에 patch.bin, summary.json, index.json을 쓰고 요약 개수를 반환한다. 크기 한도를 넘는 diff는 빼고 이유를 남긴다.
+    바뀐 파일이 없으면 아무것도 쓰지 않고 None을 반환한다."""
     context = int(getattr(cfg.report, "code_diff_context", 10))
     # 사내 규정으로 전환한 실행은 전환 커밋과 비교한다. 생성한 파일 전체가 추가로 보이지 않게 한다
     base = getattr(ws, "base_commit", None)

@@ -79,6 +79,7 @@ _METHOD_NAME_RE = re.compile(r"([A-Za-z_$][\w$]*)[ \t\r\n]*\(")
 
 
 def _method_name(header: str) -> str:
+    """멤버 선언부에서 메서드 이름을 찾는다. 재구성이 기록한 빈 메서드와 이름으로 맞춰 본다. 없으면 빈 문자열이다."""
     # 머리에서 괄호 앞 마지막 이름이 메서드 이름이다. @Bean(...) 같은 애너테이션 이름은 뺀다
     name = ""
     for m in _METHOD_NAME_RE.finditer(header):
@@ -130,11 +131,13 @@ def members(code: str) -> list[Member]:
 
 
 def bean_bodies(code: str) -> list[tuple[int, int]]:
-    """머리에 ``@Bean``이 붙은 멤버 본문의 (시작, 끝) 목록을 반환한다."""
+    """``@Bean``이 붙은 메서드 본문의 (시작, 끝) 위치를 모두 반환한다. ``code``는 주석과 문자열을 지운 코드다."""
     return [(m.start, m.end) for m in members(code) if m.bean]
 
 
 def _created_re(reg: dict[str, str], code: str) -> re.Pattern[str]:
+    """등록할 클래스를 코드에서 만드는 곳(``new C(``, ``C::new``)을 찾는 정규식을 만든다.
+    기록한 빈 메서드가 없어졌을 때, 다른 메서드가 같은 필터나 서블릿을 만드는지 확인하는 데 쓴다."""
     new = (reg.get("new") or reg.get("cls") or "").replace("$", ".")
     names = [re.escape(new)]
     simple = new.rsplit(".", 1)[-1]
@@ -161,14 +164,16 @@ _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
 
 
 def _only_null(body: str, var: str) -> bool:
-    # 메서드 안에서 그 변수에 넣는 값이 모두 null이면 null을 돌려준다
+    """메서드 안에서 그 변수에 넣는 값이 모두 ``null``이면 True를 반환한다. 이 변수를 반환하는 빈은 등록되지 않는다.
+    값을 넣는 곳이 없으면 False다."""
     values = [m.group(1).strip() for m in re.finditer(r"(?<![\w$.])" + re.escape(var) + r"[ \t\r\n]*=(?!=)([^;]*);",
                                                       body)]
     return bool(values) and all(v == "null" for v in values)
 
 
 def _returns_only_null(body: str) -> bool:
-    # 본문의 return이 모두 null이거나 null만 넣은 변수면 등록 빈을 돌려주지 않는다
+    """메서드가 ``null``이나 ``null``만 넣은 변수만 반환하면 True를 반환한다. 메서드가 있어도 등록은 되지 않은 것이다.
+    ``return``이 없으면 False다."""
     values = [m.group(1).strip() for m in _RETURN_RE.finditer(body)]
     if not values:
         return False
@@ -229,6 +234,8 @@ def check_registrations(text: str | None, record: list[dict[str, str]]) -> list[
 
 
 def _marker_for(marks: list[Disabled], r: dict[str, str]) -> Disabled | None:
+    """빠진 등록에 대해 코드에 남은 ``MIGRATION-TODO`` 표시를 찾는다. 인수인계 줄에 빠진 이유를 쓸 때 쓴다.
+    클래스가 같은 표시가 먼저고, 없으면 종류와 이름이 같은 표시다. 둘 다 없으면 None이다."""
     return next((d for d in marks if d.cls and d.cls == r.get("cls")), None) or \
         next((d for d in marks if d.kind == r.get("kind") and d.name == r.get("name")), None)
 
@@ -275,7 +282,8 @@ def library_changed_line(kind: str, name: str, cls: str, old: str, new: str, *, 
 
 
 def safeguard_line(path: str, bean: str) -> str:
-    """forward 뒤 응답을 열어 두는 빈이 결과에서 사라졌다는 인수인계 줄(영어)을 만든다."""
+    """내장 Tomcat이 forward 뒤에 응답을 닫지 않게 하는 빈이 결과에서 사라졌다는 인수인계 줄(영어)을 만든다.
+    이 빈이 없으면 web.xml 필터가 뒤에 쓰는 내용이 빠져 빈 화면이 나갈 수 있다."""
     return (f"the generated `{path}` no longer keeps the embedded Tomcat from finishing the response after a forward "
             f"(bean `{bean}` is gone): filters registered from web.xml that write after the chain may send empty pages; "
             "restore the bean")
@@ -307,7 +315,8 @@ def safeguard_changed_line(path: str, kind: str = "keep-open") -> str:
 
 
 def safeguard_live(text: str | None, bean: str) -> bool:
-    """생성 클래스에 그 이름의 ``@Bean`` 메서드가 있고 ``null``만 반환하지 않으면 True를 반환한다."""
+    """sbmig가 만든 내장 Tomcat 보완 빈이 결과 코드에 아직 살아 있으면 True를 반환한다.
+    그 이름의 ``@Bean`` 메서드가 있고 ``null``만 반환하지 않아야 한다. 파일이 없으면(``text``가 None) False다."""
     if text is None or not bean:
         return False
     from sbmig.analyze.struts1 import java_code_view

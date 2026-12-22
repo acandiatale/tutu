@@ -73,6 +73,8 @@ def boot_app(profile: Any, flags: Iterable[str] = ()) -> bool:
 
 
 def _in_classpath(rel: str, subdirs: Iterable[str] = ("",)) -> bool:
+    """파일이 클래스패스 루트 폴더(``CLASSPATH_DIRS``)나 그 아래 ``subdirs`` 폴더에 바로 들어 있는지 확인한다.
+    Spring Boot는 클래스패스에 있는 설정 파일만 읽는다. 다른 폴더의 같은 이름 파일을 근거로 세지 않으려고 쓴다."""
     d = posixpath.dirname(rel)
     for root in CLASSPATH_DIRS:
         for sub in subdirs:
@@ -83,7 +85,7 @@ def _in_classpath(rel: str, subdirs: Iterable[str] = ("",)) -> bool:
 
 
 def _regular(path: Any) -> bool:
-    """링크가 아닌 일반 파일이면 True를 반환한다."""
+    """링크가 아닌 일반 파일이면 True를 반환한다. 파일 정보를 읽지 못하면 False다."""
     import stat
     try:
         return stat.S_ISREG(os.lstat(path).st_mode)
@@ -92,6 +94,8 @@ def _regular(path: Any) -> bool:
 
 
 def _key_hit(key: str, names: Iterable[str]) -> bool:
+    """설정 키가 권고 항목의 ``auto_settings``에 있는 이름인지 확인한다.
+    ``.``으로 끝나는 이름은 접두어로 비교하고, 나머지는 키 전체가 같아야 한다."""
     for n in names:
         if (n.endswith(".") and key.startswith(n)) or key == n:
             return True
@@ -246,10 +250,13 @@ CAPS = ("file-cap", "byte-cap")
 
 
 def _capped(why: str) -> bool:
+    """검사가 파일 수나 바이트 상한에 걸려 멈췄는지 확인한다.
+    True면 파일 목록이 전부가 아니므로, 보고서 문장에서 나머지 개수 대신 「등」으로 끝낸다."""
     return any(x in CAPS for x in str(why or "").split(","))
 
 
 def _join(*parts: str) -> str:
+    """여러 검사가 남긴 「끝까지 확인하지 못한 이유」를 쉼표로 이어 하나로 합친다. 같은 이유는 한 번만 넣는다."""
     return ",".join(dict.fromkeys(x for p in parts for x in str(p or "").split(",") if x))
 
 
@@ -311,7 +318,10 @@ def files_text(paths: list[str], total: int, lang: str = "en", capped: bool = Fa
 
 def usage_text(u: AdvisoryUsage, spec: AdvisoryUsageSpec, lang: str = "en",
                lib_files: Optional[list[str]] = None) -> str:
-    """기록 하나의 사용 방식 문장을 ``lang``으로 만든다."""
+    """프로젝트가 권고 라이브러리를 어떻게 쓰는지 설명하는 문장을 ``lang``으로 만든다. 보고서의 권고 항목에 들어간다.
+    문구는 권고 항목의 usage 절에서 가져오고, ``u.case``에 따라 고른다.
+    사용 방식이나 언급된 파일을 찾았지만 검사를 끝까지 못 했으면 일부만 확인했다는 문장을 덧붙인다.
+    ``lib_files``는 라이브러리를 쓰는 파일의 전체 목록이다. 없으면 기록에 남은 목록을 쓴다."""
     c = u.counts or {}
     lib = lib_files if lib_files is not None else sorted(u.library_java + u.library_xml)
     lib_total = int(c.get("library_java", len(u.library_java))) + int(c.get("library_xml", len(u.library_xml)))
@@ -392,7 +402,8 @@ def apply_usage(findings: Iterable[Any], ws: Any, cfg: Any, profile: Any = None,
 # 보고서 문장(영어). 한국어 항목은 sbmig.report.guide_ko가 text_ko로 만든다
 # ---------------------------------------------------------------------------
 def replacement_tail(f: Any) -> str:
-    """후속 작업 줄 끝에 붙이는 `` (replacement: …)``를 만든다. 대체 라이브러리가 없으면 빈 문자열이다."""
+    """권고의 대체 라이브러리를 줄 끝에 붙일 수 있는 `` (replacement: <대체품> <버전>)`` 모양으로 만든다.
+    권고에 대체 라이브러리가 없으면 빈 문자열이다."""
     if not getattr(f, "replacement", None):
         return ""
     v = f" {f.replacement_version}" if getattr(f, "replacement_version", None) else ""

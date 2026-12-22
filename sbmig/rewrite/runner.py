@@ -75,8 +75,7 @@ _NOT_FOUND_RE = re.compile(r"(Recipe\(s\) not found: .*|Could not find recipe.*|
 _VALIDATION_RE = re.compile(r"Recipe validation error in (?P<recipe>\S+) for property (?P<prop>.+?)"
                             r"(?: \(in file:[^)]*\))?: (?P<msg>.*)$")
 # 플러그인이 파싱하지 못한 파일을 찾는다. 그 파일에는 레시피가 적용되지 않았으니 보고서에 남긴다
-# rewrite-maven-plugin 6.46.1 prints "There were problems parsing <path>" per file (sometimes with text after
-# the path) and/or the summary "There were problems parsing some source files[, run with --errors …]".
+# 파일마다 경로가 있는 줄이 나오거나, 경로 없이 "some source files"라고만 요약한 줄이 나온다
 _PARSE_PROBLEM_RE = re.compile(r"There were problems parsing (?P<rest>.*)$")
 PARSE_PROBLEMS_UNKNOWN = "(unknown files — see the rewrite log)"
 _DOES_NOT_EXIST_RE = re.compile(r"recipe '(?P<id>[^']+)' does not exist")
@@ -243,7 +242,7 @@ class OpenRewriteRunner:
 
     # ------------------------------------------------------------------ 레시피 합성
     def _resolvable(self, recipes: Sequence[RecipeRef]) -> tuple[list[RecipeRef], list[str]]:
-        """버전 자리표시자를 모두 정할 수 있는 레시피만 남긴다. 뺀 레시피는 (id: 이유) 문장 목록으로 반환한다.
+        """버전 플레이스홀더를 모두 정할 수 있는 레시피만 남긴다. 뺀 레시피는 (id: 이유) 문장 목록으로 반환한다.
 
         The planner resolves the versions once per plan and the run receives them (`recipe_versions`); this is the
         net for a call without them (an older plan, a company `extra` set, a direct `sbmig rewrite`): a recipe
@@ -265,7 +264,8 @@ class OpenRewriteRunner:
         return keep, left
 
     def _plan_versions(self, recipes: Sequence[RecipeRef]) -> recipe_versions_mod.Resolution:
-        """이번 실행 레시피가 쓰는 자리표시자의 값을 계획이 정한 값에서 골라 반환한다."""
+        """이번에 실행할 레시피가 쓰는 플레이스홀더의 버전만 골라 반환한다. rewrite.yml을 만들 때 이 버전을 넣는다.
+        버전은 계획 단계가 정해 둔 것이다. 여기서 저장소를 새로 조회하지 않는다."""
         have = getattr(self, "_recipe_versions", None) or recipe_versions_mod.Resolution()
         names = {d["placeholder"] for _rid, d in recipe_versions_mod.declared([r.id for r in recipes], self.cfg)}
         return recipe_versions_mod.Resolution(values={k: v for k, v in have.values.items() if k in names})
@@ -276,7 +276,7 @@ class OpenRewriteRunner:
         카탈로그 항목에 ``file``이 있는 레시피는 그 파일도 함께 넣는다."""
         files = list(extra_recipe_files) + catalog_recipe_files(recipes, self.cfg)
         text = compose_rewrite_yaml(recipes, extra_files=files, target=self.cfg.target)
-        # 레시피 파일의 버전 자리표시자를 계획이 정한 버전으로 바꾼다. 실행기는 저장소에 묻지 않는다
+        # 레시피 파일의 버전 플레이스홀더를 계획이 정한 버전으로 바꾼다. 실행기는 저장소를 조회하지 않는다
         resolution = self._plan_versions(recipes)
         text = recipe_versions_mod.substitute(text, resolution)
         self.last_versions = [v.describe() for v in resolution.resolved]
@@ -548,12 +548,14 @@ class OpenRewriteRunner:
     # ------------------------------------------------------------------ 실행 방식 사다리
     @staticmethod
     def _tried(res: RewriteResult) -> str:
-        """``tried``에 넣을 한 항목(``<방식>: <짧은 이유>``)을 만든다."""
+        """실패한 실행 하나를 ``<실행 방식>: <짧은 이유>``로 요약한다.
+        결과의 ``tried``에 쌓여, 어떤 방식을 시도했고 왜 실패했는지 알려 준다."""
         reason = (res.error or "failed").replace("\n", " ").strip()
         return f"{res.rung or 'forked'}: {reason[:120]}"
 
     def _skip_rows(self) -> list[SkipRow]:
-        """기본 건너뛰기 표와 설정 ``openrewrite.skip_properties``를 합친 줄을 반환한다."""
+        """레시피 실행을 막는 플러그인을 건너뛰게 할 Maven 속성의 표를 반환한다.
+        기본 표에 설정 ``openrewrite.skip_properties``를 합친 것이다. 같은 플러그인이면 설정이 이긴다."""
         path = Path(getattr(self.cfg, "repo_root", "") or PACKAGE_ROOT) / SKIP_TABLE_REL
         if not path.is_file():
             path = PACKAGE_ROOT / SKIP_TABLE_REL
@@ -761,8 +763,8 @@ class OpenRewriteRunner:
         return not any(a in ("-U", "--update-snapshots", "-o", "--offline") for a in args) and not self.cfg.build.offline
 
     def _force_update_hits(self, res: RewriteResult) -> list[str]:
-        """캐시된 해결 실패나 모델 단계 해결 실패가 난 좌표를 반환한다(``negative_cache_hits``).
-        없으면 빈 리스트를 반환한다."""
+        """실패 출력에서 Maven이 예전 실패를 기억해 다시 받지 않은 아티팩트의 좌표를 찾는다. 모델 단계의 해결 실패도 찾는다.
+        하나라도 있으면 ``-U``를 붙여 다시 실행해 볼 만하다. 빈 목록이면 그 재시도를 하지 않는다."""
         return negative_cache_hits(self._failure_text(res))
 
     def _force_update_retry(self, first: RewriteResult, recipes: list[RecipeRef], *, extra_recipe_files: Iterable[Path],

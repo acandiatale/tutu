@@ -311,6 +311,7 @@ class StructureReviewer:
 
     @staticmethod
     def _undone_tail(undone: list[str]) -> str:
+        """검토 메모 뒤에 붙일 말을 만든다. 빌드 밖에 남겨 둔 파일이라서 편집을 되돌린 파일을 알린다. 없으면 빈 문자열이다."""
         return ("; undone for file(s) kept outside the migrated build: " + ", ".join(undone[:5])
                 + (f" (+{len(undone) - 5})" if len(undone) > 5 else "")) if undone else ""
 
@@ -628,7 +629,8 @@ class StructureReviewer:
 
     # ------------------------------------------------------------------ 보조 함수
     def _supported_edits(self, edits: list[Any]) -> list[Any]:
-        """프롬프트 자료에 없는 버전이나 속성을 담은 편집을 뺀 목록을 반환한다."""
+        """LLM이 지어낸 버전이나 속성을 pom에 쓰지 않게, 프롬프트 자료에 없는 값을 담은 편집을 뺀다.
+        빈 목록이면 적용할 편집이 없다. 검토는 메모만 남기고 끝난다."""
         if not self._unsupported:
             return edits
         kept: list[Any] = []

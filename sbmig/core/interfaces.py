@@ -407,7 +407,8 @@ class FixContext(BaseModel):
 
     @property
     def previous_edits(self) -> dict[str, str]:
-        """항상 빈 dict를 반환한다. 이전 플러그인과 호환하기 위한 읽기 전용 값이다."""
+        """항상 빈 dict를 반환한다. edits 모드 때 있던 필드다.
+        이 값을 아직 읽는 2단계 플러그인이 깨지지 않게 남겨 둔 것이고, ``sbmig`` 안에서는 쓰지 않는다."""
         return {}
 
 

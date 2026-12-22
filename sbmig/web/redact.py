@@ -132,7 +132,9 @@ def _has_non_ascii(raw: str) -> bool:
 
 
 def _redact_structured(path: Path, text: str, values: list[str], mask: str) -> str:
-    # .json은 파일 전체를, .jsonl은 줄마다 JSON으로 읽어 문자열 값 안에서만 바꾼다. JSON으로 읽히지 않으면 일반 텍스트로 마스킹한다
+    """파일 하나의 내용에서 비밀 값을 가린다. JSON 파일은 가린 뒤에도 JSON으로 읽히게 한다.
+    .json은 파일 전체를, .jsonl은 줄마다 JSON으로 읽어 문자열 값 안에서만 바꾼다.
+    JSON으로 읽히지 않는 내용과 다른 확장자는 일반 텍스트로 가린다."""
     suffix = path.suffix.lower()
     if suffix == ".json":
         new = redact_json_text(text, values, mask)
@@ -244,8 +246,9 @@ def redact_file(path: Path, values: list[str], mask: str = "***") -> bool:
 
 
 def _remediation_targets(root: Path) -> list[Path]:
-    # 텍스트 출력만 마스킹한다. 프로젝트 파일과 original/은 건드리지 않는다. 취약점 조치가 이 파일들의 해시로 결과를 확인한다.
-    # ZIP은 확장자로 빠지고, 심볼릭 링크는 따라가지 않는다
+    """취약점 조치 폴더에서 마스킹할 텍스트 파일을 찾는다.
+    프로젝트 파일과 original/은 넣지 않는다. 취약점 조치가 이 파일들의 해시로 결과를 확인하므로 바꾸면 안 된다.
+    ZIP은 확장자로 빠지고, 심볼릭 링크는 따라가지 않는다."""
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         here = Path(dirpath)
@@ -261,6 +264,8 @@ def _remediation_targets(root: Path) -> list[Path]:
 
 
 def _targets(run_dir: Path) -> list[Path]:
+    """실행이 끝난 뒤 비밀 값을 가릴 파일을 모은다. 실행 폴더 바로 아래의 텍스트 파일, logs/ 전체, 취약점 조치의 텍스트 출력이다.
+    폴더를 읽다가 실패하면 그때까지 찾은 파일만 반환한다."""
     out: list[Path] = []
     try:
         for p in sorted(run_dir.iterdir()):

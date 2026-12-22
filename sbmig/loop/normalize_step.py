@@ -33,6 +33,8 @@ PROOF_LISTING = "proof-artifacts.json"          # 증명이 실패했을 때 남
 
 
 def _git_list(ws: Any, args: list[str], paths: list[str]) -> set[str]:
+    """경로 목록을 표준 입력으로 넘겨 git 명령을 실행하고, git이 출력한 경로를 반환한다.
+    출력한 경로가 없으면 빈 집합이다. 명령이 실패해도 빈 집합이고, 해당하는 경로가 없는 것으로 본다."""
     if not paths:
         return set()
     try:
@@ -44,6 +46,7 @@ def _git_list(ws: Any, args: list[str], paths: list[str]) -> set[str]:
 
 
 def _tracked(ws: Any):
+    """경로 목록에서 git이 추적하는 것만 골라 주는 함수를 만든다. 정규화 계획이 옮길 파일을 정할 때 쓴다."""
     def fn(paths: list[str]) -> set[str]:
         # git을 한 번 불러 추적 목록 전체를 받고 이름으로 고른다. 경로를 인자로 넘기면 호출 수가 파일 수를 따라 늘고,
         # Windows에서는 명령줄 길이 제한에 걸릴 수 있다. 목록을 못 얻으면 추적하지 않는 것으로 본다
@@ -53,6 +56,7 @@ def _tracked(ws: Any):
 
 
 def _ignored(ws: Any):
+    """경로 목록에서 git의 ignore 규칙에 걸리는 것만 골라 주는 함수를 만든다. 정규화 계획에 넘긴다."""
     return lambda paths: _git_list(ws, ["check-ignore", "-z", "--stdin"], paths)
 
 
@@ -287,7 +291,10 @@ _WERROR = "warnings found and -Werror specified"
 
 
 def _error_of_line(ln: str, run_dir: str) -> tuple[bool, str] | None:
-    """로그 한 줄이 컴파일 오류면 (True, 오류 문장)을, 오류가 있다는 표시만이면 (True, "")를, 아니면 None을 반환한다."""
+    """Maven 로그 한 줄이 컴파일 오류인지 확인한다. ``run_dir``은 오류 문장에서 서버 경로를 지우는 데 쓴다.
+    - (True, 오류 문장): 오류 내용이 있는 줄이다
+    - (True, ""): ``COMPILATION ERROR``처럼 오류가 있다는 표시뿐인 줄이다. 내용은 뒤의 줄에서 찾는다
+    - None: 컴파일 오류가 아니다"""
     s = ln.strip()
     if s.startswith("[ERROR]"):
         body = s[len("[ERROR]"):].strip()
@@ -308,6 +315,8 @@ def _error_of_line(ln: str, run_dir: str) -> tuple[bool, str] | None:
 
 
 def _scan(lines: Any, run_dir: str) -> tuple[bool, str]:
+    """로그 줄을 차례로 읽어 (컴파일 오류가 있는지, 첫 오류 문장)을 반환한다. 오류 문장을 찾으면 바로 멈춘다.
+    오류가 없거나, 있다는 표시만 있고 내용을 찾지 못했으면 문장은 빈 문자열이다."""
     found = False
     for ln in lines:
         hit = _error_of_line(ln, run_dir)
@@ -447,6 +456,8 @@ def _move_dict(m: nz.Move) -> dict[str, str]:
 
 
 def _listing_bytes(ws: Any, first: dict[str, Any]) -> bytes:
+    """옮기기 전 산출물 목록 파일의 내용을 받아 둔다. 확인 빌드가 이 파일을 덮어쓰므로, 실패하면 이 내용으로 되돌린다.
+    파일을 읽을 수 없으면 메모리에 있는 목록으로 같은 내용을 만든다."""
     try:
         return (logs_dir(ws) / "asis-artifacts.json").read_bytes()
     except OSError:
@@ -454,6 +465,8 @@ def _listing_bytes(ws: Any, first: dict[str, Any]) -> bytes:
 
 
 def _effective_props(ws: Any) -> dict[str, str]:
+    """접수 때 캡처한 effective pom의 속성을 반환한다. pom의 ``${…}`` 경로를 풀 때 쓴다.
+    캡처가 없거나 읽지 못하면 빈 dict이고, pom에 직접 선언된 속성만으로 푼다."""
     try:
         from sbmig.build.effective import load_effective
         return {str(k): str(v) for k, v in (load_effective(ws).get("properties") or {}).items()}
@@ -462,6 +475,7 @@ def _effective_props(ws: Any) -> dict[str, str]:
 
 
 def _tracked_files(ws: Any) -> list[str]:
+    """git이 추적하는 파일의 경로를 모두 반환한다. 목록을 얻지 못하면 빈 목록이다."""
     try:
         cp = ws._git_bytes("ls-files", "-z", check=False)
         return [os.fsdecode(x) for x in (cp.stdout or b"").split(b"\0") if x]
@@ -560,6 +574,8 @@ def rebuild_failed_why(raw: str) -> str:
 
 
 def _restore_first(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, second: dict | None) -> None:
+    """정규화를 되돌릴 때 산출물 목록도 옮기기 전 것으로 되돌린다. 실행의 마지막 산출물 비교가 이 목록을 기준으로 쓴다.
+    ``second``는 옮긴 뒤 다시 빌드한 목록이다. 있으면 왜 달랐는지 볼 수 있게 실행 폴더에 남긴다."""
     ws = orch.ws
     try:
         (logs_dir(ws) / "asis-artifacts.json").write_bytes(first_bytes)
@@ -585,6 +601,9 @@ def _undo(orch: Any, pre: str) -> None:
 
 
 def _undone(orch: Any, report: Any, plan: nz.Plan, why: str, counts: dict, diffs: list[dict[str, str]]) -> bool:
+    """옮겨 봤지만 원래 산출물과 같다고 확인하지 못해 되돌린 결과를 기록한다. 프로젝트는 이미 되돌린 뒤다.
+    보고서 기록, 플래그, 인수인계 줄, 저널에 이유와 다른 파일(10개까지)을 남긴다.
+    항상 False를 반환한다. ``normalize_layout``이 그대로 반환하고, 실행은 원래 구조로 계속한다."""
     texts = [nz.diff_text(d) for d in diffs[:10]]
     rec = LayoutNormalization(state="undone", module=plan.module, artifact=plan.artifact, why=why,
                               pom=posixpath.join(plan.module, "pom.xml"), tops=list(plan.tops),
@@ -603,6 +622,8 @@ def _undone(orch: Any, report: Any, plan: nz.Plan, why: str, counts: dict, diffs
 
 
 def _refused(orch: Any, report: Any, module: str, why: str) -> bool:
+    """대상 모듈은 있지만 옮기지 않기로 한 이유를 기록과 인수인계 줄에 남긴다. 프로젝트는 건드리지 않았다.
+    항상 False를 반환한다. ``normalize_layout``이 그대로 반환한다."""
     rec = LayoutNormalization(state="refused", module=module, why=why)
     orch._normalization = rec
     report.layout_normalization = rec
@@ -652,6 +673,8 @@ def _path_map(rec: Any) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _mapped(text: str, files: dict[str, str], folders: dict[str, str]) -> str:
+    """보고서 문장 안의 옮긴 경로를 올린 프로젝트의 원래 경로로 바꾼다. 읽는 사람은 자기 프로젝트의 경로만 안다.
+    ``files``와 ``folders``는 옮긴 경로에서 원래 경로를 찾는 표다."""
     import re
     for old in sorted(files, key=len, reverse=True):
         text = re.sub(rf"(?<![\w/.-]){re.escape(old)}(?![\w/.-])", files[old].replace("\\", r"\\"), text)

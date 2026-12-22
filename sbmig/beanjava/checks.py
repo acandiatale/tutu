@@ -133,7 +133,8 @@ def scan_java(text: str) -> tuple[str, list[tuple[int, int, str]]]:
 
 
 def split_java(text: str) -> tuple[str, list[str]]:
-    """자바 글을 주석과 리터럴 안쪽을 지운 코드, 리터럴 글 목록으로 나눠 반환한다."""
+    """자바 글을 코드와 문자열 리터럴 목록으로 나눠 반환한다. 코드에서는 주석과 리터럴 안쪽이 공백이다.
+    코드에서 이름을 찾을 때 주석이나 문자열 속의 같은 단어에 속지 않게 한다. 위치가 필요하면 ``scan_java``를 쓴다."""
     code, lits = scan_java(text)
     return code, [v for _s, _e, v in lits]
 
@@ -152,7 +153,8 @@ def _close_paren(code: str, k: int, limit: int = 8000) -> int:
 
 
 def _segments(code: str, a: int, b: int) -> list[tuple[int, int]]:
-    """``code[a:b]``를 괄호 밖의 쉼표로 나눈 구간들을 반환한다."""
+    """``code[a:b]``를 괄호 밖의 쉼표로 나눠 (시작, 끝) 구간 목록을 반환한다.
+    어노테이션 인수와 배열 항목을 하나씩 읽을 때 쓴다. 쉼표가 없으면 구간은 하나다."""
     out: list[tuple[int, int]] = []
     depth, s = 0, a
     for j in range(a, b):
@@ -169,6 +171,7 @@ def _segments(code: str, a: int, b: int) -> list[tuple[int, int]]:
 
 
 def _lits_in(lits: list[tuple[int, int, str]], a: int, b: int) -> list[str]:
+    """``a``와 ``b`` 사이에 온전히 들어 있는 문자열 리터럴의 값만 반환한다."""
     return [v for s, e, v in lits if s >= a and e <= b]
 
 
@@ -291,23 +294,28 @@ def _constants(scans: Mapping[str, tuple[str, list[tuple[int, int, str]]]], main
 # ---- 결과 ------------------------------------------------------------------------------------------------------
 
 def _format(sub: str) -> Finding:
+    """형식 문제 하나를 ``Finding``으로 만든다. 모르는 세부 코드는 ``no-answer``로 바꾼다."""
     return Finding("format", (sub if sub in ANSWER_PROBLEMS else "no-answer",))
 
 
 def _show(names: Sequence[str]) -> tuple[tuple[str, ...], int]:
-    """기록에 쓸 수 있는 이름과, 쓸 수 없어서 센 수를 반환한다."""
+    """이름을 기록에 그대로 쓸 수 있는 것과 숨길 것으로 나눈다. 쓸 수 있는 이름과 숨긴 이름의 수를 반환한다.
+    이름처럼 보이지 않는 글은 LLM이 지어낸 값일 수 있어서 수만 남긴다."""
     ok = tuple(dict.fromkeys(n for n in names if safe_name(n)))
     return ok, sum(1 for n in names if not safe_name(n))
 
 
 def _finding(code: str, names: Sequence[str], count: int | None = None) -> Finding:
+    """이름이 있는 문제 하나를 ``Finding``으로 만든다. ``count``를 주지 않으면 숨긴 이름의 수가 들어간다."""
     shown, hidden = _show(names)
     return Finding(code, shown, hidden if count is None else count)
 
 
 def check_answer(survey: Survey, file: XmlFile, answer: Answer, *, written: Collection[str] = ()) -> list[Finding]:
-    """답을 계약의 검사 목록대로 보고 문제 목록을 반환한다. 문제가 없으면 빈 목록이다. 예외를 던지지 않는다.
-    ``written``은 이미 받아들인 다른 답이 쓰는 경로다. 같은 경로를 쓰면 ``path-taken``이다."""
+    """LLM 답이 XML의 빈을 빠뜨리거나 바꾸지 않았는지 검사하고 문제 목록을 반환한다. 답을 프로젝트에 쓰기 전에 호출한다.
+    빈 목록이면 답을 받아들인다. 문제가 있으면 그 내용을 붙여 LLM에 다시 요청한다.
+    ``written``은 이미 받아들인 다른 답이 쓰는 경로다. 같은 경로를 쓰면 ``path-taken``이다.
+    예외를 던지지 않는다. 검사하다 실패한 답은 형식 오류로 본다."""
     try:
         return _check(survey, file, answer, written)
     except Exception:  # noqa: BLE001 - 검사하다 생긴 예외는 형식 오류로 본다
@@ -315,6 +323,9 @@ def check_answer(survey: Survey, file: XmlFile, answer: Answer, *, written: Coll
 
 
 def _check(survey: Survey, file: XmlFile, answer: Answer, written: Collection[str] = ()) -> list[Finding]:
+    """검사를 모두 실행하고 찾은 문제를 모아 반환한다. 첫 문제에서 멈추지 않는다. 다음 요청에 한꺼번에 알리기 위해서다.
+    읽지 못한 답과 ``\\uXXXX`` 이스케이프가 있는 답은 더 검사할 수 없으므로 형식 문제 하나만 반환한다.
+    검사 대상은 LLM이 옮긴 요소다. ``<keep-xml>``로 남긴 요소와 그 별칭은 뺀다."""
     if answer.status != "ok":
         return [_format(answer.reason if answer.status == "invalid" else "no-answer")]
     files = dict(answer.files)
@@ -381,6 +392,9 @@ def _check(survey: Survey, file: XmlFile, answer: Answer, written: Collection[st
 
 
 def _placement(survey: Survey, file: XmlFile, files: dict[str, str], moving: bool) -> list[str]:
+    """답의 Java 파일이 정해 준 위치와 모양을 지켰는지 검사하고 형식 문제의 세부 코드 목록을 반환한다.
+    폴더, 패키지, 파일마다 타입 하나, 주 클래스의 이름과 ``@Configuration``을 본다. 이미 있는 파일과 겹치는지도 본다.
+    ``moving``은 옮긴 요소가 있는지다. 옮긴 요소가 있으면 주 클래스 파일이 꼭 있어야 한다."""
     t = file.target
     subs: list[str] = []
     if moving and t.java_path not in files:
@@ -412,7 +426,9 @@ def _placement(survey: Survey, file: XmlFile, files: dict[str, str], moving: boo
 
 def _names(moved: list[Element], decls: list[tuple[str, str, int, tuple[str, ...], int, str | None]]
            ) -> tuple[list[str], list[str]]:
-    """옮기는 요소의 이름과 ``@Bean`` 이름을 맞춰 (빠진 이름, 남는 이름)을 반환한다."""
+    """옮긴 요소의 이름이 ``@Bean`` 이름으로 그대로 있는지 맞춰 보고 (빠진 이름, XML에 없던 이름)을 반환한다.
+    다른 빈이 이름으로 찾기 때문에 이름이 달라지면 안 된다. 둘 다 비어 있으면 이름이 모두 맞는 것이다.
+    빈 하나의 id, 다른 이름, 별칭은 ``@Bean`` 하나에 모두 있어야 한다. 별칭만 따로 만든 ``@Bean``은 빠진 것으로 본다."""
     groups: list[list[str]] = []
     group_of: dict[str, int] = {}
     alias_of: dict[str, list[str]] = {}
@@ -446,6 +462,9 @@ def _names(moved: list[Element], decls: list[tuple[str, str, int, tuple[str, ...
 
 def _placeholders_lost(moved: list[Element], scans: dict[str, tuple[str, list[tuple[int, int, str]]]]
                        ) -> tuple[int, list[str]]:
+    """XML에 있던 ``${…}``와 ``#{…}``가 Java 코드에도 있는지 확인한다. 설정값을 LLM이 고정값으로 바꾸는 것을 막는다.
+    문자열에 그대로 있거나 ``getProperty``로 같은 키를 읽으면 있는 것으로 본다.
+    (사라진 플레이스홀더 수, 그 요소 이름 목록)을 반환한다. 모두 있으면 0과 빈 목록이다."""
     lit_text = "\n".join(v for _c, ls in scans.values() for _s, _e, v in ls)
     props: set[tuple[str, bool]] = set()
     for code, lits in scans.values():
@@ -478,6 +497,9 @@ def _placeholders_lost(moved: list[Element], scans: dict[str, tuple[str, list[tu
 
 
 def _attributes_lost(moved: list[Element], main: tuple[str, list[tuple[int, int, str]]]) -> list[str]:
+    """빈의 scope, lazy-init, primary, depends-on, init-method, destroy-method가 주 클래스에 언급되는지 확인한다.
+    언급되지 않은 것을 ``요소:속성``으로 반환한다. 빈 목록이면 빠진 속성이 없다. Spring 기본값과 같은 값은 보지 않는다.
+    그 단어가 코드에 있는지만 본다. 맞는 빈에 붙었는지까지는 확인하지 않는다."""
     code, lits = main
     values = [v for _s, _e, v in lits]
     low_code = code.lower()
@@ -509,7 +531,8 @@ def _attributes_lost(moved: list[Element], main: tuple[str, list[tuple[int, int,
 
 
 def _initializer(code: str) -> bool:
-    """맨 바깥 클래스 본문에 인스턴스 초기화 블록이 있으면 True를 반환한다."""
+    """맨 바깥 클래스 본문에 인스턴스 초기화 블록(이름 없는 ``{ … }``)이 있으면 True를 반환한다.
+    XML에는 없던 코드가 객체를 만들 때 실행되므로 더한 동작으로 본다. 주석과 문자열을 지운 코드를 받는다."""
     depth = 0
     prev = ""
     for c in code:
@@ -525,6 +548,8 @@ def _initializer(code: str) -> bool:
 
 
 def _adds(scans: dict[str, tuple[str, list[tuple[int, int, str]]]], main_path: str) -> list[str]:
+    """XML에 없던 동작을 LLM이 더했는지 찾아 그 이름을 반환한다. 빈 목록이면 아래에서 찾는 것이 없다.
+    컴포넌트 스캔 같은 어노테이션, 초기화 블록, 프로세스 실행을 찾는다. 도움 파일에는 Spring 어노테이션도 쓸 수 없다."""
     adds: list[str] = []
     for path, (code, _lits) in scans.items():
         adds += [m.group(1) for m in _ADDS.finditer(code)]
@@ -554,6 +579,9 @@ def _spring_annotations(code: str) -> list[str]:
 
 
 def _factory_calls(scans: dict[str, tuple[str, list[tuple[int, int, str]]]], moved: list[Element]) -> Finding | None:
+    """FactoryBean이 만든 객체 대신 FactoryBean 자체를 가져다 쓰는 코드를 찾는다. XML의 ``ref``는 만든 객체를 뜻한다.
+    ``&이름``, ``FACTORY_BEAN_PREFIX``, ``getObject()`` 없이 FactoryBean의 ``@Bean`` 메서드를 호출하는 코드가 대상이다.
+    그런 코드가 없으면 None이다."""
     names: list[str] = [v[1:] for _c, ls in scans.values() for _s, _e, v in ls if v.startswith("&")]
     factory_simple = {e.cls.rsplit(".", 1)[-1].rsplit("$", 1)[-1] for e in moved if e.factory and e.cls}
     for code, lits in scans.values():
