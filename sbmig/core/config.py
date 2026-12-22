@@ -1350,6 +1350,8 @@ def _default_upgrade_versions() -> dict[str, str]:
 
 # Maven groupId 모양. 점으로 이은 낱말이고 낱말은 영문, 숫자, 밑줄, 하이픈이다
 _GROUP_ID_RE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+# 저장소에 묻지 않고 지울 classifier 값의 모양. 영문, 숫자, 점, 밑줄, 하이픈이다
+_CLASSIFIER_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class UpgradeConfig(BaseModel):
@@ -1366,6 +1368,8 @@ class UpgradeConfig(BaseModel):
     # 회사 값. 프레임워크가 공식으로 배포되는 groupId. 비우면 프로젝트 pom에 선언된 groupId로 찾는다
     # 다른 groupId로 선언한 프로젝트는 대상 버전을 이 groupId로 찾고, 올리면서 선언의 groupId도 이 값으로 바꾼다
     group_id: str = ""
+    # 회사 값. 프레임워크 의존성에서 저장소에 묻지 않고 지울 classifier 값 목록. 대소문자는 가리지 않는다
+    drop_classifiers: list[str] = Field(default_factory=list)
     # true면 올린 뒤의 빌드 오류를 다른 프로젝트처럼 고친다. framework.fix_loop와는 따로 둔 값이다
     fix_loop: bool = True
     # 프레임워크를 올리기 전에 실행할 레시피 세트. 비우면 그 프로젝트 종류의 전체 이관과 같은 세트를 쓴다
@@ -1398,6 +1402,27 @@ class UpgradeConfig(BaseModel):
                              "'_' and '-' joined by single dots, no whitespace)")
         return text
 
+    @field_validator("drop_classifiers", mode="before")
+    @classmethod
+    def _classifier_texts(cls, v: Any) -> Any:
+        """지울 classifier 목록을 확인한다. 값마다 앞뒤 공백을 떼고, classifier 모양이 아니면 설정 오류다.
+
+        Each value matches `[A-Za-z0-9._-]+`, does not start with `.` and holds no `..` (the characters
+        `RepositoryLookup.jar_state` accepts; docs/INTERFACES.md "v2.1z-eq")."""
+        if v is None:
+            return []
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("upgrade.drop_classifiers: write a list of classifier texts (e.g. [legacy])")
+        out: list[str] = []
+        for x in v:
+            text = x.strip() if isinstance(x, str) else None
+            if not text or not _CLASSIFIER_RE.fullmatch(text) or text.startswith(".") or ".." in text:
+                shown = text[:80] if text else repr(x)[:80]
+                raise ValueError(f"upgrade.drop_classifiers: '{shown}' is not a classifier (letters, digits, '.', "
+                                 "'_' and '-', not starting with '.', no '..')")
+            out.append(text)
+        return out
+
     def available(self) -> bool:
         """업그레이드를 쓸 수 있으면 True를 반환한다. ``enabled``이고 ``min_version``이 있어야 한다.
 
@@ -1406,12 +1431,15 @@ class UpgradeConfig(BaseModel):
         return bool(self.enabled and self.min_version.strip())
 
     def overlay(self) -> dict[str, Any]:
-        """규칙 파일에 덧씌울 값을 반환한다. ``rules``에 네임스페이스 앞부분과 대상 버전을 더한 것이다."""
+        """규칙 파일에 덧씌울 값을 반환한다. ``rules``에 네임스페이스 앞부분과 대상 버전을 더한 것이다.
+        지울 classifier 목록은 비어 있지 않을 때만 넣는다."""
         out = dict(self.rules or {})
         if self.xmlns_base.strip():
             out["xmlns"] = {**(out.get("xmlns") or {}), "base": self.xmlns_base.strip().rstrip("/")}
-        target = {k: v.strip() for k, v in (("version", self.version), ("min_version", self.min_version),
-                                            ("group_id", self.group_id)) if v.strip()}
+        target: dict[str, Any] = {k: v.strip() for k, v in (("version", self.version), ("min_version", self.min_version),
+                                                             ("group_id", self.group_id)) if v.strip()}
+        if self.drop_classifiers:
+            target["drop_classifiers"] = list(self.drop_classifiers)
         if target:
             out["upgrade"] = {**(out.get("upgrade") or {}), **target}
         return out

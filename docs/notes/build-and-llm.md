@@ -40,6 +40,15 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   tell the LLM.** Known, not fixed: a Maven settings file outside `.mvn/` can still be edited (the prompt says it
   is not read); the reason is cut at 300 characters in the next request.
 
+- **Follow-up the same day (v2.1z-eq): the same wall for a pom the run left out.** The company's debug log showed
+  `depchanges: BATCH/pom.xml does not parse` in the fix loop. `depchanges` reads only poms an attempt changed, so
+  the line was evidence that an LLM script had rewritten every `**/pom.xml`, the commented-out one included: an
+  edit that cannot change the build, in a file the run promised to leave alone. Such an attempt is now refused
+  whole through the fix loop's `edit_guard` (`fixloop.left_out_pom_guard`), the request names the left-out poms
+  in "Scope of this run", and every edit-guard refusal shows its sentence in the next request (`run: rejected`).
+  The user had asked whether to delete the file: no, the build never read it. **Rule: a debug line of a reader
+  that looks only at changed files is evidence of a change; ask who changed the file before silencing the line.**
+
 ### Real-LLM runs
 - Real-LLM runs: provider `company` is the default (`config/default.yml`): `requests.post(LLM_BASE_URL,
   headers={Authorization: Bearer LLM_API_KEY}, json={model, messages, need_origin}, timeout)` in

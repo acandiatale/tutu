@@ -1703,8 +1703,9 @@ UPGRADE_GROUPS_KO = (
      "못했거나 있는지 확인하지 못했습니다(이유는 항목마다 적었습니다). 그 파일이 있는지 확인하고, 없으면 "
      "`<classifier>` 요소를 지우거나 파일을 저장소에 올려 주세요."),
     ("CLASSIFIER_REMOVED", "지운 프레임워크 jar 구분자(classifier)",
-     "새 버전의 이 프레임워크 아티팩트는 구분자 없이 배포되어(구분자가 붙은 jar는 어느 저장소에도 없고 붙지 않은 jar는 "
-     "있습니다) `<classifier>` 요소를 지웠습니다. 프로젝트에 필요한 jar가 구분자 없는 jar인지 확인해 주세요."),
+     "새 버전을 구분자 없는 jar로 받도록 아래 프레임워크 의존성의 `<classifier>` 요소를 지웠습니다. 따로 적지 않은 줄은 "
+     "저장소에 확인한 것입니다(구분자가 붙은 jar는 어느 저장소에도 없고 붙지 않은 jar는 있습니다). 프로젝트에 필요한 jar가 "
+     "구분자 없는 jar인지 확인해 주세요."),
     ("GROUP_CHANGED", "프레임워크 공식 groupId로 바꾼 의존성",
      "이 프로젝트는 프레임워크를 다른 groupId로 선언하고 있었습니다. 새 버전은 프레임워크의 공식 groupId로 배포되어, "
      "버전을 올리면서 아래 선언의 `<groupId>`도 함께 바꿨습니다. 예전 groupId의 jar가 자체 수정본이었다면 그 수정 내용은 "
@@ -1770,6 +1771,8 @@ UPGRADE_REASONS_KO: dict[str, str] = {
                     "않았거나, 확인 개수 상한을 넘은 경우)"),
     "no-plain-jar": "새 버전에서 찾지 못한 파일(구분자가 붙지 않은 jar도 없는 경우)",
     "unresolved": "구분자에 프로젝트에서 값을 찾지 못한 속성이 있는 의존성",
+    # 저장소에 묻지 않고 지운 계열 의존성의 구분자(pomplan.CLASSIFIER_REMOVED_REASONS)
+    "configured": "운영 설정에 따라 저장소에 확인하지 않고 지웠습니다",
     # 공식 groupId로 옮긴 선언(pomplan.GROUP_REASONS)
     "merged": "바꾼 뒤 같은 선언이 둘이 되어 다른 쪽을 포함하는 선언 하나만 남긴 선언",
     "duplicate": "바꾼 뒤 같은 선언이 둘인데 scope, optional, exclusion이 서로 달라 둘 다 두었습니다. 하나를 지워 주세요",

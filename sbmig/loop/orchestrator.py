@@ -2787,6 +2787,28 @@ class Orchestrator:
         log.info("접수: XML로 읽지 못했고 어느 pom도 가리키지 않는 pom %d개를 이번 실행에서 뺌 (파일은 그대로 둠) - %s",
                  len(poms), ", ".join(poms))
 
+    def _wall_left_out_poms(self, loop: Any) -> None:
+        """접수가 이번 실행에서 뺀 pom을 수정 루프에 알린다. 그 pom을 바꾼 시도는 거부하고 요청에도 한 줄로 알린다.
+        뺀 pom이 없으면 아무것도 하지 않는다.
+
+        Contract v2.1z-eq: the list is `_unreadable_left_out` (the intake's); the loop's `edit_guard` is composed
+        with `left_out_pom_guard` (both must hold) and `loop.left_out_poms` adds the request line."""
+        from .fixloop import left_out_pom_guard
+        poms = list(getattr(self, "_unreadable_left_out", None) or [])
+        if not poms or loop is None:
+            return
+        loop.left_out_poms = poms
+        loop.edit_guard = left_out_pom_guard(poms, loop.edit_guard)
+
+    def _left_out_refusal(self, changed: list[str]) -> str:
+        """바뀐 경로 가운데 이번 실행에서 뺀 pom이 있으면 거부 문장을, 없으면 빈 문자열을 반환한다."""
+        from .fixloop import _status_paths, left_out_pom_guard
+        poms = list(getattr(self, "_unreadable_left_out", None) or [])
+        if not poms:
+            return ""
+        touched = sorted({str(x) for x in [*changed, *_status_paths(self.ws)] if x})
+        return str(left_out_pom_guard(poms)(self.ws, "", touched) or "")
+
     def _intake_aggregator(self, report: RunReport) -> None:
         """루트 pom이 없고 형제 pom이 서로 의존하면 루트 aggregator pom을 만들고 커밋한다.
         파일 쓰기에 실패하면 후속 조치 한 줄만 남기고 실행을 계속한다."""
@@ -3931,6 +3953,7 @@ class Orchestrator:
                                  locator=self._resolve_locator(), advisories=list(report.advisories or []),
                                  script_runner=self.script_runner, edit_applier=self._edit_applier,
                                  errors=self.errors, edit_guard=outside_build_guard())
+        self._wall_left_out_poms(self.loop)        # 이번 실행에서 뺀 pom은 고치지 않는다
         self._handoff_restructure()        # 재구성 뒤에 만든 루프도 재구성 결과를 받게 한다
         # 사내 규정 전환을 한 실행이면 전환 기록을 수정 루프에 넘긴다
         conversion = getattr(report, "conversion", None)
@@ -4357,6 +4380,7 @@ class Orchestrator:
                              advisories=list((self.report.advisories if self.report else None) or []),
                              script_runner=self.script_runner, edit_applier=self._edit_applier)
         eng.edit_guard = outside_build_guard(eng.edit_guard)     # 빌드 밖에 남겨 둔 파일은 고치지 않는다
+        self._wall_left_out_poms(eng)
         # 사내 규정 전환을 한 실행이면 마무리 루프도 전환 기록을 받아 수정 루프와 같은 검사를 한다
         conversion = getattr(self.loop, "conversion", None) if self.loop is not None else None
         if conversion is not None:
@@ -7578,6 +7602,14 @@ class Orchestrator:
             return None
         try:
             if not self.ws.is_dirty():
+                return None
+            refused = self._left_out_refusal(list(getattr(rv.script_result, "changed_files", None) or []))
+            if refused:
+                # 이번 실행에서 뺀 pom을 바꾼 검토 수정은 모두 버린다. 수정은 통째로 남기거나 통째로 버린다
+                self.ws.discard_uncommitted()
+                self.ws.journal({"event": "edit_guard", "source": "structure-review", "reason": refused})
+                log.warning("구조 검토 수정을 버림: 이번 실행에서 뺀 pom을 바꿈 - %s", refused[:300])
+                pr.notes.append(f"{step.id}: the structure review's edits were not kept: {refused}"[:600])
                 return None
             if rv.script_result is not None and rv.script_result.status == "ok":
                 pre = self.ws.head()

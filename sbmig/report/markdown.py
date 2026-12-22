@@ -1930,9 +1930,9 @@ UPGRADE_GROUPS_EN = (
      "not found in the repositories or could not be confirmed there (the reason is given per item): check that the "
      "named file exists; if it does not, remove the `<classifier>` element or publish the file."),
     ("CLASSIFIER_REMOVED", "Framework classifiers removed",
-     "The new version of these framework artifacts is published without this classifier (no repository has the "
-     "classifier jar, the plain jar is there), so the `<classifier>` element was removed: check that the plain jar is "
-     "the one the project needs."),
+     "The `<classifier>` element of these framework dependencies was removed, so the build asks for the plain jar of "
+     "the new version: check that the plain jar is the one the project needs. Unless a line says otherwise the "
+     "repositories were asked (none has the classifier jar at the new version, the plain jar is there)."),
     ("GROUP_CHANGED", "Framework dependencies moved to the framework's group id",
      "This project declared the framework under another group id. The new version is published under the "
      "framework's own group id, so the `<groupId>` of these elements was changed together with the version: if the "
@@ -2060,6 +2060,8 @@ UPGRADE_REASONS_EN: dict[str, str] = {
                     "there was no lookup, or the check limit was reached)"),
     "no-plain-jar": "file not found at the new version, nor the jar without the classifier",
     "unresolved": "dependency whose classifier holds a property the project does not define",
+    # 저장소에 묻지 않고 지운 계열 의존성의 classifier(pomplan.CLASSIFIER_REMOVED_REASONS)
+    "configured": "removed by the server's setting upgrade.drop_classifiers, the repository was not asked",
     # 공식 groupId로 옮긴 선언(pomplan.GROUP_REASONS)
     "merged": "declared twice after the change: only the declaration that covers the other was kept",
     "duplicate": ("declared twice after the change with different scope, optional flag or exclusions: both "
@@ -2312,7 +2314,13 @@ def _names_first() -> tuple[str, ...]:
 
 
 def _own_bare_reasons(code: str) -> tuple[str, ...]:
-    """이름이 먼저 오는 항목 코드가 이름 없이 쓸 수 있는 자기 사유를 반환한다(``XML_BEANS_KEPT``의 사유)."""
+    """이름이 먼저 오는 항목 코드가 이름 없이 쓸 수 있는 자기 사유를 반환한다(``XML_BEANS_KEPT``, ``CLASSIFIER_REMOVED``의 사유)."""
+    if code == "CLASSIFIER_REMOVED":
+        try:
+            from sbmig.fwupgrade.pomplan import CLASSIFIER_REMOVED_REASONS
+            return tuple(CLASSIFIER_REMOVED_REASONS)
+        except ImportError:
+            return ()
     if code != "XML_BEANS_KEPT":
         return ()
     try:

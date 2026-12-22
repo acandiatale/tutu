@@ -51,6 +51,8 @@ log = logging.getLogger("sbmig.fix.context")
 WHOLE_FILE_MAX_LINES = 400
 # 실행 전에 거부된 edits의 apply_errors 머리말. 수정 루프의 _apply_edits가 "edits <status>: …"로 쓴다
 EDITS_REJECTED_PREFIX = "edits rejected:"
+# 수정 루프의 edit_guard가 거부한 시도에 붙는 note. 이유는 apply_errors의 마지막 항목이고 다음 요청에 거부 줄로 보여 준다
+EDIT_GUARD_NOTE = "refused by the edit guard"
 WINDOW_RADIUS = 60
 POM_WHOLE_MAX_LINES = 250
 DEFAULT_MAX_NOTES = 4
@@ -430,6 +432,9 @@ def summarize_script_attempt(a: FixAttempt) -> str:
     # 실행 전에 거부된 edits도 스크립트 실행 줄과 같은 모양으로 이유를 보여 준다. 같은 답을 되풀이하지 않게 하기 위해서다
     for err in [str(e) for e in a.apply_errors if str(e).startswith(EDITS_REJECTED_PREFIX)][:1]:
         lines.append(f"    run: rejected — {err[len(EDITS_REJECTED_PREFIX):].strip()[:300]}")
+    # 호출하는 쪽의 검사(edit_guard)가 거부한 시도도 같은 모양의 줄로 이유를 보여 준다
+    if EDIT_GUARD_NOTE in a.notes and a.apply_errors:
+        lines.append(f"    run: rejected — {str(a.apply_errors[-1]).strip()[:300]}")
     # 전환한 프로젝트의 검사가 되돌린 시도는 그 이유를 보여 준다. 다른 실행의 시도에는 이 머리말이 없다
     for err in [e for e in a.apply_errors if str(e).startswith(CONVERSION_GUARD_PREFIX)][:2]:
         lines.append(f"    rolled back: {shorten(err, CONVERSION_REASON_CHARS)}")

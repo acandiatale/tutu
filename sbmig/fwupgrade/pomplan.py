@@ -22,7 +22,8 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
 - after P2 a family dependency's `<classifier>` is removed only when the target version's classifier jar exists in
   no repository of the set (every one answered) nor the local repository and the plain jar exists (item
   `CLASSIFIER_REMOVED`); otherwise it stays, with item `CLASSIFIER_KEPT` and a reason of `CLASSIFIER_REASONS`
-  unless the classifier jar was found (`_classifiers`, docs/FW-UPGRADE.md section 4);
+  unless the classifier jar was found (`_classifiers`, docs/FW-UPGRADE.md section 4); a classifier listed in
+  `upgrade.drop_classifiers` is removed without asking (item `CLASSIFIER_REMOVED`, reason `configured`);
 - P3 applies to every pom whose parent is not inside the tree (the reactor root and every other chain top). Under
   the starter parent `java.version` is set to the target Java version; with a kept parent the compiler settings go
   into an existing `maven-compiler-plugin` configuration of that pom, else into `maven.compiler.release` /
@@ -669,9 +670,22 @@ CLASSIFIER_REASONS = (
     "no-plain-jar",         # classifier가 붙은 jar도 붙지 않은 jar도 대상 버전에서 찾지 못했다
     "unresolved",           # classifier의 ``${...}``를 프로젝트 안에서 풀지 못했다
 )
+# CLASSIFIER_REMOVED 항목의 사유 코드. ``what``은 ``<사유>: <이름>``이다. 저장소에 물어 지웠으면 이름만 쓴다
+CLASSIFIER_REMOVED_REASONS = (
+    "configured",           # 설정 upgrade.drop_classifiers에 있는 값이라 저장소에 묻지 않고 지웠다
+)
 MAX_CLASSIFIER_CHECKS = 40      # 한 실행에서 저장소에 확인하는 (groupId, artifactId, classifier) 개수의 상한
 _DUP_IGNORED = {"groupId", "artifactId", "version", "classifier", "type"}
 _PLAIN_TOKEN = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _drop_listed(c: _Ctx) -> frozenset[str]:
+    """설정 upgrade.drop_classifiers의 값을 소문자로 반환한다. 없으면 빈 집합이다."""
+    try:
+        values = c.rules.strs("upgrade.drop_classifiers")
+    except Exception:  # noqa: BLE001 - 규칙 객체가 이 값을 모르면 설정하지 않은 것으로 본다
+        return frozenset()
+    return frozenset(v.strip().lower() for v in values if v.strip())
 
 
 def _jar_state(c: _Ctx, g: str, a: str, classifier: str | None) -> str:
@@ -757,6 +771,8 @@ def _classifiers(c: _Ctx) -> None:
     at the target after this plan (`_family_parent_at_target`): after a removal that parent manages the plain
     element. A newer pin and a `REMOVED_MODULE` artifact are not subjects. Decision once per (g, a, classifier)
     in sorted order, at most `MAX_CLASSIFIER_CHECKS` keys asked (`PomFacts.jar_state`); "absent" is the lookup's answer only when every repository said so.
+    A classifier listed in the setting `upgrade.drop_classifiers` (compared ignoring case, after stripping) is
+    removed without any lookup and without counting against the limit; its item reads `configured: g:a:classifier`.
     Removal (R3): when the same list of the same pom then holds the same g:a (jar, no classifier), the element is
     deleted whole if both are equal apart from version and classifier (scope, optional, exclusions and any other
     child), otherwise only the classifier goes. Counts: `classifiers_removed`, `classifiers_kept` per element."""
@@ -806,9 +822,13 @@ def _classifiers(c: _Ctx) -> None:
         return
     decisions: dict[tuple[str, str, str], tuple[str, str]] = {}
     asked = 0
+    listed = _drop_listed(c)
     for g, a, cls, raw in sorted({(g, a, cls, raw) for _r, _e, g, a, raw, cls in subjects}):
         key = (g, a, cls or raw)
         if key in decisions:
+            continue
+        if cls and cls.strip().lower() in listed:
+            decisions[key] = ("remove", "configured")      # 운영자가 지우라고 적은 값이다. 저장소에 묻지 않는다
             continue
         if not cls:
             decisions[key] = ("kept", "unresolved")
@@ -851,6 +871,8 @@ def _classifiers(c: _Ctx) -> None:
                 ed.remove_node(node)
         c.counts["classifiers_removed"] += 1
         what = f"{coord}:{cls}" if coord and safe_name(cls) else coord
+        if reason:
+            what = f"{reason}: {what}" if what else reason
         _classifier_item(c, seen, "CLASSIFIER_REMOVED", rel, what)
 
 
@@ -1611,6 +1633,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
 
 __all__ = [
     "CLASSIFIER_REASONS",
+    "CLASSIFIER_REMOVED_REASONS",
     "COMPILER",
     "GROUP_REASONS",
     "MAX_CLASSIFIER_CHECKS",

@@ -16223,3 +16223,49 @@ other run "only kept modifying `.mvn/settings.nexus.xml` and then ended": the bu
   line); `.mvn/` ships byte for byte. A Maven settings file outside `.mvn/` is not refused.
 - **Operators.** `agent-doc/30-framework-group-id-mvn-guard.md`. The company writes the framework's own group id
   into `upgrade.group_id` of its configuration.
+
+## v2.1z-eq — a listed framework classifier is removed without asking, and no LLM edit of a pom the run left out
+
+Two follow-ups from the company's runs on v2.1z-ep. The upgraded poms still asked for the framework's jars with the
+as-is `<classifier>` at the new version: the repositories there do not give the clean "classifier jar absent, plain
+jar found" answer rule P2c waits for. And the debug log showed `depchanges: BATCH/pom.xml does not parse` during
+the fix loop: `depchanges` reads only poms an attempt changed, so an LLM answer had edited a pom the run left out.
+
+### Part 1: `upgrade.drop_classifiers`
+
+- **Setting.** `upgrade.drop_classifiers: []` (`UpgradeConfig.drop_classifiers`): classifier texts, a company value.
+  Each must match `[A-Za-z0-9._-]+`, not start with `.` and not hold `..`, else the configuration is refused at
+  load. In the rules through `overlay()` only when not empty. Empty: byte-identical.
+- **Rule.** In P2c (`pomplan._classifiers`, `_drop_listed`) a subject whose classifier is listed (case ignored,
+  white space stripped) is decided "remove" before any `jar_state` call and outside `MAX_CLASSIFIER_CHECKS`, with
+  the edit of the "absent + plain found" case (twins, management keys, the entry P2 writes, a classifier written as
+  a property). Subjects are P2c's: a family dependency or management entry, type jar, at the target after the
+  plan (also one rule P2g moved). A non-family dependency is never touched; the other ways do not read the setting.
+- **Item.** `CLASSIFIER_REMOVED` with what `configured: <g>:<a>:<classifier>` (`pomplan.CLASSIFIER_REMOVED_REASONS
+  = ("configured",)`), count `classifiers_removed`. Reports: en "removed by the server's setting
+  upgrade.drop_classifiers, the repository was not asked", ko 「운영 설정에 따라 저장소에 확인하지 않고 지웠습니다」;
+  the group's sentence now says that the repositories were asked unless a line says otherwise.
+- **Not built.** Removing a listed classifier from other dependencies: where the version does not change the
+  classifier jar may be the only one the repository has.
+
+### Part 2: a pom the run left out is off limits for an LLM answer
+
+- **Subject.** The poms the intake left out as unreadable (`Orchestrator._unreadable_left_out`, v2.1z-eo part 2).
+- **The wall.** `fixloop.left_out_pom_guard(poms, inner)` is composed into the fix loop's `edit_guard`
+  (`Orchestrator._wall_left_out_poms`; both guards must hold): an attempt (script or `<edits>`) that changed,
+  deleted or moved such a file is not committed, the tree is restored, the attempt is `apply_failed` with
+  `<path> is not part of this run's build (it does not parse and no pom lists it as a module or parent): a change
+  there cannot change the build; change a pom the build reads, or decline` (journal `edit_guard`). Paths are
+  compared ignoring `\`, a leading `./` and case. Covered: the verify fix loop of every migration way, the
+  end-of-life completion, and the structure review's edits (discarded whole, step note, journal `edit_guard` with
+  `source: structure-review`). Not covered: port and bean-Java answers (Java files only); the remediation's loop
+  (it never has the list).
+- **The LLM is told first.** `BuildFixLoop.left_out_poms` adds the last line of "Scope of this run":
+  `pom files left out of this run (the build does not read them; never edit them): <up to 5 paths>[ and N more]`
+  (a full run then has the section with only that line). A run without such poms sends byte-identical requests.
+- **Every edit-guard refusal reaches the next request.** A refused attempt gets the note
+  `context.EDIT_GUARD_NOTE` (`refused by the edit guard`), and `summarize_script_attempt` then shows the guard's
+  sentence as `    run: rejected — <reason>` (300 characters): also for the guards that existed (outside the
+  build, the completion's, the remediation's). `errors.md` shows the note on the attempt's line.
+- **Operators.** `agent-doc/29-classifier-unread-pom-copies.md` 1.3 and 2.2. The company adds its classifier value
+  to `upgrade.drop_classifiers`.

@@ -27,7 +27,7 @@
 
 - 화면: 프레임워크가 설정되고 업그레이드나 전환을 쓸 수 있으면 프로젝트명 아래에 「<이름> 프레임워크 프로젝트인가요?」(예 / 아니요, 처음엔 고르지 않음)가 보이고, 예일 때만 그 아래 처리 방법이 나온다. 선택지는 「프레임워크 업그레이드」(쓸 수 없으면 「JDK 21, Jakarta만 적용」)와 「사내 규정으로 전환」(쓸 수 있을 때)이고, 서버 기본값이 그중에 없으면 더한다. 미리 고른 값은 늘 서버 기본값이다. 아니요나 답이 없으면 값을 보내지 않고 안내 상자는 「…를 쓰는 프로젝트는」으로 쓴다. 취약점 해결 흐름이면 숨는다. `GET /api/configs` 의 `framework` 에서 `upgrade_available`, `upgrade_fix_loop`, `mode`(실제로 쓰일 기본값, `sbmig/web/runs.py` 의 `effective_default_mode`)를 읽는다.
 - CLI: `sbmig run <프로젝트> --framework-mode upgrade`.
-- 서버 기본값: `framework.mode`(기본 `upgrade`). 고르지 않았는데 업그레이드를 쓸 수 없으면 `reduced` 로 실행하고 저널 `framework_mode` 에 `fallback` 을 적는다. 화면에서 쓸 수 없는 `upgrade` 를 보내면 업로드에서 400 으로 거절한다. CLI 로 직접 골랐는데 쓸 수 없으면 접수에서 `aborted:upgrade-unavailable` 로 멈춘다.
+- 서버 기본값: `framework.mode`(기본 `upgrade`). 고르지 않았는데 업그레이드를 쓸 수 없으면 `reduced` 로 실행하고 저널 `framework_mode` 에 `fallback` 을 적는다. 화면에서 쓸 수 없는 `upgrade` 를 보내면 업로드에서 400 으로 거절한다. CLI 로 골랐는데 쓸 수 없으면 `aborted:upgrade-unavailable` 로 멈춘다.
 
 업그레이드를 쓸 수 있는지는 `upgrade.enabled`, `upgrade.min_version`(Boot 줄의 첫 버전, 회사 값)과 프레임워크 이름
 (`FrameworkConfig.display_name`)이 정한다. `UpgradeConfig.available` 이 앞의 둘을 보고, 엔진(`Orchestrator.upgrade_available`)과
@@ -120,14 +120,15 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 
 | 키 | 기본 | 뜻 |
 |---|---|---|
-| `upgrade.enabled` | `true` | 끄면 이 방법을 쓸 수 없고 화면에는 「JDK 21, Jakarta만 적용」 이 나온다 |
-| `upgrade.version` | `""` | 올릴 버전. 비우면 저장소의 최신 릴리스 |
+| `upgrade.enabled` | `true` | 끄면 화면에 「JDK 21, Jakarta만 적용」 이 나온다 |
+| `upgrade.version` | `""` | 올릴 버전. 비우면 최신 릴리스 |
 | `upgrade.min_version` | `""` | 회사 값. Boot 줄의 첫 버전. 찾은 버전이 낮으면 멈춘다. 비우면 못 쓴다 |
 | `upgrade.group_id` | `""` | 공식 groupId. [30](30-framework-group-id-mvn-guard.md) |
+| `upgrade.drop_classifiers` | `[]` | 묻지 않고 뗄 구분자. [29](29-classifier-unread-pom-copies.md) |
 | `upgrade.xmlns_base` | `""` | 회사 값. XML 네임스페이스의 앞부분 |
 | `upgrade.fix_loop` | `true` | 업그레이드 뒤 빌드 오류를 고칠지. `framework.fix_loop` 와 따로다 |
-| `upgrade.recipe_sets` | `[]` | 업그레이드 전에 도는 레시피 세트. 비우면 그 케이스의 전체 이관과 같은 세트 |
-| `upgrade.versions` | `org.jboss:jboss-vfs` 값 `""` | Boot 가 관리하지 않는 실행용 의존성의 버전. 빈 값은 저장소의 최신 릴리스 |
+| `upgrade.recipe_sets` | `[]` | 업그레이드 전에 도는 레시피 세트. 비우면 전체 이관과 같은 세트 |
+| `upgrade.versions` | `org.jboss:jboss-vfs` 값 `""` | Boot 가 관리하지 않는 의존성의 버전. 빈 값은 최신 릴리스 |
 | `upgrade.rules` | `{}` | `knowledge/fwupgrade/rules.yml` 에 덧씌울 값 |
 
 회사 값은 회사 `config/artifacts.yml` 에 적는다. 규칙 파일의 `report.max_items`(200)가 `report.json` 의 항목 상한이다.

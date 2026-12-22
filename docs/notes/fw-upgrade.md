@@ -274,6 +274,17 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   dependency, ask what else is in the file name Maven will request (classifier, type) and by which key Maven
   manages it, and prove the result with Maven.** The classifier value is company data: tests use `legacy`.
 
+- **Follow-up the same day (v2.1z-eq): a listed classifier is removed without asking.** After the push the
+  company's poms still asked for the classifier jar: at the company the repositories do not give the clean
+  "classifier jar absent, plain jar found" answer the rule waits for (the cause was not seen; the lookup keeps on
+  doubt by design). The user: the classifier is a habit of the teams' uploads, "임의로 다 때도 되지 않나? 나중에
+  프로젝트들이 필요하면 붙이면 되니까". Built for the framework family only: `upgrade.drop_classifiers` lists
+  classifier texts that P2c removes without a repository request (`configured: …`). NOT built for other
+  dependencies: where sbmig does not change the version, the classifier jar may be the only jar the repository
+  has, and removing it breaks a build that passes today; the plan for those is a zero-LLM try when the build
+  cannot find `g:a:jar:<listed classifier>:v` (wait for a failing run). **Rule: a rule that waits for a clean
+  answer from an outside service needs an operator's switch for the case the service never gives it.**
+
 ### A framework declared under another group id moves to the framework's own (2026-12-22, v2.1z-ep).
 - **A framework declared under another group id moves to the framework's own (2026-12-22, v2.1z-ep).** A company upgrade run stopped with "the newest release … is below upgrade.min_version". The project
   declares the framework's core under a team's own group id (the team re-uploaded the jar; the user: about 30

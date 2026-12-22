@@ -2967,3 +2967,29 @@ replace. Contract: `docs/INTERFACES.md` "v2.1z-ep"; rule P2g in `docs/FW-UPGRADE
 | Known not fixed | A library that itself depends on the framework under the old group id (a team library built against the team's upload) still brings the old jar: the artifact holds both jars, the build passes and nothing reports it (the owners rebuild that library or add an exclusion). A group id property defined only inside a profile: the project is not recognised as a framework project (as before). An element pinned above the target stays under its old group id. With a `<classifier>` kept by rule P2c, a family module that depends on the plain jar brings both jars. The list of library changes shows a move as one added and one removed dependency. A Maven settings file outside `.mvn/` can still be edited by an answer. The refusal reason in the next request is cut at 300 characters |
 | Not tried | The company's repository manager; a re-uploaded jar that differs from the official one; a `framework.artifacts` pattern that names group ids (the steps after the upgrade then need the official group id in the pattern); the guard on Windows |
 | Tests | New `tests/fwupgrade/test_pomplan_group.py` (45 unit tests and 3 with real Maven: the planned tree resolves the official core, the refusal without the setting, a mixed tree with an excluding team library), `tests/script/test_script_mvn_guard.py`, `tests/loop/test_fixloop_mvn_guard.py` (the real fix loop and runner), `tests/fix/test_edits_refusal_shown.py`; report rows in both layouts; three prompt hashes re-pinned for the new rules sentence. Whole suite: 20728 passed, 2 skipped |
+
+## Status — 2026-12-22, a listed framework classifier is removed without asking, and no LLM edit of a pom the run left out (v2.1z-eq)
+
+Two follow-ups after the company ran v2.1z-ep. (1) The build still asked for the framework's jars with the as-is
+`<classifier>` at the new version. Rule P2c removes a classifier only when every repository answers that the
+classifier jar is absent and the plain jar is there, and at the company that answer does not come (the cause was
+not seen from here; the rule keeps on doubt by design). The user: "classifier에 … 붙은 애들은 임의로 다 때도 되지
+않나? 나중에 프로젝트들이 필요하면 붙이면 되니까". (2) "여전히 batch/pom.xml이 디버그로 sbmig.build.depchanges에서
+does not parse가 나오는데 이거 그냥 지워버려도 되지 않나? … 로직에 이상 없으면 냅두고!" The build does not read that
+pom, but `depchanges` reads only poms a fix attempt changed: an LLM script that rewrote every pom had edited it.
+Contract: `docs/INTERFACES.md` "v2.1z-eq"; notes: the follow-up bullets in `docs/notes/fw-upgrade.md` and
+`docs/notes/build-and-llm.md`; operators: `agent-doc/29-classifier-unread-pom-copies.md`.
+
+| Part | State |
+|---|---|
+| `upgrade.drop_classifiers` | Done. A classifier the operators list is removed from the framework family (P2c's subjects) without a repository request, named in the removed group as removed by the setting. Empty setting = byte-identical |
+| Other dependencies | NOT built, on purpose: where sbmig does not change the version, the classifier jar may be the only jar the repository has, and removing the classifier breaks a build that passes today. The plan for them is a zero-LLM try when the build cannot find `g:a:jar:<listed classifier>:v`; it waits for a failing run. Told to the user |
+| The group's sentence | Reworded in both layouts: it said that no repository has the classifier jar, which is not true for an item removed by the setting |
+| A pom the run left out | Done. An attempt (script or `<edits>`) of the migration's fix loops or the end-of-life completion that changed such a pom is refused whole through the fix loop's `edit_guard`; the structure review's edits likewise; the request names the left-out poms in "Scope of this run". The file ships as uploaded; it is not deleted |
+| Edit-guard refusals | Every edit-guard refusal now shows its sentence in the next request (`run: rejected — …`), also the guards that existed before; a request without a refusal is byte-identical |
+| Deploy | No manifest, pod or CPU change. The company adds its classifier value to `upgrade.drop_classifiers`, rebuilds and pushes both images and restarts the web pod |
+| Documents | `docs/FW-UPGRADE.md` (P2c row, U58), `docs/INTERFACES.md`, `docs/PROGRESS.md`, `docs/workflow/03-migration-framework.md` + the code map, `agent-doc/16-framework-upgrade.md`, `agent-doc/29-classifier-unread-pom-copies.md`, two notes bullets (no new index line: they extend the entries of v2.1z-eo and v2.1z-ep) |
+| Fixture | None new: `tests/fwupgrade/test_pomplan_drop_classifier.py` builds its trees; the guard's real run used a scratch copy of `fixtures/projects/missing-artifact` with a commented-out `BATCH/pom.xml` |
+| Review | No separate reviewer for this small increment: each implementer ran a real `sbmig run` (the classifier removed, exit 0, build ok, the final pom without it; a script rewriting every pom refused, the left-out pom's sha1 equal in the input, the run folder and `result.zip`, the reason and the scope line in the requests), and the PM read the diffs |
+| Known not fixed | The structure review's prompt does not name the left-out poms (its edits are discarded after the fact). The verify-guide request does not carry the line. The reduced and upgrade ways were not run for the guard (same loop object, read from the code). Why the company's repositories do not give the clean answer to P2c is not known |
+| Tests | New `tests/fwupgrade/test_pomplan_drop_classifier.py` (27 unit tests and 1 with real Maven: after the plan Maven resolves the plain jar) and `tests/loop/test_left_out_pom_guard.py` (the real runner and `apply_edits`); report rows in both layouts; no pinned prompt hash moved. Whole suite: 20767 passed, 2 skipped |

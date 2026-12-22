@@ -99,7 +99,7 @@ from sbmig.core.stage import stage
 
 from sbmig.analyze.bundled_jars import providers
 from sbmig.analyze.framework import is_upgraded, reduced_parent_reason
-from sbmig.fix.context import CONVERSION_GUARD_PREFIX, upgrade_scope_head
+from sbmig.fix.context import CONVERSION_GUARD_PREFIX, EDIT_GUARD_NOTE, upgrade_scope_head
 from sbmig.fix.prompt_mask import MASK_TOKEN_SENTENCE, count_tokens
 from sbmig.fwupgrade.contextxml import max_xml_bytes, parse_xml, read_xml_bytes, split_names
 from sbmig.restructure.bundled_jars import repository_state_fn
@@ -451,6 +451,46 @@ PRE_TRY_APPLY_FAILURES = VERSION_TRY_APPLY_FAILURES   # 모든 사전 시도에 
 # 프레임워크 프로젝트의 "Scope of this run" 절 길이 한도와, 되돌린 시도의 이유 문장 머리말
 SCOPE_FACTS_MAX_CHARS = 1200
 FRAMEWORK_GUARD_PREFIX = "framework project:"
+# 접수가 이번 실행에서 뺀 pom(읽지 못했고 어느 pom도 가리키지 않는 pom)을 바꾼 시도의 거부 문장과 요청에 넣는 줄
+LEFT_OUT_POM_REFUSAL = ("{path} is not part of this run's build (it does not parse and no pom lists it as a module "
+                        "or parent): a change there cannot change the build; change a pom the build reads, or decline")
+LEFT_OUT_POMS_FACT = "pom files left out of this run (the build does not read them; never edit them): {poms}"
+LEFT_OUT_POMS_SHOWN = 5
+
+
+def _pom_key(path: str) -> str:
+    """pom 경로를 비교용 키로 바꾼다. 구분자와 대소문자 차이는 같은 파일로 본다."""
+    return posixpath.normpath(_norm_path(str(path or ""))).casefold()
+
+
+def left_out_poms_fact(poms: Any) -> str:
+    """이번 실행에서 뺀 pom을 알리는 요청 줄을 만든다. 뺀 pom이 없으면 빈 문자열이다.
+
+    At most `LEFT_OUT_POMS_SHOWN` paths, then `and N more` (docs/INTERFACES.md "v2.1z-eq")."""
+    names = [p for p in dict.fromkeys(_norm_path(str(x)) for x in (poms or [])) if p.strip()]
+    if not names:
+        return ""
+    shown = ", ".join(names[:LEFT_OUT_POMS_SHOWN])
+    more = len(names) - LEFT_OUT_POMS_SHOWN
+    return LEFT_OUT_POMS_FACT.format(poms=shown + (f" and {more} more" if more > 0 else ""))
+
+
+def left_out_pom_guard(poms: Any, inner: Callable[[Any, str, list[str]], str | None] | None = None
+                       ) -> Callable[[Any, str, list[str]], str | None]:
+    """이번 실행에서 뺀 pom을 바꾸거나 지우거나 옮긴 시도를 거부하는 ``edit_guard``를 만든다.
+    ``inner``가 있으면 이 검사를 통과한 뒤 그 검사도 실행한다. 두 검사를 모두 통과해야 한다.
+
+    `poms` = `Orchestrator._unreadable_left_out` (the intake's list). A touched path equal to one of them (case and
+    separators ignored) gives `LEFT_OUT_POM_REFUSAL` per path (first 5, then `(+N more)`)."""
+    keys = {_pom_key(p) for p in (poms or []) if str(p or "").strip()}
+
+    def guard(ws: Any, pre: str, touched: list[str]) -> str | None:
+        hit = sorted(dict.fromkeys(_norm_path(t) for t in touched if _pom_key(t) in keys)) if keys else []
+        if hit:
+            return ("; ".join(LEFT_OUT_POM_REFUSAL.format(path=h) for h in hit[:5])
+                    + (f" (+{len(hit) - 5} more)" if len(hit) > 5 else ""))
+        return inner(ws, pre, touched) if inner is not None else None
+    return guard
 # 업그레이드 검사가 한 시도에서 내용을 읽는 XML 파일 수의 한도. 넘게 바꾼 시도는 받지 않는다
 GUARD_XML_READS = 400
 # 업그레이드 검사가 <import>를 따라가는 깊이와 파일 수의 한도
@@ -1037,6 +1077,8 @@ class BuildFixLoop:
         self.upgrade: Any = None
         # 사내 규정 전환을 한 실행이면 오케스트레이터가 report.conversion(ConversionInfo)을 넣는다. 그 밖의 실행은 None이다
         self.conversion: Any = None
+        # 접수가 이번 실행에서 뺀 pom이다. 오케스트레이터가 넣고, 있으면 LLM 요청의 범위 절에 한 줄로 알린다
+        self.left_out_poms: list[str] = []
         # 멈춤 요청으로 루프를 빠져나왔는지, 마지막 run()의 마지막 빌드, 루프 끝에 되돌린 시도 수를 남긴다
         # 멈춤 요청으로 루프를 빠져나왔고 그 뒤 되돌린 것이 없으면 오케스트레이터는 이 마지막 빌드를 최종 빌드로 쓴다
         # 루프가 실행을 중단했으면 빌드하지 않는다. 그 밖에는 최종 빌드를 다시 한다
@@ -5407,9 +5449,10 @@ class BuildFixLoop:
 
     def _prompt_scope_facts(self) -> list[str]:
         """LLM 요청의 "Scope of this run" 줄을 반환한다. 루프를 만들 때 받은 줄이 있으면 그 줄이다."""
-        if self._fix_scope is not None:
-            return list(self._fix_scope[1])
-        return self._scope_facts()
+        facts = list(self._fix_scope[1]) if self._fix_scope is not None else self._scope_facts()
+        # 이번 실행에서 뺀 pom이 있으면 고치지 말라는 줄을 덧붙인다. 없으면 요청은 예전과 같다
+        line = left_out_poms_fact(self.left_out_poms)
+        return [*facts, line] if line else facts
 
     def _scope_facts(self) -> list[str]:
         """프롬프트의 "Scope of this run" 절의 줄을 만든다. 범위를 줄인 실행이 아니면 빈 목록을 반환한다.
@@ -5889,7 +5932,8 @@ class BuildFixLoop:
         cannot say). A non-empty answer fails the attempt like `_framework_rejected` (`_fail`: working tree
         restored, the sentence in `apply_errors`, shown to the next ask), a log line and journal `edit_guard`;
         a guard that raises is a rejection `edit guard failed: <Type>: <msg>`. No guard → nothing is
-        computed."""
+        computed. A rejected attempt gets the note `EDIT_GUARD_NOTE`, so the next request shows the reason as a
+        `run: rejected — …` line ("v2.1z-eq")."""
         guard = self.edit_guard
         if guard is None:
             return False
@@ -5901,6 +5945,7 @@ class BuildFixLoop:
         if not why.strip():
             return False
         self._fail(att, why)
+        att.notes.append(EDIT_GUARD_NOTE)      # 다음 요청이 apply_errors의 이 이유를 거부 줄로 보여 준다
         log.warning("적용 취소 (%s): 호출자 검사가 변경을 거부함 — %s", name, _first_sentence(why, 300))
         self.ws.journal({"event": "edit_guard", "attempt": att.id, "case": att.script_case_id, "source": att.source,
                          "reason": why, "paths": touched[:20]})
