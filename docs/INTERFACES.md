@@ -16041,3 +16041,114 @@ category can neither be fixed by it nor say anything about the library list.
   repeated name is not known. An upload IVAS refuses is what it was: sent once, the scan incomplete (`http_error`),
   the run `INCOMPLETE scan_incomplete`, the response body (300 characters) only in the note of `scans/<label>.json`.
 - **Operators.** `agent-doc/28-ivas-scan-incomplete.md` (diagnosis by incomplete reason, the project name).
+
+## v2.1z-eo — a framework `<classifier>` at the new version, a pom the build never reads, an aggregator that is no copy
+
+Three company upgrade runs. One failed at the final build with Maven's HTTP-repository blocker naming the
+framework's core artifact at "the new version plus one more word": the word was the as-is pom's `<classifier>`,
+which the upgrade kept while the new version is published only without it. One was followed by a remediation
+that refused the project (`execution_boundary_refused`) because of a `BATCH` pom whose whole content its owners
+had commented out and that no pom lists. One was refused with 「지원하지 않는 빌드 도구입니다(none)」 although the
+tree holds poms: the stray-copy rule had called `APP/pom.xml` a copy of its module `APP/EAR/pom.xml` (one
+groupId:artifactId) and hidden the folder `APP`.
+
+### Part 1: the classifier of a framework dependency (`docs/FW-UPGRADE.md` section 4, rule P2c)
+
+- **Step.** `pomplan._classifiers`, right after the family versions (P2). Exported: `CLASSIFIER_REASONS =
+  ("not-checked", "no-plain-jar", "unresolved")`, `MAX_CLASSIFIER_CHECKS = 40`.
+- **Subjects.** A family dependency or management entry with a non-empty `<classifier>`, type jar or none, whose
+  artifact has a release at the target, and that ends at the target after the plan: an explicit version raised to
+  or already at the target; no version and a management entry of its chain with the same key (groupId,
+  artifactId, type, classifier) at the target; no version, no such entry, and the chain's parent outside the tree
+  is the framework's own parent ending at the target. A pin above the target is not a subject. "At the target"
+  without a raise means the version text equals the target text: a spelling Maven orders as equal (a `.RELEASE`
+  suffix) is not a subject, because the file names Maven asks for differ.
+- **P2 writes the key.** For a family dependency without a version in the tree P2 writes a management entry in
+  the chain's top pom at the target. It now carries the dependency's `<classifier>` and a non-jar `<type>`
+  (`modules.unwritten_family_keys`; `unwritten_family` keeps its three-part result). A plain dependency gets the
+  entry it got before, byte for byte.
+- **Decision**, once per (groupId, artifactId, classifier), in sorted order, through `PomFacts.jar_state`
+  (`RepositoryLookup.jar_state(group_id, artifact_id, version, classifier=None)` → `found` | `absent` |
+  `unreadable`; never raises; the local repository first, then one HEAD per repository of the set for
+  `<artifactId>-<version>[-<classifier>].jar`, a first-byte GET where HEAD answers 405 or 501; 200 / 206 is
+  found, 404 / 410 is not there, anything else is unreadable; `absent` only when every repository answered not
+  there and the set is not empty; answers cached; nothing is downloaded; a group id, artifact id, version or
+  classifier that is empty, holds a character outside `A-Z a-z 0-9 . _ -`, starts with `.` or holds `..` is
+  `unreadable` before any request or file access; the kept item of such a classifier reads `not-checked: g:a`):
+
+  | classifier jar at the target | plain jar at the target | what happens | item |
+  |---|---|---|---|
+  | `found` | not asked | kept | none |
+  | `absent` | `found` | the `<classifier>` element is removed | `CLASSIFIER_REMOVED`, what `g:a:classifier` |
+  | `absent` | `absent` | kept | `CLASSIFIER_KEPT`, what `no-plain-jar: <a>-<target>-<classifier>.jar` |
+  | anything else, no lookup, or past the limit of keys | | kept | `CLASSIFIER_KEPT`, what `not-checked: <a>-<target>-<classifier>.jar` |
+  | the classifier holds a property the tree does not define | not asked | kept | `CLASSIFIER_KEPT`, what `unresolved: g:a` |
+
+- **Removal.** Only the `<classifier>` element and its line. With a same-key management entry both lose it. When
+  the same list already holds the plain `g:a` (jar) and the two elements are equal apart from version and
+  classifier, the element that had the classifier is deleted whole; otherwise only the classifier goes.
+- **Counts.** `classifiers_removed`, `classifiers_kept` (per element) in `plan.counts`, `result.counts` and the
+  journal's counts; both reports show them only above 0.
+- **Reports.** Two groups in the upgrade section of both layouts: "Framework classifiers to check" /
+  「확인이 필요한 프레임워크 jar 구분자(classifier)」 and "Framework classifiers removed" / 「지운 프레임워크 jar
+  구분자(classifier)」; `CLASSIFIER_REMOVED` is in `model.ITEM_NAMES_FIRST`. Without the items the `en` report is
+  byte-identical.
+- **A tree without a family classifier** makes no lookup and plans as before, with one exception that follows
+  from the key P2 writes: a family dependency without a version and with a `<type>` other than jar gets its
+  management entry with that type (the plain entry never managed it).
+
+### Part 2: a pom that is not part of the run
+
+- **Definition** (`pom_parser.unreadable_not_in_run`). A `pom.xml` the parser cannot read is left out when no
+  parsed pom lists its folder as a module (main or profile `<modules>`) and none names it as parent (a
+  `<relativePath>` that points at it, the default `../pom.xml`; an empty `<relativePath/>` names nothing; a
+  reference that equals the pom's path when case is ignored names it, on every platform). Always
+  in the run, as before: every skipped pom when a module entry or a relativePath of the tree holds `${`; the root
+  `pom.xml`; a path not named `pom.xml`; every skipped pom of a tree where no pom parsed.
+- **The parser.** `parse_poms` gives no `pom skipped (parse failure)` warning for a left-out pom (a DEBUG line
+  `pom left out (unreadable, not part of the run)`), so the plan's notes, the hand-over's `final poms:` notes and
+  rule Z1 of v2.1z-ef (`pom_only.parser_skipped`) do not see it: Z1 switches the pom-only leave-out off only for
+  a skipped pom that is in the run. `pom_parser.unreadable_left_out(ws)` lists them.
+- **The intake.** `Orchestrator._intake_unreadable_poms`, right after the stray-copy step: per pom one hand-over
+  line `pom_only.UNREADABLE_LINE` = `{pom} could not be read as XML: not part of this run (what it would build was
+  neither converted nor built; the file is left as it is)` (Korean 「`{pom}`: 이 pom 파일은 XML로 읽을 수 없고 어느
+  pom도 모듈이나 부모로 가리키지 않아 이번 실행에 넣지 않았습니다. 이 pom이 빌드하던 소스가 있다면 변환하거나
+  빌드하지 않았습니다. 파일은 그대로 두었습니다.」, a bullet at the top of 「참고」), flag `pom-unreadable-left-out`
+  (`UNREADABLE_FLAG`, with flag help in both languages), journal `{"event": "pom_unreadable_left_out", "poms":
+  [...]}`. The file is never touched.
+- **The recipe run's parse problems.** `_report_parse_problems` drops those poms before the journal, the step
+  note and the requester's 「변환되지 않은 파일」 item; with nothing left there is no flag.
+- **The remediation.** `intake.check_boundary(project, cfg, allowed_hosts, targets=None)`: `unread_poms` starts at
+  the build roots (`<target>/pom.xml`, or `pom.xml` without targets), follows the main and profile `<modules>` of
+  the readable poms and the in-tree parent of every pom it reaches. An `unparsable_pom` it never reaches is
+  `action="ignore"` with the detail `<xml reason>; not read by the build: no build root reaches it as a module or
+  as a parent, so it is ignored and left as it is` (Korean 「빌드가 읽지 않는 pom입니다. 빌드 대상에서 모듈이나
+  부모로 닿지 않아 점검에서 빼고 파일은 그대로 두었습니다.」, shown in 「빌드 설정 점검」). One it reaches refuses
+  as before. Doubt ignores nothing: a root that is not a pom of the project, an unreadable link, any `${`; a
+  reference that differs from a pom's path only in case reaches it.
+  `graph._baseline_build` passes `state.build_targets`. The pom stays in the delivery byte for byte and in the
+  manifest, and is no residual.
+- **Unchanged.** A tree where every pom parses: the same outcome, report bytes and journal. A skipped pom that a
+  parsed pom lists as a module: the recipes and the build fail on Maven's own `Non-readable POM`, as before.
+
+### Part 3: stray copies, and profile modules with the aggregator's coordinates
+
+- **`stray_pom_copies(raws, all_poms=None)`.** A pom under the candidate's own folder is never its original. The
+  original is reachable only through a listing by a pom outside the candidate's folder. A `<module>` inside a
+  profile is a listing.
+- **`copies_hiding_only_copies(strays, pom_paths)`.** A candidate stays a copy, and its folder is hidden, only
+  when every pom under the folder belongs to the copy: it was named a copy, or every pom that lists it as a module
+  or names it as parent lies inside the folder. A pom there that a pom outside lists or names as parent, or that
+  nothing refers to and no copy rule named, keeps the folder visible: no flag, no line. A pom the parser skipped
+  follows the same test. Repeated until nothing changes; `parse_poms` and the intake (`_intake_stray_poms`, before
+  `ws.ignored_dirs` is filled) apply it.
+- **Profile modules (v2.1z-em).** A module listed only inside a profile is left out as "same coordinates" only
+  when groupId, artifactId and version equal a module already in the build; a version that cannot be read as
+  plain text counts as equal.
+- **Unchanged.** A real stray copy (`boot/bin/pom.xml`; a backup folder copying an aggregator with its modules,
+  also with a module that has no other original) is ignored and named as before.
+- **A tree Maven itself refuses** (aggregator and module with one groupId:artifactId:version in the main module
+  list) is not handled: a run that keeps the structure ends exit 2 with the recipe run and the build failing on
+  `duplicated in the reactor` (the upgrade is not applied); a full migration ends `build=ok` with 「자동 변환 실패」 first, because the
+  restructure merges the EAR away.
+- **Operators.** `agent-doc/29-classifier-unread-pom-copies.md`.

@@ -1136,6 +1136,11 @@ RULES: list[_Rule] = [
     # 읽을 수 없는 pom: 실행 메시지(코드: 경로: 이유)와 점검 결과의 이유
     _r("boundary_refused_pom", r"unparsable_pom: (?P<p>[^\s:]+)(?:: (?P<e>{A}))?",
        lambda g: f"pom 파일을 읽을 수 없습니다. {g['p']}" + (f": {pom_why_ko(g['e']) or g['e']}." if g["e"] else ".")),
+    # 빌드가 읽지 않아 막지 않은 pom(intake.UNREAD_POM_NOTE). 읽지 못한 이유 뒤에 붙는다
+    _r("boundary_unread_pom",
+       r"not read by the build: no build root reaches it as a module or as a parent, so it is ignored and left as it is",
+       lambda g: ("빌드가 읽지 않는 pom입니다. 빌드 대상에서 모듈이나 부모로 닿지 않아 점검에서 빼고 파일은 그대로 "
+                  "두었습니다.")),
     _r("pom_xml_syntax", r"(?P<w>not well-formed XML(?: \(line \d+\))?(?:: {A})?)", lambda g: f"{pom_why_ko(g['w'])}."),
     _r("pom_cannot_open", r"(?P<w>cannot be opened \([^;]+\))", lambda g: f"{pom_why_ko(g['w'])}."),
     _r("pom_encoding_unknown", r"(?P<w>character encoding unknown(?: \({A}\))?)", lambda g: f"{pom_why_ko(g['w'])}."),

@@ -95,7 +95,8 @@ dry-run이면 setup 훅을 부르지 않는다.
 | 7.2 | `Orchestrator._refuse_ant` | `sbmig/loop/orchestrator.py` | 기본 경로다. 중단 사유는 `intake.ant_message` 그대로, 플래그 `unsupported-build-tool:ant`. |
 | 7.3 | `synthesize_pom` | `sbmig/analyze/ant.py` | `intake.ant_to_maven: true`일 때만 build.xml로 pom.xml을 만든다. 커밋 `intake: pom.xml synthesized from build.xml`. |
 | 8 | `Orchestrator._intake_layout` | `sbmig/loop/orchestrator.py` | pom 구성을 첫 Maven 호출 전에 정리한다. 아래 8.1부터 8.6까지 이 순서로 돈다. |
-| 8.1 | `find_stray_pom_copies` | `sbmig/analyze/pom_parser.py` | IDE 출력이나 백업 폴더에 복사된 pom을 찾는다. 그 폴더는 `Workspace.ignored_dirs`에 들어가 이후 모든 검사에서 빠진다. |
+| 8.1 | `find_stray_pom_copies` | `sbmig/analyze/pom_parser.py` | IDE 출력이나 백업 폴더에 복사된 pom을 찾는다. 자기 폴더 아래에 있는 pom의 복사본으로는 보지 않고, 프로필 안의 `<module>`도 나열로 센다. 폴더 안의 pom이 모두 그 복사본에 속할 때만 그 폴더가 `Workspace.ignored_dirs`에 들어가 이후 모든 검사에서 빠진다. |
+| 8.1.1 | `Orchestrator._intake_unreadable_poms` | `sbmig/loop/orchestrator.py` | XML로 읽을 수 없는데 읽을 수 있는 어느 pom도 모듈이나 부모로 가리키지 않는 pom을 실행에서 뺀다. pom마다 인수인계 줄 하나, 플래그 `pom-unreadable-left-out`, 저널 `pom_unreadable_left_out`을 남긴다. 파일은 건드리지 않는다. |
 | 8.2 | `ear_without_modules` | `sbmig/analyze/aggregator.py` | 모듈이 트리에 없는 EAR 루트면 사유를 돌려준다. 그러면 플래그 `ear-without-modules`로 중단한다. |
 | 8.3 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom 없이 형제 pom만 있으면 어떤 모듈을 묶을지 정한다. 연결되지 않은 pom은 빼고 이름을 남긴다. 프로필 안에서만 나열된 모듈도 묶는다. |
 | 8.3.1 | `set_aside_profile_modules` | `sbmig/analyze/aggregator.py` | 프로필 안의 `<modules>` 요소를 실행하는 동안 주석으로 치워 둔다. 하나라도 안전하게 치울 수 없으면 아무것도 치우지 않고 예전처럼 읽는다. |

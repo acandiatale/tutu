@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -985,17 +986,105 @@ def project_mvn_detail(project: Path, cfg: Any, rel: str) -> Optional[str]:
     return MVN_NOT_USED + (f"; carried over to the command line: {' '.join(carried)}" if carried else "")
 
 
-def check_boundary(project: Path, cfg: Any, allowed_hosts: list[str]) -> list[BoundaryFinding]:
+# 빌드가 읽지 않는 pom을 읽지 못했을 때 점검 결과에 붙이는 문장
+UNREAD_POM_NOTE = ("not read by the build: no build root reaches it as a module or as a parent, so it is ignored "
+                   "and left as it is")
+
+
+def _pom_target(base: str, ref: str) -> Optional[str]:
+    """pom 폴더 ``base``에서 모듈이나 부모 경로 ``ref``가 가리키는 pom 경로를 반환한다. 프로젝트 밖이면 None이다."""
+    t = posixpath.normpath(posixpath.join(base or ".", ref.strip().replace("\\", "/").rstrip("/")))
+    if not t.endswith(".xml"):
+        t = posixpath.join(t, "pom.xml")
+    t = posixpath.normpath(t)
+    return None if t == ".." or t.startswith("../") or t.startswith("/") else t
+
+
+def _pom_links(pom: Path) -> Optional[tuple[list[str], Optional[str]]]:
+    """읽을 수 있는 pom 하나의 (모듈 원문 목록, 부모 경로)를 반환한다. 모듈은 본문과 모든 프로필의 것이다.
+    ``<parent>``가 없으면 부모 경로는 None이고, ``relativePath``가 없으면 ``../pom.xml``이다. 읽지 못하면 None이다."""
+    from lxml import etree
+
+    from .apply import PomReadError, read_pom_xml
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False, recover=False)
+    try:
+        root = etree.fromstring(read_pom_xml(pom), parser)
+    except (PomReadError, etree.XMLSyntaxError, ValueError, OSError):
+        return None
+    modules: list[str] = []
+    parent: Optional[str] = None
+    for c in root:
+        name = _localname(c)
+        if name == "modules":
+            modules += [(m.text or "").strip() for m in c if _localname(m) == "module"]
+        elif name == "profiles":
+            for prof in c:
+                for mods in prof:
+                    if _localname(mods) == "modules":
+                        modules += [(m.text or "").strip() for m in mods if _localname(m) == "module"]
+        elif name == "parent":
+            rp = [x for x in c if _localname(x) == "relativePath"]
+            parent = "../pom.xml" if not rp else (rp[0].text or "").strip()
+    return [m for m in modules if m], parent
+
+
+def unread_poms(project: Path, poms: list[str], unparsable: set[str], targets: Optional[list[str]] = None) -> set[str]:
+    """읽지 못한 pom ``unparsable`` 가운데 빌드가 읽지 않는 pom을 반환한다. 의심스러우면 빈 집합이다.
+    빌드 대상(없으면 최상위 pom)에서 시작해 읽을 수 있는 pom의 모듈과 부모를 따라가서 닿지 않는 pom이다.
+
+    Contract v2.1z-eo P2-R4. Roots = `targets/pom.xml` (the migration's build targets), else `pom.xml`; a root
+    that is not a pom of the project, a readable pom whose links cannot be read, and a `${` in a module entry or a
+    relativePath are doubt: nothing is ignored (today's refusal). Main and profile `<modules>` are followed, and
+    the in-tree parent (`relativePath`, default `../pom.xml`, an empty one is not followed) of every reached pom. A
+    reference reaches every pom whose path equals it ignoring case (Maven on a case-insensitive file system)."""
+    if not unparsable:
+        return set()
+    from .inventory import normalize_roots
+    known = set(poms)
+    # 대소문자를 가리지 않는 파일 시스템에서는 Maven이 batch로 BATCH 폴더를 읽는다. 대소문자만 다른 경로도 닿는다고 본다
+    folded: dict[str, list[str]] = {}
+    for k in poms:
+        folded.setdefault(k.casefold(), []).append(k)
+    roots = [posixpath.normpath(f"{r}/pom.xml") for r in normalize_roots(list(targets or []))]
+    if not roots or any(r not in known for r in roots):
+        return set()
+    seen: set[str] = set()
+    stack = list(roots)
+    while stack:
+        rel = stack.pop()
+        if rel in seen or rel not in known:
+            continue
+        seen.add(rel)
+        if rel in unparsable:
+            continue
+        links = _pom_links(project / rel)
+        if links is None:
+            return set()
+        mods, parent = links
+        base = posixpath.dirname(rel)
+        for ref in [*mods, *([parent] if parent else [])]:
+            if "${" in ref:
+                return set()
+            t = _pom_target(base, ref)
+            if t is not None:
+                stack.extend(folded.get(t.casefold(), []))
+    return {u for u in unparsable if u not in seen}
+
+
+def check_boundary(project: Path, cfg: Any, allowed_hosts: list[str],
+                   targets: Optional[list[str]] = None) -> list[BoundaryFinding]:
     """프로젝트 안에서 서버의 Maven 실행 환경 제한을 우회할 수 있는 요소를 찾는다. 아무것도 실행하지 않는다.
     요소마다 처리 방법(``action``)은 아래 설정을 따른다.
     - ``.mvn/maven.config``, ``jvm.config``, ``extensions.xml``: ``remediation.project_maven_config``
     - ``mvnw``, ``mvnw.cmd``, ``.mvn/wrapper/*``: ``remediation.maven_wrapper``
     - 승인되지 않은 호스트의 ``<repository>``, ``<pluginRepository>``: ``remediation.foreign_repository``
-    - 심볼릭 링크와 읽을 수 없는 pom은 항상 refuse다. 프로젝트 안의 settings.xml은 ignore로 기록만 한다
+    - 심볼릭 링크와 읽을 수 없는 pom은 refuse다. 프로젝트 안의 settings.xml은 ignore로 기록만 한다
+    - 빌드가 읽지 않는 pom은 읽지 못해도 ignore로 기록만 한다(``unread_poms``)
 
     Codes: `project_maven_config` (maven.config / jvm.config), `maven_extensions`, `maven_wrapper`,
     `symlink`, `unparsable_pom`, `settings_in_project`, `foreign_repository` / `foreign_plugin_repository`.
-    Builds use only the server's settings."""
+    Builds use only the server's settings. `targets` = the run's build targets (`RemediationState.build_targets`);
+    an `unparsable_pom` the build never reads is `ignore` with `UNREAD_POM_NOTE` after its reason (v2.1z-eo P2-R4)."""
     project = Path(project)
     r = cfg.remediation
     allowed = _host_set(list(allowed_hosts or []))
@@ -1033,8 +1122,16 @@ def check_boundary(project: Path, cfg: Any, allowed_hosts: list[str]) -> list[Bo
         # 링크인 폴더로는 내려가지 않는다
         dirnames[:] = sorted(d for d in dirnames if not (base / d).is_symlink())
 
-    for pom, rel in poms:
-        findings.extend(_check_pom(pom, rel, allowed, r.foreign_repository))
+    checked = [(rel, _check_pom(pom, rel, allowed, r.foreign_repository)) for pom, rel in poms]
+    unparsable = {rel for rel, fs in checked if any(f.code == "unparsable_pom" for f in fs)}
+    unread = unread_poms(project, [rel for _p, rel in poms], unparsable, targets) if unparsable else set()
+    for rel, fs in checked:
+        if rel in unread:
+            # 빌드가 읽지 않는 pom이라 막지 않는다. 파일은 그대로 결과에 남는다
+            fs = [BoundaryFinding(code=f.code, path=f.path, action="ignore",
+                                  detail=f"{f.detail}; {UNREAD_POM_NOTE}" if f.detail else UNREAD_POM_NOTE)
+                  if f.code == "unparsable_pom" else f for f in fs]
+        findings.extend(fs)
     for f in findings:
         log.info("boundary: %s %s (%s) %s", f.code, f.path, f.action, f.detail)
     return findings

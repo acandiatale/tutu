@@ -524,8 +524,13 @@ def _other(kind: str, root: Path) -> None:
                                   pytest.param("unreadable", marks=pytest.mark.skipif(
                                       hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads every file"))])
 def test_z1_a_pom_the_parser_skipped_leaves_nothing_out(tmp_path, kind):
+    """v2.1z-eo P2-R3: Z1 counts a skipped pom that is in the run; here DEV names OTHER as its in-tree parent."""
     from sbmig.analyze.pom_parser import parse_poms
-    ws = tree_a(tmp_path)
+    ws = tree_a(tmp_path, dev=DEV_POM.replace(
+        "  <groupId>com.example</groupId>\n  <artifactId>example-web</artifactId>",
+        "  <parent><groupId>com.example</groupId><artifactId>example-other</artifactId><version>1.0.0</version>"
+        "<relativePath>../OTHER/pom.xml</relativePath></parent>\n"
+        "  <groupId>com.example</groupId>\n  <artifactId>example-web</artifactId>", 1))
     _other(kind, tmp_path)
     try:
         poms, warnings = parse_poms(ws)

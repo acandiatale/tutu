@@ -1082,7 +1082,11 @@ def _baseline_build(h: _Holder) -> str | None:
     if problems:
         return h.finish(FAILED, R_NOT_READY, "; ".join(scrub_message(p) for p in problems))
     accepted_project = h.project(h.paths.accepted)
-    st.boundary = list(c.intake.check_boundary(accepted_project, h.cfg, list(c.maven.allowed_hosts())))
+    # 빌드 대상을 알면 넘긴다. 빌드가 읽지 않는 pom은 읽지 못해도 막지 않는다
+    from sbmig.loop.callee import takes_keyword
+    targets = list(getattr(st, "build_targets", None) or [])
+    bkw = {"targets": targets} if targets and takes_keyword(c.intake.check_boundary, "targets") else {}
+    st.boundary = list(c.intake.check_boundary(accepted_project, h.cfg, list(c.maven.allowed_hosts()), **bkw))
     refused = [b for b in st.boundary if b.action == "refuse"]
     if refused:
         # 읽을 수 없는 pom은 화면에서도 이유가 보이도록 경로 뒤에 이유를 붙인다

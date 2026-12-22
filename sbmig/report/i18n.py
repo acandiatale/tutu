@@ -1104,6 +1104,9 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "a top pom whose folder holds nothing but the pom was left out of this project without a root pom (nothing to build); the file is left as it is":
         "루트 pom이 없는 프로젝트에서 폴더에 pom 파일만 있는 최상위 pom은 빌드할 것이 없어 이번 실행에서 뺐습니다. "
         "파일은 그대로 두었습니다.",
+    "an unreadable pom.xml that no pom lists as a module or names as its parent was left out of this run and named once; what it would build was neither converted nor built, and the file is left as it is":
+        "XML로 읽을 수 없고 어느 pom도 모듈이나 부모로 가리키지 않는 pom.xml 파일은 이번 실행에서 빼고 한 번 알렸습니다. "
+        "그 pom이 빌드하던 소스가 있다면 변환하거나 빌드하지 않았고, 파일은 그대로 두었습니다.",
     "sbmig set the <modules> of profiles aside for this run and could not put every one of them back: put the elements recorded in logs/profile-modules.json back before you build":
         "sbmig가 실행하는 동안 치워 둔 프로필의 모듈 목록을 모두 되돌리지 못했습니다. 빌드하기 전에 "
         "logs/profile-modules.json에 기록된 요소를 다시 넣어 주세요.",
@@ -1341,7 +1344,12 @@ _AGG_WHY_SIB = re.compile(r"^no pom\.xml at the project root; (?P<n>\d+) poms de
 
 
 def pom_only_ko(m: "re.Match[str]") -> str:
-    """pom 파일만 있어 이번 실행에서 뺀 pom을 알리는 줄을 한국어로 바꾼다. 경로는 파일이라 폴더라고 부르지 않는다."""
+    """pom 파일만 있어 이번 실행에서 뺀 pom을 알리는 줄을 한국어로 바꾼다. 경로는 파일이라 폴더라고 부르지 않는다.
+    XML로 읽지 못해 이번 실행에 들지 않는 pom의 줄도 여기서 바꾼다."""
+    if m.group("unread") is not None:
+        return (f"`{m.group('pom')}`: 이 pom 파일은 XML로 읽을 수 없고 어느 pom도 모듈이나 부모로 가리키지 않아 "
+                "이번 실행에 넣지 않았습니다. 이 pom이 빌드하던 소스가 있다면 변환하거나 빌드하지 않았습니다. "
+                "파일은 그대로 두었습니다.")
     out = (f"`{m.group('pom')}`: 이 pom이 있는 폴더에는 pom 파일만 있어 빌드할 것이 없으므로 이번 실행에서 뺐습니다. "
            "파일은 그대로 두었습니다.")
     return out + (" 만든 프로젝트에는 들어 있지 않습니다." if m.group("conv") else "")

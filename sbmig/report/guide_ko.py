@@ -1680,6 +1680,8 @@ UPGRADE_COUNTS_KO = (
     ("logback_fixes", "logback 설정에서 고친 곳"), ("files_written", "새로 쓰거나 고친 파일"),
     ("files_removed", "없앤 파일"), ("newer_pins_kept", "Spring Boot BOM보다 높게 지정해 그대로 둔 버전"),
     ("mapping_orders", "순서(order)를 정해 준 주소 매핑 Bean"),
+    ("classifiers_removed", "지운 프레임워크 jar 구분자(classifier)"),
+    ("classifiers_kept", "확인이 필요해 그대로 둔 프레임워크 jar 구분자(classifier)"),
 )
 # 확인 항목 묶음. (코드, 제목, 무슨 뜻이고 무엇을 하면 되는지 한 문장). 이 순서대로 보여 준다
 UPGRADE_GROUPS_KO = (
@@ -1695,6 +1697,13 @@ UPGRADE_GROUPS_KO = (
     ("BOM_PIN_KEPT", "그대로 둔 Spring Boot BOM 버전",
      "프로젝트가 Spring Boot BOM을 대상 버전보다 높은 버전으로 직접 가져오고 있어 그대로 두었습니다. 이제 부모 pom은 대상 "
      "버전이니, 이 높은 버전이 의도한 것인지 확인해 주세요."),
+    ("CLASSIFIER_KEPT", "확인이 필요한 프레임워크 jar 구분자(classifier)",
+     "새 버전에서도 `<classifier>` 요소를 그대로 둔 프레임워크 의존성입니다. 빌드가 찾을 jar 파일을 저장소에서 찾지 "
+     "못했거나 있는지 확인하지 못했습니다(이유는 항목마다 적었습니다). 그 파일이 있는지 확인하고, 없으면 "
+     "`<classifier>` 요소를 지우거나 파일을 저장소에 올려 주세요."),
+    ("CLASSIFIER_REMOVED", "지운 프레임워크 jar 구분자(classifier)",
+     "새 버전의 이 프레임워크 아티팩트는 구분자 없이 배포되어(구분자가 붙은 jar는 어느 저장소에도 없고 붙지 않은 jar는 "
+     "있습니다) `<classifier>` 요소를 지웠습니다. 프로젝트에 필요한 jar가 구분자 없는 jar인지 확인해 주세요."),
     ("DATASOURCE_KEPT", "XML에 그대로 둔 DB 연결",
      "DB 연결 Bean을 `spring.datasource` 설정으로 옮기지 못해 XML에 그대로 두었으니, 항목마다 적은 이유를 보고 DB 연결이 "
      "예전처럼 되는지 확인해 주세요."),
@@ -1751,6 +1760,11 @@ UPGRADE_GROUPS_KO = (
 # 확인 항목의 사유 코드(sbmig/fwupgrade의 *_REASONS)를 사람이 읽는 말로 바꾼다. 영어는 markdown.UPGRADE_REASONS_EN이다
 UPGRADE_REASONS_KO: dict[str, str] = {
     MORE_KEY: "외 {n}개",
+    # 그대로 둔 계열 의존성의 구분자(pomplan.CLASSIFIER_REASONS)
+    "not-checked": ("저장소에 있는지 확인하지 못한 파일(저장소가 요청을 거절했거나 응답하지 않았거나, 조회하지 "
+                    "않았거나, 확인 개수 상한을 넘은 경우)"),
+    "no-plain-jar": "새 버전에서 찾지 못한 파일(구분자가 붙지 않은 jar도 없는 경우)",
+    "unresolved": "구분자에 프로젝트에서 값을 찾지 못한 속성이 있는 의존성",
     NEAR_TEMPLATE: "Spring Boot 설정으로 바꾸지 못한 이유: {why}({names}). 설정 파일을 그대로 옮겨 불러옵니다.",
     "near:several-mappings": "주소 매핑 Bean이 여럿",
     "near:mapping-property": "주소 매핑 Bean에 옮길 수 없는 속성이 있음",
@@ -2066,6 +2080,7 @@ UPGRADE_NAMES_KO = {
     "DISPATCHER_NOT_CARRIED": "겹치는 Bean", "WEB_INIT_PARAM": "이름", "WEB_FOLLOWUP": "이름", "REMOVED_MODULE": "모듈",
     "PARENT_KEPT": "부모 pom", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "라이브러리", "XMLNS": "파일", "CONFIG_PATH": "설정 파일",
     "NOT_WEB": "모듈", "MONGO_OPTIONAL": "조회 activity", "UNREADABLE": "내용", "TX_MANAGERS": "트랜잭션 관리자",
+    "CLASSIFIER_REMOVED": "아티팩트와 구분자", "CLASSIFIER_KEPT": "파일",
 }
 XMLNS_KINDS_KO = {"service": "서비스 XML 파일", "query": "SQL 파일"}
 

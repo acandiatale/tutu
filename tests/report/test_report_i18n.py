@@ -523,6 +523,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # v2.1z-ef: a top pom alone in its folder, left out of a tree without a root pom (Orchestrator._note_pom_only)
     from sbmig.analyze.pom_only import POM_ONLY_CONVERT_LINE, POM_ONLY_LINE
     lines += [POM_ONLY_LINE.format(pom="APP/BATCH/pom.xml"), POM_ONLY_CONVERT_LINE.format(pom="APP/BATCH/pom.xml")]
+    # v2.1z-eo: a pom that cannot be read as XML and that no parsed pom lists or names as parent
+    from sbmig.analyze.pom_only import UNREADABLE_LINE
+    lines += [UNREADABLE_LINE.format(pom="APP/BATCH/pom.xml")]
     return lines
 
 

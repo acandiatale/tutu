@@ -176,6 +176,8 @@ class _RawPom:
     parent_raw: Optional["_RawPom"] = None
     effective_props: dict[str, str] = field(default_factory=dict)
     repositories: list[str] = field(default_factory=list)   # pom에 쓰인 그대로의 저장소 URL
+    profile_modules: list[str] = field(default_factory=list)   # 프로필 안의 ``<module>`` 원문. 활성화와 상관없이 모두
+    parent_declared: bool = False                           # ``<parent>`` 요소가 있으면 True. artifactId가 없어도 True
 
     @property
     def eff_group(self) -> Optional[str]:
@@ -350,9 +352,12 @@ def parse_pom_text(text: str | bytes, path: str) -> _RawPom:
     build = _child(root, "build")
     plugins = _parse_plugins(build, managed=False) + _parse_plugins(_child(build, "pluginManagement"), managed=True)
     modules = [(m.text or "").strip() for m in _children(_child(root, "modules"), "module") if (m.text or "").strip()]
+    profile_modules = [(m.text or "").strip() for prof in _children(_child(root, "profiles"), "profile")
+                       for m in _children(_child(prof, "modules"), "module") if (m.text or "").strip()]
     return _RawPom(path=path, group_id=_text(root, "groupId"), artifact_id=artifact, version=_text(root, "version"),
                    packaging=_text(root, "packaging") or "jar", parent=parent, parent_relative_path=rel_path,
-                   modules=modules, properties=props, deps=deps, managed=managed, plugins=plugins)
+                   modules=modules, properties=props, deps=deps, managed=managed, plugins=plugins,
+                   profile_modules=profile_modules, parent_declared=parent_el is not None)
 
 
 # ---------------------------------------------------------------------------
@@ -400,40 +405,114 @@ class StrayPom:
                 f"`{self.duplicate_of}` and no pom lists it as a module")
 
 
-def stray_pom_copies(raws: list[_RawPom]) -> list[StrayPom]:
+def _under(path: str, folder: str) -> bool:
+    """``path``가 ``folder`` 폴더 아래에 있으면 True를 반환한다. 빈 폴더 이름은 프로젝트 루트다."""
+    return not folder or path.startswith(folder + "/")
+
+
+def stray_pom_copies(raws: list[_RawPom], all_poms: Optional[Iterable[str]] = None) -> list[StrayPom]:
     """파싱한 pom 중 모듈 복사본을 찾아 반환한다.
     루트가 아니고 어느 ``<modules>``에도 없는 pom이 다른 pom과 좌표가 같으면 복사본으로 본다.
     단, 그 다른 pom의 폴더 안에 있거나, 그 다른 pom이 reactor에 들어 있어야 한다.
     둘 다 나열되지 않은 형제 pom과 이미 나열된 pom은 여기서 빼지 않는다.
+    자기 폴더 아래에 있는 pom의 복사본으로는 보지 않는다. 폴더 아래의 pom이 모두 복사본에 속할 때만 복사본으로 본다.
 
     Two unlisted siblings with equal coordinates (a rootless tree) are left alone. A LISTED duplicate is
-    handled by `reactor_duplicate` and the structure review's invariant check, not here."""
-    referenced = {_module_pom_path(r.path, m) for r in raws for m in r.modules}
+    handled by `reactor_duplicate` and the structure review's invariant check, not here. Contract v2.1z-eo
+    part 3: the original never lies under the candidate's folder, and "reachable" counts only listings by poms
+    outside the candidate's folder (P3-R1); a `<module>` inside any profile is a listing too (the company's
+    `APP/pom.xml` lists `EAR`, which has its coordinates, only in a profile); a candidate whose folder holds a pom
+    that is not part of the copy is not a copy, repeated until nothing changes (P3-R2, `copies_hiding_only_copies`).
+    `all_poms` = every pom file of the scan, the ones the
+    parser skipped included; without it only `raws` count."""
+    listers: dict[str, set[str]] = {}
+    for r in raws:
+        # 프로필 안의 <module>도 나열이다. 프로필로 나열한 모듈을 복사본으로 숨기지 않는다
+        for m in (*r.modules, *r.profile_modules):
+            listers.setdefault(_module_pom_path(r.path, m), set()).add(r.path)
     by_key: dict[str, list[_RawPom]] = {}
     for r in raws:
         by_key.setdefault(f"{r.eff_group or ''}:{r.artifact_id}", []).append(r)
     out: list[StrayPom] = []
     for r in raws:
-        if r.path == "pom.xml" or r.path in referenced or not r.artifact_id:
+        if r.path == "pom.xml" or r.path in listers or not r.artifact_id:
             continue
         key = f"{r.eff_group or ''}:{r.artifact_id}"
-        others = [q for q in by_key[key] if q is not r]
+        # 자기 폴더 아래의 pom은 원본이 될 수 없다. 그 폴더를 숨기면 원본도 함께 숨는다
+        others = [q for q in by_key[key] if q is not r and not _under(q.path, r.dir)]
         if not others:
             continue
         nested = [q for q in others if q.path != r.path and (q.dir == "" or r.dir.startswith(q.dir + "/"))]
-        reachable = [q for q in others if q.path == "pom.xml" or q.path in referenced]
+        # 후보 자신이나 그 폴더 안의 pom이 나열해서 닿는 pom은 닿는다고 보지 않는다
+        reachable = [q for q in others if q.path == "pom.xml"
+                     or any(not _under(x, r.dir) for x in listers.get(q.path, ()))]
         pick = (sorted(nested, key=lambda q: -len(q.dir)) or sorted(reachable, key=lambda q: q.path) or [None])[0]
         if pick is None:
             continue
         out.append(StrayPom(path=r.path, duplicate_of=pick.path, coordinates=key, nested=bool(nested)))
-    return out
+    if not out:
+        return out
+    paths = sorted({*(r.path for r in raws), *(str(p).replace("\\", "/") for p in (all_poms or ()))})
+    return copies_hiding_only_copies(out, paths, raws)
 
 
-def _read_raw_poms(ws: WorkspaceView) -> tuple[list[_RawPom], list[str]]:
-    """프로젝트의 pom을 모두 치환 전 상태로 파싱해서 (파싱 결과, 경고)를 반환한다."""
-    warnings: list[str] = []
+def _references(raws: Iterable[_RawPom]) -> dict[str, set[str]]:
+    """pom 경로마다 그 pom을 모듈(본문과 프로필)로 나열하거나 프로젝트 안 부모로 가리키는 pom의 경로를 반환한다."""
+    refs: dict[str, set[str]] = {}
+    for r in raws:
+        for m in (*r.modules, *r.profile_modules):
+            refs.setdefault(_module_pom_path(r.path, m), set()).add(r.path)
+        if r.parent_declared and "${" not in (r.parent_relative_path or ""):
+            t = _parent_target(r)
+            if t is not None:
+                refs.setdefault(t, set()).add(r.path)
+    return refs
+
+
+def copies_hiding_only_copies(strays: list[StrayPom], pom_paths: Iterable[str],
+                              raws: Optional[Iterable[_RawPom]] = None) -> list[StrayPom]:
+    """폴더 아래의 pom이 모두 복사본에 속하는 복사본만 반환한다. 하나를 빼면 다시 본다. 순서는 그대로다.
+    복사본으로 찾은 pom과, 폴더 안의 pom만 나열하거나 부모로 가리키는 pom이 복사본에 속한다.
+    접수가 폴더를 숨기기 전에도 같은 규칙으로 확인한다.
+
+    PM decision on P3-R2 (v2.1z-eo): a pom under the candidate's folder keeps the folder visible when a pom outside
+    the folder lists it (main or profile `<modules>`) or names it as in-tree parent, or when nothing references it
+    at all and no copy rule named it. A pom the parser skipped follows the same test. `raws` = the parsed poms the
+    references are read from; without them only the named copies count."""
+    paths = list(pom_paths)
+    refs = _references(raws or [])
+    out = list(strays)
+    while True:
+        named = {s.path for s in out}
+
+        def part_of_copy(pom: str, folder: str) -> bool:
+            if pom in named:
+                return True
+            by = refs.get(pom, set())
+            return bool(by) and all(_under(x, folder) for x in by)
+
+        keep = [s for s in out if all(part_of_copy(p, s.dir) for p in paths if p != s.path and _under(p, s.dir))]
+        if len(keep) == len(out):
+            return out
+        for s in out:
+            if s not in keep:
+                log.debug("pom %s not treated as a copy of %s: its folder %s holds a pom that is not part of the copy",
+                          s.path, s.duplicate_of, s.dir)
+        out = keep
+
+
+def guard_stray_copies(ws: WorkspaceView, strays: list[StrayPom]) -> list[StrayPom]:
+    """접수가 폴더를 숨기기 전에 :func:`copies_hiding_only_copies`로 다시 확인한 복사본을 반환한다."""
+    raws, _failed, files = _parse_all(ws)
+    return copies_hiding_only_copies(strays, files, raws)
+
+
+def _parse_all(ws: WorkspaceView) -> tuple[list[_RawPom], list[tuple[str, str]], list[str]]:
+    """프로젝트의 pom을 모두 치환 전 상태로 파싱한다. (파싱 결과, 읽지 못한 pom의 (경로, 이유), 찾은 pom 경로)를 반환한다."""
     raws: list[_RawPom] = []
-    for rel in find_pom_files(ws):
+    failed: list[tuple[str, str]] = []
+    files = find_pom_files(ws)
+    for rel in files:
         try:
             # cp949 pom의 한글 속성 값이 깨지지 않게 감지한 인코딩으로 읽는다
             text = read_pom_text(ws, rel)
@@ -441,16 +520,96 @@ def _read_raw_poms(ws: WorkspaceView) -> tuple[list[_RawPom], list[str]]:
             raw.repositories = repository_urls(text)
             raws.append(raw)
         except (ValueError, OSError, LookupError) as e:
-            msg = f"pom skipped (parse failure): {e}"
-            log.warning(msg)
-            warnings.append(msg)
+            failed.append((rel, str(e)))
+    return raws, failed, files
+
+
+def _parent_target(r: _RawPom) -> Optional[str]:
+    """``r``의 ``<parent>``가 프로젝트 안에서 가리키는 pom 경로를 반환한다. 가리키지 않으면 None이다.
+    ``relativePath``가 없으면 Maven 기본값 ``../pom.xml``이다. 빈 ``<relativePath/>``는 저장소에서만 찾는다."""
+    rel = r.parent_relative_path
+    if rel is None:
+        rel = "../pom.xml"
+    rel = rel.strip().replace("\\", "/")
+    if not rel:
+        return None
+    cand = posixpath.normpath(posixpath.join(r.dir or ".", rel))
+    if not cand.endswith(".xml"):
+        cand = posixpath.join(cand, "pom.xml")
+    return posixpath.normpath(cand)
+
+
+def unreadable_not_in_run(raws: list[_RawPom], skipped: Iterable[str]) -> list[str]:
+    """읽지 못한 pom ``skipped`` 가운데 이번 실행에 들지 않는 pom을 순서대로 반환한다.
+    읽은 pom이 모듈로 나열하거나 프로젝트 안 부모로 가리키면 실행에 든다. 풀리지 않은 ``${…}``가 있으면 모두 든다.
+
+    Contract v2.1z-eo part 2. "Lists" = main or profile `<module>` of any parsed pom (stray copies included);
+    "names as parent" = `<relativePath>` or the default `../pom.xml` of any `<parent>` element. A `${` in a module
+    entry or a relativePath = doubt: every skipped pom is in the run. A reference names a skipped pom when the paths
+    are equal ignoring case (Maven on a case-insensitive file system reads `<module>batch</module>` as `BATCH`). The root `pom.xml`, a path not named
+    `pom.xml` (a link the workspace resolved) and a tree where no pom parsed are always in the run (today's
+    behaviour)."""
+    skipped = [s for s in skipped]
+    if not raws or not skipped:
+        return []
+    named: set[str] = set()
+    for r in raws:
+        for m in (*r.modules, *r.profile_modules):
+            if "${" in m:
+                return []
+            named.add(_module_pom_path(r.path, m))
+        if r.parent_declared:
+            if "${" in (r.parent_relative_path or ""):
+                return []
+            t = _parent_target(r)
+            if t is not None:
+                named.add(t)
+    # 대소문자를 가리지 않는 파일 시스템에서는 Maven이 batch로 BATCH 폴더를 읽는다. 그래서 대소문자를 무시하고 비교한다
+    named_cf = {n.casefold() for n in named}
+    # 파일 이름이 pom.xml이 아니면 링크를 따라간 경로다. 무엇을 가리키는지 몰라 실행에 든다고 본다
+    return [s for s in skipped if s != "pom.xml" and posixpath.basename(s) == "pom.xml"
+            and s.casefold() not in named_cf]
+
+
+UNREADABLE_LEFT_OUT_PREFIX = "pom left out (unreadable, not part of the run)"
+
+
+def _read_with_files(ws: WorkspaceView) -> tuple[list[_RawPom], list[str], list[str]]:
+    """프로젝트의 pom을 모두 파싱해서 (파싱 결과, 경고, 찾은 pom 경로)를 반환한다.
+    읽지 못했지만 이번 실행에 들지 않는 pom은 경고에 넣지 않는다. 실행이 접수에서 한 번 이름을 남긴다."""
+    raws, failed, files = _parse_all(ws)
+    left = set(unreadable_not_in_run(raws, [rel for rel, _e in failed]))
+    warnings: list[str] = []
+    for rel, err in failed:
+        if rel in left:
+            log.debug("%s: %s", UNREADABLE_LEFT_OUT_PREFIX, err)
+            continue
+        msg = f"pom skipped (parse failure): {err}"
+        log.warning(msg)
+        warnings.append(msg)
+    return raws, warnings, files
+
+
+def _read_raw_poms(ws: WorkspaceView) -> tuple[list[_RawPom], list[str]]:
+    """프로젝트의 pom을 모두 치환 전 상태로 파싱해서 (파싱 결과, 경고)를 반환한다."""
+    raws, warnings, _files = _read_with_files(ws)
     return raws, warnings
+
+
+def unreadable_left_out(ws: WorkspaceView) -> list[str]:
+    """읽지 못했고 이번 실행에 들지 않는 pom의 경로를 정렬해서 반환한다. 파일은 바꾸지 않는다. 예외를 던지지 않는다."""
+    try:
+        raws, failed, _files = _parse_all(ws)
+        return sorted(unreadable_not_in_run(raws, [rel for rel, _e in failed]))
+    except Exception as e:  # noqa: BLE001 - 찾지 못하면 알릴 것이 없다. 경고는 오늘처럼 남는다
+        log.debug("unreadable pom lookup failed: %s: %s", type(e).__name__, e)
+        return []
 
 
 def find_stray_pom_copies(ws: WorkspaceView) -> list[StrayPom]:
     """프로젝트에서 모듈 복사본 pom을 찾는다. 접수가 호출한다. 파일은 바꾸지 않는다."""
-    raws, _warnings = _read_raw_poms(ws)
-    return stray_pom_copies(raws)
+    raws, _failed, files = _parse_all(ws)
+    return stray_pom_copies(raws, files)
 
 
 def _resolve_parent(raw: _RawPom, by_path: dict[str, _RawPom], all_raw: list[_RawPom]) -> Optional[_RawPom]:
@@ -690,8 +849,8 @@ def parse_poms(ws: WorkspaceView) -> tuple[list[PomInfo], list[str]]:
 
     Stray copies get a `pom ignored (stray copy): …` warning; every consumer (analysis, aggregator, structure
     review, restructure, Handover) relies on them being absent here. Contract: `v2.1z-h`."""
-    raws, warnings = _read_raw_poms(ws)
-    strays = stray_pom_copies(raws)
+    raws, warnings, files = _read_with_files(ws)
+    strays = stray_pom_copies(raws, files)
     if strays:
         drop = {st.path for st in strays}
         raws = [r for r in raws if r.path not in drop]

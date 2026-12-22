@@ -1932,7 +1932,8 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     if same:
         log.debug("framework upgrade: %d pom(s) the pom plan wrote back unchanged were dropped", same)
     st.add_items(pplan.items)
-    for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept"):
+    for k in ("poms", "family_versions", "managed_versions", "newer_pins_kept", "classifiers_removed",
+              "classifiers_kept"):
         st.count(k, pplan.counts.get(k, 0))
     _safeguards(st, tree, facts.boot_version, source_dirs)
     _counts_finish(st)

@@ -353,6 +353,8 @@ SAMPLES: list[tuple[str, str, list[str]]] = [
     ("boundary_refused_pom", "unparsable_pom: app/pom.xml: not well-formed XML (line 3): Premature end of data",
      ["app/pom.xml", "XML 문법 오류(줄 3)"]),
     ("pom_xml_syntax", "not well-formed XML (line 3): Premature end of data in tag project", ["줄 3"]),
+    ("boundary_unread_pom", ("not read by the build: no build root reaches it as a module or as a parent, so it is "
+     "ignored and left as it is"), []),
     ("pom_cannot_open", "cannot be opened (permission denied)", ["권한"]),
     ("pom_encoding_unknown", "character encoding unknown (the bytes do not decode as utf-16-le)", []),
     ("report_not_written", "report not written: OSError: disk full", ["OSError: disk full"]),

@@ -28,7 +28,7 @@ ITEM_CODES = (
     "XML_BEANS_KEPT", "CORE_BEAN_KEPT", "PLACEHOLDER_KEPT", "DATASOURCE_KEPT", "DATASOURCE_OPTIONS",
     "DISPATCHER_CARRIED", "DISPATCHER_NOT_CARRIED", "WEB_INIT_PARAM", "WEB_FOLLOWUP", "REMOVED_MODULE",
     "RUNTIME_DEPENDENCY", "XMLNS", "CONFIG_PATH", "NOT_WEB", "MONGO_OPTIONAL", "UNREADABLE", "PARENT_KEPT",
-    "BOM_PIN_KEPT", "TX_MANAGERS",
+    "BOM_PIN_KEPT", "TX_MANAGERS", "CLASSIFIER_REMOVED", "CLASSIFIER_KEPT",
 )
 
 # UpgradeResult.counts와 보고서의 개수 표가 쓰는 키
@@ -36,13 +36,14 @@ COUNT_KEYS = (
     "poms", "family_versions", "managed_versions", "context_files", "beans_removed", "beans_kept",
     "dispatcher_files", "dispatcher_carried", "registrations", "properties", "xml_fixes", "namespaces",
     "logback_fixes", "files_written", "files_removed", "newer_pins_kept", "mapping_orders",
+    "classifiers_removed", "classifiers_kept",
 )
 
 # 콜론이 없는 부분이 이유 코드가 아니라 이름인 항목. 보고서는 이 항목들의 그런 부분을 코드로 읽지 않는다
 # (빈 이름이 missing, encoding 같은 낱말이어도 이유로 바뀌지 않게 한다)
 ITEM_NAMES_FIRST = (
     "XML_BEANS_KEPT", "DISPATCHER_CARRIED", "CONFIG_PATH", "REMOVED_MODULE", "RUNTIME_DEPENDENCY",
-    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB", "BOM_PIN_KEPT",
+    "MONGO_OPTIONAL", "PARENT_KEPT", "NOT_WEB", "BOM_PIN_KEPT", "CLASSIFIER_REMOVED",
 )
 
 EDIT_WRITE = "write"
@@ -311,6 +312,9 @@ class PomFacts:
     # Boot BOM이 직접 가져오는 BOM과 그 버전(g:a -> 버전). 프로젝트가 같은 BOM을 따로 가져오면 명시 버전처럼 정리한다
     # None이면 모른다는 뜻이고, 그때는 Boot BOM이 관리하는 그룹으로 추정한다
     bom_imports: Optional[dict[str, str]] = None
+    # jar 파일 하나가 있는지 묻는 함수(g, a, 버전, classifier). found, absent, unreadable 가운데 하나를 돌려준다
+    # None이면 묻지 않는다. 그때 계열 의존성의 classifier는 그대로 두고 확인 항목으로 알린다
+    jar_state: Callable[[str, str, str, str | None], str] | None = None
 
 
 @dataclass

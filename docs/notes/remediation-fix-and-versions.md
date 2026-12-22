@@ -312,6 +312,7 @@ a finding on an artifact the round removed from the build still ends `no_candida
 requester to ask for a version that will never exist (older than this change); a library that reaches the scan
 only transitively through a left-out pom gets no 「참고:」 line; one edit in a parent shared by several build
 targets is put back for all of them; a broken pom that the plan leaves out still refuses the upload (the
-boundary check); the shared-property to-do "모두에 있는 버전을 담당 팀에서 정해 주세요" cannot be
+boundary check; closed by v2.1z-eo, `restructure.md`: the check follows the build targets and ignores an unparsable
+pom they never reach); the shared-property to-do "모두에 있는 버전을 담당 팀에서 정해 주세요" cannot be
 followed when no common version exists; the round row names only the rebuilt log; the line number of a
 management entry in 「들어온 경로」 is the declaration's.

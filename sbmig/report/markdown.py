@@ -115,6 +115,9 @@ FLAG_HELP = {
     "aggregator-generated": "the project had no pom.xml at its root but sibling poms that depend on each other (e.g. APP/BATCH, APP/WEB, APP/EAR) or one aggregator below the root (e.g. APP/pom.xml listing ../DEV): sbmig generated a root aggregator pom so they build in one reactor (layout.generate_aggregator); in a full migration the restructure then merges them into the company layout",
     "pom-only-left-out": "a top pom whose folder holds nothing but the pom was left out of this project without a root "
                          "pom (nothing to build); the file is left as it is",
+    "pom-unreadable-left-out": "an unreadable pom.xml that no pom lists as a module or names as its parent was left "
+                               "out of this run and named once; what it would build was neither converted nor built, "
+                               "and the file is left as it is",
     "aggregator-removed": "the generated root pom was used only while the run worked and is not in the result; build from the top pom's folder as before",
     "profile-modules-not-restored": "sbmig set the <modules> of profiles aside for this run and could not put every one of them back: put the elements recorded in logs/profile-modules.json back before you build",
     "ear-without-modules": "the input was an EAR pom whose modules are not in the directory (e.g. APP/EAR alone): run sbmig on the directory that contains every module",
@@ -1922,6 +1925,14 @@ UPGRADE_GROUPS_EN = (
     ("BOM_PIN_KEPT", "Spring Boot BOM versions kept",
      "These poms import Spring Boot's own BOM at a version above the target; the import was kept while the parent is "
      "now the target version: check that this is intended."),
+    ("CLASSIFIER_KEPT", "Framework classifiers to check",
+     "These framework dependencies keep their `<classifier>` at the new version, and the jar the build will ask for was "
+     "not found in the repositories or could not be confirmed there (the reason is given per item): check that the "
+     "named file exists; if it does not, remove the `<classifier>` element or publish the file."),
+    ("CLASSIFIER_REMOVED", "Framework classifiers removed",
+     "The new version of these framework artifacts is published without this classifier (no repository has the "
+     "classifier jar, the plain jar is there), so the `<classifier>` element was removed: check that the plain jar is "
+     "the one the project needs."),
     ("DATASOURCE_KEPT", "Datasource left in the XML",
      "The datasource bean could not move to `spring.datasource.*` (the reason is given per item) and stays in the XML: check "
      "that the connection still works."),
@@ -1988,6 +1999,7 @@ UPGRADE_COUNTS_EN = (
     ("xml_fixes", "fixes in kept XML"), ("namespaces", "namespaces added"), ("logback_fixes", "logback fixes"),
     ("files_written", "files written"), ("files_removed", "files removed"),
     ("newer_pins_kept", "pins above the Boot BOM kept"), ("mapping_orders", "handler mappings given an order"),
+    ("classifiers_removed", "framework classifiers removed"), ("classifiers_kept", "framework classifiers to check"),
 )
 
 
@@ -2037,6 +2049,11 @@ _HANGUL = re.compile(r"[\uac00-\ud7a3]")
 
 UPGRADE_REASONS_EN: dict[str, str] = {
     MORE_KEY: "and {n} more",
+    # 그대로 둔 계열 의존성의 classifier(pomplan.CLASSIFIER_REASONS)
+    "not-checked": ("file not confirmed in the repositories (a repository refused the request or did not answer, "
+                    "there was no lookup, or the check limit was reached)"),
+    "no-plain-jar": "file not found at the new version, nor the jar without the classifier",
+    "unresolved": "dependency whose classifier holds a property the project does not define",
     NEAR_TEMPLATE: "not turned into Spring Boot settings because of {why} ({names}); the file is carried as it is.",
     "near:several-mappings": "several handler mappings",
     "near:mapping-property": "a handler mapping setting Spring Boot cannot take",
@@ -2331,6 +2348,7 @@ UPGRADE_NAMES_EN = {
     "DISPATCHER_NOT_CARRIED": "beans", "WEB_INIT_PARAM": "names", "WEB_FOLLOWUP": "names", "REMOVED_MODULE": "module",
     "PARENT_KEPT": "parent", "BOM_PIN_KEPT": "BOM", "RUNTIME_DEPENDENCY": "library", "XMLNS": "files", "CONFIG_PATH": "properties file",
     "NOT_WEB": "module", "MONGO_OPTIONAL": "activity", "UNREADABLE": "detail", "TX_MANAGERS": "transaction managers",
+    "CLASSIFIER_REMOVED": "artifact and classifier", "CLASSIFIER_KEPT": "file",
 }
 # 네임스페이스 항목의 파일 종류(rules의 xmlns.kinds 값)
 XMLNS_KINDS_EN = {"service": "service XML files", "query": "SQL files"}

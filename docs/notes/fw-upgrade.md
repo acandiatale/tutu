@@ -244,3 +244,32 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   Left open (one later increment): a `classpath:` file in a folder the pom puts on the classpath (`webResources`,
   `<build><resources>`) is `outside-module`, and on a pom with `<build><resources>` the moved context files land
   at a sub-path; the moved files are packaged twice with `webResources` copying `src`.
+
+### A framework `<classifier>` stays only when the new version has that jar (2026-12-22, v2.1z-eo).
+- **A framework `<classifier>` stays only when the new version has that jar (2026-12-22, v2.1z-eo).** A company upgrade run failed at the final build with Maven's HTTP-repository blocker naming the
+  framework's core artifact at "the new version plus one more word". The word was the as-is pom's `<classifier>`:
+  the company declares every framework module with a classifier, the as-is line is published only as classifier
+  jars, and the new line only as jars without one. P2 raised `<version>` and never looked at `<classifier>`, so
+  Maven asked for `<artifactId>-<new>-<classifier>.jar`, which no repository has, went on to the HTTP repository
+  the pom names, and printed the blocker. The blocker was not the cause (build-and-llm.md, v2.1z-ah); the missing
+  file was. Rule P2c (`pomplan._classifiers`, `docs/FW-UPGRADE.md` section 4, contract `docs/INTERFACES.md`
+  "v2.1z-eo"): a family dependency with a classifier that ends at the target is asked for in the repositories
+  (`RepositoryLookup.jar_state`: found / absent / unreadable, HEAD only, nothing downloaded). The classifier jar
+  exists: kept. Absent in every repository that all answered, and the plain jar exists: the `<classifier>` element
+  is removed and named (`CLASSIFIER_REMOVED`). Anything else: kept and named with the file the build will ask
+  for (`CLASSIFIER_KEPT`, reasons `not-checked`, `no-plain-jar`, `unresolved`). What the work showed:
+  (1) **Maven manages a dependency by groupId, artifactId, type and classifier.** The management entry P2 wrote
+  for a family dependency without a version was plain, so for a dependency with a classifier it managed nothing
+  and the dependency stayed on the outside parent's old version, silently. The real-Maven test of the new rule
+  showed it; P2 now writes the entry with the dependency's own key. (2) "Absent" is said only when every
+  repository answered; one that does not answer keeps the classifier and names the file, because removing it on a
+  guess would break a project whose classifier jar does exist. (3) A dependency without a version is decided
+  with what gives it the target version: the same-key management entry of its chain (both lose the classifier),
+  or the framework's own parent outside the tree. Each shape has a real-Maven test: the tree resolves after the
+  removal and Maven names the classifier jar without it. (4) From the review: the lookup builds a URL and a local
+  path from pom values, so a coordinate with a character outside `A-Z a-z 0-9 . _ -` is never asked
+  (`unreadable`); "already at the target" means the same version TEXT, because another spelling of an equal
+  version asks for other file names; a repository that refuses (401, 403) has answered, and the wording says so. Not done: a classifier in plugin configuration
+  (`artifactItem`); a real repository manager's answer to HEAD. **Rule: when an edit changes one coordinate of a
+  dependency, ask what else is in the file name Maven will request (classifier, type) and by which key Maven
+  manages it, and prove the result with Maven.** The classifier value is company data: tests use `legacy`.

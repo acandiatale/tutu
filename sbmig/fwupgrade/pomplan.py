@@ -15,6 +15,10 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
   arrive transitively, which an explicit version on each dependency would not; a
   version property whose name starts with a family prefix and that only the family uses (or nobody in the tree)
   is raised with it (a child overriding the framework parent's property);
+- after P2 a family dependency's `<classifier>` is removed only when the target version's classifier jar exists in
+  no repository of the set (every one answered) nor the local repository and the plain jar exists (item
+  `CLASSIFIER_REMOVED`); otherwise it stays, with item `CLASSIFIER_KEPT` and a reason of `CLASSIFIER_REASONS`
+  unless the classifier jar was found (`_classifiers`, docs/FW-UPGRADE.md section 4);
 - P3 applies to every pom whose parent is not inside the tree (the reactor root and every other chain top). Under
   the starter parent `java.version` is set to the target Java version; with a kept parent the compiler settings go
   into an existing `maven-compiler-plugin` configuration of that pom, else into `maven.compiler.release` /
@@ -53,6 +57,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from lxml import etree
+
 from sbmig.build.repo_versions import parse_version
 from sbmig.core.jstl import javax_era_jstl
 from sbmig.core.models import GAV, PluginInfo
@@ -68,11 +74,12 @@ from sbmig.fwupgrade.modules import (
     own_artifacts,
     parse_pom_bytes,
     read_tree,
+    safe_coordinate,
     safe_dir,
     safe_file,
     safe_name,
     text,
-    unwritten_family,
+    unwritten_family_keys,
 )
 from sbmig.restructure.pom_editor import PomEditError, PomEditor, property_ref
 from sbmig.restructure.restructurer import VERSION_LIKE_RE
@@ -178,8 +185,11 @@ class _Ctx:
         self.tree, self.rules, self.facts, self.fw = tree, rules, facts, fw
         self.eds: dict[str, PomEditor] = {}
         self.items: list[Item] = []
-        self.counts = {"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0}
+        self.counts = {"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0,
+                       "classifiers_removed": 0, "classifiers_kept": 0}
         self._seen_items: set[tuple[str, str]] = set()
+        # 이번 계획 뒤 대상 버전에 있는 계열 의존성 요소(명시 버전을 올렸거나 이미 대상 버전이다)
+        self.at_target: list[tuple[str, Any]] = []
         # starter parent를 새로 넣은 최상위 pom, 부모를 그대로 두고 BOM을 넣은 최상위 pom
         self.new_starter: set[str] = set()
         self.kept_parent: set[str] = set()
@@ -307,6 +317,33 @@ def _older(a: str, b: str) -> bool:
 # ---------------------------------------------------------------------------
 # P2 프레임워크 계열 버전
 # ---------------------------------------------------------------------------
+def _add_managed_key(ed: PomEditor, g: str, a: str, version: str, typ: str, cls: str) -> Any:
+    """type이나 classifier가 있는 관리 항목 하나를 넣고 그 요소를 반환한다. 같은 키의 항목이 이미 있으면 그 요소다.
+
+    ``PomEditor.add_managed_dependency`` keys an existing entry by g:a only, so with a plain `g:a` entry already
+    there it would add nothing; this writes the entry with its full key (a jar type is not written)."""
+    def key_of(el: Any) -> tuple[str, str, str, str]:
+        return (ed.text_of(el, "groupId") or "", ed.text_of(el, "artifactId") or "",
+                ed.text_of(el, "type") or "jar", (ed.text_of(el, "classifier") or "").strip())
+    want = (g, a, typ or "jar", cls)
+    for el in ed.dependency_elements(True):
+        if key_of(el) == want:
+            return el
+    gav = GAV(group_id=g, artifact_id=a, version=version, type=typ if typ and typ != "jar" else None,
+              classifier=cls or None)
+    if not any(key_of(el)[:2] == (g, a) for el in ed.dependency_elements(True)):
+        ed.add_managed_dependency(gav)
+    else:
+        cont = ed._deps_container(True, create=True)
+        el = ed._append_new(cont, "dependency")
+        for name, val in (("groupId", g), ("artifactId", a), ("version", version), ("type", gav.type),
+                          ("classifier", gav.classifier)):
+            if val:
+                etree.SubElement(el, ed.q(name)).text = val
+        ed.reindent(el)
+    return next((el for el in ed.dependency_elements(True) if key_of(el) == want), None)
+
+
 def _family(c: _Ctx) -> None:
     """프레임워크 계열 버전을 대상 버전으로 올린다. 더 새 버전은 낮추지 않는다.
     - 속성을 쓰는 곳이 모두 올릴 계열 버전이면 속성을 정의한 곳에서 한 번 바꾼다
@@ -339,8 +376,12 @@ def _family(c: _Ctx) -> None:
             # 레시피가 바꾼 값이면 올라온 값으로 판단한다. 낮추지 않는 규칙은 프로젝트가 쓴 버전을 지키는 것이다
             resolved = c.asis_resolve(rel, version) or resolved
         if resolved and not _older(resolved, target):
+            if resolved == target:
+                # 이미 대상 버전이다. 글자까지 같아야 한다. 표기가 다르면 Maven이 찾는 파일 이름도 다르다
+                c.at_target.append((rel, el))
             continue                                  # 이미 대상 버전이거나 더 새 버전이면 낮추지 않는다
         raise_rows.append((rel, el, g, a, version))
+        c.at_target.append((rel, el))
     total = _refs(c.original_texts.values())
     raised = Counter(n for _r, _e, _g, _a, v in raise_rows if (n := property_ref(v)))
     changed: set[tuple[str, str]] = set()
@@ -393,17 +434,23 @@ def _family(c: _Ctx) -> None:
             c.eds[rel].set_property(name, target)
             changed.add((rel, name))
     # 버전이 프로젝트 안에 없는 계열 의존성은 체인 맨 위 pom의 관리 항목에 대상 버전을 쓴다
-    written: set[tuple[str, str, str]] = set()
-    for rel, g, a in unwritten_family(tree, fw):
+    # 관리 항목은 그 의존성과 같은 키(type, classifier 포함)로 쓴다. 키가 다르면 Maven이 그 의존성에 쓰지 않는다
+    written: set[tuple[str, str, str, str, str]] = set()
+    for rel, g, a, typ, cls in unwritten_family_keys(tree, fw):
         if not c.published(g, a):
             c.removed_modules.add(f"{g}:{a}")
             c.item("REMOVED_MODULE", rel, f"{g}:{a}")
             continue
         top = c.top(rel)
-        if (top, g, a) in written or top not in c.eds:
+        if (top, g, a, typ, cls) in written or top not in c.eds:
             continue
-        written.add((top, g, a))
-        c.eds[top].add_managed_dependency(GAV(group_id=g, artifact_id=a, version=target))
+        written.add((top, g, a, typ, cls))
+        if not cls and typ == "jar":
+            c.eds[top].add_managed_dependency(GAV(group_id=g, artifact_id=a, version=target))
+        else:
+            el = _add_managed_key(c.eds[top], g, a, target, typ, cls)
+            if el is not None:
+                c.at_target.append((top, el))         # 이 계획이 대상 버전으로 쓴 관리 항목이다
         c.counts["family_versions"] += 1
     # 프로젝트 밖의 부모가 프레임워크 계열이면 그 버전도 올린다
     for rel in sorted(c.eds):
@@ -422,6 +469,200 @@ def _family(c: _Ctx) -> None:
             continue
         if c.eds[rel].set_parent_version(target):
             c.counts["family_versions"] += 1
+
+
+# ---------------------------------------------------------------------------
+# P2 다음: 대상 버전에 없는 계열 의존성의 classifier
+# ---------------------------------------------------------------------------
+# CLASSIFIER_KEPT 항목의 사유 코드. ``what``은 ``<사유>: <이름>``이다
+CLASSIFIER_REASONS = (
+    "not-checked",          # 저장소에 묻지 않았거나 읽지 못한 저장소가 있었거나 확인 개수 상한에 닿았다
+    "no-plain-jar",         # classifier가 붙은 jar도 붙지 않은 jar도 대상 버전에서 찾지 못했다
+    "unresolved",           # classifier의 ``${...}``를 프로젝트 안에서 풀지 못했다
+)
+MAX_CLASSIFIER_CHECKS = 40      # 한 실행에서 저장소에 확인하는 (groupId, artifactId, classifier) 개수의 상한
+_DUP_IGNORED = {"groupId", "artifactId", "version", "classifier", "type"}
+_PLAIN_TOKEN = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _jar_state(c: _Ctx, g: str, a: str, classifier: str | None) -> str:
+    """대상 버전의 jar 하나가 있는지 묻는다. 묻지 못하면 ``unreadable``이다."""
+    ask = c.facts.jar_state
+    if ask is None:
+        return "unreadable"
+    try:
+        state = str(ask(g, a, c.facts.target_version, classifier or None) or "")
+    except Exception:  # noqa: BLE001 - 조회 함수가 실패하면 읽지 못한 것으로 본다
+        return "unreadable"
+    return state if state in ("found", "absent") else "unreadable"
+
+
+def _dep_signature(c: _Ctx, rel: str, el: Any) -> tuple:
+    """버전, classifier, 좌표를 뺀 의존성 요소의 내용을 비교할 수 있게 반환한다. 기본값은 채워서 비교한다."""
+    ed = c.eds[rel]
+    out: dict[str, Any] = {"scope": "compile", "optional": "false"}
+    for k in ed.children(el):
+        name = ed.local_name(k)
+        if not name or name in _DUP_IGNORED:
+            continue
+        if name == "exclusions":
+            out[name] = frozenset((c.tree.resolve(rel, ed.text_of(x, "groupId") or ""),
+                                   c.tree.resolve(rel, ed.text_of(x, "artifactId") or ""))
+                                  for x in ed.children(k) if ed.local_name(x) == "exclusion")
+        else:
+            out[name] = c.tree.resolve(rel, (k.text or "").strip()) or (k.text or "").strip()
+    if out.get("exclusions") == frozenset():
+        del out["exclusions"]
+    return tuple(sorted(out.items(), key=lambda kv: kv[0]))
+
+
+def _plain_twin(c: _Ctx, rel: str, el: Any, g: str, a: str) -> Any:
+    """같은 목록에 classifier 없는 같은 g:a(jar) 선언이 있으면 그 요소를 반환한다. 없으면 None이다."""
+    ed = c.eds[rel]
+    parent = el.getparent()
+    for other in ed.children(parent) if parent is not None else []:
+        if other is el or ed.local_name(other) != "dependency" or (ed.text_of(other, "classifier") or "").strip():
+            continue
+        og = c.tree.resolve(rel, ed.text_of(other, "groupId") or "")
+        oa = c.tree.resolve(rel, ed.text_of(other, "artifactId") or "")
+        otype = c.tree.resolve(rel, ed.text_of(other, "type") or "") or "jar"
+        if (og, oa, otype) == (g, a, "jar"):
+            return other
+    return None
+
+
+def _classifier_item(c: _Ctx, seen: set[tuple[str, str, str]], code: str, rel: str, what: str) -> None:
+    """pom마다 한 번 classifier 항목을 남긴다. 파일 이름이 안전하지 않으면 빼고 남긴다."""
+    file = rel if safe_name(rel.replace(" ", "_")) else ""
+    if (code, file, what) not in seen:
+        seen.add((code, file, what))
+        c.items.append(Item(code, file, what))
+
+
+def _family_parent_at_target(c: _Ctx, chain: list[str]) -> bool:
+    """체인 맨 위 pom의 부모가 프로젝트 밖의 프레임워크 부모이고 이 계획 뒤 대상 버전이면 True를 반환한다.
+    P2와 같은 판단이다. 대상 버전 릴리스가 없거나 더 새 버전이면 False다."""
+    tp = c.tree.poms.get(chain[-1]) if chain else None
+    if tp is None or tp.parent or tp.parent_gav is None:
+        return False
+    g, a, v = (c.tree.resolve(tp.path, x) for x in tp.parent_gav)
+    if not tp.parent_gav[2] or not g or not a or not c.fw.member(g, a) or not c.published(g, a):
+        return False
+    # P2가 올리면 대상 버전의 글자가 된다. 이미 대상 버전이면 글자까지 같아야 한다
+    return not v or _older(v, c.facts.target_version) or v == c.facts.target_version
+
+
+def _classifiers(c: _Ctx) -> None:
+    """대상 버전으로 올린 계열 의존성의 ``<classifier>``를 대상 버전의 저장소 사정에 맞춘다.
+    - 대상 버전에 classifier가 붙은 jar가 있으면 그대로 둔다
+    - 그 jar가 어디에도 없고 붙지 않은 jar가 있으면 ``<classifier>`` 요소를 지우고 ``CLASSIFIER_REMOVED`` 항목을 남긴다
+    - 그 밖에는 그대로 두고 ``CLASSIFIER_KEPT`` 항목에 사유를 남긴다
+
+    Subjects (R1): every element `dependency_elements` yields (dependencies and management, main and profiles)
+    that is a family member, has a non-empty `<classifier>`, type jar (or none) and is at the target after P2: its
+    explicit version was raised by this plan or already resolves to the target's exact text (`_Ctx.at_target`;
+    a spelling Maven orders as equal, such as a `.RELEASE` suffix, names other files and is not one), or it has no
+    version and the nearest management entry of its in-tree chain with the same key (g, a, type, classifier) is
+    such an element (which includes the same-key entry P2 writes for `unwritten_family_keys`), or, when the chain
+    has no entry with that key, the parent outside the tree of the chain's top pom is the framework's own parent
+    at the target after this plan (`_family_parent_at_target`): after a removal that parent manages the plain
+    element. A newer pin and a `REMOVED_MODULE` artifact are not subjects. Decision once per (g, a, classifier)
+    in sorted order, at most `MAX_CLASSIFIER_CHECKS` keys asked (`PomFacts.jar_state`); "absent" is the lookup's answer only when every repository said so.
+    Removal (R3): when the same list of the same pom then holds the same g:a (jar, no classifier), the element is
+    deleted whole if both are equal apart from version and classifier (scope, optional, exclusions and any other
+    child), otherwise only the classifier goes. Counts: `classifiers_removed`, `classifiers_kept` per element."""
+    tree, fw, target = c.tree, c.fw, c.facts.target_version
+    at = {id(el) for _r, el in c.at_target}
+    # (pom, 요소, g, a, 쓰인 classifier, 푼 classifier)
+    cands: list[tuple[str, Any, str, str, str, str]] = []
+    managed_keys: dict[str, list[tuple[tuple[str, str, str], Any]]] = {}
+    for rel in sorted(c.eds):
+        ed = c.eds[rel]
+        for el, managed in dependency_elements(ed.root):
+            raw = (ed.text_of(el, "classifier") or "").strip()
+            if not raw:
+                continue
+            g = tree.resolve(rel, ed.text_of(el, "groupId") or "")
+            a = tree.resolve(rel, ed.text_of(el, "artifactId") or "")
+            if not g or not a or not fw.member(g, a) or f"{g}:{a}" in c.removed_modules:
+                continue
+            raw_type = (ed.text_of(el, "type") or "").strip()
+            if raw_type and tree.resolve(rel, raw_type) != "jar":
+                continue
+            cls = tree.resolve(rel, raw)
+            if managed and ed.text_of(el, "version"):
+                managed_keys.setdefault(rel, []).append(((g, a, cls or raw), el))
+            cands.append((rel, el, g, a, raw, cls))
+    subjects: list[tuple[str, Any, str, str, str, str]] = []
+    for rel, el, g, a, raw, cls in cands:
+        ed = c.eds[rel]
+        if ed.text_of(el, "version"):
+            if id(el) in at:
+                subjects.append((rel, el, g, a, raw, cls))
+            continue
+        # 버전이 없으면 체인에서 가장 가까운 같은 키의 관리 항목이 대상 버전이어야 한다
+        key = (g, a, cls or raw)
+        chain = tree.chain(rel)
+        hit = None
+        for q in chain:
+            hit = next((m for k, m in managed_keys.get(q, []) if k == key), None)
+            if hit is not None:
+                if id(hit) in at:
+                    subjects.append((rel, el, g, a, raw, cls))
+                break
+        if hit is None and _family_parent_at_target(c, chain):
+            # 같은 키의 관리 항목이 없고 프로젝트 밖의 부모가 대상 버전의 프레임워크 부모다. 그 부모가 버전을 정한다
+            subjects.append((rel, el, g, a, raw, cls))
+    if not subjects:
+        return
+    decisions: dict[tuple[str, str, str], tuple[str, str]] = {}
+    asked = 0
+    for g, a, cls, raw in sorted({(g, a, cls, raw) for _r, _e, g, a, raw, cls in subjects}):
+        key = (g, a, cls or raw)
+        if key in decisions:
+            continue
+        if not cls:
+            decisions[key] = ("kept", "unresolved")
+            continue
+        if c.facts.jar_state is None or asked >= MAX_CLASSIFIER_CHECKS:
+            decisions[key] = ("kept", "not-checked")
+            continue
+        asked += 1
+        state = _jar_state(c, g, a, cls)
+        if state == "found":
+            decisions[key] = ("keep", "")
+        elif state == "absent":
+            plain = _jar_state(c, g, a, None)
+            decisions[key] = (("remove", "") if plain == "found"
+                              else ("kept", "no-plain-jar" if plain == "absent" else "not-checked"))
+        else:
+            decisions[key] = ("kept", "not-checked")
+    seen: set[tuple[str, str, str]] = set()
+    for rel, el, g, a, raw, cls in subjects:
+        how, reason = decisions[(g, a, cls or raw)]
+        if how == "keep":
+            continue
+        ed = c.eds[rel]
+        coord = safe_coordinate(g, a)
+        if how == "kept":
+            c.counts["classifiers_kept"] += 1
+            # 파일 이름은 저장소에 물을 수 있는 classifier일 때만 쓴다(``RepositoryLookup.jar_state``와 같은 조건)
+            name = f"{a}-{target}-{cls}.jar" if cls and _PLAIN_TOKEN.fullmatch(cls) and ".." not in cls \
+                and not cls.startswith(".") else ""
+            names = name if name and safe_name(name) else coord
+            _classifier_item(c, seen, "CLASSIFIER_KEPT", rel, f"{reason}: {names}" if names else reason)
+            continue
+        twin = _plain_twin(c, rel, el, g, a)
+        if twin is not None and _dep_signature(c, rel, twin) == _dep_signature(c, rel, el):
+            c.forget_version(ed, el)
+            _remove_dependency(ed, el)                # 같은 선언이 남으므로 이 요소를 통째로 지운다
+        else:
+            node = ed.child(el, "classifier")
+            if node is not None:
+                ed.remove_node(node)
+        c.counts["classifiers_removed"] += 1
+        what = f"{coord}:{cls}" if coord and safe_name(cls) else coord
+        _classifier_item(c, seen, "CLASSIFIER_REMOVED", rel, what)
 
 
 # ---------------------------------------------------------------------------
@@ -1092,7 +1333,8 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
 
     The generated root is not in the tree (``modules.read_tree``), so every rule that acts on "the pom whose
     parent is not in the tree" acts on the top pom it lists (docs/INTERFACES.md "v2.1z-co")."""
-    plan = PomPlan(counts={"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0})
+    plan = PomPlan(counts={"poms": 0, "family_versions": 0, "managed_versions": 0, "newer_pins_kept": 0,
+                           "classifiers_removed": 0, "classifiers_kept": 0})
     if not summary.framework or not summary.upgradable or not summary.group_id:
         return plan
     if not core_published(summary, facts):
@@ -1114,6 +1356,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
         originals[rel] = pom_bytes(ed)
         c.original_texts[rel] = ed.to_string()
     _family(c)
+    _classifiers(c)
     _boot_management(c)
     by_pom = {m.pom: m for m in summary.modules}
     for rel in tree.modules:
@@ -1144,7 +1387,9 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
 
 
 __all__ = [
+    "CLASSIFIER_REASONS",
     "COMPILER",
+    "MAX_CLASSIFIER_CHECKS",
     "NOT_WEB_REASONS",
     "RESOURCES_PLUGIN",
     "UNREADABLE_REASONS",

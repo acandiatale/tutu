@@ -452,8 +452,14 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
                        managed_versions={str(k): str(v) for k, v in (bom.managed or {}).items()},
                        bom_property_values={str(k): str(v) for k, v in (bom.properties or {}).items()
                                             if str(k).endswith("version")},
-                       bom_imports=bom_imports)
+                       bom_imports=bom_imports, jar_state=_jar_state_of(lookup))
     return out
+
+
+def _jar_state_of(lookup: Any) -> Any:
+    """조회기에 jar 파일 확인 함수가 있으면 그 함수를 반환한다. 없으면 None이다. 그때 classifier는 확인하지 않는다."""
+    ask = getattr(lookup, "jar_state", None) if lookup is not None else None
+    return ask if callable(ask) else None
 
 
 # ---------------------------------------------------------------------------

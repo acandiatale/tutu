@@ -19,9 +19,12 @@ A pom is pom-only when ALL hold:
 * no element of it (or of its in-tree parent poms) names a build folder (`BUILD_FOLDER_TAGS`) or holds a `..`
   path segment; `..` in `<parent><relativePath>` does not count (PM decision Q2); no text or attribute of it (or of
   its in-tree parents) names one of `OTHER_FOLDER_PROPERTIES` (Y4);
-* its own artifactId is not empty and holds no `${` (Z2), and no pom of the tree was skipped by `parse_poms`
-  (a "pom skipped" warning: not well-formed, unreadable, a broken link; a stray copy does not count), since a pom
-  the parser did not read could name it (Z1, `parser_skipped`, checked in `aggregator._leave_out_pom_only`).
+* its own artifactId is not empty and holds no `${` (Z2), and no pom of the tree that is in the run was skipped by
+  `parse_poms` (a "pom skipped" warning: not well-formed, unreadable, a broken link; a stray copy does not count),
+  since a pom the parser did not read could name it (Z1, `parser_skipped`, checked in
+  `aggregator._leave_out_pom_only`). A skipped pom that no parsed pom lists as a module or names as its in-tree
+  parent is not in the run (`pom_parser.unreadable_not_in_run`, contract v2.1z-eo part 2): `parse_poms` gives no
+  warning for it, so it does not count here, and the run names it once (`UNREADABLE_LINE`).
 The ignore lists are read once per question (Z3).
 """
 from __future__ import annotations
@@ -48,9 +51,18 @@ POM_ONLY_REASON = "holds only its pom: nothing to build; not part of this run"
 POM_ONLY_LINE = "{pom} " + POM_ONLY_REASON + " (the file is left as it is)"
 POM_ONLY_CONVERT_LINE = ("{pom} " + POM_ONLY_REASON
                          + " (the file is left as it is; the generated project does not contain it)")
-# 두 인수인계 줄을 알아보는 정규식. 보고서가 번역하고 안내서의 참고에 옮길 때 쓴다
-POM_ONLY_LINE_RE = re.compile(r"^(?P<pom>.+?) holds only its pom: nothing to build; not part of this run "
-                              r"\(the file is left as it is(?P<conv>; the generated project does not contain it)?\)$")
+# 읽지 못했고 어느 pom도 모듈이나 부모로 가리키지 않아 이번 실행에 들지 않는 pom의 인수인계 줄
+UNREADABLE_REASON = "could not be read as XML: not part of this run"
+UNREADABLE_LINE = ("{pom} " + UNREADABLE_REASON
+                   + " (what it would build was neither converted nor built; the file is left as it is)")
+UNREADABLE_FLAG = "pom-unreadable-left-out"
+UNREADABLE_EVENT = "pom_unreadable_left_out"
+# 세 인수인계 줄을 알아보는 정규식. 보고서가 번역하고 안내서의 참고에 옮길 때 쓴다.
+# 읽지 못한 pom의 줄이면 빈 unread 그룹이 맞는다. 다른 줄이면 그 그룹은 None이다
+POM_ONLY_LINE_RE = re.compile(r"^(?P<pom>.+?) (?:holds only its pom: nothing to build; not part of this run "
+                              r"\(the file is left as it is(?P<conv>; the generated project does not contain it)?\)"
+                              r"|(?P<unread>)could not be read as XML: not part of this run \(what it would build was neither "
+                              r"converted nor built; the file is left as it is\))$")
 POM_ONLY_FLAG = "pom-only-left-out"
 POM_ONLY_EVENT = "pom_only_left_out"
 # 빈 폴더 표시 파일의 이름을 담은 지식 파일

@@ -167,7 +167,9 @@ def test_unparsable_pom_does_not_crash(tmp_path: Path, cfg) -> None:
     write(tmp_path, "bad/pom.xml", "<project>")
     p = analyze_path(tmp_path, cfg)
     assert p.case_type == CaseType.PURE_JAVA
-    assert any("bad/pom.xml" in w for w in p.warnings)
+    # v2.1z-eo: no pom lists bad/ and none names it as parent, so it is not part of the run: no parser warning
+    # (the run names it once at intake); a listed one keeps today's warning (tests/analyze/test_unreadable_left_out.py)
+    assert not any("bad/pom.xml" in w for w in p.warnings)
 
 
 def test_classify_without_scan() -> None:

@@ -209,7 +209,7 @@ FAILED를 정하고 `report`로 간다. `report` 노드는 실패해도 다시 `
 |---|---|---|---|
 | 1 | `_baseline_build` | `sbmig/remediations/graph.py` | 준비, 실행 경계, 복사, 빌드를 차례로 한다. 통과하면 `baseline_scan`이다. |
 | 1.1 | `ServerMaven.readiness` | `sbmig/remediations/maven.py` | `build.mvn`이 `mvnw`가 아닌지, Maven이 도는지, JDK가 `build.require_java_major`(기본 21)인지, 쓸 수 없는 `build.extra_args`가 없는지, settings.xml이 있고 읽히는지, 승인된 저장소 호스트가 있는지 본다. 문제가 있으면 FAILED `not_ready`다. |
-| 1.2 | `check_boundary` | `sbmig/remediations/intake.py` | 실행하지 않고 `.mvn/` 설정, `mvnw`, 승인 안 된 저장소, 링크, 읽을 수 없는 pom을 찾는다. `refuse`가 하나라도 있으면 FAILED `execution_boundary_refused`다. |
+| 1.2 | `check_boundary` | `sbmig/remediations/intake.py` | 실행하지 않고 `.mvn/` 설정, `mvnw`, 승인 안 된 저장소, 링크, 읽을 수 없는 pom을 찾는다. 빌드 대상에서 모듈이나 부모로 닿지 않는 읽을 수 없는 pom은 `ignore`로 적고 넘어간다. `refuse`가 하나라도 있으면 FAILED `execution_boundary_refused`다. |
 | 1.3 | `copy_tree` | `sbmig/remediations/intake.py` | `accepted/`의 manifest 파일만 `baseline/tree/`로 복사한다. `accepted/`에 `target/`이 생기지 않게 하려는 것이다. |
 | 1.4 | `ServerMaven.package` | `sbmig/remediations/maven.py` | 빌드 대상마다 `mvn clean package -Dmaven.test.skip=true`를 돈다. 종료 코드 0과 BUILD SUCCESS가 함께 있어야 통과다. 첫 실패에서 멈춘다. |
 | 1.4.1 | `ServerMaven.target_runs` | `sbmig/remediations/maven.py` | 대상이 없으면 루트에서 한 번, 루트 `<modules>`에 있으면 `-pl <대상> -am`, 그 밖은 그 폴더에서 돈다. 이관과 같은 규칙이다. |

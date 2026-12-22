@@ -837,7 +837,16 @@ def unwritten_family(tree: Tree, fw: Framework) -> list[tuple[str, str, str]]:
     """버전이 프로젝트 안 어디에도 적혀 있지 않은 계열 의존성을 (pom, g, a) 목록으로 반환한다.
     버전이 없는 의존성인데 같은 체인에 버전 있는 관리 항목이 없고 프로젝트 밖의 부모가 계열이 아닌 경우다.
     그 버전은 프로젝트 밖의 부모가 정한다."""
-    out: list[tuple[str, str, str]] = []
+    return [(rel, g, a) for rel, g, a, _t, _c in unwritten_family_keys(tree, fw)]
+
+
+def unwritten_family_keys(tree: Tree, fw: Framework) -> list[tuple[str, str, str, str, str]]:
+    """``unwritten_family``와 같은 의존성을 Maven 관리 키까지 붙여 (pom, g, a, type, classifier) 목록으로 반환한다.
+    type 기본값은 jar다. 풀지 못한 classifier는 쓰인 그대로 둔다.
+
+    The management entry P2 writes for such a dependency must carry the same key: an entry without the
+    classifier does not manage `g:a:jar:<classifier>` (Maven compares groupId, artifactId, type and classifier)."""
+    out: list[tuple[str, str, str, str, str]] = []
     if not fw.group_id:
         return out
     managed: dict[str, set[tuple[str, str, str, str]]] = {}
@@ -856,7 +865,7 @@ def unwritten_family(tree: Tree, fw: Framework) -> list[tuple[str, str, str]]:
                 continue
             if any(key in managed.get(q, set()) for q in chain):
                 continue
-            out.append((rel, key[0], key[1]))
+            out.append((rel, key[0], key[1], key[2], key[3] or text(el, "classifier")))
     return out
 
 
@@ -1082,5 +1091,6 @@ __all__ = [
     "safe_name",
     "text",
     "unwritten_family",
+    "unwritten_family_keys",
     "upgradable_summary",
 ]

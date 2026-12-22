@@ -372,3 +372,45 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   built. The sixth followed the corrected advice on a migrated tree and the build failed again: the module the
   sentence sent the owner to had never been in the run's reactor. A hand-over sentence states what the run did
   and saw; an advice goes in only after it was followed with the real tool on a real result.
+
+### A pom Maven never reads does not matter, and an aggregator is no copy of its module (2026-12-22, v2.1z-eo).
+- **A pom Maven never reads does not matter, and an aggregator is no copy of its module (2026-12-22, v2.1z-eo).** Two company upgrade runs. (a) The owners of a project had put the WHOLE content of
+  `APP/BATCH/pom.xml` inside an XML comment so that it is not used; no pom lists it. The upgrade ran, but the
+  report told the requester to convert that pom by hand, and the remediation chained after it stopped with
+  `FAILED execution_boundary_refused` (「pom 파일을 읽지 못해 작업을 중단했습니다」). The user: "제외 하고 돌릴거면
+  이게 잘못 만들어진 xml과는 상관이 없으니까!". (b) A project with `APP/pom.xml` and its modules was refused with
+  「지원하지 않는 빌드 도구입니다(none)」; the log held `pom 복사본 1개 무시 — APP/pom.xml (= APP/EAR/pom.xml, …)`.
+  The stray-copy rule (v2.1z-h) had called the aggregator a copy of its own module, because both have one
+  groupId:artifactId, hidden the folder `APP`, and with it every pom of the tree. Contract `docs/INTERFACES.md`
+  "v2.1z-eo". Rules:
+  (1) **Whether a pom is part of the run is decided by what reaches it, not by its folder.** A pom the parser
+  cannot read is left out when no readable pom lists it as a module (main or profile lists) and none names it as
+  parent (`relativePath`, or the default `../pom.xml`). Doubt keeps today's behaviour: a `${` in a module or
+  parent path, the root `pom.xml`, a tree where no pom parsed, a broken link, and a reference that differs from
+  the pom's path only in case (`<module>batch</module>` for `APP/BATCH`: Windows and macOS read it).
+  (2) **It is named once and nothing else speaks of it**: one hand-over line (it also says that what the pom
+  would build was neither converted nor built), flag `pom-unreadable-left-out`,
+  journal `pom_unreadable_left_out`. `parse_poms` gives no warning for it, so the plan notes, the hand-over's
+  technical notes and rule Z1 of v2.1z-ef do not see it, and the list of files OpenRewrite could not read drops
+  it. The file is never touched and ships byte for byte.
+  (3) **The remediation's boundary check follows the build**: `check_boundary` starts at the build targets (else
+  the top pom) and follows modules and parents; an unparsable pom it never reaches is `ignore` with a note in
+  「빌드 설정 점검」, one it reaches refuses as before.
+  (4) **Stray copies**: a pom is never a copy of a pom under its own folder; a listing by the candidate itself or
+  from inside its folder does not make the original reachable; a `<module>` inside a profile is a listing; a
+  folder is hidden only when every pom under it belongs to the copy (named a copy, or referred to only from
+  inside the folder). The intake applies the same test before it fills `ws.ignored_dirs`.
+  (5) **The profile-module rule of v2.1z-em compares the version too**: a profile module is "same coordinates"
+  only when groupId, artifactId and version are equal, as in Maven's reactor; a version that cannot be read
+  counts as equal.
+  What the work showed: the refusal named a cause that was not there ("no pom") because a rule made for one pom
+  hid a folder. **A rule that hides a folder must ask what else is in the folder.** The first fix of the copy
+  rule made the reverse mistake (an EAR listed only in a profile became a copy of its aggregator), and only the
+  end-to-end runs of all four variants showed it. **When the company names a shape, run every variant of it
+  (main list or profile, same or another version), end to end.** The review found the case defect by running a
+  tree: both reports said "not read by the build" above Maven's `Non-readable POM`. **A check that says what
+  Maven reads compares paths the way the company's file system does.** Known, not fixed: a tree Maven itself refuses
+  (aggregator and module with one groupId:artifactId:version in the main list) ends a full migration `build=ok`
+  with 「자동 변환 실패」 first, because the restructure merges the EAR away; the WARNING lines of other readers
+  (build extensions, dependency tree, the rewrite runner) still name the left-out pom; a ZIP whose entry names
+  use `\` is refused at intake with the no-pom sentence (reproduced, not known to be a company case).

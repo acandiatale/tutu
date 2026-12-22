@@ -621,8 +621,9 @@ def _add_profile_modules(plan: AggregatorPlan, lst: _Listings, by_path: dict[str
     The default reach is main `<modules>` only (the profile lists are set
     aside for the run, whatever their activation); the first pom of the full walk the default walk misses is
     appended (its dir), then both walks are redone, until none is missing. The dirs planned before come first,
-    unchanged. A pom whose effective `groupId:artifactId` equals one in the default reach is skipped
-    (`profile_skipped`) and not walked into. `edit` = the poms whose profile `<modules>` are set aside."""
+    unchanged. A pom whose effective `groupId:artifactId:version` equals one in the default reach is skipped
+    (`profile_skipped`) and not walked into (`_same_reactor_coordinates`: a version that cannot be read counts as
+    equal). `edit` = the poms whose profile `<modules>` are set aside."""
     starts = [posixpath.normpath(posixpath.join(m, "pom.xml")) for m in plan.modules]
     appended: list[str] = []
     skip: set[str] = set()
@@ -637,7 +638,7 @@ def _add_profile_modules(plan: AggregatorPlan, lst: _Listings, by_path: dict[str
             break
         nxt = by_path[missing[0]]
         same = next((q for q in default if nxt.artifact_id and by_path.get(q) is not None
-                     and (by_path[q].group_id, by_path[q].artifact_id) == (nxt.group_id, nxt.artifact_id)), None)
+                     and _same_reactor_coordinates(by_path[q], nxt)), None)
         if same is not None:
             skip.add(nxt.path)
             plan.profile_skipped.append((nxt.path, SAME_COORDINATES.format(other=same)))
@@ -668,6 +669,25 @@ def _add_profile_modules(plan: AggregatorPlan, lst: _Listings, by_path: dict[str
         plan.reason += f"; listed only inside profiles: {pieces} — {PROFILE_TAIL}"
     if plan.profile_skipped:
         plan.reason += "; not listed: " + skipped_text(plan.profile_skipped)
+
+
+def _plain_version(p: PomInfo) -> Optional[str]:
+    """pom의 버전을 트리 안에서 푼 값으로 반환한다. 비었거나 ``${`` 식이 남으면 None이다."""
+    v = (p.version or "").strip()
+    return v if v and "${" not in v else None
+
+
+def _same_reactor_coordinates(a: PomInfo, b: PomInfo) -> bool:
+    """Maven reactor가 같은 프로젝트로 보는 두 pom이면 True를 반환한다. groupId, artifactId, 버전이 모두 같아야 한다.
+    어느 한쪽 버전을 글자로 읽을 수 없으면 버전이 같다고 본다.
+
+    PM decision on v2.1z-em (v2.1z-eo): Maven refuses a reactor only for equal groupId:artifactId:version, so a
+    profile module that differs only in its version is built. A version left as `${...}` after the tree's own
+    resolution, or missing together with the parent's version, counts as equal (the reading before this change)."""
+    if (a.group_id, a.artifact_id) != (b.group_id, b.artifact_id):
+        return False
+    va, vb = _plain_version(a), _plain_version(b)
+    return va is None or vb is None or va == vb
 
 
 def skipped_text(skipped: list[tuple[str, str]]) -> str:

@@ -610,7 +610,10 @@ def test_boundary_property_urls(tmp_path):
 
 
 def test_boundary_unparsable_pom(tmp_path):
-    proj = _project(tmp_path, {"pom.xml": POM, "bad/pom.xml": "<project><unclosed></project>"})
+    # the build reads it (a module of the top pom), so it refuses; one the build never reads is ignored
+    # (v2.1z-eo P2-R4, tests/remediations/test_unread_pom_boundary.py)
+    listed = POM.replace(b"</project>", b"<modules><module>bad</module></modules></project>")
+    proj = _project(tmp_path, {"pom.xml": listed, "bad/pom.xml": "<project><unclosed></project>"})
     got = _codes(intake.check_boundary(proj, cfg(foreign_repository="ignore"), []))
     assert got == {("unparsable_pom", "bad/pom.xml"): "refuse"}
 

@@ -1384,6 +1384,75 @@ class RepositoryLookup:
         self._probes[key] = (found, unreadable)
         return self._probes[key]
 
+    def jar_state(self, group_id: str, artifact_id: str, version: str, classifier: str | None = None) -> str:
+        """jar 파일 하나가 있는지 내려받지 않고 확인해 ``found``, ``absent``, ``unreadable`` 가운데 하나를 반환한다.
+        로컬 저장소에 비어 있지 않은 일반 파일이 있거나 한 저장소라도 그 파일을 주면 ``found``다.
+        모든 저장소가 없다고 답했을 때만 ``absent``다. 예외를 던지지 않는다.
+
+        Modelled on `probe`: per repository of `repository_urls()` in set order, a HEAD of
+        `<a>-<v>[-<classifier>].jar` (a GET of the first byte when the server refuses HEAD: 405 / 501),
+        `build.repository_timeout_seconds` each; it stops at the first 200 / 206. 404 / 410 = not there; anything
+        else (401 / 403, other status, time-out, refused connection, a URL skipped after earlier failures) makes the
+        answer `unreadable` unless another repository has the file. Time-outs and refused connections count
+        towards the repository's failure count exactly as in `probe`. An empty repository set is `unreadable`, never
+        `absent` (the local repository alone is no evidence of what the build can download). The local file is
+        looked at first (`lstat`: a link is not a regular file). Cached per (g, a, v, classifier). The four values
+        come from a project file: one that is empty, holds a character outside `A-Z a-z 0-9 . _ -`, starts with `.`
+        or holds `..` is `unreadable` before any request or file access."""
+        import stat
+        key = (group_id, artifact_id, version, classifier or None)
+        cache = self.__dict__.setdefault("_jar_states", {})
+        if key in cache:
+            return cache[key]
+        name = f"{artifact_id}-{version}" + (f"-{classifier}" if classifier else "") + ".jar"
+        state = "unreadable"
+        # 프로젝트 파일에서 온 값이다. URL이나 경로를 벗어날 수 있는 값이면 묻지도 읽지도 않는다
+        parts = (group_id, artifact_id, version) + ((classifier,) if classifier is not None else ())
+        if not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9._-]+", x) and not x.startswith(".")
+                   and ".." not in x for x in parts):
+            cache[key] = state
+            return state
+        try:
+            d = self._local_dir(group_id, artifact_id)
+            f = d / version / name if d is not None else None
+            st = os.lstat(f) if f is not None and os.path.lexists(f) else None
+            if st is not None and stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                state = "found"
+            else:
+                rel = f"{group_id.replace('.', '/')}/{artifact_id}/{version}/{name}"
+                sources = list(self.repository_urls())
+                unreadable = not sources
+                found = False
+                for url, creds, _o in sources:
+                    if self._url_dead.get(url):
+                        unreadable = True
+                        continue
+                    code, why = self._status_fn(f"{url}{rel}", creds, self.timeout, "HEAD")
+                    if code in (405, 501):
+                        code, why = self._status_fn(f"{url}{rel}", creds, self.timeout, "RANGE")
+                    if code is None and str(why or "").startswith(("timeout", "unreachable")):
+                        n = self._url_failures.get(url, 0) + 1
+                        self._url_failures[url] = n
+                        if n >= UNREACHABLE_LIMIT:
+                            self._url_dead[url] = (f"{shown_url(url)} did not answer ({why}); skipped for the rest "
+                                                   "of the run")
+                            log.info("release lookup: %s did not answer %d times in a row (%s) — not asked again "
+                                     "in this run", shown_url(url), n, why)
+                    elif code is not None:
+                        self._url_failures[url] = 0
+                    if code in (200, 206):
+                        found = True
+                        break
+                    if code not in (404, 410):
+                        unreadable = True
+                state = "found" if found else ("unreadable" if unreadable else "absent")
+        except Exception as e:  # noqa: BLE001 - 확인하지 못한 것으로 남긴다
+            log.debug("jar_state(%s:%s:%s:%s): %s", group_id, artifact_id, version, classifier or "",
+                      without_userinfo(str(e)))
+            state = "unreadable"
+        cache[key] = state
+        return state
+
     def pom_text(self, group_id: str, artifact_id: str, version: str) -> Optional[str]:
         """후보 버전의 pom 텍스트를 저장소 URL에서, 없으면 로컬 저장소에서 읽어 반환한다.
         어디에도 없으면 None을 반환한다. (g, a, v)별로 캐시한다."""

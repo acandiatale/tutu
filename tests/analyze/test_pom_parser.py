@@ -99,7 +99,8 @@ def test_relative_path_to_explicit_file_and_versions(tmp_path: Path) -> None:
 
 
 def test_unparsable_pom_is_skipped_with_warning(tmp_path: Path) -> None:
-    write(tmp_path, "pom.xml", pom("ok"))
+    # listed as modules: Maven reads them, so the warning stays (v2.1z-eo: an unlisted one is left out, named once)
+    write(tmp_path, "pom.xml", pom("ok", packaging="pom", modules=("broken", "noart", "notproject")))
     write(tmp_path, "broken/pom.xml", "<project><artifactId>x</artifactId>")
     write(tmp_path, "noart/pom.xml", "<project><groupId>x</groupId></project>")
     write(tmp_path, "notproject/pom.xml", "<settings/>")

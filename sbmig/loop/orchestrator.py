@@ -651,6 +651,7 @@ class Orchestrator:
         self._run_steps: list[PlanStep] = []   # step_plan이 덧붙인 verify.build까지 포함한 실행 단계
         self._verify_done: list[str] = []      # 최종 빌드 결과가 나온 verify 단계 id
         self._parse_problem_files: set[str] = set()   # 변환되지 않은 파일로 이미 알린 소스 파일
+        self._unreadable_left_out: list[str] = []      # 읽지 못했고 이번 실행에 들지 않아 접수가 이름을 남긴 pom
         self._flow = FLOW_FULL                 # 현재 실행 방식(full 또는 remediation). _run_guard가 정한다
         self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
         self._framework_mode_chosen = False    # 이번 실행이 처리 방법을 직접 골랐는지. _run_guard가 정한다
@@ -865,6 +866,7 @@ class Orchestrator:
         self._rewrite_failures = []
         self._verify_done = []
         self._parse_problem_files = set()
+        self._unreadable_left_out = []
         self._run_steps = []
         self._review_usage = {}
         self._completion_attempts = []
@@ -2619,6 +2621,7 @@ class Orchestrator:
         except ImportError:  # pragma: no cover
             return True
         self._intake_stray_poms(report)          # 이후 단계가 정리된 pom 목록을 보도록 가장 먼저 실행한다
+        self._intake_unreadable_poms(report)     # 숨긴 폴더를 뺀 트리에서 본다
         why = ear_without_modules(self.ws)
         if why:
             report.flags.append("ear-without-modules")
@@ -2736,6 +2739,15 @@ class Orchestrator:
             return
         if not strays:
             return
+        # 폴더 아래의 pom이 모두 복사본에 속할 때만 그 폴더를 숨긴다. 아니면 그 pom을 복사본으로 보지 않는다
+        try:
+            from sbmig.analyze.pom_parser import guard_stray_copies
+            strays = guard_stray_copies(self.ws, strays)
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 아무 폴더도 숨기지 않는다
+            log.debug("stray pom folder check failed: %s: %s", type(e).__name__, e)
+            return
+        if not strays:
+            return
         ignored = getattr(self.ws, "ignored_dirs", None)
         if isinstance(ignored, set):
             ignored.update(st.dir for st in strays if st.dir)
@@ -2750,6 +2762,30 @@ class Orchestrator:
         self.ws.journal({"event": "stray_pom_ignored", "poms": [st.path for st in strays],
                          "duplicates_of": [st.duplicate_of for st in strays],
                          "coordinates": [st.coordinates for st in strays], "dirs": sorted(st.dir for st in strays)})
+
+    def _intake_unreadable_poms(self, report: RunReport) -> None:
+        """XML로 읽지 못했고 어느 pom도 모듈이나 부모로 가리키지 않는 pom을 이번 실행에서 빼고 한 번 이름을 남긴다.
+        파일은 건드리지 않는다. 예외를 던지지 않는다.
+
+        Contract v2.1z-eo part 2, P2-R1: one Handover line per pom (`pom_only.UNREADABLE_LINE`), flag
+        `pom-unreadable-left-out`, journal `pom_unreadable_left_out` {poms}. The set is
+        `pom_parser.unreadable_left_out`; `parse_poms` gives no warning for those poms, so the plan and the
+        Handover's technical notes do not repeat it, and `_report_parse_problems` drops them (P2-R2)."""
+        from sbmig.analyze.pom_only import UNREADABLE_EVENT, UNREADABLE_FLAG, UNREADABLE_LINE
+        from sbmig.analyze.pom_parser import unreadable_left_out
+        poms = unreadable_left_out(self.ws)
+        self._unreadable_left_out = list(poms)
+        if not poms:
+            return
+        for pom in poms:
+            line = UNREADABLE_LINE.format(pom=pom)
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+        if UNREADABLE_FLAG not in report.flags:
+            report.flags.append(UNREADABLE_FLAG)
+        self.ws.journal({"event": UNREADABLE_EVENT, "poms": list(poms)})
+        log.info("접수: XML로 읽지 못했고 어느 pom도 가리키지 않는 pom %d개를 이번 실행에서 뺌 (파일은 그대로 둠) - %s",
+                 len(poms), ", ".join(poms))
 
     def _intake_aggregator(self, report: RunReport) -> None:
         """루트 pom이 없고 형제 pom이 서로 의존하면 루트 aggregator pom을 만들고 커밋한다.
@@ -6905,6 +6941,16 @@ class Orchestrator:
         line without a count that names the step's rewrite log (run-dir relative), deduplicated by text.
         Contract: docs/INTERFACES.md "v2.1z-ck"."""
         files = [str(f) for f in (getattr(res, "parse_problems", None) or [])]
+        # 접수가 이번 실행에 들지 않는다고 이름을 남긴 pom은 변환할 파일로 다시 알리지 않는다
+        left = set(getattr(self, "_unreadable_left_out", None) or ())
+        if left:
+            dropped = [f for f in files if posixpath.normpath(f.replace("\\", "/")) in left]
+            files = [f for f in files if f not in dropped]
+            if dropped:
+                log.debug("%s: rewrite parse problems on poms left out of the run not reported: %s", step.id,
+                          ", ".join(dropped))
+            if not files:
+                return
         self.ws.journal({"event": "rewrite_parse_problems", "step": step.id, "files": files,
                          "log": getattr(res, "log_path", None)})
         self._flag(self.PARSE_PROBLEMS_FLAG)

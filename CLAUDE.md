@@ -53,13 +53,13 @@ the entry's bold title, and the same text is a `###` heading in the notes file, 
   call; one family = flag `adf-traces` + a note, the run goes on; `.jpr` names / `adf-config.xml` alone mean nothing).
   **Stray pom copies** (company run 2026-11-03, v2.1z-h): an IDE output / backup folder holding a whole copy of a module
   (`boot/bin/`: src, .project, pom.xml with the module's coordinates) is NOT a module — `sbmig/analyze/pom_parser.py
-  stray_pom_copies` drops an unlisted pom whose g:a duplicates another's (nested under it or beside a reactor-reachable one)
+  stray_pom_copies` drops an unlisted pom whose g:a duplicates another's (nested under it or beside a reactor-reachable one; never
+  an aggregator whose module it duplicates)
   from every parse, the intake prunes its directory from every scan (`Workspace.ignored_dirs`), flag `stray-pom-ignored` +
-  Handover line, and the structure review's invariant check restores an edit that lists such a copy (the LLM had
-  registered `boot/bin` as an "unlisted module" → Maven `duplicated in the reactor`).
+  Handover line, and the structure review's invariant check restores an edit that lists such a copy.
   `duplicated in the reactor` never goes to the LLM (`reactor_duplicate`, 0 tries).
   **Bundled jars** (company run 2026-11-04, v2.1z-i): a jar in the tree that no pom declares (vendor crypto / SSO jars in
-  `WEB-INF/lib`, no pom.properties — the IDE build saw them, Maven never did) is wired, not called missing:
+  `WEB-INF/lib`, no pom.properties) is wired, not called missing:
   `sbmig/analyze/bundled_jars.py` scans every such `*.jar` at analyze (content-based, no folder rule; `intake.bundled_jars`) →
   flag `bundled-jars`, journal `bundled_jars`, `logs/bundled-jars.json`; when a build error needs one, the zero-LLM pre-try
   `sbmig-bundled` wires it (`sbmig/restructure/system_jars.py wire_bundled_jar`): a plain dependency when its own pom.properties
@@ -67,7 +67,7 @@ the entry's bold title, and the same text is a `###` heading in the notes file, 
   `${project.basedir}/lib/<name>` (placeholder coordinates, never guessed) + `includeSystemScope` on the boot module's
   spring-boot-maven-plugin; the Handover asks the owners to publish the jar to Nexus and replace the entry. A bundled jar whose g:a the target
   parent chain manages (an old spring-webmvc 4.x in WEB-INF/lib) is **superseded**: never wired, the LLM is told not to
-  re-add it (user, 2026-11-04: wiring every jar found would be an anti-pattern). **v2.1z-j (same day, the user's direction):**
+  re-add it. **v2.1z-j:**
   the restructure wires the bundled jars BEFORE the first build (`layout.wire_bundled_jars`, `sbmig/restructure/bundled_jars.py`:
   the Ant-intake rule — known coordinates the repository has → compile dependency, else lib + system scope; superseded /
   container-API / unreferenced / already-declared jars untouched and named), because runtime-only jars (drivers, filters,
@@ -80,7 +80,7 @@ the entry's bold title, and the same text is a `###` heading in the notes file, 
   so the version cleanup removes own management entries the chain / imported BOM manages at an equal or newer line, and the
   review calls a Spring-family pin on another line critical. The LLM is told
   the fact ("the project bundles `<jar>` which provides package `<p>`") and a coordinates / missing-library decline while a
-  bundled jar provides the package is rejected (the company run had ended BLOCKED `needs_owner`). Fixture `webapp-bundled-jar`.
+  bundled jar provides the package is rejected. Fixture `webapp-bundled-jar`.
 - MSA: same parent / mandatory / optional per service, directory structure untouched (pom-only mode).
 - Scope = packaging + build passing (`mvn clean package` → BUILD SUCCESS). Runtime errors belong to the as-is owners.
   Tests are out of scope entirely (user, 2026-10-22: "테스트는 다 스킵"): every build runs with
@@ -140,13 +140,12 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
 `error_cases.*` / `fix_attempts.jsonl` / catalog / audit / quarantine files are no longer written). `SBMIG-RESULT … review=<verdict>` is the line operators retype.
 
 ## Status and known follow-ups
-The status of 2026-10-27 (v2 steps 0 to 5) and the known follow-ups the user decides (versions, resource filtering,
-optional artifacts, JSP renames, EOL libraries, ladder caps, KB case identity, `merge`) are in
+The status of 2026-10-27 (v2 steps 0 to 5) and the known follow-ups the user decides are in
 docs/notes/status-and-follow-ups.md.
 
 ## How to work here
 ### Rules that apply to every task: read docs/notes/working-rules.md first
-- **Reading order and document rules**: docs state what the deployed code does now, no dated change notes (`docs/notes/` is the exception); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md`
+- **Reading order and document rules**: docs state what the deployed code does now, undated (`docs/notes/` excepted); `agent-doc/` ≤ 350 lines / 30 KB per file; record operator-visible changes in `docs/PLAN.md` / `docs/INTERFACES.md`
 - **Working mode the user asked for**: Claude is PM: contracts first, parallel subagents on disjoint directories, subagents never commit; per round a `docs/PLAN.md` Status table, INTERFACES on contract changes, a fixture per new scenario
 - Setup: `uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"` (or plain `pip install -e ".[dev]"`).
 - **Fast check (Python only)**: `python -m pytest` runs in parallel (xdist); never pass `-o addopts=""`; never a repo-wide `ruff --fix`
@@ -221,6 +220,7 @@ docs/notes/status-and-follow-ups.md.
 - **A single-module Spring Boot app is split (2026-11-19, v2.1z-bf)**: `layout.boot_single_module: split` (default) splits it like other apps; module names come from the settings
 - **A top pom whose folder holds only its pom is left out of a rootless tree, and named (2026-12-15, v2.1z-ef).**: only where the tree is refused today; doubt = not pom-only; the file is never touched
 - **Modules a tree without a root pom lists only inside profiles are built: the profile lists are set aside for the run (2026-12-21, v2.1z-em).**: never predict which profiles are on; all or nothing; a run leaves the root with the lists out, or no root with the lists back
+- **A pom Maven never reads does not matter, and an aggregator is no copy of its module (2026-12-22, v2.1z-eo).**: what reaches a pom decides; a rule hiding a folder asks what else is in it
 
 ### Framework projects: detection, reduced scope, floor (`sbmig/analyze/framework.py`, `sbmig/analyze/framework_floor.py`, `sbmig/loop/framework_floor_step.py`): read docs/notes/framework-projects.md first
 - **Framework projects (v2.1z-ak, 2026-11-15)**: the framework's real name and coordinates never enter the repo; a reduced run never touches a framework artifact's version or the parent
@@ -237,6 +237,7 @@ docs/notes/status-and-follow-ups.md.
 - **The framework upgrade keeps the XML's transaction declaration when several transaction managers exist (2026-12-09, v2.1z-dt).**: no XML edit, no `primary`, no generated class, only `spring.autoconfigure.exclude`; an overlay list is switched off with `null`, not `[]`
 - **The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).**: the wall takes a fact from the result record, never from a folder rule; try every upgrade feature on a pom that sets `sourceDirectory`
 - **A step after the upgrade reads the layout from the pom or the upgrade's record (2026-12-14, v2.1z-ea).**: no default folder name decides where files are; run every upgrade feature whole on the `sourceDirectory` fixture
+- **A framework `<classifier>` stays only when the new version has that jar (2026-12-22, v2.1z-eo).**: Maven manages by g:a:type:classifier; absent = every repository answered
 
 ### Framework conversion (`sbmig/fwconvert/**`, `sbmig/port/**`, `sbmig/loop/port_step.py`, `knowledge/fwconvert/**`): read docs/notes/fw-convert.md first
 - **Framework projects get a second way: conversion into a generated Spring Boot project (started 2026-11-27, v2.1z-cl: the converters; wired into a run by v2.1z-cm, next bullet).**: framework and company names stay out (`{Fw}` / `{fw}`); no version from the guide; project files are untrusted input; check a generator by running its output

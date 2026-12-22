@@ -99,7 +99,7 @@ pom`) pom 이 선언하지 않았으면(`not declared in a pom`: 동봉 jar, 밖
 
 | 대상 | 하는 일 | 모듈 |
 |---|---|---|
-| pom | 계열 아티팩트(프로젝트가 빌드하는 모듈은 아니다)를 대상 버전으로, 릴리스가 없으면 `REMOVED_MODULE`. 루트 부모는 `spring-boot-starter-parent`, 부모가 있으면 Boot BOM import. Boot BOM 이 관리하는 버전을 지우고 웹 모듈에 필요한 starter, `boot.runtime_dependencies`, Boot 플러그인을 넣는다 | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`, `PomEditor` 로 서식 유지) |
+| pom | 계열 아티팩트(프로젝트가 빌드하는 모듈은 아니다)를 대상 버전으로, 릴리스가 없으면 `REMOVED_MODULE`. 루트 부모는 `spring-boot-starter-parent`, 부모가 있으면 Boot BOM import. Boot BOM 이 관리하는 버전을 지우고 웹 모듈에 필요한 starter, `boot.runtime_dependencies`, Boot 플러그인을 넣는다 | `sbmig/fwupgrade/modules.py`, `sbmig/fwupgrade/pomplan.py`(`plan_poms`) |
 | `web.xml` | 읽지 못하면 업그레이드 전체가 멈춘다(`aborted:upgrade-failed`). `plan_registrations` 로 필터·서블릿·리스너를 등록 클래스로, 세션 시간을 `server.servlet.session.timeout` 으로, 프레임워크 필터·서블릿은 `{fw}.web.*` 키로. 대응 키가 없는 init-param 은 `WEB_INIT_PARAM`, 옮기지 못한 설정은 `WEB_FOLLOWUP`. 다 옮기면 파일을 지운다 | `sbmig/fwupgrade/webplan.py`(`dispatcher_servlets`, `plan_web`) |
 | dispatcher XML | mvc 모양은 `{fw}.web.mvc.url-pattern` 과 `spring.mvc.view.prefix` / `.suffix`, json 모양은 `{fw}.web.json.url-pattern`. 없는 모양은 끈다(규칙 4). 나머지 빈이 있으면 `src/main/resources/<서블릿>-servlet.xml` 로 옮겨 불러오고 `DISPATCHER_CARRIED`, 이미 있는 빈 id 와 겹치면 불러오지 않고 `DISPATCHER_NOT_CARRIED` | `sbmig/fwupgrade/dispatcher.py`(`read_dispatcher`), `webplan.py` |
 | 컨텍스트 XML | 자바로 다시 쓰지 않는다. 스스로 등록되는 core 빈은 설정이 기본 모양이고 트리 어디에서도 참조하지 않을 때만 지우고 설정을 키로 남긴다(아니면 `CORE_BEAN_KEPT`, `PropertyOverrideConfigurer` 가 있으면 `property-override`). 프레임워크 설정 파일 하나만 읽는 placeholder 빈은 지운다(아니면 `PLACEHOLDER_KEPT`). webapp 아래 파일은 리소스 루트로 옮기고(하위 경로 유지, 이름이 겹치면 `webinf-`), 풀리지 않을 `<import resource>` 는 `classpath:` 위치로 바꾼다. `contextConfigLocation` 의 위치를 모듈 안에서 찾지 못하면 추측하지 않고 `WEB_FOLLOWUP`. 남는 파일은 `XML_BEANS_KEPT` | `sbmig/fwupgrade/contextxml.py`(`read_context`, `plan_context`, `apply_spans`) |
@@ -157,8 +157,9 @@ Spring Boot 애플리케이션으로 바꾼 웹 모듈마다 늘 서 있는 항�
 |---|---|---|
 | `CONFIG_PATH` | 실행 환경의 설정 경로와 라이선스 | 실행 환경마다 `-DCONFIG_PATH` 폴더와 라이선스 파일을 준비한다 |
 | `REMOVED_MODULE` | 새 버전이 없는 프레임워크 모듈 | 대신 쓸 모듈을 프레임워크 담당자에게 묻는다 |
-| `PARENT_KEPT` | 그대로 둔 프로젝트 밖의 부모 pom | 부모를 바꾸지 않고 Boot BOM 만 가져왔다. 부모가 예전 버전을 정하지 않는지 부모 담당자와 확인한다 |
-| `BOM_PIN_KEPT` | 그대로 둔 Spring Boot BOM 버전 | 프로젝트가 대상보다 높은 Boot BOM 을 가져온다. 부모는 대상 버전이니 의도한 것인지 본다 |
+| `CLASSIFIER_REMOVED`, `CLASSIFIER_KEPT` | jar 구분자 묶음 둘 | [29](29-classifier-unread-pom-copies.md) 1 절 |
+| `PARENT_KEPT` | 그대로 둔 프로젝트 밖의 부모 pom | Boot BOM 만 가져왔다. 부모가 예전 버전을 정하지 않는지 확인한다 |
+| `BOM_PIN_KEPT` | 그대로 둔 Spring Boot BOM 버전 | 대상보다 높은 Boot BOM 을 가져온다. 의도한 것인지 본다 |
 | `DATASOURCE_KEPT` | XML에 그대로 둔 DB 연결 | 항목의 이유를 보고 연결을 확인한다 |
 | `DATASOURCE_OPTIONS` | 확인할 DB 연결 옵션 | 옮기지 않았거나 기본값이 된 옵션을 `spring.datasource.hikari` 설정으로 넣는다 |
 | `XML_BEANS_KEPT` | XML 설정 파일에 남겨 둔 Bean | 불러오는 XML 의 빈이 예전처럼 동작하는지 본다 |
