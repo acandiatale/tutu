@@ -1,33 +1,21 @@
 # 회사 PC 확인용 명령
 
-`git pull` 뒤, uvicorn을 실행하는 폴더에서 아래 명령을 붙여 넣는다.
-명령은 실행 폴더를 읽기만 하고 아무것도 바꾸지 않는다. 가장 최근 실행을 스스로 찾는다.
-확인할 것이 생길 때마다 이 파일 아래에 단계를 추가한다.
+`git pull` 뒤, uvicorn을 실행하는 폴더에서 아래 명령을 순서대로 붙여 넣는다.
+명령은 파일을 읽기만 하고 아무것도 바꾸지 않는다.
+확인할 것이 생길 때마다 이 파일 아래에 번호를 이어서 추가한다.
 
-## 1. WAR를 어디에 쓰는지, 원래 산출물 목록이 어느 모듈로 잡았는지
+## 1. 원래 산출물 목록이 파일을 어느 모듈로 잡았는지
+
+`<실행 폴더>`를 `out\web` 아래의 실행 폴더 이름으로 바꾼다.
 
 ```powershell
-python scripts\diag.py 1
+python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴더>\logs\asis-artifacts.json',encoding='utf-8')); e=d.pop('entries'); [d.pop(k,None) for k in ('third_party','java_sources')]; print(json.dumps(d,ensure_ascii=False,indent=1)); [print(n,k) for k,n in c.Counter((x.get('module'),x.get('artifact'),x.get('kind')) for x in e).most_common()]"
 ```
 
-사진에 담을 곳:
+## 2. pom이 WAR를 어디에 쓴다고 읽히는지
 
-- `[1.2]`의 `APP/WEB` 줄
-- `[1.3]` 전체
-- `[1.4]` 전체
-- `[1.5]` 전체
-- `[1.1]`의 `artifacts`, `notes`, `asis_jdk_failed` 줄과 `entries by module` 아래 줄
-
-## 옵션
-
-다른 실행을 볼 때는 실행 폴더 이름의 일부를 붙인다.
+`<올린 프로젝트 원본 폴더>`를 `APP`, `DEV`가 바로 아래에 있는 폴더 경로로 바꾼다.
 
 ```powershell
-python scripts\diag.py 1 -r <실행 폴더 이름의 일부>
-```
-
-줄이 잘려서 안 보이면 폭을 늘린다.
-
-```powershell
-python scripts\diag.py 1 -w 250
+python -c "from sbmig.analyze.packaged import module_infos as f; [print(m.dir,'|',m.packaging,'|',m.final_name,'|',m.declared) for m in f(r'<올린 프로젝트 원본 폴더>',['APP/pom.xml','APP/WEB/pom.xml','APP/EAR/pom.xml'])]"
 ```
