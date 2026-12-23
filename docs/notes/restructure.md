@@ -221,6 +221,17 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `WEB-INF/lib`, and a project normalised from it lost them from the result without a word. Such a listing now
   carries `outdated_deleted` and moves nothing. A reference artifact is only as good as the build that made it:
   before trusting a listing, ask which plugin versions built it and what was already in that copy.
+  (8) v2.1z-ew, the next day: the run still ended `hollow-reactor`. The fixture of v2.1z-es had the compile
+  execution in the child-element form and packaging `war`; the pom has the source root as text and packaging `jar`
+  (its WAR comes from a war-goal execution), so the example passed and the project did not: transcribe a photo
+  element by element. The user: every project writes its pom differently, reading one more form has no end. Since
+  then a fact is taken from what the build did where it can be (the WARs below `target/`, Maven's `Compiling N
+  source files to <dir>` line against the class files there); a pom is read only to edit it, and a pom that is not
+  understood is a refusal with a reason, never a guess (before, 157 `.java` files would have gone to
+  `src/main/resources`). The reviewer who ran it found both new facts too wide: one logged folder without classes
+  says nothing about a module whose classes are in the listing, and a WAR found by a walk may be another project's
+  or no archive at all. A fact read from the build needs the same question as one read from a pom: what else writes
+  there.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

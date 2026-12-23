@@ -3124,3 +3124,22 @@ The user: "검색기능은 안되더라! 이건 수정 해야해!" and, for the 
 | Checked | In a browser against the built page: 19 rows for `normalize` and every shown row holds the word; two words, Korean, a setting name, no hit, clearing (same open sections, no mark left, same text); a link to a row while a search is on |
 | Not tried | Edge on the company PC; the dark colour scheme by eye |
 | Tests | `tests/docs/test_codemap.py` (two new) |
+
+## Status — 2026-12-23, the as-is side is read from what the build did (v2.1z-ew)
+
+A company framework-upgrade run still ended `hollow-reactor` after v2.1z-es / et / eu. The user sent eight check outputs
+and three pom photos, then: "이게 근데 이 로그들이 크게 의미가 있는거야? 프로젝트마다 설정들이 다 다를텐데??". The answer taken:
+a fact is read from what the build did (the files it wrote, the lines Maven printed) wherever that is possible; a pom is
+read only to edit it; where a pom must be read and is not understood, the step refuses with a reason.
+
+| Part | State |
+|---|---|
+| Artifact | Done. A module whose packaging is not `war` / `ear` / `pom` has the WARs its build wrote below `target/` read first and credited to it (the company web module is packaging `jar`, its WAR is made by a war-goal execution into another folder; the listing took the empty lifecycle jar and credited the WAR's entries to the EAR) |
+| Compiled or not | Done. `Compiling N source files to <dir>` in a compiler `compile` section with no class file in `<dir>` counts as "did not compile" when the listing holds no class of that module; `[ERROR] error: <text>` in such a section is a compile error whatever the text |
+| Source folder | Done. `<compileSourceRoots>`, `<includes>`, `<excludes>` written as text are read like the child form |
+| Never silent | Done. An uncompiled original whose classpath `.java` files lie under no source folder of a compiler setting the edit removes is refused with a reason naming the pom, the folder and the count; before, such files would have gone to `src/main/resources` |
+| Fixture | `company-jar-exploded`: the photographed forms kept (packaging `jar`, text source root, plugin-level `fork`, the EAR without parent or dependency) |
+| Review | A new reviewer ran the old and the new code on five existing fixtures (no difference), the new fixture with and without the as-is JDK, a forked javac that fails without a word, the compiled way, the upgrade way and the refusal. Two of its findings changed the rules: a logged folder without classes says nothing when the module's classes are in the listing (a build that jars and deletes a second output folder), and a WAR found by the walk never stops a listing or takes another project's entries |
+| Known | The cause of the silent compile on the company PC is not known (the forked javac's output is not in the log). The upgrade's report shows the as-is packaging (`jar`) for a module it set to `war`. A WAR without a Maven descriptor that another build put below a jar module's `target/` is read as the module's. The raw log says "first error:" before the no-class fact |
+| Tests | whole suite |
+

@@ -19,6 +19,7 @@ import posixpath
 import re
 import shutil
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -146,6 +147,10 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             # 원래 빌드가 컴파일했는지는 목록을 만들 때 정했다(compile_verdict). 같은 판단을 여기서도 쓴다
             # 로그에 오류 문장이 없으면 산출물이 보인 사실(클래스가 나오지 않았다)을 그대로 말한다
             err = str(first.get("compile_error") or "") if "compile_error" in first else ""
+            if nz.compiled_nothing_of(err) is not None:
+                # 오류 문장 없이 class 파일만 없던 빌드다. Maven이 이 모듈을 컴파일한다고 기록했을 때만 오류로 본다
+                n = {str(x[0]): int(x[1]) for x in first.get("compile_nothing") or []}.get(plan.module)
+                err = nz.compiled_nothing_sentence(plan.module, n) if n else ""
             if not err:
                 raise nz.Refused(nz.unaccounted_why(loose, edit.stopped_roots, first, plan.module))
             if not bool(getattr(getattr(orch.cfg, "normalize", None), "uncompiled", True)):
@@ -158,6 +163,11 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 return False
             uncompiled = sorted(loose)
             uncompiled_error = err
+        if "compile_error" in first:
+            # 클래스가 없는 java 파일이 리소스인지 소스인지는 지울 컴파일 설정의 소스 폴더로만 정한다
+            folders, n = nz.unread_compile(first, plan.module, edit.stopped_roots, loose)
+            if n:
+                raise nz.Refused(nz.unread_compile_why(posixpath.join(plan.module, "pom.xml"), folders, n))
         if ws.status_paths():
             raise nz.Refused("the working tree has changes that are not committed")
     except nz.Refused as e:
@@ -273,6 +283,10 @@ def compile_error_text(body: str, run_dir: str = "") -> str:
         rel = path[len(run_dir.rstrip("/")) + 1:]
     else:
         rel = ""
+    if "/../" in rel:
+        # 따로 띄운 javac는 pom에 쓰인 경로(APP/WEB/../../DEV/src)를 그대로 출력한다. 읽는 사람이 아는 경로로 줄인다
+        rel = posixpath.normpath(rel)
+        rel = "" if rel.startswith("../") else rel
     msg = m.group("msg").strip()
     return f"{rel}:[{m.group('lc')}] {msg}" if rel else msg
 
@@ -290,8 +304,35 @@ _LINE_MAX = 64 * 1024                       # 한 줄에서 읽는 상한. 그�
 _WERROR = "warnings found and -Werror specified"
 
 
-def _error_of_line(ln: str, run_dir: str) -> tuple[bool, str] | None:
+# 플러그인 실행의 시작 줄: "[INFO] --- maven-compiler-plugin:3.3:compile (id) @ 모듈 ---", 새 Maven은 "compiler:3.3:compile"
+_GOAL_HEAD = re.compile(r"^\[INFO\] --- (?:\S+:)?(?P<plugin>[^\s:]+):[^\s:]+:(?P<goal>[\w-]+) \(.*\) @ (?P<aid>\S+) ---$")
+# 플러그인 실행이 끝났음을 알려 주는 줄. 오류 묶음을 두르는 긴 줄표는 끝이 아니다
+_GOAL_END = re.compile(r"^\[INFO\] (?:(?:---|>>>|<<<) |-+< .* >-+$|BUILD (?:SUCCESS|FAILURE)|Reactor Summary)")
+_COMPILING = re.compile(r"^\[INFO\]\s+Compiling (?P<n>\d+) source files?(?: with \S+ \[.*?\])? to (?P<dir>\S.*)$")
+
+
+class _CompileSection:
+    """로그를 차례로 읽으며 지금 줄이 컴파일러 플러그인의 ``compile`` 실행 안에 있는지 기억하는 클래스.
+    ``aid``는 그 실행의 모듈 artifactId다. 다른 실행 안이거나 실행 밖이면 None이다. ``testCompile``은 세지 않는다."""
+
+    def __init__(self) -> None:
+        self.aid: str | None = None
+
+    def read(self, ln: str) -> None:
+        """로그 한 줄을 읽어 ``aid``를 고친다. 줄은 앞뒤 공백을 뗀 것이다."""
+        if not ln.startswith("[INFO] "):
+            return
+        m = _GOAL_HEAD.match(ln)
+        if m:
+            ours = m.group("plugin") in ("maven-compiler-plugin", "compiler") and m.group("goal") == "compile"
+            self.aid = m.group("aid") if ours else None
+        elif _GOAL_END.match(ln):
+            self.aid = None
+
+
+def _error_of_line(ln: str, run_dir: str, compiling: bool = False) -> tuple[bool, str] | None:
     """Maven 로그 한 줄이 컴파일 오류인지 확인한다. ``run_dir``은 오류 문장에서 서버 경로를 지우는 데 쓴다.
+    ``compiling``은 컴파일러 플러그인의 ``compile`` 실행 안의 줄인지다. 그 안에서는 파일 이름이 없는 ``error:`` 줄도 오류다.
     - (True, 오류 문장): 오류 내용이 있는 줄이다
     - (True, ""): ``COMPILATION ERROR``처럼 오류가 있다는 표시뿐인 줄이다. 내용은 뒤의 줄에서 찾는다
     - None: 컴파일 오류가 아니다"""
@@ -304,6 +345,8 @@ def _error_of_line(ln: str, run_dir: str) -> tuple[bool, str] | None:
             return True, _WERROR
         if _JAVAC_LINE.match(body) or nz._SOURCE_LEVEL.search(body):  # noqa: SLF001
             return True, compile_error_text(body, run_dir).replace("`", "'")[:200]
+        if compiling and body.startswith("error:"):
+            return True, body[len("error:"):].strip().replace("`", "'")[:200]
     elif s.startswith("[WARNING]"):
         body = s[len("[WARNING]"):].strip()
         if body.startswith("error:"):
@@ -318,8 +361,10 @@ def _scan(lines: Any, run_dir: str) -> tuple[bool, str]:
     """로그 줄을 차례로 읽어 (컴파일 오류가 있는지, 첫 오류 문장)을 반환한다. 오류 문장을 찾으면 바로 멈춘다.
     오류가 없거나, 있다는 표시만 있고 내용을 찾지 못했으면 문장은 빈 문자열이다."""
     found = False
+    section = _CompileSection()
     for ln in lines:
-        hit = _error_of_line(ln, run_dir)
+        section.read(ln.strip())
+        hit = _error_of_line(ln, run_dir, section.aid is not None)
         if hit is None:
             continue
         if hit[1]:
@@ -334,31 +379,113 @@ def compile_error_in(text: str, run_dir: str = "") -> tuple[bool, str]:
     Read as errors: `[ERROR] COMPILATION ERROR`, `[ERROR] warnings found and -Werror specified`, an `[ERROR]` javac
     line `<file>.java:[l,c] …`, an `[ERROR]` source level line, and the `[WARNING] error: …` / `[WARNING]
     <file>.java:[l,c] error: …` lines older compiler plugins print when `failOnError=false` turns javac's errors into
-    warnings. A plain `[WARNING]` javac line is a warning. The log alone never decides "it compiled": see
+    warnings. Inside a `compile` execution of the compiler plugin every `[ERROR] error: …` line is an error too (a
+    forked javac's error without a file). A plain `[WARNING]` javac line is a warning. The log alone never decides "it compiled": see
     `compile_verdict`."""
     return _scan((text or "").splitlines(), run_dir)
+
+
+def _file_lines(path: Any) -> Iterator[str]:
+    """로그 파일을 한 줄씩 읽어 돌려준다. 한 줄은 앞의 64 KiB만 돌려주고 나머지는 버린다.
+    파일 크기에 상한이 없어 큰 로그도 메모리에 모두 올리지 않는다. 읽지 못하면 OSError를 던진다."""
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.readline(_LINE_MAX)
+            if not chunk:
+                return
+            if not chunk.endswith(b"\n"):
+                while True:
+                    rest = fh.readline(_LINE_MAX)
+                    if not rest or rest.endswith(b"\n"):
+                        break
+            yield chunk.decode("utf-8", errors="replace")
 
 
 def compile_error_in_file(path: Any, run_dir: str = "") -> tuple[bool, str]:
     """Maven 로그 파일을 처음부터 끝까지 한 줄씩 읽어 컴파일 오류가 있는지와 첫 오류 줄을 반환한다.
     파일 크기에는 상한이 없고 한 줄은 앞의 64 KiB만 본다. 읽지 못하면 (False, "")를 반환한다."""
-    def lines():
-        with open(path, "rb") as fh:
-            while True:
-                chunk = fh.readline(_LINE_MAX)
-                if not chunk:
-                    return
-                if not chunk.endswith(b"\n"):
-                    # 너무 긴 줄은 나머지를 버린다
-                    while True:
-                        rest = fh.readline(_LINE_MAX)
-                        if not rest or rest.endswith(b"\n"):
-                            break
-                yield chunk.decode("utf-8", errors="replace")
     try:
-        return _scan(lines(), run_dir)
+        return _scan(_file_lines(path), run_dir)
     except OSError:
         return False, ""
+
+
+def compiled_lines(lines: Iterable[str]) -> list[tuple[str, int, str]]:
+    """빌드 로그에서 Maven이 컴파일한다고 기록한 줄을 (모듈 artifactId, 소스 수, 출력 폴더)로 모아 반환한다.
+    pom의 설정을 읽지 못해도 무엇을 어디로 컴파일했는지 이 줄로 알 수 있다. 테스트 컴파일은 넣지 않는다.
+    빈 목록이면 이번 빌드가 새로 컴파일한 소스가 없는 것이다. 폴더는 로그에 쓰인 그대로다.
+
+    Read: `Compiling N source file(s) to <dir>` and `Compiling N source files with javac [..] to <dir>` under a
+    `--- …compiler:<version>:compile (<id>) @ <artifactId> ---` header. `Nothing to compile` gives no row."""
+    out: list[tuple[str, int, str]] = []
+    section = _CompileSection()
+    for raw in lines:
+        ln = raw.strip()
+        section.read(ln)
+        if section.aid is None:
+            continue
+        m = _COMPILING.match(ln)
+        if m:
+            out.append((section.aid, int(m.group("n")), m.group("dir")))
+    return out
+
+
+def copy_path(raw: str, bases: list[str], module: str | None) -> str | None:
+    """로그에 쓰인 폴더를 빌드한 복사본 기준 경로로 바꾼다. ``bases``는 복사본 폴더의 절대 경로다.
+    상대 경로는 ``module`` 폴더에서 시작한다. Windows 경로도 읽는다. 복사본 밖이거나 시작 폴더를 모르면 None이고,
+    호출하는 쪽은 그 줄을 쓰지 않는다."""
+    d = raw.strip().replace("\\", "/")
+    if "\ufffd" in d:
+        return None                                # 읽지 못한 문자가 있으면 어느 폴더인지 알 수 없다
+    drive = re.match(r"^[A-Za-z]:/", d) is not None
+    if not drive and not d.startswith("/"):
+        if module is None or re.match(r"^[A-Za-z]:", d):
+            return None
+        rel = posixpath.normpath(posixpath.join(module, d))
+        return None if rel == ".." or rel.startswith("../") else ("" if rel == "." else rel)
+    d = posixpath.normpath(d)
+    for base in bases:
+        b = posixpath.normpath(base.replace("\\", "/"))
+        same = d[: len(b)].lower() == b.lower() if drive else d.startswith(b)
+        if same and d[len(b): len(b) + 1] in ("", "/"):
+            return d[len(b):].strip("/")
+    return None
+
+
+def compiled_nothing(rows: list[tuple[str, int, str]], tree: Any, modules: list[tuple[str, str]],
+                     listing: dict[str, Any], effective: dict[str, str] | None = None) -> list[tuple[str, int]]:
+    """Maven이 컴파일한다고 기록했지만 그 출력 폴더에 class 파일이 하나도 없는 모듈을 (폴더, 소스 수)로 반환한다.
+    ``rows``는 ``compiled_lines``의 결과다. 출력 폴더를 담은 가장 깊은 모듈을 그 소스의 모듈로 본다.
+    모듈의 클래스가 원래 산출물 목록에 있거나 기록한 다른 출력 폴더에 있으면 컴파일한 모듈이므로 넣지 않는다.
+    빈 목록이면 기록한 컴파일이 모두 class 파일을 남겼거나, 확인할 수 있는 줄이 없는 것이다.
+
+    An empty folder alone proves nothing: a build may jar and delete a second output folder, and an execution that
+    only runs annotation processors (`-proc:only`) writes no class. A folder no built module holds belongs to the module that logged the line. A module whose only sources are
+    `package-info.java` is left out: javac writes no class for them."""
+    root = Path(tree)
+    bases = list(dict.fromkeys([str(root.absolute()), str(root.resolve())]))
+    dirs = [m for m, packaging in modules if (packaging or "jar") != "pom"]
+    by_aid: dict[str, list[str]] = {}
+    for mod, aid in nz.artifact_ids(root, dirs).items():
+        by_aid.setdefault(aid, []).append(mod)
+    compiled = {str(e.get("module") or "") for e in listing.get("entries") or []
+                if isinstance(e, dict) and e.get("kind") == "class"}
+    out: dict[str, int] = {}
+    for aid, n, raw in rows:
+        named = by_aid.get(aid) or []
+        logged = named[0] if len(named) == 1 else None      # 같은 이름의 모듈이 둘이면 어느 쪽인지 정하지 않는다
+        folder = copy_path(raw, bases, logged)
+        if n <= 0 or folder is None:
+            continue
+        owners = [m for m in dirs if not m or folder == m or folder.startswith(m + "/")]
+        owner = max(owners, key=len) if owners else logged
+        if owner is None:
+            continue
+        if any(f.is_file() for f in (root / folder).rglob("*.class")):
+            compiled.add(owner)
+        else:
+            out[owner] = max(n, out.get(owner, 0))
+    return [(m, n) for m, n in out.items() if m not in compiled and not nz.only_package_info(root, m, effective)]
 
 
 _OUTDATED = re.compile(r"^\[INFO\]\s+deleting outdated resource (?P<name>\S.*?)\s*$")
@@ -371,21 +498,9 @@ def outdated_deleted_in(log_path: Any = None, text: str = "") -> list[str]:
 
     The war plugin from 3.3.0 on (`outdatedCheckPath`, default `WEB-INF/lib/`) logs this line at INFO for every file
     of the webapp folder older than the start of the build; the line is in 3.3.2, 3.4.0 and 3.5.1."""
-    def from_file():
-        with open(log_path, "rb") as fh:
-            while True:
-                chunk = fh.readline(_LINE_MAX)
-                if not chunk:
-                    return
-                if not chunk.endswith(b"\n"):
-                    while True:
-                        rest = fh.readline(_LINE_MAX)
-                        if not rest or rest.endswith(b"\n"):
-                            break
-                yield chunk.decode("utf-8", errors="replace")
     out: list[str] = []
     try:
-        for ln in (from_file() if log_path else (text or "").splitlines()):
+        for ln in (_file_lines(log_path) if log_path else (text or "").splitlines()):
             m = _OUTDATED.match(ln.strip())
             if m and m.group("name") not in out:
                 out.append(m.group("name"))
@@ -397,13 +512,16 @@ def outdated_deleted_in(log_path: Any = None, text: str = "") -> list[str]:
 class Verdict(NamedTuple):
     """원래 빌드가 소스를 컴파일했는지 정한 결과를 담는 클래스.
     ``failed``: 컴파일하지 못함, ``error``: 로그의 첫 오류, ``reason``: 로그에 오류가 없을 때의 영어 사실 문장,
-    ``no_class``: (모듈, java 수), ``elsewhere``: (모듈, class 수), ``unreadable``: 출력 폴더를 정하지 못한 모듈."""
+    ``no_class``: (모듈, java 수), ``elsewhere``: (모듈, class 수), ``unreadable``: 출력 폴더를 정하지 못한 모듈.
+    ``nothing``: 로그에 오류 문장이 없고 Maven이 컴파일한다고 기록했지만 class 파일이 없는 (모듈, 소스 수).
+    이때 ``error``는 오류 문장 대신 그 사실 문장이다."""
     failed: bool
     error: str
     reason: str
     no_class: tuple = ()
     elsewhere: tuple = ()
     unreadable: tuple = ()
+    nothing: tuple = ()
 
 
 def no_class_sentence(module: str, sources: int, more: int = 0) -> str:
@@ -418,12 +536,15 @@ def compile_verdict(listing: dict[str, Any], tree: Any, modules: list[tuple[str,
     """원래 빌드가 소스를 컴파일했는지 정한다.
     - 출력 폴더로 본다: Java 소스가 있는 모듈의 출력 폴더에 class 파일이 하나도 없으면 컴파일하지 못한 것이다
     - 로그로 본다: 빌드 로그 전체를 한 줄씩 읽어 컴파일 오류를 찾는다
-    둘 중 하나라도 걸리면 컴파일하지 못한 것이다. 컴파일했지만 원래 산출물에 클래스가 없는 모듈은 따로 돌려준다.
+    - 둘을 맞춰 본다: Maven이 컴파일한다고 기록했는데 출력 폴더에도 원래 산출물에도 클래스가 없으면 컴파일하지 못한 것이다
+    하나라도 걸리면 컴파일하지 못한 것이다. 컴파일했지만 원래 산출물에 클래스가 없는 모듈은 따로 돌려준다.
 
     One decision for three uses: whether the as-is JDK's build is taken, whether the listing's classes are compared
     (`listing["compile_error"]`, `listing["classes_elsewhere"]`), and the normalisation's refusal. `log_path` (a file
     on disk) wins over `text`. `tree` is the copy the as-is build ran in; the output folders are read there. A module
-    whose output folders cannot be decided is judged by the log alone (`unreadable`)."""
+    whose output folders cannot be decided is judged by the log alone (`unreadable`). The log's own `Compiling N
+    source files to <dir>` lines need no pom (`compiled_nothing`): a build that printed no error sentence, left
+    that folder without a class file and packaged no class of the module gives a non-empty `error`, the fact sentence."""
     if log_path:
         found, err = compile_error_in_file(log_path, run_dir)
     else:
@@ -433,12 +554,26 @@ def compile_verdict(listing: dict[str, Any], tree: Any, modules: list[tuple[str,
     except Exception as e:  # noqa: BLE001 - 출력 폴더를 읽지 못하면 로그만으로 정한다
         log.debug("compile verdict: output folders not read: %s: %s", type(e).__name__, e)
         facts = nz.CompileFacts(unreadable=["*"])
+    nothing: list[tuple[str, int]] = []
+    try:
+        rows = compiled_lines(_file_lines(log_path) if log_path else (text or "").splitlines())
+        nothing = compiled_nothing(rows, tree, modules, listing, effective)
+    except Exception as e:  # noqa: BLE001 - 컴파일 줄을 확인하지 못하면 나머지로 정한다
+        log.debug("compile verdict: the compile lines were not checked: %s: %s", type(e).__name__, e)
+    known = {m for m, _n in facts.no_class}
+    facts.no_class += [x for x in nothing if x[0] not in known]
+    empty = {m for m, _n in nothing}
+    facts.elsewhere = [x for x in facts.elsewhere if x[0] not in empty]
+    if err:
+        nothing = []                               # 로그의 오류 문장이 있으면 그 문장이 까닭이다
+    elif nothing:
+        err = nz.compiled_nothing_sentence(*nothing[0], len(nothing) - 1)
     reason = ""
     if facts.no_class:
         mod, n = facts.no_class[0]
         reason = no_class_sentence(mod, n, len(facts.no_class) - 1)
     return Verdict(bool(found or facts.no_class), err, reason, tuple(facts.no_class), tuple(facts.elsewhere),
-                   tuple(facts.unreadable))
+                   tuple(facts.unreadable), tuple(nothing))
 
 
 def _with_roots(files: list[str], roots: list[str]) -> list[tuple[str, str]]:

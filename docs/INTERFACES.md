@@ -16504,3 +16504,63 @@ compiled" is decided.
   「외 N건」 under one explanation). `report.json` holds 200 items at most; `upgrade/items.json` holds all.
 - Unchanged: `REMOVED_MODULE`, `RUNTIME_DEPENDENCY` and the other codes (one item per artifact). Poms under a folder
   name an item cannot carry still merge into one item without a file name.
+
+## v2.1z-ew — the as-is side is read from what the build did
+
+Contract of four rules for the as-is listing and the normalisation. Nothing changes for a project that has none of
+the shapes below: its listing, verdict, log lines and reports are the ones of v2.1z-eu.
+
+### Part A: the WARs a module's build wrote (`sbmig/analyze/packaged.py`)
+- For a module whose packaging is not `war`, `ear` or `pom`, every `*.war` file below `<module>/target/` is an artifact
+  of the module, at any depth. Not walked: the module's own `target/classes` and `target/test-classes`, a folder named
+  `WEB-INF`, symbolic links. Also taken: a WAR that an execution of the war plugin declares (goal `war`, a phase other
+  than `none`, no classifier, `outputDirectory` with `warName` / `finalName`) and that exists inside the tree. The
+  `since` rule of the listing applies. At most `WAR_SCAN_MAX` (8) files, sorted by path; the rest are named in a note.
+- Not read for the module, each with a note: a WAR byte-equal to the main artifact of a `war` module; a WAR that holds
+  a Maven descriptor (`META-INF/maven/<groupId>/<artifactId>/pom.properties`) of which none names the module (another
+  project's product); a WAR found only by the walk that is not a readable archive. A WAR the pom declares is not
+  checked for a descriptor, and an unreadable one stops the listing as an unreadable main artifact does.
+- These WARs are read first, then the module's own main artifact. `artifacts` lists every file read; none of them is a
+  `deliverable`; the first reader of an entry (kind and path) keeps it, so an EAR that packs the same WAR adds nothing.
+- One implementation (`module_reads`) serves `list_asis` and `index_result`. `module_archives` is unchanged.
+
+### Part B: "it compiled" also read from Maven's own lines (`sbmig/loop/normalize_step.py`)
+- `compiled_lines` reads `Compiling <N> source file(s) to <dir>` and `Compiling <N> source files with javac [...] to
+  <dir>` only inside a section `--- ...compiler...:<version>:compile (<id>) @ <artifactId> ---` (never `testCompile`).
+  An absolute `<dir>` must lie inside the build copy (POSIX and Windows spellings); a relative one is taken from the
+  module with that artifactId.
+- `compiled_nothing`: N > 0, no `.class` file in `<dir>`, the listing holds no class of the owning module, and no
+  other compile folder Maven logged for that module holds a class. Such a module joins the verdict's `no_class` also
+  when the pom-based check skipped it (source folder not read), and `Verdict.nothing` names it. A module whose classes
+  are in the listing or in another logged folder is never counted (a build may jar and delete a second output folder;
+  an annotation-processor-only execution writes no class). A module whose only sources are `package-info.java` gives
+  no fact.
+- With no error sentence in the log, `compile_error` of the listing is the fact sentence: ``module `<path>`: Maven
+  compiled <N> Java source(s) and left no class file``. The listing also carries `compile_nothing` (module, sources).
+  The normalisation takes the uncompiled way for it only when Maven logged the fact for the module being normalised;
+  a no-class fact that comes only from the pom-based check keeps the "unaccounted" refusal.
+- `[ERROR] error: <text>` inside a compiler `compile` section is a compile error whatever the text (before: only the
+  source-level sentences). A `..` segment in a forked javac's path is resolved in the first error.
+- Reports: both renderers tell the fact with the existing "produced no class file from its N Java source(s)" sentence,
+  never as "first error" (`handover.no_class_fact`).
+
+### Part C: the compiler setting (`sbmig/restructure/normalize.py`)
+- `<compileSourceRoots>`, `<includes>`, `<excludes>` written as text (comma-separated, trimmed, properties resolved)
+  are read like the child-element form, in `compiled_source_roots`, `compile_filters` and `find_reaches`.
+- Never silent. In the uncompiled way a classpath `.java` file of the module whose source is outside the module is
+  planned only when it lies under a source folder of a compiler setting the edit removes (a source moved by that folder
+  when the includes compile it, a resource when they leave it out). Otherwise the step is not tried:
+  ``the original build did not compile here, and its artifact holds <N> `.java` file(s) from `<folder>` without their
+  classes; sbmig does not read how `<pom>` compiles them, so it cannot tell sources from plain files; the module is
+  left as it is`` (Korean pattern in `sbmig/report/i18n.py`). A `<compileSourceRoots>` at plugin level is such a case.
+
+### Fixture
+`fixtures/projects/company-jar-exploded`: packaging `jar` with its own `finalName`, the compile execution with the
+source root as text, plugin-level `fork`, `default-compile` switched off, no `default-war`, an EAR pom without parent
+or dependency that packs the folder the web module's build fills. One included source does not compile on either JDK.
+
+### Known
+- A WAR without a Maven descriptor that another build left below a jar module's `target/` is read as the module's.
+- The raw `why` of the packaging check (journal, `sbmig.log`, `report.json`) says "first error:" before the fact.
+- The framework upgrade's module row keeps the as-is packaging (`jar`) for a module it sets to `war`.
+

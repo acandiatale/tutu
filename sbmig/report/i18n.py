@@ -2479,6 +2479,9 @@ _NORM_KIND_KO = {"class": "클래스", "resource": "리소스", "page": "웹 파
                  "deliverable": "산출물"}
 # 코드 표기 하나. 이름에 백틱이 있으면 normalize.cs가 더 긴 울타리로 감싼다
 _NORM_CS = r"(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)"
+# 컴파일하지 못한 까닭. 로그의 첫 오류이거나, 오류 없이 class 파일만 없었다는 문장(normalize.compiled_nothing_sentence)이다
+_NORM_CAUSE = (rf"(?:first error: (?P<e>{_NORM_CS}|``)|(?:module (?P<em>{_NORM_CS})|the project root): Maven compiled "
+               r"(?P<en>\d+) Java source\(s\) and left no class file(?: \(\+(?P<ek>\d+) more module\(s\)\))?)")
 _NORM_FROM = re.compile(rf"(?P<n>\d+) from (?P<a>{_NORM_CS})")
 _NORM_PLACE = re.compile(rf"(?P<a>{_NORM_CS}) \((?P<n>\d+)\)")
 _NORM_MORE = re.compile(r" \(\+(?P<n>\d+) more\)$")
@@ -2491,11 +2494,23 @@ def _norm_list_ko(text: str) -> str:
     return _NORM_MORE.sub(lambda m: f" 외 {m.group('n')}개", text)
 
 
-def _uncompiled_ko(err: str, n: str, k: str | None = None) -> str:
+def _norm_cause_ko(m: re.Match[str]) -> str:
+    """컴파일하지 못한 까닭을 문장의 괄호 안에 넣을 한국어로 만든다. ``m``은 ``_NORM_CAUSE``가 들어 있는 패턴의 결과다.
+    첫 오류는 원문 그대로 넣는다. 오류 없이 class 파일만 없었으면 모듈과 소스 수를 넣어 그 사실을 쓴다."""
+    if m.group("e"):
+        return f"첫 오류: {m.group('e')}"
+    where = f"모듈 {m.group('em')}" if m.group("em") else "프로젝트 최상위 폴더"
+    more = f", 다른 모듈 {m.group('ek')}개도 같습니다" if m.group("ek") else ""
+    return (f"{where}: Maven이 java 소스 {m.group('en')}개를 컴파일한다고 기록했지만 `.class` 파일이 하나도 만들어지지 "
+            f"않았습니다{more}")
+
+
+def _uncompiled_ko(m: re.Match[str]) -> str:
     """올린 프로젝트가 여기서 컴파일되지 않아 클래스 비교 없이 소스를 옮겼다는 문장을 만든다.
-    ``err``는 첫 오류, ``n``은 옮긴 소스 수, ``k``는 이제 산출물에 넣지 않는 소스 복사본 수다. ``k``가 없으면 그 말은 빠진다."""
+    ``m``에서 까닭과 옮긴 소스 수(``n``), 이제 산출물에 넣지 않는 소스 복사본 수(``k``)를 읽는다. ``k``가 없으면 그 말은 빠진다."""
+    k = m.group("k")
     held = f" 원래 산출물에 이 소스의 사본으로 들어 있던 `.java` 파일 {k}개는 이제 산출물에 넣지 않습니다." if k else ""
-    return (f"올린 프로젝트가 여기서 컴파일되지 않았습니다(첫 오류: {err}). 그래서 소스 파일 {n}개는 컴파일러의 소스 "
+    return (f"올린 프로젝트가 여기서 컴파일되지 않았습니다({_norm_cause_ko(m)}). 그래서 소스 파일 {m.group('n')}개는 컴파일러의 소스 "
             f"폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다.{held} 산출물의 다른 파일은 모두 같습니다.")
 
 
@@ -2503,15 +2518,15 @@ def uncompiled_text_ko(rec: dict) -> str:
     """「모듈 밖 폴더 정리」 절에 넣을, 원래 빌드가 컴파일되지 않아 소스 폴더 기준으로 옮겼다는 한국어 문장을 만든다.
     ``rec``은 정리 단계의 기록이다. 영어 문장을 만든 뒤 번역하고, 모양이 맞지 않으면 영어 문장을 그대로 반환한다."""
     from sbmig.restructure.normalize import uncompiled_text
-    m = re.match(rf"^The project as uploaded did not compile here \(first error: (?P<e>{_NORM_CS})\), so its "
+    m = re.match(rf"^The project as uploaded did not compile here \({_NORM_CAUSE}\), so its "
                  r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not "
                  r"compared(?:; the (?P<k>\d+) `\.java` file)?", uncompiled_text(rec))
-    return _uncompiled_ko(m.group("e"), m.group("n"), m.group("k")) if m else uncompiled_text(rec)
+    return _uncompiled_ko(m) if m else uncompiled_text(rec)
 
 
 def _norm_uncompiled_ko(m: re.Match[str]) -> str:
     """원래 빌드가 컴파일되지 않았다는 인수인계 줄을 한국어로 바꾼다. 옮긴 소스 이름이 있으면 뒤에 붙인다."""
-    text = _uncompiled_ko(m.group("e"), m.group("n"), m.group("k"))
+    text = _uncompiled_ko(m)
     return text + (f" 옮긴 소스: {_norm_list_ko(m.group('files'))}." if m.group("files") else "")
 
 
@@ -2616,11 +2631,12 @@ def _norm_why_ko(why: str) -> str:
         return f"모듈 밖 폴더를 쓰는 모듈이 둘 이상입니다({m.group('l')}). 한 번에 한 모듈만 옮깁니다"
     m = re.match(r"^the original build did not compile (?P<n>\d+) source file\(s\) on (?P<j>this JDK|JDK \d+): "
                  r"(?P<l>.+?)"
-                 r"(?:; first error: (?P<e>(?:`[^`]*`|``(?:[^`]|`(?!`))+``|```.+?```)))?; sbmig cannot tell what the artifact holds, so (?P<a>raise the "
+                 rf"(?:; (?P<why>{_NORM_CAUSE}))?; "
+                 r"sbmig cannot tell what the artifact holds, so (?P<a>raise the "
                  r"compiler's source / target to a level (?:this JDK|JDK \d+) compiles|make these sources compile on "
                  r"(?:this JDK|JDK \d+)), then run again$", why)
     if m:
-        err = f"(첫 오류: {m.group('e')})" if m.group("e") else ""
+        err = f"({_norm_cause_ko(m)})" if m.group("why") else ""
         # JDK 이름은 "이 JDK" 또는 "JDK(버전 8)"이다. 값 뒤에 받침에 따라 바뀌는 조사를 붙이지 않는다
         jdk = "이 JDK" if m.group("j") == "this JDK" else f"JDK(버전 {m.group('j')[4:]})"
         advice = (f"컴파일러의 source / target을 {jdk}에서 컴파일되는 수준으로 올린 뒤 다시 실행해 주세요"
@@ -2639,6 +2655,14 @@ def _norm_why_ko(why: str) -> str:
         return (f"소스 파일 {m.group('n')}개({_norm_list_ko(m.group('l'))})는 원래 산출물에 같은 이름의 클래스를 만들지 "
                 "않았습니다. 파일 안의 타입 이름이 파일 이름과 다르거나, sbmig가 읽지 못하는 방식으로 빌드가 빼는 파일일 수 "
                 "있습니다. 모듈은 올린 구조 그대로 두었습니다")
+    m = re.match(r"^the original build did not compile here, and its artifact holds (?P<n>\d+) `\.java` file\(s\) from "
+                 rf"(?P<l>.+?) without their classes; sbmig does not read how (?P<p>{_NORM_CS}) compiles them, so it "
+                 r"cannot tell sources from plain files; the module is left as it is$", why)
+    if m:
+        return (f"원래 빌드가 여기서 컴파일되지 않아 산출물에 폴더({_norm_list_ko(m.group('l'))})의 `.java` 파일 "
+                f"{m.group('n')}개가 클래스 없이 들어 있습니다. sbmig는 {m.group('p')} 파일이 이 소스를 어떻게 컴파일하는지 "
+                "읽지 못합니다. 그래서 컴파일할 소스인지 그대로 넣는 파일인지 알 수 없습니다. 모듈은 올린 구조 그대로 "
+                "두었습니다")
     m = re.match(r"^the upload was rebuilt here after its own build did not run on (?P<j>this JDK|JDK \d+)"
                  r"(?: \((?P<how>.+?)\))?; that build removed (?P<n>\d+) file\(s\) other build steps had put into the "
                  r"web application(?: \((?P<l>.+?)(?:, \+(?P<more>\d+) more)?\))?, so the as-is artifact is not the one "
@@ -4016,7 +4040,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
                 "그 폴더에 복사하지 않으니, 그 모듈을 계속 빌드한다면 이 파일을 그 모듈에 넣어 주세요. 산출물 안 "
                 f"경로와 올린 파일: {_norm_list_ko(m.group('files'))}."
                 + (" 전체 목록은 「모듈 밖 폴더 정리」 절에 있습니다." if m.group("full") else ""))),
-    (rf"^layout normalized: the project as uploaded did not compile here \(first error: (?P<e>{_NORM_CS})\), so its "
+    (rf"^layout normalized: the project as uploaded did not compile here \({_NORM_CAUSE}\), so its "
      r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not compared"
      r"(?:; the (?P<k>\d+) `\.java` file\(s\) the as-is artifact held as copies of them are not packaged any more)?"
      r"; every other file of the artifact is the same(?:; moved: (?P<files>.+))?$", _norm_uncompiled_ko),

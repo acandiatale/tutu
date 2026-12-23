@@ -223,6 +223,13 @@
   "role": "structure_review",
   "script": "12ae32cb1ec02d01"
  },
+ "company-jar-exploded/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
  "company-outside-exploded/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 0,

@@ -801,6 +801,20 @@ def asis_jdk_other(pc: Any) -> Optional[tuple[int, Optional[int]]]:
     return major, mig if isinstance(mig, int) else None
 
 
+def no_class_fact(why: str) -> Optional[dict[str, Any]]:
+    """클래스를 비교하지 않은 이유가 class 파일이 없다는 사실이면 {jdk, module, sources, more}를 반환한다. 아니면 None이다.
+    출력 폴더에서 본 사실과, Maven이 컴파일한다고 기록했지만 class 파일이 없었다는 사실이 있다.
+    두 보고서는 이 사실을 "첫 오류"로 쓰지 않고 모듈과 소스 수를 넣은 문장으로 쓴다."""
+    from sbmig.analyze import packaged
+    from sbmig.restructure.normalize import compiled_nothing_of
+    found = packaged.classes_no_class(why)
+    if found is not None:
+        return found
+    classes = packaged.classes_uncompared(why)
+    fact = compiled_nothing_of(classes[1]) if classes is not None else None
+    return {"jdk": classes[0], **fact} if classes is not None and fact is not None else None
+
+
 def packaged_examples(pc: Any, limit: int) -> list[Any]:
     """빠진 항목 가운데 예시를 고른다. 종류마다 하나씩 먼저 고르고, 남는 자리는 목록 순서대로 채운다."""
     rows = list(pc.missing or [])

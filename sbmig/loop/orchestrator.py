@@ -6143,14 +6143,20 @@ class Orchestrator:
                         asis["compile_error"] = verdict.error
                         if verdict.no_class:
                             asis["compile_no_class"] = [list(x) for x in verdict.no_class]
+                        if verdict.nothing:
+                            # Maven이 컴파일한다고 기록했지만 class 파일이 없던 모듈. 정규화가 이 모듈인지 확인한다
+                            asis["compile_nothing"] = [list(x) for x in verdict.nothing]
                         mig = self._asis_jdk.major if used and not home_taken else self._migration_major()
                         if rung_error and (not used or home_taken):
                             # 설정한 JDK도 컴파일하지 못했다. 두 JDK를 적고 첫 오류는 그 JDK의 것을 쓴다
                             asis["compile_jdk"] = f"{self._asis_jdk.major}, {mig}"
                             asis["compile_error"] = rung_verdict.error
                             asis.pop("compile_no_class", None)
+                            asis.pop("compile_nothing", None)
                             if rung_verdict.no_class:
                                 asis["compile_no_class"] = [list(x) for x in rung_verdict.no_class]
+                            if rung_verdict.nothing:
+                                asis["compile_nothing"] = [list(x) for x in rung_verdict.nothing]
                         else:
                             asis["compile_jdk"] = mig
                     elif verdict.elsewhere:

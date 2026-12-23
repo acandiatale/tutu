@@ -572,6 +572,32 @@ def _switched_off_defaults(plugin: Any) -> list[Any]:
             if _txt(_kid(ex, "id")) in ("default-compile", "default-testCompile") and _txt(_kid(ex, "phase")) == "none"]
 
 
+def _config_list(conf: Any, name: str, props: dict[str, str]) -> list[str]:
+    """컴파일러 설정에서 목록을 받는 요소(``name``)의 값을 쓰인 순서대로 반환한다.
+    하위 요소로 나열한 것과, 쉼표로 이은 글로 바로 쓴 것을 모두 읽는다. Maven은 둘을 같은 목록으로 받는다.
+    빈 목록이면 요소가 없거나 비어 있는 것이다.
+
+    The text form is resolved before it is split, as Maven does: a property may hold several values."""
+    el = _kid(conf, name)
+    kids = _kids(el)
+    if kids:
+        return [_txt(k) for k in kids]
+    # 요소 안의 주석 뒤에 글이 이어질 수 있어 주석을 뺀 글 전체를 읽는다
+    text = "" if el is None else "".join([el.text or ""] + [c.tail or "" for c in el])
+    return [x.strip() for x in resolve_text(text.strip(), props).split(",") if x.strip()]
+
+
+def _config_roots(conf: Any, props: dict[str, str]) -> list[str]:
+    """컴파일 실행의 ``<compileSourceRoots>``에 쓰인 소스 폴더를 반환한다. 빈 목록이면 따로 정하지 않은 것이다."""
+    return _config_list(conf, "compileSourceRoots", props)
+
+
+def _config_filters(conf: Any, props: dict[str, str]) -> tuple[list[str], list[str]]:
+    """컴파일러 설정의 ``<includes>``와 ``<excludes>`` 패턴을 반환한다. 빈 목록이면 그 설정이 없는 것이다."""
+    inc, exc = (_config_list(conf, name, props) for name in ("includes", "excludes"))
+    return [x for x in inc if x], [x for x in exc if x]
+
+
 def compiled_source_roots(root: Path, module: str, effective: dict[str, str] | None = None) -> list[str] | None:
     """모듈의 원래 빌드가 컴파일하는 소스 폴더를 프로젝트 기준 경로로 반환한다. pom을 읽지 못하면 None이다.
     ``<sourceDirectory>``(기본 ``src/main/java``, 기본 컴파일을 끈 모듈은 빼고), 컴파일 실행의
@@ -599,7 +625,7 @@ def compiled_source_roots(root: Path, module: str, effective: dict[str, str] | N
             for ex in _kids(_kid(pl, "executions"), "execution"):
                 if _txt(_kid(ex, "phase")) == "none" or _txt(_kid(ex, "id")) == "default-testCompile":
                     continue
-                roots = [_txt(r) for r in _kids(_kid(_kid(ex, "configuration"), "compileSourceRoots"))]
+                roots = _config_roots(_kid(ex, "configuration"), j.props)
                 for r in roots:
                     if r:
                         add(r)
@@ -858,7 +884,8 @@ def find_reaches(root_el: Any, j: _Judge, inputs: list[tuple[str, str]] | None =
         if aid == _COMPILER:
             for ex in execs:
                 conf = _kid(ex, "configuration")
-                roots = [_txt(r) for r in _kids(_kid(conf, "compileSourceRoots"))]
+                roots = _config_roots(conf, j.props)
+                inc, exc = _config_filters(conf, j.props)
                 outd = _txt(_kid(conf, "outputDirectory"))
                 bad = [r for r in roots if r and j.outside(r)] + ([outd] if outd and j.outside(outd) else [])
                 if bad:
@@ -868,8 +895,7 @@ def find_reaches(root_el: Any, j: _Judge, inputs: list[tuple[str, str]] | None =
                     did = f"compiled {src}{into}"
                     out.append(Reach(ex, "execution", f"{label}: {did}", pl, label=label, taken=[did],
                                      roots=[x for x in (j.rel(r) for r in roots if r) if x is not None],
-                                     includes=[_txt(x) for x in _kids(_kid(conf, "includes")) if _txt(x)],
-                                     excludes=[_txt(x) for x in _kids(_kid(conf, "excludes")) if _txt(x)]))
+                                     includes=inc, excludes=exc))
         elif aid == _ANTRUN:
             for ex in execs:
                 target = _ant_target(ex)
@@ -1322,15 +1348,47 @@ def uncompiled_record(files: Iterable[str], error: str, limit: int = 20, listing
     return rec
 
 
+# Maven이 컴파일한다고 기록했지만 class 파일이 남지 않은 모듈의 문장. 로그에 오류 문장이 없을 때 첫 오류 대신 쓴다
+_CS_RE = r"(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)"
+COMPILED_NOTHING = re.compile(rf"(?:module (?P<m>{_CS_RE})|the project root): Maven compiled (?P<n>\d+) Java "
+                              r"source\(s\) and left no class file(?: \(\+(?P<more>\d+) more module\(s\)\))?")
+
+
+def compiled_nothing_sentence(module: str, sources: int, more: int = 0) -> str:
+    """Maven이 소스를 컴파일한다고 기록했는데 class 파일이 하나도 남지 않은 모듈을 한 문장으로 쓴다.
+    오류를 출력하지 않고 실패한 컴파일에는 첫 오류가 없으므로, 보고서와 인수인계 줄이 그 대신 이 문장을 쓴다."""
+    where = f"module {cs(module)}" if module else "the project root"
+    return (f"{where}: Maven compiled {sources} Java source(s) and left no class file"
+            + (f" (+{more} more module(s))" if more else ""))
+
+
+def compiled_nothing_of(text: str) -> dict[str, Any] | None:
+    """``compiled_nothing_sentence``가 만든 문장이면 {module, sources, more}를 반환한다. 다른 글이면 None이다.
+    보고서가 이 문장을 컴파일 오류로 소개하지 않고 사실로 쓰려고 구분한다. 프로젝트 루트면 ``module``은 빈 문자열이다."""
+    m = COMPILED_NOTHING.fullmatch(str(text or "").strip())
+    if m is None:
+        return None
+    span = m.group("m") or ""
+    name = span.strip("`")
+    if span.startswith("``") and name.startswith(" ") and name.endswith(" "):
+        name = name[1:-1]                          # 이름이 백틱으로 시작하거나 끝나면 cs가 안쪽에 빈칸을 넣는다
+    return {"module": name, "sources": int(m.group("n")), "more": int(m.group("more") or 0)}
+
+
+def _first_error_text(error: str) -> str:
+    """문장의 괄호 안에 쓸 컴파일 실패의 까닭을 만든다. 로그의 오류는 첫 오류로, class 파일이 없다는 사실은 그대로 쓴다."""
+    if compiled_nothing_of(error) is not None:
+        return error
+    return f"first error: {cs(error if len(error) <= 160 else error[:157] + '...')}"
+
+
 def uncompiled_text(rec: dict[str, Any]) -> str:
     """컴파일하지 못한 소스를 옮긴 사실을 보고서 문장 하나로 만든다. 인수인계 줄도 이 문장으로 시작한다.
     산출물이 그 소스의 java 사본을 담고 있었으면 그 사본을 더는 넣지 않는다는 말을 덧붙인다."""
-    err = str(rec.get("error") or "")
-    short = err if len(err) <= 160 else err[:157] + "..."
     k = int(rec.get("copies") or 0)
     held = (f"; the {k} `.java` file(s) the as-is artifact held as copies of them are not packaged any more"
             if k else "")
-    return (f"The project as uploaded did not compile here (first error: {cs(short)}), so its "
+    return (f"The project as uploaded did not compile here ({_first_error_text(str(rec.get('error') or ''))}), so its "
             f"{int(rec.get('count') or 0)} source file(s) were moved by the compiler's source folder and its classes "
             f"were not compared{held}; every other file of the artifact is the same.")
 
@@ -1515,7 +1573,7 @@ def uncompiled_sources(java_files: Iterable[str], roots: Iterable[str], listing:
     return out
 
 
-def compile_filters(root: Path, module: str) -> tuple[list[str], list[str]]:
+def compile_filters(root: Path, module: str, effective: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """모듈의 컴파일러 플러그인이 컴파일할 파일을 고르는 includes / excludes 패턴을 모아 반환한다.
     일부러 컴파일하지 않는 소스를 "컴파일하지 못했다"고 세지 않게 하려는 것이다.
     패턴이 없거나 pom을 읽지 못하면 둘 다 빈 목록이고, 모든 소스를 컴파일 대상으로 본다."""
@@ -1524,6 +1582,7 @@ def compile_filters(root: Path, module: str) -> tuple[list[str], list[str]]:
         el = _parse((Path(root) / rel).read_bytes())
     except Exception:  # noqa: BLE001 - 읽지 못하면 거르는 설정이 없다고 본다
         return [], []
+    props = module_properties(Path(root), module, effective)
     inc: list[str] = []
     exc: list[str] = []
     for pl in _kids(_kid(_kid(el, "build"), "plugins"), "plugin"):
@@ -1533,8 +1592,9 @@ def compile_filters(root: Path, module: str) -> tuple[list[str], list[str]]:
                                                                                          "execution")
                                                if _txt(_kid(ex, "phase")) != "none"]
         for c in confs:
-            inc += [_txt(x) for x in _kids(_kid(c, "includes")) if _txt(x)]
-            exc += [_txt(x) for x in _kids(_kid(c, "excludes")) if _txt(x)]
+            more_inc, more_exc = _config_filters(c, props)
+            inc += more_inc
+            exc += more_exc
     return inc, exc
 
 
@@ -1619,7 +1679,7 @@ def compile_facts(root: Path, modules: Iterable[tuple[str, str]], listing: dict[
         roots = compiled_source_roots(Path(root), module, effective)
         if not roots:
             continue
-        inc, exc = compile_filters(Path(root), module)
+        inc, exc = compile_filters(Path(root), module, effective)
         count = 0
         seen = False
         for r in roots:
@@ -1654,6 +1714,30 @@ def compile_facts(root: Path, modules: Iterable[tuple[str, str]], listing: dict[
     return facts
 
 
+def artifact_ids(root: Path, modules: Iterable[str]) -> dict[str, str]:
+    """모듈 폴더마다 pom의 artifactId를 반환한다. 빌드 로그의 모듈 이름으로 폴더를 찾을 때 쓴다.
+    pom을 읽지 못한 모듈은 넣지 않는다."""
+    out: dict[str, str] = {}
+    for module in modules:
+        try:
+            el = _parse((Path(root) / module / "pom.xml").read_bytes())
+        except Exception:  # noqa: BLE001 - 읽지 못한 pom의 모듈은 이름을 모르는 것으로 둔다
+            continue
+        aid = _txt(_kid(el, "artifactId"))
+        if aid:
+            out[module] = aid
+    return out
+
+
+def only_package_info(root: Path, module: str, effective: dict[str, str] | None = None) -> bool:
+    """모듈의 소스 폴더에 있는 java 파일이 모두 ``package-info.java``면 True를 반환한다.
+    이런 파일은 컴파일에 성공해도 class 파일이 없을 수 있어, 컴파일하지 못한 것으로 세지 않는다.
+    소스 폴더를 정하지 못했거나 java 파일이 없으면 False다."""
+    names = {f.name for r in compiled_source_roots(Path(root), module, effective) or []
+             if (Path(root) / r).is_dir() for f in (Path(root) / r).rglob("*.java")}
+    return names == {"package-info.java"}
+
+
 def class_sources(listing: dict[str, Any], module: str) -> set[str]:
     """원래 산출물의 클래스가 어느 java 파일에서 나왔는지 모아 반환한다. 원래 빌드가 실제로 컴파일한 소스다.
     소스 폴더에 있는데 여기 없는 파일은 컴파일되지 않은 것으로 본다."""
@@ -1678,8 +1762,7 @@ def uncompiled_why(files: list[str], first_error: str, jdk: str = "this JDK") ->
     """원래 빌드가 컴파일 오류를 냈고 그 소스를 설명할 수 없어 정규화하지 않는 이유 한 줄을 만든다.
     줄에 들어가는 만큼 파일 이름을 넣고 수는 늘 쓴다. 소스 수준 오류일 때만 source / target을 말한다.
     ``jdk``는 원래 빌드를 실행한 JDK의 이름이다(``JDK 8``). JDK가 하나뿐인 실행은 ``this JDK``다."""
-    short = first_error if len(first_error) <= 160 else first_error[:157] + "..."
-    err = f"; first error: {cs(short)}" if short else ""
+    err = f"; {_first_error_text(first_error)}" if first_error else ""
     advice = (f"raise the compiler's source / target to a level {jdk} compiles, then run again"
               if _SOURCE_LEVEL.search(first_error or "") else f"make these sources compile on {jdk}, then run again")
     return _named(f"the original build did not compile {len(files)} source file(s) on {jdk}: ",
@@ -1727,6 +1810,36 @@ def unaccounted_why(files: list[str], roots: list[str], listing: dict[str, Any],
     return _named(f"{len(files)} source file(s) produced no class of their own name in the original artifact (",
                   files, "): a file whose types have other names, or a file the build leaves out in a way sbmig does "
                   "not read; the module is left as it is", LINE_LIMIT - 130)
+
+
+def unread_compile(listing: dict[str, Any], module: str, stopped_roots: Iterable[str],
+                   loose: Iterable[str] = ()) -> tuple[list[str], int]:
+    """컴파일하지 못한 빌드의 산출물이 담은 java 파일 가운데, 지울 컴파일 설정의 소스 폴더에 없는 것을 찾는다.
+    그 파일이 든 소스 폴더(파일이 많은 순서)와 파일 수를 반환한다. 이런 파일은 pom이 sbmig가 읽지 못하는 방식으로
+    컴파일하는 소스일 수 있다. 클래스가 없다고 리소스로 옮기면 소스를 잃으므로, 하나라도 있으면 정규화하지 않는다.
+    수가 0이면 모든 java 파일을 옮길 곳을 컴파일 설정으로 정할 수 있다. 모듈 안의 파일은 옮기지 않으므로 세지 않는다."""
+    roots = [r for r in stopped_roots if r is not None]
+    folders: dict[str, set[str]] = {}
+    for r in java_split(listing, loose)[1]:
+        src = _safe_rel(str(r.get("source") or ""))
+        if src is None or str(r.get("module") or "") != module or _inside(src, module):
+            continue
+        if not any(_inside(src, x) for x in roots):
+            folders.setdefault(_strip_tail(src, str(r.get("path") or "")), set()).add(src)
+    names = sorted(folders, key=lambda f: (-len(folders[f]), f))
+    return names, len(set().union(*folders.values()))
+
+
+def unread_compile_why(pom: str, folders: list[str], n: int) -> str:
+    """산출물이 담은 java 파일을 pom이 어떻게 컴파일하는지 읽지 못해 정규화하지 않는 이유 한 줄을 만든다."""
+    why = ""
+    for k in (3, 2, 1):                            # 폴더 이름이 길면 보여 주는 수를 줄인다
+        why = (f"the original build did not compile here, and its artifact holds {n} `.java` file(s) from "
+               f"{_spans([f or '.' for f in folders], k)} without their classes; sbmig does not read how {cs(pom)} "
+               "compiles them, so it cannot tell sources from plain files; the module is left as it is")
+        if len(why) <= LINE_LIMIT - 130:
+            break
+    return why
 
 
 # ------------------------------------------------------------------ 남은 파일과 Ant

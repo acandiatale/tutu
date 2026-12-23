@@ -3914,7 +3914,7 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
 
     Built from `RunReport.packaging` only; never words the run as failed (the check is not a verdict).
     Contract: docs/INTERFACES.md "v2.1z-cv"."""
-    from .handover import PACKAGING_FLAG, asis_jdk_other, packaged_kinds, packaged_missing_counts
+    from .handover import PACKAGING_FLAG, asis_jdk_other, no_class_fact, packaged_kinds, packaged_missing_counts
     pc = getattr(r, "packaging", None)
     if pc is None:
         return []
@@ -3928,7 +3928,7 @@ def packaging_lines(r: RunReport, lang: str = "en") -> list[str]:
     elif other is not None:
         jdk = ["- " + tr(lang, "The as-is build ran on JDK {n} (`build.asis_java_home`).", n=other[0]), ""]
     classes = packaged.classes_uncompared(str(pc.why or ""))
-    no_class = packaged.classes_no_class(str(pc.why or ""))
+    no_class = no_class_fact(str(pc.why or ""))
     elsewhere = packaged.classes_elsewhere(str(pc.why or ""))
     cls: list[str] = []
     if no_class is not None:

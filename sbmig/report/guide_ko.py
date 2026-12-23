@@ -42,6 +42,7 @@ from .handover import (
     asis_jdk_other,
     is_jsp_jakarta_note,
     jsp_jakarta_counts,
+    no_class_fact,
     packaged_kinds,
     packaged_missing_counts,
     packaging_missing,
@@ -2800,7 +2801,7 @@ def classes_ko(pc: Any) -> str:
     """원래 빌드가 컴파일하지 못해 클래스를 비교하지 않았으면 그 사실을 문장으로 만든다. 아니면 빈 문자열을 반환한다.
     설정한 JDK도 컴파일하지 못했으면 두 JDK를 적고 첫 오류는 그 JDK의 것을 쓴다. 서버 설정 이름은 쓰지 않는다."""
     why = str(getattr(pc, "why", "") or "")
-    nc = packaged.classes_no_class(why)
+    nc = no_class_fact(why)
     if nc is not None:
         # 출력 폴더에 class 파일이 없다. 오류 문장이 아니라 그 사실을 쓴다
         jdks = [j.strip() for j in nc["jdk"].split(",")]

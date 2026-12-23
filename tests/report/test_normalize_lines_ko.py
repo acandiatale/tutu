@@ -111,6 +111,13 @@ def normalize_lines() -> list[str]:
         {"outdated_deleted": {"count": 7, "names": ["WEB-INF/lib/a.jar", "WEB-INF/lib/b.jar"]},
          "adjustments": [{"kind": "unpinned", "plugin": "org.apache.maven.plugins:maven-war-plugin", "version": "2.2"},
                          {"kind": "skipped", "plugin": "org.example:x-maven-plugin", "version": "1"}]}, "JDK 21")))
+    # v2.1z-ew: Maven compiled and left no class file, without an error; sources whose compiler setting was not read
+    for more in (0, 2):
+        fact = nz.compiled_nothing_sentence("APP/WEB", 156, more)
+        lines.append(nz.uncompiled_line(dict(nz.uncompiled_record(["DEV/src/a/C.java"], fact), copies=1)))
+        lines.append(nz.refused_line("APP/WEB", nz.uncompiled_why(["DEV/src/a/C.java"], fact, "JDK 21")))
+    lines.append(nz.uncompiled_line(nz.uncompiled_record(["src/a/C.java"], nz.compiled_nothing_sentence("", 3))))
+    lines.append(nz.refused_line("APP/WEB", nz.unread_compile_why("APP/WEB/pom.xml", ["DEV/src", "DEV/gen"], 156)))
     return lines
 
 
@@ -283,3 +290,23 @@ def test_the_section_says_once_that_the_classes_were_not_compared_in_both_langua
                                                          "(새로 들어간 파일은 없습니다).")
     assert not [x for x in rest if "클래스는 내용까지 비교했고" in x]
     assert rest[:opening] + rest[opening + 1:] == rest_before[:opening] + rest_before[opening + 1:]
+
+
+def test_a_compile_that_left_no_class_is_told_as_a_fact_in_both_languages():
+    fact = nz.compiled_nothing_sentence("APP/WEB", 156)
+    rec = record()
+    rec.removals = rec.removals + [nz.uncompiled_record(["DEV/src/a/C.java"], fact)]
+    report = RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                       layout_normalization=rec)
+    en = next(x for x in normalization_lines(report, "en") if "did not compile here" in x)
+    assert en.startswith("The project as uploaded did not compile here (module `APP/WEB`: Maven compiled 156 Java "
+                         "source(s) and left no class file), so its 1 source file(s) were moved")
+    ko = next(x for x in special_lines(report) if "여기서 컴파일되지 않았습니다" in x)
+    assert ko.startswith("올린 프로젝트가 여기서 컴파일되지 않았습니다(모듈 `APP/WEB`: Maven이 java 소스 156개를 "
+                         "컴파일한다고 기록했지만 `.class` 파일이 하나도 만들어지지 않았습니다). 그래서 소스 파일 1개는")
+    assert "first error" not in en and "첫 오류" not in ko
+    refused = tr_line("ko", nz.refused_line("APP/WEB", nz.unread_compile_why("APP/WEB/pom.xml", ["DEV/src"], 156)))
+    assert refused == ("`APP/WEB` 모듈은 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들은 옮기지 않았습니다. 원래 "
+                       "빌드가 여기서 컴파일되지 않아 산출물에 폴더(`DEV/src`)의 `.java` 파일 156개가 클래스 없이 들어 "
+                       "있습니다. sbmig는 `APP/WEB/pom.xml` 파일이 이 소스를 어떻게 컴파일하는지 읽지 못합니다. 그래서 "
+                       "컴파일할 소스인지 그대로 넣는 파일인지 알 수 없습니다. 모듈은 올린 구조 그대로 두었습니다.")

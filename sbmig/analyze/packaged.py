@@ -22,6 +22,7 @@ says nothing. A jar of resources only that a build task made is therefore counte
 """
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import io
 import json
@@ -117,6 +118,11 @@ WEB_PREFIXES = ("META-INF/resources/", "static/", "public/", "resources/")
 JSP_EXT = (".jsp", ".jspx", ".jspf", ".tag", ".tagx")
 _PRUNE = frozenset({".git", ".svn", ".hg", ".idea", "node_modules", "__pycache__"})
 _MAX_WALK = 200_000
+WAR_SCAN_MAX = 8                          # packaging이 war가 아닌 모듈 하나에서 읽는 WAR 수의 상한
+_DESCRIPTOR_MAX = 32                      # WAR 하나에서 여는 pom.properties 수의 상한
+_DESCRIPTOR_BYTES = 64 * 1024             # 이보다 큰 pom.properties는 읽지 않는다
+_POM_PROPERTIES = re.compile(r"^META-INF/maven/([^/]+)/([^/]+)/pom\.properties$")
+_WAR_NAMED_MAX = 20                       # 상한을 넘어 읽지 않은 WAR 가운데 메모에 이름을 적는 수
 _CHUNK = 64 * 1024
 _EOCD = b"PK\x05\x06"
 
@@ -494,6 +500,7 @@ class ModuleInfo:
     packaging: str
     final_name: str = ""     # <build><finalName>. 속성을 풀지 못하면 빈 값이다
     declared: tuple[str, ...] = ()   # 패키징 플러그인 실행이 주 산출물을 target 밖에 쓰는 자리(트리 기준 파일 경로)
+    war_declared: tuple[str, ...] = ()   # packaging이 war, ear, pom이 아닌 모듈에서 war 플러그인 실행이 WAR를 쓰는 자리
 
 
 _PROP_RE = re.compile(r"\$\{([^}]+)\}")
@@ -512,15 +519,19 @@ def _resolve(text: str, props: dict[str, str]) -> str:
     return text
 
 
-def declared_outputs(r: Any, mdir: str, packaging: str, props: dict[str, str], final_name: str) -> tuple[str, ...]:
+def declared_outputs(r: Any, mdir: str, packaging: str, props: dict[str, str], final_name: str,
+                     *, lifecycle: bool = True) -> tuple[str, ...]:
     """모듈의 패키징 플러그인 실행이 주 산출물을 쓰는 자리를 트리 기준 파일 경로로 반환한다.
     ``outputDirectory``를 적은 실행만 본다. 꺼진 실행, classifier를 붙인 실행, 풀지 못한 값, 트리 밖은 뺀다.
+    ``lifecycle``이 False이면 Maven이 스스로 돌리는 기본 실행이 없는 모듈이라서 goal을 적은 실행만 본다.
 
     Maven writes the main artifact of a module whose packaging plugin execution sets `outputDirectory` (and
     `warName` / `finalName`) to that folder, not to `target/`; the artifact is read where the build put it
     (an exploded-WAR build that packs `${work}/ear/<name>.war` for an EAR). Plugin-level configuration applies to
     every execution; an execution's own value wins. `${basedir}` is the module folder, `${project.build.directory}`
-    its `target`."""
+    its `target`. `lifecycle=False` asks for another packaging's plugin (a `jar` module whose pom runs
+    `maven-war-plugin:war` itself): Maven binds no `default-war` there, so only an execution that names the goal
+    writes a WAR."""
     spec = _PACKAGER.get(packaging)
     if spec is None:
         return ()
@@ -539,12 +550,12 @@ def declared_outputs(r: Any, mdir: str, packaging: str, props: dict[str, str], f
                                                        is not None else [])}
         execs = _kids(_kid(pl, "executions"), "execution")
         runs: list[dict[str, str]] = []
-        if not any(_txt(_kid(ex, "id")) == f"default-{goal}" for ex in execs):
+        if lifecycle and not any(_txt(_kid(ex, "id")) == f"default-{goal}" for ex in execs):
             runs.append(dict(pconf))                       # 기본 실행은 플러그인 수준 설정으로 돈다
         for ex in execs:
             eid, phase = _txt(_kid(ex, "id")), _txt(_kid(ex, "phase"))
             goals = [_txt(g) for g in _kids(_kid(ex, "goals"), "goal")]
-            if phase == "none" or (eid != f"default-{goal}" and goal not in goals):
+            if phase == "none" or (goal not in goals and not (lifecycle and eid == f"default-{goal}")):
                 continue
             conf = _kid(ex, "configuration")
             runs.append({**pconf, **{_local(c.tag): _txt(c) for c in list(conf if conf is not None else [])}})
@@ -596,8 +607,16 @@ def module_infos(root: Path, pom_paths: Iterable[str]) -> list[ModuleInfo]:
         except Exception as e:  # noqa: BLE001 - 정하지 못하면 target만 본다
             log.debug("packaging: output folders of %s not read: %s", rel, e)
             declared = ()
+        war_declared: tuple[str, ...] = ()
+        if packaging not in PACKAGING_EXT:
+            try:
+                war_declared = declared_outputs(r, posixpath.dirname(rel), "war", props, fn or f"{aid}-{ver}",
+                                                lifecycle=False)
+            except Exception as e:  # noqa: BLE001 - 정하지 못하면 target 아래에서 찾은 WAR만 본다
+                log.debug("packaging: WAR folders of %s not read: %s", rel, e)
         out.append(ModuleInfo(dir=posixpath.dirname(rel), group_id=gid, artifact_id=aid, version=ver,
-                              packaging=packaging, final_name=fn, declared=declared))
+                              packaging=packaging, final_name=fn, declared=declared,
+                              war_declared=war_declared))
     return out
 
 
@@ -676,6 +695,157 @@ def _declared_main(root: Path, mod: ModuleInfo, since: float | None, notes: list
         notes.append(f"{mod.dir or '.'}: main artifact not decided among {', '.join(mod.declared)}")
         return None
     return found[0] if found else None
+
+
+def _build_wars(root: Path, mod: ModuleInfo, since: float | None, notes: list[str]) -> list[Path]:
+    """packaging이 war가 아닌 모듈에서 빌드가 만든 WAR를 모두 찾아 경로순으로 반환한다.
+    이런 모듈은 Maven이 빈 jar만 만들고 실제 내용은 플러그인 실행이 만든 WAR에 들어 있을 수 있어서 따로 찾는다.
+    ``target/classes``와 ``target/test-classes``의 WAR는 리소스나 테스트 파일이라서 찾지 않는다.
+    빈 목록이면 WAR를 만들지 않는 모듈이고, packaging이 war, ear, pom인 모듈도 언제나 빈 목록이다.
+
+    Two places: every `*.war` regular file under `target/` at any depth (no symlink followed, no folder named
+    `WEB-INF` entered, nor the module's own `target/classes` and `target/test-classes`: a WAR there is a file of
+    the jar or of the tests, and a deliberately broken one must not stop the listing), and the files `war_declared`
+    names. Only a file with the extension is looked at on disk,
+    so the walk stays one directory listing per folder. `since` as in `module_archives`."""
+    if mod.packaging in PACKAGING_EXT:
+        return []
+    base = Path(root)
+    found: dict[str, Path] = {}
+    tdir = base / mod.dir / "target"
+    if not tdir.is_symlink():
+        for d, dirs, files in os.walk(tdir):
+            top = Path(d) == tdir
+            dirs[:] = [x for x in dirs if x != "WEB-INF" and not (top and x in ("classes", "test-classes"))]
+            for f in files:
+                if f.lower().endswith(".war"):
+                    p = Path(d) / f
+                    found[p.relative_to(base).as_posix()] = p
+    for rel in mod.war_declared:
+        found.setdefault(rel, base / rel)
+    out: list[Path] = []
+    for rel, p in sorted(found.items()):
+        try:
+            if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(base.resolve()):
+                continue
+            if since is not None and p.stat().st_mtime < since - 2.0:
+                notes.append(f"{rel}: older than the last build, not read")
+                continue
+        except OSError:
+            continue
+        out.append(p)
+    return out
+
+
+def _same_file_content(a: Path, b: Path) -> bool:
+    """두 파일의 내용이 바이트까지 같으면 True를 반환한다. 읽지 못하면 다른 파일로 본다."""
+    try:
+        return filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def _maven_owners(zf: zipfile.ZipFile, mod: ModuleInfo) -> list[tuple[str, str]]:
+    """WAR 안의 pom.properties에서 (groupId, artifactId)를 읽어 반환한다. 어느 프로젝트가 만든 WAR인지 알 수 있다.
+    빈 목록이면 pom.properties가 없거나 읽을 수 없어서 누가 만들었는지 모르는 WAR다.
+
+    Names first, then only those small entries: at most `_DESCRIPTOR_MAX` of them (the ones at the module's own
+    coordinates before the others) and `_DESCRIPTOR_BYTES` of each, counted on the bytes really read."""
+    found = [(m.group(1), m.group(2), i) for i in zf.infolist() if (m := _POM_PROPERTIES.match(i.filename))]
+    found.sort(key=lambda x: (x[1] != mod.artifact_id, x[0] != mod.group_id))
+    out: list[tuple[str, str]] = []
+    for _g, _a, info in found[:_DESCRIPTOR_MAX]:
+        try:
+            with zf.open(info) as f:
+                data = f.read(_DESCRIPTOR_BYTES + 1)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 pom.properties는 없는 것으로 본다
+            log.debug("packaging: %s not read: %s", info.filename, e)
+            continue
+        if len(data) > _DESCRIPTOR_BYTES:
+            continue
+        pairs = [ln.partition("=") for ln in data.decode("latin-1").splitlines() if not ln.lstrip().startswith(("#", "!"))]
+        props = {k.strip(): v.strip() for k, _eq, v in pairs}
+        if props.get("groupId") and props.get("artifactId"):
+            out.append((props["groupId"], props["artifactId"]))
+    return out
+
+
+def _war_skip_reason(path: Path, mod: ModuleInfo, caps: Caps) -> str:
+    """``target/`` 아래에서 찾은 WAR를 이 모듈의 산출물로 읽으면 안 되는 이유를 반환한다. 빈 문자열이면 읽는다.
+    압축 파일로 열 수 없는 파일과 다른 프로젝트가 만든 WAR가 그렇다. 이유가 있으면 메모만 남기고 목록은 계속 만든다.
+
+    Another project's: the WAR holds Maven descriptors and none names the module's own `groupId:artifactId`. A
+    coordinate of the module that is still a `${…}` expression cannot be compared and counts as equal."""
+    try:
+        with open(path, "rb") as fp, _open_zip(fp, os.fstat(fp.fileno()).st_size, caps, path.name) as zf:
+            owners = _maven_owners(zf, mod)
+    except (ArchiveError, OSError) as e:
+        return f"not read as an archive ({str(e) if isinstance(e, ArchiveError) else type(e).__name__})"
+
+    def same(own: str, other: str) -> bool:
+        return not own or "${" in own or own == other
+
+    if not owners or any(same(mod.group_id, g) and same(mod.artifact_id, a) for g, a in owners):
+        return ""
+    return f"built by another project ({', '.join(f'{g}:{a}' for g, a in owners[:3])}), not read"
+
+
+@dataclass
+class ModuleReads:
+    """모듈 하나에서 읽을 산출물과 이름만 남길 산출물을 담는 클래스."""
+    mod: ModuleInfo
+    files: list[Path]         # 읽을 순서대로. 빌드가 만든 WAR가 먼저고 packaging의 주 산출물이 마지막이다
+    others: list[Path]        # 읽지 않고 이름만 남기는 산출물
+    notes: list[str]
+
+
+def module_reads(root: Path, modules: Iterable[ModuleInfo], caps: Caps,
+                 since_of: Callable[[ModuleInfo], float | None] | None = None) -> list[ModuleReads]:
+    """모듈마다 읽을 산출물을 정해 받은 순서대로 반환한다. 변환 전 목록과 결과 목록이 같은 규칙으로 읽도록 함께 쓴다.
+    packaging이 war가 아닌 모듈의 빌드가 만든 WAR를 먼저 읽는다. 그래야 그 WAR의 파일이 EAR가 아니라 만든 모듈의 것으로 남는다.
+    ``target/`` 아래에서 찾았을 뿐인 WAR는 열 수 없거나 다른 프로젝트가 만든 것이면 메모만 남기고 읽지 않는다.
+    ``since_of``는 모듈마다 마지막 빌드를 시작한 시각을 알려 준다. 없으면 파일 시각을 보지 않는다.
+
+    At most `WAR_SCAN_MAX` such WARs per module; the rest are named in a note. None of them is among `others`. A WAR
+    with the same bytes as the main artifact of a `war` module is a copy the build put there (a distribution module):
+    it is left as it was, so the entries stay with the module that built it. A WAR only the walk found is also left
+    as it was, with a note, when `_war_skip_reason` gives one. A WAR the pom declares (`war_declared`) is the
+    module's by its pom: it is read without that question, and an unreadable one raises `ArchiveError` in the
+    caller, as an unreadable declared main artifact does."""
+    plans: list[ModuleReads] = []
+    wars_of: list[list[Path]] = []
+    built: list[Path] = []                                  # packaging이 war인 모듈의 주 산출물
+    for mod in modules:
+        since = since_of(mod) if since_of is not None else None
+        main, others, notes = module_archives(root, mod, since)
+        war_notes: list[str] = []
+        wars_of.append(_build_wars(root, mod, since, war_notes))
+        notes += [n for n in war_notes if n not in notes]
+        if mod.packaging == "war" and main is not None:
+            built.append(main)
+        plans.append(ModuleReads(mod, [main] if main is not None else [], others, notes))
+    for plan, found in zip(plans, wars_of):
+        candidates = [w for w in found if not any(_same_file_content(w, b) for b in built)]
+        wars: list[Path] = []
+        over: list[Path] = []
+        for w in candidates:
+            if len(wars) >= WAR_SCAN_MAX:
+                over.append(w)                              # 상한을 채운 뒤에는 열어 보지 않는다
+                continue
+            rel = _art_rel(root, plan.mod, w)
+            why = "" if rel in plan.mod.war_declared else _war_skip_reason(w, plan.mod, caps)
+            if why:
+                plan.notes.append(f"{rel}: {why}")
+            else:
+                wars.append(w)
+        plan.others = [o for o in plan.others if o not in wars and o not in over]
+        rest = [_art_rel(root, plan.mod, w) for w in over]
+        if rest:
+            more = f" and {len(rest) - _WAR_NAMED_MAX} more" if len(rest) > _WAR_NAMED_MAX else ""
+            plan.notes.append(f"{plan.mod.dir or '.'}: {len(wars) + len(rest)} WAR files, {len(rest)} not read (at most "
+                              f"{WAR_SCAN_MAX} per module): {', '.join(rest[:_WAR_NAMED_MAX])}{more}")
+        plan.files = wars + plan.files
+    return plans
 
 
 # ------------------------------------------------------------------ 산출물 읽기
@@ -1136,7 +1306,7 @@ class ProjectFiles:
 
 def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps: Caps,
               class_roots: dict[str, list[str]] | None = None) -> dict[str, Any]:
-    """빌드한 복사본에서 모듈마다 주 산출물을 읽어 변환 전 목록을 반환한다. ``asis-artifacts.json``의 내용이다.
+    """빌드한 복사본에서 모듈마다 산출물을 읽어 변환 전 목록을 반환한다. ``asis-artifacts.json``의 내용이다.
     산출물을 하나도 찾지 못하거나 읽지 못하면 ArchiveError를 던진다.
 
     Shape: {"artifacts": [module-relative paths], "entries": [{kind, path, artifact, module, size, sha256,
@@ -1145,7 +1315,8 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     the layout normalisation) when there are any, and "lib_files" (rows of kind `lib`: a jar under a WAR's
     `WEB-INF/lib` whose bytes equal a project file, with that file as `source`; also never compared by `compare`). Entries are de-duplicated by (kind,
     path), first artifact wins (modules in path order, EAR modules last, so an entry an EAR repeats is
-    attributed to the module that built it). Deliverables carry no hash. `class_roots` (module folder -> the source
+    attributed to the module that built it; within a module the WARs its build wrote come before the packaging's own
+    artifact, `module_reads`). Deliverables carry no hash. `class_roots` (module folder -> the source
     folders its as-is build compiles) decides between several sources of one class: exactly one under those
     folders is the source, otherwise none is named; a module without roots keeps the first by name."""
     own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
@@ -1159,21 +1330,19 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     by_item_module: list[tuple[Item, str]] = []
     lib_module: list[tuple[tuple[str, str, int, str], str]] = []
     # EAR 모듈은 마지막에 읽는다. 같은 파일이면 그 파일을 만든 WAR, jar 모듈의 것으로 남는다
-    for mod in sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)):
-        main, others, notes = module_archives(root, mod)
-        listing.notes += notes
-        for o in others:
+    for plan in module_reads(root, sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)), caps):
+        mod = plan.mod
+        listing.notes += plan.notes
+        for o in plan.others:
             deliverables.append((o.name, mod.dir, f"{mod.dir}/target/{o.name}".lstrip("/")))
-        if main is None:
-            continue
-        rel = _art_rel(root, mod, main)
-        artifacts.append(rel)
-        start = len(listing.items)
-        lib_start = len(listing.lib_copies)
-        _Scanner(caps, own_keys, project_jar_hashes, listing,
-                 project_class=lambda n: bool(project.java_source(n))).scan_file(main, main.name)
-        by_item_module += [(it, mod.dir) for it in listing.items[start:]]
-        lib_module += [(x, mod.dir) for x in listing.lib_copies[lib_start:]]
+        for art in plan.files:
+            artifacts.append(_art_rel(root, mod, art))
+            start = len(listing.items)
+            lib_start = len(listing.lib_copies)
+            _Scanner(caps, own_keys, project_jar_hashes, listing,
+                     project_class=lambda n: bool(project.java_source(n))).scan_file(art, art.name)
+            by_item_module += [(it, mod.dir) for it in listing.items[start:]]
+            lib_module += [(x, mod.dir) for x in listing.lib_copies[lib_start:]]
     if not artifacts and not deliverables:
         raise ArchiveError("the as-is build left no artifact in any module's target/")
     needed = {it.size for it, _m in by_item_module if it.sha256}
@@ -1306,28 +1475,27 @@ class ResultIndex:
 
 def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
                  since: dict[str, float] | None = None, project: ProjectFiles | None = None) -> ResultIndex:
-    """결과 트리의 모듈마다 주 산출물을 읽어 조회용 목록을 반환한다. 읽지 못한 산출물이 있으면 ArchiveError를 던진다.
+    """결과 트리의 모듈마다 산출물을 읽어 조회용 목록을 반환한다. 읽지 못한 산출물이 있으면 ArchiveError를 던진다.
     ``since``는 {빌드 대상 폴더: 마지막 빌드를 시작한 시각}이다. 그보다 오래된 산출물은 이번 빌드의 것이 아니라서 뺀다.
 
     A module belongs to the longest target folder that holds it ("" = the root holds every module)."""
     idx = ResultIndex()
     listing = Listing()
     own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
-    for mod in sorted(modules, key=lambda m: m.dir):
-        t = None
-        if since:
-            owners = [k for k in since if k in ("", ".") or mod.dir == k or mod.dir.startswith(k.rstrip("/") + "/")]
-            t = since[max(owners, key=len)] if owners else None
-        main, others, notes = module_archives(root, mod, since=t)
-        idx.notes += notes
-        idx.deliverables.update(o.name for o in others)
-        if main is None:
-            continue
-        idx.deliverables.add(main.name)
-        idx.artifacts.append(_art_rel(root, mod, main))
-        _Scanner(caps, own_keys, set(), listing,
-                 project_class=(lambda n: bool(project.java_source(n))) if project is not None else None
-                 ).scan_file(main, main.name)
+
+    def started(mod: ModuleInfo) -> float | None:
+        owners = [k for k in since or {} if k in ("", ".") or mod.dir == k or mod.dir.startswith(k.rstrip("/") + "/")]
+        return since[max(owners, key=len)] if since and owners else None
+
+    for plan in module_reads(root, sorted(modules, key=lambda m: m.dir), caps, started):
+        idx.notes += plan.notes
+        # 읽은 산출물의 이름도 넣는다. 변환 전에는 이름만 남긴 산출물이 결과에서는 주 산출물일 수 있다
+        idx.deliverables.update(p.name for p in plan.others + plan.files)
+        for art in plan.files:
+            idx.artifacts.append(_art_rel(root, plan.mod, art))
+            _Scanner(caps, own_keys, set(), listing,
+                     project_class=(lambda n: bool(project.java_source(n))) if project is not None else None
+                     ).scan_file(art, art.name)
     for it in listing.items:
         if it.role == "cp":
             idx.cp_items.append((it.path, it.sha256))

@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Builds an exploded WAR from the JDeveloper-style workspace in ../../DEV, then packs it for the EAR. The
+       packaging is jar: the lifecycle writes an empty jar beside the WAR. The build server put DEV/lib on the
+       compiler's classpath; this pom does not, so the sources do not compile here. -->
+  <groupId>com.example.shop</groupId><artifactId>shop-web</artifactId><version>1.0.0</version><packaging>jar</packaging>
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <spring.version>5.3.39</spring.version>
+    <EX_ENCODING>UTF-8</EX_ENCODING>
+    <EX_JAVA_VERSION>1.7</EX_JAVA_VERSION>
+    <EX_DEV>${basedir}/../../DEV</EX_DEV>
+    <EX_SRC>${EX_DEV}/src</EX_SRC>
+    <EX_WEBCONTENTS>${EX_DEV}/public_html</EX_WEBCONTENTS>
+    <EX_TARGET>${project.build.directory}</EX_TARGET>
+    <EX_WEB>${EX_TARGET}/exploded</EX_WEB>
+    <EX_EAR>${EX_TARGET}/ear</EX_EAR>
+    <EX_WEB_INF>WEB-INF</EX_WEB_INF>
+    <EX_META_INF>META-INF</EX_META_INF>
+  </properties>
+  <build>
+    <finalName>shop-app</finalName>
+    <plugins>
+      <plugin>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.0.0</version>
+        <executions>
+          <execution>
+            <?m2e execute onConfiguration,onIncremental?>
+            <id>prepare-exploded</id>
+            <phase>initialize</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <echo message="preparing ${EX_WEB}"/>
+                <mkdir dir="${EX_WEB}/${EX_META_INF}"/>
+                <mkdir dir="${EX_WEB}/style"/>
+                <mkdir dir="${EX_WEB}/style2"/>
+                <mkdir dir="${EX_WEB}/${EX_WEB_INF}"/>
+                <mkdir dir="${EX_EAR}"/>
+                <!-- descriptors and libraries of the web application -->
+                <copy todir="${EX_WEB}/${EX_WEB_INF}" overwrite="true">
+                  <fileset dir="${EX_WEBCONTENTS}/${EX_WEB_INF}">
+                    <include name="lib/**"/>
+                    <include name="springmvc/**"/>
+                    <include name="dispatcher-servlet.xml"/>
+                    <include name="jboss-web.xml"/>
+                    <include name="web.xml"/>
+                    <include name="order-servlet.xml"/>
+                    <include name="shop_scheduler.xml"/>
+                  </fileset>
+                </copy>
+                <!-- <copy todir="${EX_WEB}/${EX_WEB_INF}/classes"><fileset dir="${EX_DEV}/classes"/></copy> -->
+                <copy todir="${EX_WEB}/${EX_WEB_INF}/classes">
+                  <fileset dir="${EX_DEV}/src/">
+                    <include name="**"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}">
+                  <fileset dir="${EX_WEBCONTENTS}">
+                    <include name="*.html"/>
+                    <include name="*.jsp"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}/style">
+                  <fileset dir="${EX_WEBCONTENTS}/style">
+                    <include name="**"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_WEB}/style2">
+                  <fileset dir="${EX_WEBCONTENTS}/style2">
+                    <include name="**"/>
+                  </fileset>
+                </copy>
+                <!-- what the EAR carries besides the WAR -->
+                <copy todir="${EX_EAR}/META-INF">
+                  <fileset dir="${EX_DEV}/src/">
+                    <include name="applicationContext.xml"/>
+                  </fileset>
+                </copy>
+                <copy todir="${EX_EAR}/META-INF">
+                  <fileset dir="${EX_WEBCONTENTS}/${EX_WEB_INF}">
+                    <include name="jboss-deployment-structure.xml"/>
+                  </fileset>
+                </copy>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.3</version>
+        <configuration>
+          <source>1.7</source>
+          <target>1.7</target>
+          <compilerArgs>
+            <arg>-XDignore.symbol.file</arg>
+          </compilerArgs>
+          <fork>true</fork>
+        </configuration>
+        <executions>
+          <execution>
+            <id>default-compile</id>
+            <phase>none</phase>
+            <goals><goal>compile</goal></goals>
+          </execution>
+          <execution>
+            <id>default-testCompile</id>
+            <phase>none</phase>
+            <goals><goal>testCompile</goal></goals>
+          </execution>
+          <execution>
+            <id>compile-exploded</id>
+            <phase>compile</phase>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <encoding>${EX_ENCODING}</encoding>
+              <source>${EX_JAVA_VERSION}</source>
+              <target>${EX_JAVA_VERSION}</target>
+              <basedir>${EX_SRC}</basedir>
+              <outputDirectory>${EX_WEB}/${EX_WEB_INF}/classes</outputDirectory>
+              <outputFileName>classes</outputFileName>
+              <compileSourceRoots>${EX_SRC}</compileSourceRoots>
+              <includes>
+                <!-- <include>com/example/shop/legacy/**/*.java</include> -->
+                <include>com/example/shop/common/util/*.java</include>
+                <include>com/example/shop/order/web/*.java</include>
+                <include>com/example/shop/order/service/**/*.java</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-jarsigner-plugin</artifactId>
+        <version>3.0.0</version>
+        <executions>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-war-plugin</artifactId>
+        <version>2.2</version>
+        <executions>
+          <execution>
+            <id>pack-exploded</id>
+            <phase>package</phase>
+            <goals><goal>war</goal></goals>
+            <configuration>
+              <warName>shop</warName>
+              <outputDirectory>${EX_EAR}</outputDirectory>
+              <workDirectory>${EX_WEB}</workDirectory>
+              <webappDirectory>${EX_WEB}</webappDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-resources-plugin</artifactId>
+        <version>2.6</version>
+        <executions>
+          <execution>
+            <id>default-resources</id>
+            <phase>none</phase>
+          </execution>
+          <execution>
+            <id>default-testResources</id>
+            <phase>none</phase>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+  <repositories>
+    <repository><id>example-public</id><url>http://nexus.example.invalid/repository/public</url></repository>
+    <repository><id>example-thirdparty</id><url>http://nexus.example.invalid/repository/thirdparty</url></repository>
+  </repositories>
+  <dependencies>
+    <dependency><groupId>javax.servlet</groupId><artifactId>javax.servlet-api</artifactId><version>3.1.0</version><scope>provided</scope></dependency>
+    <dependency><groupId>javax.servlet</groupId><artifactId>jstl</artifactId><version>1.2</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId><version>${spring.version}</version></dependency>
+  </dependencies>
+</project>

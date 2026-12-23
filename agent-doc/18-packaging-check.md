@@ -231,13 +231,17 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 모두 되돌리고 지금처럼 진행한다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤 다시
 던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
 빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`)와 `normalize.framework`(기본 `true`. `false` 면 프레임워크 실행은 옮기지 않는다)다.
-계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es".
+계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es", "v2.1z-ew".
 
 회사 pom 에서 만난 모양은 이렇게 다룬다.
 
 | 모양 | 하는 일 |
 |---|---|
 | war 플러그인의 자체 실행이 WAR 를 `target` 바로 아래가 아닌 곳에 쓴다 | 모듈의 `target` 에 산출물이 없으면 그 실행이 쓰는 곳에서 읽는다. 그 실행은 pom 에 그대로 둔다 |
+| packaging 이 jar 인 모듈의 빌드가 `target` 아래에 WAR 를 만든다 | 그 WAR 를 모듈의 산출물로 먼저 읽는다(8개까지). `classes`, `test-classes`, `WEB-INF` 안의 것, 읽을 수 없는 것, 다른 프로젝트의 것은 뺀다 |
+| 컴파일 실행의 소스 폴더나 `<includes>` 를 값으로 바로 적었다 | 쉼표로 나눠 읽는다 |
+| Maven 이 컴파일한다고 기록한 출력 폴더에 class 가 없고 오류 줄도 없다 | 목록에 그 모듈의 class 가 하나도 없으면 컴파일 오류가 있는 것과 같이 다룬다 |
+| 컴파일되지 않은 원본인데 class 없는 `.java` 를 어느 컴파일 실행이 읽는지 알 수 없다 | 옮기지 않고 pom, 폴더, 개수를 알린다 |
 | 지운 컴파일 실행의 `source`, `target` 이 플러그인 설정과 다르다 | 다른 컴파일 실행이 남지 않으면 지운 실행의 값을 플러그인 설정에 쓴다(값이 속성 참조이면 풀린 값을 쓴다). 남으면 옮기지 않고 남는 실행의 이름을 알린다 |
 | `default-resources` 가 `<phase>none</phase>` 으로 꺼져 있다 | `src/main/resources` 에 파일을 넣을 때 다시 켠다. `default-testResources` 는 그대로 둔다 |
 | antrun 이 소스 폴더 전체를 클래스 폴더로 복사해 `.java` 가 산출물에 들어 있다 | 같은 산출물에 그 클래스가 있으면 소스 사본이다. 옮기지도 비교하지도 않고 개수와 이름을 알린다(저널 `source_copies`). 클래스가 없는 `.java` 는 리소스로 옮긴다 |

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<queries>
+  <query id="recent">SELECT ORDER_NO FROM ORDERS ORDER BY CREATED DESC</query>
+</queries>

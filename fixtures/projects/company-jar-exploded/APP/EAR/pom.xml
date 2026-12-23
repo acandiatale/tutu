@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Packages the folder the WEB module's build fills (the WAR and the two META-INF files). No dependency on WEB. -->
+  <groupId>com.example.shop</groupId><artifactId>shop-ear</artifactId><version>1.0.0</version><packaging>ear</packaging>
+  <properties>
+    <EX_ENCODING>UTF-8</EX_ENCODING>
+    <EX_JAVA_VERSION>1.7</EX_JAVA_VERSION>
+    <EX_WEB_INF>WEB-INF</EX_WEB_INF>
+    <EX_META_INF>META-INF</EX_META_INF>
+    <EX_DEV>${basedir}</EX_DEV>
+    <EX_TARGET>${basedir}/target</EX_TARGET>
+    <EX_EAR>${basedir}/../WEB/target/ear</EX_EAR>
+  </properties>
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.0.0</version>
+        <executions>
+          <execution>
+            <id>prepare-ear</id>
+            <phase>initialize</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <echo message="packing ${EX_EAR}"/>
+                <mkdir dir="${EX_TARGET}"/>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-ear-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>default-ear</id>
+            <phase>none</phase>
+            <goals><goal>ear</goal></goals>
+          </execution>
+          <execution>
+            <id>default-generate-application-xml</id>
+            <phase>none</phase>
+            <goals><goal>generate-application-xml</goal></goals>
+          </execution>
+          <execution>
+            <id>pack-ear</id>
+            <phase>package</phase>
+            <goals><goal>ear</goal></goals>
+            <configuration>
+              <finalName>shop</finalName>
+              <outputDirectory>${EX_TARGET}</outputDirectory>
+              <earSourceDirectory>${EX_EAR}</earSourceDirectory>
+              <workDirectory>${EX_EAR}</workDirectory>
+              <packagingIncludes>**</packagingIncludes>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -516,6 +516,20 @@ def test_a_module_without_class_files_is_a_fact_not_a_first_error():
     assert not _wording_problems(last.split("`")[0])
 
 
+def test_a_compile_that_left_no_class_is_never_called_a_first_error():
+    from sbmig.restructure.normalize import compiled_nothing_sentence
+    counts = {"class": {"asis": 0, "found": 0, "missing": 0}, "page": {"asis": 1, "found": 1, "missing": 0}}
+    why = packaged.UNKNOWN_CLASSES + "21; first error: " + compiled_nothing_sentence("APP/WEB", 156, 1)
+    ko, en = both(PackagingCheck(state="unknown", mode="always", why=why, counts=counts))
+    v = sec(en, "## Packaged content")
+    assert ("The classes were not compared: module `APP/WEB`: the original build produced no class file from its 156 "
+            "Java source(s) on JDK 21. 1 more module(s) likewise.") in v and "first error" not in v
+    last = items(ko)[-1]
+    assert ("원래 빌드가 JDK(버전 21)에서 모듈(`APP/WEB`)의 Java 소스 156개로 class 파일을 하나도 만들지 못했습니다. 다른 "
+            "모듈 1개도 같습니다.") in last and "첫 오류" not in last and "Maven compiled" not in last
+    assert not _wording_problems(last.split("`")[0])
+
+
 def test_classes_packaged_elsewhere_are_not_compared_and_nothing_says_did_not_compile():
     why = (packaged.UNKNOWN_ELSEWHERE + "`` were not compared: the original build compiled them, but the artifacts it "
            "packaged hold none of them")
