@@ -166,21 +166,22 @@ docs/notes/status-and-follow-ups.md.
 
 ### Deploy and image (`deploy/**`, `sbmig/web/k8s.py`, `sbmig/web/worker.py`, `sbmig/web/contract.py`, `sbmig/web/runs.py`): read docs/notes/deploy.md first
 - **Image pulls (2026-11-18).**: one tag is pushed every time: `imagePullPolicy: Always`, restart the web pod after a push; a change that "does not arrive": ask which image the BUILD pod runs
-- **Containers / Kubernetes (2026-11-04)**: 81 is read from the image and needs one `configMapKeyRef` per `sbmig-env` key; never leave an override empty; follow the restart rule per manifest; no real hosts
+- **Containers / Kubernetes (2026-11-04)**: 81 is read from the image and needs one `configMapKeyRef` per `sbmig-env` key; never leave an override empty; follow the restart rule per manifest
 - **Two images, and PostgreSQL inside the web pod (2026-12-16, v2.1z-ej)**: both images from one checkout, same `ENV` names; the database is a container of the web pod, loopback only; never add a pod or raise a CPU request unasked
 
 ### Web UI and admin page (`sbmig/web/**`, `sbmig/web/static/**`, `sbmig/graph/**`): read docs/notes/web-ui.md first
 - **Run flows and the page (v2.1z-aj, 2026-11-12)**: flow `remediation` edits nothing at intake and calls no LLM / KB; a new intake `_abort` reason needs a Korean pattern
 - **An upload names its project (2026-11-19, v2.1z-be)**: an upload must name its project (`runs.PROJECT_RE`); a new id alphabet or length: grep every pattern and truncation that reads it
-- **The safe sweep (2026-11-22, v2.1z-br)**: `GET /api/runs` keeps its per-row net; a new optional keyword goes through `callee.takes_keyword`, never a retry on `TypeError`; file content leaves via `jsonsafe`
-- **Company convention (2026-10-20): agents run on LangGraph under uvicorn.**: the page is one offline file (no CDN, no web font); the server chooses the configs; stop works only between graph nodes
-- **Admin page (v2.1z-ao, 2026-11-17)**: the plain admin password never enters the repo (hash only, tests monkeypatch it); log ZIPs are built in local temp with caps, never on `/data`
+- **The safe sweep (2026-11-22, v2.1z-br)**: `GET /api/runs` keeps its per-row net; a new optional keyword goes through `callee.takes_keyword`, never a retry on `TypeError`
+- **Company convention (2026-10-20): agents run on LangGraph under uvicorn.**: the page is one offline file (no CDN, no web font); stop works only between graph nodes
+- **Admin page (v2.1z-ao, 2026-11-17)**: the plain admin password never enters the repo (hash only); log ZIPs are built in local temp with caps, never on `/data`
 - **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; `sso user:` shows answer items by number
 - **A stopped run says why once, first, and in Korean (2026-12-15, v2.1z-ed)**: the rail line shows the server's Korean reason; a step that did not run is never drawn done; a stop reason is item 1 of 「확인해 주세요」
 - **A signed-on person sees only the runs they registered (2026-12-16, v2.1z-ei)**: one path guard refuses every run address but the registrant's; registry down = 503, never the whole list; for a new route ask whose runs it shows
+- **A chat-style page at `/temp` beside the current page (2026-12-23, v2.1z-fe).**: its status wording is a copy of `index.html`'s (change both); poms parsed in the web pod are bounded; the name goes only to that person
 
 ### Reports (`sbmig/report/**`): read docs/notes/reports.md first
-- **The Korean report.md is a guide for the requester (2026-11-18, v2.1z-as).**: a new report section goes into BOTH renderers; the `en` layout stays byte for byte (golden); Korean for a reader is written as a colleague would
+- **The Korean report.md is a guide for the requester (2026-11-18, v2.1z-as).**: a new report section goes into BOTH renderers; the `en` layout stays byte for byte; Korean for a reader is written as a colleague would
 - **The code-change view (2026-11-18, v2.1z-au).**: each final file is compared with its ORIGIN (no git rename detection); the web pod runs no git
 - **`build=` of `SBMIG-RESULT` says what the final build did (2026-12-01, v2.1z-cp).**: `result_line.report_build_ok` is the one rule for `build=`; never read `not report.success` as "the build failed"
 - **Report view, report names, model names (2026-11-20, v2.1z-bg)**: never pass report text to `innerHTML` (`MdView`); run-folder files keep `report.md` / `result.zip`, only downloads get the new names
@@ -232,7 +233,7 @@ docs/notes/status-and-follow-ups.md.
 ### Framework upgrade (`sbmig/fwupgrade/**`, `sbmig/loop/upgrade.py`, `sbmig/restructure/tomcat_safeguards.py`): read docs/notes/fw-upgrade.md first
 - **Framework projects get a third way: the framework upgraded in place (2026-11-29, v2.1z-cn).**: the upgrade runs after the recipes; an edit that is not needed is not made; addresses are named, not solved; read `docs/FW-UPGRADE.md` 5.1 before touching the merge
 - **A generated root pom is not delivered when the run keeps the project's structure (2026-11-30, v2.1z-co).**: a generated root pom goes only at the end of the last phase step; nothing may start Maven at the root after it
-- **The framework upgrade flow has the two Tomcat safeguards, through one implementation, and a generated safeguard is judged by its bytes (2026-12-08, v2.1z-di).**: one safeguard implementation for both flows; "another server" = a declared Jetty or Undertow only; a changed safeguard is flagged, the check is never taught Java
+- **The framework upgrade flow has the two Tomcat safeguards, through one implementation, and a generated safeguard is judged by its bytes (2026-12-08, v2.1z-di).**: one safeguard implementation for both flows; "another server" = a declared Jetty or Undertow only; a changed safeguard is flagged
 - **A framework project is upgraded by default, and the upload card asks first (2026-12-08, v2.1z-dj).**: answering 예 alone gives the server's default way; 아니요 or no answer sends no `framework_mode`
 - **The framework upgrade keeps the XML's transaction declaration when several transaction managers exist (2026-12-09, v2.1z-dt).**: no XML edit, no `primary`, no generated class, only `spring.autoconfigure.exclude`; an overlay list is switched off with `null`, not `[]`
 - **The wall between the upgrade's parts asks the parts where an imported file is (2026-12-14, v2.1z-dz).**: the wall takes a fact from the result record, never from a folder rule; try every upgrade feature on a pom that sets `sourceDirectory`
@@ -246,8 +247,8 @@ docs/notes/status-and-follow-ups.md.
 - **A conversion tells what the source `web.xml` declared and the generated project does not have (2026-12-08, v2.1z-dm).**: `web.xml` declarations are told, never carried; no init-param or context-param VALUE is stored
 - **The conversion carries the project's own classes, libraries and context beans, and names the rest (2026-12-08, v2.1z-do; part 1 of the answer to the user's request).**: carried means unchanged; when unsure, leave and name; the result has exactly one datasource; no value in anything sbmig writes about the carry
 - **The classes a conversion left for using the framework are rewritten by the LLM, and their beans come back (2026-12-09, v2.1z-dp; part 2 of the answer to the user's request).**: only a whole passing build keeps a port; an answer is checked before it is believed; a masked source is never sent
-- **A chosen conversion converts a framework project that has none of the framework's files, and a project without a root pom (2026-12-09, v2.1z-dq).**: nothing changes for a run that did not choose the way; every search outside the build's folders is a fallback; a backup loses in every fallback
-- **The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).**: a wrong fact shown is worse than "not shown"; a string's value comes from the class file; jars and source are hostile input
+- **A chosen conversion converts a framework project that has none of the framework's files, and a project without a root pom (2026-12-09, v2.1z-dq).**: nothing changes for a run that did not choose the way; every search outside the build's folders is a fallback
+- **The port shows the LLM what the framework members a class uses hold and do (2026-12-11, v2.1z-dw).**: a wrong fact shown is worse than "not shown"; jars and source are hostile input
 - **The conversion carries the classpath files nothing names, or names them with a reason (2026-12-14, v2.1z-ec).**: no classpath file is silent; carrying "the rest" takes what other parts took from those parts; no private file becomes served
 
 ### XML beans as Java configuration (`sbmig/beanjava/**`, `sbmig/loop/beanjava_step.py`, `sbmig/report/beanjava.py`): read docs/notes/bean-java.md first
@@ -266,7 +267,7 @@ docs/notes/status-and-follow-ups.md.
 
 ### Remediation: fix loop, versions, JDK (`sbmig/remediations/graph.py`, `sbmig/remediations/fixer.py`, `sbmig/remediations/planner.py`, `sbmig/remediations/jdk.py`, `sbmig/remediations/libcount.py`): read docs/notes/remediation-fix-and-versions.md first
 - **A remediation-only run keeps the project as uploaded: the JDK that builds it, and what its fix loop is told (2026-12-03, v2.1z-df).**: a baseline and its candidate are never built on different JDKs; the second JDK only after a build that ended and failed; the flow is kept in the state
-- **The remediation: the newest release when the scanner names no patched version, one lookup over every approved repository, and a report that counts libraries (2026-12-08, v2.1z-dk).**: "not in the repository" only after every approved host was asked; a no-hint version is a guess; one partition feeds every count
+- **The remediation: the newest release when the scanner names no patched version, one lookup over every approved repository, and a report that counts libraries (2026-12-08, v2.1z-dk).**: "not in the repository" only after every approved host was asked; a no-hint version is a guess
 - **The remediation: a version chosen without a patched version that breaks the build goes to the fix loop first (2026-12-08, v2.1z-dl).**: with no no-hint version or the switch off, everything equals v2.1z-dk; the take-back is never skipped
 - **Build errors are fixed in two more places (2026-11-20, v2.1z-bi)**: the fix loop edits existing manifest sources only (no pom, nothing created or deleted), in a work copy
 - **Rules of the remediation's fix loop (2026-11-20, v2.1z-bj/bk/bm/bn/bo/bp)**: the candidate changes only through the overlay; an unrestorable candidate is never committed; state is saved before any delete; `result.zip` only via `install_delivery`

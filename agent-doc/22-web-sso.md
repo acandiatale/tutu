@@ -34,6 +34,7 @@
 | `SBMIG_SSO_SELF_CHECK` | 아니오 | `0` 이면 대조 확인을 끈다 |
 | `SBMIG_SSO_CA_FILE` | 아니오 | https SSO 서버의 CA 묶음. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순 |
 | `SBMIG_SSO_PERSON_ITEM` | 아니오 | 기본 1. 로그인한 사람의 사용자 ID 가 validcheck 답의 몇 번째 항목인지(판정 항목 다음부터 센다, 1~99). 등록자 기록(8 절)이 켜졌을 때만 쓴다 |
+| `SBMIG_SSO_NAME_ITEM` | 아니오 | 기본값 없음. 로그인한 사람의 이름이 validcheck 답의 몇 번째 항목인지(1~99, 세는 법은 위와 같다). 채팅 모양 화면(`/temp`)의 인사말에만 쓴다. 적지 않거나 값이 틀리면 이름 없이 인사하고 서버는 그대로 뜬다. 이름은 메모리에만 두고 본인 화면에만 보낸다. 로그에는 `sso user:` 줄 말고는 남기지 않는다 |
 | `SBMIG_SSO_USER_FIELDS` | 아니오 | 운영자 로그의 `sso user:` 줄(6 절)에 남길 validcheck 답 항목. 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다. `<번호>=<이름>` 을 쉼표로 나열하면(예 `1=user_id,2=dept_name`) 그 항목만 그 이름으로 남긴다(번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름(대소문자 무시) 두 번 안 됨, 32 개까지). `off` 면 줄을 남기지 않는다. 이것만으로는 SSO 가 켜지지 않는다 |
 
 ## 2. SSO 가 유일한 출입구다

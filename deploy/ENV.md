@@ -256,6 +256,7 @@ SSO 로 로그인한 사람마다 자기가 올린 실행만 보이게 하는 �
 | `SBMIG_WEBDB_USER` | (없음) | `sbmig_web` | 접속 계정. `[A-Za-z0-9_]` 1~63 자. 관리자 계정 `sbmig` 을 적지 않는다(README §9 "필요한 것") |
 | `SBMIG_WEBDB_PASSWORD` | Secret `sbmig-web-db` 의 `PASSWORD` | (없음) | 접속 계정의 비밀번호. 켜면 꼭 있어야 한다. ConfigMap 이나 이미지에 두지 않는다. 바꾸는 법은 README §9 "웹 계정의 비밀번호 바꾸기" |
 | `SBMIG_SSO_PERSON_ITEM` | (주석) | `1` | SSO 답(validcheck)에서 로그인한 사람의 사용자 ID 가 몇 번째 항목인지. 판정 항목 다음부터 센다(1~99). 다를 때만 40 의 주석을 풀고 번호를 적는다. 몇 번째인지는 로그의 `sso user:` 줄(§2 `SBMIG_SSO_USER_FIELDS`)에서 본다 |
+| `SBMIG_SSO_NAME_ITEM` | (주석) | (없음) → 이름 없이 인사 | SSO 답(validcheck)에서 로그인한 사람의 이름이 몇 번째 항목인지. 판정 항목 다음부터 센다(1~99). `/temp` 화면의 인사말에만 쓰고 본인에게만 보인다. 쓰려면 40 의 주석을 풀고 번호를 적는다. 값이 틀려도 웹 파드는 뜨고 이름만 나오지 않는다. 등록자 기록을 끄고 SSO 만 켜도 쓸 수 있다. 몇 번째인지는 로그의 `sso user:` 줄(§2 `SBMIG_SSO_USER_FIELDS`)에서 본다 |
 
 | Secret | 키 | 뜻 |
 |---|---|---|

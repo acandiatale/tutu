@@ -34,6 +34,10 @@ Pieces:
   verdict and put into `scope["sbmig.person"]` before the app is called; a valid session without a usable person is
   refused (API 403 `{"error", "code": "no_person", "sso": true}`, page 403 in Korean) with one WARNING per session
   holding the shape only. With `person_required` false nothing of this runs.
+* Name (v2.1z-fe, `GET /api/me`): answer item `SBMIG_SSO_NAME_ITEM` (no default; a placeholder or a bad value = no name and
+  one WARNING naming the key, never a refused start) read by `name_of_answer`, kept with the cached verdict and put into
+  `scope["sbmig.name"]`, with or without the registry. Nothing here logs it; the `sso user:` line above is the one
+  place that may show it.
 
 The session value (sid) never appears in a log line, an exception text, a page, a redirect URL or a response body: log
 lines carry names, counts and verdicts, plus the answer items of the `sso user:` line (`SBMIG_SSO_USER_FIELDS=off`
@@ -82,11 +86,12 @@ CA_FILE_ENV = "SBMIG_SSO_CA_FILE"
 TOKEN_FIELD_ENV = "SBMIG_SSO_TOKEN_FIELD"   # /valid에서 세션 값을 싣는 폼 필드와 쿼리 파라미터 이름. 없으면 쿠키 이름
 USER_FIELDS_ENV = "SBMIG_SSO_USER_FIELDS"   # 로그에 남길 validcheck 답 항목. 없으면 모두, `<번호>=<이름>` 목록이면 그 항목만, off면 남기지 않는다
 PERSON_ITEM_ENV = "SBMIG_SSO_PERSON_ITEM"   # validcheck 답에서 로그인한 사람의 id가 있는 항목 번호. 결과 항목 다음부터 1로 센다
+NAME_ITEM_ENV = "SBMIG_SSO_NAME_ITEM"       # validcheck 답에서 화면 인사말에 쓸 이름이 있는 항목 번호. 없으면 이름을 쓰지 않는다
 # 이 중 하나라도 값이 있으면 SSO를 켠 것으로 본다
 SWITCH_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV)
 ALL_ENVS = (BASE_URL_ENV, VALID_PATH_ENV, LOGIN_PATH_ENV, REDIRECT_URL_ENV, COOKIE_ENV, RETURN_URL_ENV,
             REDIR_PARAM_ENV, REJECT_WORD_ENV, RECHECK_ENV, SELF_CHECK_ENV, CA_FILE_ENV, TOKEN_FIELD_ENV,
-            USER_FIELDS_ENV, PERSON_ITEM_ENV)
+            USER_FIELDS_ENV, PERSON_ITEM_ENV, NAME_ITEM_ENV)
 URL_ENVS = (BASE_URL_ENV, REDIRECT_URL_ENV, RETURN_URL_ENV)
 # 서버가 쓰는 CA 묶음을 찾는 순서. requests가 읽는 두 변수도 따른다
 CA_ENVS = (CA_FILE_ENV, "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
@@ -113,6 +118,8 @@ MAX_NAME_LEN = 40
 MAX_USER_FIELDS = 32
 MAX_USER_INDEX = 99
 DEFAULT_PERSON_ITEM = 1
+NAME_SCOPE_KEY = "sbmig.name"             # 로그인한 사람의 이름을 요청 scope에 넣을 때 쓰는 키
+NAME_MAX = 40                             # 화면에 보여 줄 이름의 최대 글자 수. 넘으면 자른다
 MAX_USER_VALUE = 120                      # 로그 줄에 남기는 항목 값의 최대 글자 수. 넘으면 자르고 …를 붙인다
 USER_FIELDS_RULE = ("not `off` and not a list of <index>=<label>: index 1 to 99, label of [A-Za-z0-9_.-] 1 to 40 characters, "
                     "no index or label twice, at most 32")
@@ -126,6 +133,7 @@ _HOST_RE = re.compile(r"[A-Za-z0-9.:\-\[\]]{1,255}")
 _NAME_SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 _LABEL_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 _INDEX_RE = re.compile(r"[0-9]{1,2}")
+_NAME_LABEL = re.compile(r"[A-Za-z0-9_.-]{1,40}\s*=")   # 이름 앞에 붙어 오는 `항목이름=`
 _PCT_MALFORMED = re.compile(r"%(?![0-9A-Fa-f]{2})")   # 뒤에 16진수 두 자리가 없는 %
 SID_MASK = "(session value)"
 # 로그 한 줄을 깨거나 숨은 문자를 넣을 수 있는 문자 종류. 모두 ?로 바꾼다
@@ -202,6 +210,7 @@ class SsoSettings:
     user_fields: tuple[tuple[int, str], ...] = ()
     user_line_off: bool = False
     person_item: int = DEFAULT_PERSON_ITEM
+    name_item: int | None = None              # None이면 이름을 꺼내지 않는다
 
     @staticmethod
     def enabled(environ: Mapping[str, str] | None = None) -> bool:
@@ -220,7 +229,8 @@ class SsoSettings:
         missing = [n for n in (BASE_URL_ENV, VALID_PATH_ENV, COOKIE_ENV) if not v[n]]
         if not v[REDIRECT_URL_ENV] and not v[LOGIN_PATH_ENV]:
             missing.append(f"{REDIRECT_URL_ENV} (or {LOGIN_PATH_ENV})")
-        placeholder = [n for n in ALL_ENVS if "CHANGE_ME" in v[n].upper()]
+        # 이름 항목은 인사말에만 쓴다. 틀린 값이어도 서버를 띄우고 이름만 쓰지 않는다
+        placeholder = [n for n in ALL_ENVS if n != NAME_ITEM_ENV and "CHANGE_ME" in v[n].upper()]
         bad_url = []
         for n in URL_ENVS:
             if v[n] and n not in placeholder:
@@ -254,6 +264,9 @@ class SsoSettings:
                 person_item = int(v[PERSON_ITEM_ENV])
             else:
                 bad.append(f"{PERSON_ITEM_ENV} (not a whole number from 1 to {MAX_USER_INDEX})")
+        name_item = None
+        if _INDEX_RE.fullmatch(v[NAME_ITEM_ENV]) and 1 <= int(v[NAME_ITEM_ENV]) <= MAX_USER_INDEX:
+            name_item = int(v[NAME_ITEM_ENV])
         self_check = v[SELF_CHECK_ENV].lower() not in ("0", "false", "no", "off")
         ca_file, ca_source = None, "default"
         for n in CA_ENVS:
@@ -280,6 +293,9 @@ class SsoSettings:
             raise SsoConfigError(f"{CONFIG_ERROR}: SSO sign-on is switched on ({', '.join(on)} set) but "
                                  f"{'; '.join(problems)}: fill these keys, or remove every SBMIG_SSO_* line to switch "
                                  f"SSO off")
+        if v[NAME_ITEM_ENV] and name_item is None:
+            log.warning("sso: %s is not a whole number from 1 to %d: the page greets without a name", NAME_ITEM_ENV,
+                        MAX_USER_INDEX)
         redirect = v[REDIRECT_URL_ENV] or _join(v[BASE_URL_ENV], v[LOGIN_PATH_ENV])
         return cls(base_url=v[BASE_URL_ENV], valid_path=v[VALID_PATH_ENV], login_path=v[LOGIN_PATH_ENV],
                    redirect_url=redirect, cookie=v[COOKIE_ENV], return_url=v[RETURN_URL_ENV],
@@ -287,7 +303,7 @@ class SsoSettings:
                    reject_word=v[REJECT_WORD_ENV] or DEFAULT_REJECT_WORD, recheck_seconds=recheck,
                    self_check=self_check, ca_file=ca_file, ca_source=ca_source,
                    token_field=v[TOKEN_FIELD_ENV] or v[COOKIE_ENV], user_fields=user_fields,
-                   user_line_off=user_line_off, person_item=person_item)
+                   user_line_off=user_line_off, person_item=person_item, name_item=name_item)
 
     def url(self, path: str) -> str:
         """SSO 서버에 보낼 요청의 전체 주소를 만든다. 설정한 기본 주소 뒤에 경로를 붙인다."""
@@ -485,6 +501,34 @@ def person_of_answer(answer: SsoAnswer, item: int, sid: str | None = None) -> tu
         return None, f"unreadable:{type(e).__name__}"
 
 
+def name_of_answer(answer: SsoAnswer, item: int | None, sid: str | None = None) -> str:
+    """validcheck 답에서 화면 인사말에 쓸 이름을 꺼낸다. 예외를 던지지 않는다.
+    - 퍼센트 인코딩을 한 번 풀고 앞에 붙은 ``항목이름=``을 뗀다
+    - 제어 문자와 숨은 문자는 지우고 이어진 공백은 하나로 줄인다. ``NAME_MAX``자를 넘으면 자른다
+    - 항목이 없거나, 글자가 깨졌거나, 세션 값이 들어 있으면 빈 문자열을 반환한다
+
+    Not `registrants.clean_person`: that one judges an id, which is never cut or changed. A `%` left after the decoding
+    means the encoding was not understood."""
+    try:
+        items = _answer_items(answer)
+        if item is None or not 1 <= item < len(items):
+            return ""
+        raw = items[item]
+        text = _percent_decode(raw.strip().lstrip("\ufeff").strip())
+        if sid and (sid in raw or sid in text):
+            return ""
+        text = _NAME_LABEL.sub("", text, count=1) if _NAME_LABEL.match(text) else text
+        # 줄바꿈과 탭은 단어 사이를 나누므로 먼저 공백으로 바꾼다
+        text = " ".join(text.split())
+        text = "".join(ch for ch in text if unicodedata.category(ch) not in _UNSAFE_CATEGORIES).strip()
+        if "%" in text or "\ufffd" in text or (sid and sid in text):
+            return ""
+        return text[:NAME_MAX].strip()
+    except Exception as e:  # noqa: BLE001 - 이름을 못 읽어도 로그인은 막지 않는다. 예외 종류만 남긴다
+        log.debug("sso: the name item was not read (%s)", type(e).__name__)
+        return ""
+
+
 def transport_reason(exc: BaseException) -> str:
     """연결 실패의 종류를 반환한다. 호스트나 주소는 넣지 않는다.
     timeout, dns, refused, tls-verify 중 하나이고, 모르는 실패는 ``other:<예외 클래스>``다."""
@@ -608,8 +652,8 @@ class SsoChecker:
         self.client = client
         self.clock = clock
         self.with_person = with_person              # 참이면 valid 결과와 함께 사람 id를 꺼내 기억한다
-        # 세션 값의 sha256마다 (결과, 만료 시각, 사람 id, 사람 id가 없는 이유)를 기억한다
-        self._cache: OrderedDict[str, tuple[str, float, str | None, str]] = OrderedDict()
+        # 세션 값의 sha256마다 (결과, 만료 시각, 사람 id, 사람 id가 없는 이유, 이름)을 기억한다
+        self._cache: OrderedDict[str, tuple[str, float, str | None, str, str]] = OrderedDict()
         self._inflight: dict[str, asyncio.Future] = {}
         self._control_ok = not settings.self_check
         self._control_at: float | None = None
@@ -625,13 +669,17 @@ class SsoChecker:
     async def check(self, sid: str) -> tuple[str, str | None, str]:
         """세션 값 하나를 확인하고 (결과, 사람 id, 사람 id가 없는 이유)를 반환한다.
         사람 id는 ``with_person``이 참이고 결과가 valid일 때만 있다. 결과와 같은 기간 동안 기억한다."""
+        return (await self.check_named(sid))[:3]
+
+    async def check_named(self, sid: str) -> tuple[str, str | None, str, str]:
+        """``check``의 세 값 뒤에 로그인한 사람의 이름을 붙여 반환한다. 이름을 쓰지 않거나 읽지 못했으면 빈 문자열이다."""
         if not valid_sid(sid):
-            return INVALID, None, ""
+            return INVALID, None, "", ""
         key = _sid_key(sid)
         hit = self._cache.get(key)
         if hit is not None:
             if hit[1] > self.clock():
-                return hit[0], hit[2], hit[3]
+                return hit[0], hit[2], hit[3], hit[4]
             self._cache.pop(key, None)
         loop = asyncio.get_running_loop()
         task = self._inflight.get(key)
@@ -644,11 +692,11 @@ class SsoChecker:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - 확인 중 예상하지 못한 실패는 unavailable로 본다
-            return UNAVAILABLE, None, ""
+            return UNAVAILABLE, None, "", ""
 
-    async def _check(self, key: str, sid: str) -> tuple[str, str | None, str]:
+    async def _check(self, key: str, sid: str) -> tuple[str, str | None, str, str]:
         """세션 값 하나를 SSO 서버에 실제로 확인하고 결과를 기억한다. 기억한 결과가 없을 때만 호출한다.
-        (결과, 사람 id, 사람 id가 없는 이유)를 반환한다.
+        (결과, 사람 id, 사람 id가 없는 이유, 이름)을 반환한다.
         SSO 서버가 모르는 세션을 거절하는지 아직 확인하지 못했으면, 통과라는 답도 unavailable로 바꾼다.
         설정에서 그 확인을 껐으면 통과라는 답을 그대로 믿는다."""
         self.remote_calls += 1
@@ -667,8 +715,9 @@ class SsoChecker:
             if person is None:
                 problem = (f"answer items: {len(_answer_items(answer))}, item asked: {self.settings.person_item}, "
                            f"rule failed: {problem}")
-        self._store(key, v, person, problem)
-        return v, person, problem
+        name = name_of_answer(answer, self.settings.name_item, sid) if v == VALID else ""
+        self._store(key, v, person, problem, name)
+        return v, person, problem, name
 
     def _note_user(self, key: str, sid: str, answer: SsoAnswer) -> None:
         """로그인한 사람의 정보를 운영자 로그에 한 줄 남긴다. 어떤 항목을 쓸지는 설정을 따르고, 없으면 받은 항목을 차례로 쓴다.
@@ -693,7 +742,8 @@ class SsoChecker:
             self._users_logged.popitem(last=False)
         self._users_logged[key] = None
 
-    def _store(self, key: str, v: str, person: str | None = None, problem: str = "") -> None:
+    def _store(self, key: str, v: str, person: str | None = None, problem: str = "",
+               name: str = "") -> None:
         """확인 결과를 얼마 동안 기억해서 요청마다 SSO 서버에 확인하지 않게 한다.
         통과는 설정한 시간만큼 기억한다. 그동안은 SSO에서 로그아웃한 세션도 통과한다.
         거절도 설정한 시간만큼 기억하지만 ``INVALID_TTL_MAX_S``초를 넘지 않는다.
@@ -708,7 +758,7 @@ class SsoChecker:
                 del self._cache[k]
             while len(self._cache) >= CACHE_MAX:
                 self._cache.popitem(last=False)
-        self._cache[key] = (v, now + ttl, person, problem)
+        self._cache[key] = (v, now + ttl, person, problem, name)
         self._cache.move_to_end(key)
 
     def _note_unavailable(self, reason: str) -> None:
@@ -846,13 +896,14 @@ class SsoGuard:
                 candidates.append(value)
         any_unavailable = False
         for sid in candidates:
-            v, person, problem = await self.checker.check(sid)
+            v, person, problem, name = await self.checker.check_named(sid)
             if v == VALID:
                 if self.person_required:
                     if person is None:
                         await self._no_person(scope, receive, send, sid, problem)
                         return
                     scope[PERSON_SCOPE_KEY] = person
+                scope[NAME_SCOPE_KEY] = name
                 marker = self._without_marker(scope)
                 if marker is not None:
                     await marker(scope, receive, send)

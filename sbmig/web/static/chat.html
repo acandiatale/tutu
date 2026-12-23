@@ -1,0 +1,1316 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>panacea-remediating-oss</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231F5BD8'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  /* 색과 글꼴은 index.html과 같다. 파란색은 진행 중인 것, 주 버튼, 올리는 자리에만 쓴다. 웹 폰트와 외부 파일은 쓰지 않는다 */
+  :root {
+    --blue: #1F5BD8; --blue-deep: #0E2E6E; --blue-mid: #3C73E3; --blue-tint: #E9F0FD; --blue-soft: #F3F7FE;
+    --paper: #F4F7FC; --card: #FFFFFF; --line: #D5DEEE; --line-soft: #E6ECF6;
+    --ink: #13213A; --muted: #5E6E8C; --faint: #8A98B3;
+    --ok: #1E8A4C; --ok-tint: #E6F5EC; --warn: #B8730E; --warn-tint: #FCF2E3; --bad: #C9372C; --bad-tint: #FCEBE9;
+    --log-bg: #0F1B33; --log-ink: #C9D6EE;
+    --radius: 12px; --radius-s: 8px;
+    --sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Pretendard", system-ui, -apple-system, sans-serif;
+    --mono: Consolas, "Cascadia Mono", "D2Coding", Menlo, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); }
+  body { font: 14px/1.6 var(--sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  button, input { font: inherit; color: inherit; }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  .top { flex: none; background: var(--blue-deep); color: #fff; display: flex; align-items: center; gap: 12px; padding: 13px 20px; }
+  .top .name { font-weight: 700; font-size: 17px; letter-spacing: .01em; }
+  .top :focus-visible { outline-color: #fff; }
+  .menu { display: none; padding: 5px 12px; border: 1px solid rgba(255,255,255,.4); border-radius: var(--radius-s); background: transparent; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .app { flex: 1; min-height: 0; display: flex; position: relative; }
+
+  /* ---- 왼쪽: 프로젝트 목록 */
+  .side { flex: none; width: 288px; display: flex; flex-direction: column; min-height: 0; background: var(--paper); border-right: 1px solid var(--line); }
+  .side .new { margin: 16px 14px 10px; justify-content: center; }
+  .side .cap { display: flex; align-items: baseline; gap: 8px; margin: 6px 20px 2px; font-size: 12.5px; color: var(--muted); }
+  .side .cap b { font-weight: 600; }
+  .side .cap span { margin-left: auto; font-size: 12px; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 10px 12px; list-style: none; }
+  .list .day { padding: 12px 10px 4px; font-size: 12px; color: var(--muted); }
+  .list .empty { padding: 14px 10px; color: var(--muted); font-size: 13px; word-break: keep-all; }
+  .row { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-s); background: transparent; text-align: left; cursor: pointer; }
+  .row:hover { background: var(--line-soft); }
+  .row[aria-current=true] { background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+  .row .l1, .row .l2 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .row .nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .l2 { font-size: 12px; color: var(--muted); }
+  .row .l2 .when { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mark { flex: none; max-width: 60%; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .mark.running { color: var(--blue); } .mark.ok { color: var(--ok); } .mark.warn { color: var(--warn); } .mark.bad { color: var(--bad); }
+  .row .sfx { font-size: 12px; } .row .sfx.warn { color: var(--warn); } .row .sfx.bad { color: var(--bad); }
+  .linkbtn { padding: 4px 0; border: 0; background: none; color: var(--blue); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .linkbtn:hover { text-decoration: underline; }
+  .linkbtn:disabled { display: none; }
+  .list .more { padding: 8px 10px; }
+  .foot { flex: none; padding: 10px 20px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .foot p { margin: 2px 0 0; overflow-wrap: anywhere; }
+  .veil { display: none; }
+
+  /* ---- 오른쪽: 대화 */
+  .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--card); }
+  .head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 63px; padding: 9px 24px; border-bottom: 1px solid var(--line-soft); }
+  .head .who { min-width: 0; flex: 1; }
+  .head h1 { margin: 0; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head p { margin: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .thread { max-width: 760px; margin: 0 auto; padding: 28px 24px 20px; }
+  .msg { display: flex; margin: 0 0 18px; }
+  .msg.agent { gap: 12px; }
+  .msg.agent + .msg.agent { margin-top: -6px; }
+  .msg.agent + .msg.agent .face { visibility: hidden; height: 0; }
+  .face { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--blue-deep); }
+  .face svg { display: block; width: 28px; height: 28px; }
+  .say { flex: 1; min-width: 0; padding-top: 2px; font-size: 15px; word-break: keep-all; overflow-wrap: anywhere; }
+  .say p { margin: 0; } .say p + p { margin-top: 4px; }
+  .say .sub { font-size: 13px; color: var(--muted); }
+  .say .err { color: var(--bad); font-weight: 600; }
+  .msg.me { justify-content: flex-end; }
+  .bubble { max-width: 78%; padding: 9px 14px; border-radius: 14px 14px 4px 14px; background: var(--blue-tint); color: var(--blue-deep); font-weight: 600; overflow-wrap: anywhere; }
+  .bubble .meta { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+  .bubble.file { display: flex; gap: 10px; align-items: center; }
+  .bubble.file svg { flex: none; width: 24px; height: 24px; }
+  .bubble.file > span { min-width: 0; }
+  .in { animation: rise .22s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .dots { display: inline-flex; gap: 5px; padding: 9px 0; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); animation: blink 1.2s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+  /* 이름과 고르는 단추 */
+  .proj { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 4px; }
+  .proj .val { font-family: var(--mono); font-weight: 600; }
+  .edit { margin-top: 8px; }
+  .edit .lab { margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .edit .f { display: flex; gap: 8px; flex-wrap: wrap; }
+  .edit input { flex: 1 1 220px; max-width: 340px; min-width: 0; padding: 8px 12px; font: 15px/1.3 var(--mono); background: #fff; border: 1px solid var(--line); border-radius: var(--radius-s); }
+  .edit input:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-tint); }
+  .edit input[aria-invalid=true] { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-tint); }
+  .edit .bad { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--bad); }
+  .ask { margin-top: 14px !important; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; max-width: 620px; }
+  .opt { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+  .opt:hover { border-color: var(--blue); background: var(--blue-soft); }
+  .opt b { display: block; color: var(--blue-deep); }
+  .opt span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .opt:disabled { cursor: default; background: #fff; border-color: var(--line-soft); opacity: .6; }
+  .opt.on:disabled { opacity: 1; border-color: var(--blue); background: var(--blue-soft); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: var(--radius-s); border: 1px solid var(--blue); background: var(--blue); color: #fff; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: #1A4FC0; border-color: #1A4FC0; text-decoration: none; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.quiet { background: #fff; color: var(--blue); } .btn.quiet:hover { background: var(--blue-tint); }
+  .btn.ghost { background: transparent; border-color: var(--line); color: var(--ink); } .btn.ghost:hover { background: var(--paper); }
+  .btn.asked, .btn.asked:disabled { opacity: 1; color: var(--warn); border-color: var(--warn); background: var(--warn-tint); }
+
+  /* 진행 상황 */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; }
+  .steps .ic { flex: none; width: 16px; text-align: center; font-weight: 700; font-size: 13px; color: var(--faint); }
+  .steps .done .ic { color: var(--blue); }
+  .steps .failed { color: var(--bad); } .steps .failed .ic { color: var(--bad); }
+  .steps .warn, .steps .stopped, .steps .refused, .steps .warn .ic, .steps .stopped .ic, .steps .refused .ic { color: var(--warn); }
+  .steps .skipped { color: var(--muted); }
+  .steps .current { font-weight: 600; color: var(--blue-deep); }
+  .steps .current .ic::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); animation: blink 1.4s ease-in-out infinite; }
+  .steps .fw { margin: 4px 0; padding: 8px 12px; border-radius: var(--radius-s); background: var(--blue-soft); font-size: 14px; }
+  .note { margin-top: 6px !important; font-size: 13px; color: var(--muted); }
+  .working { display: flex; align-items: baseline; gap: 10px; }
+  .working::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); animation: blink 1.4s ease-in-out infinite; }
+
+  /* 결과 */
+  .result { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .result .t { font-size: 17px; font-weight: 700; line-height: 1.45; }
+  .result.ok .t { color: var(--ok); } .result.warn .t { color: var(--warn); } .result.bad .t { color: var(--bad); }
+  .result .why { margin-top: 8px; white-space: pre-wrap; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .chip { padding: 2px 10px; border-radius: 999px; font-size: 12.5px; background: var(--paper); color: var(--muted); border: 1px solid var(--line-soft); }
+  .chip.ok { background: var(--ok-tint); color: var(--ok); border-color: transparent; }
+  .chip.warn { background: var(--warn-tint); color: var(--warn); border-color: transparent; }
+  .chip.bad { background: var(--bad-tint); color: var(--bad); border-color: transparent; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+  /* ---- 아래: 파일 올리는 자리 */
+  .dock { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 6px 24px 18px; }
+  .busy { margin: 0 0 8px; font-size: 13px; color: var(--muted); word-break: keep-all; }
+  .busy:empty { display: none; }
+  .drop { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 2px dashed var(--blue-mid); border-radius: var(--radius); background: var(--blue-soft); cursor: pointer; transition: background .15s, border-color .15s; }
+  .drop:hover, .dragging .drop { background: var(--blue-tint); border-color: var(--blue); }
+  .dragging .drop { border-style: solid; }
+  .drop:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .drop svg { flex: none; width: 30px; height: 30px; }
+  .drop .tx { flex: 1; min-width: 0; word-break: keep-all; }
+  .drop b { display: block; color: var(--blue-deep); }
+  .drop small { display: block; font-size: 12.5px; color: var(--muted); }
+  .drop .pick { flex: none; padding: 7px 14px; border: 1px solid var(--blue); border-radius: var(--radius-s); background: #fff; color: var(--blue); font-weight: 600; }
+  .drop.off { pointer-events: none; opacity: .55; border-style: solid; border-color: var(--line); background: var(--paper); }
+
+  @media (max-width: 860px) {
+    .menu { display: inline-block; }
+    .side { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility .2s; }
+    .app.open .side { transform: none; visibility: visible; }
+    .app.open .veil { display: block; position: absolute; z-index: 4; inset: 0; background: rgba(19,33,58,.35); }
+    .head { padding: 9px 16px; } .thread { padding: 20px 16px 14px; } .dock { padding: 6px 16px 14px; }
+    .bubble { max-width: 90%; }
+  }
+  @media (max-width: 480px) { .drop .pick { display: none; } .msg.agent { gap: 10px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="side">목록</button>
+  <span class="name">panacea-remediating-oss</span>
+</header>
+<div class="app" id="app">
+  <nav class="side" id="side" aria-label="프로젝트 목록">
+    <button class="btn new" id="new" type="button">새 프로젝트</button>
+    <p class="cap"><b id="listcap">프로젝트</b><span id="scope"></span></p>
+    <ul class="list" id="list"></ul>
+    <div class="foot">
+      <a href="/">기존 화면</a>
+      <p id="buildline" hidden></p>
+    </div>
+  </nav>
+  <div class="veil" id="veil"></div>
+  <main class="chat">
+    <div class="head">
+      <div class="who"><h1 id="title">새 프로젝트</h1><p id="subtitle" hidden></p></div>
+      <button class="btn ghost" id="stop" type="button" hidden>중단</button>
+    </div>
+    <div class="scroll" id="scroll"><div id="host" role="log" aria-live="polite" aria-label="대화"></div></div>
+    <div class="dock">
+      <p class="busy" id="busynote" role="status"></p>
+      <label class="drop" id="drop" for="zip">
+        <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" aria-label="프로젝트 ZIP 파일">
+        <svg viewBox="0 0 44 44" fill="none" stroke="#1F5BD8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="14" width="32" height="24" rx="4"/><path d="M6 20h32M14 14V9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v5M22 34V25m0 0-4 4m4-4 4 4"/></svg>
+        <span class="tx"><b id="droplead">프로젝트 ZIP 파일을 여기에 놓으세요</b><small id="droplimit">pom.xml이 든 프로젝트 폴더를 ZIP으로 묶은 파일</small></span>
+        <span class="pick" aria-hidden="true">파일 선택</span>
+      </label>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  // SSO 로그인이 풀려서 API가 401과 sso: true를 돌려주면 이 화면을 다시 열어 다시 로그인하게 한다.
+  // 되돌아오는 고리가 생기지 않게 10초에 한 번까지만 보낸다. 그 밖의 응답은 원래 처리로 넘긴다
+  if (typeof window.fetch === 'function') {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const resp = await nativeFetch(...args);
+      if (resp.status === 401) {
+        try {
+          const body = await resp.clone().json();
+          if (body && body.sso === true) {
+            const last = Number(sessionStorage.getItem('sbmig-sso-redirect') || 0);
+            if (!(Date.now() - last < 10000)) {
+              sessionStorage.setItem('sbmig-sso-redirect', String(Date.now()));
+              location.assign('/temp');
+            }
+          }
+        } catch (e) { /* JSON이 아니거나 저장소를 쓸 수 없으면 원래 처리로 넘긴다 */ }
+      }
+      return resp;
+    };
+  }
+  const $ = (id) => document.getElementById(id);
+  // 아래 묶음은 index.html의 것과 같은 코드다. 두 화면이 같은 말을 하도록 테스트가 비교한다
+  const fmtWhen = (sec) => { try { return new Date(sec * 1000).toLocaleString('ko-KR', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}); } catch (e) { return ''; } };
+  const fmtMB = (bytes) => bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1048576).toFixed(bytes > 100 * 1048576 ? 0 : 1) + ' MB';
+  const FLOW_FULL = 'full', FLOW_REM = 'remediation';
+  const CONV_DONE_TITLE = 'JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다';
+  const UP_DONE_TITLE = '프레임워크 업그레이드, JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다';
+  const VETO_TITLE = { 'rewrite-failed': ['빌드는 통과했지만 자동 변환에 실패했습니다', '변환 실패 (빌드 통과)'],
+                       'hollow-reactor': ['빌드는 통과했지만 소스가 이관되지 않았습니다', '소스 미이관 (빌드 통과)'],
+                       'restructure-failed': ['빌드는 통과했지만 재구성에 실패했습니다', '재구성 실패 (빌드 통과)'] };
+  const LEGACY_WAITING = 'AWAITING_APPROVAL';
+  const LEGACY_WAITING_KO = '조치 미완료';
+  const LEGACY_WAITING_NOTE = '이 실행의 취약점 조치는 끝나지 않았습니다. 프로젝트를 다시 올리면 끝까지 진행합니다.';
+  const REM_TITLE = { SUCCEEDED: ['ok', '조치를 마쳤습니다', '조치 완료'], INCOMPLETE: ['warn', '일부만 조치되었습니다', '일부 조치'],
+                      AWAITING_CONFIRMATION: ['warn', '확인이 필요합니다', '확인 필요'], [LEGACY_WAITING]: ['', '조치가 끝나지 않았습니다', LEGACY_WAITING_KO],
+                      STOPPED: ['warn', '조치를 멈췄습니다', '멈춤'], INTERRUPTED: ['bad', '조치가 중단되었습니다', '중단'],
+                      FAILED: ['bad', '조치하지 못했습니다', '실패'], QUEUED: ['', '취약점 조치 진행 중', '진행 중'], RUNNING: ['', '취약점 조치 진행 중', '진행 중'] };
+  const REM_SHORT = { AWAITING_CONFIRMATION: '확인 필요', STOPPED: '조치 멈춤', INTERRUPTED: '조치 중단', FAILED: '조치 실패',
+                      QUEUED: '조치 대기', RUNNING: '조치 중' };
+  const ACTIVE_JOB_DONE = ['succeeded', 'failed', 'completed', 'finished', 'done', 'missing', 'ended'];
+  const FW_REDUCED = 'reduced', FW_CONVERT = 'convert', FW_UPGRADE = 'upgrade';
+  const FW_LABEL_TO = { upgrade: "'프레임워크 업그레이드'로", reduced: "'JDK 21, Jakarta만 적용'으로", convert: "'사내 규정으로 전환'으로" };
+  const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$/;
+  const PROJECT_EMPTY = '프로젝트명을 입력해 주세요.';
+  const PROJECT_BAD = '프로젝트명은 영문, 숫자, _, - 만 쓸 수 있습니다(공백 없이 30자까지, 첫 글자는 영문이나 숫자).';
+  const NO_PERSON_KO = '로그인한 사용자를 확인하지 못했습니다. 관리자에게 문의해 주시기 바랍니다.';
+  const REGISTRY_DOWN_KO = '등록자 정보를 확인하지 못했습니다. 잠시 뒤에 다시 시도해 주시기 바랍니다.';
+  function par(p) {                                  // parallel {slots, running, waiting}
+    if (!p || typeof p !== 'object') return null;
+    const slots = Number(p.slots), running = Number(p.running), waiting = Number(p.waiting);
+    if (!Number.isInteger(slots) || slots < 1 || !Number.isFinite(running) || running < 0) return null;
+    return { slots, running, waiting: Number.isFinite(waiting) && waiting > 0 ? waiting : 0 };
+  }
+  function qpos(q) {                                 // queue {position, ahead}: position 1은 다음 차례, ahead는 앞에서 대기 중인 건수
+    const position = q && typeof q === 'object' ? Number(q.position) : NaN;
+    if (!Number.isInteger(position) || position < 1) return null;
+    const ahead = Number(q.ahead);
+    return { position, ahead: Number.isInteger(ahead) && ahead >= 0 ? ahead : position - 1 };
+  }
+  function buildText(b) {
+    const part = (k) => (b && typeof b[k] === 'string' ? b[k].trim() : '');
+    const at = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(part('started'));
+    return [part('image_version') && `버전 ${part('image_version')}`, part('code') && `코드 ${part('code')}`,
+            at && `서버 시작 ${at[1]} ${at[2]}`].filter(Boolean).join(' · ');
+  }
+  function fwUpgradeOn() { return !!(fwCfg && fwCfg.upgrade_available === true); }
+  function fwConvertOn() { return !!(fwCfg && fwCfg.convert_available === true); }
+  function fwChoiceOn() { return !!(fwCfg && fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())); }
+  function fwShown() {
+    const out = [fwUpgradeOn() ? FW_UPGRADE : FW_REDUCED];
+    if (fwConvertOn()) out.push(FW_CONVERT);
+    if (!out.includes(fwServerMode())) out.push(fwServerMode());
+    return [FW_UPGRADE, FW_REDUCED, FW_CONVERT].filter((m) => out.includes(m));
+  }
+  function fwCfgName() { return fwCfg && typeof fwCfg.name === 'string' ? fwCfg.name.trim() : ''; }
+  function fwServerMode() { return fwCfg && Object.hasOwn(FW_LABEL_TO, fwCfg.mode) ? fwCfg.mode : FW_REDUCED; }
+  function noPerson(r, d) { return !!r && r.status === 403 && !!d && d.code === 'no_person'; }
+  function registryDown(r, d) {
+    if (!r || r.status !== 503 || !d || d.code !== 'registry_unavailable') return '';
+    return typeof d.message_ko === 'string' && d.message_ko.trim() ? d.message_ko : REGISTRY_DOWN_KO;
+  }
+  function refusalKo(r, d) { return registryDown(r, d) || (noPerson(r, d) ? NO_PERSON_KO : ''); }
+  function notYours(r, st) { return !!r && r.status === 404 && !!st && st.error === 'unknown run'; }
+  function convDoneOf(st) {
+    return !!st && st.state === 'finished' && st.success === false && st.conversion_complete === true
+      && (st.exit_code === 2 || st.exit_code === 0 || st.exit_code == null);
+  }
+  function vetoOf(st) {
+    const v = st && st.build_veto;
+    if (!st || st.state !== 'finished' || st.success !== false || st.build_passed !== true || !v || typeof v !== 'object') return null;
+    if (!Object.hasOwn(VETO_TITLE, v.flag) || !(st.exit_code === 2 || st.exit_code === 0 || st.exit_code == null)) return null;
+    const why = typeof v.reason_ko === 'string' && v.reason_ko.trim() ? v.reason_ko : (typeof v.reason === 'string' ? v.reason : '');
+    return { title: VETO_TITLE[v.flag][0], short: VETO_TITLE[v.flag][1], why: why.trim().slice(0, 4000) };
+  }
+  function describe(st) {
+    if (st.state === 'queued') {
+      const q = qpos(st.queue);
+      if (!q) return { cls: '', text: '대기 중 — 앞의 실행이 끝나면 시작합니다', short: '대기' };   // 이전 서버
+      return { cls: '', text: q.ahead > 0 ? `대기 중 — 앞에 ${q.ahead}건이 기다립니다` : '대기 중 — 다음 차례입니다', short: `대기 ${q.position}번` };
+    }
+    const remOnly = st.flow === FLOW_REM;
+    if (st.state === 'running') return { cls: '', text: remOnly ? '취약점 조치 진행 중' : '마이그레이션 진행 중', short: '진행 중' };
+    if (st.state === 'finished') {
+      // 사람이 요청한 중단은 실패가 아니므로 주의 색으로 보여 준다
+      if (userStop(st)) return { cls: 'warn', text: '중단되었습니다', short: '중단' };
+      // 진행하지 못한 실행(접수 거절, 조치 환경 미비 등): 사유는 결과 영역 맨 위에 문장으로 표시하고(abortText) 제목은 짧게 쓴다
+      // 엔진이 맡을 수 없는 프로젝트(접수 거절 등)는 주의 색, 내부 오류나 실행 환경 문제는 빨간색이다
+      if (st.exit_code === 3 && abortText(st)) return engineRefusal(st)
+        ? { cls: 'warn', text: '처리할 수 없습니다', short: '처리 불가' }
+        : { cls: 'bad', text: '실행 중 오류가 났습니다', short: '실행 오류' };
+      if (remOnly) {
+        if (st.success === true) return { cls: 'ok', text: '조치를 마쳤습니다', short: '조치 완료' };
+        const r = remTitle(st.remediation && st.remediation.status);
+        if (r) return r;
+      }
+      if (st.success === true) return { cls: 'ok', text: '빌드에 성공했습니다', short: '완료' };
+      if (st.success === false) {
+        const open = st.open ?? st.unresolved ?? 0, blocked = st.blocked || 0;
+        if (st.exit_code === 3) return { cls: 'bad', text: '실행이 중간에 끊겼습니다' + (st.error ? '. ' + st.error : ''), short: '끊김' };
+        const parts = []; if (open) parts.push(`남은 오류 ${open}건`); if (blocked) parts.push(`막힌 항목 ${blocked}건`);
+        // 빌드는 통과했으므로 빌드 실패로 쓰지 않는다. 성공이 아닌 이유는 결과 영역 맨 위에 문장으로 보여 준다
+        const veto = vetoOf(st);
+        if (veto) return { cls: 'warn', text: veto.title + (parts.length ? `. ${parts.join(', ')}` : ''), short: veto.short };
+        // 사내 프레임워크 프로젝트는 JDK 21, Jakarta 변환이 맡은 일 전부이므로 뒤의 빌드가 실패해도 완료로 쓴다
+        if (convDoneOf(st)) {
+          const upgraded = !!(st.upgrade && typeof st.upgrade === 'object' && (st.upgrade.state === 'upgraded' || st.upgrade.state === undefined));
+          return { cls: 'ok', text: (upgraded ? UP_DONE_TITLE : CONV_DONE_TITLE) + (parts.length ? `. ${parts.join(', ')}` : ''), short: '완료' };
+        }
+        return { cls: 'warn', text: '빌드가 끝까지 가지 못했습니다' + (parts.length ? `. ${parts.join(', ')}` : ''), short: '미완료' };
+      }
+      if (st.exit_code === 0) return { cls: 'ok', text: '끝났습니다', short: '끝' };
+      if (st.exit_code == null) return { cls: '', text: '끝났습니다 (이전 서버의 실행)', short: '끝' };
+      return { cls: 'bad', text: `끝났습니다. 종료 코드 ${st.exit_code}` + (st.error ? '. ' + st.error : ''), short: `코드 ${st.exit_code}` };
+    }
+    return { cls: '', text: st.state || '', short: st.state || '' };
+  }
+  function userStop(st) {
+    return !!st && (st.user_stop === true || (!!st.stop_requested && st.exit_code === 3 && st.state === 'finished'));
+  }
+  function isInternalReason(r) {
+    return /^(internal error|missing component):|^[A-Za-z_][\w.]*(Error|Exception)\b/.test(String(r || ''));
+  }
+  function engineRefusal(st) {
+    return !!st.abort_reason && !isInternalReason(st.abort_reason) && !userStop(st);
+  }
+  function isStopReason(r) { return /^stopped by user \(stop\.request\)/.test(String(r || '')); }
+  function remTitle(status) { const t = REM_TITLE[status]; return t ? { cls: t[0], text: t[1], short: t[2] } : null; }
+  function remShortCls(st) {
+    const r = st && st.remediation, status = r && typeof r === 'object' ? r.status : '';
+    if (status === 'FAILED' || (status === 'INTERRUPTED' && r.reason !== 'stop_requested')) return 'bad';
+    if (status === 'AWAITING_CONFIRMATION' || status === 'STOPPED' || status === 'INTERRUPTED') return 'warn';
+    return '';
+  }
+  function remShort(st) {
+    if (!st || st.flow === FLOW_REM || st.state !== 'finished') return '';
+    // 새 빌드 파드에서 조치를 이어서 하는 중이면 보고서에 남은 멈춘 상태 대신 진행 중이라고 쓴다
+    const rj = st.remediation_job;
+    if (rj && typeof rj === 'object' && rj.active === true) return '취약점 조치 중';
+    const r = st.remediation;
+    if (!r || typeof r !== 'object') return '';
+    return REM_SHORT[r.status] ? `취약점 ${REM_SHORT[r.status]}` : '';
+  }
+  function abortText(st) {
+    // 서버가 보고서와 같은 번역표로 옮긴 한국어(abort_reason_ko)를 먼저 쓰고, 없으면 엔진의 문장을 그대로 쓴다
+    if (st.abort_reason_ko || st.abort_reason) return String(st.abort_reason_ko || st.abort_reason);
+    const r = st.remediation;
+    if (r && r.status === 'skipped' && st.flow === FLOW_REM) {
+      const missing = Array.isArray(r.missing) && r.missing.length ? ` (필요한 값: ${r.missing.join(', ')})` : '';
+      return '취약점 조치를 시작하지 못했습니다. 실행 환경이 갖춰지지 않았습니다' + missing + '.';
+    }
+    return st.error ? String(st.error) : '';
+  }
+  function jobActive(j) {
+    if (!j || typeof j !== 'object') return false;
+    if (typeof j.active === 'boolean') return j.active;
+    return !!(j.state && !ACTIVE_JOB_DONE.includes(String(j.state).toLowerCase()));
+  }
+  function remActive(st) { return st.status === 'RUNNING' || st.status === 'QUEUED' || jobActive(st.resume_job); }
+  function remCountChips(c) {
+    const out = [];
+    if (c.baseline_libraries != null) {
+      out.push(['chip', `취약 라이브러리 ${c.baseline_libraries}개 → ${c.final_libraries != null ? c.final_libraries + '개' : '검사 전'}`]);
+      // 재검사가 끝나지 않았으면 조치 완료 대신 버전을 바꾼 라이브러리 수를 보인다
+      if (Number(c.fixed_libraries) > 0) out.push(['chip ok', `조치 완료 ${c.fixed_libraries}개`]);
+      else if (c.fixed_libraries == null && Number(c.changed_libraries) > 0) out.push(['chip ok', `버전 변경 ${c.changed_libraries}개`]);
+      return out;
+    }
+    if (c.baseline_findings != null) out.push(['chip', `취약점 ${c.baseline_findings}건 → ${c.final_findings != null ? c.final_findings + '건' : '검사 전'}`]);
+    if (c.proposals_applied) out.push(['chip ok', `적용 ${c.proposals_applied}건`]);
+    return out;
+  }
+  let fwCfg = null;             // /api/configs의 framework
+  let maxUploadMb = 0;          // 0이면 한도 없음
+
+  // ---------------------------------------------------------------- 문장
+  const HINT = '6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요.';
+  const GREET = '프로젝트 폴더를 ZIP으로 묶어 아래에 올려 주세요. JDK 21, Jakarta로 이관하고 취약점 조치까지 진행합니다.';
+  const NOT_ZIP = 'ZIP 파일이 아닙니다. 프로젝트 폴더를 ZIP으로 묶어 올려 주세요.';
+  const NET_DOWN = '서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.';
+  const FLOW_LABEL = { full: '전체 진행', remediation: '취약점 해결' };
+  const FLOW_DESC = { full: '이관 후 취약점 조치까지 진행합니다', remediation: '이미 이관된 프로젝트의 취약점만 조치합니다' };
+  const FW_LABEL = { upgrade: '프레임워크 업그레이드', reduced: 'JDK 21, Jakarta만 적용', convert: '사내 규정으로 전환' };
+  function fwDesc(mode) {
+    if (mode === FW_UPGRADE) {
+      return fwCfg && fwCfg.upgrade_fix_loop === false ? '프레임워크를 Spring Boot를 지원하는 버전으로 올립니다. 빌드 오류는 고치지 않습니다.'
+                                                       : '프레임워크를 Spring Boot를 지원하는 버전으로 올리고 빌드 오류를 고칩니다.';
+    }
+    if (mode === FW_CONVERT) return 'Spring Boot 프로젝트로 다시 만들고 사내 부모 pom을 적용한 뒤 빌드 오류를 고칩니다.';
+    return fwCfg && fwCfg.fix_loop === true ? '프레임워크는 그대로 둡니다. 빌드 오류도 고칩니다.' : '프레임워크는 그대로 둡니다. 빌드 오류는 고치지 않습니다.';
+  }
+  function hasKo(s) { return /[가-힣]/.test(String(s || '')); }
+  // 프레임워크의 표시 이름. 이름이 이미 '프레임워크'로 끝나면 다시 붙이지 않는다
+  function fwFull(name) {
+    const n = typeof name === 'string' ? name.trim() : '';
+    return !n ? '사내 프레임워크' : (/(프레임워크|framework)$/i.test(n) ? n : `${n} 프레임워크`);
+  }
+  function fwShort(name) { return (typeof name === 'string' && name.trim()) || '사내 프레임워크'; }
+
+  // ZIP 이름으로 프로젝트명을 만든다. 규칙에 맞는 이름이 나오지 않으면 빈 문자열이다
+  function nameFromZip(zip) {
+    const s = String(zip || '').replace(/\.zip$/i, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '');
+    return PROJECT_RE.test(s) ? s : '';
+  }
+  function nameProblem(v) { return !v ? PROJECT_EMPTY : (PROJECT_RE.test(v) ? '' : PROJECT_BAD); }
+
+  // 받지 못한 업로드의 안내 문장과 다음에 할 일(name, mode, file, retry). 서버의 영어 문장은 보이지 않는다
+  function uploadError(status, d, limitMb) {
+    const r = { status }, ko = d && typeof d.message_ko === 'string' ? d.message_ko.trim() : '';
+    const refused = refusalKo(r, d);
+    if (refused) return { text: refused, next: 'retry' };
+    if (status === 400 && ko) return { text: ko, next: d.field === 'framework_mode' ? 'mode' : 'name' };
+    if (ko) return { text: ko, next: 'retry' };
+    if (status === 401 || status === 403) return { text: '접근 권한을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.', next: 'retry' };
+    if (status === 413) return { text: tooLarge(limitMb), next: 'file' };
+    if (status === 507) return { text: '서버의 저장 공간이 부족해 시작하지 못했습니다. 운영 담당자에게 알려 주세요.', next: 'retry' };
+    if (status === 400) return { text: '시작하지 못했습니다. ZIP 파일을 확인한 뒤 다시 올려 주세요.', next: 'file' };
+    return { text: '서버에서 오류가 나 시작하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.', next: 'retry' };
+  }
+  function tooLarge(limitMb) { return limitMb ? `파일이 업로드 한도(${limitMb} MB)를 넘습니다.` : '파일이 업로드 한도를 넘습니다.'; }
+
+  // ---------------------------------------------------------------- ZIP 읽기
+  // 고른 ZIP에서 pom.xml의 글과 jar 파일의 이름만 읽는다. 파일에 적힌 크기는 믿지 않고, 이상하면 null(알 수 없음)을 반환한다
+  const ZipPeek = (() => {
+    const MAX_POMS = 200, MAX_POM = 1048576, MAX_JARS = 5000, MAX_DIR = 64 * 1048576, MAX_TEXT = 18 * 1048576, MAX_PATH = 1024;
+    const bytes = async (file, a, b) => new DataView(await file.slice(a, b).arrayBuffer());
+    function text(buf) {
+      const tryAs = (enc) => { try { return new TextDecoder(enc, { fatal: true }).decode(buf); } catch (e) { return null; } };
+      if (buf[0] === 0xFF && buf[1] === 0xFE) return tryAs('utf-16le');
+      if (buf[0] === 0xFE && buf[1] === 0xFF) return tryAs('utf-16be');
+      return tryAs('utf-8') ?? tryAs('euc-kr');
+    }
+    // 압축을 풀면서 크기를 센다. 한도를 넘으면 바로 멈추고 null을 반환한다
+    async function inflate(blob) {
+      const rd = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const parts = []; let n = 0;
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        n += value.length;
+        if (n > MAX_POM) { rd.cancel().catch(() => {}); return null; }
+        parts.push(value);
+      }
+      const out = new Uint8Array(n); let at = 0;
+      for (const p of parts) { out.set(p, at); at += p.length; }
+      return out;
+    }
+    function directory(v, count) {
+      const poms = [], jars = []; let at = 0, partial = false;
+      for (let i = 0; i < count; i++) {
+        if (at + 46 > v.byteLength || v.getUint32(at, true) !== 0x02014b50) return null;
+        const nlen = v.getUint16(at + 28, true), end = at + 46 + nlen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+        if (end > v.byteLength) return null;
+        const path = (text(new Uint8Array(v.buffer, v.byteOffset + at + 46, nlen)) ?? '').replace(/\\/g, '/');
+        const base = path.slice(path.lastIndexOf('/') + 1);
+        if (path.length > MAX_PATH) partial = true;
+        else if (base === 'pom.xml') {
+          poms.push({ path, flags: v.getUint16(at + 8, true), method: v.getUint16(at + 10, true), csize: v.getUint32(at + 20, true),
+                      size: v.getUint32(at + 24, true), start: v.getUint32(at + 42, true) });
+        } else if (/\.jar$/i.test(base)) { if (jars.length < MAX_JARS) jars.push(path); else partial = true; }
+        at = end;
+      }
+      return { poms, jars, partial };
+    }
+    async function read(file, gate) {
+      if (typeof DecompressionStream !== 'function' || file.size < 22) return null;
+      const from = Math.max(0, file.size - 65557), tail = await bytes(file, from, file.size);
+      let e = tail.byteLength - 22;
+      while (e >= 0 && !(tail.getUint32(e, true) === 0x06054b50 && e + 22 + tail.getUint16(e + 20, true) <= tail.byteLength)) e--;
+      if (e < 0) return null;
+      if (e >= 20 && tail.getUint32(e - 20, true) === 0x07064b50) return null;                        // ZIP64
+      const count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), off = tail.getUint32(e + 16, true);
+      if (tail.getUint16(e + 4, true) || tail.getUint16(e + 6, true) || count === 0xFFFF || size === 0xFFFFFFFF || off === 0xFFFFFFFF) return null;
+      const dirAt = from + e - size, shift = dirAt - off;
+      if (size > MAX_DIR || dirAt < 0 || shift < 0) return null;
+      const dir = directory(await bytes(file, dirAt, dirAt + size), count);
+      if (!dir || !dir.poms.length) return null;
+      let partial = dir.partial, total = 0;
+      const depth = (p) => p.path.split('/').length;
+      const picked = dir.poms.sort((a, b) => depth(a) - depth(b));                                    // 위쪽 폴더의 pom부터
+      if (picked.length > MAX_POMS) { picked.length = MAX_POMS; partial = true; }
+      const poms = [];
+      for (const p of picked) {
+        if (gate.off) return null;
+        if ((p.flags & 1) || (p.method !== 0 && p.method !== 8) || p.csize === 0xFFFFFFFF || p.start === 0xFFFFFFFF) return null;
+        if (p.size > MAX_POM || p.csize > MAX_POM + 65536) { partial = true; continue; }
+        const at = p.start + shift;
+        if (at + 30 > dirAt) return null;
+        const h = await bytes(file, at, at + 30);
+        if (h.getUint32(0, true) !== 0x04034b50) return null;
+        const data = at + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+        if (data + p.csize > dirAt) return null;
+        const blob = file.slice(data, data + p.csize);
+        const raw = p.method === 8 ? await inflate(blob) : (p.csize > MAX_POM ? null : new Uint8Array(await blob.arrayBuffer()));
+        const t = raw && text(raw);
+        if (t == null) { partial = true; continue; }
+        total += raw.length;
+        if (total > MAX_TEXT) return null;
+        poms.push({ path: p.path, text: t });
+      }
+      return poms.length ? { poms, jars: dir.jars, partial } : null;
+    }
+    // 어떤 파일이 와도 예외를 던지지 않는다
+    async function peek(file, ms) {
+      const gate = { off: false }; let timer = null;
+      const late = new Promise((ok) => { timer = setTimeout(() => { gate.off = true; ok(null); }, ms || 15000); });
+      try { return await Promise.race([read(file, gate).catch(() => null), late]); }
+      catch (e) { return null; }
+      finally { clearTimeout(timer); }
+    }
+    return { peek };
+  })();
+
+  const INSPECT_MAX = 20 * 1048576, INSPECT_MS = 20000;
+  // 프레임워크 프로젝트인지 서버에 묻는다. { detected: true | false | null, name }. 답을 받지 못하면 null(알 수 없음)이다
+  async function inspect(peeked) {
+    const unknown = { detected: null, name: '' };
+    const zip = await peeked;
+    if (!zip) return unknown;
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), INSPECT_MS);
+    try {
+      const body = new Blob([JSON.stringify({ poms: zip.poms, jars: zip.jars })], { type: 'application/json' });
+      if (body.size > INSPECT_MAX) return unknown;
+      const r = await fetch('/api/inspect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: c.signal });
+      if (r.status !== 200) return unknown;
+      const f = (await r.json()).framework;
+      if (!f || typeof f !== 'object') return unknown;
+      // 읽지 못한 pom이 있으면 '아니다'를 믿지 않고 사람에게 묻는다
+      const detected = f.detected === true ? true : (f.detected === false && !zip.partial ? false : null);
+      return { detected, name: typeof f.name === 'string' ? f.name.trim() : '' };
+    } catch (e) { return unknown; } finally { clearTimeout(timer); }
+  }
+
+  // ---------------------------------------------------------------- 진행 단계
+  // index.html의 단계 레일과 같은 규칙을 화면 요소 없이 배열로 다룬다
+  const KO = { job: '실행 환경 준비', intake: '접수', analyze: '분석', plan: '계획', finalize: '마무리',
+               transform: '레시피 적용', restructure: '재구성', verify: '빌드 검증', report: '보고서', jdk21: 'JDK 21', spring: 'Spring',
+               remediation: '취약점 조치', review: '구조 검토', phase: '변환' };
+  const SETTLED = ['done', 'failed', 'stopped', 'refused', 'warn'];
+  const FW_EVENTS = { framework_upgrade_planned: 'intake', framework_converted: 'intake', framework_convert_skipped: 'intake',
+                      framework_project: 'analyze', plan: 'plan', framework_upgrade_skipped: 'transform' };
+  function newRail(flow) {
+    const nodes = flow === FLOW_REM ? ['intake', FLOW_REM, 'finalize'] : ['intake', 'analyze', 'plan', 'phase', 'finalize'];
+    return { flow, steps: nodes.map((n) => mkStep(n, '', n === 'phase')), verifyFailed: false, convFailed: false, reduced: false,
+             convDone: null, buildPassed: null, stopAsked: false, fwAfter: '', note: '' };
+  }
+  function mkStep(node, phase, holder) { return { node, phase: phase || '', state: 'pending', open: node === 'phase', holder: !!holder }; }
+  function settled(s) { return SETTLED.includes(s.state); }
+  function setCurrent(rail, step) {
+    for (const s of rail.steps) if (s.state === 'current') s.state = 'pending';
+    if (step && step.state === 'pending') step.state = 'current';
+  }
+  function railStep(rail, node, front) {
+    let s = rail.steps.find((x) => x.node === node && node !== 'phase');
+    if (!s) { s = mkStep(node); if (front) rail.steps.unshift(s); else rail.steps.push(s); }
+    return s;
+  }
+  function addPhase(rail, phase) {
+    const s = mkStep('phase', phase), at = rail.steps.findIndex((x) => x.node === 'finalize');
+    rail.steps.splice(at < 0 ? rail.steps.length : at, 0, s);
+    return s;
+  }
+  function railJob(rail, u) {
+    const s = railStep(rail, 'job', true), was = u.state || '', begun = rail.steps.some((x) => x !== s && settled(x));
+    if (was === 'pod-pending') { rail.note = u.pending && hasKo(u.pending.hint_ko) ? String(u.pending.hint_ko) : ''; return; }
+    if (was === 'pod-started') { rail.note = ''; return; }
+    if (was === 'stopped-before-start') { setCurrent(rail, null); s.state = 'stopped'; rail.note = ''; return; }
+    if (was === 'running') { if (!settled(s)) s.state = 'done'; rail.note = ''; if (!begun) setCurrent(rail, rail.steps[1]); return; }
+    if (was === 'failed' || was === 'missing') { setCurrent(rail, null); s.state = rail.stopAsked ? 'stopped' : 'failed'; rail.note = ''; return; }
+    if (was === 'succeeded' || was === 'completed') { s.state = 'done'; rail.note = ''; return; }
+    if (was === 'api-unavailable') { rail.note = '작업 서버가 응답하지 않습니다. 응답할 때까지 기다립니다.'; return; }
+    if (was === 'api-back') { rail.note = ''; return; }
+    if (was === 'ending') { rail.note = '작업이 정리되기를 기다립니다.'; return; }
+    if (!settled(s) && !begun) setCurrent(rail, s);
+  }
+  // 서버의 node 이벤트
+  function railNode(rail, ev) {
+    const name = ev && ev.node, u = ev && ev.update && typeof ev.update === 'object' ? ev.update : {};
+    if (typeof name !== 'string' || !name) return;
+    if (name === 'job') { railJob(rail, u); return; }
+    const job = rail.steps.find((s) => s.node === 'job');
+    if (job && !settled(job)) { job.state = 'done'; rail.note = ''; }
+    if (name === 'plan' && Array.isArray(u.phases)) {
+      rail.steps = rail.steps.filter((s) => s.node !== 'phase');
+      for (const p of u.phases) if (typeof p === 'string') addPhase(rail, p);
+    }
+    let step;
+    if (name === 'phase') {
+      rail.steps = rail.steps.filter((s) => !s.holder);
+      const open = rail.steps.filter((s) => s.node === 'phase' && s.open);
+      step = (u.phase && open.find((s) => s.phase === u.phase)) || open[0] || addPhase(rail, u.phase);
+      step.open = false;
+      if (Array.isArray(u.phases)) {
+        const left = rail.steps.filter((s) => s.node === 'phase' && s.open).length;
+        for (const p of u.phases.slice(left)) if (typeof p === 'string') addPhase(rail, p);
+      }
+    } else step = railStep(rail, name);
+    // 앞 단계에서 이미 멈춘 실행의 마무리는 보고서를 쓰는 일만 한다. 같은 멈춤을 두 번 말하지 않는다
+    const again = name === 'finalize' && rail.steps.some((s) => s !== step && ['stopped', 'refused', 'failed'].includes(s.state) && s.halt);
+    if (u.aborted && !again) step.halt = true;
+    const kind = !u.aborted || again ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));
+    if (name === 'remediation' && !u.aborted && u.not_started === true) step.state = 'skipped';
+    else if (kind !== 'done' || !(step.state === 'failed' || step.state === 'warn')) step.state = kind;
+    let last = -1;
+    rail.steps.forEach((s, i) => { if (settled(s)) last = i; });
+    const rem = rail.steps.find((s) => s.node === 'remediation' && !settled(s) && s.state !== 'skipped');
+    const next = rail.steps.slice(last + 1).find((s) => s.state !== 'skipped');
+    const going = name === 'finalize' ? (rem && rem.state === 'current' ? rem : null) : next;
+    setCurrent(rail, u.aborted ? null : going);
+  }
+  // 저널에서 단계 표시를 바꾸는 줄만 본다. 프레임워크를 알게 된 줄이면 true를 반환한다
+  function railJournal(rail, ev) {
+    if (!ev || typeof ev !== 'object') return false;
+    const name = ev.event;
+    if (name === 'graph_node' && ev.node === 'remediation') {
+      const s = railStep(rail, 'remediation');
+      if (!settled(s)) setCurrent(rail, s);
+    }
+    if (name === 'rewrite_failed' || (name === 'rewrite' && ev.step && ev.ok === false && ev.dry_run !== true)) { rail.convFailed = true; markVerify(rail); }
+    if (name === 'phase_end' && ev.phase && ev.ok === false) {
+      const s = rail.steps.find((x) => x.phase === ev.phase);
+      if (s && s.state !== 'stopped' && s.state !== 'refused') s.state = 'failed';
+      if (ev.phase === 'verify') { rail.verifyFailed = true; markVerify(rail); }
+    }
+    const scoped = name === 'framework_project' || name === 'plan';
+    if (!Object.hasOwn(FW_EVENTS, String(name)) || (scoped && ev.scope !== 'jdk-jakarta')) return false;
+    if (scoped) { rail.reduced = true; markVerify(rail); }
+    if (!rail.fwAfter) rail.fwAfter = FW_EVENTS[name];
+    return true;
+  }
+  function markVerify(rail) {
+    const s = rail.steps.find((x) => x.phase === 'verify');
+    if (!s || !rail.verifyFailed || s.state === 'stopped' || s.state === 'refused') return;
+    if (rail.buildPassed === true) { s.state = 'done'; return; }
+    s.state = rail.convDone === true || (rail.convDone === null && rail.reduced && !rail.convFailed) ? 'warn' : 'failed';
+  }
+  // 상태 응답에서 단계 표시에 필요한 것을 옮긴다
+  function railStatus(rail, st) {
+    if (st.stop_requested) rail.stopAsked = true;
+    rail.reduced = !st.conversion && (rail.reduced || !!(st.framework && st.framework.scope === 'jdk-jakarta'));
+    if (st.mode === 'k8s-job' || st.mode === 'local-job') railStep(rail, 'job', true);
+    if (st.state === 'finished') {
+      rail.convDone = convDoneOf(st); rail.buildPassed = vetoOf(st) ? true : null; rail.note = '';
+      markVerify(rail); setCurrent(rail, null);
+    } else if (st.state === 'running' && !rail.steps.some((s) => settled(s) || s.state === 'current')) setCurrent(rail, rail.steps[0]);
+    if (st.state === 'running' && st.job && st.job.pending && hasKo(st.job.pending.hint_ko)) rail.note = String(st.job.pending.hint_ko);
+  }
+  const STEP_TEXT = { current: (n) => `${n} 진행 중입니다.`, done: (n) => `${n} 완료`, failed: (n) => `${n} 단계가 실패로 끝났습니다.`,
+                      warn: () => '변환 뒤 빌드는 통과하지 않았습니다.', stopped: () => '중단 요청으로 멈췄습니다.',
+                      refused: (n) => `${n} 단계에서 멈췄습니다.`, skipped: (n) => `${n} 하지 않음` };
+  // 화면에 보일 줄 [{ state, text }]. 아직 오지 않은 단계는 보이지 않는다
+  function stepLines(rail, fwText, remStatus) {
+    const steps = rail.steps.slice();
+    if (rail.reduced && rail.flow !== FLOW_REM) {
+      const skip = ['restructure', 'review'].filter((p) => !steps.some((s) => s.phase === p)).map((p) => ({ node: 'phase', phase: p, state: 'skipped' }));
+      let at = steps.map((s) => s.phase).lastIndexOf('transform') + 1;
+      if (!at) at = steps.findIndex((s) => s.phase === 'verify' || s.holder || s.node === 'finalize');
+      if (at >= 0) steps.splice(at, 0, ...skip);
+    }
+    const reached = (s) => settled(s) || s.state === 'current';
+    const out = []; let fwDone = !fwText;
+    const after = rail.fwAfter || 'analyze';
+    steps.forEach((s, i) => {
+      if (!(reached(s) || (s.state === 'skipped' && (s.node !== 'phase' || steps.slice(i + 1).some(reached))))) return;
+      // 끝까지 가지 않은 조치를 완료라고 쓰지 않는다
+      const rem = s.node === 'remediation' && s.state === 'done' && remStatus && remStatus !== 'SUCCEEDED' ? remTitle(remStatus) : null;
+      if (rem && rem.cls) out.push({ state: rem.cls === 'bad' ? 'failed' : 'warn', text: `${KO.remediation}: ${rem.short}` });
+      else out.push({ state: s.state, text: STEP_TEXT[s.state](KO[s.phase || s.node] || s.phase || s.node) });
+      if (!fwDone && (s.node === after || s.phase === after)) { out.push({ state: 'fw', text: fwText }); fwDone = true; }
+    });
+    if (!fwDone && out.length) out.push({ state: 'fw', text: fwText });
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 상태를 문장으로
+  // 프레임워크 프로젝트로 처리한 실행이면 실제 처리 방법을, 아니면 빈 문자열을 반환한다
+  function fwWay(st) {
+    if (!st || st.flow === FLOW_REM) return '';
+    if (st.conversion && typeof st.conversion === 'object') return FW_CONVERT;
+    if (st.upgrade && typeof st.upgrade === 'object' && st.upgrade.state !== 'skipped') return FW_UPGRADE;
+    return st.framework || st.conversion_skipped || st.upgrade ? FW_REDUCED : '';
+  }
+  // 프레임워크 안내 한 줄. chosen은 이 대화에서 사람이 고른 방법이다(없으면 빈 문자열)
+  function fwLine(st, chosen, cfgName) {
+    const way = fwWay(st);
+    if (!way || way === chosen) return '';
+    const live = st.state === 'running' || st.state === 'queued';
+    const how = `'${FW_LABEL[way]}' 방법으로 진행${live ? '합' : '했습'}니다.`;
+    if (chosen) return `선택한 방법을 적용할 수 없는 프로젝트라 ${how}`;
+    const name = (st.framework && st.framework.name) || (st.upgrade && st.upgrade.framework) || (st.conversion && st.conversion.framework) || cfgName;
+    return `${fwShort(name)} 프로젝트로 확인되어 ${how}`;
+  }
+  function headline(st) {
+    if (!['queued', 'running', 'finished'].includes(st.state)) return { cls: '', text: '이 실행의 상태를 확인하지 못했습니다', short: '확인 불가' };
+    const d = describe(st), tail = st.error ? '. ' + st.error : '';
+    // 서버의 오류 원문은 제목에 붙이지 않는다
+    return tail && d.text.endsWith(tail) ? { ...d, text: d.text.slice(0, -tail.length) } : d;
+  }
+  // 멈춘 까닭 한 번. 한국어가 아닌 원문은 보이지 않는다
+  function whyText(st) {
+    if (userStop(st)) return hasKo(st.stop_reason_ko) ? String(st.stop_reason_ko) : '';
+    if (st.exit_code !== 3) { const v = vetoOf(st); return v && hasKo(v.why) ? v.why : ''; }
+    if (hasKo(st.abort_reason_ko)) return String(st.abort_reason_ko);
+    if (engineRefusal(st)) return '이유는 보고서에 있습니다.';
+    if (st.flow === FLOW_REM && st.remediation && st.remediation.status === 'skipped') return '취약점 조치를 시작하지 못했습니다. 실행 환경이 갖춰지지 않았습니다. 운영 담당자에게 알려 주세요.';
+    return '같은 문제가 반복되면 운영 담당자에게 알려 주세요.';
+  }
+  // 조치 결과 ZIP 버튼에 붙일 표시. 바꾼 것이 없거나 빌드가 통과했으면 빈 문자열이다
+  function remZipMark(rem) {
+    const d = rem.delivery || {}, applied = Number((rem.counts || {}).proposals_applied || 0) > 0;
+    if (d.build_ok !== false) return '';
+    return d.build_tolerated === true ? (applied ? '빌드 미확인' : '') : '빌드 실패본';
+  }
+  // 끝난 실행의 결과 카드 내용. rem은 GET /api/remediations/<id>의 답(없으면 null)이다
+  function resultOf(st, rem) {
+    const remOnly = st.flow === FLOW_REM, files = Array.isArray(st.files) ? st.files : [];
+    let d = headline(st);
+    const why = whyText(st), chips = [], links = [], notes = [];
+    const base = `/api/runs/${encodeURIComponent(st.run_id)}`, remBase = `/api/remediations/${encodeURIComponent(st.run_id)}`;
+    if (remOnly && rem && st.exit_code !== 3) d = remTitle(rem.status) || d;
+    const open = st.open ?? st.unresolved;
+    if (!remOnly) {
+      if (st.resolved) chips.push(['ok', `해결 ${st.resolved}건`]);
+      if (open) chips.push(['warn', `남은 오류 ${open}건`]);
+      if (st.blocked) chips.push(['bad', `막힌 항목 ${st.blocked}건`]);
+      const todo = Number((st.conversion && st.conversion.queue_total) || (st.upgrade && st.upgrade.items_total)) || 0;
+      if (todo > 0) chips.push(['', `직접 확인할 항목 ${todo}건`]);
+      if (files.includes('result.zip')) links.push({ text: userStop(st) ? '결과 내려받기 (중단 시점까지)' : '결과 내려받기', href: base + '/files/result.zip?download=1', download: true });
+      else if (!why) notes.push('변환된 프로젝트 ZIP이 없습니다.');
+    }
+    const now = rem || (st.remediation && typeof st.remediation === 'object' ? st.remediation : null);
+    if (!remOnly && now) {
+      const t = remTitle(now.status);
+      if (t) chips.push([t.cls, `취약점 ${t.short}`]);
+    }
+    if (rem) {
+      for (const [cls, text] of remCountChips(rem.counts || {})) chips.push([cls === 'chip ok' ? 'ok' : '', text]);
+      if (Array.isArray(rem.files) && rem.files.includes('result.zip')) {
+        const mark = remZipMark(rem);
+        links.push({ text: (remOnly ? '결과 내려받기' : '취약점 조치 결과 내려받기') + (mark ? ` (${mark})` : ''), href: remBase + '/files/result.zip', download: true });
+      }
+      const waits = rem.status === 'AWAITING_CONFIRMATION' || ((rem.status === 'STOPPED' || rem.status === 'INTERRUPTED') && rem.resume && rem.resume.available === true);
+      if (waits) notes.push('취약점 조치를 이어서 진행하려면 자세히 보기를 눌러 주세요.');
+      if (rem.status === LEGACY_WAITING) notes.push(LEGACY_WAITING_NOTE);
+    }
+    const page = '/#' + encodeURIComponent(st.run_id);
+    if (files.includes('report.md') || (rem && Array.isArray(rem.files) && rem.files.includes('report.md'))) links.push({ text: '보고서 보기', href: page });
+    links.push({ text: '자세히 보기', href: page });
+    // 제목에 이미 있는 건수는 되풀이하지 않는다
+    return { cls: d.cls, title: d.text, why, chips: chips.filter((c) => !d.text.includes(c[1])), notes, links };
+  }
+  function queueText(st) {
+    const q = qpos(st.queue);
+    if (!q) return '앞의 실행이 끝나면 자동으로 시작합니다.';
+    return q.ahead > 0 ? `앞에 ${q.ahead}건이 있습니다. 차례가 오면 자동으로 시작합니다.` : '다음 차례입니다. 자리가 나면 자동으로 시작합니다.';
+  }
+  // 목록의 날짜 묶음. 오늘, 어제, 이전
+  function dayOf(sec, now) {
+    const d = new Date(sec * 1000), t = new Date(now);
+    const days = Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    return days <= 0 ? '오늘' : (days === 1 ? '어제' : '이전');
+  }
+
+  // ---------------------------------------------------------------- 화면 조각
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
+  function setText(id, s) { const e = $(id); if (e.textContent !== s) e.textContent = s; }
+  function svg(box, paths, stroke, width) {
+    const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', box); s.setAttribute('fill', 'none'); s.setAttribute('stroke', stroke); s.setAttribute('stroke-width', width);
+    s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(NS, 'path'); p.setAttribute('d', paths); s.appendChild(p);
+    return s;
+  }
+  function button(cls, text, fn) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
+  // 맨 아래를 보고 있었으면 내용이 늘어도 맨 아래를 따라간다
+  function grow(conv, fn) {
+    const s = $('scroll'), stick = shown === conv && s.scrollHeight - s.scrollTop - s.clientHeight < 90;
+    const r = fn();
+    if (stick) s.scrollTop = s.scrollHeight;
+    return r;
+  }
+  function agent(conv, ...nodes) {
+    const m = el('div', 'msg agent in'), face = el('div', 'face'), body = el('div', 'say');
+    face.appendChild(svg('0 0 32 32', 'M9 22V10l7 7 7-7v12', '#fff', '3'));
+    body.append(...nodes); m.append(face, body);
+    grow(conv, () => conv.root.appendChild(m));
+    return body;
+  }
+  function me(conv, text) {
+    const m = el('div', 'msg me in'); m.appendChild(el('div', 'bubble', text));
+    grow(conv, () => conv.root.appendChild(m));
+  }
+  function meFile(conv, name, meta) {
+    const m = el('div', 'msg me in'), b = el('div', 'bubble file'), t = el('span', null, name);
+    if (meta) t.appendChild(el('span', 'meta', meta));
+    b.append(svg('0 0 24 24', 'M6 3h8l4 4v14H6zM14 3v4h4M11 7v2M11 11v2M11 15v2', '#1F5BD8', '1.6'), t);
+    m.appendChild(b); grow(conv, () => conv.root.appendChild(m));
+  }
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  // 점 세 개를 잠깐 보인 뒤 말한다. 그 사이 다른 파일을 올렸으면 null을 반환하고 말하지 않는다
+  async function say(conv, turn, ...nodes) {
+    const dots = el('span', 'dots'); dots.append(el('i'), el('i'), el('i')); dots.setAttribute('aria-hidden', 'true');
+    const body = agent(conv, dots);
+    await wait(calm ? 0 : 420);
+    if (conv.turn !== turn) { body.parentNode.remove(); return null; }
+    grow(conv, () => body.replaceChildren(...nodes));
+    return body;
+  }
+  function options(list, onPick) {
+    const box = el('div', 'opts'), all = [];
+    for (const o of list) {
+      const b = button('opt', null, () => {
+        if (onPick(o) === false) return;
+        for (const x of all) x.disabled = true;
+        b.classList.add('on');
+      });
+      b.appendChild(el('b', null, o.label));
+      if (o.desc) b.appendChild(el('span', null, o.desc));
+      all.push(b); box.appendChild(b);
+    }
+    return box;
+  }
+
+  // ---------------------------------------------------------------- 대화
+  // shown은 지금 보이는 대화, draft는 아직 실행이 되지 않은 새 프로젝트의 대화다. 목록을 다녀와도 draft는 남는다
+  let shown = null, draft = null;
+  function show(conv) {
+    if (shown && shown !== conv && shown.run) leave(shown);
+    shown = conv;
+    $('host').replaceChildren(conv.root);
+    paintHead();
+    $('scroll').scrollTop = $('scroll').scrollHeight;
+    try { history.replaceState(null, '', conv.run ? '#' + encodeURIComponent(conv.run) : location.pathname + location.search); } catch (e) {}
+    closeMenu(); paintCurrent();
+  }
+  function paintHead() {
+    const c = shown, st = c.st || {};
+    setText('title', c.run ? (st.project || c.project || st.upload || c.upload || c.run) : '새 프로젝트');
+    const sub = c.run ? [FLOW_LABEL[st.flow || c.flow] || '', st.upload || c.upload || ''].filter(Boolean).join(' · ') : '';
+    setText('subtitle', sub); $('subtitle').hidden = !sub;
+    const live = !!c.run && (st.state === 'running' || st.state === 'queued'), asked = !!st.stop_requested || !!c.stopAsked;
+    $('stop').hidden = !live; $('stop').disabled = asked || !!c.stopping; setText('stop', asked ? '중단 요청됨' : '중단');
+    $('stop').classList.toggle('asked', asked);
+    const busy = !!draft && draft.busy;
+    $('drop').classList.toggle('off', busy); $('zip').disabled = busy;
+    setText('droplead', busy ? '파일을 올리고 있습니다' : (c.run ? '다른 프로젝트의 ZIP 파일을 여기에 놓으세요' : '프로젝트 ZIP 파일을 여기에 놓으세요'));
+  }
+  function newConv() { return { root: el('div', 'thread'), turn: 0, run: '', busy: false, file: null, project: '', flow: FLOW_FULL, mode: '' }; }
+
+  // ---- 새 프로젝트
+  let meName = null;
+  async function loadMe() {
+    try {
+      const r = await fetch('/api/me');
+      const d = r.ok ? await r.json() : null;
+      return d && typeof d.name === 'string' ? d.name.trim().slice(0, 60) : '';
+    } catch (e) { return ''; }
+  }
+  function openDraft() {
+    if (!draft) {
+      draft = newConv();
+      const conv = draft, body = agent(conv, el('p', null, ''));
+      const greet = (name) => grow(conv, () => body.replaceChildren(el('p', null, name ? `안녕하세요, ${name}님.` : '안녕하세요.'), el('p', null, GREET)));
+      const dots = el('span', 'dots'); dots.append(el('i'), el('i'), el('i')); body.replaceChildren(dots);
+      Promise.race([meName, wait(1500).then(() => '')]).then(greet);
+    }
+    show(draft);
+  }
+  function fresh() {
+    // 새 프로젝트를 보고 있을 때 다시 누르면 처음부터 시작한다. 다른 실행을 보고 온 것이면 하던 대화로 돌아간다
+    if (draft && shown === draft && !draft.busy) { draft.turn++; draft = null; }
+    openDraft();
+  }
+  function lock(conv) { for (const b of conv.root.querySelectorAll('button, input')) b.disabled = true; }
+
+  async function attachFile(f) {
+    if (!f || (draft && draft.busy)) return;
+    openDraft();
+    const conv = draft, turn = ++conv.turn;
+    lock(conv);
+    conv.file = null; conv.mode = ''; conv.fwSaid = null;
+    meFile(conv, f.name, fmtMB(f.size));
+    $('scroll').scrollTop = $('scroll').scrollHeight;
+    if (!/\.zip$/i.test(f.name) && !/zip/.test(f.type)) { await say(conv, turn, el('p', 'err', NOT_ZIP)); return; }
+    if (!cfgReady) await loadConfigs();
+    if (conv.turn !== turn) return;
+    if (maxUploadMb && f.size > maxUploadMb * 1048576) { await say(conv, turn, el('p', 'err', tooLarge(maxUploadMb))); return; }
+    conv.file = f;
+    conv.peek = fwChoiceOn() ? ZipPeek.peek(f) : Promise.resolve(null);
+    conv.project = nameFromZip(f.name);
+    const name = nameField(conv, '');
+    const ask = el('p', 'ask', '어떤 작업을 할까요?');
+    const opts = options([FLOW_FULL, FLOW_REM].map((v) => ({ v, label: FLOW_LABEL[v], desc: FLOW_DESC[v] })), (o) => {
+      if (!name.take()) return false;
+      conv.flow = o.v; me(conv, o.label); askWay(conv, turn);
+      return true;
+    });
+    if (await say(conv, turn, el('p', null, '파일을 확인했습니다.'), name.box, ask, opts)) name.focus();
+  }
+
+  // 프로젝트명 한 줄과 이름 바꾸기. take()는 이름을 정하고 true를, 규칙에 맞지 않으면 안내를 보이고 false를 반환한다
+  function nameField(conv, problem, onOk) {
+    const box = el('div'), line = el('div', 'proj'), val = el('span', 'val'), edit = el('div', 'edit'), f = el('div', 'f');
+    const inp = el('input'), bad = el('p', 'bad'), lab = el('span', null);
+    const change = button('linkbtn', '이름 바꾸기', () => { open(''); inp.select(); });
+    inp.type = 'text'; inp.maxLength = 30; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = '레포지토리 이름';
+    inp.setAttribute('autocapitalize', 'off'); inp.setAttribute('aria-label', '프로젝트 이름'); bad.setAttribute('role', 'alert');
+    lab.append('프로젝트 이름: ', val);
+    line.append(lab, change);
+    f.append(inp, button('btn quiet', '확인', done)); edit.append(el('p', 'lab', '프로젝트 이름'), f, bad);
+    box.append(line, edit, el('p', 'sub', HINT));
+    function mark(t) { bad.textContent = t; bad.hidden = !t; if (t) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); }
+    function open(t) { inp.value = conv.project; line.hidden = true; edit.hidden = false; mark(t); inp.focus(); }
+    function close() { val.textContent = conv.project; line.hidden = false; edit.hidden = true; }
+    function take() {
+      if (edit.hidden) { change.disabled = true; return true; }
+      const p = nameProblem(inp.value);
+      if (p) { mark(p); inp.focus(); return false; }
+      conv.project = inp.value; close(); change.disabled = true;
+      return true;
+    }
+    function done() { if (!take()) return; if (onOk) onOk(); else { change.disabled = false; change.focus(); } }
+    inp.addEventListener('input', () => mark(inp.value && !PROJECT_RE.test(inp.value) ? PROJECT_BAD : ''));
+    inp.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter') { e.preventDefault(); done(); }
+      else if (e.key === 'Escape' && !onOk && PROJECT_RE.test(conv.project)) { close(); change.focus(); }
+    });
+    if (conv.project && !onOk) close(); else { inp.value = conv.project; line.hidden = true; mark(problem); }
+    return { box, take, focus: () => { if (!edit.hidden) inp.focus(); } };
+  }
+
+  // 프레임워크 프로젝트이면 처리 방법을 묻는다
+  async function askWay(conv, turn) {
+    conv.mode = '';
+    if (conv.flow === FLOW_REM || !fwChoiceOn()) { start(conv, turn); return; }
+    const body = agent(conv, el('p', 'working', '프로젝트 구성을 확인하고 있습니다.'));
+    const [got] = await Promise.all([inspect(conv.peek), wait(calm ? 0 : 500)]);
+    body.parentNode.remove();
+    if (conv.turn !== turn) return;
+    if (got.detected === false) { start(conv, turn); return; }
+    const name = got.name || fwCfgName();
+    if (got.detected === true) { offerWays(conv, turn, `이 프로젝트는 ${fwShort(name)} 프로젝트입니다. 마이그레이션 방향을 골라 주세요.`); return; }
+    say(conv, turn, el('p', null, `${fwFull(name)} 프로젝트인가요?`),
+        options([{ v: 'yes', label: '예' }, { v: 'no', label: '아니요' }], (o) => {
+          me(conv, o.label);
+          if (o.v === 'yes') offerWays(conv, turn, '마이그레이션 방향을 골라 주세요.'); else start(conv, turn);
+        }),
+        el('p', 'sub note', `아니요를 골라도 프레임워크 프로젝트로 확인되면 ${FW_LABEL_TO[fwServerMode()]} 처리합니다.`));
+  }
+  function offerWays(conv, turn, text) {
+    say(conv, turn, el('p', null, text), options(fwShown().map((v) => ({ v, label: FW_LABEL[v], desc: fwDesc(v) })), (o) => {
+      conv.mode = o.v; me(conv, o.label); start(conv, turn);
+    }));
+  }
+
+  async function start(conv, turn) {
+    const q = new URLSearchParams({ name: conv.file.name });
+    q.set('project', conv.project); q.set('flow', conv.flow);
+    if (conv.mode) q.set('framework_mode', conv.mode);
+    conv.busy = true; paintHead();
+    const body = agent(conv, el('p', 'working', '파일을 올리고 있습니다.'));
+    let r = null, d = {};
+    try {
+      r = await fetch('/api/runs?' + q.toString(), { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: conv.file });
+      try { d = await r.json(); } catch (e) {}
+    } catch (e) {}
+    conv.busy = false;
+    if (r && r.ok && d && d.run_id) {
+      grow(conv, () => body.replaceChildren(el('p', null, '접수했습니다.')));
+      draft = null;
+      conv.run = String(d.run_id); conv.upload = conv.file.name; conv.file = null; conv.peek = null;
+      if (shown === conv) { try { history.replaceState(null, '', '#' + encodeURIComponent(conv.run)); } catch (e) {} follow(conv, d.status); }
+      paintHead(); loadRuns();
+      return;
+    }
+    paintHead();
+    const err = r ? uploadError(r.status, d, maxUploadMb) : { text: NET_DOWN, next: 'retry' };
+    const again = () => { lock(conv); start(conv, turn); };
+    const nodes = [];
+    if (err.next === 'name') {
+      const name = nameField(conv, err.text, again);
+      nodes.push(el('p', null, '프로젝트 이름을 고친 뒤 확인을 눌러 주세요.'), name.box);
+    } else {
+      nodes.push(el('p', 'err', err.text));
+      if (err.next === 'retry') { const a = el('div', 'acts'); a.appendChild(button('btn quiet', '다시 시도', again)); nodes.push(a); }
+    }
+    grow(conv, () => body.replaceChildren(...nodes));
+    if (err.next === 'mode') offerWays(conv, turn, '마이그레이션 방향을 다시 골라 주세요.');
+  }
+
+  // ---- 실행 하나의 대화. 화면은 서버의 답에서 다시 만든다
+  function openRun(id, hint) {
+    if (shown && shown.run === id) { closeMenu(); return; }
+    const conv = newConv(), h = hint || {};
+    conv.run = id; conv.rebuilt = true; conv.project = h.project || ''; conv.upload = h.upload || ''; conv.started = h.started || 0;
+    conv.flow = h.flow === FLOW_REM ? FLOW_REM : FLOW_FULL;
+    show(conv); follow(conv, null);
+  }
+  function leave(conv) {
+    clearTimeout(conv.retry); clearTimeout(conv.remPoll); conv.gen = (conv.gen || 0) + 1;
+    if (conv.es) { conv.es.close(); conv.es = null; }
+  }
+  const RETRY_MIN_MS = 2000, RETRY_MAX_MS = 30000, RETRY_GONE = 3;
+  function follow(conv, first) {
+    leave(conv);
+    const gen = conv.gen, id = encodeURIComponent(conv.run);
+    conv.rail = null;                                  // 서버가 처음부터 다시 보내므로 단계도 처음부터 만든다
+    const src = new EventSource(`/api/runs/${id}/events`);
+    conv.es = src;
+    const on = (type, fn) => src.addEventListener(type, (e) => {
+      if (conv.gen !== gen) return;
+      let d = null; try { d = e.data ? JSON.parse(e.data) : null; } catch (x) { return; }
+      fn(d);
+    });
+    if (first && first.state) onStatus(conv, first);
+    on('status', (st) => { if (!st) return; conv.delay = 0; conv.gone = 0; conv.lost = ''; onStatus(conv, st); });
+    on('node', (ev) => { if (conv.rail) { railNode(conv.rail, ev); paintSoon(conv); } });
+    on('journal', (ev) => {
+      if (!conv.rail) return;
+      if (railJournal(conv.rail, ev) && conv.st && conv.st.state === 'running') readStatus(conv, gen);
+      paintSoon(conv);
+    });
+    on('end', (d) => {
+      if (d && d.reason) { dropped(conv, '서버가 다시 시작되는 중입니다.'); return; }
+      src.close(); conv.es = null; loadRuns();
+    });
+    // data가 있는 error는 실행의 오류다. 결과에서 보여 주므로 여기서는 연결 오류만 다룬다
+    on('error', (d) => { if (!d) dropped(conv, '서버와 연결이 끊겼습니다.'); });
+  }
+  async function readStatus(conv, gen) {
+    clearTimeout(conv.reading);
+    conv.reading = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/runs/${encodeURIComponent(conv.run)}`), st = await r.json();
+        if (r.ok && conv.gen === gen && st && st.state) onStatus(conv, st);
+      } catch (e) {}
+    }, 300);
+  }
+  function dropped(conv, why) {
+    leave(conv);
+    if (conv.st && conv.st.state === 'finished') { loadRemediation(conv); return; }
+    if (!conv.st && !conv.delay) { probe(conv, conv.gen, why); return; }     // 처음 여는 실행이면 바로 물어본다
+    retryLater(conv, why);
+  }
+  function retryLater(conv, why) {
+    conv.delay = conv.delay ? Math.min(conv.delay * 2, RETRY_MAX_MS) : RETRY_MIN_MS;
+    conv.lost = `${why} 자동으로 다시 연결합니다.`;
+    paintSoon(conv);
+    const gen = conv.gen;
+    conv.retry = setTimeout(() => probe(conv, gen, why), conv.delay);
+  }
+  async function probe(conv, gen, why) {
+    let r = null, st = null;
+    try { r = await fetch(`/api/runs/${encodeURIComponent(conv.run)}`); try { st = await r.json(); } catch (e) {} } catch (e) {}
+    if (conv.gen !== gen) return;
+    if (notYours(r, st)) { dead(conv, '열 수 없는 실행입니다. 없는 실행이거나 다른 사람이 등록한 실행입니다. 왼쪽 목록에서 골라 주세요.'); return; }
+    if (noPerson(r, st)) { dead(conv, NO_PERSON_KO); return; }
+    if (r && r.status === 404) {
+      conv.gone = (conv.gone || 0) + 1;
+      if (conv.gone >= RETRY_GONE || !conv.st) { dead(conv, '서버에서 이 실행을 찾지 못했습니다. 왼쪽 목록에서 확인해 주세요.'); return; }
+    } else if (r && r.ok) { conv.gone = 0; follow(conv, st); return; }
+    retryLater(conv, registryDown(r, st) || why);
+  }
+  function dead(conv, text) {
+    leave(conv); conv.lost = ''; conv.st = conv.st ? { ...conv.st, state: 'missing' } : null;
+    paintRun(conv); agent(conv, el('p', 'err', text));
+    if (shown === conv) paintHead();
+    loadRuns();
+  }
+
+  function onStatus(conv, st) {
+    const was = conv.st && conv.st.state;
+    conv.st = st;
+    const flow = st.flow === FLOW_REM ? FLOW_REM : FLOW_FULL;
+    if (!conv.rail || conv.rail.flow !== flow) { conv.rail = newRail(flow); conv.quietUntil = Date.now() + 250; }
+    // 다시 연 실행의 앞부분: 올린 파일과 고른 작업. 처리 방법은 사람이 고른 것인지 알 수 없으므로 사람의 말로 쓰지 않는다
+    if (conv.rebuilt) {
+      conv.rebuilt = false;
+      meFile(conv, st.upload || st.project || conv.run, conv.started ? fmtWhen(conv.started) : '');
+      const p = el('div', 'proj'), t = el('span', null, '프로젝트 이름: '); t.appendChild(el('span', 'val', st.project)); p.appendChild(t);
+      if (st.project) agent(conv, el('p', null, '파일을 확인했습니다.'), p);
+      me(conv, FLOW_LABEL[flow]);
+      if (st.exists !== false) agent(conv, el('p', null, '접수했습니다.'));
+    }
+    railStatus(conv.rail, st);
+    if (st.parallel) setParallel(st.parallel);
+    if (was && was !== st.state) loadRuns();
+    if (st.state === 'finished') loadRemediation(conv);
+    if (shown === conv) paintHead();
+    paintSoon(conv);
+  }
+  // 조치 상태를 읽는다. 이어서 진행 중이면 몇 초마다 다시 읽는다
+  async function loadRemediation(conv) {
+    clearTimeout(conv.remPoll);
+    const gen = conv.gen; let rem = null;
+    try { const r = await fetch(`/api/remediations/${encodeURIComponent(conv.run)}`); if (r.ok) rem = await r.json(); } catch (e) { rem = conv.rem || null; }
+    if (conv.gen !== gen) return;
+    conv.rem = rem && rem.status ? rem : null;
+    if (conv.rem && remActive(conv.rem)) conv.remPoll = setTimeout(() => loadRemediation(conv), 4000);
+    paintSoon(conv);
+  }
+  // 이벤트가 한꺼번에 와도 한 번만 그린다
+  function paintSoon(conv) {
+    if (conv.painting) return;
+    conv.painting = setTimeout(() => { conv.painting = null; paintRun(conv); }, Math.max(60, (conv.quietUntil || 0) - Date.now()));
+  }
+  const STEP_ICON = { done: '✓', failed: '✕', warn: '!', stopped: '■', refused: '!', skipped: '–', current: '' };
+  function paintRun(conv) {
+    const st = conv.st, rail = conv.rail;
+    if (st && rail) {
+      const lines = stepLines(rail, fwLine(st, conv.mode, fwCfgName()), (conv.rem || st.remediation || {}).status);
+      const note = conv.lost || (st.state === 'queued' ? '대기 중입니다. ' + queueText(st) : rail.note);
+      if (!conv.steps && (lines.length || note)) {
+        conv.steps = el('ul', 'steps'); conv.note = el('p', 'note'); agent(conv, conv.steps, conv.note);
+      }
+      if (conv.steps) grow(conv, () => { paintSteps(conv.steps, lines); if (conv.note.textContent !== note) conv.note.textContent = note; conv.note.hidden = !note; });
+    } else if (conv.lost) {
+      if (!conv.note) { conv.note = el('p', 'note'); agent(conv, conv.note); }
+      conv.note.textContent = conv.lost;
+    }
+    // 조치 답이 오기 전에는 결과를 그리지 않는다. 제목이 바뀌는 것을 보이지 않게 한다
+    if (!st || st.state === 'queued' || st.state === 'running' || (st.state === 'finished' && conv.rem === undefined)) return;
+    if (st.state === 'missing') return;
+    const res = resultOf(st, conv.rem || null), key = JSON.stringify(res);
+    if (conv.resKey === key) return;
+    conv.resKey = key;
+    grow(conv, () => {
+      if (!conv.res) conv.res = agent(conv, el('span'));
+      conv.res.replaceChildren(resultCard(res));
+    });
+    if (shown === conv && conv.steps) requestAnimationFrame(() => { const s = $('scroll'); if (s.scrollHeight - s.scrollTop - s.clientHeight < 400) s.scrollTop = s.scrollHeight; });
+  }
+  // 바뀐 줄만 다시 쓴다. 그대로인 줄의 움직임이 처음부터 다시 시작되지 않는다
+  function paintSteps(ul, lines) {
+    lines.forEach((l, i) => {
+      const key = `${l.state}|${l.text}`; let li = ul.children[i];
+      if (li && li.dataset.key === key) return;
+      const isNew = !li;
+      if (isNew) { li = el('li'); ul.appendChild(li); }
+      li.dataset.key = key; li.className = l.state + (isNew ? ' in' : '');
+      const ic = el('span', 'ic', STEP_ICON[l.state] || ''); ic.setAttribute('aria-hidden', 'true');
+      if (l.state === 'fw') li.replaceChildren(el('span', null, l.text)); else li.replaceChildren(ic, el('span', null, l.text));
+    });
+    while (ul.children.length > lines.length) ul.lastElementChild.remove();
+  }
+  function resultCard(res) {
+    const box = el('div', 'result ' + res.cls);
+    box.appendChild(el('p', 't', res.title));
+    if (res.why) box.appendChild(el('p', 'why', res.why));
+    if (res.chips.length) { const c = el('div', 'chips'); for (const [cls, text] of res.chips) c.appendChild(el('span', 'chip ' + cls, text)); box.appendChild(c); }
+    for (const n of res.notes) box.appendChild(el('p', 'note', n));
+    const acts = el('div', 'acts');
+    res.links.forEach((l, i) => {
+      const a = el('a', 'btn' + (l.download && i === 0 ? '' : ' quiet'), l.text); a.href = l.href;
+      if (l.download) a.setAttribute('download', ''); else { a.target = '_blank'; a.rel = 'noopener'; }
+      acts.appendChild(a);
+    });
+    box.appendChild(acts);
+    return box;
+  }
+
+  $('stop').addEventListener('click', async () => {
+    const conv = shown;
+    if (!conv.run || conv.stopping) return;
+    const queued = conv.st && conv.st.state === 'queued';
+    conv.stopping = true; paintHead(); me(conv, '중단');
+    let r = null, d = {};
+    try { r = await fetch(`/api/runs/${encodeURIComponent(conv.run)}/stop`, { method: 'POST' }); try { d = await r.json(); } catch (e) {} } catch (e) {}
+    conv.stopping = false;
+    if (!r || !r.ok) agent(conv, el('p', 'err', refusalKo(r, d) || '중단을 요청하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.'));
+    else if (d && d.stopped === false) agent(conv, el('p', null, '이미 끝난 실행입니다. 중단할 것이 없습니다.'));
+    else {
+      conv.stopAsked = true; if (conv.rail) conv.rail.stopAsked = true;
+      if (!conv.res) agent(conv, el('p', null, queued ? '중단을 요청했습니다.' : '중단을 요청했습니다. 지금 진행 중인 단계가 끝나면 멈춥니다.'));
+    }
+    if (shown === conv) paintHead();
+    loadRuns();
+  });
+
+  // ---------------------------------------------------------------- 프로젝트 목록
+  const RUNS_COALESCE_MS = 300, RUNS_DAYS = 3, RUNS_POLL_MS = 15000;
+  let runsSeq = 0, runsTimer = null, runsAll = false, runsKey = '';
+  function loadRuns() {
+    if (runsTimer) return;
+    runsTimer = setTimeout(() => { runsTimer = null; fetchRuns(); }, RUNS_COALESCE_MS);
+  }
+  function startRunsPoll(doc) {
+    const tick = () => { if (!doc.hidden) loadRuns(); };
+    doc.addEventListener('visibilitychange', tick);
+    return setInterval(tick, RUNS_POLL_MS);
+  }
+  async function fetchRuns() {
+    const seq = ++runsSeq, q = new URLSearchParams({ days: String(runsAll ? 0 : RUNS_DAYS) });
+    if (shown && shown.run) q.set('keep', shown.run);
+    let r, d;
+    try { r = await fetch('/api/runs?' + q.toString()); d = await r.json(); } catch (e) { return; }
+    if (seq !== runsSeq) return;
+    const refused = refusalKo(r, d);
+    if (refused) { drawRuns([], 0, refused); return; }
+    if (!r.ok || !d || !Array.isArray(d.runs)) return;
+    setText('listcap', d.person ? '내 프로젝트' : '프로젝트');
+    setParallel(d.parallel);
+    drawRuns(d.runs, Number(d.hidden) || 0, '');
+  }
+  function drawRuns(runs, hidden, refused) {
+    setText('scope', refused ? '' : (runsAll ? '전체' : `최근 ${RUNS_DAYS}일`));
+    const now = Date.now();
+    const rows = runs.map((run) => {
+      const s = headline(run), live = run.state === 'running' || run.state === 'queued';
+      return { id: String(run.run_id), project: run.project || '', upload: run.upload || '', flow: run.flow, started: run.started || 0,
+               name: String(run.project || run.upload || run.run_id), day: dayOf(run.started || 0, now), when: fmtWhen(run.started || 0),
+               cls: live ? 'running' : s.cls, mark: s.short, sfx: remShort(run), sfxCls: remShortCls(run) };
+    });
+    const key = JSON.stringify([rows, hidden, refused, runsAll]);
+    if (key === runsKey) { paintCurrent(); return; }
+    runsKey = key;
+    const ul = $('list'), focus = document.activeElement && ul.contains(document.activeElement) ? document.activeElement.dataset.run : '';
+    ul.replaceChildren();
+    if (!rows.length) ul.appendChild(el('li', 'empty', refused || (!runsAll && hidden ? '이 기간에 등록한 프로젝트가 없습니다.' : '아직 등록한 프로젝트가 없습니다.')));
+    let day = '';
+    for (const w of rows) {
+      if (w.day !== day) { day = w.day; ul.appendChild(el('li', 'day', day)); }
+      const li = el('li'), b = button('row', null, () => openRun(w.id, w)), l1 = el('span', 'l1'), l2 = el('span', 'l2');
+      b.dataset.run = w.id; b.title = w.upload && w.project ? `${w.project} · ${w.upload}` : w.name;
+      l1.append(el('span', 'nm', w.name), el('span', 'mark ' + w.cls, w.mark));
+      l2.append(el('span', null, FLOW_LABEL[w.flow] || FLOW_LABEL.full));
+      if (w.sfx) l2.append(el('span', 'sfx ' + w.sfxCls, w.sfx));
+      l2.append(el('span', 'when', w.when));
+      b.append(l1, l2); li.appendChild(b); ul.appendChild(li);
+      if (w.id === focus) b.focus();
+    }
+    if (!refused && (runsAll || hidden)) {
+      const li = el('li', 'more');
+      li.appendChild(button('linkbtn', runsAll ? `최근 ${RUNS_DAYS}일만 보기` : `이전 실행 보기 (${hidden}건)`, () => { runsAll = !runsAll; fetchRuns(); }));
+      ul.appendChild(li);
+    }
+    paintCurrent();
+  }
+  function paintCurrent() {
+    for (const b of $('list').querySelectorAll('.row')) {
+      if (shown && shown.run && b.dataset.run === shown.run) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    }
+  }
+  function setParallel(p0) {
+    const p = par(p0);
+    setText('busynote', p && p.running >= p.slots ? `지금 ${p.running}건이 진행 중입니다. 지금 올리면 대기 ${p.waiting + 1}번째로 기다렸다가 자동으로 시작합니다.` : '');
+  }
+
+  // ---------------------------------------------------------------- 시작
+  let cfgReady = false;
+  async function loadConfigs() {
+    try {
+      const r = await fetch('/api/configs'), d = await r.json();
+      if (!r.ok || !d) return;
+      cfgReady = true;
+      maxUploadMb = Number(d.max_upload_mb) || 0;
+      fwCfg = d.framework && typeof d.framework === 'object' ? d.framework : null;
+      setText('droplimit', 'pom.xml이 든 프로젝트 폴더를 ZIP으로 묶은 파일' + (maxUploadMb ? ` · 최대 ${maxUploadMb} MB` : ''));
+      const b = $('buildline'); b.textContent = buildText(d.build); b.hidden = !b.textContent;
+      if (shown && shown.st) paintSoon(shown);
+    } catch (e) {}
+  }
+  function closeMenu() { $('app').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); }
+  $('menu').addEventListener('click', () => { const on = $('app').classList.toggle('open'); $('menu').setAttribute('aria-expanded', String(on)); });
+  $('veil').addEventListener('click', closeMenu);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('app').classList.contains('open')) { closeMenu(); $('menu').focus(); } });
+  $('new').addEventListener('click', fresh);
+  $('zip').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; attachFile(f); e.target.value = ''; });
+  // 화면 어디에 놓아도 같은 자리로 받는다
+  let dragOff = null;
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault(); document.body.classList.add('dragging');
+    clearTimeout(dragOff); dragOff = setTimeout(() => document.body.classList.remove('dragging'), 200);
+  });
+  window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); attachFile(e.dataTransfer && e.dataTransfer.files[0]); });
+  window.addEventListener('beforeunload', (e) => { if (draft && draft.busy) e.preventDefault(); });
+
+  meName = loadMe();
+  loadConfigs();
+  let hashRun = ''; try { hashRun = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+  if (hashRun) openRun(hashRun); else openDraft();
+  loadRuns(); startRunsPoll(document);
+})();
+</script>
+</body>
+</html>

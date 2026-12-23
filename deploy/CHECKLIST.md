@@ -22,8 +22,8 @@
 |---|---|---|---|
 | `k8s/40-deployment.yaml` | 58 | `image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG` | 웹 이미지의 전체 이름(`db-dir`) |
 | `k8s/40-deployment.yaml` | 68 | `image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG` | 위와 같은 값(`agent`) |
-| `k8s/40-deployment.yaml` | 142 | `image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG` | 위와 같은 값(`db`) |
-| `k8s/40-deployment.yaml` | 194 | `secretName: agent-kubeconfig` | kubeconfig Secret 의 이름이 다를 때만 바꾼다 |
+| `k8s/40-deployment.yaml` | 144 | `image: CHANGE_ME_REGISTRY/sbmig-web:CHANGE_ME_TAG` | 위와 같은 값(`db`) |
+| `k8s/40-deployment.yaml` | 196 | `secretName: agent-kubeconfig` | kubeconfig Secret 의 이름이 다를 때만 바꾼다 |
 | `k8s/81-web-job.template.yaml` | 47 | `image: CHANGE_ME_REGISTRY/sbmig-build:CHANGE_ME_TAG` | 빌드 이미지의 전체 이름. 태그는 웹 이미지와 같다 |
 | `k8s/20-configmap.yaml` | 76 | `SBMIG_SSO_BASE_URL` | SSO 서버 기본 주소 |
 | `k8s/20-configmap.yaml` | 77 | `SBMIG_SSO_VALID_PATH` | 세션 확인 경로 |

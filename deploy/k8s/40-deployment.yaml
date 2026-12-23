@@ -109,6 +109,8 @@ spec:
                 secretKeyRef: {name: sbmig-web-db, key: PASSWORD}
             # 로그인한 사람의 id 가 SSO 답의 몇 번째 항목인지(판정 항목 다음부터 1). 기본 1 이다. 다를 때만 주석을 풀고 번호를 적는다
             # - {name: SBMIG_SSO_PERSON_ITEM, value: "1"}
+            # 로그인한 사람의 이름이 SSO 답의 몇 번째 항목인지(판정 항목 다음부터 1). /temp 화면의 인사말에만 쓴다. 쓰려면 주석을 풀고 번호를 적는다
+            # - {name: SBMIG_SSO_NAME_ITEM, value: "2"}
           envFrom:
             - configMapRef: {name: sbmig-env}
             - secretRef: {name: sbmig-llm}     # IVAS_BASE_URL / IVAS_USER_ID / IVAS_PASSWORD 도 이 Secret 에 있다. 취약점 조치는 빌드 파드(81)에서 돈다(README §6)

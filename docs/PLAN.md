@@ -3248,3 +3248,19 @@ The user: "파일은 복사하지도 않고 그냥 이 상황 자체가 에러�
 | Fixture | `company-outside-sources-undone` expects the stop; 18 fixtures with an outside-layout hint were run with real Maven and met their expectations (1 undone, 7 normalised, 10 `no-outside-entry`) |
 | Known | A project whose as-is build packaged nothing from its outside folders still goes on hollow: its own increment |
 | Tests | whole suite |
+
+## Status — 2026-12-23, a chat-style page at `/temp` (v2.1z-fe)
+
+The business team expected "a chat page like the chat services". The user: "왼쪽에 채팅 세션 … 본인이 업로드한 프로젝트
+목록으로 보여주고 채팅쪽은 굳이 타이핑 없이 파일 업로드 할 수 있는 칸만", "굳이 llm 호출 없이 … 안녕하세요, xxx님",
+"이거 /temp 로 작업해서 봐볼까?". A trial beside the current page; the user decides after looking.
+
+| Part | State |
+|---|---|
+| Page | Done. `GET /temp` → `chat.html`: the person's projects left, the conversation right, an attach area and no text box; fixed sentences, no LLM |
+| Framework question | Done. Asked only when `POST /api/inspect` finds the framework in the ZIP's poms (read in the browser, no second upload); cannot tell = today's question |
+| Greeting | Done. `GET /api/me`, name from `SBMIG_SSO_NAME_ITEM` (unset = no name) |
+| Looked at | A pure-java run, a framework run with the question, a stop, an old run reopened (real server, offline LLM); queued / refused / failed / narrow window on a stub |
+| Not verified | The real SSO answer's name item; Job mode; a real remediation in the chat |
+| Follow-up (named, not ordered) | A bound on nested pom properties in the run's own pom reader; coming back to `/temp` after the SSO login |
+| Tests | `tests/web`, `tests/deploy`, `tests/docs`; the whole suite after the push |

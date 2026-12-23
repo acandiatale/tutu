@@ -77,6 +77,12 @@ Routes:
                                          GET {id} / result / resume / stop /
                                          GET files/{name} / DELETE {id}: `sbmig.remediations.api`
                                          (contract API.md)
+    GET  /temp                           the chat-style page (static/chat.html; 404 text while the file is missing)
+    GET  /api/me                         {"name"}: the signed-on person's name (`SBMIG_SSO_NAME_ITEM`), "" without one
+    POST /api/inspect                    {"poms": [{path, text}], "jars": [name]} -> {"framework": {detected: true |
+                                         false | null, name}}: does this upload use the in-house framework; no run
+                                         is created, no Maven (`sbmig.web.inspect`); 400 {"error", "message_ko"}
+                                         over a cap or for another shape
     GET  /admin                          the admin page (static/admin.html; 404 text when the file is missing)
     /admin/api/...                       admin login / session / usage per project / log ZIPs:
                                          `sbmig.web.admin` (its own password + cookie `sbmig_admin`, behind
@@ -135,6 +141,8 @@ from sbmig.core.config import PACKAGE_ROOT, load_dotenv_files
 
 from . import registrants as registry
 from .contract import build_info, zip_download_name
+from .inspect import MAX_BODY as INSPECT_MAX_BODY
+from .inspect import InspectError, check_upload, too_large_body
 from .jsonsafe import FiniteJSONResponse, finite_dumps
 from .registrants import (
     PERSON_SCOPE_KEY,
@@ -154,7 +162,7 @@ from .runs import (
     check_flow,
     check_project,
 )
-from .sso import SsoChecker, SsoClient, SsoGuard, SsoSettings, install_access_log_filter
+from .sso import NAME_SCOPE_KEY, SsoChecker, SsoClient, SsoGuard, SsoSettings, install_access_log_filter
 
 log = logging.getLogger("sbmig.web")
 
@@ -171,8 +179,9 @@ TOKEN_COOKIE = "sbmig_token"
 COOKIE_MAX_AGE_S = 7 * 24 * 3600   # 브라우저가 일주일 동안 접근을 유지한다. 토큰 자체는 서버 밖으로 나가지 않는다
 _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 ADMIN_PAGE = "admin.html"          # GET /admin이 보여 주는 관리자 페이지(static/admin.html)
+CHAT_PAGE = "chat.html"            # GET /temp가 보여 주는 채팅 모양 페이지(static/chat.html)
 # 사이트 토큰 검사에서 페이지로 다루는 주소. ?token= 뒤 이동과 안내 HTML은 이 주소에만 적용된다
-PAGE_PATHS = ("/", "/index.html", "/admin")
+PAGE_PATHS = ("/", "/index.html", "/admin", "/temp")
 # 등록자 기록을 켰을 때 스레드 덤프를 거절하는 문장. 덤프는 실행 중인 모든 실행의 id를 보여 준다
 THREADS_REFUSED = ("the thread dump is not served while the registry of registrants is on (it names every running "
                    "run): send SIGUSR1 to the server process instead")
@@ -672,6 +681,37 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
             return PlainTextResponse(f"admin page not installed: sbmig/web/static/{ADMIN_PAGE} is missing in this "
                                      f"image", status_code=404)
         return FileResponse(path, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+    @app.get("/temp", include_in_schema=False)
+    def chat_page():
+        path = STATIC_DIR / CHAT_PAGE
+        if not path.is_file():
+            return PlainTextResponse(f"chat page not installed: sbmig/web/static/{CHAT_PAGE} is missing in this image",
+                                     status_code=404)
+        return FileResponse(path, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+    # 이름은 요청한 본인에게만 보낸다. SSO를 켜지 않았으면 언제나 빈 문자열이다
+    @app.get("/api/me")
+    def me(request: Request) -> JSONResponse:
+        return JSONResponse({"name": request.scope.get(NAME_SCOPE_KEY) or ""}, headers={"Cache-Control": "no-store"})
+
+    # 업로드하기 전에 사내 프레임워크 프로젝트인지 확인한다. 실행은 만들지 않고 받은 내용은 메모리에서만 읽는다
+    @app.post("/api/inspect")
+    async def inspect_upload(request: Request) -> JSONResponse:
+        no_store = {"Cache-Control": "no-store"}
+        try:
+            length = request.headers.get("content-length", "")
+            if length.isdigit() and int(length) > INSPECT_MAX_BODY:
+                raise too_large_body()
+            body = bytearray()
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > INSPECT_MAX_BODY:
+                    raise too_large_body()
+            found = await run_in_threadpool(check_upload, bytes(body), mgr)
+        except InspectError as e:
+            return JSONResponse({"error": str(e), "message_ko": e.message_ko}, status_code=400, headers=no_store)
+        return JSONResponse({"framework": found}, headers=no_store)
 
     @app.get("/api/configs")
     def configs() -> dict:

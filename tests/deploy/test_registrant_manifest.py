@@ -20,7 +20,7 @@ from sbmig.web import registrants
 REPO = Path(__file__).resolve().parents[2]
 K8S = REPO / "deploy" / "k8s"
 README = REPO / "deploy" / "README.md"
-NAMES = (*registrants.ALL_ENVS, "SBMIG_SSO_PERSON_ITEM")
+NAMES = (*registrants.ALL_ENVS, "SBMIG_SSO_PERSON_ITEM", "SBMIG_SSO_NAME_ITEM")
 WEB = "deploy/sbmig"                      # every exec of the operator text goes to the web pod's Deployment
 OLD_POD = "sbmig-db-0"                     # the separate database pod, named only where the move away from it is told
 MOVE_HEADING = "### 따로 뜨던 DB 파드에서 옮기기"
@@ -106,7 +106,8 @@ def test_the_web_pod_switches_the_registry_on_and_takes_the_password_from_the_se
     assert "value" not in password
     assert password["valueFrom"]["secretKeyRef"] == {"name": "sbmig-web-db", "key": "PASSWORD"}
     # the shipped manifest relies on the defaults for the rest: the database the db container makes, the web role
-    for name in (registrants.PORT_ENV, registrants.NAME_ENV, registrants.USER_ENV, "SBMIG_SSO_PERSON_ITEM"):
+    for name in (registrants.PORT_ENV, registrants.NAME_ENV, registrants.USER_ENV, "SBMIG_SSO_PERSON_ITEM",
+                 "SBMIG_SSO_NAME_ITEM"):
         assert name not in env, name
     assert registrants.DEFAULT_NAME == _db_value("POSTGRES_DB")
     assert registrants.DEFAULT_USER != _db_value("POSTGRES_USER"), "the web must not use the database's superuser"
@@ -181,7 +182,8 @@ def test_the_names_are_not_compared_between_the_web_pod_and_a_job_pod():
     base = {"SBMIG_KB__DIR": "/data/kb-v2"}
     before = env_pin_names(REPO, ["config/artifacts.example.yml"], dict(base))
     ours = {registrants.HOST_ENV: "127.0.0.1", registrants.PORT_ENV: "5432", registrants.NAME_ENV: "sbmig",
-            registrants.USER_ENV: "sbmig_web", registrants.PASSWORD_ENV: "made-up-throwaway-1", "SBMIG_SSO_PERSON_ITEM": "1"}
+            registrants.USER_ENV: "sbmig_web", registrants.PASSWORD_ENV: "made-up-throwaway-1", "SBMIG_SSO_PERSON_ITEM": "1",
+            "SBMIG_SSO_NAME_ITEM": "2"}
     assert env_pin_names(REPO, ["config/artifacts.example.yml"], {**base, **ours}) == before
     # Kubernetes derives SBMIG_DB_* from the Service name; none of ours may take that shape
     assert not [n for n in NAMES if n.startswith("SBMIG_DB_")]

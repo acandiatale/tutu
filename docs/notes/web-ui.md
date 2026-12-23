@@ -187,3 +187,21 @@ since the upload (the server knows no other start), so it includes waiting. Not 
   is forgotten only when its folder is gone (a failed upload), never for a folder that exists.
   Not built: assigning old runs to a person; an administrator's view of everything on the main page; sharing a
   run with a colleague; removing registry rows when run folders are deleted.
+
+### A chat-style page at `/temp` beside the current page (2026-12-23, v2.1z-fe).
+- The business team said the page was not what they expected: a chat page. The user's idea: the person's uploads as
+  the session list on the left, a conversation on the right, no typing, only an attach area; the framework question
+  only for a framework project; "굳이 llm 호출 없이"; tried at `/temp` beside the current page
+  (`sbmig/web/static/chat.html`, `sbmig/web/inspect.py`, contract `docs/INTERFACES.md` "v2.1z-fe").
+- Rules that are easy to break:
+  (1) **The chat page says nothing of its own about a run.** Its status and wording functions are COPIES of
+  `index.html`'s and a test compares them: change both files together.
+  (2) **Asking before the run needs a fact before the run.** The framework is known only inside a run, so the page
+  reads the poms out of the ZIP in the browser and asks `POST /api/inspect`; "cannot tell" falls back to asking the
+  person. The check answers `true` only for what the run itself counts (a matching `<parent>` alone is `null`).
+  (3) **A project pom parsed inside the web pod is hostile input**: bounded body, counts, and property expansion
+  (the run's `build_pom_infos` took 271 MB on one small made-up pom); above the bound the answer is `null`.
+  (4) **The person's name goes only to that person** (`GET /api/me`): memory only, no log line, no registry, no run
+  folder; `sso user:` is the one existing line that may show it. Which answer item holds it is a setting.
+  **Lesson:** a new face for the same server is cheap when it adds no state: no pause inside a run, no stored upload,
+  no second copy of the rules that decide what a result is called.

@@ -16839,3 +16839,46 @@ Changes "v2.1z-da" / "v2.1z-fb": a normalisation that is put back or refused no 
 - Known: a project whose as-is build packaged NOTHING from its outside folders has no outside entry in the listing:
   the run goes on (`no-outside-entry`) and can end `hollow-reactor`. The English report keeps its own order (the
   reason is not its first item). How many company projects end `undone` / `refused` is not known.
+
+## v2.1z-fe — a chat-style page at `/temp` (a trial beside the current page)
+
+The current page `/`, the admin page, `POST /api/runs`, the registry and the run engine do not change. No LLM call: every
+sentence of the "agent" is fixed text of the page, filled with what the server says.
+
+- **`GET /temp`** → `sbmig/web/static/chat.html` (one offline file, `Cache-Control: no-store`; a page path for the
+  access guards). A signed-out visit goes to the SSO login and comes back to `/` (as `/admin` does).
+  Left: the signed-on person's runs (`GET /api/runs`, the marks of the current page's list), 「새 프로젝트」, a link to the
+  current page, the build line. Right: the conversation. Bottom: no text box, only the attach area (a ZIP).
+  A new project: greeting → the attached file → the project name (prefilled from the ZIP name when it passes
+  `PROJECT_RE`, else the field is open; 「이름 바꾸기」) and 「어떤 작업을 할까요?」 (the current card's two flows as
+  buttons) → for the migration flow on a server with a framework configured, the framework question (below) →
+  `POST /api/runs` as the current page sends it → one line per step reached, 「중단」 → a result card (the current page's
+  headline for that result, a stop reason once, counts, 「결과 내려받기」, 「보고서 보기」 and 「자세히 보기」 which open
+  `/#<run id>`). An old run (`/temp#<run id>`) is rebuilt from the status answer and the replayed events; the page
+  stores nothing. The report, code-change, log and remediation views stay on the current page. The status and wording
+  functions are copies of `index.html`'s; `tests/web/test_chat_page.py` fails when one side changes alone.
+- **`GET /api/me`** → `{"name": "<name or empty>"}`, `no-store`. The name is item `SBMIG_SSO_NAME_ITEM` (1..99, counted
+  like `SBMIG_SSO_PERSON_ITEM`; unset = no name; a placeholder or a bad value = no name and one WARNING, never a refused
+  start) of the validcheck answer, read by `sso.name_of_answer` (percent-decoded once, a leading `label=` cut, control
+  characters dropped, 40 characters; empty when it holds the session value or broken characters), kept in memory with
+  the cached verdict, put into `scope["sbmig.name"]`, sent only to that person. It is written to no log line, registry
+  row, run folder, journal or report; the existing `sso user:` line (off with `SBMIG_SSO_USER_FIELDS=off`) is the one
+  place that may show it. The answer never carries the person id.
+- **`POST /api/inspect`** (is this upload a framework project? asked BEFORE the run starts, without uploading the ZIP
+  twice). The page reads the ZIP's central directory in the browser, takes the `pom.xml` entries (decoded: a UTF-16
+  BOM, else strict UTF-8, else `euc-kr`) and the NAMES of `*.jar` entries, and posts
+  `{"poms": [{"path", "text"}], "jars": [name]}` (caps: body 20 MB, 200 poms, 1,048,576 characters each, 5,000 jar
+  names, 1,024 characters per path). Answer 200 `{"framework": {"detected": true | false | null, "name": …}}`:
+  `true` = a pom declares a dependency the configured framework artifacts match, or a jar file name matches (the run's
+  `detect_framework` and its jar-name rule, on poms parsed by the run's parser); `false` = poms were read and nothing
+  matched; `null` (cannot tell) = no framework configured, no pom, a pom not checked because it is unsafe to expand (a
+  DOCTYPE, properties that multiply: bound 10,000 characters per value, 50 million in total, 5,000 definitions), the
+  only trace is a matching `<parent>` (the run does not count a parent alone), the check failed, or it waited 20 s for
+  another check (one runs at a time). 400 `{"error", "message_ko"}` for a body over a cap or of another shape. No run,
+  no registry call, no Maven, nothing written, counts only in the log.
+  The page: `true` → 「이 프로젝트는 {name} 프로젝트입니다. 마이그레이션 방향을 골라 주세요.」 and the ways the current
+  card would offer; `false` → no question, the run starts without `framework_mode` (a run that finds the framework
+  later uses the server's default way and the page says so in one line); `null` or any other answer → the current
+  card's question (「… 프로젝트인가요?」 예 / 아니요).
+- Known: the name item of the real SSO answer is not verified; `build_pom_infos` of the run itself has no bound on
+  nested properties (only `/api/inspect` is bounded); the page was looked at with a stubbed name, not behind a real SSO.
