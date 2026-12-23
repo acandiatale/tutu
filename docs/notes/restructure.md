@@ -249,6 +249,13 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   could not be rebuilt = everything is put back". The flag and line are added at the END of the run
   (`finalize_lines` → `_tell_differences`) because the replan resets the report. The final packaging comparison
   reads the proof's listing and so does not name the lost entry. Fixture `company-outside-sources-undone` pins `0`.
+  (11) v2.1z-fc, 2026-12-23: **a put-back or a refusal STOPS the run** (`normalize.on_failure: stop`; `continue` =
+  before). The user: "복사가 되야하는게 전재는 맞아 … 복사가 안되면 빌드를 안하고 멈추는게 맞나?". "The run goes on"
+  in this entry is now true only for `continue`, for a refusal without a module, and for a run with nothing to move
+  (journal `layout_normalize_none`). The stop is RAISED (`_RunAborted`): returning None from the plan step reads as
+  "stopped after the plan" on the page. The Korean reason is ONE sentence because the page's rail shows the first
+  sentence only. Open: a project whose as-is build packaged nothing from outside has no outside entry and still goes
+  on hollow.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

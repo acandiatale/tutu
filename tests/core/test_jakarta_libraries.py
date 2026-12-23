@@ -197,3 +197,105 @@ def test_library_hint_line():
     assert line.startswith("org.qlrm:qlrm: the table knows the jakarta release 4.2.1 (") and "approved" not in line
     eh = library_hint_line(jakarta_library_for("org.ehcache:ehcache"))
     assert "classifier jakarta" in eh and "\n" not in eh
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# an entry for an artifactId under any groupId (`*:<artifactId>`)
+# ---------------------------------------------------------------------------------------------------------------------
+WILDCARD = """libraries:
+  - {key: '*:ex-sso-client', jakarta_key: 'com.example.sso:ex-sso-client', jakarta_since: '2.0.0', version: '2.1.0'}
+  - {key: 'com.example.hr:ex-sso-client', jakarta_since: '1.5', version: '1.6'}
+  - {key: '*:ex-util', jakarta_since: '3.0', version: '3.1'}
+  - {key: '*:sitemesh', jakarta_since: '9.0', version: '9.0'}
+"""
+
+
+def _company(tmp_path: Path, text: str) -> Path:
+    f = tmp_path / "libraries.yml"
+    f.write_text(text, encoding="utf-8")
+    return f
+
+
+def test_a_wildcard_entry_matches_the_artifact_id_under_any_group(tmp_path: Path):
+    f = _company(tmp_path, WILDCARD)
+    for group in ("com.example.sys", "com.example.sys.a1", "other"):
+        lib = jakarta_library_for(f"{group}:ex-sso-client", company_path=f)
+        # the answer names the real coordinates, never `*`: the declared ones are an earlier coordinate of the build
+        assert lib.key == lib.jakarta_key == "com.example.sso:ex-sso-client" and lib.version == "2.1.0"
+        assert lib.old_keys == [f"{group}:ex-sso-client"] and lib.moved_from == f"{group}:ex-sso-client"
+    assert jakarta_library_for("com.example.sys:ex-sso-client-x", company_path=f) is None
+    assert jakarta_library_for("com.example.sys:ex-sso", company_path=f) is None
+    # without jakarta_key the build has the declared coordinates
+    util = jakarta_library_for("com.example.sys:ex-util", company_path=f)
+    assert (util.key, util.old_keys, util.moved_from) == ("com.example.sys:ex-util", [], None)
+
+
+def test_a_declaration_at_the_jakarta_key_is_the_library_at_its_own_coordinates(tmp_path: Path):
+    lib = jakarta_library_for("com.example.sso:ex-sso-client", company_path=_company(tmp_path, WILDCARD))
+    assert (lib.key, lib.old_keys, lib.moved_from) == ("com.example.sso:ex-sso-client", [], None)
+    # also when the jakarta build has another artifactId
+    f = _company(tmp_path, "libraries:\n  - {key: '*:ex-grid', jakarta_key: 'com.example.g:ex-grid-ee', version: '2.0.0'}\n")
+    assert jakarta_library_for("com.example.g:ex-grid-ee", company_path=f).moved_from is None
+
+
+def test_an_exact_entry_wins_over_a_wildcard_entry(tmp_path: Path):
+    f = _company(tmp_path, WILDCARD)
+    assert jakarta_library_for("com.example.hr:ex-sso-client", company_path=f).version == "1.6"   # listed after the wildcard
+    assert jakarta_library_for("opensymphony:sitemesh", company_path=f).source == "shipped"       # the shipped exact one
+    assert jakarta_library_for("com.example.sys:sitemesh", company_path=f).version == "9.0"       # every other group
+
+
+def test_an_exact_entry_with_a_jakarta_key_answers_in_the_same_shape(tmp_path: Path):
+    f = _company(tmp_path, "libraries:\n  - {key: 'com.example.grid8:grid8', jakarta_key: 'com.example.grid9:grid9', "
+                           "version: '1.0.0'}\n")
+    lib = jakarta_library_for("com.example.grid8:grid8", company_path=f)
+    assert lib.key == "com.example.grid9:grid9" and lib.moved_from == "com.example.grid8:grid8"
+
+
+def test_refused_wildcards_skip_the_row_and_keep_the_rest(tmp_path: Path, caplog):
+    import pytest
+
+    bad = ["{key: '*:*', version: '1'}", "{key: 'a:*', version: '1'}", "{key: 'com.*:x', version: '1'}",
+           "{key: '*:x*', version: '1'}", "{key: '*', version: '1'}", "{key: '*:', version: '1'}",
+           "{key: '*:x:y', version: '1'}", "{key: 'a:x', old_keys: ['*:y'], version: '1'}",
+           "{key: '*:x', jakarta_key: '*:y', version: '1'}", "{key: 'a:x', jakarta_key: 'b:*', version: '1'}",
+           "{key: '*:x', jakarta_key: 'no-colon', version: '1'}"]
+    f = _company(tmp_path, "libraries:\n" + "".join(f"  - {b}\n" for b in bad) + "  - {key: 'com.example:good', version: '1'}\n")
+    with caplog.at_level("WARNING", logger="sbmig.core.jakarta_libraries"):
+        merged = jakarta_libraries(company_path=f)
+    assert [lib.key for lib in merged if lib.source == "company"] == ["com.example:good"]
+    assert sum("skipped" in r.getMessage() for r in caplog.records) == len(bad)
+    # a shipped row fails the load, as every malformed shipped row does
+    g = tmp_path / "shipped.yml"
+    g.write_text("libraries:\n  - {key: '*:*', jakarta_since: '1', version: '1'}\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        jakarta_libraries(g)
+
+
+def test_a_company_wildcard_replaces_the_same_shipped_wildcard_only(tmp_path: Path):
+    from sbmig.core.jakarta_libraries import JakartaLibrary, merge_tables
+
+    def lib(key: str, version: str, **kw) -> JakartaLibrary:
+        return JakartaLibrary(key=key, jakarta_since=version, version=version, **kw)
+
+    shipped = [lib("*:x", "1"), lib("a:x", "2"), lib("*:y", "3")]
+    merged = merge_tables(shipped, [lib("*:x", "9", source="company"), lib("*:z", "8", source="company")])
+    assert [(e.key, e.version) for e in merged] == [("*:x", "9"), ("a:x", "2"), ("*:y", "3"), ("*:z", "8")]
+
+
+def test_the_example_file_loads_with_its_wildcard_row():
+    f = JAKARTA_LIBRARIES_FILE.with_name("libraries.company.example.yml")
+    lib = jakarta_library_for("com.example.sys:ex-sso-client", company_path=f)
+    assert lib is not None and lib.source == "company" and lib.key == "com.example.sso:ex-sso-client"
+
+
+def test_hint_line_of_a_library_with_other_jakarta_coordinates(tmp_path: Path):
+    from sbmig.core.jakarta_libraries import library_hint_line
+
+    f = _company(tmp_path, WILDCARD)
+    line = library_hint_line(jakarta_library_for("com.example.sys:ex-sso-client", company_path=f), "5.0.0")
+    assert line.startswith("com.example.sys:ex-sso-client: approved — its jakarta build has other coordinates: switch the "
+                           "declaration to com.example.sso:ex-sso-client, version 2.1.0 or a newer release of it (")
+    assert "*" not in line and "already at or above" not in line       # 5.0.0 is a version of other coordinates
+    own = library_hint_line(jakarta_library_for("com.example.sso:ex-sso-client", company_path=f), "2.1.0")
+    assert "already at or above the table's 2.1.0" in own

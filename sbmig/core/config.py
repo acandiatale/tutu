@@ -743,7 +743,7 @@ class LibrariesConfig(BaseModel):
     nexus_search: bool = True
     # 라이브러리마다 이름 규칙으로 조회해 보는 후보 수(-jakarta를 붙인 이름, 끝 숫자를 올린 이름 등)
     max_jakarta_probes: int = 12
-    max_jar_scans: int = 2                   # pom으로 판단할 수 없을 때 라이브러리마다 받아 볼 jar 수
+    max_jar_scans: int = 20                  # pom으로 판단할 수 없을 때 라이브러리마다 받아 볼 jar 수
     max_jar_scan_mb: int = 20                # 이보다 큰 jar는 받지 않는다(그 후보는 미확인으로 남는다)
 
 
@@ -900,7 +900,7 @@ class PackagingCheckConfig(BaseModel):
 class NormalizeConfig(BaseModel):
     """모듈 밖 폴더에서 산출물을 만드는 모듈을 표준 Maven 폴더로 옮기는 설정을 담는 클래스.
     옮긴 뒤 원래 산출물을 다시 만들어 비교한다. 클래스는 모두 같아야 한다. 화면, 리소스, 다른 산출물은 조금 달라도 옮긴 채로
-    이관하고, 다른 파일은 보고서에 적는다. 클래스가 다르거나 다른 항목이 많거나 다시 만들지 못하면 모두 되돌린다.
+    이관하고, 다른 파일은 보고서에 적는다. 클래스가 다르거나 다른 항목이 많거나 다시 만들지 못하면 모두 되돌리고 실행을 멈춘다.
 
     `mode`: `auto` normalises a full migration whose as-is listing shows a module built from files outside it;
     `off` never. Needs the as-is listing of `packaging_check` (mode `off` there means no normalisation either).
@@ -911,12 +911,16 @@ class NormalizeConfig(BaseModel):
     v2.1z-eu).
     `keep_differences`: the move is kept while no class differs and the lost + changed + added other entries of the
     rebuilt artifact are at most `max(1, int(share * N))`, N = the entries compared (`0` = any difference undoes).
+    `on_failure`: a move that was undone or refused stops the run before the transform (`stop`: abort, no build, no
+    LLM call) or the run goes on with the layout as uploaded (`continue`).
     Contract: docs/INTERFACES.md "v2.1z-da" (`sbmig.restructure.normalize`, `Orchestrator._normalize_layout`)."""
     mode: Literal["auto", "off"] = "auto"
     framework: bool = True          # 프레임워크 업그레이드 방식과 JDK, Jakarta만 올리는 방식에서도 옮겨 본다
     uncompiled: bool = True         # 원래 빌드가 컴파일하지 못한 프로젝트도 소스 폴더 기준으로 옮기고 클래스는 비교하지 않는다
     # 다시 만든 산출물에서 클래스가 아닌 항목이 비교한 항목의 이 비율까지 다르면 옮긴 채로 둔다. 0이면 하나만 달라도 되돌린다
     keep_differences: float = Field(default=0.1, ge=0.0, le=1.0)
+    # 파일을 모듈 안으로 옮기지 못했을 때 할 일. stop이면 빌드하지 않고 멈추고, continue면 올린 구조 그대로 이관한다
+    on_failure: Literal["stop", "continue"] = "stop"
 
 
 class IntakeConfig(BaseModel):

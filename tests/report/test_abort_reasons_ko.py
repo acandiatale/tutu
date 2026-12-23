@@ -87,6 +87,11 @@ CASES = [
      "이 프로젝트에 pom이 선언하지 않은 Example 프레임워크 jar(버전 1.0.0)가 있습니다: "
      "`web/src/main/webapp/WEB-INF/lib/example-fw-core-1.0.0.jar`. 2 버전부터 지원합니다. 이 jar를 2 버전 이상으로 "
      "바꾸거나, 쓰지 않는 jar라면 지운 뒤 다시 신청해 주세요."),
+    # files outside a module could not be moved into it (sbmig.restructure.normalize.stop_reason)
+    ("`APP/WEB` builds its artifact from folders outside the module, and those files could not be moved into it: the "
+     "rebuilt artifacts lack 1 entry(ies) the original held (`a.jar`)",
+     "`APP/WEB` 모듈은 모듈 밖 폴더의 파일로 산출물을 만드는데, 그 파일을 모듈 안으로 옮기지 못해 이관을 진행하지 "
+     "않았습니다: 다시 만든 산출물에 원래 있던 항목 1개가 없습니다(`a.jar`)."),
 ]
 ANT_NOTICE = "Maven 변환 후 신청 부탁드립니다."
 

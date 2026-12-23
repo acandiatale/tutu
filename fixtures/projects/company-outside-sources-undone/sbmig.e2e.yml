@@ -11,13 +11,15 @@ layout:
 artifacts:
   boot_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
   comp_parent: { group_id: org.springframework.boot, artifact_id: spring-boot-starter-parent, version: 4.1.0 }
-# v2 replayed LLM (llm.provider fake): replay/llm-001.json answers the structure review; the fix step gets no answer.
+# v2 replayed LLM (llm.provider fake): the run stops before any LLM call. replay/llm-001.json answers the structure
+# review of a run with normalize.on_failure: continue.
 llm:
   provider: fake
   base_url: "replay:fixtures/projects/company-outside-sources-undone/replay"
 # Own KB: scripts/e2e.py clears it before the run (expect.kb.dir).
 kb:
   dir: out/e2e/kb-company-outside-sources-undone
-# The run of this fixture is the all-or-nothing one: the single lost jar puts everything back.
+# The run of this fixture is the all-or-nothing one: the single lost jar puts everything back, and the run stops there
+# (normalize.on_failure, default stop).
 normalize:
   keep_differences: 0

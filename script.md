@@ -89,10 +89,10 @@ python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴�
 
 ## 11. 수정 루프가 왜 일찍 끝났는지, 파일을 왜 못 옮겼는지
 
-빌드 오류가 남았는데 수정이 몇 번 만에 끝났을 때만 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. 한 줄에 하나씩, 파일 옮기기의 결과와 이유, 차단한 오류의 이유와 그 라이브러리, 요구한 타입, 시도 횟수를 보여 준다.
+빌드 오류가 남았는데 수정이 몇 번 만에 끝났을 때만 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. 한 줄에 하나씩, 파일 옮기기의 결과와 이유, 차단한 오류의 이유와 그 라이브러리, 요구한 타입, 시도 횟수를 보여 준다. `layout_normalize_none` 줄은 옮길 파일이 없어 옮기기를 시작하지 않았다는 뜻이다.
 
 ```powershell
-python -c "import json; [print(e.get('event'),'|',e.get('reason'),'|',e.get('artifact'),'|',e.get('owner_class'),'|',e.get('required_type'),'|',e.get('attempts'),'|',str(e.get('why') or e.get('suggestion') or '')[:200]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('blocked','only_blocked','layout_normalized','layout_normalize_undone','layout_normalize_refused')]"
+python -c "import json; [print(e.get('event'),'|',e.get('reason'),'|',e.get('artifact'),'|',e.get('owner_class'),'|',e.get('required_type'),'|',e.get('attempts'),'|',str(e.get('why') or e.get('suggestion') or '')[:200]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('blocked','only_blocked','layout_normalized','layout_normalize_undone','layout_normalize_refused','layout_normalize_none')]"
 ```
 
 ## 12. javax용 라이브러리의 Jakarta 빌드를 저장소에서 찾았는지, 원래 산출물 목록을 만들었는지

@@ -11,10 +11,20 @@ the verified jakarta builds of a javax-era library in the configured repository,
 bounded: (a) `table`: the library table's `jakarta_key` (a different coordinate) / `classifier`; (b) `same`:
 the same g:a's newer releases (`RepositoryLookup.candidates`: same major first, then the higher majors, e.g. a
 vendor line `1.0.6 … 1.1.15` (javax) + `2.0.5-jakarta`); (c) `nexus-search`: Nexus 3 `service/rest/v1/search`
-with the name / group STEM (trailing digits stripped) between wildcards, ≤ 3 pages per query; (d)
+with the name / group STEM (trailing digits stripped) between wildcards, ≤ `NEXUS_PAGES` pages per query, the found
+(group, name) pairs ordered (the declared artifactId first, then the other names, each by the highest version the
+search showed) and EVERY pair looked up and checked, `NEXUS_MAX_PAIRS` and `NEXUS_LOOKUP_BUDGET_S` being safety caps; (d)
 `name-probe`: `maven-metadata.xml` of sibling names (`{a}-jakarta`, `{a}_jakarta`, `jakarta-{a}`,
 `{a}-ee9|ee10`, and the trailing digits of the artifactId / the group's last segment raised by one and two:
 `grid8` to `grid9`, `com.example.grid8:grid8` to `com.example.grid9:grid9`), ≤ `libraries.max_jakarta_probes`.
+A table entry whose `jakarta_key` is the declared g:a itself describes the library at its own coordinates: a
+declaration at or above `jakarta_since` is a jakarta build already (nothing is offered), below it the releases from
+`jakarta_since` on count as verified.
+Requests per library: the search asks each Nexus host at most 2 × `NEXUS_PAGES` times; every pair, at most
+`NEXUS_MAX_PAIRS`, costs one `maven-metadata.xml` and one pom per repository URL; the parent / BOM poms (`extra_pom_limit`) and the
+jar scans (`libraries.max_jar_scans`, `DEFAULT_MAX_JAR_SCANS` when unset) have their own caps for the whole discovery.
+One time budget per discovery, `NEXUS_LOOKUP_BUDGET_S` seconds from the first pair or jar scan on, the search pages not
+counted: after it no new pair and no new jar scan is started, from whatever source, and the search record says so.
 Verification per candidate: a `jakarta` version qualifier or classifier → verified ("version qualifier"); else
 its pom (`pom_is_jakarta`); else a bounded **jar scan** (`libraries.max_jar_scan_mb`, ≤
 `libraries.max_jar_scans` downloads): the class files' constant pools referencing `jakarta/<ee>/` vs
@@ -26,6 +36,7 @@ import io
 import json
 import logging
 import re
+import time
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
@@ -35,13 +46,17 @@ from .depchanges import major_of
 from .repo_versions import BoundedPomFetch, _vkey, extra_pom_limit, is_prerelease, pom_is_jakarta
 
 log = logging.getLogger("sbmig.build.jakarta_discovery")
+_clock = time.monotonic                   # 테스트가 바꿔 끼우는 시계
 
 SOURCE_ORDER = ("table", "same", "nexus-search", "name-probe")
 DEFAULT_MAX_PROBES = 12
-DEFAULT_MAX_JAR_SCANS = 2
+DEFAULT_MAX_JAR_SCANS = 20
 DEFAULT_MAX_JAR_SCAN_MB = 20
-NEXUS_PAGES = 3                           # Nexus 검색 한 번에 넘겨 보는 continuationToken 페이지 수
-NEXUS_MAX_PAIRS = 10                      # 검색 결과에서 가져올 (group, name) 쌍 수
+NEXUS_PAGES = 20                          # Nexus 검색 한 번에 넘겨 보는 continuationToken 페이지 수
+NEXUS_MAX_PAIRS = 200                     # 검색 결과에서 확인할 (group, name) 쌍 수의 안전 상한. 보통은 찾은 것을 모두 확인한다
+NEXUS_LOOKUP_BUDGET_S = 60                # 라이브러리 하나에서 검색 결과 확인과 jar 검사에 쓰는 시간(초). 넘으면 남은 것은 보지 않는다
+MAX_SHOWN = 8                             # 문장 하나에 적는 좌표 수. 프롬프트에 넣는 확인된 후보와 확인되지 않은 후보도 각각 이만큼이다
+MAX_NAME_CHARS = 300                      # groupId나 artifactId가 이보다 길면 잘못된 응답으로 보고 건너뛴다
 MAX_CLASS_ENTRIES = 4000                  # jar 검사 한 번에 보는 class 파일 수
 STEM_MIN_CHARS = 3                        # 이보다 짧은 이름(`a`, `ui`)은 검색하지 않는다. Nexus의 거의 모든 것에 맞는다
 # jar 검사가 세는 EE 루트 패키지. jakarta로 옮겨진 패키지들이다. javax.annotation.processing은 JDK 패키지라 뺀다
@@ -54,6 +69,11 @@ _JAVAX_NOT_EE = (b"javax/annotation/processing/",)
 _DIGITS_RE = re.compile(r"^(?P<stem>.*?)(?P<sep>[-_.]?)(?P<n>\d+)$")
 _NEXUS_RE = re.compile(r"^(?P<base>https?://.+?)/repository/(?P<repo>[^/]+)/?$")
 _TOKEN_RE = re.compile(r"[A-Za-z]+|\d+")
+
+
+def shown(names: list[str], limit: int = MAX_SHOWN) -> str:
+    """이름 목록을 문장에 넣을 문자열로 만든다. ``limit``개까지 적고 나머지는 개수만 적는다. 문장이 길어지지 않게 한다."""
+    return ", ".join(names[:limit]) + (f", … (+{len(names) - limit})" if len(names) > limit else "")
 
 
 @dataclass
@@ -101,12 +121,14 @@ class JakartaBuild:
 class JakartaDiscovery:
     """라이브러리 하나의 탐색 결과를 담는 클래스.
     찾은 후보(``builds``), 조회 기록(``searched``), 찾아본 이름(``probed``)을 담는다.
+    ``found``는 Nexus 검색에 나온 좌표 전부다. 문장에는 일부만 적으므로 저널에는 이 목록을 남긴다.
     저장소를 전혀 쓸 수 없었으면 ``error``에 이유가 들어간다."""
     key: str
     current: Optional[str] = None
     builds: list[JakartaBuild] = field(default_factory=list)
     searched: list[str] = field(default_factory=list)
     probed: list[str] = field(default_factory=list)
+    found: list[str] = field(default_factory=list)
     error: str = ""
 
     @property
@@ -140,9 +162,8 @@ class JakartaDiscovery:
         """인수인계와 힌트에 쓸 조회 기록 한 문장을 만든다. 무엇을 어디서 찾았고 결과가 어땠는지 담는다."""
         parts = list(self.searched)
         if self.probed:
-            shown = ", ".join(self.probed[:8]) + (f", … (+{len(self.probed) - 8})" if len(self.probed) > 8 else "")
             found = [b for b in self.builds if b.source == "name-probe"]
-            parts.append(f"probed {len(self.probed)} name(s) ({shown}): "
+            parts.append(f"probed {len(self.probed)} name(s) ({shown(self.probed)}): "
                          + (", ".join(b.coordinates for b in found) if found else "none found"))
         if self.error and not parts:
             parts.append(self.error)
@@ -150,18 +171,8 @@ class JakartaDiscovery:
 
     def hint_lines(self) -> list[str]:
         """프롬프트 "Dependency versions" 절에 넣을 줄을 만든다.
-        후보마다 한 줄이다. 확인되지 않은 후보에는 자동으로 적용하지 않는다는 표시를 붙인다.
-        javax 빌드로 확인된 후보는 넣지 않는다. 후보가 없으면 조회 내용을 한 줄로 남긴다."""
-        out: list[str] = []
-        for b in self.builds:
-            if b.javax:
-                continue                                   # javax 빌드는 후보가 아니다
-            if b.verified:
-                out.append(f"repository also has {b.text()} — a jakarta build of {self.key}: switch the declaration "
-                           f"to it instead of working around the javax API")
-            else:
-                out.append(f"repository also lists {b.text()} — not verified as a jakarta build, not applied "
-                           f"automatically")
+        후보의 줄은 ``candidate_lines``가 만든다. 후보가 없으면 조회 내용을 한 줄로 남긴다."""
+        out = candidate_lines(self.key, self.builds, self.best())
         if not out and not self.off:
             out.append(f"no jakarta build of {self.key} was found in the repository ({self.searched_text()})")
         return out
@@ -171,6 +182,34 @@ class JakartaDiscovery:
         """설정(``libraries.discover_jakarta_builds: false``)으로 탐색을 껐으면 True를 반환한다.
         이때는 jakarta 빌드가 없다고 말하지 않는다."""
         return any(x.startswith("discovery off (") for x in self.searched)
+
+
+def candidate_lines(key: str, builds: list[JakartaBuild], best: JakartaBuild | None = None) -> list[str]:
+    """라이브러리 ``key``의 후보를 프롬프트에 넣을 줄로 만든다. 후보마다 한 줄이다.
+    사전 시도가 고르는 빌드(``best``)를 맨 앞에 두고 나머지는 찾은 순서로 둔다.
+    확인된 후보와 확인되지 않은 후보를 각각 MAX_SHOWN개까지 넣고 나머지는 개수만 한 줄로 적는다.
+    javax 빌드로 확인된 후보는 넣지 않는다. 빈 목록이면 보여 줄 후보가 없는 것이다."""
+    out: list[str] = []
+    verified = unverified = 0
+    for b in sorted(builds, key=lambda x: x is not best):  # 정렬은 순서를 유지한다. best만 앞으로 온다
+        if b.javax:
+            continue                                       # javax 빌드는 후보가 아니다
+        if b.verified:
+            verified += 1
+            if verified <= MAX_SHOWN:
+                out.append(f"repository also has {b.text()} — a jakarta build of {key}: switch the declaration "
+                           f"to it instead of working around the javax API")
+            continue
+        unverified += 1
+        if unverified <= MAX_SHOWN:
+            out.append(f"repository also lists {b.text()} — not verified as a jakarta build, not applied "
+                       f"automatically")
+    if verified > MAX_SHOWN:
+        out.append(f"repository also has {verified - MAX_SHOWN} more verified jakarta build(s) of {key}")
+    if unverified > MAX_SHOWN:
+        out.append(f"repository also lists {unverified - MAX_SHOWN} more candidate(s) — not verified as a jakarta "
+                   f"build, not applied automatically")
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -295,15 +334,26 @@ def _newest_release(versions: list[str], include_prerelease: bool = False) -> Op
 
 class _Verifier:
     """후보 하나가 jakarta 빌드인지 확인하는 클래스.
-    조회 횟수 상한 안에서 버전 한정어, pom, jar 검사 순으로 확인한다."""
+    조회 횟수 상한 안에서 버전 한정어, pom, jar 검사 순으로 확인한다.
+    탐색 한 번의 시간 예산도 여기서 센다. 검색 결과 확인과 jar 검사가 예산 하나를 나눠 쓴다."""
 
     def __init__(self, lookup: Any, cfg: Any) -> None:
         self.lookup = lookup
         self.scans_left = _cfg_int(cfg, "max_jar_scans", DEFAULT_MAX_JAR_SCANS)
         self.max_bytes = _cfg_int(cfg, "max_jar_scan_mb", DEFAULT_MAX_JAR_SCAN_MB) * 1024 * 1024
         self.scanned: dict[tuple[str, str, str, Optional[str]], Optional[bool]] = {}
+        self.deadline: float | None = None                 # 첫 확인 때 정한다
+        self.late_scans = 0                                # 시간이 없어서 하지 않은 jar 검사 수
         # 후보 pom의 부모 / BOM은 탐색 한 번 안에서 상한까지만 더 읽는다
         self.extra = BoundedPomFetch(lookup, extra_pom_limit(cfg)) if hasattr(lookup, "pom_text") else None
+
+    def out_of_time(self) -> bool:
+        """시간 예산을 다 썼으면 True를 반환한다. 쌍 하나를 조회하거나 jar 하나를 검사하기 전에 매번 확인한다.
+        처음 부를 때부터 시간을 센다."""
+        now = _clock()
+        if self.deadline is None:
+            self.deadline = now + NEXUS_LOOKUP_BUDGET_S
+        return now >= self.deadline
 
     def verify(self, g: str, a: str, v: str, classifier: Optional[str], pom_hint: Optional[bool] = None
                ) -> tuple[bool, str]:
@@ -332,7 +382,10 @@ class _Verifier:
         key = (g, a, v, classifier)
         if key not in self.scanned:
             verdict: Optional[bool] = None
-            if self.scans_left > 0 and hasattr(self.lookup, "jar_bytes"):
+            can_scan = self.scans_left > 0 and hasattr(self.lookup, "jar_bytes")
+            late = can_scan and self.out_of_time()
+            self.late_scans += late
+            if can_scan and not late:
                 self.scans_left -= 1
                 try:
                     data = self.lookup.jar_bytes(g, a, v, classifier, max_bytes=self.max_bytes)
@@ -384,7 +437,10 @@ def parse_nexus_search(text: str) -> tuple[list[dict[str, Any]], str | None]:
 
 def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -> list[tuple[str, str]]:
     """Nexus 3 검색 API로 이름이 비슷한 라이브러리를 찾는다. 끝 숫자를 뗀 이름이나 groupId로 검색한다.
-    현재 좌표는 빼고 최대 NEXUS_MAX_PAIRS개를 반환한다. 조회한 내용은 ``d.searched``에 남긴다."""
+    현재 좌표는 빼고 최대 NEXUS_MAX_PAIRS개를 반환한다. artifactId가 같은 것이 먼저이고, 그 안에서는 버전이 높은 순이다.
+    호출하는 쪽이 이 순서대로 모두 확인한다. 순서는 확인된 빌드 중 무엇을 고를지와 어느 jar를 먼저 검사할지를 정한다.
+    조회한 내용은 ``d.searched``에, 찾은 좌표 전부는 ``d.found``에 남긴다.
+    빈 목록이면 이름이 맞는 것이 없거나 검색할 수 없었던 것이다. 어느 쪽인지는 ``d.searched``의 문장에 있다."""
     urls: list[str] = []
     try:
         if hasattr(lookup, "repository_urls"):
@@ -417,7 +473,7 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
     if not queries:
         d.searched.append(f"Nexus search: stem of {artifact} too short (skipped)")
         return []
-    pairs: list[tuple[str, str]] = []
+    highest: dict[tuple[str, str], str] = {}             # (group, name)마다 검색에 나온 가장 높은 버전. 순서는 찾은 순서다
     answered: list[str] = []
     for base, repo in bases:
         base_url = next((u for u in urls if u.startswith(base)), base)
@@ -441,23 +497,29 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
                     answered.append(base)
                 for item in items:
                     g2, a2 = str(item.get("group") or ""), str(item.get("name") or "")
-                    if not g2 or not a2 or (g2, a2) == (group, artifact) or (g2, a2) in pairs:
+                    if not g2 or not a2 or (g2, a2) == (group, artifact) or max(len(g2), len(a2)) > MAX_NAME_CHARS:
                         continue
                     if st.lower() not in a2.lower() and stem(a2).lower() != st.lower():
                         continue                  # 검색 결과가 넓다. 앞부분이 같은 이름만 남긴다
-                    pairs.append((g2, a2))
-                    if len(pairs) >= NEXUS_MAX_PAIRS:
-                        break
+                    v2 = str(item.get("version") or "")
+                    known = highest.setdefault((g2, a2), v2)
+                    if v2 and (not known or _vkey(v2) > _vkey(known)):
+                        highest[(g2, a2)] = v2
                 token = next_token
-                if not token or len(pairs) >= NEXUS_MAX_PAIRS:
+                if not token:
                     break
+    # artifactId가 같은 쌍이 먼저다. 이름만 비슷한 다른 라이브러리의 버전이 높다고 앞에 오면 안 된다
+    # 정렬은 순서를 유지하므로 버전이 같은 쌍은 찾은 순서대로 남는다. 버전을 모르는 쌍은 각 묶음의 맨 뒤다
+    ordered = sorted(highest, key=lambda p: (p[1].lower() == artifact.lower(), bool(highest[p]), _vkey(highest[p])),
+                     reverse=True)
+    d.found = [f"{g}:{a}" for g, a in ordered]
     what = " / ".join(f"{f}={p}" for f, p in queries)
     if not answered:
         d.searched.append(f"Nexus search {what}: no answer from " + ", ".join(b + "/service/rest/v1/search" for b, _r in bases))
     else:
         d.searched.append(f"Nexus search {what} at {', '.join(answered)}: "
-                          + (", ".join(f"{g}:{a}" for g, a in pairs) if pairs else "no other artifact with that stem"))
-    return pairs
+                          + (shown(d.found) if d.found else "no other artifact with that stem"))
+    return ordered[:NEXUS_MAX_PAIRS]
 
 
 def discover_jakarta_builds(lookup: Any, group: str, artifact: str, current: Optional[str], *,
@@ -509,13 +571,16 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
     include_pre = bool(getattr(lookup, "include_prerelease", False))
     cur_major = major_of(cur) if cur else None
     seen: set[tuple[str, str, str, Optional[str]]] = set()
+    jk = str(getattr(entry, "jakarta_key", "") or "") if entry is not None else ""
+    # 선언이 이미 표의 jakarta 좌표에 있을 때만 채운다. 그때는 이 버전부터 jakarta 빌드로 본다
+    since = str(getattr(entry, "jakarta_since", "") or "") if jk == f"{group}:{artifact}" else ""
 
     def add(g: str, a: str, v: str, classifier: Optional[str], source: str, pom_hint: Optional[bool] = None) -> None:
         k = (g, a, v, classifier)
         if k in seen:
             return
         seen.add(k)
-        if source == "table":
+        if source == "table" or (since and source == "same" and _vkey(v) >= _vkey(since)):
             ok, how = True, "library table (a person's entry)"     # 사람이 만든 표라서 따로 확인하지 않는다
         else:
             ok, how = ver.verify(g, a, v, classifier, pom_hint)
@@ -524,7 +589,10 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
                                      verified=ok, how=how, major_change=major_change))
 
     # (a) 라이브러리 표: 다른 좌표(`jakarta_key`)나 같은 좌표의 classifier jar
-    jk = str(getattr(entry, "jakarta_key", "") or "") if entry is not None else ""
+    if since and cur and _vkey(cur) >= _vkey(since):
+        # 이미 jakarta 빌드 좌표에 jakarta 버전으로 선언돼 있다. 같은 것으로 바꾸거나 다른 이름을 찾지 않는다
+        d.searched.append(f"library table: {jk} {cur} (jakarta since {since})")
+        return
     if jk and jk.count(":") == 1 and jk != f"{group}:{artifact}":
         tg, ta = jk.split(":")
         try:
@@ -577,8 +645,14 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
     # (c) 이름 앞부분으로 Nexus 검색
     pairs: list[tuple[str, str]] = []
     if _cfg_bool(cfg, "nexus_search", True):
-        pairs = _nexus_search(lookup, group, artifact, d)
-        for g2, a2 in pairs:
+        began = _clock()
+        ordered = _nexus_search(lookup, group, artifact, d)
+        if ver.deadline is not None:
+            ver.deadline += _clock() - began               # 검색 페이지를 읽은 시간은 예산에서 빼지 않는다
+        for g2, a2 in ordered:
+            if ver.out_of_time():
+                break
+            pairs.append((g2, a2))
             try:
                 vs = list(lookup.versions(g2, a2) or [])
             except Exception:  # noqa: BLE001
@@ -586,6 +660,11 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
             v = _newest_release(vs, include_pre)
             if v:
                 add(g2, a2, v, None, "nexus-search")
+        if len(pairs) < len(d.found):
+            # 다 보지 못했으면 그 사실을 검색 기록에 적는다. 없다는 말이 모두 확인했다는 뜻으로 읽히면 안 된다
+            why = (f"the time for these lookups ran out after {NEXUS_LOOKUP_BUDGET_S} s" if len(pairs) < len(ordered)
+                   else f"at most {NEXUS_MAX_PAIRS} are checked")
+            d.searched[-1] += f" (checked {len(pairs)} of {len(d.found)} copies: {why})"
     # (d) 이름 규칙으로 형제 좌표 탐색
     limit = _cfg_int(cfg, "max_jakarta_probes", DEFAULT_MAX_PROBES)
     for g2, a2 in sibling_names(group, artifact, limit):
@@ -599,6 +678,9 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
         v = _newest_release(vs, include_pre)
         if v:
             add(g2, a2, v, None, "name-probe")
+    if ver.late_scans:
+        d.searched.append(f"{ver.late_scans} jar(s) not scanned: the time for these lookups ran out after "
+                          f"{NEXUS_LOOKUP_BUDGET_S} s")
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -328,9 +328,8 @@ def _file_at(ws: Any, sha: str, rel: str) -> Optional[str]:
 # 사람이 관리하는 라이브러리 표
 # ---------------------------------------------------------------------------------------------------------------------
 def _entry_for(libraries: list[Any], key: Optional[str]) -> Optional[Any]:
-    if not key:
-        return None
-    return next((e for e in libraries if key in (getattr(e, "all_keys", None) or [getattr(e, "key", None)])), None)
+    from sbmig.core.jakarta_libraries import match_library
+    return match_library(libraries, key)
 
 
 def _first_sentence(text: str) -> str:
@@ -368,6 +367,9 @@ def _apply_one(ch: DependencyChange, libs: list[Any]) -> None:
     new_e = _entry_for(libs, ch.replaced_by) if ch.replaced_by else None
     target_key = ch.replaced_by or ch.key
     for e in [x for x in (new_e, old_e) if x is not None]:
+        jk = getattr(e, "jakarta_key", None)
+        if jk and jk != target_key:
+            continue                    # 항목의 버전은 jakarta_key 좌표의 버전이다. 다른 좌표로 간 변경은 승인하지 않는다
         version = getattr(e, "version", None)
         keys = set(getattr(e, "all_keys", None) or [getattr(e, "key", "")])
         on_line = ch.after is None or ch.after == version or (
@@ -387,7 +389,7 @@ def _apply_one(ch: DependencyChange, libs: list[Any]) -> None:
         if pinned and ch.needs_operator:
             ch.note = f"the {getattr(e, 'source', 'shipped')} table knows this jakarta release (no same-major jakarta build listed)"
             return
-    if ch.needs_operator and old_e is not None:
+    if ch.needs_operator and old_e is not None and getattr(old_e, "jakarta_key", None) in (None, "", ch.key):
         v = getattr(old_e, "version", None)
         if v and major_of(v) is not None and major_of(v) == major_of(ch.before):
             ch.note = f"the table offers a same-major jakarta release: {v}"

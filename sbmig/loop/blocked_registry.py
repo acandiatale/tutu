@@ -356,12 +356,18 @@ def _jar_module_names(jar: Any) -> set[str]:
     return {n for n in names if n}
 
 
-def _jar_rank(jar: Any) -> int:
+def _table_entry(key: str, cfg: Any) -> Any:
+    """라이브러리 표에서 ``key``(g:a)의 항목을 찾는다. 사전 시도와 같은 답을 내도록 회사 표도 함께 본다.
+    설정이 없으면 기본 표만 본다. 표에 없는 라이브러리면 None이다."""
+    from sbmig.core.jakarta_libraries import company_libraries_file, jakarta_library_for
+    return jakarta_library_for(key, company_path=company_libraries_file(cfg) if cfg is not None else None)
+
+
+def _jar_rank(jar: Any, cfg: Any = None) -> int:
     via = getattr(jar, "via", None)
     if via is not None:
         try:
-            from sbmig.core.jakarta_libraries import jakarta_library_for
-            if jakarta_library_for(via.key) is not None:
+            if _table_entry(via.key, cfg) is not None:
                 return 0
         except Exception:  # pragma: no cover - 지식 테이블을 읽지 못한 경우
             pass
@@ -369,7 +375,7 @@ def _jar_rank(jar: Any) -> int:
     return 2 if getattr(jar, "declared", False) else 3
 
 
-def match_javax_jar(item: BlockedItem, inventory: Iterable[Any]) -> Any:
+def match_javax_jar(item: BlockedItem, inventory: Iterable[Any], cfg: Any = None) -> Any:
     """javax API나 맞지 않는 외부 API 때문에 차단된 항목에 맞는 javax jar를 목록에서 찾는다. 없으면 None이다.
     항목의 아티팩트를 먼저 본다. 없으면 오류에 나온 javax 패키지의 API 아티팩트로 찾는다. 같은 모듈의 jar를 우선한다.
 
@@ -399,7 +405,7 @@ def match_javax_jar(item: BlockedItem, inventory: Iterable[Any]) -> Any:
         m = mod.strip("/")
         local = [j for j in cands if m in _jar_module_names(j) or m.rsplit("/", 1)[-1] in _jar_module_names(j)]
         cands = local or cands
-    return sorted(cands, key=_jar_rank)[0]
+    return sorted(cands, key=lambda j: _jar_rank(j, cfg))[0]
 
 
 def fill_via(items: Iterable[BlockedItem], inventory: Iterable[Any], cfg=None) -> int:
@@ -415,7 +421,7 @@ def fill_via(items: Iterable[BlockedItem], inventory: Iterable[Any], cfg=None) -
             continue
         if item.artifact is not None and not is_javax_api_artifact(item.artifact):
             continue
-        jar = match_javax_jar(item, inv)
+        jar = match_javax_jar(item, inv, cfg)
         if jar is not None:
             item.via = list(jar.path)
             item.via_direct = jar.via
@@ -492,8 +498,7 @@ def _via_suggestion(item: BlockedItem, cfg, jar: Any = None) -> str:
     if via is not None:
         lib = None
         try:
-            from sbmig.core.jakarta_libraries import jakarta_library_for
-            lib = jakarta_library_for(via.key)
+            lib = _table_entry(via.key, cfg)
         except Exception as e:  # pragma: no cover - 지식 테이블을 읽지 못한 경우
             log.debug("jakarta_libraries unavailable: %s", e)
         if lib is not None and via.key != lib.key:                                           # (1) 좌표 변경

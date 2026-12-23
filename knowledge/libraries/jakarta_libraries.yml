@@ -9,6 +9,7 @@
 # libraries.company.example.yml (same schema; a company entry replaces the shipped one with the same key).
 #
 #   key           : groupId:artifactId (the current coordinates)
+#                   or "*:<artifactId>" (quoted): that artifactId under ANY groupId; an exact entry wins
 #   old_keys      : earlier coordinates of the same library (the prompt names the current `key`)
 #   jakarta_since : first release built against jakarta.* (a declaration below it counts as a javax build)
 #   version       : the latest verified jakarta release (>= jakarta_since), or the value spring-boot-dependencies

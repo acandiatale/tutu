@@ -3937,7 +3937,8 @@ class Orchestrator:
                    dry_run: bool) -> list[tuple[Phase, list[tuple[int, PlanStep]]]] | None:
         """``step_plan``의 본문이다. 정규화 뒤에 다시 분석했으면 계획도 이 메서드로 다시 세운다.
         실행할 단계 묶음을 순서대로 반환한다. None이면 단계를 실행하지 않고 끝낸다.
-        ``stop_after``가 계획까지이거나, 정규화 뒤의 재분석에서 실행이 끝났을 때다."""
+        ``stop_after``가 계획까지이거나, 정규화 뒤의 재분석에서 실행이 끝났을 때다.
+        모듈 밖의 파일을 모듈 안으로 옮기지 못해 멈출 때는 ``_RunAborted``를 던진다."""
         profile = self.profile
         assert profile is not None
         t = self.clock()
@@ -3994,6 +3995,7 @@ class Orchestrator:
         # 모듈 밖 폴더에서 산출물을 만드는 모듈이면 표준 폴더로 옮겨 보고, 원래 산출물이 같으면 그 트리로 다시 분석한다
         if self._normalize_layout(report):
             return self._after_normalize(report, stop_after, dry_run)
+        self._stop_not_normalized(report)
         groups: list[tuple[Phase, list[tuple[int, PlanStep]]]] = []
         for i, s in enumerate(steps):
             if groups and groups[-1][0] == s.phase:
@@ -5939,6 +5941,16 @@ class Orchestrator:
         `sbmig.loop.normalize_step.normalize_layout`; docs/INTERFACES.md "v2.1z-da"."""
         from sbmig.loop.normalize_step import normalize_layout
         return normalize_layout(self, report)
+
+    def _stop_not_normalized(self, report: RunReport) -> None:
+        """모듈 밖 폴더의 파일을 모듈 안으로 옮기지 못했으면 여기서 실행을 멈춘다. 빌드와 LLM 호출은 하지 않는다.
+        멈출 때는 ``_RunAborted``를 던진다. 옮길 것이 없었거나 ``normalize.on_failure``가 continue면 그대로 돌아온다.
+
+        Raised, not returned as None: the graph's `plan` node reads None as "stopped after the plan"."""
+        from sbmig.loop.normalize_step import stop_run
+        reason = stop_run(self, report)
+        if reason:
+            raise _RunAborted(reason)
 
     def _after_normalize(self, report: RunReport, stop_after: Phase | None,
                          dry_run: bool) -> list[tuple[Phase, list[tuple[int, PlanStep]]]] | None:

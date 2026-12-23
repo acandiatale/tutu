@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sbmig.analyze import analyze_project
 from sbmig.core.workspace import Workspace
+from sbmig.restructure.normalize import stop_reason
 
 from .fakes import FakeBuildRunner, journal_events, ok_build
 from .test_orchestrator import make_orch
@@ -223,7 +224,8 @@ def test_proof_that_fails_puts_everything_back(cfg, tmp_path):
     assert rec.differences == ["lost: deliverable `extra.jar` of `APP/WEB`"]
     assert "layout-not-normalized" in report.flags and "layout-normalized" not in report.flags
     assert len(calls) == 1
-    assert any(m.startswith("layout not normalized: `APP/WEB`") for m in report.manual_followups)
+    assert [m for m in report.manual_followups if rec.why in m] == [
+        f"run aborted: {stop_reason('APP/WEB', rec.why)}"]                 # v2.1z-fc: the run stops there
     log = ws._git("log", "--format=%s", f"{start}..HEAD").stdout
     assert "normalize:" not in log                                  # the commit is gone with the undo
     for rel, data in before.items():
@@ -252,7 +254,8 @@ def test_refused_when_a_class_source_declares_another_package(cfg, tmp_path):
     rec = report.layout_normalization
     assert rec is not None and rec.state == "refused" and "declares package `com.other`" in rec.why
     assert len(calls) == 1 and "layout-normalized" not in report.flags
-    assert any(m.startswith("layout not normalized: `APP/WEB`") for m in report.manual_followups)
+    assert [m for m in report.manual_followups if rec.why in m] == [
+        f"run aborted: {stop_reason('APP/WEB', rec.why)}"]                 # v2.1z-fc: the run stops there
 
 
 def test_a_class_the_module_folder_holds_but_the_original_never_packaged_undoes(cfg, tmp_path):
@@ -560,7 +563,7 @@ def test_a_listing_with_files_the_newer_war_plugin_removed_moves_nothing(cfg, tm
     listed = [e for e in journal_events(ws) if e["event"] == "packaging_check" and e.get("state") == "listed"]
     assert listed[0]["outdated_deleted"] == 2
     from sbmig.report.i18n import tr_line
-    ko = tr_line("ko", next(m for m in report.manual_followups if m.startswith("layout not normalized")))
+    ko = tr_line("ko", next(m for m in report.manual_followups if m.startswith("run aborted: ")))
     assert "다시 빌드했습니다(다른 버전으로 실행한 플러그인: `maven-war-plugin`)" in ko
     assert "`WEB-INF/lib/vendor-a.jar`, `WEB-INF/lib/vendor-b.jar`" in ko and "asis_java_home" not in ko
 

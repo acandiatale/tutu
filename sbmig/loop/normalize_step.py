@@ -4,9 +4,9 @@ The orchestrator calls `normalize_layout` at the end of planning, right after th
 any step changes the tree. Passed: the caller restores the report to what it was before the analysis and runs
 analysis and planning once more on the normalised tree (`Orchestrator._after_normalize`), so the profile, the
 flags, the plan, the recipes' input and the as-is listing are those of the normalised tree. Not passed: the tree is
-back at the commit before, the first listing is back in `logs/asis-artifacts.json`, the run goes on as it would
-without this step. A rebuilt artifact that differs in few entries, none a class (`normalize.keep_differences`), passes too: the
-differences are in the record, the journal, the flag `layout-differs` and one hand-over line. From the first file written to the end of the proof a SIGTERM is an interrupt
+back at the commit before, the first listing is back in `logs/asis-artifacts.json`, and the run stops there
+(`stop_run`; with `normalize.on_failure: continue` it goes on as it would without this step). A rebuilt artifact that
+differs in few entries, none a class (`normalize.keep_differences`), passes too: the differences are in the record, the journal, the flag `layout-differs` and one hand-over line. From the first file written to the end of the proof a SIGTERM is an interrupt
 (`upgrade.sigterm_as_interrupt`): the tree is put back and the interrupt goes on. The hand-over lines of a passed
 normalisation are written at the end of the run (`finalize_lines`), from the record and the final tree.
 Contract: docs/INTERFACES.md "v2.1z-da".
@@ -83,15 +83,17 @@ def wanted(orch: Any) -> bool:
 
 def normalize_layout(orch: Any, report: Any) -> bool:
     """정규화를 해 보고, 옮긴 트리로 다시 만든 원래 산출물이 양쪽으로 같거나 조금만 다르면 True를 반환한다.
-    - 대상이 없으면 아무것도 하지 않고 False를 반환한다
+    - 대상이 없거나 옮길 파일이 없으면 로그와 저널에 한 줄만 남기고 False를 반환한다
     - 하지 않을 이유가 있으면 그 줄을 남기고 False를 반환한다
     - 클래스는 모두 같고 다른 항목이 적으면(``normalize.keep_differences``) 옮긴 채로 두고 다른 항목을 기록에 남긴다
     - 클래스가 다르거나 다른 항목이 많거나 빌드를 못 하면 모두 되돌리고 False를 반환한다
     - 중단(Ctrl-C, SIGTERM)이 오면 모두 되돌린 뒤 다시 던진다
-    True면 호출한 쪽이 분석과 계획을 다시 실행한다. 되돌리지 못하면 RuntimeError를 던진다.
+    True면 호출한 쪽이 분석과 계획을 다시 실행한다. False면 호출한 쪽이 ``stop_run``으로 실행을 멈출지 정한다.
+    되돌리지 못하면 RuntimeError를 던진다.
 
-    Journal `layout_normalized` / `layout_normalize_undone` / `layout_normalize_refused`. The flag of a passed
-    normalisation is added by the caller after it restored the report; its hand-over lines at the end of the run."""
+    Journal `layout_normalized` / `layout_normalize_undone` / `layout_normalize_refused` / `layout_normalize_none`. The
+    flag of a passed normalisation is added by the caller after it restored the report; its hand-over lines at the end
+    of the run."""
     if not wanted(orch):
         return False
     from sbmig.analyze.packaged import module_infos
@@ -110,7 +112,8 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         groups = nz.candidate_entries(first_j, artifact_modules, is_outside_build=ws.is_outside_build,
                                       exists=lambda p: (ws.root / p).is_file())
         if not groups:
-            return False
+            return _nothing(orch, "no-outside-entry",
+                            "the as-is artifacts hold no file from outside a module; nothing to move")
         module_hint = min(groups)
         if first.get("outdated_deleted"):
             # 같은 복사본에서 다시 한 빌드의 war 플러그인이 파일을 지웠다. 이 목록은 프로젝트의 빌드가 만드는 산출물이 아니다
@@ -142,7 +145,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                                   resources_placed=placed, other_inputs=inputs, files=files)
         plan, edit = plan_and_edit(first_j, None)
         if plan is None:
-            return False
+            return _nothing(orch, "nothing-to-move", ALREADY_INSIDE.format(module=module_hint))
         # 지울 컴파일 설정의 소스 폴더에 목록이 설명하지 못하는 java 파일이 있으면 옮기지 않는다
         loose = nz.uncompiled_sources(java_files, edit.stopped_roots, first, plan.module, edit.stopped_filters)
         if loose:
@@ -162,7 +165,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             first_j = nz.proof_listing(first, loose)
             plan, edit = plan_and_edit(first_j, extra)
             if plan is None:
-                return False
+                return _nothing(orch, "nothing-to-move", ALREADY_INSIDE.format(module=module_hint))
             uncompiled = sorted(loose)
             uncompiled_error = err
         if "compile_error" in first:
@@ -760,7 +763,7 @@ def _undo(orch: Any, pre: str) -> None:
 def _undone(orch: Any, report: Any, plan: nz.Plan, why: str, counts: dict, diffs: list[dict[str, str]]) -> bool:
     """옮겨 봤지만 원래 산출물과 같다고 확인하지 못해 되돌린 결과를 기록한다. 프로젝트는 이미 되돌린 뒤다.
     보고서 기록, 플래그, 인수인계 줄, 저널에 이유와 다른 파일(10개까지)을 남긴다.
-    항상 False를 반환한다. ``normalize_layout``이 그대로 반환하고, 실행은 원래 구조로 계속한다."""
+    항상 False를 반환한다. ``normalize_layout``이 그대로 반환하고, 실행을 멈출지는 ``stop_run``이 정한다."""
     texts = [nz.diff_text(d) for d in diffs[:10]]
     rec = LayoutNormalization(state="undone", module=plan.module, artifact=plan.artifact, why=why,
                               pom=posixpath.join(plan.module, "pom.xml"), tops=list(plan.tops),
@@ -790,6 +793,35 @@ def _refused(orch: Any, report: Any, module: str, why: str) -> bool:
     orch.ws.journal({"event": "layout_normalize_refused", "module": module, "why": why})
     log.info("normalize: not tried for %s: %s", module or "?", why)
     return False
+
+
+ALREADY_INSIDE = "every file {module} takes from outside itself is already in the module; nothing to move"
+
+
+def _nothing(orch: Any, why: str, text: str) -> bool:
+    """옮길 것이 없어 정규화를 시작하지 않은 이유를 로그 한 줄과 저널 한 줄로 남긴다. 보고서에는 쓰지 않는다.
+    항상 False를 반환한다. ``normalize_layout``이 그대로 반환하고, 실행은 계속한다."""
+    orch.ws.journal({"event": "layout_normalize_none", "why": why})
+    log.info("normalize: %s", text)
+    return False
+
+
+def stop_run(orch: Any, report: Any) -> str:
+    """모듈 밖의 파일을 모듈 안으로 옮기지 못한 실행이면 중단을 기록하고 그 사유를 반환한다. 아니면 빈 문자열이다.
+    - 되돌렸거나 옮기지 않은 기록이 있고 ``normalize.on_failure``가 stop일 때만 멈춘다
+    - 어느 모듈인지 알기 전에 실패한 기록이면 멈추지 않는다. 밖의 파일을 쓰는 모듈이 있는지 모르기 때문이다
+    - 같은 이유를 말하는 인수인계 줄은 지운다. 중단 사유가 한 번만 말한다"""
+    rec = getattr(orch, "_normalization", None)
+    module = str(getattr(rec, "module", "") or "")
+    if getattr(rec, "state", "") not in ("undone", "refused") or not module:
+        return ""
+    if str(getattr(getattr(orch.cfg, "normalize", None), "on_failure", "stop") or "stop") != "stop":
+        return ""
+    said = {nz.undone_line(module, rec.why), nz.refused_line(module, rec.why)}
+    report.manual_followups[:] = [ln for ln in report.manual_followups if ln not in said]
+    reason = nz.stop_reason(module, rec.why)
+    orch._abort(report, reason)
+    return reason
 
 
 def _tell_differences(orch: Any, report: Any, rec: Any) -> None:

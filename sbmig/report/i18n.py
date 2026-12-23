@@ -596,6 +596,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "uploaded — see the Handover":
         "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만, 옮긴 구조로 다시 만든 원래 "
         "산출물이 같지 않거나 만들 수 없어 모두 되돌렸습니다. 이관은 올린 구조 그대로 진행했습니다. 안내 항목을 확인해 주세요.",
+    "a module builds its artifact from folders outside itself; moving those files into the module was tried and undone "
+    "because the rebuilt as-is artifact was not the same (or could not be built): the run stopped there, before the "
+    "migration — see the Handover":
+        "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만, 옮긴 구조로 다시 만든 원래 "
+        "산출물이 같지 않거나 만들 수 없어 모두 되돌렸습니다. 이관은 진행하지 않고 멈췄습니다. 안내 항목을 확인해 주세요.",
     "files the as-is build put into its artifacts (classes, classpath resources, web files, web.xml, other archives) "
     "are not in the result's artifacts: the application may build and still not start — see \"Packaged content\" and "
     "the Handover; exit code and `build=` are unchanged":
@@ -2902,6 +2907,12 @@ def _norm_undone_ko(m: re.Match[str]) -> str:
             f"되돌렸습니다. {_norm_why_ko(m.group('why'))}. 이관은 올린 구조 그대로 진행했습니다.")
 
 
+def _norm_stop_ko(m: re.Match[str]) -> str:
+    """모듈 밖 폴더의 파일을 모듈 안으로 옮기지 못해 실행을 멈춘 사유를 한국어로 바꾼다."""
+    return (f"{m.group('m')} 모듈은 모듈 밖 폴더의 파일로 산출물을 만드는데, 그 파일을 모듈 안으로 옮기지 못해 이관을 "
+            f"진행하지 않았습니다: {_norm_why_ko(m.group('why'))}.")
+
+
 def _norm_differs_ko(m: re.Match[str]) -> str:
     """파일을 모듈 안으로 옮긴 채로 두었지만 다시 만든 산출물이 원래와 다르다는 인수인계 줄을 한국어로 바꾼다."""
     return (f"{m.group('m')}의 파일을 모듈 안으로 옮겼습니다. 옮긴 뒤 원래 방식으로 다시 만든 산출물이 처음 것과 다릅니다: "
@@ -4218,6 +4229,9 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^layout not normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds its artifact from folders outside the module; moving those "
      r"files into the module was tried and undone \((?P<why>.+)\); the run goes on with the layout as uploaded$",
      _norm_undone_ko),
+    # 그 파일들을 옮기지 못해 멈춘 실행의 중단 사유(normalize.stop_reason)
+    (rf"^(?P<m>{_NORM_CS}) builds its artifact from folders outside the module, and those files could not be moved into "
+     r"it: (?P<why>.+)$", _norm_stop_ko),
     (rf"^(?P<m>{_NORM_CS}) builds from its own folders now, but the artifact rebuilt from them is not the same as the "
      r"original: (?P<why>.+)\. Check these files in the result\.$", _norm_differs_ko),
     (r"^layout not normalized: (?:(?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds|a module builds) its artifact from folders outside the "

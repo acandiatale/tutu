@@ -256,3 +256,24 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   read which case the project is in, and say so when it cannot be told. A sentence names what was read; a name found
   where the scanner cannot read it is doubt, not absence; a claim about a version line is checked against the version
   the project was uploaded with.
+
+### A library uploaded under many group ids finds its Jakarta build (2026-12-23, v2.1z-fd).
+- A company framework-upgrade run was blocked (`external_javax_api`, two LLM tries, `only_blocked`) on an in-house SSO
+  client jar that takes `javax.servlet` types. The repository HAD its Jakarta build. The user, reading the journal with
+  us: the Jakarta build is at another groupId with a pom that declares `jakarta.servlet-api`; "여기 라이브러리 관리가
+  개판이라 아티팩트는 이대로인데 그룹아이디가 다른게 40개씩 생기는경우도 있어"; "어차피 다 뒤져서 찾아보는게 맞을거
+  같긴한데"; "2개는 좀 너무 작지 않을까?". The discovery's Nexus search kept the first 10 (group, name) pairs in the
+  order Nexus answered and opened 2 jars; both numbers were chosen for a vendor library with a handful of candidates.
+- Now (`sbmig/build/jakarta_discovery.py`, `sbmig/core/jakarta_libraries.py`, contract `docs/INTERFACES.md`
+  "v2.1z-fd", operators `agent-doc/32-javax-library-table.md`): every copy the search finds is checked (same
+  artifactId first, then highest version; caps 200 copies, 20 pages, 60 s per library), 20 jar scans, and the table
+  takes `key: "*:<artifactId>"` so that one row serves every groupId. Rules that are easy to break:
+  (1) **Order by evidence, then cap.** A cut before the ordering loses the right candidate without a trace. The cheap
+  check (pom) runs for all, the expensive one (jar download) is capped and follows the order.
+  (2) **One matching function.** `match_library` answers for the table; a reader that looks the table up by `key`
+  itself gives a different answer for a wildcard row than the pre-try.
+  (3) **What a person or the LLM reads is bounded, the journal is not** (`search_found` holds every coordinate).
+  (4) **Company coordinates stay out of this repository**: the real row lives in `<kb>/libraries.yml` or in the
+  company's copy of the shipped table; the repository holds a made-up example.
+  **Lesson:** when the user says "it exists and was not applied", look for a cut or a cap placed before a ranking;
+  ask of every lookup what happens when forty copies of the artifactId exist.

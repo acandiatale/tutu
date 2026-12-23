@@ -35,3 +35,16 @@ libraries:
     jakarta_since: "1.0.0"
     version: "1.0.0"
     note: "vendor grid: the 8.x line is javax.servlet; the 9.x line (other coordinates) is the jakarta build"
+
+  # 같은 라이브러리(artifactId)를 시스템마다 자기 groupId로 Nexus에 올려 두어 groupId가 수십 개이고, jakarta 빌드는 그중
+  # 한 좌표에만 있을 때 씁니다. key의 groupId 자리에 * 를 적으면 어떤 groupId로 선언했든 이 항목이 맞고, 선언을 jakarta_key
+  # 좌표의 최신 릴리스로 바꿉니다. 프로젝트마다 항목을 따로 적지 않아도 됩니다.
+  #   - 따옴표가 꼭 필요합니다. 따옴표 없이 * 로 시작하면 YAML 문법 오류가 되어 이 파일 전체를 읽지 못합니다.
+  #   - * 는 key의 groupId 전체 자리에만 씁니다. artifactId, old_keys, jakarta_key에 쓰거나 이름 일부에 쓰면 그 항목은 건너뜁니다.
+  #   - groupId까지 정확히 적은 항목이 있으면 그 좌표에는 그 항목을 먼저 씁니다. 기본 표의 항목도 마찬가지입니다.
+  #   - 이미 jakarta_key 좌표로 선언했으면 jakarta_since 이상인 버전은 그대로 둡니다.
+  - key: "*:ex-sso-client"
+    jakarta_key: com.example.sso:ex-sso-client
+    jakarta_since: "2.0.0"
+    version: "2.0.0"
+    note: "in-house SSO client: every system uploaded its own javax copy; the jakarta build is published under one groupId"

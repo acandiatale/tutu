@@ -19,17 +19,22 @@
   ],
   "expect": {
     "success": false,
-    "exit_code": 2,
-    "max_llm_calls": 2,
+    "exit_code": 3,
+    "max_llm_calls": 0,
+    "blocked": [],
+    "unresolved_max": 0,
     "flags": [
       "aggregator-generated",
       "hollow-reactor",
       "layout-not-normalized",
-      "files-left-in-place"
+      "aborted"
     ],
     "forbidden_flags": [
-      "regex:aborted.*",
-      "layout-normalized"
+      "layout-normalized",
+      "layout-differs",
+      "files-left-in-place",
+      "tests-not-compiled",
+      "restructure-failed"
     ],
     "journal_events": [
       {
@@ -46,6 +51,10 @@
         "side": "asis",
         "state": "listed",
         "proof": true
+      },
+      {
+        "event": "abort",
+        "reason": "`APP/WEB` builds its artifact from folders outside the module, and those files could not be moved into it: the rebuilt artifacts lack 1 entry(ies) the original held (`billing-config.jar`)"
       }
     ],
     "journal_events_absent": [
@@ -54,13 +63,29 @@
       },
       {
         "event": "replan"
+      },
+      {
+        "event": "phase_start"
+      },
+      {
+        "event": "rewrite"
+      },
+      {
+        "event": "restructure"
+      },
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build"
       }
     ],
     "kb": {
-      "dir": "out/e2e/kb-company-outside-sources-undone"
+      "dir": "out/e2e/kb-company-outside-sources-undone",
+      "may_be_empty": true
     },
     "followups_contains": [
-      "layout not normalized: `APP/WEB` builds its artifact from folders outside the module; moving those files into the module was tried and undone (the rebuilt artifacts lack 1 entry(ies) the original held (`billing-config.jar`)); the run goes on with the layout as uploaded"
+      "run aborted: `APP/WEB` builds its artifact from folders outside the module, and those files could not be moved into it: the rebuilt artifacts lack 1 entry(ies) the original held (`billing-config.jar`)"
     ],
     "post_checks": [
       {
@@ -80,24 +105,30 @@
       },
       {
         "file_contains": {
-          "path": "billing-back/pom.xml",
+          "path": "APP/WEB/pom.xml",
           "contains": "maven-antrun-plugin"
         }
       },
       {
         "file_contains": {
-          "path": "billing-back/pom.xml",
+          "path": "APP/WEB/pom.xml",
           "contains": "compileSourceRoots"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "APP/WEB/src/main/java"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "billing-back"
         }
       }
     ],
-    "structure_review": {
-      "verdict": "ok",
-      "critical": 0,
-      "llm_calls_max": 1
-    },
     "scripts": {
       "attempts": {
+        "new": 0,
         "augment": 0,
         "reuse": 0
       }

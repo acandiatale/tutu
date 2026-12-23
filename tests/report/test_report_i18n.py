@@ -147,6 +147,7 @@ def _used_keys() -> set[str]:
     used |= set(markdown_mod.FLAG_HELP_NOT_BUILT.values())             # the same flags in a failed run
     used.add(markdown_mod.STRUTS1_REGISTRATION_HELP)                    # v2.1z-ee: struts1-project by registration
     used.add(markdown_mod.NORMALIZED_DIFFERS_HELP)                      # v2.1z-fb: a move kept with differences
+    used.add(markdown_mod.NOT_NORMALIZED_STOPPED_HELP)                  # v2.1z-fc: a move put back, the run stopped
     used |= {markdown_mod.BLOCKED_TITLE, markdown_mod.HANDOVER_TITLE, markdown_mod.PROPERTIES_TITLE,
              markdown_mod.JAVAX_JARS_TITLE, markdown_mod.REVIEW_TITLE, markdown_mod.ERROR_LIST_TITLE,
              markdown_mod.FIXES_TITLE, markdown_mod.SEEN_FIX_TITLE, markdown_mod.BUNDLED_TITLE}

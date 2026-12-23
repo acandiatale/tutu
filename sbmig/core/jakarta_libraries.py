@@ -4,6 +4,12 @@
 The shipped table knowledge/libraries/jakarta_libraries.yml and the company table `<kb>/libraries.yml`
 share one format. A company entry replaces the shipped entry with the same key or old_keys;
 `allow_major: true` allows a major version change. A broken company file is warned about once and ignored.
+A key `*:<artifactId>` matches that artifactId under any groupId (one library uploaded under many group ids).
+Precedence for one g:a (`match_library`, the only matching function): an entry that names the exact g:a (`key` or
+`old_keys`, shipped or company), then a `*:<artifactId>` entry, then a wildcard entry whose `jakarta_key` is that
+g:a. A company wildcard entry replaces a shipped one with the same key, never an exact entry. `*` anywhere else
+(`*:*`, part of a name, `old_keys`, `jakarta_key`) is refused: a company row is warned about and skipped, a shipped
+row fails the load like any malformed row.
 Users: `compose_suggestion` (blocked items), the report's javax API inventory, the fix prompt's "Dependency
 versions" (`library_hint_line`), `sbmig.build.depchanges.apply_table` (docs/INTERFACES.md "v2.1d").
 Company file: `libraries.company_file`, example knowledge/libraries/libraries.company.example.yml; operators
@@ -13,12 +19,13 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 log = logging.getLogger("sbmig.core.jakarta_libraries")
 
@@ -29,7 +36,7 @@ DEFAULT_COMPANY_FILE = "libraries.yml"
 class JakartaLibrary(BaseModel):
     """라이브러리 표 항목 하나를 담는 데이터 클래스. 좌표, 첫 jakarta 릴리스, 올릴 버전, classifier, 최소
     Java 버전, 메모, 메이저 변경 허용 여부, 출처를 담는다."""
-    key: str                                  # 현재 좌표 groupId:artifactId
+    key: str                                  # 현재 좌표 groupId:artifactId. `*:artifactId`면 모든 groupId에 맞는다
     old_keys: list[str] = Field(default_factory=list)   # key로 옮겨 간 이전 좌표. 예: ch.simas.qlrm:qlrm
     jakarta_since: str                        # 첫 jakarta.* 릴리스
     version: str                              # 올릴 버전. jakarta_since 이상
@@ -60,6 +67,33 @@ class JakartaLibrary(BaseModel):
     def all_keys(self) -> list[str]:
         """현재 좌표와 이전 좌표(`groupId:artifactId`) 목록을 반환한다."""
         return [self.key, *self.old_keys]
+
+    @property
+    def any_group(self) -> bool:
+        """key가 `*:artifactId`라서 groupId를 가리지 않는 항목이면 True를 반환한다."""
+        return self.key.startswith("*:")
+
+    @property
+    def moved_from(self) -> str | None:
+        """jakarta 빌드가 다른 좌표에 있는 항목이면 지금 선언된 좌표를 반환한다. 프롬프트가 좌표를 바꾸라고 쓸 때 본다.
+        None이면 좌표를 바꿀 일이 없다. ``jakarta_key``가 없거나 이미 그 좌표로 선언된 경우다."""
+        if not self.jakarta_key:
+            return None
+        if self.key != self.jakarta_key:
+            return self.key
+        return self.old_keys[0] if self.old_keys else None
+
+    @model_validator(mode="after")
+    def _refuse_other_wildcards(self) -> JakartaLibrary:
+        """`*`를 key의 groupId 자리가 아닌 곳에 쓴 항목을 거부한다. 뜻하지 않은 라이브러리까지 바꾸지 않기 위해서다."""
+        group, _, artifact = self.key.partition(":")
+        if "*" in self.key and (group != "*" or not artifact or "*" in artifact or ":" in artifact):
+            raise ValueError(f"key {self.key!r}: only the whole groupId may be `*` (`*:<artifactId>`)")
+        for name, values in (("old_keys", self.old_keys), ("jakarta_key", [self.jakarta_key or ""])):
+            bad = next((v for v in values if "*" in v), None)
+            if bad is not None:
+                raise ValueError(f"{name} {bad!r}: `*` is allowed only as the groupId of `key`")
+        return self
 
 
 @lru_cache(maxsize=4)
@@ -116,6 +150,11 @@ def _load_company(path: str, mtime_ns: int, size: int) -> tuple[JakartaLibrary, 
                         lib.key)
             continue
         if lib.jakarta_key and (lib.jakarta_key.count(":") != 1 or not all(lib.jakarta_key.split(":"))):
+            if lib.any_group:
+                # 옮길 좌표를 버리고 항목만 남기면 모든 groupId의 버전을 올리라는 뜻이 된다. 항목째 뺀다
+                log.warning("company library table %s: entry %d (%s) jakarta_key %r is not groupId:artifactId — skipped",
+                            path, i + 1, lib.key, lib.jakarta_key)
+                continue
             log.warning("company library table %s: entry %d jakarta_key %r is not groupId:artifactId — ignored", path,
                         i + 1, lib.jakarta_key)
             lib = lib.model_copy(update={"jakarta_key": None})
@@ -141,6 +180,7 @@ def merge_tables(shipped: tuple[JakartaLibrary, ...] | list[JakartaLibrary],
                  company: tuple[JakartaLibrary, ...] | list[JakartaLibrary]) -> tuple[JakartaLibrary, ...]:
     """기본 표와 회사 표를 하나로 합친다. 기본 표의 순서를 유지한다.
     회사 항목은 key나 old_keys가 겹치는 기본 항목의 위치에 들어간다. 겹치는 것이 없으면 뒤에 붙인다.
+    `*:artifactId` 항목은 key가 똑같은 항목하고만 겹친다. 좌표를 정확히 적은 기본 항목은 그대로 남는다.
 
     A company entry overlapping several shipped entries takes the first one's place and drops the others."""
     out: list[Optional[JakartaLibrary]] = list(shipped)
@@ -165,12 +205,37 @@ def jakarta_libraries(path: Optional[str | Path] = None,
     return merge_tables(shipped, company) if company else shipped
 
 
-def jakarta_library_for(key: Optional[str], path: Optional[str | Path] = None,
-                        company_path: Optional[str | Path] = None) -> Optional[JakartaLibrary]:
-    """현재 좌표나 이전 좌표가 key인 표 항목을 찾는다. 표에 없는 라이브러리면 None을 반환한다."""
+def match_library(libraries: Iterable[Any], key: str | None) -> Any | None:
+    """표에서 좌표 ``key``(g:a)에 맞는 항목을 찾는다. 표를 읽는 모든 곳이 이 함수를 써서 같은 답을 얻는다.
+    좌표를 정확히 적은 항목이 `*:artifactId` 항목보다 먼저다. 표에 없는 라이브러리면 None을 반환한다.
+    반환하는 항목의 ``key``는 jakarta 빌드의 실제 좌표다. 좌표를 옮겨야 하면 ``old_keys``의 맨 앞이 찾은 좌표다."""
     if not key:
         return None
-    return next((lib for lib in jakarta_libraries(path, company_path) if key in lib.all_keys), None)
+    libs = list(libraries)
+    hit = next((e for e in libs if key in (getattr(e, "all_keys", None) or [getattr(e, "key", None)])), None)
+    if hit is None:
+        wild = [e for e in libs if getattr(e, "any_group", False)]
+        name = f"*:{key.partition(':')[2]}"
+        # jakarta 빌드의 artifactId가 다른 항목도 있다. 이미 그 좌표로 선언했으면 같은 라이브러리로 본다
+        hit = next((e for e in wild if e.key == name), None) or next((e for e in wild if e.jakarta_key == key), None)
+    if hit is None or not isinstance(hit, JakartaLibrary):
+        return hit
+    home = hit.jakarta_key or (key if hit.any_group else hit.key)
+    if home == hit.key:
+        return hit
+    # 이미 jakarta 좌표로 선언돼 있으면 옮길 것이 없어 비워 둔다
+    old = [] if key == home else [key, *(k for k in hit.all_keys if k not in (key, home) and not k.startswith("*:"))]
+    return hit.model_copy(update={"key": home, "old_keys": old})
+
+
+def jakarta_library_for(key: Optional[str], path: Optional[str | Path] = None,
+                        company_path: Optional[str | Path] = None) -> Optional[JakartaLibrary]:
+    """기본 표와 회사 표에서 좌표 ``key``에 맞는 항목을 찾는다. 표에 없는 라이브러리면 None을 반환한다.
+
+    Matching and the shape of the answer: `match_library`."""
+    if not key:
+        return None
+    return match_library(jakarta_libraries(path, company_path), key)
 
 
 def company_libraries_file(cfg: Any) -> Path:
@@ -213,7 +278,11 @@ def library_hint_line(entry: JakartaLibrary, current: Optional[str] = None) -> s
         reached = bool(current and "${" not in current and parse_version(current) >= parse_version(entry.version))
         cm, vm = major_of(current), major_of(entry.version)
         crosses = cm is not None and vm is not None and cm < vm and not reached
-        if reached:
+        if entry.moved_from:
+            # 표의 버전은 새 좌표의 버전이다. 지금 좌표의 버전과 비교하지 않는다
+            head = (f"{entry.moved_from}: approved — its jakarta build has other coordinates: switch the declaration "
+                    f"to {entry.jakarta_key}, version {entry.version} or a newer release of it")
+        elif reached:
             head = (f"{entry.key}: current {current} is already at or above the table's {entry.version} — keep it, "
                     f"no version change needed")
         elif entry.allow_major:

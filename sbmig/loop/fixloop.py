@@ -4103,7 +4103,7 @@ class BuildFixLoop:
                 if hit:
                     return hit[-1]
             entry = table_entry(ch.key, self.cfg)
-            if entry is not None and entry.version:
+            if entry is not None and entry.version and not getattr(entry, "moved_from", None):
                 from sbmig.build.depchanges import major_of
                 if major_of(entry.version) is not None and major_of(entry.version) == major_of(ch.before):
                     return entry.version
@@ -4181,14 +4181,15 @@ class BuildFixLoop:
             searched = d.searched_text() if d is not None else "no repository lookup"
             entry = table_entry(lib.key, self.cfg)
             since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
+            home = getattr(entry, "jakarta_key", None) or lib.key     # 첫 jakarta 릴리스가 다른 좌표에 있을 수 있다
             line = (f"the generated WebXmlRegistrations registers `{owner}` from {lib.coordinates} "
                     f"({known[owner][1]}); no jakarta build of {lib.key} was found in the "
                     f"repositories sbmig asked ({searched})")
             if since:
-                line += (f"; sbmig's library table names {lib.key}:{since} as its first jakarta release — the owners "
+                line += (f"; sbmig's library table names {home}:{since} as its first jakarta release — the owners "
                          "have to publish it to the repository")
             marker = f"no jakarta build of {lib.key} found in the repositories sbmig asked" + (
-                f"; obtain {lib.key}:{since}" if since else "")
+                f"; obtain {home}:{since}" if since else "")
             return [line, f"comment line for that bean: `// MIGRATION-TODO web.xml <filter|servlet|listener> <name> "
                           f"(<class>, <url patterns>): {marker}`"]
         except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
@@ -4379,16 +4380,10 @@ class BuildFixLoop:
             return []
         try:
             known = {c.version for c in [*rv.same_major, *rv.higher] if c.jakarta is True}
-            out: list[str] = []
-            for b in d.builds:
-                if b.javax or (b.source == "same" and (not b.verified or b.version in known)):
-                    continue
-                if b.source != "same" and not b.verified:
-                    out.append(f"repository also lists {b.text()} — not verified as a jakarta build, not applied "
-                               f"automatically")
-                    continue
-                out.append(f"repository also has {b.text()} — a jakarta build of {key}: switch the declaration to it "
-                           f"instead of working around the javax API")
+            from sbmig.build.jakarta_discovery import candidate_lines
+            out = candidate_lines(key, [b for b in d.builds
+                                        if b.source != "same" or (b.verified and b.version not in known)],
+                                  d.best())
             searched_siblings = bool(d.probed) or any(x.startswith("Nexus search") and "no Nexus" not in x
                                                        for x in d.searched)
             if javax and not out and not d.verified and not known and searched_siblings:
@@ -4414,6 +4409,7 @@ class BuildFixLoop:
                              "unverified": [b.coordinates for b in getattr(d, "builds", []) if not b.verified]
                              if d is not None else [],
                              "searched": d.searched_text() if d is not None else "",
+                             "search_found": list(getattr(d, "found", []) or []),
                              "urls_tried": list(getattr(rv, "urls_tried", []) or []) if rv is not None else [],
                              "settings_files": list(getattr(self._repo_lookup, "settings_files", []) or []),
                              "repositories": [f"{u} ({o})" for u, _c, o in getattr(self._repo_lookup, "repository_urls",
@@ -4756,7 +4752,8 @@ class BuildFixLoop:
             d = self._discover(lib.key, lib.version)
             if d is None:
                 return f"{JAKARTA_SEARCH_PREFIX} {lib.key}: no repository lookup (libraries.lookup off or unreachable)"
-            found = ", ".join(b.coordinates for b in d.verified)
+            from sbmig.build.jakarta_discovery import shown
+            found = shown([b.coordinates for b in d.verified])
             return (f"{JAKARTA_SEARCH_PREFIX} {lib.key}: {d.searched_text()}"
                     + (f" — verified build(s): {found}" if found else " — none verified"))
         except Exception as e:  # noqa: BLE001

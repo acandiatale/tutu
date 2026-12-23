@@ -98,3 +98,23 @@ def test_report_json_carries_the_inventory(tmp_path):
     data = json.loads(open(out["report_json"], encoding="utf-8").read())
     assert data["javax_api_jars"][0]["via"]["artifact_id"] == "qlrm"
     assert data["javax_api_jars"][2]["declared"] is True
+
+
+def test_a_library_the_company_table_knows_is_relocated(cfg, tmp_path):
+    """The section reads `<kb>/libraries.yml` too: an exact and a `*:<artifactId>` row name the Jakarta coordinates the
+    pre-try `sbmig-jakarta` uses."""
+    cfg.libraries.company_file = str(tmp_path / "libraries.yml")
+    (tmp_path / "libraries.yml").write_text(
+        "libraries:\n"
+        "  - {key: '*:ex-sso-client', jakarta_key: 'com.example.sso:ex-sso-client', jakarta_since: '2.0.0', version: '2.1.0'}\n"
+        "  - {key: 'com.example.grid8:grid8', jakarta_key: 'com.example.grid9:grid9', jakarta_since: '1.0.0', version: '1.0.0'}\n",
+        encoding="utf-8")
+    r = report_with_jars()
+    api = GAV.parse("javax.servlet:javax.servlet-api:4.0.1")
+    vias = ("com.example.sys:ex-sso-client:1.0.0", "com.example.grid8:grid8:1.0.6")
+    r.javax_api_jars = [JavaxApiJar(artifact=api, via=GAV.parse(v), path=[v, api.coordinates]) for v in vias]
+    en, ko = "\n".join(javax_api_lines(r, "en", cfg)), "\n".join(javax_api_lines(r, "ko", cfg))
+    assert "coordinates changed: relocate to `com.example.sso:ex-sso-client:2.1.0` (jakarta.* since 2.0.0)" in en
+    assert "coordinates changed: relocate to `com.example.grid9:grid9:1.0.0` (jakarta.* since 1.0.0)" in en
+    assert "새 좌표 `com.example.sso:ex-sso-client:2.1.0` 사용 (2.0.0부터 jakarta.*)" in ko and "relocate" not in ko
+    assert "coordinates changed" not in "\n".join(javax_api_lines(r))            # without a config: the shipped table only

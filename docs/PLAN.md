@@ -3217,3 +3217,34 @@ back, failed its build and went on to the remediation. The user: "파일 복사�
 | Fixture | `company-outside-sources-undone` pins `normalize.keep_differences: 0` (it is the put-back's fixture). A copy of it with the default was run with real Maven: `exit=2 build=FAIL` before, `exit=0 build=ok` after |
 | Known | The final packaging comparison reads the proof's listing, so it does not name the lost entries: the normalisation's line does |
 | Tests | whole suite |
+
+## Status — 2026-12-23, a library kept under many group ids finds its Jakarta build (v2.1z-fd)
+
+A company run was blocked on an in-house library that takes `javax.servlet` types although the repository held its
+Jakarta build: the same artifactId sits there under about forty group ids and the search kept the first ten copies.
+The user: "아티팩트는 이대로인데 그룹아이디가 다른게 40개씩 생기는경우도 있어", "어차피 다 뒤져서 찾아보는게 맞을거 같긴한데",
+"2개는 좀 너무 작지 않을까?".
+
+| Part | State |
+|---|---|
+| Table | Done. `key: "*:<artifactId>"` matches any groupId; an exact entry wins; one matching function for every reader |
+| Search | Done. Every copy found is checked, same artifactId first, then highest version; caps 200 copies, 20 pages, 60 s |
+| Jar scans | Done. `libraries.max_jar_scans` 20 (was 2) |
+| Operators | `agent-doc/32-javax-library-table.md`: what the block means, the search order, how to write the row, what the journal shows |
+| Not verified | A real Nexus (answers in the tests are made up); a Maven build; a fixture run |
+| Tests | whole suite |
+
+## Status — 2026-12-23, a run stops where a module's outside files could not be brought into it (v2.1z-fc)
+
+A company run went on after its files were not moved, failed its build after LLM calls and reached the remediation.
+The user: "파일은 복사하지도 않고 그냥 이 상황 자체가 에러인데 성공처럼 넘어갔네", then "복사가 되야하는게 전재는 맞아 …
+복사가 안되면 빌드를 안하고 멈추는게 맞나?".
+
+| Part | State |
+|---|---|
+| Stop | Done. State `undone` / `refused` of a known module aborts the run at the end of planning; the reason is the first item of 「확인해 주세요」, said once |
+| Setting | `normalize.on_failure: stop` (default) / `continue` (the old behaviour) |
+| Why nothing was moved | Done. Journal `layout_normalize_none` (`no-outside-entry`, `nothing-to-move`) and one log line |
+| Fixture | `company-outside-sources-undone` expects the stop; 18 fixtures with an outside-layout hint were run with real Maven and met their expectations (1 undone, 7 normalised, 10 `no-outside-entry`) |
+| Known | A project whose as-is build packaged nothing from its outside folders still goes on hollow: its own increment |
+| Tests | whole suite |

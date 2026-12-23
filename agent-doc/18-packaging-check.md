@@ -229,9 +229,9 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 양쪽으로 비교한다. 빠진 것(`lost`), 달라진 것(`changed`, 클래스는 바이트까지), 새로 든 것(`added`)이 없으면
 분석과 계획을 다시 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 클래스는 같고 다른 파일이 적으면
 (`normalize.keep_differences`) 옮긴 채로 가며 알린다(`layout-differs`). 아니면
-모두 되돌린다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤
-던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
-빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`), `normalize.framework`(`false`: 프레임워크 실행은 안 옮긴다)다.
+모두 되돌리고 실행을 멈춘다(`layout-not-normalized`, 저널 `layout_normalize_undone`. `normalize.on_failure: continue` 면 계속). SIGTERM 도 되돌린 뒤
+던진다. 안내는 실행 끝에 올린 폴더와 결과 폴더로만 쓰고, 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
+모두 적는다. 설정은 `normalize.mode`(`auto`, `off`), `normalize.framework`(`false`: 프레임워크 실행은 안 옮긴다)다.
 계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es", "v2.1z-ew".
 
 회사 pom 에서 만난 모양은 이렇게 다룬다.

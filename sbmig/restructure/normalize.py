@@ -2127,6 +2127,15 @@ def differs_line(module: str, why: str) -> str:
             f"original: {why}. Check these files in the result.")
 
 
+STOP_CAUSE = "builds its artifact from folders outside the module, and those files could not be moved into it"
+
+
+def stop_reason(module: str, why: str) -> str:
+    """모듈 밖의 파일을 모듈 안으로 옮기지 못해 실행을 멈출 때의 중단 사유를 만든다.
+    ``why``는 옮기지 못한 이유로, 되돌린 경우와 옮기지 않은 경우의 인수인계 줄에 쓰는 문장과 같다."""
+    return f"{cs(module)} {STOP_CAUSE}: {why}"
+
+
 def refused_line(module: str, why: str) -> str:
     """모듈 밖의 파일로 산출물을 만드는 모듈이 있지만 옮기지 않았다고 알리는 인수인계 줄을 만든다.
     ``why``는 옮기지 않은 이유다. ``module``이 비어 있으면 모듈 이름 없이 쓴다."""

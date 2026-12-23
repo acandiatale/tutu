@@ -329,6 +329,20 @@ NORMALIZED_DIFFERS_HELP = (
     "reorganised, see the Handover")
 
 
+# 옮긴 파일을 되돌리고 멈춘 실행의 ``layout-not-normalized`` 설명. 올린 구조로 이관했다고 쓰지 않는다
+NOT_NORMALIZED_STOPPED_HELP = (
+    "a module builds its artifact from folders outside itself; moving those files into the "
+    "module was tried and undone because the rebuilt as-is artifact was not the same (or could not be built): the run "
+    "stopped there, before the migration — see the Handover")
+
+
+def _stopped_not_normalized(report: Any) -> bool:
+    """모듈 밖의 파일을 모듈 안으로 옮기지 못해 멈춘 실행이면 True를 반환한다. 중단 사유 줄로 안다."""
+    from sbmig.restructure.normalize import STOP_CAUSE
+    return any(str(m).startswith(ABORT_PREFIX) and STOP_CAUSE in str(m)
+               for m in getattr(report, "manual_followups", None) or [])
+
+
 def _struts1_basis(report: Any) -> str:
     """이 프로젝트를 무엇을 보고 Struts 1 프로젝트로 정했는지를 반환한다. 보고서가 경우에 맞는 설명을 고를 때 쓴다.
     ``code``는 프로젝트 코드가 Struts를 쓰는 경우, ``registration``은 코드 없이 서블릿 등록과 action 매핑으로 정한 경우다.
@@ -343,13 +357,16 @@ def _struts1_basis(report: Any) -> str:
 def flag_help(flag: str, lang: str = "en", report: Any = None) -> Optional[str]:
     """플래그 하나의 설명을 반환한다. 정확한 이름을 먼저 찾고, 없으면 ``infra:`` 같은 접두어의 설명을 쓴다.
     모르는 플래그이면 None을 반환한다. 최종 빌드가 통과하지 않은 보고서에는 빌드가 통과한다고 쓰지 않는 설명을 쓴다.
-    서블릿 등록으로 정한 Struts 1 프로젝트와, 다른 항목이 있는데 옮긴 채로 둔 실행에는 그 경우의 설명을 쓴다."""
+    서블릿 등록으로 정한 Struts 1 프로젝트와, 다른 항목이 있는데 옮긴 채로 둔 실행, 옮기지 못해 멈춘 실행에는
+    그 경우의 설명을 쓴다."""
     if report is not None and flag in FLAG_HELP_NOT_BUILT and not report_build_ok(report):
         return tr(lang, FLAG_HELP_NOT_BUILT[flag])
     if flag == "struts1-project" and report is not None and _struts1_basis(report) == "registration":
         return tr(lang, STRUTS1_REGISTRATION_HELP)
     if flag == "layout-normalized" and getattr(getattr(report, "layout_normalization", None), "difference_counts", None):
         return tr(lang, NORMALIZED_DIFFERS_HELP)
+    if flag == "layout-not-normalized" and report is not None and _stopped_not_normalized(report):
+        return tr(lang, NOT_NORMALIZED_STOPPED_HELP)
     if flag in FLAG_HELP:
         return tr(lang, FLAG_HELP[flag])
     h = next((h for p, h in FLAG_PREFIX_HELP.items() if flag.startswith(p)), None)
@@ -412,7 +429,7 @@ def _in_house_groups(r: RunReport, cfg: Any = None) -> list[str]:
     return [g for g in dict.fromkeys(out) if g and not g.startswith("org.springframework")]
 
 
-def _javax_what_to_do(j: Any, groups: list[str], lang: str = "en") -> str:
+def _javax_what_to_do(j: Any, groups: list[str], lang: str = "en", cfg: Any = None) -> str:
     """javax jar 줄의 "what to do" 칸 값을 만든다.
     - ``via`` 라이브러리가 jakarta 라이브러리 표에 있으면 그 버전(좌표가 바뀌었으면 새 좌표)을 안내한다
     - 사내 그룹이면 사내 Jakarta 빌드를 요청하라고 안내한다
@@ -421,8 +438,8 @@ def _javax_what_to_do(j: Any, groups: list[str], lang: str = "en") -> str:
     via = j.via
     if via is not None:
         try:
-            from sbmig.core.jakarta_libraries import jakarta_library_for
-            lib = jakarta_library_for(via.key)
+            from sbmig.core.jakarta_libraries import company_libraries_file, jakarta_library_for
+            lib = jakarta_library_for(via.key, company_path=company_libraries_file(cfg) if cfg is not None else None)
         except Exception:  # pragma: no cover - 지식 표를 읽지 못한 경우
             lib = None
         if lib is not None:
@@ -463,7 +480,7 @@ def javax_api_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str
         via = f"`{j.via.coordinates}`" if j.via is not None else "-"
         L.append(f"| `{_cell(j.artifact.coordinates, 120)}` | {_cell(j.module or tr(lang, '(root)'), 60)} | "
                  f"{j.scope or '-'} | {_cell(via, 120)} | {tr(lang, 'yes') if j.declared else tr(lang, 'no')} | "
-                 f"{_cell(_javax_what_to_do(j, groups, lang), 400)} |")
+                 f"{_cell(_javax_what_to_do(j, groups, lang, cfg), 400)} |")
     L.append("")
     return L
 

@@ -1738,6 +1738,7 @@ def _verdict_line(rv: RepositoryVersions, entry: Any = None) -> str:
     검사 순서는 ``allow_major`` -> 같은 메이저의 jakarta -> 상위 메이저의 jakarta -> jakarta 없음이다.
     현재 버전을 모르거나 저장소에 릴리스가 없으면 빈 문자열을 반환한다.
 
+    * the table names the jakarta build under other coordinates (`jakarta_key`): switch to them, `<verify>`;
     * a person's `allow_major`: approved as given, `<verify>`;
     * a same-major jakarta build exists (repository ✓, or the table pins one on the current line): raise to
       it, no `<verify>`;
@@ -1751,6 +1752,10 @@ def _verdict_line(rv: RepositoryVersions, entry: Any = None) -> str:
         cm = rv.major if rv.major is not None else major_of(current)
         if not current or cm is None:
             return ""
+        if getattr(entry, "moved_from", None):
+            # 표가 다른 좌표의 빌드를 알려 준다. 표의 버전을 지금 좌표의 버전처럼 말하지 않는다
+            return (f"{rv.key} → verdict: switch the declaration to {entry.jakarta_key}, the coordinates of its jakarta "
+                    f"build in the library table (version {entry.version} or a newer release of it) — write <verify>")
         allow = bool(getattr(entry, "allow_major", False)) if entry is not None else False
         ev = str(getattr(entry, "version", "") or "") if entry is not None else ""
         em = major_of(ev) if ev else None

@@ -12,7 +12,12 @@ from typing import Optional
 
 import pytest
 
+from sbmig.build import jakarta_discovery
 from sbmig.build.jakarta_discovery import (
+    DEFAULT_MAX_JAR_SCANS,
+    NEXUS_LOOKUP_BUDGET_S,
+    NEXUS_MAX_PAIRS,
+    NEXUS_PAGES,
     JakartaBuild,
     JakartaDiscovery,
     digit_variants,
@@ -357,3 +362,228 @@ def test_artifact_id_naming_jakarta_verifies_the_build_by_itself():
     cfg = SimpleNamespace(libraries=SimpleNamespace(max_jar_scans=2, max_jar_scan_mb=20))
     ok, how = _Verifier(NoLookup(), cfg).verify("com.example.up", "dext5-jakarta", "21.1", None)
     assert ok and how == "artifactId names jakarta"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# one artifactId under many group ids
+# ---------------------------------------------------------------------------------------------------------------------
+SSO = "ex-sso-client"
+
+
+def _copies(n: int, jakarta_at: Optional[int] = None, jakarta_version: str = "2.0.0", pom_deps: str = JAVAX_DEP,
+            per_page: int = 10) -> dict[str, str]:
+    """A repository with `n` copies of ex-sso-client under `n` group ids at 1.0.0, served in search pages; the copy at
+    position `jakarta_at` (1-based) is the Jakarta build under com.example.sso."""
+    own = f"{NEXUS}com/example/sys/{SSO}/"
+    files = {own + "maven-metadata.xml": _metadata("1.0.0"),
+             own + f"1.0.0/{SSO}-1.0.0.pom": _pom("com.example.sys", SSO, "1.0.0", JAVAX_DEP)}
+    items = []
+    for i in range(1, n + 1):
+        jk = i == jakarta_at
+        g, v = ("com.example.sso", jakarta_version) if jk else (f"com.example.s{i}", "1.0.0")
+        items.append({"group": g, "name": SSO, "version": v})
+        base = f"{NEXUS}{g.replace('.', '/')}/{SSO}/"
+        files[base + "maven-metadata.xml"] = _metadata(v)
+        files[f"{base}{v}/{SSO}-{v}.pom"] = _pom(g, SSO, v, JAKARTA_DEP if jk else pom_deps)
+    pages = [items[i:i + per_page] for i in range(0, len(items), per_page)] or [[]]
+    for i, page in enumerate(pages):
+        url = f"{API}?repository=maven-public&name=%2A{SSO}%2A" + (f"&continuationToken=t{i}" if i else "")
+        files[url] = json.dumps({"items": page, "continuationToken": f"t{i + 1}" if i + 1 < len(pages) else None})
+    return files
+
+
+def _sso(look, **kw):
+    return discover_jakarta_builds(look, "com.example.sys", SSO, "1.0.0", cfg=look.cfg, **kw)
+
+
+def test_the_jakarta_copy_among_forty_group_ids_is_found_within_the_request_bound(tmp_path):
+    look, fetch = _lookup(tmp_path, _copies(40, jakarta_at=31), max_jakarta_probes=0)
+    d = _sso(look)
+    best = d.best()
+    assert best is not None and best.coordinates == f"com.example.sso:{SSO}:2.0.0"
+    assert best.verified and best.how == "pom declares jakarta.*" and best.source == "nexus-search"
+    assert [b for b in d.builds if b.source == "nexus-search"][0] is best            # the highest version is checked first
+    # every copy is checked: one metadata and one pom each, plus the search pages and the declared library's own two
+    searches = sum(u.startswith(API) for u in fetch.urls)
+    assert len([b for b in d.builds if b.source == "nexus-search"]) == 40
+    assert searches <= 2 * NEXUS_PAGES and len(fetch.urls) <= searches + 2 * 40 + 2 and fetch.jar_urls == []
+    # the sentence is bounded, the record is not
+    [s] = [x for x in d.searched if x.startswith("Nexus search")]
+    assert s.count(f":{SSO}") == 8 and s.endswith("… (+32)") and f"com.example.sso:{SSO}, " in s
+    assert len(d.found) == 40 and d.found[0] == f"com.example.sso:{SSO}"
+
+
+def test_the_jakarta_copy_that_is_last_and_not_the_highest_version_is_found(tmp_path):
+    files = _copies(40, jakarta_at=40, jakarta_version="0.9.0")                      # the 39 javax copies are at 1.0.0
+    look, _f = _lookup(tmp_path, files, max_jakarta_probes=0)
+    d = _sso(look)
+    assert d.found[-1] == f"com.example.sso:{SSO}" and [b.coordinates for b in d.verified] == [f"com.example.sso:{SSO}:0.9.0"]
+    assert d.best() is d.verified[0] and "copies" not in d.searched_text()
+
+
+def test_the_safety_cap_bounds_the_requests_and_is_said(tmp_path):
+    assert (NEXUS_PAGES, NEXUS_MAX_PAIRS, NEXUS_LOOKUP_BUDGET_S) == (20, 200, 60)
+    look, fetch = _lookup(tmp_path, _copies(230, per_page=50), max_jakarta_probes=0)
+    d = _sso(look)
+    assert len([b for b in d.builds if b.source == "nexus-search"]) == NEXUS_MAX_PAIRS and len(d.found) == 230
+    assert len(fetch.urls) <= 2 * NEXUS_PAGES + 2 * NEXUS_MAX_PAIRS + 2
+    assert "… (+222) (checked 200 of 230 copies: at most 200 are checked)" in d.searched_text()
+
+
+def test_the_lookups_stop_when_the_time_runs_out_and_the_record_says_so(tmp_path, monkeypatch):
+    look, _f = _lookup(tmp_path, _copies(40, jakarta_at=40, jakarta_version="0.9.0"), max_jakarta_probes=0)
+    now = [100.0]
+    monkeypatch.setattr(jakarta_discovery, "_clock", lambda: now[0])
+    real = look.versions
+
+    def slow(g, a):
+        now[0] += 10 if g != "com.example.sys" else 0                                # ten seconds per copy
+        return real(g, a)
+
+    monkeypatch.setattr(look, "versions", slow)
+    d = _sso(look)
+    assert len([b for b in d.builds if b.source == "nexus-search"]) == 6 and d.best() is None
+    assert "… (+32) (checked 6 of 40 copies: the time for these lookups ran out after 60 s)" in d.searched_text()
+    assert len(d.found) == 40                                                        # the journal still gets them all
+
+
+def _silent_copies(n: int) -> dict[str, str]:
+    """`n` copies with silent poms, their versions rising in search order, and first another name at 99.0."""
+    files = _copies(0)
+    pairs = [("com.example.other", f"{SSO}-admin", "99.0")] + [(f"com.example.s{i}", SSO, f"1.{i}") for i in range(1, n)]
+    for g, a, v in pairs:
+        base = f"{NEXUS}{g.replace('.', '/')}/{a}/"
+        files[base + "maven-metadata.xml"] = _metadata(v)
+        files[f"{base}{v}/{a}-{v}.pom"] = _pom(g, a, v)
+    files[f"{API}?repository=maven-public&name=%2A{SSO}%2A"] = json.dumps(
+        {"items": [{"group": g, "name": a, "version": v} for g, a, v in pairs]})
+    return files
+
+
+def test_twenty_of_twenty_one_silent_copies_are_scanned_in_the_order(tmp_path):
+    # no setting at all: the module's default
+    assert DEFAULT_MAX_JAR_SCANS == 20 and jakarta_discovery._Verifier(object(), None).scans_left == 20
+    look, _f = _lookup(tmp_path, _silent_copies(21), max_jakarta_probes=0, max_jar_scans=DEFAULT_MAX_JAR_SCANS)
+    found = [b for b in _sso(look).builds if b.source == "nexus-search"]
+    assert [b.version for b in found] == [f"1.{i}" for i in range(20, 0, -1)] + ["99.0"]
+    assert {b.how for b in found[:20]} == {"pom silent, jar inconclusive"}           # scanned (no jar is served)
+    assert found[20].artifact == f"{SSO}-admin" and found[20].how == "pom silent, jar not scanned"
+
+
+def test_the_time_budget_stops_jar_scans_as_well_as_lookups(tmp_path, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(jakarta_discovery, "_clock", lambda: now[0])
+
+    def slow_scans(look, seconds: int) -> None:
+        def jar_bytes(*_a, **_k):
+            now[0] += seconds
+            return None
+        monkeypatch.setattr(look, "jar_bytes", jar_bytes)
+
+    look, _f = _lookup(tmp_path, _silent_copies(21), max_jakarta_probes=0, max_jar_scans=20)
+    slow_scans(look, 25)
+    d = _sso(look)
+    assert [b.how for b in d.builds if b.source == "nexus-search"] == ["pom silent, jar inconclusive"] * 3
+    assert "(checked 3 of 21 copies: the time for these lookups ran out after 60 s)" in d.searched_text()
+    # the same budget covers the scans of the same coordinates' newer releases, with no search at all
+    base = f"{NEXUS}com/example/sys/{SSO}/"
+    files = {base + "maven-metadata.xml": _metadata("1.0.0", "1.1.0", "1.2.0", "1.3.0")}
+    for v in ("1.1.0", "1.2.0", "1.3.0"):
+        files[f"{base}{v}/{SSO}-{v}.pom"] = _pom("com.example.sys", SSO, v)
+    look2, _f2 = _lookup(tmp_path, files, max_jakarta_probes=0, max_jar_scans=20, nexus_search=False)
+    slow_scans(look2, 40)
+    d2 = _sso(look2)
+    assert [b.how for b in d2.builds] == ["pom silent, jar inconclusive"] * 2 + ["pom silent, jar not scanned"]
+    assert d2.searched[-1] == "1 jar(s) not scanned: the time for these lookups ran out after 60 s"
+
+
+def test_the_search_stops_at_the_page_cap_when_the_token_never_ends(tmp_path):
+    asked: list[str] = []
+
+    def endless(url, credentials, timeout):
+        asked.append(url)
+        n = len(asked)
+        if url.startswith(API):
+            return json.dumps({"items": [{"group": f"g{n}", "name": SSO, "version": "1"}], "continuationToken": f"t{n}"})
+        return _metadata("1.0.0") if url.endswith(f"com/example/sys/{SSO}/maven-metadata.xml") else None
+
+    look = RepositoryLookup(_cfg(tmp_path, max_jakarta_probes=0), fetch=endless)
+    _sso(look)
+    assert sum(u.startswith(API) for u in asked) == 2 * NEXUS_PAGES                  # name=… and group=…
+
+
+def test_ties_keep_the_search_order_and_pairs_without_a_version_come_last(tmp_path):
+    files = _copies(6, jakarta_at=4, jakarta_version="1.0.0")
+    look, _f = _lookup(tmp_path, files, max_jakarta_probes=0)
+    assert _sso(look).found == [f"{g}:{SSO}" for g in ("com.example.s1", "com.example.s2", "com.example.s3",
+                                                       "com.example.sso", "com.example.s5", "com.example.s6")]
+    url = f"{API}?repository=maven-public&name=%2A{SSO}%2A"
+    files[url] = json.dumps({"items": [{"group": "g.none", "name": SSO}, {"group": "g.low", "name": SSO, "version": "1.9"},
+                                       {"group": "g.two", "name": SSO, "version": "1.2"},
+                                       {"group": "g.two", "name": SSO, "version": "1.10"},
+                                       {"group": "g.two", "name": SSO, "version": "1.3"},
+                                       {"group": "g" * 301, "name": SSO, "version": "99"}]})
+    look2, _f2 = _lookup(tmp_path, files, max_jakarta_probes=0)
+    assert _sso(look2).found == [f"g.two:{SSO}", f"g.low:{SSO}", f"g.none:{SSO}"]     # the highest version of each pair
+
+
+def _with_other_names(names: list[str]) -> dict[str, str]:
+    """One search page: the given other artifactIds at 9.0 first, the ex-sso-client copy at 2.0 last; all Jakarta builds."""
+    files = _copies(0)
+    pairs = [("com.example.other", n, "9.0") for n in names] + [("com.example.sso", SSO, "2.0")]
+    for g, a, v in pairs:
+        base = f"{NEXUS}{g.replace('.', '/')}/{a}/"
+        files[base + "maven-metadata.xml"] = _metadata(v)
+        files[f"{base}{v}/{a}-{v}.pom"] = _pom(g, a, v, JAKARTA_DEP)
+    files[f"{API}?repository=maven-public&name=%2A{SSO}%2A"] = json.dumps(
+        {"items": [{"group": g, "name": a, "version": v} for g, a, v in pairs]})
+    return files
+
+
+@pytest.mark.parametrize("names", [[f"{SSO}-admin"], [f"{SSO}-x{i}" for i in range(25)]], ids=["one", "twenty-five"])
+def test_the_same_artifact_id_comes_before_other_names_with_higher_versions(tmp_path, names):
+    look, _f = _lookup(tmp_path, _with_other_names(names), max_jakarta_probes=0)
+    d = _sso(look)
+    found = [b for b in d.builds if b.source == "nexus-search"]
+    assert d.best().coordinates == f"com.example.sso:{SSO}:2.0" and found[0] is d.best()
+    assert all(b.verified for b in found) and len(found) == min(len(names) + 1, NEXUS_MAX_PAIRS)
+    assert d.found == [f"com.example.sso:{SSO}", *(f"com.example.other:{n}" for n in names)]
+
+
+def test_unverified_candidates_in_the_prompt_are_capped_beside_a_verified_one(tmp_path):
+    look, fetch = _lookup(tmp_path, _copies(15, jakarta_at=12, pom_deps=""), max_jakarta_probes=0,    # silent poms, no jars
+                          max_jar_scans=2)
+    d = _sso(look)
+    lines = d.hint_lines()
+    assert sum(ln.startswith("repository also lists com.") for ln in lines) == 8
+    assert lines[-1] == ("repository also lists 6 more candidate(s) — not verified as a jakarta build, not applied "
+                         "automatically")
+    assert [ln for ln in lines if "repository also has" in ln and f"com.example.sso:{SSO} 2.0.0" in ln]
+    # two jars, each asked at the Nexus and at Central: the jar-scan cap holds
+    assert len({u.rsplit('/com/', 1)[1] for u in fetch.jar_urls}) == 2
+
+
+def test_verified_candidates_in_the_prompt_are_capped_with_the_chosen_build_first():
+    d = JakartaDiscovery(key=f"com.example.sys:{SSO}", current="1.0.0")
+    d.builds = [JakartaBuild(f"com.example.s{i}", SSO, "2.0.0", source="nexus-search", verified=True) for i in range(11)]
+    d.builds.append(JakartaBuild("com.example.sso", SSO, "2.0.0", source="table", verified=True))      # listed last
+    lines = d.hint_lines()
+    assert d.best().source == "table" and len(lines) == 9
+    groups = ["com.example.sso", *(f"com.example.s{i}" for i in range(7))]
+    assert [ln.split()[3] for ln in lines[:8]] == [f"{g}:{SSO}" for g in groups]
+    assert lines[8] == f"repository also has 4 more verified jakarta build(s) of com.example.sys:{SSO}"
+
+
+def test_a_declaration_at_the_table_coordinates_is_never_swapped_to_itself(tmp_path):
+    entry = JakartaLibrary(key=f"com.example.sso:{SSO}", jakarta_key=f"com.example.sso:{SSO}", jakarta_since="2.0.0",
+                           version="2.0.0", source="company")
+    base = f"{NEXUS}com/example/sso/{SSO}/"
+    files = {base + "maven-metadata.xml": _metadata("1.0.0", "1.1.0", "2.0.0", "2.1.0")}
+    look, _f = _lookup(tmp_path, files, max_jakarta_probes=0, nexus_search=False, max_jar_scans=0)
+    at = discover_jakarta_builds(look, "com.example.sso", SSO, "2.0.0", table_entry=entry, cfg=look.cfg)
+    assert at.best() is None and at.builds == []
+    assert at.searched == [f"library table: com.example.sso:{SSO} 2.0.0 (jakarta since 2.0.0)"]
+    # below jakarta_since it is a javax build: raised at the same coordinates, the table says which releases are jakarta
+    below = discover_jakarta_builds(look, "com.example.sso", SSO, "1.0.0", table_entry=entry, cfg=look.cfg)
+    assert below.best().version == "2.1.0" and below.best().source == "same"
+    assert not [b for b in below.verified if b.version == "1.1.0"]

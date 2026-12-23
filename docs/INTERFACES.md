@@ -16774,3 +16774,68 @@ Changes "v2.1z-da": a proof that finds differences no longer always puts everyth
   normalisation's line and section, not by that comparison. In the English line and log, the part of `<why>` about
   entries sbmig could not read ends with a clause saying the module is left as it is, which is not so for a kept
   move (the Korean line does not carry the clause).
+
+## v2.1z-fd — a library kept under many group ids finds its Jakarta build
+
+Extends "v2.1z-e". A company repository held one artifactId under about forty group ids (each system uploaded its own
+javax copy) and the Jakarta build under one more; the discovery kept the first 10 copies in the order Nexus answered,
+missed it, and the case was blocked.
+
+- **A table key for any groupId.** In `knowledge/libraries/jakarta_libraries.yml` and `<kb>/libraries.yml` an entry's
+  `key` may be `"*:<artifactId>"` (quoted): it matches a declared library with that artifactId under any groupId. Only
+  the whole group of `key` may be `*`. Other wildcard shapes (`*:*`, a wildcard artifactId, `*` in `old_keys` or
+  `jakarta_key`, a partial name) are refused: a company row is skipped with a WARNING and the other rows stay, a
+  shipped row fails the load like any malformed shipped row. Precedence for one `g:a`: an exact entry (`key` /
+  `old_keys`, shipped or company), then `*:<artifactId>`, then a wildcard row whose `jakarta_key` is that `g:a`. With
+  `jakarta_key` the pre-try `sbmig-jakarta` moves the declaration (groupId, artifactId, version) to those coordinates;
+  a declaration already at `jakarta_key` is left alone at or above `jakarta_since` and raised at the same coordinates
+  below it. `sbmig.core.jakarta_libraries.match_library(libraries, key)` is the one matching function and every reader
+  of the table goes through it (prompt hint lines, repository verdict lines, the approval marks of the
+  dependency-change table, blocked-item suggestions, registration facts). Side effect: an exact company row with
+  `jakarta_key` now names the new coordinates in prompts and suggestions too.
+- **The Nexus search checks every copy.** `_nexus_search` collects every (group, name) pair that passes the name filter
+  from the pages it reads (`NEXUS_PAGES = 20` per query) and orders them: pairs whose artifactId equals the asked one
+  first (case ignored), then the others, each by the highest version the search answers showed, ties in search order.
+  Every pair is looked up (newest release) and verified (pom, then jar scan). Safety caps: `NEXUS_MAX_PAIRS = 200`,
+  and `NEXUS_LOOKUP_BUDGET_S = 60` wall-clock seconds per library for the copy lookups and the jar scans (search pages
+  are not counted, a download already started is not interrupted). When a cap stops it the `searched` sentence says so
+  ("checked 6 of 40 copies"). `best()` is unchanged: among the verified `nexus-search` builds, the first in that order.
+- **Jar scans.** `libraries.max_jar_scans` defaults to 20 (was 2); `libraries.max_jar_scan_mb` (20) is unchanged.
+- **Bounded text, unbounded record.** The `searched` sentence names 8 pairs, then `… (+N)`; the prompt's hint lines
+  show 8 verified builds (the chosen one first) and 8 unverified candidates, each list followed by one line with the
+  count of the rest; a blocked item names 8 verified builds. The journal's `library_lookup` gains `search_found` with
+  every matched `g:a`.
+- Known: no real Nexus was reachable when this was built (the search answers, page size and order in the tests are
+  made up). Only 24 parent / BOM poms are read per library, so a late copy whose API version comes from a parent
+  depends on the jar scans. Worst case per library: 20 jars of 20 MB.
+
+## v2.1z-fc — a run stops where a module's outside files could not be brought into it
+
+Changes "v2.1z-da" / "v2.1z-fb": a normalisation that is put back or refused no longer lets the run go on.
+
+- **The stop.** When `normalize_layout` leaves a record of state `undone` or `refused` for a known module,
+  `Orchestrator._step_plan` calls `Orchestrator._stop_not_normalized`, which raises `_RunAborted` with the reason
+  `` `<module>` builds its artifact from folders outside the module, and those files could not be moved into it:
+  <why> `` (`sbmig.restructure.normalize.stop_reason`; `<why>` is the record's `why`). Nothing runs after it: no
+  transform, no upgrade, no restructure, no Maven call, no LLM call, no fix loop, no chained remediation. The run ends
+  like every aborted run (exit 3, `attn=aborted,…`, log `run aborted: <reason>`). The record, the journal event
+  (`layout_normalize_undone` / `layout_normalize_refused`), the flag `layout-not-normalized` of a put-back and the
+  WARNING log line are unchanged; the hand-over line of the same record is removed, so the reason is said once, as
+  the first item of 「확인해 주세요」: 「`<module>` 모듈은 모듈 밖 폴더의 파일로 산출물을 만드는데, 그 파일을 모듈
+  안으로 옮기지 못해 이관을 진행하지 않았습니다: <why>」.
+- **Setting** `normalize.on_failure: stop | continue` (default `stop`). `continue` is the behaviour before this
+  increment: the run goes on with the layout as uploaded (same result line, same journal order).
+- **Not a stop:** a clean normalisation; a kept one with differences (v2.1z-fb); a run where nothing had to be moved;
+  a `refused` record without a module (the step failed before it knew which module is concerned: whether any module
+  builds from outside is then unknown, the run goes on with today's hand-over line); `normalize.mode: off`,
+  `normalize.framework: false`, the way `convert`, a dry run, the remediation-only flow (the step does not run); an
+  interrupt (files put back, interrupt re-raised, as before).
+- **The step says why it did not start.** Journal `{"event": "layout_normalize_none", "why": …}` and one INFO log
+  line, no record, no flag, no report line: `no-outside-entry` (`normalize: the as-is artifacts hold no file from
+  outside a module; nothing to move`) and `nothing-to-move` (every file a module takes from outside is already in the
+  module, byte for byte).
+- Fixture `company-outside-sources-undone` now expects the stop (exit 3, no LLM call, no build after the step, poms
+  and sources as uploaded). Real Maven on it: Maven calls after the step 7 → 0, LLM calls 2 → 0.
+- Known: a project whose as-is build packaged NOTHING from its outside folders has no outside entry in the listing:
+  the run goes on (`no-outside-entry`) and can end `hollow-reactor`. The English report keeps its own order (the
+  reason is not its first item). How many company projects end `undone` / `refused` is not known.

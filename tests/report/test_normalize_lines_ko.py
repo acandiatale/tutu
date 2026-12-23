@@ -128,6 +128,10 @@ def normalize_lines() -> list[str]:
         lines.append(nz.refused_line("APP/WEB", nz.uncompiled_why(["DEV/src/a/C.java"], fact, "JDK 21")))
     lines.append(nz.uncompiled_line(nz.uncompiled_record(["src/a/C.java"], nz.compiled_nothing_sentence("", 3))))
     lines.append(nz.refused_line("APP/WEB", nz.unread_compile_why("APP/WEB/pom.xml", ["DEV/src", "DEV/gen"], 156)))
+    # v2.1z-fc: the abort reason of a run that stops there carries the same reasons
+    lines += [nz.stop_reason("APP/WEB", nz.proof_why(diffs)),
+              nz.stop_reason("APP/WEB", rebuild_failed_why("the as-is build failed: x")),
+              nz.stop_reason("APP/WEB", "`DEV/l.xml` is a symbolic link")]
     # v2.1z-fb: the move is kept although the rebuilt artifact differs in a few entries
     kept = kept_record()
     lines.append(nz.differs_line("APP/WEB", nz.proof_why(diffs)))
