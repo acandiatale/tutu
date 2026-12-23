@@ -94,3 +94,11 @@ python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴�
 ```powershell
 python -c "import json; [print(e.get('event'),'|',e.get('reason'),'|',e.get('artifact'),'|',e.get('owner_class'),'|',e.get('required_type'),'|',e.get('attempts'),'|',str(e.get('why') or e.get('suggestion') or '')[:200]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('blocked','only_blocked','layout_normalized','layout_normalize_undone','layout_normalize_refused')]"
 ```
+
+## 12. javax용 라이브러리의 Jakarta 빌드를 저장소에서 찾았는지, 원래 산출물 목록을 만들었는지
+
+11번에서 `blocked | external_javax_api` 줄이 나왔을 때 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. `library_lookup` 줄은 라이브러리마다 저장소에서 찾은 버전 수, 확인된 Jakarta 빌드, 확인하지 못한 후보, 찾아본 방법을 보여 준다. `packaging_check` 줄은 원래 산출물 목록을 만들었는지와 못 만든 이유를 보여 준다. 이 목록이 없으면 파일 옮기기는 시작하지 않는다.
+
+```powershell
+python -c "import json; [print(e.get('event'),'|',e.get('side') or e.get('key'),'|',e.get('state') or e.get('current'),'|',e.get('versions_found'),'|',e.get('jakarta_builds'),'|',e.get('unverified'),'|',str(e.get('why') or e.get('searched') or e.get('error') or '')[:300]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('library_lookup','packaging_check')]"
+```
