@@ -232,6 +232,12 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   says nothing about a module whose classes are in the listing, and a WAR found by a walk may be another project's
   or no archive at all. A fact read from the build needs the same question as one read from a pom: what else writes
   there.
+  (9) v2.1z-ey, 2026-12-23: another project's normalisation was put back by one page with a Korean name. Its WAR
+  came from `maven-war-plugin` 2.x, which writes entry names as UTF-8 without the ZIP flag; `zipfile` reads such a
+  name as cp437, the plan took the file's place from that name, and the rebuilt WAR held the page under a third
+  name (one entry lost, one added). The upload path had restored such names all along (`fix_zip_name`); the
+  artifact readers had not. A name read from an archive is restored where the archive is opened, by the one rule.
+  When a proof fails on one lost and one added entry, compare their bytes before suspecting the project.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

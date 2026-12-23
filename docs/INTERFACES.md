@@ -16669,3 +16669,20 @@ the repository has, a made-up jar the repository does not have, a servlet API co
 - The original of a jar wired with system scope stays beside its copy; jars in an EAR's `lib/` are not looked at.
 - `logs/result-artifacts.json` labels a removed jar `replaced-by-upgrade` when the as-is listing held it as an entry.
 
+
+## v2.1z-ey — a file name with Korean letters in an artifact is read as written
+
+- Every entry name `sbmig/analyze/packaged.py` reads from an archive (a WAR, a jar, an EAR, the jars inside them) is
+  restored when the archive is opened: a name that is not ASCII and has no ZIP UTF-8 flag (bit 11) is read as UTF-8,
+  then as cp949, and stays as `zipfile` gave it when neither fits. It is `sbmig.core.workspace.fix_zip_name`, the rule
+  an upload is unpacked with. A flagged name and an ASCII name are unchanged: a listing without such a name is byte
+  for byte what it was.
+- Why: `maven-war-plugin` 2.x writes names as UTF-8 without the flag, and `zipfile` reads an unflagged name as
+  cp437. The normalisation takes the place of a web or resource file from its entry path, so the file went into the
+  module under the garbled name, the rebuilt artifact held it under yet another name, and the proof failed with one
+  entry lost and one added. The as-is / result comparison saw the same file as missing, because the result is built
+  by a plugin that sets the flag.
+- Seen in: `logs/asis-artifacts.json`, `logs/result-artifacts.json`, the normalisation's plan and proof, the packaging
+  comparison's lines.
+- Known: a name written in an encoding other than UTF-8 or cp949 stays as read. Nothing else of the normalisation
+  changed: one entry the rebuilt artifact lacks still puts everything back.

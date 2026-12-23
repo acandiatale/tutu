@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmig.core.models import PackagedEntry, PackagingCheck
+from sbmig.core.workspace import fix_zip_name
 
 from .pom_parser import pom_encoding, xml_without_declaration
 
@@ -913,6 +914,21 @@ def _count_entries(fp: Any, size: int, cap: int) -> int:
     return n
 
 
+def _restore_names(zf: zipfile.ZipFile) -> None:
+    """UTF-8 플래그 없이 기록된 한글 항목 이름을 원래 이름으로 고친다. 고친 이름으로도 항목을 읽을 수 있다.
+    오래된 war 플러그인이 이런 이름을 쓴다. 그대로 두면 깨진 이름으로 파일을 옮기고 결과와도 비교하게 된다.
+
+    `orig_filename` stays as read: `ZipFile.open` compares it with the local header."""
+    for info in zf.infolist():
+        name = fix_zip_name(info)
+        if name == info.filename:
+            continue
+        if zf.NameToInfo.get(info.filename) is info:
+            del zf.NameToInfo[info.filename]
+        info.filename = name
+        zf.NameToInfo[name] = info
+
+
 def _open_zip(fp: Any, size: int, caps: Caps, label: str) -> zipfile.ZipFile:
     """열린 파일 ``fp``를 ZIP으로 연다. 크기나 항목 수가 상한을 넘거나 ZIP이 아니면 ArchiveError를 던진다.
     항목 수는 ``zipfile``이 읽기 전에 중앙 디렉터리를 직접 세어 확인한다. ``fp``를 닫는 것은 호출한 쪽이다."""
@@ -931,6 +947,7 @@ def _open_zip(fp: Any, size: int, caps: Caps, label: str) -> zipfile.ZipFile:
     if len(zf.infolist()) > caps.entries:
         zf.close()
         raise ArchiveError(f"{label}: over {caps.entries} entries")
+    _restore_names(zf)
     return zf
 
 

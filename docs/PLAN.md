@@ -3159,3 +3159,16 @@ a bundled jar file: the file was packaged beside the upgraded library and travel
 | Not built | Remediation-only runs; a content comparison; jars no build resolves; the original of a system-scope jar; an EAR's `lib/` |
 | Tests | whole suite |
 
+
+## Status — 2026-12-23, a file name with Korean letters in an artifact is read as written (v2.1z-ey)
+
+A company run put its normalisation back because of one page. The as-is WAR came from an old `maven-war-plugin`,
+which stores entry names as UTF-8 without the ZIP flag that says so; the listing read the page's Korean name as
+cp437, the normalisation created the file under that name, and the rebuilt WAR no longer held the entry.
+
+| Part | State |
+|---|---|
+| Listing | Done. Every entry name `sbmig/analyze/packaged.py` reads from an archive is restored by the rule an upload is unpacked with (`fix_zip_name`: a name without the flag is read as UTF-8, then cp949, else kept) |
+| Effect | The normalisation places such a file under its own name and the proof compares like with like; the as-is / result comparison no longer calls the file missing |
+| Fixture | None. The unit tests build their archives; a fixture copy with such a page was run with real Maven before and after |
+| Tests | whole suite |
