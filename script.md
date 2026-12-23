@@ -54,3 +54,19 @@ git reflog --date=iso -8
 ```powershell
 Select-String -Path out\web\<실행 폴더>\logs\*asis-package.log -Pattern "Compiling \d" -Context 0,4 | ForEach-Object { $_.Filename.Substring(0,3) + ' ' + $_.Line.Substring(0,[Math]::Min(60,$_.Line.Length)); $_.Context.PostContext | ForEach-Object { '   ' + $_.Substring(0,[Math]::Min(200,$_.Length)) } }
 ```
+
+## 7. sbmig가 `APP/WEB`의 소스 폴더와 class 폴더를 어디로 읽는지
+
+가상환경이 켜진 창에서 실행한다. `<올린 프로젝트 원본 폴더>`를 바꾼다.
+
+```powershell
+python -c "from pathlib import Path; from sbmig.restructure import normalize as nz; r=Path(r'<올린 프로젝트 원본 폴더>'); m='APP/WEB'; s=nz.compiled_source_roots(r,m); print('roots',s); print('outs',nz.output_folders(r,m)); print('filters',nz.compile_filters(r,m)); [print(x,(r/x).is_dir(),sum(1 for _ in (r/x).rglob('*.java')) if (r/x).is_dir() else 0) for x in (s or [])]"
+```
+
+## 8. sbmig가 빌드 로그 세 개에서 컴파일 오류를 찾는지
+
+가상환경이 켜진 창에서 실행한다. `<실행 폴더>`를 바꾼다.
+
+```powershell
+python -c "import glob; from sbmig.loop.normalize_step import compile_error_in_file as f; [print(p[-34:],f(p,'')) for p in sorted(glob.glob(r'out\web\<실행 폴더>\logs\*asis-package*'))]"
+```
