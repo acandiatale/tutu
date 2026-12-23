@@ -38,3 +38,19 @@ Select-String -Path out\web\<실행 폴더>\logs\*asis-package* -Pattern " --- .
 ```powershell
 Get-ChildItem out\web\<실행 폴더>\logs\*asis-package* | ForEach-Object { $n=$_.Name; $d=(Select-String -Path $_.FullName -Pattern "deleting outdated resource").Count; $e=(Select-String -Path $_.FullName -Pattern "\.java:\[").Count; "$n outdated=$d javaErrors=$e"; Select-String -Path $_.FullName -Pattern "deleting outdated resource|\.java:\[|Failed to execute" | Select-Object -First 4 | ForEach-Object { '   ' + $_.Line.Substring(0,[Math]::Min(200,$_.Line.Length)) } }
 ```
+
+## 5. 08:57 실행이 어느 코드로 돌았는지
+
+저장소 폴더에서 실행한다. `pull`로 코드가 바뀐 시각이 나온다.
+
+```powershell
+git reflog --date=iso -8
+```
+
+## 6. Java 21 빌드가 컴파일 뒤에 찍은 줄
+
+`<실행 폴더>`를 바꾼다. 로그 두 개에서 `Compiling` 줄과 그 아래 네 줄이 나온다.
+
+```powershell
+Select-String -Path out\web\<실행 폴더>\logs\*asis-package.log -Pattern "Compiling \d" -Context 0,4 | ForEach-Object { $_.Filename.Substring(0,3) + ' ' + $_.Line.Substring(0,[Math]::Min(60,$_.Line.Length)); $_.Context.PostContext | ForEach-Object { '   ' + $_.Substring(0,[Math]::Min(200,$_.Length)) } }
+```
