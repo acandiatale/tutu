@@ -4,202 +4,254 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>panacea-remediating-oss</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231F5BD8'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cstyle%3E.a%7Bfill:%231B1B1F%7D.b%7Bstroke:%23fff%7D@media(prefers-color-scheme:dark)%7B.a%7Bfill:%23ECECEF%7D.b%7Bstroke:%231A1A1D%7D%7D%3C/style%3E%3Ccircle class='a' cx='16' cy='16' r='16'/%3E%3Cpath class='b' d='M9.5 16.8l7.3-7.3a4 4 0 0 1 5.7 5.7l-7.3 7.3a4 4 0 0 1-5.7-5.7zM13.2 13.2l5.6 5.6' fill='none' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-  /* 색과 글꼴은 index.html과 같다. 파란색은 진행 중인 것, 주 버튼, 올리는 자리에만 쓴다. 웹 폰트와 외부 파일은 쓰지 않는다 */
+  /* 바탕은 무채색이다. 강조색(자두색)은 링크, 초점 테두리, 진행 표시에만, 초록/황색/빨강은 실행 상태에만 쓴다. 웹 폰트와 외부 파일은 쓰지 않는다 */
   :root {
-    --blue: #1F5BD8; --blue-deep: #0E2E6E; --blue-mid: #3C73E3; --blue-tint: #E9F0FD; --blue-soft: #F3F7FE;
-    --paper: #F4F7FC; --card: #FFFFFF; --line: #D5DEEE; --line-soft: #E6ECF6;
-    --ink: #13213A; --muted: #5E6E8C; --faint: #8A98B3;
-    --ok: #1E8A4C; --ok-tint: #E6F5EC; --warn: #B8730E; --warn-tint: #FCF2E3; --bad: #C9372C; --bad-tint: #FCEBE9;
-    --log-bg: #0F1B33; --log-ink: #C9D6EE;
-    --radius: 12px; --radius-s: 8px;
-    --sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Pretendard", system-ui, -apple-system, sans-serif;
-    --mono: Consolas, "Cascadia Mono", "D2Coding", Menlo, ui-monospace, monospace;
+    color-scheme: light;
+    --bg: #FFFFFF; --side: #F6F6F7; --raise: #FFFFFF; --soft: #F0F0F2; --hover: #E9E9EC;
+    --line: #E1E1E5; --edge: #85868F; --ink: #1B1B1F; --muted: #5F6068; --on-ink: #FFFFFF; --ink-hover: #3A3A41;
+    --accent: #83399B;
+    --ok: #1B7440; --ok-tint: #E7F4EC; --warn: #855300; --warn-tint: #FBF1DE; --bad: #B3302A; --bad-tint: #FBEAE8;
+    --scrim: rgba(20,20,24,.42); --lift: 0 1px 2px rgba(20,20,24,.05), 0 8px 28px rgba(20,20,24,.07);
+    --sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    --mono: ui-monospace, Consolas, "Cascadia Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #1A1A1D; --side: #131315; --raise: #232327; --soft: #2B2B30; --hover: #26262B;
+      --line: #37373E; --edge: #7F808A; --ink: #ECECEF; --muted: #A9AAB3; --on-ink: #1A1A1D; --ink-hover: #CFCFD5;
+      --accent: #D3A0E4;
+      --ok: #74D09B; --ok-tint: #1D3427; --warn: #E6B765; --warn-tint: #3A2E17; --bad: #F4948C; --bad-tint: #3F2422;
+      --scrim: rgba(0,0,0,.6); --lift: 0 1px 2px rgba(0,0,0,.3), 0 8px 28px rgba(0,0,0,.28);
+    }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); }
-  body { font: 14px/1.6 var(--sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+  body { font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
   button, input { font: inherit; color: inherit; }
-  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
-  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   [hidden] { display: none !important; }
-
-  .top { flex: none; background: var(--blue-deep); color: #fff; display: flex; align-items: center; gap: 12px; padding: 13px 20px; }
-  .top .name { font-weight: 700; font-size: 17px; letter-spacing: .01em; }
-  .top :focus-visible { outline-color: #fff; }
-  .menu { display: none; padding: 5px 12px; border: 1px solid rgba(255,255,255,.4); border-radius: var(--radius-s); background: transparent; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
-  .app { flex: 1; min-height: 0; display: flex; position: relative; }
+  svg { display: block; flex: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app { display: flex; position: relative; height: 100vh; height: 100dvh; }
+  .icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+  .icon:hover { background: var(--hover); color: var(--ink); }
 
   /* ---- 왼쪽: 프로젝트 목록 */
-  .side { flex: none; width: 288px; display: flex; flex-direction: column; min-height: 0; background: var(--paper); border-right: 1px solid var(--line); }
-  .side .new { margin: 16px 14px 10px; justify-content: center; }
-  .side .cap { display: flex; align-items: baseline; gap: 8px; margin: 6px 20px 2px; font-size: 12.5px; color: var(--muted); }
-  .side .cap b { font-weight: 600; }
-  .side .cap span { margin-left: auto; font-size: 12px; }
-  .list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 10px 12px; list-style: none; }
+  .side { flex: none; width: 272px; display: flex; flex-direction: column; min-height: 0; background: var(--side); font-size: 14px; }
+  .app.closed .side { display: none; }
+  .brand { flex: none; display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 10px 0 18px; }
+  .brand .name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand .icon { display: none; }
+  .new { flex: none; display: flex; align-items: center; gap: 10px; margin: 2px 10px 14px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); font-weight: 600; text-align: left; cursor: pointer; }
+  .new:hover { border-color: var(--edge); }
+  .cap { flex: none; display: flex; align-items: baseline; margin: 0 20px; font-size: 13px; }
+  .cap b { font-weight: 600; }
+  .cap span { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0 10px 12px; list-style: none; }
   .list .day { padding: 12px 10px 4px; font-size: 12px; color: var(--muted); }
-  .list .empty { padding: 14px 10px; color: var(--muted); font-size: 13px; word-break: keep-all; }
-  .row { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-s); background: transparent; text-align: left; cursor: pointer; }
-  .row:hover { background: var(--line-soft); }
-  .row[aria-current=true] { background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
-  .row .l1, .row .l2 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .row .nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .l2 { font-size: 12px; color: var(--muted); }
-  .row .l2 .when { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .mark { flex: none; max-width: 60%; font-size: 12px; font-weight: 600; color: var(--muted); }
-  .mark.running { color: var(--blue); } .mark.ok { color: var(--ok); } .mark.warn { color: var(--warn); } .mark.bad { color: var(--bad); }
-  .row .sfx { font-size: 12px; } .row .sfx.warn { color: var(--warn); } .row .sfx.bad { color: var(--bad); }
-  .linkbtn { padding: 4px 0; border: 0; background: none; color: var(--blue); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .list .empty { padding: 14px 10px; color: var(--muted); word-break: keep-all; }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row[aria-current=true] { background: var(--hover); font-weight: 600; }
+  .row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .when { flex: none; font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--edge); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); border-radius: 2px; }
+  .dot.running { background: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .linkbtn { padding: 4px 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; }
   .linkbtn:hover { text-decoration: underline; }
   .linkbtn:disabled { display: none; }
   .list .more { padding: 8px 10px; }
-  .foot { flex: none; padding: 10px 20px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-  .foot p { margin: 2px 0 0; overflow-wrap: anywhere; }
+  .foot { flex: none; padding: 12px 20px 16px; border-top: 1px solid var(--line); font-size: 13px; }
+  .foot .id { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+  .foot .id span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .foot .ava { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--soft); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
+  .foot p { margin: 4px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .veil { display: none; }
 
   /* ---- 오른쪽: 대화 */
-  .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--card); }
-  .head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 63px; padding: 9px 24px; border-bottom: 1px solid var(--line-soft); }
-  .head .who { min-width: 0; flex: 1; }
-  .head h1 { margin: 0; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .head { flex: none; display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 20px 0 12px; }
+  .head .who { flex: 1; min-width: 0; line-height: 1.4; }
+  .head h1 { margin: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head p { margin: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head .prod { display: none; flex: none; font-size: 13px; color: var(--muted); }
+  .app.closed .head .prod { display: block; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }
-  .thread { max-width: 760px; margin: 0 auto; padding: 28px 24px 20px; }
-  .msg { display: flex; margin: 0 0 18px; }
-  .msg.agent { gap: 12px; }
-  .msg.agent + .msg.agent { margin-top: -6px; }
+  .thread { max-width: 760px; margin: 0 auto; padding: 20px 24px 24px; }
+  .msg { display: flex; margin: 0 0 24px; }
+  .msg.agent { gap: 14px; }
+  .msg.agent + .msg.agent { margin-top: -10px; }
   .msg.agent + .msg.agent .face { visibility: hidden; height: 0; }
-  .face { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--blue-deep); }
-  .face svg { display: block; width: 28px; height: 28px; }
-  .say { flex: 1; min-width: 0; padding-top: 2px; font-size: 15px; word-break: keep-all; overflow-wrap: anywhere; }
+  .face { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--on-ink); }
+  .face svg { width: 100%; height: 100%; }
+  .say { flex: 1; min-width: 0; padding-top: 1px; word-break: keep-all; overflow-wrap: anywhere; }
   .say p { margin: 0; } .say p + p { margin-top: 4px; }
   .say .sub { font-size: 13px; color: var(--muted); }
   .say .err { color: var(--bad); font-weight: 600; }
   .msg.me { justify-content: flex-end; }
-  .bubble { max-width: 78%; padding: 9px 14px; border-radius: 14px 14px 4px 14px; background: var(--blue-tint); color: var(--blue-deep); font-weight: 600; overflow-wrap: anywhere; }
-  .bubble .meta { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); }
-  .bubble.file { display: flex; gap: 10px; align-items: center; }
-  .bubble.file svg { flex: none; width: 24px; height: 24px; }
+  .bubble { max-width: 78%; padding: 9px 16px; border-radius: 20px; background: var(--soft); overflow-wrap: anywhere; }
+  .bubble .meta { display: block; font-size: 12.5px; color: var(--muted); }
+  .bubble.file { display: flex; gap: 12px; align-items: center; padding: 10px 18px 10px 12px; line-height: 1.45; }
+  .bubble.file svg { width: 36px; height: 36px; padding: 7px; border-radius: 11px; background: var(--raise); }
   .bubble.file > span { min-width: 0; }
-  .in { animation: rise .22s ease-out; }
-  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  .dots { display: inline-flex; gap: 5px; padding: 9px 0; }
-  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); animation: blink 1.2s ease-in-out infinite; }
+  .in { animation: rise .18s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+  .dots { display: inline-flex; flex: none; gap: 5px; padding: 9px 0; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: blink 1.2s ease-in-out infinite; }
   .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
-  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+  .working { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 
   /* 이름과 고르는 단추 */
-  .proj { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 4px; }
-  .proj .val { font-family: var(--mono); font-weight: 600; }
+  .proj { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 4px; }
+  .proj .val { font-family: var(--mono); font-size: 14px; font-weight: 600; }
   .edit { margin-top: 8px; }
-  .edit .lab { margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
-  .edit .f { display: flex; gap: 8px; flex-wrap: wrap; }
-  .edit input { flex: 1 1 220px; max-width: 340px; min-width: 0; padding: 8px 12px; font: 15px/1.3 var(--mono); background: #fff; border: 1px solid var(--line); border-radius: var(--radius-s); }
-  .edit input:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-tint); }
-  .edit input[aria-invalid=true] { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-tint); }
-  .edit .bad { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--bad); }
-  .ask { margin-top: 14px !important; }
-  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; max-width: 620px; }
-  .opt { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
-  .opt:hover { border-color: var(--blue); background: var(--blue-soft); }
-  .opt b { display: block; color: var(--blue-deep); }
-  .opt span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
-  .opt:disabled { cursor: default; background: #fff; border-color: var(--line-soft); opacity: .6; }
-  .opt.on:disabled { opacity: 1; border-color: var(--blue); background: var(--blue-soft); }
-  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: var(--radius-s); border: 1px solid var(--blue); background: var(--blue); color: #fff; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .btn:hover { background: #1A4FC0; border-color: #1A4FC0; text-decoration: none; }
+  .edit .lab { margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+  .edit .f { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .edit input { flex: 1 1 220px; max-width: 340px; min-width: 0; padding: 8px 14px; font: 14px/1.4 var(--mono); background: var(--raise); border: 1px solid var(--edge); border-radius: 12px; }
+  .edit input:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+  .edit input[aria-invalid=true] { border-color: var(--bad); outline-color: var(--bad); }
+  .edit .bad { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--bad); }
+  .ask { margin-top: 18px !important; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .opt { padding: 7px 18px; border: 1px solid var(--line); border-radius: 20px; background: var(--raise); text-align: left; cursor: pointer; }
+  .opt.rich { display: flex; flex-direction: column; flex: 1 1 200px; max-width: 340px; padding: 12px 16px; border-radius: 16px; }
+  .opt:hover { border-color: var(--edge); background: var(--soft); }
+  .opt b { display: block; font-weight: 600; }
+  .opt span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .opt:disabled { cursor: default; background: none; border-color: var(--line); opacity: .5; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 7px 18px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 14px; font-weight: 600; line-height: 1.5; cursor: pointer; }
+  .btn:hover { background: var(--ink-hover); border-color: var(--ink-hover); text-decoration: none; }
   .btn:disabled { opacity: .45; cursor: default; }
-  .btn.quiet { background: #fff; color: var(--blue); } .btn.quiet:hover { background: var(--blue-tint); }
-  .btn.ghost { background: transparent; border-color: var(--line); color: var(--ink); } .btn.ghost:hover { background: var(--paper); }
-  .btn.asked, .btn.asked:disabled { opacity: 1; color: var(--warn); border-color: var(--warn); background: var(--warn-tint); }
+  .msg .btn:disabled { display: none; }
+  .btn.quiet { background: var(--raise); border-color: var(--line); color: var(--ink); } .btn.quiet:hover { background: var(--soft); border-color: var(--edge); }
+  .btn.asked, .btn.asked:disabled { opacity: 1; color: var(--warn); border-color: transparent; background: var(--warn-tint); }
 
-  /* 진행 상황 */
+  /* 진행 상황: 세로로 이어진 단계. 끝난 실행은 한 줄로 접는다 */
+  .sum { display: flex; align-items: center; gap: 8px; max-width: 100%; margin: -3px 0 0 -10px; padding: 4px 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); text-align: left; cursor: pointer; }
+  .sum:hover { background: var(--soft); color: var(--ink); }
+  .sum svg { width: 16px; height: 16px; }
+  .sum[aria-expanded=true] svg { transform: rotate(90deg); }
   .steps { list-style: none; margin: 0; padding: 0; }
-  .steps li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; }
-  .steps .ic { flex: none; width: 16px; text-align: center; font-weight: 700; font-size: 13px; color: var(--faint); }
-  .steps .done .ic { color: var(--blue); }
-  .steps .failed { color: var(--bad); } .steps .failed .ic { color: var(--bad); }
-  .steps .warn, .steps .stopped, .steps .refused, .steps .warn .ic, .steps .stopped .ic, .steps .refused .ic { color: var(--warn); }
+  .sum:not([hidden]) + .steps { margin-top: 8px; }
+  .steps li { position: relative; padding: 0 0 12px 32px; }
+  .steps li:last-child { padding-bottom: 0; }
+  .steps li:not(:last-child)::before { content: ""; position: absolute; left: 9.5px; top: 25px; bottom: -1px; width: 1px; background: var(--line); }
+  .steps .ic { position: absolute; left: 0; top: 2px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--soft); color: var(--muted); }
+  .steps .ic svg { width: 12px; height: 12px; }
+  .steps .done .ic { background: var(--ok-tint); color: var(--ok); }
+  .steps .failed { color: var(--bad); } .steps .failed .ic { background: var(--bad-tint); color: var(--bad); }
+  .steps .warn, .steps .stopped, .steps .refused { color: var(--warn); }
+  .steps .warn .ic, .steps .stopped .ic, .steps .refused .ic { background: var(--warn-tint); color: var(--warn); }
   .steps .skipped { color: var(--muted); }
-  .steps .current { font-weight: 600; color: var(--blue-deep); }
-  .steps .current .ic::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); animation: blink 1.4s ease-in-out infinite; }
-  .steps .fw { margin: 4px 0; padding: 8px 12px; border-radius: var(--radius-s); background: var(--blue-soft); font-size: 14px; }
-  .note { margin-top: 6px !important; font-size: 13px; color: var(--muted); }
-  .working { display: flex; align-items: baseline; gap: 10px; }
-  .working::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); animation: blink 1.4s ease-in-out infinite; }
+  .steps .current { font-weight: 600; }
+  .steps .current .ic { background: none; border: 2px solid var(--line); border-top-color: var(--accent); animation: turn .9s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  .steps.shut li { display: none; }
+  .steps.shut .fw { display: block; padding: 0; } .steps.shut .fw::before, .steps.shut .fw .ic { display: none; }
+  .note { margin-top: 8px !important; font-size: 13px; color: var(--muted); }
 
   /* 결과 */
-  .result { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
-  .result .t { font-size: 17px; font-weight: 700; line-height: 1.45; }
-  .result.ok .t { color: var(--ok); } .result.warn .t { color: var(--warn); } .result.bad .t { color: var(--bad); }
-  .result .why { margin-top: 8px; white-space: pre-wrap; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
-  .chip { padding: 2px 10px; border-radius: 999px; font-size: 12.5px; background: var(--paper); color: var(--muted); border: 1px solid var(--line-soft); }
-  .chip.ok { background: var(--ok-tint); color: var(--ok); border-color: transparent; }
-  .chip.warn { background: var(--warn-tint); color: var(--warn); border-color: transparent; }
-  .chip.bad { background: var(--bad-tint); color: var(--bad); border-color: transparent; }
-  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .result { margin-top: 6px; padding: 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--raise); }
+  .result .top { display: flex; gap: 12px; align-items: flex-start; }
+  .result .st { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--soft); color: var(--muted); }
+  .result .st svg { width: 17px; height: 17px; }
+  .result.ok .st { background: var(--ok-tint); color: var(--ok); } .result.warn .st { background: var(--warn-tint); color: var(--warn); } .result.bad .st { background: var(--bad-tint); color: var(--bad); }
+  .result .t { padding-top: 2px; font-size: 17px; font-weight: 600; line-height: 1.5; }
+  .result .why { margin-top: 10px; white-space: pre-wrap; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+  .chip { padding: 3px 11px; border-radius: 999px; font-size: 13px; background: var(--soft); }
+  .chip.ok { background: var(--ok-tint); color: var(--ok); } .chip.warn { background: var(--warn-tint); color: var(--warn); } .chip.bad { background: var(--bad-tint); color: var(--bad); }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
 
-  /* ---- 아래: 파일 올리는 자리 */
-  .dock { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 6px 24px 18px; }
-  .busy { margin: 0 0 8px; font-size: 13px; color: var(--muted); word-break: keep-all; }
+  /* ---- 아래: 파일 올리는 자리. 새 프로젝트의 첫 화면에서는 인사말과 함께 가운데에 온다 */
+  .dock { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 4px 24px 20px; }
+  .busy { margin: 0 4px 8px; font-size: 13px; color: var(--muted); word-break: keep-all; }
   .busy:empty { display: none; }
-  .drop { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 2px dashed var(--blue-mid); border-radius: var(--radius); background: var(--blue-soft); cursor: pointer; transition: background .15s, border-color .15s; }
-  .drop:hover, .dragging .drop { background: var(--blue-tint); border-color: var(--blue); }
-  .dragging .drop { border-style: solid; }
-  .drop:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .box { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 26px; background: var(--raise); box-shadow: var(--lift); }
+  .box:hover { border-color: var(--edge); }
+  .drop { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 25px; cursor: pointer; }
+  .drop:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-  .drop svg { flex: none; width: 30px; height: 30px; }
-  .drop .tx { flex: 1; min-width: 0; word-break: keep-all; }
-  .drop b { display: block; color: var(--blue-deep); }
-  .drop small { display: block; font-size: 12.5px; color: var(--muted); }
-  .drop .pick { flex: none; padding: 7px 14px; border: 1px solid var(--blue); border-radius: var(--radius-s); background: #fff; color: var(--blue); font-weight: 600; }
-  .drop.off { pointer-events: none; opacity: .55; border-style: solid; border-color: var(--line); background: var(--paper); }
+  .drop .plus { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--soft); }
+  .drop:hover .plus { background: var(--hover); }
+  .drop .tx { flex: 1; min-width: 0; line-height: 1.45; word-break: keep-all; }
+  .drop b { display: block; font-weight: 600; }
+  .drop small { display: block; font-size: 13px; color: var(--muted); }
+  .drop.off { pointer-events: none; opacity: .55; }
+  .box.live .pick { display: none; }
+  .box .stop { flex: none; margin-right: 12px; }
+  .stop:not(.asked)::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+  .over { display: none; }
+  .dragging .chat:not(.off) .over { position: absolute; z-index: 3; inset: 10px; display: grid; place-content: center; justify-items: center; gap: 14px; border: 2px dashed var(--accent); border-radius: 24px; background: var(--bg); font-size: 18px; font-weight: 600; text-align: center; pointer-events: none; }
+
+  .chat.first .scroll { flex: 0 1 auto; margin-top: auto; }
+  .chat.first .dock { margin-bottom: auto; padding-bottom: 13vh; }
+  .chat.first .thread { padding: 0 24px 24px; }
+  .chat.first .msg { margin: 0; text-align: center; }
+  .chat.first .face { display: none; }
+  .chat.first .say p { color: var(--muted); text-wrap: balance; }
+  .chat.first .say p.hi { margin-bottom: 10px; font-size: 30px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); }
+  .chat.first .drop { flex-wrap: wrap; justify-content: space-between; gap: 22px 14px; padding: 20px 18px 16px; }
+  .chat.first .drop .tx { order: -1; flex: 1 0 100%; padding: 0 6px; }
+  .chat.first .drop b { font-size: 16px; }
 
   @media (max-width: 860px) {
-    .menu { display: inline-block; }
-    .side { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility .2s; }
-    .app.open .side { transform: none; visibility: visible; }
-    .app.open .veil { display: block; position: absolute; z-index: 4; inset: 0; background: rgba(19,33,58,.35); }
-    .head { padding: 9px 16px; } .thread { padding: 20px 16px 14px; } .dock { padding: 6px 16px 14px; }
-    .bubble { max-width: 90%; }
+    .side, .app.closed .side { display: flex; position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(280px, 86vw); visibility: hidden; transform: translateX(-100%); }
+    .app.open .side { visibility: visible; transform: none; }
+    .app.open .veil { display: block; position: absolute; z-index: 4; inset: 0; background: var(--scrim); }
+    .brand .icon { display: grid; }
+    .head { padding: 0 16px 0 8px; } .chat:not(.run) .head .prod { display: block; } .chat.run .head .prod { display: none !important; }
+    .thread { padding: 14px 16px 20px; } .chat.first .thread { padding: 0 20px 22px; } .dock { padding: 4px 12px 14px; }
+    .bubble { max-width: 88%; }
   }
-  @media (max-width: 480px) { .drop .pick { display: none; } .msg.agent { gap: 10px; } }
+  @media (max-width: 480px) { .chat:not(.first) .pick, .box.live small { display: none; } .msg.agent { gap: 10px; } .chat.first .say p.hi { font-size: 26px; } .result { padding: 16px; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<header class="top">
-  <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="side">목록</button>
-  <span class="name">panacea-remediating-oss</span>
-</header>
 <div class="app" id="app">
   <nav class="side" id="side" aria-label="프로젝트 목록">
-    <button class="btn new" id="new" type="button">새 프로젝트</button>
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="var(--ink)"/><path d="M9.5 16.8l7.3-7.3a4 4 0 0 1 5.7 5.7l-7.3 7.3a4 4 0 0 1-5.7-5.7zM13.2 13.2l5.6 5.6" stroke="var(--on-ink)" stroke-width="2.2" stroke-linejoin="round"/></svg>
+      <span class="name">panacea-remediating-oss</span>
+      <button class="icon" id="shut" type="button" aria-label="목록 닫기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <button class="new" id="new" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>새 프로젝트</button>
     <p class="cap"><b id="listcap">프로젝트</b><span id="scope"></span></p>
     <ul class="list" id="list"></ul>
     <div class="foot">
+      <div class="id" id="person" hidden><span class="ava" id="ava" aria-hidden="true"></span><span id="personname"></span></div>
       <a href="/">기존 화면</a>
       <p id="buildline" hidden></p>
     </div>
   </nav>
   <div class="veil" id="veil"></div>
-  <main class="chat">
-    <div class="head">
+  <main class="chat first" id="chat">
+    <header class="head">
+      <button class="icon" id="menu" type="button" aria-label="목록" title="목록" aria-expanded="true" aria-controls="side"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3.5"/><path d="M9.5 5v14"/></svg></button>
       <div class="who"><h1 id="title">새 프로젝트</h1><p id="subtitle" hidden></p></div>
-      <button class="btn ghost" id="stop" type="button" hidden>중단</button>
-    </div>
+      <span class="prod">panacea-remediating-oss</span>
+    </header>
     <div class="scroll" id="scroll"><div id="host" role="log" aria-live="polite" aria-label="대화"></div></div>
     <div class="dock">
       <p class="busy" id="busynote" role="status"></p>
-      <label class="drop" id="drop" for="zip">
-        <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" aria-label="프로젝트 ZIP 파일">
-        <svg viewBox="0 0 44 44" fill="none" stroke="#1F5BD8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="14" width="32" height="24" rx="4"/><path d="M6 20h32M14 14V9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v5M22 34V25m0 0-4 4m4-4 4 4"/></svg>
-        <span class="tx"><b id="droplead">프로젝트 ZIP 파일을 여기에 놓으세요</b><small id="droplimit">pom.xml이 든 프로젝트 폴더를 ZIP으로 묶은 파일</small></span>
-        <span class="pick" aria-hidden="true">파일 선택</span>
-      </label>
+      <div class="box" id="box">
+        <label class="drop" id="drop" for="zip">
+          <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" aria-label="프로젝트 ZIP 파일">
+          <span class="plus"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+          <span class="tx"><b id="droplead">프로젝트 ZIP 파일을 여기에 놓으세요</b><small id="droplimit">pom.xml이 든 프로젝트 폴더를 ZIP으로 묶은 파일</small></span>
+          <span class="btn pick" aria-hidden="true">파일 선택</span>
+        </label>
+        <button class="btn stop" id="stop" type="button" hidden>중단</button>
+      </div>
     </div>
+    <div class="over" aria-hidden="true"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span id="overlead">프로젝트 ZIP 파일을 여기에 놓으세요</span></div>
   </main>
 </div>
 
@@ -809,7 +861,7 @@
   }
   function agent(conv, ...nodes) {
     const m = el('div', 'msg agent in'), face = el('div', 'face'), body = el('div', 'say');
-    face.appendChild(svg('0 0 32 32', 'M9 22V10l7 7 7-7v12', '#fff', '3'));
+    face.appendChild(svg('0 0 32 32', 'M9.5 16.8l7.3-7.3a4 4 0 0 1 5.7 5.7l-7.3 7.3a4 4 0 0 1-5.7-5.7zM13.2 13.2l5.6 5.6', 'currentColor', '2.2'));
     body.append(...nodes); m.append(face, body);
     grow(conv, () => conv.root.appendChild(m));
     return body;
@@ -821,31 +873,32 @@
   function meFile(conv, name, meta) {
     const m = el('div', 'msg me in'), b = el('div', 'bubble file'), t = el('span', null, name);
     if (meta) t.appendChild(el('span', 'meta', meta));
-    b.append(svg('0 0 24 24', 'M6 3h8l4 4v14H6zM14 3v4h4M11 7v2M11 11v2M11 15v2', '#1F5BD8', '1.6'), t);
+    b.append(svg('0 0 24 24', 'M6 3h8l4 4v14H6zM14 3v4h4M11 7v2M11 11v2M11 15v2', 'currentColor', '1.8'), t);
     m.appendChild(b); grow(conv, () => conv.root.appendChild(m));
   }
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  function typing() { const d = el('span', 'dots'); d.append(el('i'), el('i'), el('i')); d.setAttribute('aria-hidden', 'true'); return d; }
+  // 서버나 파일 확인을 기다리는 동안의 줄
+  function working(text) { const p = el('p', 'working'); p.append(typing(), el('span', null, text)); return p; }
   // 점 세 개를 잠깐 보인 뒤 말한다. 그 사이 다른 파일을 올렸으면 null을 반환하고 말하지 않는다
   async function say(conv, turn, ...nodes) {
-    const dots = el('span', 'dots'); dots.append(el('i'), el('i'), el('i')); dots.setAttribute('aria-hidden', 'true');
-    const body = agent(conv, dots);
+    const body = agent(conv, typing());
     await wait(calm ? 0 : 420);
     if (conv.turn !== turn) { body.parentNode.remove(); return null; }
     grow(conv, () => body.replaceChildren(...nodes));
     return body;
   }
+  // 고르면 단추는 사라지고, 고른 것은 사람의 말로 남는다
   function options(list, onPick) {
-    const box = el('div', 'opts'), all = [];
+    const box = el('div', 'opts');
     for (const o of list) {
-      const b = button('opt', null, () => {
-        if (onPick(o) === false) return;
-        for (const x of all) x.disabled = true;
-        b.classList.add('on');
+      const b = button(o.desc ? 'opt rich' : 'opt', null, () => {
+        if (onPick(o) !== false) box.remove();
       });
       b.appendChild(el('b', null, o.label));
       if (o.desc) b.appendChild(el('span', null, o.desc));
-      all.push(b); box.appendChild(b);
+      box.appendChild(b);
     }
     return box;
   }
@@ -869,9 +922,11 @@
     setText('subtitle', sub); $('subtitle').hidden = !sub;
     const live = !!c.run && (st.state === 'running' || st.state === 'queued'), asked = !!st.stop_requested || !!c.stopAsked;
     $('stop').hidden = !live; $('stop').disabled = asked || !!c.stopping; setText('stop', asked ? '중단 요청됨' : '중단');
-    $('stop').classList.toggle('asked', asked);
+    $('stop').classList.toggle('asked', asked); $('box').classList.toggle('live', live);
     const busy = !!draft && draft.busy;
     $('drop').classList.toggle('off', busy); $('zip').disabled = busy;
+    const pane = $('chat').classList;
+    pane.toggle('first', !c.run && !c.begun); pane.toggle('run', !!c.run); pane.toggle('off', busy);
     setText('droplead', busy ? '파일을 올리고 있습니다' : (c.run ? '다른 프로젝트의 ZIP 파일을 여기에 놓으세요' : '프로젝트 ZIP 파일을 여기에 놓으세요'));
   }
   function newConv() { return { root: el('div', 'thread'), turn: 0, run: '', busy: false, file: null, project: '', flow: FLOW_FULL, mode: '' }; }
@@ -889,8 +944,8 @@
     if (!draft) {
       draft = newConv();
       const conv = draft, body = agent(conv, el('p', null, ''));
-      const greet = (name) => grow(conv, () => body.replaceChildren(el('p', null, name ? `안녕하세요, ${name}님.` : '안녕하세요.'), el('p', null, GREET)));
-      const dots = el('span', 'dots'); dots.append(el('i'), el('i'), el('i')); body.replaceChildren(dots);
+      const greet = (name) => grow(conv, () => body.replaceChildren(el('p', 'hi', name ? `안녕하세요, ${name}님.` : '안녕하세요.'), el('p', null, GREET)));
+      body.replaceChildren(typing());
       Promise.race([meName, wait(1500).then(() => '')]).then(greet);
     }
     show(draft);
@@ -906,7 +961,7 @@
     if (!f || (draft && draft.busy)) return;
     openDraft();
     const conv = draft, turn = ++conv.turn;
-    lock(conv);
+    lock(conv); conv.begun = true; paintHead();
     conv.file = null; conv.mode = ''; conv.fwSaid = null;
     meFile(conv, f.name, fmtMB(f.size));
     $('scroll').scrollTop = $('scroll').scrollHeight;
@@ -963,7 +1018,7 @@
   async function askWay(conv, turn) {
     conv.mode = '';
     if (conv.flow === FLOW_REM || !fwChoiceOn()) { start(conv, turn); return; }
-    const body = agent(conv, el('p', 'working', '프로젝트 구성을 확인하고 있습니다.'));
+    const body = agent(conv, working('프로젝트 구성을 확인하고 있습니다.'));
     const [got] = await Promise.all([inspect(conv.peek), wait(calm ? 0 : 500)]);
     body.parentNode.remove();
     if (conv.turn !== turn) return;
@@ -988,7 +1043,7 @@
     q.set('project', conv.project); q.set('flow', conv.flow);
     if (conv.mode) q.set('framework_mode', conv.mode);
     conv.busy = true; paintHead();
-    const body = agent(conv, el('p', 'working', '파일을 올리고 있습니다.'));
+    const body = agent(conv, working('파일을 올리고 있습니다.'));
     let r = null, d = {};
     try {
       r = await fetch('/api/runs?' + q.toString(), { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: conv.file });
@@ -1134,16 +1189,20 @@
     if (conv.painting) return;
     conv.painting = setTimeout(() => { conv.painting = null; paintRun(conv); }, Math.max(60, (conv.quietUntil || 0) - Date.now()));
   }
-  const STEP_ICON = { done: '✓', failed: '✕', warn: '!', stopped: '■', refused: '!', skipped: '–', current: '' };
+  const ICON = { ok: 'M5 12.5l4.5 4.5L19 7.5', bad: 'M7 7l10 10M17 7L7 17', warn: 'M12 5v8.5M12 18.5v.1', stop: 'M8 8h8v8H8z', info: 'M12 11v6.5M12 6.5v.1', none: 'M7 12h10', more: 'M9 6l6 6-6 6' };
+  const STEP_ICON = { done: ICON.ok, failed: ICON.bad, warn: ICON.warn, stopped: ICON.stop, refused: ICON.warn, skipped: ICON.none, fw: ICON.info };
+  function icon(path) { return svg('0 0 24 24', path, 'currentColor', '2.6'); }
   function paintRun(conv) {
     const st = conv.st, rail = conv.rail;
     if (st && rail) {
       const lines = stepLines(rail, fwLine(st, conv.mode, fwCfgName()), (conv.rem || st.remediation || {}).status);
       const note = conv.lost || (st.state === 'queued' ? '대기 중입니다. ' + queueText(st) : rail.note);
       if (!conv.steps && (lines.length || note)) {
-        conv.steps = el('ul', 'steps'); conv.note = el('p', 'note'); agent(conv, conv.steps, conv.note);
+        conv.steps = el('ul', 'steps'); conv.note = el('p', 'note');
+        conv.sum = button('sum', null, () => { conv.unfold = !conv.unfold; paintRun(conv); }); conv.sum.append(icon(ICON.more), el('span'));
+        agent(conv, conv.sum, conv.steps, conv.note);
       }
-      if (conv.steps) grow(conv, () => { paintSteps(conv.steps, lines); if (conv.note.textContent !== note) conv.note.textContent = note; conv.note.hidden = !note; });
+      if (conv.steps) grow(conv, () => { paintSteps(conv.steps, lines); foldSteps(conv, lines); if (conv.note.textContent !== note) conv.note.textContent = note; conv.note.hidden = !note; });
     } else if (conv.lost) {
       if (!conv.note) { conv.note = el('p', 'note'); agent(conv, conv.note); }
       conv.note.textContent = conv.lost;
@@ -1160,6 +1219,16 @@
     });
     if (shown === conv && conv.steps) requestAnimationFrame(() => { const s = $('scroll'); if (s.scrollHeight - s.scrollTop - s.clientHeight < 400) s.scrollTop = s.scrollHeight; });
   }
+  // 끝난 실행의 단계는 한 줄로 접는다. 프레임워크 안내 줄은 접어도 보인다
+  function foldSteps(conv, lines) {
+    const done = lines.filter((l) => l.state === 'done').length;
+    const off = lines.find((l) => l.state === 'failed') || lines.find((l) => ['stopped', 'refused', 'warn'].includes(l.state));
+    const over = conv.st.state === 'finished' && conv.rem !== undefined && lines.length > 1;
+    conv.sum.hidden = !over; conv.sum.setAttribute('aria-expanded', String(!!conv.unfold));
+    conv.steps.classList.toggle('shut', over && !conv.unfold);
+    const text = [done ? `완료한 단계 ${done}개` : '', off ? off.text : ''].filter(Boolean).join(' · '), at = conv.sum.lastElementChild;
+    if (at.textContent !== text) at.textContent = text;
+  }
   // 바뀐 줄만 다시 쓴다. 그대로인 줄의 움직임이 처음부터 다시 시작되지 않는다
   function paintSteps(ul, lines) {
     lines.forEach((l, i) => {
@@ -1168,14 +1237,15 @@
       const isNew = !li;
       if (isNew) { li = el('li'); ul.appendChild(li); }
       li.dataset.key = key; li.className = l.state + (isNew ? ' in' : '');
-      const ic = el('span', 'ic', STEP_ICON[l.state] || ''); ic.setAttribute('aria-hidden', 'true');
-      if (l.state === 'fw') li.replaceChildren(el('span', null, l.text)); else li.replaceChildren(ic, el('span', null, l.text));
+      const ic = el('span', 'ic'); ic.setAttribute('aria-hidden', 'true');
+      if (STEP_ICON[l.state]) ic.appendChild(icon(STEP_ICON[l.state]));
+      li.replaceChildren(ic, el('span', null, l.text));
     });
     while (ul.children.length > lines.length) ul.lastElementChild.remove();
   }
   function resultCard(res) {
-    const box = el('div', 'result ' + res.cls);
-    box.appendChild(el('p', 't', res.title));
+    const box = el('div', 'result ' + res.cls), top = el('div', 'top'), mark = el('span', 'st');
+    mark.appendChild(icon(ICON[res.cls] || ICON.none)); top.append(mark, el('p', 't', res.title)); box.appendChild(top);
     if (res.why) box.appendChild(el('p', 'why', res.why));
     if (res.chips.length) { const c = el('div', 'chips'); for (const [cls, text] of res.chips) c.appendChild(el('span', 'chip ' + cls, text)); box.appendChild(c); }
     for (const n of res.notes) box.appendChild(el('p', 'note', n));
@@ -1250,13 +1320,15 @@
     let day = '';
     for (const w of rows) {
       if (w.day !== day) { day = w.day; ul.appendChild(el('li', 'day', day)); }
-      const li = el('li'), b = button('row', null, () => openRun(w.id, w)), l1 = el('span', 'l1'), l2 = el('span', 'l2');
-      b.dataset.run = w.id; b.title = w.upload && w.project ? `${w.project} · ${w.upload}` : w.name;
-      l1.append(el('span', 'nm', w.name), el('span', 'mark ' + w.cls, w.mark));
-      l2.append(el('span', null, FLOW_LABEL[w.flow] || FLOW_LABEL.full));
-      if (w.sfx) l2.append(el('span', 'sfx ' + w.sfxCls, w.sfx));
-      l2.append(el('span', 'when', w.when));
-      b.append(l1, l2); li.appendChild(b); ul.appendChild(li);
+      const li = el('li'), b = button('row', null, () => openRun(w.id, w)), state = [w.mark, w.sfx].filter(Boolean).join(', ');
+      // 한 줄에는 이름과 시각만 둔다. 진행 중이거나 대기 중이면 시각 대신 상태를 쓰고, 나머지 상태는 점의 색과 설명 글로 알린다
+      const at = w.when.lastIndexOf(' '), short = w.cls === 'running' ? w.mark : (w.day === '이전' ? w.when.slice(0, at) : w.when.slice(at + 1));
+      b.dataset.run = w.id;
+      b.title = [w.upload && w.project ? `${w.project} · ${w.upload}` : w.name, `${FLOW_LABEL[w.flow] || FLOW_LABEL.full} · ${state}`, w.when].join('\n');
+      const dot = el('span', 'dot ' + w.cls), when = el('span', 'when', short); dot.setAttribute('aria-hidden', 'true');
+      b.append(dot, el('span', 'nm', w.name), when);
+      if (w.cls !== 'running' || w.sfx) b.insertBefore(el('span', 'sr', state), when);
+      li.appendChild(b); ul.appendChild(li);
       if (w.id === focus) b.focus();
     }
     if (!refused && (runsAll || hidden)) {
@@ -1290,8 +1362,16 @@
       if (shown && shown.st) paintSoon(shown);
     } catch (e) {}
   }
-  function closeMenu() { $('app').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); }
-  $('menu').addEventListener('click', () => { const on = $('app').classList.toggle('open'); $('menu').setAttribute('aria-expanded', String(on)); });
+  // 넓은 화면에서는 목록을 접고 펴며, 좁은 화면에서는 대화 위에 겹쳐 연다
+  const narrow = matchMedia('(max-width: 860px)');
+  function paintMenu() { const c = $('app').classList; $('menu').setAttribute('aria-expanded', String(narrow.matches ? c.contains('open') : !c.contains('closed'))); }
+  function closeMenu() { $('app').classList.remove('open'); paintMenu(); }
+  $('menu').addEventListener('click', () => {
+    const on = $('app').classList.toggle(narrow.matches ? 'open' : 'closed'); paintMenu();
+    if (narrow.matches && on) $('shut').focus();
+  });
+  $('shut').addEventListener('click', () => { closeMenu(); $('menu').focus(); });
+  narrow.addEventListener('change', closeMenu);
   $('veil').addEventListener('click', closeMenu);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('app').classList.contains('open')) { closeMenu(); $('menu').focus(); } });
   $('new').addEventListener('click', fresh);
@@ -1299,13 +1379,17 @@
   // 화면 어디에 놓아도 같은 자리로 받는다
   let dragOff = null;
   window.addEventListener('dragover', (e) => {
-    e.preventDefault(); document.body.classList.add('dragging');
+    e.preventDefault();
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    document.body.classList.add('dragging');
     clearTimeout(dragOff); dragOff = setTimeout(() => document.body.classList.remove('dragging'), 200);
   });
   window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); attachFile(e.dataTransfer && e.dataTransfer.files[0]); });
   window.addEventListener('beforeunload', (e) => { if (draft && draft.busy) e.preventDefault(); });
 
   meName = loadMe();
+  meName.then((name) => { setText('personname', name); setText('ava', Array.from(name)[0] || ''); $('person').hidden = !name; });
+  paintMenu();
   loadConfigs();
   let hashRun = ''; try { hashRun = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
   if (hashRun) openRun(hashRun); else openDraft();

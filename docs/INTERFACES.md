@@ -16882,3 +16882,10 @@ sentence of the "agent" is fixed text of the page, filled with what the server s
   card's question (「… 프로젝트인가요?」 예 / 아니요).
 - Known: the name item of the real SSO answer is not verified; `build_pom_infos` of the run itself has no bound on
   nested properties (only `/api/inspect` is bounded); the page was looked at with a stubbed name, not behind a real SSO.
+- The look is the page's own (redesigned the same day at the user's request, "요즘 나오는 채팅 에이전트처럼"): its
+  own colour tokens for a light and a dark theme chosen by `prefers-color-scheme` (nothing is stored, so there is no
+  switch), none of the main page's accent; a centred greeting with the attach box under it until a conversation
+  starts, then the box docks at the bottom; the agent's lines without a bubble, the person's actions as bubbles on the
+  right; the steps as a list that folds to 「완료한 단계 N개」 when the run is over; 「중단」 inside the attach box
+  while a run is going (the box still takes another project's ZIP). Text pairs are at least 4.5:1 in both themes
+  (`tests/web/test_chat_page.py`). Behaviour, sentences and calls are unchanged.

@@ -205,3 +205,6 @@ since the upload (the server knows no other start), so it includes waiting. Not 
   folder; `sso user:` is the one existing line that may show it. Which answer item holds it is a setting.
   **Lesson:** a new face for the same server is cheap when it adds no state: no pause inside a run, no stored upload,
   no second copy of the rules that decide what a result is called.
+  **The look is its own** (redesigned the same day): tokens for two themes by `prefers-color-scheme`, no stored
+  choice; the test pins contrast and that the main page's accent is not reused, so a restyle of one page never
+  drags the other.

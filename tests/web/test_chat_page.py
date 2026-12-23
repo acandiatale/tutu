@@ -51,10 +51,40 @@ def test_one_self_contained_file():
     assert set(re.findall(r"https?://[^'\"\s)]+", PAGE)) == {"http://www.w3.org/2000/svg"}
 
 
-def test_same_tokens_as_the_main_page():
-    root = re.search(r"  :root \{.*?\n  }", MAIN, re.DOTALL).group(0)
-    assert root in STYLE
-    assert "prefers-reduced-motion" in STYLE and "@media (max-width: 860px)" in STYLE
+def _tokens(css: str) -> dict[str, str]:
+    return dict(re.findall(r"(--[\w-]+):\s*([^;]+);", css))
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(color: str) -> float:
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        return sum(w * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
+                   for w, v in zip((0.2126, 0.7152, 0.0722), parts, strict=True))
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_own_look_in_both_themes():
+    light, dark = (_tokens(m) for m in re.findall(r":root \{(.*?)\n\s*}", STYLE, re.DOTALL))
+    assert "@media (prefers-color-scheme: dark)" in STYLE
+    assert set(light) - set(dark) == {"--sans", "--mono"} and set(dark) <= set(light)
+    # nothing of the main page's blue, and no colour outside the tokens
+    blues = {v.upper() for k, v in _tokens(MAIN).items() if k.startswith("--blue")}
+    assert blues and not blues & {c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}\b", PAGE)}
+    rules = re.sub(r":root \{.*?\n\s*}", "", STYLE, flags=re.DOTALL)
+    assert not re.search(r"#[0-9A-Fa-f]{3,8}\b|rgba?\(", rules)
+    assert set(re.findall(r"var\((--[\w-]+)\)", PAGE)) <= set(light)
+    for t in (light, dark):
+        pairs = [(fg, bg) for fg in ("--ink", "--muted") for bg in ("--bg", "--side", "--raise", "--soft", "--hover")]
+        pairs += [("--accent", bg) for bg in ("--bg", "--side", "--raise")] + [("--on-ink", "--ink"), ("--on-ink", "--ink-hover")]
+        pairs += [(s, bg) for s in ("--ok", "--warn", "--bad") for bg in ("--bg", s + "-tint")]
+        for fg, bg in pairs:
+            assert _contrast(t[fg], t[bg]) >= 4.5, (fg, bg)
+
+
+def test_focus_motion_and_narrow_screens():
+    assert ":focus-visible {" in STYLE and "@media (max-width: 860px)" in STYLE
+    assert "@media (prefers-reduced-motion: reduce)" in STYLE
 
 
 def test_text_never_becomes_html_or_script():
