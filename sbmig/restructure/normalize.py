@@ -2029,8 +2029,10 @@ def final_places(moved: list[dict[str, Any]], origins: dict[str, str] | None) ->
     return places, missing
 
 
-def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0) -> str:
+def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0,
+                 removed_n: int = 0) -> str:
     """정규화가 통과한 실행의 첫 인수인계 줄을 만든다. 올린 프로젝트의 폴더와 결과 트리의 폴더만 말한다.
+    ``removed_n``은 옮긴 파일 가운데 빌드가 저장소에서 받는 라이브러리라서 최종 빌드 뒤에 지운 jar의 수다.
     ``replaced_n``은 옮긴 파일 가운데 프레임워크 업그레이드가 대신할 설정을 쓰고 지운 파일의 수다."""
     moved = list(getattr(rec, "moved", None) or [])
     copied = list(getattr(rec, "copied", None) or [])
@@ -2058,14 +2060,18 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
     if replaced_n:
         line += (f"; {replaced_n} of them were replaced by the framework upgrade (listed under \"Removed files\" in "
                  "the section \"Framework upgraded\")")
+    if removed_n:
+        line += (f"; {removed_n} of them were jar files removed after the final build because the build takes the same "
+                 "libraries from the repository")
     if missing:
         line += f"; {missing} of them are not in the result under their own content"
     return line
 
 
-def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0) -> list[str]:
+def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n: int = 0,
+                 removed_n: int = 0) -> list[str]:
     """정규화가 통과한 실행의 인수인계 줄을 기록에서 모두 만든다. 실행 끝에 결과 트리를 알고 나서 호출한다."""
-    lines = [summary_line(rec, places, replaced_n)]
+    lines = [summary_line(rec, places, replaced_n, removed_n)]
     lines += [uncompiled_line(r) for r in getattr(rec, "removals", None) or []
               if isinstance(r, dict) and r.get("kind") == UNCOMPILED]
     lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),

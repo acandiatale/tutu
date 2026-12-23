@@ -202,6 +202,9 @@ class LayoutConfig(BaseModel):
     # 프로젝트 안에 있지만 어떤 pom도 선언하지 않은 jar를 첫 빌드 전에 선언한다. 저장소에 좌표가 있으면 compile 의존성,
     # 없으면 <모듈>/lib에 복사하고 system scope로 선언한다. false면 수정 루프의 사전 시도만 jar를 추가한다
     wire_bundled_jars: bool = True
+    # 최종 빌드가 통과한 뒤, 빌드가 저장소에서 받는 라이브러리와 같은 프로젝트 안 jar 파일을 지우고 다시 빌드해 확인한다
+    # 확인하지 못하면 모두 되돌린다. false면 jar 파일을 지우지 않는다
+    remove_bundled_jars: bool = True
     # Boot as-is 프로젝트(MSA 포함)의 재구성 방식. in-place(회사 규칙)는 디렉토리를 그대로 두고 pom만 고친다
     # layout은 Boot가 아닌 프로젝트처럼 boot / back 모듈로 나눈다
     boot_as_is: Literal["in-place", "layout"] = "in-place"

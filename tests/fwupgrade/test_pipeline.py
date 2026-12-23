@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from lxml import etree
 
+from sbmig.core.models import UpgradeInfo
 from sbmig.fwupgrade.model import (
     EDIT_DELETE,
     EDIT_MOVE,
@@ -24,6 +25,8 @@ from sbmig.fwupgrade.model import (
 )
 from sbmig.fwupgrade.pipeline import check_result, upgradable_summary, upgrade_project
 from sbmig.fwupgrade.rules import load_rules
+from sbmig.report import render_markdown
+from tests.report.test_handover import make_report
 
 FW = "com.example.fw"
 CORE = "example-fw-core"
@@ -273,6 +276,35 @@ def test_a_classic_war_is_upgraded(tmp_path, rules):
     assert res.counts["dispatcher_files"] == 2 and res.counts["poms"] == 1
     assert set(res.removed) == {"src/main/webapp/WEB-INF/web.xml", "src/main/webapp/WEB-INF/action-servlet.xml",
                                 "src/main/webapp/WEB-INF/json-servlet.xml"}
+
+
+def test_the_module_row_holds_the_packaging_after_the_upgrade(tmp_path, rules):
+    """A web module that was a jar becomes an executable WAR: the row, and both reports made from it, say `war`."""
+    classic(tmp_path)
+    write(tmp_path, "pom.xml", (tmp_path / "pom.xml").read_text(encoding="utf-8").replace(
+        "<packaging>war</packaging>", "<packaging>jar</packaging>"))
+    res = run(tmp_path, rules)
+    assert res.upgraded and b"<packaging>war</packaging>" in data_of(res, "pom.xml")
+    assert [m["packaging"] for m in res.modules] == ["war"]
+    info = UpgradeInfo(upgraded=True, framework="Example", from_version=res.from_version, to_version=res.to_version,
+                       boot_version=res.boot_version, modules=res.modules, removed=res.removed)
+    report = make_report(upgrade=info)
+    assert "`.` (made a Spring Boot application, war)" in render_markdown(report, "en")
+    assert "| `.` | Spring Boot 애플리케이션으로 바꿈 | `war` |" in render_markdown(report, "ko")
+
+
+def test_a_pom_without_packaging_reads_war_too_and_a_library_module_stays_jar(tmp_path, rules):
+    lib = write(tmp_path, "batch/pom.xml", pom("shop-batch", packaging="jar"))
+    write(tmp_path, "pom.xml", pom("shop-all", packaging="pom", version="",
+                                   modules="<module>web</module><module>batch</module>"))
+    classic(tmp_path / "web")
+    web = tmp_path / "web/pom.xml"
+    web.write_text(web.read_text(encoding="utf-8").replace("<packaging>war</packaging>", ""), encoding="utf-8")
+    write(tmp_path, "batch/src/main/java/com/example/shop/batch/Job.java",
+          "package com.example.shop.batch;\n\npublic class Job {}\n")
+    res = run(tmp_path, rules)
+    assert lib.is_file() and res.upgraded
+    assert {m["path"]: m["packaging"] for m in res.modules} == {".": "pom", "batch": "jar", "web": "war"}
 
 
 def test_items_the_pipeline_words_hold_names_only(tmp_path, rules):

@@ -53,6 +53,7 @@ def normalize_lines() -> list[str]:
     origins = {"app-back/src/main/java/a/C.java": "DEV/src/a/C.java", "app-back/src/main/resources/x.xml": "DEV/conf/x.xml"}
     lines = nz.record_lines(rec, nz.final_places(rec.moved, origins))
     lines.append(nz.summary_line(rec, None))
+    lines.append(nz.summary_line(rec, ({"app-back/src/main/java": 1}, 0), 0, 1))      # v2.1z-ex: jar files removed
     lines.append(nz.summary_line(rec, ({"app-back/src/main/java": 1}, 1)))
     diffs = [{"what": "lost", "kind": "deliverable", "path": "x.jar", "module": "APP/WEB"},
              {"what": "changed", "kind": "class", "path": "a/C.class", "module": "APP/WEB"},

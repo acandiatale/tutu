@@ -770,7 +770,25 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "Maven은 이 jar를 알지 못합니다. 빌드 오류에 이 jar가 필요하면 sbmig가 모듈 pom에 추가합니다(`sbmig-bundled`: "
         "저장소에 좌표가 있으면 일반 의존성, 없으면 system scope와 includeSystemScope). 「프로젝트에 포함된 jar」와 "
         "「확인해 주세요」를 봐 주세요.",
+    "jar files of the project were removed after the final build passed, because the build takes the same libraries from "
+    "the repository; a rebuild confirmed the result — see \"Bundled jars (declared by no pom)\" and the Handover":
+        "프로젝트 안의 jar 파일 가운데 이제 저장소에서 받아 쓰는 라이브러리의 파일은 최종 빌드가 성공한 뒤 지웠습니다. 지운 뒤 "
+        "다시 빌드해 성공을 확인했습니다. 「전환 내용」과 「프로젝트에 포함된 jar」를 봐 주세요.",
+    "jar files whose libraries the repository has were removed after the final build passed, but a rebuild did not "
+    "confirm the result: everything was put back and no jar file was removed — see the Handover":
+        "저장소에서 받을 수 있는 jar 파일을 최종 빌드가 성공한 뒤 지워 보았지만, 결과를 확인하지 못해 모두 되돌렸습니다. "
+        "지운 jar 파일은 없습니다. 「전환 내용」을 봐 주세요.",
+    "jar files whose libraries the repository has were removed after the final build passed, the result was not confirmed "
+    "and some files could not be put back: no build confirmed the delivered result, so the run is not a success — see the "
+    "Handover":
+        "저장소에서 받을 수 있는 jar 파일을 최종 빌드가 성공한 뒤 지웠는데, 결과를 확인하지 못했고 일부 파일은 되돌리지 "
+        "못했습니다. 결과는 어느 빌드로도 확인되지 않아 이번 실행은 성공이 아닙니다. 「확인해 주세요」를 봐 주세요.",
     "Bundled jars (declared by no pom)": "프로젝트에 포함된 jar",
+    "A jar marked as removed is no longer in the result: after the final build passed, sbmig removed the files whose "
+    "libraries the build takes from the repository, and a rebuild confirmed it.":
+        "상태가 파일 지움인 jar는 결과 프로젝트에 없습니다. 같은 라이브러리를 저장소에서 받아 오므로 최종 빌드가 성공한 뒤 "
+        "파일을 지웠고, 다시 빌드해 성공을 확인했습니다.",
+    "removed, now {lib} from the repository": "파일 지움 (저장소에서 받음: {lib})",
     "Jars in the tree that no pom declares: the as-is IDE build compiled against them, Maven does not. When a build error "
     "needs one, sbmig wires it into the module pom (`sbmig-bundled`, no LLM call).":
         "어느 pom에도 선언되지 않은 채 프로젝트 안에 있는 jar입니다. 기존 IDE 빌드는 이 jar로 컴파일했지만 Maven은 알지 "
@@ -2261,6 +2279,50 @@ def _count_ko(m: re.Match[str], name: str) -> str:
     return f"{m.group(name)}개 이상" if more else f"{m.group(name)}개"
 
 
+def jar_cleanup_not_done_ko(state: str, why: str, known_only: bool = False) -> str:
+    """jar 파일을 하나도 지우지 않은 정리 단계의 결과를 한국어로 만든다. 안내서와 인수인계 줄이 함께 쓴다.
+    ``state``가 unconfirmed면 지웠다가 되돌린 실행이고, 아니면 단계를 진행하지 못한 실행이다.
+    ``known_only``면 한국어로 옮기지 못한 이유는 빼고, 아니면 영어 이유를 그대로 덧붙인다."""
+    text = ("저장소에서 받을 수 있는 라이브러리의 jar 파일을 프로젝트에서 지워 보았지만, 결과를 확인하지 못해 모두 "
+            "되돌렸습니다. 지운 jar 파일은 없습니다." if state == "unconfirmed" else
+            "저장소에서 받을 수 있는 라이브러리의 jar 파일을 프로젝트에서 지우는 작업은 하지 못했습니다. jar 파일은 모두 그대로 "
+            "있습니다.")
+    reason = " ".join((why or "").split()).rstrip(".")
+    ko = tr_line("ko", reason)
+    if not reason or (known_only and ko == reason):
+        return text
+    return f"{text} {ko}" if ko != reason else f"{text} ({reason})"
+
+
+def jar_cleanup_left_ko() -> str:
+    """지운 jar 파일이나 고친 pom을 되돌리지 못한 결과를 한국어로 만든다. 안내서의 첫 확인 항목과 인수인계 줄이 함께 쓴다."""
+    return ("최종 빌드가 성공한 뒤 저장소에서 받을 수 있는 라이브러리의 jar 파일을 지웠는데, 결과를 확인하지 못했고 일부 파일은 "
+            "원래대로 되돌리지도 못했습니다. 그래서 결과는 어느 빌드로도 확인되지 않았습니다. 결과를 쓰기 전에 jar 파일과 pom을 "
+            "올려 주신 프로젝트와 비교하고, 빌드해 확인해 주세요.")
+
+
+def _jar_cleanup_left_line_ko(m: re.Match[str]) -> str:
+    """되돌리지 못한 파일이 있다는 인수인계 줄을 한국어로 만든다. 줄에 파일이 적혀 있으면 그 파일도 쓴다."""
+    if not m.group("files"):
+        return jar_cleanup_left_ko()
+    more = f" 외 {m.group('more')}개" if m.group("more") else ""
+    return f"{jar_cleanup_left_ko()} 되돌리지 못한 파일: {m.group('files')}{more}"
+
+
+def _jar_cleanup_ko(m: re.Match[str]) -> str:
+    """jar 파일을 지운 결과를 알리는 인수인계 줄을 한국어로 만든다. 해당하는 내용이 있을 때만 문장을 덧붙인다."""
+    out = [f"프로젝트 안의 jar 파일 {m.group('n')}개를 지웠습니다. 같은 라이브러리를 이제 저장소에서 받아 오며, 다시 빌드해 "
+           "성공을 확인했습니다."]
+    if m.group("d"):
+        out.append(f"그중 {m.group('d')}개는 지운 파일과 이제 쓰는 버전이 다릅니다. 그 라이브러리를 쓰는 기능을 확인해 주세요.")
+    if m.group("libs"):
+        more = f" 외 {m.group('more')}개" if m.group("more") else ""
+        out.append(f"애플리케이션과 함께 패키징되도록 pom의 `provided` 설정도 해제했습니다({m.group('libs')}{more}).")
+    if m.group("k"):
+        out.append(f"jar 파일 {m.group('k')}개는 그대로 두었습니다(이유는 {m.group('log')} 파일에 있습니다).")
+    return " ".join(out + ["「프로젝트에 포함된 jar」를 봐 주세요."])
+
+
 def _name_search_several_ko(m: re.Match[str]) -> str:
     """파일 이름으로 찾은 아티팩트가 여럿이라 쓰지 않았다는 문장을 한국어로 만든다."""
     # 줄여 쓴 수 뒤에는 남은 수 대신 "and more"가 온다. "외 다수"로 쓴다
@@ -2581,7 +2643,7 @@ def norm_did_ko(did: str) -> str:
 def _norm_done_ko(m: re.Match[str]) -> str:
     """모듈 밖 폴더에서 가져오던 파일을 이관 전에 모듈 안으로 옮겼다는 인수인계 줄을 한국어로 바꾼다.
     옮긴 구조로 원래 산출물을 다시 만들어 똑같았다는 확인 결과와, 그 파일들이 최종 결과의 어디에 있는지를 쓴다.
-    업그레이드가 지웠거나 결과에서 찾지 못한 파일이 있으면 그 수도 쓴다."""
+    업그레이드가 지웠거나, 최종 빌드 뒤에 jar 정리가 지웠거나, 결과에서 찾지 못한 파일이 있으면 그 수도 쓴다."""
     many = re.match(r"^from (?P<k>\d+) upload folders, listed in the section \"Layout normalisation\"$", m.group("items"))
     froms = (f"폴더 {many.group('k')}곳에서. 목록은 「모듈 밖 폴더 정리」 절에 적었습니다" if many else
              ", ".join(f"{x.group('a')}에서 {x.group('n')}개" for x in _NORM_FROM.finditer(m.group("items"))))
@@ -2597,6 +2659,9 @@ def _norm_done_ko(m: re.Match[str]) -> str:
     if m.group("upg"):
         out += (f" 그중 {m.group('upg')}개는 프레임워크 업그레이드가 대신할 Spring Boot 설정을 쓰고 지웠습니다"
                 "(업그레이드 절의 「없앤 파일」에 있습니다).")
+    if m.group("jars"):
+        out += (f" 그중 {m.group('jars')}개는 jar 파일이고, 같은 라이브러리를 이제 저장소에서 받아 오므로 최종 빌드가 성공한 뒤 "
+                "지웠습니다.")
     if m.group("miss"):
         out += f" 그중 {m.group('miss')}개는 결과에서 같은 내용으로 찾지 못했습니다."
     return out
@@ -3472,6 +3537,34 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"\(found in the repository by its file name; its content is the same as the bundled jar's\)$"),
      r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`). jar 안에 "
      r"좌표 정보가 없어 파일 이름으로 저장소를 검색해서 찾았고, 저장소의 jar와 내용이 같습니다."),
+    # 최종 빌드 뒤 jar 파일 정리의 줄. sbmig/report/removed_jars.py의 handover_line을 바꾸면 함께 바꾼다
+    ((r"^bundled jar clean-up: (?P<n>\d+) jar file\(s\) removed, the build takes the same libraries from the repository "
+      r"and a rebuild confirmed the result(?:; (?P<d>\d+) of them had another version than the build takes now: verify "
+      r"what uses them)?(?:; no longer `provided`, so that the result packages the library: "
+      r"(?P<libs>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<more>\d+) more)?)?"
+      r"(?:; (?P<k>\d+) jar file\(s\) kept \(reasons in (?P<log>`[^`]+`)\))? — see \"Bundled jars \(declared by no "
+      r"pom\)\"$"), _jar_cleanup_ko),
+    ((r"^bundled jar clean-up: no jar file was removed, (?P<k>\d+) kept — the reasons are in (?P<log>`[^`]+`)$"),
+     r"프로젝트 안의 jar 파일은 지우지 않았습니다. 확인한 jar 파일 \g<k>개는 그대로 있습니다(이유는 \g<log> 파일에 있습니다)."),
+    ((r"^bundled jar clean-up was put back, no jar file was removed(?:: (?P<why>.+))?$"),
+     lambda m: jar_cleanup_not_done_ko("unconfirmed", m.group("why") or "")),
+    ((r"^bundled jar clean-up did not run, no jar file was removed(?:: (?P<why>.+))?$"),
+     lambda m: jar_cleanup_not_done_ko("skipped", m.group("why") or "")),
+    ((r"^bundled jar clean-up: the result without the jar files was not confirmed and some files could not be put back, so "
+      r"no build confirmed the delivered result — compare its jar files and poms with the uploaded project before it is "
+      r"used(?:; not back: (?P<files>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<more>\d+) more)?)?$"), _jar_cleanup_left_line_ko),
+    # jar 파일 정리를 끝내지 못한 이유. sbmig/loop/jar_cleanup_step.py의 WHY_로 시작하는 문장을 바꾸면 함께 바꾼다
+    (r"^the libraries the build resolves could not be read from Maven$",
+     "빌드가 쓰는 라이브러리 목록을 Maven에서 읽지 못했기 때문입니다."),
+    (r"^the artifacts of the final build could not be read$", "최종 빌드의 결과물을 읽지 못했기 때문입니다."),
+    (r"^the run was asked to stop$", "실행을 멈추라는 요청이 있었기 때문입니다."),
+    (r"^the time budget of the run was used up$", "실행에 정해진 시간을 다 썼기 때문입니다."),
+    (r"^the build failed without the jar files$", "jar 파일을 지운 뒤에는 빌드가 실패했기 때문입니다."),
+    (r"^the rebuilt result did not hold the libraries as expected$",
+     "다시 빌드한 결과물에 라이브러리가 예상대로 들어 있지 않았기 때문입니다."),
+    (r"^the step ended with an internal error$", "작업 중에 sbmig 내부 오류가 났기 때문입니다."),
+    (r"^some files could not be put back, compare the result with the project before it is used$",
+     "일부 파일을 되돌리지 못했으니, 결과를 쓰기 전에 올려 주신 프로젝트와 비교해 주세요."),
     # 파일 이름으로 저장소에서 찾았지만 받지 않은 이유. system 의존성 줄 뒤에 붙는다(_TAIL_SEPARATORS)
     # sbmig/analyze/jar_coords.py의 Sha1Lookup._find_by_name을 바꾸면 함께 바꾼다
     ((r"^the repository search by the file name found (?P<k>\d+|10,000)(?: or more)? artifacts named `(?P<a>[^`]+)`"
@@ -4010,6 +4103,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"(?:; where they are in the result (?P<unknown>could not be determined))?"
      r"(?:; (?P<upg>\d+) of them were replaced by the framework upgrade \(listed under \"Removed files\" in the "
      r"section \"Framework upgraded\"\))?"
+     r"(?:; (?P<jars>\d+) of them were jar files removed after the final build because the build takes the same libraries "
+     r"from the repository)?"
      r"(?:; (?P<miss>\d+) of them are not in the result under their own content)?$", _norm_done_ko),
     (r"^layout normalized: removed from the upload's (?P<p>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) because it read from outside the module: "
      r"(?P<label>.+?), which (?P<did>compiled .+?); the standard build now compiles the module's own `src/main/java` "

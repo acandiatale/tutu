@@ -89,7 +89,8 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "spring-xml-beanjava",                      # v2.1z-dv: the full migration, then XML beans as Java configuration
              "fw-upgrade-eclipse",                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
              "fw-convert-pom-only",                      # v2.1z-ef: the conversion; APP/BATCH holds only its pom (left out)
-             "fw-upgrade-outside-sources"]               # v2.1z-es: company-outside-sources as a framework project, upgraded
+             "fw-upgrade-outside-sources",               # v2.1z-es: company-outside-sources as a framework project, upgraded
+             "fw-upgrade-bundled-libs"]                  # v2.1z-ex: jar files in WEB-INF/lib, two of them in the repository
 NAMES = HAPPY + SCENARIOS
 # the fixtures whose replay holds answers of the XML-beans-to-Java step: every *-beanjava one, and the layout fixture
 BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse"}
@@ -197,6 +198,7 @@ BUILD_MATRIX = [
     ("fw-upgrade-eclipse", "APP", "8", "libs"),        # v2.1z-ea: no root pom, DEV war with sourceDirectory src
     ("fw-convert-pom-only", "DEV", "8", "libs"),       # v2.1z-ef: DEV war with sourceDirectory src (APP/BATCH builds nothing)
     ("fw-upgrade-outside-sources", "APP", "8", "libs"),   # v2.1z-es: APP/WEB compiles and copies ../../DEV
+    ("fw-upgrade-bundled-libs", ".", "8", "libs+fails"),   # v2.1z-ex: WEB-INF/lib/commons-csv-1.8.jar is declared by no pom
 ]
 # v2.1z-ak: framework projects in the reduced scope jdk-jakarta — no restructure, no structure review, no LLM answer
 # needed (no replay/ dir); their sbmig.e2e.yml sets `framework` besides llm / kb
@@ -204,7 +206,7 @@ FRAMEWORK_REDUCED = {"fw-direct", "fw-parent", "fw-transitive", "fw-build-error"
                      "fw-upgrade-basic", "fw-upgrade-reactor",   # v2.1z-cn: the reduced plan + transform.framework_upgrade
                      "fw-upgrade-rootless", "fw-upgrade-decorated", "fw-upgrade-txmanagers",
                      "fw-upgrade-beanjava", "fw-upgrade-eclipse", "fw-upgrade-profile-modules",
-                     "fw-upgrade-outside-sources"}
+                     "fw-upgrade-outside-sources", "fw-upgrade-bundled-libs"}
 # v2.1z-bi: framework.fix_loop defaults to true; these fixtures pin the conversion-only run with fix_loop: false
 FRAMEWORK_OVERRIDES = {"fw-direct": {"artifacts", "fix_loop"}, "fw-parent": {"artifacts", "fix_loop"},
                        "fw-build-error": {"artifacts", "fix_loop"}, "fw-pom-ms949": {"artifacts", "fix_loop"},
@@ -248,7 +250,8 @@ CONVERT_TOP_POMS = {"fw-convert-rootless": "APP/pom.xml", "fw-convert-outside": 
 UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_version", "xmlns_base"}}
                      for n in ("fw-upgrade-basic", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-decorated",
                                "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse",
-                               "fw-upgrade-profile-modules", "fw-upgrade-outside-sources")}
+                               "fw-upgrade-profile-modules", "fw-upgrade-outside-sources",
+                               "fw-upgrade-bundled-libs")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
                      "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/boot/\w+\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
@@ -268,6 +271,8 @@ UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/examp
                      # v2.1z-es: the application class, and the files the layout normalisation moved from DEV/
                      "fw-upgrade-outside-sources": re.compile(r"APP/WEB/src/main/(?:java/com/example/claims/(?:boot|web)/"
                                                               r"\w+\.java|resources/applicationContext\.xml)"),
+                     # v2.1z-ex: the copy of example-stamp-1.0.jar that `sbmig-bundled` declares
+                     "fw-upgrade-bundled-libs": re.compile(r"lib/example-stamp-1\.0\.jar"),
                      # v2.1z-dt: the application class and the properties with the exclusion line
                      "fw-upgrade-txmanagers": re.compile(r"src/main/(?:resources/application\.properties|"
                                                          r"java/com/example/ledger/boot/\w+\.java)")}
@@ -837,7 +842,7 @@ def test_post_check_paths_exist_in_fixture(name: str):
             if spec["path"].startswith("../"):
                 # the run directory's files beside the migrated project/ (v2.1z-co: the delivered patch and diff view)
                 assert spec["path"] in ("../report.md", "../errors.md", "../changes.patch", "../codediff/index.json",
-                                        "../upgrade/items.json",
+                                        "../upgrade/items.json", "../logs/removed-jars.json",
                                         "../convert/carry.json", "../convert/queue.json",
                                         "../convert/summary.json", "../report.json", "../journal.jsonl",
                                         "../sbmig.log", "../beanjava/record.json"), spec["path"]
@@ -966,7 +971,7 @@ BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-
                 "fw-convert-outside", "fw-convert-port", "fw-convert-rootless", "fw-upgrade-basic",
                 "fw-upgrade-decorated", "fw-upgrade-reactor", "fw-upgrade-rootless", "fw-upgrade-txmanagers",
                 "spring5-legacy-startup", "spring5-xml", "fw-convert-pom-only", "fw-upgrade-profile-modules",
-                "fw-upgrade-outside-sources"}
+                "fw-upgrade-outside-sources", "fw-upgrade-bundled-libs"}
 
 
 def _plain_keys(name: str) -> set[str]:
@@ -1637,11 +1642,12 @@ def test_fixture_builds_as_is(name: str, subdir: str, jdk: str, needs: str, tmp_
     if needs == "noparent":          # v2.1z-ag: the parent version exists in no repository
         assert cp.returncode != 0 and "Non-resolvable parent POM" in cp.stdout + cp.stderr, cp.stdout[-4000:]
         return
-    if needs == "fails":             # v2.1z-i: the undeclared WEB-INF/lib jar is not on Maven's compile classpath
+    if "fails" in needs.split("+"):             # v2.1z-i: the undeclared WEB-INF/lib jar is not on Maven's compile classpath
         print(f"\nAS-IS {name}/{subdir} JDK {jdk}: FAILS as designed {time.monotonic() - t0:.1f}s")
         assert cp.returncode != 0, f"{name}: the as-is build must fail (the bundled jar is declared by no pom)"
         missing = {"company-outside-uncompiled": "com.example.stamp",
-                   "company-jar-exploded": "com.example.stamp"}.get(name, "com.acme.seed")
+                   "company-jar-exploded": "com.example.stamp",
+                   "fw-upgrade-bundled-libs": "org.apache.commons.csv"}.get(name, "com.acme.seed")
         assert f"package {missing} does not exist" in cp.stdout + cp.stderr, cp.stdout[-4000:]
         return
     print(f"\nAS-IS {name}/{subdir} JDK {jdk}: {'PASS' if cp.returncode == 0 else 'FAIL'} "

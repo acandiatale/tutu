@@ -202,6 +202,16 @@ FLAG_HELP = {
                     "them, Maven does not: when a build error needs one, sbmig wires it into the module pom (`sbmig-bundled`: "
                     "a normal dependency when the repository has its coordinates, else system scope + includeSystemScope) — "
                     "see \"Bundled jars (declared by no pom)\" and the Handover",
+    # 최종 빌드 뒤에 저장소의 라이브러리로 바꾸고 jar 파일을 지운 경우와, 확인하지 못해 되돌린 경우
+    "bundled-jars-removed": "jar files of the project were removed after the final build passed, because the build takes "
+                            "the same libraries from the repository; a rebuild confirmed the result — see \"Bundled jars "
+                            "(declared by no pom)\" and the Handover",
+    "bundled-jars-unconfirmed": "jar files whose libraries the repository has were removed after the final build passed, "
+                                "but a rebuild did not confirm the result: everything was put back and no jar file was "
+                                "removed — see the Handover",
+    "bundled-jars-not-restored": "jar files whose libraries the repository has were removed after the final build "
+                                 "passed, the result was not confirmed and some files could not be put back: no build "
+                                 "confirmed the delivered result, so the run is not a success — see the Handover",
     "no-root-pom": "the project has no pom.xml at its root and sbmig could not generate one (the top-level poms are "
                    "not one application and not MSA services): the run stopped before any Maven call — add a root "
                    "pom.xml or run sbmig on each application's directory",
@@ -3632,9 +3642,13 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
         # 사용 방식 기록이 있는 권고 줄은 할 일과 의심 문장이 잘리지 않게 길게 둔다
         heads = tuple(f"{f.title}: " for f in findings if f.usage is not None)
 
+        from .removed_jars import CLEANUP_PREFIX, LINE_MAX, MOVED_CLAUSE
+
         def cap(x: str) -> int:
             if x.startswith(HTTP_BLOCKED_PREFIX):
                 return 1000
+            if x.startswith(CLEANUP_PREFIX) or MOVED_CLAUSE in x:     # 파일 이름이나 끝의 수가 잘리지 않게 한다
+                return LINE_MAX
             return USAGE_TEXT_MAX if heads and x.startswith(heads) else 500
         L += [f"{i}. {_cell(tr_line(lang, x), cap(x))}" for i, x in enumerate(items, 1)]
     else:
@@ -4394,10 +4408,13 @@ def _bundled_wired(r: RunReport) -> dict[str, str]:
 def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
     """``## Bundled jars (declared by no pom)`` 섹션을 만든다.
     ``profile.bundled_jars``의 jar마다 경로, 좌표, 패키지 수, 코드에서 쓰는지, 연결 scope를 한 줄로 담는다.
+    최종 빌드 뒤에 지운 jar는 상태 칸에 지웠다는 것과 대신 쓰는 라이브러리를 적는다.
     없으면 빈 목록을 반환한다."""
+    from .removed_jars import coordinates, removed_rows, row_for
     jars = list(getattr(getattr(r, "profile", None), "bundled_jars", None) or [])
     if not jars:
         return []
+    gone = removed_rows(r)
     wired = _bundled_wired(r)
     # 프레임워크 프로젝트는 부모 체인을 바꾸지 않는다. 그래서 "목표" 체인이 아니라 프로젝트의 부모 체인이라고 쓴다
     reduced = run_scope(r) is not None
@@ -4415,6 +4432,9 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
                      "known coordinates the repository has as a plain dependency, the others as system scope; container "
                      "API copies, superseded and unreferenced jars are left out."), ""]
            if any("restructure:" in (j.note or "") for j in jars) else []),
+         *([tr(lang, "A jar marked as removed is no longer in the result: after the final build passed, sbmig removed "
+                     "the files whose libraries the build takes from the repository, and a rebuild confirmed it."), ""]
+           if gone else []),
          tr(lang, "| jar | coordinates | packages | used | wired | status |"), "|---|---|---|---|---|---|"]
     for j in jars:
         coords = (f"`{j.group_id}:{j.artifact_id}:{j.version}`" if j.group_id and j.artifact_id and j.version
@@ -4438,6 +4458,9 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
                   else tr(lang, "container API") if (j.scope or "") == "provided" or "restructure: container" in note
                   else tr(lang, "unused") if unused and not m and name not in wired
                   else tr(lang, "coordinates known") if known else tr(lang, "coordinates unknown"))
+        row = row_for(gone, j.path)
+        if row is not None:
+            status = tr(lang, "removed, now {lib} from the repository", lib=md_cell_span(coordinates(row), 200))
         L.append(f"| `{_cell(j.path, 200)}` | {coords} | {len(j.provides or [])} | {used} | {wired_cell} | {status} |")
     L.append("")
     return L

@@ -438,8 +438,9 @@ HTTP 차단과 사내 부모 없음은 중단(exit 3)이다.
 | 3 | `Orchestrator._bean_java` | `sbmig/loop/orchestrator.py` | XML 빈 정의를 Java 설정으로 옮긴다. 보통 이관에서도 돈다: `beanjava.enabled`(기본 true), flow `full`, dry-run과 `stop_after`와 중단이 아님, 재구성이 만든 Application 클래스가 `@ImportResource`로 XML을 부를 때, 빌드가 통과했고 LLM을 쓸 수 있을 때다. 자세한 것은 [03 문서 12절](03-migration-framework.md#12-마무리-2-xml-빈-정의를-java-설정으로-옮기기). |
 | 4 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 9.1절. |
 | 5 | `Orchestrator._version_tidy` | `sbmig/loop/orchestrator.py` | 9.2절. |
-| 6 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 9.3절. |
-| 7 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 9.4절. |
+| 6 | `run` | `sbmig/loop/jar_cleanup_step.py` | 9.5절. |
+| 7 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 9.3절. |
+| 8 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 9.4절. |
 
 ### 9.1 지원 종료 라이브러리 마무리: `_library_completion`
 
@@ -530,6 +531,26 @@ KB에는 `eol-…` 케이스로 스크립트와 실적이 쌓인다.
 | 6 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 치워 둔 프로필의 모듈 목록을 위 규칙대로 마무리한다. |
 | 6.1 | `Orchestrator._remove_root_early` | `sbmig/loop/orchestrator.py` | 계획 전에 끝난 실행과 미리 보기 실행에서, 이번 실행이 만들었다고 기록한 루트 pom을 지우고 커밋한다. 저널 `aggregator_removed`에 `why`가 붙는다. |
 | 6.2 | `Orchestrator._early_root_line` | `sbmig/loop/orchestrator.py` | 접수의 인수인계 줄을 「루트 pom을 지웠고 목록을 원래대로 되돌렸다」로 바꾼다. |
+
+### 9.5 저장소에서 받는 라이브러리의 jar 파일 지우기: `jar_cleanup_step.run`
+
+언제 도는지: `layout.remove_bundled_jars`가 true(기본)이고, 분석이 프로젝트 안의 jar 파일을 찾았고, 최종 빌드가 통과했을 때. 레시피만 적용하는 프레임워크 실행에서도 돈다. 취약점 조치만 하는 실행에서는 돌지 않는다.
+하는 일: 빌드가 저장소에서 받는 라이브러리와 `groupId:artifactId`가 같은 jar 파일을 지우고 다시 빌드해, 결과 산출물에 그 라이브러리가 들어 있는지 확인한다. 확인하지 못한 것은 되돌린다.
+
+| 순서 | 함수 | 파일 | 하는 일 |
+|---|---|---|---|
+| 1 | `not_for` | `sbmig/loop/jar_cleanup_step.py` | 하지 않을 실행인지 본다. 그런 실행에는 기록을 남기지 않는다. |
+| 2 | `find_files` | `sbmig/restructure/jar_cleanup.py` | 분석이 찾은 jar를 지금 트리의 자리에서 찾는다. |
+| 3 | `never_reason` | `sbmig/restructure/jar_cleanup.py` | 후보가 아닌 이유를 정한다. 좌표를 모른다, system 의존성이 가리킨다, pom이 파일 이름을 적었다(주석은 세지 않는다), 웹 루트의 `WEB-INF` 밖에 있다, 시작 커밋에 없다. 로컬 저장소의 같은 버전 jar와 내용이 다르거나, 내용을 확인할 수 없는데 이름이 표준이 아닌 파일도 남긴다. |
+| 4 | `module_libs` | `sbmig/restructure/jar_cleanup.py` | Maven이 모듈마다 받는 라이브러리의 버전과 scope를 의존성 트리에서 읽는다. 읽지 못하면 상태가 `skipped`다. |
+| 5 | `plan` | `sbmig/restructure/jar_cleanup.py` | 지울 파일과 지울 `provided` scope를 정한다. |
+| 6 | `apply_scope_edits` | `sbmig/restructure/jar_cleanup.py` | 라이브러리를 선언한 모듈의 pom에서만 `provided`를 해제한다. 부모 pom, 관리 항목, 컨테이너 API는 건드리지 않는다. |
+| 7 | `failed` | `sbmig/restructure/jar_cleanup.py` | 다시 빌드한 산출물의 `WEB-INF/lib`나 `BOOT-INF/lib`에 라이브러리가 없는 파일을 고른다. 상관없는 산출물의 라이브러리 목록이 달라졌으면 거기서 빠진 파일과 scope를 고친 파일도 고른다. 고른 파일만 되돌리고 한 번 더 빌드한다. |
+| 8 | `record` | `sbmig/restructure/jar_cleanup.py` | `report.removed_jars`와 `logs/removed-jars.json`에 남길 기록을 만든다. 상태는 `done` / `nothing` / `unconfirmed` / `skipped` / `not-restored`. |
+| 9 | `drop_lines` | `sbmig/loop/jar_cleanup_step.py` | 앞 단계가 남긴 안내 줄에서 지운 파일의 이름을 뺀다. |
+
+쓰는 것: 저널 `bundled_jars_cleanup_remove`, `bundled_jars_cleanup`, `bundled_jars_cleanup_build`, 플래그 `bundled-jars-removed`, `bundled-jars-unconfirmed`, `bundled-jars-not-restored`. 되돌리지 못한 파일이 있을 때(`not-restored`)만 실행이 성공이 아니다.
+확인 빌드는 두 번까지다(label `jars1`, `jars2`). 모두 되돌렸으면 한 번 더 빌드해(label `jars-base`) 마지막 빌드가 결과 트리의 빌드가 되게 한다. 도중에 실행이 끊겨도 먼저 모두 되돌린다.
 
 ## 10. 마무리: `_finalize`
 

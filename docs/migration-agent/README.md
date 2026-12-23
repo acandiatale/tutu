@@ -374,6 +374,7 @@ flowchart TD
 - 루트 pom 은 사내 `base-parent`(`artifacts.parent`)를 상속하는 aggregator 이고, 필수 아티팩트 2개는 모든 루트 pom 에(`artifacts.mandatory_target: root`), 선택 아티팩트는 이미 쓸 때만 맞추거나 `when_present` 트리거로 추가합니다. `{name}` = 루트 artifactId.
 - 버전: as-is 부모가 관리하던 버전은 as-is effective pom 에서 이어 적고(Handover ⚠), 새 부모 체인이 관리하는 버전은 지우고, 체인을 덮는 as-is 버전 속성은 지웁니다. maven-compiler-plugin `<annotationProcessorPaths>`의 버전 없는 `<path>`는 관리되면 그대로 두고, 아니면 같은 pom의 의존성 버전, 버전 없는 의존성에 넣는 규칙의 버전(목표 Boot BOM, as-is 빌드), 다른 프로젝트 pom의 버전 하나 순으로 채우며, 모르면 비워 두고 메모를 남깁니다(`versions_pinned`, 저널의 `"section": "annotationProcessorPaths"`). 체인 사실은 effective-pom 캡처, 실패하면 저장소의 회사 부모 pom 에서 읽고, 관리 버전은 회사 부모마다 따로 둬 pom 마다 자기 부모의 것으로 판단합니다(루트 → base-parent, 모듈 → 역할 부모). pom 이 아닌 텍스트 파일(필터링 리소스 등)이 `${이름}` / `@이름@` 으로 쓰는 속성은 지우지 않습니다.
 - 동봉 jar(WEB-INF/lib 의 벤더 jar): 첫 빌드 전에 연결합니다(`layout.wire_bundled_jars`) — 좌표를 저장소가 주면 의존성, 아니면 `lib/` + `system`. 저장소가 답하지 않으면 그 jar 는 건드리지 않습니다("repository unreadable"). 목표 체인이 관리하는 g:a 의 옛 jar 는 붙이지 않습니다.
+- 저장소에서 받는 라이브러리의 jar 파일: 최종 빌드가 통과한 뒤에 지우고 다시 빌드해 확인합니다(`layout.remove_bundled_jars`). 확인하지 못하면 되돌립니다. 저장소에 없는 jar 는 그대로 둡니다.
 - 예전 레이아웃(`module/boot-jar` + `module/comp-jar`)은 `layout.*` 로 남아 있습니다. 규칙 하나하나: `agent-doc/06-company-rules-restructure.md`.
 
 ## 9. 실행 방식 — CLI, 웹, Job, 플릿

@@ -31,6 +31,7 @@ import os
 import posixpath
 import re
 import struct
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -1515,6 +1516,91 @@ def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
     if listing.budget_hit:
         idx.notes.append(f"the result entries read after {listing.budget_hit} was used up are listed by name only")
     return idx
+
+
+# ------------------------------------------------------------------ 산출물 안의 jar 목록
+@dataclass
+class JarEntry:
+    """산출물 안에 든 jar 하나의 자리와 내용 해시를 담는 클래스."""
+    path: str                 # 산출물 안 경로
+    sha256: str               # 내용을 읽지 못했으면 빈 값이다. 이때는 어떤 파일의 사본인지 알 수 없다
+    size: int
+    keys: tuple[str, ...] = ()   # jar의 pom.properties에 적힌 g:a. 비어 있으면 pom.properties가 없는 jar다
+
+
+@dataclass
+class ArtifactJars:
+    """산출물 하나와 그 안에 든 jar를 모두 담는 클래스."""
+    artifact: str             # 트리 기준 경로. EAR 안의 WAR면 "바깥!안"
+    module: str               # 산출물을 만든 모듈 폴더. 루트는 ""
+    deployable: bool          # WAR이거나 Spring Boot 실행 파일이면 True
+    jars: list[JarEntry] = field(default_factory=list)
+
+
+def artifact_jars(root: Path, modules: Iterable[ModuleInfo], caps: Caps,
+                  since: dict[str, float] | None = None) -> list[ArtifactJars]:
+    """모듈마다 마지막 빌드의 산출물을 열어 안에 든 jar를 모두 나열한다. jar 파일을 지워도 되는지 정할 때 쓴다.
+    모듈의 산출물을 읽지 못하거나 읽기 예산을 다 쓰면 ArchiveError를 던진다. 일부만 읽은 목록은 반환하지 않는다.
+    이름만 남기는 그 밖의 산출물은 열 수 없으면 건너뛴다.
+
+    Same choice of archives as `index_result` (`module_reads`, `since` = {target folder: start of its last build}) plus
+    the other archives directly in `target/` (a Boot executable with a classifier, an assembly). A WAR inside an EAR is
+    an artifact of its own, one level deep."""
+    out: list[ArtifactJars] = []
+
+    def started(mod: ModuleInfo) -> float | None:
+        owners = [k for k in since or {} if k in ("", ".") or mod.dir == k or mod.dir.startswith(k.rstrip("/") + "/")]
+        return since[max(owners, key=len)] if since and owners else None
+
+    for plan in module_reads(root, sorted(modules, key=lambda m: m.dir), caps, started):
+        for path in [*plan.files, *plan.others]:
+            name = _art_rel(root, plan.mod, path)
+            try:
+                with open(path, "rb") as fp, _open_zip(fp, os.fstat(fp.fileno()).st_size, caps, name) as zf:
+                    out += _jars_of(zf, name, plan.mod.dir, caps, depth=0)
+            except (ArchiveError, OSError) as e:
+                if path in plan.files or caps.exhausted():
+                    raise ArchiveError(f"{name}: {e}") from e
+                log.debug("packaging: %s not read: %s", name, e)
+    return out
+
+
+def _jars_of(zf: zipfile.ZipFile, name: str, module: str, caps: Caps, depth: int) -> list[ArtifactJars]:
+    """열린 산출물 하나에 든 jar를 읽는다. 바로 안에 든 WAR는 따로 떼어 자기 목록으로 만든다."""
+    reader = _Reader(caps)
+    names = zf.namelist()
+    art = ArtifactJars(name, module, name.lower().endswith(".war") or any(n.startswith("BOOT-INF/") for n in names))
+    out = [art]
+    for info in zf.infolist():
+        low = info.filename.lower()
+        if info.is_dir() or not low.endswith((".jar", ".war")):
+            continue
+        if low.endswith(".war"):
+            if depth == 0:
+                with tempfile.TemporaryFile() as tmp:
+                    copied = 0
+                    with zf.open(info) as src:
+                        while chunk := src.read(_CHUNK):
+                            copied += len(chunk)
+                            caps.spent += len(chunk)
+                            if copied > caps.archive_bytes or caps.exhausted():
+                                raise ArchiveError(f"{name}!{info.filename}: over the read limits")
+                            tmp.write(chunk)
+                    with _open_zip(tmp, copied, caps, f"{name}!{info.filename}") as inner:
+                        out += _jars_of(inner, f"{name}!{info.filename}", module, caps, depth=1)
+            continue
+        sha, _size, data = reader.read(zf, info, keep=True)
+        if reader.budget_hit:
+            raise ArchiveError(f"{name}: {reader.budget_hit} was used up")
+        keys: tuple[str, ...] = ()
+        if data is not None:
+            try:
+                with _open_zip(io.BytesIO(data), len(data), caps, info.filename) as inner_jar:
+                    keys = tuple(_pom_props_keys(inner_jar))
+            except ArchiveError as e:
+                log.debug("packaging: %s", e)
+        art.jars.append(JarEntry(info.filename, sha, info.file_size, keys))
+    return out
 
 
 # ------------------------------------------------------------------ 비교

@@ -255,6 +255,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
                         cfg=cfg).from_here
     assert not any("see that section" in x for x in h3)
     lines += h3
+    # v2.1z-ex: jar files removed after the final build
+    from .test_removed_jars_report import LINES as jar_lines
+    lines += jar_lines
     # v2 structure review: script changed files / critical not fixed / warnings / the cap line
     from .test_review_report import review_report
     lines += handover_mod.review_followups(review_report(script="ok"))

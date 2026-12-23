@@ -50,6 +50,14 @@ from .handover import (
     tr_reason,
 )
 from . import beanjava as bean_java
+from .removed_jars import (
+    CLEANUP_PREFIX,
+    SCOPE_DIFF_NOTE,
+    not_put_back_item_ko,
+    record as jar_cleanup,
+    removed_jars_ko,
+    scope_poms,
+)
 from .i18n import WEBXML_KIND_KO, code_span_parts, tr, tr_line
 from .markdown import (
     ABORT_PREFIX,
@@ -2382,7 +2390,8 @@ def conversion_lines(r: RunReport) -> list[str]:
     """``## 전환 내용``을 만든다. Java, Spring Boot, 부모 pom 표와 의존성 버전 표, 추가 / 제거한 의존성을 담는다.
     인수인계 데이터가 없거나 바뀐 것이 없으면 빈 목록을 반환한다."""
     h = r.handover
-    tidy = version_tidy_ko(r)
+    jars = removed_jars_ko(r)
+    tidy = version_tidy_ko(r) + jars
     if h is None:
         return ["## 전환 내용", ""] + tidy if tidy else []
     tops = []
@@ -2397,7 +2406,7 @@ def conversion_lines(r: RunReport) -> list[str]:
             tops.append((label, _cell(b, 60) if b else empty, _cell(a, 60) if a else empty))
     changes = [c for c in h.changes if c.kind != "parent" and not _same_change(c)]
     tidied = tidy_removed_keys(r)
-    tidy = version_tidy_ko(r, with_table=bool(changes))
+    tidy = version_tidy_ko(r, with_table=bool(changes)) + jars
     added = [x for x in (_dep_item(i) for i in h.added) if x]
     removed = [x for x in (_dep_item(i) for i in h.removed) if x]
     if not (tops or changes or added or removed):
@@ -3494,6 +3503,8 @@ def _items_before_stop(r: RunReport) -> list[str]:
             continue                              # 맨 앞의 XML 빈 설정 항목이 같은 내용을 말한다
         if line.startswith(PACKAGING_MISSING_PREFIX) and packaging_missing_item(r):
             continue                              # 맨 앞의 결과물에 빠진 파일 항목이 같은 내용을 말한다
+        if line.startswith(CLEANUP_PREFIX) and jar_cleanup(r) is not None:
+            continue                              # 「전환 내용」이나 맨 앞의 항목이 같은 내용을 말한다
         if line == conversion_chosen_skipped(r) and _chosen_skip_in_head(r, line):
             continue                              # 프레임워크 절의 첫 문장이 같은 내용을 말한다
         if line == FORCED_LINE and converted(r) and getattr(r.conversion, "forced", False):
@@ -3546,7 +3557,7 @@ def _items_before_stop(r: RunReport) -> list[str]:
         items = failed + webxml + ([conv] if conv else []) + dups + rest
     # 결과가 어느 빌드로도 확인되지 않았다는 항목은 결과 전체에 걸린다. 그래서 언제나 맨 앞에 둔다
     for unconfirmed in (bean_java.unconfirmed_item_ko(r), port_unconfirmed_item(r), completion_unconfirmed_item(r),
-                        version_tidy_unconfirmed_item(r)):
+                        version_tidy_unconfirmed_item(r), not_put_back_item_ko(r)):
         if unconfirmed:
             items = [unconfirmed] + items
     # 산출물 비교는 맞지 않으면 첫 항목, 하지 못했으면 마지막 항목이다. 둘 다 판정은 바꾸지 않는다
@@ -3687,16 +3698,22 @@ def code_change_lines(r: RunReport) -> list[str]:
         L += ["자동 변환으로 바뀐 내용은 양이 많아 여기에 싣지 않았습니다. 전체 변경은 `changes.patch`에서 볼 수 있습니다.", ""]
     if not total:
         return L
-    tidied = tidied_poms(r)
+    # 빌드 뒤의 두 단계가 고친 pom마다 diff에 붙일 설명이다
+    tidied = {p: [TIDY_DIFF_NOTE] for p in tidied_poms(r)}
+    for p in scope_poms(r):
+        tidied.setdefault(p, []).append(SCOPE_DIFF_NOTE)
     # 옮겨 쓰기 커밋의 파일은 따로 묶는다. 첫 목록의 개수는 나머지 파일만 센다
     ported = [c for c in changes if getattr(c, "by", "") == "port"]
     changes = [c for c in changes if getattr(c, "by", "") != "port"]
     total -= len(ported)
     if total > 0:
         lead = "자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일입니다."
-        if tidied & {c.path for c in changes}:
-            lead = ("자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일과, 최종 빌드가 성공한 뒤 버전 "
-                    "표기를 정리한 pom입니다.")
+        after = {n for c in changes for n in tidied.get(c.path, [])}
+        if after:
+            what = ("버전 표기를 정리하거나 `provided` 설정을 해제한" if len(after) > 1 else
+                    "버전 표기를 정리한" if TIDY_DIFF_NOTE in after else "`provided` 설정을 해제한")
+            lead = ("자동 변환 뒤 빌드 오류와 구조 점검에서 나온 문제를 해결하려고 수정한 파일과, 최종 빌드가 성공한 뒤 "
+                    f"{what} pom입니다.")
         L += [f"### 직접 수정한 파일 — {total}개", "",
               f"{lead} 아래 diff는 자동 변환 직후와 최종 결과를 비교한 것입니다.", ""]
         L += _change_file_lines(changes, total, tidied)
@@ -3713,16 +3730,16 @@ def code_change_lines(r: RunReport) -> list[str]:
     return L
 
 
-def _change_file_lines(changes: list, total: int, tidied: set) -> list[str]:
-    """수정한 파일 목록을 diff와 함께 만든다. diff가 없는 파일과 목록에 없는 파일은 표와 개수로 적는다."""
+def _change_file_lines(changes: list, total: int, tidied: dict[str, list[str]]) -> list[str]:
+    """수정한 파일 목록을 diff와 함께 만든다. diff가 없는 파일과 목록에 없는 파일은 표와 개수로 적는다.
+    ``tidied``는 빌드 뒤에 고친 pom의 경로마다 diff에 붙일 설명이다."""
     L: list[str] = []
     with_diff = [c for c in changes if (c.diff or "").strip()]
     without = [c for c in changes if not (c.diff or "").strip()]
     for c in with_diff:
         L += [f"#### {_change_head(c)}", ""]
         notes = [" ".join(n.split()) for n in c.notes if str(n).strip()]
-        if c.path in tidied:
-            notes.append(TIDY_DIFF_NOTE)
+        notes += tidied.get(c.path, [])
         if notes:
             L += [f"- {n}" for n in notes] + [""]
         reasons = [" ".join(x.split()) for x in c.reasons if str(x).strip()]

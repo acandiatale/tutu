@@ -783,11 +783,15 @@ def finalize_lines(orch: Any, report: Any, origins: dict[str, str] | None) -> No
         found = set((origins or {}).values())
         dropped = [m for m in rec.moved if origins is not None and str(m.get("target") or "") in gone
                    and str(m.get("source") or "") not in found]
-        places = nz.final_places([m for m in rec.moved if m not in dropped], origins)
+        # 저장소의 라이브러리로 바꾸고 지운 jar 파일도 찾지 못한 파일이 아니다. 업그레이드가 지운 파일과 섞어 세지 않는다
+        jars = set(getattr(orch, "_removed_jar_paths", None) or ())
+        removed = [m for m in rec.moved if m not in dropped and str(m.get("source") or "") not in found
+                   and {str(m.get("target") or ""), str(m.get("source") or "")} & jars]
+        places = nz.final_places([m for m in rec.moved if m not in dropped and m not in removed], origins)
         replaced_n = len(dropped)
         rec.result_places = dict(places[0]) if places is not None else {}
         report.layout_normalization = rec
-        lines = nz.record_lines(rec, places, replaced_n)
+        lines = nz.record_lines(rec, places, replaced_n, len(removed))
     except Exception as e:  # noqa: BLE001 - 문장을 만들지 못해도 실행은 끝난다
         log.warning("normalize: the hand-over lines could not be written: %s: %s", type(e).__name__, e)
         return

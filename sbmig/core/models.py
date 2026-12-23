@@ -2429,7 +2429,7 @@ class UpgradeInfo(BaseModel):
     from_version: str = ""                         # 올리기 전 프레임워크 버전. 읽지 못했으면 빈 문자열
     to_version: str = ""                           # 올린 뒤 프레임워크 버전
     boot_version: str = ""                         # 적용한 Spring Boot 버전
-    # 모듈마다 path(루트는 "."), web("true"/"false"), packaging을 둔다
+    # 모듈마다 path(루트는 "."), web("true"/"false"), packaging을 둔다. packaging은 업그레이드가 pom을 고친 뒤의 값이다
     modules: list[dict[str, str]] = Field(default_factory=list)
     commit: str = ""                               # 업그레이드 결과를 담은 커밋
     # 종류별 개수. 키는 sbmig.fwupgrade.model.COUNT_KEYS에 있다
@@ -2650,6 +2650,8 @@ class RunReport(BaseModel):
     # 모듈 밖 폴더의 파일을 모듈로 옮긴 결과. 대상이 없던 실행은 None이다
     layout_normalization: Optional[LayoutNormalization] = None
     version_tidy: Optional[VersionTidy] = None                          # 빌드 뒤 버전 정리
+    # 최종 빌드 뒤에 저장소의 라이브러리로 바꾸고 지운 jar 파일의 기록. logs/removed-jars.json과 같고, 하지 않은 실행은 None이다
+    removed_jars: Optional[dict[str, Any]] = None
     llm_usage: LLMUsage = Field(default_factory=LLMUsage)
     llm_usage_by_model: list[LLMUsage] = Field(default_factory=list)   # 수정, 에스컬레이션, 레시피 모델별 사용량
     llm_cost: Optional[LLMCost] = None                                  # llm.pricing으로 계산한 비용

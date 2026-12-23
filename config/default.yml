@@ -353,6 +353,12 @@ layout:
   #     컨테이너 API, 아무도 쓰지 않는 jar는 건드리지 않는다
   #   false: 미리 추가하지 않는다. 컴파일 오류가 났을 때 수정 루프의 사전 시도(LLM 없음)만 추가한다.
   wire_bundled_jars: true
+  # 최종 빌드가 통과한 뒤, 빌드가 같은 라이브러리(groupId:artifactId)를 저장소에서 받는 jar 파일을 프로젝트에서 지울지 여부.
+  #   true: 파일을 지우고 다시 빌드한다. 결과 WAR나 실행 파일에 저장소의 라이브러리가 들어 있어야 지운 채로 둔다.
+  #         그 라이브러리가 pom에 provided로 선언되어 있으면 provided를 지워 결과에 함께 패키징한다(컨테이너 API 제외).
+  #         다시 한 빌드로 확인하지 못하면 모두 되돌린다.
+  #   false: 지우지 않는다. 예전 jar 파일이 저장소의 라이브러리와 함께 결과에 남을 수 있다.
+  remove_bundled_jars: true
   # Spring Boot 프로젝트(MSA 포함)의 재구성 방식.
   #   in-place: 디렉토리는 그대로 두고 pom만 바꾼다(회사 규칙). 루트는 artifacts.parent,
   #             boot_module_pattern에 맞고 pom이 Boot 앱인 모듈은 boot_parent, 나머지는 comp_parent를 상속한다.

@@ -3143,3 +3143,19 @@ read only to edit it; where a pom must be read and is not understood, the step r
 | Known | The cause of the silent compile on the company PC is not known (the forked javac's output is not in the log). The upgrade's report shows the as-is packaging (`jar`) for a module it set to `war`. A WAR without a Maven descriptor that another build put below a jar module's `target/` is read as the module's. The raw log says "first error:" before the no-class fact |
 | Tests | whole suite |
 
+## Status — 2026-12-23, a jar file the build takes from the repository is removed (v2.1z-ex)
+
+The user: "이거 안쓰는 jar들은 다 지우자. pom에 명시가 된것들은." and "메이븐에서 끌어올 수 있는건 가져오고 못가져왔을때 jar 임포트
+쓰기로했자나! 파일은 안지우고! 이거 안지우니까 취약점 검토에 이 jar파일까지 끌려가서 … 못찾는건 그대로 임포트!!". No flow ever deleted
+a bundled jar file: the file was packaged beside the upgraded library and travelled with the result into the scan.
+
+| Part | State |
+|---|---|
+| Step | Done. After the final build passed, a jar file whose library the build resolves is removed, a rebuild confirms the result's artifacts hold the library where a container reads it, anything unconfirmed goes back. `layout.remove_bundled_jars` |
+| `provided` | Done. A declaration that was `provided` only because the file carried the library loses the scope (in-tree poms only, never a container API) |
+| Reports | Done. Both renderers, Korean patterns for every reason; a put-back that fails is its own state and attention flag |
+| Also | The upgrade's reports show a module's packaging after the upgrade (`war` for the jar-shaped company module) |
+| Fixture | `fw-upgrade-bundled-libs` |
+| Not built | Remediation-only runs; a content comparison; jars no build resolves; the original of a system-scope jar; an EAR's `lib/` |
+| Tests | whole suite |
+

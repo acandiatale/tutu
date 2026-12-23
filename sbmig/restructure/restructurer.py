@@ -569,6 +569,11 @@ class _Ctx:
         if text not in self.result.manual_followups:
             self.result.manual_followups.append(text)
 
+    def webinf_left_line(self, left: list[str], where: str) -> None:
+        """웹 루트를 옮긴 뒤 남은 파일의 인수인계 줄을 남긴다. 빌드 뒤에 파일을 지우면 줄을 고칠 수 있게 경로도 적어 둔다."""
+        self.followup(webinf_left_followup(left, where))
+        self.result.webinf_left.append((list(left), where))
+
     def commit(self, message: str) -> None:
         """중간 결과를 ``restructure: ...`` 메시지로 git 커밋한다.
         ``commit=False``면 커밋하지 않는다. git이 없거나 커밋이 실패해도 경고만 남기고 재구성은 계속한다."""
@@ -4044,7 +4049,7 @@ class Restructurer(LegacyContextMixin):
             if self._bundled_wiring_on(c):
                 c.webinf_left.append((left, where))
             else:
-                c.followup(webinf_left_followup(left, where))
+                c.webinf_left_line(left, where)
         if clash:
             c.followup(f"{len(clash)} web file(s) not moved to {front}: the target path was already taken "
                        f"({', '.join(clash[:3])}{' …' if len(clash) > 3 else ''}) — merge them by hand")
@@ -4121,7 +4126,7 @@ class Restructurer(LegacyContextMixin):
         for left, where in c.webinf_left:
             rest = [x for x in left if x not in wired_now]
             if rest:
-                c.followup(webinf_left_followup(rest, where))
+                c.webinf_left_line(rest, where)
         c.webinf_left = []
 
     def _wire_bundled_jars_inner(self, c: _Ctx, *, layout: bool) -> set[str]:

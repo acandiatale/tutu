@@ -16564,3 +16564,108 @@ or dependency that packs the folder the web module's build fills. One included s
 - The raw `why` of the packaging check (journal, `sbmig.log`, `report.json`) says "first error:" before the fact.
 - The framework upgrade's module row keeps the as-is packaging (`jar`) for a module it sets to `war`.
 
+## v2.1z-ex — a jar file the build takes from the repository is removed
+
+After the final build passed, a jar file of the project is removed when the result's build takes the same library
+(`groupId:artifactId`) from the repository and a rebuild confirms the result still holds it. Every other jar file stays
+as before. `layout.remove_bundled_jars` (default true); false gives the earlier tree, artifacts, logs and reports
+(`report.json` then only gains `"removed_jars": null`).
+
+### When and where
+- `jar_cleanup_step.run` (`sbmig/loop/jar_cleanup_step.py`) is called once by `Orchestrator.step_finish`, after the
+  version tidy and before the packaging comparison, the removal of a generated root pom, the report, the delivery and a
+  chained remediation. It never raises. The decisions are in `sbmig/restructure/jar_cleanup.py` (no Maven, no git).
+- It runs in every flow that edits the project (full migration in every layout, framework upgrade, framework `reduced`,
+  framework conversion) when the final build passed and the analysis listed bundled jars; never in a remediation-only
+  run. A run without bundled jars gets no Maven call and no record from it.
+
+### Which files
+- Candidates: the jar files the analysis listed, at their place in the tree now. Never a candidate, with a reason code:
+  `no-coordinates` (no `groupId:artifactId` from a trusted source), `system` (a `systemPath` of the tree resolves to
+  it, the wiring's copy in `<module>/lib/` included), `named-in-pom` (a pom names the file outside XML comments),
+  `web-content` (under a web root, outside `WEB-INF/`), `not-restorable` (not in the commit the step starts from).
+- What the build resolves comes from Maven's dependency tree per module, with the final build's targets, settings and
+  JDK. If it cannot be read the step changes nothing (state `skipped`).
+- A candidate goes when principle P can hold for it, otherwise it stays (`not-resolved`). A version difference between
+  the file and the resolved library does not keep the file; the record holds both versions. A file with a classifier
+  in its name matches only a resolved artifact with that classifier.
+- A file name is no proof that a file is the repository's artifact. When the local repository holds the jar the file
+  claims to be (its coordinates, its OWN version, the classifier of its name), equal bytes make it that artifact
+  whatever its name, and different bytes keep the file (`content-differs`: a patched jar, a classifier jar under
+  another name). When the local repository does not hold it, the file is a candidate only with the name
+  `<artifactId>-<version>.jar` or `<artifactId>.jar` (or `<artifactId>-<version>-<classifier>.jar` under the rule
+  above), or when the analysis proved the coordinates by content; any other name keeps it (`name-not-usual`).
+- The same bytes as files in several modules: an artifact is not a file's holder when the artifact's own module folder
+  holds another jar file with the same bytes. One module's file can go while another module's copy stays.
+
+### Principle P (what the rebuild confirms, read from the rebuilt artifacts)
+1. No artifact of the result holds a copy of a removed file.
+2. Every WAR or Boot executable that held the copy before holds the library from the repository in `WEB-INF/lib/` or
+   `BOOT-INF/lib/` (`WEB-INF/lib-provided/` alone is not enough).
+3. When no artifact held a copy but the upload path is under a `WEB-INF/lib/` folder, every deployable built from the
+   file's module or from a module depending on it holds the library as in 2 (no such deployable: every deployable).
+4. Otherwise it is enough that a module of the reactor resolves the library with scope compile, runtime or provided.
+
+### `provided`
+When P needs the library packaged and the build has it `provided`, the scope is edited only in the pom of the module
+that declares the library, in its own `<dependency>` element: `provided` there goes, and when a management entry would
+still make it `provided` the element gets an explicit `<scope>compile</scope>`. A management entry and a pom above the
+module are never edited. Never for a container API; a module that does not declare the library itself keeps the file
+(`provided-not-editable`), unless the library is `provided` only through a direct dependency whose scope is edited in
+that same pom for a removed file of its own. In the split layout the edited pom is the one of the module that declares
+the library (`*-back`).
+
+Guard: after the confirming build, every deployable artifact that no removed file needed must hold the same entry
+paths in its library folders as before the step. If one differs, the files whose bytes that artifact lost and the
+files with a scope edit go back with their edits (every file when the change cannot be tied to one). The `system` and
+`named-in-pom` checks compare file names ignoring case.
+
+### Apply, confirm, put back
+- One commit (`jars: files the build takes from the repository removed`), then the final build's command again (label
+  `jars1`). It passes and P holds: done, and that build is the run's final build. P fails for some files: those and
+  their scope edits go back (`not-confirmed`), one more build (`jars2`). Anything else: everything goes back byte for
+  byte, state `unconfirmed`, one more build (`jars-base`) so that the last build is one of the delivered tree, and the
+  run ends as it would have without the step (same success, exit code, `build=`). After a stop request the files go
+  back and no further build runs.
+- A put-back that fails is state `not-restored`: flag `bundled-jars-not-restored` in the attention list of
+  `SBMIG-RESULT`, the run is not a success, the record (`not_restored`), both reports and the journal name the files
+  and poms that are not back.
+- An interruption (Ctrl+C, any `BaseException`) while files are removed puts everything back, writes the record and
+  is raised again. A killed process (SIGTERM) delivers nothing; the journal event `bundled_jars_cleanup_remove`,
+  written when the files are removed, names them.
+- A confirming build that fails leaves one WARNING line in `sbmig.log` with its log file and first error line.
+- The fix loop, the error list and the KB never see these builds.
+
+### Record
+`logs/removed-jars.json` = `RunReport.removed_jars` (None = the step did not run):
+`{"state": "done" | "nothing" | "unconfirmed" | "skipped" | "not-restored", "why": "<sentence>", "removed": [{"path",
+"upload_path", "ga", "file_version", "version", "module", "artifacts", "scope_edit"}], "kept": [{"path", "ga", "why"}]}`,
+and `"not_restored": [<path>, …]` only in state `not-restored`. `kept` reasons beside the ones above: `not-confirmed`
+(put back after the rebuild), `not-tried` (state `skipped`). Flags `bundled-jars-removed`, `bundled-jars-unconfirmed`,
+`bundled-jars-not-restored`; journal `bundled_jars_cleanup_remove`, `bundled_jars_cleanup`,
+`bundled_jars_cleanup_build`. A hand-over line of an earlier step no longer names a removed
+file, and neither the normalisation's summary nor the packaging comparison calls a removed jar missing.
+
+### Reports
+Both renderers show the step unless its state is `nothing`: the `en` layout a Handover line and the bundled jars table
+(a removed file with the library and version the build takes instead); the Korean guide which files went and why, the
+scope edits, and for `unconfirmed` / `skipped` that nothing was removed and why; `not-restored` is the guide's first
+item. Sentences in `sbmig/report/removed_jars.py`, Korean patterns in `sbmig/report/i18n.py`.
+
+### Also in this increment
+The framework upgrade's module row (`UpgradeInfo.modules[].packaging`) holds the packaging after the upgrade, so both
+reports say `war` for a web module the upgrade changed from `jar`.
+
+### Fixture
+`fixtures/projects/fw-upgrade-bundled-libs`: a declared `provided` library with an older file, an undeclared library
+the repository has, a made-up jar the repository does not have, a servlet API copy.
+
+### Known
+- Content is compared only when the local repository holds the file's own version. Otherwise the name decides, so a
+  jar altered under its usual name at a version the build no longer takes is replaced by the repository's jar; the
+  report lists every removed file with both versions and asks for a check when they differ.
+- Lifting a `provided` scope also packages what that library brings.
+- When the build fails without the files, all of them go back: the step does not search for the one the build needs.
+- The original of a jar wired with system scope stays beside its copy; jars in an EAR's `lib/` are not looked at.
+- `logs/result-artifacts.json` labels a removed jar `replaced-by-upgrade` when the as-is listing held it as an entry.
+

@@ -2014,8 +2014,13 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     # 프로젝트 안의 부모 pom이 바뀐 모듈도 바뀐 것이다. 상속한 설정과 관리 버전이 달라진다
     edited = {e.path for e in res.edits}
     inherits = {m.dir for m in summary.modules if any(p in edited for p in tree.chain(m.pom)[1:])}
+    pom_of = {m.dir: m.pom for m in summary.modules}
     for row in res.modules:
         path = row.get("path")
+        # 웹 모듈의 packaging은 계획이 war로 바꿀 수 있다. 보고서가 결과와 같게 말하도록 계획이 쓴 pom에서 다시 읽는다
+        written = modules.parse_pom_bytes(st.writes.get(pom_of.get(path, ""), b""))
+        if written is not None:
+            row["packaging"] = modules.text(written, "packaging") or "jar"
         row["changed"] = "true" if path in touched or path in raised or path in inherits else "false"
         # 모듈 안의 파일을 실제로 바꾸는 편집이 있을 때만 true다. 부모 pom만 바뀐 모듈은 false다
         row["edited"] = "true" if path in touched else "false"

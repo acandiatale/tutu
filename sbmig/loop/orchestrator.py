@@ -55,7 +55,7 @@ from .blocked_registry import BlockedRegistry, default_locator
 from .budget import LoopBudget
 from .callee import takes_keyword
 from .components import LazyFixer, LazyScriptRunner, MissingComponentError, NullKnowledgeBase, lazy_attr
-from . import framework_floor_step
+from . import framework_floor_step, jar_cleanup_step
 from .convert import parse_framework_mode
 from .entries import REVIEW_L2, CaseScripts, RunErrors
 from .fixloop import NOTES_LOGGED, BuildFixLoop, _restore_build_byproducts, _status_paths, refine_build
@@ -910,6 +910,8 @@ class Orchestrator:
         self._javax_prefetched = False
         self._javax_prefetch = None
         self._tidy_unconfirmed = False            # 빌드 뒤 버전 정리가 pom을 되돌리지 못했는지
+        self._jars_unconfirmed = False            # jar 정리가 지운 파일을 되돌리지 못했는지
+        self._removed_jar_paths: set[str] = set()   # jar 정리가 지운 파일의 경로(지금 트리와 올린 프로젝트)
         self._recipes_missing = ""                # 레시피가 돌지 않은 이유. 업그레이드 단계가 본다
         self._recipes_applied: list[str] = []       # 성공한 OpenRewrite 실행이 적용한 레시피 id. 건너뜀 문장이 쓴다
         t0 = self.clock()
@@ -1081,7 +1083,8 @@ class Orchestrator:
             and not self._verify_missing() and not getattr(self, "_tidy_unconfirmed", False) \
             and not getattr(self, "_completion_unconfirmed", False) \
             and not getattr(self, "_port_unconfirmed", False) \
-            and not getattr(self, "_bean_java_unconfirmed", False)
+            and not getattr(self, "_bean_java_unconfirmed", False) \
+            and not getattr(self, "_jars_unconfirmed", False)
 
     @property
     def conversion_failed(self) -> bool:
@@ -4053,6 +4056,8 @@ class Orchestrator:
         self._library_completion(report, stop_after)
         # 버전 정리는 루트에서 Maven을 실행하므로 임시 루트 pom을 지우기 전에 한다
         self._version_tidy(report, stop_after)
+        # 저장소에서 받는 라이브러리의 jar 파일을 지우고 다시 빌드한다. 산출물 비교가 그 빌드의 산출물을 본다
+        jar_cleanup_step.run(self, report, stop_after)
         # 산출물 비교는 마지막 빌드 뒤, 임시 루트 pom을 지우기 전에 한다
         self._packaging_compare(report)
         self._end_generated_root(report)          # 임시 루트 pom을 판단한 뒤 치워 둔 프로필 모듈 목록을 마무리한다
@@ -4330,20 +4335,9 @@ class Orchestrator:
         profile module the build does not activate is then not printed and the tree reads as unknown (the safe
         direction, no reading of profile activation). The candidates are matched here."""
         from sbmig.build import deptree
-        from .fixloop import build_target_args
-        targets: list[tuple[Optional[str], bool]] = []
-        for st in self._verify_steps():
-            t = (st.target or "").strip().strip("/")
-            if not t or t == ".":
-                item: tuple[Optional[str], bool] = (None, False)
-            else:
-                module, _extra = build_target_args(self.profile, t)
-                item = (t, module is not None)        # 루트 reactor가 나열하지 않는 대상은 그 pom만으로 묻는다
-            if item not in targets:
-                targets.append(item)
         key_of, modules_of = self._reactor_modules()
         found: dict[str, str] = {}
-        for module, standalone in targets or [(None, False)]:
+        for module, standalone in self._tree_targets():
             roots, why = deptree.dependency_tree_status(self.ws, self.cfg, module, (), standalone=standalone)
             if why:
                 return None, why
@@ -4366,6 +4360,21 @@ class Orchestrator:
                 chain = " -> ".join(n.gav.coordinates for n in path[1:])
                 found[leaf] = chain if len(path) > 2 else f"{chain} (declared directly)"
         return found, ""
+
+    def _tree_targets(self) -> list[tuple[Optional[str], bool]]:
+        """최종 빌드의 대상을 ``dependency:tree``에 넘길 (모듈, 그 pom만으로 묻는지) 목록으로 반환한다. 모듈이 None이면 루트다."""
+        from .fixloop import build_target_args
+        targets: list[tuple[Optional[str], bool]] = []
+        for st in self._verify_steps():
+            t = (st.target or "").strip().strip("/")
+            if not t or t == ".":
+                item: tuple[Optional[str], bool] = (None, False)
+            else:
+                module, _extra = build_target_args(self.profile, t)
+                item = (t, module is not None)        # 루트 reactor가 나열하지 않는 대상은 그 pom만으로 묻는다
+            if item not in targets:
+                targets.append(item)
+        return targets or [(None, False)]
 
     def _reactor_modules(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         """트리의 pom마다 (g:a, 그 pom이 나열한 모듈 pom 경로)를 모은다. 프로필의 ``<modules>``도 활성 여부와 상관없이 넣는다."""
@@ -6452,7 +6461,8 @@ class Orchestrator:
                              evidence=list(rec.evidence), final_files=final_files, found_by=found_by,
                              accounted=dict(getattr(self, "_bean_java_accounted", None) or {}) or None,
                              web_xml_replaced=pk.upgrade_replaced_web_xml(getattr(report, "upgrade", None)),
-                             replaced_files=pk.upgrade_replaced_files(getattr(report, "upgrade", None)))
+                             replaced_files=pk.upgrade_replaced_files(getattr(report, "upgrade", None))
+                             | frozenset(getattr(self, "_removed_jar_paths", ())))
             notes = list(out.notes) + ([origin_note] if origin_note else [])
             out = out.model_copy(update={"asis_adjustments": list(rec.asis_adjustments), "asis_jdk": rec.asis_jdk,
                                          "asis_from": rec.asis_from, "migration_jdk": rec.migration_jdk,

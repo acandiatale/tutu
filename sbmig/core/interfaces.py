@@ -207,6 +207,8 @@ class RestructureResult(BaseModel):
     # skipped = {path, why}, why in superseded | container | unused | declared | skip.
     jars_wired: list[dict[str, Any]] = Field(default_factory=list)
     jars_skipped: list[dict[str, Any]] = Field(default_factory=list)
+    # 웹 루트를 옮긴 뒤 남은 파일의 인수인계 줄마다 (줄이 말하는 파일 경로, 위치). 같은 실행 안에서 줄을 고칠 때만 쓴다
+    webinf_left: list[tuple[list[str], str]] = Field(default_factory=list, exclude=True)
     # 새 부모로 옮기면서 버전이 빠진 의존성 중 as-is 빌드의 버전을 넣은 것과, as-is 빌드도 버전을 몰라 비워 둔 것
     # Formats: "g:a: <version> ← as-is <managed by g:a:v | declared> (<pom>)" / "g:a (<pom>)" (one follow-up
     # each).

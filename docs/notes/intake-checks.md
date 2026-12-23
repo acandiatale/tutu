@@ -86,6 +86,24 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   that decides whether to replace somebody's binary must fail towards "leave it as it is". And the PM's own
   rule "a letter directly before the dot" made `commons-lang3.3.12.0.jar` unreadable: run a rule over real
   names before writing it into a fix list.
+- **Follow-up 2026-12-23 (v2.1z-ex): the jar FILE goes when the build takes the library from the repository.**
+  The user: what Maven can bring is used from the repository and its file is deleted, what it cannot find is
+  imported as it is; files that stay are packaged beside the upgraded library and reach the vulnerability scan.
+  No flow deleted a bundled file before. The rule is not written per verdict or per pom form: after the final
+  build passed, `sbmig/loop/jar_cleanup_step.py` asks Maven what each module resolves, removes the files with the
+  same `groupId:artifactId`, rebuilds, and reads the rebuilt artifacts (the library once, in `WEB-INF/lib` or
+  `BOOT-INF/lib`); what is not confirmed goes back, and a put-back that fails is the only case that changes the
+  run's success. A pom that declares such a library `provided` did so because the file carried it: the scope goes
+  with the file, or an external Tomcat loses the library (`lib-provided`). This entry's "only when every entry is
+  equal" still decides which COORDINATES a hand-named jar gets. The review (a new agent that ran it) found what
+  the contract had not thought of: Ctrl+C during the confirming build delivered the tree without the files as a
+  success (the step caught `Exception` only); a classifier jar saved under another name went as the plain
+  artifact and took its native library with it; a scope edit in a shared management entry changed another
+  module's WAR. So: every interruption puts back first; a name is no proof (bytes are compared with the local
+  repository's jar of the file's own version, and without that only the usual name counts); a scope is edited
+  only in the declaring module's pom, and artifacts no removed file needed must keep their library lists.
+  Before changing it: a file a pom names, a file served from the web root, a file whose put-back is impossible
+  and a library resolved only for tests never go. `docs/INTERFACES.md` "v2.1z-ex".
 
 ### A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15, v2.1z-ee).
 - **A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15,

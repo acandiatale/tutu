@@ -139,7 +139,7 @@ review", fix attempts as `script:<case>:v<N>`; `ko`, the company setting: the re
 `errors.md` / `errors.jsonl` in the run dir and the KB (`errors.jsonl`, `cases.md`, `cases/<case_id>/`). `SBMIG-RESULT … review=<verdict>` is the line operators retype.
 
 ## Status and known follow-ups
-The status of 2026-10-27 (v2 steps 0 to 5) and the known follow-ups the user decides are in
+The status of 2026-10-27 (v2 steps 0 to 5) and the follow-ups the user decides are in
 docs/notes/status-and-follow-ups.md.
 
 ## How to work here
@@ -196,8 +196,8 @@ docs/notes/status-and-follow-ups.md.
 - **First real cluster projects, 2026-11-19 (v2.1z-ax / ay / az)**: a step that fails and lets the run go on owns a flag and a first report line; decode a pom with `pom_encoding` before any XML parser
 
 ### Intake refusals and bundled jars (`sbmig/analyze/struts1.py`, `sbmig/analyze/jar_coords.py`, `sbmig/core/urls.py`): read docs/notes/intake-checks.md first
-- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).**: the check runs at intake before any Maven call; evidence is content, not names; scanners stay linear and confined; order ADF, build tool, Struts 1
-- **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it is the same jar (2026-12-03, v2.1z-de).**: a name that has a version keeps today's answer; a repository jar replaces a bundled one only when every entry is equal; jar names go to no public service unasked
+- **A Struts 1 project is refused at intake (2026-12-03, v2.1z-cz).**: the check runs before any Maven call; evidence is content, not names; scanners stay linear and confined; order ADF, build tool, Struts 1
+- **A bundled jar with a hand-made file name is found in the repository by its name, and taken only when it is the same jar (2026-12-03, v2.1z-de).**: a versioned name keeps today's answer; a repository jar replaces a bundled one only when every entry is equal; jar names go to no public service unasked; a jar file goes only after a rebuild holds its library
 - **A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15, v2.1z-ee).**: a registration or mappings alone stay traces; "cannot tell" is never traces; each why-sentence fits both ways
 
 ### Libraries, versions and the Boot target (`sbmig/loop/completion.py`, `sbmig/restructure/version_tidy.py`, `sbmig/build/target_boot.py`, `sbmig/report/libversion.py`, `knowledge/libraries/**`): read docs/notes/libraries-and-versions.md first
@@ -274,6 +274,6 @@ docs/notes/status-and-follow-ups.md.
 ## Keeping this file short
 A new increment's note goes into its topic file under `docs/notes/` (under `### <bold title>`, a new file only for a
 new area, listed in `docs/notes/README.md`); this file gets at most ONE index line for it, in the subsection of that
-file. Nothing else is added here. The size limit (40,000 bytes) and the index are checked by
+file. The size limit (40,000 bytes) and the index are checked by
 `tests/docs/test_claude_notes.py`; when the limit is reached, shorten older index lines, never raise the limit.
 A brief for an implementer names the notes file of the area it touches.
