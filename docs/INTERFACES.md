@@ -16889,3 +16889,37 @@ sentence of the "agent" is fixed text of the page, filled with what the server s
   right; the steps as a list that folds to 「완료한 단계 N개」 when the run is over; 「중단」 inside the attach box
   while a run is going (the box still takes another project's ZIP). Text pairs are at least 4.5:1 in both themes
   (`tests/web/test_chat_page.py`). Behaviour, sentences and calls are unchanged.
+
+## v2.1z-ff — a javax library behind a generated registration is recognised by its class, not by the compiler's wording
+
+A framework-upgrade run at the company ended with a filter bean of the generated `WebXmlRegistrations` commented out
+and a note saying no Jakarta build was found, while the repository held one a version up and the run's journal had no
+`library_lookup` at all. Everything the fix loop does for a javax library started only when an error's text held
+`javax.`. With `javax.servlet-api` on the compile classpath javac loads the old API and reports only
+`cannot infer type arguments for FilterRegistrationBean<>`: no `javax.` anywhere, no symbol, no location.
+
+- **The rule** (`BuildFixLoop._javax_case`, `sbmig/loop/fixloop.py`): a case is a javax-library case when an error's
+  text holds `javax.` (as before) or when class evidence says so: the error lies in the generated registrations file,
+  a class on the failing line is provided by a library jar (declared dependency, bundled jar, the module classpath
+  once per run; project classes and Spring Boot's own registration types are left out), and that class file refers to
+  `javax/servlet/` (`_registration_library`). Evidence is the class, never a message pattern or a library name.
+- **What follows is what a `javax.`-worded case already got**: journal `library_mapped`, the repository search
+  (`library_lookup`), the zero-LLM pre-try `sbmig-jakarta` (`jakarta_try`), the Dependency versions lines and the
+  registration facts. With a verified Jakarta build (the company shape: same coordinates, a higher version) the
+  declaration is swapped with no LLM call and the bean stays registered.
+- **The LLM is never told to claim a search that did not happen** (`knowledge/notes/servlet-to-boot.md`): the
+  marker's reason is only what the Dependency versions section says. No line about the library there = `the library
+  behind this class was not identified`, nothing about repositories. For a case of the new rule with the lookup off
+  or unavailable, sbmig's own line and marker say it asked no repository.
+- **Unchanged**: a case whose text holds `javax.`, an error outside the generated registrations file, a project
+  class, a project without such a registration (prompts, journal and tries compared on nine shapes before and after).
+  The block policy is untouched: a case of the new rule keeps the ordinary try limits. In a reduced-scope framework
+  run a framework artifact found this way is blocked without an LLM call, as a `javax.`-worded one is.
+- **Known**: (1) a javax LISTENER compiles when `javax.servlet-api` is on the classpath
+  (`ServletListenerRegistrationBean` takes any `java.util.EventListener`), so no build error ever shows it: not
+  handled here. (2) The older `javax.`-worded path still words its line "found in the repositories sbmig asked (no
+  repository lookup)" when the lookup is off. (3) One case maps one library: of two javax libraries on the failing
+  lines of one case, only the first is searched in that case. (4) Not verified: a whole `sbmig run`, a real model
+  reading the changed note, starting the migrated application.
+- No fixture project: the real-Maven case is the integration test of `tests/loop/test_registration_javax_case.py`,
+  which compiles its two small library builds (1.0 on `javax.servlet`, 1.1 on `jakarta.servlet`) itself.

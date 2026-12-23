@@ -10,6 +10,8 @@
 
 재구성은 web.xml의 등록을 생성 클래스 `WebXmlRegistrations`에 `new FilterRegistrationBean<>(new a.b.C())`처럼 전체 이름으로 쓴다.
 그 라이브러리가 아직 `javax.servlet`이면 빌드 오류는 `cannot access javax.servlet.Filter`라서 javac 문구에 라이브러리 이름이 없다.
+프로젝트 classpath에 `javax.servlet-api`가 있으면 오류가 `cannot infer type arguments for FilterRegistrationBean<>`뿐이라 문구에 `javax`도 없다.
+이때는 생성 클래스의 오류 줄이 만드는 라이브러리 클래스의 class 파일이 `javax/servlet/`을 참조하는지로 같은 경우임을 안다(`BuildFixLoop._javax_case`).
 
 - 이런 오류는 오류 줄의 클래스(전체 이름, 또는 import로 풀리는 이름)로 라이브러리를 찾는다(`sbmig/build/class_provider.py`,
   `BuildFixLoop._line_class_library`). 이름으로 빼는 것은 `java.`, `javax.`, `jakarta.`뿐이다. 오류가 javax 타입을 말하면

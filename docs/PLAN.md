@@ -3264,3 +3264,21 @@ The business team expected "a chat page like the chat services". The user: "왼�
 | Not verified | The real SSO answer's name item; Job mode; a real remediation in the chat |
 | Follow-up (named, not ordered) | A bound on nested pom properties in the run's own pom reader; coming back to `/temp` after the SSO login |
 | Tests | `tests/web`, `tests/deploy`, `tests/docs`; the whole suite after the push |
+
+## Status — 2026-12-23, a javax library behind a generated registration is recognised by its class (v2.1z-ff)
+
+A company framework-upgrade run commented a filter bean out and wrote "no jakarta build found", and the check of its
+journal printed nothing: it had searched no repository. The user: "빌드 돌리면 어느걸 참조하는지가 안나오겠지..?
+`cannot infer type arguments for FilterRegistrationBean<>`만 나오네".
+
+| Item | State |
+|---|---|
+| Cause | The javax handling started only on the text `javax.`; with `javax.servlet-api` on the classpath javac says only `cannot infer type arguments for FilterRegistrationBean<>` |
+| Rule | Done. `_javax_case`: `javax.` in the text, or an error in the generated registrations file whose line creates a library class that refers to `javax/servlet/` |
+| Result | Done. The same search and zero-LLM swap as a `javax.`-worded case; on real Maven 1.0 to 1.1 with 0 LLM calls, the bean stays, the rebuild passes |
+| Note for the LLM | Done. The marker's reason is only what the Dependency versions section says; nothing about repositories when no search ran |
+| Unchanged cases | Nine older shapes give identical prompts, journal and tries before and after |
+| Fixture | None: the integration test builds its own two library jars |
+| Not verified | A whole `sbmig run`; a real model reading the changed note; starting the migrated application |
+| Follow-up (named, not ordered) | A javax listener that compiles and is never seen by the fix loop; the older path's "(no repository lookup)" wording; two javax libraries in one case |
+| Tests | `tests/loop` (one timing test fails under machine load, also on the untouched tree), `tests/triage`, `tests/fix`, `tests/docs` |

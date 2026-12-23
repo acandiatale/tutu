@@ -318,8 +318,12 @@ def test_the_note_asks_for_what_is_known_not_javax_only(repo_root):
     body = (repo_root / "knowledge/notes/servlet-to-boot.md").read_text(encoding="utf-8")
     section = body.split("## fix-loop: generated WebXmlRegistrations", 1)[1].split("\n## ", 1)[0]
     assert "cannot access javax.servlet.<T>" in section.replace("\n  ", " ")
-    assert "no jakarta build of <g:a>\n  found in the repositories sbmig asked" in section
-    assert ": javax-only library`" not in section and 'never call the library "javax-only"' in section
+    flat = " ".join(section.split())
+    assert "it says no jakarta build of `<g:a>` was found: `no jakarta build of <g:a> found in the repositories sbmig " \
+           "asked`" in flat
+    # the section is silent about the library: no claim about a search (docs/INTERFACES.md "v2.1z-ff")
+    assert "it says nothing about the library: `the library behind this class was not identified`" in flat
+    assert ": javax-only library`" not in section and 'Never call the library "javax-only"' in flat
 
 
 RENAMED = {   # the recorded method renamed AND the filter made outside any @Bean method: not provable either way

@@ -1713,7 +1713,11 @@ class BuildFixLoop:
         elif reason == BlockReason.NEEDS_OWNER:
             # javax 라이브러리 거절이나 없는 아티팩트 케이스도 인수인계 표에 그 라이브러리가 남도록 한다
             artifact = next((e.artifact for e in errs if e.artifact is not None), None)
-            if artifact is None and _mentions_javax(errs):
+            reg = self._registration_library(c, errs) if artifact is None else None
+            if reg is not None:
+                artifact, owner = reg[0], reg[1]
+                notes = [f"library of {owner}: {artifact.coordinates} ({reg[2]})"]
+            elif artifact is None and _mentions_javax(errs):
                 owner, required, found = self._classpath_hints(errs, owner, required, found)
                 line_hit = self._line_class_library(errs, c.module or target) if owner is None else None
                 if line_hit is not None:
@@ -1758,7 +1762,7 @@ class BuildFixLoop:
             item.suggestion = framework_owner_suggestion(fw.coordinates if fw.version else fw.key, item.required_type)
             if item.artifact is None or is_javax_api_artifact(item.artifact):
                 item.artifact = fw                       # 마지막 fill_via 단계는 이 항목을 건드리지 않는다
-        if fw is None and reason in (BlockReason.EXTERNAL_JAVAX_API, BlockReason.NEEDS_OWNER) and _mentions_javax(errs):
+        if fw is None and reason in (BlockReason.EXTERNAL_JAVAX_API, BlockReason.NEEDS_OWNER) and self._javax_case(c, errs):
             # 어디를 찾아봤는지 볼 수 있도록 탐색 기록을 조치 방법 뒤에 붙이고 메모에도 남긴다
             # 의존성을 찾지 못한 클래스는 찾지 못했다고 함께 기록한다
             evidence = self._jakarta_evidence(c, owner, artifact)
@@ -4120,7 +4124,7 @@ class BuildFixLoop:
 
         Facts: `_version_facts` (the errors' artifacts and the libraries `_case_libraries` locates on the
         classpath), `_chain_property_facts`, `_package_facts`, `_resources_facts`. Repository lines:
-        `RepositoryLookup.candidates` -> `hint_lines`, only when an error names `javax.` or the library is in
+        `RepositoryLookup.candidates` -> `hint_lines`, only for a javax case (`_javax_case`) or a library in
         the javax table."""
         libs: list[GAV] = []
         try:
@@ -4131,7 +4135,7 @@ class BuildFixLoop:
             self._resources_facts(c) + self._registration_facts(c, libs)
         try:
             out: list[str] = list(facts)
-            javax_case = _mentions_javax(c.errors)
+            javax_case = self._javax_case(c)
             listed: list[str] = []
             for gav in libs:
                 if self._is_framework_key(gav.key):
@@ -4167,7 +4171,7 @@ class BuildFixLoop:
         build exists (then the pre-try swaps it). Contract: `docs/INTERFACES.md` "v2.1z-dd"."""
         try:
             from sbmig.restructure.webxml_registrations import CLASS_NAME
-            if not libs or not _mentions_javax(c.errors) or not any(
+            if not libs or not self._javax_case(c) or not any(
                     _norm_path(e.file or "").endswith(f"/{CLASS_NAME}.java") for e in c.errors):
                 return []
             lib = libs[0]
@@ -4178,6 +4182,14 @@ class BuildFixLoop:
             d = self._discover(lib.key, lib.version) if self._jakarta_enabled() else None
             if d is not None and d.best() is not None:
                 return []
+            if not _mentions_javax(c.errors) and (d is None or d.off or not (d.searched or d.probed)):
+                # 저장소를 조회하지 않았다. 찾아봤지만 없었다고 쓰지 않는다
+                return [f"the generated WebXmlRegistrations registers `{owner}` from {lib.coordinates} "
+                        f"({known[owner][1]}), which is built on javax.servlet; sbmig asked no repository for a jakarta "
+                        f"build of {lib.key}",
+                        "comment line for that bean: `// MIGRATION-TODO web.xml <filter|servlet|listener> <name> "
+                        f"(<class>, <url patterns>): {lib.key} is built on javax.servlet; sbmig asked no repository "
+                        "for a jakarta build`"]
             searched = d.searched_text() if d is not None else "no repository lookup"
             entry = table_entry(lib.key, self.cfg)
             since = str(getattr(entry, "jakarta_since", "") or "") if entry is not None else ""
@@ -4231,9 +4243,11 @@ class BuildFixLoop:
             found.setdefault(a.key, a)
             if len(found) >= cap:
                 return list(found.values())
-        if not found and _mentions_javax(c.errors):
-            # javac가 javax 타입만 말하는 오류다. 오류 줄의 클래스를 제공하는 라이브러리를 먼저 찾는다
-            hit = self._line_class_library(list(c.errors), self._lib_module(c))
+        if not found:
+            # javac가 javax 타입만 말하거나, 등록 클래스의 오류라 라이브러리를 말하지 않는다
+            # 오류 줄의 클래스를 제공하는 라이브러리를 먼저 찾는다
+            hit = self._line_class_library(list(c.errors), self._lib_module(c)) if _mentions_javax(c.errors) \
+                else self._registration_library(c)
             if hit is not None:
                 g, owner, how = hit
                 self._javax_owner[c.id] = owner
@@ -4419,9 +4433,16 @@ class BuildFixLoop:
             log.debug("library_lookup journal for %s failed: %s: %s", key, type(e).__name__, e)
 
     def _javax_cluster(self, c: ErrorCluster) -> Any:
-        """케이스가 ``external_javax_api``로 분류되면 그 ``BlockedCandidate``를, 아니면 None을 반환한다."""
+        """케이스가 ``external_javax_api``로 분류되면 그 ``BlockedCandidate``를, 아니면 None을 반환한다.
+        오류 문구에 ``javax.``가 없으면 등록 클래스의 근거(``_registration_library``)로 후보를 만든다."""
         if not _mentions_javax(c.errors):
-            return None
+            reg = self._registration_library(c)
+            if reg is None:
+                return None
+            from sbmig.triage.blocked import BlockedCandidate
+            return BlockedCandidate(reason=BlockReason.EXTERNAL_JAVAX_API, owner_class=reg[1], owner_classes=[reg[1]],
+                                    evidence=[f"{reg[1]} of {reg[0].coordinates} refers to javax.servlet ({reg[2]})"],
+                                    errors=_registration_errors(c.errors))
         try:
             from sbmig.triage.blocked import classify_blocked
             cand = classify_blocked(c, self.profile, self.cfg, ws=self.ws)
@@ -4611,8 +4632,7 @@ class BuildFixLoop:
         `FilterRegistrationBean` beside a javax-era filter never wins. Cached per error keys and HEAD. Contract:
         `docs/INTERFACES.md` "v2.1z-dd"."""
         try:
-            from sbmig.build.class_provider import (MAX_SOURCE_BYTES, bundled_provider, classpath_provider,
-                                                    declared_provider, is_api_class, line_classes,
+            from sbmig.build.class_provider import (MAX_SOURCE_BYTES, is_api_class, line_classes,
                                                     missing_javax_packages)
             from sbmig.build.classpath import owner_fqcn
             from sbmig.triage.blocked import is_project_class
@@ -4654,13 +4674,26 @@ class BuildFixLoop:
         if not classes:
             return None
         refers = tuple(missing_javax_packages("\n".join(f"{e.message}\n{e.raw or ''}" for e in todo)))
+        hit = self._class_library(classes, refers, module, self._declared_with_versions())
+        if hit is not None and is_in_house(hit[0], self.cfg):
+            hit = None
+        cache[ck] = hit
+        if hit is not None:
+            self.__dict__.setdefault("line_class_libraries", {})[hit[1]] = (hit[0], hit[2])
+            log.info("오류 줄의 클래스로 라이브러리 확인: %s → %s (%s)", hit[1], hit[0].coordinates, hit[2])
+        return hit
+
+    def _class_library(self, classes: list[str], refers: tuple[bytes, ...], module: Optional[str],
+                       deps: list[GAV]) -> Optional[tuple[GAV, str, str]]:
+        """클래스 목록에서 처음으로 찾은 (라이브러리 좌표, 클래스, 찾은 방법)을 반환한다. 없으면 None이다.
+        선언된 의존성의 jar, 번들 jar, classpath 순서로 본다. ``refers``가 있으면 class 파일이 그 패키지를 참조해야 한다."""
+        from sbmig.build.class_provider import bundled_provider, classpath_provider, declared_provider
         hit: Optional[tuple[GAV, str, str]] = None
         try:
             from sbmig.build.mvn import local_repo_path
             repo: Optional[Path] = local_repo_path(self.cfg)
         except Exception:  # noqa: BLE001
             repo = None
-        deps = self._declared_with_versions()
         for fq in classes:
             g = declared_provider(repo, deps, fq, refers)
             if g is not None:
@@ -4682,12 +4715,74 @@ class BuildFixLoop:
                 if g is not None:
                     hit = (g, fq, "module classpath")
                     break
-        if hit is not None and is_in_house(hit[0], self.cfg):
-            hit = None
-        cache[ck] = hit
+        return hit
+
+    def _javax_case(self, c: ErrorCluster, errs: Optional[list[BuildError]] = None) -> bool:
+        """javax 라이브러리 케이스면 True를 반환한다. 저장소 탐색과 jakarta 빌드 교체는 이런 케이스에만 한다.
+        오류 문구에 ``javax.``가 있거나, 생성한 등록 클래스의 오류 줄이 만드는 라이브러리 클래스가 javax.servlet을
+        참조할 때다."""
+        return _mentions_javax(c.errors if errs is None else errs) or self._registration_library(c, errs) is not None
+
+    def _registration_library(self, c: ErrorCluster, errs: Optional[list[BuildError]] = None
+                              ) -> Optional[tuple[GAV, str, str]]:
+        """생성한 WebXmlRegistrations의 오류 줄이 쓰는 javax.servlet 라이브러리의 (좌표, 클래스, 찾은 방법)을 반환한다.
+        javax.servlet-api가 classpath에 있으면 javac는 타입 추론 실패만 말한다. 그래서 문구가 아니라 class 파일을 본다.
+        아래 경우는 None이다. 예외를 던지지 않는다.
+        - 오류 문구에 이미 ``javax.``가 있다. 이때는 기존 방법이 처리한다
+        - 등록 클래스의 오류가 아니거나, 그 줄에 프로젝트 클래스만 있다
+        - 클래스를 제공하는 jar가 없거나 class 파일이 javax.servlet을 참조하지 않는다. 저널에 ``library_unmapped``를 남긴다
+
+        Evidence is the class file (`class_refers`), never the message or a library name. An in-house library counts:
+        the lookup by `javax.` text reaches it through `_javax_libraries`. The jars are read once per set of line
+        classes and declared dependencies. Contract: `docs/INTERFACES.md` "v2.1z-ff"."""
+        errors = c.errors if errs is None else errs
+        try:
+            todo = _registration_errors(errors)[:3]
+            if not todo or _mentions_javax(errors):
+                return None
+            return self._registration_library_inner(c, todo)
+        except Exception as e:  # noqa: BLE001 - 라이브러리 찾기는 보조 정보다. 실패해도 루프는 계속한다
+            log.warning("registration class lookup failed: %s: %s", type(e).__name__, e)
+            return None
+
+    def _registration_library_inner(self, c: ErrorCluster, todo: list[BuildError]) -> Optional[tuple[GAV, str, str]]:
+        """``_registration_library``의 본문이다. 결과는 오류 줄과 HEAD별로, jar를 읽은 결과는 클래스와 의존성별로 캐시한다."""
+        from sbmig.build.class_provider import MAX_SOURCE_BYTES, line_classes
+        from sbmig.triage.blocked import is_project_class
+        cache = self.__dict__.setdefault("_registration_libs", {})
+        ck = (tuple(f"{_norm_path(e.file)}:{e.line}:{e.message}" for e in todo), self.ws.head())
+        if ck in cache:
+            return cache[ck]
+        cache[ck] = None
+        classes: list[str] = []
+        for e in todo:
+            rel = _norm_path(e.file)
+            p = self.ws.abs(rel)
+            if not p.is_file() or p.stat().st_size > MAX_SOURCE_BYTES:
+                continue
+            for fq in line_classes(self.ws.read(rel), int(e.line or 0),
+                                   own=lambda x: is_project_class(self.ws, self.profile, x)):
+                # 등록 빈 타입은 생성기가 쓴 Boot 클래스다. 등록되는 클래스가 아니다
+                if fq not in classes and not fq.startswith("org.springframework.boot.web."):
+                    classes.append(fq)
+        if not classes:
+            return None
+        deps = self._declared_with_versions()
+        memo = self.__dict__.setdefault("_registration_jars", {})
+        mk = (tuple(classes), tuple(f"{g.coordinates}:{g.classifier or ''}" for g in deps))
+        if mk not in memo:
+            memo[mk] = self._class_library(classes, (b"javax/servlet/",), self._lib_module(c), deps)
+            hit = memo[mk]
+            if hit is not None:
+                log.info("등록 클래스의 javax 라이브러리 확인: %s → %s (%s)", hit[1], hit[0].coordinates, hit[2])
+            else:
+                self.ws.journal({"event": "library_unmapped", "case": c.case_id or c.id, "owner_class": classes[0],
+                                 "declared": len(deps)})
+                log.info("등록 클래스의 javax 라이브러리 확인 실패: %s (선언된 의존성 %d개 · 번들 jar · classpath)",
+                         classes[0], len(deps))
+        hit = cache[ck] = memo[mk]
         if hit is not None:
             self.__dict__.setdefault("line_class_libraries", {})[hit[1]] = (hit[0], hit[2])
-            log.info("오류 줄의 클래스로 라이브러리 확인: %s → %s (%s)", hit[1], hit[0].coordinates, hit[2])
         return hit
 
     def _owner_from_source(self, c: ErrorCluster) -> Optional[str]:
@@ -4901,7 +4996,7 @@ class BuildFixLoop:
 
     def _jakarta_targets(self, c: ErrorCluster) -> list[str] | None:
         """javax 라이브러리 케이스이고 적용할 jakarta 빌드가 있으면 수정할 pom 목록을, 아니면 None을 반환한다."""
-        if not self._jakarta_enabled() or not _mentions_javax(c.errors):
+        if not self._jakarta_enabled() or not self._javax_case(c):
             return None
         plan = self._jakarta_plan(c)
         return list(dict.fromkeys(i["pom"] for i in plan["items"])) or None
@@ -7931,9 +8026,16 @@ def _major_delta(before: Optional[str], after: Optional[str]) -> str:
     return f" (major {a} → {b})" if a is not None and b is not None and a != b else ""
 
 
+def _registration_errors(errors: Iterable[BuildError]) -> list[BuildError]:
+    """생성한 등록 클래스 ``WebXmlRegistrations.java``에서 줄 번호가 있는 컴파일 오류만 골라 반환한다."""
+    from sbmig.restructure.webxml_registrations import CLASS_NAME
+    return [e for e in errors if e.kind in (ErrorKind.COMPILE, ErrorKind.TEST_COMPILE) and e.line
+            and f"/{_norm_path(e.file or '')}".endswith(f"/{CLASS_NAME}.java")]
+
+
 def _mentions_javax(errors: Iterable[BuildError]) -> bool:
     """케이스 오류의 메시지, 심볼, 위치, 원문 중에 ``javax.``가 있으면 True를 반환한다.
-    저장소 목록과 판단은 이런 케이스에만 붙인다."""
+    문구만 보는 검사다. javax 케이스인지는 ``_javax_case``가 정한다."""
     return any("javax." in (t or "") for e in errors for t in (e.message, e.symbol, e.location, e.raw))
 
 

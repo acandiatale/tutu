@@ -277,3 +277,22 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   company's copy of the shipped table; the repository holds a made-up example.
   **Lesson:** when the user says "it exists and was not applied", look for a cut or a cap placed before a ranking;
   ask of every lookup what happens when forty copies of the artifactId exist.
+
+### A javax library behind a generated registration is recognised by its class, not by the compiler's words (2026-12-23, v2.1z-ff).
+- **What happened**: a company framework-upgrade run commented a filter bean of the generated `WebXmlRegistrations`
+  out with "no jakarta build found in the repositories sbmig asked"; the journal had no `library_lookup`,
+  `library_hints` or `jakarta_try`. The library's next version at the same coordinates was a Jakarta build.
+- **Why**: every step for a javax library (`_case_libraries`, the pre-try, the registration facts) was gated on the
+  text `javax.` in the error. javac's wording depends on the classpath: without `javax.servlet-api` it says `cannot
+  access javax.servlet.Filter`; WITH it (the company project) it says only `cannot infer type arguments for
+  FilterRegistrationBean<>`. The tests of v2.1z-dd had only the first shape. The LLM then followed the note's
+  "no build is named" branch and wrote a sentence about a search that never ran.
+- **Rules**: (1) **A trigger never reads message text alone**: `_javax_case` also takes class evidence (an error in
+  the generated registrations file, a library class on the failing line whose class file refers to `javax/servlet/`).
+  (2) **What the LLM is told to write must be true of that run**: the marker's reason comes only from the Dependency
+  versions section; no line there = "the library behind this class was not identified". (3) **Older shapes are a
+  wall**: prompts, journal and tries of nine older shapes are compared before and after.
+- **Known**: a javax listener compiles when `javax.servlet-api` is on the classpath, so the fix loop never sees it;
+  one case maps one library; the older path still says "(no repository lookup)" inside "asked" when the lookup is off.
+  **Lesson:** when a check command prints nothing, that is the finding; and reproduce a compiler message with the
+  project's own classpath shape before trusting a rule keyed on its words.
