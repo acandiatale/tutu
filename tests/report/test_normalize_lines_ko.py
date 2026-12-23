@@ -9,7 +9,7 @@ from sbmig.core.models import CaseType, LayoutNormalization, RunReport, utcnow
 from sbmig.report.guide_ko import check_items, special_lines
 from sbmig.loop.normalize_step import rebuild_failed_why
 from sbmig.report.i18n import tr, tr_line
-from sbmig.report.markdown import FLAG_HELP, normalization_lines
+from sbmig.report.markdown import FLAG_HELP, flag_help, normalization_lines
 from sbmig.restructure import normalize as nz
 
 TASKS = [f"copy `DEV/part{i}` to `APP/WEB/target/w/d{i}`" for i in range(12)]
@@ -45,6 +45,15 @@ def record(n_tasks: int = 2) -> LayoutNormalization:
                    "saved": "normalize/replaced/APP/WEB/src/main/webapp/WEB-INF/web.xml"}],
         removals=removals, left={"DEV": [f"DEV/f{i}" for i in range(8)]}, ant_files={"DEV/build.xml": ["DEV/src"]},
         proof={"class": {"asis": 1, "found": 1}, "resource": {"asis": 2, "found": 2}})
+
+
+def kept_record(n: int = 1) -> LayoutNormalization:
+    """A move kept although ``n`` pages were lost."""
+    diffs = [{"what": "lost", "kind": "page", "path": f"p{i}.jsp", "module": "APP/WEB"} for i in range(n)]
+    return record().model_copy(update={
+        "proof": {"class": {"asis": 1, "found": 1}, "page": {"asis": 200, "found": 200 - n}},
+        "why": nz.proof_why(diffs), "differences": [nz.diff_text(d) for d in diffs[:10]],
+        "difference_counts": nz.difference_counts(diffs)})
 
 
 def normalize_lines() -> list[str]:
@@ -119,6 +128,12 @@ def normalize_lines() -> list[str]:
         lines.append(nz.refused_line("APP/WEB", nz.uncompiled_why(["DEV/src/a/C.java"], fact, "JDK 21")))
     lines.append(nz.uncompiled_line(nz.uncompiled_record(["src/a/C.java"], nz.compiled_nothing_sentence("", 3))))
     lines.append(nz.refused_line("APP/WEB", nz.unread_compile_why("APP/WEB/pom.xml", ["DEV/src", "DEV/gen"], 156)))
+    # v2.1z-fb: the move is kept although the rebuilt artifact differs in a few entries
+    kept = kept_record()
+    lines.append(nz.differs_line("APP/WEB", nz.proof_why(diffs)))
+    lines.append(nz.differs_line("APP/WEB", nz.proof_why(diffs[:1])))
+    lines.append(nz.summary_line(kept, ({"app-back/src/main/java": 1}, 0)))
+    lines.append(nz.uncompiled_line(dict(nz.uncompiled_record(["DEV/src/a/C.java"], "x"), copies=1, differs=True)))
     return lines
 
 
@@ -154,10 +169,42 @@ def test_no_intermediate_folder_is_named_in_the_lines():
 
 
 def test_both_flags_have_help_in_both_languages():
-    for flag in (nz.NORMALIZED_FLAG, nz.NOT_NORMALIZED_FLAG):
+    for flag in (nz.NORMALIZED_FLAG, nz.NOT_NORMALIZED_FLAG, nz.DIFFERS_FLAG):
         en = FLAG_HELP[flag]
         ko = tr("ko", en)
         assert ko != en and "안내 항목" in ko
+
+
+def _report(rec: LayoutNormalization) -> RunReport:
+    return RunReport(run_id="r", project_name="p", case_type=CaseType.SPRING_LEGACY, started_at=utcnow(),
+                     layout_normalization=rec)
+
+
+def test_a_kept_move_with_differences_reads_true_in_both_languages():
+    line = nz.differs_line("APP/WEB", nz.proof_why([{"what": "lost", "kind": "page", "path": "p.jsp",
+                                                     "module": "APP/WEB"}]))
+    assert line == ("`APP/WEB` builds from its own folders now, but the artifact rebuilt from them is not the same as "
+                    "the original: the rebuilt artifacts lack 1 entry(ies) the original held (`p.jsp`). Check these "
+                    "files in the result.")
+    assert tr_line("ko", line) == (
+        "`APP/WEB`의 파일을 모듈 안으로 옮겼습니다. 옮긴 뒤 원래 방식으로 다시 만든 산출물이 처음 것과 다릅니다: 다시 만든 산출물에 "
+        "원래 있던 항목 1개가 없습니다(`p.jsp`). 결과에 이 파일들이 맞게 들어 있는지 확인해 주세요.")
+    r = _report(kept_record(12))
+    en, ko = "\n".join(normalization_lines(r, "en")), "\n".join(normalization_lines(r, "ko"))
+    assert "held the same 189 of 201 entries." in en and "nothing added" not in en
+    assert "- lost: page `p0.jsp` of `APP/WEB`" in en and "- 2 more" in en
+    assert "항목 201개 중 189개가 같았습니다." in ko and "새로 들어간 파일은 없습니다" not in ko
+    assert "- 다시 만든 산출물에 없음: 웹 파일 `p0.jsp`(모듈 `APP/WEB`)" in ko and "- 그 밖에 2개" in ko
+    assert "found it the same" not in flag_help(nz.NORMALIZED_FLAG, "en", r)
+    assert "똑같음" not in flag_help(nz.NORMALIZED_FLAG, "ko", r)
+
+
+def test_a_clean_normalisation_reads_as_before():
+    r = _report(record())
+    en, ko = "\n".join(normalization_lines(r, "en")), "\n".join(normalization_lines(r, "ko"))
+    assert "held the same 3 entries (classes compared by their bytes, nothing added)." in en and "differ" not in en
+    assert "항목 3개가 같음을 확인했습니다(클래스는 내용까지 비교했고, 새로 들어간 파일은 없습니다)." in ko and "다른 항목" not in ko
+    assert flag_help(nz.NORMALIZED_FLAG, "en", r) == FLAG_HELP[nz.NORMALIZED_FLAG]
 
 
 def test_the_section_lists_every_task_uncut_in_both_languages():

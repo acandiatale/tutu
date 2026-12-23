@@ -161,7 +161,7 @@ function view() {
 
 
 def _run(tmp_path: Path, config: dict, steps: str) -> list:
-    code = "\n".join([_slice(), _function("loadConfigs"), _function("advShown"), _function("chosenConfigs"),
+    code = "\n".join([_slice(), _function("buildText"), _function("showBuild"), _function("loadConfigs"), _function("advShown"), _function("chosenConfigs"),
                       _function("startQuery"), _function("describeConfigs"), _function("convHead"),
                       _function("setUploadFramework")])
     js = (HARNESS.replace("__RADIOS__", json.dumps(_radios())).replace("__CODE__", code)

@@ -134,7 +134,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from sbmig.core.config import PACKAGE_ROOT, load_dotenv_files
 
 from . import registrants as registry
-from .contract import zip_download_name
+from .contract import build_info, zip_download_name
 from .jsonsafe import FiniteJSONResponse, finite_dumps
 from .registrants import (
     PERSON_SCOPE_KEY,
@@ -679,7 +679,9 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
                 "out_dir": str(mgr.out_dir), "max_upload_mb": max_upload // (1024 * 1024),      # 0이면 상한 없음
                 "max_parallel": mgr.max_parallel,
                 # 기본 설정이 사내 프레임워크를 지정하면 화면이 업로드 전에 줄인 범위를 알린다
-                "framework": mgr.framework_info()}
+                "framework": mgr.framework_info(),
+                # 화면 맨 아래에 어느 빌드가 실행 중인지 보여 준다
+                "build": build_info()}
 
     # 실행 목록과 함께 동시 실행 현황을 반환한다. 화면이 슬롯 부족 알림과 대기 순번을 보여 줄 때 쓴다
     @app.get("/api/runs")

@@ -82,6 +82,8 @@ def _call(guard, path: str, person: str | None = "person-b", method: str = "GET"
     ("/API/runs/x", None),
     ("/api/runsx/y", None),
     ("/admin/api/runs/x/logs.zip", None),
+    ("/admin/api/runs/x/log", None),
+    ("/admin/api/live", None),
     ("/static/x", None),
     ("/", None),
 ])
@@ -197,10 +199,11 @@ def test_websocket_on_a_guarded_path_is_closed():
 def test_unguarded_paths_and_lifespan_pass_without_asking():
     guard, app, store = _guard()
     for path in ("/", "/static/app.js", "/api/configs", "/api/runs", "/api/remediations",
-                 "/api/remediations/readiness", "/admin/api/runs/x/logs.zip", "/api/threads"):
+                 "/api/remediations/readiness", "/admin/api/runs/x/logs.zip", "/admin/api/runs/x/log",
+                 "/admin/api/live", "/api/threads"):
         assert _call(guard, path)[0] == 200
     _call(guard, "", kind="lifespan")
-    assert store.calls == [] and len(app.calls) == 9
+    assert store.calls == [] and len(app.calls) == 11
 
 
 # ── one question for "not yours" and "no such run" (timing and failure must not tell them apart) ──────────────────

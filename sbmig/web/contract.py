@@ -80,6 +80,13 @@ ENV_PIN_SKIP = frozenset({"SBMIG_LLM__RECORD_DIR", "LLM_RECORD_DIR", "SBMIG_REME
 # 다르면 Worker가 이미지 안 yml의 경로에 KB를 기록한다. 그 KB는 파드와 함께 사라진다
 ENV_PIN_ALIASES: dict[str, tuple[str, ...]] = {"SBMIG_KB__DIR": ("SBMIG_KB_DIR",)}
 ENV_PIN_HASH_LEN = 16
+# 이미지를 만들 때 넣는 버전. 자유 형식이라 화면과 로그에 그대로 내보내도 되는 글자만 남긴다
+IMAGE_VERSION_ENV = "SBMIG_IMAGE_VERSION"
+IMAGE_VERSION_MAX_LEN = 64
+GIT_COMMIT_LEN = 7                          # 이미지 버전 대신 보여 줄 커밋의 길이
+GIT_FILE_MAX_BYTES = 8 * 1024               # .git 안의 파일 하나에서 읽는 최대 크기
+# 이 프로세스가 이 모듈을 처음 import한 시각. 웹 서버에서는 서버를 시작한 시각이 된다
+PROCESS_STARTED = datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 class RunState(str, Enum):
@@ -222,6 +229,69 @@ def sbmig_version() -> str:
     except Exception:  # noqa: BLE001 - 해시를 만들지 못해도 버전 비교는 계속한다
         digest = "unknown"
     return f"{__version__}+{digest}"
+
+
+_IMAGE_VERSION_BAD_CHAR = re.compile(r"[^A-Za-z0-9 ._:+\-/()@#]")
+_GIT_COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
+_image_version_cache: list[str] = []        # 한 번 구한 값을 담는다. 비어 있으면 아직 구하지 않은 것이다
+
+
+def _git_text(path: Path) -> str:
+    """``.git`` 안의 파일 앞부분을 읽는다. 파일이 없거나 읽을 수 없으면 빈 문자열을 반환하고, 커밋을 못 찾은 것으로 처리된다.
+    상한에서 잘린 마지막 줄은 버린다. 잘린 이름이 다른 브랜치의 이름과 같아질 수 있기 때문이다."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(GIT_FILE_MAX_BYTES + 1)
+    except (OSError, ValueError):
+        return ""
+    if len(data) > GIT_FILE_MAX_BYTES:
+        data = data[:GIT_FILE_MAX_BYTES].rpartition(b"\n")[0]
+    return data.decode("utf-8", errors="replace")
+
+
+def _git_commit(root: Path) -> str:
+    """체크아웃의 현재 커밋 앞 ``GIT_COMMIT_LEN``자를 반환한다. 이미지 버전이 없을 때 대신 보여 줄 값이다.
+    웹 파드에서는 git을 실행하지 않으므로 ``.git`` 안의 파일만 읽는다.
+    빈 문자열이면 커밋을 알 수 없는 것이다. 이미지 안처럼 ``.git``이 없거나, worktree라서 ``.git``이 파일이거나,
+    내용이 커밋 해시가 아닌 경우다."""
+    git = root / ".git"
+    head = _git_text(git / "HEAD").strip()
+    commit = head
+    if head.startswith("ref:"):
+        name = head[len("ref:"):].strip()
+        commit = _git_text(git / name).strip()
+        if not _GIT_COMMIT_RE.fullmatch(commit):
+            rows = (line.split() for line in _git_text(git / "packed-refs").splitlines())
+            commit = next((row[0] for row in rows if len(row) == 2 and row[1] == name), "")
+    return commit[:GIT_COMMIT_LEN] if _GIT_COMMIT_RE.fullmatch(commit) else ""
+
+
+def image_version() -> str:
+    """어느 이미지가 실행 중인지 알려 주는 버전을 반환한다. 배포한 사람이 화면과 로그에서 새 이미지인지 확인할 때 쓴다.
+    이미지를 만들 때 넣은 ``SBMIG_IMAGE_VERSION``을 쓰고, 없으면 체크아웃의 커밋을 쓴다. 프로세스마다 한 번만 구한다.
+    빈 문자열이면 둘 다 없는 것이다. 버전 없이 만든 이미지에서는 정상이고, 화면은 버전을 빼고 보여 준다."""
+    if not _image_version_cache:
+        value = _IMAGE_VERSION_BAD_CHAR.sub("?", os.environ.get(IMAGE_VERSION_ENV, "").strip())
+        value = value[:IMAGE_VERSION_MAX_LEN].strip()
+        if not value:
+            try:
+                value = _git_commit(Path(__file__).resolve().parents[2])
+            except Exception:  # noqa: BLE001 - 버전은 안내용이라 구하지 못해도 서버와 Worker는 계속 실행한다
+                value = ""
+        _image_version_cache.append(value)
+    return _image_version_cache[0]
+
+
+def build_info() -> dict[str, str]:
+    """지금 실행 중인 빌드를 알려 주는 정보를 반환한다. 메인 화면과 관리자 화면이 맨 아래 한 줄로 보여 준다.
+    이미지 버전, 코드 버전, 프로세스 시작 시각을 담는다. 구하지 못한 항목은 빈 문자열이고, 화면은 그 항목을 뺀다."""
+    out = {"image_version": "", "code": "", "started": PROCESS_STARTED}
+    for key, read in (("image_version", image_version), ("code", sbmig_version)):
+        try:
+            out[key] = read()
+        except Exception:  # noqa: BLE001 - 안내용 정보 때문에 설정 응답이 실패하면 안 된다
+            pass
+    return out
 
 
 def new_owner_token() -> str:

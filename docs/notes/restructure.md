@@ -238,6 +238,17 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   name (one entry lost, one added). The upload path had restored such names all along (`fix_zip_name`); the
   artifact readers had not. A name read from an archive is restored where the archive is opened, by the one rule.
   When a proof fails on one lost and one added entry, compare their bytes before suspecting the project.
+  (10) v2.1z-fb, 2026-12-23: **a few differing files no longer undo the move.** The user, after a company run was
+  put back over one entry and then failed its build: "파일 복사는 덜되도 빌드는 되도록 만드는게 목표인데 목표에
+  벗어났어". The move is kept when every class is the same and the other differing entries (lost + changed + added)
+  are at most `max(1, int(normalize.keep_differences × compared))` (default 0.1; `0` = the old rule); they are named
+  (flag `layout-differs`, hand-over line, report section, journal). Rule (1) above still holds for CLASSES: the
+  first cut of this increment did not count `added` at all, which would have let an old class join the build again
+  (the implementer caught it against rule (1)); any class difference still puts everything back. "Not passed =
+  everything is put back" in the head of this entry now reads "a class differs, too much differs, or the artifact
+  could not be rebuilt = everything is put back". The flag and line are added at the END of the run
+  (`finalize_lines` → `_tell_differences`) because the replan resets the report. The final packaging comparison
+  reads the proof's listing and so does not name the lost entry. Fixture `company-outside-sources-undone` pins `0`.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

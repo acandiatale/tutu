@@ -71,6 +71,18 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   page asks `…/logs/check` first and says why in Korean. The site token guard still applies in front. Contract:
   `docs/INTERFACES.md` "v2.1z-ao" / "v2.1z-ap".
 
+**The admin page shows the running work live (v2.1z-fa, 2026-12-23).** The user: "어드민은 각 프로젝트 올라온거 로그도
+같이 실시간으로 … 모니터링처럼", and the upload's choices on each card. `GET /admin/api/live` (waiting, running, ended
+within 30 minutes; 50 at most; `choices` = what the upload sent, `applied` = what the run did) and
+`GET /admin/api/runs/{id}/log` (new bytes since an offset, whole lines, 65,536 a call); the page polls every 3 s
+while the tab is visible. Rules that came out of it: (1) polling, not a stream: no pod, no CPU, nothing held open;
+(2) the log route never walks the output folder (one `lstat` of the run's own folder), and `live` rescans folders
+only every 30 s; (3) no person's id in either answer; (4) the remediation log is withheld until its final redaction
+pass exactly as the log ZIP withholds it, so in Job mode it cannot be followed live (`sbmig.log` can); (5) the words
+on a card are the upload card's words (a test compares the value words with `index.html`); 아니요 and no answer to
+the framework question cannot be told apart, because the upload sends nothing for either; (6) time on a card is
+since the upload (the server knows no other start), so it includes waiting. Not verified in Job mode on a cluster.
+
 ### Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)
 - **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**, the
   user: "SSO 처리를 하자" and, after the first tries at the company, "valid path로 인증조회를 하면 사용자 정보를 주네 … 이거

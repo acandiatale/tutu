@@ -180,6 +180,10 @@ FLAG_HELP = {
                          "module's standard Maven folders, removed from its pom what reached outside, rebuilt the "
                          "as-is artifact from the new layout and found it the same, and migrated that tree — the "
                          "owners' folders were reorganised, see the Handover",
+    # 옮긴 채로 이관했지만 다시 만든 원래 산출물에 다른 항목이 있는 경우
+    "layout-differs": "the as-is artifact rebuilt after the files were moved into the module is not the same as the "
+                      "original in a few entries; the files stayed moved and the run went on — the entries are named in "
+                      "the Handover, check them in the result",
     # 옮겨 보았지만 원래 산출물이 같지 않아 모두 되돌린 경우. 실행은 올린 배치 그대로 이어 간다
     "layout-not-normalized": "a module builds its artifact from folders outside itself; moving those files into the "
                              "module was tried and undone because the rebuilt as-is artifact was not the same (or "
@@ -318,6 +322,13 @@ STRUTS1_REGISTRATION_HELP = (
     "and the Struts 1 line of the Handover")
 
 
+# 다시 만든 산출물에 다른 항목이 있는데 옮긴 채로 둔 실행의 ``layout-normalized`` 설명. 똑같음을 확인했다고 쓰지 않는다
+NORMALIZED_DIFFERS_HELP = (
+    "a module built its artifact from folders outside itself: sbmig moved those files into the module's standard Maven "
+    "folders, removed from its pom what reached outside, and migrated that tree — the owners' folders were "
+    "reorganised, see the Handover")
+
+
 def _struts1_basis(report: Any) -> str:
     """이 프로젝트를 무엇을 보고 Struts 1 프로젝트로 정했는지를 반환한다. 보고서가 경우에 맞는 설명을 고를 때 쓴다.
     ``code``는 프로젝트 코드가 Struts를 쓰는 경우, ``registration``은 코드 없이 서블릿 등록과 action 매핑으로 정한 경우다.
@@ -332,11 +343,13 @@ def _struts1_basis(report: Any) -> str:
 def flag_help(flag: str, lang: str = "en", report: Any = None) -> Optional[str]:
     """플래그 하나의 설명을 반환한다. 정확한 이름을 먼저 찾고, 없으면 ``infra:`` 같은 접두어의 설명을 쓴다.
     모르는 플래그이면 None을 반환한다. 최종 빌드가 통과하지 않은 보고서에는 빌드가 통과한다고 쓰지 않는 설명을 쓴다.
-    서블릿 등록으로 정한 Struts 1 프로젝트에는 그 경우의 설명을 쓴다."""
+    서블릿 등록으로 정한 Struts 1 프로젝트와, 다른 항목이 있는데 옮긴 채로 둔 실행에는 그 경우의 설명을 쓴다."""
     if report is not None and flag in FLAG_HELP_NOT_BUILT and not report_build_ok(report):
         return tr(lang, FLAG_HELP_NOT_BUILT[flag])
     if flag == "struts1-project" and report is not None and _struts1_basis(report) == "registration":
         return tr(lang, STRUTS1_REGISTRATION_HELP)
+    if flag == "layout-normalized" and getattr(getattr(report, "layout_normalization", None), "difference_counts", None):
+        return tr(lang, NORMALIZED_DIFFERS_HELP)
     if flag in FLAG_HELP:
         return tr(lang, FLAG_HELP[flag])
     h = next((h for p, h in FLAG_PREFIX_HELP.items() if flag.startswith(p)), None)
@@ -3772,6 +3785,8 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     pom = rec.pom or f"{rec.module}/pom.xml"
     # 원래 빌드가 컴파일하지 못한 실행은 클래스를 비교하지 않았다. 소개 문단도 그렇게 쓴다
     uncompiled = any(isinstance(x, dict) and str(x.get("kind") or "") == UNCOMPILED for x in rec.removals or [])
+    differs = dict(getattr(rec, "difference_counts", None) or {})
+    same = sum(int(v.get("found", 0)) for v in (rec.proof or {}).values())
     if ko:
         from .i18n import norm_did_ko, norm_task_ko
         L = ["## 모듈 밖 폴더 정리", "",
@@ -3788,6 +3803,22 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
              f"artifact rebuilt from that layout held the same {total} entries "
              + ("(nothing added)." if uncompiled else "(classes compared by their bytes, nothing added)."), "",
              f"Removed from the upload's {cs(pom)}:", ""]
+    if differs:
+        # 다른 항목이 있는데 옮긴 채로 둔 실행은 소개 문단을 바꾸고 다른 항목을 바로 뒤에 적는다
+        more = sum(differs.values()) - len(rec.differences)
+        if ko:
+            from .i18n import norm_difference_ko
+            L[2] = (f"{cs(rec.module)} 모듈은 올린 프로젝트의 모듈 밖 폴더({tops})에서 파일을 가져와 산출물을 만들고 있었습니다. "
+                    f"이관 전에 파일 {len(rec.moved)}개를 모듈의 표준 폴더로 가져왔고, 그 구조로 원래 산출물을 다시 만들어 "
+                    f"비교하니 항목 {total}개 중 {same}개가 같았습니다.")
+            L[4:4] = ["원래 산출물과 다른 항목(결과에 이 파일들이 맞게 들어 있는지 확인해 주세요):", ""] + [
+                f"- {norm_difference_ko(d)}" for d in rec.differences] + ([f"- 그 밖에 {more}개"] if more > 0 else []) + [""]
+        else:
+            L[2] = (f"{cs(rec.module)} built its artifact from folders of the upload outside the module ({tops}). Before "
+                    f"the migration {len(rec.moved)} file(s) were taken into the module's standard folders, and the "
+                    f"original artifact rebuilt from that layout held the same {same} of {total} entries.")
+            L[4:4] = ["Entries that differ from the original artifact (check these files in the result):", ""] + [
+                f"- {d}" for d in rec.differences] + ([f"- {more} more"] if more > 0 else []) + [""]
     for rm in rec.removals or []:
         if isinstance(rm, dict) and str(rm.get("kind") or "") == UNCOMPILED:
             # 원래 빌드가 컴파일하지 못한 실행은 소개 문단 바로 뒤에 그 사실을 한 문단으로 쓴다

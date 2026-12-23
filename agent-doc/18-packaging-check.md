@@ -225,12 +225,13 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 상관없이 아무것도 옮기지 않는다. 그 산출물은 프로젝트의 빌드가 만드는 것과 다르기 때문이다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
 값이 있으면 옮기지 않는다. 단, 파일 거르기 설정(`<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>`)은
 옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이고, 플러그인 설정으로 옮기면 재구성이 합친 다른 모듈의 소스까지 거른다.
-경로에 백틱이 있으면 더 긴 백틱으로 감싸 쓴다(`normalize.cs`). 모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어
-양쪽으로 비교한다. 빠진 것(`lost`), 내용이 달라진 것(`changed`, 클래스는 바이트까지), 새로 들어간 것(`added`)이 하나도 없으면
-분석과 계획을 한 번 더 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 하나라도 있으면
-모두 되돌리고 지금처럼 진행한다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤 다시
+경로에 백틱이 있으면 더 긴 백틱으로 감싸 쓴다. 모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어
+양쪽으로 비교한다. 빠진 것(`lost`), 달라진 것(`changed`, 클래스는 바이트까지), 새로 든 것(`added`)이 없으면
+분석과 계획을 다시 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 클래스는 같고 다른 파일이 적으면
+(`normalize.keep_differences`) 옮긴 채로 가며 알린다(`layout-differs`). 아니면
+모두 되돌린다(`attn=…layout-not-normalized`, 저널 `layout_normalize_undone`). 중단(SIGTERM)도 되돌린 뒤
 던진다. 안내 문장은 실행 끝에 올린 프로젝트의 폴더와 결과의 폴더로만 쓰고, 두 보고서의 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
-빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`)와 `normalize.framework`(기본 `true`. `false` 면 프레임워크 실행은 옮기지 않는다)다.
+빠짐없이 적는다. 설정은 `normalize.mode`(`auto`, `off`), `normalize.framework`(`false`: 프레임워크 실행은 안 옮긴다)다.
 계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es", "v2.1z-ew".
 
 회사 pom 에서 만난 모양은 이렇게 다룬다.

@@ -14,6 +14,7 @@
     --paper: #F4F7FC; --card: #FFFFFF; --line: #D5DEEE; --line-soft: #E6ECF6;
     --ink: #13213A; --muted: #5E6E8C; --faint: #8A98B3;
     --ok: #1E8A4C; --ok-tint: #E6F5EC; --warn: #B8730E; --warn-tint: #FCF2E3; --bad: #C9372C; --bad-tint: #FCEBE9;
+    --log-bg: #0F1B33; --log-ink: #C9D6EE;
     --radius: 12px; --radius-s: 8px;
     --sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Pretendard", system-ui, -apple-system, sans-serif;
     --mono: Consolas, "Cascadia Mono", "D2Coding", Menlo, ui-monospace, monospace;
@@ -74,6 +75,36 @@
   .note:empty { display: none; }
   .err { margin: 8px 0 0; color: var(--bad); font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
   .err:empty { display: none; }
+
+  /* ---- 실시간: 실행마다 카드 하나, 그 아래에 크게 보는 로그 하나 */
+  .livenote { margin: 0 0 10px; }
+  .livenote:empty { display: none; }
+  .lives { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 12px; }
+  .lives:empty { display: none; }
+  .lcard { min-width: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+  .lcard.on { border-color: var(--blue); }
+  .lcard .top1 { display: flex; align-items: flex-start; gap: 8px; }
+  .lcard .who { flex: 1 1 auto; min-width: 0; }
+  .lcard h3 { margin: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  .lcard .rid { overflow-wrap: anywhere; max-width: none; white-space: normal; }
+  .lcard .btn, .logtools .btn { padding: 4px 10px; font-size: 12.5px; }
+  .lcard .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
+  .picks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 12.5px; }
+  .picks div { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+  .picks dt { display: inline; color: var(--muted); } .picks dd { display: inline; margin: 0 0 0 5px; }
+  .logbox { background: var(--log-bg); color: var(--log-ink); font: 12px/1.5 var(--mono); padding: 10px 12px; border-radius: var(--radius-s);
+            overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .logbox:empty::before { content: "아직 로그가 없습니다."; color: #6D7FA3; }
+  .logbox span { display: block; min-height: 1.5em; }
+  .logbox .ERROR, .logbox .CRITICAL { color: #FF9A8F; } .logbox .WARNING { color: #FFD48A; } .logbox .DEBUG { color: #7E90B5; }
+  .logbox.nodebug .DEBUG { display: none; }
+  .lcard .logbox { margin-top: 10px; height: 230px; overflow: hidden; white-space: pre; font-size: 11.5px; }
+  .lcard .logbox span { overflow: hidden; text-overflow: ellipsis; }
+  .biglog { margin-top: 14px; }
+  .biglog h3 { margin: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  .logtools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+  .biglog .logbox { height: min(65vh, 640px); }
+  .buildline { margin: 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
 
   /* ---- 사용량 화면 머리 */
   .bar { padding: 16px 20px; display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
@@ -224,6 +255,25 @@
     </form>
   </section>
 
+  <!-- 실시간: 지금 대기 중이거나 실행 중인 작업과 방금 끝난 작업 -->
+  <section class="card sec" id="livebox" hidden aria-labelledby="live-title">
+    <div class="sechead"><h2 id="live-title" tabindex="-1">실시간</h2><span class="n" id="livestamp"></span></div>
+    <p class="err livenote" id="livenote" role="status"></p>
+    <p class="muted" id="liveempty" style="margin:0;" hidden>지금 실행 중인 작업이 없습니다.</p>
+    <div class="lives" id="lives"></div>
+    <div class="biglog" id="biglog" hidden>
+      <h3 id="biglog-title" tabindex="-1"></h3>
+      <div class="logtools">
+        <button class="btn ghost" id="biglog-key" type="button" hidden></button>
+        <button class="btn ghost" id="biglog-follow" type="button"></button>
+        <button class="btn ghost" id="biglog-debug" type="button"></button>
+        <button class="btn ghost" id="biglog-close" type="button">닫기</button>
+      </div>
+      <p class="muted small" id="biglog-note" style="margin:0 0 6px;" hidden></p>
+      <div class="logbox nodebug" id="biglog-box" tabindex="0" role="region" aria-labelledby="biglog-title"></div>
+    </div>
+  </section>
+
   <!-- 사용량 -->
   <section class="card bar" id="usagebar" hidden aria-labelledby="usage-title">
     <div class="who">
@@ -267,6 +317,7 @@
       <p class="costnote small">행을 누르면 그 프로젝트의 실행 목록이 열립니다.</p>
     </section>
   </div>
+  <p class="buildline" id="buildline" hidden></p>
 </main>
 <p class="sr" id="live" aria-live="polite"></p>
 
@@ -413,6 +464,7 @@
     $('view-boot').hidden = view !== 'boot';
     $('view-login').hidden = view !== 'login';
     for (const id of ['usagebar', 'zipnote']) $(id).hidden = view !== 'usage';
+    if (view === 'usage') startLive(); else stopLive();
     if (view !== 'usage') { $('ustate').hidden = true; $('udata').hidden = true; }
   }
   function showLogin(note) {
@@ -464,7 +516,7 @@
 
   function enterUsage() {
     show('usage');
-    $('usage-title').focus();
+    $('live-title').focus();
     load();
   }
 
@@ -815,6 +867,316 @@
     zipNote('');
     window.location.assign(href);
   });
+
+  // ---------------------------------------------------------------- 실시간
+  // 3초마다 목록을 받고, 로그가 늘어난 카드와 크게 연 로그만 이어서 받는다. 화면이 가려져 있으면 아무것도 묻지 않는다.
+  // 로그와 서버가 보낸 글자는 모두 textContent로만 넣는다
+  const LIVE_MS = 3000, LIVE_TIMEOUT_MS = 20000, CARD_LINES = 12, CARD_TAIL = 8192, BIG_TAIL = 65536, BIG_LINES = 3000;
+  // 아래 말은 메인 화면(index.html)의 단계 이름, 업로드 카드, 실행 목록에서 그대로 옮긴 것이다
+  const STEP_KO = { job: '파드', intake: '접수', analyze: '분석', plan: '계획', finalize: '마무리', transform: '레시피 적용',
+                    restructure: '재구성', verify: '빌드 검증', report: '보고서', jdk21: 'JDK 21', spring: 'Spring',
+                    remediation: '취약점 조치', review: '구조 검토' };
+  const FLOW_KO = { full: '전체 진행', remediation: '취약점 해결' };
+  const FW_KO = { upgrade: '프레임워크 업그레이드', reduced: 'JDK 21, Jakarta만 적용', convert: '사내 규정으로 전환' };
+  const STOP_AFTER_KO = { analyze: 'analyze — 분석까지', plan: 'plan — 계획까지', transform: 'transform — 레시피 적용까지',
+                          restructure: 'restructure — 재구성과 구조 검토까지' };
+  const LLM_KO = { fake: 'fake — LLM 없이 (레시피와 재구성만)' };
+  const END_KO = { stopped: ['warn', '중단'], refused: ['warn', '처리 불가'], error: ['bad', '실행 오류'], cut: ['bad', '끊김'],
+                   ok: ['ok', '완료'], converted: ['ok', '완료'], incomplete: ['warn', '미완료'], done: ['', '끝'],
+                   'rewrite-failed': ['warn', '변환 실패 (빌드 통과)'], 'hollow-reactor': ['warn', '소스 미이관 (빌드 통과)'],
+                   'restructure-failed': ['warn', '재구성 실패 (빌드 통과)'],
+                   'remediation:SUCCEEDED': ['ok', '조치 완료'], 'remediation:INCOMPLETE': ['warn', '일부 조치'],
+                   'remediation:AWAITING_CONFIRMATION': ['warn', '확인 필요'], 'remediation:AWAITING_APPROVAL': ['', '조치 미완료'],
+                   'remediation:STOPPED': ['warn', '멈춤'], 'remediation:INTERRUPTED': ['bad', '중단'], 'remediation:FAILED': ['bad', '실패'],
+                   'remediation:QUEUED': ['', '진행 중'], 'remediation:RUNNING': ['', '진행 중'] };
+  const REM_SHORT = { AWAITING_CONFIRMATION: '확인 필요', STOPPED: '조치 멈춤', INTERRUPTED: '조치 중단', FAILED: '조치 실패',
+                      QUEUED: '조치 대기', RUNNING: '조치 중' };
+  const LOG_KO = { run: '실행 로그', remediation: '취약점 조치 로그' };
+  const word = (map, k) => Object.hasOwn(map, k) ? map[k] : String(k);
+  let liveSeq = 0, liveTimer = null, liveBusy = false, bigBusy = false, bigFailed = false;
+  const cards = new Map();       // 실행 id별 카드 { root, el, row, log, done }
+  let big = null;                // 크게 연 로그 { id, key, log, follow, done, idle }
+
+  function node(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function put(n, text) { if (n.textContent !== text) n.textContent = text; }
+
+  function startLive() {
+    $('livebox').hidden = false;
+    liveSeq++; liveBusy = false; bigBusy = false;
+    liveTick();
+  }
+  function stopLive() {
+    liveSeq++; clearTimeout(liveTimer);
+    closeBig();
+    cards.clear(); $('lives').replaceChildren();
+    for (const id of ['livebox', 'liveempty', 'buildline']) $(id).hidden = true;
+    for (const id of ['livestamp', 'livenote']) $(id).textContent = '';
+  }
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(liveTimer);
+    if (!document.hidden && !$('livebox').hidden) liveTick();
+  });
+  // 답이 없는 요청이 다음 요청을 계속 막지 않게 시간을 정해 끊는다. 세션이 끝났으면 로그인 화면으로 보내고 null을 반환한다
+  async function liveGet(path, seq) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), LIVE_TIMEOUT_MS);
+    try {
+      const r = await fetch(API + path, { credentials: 'same-origin', cache: 'no-store', signal: c.signal });
+      if (seq !== liveSeq) return null;
+      if (r.status === 401) { expired(); return null; }
+      if (!r.ok) throw new Error(String(r.status));
+      const d = await r.json();
+      return seq === liveSeq ? d : null;
+    } finally { clearTimeout(t); }
+  }
+  async function liveTick() {
+    clearTimeout(liveTimer);
+    if (liveBusy || document.hidden) return;
+    const seq = liveSeq;
+    liveBusy = true;
+    try {
+      const d = await liveGet('/live', seq);
+      if (d) {
+        renderLive(d);
+        readBig();
+        await readCards(seq);
+        if (seq === liveSeq && !bigFailed) put($('livenote'), '');
+      }
+    } catch (x) {
+      if (seq === liveSeq) put($('livenote'), '서버에서 새 내용을 받지 못했습니다. 계속 다시 시도합니다.');
+    }
+    if (seq !== liveSeq) return;                   // 그 사이 나갔거나 다시 들어왔다
+    liveBusy = false;
+    if (!document.hidden) liveTimer = setTimeout(liveTick, LIVE_MS);
+  }
+
+  function spent(from, to) {
+    const s = Math.floor((Date.parse(to) - Date.parse(from)) / 1000);
+    if (!(s >= 0)) return '';
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h ? `${h}시간 ${m}분` : (m ? `${m}분 ${s % 60}초` : `${s}초`);
+  }
+  // 서버가 보낸 시각은 문자열에서 잘라 쓴다. 브라우저 시간대로 바꾸지 않는다
+  const clock = (iso, n) => (/T(\d\d:\d\d:\d\d)/.exec(String(iso || '')) || ['', ''])[1].slice(0, n || 8);
+  function buildText(b) {
+    const part = (k) => (b && typeof b[k] === 'string' ? b[k].trim() : '');
+    const at = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(part('started'));
+    return [part('image_version') && `버전 ${part('image_version')}`, part('code') && `코드 ${part('code')}`,
+            at && `서버 시작 ${at[1]} ${at[2]}`].filter(Boolean).join(' · ');
+  }
+  // 올릴 때 고른 값과 실행이 실제로 적용한 값을 [이름, 값]으로 만든다. 값이 없는 항목은 뺀다
+  function livePicks(row) {
+    const c = row.choices || {}, a = row.applied || {}, out = [];
+    const full = c.flow !== 'remediation';
+    out.push(['진행 방식', word(FLOW_KO, c.flow || 'full')]);
+    if (full) {
+      out.push(['사내 프레임워크 프로젝트', c.framework_answer === true ? '예' : '아니요 또는 답하지 않음']);
+      out.push(['처리 방법', c.framework_mode ? word(FW_KO, c.framework_mode) : '서버 기본값']);
+      if (a.framework_found === true) {
+        out.push(['분석 결과', '프레임워크 프로젝트']);
+        if (a.framework_mode) out.push(['적용한 처리 방법', word(FW_KO, a.framework_mode)]);
+      } else if (a.framework_found === false) out.push(['분석 결과', '프레임워크 프로젝트가 아님']);
+      if (a.chained_remediation === true) {
+        const s = Object.hasOwn(REM_SHORT, a.remediation_status) && row.state === 'finished' ? ` (${REM_SHORT[a.remediation_status]})` : '';
+        out.push(['취약점 조치', `이관 후 이어서 진행${s}`]);
+      } else if (a.chained_remediation === false) out.push(['취약점 조치', '하지 않음']);
+    }
+    if (Array.isArray(c.configs) && c.configs.length) out.push(['설정 파일', c.configs.join(', ')]);
+    if (c.stop_after) out.push(['여기까지만 실행', word(STOP_AFTER_KO, c.stop_after)]);
+    if (c.llm_provider) out.push(['LLM', word(LLM_KO, c.llm_provider)]);
+    return out;
+  }
+  function liveState(row) {
+    if (row.state === 'queued') return ['', row.queue_position ? `대기 중 ${row.queue_position}번째` : '대기 중'];
+    if (row.state === 'running') return ['run', '실행 중'];
+    if (row.state !== 'finished') return ['', '알 수 없음'];
+    const code = /^exit (-?\d+)$/.exec(row.result || '');
+    if (code) return ['bad', `코드 ${code[1]}`];
+    return Object.hasOwn(END_KO, row.result) ? END_KO[row.result] : ['', '끝'];
+  }
+  function newCard(id) {
+    const root = node('article', 'lcard'), el = {};
+    const head = node('div', 'top1'), who = node('div', 'who');
+    el.name = node('h3'); el.id = node('span', 'rid', id);
+    el.open = node('button', 'btn quiet', '크게 보기'); el.open.type = 'button';
+    el.open.addEventListener('click', () => openBig(id));
+    who.append(el.name, el.id); head.append(who, el.open);
+    const facts = node('p', 'facts');
+    el.state = node('span', 'chip'); el.flow = node('span', 'flowtag'); el.step = node('span'); el.time = node('span');
+    facts.append(el.state, el.flow, el.step, el.time);
+    el.picks = node('dl', 'picks'); el.log = node('div', 'logbox');
+    root.append(head, facts, el.picks, el.log);
+    return { root, el, row: null, log: newLog(), done: false };
+  }
+  function drawCard(card, row, now) {
+    const { el } = card, [cls, text] = liveState(row), ended = row.state === 'finished';
+    if (!ended) card.done = false;                 // 끝난 실행의 취약점 조치를 다시 시작하면 로그도 다시 따라간다
+    card.row = row;
+    put(el.name, String(row.project || row.run_id));
+    el.open.setAttribute('aria-label', `${row.project || row.run_id} 로그 크게 보기`);
+    el.state.className = 'chip ' + cls; put(el.state, text);
+    el.flow.className = 'flowtag' + (row.flow === 'remediation' ? ' rem' : ''); put(el.flow, word(FLOW_KO, row.flow));
+    put(el.step, row.state === 'running' && row.step ? `단계: ${word(STEP_KO, row.step)}` : '');
+    const took = spent(row.started, ended ? row.ended : now);
+    put(el.time, ended ? [clock(row.ended, 5) && `${clock(row.ended, 5)}에 끝남`, took && `(올린 지 ${took} 만)`].filter(Boolean).join(' ')
+                       : (took && `올린 지 ${took}`));
+    for (const n of [el.step, el.time]) n.hidden = !n.textContent;
+    const picks = livePicks(row), key = JSON.stringify(picks);
+    if (card.picks !== key) {
+      card.picks = key;
+      el.picks.replaceChildren(...picks.map(([k, v]) => { const d = node('div'); d.append(node('dt', '', k), node('dd', '', v)); return d; }));
+    }
+  }
+  function renderLive(d) {
+    const rows = Array.isArray(d.runs) ? d.runs : [], box = $('lives');
+    put($('livestamp'), clock(d.now) ? `${clock(d.now)} 기준` : '');
+    put($('buildline'), buildText(d.build)); $('buildline').hidden = !$('buildline').textContent;
+    $('liveempty').hidden = rows.length > 0;
+    const seen = new Set(rows.map((r) => String(r.run_id)));
+    for (const [id, c] of cards) if (!seen.has(id)) { c.root.remove(); cards.delete(id); }
+    rows.forEach((row, i) => {
+      const id = String(row.run_id);
+      let c = cards.get(id);
+      if (!c) { c = newCard(id); cards.set(id, c); }
+      drawCard(c, row, d.now);
+      c.root.classList.toggle('on', !!big && big.id === id);
+      if (box.children[i] !== c.root) box.insertBefore(c.root, box.children[i] || null);
+    });
+    bigKeyButton();
+  }
+
+  // ---- 로그 이어 읽기. 줄은 메인 화면처럼 시각, 레벨, 단계, 내용만 보인다. 레벨이 없는 줄은 바로 앞 줄에 딸린 줄이다
+  function newLog() { return { next: null, level: 'INFO', last: null }; }
+  function lineText(raw) {
+    const m = /^\S+ \S+ (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(\[[^\]]*\] )?(\S+): (.*)$/.exec(raw);
+    return m ? { level: m[1], text: `${raw.slice(11, 19)} ${m[1].padEnd(7)} ${m[2] || ''}${m[4]}` } : { level: '', text: raw };
+  }
+  // 받은 조각을 줄마다 span으로 붙인다. 조각이 줄 가운데에서 끝났으면 다음 조각의 첫 부분을 그 줄에 잇는다
+  function addText(log, box, text) {
+    const parts = String(text).split('\n'), open = parts.pop();
+    const frag = document.createDocumentFragment();
+    const add = (raw) => {
+      let n = log.last && log.last.n;
+      if (n) raw = log.last.raw + raw;
+      else { n = node('span'); frag.appendChild(n); }
+      const p = lineText(raw);
+      if (p.level) log.level = p.level;
+      n.className = log.level; n.textContent = p.text;
+      log.last = { n, raw };
+    };
+    for (const raw of parts) { add(raw); log.last = null; }
+    if (open) add(open);
+    box.appendChild(frag);
+  }
+  function trim(box, max) {
+    let cut = 0;
+    while (box.childElementCount > max) { box.firstElementChild.remove(); cut++; }
+    return cut;
+  }
+  const logPath = (id, key, next, tail) => `/runs/${encodeURIComponent(id)}/log?key=${key}` + (next == null ? `&tail=${tail}` : `&offset=${next}`);
+
+  async function readCards(seq) {
+    for (const [id, c] of [...cards]) {
+      if (seq !== liveSeq || document.hidden) return;
+      if (c.done) continue;
+      const info = (c.row.logs || []).find((l) => l.key === 'run'), ended = c.row.state === 'finished';
+      if (info && info.size !== c.log.next) {
+        // 그 사이 많이 쌓였으면 건너뛰고 끝부분만 다시 받는다. 카드는 마지막 몇 줄만 보인다
+        const fresh = c.log.next == null || info.size < c.log.next || info.size - c.log.next > CARD_TAIL;
+        const d = await liveGet(logPath(id, 'run', fresh ? null : c.log.next, CARD_TAIL), seq);
+        if (!d) return;
+        if (fresh || d.reset) { c.log = newLog(); c.el.log.replaceChildren(); }
+        addText(c.log, c.el.log, d.text);
+        c.log.next = d.next;
+        trim(c.el.log, CARD_LINES);
+        c.el.log.scrollTop = c.el.log.scrollHeight;
+      }
+      if (ended) c.done = true;                    // 끝난 뒤의 내용까지 그렸으면 더 묻지 않는다
+    }
+  }
+
+  // ---- 크게 보기
+  function openBig(id, key) {
+    const c = cards.get(id);
+    if (!c) return;
+    const has = (k) => (c.row.logs || []).some((l) => l.key === k);
+    big = { id, key: key || (!has('run') && has('remediation') ? 'remediation' : 'run'), log: newLog(), follow: true, done: false, idle: 0, cut: 0 };
+    $('biglog-box').replaceChildren(); $('biglog-note').hidden = true;
+    $('biglog').hidden = false;
+    for (const [rid, x] of cards) x.root.classList.toggle('on', rid === id);
+    bigKeyButton(); bigFollow(true);
+    bigTitle(c.row);
+    $('biglog-title').focus({ preventScroll: true });
+    $('biglog').scrollIntoView({ block: 'nearest' });
+    readBig();
+  }
+  function closeBig() {
+    const id = big && big.id;
+    big = null; bigFailed = false;
+    $('biglog').hidden = true; $('biglog-box').replaceChildren();
+    const c = id && cards.get(id);
+    if (c) { c.root.classList.remove('on'); c.el.open.focus(); }
+  }
+  function bigTitle(row) { put($('biglog-title'), `${row.project || row.run_id} · ${LOG_KO[big.key]}`); }
+  // 취약점 조치 로그가 따로 있는 실행에서만 두 로그를 바꿔 보는 버튼을 보인다
+  function bigKeyButton() {
+    const c = big && cards.get(big.id), b = $('biglog-key');
+    if (!c) { b.hidden = true; return; }
+    const other = big.key === 'run' ? 'remediation' : 'run';
+    b.hidden = !(c.row.logs || []).some((l) => l.key === other);
+    put(b, `${LOG_KO[other]} 보기`);
+  }
+  function bigFollow(on) {
+    big.follow = on;
+    put($('biglog-follow'), on ? '따라가기 끄기' : '따라가기 켜기');
+    if (on) { const box = $('biglog-box'); box.scrollTop = box.scrollHeight; }
+  }
+  function bigDebug(on) {
+    $('biglog-box').classList.toggle('nodebug', !on);
+    put($('biglog-debug'), on ? '자세한 줄 숨기기' : '자세한 줄 보기');
+    if (big && big.follow) bigFollow(true);
+  }
+  async function readBig() {
+    if (bigBusy || !big || big.done || document.hidden) return;
+    const seq = liveSeq;
+    bigBusy = true; bigFailed = false;
+    try {
+      for (let more = true; more && big && !document.hidden;) {
+        const b = big, c = cards.get(b.id), ended = !c || c.row.state === 'finished';
+        const d = await liveGet(logPath(b.id, b.key, b.log.next, BIG_TAIL), seq);
+        if (!d) break;
+        if (b !== big) continue;                   // 기다리는 사이 다른 로그를 열었다
+        const box = $('biglog-box');
+        if (d.reset) { b.log = newLog(); b.cut = 0; box.replaceChildren(); }
+        addText(b.log, box, d.text);
+        b.log.next = d.next;
+        b.cut += trim(box, BIG_LINES);
+        $('biglog-note').hidden = !b.cut;
+        if (b.cut) put($('biglog-note'), `화면에는 마지막 ${fmtInt(BIG_LINES)}줄만 둡니다. 앞의 줄은 로그 ZIP에 있습니다.`);
+        if (b.follow && d.text) box.scrollTop = box.scrollHeight;
+        more = d.more === true;
+        // 끝난 실행은 남은 내용을 다 받으면 멈춘다. 줄바꿈 없이 끝난 마지막 줄은 조금 뒤에 오므로 몇 번 더 묻는다
+        if (ended && !more) b.done = d.next >= d.size || ++b.idle >= 4;
+      }
+    } catch (x) {
+      if (seq === liveSeq) { bigFailed = true; put($('livenote'), '서버에서 새 내용을 받지 못했습니다. 계속 다시 시도합니다.'); }
+    }
+    if (seq === liveSeq) bigBusy = false;
+  }
+  $('biglog-close').addEventListener('click', () => closeBig());
+  $('biglog-follow').addEventListener('click', () => { if (big) bigFollow(!big.follow); });
+  $('biglog-debug').addEventListener('click', () => bigDebug($('biglog-box').classList.contains('nodebug')));
+  $('biglog-key').addEventListener('click', () => { if (big) openBig(big.id, big.key === 'run' ? 'remediation' : 'run'); });
+  // 손으로 위로 올리면 따라가기를 끈다. 줄이 붙어서 생긴 스크롤은 항상 맨 아래라서 여기에 걸리지 않는다
+  $('biglog-box').addEventListener('scroll', () => {
+    const box = $('biglog-box');
+    if (big && big.follow && box.scrollHeight - box.scrollTop - box.clientHeight > 30) bigFollow(false);
+  });
+  bigDebug(false);
 
   // ---------------------------------------------------------------- 시작
   // 사이트 접근 토큰(SBMIG_WEB_TOKEN)이 없으면 세션 확인 자체가 401 / 403이 된다. 그때는 토큰 안내를 보인다

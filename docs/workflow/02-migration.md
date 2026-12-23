@@ -193,7 +193,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 7.1 | `RunErrors.create` | `sbmig/loop/entries.py` | 오류 목록 `ErrorList`(`sbmig/errors/entries.py`)를 감싼 객체를 만듭니다. 오류 목록에 문제가 생겨도 실행은 멈추지 않습니다. |
 | 8 | `BuildFixLoop.__init__` | `sbmig/loop/fixloop.py` | 빌드가 실패했을 때 쓸 수정 루프 객체를 미리 만들어 둡니다. 빌드 실행기, 오류를 분류하는 triage, LLM에 수정을 묻는 fixer, KB, 스크립트 실행기, 차단 목록을 받습니다. |
 | 9 | `Orchestrator._packaging_observe` | `sbmig/loop/orchestrator.py` | 변환하기 전의 프로젝트를 빌드해 산출물에 무엇이 들어 있는지 기록합니다. 프로젝트를 바꾸는 첫 단계보다 먼저 돕니다. 4절에서 따로 설명합니다. |
-| 10 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같으면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
+| 10 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같거나 클래스가 아닌 파일만 조금 다르면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
 
 계획에 들어가는 단계의 id는 다음과 같습니다(MSA가 아닐 때).
 

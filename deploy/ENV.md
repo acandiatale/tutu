@@ -182,6 +182,7 @@ JDK 와 Maven 의 세 줄(`/opt/java21`, `/opt/java8`, `mvn`)은 빌드 이미�
 | `<kb.dir>/jar_names.yml` | KB 볼륨 `/data/kb-v2` | jar 파일 이름 → Nexus 좌표(이관팀이 채움). 이미지와 무관 |
 | `<kb.dir>/libraries.yml` | KB 볼륨 `/data/kb-v2` | 사람이 승인한 라이브러리 표(javax → jakarta 좌표 등) |
 | `knowledge/` (노트·자문·레시피 카탈로그) | 이미지 안 `/app/knowledge` | 바꾸려면 이미지를 다시 만든다 |
+| `SBMIG_IMAGE_VERSION` (화면 맨 아래의 「버전」) | 이미지 안 환경 변수. 빌드할 때 `--build-arg SBMIG_IMAGE_VERSION=<표시할 값>` 으로 넣는다 | ConfigMap 에 적지 않는다(적으면 이미지가 바뀌어도 값이 그대로라 확인에 쓸 수 없다). 설정 키가 아니어서 두 파드의 대조에 들어가지 않는다. 쓰는 법은 README §1 |
 
 ## 8. 적용과 확인
 

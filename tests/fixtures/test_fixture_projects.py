@@ -975,8 +975,10 @@ BEANJAVA_OFF = {"company-eclipse-war", "rootless-eclipse-war", "company-outside-
 
 
 def _plain_keys(name: str) -> set[str]:
-    """The keys of a fixture's sbmig.e2e.yml that every override test leaves aside: llm, kb and the beanjava pin."""
-    return LLM_KB | ({"beanjava"} if name in BEANJAVA_OFF else set())
+    """The keys of a fixture's sbmig.e2e.yml that every override test leaves aside: llm, kb, the beanjava pin and the
+    normalisation's limit (v2.1z-fb: 0 in the fixture whose single lost jar must put everything back)."""
+    return LLM_KB | ({"beanjava"} if name in BEANJAVA_OFF else set()) \
+        | ({"normalize"} if name == "company-outside-sources-undone" else set())
 # v2.1z-e: fixtures that switch the jakarta build discovery off (their local libs hold jakarta builds the `sbmig-jakarta`
 # pre-try would apply; they keep the "LLM declines → BLOCKED external_javax_api" path under test)
 DISCOVERY_OFF_OVERRIDES = {"boot2-javax-lib"}

@@ -16686,3 +16686,91 @@ the repository has, a made-up jar the repository does not have, a servlet API co
   comparison's lines.
 - Known: a name written in an encoding other than UTF-8 or cp949 stays as read. Nothing else of the normalisation
   changed: one entry the rebuilt artifact lacks still puts everything back.
+
+## v2.1z-ez — the page says which build is running
+
+- **Image.** `deploy/docker/Dockerfile.web` and `Dockerfile.build`: `ARG SBMIG_IMAGE_VERSION=` +
+  `ENV SBMIG_IMAGE_VERSION=${SBMIG_IMAGE_VERSION}`, the last instructions before `CMD`. Free text; both images are
+  built with the same value. The name has no `__` and is no `Config` field: `load_config` ignores it and
+  `contract.env_pin_names` does not pin it, so the pods' values are never compared.
+- **`sbmig.web.contract.image_version() -> str`.** The variable, stripped; a character outside ASCII letters, digits,
+  space and `._:+-/()@#` becomes `?`; at most 64. Empty: the checkout's commit, first 7 characters, read from
+  `<repo root>/.git/HEAD` (a `ref:` is looked up in `.git/<name>`, then `.git/packed-refs`; each file read up to 8 KB;
+  no `git` process). `.git` missing, a file (worktree), unreadable or not a hash = `""`. Never raises; computed once
+  per process.
+- **`sbmig.web.contract.build_info() -> dict[str, str]`**: `{"image_version", "code", "started"}`. `code` is
+  `sbmig_version()` (`0.1.0+<12 hex>`), `started` the ISO-8601 local time with offset at which the process first
+  imported the module (the server's start). A part that fails is `""`.
+- **`GET /api/configs`** gains `"build": build_info()`. No new route.
+- **Main page.** The last element of `<main>`, `<p id="buildline">`: `버전 <image_version> · 코드 <code> · 서버 시작
+  YYYY-MM-DD HH:MM` (the time is cut from the string, not converted to the browser's zone); empty parts are left out;
+  nothing to show = hidden. `textContent` only. The page still has no `<footer>` element.
+- **Build pod.** `sbmig.web.worker.main` prints `sbmig <code> image_version=<value or ->` before its checks (a
+  refused Job shows it too) and `worker_started` gains `"image_version"`.
+- Not changed: `sbmig version` of the CLI, reports, run folders, the manifests.
+
+## v2.1z-fa — the admin page shows the running work live
+
+Both routes are under `/admin/api`, behind the admin session (401 as the other admin routes), `Cache-Control:
+no-store`, and are listed with the per-run admin addresses for the registrant guard.
+
+- **`GET /admin/api/live`** → `{"now", "build": {"image_version", "code", "started"}, "runs": [...]}`. Runs: waiting,
+  running, and ended within 30 minutes; newest first; 50 at most. A run:
+  `{"run_id", "project", "flow", "state", "step", "queue_position", "started", "ended", "result",
+  "choices": {"flow", "framework_mode", "framework_answer", "configs", "stop_after", "llm_provider"},
+  "applied": {"framework_mode", "framework_found", "chained_remediation", "remediation_status"},
+  "logs": [{"key": "run" | "remediation", "size", "mtime"}]}`.
+  `choices` is what the upload sent (the request record, then memory, then the journal's first line); `applied` what
+  the run did. `framework_answer` is `true` when a way was sent and `null` otherwise: the upload sends nothing both
+  for 아니요 and for no answer. `started` is the upload time, so it includes waiting. No person's id anywhere.
+  A resumed remediation is listed as running with step `remediation`. Ended runs that are no longer in memory are
+  found by a folder scan every 30 s; one unreadable folder does not fail the answer.
+- **`GET /admin/api/runs/{run_id}/log?key=run|remediation&offset=&tail=`** →
+  `{"key", "offset", "next", "size", "text", "more", "reset"}` (+ `"withheld": true` with empty text for a remediation
+  log before its final redaction pass). Only `sbmig.log` and `remediation/remediation.log` of that run's own folder;
+  unknown key 400, unknown run 404, no file yet = 200 with size 0. Without `offset` the read starts at a line start
+  inside the last `tail` bytes (default 16,384, at most 65,536). At most 65,536 bytes a call, cut after the last line
+  end and never inside a UTF-8 character; `more` = the read stopped at the limit; `reset` = the file is shorter than
+  `offset`. An unfinished last line is sent once the file has been quiet for 5 s. Nothing is written or copied.
+  `sbmig.log` goes out as the log ZIP gives it; the remediation log is redacted with the ZIP's rule.
+- **Page** (`sbmig/web/static/admin.html`): section 「실시간」 on top of the signed-in view. A card per run: project,
+  run id, state (대기 중 n번째 / 실행 중 / how it ended), step, 「올린 지」, the choices in the words of the upload
+  card, the applied way, the last 12 log lines. 「크게 보기」 opens one log under the cards and follows it (「따라가기
+  끄기」, scrolling up turns it off; 「자세한 줄 보기」 shows DEBUG lines; 「닫기」; 3,000 lines kept; a button switches
+  to the remediation log when the run has one). Polls every 3 s only while the tab is visible, one request in flight
+  per kind; an ended run is not polled again. The build line of v2.1z-ez is the page's last line. `textContent` only.
+- Not in it: stopping or restarting a run, the pod's stdout, `journal.jsonl` as a view, search, a stream, anything on
+  the requester's page, any manifest change (no pod, no CPU).
+
+## v2.1z-fb — a normalisation whose rebuilt artifact differs in a few files is kept
+
+Changes "v2.1z-da": a proof that finds differences no longer always puts everything back.
+
+- **Setting** `normalize.keep_differences` (float 0 to 1, default `0.1`). `0` = the behaviour before this increment,
+  byte for byte.
+- **Rule** (`sbmig.restructure.normalize.few_differences(diffs, total, share)`): after the proof build produced a
+  listing and `proof_compare` found differences, the move stays when (a) no difference is of kind `class` (lost,
+  changed or added) and (b) the number of differing entries of the other kinds, lost + changed + added, is at most
+  `max(1, int(share × total))`, `total` being the entries of the first listing the comparison looked at. Otherwise
+  everything is put back as before (`layout_normalize_undone`, flag `layout-not-normalized`), and so it is when the
+  proof build fails, has no time, raises or is interrupted. Classes a module's as-is build did not compile are not
+  compared, as before.
+- **A kept move with differences** is a normalised run in every respect (commit, state `normalized`, flag
+  `layout-normalized`, replan, the proof's listing as the run's as-is listing) and additionally leaves:
+  `LayoutNormalization.differences` (the first 10 `lost|changed|added: <kind> <path> of <module>` lines),
+  `difference_counts` (`{"lost", "changed", "added"}`) and `why`; the same two keys in the journal's
+  `layout_normalized`; flag `layout-differs`, added at the end of the run with the hand-over line (the report is
+  reset by the replan) and listed in `attn=` of `SBMIG-RESULT`; the hand-over line
+  `` `<module>` builds from its own folders now, but the artifact rebuilt from them is not the same as the original:
+  <why>. Check these files in the result. `` (Korean: 「`<module>`의 파일을 모듈 안으로 옮겼습니다. 옮긴 뒤 원래 방식으로
+  다시 만든 산출물이 처음 것과 다릅니다: <why>. 결과에 이 파일들이 맞게 들어 있는지 확인해 주세요.」); the differences
+  in the report's normalisation section; the WARNING log line `normalize: <module> builds from its own folders now
+  (<n> moved, <m> copied); kept although the rebuilt artifact differs (<l> lost, <c> changed, <a> added of <N>):
+  <why>`. `success`, the exit code and `build=` follow the rules of a normalised run.
+- **Why classes are never tolerated**: an old class lying in the module's own source folder that joins the build, or
+  a backup copy compiled instead of the real source, builds and then does not start or serves old code (rule (1) of
+  the v2.1z-da note). A page, a resource or a second archive that differs is a file to check.
+- Known: the final as-is / result comparison is made against the proof's listing, so a lost entry is named by the
+  normalisation's line and section, not by that comparison. In the English line and log, the part of `<why>` about
+  entries sbmig could not read ends with a clause saying the module is left as it is, which is not so for a kept
+  move (the Korean line does not carry the clause).

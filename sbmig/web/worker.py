@@ -847,6 +847,8 @@ def main(argv: list[str] | None = None, *, environ: dict[str, str] | None = None
 
     # Worker가 직접 출력하는 파드 로그, 저널, 상태 파일의 오류 메시지를 마스킹한다
     clean = Redactor(lambda: contract.secret_values(env))
+    # 거절되는 Job의 로그에도 어느 이미지였는지 남도록 확인보다 먼저 출력한다
+    _say(clean(f"sbmig {contract.sbmig_version()} image_version={contract.image_version() or '-'}"))
     # 이 Job이 할 일. 비어 있으면 이관(sbmig run), remediation-resume이면 취약점 조치 재개다
     action = (env.get(contract.ACTION_ENV) or "").strip() or None
     if action is not None and action not in contract.WORKER_ACTIONS:
@@ -897,7 +899,8 @@ def main(argv: list[str] | None = None, *, environ: dict[str, str] | None = None
         _journal(run_dir, ENV_DIFFERS_EVENT, check.journal_data(run_id, clean))
 
     version = contract.sbmig_version()
-    started = {"run_id": run_id, "attempt": attempt, "sbmig_version": version, "pid": os.getpid()}
+    started = {"run_id": run_id, "attempt": attempt, "sbmig_version": version, "pid": os.getpid(),
+               "image_version": contract.image_version()}
     if action:
         started["action"] = action
     if check is not None:

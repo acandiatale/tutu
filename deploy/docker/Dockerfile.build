@@ -165,5 +165,9 @@ EXPOSE 8765
 # 업로드 상한은 명령줄에 두지 않는다: --max-upload-mb 가 환경 변수보다 우선이라 ConfigMap 의 SBMIG_MAX_UPLOAD_MB 가 먹지 않았다.
 # 이미지 기본값은 아래 ENV 이고 파드의 env(ConfigMap sbmig-env)가 그 값을 덮어쓴다.
 ENV SBMIG_MAX_UPLOAD_MB=1024
+# 화면 맨 아래와 빌드 파드 로그에 보이는 이미지 버전(커밋, 날짜, 티켓 번호 등 자유 형식; 비워도 된다).
+# 쓰는 법은 deploy/README.md 1절. 값이 바뀌어도 위 레이어 캐시가 깨지지 않게 마지막에 선언한다.
+ARG SBMIG_IMAGE_VERSION=
+ENV SBMIG_IMAGE_VERSION=${SBMIG_IMAGE_VERSION}
 CMD ["python", "-m", "sbmig.cli", "serve", "--host", "0.0.0.0", "--port", "8765", "--out", "/data/out", \
      "--graceful-timeout", "30"]

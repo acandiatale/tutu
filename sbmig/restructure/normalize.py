@@ -46,6 +46,7 @@ log = logging.getLogger("sbmig.restructure.normalize")
 
 NORMALIZED_FLAG = "layout-normalized"            # 모듈 밖 폴더의 파일을 모듈로 옮겼고 원래 산출물이 같음을 확인했다
 NOT_NORMALIZED_FLAG = "layout-not-normalized"    # 옮겨 보았지만 원래 산출물이 달라져 모두 되돌렸다
+DIFFERS_FLAG = "layout-differs"                  # 옮긴 채로 두었지만 다시 만든 원래 산출물에 다른 항목이 있다
 DONE_PREFIX = "layout normalized: "
 NOT_PREFIX = "layout not normalized: "
 COMMIT_MESSAGE = "normalize: {module} builds from its own folders"
@@ -1390,7 +1391,9 @@ def uncompiled_text(rec: dict[str, Any]) -> str:
             if k else "")
     return (f"The project as uploaded did not compile here ({_first_error_text(str(rec.get('error') or ''))}), so its "
             f"{int(rec.get('count') or 0)} source file(s) were moved by the compiler's source folder and its classes "
-            f"were not compared{held}; every other file of the artifact is the same.")
+            f"were not compared{held}; "
+            + ("the other files of the artifact were compared, and what differs is told separately."
+               if rec.get("differs") else "every other file of the artifact is the same."))
 
 
 def uncompiled_line(rec: dict[str, Any]) -> str:
@@ -1458,6 +1461,21 @@ def proof_compare(first: dict[str, Any], second: dict[str, Any], class_modules: 
                           "source": str(e.get("source") or "")})
             known.add(k)
     return not diffs, counts, diffs
+
+
+def difference_counts(diffs: list[dict[str, str]]) -> dict[str, int]:
+    """차이를 없어진 항목, 내용이 달라진 항목, 새로 들어간 항목으로 나눠 센다. 차이가 없으면 빈 사전이다."""
+    return {w: sum(1 for d in diffs if d["what"] == w) for w in ("lost", "changed", "added")} if diffs else {}
+
+
+def few_differences(diffs: list[dict[str, str]], total: int, share: float) -> bool:
+    """차이가 있어도 옮긴 채로 둘 만큼 적으면 True를 반환한다. False면 호출한 쪽이 모두 되돌린다.
+    ``total``은 비교한 원래 항목 수, ``share``는 ``normalize.keep_differences``다. 0이면 언제나 False다.
+    클래스가 하나라도 없어지거나 달라지거나 새로 들어갔으면 False다. 예전 클래스가 섞이면 애플리케이션이 시작하지 않거나
+    옛 코드로 동작할 수 있다. 화면, 리소스, 다른 산출물의 차이는 세 종류를 모두 더해 센다."""
+    if share <= 0 or any(d["kind"] == "class" for d in diffs):
+        return False
+    return len(diffs) <= max(1, int(share * total))
 
 
 def diff_text(d: dict[str, str]) -> str:
@@ -2040,6 +2058,8 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
     for m in moved:
         groups[str(m.get("source_root") or "")] = groups.get(str(m.get("source_root") or ""), 0) + 1
     total = sum(int(v.get("asis", 0)) for v in (getattr(rec, "proof", None) or {}).values())
+    if getattr(rec, "difference_counts", None):      # 다른 항목이 있는데 옮긴 채로 둔 실행은 같은 항목 수도 쓴다
+        total = f"{sum(int(v.get('found', 0)) for v in rec.proof.values())} of {total}"
     cp = f"; {len(copied)} copied under another name the artifact used" if copied else ""
 
     def head(froms: str) -> str:
@@ -2098,6 +2118,13 @@ def undone_line(module: str, why: str) -> str:
     ``why``는 되돌린 이유다. 실행은 올린 구조 그대로 계속한다."""
     return (f"{NOT_PREFIX}{cs(module)} builds its artifact from folders outside the module; moving those files into "
             f"the module was tried and undone ({why}); the run goes on with the layout as uploaded")
+
+
+def differs_line(module: str, why: str) -> str:
+    """파일을 모듈 안으로 옮긴 채로 두었지만 다시 만든 산출물이 원래와 다르다고 알리는 인수인계 줄을 만든다.
+    ``why``는 다른 파일의 이름이 든 문장(``proof_why``)이다. 담당자가 결과에서 그 파일을 확인한다."""
+    return (f"{cs(module)} builds from its own folders now, but the artifact rebuilt from them is not the same as the "
+            f"original: {why}. Check these files in the result.")
 
 
 def refused_line(module: str, why: str) -> str:

@@ -1,6 +1,7 @@
 """The normalisation with the as-is builds done by real Maven (the orchestrator's own packager), offline: a module
 whose WAR is compiled and copied from `../../DEV`. (a) an old class in the module's own `src/main/java` that the
-original build never compiled: the rebuilt WAR holds one class more, everything is undone; (b) a backup copy of a
+original build never compiled: the rebuilt WAR holds one class more, everything is undone whatever
+`normalize.keep_differences` says; (b) a backup copy of a
 class elsewhere in the tree: the file the module's build compiled is moved, the backup stays; (c) compiler
 settings on the removed execution: carried to the plugin level, the classes come out byte-identical; a different
 value at the plugin level refuses the step and leaves the tree as it was; its includes / excludes are dropped, never
@@ -135,7 +136,9 @@ def _events(ws, name):
     return [e for e in journal_events(ws) if e["event"] == name]
 
 
-def test_a_class_the_original_never_compiled_undoes_the_step(mcfg, tmp_path):
+@pytest.mark.parametrize("share", [0.0, 0.1])
+def test_a_class_the_original_never_compiled_undoes_the_step(mcfg, tmp_path, share):
+    mcfg.normalize.keep_differences = share
     old = "package com.example.bill;\npublic class OldController { }\n"
     ws = _ws(tmp_path, _layout(_web(), {"APP/WEB/src/main/java/com/example/bill/OldController.java": old}))
     _orch, report = _run(mcfg, ws)
@@ -144,7 +147,7 @@ def test_a_class_the_original_never_compiled_undoes_the_step(mcfg, tmp_path):
     assert "added: class `com/example/bill/OldController.class` of `APP/WEB`" in rec.differences
     assert "the module's own folders hold 1 file(s) the original build did not package" in rec.why
     assert (ws.root / "DEV/src/com/example/bill/Codes.java").is_file()
-    assert "normalize:" not in ws._git("log", "--format=%s").stdout
+    assert "normalize:" not in ws._git("log", "--format=%s").stdout and "layout-differs" not in report.flags
     assert [e["state"] for e in _events(ws, "packaging_check") if e.get("proof")] == ["started", "listed"]
 
 

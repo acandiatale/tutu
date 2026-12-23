@@ -19,6 +19,9 @@ Routes (all under /admin; `GET /admin` itself, the static page, is served by app
                                        leaves out: it reads no file)
     GET  /admin/api/runs/{id}/source   the ZIP the person uploaded for that run, streamed unchanged | 400 bad
                                        run id | 404 unknown run | 404 source not available (+ /runs/{id}/source/check)
+    GET  /admin/api/live               the waiting and running runs and those that ended lately (`LiveView`)
+    GET  /admin/api/runs/{id}/log      a part of that run's log by byte offset (`read_log_part`) | 400 unknown key
+                                       | 404 unknown run
 
 Log ZIP limits: one archive at a time per process (`ZIP_GATE`, held until the temp file is deleted), the
 temp file in the pod's local temp dir (never the shared volume), a free-space floor there, a total cap,
@@ -62,10 +65,10 @@ from starlette.types import Receive, Scope, Send
 from sbmig.core import scrub
 from sbmig.core.models import merge_model_names, real_model_name
 
-from . import redact
+from . import contract, redact
 from .jsonsafe import FiniteJSONResponse
 from .redact import REMEDIATION_DIR, TEXT_SUFFIXES
-from .runs import FLOW_REMEDIATION, RUN_ID_RE, SOURCE_ZIP, converted_nothing_in
+from .runs import FLOW_FULL, FLOW_REMEDIATION, FRAMEWORK_MODES, RUN_ID_RE, SOURCE_ZIP, converted_nothing_in
 
 log = logging.getLogger("sbmig.web.admin")
 
@@ -1746,6 +1749,390 @@ def remediation_rule(remediations: Any) -> Callable[[str], bool]:
     return withheld
 
 
+# ---------------------------------------------------------------------------
+# 실시간 화면
+# ---------------------------------------------------------------------------
+LIVE_RECENT_S = 30 * 60              # 끝난 실행을 실시간 화면에 남겨 두는 시간
+LIVE_MAX_RUNS = 50
+LIVE_FOLDER_SCAN_S = 30.0            # 메모리에 없는 끝난 실행을 찾으려고 출력 폴더를 다시 훑는 간격
+LIVE_ENDED_TTL_S = 15.0              # 끝난 실행의 상태를 다시 읽는 간격. 보고서가 커서 매번 읽지 않는다
+LIVE_LOGS = {"run": "sbmig.log", "remediation": "remediation/remediation.log"}
+LOG_PART_LIMIT = 65536               # 로그 요청 한 번에 보내는 최대 바이트 수
+LOG_TAIL_DEFAULT = 16384
+LOG_QUIET_S = 5.0                    # 이만큼 바뀌지 않은 파일은 줄바꿈이 없는 마지막 줄도 보낸다
+_LIVE_EVENTS = (b'"graph_node"', b'"web_run"', b'"framework_')
+_INTERNAL_REASON = re.compile(r"^(internal error|missing component):|^[A-Za-z_][\w.]*(Error|Exception)\b")
+
+
+def _local_iso(ts: float | None) -> str:
+    # 서버 시간대의 ISO 시각. 모르는 시각은 빈 문자열이다
+    return "" if ts is None else datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+def _file_mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _mask_part(data: bytes) -> str:
+    """취약점 조치 로그의 한 부분을 로그 ZIP과 같은 규칙으로 마스킹한다.
+    마스킹할 수 없을 만큼 긴 문자 덩어리가 있는 줄은 가렸다는 표시로 바꾼다. 마스킹에 실패하면 내용을 보내지 않는다."""
+    lines = []
+    for line in data.splitlines(keepends=True):
+        try:
+            _token_runs(line, 0)
+        except _LeftOut:
+            line = scrub.WITHHELD.encode("utf-8") + (b"\n" if line.endswith(b"\n") else b"")
+        lines.append(line)
+    try:
+        return redact.redact_text(b"".join(lines).decode("utf-8", errors="replace"), list(redact.live_secret_values()))
+    except Exception:  # noqa: BLE001 - 마스킹에 실패하면 원문을 내보내지 않는다
+        return scrub.WITHHELD + "\n"
+
+
+def _char_end(data: bytes) -> int:
+    # 끝에서 잘린 UTF-8 문자를 뺀 길이. 다음 요청이 그 문자의 첫 바이트부터 읽게 한다
+    for back in range(1, min(3, len(data)) + 1):
+        b = data[-back]
+        if b & 0xC0 == 0x80:
+            continue
+        need = 4 if b >= 0xF0 else 3 if b >= 0xE0 else 2 if b >= 0xC0 else 1
+        return len(data) - back if need > back else len(data)
+    return len(data)
+
+
+def _tail_start(src: Any, size: int, tail: int) -> int:
+    # 파일 끝의 tail 바이트 안에서 처음으로 줄이 시작하는 위치. 그런 줄이 없으면 문자 경계에서 시작한다
+    start = max(0, size - tail)
+    if start == 0:
+        return 0
+    src.seek(start - 1)
+    buf = src.read(size - start + 1)
+    nl = buf.find(b"\n")
+    if 0 <= nl < len(buf) - 1:
+        return start + nl
+    skip = 0
+    while skip < 3 and skip + 1 < len(buf) and buf[skip + 1] & 0xC0 == 0x80:
+        skip += 1
+    return start + skip
+
+
+def read_log_part(run_dir: Path, key: str, offset: int | None = None, tail: int = LOG_TAIL_DEFAULT) -> dict[str, Any]:
+    """실행의 로그 파일에서 ``offset`` 뒤에 새로 쌓인 부분을 읽는다. 관리자 화면이 몇 초마다 이어서 호출한다.
+    ``offset``이 없거나 음수면 파일 끝의 ``tail`` 바이트에서 시작한다. 파일이 ``offset``보다 짧아졌으면 ``reset``이 True이고
+    다시 끝에서 시작한다. 파일이 아직 없거나 열 수 없으면 크기 0과 빈 텍스트를 반환한다.
+    아직 쓰는 중인 마지막 줄은 보내지 않는다. 그 줄은 줄바꿈이 기록된 뒤의 호출에서 나간다.
+
+    At most `LOG_PART_LIMIT` bytes, cut after the last line end; a longer line is sent in pieces, never inside a
+    UTF-8 character. An unfinished last line is sent once the file has been quiet for `LOG_QUIET_S` (a killed pod).
+    `more` is true only when the read stopped at the limit, so asking again at once always makes progress.
+    `sbmig.log` is redacted as it is written and goes out as in the log ZIP; the remediation log is redacted here."""
+    out = {"key": key, "offset": 0, "next": 0, "size": 0, "text": "", "more": False, "reset": False}
+    path = safe_file(run_dir, LIVE_LOGS[key])
+    if path is None:
+        return {**out, "reset": bool(offset and offset > 0)}
+    try:
+        src, st = _open_planned(path, None)
+        with src:
+            size = st.st_size
+            reset = offset is not None and offset > size
+            if offset is None or offset < 0 or reset:
+                start = _tail_start(src, size, max(1, min(tail, LOG_PART_LIMIT)))
+            else:
+                start = offset
+            src.seek(start)
+            data = src.read(min(LOG_PART_LIMIT, size - start))
+    except (OSError, _LeftOut) as e:
+        log.debug("admin log part of %s not readable: %s", run_dir.name, type(e).__name__)
+        return out
+    more = start + len(data) < size
+    end = data.rfind(b"\n") + 1
+    if (more and end == 0) or (not more and time.time() - st.st_mtime > LOG_QUIET_S):
+        end = _char_end(data)
+    data = data[:end]
+    text = _mask_part(data) if key == "remediation" else data.decode("utf-8", errors="replace")
+    return {"key": key, "offset": start, "next": start + end, "size": size, "text": text, "more": more, "reset": reset}
+
+
+def live_result(st: dict[str, Any]) -> str:
+    """끝난 실행이 어떻게 끝났는지를 단어 하나로 반환한다. 메인 화면이 실행 목록에 쓰는 구분과 같다.
+    실시간 화면이 이 단어를 메인 화면과 같은 한국어로 바꾼다. 빈 문자열이면 아직 끝나지 않은 실행이다.
+
+    Mirrors `describe()` of index.html: stopped, refused, error, cut, ok, converted, incomplete, a `build_veto` flag,
+    `remediation:<status>`, done, `exit <n>`."""
+    if st.get("state") != "finished":
+        return ""
+    code, success = st.get("exit_code"), st.get("success")
+    if st.get("user_stop") or (st.get("stop_requested") and code == 3):
+        return "stopped"
+    rem = st.get("remediation") if isinstance(st.get("remediation"), dict) else {}
+    only_rem = st.get("flow") == FLOW_REMEDIATION
+    why = str(st.get("abort_reason") or "")
+    if code == 3 and (why or st.get("abort_reason_ko") or st.get("error")
+                      or (only_rem and rem.get("status") == "skipped")):
+        return "refused" if why and not _INTERNAL_REASON.match(why) else "error"
+    if only_rem and (success is True or rem.get("status") not in (None, "skipped")):
+        return "remediation:SUCCEEDED" if success is True else f"remediation:{rem['status']}"
+    if success is True:
+        return "ok"
+    if success is False:
+        if code == 3:
+            return "cut"
+        if code in (0, 2, None):
+            veto = st.get("build_veto")
+            if st.get("build_passed") is True and isinstance(veto, dict) and _str(veto.get("flag")):
+                return veto["flag"]
+            if st.get("conversion_complete") is True:
+                return "converted"
+        return "incomplete"
+    return "done" if code in (0, None) else f"exit {code}"
+
+
+class _LiveScan:
+    """실행 하나의 저널에서 실시간 화면에 필요한 사실을 이어 읽는 클래스. 현재 단계, 고른 값, 프레임워크 확인 결과를 담는다.
+    저널은 실행 중에 뒤에만 쌓이므로 지난번에 읽은 곳부터 읽는다."""
+
+    def __init__(self) -> None:
+        self.offset = 0
+        self.step = ""
+        self.web_run: dict[str, Any] = {}
+        self.mode = ""
+        self.found: bool | None = None
+        self.chained = False
+
+    def read(self, run_dir: Path) -> None:
+        """저널에 새로 쌓인 줄을 읽는다. 저널이 짧아졌으면 처음부터 다시 읽고, 읽을 수 없으면 아는 값을 그대로 둔다."""
+        path = safe_file(run_dir, "journal.jsonl")
+        if path is None:
+            return
+        try:
+            with open(path, "rb") as fh:
+                if os.fstat(fh.fileno()).st_size < self.offset:
+                    self.__init__()
+                fh.seek(self.offset)
+                for line in fh:
+                    if not line.endswith(b"\n"):
+                        break                              # 아직 쓰는 중인 줄
+                    self.offset += len(line)
+                    if any(w in line for w in _LIVE_EVENTS):
+                        self._take(line)
+        except OSError:
+            log.debug("admin live: journal of %s not readable", run_dir.name, exc_info=True)
+
+    def _take(self, line: bytes) -> None:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(ev, dict):
+            return
+        name = ev.get("event")
+        if name == "graph_node":
+            node = _str(ev.get("node")) or ""
+            self.step = (_str(ev.get("phase")) or node) if node == "phase" else node
+            self.chained = self.chained or node == "remediation"
+        elif name == "web_run":
+            self.web_run = ev
+        elif name == "framework_mode":
+            self.mode = _str(ev.get("framework_mode")) or ""
+        elif name in ("framework_converted", "framework_upgrade_planned", "framework_project"):
+            self.found = True
+        elif name == "framework_check" and self.found is None:
+            # 부모 pom과 의존성을 모두 읽지 못한 검사는 프레임워크가 없다는 뜻이 아니다
+            unchecked = [str(u) for u in ev.get("unchecked") or []]
+            if not all(any(u.startswith(w) for u in unchecked) for w in ("parent:", "transitive:")):
+                self.found = False
+        elif name == "framework_convert_skipped":
+            self.mode = "reduced"                          # 전환하지 않은 실행은 JDK 21, Jakarta만 적용한다
+        elif name == "framework_way" and ev.get("way") in FRAMEWORK_MODES:
+            self.mode = ev["way"]
+
+
+class LiveView:
+    """실시간 화면에 보일 실행 목록을 만드는 클래스. 진행 중인 실행은 ``RunManager``의 메모리에서 찾는다.
+    화면이 3초마다 묻기 때문에 저널을 읽은 위치, 끝난 시각, 끝난 실행의 상태를 요청 사이에 기억한다."""
+
+    def __init__(self, manager: Any) -> None:
+        self.manager = manager
+        self._lock = threading.Lock()
+        self._scans: dict[str, _LiveScan] = {}
+        self._ended: dict[str, float] = {}                  # 메모리에 있는 끝난 실행의 종료 시각
+        self._status: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._folders: dict[str, float] = {}                # 메모리에 없는 최근에 끝난 실행과 종료 시각
+        self._next_scan = 0.0
+
+    def rows(self, withheld: Callable[[str], bool]) -> list[dict[str, Any]]:
+        """대기 중이거나 실행 중인 실행과 최근에 끝난 실행을 최신순으로 반환한다. ``LIVE_MAX_RUNS``건까지다.
+        ``withheld``는 취약점 조치 로그를 아직 보여 주면 안 되는 실행인지 알려 준다. 그런 로그는 목록에서 뺀다.
+        실행 하나를 읽지 못하면 그 실행은 아는 값만 채운다."""
+        with self._lock:
+            return self._rows(withheld)
+
+    def _rows(self, withheld: Callable[[str], bool]) -> list[dict[str, Any]]:
+        now = time.time()
+        runs = dict(getattr(self.manager, "runs", None) or {})
+        resumes = {rid: r for rid, r in dict(getattr(self.manager, "resumes", None) or {}).items() if not r.done.is_set()}
+        picked: list[tuple[bool, float, str, float | None]] = []      # (진행 중, 시작, 실행 id, 종료)
+        for rid, run in runs.items():
+            if rid in resumes:
+                continue
+            if not run.done.is_set():
+                picked.append((True, run.started, rid, None))
+                continue
+            if rid not in self._ended:
+                self._ended[rid] = self._ended_at(Path(run.run_dir), run) or now
+            if now - self._ended[rid] <= LIVE_RECENT_S:
+                picked.append((False, run.started, rid, self._ended[rid]))
+        for rid, run in resumes.items():                    # 끝난 이관에 이어서 다시 시작한 취약점 조치
+            picked.append((True, run.started, rid, None))
+        for rid, ended in self._recent_folders(now, runs).items():
+            if rid not in resumes and now - ended <= LIVE_RECENT_S:
+                picked.append((False, self._started_at(rid) or ended, rid, ended))
+        self._ended = {rid: t for rid, t in self._ended.items() if rid in runs}
+        picked.sort(key=lambda t: t[:2], reverse=True)       # 줄일 때는 진행 중인 실행을 먼저 남긴다
+        picked = sorted(picked[:LIVE_MAX_RUNS], key=lambda t: t[1], reverse=True)
+        shown = {t[2] for t in picked}
+        self._scans = {k: v for k, v in self._scans.items() if k in shown}
+        self._status = {k: v for k, v in self._status.items() if k in shown}
+        return [self._row(rid, started, ended, runs.get(rid), resumes.get(rid), withheld)
+                for _, started, rid, ended in picked]
+
+    def _recent_folders(self, now: float, runs: dict[str, Any]) -> dict[str, float]:
+        # 서버를 다시 시작하기 전에 끝난 실행처럼 메모리에 없는 실행을 찾는다. 최근에 바뀐 폴더만 연다
+        if time.monotonic() >= self._next_scan:
+            self._next_scan = time.monotonic() + LIVE_FOLDER_SCAN_S
+            found = {}
+            for rd in iter_run_dirs(Path(self.manager.out_dir)):
+                touched = _file_mtime(rd) if rd.name not in runs else None
+                if touched is None or now - touched > LIVE_RECENT_S:
+                    continue
+                ended = self._ended_at(rd, None)
+                if ended is not None:
+                    found[rd.name] = ended
+            self._folders = found
+        return {rid: t for rid, t in self._folders.items() if rid not in runs}
+
+    @staticmethod
+    def _ended_at(rd: Path, run: Any) -> float | None:
+        # 제어 상태(Job 모드)의 마지막 변경 시각, 없으면 끝날 때 쓰는 파일의 시각이다. None이면 끝난 기록이 없다
+        control = getattr(run, "control", None)
+        try:
+            control = control or contract.ControlState.read(rd)
+        except Exception:  # noqa: BLE001 - 읽지 못하면 파일 시각을 쓴다
+            control = None
+        if control is not None:
+            at = _parse_time(control.updated_at)
+            if control.terminal and at is not None:
+                return at.timestamp()
+            if run is None:
+                return None
+        for name in ("web-status.json", "job-status.json", "report.json"):
+            t = _file_mtime(rd / name)
+            if t is not None:
+                return t
+        return None
+
+    def _started_at(self, rid: str) -> float | None:
+        req, _ = _read_json(Path(self.manager.out_dir) / rid, "control/request.json")
+        at = _parse_time((req or {}).get("accepted_at"))
+        if at is not None:
+            return at.timestamp()
+        m = re.search(r"-(\d{8}-\d{6})-[0-9a-f]+$", rid)       # 실행 id에 적힌 접수 시각
+        try:
+            return datetime.strptime(m.group(1), "%Y%m%d-%H%M%S").timestamp() if m else None
+        except ValueError:
+            return None
+
+    def _status_of(self, rid: str, ended: bool) -> dict[str, Any]:
+        at, st = self._status.get(rid, (0.0, None))
+        if ended and st is not None and time.monotonic() - at < LIVE_ENDED_TTL_S:
+            return st
+        st = self.manager.status(rid)
+        if ended:
+            self._status[rid] = (time.monotonic(), st)
+        return st
+
+    def _row(self, rid: str, started: float, ended: float | None, run: Any, resume: Any,
+             withheld: Callable[[str], bool]) -> dict[str, Any]:
+        rd = Path(self.manager.out_dir) / rid
+        try:
+            st = self._status_of(rid, ended is not None)
+        except Exception as e:  # noqa: BLE001 - 실행 하나 때문에 목록 전체가 실패하면 안 된다
+            log.warning("admin live: the status of run %s could not be read (%s)", rid, type(e).__name__)
+            st = {"state": "finished" if ended is not None
+                  else "running" if run is None or run.active.is_set() else "queued"}
+        scan = self._scans.setdefault(rid, _LiveScan())
+        try:
+            scan.read(rd)
+            req = _read_json(rd, "control/request.json")[0] or {}
+        except Exception:  # 저널과 접수 기록을 읽지 못하면 상태에서 아는 값만 쓴다
+            log.debug("admin live: records of %s not readable", rid, exc_info=True)
+            req = {}
+
+        def sent(name: str) -> Any:
+            # 올릴 때 보낸 값. 접수 기록, 메모리, 저널의 첫 줄 순으로 찾는다
+            for v in (req.get(name), getattr(run, name, None), scan.web_run.get(name)):
+                if v:
+                    return v
+            return None
+
+        state = _str(st.get("state")) or "unknown"
+        queue = st.get("queue")
+        step = scan.step or _str(st.get("node")) or ""
+        if resume is not None:
+            job = st.get("remediation_job") if isinstance(st.get("remediation_job"), dict) else {}
+            state, queue, step = _str(job.get("state")) or "running", job.get("queue"), "remediation"
+        flow = _str(sent("flow")) or _str(st.get("flow")) or FLOW_FULL
+        mode = _str(sent("framework_mode")) or ""
+        rem = st.get("remediation") if isinstance(st.get("remediation"), dict) else {}
+        chained: bool | None = None
+        if flow != FLOW_REMEDIATION:
+            chained = True if scan.chained or resume is not None else (False if state == "finished" else None)
+        configs = sent("configs")
+        return {"run_id": rid,
+                "project": project_of(_str(st.get("upload")) or _str(sent("upload_name")), None, rid,
+                                      _str(st.get("project")) or _str(sent("project"))),
+                "flow": flow, "state": state, "step": step if state == "running" else "",
+                "queue_position": queue.get("position") if isinstance(queue, dict) and state == "queued" else None,
+                "started": _local_iso(started), "ended": _local_iso(ended),
+                "result": live_result(st) if state == "finished" else "",
+                "choices": {"flow": flow, "framework_mode": mode,
+                            # 처리 방법은 프레임워크 프로젝트라고 답했을 때만 온다. 아니요와 답 없음은 구분할 수 없다
+                            "framework_answer": True if mode else None,
+                            "configs": [c for c in configs if isinstance(c, str)] if isinstance(configs, list) else [],
+                            "stop_after": _str(sent("stop_after")) or "", "llm_provider": _str(sent("llm_provider")) or ""},
+                "applied": {"framework_mode": scan.mode or _str(st.get("framework_mode")) or "",
+                            "framework_found": scan.found, "chained_remediation": chained,
+                            "remediation_status": _str(rem.get("status")) or ""},
+                "logs": self._logs(rd, rid, withheld)}
+
+    @staticmethod
+    def _logs(rd: Path, rid: str, withheld: Callable[[str], bool]) -> list[dict[str, Any]]:
+        out = []
+        for key, rel in LIVE_LOGS.items():
+            path = safe_file(rd, rel)
+            if path is None or (rel in FINAL_PASS_MEMBERS and withheld(rid)):
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            out.append({"key": key, "size": st.st_size, "mtime": _local_iso(st.st_mtime)})
+        return out
+
+
+def live_build() -> dict[str, str]:
+    """관리자 화면 맨 아래에 보일 빌드 정보를 반환한다. 구하지 못하면 세 값이 모두 빈 문자열이고 화면은 줄을 그리지 않는다."""
+    try:
+        info = contract.build_info()
+        return {k: str(info.get(k) or "") for k in ("image_version", "code", "started")}
+    except Exception:  # 빌드 정보 때문에 실시간 화면이 실패하면 안 된다
+        log.debug("admin live: build info not available", exc_info=True)
+        return {"image_version": "", "code": "", "started": ""}
+
+
 def create_admin_router(manager: Any, auth: AdminAuth, remediations: Any = None) -> APIRouter:
     """관리자 API 라우터를 만든다. ``manager``는 출력 폴더와 실행 상태를 알려 주는 ``RunManager``다.
     ``remediations``가 없으면 요청마다 ``app.state.remediations``를 쓴다. 만들 때 이전 임시 폴더를 한 번 정리한다."""
@@ -1754,6 +2141,7 @@ def create_admin_router(manager: Any, auth: AdminAuth, remediations: Any = None)
         remove_legacy_tmp(Path(manager.out_dir))
     except Exception:  # 정리에 실패해도 서버는 뜬다
         log.debug("admin: legacy temp clean-up failed", exc_info=True)
+    live_view = LiveView(manager)
 
     def logged_in(request: Request) -> bool:
         return auth.valid(request.cookies.get(ADMIN_COOKIE))
@@ -1882,6 +2270,43 @@ def create_admin_router(manager: Any, auth: AdminAuth, remediations: Any = None)
         be lower and `bytes` higher than in the archive by exactly those files; `bytes` is the size READ,
         before redaction."""
         return await one_run(request, run_id, True)
+
+    @router.get("/live")
+    def live(request: Request) -> JSONResponse:
+        if not logged_in(request):
+            return denied()
+        runs = live_view.rows(withheld_for(request))
+        return JSONResponse({"now": _local_iso(time.time()), "build": live_build(), "runs": runs},
+                            headers={"Cache-Control": "no-store"})
+
+    def log_run_dir(run_id: str) -> Path | None:
+        # 몇 초마다 오는 요청이라 출력 폴더를 훑지 않는다. 대신 iter_run_dirs와 같은 조건을 이 폴더 하나에 확인한다
+        if not RUN_ID_RE.fullmatch(run_id):
+            return None
+        rd = Path(manager.out_dir) / run_id
+        try:
+            if stat.S_ISDIR(os.lstat(rd).st_mode):
+                return rd
+        except OSError:
+            pass
+        return rd if run_id in (getattr(manager, "runs", None) or {}) else None
+
+    @router.get("/runs/{run_id}/log")
+    def run_log(request: Request, run_id: str, key: str = "run", offset: int | None = None,
+                tail: int = LOG_TAIL_DEFAULT) -> JSONResponse:
+        """실행 하나의 로그를 이어서 보낸다. 마지막 마스킹 전인 취약점 조치 로그는 보내지 않고 ``withheld``로 알린다."""
+        if not logged_in(request):
+            return denied()
+        nostore = {"Cache-Control": "no-store"}
+        if key not in LIVE_LOGS:
+            return JSONResponse({"error": "unknown key"}, status_code=400, headers=nostore)
+        rd = log_run_dir(run_id)
+        if rd is None:
+            return JSONResponse({"error": "unknown run"}, status_code=404, headers=nostore)
+        if LIVE_LOGS[key] in FINAL_PASS_MEMBERS and withheld_for(request)(run_id):
+            return JSONResponse({"key": key, "offset": 0, "next": 0, "size": 0, "text": "", "more": False,
+                                 "reset": False, "withheld": True}, headers=nostore)
+        return JSONResponse(read_log_part(rd, key, offset, tail), headers=nostore)
 
     def locate_source(run_id: str) -> tuple[int, dict[str, Any]] | tuple[Path, str, int]:
         # 원본의 (경로, 내려받을 이름, 크기)를 반환한다. 실행 id가 잘못됐거나 원본을 찾지 못하면 (상태 코드, 오류 본문)이다

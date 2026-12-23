@@ -56,8 +56,8 @@ grep -nH CHANGE_ME deploy/k8s/20-configmap.yaml deploy/k8s/40-deployment.yaml de
 
 ```powershell
 Copy-Item deploy\docker\root.dockerignore.example .dockerignore
-docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml -f deploy\docker\Dockerfile.web -t sbmig-web:<tag> .
-docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml -f deploy\docker\Dockerfile.build -t sbmig-build:<tag> .
+docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy\docker\Dockerfile.web -t sbmig-web:<tag> .
+docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy\docker\Dockerfile.build -t sbmig-build:<tag> .
 docker run --rm sbmig-web:<tag> python -m sbmig.cli version
 docker run --rm sbmig-build:<tag> python -m sbmig.cli version
 ```
@@ -65,6 +65,7 @@ docker run --rm sbmig-build:<tag> python -m sbmig.cli version
 | 볼 것 | 맞는 결과 |
 |---|---|
 | 마지막 두 줄 | 둘 다 `sbmig 0.1.0+<12자>` 이고 **글자까지 같다**. 다르면 push 하지 않고 두 이미지를 다시 만든다 |
+| `<표시할 값>` | 빌드할 때마다 달라지는 값을 두 빌드에 같게 넣는다(예: `$(git rev-parse --short HEAD)`). 올린 뒤 화면 맨 아래 줄의 「버전」이 이 값이면 새 이미지가 뜬 것이다(README §1) |
 | 빌드가 `config/artifacts.yml is missing from the build context` 로 멈춤 | `src\migration-agent\config\artifacts.yml` 이 없다. 회사 설정 파일을 그 자리에 둔다 |
 | 웹 이미지 빌드가 PostgreSQL 메이저를 말하며 멈춤 | 베이스 이미지가 주는 메이저가 기본값과 다르다. README §8 "새 메이저" |
 

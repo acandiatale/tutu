@@ -3172,3 +3172,48 @@ cp437, the normalisation created the file under that name, and the rebuilt WAR n
 | Effect | The normalisation places such a file under its own name and the proof compares like with like; the as-is / result comparison no longer calls the file missing |
 | Fixture | None. The unit tests build their archives; a fixture copy with such a page was run with real Maven before and after |
 | Tests | whole suite |
+
+## Status — 2026-12-23, the page says which build is running (v2.1z-ez)
+
+The people who deploy are not the infrastructure team: one tag is pushed every time, and after a restart nothing on
+the page said whether the new image had arrived.
+
+| Part | State |
+|---|---|
+| Image | Done. Both Dockerfiles take `--build-arg SBMIG_IMAGE_VERSION=<free text>` and keep it as an environment variable of the image (last instruction before `CMD`; not given = empty) |
+| Server | Done. `contract.image_version()` (the variable, cleaned and cut at 64; without it the checkout's commit read from `.git` files) and `contract.build_info()`; `GET /api/configs` carries `build` |
+| Page | Done. The last line of the main page: 「버전 … · 코드 … · 서버 시작 …」, parts the server did not send are left out |
+| Build pod | Done. Its first log line and the journal's `worker_started` name its image's value; the two pods' values are not compared |
+| Docs | `deploy/README.md` §1, `deploy/CHECKLIST.md` §2, `deploy/ENV.md` §7 |
+| Fixture | None: no run changes. Shown on a local server with and without the variable, desktop and 360 px |
+| Tests | whole suite |
+
+## Status — 2026-12-23, the admin page shows the running work live (v2.1z-fa)
+
+An operator could only see a run's log after downloading it. The admin page now starts with what is running.
+
+| Part | State |
+|---|---|
+| Live answer | Done. `GET /admin/api/live`: waiting and running runs and those ended in the last 30 minutes (newest first, 50 at most), each with state, step, queue position, what the upload chose and what the run applied, and which logs it has |
+| Log parts | Done. `GET /admin/api/runs/{run_id}/log`: the new bytes of `sbmig.log` or the remediation log since an offset, 65,536 bytes a call, whole lines |
+| Page | Done. Section 「실시간」 on top: a card per run with the last 12 log lines, 「크게 보기」 follows one log; polls every 3 s while the tab is visible |
+| Privacy | The answers carry no person's id. The remediation log is withheld until its final redaction pass, as in the log ZIP |
+| Docs | `deploy/README.md` "관리자 페이지" |
+| Fixture | None: no run changes. Shown on a local server with two fake-LLM runs of `pure-java` |
+| Not verified | Job mode on a cluster, a framework project, a remediation run (tests use hand-written folders) |
+| Tests | whole suite |
+
+## Status — 2026-12-23, a normalisation whose rebuilt artifact differs in a few files is kept (v2.1z-fb)
+
+A company run moved a module's outside files in, found ONE entry of the rebuilt artifact different, put everything
+back, failed its build and went on to the remediation. The user: "파일 복사는 덜되도 빌드는 되도록 만드는게 목표인데
+목표에 벗어났어".
+
+| Part | State |
+|---|---|
+| Rule | Done. The move is kept when every class is the same and the other entries that differ (lost, changed, added) are at most `max(1, int(normalize.keep_differences × compared entries))`; default `0.1`, `0` = any difference puts everything back as before |
+| Still put back | A class lost, changed or added; more differences than the limit; the proof build failed or had no time; an exception; an interrupt |
+| Told | Flag `layout-differs` (also in `attn=`), a hand-over line naming the files, the report's normalisation section, WARNING log line, `differences` / `difference_counts` in the record and in the journal's `layout_normalized` |
+| Fixture | `company-outside-sources-undone` pins `normalize.keep_differences: 0` (it is the put-back's fixture). A copy of it with the default was run with real Maven: `exit=2 build=FAIL` before, `exit=0 build=ok` after |
+| Known | The final packaging comparison reads the proof's listing, so it does not name the lost entries: the normalisation's line does |
+| Tests | whole suite |

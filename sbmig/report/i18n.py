@@ -580,6 +580,17 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
         "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만들고 있었습니다. sbmig가 그 파일들을 모듈의 표준 Maven 폴더로 옮기고 "
         "pom에서 모듈 밖을 가리키던 설정을 지웠습니다. 옮긴 구조로 원래 산출물을 다시 만들어 똑같음을 확인한 뒤 그 구조로 "
         "이관했습니다. 담당 팀의 폴더 구성이 바뀌었으니 안내 항목을 확인해 주세요.",
+    "a module built its artifact from folders outside itself: sbmig moved those files into the module's standard "
+    "Maven folders, removed from its pom what reached outside, and migrated that tree — the owners' folders were "
+    "reorganised, see the Handover":
+        "한 모듈이 모듈 밖 폴더의 파일로 산출물을 만들고 있었습니다. sbmig가 그 파일들을 모듈의 표준 Maven 폴더로 옮기고 "
+        "pom에서 모듈 밖을 가리키던 설정을 지운 뒤 그 구조로 이관했습니다. 담당 팀의 폴더 구성이 바뀌었으니 안내 항목을 "
+        "확인해 주세요.",
+    "the as-is artifact rebuilt after the files were moved into the module is not the same as the original in a few "
+    "entries; the files stayed moved and the run went on — the entries are named in the Handover, check them in the "
+    "result":
+        "파일을 모듈 안으로 옮긴 뒤 다시 만든 원래 산출물에 처음 것과 다른 항목이 조금 있습니다. 파일은 옮긴 채로 두고 "
+        "이관했습니다. 다른 항목은 안내 항목에 적었으니 결과에 맞게 들어 있는지 확인해 주세요.",
     "a module builds its artifact from folders outside itself; moving those files into the module was tried and undone "
     "because the rebuilt as-is artifact was not the same (or could not be built): the run went on with the layout as "
     "uploaded — see the Handover":
@@ -2573,7 +2584,9 @@ def _uncompiled_ko(m: re.Match[str]) -> str:
     k = m.group("k")
     held = f" 원래 산출물에 이 소스의 사본으로 들어 있던 `.java` 파일 {k}개는 이제 산출물에 넣지 않습니다." if k else ""
     return (f"올린 프로젝트가 여기서 컴파일되지 않았습니다({_norm_cause_ko(m)}). 그래서 소스 파일 {m.group('n')}개는 컴파일러의 소스 "
-            f"폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다.{held} 산출물의 다른 파일은 모두 같습니다.")
+            f"폴더 기준으로 옮겼고, 그 클래스는 비교하지 않았습니다.{held} "
+            + ("산출물의 다른 파일은 비교했고, 원래와 다른 것은 따로 적었습니다." if "differs is told separately" in m.string else
+               "산출물의 다른 파일은 모두 같습니다."))
 
 
 def uncompiled_text_ko(rec: dict) -> str:
@@ -2584,6 +2597,16 @@ def uncompiled_text_ko(rec: dict) -> str:
                  r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not "
                  r"compared(?:; the (?P<k>\d+) `\.java` file)?", uncompiled_text(rec))
     return _uncompiled_ko(m) if m else uncompiled_text(rec)
+
+
+def norm_difference_ko(text: str) -> str:
+    """「모듈 밖 폴더 정리」 절에 넣을, 원래 산출물과 다른 항목 하나(``normalize.diff_text``)를 한국어로 바꾼다.
+    모양이 맞지 않으면 그대로 반환한다."""
+    m = re.match(rf"^(?P<w>lost|changed|added): (?P<k>\S+) (?P<p>{_NORM_CS}) of (?P<m>{_NORM_CS})$", text)
+    if not m:
+        return text
+    what = {"lost": "다시 만든 산출물에 없음", "changed": "내용이 다름", "added": "새로 들어감"}[m.group("w")]
+    return f"{what}: {_NORM_KIND_KO.get(m.group('k'), m.group('k'))} {m.group('p')}(모듈 {m.group('m')})"
 
 
 def _norm_uncompiled_ko(m: re.Match[str]) -> str:
@@ -2650,7 +2673,9 @@ def _norm_done_ko(m: re.Match[str]) -> str:
     copied = (f" 산출물이 다른 이름으로 쓰던 파일 {m.group('c')}개는 그 이름으로 복사했습니다." if m.group("c") else "")
     out = (f"{m.group('m')} 모듈은 올린 프로젝트의 모듈 밖 폴더({_norm_list_ko(m.group('tops'))})에서 파일을 가져와 "
            f"산출물을 만들고 있었습니다. 이관 전에 그 파일 {m.group('n')}개를 모듈로 가져왔습니다(올린 프로젝트의 {froms})."
-           f"{copied} 그 구조로 원래 산출물({m.group('a')})을 다시 만들어 보니 항목 {m.group('e')}개가 모두 같았습니다.")
+           f"{copied} 그 구조로 원래 산출물({m.group('a')})을 다시 만들어 보니 항목 "
+           + (f"{m.group('of')}개 중 {m.group('e')}개가 같았습니다." if m.group("of") else
+              f"{m.group('e')}개가 모두 같았습니다."))
     if m.group("placed"):
         out += (f" 결과에서는 그중 {m.group('placed')}개가 폴더 {m.group('nf')}곳에 있습니다(「모듈 밖 폴더 정리」 절에 "
                 "적었습니다).")
@@ -2875,6 +2900,12 @@ def _norm_undone_ko(m: re.Match[str]) -> str:
     """모듈 밖 폴더의 파일을 옮겨 봤지만 되돌리고 올린 구조로 이관했다는 인수인계 줄을 한국어로 바꾼다."""
     return (f"{m.group('m')} 모듈은 모듈 밖 폴더의 파일로 산출물을 만듭니다. 그 파일들을 모듈로 옮겨 보았지만 모두 "
             f"되돌렸습니다. {_norm_why_ko(m.group('why'))}. 이관은 올린 구조 그대로 진행했습니다.")
+
+
+def _norm_differs_ko(m: re.Match[str]) -> str:
+    """파일을 모듈 안으로 옮긴 채로 두었지만 다시 만든 산출물이 원래와 다르다는 인수인계 줄을 한국어로 바꾼다."""
+    return (f"{m.group('m')}의 파일을 모듈 안으로 옮겼습니다. 옮긴 뒤 원래 방식으로 다시 만든 산출물이 처음 것과 다릅니다: "
+            f"{_norm_why_ko(m.group('why'))}. 결과에 이 파일들이 맞게 들어 있는지 확인해 주세요.")
 
 
 def _norm_refused_ko(m: re.Match[str]) -> str:
@@ -4098,7 +4129,7 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^layout normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) built its artifact from folders of the upload outside the module "
      r"\((?P<tops>.+?)\); before the migration (?P<n>\d+) file\(s\) were taken from them into the module "
      r"\((?P<items>.+?)\)(?:; (?P<c>\d+) copied under another name the artifact used)?, and the as-is (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) "
-     r"rebuilt from that layout held the same (?P<e>\d+) entries(?:; in the result (?P<placed>\d+) of them are in "
+     r"rebuilt from that layout held the same (?P<e>\d+)(?: of (?P<of>\d+))? entries(?:; in the result (?P<placed>\d+) of them are in "
      r"(?P<nf>\d+) folder\(s\), listed in the section \"Layout normalisation\")?"
      r"(?:; where they are in the result (?P<unknown>could not be determined))?"
      r"(?:; (?P<upg>\d+) of them were replaced by the framework upgrade \(listed under \"Removed files\" in the "
@@ -4138,7 +4169,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (rf"^layout normalized: the project as uploaded did not compile here \({_NORM_CAUSE}\), so its "
      r"(?P<n>\d+) source file\(s\) were moved by the compiler's source folder and its classes were not compared"
      r"(?:; the (?P<k>\d+) `\.java` file\(s\) the as-is artifact held as copies of them are not packaged any more)?"
-     r"; every other file of the artifact is the same(?:; moved: (?P<files>.+))?$", _norm_uncompiled_ko),
+     r"; (?:every other file of the artifact is the same|the other files of the artifact were compared, and "
+     r"what differs is told separately)(?:; moved: (?P<files>.+))?$", _norm_uncompiled_ko),
     (r"^layout normalized: (?P<n>\d+) `\.java` file\(s\) that the as-is (?P<a>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) held beside the classes "
      r"compiled from them are not packaged any more \(their classes are, and the files are the module's sources "
      r"now\): (?P<files>.+)$",
@@ -4186,6 +4218,8 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^layout not normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds its artifact from folders outside the module; moving those "
      r"files into the module was tried and undone \((?P<why>.+)\); the run goes on with the layout as uploaded$",
      _norm_undone_ko),
+    (rf"^(?P<m>{_NORM_CS}) builds from its own folders now, but the artifact rebuilt from them is not the same as the "
+     r"original: (?P<why>.+)\. Check these files in the result\.$", _norm_differs_ko),
     (r"^layout not normalized: (?:(?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds|a module builds) its artifact from folders outside the "
      r"module, and the files were not moved: (?P<why>.+)$", _norm_refused_ko),
     (r"^main class (?P<c>\S+) is kept at (?P<p>.+?), outside the migrated build: the migrated build does not "

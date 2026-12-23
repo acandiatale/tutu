@@ -305,7 +305,7 @@ Worker와 그 자식의 약속: Worker는 자식 `python -m sbmig.cli run`에 �
 | 3 | `RunManager.project_name` | `sbmig/web/runs.py` | 업로드할 때 입력한 프로젝트명을 찾습니다. |
 | 3.1 | `zip_download_name` | `sbmig/web/contract.py` | `result.zip`을 내려받을 때 쓸 이름을 `<프로젝트명>-migration.zip`처럼 만듭니다. 실행 폴더 안의 파일 이름은 바뀌지 않습니다. |
 | 4 | `create_codediff_router` | `sbmig/web/codediff.py` | 「코드 변경」 화면이 쓰는 `/api/runs/{run_id}/codediff…` 라우트를 만듭니다. 빌드 파드가 남긴 `codediff/`와 `result.zip`만 읽습니다. 웹 파드는 git을 돌리지 않습니다. |
-| 5 | `create_admin_router` | `sbmig/web/admin.py` | 관리자 페이지의 라우트(프로젝트별 토큰 사용량, 로그 ZIP)를 만듭니다. 사이트에 들어온 사람에게도 관리자 로그인을 한 번 더 요구합니다. |
+| 5 | `create_admin_router` | `sbmig/web/admin.py` | 관리자 페이지의 라우트(실시간 진행과 로그, 프로젝트별 토큰 사용량, 로그 ZIP)를 만듭니다. 사이트에 들어온 사람에게도 관리자 로그인을 한 번 더 요구합니다. |
 
 읽는 것 / 쓰는 것: 실행 폴더의 결과 파일(5절 표)을 읽습니다. 멈추거나 실패하는 경우: 모르는 이름이나 없는 파일은 404, 마스킹이 끝나기 전이면 409입니다.
 

@@ -396,7 +396,9 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 
 어떤 모듈은 산출물을 모듈 밖 폴더(`../DEV/src` 같은 곳)의 파일로 만듭니다. 정규화는 그 파일을 모듈의 표준 폴더로 옮기고, pom에서 바깥
 경로 설정을 지웁니다. 그런 다음 옮긴 트리로 원래 방식의 산출물을 다시 만들어 첫 목록과 비교합니다. 비교는 양쪽 방향으로 하고 내용까지
-봅니다. 같으면 옮긴 트리로 분석과 계획을 처음부터 다시 하고, 다르면 모두 되돌립니다.
+봅니다. 같으면 옮긴 트리로 분석과 계획을 처음부터 다시 합니다. 클래스는 모두 같고 그 밖의 파일(페이지, 리소스, 함께 만드는
+다른 산출물)만 조금 다르면(`normalize.keep_differences`, 기본은 비교한 항목의 10%까지) 옮긴 채로 똑같이 진행하고, 다른 파일을 보고서의
+「확인해 주세요」에 알립니다. 클래스가 하나라도 다르거나, 그보다 많이 다르거나, 산출물을 다시 만들지 못하면 모두 되돌립니다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
@@ -414,17 +416,19 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 | 1.1.6 | `_apply` | `sbmig/loop/normalize_step.py` | 계획대로 파일을 옮기고 pom을 쓴 뒤 커밋합니다. 덮어쓸 파일은 먼저 실행 폴더에 저장해 둡니다. |
 | 1.1.7 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리가 원래와 같은 산출물을 만드는지 확인합니다. 트리의 복사본을 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교합니다. |
 | 1.1.7.1 | `Orchestrator._packaging_observe_run` | `sbmig/loop/orchestrator.py` | 프로젝트의 복사본을 만들어 변환 전 상태로 빌드하고 산출물 목록을 남깁니다. 정규화를 증명할 때는 `proof=True`로 부릅니다. |
-| 1.1.8 | `_undo` | `sbmig/loop/normalize_step.py` | 증명에 실패했을 때 트리를 정규화 전 커밋으로 되돌립니다. |
+| 1.1.7.2 | `few_differences` | `sbmig/restructure/normalize.py` | 다른 항목이 있을 때 옮긴 채로 둘 만큼 적은지 판단합니다. 클래스가 하나라도 다르면 아니라고 답합니다. 그 밖의 파일은 다른 항목 수가 `normalize.keep_differences` 한도 안이어야 합니다. |
+| 1.1.8 | `_undo` | `sbmig/loop/normalize_step.py` | 클래스가 다르거나, 다른 항목이 한도보다 많거나, 산출물을 다시 만들지 못했을 때 트리를 정규화 전 커밋으로 되돌립니다. |
 | 1.1.9 | `_undone` | `sbmig/loop/normalize_step.py` | 정규화를 되돌린 이유를 저널과 기록에 남깁니다. 실행은 정규화 없이 계속합니다. |
 | 2 | `Orchestrator._after_normalize` | `sbmig/loop/orchestrator.py` | 정규화가 통과한 뒤, 옮긴 트리로 분석(`Orchestrator._step_analyze`)과 계획(`Orchestrator._step_plan`)을 다시 합니다. 그 전에 보고서를 첫 분석 직전으로 되돌리고 플래그를 붙입니다. |
 | 3 | `Orchestrator._finalize_normalization` | `sbmig/loop/orchestrator.py` | 실행이 끝날 때 정규화 결과를 알리는 인수인계 줄을 씁니다. 정규화 기록과 결과 트리를 보고 만듭니다. |
 | 3.1 | `finalize_lines` | `sbmig/loop/normalize_step.py` | 정규화를 알리는 줄을 만들어 인수인계 맨 앞에 둡니다. |
+| 3.1.1 | `_tell_differences` | `sbmig/loop/normalize_step.py` | 옮긴 채로 두었지만 다시 만든 산출물이 원래와 다른 실행에 플래그 `layout-differs`와 인수인계 한 줄을 남깁니다. 차이가 없던 실행에는 아무것도 하지 않습니다. |
 
-**읽는 것 / 쓰는 것.** 설정은 `normalize.mode`, `normalize.framework`, `packaging_check.*`(시간 상한)를 읽습니다. 실행 폴더에서는
+**읽는 것 / 쓰는 것.** 설정은 `normalize.mode`, `normalize.framework`, `normalize.keep_differences`, `packaging_check.*`(시간 상한)를 읽습니다. 실행 폴더에서는
 `logs/asis-artifacts.json`을 쓰고, 통과하면 `normalize/asis-artifacts-first.json`이, 증명에 실패하면 `normalize/proof-artifacts.json`이
 남습니다. 커밋은 `normalize: <module> builds from its own folders`입니다. 저널에는 `layout_normalize_applied`, `layout_normalized`,
 `layout_normalize_undone`, `layout_normalize_refused`, `replan`이 남습니다. 보고서에는 `report.layout_normalization`이 채워지고 플래그
-`layout-normalized`가 붙습니다.
+`layout-normalized`가 붙습니다. 다른 항목이 있는 채로 둔 실행에는 `layout-differs`도 붙습니다.
 
 **멈추거나 실패하는 경우.** 정규화 때문에 실행이 멈추지는 않습니다. 계획을 세우지 못하거나, 시간이 60초보다 적게 남았거나, 증명에
 실패하면 되돌린 뒤 원래 구조로 계속합니다. `KeyboardInterrupt`와 SIGTERM은 되돌린 뒤 다시 던지므로, 실행은 다른 곳에서 중단했을 때와

@@ -8,6 +8,18 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   manifests now say `imagePullPolicy: Always`; after a push the operator restarts the web pod, build pods pull at
   start. When a deployed change "does not arrive", ask which image the BUILD pod runs before anything else.
 
+**The page says which build runs (v2.1z-ez, 2026-12-23).** The user: the deploy is hard to confirm, "우리가 인프라가
+아니다보니". `--build-arg SBMIG_IMAGE_VERSION=<free text>` on BOTH builds becomes an image variable (the last
+instruction before `CMD`, so a new value breaks no layer cache; not a config key, never pinned between pods) →
+`contract.image_version()` (cleaned, 64 at most; without it the checkout's commit read from `.git` FILES, never a
+`git` process: the web pod runs no git and an image has no `.git`) → `contract.build_info()` → `GET /api/configs`
+`build` and `GET /admin/api/live` `build` → the last line of both pages, 「버전 … · 코드 … · 서버 시작 …」. The
+build pod prints `sbmig <code> image_version=…` before its checks and journals it in `worker_started`. The two pods'
+values are not compared: a build pod with other code is already refused by the digest. When a change "does not
+arrive", ask for the page's bottom line first; `서버 시작` tells whether the pod restarted at all. The main page must
+not get a `<footer>` element (`test_run_naming.py::test_page_has_no_footer`): the line is a `<p>` at the end of
+`<main>`.
+
 ### Containers / Kubernetes (2026-11-04)
 - **Containers / Kubernetes (2026-11-04)**: `deploy/` — one image (`deploy/docker/Dockerfile`: Python + JDK 21 + Maven, code at
   `/app` on `PYTHONPATH`, never `pip install`ed into site-packages because `config/` / `knowledge/` sit beside `sbmig/`), k8s

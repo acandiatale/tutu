@@ -851,6 +851,8 @@
     <summary>지난 실행 <span class="n" id="runcount"></span><button class="refresh" id="refresh" type="button">새로 고침</button><span class="person" id="runperson"></span><span class="runnote" id="runnote" role="status"></span><span class="scope" id="runscope"></span></summary>
     <ul class="runs" id="runs"></ul>
   </details>
+  <!-- 실행 중인 빌드. 서버가 알려 줄 때만 표시한다 -->
+  <p class="muted small" id="buildline" style="margin:0; overflow-wrap:anywhere;" hidden></p>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <!-- 코드 변경 대화상자. 열 때 CodeDiff를 붙이고 닫을 때 떼어 낸다 -->
@@ -989,9 +991,22 @@
   }
 
   // ---------------------------------------------------------------- 1. 업로드 영역
+  // 배포한 사람이 새 이미지가 실행 중인지 확인하는 한 줄. 서버가 보내지 않은 항목은 빼고, 남는 것이 없으면 빈 문자열이다.
+  // 시각은 서버가 보낸 문자열에서 잘라 쓴다. 브라우저 시간대로 바꾸지 않는다
+  function buildText(b) {
+    const part = (k) => (b && typeof b[k] === 'string' ? b[k].trim() : '');
+    const at = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(part('started'));
+    return [part('image_version') && `버전 ${part('image_version')}`, part('code') && `코드 ${part('code')}`,
+            at && `서버 시작 ${at[1]} ${at[2]}`].filter(Boolean).join(' · ');
+  }
+  function showBuild(b) {
+    const el = $('buildline');
+    el.textContent = buildText(b); el.hidden = !el.textContent;
+  }
   async function loadConfigs() {
     const r = await fetch('/api/configs'); const d = await r.json();
     if (authProblem(r, d)) return;
+    showBuild(d.build);
     maxUploadMb = Number(d.max_upload_mb) || 0;
     defaultConfigs = Array.isArray(d.default) ? d.default : [];
     const box = $('cfgs'); box.innerHTML = '';

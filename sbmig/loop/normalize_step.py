@@ -5,7 +5,8 @@ any step changes the tree. Passed: the caller restores the report to what it was
 analysis and planning once more on the normalised tree (`Orchestrator._after_normalize`), so the profile, the
 flags, the plan, the recipes' input and the as-is listing are those of the normalised tree. Not passed: the tree is
 back at the commit before, the first listing is back in `logs/asis-artifacts.json`, the run goes on as it would
-without this step. From the first file written to the end of the proof a SIGTERM is an interrupt
+without this step. A rebuilt artifact that differs in few entries, none a class (`normalize.keep_differences`), passes too: the
+differences are in the record, the journal, the flag `layout-differs` and one hand-over line. From the first file written to the end of the proof a SIGTERM is an interrupt
 (`upgrade.sigterm_as_interrupt`): the tree is put back and the interrupt goes on. The hand-over lines of a passed
 normalisation are written at the end of the run (`finalize_lines`), from the record and the final tree.
 Contract: docs/INTERFACES.md "v2.1z-da".
@@ -81,10 +82,11 @@ def wanted(orch: Any) -> bool:
 
 
 def normalize_layout(orch: Any, report: Any) -> bool:
-    """정규화를 해 보고, 옮긴 트리로 다시 만든 원래 산출물이 양쪽으로 같으면 True를 반환한다.
+    """정규화를 해 보고, 옮긴 트리로 다시 만든 원래 산출물이 양쪽으로 같거나 조금만 다르면 True를 반환한다.
     - 대상이 없으면 아무것도 하지 않고 False를 반환한다
     - 하지 않을 이유가 있으면 그 줄을 남기고 False를 반환한다
-    - 증명이 실패하거나 빌드를 못 하면 모두 되돌리고 False를 반환한다
+    - 클래스는 모두 같고 다른 항목이 적으면(``normalize.keep_differences``) 옮긴 채로 두고 다른 항목을 기록에 남긴다
+    - 클래스가 다르거나 다른 항목이 많거나 빌드를 못 하면 모두 되돌리고 False를 반환한다
     - 중단(Ctrl-C, SIGTERM)이 오면 모두 되돌린 뒤 다시 던진다
     True면 호출한 쪽이 분석과 계획을 다시 실행한다. 되돌리지 못하면 RuntimeError를 던진다.
 
@@ -236,6 +238,8 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     sc = nz.source_copies(first, plan.module)
     uc = (nz.uncompiled_record(uncompiled, uncompiled_error, listing=first, module=plan.module) if uncompiled
           else None)
+    if uc and diffs:
+        uc["differs"] = True                  # 보고서가 "나머지 파일은 모두 같다"고 쓰지 않게 한다
     copies = fed + ([sc] if sc else []) + ([uc] if uc else [])
     ant = nz.ant_files_naming(ws.root, [f for f in files if posixpath.basename(f) == "build.xml"],
                               {m.source for m in plan.moved})
@@ -245,7 +249,8 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         replaced=[{"target": t, "source": next((m.source for m in plan.moves if m.target == t), ""),
                    "saved": saved.get(t, "")} for t in plan.replaced],
         removed=[r.what for r in edit.removals], removals=[r.as_dict() for r in edit.removals] + copies, left=left,
-        ant_files=ant, proof=counts, commit=sha)
+        ant_files=ant, proof=counts, commit=sha, why=why, differences=[nz.diff_text(d) for d in diffs[:10]],
+        difference_counts=nz.difference_counts(diffs))
     orch._normalization = rec
     ws.journal({"event": "layout_normalized", "module": plan.module, "commit": sha,
                 "moved": rec.moved, "copied": rec.copied, "replaced": rec.replaced, "removed": rec.removed,
@@ -254,8 +259,15 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 "left": {k: len(v) for k, v in left.items()}, "ant_files": ant,
                 **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
                 **({"fed_elsewhere": fed} if fed else {}),
-                **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {})})
-    if uncompiled:
+                **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {}),
+                **({"differences": rec.differences, "difference_counts": rec.difference_counts} if diffs else {})})
+    if diffs:
+        n = rec.difference_counts
+        log.warning("normalize: %s builds from its own folders now (%d moved, %d copied); kept although the rebuilt "
+                    "artifact differs (%d lost, %d changed, %d added of %d): %s",
+                    plan.module, len(plan.moved), len(plan.copied), n["lost"], n["changed"], n["added"],
+                    _compared(counts), why)
+    elif uncompiled:
         log.info("normalize: %s builds from its own folders now (%d moved, %d copied); the as-is artifact is the same "
                  "apart from the classes, which were not compared because the original build did not compile "
                  "(%d source file(s) moved by the compiler's source folder)",
@@ -652,12 +664,18 @@ def _apply(orch: Any, plan: nz.Plan, edit: nz.PomEdit) -> dict[str, str]:
     return saved
 
 
+def _compared(counts: dict[str, dict[str, int]]) -> int:
+    """비교한 첫 목록의 항목 수를 종류별 수에서 더한다. 옮긴 채로 둘 차이의 한도와 로그가 이 수를 쓴다."""
+    return sum(int(c.get("asis", 0)) for c in counts.values())
+
+
 def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touched: set[str] | None = None,
            uncompiled: list[str] | None = None, moved_loose: set[str] | None = None,
            class_modules: list[str] | None = None
            ) -> tuple[bool, dict[str, dict[str, int]], list[dict[str, str]], str]:
     """옮긴 트리를 복사본에서 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 양쪽으로 비교한다.
-    (통과, 종류별 수, 차이 목록, 실패 이유)를 반환한다. 실패하면 첫 목록과 기록을 되돌려 둔다.
+    (통과, 종류별 수, 차이 목록, 이유)를 반환한다. 실패하면 첫 목록과 기록을 되돌려 둔다.
+    다른 항목이 적어 옮긴 채로 둘 때도 통과다. 이때는 차이 목록과 이유가 차 있고, 다시 만든 산출물의 목록이 남는다.
     ``uncompiled``는 원래 빌드가 컴파일하지 못한 소스, ``moved_loose``는 그 소스와 새 자리다. 그 java 사본은
     리소스로 보지 않는다. ``class_modules``의 클래스는 어느 쪽으로도 비교하지 않는다."""
     pc = getattr(orch.cfg, "packaging_check", None)
@@ -682,8 +700,12 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
     ok, counts, diffs = nz.proof_compare(nz.proof_listing(first, uncompiled or ()),
                                          nz.proof_listing(second, sorted(moved_loose or ())), class_modules or ())
     if not ok:
+        why = nz.proof_why(diffs, touched)
+        share = float(getattr(getattr(orch.cfg, "normalize", None), "keep_differences", 0.1))
+        if nz.few_differences(diffs, _compared(counts), share):
+            return True, counts, diffs, why
         _restore_first(orch, first, first_bytes, rec, second)
-        return False, counts, diffs, nz.proof_why(diffs, touched)
+        return False, counts, diffs, why
     return True, counts, diffs, ""
 
 
@@ -770,6 +792,17 @@ def _refused(orch: Any, report: Any, module: str, why: str) -> bool:
     return False
 
 
+def _tell_differences(orch: Any, report: Any, rec: Any) -> None:
+    """옮긴 채로 두었지만 다시 만든 산출물이 원래와 다른 실행에 플래그와 인수인계 한 줄을 남긴다.
+    차이가 없던 실행에는 아무것도 하지 않는다. 옮긴 뒤 보고서를 분석 전으로 되돌리므로 마무리에서 호출한다."""
+    if not getattr(rec, "difference_counts", None):
+        return
+    orch._flag(nz.DIFFERS_FLAG)
+    line = nz.differs_line(rec.module, rec.why)
+    if line not in report.manual_followups:
+        report.manual_followups.insert(orch._first_lines_end(report), line)
+
+
 def finalize_lines(orch: Any, report: Any, origins: dict[str, str] | None) -> None:
     """정규화가 통과한 실행의 인수인계 줄을 기록과 결과 트리로 만들어 맨 앞에 둔다. 예외를 던지지 않는다.
     ``origins``는 결과 파일마다 올린 프로젝트의 원래 파일이다. 없으면 결과의 폴더는 말하지 않는다."""
@@ -794,9 +827,11 @@ def finalize_lines(orch: Any, report: Any, origins: dict[str, str] | None) -> No
         lines = nz.record_lines(rec, places, replaced_n, len(removed))
     except Exception as e:  # noqa: BLE001 - 문장을 만들지 못해도 실행은 끝난다
         log.warning("normalize: the hand-over lines could not be written: %s: %s", type(e).__name__, e)
+        _tell_differences(orch, report, rec)
         return
     keep = [ln for ln in report.manual_followups if not str(ln).startswith(nz.DONE_PREFIX)]
     report.manual_followups[:] = lines + keep
+    _tell_differences(orch, report, rec)
 
 
 def _path_map(rec: Any) -> tuple[dict[str, str], dict[str, str]]:

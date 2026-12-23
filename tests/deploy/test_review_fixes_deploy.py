@@ -100,8 +100,9 @@ def test_readme_section_1_builds_both_images_from_one_checkout_with_the_same_arg
     s1 = _section(text, "## 1. 이미지 만들기", "### 1.1")
     (bash, *_rest) = _blocks(s1, "bash")
     builds = [ln for ln in bash if ln.startswith("docker build ")]
-    assert builds == ["docker build -f deploy/docker/Dockerfile.web -t <registry>/sbmig-web:<tag> .",
-                      "docker build -f deploy/docker/Dockerfile.build -t <registry>/sbmig-build:<tag> ."]
+    shown = "--build-arg SBMIG_IMAGE_VERSION=<표시할 값>"       # the value the page shows, the same on both builds
+    assert builds == [f"docker build {shown} -f deploy/docker/Dockerfile.web -t <registry>/sbmig-web:<tag> .",
+                      f"docker build {shown} -f deploy/docker/Dockerfile.build -t <registry>/sbmig-build:<tag> ."]
     versions = [ln.split("#")[0].strip() for ln in bash if ln.startswith("docker run ")]
     assert versions == [f"docker run --rm <registry>/{name}:<tag> python -m sbmig.cli version"
                         for name in ("sbmig-web", "sbmig-build")], bash
@@ -112,6 +113,7 @@ def test_readme_section_1_builds_both_images_from_one_checkout_with_the_same_arg
     assert len(company_builds) == 2
     strip = [re.sub(r"-f \S+ -t \S+", "", ln) for ln in company_builds]
     assert strip[0] == strip[1] and "--build-arg REQUIRE_CONFIG=artifacts.yml" in strip[0]     # the same arguments
+    assert shown in strip[0]
     assert {"Dockerfile.web", "Dockerfile.build"} == {re.search(r"Dockerfile\.\w+", ln).group(0) for ln in company_builds}
     for row, image in (("컨테이너 `agent` 의 `image:`", "sbmig-web"), ("컨테이너 `db` 의 `image:`", "sbmig-web"),
                        ("`k8s/81-web-job.template.yaml` | `image:`", "sbmig-build"),

@@ -2589,10 +2589,12 @@ class PackagingCheck(BaseModel):
 
 class LayoutNormalization(BaseModel):
     """모듈 밖 폴더에서 산출물을 만들던 모듈을 표준 폴더로 옮긴 결과를 담는 클래스. 대상이 없던 실행은 None이다.
+    다시 만든 산출물이 원래와 조금 달라도 옮긴 채로 둘 수 있다. 그때는 다른 항목과 그 수가 함께 들어 있다.
 
-    `state`: `normalized` (moved, the pom edited, the as-is artifact rebuilt and the same both ways: the run is
-    the run of that tree), `undone` (the proof failed, the build could not be made or the step was interrupted:
-    everything was put back), `refused` (not tried: `why`). `moved` / `copied`: {"source", "target",
+    `state`: `normalized` (moved, the pom edited, the as-is artifact rebuilt and the same both ways, or different in
+    few entries other than classes (`normalize.keep_differences`; then `why`, `differences` and `difference_counts` {"lost", "changed",
+    "added"} are filled): the run is the run of that tree), `undone` (too many differences, the build could not be
+    made or the step was interrupted: everything was put back), `refused` (not tried: `why`). `moved` / `copied`: {"source", "target",
     "source_root", "tail"}; `replaced`: {"target", "source", "saved"}; `proof`: per kind {"asis", "found"};
     `differences`: `lost|changed|added: <kind> `<path>` of `<module>``. Paths are paths of the upload. Contract:
     docs/INTERFACES.md "v2.1z-da"."""
@@ -2612,7 +2614,8 @@ class LayoutNormalization(BaseModel):
     left: dict[str, list[str]] = Field(default_factory=dict)    # 원래 폴더마다 옮기지 않고 남은 파일
     ant_files: dict[str, list[str]] = Field(default_factory=dict)   # 옮긴 폴더를 가리키는 Ant 파일
     proof: dict[str, dict[str, int]] = Field(default_factory=dict)
-    differences: list[str] = Field(default_factory=list)        # 증명이 실패했을 때 첫 차이들
+    differences: list[str] = Field(default_factory=list)        # 다시 만든 산출물에서 다른 항목(10개까지)
+    difference_counts: dict[str, int] = Field(default_factory=dict)   # 옮긴 채로 둔 실행의 종류별 차이 수. 같으면 비어 있다
     commit: str = ""
 
 

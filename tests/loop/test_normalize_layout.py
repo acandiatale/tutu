@@ -209,6 +209,7 @@ def test_normalised_tree_is_the_run_tree(cfg, tmp_path):
 
 
 def test_proof_that_fails_puts_everything_back(cfg, tmp_path):
+    cfg.normalize.keep_differences = 0               # any difference puts everything back
     extra = '\n              <jar destfile="${project.build.directory}/extra.jar" basedir="${DIR_DEV}/config"/>'
     ws = _ws(tmp_path, _layout(extra))
     start = ws.head()
@@ -473,7 +474,7 @@ def test_the_setting_off_gives_the_refusal_of_before(cfg, tmp_path):
     assert not [e for e in journal_events(ws) if e["event"] == "layout_normalized"]
 
 
-def test_an_uncompiled_upload_whose_other_files_differ_is_undone(cfg, tmp_path):
+def test_an_uncompiled_upload_whose_other_files_differ_is_kept_and_told(cfg, tmp_path):
     ws = _ws(tmp_path, _layout())
 
     class BrokenAndChanged(Broken):
@@ -488,9 +489,13 @@ def test_an_uncompiled_upload_whose_other_files_differ_is_undone(cfg, tmp_path):
             return out
     _orch, report, _calls = _run(cfg, ws, BrokenAndChanged())
     rec = report.layout_normalization
-    assert rec.state == "undone", rec
-    assert rec.differences == ["changed: page `index.jsp` of `APP/WEB`"]
-    assert (ws.root / "DEV/src/com/example/bill/Codes.java").is_file()
+    assert rec.state == "normalized", rec
+    assert rec.differences == ["changed: page `index.jsp` of `APP/WEB`"] and "class" not in rec.proof
+    assert "layout-differs" in report.flags
+    text = "\n".join(report.manual_followups)
+    assert "its classes were not compared; the other files of the artifact were compared, and what differs is told " \
+           "separately; moved: `DEV/src/com/example/bill/Codes.java`" in text
+    assert "every other file of the artifact is the same" not in text
 
 
 def test_a_compile_error_without_files_to_account_for_changes_nothing(cfg, tmp_path):

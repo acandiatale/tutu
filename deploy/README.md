@@ -46,8 +46,8 @@ here; the web image is made for Job dispatch mode (SBMIG_WEB_MODE=k8s-job)`. 화
 sbmig 체크아웃 루트에서(회사 레포에서는 아래 "회사 레포 구조"), **amd64** 로. 태그는 두 이미지에 같은 값을 쓴다:
 
 ```bash
-docker build -f deploy/docker/Dockerfile.web -t <registry>/sbmig-web:<tag> .
-docker build -f deploy/docker/Dockerfile.build -t <registry>/sbmig-build:<tag> .
+docker build --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy/docker/Dockerfile.web -t <registry>/sbmig-web:<tag> .
+docker build --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy/docker/Dockerfile.build -t <registry>/sbmig-build:<tag> .
 docker run --rm <registry>/sbmig-web:<tag> python -m sbmig.cli version      # sbmig 0.1.0+<12자>
 docker run --rm <registry>/sbmig-build:<tag> python -m sbmig.cli version    # 위 줄과 같은 값이어야 한다
 docker push <registry>/sbmig-web:<tag>
@@ -62,9 +62,19 @@ Windows PC(PowerShell, Docker Desktop)에서도 같은 여섯 줄이다(`-f depl
 딸려 들어간다). 이미지 안 배치는 우리 레포에서 빌드한 것과 똑같다(`/app` = sbmig 체크아웃, `/app/deploy`). 두 줄의 인자는 `-f` 와 `-t` 만 다르다.
 ```powershell
 Copy-Item deploy\docker\root.dockerignore.example .dockerignore
-docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml -f deploy\docker\Dockerfile.web -t sbmig-web:<tag> .
-docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml -f deploy\docker\Dockerfile.build -t sbmig-build:<tag> .
+docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy\docker\Dockerfile.web -t sbmig-web:<tag> .
+docker build --build-arg APP_DIR=src/migration-agent --build-arg DEPLOY_DIR=deploy --build-arg REQUIRE_CONFIG=artifacts.yml --build-arg SBMIG_IMAGE_VERSION=<표시할 값> -f deploy\docker\Dockerfile.build -t sbmig-build:<tag> .
 ```
+
+**어느 빌드가 떠 있는지는 화면 맨 아래 한 줄로 본다.** `--build-arg SBMIG_IMAGE_VERSION=<표시할 값>` 을 **두 빌드에 같은 값으로** 붙이면
+그 값이 이미지의 환경 변수 `SBMIG_IMAGE_VERSION` 이 되고, 메인 화면과 관리자 페이지의 맨 아래에
+「버전 <표시할 값> · 코드 0.1.0+<12자> · 서버 시작 <날짜 시각>」으로 보인다. 값은 자유 형식이다(영문, 숫자, 빈칸, `._:+-/()@#`, 64자까지. 그 밖의 글자는 `?` 로 바뀐다).
+빌드할 때마다 달라지는 값을 쓴다. 예: 커밋 `$(git rev-parse --short HEAD)`, 날짜와 시각 `$(Get-Date -Format 'MMdd-HHmm')`(PowerShell).
+태그는 매번 같은 것을 쓰므로 배포가 적용됐는지는 이 줄로 확인한다. 새 이미지를 올리고 웹 파드를 재시작한 뒤 화면을 새로 열어,
+「버전」이 방금 넣은 값이고 「서버 시작」이 재시작한 시각인지 본다. 「코드」는 `python -m sbmig.cli version` 이 찍는 값과 같다.
+인자를 붙이지 않고 만든 이미지는 「버전」 없이 나머지 두 항목만 보인다. 체크아웃에서 바로 띄운 서버(`uvicorn`)는 인자가 없어도 그 체크아웃의 커밋을 「버전」으로 보여 준다.
+빌드 파드의 값은 그 파드 로그의 첫 줄 `sbmig <코드> image_version=<값>` 과 저널 `worker_started` 의 `image_version` 에 남는다.
+두 파드의 값을 서로 대조하지는 않는다(코드가 다른 빌드 파드는 지금처럼 실행을 거절한다).
 
 **회사 설정 `artifacts.yml` 은 두 이미지에 굽는다**. PC 에서 시험한 `config/artifacts.yml` 이 `COPY` 로 `/app/config/artifacts.yml` 이 되고,
 매니페스트는 그 파일을 이름으로 가리킨다(`SBMIG_WEB_CONFIGS=artifacts.yml`). ConfigMap 에 같은 내용을 다시 적지 않는다.
@@ -324,7 +334,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 * **사람마다 자기 실행만**: SSO 로그인 위에서, 로그인한 사람마다 자기가 올린 실행만 보이게 한다(등록자 기록, §9). 40 의 `SBMIG_WEBDB_` 줄이 켠다.
   그것이 켜진 채로 SSO 를 끄면 웹 파드가 뜨지 않는다(`WEBDB_CONFIG_INVALID`): SSO 를 끌 때는 40 의 그 두 항목도 지운다.
 
-### 관리자 페이지 — `/admin` (프로젝트별 토큰 사용량, 로그 내려받기, 올린 원본 받기)
+### 관리자 페이지 — `/admin` (실시간 진행, 프로젝트별 토큰 사용량, 로그 내려받기, 올린 원본 받기)
 
 `http://<host>:8765/admin` (메인 화면에는 링크가 없다 — 주소는 운영자만 안다). 비밀번호는 **이미지에 내장**되어 있어 설정할 것이 없다
 (코드에는 솔트를 넣은 해시만 있고 원문은 저장소 어디에도 없다 — 원문은 운영 담당에게 따로 받는다). 바꾸려면 Secret `sbmig-llm` 에
@@ -345,6 +355,14 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
   호출 칸 아래에 「조치 N회 포함」이 붙는다(단가를 설정하지 않은 조치 행이 있으면 그 실행의 비용은 모르는 것으로 둔다). 조치 사용량 일부를 알 수 없으면
   호출 칸 아래에 「일부 알 수 없음」, 비용 칸에는 가격을 아는 행의 합계와 그 아래 같은 표시가 붙고, 아는 행이 하나도 없을 때만 비용이 「알 수 없음」이다.
   그런 실행이 들어간 프로젝트 합계, 전체 합계, 모델 행에도 같은 표시가 붙는다(숫자는 아는 만큼의 합계다).
+* **실시간**: 페이지 맨 위 칸. 대기 중이거나 실행 중인 작업마다 카드 하나가 뜬다(최근 것부터, 50개까지). 카드에는 프로젝트명과 실행 id, 상태(대기 순번 / 실행 중)와 지금 단계,
+  올린 뒤 지난 시간, 올릴 때 고른 것(진행 방식, 사내 프레임워크 프로젝트 여부와 처리 방법, 설정 파일, 여기까지만 실행, LLM)과 실행이 실제로 적용한 처리 방법,
+  그리고 `sbmig.log` 의 마지막 12줄이 보인다. 3초마다 새로 쌓인 부분만 받아 온다(탭이 가려져 있으면 멈춘다). 「크게 보기」는 그 실행의 로그를 카드 아래에 펼쳐 따라간다
+  (「따라가기 끄기」, DEBUG 줄까지 보는 「자세한 줄 보기」, 「닫기」. 3,000줄까지 두고 오래된 줄부터 버린다). 조치가 도는 실행은 조치 로그로 바꿔 볼 수 있다.
+  끝난 작업은 30분 동안 결과와 함께 카드로 남는다. 등록자(사람)는 카드에 나오지 않는다. 여기서 실행을 멈추거나 다시 시작할 수는 없다.
+  조치 로그(`remediation.log`)는 로그 ZIP 과 같은 이유로 마지막 마스킹 전에는 보이지 않는다 — 빌드 Job 으로 도는 실행은 그 실행이 끝난 뒤에 보인다.
+  파드를 더 띄우지 않는다. 웹 파드가 실행 폴더의 파일을 읽어 줄 뿐이다(`GET /admin/api/live`, `GET /admin/api/runs/{실행 id}/log`, 둘 다 관리자 로그인 뒤에만).
+  페이지 맨 아래에는 메인 화면과 같은 빌드 줄(「버전 … · 코드 … · 서버 시작 …」, §1)이 있다.
 * **로그 ZIP**: `전체 로그 받기` = 모든 실행의 `sbmig.log`, `journal.jsonl`, `control/request.json`, (조치가 돈 실행은) `remediation/remediation.log`
   를 `<실행 id>/<파일>` 로 담은 `sbmig-logs-YYYYMMDD-HHMMSS.zip`. 이 묶음에는 원본 LLM 기록, `result.zip` / `source.zip`,
   Maven 빌드 로그(`logs/`), `report.md` 를 넣지 않는다. `remediation.log` 는 그 실행의 조치를 아직 쓰는
