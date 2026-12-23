@@ -102,3 +102,19 @@ python -c "import json; [print(e.get('event'),'|',e.get('reason'),'|',e.get('art
 ```powershell
 python -c "import json; [print(e.get('event'),'|',e.get('side') or e.get('key'),'|',e.get('state') or e.get('current'),'|',e.get('versions_found'),'|',e.get('jakarta_builds'),'|',e.get('unverified'),'|',str(e.get('why') or e.get('searched') or e.get('error') or '')[:300]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('library_lookup','packaging_check')]"
 ```
+
+## 13. javax용 라이브러리의 Jakarta 빌드를 왜 적용하지 못했는지
+
+결과의 `WebXmlRegistrations.java`에 `// MIGRATION-TODO web.xml … no jakarta build … found` 줄이 있거나, 11번에서 `blocked | external_javax_api` 줄이 나왔을 때 실행한다. 명령은 둘이다.
+
+첫 명령은 그 실행이 본 것을 보여 준다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. `library_lookup` 줄은 라이브러리의 좌표, 지금 버전, 저장소에서 찾은 버전 수, Jakarta로 확인된 빌드, 확인하지 못한 후보, 찾아본 방법이다. `library_hints` 줄은 LLM에 알려 준 문장이고 후보마다 확인하지 못한 이유가 괄호 안에 있다. `jakarta_try` 줄은 LLM 없이 버전을 바꿔 보려 한 기록이다.
+
+```powershell
+python -c "import json; [print(e.get('event'),'|',e.get('key') or e.get('case'),'|',e.get('current'),'|',e.get('versions_found'),'|',e.get('jakarta_builds'),'|',e.get('unverified'),'|',str(e.get('searched') or e.get('lines') or e.get('notes') or e.get('error') or '')[:1500]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('library_lookup','library_hints','jakarta_try')]"
+```
+
+둘째 명령은 저장소가 지금 무엇을 답하는지 보여 준다. `<groupId>:<artifactId>:<지금 버전>`을 첫 명령의 `library_lookup` 줄에 나온 좌표와 지금 버전으로 바꾼다. 물어본 저장소 주소와 순서, 주소마다 받은 답, 찾은 버전, 후보마다 Jakarta 빌드인지 판정한 근거(버전 표시, pom, jar 검사)를 출력한다. 마지막 줄은 `REPO-PROBE ok`나 `REPO-PROBE none`이다. 가상 환경을 켠 터미널에서 저장소 폴더에 서서 실행한다.
+
+```powershell
+python -m sbmig.cli repo-probe <groupId>:<artifactId>:<지금 버전>
+```
