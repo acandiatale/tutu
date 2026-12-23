@@ -19,3 +19,22 @@ python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴�
 ```powershell
 python -c "from sbmig.analyze.packaged import module_infos as f; [print(m.dir,'|',m.packaging,'|',m.final_name,'|',m.declared) for m in f(r'<올린 프로젝트 원본 폴더>',['APP/pom.xml','APP/WEB/pom.xml','APP/EAR/pom.xml'])]"
 ```
+
+2번은 sbmig를 불러오므로 가상환경이 켜진 창에서 실행한다. VS Code 터미널처럼 프롬프트에 파이썬 버전이 보이는 창이다.
+가상환경이 없는 창에서는 `No module named 'yaml'`이 나온다.
+
+## 3. 원래 프로젝트를 빌드한 세 번의 순서
+
+`<실행 폴더>`를 바꾼다. 빌드마다 어떤 플러그인이 돌았는지, 컴파일을 했는지, WAR와 jar를 어디에 만들었는지 나온다.
+
+```powershell
+Select-String -Path out\web\<실행 폴더>\logs\*asis-package* -Pattern " --- .+ @ |Compiling \d|Nothing to compile|COMPILATION|Building (war|jar|ear)|BUILD (SUCCESS|FAILURE)|Copying \d+ file" | ForEach-Object { $_.Filename.Substring(0,3) + ' ' + $_.LineNumber + ' ' + $_.Line.Substring(0,[Math]::Min(170,$_.Line.Length)) }
+```
+
+## 4. 빌드마다 컴파일 오류 수와 war 플러그인이 지운 파일 수
+
+`<실행 폴더>`를 바꾼다. 로그 파일마다 한 줄과 그 아래 처음 네 줄이 나온다.
+
+```powershell
+Get-ChildItem out\web\<실행 폴더>\logs\*asis-package* | ForEach-Object { $n=$_.Name; $d=(Select-String -Path $_.FullName -Pattern "deleting outdated resource").Count; $e=(Select-String -Path $_.FullName -Pattern "\.java:\[").Count; "$n outdated=$d javaErrors=$e"; Select-String -Path $_.FullName -Pattern "deleting outdated resource|\.java:\[|Failed to execute" | Select-Object -First 4 | ForEach-Object { '   ' + $_.Line.Substring(0,[Math]::Min(200,$_.Line.Length)) } }
+```
