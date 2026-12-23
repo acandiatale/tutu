@@ -70,3 +70,11 @@ python -c "from pathlib import Path; from sbmig.restructure import normalize as 
 ```powershell
 python -c "import glob; from sbmig.loop.normalize_step import compile_error_in_file as f; [print(p[-34:],f(p,'')) for p in sorted(glob.glob(r'out\web\<실행 폴더>\logs\*asis-package*'))]"
 ```
+
+## 9. 다시 돌린 실행이 원래 빌드를 어떻게 읽고 파일을 옮겼는지
+
+새로 받은 코드로 같은 프로젝트를 다시 돌린 뒤에 실행한다. `<실행 폴더>`를 새 실행의 폴더로 바꾼다.
+
+```powershell
+Select-String -Path out\web\<실행 폴더>\sbmig.log -Pattern "packaging check:|normalize:|SBMIG-RESULT" | ForEach-Object { $_.Line.Substring(0,[Math]::Min(260,$_.Line.Length)) }
+```
