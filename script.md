@@ -78,3 +78,11 @@ python -c "import glob; from sbmig.loop.normalize_step import compile_error_in_f
 ```powershell
 Select-String -Path out\web\<실행 폴더>\sbmig.log -Pattern "packaging check:|normalize:|SBMIG-RESULT" | ForEach-Object { $_.Line.Substring(0,[Math]::Min(260,$_.Line.Length)) }
 ```
+
+## 10. jar 파일 정리가 무엇을 지우고 무엇을 남겼는지
+
+지워질 줄 알았던 jar 파일이 결과에 남아 있을 때만 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. 첫 줄은 상태와 이유, 다음은 지운 파일과 버전, 마지막은 남긴 파일 수를 이유 코드별로 보여 준다.
+
+```powershell
+python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴더>\logs\removed-jars.json',encoding='utf-8')); print(d['state'],'|',d.get('why','')); [print('removed',x['path'][-60:],x.get('file_version'),'->',x.get('version')) for x in d.get('removed',[])]; [print(n,k) for k,n in c.Counter(x['why'] for x in d.get('kept',[])).most_common()]"
+```
