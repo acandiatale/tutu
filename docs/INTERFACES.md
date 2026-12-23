@@ -16584,6 +16584,29 @@ as before. `layout.remove_bundled_jars` (default true); false gives the earlier 
   `no-coordinates` (no `groupId:artifactId` from a trusted source), `system` (a `systemPath` of the tree resolves to
   it, the wiring's copy in `<module>/lib/` included), `named-in-pom` (a pom names the file outside XML comments),
   `web-content` (under a web root, outside `WEB-INF/`), `not-restorable` (not in the commit the step starts from).
+- Only a file used as a library of a web application is a candidate; both checks come first and cost no build.
+  `packaged-elsewhere`: an artifact built before the step holds a copy of the file anywhere but directly in
+  `WEB-INF/lib/`, `WEB-INF/lib-provided/` or `BOOT-INF/lib/` of a WAR or Boot executable (the classes folder, another
+  folder of `WEB-INF`, an EAR's `lib/`, a distribution ZIP, a plain jar): the program may read it by path.
+  `not-packaged`: no artifact holds the file and it was not uploaded under a `WEB-INF/lib/` folder (a script or a tool
+  may use it); a file elsewhere whose bytes equal a file under `WEB-INF/lib/` is `not-packaged` too, because the
+  artifact's copy belongs to that one.
+- "The repository has it" means a repository other machines can reach (v2.1z-fg). The local repository also holds
+  what was installed by hand and what Maven copied from a folder of the project, so a file was removed whose only
+  other copy was on the machine that ran sbmig: the run was green and the result built nowhere else.
+  `project-repository`: the file lies below a folder that a pom of the project (as uploaded or as it is now,
+  `<repository>` / `<pluginRepository>`, profiles too) names as a `file:` repository; in a project that names such
+  a repository, or an address that cannot be resolved, a jar lying in Maven layout stays as well. For every other
+  candidate the origin is read from Maven's `_remote.repositories` beside the local jar: an id that is neither
+  empty nor the id of a `file:` repository of a project pom = fetched from a remote repository (a settings mirror
+  leaves its own id), removable as before, nothing asked. Otherwise the run's remote repositories are asked for
+  exactly that jar (`RepositoryLookup.jar_state`, http addresses only, the same credentials and time-outs as the
+  other lookups): `found` = removable; absent = `only-copy`; no answer (401, time-out, error) =
+  `repository-not-asked`. The file stays in both cases, as a `kept` row with that reason in `removed-jars.json`
+  and in the status cell of both reports; journal `bundled_jars_cleanup` gains `only_copies: [{path, why}]` for
+  the three reasons of this bullet. A question waits 5 s per host at most, and a host that was silent twice
+  in a row is not asked again. A jar under `.mvn/` or `gradle/wrapper/` is no candidate at all (a build tool's
+  file): a project whose only jars are those makes no Maven call for the step.
 - What the build resolves comes from Maven's dependency tree per module, with the final build's targets, settings and
   JDK. If it cannot be read the step changes nothing (state `skipped`).
 - A candidate goes when principle P can hold for it, otherwise it stays (`not-resolved`). A version difference between
@@ -16604,7 +16627,8 @@ as before. `layout.remove_bundled_jars` (default true); false gives the earlier 
    `BOOT-INF/lib/` (`WEB-INF/lib-provided/` alone is not enough).
 3. When no artifact held a copy but the upload path is under a `WEB-INF/lib/` folder, every deployable built from the
    file's module or from a module depending on it holds the library as in 2 (no such deployable: every deployable).
-4. Otherwise it is enough that a module of the reactor resolves the library with scope compile, runtime or provided.
+4. When the project builds no deployable at all, it is enough that a module of the reactor resolves the library with
+   scope compile, runtime or provided.
 
 ### `provided`
 When P needs the library packaged and the build has it `provided`, the scope is edited only in the pom of the module
@@ -16619,6 +16643,11 @@ Guard: after the confirming build, every deployable artifact that no removed fil
 paths in its library folders as before the step. If one differs, the files whose bytes that artifact lost and the
 files with a scope edit go back with their edits (every file when the change cannot be tied to one). The `system` and
 `named-in-pom` checks compare file names ignoring case.
+
+The guard reads every artifact, not only deployables (`.jar`, `.war`, `.ear`, `.zip` in `target/`): each must still
+hold every jar it held before the step, and a jar lost anywhere puts files back the same way. Not a loss: the removed
+file's own copy in a library folder of an artifact that needs it, a library whose version changed or that moved
+between library folders, and an archive whose name differs only in digits (a build time in a ZIP name).
 
 ### Apply, confirm, put back
 - One commit (`jars: files the build takes from the repository removed`), then the final build's command again (label
@@ -16640,7 +16669,8 @@ files with a scope edit go back with their edits (every file when the change can
 `logs/removed-jars.json` = `RunReport.removed_jars` (None = the step did not run):
 `{"state": "done" | "nothing" | "unconfirmed" | "skipped" | "not-restored", "why": "<sentence>", "removed": [{"path",
 "upload_path", "ga", "file_version", "version", "module", "artifacts", "scope_edit"}], "kept": [{"path", "ga", "why"}]}`,
-and `"not_restored": [<path>, …]` only in state `not-restored`. `kept` reasons beside the ones above: `not-confirmed`
+and `"not_restored": [<path>, …]` only in state `not-restored` (a `kept` row of `packaged-elsewhere` / `not-packaged`
+also has `upload_path` when the run moved the file). `kept` reasons beside the ones above: `not-confirmed`
 (put back after the rebuild), `not-tried` (state `skipped`). Flags `bundled-jars-removed`, `bundled-jars-unconfirmed`,
 `bundled-jars-not-restored`; journal `bundled_jars_cleanup_remove`, `bundled_jars_cleanup`,
 `bundled_jars_cleanup_build`. A hand-over line of an earlier step no longer names a removed
@@ -16650,7 +16680,9 @@ file, and neither the normalisation's summary nor the packaging comparison calls
 Both renderers show the step unless its state is `nothing`: the `en` layout a Handover line and the bundled jars table
 (a removed file with the library and version the build takes instead); the Korean guide which files went and why, the
 scope edits, and for `unconfirmed` / `skipped` that nothing was removed and why; `not-restored` is the guide's first
-item. Sentences in `sbmig/report/removed_jars.py`, Korean patterns in `sbmig/report/i18n.py`.
+item. Sentences in `sbmig/report/removed_jars.py`, Korean patterns in `sbmig/report/i18n.py`. A file kept as
+`packaged-elsewhere` or `not-packaged` says so in the status cell of the bundled jars table of both reports (never
+"unused" / 「참조 없음」), also when the step removed nothing.
 
 ### Also in this increment
 The framework upgrade's module row (`UpgradeInfo.modules[].packaging`) holds the packaging after the upgrade, so both
@@ -16666,7 +16698,10 @@ the repository has, a made-up jar the repository does not have, a servlet API co
   report lists every removed file with both versions and asks for a check when they differ.
 - Lifting a `provided` scope also packages what that library brings.
 - When the build fails without the files, all of them go back: the step does not search for the one the build needs.
-- The original of a jar wired with system scope stays beside its copy; jars in an EAR's `lib/` are not looked at.
+- The original of a jar wired with system scope stays beside its copy.
+- A jar that is in `WEB-INF/lib` and, with the same bytes, at another place of the same artifact stays in both places,
+  so the old library is still in the WAR beside the new one.
+- The guard does not see a `.tar.gz`, or an archive written outside `target/`.
 - `logs/result-artifacts.json` labels a removed jar `replaced-by-upgrade` when the as-is listing held it as an entry.
 
 
@@ -16714,16 +16749,24 @@ the repository has, a made-up jar the repository does not have, a servlet API co
 Both routes are under `/admin/api`, behind the admin session (401 as the other admin routes), `Cache-Control:
 no-store`, and are listed with the per-run admin addresses for the registrant guard.
 
-- **`GET /admin/api/live`** → `{"now", "build": {"image_version", "code", "started"}, "runs": [...]}`. Runs: waiting,
-  running, and ended within 30 minutes; newest first; 50 at most. A run:
+- **`GET /admin/api/live`** → `{"now", "build": {"image_version", "code", "started"}, "runs": [...], "hidden"}`. Runs:
+  waiting, running, and ended within 30 minutes; newest first; 50 at most. When more exist, running work is kept
+  first, then waiting runs by their place in line, then the last ended ones; `hidden` is the number left out (0 when
+  nothing was cut) and the page says so in one line. A run:
   `{"run_id", "project", "flow", "state", "step", "queue_position", "started", "ended", "result",
   "choices": {"flow", "framework_mode", "framework_answer", "configs", "stop_after", "llm_provider"},
   "applied": {"framework_mode", "framework_found", "chained_remediation", "remediation_status"},
   "logs": [{"key": "run" | "remediation", "size", "mtime"}]}`.
   `choices` is what the upload sent (the request record, then memory, then the journal's first line); `applied` what
   the run did. `framework_answer` is `true` when a way was sent and `null` otherwise: the upload sends nothing both
-  for 아니요 and for no answer. `started` is the upload time, so it includes waiting. No person's id anywhere.
-  A resumed remediation is listed as running with step `remediation`. Ended runs that are no longer in memory are
+  for 아니요 and for no answer. `started` is the upload time, so it includes waiting, also for a run that lived
+  through a restart of the web process (it is read from the recorded acceptance time; unknown = empty, and the card
+  leaves it out; the requester's run list reads the same field). No person's id anywhere.
+  `chained_remediation` is true only for a remediation that started: one that was skipped or never started is not
+  chained and the card reads 「하지 않음」. `remediation_status` is the remediation's own state (its state file), not
+  the report written before a resume; the card names every end, also (조치 완료) and (일부 조치).
+  A resumed remediation is listed as running with step `remediation`; its `started` stays the upload time, and when
+  it ends the card stays for the 30 minutes counted from the resume's end, with the resume's result. Ended runs that are no longer in memory are
   found by a folder scan every 30 s; one unreadable folder does not fail the answer.
 - **`GET /admin/api/runs/{run_id}/log?key=run|remediation&offset=&tail=`** →
   `{"key", "offset", "next", "size", "text", "more", "reset"}` (+ `"withheld": true` with empty text for a remediation
@@ -16738,7 +16781,8 @@ no-store`, and are listed with the per-run admin addresses for the registrant gu
   card, the applied way, the last 12 log lines. 「크게 보기」 opens one log under the cards and follows it (「따라가기
   끄기」, scrolling up turns it off; 「자세한 줄 보기」 shows DEBUG lines; 「닫기」; 3,000 lines kept; a button switches
   to the remediation log when the run has one). Polls every 3 s only while the tab is visible, one request in flight
-  per kind; an ended run is not polled again. The build line of v2.1z-ez is the page's last line. `textContent` only.
+  per kind; an ended run is not polled again unless a resume makes it run again (the large log view then reads on,
+  and starts over when the log restarts). The build line of v2.1z-ez is the page's last line. `textContent` only.
 - Not in it: stopping or restarting a run, the pod's stdout, `journal.jsonl` as a view, search, a stream, anything on
   the requester's page, any manifest change (no pod, no CPU).
 
@@ -16748,10 +16792,14 @@ Changes "v2.1z-da": a proof that finds differences no longer always puts everyth
 
 - **Setting** `normalize.keep_differences` (float 0 to 1, default `0.1`). `0` = the behaviour before this increment,
   byte for byte.
-- **Rule** (`sbmig.restructure.normalize.few_differences(diffs, total, share)`): after the proof build produced a
-  listing and `proof_compare` found differences, the move stays when (a) no difference is of kind `class` (lost,
-  changed or added) and (b) the number of differing entries of the other kinds, lost + changed + added, is at most
-  `max(1, int(share × total))`, `total` being the entries of the first listing the comparison looked at. Otherwise
+- **Rule** (`sbmig.restructure.normalize.few_differences(diffs, counts, share, wired)`): after the proof build
+  produced a listing and `proof_compare` found differences, the move stays when (a) no difference (lost, changed or
+  added) is in a file the application is wired from: a class, a deployment descriptor (`WEB-INF/web.xml`, the
+  descriptors of `META-INF`), or a configuration file a `web.xml` names (`wiring_check`: every `param-value` and the
+  Spring default files, `${…}` read as a wildcard; when a `web.xml` cannot be read every XML file counts as named),
+  and (b) for each other kind (page, resource, another artifact) the differing entries of that kind, lost + changed
+  + added, are at most `max(1, int(share × N))`, N = the entries of that kind in the first listing: classes are in
+  no denominator, so a project with many classes cannot lose its pages inside the share. Otherwise
   everything is put back as before (`layout_normalize_undone`, flag `layout-not-normalized`), and so it is when the
   proof build fails, has no time, raises or is interrupted. Classes a module's as-is build did not compile are not
   compared, as before.
@@ -16799,14 +16847,34 @@ missed it, and the case was blocked.
   Every pair is looked up (newest release) and verified (pom, then jar scan). Safety caps: `NEXUS_MAX_PAIRS = 200`,
   and `NEXUS_LOOKUP_BUDGET_S = 60` wall-clock seconds per library for the copy lookups and the jar scans (search pages
   are not counted, a download already started is not interrupted). When a cap stops it the `searched` sentence says so
-  ("checked 6 of 40 copies"). `best()` is unchanged: among the verified `nexus-search` builds, the first in that order.
+  ("checked 6 of 40 copies"). `ranked()` gives the verified builds in that order and `best()` is its first.
+- **What the search asks, in this order** (v2.1z-fg): `name=<artifactId>`, `name=<stem>*`, `name=*<stem>*`,
+  `group=*<segment>*`. A newer Nexus refuses a pattern that starts with a wildcard with HTTP 400; the exact name and
+  the trailing wildcard are answered by every version, so the copies are found there too. A 400 is written into
+  `searched` as "search pattern refused with HTTP 400" and does not switch the repository off; another failure
+  reads "no answer". "no other artifact with that stem" is written only when every search was answered. Pages:
+  `NEXUS_PAGES` per query and `NEXUS_HOST_PAGES = 40` per Nexus host for all queries of one library together;
+  queries not asked because of it are named in `searched`.
+- **A swap takes only a build that provides the class the project uses** (v2.1z-fg; `BuildFixLoop._jakarta_pick`).
+  Before, the pre-try applied the first verified build, also one with another artifactId (a library whose name only
+  starts the same), and kept it in the pom when the build then failed on other symbols. Now, walking `ranked()`:
+  with the class known (the replaced jar holds the class the case names) only a build whose jar holds it is
+  applied; a jar read without the class makes that build "not verified" for the prompt, the blocked item and the
+  decline check too (`JarClassCheck`: its own 20 jars / 20 MB / 60 s per library, beside the jar scan's). With the
+  class unknown only a build with the declared artifactId (case ignored) is applied, and it is judged by the
+  rebuild: new errors about packages or classes of the replaced jar = `regressed`, the swap is rolled back and the
+  next build tried, `JAKARTA_BLIND_TRIES = 5` at most. A table build is applied as before, no jar read. Journal
+  `jakarta_try` gains `skipped: [{build, why}]`; when every verified build was skipped the event has an empty plan.
+  Consequences: a Jakarta build that moved its classes to another package is not applied without a table row;
+  `libraries.max_jar_scans: 0` stops every swap that needs the class check (the journal says why).
 - **Jar scans.** `libraries.max_jar_scans` defaults to 20 (was 2); `libraries.max_jar_scan_mb` (20) is unchanged.
 - **Bounded text, unbounded record.** The `searched` sentence names 8 pairs, then `… (+N)`; the prompt's hint lines
   show 8 verified builds (the chosen one first) and 8 unverified candidates, each list followed by one line with the
   count of the rest; a blocked item names 8 verified builds. The journal's `library_lookup` gains `search_found` with
   every matched `g:a`.
 - Known: no real Nexus was reachable when this was built (the search answers, page size and order in the tests are
-  made up). Only 24 parent / BOM poms are read per library, so a late copy whose API version comes from a parent
+  made up, and so is the 400 of a refused pattern). The prompt can still name a verified build whose jar was not
+  checked for the class (20 jars are read): sbmig does not apply it, the model may. Only 24 parent / BOM poms are read per library, so a late copy whose API version comes from a parent
   depends on the jar scans. Worst case per library: 20 jars of 20 MB.
 
 ## v2.1z-fc — a run stops where a module's outside files could not be brought into it
@@ -16825,6 +16893,13 @@ Changes "v2.1z-da" / "v2.1z-fb": a normalisation that is put back or refused no 
   안으로 옮기지 못해 이관을 진행하지 않았습니다: <why>」.
 - **Setting** `normalize.on_failure: stop | continue` (default `stop`). `continue` is the behaviour before this
   increment: the run goes on with the layout as uploaded (same result line, same journal order).
+- **Where `stop` stops** (`sbmig.loop.normalize_step.folders_keep_working`): the stop is for runs that would deliver
+  a result without those files. A run goes on, as with `continue`, when all of this holds: it is no framework run
+  (flag `framework-project`, a chosen framework way, reduced scope), the project is not flagged `hollow-reactor`,
+  and the plan keeps the project's directories (its restructure phase has the pom-only step and no step that moves
+  sources): the folders the poms point to stay where they are and keep working. Anything else, also a plan in which
+  no restructure step is found, stops. An undone move then keeps its flag `layout-not-normalized` and its hand-over
+  line; a refused one has the line and the journal event.
 - **Not a stop:** a clean normalisation; a kept one with differences (v2.1z-fb); a run where nothing had to be moved;
   a `refused` record without a module (the step failed before it knew which module is concerned: whether any module
   builds from outside is then unknown, the run goes on with today's hand-over line); `normalize.mode: off`,
@@ -16872,10 +16947,14 @@ sentence of the "agent" is fixed text of the page, filled with what the server s
   `true` = a pom declares a dependency the configured framework artifacts match, or a jar file name matches (the run's
   `detect_framework` and its jar-name rule, on poms parsed by the run's parser); `false` = poms were read and nothing
   matched; `null` (cannot tell) = no framework configured, no pom, a pom not checked because it is unsafe to expand (a
-  DOCTYPE, properties that multiply: bound 10,000 characters per value, 50 million in total, 5,000 definitions), the
+  DOCTYPE, properties that multiply: bound 10,000 characters per value, 50 million in total, 5,000 definitions; a
+  coordinate, version or property value over 10,000 characters, a `${` not closed within 200 characters, a namespace
+  address over 200 characters, a used value with a `$` or `{` outside a whole `${name}`: each pom is read once
+  before the run's parser sees it, so the time of a check grows with the size of the request and no faster), the
   only trace is a matching `<parent>` (the run does not count a parent alone), the check failed, or it waited 20 s for
   another check (one runs at a time). 400 `{"error", "message_ko"}` for a body over a cap or of another shape. No run,
-  no registry call, no Maven, nothing written, counts only in the log.
+  no registry call, no Maven, nothing written, counts only in the log at INFO and above (the run's parser may
+  name a pom path of the request at DEBUG).
   The page: `true` → 「이 프로젝트는 {name} 프로젝트입니다. 마이그레이션 방향을 골라 주세요.」 and the ways the current
   card would offer; `false` → no question, the run starts without `framework_mode` (a run that finds the framework
   later uses the server's default way and the page says so in one line); `null` or any other answer → the current
@@ -16889,6 +16968,17 @@ sentence of the "agent" is fixed text of the page, filled with what the server s
   right; the steps as a list that folds to 「완료한 단계 N개」 when the run is over; 「중단」 inside the attach box
   while a run is going (the box still takes another project's ZIP). Text pairs are at least 4.5:1 in both themes
   (`tests/web/test_chat_page.py`). Behaviour, sentences and calls are unchanged.
+- What the page says about an outcome is what happened (v2.1z-fg). The remediation step reads 「취약점 조치 완료」
+  only when the remediation ended as succeeded; running, resumed or queued reads as in progress or waiting and is not
+  counted in 「완료한 단계 N개」; another end has the word `/` uses for it; a chained remediation that never started
+  reads 「취약점 조치 하지 않음」 and the card says 「이번 실행에서는 취약점 조치를 시작하지 않았습니다.」; an unknown or
+  missing status reads 「취약점 조치: 확인 불가」. The framework line uses the past tense (「… 방법으로 진행했습니다」)
+  only when that way was applied; a refused, failed, stopped or unreached upgrade gets the sentence `/` builds, also
+  when the person chose the way. A step is never left 「… 진행 중입니다」 on a run that is over or unknown: it reads
+  「<단계> 단계에서 끊겼습니다.」, and the sentence about uploading again appears only when the open page itself saw
+  the server restart. In the ZIP reader an entry name that cannot be decoded or a path that appears twice makes the
+  reading partial, so the question is asked. On `/` one thing changed with it: a chained remediation that was
+  skipped is drawn with the page's "did not run" look, not as a done step.
 
 ## v2.1z-ff — a javax library behind a generated registration is recognised by its class, not by the compiler's wording
 
@@ -16915,11 +17005,93 @@ and a note saying no Jakarta build was found, while the repository held one a ve
   class, a project without such a registration (prompts, journal and tries compared on nine shapes before and after).
   The block policy is untouched: a case of the new rule keeps the ordinary try limits. In a reduced-scope framework
   run a framework artifact found this way is blocked without an LLM call, as a `javax.`-worded one is.
-- **Known**: (1) a javax LISTENER compiles when `javax.servlet-api` is on the classpath
-  (`ServletListenerRegistrationBean` takes any `java.util.EventListener`), so no build error ever shows it: not
-  handled here. (2) The older `javax.`-worded path still words its line "found in the repositories sbmig asked (no
+- **A registration that compiles but cannot run** (v2.1z-fg; `sbmig/loop/webxml_javax.py`, called first in
+  `Orchestrator.step_finish`, after a verify build that passed). With `javax.servlet-api` on the classpath a javax
+  listener compiles (`ServletListenerRegistrationBean` takes any `java.util.EventListener`) and so does a library
+  filter that extends a Spring filter class: the run was green and the application did not start, or answered 500.
+  Every generated registration whose class comes from a library jar is read from the final classpath
+  (`class_provider.javax_servlet_class`): it is a javax registration when the class or a supertype in the same jar
+  extends or implements a `javax.servlet` type, or a method or field descriptor of them names one. A mention in a
+  string or an annotation is not evidence, and a class with Jakarta evidence too is not javax. Project classes are
+  not read; a run without a library-owned registration makes no Maven call for it. A javax registration goes
+  through the same lookup and zero-LLM swap; the build runs again and the swap is kept only when it passes and the
+  class read again is no longer javax. With no verified build, a swap that is not kept, or the fix loop off, the
+  registration is taken out of the generated class with the note's marker and the build runs again (if it fails the
+  file is put back); flag `webxml-registration-disabled`, and the first web.xml hand-over line names the
+  registration, the class, the library and what to obtain. A registration that had to stay (put-back, stop request,
+  no time left) gets the line "is registered in the result but cannot run". The run's last build is one after
+  its last edit. The restructure's own note about such a class reads "it runs only with a jakarta build of that
+  library".
+- **A stored script is never reused for a javax registration case** (v2.1z-fg; `BuildFixLoop._stored_not_for`,
+  journal `script_reuse_skipped`): which bean such a script comments out and the reason in its marker are a
+  statement about one run. The script stays on disk; when the swap does not apply, the model is asked with this
+  run's facts.
+- **Where the swap writes the version** (v2.1z-fg; `sbmig/loop/jakarta_place.py`). The pre-try `sbmig-jakarta`
+  removed the `<version>` of a library whose version something manages; with the project's own
+  `<dependencyManagement>` holding the javax version the pom then no longer built, and the prompt told the model to
+  leave the version. Now the version is written where the project writes it: the dependency's `<version>`; the
+  property that holds it, raised where it is defined, also in a project parent pom (a property other artifacts
+  share is raised only when the repository has that version of each of them and nothing but dependencies uses it,
+  otherwise the version goes on this dependency alone); the project's own `<dependencyManagement>` entry, raised in
+  place and never removed. Managed only outside the project (a parent from the repository, an imported BOM): left
+  to the manager only when the managed version is itself a verified Jakarta build that holds the class, otherwise
+  the dependency gets its own `<version>`. For a javax case with a verified build the prompt keeps the repository
+  lines and no longer says to leave a managed javax version.
+- **A javax library no project pom declares** (v2.1z-fg; it comes in through another dependency): the verified
+  build is declared directly in the pom of the module whose compile failed (plan item keys `added`, `through`,
+  `scope`, `old_version` in `jakarta_try`; the attempt's notes and the Dependency versions section say that the
+  declaration was added and through what the old one came). When the Jakarta build has other coordinates, the old
+  artifact is also excluded from the dependencies that bring it; when those are not known or are a framework
+  artifact, nothing is swapped and a note says why.
+- **A swap that was rolled back leaves no line** (v2.1z-fg): undone swaps leave `jakarta_swaps` at the end of the
+  phase, so no report sentence says a version changed that did not; a blocked row names the version in the final pom.
+- **Known**: (0) a declaration that stands only inside a Maven `<profile>` is not seen: the swap then adds a
+  declaration beside it. (1) a class whose `javax.servlet` types come only from a supertype in ANOTHER jar is recognised by
+  neither the compile-error rule nor the check after the build. (2) The older `javax.`-worded path still words its line "found in the repositories sbmig asked (no
   repository lookup)" when the lookup is off. (3) One case maps one library: of two javax libraries on the failing
-  lines of one case, only the first is searched in that case. (4) Not verified: a whole `sbmig run`, a real model
-  reading the changed note, starting the migrated application.
+  lines of one case, only the first is searched in that case; and a library the model declines can block another
+  registration of the same file whose Jakarta build is verified (same-cause block before the pre-try). (4) Whole
+  runs of both flows were made with the result started; not verified: the company repository, a real model on the
+  stored-script shapes, the put-back / stop / no-time paths of the check with real Maven.
 - No fixture project: the real-Maven case is the integration test of `tests/loop/test_registration_javax_case.py`,
   which compiles its two small library builds (1.0 on `javax.servlet`, 1.1 on `jakarta.servlet`) itself.
+
+## v2.1z-fg — fixes from the review of the work of 2026-12-23
+
+The increments of that day (v2.1z-ew to v2.1z-ff) were reviewed the same evening: each reviewer started what had
+been built, on a clean copy, with real Maven, and one compared ordinary projects with the commit before the day's
+work. What can harm a project was fixed. Each change is written into the section of the increment it belongs to;
+this section is the list, and holds the one contract that had no section.
+
+- **Who packaged a file** (`sbmig/analyze/packaged.py`; extends "v2.1z-cv", "v2.1z-da"). The as-is listing keeps
+  one row per (module, kind, path): a path that several modules package is a row for each of them, and an entry of
+  a bundled jar belongs to the reactor module that built that jar (`_nested_owner`). Before, the first module that
+  held a path owned it: a file two modules took from one outside folder was moved into one of them and the other
+  artifact lost it while the proof read "the same", and a library module's outside files were moved into the
+  application that bundles its jar. The comparison looks for a file several modules packaged in each module's own
+  artifact (the union where the restructure split or merged the module). A normalisation that would move a file two
+  modules take from outside is refused ("two modules build from folders outside themselves"); the run then follows
+  "v2.1z-fc". Side effect: the counts of the final packaging check rise where several modules package the same path.
+- **A kept move** ("v2.1z-fb"): differences are counted per kind, and a class, a deployment descriptor or a config
+  file a `web.xml` names is never a tolerated difference.
+- **A move that failed** ("v2.1z-fc"): `stop` stops only where going on would deliver a result without the files;
+  an ordinary run that keeps the project's directories goes on. Every reason of a refused or undone move has a
+  Korean pattern (`_NORM_REASONS`, `sbmig/report/i18n.py`); for "the step failed" and "the plan could not be made"
+  the Korean shows the kind of error only, because the message can hold a server path.
+- **Jar clean-up** ("v2.1z-ex"): a file used outside a library folder stays; every artifact is compared, not only
+  deployables; a file whose only other copy is this machine's local repository or a folder of the project stays;
+  wrapper jars are no candidates.
+- **Library search and swap** ("v2.1z-fd"): the queries and their order, a refused pattern, the class check.
+- **javax registrations** ("v2.1z-ff"): where the version is written, a library no pom declares, the check after
+  a passing build, no stored script for these cases.
+- **Admin live view** ("v2.1z-fa"): the four card states and the key `hidden`.
+- **Chat page** ("v2.1z-fe"): the bounded pom check of `/api/inspect`, and what the page says about a skipped
+  remediation, a refused upgrade and a run that died.
+- **Not changed, named**: a filtered outside `<resource>` ships its placeholders after a move; an EAR with a
+  nested archive of unknown builder is not a second holder; `.tar.gz` artifacts and archives outside `target/` are
+  not compared by the jar clean-up; the run's own pom reader (`sbmig/analyze/pom_parser.py`) has no bound of the
+  kind `/api/inspect` got; a class whose `javax.servlet` supertype is in another jar; the same-cause block before
+  the pre-try; a declaration inside a Maven `<profile>`; the server-JDK sentence a requester can see on the chat
+  page; the report wording of a stopped and of a kept-with-differences run (order of items).
+- **Not verified**: a real Nexus (the 400 of a refused pattern is made up from its documented behaviour), the
+  company's poms, a real cluster, SSO, Windows.

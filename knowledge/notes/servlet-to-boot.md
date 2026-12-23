@@ -65,6 +65,8 @@ phases: [spring, restructure]
   - it says nothing about the library: `the library behind this class was not identified` — write nothing about
     repositories or a search. Never call the library "javax-only".
   Leave every other bean, the library declaration and the owners' classes untouched — never comment out an owners' class.
+- A bean already commented out under a `MIGRATION-TODO web.xml` line stays so: a library class built on `javax.servlet`
+  can compile (a listener, a `OncePerRequestFilter` subclass) and still stop the application at its start.
 - `<X>` is a project class still on `javax.servlet`: fix that class's imports, not the generated file.
 - Every bean uses the FQCN (`new com.x.MyFilter()`): `cannot find symbol` there means the class is not on the boot
   module's classpath (module dependency / library declaration) — never delete the bean.

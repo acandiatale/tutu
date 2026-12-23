@@ -909,17 +909,20 @@ class NormalizeConfig(BaseModel):
     `uncompiled`: when the as-is build did not compile (a compile error in its log), the sources it did not compile
     move by the compiler's source folder and their classes are left out of the proof (`false` = refused as before
     v2.1z-eu).
-    `keep_differences`: the move is kept while no class differs and the lost + changed + added other entries of the
-    rebuilt artifact are at most `max(1, int(share * N))`, N = the entries compared (`0` = any difference undoes).
+    `keep_differences`: the move is kept while no class, deployment descriptor or configuration file `web.xml` names
+    differs and, per kind, the lost + changed + added other entries of the rebuilt artifact are at most
+    `max(1, int(share * N))`, N = the compared entries of that kind (`0` = any difference undoes).
     `on_failure`: a move that was undone or refused stops the run before the transform (`stop`: abort, no build, no
-    LLM call) or the run goes on with the layout as uploaded (`continue`).
+    LLM call; an ordinary run that keeps the project's directories goes on, its outside folders keep working) or
+    every run goes on with the layout as uploaded (`continue`).
     Contract: docs/INTERFACES.md "v2.1z-da" (`sbmig.restructure.normalize`, `Orchestrator._normalize_layout`)."""
     mode: Literal["auto", "off"] = "auto"
     framework: bool = True          # 프레임워크 업그레이드 방식과 JDK, Jakarta만 올리는 방식에서도 옮겨 본다
     uncompiled: bool = True         # 원래 빌드가 컴파일하지 못한 프로젝트도 소스 폴더 기준으로 옮기고 클래스는 비교하지 않는다
-    # 다시 만든 산출물에서 클래스가 아닌 항목이 비교한 항목의 이 비율까지 다르면 옮긴 채로 둔다. 0이면 하나만 달라도 되돌린다
+    # 다시 만든 산출물에서 화면, 리소스 같은 항목이 종류별로 이 비율까지 다르면 옮긴 채로 둔다. 0이면 하나만 달라도 되돌린다
     keep_differences: float = Field(default=0.1, ge=0.0, le=1.0)
-    # 파일을 모듈 안으로 옮기지 못했을 때 할 일. stop이면 빌드하지 않고 멈추고, continue면 올린 구조 그대로 이관한다
+    # 파일을 모듈 안으로 옮기지 못했을 때 할 일. stop이면 빌드하지 않고 멈춘다. 폴더 구조를 그대로 두는 일반 프로젝트는 계속한다
+    # continue면 어느 프로젝트든 올린 구조 그대로 이관한다
     on_failure: Literal["stop", "continue"] = "stop"
 
 

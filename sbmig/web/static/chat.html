@@ -450,6 +450,146 @@
     if (c.proposals_applied) out.push(['chip ok', `적용 ${c.proposals_applied}건`]);
     return out;
   }
+  const REM_KO = { QUEUED: '대기', RUNNING: '진행 중', AWAITING_CONFIRMATION: '업로드 확인 대기', [LEGACY_WAITING]: LEGACY_WAITING_KO,
+                   STOPPED: '중지됨', INTERRUPTED: '중단됨', SUCCEEDED: '조치 완료', INCOMPLETE: '일부만 조치됨', FAILED: '실패' };
+  const REM_UNCONFIRMED_KO = '조치함 · 빌드 미확인';
+  function remBuildOnly(r, tolerated) {
+    return !!r && tolerated === true && r.status === 'INCOMPLETE' && Array.isArray(r.reasons)
+      && r.reasons.length === 1 && r.reasons[0] === 'baseline_build_failed';
+  }
+  // 프레임워크를 어떻게 처리했는지 알리는 문장. 아래 값들은 fwOutcome이 실행의 상태로 채운다
+  let fwEnd = null, fwAbort = '', fwNorm = false, fwReduced = false, fwInfo = null, fwRemAlways = false;
+  const FW_REM_ALWAYS = '취약점 조치는 빌드 결과와 관계없이 이어서 합니다.';
+  const UP_STATES = ['planned', 'upgraded', 'skipped', 'failed', 'not_applied', 'unavailable'];
+  const CONVERT_SKIP_REASONS = ['nothing to convert', 'nothing readable', 'carry off', 'nothing to carry'];
+  function fwName(n) { return n ? `${n} 프레임워크` : '사내 프레임워크'; }
+  function fwHead(fw) {
+    if (fwNorm) {
+      return fw.name ? `${fw.name} 프레임워크는 모듈 밖 폴더의 파일을 모듈로 옮긴 뒤 JDK 21, Jakarta만 적용합니다.`
+                     : '사내 프레임워크 프로젝트는 모듈 밖 폴더의 파일을 모듈로 옮긴 뒤 JDK 21, Jakarta만 적용합니다.';
+    }
+    return fw.name ? `${fw.name} 프레임워크는 JDK 21, Jakarta만 적용합니다.` : '사내 프레임워크 프로젝트는 JDK 21, Jakarta만 적용합니다.';
+  }
+  function fwBody(fw) {
+    const base = fwNorm
+      ? (fw.fixLoop ? '회사 표준 구조로 바꾸는 재구성과 구조 검토는 하지 않습니다. 변환한 뒤 빌드하고, 빌드 오류는 자동으로 수정합니다.'
+                    : '회사 표준 구조로 바꾸는 재구성, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다. 변환한 뒤 빌드를 한 번 하고, 남은 오류는 보고서로 알려 드립니다.')
+      : (fw.fixLoop ? '구조 정리와 구조 검토는 하지 않습니다. 변환한 뒤 빌드하고, 빌드 오류는 자동으로 수정합니다.'
+                    : '구조 정리, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다. 변환한 뒤 빌드를 한 번 하고, 남은 오류는 보고서로 알려 드립니다.');
+    return fwRemAlways ? `${base} ${FW_REM_ALWAYS}` : base;
+  }
+  function skipHead() { return '사내 규정으로 전환을 선택했지만 전환하지 않았습니다.'; }
+  function skipBody(k) {
+    const fw = fwName(k.name);
+    const why = k.reason === 'nothing to carry' ? '이 프로젝트에는 옮길 자바 소스와 화면 파일이 없어 전환하지 않았습니다.'
+      : (k.reason === 'nothing readable' ? `이 프로젝트에는 읽을 수 있는 ${fw}의 서비스 XML과 SQL 파일이 없고, 서버 설정에 따라 전환하지 않았습니다.`
+        : `이 프로젝트에는 ${fw}의 서비스 XML과 SQL 파일이 없고, 서버 설정에 따라 전환하지 않았습니다.`);
+    // 진행 중이면 할 일로, 끝났으면 한 일로 쓴다. 자동 변환까지 갔는지는 모르므로 적용했다고 쓰지 않는다
+    return `${why} ` + (fwEnd ? '올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.'
+                              : '올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행합니다.');
+  }
+  function upSame(u) { return !!(u.fromVersion && u.toVersion && u.fromVersion === u.toVersion); }
+  function upVersions(u, verb) {
+    if (upSame(u)) return u.bootVersion ? `프레임워크 버전은 그대로이고, 적용${verb === '올릴' ? '할' : '한'} Spring Boot 버전은 ${u.bootVersion}입니다.` : '';
+    if (!u.toVersion) return '';
+    return u.bootVersion ? `${verb} 버전은 프레임워크 ${u.toVersion}, Spring Boot ${u.bootVersion}입니다.`
+                         : `${verb} 버전은 프레임워크 ${u.toVersion}입니다.`;
+  }
+  function upAppTarget(u) {
+    if (u.whole === true) return '프로젝트를';
+    if (u.whole !== false || !u.apps || !u.apps.length) return '';
+    return u.apps.length <= 2 ? `웹 모듈(${u.apps.join(', ')})을` : `웹 모듈 ${u.apps.length}개를`;
+  }
+  function upFix(fw) { return fw ? fw.fixLoop : !(fwCfg && fwCfg.upgrade_fix_loop === false); }
+  function upEndedBefore(ended, where) {
+    return { user_stop: `${where} 전에 실행을 중단했습니다.`, stop_after: `지정한 단계까지만 실행해서 ${where}까지 가지 않았습니다.`,
+             aborted: `${where} 전에 실행이 멈췄습니다. 멈춘 이유는 보고서에 있습니다.`,
+             interrupted: `${where} 전에 실행이 끊겼습니다. 결과 보고서가 없습니다.` }[ended] || `${where} 전에 실행이 끝났습니다.`;
+  }
+  function upEnded(ended) {
+    return { user_stop: '실행을 중단했습니다.', stop_after: '지정한 단계까지만 실행했습니다.',
+             aborted: '실행이 멈췄습니다. 멈춘 이유는 보고서에 있습니다.', interrupted: '실행이 끊겼습니다. 결과 보고서가 없습니다.' }[ended] || '';
+  }
+  function upText(u, fw) {
+    const who = fwName(u.name), fix = upFix(fw), done = !!fwEnd || u.ended !== undefined;
+    const items = u.itemsTotal > 0 ? `직접 확인할 항목 ${u.itemsTotal}건은 보고서에 있습니다.` : '';
+    const join = (...xs) => xs.filter(Boolean).join(' ');
+    const state = u.state === 'planned' && done ? 'not_applied' : u.state;
+    if (state === 'planned') {
+      if (u.dryRun) return [`${who}는 올리지 않습니다.`, '시험 실행(dry run)이라 프로젝트를 바꾸지 않습니다.'];
+      // 무엇을 바꿀지는 단계가 끝나야 안다. 버전이 그대로면 Spring Boot에 맞게 고친다고만 쓴다
+      return [upSame(u) ? `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고칩니다.`
+                        : `${who}를 Spring Boot를 지원하는 버전으로 올립니다.`,
+              join(upVersions(u, '올릴'), '자동 변환(OpenRewrite)을 마친 뒤에 진행합니다.',
+                   fix ? '사내 부모 pom 적용과 구조 검토는 하지 않고, 빌드 오류는 자동으로 수정합니다.'
+                       : '사내 부모 pom 적용, 구조 검토, 빌드 오류 자동 수정은 하지 않습니다.',
+                   fwRemAlways ? FW_REM_ALWAYS : '')];
+    }
+    if (state === 'not_applied') {
+      return [`${who}는 올리지 않았습니다.`, join(upEndedBefore(u.ended || '', '업그레이드 단계'), '프레임워크 버전은 그대로입니다.')];
+    }
+    if (state === 'upgraded') {
+      // 무엇을 바꿨는지(kind)에 맞춰 쓴다. application: 웹 모듈을 Spring Boot 애플리케이션으로 바꿈, versions: 버전과 pom만
+      // 애플리케이션으로 바꾼 것이 프로젝트 전체인지, 일부 웹 모듈인지는 보고서의 기록(whole, applications)을 따른다.
+      // 기록이 없으면 무엇을 바꿨는지 모르는 것으로 보고 중립 문장을 쓴다
+      const target = u.kind !== 'application' ? '' : upAppTarget(u);
+      const head = !upSame(u) ? `${who}를 Spring Boot를 지원하는 버전으로 올렸습니다.`
+        : (target ? `${who} 버전은 그대로 두고, ${target} Spring Boot 애플리케이션으로 바꿨습니다.`
+          : (u.kind === 'versions' ? `${who} 버전은 그대로 두고, pom과 설정 파일을 Spring Boot에 맞게 고쳤습니다.`
+                                   : `${who} 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다.`));
+      const kept = fwNorm ? '모듈 밖 폴더의 파일을 모듈로 옮긴 것 말고는 프로젝트 구조를 바꾸지 않았습니다.' : '프로젝트 구조는 바꾸지 않았습니다.';
+      const what = u.kind === 'versions' ? (upSame(u) ? kept : (fwNorm ? `pom과 설정 파일을 맞췄습니다. ${kept}` : 'pom과 설정 파일을 맞췄고 프로젝트 구조는 바꾸지 않았습니다.'))
+        : (target && !upSame(u) ? `${target} Spring Boot 애플리케이션으로 바꿨습니다.` : '');
+      if (!done) {
+        return [head, join(upVersions(u, '올린'), what, fix ? '빌드 오류는 자동으로 수정합니다.' : '빌드 오류 자동 수정은 하지 않습니다.',
+                           items, fwRemAlways ? FW_REM_ALWAYS : '')];
+      }
+      // 끝난 실행: 한 일만 쓴다. 빌드를 하지 않았으면 빌드 결과를 말하지 않는다
+      let build;
+      if (u.built === false) build = upEndedBefore(u.ended || '', '빌드');
+      else if (fwEnd && (fwEnd.success || fwEnd.built)) build = '빌드가 통과했습니다.';
+      else build = join(fix ? '' : '빌드 오류 자동 수정은 하지 않았습니다.', '빌드는 통과하지 않았고, 남은 빌드 오류는 보고서에 있습니다.');
+      return [head, join(upVersions(u, '올린'), what, '사내 부모 pom 적용과 구조 검토는 하지 않았습니다.', build, items)];
+    }
+    if (state === 'skipped') {
+      // "적용했다"는 자동 변환까지 간 실행에만 쓴다. 진행 중이거나 그 전에 끝난 실행은 어떤 방법으로 진행하는지를 쓴다
+      let jak;
+      if (!done) jak = 'JDK 21, Jakarta만 적용하는 방법으로 진행합니다.';
+      // 시험 실행은 자동 변환 결과가 있어도 프로젝트를 바꾸지 않는다
+      else if (u.dryRun) jak = 'JDK 21, Jakarta만 적용하는 방법으로 진행했고, 시험 실행(dry run)이라 프로젝트는 바꾸지 않았습니다.';
+      else if (u.converted === true) jak = 'JDK 21, Jakarta만 적용했습니다.';
+      else if (u.converted === false) jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEndedBefore(u.ended || '', '자동 변환'));
+      else jak = join('JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.', upEnded(u.ended || ''));
+      // 이 실행이 돌린 레시피 세트는 JDK 21, Jakarta만이 아닐 수 있다. 자동 변환이라고만 쓴다
+      const recipes = { time_budget: '자동 변환(OpenRewrite)이 실행 시간 한도에 걸려 진행되지 않았습니다.',
+                        failed: '자동 변환(OpenRewrite)이 실패했습니다.' }[u.detail] || '자동 변환(OpenRewrite)이 진행되지 않았습니다.';
+      const why = {
+        'nothing to upgrade': join('이미 Spring Boot를 지원하는 버전이고 Spring Boot 방식이라 올릴 것이 없었습니다.', jak),
+        // 레시피 다음 단계에서 정한 건너뜀이다. 그때까지 돈 레시피에는 JDK 21, Jakarta 말고 다른 세트도 있을 수 있다
+        // (Spring Boot 부모를 쓰는 프로젝트는 Spring Boot 4 레시피도 돈다). 그래서 무엇만 적용했다고 쓰지 않는다
+        'nothing to change': join('자동 변환 뒤에 살펴보니 프레임워크를 올리면서 바꿀 파일이 없었습니다.',
+                                  done ? '자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 두었습니다.'
+                                       : '자동 변환(OpenRewrite)은 적용했고, 프레임워크 버전은 그대로 둔 채 진행합니다.'),
+        'no root pom': join('루트 pom.xml이 없어 프레임워크 선언을 찾지 못했습니다.', jak),
+        'not declared in a pom': join('프로젝트의 pom이 프레임워크를 직접 선언하지 않아 올릴 버전이 없습니다.', jak),
+        'recipes did not run': join(recipes, '프레임워크는 Jakarta로 바뀐 소스가 있어야 올릴 수 있어서 버전을 그대로 두었습니다.'),
+        dry_run: '시험 실행(dry run)이라 프로젝트를 바꾸지 않았습니다.',
+      }[u.reason] || '이번 실행에서는 프레임워크 버전을 바꾸지 않았습니다.';
+      return [`${who}는 올리지 않았습니다.`, join(why, fwReduced && fwInfo && !done && u.reason !== 'dry_run' ? fwBody(fwInfo) : '')];
+    }
+    // 올리지 못해 멈춘 실행. 요청자가 할 일이 사유에 있으므로 서버가 옮긴 한국어 사유 전문을 보여 준다.
+    // 사유가 없을 때만 보고서를 가리킨다
+    if (state === 'unavailable') {
+      return [`${who} 업그레이드를 진행할 수 없어 실행을 멈췄습니다.`, fwAbort || '이유는 보고서에 있습니다.', !!fwAbort];
+    }
+    if (fwAbort) {
+      return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, fwAbort, true];
+    }
+    const where = u.tree === 'lost' ? '바꾸던 파일을 모두 되돌리지 못했습니다. 남은 파일과 복사본의 위치는 보고서에 있습니다.'
+      : (u.afterRecipes ? '프로젝트는 자동 변환(OpenRewrite)을 마친 상태로 남아 있습니다. 이유는 보고서에 있습니다.'
+                        : '프로젝트는 업로드한 그대로입니다. 이유는 보고서에 있습니다.');
+    return [u.interrupted ? `${who}를 올리는 도중에 실행이 중단되었습니다.` : `${who}를 올리지 못해 실행을 멈췄습니다.`, where];
+  }
   let fwCfg = null;             // /api/configs의 framework
   let maxUploadMb = 0;          // 0이면 한도 없음
 
@@ -510,6 +650,11 @@
       if (buf[0] === 0xFE && buf[1] === 0xFF) return tryAs('utf-16be');
       return tryAs('utf-8') ?? tryAs('euc-kr');
     }
+    // 파일 이름은 UTF-8이나 EUC-KR이다. 읽을 수 없으면 null이다
+    function nameOf(buf) {
+      for (const enc of ['utf-8', 'euc-kr']) { try { return new TextDecoder(enc, { fatal: true }).decode(buf); } catch (e) {} }
+      return null;
+    }
     // 압축을 풀면서 크기를 센다. 한도를 넘으면 바로 멈추고 null을 반환한다
     async function inflate(blob) {
       const rd = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
@@ -526,12 +671,15 @@
       return out;
     }
     function directory(v, count) {
-      const poms = [], jars = []; let at = 0, partial = false;
+      const poms = [], jars = [], seen = new Set(); let at = 0, partial = false;
       for (let i = 0; i < count; i++) {
         if (at + 46 > v.byteLength || v.getUint32(at, true) !== 0x02014b50) return null;
         const nlen = v.getUint16(at + 28, true), end = at + 46 + nlen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
         if (end > v.byteLength) return null;
-        const path = (text(new Uint8Array(v.buffer, v.byteOffset + at + 46, nlen)) ?? '').replace(/\\/g, '/');
+        const name = nameOf(new Uint8Array(v.buffer, v.byteOffset + at + 46, nlen)), path = (name ?? '').replace(/\\/g, '/');
+        // 이름을 읽을 수 없거나 같은 이름이 두 번 나오면 무엇을 풀게 될지 알 수 없으므로 다 읽지 못한 것으로 본다
+        if (name === null || seen.has(path)) partial = true;
+        seen.add(path);
         const base = path.slice(path.lastIndexOf('/') + 1);
         if (path.length > MAX_PATH) partial = true;
         else if (base === 'pom.xml') {
@@ -622,7 +770,8 @@
   function newRail(flow) {
     const nodes = flow === FLOW_REM ? ['intake', FLOW_REM, 'finalize'] : ['intake', 'analyze', 'plan', 'phase', 'finalize'];
     return { flow, steps: nodes.map((n) => mkStep(n, '', n === 'phase')), verifyFailed: false, convFailed: false, reduced: false,
-             convDone: null, buildPassed: null, stopAsked: false, fwAfter: '', note: '' };
+             convDone: null, buildPassed: null, stopAsked: false, fwAfter: '', note: '',
+             moved: false, remSkipped: false, remStatus: '', over: false, lost: false, ended: false, cut: null };
   }
   function mkStep(node, phase, holder) { return { node, phase: phase || '', state: 'pending', open: node === 'phase', holder: !!holder }; }
   function settled(s) { return SETTLED.includes(s.state); }
@@ -679,7 +828,11 @@
     const again = name === 'finalize' && rail.steps.some((s) => s !== step && ['stopped', 'refused', 'failed'].includes(s.state) && s.halt);
     if (u.aborted && !again) step.halt = true;
     const kind = !u.aborted || again ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));
-    if (name === 'remediation' && !u.aborted && u.not_started === true) step.state = 'skipped';
+    if (name === 'remediation' && u.remediation && typeof u.remediation === 'object') {
+      rail.remStatus = String(u.remediation.status || '');
+      if (rail.remStatus === 'skipped' && rail.flow !== FLOW_REM) rail.remSkipped = true;
+    }
+    if (name === 'remediation' && !u.aborted && (u.not_started === true || rail.remSkipped)) step.state = 'skipped';
     else if (kind !== 'done' || !(step.state === 'failed' || step.state === 'warn')) step.state = kind;
     let last = -1;
     rail.steps.forEach((s, i) => { if (settled(s)) last = i; });
@@ -696,6 +849,9 @@
       const s = railStep(rail, 'remediation');
       if (!settled(s)) setCurrent(rail, s);
     }
+    // 조치 환경이 갖춰지지 않았거나 중단해서 이어서 할 조치를 시작하지 않았다. 취약점 해결 실행은 중단으로 끝나므로 제외한다
+    if (name === 'remediation_skipped' && rail.flow !== FLOW_REM) { rail.remSkipped = true; railStep(rail, 'remediation').state = 'skipped'; }
+    if (name === 'layout_normalized' || name === 'layout_normalize_undone') rail.moved = name === 'layout_normalized';
     if (name === 'rewrite_failed' || (name === 'rewrite' && ev.step && ev.ok === false && ev.dry_run !== true)) { rail.convFailed = true; markVerify(rail); }
     if (name === 'phase_end' && ev.phase && ev.ok === false) {
       const s = rail.steps.find((x) => x.phase === ev.phase);
@@ -719,15 +875,39 @@
     if (st.stop_requested) rail.stopAsked = true;
     rail.reduced = !st.conversion && (rail.reduced || !!(st.framework && st.framework.scope === 'jdk-jakarta'));
     if (st.mode === 'k8s-job' || st.mode === 'local-job') railStep(rail, 'job', true);
+    // 끝났거나 상태를 알 수 없는 실행이다. 그때까지 진행 중이던 단계는 끊긴 단계로 남겨 둔다
+    rail.over = st.state !== 'running' && st.state !== 'queued'; rail.lost = st.state === 'unknown';
+    if (rail.over) { rail.cut = rail.steps.find((s) => s.state === 'current') || rail.cut; setCurrent(rail, null); rail.note = ''; }
+    if (st.remediation && st.remediation.status === 'skipped' && rail.flow !== FLOW_REM) {
+      rail.remSkipped = true;
+      for (const s of rail.steps) if (s.node === 'remediation' && s.state === 'done') s.state = 'skipped';
+    }
     if (st.state === 'finished') {
-      rail.convDone = convDoneOf(st); rail.buildPassed = vetoOf(st) ? true : null; rail.note = '';
-      markVerify(rail); setCurrent(rail, null);
+      rail.convDone = convDoneOf(st); rail.buildPassed = vetoOf(st) ? true : null; markVerify(rail);
     } else if (st.state === 'running' && !rail.steps.some((s) => settled(s) || s.state === 'current')) setCurrent(rail, rail.steps[0]);
     if (st.state === 'running' && st.job && st.job.pending && hasKo(st.job.pending.hint_ko)) rail.note = String(st.job.pending.hint_ko);
   }
   const STEP_TEXT = { current: (n) => `${n} 진행 중입니다.`, done: (n) => `${n} 완료`, failed: (n) => `${n} 단계가 실패로 끝났습니다.`,
                       warn: () => '변환 뒤 빌드는 통과하지 않았습니다.', stopped: () => '중단 요청으로 멈췄습니다.',
-                      refused: (n) => `${n} 단계에서 멈췄습니다.`, skipped: (n) => `${n} 하지 않음` };
+                      refused: (n) => `${n} 단계에서 멈췄습니다.`, skipped: (n) => `${n} 하지 않음`,
+                      cut: (n) => `${n} 단계에서 끊겼습니다.` };
+  // 취약점 조치의 지금 상태. 이어서 진행 중이면 RUNNING이나 QUEUED, 빌드 확인만 남았으면 UNCONFIRMED, 모르면 빈 문자열이다
+  function remNow(st, rem) {
+    const own = st.remediation && typeof st.remediation === 'object' ? st.remediation : null, r = rem || own, status = r ? String(r.status || '') : '';
+    if (rem ? remActive(rem) : !!st.remediation_job && st.remediation_job.active === true) return status === 'QUEUED' ? status : 'RUNNING';
+    return remBuildOnly(r, (r && r.baseline_tolerated === true) || (!!own && own.baseline_tolerated === true)) ? 'UNCONFIRMED' : status;
+  }
+  // 조치 단계의 한 줄. 끝까지 마친 조치만 완료라고 쓴다. 상태를 모르면 over가 false일 때는 진행 중, true이면 확인 불가로 쓴다
+  function remLine(status, over) {
+    const n = KO.remediation;
+    if (status === 'SUCCEEDED') return { state: 'done', text: STEP_TEXT.done(n) };
+    if (status === 'skipped') return { state: 'skipped', text: STEP_TEXT.skipped(n) };
+    if (status === 'QUEUED') return { state: 'current', text: `${n} 대기 중입니다.` };
+    if (status === 'RUNNING' || (!status && !over)) return { state: 'current', text: STEP_TEXT.current(n) };
+    const word = status === 'UNCONFIRMED' ? REM_UNCONFIRMED_KO : (Object.hasOwn(REM_KO, status) ? REM_KO[status].replace(/^조치 /, '') : '확인 불가');
+    return { state: status === 'FAILED' || status === 'INTERRUPTED' ? 'failed' : 'warn', text: `${n}: ${word}` };
+  }
+  // remStatus는 remNow의 값이다. 아직 읽는 중이면 null이고, 그동안 끝난 조치 단계는 보이지 않는다
   // 화면에 보일 줄 [{ state, text }]. 아직 오지 않은 단계는 보이지 않는다
   function stepLines(rail, fwText, remStatus) {
     const steps = rail.steps.slice();
@@ -737,15 +917,19 @@
       if (!at) at = steps.findIndex((s) => s.phase === 'verify' || s.holder || s.node === 'finalize');
       if (at >= 0) steps.splice(at, 0, ...skip);
     }
-    const reached = (s) => settled(s) || s.state === 'current';
+    // 끊긴 단계. 상태를 알 수 없는 실행에 기록된 단계가 하나도 없으면 첫 단계에서 끊긴 것이다
+    const broken = !rail.ended || !rail.over ? null
+      : steps.find((s) => s.state === 'current') || rail.cut || (rail.lost && !steps.some(settled) ? steps[0] : null);
+    const cut = (s) => s === broken && (s.state === 'pending' || s.state === 'current');
+    const reached = (s) => settled(s) || (s.state === 'current' && !rail.over) || cut(s);
     const out = []; let fwDone = !fwText;
     const after = rail.fwAfter || 'analyze';
     steps.forEach((s, i) => {
       if (!(reached(s) || (s.state === 'skipped' && (s.node !== 'phase' || steps.slice(i + 1).some(reached))))) return;
-      // 끝까지 가지 않은 조치를 완료라고 쓰지 않는다
-      const rem = s.node === 'remediation' && s.state === 'done' && remStatus && remStatus !== 'SUCCEEDED' ? remTitle(remStatus) : null;
-      if (rem && rem.cls) out.push({ state: rem.cls === 'bad' ? 'failed' : 'warn', text: `${KO.remediation}: ${rem.short}` });
-      else out.push({ state: s.state, text: STEP_TEXT[s.state](KO[s.phase || s.node] || s.phase || s.node) });
+      const n = KO[s.phase || s.node] || s.phase || s.node, asked = s.node === 'remediation' && (s.state === 'done' || (cut(s) && remStatus));
+      if (asked) { if (remStatus !== null) out.push(remLine(remStatus || rail.remStatus, rail.over)); }
+      else if (cut(s)) out.push({ state: 'stopped', text: rail.stopAsked ? STEP_TEXT.stopped() : STEP_TEXT.cut(n) });
+      else out.push({ state: s.state, text: STEP_TEXT[s.state](n) });
       if (!fwDone && (s.node === after || s.phase === after)) { out.push({ state: 'fw', text: fwText }); fwDone = true; }
     });
     if (!fwDone && out.length) out.push({ state: 'fw', text: fwText });
@@ -760,11 +944,37 @@
     if (st.upgrade && typeof st.upgrade === 'object' && st.upgrade.state !== 'skipped') return FW_UPGRADE;
     return st.framework || st.conversion_skipped || st.upgrade ? FW_REDUCED : '';
   }
+  // 끝난 실행에서 그 방법을 실제로 적용하지 않았으면 index.html이 쓰는 안내를, 적용했으면 빈 문자열을 반환한다
+  // 멈춘 사유 전문은 결과 카드에 있으므로 붙이지 않는다. moved는 모듈 밖 폴더의 파일을 모듈로 옮긴 실행인지다
+  function fwOutcome(st, cfgName, moved) {
+    const up = st.upgrade && typeof st.upgrade === 'object' ? st.upgrade : null, skip = st.conversion_skipped;
+    // 문장이 이름 뒤에 '프레임워크'를 붙이므로 이름 끝의 같은 말은 뺀다
+    const bare = (n) => (typeof n === 'string' ? n : '').trim().replace(/\s*(프레임워크|framework)$/i, '');
+    const name = bare(st.framework && st.framework.name) || bare(up && up.framework) || bare(cfgName);
+    fwEnd = st.state === 'finished' ? { success: st.success === true, built: st.build_passed === true } : null;
+    fwAbort = hasKo(st.abort_reason_ko) ? String(st.abort_reason_ko).trim() : '';
+    fwNorm = moved === true;
+    if (st.conversion && typeof st.conversion === 'object') return '';
+    const veto = vetoOf(st);
+    const applied = st.success === true || st.conversion_complete === true || (!!veto && st.build_veto.flag !== 'rewrite-failed');
+    // 본문은 다른 방법으로 진행했다고 쓰므로 변환을 마친 실행에만 붙인다
+    if (skip && skip.chosen === true && CONVERT_SKIP_REASONS.includes(skip.reason)) return applied ? `${skipHead()} ${skipBody({ name, reason: skip.reason })}` : skipHead();
+    if (up) {
+      const state = UP_STATES.includes(up.state) ? up.state : (up.upgraded === false ? 'skipped' : 'upgraded');
+      if (state === 'upgraded') return '';
+      const [head, body, why] = upText({ name, state, reason: up.reason || '', detail: up.detail || '', dryRun: up.dry_run === true, interrupted: up.interrupted === true,
+                                         afterRecipes: up.after_recipes === true, tree: up.tree || '', converted: up.converted,
+                                         ended: typeof up.ended === 'string' ? up.ended : '' }, null);
+      return why ? head : `${head} ${body}`;
+    }
+    return applied ? '' : fwHead({ name });
+  }
   // 프레임워크 안내 한 줄. chosen은 이 대화에서 사람이 고른 방법이다(없으면 빈 문자열)
-  function fwLine(st, chosen, cfgName) {
-    const way = fwWay(st);
-    if (!way || way === chosen) return '';
-    const live = st.state === 'running' || st.state === 'queued';
+  function fwLine(st, chosen, cfgName, moved) {
+    const way = fwWay(st), live = st.state === 'running' || st.state === 'queued';
+    if (!way || (!live && st.state !== 'finished' && st.state !== 'unknown')) return '';
+    if (!live) { const text = fwOutcome(st, cfgName, moved); if (text) return text; }
+    if (way === chosen || (live && st.upgrade && ['failed', 'unavailable', 'not_applied'].includes(st.upgrade.state))) return '';
     const how = `'${FW_LABEL[way]}' 방법으로 진행${live ? '합' : '했습'}니다.`;
     if (chosen) return `선택한 방법을 적용할 수 없는 프로젝트라 ${how}`;
     const name = (st.framework && st.framework.name) || (st.upgrade && st.upgrade.framework) || (st.conversion && st.conversion.framework) || cfgName;
@@ -791,11 +1001,14 @@
     if (d.build_ok !== false) return '';
     return d.build_tolerated === true ? (applied ? '빌드 미확인' : '') : '빌드 실패본';
   }
+  const RESTARTED = '서버가 다시 시작되어 실행이 끊겼습니다. 프로젝트를 다시 올려 주세요.';
+  const REM_NOT_RUN = '이번 실행에서는 취약점 조치를 시작하지 않았습니다.';
   // 끝난 실행의 결과 카드 내용. rem은 GET /api/remediations/<id>의 답(없으면 null)이다
-  function resultOf(st, rem) {
+  // more.notRun은 조치 단계가 '하지 않음'인지, more.restarted는 실행 중에 서버가 다시 시작된 것을 이 화면이 확인했는지다
+  function resultOf(st, rem, more) {
     const remOnly = st.flow === FLOW_REM, files = Array.isArray(st.files) ? st.files : [];
     let d = headline(st);
-    const why = whyText(st), chips = [], links = [], notes = [];
+    const why = more && more.restarted ? RESTARTED : whyText(st), chips = [], links = [], notes = [];
     const base = `/api/runs/${encodeURIComponent(st.run_id)}`, remBase = `/api/remediations/${encodeURIComponent(st.run_id)}`;
     if (remOnly && rem && st.exit_code !== 3) d = remTitle(rem.status) || d;
     const open = st.open ?? st.unresolved;
@@ -810,9 +1023,10 @@
     }
     const now = rem || (st.remediation && typeof st.remediation === 'object' ? st.remediation : null);
     if (!remOnly && now) {
-      const t = remTitle(now.status);
-      if (t) chips.push([t.cls, `취약점 ${t.short}`]);
+      const status = remNow(st, rem), t = remTitle(status === 'UNCONFIRMED' ? now.status : status);
+      if (t) chips.push([t.cls, `취약점 ${status === 'QUEUED' ? REM_SHORT.QUEUED : t.short}`]);
     }
+    if (!remOnly && st.exit_code !== 3 && ((more && more.notRun) || (now && now.status === 'skipped'))) notes.push(REM_NOT_RUN);
     if (rem) {
       for (const [cls, text] of remCountChips(rem.counts || {})) chips.push([cls === 'chip ok' ? 'ok' : '', text]);
       if (Array.isArray(rem.files) && rem.files.includes('result.zip')) {
@@ -1106,8 +1320,9 @@
       paintSoon(conv);
     });
     on('end', (d) => {
-      if (d && d.reason) { dropped(conv, '서버가 다시 시작되는 중입니다.'); return; }
+      if (d && d.reason) { conv.restarting = true; dropped(conv, '서버가 다시 시작되는 중입니다.'); return; }
       src.close(); conv.es = null; loadRuns();
+      if (conv.rail) { conv.rail.ended = true; paintSoon(conv); }
     });
     // data가 있는 error는 실행의 오류다. 결과에서 보여 주므로 여기서는 연결 오류만 다룬다
     on('error', (d) => { if (!d) dropped(conv, '서버와 연결이 끊겼습니다.'); });
@@ -1148,6 +1363,7 @@
   }
   function dead(conv, text) {
     leave(conv); conv.lost = ''; conv.st = conv.st ? { ...conv.st, state: 'missing' } : null;
+    if (conv.st && conv.rail) { railStatus(conv.rail, conv.st); conv.rail.ended = true; }
     paintRun(conv); agent(conv, el('p', 'err', text));
     if (shown === conv) paintHead();
     loadRuns();
@@ -1171,8 +1387,16 @@
     if (st.parallel) setParallel(st.parallel);
     if (was && was !== st.state) loadRuns();
     if (st.state === 'finished') loadRemediation(conv);
+    if (st.state === 'running' || st.state === 'queued') conv.live = true;
+    else if (st.state === 'unknown' && conv.live) { conv.live = false; checkRestart(conv); }
     if (shown === conv) paintHead();
     paintSoon(conv);
+  }
+  // 이 화면이 진행을 보던 실행이 끊겼다. 서버가 다시 시작된 것이 확인될 때만 그렇게 안내한다
+  async function checkRestart(conv) {
+    let now = '';
+    if (!conv.restarting) { try { const r = await fetch('/api/configs'); if (r.ok) now = startedAt(await r.json()); } catch (e) {} }
+    if (conv.restarting || (bootAt && now && now !== bootAt)) { conv.restarted = true; paintSoon(conv); }
   }
   // 조치 상태를 읽는다. 이어서 진행 중이면 몇 초마다 다시 읽는다
   async function loadRemediation(conv) {
@@ -1195,7 +1419,8 @@
   function paintRun(conv) {
     const st = conv.st, rail = conv.rail;
     if (st && rail) {
-      const lines = stepLines(rail, fwLine(st, conv.mode, fwCfgName()), (conv.rem || st.remediation || {}).status);
+      const lines = stepLines(rail, fwLine(st, conv.mode, fwCfgName(), rail.moved),
+                              st.state === 'finished' && conv.rem === undefined && !st.remediation ? null : remNow(st, conv.rem || null));
       const note = conv.lost || (st.state === 'queued' ? '대기 중입니다. ' + queueText(st) : rail.note);
       if (!conv.steps && (lines.length || note)) {
         conv.steps = el('ul', 'steps'); conv.note = el('p', 'note');
@@ -1210,7 +1435,8 @@
     // 조치 답이 오기 전에는 결과를 그리지 않는다. 제목이 바뀌는 것을 보이지 않게 한다
     if (!st || st.state === 'queued' || st.state === 'running' || (st.state === 'finished' && conv.rem === undefined)) return;
     if (st.state === 'missing') return;
-    const res = resultOf(st, conv.rem || null), key = JSON.stringify(res);
+    const notRun = !!rail && rail.steps.some((s) => s.node === 'remediation' && s.state === 'skipped');
+    const res = resultOf(st, conv.rem || null, { notRun, restarted: st.state === 'unknown' && !!conv.restarted }), key = JSON.stringify(res);
     if (conv.resKey === key) return;
     conv.resKey = key;
     grow(conv, () => {
@@ -1222,7 +1448,7 @@
   // 끝난 실행의 단계는 한 줄로 접는다. 프레임워크 안내 줄은 접어도 보인다
   function foldSteps(conv, lines) {
     const done = lines.filter((l) => l.state === 'done').length;
-    const off = lines.find((l) => l.state === 'failed') || lines.find((l) => ['stopped', 'refused', 'warn'].includes(l.state));
+    const off = lines.find((l) => l.state === 'failed') || lines.find((l) => ['stopped', 'refused', 'warn', 'current'].includes(l.state));
     const over = conv.st.state === 'finished' && conv.rem !== undefined && lines.length > 1;
     conv.sum.hidden = !over; conv.sum.setAttribute('aria-expanded', String(!!conv.unfold));
     conv.steps.classList.toggle('shut', over && !conv.unfold);
@@ -1349,12 +1575,13 @@
   }
 
   // ---------------------------------------------------------------- 시작
-  let cfgReady = false;
+  let cfgReady = false, bootAt = '';                 // bootAt은 이 화면을 연 뒤 처음 읽은 서버 시작 시각이다
+  function startedAt(d) { return d && d.build && typeof d.build.started === 'string' ? d.build.started : ''; }
   async function loadConfigs() {
     try {
       const r = await fetch('/api/configs'), d = await r.json();
       if (!r.ok || !d) return;
-      cfgReady = true;
+      cfgReady = true; bootAt = bootAt || startedAt(d);
       maxUploadMb = Number(d.max_upload_mb) || 0;
       fwCfg = d.framework && typeof d.framework === 'object' ? d.framework : null;
       setText('droplimit', 'pom.xml이 든 프로젝트 폴더를 ZIP으로 묶은 파일' + (maxUploadMb ? ` · 최대 ${maxUploadMb} MB` : ''));

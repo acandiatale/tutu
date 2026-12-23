@@ -164,7 +164,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 - `profile.build_tool`이 maven이 아니거나 pom.xml이 하나도 없으면 exit 3으로 끝납니다.
 - `no-root-pom`: 루트 pom이 없고 MSA도 아닌 경우이며 exit 3입니다.
 - 프레임워크 버전이 하한보다 낮으면 여기서 거절합니다(03 문서).
-- `hollow-reactor`는 실행을 멈추지 않습니다. 끝까지 돌지만 exit 2이고, 인수인계의 첫 줄에 나옵니다.
+- `hollow-reactor`만으로는 실행을 멈추지 않습니다. 끝까지 돌지만 exit 2이고, 인수인계의 첫 줄에 나옵니다. 다만 모듈 밖 폴더의 파일을 모듈 안으로 옮기지 못하면 계획 단계 끝에서 멈춥니다(3절의 10번, exit 3).
 
 ## 3. 계획: `step_plan`
 
@@ -193,7 +193,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 7.1 | `RunErrors.create` | `sbmig/loop/entries.py` | 오류 목록 `ErrorList`(`sbmig/errors/entries.py`)를 감싼 객체를 만듭니다. 오류 목록에 문제가 생겨도 실행은 멈추지 않습니다. |
 | 8 | `BuildFixLoop.__init__` | `sbmig/loop/fixloop.py` | 빌드가 실패했을 때 쓸 수정 루프 객체를 미리 만들어 둡니다. 빌드 실행기, 오류를 분류하는 triage, LLM에 수정을 묻는 fixer, KB, 스크립트 실행기, 차단 목록을 받습니다. |
 | 9 | `Orchestrator._packaging_observe` | `sbmig/loop/orchestrator.py` | 변환하기 전의 프로젝트를 빌드해 산출물에 무엇이 들어 있는지 기록합니다. 프로젝트를 바꾸는 첫 단계보다 먼저 돕니다. 4절에서 따로 설명합니다. |
-| 10 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같거나 클래스가 아닌 파일만 조금 다르면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 옮기지 못했으면 실행을 여기서 멈춥니다(`_stop_not_normalized`). 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
+| 10 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같거나 클래스가 아닌 파일만 조금 다르면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 옮기지 못했으면 실행을 여기서 멈춥니다(`_stop_not_normalized`). 폴더 구조를 그대로 두는 일반 실행은 멈추지 않고 계속합니다. 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
 
 계획에 들어가는 단계의 id는 다음과 같습니다(MSA가 아닐 때).
 
@@ -211,7 +211,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 `followup:`으로 시작하는 노트는 `report.manual_followups`로 옮겨집니다.
 
 멈추거나 실패하는 경우: `stop_after`가 plan이면 플래그 `stopped-after-plan`을 붙이고 여기서 끝납니다.
-계획을 세우다 실패해서 멈추는 길은 없습니다. 버전을 찾지 못한 레시피 세트는 계획에서 빠지고, 노트 `recipe set <세트> left out: …`가 남습니다.
+계획을 세우다 실패해서 멈추는 길은 하나입니다. 모듈 밖 폴더의 파일을 모듈 안으로 옮기지 못했고 그대로 진행하면 그 파일이 결과에서 빠지는 실행(프레임워크 실행, 모듈에 소스가 없는 프로젝트, 재구성이 소스를 옮기는 실행)은 `Orchestrator._stop_not_normalized`가 여기서 멈춥니다(exit 3). 폴더 구조를 그대로 두는 일반 실행은 계속합니다. 버전을 찾지 못한 레시피 세트는 계획에서 빠지고, 노트 `recipe set <세트> left out: …`가 남습니다.
 
 ## 4. 변환 전 산출물 기록: `_packaging_observe`
 
@@ -434,13 +434,14 @@ HTTP 차단에 막혔거나 사내 부모를 받지 못한 경우는 중단(exit
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
 | 1 | `Orchestrator.step_finish` | `sbmig/loop/orchestrator.py` | 빌드가 통과한 뒤의 작업을 아래 순서대로 부릅니다. 이 작업들은 예외를 밖으로 던지지 않습니다. |
-| 2 | `Orchestrator._convert_port` | `sbmig/loop/orchestrator.py` | 프레임워크를 쓰던 클래스를 LLM으로 옮겨 씁니다. `convert`로 전환한 프레임워크 실행에서만 돕니다. [03 문서 11절](03-migration-framework.md#11-마무리-1-프레임워크-클래스-옮겨-쓰기-convert)에서 설명합니다. |
-| 3 | `Orchestrator._bean_java` | `sbmig/loop/orchestrator.py` | XML로 적힌 빈 정의를 Java 설정 클래스로 옮깁니다. 보통 이관에서도 돌지만 조건이 있습니다. `beanjava.enabled`(기본값 true)가 켜진 `full` 실행이어야 하고, dry-run이거나 `stop_after`가 있거나 중단된 실행이면 돌지 않습니다. 재구성이 만든 Application 클래스가 `@ImportResource`로 XML을 부르고, 빌드가 통과했고, LLM을 쓸 수 있어야 합니다. 자세한 내용은 [03 문서 12절](03-migration-framework.md#12-마무리-2-xml-빈-정의를-java-설정으로-옮기기)에 있습니다. |
-| 4 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 지원이 끝난 라이브러리를 쓰던 흔적을 마저 고칩니다. 9.1절에서 설명합니다. |
-| 5 | `Orchestrator._version_tidy` | `sbmig/loop/orchestrator.py` | 부모 체인이 관리하는 버전 표기를 pom에서 지웁니다. 9.2절에서 설명합니다. |
-| 6 | `run` | `sbmig/loop/jar_cleanup_step.py` | 저장소에서 받는 라이브러리와 겹치는 jar 파일을 지웁니다. 9.5절에서 설명합니다. |
-| 7 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 변환 전과 후의 산출물을 비교합니다. 9.3절에서 설명합니다. |
-| 8 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 접수가 만든 임시 루트 pom을 정리합니다. 9.4절에서 설명합니다. |
+| 2 | `run` | `sbmig/loop/webxml_javax.py` | 빌드는 통과했지만 실행하면 실패하는 web.xml 등록을 찾아 고칩니다. 재구성이 만든 등록 클래스가 라이브러리의 필터, 서블릿, 리스너를 등록하는데 그 클래스가 아직 `javax.servlet` 타입이면, classpath에 `javax.servlet-api`가 있을 때 컴파일은 되고 애플리케이션은 뜨지 않습니다. 그런 등록이 있으면 Jakarta 빌드를 찾아 LLM 없이 라이브러리를 바꾸고 다시 빌드합니다. Jakarta 빌드가 없거나 바꾼 것이 통하지 않으면 그 등록을 빼고 다시 빌드한 뒤 「확인해 주세요」에 알립니다(`webxml-registration-disabled`). 라이브러리가 등록한 클래스가 없는 실행에서는 Maven을 부르지 않습니다. |
+| 3 | `Orchestrator._convert_port` | `sbmig/loop/orchestrator.py` | 프레임워크를 쓰던 클래스를 LLM으로 옮겨 씁니다. `convert`로 전환한 프레임워크 실행에서만 돕니다. [03 문서 11절](03-migration-framework.md#11-마무리-1-프레임워크-클래스-옮겨-쓰기-convert)에서 설명합니다. |
+| 4 | `Orchestrator._bean_java` | `sbmig/loop/orchestrator.py` | XML로 적힌 빈 정의를 Java 설정 클래스로 옮깁니다. 보통 이관에서도 돌지만 조건이 있습니다. `beanjava.enabled`(기본값 true)가 켜진 `full` 실행이어야 하고, dry-run이거나 `stop_after`가 있거나 중단된 실행이면 돌지 않습니다. 재구성이 만든 Application 클래스가 `@ImportResource`로 XML을 부르고, 빌드가 통과했고, LLM을 쓸 수 있어야 합니다. 자세한 내용은 [03 문서 12절](03-migration-framework.md#12-마무리-2-xml-빈-정의를-java-설정으로-옮기기)에 있습니다. |
+| 5 | `Orchestrator._library_completion` | `sbmig/loop/orchestrator.py` | 지원이 끝난 라이브러리를 쓰던 흔적을 마저 고칩니다. 9.1절에서 설명합니다. |
+| 6 | `Orchestrator._version_tidy` | `sbmig/loop/orchestrator.py` | 부모 체인이 관리하는 버전 표기를 pom에서 지웁니다. 9.2절에서 설명합니다. |
+| 7 | `run` | `sbmig/loop/jar_cleanup_step.py` | 저장소에서 받는 라이브러리와 겹치는 jar 파일을 지웁니다. 9.5절에서 설명합니다. |
+| 8 | `Orchestrator._packaging_compare` | `sbmig/loop/orchestrator.py` | 변환 전과 후의 산출물을 비교합니다. 9.3절에서 설명합니다. |
+| 9 | `Orchestrator._end_generated_root` | `sbmig/loop/orchestrator.py` | 접수가 만든 임시 루트 pom을 정리합니다. 9.4절에서 설명합니다. |
 
 ### 9.1 지원 종료 라이브러리 마무리: `_library_completion`
 

@@ -7,7 +7,10 @@ is not called because it logs pom paths.
 The input is hostile: everything stays in memory (a path is only a dictionary key), counts and sizes are capped, a
 pom with a DOCTYPE is not parsed, and the property expansion is bounded BEFORE `build_pom_infos` runs
 (`_expansion_bounded`: `interpolate` substitutes up to 11 rounds, so a few references per value multiply into
-gigabytes). Log lines hold counts and exception class names only. One check at a time (`_ONE_CHECK`).
+gigabytes). The time of a check grows with the size of the input and not with its square: `_readable` reads the XML once
+with expat and refuses a pom whose values the patterns of this module and of `pom_parser` would scan again and again
+(an unclosed `${`) or whose namespace address every element would copy, BEFORE `parse_pom_text` sees it. `re` and
+expat hold the interpreter lock for a whole call, so one slow call stops every request of the server. Log lines hold counts and exception class names only. One check at a time (`_ONE_CHECK`).
 """
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ import json
 import logging
 import re
 import threading
+import xml.parsers.expat
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -33,7 +37,11 @@ MAX_VALUE = 10_000                 # 속성을 모두 치환한 값의 최대 �
 MAX_TOTAL = 50_000_000             # 치환한 값을 모두 더한 최대 글자 수
 MAX_PROPERTIES = 5_000             # 의존성 이름에 쓰인 속성의 정의를 모든 pom에서 센 최대 개수
 _ROUNDS = 24                       # interpolate는 11번까지 치환하고, 속성과 의존성에서 한 번씩 불린다
-_REF = re.compile(r"\$\{([^}]+)\}")
+MAX_REFS = 50_000                  # 쓰인 속성의 정의에 있는 ``${이름}``을 모두 센 최대 개수
+MAX_NAME = 200                     # ``${이름}`` 안의 이름과 네임스페이스 주소의 최대 글자 수
+_REF = re.compile(r"\$\{([^{}$]{1," + str(MAX_NAME) + r"})\}")
+_COORDINATES = frozenset({"groupId", "artifactId", "version"})
+_COORDINATE_OWNERS = frozenset({("project",), ("project", "parent"), ("project", "dependencies", "dependency")})
 _ONE_CHECK = threading.Lock()
 
 
@@ -103,6 +111,80 @@ def read_request(body: bytes) -> Upload:
     return Upload(poms=tuple(out.items()), jars=tuple(_path(j) for j in jars))
 
 
+class _Refused(Exception):
+    """안전하게 읽을 수 없는 pom을 만나 읽기를 멈출 때 던지는 예외."""
+
+
+def _closed(value: str) -> bool:
+    """값이 ``MAX_VALUE``자를 넘지 않고, 모든 ``${``가 ``MAX_NAME``자 안에서 닫히면 True를 반환한다."""
+    if len(value) > MAX_VALUE:
+        return False
+    at = value.find("${")
+    while at >= 0:
+        end = value.find("}", at + 2, at + 3 + MAX_NAME)
+        if end < 0:
+            return False
+        at = value.find("${", end + 1)
+    return True
+
+
+def _without_declaration(text: str) -> str:
+    """맨 앞의 BOM과 공백, XML 선언을 뗀다. ``pom_parser.xml_without_declaration``과 결과가 같다."""
+    text = text.lstrip("\ufeff").lstrip()
+    if text.startswith("<?xml"):
+        end = text.find(">")
+        if end > 0 and text[end - 1] == "?":
+            return text[end + 1:]
+    return text
+
+
+def _readable(text: str) -> bool:
+    """pom을 분석 코드에 넘겨도 되면 True를 반환한다. XML이 깨졌으면 ValueError를 던진다.
+    DOCTYPE이 있거나, 네임스페이스 주소가 길거나, 좌표나 속성 값이 ``_closed``가 아니면 False다.
+
+    One pass of expat, without namespace processing: that mode copies the address into the name of every element."""
+    stack: list[str] = []
+    parts: list[str] | None = None          # 지금 읽는 좌표나 속성의 값. 볼 필요가 없는 요소면 None이다
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal parts
+        for key, value in attrs.items():
+            if key.startswith("xmlns") and len(value) > MAX_NAME:
+                raise _Refused
+        local = name.rpartition(":")[2]
+        owner = tuple(stack) if len(stack) <= 3 else ()
+        if owner == ("project", "properties") or (local in _COORDINATES and owner in _COORDINATE_OWNERS):
+            parts = []
+        stack.append(local)
+
+    def data(chunk: str) -> None:
+        if parts is not None:
+            parts.append(chunk)
+
+    def end(_name: str) -> None:
+        nonlocal parts
+        stack.pop()
+        if parts is not None:
+            if not _closed("".join(parts).strip()):
+                raise _Refused
+            parts = None
+
+    def doctype(*_args: Any) -> None:
+        raise _Refused
+
+    parser = xml.parsers.expat.ParserCreate("utf-8")
+    parser.buffer_text = True
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.CharacterDataHandler, parser.StartDoctypeDeclHandler = data, doctype
+    try:
+        parser.Parse(_without_declaration(text).encode("utf-8"), True)
+    except _Refused:
+        return False
+    except xml.parsers.expat.ExpatError:
+        raise ValueError("not well-formed XML") from None
+    return True
+
+
 def _slim(raw: Any) -> Any:
     """의존성의 groupId와 artifactId만 남긴 pom을 반환한다. 프레임워크를 찾는 데 쓰지 않는 값은 치환하지 않게 뺀다."""
     deps = [replace(d, version=None, scope=None, type=None, classifier=None) for d in raw.deps]
@@ -119,17 +201,31 @@ def _coordinates(raw: Any) -> dict[str, str]:
     return {k: v for k, v in values.items() if v}
 
 
+def _loose(value: str) -> bool:
+    """온전한 ``${이름}``을 뺀 나머지에 ``$``나 ``{``가 있으면 True를 반환한다."""
+    if "$" not in value and "{" not in value:
+        return False
+    rest = _REF.sub("", value)
+    return "$" in rest or "{" in rest
+
+
 def _expansion_bounded(raws: list[Any]) -> bool:
     """속성을 치환해도 값이 ``MAX_VALUE``자를 넘지 않으면 True를 반환한다. 의존성 이름에 쓰이지 않는 속성은 지운다.
 
     An upper bound without expanding: per property name the longest of all its definitions in all poms, grown round by
     round. Only names reachable from a dependency's groupId / artifactId or from the coordinates (always expanded by
-    `_effective_props`) are kept, so an ordinary pom costs nothing. The totals matter too: every pom of a parent chain
+    `_effective_props`) are kept, so an ordinary pom costs nothing. A kept text may hold `$` or `{` only inside a whole
+    `${name}`: pieces of properties could otherwise join into new unclosed `${` while they are expanded. The totals matter too: every pom of a parent chain
     holds its own copy of the expanded properties."""
     defs: dict[str, list[tuple[int, list[str]]]] = {}
+    odd: set[str] = set()                    # 온전한 ``${이름}`` 밖에 ``$``나 ``{``가 있는 속성 이름
     for r in raws:
         for k, v in (*r.properties.items(), *_coordinates(r).items()):
             defs.setdefault(k, []).append((len(v), _REF.findall(v)))
+            if _loose(v):
+                odd.add(k)
+    if any(_loose(t) for r in raws for d in r.deps for t in (d.group_id, d.artifact_id)):
+        return False
     fields = [(len(t), _REF.findall(t)) for r in raws for d in r.deps for t in (d.group_id, d.artifact_id)]
     fields += [(len(t), _REF.findall(t)) for r in raws for t in _coordinates(r).values()]
     used: set[str] = set()
@@ -139,6 +235,11 @@ def _expansion_bounded(raws: list[Any]) -> bool:
         if name not in used:
             used.add(name)
             todo.extend(n for _, refs in defs.get(name, ()) for n in refs)
+    # 좌표는 늘 치환하므로 의존성에서 쓰지 않아도 함께 본다
+    if used & odd or any(_loose(t) for r in raws for t in _coordinates(r).values()):
+        return False
+    if sum(len(refs) for n in used for _, refs in defs.get(n, ())) > MAX_REFS:
+        return False
     for r in raws:
         r.properties = {k: v for k, v in r.properties.items() if k in used}
     if sum(len(r.properties) for r in raws) > MAX_PROPERTIES:
@@ -167,11 +268,11 @@ def detect(upload: Upload, cfg: Any) -> bool | None:
     for path, text in upload.poms:
         if is_skipped_path(path):
             continue
-        # DOCTYPE은 엔티티로 내용을 크게 불릴 수 있다. pom에는 쓸 일이 없으므로 읽지 않는다
-        if "<!DOCTYPE" in text:
-            unsure = True
-            continue
+        # 분석 코드의 패턴이 오래 붙잡힐 수 있는 pom은 넘기지 않는다. DOCTYPE이 있는 pom도 여기서 걸린다
         try:
+            if not _readable(text):
+                unsure = True
+                continue
             raws.append(_slim(parse_pom_text(text, path)))
         except ValueError:
             continue

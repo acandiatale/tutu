@@ -1011,6 +1011,7 @@ class Item:
     size: int
     artifact: str             # 산출물 이름. 안에 든 jar면 "바깥!안"
     empty: bool = False       # 아무것도 선언하지 않은 web.xml인지
+    names: list[str] | None = None   # web.xml이 이름을 대는 설정 파일. web.xml이 아니거나 읽지 못했으면 None이다
     unread: str = ""          # 내용을 읽지 못한 이유(상한, 예산, 시간). 읽었으면 빈 값이다
 
 
@@ -1024,6 +1025,7 @@ class Listing:
     unread: int = 0
     budget_hit: str = ""      # 읽기 예산이나 시간을 다 써서 내용을 읽지 않기 시작한 이유
     nested: dict[str, list[str]] = field(default_factory=dict)   # 안에 든 프로젝트 jar마다 pom.properties의 g:a
+    nested_sha: dict[str, tuple[int, str]] = field(default_factory=dict)   # 안에 든 프로젝트 jar마다 (크기, sha256)
     # WAR의 WEB-INF/lib에 든 jar 가운데 프로젝트에 같은 바이트의 파일이 있는 것: (산출물 안 경로, sha256, 크기, 산출물)
     lib_copies: list[tuple[str, str, int, str]] = field(default_factory=list)
 
@@ -1174,8 +1176,9 @@ class _Scanner:
                 return
         sha, size, data = rd.read(zf, info, keep=role == "descriptor")
         empty = role == "descriptor" and data is not None and web_xml_declares_nothing(data)
+        names = web_xml_names(data) if role == "descriptor" and data is not None else None
         self.out.items.append(Item(role=role, path=path, sha256=sha, size=size, artifact=art, empty=empty,
-                                   unread=rd.last_unread))
+                                   names=names, unread=rd.last_unread))
 
     def _nested(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, outer: str, depth: int, rd: _Reader,
                 as_war: bool = False, lib: str = "") -> None:
@@ -1205,6 +1208,7 @@ class _Scanner:
                 self.out.third_party.append(label)
                 return
             self.out.nested[label] = _pom_props_keys(inner)
+            self.out.nested_sha[label] = (size, sha)
             self._scan(inner, label, depth=depth + 1)
 
 
@@ -1236,6 +1240,59 @@ def web_xml_declares_nothing(data: bytes) -> bool:
         if isinstance(c.tag, str) and _local(c.tag) not in _WEBXML_NEUTRAL:
             return False
     return True
+
+
+# web.xml이 이름을 대는 파일 가운데 설정 파일로 보는 확장자. 값에는 `*.css` 같은 요청 경로도 있어서 나머지는 뺀다
+CONFIG_EXT = (".xml", ".properties", ".yml", ".yaml", ".json", ".conf", ".cfg", ".ini")
+
+
+def web_xml_names(data: bytes) -> list[str] | None:
+    """web.xml이 이름을 대는 설정 파일을 산출물 안의 경로로 바꿔 정렬해 반환한다.
+    애플리케이션은 이 파일들로 조립되므로, 정규화가 하나라도 잃으면 옮긴 것을 그대로 둘 수 없다.
+    빈 목록이면 이름을 댄 설정 파일이 없는 것이고, None이면 web.xml을 읽지 못해 알 수 없는 것이다.
+
+    Read: every `param-value` (context-param and init-param), split as Spring splits locations, and the two default
+    files Spring looks for when no `contextConfigLocation` is given (`WEB-INF/applicationContext.xml` with a
+    ContextLoaderListener, `WEB-INF/<name>-servlet.xml` for a DispatcherServlet). `classpath:` and
+    `/WEB-INF/classes/` are cut, so a name is the entry's path in the listing. A name may be an Ant pattern; a
+    `${…}` part becomes `*`."""
+    from lxml import etree
+    if b"<!ENTITY" in data:
+        return None                                 # 엔터티가 든 값은 풀지 않으므로 무엇을 가리키는지 알 수 없다
+    try:
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
+        root = etree.fromstring(data, parser)
+    except Exception:  # noqa: BLE001 - 읽지 못한 web.xml은 무엇을 가리키는지 모르는 것으로 본다
+        return None
+    context = "contextConfigLocation"
+    out: set[str] = set()
+
+    def params(el: Any, tag: str) -> dict[str, str]:
+        return {_txt(_kid(x, "param-name")): _txt(_kid(x, "param-value")) for x in _kids(el, tag)}
+
+    def add(value: str, every: bool = False) -> None:
+        for loc in re.split(r"[,;\s]+", value):
+            low = loc.lower()
+            if low.startswith(("file:", "http:", "https:", "jar:")):
+                continue
+            name = _PROP_RE.sub("*", loc)
+            name = name.split(":", 1)[1] if low.startswith(("classpath:", "classpath*:")) else name
+            name = name.replace("\\", "/").lstrip("/").removeprefix("./").removeprefix("WEB-INF/classes/")
+            if name and (every or name.lower().endswith(CONFIG_EXT)):
+                out.add(name)
+    shared = params(root, "context-param")
+    for k, v in shared.items():
+        add(v, k == context)
+    if context not in shared and any(_txt(_kid(x, "listener-class")).endswith("ContextLoaderListener")
+                                     for x in _kids(root, "listener")):
+        add("/WEB-INF/applicationContext.xml")
+    for el in _kids(root, "servlet") + _kids(root, "filter"):
+        own = params(el, "init-param")
+        for k, v in own.items():
+            add(v, k == context)
+        if context not in own and _txt(_kid(el, "servlet-class")).endswith("DispatcherServlet"):
+            add(f"/WEB-INF/{_txt(_kid(el, 'servlet-name'))}-servlet.xml")
+    return sorted(out)
 
 
 def _kind_of(item: Item) -> str | None:
@@ -1331,10 +1388,14 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     source}], "third_party": [names], "ignored": {...}, "notes": [...]}, plus "java_sources" (rows of kind `java`
     for the `.java` files on an artifact's classpath, first artifact wins; never compared by `compare`, read by
     the layout normalisation) when there are any, and "lib_files" (rows of kind `lib`: a jar under a WAR's
-    `WEB-INF/lib` whose bytes equal a project file, with that file as `source`; also never compared by `compare`). Entries are de-duplicated by (kind,
-    path), first artifact wins (modules in path order, EAR modules last, so an entry an EAR repeats is
-    attributed to the module that built it; within a module the WARs its build wrote come before the packaging's own
-    artifact, `module_reads`). Deliverables carry no hash. `class_roots` (module folder -> the source
+    `WEB-INF/lib` whose bytes equal a project file, with that file as `source`; also never compared by `compare`).
+    One row per (module, kind, path): two modules that package a file at the same path give two rows, the first artifact
+    read wins inside a module (within a module the WARs its build wrote come before the packaging's own artifact,
+    `module_reads`). `module` is the module that BUILT the entry's archive (`_nested_owner`): an entry of a library jar
+    a reactor module built is that module's, and the row's `outer` names the module whose artifact bundles the jar. EAR
+    modules are read last, and a nested archive of an EAR whose builder is not known adds nothing that another row
+    already lists. A `descriptor` row carries `names` (`web_xml_names`) when its web.xml could be read. Deliverables
+    carry no hash and are listed once per name. `class_roots` (module folder -> the source
     folders its as-is build compiles) decides between several sources of one class: exactly one under those
     folders is the source, otherwise none is named; a module without roots keeps the first by name."""
     own_keys = {f"{m.group_id}:{m.artifact_id}" for m in modules}
@@ -1348,7 +1409,9 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     by_item_module: list[tuple[Item, str]] = []
     lib_module: list[tuple[tuple[str, str, int, str], str]] = []
     # EAR 모듈은 마지막에 읽는다. 같은 파일이면 그 파일을 만든 WAR, jar 모듈의 것으로 남는다
-    for plan in module_reads(root, sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)), caps):
+    plans = module_reads(root, sorted(modules, key=lambda m: (m.packaging == "ear", m.dir)), caps)
+    ears = {m.dir for m in modules if m.packaging == "ear"}
+    for plan in plans:
         mod = plan.mod
         listing.notes += plan.notes
         for o in plan.others:
@@ -1366,8 +1429,10 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
     needed = {it.size for it, _m in by_item_module if it.sha256}
     hashes = project.hashes_for(needed, caps.entry_bytes)
     entries: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()        # (모듈, 종류, 경로)
+    listed: set[tuple[str, str]] = set()           # 어느 모듈에서든 이미 나온 (종류, 경로)
     ignored = dict(listing.ignored)
+    built_by = _nested_owner(root, plans, listing)
     roots_of: dict[str, list[tuple[str, str, str]]] = {}
     by_key = {f"{m.group_id}:{m.artifact_id}": m.dir for m in modules}
 
@@ -1376,30 +1441,36 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
         if class_roots is None:
             return None
         keys = listing.nested.get(it.artifact) if "!" in it.artifact else None
+        if it.artifact in built_by:
+            return class_roots.get(built_by[it.artifact], [])
         if keys:
             mods = sorted({by_key[k] for k in keys if k in by_key})
             return class_roots.get(mods[0], []) if len(mods) == 1 else []
         return class_roots.get(mdir)
 
     java_rows: list[dict[str, Any]] = []
-    java_seen: set[str] = set()
-    for it, mdir in by_item_module:
+    for it, outer in by_item_module:
         kind = _kind_of(it)
+        mdir = built_by.get(it.artifact, outer)
+        at = (kind or "java", it.path)
+        # EAR 안의 산출물을 어느 모듈이 만들었는지 모르면, 다른 모듈에서 이미 나온 항목은 그 모듈의 것이다
+        again = (mdir, *at) in seen or (outer in ears and it.artifact not in built_by and at in listed)
+        seen.add((mdir, *at))
+        listed.add(at)
         if kind is None:
             ignored["java-source"] = ignored.get("java-source", 0) + 1
             # 클래스패스의 java 파일은 비교하지 않는다. 정규화가 읽도록 이름과 원래 파일만 따로 남긴다
-            if it.path not in java_seen:
-                java_seen.add(it.path)
+            if not again:
                 src = ""
                 if it.sha256 and hashes.get(it.sha256):
                     src = min(hashes[it.sha256], key=lambda c: (not (not mdir or c.startswith(mdir + "/")),
                                                                 not (c == it.path or c.endswith("/" + it.path)), c))
                 java_rows.append({"kind": "java", "path": it.path, "artifact": it.artifact, "module": mdir,
-                                  "size": it.size, "sha256": it.sha256, "source": src})
+                                  "size": it.size, "sha256": it.sha256, "source": src,
+                                  **({"outer": outer} if outer != mdir else {})})
             continue
-        if (kind, it.path) in seen:
+        if again:
             continue
-        seen.add((kind, it.path))
         src = ""
         if kind == "class":
             # 같은 이름의 소스가 여럿이면 그 모듈의 원래 빌드가 컴파일하는 소스 폴더 아래의 파일이다
@@ -1414,15 +1485,19 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
             src = _source_by_path(root, mdir, kind, it.path, project, roots_of)
         row = {"kind": kind, "path": it.path, "artifact": it.artifact, "module": mdir,
                "size": it.size, "sha256": it.sha256, "source": src}
+        if outer != mdir:
+            row["outer"] = outer
+        if it.names is not None:
+            row["names"] = it.names
         if it.empty:
             row["empty"] = True
         if it.unread:
             row["unread"] = it.unread
         entries.append(row)
     for name, mdir, _p in deliverables:
-        if ("deliverable", name) in seen:
+        if ("deliverable", name) in listed:
             continue
-        seen.add(("deliverable", name))
+        listed.add(("deliverable", name))
         entries.append({"kind": "deliverable", "path": name, "artifact": name, "module": mdir, "size": 0,
                         "sha256": "", "source": ""})
     ignored["third-party-jar"] = len(set(listing.third_party))
@@ -1438,8 +1513,8 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
         out["java_sources"] = java_rows
     lib_rows: list[dict[str, Any]] = []
     for (path, sha, size, art), mdir in lib_module:
-        if any(r["path"] == path for r in lib_rows):
-            continue                                       # 같은 jar를 EAR이 다시 담고 있다. 처음 것이 남는다
+        if any(r["path"] == path and r["module"] == mdir for r in lib_rows):
+            continue                                       # 같은 모듈의 다른 산출물이 다시 담고 있다. 처음 것이 남는다
         cands = jar_hashes.get(sha) or []
         if not cands:
             continue
@@ -1449,6 +1524,47 @@ def list_asis(root: Path, modules: list[ModuleInfo], project: ProjectFiles, caps
                          "source": src})
     if lib_rows:
         out["lib_files"] = lib_rows
+    return out
+
+
+def _nested_owner(root: Path, plans: list[ModuleReads], listing: Listing) -> dict[str, str]:
+    """다른 산출물 안에 든 프로젝트 jar와 war마다 그것을 만든 모듈의 폴더를 {안에 든 산출물: 폴더}로 반환한다.
+    안에 든 파일은 담은 애플리케이션이 아니라 만든 모듈의 것이다. 이 구분이 없으면 라이브러리의 파일을 애플리케이션으로 옮긴다.
+    만든 모듈을 하나로 정하지 못한 산출물은 넣지 않는다. 호출하는 쪽은 그 안의 파일을 담은 모듈의 것으로 본다.
+
+    Decided by the bytes first (the nested archive is the file a module's build left in its `target/`), then by the
+    coordinates of its `pom.properties` when they name exactly one module."""
+    by_key: dict[str, set[str]] = {}
+    by_size: dict[int, list[tuple[Path, str]]] = {}
+    for plan in plans:
+        by_key.setdefault(f"{plan.mod.group_id}:{plan.mod.artifact_id}", set()).add(plan.mod.dir)
+        for f in plan.files:
+            try:
+                by_size.setdefault(f.stat().st_size, []).append((f, plan.mod.dir))
+            except OSError:
+                continue
+    digests: dict[Path, str] = {}
+
+    def digest(f: Path) -> str:
+        if f not in digests:
+            h = hashlib.sha256()
+            try:
+                with open(f, "rb") as fp:
+                    for chunk in iter(lambda: fp.read(_CHUNK), b""):
+                        h.update(chunk)
+                digests[f] = h.hexdigest()
+            except OSError:
+                digests[f] = ""
+        return digests[f]
+
+    out: dict[str, str] = {}
+    for label, keys in listing.nested.items():
+        size, sha = listing.nested_sha.get(label, (0, ""))
+        dirs = {d for f, d in by_size.get(size, []) if sha and digest(f) == sha}
+        if len(dirs) != 1:
+            dirs = {d for k in keys for d in by_key.get(k, ())}
+        if len(dirs) == 1:
+            out[label] = dirs.pop()
     return out
 
 
@@ -1489,6 +1605,25 @@ class ResultIndex:
     notes: list[str] = field(default_factory=list)
     cp_items: list[tuple[str, str]] = field(default_factory=list)     # (클래스패스 경로, sha256)
     web_items: list[tuple[str, str]] = field(default_factory=list)    # (WAR 루트 경로, sha256)
+    modules: dict[str, ResultIndex] = field(default_factory=dict)     # 모듈 폴더마다 그 모듈의 산출물만 담은 목록
+
+    def add(self, items: Iterable[Item]) -> None:
+        """산출물에서 읽은 항목을 자리(클래스패스, 웹, web.xml)별 조회용 목록에 넣는다."""
+        for it in items:
+            if it.role == "cp":
+                self.cp_items.append((it.path, it.sha256))
+                self.cp_paths.add(it.path)
+                if it.sha256:
+                    self.cp_hashes.add(it.sha256)
+                    if it.path.startswith(WEB_PREFIXES):
+                        self.web_hashes.add(it.sha256)
+            elif it.role == "web":
+                self.web_items.append((it.path, it.sha256))
+                self.web_paths.add(it.path)
+                if it.sha256:
+                    self.web_hashes.add(it.sha256)
+            elif it.role == "descriptor":
+                self.has_web_xml = True
 
 
 def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
@@ -1509,26 +1644,16 @@ def index_result(root: Path, modules: list[ModuleInfo], caps: Caps,
         idx.notes += plan.notes
         # 읽은 산출물의 이름도 넣는다. 변환 전에는 이름만 남긴 산출물이 결과에서는 주 산출물일 수 있다
         idx.deliverables.update(p.name for p in plan.others + plan.files)
+        start = len(listing.items)
         for art in plan.files:
             idx.artifacts.append(_art_rel(root, plan.mod, art))
             _Scanner(caps, own_keys, set(), listing,
                      project_class=(lambda n: bool(project.java_source(n))) if project is not None else None
                      ).scan_file(art, art.name)
-    for it in listing.items:
-        if it.role == "cp":
-            idx.cp_items.append((it.path, it.sha256))
-            idx.cp_paths.add(it.path)
-            if it.sha256:
-                idx.cp_hashes.add(it.sha256)
-                if it.path.startswith(WEB_PREFIXES):
-                    idx.web_hashes.add(it.sha256)
-        elif it.role == "web":
-            idx.web_items.append((it.path, it.sha256))
-            idx.web_paths.add(it.path)
-            if it.sha256:
-                idx.web_hashes.add(it.sha256)
-        elif it.role == "descriptor":
-            idx.has_web_xml = True
+        if plan.files:
+            own = idx.modules[plan.mod.dir] = ResultIndex()
+            own.add(listing.items[start:])
+    idx.add(listing.items)
     idx.notes += list(dict.fromkeys(listing.notes))
     if listing.budget_hit:
         idx.notes.append(f"the result entries read after {listing.budget_hit} was used up are listed by name only")
@@ -1779,6 +1904,30 @@ def upgrade_replaced_files(upgrade: Any) -> frozenset[str]:
     return frozenset(r for r in (_rel(str(x)) for x in list(getattr(upgrade, "removed", None) or []) if x) if r)
 
 
+def _judged_alone(entries: list[dict[str, Any]], result: ResultIndex) -> set[str]:
+    """여러 모듈이 같은 경로로 담은 항목을 결과의 같은 모듈 산출물에서 찾아야 하는 모듈 폴더를 반환한다.
+    모든 산출물을 합쳐서만 보면 한 모듈이 그 파일을 잃어도 다른 모듈의 것이 대신 맞아서 드러나지 않는다.
+    빈 집합이면 같은 경로를 두 모듈이 담은 적이 없거나 이관이 모듈을 나누고 합친 것이고, 합친 목록에서 찾는다.
+
+    A module counts when the result has an artifact of the same folder and every entry only that module held, as far as
+    the result holds it at its path at all, is in that artifact (at least one): the run kept the module's content."""
+    holders: dict[tuple[str, str], set[str]] = {}
+    for e in entries:
+        holders.setdefault((str(e.get("kind")), str(e.get("path"))), set()).add(str(e.get("module") or ""))
+    shared = {m for ms in holders.values() if len(ms) > 1 for m in ms}
+    kept: dict[str, bool] = {}
+    for e in entries:
+        m, kind, path = str(e.get("module") or ""), str(e.get("kind")), str(e.get("path") or "")
+        if m not in shared or m not in result.modules or kind not in ("class", "resource", "page") \
+                or len(holders[(kind, path)]) > 1:
+            continue
+        own = result.modules[m]
+        if path in result.cp_paths if kind == "class" else _same_path_items(e, result):
+            here = path in own.cp_paths if kind == "class" else bool(_same_path_items(e, own))
+            kept[m] = kept.get(m, True) and here
+    return {m for m, ok in kept.items() if ok}
+
+
 def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bool = False,
             max_listed: int = 200, mode: str = "", evidence: list[str] | None = None,
             final_files: dict[str, list[tuple[Any, ...]]] | None = None,
@@ -1794,6 +1943,8 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
     `missing` is bounded by `max_listed` (`_bounded`), sorted by kind, folder and path; `counts[kind]` has the
     totals for every kind the as-is artifacts held. Entries with a source are judged before the ones without, so
     the content rule's one-credit-per-result-entry never takes a result file a source-backed entry follows to.
+    An entry several modules packaged at the same path is looked for in each module's own result artifact when the run
+    kept that module (`_judged_alone`), else in the union.
     `accounted` = {as-is source: Java class paths}: the XML files the bean-definitions step deleted on purpose after
     moving their definitions to Java configuration (docs/INTERFACES.md "v2.1z-dv"). An entry whose `source` is
     there is neither missing nor found: `counts[kind]["accounted"]` (the key exists only when above 0) and
@@ -1811,17 +1962,27 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
     replaced_all = frozenset(r for r in (_rel(str(x)) for x in (replaced_files or ())) if r)
     missing: list[dict[str, Any]] = []
     uncompared: list[dict[str, Any]] = []
-    credited: set[tuple[str, str, str]] = set()
+    credited_in: dict[str | None, set[tuple[str, str, str]]] = {None: set()}     # None은 합친 목록이다
     entries = list(asis.get("entries") or [])
+    alone = _judged_alone(entries, result)
+    holders: dict[tuple[str, str], set[str]] = {}
+    for e in entries:
+        holders.setdefault((str(e.get("kind")), str(e.get("path"))), set()).add(str(e.get("module") or ""))
     # 목록을 만든 빌드에 컴파일 오류가 있었으면 클래스가 빠졌거나 모자랄 수 있다. 클래스는 비교하지 않는다
     no_classes = asis.get("compile_error") is not None
     if no_classes:
         counts["class"] = {"asis": 0, "found": 0, "missing": 0}
     # 같은 경로 규칙은 제한 없이 먼저 정한다. 그 규칙이 맞춘 결과 항목은 다른 항목의 moved, content에 쓰지 않는다
     for e in entries:
-        credited.update(_same_path_items(e, result))
+        credited_in[None].update(_same_path_items(e, result))
+        m = str(e.get("module") or "")
+        if m in alone:
+            credited_in.setdefault(m, set()).update(_same_path_items(e, result.modules[m]))
+    same_file: dict[tuple[str, ...], str] = {}     # 합친 목록에서 이미 찾은 (종류, 경로, 원래 파일, 내용)과 찾은 방법
     for e in sorted(entries, key=lambda x: not x.get("source")):
         kind = str(e.get("kind") or "")
+        mod = str(e.get("module") or "")
+        place = mod if mod in alone and len(holders[(kind, str(e.get("path")))]) > 1 else None
         c = counts.setdefault(kind, {"asis": 0, "found": 0, "missing": 0})
         c["asis"] += 1
         if gone and str(e.get("source") or "") in gone:
@@ -1830,7 +1991,13 @@ def compare(asis: dict[str, Any], result: ResultIndex, *, web_xml_registered: bo
             if found_by is not None:
                 found_by.append({"kind": kind, "path": str(e.get("path") or ""), "by": FOUND_BY_MOVED})
             continue
-        by = _found_by(e, result, web_xml_registered, final_files or {}, credited, replaced, replaced_all)
+        same = (kind, str(e.get("path")), str(e.get("source") or ""), str(e.get("sha256") or ""))
+        by = same_file.get(same, "") if place is None else ""
+        if not by:
+            by = _found_by(e, result if place is None else result.modules[place], web_xml_registered,
+                           final_files or {}, credited_in[place], replaced, replaced_all)
+            if place is None and by in ("moved", "content"):
+                same_file[same] = by               # 두 모듈이 함께 담던 파일 하나는 결과의 파일 하나로 맞춘다
         if by:
             c["found"] += 1
             if found_by is not None:
@@ -1954,7 +2121,7 @@ def declared_entry(listing: dict[str, Any] | None, location: str, *, web_xml: st
         return None
 
     def owns(e: dict[str, Any]) -> int:
-        m = str(e.get("module") or "")
+        m = str(e.get("outer", e.get("module")) or "")     # 안에 든 jar의 항목은 그 jar를 담은 WAR의 모듈로 고른다
         return len(m) + 1 if web_xml and (not m or web_xml.startswith(m + "/")) else 0
 
     return max(hits, key=owns)

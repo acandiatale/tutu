@@ -448,6 +448,7 @@ _GENERIC_TOKENS = frozenset({"com", "org", "net", "io", "kr", "co", "java", "jav
                              "libs", "common", "commons", "util", "utils", "web", "app", "impl", "internal", "base"})
 VERSION_FACTS_MAX = 12                                # 프롬프트 "as-is build: …" 정보에 넣는 케이스당 아티팩트 수
 VERSION_TRY_APPLY_FAILURES = 3                        # (pom, g:a) 하나에 대해 적용에 실패해도 되는 사전 시도 횟수
+JAKARTA_BLIND_TRIES = 5                               # 쓰는 클래스를 모를 때 라이브러리 하나에 빌드로 확인하는 후보 수
 PRE_TRY_APPLY_FAILURES = VERSION_TRY_APPLY_FAILURES   # 모든 사전 시도에 같은 한도를 쓴다
 # 프레임워크 프로젝트의 "Scope of this run" 절 길이 한도와, 되돌린 시도의 이유 문장 머리말
 SCOPE_FACTS_MAX_CHARS = 1200
@@ -1160,6 +1161,10 @@ class BuildFixLoop:
         self._pre_tried: set[tuple[str, str, str]] = set()
         self._pre_failures: Counter = Counter()
         self._jakarta_plans: dict[str, Any] = {}     # 클러스터 id: sbmig-jakarta 계획. 라운드마다 한 번 계산한다
+        self._jakarta_checks: dict[tuple[str, str], Any] = {}   # (g:a, 버전): 후보 jar의 클래스를 확인하는 JarClassCheck
+        # 클래스를 모르고 바꾼 시도. 시도 id: (이전 라이브러리 g:a, 후보, 이전 jar의 class 이름). 다음 빌드가 판단한다
+        self._jakarta_blind: dict[str, list[tuple[str, Any, Optional[frozenset[str]]]]] = {}
+        self._jakarta_refused: Counter = Counter()   # g:a별로 빌드해 보고 되돌린 후보 수
         self._javax_owner_libs: dict[str, list[GAV]] = {}   # 클러스터 id: classpath 없이 찾은 라이브러리
         self._javax_owner: dict[str, Optional[str]] = {}    # 클러스터 id: 그때 기준으로 삼은 클래스
         # 오류 줄의 클래스로 찾은 라이브러리. (오류 키, HEAD): (좌표, 클래스, 찾은 방법) 또는 None
@@ -1538,6 +1543,7 @@ class BuildFixLoop:
         # 도움이 되지 않은 케이스의 마지막 시도는 루프 끝에서도 되돌린다. 다음 시도 전과 같이 결과물에 남기지 않는다
         if not pr.build_ok and not self.dry_run and not self.aborted:
             self.end_rollbacks = self._rollback_unhelpful(pr, phase, build_no)
+        self._drop_undone_swaps()
         if pr.build_ok and not fell_back:
             pr.remaining_errors = []
         elif not pr.remaining_errors:
@@ -1739,6 +1745,7 @@ class BuildFixLoop:
                 artifact = GAV.parse(cand.plugin)
             except ValueError:
                 artifact = None
+        artifact = self._before_undone_swap(artifact)
         item, created = self.blocked.block(c, reason, phase, errors=errs, iteration=iteration, attempts=attempts,
                                            required_type=required, found_type=found,
                                            owner_class=owner, artifact=artifact, notes=[rationale, *notes])
@@ -2099,6 +2106,7 @@ class BuildFixLoop:
           - pom을 고친 뒤 새 구조적 오류가 생겼다. 대상 오류가 사라졌고 새 오류가 모두 더 뒤 단계면 제외한다
           - pom을 고친 뒤 더 이른 단계의 새 오류가 대상 오류를 가렸다
           - ``loop.trade_back: revert``인데 다른 케이스가 해결한 오류를 되살렸다
+          - 쓰는 클래스를 모르고 jakarta 빌드로 바꿨는데 이전 jar의 패키지나 클래스가 없다는 오류가 생겼다
         - 악화된 시도는 ``loop.revert_on_regression``이 켜져 있으면 되돌린다. 뒤에 남길 커밋이 있으면 구조적 악화와
           trade-back만 되돌리고 나머지는 남긴다
         - inconclusive: 타임아웃이나 읽은 오류가 없는 실패처럼 빌드로 판단할 수 없다. KB 실적 없이 다시 평가한다
@@ -2155,6 +2163,8 @@ class BuildFixLoop:
             # True: 사라졌고 빌드가 보여 줄 수 있었다. None: 사라졌지만 빌드가 그 단계까지 못 갔다. False: 남아 있다
             a.cluster_resolved = (False if left else
                                   True if not blind and _visible_in(a.cluster_errors, build, real) else None)
+        # jakarta 빌드로 바꾼 뒤 이전 jar의 클래스가 없어졌으면 대상 오류가 안 보여도 해결된 것이 아니다
+        lost = {} if build.ok or blind else self._jakarta_lost(pending, _new_errors(real, prev_count))
         any_resolved = any(p.attempt.cluster_resolved for p in pending)
         for p in pending:
             a = p.attempt
@@ -2165,6 +2175,12 @@ class BuildFixLoop:
                 a.notes.append("inconclusive: the build " + ("timed out" if build.timed_out else
                                "failed without parseable errors") + " — it cannot show whether this attempt worked "
                                "(no KB credit)")
+                continue
+            if a.id in lost:
+                a.outcome = "regressed"
+                a.notes.append(f"regressed: {len(lost[a.id])} new error(s) on classes of the replaced jar → reverted")
+                a.introduced_errors = sanitize_errors(lost[a.id], 10)
+                structural.add(a.id)
                 continue
             touched = _touched(a)
             pom_touched = any(t.rsplit("/", 1)[-1] == "pom.xml" for t in touched)
@@ -2602,6 +2618,8 @@ class BuildFixLoop:
         (version > 0, `_script_ran`: not an answer applied as edits), oldest first: the candidates of the ladder's
         first rung at a new place (`TriageContext.resolved_elsewhere`, INTERFACES "v2.1z-cd" rule 2). An attempt the
         loop recorded in `_round_trips` is none, also when its `round_trip` credit did not reach the store."""
+        if cluster.id in self.__dict__.get("_no_stored", set()):
+            return []                                    # 저장된 스크립트를 쓰지 않는 케이스다
         return [a for a in _same_cluster(cluster, self.history, self.blocked.canonical_file)
                 if a.id not in self._cooled_attempts and a.decision.kind == DecisionKind.SCRIPT
                 and a.outcome in ("improved", "build_ok") and int(a.script_version or 0) > 0
@@ -2748,9 +2766,65 @@ class BuildFixLoop:
                 step = None
         if step is None:
             from sbmig.triage.scripts import plan_script_step
-            step = plan_script_step(c, self._previous(c), self.cases if self.cases.active else None, self.cfg,
+            stored = self.cases if self.cases.active and c.id not in self.__dict__.get("_no_stored", set()) else None
+            step = plan_script_step(c, self._previous(c), stored, self.cfg,
                                     elsewhere=self._resolved_elsewhere(c), llm_total=self._llm_asks_total(c))
         return step
+
+    def _stored_not_for(self, c: ErrorCluster, step: Any) -> bool:
+        """저장된 스크립트를 쓰는 단계인데 케이스가 생성한 등록 클래스의 javax 라이브러리 오류면 True를 반환한다.
+        그런 스크립트는 어떤 등록을 빼고 그 이유를 적는다. 둘 다 그 실행의 저장소와 web.xml에서만 맞는 내용이다.
+        오류 문구가 같으면 다른 라이브러리의 케이스도 같은 번호를 쓰므로, 재사용하면 틀린 이유가 결과에 남는다.
+
+        Only a step that takes code from the store (`reuse`, or an augment without an attempt of this run). A case
+        whose line creates project classes only is no such case. Contract: `docs/INTERFACES.md` "v2.1z-ff"."""
+        if step is None or not (step.mode == "reuse" or (step.mode == "augment" and step.base_attempt is None)):
+            return False
+        errs = _registration_errors(c.errors)
+        if not errs:
+            return False
+        if not _mentions_javax(c.errors):
+            return self._registration_library(c) is not None
+        from sbmig.build.class_provider import line_classes
+        from sbmig.triage.blocked import is_project_class
+        try:
+            return any(not fq.startswith("org.springframework.boot.web.") for e in errs for fq in line_classes(
+                self.ws.read(_norm_path(e.file)), int(e.line or 0),
+                own=lambda x: is_project_class(self.ws, self.profile, x)))
+        except Exception as e:  # noqa: BLE001 - 줄을 읽지 못하면 어떤 등록인지 모른다. 저장된 스크립트를 쓰지 않는다
+            log.debug("registration line of %s not read: %s: %s", c.id, type(e).__name__, e)
+            return True
+
+    def _decide_without_stored(self, st: "_Round", c: ErrorCluster, m: KBMatch, step: Any, prefix: str
+                               ) -> tuple[TriageDecision, Any]:
+        """저장된 스크립트가 없는 것처럼 triage 결정과 시도 방식을 다시 정해 반환한다.
+        차단 정책과 한도는 그대로 적용된다. 저장된 스크립트는 지우지 않고, 쓰지 않은 이유를 저널에 한 번 남긴다."""
+        skip = self.__dict__.setdefault("_no_stored", set())
+        case_id = step.case_id or c.case_id or c.id
+        if c.id not in skip:
+            skip.add(c.id)
+            self.ws.journal({"event": "script_reuse_skipped", "phase": st.phase.value, "iteration": st.iteration,
+                             "case": case_id, "version": int(step.version or 0),
+                             "why": "a generated web.xml registration of a javax library: a stored script states "
+                                    "another run's registration and search result"})
+        self._match_hints[c.id] = []                    # 지난 실행의 해결 방법도 프롬프트에 넣지 않는다
+        found = step.kb_found
+        engine = getattr(self.triager, "engine", self.triager)     # 저장소는 triage의 결정 엔진이 들고 있다
+        store = getattr(engine, "cases", None)
+        try:
+            if store is not None:
+                engine.cases = None
+            d = self._decide(st.phase, st.iteration, st.stall_level, c, m)
+            if prefix:
+                d.rationale = prefix + d.rationale
+            new = self._script_step(c) if d.kind == DecisionKind.SCRIPT else None
+        finally:
+            if store is not None:
+                engine.cases = store
+        if new is not None and new.kb_line:
+            new.kb_line = f"KB 탐색: {found} → 실행하지 않음 (web.xml 등록의 javax 라이브러리는 실행마다 다시 판단)" + \
+                          (" → LLM 요청" if new.needs_llm else " → blocked")
+        return d, new
 
     def _deferral(self, st: "_Round", c: ErrorCluster, step: Any) -> tuple[list[str], str]:
         """``c``를 다음 빌드까지 미뤄야 하면 (원인 케이스 목록, "files" 또는 "pom")을 반환한다. ([], "")면 지금 시도한다.
@@ -2824,6 +2898,8 @@ class BuildFixLoop:
             if prefix:
                 d.rationale = prefix + d.rationale
             step = self._script_step(c) if d.kind == DecisionKind.SCRIPT else None
+            if self._stored_not_for(c, step):          # 다른 실행이 남긴 스크립트를 빼고 다시 정한다
+                d, step = self._decide_without_stored(st, c, m, step, prefix)
             seen_step = step
             # LLM을 호출하는 시도는 호출 전에 중지 요청과 시간 한도를 확인한다. 걸리면 이 케이스를 시도하지 않는다
             if step is not None and step.needs_llm and self._halt_before_ask():
@@ -4120,6 +4196,7 @@ class BuildFixLoop:
         - 맨 앞은 정보 줄이다. as-is 버전, 새 부모 체인과 목표 Boot BOM의 관리 버전, 체인 속성, 패키지와 리소스 정보다
         - 그다음 라이브러리마다 저장소 정보와 판단을 붙인다. javax 케이스에만 붙인다
         - 새 체인이나 Boot BOM이 관리하는 라이브러리에는 정보 줄 하나만 둔다. API가 바뀐 것이니 버전을 올리라고 안내하지 않는다
+        - 관리되는 버전이 javax 빌드이고 확인된 jakarta 빌드가 있으면 저장소 정보를 그대로 붙인다(``_managed_is_javax``)
         라이브러리별 결과는 실행 동안 캐시한다.
 
         Facts: `_version_facts` (the errors' artifacts and the libraries `_case_libraries` locates on the
@@ -4131,8 +4208,8 @@ class BuildFixLoop:
             libs = self._case_libraries(c) or self._javax_libraries(c)   # 못 찾으면 클래스 이름으로 찾는다
         except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
             log.debug("case libraries for %s unavailable: %s: %s", c.id, type(e).__name__, e)
-        facts = self._version_facts(c, libs) + self._chain_property_facts(c, libs) + self._package_facts(c) + \
-            self._resources_facts(c) + self._registration_facts(c, libs)
+        facts = self._version_facts(c, libs) + self._added_facts(libs) + self._chain_property_facts(c, libs) + \
+            self._package_facts(c) + self._resources_facts(c) + self._registration_facts(c, libs)
         try:
             out: list[str] = list(facts)
             javax_case = self._javax_case(c)
@@ -4143,7 +4220,7 @@ class BuildFixLoop:
                     out.append(f"framework artifact {gav.key}: keep its declaration and version as they are — if it is "
                                "still compiled against javax.*, only its owner can fix that (answer <blocked> naming it)")
                     continue
-                if self._known_version(gav.key, self._lib_module(c)):
+                if self._known_version(gav.key, self._lib_module(c)) and not self._managed_is_javax(c, gav.key, gav.version):
                     continue                            # 정보 줄로 충분하다. 목록과 판단은 붙이지 않는다
                 if not (javax_case or table_entry(gav.key, self.cfg) is not None):
                     continue                            # 저장소 정보는 javax 라이브러리에만 붙인다
@@ -4177,7 +4254,7 @@ class BuildFixLoop:
             lib = libs[0]
             owner = self._javax_owner.get(c.id) or ""
             known = self.__dict__.get("line_class_libraries") or {}
-            if not owner or known.get(owner, (None, ""))[0] != lib:
+            if not owner or owner not in known or known[owner][0].key != lib.key:
                 return []
             d = self._discover(lib.key, lib.version) if self._jakarta_enabled() else None
             if d is not None and d.best() is not None:
@@ -4226,6 +4303,19 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001
             log.debug("managed version of %s unavailable: %s: %s", key, type(e).__name__, e)
         return None
+
+    def _managed_is_javax(self, c: ErrorCluster, key: str, current: Optional[str]) -> bool:
+        """javax 케이스에서 확인된 jakarta 빌드가 있는데 부모나 BOM이 정한 버전은 그런 빌드가 아니면 True를 반환한다.
+        이때는 LLM에게 버전을 그대로 두라고 하지 않고, 저장소에서 찾은 jakarta 빌드를 알린다."""
+        if not self._jakarta_enabled() or not self._javax_case(c) or self._is_framework_key(key):
+            return False
+        known = self._known_version(key, self._lib_module(c))
+        d = self._discover(key, current) if known else None
+        same = next((b for b in d.ranked() if b.key == key), None) if d is not None else None
+        if known is None or d is None or d.best() is None:
+            return False
+        from .jakarta_place import managed_build
+        return same is None or managed_build(self, d, same, known[1]) is None
 
     def _case_libraries(self, c: ErrorCluster) -> list[GAV]:
         """케이스와 관련된 외부 라이브러리를 찾아 반환한다. g:a당 하나씩 ``libraries.max_artifacts_per_case``개까지다.
@@ -4679,7 +4769,7 @@ class BuildFixLoop:
             hit = None
         cache[ck] = hit
         if hit is not None:
-            self.__dict__.setdefault("line_class_libraries", {})[hit[1]] = (hit[0], hit[2])
+            self._remember_line_class(hit[1], hit[0], hit[2])
             log.info("오류 줄의 클래스로 라이브러리 확인: %s → %s (%s)", hit[1], hit[0].coordinates, hit[2])
         return hit
 
@@ -4782,7 +4872,7 @@ class BuildFixLoop:
                          classes[0], len(deps))
         hit = cache[ck] = memo[mk]
         if hit is not None:
-            self.__dict__.setdefault("line_class_libraries", {})[hit[1]] = (hit[0], hit[2])
+            self._remember_line_class(hit[1], hit[0], hit[2])
         return hit
 
     def _owner_from_source(self, c: ErrorCluster) -> Optional[str]:
@@ -4926,14 +5016,18 @@ class BuildFixLoop:
 
     def _jakarta_plan(self, c: ErrorCluster) -> dict[str, Any]:
         """사전 시도 ``sbmig-jakarta``의 계획을 세운다. 클러스터별로 라운드마다 한 번 만든다.
-        javax 라이브러리마다 탐색 -> 확인된 가장 좋은 빌드 선택 -> 선언한 pom 찾기 순서로 항목을 만든다.
-        새 좌표를 새 부모 체인이나 Boot BOM이 관리하면 버전 없이 쓴다.
+        javax 라이브러리마다 탐색 -> 선언한 pom 찾기 -> 쓸 수 있는 첫 빌드 선택(``_jakarta_pick``) 순서로 항목을 만든다.
+        버전은 지금 프로젝트가 쓰는 자리에 쓴다(``jakarta_place.plan_item``). 어느 pom도 선언하지 않은 라이브러리는
+        컴파일이 실패한 모듈의 pom에 직접 선언한다(``jakarta_place.plan_added``).
         사내 부모, 필수, 선택 아티팩트와 프레임워크 아티팩트는 바꾸지 않는다.
 
-        Item = {pom, old g:a, build, version (None when managed), managed}."""
+        Item = {pom, old g:a, build, version (None when an outside parent or BOM manages a Jakarta build), managed, own,
+        blind}, and for an added declaration {added, through, old_version, scope}; `skipped` = the verified builds that
+        were not taken, each with the reason."""
+        from . import jakarta_place
         if c.id in self._jakarta_plans:
             return self._jakarta_plans[c.id]
-        plan: dict[str, Any] = {"items": [], "notes": [], "keys": [], "libs": []}
+        plan: dict[str, Any] = {"items": [], "notes": [], "keys": [], "libs": [], "skipped": []}
         self._jakarta_plans[c.id] = plan
         if self.dry_run or self._javax_cluster(c) is None:
             return plan
@@ -4971,23 +5065,183 @@ class BuildFixLoop:
                 plan["notes"].append(f"{lib.key} is a configured in-house artifact: not swapped by sbmig ({b.coordinates} found)")
                 continue
             poms = list(dict.fromkeys(p for p, g in deps if g.key == lib.key))
-            if not poms:
-                plan["notes"].append(f"{lib.key}: no project pom declares it (transitive?) — not swapped")
+            b, old_jar, blind = self._jakarta_pick(c, lib, d, plan, alone=len(libs) == 1)
+            if b is None:
                 continue
-            for pom in poms:
-                module = self._coords(self._pom_editor(pom))
-                try:
-                    managed = self._versions().managed_version(b.key, module) or self._versions().boot_version(b.key, module)
-                except Exception:  # noqa: BLE001
-                    managed = None
-                version = None if managed else b.version
-                key = (SBMIG_JAKARTA_SOURCE, pom, f"{lib.key}->{b.coordinates}")
+            planned = [] if b.key != lib.key and not self._declared_directly(lib.key, poms) else \
+                [jakarta_place.plan_item(self, pom, lib, b, d) for pom in poms]
+            if not any(i is not None and (SBMIG_JAKARTA_SOURCE, i["pom"], f"{lib.key}->{i['build'].coordinates}")
+                       not in self._pre_tried for i in planned):
+                # 선언한 pom이 없거나, 다른 모듈의 선언만 이미 바꿨다. 실패한 모듈의 pom에 선언을 넣는다
+                item, why = jakarta_place.plan_added(self, c, lib, b, d)
+                if item is None:
+                    plan["notes"].append(f"{lib.key}: no pom of the failing module declares it and {why} — not swapped")
+                planned = [item]
+            for item in planned:
+                if item is None:
+                    continue
+                if item["build"] is not b and not self._holds_owner(c, lib, item["build"], old_jar, len(libs) == 1):
+                    # 부모가 정한 버전에 프로젝트가 쓰는 클래스가 있는지 확인하지 못했다. 고른 빌드의 버전을 직접 쓴다
+                    item.update(build=b, version=b.version, managed="", own=True)
+                key = (SBMIG_JAKARTA_SOURCE, item["pom"], f"{lib.key}->{item['build'].coordinates}")
                 if key in self._pre_tried:
                     continue
-                plan["items"].append({"pom": pom, "old": lib.key, "build": b, "version": version,
-                                      "managed": managed or ""})
+                plan["items"].append({**item, "blind": blind, "old_jar": old_jar})
                 plan["keys"].append(key)
         return plan
+
+    def _declared_directly(self, key: str, poms: list[str]) -> bool:
+        """pom들 가운데 하나라도 이 g:a를 ``<dependencies>``에 직접 선언하면 True를 반환한다.
+        False면 dependencyManagement에만 있다. 그 항목의 좌표만 바꿔서는 쓰는 라이브러리가 바뀌지 않는다."""
+        eds = [self._pom_editor(p) for p in poms]
+        return any(g.key == key for ed in eds if ed is not None for g in ed.dependencies())
+
+    def _holds_owner(self, c: ErrorCluster, lib: GAV, b: Any, old_jar: Optional[frozenset[str]], alone: bool) -> bool:
+        """빌드 ``b``의 jar에 프로젝트가 쓰는 클래스가 있으면 True를 반환한다. 어떤 클래스를 쓰는지 모르면 True다."""
+        owner = None if b.from_table else self._jakarta_owner_class(c, old_jar, alone)
+        check = self._jakarta_checks.get((lib.key, lib.version or ""))
+        return not owner or check is None or check.holds(b, owner)[0] is True
+
+    def _jakarta_pick(self, c: ErrorCluster, lib: GAV, d: Any, plan: dict[str, Any], *, alone: bool
+                      ) -> tuple[Any, Optional[frozenset[str]], bool]:
+        """확인된 jakarta 빌드 중에서 ``lib`` 대신 쓸 첫 빌드를 고른다. 이름만 비슷한 다른 라이브러리는 고르지 않는다.
+        프로젝트가 쓰는 클래스를 알면 jar에 그 클래스가 있는 빌드만 고른다.
+        모르면 artifactId가 같은 빌드만 고르고, 맞는지는 다음 빌드로 확인한다(``_jakarta_lost``).
+        라이브러리 표에서 온 빌드는 사람이 정한 것이라 확인하지 않는다.
+        (빌드, 이전 jar의 class 이름, 빌드로 확인해야 하는지)를 반환한다. 빌드가 None이면 쓸 수 있는 것이 없다.
+        고르지 않은 빌드와 이유는 ``plan``의 ``skipped``와 ``notes``에 남긴다."""
+        from sbmig.build.jakarta_discovery import JarClassCheck, shown
+        builds = d.ranked()
+        if builds and builds[0].from_table:
+            return builds[0], None, False
+        old_jar = self._jar_classes_of(lib)
+        owner = self._jakarta_owner_class(c, old_jar, alone)
+        check = self._jakarta_checks.setdefault((lib.key, lib.version or ""), JarClassCheck(self._repository(), self.cfg))
+        skipped: dict[str, list[str]] = {}
+        picked = None
+        for b in builds:
+            if b.from_table:
+                picked = b
+            elif owner:
+                ok, why = check.holds(b, owner)
+                if ok:
+                    picked = b
+                elif ok is False:
+                    b.verified, b.how = False, why           # 다른 라이브러리다. 프롬프트와 차단 항목도 권하지 않는다
+            elif b.artifact.lower() != lib.artifact_id.lower():
+                why = "another artifactId, and the class the project uses is not known"
+            elif self._jakarta_refused[lib.key] >= JAKARTA_BLIND_TRIES:
+                why = f"{JAKARTA_BLIND_TRIES} other builds were tried and reverted"
+            else:
+                picked = b
+            if picked is not None:
+                break
+            skipped.setdefault(why, []).append(b.coordinates)
+        for why, coords in skipped.items():
+            plan["skipped"] += [{"build": x, "why": why} for x in coords]
+            plan["notes"].append(f"{lib.key}: not swapped to {shown(coords)} — {why}")
+        self.jakarta_lookups[lib.key] = [b.coordinates for b in d.verified]
+        return picked, old_jar, picked is not None and not owner and not picked.from_table
+
+    def _jar_classes_of(self, lib: GAV) -> Optional[frozenset[str]]:
+        """지금 선언된 라이브러리 jar의 class 엔트리 이름을 반환한다. 빌드가 쓴 로컬 저장소의 jar를 먼저 읽는다.
+        프로젝트가 쓰는 클래스가 이 라이브러리의 것인지, 바꾼 뒤 없어진 클래스가 이 jar의 것인지 판단할 때 쓴다.
+        None이면 버전을 모르거나 jar를 읽지 못한 것이다."""
+        from sbmig.build.class_provider import MAX_JAR_BYTES, _repo_jar, _versions_of
+        from sbmig.build.jakarta_discovery import class_names
+        try:
+            from sbmig.build.mvn import local_repo_path
+            repo = local_repo_path(self.cfg)
+            for v in reversed(_versions_of(repo, lib)):
+                jar = _repo_jar(repo, lib, v)
+                if jar.is_file() and jar.stat().st_size <= MAX_JAR_BYTES:
+                    return class_names(jar.read_bytes())
+            data = self._repository().jar_bytes(lib.group_id, lib.artifact_id, lib.version, lib.classifier) \
+                if lib.version and "${" not in lib.version else None
+            return class_names(data) if data else None
+        except Exception as e:  # noqa: BLE001 - 이전 jar는 보조 근거다. 못 읽으면 모르는 것으로 둔다
+            log.debug("jar of %s not read: %s: %s", lib.coordinates, type(e).__name__, e)
+            return None
+
+    def _jakarta_owner_class(self, c: ErrorCluster, old_jar: Optional[frozenset[str]], alone: bool) -> Optional[str]:
+        """실패한 코드가 쓰는 라이브러리 클래스의 FQCN을 반환한다. 후보 jar에 이 클래스가 있어야 바꾼다.
+        이전 jar를 읽었으면 그 jar에 실제로 있는 클래스만 인정한다. 오류 줄에서 짐작한 이름은 틀릴 수 있기 때문이다.
+        이전 jar를 못 읽었으면 케이스의 라이브러리가 하나일 때만 케이스가 기준으로 삼은 클래스를 쓴다.
+        이때 프로젝트 클래스와 Spring 같은 API 클래스는 라이브러리의 것이 아니므로 뺀다.
+        None이면 어떤 클래스를 쓰는지 모르는 것이다. 그때는 artifactId가 같은 빌드만 써 보고 빌드로 확인한다."""
+        from sbmig.build.class_provider import PLATFORM_PREFIXES, class_entries, is_api_class
+        from sbmig.triage.blocked import is_project_class
+        cand = self._javax_cluster(c)
+        names = [self._javax_owner.get(c.id), getattr(cand, "owner_class", None),
+                 *(getattr(cand, "owner_classes", None) or [])]
+        try:
+            names.append(self._classpath_hints(list(c.errors), None, "", "")[0])
+        except Exception as e:  # noqa: BLE001
+            log.debug("owner class of %s: %s: %s", c.id, type(e).__name__, e)
+        if old_jar is not None:
+            names.append(self._owner_from_source(c))
+        for fq in names:
+            if not fq or "." not in fq or fq.startswith(PLATFORM_PREFIXES):
+                continue
+            if old_jar is not None:
+                if any(e in old_jar for e in class_entries(fq)):
+                    return fq
+            elif alone and not is_api_class(fq) and not is_project_class(self.ws, self.profile, fq):
+                return fq
+        return None
+
+    def _jakarta_lost(self, pending: list[_Pending], fresh: list[BuildError]) -> dict[str, list[BuildError]]:
+        """쓰는 클래스를 모르고 jakarta 빌드로 바꾼 시도 때문에 없어진 클래스의 오류를 시도 id별로 모아 반환한다.
+        그런 시도는 되돌리고, 그 빌드는 다시 쓰지 않는다. 다음 라운드에는 다음으로 확인된 빌드를 쓴다.
+        ``fresh``는 이번 빌드에서 새로 나온 오류다. 빈 dict면 되돌릴 시도가 없는 것이다."""
+        out: dict[str, list[BuildError]] = {}
+        for p in pending:
+            for key, b, old_jar in self._jakarta_blind.get(p.attempt.id, []):
+                errs = [e for e in fresh if self._lost_class(e, old_jar)]
+                if not errs:
+                    continue
+                out.setdefault(p.attempt.id, []).extend(e for e in errs if e not in out.get(p.attempt.id, []))
+                p.attempt.cluster_resolved = False
+                if b.verified:
+                    b.verified, b.how = False, f"the rebuild with it missed classes of {key}"
+                    self._jakarta_refused[key] += 1
+        return out
+
+    def _lost_class(self, e: BuildError, old_jar: Optional[frozenset[str]]) -> bool:
+        """오류가 이전 jar에 있던 패키지나 클래스를 찾지 못한다는 뜻이면 True를 반환한다.
+        이전 jar를 읽지 못했으면 프로젝트나 플랫폼의 것이 아닌 패키지가 없다는 오류만 인정한다."""
+        from sbmig.build.class_provider import class_entries, is_api_class
+        if e.kind not in (ErrorKind.COMPILE, ErrorKind.TEST_COMPILE):
+            return False
+        m = re.search(r"\bpackage ([\w.]+) does not exist", e.message or "")
+        if m:
+            if old_jar is not None:
+                return any(n.rpartition("/")[0] == m.group(1).replace(".", "/") for n in old_jar)
+            from sbmig.triage.blocked import is_project_class
+            return not is_api_class(m.group(1) + ".") and not is_project_class(self.ws, self.profile, m.group(1) + ".X")
+        if old_jar is None:
+            return False
+        m = re.search(r"\bcannot access ([\w.$]+)", e.message or "")
+        names = [m.group(1)] if m else []
+        if "cannot find symbol" in (e.message or ""):
+            # 없는 것이 클래스면 그 클래스를, 메서드나 필드면 그것을 찾은 클래스를 본다
+            m = re.match(r"(?:class|interface|enum|@interface)\s+([\w.$]+)", e.symbol or "") or re.search(
+                r"(?:\bof type|^class|^interface)\s+([\w.$]+)", e.location or "")
+            names += self._names_in_file(e, m.group(1)) if m else []
+        return any(x in old_jar for n in names for x in class_entries(n))
+
+    def _names_in_file(self, e: BuildError, name: str) -> list[str]:
+        """오류 문구의 클래스 이름이 가리킬 수 있는 FQCN 목록을 그 파일의 import로 만든다. 이미 FQCN이면 그대로 쓴다.
+        빈 목록이면 파일을 읽지 못했거나 import에 없는 이름이다."""
+        if "." in name:
+            return [name]
+        try:
+            text = self.ws.read(_norm_path(e.file or ""))
+        except Exception:  # noqa: BLE001 - 파일을 못 읽으면 이름을 풀지 못한 것으로 둔다
+            return []
+        imports = re.findall(r"^\s*import\s+([\w.]+(?:\.\*)?)\s*;", text, re.M)
+        exact = [i for i in imports if i.endswith("." + name)]
+        return exact or [i[:-1] + name for i in imports if i.endswith(".*")]
 
     def _jakarta_enabled(self) -> bool:
         """``libraries.discover_jakarta_builds``가 켜져 있으면 True를 반환한다.
@@ -4999,11 +5253,17 @@ class BuildFixLoop:
         if not self._jakarta_enabled() or not self._javax_case(c):
             return None
         plan = self._jakarta_plan(c)
+        if plan["skipped"] and not plan["items"]:
+            # 확인된 빌드가 있는데 하나도 쓰지 않았다. 이유를 저널에 한 번 남긴다
+            self.ws.journal({"event": "jakarta_try", "case": c.case_id or c.id, "libraries": plan["libs"], "plan": [],
+                             "notes": plan["notes"], "skipped": plan.pop("skipped")})
+            plan["skipped"] = []
         return list(dict.fromkeys(i["pom"] for i in plan["items"])) or None
 
     def _jakarta_attempt(self, pr: PhaseResult, st: _Round, c: ErrorCluster) -> bool:
         """확인된 jakarta 빌드로 의존성 선언을 바꾸는 사전 시도를 LLM 호출 없이 실행한다. 적용하면 True를 반환한다.
-        좌표가 다르면 ``replace_dependency``를 쓰고, 같으면 버전과 classifier를 바꾼다. 관리되는 버전이면 버전을 지운다.
+        프로젝트가 쓰는 클래스를 가진 빌드만 쓴다. 클래스를 모르고 바꿨으면 다음 빌드로 확인한다(``_jakarta_lost``).
+        pom은 ``jakarta_place.apply_item``이 고친다. 버전은 지금 쓰인 자리에 쓰고 dependencyManagement 항목은 지우지 않는다.
         javax에서 jakarta로 가는 상위 메이저 변경은 유일하게 허용된 메이저 변경이다. 적용하고 운영자 확인 줄을 남긴다.
         커밋은 ``fix(sbmig-jakarta): <cluster id>``다. (pom, 이전 좌표, 새 좌표)마다 실행당 한 번만 시도한다.
 
@@ -5016,42 +5276,35 @@ class BuildFixLoop:
                          "libraries": plan["libs"],
                          "plan": [{"pom": i["pom"], "from": i["old"], "to": i["build"].coordinates, "version": i["version"],
                                    "managed_by": i["managed"], "source": i["build"].source, "how": i["build"].how,
-                                   "major": i["build"].major_change} for i in items],
-                         "notes": plan["notes"]})
+                                   "major": i["build"].major_change,
+                                   **({"added": True, "through": i["through"]} if i.get("added") else {})}
+                                  for i in items],
+                         "notes": plan["notes"], **({"skipped": plan["skipped"]} if plan["skipped"] else {})})
         if not items:
             return False
-        from sbmig.restructure.pom_editor import PomEditor
+        from .jakarta_place import apply_item
         what = "; ".join(f"{i['old']} → {i['build'].coordinates} in {i['pom']}" + (" (version managed)" if i["managed"] else "")
+                         + (" (declaration added)" if i.get("added") else "")
                          for i in items)
         log.info("sbmig jakarta 빌드 교체 (LLM 0회): %s", what)
         notes = [f"jakarta build: {i['old']} → {i['build'].coordinates} in {i['pom']} ({i['build'].how}; found by "
                  f"{i['build'].source}" + (f"; version managed by {i['managed']}" if i["managed"] else "")
                  + ("; a higher major — operator check" if i["build"].major_change else "") + ")" for i in items]
+        notes += [self._added_line(i) for i in items if i.get("added")]
         notes += plan["notes"]
 
         def apply() -> ScriptRunResult:
             changed: list[str] = []
             for i in items:
-                b = i["build"]
-                og, _, oa = i["old"].partition(":")
-                ed = PomEditor(self.ws.abs(i["pom"]))
-                if (og, oa) != (b.group, b.artifact):
-                    ed.replace_dependency(og, oa, GAV(group_id=b.group, artifact_id=b.artifact, version=i["version"],
-                                                      classifier=b.classifier))
-                    if i["version"] is None:
-                        ed.set_dependency_version(b.group, b.artifact, None)
-                else:
-                    if b.classifier:
-                        ed.replace_dependency(og, oa, GAV(group_id=b.group, artifact_id=b.artifact,
-                                                          version=i["version"], classifier=b.classifier))
-                    ed.set_dependency_version(b.group, b.artifact, i["version"])
-                ed.save()
-                if i["pom"] not in changed:
-                    changed.append(i["pom"])
-                # 바꾼 좌표를 기록한다. 실행 끝에 최종 pom에 남았는지 다시 확인한 뒤에만 쓴다
-                self.__dict__.setdefault("jakarta_swaps", {})[i["old"]] = b.coordinates
+                changed += [p for p in apply_item(self, i) if p not in changed]
+                # 바꾼 좌표를 기록한다. 되돌린 교체는 단계가 끝날 때 지운다(_drop_undone_swaps)
+                self.__dict__.setdefault("jakarta_swaps", {})[i["old"]] = i["build"].coordinates
+                self.__dict__.setdefault("_swap_versions", {}).setdefault(i["old"], set()).add(i["version"])
+                if i.get("added"):
+                    self.__dict__.setdefault("_jakarta_added", {})[i["old"]] = i
             return ScriptRunResult(status="ok", changed_files=changed)
 
+        before = [*self._declared_with_versions(), *(self._case_libraries(c) or [])]
         applied = self._pre_attempt(
             pr, st, c, source=SBMIG_JAKARTA_SOURCE, apply_fn=apply, notes=notes, keys=list(plan["keys"]),
             rationale=f"sbmig-jakarta: the repository has a jakarta build of the javax-era dependency ({what}) — swapped "
@@ -5059,8 +5312,63 @@ class BuildFixLoop:
             analysis=("a dependency still compiled against javax.* is called with jakarta types: "
                       + ", ".join(i["old"] for i in items)),
             solution="sbmig switches the declaration to the jakarta build it verified in the repository — no LLM call")
+        if applied:
+            for i in items:                             # 새 jar에서 찾은 클래스도 바꾸기 전 버전으로 기록한다
+                old = next((g for g in before if g.key == i["old"]), None)
+                if old is not None:
+                    self.__dict__.setdefault("_swapped_from", {})[i["build"].coordinates] = (old, pr.attempts[-1])
+        blind = [(i["old"], i["build"], i["old_jar"]) for i in items if i["blind"]]
+        if applied and blind:
+            self._jakarta_blind[pr.attempts[-1].id] = blind
         self._jakarta_plans.pop(c.id, None)             # 다음 라운드에 다시 계획한다. 적용한 키는 기억해 둔다
         return applied
+
+    @staticmethod
+    def _added_line(i: dict[str, Any]) -> str:
+        """사전 시도가 선언을 새로 넣었다는 사실 한 줄을 만든다. 예전 빌드를 가져온 의존성을 알면 함께 적는다."""
+        old = i["old"] + (f":{i['old_version']}" if i["old_version"] else "")
+        return (f"sbmig added the declaration of {i['build'].coordinates} to {i['pom']}: no project pom declared {old}"
+                + (f", it came in through {', '.join(i['through'])}" if i["through"] else ""))
+
+    def _added_facts(self, libs: list[GAV]) -> list[str]:
+        """사전 시도가 새로 넣었고 지금 pom에 남아 있는 선언을 프롬프트에 알리는 줄을 반환한다."""
+        out: list[str] = []
+        for old, i in (self.__dict__.get("_jakarta_added") or {}).items():
+            b, ed = i["build"], self._pom_editor(i["pom"])
+            if any(g.key in (old, b.key) for g in libs) and ed is not None and ed.has_dependency(b.group, b.artifact):
+                out.append(self._added_line(i))
+        return out
+
+    def _remember_line_class(self, cls: str, lib: GAV, how: str) -> None:
+        """오류 줄의 클래스를 제공하는 라이브러리를 기록한다. 보고서가 이 버전을 바꾸기 전 버전으로 쓴다.
+        처음 찾은 것을 남긴다. 시도가 버전을 바꾼 뒤에 다시 찾은 버전은 되돌려질 수 있기 때문이다."""
+        old, _att = (self.__dict__.get("_swapped_from") or {}).get(lib.coordinates, (lib, None))
+        self.__dict__.setdefault("line_class_libraries", {}).setdefault(cls, (old, how))
+
+    def _before_undone_swap(self, lib: Optional[GAV]) -> Optional[GAV]:
+        """도움이 되지 않아 되돌리는 교체의 새 좌표면 바꾸기 전 좌표를, 아니면 받은 좌표를 그대로 반환한다.
+        차단 항목은 교체가 남아 있던 빌드의 classpath로 만들어진다. 최종 결과에 없는 버전을 쓰지 않기 위해 부른다."""
+        old, att = (self.__dict__.get("_swapped_from") or {}).get(lib.coordinates if lib is not None else "", (lib, None))
+        return old if att is not None and att.outcome in ("reverted", "no_change", "inconclusive") else lib
+
+    def _drop_undone_swaps(self) -> None:
+        """되돌린 교체의 기록을 지운다. 바꾼 좌표를 지금 선언한 pom이 없으면 되돌린 것이다.
+        보고서는 남은 기록만 이번 실행이 바꾼 라이브러리로 읽는다."""
+        swaps = self.__dict__.get("jakarta_swaps") or {}
+        if not swaps:
+            return
+        final: dict[str, set[Optional[str]]] = {}
+        for pom, g in self._declared_dependencies():
+            v, eds = g.version, [self._pom_editor(p) for p in self._pom_chain(pom)]
+            for ed in eds:
+                v = ed.resolve(v) if ed is not None and v and "${" in v else v
+            final.setdefault(g.key, set()).add(v)
+        for old, new in list(swaps.items()):
+            # 부모에게 맡긴 교체는 버전 없는 선언으로 남는다. 그래서 교체가 쓴 버전(없으면 None)이 남았는지 본다
+            wrote = (self.__dict__.get("_swap_versions") or {}).get(old, set())
+            if not wrote & final.get(":".join(new.split(":")[:2]), set()):
+                swaps.pop(old)
+                (self.__dict__.get("_jakarta_added") or {}).pop(old, None)
 
     # ------------------------------------------------------------------ 프로젝트 안의 jar(번들 jar)
     def _bundled_enabled(self) -> bool:
@@ -7096,7 +7404,8 @@ class BuildFixLoop:
                 if r.has_asis:
                     asis_v, how = r.asis_fact(key, module)
                     out.append(f"as-is build: {key} {asis_v} ({how})" if asis_v else f"as-is build: {key} not declared")
-                tail = API_CHANGED_TAIL if key in located else ""
+                tail = API_CHANGED_TAIL if key in located and not self._managed_is_javax(c, key, next(
+                    (g.version for g in libs or [] if g.key == key), None)) else ""
                 mv = r.managed_version(key, module) if r.has_chain else None
                 if mv:
                     out.append(f"{self._chain_label()}: manages {key} at {mv}{_major_delta(asis_v, mv)}{tail}")

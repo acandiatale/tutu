@@ -116,12 +116,14 @@ def test_no_text_box_but_the_name():
 def test_calls_are_the_contract_ones():
     calls = set(re.findall(r"(?:fetch|EventSource)\(['`]([^'`$?]+)", SCRIPT))
     assert calls == {"/api/me", "/api/inspect", "/api/runs", "/api/runs/", "/api/remediations/", "/api/configs"}
-    assert "llm_provider" not in SCRIPT and "stop_after" not in SCRIPT and "configs=" not in SCRIPT
+    assert "llm_provider" not in SCRIPT and "set('stop_after'" not in SCRIPT and "configs=" not in SCRIPT
     assert "headers: { 'Content-Type': 'application/zip' }, body: conv.file" in SCRIPT
 
 
 def test_shared_code_is_the_code_of_the_main_page():
-    names = ["par", "qpos", "buildText", "fwUpgradeOn", "fwConvertOn", "fwChoiceOn", "fwShown", "fwCfgName", "fwServerMode", "noPerson", "registryDown", "refusalKo", "notYours", "convDoneOf", "vetoOf", "describe", "userStop", "isInternalReason", "engineRefusal", "isStopReason", "remTitle", "remShortCls", "remShort", "abortText", "jobActive", "remActive", "remCountChips", "loadRuns", "startRunsPoll"]
+    names = ["par", "qpos", "buildText", "fwUpgradeOn", "fwConvertOn", "fwChoiceOn", "fwShown", "fwCfgName", "fwServerMode", "noPerson", "registryDown", "refusalKo", "notYours", "convDoneOf", "vetoOf", "describe", "userStop", "isInternalReason", "engineRefusal", "isStopReason", "remTitle", "remShortCls", "remShort", "abortText", "jobActive", "remActive", "remCountChips", "loadRuns", "startRunsPoll",
+             "remBuildOnly", "fwName", "fwHead", "fwBody", "skipHead", "skipBody", "upSame", "upVersions", "upAppTarget", "upFix",
+             "upEndedBefore", "upEnded", "upText"]
     main = MAIN.split("<script>", 1)[1]
 
     def source(script: str, name: str) -> str:
@@ -132,7 +134,8 @@ def test_shared_code_is_the_code_of_the_main_page():
     for name in names:
         assert source(SCRIPT, name) == source(main, name), name
     for const in ("CONV_DONE_TITLE", "UP_DONE_TITLE", "VETO_TITLE", "REM_TITLE", "REM_SHORT", "FW_LABEL_TO", "PROJECT_RE",
-                  "PROJECT_EMPTY", "PROJECT_BAD", "NO_PERSON_KO", "REGISTRY_DOWN_KO", "LEGACY_WAITING_NOTE", "fmtMB", "fmtWhen"):
+                  "PROJECT_EMPTY", "PROJECT_BAD", "NO_PERSON_KO", "REGISTRY_DOWN_KO", "LEGACY_WAITING_NOTE", "fmtMB", "fmtWhen",
+                  "REM_KO", "REM_UNCONFIRMED_KO", "FW_REM_ALWAYS", "UP_STATES", "CONVERT_SKIP_REASONS"):
         line = re.search(r"\n(  const " + const + r"\b.*?;)[ \n]", SCRIPT, re.DOTALL).group(1)
         assert line in main, const
 
@@ -202,6 +205,23 @@ def test_zip_reader_reads_poms_and_jar_names(tmp_path):
 
 
 @needs_node
+def test_a_name_that_cannot_be_read_or_comes_twice_is_a_partial_reading(tmp_path):
+    fw = "<fw/>"
+    # same length, so the placeholder in both headers can be replaced by bytes that are no text; FF FE is not a BOM here
+    bad4, bad5 = (_zip([("pom.xml", "<a/>"), (name + "/pom.xml", fw)]).replace(name.encode(), raw)
+                  for name, raw in (("QQQQ", b"\xff\xfe\xff\x81"), ("QQQQQ", b"\xff\xfeA\x00\xff")))
+    with pytest.warns(UserWarning):
+        twice = _zip([("pom.xml", "<a/>"), ("m/pom.xml", "<b/>"), ("m/pom.xml", fw)])
+    slashes = _zip([("m/pom.xml", "<b/>"), ("mXpom.xml", fw)]).replace(b"mXpom.xml", b"m\\pom.xml")
+    out = _peek(tmp_path, {"bad4": bad4, "bad5": bad5, "twice": twice, "slashes": slashes,
+                           "korean": _zip([("주문/pom.xml", "<a/>")]),
+                           "euckr": _zip([("QQQQ/pom.xml", "<a/>")]).replace(b"QQQQ", "주문".encode("euc-kr"))})
+    assert {k: v["partial"] for k, v in out.items()} == {"bad4": True, "bad5": True, "twice": True, "slashes": True,
+                                                         "korean": False, "euckr": False}
+    assert out["euckr"]["poms"] == [["주문/pom.xml", "<a/>"]]
+
+
+@needs_node
 def test_zip_reader_answers_cannot_tell_for_anything_odd(tmp_path):
     good = _zip([("pom.xml", "<a/>" * 50)])
     cen, end, loc = b"PK\x01\x02", b"PK\x05\x06", b"PK\x03\x04"
@@ -250,9 +270,9 @@ def test_inspect_reads_only_a_clear_answer(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ steps
-RAIL = """const play = (flow, evs, st, fw, rem) => { const r = newRail(flow);
+RAIL = """const play = (flow, evs, st, fw, rem, end) => { const r = newRail(flow);
   for (const [k, d] of evs) { if (k === 'node') railNode(r, d); else railJournal(r, d); }
-  if (st) railStatus(r, st); return stepLines(r, fw || '', rem).map((l) => l.state + ':' + l.text); };
+  if (st) railStatus(r, st); r.ended = !!end; return stepLines(r, fw || '', rem).map((l) => l.state + ':' + l.text); };
 """
 
 
@@ -297,7 +317,71 @@ def test_a_stop_is_said_once_and_a_step_not_run_is_not_done(tmp_path):
     out = _run(tmp_path, js, [refused, stopped, rem])
     assert out[0] == ["refused:접수 단계에서 멈췄습니다.", "done:마무리 완료", "skipped:취약점 조치 하지 않음"]
     assert out[1][-1] == "stopped:중단 요청으로 멈췄습니다."
-    assert out[2][1] == "warn:취약점 조치: 확인 필요" and out[3][1] == "done:취약점 조치 완료"
+    assert out[2][1] == "warn:취약점 조치: 업로드 확인 대기" and out[3][1] == "done:취약점 조치 완료"
+
+
+FULL = START + [_n("phase", phase=p) for p in ("transform", "restructure", "verify")] + [_n("finalize")]
+SKIP = _j("remediation_skipped", reason="not_ready")
+DONE = {"state": "finished", "exit_code": 0, "success": True}
+
+
+@needs_node
+def test_only_a_succeeded_remediation_reads_as_done(tmp_path):
+    ran = FULL + [_j("graph_node", node="remediation"), _n("remediation")]
+    js = RAIL + """return data[1].map(([own, rem, job]) => { const st = { ...data[2], remediation: own || undefined, remediation_job: job };
+      return play('full', data[0], st, '', remNow(st, rem || null), true).pop(); });"""
+    s = lambda status, **k: {"status": status, **k}
+    tol = {"reasons": ["baseline_build_failed"], "baseline_tolerated": True}
+    cases = {"done:취약점 조치 완료": [[s("SUCCEEDED"), None], [s("STOPPED"), s("SUCCEEDED"), {"active": True}]],
+             "current:취약점 조치 진행 중입니다.": [[s("STOPPED"), s("RUNNING")], [None, s("STOPPED", resume_job={"active": True})],
+                                          [s("STOPPED"), None, {"active": True}]],
+             "current:취약점 조치 대기 중입니다.": [[s("STOPPED"), s("QUEUED")]],
+             "warn:취약점 조치: 일부만 조치됨": [[s("INCOMPLETE"), None]], "warn:취약점 조치: 중지됨": [[None, s("STOPPED")]],
+             "warn:취약점 조치: 미완료": [[None, s("AWAITING_APPROVAL")]], "failed:취약점 조치: 실패": [[s("FAILED"), None]],
+             "failed:취약점 조치: 중단됨": [[s("INTERRUPTED"), None]],
+             "warn:취약점 조치: 조치함 · 빌드 미확인": [[s("INCOMPLETE", **tol), None], [s("INCOMPLETE", **tol), s("INCOMPLETE", reasons=tol["reasons"])]],
+             "warn:취약점 조치: 확인 불가": [[None, None], [s("SOMETHING_NEW"), None], [s("constructor"), None]]}
+    flat = [c for v in cases.values() for c in v]
+    out = _run(tmp_path, js, [ran, flat, DONE])
+    assert out == [k for k, v in cases.items() for _ in v]
+    # the step is over but the run's last status has not come yet: still going, never done. While the answer is read: no line
+    out = _run(tmp_path, RAIL + "return [play('full', data[0], { state: 'running' }, '', ''), play('full', data[0], data[1], '', null)];", [ran, DONE])
+    assert out[0][-1] == "current:취약점 조치 진행 중입니다." and out[1][-1] == "done:마무리 완료"
+
+
+@needs_node
+def test_a_remediation_that_never_started_is_not_done_in_any_order(tmp_path):
+    begin, st = _j("graph_node", node="remediation"), {**DONE, "remediation": {"status": "skipped", "reason": "not_ready"}}
+    live = _n("remediation", remediation={"status": "skipped", "reason": "not_ready"})
+    orders = [[begin, SKIP, _n("remediation")], [live, begin, SKIP], [begin, live], [begin, _n("remediation")]]
+    out = _run(tmp_path, RAIL + "return data[0].map((e) => play('full', e, data[1], '', remNow(data[1], null), true));", [[FULL + o for o in orders], st])
+    for lines in out:
+        assert lines[-1] == "skipped:취약점 조치 하지 않음" and sum("취약점" in x for x in lines) == 1
+    cards = _run(tmp_path, "return data.map(([s, m]) => resultOf({ run_id: 'r', flow: 'full', files: ['result.zip'], ...s }, null, m).notes);",
+                 [[st, None], [DONE, {"notRun": True}], [DONE, {"notRun": False}], [{**st, "exit_code": 3, "success": False}, {"notRun": True}]])
+    assert cards == [["이번 실행에서는 취약점 조치를 시작하지 않았습니다."]] * 2 + [[], []]
+    # a remediation-only run that could not start ends as a refusal, not as a skipped step
+    out = _run(tmp_path, RAIL + "return play('remediation', data, { state: 'finished', exit_code: 3 }, '', '', true);",
+               [_n("intake"), begin, SKIP, _n("remediation", aborted="remediation not ready"), _n("finalize")])
+    assert out[1] == "refused:취약점 조치 단계에서 멈췄습니다."
+
+
+@needs_node
+def test_a_step_that_was_going_when_the_run_ended_is_cut(tmp_path):
+    js = RAIL + "return data[1].map(([st, end]) => play('full', data[0], st, '', '', end));"
+    fin, gone = {"state": "finished", "exit_code": 137}, {"state": "unknown"}
+    out = _run(tmp_path, js, [START[:1], [[{"state": "running"}, False], [fin, False], [fin, True], [gone, True],
+                                          [{"state": "missing"}, True], [{**gone, "stop_requested": True}, True]]])
+    cut = ["done:접수 완료", "stopped:분석 단계에서 끊겼습니다."]
+    # until the server has sent everything the step is only left out: a good run being replayed must not flash as cut
+    assert out == [["done:접수 완료", "current:분석 진행 중입니다."], ["done:접수 완료"], cut, cut, cut,
+                   ["done:접수 완료", "stopped:중단 요청으로 멈췄습니다."]]
+    # the page was opened after the kill, so it never saw a step going: with nothing recorded it is the first step
+    js = RAIL + """return data.map((e) => { const r = newRail('full'); railStatus(r, { state: 'unknown' });
+      for (const [k, d] of e) { if (k === 'node') railNode(r, d); else railJournal(r, d); } r.ended = true; return stepLines(r, '', ''); });"""
+    assert [[f"{s['state']}:{s['text']}" for s in x] for x in _run(tmp_path, js, [[], START[:1]])] == [["stopped:접수 단계에서 끊겼습니다."], cut]
+    out = _run(tmp_path, "return data.map((m) => resultOf({ run_id: 'r', state: 'unknown' }, null, m).why);", [{"restarted": True}, {"restarted": False}])
+    assert out[0] == "서버가 다시 시작되어 실행이 끊겼습니다. 프로젝트를 다시 올려 주세요." and "다시 올려" not in out[1]
 
 
 @needs_node
@@ -327,6 +411,38 @@ def test_framework_line_once_at_its_step(tmp_path):
                    "Example 프로젝트로 확인되어 '사내 규정으로 전환' 방법으로 진행했습니다.", ""]
     names = _run(tmp_path, "return data.map(fwFull);", ["Example", "Example Framework", "가나 프레임워크", "", None])
     assert names == ["Example 프레임워크", "Example Framework", "가나 프레임워크", "사내 프레임워크", "사내 프레임워크"]
+
+
+@needs_node
+def test_the_framework_line_says_what_really_happened(tmp_path):
+    fw = {"name": "Example Framework", "scope": "jdk-jakarta"}
+    end = {"state": "finished", "flow": "full", "exit_code": 3, "success": False, "framework": fw}
+    up = lambda state, **k: {**end, "upgrade": {"state": state, "ended": "aborted", **k}}
+    keep = "Example 프레임워크는 올리지 않았습니다."
+    cases = [
+        (up("unavailable"), "Example 프레임워크 업그레이드를 진행할 수 없어 실행을 멈췄습니다. 이유는 보고서에 있습니다."),
+        # the full reason is on the card, so the line has only the head
+        ({**up("failed"), "abort_reason_ko": "버전을 찾지 못했습니다."}, "Example 프레임워크를 올리지 못해 실행을 멈췄습니다."),
+        (up("not_applied"), keep + " 업그레이드 단계 전에 실행이 멈췄습니다. 멈춘 이유는 보고서에 있습니다. 프레임워크 버전은 그대로입니다."),
+        (up("not_applied", ended="user_stop"), keep + " 업그레이드 단계 전에 실행을 중단했습니다. 프레임워크 버전은 그대로입니다."),
+        ({**up("planned", ended="interrupted"), "state": "unknown"}, keep + " 업그레이드 단계 전에 실행이 끊겼습니다. 결과 보고서가 없습니다. 프레임워크 버전은 그대로입니다."),
+        (up("skipped", reason="nothing to upgrade", converted=True), keep + " 이미 Spring Boot를 지원하는 버전이고 Spring Boot 방식이라 올릴 것이 없었습니다. JDK 21, Jakarta만 적용했습니다."),
+        (end, "Example 프레임워크는 JDK 21, Jakarta만 적용합니다."),
+        ({**end, "conversion_skipped": {"reason": "nothing to carry", "chosen": True}}, "사내 규정으로 전환을 선택했지만 전환하지 않았습니다."),
+        ({**end, "exit_code": 0, "success": True, "conversion_skipped": {"reason": "nothing to carry", "chosen": True}},
+         "사내 규정으로 전환을 선택했지만 전환하지 않았습니다. 이 프로젝트에는 옮길 자바 소스와 화면 파일이 없어 전환하지 않았습니다. 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법으로 진행했습니다.")]
+    js = "return data.map(([s]) => ['', 'upgrade', 'reduced', 'convert'].map((c) => fwLine(s, c, 'Example')));"
+    for (_, want), got in zip(cases, _run(tmp_path, js, [[s] for s, _ in cases]), strict=True):
+        assert got == [want] * 4, want
+    good = {**end, "exit_code": 0, "success": True}
+    did = lambda way: f"Example Framework 프로젝트로 확인되어 '{way}' 방법으로 진행했습니다."
+    done = [({**good, "upgrade": {"state": "upgraded"}}, "upgrade", did("프레임워크 업그레이드")), (good, "reduced", did("JDK 21, Jakarta만 적용")),
+            ({**end, "exit_code": 2, "conversion_complete": True}, "reduced", did("JDK 21, Jakarta만 적용"))]
+    assert _run(tmp_path, "return data.map(([s, c]) => [fwLine(s, '', ''), fwLine(s, c, '')]);", [list(d[:2]) for d in done]) == [[d[2], ""] for d in done]
+    # nothing in the past tense while the run goes on, and nothing about a run the server no longer has
+    live = _run(tmp_path, "return data.map((s) => ['', 'upgrade', 'convert'].map((c) => fwLine({ ...s, state: 'running' }, c, '')));", [s for s, _ in cases])
+    assert not re.search("(했|았|었|췄)습니다", json.dumps(live, ensure_ascii=False))
+    assert _run(tmp_path, "return fwLine(data, '', '');", {**up("planned"), "state": "missing"}) == ""
 
 
 @needs_node

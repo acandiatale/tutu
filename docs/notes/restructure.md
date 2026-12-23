@@ -256,6 +256,11 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   "stopped after the plan" on the page. The Korean reason is ONE sentence because the page's rail shows the first
   sentence only. Open: a project whose as-is build packaged nothing from outside has no outside entry and still goes
   on hollow.
+  (12) v2.1z-fg, the review of that evening: the listing kept ONE row per path, so a file two modules packaged had
+  one owner, the other module lost it under an "all equal" report, and a bundled jar's entries counted as the
+  bundler's. Rows are per module now and a nested jar's entries belong to the module that built it. (10) no longer
+  keeps a move that loses a descriptor or a file `web.xml` names, and counts per kind; (11) stops only where going
+  on would lose the files (`folders_keep_working`). Before changing it: ask who ELSE packaged the file.
 
 ### The library behind a `web.xml` registration is found, and the migrated application must serve its pages in every container the artifact claims to run in (2026-12-03, v2.1z-dd).
 - **The library behind a `web.xml` registration is found, and the migrated application must serve its pages

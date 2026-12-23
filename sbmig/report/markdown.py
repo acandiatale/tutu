@@ -4453,16 +4453,27 @@ def _bundled_wired(r: RunReport) -> dict[str, str]:
     return out
 
 
+# 웹 애플리케이션의 라이브러리로 쓰이지 않아 남긴 jar의 이유 코드. sbmig/restructure/jar_cleanup.py의 값과 같다
+_KEPT_ELSEWHERE, _KEPT_UNPACKAGED = "packaged-elsewhere", "not-packaged"
+_KEPT_ONLY_COPY, _KEPT_PROJECT_REPO, _KEPT_NOT_ASKED = "only-copy", "project-repository", "repository-not-asked"
+
+
 def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
     """``## Bundled jars (declared by no pom)`` 섹션을 만든다.
     ``profile.bundled_jars``의 jar마다 경로, 좌표, 패키지 수, 코드에서 쓰는지, 연결 scope를 한 줄로 담는다.
     최종 빌드 뒤에 지운 jar는 상태 칸에 지웠다는 것과 대신 쓰는 라이브러리를 적는다.
+    라이브러리가 아닌 용도로 쓰일 수 있어 남긴 jar는 상태 칸에 그 이유를 적는다.
     없으면 빈 목록을 반환한다."""
     from .removed_jars import coordinates, removed_rows, row_for
     jars = list(getattr(getattr(r, "profile", None), "bundled_jars", None) or [])
     if not jars:
         return []
     gone = removed_rows(r)
+    # 지운 파일이 없는 실행("nothing")의 기록에도 남긴 이유가 있어서 기록을 바로 읽는다
+    cleanup = getattr(r, "removed_jars", None)
+    kept = [x for x in (cleanup.get("kept") if isinstance(cleanup, dict) else None) or []
+            if isinstance(x, dict) and x.get("why") in (_KEPT_ELSEWHERE, _KEPT_UNPACKAGED, _KEPT_ONLY_COPY,
+                                                                _KEPT_PROJECT_REPO, _KEPT_NOT_ASKED)]
     wired = _bundled_wired(r)
     # 프레임워크 프로젝트는 부모 체인을 바꾸지 않는다. 그래서 "목표" 체인이 아니라 프로젝트의 부모 체인이라고 쓴다
     reduced = run_scope(r) is not None
@@ -4509,6 +4520,14 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
         row = row_for(gone, j.path)
         if row is not None:
             status = tr(lang, "removed, now {lib} from the repository", lib=md_cell_span(coordinates(row), 200))
+        elif (stays := row_for(kept, j.path)) is not None:
+            status = (tr(lang, "kept, the result packages it outside the library folder") if stays["why"] == _KEPT_ELSEWHERE
+                      else tr(lang, "kept, no repository other machines can reach has it") if stays["why"] == _KEPT_ONLY_COPY
+                      else tr(lang, "kept, part of a Maven repository folder inside the project")
+                      if stays["why"] == _KEPT_PROJECT_REPO
+                      else tr(lang, "kept, the repositories could not be asked whether they have it")
+                      if stays["why"] == _KEPT_NOT_ASKED
+                      else tr(lang, "kept, not part of the packaged result"))
         L.append(f"| `{_cell(j.path, 200)}` | {coords} | {len(j.provides or [])} | {used} | {wired_cell} | {status} |")
     L.append("")
     return L

@@ -104,6 +104,20 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   only in the declaring module's pom, and artifacts no removed file needed must keep their library lists.
   Before changing it: a file a pom names, a file served from the web root, a file whose put-back is impossible
   and a library resolved only for tests never go. `docs/INTERFACES.md` "v2.1z-ex".
+  **The review of the same evening (2026-12-23, v2.1z-fg)** ran it on projects that use a jar in another way and
+  lost three: a jar the program loads by path (`src/main/resources/…`, a `WEB-INF` folder other than `lib`), a jar
+  in an EAR's `lib/`, a jar a distribution ZIP or a start script takes. The step had asked "does the build resolve
+  this library?" and never "what was this file for?", and its guard compared deployables only. Now a file is a
+  candidate only as a library of a web application (`packaged-elsewhere`, `not-packaged` keep the others, before
+  any build), and the guard compares every artifact. Before changing it: a step that deletes asks what the file
+  was for, and its check reads everything the build made, not only the artifact the step is about.
+  The regression reviewer then built the delivered tree with a local repository that had never seen the
+  artifacts, and two more files were gone: a jar in a `file://${project.basedir}/repo` folder, and a vendor jar
+  installed by hand. "The repository has it" had been read from the local repository, which the run itself had
+  filled from those very files, so the confirming build proved nothing. Now the origin is read from Maven's
+  `_remote.repositories`, and without a remote origin the remote repositories are asked (`only-copy`,
+  `project-repository`, `repository-not-asked` keep the file). Before changing it: a build on the machine that
+  ran sbmig is no proof for another machine; prove a deletion with a local repository that never saw the file.
 
 ### A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15, v2.1z-ee).
 - **A project whose web.xml runs Struts 1 is refused also without Struts code of its own (2026-12-15,

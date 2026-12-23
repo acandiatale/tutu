@@ -428,6 +428,15 @@ def _event_time(kind: str, data: Any) -> float | None:
     return None
 
 
+def _accepted_time(at: Any) -> float | None:
+    # 접수 기록의 accepted_at(UTC)을 epoch 초로 바꾼다. 읽을 수 없으면 None이다
+    try:
+        t = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def _resolve_max_parallel(value: int | str | None, mode: str) -> int:
     """동시에 실행할 Job 수를 정한다. 인자가 있으면 인자를, 없으면 ``SBMIG_JOB_MAX_PARALLEL``을 쓴다.
     1 이상의 정수가 아니면 WARNING을 남기고 1을 쓴다.
@@ -1596,6 +1605,8 @@ class RunManager:
                   request=rec, control=cs, recover=mode, action=action, flow=rec.flow or FLOW_FULL,
                   upload=rec.upload_name or rec.upload, project=rec.project or None,
                   framework_mode=rec.framework_mode or "")
+        # 올린 시각은 접수 기록의 시각이다. 서버를 다시 시작한 시각이 아니다
+        run.started = _accepted_time(rec.accepted_at) or _accepted_time(cs.accepted_at) or run.started
         if action:                             # 재개 시도의 Job 이름은 시도 번호로 처음부터 정해진다
             run.job_name = cs.job or resume_job_name(run.run_id, run.attempt)
         elif cs.state != RunState.QUEUED.value:

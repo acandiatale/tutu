@@ -71,6 +71,8 @@ class World:
         self.parents: dict[str, str] = {}
         self.files: list[jc.JarFile] = []
         self.tree = ""
+        self.repositories = jc.FileRepositories()
+        self.remote, self.questions = False, []                    # what a remote repository answers, what it was asked
 
     def pom(self, rel: str, text: str, key: str, parent: str = "") -> World:
         write(self.root / rel, text)
@@ -79,10 +81,16 @@ class World:
             self.parents[rel] = parent
         return self
 
-    def publish(self, ga: str = GA, version: str = "2.0", data: bytes | None = None) -> bytes:
+    def publish(self, ga: str = GA, version: str = "2.0", data: bytes | None = None, origin: str | None = "central",
+                classifier: str = "") -> bytes:
+        """A jar in the local repository; `origin`: the repository id Maven noted beside it, None = no note."""
         g, a = ga.split(":")
         data = data if data is not None else jar_bytes(ga, version)
-        write(self.repo / g.replace(".", "/") / a / version / f"{a}-{version}.jar", data)
+        name = f"{a}-{version}" + (f"-{classifier}" if classifier else "") + ".jar"
+        folder = self.repo / g.replace(".", "/") / a / version
+        write(folder / name, data)
+        if origin is not None:
+            write(folder / "_remote.repositories", f"#NOTE\n#Wed Dec 23\n{name}>{origin}=\n{name[:-4]}.pom>{origin}=\n")
         return data
 
     def bundle(self, path: str, data: bytes, ga: str = GA, version: str = "1.0", upload: str | None = None,
@@ -117,7 +125,11 @@ class World:
     def plan(self) -> jc.Plan:
         return jc.plan(self.files, [], root=self.root, libs=jc.module_libs(parse_tree(self.tree), self.keys),
                        artifacts=self.artifacts(), chain_of=self.chain, local=self.local, bundled=self.bundled,
-                       copies=self.copies())
+                       copies=self.copies(), repositories=self.repositories, ask=self.asked)
+
+    def asked(self, lib: jc.Lib) -> str:
+        self.questions.append(f"{lib.ga}:{lib.version}")
+        return self.remote if isinstance(self.remote, str) else "found" if self.remote else "absent"
 
     def copies(self) -> list[jc.Copy]:
         dirs = {posixpath.dirname(p) for p in self.keys}
@@ -186,6 +198,139 @@ def test_a_web_folder_is_known_by_its_web_inf(world):
     assert "web" in jc.web_roots(world.root, [], ["web/WEB-INF/web.xml", "docs/readme.txt"])
 
 
+REPO_JAR = "order/repo/org/example/pub-text/1.0/pub-text-1.0.jar"
+
+
+def repo_pom(url: str, tag: str = "repository", rid: str = "project-repo", more: str = "") -> str:
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0">{more}'
+            f"<{tag[:-1]}ies><{tag}><id>{rid}</id><url>{url}</url></{tag}></{tag[:-1]}ies></project>")
+
+
+@pytest.mark.parametrize("url, folder", [
+    ("file://${project.basedir}/repo", "order/repo"),
+    ("file:///${basedir}/repo/", "order/repo"),
+    ("file:${pom.basedir}/../shared/repo", "shared/repo"),
+    ("FILE://${project.basedir}\\repo", "order/repo"),
+    ("${project.baseUri}/my%20repo", "order/my repo"),
+    ("file:repo", "order/repo"),
+    ("file://./repo", "order/repo"),
+    ("file://../repo", "repo"),
+    ("${where}/repo", "order/libs/repo"),
+])
+def test_the_folder_of_a_file_repository_is_read_from_its_url(url, folder):
+    more = "<properties><where>file://${project.basedir}/libs</where></properties>"
+    got = jc.file_repositories([("order/pom.xml", repo_pom(url, more=more))])
+    assert (got.folders, got.ids, got.named) == ({folder}, {"project-repo"}, True)
+    assert got.holds(f"{folder}/any/name.jar") and not got.holds(LIB + "pub-text-1.0.jar")
+
+
+@pytest.mark.parametrize("url", ["file:///opt/repo", "file://${user.dir}/repo", "${company.repo}", "file:C:\\r\\${x}"])
+def test_an_unresolved_address_keeps_what_lies_as_a_repository(url):
+    got = jc.file_repositories([("pom.xml", repo_pom(url))])
+    assert got.named and got.ids == {"project-repo"}
+    assert got.holds(REPO_JAR) and got.holds("r/g/a/1.0-SNAPSHOT/a-1.0-20261201.101010-1.jar")
+    assert got.holds("r/g/a/1.0/a-1.0-jdk15.jar")
+    assert not got.holds(LIB + "pub-text-1.0.jar") and not got.holds("g/a/2.0/a-1.0.jar") and not got.holds("")
+
+
+def test_repositories_of_profiles_plugins_and_inherited_poms_count():
+    prof = f"<project><profiles><profile>{repo_pom('file:repo').split('<project xmlns=')[1].split('>', 1)[1]}"
+    prof = prof.replace("</project>", "</profile></profiles></project>")
+    assert jc.file_repositories([("pom.xml", prof)]).folders == {"repo"}
+    assert jc.file_repositories([("pom.xml", repo_pom("file:repo", "pluginRepository"))]).folders == {"repo"}
+    # the parent's ${project.basedir} is the child's folder in the child: the layout answers there
+    assert jc.file_repositories([("pom.xml", repo_pom("file://${project.basedir}/repo"))]).holds(REPO_JAR)
+    # a value two poms write differently is not guessed; a pom that cannot be read may name anything
+    two = [("a/pom.xml", "<project><properties><d>x</d></properties></project>"),
+           ("b/pom.xml", "<project><properties><d>y</d></properties></project>"), ("c/pom.xml", repo_pom("file:${d}"))]
+    assert jc.file_repositories(two).folders == set() and jc.file_repositories(two).holds(REPO_JAR)
+    assert jc.file_repositories([("pom.xml", "<project><repo")]).holds(REPO_JAR)
+
+
+@pytest.mark.parametrize("url", ["https://nexus.example.invalid/repo", "http://${host}/repo"])
+def test_a_remote_repository_of_a_pom_protects_nothing(url):
+    got = jc.file_repositories([("pom.xml", repo_pom(url))])
+    assert got == jc.FileRepositories() and not got.holds(REPO_JAR)
+
+
+@pytest.mark.parametrize("path, upload, source, why", [
+    (REPO_JAR, None, "pom_properties", "project-repository"),
+    (REPO_JAR, None, "unknown", "project-repository"),                            # also without coordinates
+    ("app-back/keep/pub-text-1.0.jar", REPO_JAR, "pom_properties", "project-repository"),
+    (LIB + "pub-text-1.0.jar", None, "pom_properties", ""),
+])
+def test_a_file_of_a_repository_folder_is_never_a_candidate(world, path, upload, source, why):
+    world.pom("pom.xml", pom("app"), "com.example:app")
+    f = world.bundle(path, jar_bytes(), upload=upload, source=source)
+    repos = jc.file_repositories([("order/pom.xml", repo_pom("file://${project.basedir}/repo"))])
+    assert jc.never_reason(f, system=set(), pom_texts=[], roots=set(), restorable=True, repositories=repos) == why
+    assert jc.kept_row(f, "project-repository").get("upload_path") == upload
+
+
+@pytest.mark.parametrize("path", [".mvn/wrapper/maven-wrapper.jar", "svc/.mvn/x.jar", "gradle/wrapper/gradle-wrapper.jar",
+                                  "svc/gradle/wrapper/gradle-wrapper.jar"])
+def test_the_jar_of_a_build_tool_wrapper_is_no_candidate(world, path):
+    write(world.root / path, jar_bytes())
+    j = JarCoordinate(path=path, sha1=hashlib.sha1(jar_bytes()).hexdigest(), group_id="org.example",
+                      artifact_id="pub-text", version="1.0", source="pom_properties")
+    assert jc.find_files(world.root, [path], [j], lambda _r, listed: listed, {""}) == []
+
+
+# ------------------------------------------------------------------------------------------------ the only copy
+@pytest.mark.parametrize("origin, ids, asked", [
+    ("central", set(), False),
+    ("company-mirror", {"project-repo"}, False),       # the company shape: the id is the one of the settings mirror
+    ("", set(), True),                                 # mvn install:install-file
+    ("project-repo", {"project-repo"}, True),
+    ("project\\ repo", {"project repo"}, True),        # a properties file escapes the blank
+    (None, set(), True),                               # no note at all
+])
+def test_a_library_of_no_known_remote_origin_is_asked_for(world, origin, ids, asked):
+    single(world, scope="")
+    world.publish(origin=origin)
+    if origin is None:
+        (world.repo / "org/example/pub/pub-text/2.0/_remote.repositories").unlink()
+    world.repositories.ids = ids
+    p = world.plan()
+    assert [k["why"] for k in p.kept] == (["only-copy"] if asked else [])
+    assert world.questions == ([f"{GA}:2.0"] if asked else []) and bool(p.rows) is not asked
+    if asked:
+        for state in ("unreadable", "anything else"):
+            world.remote = state                        # no answer is not "no repository has it"
+            assert [k["why"] for k in world.plan().kept] == ["repository-not-asked"]
+    world.remote = True                                 # another machine can fetch it: removable as before
+    assert len(world.plan().rows) == 1
+
+
+@pytest.mark.parametrize("path, origin, why", [
+    ("repo/org/example/pub/pub-text/1.0/pub-text-1.0.jar", "central", "project-repository"),
+    (LIB + "pub-text-1.0.jar", "central", ""), (LIB + "pub-text-1.0.jar", "project-repo", "repository-not-asked"),
+    (LIB + "pub-text-1.0.jar", "", "repository-not-asked")])
+def test_a_plan_without_the_answers_of_the_step_errs_on_the_side_of_the_file(world, path, origin, why):
+    single(world, scope="")                                         # the poms are read, nobody can be asked
+    world.publish(origin=origin)
+    world.files.clear()
+    world.bundle(path, jar_bytes(version="1.0"))
+    text = (world.root / "pom.xml").read_text().replace("<dependencies>", "<repositories><repository><id>project-repo</id>"
+                                                        "<url>file:repo</url></repository></repositories><dependencies>", 1)
+    write(world.root / "pom.xml", text)
+    p = jc.plan(world.files, [], root=world.root, libs=jc.module_libs(parse_tree(world.tree), world.keys),
+                artifacts=world.artifacts(), chain_of=world.chain, local=world.local, bundled=world.bundled,
+                copies=world.copies())
+    assert [k["why"] for k in p.kept] == ([why] if why else []) and len(p.rows) == (0 if why else 1)
+
+
+def test_the_origin_is_read_for_the_file_the_build_takes(world):
+    folder = world.repo / "org/example/pub/pub-text"
+    write(folder / "1.0-SNAPSHOT/_remote.repositories",
+          "pub-text-1.0-20261201.101010-3.jar>nexus=\r\npub-text-1.0-SNAPSHOT.jar>=\r\npub-text-1.0-SNAPSHOT.pom>other=\r\n")
+    write(folder / "2.0/_remote.repositories", "pub-text-2.0.jar>=\npub-text-2.0-jdk15.jar>nexus=\npub-text-2.0.pom>central=\n")
+    got = {(v, c): world.local.origins(jc.Lib(GA, v, "compile", c)) for v, c in
+           (("1.0-SNAPSHOT", ""), ("1.0-20261201.101010-3", ""), ("2.0", ""), ("2.0", "jdk15"), ("3.0", ""), ("../2.0", ""))}
+    assert got == {("1.0-SNAPSHOT", ""): {"nexus", ""}, ("1.0-20261201.101010-3", ""): {"nexus", ""}, ("2.0", ""): {""},
+                   ("2.0", "jdk15"): {"nexus"}, ("3.0", ""): set(), ("../2.0", ""): set()}
+
+
 # ------------------------------------------------------------------------------------------------ S5 decision
 def test_a_compile_library_replaces_the_file_without_an_edit(world):
     single(world, scope="")
@@ -207,6 +352,7 @@ def test_what_the_build_does_not_take_is_kept(world, tree):
 
 
 def test_a_classifier_matches_only_the_same_classifier(world):
+    world.remote = True
     single(world, scope="")
     data = jar_bytes(body="jdk15")
     world.files.clear()
@@ -223,12 +369,79 @@ def test_a_module_of_the_project_is_not_a_repository_library(world):
     assert [k["why"] for k in world.plan().kept] == ["not-resolved"]
 
 
-def test_a_lib_folder_nothing_packaged_needs_only_a_module_that_resolves_it(world):
-    single(world)                                      # the WAR holds another file's copy, not this one's
-    world.files.clear()
-    world.bundle("lib/pub-text-1.1.jar", jar_bytes(version="1.1"), version="1.1")
+# ------------------------------------------------------------------------------------------------ used in another way
+WAR = "target/app-1.war"
+
+
+def put(w: World, path: str, inner: str, art: str = WAR, *, upload: str | None = None) -> None:
+    """One WAR module that resolves the library; the file at `path` is in `art` at `inner` ("" = nothing packages it)."""
+    single(w, scope="")
+    w.files.clear()
+    (w.root / LIB / "pub-text-1.0.jar").unlink()
+    old = jar_bytes()
+    w.bundle(path, old, upload=upload)
+    zipped(w.root / WAR, {"WEB-INF/web.xml": b"x"})
+    if inner:
+        zipped(w.root / art, {"WEB-INF/web.xml": b"x", inner: old} if art == WAR else {inner: old})
+
+
+@pytest.mark.parametrize("path, inner, art, why", [
+    ("src/main/resources/plugins/pub-text-1.0.jar", "WEB-INF/classes/plugins/pub-text-1.0.jar", WAR, "packaged-elsewhere"),
+    ("src/main/webapp/WEB-INF/agent/pub-text-1.0.jar", "WEB-INF/agent/pub-text-1.0.jar", WAR, "packaged-elsewhere"),
+    (LIB + "ext/pub-text-1.0.jar", "WEB-INF/lib/ext/pub-text-1.0.jar", WAR, "packaged-elsewhere"),
+    ("tools/lib/pub-text-1.0.jar", "tools/lib/pub-text-1.0.jar", "target/app-tools.zip", "packaged-elsewhere"),
+    (LIB + "pub-text-1.0.jar", "app/WEB-INF/lib/pub-text-1.0.jar", "target/app-dist.zip", "packaged-elsewhere"),
+    ("src/main/resources/x/pub-text-1.0.jar", "x/pub-text-1.0.jar", "target/app-1-plain.jar", "packaged-elsewhere"),
+    ("lib/pub-text-1.0.jar", "", "", "not-packaged"),
+    ("src/main/webapp/WEB-INF/agent/pub-text-1.0.jar", "", "", "not-packaged"),
+    ("dev/pub-text-1.0.jar", "WEB-INF/lib/pub-text-1.0.jar", WAR, ""),                      # a build step copies it there
+    ("dev/pub-text-1.0.jar", "WEB-INF/lib-provided/pub-text-1.0.jar", WAR, ""),
+    (LIB + "pub-text-1.0.jar", "", "", ""),
+])
+def test_only_a_file_used_as_a_library_of_the_application_may_go(world, path, inner, art, why):
+    put(world, path, inner, art)
     p = world.plan()
-    assert [(r.needs, r.edits) for r in p.rows] == [([], ())]          # provided is enough: rule 4
+    assert [(k["path"], k["why"]) for k in p.kept] == ([(path, why)] if why else [])
+    assert [r.needs for r in p.rows] == ([] if why else [[WAR]])
+
+
+def test_a_moved_file_is_judged_by_the_place_it_was_uploaded_to(world):
+    put(world, "carried/pub-text-1.0.jar", "", upload="WebContent/WEB-INF/lib/pub-text-1.0.jar")
+    assert len(world.plan().rows) == 1
+
+
+def test_a_moved_file_that_stays_is_recorded_with_its_uploaded_place(world):
+    put(world, "app-back/lib/pub-text-1.0.jar", "", upload="tools/lib/pub-text-1.0.jar")
+    assert world.plan().kept == [{"path": "app-back/lib/pub-text-1.0.jar", "ga": GA, "why": "not-packaged",
+                                  "upload_path": "tools/lib/pub-text-1.0.jar"}]
+
+
+def test_a_library_that_is_also_in_a_distribution_stays(world):
+    single(world, scope="")
+    zipped(world.root / "target/app-dist.zip", {"lib/pub-text-1.0.jar": jar_bytes()})
+    assert [k["why"] for k in world.plan().kept] == ["packaged-elsewhere"]
+
+
+def test_a_script_folder_with_the_same_bytes_as_the_web_library_stays(world):
+    f = single(world, scope="")                                 # the copy in the WAR is the one of WEB-INF/lib
+    world.bundle("tools/lib/pub-text-1.0.jar", jar_bytes())
+    p = world.plan()
+    assert [r.file.path for r in p.rows] == [f.path]
+    assert [(k["path"], k["why"]) for k in p.kept] == [("tools/lib/pub-text-1.0.jar", "not-packaged")]
+
+
+@pytest.mark.parametrize("scope", ["", "provided"])
+def test_a_jar_in_the_lib_folder_of_an_ear_stays(world, scope):
+    world.pom("web/pom.xml", pom("web", dep(scope=scope)), "com.example:web")
+    world.pom("ear/pom.xml", pom("ear", packaging="ear"), "com.example:ear")
+    lib = world.publish()
+    world.bundle("ear/src/main/application/lib/pub-text-1.0.jar", jar_bytes())
+    where = "WEB-INF/lib-provided/" if scope else "WEB-INF/lib/"
+    inner = zipped(world.root / "web/target/web-1.war", {f"{where}pub-text-2.0.jar": lib}).read_bytes()
+    zipped(world.root / "ear/target/ear-1.ear", {"web.war": inner, "lib/pub-text-1.0.jar": jar_bytes()})
+    world.tree = f"com.example:web:war:1\n\\- {GA}:jar:2.0:{scope or 'compile'}\ncom.example:ear:ear:1\n"
+    p = world.plan()
+    assert p.rows == [] and [k["why"] for k in p.kept] == ["packaged-elsewhere"]
 
 
 def split(w: World, back_scope: str) -> None:
@@ -397,7 +610,7 @@ def test_a_transitive_library_a_management_entry_makes_provided_stays(world):
 
 def test_files_that_share_an_edit_go_back_together(world):
     f = single(world)
-    world.bundle("lib/pub-text-1.0.jar", (world.root / f.path).read_bytes())
+    world.bundle("old/WEB-INF/lib/pub-text-1.0.jar", (world.root / f.path).read_bytes())
     p = world.plan()
     assert len(p.rows) == 2 and p.rows[0].edits == p.rows[1].edits
     assert len(jc.with_shared_edits([p.rows[0]], p.rows)) == 2
@@ -428,6 +641,7 @@ def test_a_file_goes_only_when_it_is_the_plain_artifact(world, name, source, own
 
 
 def test_a_classifier_jar_is_compared_with_the_classifier_jar(world):
+    world.remote = True
     single(world, scope="")
     world.files.clear()
     data = jar_bytes(body="jdk15")
@@ -535,6 +749,58 @@ def test_a_changed_artifact_takes_the_scope_edits_back(world):
     zipped(world.root / "admin/target/admin-1.war", {"WEB-INF/lib/pub-text-1.0.jar": jar_bytes(),
                                                      "WEB-INF/lib/z.jar": b"x"})
     assert guard(world, [p.rows[0], edited], before)[1] == [edited.file.path]
+
+
+OLD, NEW = {"WEB-INF/lib/pub-text-1.0.jar": "1.0"}, {"WEB-INF/lib/pub-text-2.0.jar": "2.0"}
+OTHER = {"lib/other.jar": "other"}
+
+
+@pytest.mark.parametrize("art, had, has, back", [
+    ("target/app-tools.zip", OTHER, {}, True),                        # a jar that is no copy of the removed file
+    ("target/app-tools.zip", OTHER, None, True),                      # the whole archive is gone
+    ("target/app-tools.zip", OTHER, {"lib/other.jar": "changed"}, False),      # a rebuilt jar at the same place
+    ("target/app-tools.zip", {}, None, False),                        # held no jar
+    ("target/app-tools.zip", {}, OTHER, False),                       # nothing was lost
+    ("target/app-1.ear", {"lib/a.jar": "a", "b.jar": "b"}, {"b.jar": "b"}, True),
+    ("target/app-1-plain.jar", {"x/a.jar": "a"}, {}, True),
+    (WAR, {**OLD, "WEB-INF/agent/a.jar": "a"}, NEW, True),            # the WAR the removed file needs
+    (WAR, {**OLD, "WEB-INF/lib/a.jar": "a"}, NEW, True),
+    (WAR, {**OLD, "WEB-INF/lib-provided/a.jar": "a"}, {**NEW, "WEB-INF/lib/a.jar": "a"}, False),   # a lifted scope
+    (WAR, OLD, NEW, False),
+])
+def test_a_jar_lost_in_any_artifact_takes_the_files_back(world, art, had, has, back):
+    f = single(world, scope="")
+    p = world.plan()
+    zipped(world.root / art, {k: v.encode() if v != "1.0" else jar_bytes() for k, v in had.items()})
+    before = world.artifacts()
+    zipped(world.root / WAR, {k: world.publish() for k in NEW})
+    if has is None:
+        (world.root / art).unlink()
+    else:
+        zipped(world.root / art, {k: v.encode() if v != "2.0" else world.publish() for k, v in has.items()})
+    assert guard(world, p.rows, before) == (([art], [f.path]) if back else ([], []))
+
+
+def test_a_library_of_another_version_in_the_library_folder_is_not_lost(world):
+    csv = "org.example.pub:pub-csv"
+    single(world, scope="")
+    p = world.plan()
+    zipped(world.root / WAR, {"WEB-INF/lib/pub-text-1.0.jar": jar_bytes(), "WEB-INF/lib/pub-csv-1.0.jar": jar_bytes(csv)})
+    before = world.artifacts()
+    zipped(world.root / WAR, {"WEB-INF/lib/pub-text-2.0.jar": world.publish(),
+                              "WEB-INF/lib/pub-csv-1.1.jar": jar_bytes(csv, "1.1")})
+    assert guard(world, p.rows, before) == ([], [])
+
+
+def test_an_archive_with_the_build_time_in_its_name_is_the_same_archive(world):
+    single(world, scope="")
+    p = world.plan()
+    zipped(world.root / "target/app-20260101-0900.zip", {"lib/other.jar": b"x"})
+    before = world.artifacts()
+    zipped(world.root / WAR, {k: world.publish() for k in NEW})
+    (world.root / "target/app-20260101-0900.zip").unlink()
+    zipped(world.root / "target/app-20260101-0903.zip", {"lib/other.jar": b"x"})
+    assert guard(world, p.rows, before) == ([], [])
 
 
 # ------------------------------------------------------------------------------------------------ S7 the check

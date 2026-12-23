@@ -1,20 +1,23 @@
 """v2.1z-fc: a module builds from folders outside itself and those files could not be moved into it. The run stops at
 the end of planning (`normalize.on_failure: stop`, the default): one abort reason, no recipe, no restructure, no build,
-no LLM call, no chained remediation. `continue` goes on with the layout as uploaded. A step with nothing to move says
+no LLM call, no chained remediation. `continue` goes on with the layout as uploaded, and so does an ordinary run that keeps
+the project's directories (Spring Boot as-is): its outside folders go on working. A step with nothing to move says
 why in one log line and one journal line and never stops."""
 from __future__ import annotations
 
 import logging
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
 from sbmig.analyze import analyze_project
 from sbmig.core.config import NormalizeConfig
-from sbmig.core.models import LayoutNormalization
+from sbmig.core.models import LayoutNormalization, Phase, StepKind
 from sbmig.loop import normalize_step
+from sbmig.plan import build_plan
 from sbmig.report.guide_ko import check_items, render_guide_ko
 from sbmig.report.i18n import tr_line
 from sbmig.report.markdown import FLAG_HELP, flag_help
@@ -22,7 +25,7 @@ from sbmig.restructure import normalize as nz
 
 from .fakes import (FakeBuildRunner, FakeFixer, FakeRestructurer, FakeReviewer, FakeRewriteRunner, journal_events,
                     ok_build)
-from .test_normalize_layout import Packager, _layout, _pom, _ws
+from .test_normalize_layout import Packager, _layout, _pom, _ws, _zip
 from .test_orchestrator import make_orch
 
 EXTRA = '\n              <jar destfile="${project.build.directory}/extra.jar" basedir="${DIR_DEV}/config"/>'
@@ -44,10 +47,10 @@ class Parts:
                 len(self.reviewer.calls), len(self.fixer.script_calls)]
 
 
-def _go(cfg, ws, packager=None):
+def _go(cfg, ws, packager=None, **kw):
     p = Parts(ws)
     orch = make_orch(cfg, ws, build=p.build, rewrite=p.rewrite, restructurer=p.restructurer, reviewer=p.reviewer,
-                     fixer=p.fixer, asis_packager=packager or Packager(), analyzer=analyze_project)
+                     fixer=p.fixer, asis_packager=packager or Packager(), analyzer=analyze_project, **kw)
     return orch, orch.run(), p
 
 
@@ -146,12 +149,104 @@ def test_an_interrupt_is_no_stop(cfg, tmp_path):
     assert not [e for e in journal_events(ws) if e["event"] == "abort" and "folders outside" in e["reason"]]
 
 
+# ----------------------------------------------------------------------------------------------------- when it goes on
+BOOT_PLUGIN = ("<plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId>"
+               "</plugin>")
+SHARED = "<resources><resource><directory>../conf</directory></resource></resources>"
+
+
+def _boot_reactor(shared: tuple[str, ...]) -> dict[str, str]:
+    """Two Spring Boot applications; the modules in `shared` take `conf/app.properties` from outside themselves."""
+    root = _pom("shop", "pom", "  <parent><groupId>org.springframework.boot</groupId><artifactId>"
+                               "spring-boot-starter-parent</artifactId><version>2.7.18</version></parent>\n"
+                               "  <modules><module>shop-boot</module><module>shop-admin</module></modules>\n")
+    files = {"pom.xml": root, ".gitignore": "target/\n", "conf/app.properties": "a=1"}
+    for m in ("shop-boot", "shop-admin"):
+        files[f"{m}/pom.xml"] = _pom(m, "jar", f"  <build>{SHARED if m in shared else ''}<plugins>{BOOT_PLUGIN}"
+                                               "</plugins></build>\n")
+        name = m.replace("shop-", "").capitalize()
+        files[f"{m}/src/main/java/com/example/{name}.java"] = (
+            "package com.example;\nimport org.springframework.boot.autoconfigure.SpringBootApplication;\n"
+            f"@SpringBootApplication\npublic class {name} {{ }}\n")
+    return files
+
+
+class BootPackager(Packager):
+    """The as-is build of the reactor: each application packs its class and the outside file its pom names."""
+
+    def __call__(self, tree, timeout_s, defines):
+        self.calls.append("boot")
+        for m in ("shop-boot", "shop-admin"):
+            name = m.replace("shop-", "").capitalize()
+            held = {f"BOOT-INF/classes/com/example/{name}.class": name.encode()}
+            if "../conf" in (tree / m / "pom.xml").read_text(encoding="utf-8"):
+                held["BOOT-INF/classes/app.properties"] = (tree / "conf/app.properties").read_bytes()
+            out = tree / m / "target"
+            (out / "classes/com/example").mkdir(parents=True, exist_ok=True)
+            (out / f"classes/com/example/{name}.class").write_bytes(name.encode())
+            (out / f"{m}-1.0.jar").write_bytes(_zip(held))
+        return True, "", ""
+
+
+def test_two_applications_share_a_file_and_the_run_goes_on_with_it(cfg, tmp_path):
+    """The file is moved into neither application; a Boot run keeps the directories, so both go on reading it."""
+    ws = _ws(tmp_path, _boot_reactor(("shop-boot", "shop-admin")))
+    orch, report, parts = _go(cfg, ws, BootPackager(), planner=build_plan)
+    rec = report.layout_normalization
+    assert rec.state == "refused" and rec.why.startswith("two modules build from folders outside themselves")
+    assert orch.abort_reason is None and "aborted" not in report.flags and parts.called()[0] and parts.called()[2]
+    assert report.manual_followups.count(nz.refused_line(rec.module, rec.why)) == 1
+    assert (ws.root / "conf/app.properties").is_file() and "layout_normalize_refused" in _names(ws)
+
+
+def test_an_undone_move_goes_on_when_the_directories_are_kept(cfg, tmp_path):
+    ws = _ws(tmp_path, _boot_reactor(("shop-admin",)))         # the rebuilt jar lacks the file: the fake reads ../conf
+    cfg.normalize.keep_differences = 0
+    orch, report, parts = _go(cfg, ws, BootPackager(), planner=build_plan)
+    rec = report.layout_normalization
+    assert (rec.state, rec.module) == ("undone", "shop-admin"), rec
+    assert orch.abort_reason is None and parts.called()[0] and "layout-not-normalized" in report.flags
+    assert report.manual_followups.count(nz.undone_line("shop-admin", rec.why)) == 1
+    assert flag_help("layout-not-normalized", "en", report) == FLAG_HELP["layout-not-normalized"]
+
+
+def _step(kind, phase):
+    return SimpleNamespace(kind=kind, phase=phase)
+
+
+IN_PLACE = _step(StepKind.MSA_POM, Phase.RESTRUCTURE)
+LAYOUT = _step(StepKind.RESTRUCTURE, Phase.RESTRUCTURE)
+JSP = _step(StepKind.RESTRUCTURE, Phase.TRANSFORM)             # the JSP conversion has the same kind and moves nothing
+
+
+@pytest.mark.parametrize("steps,flags,reduced,chosen,stops", [
+    ([IN_PLACE], [], False, False, False),
+    ([JSP, IN_PLACE], ["sources-outside-reactor"], False, False, False),
+    ([IN_PLACE], ["hollow-reactor"], False, False, True),
+    ([IN_PLACE], ["framework-project"], False, False, True),
+    ([IN_PLACE], [], True, False, True),
+    ([IN_PLACE], [], False, True, True),                       # the person said it is a framework project
+    ([JSP, LAYOUT], [], False, False, True),
+    ([JSP], [], False, False, True),                           # no restructure step found: not known, so it stops
+    ([], [], False, False, True),
+])
+@pytest.mark.parametrize("state", ["undone", "refused"])
+def test_which_runs_stop(cfg, state, steps, flags, reduced, chosen, stops):
+    aborted: list[str] = []
+    orch = SimpleNamespace(cfg=cfg, _normalization=LayoutNormalization(state=state, module="M", why="w"),
+                           plan=SimpleNamespace(steps=steps), reduced_scope=reduced, _framework_mode="reduced",
+                           _framework_mode_chosen=chosen, _abort=lambda report, why: aborted.append(why))
+    line = nz.undone_line("M", "w") if state == "undone" else nz.refused_line("M", "w")
+    report = SimpleNamespace(manual_followups=[line], flags=flags)
+    assert normalize_step.stop_run(orch, report) == (nz.stop_reason("M", "w") if stops else "")
+    assert bool(aborted) is stops and report.manual_followups == ([] if stops else [line])
+
+
 # ----------------------------------------------------------------------------------------------------- nothing to move
 class OwnFolders(Packager):
     """The as-is build of a module with its own sources only."""
 
     def __call__(self, tree, timeout_s, defines):
-        from .test_normalize_layout import _zip
         self.calls.append("own")
         tgt = tree / "WEB/target"
         tgt.mkdir(parents=True, exist_ok=True)
@@ -260,6 +355,5 @@ def test_the_web_status_translates_the_reason():
 
 @pytest.mark.parametrize("state", ["normalized", ""])
 def test_stop_run_ignores_other_states(cfg, state):
-    from types import SimpleNamespace
     orch = SimpleNamespace(cfg=cfg, _normalization=LayoutNormalization(state=state, module="M") if state else None)
     assert normalize_step.stop_run(orch, SimpleNamespace(manual_followups=[])) == ""

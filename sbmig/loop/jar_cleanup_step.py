@@ -37,6 +37,7 @@ FLAG_UNCONFIRMED = "bundled-jars-unconfirmed"
 STATE_NOT_RESTORED = "not-restored"
 FLAG_NOT_RESTORED = "bundled-jars-not-restored"
 ARCHIVES = (".jar", ".war", ".ear", ".zip")
+ASK_SECONDS = 5.0                       # 라이브러리가 원격 저장소에 있는지 물을 때 저장소 하나를 기다리는 시간
 # 기록의 why에 들어가는 문장. 보고서가 한국어로 옮기므로 바꾸면 sbmig/report/i18n.py도 함께 바꾼다
 WHY_TREE = "the libraries the build resolves could not be read from Maven"
 WHY_ARTIFACTS = "the artifacts of the final build could not be read"
@@ -120,6 +121,8 @@ def _write(orch: Any, report: Any, rec: dict[str, Any], step: _Step) -> None:
         orch._flag(FLAG_NOT_RESTORED)
     orch.ws.journal({"event": "bundled_jars_cleanup", "state": rec["state"], "why": rec["why"],
                      "removed": len(rec["removed"]), "kept": len(rec["kept"]), "builds": step.builds,
+                     "only_copies": [{"path": r["path"], "why": r["why"]} for r in rec["kept"]
+                                     if r.get("why") in (jc.ONLY_COPY, jc.NOT_ASKED, jc.PROJECT_REPOSITORY)],
                      **({"not_restored": rec["not_restored"]} if "not_restored" in rec else {})})
     if rec["state"] == "skipped":
         log.warning("jar clean-up skipped, no jar file was removed: %s%s", rec["why"],
@@ -127,6 +130,24 @@ def _write(orch: Any, report: Any, rec: dict[str, Any], step: _Step) -> None:
     log.info("동봉 jar 정리: %s%s, 지움 %d, 남김 %d, 추가 빌드 %d", rec["state"],
              f" ({rec['why']})" if rec["why"] else "", len(rec["removed"]), len(rec["kept"]), step.builds)
     (logs_dir(orch.ws) / RECORD_FILE).write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def _remote_lookup(cfg: Any, root: Path) -> Any:
+    """다른 PC에서도 접근할 수 있는 저장소에만 묻는 조회기를 만든다. 저장소와 자격증명은 다른 기능의 조회기와 같다.
+    로컬 저장소와 ``file:`` 주소는 보지 않는다. 한 번 묻는 시간은 ``ASK_SECONDS``초를 넘지 않고, 잇따라 답하지 않는 저장소에는
+    다시 묻지 않는다."""
+    from sbmig.build.repo_versions import RepositoryLookup
+
+    class RemoteLookup(RepositoryLookup):
+        def _local_dir(self, group_id: str, artifact_id: str) -> None:
+            return None
+
+        def repository_urls(self) -> list[tuple[str, tuple[str, str] | None, str]]:
+            return [x for x in super().repository_urls() if x[0].lower().startswith(("http://", "https://"))]
+
+    lookup = RemoteLookup(cfg, project_root=root)
+    lookup.timeout = min(lookup.timeout, ASK_SECONDS)
+    return lookup
 
 
 class _Step:
@@ -143,6 +164,8 @@ class _Step:
         self.before: list[Any] = []             # 지우기 전 산출물마다 안에 든 jar
         self.bundled: set[str] = set()
         self.local = jc.LocalJars(None)
+        self.repositories = jc.FileRepositories()   # 프로젝트 pom이 file: 주소로 적은 저장소
+        self.lookup: Any = None                     # 원격 저장소 조회기. 물을 라이브러리가 있을 때만 만든다
         self.poms: dict[str, bytes] = {}        # 지우기 전의 pom 바이트
         self.store: Path | None = None          # 지운 파일을 옮겨 두는 실행 폴더 안의 임시 폴더
         self.base = ""
@@ -248,7 +271,8 @@ class _Step:
         self.base = ws.head()
         poms = [p.path for p in parse_poms(ws)[0]]
         tree = ws.glob("*.jar")
-        upload = ws.tree_entries(ws.first_commit())
+        first = ws.first_commit()
+        upload = ws.tree_entries(first)
         committed = ws.tree_entries(self.base)
         by_blob: dict[str, list[str]] = {}
         for p, (_mode, blob) in upload.items():
@@ -265,14 +289,18 @@ class _Step:
         self.copies = jc.tree_copies(self.root, tree, dirs)
         self.bundled = {f.sha256 for f in files}
         system = {d.resolved for d in system_dependencies(ws, parse_poms(ws)[0]) if d.inside and d.resolved}
-        texts = [ws.read(p) for p in ws.pom_files()]
+        texts = {p: ws.read(p) for p in ws.pom_files()}
+        # 모듈을 나누면 pom의 자리가 바뀌므로 올린 pom이 적은 저장소 폴더도 본다
+        uploaded = [(p, ws.file_at(first, p) or "") for p in upload if posixpath.basename(p) == "pom.xml"] if files else []
+        self.repositories = jc.file_repositories([*uploaded, *texts.items()])
         roots = jc.web_roots(self.root, poms, [*upload, *committed])
         out: list[jc.JarFile] = []
         for f in files:
             entry = committed.get(f.path)
             p = self.root / f.path
             restorable = entry is not None and not p.is_symlink() and entry[1] == _blob_sha(p)
-            why = jc.never_reason(f, system=system, pom_texts=texts, roots=roots, restorable=restorable)
+            why = jc.never_reason(f, system=system, pom_texts=texts.values(), roots=roots, restorable=restorable,
+                                  repositories=self.repositories)
             if why:
                 self.kept.append(jc.kept_row(f, why))
             else:
@@ -306,9 +334,27 @@ class _Step:
             raise _Skip(why)
         self.local = jc.LocalJars(local_repo_path(self.orch.cfg))
         plan = jc.plan(files, self.kept, root=self.root, libs=libs, artifacts=artifacts, chain_of=self._chain,
-                       local=self.local, bundled=self.bundled, copies=self.copies)
+                       local=self.local, bundled=self.bundled, copies=self.copies,
+                       repositories=self.repositories, ask=self._ask)
         self.planned, self.kept = plan.rows, plan.kept
         self.before = artifacts
+
+    def _ask(self, lib: jc.Lib) -> str:
+        """로컬 저장소에 직접 설치했거나 출처를 모르는 라이브러리의 jar가 원격 저장소에 있는지 묻고 ``found``, ``absent``,
+        ``unreadable`` 가운데 하나를 반환한다. 물을 수 없거나 실행을 멈춰야 하면 ``unreadable``이다. 이런 라이브러리가 없는 실행은 조회기를 만들지 않는다."""
+        group, _, artifact = lib.ga.partition(":")
+        if self._stop():
+            return "unreadable"
+        try:
+            if self.lookup is None:
+                self.lookup = _remote_lookup(self.orch.cfg, self.root)
+            state = self.lookup.jar_state(group, artifact, lib.version, lib.classifier or None)
+        except Exception as e:  # noqa: BLE001 - 묻지 못하면 파일을 남긴다
+            log.warning("jar clean-up: the repositories could not be asked for %s: %s: %s", lib.ga, type(e).__name__, e)
+            return "unreadable"
+        log.info("jar clean-up: %s:%s was not fetched from a remote repository on this machine; asked the repositories: %s",
+                 lib.ga, lib.version, state)
+        return state
 
     def _libs(self) -> dict[str, jc.ModuleLibs]:
         """최종 빌드의 대상마다 ``dependency:tree``로 모듈이 받는 라이브러리를 읽는다. 읽지 못하면 _Skip을 던진다.

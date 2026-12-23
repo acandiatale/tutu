@@ -13,8 +13,8 @@ import pytest
 
 from sbmig.core.models import GAV, CaseType, RunReport, utcnow
 from sbmig.loop.orchestrator import Orchestrator
-from sbmig.loop.webxml_disabled import (FLAG, UNCONFIRMED_GONE, Disabled, Finding, bean_bodies, check_registrations,
-                                        handover_line, library_changed_line, safeguard_changed_line)
+from sbmig.loop.webxml_disabled import (FLAG, UNCONFIRMED_GONE, Disabled, Finding, bean_bodies, cannot_run_line,
+                                        check_registrations, handover_line, library_changed_line, safeguard_changed_line)
 from sbmig.report.i18n import tr_line
 from sbmig.report.result_line import attention_codes
 
@@ -264,7 +264,9 @@ def disabled_lines() -> list[str]:
                                       "decides"), PATH),
             "the generated `" + GUARD_PATH + "` is no longer as the run wrote it (changed or removed): filters registered "
             "from web.xml that write after the chain may send empty pages under java -jar; put it back as generated",
-            safeguard_changed_line(JSP_PATH, "jsp-mapping"), safeguard_changed_line(CTX_PATH, "context-xml")]
+            safeguard_changed_line(JSP_PATH, "jsp-mapping"), safeguard_changed_line(CTX_PATH, "context-xml"),
+            cannot_run_line("listener", "com.vendor.Boot", "com.vendor.Boot", "com.vendor:boot:1.0"),
+            cannot_run_line("listener", "com.vendor.Boot", "com.vendor.Boot")]
 
 
 def test_the_lines_in_korean():

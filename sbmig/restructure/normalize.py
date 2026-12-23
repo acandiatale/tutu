@@ -26,7 +26,11 @@ everything when the proof fails. Rules (docs/INTERFACES.md "v2.1z-da"):
   carried and is recorded (`source_copies`); one without a class is an ordinary resource entry (`with_java`);
 * a removed antrun task that copied from outside into a folder another module's pom reads (`other_module_inputs`)
   is named with the entries it fed (`fed_entries`), not counted as done by the standard build;
-* the proof is two-way (`proof_compare`): nothing lost, nothing changed (classes by their bytes too), nothing added.
+* the proof is two-way (`proof_compare`): nothing lost, nothing changed (classes by their bytes too), nothing added;
+  a few differences are kept (`few_differences`), counted per kind, never in a file the application is wired from
+  (`wiring_check`);
+* the listing has one row per module that packaged an entry, so a file two modules package is refused, and an entry of
+  a library jar belongs to the module that built the jar, not to the application that bundles it.
 Project files are untrusted: bounded reads, no entity resolution, no path leaves the project root, never raises
 out of `plan_normalization` / `edit_pom` except `Refused` (a bad file becomes the refusal line).
 """
@@ -41,6 +45,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from sbmig.analyze.packaged import CONFIG_EXT
 
 log = logging.getLogger("sbmig.restructure.normalize")
 
@@ -248,6 +254,13 @@ def candidate_entries(listing: dict[str, Any], artifact_modules: set[str], *,
     return out
 
 
+def _built_artifact(e: dict[str, Any]) -> str:
+    """목록 항목을 담은 산출물 가운데 항목의 모듈이 만든 것의 이름을 반환한다. 보고서가 모듈과 함께 보여 준다.
+    보통은 가장 바깥 산출물이다. 애플리케이션 안에 든 라이브러리 jar의 항목이면 그 라이브러리 jar다."""
+    chain = str(e.get("artifact") or "").split("!")
+    return posixpath.basename(chain[-1]) if "outer" in e else chain[0]
+
+
 def _check_class_sources(listing: dict[str, Any], module: str, java_files: list[str],
                          roots: list[str] | None) -> None:
     """모듈의 클래스마다 원래 소스가 하나로 정해지는지 본다. 정해지지 않으면 Refused를 던진다.
@@ -300,7 +313,7 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
     for e in listing.get("entries") or []:
         if isinstance(e, dict) and str(e.get("source") or "") in srcs and str(e.get("module") or "") != module:
             raise Refused(f"{cs(e.get('source'))} is also packaged by {cs(e.get('module'))}")
-    artifacts = sorted({str(e.get("artifact") or "").split("!", 1)[0] for e in entries})
+    artifacts = sorted({_built_artifact(e) for e in entries})
     plan = Plan(module=module, artifact=", ".join(artifacts))
     by_target: dict[str, tuple[str, dict[str, Any]]] = {}
     for e in sorted(entries, key=lambda x: (str(x.get("source")), str(x.get("kind")), str(x.get("path")))):
@@ -1267,7 +1280,7 @@ def source_copies(listing: dict[str, Any], module: str, limit: int = 20) -> dict
     if not copies:
         return None
     files = sorted({str(r.get("source") or "") for r in copies})
-    arts = sorted({str(r.get("artifact") or "").split("!", 1)[0] for r in copies})
+    arts = sorted({_built_artifact(r) for r in copies})
     return {"kind": SOURCE_COPIES, "label": "source copies", "what": f"{len(copies)} source copies",
             "count": len(copies), "files": files[:limit], "artifact": ", ".join(arts)}
 
@@ -1468,14 +1481,52 @@ def difference_counts(diffs: list[dict[str, str]]) -> dict[str, int]:
     return {w: sum(1 for d in diffs if d["what"] == w) for w in ("lost", "changed", "added")} if diffs else {}
 
 
-def few_differences(diffs: list[dict[str, str]], total: int, share: float) -> bool:
+# 애플리케이션을 조립하는 배포 서술자. 목록에서 종류가 descriptor인 web.xml 밖의 것은 경로로 알아본다
+_DEPLOYMENT_DESCRIPTORS = frozenset({
+    "META-INF/application.xml", "META-INF/application-client.xml", "META-INF/ejb-jar.xml", "META-INF/persistence.xml",
+    "META-INF/web-fragment.xml", "META-INF/context.xml", "META-INF/ra.xml"})
+
+
+def wiring_check(listing: dict[str, Any]) -> Callable[[dict[str, str]], bool]:
+    """차이 하나가 애플리케이션을 조립하는 파일의 것인지 답하는 함수를 원래 산출물 목록으로 만들어 반환한다.
+    이런 파일을 잃으면 빌드는 되어도 필터나 컨텍스트가 등록되지 않는다. 그래서 차이가 하나뿐이어도 옮긴 채로 두지 않는다.
+    클래스, 배포 서술자(``web.xml``과 ``META-INF``의 서술자), ``web.xml``이 이름을 대는 설정 파일이 그렇다.
+    읽지 못한 ``web.xml``이 있으면 무엇을 가리키는지 모르므로 XML 파일을 모두 그런 파일로 본다."""
+    names: set[str] = set()
+    unread = False
+    for e in listing.get("entries") or []:
+        if isinstance(e, dict) and e.get("kind") == "descriptor":
+            unread = unread or not isinstance(e.get("names"), list)
+            names |= {str(n) for n in e.get("names") or []}
+    # 이름은 Ant 패턴일 수 있다. 확장자는 산출물의 경로에서 본다
+    named = _glob_any(tuple(sorted(names))) if names else None
+
+    def wired(d: dict[str, str]) -> bool:
+        kind, path = d["kind"], d["path"]
+        if kind in ("class", "descriptor") or path in _DEPLOYMENT_DESCRIPTORS:
+            return True
+        if kind not in ("resource", "page"):
+            return False
+        return (unread and path.lower().endswith(".xml")) or bool(
+            named is not None and path.lower().endswith(CONFIG_EXT) and named.match(path))
+    return wired
+
+
+def few_differences(diffs: list[dict[str, str]], counts: dict[str, dict[str, int]], share: float,
+                    wired: Callable[[dict[str, str]], bool] = lambda d: d["kind"] in ("class", "descriptor")) -> bool:
     """차이가 있어도 옮긴 채로 둘 만큼 적으면 True를 반환한다. False면 호출한 쪽이 모두 되돌린다.
-    ``total``은 비교한 원래 항목 수, ``share``는 ``normalize.keep_differences``다. 0이면 언제나 False다.
-    클래스가 하나라도 없어지거나 달라지거나 새로 들어갔으면 False다. 예전 클래스가 섞이면 애플리케이션이 시작하지 않거나
-    옛 코드로 동작할 수 있다. 화면, 리소스, 다른 산출물의 차이는 세 종류를 모두 더해 센다."""
-    if share <= 0 or any(d["kind"] == "class" for d in diffs):
+    ``counts``는 비교한 원래 항목의 종류별 수, ``share``는 ``normalize.keep_differences``다. 0이면 언제나 False다.
+    - ``wired``(``wiring_check``)가 고른 파일은 하나만 달라도 False다. 예전 클래스가 섞이거나 등록과 컨텍스트가 빠지면
+      빌드가 되어도 애플리케이션이 시작하지 않거나 옛 코드로 동작할 수 있다
+    - 화면, 리소스, 다른 산출물은 종류마다 그 종류의 항목 수에서 비율을 구한다. 종류마다 하나까지는 언제나 된다.
+      클래스가 많은 프로젝트가 화면을 모두 잃는 일이 없게 다른 종류의 수는 섞지 않는다
+    없어진 것, 달라진 것, 새로 들어간 것을 모두 더해 센다."""
+    if share <= 0 or any(wired(d) for d in diffs):
         return False
-    return len(diffs) <= max(1, int(share * total))
+    by_kind: dict[str, int] = {}
+    for d in diffs:
+        by_kind[d["kind"]] = by_kind.get(d["kind"], 0) + 1
+    return all(n <= max(1, int(share * int(counts.get(k, {}).get("asis", 0)))) for k, n in by_kind.items())
 
 
 def diff_text(d: dict[str, str]) -> str:

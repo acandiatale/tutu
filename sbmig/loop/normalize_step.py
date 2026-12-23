@@ -5,8 +5,9 @@ any step changes the tree. Passed: the caller restores the report to what it was
 analysis and planning once more on the normalised tree (`Orchestrator._after_normalize`), so the profile, the
 flags, the plan, the recipes' input and the as-is listing are those of the normalised tree. Not passed: the tree is
 back at the commit before, the first listing is back in `logs/asis-artifacts.json`, and the run stops there
-(`stop_run`; with `normalize.on_failure: continue` it goes on as it would without this step). A rebuilt artifact that
-differs in few entries, none a class (`normalize.keep_differences`), passes too: the differences are in the record, the journal, the flag `layout-differs` and one hand-over line. From the first file written to the end of the proof a SIGTERM is an interrupt
+(`stop_run`) when going on would deliver a result without those files; a run that keeps the project's directories goes
+on as it would without this step, and so does every run with `normalize.on_failure: continue`. A rebuilt artifact that
+differs in few entries, none the application is wired from (`normalize.keep_differences`), passes too: the differences are in the record, the journal, the flag `layout-differs` and one hand-over line. From the first file written to the end of the proof a SIGTERM is an interrupt
 (`upgrade.sigterm_as_interrupt`): the tree is put back and the interrupt goes on. The hand-over lines of a passed
 normalisation are written at the end of the run (`finalize_lines`), from the record and the final tree.
 Contract: docs/INTERFACES.md "v2.1z-da".
@@ -24,7 +25,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sbmig.core.models import FLOW_FULL, FRAMEWORK_MODE_CONVERT, LayoutNormalization
+from sbmig.core.models import FLOW_FULL, FRAMEWORK_MODE_CONVERT, LayoutNormalization, Phase, StepKind
 from sbmig.core.workspace import logs_dir
 from sbmig.restructure import normalize as nz
 
@@ -85,7 +86,8 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     """정규화를 해 보고, 옮긴 트리로 다시 만든 원래 산출물이 양쪽으로 같거나 조금만 다르면 True를 반환한다.
     - 대상이 없거나 옮길 파일이 없으면 로그와 저널에 한 줄만 남기고 False를 반환한다
     - 하지 않을 이유가 있으면 그 줄을 남기고 False를 반환한다
-    - 클래스는 모두 같고 다른 항목이 적으면(``normalize.keep_differences``) 옮긴 채로 두고 다른 항목을 기록에 남긴다
+    - 클래스와 배포 서술자, ``web.xml``이 가리키는 설정 파일이 모두 같고 다른 항목이 적으면(``normalize.keep_differences``)
+      옮긴 채로 두고 다른 항목을 기록에 남긴다
     - 클래스가 다르거나 다른 항목이 많거나 빌드를 못 하면 모두 되돌리고 False를 반환한다
     - 중단(Ctrl-C, SIGTERM)이 오면 모두 되돌린 뒤 다시 던진다
     True면 호출한 쪽이 분석과 계획을 다시 실행한다. False면 호출한 쪽이 ``stop_run``으로 실행을 멈출지 정한다.
@@ -668,7 +670,7 @@ def _apply(orch: Any, plan: nz.Plan, edit: nz.PomEdit) -> dict[str, str]:
 
 
 def _compared(counts: dict[str, dict[str, int]]) -> int:
-    """비교한 첫 목록의 항목 수를 종류별 수에서 더한다. 옮긴 채로 둘 차이의 한도와 로그가 이 수를 쓴다."""
+    """비교한 첫 목록의 항목 수를 종류별 수에서 더한다. 옮긴 채로 둔 실행의 로그가 이 수를 쓴다."""
     return sum(int(c.get("asis", 0)) for c in counts.values())
 
 
@@ -705,7 +707,7 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
     if not ok:
         why = nz.proof_why(diffs, touched)
         share = float(getattr(getattr(orch.cfg, "normalize", None), "keep_differences", 0.1))
-        if nz.few_differences(diffs, _compared(counts), share):
+        if nz.few_differences(diffs, counts, share, nz.wiring_check(first)):
             return True, counts, diffs, why
         _restore_first(orch, first, first_bytes, rec, second)
         return False, counts, diffs, why
@@ -806,9 +808,25 @@ def _nothing(orch: Any, why: str, text: str) -> bool:
     return False
 
 
+def folders_keep_working(orch: Any, report: Any) -> bool:
+    """모듈 밖의 폴더가 이관한 뒤에도 그대로 쓰이는 실행이면 True를 반환한다. 옮기지 못했어도 멈출 까닭이 없다.
+    프로젝트의 폴더를 그대로 두고 pom만 고치는 보통 이관이 그렇다. 상대 경로로 가리키던 폴더가 제자리에 있다.
+    아래 가운데 하나면 False다. 계속하면 그 파일들이 빠진 결과를 내놓을 수 있다.
+    - 프레임워크 프로젝트 실행이다. 방식과 상관없고, 사용자가 프레임워크 방식을 직접 고른 실행도 그렇다
+    - 모듈에 소스가 없고 다른 곳에 있다는 플래그(``hollow-reactor``)가 있다
+    - 재구성이 소스를 회사 레이아웃으로 옮기거나, 계획에서 재구성 단계를 찾지 못했다"""
+    # ``_framework_mode``는 보통 실행에도 기본값이 들어 있어서 그 값만으로는 프레임워크 실행인지 알 수 없다
+    if orch.reduced_scope or orch._framework_mode_chosen or {"framework-project", "hollow-reactor"} & set(report.flags):
+        return False
+    # 변환 단계에도 종류가 RESTRUCTURE인 단계(JSP 변환)가 있다. 소스를 옮기는 것은 재구성 묶음의 단계뿐이다
+    kinds = {s.kind for s in getattr(orch.plan, "steps", None) or [] if s.phase == Phase.RESTRUCTURE}
+    return StepKind.MSA_POM in kinds and StepKind.RESTRUCTURE not in kinds
+
+
 def stop_run(orch: Any, report: Any) -> str:
     """모듈 밖의 파일을 모듈 안으로 옮기지 못한 실행이면 중단을 기록하고 그 사유를 반환한다. 아니면 빈 문자열이다.
     - 되돌렸거나 옮기지 않은 기록이 있고 ``normalize.on_failure``가 stop일 때만 멈춘다
+    - 모듈 밖의 폴더가 이관한 뒤에도 그대로 쓰이는 실행이면 멈추지 않는다(``folders_keep_working``). 기록과 인수인계 줄은 남는다
     - 어느 모듈인지 알기 전에 실패한 기록이면 멈추지 않는다. 밖의 파일을 쓰는 모듈이 있는지 모르기 때문이다
     - 같은 이유를 말하는 인수인계 줄은 지운다. 중단 사유가 한 번만 말한다"""
     rec = getattr(orch, "_normalization", None)
@@ -816,6 +834,10 @@ def stop_run(orch: Any, report: Any) -> str:
     if getattr(rec, "state", "") not in ("undone", "refused") or not module:
         return ""
     if str(getattr(getattr(orch.cfg, "normalize", None), "on_failure", "stop") or "stop") != "stop":
+        return ""
+    if folders_keep_working(orch, report):
+        log.info("normalize: the run goes on; it keeps the project's directories, so the folders %s builds from stay "
+                 "where its pom names them", module)
         return ""
     said = {nz.undone_line(module, rec.why), nz.refused_line(module, rec.why)}
     report.manual_followups[:] = [ln for ln in report.manual_followups if ln not in said]

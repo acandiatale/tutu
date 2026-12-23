@@ -1995,8 +1995,9 @@
     }
     // 중단 요청은 일시정지, 엔진이 맡을 수 없는 프로젝트는 주의 표시, 내부 오류만 실패로 그린다
     const kind = !u.aborted ? 'done' : (isStopReason(u.aborted) ? 'stopped' : (isInternalReason(u.aborted) ? 'failed' : 'refused'));
-    // 취약점 조치를 시작하지 않은 remediation 노드(not_started)는 완료가 아니라 '하지 않음'으로 그린다
-    const notRun = name === 'remediation' && !u.aborted && u.not_started === true;
+    // 취약점 조치를 시작하지 않은 remediation 노드(not_started)와 건너뛴 조치(remediation_skipped)는 완료가 아니라 '하지 않음'으로 그린다
+    const skippedRem = railFlow !== FLOW_REM && (el.classList.contains('skipped') || !!(u.remediation && u.remediation.status === 'skipped'));
+    const notRun = name === 'remediation' && !u.aborted && (u.not_started === true || skippedRem);
     if (notRun) markNotRun(el); else el.classList.add(kind);
     if (u.aborted) {
       abortKind = kind; abortRaw = String(u.aborted);
@@ -2062,6 +2063,11 @@
     if (name === 'graph_node' && ev.node === 'remediation') {
       const step = remStep();
       if (!step.classList.contains('done')) { setCurrent(step); $('railnote').textContent = REM_RUNNING_NOTE; }
+    }
+    // 이관 뒤의 조치를 시작하지 않고 건너뛰었다(실행 환경 미비, 중단 요청). 취약점 해결 실행은 중단으로 끝나므로 제외한다
+    if (name === 'remediation_skipped' && railFlow !== FLOW_REM) {
+      markNotRun(remStep());
+      if ($('railnote').textContent === REM_RUNNING_NOTE) $('railnote').textContent = '';
     }
     // 변환 단계의 결과(step이 있는 rewrite)만 본다. step이 없는 rewrite는 다시 시도할 수 있는 한 번의 실행이다
     if (name === 'rewrite_failed' || (name === 'rewrite' && ev.step && ev.ok === false && ev.dry_run !== true)) { convFailed = true; markVerify(); }

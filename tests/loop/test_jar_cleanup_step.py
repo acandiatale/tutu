@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from sbmig.build import deptree
+from sbmig.build.repo_versions import RepositoryLookup as RealLookup
 from sbmig.cli import run_exit_code
 from sbmig.core.models import JarCoordinate, Phase
 from sbmig.core.workspace import Workspace
@@ -92,13 +93,18 @@ def bundled(path: str, ga: str, data: bytes) -> JarCoordinate:
 
 
 def setup(cfg, tmp_path, monkeypatch, *, engine="graph", left_out=(), fail=(), on_build=None, plan=None, jars=True,
-          real=True, **kw):
+          real=True, origin="central", repository="", **kw):
     repo = tmp_path / "repo"
     for ga in (A, B):
         g, a = ga.split(":")
         write(repo / g.replace(".", "/") / a / "2.0" / f"{a}-2.0.jar", jar_bytes(ga, "2.0"))
+        write(repo / g.replace(".", "/") / a / "2.0/_remote.repositories", f"{a}-2.0.jar>{origin}=\n")
     src = tmp_path / "src/app"
     write(src / "pom.xml", pom("app", dep(A, scope="provided") + dep(B)))
+    if repository:
+        write(src / "pom.xml", (src / "pom.xml").read_text().replace(
+            "<dependencies>", f"<repositories><repository><id>project-repo</id><url>{repository}</url></repository>"
+                              "</repositories><dependencies>", 1))
     write(src / "src/main/webapp/WEB-INF/web.xml", "<web-app/>")
     write(src / FILE_A, jar_bytes(A))
     write(src / FILE_B, jar_bytes(B))
@@ -236,6 +242,60 @@ def test_only_files_that_never_go_need_no_maven(cfg, tmp_path, monkeypatch):
     assert report.removed_jars["state"] == "nothing" and report.removed_jars["removed"] == []
     assert [k["why"] for k in report.removed_jars["kept"]] == ["no-coordinates"] * 2
     assert labels(s) == [] and step.FLAG_REMOVED not in report.flags
+
+
+def remote(monkeypatch, answer):
+    """Every repository of the run answers a question about a jar with the status `answer`; returns the asked URLs."""
+    asked: list[str] = []
+
+    def status(self, url, credentials, timeout, method):
+        asked.append(url)
+        assert timeout <= step.ASK_SECONDS
+        return (answer, "") if answer else (None, "unreachable (refused)")
+    monkeypatch.setattr(RealLookup, "_urllib_status", status)
+    monkeypatch.setattr("sbmig.build.repo_versions.RepositoryLookup", RealLookup)
+    return asked
+
+
+@pytest.mark.parametrize("origin", ["", "project-repo"])
+@pytest.mark.parametrize("answer, removed, why", [(200, 2, ""), (404, 0, "only-copy"), (None, 0, "repository-not-asked"),
+                                                  (401, 0, "repository-not-asked")])
+def test_a_library_only_this_machine_has_keeps_its_file(cfg, tmp_path, monkeypatch, origin, answer, removed, why):
+    asked = remote(monkeypatch, answer)
+    s = setup(cfg, tmp_path, monkeypatch, origin=origin, repository="file://${project.basedir}/repo")
+    report = s.orch.run()
+    rec = report.removed_jars
+    assert len(rec["removed"]) == removed and [k["why"] for k in rec["kept"]] == [why] * (2 - removed)
+    assert [x["why"] for x in events(s, "bundled_jars_cleanup")[0]["only_copies"]] == [why] * (2 - removed)
+    assert asked and all(u.startswith(("http://", "https://")) and u.endswith("-2.0.jar") for u in asked)
+    assert (s.ws.root / FILE_A).exists() is not bool(removed) and labels(s) == (["jars1"] if removed else [])
+
+
+def test_repositories_that_cannot_be_asked_keep_the_files(cfg, tmp_path, monkeypatch, caplog):
+    s = setup(cfg, tmp_path, monkeypatch, origin="")                      # the stub of the test run has no such question
+    assert [k["why"] for k in s.orch.run().removed_jars["kept"]] == ["repository-not-asked"] * 2
+    assert "could not be asked" in caplog.text
+
+
+def test_a_library_fetched_from_a_remote_repository_is_not_asked_for(cfg, tmp_path, monkeypatch):
+    asked = remote(monkeypatch, 404)
+    s = setup(cfg, tmp_path, monkeypatch, origin="company-mirror")
+    assert len(s.orch.run().removed_jars["removed"]) == 2 and asked == []
+
+
+def test_a_repository_folder_the_uploaded_pom_named_is_kept_without_maven(cfg, tmp_path, monkeypatch):
+    s = setup(cfg, tmp_path, monkeypatch, repository="file:src/main/webapp/WEB-INF/lib")
+    monkeypatch.setattr(deptree, "dependency_tree_status", lambda *a, **k: pytest.fail("no Maven call is needed"))
+    inner = step.run
+
+    def moved(o, report, stop_after):                       # an earlier step took the entry out of the pom
+        p = s.ws.root / "pom.xml"
+        p.write_text(re.sub("<repositories>.*</repositories>", "", p.read_text()))
+        inner(o, report, stop_after)
+    monkeypatch.setattr(step, "run", moved)
+    rec = s.orch.run().removed_jars
+    assert rec["state"] == "nothing" and [k["why"] for k in rec["kept"]] == ["project-repository"] * 2
+    assert [x["path"] for x in events(s, "bundled_jars_cleanup")[0]["only_copies"]] == sorted([FILE_A, FILE_B])
 
 
 # ------------------------------------------------------------------------------------------------ S4: unreadable
@@ -496,6 +556,35 @@ def test_a_file_another_artifact_copied_goes_back(cfg, tmp_path, monkeypatch):
     rec = report.removed_jars
     assert [r["path"] for r in rec["removed"]] == [FILE_A] and (s.ws.root / FILE_B).is_file()
     assert {"path": FILE_B, "ga": B, "why": "not-confirmed"} in rec["kept"] and labels(s) == ["jars1", "jars2"]
+
+
+def test_a_zip_that_loses_a_jar_puts_the_files_back(cfg, tmp_path, monkeypatch):
+    """The guard is about every archive of the build, not only the deployable ones."""
+    from sbmig.analyze import packaged as pk
+    s = setup(cfg, tmp_path, monkeypatch)
+    real = pk.artifact_jars
+
+    def jars(*a, **k):                                             # a ZIP whose content follows a file of the project
+        held = [pk.JarEntry("lib/x.jar", "0" * 64, 1)] if (s.ws.root / FILE_B).is_file() else []
+        return [*real(*a, **k), pk.ArtifactJars("target/tools.zip", "", False, held)]
+    monkeypatch.setattr(pk, "artifact_jars", jars)
+    report = s.orch.run()
+    # the loss cannot be tied to one file: the scope edit goes back first, then everything
+    assert report.removed_jars["state"] == "unconfirmed" and report.removed_jars["removed"] == []
+    assert_all_back(s)
+    assert_verdict_kept(s, report)
+
+
+def test_a_file_the_build_packs_somewhere_else_costs_no_build(cfg, tmp_path, monkeypatch):
+    s = setup(cfg, tmp_path, monkeypatch)
+    agent = "src/main/webapp/WEB-INF/agent/pub-csv-1.0.jar"
+    write(s.ws.root / agent, (s.ws.root / FILE_B).read_bytes())
+    for f in (FILE_A, FILE_B):
+        (s.ws.root / f).unlink()
+    s.ws.commit("agent")
+    report = s.orch.run()
+    assert report.removed_jars["state"] == "nothing" and labels(s) == [] and (s.ws.root / agent).is_file()
+    assert report.removed_jars["kept"] == [{"path": agent, "ga": B, "why": "packaged-elsewhere"}]
 
 
 def test_a_failed_build_is_named_in_the_log_with_its_first_error(cfg, tmp_path, monkeypatch, caplog):

@@ -17,6 +17,7 @@ from sbmig.report.i18n import tr_line
 from sbmig.report.markdown import bundled_jars_lines, flag_help
 from sbmig.report.removed_jars import MOVED_CLAUSE, NOT_RESTORED, handover_line, record, removed_jars_ko
 from sbmig.report.result_line import attention_codes
+from sbmig.restructure import jar_cleanup as jc
 from sbmig.restructure import normalize as nz
 
 from .test_guide_ko import GOLDEN, en_goldens, guide_report, sec
@@ -168,6 +169,50 @@ def test_an_unknown_reason_code_breaks_nothing_and_is_counted():
     assert not any(c in ko + en for c in codes if c)
     for state in ("unconfirmed", "skipped", NOT_RESTORED):
         assert both(rec(state, "", kept=kept)) == both(rec(state, "", kept=[]))
+
+
+def kept_report(why: str, state: str = "done", path: str = "tools/lib/commons-lang-2.6.jar", note: str = "", **kw):
+    value = rec(state, removed=[] if state == "nothing" else None, kept=[{"path": path, "ga": "x:y", "why": why, **kw}])
+    r = with_record(value)
+    r.profile.bundled_jars.append(JarCoordinate(
+        path="tools/lib/commons-lang-2.6.jar", group_id="commons-lang", artifact_id="commons-lang", version="2.6",
+        source="pom_properties", provides=["org.apache.commons.lang"], used=False, note=note))
+    return r
+
+
+def status_of(r, lang: str) -> str:
+    line = next(x for x in bundled_jars_lines(r, lang) if "commons-lang-2.6.jar" in x)
+    return line.rsplit(" | ", 1)[1].removesuffix(" |")
+
+
+@pytest.mark.parametrize("why, en, ko", [
+    (jc.PACKAGED_ELSEWHERE, "kept, the result packages it outside the library folder", "파일 유지 (라이브러리 폴더 밖에서도 사용)"),
+    (jc.NOT_PACKAGED, "kept, not part of the packaged result",
+     "파일 유지 (빌드 결과물에 들어가지 않는 파일)"),
+    (jc.ONLY_COPY, "kept, no repository other machines can reach has it", "파일 유지 (저장소에 없는 유일한 사본)"),
+    (jc.NOT_ASKED, "kept, the repositories could not be asked whether they have it", "파일 유지 (저장소 조회 실패)"),
+    (jc.PROJECT_REPOSITORY, "kept, part of a Maven repository folder inside the project",
+     "파일 유지 (프로젝트 안의 Maven 저장소 폴더)")])
+def test_a_file_kept_for_another_use_reads_with_its_reason(why, en, ko):
+    for state in ("done", "nothing", "unconfirmed"):
+        for note in ("", "superseded: the chain manages it"):
+            r = kept_report(why, state, note=note)
+            assert (status_of(r, "en"), status_of(r, "ko")) == (en, ko)
+    moved = kept_report(why, path="app-back/lib/commons-lang-2.6.jar", upload_path="tools/lib/commons-lang-2.6.jar")
+    assert status_of(moved, "ko") == ko
+    assert not _wording_problems(ko)
+
+
+def test_only_the_status_of_a_file_kept_for_another_use_changes():
+    for why in ("not-resolved", "not-confirmed", "content-differs"):          # any other reason: as without the record
+        assert status_of(kept_report(why), "en") == "unused" and status_of(kept_report(why), "ko") == "참조 없음"
+        for lang in ("en", "ko"):
+            assert render_markdown(kept_report(why, "nothing"), lang) == render_markdown(kept_report("", "nothing"), lang)
+    for lang in ("en", "ko"):
+        old = bundled_jars_lines(kept_report("not-resolved"), lang)
+        new = bundled_jars_lines(kept_report(jc.NOT_PACKAGED), lang)
+        assert [i for i, (a, b) in enumerate(zip(old, new, strict=True)) if a != b] == [
+            next(i for i, x in enumerate(old) if "commons-lang-2.6.jar" in x)]
 
 
 def test_a_line_of_the_step_is_not_said_twice():

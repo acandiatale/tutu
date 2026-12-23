@@ -125,6 +125,14 @@ class Lookup:
         return f"<project {NS}><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>" \
                f"<dependencies>{api}</dependencies></project>"
 
+    def jar_bytes(self, g, a, v, classifier=None, *, max_bytes=0):
+        """Every release holds the classes these tests put on the failing line."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name in (CLS, "com.example.sys.web.ExFilter", "com.example.sys.web.ExServlet"):
+                zf.writestr(name.replace(".", "/") + ".class", b"\xca\xfe")
+        return buf.getvalue()
+
     def lookup_trace(self, g, a):
         return [(self.url, "ok")]
 

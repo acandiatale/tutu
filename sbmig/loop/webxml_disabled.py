@@ -10,7 +10,8 @@ method creates the class (`new C(` or `C::new`). What the LLM wrote otherwise do
 a `// MIGRATION-TODO web.xml <kind> <name> …` marker or from what the run knows (the library and an empty Jakarta
 lookup). A generated class that is gone or cannot be read makes every registration "could not be confirmed".
 Each finding is one hand-over line and the attention flag `webxml-registration-disabled`. The final tree is read,
-never edited. Contract: `docs/INTERFACES.md` "v2.1z-dd".
+never edited. Contract: `docs/INTERFACES.md` "v2.1z-dd". `creation_line`, `commented_out` and `cannot_run_line` serve
+`sbmig.loop.webxml_javax` (a registration that compiles but cannot run); they only compute text.
 """
 from __future__ import annotations
 
@@ -233,6 +234,49 @@ def check_registrations(text: str | None, record: list[dict[str, str]]) -> list[
     return out
 
 
+def _own_member(code: str, row: dict[str, str]) -> Member | None:
+    return next((m for m in members(code) if m.bean and m.name and m.name == row.get("bean", "")), None)
+
+
+def creation_line(text: str, row: dict[str, str]) -> int:
+    """등록의 빈 메서드 안에서 등록할 클래스를 만드는 줄의 번호(1부터)를 반환한다. 찾지 못하면 0이다."""
+    from sbmig.analyze.struts1 import java_code_view
+    code = java_code_view(text[:MAX_BYTES])
+    m = _own_member(code, row)
+    if m is None:
+        return 0
+    at = _created_re(row, code).search(code, m.start, m.end)
+    return code.count("\n", 0, at.start()) + 1 if at else 0
+
+
+def commented_out(text: str, row: dict[str, str], why: str) -> str | None:
+    """등록의 빈 메서드를 줄 주석으로 바꾸고 위에 ``MIGRATION-TODO web.xml`` 표시 줄을 넣은 코드를 반환한다.
+    그 메서드가 없거나, 같은 줄에 다른 코드가 있어 그것까지 주석이 되면 None이다. 나머지 줄은 바이트까지 그대로다."""
+    from sbmig.analyze.struts1 import _JAVA_SKIP_RE
+    if len(text) > MAX_BYTES:
+        return None
+    # 원문에서 자를 위치가 필요하므로 주석과 문자열을 같은 길이의 공백으로 바꾼다
+    code = _JAVA_SKIP_RE.sub(lambda x: re.sub(r"[^\r\n]", " ", x.group(0)), text)
+    m = _own_member(code, row)
+    if m is None:
+        return None
+    start = m.start - len(m.header.lstrip())
+    first = code.rfind("\n", 0, start) + 1
+    last = code.find("\n", m.end)
+    last = len(text) if last < 0 else last
+    if code[first:start].strip() or code[m.end + 1:last].strip():
+        return None
+    indent = text[first:start] if not text[first:start].strip() else ""
+    eol = "\r\n" if text[first:last].endswith("\r") else "\n"
+    # 이름의 공백, 괄호, 콜론, 역슬래시는 표시 줄의 모양을 깨므로 바꿔 쓴다
+    name = re.sub(r"[\s(:\\]+", "_", row.get("name", "")) or "-"
+    out = [f"{indent}// MIGRATION-TODO web.xml {row.get('kind', '')} {name} ({row.get('cls', '')}): {why}{eol}"]
+    for ln in text[first:last].split("\n"):
+        body = ln[len(indent):] if ln.startswith(indent) else ln.lstrip(" \t")
+        out.append(f"{indent}// {body}" if body.strip() else f"{indent}//{body[-1:] if body.endswith(chr(13)) else ''}")
+    return text[:first] + out[0] + "\n".join(out[1:]) + text[last:]
+
+
 def _marker_for(marks: list[Disabled], r: dict[str, str]) -> Disabled | None:
     """빠진 등록에 대해 코드에 남은 ``MIGRATION-TODO`` 표시를 찾는다. 인수인계 줄에 빠진 이유를 쓸 때 쓴다.
     클래스가 같은 표시가 먼저고, 없으면 종류와 이름이 같은 표시다. 둘 다 없으면 None이다."""
@@ -266,6 +310,16 @@ def handover_line(f: Finding, path: str, library: str = "", *, none_found: bool 
     else:
         todo = f"; obtain a Jakarta build of `{key}` or a replacement, declare it and restore the bean"
     return head + lib + todo
+
+
+def cannot_run_line(kind: str, name: str, cls: str, library: str = "") -> str:
+    """결과에 등록되어 있지만 라이브러리가 javax.servlet용이라 실행되지 않는 등록의 인수인계 줄(영어)을 만든다.
+    빼고 나면 빌드가 실패해 되돌린 등록이나, 멈추라는 요청 때문에 빼지 않은 등록이다. 한국어는 i18n 패턴이 만든다."""
+    key = ":".join(library.split(":")[:2]) if library else ""
+    return (f"{LINE_PREFIX}{kind} `{name}` (`{cls}`) is registered in the result but cannot run: "
+            + (f"library `{library}`" if library else "its library")
+            + " is built on javax.servlet; before the application is started, obtain a Jakarta build of "
+            + (f"`{key}`" if key else "it") + " or a replacement and declare it, or remove the registration")
 
 
 UNCONFIRMED_GONE = "the generated class `{path}` is not in the result"

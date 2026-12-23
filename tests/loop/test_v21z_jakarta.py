@@ -34,6 +34,15 @@ X1_BLOCK = (
 OWNER = "com.example.grid.GridExporter"
 
 
+def jar_with(*classes: str) -> bytes:
+    """A jar that holds these classes (FQCNs)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for c in classes:
+            zf.writestr(c.replace(".", "/") + ".class", b"\xca\xfe")
+    return buf.getvalue()
+
+
 def pom(dep_version: Optional[str] = "1.0.6", group: str = "com.example.grid8", artifact: str = "grid8") -> str:
     ver = f"<version>{dep_version}</version>" if dep_version else ""
     return (f'<?xml version="1.0" encoding="UTF-8"?>\n<project {NS}>\n  <modelVersion>4.0.0</modelVersion>\n'
@@ -135,6 +144,9 @@ class VendorLookup:
         javax = "<dependency><groupId>javax.servlet</groupId><artifactId>javax.servlet-api</artifactId></dependency>"
         deps = "" if v.endswith("-jakarta") else javax
         return f'<project {NS}><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version><dependencies>{deps}</dependencies></project>'
+
+    def jar_bytes(self, g, a, v, classifier=None, *, max_bytes=0):
+        return jar_with(OWNER)                             # every build of the library holds the class the project calls
 
     def lookup_trace(self, g, a):
         return [(self.url, f"ok ({len(self.vers)} release(s))")]
@@ -243,19 +255,23 @@ def test_owner_dependency_fallbacks(cfg, ws_grid, tmp_path):
 # ---------------------------------------------------------------------------------------------------------------------
 # the LLM path when nothing can be applied: facts, declines, the blocked item
 # ---------------------------------------------------------------------------------------------------------------------
+TRIED = (SBMIG_JAKARTA_SOURCE, "pom.xml", f"{GRID}->{GRID}:2.0.5-jakarta")      # the swap's key in `_pre_tried`
+
+
 def declining(reason: str = "the vendor grid library has no jakarta build; its owners must provide one"):
     return ScriptProposal(code="", analysis="javax grid API.", model="fake", blocked_reason=reason,
                           llm_usage=LLMUsage(model="fake", calls=1))
 
 
 def test_a_no_jakarta_build_decline_is_rejected_when_the_repository_has_one(cfg, tmp_path):
-    """The dependency is transitive (declared in no project pom): nothing to swap, so the LLM is asked — its decline
-    "no jakarta build" contradicts the discovery and is not accepted as a decline."""
+    """The swap was tried before and did not help, so the LLM is asked — its decline "no jakarta build" contradicts the
+    discovery and is not accepted as a decline."""
     ws = _ws(tmp_path, pom(dep_version="1.0", group="com.x", artifact="other"))
     lookup = VendorLookup()
     fixer = FakeFixer(scripts=[declining(), declining()])
     cfg.script.max_llm_tries_per_case = 2
     loop = make_loop(cfg, ws, javax_build(), fixer, locator=FakeLocator(), lookup=lookup)
+    loop._pre_tried.add(TRIED)
     pr = loop.run(Phase.VERIFY, "package", 4)
     assert not pr.ok and len(fixer.script_calls) == 2                      # asked again instead of needs_owner at once
     first = pr.attempts[0]
@@ -369,6 +385,7 @@ def test_a_rejected_decline_that_carries_edits_applies_them(cfg, tmp_path):
                             llm_usage=LLMUsage(model="fake", calls=1))
     fixer = FakeFixer(scripts=[fixing])
     loop = make_loop(cfg, ws, javax_build(), fixer, locator=FakeLocator(), lookup=VendorLookup())
+    loop._pre_tried.add(TRIED)                             # the swap was tried before: the LLM is asked
     pr = loop.run(Phase.VERIFY, "package", 4)
     assert pr.ok and len(fixer.script_calls) == 1
     att = pr.attempts[-1]

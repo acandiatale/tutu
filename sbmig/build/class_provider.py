@@ -130,38 +130,69 @@ MAX_SUPERTYPES = 16              # 근거를 찾으며 따라가는 상위 타�
 _CP_SIZES = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
 
 
+def _class_head(data: bytes) -> tuple[dict[int, str], list[str], int] | None:
+    """class 파일의 앞부분을 읽어 (문자열 상수, 상위 타입 이름, 필드 목록이 시작하는 위치)를 반환한다.
+    상위 타입만 볼 때와 필드, 메서드까지 볼 때 같이 쓴다. class 파일이 아니면 None이고, 깨졌으면 예외를 던진다."""
+    import struct
+    if data[:4] != b"\xca\xfe\xba\xbe":
+        return None
+    count = struct.unpack(">H", data[8:10])[0]
+    pos, i = 10, 1
+    utf8: dict[int, str] = {}
+    classes: dict[int, int] = {}
+    while i < count:
+        tag = data[pos]
+        if tag == 1:
+            n = struct.unpack(">H", data[pos + 1:pos + 3])[0]
+            utf8[i] = data[pos + 3:pos + 3 + n].decode("utf-8", errors="replace")
+            pos += 3 + n
+        elif tag in _CP_SIZES:
+            if tag == 7:
+                classes[i] = struct.unpack(">H", data[pos + 1:pos + 3])[0]
+            pos += 1 + _CP_SIZES[tag]
+            if tag in (5, 6):
+                i += 1                              # long과 double은 두 칸을 차지한다
+        else:
+            return None
+        i += 1
+    _flags, _this, sup, n_if = struct.unpack(">HHHH", data[pos:pos + 8])
+    idx = [sup] + [struct.unpack(">H", data[pos + 8 + 2 * k:pos + 10 + 2 * k])[0] for k in range(n_if)]
+    return utf8, [utf8[classes[x]] for x in idx if x in classes and classes[x] in utf8], pos + 8 + 2 * n_if
+
+
 def supertypes(data: bytes) -> list[str]:
     """class 파일에서 상위 클래스와 인터페이스의 내부 이름(``a/b/C``)을 반환한다.
     얇은 하위 클래스는 javax 타입을 직접 참조하지 않으므로, 이 이름을 따라가 상위 타입의 class 파일도 확인한다.
     class 파일이 아니거나 깨져서 읽지 못하면 빈 목록이다. 그때는 상위 타입을 더 따라가지 않는다."""
-    import struct
     try:
-        if data[:4] != b"\xca\xfe\xba\xbe":
-            return []
-        count = struct.unpack(">H", data[8:10])[0]
-        pos, i = 10, 1
-        utf8: dict[int, str] = {}
-        classes: dict[int, int] = {}
-        while i < count:
-            tag = data[pos]
-            if tag == 1:
-                n = struct.unpack(">H", data[pos + 1:pos + 3])[0]
-                utf8[i] = data[pos + 3:pos + 3 + n].decode("utf-8", errors="replace")
-                pos += 3 + n
-            elif tag in _CP_SIZES:
-                if tag == 7:
-                    classes[i] = struct.unpack(">H", data[pos + 1:pos + 3])[0]
-                pos += 1 + _CP_SIZES[tag]
-                if tag in (5, 6):
-                    i += 1                              # long과 double은 두 칸을 차지한다
-            else:
-                return []
-            i += 1
-        _flags, _this, sup, n_if = struct.unpack(">HHHH", data[pos:pos + 8])
-        idx = [sup] + [struct.unpack(">H", data[pos + 8 + 2 * k:pos + 10 + 2 * k])[0] for k in range(n_if)]
-        return [utf8[classes[x]] for x in idx if x in classes and classes[x] in utf8]
+        head = _class_head(data)
+        return head[1] if head is not None else []
     except Exception:  # noqa: BLE001 - 깨진 class 파일은 상위 타입이 없는 것으로 둔다
         return []
+
+
+def class_shape(data: bytes) -> tuple[list[str], list[str]] | None:
+    """class 파일의 (상위 타입 이름, 필드와 메서드의 디스크립터)를 반환한다. 읽지 못하면 None이다.
+    상수 풀의 문자열이나 애너테이션은 넣지 않는다. 글자로만 나온 이름은 그 타입을 쓴다는 근거가 아니기 때문이다."""
+    import struct
+    try:
+        head = _class_head(data)
+        if head is None:
+            return None
+        utf8, sups, pos = head
+        out: list[str] = []
+        for _part in ("fields", "methods"):
+            n = struct.unpack(">H", data[pos:pos + 2])[0]
+            pos += 2
+            for _ in range(n):
+                _flags, _name, desc, attrs = struct.unpack(">HHHH", data[pos:pos + 8])
+                pos += 8
+                out.append(utf8[desc])
+                for _a in range(attrs):
+                    pos += 6 + struct.unpack(">I", data[pos + 2:pos + 6])[0]
+        return (sups, out) if pos <= len(data) else None
+    except Exception:  # noqa: BLE001 - 깨진 class 파일은 읽지 못한 것으로 둔다
+        return None
 
 
 def class_refers(jar: Path, fqcn: str, needles: Iterable[bytes]) -> bool | None:
@@ -203,6 +234,58 @@ def class_refers(jar: Path, fqcn: str, needles: Iterable[bytes]) -> bool | None:
         log.debug("class provider: %s not readable: %s", jar, e)
         return None
     return False
+
+
+JAVAX_SERVLET, JAKARTA_SERVLET = "javax/servlet/", "jakarta/servlet/"
+
+
+def javax_servlet_class(jar: Path, fqcn: str) -> bool | None:
+    """jar 안의 그 클래스가 javax.servlet용으로 컴파일된 것이면 True를 반환한다. 아니면 False다.
+    클래스가 없거나 읽지 못하면 None이다. 등록을 결과에서 빼는 근거로 쓰므로 확실한 것만 True다.
+    - 클래스나 같은 jar 안의 상위 타입이 javax.servlet 타입을 상속하거나 구현한다
+    - 상속으로 알 수 없으면, 필드나 메서드의 디스크립터에 javax.servlet 타입이 있다
+    - jakarta.servlet 쪽에도 같은 근거가 있으면 False다. 두 쪽을 모두 지원하는 라이브러리는 실행된다
+
+    Strings and annotations are no evidence. Same bounds as `class_refers`: at most `MAX_SUPERTYPES` classes of one
+    jar, each at most `MAX_CLASS_BYTES`."""
+    from sbmig.analyze.packaged import Caps, _open_zip
+    sups: list[str] = []
+    descs: list[str] = []
+    try:
+        size = jar.stat().st_size
+        with jar.open("rb") as fp:
+            zf = _open_zip(fp, size, Caps(archive_bytes=MAX_JAR_BYTES), jar.name)
+            try:
+                names = {i.filename: i for i in zf.infolist()}
+                first = next((e for e in class_entries(fqcn) if e in names), None)
+                if first is None:
+                    return None
+                todo, seen = [first], {first}
+                while todo:
+                    info = names[todo.pop(0)]
+                    if info.file_size > MAX_CLASS_BYTES or info.compress_size > MAX_CLASS_BYTES:
+                        return None
+                    with zf.open(info) as f:
+                        shape = class_shape(f.read(MAX_CLASS_BYTES + 1))
+                    if shape is None:
+                        return None
+                    sups += shape[0]
+                    descs += shape[1]
+                    for sup in shape[0]:
+                        entry = sup + ".class"
+                        if entry in names and entry not in seen and len(seen) < MAX_SUPERTYPES:
+                            seen.add(entry)
+                            todo.append(entry)
+            finally:
+                zf.close()
+    except Exception as e:  # noqa: BLE001 - 깨진 jar나 엔트리는 읽지 못한 것으로 둔다
+        log.debug("class provider: %s not readable: %s", jar, e)
+        return None
+    old, new = (any(s.startswith(x) for s in sups) for x in (JAVAX_SERVLET, JAKARTA_SERVLET))
+    if old or new:
+        return old and not new
+    old, new = (any("L" + x in d for d in descs) for x in (JAVAX_SERVLET, JAKARTA_SERVLET))
+    return old and not new
 
 
 def _owns(jar: Path, fqcn: str, refers: tuple[bytes, ...]) -> bool:

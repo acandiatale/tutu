@@ -826,6 +826,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "loop": "빌드 오류 수정",
     "container API": "컨테이너 API",
     "unused": "참조 없음",
+    "kept, the result packages it outside the library folder": "파일 유지 (라이브러리 폴더 밖에서도 사용)",
+    "kept, not part of the packaged result": "파일 유지 (빌드 결과물에 들어가지 않는 파일)",
+    "kept, no repository other machines can reach has it": "파일 유지 (저장소에 없는 유일한 사본)",
+    "kept, the repositories could not be asked whether they have it": "파일 유지 (저장소 조회 실패)",
+    "kept, part of a Maven repository folder inside the project": "파일 유지 (프로젝트 안의 Maven 저장소 폴더)",
     "The restructure wired every referenced jar before the first build (layout.wire_bundled_jars): known coordinates the "
     "repository has as a plain dependency, the others as system scope; container API copies, superseded and unreferenced "
     "jars are left out.":
@@ -1933,6 +1938,16 @@ def _webxml_unconfirmed_ko(m: re.Match[str]) -> str:
             "애플리케이션이 이 등록을 하는지 확인해 주세요.")
 
 
+def _webxml_cannot_run_ko(m: re.Match[str]) -> str:
+    """결과물에 등록되어 있지만 실행하면 실패하는 web.xml 선언의 인수인계 줄을 한국어로 바꾼다.
+    애플리케이션을 시작하기 전에 라이브러리를 바꾸거나 등록을 빼야 한다고 알린다."""
+    noun, top = _WEBXML_KIND_KO.get(m.group("kind"), ("선언", "은"))
+    lib = f"(`{m.group('lib')}`)" if m.group("lib") else ""
+    return (f"web.xml {noun}(`{m.group('name')}`, `{m.group('cls')}`){top} 결과물에 등록되어 있지만 실행되지 않습니다. 이 "
+            f"클래스를 제공하는 라이브러리{lib}의 빌드는 javax.servlet용입니다. 애플리케이션을 시작하기 전에 Jakarta 빌드나 대체 "
+            "라이브러리를 구해 선언하거나, 이 등록을 빼 주세요.")
+
+
 def _webxml_changed_ko(m: re.Match[str]) -> str:
     """web.xml에 등록된 클래스가 들어 있는 라이브러리의 버전을 이번 실행이 바꿨다는 인수인계 줄을 한국어로 바꾼다.
     담당자에게 새 버전에서도 설정과 화면이 동작하는지 확인을 부탁한다. 메이저 버전이 바뀌었으면 그것도 알린다."""
@@ -2717,9 +2732,51 @@ def _norm_antrun_ko(m: re.Match[str]) -> str:
     return out
 
 
+# 파일을 옮기지 않았거나 되돌린 이유 가운데 문장 전체가 이유 하나인 것. normalize.py와 normalize_step.py의 문구와 같이 바꾼다.
+# 오류 메시지에는 서버 경로가 들어갈 수 있어서 오류의 종류만 쓴다
+_NORM_REASONS: list[tuple[re.Pattern[str], str]] = [(re.compile(p, re.S), ko) for p, ko in (
+    (rf"^(?P<p>{_NORM_CS}) names no folder outside the module that sbmig knows how to remove$",
+     r"\g<p> 파일에서 모듈 밖 폴더를 쓰는 설정 가운데 sbmig가 지울 수 있는 것을 찾지 못했습니다"),
+    (rf"^the listing names (?P<s>{_NORM_CS}) as the source of (?P<c>{_NORM_CS}), but the module's original build "
+     rf"compiles (?P<b>{_NORM_CS})$",
+     r"클래스 \g<c>의 원래 소스가 산출물 목록과 빌드 설정에서 다릅니다(목록: \g<s>, 빌드가 컴파일하는 파일: \g<b>)"),
+    (rf"^(?P<s>{_NORM_CS}) is also packaged by ``$", r"\g<s> 파일은 프로젝트 최상위 모듈의 산출물에도 들어갑니다"),
+    (rf"^the artifact entry (?P<e>{_NORM_CS}) has a path that cannot be placed$",
+     r"산출물 안의 경로(\g<e>)에 맞는 위치를 모듈 안에 정할 수 없습니다"),
+    (rf"^(?P<s>{_NORM_CS}) has a path that cannot be placed$",
+     r"\g<s> 파일을 옮길 위치를 모듈 안에 정할 수 없습니다"),
+    (rf"^(?P<s>{_NORM_CS}) could not be read$", r"\g<s> 파일을 읽지 못했습니다"),
+    (rf"^(?P<s>{_NORM_CS}) could not be read \((?P<x>\w+)\)$",
+     r"\g<s> 파일을 읽지 못했습니다(오류 종류: `\g<x>`)"),
+    (rf"^(?P<a>{_NORM_CS}) and (?P<b>{_NORM_CS}) would both go to (?P<t>{_NORM_CS})$",
+     r"서로 다른 두 파일(\g<a>, \g<b>)을 옮길 위치가 같습니다(\g<t>)"),
+    (rf"^(?P<t>{_NORM_CS}) is not a plain file$", r"파일을 옮길 위치(\g<t>)에 폴더나 심볼릭 링크가 이미 있습니다"),
+    (rf"^(?P<t>{_NORM_CS}) is itself the source of another artifact entry$",
+     r"파일을 옮길 위치(\g<t>)에 이미 있는 파일도 산출물에 들어가므로 덮어쓸 수 없습니다"),
+    (rf"^(?P<s>{_NORM_CS}) is not tracked by git in the run's copy$",
+     r"\g<s> 파일은 이관용 사본의 git에 등록되어 있지 않습니다"),
+    (rf"^(?P<t>{_NORM_CS}) is a path the project's ignore rules hide$",
+     r"파일을 옮길 위치(\g<t>)는 프로젝트의 git 제외 규칙에 걸립니다"),
+    (r"^a pom is too large to read$", r"pom 파일이 너무 커서 읽지 못했습니다"),
+    (rf"^(?P<p>{_NORM_CS}) is too large to read$", r"\g<p> 파일이 너무 커서 읽지 못했습니다"),
+    (rf"^(?P<p>{_NORM_CS}) has a DOCTYPE and is not edited$",
+     r"\g<p> 파일에 DOCTYPE 선언이 있어 고치지 않았습니다"),
+    (rf"^two removed compiler executions set (?P<n>{_NORM_CS}) differently "
+     rf"\((?P<a>{_NORM_CS}) and (?P<b>{_NORM_CS})\)$",
+     r"지울 컴파일 실행 두 개(\g<a>, \g<b>)의 컴파일러 설정 \g<n> 값이 서로 다릅니다"),
+    (r"^the working tree has changes that are not committed$", r"이관용 사본에 커밋하지 않은 변경이 있습니다"),
+    (r"^the plan could not be made \((?P<x>\w+)\)$",
+     r"파일을 옮길 계획을 세우다가 오류가 났습니다(오류 종류: `\g<x>`)"),
+    (r"^the step failed \((?P<x>\w+): .*\)$", r"파일을 옮기는 중에 오류가 났습니다(오류 종류: `\g<x>`)"),
+)]
+
+
 def _norm_why_ko(why: str) -> str:
     """모듈 밖 폴더의 파일을 모듈로 옮기지 않았거나 옮겼다가 되돌린 이유를 한국어로 바꾼다.
     담당자가 고칠 수 있는 이유면 무엇을 하고 다시 실행할지도 쓴다. 문장 끝의 마침표는 호출하는 쪽이 붙인다."""
+    for pattern, ko in _NORM_REASONS:
+        if m := pattern.match(why):
+            return m.expand(ko)
     m = re.match(r"^two modules build from folders outside themselves \((?P<l>.+)\); one module at a time is "
                  r"normalised$", why)
     if m:
@@ -4130,6 +4187,10 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"read)|its bean method `(?P<bean>[^`]+)` is gone and the class is created outside a @Bean method|its bean method "
      r"`(?P<cbean>[^`]+)` carries @(?P<ann>\w+), so the configuration decides)\); check that "
      r"the application registers it$", _webxml_unconfirmed_ko),
+    (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\) is registered in the result "
+     r"but cannot run: (?:library `(?P<lib>[^`]+)`|its library) is built on javax\.servlet; before the application is "
+     r"started, obtain a Jakarta build of (?:`[^`]+`|it) or a replacement and declare it, or remove the registration$",
+     _webxml_cannot_run_ko),
     (r"^web\.xml (?P<kind>filter|servlet|listener) `(?P<name>[^`]+)` \(`(?P<cls>[^`]+)`\) runs on a library whose "
      r"version this run changed: `(?P<old>[^`]+)` → `(?P<new>[^`]+)`(?P<major>; a major upgrade — operator check)?; "
      r"check its configuration and the pages it serves on the new version$", _webxml_changed_ko),
@@ -4227,15 +4288,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: (f"Ant 파일 {m.group('f')} 안의 경로({_norm_list_ko(m.group('files'))})는 올린 프로젝트에서 옮긴 폴더와 "
                 "파일을 가리킵니다. 이 Ant 빌드는 이제 동작하지 않습니다.")),
     (r"^layout not normalized: (?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds its artifact from folders outside the module; moving those "
-     r"files into the module was tried and undone \((?P<why>.+)\); the run goes on with the layout as uploaded$",
+     r"files into the module was tried and undone \((?P<why>(?s:.+))\); the run goes on with the layout as uploaded$",
      _norm_undone_ko),
     # 그 파일들을 옮기지 못해 멈춘 실행의 중단 사유(normalize.stop_reason)
     (rf"^(?P<m>{_NORM_CS}) builds its artifact from folders outside the module, and those files could not be moved into "
-     r"it: (?P<why>.+)$", _norm_stop_ko),
+     r"it: (?P<why>(?s:.+))$", _norm_stop_ko),
     (rf"^(?P<m>{_NORM_CS}) builds from its own folders now, but the artifact rebuilt from them is not the same as the "
      r"original: (?P<why>.+)\. Check these files in the result\.$", _norm_differs_ko),
     (r"^layout not normalized: (?:(?P<m>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) builds|a module builds) its artifact from folders outside the "
-     r"module, and the files were not moved: (?P<why>.+)$", _norm_refused_ko),
+     r"module, and the files were not moved: (?P<why>(?s:.+))$", _norm_refused_ko),
     (r"^main class (?P<c>\S+) is kept at (?P<p>.+?), outside the migrated build: the migrated build does not "
      r"include it$",
      r"\g<p> 파일은 이관한 빌드 밖에 그대로 둔 main 클래스(`\g<c>`)입니다. 이관한 빌드에는 들어가지 않습니다."),

@@ -85,6 +85,8 @@ class Fetch:
 
     def text(self, url, credentials, timeout):
         self.urls.append(url)
+        if url.startswith(API) and url not in self.files and any(u.startswith(API) for u in self.files):
+            return json.dumps({"items": [], "continuationToken": None})        # a Nexus answers every search
         return self.files.get(url)
 
     def data(self, url, credentials, timeout, max_bytes):
@@ -225,8 +227,9 @@ def test_nexus_search_by_stem_with_pages(tmp_path):
     assert [b.coordinates for b in found] == ["com.vendor:vendor-grid-jakarta:3.0.0", "org.other:gridlines:?"][:1] or \
         found[0].coordinates == "com.vendor:vendor-grid-jakarta:3.0.0"
     assert found[0].verified and d.best() is found[0]
-    assert any("Nexus search name=*grid*" in x for x in d.searched)
-    assert sum(1 for u in fetch.urls if u.startswith(API)) == 2                     # both pages, once each
+    assert any("Nexus search name=grid8 / name=grid* / name=*grid* at" in x for x in d.searched)
+    assert [u.split("&", 1)[1] for u in fetch.urls if u.startswith(API)] == [       # the leading wildcard last, both pages
+        "name=grid8", "name=grid%2A", "name=%2Agrid%2A", "name=%2Agrid%2A&continuationToken=t2"]
     # nexus_search off → no API call
     look2, f2 = _lookup(tmp_path, files, nexus_search=False, max_jakarta_probes=0)
     discover_jakarta_builds(look2, "com.example.grid8", "grid8", "1.0.6", cfg=look2.cfg)
@@ -509,7 +512,7 @@ def test_the_search_stops_at_the_page_cap_when_the_token_never_ends(tmp_path):
 
     look = RepositoryLookup(_cfg(tmp_path, max_jakarta_probes=0), fetch=endless)
     _sso(look)
-    assert sum(u.startswith(API) for u in asked) == 2 * NEXUS_PAGES                  # name=… and group=…
+    assert sum(u.startswith(API) for u in asked) == 2 * NEXUS_PAGES                  # all queries together
 
 
 def test_ties_keep_the_search_order_and_pairs_without_a_version_come_last(tmp_path):
@@ -587,3 +590,47 @@ def test_a_declaration_at_the_table_coordinates_is_never_swapped_to_itself(tmp_p
     below = discover_jakarta_builds(look, "com.example.sso", SSO, "1.0.0", table_entry=entry, cfg=look.cfg)
     assert below.best().version == "2.1.0" and below.best().source == "same"
     assert not [b for b in below.verified if b.version == "1.1.0"]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# a Nexus that refuses a pattern starting with a wildcard
+# ---------------------------------------------------------------------------------------------------------------------
+def _picky(tmp_path, answer: str, files: Optional[dict[str, str]] = None):
+    """A repository whose search takes no leading wildcard: `answer` = "400", "500" or "empty"; the exact name works."""
+    files = files if files is not None else _copies(40, jakarta_at=40)
+    wild = f"{API}?repository=maven-public&name=%2A{SSO}%2A"
+    own = {u.replace(f"name=%2A{SSO}%2A", f"name={SSO}"): x for u, x in files.items() if u.startswith(wild)}
+    asked: list[str] = []
+
+    def fetch(url, credentials, timeout):
+        asked.append(url)
+        if url.startswith(API) and "=%2A" in url:
+            look._last_error = "" if answer == "empty" else f"HTTP {answer}"
+            return json.dumps({"items": [], "continuationToken": None}) if answer == "empty" else None
+        if url.startswith(API) and "%2A" in url:
+            return json.dumps({"items": [], "continuationToken": None})
+        return own.get(url) or (None if url.startswith(API) else files.get(url))
+
+    look = RepositoryLookup(_cfg(tmp_path, max_jakarta_probes=0), fetch=fetch)
+    return look, asked
+
+
+@pytest.mark.parametrize("answer", ["400", "500", "empty"])
+def test_the_exact_name_finds_every_copy_when_leading_wildcards_do_not_work(tmp_path, answer):
+    look, asked = _picky(tmp_path, answer)
+    d = _sso(look)
+    assert d.best().coordinates == f"com.example.sso:{SSO}:2.0.0" and len(d.found) == 40
+    queries = [u.split("&")[1] for u in asked if u.startswith(API)]
+    assert list(dict.fromkeys(queries)) == [f"name={SSO}", f"name={SSO}%2A", f"name=%2A{SSO}%2A", "group=%2Asys%2A"]
+    said = f"search pattern refused with HTTP 400: name=*{SSO}*, group=*sys*" in d.searched_text()
+    assert said == (answer == "400") and not look._url_dead and look.versions("com.example.s1", SSO) == ["1.0.0"]
+
+
+@pytest.mark.parametrize("answer", ["400", "500", "empty"])
+def test_nothing_else_there_is_said_only_after_every_search_was_answered(tmp_path, answer):
+    look, _asked = _picky(tmp_path, answer, {k: v for k, v in _copies(0).items() if not k.startswith(API)}
+                          | {f"{API}?repository=maven-public&name=%2A{SSO}%2A": json.dumps({"items": []})})
+    d = _sso(look)
+    assert d.best() is None and d.found == []
+    assert ("no other artifact with that stem" in d.searched_text()) == (answer == "empty")
+    assert ("no other artifact in the answers" in d.searched_text()) == (answer != "empty")

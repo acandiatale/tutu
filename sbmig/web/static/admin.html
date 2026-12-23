@@ -261,6 +261,7 @@
     <p class="err livenote" id="livenote" role="status"></p>
     <p class="muted" id="liveempty" style="margin:0;" hidden>지금 실행 중인 작업이 없습니다.</p>
     <div class="lives" id="lives"></div>
+    <p class="muted" id="livemore" style="margin:10px 0 0;" hidden></p>
     <div class="biglog" id="biglog" hidden>
       <h3 id="biglog-title" tabindex="-1"></h3>
       <div class="logtools">
@@ -889,13 +890,13 @@
                    'remediation:AWAITING_CONFIRMATION': ['warn', '확인 필요'], 'remediation:AWAITING_APPROVAL': ['', '조치 미완료'],
                    'remediation:STOPPED': ['warn', '멈춤'], 'remediation:INTERRUPTED': ['bad', '중단'], 'remediation:FAILED': ['bad', '실패'],
                    'remediation:QUEUED': ['', '진행 중'], 'remediation:RUNNING': ['', '진행 중'] };
-  const REM_SHORT = { AWAITING_CONFIRMATION: '확인 필요', STOPPED: '조치 멈춤', INTERRUPTED: '조치 중단', FAILED: '조치 실패',
-                      QUEUED: '조치 대기', RUNNING: '조치 중' };
+  const REM_SHORT = { SUCCEEDED: '조치 완료', INCOMPLETE: '일부 조치', AWAITING_CONFIRMATION: '확인 필요', AWAITING_APPROVAL: '조치 미완료',
+                      STOPPED: '조치 멈춤', INTERRUPTED: '조치 중단', FAILED: '조치 실패', QUEUED: '조치 대기', RUNNING: '조치 중' };
   const LOG_KO = { run: '실행 로그', remediation: '취약점 조치 로그' };
   const word = (map, k) => Object.hasOwn(map, k) ? map[k] : String(k);
   let liveSeq = 0, liveTimer = null, liveBusy = false, bigBusy = false, bigFailed = false;
   const cards = new Map();       // 실행 id별 카드 { root, el, row, log, done }
-  let big = null;                // 크게 연 로그 { id, key, log, follow, done, idle }
+  let big = null;                // 크게 연 로그 { id, key, log, follow, done, idle, cut, size, stale }
 
   function node(tag, cls, text) {
     const n = document.createElement(tag);
@@ -914,7 +915,7 @@
     liveSeq++; clearTimeout(liveTimer);
     closeBig();
     cards.clear(); $('lives').replaceChildren();
-    for (const id of ['livebox', 'liveempty', 'buildline']) $(id).hidden = true;
+    for (const id of ['livebox', 'liveempty', 'livemore', 'buildline']) $(id).hidden = true;
     for (const id of ['livestamp', 'livenote']) $(id).textContent = '';
   }
   document.addEventListener('visibilitychange', () => {
@@ -1014,7 +1015,8 @@
   }
   function drawCard(card, row, now) {
     const { el } = card, [cls, text] = liveState(row), ended = row.state === 'finished';
-    if (!ended) card.done = false;                 // 끝난 실행의 취약점 조치를 다시 시작하면 로그도 다시 따라간다
+    // 끝난 실행의 취약점 조치를 다시 시작하면 로그도 다시 따라간다. 화면이 가려진 사이에 끝났으면 종료 시각만 바뀐다
+    if (!ended || (card.row && card.row.ended !== row.ended)) card.done = false;
     card.row = row;
     put(el.name, String(row.project || row.run_id));
     el.open.setAttribute('aria-label', `${row.project || row.run_id} 로그 크게 보기`);
@@ -1036,6 +1038,8 @@
     put($('livestamp'), clock(d.now) ? `${clock(d.now)} 기준` : '');
     put($('buildline'), buildText(d.build)); $('buildline').hidden = !$('buildline').textContent;
     $('liveempty').hidden = rows.length > 0;
+    $('livemore').hidden = !(d.hidden > 0);
+    put($('livemore'), d.hidden > 0 ? `실행이 많아 ${fmtInt(rows.length)}건만 보입니다. 보이지 않는 실행이 ${fmtInt(d.hidden)}건 더 있습니다.` : '');
     const seen = new Set(rows.map((r) => String(r.run_id)));
     for (const [id, c] of cards) if (!seen.has(id)) { c.root.remove(); cards.delete(id); }
     rows.forEach((row, i) => {
@@ -1104,7 +1108,7 @@
     const c = cards.get(id);
     if (!c) return;
     const has = (k) => (c.row.logs || []).some((l) => l.key === k);
-    big = { id, key: key || (!has('run') && has('remediation') ? 'remediation' : 'run'), log: newLog(), follow: true, done: false, idle: 0, cut: 0 };
+    big = { id, key: key || (!has('run') && has('remediation') ? 'remediation' : 'run'), log: newLog(), follow: true, done: false, idle: 0, cut: 0, size: 0, stale: false };
     $('biglog-box').replaceChildren(); $('biglog-note').hidden = true;
     $('biglog').hidden = false;
     for (const [rid, x] of cards) x.root.classList.toggle('on', rid === id);
@@ -1140,8 +1144,15 @@
     put($('biglog-debug'), on ? '자세한 줄 숨기기' : '자세한 줄 보기');
     if (big && big.follow) bigFollow(true);
   }
+  // 다 받은 로그가 다시 바뀌었는지 확인한다. 끝난 실행의 취약점 조치를 다시 시작하면 로그가 다시 늘어난다
+  function bigGrew() {
+    const c = cards.get(big.id), info = c && (c.row.logs || []).find((l) => l.key === big.key);
+    return !!c && (c.row.state !== 'finished' || (!!info && info.size !== big.size));
+  }
   async function readBig() {
-    if (bigBusy || !big || big.done || document.hidden) return;
+    if (bigBusy || !big || document.hidden) return;
+    if (big.done && bigGrew()) { big.done = false; big.idle = 0; }
+    if (big.done) return;
     const seq = liveSeq;
     bigBusy = true; bigFailed = false;
     try {
@@ -1151,7 +1162,12 @@
         if (!d) break;
         if (b !== big) continue;                   // 기다리는 사이 다른 로그를 열었다
         const box = $('biglog-box');
-        if (d.reset) { b.log = newLog(); b.cut = 0; box.replaceChildren(); }
+        b.size = d.size;
+        if (d.withheld) {                          // 조치를 다시 하는 동안 보류된 로그다. 받은 줄은 두고, 다시 열리면 새로 받는다
+          b.log.next = null; b.stale = true; b.done = ended;
+          break;
+        }
+        if (d.reset || b.stale) { b.log = newLog(); b.cut = 0; b.stale = false; box.replaceChildren(); }
         addText(b.log, box, d.text);
         b.log.next = d.next;
         b.cut += trim(box, BIG_LINES);

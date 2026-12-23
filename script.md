@@ -118,3 +118,13 @@ python -c "import json; [print(e.get('event'),'|',e.get('key') or e.get('case'),
 ```powershell
 python -m sbmig.cli repo-probe <groupId>:<artifactId>:<지금 버전>
 ```
+
+## 14. web.xml이 등록한 라이브러리 필터, 리스너를 Jakarta 빌드로 바꿨는지, 왜 못 바꿨는지
+
+결과의 `WebXmlRegistrations.java`에서 필터나 리스너가 여전히 주석 처리되어 있거나, 빌드는 통과했는데 결과 애플리케이션이 뜨지 않을 때 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. 아무 줄도 나오지 않으면 그 실행이 이 처리를 시작하지 않은 것이다.
+
+줄마다 이벤트 이름, 라이브러리나 케이스, 내용, 건너뛴 것, 이유 순서로 나온다. `library_mapped`는 등록한 클래스가 어느 라이브러리 것인지 찾은 기록이다. `library_lookup`은 저장소에서 확인한 Jakarta 빌드와 찾아본 검색어다(`search pattern refused with HTTP 400`은 저장소가 그 검색어를 거절했다는 뜻이다). `jakarta_try`는 LLM 없이 바꾼 내용(어느 pom, 어떤 좌표에서 어떤 좌표로)이고, 넷째 칸은 고르지 않은 빌드와 그 이유다. `script_reuse_skipped`는 KB에 저장된 예전 스크립트를 쓰지 않았다는 기록이다. `webxml_javax`는 빌드가 통과한 뒤 등록 클래스를 점검한 결과(셋째 칸이 javax로 판정한 등록)이고, `webxml_javax_build`는 그 뒤에 다시 돌린 빌드의 성공 여부, `webxml_javax_out`은 결과에서 뺀 등록(셋째 칸)과 빼지 못하고 남긴 등록(넷째 칸)이다.
+
+```powershell
+python -c "import json; [print(e.get('event'),'|',e.get('key') or e.get('case') or '','|',str(e.get('javax') if e.get('event')=='webxml_javax' else e.get('plan') if e.get('event')=='jakarta_try' else e.get('jakarta_builds') if e.get('event')=='library_lookup' else e.get('out') if e.get('event')=='webxml_javax_out' else e.get('ok') if e.get('event')=='webxml_javax_build' else e.get('owner_class') or e.get('version') or '')[:600],'|',str(e.get('skipped') or e.get('stay') or e.get('stop') or e.get('errors') or e.get('how') or '')[:600],'|',str(e.get('searched') or e.get('notes') or e.get('why') or e.get('log') or '')[:900]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('webxml_javax','webxml_javax_build','webxml_javax_out','library_mapped','library_lookup','jakarta_try','script_reuse_skipped')]"
+```

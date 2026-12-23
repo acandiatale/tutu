@@ -426,7 +426,7 @@ def plan_registrations(model: WebXmlModel, *, rules: dict[str, SkipRule],
             continue
         if info is None:
             plan.notes.append(f"servlet {s.name}: {s.servlet_class} is not a project class (library servlet); "
-                              "it compiles only when that library (jakarta build) is on the classpath")
+                              "it runs only with a jakarta build of that library")
         # 매핑 없는 servlet도 load-on-startup 용도일 수 있어 등록한다. alwaysMapUrl=false라 /*에는 매핑되지 않는다
         if not s.url_patterns:
             plan.notes.append(f"servlet {s.name} has no servlet-mapping in web.xml; registered without URL mappings "
@@ -463,7 +463,7 @@ def plan_registrations(model: WebXmlModel, *, rules: dict[str, SkipRule],
             continue
         if info is None and forced.get(f.name) != "proxy":
             plan.notes.append(f"filter {f.name}: {f.filter_class} is not a project class (library filter); "
-                              "it compiles only when that library (jakarta build) is on the classpath")
+                              "it runs only with a jakarta build of that library")
         # filter-mapping이 없는 filter는 원래도 호출되지 않았다. 등록하지 않는다
         if not f.order:
             plan.notes.append(f"filter {f.name} has no filter-mapping in web.xml (never invoked there); not registered")
@@ -503,8 +503,8 @@ def plan_registrations(model: WebXmlModel, *, rules: dict[str, SkipRule],
             plan.followups.append(f"web.xml listener {li!r} is not a valid Java class name — register it by hand")
             continue
         if info is None:
-            plan.notes.append(f"listener {li} is not a project class (library listener); it compiles only when that "
-                              "library (jakarta build) is on the classpath")
+            plan.notes.append(f"listener {li} is not a project class (library listener); it runs only with a "
+                              "jakarta build of that library")
         plan.listeners.append({"cls": cls, "bean": _bean_name(cls.rsplit(".", 1)[-1], "Listener", used)})
 
     for ep in model.error_pages:

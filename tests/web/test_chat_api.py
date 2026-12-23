@@ -366,3 +366,85 @@ def test_inspect_creates_no_run(tmp_path):
     c = TestClient(app)
     c.post("/api/inspect", json={"poms": [{"path": "pom.xml", "text": _pom(FW_DEP)}]})
     assert c.get("/api/runs").json()["runs"] == []
+
+
+# ── the time of a check grows with the size of the input, not with its square ───────────────────────────────────────
+
+OPEN = "${" * 300_000                  # 600 KB, never closed: about 7 minutes of processor time with a plain pattern
+PROP = "<properties><fw.art>{}</fw.art></properties>"
+LONG_NS = "u" * 400_000
+CPU_LIMIT_S = 5.0                      # processor time of the process, so a loaded machine does not fail the test
+
+
+def _dep(artifact: str) -> str:
+    return DEP.format(g="com.example.fw", a=artifact)
+
+
+def _in_time(tmp_path, poms):
+    app = _app(tmp_path)
+    body = json.dumps({"poms": [{"path": p, "text": t} for p, t in poms.items()]}).encode()
+    t = time.process_time()
+    r = TestClient(app).post("/api/inspect", content=body)
+    assert time.process_time() - t < CPU_LIMIT_S
+    assert r.status_code == 200, r.text
+    return r.json()["framework"]["detected"]
+
+
+@pytest.mark.parametrize("text, detected", [
+    (_pom(_dep(OPEN)), None),
+    (_pom(PROP.format(OPEN)), None),                                          # refused also when nothing uses it
+    (_pom(PROP.format(OPEN) + _dep("${fw.art}")), None),
+    (_pom(f"<parent><groupId>g</groupId><artifactId>p</artifactId><version>{OPEN}</version></parent>"), None),
+    (_pom(f"<properties><{OPEN}>x</p></properties>"), None),             # no XML name: a broken pom, the only one
+    (_pom(_dep("${" + OPEN + "}")), None),
+    (_pom(_dep("${" + "a" * 300_000 + "}")), None),                           # closed, very long
+    (_pom(_dep("${" + "a" * 201 + "}")), None),
+    (_pom(_dep("${" + "a" * 200 + "}")), False),
+    (_pom("<properties><a>$</a><b>" + "${a}{" * 1900 + "</b></properties>" + _dep("${b}")), None),   # joins into ${${...
+    (_pom(f"<description>{OPEN}</description>" + FW_DEP), True),              # no pattern reads a description
+    (f"<project xmlns='{LONG_NS}'><artifactId>a</artifactId>" + "<b/>" * 100_000 + "</project>", None),
+    (_pom("<properties><re>^[a-z]{2}$</re></properties>" + FW_DEP), True),    # an ordinary value with $ and {
+], ids=["artifact", "property", "used-property", "parent-version", "property-name", "reference-name", "long-name",
+        "name-201", "name-200", "joined", "description", "namespace", "ordinary"])
+def test_a_pom_made_to_scan_for_ever_is_answered_in_time(tmp_path, text, detected):
+    assert _in_time(tmp_path, {"pom.xml": text}) is detected
+
+
+def test_two_hundred_such_poms_in_one_request(tmp_path):
+    text = "${" * 45_000                                                      # 200 of them fill the 20 MB of a request
+    places = (_dep(text), PROP.format(text), _dep("${" + text + "}"),
+              f"<parent><groupId>g</groupId><artifactId>p</artifactId><version>{text}</version></parent>")
+    assert _in_time(tmp_path, {f"m{i}/pom.xml": _pom(places[i % 4], f"m{i}") for i in range(200)}) is None
+
+
+def test_a_refused_pom_beside_a_plain_match_still_matches(tmp_path):
+    assert _in_time(tmp_path, {"a/pom.xml": _pom(_dep(OPEN)), "b/pom.xml": _pom(FW_DEP, "b")}) is True
+
+
+def test_another_request_is_answered_while_such_a_check_runs(tmp_path, monkeypatch):
+    """Both requests go to one server. The check is held open after its work, so `/api/me` surely comes while it runs."""
+    done, me_answered = threading.Event(), threading.Event()
+    real = inspect.detect
+
+    def held(upload, cfg):
+        out = real(upload, cfg)
+        done.set()
+        assert me_answered.wait(30)
+        return out
+
+    monkeypatch.setattr(inspect, "detect", held)
+    answers = []
+    body = json.dumps({"poms": [{"path": "pom.xml", "text": _pom(_dep(OPEN))}]}).encode()
+    with TestClient(_app(tmp_path)) as c:
+        before = time.process_time()
+        t = threading.Thread(target=lambda: answers.append(c.post("/api/inspect", content=body).json()))
+        t.start()
+        try:
+            while not done.is_set():                                          # while the text is being read
+                assert c.get("/api/me").json() == {"name": ""}
+                assert time.process_time() - before < CPU_LIMIT_S
+            assert t.is_alive() and c.get("/api/me").json() == {"name": ""}
+        finally:
+            me_answered.set()
+            t.join(30)
+    assert answers == [{"framework": {"detected": None, "name": "Example"}}]

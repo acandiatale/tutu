@@ -94,15 +94,23 @@ process.stdout.write(JSON.stringify(out));
 """
 
 
-def _run(events: list[dict], tmp_path: Path) -> dict:
+def _script(events: list[dict], more: str = "") -> str:
     funcs = "\n".join(_function(n) for n in ("railSteps", "engineSeen", "isStopReason", "isInternalReason", "setCurrent",
-                                              "onNode", "markNotRun", "resetRail", "liveState"))
-    js = HARNESS.replace("__FUNCS__", funcs).replace("EVENTS", json.dumps(events))
+                                              "onNode", "markNotRun", "resetRail", "liveState", "remStep"))
+    return (HARNESS.replace("__FUNCS__", funcs).replace("EVENTS", json.dumps(events))
+            .replace("out.push(snap());", more + "\nout.push(snap());"))
+
+
+def _node(js: str, tmp_path: Path) -> dict:
     f = tmp_path / "run.js"
     f.write_text(js, encoding="utf-8")
     p = subprocess.run([NODE, str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8", check=False)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout)[0]
+
+
+def _run(events: list[dict], tmp_path: Path) -> dict:
+    return _node(_script(events), tmp_path)
 
 
 REFUSED = [{"node": "intake", "update": {"phase": "intake", "aborted": REFUSAL}},
@@ -133,6 +141,31 @@ def test_a_stopped_remediation_flow_node_is_drawn_as_today(tmp_path):
           {"node": "remediation", "update": {"phase": None, "aborted": "stopped by user (stop.request)", "not_started": True}}]
     got = _run(ev, tmp_path)
     assert got["remediation"] == ["stopped"] and got["en"] == "remediation"
+
+
+RAN = [{"node": "intake", "update": {"phase": "intake"}}, {"node": "finalize", "update": {"phase": None}}]
+
+
+@needs_node
+def test_a_skipped_remediation_node_is_drawn_as_not_done(tmp_path):
+    """The scan settings are missing: the node ran, the remediation did not (`status: skipped`, no `not_started`)."""
+    got = _run([*RAN, {"node": "remediation", "update": {"phase": None, "remediation": {"status": "skipped", "reason": "not_ready"}}}], tmp_path)
+    assert got == NOT_RUN
+
+
+@needs_node
+def test_the_skip_line_of_the_journal_draws_it_before_and_after_the_node(tmp_path):
+    """A pod's run or a past run: the node event tells nothing, the journal line does. The other flow keeps its refusal mark."""
+    block = re.search(r"\n    if \(name === 'remediation_skipped'.*?\n    }\n", SCRIPT, re.DOTALL).group(0)
+    skip = "function skipLine() { const name = 'remediation_skipped', REM_RUNNING_NOTE = 'RUNNING';" + block + "}\n"
+    node = {"node": "remediation", "update": {"phase": None}}
+    for order in ("skipLine(); onNode(NODE);", "onNode(NODE); skipLine();"):
+        js = _script(RAN, skip + "$('railnote').textContent = 'RUNNING'; " + order.replace("NODE", json.dumps(node))
+                     + " if ($('railnote').textContent) throw new Error('note left');")
+        got = _node(js, tmp_path)
+        assert {k: v for k, v in got.items() if k != "loaded"} == {k: v for k, v in NOT_RUN.items() if k != "loaded"}, order
+    js = _script(RAN, skip + "railFlow = FLOW_REM; skipLine();")
+    assert _node(js, tmp_path)["remediation"] is None
 
 
 @needs_node

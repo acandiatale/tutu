@@ -250,6 +250,58 @@ def test_the_jar_is_read_once_per_run_and_a_failure_never_stops_the_loop(cfg, tm
     assert fresh._registration_library(c) is None and not fresh._javax_case(c)
 
 
+# ------------------------------------------------------------------ a stored script of another run is never reused
+OTHER_RUN = f"def fix(p):\n    p.write('{REG}', '// another run\\n')\n"
+JAVAX_MSG = "cannot access javax.servlet.Filter\n  class file for javax.servlet.Filter not found"
+
+
+def stored(cfg, tmp_path, msg=INFER, *, jakarta=False, more=None, scripts=(), **kw):
+    ws = workspace(tmp_path, more=more)
+    install(tmp_path, cfg)
+    fixer = FakeFixer(scripts=list(scripts) or [ScriptProposal(code="", analysis="x", error="no answer", model="m")] * 4)
+    loop = make_loop(cfg, ws, building(msg, **kw), fixer, locator=CountingLocator(), lookup=ExLookup(jakarta=jakarta))
+    c = cluster(loop, ws, errors(ws, msg))
+    store = loop.kb.cases
+    store.add_script(c.case_id, "l2", OTHER_RUN, project="another", run_id="K1", analysis="no jakarta build found")
+    return ws, loop, fixer, store, c.case_id
+
+
+@pytest.mark.parametrize("msg", [INFER, JAVAX_MSG])
+def test_a_stored_script_is_not_run_for_a_registration_of_a_javax_library(cfg, tmp_path, msg):
+    ws, loop, fixer, store, case = stored(cfg, tmp_path, msg)
+    pr = loop.run(Phase.VERIFY, "compile", 2)
+    assert fixer.script_calls and all(a.script_mode != "reuse" for a in pr.attempts)
+    ctx = fixer.script_calls[0][1]
+    assert any("no jakarta build of" in h for h in ctx.library_hints)          # this run's facts, not the stored ones
+    assert getattr(ctx, "script_base", None) is None
+    assert store.code(case, 1) == OTHER_RUN and store.best(case) is not None and store.credits == []
+    [e] = [e for e in journal_events(ws) if e["event"] == "script_reuse_skipped"]
+    assert (e["case"], e["version"]) == (case, 1) and "another run" in e["why"]
+    assert loop.triager.engine.cases is not None                                      # other cases still see the store
+
+
+def test_the_swap_still_comes_before_any_script(cfg, tmp_path):
+    _ws, loop, fixer, _store, _case = stored(cfg, tmp_path, jakarta=True)
+    pr = loop.run(Phase.VERIFY, "compile", 4)
+    assert pr.ok and fixer.script_calls == [] and [a.source for a in pr.attempts] == [SBMIG_JAKARTA_SOURCE]
+
+
+def test_a_project_class_on_the_line_still_reuses_the_stored_script(cfg, tmp_path):
+    own = {"src/main/java/com/example/sys/web/ExFilter.java": "package com.example.sys.web;\npublic class ExFilter { }\n"}
+    ws, loop, _fixer, _store, _case = stored(cfg, tmp_path, JAVAX_MSG, more=own)
+    pr = loop.run(Phase.VERIFY, "compile", 2)
+    assert pr.attempts[0].script_mode == "reuse" and "script_reuse_skipped" not in names(ws)
+
+
+def test_without_an_llm_the_case_is_blocked_and_the_stored_script_stays_unused(cfg, tmp_path):
+    ws, loop, fixer, _store, _case = stored(cfg, tmp_path)
+    loop.llm_unavailable = "auth failed"
+    pr = loop.run(Phase.VERIFY, "compile", 2)
+    assert not pr.ok and pr.attempts == [] and fixer.script_calls == []
+    assert [i.reason for i in loop.blocked.items()] == [BlockReason.LLM_UNAVAILABLE]
+    assert "script_reuse_skipped" in names(ws)
+
+
 JDK21 = next((h for h in (os.environ.get("JAVA21_HOME", ""), os.environ.get("SBMIG_TEST_JAVA21_HOME", ""))
               if h and (Path(h) / "bin" / "javac").is_file()), "")
 HOME_REPO = Path.home() / ".m2" / "repository"

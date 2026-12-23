@@ -55,7 +55,7 @@ from .blocked_registry import BlockedRegistry, default_locator
 from .budget import LoopBudget
 from .callee import takes_keyword
 from .components import LazyFixer, LazyScriptRunner, MissingComponentError, NullKnowledgeBase, lazy_attr
-from . import framework_floor_step, jar_cleanup_step
+from . import framework_floor_step, jar_cleanup_step, webxml_javax
 from .convert import parse_framework_mode
 from .entries import REVIEW_L2, CaseScripts, RunErrors
 from .fixloop import NOTES_LOGGED, BuildFixLoop, _restore_build_byproducts, _status_paths, refine_build
@@ -4050,7 +4050,9 @@ class Orchestrator:
         구조를 유지하는 실행이면 접수가 만든 임시 루트 pom을 여기서 지운다. 이어지는 취약점 조치보다 먼저다."""
         if stop_after is not None and stop_after != Phase.VERIFY:
             self._stop(stop_after, stop_after)
-        # 프레임워크 클래스 옮겨 쓰기가 먼저다. 마무리, 버전 정리, 산출물 비교가 최종 소스를 본다
+        # 빌드는 통과했지만 실행하면 실패하는 web.xml 등록을 가장 먼저 고친다. 뒤 단계들이 고친 트리를 본다
+        webxml_javax.run(self, report, stop_after)
+        # 프레임워크 클래스 옮겨 쓰기가 그다음이다. 마무리, 버전 정리, 산출물 비교가 최종 소스를 본다
         self._convert_port(report, stop_after)
         # XML 빈 정의를 Java 설정으로 옮기기도 마무리, 버전 정리, 산출물 비교보다 먼저다. 그 단계들이 최종 소스를 본다
         self._bean_java(report, stop_after)

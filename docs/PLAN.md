@@ -3282,3 +3282,23 @@ journal printed nothing: it had searched no repository. The user: "빌드 돌리
 | Not verified | A whole `sbmig run`; a real model reading the changed note; starting the migrated application |
 | Follow-up (named, not ordered) | A javax listener that compiles and is never seen by the fix loop; the older path's "(no repository lookup)" wording; two javax libraries in one case |
 | Tests | `tests/loop` (one timing test fails under machine load, also on the untouched tree), `tests/triage`, `tests/fix`, `tests/docs` |
+
+## Status — 2026-12-23, the review of the day's work and its fixes (v2.1z-fg)
+
+The user, leaving for the day: "저거 검토하고 재검수 검토 쭉 이어가자!! 결함있나없나!!". Seven reviewers started
+what the day had built (v2.1z-ew to v2.1z-ff) on clean copies with real Maven; fixers repaired what can harm a
+project; the rest is named as a limit.
+
+| Area | Found | State |
+|---|---|---|
+| Outside files (ew, fb, fc) | 4 HIGH: a file two modules share moved into one; a library module's files moved into the application; ordinary Boot / MSA projects stopped; a kept move without its `web.xml` | Done. One listing row per module; refusal for shared files; `stop` only where files would be lost; per-kind share, wired files never tolerated |
+| Jar clean-up (ex, ey) | 3 HIGH: a jar loaded by path, an EAR `lib/` jar, a ZIP / script jar removed | Done. A file used outside a library folder stays; every artifact compared |
+| Library search (fd) | 2 HIGH: a wrong library swapped in and kept; every query refused by a newer Nexus | Done. Class check before a swap; exact name first; a refusal is said |
+| javax registrations (ff) | 4 HIGH: managed version breaks the pom; stored script reused; javax listener and Spring-based filter build green and do not run | Done. Version written where the project writes it; direct declaration; check after the build, result started in ten runs |
+| Admin live cards (ez, fa) | 4 MEDIUM: wrong state words, upload time reset, running run cut | Done |
+| Chat page (fe) | 3 HIGH: a small ZIP freezes the web server; two outcomes worded as success | Done. Bounded pom check; the page says what happened |
+| Ordinary projects against the day before | 87 fixtures meet their expectation on both commits, 85 with the same result line, tree and report; 3 HIGH in other shapes (a jar of a `file:` repository folder and a hand-installed vendor jar removed, an MSA project stopped) | Done. The MSA project ends exit 0 again; a file whose only other copy is the local repository or a project folder stays, proven with a local repository that never saw it |
+| Fixture | None: the cases are unit and integration tests that build their own small projects; the reviewers' projects stay in scratch | - |
+| Documents | RUNBOOK had no `layout-differs` row; workflow 02 said planning never stops | Done |
+| Left as limits | Listed in `docs/INTERFACES.md` "v2.1z-fg" | Named, not ordered |
+| Not verified | A real Nexus, the company's poms, cluster, SSO, Windows | Open |

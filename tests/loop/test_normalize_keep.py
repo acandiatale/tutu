@@ -53,14 +53,19 @@ def _d(what: str, n: int = 1, kind: str = "page") -> list[dict[str, str]]:
     (_d("added") + _d("lost"), 19, 0.1, False),                    # added counts too
     (_d("added") + _d("lost"), 20, 0.1, True),
     (_d("lost", 1, "deliverable"), 5, 0.1, True),
+    (_d("lost") + _d("lost", 1, "resource"), 5, 0.1, True),        # one of each kind
+    (_d("lost", 2) + _d("lost", 1, "resource"), 19, 0.1, False),
     (_d("lost", 1, "class"), 100, 0.1, False),                     # a class is never tolerated
     (_d("changed", 1, "class"), 100, 0.1, False),
     (_d("added", 1, "class"), 100, 1, False),
     (_d("lost") + _d("added", 1, "class"), 100, 0.1, False),
+    (_d("lost", 1, "descriptor"), 100, 1, False),                  # nor a web.xml
     (_d("lost", 5), 5, 1, True),
 ])
 def test_the_limit(diffs, total, share, keep):
-    assert nz.few_differences(diffs, total, share) is keep
+    """`total` is the number of entries of each ordinary kind; a thousand classes do not raise the limit."""
+    counts = {k: {"asis": total} for k in ("page", "resource", "deliverable", "descriptor")}
+    assert nz.few_differences(diffs, {**counts, "class": {"asis": 1000}}, share) is keep
 
 
 def test_the_setting_is_a_share():
@@ -71,7 +76,7 @@ def test_the_setting_is_a_share():
 
 
 def test_a_kept_move_tells_its_differences(cfg, tmp_path, caplog):
-    cfg.normalize.keep_differences = 0.5             # two of the few entries of this small layout
+    cfg.normalize.keep_differences = 1.0             # both pages of this small layout: the share is of the kind
     ws = _ws(tmp_path, _layout())
     with caplog.at_level(logging.INFO, logger="sbmig.loop.normalize"):
         _orch, report, calls = _run(cfg, ws, Differs(lose=["css/a.css"], add=["old.jsp"]))

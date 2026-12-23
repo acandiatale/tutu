@@ -11,7 +11,8 @@ the verified jakarta builds of a javax-era library in the configured repository,
 bounded: (a) `table`: the library table's `jakarta_key` (a different coordinate) / `classifier`; (b) `same`:
 the same g:a's newer releases (`RepositoryLookup.candidates`: same major first, then the higher majors, e.g. a
 vendor line `1.0.6 … 1.1.15` (javax) + `2.0.5-jakarta`); (c) `nexus-search`: Nexus 3 `service/rest/v1/search`
-with the name / group STEM (trailing digits stripped) between wildcards, ≤ `NEXUS_PAGES` pages per query, the found
+with the exact artifactId, then `<STEM>*` (trailing digits stripped), then the name / group stem between wildcards (a
+newer Nexus refuses a pattern that starts with a wildcard: HTTP 400), ≤ `NEXUS_PAGES` pages per query, the found
 (group, name) pairs ordered (the declared artifactId first, then the other names, each by the highest version the
 search showed) and EVERY pair looked up and checked, `NEXUS_MAX_PAIRS` and `NEXUS_LOOKUP_BUDGET_S` being safety caps; (d)
 `name-probe`: `maven-metadata.xml` of sibling names (`{a}-jakarta`, `{a}_jakarta`, `jakarta-{a}`,
@@ -20,7 +21,7 @@ search showed) and EVERY pair looked up and checked, `NEXUS_MAX_PAIRS` and `NEXU
 A table entry whose `jakarta_key` is the declared g:a itself describes the library at its own coordinates: a
 declaration at or above `jakarta_since` is a jakarta build already (nothing is offered), below it the releases from
 `jakarta_since` on count as verified.
-Requests per library: the search asks each Nexus host at most 2 × `NEXUS_PAGES` times; every pair, at most
+Requests per library: the search asks each Nexus host at most `NEXUS_HOST_PAGES` times; every pair, at most
 `NEXUS_MAX_PAIRS`, costs one `maven-metadata.xml` and one pom per repository URL; the parent / BOM poms (`extra_pom_limit`) and the
 jar scans (`libraries.max_jar_scans`, `DEFAULT_MAX_JAR_SCANS` when unset) have their own caps for the whole discovery.
 One time budget per discovery, `NEXUS_LOOKUP_BUDGET_S` seconds from the first pair or jar scan on, the search pages not
@@ -53,6 +54,7 @@ DEFAULT_MAX_PROBES = 12
 DEFAULT_MAX_JAR_SCANS = 20
 DEFAULT_MAX_JAR_SCAN_MB = 20
 NEXUS_PAGES = 20                          # Nexus 검색 한 번에 넘겨 보는 continuationToken 페이지 수
+NEXUS_HOST_PAGES = 2 * NEXUS_PAGES        # 라이브러리 하나를 찾으며 Nexus 서버 하나에서 읽는 페이지 수. 모든 검색을 합친 상한이다
 NEXUS_MAX_PAIRS = 200                     # 검색 결과에서 확인할 (group, name) 쌍 수의 안전 상한. 보통은 찾은 것을 모두 확인한다
 NEXUS_LOOKUP_BUDGET_S = 60                # 라이브러리 하나에서 검색 결과 확인과 jar 검사에 쓰는 시간(초). 넘으면 남은 것은 보지 않는다
 MAX_SHOWN = 8                             # 문장 하나에 적는 좌표 수. 프롬프트에 넣는 확인된 후보와 확인되지 않은 후보도 각각 이만큼이다
@@ -69,6 +71,7 @@ _JAVAX_NOT_EE = (b"javax/annotation/processing/",)
 _DIGITS_RE = re.compile(r"^(?P<stem>.*?)(?P<sep>[-_.]?)(?P<n>\d+)$")
 _NEXUS_RE = re.compile(r"^(?P<base>https?://.+?)/repository/(?P<repo>[^/]+)/?$")
 _TOKEN_RE = re.compile(r"[A-Za-z]+|\d+")
+TABLE_HOW = "library table (a person's entry)"          # 사람이 만든 표가 근거인 후보의 ``how`` 값
 
 
 def shown(names: list[str], limit: int = MAX_SHOWN) -> str:
@@ -101,6 +104,11 @@ class JakartaBuild:
     def javax(self) -> bool:
         """확인해 보니 javax 빌드였던 후보인지 반환한다. 이런 후보는 jakarta 후보로 보여 주지 않는다."""
         return self.how in ("pom declares javax.*", "jar scan: javax")
+
+    @property
+    def from_table(self) -> bool:
+        """사람이 만든 라이브러리 표가 근거인 후보인지 반환한다. 이런 후보는 jar를 확인하지 않고 적용한다."""
+        return self.source == "table" or self.how == TABLE_HOW
 
     @property
     def coordinates(self) -> str:
@@ -137,26 +145,18 @@ class JakartaDiscovery:
         return [b for b in self.builds if b.verified]
 
     def best(self) -> Optional[JakartaBuild]:
-        """확인된 후보 중에서 사전 시도가 적용할 빌드 하나를 고른다. 확인된 후보가 없으면 None을 반환한다.
-        우선순위는 라이브러리 표, 같은 메이저의 최신, 가장 낮은 상위 메이저의 최신, Nexus 검색, 이름 탐색 순이다."""
+        """확인된 후보 중에서 가장 먼저 써 볼 빌드 하나를 고른다. 확인된 후보가 없으면 None을 반환한다."""
+        return next(iter(self.ranked()), None)
+
+    def ranked(self) -> list[JakartaBuild]:
+        """확인된 후보를 써 볼 순서로 반환한다. 사전 시도가 앞에서부터 확인하고, 쓸 수 없으면 다음 후보로 넘어간다.
+        라이브러리 표, 같은 메이저의 최신, 낮은 상위 메이저의 최신, Nexus 검색, 이름 탐색 순이다.
+        빈 목록이면 jakarta 빌드로 확인된 후보가 없는 것이다."""
         ok = self.verified
-        if not ok:
-            return None
-        table = [b for b in ok if b.source == "table"]
-        if table:
-            return table[0]
-        same = [b for b in ok if b.source == "same" and not b.major_change]
-        if same:
-            return max(same, key=lambda b: _vkey(b.version))
-        higher = [b for b in ok if b.source == "same" and b.major_change]
-        if higher:
-            lowest = min((major_of(b.version) or 0) for b in higher)
-            return max((b for b in higher if (major_of(b.version) or 0) == lowest), key=lambda b: _vkey(b.version))
-        for src in ("nexus-search", "name-probe"):
-            for b in ok:
-                if b.source == src:
-                    return b
-        return ok[0]
+        same = sorted((b for b in ok if b.source == "same"), key=lambda b: _vkey(b.version), reverse=True)
+        higher = sorted((b for b in same if b.major_change), key=lambda b: major_of(b.version) or 0)
+        return [*(b for b in ok if b.source == "table"), *(b for b in same if not b.major_change), *higher,
+                *(b for b in ok if b.source == "nexus-search"), *(b for b in ok if b.source == "name-probe")]
 
     def searched_text(self) -> str:
         """인수인계와 힌트에 쓸 조회 기록 한 문장을 만든다. 무엇을 어디서 찾았고 결과가 어땠는지 담는다."""
@@ -405,6 +405,59 @@ class _Verifier:
         return False, "pom silent, jar inconclusive"
 
 
+def class_names(data: bytes) -> Optional[frozenset[str]]:
+    """jar에 든 class 엔트리 이름(``com/x/Foo.class``)을 모두 반환한다. 어떤 클래스를 제공하는 jar인지 확인할 때 쓴다.
+    None이면 zip이 깨졌거나 항목이 너무 많아 읽지 못한 것이다. 그때는 클래스가 없다고 판단하지 않는다."""
+    from sbmig.analyze.packaged import Caps, _open_zip
+    try:
+        with _open_zip(io.BytesIO(data), len(data), Caps(), "jar") as zf:
+            return frozenset(n for n in (i.filename for i in zf.infolist()) if n.endswith(".class"))
+    except Exception as e:  # noqa: BLE001 - zip이 아니거나 덜 받은 파일
+        log.debug("jar class list: %s: %s", type(e).__name__, e)
+        return None
+
+
+class JarClassCheck:
+    """후보 jar에 프로젝트가 쓰는 클래스가 있는지 확인하는 클래스. 이름만 비슷한 다른 라이브러리로 바꾸지 않기 위해 쓴다.
+    라이브러리 하나에 하나를 만든다. jar 크기, 개수, 시간 상한은 jar 검사와 같은 값이고 따로 센다.
+    jar 검사가 상한을 다 썼어도 pom으로 확인된 후보를 확인할 수 있어야 하기 때문이다."""
+
+    def __init__(self, lookup: Any, cfg: Any) -> None:
+        self.lookup = lookup
+        self.max_jars = _cfg_int(cfg, "max_jar_scans", DEFAULT_MAX_JAR_SCANS)
+        self.max_mb = _cfg_int(cfg, "max_jar_scan_mb", DEFAULT_MAX_JAR_SCAN_MB)
+        self.deadline: float | None = None                 # 첫 jar를 읽을 때 정한다
+        self.names: dict[str, Optional[frozenset[str]]] = {}
+
+    def holds(self, b: JakartaBuild, fqcn: str) -> tuple[Optional[bool], str]:
+        """후보 ``b``의 jar에 ``fqcn`` 클래스가 있는지와, 있지 않을 때의 이유를 반환한다.
+        False는 jar를 읽었는데 클래스가 없다는 뜻이다. None은 상한에 걸렸거나 jar를 읽지 못해 확인하지 못했다는 뜻이다.
+        둘 다 적용하지 않지만, None인 후보는 다른 라이브러리라고 말하지 않는다."""
+        from .class_provider import class_entries
+        key = b.coordinates
+        if key not in self.names:
+            now = _clock()
+            if self.deadline is None:
+                self.deadline = now + NEXUS_LOOKUP_BUDGET_S
+            if len(self.names) >= self.max_jars:
+                return None, f"its classes were not checked: at most {self.max_jars} jars are read"
+            if now >= self.deadline:
+                return None, f"its classes were not checked: the time ran out after {NEXUS_LOOKUP_BUDGET_S} s"
+            try:
+                data = self.lookup.jar_bytes(b.group, b.artifact, b.version, b.classifier,
+                                             max_bytes=self.max_mb * 1024 * 1024)
+            except Exception as e:  # noqa: BLE001 - 읽지 못한 jar는 확인하지 못한 것으로 둔다
+                log.debug("jar_bytes(%s): %s: %s", key, type(e).__name__, e)
+                data = None
+            self.names[key] = class_names(data) if data else None
+        names = self.names[key]
+        if names is None:
+            return None, f"its classes were not checked: the jar could not be read (at most {self.max_mb} MB)"
+        if any(e in names for e in class_entries(fqcn)):
+            return True, ""
+        return False, f"its jar does not hold {fqcn}"
+
+
 def nexus_repository(url: str) -> tuple[str, str] | None:
     """Nexus 3 저장소 URL ``<base>/repository/<name>/``을 (base, 저장소 이름)으로 나눈다.
     그 형식이 아니면 None을 반환한다."""
@@ -436,7 +489,9 @@ def parse_nexus_search(text: str) -> tuple[list[dict[str, Any]], str | None]:
 
 
 def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -> list[tuple[str, str]]:
-    """Nexus 3 검색 API로 이름이 비슷한 라이브러리를 찾는다. 끝 숫자를 뗀 이름이나 groupId로 검색한다.
+    """Nexus 3 검색 API로 이름이 비슷한 라이브러리를 찾는다.
+    artifactId 그대로, 끝 숫자를 뗀 이름으로 시작하는 것, 그 이름이나 groupId가 들어간 것 순서로 검색한다.
+    와일드카드로 시작하는 검색은 새 버전의 Nexus가 HTTP 400으로 거절할 수 있어서 마지막에 한다.
     현재 좌표는 빼고 최대 NEXUS_MAX_PAIRS개를 반환한다. artifactId가 같은 것이 먼저이고, 그 안에서는 버전이 높은 순이다.
     호출하는 쪽이 이 순서대로 모두 확인한다. 순서는 확인된 빌드 중 무엇을 고를지와 어느 jar를 먼저 검사할지를 정한다.
     조회한 내용은 ``d.searched``에, 찾은 좌표 전부는 ``d.found``에 남긴다.
@@ -467,7 +522,7 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
     st, gst = stem(artifact), stem(group.rpartition(".")[2] or group)
     queries: list[tuple[str, str]] = []
     if len(st) >= STEM_MIN_CHARS:
-        queries.append(("name", f"*{st}*"))
+        queries += [("name", artifact), ("name", f"{st}*"), ("name", f"*{st}*")]
     if len(gst) >= STEM_MIN_CHARS and gst != st:
         queries.append(("group", f"*{gst}*"))
     if not queries:
@@ -475,11 +530,20 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
         return []
     highest: dict[tuple[str, str], str] = {}             # (group, name)마다 검색에 나온 가장 높은 버전. 순서는 찾은 순서다
     answered: list[str] = []
+    refused: list[str] = []                              # 서버가 HTTP 400으로 거절한 검색
+    failed: list[str] = []                               # 응답이 없거나 검색 결과가 아닌 응답을 받은 검색
+    unasked: list[str] = []                              # 페이지 상한 때문에 하지 않은 검색
     for base, repo in bases:
         base_url = next((u for u in urls if u.startswith(base)), base)
+        pages_left = NEXUS_HOST_PAGES
         for field_name, pattern in queries:
             token: Optional[str] = None
-            for _page in range(NEXUS_PAGES):
+            query = f"{field_name}={pattern}"
+            if pages_left <= 0:
+                unasked.append(query)
+                continue
+            for _page in range(min(NEXUS_PAGES, pages_left)):
+                pages_left -= 1
                 search = nexus_search_url(base, repo, field_name, pattern, token)
                 try:
                     text = lookup._fetch(search, None, base_url) if hasattr(lookup, "repository_urls") \
@@ -488,10 +552,13 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
                     log.debug("nexus search %s: %s", search, e)
                     text = None
                 if not text:
+                    why = str(getattr(lookup, "_last_error", "") or "")
+                    (refused if why.startswith("HTTP 400") else failed).append(query)
                     break
                 try:
                     items, next_token = parse_nexus_search(text)
                 except ValueError:
+                    failed.append(query)
                     break
                 if base not in answered:
                     answered.append(base)
@@ -514,11 +581,17 @@ def _nexus_search(lookup: Any, group: str, artifact: str, d: JakartaDiscovery) -
                      reverse=True)
     d.found = [f"{g}:{a}" for g, a in ordered]
     what = " / ".join(f"{f}={p}" for f, p in queries)
-    if not answered:
+    if not answered and not refused:
         d.searched.append(f"Nexus search {what}: no answer from " + ", ".join(b + "/service/rest/v1/search" for b, _r in bases))
-    else:
-        d.searched.append(f"Nexus search {what} at {', '.join(answered)}: "
-                          + (shown(d.found) if d.found else "no other artifact with that stem"))
+        return []
+    # 거절되거나 실패한 검색이 있으면 다른 아티팩트가 없다고 쓰지 않는다. 다 찾아본 것이 아니다
+    gaps = [f"{why}: {', '.join(dict.fromkeys(q))}" for why, q in (
+        ("search pattern refused with HTTP 400", refused), ("no answer", failed),
+        (f"not asked after {NEXUS_HOST_PAGES} pages", unasked)) if q]
+    d.searched.append(f"Nexus search {what} at {', '.join(answered or [b for b, _r in bases])}: "
+                      + (shown(d.found) if d.found else "no other artifact in the answers" if gaps
+                         else "no other artifact with that stem")
+                      + (f" ({', '.join(gaps)})" if gaps else ""))
     return ordered[:NEXUS_MAX_PAIRS]
 
 
@@ -581,7 +654,7 @@ def _discover(lookup: Any, group: str, artifact: str, cur: Optional[str], d: Jak
             return
         seen.add(k)
         if source == "table" or (since and source == "same" and _vkey(v) >= _vkey(since)):
-            ok, how = True, "library table (a person's entry)"     # 사람이 만든 표라서 따로 확인하지 않는다
+            ok, how = True, TABLE_HOW     # 사람이 만든 표라서 따로 확인하지 않는다
         else:
             ok, how = ver.verify(g, a, v, classifier, pom_hint)
         major_change = (g, a) == (group, artifact) and cur_major is not None and (major_of(v) or 0) > cur_major

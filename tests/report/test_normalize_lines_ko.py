@@ -3,10 +3,15 @@ both languages, and the normalisation's own section lists every removed executio
 the English report and in the Korean guide."""
 from __future__ import annotations
 
+import ast
+import inspect
 import re
+
+import pytest
 
 from sbmig.core.models import CaseType, LayoutNormalization, RunReport, utcnow
 from sbmig.report.guide_ko import check_items, special_lines
+from sbmig.loop import normalize_step
 from sbmig.loop.normalize_step import rebuild_failed_why
 from sbmig.report.i18n import tr, tr_line
 from sbmig.report.markdown import FLAG_HELP, flag_help, normalization_lines
@@ -141,12 +146,104 @@ def normalize_lines() -> list[str]:
     return lines
 
 
+# One sample of every reason with which the normalisation refuses a project or puts the files back, apart from the ones
+# `normalize_lines` builds with a function of `normalize`
+REASONS = [
+    "`APP/WEB/pom.xml` names no folder outside the module that sbmig knows how to remove",
+    "the class `a/B.class` matches several source files and not exactly one of them is under a source folder the "
+    "module's original build compiles: `x/a/B.java`, `y/a/B.java`",
+    "the listing names `x/a/B.java` as the source of `a/B.class`, but the module's original build compiles "
+    "`y/a/B.java`",
+    "two modules build from folders outside themselves (`A`, `B`); one module at a time is normalised",
+    "`DEV/a.xml` is also packaged by `APP/B`",
+    "`DEV/a.xml` is also packaged by ``",                                         # the root module
+    "the artifact entry `../a.xml` has a path that cannot be placed",
+    "`DEV/a.java` has a path that cannot be placed",
+    "`DEV/l.xml` is a symbolic link",
+    "the class `a/B.class` comes from `DEV/B.kt`, which is not a .java source",
+    "`DEV/src/module-info.java` is a module descriptor (`module-info.java`)",
+    "`DEV/src/a/B.java` could not be read",
+    "`APP/WEB/pom.xml` could not be read (XMLSyntaxError)",
+    "`DEV/src/a/B.java` declares package `b`, but the artifact holds its class at `a/B.class`",
+    "`A/x.txt` and `B/x.txt` would both go to `APP/WEB/src/main/resources/x.txt`",
+    "`APP/a.jsp` and `APP/A.jsp` differ only in letter case",
+    "`APP/WEB/src/main/resources/x` is not a plain file",
+    "`APP/WEB/src/main/resources/x.txt` is itself the source of another artifact entry",
+    "`DEV/a.xml` is not tracked by git in the run's copy",
+    "`APP/WEB/src/main/resources/x.txt` is a path the project's ignore rules hide",
+    "a pom is too large to read",
+    "`APP/WEB/pom.xml` is too large to read",
+    "`APP/WEB/pom.xml` has a DOCTYPE and is not edited",
+    "two removed compiler executions set `<source>` differently (`a` and `b`)",
+    "the removed execution `dev` sets the compiler setting `<source>` to `8`, the compiler plugin's own configuration "
+    "sets `11`, and the compiler execution(s) `default-compile` stay and compile with that value",
+    "the removed `maven-antrun-plugin` execution `asm` (phase package) writes into `APP/WEB/target/ear`, which the "
+    "build of `APP/EAR` packages, with a task whose files sbmig cannot name (copy `DEV/a` to `APP/WEB/target/ear`), so it "
+    "is not removed",
+    "the removed `maven-antrun-plugin` execution `asm` (phase package) has a task that writes to a path sbmig cannot "
+    "resolve (copy `DEV/a` to `${out}`) while another module packages a folder of this module, so it is not removed",
+    "`APP/WEB/pom.xml` would still reach outside the module (`<sourceDirectory>` `DEV/src`)",
+    "the working tree has changes that are not committed",
+    "the plan could not be made (KeyError)",
+    "the step failed (OSError: [Errno 28] No space left on device: '/srv/runs/r1/x')",
+    "the step failed (RuntimeError: git commit: a; b\nfatal: c)",
+]
+
+
+def _refusals() -> list[tuple[str, str]]:
+    """Every text a `Refused(...)` or a failed step carries in the source, as (place, regular expression)."""
+    out = []
+    for mod in (nz, normalize_step):
+        for node in ast.walk(ast.parse(inspect.getsource(mod))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            arg = {"Refused": 0, "_refused": 3, "_undone": 3}.get(name)
+            text = node.args[arg] if arg is not None and len(node.args) > arg else None
+            if isinstance(text, ast.Constant):
+                out.append((f"{mod.__name__}:{node.lineno}", re.escape(text.value)))
+            elif isinstance(text, ast.JoinedStr):
+                out.append((f"{mod.__name__}:{node.lineno}", "".join(
+                    re.escape(v.value) if isinstance(v, ast.Constant) else ".*" for v in text.values)))
+    return out
+
+
+def test_every_refusal_of_the_source_has_a_sample():
+    samples = REASONS + ["no time was left to rebuild the as-is artifact", "the run was interrupted"]
+    found = _refusals()
+    assert len(found) >= 30
+    missing = [x for x in found if not any(re.fullmatch(x[1], s, re.S) for s in samples)]
+    assert missing == [], "add a sample to REASONS and its Korean to i18n._NORM_REASONS"
+
+
+@pytest.mark.parametrize("why", REASONS)
+def test_every_reason_reads_in_korean_wherever_it_is_told(why):
+    for line in (nz.refused_line("APP/WEB", why), nz.undone_line("APP/WEB", why), nz.stop_reason("APP/WEB", why),
+                 "run aborted: " + nz.stop_reason("APP/WEB", why)):
+        ko = tr_line("ko", line)
+        assert ko != line and _english_left(ko.replace("``", "")) == [], ko
+        assert "/srv/" not in ko and ".." not in re.sub(r"`[^`]*`", "", ko), ko
+
+
+def test_a_reason_names_its_files_in_korean():
+    def ko(why: str) -> str:
+        return tr_line("ko", nz.refused_line("APP/WEB", why)).split("옮기지 않았습니다. ", 1)[1]
+
+    assert ko(REASONS[0]) == ("`APP/WEB/pom.xml` 파일에서 모듈 밖 폴더를 쓰는 설정 가운데 sbmig가 지울 수 있는 것을 찾지 "
+                              "못했습니다.")
+    assert ko("`A/x.txt` and `B/x.txt` would both go to `W/x.txt`") == (
+        "서로 다른 두 파일(`A/x.txt`, `B/x.txt`)을 옮길 위치가 같습니다(`W/x.txt`).")
+    assert ko("the step failed (OSError: [Errno 2] x: '/srv/a')") == (
+        "파일을 옮기는 중에 오류가 났습니다(오류 종류: `OSError`).")
+
+
 def _english_left(ko: str) -> list[str]:
     # 코드 표기 밖에 남은 영어 낱말(플러그인, Ant 작업, Maven 단계 이름은 뺀다)
     bare = re.sub(r"`[^`]*`", "", ko)
     words = re.findall(r"[A-Za-z][A-Za-z-]{2,}", bare)
     allowed = {"Maven", "Ant", "java", "package", "copy", "jar", "mkdir", "compile", "none", "prepare-package", "web",
-               "xml", "pom", "add-source", "generate-sources", "initialize", "sbmig", "source", "target", "JDK"}
+               "xml", "pom", "add-source", "generate-sources", "initialize", "sbmig", "source", "target", "JDK", "git",
+               "DOCTYPE"}
     return [w for w in words if w not in allowed]
 
 

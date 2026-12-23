@@ -82,6 +82,12 @@ pass exactly as the log ZIP withholds it, so in Job mode it cannot be followed l
 on a card are the upload card's words (a test compares the value words with `index.html`); 아니요 and no answer to
 the framework question cannot be told apart, because the upload sends nothing for either; (6) time on a card is
 since the upload (the server knows no other start), so it includes waiting. Not verified in Job mode on a cluster.
+The review of the same evening (v2.1z-fg) found four cards saying what was not so: a remediation that never
+started read as carried on, a restart of the web process reset 「올린 지」, a resumed remediation that succeeded
+read 「조치 멈춤」 and left after two seconds, and with more than 50 waiting the running run was cut. So: (7) a
+card's state is read from the thing's own record (the remediation's state file, the recorded acceptance time),
+never from a default the process fills in or a report written earlier; (8) a cap keeps running work first and says
+how many it left out.
 
 ### Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)
 - **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**, the
@@ -208,3 +214,11 @@ since the upload (the server knows no other start), so it includes waiting. Not 
   **The look is its own** (redesigned the same day): tokens for two themes by `prefers-color-scheme`, no stored
   choice; the test pins contrast and that the main page's accent is not reused, so a restyle of one page never
   drags the other.
+  **The review of the same evening (v2.1z-fg)** found the page saying things that had not happened: 「취약점 조치
+  완료」 for a remediation that was skipped or still running, "'프레임워크 업그레이드' 방법으로 진행했습니다" for an
+  upgrade that was refused, a step left 「진행 중」 on a dead run, and one small pom (unclosed `${` repeated) that
+  held the whole web server for half a minute (a pattern that scans to the end of the text for every start). So:
+  a line about an outcome is written from the outcome's own state, with "done" only for the one state that means
+  done and every unknown state shown as unknown; text from an upload is read once, in bounded pieces, before any
+  pattern or the run's parser sees it; and a pom the browser could not read (an undecodable or repeated name) is a
+  reason to ask, never to assume.

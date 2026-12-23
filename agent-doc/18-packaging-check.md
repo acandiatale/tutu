@@ -220,16 +220,16 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 `src/main/java`로 옮기고, 그 모듈의 클래스는 증명에서 양쪽 모두 비교하지 않는다. 오류가 있는 javac는 파일 순서에 따라 클래스를
 일부만 쓰기 때문이다. 클래스가 아닌 항목은 그대로 비교한다. 기록 종류 `uncompiled-sources`와 저널 `layout_normalized`의
 `uncompiled`, `compile_error`에 남고, 두 보고서가 올린 그대로는 컴파일되지 않았다는 것과 첫 오류, 옮긴 수를 알린다.
-설정이 `false`면 옮기지 않고 첫 오류와 할 일을 한 줄로 알린다. 로그에 오류가 없으면 설정과 상관없이 옮기지 않고 사실만(그 폴더에서 클래스가 하나도
+설정이 `false`면 옮기지 않고 첫 오류와 할 일을 한 줄로 알린다. 로그에 오류가 없으면 설정과 상관없이 옮기지 않고 사실만(그 폴더에서 클래스가
 나오지 않았다, 또는 그 파일이 같은 이름의 클래스를 만들지 않았다) 알린다. 첫 목록에 `outdated_deleted`가 있으면 컴파일 여부와
-상관없이 아무것도 옮기지 않는다. 그 산출물은 프로젝트의 빌드가 만드는 것과 다르기 때문이다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
-값이 있으면 옮기지 않는다. 단, 파일 거르기 설정(`<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>`)은
+상관없이 옮기지 않는다. 그 산출물은 프로젝트의 빌드가 만드는 것과 다르기 때문이다. 지운 컴파일 실행의 설정은 컴파일러 플러그인 설정으로 옮기고, 같은 이름에 다른
+값이 있으면 옮기지 않는다. 파일 거르기 설정(`<includes>`, `<excludes>`, `<testIncludes>`, `<testExcludes>`)은
 옮기지 않는다. 그 실행이 컴파일하던 폴더에만 걸리던 것이고, 플러그인 설정으로 옮기면 재구성이 합친 다른 모듈의 소스까지 거른다.
-경로에 백틱이 있으면 더 긴 백틱으로 감싸 쓴다. 모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어
+모듈 밖에 쓰기만 하는 antrun 실행은 그대로 둔다. 그다음 옮긴 구조로 원래 산출물을 복사본에서 다시 만들어
 양쪽으로 비교한다. 빠진 것(`lost`), 달라진 것(`changed`, 클래스는 바이트까지), 새로 든 것(`added`)이 없으면
-분석과 계획을 다시 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 클래스는 같고 다른 파일이 적으면
+분석과 계획을 다시 하고 그 구조로 이관한다(`attn=…layout-normalized`, 저널 `layout_normalized`, `replan`). 클래스, 서술자, `web.xml` 이 가리키는 설정은 같고 다른 파일이 종류별로 적으면
 (`normalize.keep_differences`) 옮긴 채로 가며 알린다(`layout-differs`). 아니면
-모두 되돌리고 실행을 멈춘다(`layout-not-normalized`, 저널 `layout_normalize_undone`. `normalize.on_failure: continue` 면 계속). SIGTERM 도 되돌린 뒤
+모두 되돌리고 멈춘다(`layout-not-normalized`, 저널 `layout_normalize_undone`. `normalize.on_failure: continue` 나 폴더를 그대로 두는 일반 실행은 계속). SIGTERM 도 되돌린 뒤
 던진다. 안내는 실행 끝에 올린 폴더와 결과 폴더로만 쓰고, 「모듈 밖 폴더 정리」 절에 지운 실행의 작업을
 모두 적는다. 설정은 `normalize.mode`(`auto`, `off`), `normalize.framework`(`false`: 프레임워크 실행은 안 옮긴다)다.
 계약: `docs/INTERFACES.md` "v2.1z-da", "v2.1z-es", "v2.1z-ew".

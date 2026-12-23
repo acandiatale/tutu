@@ -277,6 +277,15 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   company's copy of the shipped table; the repository holds a made-up example.
   **Lesson:** when the user says "it exists and was not applied", look for a cut or a cap placed before a ranking;
   ask of every lookup what happens when forty copies of the artifactId exist.
+- **The review of the same evening (v2.1z-fg)** started the search against a made-up server with real Maven and
+  found two ways it harmed a project. (a) "Verified" meant "a Jakarta build", not "a Jakarta build of THIS
+  library": a build with another artifactId that only starts the same was swapped in and stayed in the pom while
+  the right copy was never tried. A swap now needs the class the project uses inside the jar (`_jakarta_pick`); with
+  the class unknown only the same artifactId, judged by the rebuild and rolled back. (b) Every query started with
+  `*`, which a newer Nexus refuses with HTTP 400, and the refusal read as "no other artifact". The exact name is
+  asked first, and a refused pattern is written as refused. **Lessons:** a ranking decides the order, evidence
+  about THIS project decides the swap; "nothing found" may only be said when every question was answered; the
+  first query of a search is the one every server version answers.
 
 ### A javax library behind a generated registration is recognised by its class, not by the compiler's words (2026-12-23, v2.1z-ff).
 - **What happened**: a company framework-upgrade run commented a filter bean of the generated `WebXmlRegistrations`
@@ -296,3 +305,17 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   one case maps one library; the older path still says "(no repository lookup)" inside "asked" when the lookup is off.
   **Lesson:** when a check command prints nothing, that is the finding; and reproduce a compiler message with the
   project's own classpath shape before trusting a rule keyed on its words.
+- **The review of the same evening (v2.1z-fg)** ran whole runs of both flows and STARTED the results. The rule
+  held for the company shape; four older defects showed. (a) The swap removed the `<version>` of a managed library:
+  with the javax version in the project's own `<dependencyManagement>` the pom broke. The version is now written
+  where the project writes it (`sbmig/loop/jakarta_place.py`). (b) A library that only another dependency brings
+  was never swapped: it is now declared directly in the failing module. (c) A stored script was reused although a
+  Jakarta build was verified, and its marker claimed a search of another run: no stored script for these cases
+  (`script_reuse_skipped`). (d) A javax listener, and a library filter extending a Spring filter class, compile with
+  `javax.servlet-api` on the classpath: green build, no start, or 500 on every request. `sbmig/loop/webxml_javax.py`
+  reads every library-owned registration from the final classpath after the build passes, swaps or takes the
+  registration out, and builds again. **Lessons:** a green build is not a running application, so a generated
+  registration is checked by its class after the build, not only when the compiler complains; a stored script's
+  reason is a statement about one run; an edit that removes text (a `<version>`) needs to know who then supplies it.
+  Still open: a supertype in another jar; a declaration inside a `<profile>`; the flag text says "commented out"
+  for a registration that had to stay.

@@ -1760,7 +1760,8 @@ LIVE_LOGS = {"run": "sbmig.log", "remediation": "remediation/remediation.log"}
 LOG_PART_LIMIT = 65536               # 로그 요청 한 번에 보내는 최대 바이트 수
 LOG_TAIL_DEFAULT = 16384
 LOG_QUIET_S = 5.0                    # 이만큼 바뀌지 않은 파일은 줄바꿈이 없는 마지막 줄도 보낸다
-_LIVE_EVENTS = (b'"graph_node"', b'"web_run"', b'"framework_')
+LIVE_REMEDIATION_STATE = "remediation/state.json"
+_LIVE_EVENTS = (b'"graph_node"', b'"web_run"', b'"framework_', b'"remediation_skipped"', b'"not_started"')
 _INTERNAL_REASON = re.compile(r"^(internal error|missing component):|^[A-Za-z_][\w.]*(Error|Exception)\b")
 
 
@@ -1901,6 +1902,7 @@ class _LiveScan:
         self.mode = ""
         self.found: bool | None = None
         self.chained = False
+        self.skipped = False
 
     def read(self, run_dir: Path) -> None:
         """저널에 새로 쌓인 줄을 읽는다. 저널이 짧아졌으면 처음부터 다시 읽고, 읽을 수 없으면 아는 값을 그대로 둔다."""
@@ -1933,6 +1935,8 @@ class _LiveScan:
             node = _str(ev.get("node")) or ""
             self.step = (_str(ev.get("phase")) or node) if node == "phase" else node
             self.chained = self.chained or node == "remediation"
+        elif name == "remediation_skipped" or (name == "graph_node_end" and ev.get("not_started") is True):
+            self.skipped = True                           # 이어서 할 취약점 조치를 시작하지 않았다
         elif name == "web_run":
             self.web_run = ev
         elif name == "framework_mode":
@@ -1958,61 +1962,96 @@ class LiveView:
         self.manager = manager
         self._lock = threading.Lock()
         self._scans: dict[str, _LiveScan] = {}
-        self._ended: dict[str, float] = {}                  # 메모리에 있는 끝난 실행의 종료 시각
+        self._ended: dict[str, float] = {}                  # 메모리에 있는 끝난 실행의 종료 시각. 다시 시작한 조치는 뺀 값이다
         self._status: dict[str, tuple[float, dict[str, Any]]] = {}
-        self._folders: dict[str, float] = {}                # 메모리에 없는 최근에 끝난 실행과 종료 시각
+        self._folders: dict[str, tuple[float, bool]] = {}   # 메모리에 없는 최근에 끝난 실행의 (종료 시각, 조치를 다시 시작했는지)
         self._next_scan = 0.0
+        self._resuming: set[str] = set()                    # 지난 요청 때 취약점 조치를 다시 하고 있던 실행
+        self._own: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}      # 조치 상태 파일의 (수정 시각, 크기)와 내용
 
     def rows(self, withheld: Callable[[str], bool]) -> list[dict[str, Any]]:
-        """대기 중이거나 실행 중인 실행과 최근에 끝난 실행을 최신순으로 반환한다. ``LIVE_MAX_RUNS``건까지다.
+        """``listing``의 실행 목록만 반환한다."""
+        return self.listing(withheld)[0]
+
+    def listing(self, withheld: Callable[[str], bool], active: Iterable[str] = ()) -> tuple[list[dict[str, Any]], int]:
+        """대기 중이거나 실행 중인 실행과 최근에 끝난 실행을 최신순으로 반환한다. 넘쳐서 뺀 실행 수를 함께 반환한다.
+        ``LIVE_MAX_RUNS``건이 넘으면 실행 중, 대기 순서, 최근에 끝난 순으로 남긴다.
         ``withheld``는 취약점 조치 로그를 아직 보여 주면 안 되는 실행인지 알려 준다. 그런 로그는 목록에서 뺀다.
+        ``active``는 이 서버 프로세스가 직접 이어서 하고 있는 취약점 조치의 id다(in-process 모드).
         실행 하나를 읽지 못하면 그 실행은 아는 값만 채운다."""
         with self._lock:
-            return self._rows(withheld)
+            return self._listing(withheld, active)
 
-    def _rows(self, withheld: Callable[[str], bool]) -> list[dict[str, Any]]:
+    def _listing(self, withheld: Callable[[str], bool], active: Iterable[str]) -> tuple[list[dict[str, Any]], int]:
         now = time.time()
         runs = dict(getattr(self.manager, "runs", None) or {})
-        resumes = {rid: r for rid, r in dict(getattr(self.manager, "resumes", None) or {}).items() if not r.done.is_set()}
-        picked: list[tuple[bool, float, str, float | None]] = []      # (진행 중, 시작, 실행 id, 종료)
+        attempts = dict(getattr(self.manager, "resumes", None) or {})
+        resumes = {rid: r for rid, r in attempts.items() if not r.done.is_set()}
+        for rid in active:                                  # 단독 조치의 id도 섞여 있어서 실행 폴더에 조치 상태가 있는 것만 고른다
+            if rid not in resumes and (rid not in runs or runs[rid].done.is_set()) and self._own_state(rid):
+                resumes[rid] = None
+        if set(resumes) != self._resuming:                  # 조치가 막 끝났으면 폴더에서 종료 시각을 바로 다시 찾는다
+            self._resuming, self._next_scan = set(resumes), 0.0
+        # (남기는 순위, 같은 순위 안의 순서, 올린 시각, 실행 id, 종료 시각, 다시 시작한 조치의 결과인지)
+        picked: list[tuple[int, float, float | None, str, float | None, bool]] = []
+        for rid, run in resumes.items():                    # 끝난 이관에 이어서 다시 시작한 취약점 조치
+            self._status.pop(rid, None)
+            picked.append((*self._place(run), self._uploaded(rid, runs.get(rid)), rid, None, False))
         for rid, run in runs.items():
             if rid in resumes:
                 continue
             if not run.done.is_set():
-                picked.append((True, run.started, rid, None))
+                picked.append((*self._place(run), run.started, rid, None, False))
                 continue
+            rd = Path(run.run_dir)
             if rid not in self._ended:
-                self._ended[rid] = self._ended_at(Path(run.run_dir), run) or now
-            if now - self._ended[rid] <= LIVE_RECENT_S:
-                picked.append((False, run.started, rid, self._ended[rid]))
-        for rid, run in resumes.items():                    # 끝난 이관에 이어서 다시 시작한 취약점 조치
-            picked.append((True, run.started, rid, None))
-        for rid, ended in self._recent_folders(now, runs).items():
+                self._ended[rid] = self._ended_at(rd, run) or now
+            ended, again = self._last_end(rd, self._ended[rid], attempts.get(rid), in_memory=True)
+            if now - ended <= LIVE_RECENT_S:
+                picked.append((2, -ended, run.started, rid, ended, again))
+        for rid, (ended, again) in self._recent_folders(now, runs).items():
             if rid not in resumes and now - ended <= LIVE_RECENT_S:
-                picked.append((False, self._started_at(rid) or ended, rid, ended))
+                picked.append((2, -ended, self._uploaded(rid, None), rid, ended, again))
         self._ended = {rid: t for rid, t in self._ended.items() if rid in runs}
-        picked.sort(key=lambda t: t[:2], reverse=True)       # 줄일 때는 진행 중인 실행을 먼저 남긴다
-        picked = sorted(picked[:LIVE_MAX_RUNS], key=lambda t: t[1], reverse=True)
-        shown = {t[2] for t in picked}
+        picked.sort(key=lambda t: t[:2])
+        hidden = max(0, len(picked) - LIVE_MAX_RUNS)
+        picked = sorted(picked[:LIVE_MAX_RUNS], key=lambda t: t[2] or t[4] or 0.0, reverse=True)
+        shown = {t[3] for t in picked}
         self._scans = {k: v for k, v in self._scans.items() if k in shown}
         self._status = {k: v for k, v in self._status.items() if k in shown}
-        return [self._row(rid, started, ended, runs.get(rid), resumes.get(rid), withheld)
-                for _, started, rid, ended in picked]
+        self._own = {k: v for k, v in self._own.items() if k in shown or k in runs}
+        return [self._row(rid, uploaded, ended, runs.get(rid), rid in resumes, again, withheld)
+                for _, _, uploaded, rid, ended, again in picked], hidden
 
-    def _recent_folders(self, now: float, runs: dict[str, Any]) -> dict[str, float]:
+    def _place(self, run: Any) -> tuple[int, float]:
+        # 목록이 넘칠 때 남기는 순위. 실행 중이면 0, 대기 중이면 1과 대기 순서다. 차례를 받아 슬롯을 가진 실행은 실행 중이다
+        turns = self.manager._turns
+        if run is None or run.active.is_set() or turns.slot_of(run.key) is not None:
+            return 0, 0.0
+        position = turns.position(run.key)
+        return 1, float("inf") if position is None else float(position)
+
+    def _recent_folders(self, now: float, runs: dict[str, Any]) -> dict[str, tuple[float, bool]]:
         # 서버를 다시 시작하기 전에 끝난 실행처럼 메모리에 없는 실행을 찾는다. 최근에 바뀐 폴더만 연다
         if time.monotonic() >= self._next_scan:
             self._next_scan = time.monotonic() + LIVE_FOLDER_SCAN_S
+            # 다시 시작한 조치는 실행 폴더 바로 아래를 바꾸지 않고 끝날 수 있어서 조치가 쓰는 파일도 본다
+            resumed = f"control/{contract.RESUME_STATE_FILE}" if self._job_mode() else LIVE_REMEDIATION_STATE
             found = {}
             for rd in iter_run_dirs(Path(self.manager.out_dir)):
-                touched = _file_mtime(rd) if rd.name not in runs else None
-                if touched is None or now - touched > LIVE_RECENT_S:
+                if rd.name in runs:
+                    continue
+                touched = max(_file_mtime(rd) or 0.0, _file_mtime(rd / resumed) or 0.0)
+                if now - touched > LIVE_RECENT_S:
                     continue
                 ended = self._ended_at(rd, None)
                 if ended is not None:
-                    found[rd.name] = ended
+                    found[rd.name] = self._last_end(rd, ended, None, in_memory=False)
             self._folders = found
         return {rid: t for rid, t in self._folders.items() if rid not in runs}
+
+    def _job_mode(self) -> bool:
+        return getattr(self.manager, "effective_mode", "") in ("k8s-job", "local-job")
 
     @staticmethod
     def _ended_at(rd: Path, run: Any) -> float | None:
@@ -2034,7 +2073,45 @@ class LiveView:
                 return t
         return None
 
-    def _started_at(self, rid: str) -> float | None:
+    def _last_end(self, rd: Path, ended: float, attempt: Any, in_memory: bool) -> tuple[float, bool]:
+        """이관이 끝난 시각과 다시 시작한 취약점 조치가 끝난 시각 중 나중 것을 반환한다. 둘째 값은 조치 쪽이 나중인지다.
+        ``attempt``는 메모리에 있는 재개 시도다. 메모리에 있는 실행의 재개는 항상 메모리에 있어서 없으면 파일을 읽지 않는다."""
+        at: float | None = None
+        if attempt is not None or (self._job_mode() and not in_memory):
+            control = getattr(attempt, "control", None)
+            try:
+                control = control or contract.ControlState.read(rd, contract.RESUME_STATE_FILE)
+            except Exception:  # noqa: BLE001 - 읽지 못하면 파일 시각을 쓴다
+                control = None
+            t = _parse_time(control.updated_at) if control is not None and control.terminal else None
+            at = t.timestamp() if t is not None else _file_mtime(rd / contract.RESUME_STATUS_FILE)
+        elif not self._job_mode():
+            at = self._own_state(rd.name).get("updated")    # in-process의 재개는 제어 상태를 남기지 않는다
+        return (at, True) if at is not None and at > ended else (ended, False)
+
+    def _own_state(self, rid: str) -> dict[str, Any]:
+        """취약점 조치가 직접 기록하는 상태 파일에서 상태와 마지막 변경 시각을 읽는다. 파일이 없으면 빈 dict다.
+        조치를 다시 시작하면 이관의 보고서는 그대로이고 이 파일만 바뀐다. 파일이 그대로면 다시 읽지 않는다."""
+        rd = Path(self.manager.out_dir) / rid
+        path = safe_file(rd, LIVE_REMEDIATION_STATE)
+        try:
+            st = path.stat() if path is not None else None
+        except OSError:
+            st = None
+        if st is None:
+            return {}
+        key, (seen, out) = (st.st_mtime_ns, st.st_size), self._own.get(rid, ((0, 0), {}))
+        if seen != key or not out:
+            data = _read_json(rd, LIVE_REMEDIATION_STATE)[0] or {}
+            at = data.get("updated")
+            out = {"status": _str(data.get("status")) or "", "updated": float(at) if isinstance(at, (int, float)) else None}
+            self._own[rid] = (key, out)
+        return out
+
+    def _uploaded(self, rid: str, run: Any) -> float | None:
+        # 올린 시각. 메모리에 없으면 접수 기록, 실행 id 순으로 찾는다. None이면 모른다
+        if run is not None:
+            return run.started
         req, _ = _read_json(Path(self.manager.out_dir) / rid, "control/request.json")
         at = _parse_time((req or {}).get("accepted_at"))
         if at is not None:
@@ -2054,8 +2131,9 @@ class LiveView:
             self._status[rid] = (time.monotonic(), st)
         return st
 
-    def _row(self, rid: str, started: float, ended: float | None, run: Any, resume: Any,
+    def _row(self, rid: str, uploaded: float | None, ended: float | None, run: Any, resuming: bool, again: bool,
              withheld: Callable[[str], bool]) -> dict[str, Any]:
+        # resuming은 취약점 조치를 다시 하는 중인지, again은 다시 시작한 조치가 이관보다 나중에 끝났는지다
         rd = Path(self.manager.out_dir) / rid
         try:
             st = self._status_of(rid, ended is not None)
@@ -2067,9 +2145,10 @@ class LiveView:
         try:
             scan.read(rd)
             req = _read_json(rd, "control/request.json")[0] or {}
+            own = self._own_state(rid) if resuming or ended is not None else {}
         except Exception:  # 저널과 접수 기록을 읽지 못하면 상태에서 아는 값만 쓴다
             log.debug("admin live: records of %s not readable", rid, exc_info=True)
-            req = {}
+            req, own = {}, {}
 
         def sent(name: str) -> Any:
             # 올릴 때 보낸 값. 접수 기록, 메모리, 저널의 첫 줄 순으로 찾는다
@@ -2081,23 +2160,37 @@ class LiveView:
         state = _str(st.get("state")) or "unknown"
         queue = st.get("queue")
         step = scan.step or _str(st.get("node")) or ""
-        if resume is not None:
+        if resuming:
             job = st.get("remediation_job") if isinstance(st.get("remediation_job"), dict) else {}
-            state, queue, step = _str(job.get("state")) or "running", job.get("queue"), "remediation"
+            # in-process의 재개에는 Job 정보가 없다. 아직 시작하지 않았으면 상태 파일이 RUNNING이 아니다
+            waiting = job.get("state") == "queued" if job else own.get("status") != "RUNNING"
+            state, queue, step = "queued" if waiting else "running", job.get("queue"), "remediation"
         flow = _str(sent("flow")) or _str(st.get("flow")) or FLOW_FULL
         mode = _str(sent("framework_mode")) or ""
         rem = st.get("remediation") if isinstance(st.get("remediation"), dict) else {}
+        # 조치가 직접 기록한 상태가 먼저다. 이관의 보고서에는 조치를 다시 시작하기 전의 상태가 남아 있다
+        rem_status = own.get("status") or _str(rem.get("status")) or ""
+        if own and not resuming and rem_status in ("QUEUED", "RUNNING"):
+            rem_status = "INTERRUPTED"                    # 진행하던 쪽이 상태를 바꾸지 못하고 사라졌다
         chained: bool | None = None
         if flow != FLOW_REMEDIATION:
-            chained = True if scan.chained or resume is not None else (False if state == "finished" else None)
+            if resuming or own:
+                chained = True
+            elif state == "finished":
+                chained = rem_status not in ("", "skipped")
+            else:
+                chained = False if scan.skipped else (scan.chained or None)
+        result = live_result(st) if state == "finished" else ""
+        if result and again and flow == FLOW_REMEDIATION and rem_status:
+            result = f"remediation:{rem_status}"
         configs = sent("configs")
         return {"run_id": rid,
                 "project": project_of(_str(st.get("upload")) or _str(sent("upload_name")), None, rid,
                                       _str(st.get("project")) or _str(sent("project"))),
                 "flow": flow, "state": state, "step": step if state == "running" else "",
                 "queue_position": queue.get("position") if isinstance(queue, dict) and state == "queued" else None,
-                "started": _local_iso(started), "ended": _local_iso(ended),
-                "result": live_result(st) if state == "finished" else "",
+                "started": _local_iso(uploaded), "ended": _local_iso(ended),
+                "result": result,
                 "choices": {"flow": flow, "framework_mode": mode,
                             # 처리 방법은 프레임워크 프로젝트라고 답했을 때만 온다. 아니요와 답 없음은 구분할 수 없다
                             "framework_answer": True if mode else None,
@@ -2105,7 +2198,7 @@ class LiveView:
                             "stop_after": _str(sent("stop_after")) or "", "llm_provider": _str(sent("llm_provider")) or ""},
                 "applied": {"framework_mode": scan.mode or _str(st.get("framework_mode")) or "",
                             "framework_found": scan.found, "chained_remediation": chained,
-                            "remediation_status": _str(rem.get("status")) or ""},
+                            "remediation_status": rem_status},
                 "logs": self._logs(rd, rid, withheld)}
 
     @staticmethod
@@ -2275,8 +2368,9 @@ def create_admin_router(manager: Any, auth: AdminAuth, remediations: Any = None)
     def live(request: Request) -> JSONResponse:
         if not logged_in(request):
             return denied()
-        runs = live_view.rows(withheld_for(request))
-        return JSONResponse({"now": _local_iso(time.time()), "build": live_build(), "runs": runs},
+        rem = remediations if remediations is not None else getattr(request.app.state, "remediations", None)
+        runs, hidden = live_view.listing(withheld_for(request), set(getattr(rem, "_active", None) or ()))
+        return JSONResponse({"now": _local_iso(time.time()), "build": live_build(), "runs": runs, "hidden": hidden},
                             headers={"Cache-Control": "no-store"})
 
     def log_run_dir(run_id: str) -> Path | None:
