@@ -26,97 +26,157 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 # A step is ("<chapter>|<function as the call table writes it>", label, note[, "or"]).
 # "or" = an alternative to the step before it (another way in), not the next step.
 ENTRY = [
-    ("01|RunManager.start_file", "업로드 접수", "POST /api/runs. 설정을 겹치고 실행 id를 만든다."),
+    ("01|RunManager.start_file", "업로드 접수", "웹에서 올린 ZIP을 `POST /api/runs`로 받습니다. 서버 설정에 요청 값을 겹쳐 이 실행의 설정을 정하고 실행 id를 만듭니다."),
     ("01|RunManager._start_job", "Job 모드: 실행을 대기열에 넣기",
-     "웹 모드가 k8s-job, local-job일 때. in-process면 같은 프로세스의 작업 스레드가 Orchestrator를 바로 부른다."),
-    ("01|main", "빌드 파드의 Worker", "요청, 고정 값(zip sha256, 설정 해시, sbmig 버전), 환경 변수가 다르면 exit 3."),
-    ("01|Orchestrator.run", "엔진 고르기", "loop.engine이 graph(기본)면 run_graph, inline이면 Orchestrator._run이 같은 순서로 부른다."),
+     "웹 모드가 `k8s-job`이나 `local-job`이면 실행을 대기열에 넣고, 실제 작업은 따로 뜨는 Worker에 맡깁니다. "
+     "`in-process`면 이 단계 없이 웹 프로세스의 작업 스레드가 Orchestrator를 바로 부릅니다."),
+    ("01|main", "빌드 파드의 Worker", 
+     "일을 시작하기 전에 요청 내용, 접수 때 고정한 값(zip sha256, 설정 해시, sbmig 버전), 환경 변수가 맞는지 확인합니다. "
+     "하나라도 다르면 시작하지 않고 exit 3으로 끝냅니다."),
+    ("01|Orchestrator.run", "엔진 고르기", 
+     "단계를 어떤 엔진으로 돌릴지 고릅니다. `loop.engine`이 `graph`(기본)면 `run_graph`가, `inline`이면 "
+     "`Orchestrator._run`이 단계를 부릅니다. 부르는 순서는 같습니다."),
     ("01|build_graph", "그래프 만들기",
-     "full: intake → analyze → plan → phase × N → finalize → remediation. remediation: intake → remediation → finalize."),
+     "실행 방식에 맞는 단계를 이어 그래프를 만듭니다. `full`이면 intake → analyze → plan → phase × N → finalize → remediation "
+     "순서이고, `remediation`이면 intake → remediation → finalize 순서입니다."),
 ]
 FRAMEWORK_MODE = ("03|parse_framework_mode", "처리 방법 정하기",
-                  "framework_mode = reduced | convert | upgrade. 고르지 않았고 기본값을 못 쓰면 reduced.")
+                  "프레임워크 프로젝트를 어떻게 바꿀지 `framework_mode` 값(`reduced`, `convert`, `upgrade`)으로 정합니다. "
+                  "업로드할 때 고르지 않았으면 서버 기본값을 쓰고, 그 기본값을 쓸 수 없는 서버면 `reduced`로 정합니다.")
 FINALIZE = ("02|Orchestrator._finalize", "마무리",
-            "성공 판단, 차단 목록, 인수인계, 오류 목록과 KB, report.json / report.md, changes.patch, result.zip.")
+            "실행이 성공했는지 판단하고 차단 목록과 인수인계를 정리합니다. 오류 목록은 KB에도 남깁니다. "
+            "그다음 `report.json`, `report.md`, `changes.patch`, `result.zip`을 만듭니다. 중간에 멈춘 실행도 이 단계를 거칩니다.")
 CHAIN = ("04|_chain_remediation", "이관 뒤 취약점 조치",
-         "remediation.after_migration이 켜졌을 때 같은 파드에서 이어진다. IVAS 접속 값이 없으면 건너뛴다.")
+         "`remediation.after_migration`이 켜져 있으면 이관이 끝난 뒤 같은 파드에서 취약점 조치를 이어서 합니다. "
+         "IVAS 접속 값이 없으면 건너뜁니다.")
 REMEDIATION = [
-    ("04|run_remediation", "조치 그래프 실행", "state.next_node로 바로 간다. 끝 상태면 END."),
-    ("04|_baseline_build", "조치 전 빌드", "준비 안 됨: FAILED not_ready. 빌드 실패: FAILED baseline_build_failed."),
+    ("04|run_remediation", "조치 그래프 실행", 
+     "저장된 상태의 `state.next_node`가 가리키는 단계부터 조치를 시작합니다. 이미 끝난 조치면 바로 END로 갑니다."),
+    ("04|_baseline_build", "조치 전 빌드", 
+     "프로젝트를 고치기 전에 그대로 빌드되는지 확인합니다. 필요한 설정이나 도구가 준비되지 않았으면 FAILED `not_ready`로, "
+     "빌드가 실패하면 FAILED `baseline_build_failed`로 끝납니다."),
     ("04|_baseline_scan", "조치 전 IVAS 검사",
-     "업로드 결과 모름: AWAITING_CONFIRMATION. 미완료: INCOMPLETE scan_incomplete. 조치 대상 0건: 원본을 결과 ZIP으로 두고 evaluate로."),
-    ("04|_inventory", "pom 조사", "해석이나 인벤토리가 불완전하면 INCOMPLETE."),
-    ("04|_plan", "제안 만들기", "적용할 제안이 없으면 evaluate로."),
-    ("04|_apply", "수정본 만들기", "적용된 것이 없으면 evaluate로. 글자 밖 변경이면 FAILED text_only_violation."),
+     "고치기 전의 취약점을 IVAS로 검사합니다. 조치할 취약점이 없으면 원본을 결과 ZIP으로 두고 evaluate로 갑니다. "
+     "업로드가 됐는지 알 수 없으면 AWAITING_CONFIRMATION으로 멈추고, 검사가 끝나지 않으면 INCOMPLETE `scan_incomplete`로 끝납니다."),
+    ("04|_inventory", "pom 조사", 
+     "취약한 라이브러리의 버전이 어느 pom에서 정해지는지 조사해 목록(인벤토리)을 만듭니다. "
+     "의존성을 다 읽지 못했거나 목록이 불완전하면 INCOMPLETE로 끝납니다."),
+    ("04|_plan", "제안 만들기", "어떤 버전을 얼마로 올릴지 제안을 만듭니다. 적용할 제안이 없으면 evaluate로 갑니다."),
+    ("04|_apply", "수정본 만들기", 
+     "프로젝트를 복사한 수정본에 제안을 적용합니다. 적용된 제안이 없으면 evaluate로 갑니다. "
+     "계획한 글자 말고 다른 곳까지 바뀌었으면 FAILED `text_only_violation`으로 끝납니다."),
     ("04|_build", "수정본 빌드",
-     "다른 아티팩트를 남긴 올림은 되돌리고 다시 빌드한다. 힌트 없는 버전은 수정 루프가 먼저다. 끝내 실패하면 FAILED candidate_build_failed."),
-    ("04|_verify", "해석 검증과 확정", "효과 없는 override만이면 빼고, 아니면 FAILED resolution_mismatch."),
-    ("04|_freeze_delivery", "결과 ZIP 만들기", ""),
-    ("04|_rescan", "결과 ZIP 재검사", "sha가 다르면 FAILED zip_hash_mismatch. 미완료면 INCOMPLETE."),
+     "수정본이 빌드되는지 확인합니다. 버전을 올린 탓에 다른 아티팩트를 찾지 못하면 그 올림을 되돌리고 다시 빌드합니다. "
+     "검사 결과에 고친 버전이 없어 sbmig가 고른 버전이 빌드를 깨면 되돌리기 전에 수정 루프를 먼저 돌립니다. "
+     "끝내 실패하면 FAILED `candidate_build_failed`로 끝납니다."),
+    ("04|_verify", "해석 검증과 확정", 
+     "빌드한 수정본의 버전이 계획대로 바뀌었는지 확인하고 확정합니다. 효과 없는 override만 문제면 그것을 빼고 다시 확인합니다. "
+     "다른 문제가 있으면 FAILED `resolution_mismatch`로 끝납니다."),
+    ("04|_freeze_delivery", "결과 ZIP 만들기", "확정한 수정본을 묶어 결과 ZIP을 만듭니다."),
+    ("04|_rescan", "결과 ZIP 재검사", 
+     "만든 결과 ZIP을 IVAS로 다시 검사합니다. 검사한 파일의 sha256이 결과 ZIP과 다르면 FAILED `zip_hash_mismatch`로, "
+     "검사가 끝나지 않으면 INCOMPLETE로 끝납니다."),
     ("04|_evaluate", "다음 라운드인가, 끝인가",
-     "남은 취약점이 있고 이번 라운드가 확정됐고 round < max_rounds면 pom 조사로 돌아간다. 아니면 SUCCEEDED / INCOMPLETE."),
-    ("04|_report", "보고서 쓰기", "report.json, report.md, fix.patch."),
+     "한 번 더 고칠지 정합니다. 취약점이 남았고, 이번 라운드가 확정됐고, 라운드 수가 `max_rounds`보다 작으면 pom 조사로 돌아갑니다. "
+     "아니면 SUCCEEDED나 INCOMPLETE로 끝냅니다."),
+    ("04|_report", "보고서 쓰기", "조치 결과를 `report.json`, `report.md`, `fix.patch`로 남깁니다."),
 ]
 PATHS = [
-    ("entry", "입구", "웹 업로드에서 오케스트레이터까지. 모든 실행이 지나간다.", ENTRY),
-    ("general", "일반 프로젝트 전체 이관", "실행 방식 full, 사내 프레임워크 프로젝트가 아닐 때.", [
+    ("entry", "입구", "웹에서 올린 프로젝트가 오케스트레이터에 닿을 때까지의 길입니다. 모든 실행이 이 길을 지나갑니다.", ENTRY),
+    ("general", "일반 프로젝트 전체 이관", "실행 방식이 full이고 사내 프레임워크 프로젝트가 아닐 때 지나가는 길입니다.", [
         ("02|Orchestrator.step_intake", "접수",
-         "setup 훅, git 스냅샷, 사전 점검, Struts 1 검사, 빌드 도구, pom 정리, as-is effective pom 캡처. 거절이면 여기서 끝난다(exit 3)."),
-        ("02|Orchestrator._step_analyze", "분석", "analyze_project, ADF, 속 빈 reactor, 동봉 jar, 권고, 루트 pom 확인."),
+         "변환할 수 있는 프로젝트인지 확인하고 준비합니다. setup 훅, git 스냅샷, 사전 점검, Struts 1 검사, 빌드 도구 확인, pom 정리, "
+         "원래 프로젝트의 effective pom 캡처를 차례로 합니다. 받을 수 없는 프로젝트면 여기서 거절하고 끝납니다(exit 3)."),
+        ("02|Orchestrator._step_analyze", "분석",
+         "프로젝트의 유형과 쓰는 라이브러리를 `analyze_project`로 알아냅니다. 이어서 Oracle ADF 프로젝트인지, 소스 없이 빌드되는 "
+         "reactor인지, pom에 없는 동봉 jar가 있는지, 지원이 끝난 라이브러리가 있는지, 루트 pom이 있는지 확인합니다."),
         ("02|Orchestrator._step_plan", "계획",
-         "build_plan, 오류 목록, BuildFixLoop 생성. 모듈 밖 폴더에서 빌드하는 모듈이면 정규화한 뒤 분석과 계획을 다시 한다."),
-        ("02|Orchestrator._packaging_observe", "변환 전 산출물 기록", ""),
-        ("02|Orchestrator.step_phase", "변환: transform.rewrite", "OpenRewrite 한 번. plan.compile_after_rewrite가 켜졌을 때만 transform.compile."),
-        ("02|Orchestrator._step_restructure", "재구성: restructure.*", "restructure.apply | boot_pom | pom_only | msa_pom."),
-        ("02|Orchestrator._step_review", "구조 검토: restructure.review", "review.enabled일 때."),
-        ("02|Orchestrator._step_verify", "검증 빌드: verify.build", "mvn clean package. 실패하면 수정 루프로 간다."),
+         "어떤 단계를 돌릴지 `build_plan`으로 정하고, 오류 목록과 수정 루프(`BuildFixLoop`)를 준비합니다. "
+         "모듈 밖 폴더의 파일로 빌드하는 모듈이 있으면 표준 폴더로 정리(정규화)한 뒤 분석과 계획을 다시 합니다."),
+        ("02|Orchestrator._packaging_observe", "변환 전 산출물 기록",
+         "프로젝트를 바꾸기 전에 원래 빌드의 산출물에 무엇이 들어 있는지 기록합니다. 변환이 끝난 뒤 결과와 비교할 때 씁니다."),
+        ("02|Orchestrator.step_phase", "변환: transform.rewrite", 
+         "OpenRewrite 레시피를 한 번에 돌려 소스와 pom을 바꿉니다. `plan.compile_after_rewrite`가 켜져 있을 때만 "
+         "`transform.compile`이 뒤따릅니다."),
+        ("02|Orchestrator._step_restructure", "재구성: restructure.*", 
+         "프로젝트를 회사 구조에 맞춥니다. 프로젝트에 따라 `restructure.apply`, `boot_pom`, `pom_only`, `msa_pom` 가운데 하나를 씁니다."),
+        ("02|Orchestrator._step_review", "구조 검토: restructure.review",
+         "바뀐 구조가 회사 규칙에 맞는지 LLM이 검토합니다. `review.enabled`가 켜져 있을 때 돕니다."),
+        ("02|Orchestrator._step_verify", "검증 빌드: verify.build", "`mvn clean package`로 빌드가 되는지 확인합니다. 실패하면 수정 루프로 갑니다."),
         ("02b|Orchestrator._verify_fix_loop", "수정 루프",
-         "빌드가 실패했을 때만. 케이스마다 재사용, 보강, 새 스크립트 순이다. 끝나면 최종 빌드를 한 번 더 한다."),
-        ("02|Orchestrator.step_finish", "빌드가 통과한 뒤", "라이브러리 마무리, 버전 정리, 산출물 비교, 임시 루트 pom 제거."),
+         "빌드가 실패했을 때만 돌며 오류를 스크립트로 고칩니다. 오류 케이스마다 저장된 스크립트를 다시 써 보고, 안 되면 보강하고, "
+         "그래도 안 되면 새로 만듭니다. 루프가 끝나면 최종 빌드를 한 번 더 합니다."),
+        ("02|Orchestrator.step_finish", "빌드가 통과한 뒤", 
+         "빌드가 통과한 결과를 다듬습니다. 지원이 끝난 라이브러리의 마무리, 버전 표기 정리, 산출물 비교, 임시 루트 pom 제거를 차례로 합니다."),
         FINALIZE, CHAIN]),
-    ("fw-reduced", "프레임워크: JDK 21, Jakarta만", "사내 프레임워크 프로젝트, 처리 방법 reduced.", [
+    ("fw-reduced", "프레임워크: JDK 21, Jakarta만", "사내 프레임워크 프로젝트를 처리 방법 reduced로 돌릴 때입니다. 프레임워크는 그대로 두고 JDK 21과 Jakarta만 적용합니다.", [
         FRAMEWORK_MODE,
-        ("02|Orchestrator.step_intake", "접수", "일반 프로젝트와 같다."),
-        ("03|analyze_project", "분석: 프레임워크 검출", "플래그 framework-project. 버전이 하한보다 낮으면 거절한다(exit 3)."),
-        ("03|build_plan", "계획: 줄인 범위", "scope jdk-jakarta. transform.rewrite → transform.jsp_jakarta → verify.build."),
-        ("03|Orchestrator._step_rewrite", "변환: transform.rewrite", "줄인 범위의 레시피만 돈다."),
-        ("03|Orchestrator._step_jsp_jakarta", "변환: transform.jsp_jakarta", ""),
-        ("03|Orchestrator._verify_fix_loop", "검증 빌드", "framework.fix_loop가 false(기본)면 수정 루프 없이 빌드 한 번이다."),
-        ("03|Orchestrator._end_generated_root", "임시 루트 pom 지우기", "구조를 유지하는 실행."),
+        ("02|Orchestrator.step_intake", "접수", "일반 프로젝트의 접수와 같습니다."),
+        ("03|analyze_project", "분석: 프레임워크 검출", 
+         "사내 프레임워크를 쓰는지 pom과 파일에서 찾습니다. 찾으면 플래그 `framework-project`를 붙입니다. "
+         "프레임워크 버전이 지원하는 가장 낮은 버전(하한)보다 낮으면 거절합니다(exit 3)."),
+        ("03|build_plan", "계획: 줄인 범위", 
+         "JDK 21과 Jakarta만 다루는 범위(`jdk-jakarta`)로 계획을 세웁니다. "
+         "단계는 `transform.rewrite` → `transform.jsp_jakarta` → `verify.build` 순서입니다."),
+        ("03|Orchestrator._step_rewrite", "변환: transform.rewrite", "OpenRewrite로 소스를 바꿉니다. 줄인 범위에 드는 레시피만 돕니다."),
+        ("03|Orchestrator._step_jsp_jakarta", "변환: transform.jsp_jakarta",
+         "OpenRewrite가 읽지 않는 JSP와 태그 파일에서 javax 이름을 jakarta로 바꿉니다."),
+        ("03|Orchestrator._verify_fix_loop", "검증 빌드", 
+         "바꾼 프로젝트가 빌드되는지 확인합니다. `framework.fix_loop`가 `false`(기본)면 수정 루프 없이 한 번만 빌드합니다."),
+        ("03|Orchestrator._end_generated_root", "임시 루트 pom 지우기", 
+         "루트 pom이 없던 프로젝트에 접수가 임시로 만든 루트 pom을 지웁니다. 프로젝트 구조를 그대로 두는 실행에서만 합니다."),
         FINALIZE,
-        ("03|conversion_complete", "결과 읽기", "변환이 끝난 실행은 완료로 표시한다. success, 종료 코드, build=는 그대로다."),
+        ("03|conversion_complete", "결과 읽기", 
+         "변환을 끝낸 실행이면 빌드가 실패했어도 완료로 표시합니다. `success`, 종료 코드, `build=` 값은 바꾸지 않습니다."),
         CHAIN]),
-    ("fw-upgrade", "프레임워크: 업그레이드", "사내 프레임워크 프로젝트, 처리 방법 upgrade.", [
+    ("fw-upgrade", "프레임워크: 업그레이드", "사내 프레임워크 프로젝트를 처리 방법 upgrade로 돌릴 때입니다. 프로젝트 구조는 두고 프레임워크 버전을 올립니다.", [
         FRAMEWORK_MODE,
-        ("03|Orchestrator._intake_upgrade", "접수: 업그레이드 결정", "예정이면 _upgrade_pending을 세우고 트리는 그대로 둔다."),
-        ("03|analyze_project", "분석: 프레임워크 검출", "way=upgrade, scope=jdk-jakarta로 표시한다."),
+        ("03|Orchestrator._intake_upgrade", "접수: 업그레이드 결정", 
+         "프레임워크를 올릴지 정합니다. 올리기로 하면 `_upgrade_pending`에 적어 두기만 하고, 프로젝트 파일은 아직 바꾸지 않습니다."),
+        ("03|analyze_project", "분석: 프레임워크 검출", 
+         "사내 프레임워크를 쓰는지 찾고, 업그레이드할 실행이면 `way=upgrade`, `scope=jdk-jakarta`로 표시합니다."),
         ("03|build_plan", "계획",
-         "transform.rewrite → transform.jsp_jakarta → transform.framework_upgrade → verify.build."),
-        ("03|Orchestrator._step_rewrite", "변환: transform.rewrite", "레시피를 먼저 돌린다."),
-        ("03|Orchestrator._step_jsp_jakarta", "변환: transform.jsp_jakarta", ""),
-        ("03|Orchestrator._step_framework_upgrade", "변환: transform.framework_upgrade", "업그레이드 예정일 때만."),
-        ("03|upgrade_project", "업그레이드 파이프라인", "pom, web.xml, 컨텍스트 XML, 생성 파일."),
-        ("03|Orchestrator._verify_fix_loop", "검증 빌드와 수정 루프", "upgrade.fix_loop가 true(기본)면 빌드 오류를 고친다."),
+         "단계를 `transform.rewrite` → `transform.jsp_jakarta` → `transform.framework_upgrade` → `verify.build` 순서로 정합니다."),
+        ("03|Orchestrator._step_rewrite", "변환: transform.rewrite", "프레임워크를 올리기 전에 OpenRewrite 레시피를 먼저 돌려 소스를 JDK 21과 Jakarta에 맞춥니다."),
+        ("03|Orchestrator._step_jsp_jakarta", "변환: transform.jsp_jakarta",
+         "OpenRewrite가 읽지 않는 JSP와 태그 파일에서 javax 이름을 jakarta로 바꿉니다."),
+        ("03|Orchestrator._step_framework_upgrade", "변환: transform.framework_upgrade", 
+         "프레임워크를 새 버전으로 올립니다. 접수에서 올리기로 정한 실행에서만 돕니다."),
+        ("03|upgrade_project", "업그레이드 파이프라인", "pom, `web.xml`, 컨텍스트 XML에서 고칠 곳과 새로 만들 파일을 정합니다."),
+        ("03|Orchestrator._verify_fix_loop", "검증 빌드와 수정 루프", 
+         "올린 프로젝트가 빌드되는지 확인합니다. 실패했고 `upgrade.fix_loop`가 `true`(기본)면 수정 루프로 오류를 고칩니다."),
         ("03|Orchestrator._bean_java", "XML 빈 정의를 Java 설정으로",
-         "이번 실행이 만든 애플리케이션 클래스가 있을 때. 다시 빌드해서 통과한 파일만 남긴다."),
-        ("03|Orchestrator._end_generated_root", "임시 루트 pom 지우기", "구조를 유지하는 실행."),
+         "이번 실행이 만든 애플리케이션 클래스가 불러오는 XML의 빈 정의를 LLM이 Java 설정으로 옮깁니다. "
+         "다시 빌드해서 통과한 파일만 남깁니다."),
+        ("03|Orchestrator._end_generated_root", "임시 루트 pom 지우기", 
+         "루트 pom이 없던 프로젝트에 접수가 임시로 만든 루트 pom을 지웁니다. 프로젝트 구조를 그대로 두는 실행에서만 합니다."),
         FINALIZE, CHAIN]),
-    ("fw-convert", "프레임워크: 사내 규정 전환", "사내 프레임워크 프로젝트, 처리 방법 convert.", [
+    ("fw-convert", "프레임워크: 사내 규정 전환", "사내 프레임워크 프로젝트를 처리 방법 convert로 돌릴 때입니다. 사내 규정에 맞는 Spring Boot 프로젝트를 새로 만들어 바꿔 넣습니다.", [
         FRAMEWORK_MODE,
-        ("03|check_intake", "접수: 버전 하한 검사", "하한보다 낮으면 거절한다(exit 3)."),
-        ("03|Orchestrator._intake_convert", "접수: 사내 규정 전환", "전환할 것이 없으면 트리 그대로 계속한다."),
-        ("03|convert_project", "생성 프로젝트 만들기", ""),
-        ("03|_carry_plan", "원본 코드 옮기기", ""),
-        ("03|result_problem", "작업 트리 바꿔 넣기", "작업 트리를 생성 프로젝트로 바꾸고 커밋한다."),
-        ("02|Orchestrator._step_plan", "계획부터 검증 빌드까지", "scope full. 일반 프로젝트의 전체 이관과 같은 단계를 탄다."),
-        ("03|Orchestrator._convert_port", "프레임워크 클래스 옮겨 쓰기", "빌드가 통과한 전환 실행만."),
-        ("03|Orchestrator._bean_java", "XML 빈 정의를 Java 설정으로", "이번 실행이 만든 애플리케이션 클래스가 있을 때."),
+        ("03|check_intake", "접수: 버전 하한 검사", 
+         "프로젝트를 바꾸기 전에 프레임워크 버전을 확인합니다. 지원하는 가장 낮은 버전(하한)보다 낮으면 거절합니다(exit 3)."),
+        ("03|Orchestrator._intake_convert", "접수: 사내 규정 전환", 
+         "사내 규정의 Spring Boot 프로젝트로 바꾸는 일을 시작합니다. 전환할 것이 없으면 프로젝트를 그대로 두고 다음 단계로 갑니다."),
+        ("03|convert_project", "생성 프로젝트 만들기", "원본을 읽어 새 Spring Boot 프로젝트를 출력 폴더에 만듭니다. 원본은 건드리지 않습니다."),
+        ("03|_carry_plan", "원본 코드 옮기기",
+         "원본의 클래스, 라이브러리, 빈 설정 가운데 새 프로젝트로 그대로 옮길 것을 정합니다."),
+        ("03|result_problem", "작업 트리 바꿔 넣기", 
+         "만든 프로젝트를 쓸 수 있는지 먼저 확인합니다. 문제가 없으면 작업 트리를 생성 프로젝트로 바꾸고 커밋합니다."),
+        ("02|Orchestrator._step_plan", "계획부터 검증 빌드까지", 
+         "여기부터는 범위가 `full`이고, 일반 프로젝트의 전체 이관과 같은 단계를 지나갑니다."),
+        ("03|Orchestrator._convert_port", "프레임워크 클래스 옮겨 쓰기", 
+         "옛 프레임워크를 쓰고 있어 옮기지 못한 클래스를 LLM이 다시 씁니다. 빌드가 통과한 전환 실행에서만 합니다."),
+        ("03|Orchestrator._bean_java", "XML 빈 정의를 Java 설정으로", 
+         "이번 실행이 만든 애플리케이션 클래스가 불러오는 XML의 빈 정의를 LLM이 Java 설정으로 옮깁니다. "
+         "다시 빌드해서 통과한 파일만 남깁니다."),
         FINALIZE, CHAIN]),
-    ("remediation", "취약점 조치", "시작점은 셋이고, 그 뒤의 그래프는 같다.", [
-        ("04|_chain_remediation", "시작점 A: 이관에 이어서", "이관이 끝난 같은 파드에서."),
+    ("remediation", "취약점 조치", "취약점 조치를 시작하는 곳은 셋이고, 시작한 뒤에는 모두 같은 그래프를 지나갑니다.", [
+        ("04|_chain_remediation", "시작점 A: 이관에 이어서", "이관이 끝나면 같은 파드에서 바로 이어집니다."),
         ("04|Orchestrator.step_remediation", "시작점 B: 실행 방식 remediation",
-         "접수는 edits=False로 돌아 프로젝트를 바꾸지 않는다. 조치만 하는 실행은 JDK를 고른다.", "or"),
-        ("04|RemediationManager.submit", "시작점 C: POST /api/remediations", "in-process 모드만.", "or"),
+         "이관 없이 취약점 조치만 하는 실행입니다. 접수는 `edits=False`로 돌아 프로젝트를 바꾸지 않습니다. "
+         "이 프로젝트를 빌드할 JDK도 여기서 고릅니다.", "or"),
+        ("04|RemediationManager.submit", "시작점 C: POST /api/remediations", 
+         "ZIP을 따로 올려 조치만 요청하는 API입니다. 웹 모드가 `in-process`일 때만 쓸 수 있습니다.", "or"),
     ] + REMEDIATION),
 ]
 
@@ -129,10 +189,10 @@ def _case_chart(analyze: str, recipes: str, plan_ref: str, question, main, alt, 
     n = [("up", 1, 0, "start", "업로드 (실행 방식 full)", "01|RunManager.start_file", ""),
          ("intake", 1, 1, "step", "접수", "02|Orchestrator.step_intake", ""),
          ("q1", 1, 2, "dec", "받을 수 있는 프로젝트인가", "", "Struts 1, Ant, Gradle이거나\n빌드 파일이 없으면 아니요"),
-         ("x1", 2, 2, "bad", "거절 (exit 3)", "", "변환하지 않고 끝난다"),
+         ("x1", 2, 2, "bad", "거절 (exit 3)", "", "변환 없이 종료"),
          ("an", 1, 3, "step", "분석", "02|Orchestrator._step_analyze", analyze),
          ("q2", 1, 4, "dec", "Oracle ADF 프로젝트인가", "", "근거가 둘 이상이면 예"),
-         ("x2", 2, 4, "bad", "거절 (exit 3)", "", "ADF는 변환하지 않는다"),
+         ("x2", 2, 4, "bad", "거절 (exit 3)", "", "ADF는 변환 대상 아님"),
          ("plan", 1, 5, "step", "계획", plan_ref, ""),
          ("rw", 1, 6, "step", "변환: transform.rewrite", "02|Orchestrator._step_rewrite", recipes)]
     e = [("up", "intake", "", ""), ("intake", "q1", "", ""), ("q1", "x1", "아니요", ""), ("q1", "an", "예", ""),
@@ -155,7 +215,7 @@ def _case_chart(analyze: str, recipes: str, plan_ref: str, question, main, alt, 
           ("fin", 1, r + 3, "step", "빌드가 통과한 뒤", "02|Orchestrator.step_finish", "라이브러리 마무리, 버전 정리"),
           ("end", 1, r + 4, "step", "마무리와 보고서", "02|Orchestrator._finalize", "report.md, result.zip"),
           ("q5", 1, r + 5, "dec", "이관 뒤 조치가 켜져 있는가", "", "remediation.after_migration"),
-          ("rem", 2, r + 5, "step", "취약점 조치", "04|_chain_remediation", "같은 파드에서 이어진다"),
+          ("rem", 2, r + 5, "step", "취약점 조치", "04|_chain_remediation", "같은 파드에서 실행"),
           ("done", 1, r + 6, "ok", "끝", "", "")]
     e += [("rs", "rv", "", ""), ("rv", "vf", "", ""), ("vf", "q4", "", ""), ("q4", "fix", "아니요", ""),
           ("fix", "fin", "최종 빌드 한 번 더", "VH"), ("q4", "fin", "예", ""), ("fin", "end", "", ""),
@@ -163,30 +223,30 @@ def _case_chart(analyze: str, recipes: str, plan_ref: str, question, main, alt, 
     return n, e
 
 
-_SPLIT = ("재구성: restructure.apply", "{name}-boot, -back으로 나눈다\n웹 자원이 있으면 -front도")
-_POM_ONLY = ("재구성: restructure.pom_only", "모듈을 나누지 않고 pom만 고친다")
+_SPLIT = ("재구성: restructure.apply", "{name}-boot, -back으로 분리\n웹 자원이 있으면 -front도")
+_POM_ONLY = ("재구성: restructure.pom_only", "모듈 분리 없이 pom만 수정")
 _SOURCES = ("Java 소스가 있는가", "")
 _FRAMEWORK = (
-    [("s", 1, 0, "start", "사내 프레임워크 프로젝트", "", "업로드할 때 처리 방법을 고른다"),
+    [("s", 1, 0, "start", "사내 프레임워크 프로젝트", "", "업로드할 때 처리 방법 선택"),
      ("m", 1, 1, "step", "처리 방법 정하기", "03|parse_framework_mode", "값이 없으면 framework.mode\n(기본 upgrade)"),
      ("q", 1, 2, "dec", "framework_mode", "", ""),
-     ("r1", 0, 3, "step", "접수", "02|Orchestrator.step_intake", "일반 프로젝트와 같다"),
+     ("r1", 0, 3, "step", "접수", "02|Orchestrator.step_intake", "일반 프로젝트와 동일"),
      ("r2", 0, 4, "step", "분석: 프레임워크 검출", "03|Orchestrator._check_framework", "하한보다 낮으면 거절 (exit 3)"),
      ("r3", 0, 5, "step", "변환: rewrite, jsp_jakarta", "03|Orchestrator._step_jsp_jakarta", "JDK 21, Jakarta만 적용"),
      ("r4", 0, 6, "step", "검증 빌드", "03|Orchestrator._verify_fix_loop", "framework.fix_loop가 false면\n수정 루프 없이 빌드 한 번"),
-     ("u1", 1, 3, "step", "접수: 업그레이드 결정", "03|Orchestrator._intake_upgrade", "쓸 수 없는 설정이면 실행이 끝난다"),
+     ("u1", 1, 3, "step", "접수: 업그레이드 결정", "03|Orchestrator._intake_upgrade", "쓸 수 없는 설정이면 실행 종료"),
      ("u2", 1, 4, "step", "분석: 업그레이드 표시", "03|Orchestrator._mark_upgraded", "way=upgrade, scope=jdk-jakarta"),
-     ("u3", 1, 5, "step", "변환: framework_upgrade", "03|Orchestrator._step_framework_upgrade", "rewrite, jsp_jakarta 다음에 돈다"),
+     ("u3", 1, 5, "step", "변환: framework_upgrade", "03|Orchestrator._step_framework_upgrade", "rewrite, jsp_jakarta 다음에 실행"),
      ("u4", 1, 6, "step", "업그레이드 파이프라인", "03|upgrade_project", "pom, web.xml, 컨텍스트 XML"),
-     ("u5", 1, 7, "step", "검증 빌드와 수정 루프", "03|Orchestrator._verify_fix_loop", "upgrade.fix_loop가 true면 고친다"),
-     ("u6", 1, 8, "step", "XML 빈 정의를 Java 설정으로", "03|Orchestrator._bean_java", "빌드가 모두 통과할 때만 남긴다"),
+     ("u5", 1, 7, "step", "검증 빌드와 수정 루프", "03|Orchestrator._verify_fix_loop", "upgrade.fix_loop가 true면 수정"),
+     ("u6", 1, 8, "step", "XML 빈 정의를 Java 설정으로", "03|Orchestrator._bean_java", "빌드가 모두 통과할 때만 유지"),
      ("c1", 2, 3, "step", "접수: 버전 하한 검사", "03|check_intake", "하한보다 낮으면 거절 (exit 3)"),
      ("c2", 2, 4, "step", "접수: 사내 규정 전환", "03|Orchestrator._intake_convert", "전환할 것이 없으면 reduced처럼 계속"),
      ("c3", 2, 5, "step", "생성 프로젝트 만들기", "03|convert_project", "작업 트리를 바꿔 넣고 커밋"),
      ("c4", 2, 6, "step", "계획부터 검증 빌드까지", "02|Orchestrator._step_plan", "scope full. 일반 이관과 같은 단계"),
      ("c5", 2, 7, "step", "프레임워크 클래스 옮겨 쓰기", "03|Orchestrator._convert_port", "빌드가 통과한 전환 실행만"),
      ("c6", 2, 8, "step", "XML 빈 정의를 Java 설정으로", "03|Orchestrator._bean_java", ""),
-     ("f", 1, 9, "step", "마무리와 보고서", "02|Orchestrator._finalize", "변환이 끝난 실행은 완료로 표시한다"),
+     ("f", 1, 9, "step", "마무리와 보고서", "02|Orchestrator._finalize", "변환이 끝난 실행은 완료로 표시"),
      ("d", 1, 10, "ok", "끝", "", "")],
     [("s", "m", "", ""), ("m", "q", "", ""), ("q", "r1", "reduced", ""), ("q", "u1", "upgrade", ""), ("q", "c1", "convert", ""),
      ("r1", "r2", "", ""), ("r2", "r3", "", ""), ("r3", "r4", "", ""), ("r4", "f", "", "VH"),
@@ -197,7 +257,7 @@ _REMEDIATION = (
     [("a", 0, 0, "start", "시작점 A: 이관에 이어서", "04|_chain_remediation", ""),
      ("b", 1, 0, "start", "시작점 B: 실행 방식 remediation", "04|Orchestrator.step_remediation", ""),
      ("c", 2, 0, "start", "시작점 C: /api/remediations", "04|RemediationManager.submit", ""),
-     ("run", 1, 1, "step", "조치 그래프 실행", "04|run_remediation", "state.next_node로 바로 간다"),
+     ("run", 1, 1, "step", "조치 그래프 실행", "04|run_remediation", "state.next_node부터 시작"),
      ("bb", 1, 2, "step", "baseline_build: 조치 전 빌드", "04|_baseline_build", ""),
      ("bbx", 2, 2, "bad", "FAILED", "", "not_ready\nbaseline_build_failed"),
      ("bs", 1, 3, "step", "baseline_scan: 조치 전 IVAS 검사", "04|_baseline_scan", ""),
@@ -218,27 +278,27 @@ _REMEDIATION = (
     [("a", "run", "", "VH"), ("b", "run", "", ""), ("c", "run", "", "VH"), ("run", "bb", "", ""), ("bb", "bbx", "실패", ""),
      ("bb", "bs", "", ""), ("bs", "bsx", "미완료", ""), ("bs", "inv", "", ""), ("bs", "ev", "조치 대상 0건", "L1"),
      ("inv", "invx", "불완전", ""), ("inv", "pl", "", ""), ("pl", "ap", "", ""), ("pl", "ev", "제안 없음", "L2"),
-     ("ap", "apx", "글자 밖 변경", ""), ("ap", "bu", "", ""), ("bu", "bux", "끝내 실패", ""), ("bu", "fr", "", ""),
+     ("ap", "apx", "계획 밖 변경", ""), ("ap", "bu", "", ""), ("bu", "bux", "끝내 실패", ""), ("bu", "fr", "", ""),
      ("fr", "rs", "", ""), ("rs", "rsx", "실패, 미완료", ""), ("rs", "ev", "", ""),
      ("ev", "inv", "남은 취약점이 있고 라운드가 남음", "L3"), ("ev", "rp", "아니면", ""), ("rp", "d", "", "")])
 FLOWS = [
-    ("pure", "순수 Java", "유형 pure_java.",
+    ("pure", "순수 Java", "Spring도 서블릿도 쓰지 않는 Java 프로젝트입니다(유형 pure_java).",
      _case_chart("유형 pure_java", "jdk21\n+ jakarta: EE javax import가 있을 때", "02|_single_steps", _SOURCES, _SPLIT, _POM_ONLY)),
-    ("legacy", "Spring Framework", "유형 spring_legacy. Spring 4, 5와 XML 설정.",
+    ("legacy", "Spring Framework", "Spring Boot 없이 Spring 4, 5와 XML 설정을 쓰는 프로젝트입니다(유형 spring_legacy).",
      _case_chart("유형 spring_legacy", "jdk21 + jakarta + Spring Framework 7\n+ Security, Batch, Hibernate: 쓸 때만",
                  "02|_single_steps", _SOURCES, _SPLIT, _POM_ONLY)),
-    ("boot", "Spring Boot", "유형 spring_boot. Boot 2, 3.",
+    ("boot", "Spring Boot", "Spring Boot 2, 3을 쓰는 프로젝트입니다(유형 spring_boot).",
      _case_chart("유형 spring_boot", "jdk21 + Spring Boot 4", "02|_single_steps",
-                 ("단일 모듈 Boot 앱인가", "layout.boot_single_module: split"), ("재구성: restructure.apply", "{name}-boot, -back으로 나눈다"),
-                 ("재구성: restructure.boot_pom", "디렉토리 유지, 부모 pom만 바꾼다\nlayout.boot_as_is: in-place일 때"))),
-    ("servlet", "Tomcat 서블릿", "유형 servlet_tomcat. Spring 없이 서블릿과 JSP.",
+                 ("단일 모듈 Boot 앱인가", "layout.boot_single_module: split"), ("재구성: restructure.apply", "{name}-boot, -back으로 분리"),
+                 ("재구성: restructure.boot_pom", "디렉토리 유지, 부모 pom만 교체\nlayout.boot_as_is: in-place일 때"))),
+    ("servlet", "Tomcat 서블릿", "Spring 없이 서블릿과 JSP로 만든 프로젝트입니다(유형 servlet_tomcat).",
      _case_chart("유형 servlet_tomcat", "jdk21 + jakarta\n+ Servlet 6에서 없어진 API 정리", "02|_single_steps", _SOURCES, _SPLIT, _POM_ONLY)),
-    ("msa", "MSA", "서비스가 여럿인 프로젝트. 디렉토리는 그대로 둔다.",
-     _case_chart("서비스를 찾는다", "서비스마다 transform.rewrite@<서비스>", "02|_msa_steps", None,
+    ("msa", "MSA", "따로 배포하는 서비스가 여럿인 프로젝트입니다. 디렉토리는 그대로 둡니다.",
+     _case_chart("서비스 찾기", "서비스마다 transform.rewrite@<서비스>", "02|_msa_steps", None,
                  ("재구성: restructure.msa_pom", "디렉토리 유지\n서비스마다 부모, 필수, 선택 아티팩트"), None,
                  "루트 또는 서비스별 verify.build")),
-    ("framework", "사내 프레임워크", "처리 방법 셋이 접수에서 갈라지고 마무리에서 만난다.", _FRAMEWORK),
-    ("remediation", "취약점 조치", "시작점 셋, 노드마다 멈추는 경우, 라운드 반복.", _REMEDIATION),
+    ("framework", "사내 프레임워크", "처리 방법에 따라 접수부터 세 갈래로 나뉘었다가 마무리에서 다시 만납니다.", _FRAMEWORK),
+    ("remediation", "취약점 조치", "시작하는 곳 셋, 단계마다 멈추는 경우, 라운드를 반복하는 조건을 보여 줍니다.", _REMEDIATION),
 ]
 CW, RH, NW, NH, PX, PY = 360, 124, 292, 90, 84, 16
 
@@ -614,7 +674,7 @@ JS = """
     nores.hidden=!on||hits.length>0||nsec>0;
     if(!on){qs.textContent='';return;}
     var parts=[];if(nrow)parts.push('함수 '+nrow+'개');if(ntr)parts.push('표 '+ntr+'줄');if(nsec)parts.push('제목이 맞는 절 '+nsec+'개');
-    qs.textContent=parts.length?parts.join(', ')+(hits.length>1?' · Enter로 다음':''):'찾은 것이 없습니다';
+    qs.textContent=parts.length?parts.join(', ')+(hits.length>1?' · Enter를 누르면 다음':''):'찾은 것이 없습니다';
     if(hits.length<=400){for(i=0;i<hits.length;i++)mark(hits[i],terms);for(i=0;i<titled.length;i++)mark(titled[i],terms);}
     window.scrollTo(0,0);}
   function go(d){if(!hits.length)return;if(cur>=0)hits[cur].classList.remove('hit');else if(d<0)cur=0;
@@ -654,12 +714,12 @@ def render(root: Path) -> str:
         o.append(f'<b>{esc(ch["title"])}</b>')
         o.extend(f'<a href="#{s["id"]}">{inline(s["title"])}</a>' for s in ch["sections"]
                  if s["level"] == 2 and "한눈에" not in s["title"])
-    o.append('</nav><main><p class="nores" id="nores" hidden>찾은 것이 없습니다. 함수 이름, 파일 경로, 설정 이름의 일부를 넣는다. '
-             '낱말을 띄어 쓰면 그 낱말이 모두 있는 행만 나온다.</p><div class="ov">')
-    o.append('<h2 id="paths" style="margin-top:0">조건별 경로 <small>조건을 고르면 그 실행이 지나가는 함수가 순서대로 나온다</small></h2>')
-    o.append(f'<p class="how">상자는 <code>파일:함수</code>다. 누르면 그 함수가 부르는 함수의 표로 간다. 함수 {len(rows)}개는 '
-             '<code>docs/workflow</code>의 호출 표에서 가져왔다. 위의 찾기 칸은 호출 표의 행을 거른다. '
-             '<code>/</code>를 누르면 찾기 칸으로 가고 Enter는 다음 행으로, Esc는 지우기다.</p><div class="tabs">')
+    o.append('</nav><main><p class="nores" id="nores" hidden>찾은 것이 없습니다. 함수 이름, 파일 경로, 설정 이름의 일부만 넣어도 찾습니다. '
+             '낱말을 여러 개 띄어 쓰면 그 낱말이 모두 들어 있는 행만 보여 줍니다.</p><div class="ov">')
+    o.append('<h2 id="paths" style="margin-top:0">조건별 경로 <small>조건을 고르면 그 실행이 지나가는 함수를 순서대로 보여 줍니다</small></h2>')
+    o.append(f'<p class="how">상자마다 <code>파일:함수</code>가 적혀 있고, 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다. 함수 {len(rows)}개는 '
+             '<code>docs/workflow</code>의 호출 표에서 가져왔습니다. 맨 위 찾기 칸에 낱말을 넣으면 맞는 행만 남습니다. '
+             '<code>/</code>를 누르면 찾기 칸으로 가고, 찾기 칸에서 Enter를 누르면 다음 행으로 가고, Esc를 누르면 찾던 낱말을 지웁니다.</p><div class="tabs">')
     on = ' class="on"'
     o.extend(f'<button type="button" data-path="{p["id"]}"{on if i == 1 else ""}>{esc(p["title"])}</button>'
              for i, p in enumerate(paths))
@@ -671,7 +731,7 @@ def render(root: Path) -> str:
             o.append(f'<li class="step{" alt" if st["alt"] else ""}"><div class="label">{esc(st["label"])}</div>'
                      f'{node(st["row"], True)}{note}</li>')
         o.append('</ol></section>')
-    o.append('<h2 id="flows">프로젝트 케이스별 흐름도 <small>상자를 누르면 그 함수의 호출 표로 간다</small></h2><div class="tabs">')
+    o.append('<h2 id="flows">프로젝트 케이스별 흐름도 <small>함수가 적힌 상자를 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다</small></h2><div class="tabs">')
     o.extend(f'<button type="button" data-flow="{f[0]}"{on if i == 0 else ""}>{esc(f[1])}</button>' for i, f in enumerate(FLOWS))
     o.append('</div>')
     missing: list[str] = []
