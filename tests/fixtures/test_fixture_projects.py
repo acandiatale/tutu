@@ -259,7 +259,9 @@ UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_ve
 # v2.1z-fj: what the restructure and the bean step write for this fixture (its post_checks read those files)
 BEAN_STEP_GENERATED = {"spring-xml-beanjava-scan": re.compile(
     r"module/boot-jar/src/main/(?:java/com/example/museum/(?:Application|\w+BeanConfig(?:Aliases)?)\.java|"
-    r"resources/legacy-config/museum-servlet\.xml)")}
+    r"resources/legacy-config/museum-servlet\.xml)"),
+    # a context file that held only a component-scan: the configuration class is written by the bean step
+    "company-spring5-web": re.compile(r"shop-boot/src/main/java/com/example/shop/\w+BeanConfig\.java")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/(?:boot/\w+|\w+Application)\.java"),
                      "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/(?:boot/\w+|\w+Application)\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
