@@ -169,3 +169,17 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (6) A plugin's own `<dependencies>` are a second place for the same declaration (antrun with `<javac>`): Maven
   refuses the fixed path there too, and there the put-back is NEEDED, since `<javac>` fails on JDK 8 without the jar.
   **Left.** Remediation-only runs (they edit nothing at intake); a declaration that arrives from a library's pom.
+
+### A project file that sbmig only appends to is read as bytes, never as strict UTF-8 (2026-12-24, v2.1z-fk).
+- **A project file that sbmig only appends to is read as bytes, never as strict UTF-8 (2026-12-24, v2.1z-fk).**
+  A company run ended 2.5 seconds after its start: "내부 오류로 멈췄습니다: UnicodeDecodeError: 'utf-8' codec can't
+  decode byte 0x9b in position 0", project type `unknown`. `Workspace.git_init` read the project's `.gitignore` with
+  `read_text(encoding="utf-8")` to add its own lines (`target/` and the others); that upload's file was not UTF-8.
+  **Rule.** (1) A file of the upload is never read with a strict codec on a path that has no `except`: what an
+  upload holds is not ours to assume (cp949 text, UTF-16 from a Windows tool, a file a document security tool
+  encrypted). (2) When sbmig only appends, it works on bytes: the original bytes stay, the lines are compared and
+  written as bytes with the line end the file already uses (`Workspace._append_gitignore_bytes`). (3) The UTF-8 path
+  was left exactly as it was, so the result of every project that worked before is unchanged.
+  (4) The message of such a failure names no file: "position 0" and a start within seconds point at a file read at
+  the very start of a run; `script.md` check 16 prints the last frames of the traceback from the run's log.
+  **Left.** Other strict UTF-8 reads were not swept; the ones found on the start path read sbmig's own files.

@@ -939,15 +939,37 @@ class Workspace:
             info.mkdir(exist_ok=True)
             (info / "attributes").write_text(GIT_INFO_ATTRIBUTES, encoding="utf-8")
         ignore = self.root / ".gitignore"
-        existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
-        present = set(existing.splitlines())
-        for line in self._gitignore_lines():
-            if line not in present:
-                existing += ("\n" if existing and not existing.endswith("\n") else "") + line + "\n"
-                present.add(line)
-        ignore.write_text(existing, encoding="utf-8")
+        try:
+            existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+        except UnicodeDecodeError:
+            self._append_gitignore_bytes(ignore)
+        else:
+            present = set(existing.splitlines())
+            for line in self._gitignore_lines():
+                if line not in present:
+                    existing += ("\n" if existing and not existing.endswith("\n") else "") + line + "\n"
+                    present.add(line)
+            ignore.write_text(existing, encoding="utf-8")
         self._git_ready = True
         return self.commit("sbmig: as-is snapshot", allow_empty=True)
+
+    def _append_gitignore_bytes(self, ignore: Path) -> None:
+        """UTF-8이 아닌 .gitignore 뒤에 git_init이 넣을 줄을 붙인다. 원래 바이트는 한 글자도 바꾸지 않는다.
+        cp949로 쓴 파일이나 문서 보안 도구가 암호화한 파일이 이렇게 들어온다. 이런 파일 때문에 실행이 멈추면 안 된다.
+
+        Lines are compared and written as bytes, with the line end the file already uses."""
+        raw = ignore.read_bytes()
+        eol = b"\r\n" if b"\r\n" in raw else b"\n"
+        present = set(raw.splitlines())
+        added = b""
+        for line in self._gitignore_lines():
+            data = line.encode("utf-8")
+            if data not in present:
+                added += data + eol
+                present.add(data)
+        if added:
+            ignore.write_bytes(raw + (b"" if not raw or raw.endswith((b"\n", b"\r")) else eol) + added)
+        log.warning(".gitignore is not UTF-8 text: its bytes are kept and the lines of this run are appended")
 
     def _gitignore_lines(self) -> list[str]:
         """git_init이 루트 .gitignore에 넣을 줄 목록을 반환한다.

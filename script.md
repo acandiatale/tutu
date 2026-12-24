@@ -138,3 +138,13 @@ python -c "import json; [print(e.get('event'),'|',e.get('key') or e.get('case') 
 ```powershell
 python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴더>\beanjava\record.json',encoding='utf-8')); print(d.get('status'),'|',d.get('reason') or '-','|',d.get('counts')); [print(f.get('state'),'|',f.get('why') or '-','|',f.get('xml_state'),'|',str(f.get('xml')).rsplit('/',1)[-1],'|',dict(c.Counter((b.get('why'),b.get('name') if ':' in str(b.get('name')) else '') for b in f.get('beans_xml') or []))) for f in d.get('files') or []]"
 ```
+
+## 16. 실행이 「내부 오류로 멈췄습니다」로 끝났을 때 어느 코드에서 멈췄는지
+
+보고서의 「확인해 주세요」에 「내부 오류로 멈췄습니다」가 나올 때 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다.
+
+실행 로그에 남은 마지막 오류 추적에서 끝부분만 나온다. 줄마다 뒤쪽 150자만 보이므로 파일 이름, 줄 번호, 함수 이름이 나온다. 마지막 줄이 오류 문구다. 추적이 없으면 `no traceback`이 나온다.
+
+```powershell
+python -c "import pathlib; t=pathlib.Path(r'out\web\<실행 폴더>\sbmig.log').read_text(encoding='utf-8',errors='replace'); i=t.rfind('Traceback (most recent call last)'); L=t[i:].splitlines() if i>=0 else []; k=next((n for n,x in enumerate(L) if n and x[:1] not in (' ','')),len(L)-1); print('\n'.join(x[-150:] for x in L[max(1,k-10):k+1]) or 'no traceback')"
+```

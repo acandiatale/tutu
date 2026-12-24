@@ -169,6 +169,33 @@ def test_project_gitignore_with_target_globs_still_tracks_target_packages(tmp_pa
     assert not any(t.startswith(("target/", "module/target/")) for t in tracked)
 
 
+@needs_git
+@pytest.mark.parametrize("raw", [
+    b"\x9b\x41\x00\xfe binary, as a document security tool leaves it",        # no line end at all
+    "# \ub85c\uadf8 \ud3f4\ub354\r\nlogs/\r\n*.log\r\n".encode("cp949"),           # a cp949 comment, CRLF lines
+    b"\xff\xfe*\x00.\x00l\x00o\x00g\x00\n\x00",                              # UTF-16 with a byte order mark
+])
+def test_a_gitignore_that_is_not_utf8_keeps_its_bytes_and_the_run_goes_on(tmp_path, raw):
+    """A real upload had a `.gitignore` whose first byte was 0x9b: the strict UTF-8 read ended the run at its start."""
+    root = _tree(tmp_path / "project", TREE)
+    (root / ".gitignore").write_bytes(raw)
+    ws = Workspace(root, tmp_path / "run", "t")
+    ws.git_init()                                                    # raised UnicodeDecodeError
+    data = (ws.root / ".gitignore").read_bytes()
+    assert data.startswith(raw)
+    eol = b"\r\n" if b"\r\n" in raw else b"\n"
+    added = data[len(raw):]
+    assert added.split(eol)[:3] == ([] if raw.endswith(b"\n") else [b""]) + [b"target/", b"!**/src/**/target/"] + \
+        ([b"!**/src/**/target/**"] if raw.endswith(b"\n") else [])
+    assert b"\r" not in added.replace(eol, b"")
+    tracked = _git_ls(ws.root)
+    assert {"src/main/java/com/x/target/A.java", "APP/com/x/target/Legacy.java", ".gitignore"} <= tracked
+    assert not any(x.startswith(("target/", "module/target/")) for x in tracked)
+    before = (ws.root / ".gitignore").read_bytes()
+    ws.git_init()                                                    # a second call adds nothing
+    assert (ws.root / ".gitignore").read_bytes() == before
+
+
 # ------------------------------------------------------------------------------------------------ B8 generated
 @needs_git
 def test_generated_files_outside_target_are_ignored_unless_in_the_as_is_tree(tmp_path):
