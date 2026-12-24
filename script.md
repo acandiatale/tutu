@@ -148,3 +148,13 @@ python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴�
 ```powershell
 python -c "import pathlib; t=pathlib.Path(r'out\web\<실행 폴더>\sbmig.log').read_text(encoding='utf-8',errors='replace'); i=t.rfind('Traceback (most recent call last)'); L=t[i:].splitlines() if i>=0 else []; k=next((n for n,x in enumerate(L) if n and x[:1] not in (' ','')),len(L)-1); print('\n'.join(x[-150:] for x in L[max(1,k-10):k+1]) or 'no traceback')"
 ```
+
+## 17. 리라이트(OpenRewrite) 단계가 오래 걸렸을 때 몇 번 돌았고 한 번에 얼마나 걸렸는지
+
+리라이트 단계가 평소보다 오래 걸렸을 때 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다.
+
+첫 줄은 「still running」 줄의 수다. 실행 중에는 60초마다 한 줄씩 남는다. 그다음은 리라이트 관련 줄이다. `(run)`으로 끝나는 줄이 실행 한 번의 시작이고, `rewrite OK: … (…s)`나 `rewrite FAILED: …` 줄이 그 실행의 결과와 걸린 시간이다. `retrying with`가 있는 줄은 실패해서 다른 방식으로 다시 돌렸다는 뜻이다. 긴 줄은 앞 70자와 뒤 120자만 나온다.
+
+```powershell
+python -c "import pathlib; L=[x for x in pathlib.Path(r'out\web\<실행 폴더>\sbmig.log').read_text(encoding='utf-8',errors='replace').splitlines() if 'rewrite' in x]; H=[x for x in L if 'still running' in x]; print(len(H),'still running'); [print(x[11:19], (lambda m: m if len(m)<200 else m[:70]+' ... '+m[-120:])(x.split('] ',1)[-1])) for x in L if x not in H]"
+```
