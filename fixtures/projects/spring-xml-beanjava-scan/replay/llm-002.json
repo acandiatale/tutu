@@ -1,0 +1,6 @@
+{
+  "note": "spring-xml-beanjava-scan, applicationContext.xml: the one bean of the file; the scan, the aspects and annotation-config are not the model's (they move by rule)",
+  "replay_role": "beanjava",
+  "match": "^beanjava: module/boot-jar/src/main/resources/legacy-config/applicationContext\\.xml$",
+  "response": "module/boot-jar/src/main/java/com/example/museum/ApplicationContextBeanConfig.java\n```java\npackage com.example.museum;\n\nimport com.example.museum.support.LabelPrinter;\nimport org.springframework.context.annotation.Bean;\nimport org.springframework.context.annotation.Configuration;\n\n@Configuration\npublic class ApplicationContextBeanConfig {\n\n    @Bean(name = \"labelPrinter\")\n    public LabelPrinter labelPrinter() {\n        LabelPrinter printer = new LabelPrinter();\n        printer.setFrame(\"*\");\n        return printer;\n    }\n}\n```\n"
+}

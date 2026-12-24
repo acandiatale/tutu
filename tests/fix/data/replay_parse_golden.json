@@ -712,6 +712,19 @@
   "role": "beanjava",
   "status": "ok"
  },
+ "spring-xml-beanjava-scan/replay/llm-001.json": {
+  "edits": "4f53cda18c2baa0c",
+  "issues": 0,
+  "ok": true,
+  "role": "structure_review",
+  "script": "12ae32cb1ec02d01"
+ },
+ "spring-xml-beanjava-scan/replay/llm-002.json": {
+  "files": "4c251b0d845b95d0",
+  "kept": [],
+  "role": "beanjava",
+  "status": "ok"
+ },
  "spring5-legacy-startup/replay/llm-001.json": {
   "edits": "4f53cda18c2baa0c",
   "issues": 0,

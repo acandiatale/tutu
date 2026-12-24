@@ -27,7 +27,7 @@ FINDING_CODES = ("format", "unknown-keep", "path-taken", "bean-missing", "bean-e
 ANSWER_STATUSES = ("ok", "invalid", "no-answer", "llm-error", "not-sent")
 # 행 목록을 센 값의 키
 COUNT_KEYS = ("files", "files_moved", "files_unchanged", "xml_deleted", "xml_reduced", "java_files", "beans_java",
-              "beans_xml", "beans_model_kept")
+              "beans_xml", "beans_model_kept", "elements_rule")
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,18 @@ class Target:
         """클래스 파일이 들어갈 폴더를 반환한다. LLM이 쓴 파일은 모두 이 폴더 안에 있어야 한다.
         경로가 정해지지 않았거나 경로에 폴더가 없으면 빈 문자열이다."""
         return self.java_path.rsplit("/", 1)[0] if "/" in self.java_path else ""
+
+
+@dataclass(frozen=True)
+class RuleForm:
+    """LLM 없이 규칙으로 옮기는 XML 요소 하나의 Java 형태를 담는 클래스. 만드는 곳은 ``sbmig/beanjava/elements.py``다.
+
+    ``kind``: the element's local name. ``line``: the annotation line of a component scan. ``pair``: an alias's target
+    and alias. ``flags``: the annotation attributes an ``aspectj-autoproxy`` sets to true."""
+    kind: str
+    line: str = ""
+    pair: tuple[str, str] = ("", "")
+    flags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,7 +73,8 @@ class Element:
     ``primary``, ``depends-on``, ``init-method``, ``destroy-method``, ``factory-method``, ``factory-bean`` (decoded).
     ``closeable``: the class's own source declares it ``implements AutoCloseable`` or ``Closeable`` directly.
     ``factory_methods``: ``(factory-bean, class, factory-method)`` of the element and of every inner bean that names
-    a ``factory-method``, for the signatures block."""
+    a ``factory-method``, for the signatures block. ``rule``: the Java form when the element moves by rule; it stays
+    ``offered=False`` with its stay reason, which is what the model is shown."""
     index: int
     tag: str
     names: tuple[str, ...]
@@ -77,6 +90,7 @@ class Element:
     attrs: tuple[tuple[str, str], ...] = ()
     closeable: bool = False
     factory_methods: tuple[tuple[str, str, str], ...] = ()
+    rule: RuleForm | None = None
 
     @property
     def key(self) -> str:
@@ -125,7 +139,8 @@ class AppClass:
 
 @dataclass
 class XmlFile:
-    """조사한 XML 파일 하나를 담는 클래스. ``why``가 비어 있으면 LLM에 물을 수 있다."""
+    """조사한 XML 파일 하나를 담는 클래스. ``why``가 비어 있으면 LLM에 물을 수 있다.
+    ``aliases_class``는 규칙으로 옮기는 별칭을 등록할 클래스 이름이다. 그런 별칭이 없으면 비어 있다."""
     path: str
     app: str
     module: str
@@ -138,6 +153,20 @@ class XmlFile:
     encoding: str = ""
     masked: str = ""
     imports: list[Importer] = field(default_factory=list)
+    aliases_class: str = ""
+
+    @property
+    def by_rule(self) -> list[Element]:
+        """LLM 없이 규칙으로 옮길 수 있는 요소를 반환한다. 빈 목록이면 그런 요소가 없다."""
+        return [e for e in self.elements if e.rule is not None]
+
+    @property
+    def aliases_path(self) -> str:
+        """별칭을 등록하는 클래스 파일의 경로를 반환한다. 그런 클래스가 없으면 빈 문자열이다."""
+        if not self.aliases_class:
+            return ""
+        folder = self.target.folder
+        return f"{folder}/{self.aliases_class}.java" if folder else f"{self.aliases_class}.java"
 
     @property
     def offered(self) -> list[Element]:
@@ -204,10 +233,15 @@ class Edit:
 
 @dataclass
 class Plan:
-    """받아들인 답으로 만든 편집 계획. 쓰고 지울 파일, 파일마다의 기록 행, 만든 Java 파일의 주인 XML을 담는다."""
+    """받아들인 답으로 만든 편집 계획. 쓰고 지울 파일, 파일마다의 기록 행, 만든 Java 파일의 주인 XML을 담는다.
+
+    ``inserted``: per Java file of an answer that got rule-made lines, (lines before them, how many). ``rule_only``: the
+    Java files sbmig wrote itself."""
     edits: list[Edit] = field(default_factory=list)
     rows: list[dict] = field(default_factory=list)
     owner: dict[str, str] = field(default_factory=dict)
+    inserted: dict[str, tuple[int, int]] = field(default_factory=dict)
+    rule_only: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)

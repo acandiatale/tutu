@@ -17197,3 +17197,74 @@ built on JDK 8 in all five; no JDK 21 call saw the declaration; two control fixt
 and the plugin kept its execution and its other dependency. Not verified: real Windows and Linux (all on macOS,
 where a drive path is refused the same way); the management, plugin-management, profile and BOM shapes on real
 Maven (unit tests only).
+
+## v2.1z-fj — XML elements with an exact Java form move by rule, without the LLM
+
+A real framework upgrade ended `applied` with three beans moved and ONE element left: an `<alias>` (reason
+`alias-target-stays`) that the upgrade itself writes when the project's datasource bean moves to
+`spring.datasource.*` under another id (`docs/FW-UPGRADE.md` 6.3). One line kept the XML file and the
+`@ImportResource`. The bean step of "v2.1z-dv" now moves a small set of elements itself.
+
+**The set** (`sbmig/beanjava/elements.py rule_form`; top-level elements, in a file whose reason is empty or
+`nothing-offered`). An element keeps `offered=False` and its stay reason: the prompt, `ask.py` and the answer checks
+are unchanged, and the model still sees it as an element that stays.
+
+| element | moves when | Java |
+|---|---|---|
+| `<alias name="T" alias="A"/>` | its reason is `alias-target-stays`, no element of the same file defines `T`, the two attributes are the only ones and hold no `${` / `#{`, no child | a class `<Target name>Aliases` (numbered when taken) beside the configuration class: package-private, an `ImportBeanDefinitionRegistrar` that calls `registry.registerAlias("T", "A")` per alias in file order; the configuration class gets `@Import(<…>Aliases.class)` |
+| `context:annotation-config` | no attribute, no child | nothing: a Boot context has the processors |
+| `context:component-scan` | `base-package` is a literal list (split on `,; \t\r\n`, not empty); only `use-default-filters`, `annotation-config` (ignored), `resource-pattern`, `scoped-proxy` (`no` / `interfaces` / `targetClass`, not beside `scope-resolver`), `name-generator`, `scope-resolver`; children only `include-filter` / `exclude-filter` with exactly `type` + `expression`, types `annotation` / `assignable` / `custom` (class) or `regex` / `aspectj` (literal pattern); at most 200 filters | one `@ComponentScan(...)` line, defaults not written, every type fully qualified, `a.B$C` as `a.B.C.class` |
+| `aop:aspectj-autoproxy` | no child; only `proxy-target-class` / `expose-proxy` with `true` / `false` | `@EnableAspectJAutoProxy` with the flags that are true; several elements of one file become ONE annotation with every flag any of them sets |
+
+A class literal is written only for a class that is `public` (at every nesting level) in the main sources of the SAME
+module, or whose name starts with `org.springframework.stereotype.`, `org.springframework.web.bind.annotation.` or
+`org.springframework.context.annotation.`. Anything else (another attribute or child, a placeholder, a padded value,
+an empty `base-package`) means the element stays, `namespace-element` as before. An alias whose target is defined in
+its own file (also by another alias), a pinned alias (`kept-by-run`) and one marked `name-defined-twice` stay.
+
+**Where the Java goes.** One configuration class per XML file (the `Target` of "v2.1z-dv"). With an applied answer:
+the lines are inserted directly above the single `@Configuration` line of the answer's class (`insert_lines`; counted
+in the text and with comments and literals removed; not exactly one such line: the rule elements stay). Without one:
+sbmig writes the class itself (`config_class`: the annotation lines, `@Configuration`, an empty body); a file with
+only `annotation-config` gets no class. An answer's helper file may not take the aliases class's path
+(`checks.py`). `plan_edits` stays pure and total (`leave=` names files whose rule elements stay).
+
+**Step** (`sbmig/loop/beanjava_step.py`). A run with nothing to ask but rule elements goes on to apply and build
+(before: `nothing-to-ask`). A file whose answer is missing, failed or rejected still moves its rule elements; its
+offered beans then stay with `no-answer`, `llm-error` or `answer-rejected` (new element reasons, EN + KO). A file the
+build blames takes its answer AND its rule elements back; a compile error in a rule-made line takes the file back
+without a second ask; for other lines the line number told to the LLM is the one of its own answer. Limits, gates,
+commit, the delete of an emptied file with its `<import>` and its `@ImportResource` literal: unchanged. A shortened
+XML whose original lies at another path (a `legacy-config` copy) is handed to the packaging check with its origin, so
+that it is not read as `packaged-content-missing`.
+
+**Record and reports.** A file row has `by_rule: ["<tag>", …]` (tags as written in the file), `counts.elements_rule`
+counts them; a row with rule elements only is `moved` (`java` may be empty). Both renderers name what moved by rule,
+its Java form and what to check at start; a run that moved elements only is `applied` and says "by rule, without the
+LLM". Hand-over lines: "…; also moved by rule, without the LLM: <kind n, …> (classes: …); check at start: …" and
+"Spring XML elements were moved to Java configuration by rule, without the LLM: …" (Korean patterns in
+`sbmig/report/i18n.py`). Flag `bean-java-applied` as before; its text says "by the LLM or by a fixed rule". The
+restructure's sentence about a start class that scans its package was reworded to hold before and after
+(`sbmig/restructure/legacy_apply.py`); the three `after_bean_java` readers are unchanged.
+
+**Exact, and where not.** Started in original and result (`tests/beanjava/test_integration_rules_start.py`): the same
+classes and names from a root scan that excludes `@Controller` plus a controllers-only scan, regex / annotation /
+assignable filters, a resource pattern, an own bean name, a nested class; an explicit `<bean>` named like a scanned
+class wins in both; a scanned `@Configuration` class is processed in both; an advised bean is the same proxy with and
+without the flags; `getBean(alias)` is the target's object and a `@Qualifier` and an XML `ref` in another file find
+it. Known difference: scanned classes are registered before the explicit definitions, not at the element's place;
+the order of a `List<…>` injection without `@Order` can differ.
+
+Fixture `spring-xml-beanjava-scan` (full migration: a file with a bean, a scan and aspects and a file with only an
+alias are deleted with their locations; a dispatcher file keeps `mvc:annotation-driven`; the page answers the same
+with the step off). `fw-upgrade-beanjava` now moves its `annotation-config` (`beans_xml` 5 to 4, `elements_rule` 1).
+On real Maven as expected: `fw-upgrade-beanjava`, `spring-xml-beanjava`, `fw-convert-beanjava`, `fw-upgrade-eclipse`,
+`spring-xml-beanjava-scan`. The alias of the upgrade (the case above): a scratch copy of `fw-upgrade-basic` with the
+step on ended with `applicationContext.xml` deleted, no `@ImportResource` and `registerAlias("dataSource",
+"shopDataSource")`. A loop test with a scripted build pins that case (the aliases class in the scanned package,
+the start class equal to the template without imports); no permanent real-Maven fixture does. Not verified: a real model, the real framework, an external
+Tomcat; `name-generator`, `scope-resolver`, `scoped-proxy`, `custom` and `aspectj` filters by the text only.
+
+Not in this step (named): `tx:annotation-driven` (the XML finds the manager by name, the annotation by type),
+`context:property-placeholder`, `aop:config` / `tx:advice`, `mvc:*`, `task:*`, `cache:*`, the framework's own
+elements, nested elements, the beans the upgrade pinned.

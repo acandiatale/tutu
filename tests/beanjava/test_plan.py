@@ -138,7 +138,7 @@ def test_rows_owner_and_model_kept(tmp_path):
     root = project(tmp_path / "p", {
         "a.xml": beans('    <bean id="a" class="x.A"/>\n    <bean id="k" class="x.K"/>\n    <tx:annotation-driven/>\n'),
         "b.xml": beans('    <bean id="b" class="x.B"/>\n'),
-        "c.xml": beans("    <context:annotation-config/>\n")})
+        "c.xml": beans("    <tx:annotation-driven/>\n")})
     s = survey(root, [APP], cfg=cfg())
     fa, fb, fc = s.files
     plan = plan_edits(s, {fa.path: ok(fa, kept=("k",)), fb.path: ok(fb, kept=("b",))})
@@ -146,13 +146,14 @@ def test_rows_owner_and_model_kept(tmp_path):
     assert ra == {"xml": fa.path, "app": APP, "state": "moved", "why": "", "xml_state": "reduced",
                   "java": [fa.target.java_path], "beans_java": ["a"],
                   "beans_xml": [{"name": "k", "why": "model-kept"},
-                                {"name": "tx:annotation-driven", "why": "namespace-element"}], "asks": 0}
+                                {"name": "tx:annotation-driven", "why": "namespace-element"}], "by_rule": [],
+                  "asks": 0}
     assert (rb["state"], rb["why"], rb["xml_state"]) == ("unchanged", "model-kept", "kept")
     assert (rc["state"], rc["why"]) == ("unchanged", "nothing-offered")
     assert plan.owner == {fa.target.java_path: fa.path}
     assert counts(plan.rows) == {"files": 3, "files_moved": 1, "files_unchanged": 2, "xml_deleted": 0,
                                  "xml_reduced": 1, "java_files": 1, "beans_java": 1, "beans_xml": 2,
-                                 "beans_model_kept": 1}
+                                 "beans_model_kept": 1, "elements_rule": 0}
     assert tuple(counts([])) == COUNT_KEYS
 
 
@@ -233,13 +234,13 @@ def test_an_import_only_root_over_two_emptied_files_goes_with_them(tmp_path):
 
 
 def test_a_root_with_imports_and_a_namespace_element_loses_the_imports_and_stays(tmp_path):
-    body = ('    <context:annotation-config/>\n    <!-- the daos -->\n    <import resource="a.xml"/>\n'
+    body = ('    <tx:annotation-driven/>\n    <!-- the daos -->\n    <import resource="a.xml"/>\n'
             '    <import resource="b.xml"/>\n')
     s, plan = _two_below(tmp_path, body)
     e = edits(plan)
     ctx = xml_path("ctx.xml")
     assert e[ctx][0] == "write"
-    assert e[ctx][1].decode() == beans("    <context:annotation-config/>\n    <!-- the daos -->\n")
+    assert e[ctx][1].decode() == beans("    <tx:annotation-driven/>\n    <!-- the daos -->\n")
     assert e[xml_path("a.xml")][0] == e[xml_path("b.xml")][0] == "delete" and APP not in e
     assert plan.rows[0]["xml_state"] == "reduced"
 

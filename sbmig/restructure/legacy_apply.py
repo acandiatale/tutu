@@ -409,7 +409,7 @@ class LegacyContextMixin:
                 c.followup("the root (ContextLoaderListener) and DispatcherServlet contexts are one Spring Boot context "
                            "now: aspects and <tx:annotation-driven/> of either XML apply to every bean, proxies are "
                            f"class-based, and @SpringBootApplication also scans all of {src.base_package or 'the base package'}"
-                           " besides the XML component-scans")
+                           " besides the packages the component-scans of the XML named")
         try:
             c.ws.journal({"event": "legacy_xml_imports", "imports": imports, "skipped": res.xml_skipped,
                           "by_entry": by_entry, "duplicate_bean_ids": res.duplicate_bean_ids})

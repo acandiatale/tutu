@@ -1,0 +1,282 @@
+{
+  "case_type": "spring_legacy",
+  "java_version": "1.8",
+  "spring_boot_version": null,
+  "spring_version": "5.3.31",
+  "packaging": "war",
+  "libraries": [
+    "javax-servlet",
+    "spring-webmvc"
+  ],
+  "optional_artifacts_in_use": [],
+  "main_classes": [],
+  "catalog": [],
+  "expect": {
+    "success": true,
+    "exit_code": 0,
+    "max_llm_calls": 2,
+    "blocked": [],
+    "unresolved_max": 0,
+    "flags": [
+      "bean-java-applied"
+    ],
+    "forbidden_flags": [
+      "regex:aborted.*",
+      "bean-java-unconfirmed",
+      "restructure-failed",
+      "rewrite-failed"
+    ],
+    "structure_review": {
+      "verdict": "ok",
+      "critical": 0,
+      "warnings_max": 0
+    },
+    "journal_events": [
+      {
+        "event": "legacy_xml_imports"
+      },
+      {
+        "event": "build",
+        "goal": "clean package",
+        "label": "verify",
+        "ok": true
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/applicationContext.xml",
+        "n": 1,
+        "status": "taken"
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1",
+        "step": "verify.build",
+        "ok": true,
+        "errors": 0
+      },
+      {
+        "event": "bean_java",
+        "status": "applied",
+        "reason": "",
+        "asks": 1,
+        "builds": 1,
+        "unresolved": 0,
+        "counts.files": 3,
+        "counts.files_moved": 3,
+        "counts.files_unchanged": 0,
+        "counts.xml_deleted": 2,
+        "counts.xml_reduced": 1,
+        "counts.java_files": 4,
+        "counts.beans_java": 1,
+        "counts.beans_xml": 1,
+        "counts.beans_model_kept": 0,
+        "counts.elements_rule": 5
+      }
+    ],
+    "journal_events_absent": [
+      {
+        "event": "fixer"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/names.xml"
+      },
+      {
+        "event": "bean_java_try",
+        "xml": "module/boot-jar/src/main/resources/legacy-config/museum-servlet.xml"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 2
+      }
+    ],
+    "journal_sequence": [
+      {
+        "event": "structure_review"
+      },
+      {
+        "event": "build",
+        "label": "verify"
+      },
+      {
+        "event": "bean_java_try",
+        "n": 1
+      },
+      {
+        "event": "bean_java_build",
+        "label": "beanjava1"
+      },
+      {
+        "event": "bean_java",
+        "status": "applied"
+      },
+      {
+        "event": "packaging_check",
+        "side": "result"
+      }
+    ],
+    "phases": {
+      "restructure": "ok"
+    },
+    "packaging": {
+      "state": "missing",
+      "counts": {
+        "class": {
+          "asis": 6,
+          "found": 6,
+          "missing": 0
+        },
+        "page": {
+          "asis": 3,
+          "missing": 0,
+          "accounted": 3
+        }
+      },
+      "evidence_contains": [
+        "maven-war-plugin warSourceDirectory WebContent"
+      ],
+      "missing_absent": [
+        {
+          "kind": "page",
+          "path": "regex:WEB-INF/.*\\.xml"
+        }
+      ]
+    },
+    "scripts": {
+      "attempts": {
+        "new": 0,
+        "augment": 0,
+        "reuse": 0
+      }
+    },
+    "kb": {
+      "dir": "out/e2e/kb-spring-xml-beanjava-scan",
+      "may_be_empty": true
+    },
+    "post_checks": [
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/applicationContext.xml"
+        }
+      },
+      {
+        "file_absent": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/names.xml"
+        }
+      },
+      {
+        "file_exists": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/museum-servlet.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/Application.java",
+          "contains": "\"classpath:legacy-config/museum-servlet.xml\"",
+          "not_contains": "legacy-config/applicationContext.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/Application.java",
+          "not_contains": "legacy-config/names.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/resources/legacy-config/museum-servlet.xml",
+          "contains": "<mvc:annotation-driven/>",
+          "not_contains": "context:component-scan"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/ApplicationContextBeanConfig.java",
+          "contains": "@org.springframework.context.annotation.ComponentScan(basePackages = \"com.example.museum\", excludeFilters = {"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/ApplicationContextBeanConfig.java",
+          "contains": "@org.springframework.context.annotation.EnableAspectJAutoProxy(proxyTargetClass = true)\n@Configuration"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/ApplicationContextBeanConfig.java",
+          "contains": "@Bean(name = \"labelPrinter\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/MuseumServletBeanConfig.java",
+          "contains": "useDefaultFilters = false"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/NamesBeanConfig.java",
+          "contains": "@org.springframework.context.annotation.Import(NamesBeanConfigAliases.class)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "module/boot-jar/src/main/java/com/example/museum/NamesBeanConfigAliases.java",
+          "contains": "registry.registerAlias(\"exhibitRepository\", \"exhibits\");"
+        }
+      },
+      {
+        "archive_entries": {
+          "path": "module/boot-jar/target/museum-guide.jar",
+          "present": [
+            "BOOT-INF/classes/com/example/museum/ApplicationContextBeanConfig\\.class",
+            "BOOT-INF/classes/com/example/museum/MuseumServletBeanConfig\\.class",
+            "BOOT-INF/classes/com/example/museum/NamesBeanConfig\\.class",
+            "BOOT-INF/classes/com/example/museum/NamesBeanConfigAliases\\.class"
+          ],
+          "absent": [
+            "BOOT-INF/classes/legacy-config/applicationContext\\.xml",
+            "BOOT-INF/classes/legacy-config/names\\.xml"
+          ]
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "Moved by rule, without the LLM:"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `<context:component-scan>` of `module/boot-jar/src/main/resources/legacy-config/museum-servlet.xml`: as `@ComponentScan`"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "- `<alias>` of `module/boot-jar/src/main/resources/legacy-config/names.xml`: as a small class that registers the alias"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "| `module/boot-jar/src/main/resources/legacy-config/applicationContext.xml` | `moved` | `deleted` | `ApplicationContextBeanConfig` | 1 | 0 | - |"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../report.md",
+          "contains": "also moved by rule, without the LLM: component-scan 2, aspectj-autoproxy 1, alias 1, annotation-config 1 (classes: ApplicationContextBeanConfig, NamesBeanConfig, MuseumServletBeanConfig)"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "../beanjava/record.json",
+          "contains": "\"context:component-scan\"",
+          "not_contains": "com.example.museum\""
+        }
+      }
+    ]
+  }
+}

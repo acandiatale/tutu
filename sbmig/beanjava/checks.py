@@ -400,6 +400,7 @@ def _placement(survey: Survey, file: XmlFile, files: dict[str, str], moving: boo
     if moving and t.java_path not in files:
         subs.append("main-file-missing")
     other_targets = {f.target.java_path.lower() for f in survey.files if f is not file and f.target.java_path}
+    other_targets |= {f.aliases_path.lower() for f in survey.files if f.aliases_path}
     taken = survey.taken.get(t.folder, frozenset())
     for path, text in files.items():
         if posixpath.dirname(path) != t.folder or not path.endswith(".java"):

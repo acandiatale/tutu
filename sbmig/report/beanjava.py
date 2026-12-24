@@ -60,6 +60,9 @@ STAY_WHY_EN = {
     "masked-value": "it holds a value the prompt mask withholds (a literal secret): never offered",
     "name-defined-twice": "one of its names is defined by another element of the surveyed files: never offered",
     "model-kept": "offered; the LLM kept it in the XML",
+    "no-answer": "offered; the LLM gave no usable answer for this file",
+    "llm-error": "offered; the LLM call for this file failed",
+    "answer-rejected": "offered; the LLM's answer for this file did not pass the checks",
 }
 # 같은 이유의 한국어 문장. 요청 담당자가 읽는다
 STAY_WHY_KO = {
@@ -77,6 +80,31 @@ STAY_WHY_KO = {
     "masked-value": "비밀번호처럼 LLM에 보내지 않는 값이 들어 있는 빈은 옮기지 않고 XML에 둡니다.",
     "name-defined-twice": "같은 이름을 다른 정의에서도 쓰고 있어 옮기지 않고 XML에 둡니다.",
     "model-kept": "LLM이 Java로 옮기지 않는 편이 낫다고 판단해 XML에 남겼습니다.",
+    "no-answer": "LLM에서 쓸 수 있는 답을 받지 못해 XML에 남겼습니다.",
+    "llm-error": "LLM을 부르는 중에 오류가 나서 XML에 남겼습니다.",
+    "answer-rejected": "LLM의 답이 확인 기준에 맞지 않아 XML에 남겼습니다.",
+}
+# 규칙으로 옮긴 XML 요소의 이름마다 Java 형태와 기동할 때 확인할 것. 이름은 접두사를 뺀 것이다
+RULE_FORM_EN = {
+    "component-scan": "as `@ComponentScan`",
+    "aspectj-autoproxy": "as `@EnableAspectJAutoProxy`",
+    "alias": "as a small class that registers the alias",
+    "annotation-config": "not needed in Java, Spring Boot already does what it switched on",
+}
+RULE_FORM_KO = {
+    "component-scan": "`@ComponentScan`으로 옮겼습니다.",
+    "aspectj-autoproxy": "`@EnableAspectJAutoProxy`로 옮겼습니다.",
+    "alias": "별칭을 등록하는 작은 클래스로 옮겼습니다.",
+    "annotation-config": "Spring Boot가 이미 하는 일이라 지웠습니다.",
+}
+RULE_CHECK_EN = {
+    "component-scan": "that the classes the component scan finds are there", "aspectj-autoproxy": "that the aspects run",
+    "alias": "that the beans used by an alias are found",
+    "annotation-config": "that the beans wired by annotations are complete",
+}
+RULE_CHECK_KO = {
+    "component-scan": "컴포넌트 스캔으로 찾는 클래스가 모두 등록되는지", "aspectj-autoproxy": "애스펙트(aspect)가 전처럼 동작하는지",
+    "alias": "별칭으로 쓰는 빈을 찾는지", "annotation-config": "어노테이션으로 주입하는 빈이 연결되는지",
 }
 STAY_WHY_EN_UNKNOWN = "kept in the XML"
 STAY_WHY_KO_UNKNOWN = "이 빈은 XML에 그대로 둡니다."
@@ -245,16 +273,33 @@ def rows_of(r: Any) -> list[dict[str, Any]]:
         out.append({"xml": _text(x.get("xml")), "app": _text(x.get("app")), "state": _text(x.get("state")),
                     "why": _text(x.get("why")), "xml_state": _text(x.get("xml_state")), "java": java,
                     "moved": moved, "moved_n": moved_n, "stay": stay, "stay_n": stay_n,
+                    "by_rule": _rule_tags(x.get("by_rule")),
                     "unnamed": _int(x.get("unnamed")), "asks": _int(x.get("asks"))})
     return out
 
 
+def _rule_tags(v: object) -> list[str]:
+    """규칙으로 옮긴 요소의 태그 가운데 이 모듈이 아는 요소만 반환한다."""
+    return [t for t in (v if isinstance(v, list) else []) if xml_name(t) and t.rsplit(":", 1)[-1] in RULE_FORM_EN]
+
+
+def rule_kinds(r: Any) -> list[str]:
+    """이 실행이 규칙으로 옮긴 요소의 이름을 한 번씩 반환한다. 접두사는 뺀다. 옮긴 것이 없으면 빈 목록이다."""
+    tags = {t.rsplit(":", 1)[-1] for x in moved_rows(r) for t in x["by_rule"]}
+    return [k for k in RULE_FORM_EN if k in tags]
+
+
+def _rule_rows(r: Any) -> list[tuple[dict[str, Any], str, int]]:
+    """규칙으로 옮긴 요소를 (파일 행, 태그, 개수)로 반환한다. 한 파일의 같은 태그는 한 번만 나온다."""
+    return [(x, t, x["by_rule"].count(t)) for x in moved_rows(r) for t in dict.fromkeys(x["by_rule"])]
+
+
 def moved_rows(r: Any) -> list[dict[str, Any]]:
-    """빈을 Java 클래스로 옮긴 XML 파일의 행만 반환한다. 보고서가 옮긴 개수와 클래스 이름을 이 행에서 읽는다.
+    """빈이나 규칙 요소를 Java로 옮긴 XML 파일의 행만 반환한다. 보고서가 옮긴 개수와 클래스 이름을 이 행에서 읽는다.
     단계가 결과에 적용되지 않았거나 옮긴 파일이 없으면 빈 목록이다. 이때 보고서는 옮긴 것이 있다고 말하지 않는다."""
     if status_of(r) != "applied":
         return []
-    return [x for x in rows_of(r) if x["state"] == "moved" and x["java"]]
+    return [x for x in rows_of(r) if x["state"] == "moved" and (x["java"] or x["by_rule"])]
 
 
 def class_name(java_path: str) -> str:
@@ -266,8 +311,9 @@ def class_name(java_path: str) -> str:
 
 
 def moved_totals(r: Any) -> tuple[int, int, list[str]]:
-    """(옮긴 빈 정의 수, 만든 설정 클래스 수, 설정 클래스 이름 목록)을 반환한다. 파일마다 첫 Java 파일이 설정 클래스다."""
-    rows = moved_rows(r)
+    """(옮긴 빈 정의 수, 만든 설정 클래스 수, 설정 클래스 이름 목록)을 반환한다. 파일마다 첫 Java 파일이 설정 클래스다.
+    LLM이 옮긴 빈만 센다. 규칙 요소만 옮긴 파일은 넣지 않는다."""
+    rows = [x for x in moved_rows(r) if x["java"] and (x["moved_n"] or not x["by_rule"])]
     names = [c for c in (class_name(x["java"][0]) for x in rows) if c]
     return sum(x["moved_n"] for x in rows), len(rows), names
 
@@ -333,8 +379,12 @@ _IMPORT_NOTES = (re.compile(r"XML bean config\(s\) copied to .* and imported"),
 
 def note_text(r: Any, note: str) -> str:
     """진단용 메모 한 줄을 반환한다. XML을 불러온다고 말하는 메모이고 옮긴 빈이 있으면 그 뒤의 일을 덧붙인다."""
-    if not moved_totals(r)[0] or not any(rx.search(str(note)) for rx in _IMPORT_NOTES):
+    if not any(rx.search(str(note)) for rx in _IMPORT_NOTES):
         return note
+    if not moved_totals(r)[0]:
+        # 빈은 옮기지 않고 규칙 요소만 옮긴 실행이다
+        return (f"{note} (after the build passed, elements of these files were moved to Java configuration; "
+                f"see \"{TITLE_EN}\")") if rule_kinds(r) else note
     return (f"{note} (after the build passed, bean definitions of these files were moved to Java configuration; "
             f"see \"{TITLE_EN}\")")
 
@@ -447,12 +497,23 @@ def lines_en(r: Any) -> list[str]:
     if status == "applied":
         n, m, _ = moved_totals(r)
         sha = _text(getattr(bj, "commit", ""))
-        L += [f"Status `applied`: the LLM rewrote {_count_en(n, 'bean definition')} of the imported Spring XML as "
-              f"{_count_en(m, 'Java configuration class', 'Java configuration classes')}; the build passed on this "
+        what = (f"the LLM rewrote {_count_en(n, 'bean definition')} of the imported Spring XML as "
+                f"{_count_en(m, 'Java configuration class', 'Java configuration classes')}")
+        if not m and rule_kinds(r):
+            what = "elements of the imported Spring XML were moved to Java configuration by rule, without the LLM"
+        L += [f"Status `applied`: {what}; the build passed on this "
               f"tree ({_count_en(builds, 'build')}, {_count_en(asks, 'LLM call')}"
               + (f", commit {md_span(sha[:12], 60)}" if sha else "") + ").", "",
               "**The application was not started.** A passing build shows that the classes compile, not that every "
               "bean is created as before: start the application and check the classes listed below.", ""]
+        kinds = rule_kinds(r)
+        if kinds:
+            L += ["Moved by rule, without the LLM:", ""]
+            L += [f"- `<{t}>`" + (f" ({k})" if k > 1 else "") + f" of {md_span(x['xml'], NAME_MAX)}: "
+                  f"{RULE_FORM_EN[t.rsplit(':', 1)[-1]]}" for x, t, k in _rule_rows(r)[:BEANS_MAX]]
+            if len(_rule_rows(r)) > BEANS_MAX:
+                L.append(f"- (+{len(_rule_rows(r)) - BEANS_MAX} more, in `{RECORD_FILE}`)")
+            L += ["", "When you start it, also check " + "; ".join(RULE_CHECK_EN[k] for k in kinds) + ".", ""]
     else:
         what = {"skipped": "the step did not run",
                 "not-applied": "nothing of the step is in the result",
@@ -577,8 +638,12 @@ def lines_ko(r: Any) -> list[str]:
         return [f"## {TITLE_KO_NOT_MOVED}", "", line, ""]
     n, m, _ = moved_totals(r)
     rows = moved_rows(r)
+    kinds = rule_kinds(r)
+    head = f"XML 파일에 있던 빈 정의 {n}개를 Java 설정 클래스 {m}개로 옮겼습니다."
+    if not m and kinds:
+        head = "XML 파일에 있던 설정 가운데 Java로 똑같이 쓸 수 있는 것을 LLM 없이 정해진 규칙대로 옮겼습니다."
     L = [f"## {TITLE_KO}", "",
-         f"XML 파일에 있던 빈 정의 {n}개를 Java 설정 클래스 {m}개로 옮겼습니다. 빌드는 통과했습니다. 애플리케이션을 "
+         f"{head} 빌드는 통과했습니다. 애플리케이션을 "
          "띄워 보지는 않았으니 아래 「확인해 주세요」를 함께 봐 주세요.", ""]
     if rows:
         bases = [x["xml"].replace("\\", "/").rsplit("/", 1)[-1] for x in rows]
@@ -591,6 +656,15 @@ def lines_ko(r: Any) -> list[str]:
         L.append("")
         if len(rows) > KO_ROWS_MAX:
             L += [f"그 밖에 옮긴 XML 파일 {len(rows) - KO_ROWS_MAX}개가 더 있습니다.", ""]
+    if kinds:
+        ruled = _rule_rows(r)
+        L += ["### LLM 없이 옮긴 XML 요소", "",
+              "아래 요소는 Java로 쓰는 방법이 정해져 있어 LLM에 맡기지 않고 옮겼습니다.", ""]
+        L += [f"- {md_span(x['xml'], NAME_MAX)}의 `<{t}>`{f' {k}개' if k > 1 else ''}: "
+              f"{RULE_FORM_KO[t.rsplit(':', 1)[-1]]}" for x, t, k in ruled[:BEANS_MAX]]
+        if len(ruled) > BEANS_MAX:
+            L.append(f"- 그 밖에 {len(ruled) - BEANS_MAX}개가 더 있습니다.")
+        L.append("")
     staying = [(name, why) for x in rows for name, why in x["stay"]]
     counted = sum(x["stay_n"] - len(x["stay"]) for x in rows)
     if staying or counted:

@@ -215,7 +215,7 @@ def test_a_planned_result_starts_with_every_bean_of_the_original(tmp_path):
     _apply(after, plan)
     assert not (after / dao.path).exists()
     kept = (after / ctx.path).read_text(encoding="utf-8")
-    assert "inspector" in kept and "orderService" not in kept and "context:annotation-config" in kept
+    assert "inspector" in kept and "orderService" not in kept and "context:annotation-config" not in kept
     assert (after / APP).read_text(encoding="utf-8") == _app_source(["classpath:applicationContext.xml"])
 
     old = start(build(before, tools=tools))

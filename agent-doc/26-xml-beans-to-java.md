@@ -115,7 +115,7 @@
 (`sbmig/loop/layout_facts.py` 의 `bean_java_pinned` 함수). `legacy-config/` 복사본에서 고정합니다.
 
 LLM 은 맡긴 요소 가운데 더 남길 수 있습니다. 그 빈의 이유는 `model-kept` 입니다. 그 빈을 가리키는 별칭도 다시 묻지 않고
-함께 남고, 이유는 `alias-target-stays` 입니다.
+함께 남고, 이유는 `alias-target-stays` 입니다. 남는 요소 가운데 몇 가지는 규칙으로 옮깁니다([34](34-xml-elements-by-rule.md)).
 
 ## 5. LLM 에 주는 것과 받는 것
 

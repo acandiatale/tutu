@@ -285,8 +285,8 @@ FLAG_HELP = {
                                 "put back to the commit before it: the delivered tree was not confirmed by any build "
                                 "— see Manual follow-ups",
     # XML 빈 정의를 LLM이 Java 설정 클래스로 옮긴 경우. 주의 코드가 아니다
-    "bean-java-applied": "after the build passed, the LLM rewrote bean definitions of the imported Spring XML as Java "
-                         "configuration classes; start-up was not tried — see \"Bean definitions as Java "
+    "bean-java-applied": "after the build passed, definitions of the imported Spring XML were moved to Java "
+                         "configuration classes, by the LLM or by a fixed rule; start-up was not tried — see \"Bean definitions as Java "
                          "configuration\"",
     # 옮긴 것을 되돌린 뒤 프로젝트를 원래대로 되돌리지 못한 경우. 결과는 어느 빌드로도 확인되지 않았다
     "bean-java-unconfirmed": "the step that rewrote the XML bean definitions as Java configuration could not put the "

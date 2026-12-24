@@ -34,6 +34,7 @@
   "big.jar": ["big", ""],
   "bill-dev.jar": ["bill-dev", ""],
   "billing-comp-1.0.0.jar": ["billing-comp", "1.0.0"],
+  "museum-guide.jar": ["museum-guide", ""],
   "shop-comp-1.0.0.jar": ["shop-comp", "1.0.0"],
   "billing-config.jar": ["billing-config", ""],
   "billing-dev.jar": ["billing-dev", ""],

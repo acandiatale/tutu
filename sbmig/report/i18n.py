@@ -1138,9 +1138,9 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "it: the delivered tree was not confirmed by any build — see Manual follow-ups":
         "LLM이 다시 작성한 클래스를 되돌렸지만 프로젝트를 다시 작성하기 전 상태로 되돌리지 못했습니다. 결과는 어느 "
         "빌드로도 확인되지 않았습니다. 「확인해 주세요」의 첫 항목을 봐 주세요.",
-    "after the build passed, the LLM rewrote bean definitions of the imported Spring XML as Java configuration classes; "
-    "start-up was not tried — see \"Bean definitions as Java configuration\"":
-        "빌드가 통과한 뒤 애플리케이션 클래스가 불러오던 XML의 빈 정의를 LLM이 Java 설정 클래스로 옮겼습니다. "
+    "after the build passed, definitions of the imported Spring XML were moved to Java configuration classes, by the LLM "
+    "or by a fixed rule; start-up was not tried — see \"Bean definitions as Java configuration\"":
+        "빌드가 통과한 뒤 애플리케이션 클래스가 불러오던 XML의 설정을 LLM이나 정해진 규칙으로 Java 설정 클래스로 옮겼습니다. "
         "애플리케이션은 띄워 보지 않았습니다. 「XML 빈 설정을 Java 설정으로 옮겼습니다」와 「확인해 주세요」를 봐 주세요.",
     "the step that rewrote the XML bean definitions as Java configuration could not put the tree back to the commit "
     "before it: the delivered tree may hold part of the rewrite and was not confirmed by any build — see Manual "
@@ -1716,6 +1716,25 @@ def _chosen_why_ko(why: str) -> str:
         return (f"이름으로는 프레임워크 파일로 보이는 파일이 {m.group('n')}개 있지만 하나도 읽지 못했고, 이 서버는 그런 "
                 "프로젝트를 전환하지 않도록 설정되어 있습니다.")
     return CHOSEN_WHY_KO.get(why, f"이유: {why}.")
+
+
+def _bean_rule_ko(m: re.Match[str]) -> str:
+    """XML 요소를 규칙으로 옮긴 단계의 인계 줄을 한국어 확인 항목으로 만든다. 옮긴 빈이 함께 있으면 그 문장 뒤에 붙인다."""
+    from .beanjava import RULE_CHECK_KO, RULE_FORM_KO
+    kinds = [k for k in RULE_FORM_KO if re.search(rf"(?:^|, ){k} \d+", m.group("elements"))]
+    tags = {"component-scan": "context:component-scan", "aspectj-autoproxy": "aop:aspectj-autoproxy",
+            "annotation-config": "context:annotation-config"}
+    told = {x.strip() for x in (m.groupdict().get("items") or "").split(",")}
+    names = ", ".join(f"`{x.strip().replace('`', '')}`" for x in (m.group("made") or "").split(",")
+                      if x.strip() and x.strip() not in told)
+    shown = ", ".join(f"`<{tags.get(k, k)}>`" for k in kinds)
+    where = f" 옮긴 클래스: {names}" if names else ""
+    checks = ", ".join(RULE_CHECK_KO[k] for k in kinds)
+    if "items" in m.groupdict():
+        return (f"{_bean_java_ko(m)}. LLM 없이 정해진 규칙대로 옮긴 XML 요소도 있습니다({shown}). 띄운 뒤에 {checks}도 "
+                f"확인해 주세요.{where}")
+    return (f"XML 파일에 있던 요소({shown})를 LLM 없이 정해진 규칙대로 Java 설정으로 옮겼습니다. 빌드는 통과했지만 "
+            f"애플리케이션을 띄워 보지는 않았습니다. 띄워서 {checks} 확인해 주세요.{where}")
 
 
 def _bean_java_ko(m: re.Match[str]) -> str:
@@ -3245,6 +3264,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # XML 빈 정의를 LLM이 Java 설정 클래스로 옮긴 단계의 인계 줄(sbmig/loop/beanjava_step.py, 계약 9a)
     (r"^Spring XML bean definitions were rewritten as Java configuration by the LLM \((?P<n>\d+) definition\(s\) in "
      r"(?P<m>\d+) class\(es\)\); the build passed and the application was not started: start it and check these "
+     r"classes: (?P<items>[^;]+); also moved by rule, without the LLM: (?P<elements>[a-z\- 0-9,]+) \(classes: "
+     r"(?:none needed|(?P<made>[^()]*))\); check at start: (?P<checks>.+)$", _bean_rule_ko),
+    (r"^Spring XML elements were moved to Java configuration by rule, without the LLM: (?P<elements>[a-z\- 0-9,]+) "
+     r"\(classes: (?:none needed|(?P<made>[^()]*))\); the build passed and the application was not started: start it and check: "
+     r"(?P<checks>.+)$", _bean_rule_ko),
+    (r"^Spring XML bean definitions were rewritten as Java configuration by the LLM \((?P<n>\d+) definition\(s\) in "
+     r"(?P<m>\d+) class\(es\)\); the build passed and the application was not started: start it and check these "
      r"classes: (?P<items>.+)$", _bean_java_ko),
     (r"^bean definitions as Java configuration: the tree could not be put back to commit (?P<sha>[0-9a-f]+|\?) "
      r"(?:after the step was taken back|when the step tried to take its changes back); no build confirmed the "
@@ -3747,10 +3773,10 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"auto-configuration$", _import_resource_ko),
     (r"^the root \(ContextLoaderListener\) and DispatcherServlet contexts are one Spring Boot context now: aspects and "
      r"<tx:annotation-driven/> of either XML apply to every bean, proxies are class-based, and @SpringBootApplication "
-     r"also scans all of (?P<p>.+?) besides the XML component-scans$",
+     r"also scans all of (?P<p>.+?) besides (?:the XML component-scans|the packages the component-scans of the XML named)$",
      r"루트 컨텍스트(ContextLoaderListener)와 DispatcherServlet 컨텍스트가 이제 하나의 Spring Boot 컨텍스트입니다. 어느 "
      r"XML의 aspect와 <tx:annotation-driven/>이든 모든 빈에 적용되고, 프록시는 클래스 기반으로 만들어지며, "
-     r"@SpringBootApplication은 XML의 component-scan 외에 \g<p> 전체도 스캔합니다."),
+     r"@SpringBootApplication은 XML의 component-scan에 적혀 있던 패키지 외에 \g<p> 전체도 스캔합니다."),
     (r"^Spring Boot refuses duplicate bean names and circular references that the as-is Spring context accepted; sbmig "
      r"set (?P<items>.+?) in (?P<f>\S+) so the merged context starts as before(?:\. Duplicate bean ids across the "
      r"imported XML: (?P<d>.+?))?\. Remove the lines once they are resolved$", _bean_rules_set_ko),

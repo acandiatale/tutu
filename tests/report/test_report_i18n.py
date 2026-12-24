@@ -869,6 +869,7 @@ REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms
                     # the layout normalisation's lists of folders, Ant tasks, compiler settings and execution labels
                     "places", "tasks", "gone", "carried", "label", "did", "unknown",
                     "kinds",                                        # web.xml declarations: kind words in Korean
+                    "elements", "checks", "made",                   # XML elements moved by rule: tags, clauses, backticked classes
                     "conv"}                                         # v2.1z-ef: the conversion's clause as a Korean sentence
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p"),

@@ -3332,3 +3332,17 @@ of a developer PC.
 | docs (`docs/INTERFACES.md` "v2.1z-fi", `agent-doc/33`, `docs/workflow/02-migration.md`) | done |
 | Fixture | `jdk-tools-jar` |
 | Known | remediation-only runs; a declaration arriving from a library's pom (`docs/INTERFACES.md` "v2.1z-fi") |
+
+## Status — 2026-12-24, XML elements with an exact Java form move by rule (v2.1z-fj)
+
+The user asked to remove `@ImportResource` as far as possible; a real run showed one `<alias>` keeping a file.
+
+| part | state |
+|---|---|
+| `<alias>` whose target lies outside its file: an aliases class beside the configuration class | done; started in original and result |
+| `context:annotation-config`, `context:component-scan`, `aop:aspectj-autoproxy` | done; started in original and result |
+| a run with nothing to ask applies and builds its rule elements; blame takes answer and rule elements back | done |
+| record `by_rule` / `elements_rule`, both renderers, Korean patterns | done |
+| docs (`docs/INTERFACES.md` "v2.1z-fj", `agent-doc/34`, `agent-doc/26`, `docs/workflow/03-migration-framework.md`) | done |
+| Fixture | `spring-xml-beanjava-scan` (new); `fw-upgrade-beanjava` expects one element by rule |
+| Known | registration order of scanned classes; the upgrade's alias case is pinned by a loop test, on real Maven only by a scratch run; `tx:annotation-driven` and the pinned beans are later steps |

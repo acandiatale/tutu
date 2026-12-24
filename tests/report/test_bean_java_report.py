@@ -33,12 +33,26 @@ ONE_CLASS_LINE = ("Spring XML bean definitions were rewritten as Java configurat
 UNCONFIRMED_LINE = ("bean definitions as Java configuration: the tree could not be put back to commit 0a1b2c3d4e5f when "
                     "the step tried to take its changes back; no build confirmed the delivered tree: compare it with that "
                     "commit")
+# the elements moved by rule, exactly as sbmig.loop.beanjava_step.applied_line writes them
+RULE_LINE = ("Spring XML elements were moved to Java configuration by rule, without the LLM: component-scan 2, "
+             "aspectj-autoproxy 1, alias 1, annotation-config 1 (classes: ABeanConfig, BBeanConfig); the build passed and "
+             "the application was not started: start it and check: the classes the component scan finds, the aspects, "
+             "the beans used by an alias, the beans wired by annotations")
+RULE_ALIAS_LINE = ("Spring XML elements were moved to Java configuration by rule, without the LLM: alias 1 (classes: "
+                   "ABeanConfig); the build passed and the application was not started: start it and check: the beans "
+                   "used by an alias")
+RULE_NO_CLASS_LINE = ("Spring XML elements were moved to Java configuration by rule, without the LLM: annotation-config 1 "
+                      "(classes: none needed); the build passed and the application was not started: start it and check: "
+                      "the beans wired by annotations")
+RULE_AND_BEANS_LINE = (ONE_CLASS_LINE + "; also moved by rule, without the LLM: component-scan 1 (classes: "
+                       "ContextBeanConfig); check at start: the classes the component scan finds")
 UNCONFIRMED_NO_SHA = UNCONFIRMED_LINE.replace("0a1b2c3d4e5f", "?")
 
 
 def handover_lines() -> list[str]:
     """The step's hand-over lines in the exact shape of B's constants (also fed to tests/report/test_report_i18n.py)."""
-    return [HANDOVER_LINE, ONE_CLASS_LINE, UNCONFIRMED_LINE]
+    return [HANDOVER_LINE, ONE_CLASS_LINE, UNCONFIRMED_LINE, RULE_LINE, RULE_ALIAS_LINE, RULE_NO_CLASS_LINE,
+            RULE_AND_BEANS_LINE]
 
 
 def rows_applied() -> list[dict]:
@@ -555,3 +569,85 @@ def test_the_guide_module_uses_the_shared_tables():
     for text in [*bj.STAY_WHY_KO.values(), *bj.FILE_WHY_KO.values(), bj.not_moved_line_ko(make_report())]:
         assert not _wording_problems(text), text
     assert guide_ko.bean_java is bj
+
+
+# ------------------------------------------------------------------------------------- elements moved by rule (v2.1z-fj)
+def _rule_row(name: str, by_rule: list[str], *, beans=(), java=True, stay=()) -> dict:
+    return {"xml": f"{R}/{name}.xml", "app": f"{J}/Application.java", "state": "moved", "why": "",
+            "xml_state": "reduced" if stay else "deleted", "java": [f"{J}/{name.upper()}BeanConfig.java"] if java else [],
+            "beans_java": list(beans), "beans_xml": [{"name": n, "why": w} for n, w in stay], "by_rule": by_rule,
+            "asks": 0}
+
+
+def test_the_rule_lines_are_the_ones_the_step_writes():
+    from sbmig.loop.beanjava_step import applied_line
+    a = _rule_row("a", ["ctx:component-scan", "aop:aspectj-autoproxy", "context:annotation-config"])
+    b = _rule_row("b", ["alias", "context:component-scan"])
+    assert applied_line([a, b]) == RULE_LINE
+    assert applied_line([_rule_row("a", ["alias"])]) == RULE_ALIAS_LINE
+    assert applied_line([_rule_row("a", ["context:annotation-config"], java=False)]) == RULE_NO_CLASS_LINE
+    one = {**_rule_row("a", ["context:component-scan"], beans=["x"]), "java": [f"{J}/ContextBeanConfig.java"]}
+    assert applied_line([one]) == RULE_AND_BEANS_LINE
+
+
+def test_the_rule_lines_read_in_korean():
+    assert tr_line("ko", RULE_ALIAS_LINE) == (
+        "XML 파일에 있던 요소(`<alias>`)를 LLM 없이 정해진 규칙대로 Java 설정으로 옮겼습니다. 빌드는 통과했지만 "
+        "애플리케이션을 띄워 보지는 않았습니다. 띄워서 별칭으로 쓰는 빈을 찾는지 확인해 주세요. 옮긴 클래스: `ABeanConfig`")
+    both = tr_line("ko", RULE_AND_BEANS_LINE)
+    assert both.startswith(tr_line("ko", ONE_CLASS_LINE)) and "`<context:component-scan>`" in both
+    assert "컴포넌트 스캔으로 찾는 클래스가 모두 등록되는지도" in both
+    assert "옮긴 클래스" not in tr_line("ko", RULE_NO_CLASS_LINE)
+    for line in (RULE_LINE, RULE_ALIAS_LINE, RULE_NO_CLASS_LINE, RULE_AND_BEANS_LINE):
+        ko = tr_line("ko", line)
+        assert not _wording_problems(ko) and "by rule" not in ko, ko
+
+
+def test_a_run_that_only_moved_elements_by_rule_in_both_renderers():
+    rows = [_rule_row("a", ["context:component-scan", "context:component-scan", "context:annotation-config"],
+                      stay=[("aDao", "no-answer")]), _rule_row("b", ["alias"])]
+    rep = report(info(rows=rows), [RULE_LINE], [bj.FLAG_APPLIED])
+    en = section(render_markdown(rep, "en"), f"## {bj.TITLE_EN}")
+    assert "Status `applied`: elements of the imported Spring XML were moved to Java configuration by rule" in en
+    assert "the LLM rewrote" not in en and "0 bean definitions" not in en
+    assert f"- `<context:component-scan>` (2) of `{R}/a.xml`: as `@ComponentScan`" in en
+    assert f"- `<alias>` of `{R}/b.xml`: as a small class that registers the alias" in en
+    assert "also check that the classes the component scan finds are there; that the beans used by an alias are found" in en
+    assert "`aDao`" in en and "gave no usable answer" in en
+    ko = section(render_markdown(rep, "ko"), f"## {bj.TITLE_KO}")
+    assert "빈 정의 0개" not in ko
+    assert f"- `{R}/a.xml`의 `<context:component-scan>` 2개: `@ComponentScan`으로 옮겼습니다." in ko
+    assert f"- `{R}/b.xml`의 `<alias>`: 별칭을 등록하는 작은 클래스로 옮겼습니다." in ko
+    assert "- `aDao`: LLM에서 쓸 수 있는 답을 받지 못해 XML에 남겼습니다." in ko
+    assert not _wording_problems(ko.replace(bj.TITLE_KO, ""))
+
+
+def test_beans_and_elements_are_counted_apart():
+    rows = [_rule_row("a", ["context:component-scan"], beans=["x", "y"]), _rule_row("b", ["alias"])]
+    rep = report(info(rows=rows), [], [bj.FLAG_APPLIED])
+    assert bj.moved_totals(rep) == (2, 1, ["ABeanConfig"])
+    assert bj.rule_kinds(rep) == ["component-scan", "alias"]
+    ko = section(render_markdown(rep, "ko"), f"## {bj.TITLE_KO}")
+    assert "XML 파일에 있던 빈 정의 2개를 Java 설정 클래스 1개로 옮겼습니다." in ko and "LLM 없이 옮긴 XML 요소" in ko
+
+
+def test_a_tag_the_report_does_not_know_is_not_printed():
+    rep = report(info(rows=[_rule_row("a", ["context:component-scan", "x:evil", "| pipe"])]), [], [bj.FLAG_APPLIED])
+    for lang in ("en", "ko"):
+        text = render_markdown(rep, lang)
+        assert "x:evil" not in text and "| pipe" not in text
+
+
+def test_the_import_note_after_a_rule_only_run():
+    note = "2 XML bean config(s) copied to boot legacy-config/ and imported"
+    rep = report(info(rows=[_rule_row("a", ["alias"])]), [], [bj.FLAG_APPLIED])
+    assert bj.note_text(rep, note).startswith(note + " (after the build passed, elements of these files were moved")
+    assert bj.note_text(rep, "another note") == "another note"
+
+
+def test_every_rule_kind_has_its_sentences():
+    from sbmig.beanjava import elements as el
+    from sbmig.loop.beanjava_step import RULE_CHECKS
+    kinds = {el.COMPONENT_SCAN, el.AUTOPROXY, el.ALIAS, el.ANNOTATION_CONFIG}
+    for table in (bj.RULE_FORM_EN, bj.RULE_FORM_KO, bj.RULE_CHECK_EN, bj.RULE_CHECK_KO, RULE_CHECKS):
+        assert set(table) == kinds

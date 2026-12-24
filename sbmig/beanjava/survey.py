@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmig.beanjava.appclass import read_locations, scanned_package, shape_of
+from sbmig.beanjava.elements import ALIAS, defined_names, is_public_class, rule_form
 from sbmig.beanjava.model import AppClass, Element, Importer, Survey, Target, XmlFile
 from sbmig.fix.prompt_mask import WITHHELD, mask_file_text
 from sbmig.fwconvert import owncarry as oc
@@ -738,8 +739,10 @@ def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_fil
     """파일마다 LLM에 보낼지를 정한다. 보내지 않는 파일은 ``why``에 이유를 남긴다.
     애플리케이션 둘이 함께 쓰는 파일, 맡길 요소가 없는 파일, 상한(``max_files``)을 넘은 파일은 보내지 않는다.
     보낼 파일에는 새로 만들 Java 클래스의 이름과 경로를 정해 둔다.
-    빈을 모두 옮겼을 때 XML 파일을 지워도 되는지(``deletable``)도 여기서 정한다."""
+    빈을 모두 옮겼을 때 XML 파일을 지워도 되는지(``deletable``)도 여기서 정한다.
+    LLM 없이 규칙으로 옮길 요소도 여기서 표시한다. LLM에 보내지 않는 파일은 맡길 요소가 없는 파일만 해당한다."""
     asked = 0
+    classes: dict[tuple[str, str], bool] = {}
     used: dict[str, set[str]] = {}
     factories: dict[tuple[str, str], tuple[bool, bool]] = {}
     for f in files:
@@ -758,10 +761,38 @@ def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_fil
                 asked += 1
         f.deletable = bool(app is not None and app.unresolved == 0 and f.importers
                            and all(i.editable for i in f.importers))
-        if f.why or app is None:
+        if app is None or not app.placed or f.why not in ("", "nothing-offered"):
+            continue
+        _mark_rules(w, f, doc, classes)
+        if f.why and not f.by_rule:
             continue
         f.target = _target(w.root, app, f.path, names, used)
+        if any(e.rule.kind == ALIAS for e in f.by_rule):
+            f.aliases_class = _free_name(f.target.class_name + "Aliases", used[app.scan_folder])
+        if f.why:
+            continue
         f.elements = [_with_factory(w.root, f.module, e, factories) if e.offered else e for e in f.elements]
+
+
+def _mark_rules(w: _Walker, f: XmlFile, doc: Any, classes: dict[tuple[str, str], bool]) -> None:
+    """파일에서 규칙으로 옮길 수 있는 요소에 그 Java 형태를 붙인다. 나머지 요소는 그대로 둔다."""
+    if doc is None or not any(e.stay_why in ("namespace-element", "alias-target-stays") for e in f.elements):
+        return
+    source = module_source(w.root, f.module)
+
+    def is_class(name: str) -> bool:
+        key = (f.module, name)
+        if key not in classes:
+            data = fwport._read(w.root, _join(source, name.split("$", 1)[0].replace(".", "/") + ".java"),
+                                MAX_JAVA_BYTES) if source else None
+            classes[key] = data is not None and is_public_class(oc._decode_java(data)[0], name)
+        return classes[key]
+
+    defined = defined_names(doc)
+    tops = {el.start: el for el in doc.root.children}
+    f.elements = [e if e.offered or e.start not in tops else
+                  replace(e, rule=rule_form(tops[e.start], beans_ns=doc.root.ns, stay_why=e.stay_why, defined=defined,
+                                            is_class=is_class)) for e in f.elements]
 
 
 _FACTORY_TYPES = frozenset({"FactoryBean", "SmartFactoryBean", "AbstractFactoryBean"})
@@ -825,6 +856,17 @@ def _class_flags(root: Path, src: str, cls: str) -> tuple[bool, bool]:
     return factory, closeable
 
 
+def _free_name(base: str, seen: set[str], taken: Callable[[str], bool] = lambda _n: False) -> str:
+    """폴더에 없는 클래스 이름을 정해 ``seen``에 넣고 반환한다. 이미 있으면 뒤에 번호를 붙인다."""
+    n = 1
+    while True:
+        name = base if n == 1 else f"{base}{n}"
+        if f"{name.lower()}.java" not in seen and not taken(name):
+            seen.add(f"{name.lower()}.java")
+            return name
+        n += 1
+
+
 def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dict[str, set[str]]) -> Target:
     """XML 파일의 빈을 옮겨 담을 Java 설정 클래스의 이름과 경로를 정한다. 애플리케이션 클래스가 스캔하는 패키지에 둔다.
     폴더에 같은 이름의 파일이 있거나 기존 빈 이름과 겹치면 뒤에 번호를 붙인다.
@@ -833,14 +875,7 @@ def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dic
     seen = used.setdefault(folder, set(_folder_names(root, folder)))
     stem = posixpath.basename(xml_path)
     stem = stem[:-4] if stem.lower().endswith(".xml") else stem
-    base = _camel(stem)
-    n = 1
-    while True:
-        name = base if n == 1 else f"{base}{n}"
-        if f"{name.lower()}.java" not in seen and decapitalize(name) not in names:
-            break
-        n += 1
-    seen.add(f"{name.lower()}.java")
+    name = _free_name(_camel(stem), seen, lambda x: decapitalize(x) in names)
     return Target(package=app.scan_package, class_name=name, java_path=_join(folder, f"{name}.java"))
 
 

@@ -26,7 +26,8 @@ the core beans `cacheManager`, `serviceLoader`, `serviceManager`; the pool stays
 `CORE_BEAN_KEPT`). The generated `com.example.ledger.LedgerWebApplication` imports
 `classpath:applicationContext.xml`; the build passes (no LLM call so far: no structure review, no fix).
 
-Then the step surveys that file: `context:annotation-config` stays (`namespace-element`); `queryLoader`,
+Then the step surveys that file: `context:annotation-config` goes by rule, without the LLM (the Boot context has
+the processors it switches on, so no Java is written for it); `queryLoader`,
 `queryManager` and `ledgerDataSource` stay (`kept-by-run`: the beans the upgrade's items name are pinned); `ledgerDao`,
 `entryFormatter` and `ledgerSequence` are offered.
 
@@ -36,8 +37,8 @@ Then the step surveys that file: `context:annotation-config` stays (`namespace-e
 | 2 | `llm-002` (same `match`, served second) | `ledgerDao` and `entryFormatter` (constructor, setter, `initMethod`) in `ApplicationContextBeanConfig`, `ledgerSequence` kept: taken |
 
 One build (`beanjava1`) passes, one commit `beanjava: XML bean definitions as Java configuration`; `bean_java`
-status `applied` (files 1, moved 1, xml_reduced 1, java_files 1, beans_java 2, beans_xml 5, beans_model_kept 1);
-flag `bean-java-applied`; the file stays with five elements; the upgrade's `DATASOURCE_KEPT` and `CORE_BEAN_KEPT`
+status `applied` (files 1, moved 1, xml_reduced 1, java_files 1, beans_java 2, beans_xml 4, elements_rule 1, beans_model_kept 1);
+flag `bean-java-applied`; the file stays with four elements; the upgrade's `DATASOURCE_KEPT` and `CORE_BEAN_KEPT`
 items are unchanged, its `XML_BEANS_KEPT` item lists what is left (`queryLoader, queryManager, ledgerDataSource,
 ledgerSequence`). Success, exit 0, 2 LLM calls.
 

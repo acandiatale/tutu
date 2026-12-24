@@ -701,6 +701,7 @@ XML 파일마다 LLM에 많아야 두 번 묻습니다. 다시 한 빌드가 통
 | 1.2.2.1 | `bean_java_pinned` | `sbmig/loop/upgrade.py` | 업그레이드가 XML에 남긴 빈을 `upgrade/items.json`의 항목에서 읽습니다. 그 파일이 없으면 `report.upgrade.items`에서 읽습니다. |
 | 1.2.2.2 | `bean_java_pinned` | `sbmig/loop/layout_facts.py` | 보통 이관에서, 재구성이 담당 팀에 지우라고 알린 JNDI 데이터소스 빈을 읽습니다. |
 | 1.2.3 | `survey` | `sbmig/beanjava/survey.py` | 애플리케이션 클래스가 가져오는 XML을 모으고, 최상위 요소마다 LLM에 맡길지 정합니다. 자기 모듈의 리소스 폴더에 있는 `classpath:` 위치만 따라갑니다. 네임스페이스 요소, 부모나 자식 관계인 정의, 이름이 두 번 정의된 요소, 앞에서 옮기지 않기로 한 빈은 맡기지 않습니다. |
+| 1.2.3.1 | `rule_form` | `sbmig/beanjava/elements.py` | LLM에 맡기지 않는 요소 가운데 규칙으로 옮길 수 있는 것을 가려냅니다. 가리키는 빈이 파일 밖에 있는 `<alias>`, `context:annotation-config`, `context:component-scan`, `aop:aspectj-autoproxy`가 대상입니다. 속성이나 자식 가운데 같은 뜻의 Java 형태가 없는 것이 하나라도 있으면 그 요소는 XML에 둡니다. 물을 것이 없는 실행도 이런 요소가 있으면 반영과 빌드로 갑니다. |
 | 1.2.4 | `_Step._ask_all` | `sbmig/loop/beanjava_step.py` | XML 파일마다 `_take`를 불러 LLM에 묻습니다. 조사에서 묻지 않기로 한 파일은 건너뜁니다. |
 | 1.2.5 | `_Step._take` | `sbmig/loop/beanjava_step.py` | XML 파일 하나를 많아야 두 번 묻고 답을 검사합니다. 멈춤 요청이 있거나 시간 예산이나 LLM 예산이 다했으면 묻지 않습니다. 두 번째 질문에는 앞의 답과 무엇이 문제였는지를 함께 보냅니다. |
 | 1.2.5.1 | `signatures_for` | `sbmig/beanjava/survey.py` | 맡길 요소에 이름이 나오는 프로젝트 클래스의 생김새를 LLM에 알려 줄 글로 만듭니다. 패키지, import, public 생성자와 setter의 시그니처가 들어갑니다. 소스 폴더는 `Orchestrator._bean_java_source_dirs`가 알려 줍니다. `_Step._signatures`가 파일마다 한 번 부릅니다. |

@@ -2455,7 +2455,8 @@ class BeanJavaInfo(BaseModel):
     단계가 LLM에 물었거나 건너뛴 이유를 남길 때만 report.json에 있다. 원본 파일의 줄이나 값은 넣지 않는다.
 
     Contract: docs/INTERFACES.md "v2.1z-dv" part 6. `status`: `applied`, `not-applied`, `skipped`, `unconfirmed`.
-    `files` rows: `{xml, app, state, why, xml_state, java, beans_java, beans_xml, asks}`. Names, paths and
+    `files` rows: `{xml, app, state, why, xml_state, java, beans_java, beans_xml, by_rule, asks}` (`by_rule`: the tags
+    of the elements moved without the LLM, "v2.1z-fj"; such a row can be `moved` with no `beans_java`). Names, paths and
     unresolved location names only (`unresolved_locations`: plain `classpath:` names, see
     `sbmig.loop.beanjava_step.unresolved_names`); no line or value of a source file."""
     status: str = ""                               # 단계의 상태

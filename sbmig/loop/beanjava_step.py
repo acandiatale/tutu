@@ -1,6 +1,7 @@
 """빌드가 통과한 뒤 결과가 불러오는 Spring XML의 빈 정의를 LLM으로 Java 설정 클래스로 옮기고, 빌드가 통과한 것만 남기는 모듈.
+Java 형태가 정해진 요소는 LLM 없이 옮긴다.
 
-Contract: docs/INTERFACES.md "v2.1z-dv" parts 1, 5, 6 and 9 (B). `run_bean_java(orch, report, apps)` never raises:
+Contract: docs/INTERFACES.md "v2.1z-dv" parts 1, 5, 6 and 9 (B), "v2.1z-fj" (elements by rule). `run_bean_java(orch, report, apps)` never raises:
 any exception inside goes through the take-back path (`_Abort` reasons, `rollback`). The pure part lives in the
 package `sbmig.beanjava` (implementer A) and is resolved lazily (`load_deps`) so that tests pass fakes through
 `deps=BeanJavaDeps(...)`. What the step needs from the orchestrator: `ws`, `cfg`, `budget`, `clock`,
@@ -41,6 +42,15 @@ SUMMARY_FILE = "summary.json"
 APPLIED_LINE = ("Spring XML bean definitions were rewritten as Java configuration by the LLM ({n} definition(s) in "
                 "{m} class(es)); the build passed and the application was not started: start it and check these "
                 "classes: {classes}")
+# 규칙으로 옮긴 요소를 말하는 줄. 위의 줄 뒤에 붙거나(RULE_TAIL) 옮긴 빈이 없을 때 혼자 쓴다(RULE_LINE)
+RULE_TAIL = "; also moved by rule, without the LLM: {elements} (classes: {classes}); check at start: {checks}"
+RULE_LINE = ("Spring XML elements were moved to Java configuration by rule, without the LLM: {elements} (classes: "
+             "{classes}); the build passed and the application was not started: start it and check: {checks}")
+# 요소의 이름마다 기동할 때 확인할 것. 차례가 곧 줄에 쓰는 차례다
+RULE_CHECKS = {"component-scan": "the classes the component scan finds", "aspectj-autoproxy": "the aspects",
+               "alias": "the beans used by an alias", "annotation-config": "the beans wired by annotations"}
+# 규칙 요소를 그대로 두지 않는 파일 이유. LLM의 답을 쓰지 못했어도 규칙 요소는 옮긴다
+RULE_WHYS = frozenset({"", "nothing-offered", "no-answer", "llm-error", "answer-rejected", "model-kept"})
 # 트리를 되돌리지 못한 단계의 인수인계 줄. 인수인계 목록의 맨 앞에 넣는다. 한국어 문장은 sbmig/report/i18n.py에 있다
 UNCONFIRMED_LINE = ("bean definitions as Java configuration: the tree could not be put back to commit {sha} when the step "
                     "tried to take its changes back; no build confirmed the delivered tree: compare it with that commit")
@@ -112,7 +122,8 @@ class BeanJavaOutcome:
     unresolved_unnamed: int = 0
     head0: str = ""
     removed_locations: list[str] = field(default_factory=list)
-    # 지운 XML 파일마다 올린 프로젝트의 원래 파일. 정하지 못한 파일은 빈 문자열이다(산출물 비교가 읽는다)
+    # 지운 XML과 원본과 다른 경로에서 줄인 XML마다 올린 프로젝트의 원래 파일. 산출물 비교가 읽는다
+    # 지운 파일의 원래 파일을 정하지 못하면 빈 문자열이다
     deleted_origins: dict[str, str] = field(default_factory=dict)
     results: list[Any] = field(default_factory=list)
     seconds: float = 0.0
@@ -144,17 +155,33 @@ def import_literals(text: str | None) -> list[str]:
 
 
 def applied_line(files: Sequence[Mapping[str, Any]]) -> str:
-    """반영한 단계의 인수인계 줄을 반환한다. 옮긴 빈 수, 만든 설정 클래스 수, 그 클래스 이름을 넣는다."""
+    """반영한 단계의 인수인계 줄을 반환한다. 옮긴 빈 수, 만든 설정 클래스 수, 그 클래스 이름을 넣는다.
+    규칙으로 옮긴 요소가 있으면 그 요소와 기동할 때 확인할 것을 덧붙인다. 옮긴 빈이 없으면 그 내용만 쓴다."""
     moved = [r for r in files if _get(r, "state") == "moved"]
-    n = sum(len(list(_get(r, "beans_java", None) or [])) for r in moved)
+    ruled = [r for r in moved if list(_get(r, "by_rule", None) or [])]
+    asked = [r for r in moved if r not in ruled or list(_get(r, "beans_java", None) or [])]
+    n = sum(len(list(_get(r, "beans_java", None) or [])) for r in asked)
+    names = _class_names(asked)
+    line = APPLIED_LINE.format(n=n, m=len(names), classes=", ".join(names)) if asked or not ruled else ""
+    if not ruled:
+        return line
+    tags = [str(t).rsplit(":", 1)[-1] for r in ruled for t in _get(r, "by_rule")]
+    kinds = [k for k in RULE_CHECKS if k in tags]
+    return line + (RULE_TAIL if line else RULE_LINE).format(
+        elements=", ".join(f"{k} {tags.count(k)}" for k in kinds), classes=", ".join(_class_names(ruled)) or "none needed",
+        checks=", ".join(RULE_CHECKS[k] for k in kinds))
+
+
+def _class_names(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """줄마다 첫 Java 파일인 설정 클래스의 이름을 겹치지 않게 반환한다. Java 파일이 없는 줄은 뺀다."""
     names: list[str] = []
-    for r in moved:
+    for r in rows:
         java = [str(j) for j in list(_get(r, "java", None) or []) if str(j)]
         if java:
             simple = java[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".java")
             if simple not in names:
                 names.append(simple)
-    return APPLIED_LINE.format(n=n, m=len(names), classes=", ".join(names))
+    return names
 
 
 def unresolved_names(locations: Any) -> list[str]:
@@ -250,6 +277,20 @@ class _Step:
         self.unknown: set[str] = set()                   # 되돌리지 못해 상태를 모르는 XML 파일
         self.origins: dict[str, str] | None = None      # 결과 파일 -> 올린 프로젝트의 원래 파일(지우기 전에 읽는다)
         self.ask_stop = ""
+        self.taken_back: set[str] = set()                # 빌드 오류 때문에 답과 규칙 요소를 모두 되돌린 XML 파일
+
+    # ---------------------------------------------------------------- 규칙으로 옮기는 요소
+    def _rule_files(self) -> list[str]:
+        """LLM의 답과 상관없이 규칙으로 옮길 요소가 있는 XML 파일의 경로를 반환한다. 그대로 두기로 한 파일은 뺀다."""
+        return [p for p, f in self.files.items() if list(_get(f, "by_rule", None) or []) and p not in self.taken_back
+                and str(self.why.get(p) or _get(f, "why", "") or "") in RULE_WHYS]
+
+    def _plan(self, accepted: Mapping[str, Any], rules: Sequence[str]) -> Any:
+        """편집 계획을 만든다. ``rules``에 없는 파일의 규칙 요소는 XML에 둔다."""
+        fn = self.deps.plan_edits
+        if not _takes(fn, "leave"):
+            return fn(self.survey, dict(accepted))
+        return fn(self.survey, dict(accepted), leave=frozenset(self.files) - set(rules))
 
     # ---------------------------------------------------------------- 결과 기록
     def _rows(self, status: str) -> list[dict[str, Any]]:
@@ -257,7 +298,7 @@ class _Step:
         accepted = self.accepted if status == "applied" else {}
         try:
             plan = self.plan if status == "applied" and self.plan is not None else \
-                self.deps.plan_edits(self.survey, accepted)
+                self._plan(accepted, ())
             rows = [dict(r) for r in list(_get(plan, "rows", None) or [])]
         except Exception as e:  # noqa: BLE001 - 줄을 만들지 못하면 survey에서 만든다
             log.warning("bean definitions as Java: the rows were not planned (%s)", type(e).__name__)
@@ -268,16 +309,21 @@ class _Step:
             row = by_xml.get(path) or {"xml": path, "app": str(_get(f, "app", "") or ""), "state": "unchanged",
                                        "why": str(_get(f, "why", "") or ""), "xml_state": "kept", "java": [],
                                        "beans_java": [], "beans_xml": [], "asks": 0}
+            if path in self.why:
+                # 규칙 요소만 옮긴 파일에서 맡겼던 빈이 남은 이유는 그 파일의 답을 쓰지 못한 이유다
+                row = {**row, "beans_xml": [b if _get(b, "why") else {"name": _get(b, "name", ""),
+                                                                    "why": self.why[path]}
+                                            for b in list(_get(row, "beans_xml", None) or [])]}
             row = self._clean_row(row, f)
             row["asks"] = int(self.asks.get(path, 0))
             if status == "unconfirmed" and path in self.unknown:
                 # 트리를 되돌리지 못했다. 이 파일이 지금 어떤 상태인지 말하지 않는다
-                row.update({"state": "unchanged", "java": [], "beans_java": [], "xml_state": XML_STATE_UNKNOWN,
-                            "why": "rollback-failed"})
+                row.update({"state": "unchanged", "java": [], "beans_java": [], "by_rule": [],
+                            "xml_state": XML_STATE_UNKNOWN, "why": "rollback-failed"})
                 out.append(row)
                 continue
             if row["state"] != "moved":
-                row["java"], row["beans_java"] = [], []
+                row["java"], row["beans_java"], row["by_rule"] = [], [], []
                 if status != "applied":
                     row["xml_state"] = "kept"             # 반영하지 않았으면 XML은 그대로다
                 if path in self.why:
@@ -313,7 +359,9 @@ class _Step:
                "why": str(_get(row, "why", "") or ""),
                "xml_state": xml_state if xml_state in ("deleted", "reduced", "kept", XML_STATE_UNKNOWN) else "kept",
                "java": [str(j) for j in list(_get(row, "java", None) or [])],
-               "beans_java": java_names, "beans_xml": xml_rows, "asks": 0}
+               "beans_java": java_names, "beans_xml": xml_rows,
+               "by_rule": [str(t) for t in list(_get(row, "by_rule", None) or [])
+                           if str(t) in tags and _NAME_RE.fullmatch(str(t))], "asks": 0}
         if dropped:
             out["unnamed"] = dropped
         return out
@@ -381,13 +429,12 @@ class _Step:
             return {}
 
     def _origins(self, edits: Sequence[Any]) -> None:
-        """이 단계가 지울 XML이 올린 프로젝트의 어느 파일에서 왔는지 미리 읽어 ``self.origins``에 둔다.
+        """이 단계가 지우거나 줄일 XML이 올린 프로젝트의 어느 파일에서 왔는지 미리 읽어 ``self.origins``에 둔다.
         산출물 비교가 그 XML을 "빠진 파일"로 잘못 보지 않게 하는 데 쓴다. 지운 뒤에는 알 수 없어서 바꾸기 전에 읽는다.
-        지울 파일이 없으면 아무것도 하지 않는다. 읽지 못하면 빈 dict로 두고, 결과에는 원래 파일이 빈 문자열로 남는다."""
+        바꿀 XML이 없으면 아무것도 하지 않는다. 읽지 못하면 빈 dict로 두고, 결과에는 원래 파일이 빈 문자열로 남는다."""
         if self.origins is not None:
             return
-        deletes = [str(_get(e, "path", "")) for e in edits if str(_get(e, "kind", "")) == "delete"]
-        if not deletes:
+        if not any(str(_get(e, "kind", "")) == "delete" or str(_get(e, "path", "")) in self.files for e in edits):
             return
         fn = getattr(self.orch, "_bean_java_origins", None)
         found: Any = None
@@ -501,7 +548,8 @@ class _Step:
 
     # ---------------------------------------------------------------- 반영, 빌드, 책임
     def _nothing_reason(self) -> str:
-        """반영할 것이 없을 때의 이유를 반환한다. 멈춤 이유, 아무것도 묻지 않음, 물었지만 받아들인 것 없음 순서다."""
+        """반영할 것이 없을 때의 이유를 반환한다. 멈춤 이유, 아무것도 묻지 않음, 물었지만 받아들인 것 없음 순서다.
+        규칙으로 옮길 요소도 없을 때만 부른다."""
         if self.ask_stop:
             return self.ask_stop
         return "nothing-accepted" if self.asks_total else "nothing-to-ask"
@@ -518,12 +566,13 @@ class _Step:
         중지 요청, 커밋 실패, 원인 XML을 모르는 오류, 빌드 횟수 상한 등으로 계속할 수 없으면 ``_Abort``로 모두 되돌린다.
         반영할 것이 남지 않으면 ``not-applied``다. 이미 빌드했다면 산출물도 되돌려야 하므로 ``_Abort``를 던진다."""
         while True:
-            if not self.accepted:
+            rules = self._rule_files()
+            if not self.accepted and not rules:
                 if self.builds:
                     raise _Abort("build-failed")          # 앞 빌드의 산출물이 디스크에 있으니 되돌림 경로로 끝낸다
                 self._finish("not-applied", self._nothing_reason())
                 return
-            plan = self.deps.plan_edits(self.survey, dict(self.accepted))
+            plan = self._plan(self.accepted, rules)
             edits = list(_get(plan, "edits", None) or [])
             if not edits:
                 for xml in list(self.accepted):
@@ -556,6 +605,11 @@ class _Step:
                 self.out.commit, self.out.results, self.out.removed_locations = sha, results, removed
                 gone = [str(_get(e, "path", "")) for e in edits if str(_get(e, "kind", "")) == "delete"]
                 self.out.deleted_origins = {x: (self.origins or {}).get(x, "") for x in gone}
+                for x in [str(_get(e, "path", "")) for e in edits if str(_get(e, "kind", "")) == "write"]:
+                    # 다른 경로로 복사된 XML은 내용으로 찾는다. 줄어든 파일은 찾지 못해 "빠진 파일"이 되므로 함께 넘긴다
+                    origin = (self.origins or {}).get(x, "") if x in self.files else ""
+                    if origin and origin != x:
+                        self.out.deleted_origins[x] = origin
                 self._finish("applied")
                 return
             errors = [e for r in results if not _get(r, "ok", False) for e in list(_get(r, "errors", None) or [])]
@@ -580,12 +634,15 @@ class _Step:
         owner = {str(k): str(v) for k, v in dict(_get(plan, "owner", None) or {}).items()}
         for xml in blamed:
             if xml not in self.accepted:
+                self.taken_back.add(xml)               # 답 없이 규칙 요소만 옮긴 파일이다
+                self.why[xml] = "build-blamed"
                 continue
             f = self.files.get(xml)
-            if f is not None and self.builds == 1 and self.asks.get(xml, 0) < MAX_ASKS:
+            errors_of, rule_made = self._answer_errors(plan, errors)
+            if f is not None and self.builds == 1 and self.asks.get(xml, 0) < MAX_ASKS and xml not in rule_made:
                 mine = [j for j, x in owner.items() if x == xml]
                 try:
-                    problems = tuple(str(p) for p in (self.deps.compile_problems(list(errors), mine) or ()))
+                    problems = tuple(str(p) for p in (self.deps.compile_problems(errors_of, mine) or ()))
                 except Exception as e:  # noqa: BLE001 - 문제 문장을 만들지 못하면 짧은 문장으로 묻는다
                     log.debug("bean definitions as Java: compile problems not made (%s)", type(e).__name__)
                     problems = ()
@@ -598,7 +655,27 @@ class _Step:
             else:
                 why = "build-blamed"
             del self.accepted[xml]
+            self.taken_back.add(xml)
             self.why[xml] = why
+
+    def _answer_errors(self, plan: Any, errors: Sequence[Any]) -> tuple[list[Any], set[str]]:
+        """(LLM이 쓴 줄 번호로 바꾼 오류 목록, 규칙으로 넣은 줄이나 파일에서 오류가 난 XML 경로)를 반환한다.
+        LLM은 규칙으로 넣은 줄을 모른다. 그 줄의 오류는 다시 물어도 고칠 수 없다."""
+        inserted = dict(_get(plan, "inserted", None) or {})
+        own = set(_get(plan, "rule_only", None) or ())
+        owner = dict(_get(plan, "owner", None) or {})
+        out: list[Any] = []
+        rule_made: set[str] = set()
+        for e in errors:
+            path, line = _norm(_get(e, "file", ""), self.root), _get(e, "line")
+            path = next((k for k in owner if path == k or path.endswith("/" + k)), path)
+            before, n = inserted.get(path, (0, 0))
+            if path in own or (n and isinstance(line, int) and before < line <= before + n):
+                rule_made.add(str(owner.get(path, "")))
+            elif n and isinstance(line, int) and line > before + n:
+                e = {"file": path, "line": line - n, "message": _get(e, "message", "")}
+            out.append(e)
+        return out, rule_made
 
     def _apply(self, edits: Sequence[Any]) -> list[str]:
         """계획의 쓰기와 지우기를 결과 트리에 한다. 지운 ``@ImportResource`` 위치를 반환한다."""
@@ -712,6 +789,8 @@ class _Step:
         why = reason if not self.applied_once and reason in ("stopped", "time-budget") else "rolled-back"
         for xml in list(self.accepted):
             self.why[xml] = why
+        for xml in self._rule_files():
+            self.why.setdefault(xml, why)              # 답을 쓰지 못한 이유가 이미 있으면 그대로 둔다
         if not clean:
             self.unknown = (set(self.touched) | set(self.accepted)) if self.applied_once else set()
             self.accepted = {}

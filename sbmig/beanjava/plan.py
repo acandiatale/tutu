@@ -16,15 +16,19 @@ taking a file back = planning again without it (planning is a function of the ac
   ``xml_state`` ``reduced`` or ``deleted``); the literal is removed from
   the application class (``appclass.remove_locations``) and the ``<import>`` from the importing file. A fixpoint:
   deleting a file can empty its importer. If the application class cannot be edited after all, its files stay.
+- Elements that move by rule (``Element.rule``, "v2.1z-fj") go with their file: their lines are inserted into the
+  accepted answer's class, or sbmig writes the class itself; the file is cut like any other. An answer without the one
+  ``@Configuration`` line the lines go above keeps the file's rule elements in the XML.
 - A Java target that already exists (``Survey.taken``) is never written: that file is planned as not applied.
 """
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from sbmig.beanjava.appclass import remove_locations
+from sbmig.beanjava.elements import ALIAS, aliases_source, annotation_lines, config_class, insert_lines
 from sbmig.beanjava.model import (COUNT_KEYS, MODEL_KEPT, Answer, Blame, Edit, Element, Plan, Survey, XmlFile,
                                   kept_elements)
 from sbmig.beanjava.prompt import safe_name
@@ -81,30 +85,78 @@ def _record_name(survey: Survey, e: Element) -> str:
     return k if safe_name(k) and k in survey.names else f"(element {e.index})"
 
 
-def plan_edits(survey: Survey, accepted: Mapping[str, Answer]) -> Plan:
-    """조사 결과와 받아들인 답으로 모든 쓰기와 지우기, 파일마다의 기록 행을 계산해 반환한다. 순수 함수다."""
+def _rule_files(f: XmlFile, rules: Sequence[Element], answer: Mapping[str, str] | None
+                ) -> tuple[dict[str, str], tuple[int, int] | None] | None:
+    """규칙으로 옮기는 요소의 Java 파일을 만든다. ``answer``가 있으면 그 주 클래스에 줄을 넣고, 없으면 클래스를 직접 쓴다.
+    (경로에서 글로 가는 dict, 넣은 줄의 위치)를 반환한다. 답에 줄을 넣을 곳이 없으면 None이다.
+    ``context:annotation-config``만 있는 파일은 필요한 Java가 없어 dict가 비어 있다."""
+    forms = [e.rule for e in rules if e.rule is not None]
+    lines = annotation_lines(forms, f.aliases_class)
+    out = dict(answer or {})
+    place: tuple[int, int] | None = None
+    if lines and answer is None:
+        out[f.target.java_path] = config_class(f.target, f.path, lines)
+    elif lines:
+        main = out[f.target.java_path].replace("\r\n", "\n")
+        got = insert_lines(main, f.target.class_name, lines)
+        if got is None:
+            return None
+        out[f.target.java_path], place = got[0], (got[1], len(lines))
+    pairs = [x.pair for x in forms if x.kind == ALIAS]
+    if pairs:
+        out[f.aliases_path] = aliases_source(f.target.package, f.aliases_class, f.path, pairs)
+    return out, place
+
+
+def plan_edits(survey: Survey, accepted: Mapping[str, Answer], *, leave: Collection[str] = ()) -> Plan:
+    """조사 결과와 받아들인 답으로 모든 쓰기와 지우기, 파일마다의 기록 행을 계산해 반환한다. 순수 함수다.
+    답이 없는 파일도 규칙으로 옮길 요소가 있으면 옮긴다. ``leave``는 그렇게 하지 않고 그대로 둘 XML 경로다."""
     acc = {p: a for p, a in (accepted or {}).items() if isinstance(a, Answer) and a.status == "ok"}
     moved: dict[str, list[Element]] = {}
     model_kept: dict[str, set[int]] = {}
     alias_kept: dict[str, set[int]] = {}
     java: dict[str, dict[str, str]] = {}
     why: dict[str, str] = {}
+    ruled: dict[str, list[Element]] = {}
+    plan = Plan()
     written: set[str] = set()                   # 앞의 답이 쓰는 경로. 뒤의 답은 같은 경로를 쓸 수 없다
+
+    def by_rule(f: XmlFile, answer: Mapping[str, str] | None) -> None:
+        # 파일의 규칙 요소를 옮긴다. 쓸 경로가 겹치거나 줄을 넣을 곳이 없으면 요소는 XML에 남는다
+        rules = f.by_rule if f.target.java_path and f.path not in leave else []
+        got = _rule_files(f, rules, answer) if rules else None
+        if got is None or (f.aliases_path and f.aliases_path.lower() in {p.lower() for p in answer or ()}):
+            return
+        new = {p.lower() for p in got[0] if p not in (answer or {})}
+        if new & written or any(posixpath.basename(p) in survey.taken.get(f.target.folder, ()) for p in new):
+            return
+        written.update(new)
+        ruled[f.path] = rules
+        java[f.path] = got[0]
+        moved[f.path] = sorted([*moved.get(f.path, ()), *rules], key=lambda e: e.index)
+        plan.rule_only.update(p for p in got[0] if p not in (answer or {}))
+        if got[1] is not None:
+            plan.inserted[f.target.java_path] = got[1]
+
     for f in survey.files:
         a = acc.get(f.path) if not f.why and f.target.java_path else None
         if a is None:
             why[f.path] = f.why
+            by_rule(f, None)
             continue
         kept, aliases = kept_elements(f, a.kept)
         mv = [e for e in f.offered if e.index not in kept and e.index not in aliases]
         taken = survey.taken.get(f.target.folder, frozenset())
         if not mv:
             why[f.path] = MODEL_KEPT
+            model_kept[f.path], alias_kept[f.path] = kept, aliases
+            by_rule(f, None)
             continue
         paths = {p.lower() for p in a.files}
         if (any(posixpath.basename(p).lower() in taken for p in a.files) or f.target.java_path not in a.files
                 or paths & written):
             why[f.path] = "answer-rejected"
+            by_rule(f, None)
             continue
         written |= paths
         moved[f.path] = mv
@@ -112,6 +164,7 @@ def plan_edits(survey: Survey, accepted: Mapping[str, Answer]) -> Plan:
         alias_kept[f.path] = aliases
         java[f.path] = dict(a.files)
         why[f.path] = ""
+        by_rule(f, a.files)
     blocked: set[str] = set()
     while True:
         deleted = _deleted(survey, moved, blocked)
@@ -119,7 +172,6 @@ def plan_edits(survey: Survey, accepted: Mapping[str, Answer]) -> Plan:
         if not failed:
             break
         blocked |= failed
-    plan = Plan()
     for f in survey.files:
         if f.path not in moved:
             continue
@@ -143,7 +195,7 @@ def plan_edits(survey: Survey, accepted: Mapping[str, Answer]) -> Plan:
     for f in survey.files:
         plan.rows.append(_row(survey, f, moved.get(f.path), model_kept.get(f.path, set()), java.get(f.path, {}),
                               why.get(f.path, f.why), f.path in deleted, f.path in reduced,
-                              alias_kept.get(f.path, set())))
+                              alias_kept.get(f.path, set()), ruled.get(f.path, ())))
     return plan
 
 
@@ -206,23 +258,26 @@ def _app_edits(survey: Survey, deleted: set[str]) -> tuple[dict[str, str], set[s
 
 
 def _row(survey: Survey, f: XmlFile, mv: list[Element] | None, kept: set[int], java: Mapping[str, str], why: str,
-         deleted: bool, reduced: bool = False, aliases: set[int] | None = None) -> dict:
+         deleted: bool, reduced: bool = False, aliases: set[int] | None = None,
+         rules: Sequence[Element] = ()) -> dict:
     """XML 파일 하나의 결과를 실행 기록에 남길 행으로 만든다. 보고서가 이 행으로 무엇이 옮겨졌는지 보여 준다.
     ``mv``는 옮긴 요소다. None이면 옮긴 것이 없는 파일이라 상태는 ``unchanged``이고 ``why``가 이유다.
-    옮긴 파일이면 만든 Java 파일, 옮긴 빈, XML에 남은 빈과 그 이유가 들어간다."""
+    옮긴 파일이면 만든 Java 파일, 옮긴 빈, XML에 남은 빈과 그 이유가 들어간다. 규칙으로 옮긴 요소는 태그만 적는다.
+    답을 쓰지 못한 파일에서 규칙 요소만 옮겼으면 ``why``가 맡겼던 빈이 남은 이유가 된다. 모르면 비워 둔다."""
     # 옮긴 빈이 없어도 import만 고친 파일은 줄었거나 지워진 것으로 적는다
     xml_state = "deleted" if deleted else "reduced" if reduced else "kept"
     row: dict[str, Any] = {"xml": f.path, "app": f.app, "state": "unchanged", "why": why or "", "xml_state": xml_state,
-                           "java": [], "beans_java": [], "beans_xml": [], "asks": 0}
+                           "java": [], "beans_java": [], "beans_xml": [], "by_rule": [], "asks": 0}
     if mv is None:
         return row
     gone = {e.index for e in mv}
     row.update(state="moved", why="", xml_state="deleted" if deleted else "reduced", java=list(java),
-               beans_java=[_record_name(survey, e) for e in mv])
+               beans_java=[_record_name(survey, e) for e in mv if e.rule is None],
+               by_rule=[e.tag for e in rules])
     aliases = aliases or set()
     row["beans_xml"] = [{"name": _record_name(survey, e),
                          "why": MODEL_KEPT if e.index in kept else "alias-target-stays" if e.index in aliases
-                         else e.stay_why}
+                         else e.stay_why or why}
                         for e in f.elements if e.index not in gone]
     return row
 
@@ -302,6 +357,8 @@ def counts(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         elif r.get("xml_state") == "reduced":
             c["xml_reduced"] += 1
         java, bj, bx = r.get("java"), r.get("beans_java"), r.get("beans_xml")
+        rule = r.get("by_rule")
+        c["elements_rule"] += len(rule) if moved and isinstance(rule, list) else 0
         c["java_files"] += len(java) if moved and isinstance(java, list) else 0
         c["beans_java"] += len(bj) if moved and isinstance(bj, list) else 0
         if isinstance(bx, list):

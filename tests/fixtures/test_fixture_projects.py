@@ -88,13 +88,14 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "fw-upgrade-beanjava",                      # v2.1z-dv: the upgrade way, then XML beans as Java configuration
              "fw-convert-beanjava",                      # v2.1z-dv: the conversion way, then XML beans as Java configuration
              "spring-xml-beanjava",                      # v2.1z-dv: the full migration, then XML beans as Java configuration
+             "spring-xml-beanjava-scan",                 # v2.1z-fj: component scans, aspects and an alias move by rule
              "fw-upgrade-eclipse",                       # v2.1z-ea: the upgrade way on a pom that sets sourceDirectory
              "fw-convert-pom-only",                      # v2.1z-ef: the conversion; APP/BATCH holds only its pom (left out)
              "fw-upgrade-outside-sources",               # v2.1z-es: company-outside-sources as a framework project, upgraded
              "fw-upgrade-bundled-libs"]                  # v2.1z-ex: jar files in WEB-INF/lib, two of them in the repository
 NAMES = HAPPY + SCENARIOS
 # the fixtures whose replay holds answers of the XML-beans-to-Java step: every *-beanjava one, and the layout fixture
-BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse"}
+BEANJAVA_FIXTURES = {n for n in NAMES if n.endswith("-beanjava")} | {"fw-upgrade-eclipse", "spring-xml-beanjava-scan"}
 CP949_FIXTURES = {"euckr-legacy"}
 POM_MS949_FIXTURES = {"fw-pom-ms949"}     # v2.1z-ay: pom.xml saved as MS949 under a UTF-8 declaration
 ANT_FIXTURES = {"ant-webapp"}            # v2.1j: build.xml, no pom.xml — the intake synthesizes pom.xml
@@ -197,6 +198,7 @@ BUILD_MATRIX = [
     ("fw-upgrade-beanjava", ".", "8", "libs"),         # v2.1z-dv: classic war on example-fw-core 1.0.0 with own beans
     ("fw-convert-beanjava", ".", "8", "convert"),      # v2.1z-dv: the stand-in framework has no activity classes (as above)
     ("spring-xml-beanjava", ".", "8", ""),             # v2.1z-dv: Spring 5 war (WebContent), root context + two bean files
+    ("spring-xml-beanjava-scan", ".", "8", ""),        # v2.1z-fj: Spring 5 war, component scans, an aspect, an alias
     ("fw-upgrade-eclipse", "APP", "8", "libs"),        # v2.1z-ea: no root pom, DEV war with sourceDirectory src
     ("fw-convert-pom-only", "DEV", "8", "libs"),       # v2.1z-ef: DEV war with sourceDirectory src (APP/BATCH builds nothing)
     ("fw-upgrade-outside-sources", "APP", "8", "libs"),   # v2.1z-es: APP/WEB compiles and copies ../../DEV
@@ -254,6 +256,10 @@ UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_ve
                                "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse",
                                "fw-upgrade-profile-modules", "fw-upgrade-outside-sources",
                                "fw-upgrade-bundled-libs")}
+# v2.1z-fj: what the restructure and the bean step write for this fixture (its post_checks read those files)
+BEAN_STEP_GENERATED = {"spring-xml-beanjava-scan": re.compile(
+    r"module/boot-jar/src/main/(?:java/com/example/museum/(?:Application|\w+BeanConfig(?:Aliases)?)\.java|"
+    r"resources/legacy-config/museum-servlet\.xml)")}
 UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/(?:boot/\w+|\w+Application)\.java"),
                      "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/(?:boot/\w+|\w+Application)\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
@@ -822,6 +828,8 @@ def test_post_check_paths_exist_in_fixture(name: str):
                 continue                  # v2.1z-dq: no as-is root pom; the generated project's root pom
             if name in UPGRADE_GENERATED and UPGRADE_GENERATED[name].fullmatch(spec["path"]):
                 continue                  # v2.1z-cn: written by the framework upgrade at intake
+            if name in BEAN_STEP_GENERATED and BEAN_STEP_GENERATED[name].fullmatch(spec["path"]):
+                continue                  # v2.1z-fj
             if kind == "file_same_as":
                 assert (FIXTURES / name / spec["source"]).is_file(), f"{name}: file_same_as source {spec['source']}"
                 if roles and roles.fullmatch(spec["path"]):

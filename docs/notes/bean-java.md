@@ -104,3 +104,26 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   a test that reads `fixtures/` as text (the jar-name table): one miss here, caught by the PM's whole suite.
   `tests/web/test_worker_review_fixes.py::test_sigterm…` waits 30 s for a child process and fails when the suite
   runs beside Maven runs: the last suite of an increment runs alone.
+
+### XML elements with an exact Java form move by rule, and one staying line keeps a whole file (2026-12-24, v2.1z-fj).
+- **XML elements with an exact Java form move by rule, and one staying line keeps a whole file (2026-12-24, v2.1z-fj).**
+  The user: "importResource를 최대한 없애는 방향으로 추가 진행 가능할까?". Contract: `docs/INTERFACES.md` "v2.1z-fj";
+  hand-over `agent-doc/34-xml-elements-by-rule.md`.
+  **What it is.** `sbmig/beanjava/elements.py`: an `<alias>` whose target lies outside its file,
+  `context:annotation-config`, `context:component-scan` and `aop:aspectj-autoproxy` get a Java form by rule (an
+  aliases class that is an `ImportBeanDefinitionRegistrar`, nothing, `@ComponentScan`, `@EnableAspectJAutoProxy`) on
+  the file's one configuration class; the model, the prompt and the answer checks do not know.
+  **Rules.** (1) **Ask what really stays before designing**: I expected `component-scan` to be what kept the files;
+  the user's check (`script.md` 15) on a real run showed three beans moved and ONE `<alias>` left, written by the
+  upgrade itself. The design changed order the same hour. A count of stay reasons from a real run is worth more than
+  a guess about typical XML. (2) **One staying element keeps the file and its `@ImportResource`**: a step that
+  reduces files is measured by files deleted, not by beans moved. (3) **A rule moves only what has the same meaning
+  attribute by attribute**: anything unlisted (attribute, child, placeholder, padded value, a class whose literal may
+  not compile) means "stays"; a rule never guesses. (4) **An alias is registered while definitions load**
+  (`ImportBeanDefinitionRegistrar`), not by a `@Bean` method (a second bean of the type) and not by a factory
+  post-processor (too late for other post-processors). (5) Rule elements keep `offered=False`: a change of what the
+  model is shown is behaviour and needs a real-model measurement, a change beside it does not. (6) A shortened XML
+  copied from another path must be handed to the packaging check with its origin, or it reads as missing content.
+  (7) `tx:annotation-driven` is NOT in the set: the XML finds the manager by name, the annotation by type.
+  **Verification.** START tests in original and result for every row; five bean fixtures on real Maven; the
+  upgrade's alias on real Maven on a scratch copy only; a loop test with a scripted build pins it.
