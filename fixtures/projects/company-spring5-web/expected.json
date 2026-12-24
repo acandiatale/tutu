@@ -194,8 +194,20 @@
         }
       },
       {
-        "file_exists": {
+        "file_absent": {
           "path": "shop-boot/src/main/resources/legacy-config/applicationContext.xml"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shop-boot/src/main/java/com/example/shop/ApplicationContextBeanConfig.java",
+          "contains": "@org.springframework.context.annotation.ComponentScan(basePackages = \"com.example.shop.service\")"
+        }
+      },
+      {
+        "file_contains": {
+          "path": "shop-boot/src/main/java/com/example/shop/DispatcherServletBeanConfig.java",
+          "contains": "@org.springframework.context.annotation.ComponentScan(basePackages = \"com.example.shop.web\")"
         }
       },
       {
